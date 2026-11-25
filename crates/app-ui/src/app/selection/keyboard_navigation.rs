@@ -308,6 +308,9 @@ impl FileBrowser {
                 self.retract_global_error(GlobalErrorSource::Preview);
                 let generation = self.preview_engine.next_original_image_preview_generation();
                 Task::batch([
+                    self.preview_engine
+                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Image)
+                        .map(Message::Preview),
                     image_preview_dimensions_command(path, generation),
                     self.request_browser_session_save(),
                 ])
@@ -316,15 +319,18 @@ impl FileBrowser {
                 self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
                 self.retract_global_error(GlobalErrorSource::Preview);
                 let max_file_bytes = self.preview_file_size_limit_for(&path);
-                self.preview_engine
-                    .load_preview(
+                Task::batch([
+                    self.preview_engine
+                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
+                    self.preview_engine.load_preview(
                         path,
                         FileKind::File,
                         self.user_config.preview_extension_rules.clone(),
                         self.options.clone(),
                         max_file_bytes,
-                    )
-                    .map(Message::Preview)
+                    ),
+                ])
+                .map(Message::Preview)
             }
             PreviewPathKind::Audio => {
                 let window_command =

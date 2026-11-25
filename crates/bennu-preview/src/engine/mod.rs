@@ -266,6 +266,9 @@ impl PreviewEngine {
                 self.hide_preview_window_initial_controls(generation);
                 Task::none()
             }
+            PreviewMessage::PreviewWindowDeadlineReached(path, profile) => {
+                self.accept_preview_window_deadline(&path, profile)
+            }
             PreviewMessage::AnimatedImageFrameLoaded(frame) => {
                 self.accept_animated_image_frame(frame)
             }

@@ -145,6 +145,8 @@ pub enum PreviewMessage {
     /// （focused_window）不归引擎所有，由宿主认领。
     PreviewWindowPresented(window::Id),
     PreviewWindowInitialControlsElapsed(u64),
+    /// 等尺寸才开的独立窗口（图片、视频）到点了：还在加载就先按默认大小开。
+    PreviewWindowDeadlineReached(PathBuf, crate::preview::PreviewWindowProfile),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

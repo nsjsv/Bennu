@@ -3,6 +3,8 @@
 //! design.md「窗口命令由引擎直接产出」）。宿主侧窗口管理（焦点簿记、
 //! 最大化观测、滚动条视口回收、Escape 路由）留在宿主转发层。
 
+use std::path::{Path, PathBuf};
+
 use crate::window_shell::HEADER_BAR_HEIGHT;
 use iced::window::{self, Id};
 use iced::{Size, Task};
@@ -495,6 +497,39 @@ impl PreviewEngine {
         }
     }
 
+    /// 图片、视频的独立窗口按画面比例开，要等读出尺寸。读得慢时（冷盘上第一次看视频，光把 ffmpeg
+    /// 的库读进来就要好几秒）不能一直没有窗口、看着像卡住了：到点还在等就按这一档的默认大小先开，
+    /// 里面是加载中；尺寸到了视频按比例调，图片窗口留着这个大小。读得快时窗口照旧一次按比例开好。
+    pub fn preview_window_deadline_command(
+        &self,
+        path: PathBuf,
+        profile: PreviewWindowProfile,
+    ) -> Task<PreviewMessage> {
+        if self.preview_load_surface != super::PreviewLoadSurface::StandaloneWindow
+            || self.preview_window.is_some()
+        {
+            return Task::none();
+        }
+        Task::perform(
+            async move {
+                tokio::time::sleep(crate::preview_reveal::LOADING_HINT_DELAY).await;
+                path
+            },
+            move |path| PreviewMessage::PreviewWindowDeadlineReached(path, profile),
+        )
+    }
+
+    pub(super) fn accept_preview_window_deadline(
+        &mut self,
+        path: &Path,
+        profile: PreviewWindowProfile,
+    ) -> Task<PreviewMessage> {
+        if !matches!(&self.preview, Some(PreviewState::Loading(loading)) if loading == path) {
+            return Task::none();
+        }
+        self.ensure_preview_window_for_standalone_load(profile)
+    }
+
     /// 与 [`Self::preview_window_presentation_command`] 同一边界的异步回流
     /// 形态：窗口缺失时补开，仅对独立窗口会话生效。
     pub fn ensure_preview_window_for_standalone_load(
@@ -536,5 +571,57 @@ mod tests {
             message,
             iced_runtime::Action::Output(PreviewMessage::PreviewWindowInitialControlsElapsed(7))
         ));
+    }
+
+    #[test]
+    fn a_slow_size_read_opens_the_window_at_the_deadline() {
+        use super::super::test_support::test_engine;
+        use super::super::PreviewLoadSurface;
+
+        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+        let clip = PathBuf::from("/p/clip.mp4");
+        engine.preview = Some(PreviewState::Loading(clip.clone()));
+        let deadline =
+            engine.preview_window_deadline_command(clip.clone(), PreviewWindowProfile::Video);
+        assert!(deadline.units() > 0);
+        // 到点还在读：按视频这一档的默认大小先开，里面是加载中。
+        let _ = engine.accept_preview_window_deadline(&clip, PreviewWindowProfile::Video);
+        assert!(engine.preview_window.is_some());
+        assert_eq!(engine.preview_window_profile, PreviewWindowProfile::Video);
+        // 窗口开着了：后面的会话（在窗口里换文件）不再计时。
+        let next = engine.preview_window_deadline_command(clip, PreviewWindowProfile::Video);
+        assert_eq!(next.units(), 0);
+
+        // 图片窗口先按默认大小开了，尺寸到了不再改大小（用户这时可能已经在拖它）。
+        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+        let photo = PathBuf::from("/p/photo.jpg");
+        engine.show_image_loading(photo.clone());
+        let _ = engine.accept_preview_window_deadline(&photo, PreviewWindowProfile::Image);
+        assert_eq!(engine.preview_window_profile, PreviewWindowProfile::Image);
+        assert_eq!(
+            engine.fit_image_preview_window(Some((4000, 3000))).units(),
+            0
+        );
+    }
+
+    #[test]
+    fn the_deadline_leaves_finished_sessions_and_the_panel_alone() {
+        use super::super::test_support::test_engine;
+        use super::super::PreviewLoadSurface;
+
+        let clip = PathBuf::from("/p/clip.mp4");
+        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+        // 读得快：内容先到了，窗口已经按比例开过（这里没有窗口也不该补开）。
+        engine.preview = Some(PreviewState::Error("broken".to_owned()));
+        let _ = engine.accept_preview_window_deadline(&clip, PreviewWindowProfile::Video);
+        assert!(engine.preview_window.is_none());
+        // 已经关掉又换了别的文件：旧的到点不管新的。
+        engine.preview = Some(PreviewState::Loading(PathBuf::from("/p/other.mp4")));
+        let _ = engine.accept_preview_window_deadline(&clip, PreviewWindowProfile::Video);
+        assert!(engine.preview_window.is_none());
+        // 侧边面板的会话从不开窗。
+        let panel = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let deadline = panel.preview_window_deadline_command(clip, PreviewWindowProfile::Video);
+        assert_eq!(deadline.units(), 0);
     }
 }

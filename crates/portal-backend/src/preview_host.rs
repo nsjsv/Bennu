@@ -319,21 +319,29 @@ impl PreviewHost {
             }
             PreviewPathKind::Image => {
                 // 图片先完成尺寸探测（是不是动图也在这时看内容），窗口按内容尺寸在
-                // 探测回流时开启（accept_image_preview_dimensions）。
+                // 探测回流时开启（accept_image_preview_dimensions），探测慢时到点先开。
                 self.engine.show_image_loading(path.clone());
                 let generation = self.engine.next_original_image_preview_generation();
-                image_preview_dimensions_command(path, generation)
+                Task::batch([
+                    self.engine
+                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Image),
+                    image_preview_dimensions_command(path, generation),
+                ])
             }
             PreviewPathKind::Video => {
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 let max_file_bytes = self.file_size_limit_for(&path);
-                self.engine.load_preview(
-                    path,
-                    FileKind::File,
-                    rules,
-                    ScanOptions::default(),
-                    max_file_bytes,
-                )
+                Task::batch([
+                    self.engine
+                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
+                    self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                        max_file_bytes,
+                    ),
+                ])
             }
             PreviewPathKind::Audio => {
                 let window_command = self

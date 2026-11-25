@@ -3,6 +3,8 @@
 //! 切换行、SQLite 标签行、拖选结束事件）与七个滚动区域的接线经参数注入；
 //! 事件统一以 `PreviewMessage` 表达（宿主 Message 需 `From<PreviewMessage>`）。
 
+use std::path::Path;
+
 use bennu_localization::tr;
 use bennu_theme::controls::normal_button;
 use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
@@ -14,7 +16,7 @@ use iced::{Alignment, Element, Length};
 use crate::animated_image_preview_panel::animated_image_preview_panel;
 use crate::audio_preview_panel::{audio_preview_panel, AudioPanelInput};
 use crate::document_preview_panel::document_preview_panel;
-use crate::engine::{PreviewLoadSurface, SqlitePreviewState};
+use crate::engine::SqlitePreviewState;
 use crate::image_preview_panel::image_preview_panel;
 use crate::media_keys::{image_keys, media_keys};
 use crate::operation_progress::remote_preview_download_panel;
@@ -35,7 +37,8 @@ use crate::text_preview_panel::text_preview_panel;
 use crate::text_view::TextViewSettings;
 use crate::video_preview_panel::video_preview_panel;
 
-/// 预览窗口/右侧停靠面板共用入口：无预览会话时显示空态提示。
+/// 空格窗口（和文件选择对话框）的入口：无预览会话时显示空态提示。右侧停靠区的面板走
+/// [`crate::docked_preview_panel::view_docked_preview`]。
 // 参数集合是共享预览状态到视图的完整投影，镜像 bennu-preview 内部各面板签名
 #[allow(clippy::too_many_arguments)]
 pub fn view_preview_window<'a, Message>(
@@ -43,8 +46,6 @@ pub fn view_preview_window<'a, Message>(
     text_preview_document: Option<&'a TextPreviewDocument>,
     sqlite_preview_state: Option<&'a SqlitePreviewState>,
     size: PreviewSize,
-    // 会话在哪个呈现面：文件夹的键盘只在独立预览窗口里接。
-    surface: PreviewLoadSurface,
     image_view: ImageView<'a>,
     audio_preview: Option<&'a AudioPreviewPlayback>,
     audio_analysis: Option<&'a AudioAnalysis>,
@@ -73,7 +74,6 @@ where
             text_preview_document,
             sqlite_preview_state,
             size,
-            surface,
             image_view,
             audio_preview,
             audio_analysis,
@@ -105,8 +105,6 @@ fn preview_panel<'a, Message>(
     text_preview_document: Option<&'a TextPreviewDocument>,
     sqlite_preview_state: Option<&'a SqlitePreviewState>,
     size: PreviewSize,
-    // 会话在哪个呈现面：文件夹的键盘只在独立预览窗口里接。
-    surface: PreviewLoadSurface,
     image_view: ImageView<'a>,
     audio_preview: Option<&'a AudioPreviewPlayback>,
     audio_analysis: Option<&'a AudioAnalysis>,
@@ -148,7 +146,7 @@ where
             remote_preview_download_panel(download, operation_progress_animation_frame).into()
         }
         PreviewState::Ready(PreviewContent::Folder(folder)) => {
-            folder_preview_panel(folder, size, surface, directory_scroll)
+            folder_preview_panel(folder, size, directory_scroll)
         }
         PreviewState::Ready(PreviewContent::Text { path, .. }) => text_preview_panel(
             text_preview_document
@@ -219,22 +217,30 @@ where
             preview_bottom_controls_opacity,
         )),
         PreviewState::Error(error) => preview_error_panel(error.clone(), None),
-        PreviewState::ImageError { path, error } => preview_error_panel(
-            error.clone(),
-            Some(
-                normal_button(readable_text(tr!("Retry")))
-                    .on_press(Message::from(PreviewMessage::RetryImagePreview(
-                        path.clone(),
-                    )))
-                    .into(),
-            ),
-        ),
+        PreviewState::ImageError { path, error } => image_error_panel(path, error),
     };
 
     preview_surface(panel)
 }
 
-fn tool_required_panel<'a, Message>(tool: ExternalTool) -> Element<'a, Message>
+/// 图片读不出来：说明加「重试」。
+pub(crate) fn image_error_panel<'a, Message>(path: &Path, error: &str) -> Element<'a, Message>
+where
+    Message: 'a + Clone + From<PreviewMessage>,
+{
+    preview_error_panel(
+        error.to_owned(),
+        Some(
+            normal_button(readable_text(tr!("Retry")))
+                .on_press(Message::from(PreviewMessage::RetryImagePreview(
+                    path.to_path_buf(),
+                )))
+                .into(),
+        ),
+    )
+}
+
+pub(crate) fn tool_required_panel<'a, Message>(tool: ExternalTool) -> Element<'a, Message>
 where
     Message: 'a + Clone + From<PreviewMessage>,
 {
@@ -273,7 +279,7 @@ pub(crate) fn tool_required_explanation(tool: ExternalTool) -> String {
 
 /// 预览失败（二进制、不支持的类型、读取失败）：居中，上面一个警告图标，文字用次要色、
 /// 窄一点自动换行，不再贴在左上角。
-fn preview_error_panel<'a, Message: 'a>(
+pub(crate) fn preview_error_panel<'a, Message: 'a>(
     error: String,
     action: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {

@@ -30,7 +30,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Animated image preview has no frames", "动态图像预览没有可用帧"),
     ("This GIF has too many frames to inspect safely", "此 GIF 帧数过多，无法安全解析"),
     // 音频
-    ("Opening audio output...", "正在打开音频输出..."),
     ("Audio unavailable: %1", "音频不可用：%1"),
     ("Could not start audio preview", "无法启动音频预览"),
     ("Could not read this audio file: %1", "无法读取这个音频文件：%1"),

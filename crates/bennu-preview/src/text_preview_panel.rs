@@ -33,8 +33,53 @@ where
     Message: 'static + Clone + From<PreviewMessage>,
 {
     let Some(document) = document else {
-        return column![readable_text(tr!("Text preview is not ready"))];
+        return text_not_ready();
     };
+    let body = text_body(document, view, palette, plain_viewer, markdown_scroll);
+    let body: Element<'a, Message> = match document.format() {
+        TextPreviewFormat::Plain => body.into(),
+        TextPreviewFormat::Markdown => column![
+            markdown_mode_switch(MarkdownModeChoice::for_document(document)),
+            body
+        ]
+        .spacing(8)
+        .into(),
+    };
+    column![body, text_status_bar(document, view)]
+}
+
+/// 侧边面板：只有正文，没有渲染/原文切换和状态栏（Markdown 跟着当前模式）。
+pub(crate) fn docked_text_panel<'a, Message>(
+    document: Option<&'a TextPreviewDocument>,
+    view: TextViewSettings,
+    palette: HighlightPalette,
+    plain_viewer: impl Fn(&'a TextPreviewDocument, TextViewSettings) -> Element<'a, Message> + 'a,
+    markdown_scroll: ScrollRegionWiring<'a, Message>,
+) -> Column<'a, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    match document {
+        Some(document) => text_body(document, view, palette, plain_viewer, markdown_scroll),
+        None => text_not_ready(),
+    }
+}
+
+fn text_not_ready<'a, Message>() -> Column<'a, Message> {
+    column![readable_text(tr!("Text preview is not ready"))]
+}
+
+/// 正文：Markdown 按当前模式渲染或原文；搜索条/跳行条在上面，读不下去时下面一行说明。
+fn text_body<'a, Message>(
+    document: &'a TextPreviewDocument,
+    view: TextViewSettings,
+    palette: HighlightPalette,
+    plain_viewer: impl Fn(&'a TextPreviewDocument, TextViewSettings) -> Element<'a, Message> + 'a,
+    markdown_scroll: ScrollRegionWiring<'a, Message>,
+) -> Column<'a, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
     let body: Element<'a, Message> = match document
         .markdown()
         .filter(|_| document.shows_rendered_markdown())
@@ -68,28 +113,17 @@ where
         }
     };
     // 搜索条/跳行条在文字上方。
-    let body = match text_find_bar(document) {
-        Some(bar) => column![bar, body].into(),
-        None => body,
+    let mut panel = match text_find_bar(document) {
+        Some(bar) => column![bar, body],
+        None => column![body],
     };
-    let body = match document.format() {
-        TextPreviewFormat::Plain => body,
-        TextPreviewFormat::Markdown => column![
-            markdown_mode_switch(MarkdownModeChoice::for_document(document)),
-            body
-        ]
-        .spacing(8)
-        .into(),
-    };
-
-    let mut panel = column![body];
     if let Some(error) = document.read_error() {
         panel = panel.push(readable_text(tr!(
             "Could not load more text preview: %1",
             error
         )));
     }
-    panel.push(text_status_bar(document, view))
+    panel
 }
 
 /// 渲染/原文切换行。超过 2 MB 的 Markdown 没有渲染全文，「渲染」置灰并说明原因。

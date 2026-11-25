@@ -1,5 +1,5 @@
-//! 文档（PDF/Office 分页）预览面板：页按缩放排版，放大后能横向滚；底部浮条是缩放和页码
-//! （页码框里输数字回车跳页）；顶上是搜索条（Ctrl+F），页上画匹配和拖选的文字。
+//! 文档（PDF/Office 分页）预览面板：页按缩放排版，放大后能横向滚；窗口里底部浮条是缩放和
+//! 页码（页码框里输数字回车跳页），侧边面板没有浮条；顶上是搜索条（Ctrl+F），页上画匹配和拖选的文字。
 //! 事件滚动接线经 ScrollRegionWiring 由宿主注入。
 
 use iced::widget::{button, container, image, row, text, Column, Space, Stack};
@@ -36,6 +36,59 @@ const PAGE_NUMBER_FIELD_WIDTH: f32 = 52.0;
 const FIND_ICON_SIZE: f32 = 14.0;
 
 pub fn document_preview_panel<Message>(
+    document: &PagedDocumentPreview,
+    preview_size: PreviewSize,
+    scroll: ScrollRegionWiring<'static, Message>,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    with_find_bar(
+        document,
+        Stack::with_children([
+            document_pages(document, preview_size, scroll),
+            page_controls(document),
+        ]),
+    )
+}
+
+/// 侧边面板：只有页面，没有缩放/页码浮条；键盘和搜索条照旧。
+pub(crate) fn docked_document_panel<Message>(
+    document: &PagedDocumentPreview,
+    preview_size: PreviewSize,
+    scroll: ScrollRegionWiring<'static, Message>,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    with_find_bar(
+        document,
+        Stack::with_children([document_pages(document, preview_size, scroll)]),
+    )
+}
+
+/// 搜索开着时搜索条叠在最上面；整块包进文档的键盘壳。
+fn with_find_bar<Message>(
+    document: &PagedDocumentPreview,
+    layers: Stack<'static, Message>,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    let mut layers = layers.width(Length::Fill).height(Length::Fill);
+    if let Some(search) = document.search() {
+        layers = layers.push(
+            container(document_find_bar(document, search))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(iced::alignment::Vertical::Top),
+        );
+    }
+    document_keys(layers.into())
+}
+
+/// 页面滚动区：只排要看的页，上下用空白垫出整篇的高度。
+fn document_pages<Message>(
     document: &PagedDocumentPreview,
     preview_size: PreviewSize,
     scroll: ScrollRegionWiring<'static, Message>,
@@ -134,7 +187,7 @@ where
     if bottom_spacer > 0.0 {
         pages = pages.push(Space::new().height(Length::Fixed(bottom_spacer)));
     }
-    let scroller = scroll.scrollable(pages.into(), |scroller| {
+    scroll.scrollable(pages.into(), |scroller| {
         enhanced_scrollbar_both(
             scroller
                 .direction(enhanced_both_scrollbar_direction())
@@ -142,19 +195,7 @@ where
                 .width(Length::Fill)
                 .height(Length::Fixed(document_viewport_height(preview_size.height))),
         )
-    });
-    let mut layers = Stack::with_children([scroller, page_controls(document)])
-        .width(Length::Fill)
-        .height(Length::Fill);
-    if let Some(search) = document.search() {
-        layers = layers.push(
-            container(document_find_bar(document, search))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(iced::alignment::Vertical::Top),
-        );
-    }
-    document_keys(layers.into())
+    })
 }
 
 /// 和文本预览一样的搜索条：输入、区分大小写、「3/17」、上一处、下一处、关闭。

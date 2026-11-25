@@ -1,8 +1,8 @@
 //! 静态图片预览面板（缩略图/光栅原图/SVG 原图）：缩放平移媒体区、透明处的棋盘格、
-//! 底部浮着的缩放控件。交互契约见 image-preview-guidelines 第一节（视口钳制/锚点缩放/双击）。
+//! 窗口里底部浮着的缩放控件（侧边面板没有）。交互契约见 image-preview-guidelines 第一节（视口钳制/锚点缩放/双击）。
 
 use iced::widget::image::FilterMethod;
-use iced::widget::{container, image, row, svg, Space, Stack};
+use iced::widget::{container, image, row, svg, Container, Space, Stack};
 use iced::{Alignment, ContentFit, Element, Length, Size, Vector};
 
 use bennu_theme::icons::IconSymbol;
@@ -16,6 +16,7 @@ use crate::info_overlay::info_overlay;
 use crate::media_controls::{
     floating_bar, floating_bar_text, floating_icon_button, floating_text_button,
 };
+use crate::media_keys::docked_image_keys;
 use crate::pointer_area::pointer_area;
 use crate::preview::{image_preview_size, ImageInfo, ImagePreviewContent, PreviewSize};
 use crate::preview_message::PreviewMessage;
@@ -37,9 +38,52 @@ pub(crate) fn image_preview_panel<Message>(
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
+    let (media, percent) = image_media(content, size, viewport, display_scale, zoom_tiles);
+    let mut layers = Stack::with_children([media.style(preview_media_style).into()])
+        .width(Length::Fill)
+        .height(Length::Fill);
+    if let Some(info) = info {
+        layers = layers.push(info_overlay(image_info_rows(content, info)));
+    }
+    if let Some(percent) = percent {
+        if controls_opacity > f32::EPSILON {
+            layers = layers.push(zoom_controls_layer(percent, controls_opacity));
+        }
+    }
+    // 指针事件包住整块（含控件）：指针移到控件上不算离开。
+    image_pointer_area(layers.into(), viewport)
+}
+
+/// 侧边面板：没有黑底、浮条和信息层；缩放平移和键盘照旧（I 不接）。
+pub(crate) fn docked_image_panel<Message>(
+    content: &ImagePreviewContent,
+    size: PreviewSize,
+    viewport: &ImagePreviewViewport,
+    display_scale: f32,
+    zoom_tiles: Option<&ZoomTiles>,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    let (media, _) = image_media(content, size, viewport, display_scale, zoom_tiles);
+    docked_image_keys(image_pointer_area(media.into(), viewport))
+}
+
+/// 一张图按视口摆好：适应时居中，缩放后按位移摆；透明的垫棋盘格，超大图放大后叠上看得见的块。
+/// 外面不带底色，窗口垫黑底、侧边面板不垫。第二项是相对原图的百分比，缩略图占位时还不知道
+/// 原图多大，没有。
+pub(crate) fn image_media<Message>(
+    content: &ImagePreviewContent,
+    size: PreviewSize,
+    viewport: &ImagePreviewViewport,
+    display_scale: f32,
+    zoom_tiles: Option<&ZoomTiles>,
+) -> (Container<'static, Message>, Option<f32>)
+where
+    Message: 'static + Clone,
+{
     let (width, height) = content.dimensions();
     let (fit_width, fit_height) = image_preview_size(size, width, height);
-    // 缩略图占位时还不知道原图多大（尺寸是缩略图的），比例和缩放控件等原图到了才有。
     let percent = match content {
         ImagePreviewContent::Thumbnail { .. } => None,
         ImagePreviewContent::OriginalRaster { width, .. }
@@ -73,23 +117,19 @@ where
             None => layers,
         }
     });
+    (media, percent)
+}
 
-    let mut layers = Stack::with_children([media])
-        .width(Length::Fill)
-        .height(Length::Fill);
-    if let Some(info) = info {
-        layers = layers.push(info_overlay(image_info_rows(content, info)));
-    }
-    if let Some(percent) = percent {
-        if controls_opacity > f32::EPSILON {
-            layers = layers.push(zoom_controls_layer(percent, controls_opacity));
-        }
-    }
-
-    // 指针事件包住整块（含控件）：指针移到控件上不算离开，右侧面板的控件不会一碰就消失。
-    // 缩放锚点随滚轮、双击一起带过去；逐次的移动只在平移时要。
+/// 缩放平移的指针事件。缩放锚点随滚轮、双击一起带过去；逐次的移动只在平移时要。
+pub(crate) fn image_pointer_area<Message>(
+    content: Element<'static, Message>,
+    viewport: &ImagePreviewViewport,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
     let viewport_message = |message| Message::from(PreviewMessage::PreviewImageViewport(message));
-    let area = pointer_area(layers)
+    let area = pointer_area(content)
         .on_exit(viewport_message(PreviewImageViewportMessage::PointerLeft))
         .on_press(move |at| viewport_message(PreviewImageViewportMessage::PanStarted(at)))
         .on_release(viewport_message(PreviewImageViewportMessage::PanEnded))
@@ -166,7 +206,7 @@ fn zoomable_media_area<Message>(
     size: PreviewSize,
     viewport: &ImagePreviewViewport,
     content_at_scaled_size: impl Fn(f32, f32) -> Element<'static, Message>,
-) -> Element<'static, Message>
+) -> Container<'static, Message>
 where
     Message: 'static + Clone,
 {
@@ -188,11 +228,7 @@ where
             .into()
     };
 
-    container(media)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(preview_media_style)
-        .into()
+    container(media).width(Length::Fill).height(Length::Fill)
 }
 
 /// 底部浮条：缩小、比例、放大、适应窗口/1:1、信息。

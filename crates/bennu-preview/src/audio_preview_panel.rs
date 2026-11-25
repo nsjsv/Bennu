@@ -100,7 +100,12 @@ where
         if cover_edge >= COVER_MIN_EDGE {
             top = top.push(cover_art(input.cover, cover_edge));
         }
-        top = top.push(info_column(&input, playback, Horizontal::Left));
+        top = top.push(info_column(
+            input.path,
+            input.details,
+            playback,
+            Horizontal::Left,
+        ));
         // 歌词在信息右边，和信息平分剩下的宽度；高度就是上半部分的高度。
         if let Some(lyrics) = input.lyrics.filter(|_| top_height >= LYRIC_ROW_HEIGHT) {
             top = top.push(
@@ -140,7 +145,12 @@ where
             stacked = stacked.push(cover_art(input.cover, cover_edge));
         }
         stacked = stacked
-            .push(info_column(&input, playback, Horizontal::Center))
+            .push(info_column(
+                input.path,
+                input.details,
+                playback,
+                Horizontal::Center,
+            ))
             .push(transport);
         let cover_height = if show_cover {
             cover_edge + SECTION_GAP
@@ -192,18 +202,20 @@ fn cover_art<Message: 'static>(
         .into()
 }
 
-fn info_column<Message: 'static>(
-    input: &AudioPanelInput<'_>,
+/// 标题、歌手·专辑、参数，出状态时再加一行。窗口和侧边面板共用。
+pub(crate) fn info_column<Message: 'static>(
+    path: &Path,
+    details: &AudioPreviewDetails,
     playback: Option<&AudioPreviewPlayback>,
     align: Horizontal,
 ) -> Element<'static, Message> {
-    let tags = &input.details.probe.tags;
+    let tags = &details.probe.tags;
     let mut info = Column::new()
         .spacing(6)
         .width(Length::Fill)
         .align_x(align)
         .push(
-            readable_text(track_title(input.path, tags))
+            readable_text(track_title(path, tags))
                 .size(TITLE_SIZE)
                 .font(BOLD)
                 .align_x(align),
@@ -212,7 +224,7 @@ fn info_column<Message: 'static>(
         info = info.push(readable_text(subtitle).align_x(align));
     }
     info = info.push(
-        readable_text(file_summary(&input.details.probe.stream, input.details.len))
+        readable_text(file_summary(&details.probe.stream, details.len))
             .style(muted_text)
             .align_x(align),
     );
@@ -234,10 +246,10 @@ fn file_summary(stream: &AudioStreamFacts, len: u64) -> String {
     fact_line(facts)
 }
 
-/// 播放/暂停看按钮就知道；只有加载中和出错时多说一句。
+/// 播放/暂停看按钮就知道；只有出错时多说一句。打开声音输出那一下（通常一两百毫秒）不写：
+/// 多出一行再消失，整块会跳一下。
 fn status_line(playback: &AudioPreviewPlayback) -> Option<String> {
     match playback.status {
-        AudioPreviewPlaybackStatus::Loading => Some(tr!("Opening audio output...")),
         AudioPreviewPlaybackStatus::Error => Some(
             playback
                 .error
@@ -461,21 +473,35 @@ fn play_button<Message>(playback: Option<&AudioPreviewPlayback>) -> Element<'sta
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let status = playback.map(|playback| playback.status);
-    let icon = match status {
-        Some(AudioPreviewPlaybackStatus::Playing) => IconSymbol::Pause,
-        _ => IconSymbol::Play,
+    let icon = if playback.is_some_and(audio_is_starting_or_playing) {
+        IconSymbol::Pause
+    } else {
+        IconSymbol::Play
     };
-    let play = button(themed_icon(icon, IconTone::Normal, PLAY_ICON_EDGE))
+    button(themed_icon(icon, IconTone::Normal, PLAY_ICON_EDGE))
         .width(Length::Fixed(PLAY_BUTTON_EDGE))
         .height(Length::Fixed(PLAY_BUTTON_EDGE))
         .padding((PLAY_BUTTON_EDGE - PLAY_ICON_EDGE) / 2.0)
-        .style(icon_button_style);
-    if status == Some(AudioPreviewPlaybackStatus::Loading) {
-        play.into()
-    } else {
-        play.on_press(Message::from(PreviewMessage::AudioPreviewPlaybackToggled))
-            .into()
+        .style(icon_button_style)
+        .on_press(Message::from(PreviewMessage::AudioPreviewPlaybackToggled))
+        .into()
+}
+
+/// 按了播放、声音输出还在打开时按钮已经是暂停：不先变灰再变回来（闪一下）。这时再按，
+/// 引擎不理（`toggle_audio_preview_playback`）。
+pub(crate) fn audio_is_starting_or_playing(playback: &AudioPreviewPlayback) -> bool {
+    matches!(
+        playback.status,
+        AudioPreviewPlaybackStatus::Loading | AudioPreviewPlaybackStatus::Playing
+    )
+}
+
+/// 侧边面板的播完按钮只有图标，拿它当提示。
+pub(crate) fn audio_end_action_label(action: MediaEndAction) -> String {
+    match action {
+        MediaEndAction::Stop => tr!("Stop After Track"),
+        MediaEndAction::Repeat => tr!("Repeat Track"),
+        MediaEndAction::Next => tr!("Play Next Track"),
     }
 }
 
@@ -484,15 +510,10 @@ fn end_action_button<Message>(action: MediaEndAction) -> Element<'static, Messag
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let label = match action {
-        MediaEndAction::Stop => tr!("Stop After Track"),
-        MediaEndAction::Repeat => tr!("Repeat Track"),
-        MediaEndAction::Next => tr!("Play Next Track"),
-    };
     button(
         row![
             themed_icon(end_action_icon(action), IconTone::Normal, VOLUME_ICON_EDGE),
-            readable_text(label).style(muted_text),
+            readable_text(audio_end_action_label(action)).style(muted_text),
         ]
         .spacing(6)
         .align_y(Alignment::Center),

@@ -121,6 +121,14 @@ pub enum PreviewLoadSurface {
     RightDockedPanel,
 }
 
+impl PreviewLoadSurface {
+    /// 波形（含声谱图）、歌词、图片信息只有独立窗口画；侧边面板的会话不去读它们。
+    /// 按空格是一个新的窗口会话，会重新加载，到那时再读。
+    pub fn shows_media_extras(self) -> bool {
+        self == Self::StandaloneWindow
+    }
+}
+
 /// accept_preview / accept_animated_image_preview_loaded 的验收结论：
 /// ContentReady 表示内容已上屏（宿主需按原语义清除全局错误通知），
 /// NotDisplayed 表示未上屏（过期丢弃或错误态），宿主不动全局错误状态。
@@ -373,6 +381,7 @@ mod original_image;
 mod pointer;
 mod remote_cache;
 mod session;
+mod session_handoff;
 mod sqlite;
 #[cfg(test)]
 mod test_support;

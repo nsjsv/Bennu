@@ -69,7 +69,7 @@ where
 
 // 参数与 sqlite_preview_panel 同源（数据 + 状态 + 接线），保持镜像签名
 #[allow(clippy::too_many_arguments)]
-fn tables_tab<'a, Message>(
+pub(crate) fn tables_tab<'a, Message>(
     preview: &'a SqliteDatabasePreview,
     state: Option<&'a SqlitePreviewState>,
     tables_scroll: ScrollRegionWiring<'a, Message>,

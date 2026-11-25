@@ -304,6 +304,15 @@ where
 }
 
 /// 播完怎么办（和音频共用一个设置）：图标 + 小字，三种模式的图标不常见，光看图标认不出。
+/// 视频的说法是「单个循环 / 播下一个」；侧边面板的播完按钮拿它当提示。
+pub(crate) fn video_end_action_label(action: MediaEndAction) -> String {
+    match action {
+        MediaEndAction::Stop => tr!("Stop After Video"),
+        MediaEndAction::Repeat => tr!("Repeat Video"),
+        MediaEndAction::Next => tr!("Play Next Video"),
+    }
+}
+
 fn video_end_action_button<Message>(
     action: MediaEndAction,
     opacity: f32,
@@ -311,15 +320,11 @@ fn video_end_action_button<Message>(
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let label = match action {
-        MediaEndAction::Stop => tr!("Stop After Video"),
-        MediaEndAction::Repeat => tr!("Repeat Video"),
-        MediaEndAction::Next => tr!("Play Next Video"),
-    };
     button(
         row![
             faded_media_icon(end_action_icon(action), AUDIO_CONTROL_ICON_SIZE, opacity),
-            readable_text(label).style(move |theme| faded_media_text_style(theme, opacity)),
+            readable_text(video_end_action_label(action))
+                .style(move |theme| faded_media_text_style(theme, opacity)),
         ]
         .spacing(6)
         .align_y(Alignment::Center),

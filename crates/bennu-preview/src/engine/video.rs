@@ -388,6 +388,29 @@ impl super::PreviewEngine {
         })
     }
 
+    /// 会话从窗口还给侧边面板：在放的停在当前这一帧（面板里按播放接着放）；屏幕还没量好、
+    /// 量好就要开播的改回只显示静止画面。
+    pub(super) fn quiet_video_for_panel(&mut self) {
+        let Some(playback) = self.video_preview.as_mut() else {
+            return;
+        };
+        playback.opening = VideoOpening::ShowStill;
+        pause_video(playback);
+    }
+
+    /// 会话从侧边面板交给窗口：窗口一打开就播（和加载时一样），面板里已经在放的接着放；
+    /// 屏幕还没量好的，量好就播。
+    pub(super) fn play_video_in_window(&mut self) -> Task<PreviewMessage> {
+        let Some(playback) = self.video_preview.as_mut() else {
+            return Task::none();
+        };
+        playback.opening = VideoOpening::Play;
+        if playback.plan.is_none() || playback.status == VideoPreviewPlaybackStatus::Playing {
+            return Task::none();
+        }
+        self.toggle_video_preview_playback()
+    }
+
     pub(crate) fn clear_video_preview(&mut self) {
         if let Some(playback) = self.video_preview.take() {
             if let Some(runtime) = playback.audio_runtime() {

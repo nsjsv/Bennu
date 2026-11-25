@@ -319,6 +319,44 @@ impl super::PreviewEngine {
         start_audio_preview_at_command(path, from)
     }
 
+    /// 会话从窗口还给侧边面板：在放的停下、位置留着（面板里按播放接着放）；正在打开声音
+    /// 输出的不等它了，回到就绪——不然输出一开好面板里就自己响起来。
+    pub(super) fn quiet_audio_for_panel(&mut self) {
+        let Some(playback) = self.audio_preview.as_mut() else {
+            return;
+        };
+        match playback.status {
+            AudioPreviewPlaybackStatus::Playing => {
+                if let Some(runtime) = &playback.runtime {
+                    playback.position = runtime.position();
+                    runtime.pause();
+                    playback.status = AudioPreviewPlaybackStatus::Paused;
+                }
+            }
+            AudioPreviewPlaybackStatus::Loading => {
+                let path = playback.path.clone();
+                self.clear_audio_preview();
+                self.audio_preview = Some(AudioPreviewPlayback::ready(path));
+            }
+            _ => {}
+        }
+    }
+
+    /// 会话从侧边面板交给窗口：窗口一打开就播（和加载时一样），面板里已经在放的接着放。
+    pub(super) fn play_audio_in_window(&mut self) -> Task<PreviewMessage> {
+        let started = self.audio_preview.as_ref().is_some_and(|playback| {
+            matches!(
+                playback.status,
+                AudioPreviewPlaybackStatus::Playing | AudioPreviewPlaybackStatus::Loading
+            )
+        });
+        if started {
+            Task::none()
+        } else {
+            self.toggle_audio_preview_playback()
+        }
+    }
+
     pub(crate) fn clear_audio_preview(&mut self) {
         if let Some(mut playback) = self.audio_preview.take() {
             if let Some(runtime) = playback.runtime.take() {

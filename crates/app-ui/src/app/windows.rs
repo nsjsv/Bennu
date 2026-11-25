@@ -406,9 +406,14 @@ impl FileBrowser {
         }
     }
 
-    /// 宿主在预览窗口关闭时补引擎不持有的簿记：焦点收尾。
+    /// 宿主在预览窗口关闭时补引擎不持有的簿记：焦点收尾。窗口里的内容正是侧边面板要显示的
+    /// 那个时内容还给面板，不清空重读（见 `panel_takes_back_window_session`）。
     pub(super) fn close_preview_window(&mut self) -> Task<Message> {
-        let (closed_window, command) = self.preview_engine.close_preview_window();
+        let (closed_window, command) = if self.panel_takes_back_window_session() {
+            self.preview_engine.hand_session_to_panel()
+        } else {
+            self.preview_engine.close_preview_window()
+        };
         if let Some(window) = closed_window {
             self.clear_closed_window_focus(window);
         }

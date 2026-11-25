@@ -146,12 +146,20 @@ impl FileBrowser {
             return command.map(Message::Preview);
         }
         self.retract_global_error(GlobalErrorSource::Preview);
-        // 独立预览窗口一打开键盘就归预览内容（文本查看器、Markdown 渲染内容、音视频）；
-        // 右侧面板不抢，点一下内容才归它。
+        Task::batch([
+            command.map(Message::Preview),
+            self.preview_content_presented(on_network_mount),
+        ])
+    }
+
+    /// 内容出现时宿主补的两件；内容到了、面板的会话交给窗口时都走这里。独立预览窗口一打开
+    /// 键盘就归预览内容（文本查看器、Markdown 渲染内容、音视频），右侧面板不抢，点一下内容
+    /// 才归它。本地音频一打开就算波形；网络挂载上的要读完整个文件，等用户点「生成波形」
+    /// （侧边面板的会话不画波形，引擎不算）。
+    pub(super) fn preview_content_presented(&mut self, on_network_mount: bool) -> Task<Message> {
         let focus_viewer = self.preview_engine.preview_load_surface
             == bennu_preview::engine::PreviewLoadSurface::StandaloneWindow
             && self.preview_engine.preview_takes_keyboard();
-        // 本地音频一打开就算波形；网络挂载上的要读完整个文件，等用户点「生成波形」。
         let waveform = if on_network_mount {
             Task::none()
         } else {
@@ -162,10 +170,6 @@ impl FileBrowser {
         } else {
             Task::none()
         };
-        Task::batch([
-            command.map(Message::Preview),
-            waveform.map(Message::Preview),
-            focus,
-        ])
+        Task::batch([waveform.map(Message::Preview), focus])
     }
 }

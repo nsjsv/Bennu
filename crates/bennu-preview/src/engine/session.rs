@@ -69,10 +69,14 @@ impl super::PreviewEngine {
                                 path.clone(),
                                 details.probe.embedded_cover_stream,
                             ),
-                            load_audio_lyrics_command(
-                                path.clone(),
-                                details.probe.embedded_lyrics.clone(),
-                            ),
+                            if self.preview_load_surface.shows_media_extras() {
+                                load_audio_lyrics_command(
+                                    path.clone(),
+                                    details.probe.embedded_lyrics.clone(),
+                                )
+                            } else {
+                                Task::none()
+                            },
                         ])
                     }
                     PreviewContent::Video { path, details, .. } => {

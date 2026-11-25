@@ -120,20 +120,6 @@ fn an_original_nobody_asked_for_does_not_replace_the_shown_image() {
     assert_eq!(shown_pixel_width(&engine), 1600);
 }
 
-#[test]
-fn docked_image_controls_show_only_while_the_pointer_is_over_the_image() {
-    let mut engine = engine();
-    screen_sized_photo(&mut engine);
-    assert_eq!(engine.docked_panel_controls_opacity(), 0.0);
-    drop(engine.update_preview_image_viewport(
-        PreviewImageViewportMessage::PointerMoved(iced::Point::new(10.0, 10.0)),
-        PANEL,
-    ));
-    assert_eq!(engine.docked_panel_controls_opacity(), 1.0);
-    drop(engine.update_preview_image_viewport(PreviewImageViewportMessage::PointerLeft, PANEL));
-    assert_eq!(engine.docked_panel_controls_opacity(), 0.0);
-}
-
 /// 只拉大预览区域、不缩放：适应窗口的图跟着变大，同样的放大倍数要的像素超过了已解出的，
 /// 也要去要原图。区域没变时什么都不做（宿主每条消息后都会问一次）。
 #[test]

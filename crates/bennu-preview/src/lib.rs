@@ -107,6 +107,10 @@ pub mod animated_image_preview_panel;
 pub mod preview_tree_panel;
 // 预览主面板：按 PreviewState 内容分派到各分类型子面板。
 pub mod preview_panel;
+// 右侧停靠区的预览面板：同一份内容，窄栏自己的版式。
+mod docked_media_layout;
+mod docked_media_panel;
+pub mod docked_preview_panel;
 // 预览浮动窗口 chrome（悬浮控制层/固定按钮/窗口控制组机件）。
 pub mod preview_window_chrome;
 pub mod window_shell;

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{column, container, Space, Stack};
+use iced::widget::{column, container, Container, Space, Stack};
 use iced::{Alignment, Element, Length};
 
 use bennu_theme::preview_styles::{preview_media_style, preview_window_bottom_gradient_style};
@@ -34,26 +34,8 @@ pub(crate) fn animated_image_preview_panel<Message>(
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let (image_width, image_height) = image_preview_size(size, preview.width(), preview.height());
-    let mut frames = Stack::new()
-        .width(Length::Fixed(image_width))
-        .height(Length::Fixed(image_height));
-
-    if let Some(handle) = preview.previous_frame_handle() {
-        frames = frames.push(preview_image_frame(handle, image_width, image_height));
-    }
-
-    frames = frames.push(preview_image_frame(
-        preview.current_frame_handle(),
-        image_width,
-        image_height,
-    ));
-
-    let frame_view: Element<'static, Message> = container(frames)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
+    let image_width = image_preview_size(size, preview.width(), preview.height()).0;
+    let frame_view: Element<'static, Message> = animated_frames(preview, size)
         .style(preview_media_style)
         .into();
     let effective_opacity =
@@ -99,6 +81,33 @@ where
     }
 
     overlay.into()
+}
+
+/// 当前帧叠在上一帧上（换帧时不闪），按区域适应、居中；外面不带底色，窗口垫黑底、侧边面板不垫。
+pub(crate) fn animated_frames<Message>(
+    preview: &AnimatedImagePreview,
+    size: PreviewSize,
+) -> Container<'static, Message>
+where
+    Message: 'static,
+{
+    let (image_width, image_height) = image_preview_size(size, preview.width(), preview.height());
+    let mut frames = Stack::new()
+        .width(Length::Fixed(image_width))
+        .height(Length::Fixed(image_height));
+    if let Some(handle) = preview.previous_frame_handle() {
+        frames = frames.push(preview_image_frame(handle, image_width, image_height));
+    }
+    frames = frames.push(preview_image_frame(
+        preview.current_frame_handle(),
+        image_width,
+        image_height,
+    ));
+    container(frames)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
 }
 
 fn animated_image_controls<Message>(

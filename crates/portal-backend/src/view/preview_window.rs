@@ -42,7 +42,6 @@ pub(crate) fn preview_window_view(
         engine.text_preview_document.as_ref(),
         engine.sqlite_preview.as_ref(),
         engine.preview_size,
-        bennu_preview::engine::PreviewLoadSurface::StandaloneWindow,
         engine.image_view(),
         engine.audio_preview.as_ref(),
         engine.audio_analysis.as_ref(),

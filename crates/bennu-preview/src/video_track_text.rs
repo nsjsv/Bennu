@@ -18,6 +18,25 @@ pub(crate) fn video_info_rows(details: &VideoPreviewDetails) -> Vec<InfoRow> {
     rows
 }
 
+/// 侧边面板画面下面那一行：显示出来的宽高、编码、时长、大小；读不到的项不写。
+pub(crate) fn video_summary_facts(details: &VideoPreviewDetails) -> Vec<String> {
+    let mut facts = Vec::new();
+    if let Some(video) = &details.probe.video {
+        let (width, height) = video.display_size();
+        facts.push(format!(
+            "{} × {}",
+            width.round() as u32,
+            height.round() as u32
+        ));
+        facts.push(video_codec_name(&video.codec));
+    }
+    if let Some(duration) = details.probe.duration {
+        facts.push(format_duration(duration));
+    }
+    facts.push(format_file_size(details.len));
+    facts
+}
+
 /// 分辨率、帧率、时长、视频编码、码率、动态范围、各音轨、各字幕、容器；读不到的行不写。
 pub(crate) fn video_detail_rows(probe: &VideoProbe, subtitles: &[SubtitleChoice]) -> Vec<InfoRow> {
     let mut rows = Vec::new();

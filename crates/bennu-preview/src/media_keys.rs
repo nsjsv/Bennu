@@ -67,6 +67,47 @@ where
     })
 }
 
+/// 侧边面板的音视频：同一套键，只是没有信息层，I 不接。
+pub(crate) fn docked_media_keys<'a, Message>(content: Element<'a, Message>) -> Element<'a, Message>
+where
+    Message: 'a + Clone + From<PreviewMessage>,
+{
+    Element::new(MediaKeys {
+        content,
+        keymap: Box::new(|key, modifiers| {
+            docked_media_key_command(key, modifiers).map(PreviewMessage::MediaKey)
+        }),
+        wheel: None,
+    })
+}
+
+/// 侧边面板的图片：同一套键，只是没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
+pub(crate) fn docked_image_keys<'a, Message>(content: Element<'a, Message>) -> Element<'a, Message>
+where
+    Message: 'a + Clone + From<PreviewMessage>,
+{
+    Element::new(MediaKeys {
+        content,
+        keymap: Box::new(docked_image_key_message),
+        wheel: None,
+    })
+}
+
+fn docked_media_key_command(
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+) -> Option<MediaKeyCommand> {
+    media_key_command(key, modifiers).filter(|command| *command != MediaKeyCommand::ToggleInfo)
+}
+
+fn docked_image_key_message(
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+) -> Option<PreviewMessage> {
+    image_key_message(key, modifiers)
+        .filter(|message| !matches!(message, PreviewMessage::ImageInfoToggled))
+}
+
 /// 文档：+/-/0（带不带 Ctrl 都行）缩放，Ctrl+滚轮缩放，PageUp/PageDown/Home/End 翻页，
 /// Ctrl+F 搜索、F3/Shift+F3 下一处/上一处、Ctrl+C 复制选中的文字。
 pub(crate) fn document_keys<'a, Message>(content: Element<'a, Message>) -> Element<'a, Message>
@@ -538,6 +579,25 @@ mod tests {
             keyboard::Modifiers::CTRL
         )
         .is_none());
+    }
+
+    #[test]
+    fn the_side_panel_has_no_info_key() {
+        let none = keyboard::Modifiers::empty();
+        let info = keyboard::Key::Character("i".into());
+        assert_eq!(docked_media_key_command(&info, none), None);
+        assert!(docked_image_key_message(&info, none).is_none());
+        // 其余的键和窗口一样。
+        assert_eq!(
+            docked_media_key_command(&named(Named::Enter), none),
+            Some(MediaKeyCommand::TogglePlayback)
+        );
+        assert!(matches!(
+            docked_image_key_message(&keyboard::Key::Character("+".into()), none),
+            Some(PreviewMessage::PreviewImageViewport(
+                PreviewImageViewportMessage::ZoomedIn
+            ))
+        ));
     }
 
     #[test]

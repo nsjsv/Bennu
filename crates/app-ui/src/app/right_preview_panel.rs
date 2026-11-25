@@ -91,6 +91,41 @@ impl FileBrowser {
                 .is_some_and(|(path, _)| engine.preview_shown_path.as_deref() == Some(path))
     }
 
+    /// 面板正显示着共用会话里的内容：栏里显示着预览面板，内容就是面板自己的目标。
+    fn panel_shows_the_session(&self) -> bool {
+        self.right_dock.layout().shows(DockPanel::Preview)
+            && self.right_preview_panel_shows_preview()
+    }
+
+    /// 空格要预览的正是面板正显示着的条目（还没有窗口）：会话原样交给窗口，不重读——重读时
+    /// 面板会闪一下「加载中」，在放的音乐也会从头开始。内容还没就绪时返回 None，照常加载。
+    pub(super) fn hand_panel_session_to_window(&mut self) -> Option<Task<Message>> {
+        let path = self.tab().selected.clone()?;
+        if self.preview_engine.preview_window.is_some()
+            || !self.panel_shows_the_session()
+            || self.preview_engine.preview_shown_path.as_deref() != Some(path.as_path())
+        {
+            return None;
+        }
+        let handed_over = self.preview_engine.hand_session_to_window()?;
+        let on_network_mount = self.path_is_remote_mount(&path);
+        Some(Task::batch([
+            handed_over.map(Message::Preview),
+            self.preview_content_presented(on_network_mount),
+        ]))
+    }
+
+    /// 关窗口时内容已就绪、正是面板要显示的：内容还给面板（声音停下），不清空重读。还在加载、
+    /// 出错的照旧清空，由面板按自己的规则重新加载（窗口里的出错会关窗口，面板要的是能重试的错误）。
+    pub(super) fn panel_takes_back_window_session(&self) -> bool {
+        self.preview_engine.preview_window.is_some()
+            && matches!(
+                self.preview_engine.preview,
+                Some(crate::model::PreviewState::Ready(_))
+            )
+            && self.panel_shows_the_session()
+    }
+
     /// 预览内容只有一份，空格打开的独立窗口和右侧预览面板共用。窗口开着时它归窗口：面板不换
     /// 目标、不清空，悬停也不碰它。否则面板照选中项改它，窗口里的内容就被一起换掉——选中的是
     /// 文件夹时面板要显示空态，会把窗口里的文件夹预览清掉。窗口关了才归面板。
@@ -112,29 +147,27 @@ impl FileBrowser {
         PreviewSize { width, height }
     }
 
-    /// 面板内容:无预览状态时显示空态;有则复用独立窗口的渲染管线,
-    /// 仅把视口尺寸换成面板自己的估算值。控件透明度归属预览窗口的指针跟踪状态,
-    /// 面板会话等不到窗口底部的悬停显隐事件,透明度改由引擎按面板规则给
-    /// (音视频/动图全显,图片指针在图上才显)。
+    /// 面板内容：没有可画的内容时是空态，有就按侧边自己的版式画（和空格窗口看同一份内容）。
     pub(crate) fn right_preview_panel_content(&self) -> Element<'_, Message> {
         let preview_engine = &self.preview_engine;
-        if !self.right_preview_panel_shows_preview() {
+        let Some(preview) = preview_engine
+            .preview
+            .as_ref()
+            .filter(|_| self.right_preview_panel_shows_preview())
+        else {
             return container_centered(bennu_preview::panel_text::readable_text(tr!(
                 "Select an item to preview"
             )));
-        }
-        crate::view::view_preview_window(
-            preview_engine.preview.as_ref(),
+        };
+        crate::view::view_docked_preview(
+            preview,
             preview_engine.text_preview_document.as_ref(),
             preview_engine.sqlite_preview.as_ref(),
             self.right_preview_panel_viewport(),
-            PreviewLoadSurface::RightDockedPanel,
             preview_engine.image_view(),
             preview_engine.audio_preview.as_ref(),
-            preview_engine.audio_analysis.as_ref(),
             preview_engine.video_preview.as_ref(),
             preview_engine.media_settings,
-            preview_engine.docked_panel_controls_opacity(),
             self.operation_progress_animation_frame,
             self.user_config.text_preview_view,
             bennu_preview::text_highlight::HighlightPalette::for_theme(
@@ -530,5 +563,67 @@ mod tests {
         );
         assert!(browser.preview_engine.preview_window.is_some());
         assert_eq!(browser.preview_engine.preview_shown_path, Some(path));
+    }
+
+    /// 面板正显示着选中的文件，按空格把这份内容交给窗口，不重读（重读时面板闪一下「加载中」）；
+    /// 再按空格关窗口，内容还给面板，面板也不重读。
+    #[test]
+    fn space_hands_the_shown_item_to_the_window_and_back_without_reloading() {
+        let path = PathBuf::from("/workspace/bundle.7z");
+        let mut browser = panel_open_browser();
+        browser.tab_mut().entries = vec![test_file_entry(&path)].into();
+        browser.tab_mut().selected = Some(path.clone());
+        browser.preview_engine.preview_shown_path = Some(path.clone());
+        browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::ToolRequired {
+            path: path.clone(),
+            tool: file_core::ExternalTool::SevenZip,
+        }));
+        let still_ready = |browser: &FileBrowser| {
+            matches!(
+                browser.preview_engine.preview,
+                Some(PreviewState::Ready(PreviewContent::ToolRequired { .. }))
+            )
+        };
+
+        drop(browser.request_preview());
+        drop(browser.sync_right_dock_panels());
+        assert!(still_ready(&browser));
+        assert!(browser.preview_engine.preview_window.is_some());
+        assert_eq!(
+            browser.preview_engine.preview_load_surface,
+            PreviewLoadSurface::StandaloneWindow
+        );
+        assert!(browser.right_preview_panel_shows_preview());
+
+        drop(browser.request_preview());
+        drop(browser.sync_right_dock_panels());
+        assert!(still_ready(&browser));
+        assert!(browser.preview_engine.preview_window.is_none());
+        assert_eq!(
+            browser.preview_engine.preview_load_surface,
+            PreviewLoadSurface::RightDockedPanel
+        );
+        assert_eq!(browser.preview_engine.preview_shown_path, Some(path));
+    }
+
+    /// 面板没显示（栏藏着）时手里的旧内容不算数：空格照常重新加载。
+    #[test]
+    fn space_reloads_when_the_panel_is_not_showing() {
+        let path = PathBuf::from("/workspace/bundle.7z");
+        let mut browser = panel_open_browser();
+        browser.tab_mut().entries = vec![test_file_entry(&path)].into();
+        browser.tab_mut().selected = Some(path.clone());
+        browser.preview_engine.preview_shown_path = Some(path.clone());
+        browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::ToolRequired {
+            path,
+            tool: file_core::ExternalTool::SevenZip,
+        }));
+        browser.right_dock.toggle_visible();
+
+        drop(browser.request_preview());
+        assert!(!matches!(
+            browser.preview_engine.preview,
+            Some(PreviewState::Ready(_))
+        ));
     }
 }

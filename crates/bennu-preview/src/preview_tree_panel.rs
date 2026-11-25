@@ -8,7 +8,6 @@ use std::ops::Range;
 use iced::widget::{column, container, mouse_area, row, text, Column, Space};
 use iced::{Alignment, Element, Length};
 
-use crate::engine::PreviewLoadSurface;
 use crate::entry_icons::preview_entry_icon_symbol;
 use crate::folder_preview::{
     FolderNode, FolderPreview, FolderPreviewMessage, FolderRow, FolderUsage,
@@ -45,12 +44,11 @@ const TREE_DATE_WIDTH: f32 = 112.0;
 const TREE_DATE_MIN_PANEL_WIDTH: f32 = 520.0;
 
 /// 文件夹：底下一行总计（全部层，边算边更新）；行上文件显示大小，子文件夹显示里面
-/// 总大小（算完前空着）；点箭头展开收起，点行选中，双击打开。键盘只在独立预览窗口
-/// 里接——右侧面板的方向键归主列表。
+/// 总大小（算完前空着）；点箭头展开收起，点行选中，双击打开。只在独立预览窗口里出现
+/// （侧边面板不预览文件夹），键盘归它。
 pub(crate) fn folder_preview_panel<Message>(
     folder: &FolderPreview,
     size: PreviewSize,
-    surface: PreviewLoadSurface,
     scroll: ScrollRegionWiring<'static, Message>,
 ) -> Element<'static, Message>
 where
@@ -80,10 +78,7 @@ where
         .push(summary_row(folder_summary_text(folder.summary())))
         .spacing(6)
         .into();
-    match surface {
-        PreviewLoadSurface::StandaloneWindow => folder_keys(panel, scroll_region_id),
-        PreviewLoadSurface::RightDockedPanel => panel,
-    }
+    folder_keys(panel, scroll_region_id)
 }
 
 /// 「120 个文件 · 8 个文件夹 · 共 2.3 GiB」；还在算时前面写「正在计算」，有读不了的写「≥」。

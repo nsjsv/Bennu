@@ -354,19 +354,6 @@ impl PreviewEngine {
         )
     }
 
-    /// 右侧面板里的媒体控件：音视频、动图一直显示（面板收不到窗口底部的悬停）；图片只在
-    /// 指针在图上时显示，不一直挡着图。
-    pub fn docked_panel_controls_opacity(&self) -> f32 {
-        match self.preview.as_ref() {
-            Some(PreviewState::Ready(PreviewContent::Image(_)))
-                if self.preview_image_viewport.pointer.is_none() =>
-            {
-                0.0
-            }
-            _ => 1.0,
-        }
-    }
-
     pub(super) fn preview_window_has_bottom_media_controls(&self) -> bool {
         match self.preview.as_ref() {
             Some(PreviewState::Ready(PreviewContent::Video { .. })) => true,
@@ -456,13 +443,19 @@ impl PreviewEngine {
     pub fn close_preview_window(&mut self) -> (Option<Id>, Task<PreviewMessage>) {
         // 先复位固定，保证 clear_preview 的固定守卫不会跳过内容清理。
         self.preview_window_pinned = false;
+        self.preview_shown_path = None;
+        self.clear_preview();
+        self.dismiss_preview_window()
+    }
+
+    /// 窗口自己的状态复位（固定、信息层、窗口全屏、底部控件），取走窗口；内容归调用方处理。
+    pub(super) fn dismiss_preview_window(&mut self) -> (Option<Id>, Task<PreviewMessage>) {
+        self.preview_window_pinned = false;
         self.image_info_visible = false;
         if self.video_fullscreen == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow) {
             self.video_fullscreen = None;
             self.fullscreen_idle = super::video_fullscreen::FullscreenIdle::default();
         }
-        self.preview_shown_path = None;
-        self.clear_preview();
         self.pending_preview_resize = None;
         self.preview_window_pointer_y = None;
         self.cancel_preview_window_initial_controls_hide();

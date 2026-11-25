@@ -17,7 +17,7 @@ impl super::PreviewEngine {
 
     /// 信息层开着、显示的这张还没读过就去读。
     pub(crate) fn request_image_info(&mut self) -> Task<PreviewMessage> {
-        if !self.image_info_visible {
+        if !self.image_info_visible || !self.preview_load_surface.shows_media_extras() {
             return Task::none();
         }
         let Some(PreviewState::Ready(PreviewContent::Image(content))) = &self.preview else {
@@ -69,8 +69,8 @@ mod tests {
     use crate::engine::{PreviewEngine, PreviewLoadSurface};
     use crate::preview::{ImageInfo, ImagePreviewContent, PreviewContent, PreviewState};
 
-    fn engine_showing(path: &str) -> PreviewEngine {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    fn engine_showing(surface: PreviewLoadSurface, path: &str) -> PreviewEngine {
+        let mut engine = test_engine(surface);
         engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
             ImagePreviewContent::OriginalSvg {
                 path: PathBuf::from(path),
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn info_shows_only_for_the_image_it_was_read_from() {
-        let mut engine = engine_showing("/workspace/a.svg");
+        let mut engine = engine_showing(PreviewLoadSurface::StandaloneWindow, "/workspace/a.svg");
         assert_eq!(engine.toggle_image_info().units(), 1);
         drop(engine.accept_image_info(info("/workspace/other.svg")));
         assert!(engine.visible_image_info().is_none());
@@ -105,5 +105,13 @@ mod tests {
         assert_eq!(engine.request_image_info().units(), 0);
         drop(engine.toggle_image_info());
         assert!(engine.visible_image_info().is_none());
+    }
+
+    #[test]
+    fn the_side_panel_never_reads_image_info() {
+        // 信息层是窗口里按 I 打开的，开着时侧边看图也不去读文件头。
+        let mut engine = engine_showing(PreviewLoadSurface::RightDockedPanel, "/workspace/a.svg");
+        engine.image_info_visible = true;
+        assert_eq!(engine.request_image_info().units(), 0);
     }
 }

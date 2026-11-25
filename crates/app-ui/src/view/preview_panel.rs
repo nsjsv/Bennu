@@ -1,4 +1,5 @@
-//! 预览窗口宿主适配层：面板本体已下沉 `bennu_preview::preview_panel`，
+//! 预览窗口与右侧停靠区预览面板的宿主适配层：面板本体已下沉 `bennu_preview::preview_panel`
+//! 与 `bennu_preview::docked_preview_panel`，
 //! 这里只负责把宿主专属词汇与滚动管线接线拼装后注入——查看器实例化
 //! （渲染器敏感部件）、SQLite 标签行（segmented_choice_row 是设置窗口
 //! 共用词汇，5a 结论留 app-ui）、SQLite 拖选结束事件、smooth-scroll 与
@@ -28,7 +29,6 @@ pub(crate) fn view_preview_window<'a>(
     text_preview_document: Option<&'a TextPreviewDocument>,
     sqlite_preview_state: Option<&'a SqlitePreviewState>,
     size: PreviewSize,
-    surface: bennu_preview::engine::PreviewLoadSurface,
     image_view: bennu_preview::preview::ImageView<'a>,
     audio_preview: Option<&'a AudioPreviewPlayback>,
     audio_analysis: Option<&'a bennu_preview::preview::AudioAnalysis>,
@@ -44,7 +44,6 @@ pub(crate) fn view_preview_window<'a>(
         text_preview_document,
         sqlite_preview_state,
         size,
-        surface,
         image_view,
         audio_preview,
         audio_analysis,
@@ -61,20 +60,68 @@ pub(crate) fn view_preview_window<'a>(
         sqlite_data_scroll_wiring(),
         text_view,
         palette,
-        // 查看器是渲染器敏感部件（Paragraph 泛型），宿主实例化注入；它自己就是滚动区，
-        // 滚轮惯性在它自己里面推进，部件 id 用来让宿主的跳转操作找到它。
-        move |document: &TextPreviewDocument, view| {
-            text_preview_viewer(
-                document,
-                view,
-                palette,
-                smooth_scroll_id(&ScrollbarRegion::TextPreview),
-                |event| Message::from(PreviewMessage::TextViewer(event)),
-            )
-        },
+        plain_text_viewer(palette),
         sqlite_tabs_row(sqlite_preview_state),
         || Message::DragSelectionFinished,
     )
+}
+
+/// 右侧停靠区的预览面板：窄栏自己的版式（见 `bennu_preview::docked_preview_panel`）。
+/// 只在面板真有内容可画时调用；四周留白在这里加，和 `right_preview_panel_viewport` 扣掉的是同一圈。
+pub(crate) fn view_docked_preview<'a>(
+    preview: &'a PreviewState,
+    text_preview_document: Option<&'a TextPreviewDocument>,
+    sqlite_preview_state: Option<&'a SqlitePreviewState>,
+    size: PreviewSize,
+    image_view: bennu_preview::preview::ImageView<'a>,
+    audio_preview: Option<&'a AudioPreviewPlayback>,
+    video_preview: Option<&'a VideoPreviewPlayback>,
+    media_settings: bennu_preview::preview_config::MediaPlaybackSettings,
+    operation_progress_animation_frame: u8,
+    text_view: TextViewSettings,
+    palette: HighlightPalette,
+) -> Element<'a, Message> {
+    let content = bennu_preview::docked_preview_panel::view_docked_preview(
+        preview,
+        text_preview_document,
+        sqlite_preview_state,
+        size,
+        image_view,
+        audio_preview,
+        video_preview,
+        media_settings,
+        operation_progress_animation_frame,
+        archive_scroll_wiring(),
+        document_scroll_wiring(Some(preview)),
+        markdown_scroll_wiring(),
+        sqlite_tables_scroll_wiring(),
+        sqlite_data_scroll_wiring(),
+        text_view,
+        palette,
+        plain_text_viewer(palette),
+        || Message::DragSelectionFinished,
+    );
+    iced::widget::container(content)
+        .padding(crate::app::right_preview_panel::PANEL_CONTENT_PADDING)
+        .width(iced::Length::Fill)
+        .height(iced::Length::Fill)
+        .into()
+}
+
+// 查看器是渲染器敏感部件（Paragraph 泛型），宿主实例化注入；它自己就是滚动区，
+// 滚轮惯性在它自己里面推进，部件 id 用来让宿主的跳转操作找到它。
+fn plain_text_viewer<'a>(
+    palette: HighlightPalette,
+) -> impl Fn(&'a TextPreviewDocument, TextViewSettings) -> Element<'a, Message> + 'a {
+    move |document, view| {
+        text_preview_viewer(
+            document,
+            view,
+            palette,
+            smooth_scroll_id(&ScrollbarRegion::TextPreview),
+            |event| Message::from(PreviewMessage::TextViewer(event)),
+        )
+    }
 }
 
 // SQLite 标签行：segmented_choice_row 是设置窗口共用词汇（5a 结论：

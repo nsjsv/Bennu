@@ -18,6 +18,7 @@ use crate::audio_preview_panel::{audio_preview_panel, AudioPanelInput};
 use crate::document_preview_panel::document_preview_panel;
 use crate::engine::SqlitePreviewState;
 use crate::image_preview_panel::image_preview_panel;
+use crate::loading_hint::loading_hint;
 use crate::media_keys::{image_keys, media_keys};
 use crate::operation_progress::remote_preview_download_panel;
 use crate::panel_text::readable_text;
@@ -27,6 +28,7 @@ use crate::preview::{AudioAnalysis, AudioPreviewPlayback, ImageView};
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_config::MediaPlaybackSettings;
 use crate::preview_message::PreviewMessage;
+use crate::preview_reveal::{preview_reveal, RevealPhase};
 use crate::preview_surface::preview_surface;
 use crate::preview_tree_panel::{archive_preview_panel, folder_preview_panel};
 use crate::scroll_wiring::ScrollRegionWiring;
@@ -127,6 +129,7 @@ fn preview_panel<'a, Message>(
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
+    let phase = RevealPhase::of(preview, &image_view);
     let panel: Element<'a, Message> = match preview {
         // 连着看图时上一张垫着，新图第一帧到了才换（不闪「加载中」）。
         PreviewState::Loading(_) => match image_view.loading_backdrop {
@@ -140,7 +143,7 @@ where
                 None,
                 None,
             )),
-            None => column![readable_text(tr!("Loading preview..."))].into(),
+            None => loading_hint(),
         },
         PreviewState::DownloadingRemoteFile(download) => {
             remote_preview_download_panel(download, operation_progress_animation_frame).into()
@@ -220,7 +223,7 @@ where
         PreviewState::ImageError { path, error } => image_error_panel(path, error),
     };
 
-    preview_surface(panel)
+    preview_surface(preview_reveal(phase, panel))
 }
 
 /// 图片读不出来：说明加「重试」。

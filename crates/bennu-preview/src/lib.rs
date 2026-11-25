@@ -83,6 +83,10 @@ pub mod text_preview_panel;
 pub mod media_controls;
 // 预览面板外层 surface（背景容器与滚动区高度下限）。
 pub mod preview_surface;
+// 换文件时内容淡入、加载久了才显出「加载中」（转圈 + 灰字）。
+mod loading_hint;
+mod preview_reveal;
+mod shimmer_text;
 // 静态图片预览面板（缩略图/光栅/SVG）与缩放平移媒体区。
 mod checkerboard;
 mod image_info_text;

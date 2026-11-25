@@ -2,17 +2,16 @@
 //! 画面上不盖东西，音视频的控件在画面下面，窗口才有的东西（缩放浮条、信息层、状态栏、
 //! SQL 查询、波形、歌词）不画。四周留白和尺寸估算归宿主（`PreviewSize` 已经扣掉了留白）。
 
-use bennu_localization::tr;
-use iced::widget::{container, Space};
-use iced::{Element, Length};
+use iced::widget::Space;
+use iced::Element;
 
 use crate::animated_image_preview_panel::animated_frames;
 use crate::docked_media_panel::{docked_audio_panel, docked_video_panel};
 use crate::document_preview_panel::docked_document_panel;
 use crate::engine::SqlitePreviewState;
 use crate::image_preview_panel::docked_image_panel;
+use crate::loading_hint::loading_hint;
 use crate::operation_progress::remote_preview_download_panel;
-use crate::panel_text::readable_text;
 use crate::preview::{
     AudioPreviewPlayback, ImageView, PreviewContent, PreviewSize, PreviewState,
     VideoPreviewPlayback,
@@ -20,6 +19,7 @@ use crate::preview::{
 use crate::preview_config::MediaPlaybackSettings;
 use crate::preview_message::PreviewMessage;
 use crate::preview_panel::{image_error_panel, preview_error_panel, tool_required_panel};
+use crate::preview_reveal::{preview_reveal, RevealPhase};
 use crate::preview_tree_panel::archive_preview_panel;
 use crate::scroll_wiring::ScrollRegionWiring;
 use crate::sqlite_preview_panel::tables_tab;
@@ -62,13 +62,12 @@ where
             image_view.zoom_tiles,
         )
     };
-    match preview {
+    let phase = RevealPhase::of(preview, &image_view);
+    let panel: Element<'a, Message> = match preview {
         // 连着看图时上一张垫着，新图第一帧到了才换（不闪「加载中」）。
         PreviewState::Loading(_) => match image_view.loading_backdrop {
             Some(backdrop) => image(backdrop),
-            None => container(readable_text(tr!("Loading preview...")))
-                .center(Length::Fill)
-                .into(),
+            None => loading_hint(),
         },
         PreviewState::DownloadingRemoteFile(download) => {
             remote_preview_download_panel(download, operation_progress_animation_frame).into()
@@ -118,5 +117,6 @@ where
         }
         PreviewState::Error(error) => preview_error_panel(error.clone(), None),
         PreviewState::ImageError { path, error } => image_error_panel(path, error),
-    }
+    };
+    preview_reveal(phase, panel)
 }

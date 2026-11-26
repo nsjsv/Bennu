@@ -42,6 +42,15 @@ impl CompletedPathMigration {
             destination,
         }
     }
+
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    /// 只在原来的目录里改了名，上级目录没变。
+    pub fn renames_in_place(&self) -> bool {
+        self.source.parent() == self.destination.parent()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,6 +357,16 @@ pub fn path_after_completed_migrations(
         .unwrap_or_else(|| original_path.to_path_buf())
 }
 
+/// 这批改动会不会改掉 `path`：它自己或它的某一级上级正是被搬走的源。
+pub fn completed_migrations_change_path(
+    path: &Path,
+    migrations: &[CompletedPathMigration],
+) -> bool {
+    migrations
+        .iter()
+        .any(|migration| path.starts_with(&migration.source))
+}
+
 pub fn completed_migrations_touch_directory_tree(
     directory: &Path,
     migrations: &[CompletedPathMigration],
@@ -358,32 +377,25 @@ pub fn completed_migrations_touch_directory_tree(
     })
 }
 
-pub fn completed_migrations_cross_directory_tree_boundary(
-    directory: &Path,
-    migrations: &[CompletedPathMigration],
-) -> bool {
-    migrations.iter().any(|migration| {
-        let source_is_inside = migration.source.strip_prefix(directory).is_ok();
-        let destination_is_inside = migration.destination.strip_prefix(directory).is_ok();
-        source_is_inside != destination_is_inside
-    })
-}
-
-pub fn completed_migrations_leave_directory_tree(
-    directory: &Path,
-    migrations: &[CompletedPathMigration],
-) -> bool {
-    migrations.iter().any(|migration| {
-        migration.source.strip_prefix(directory).is_ok()
-            && migration.destination.strip_prefix(directory).is_err()
-    })
-}
-
-pub fn completed_migrations_have_source_in_directory_tree(
-    directory: &Path,
-    migrations: &[CompletedPathMigration],
-) -> bool {
+/// 从 `directory` 这棵树里移到树外的源路径。`directory` 自己被移走时它也在里面，
+/// 那是整棵树换了地方，调用方要另算。
+pub fn completed_migrations_leaving_directory_tree<'a>(
+    directory: &'a Path,
+    migrations: &'a [CompletedPathMigration],
+) -> impl Iterator<Item = &'a Path> {
     migrations
         .iter()
-        .any(|migration| migration.source.strip_prefix(directory).is_ok())
+        .filter(move |migration| {
+            migration.source.starts_with(directory) && !migration.destination.starts_with(directory)
+        })
+        .map(|migration| migration.source.as_path())
+}
+
+pub fn completed_migrations_move_within_directory_tree(
+    directory: &Path,
+    migrations: &[CompletedPathMigration],
+) -> bool {
+    migrations.iter().any(|migration| {
+        migration.source.starts_with(directory) && migration.destination.starts_with(directory)
+    })
 }

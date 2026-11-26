@@ -9,9 +9,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::{
-    completed_migrations_have_source_in_directory_tree, completed_migrations_leave_directory_tree,
-    completed_migrations_touch_directory_tree, path_after_completed_migrations,
-    CompletedPathMigration,
+    completed_migrations_change_path, completed_migrations_leaving_directory_tree,
+    completed_migrations_move_within_directory_tree, completed_migrations_touch_directory_tree,
+    path_after_completed_migrations, CompletedPathMigration,
 };
 
 use super::path_migration::{
@@ -250,17 +250,18 @@ pub(crate) struct BrowserPane {
 }
 
 /// 标签迁移路径后对窗格层面的影响，由窗格对其活动标签落实。
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct TabMigrationEffect {
     load_interrupted: bool,
     cached_tree: CachedTreeEffect,
+    /// 移出这棵树的源路径：窗格按目录记的多栏滚动位置跟着丢。
+    departed: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum CachedTreeEffect {
     #[default]
     Kept,
-    Invalidated,
     PathsMigrated,
 }
 
@@ -355,9 +356,12 @@ impl BrowserPane {
         if active_effect.load_interrupted {
             self.cancel_current_directory_load();
         }
+        for departed in &active_effect.departed {
+            self.column_viewports
+                .retain(|directory, _| !directory.starts_with(departed));
+        }
         match active_effect.cached_tree {
             CachedTreeEffect::Kept => {}
-            CachedTreeEffect::Invalidated => self.reset_directory_view(),
             CachedTreeEffect::PathsMigrated => {
                 if let Some(placeholder) = &mut self.directory_loading_placeholder {
                     for placeholder_entry in &mut placeholder.entries {
@@ -684,34 +688,52 @@ impl BrowserTab {
         let directory_was_migrated = migrated_directory != original_directory;
         let directory_tree_was_touched =
             completed_migrations_touch_directory_tree(&original_directory, migrations);
-        let migration_left_directory_tree =
-            completed_migrations_leave_directory_tree(&original_directory, migrations);
-        let migration_has_source_in_directory_tree =
-            completed_migrations_have_source_in_directory_tree(&original_directory, migrations);
+        // 移出这棵树的条目在这里和被删掉一样，只丢它们自己的子树。整棵树作废会让剩下的
+        // 条目也空着等重扫，列表先闪一下「没有项目」。树本身被搬走时路径整体跟着改，不算移出。
+        let departed = if directory_was_migrated {
+            Vec::new()
+        } else {
+            completed_migrations_leaving_directory_tree(&original_directory, migrations)
+                .map(Path::to_path_buf)
+                .collect::<Vec<_>>()
+        };
+        for path in &departed {
+            self.discard_unavailable_directory_subtree(path);
+        }
+        let paths_moved_with_tree = directory_was_migrated
+            || completed_migrations_move_within_directory_tree(&original_directory, migrations);
 
         self.location = BrowserLocation::Directory(migrated_directory);
-        let cached_tree = if !directory_was_migrated && migration_left_directory_tree {
-            self.invalidate_cached_directory_tree();
-            CachedTreeEffect::Invalidated
-        } else if directory_was_migrated || migration_has_source_in_directory_tree {
+        let cached_tree = if paths_moved_with_tree {
             self.migrate_cached_directory_tree_paths(migrations);
             CachedTreeEffect::PathsMigrated
         } else {
             CachedTreeEffect::Kept
         };
         TabMigrationEffect {
-            load_interrupted: directory_was_migrated || directory_tree_was_touched,
+            // 列表已经读完时没有扫描可打断；它的扫描记录和令牌还管着增量与补文件信息。
+            load_interrupted: directory_was_migrated
+                || (directory_tree_was_touched && self.directory_collection_phase.scan_in_flight()),
             cached_tree,
+            departed,
         }
     }
 
     fn migrate_cached_directory_tree_paths(&mut self, migrations: &[CompletedPathMigration]) {
-        detach_directory_discovery(
-            self.entries.make_mut().as_mut_slice(),
-            &mut self.directory_discovery,
-            &mut self.directory_order_phase,
-        );
-        migrate_directory_entries(self.entries.make_mut().as_mut_slice(), migrations);
+        // 增量已经把改名、移走写进扫描记录时这里没有路径要改，记录要留着：丢了它，
+        // 这个目录下一次变化就只能整个重扫。
+        if self
+            .entries
+            .iter()
+            .any(|entry| completed_migrations_change_path(entry.path(), migrations))
+        {
+            detach_directory_discovery(
+                self.entries.make_mut().as_mut_slice(),
+                &mut self.directory_discovery,
+                &mut self.directory_order_phase,
+            );
+            migrate_directory_entries(self.entries.make_mut().as_mut_slice(), migrations);
+        }
         migrate_optional_path(&mut self.selected, migrations);
         migrate_path_set(&mut self.selected_paths, migrations);
         migrate_optional_path(&mut self.selection_anchor, migrations);
@@ -732,14 +754,20 @@ impl BrowserTab {
     }
 
     fn discard_unavailable_directory_subtree(&mut self, unavailable_directory: &Path) {
-        detach_directory_discovery(
-            self.entries.make_mut().as_mut_slice(),
-            &mut self.directory_discovery,
-            &mut self.directory_order_phase,
-        );
-        self.entries
-            .make_mut()
-            .retain(|entry| !entry.path().starts_with(unavailable_directory));
+        if self
+            .entries
+            .iter()
+            .any(|entry| entry.path().starts_with(unavailable_directory))
+        {
+            detach_directory_discovery(
+                self.entries.make_mut().as_mut_slice(),
+                &mut self.directory_discovery,
+                &mut self.directory_order_phase,
+            );
+            self.entries
+                .make_mut()
+                .retain(|entry| !entry.path().starts_with(unavailable_directory));
+        }
         retain_optional_path_outside_subtree(&mut self.selected, unavailable_directory);
         self.selected_paths
             .retain(|path| !path.starts_with(unavailable_directory));

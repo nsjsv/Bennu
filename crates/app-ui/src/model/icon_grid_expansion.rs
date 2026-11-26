@@ -3,10 +3,7 @@ use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, FileKind};
 
-use file_operations::{
-    completed_migrations_cross_directory_tree_boundary, path_after_completed_migrations,
-    CompletedPathMigration,
-};
+use file_operations::{path_after_completed_migrations, CompletedPathMigration};
 
 use super::path_migration::migrate_directory_entries;
 use super::{
@@ -640,13 +637,31 @@ impl IconGridExpansionState {
         let original_current_dir = self.context.current_dir.clone();
         let migrated_current_dir =
             path_after_completed_migrations(&original_current_dir, migrations);
-        let current_dir_was_migrated = migrated_current_dir != original_current_dir;
-        if !current_dir_was_migrated
-            && completed_migrations_cross_directory_tree_boundary(&original_current_dir, migrations)
-        {
-            self.cancel_all_loads();
-            return IconGridExpansionMigration::Invalidated;
-        }
+        let mut renamed_in_place = Vec::new();
+        let migrations = if migrated_current_dir == original_current_dir {
+            // 换了上级目录的条目离开了原来那一格：同被删掉一样只拿掉它自己展开的子树，
+            // 留在格子里的旧条目和新位置都由那里的监听重读补上。整个展开作废会让所有展开的
+            // 文件夹一起收起；只有展开的顶层文件夹自己被搬走时才这样。
+            let mut moved_away = Vec::new();
+            for migration in migrations {
+                if migration.renames_in_place() {
+                    renamed_in_place.push(migration.clone());
+                } else {
+                    moved_away.push(migration.source().to_path_buf());
+                }
+            }
+            if self.reconcile_removed_paths(&moved_away)
+                == IconGridRemovedPathReconciliation::RootRemoved
+            {
+                return IconGridExpansionMigration::Invalidated;
+            }
+            if renamed_in_place.is_empty() {
+                return IconGridExpansionMigration::Retained;
+            }
+            renamed_in_place.as_slice()
+        } else {
+            migrations
+        };
 
         self.context.current_dir = migrated_current_dir;
         self.root_path = path_after_completed_migrations(&self.root_path, migrations);

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use file_core::{DirectoryDiscovery, DirectoryEntry};
 
 use super::{DirectoryOrderPhase, ExpandedDirectory, ExpandedDirectoryStatus};
-use file_operations::{path_after_completed_migrations, CompletedPathMigration};
+use file_operations::{
+    completed_migrations_change_path, path_after_completed_migrations, CompletedPathMigration,
+};
 
 pub(super) fn migrate_directory_entries(
     entries: &mut [DirectoryEntry],
@@ -89,6 +91,16 @@ pub(super) fn migrate_expanded_directories(
     *directories = directories
         .drain()
         .filter_map(|(path, mut directory)| {
+            // 路径一条都没变的展开目录原样留着：取消它的加载、丢掉扫描记录只会让它
+            // 下一次变化退回整目录重扫。
+            if !completed_migrations_change_path(&path, migrations)
+                && !directory
+                    .entries
+                    .iter()
+                    .any(|entry| completed_migrations_change_path(entry.path(), migrations))
+            {
+                return Some((path, directory));
+            }
             if let Some(cancellation) = directory.load_cancel.take() {
                 cancellation.cancel();
             }

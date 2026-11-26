@@ -288,8 +288,9 @@ fn latest_sibling_click_replaces_pending_child_intent() {
     );
 }
 
+/// 等着展开的子文件夹被搬到别的文件夹下：它不再是这一格的子目录，等待作废，其余展开留着。
 #[test]
-fn pending_child_migration_must_preserve_direct_parent_identity() {
+fn pending_child_moved_to_another_folder_is_dropped() {
     let mut state = state_with_root();
     assert!(state.insert_directory(
         anchor("/workspace/root", "/workspace/root/alpha", 0),
@@ -303,8 +304,10 @@ fn pending_child_migration_must_preserve_direct_parent_identity() {
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),
-        IconGridExpansionMigration::Invalidated,
+        IconGridExpansionMigration::Retained,
     );
+    assert!(state.pending_child(Path::new("/workspace/root")).is_none());
+    assert!(state.directory(Path::new("/workspace/root")).is_some());
 }
 
 #[test]
@@ -453,9 +456,52 @@ fn successful_removal_prunes_affected_branch_and_preserves_root() {
     assert!(state.directory(Path::new("/workspace/root")).is_some());
 }
 
+/// 条目移进、移出当前文件夹或在展开的文件夹之间挪：只拿掉离开的那一格子树，其余展开都留着；
+/// 留下的格子不改路径（格子里的旧条目等那里的监听重读）。
 #[test]
-fn cross_panel_path_migration_invalidates_expansion() {
+fn entries_moved_between_folders_keep_the_rest_expanded() {
     let mut state = state_with_root();
+    assert!(state.insert_directory(
+        anchor("/workspace/root", "/workspace/root/alpha", 0),
+        loaded(vec![entry(
+            "/workspace/root/alpha/report.txt",
+            FileKind::File,
+        )]),
+    ));
+    let migrations = [
+        CompletedPathMigration::new(
+            PathBuf::from("/workspace/root/alpha/report.txt"),
+            PathBuf::from("/elsewhere/report.txt"),
+        ),
+        CompletedPathMigration::new(
+            PathBuf::from("/elsewhere/incoming.txt"),
+            PathBuf::from("/workspace/root/incoming.txt"),
+        ),
+        CompletedPathMigration::new(
+            PathBuf::from("/workspace/root/beta"),
+            PathBuf::from("/workspace/root/alpha/beta"),
+        ),
+    ];
+
+    assert_eq!(
+        state.migrate_completed_paths(&migrations),
+        IconGridExpansionMigration::Retained,
+    );
+    assert_eq!(state.root_path(), Path::new("/workspace/root"));
+    assert!(state.directory(Path::new("/workspace/root")).is_some());
+    assert!(state
+        .directory(Path::new("/workspace/root/alpha"))
+        .is_some());
+}
+
+/// 展开的子文件夹本身被搬到别的文件夹下：只收它这一格，顶层展开留着。
+#[test]
+fn expanded_child_moved_to_another_folder_drops_only_its_branch() {
+    let mut state = state_with_root();
+    assert!(state.insert_directory(
+        anchor("/workspace/root", "/workspace/root/alpha", 0),
+        loaded(Vec::new()),
+    ));
     let migrations = [CompletedPathMigration::new(
         PathBuf::from("/workspace/root/alpha"),
         PathBuf::from("/workspace/other/alpha"),
@@ -463,8 +509,12 @@ fn cross_panel_path_migration_invalidates_expansion() {
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),
-        IconGridExpansionMigration::Invalidated,
+        IconGridExpansionMigration::Retained,
     );
+    assert!(state
+        .directory(Path::new("/workspace/root/alpha"))
+        .is_none());
+    assert!(state.directory(Path::new("/workspace/root")).is_some());
 }
 
 #[test]

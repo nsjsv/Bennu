@@ -53,6 +53,7 @@ fn sidebar_data() -> PickerSidebarData {
     PickerSidebarData {
         locations: vec![home_location()],
         connections: vec![saved_connection("nas")],
+        unsaved_connections: Vec::new(),
         devices: vec![unmounted_device("udisk")],
         provider_failures: Vec::new(),
     }

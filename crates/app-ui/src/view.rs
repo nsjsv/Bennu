@@ -9,6 +9,7 @@ mod archive_creation;
 mod archive_extraction;
 mod archive_member_password;
 mod encrypted_unlock;
+mod network_address;
 mod space_shortage;
 mod auxiliary_window_layout;
 mod batch_rename;
@@ -126,6 +127,7 @@ use archive_creation::archive_creation_panel;
 use archive_extraction::archive_extraction_panel;
 use archive_member_password::archive_member_password_panel;
 use encrypted_unlock::encrypted_unlock_panel;
+use network_address::network_address_panel;
 use space_shortage::space_shortage_panel;
 use batch_rename::batch_rename_panel;
 use bennu_preview::window_shell::{single_window, split_window, HeaderBar, SplitPane};
@@ -334,6 +336,13 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
             element: archive_member_password_panel(member_password),
+            placement: FloatingPlacement::Center,
+            captures_pointer: true,
+        });
+    } else if let Some(open) = &browser.network_address {
+        floating_input = BrowserFloatingInput::Modal;
+        floating.push(FloatingContent {
+            element: network_address_panel(open),
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });

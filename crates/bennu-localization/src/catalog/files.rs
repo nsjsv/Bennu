@@ -15,6 +15,16 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Safely Remove", "安全移除"),
     ("Connect", "连接"),
     ("Disconnect", "断开连接"),
+    ("Save to Network", "保存到「网络」"),
+    // 地址栏里打的网络地址
+    ("Connect to %1", "连接到 %1"),
+    ("Connecting to %1...", "正在连接 %1..."),
+    ("Domain", "域"),
+    ("Connect Anonymously", "匿名连接"),
+    (
+        "The user name or password was not accepted.",
+        "用户名或密码不对。"
+    ),
     ("Add Network Connection", "添加网络连接"),
     ("Edit Network Connection", "编辑网络连接"),
     ("Connect Network Location", "连接网络位置"),

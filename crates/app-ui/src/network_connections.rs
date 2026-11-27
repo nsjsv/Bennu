@@ -10,7 +10,7 @@ use iced::Point;
 #[derive(Debug, Clone)]
 pub(crate) enum NetworkConnectionMessage {
     AddRequested,
-    MountStatesLoaded(Result<Vec<(NetworkConnectionId, NetworkMountState)>, String>),
+    MountStatesLoaded(Result<desktop_linux::NetworkMounts, String>),
     Hovered(NetworkConnectionId),
     HoverCleared(NetworkConnectionId),
     Pressed(NetworkConnectionId),
@@ -31,6 +31,11 @@ pub(crate) enum NetworkConnectionMessage {
         Result<MountedNetworkConnection, String>,
     ),
     UnmountFinished(NetworkConnection, Result<(), String>),
+    /// 连着、但没保存的位置：右键菜单里断开、保存。
+    UnsavedRightClicked(desktop_linux::MountedNetworkLocation),
+    UnsavedDisconnectRequested(desktop_linux::NetworkLocation),
+    UnsavedDisconnected(Result<(), String>),
+    UnsavedSaveRequested(desktop_linux::MountedNetworkLocation),
     EditorProtocolSelected(NetworkProtocol),
     EditorLabelChanged(String),
     EditorUriChanged(String),
@@ -148,6 +153,8 @@ impl NetworkConnectionEditorState {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NetworkConnectionState {
     pub(crate) entries: Vec<SidebarNetworkConnectionEntry>,
+    /// 连着、但不在保存的连接里的位置（地址栏里连的、别的程序连的）：连着时才显示。
+    pub(crate) unsaved: Vec<desktop_linux::MountedNetworkLocation>,
     pub(crate) unavailable: Option<String>,
     pub(crate) pending_actions: BTreeSet<NetworkConnectionId>,
 }
@@ -169,6 +176,7 @@ impl NetworkConnectionState {
                 .into_iter()
                 .map(SidebarNetworkConnectionEntry::new)
                 .collect(),
+            unsaved: Vec::new(),
             unavailable: None,
             pending_actions: BTreeSet::new(),
         }

@@ -176,8 +176,13 @@ fn append_sidebar_network_connections<'a>(
     for connection in &browser.network_connections.entries {
         sidebar = sidebar.push(sidebar_network_connection_item(browser, connection));
     }
+    for mounted in &browser.network_connections.unsaved {
+        sidebar = sidebar.push(sidebar_unsaved_network_location_item(browser, mounted));
+    }
 
-    if browser.network_connections.entries.is_empty() {
+    if browser.network_connections.entries.is_empty()
+        && browser.network_connections.unsaved.is_empty()
+    {
         sidebar = sidebar.push(sidebar_message_row(tr!("No saved connections")));
     } else if browser.network_connections.unavailable.is_some() {
         sidebar = sidebar.push(sidebar_message_row(tr!("Network status unavailable")));
@@ -475,6 +480,62 @@ fn sidebar_network_connection_item<'a>(
         ))
         .on_right_press(Message::NetworkConnection(
             NetworkConnectionMessage::RightClicked(connection.id().clone()),
+        ))
+        .on_release(Message::DragSelectionFinished)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
+}
+
+/// 连着、但没保存的网络位置（地址栏里连的、别的程序连的）：断开就不显示了。
+fn sidebar_unsaved_network_location_item<'a>(
+    browser: &'a FileBrowser,
+    mounted: &'a desktop_linux::MountedNetworkLocation,
+) -> Element<'a, Message> {
+    let selected = browser
+        .tab()
+        .current_directory()
+        .is_some_and(|directory| directory.starts_with(&mounted.path));
+    let presentation = if selected {
+        SidebarPresentation::Selected
+    } else if browser.hovered_sidebar.as_deref() == Some(mounted.path.as_path()) {
+        SidebarPresentation::Hovered
+    } else {
+        SidebarPresentation::Normal
+    };
+    let tone = if selected {
+        IconTone::Selected
+    } else {
+        IconTone::Normal
+    };
+    let label = sidebar_status_label(
+        IconSymbol::Link,
+        mounted.label.clone(),
+        mounted.location.uri.clone(),
+        true,
+        false,
+        tone,
+    );
+    let item_container = container(label)
+        .padding([0.0, SIDEBAR_ROW_PADDING_X])
+        .height(Length::Fixed(SIDEBAR_ROW_HEIGHT))
+        .align_y(Vertical::Center)
+        .width(Length::Fill);
+    let item_container = match presentation {
+        SidebarPresentation::Selected => item_container.style(selected_sidebar_item_style),
+        SidebarPresentation::Hovered => item_container.style(hovered_sidebar_item_style),
+        SidebarPresentation::Normal => item_container,
+    };
+
+    mouse_area(item_container)
+        .on_enter(Message::SidebarHovered(mounted.path.clone()))
+        .on_exit(Message::SidebarHoverCleared(mounted.path.clone()))
+        .on_middle_press(Message::OpenDirectoryFromMiddleClick(
+            browser.active_pane_id(),
+            mounted.path.clone(),
+        ))
+        .on_press(Message::NavigateTo(mounted.path.clone()))
+        .on_right_press(Message::NetworkConnection(
+            NetworkConnectionMessage::UnsavedRightClicked(mounted.clone()),
         ))
         .on_release(Message::DragSelectionFinished)
         .interaction(iced::mouse::Interaction::Pointer)

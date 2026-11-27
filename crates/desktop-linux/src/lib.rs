@@ -43,10 +43,12 @@ pub use file_manager_activation::{
     FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
 pub use network_mounts::{
-    load_network_mount_states, mount_network_connection, mount_network_connection_with_credentials,
-    unmount_network_connection, validate_network_connection_uri, MountedNetworkConnection,
-    NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkMountError,
-    NetworkMountState, NetworkProtocol,
+    load_mounted_network_locations, load_network_mounts, mount_network_connection,
+    mount_network_connection_with_credentials, mount_network_location, unmount_network_connection,
+    unmount_network_location, validate_network_connection_uri, LoginPrompt, MountAnswers,
+    MountLogin, MountQuestion, MountedNetworkConnection, MountedNetworkLocation, NetworkConnection,
+    NetworkConnectionId, NetworkLocation, NetworkMountCredentials, NetworkMountError,
+    NetworkMountState, NetworkMounts, NetworkProtocol, QuestionAnswer,
 };
 pub use network_secrets::{
     clear_network_connection_credentials, lookup_network_connection_credentials,

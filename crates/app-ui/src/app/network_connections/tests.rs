@@ -808,3 +808,26 @@ fn connections_saved_elsewhere_keep_the_mount_state_of_the_same_connection() {
         NetworkMountState::Disconnected
     ));
 }
+
+/// 连着、但没保存的位置：右键「保存到网络」后变成侧栏里保存的连接，名字用挂载的名字。
+#[test]
+fn saving_an_unsaved_location_adds_it_to_the_saved_connections() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    let mounted = desktop_linux::MountedNetworkLocation {
+        location: desktop_linux::NetworkLocation::parse("smb://nas/movies").unwrap(),
+        label: "movies on nas".to_owned(),
+        path: std::path::PathBuf::from("/run/user/1000/gvfs/smb-share:server=nas,share=movies"),
+        default_uri: "smb://nas/movies/".to_owned(),
+    };
+    browser.network_connections.unsaved = vec![mounted.clone()];
+
+    drop(browser.update(Message::NetworkConnection(
+        NetworkConnectionMessage::UnsavedSaveRequested(mounted),
+    )));
+
+    let saved = browser.network_connections.connections();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].uri, "smb://nas/movies");
+    assert_eq!(saved[0].label, "movies on nas");
+    assert_eq!(browser.user_config.network_connections.len(), 1);
+}

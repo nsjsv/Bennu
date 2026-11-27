@@ -1,5 +1,5 @@
 use desktop_linux::{
-    clear_network_connection_credentials, load_network_mount_states,
+    clear_network_connection_credentials, load_network_mounts,
     lookup_network_connection_credentials, mount_network_connection_with_credentials,
     store_network_connection_credentials, unmount_network_connection, NetworkConnection,
     NetworkMountCredentials,
@@ -14,7 +14,7 @@ use crate::network_connections::{
 pub(crate) fn network_mount_states_command(connections: Vec<NetworkConnection>) -> Task<Message> {
     Task::perform(
         async move {
-            load_network_mount_states(connections)
+            load_network_mounts(connections)
                 .await
                 .map_err(|error| error.to_string())
         },
@@ -120,5 +120,47 @@ pub(crate) fn network_connection_unmount_command(connection: NetworkConnection) 
                 outcome,
             ))
         },
+    )
+}
+
+/// 断开连着、但没保存的网络位置。
+pub(crate) fn network_location_unmount_command(
+    location: desktop_linux::NetworkLocation,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            desktop_linux::unmount_network_location(location)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |outcome| {
+            Message::NetworkConnection(NetworkConnectionMessage::UnsavedDisconnected(outcome))
+        },
+    )
+}
+
+/// 地址栏里打的网络地址：挂载。没回答的提问（要登录、问问题）交回界面去问。
+pub(crate) fn network_address_mount_command(
+    attempt: u64,
+    location: desktop_linux::NetworkLocation,
+    answers: desktop_linux::MountAnswers,
+) -> Task<Message> {
+    use crate::app::network_address::{NetworkAddressFailure, NetworkAddressMessage};
+    use desktop_linux::NetworkMountError;
+    Task::perform(
+        async move {
+            desktop_linux::mount_network_location(location, answers)
+                .await
+                .map_err(|error| match error {
+                    NetworkMountError::LoginRequired { prompt, .. } => {
+                        NetworkAddressFailure::Login(prompt)
+                    }
+                    NetworkMountError::QuestionAsked { question, .. } => {
+                        NetworkAddressFailure::Question(question)
+                    }
+                    error => NetworkAddressFailure::Failed(error.to_string()),
+                })
+        },
+        move |outcome| Message::NetworkAddress(NetworkAddressMessage::Mounted(attempt, outcome)),
     )
 }

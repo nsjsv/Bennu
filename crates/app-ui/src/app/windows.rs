@@ -629,6 +629,12 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
+        // 关掉网络地址的框：不再等这次连接（它在后台连上了也不打开）。
+        if self.network_address.is_some() {
+            self.network_address = None;
+            return Some(Task::none());
+        }
+
         // 关掉「空间不够」框等于取消那个任务：它还停着等回答。
         if self.space_shortage.is_some() {
             return Some(

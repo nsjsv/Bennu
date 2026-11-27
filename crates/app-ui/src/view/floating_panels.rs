@@ -284,6 +284,35 @@ pub(super) fn context_menu_panel<'a>(
             root: right_dock_menu_panel(menu),
             submenu: None,
         },
+        ContextMenuState::UnsavedNetworkLocation(menu) => ContextMenuPanels {
+            root: container(
+                column![
+                    menu_button(
+                        IconSymbol::Close,
+                        tr!("Disconnect"),
+                        Message::NetworkConnection(
+                            crate::network_connections::NetworkConnectionMessage::UnsavedDisconnectRequested(
+                                menu.mounted.location.clone(),
+                            ),
+                        ),
+                    ),
+                    menu_button(
+                        IconSymbol::Bookmark,
+                        tr!("Save to Network"),
+                        Message::NetworkConnection(
+                            crate::network_connections::NetworkConnectionMessage::UnsavedSaveRequested(
+                            menu.mounted.clone(),
+                        )),
+                    ),
+                ]
+                .spacing(2),
+            )
+            .padding(8)
+            .width(Length::Fixed(190.0))
+            .style(context_menu_style)
+            .into(),
+            submenu: None,
+        },
         ContextMenuState::SmartFolder(menu) => ContextMenuPanels {
             root: container(menu_button(
                 IconSymbol::Trash,

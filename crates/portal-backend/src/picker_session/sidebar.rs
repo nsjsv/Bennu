@@ -16,9 +16,9 @@ use bennu_sidebar::{
     SidebarNetworkConnectionEntry, DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
-    load_network_mount_states, load_storage_devices, NetworkConnection, NetworkConnectionId,
-    NetworkMountState, PassphraseRetention, StorageDeviceId, StorageDeviceProviderFailure,
-    UnlockedStorageDevice,
+    load_network_mounts, load_storage_devices, MountedNetworkLocation, NetworkConnection,
+    NetworkConnectionId, NetworkMountState, PassphraseRetention, StorageDeviceId,
+    StorageDeviceProviderFailure, UnlockedStorageDevice,
 };
 
 use super::{PickerLocation, PickerSession, SessionEffect};
@@ -37,6 +37,8 @@ pub(crate) enum SidebarEntryId {
 pub(crate) struct PickerSidebarState {
     pub(crate) locations: Vec<SidebarLocation>,
     pub(crate) connections: Vec<SidebarNetworkConnectionEntry>,
+    /// 连着、但不在保存的连接里的网络位置。
+    pub(crate) unsaved_connections: Vec<MountedNetworkLocation>,
     pub(crate) devices: Vec<SidebarDeviceEntry>,
     pub(crate) provider_failures: Vec<StorageDeviceProviderFailure>,
     /// 挂载进行中的设备（防重入：busy 期间同条目点击忽略）。
@@ -55,6 +57,7 @@ impl Default for PickerSidebarState {
         Self {
             locations: Vec::new(),
             connections: Vec::new(),
+            unsaved_connections: Vec::new(),
             devices: Vec::new(),
             provider_failures: Vec::new(),
             mounting_devices: HashSet::new(),
@@ -71,6 +74,8 @@ impl Default for PickerSidebarState {
 pub(crate) struct PickerSidebarData {
     pub(crate) locations: Vec<SidebarLocation>,
     pub(crate) connections: Vec<SidebarNetworkConnectionEntry>,
+    /// 连着、但不在保存的连接里的网络位置：点开就进去。
+    pub(crate) unsaved_connections: Vec<MountedNetworkLocation>,
     pub(crate) devices: Vec<SidebarDeviceEntry>,
     pub(crate) provider_failures: Vec<StorageDeviceProviderFailure>,
 }
@@ -94,7 +99,7 @@ pub(crate) async fn load_sidebar_data() -> PickerSidebarData {
         .into_iter()
         .map(SidebarNetworkConnectionEntry::new)
         .collect();
-    let mount_states = load_network_mount_states(
+    let mounts = load_network_mounts(
         connections
             .iter()
             .map(|entry| entry.connection.clone())
@@ -103,7 +108,8 @@ pub(crate) async fn load_sidebar_data() -> PickerSidebarData {
     .await
     .unwrap_or_default();
     for entry in &mut connections {
-        if let Some((_, state)) = mount_states
+        if let Some((_, state)) = mounts
+            .states
             .iter()
             .find(|(id, _)| id == &entry.connection.id)
         {
@@ -115,6 +121,7 @@ pub(crate) async fn load_sidebar_data() -> PickerSidebarData {
     PickerSidebarData {
         locations,
         connections,
+        unsaved_connections: mounts.unsaved,
         devices: snapshot
             .devices
             .into_iter()
@@ -157,6 +164,7 @@ impl PickerSession {
     pub(crate) fn accept_sidebar_data(&mut self, data: PickerSidebarData) -> SessionEffect {
         self.sidebar.locations = data.locations;
         self.sidebar.connections = data.connections;
+        self.sidebar.unsaved_connections = data.unsaved_connections;
         self.sidebar.devices = data.devices;
         self.sidebar.provider_failures = data.provider_failures;
         // 侧栏内容高度骤变：核实滚动条溢出。

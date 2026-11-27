@@ -60,9 +60,10 @@ mod list_directory_summary;
 pub(crate) use list_directory_summary::load_list_directory_summary_command;
 mod network_connections;
 pub(crate) use network_connections::{
-    network_connection_credentials_clear_command, network_connection_credentials_lookup_command,
-    network_connection_credentials_store_command, network_connection_mount_command,
-    network_connection_unmount_command, network_mount_states_command,
+    network_address_mount_command, network_connection_credentials_clear_command,
+    network_connection_credentials_lookup_command, network_connection_credentials_store_command,
+    network_connection_mount_command, network_connection_unmount_command,
+    network_location_unmount_command, network_mount_states_command,
 };
 mod preview;
 pub(crate) use preview::{

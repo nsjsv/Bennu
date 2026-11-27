@@ -1,5 +1,9 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::*;
 use gio::glib::prelude::ToValue;
+use gio::prelude::{MountOperationExt, ObjectExt};
 use tempfile::tempdir;
 
 fn connection(protocol: NetworkProtocol, uri: &str) -> NetworkConnection {
@@ -141,14 +145,12 @@ fn rejects_unsupported_or_password_network_uris() {
 fn sftp_mounted_uri_matches_host_and_user_without_remote_path() {
     let connection = connection(NetworkProtocol::Sftp, "sftp://ym@server/srv/share");
 
-    assert!(network_connection_matches_mounted_uri(
-        &connection,
-        "sftp://ym@server/"
-    ));
-    assert!(!network_connection_matches_mounted_uri(
-        &connection,
-        "sftp://other@server/"
-    ));
+    assert!(connection
+        .location()
+        .matches_mounted_uri("sftp://ym@server/"));
+    assert!(!connection
+        .location()
+        .matches_mounted_uri("sftp://other@server/"));
 }
 
 #[test]
@@ -170,22 +172,13 @@ fn ftp_and_nfs_connections_validate_and_match_their_server_mount() {
 
     // 这两种也是整台服务器挂成一个挂载：同一台机器、同一个用户就算连上了。
     let ftp = connection(NetworkProtocol::Ftp, "ftp://user@files/pub/docs");
-    assert!(network_connection_matches_mounted_uri(
-        &ftp,
-        "ftp://user@files/"
-    ));
-    assert!(!network_connection_matches_mounted_uri(
-        &ftp,
-        "ftp://other@files/"
-    ));
-    assert!(!network_connection_matches_mounted_uri(
-        &ftp,
-        "sftp://user@files/"
-    ));
+    assert!(ftp.location().matches_mounted_uri("ftp://user@files/"));
+    assert!(!ftp.location().matches_mounted_uri("ftp://other@files/"));
+    assert!(!ftp.location().matches_mounted_uri("sftp://user@files/"));
     let nfs = connection(NetworkProtocol::Nfs, "nfs://nas/export/media");
-    assert!(network_connection_matches_mounted_uri(&nfs, "nfs://nas/"));
-    assert!(is_supported_network_uri("ftps://files/"));
-    assert!(is_supported_network_uri("nfs://nas/export"));
+    assert!(nfs.location().matches_mounted_uri("nfs://nas/"));
+    assert!(NetworkLocation::parse("ftps://files/").is_ok());
+    assert!(NetworkLocation::parse("nfs://nas/export").is_ok());
 }
 
 #[test]
@@ -203,72 +196,183 @@ fn every_protocol_round_trips_through_its_config_value() {
     }
 }
 
-fn credentials() -> NetworkMountCredentials {
-    NetworkMountCredentials::new(Some("ym".to_owned()), "secret-password")
+fn user_login() -> MountLogin {
+    MountLogin::User {
+        username: Some("ym".to_owned()),
+        domain: None,
+        password: "secret-password".to_owned(),
+        retention: PassphraseRetention::Forget,
+    }
+}
+
+use super::answers::{login_reply, mount_operation, LoginReply, UnansweredPrompt};
+
+fn provided(
+    reply: LoginReply,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    bool,
+    gio::PasswordSave,
+) {
+    match reply {
+        LoginReply::Provide {
+            username,
+            domain,
+            password,
+            anonymous,
+            save,
+        } => (username, domain, password, anonymous, save),
+        LoginReply::Decline(prompt) => panic!("declined: {prompt:?}"),
+    }
 }
 
 #[test]
-fn password_answer_fills_only_what_gvfs_asks_for() {
+fn login_reply_fills_only_what_gvfs_asks_for() {
     let all = gio::AskPasswordFlags::NEED_USERNAME
         | gio::AskPasswordFlags::NEED_DOMAIN
         | gio::AskPasswordFlags::NEED_PASSWORD;
-    // SMB 问域时接受服务端给的默认域（原先往 gio 标准输入写空行）。
+    // SMB 问域时用服务端给的默认域。
     assert_eq!(
-        password_answer(Some(&credentials()), false, "guest", "WORKGROUP", all),
-        PasswordAnswer::Provide {
-            username: Some("ym".to_owned()),
-            domain: Some("WORKGROUP".to_owned()),
-            password: Some("secret-password".to_owned()),
-        }
-    );
-    assert_eq!(
-        password_answer(
-            Some(&credentials()),
+        provided(login_reply(
+            Some(&user_login()),
             false,
+            "",
             "guest",
             "WORKGROUP",
-            gio::AskPasswordFlags::NEED_PASSWORD
-        ),
-        PasswordAnswer::Provide {
-            username: None,
-            domain: None,
-            password: Some("secret-password".to_owned()),
+            all
+        )),
+        (
+            Some("ym".to_owned()),
+            Some("WORKGROUP".to_owned()),
+            Some("secret-password".to_owned()),
+            false,
+            gio::PasswordSave::Never
+        )
+    );
+    let only_password = provided(login_reply(
+        Some(&user_login()),
+        false,
+        "",
+        "guest",
+        "WORKGROUP",
+        gio::AskPasswordFlags::NEED_PASSWORD,
+    ));
+    assert_eq!(only_password.0, None);
+    assert_eq!(only_password.1, None);
+    let without_username = MountLogin::User {
+        username: None,
+        domain: None,
+        password: "secret-password".to_owned(),
+        retention: PassphraseRetention::Forget,
+    };
+    assert_eq!(
+        provided(login_reply(
+            Some(&without_username),
+            false,
+            "",
+            "guest",
+            "",
+            all
+        ))
+        .0,
+        Some("guest".to_owned())
+    );
+}
+
+#[test]
+fn a_remembered_password_is_handed_to_the_keyring_only_where_saving_is_supported() {
+    let remember = MountLogin::User {
+        username: Some("ym".to_owned()),
+        domain: None,
+        password: "secret-password".to_owned(),
+        retention: PassphraseRetention::Remember,
+    };
+    let flags = gio::AskPasswordFlags::NEED_PASSWORD;
+    assert_eq!(
+        provided(login_reply(Some(&remember), false, "", "", "", flags)).4,
+        gio::PasswordSave::Never
+    );
+    assert_eq!(
+        provided(login_reply(
+            Some(&remember),
+            false,
+            "",
+            "",
+            "",
+            flags | gio::AskPasswordFlags::SAVING_SUPPORTED
+        ))
+        .4,
+        gio::PasswordSave::Permanently
+    );
+}
+
+#[test]
+fn anonymous_login_is_used_only_where_the_server_allows_it() {
+    let flags = gio::AskPasswordFlags::NEED_PASSWORD;
+    assert!(matches!(
+        login_reply(Some(&MountLogin::Anonymous), false, "", "", "", flags),
+        LoginReply::Decline(prompt) if !prompt.anonymous_supported
+    ));
+    assert!(
+        provided(login_reply(
+            Some(&MountLogin::Anonymous),
+            false,
+            "",
+            "",
+            "",
+            flags | gio::AskPasswordFlags::ANONYMOUS_SUPPORTED
+        ))
+        .3
+    );
+}
+
+#[test]
+fn without_an_answer_the_login_prompt_goes_back_to_the_user() {
+    let flags = gio::AskPasswordFlags::NEED_USERNAME
+        | gio::AskPasswordFlags::NEED_PASSWORD
+        | gio::AskPasswordFlags::ANONYMOUS_SUPPORTED;
+    let LoginReply::Decline(prompt) = login_reply(
+        None,
+        false,
+        "Password required for share photos",
+        "guest",
+        "WG",
+        flags,
+    ) else {
+        panic!("nothing to answer with");
+    };
+    assert_eq!(
+        prompt,
+        LoginPrompt {
+            message: "Password required for share photos".to_owned(),
+            default_user: "guest".to_owned(),
+            default_domain: "WG".to_owned(),
+            needs_username: true,
+            needs_domain: false,
+            anonymous_supported: true,
+            saving_supported: false,
+            rejected: false,
         }
     );
-    let without_username = NetworkMountCredentials::new(None, "secret-password");
+    // 给过一次又问：刚给的被拒了。
     assert!(matches!(
-        password_answer(Some(&without_username), false, "guest", "", all),
-        PasswordAnswer::Provide { username: Some(username), .. } if username == "guest"
+        login_reply(Some(&user_login()), true, "", "", "", flags),
+        LoginReply::Decline(prompt) if prompt.rejected
     ));
 }
 
 #[test]
-fn password_is_answered_once_and_never_without_credentials() {
-    let flags = gio::AskPasswordFlags::NEED_PASSWORD;
-    assert_eq!(
-        password_answer(Some(&credentials()), true, "", "", flags),
-        PasswordAnswer::Decline
+fn mount_operation_answers_the_first_login_request_and_declines_the_rest() {
+    let unanswered = Rc::new(RefCell::new(None));
+    let operation = mount_operation(
+        MountAnswers {
+            login: Some(user_login()),
+            question: None,
+        },
+        unanswered.clone(),
     );
-    assert_eq!(
-        password_answer(None, false, "", "", flags),
-        PasswordAnswer::Decline
-    );
-    assert_eq!(
-        password_answer(
-            Some(&NetworkMountCredentials::new(Some("ym".to_owned()), "")),
-            false,
-            "",
-            "",
-            flags
-        ),
-        PasswordAnswer::Decline
-    );
-}
-
-#[test]
-fn mount_operation_answers_the_first_password_request_and_declines_the_rest() {
-    let declined = Rc::new(RefCell::new(None));
-    let operation = mount_operation(Some(credentials()), declined.clone());
     let replies = Rc::new(RefCell::new(Vec::new()));
     let recorded = replies.clone();
     operation.connect_reply(move |_, result| recorded.borrow_mut().push(result));
@@ -286,7 +390,7 @@ fn mount_operation_answers_the_first_password_request_and_declines_the_rest() {
 
     ask();
     assert_eq!(operation.password().as_deref(), Some("secret-password"));
-    assert_eq!(*declined.borrow(), None);
+    assert_eq!(*unanswered.borrow(), None);
     ask();
 
     assert_eq!(
@@ -296,32 +400,62 @@ fn mount_operation_answers_the_first_password_request_and_declines_the_rest() {
             gio::MountOperationResult::Aborted
         ]
     );
-    assert_eq!(*declined.borrow(), Some(DeclinedPrompt::Password));
+    assert!(matches!(
+        &*unanswered.borrow(),
+        Some(UnansweredPrompt::Login(prompt)) if prompt.rejected
+    ));
 }
 
 #[test]
-fn mount_operation_declines_questions_instead_of_answering_for_the_user() {
-    let declined = Rc::new(RefCell::new(None));
-    let operation = mount_operation(Some(credentials()), declined.clone());
-    let replies = Rc::new(RefCell::new(Vec::new()));
-    let recorded = replies.clone();
-    operation.connect_reply(move |_, result| recorded.borrow_mut().push(result));
+fn questions_are_answered_only_with_the_users_choice_for_that_question() {
+    let question = "The identity of the remote computer is unknown.";
+    let ask = |answers: MountAnswers| {
+        let unanswered = Rc::new(RefCell::new(None));
+        let operation = mount_operation(answers, unanswered.clone());
+        let replies = Rc::new(RefCell::new(Vec::new()));
+        let recorded = replies.clone();
+        operation.connect_reply(move |_, result| recorded.borrow_mut().push(result));
+        operation.emit_by_name::<()>(
+            "ask-question",
+            &[
+                &question,
+                &glib::StrV::from(["Log In Anyway", "Cancel Login"]).to_value(),
+            ],
+        );
+        let replies = replies.borrow().clone();
+        (replies, operation.choice(), unanswered.take())
+    };
 
-    operation.emit_by_name::<()>(
-        "ask-question",
-        &[
-            &"The identity of the remote computer is unknown.",
-            &glib::StrV::from(["Log In Anyway", "Cancel Login"]).to_value(),
-        ],
-    );
-
-    assert_eq!(*replies.borrow(), [gio::MountOperationResult::Aborted]);
+    let (replies, _, unanswered) = ask(MountAnswers::default());
+    assert_eq!(replies, [gio::MountOperationResult::Aborted]);
     assert_eq!(
-        *declined.borrow(),
-        Some(DeclinedPrompt::Question(
-            "The identity of the remote computer is unknown.".to_owned()
-        ))
+        unanswered,
+        Some(UnansweredPrompt::Question(MountQuestion {
+            message: question.to_owned(),
+            choices: vec!["Log In Anyway".to_owned(), "Cancel Login".to_owned()],
+        }))
     );
+
+    let (replies, choice, unanswered) = ask(MountAnswers {
+        login: None,
+        question: Some(QuestionAnswer {
+            question: question.to_owned(),
+            choice: 0,
+        }),
+    });
+    assert_eq!(replies, [gio::MountOperationResult::Handled]);
+    assert_eq!(choice, 0);
+    assert_eq!(unanswered, None);
+
+    // 换了问题就不拿旧的回答去答。
+    let (replies, _, _) = ask(MountAnswers {
+        login: None,
+        question: Some(QuestionAnswer {
+            question: "Another question".to_owned(),
+            choice: 0,
+        }),
+    });
+    assert_eq!(replies, [gio::MountOperationResult::Aborted]);
 }
 
 /// 同一个错误码配英文、中文两种消息，分类必须相同：分类只看错误码。
@@ -334,7 +468,7 @@ fn in_both_languages(code: gio::IOErrorEnum, english: &str, chinese: &str) -> [g
 
 #[test]
 fn missing_backends_are_classified_by_error_code_in_any_language() {
-    let smb = connection(NetworkProtocol::Smb, "smb://server/photos");
+    let smb = connection(NetworkProtocol::Smb, "smb://server/photos").location();
     for error in in_both_languages(
         gio::IOErrorEnum::NotSupported,
         "Operation not supported",
@@ -358,7 +492,7 @@ fn missing_backends_are_classified_by_error_code_in_any_language() {
 
 #[test]
 fn rejected_sign_ins_are_classified_by_error_code_in_any_language() {
-    let dav = connection(NetworkProtocol::WebDav, "davs://example.test/docs");
+    let dav = connection(NetworkProtocol::WebDav, "davs://example.test/docs").location();
     for error in in_both_languages(
         gio::IOErrorEnum::PermissionDenied,
         "Permission denied",
@@ -374,24 +508,37 @@ fn rejected_sign_ins_are_classified_by_error_code_in_any_language() {
         "Password dialog cancelled",
         "密码对话框已取消",
     ) {
+        let prompt = LoginPrompt {
+            message: String::new(),
+            default_user: String::new(),
+            default_domain: String::new(),
+            needs_username: true,
+            needs_domain: false,
+            anonymous_supported: false,
+            saving_supported: true,
+            rejected: false,
+        };
         assert!(matches!(
-            classify_mount_error(&dav, error, Some(DeclinedPrompt::Password)),
-            NetworkMountError::AuthenticationFailed { .. }
+            classify_mount_error(&dav, error, Some(UnansweredPrompt::Login(prompt.clone()))),
+            NetworkMountError::LoginRequired { prompt: asked, .. } if asked == prompt
         ));
     }
 }
 
 #[test]
 fn declined_questions_and_other_failures_keep_their_own_kind() {
-    let sftp = connection(NetworkProtocol::Sftp, "sftp://ym@server/srv");
-    let declined = classify_mount_error(
+    let sftp = connection(NetworkProtocol::Sftp, "sftp://ym@server/srv").location();
+    let asked = classify_mount_error(
         &sftp,
         glib::Error::new(gio::IOErrorEnum::FailedHandled, "已取消"),
-        Some(DeclinedPrompt::Question("Unknown host key".to_owned())),
+        Some(UnansweredPrompt::Question(MountQuestion {
+            message: "Unknown host key".to_owned(),
+            choices: vec!["Log In Anyway".to_owned()],
+        })),
     );
     assert!(matches!(
-        declined,
-        NetworkMountError::QuestionDeclined { question, .. } if question == "Unknown host key"
+        asked,
+        NetworkMountError::QuestionAsked { question, .. } if question.message == "Unknown host key"
     ));
     for error in in_both_languages(
         gio::IOErrorEnum::HostNotFound,
@@ -420,17 +567,100 @@ fn an_existing_mount_counts_as_mounted_in_any_language() {
 #[test]
 fn the_mounted_location_gives_its_local_path_directly() {
     let directory = tempdir().unwrap();
-    let smb = connection(NetworkProtocol::Smb, "smb://server/photos");
+    let local = NetworkLocation {
+        protocol: NetworkProtocol::Smb,
+        uri: gio::File::for_path(directory.path()).uri().to_string(),
+    };
+    assert_eq!(local.local_path().unwrap(), directory.path());
 
-    assert_eq!(
-        local_path_of_location(&smb, &gio::File::for_path(directory.path())).unwrap(),
-        directory.path()
-    );
+    let not_mounted =
+        connection(NetworkProtocol::Smb, "smb://server.invalid/not-mounted").location();
     assert!(matches!(
-        local_path_of_location(
-            &smb,
-            &gio::File::for_uri("smb://server.invalid/not-mounted")
-        ),
+        not_mounted.local_path(),
         Err(NetworkMountError::MountPathUnavailable { .. })
     ));
+}
+
+#[test]
+fn typed_addresses_are_recognised_by_their_scheme() {
+    let cases = [
+        ("smb://nas/photos", NetworkProtocol::Smb, "smb://nas/photos"),
+        (
+            "https://cloud.example/remote.php/dav",
+            NetworkProtocol::WebDav,
+            "davs://cloud.example/remote.php/dav",
+        ),
+        (
+            "sftp://ym@box/home/ym",
+            NetworkProtocol::Sftp,
+            "sftp://ym@box/home/ym",
+        ),
+        (
+            "ftp://files.example/pub/",
+            NetworkProtocol::Ftp,
+            "ftp://files.example/pub",
+        ),
+        (
+            "ftps://files.example",
+            NetworkProtocol::Ftp,
+            "ftps://files.example",
+        ),
+        (
+            " nfs://nas/export ",
+            NetworkProtocol::Nfs,
+            "nfs://nas/export",
+        ),
+    ];
+    for (typed, protocol, uri) in cases {
+        assert_eq!(
+            NetworkLocation::parse(typed).unwrap(),
+            NetworkLocation {
+                protocol,
+                uri: uri.to_owned()
+            },
+            "{typed}"
+        );
+    }
+    for rejected in [
+        "mtp://phone/",
+        "sftp://ym:secret@box/",
+        "/home/ym",
+        "smb://nas",
+    ] {
+        assert!(NetworkLocation::parse(rejected).is_err(), "{rejected}");
+    }
+}
+
+#[test]
+fn locations_connected_outside_the_saved_list_are_listed_as_unsaved() {
+    let mounted = |uri: &str, default_uri: &str| MountedNetworkLocation {
+        location: NetworkLocation::parse(uri).unwrap(),
+        label: uri.to_owned(),
+        path: PathBuf::from("/run/user/1000/gvfs/x"),
+        default_uri: default_uri.to_owned(),
+    };
+    let saved = [
+        connection(NetworkProtocol::Smb, "smb://nas/photos"),
+        connection(NetworkProtocol::Sftp, "sftp://ym@box/srv"),
+        connection(NetworkProtocol::WebDav, "davs://cloud/remote.php/dav"),
+    ];
+    let unsaved = unsaved_locations(
+        vec![
+            mounted("smb://nas/photos/", "smb://nas/photos/"),
+            mounted("sftp://ym@box/", "sftp://ym@box/"),
+            // WebDAV 的挂载根在上一级，默认位置才是保存的地址。
+            mounted("davs://cloud/", "davs://cloud/remote.php/dav"),
+            mounted("smb://nas/movies/", "smb://nas/movies/"),
+            mounted("ftp://files/", "ftp://files/"),
+        ],
+        &saved,
+    );
+
+    assert_eq!(
+        unsaved
+            .iter()
+            .map(|mounted| mounted.location.uri.as_str())
+            .collect::<Vec<_>>(),
+        ["smb://nas/movies", "ftp://files"]
+    );
 }

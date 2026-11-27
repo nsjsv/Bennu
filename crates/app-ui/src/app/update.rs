@@ -82,6 +82,7 @@ impl FileBrowser {
                 self.accept_sidebar_device_action_finished(request, action, result)
             }
             Message::EncryptedUnlock(message) => self.handle_encrypted_unlock_message(message),
+            Message::NetworkAddress(message) => self.handle_network_address_message(message),
             Message::NetworkConnection(message) => self.handle_network_connection_message(message),
             Message::OperationStoreLoaded(operation_store) => {
                 self.accept_operation_store(operation_store)

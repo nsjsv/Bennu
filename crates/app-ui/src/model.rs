@@ -357,6 +357,7 @@ pub(crate) enum Message {
         Result<bennu_sidebar::SidebarDeviceActionOutcome, String>,
     ),
     EncryptedUnlock(crate::app::encrypted_unlock::EncryptedUnlockMessage),
+    NetworkAddress(crate::app::network_address::NetworkAddressMessage),
     NetworkConnection(NetworkConnectionMessage),
     OperationStoreLoaded(Result<LoadedOperationStore, String>),
     DirectoryDiscoveryBatch(DirectoryLoadRequest, DirectoryDiscoveryBatch),
@@ -947,6 +948,7 @@ pub(crate) enum ContextMenuState {
     SidebarBookmark(SidebarBookmarkContextMenuState),
     SidebarDevice(SidebarDeviceContextMenuState),
     NetworkConnection(SidebarNetworkConnectionContextMenuState),
+    UnsavedNetworkLocation(UnsavedNetworkLocationMenuState),
     SmartFolder(SmartFolderContextMenuState),
     RightDock(RightDockMenuState),
     Terminal(TerminalMenuState),
@@ -991,6 +993,7 @@ impl ContextMenuState {
             Self::SidebarBookmark(menu) => menu.position,
             Self::SidebarDevice(menu) => menu.position,
             Self::NetworkConnection(menu) => menu.position,
+            Self::UnsavedNetworkLocation(menu) => menu.position,
             Self::SmartFolder(menu) => menu.position,
             Self::RightDock(menu) => menu.position,
             Self::Terminal(menu) => menu.position,
@@ -1004,7 +1007,7 @@ impl ContextMenuState {
             Self::ListColumns(_) => None,
             Self::SidebarBookmark(_) => None,
             Self::SidebarDevice(_) => None,
-            Self::NetworkConnection(_) => None,
+            Self::NetworkConnection(_) | Self::UnsavedNetworkLocation(_) => None,
             Self::SmartFolder(_) | Self::RightDock(_) | Self::Terminal(_) => None,
         }
     }
@@ -1114,6 +1117,12 @@ pub(crate) struct SidebarBookmarkContextMenuState {
 }
 
 /// 侧栏智能文件夹的右键菜单：只有移除。
+#[derive(Debug, Clone)]
+pub(crate) struct UnsavedNetworkLocationMenuState {
+    pub(crate) mounted: desktop_linux::MountedNetworkLocation,
+    pub(crate) position: Point,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SmartFolderContextMenuState {
     pub(crate) query: String,

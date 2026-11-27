@@ -45,6 +45,7 @@ mod list_row_cache_tests;
 #[cfg(test)]
 mod list_size_sorting_tests;
 mod list_view_settings;
+pub(crate) mod network_address;
 mod navigation;
 mod network_connections;
 mod network_settings;
@@ -272,6 +273,9 @@ pub(crate) struct FileBrowser {
     pub(crate) encrypted_unlock: Option<bennu_sidebar::EncryptedUnlock>,
     /// 目标盘放不下、等用户回答的任务。
     pub(crate) space_shortage: Option<space_shortage::SpaceShortagePrompt>,
+    /// 地址栏里打的网络地址：连接中、要登录、问问题。
+    pub(crate) network_address: Option<network_address::NetworkAddressOpen>,
+    pub(crate) network_address_attempts: u64,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
@@ -711,6 +715,8 @@ impl FileBrowser {
             archive_member_password: None,
             encrypted_unlock: None,
             space_shortage: None,
+            network_address: None,
+            network_address_attempts: 0,
             batch_rename: None,
             advanced_new_folder: None,
             pending_created_entry_after: None,

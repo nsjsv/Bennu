@@ -7,9 +7,10 @@ use super::FileBrowser;
 use crate::commands::{
     network_connection_credentials_clear_command, network_connection_credentials_lookup_command,
     network_connection_credentials_store_command, network_connection_mount_command,
-    network_connection_unmount_command, network_mount_states_command,
+    network_connection_unmount_command, network_location_unmount_command,
+    network_mount_states_command,
 };
-use crate::model::{ContextMenuState, Message, NavigationMode};
+use crate::model::{ContextMenuState, Message, NavigationMode, UnsavedNetworkLocationMenuState};
 use crate::network_connections::{
     NetworkConnectionCredentialFallback, NetworkConnectionEditorMode, NetworkConnectionEditorState,
     NetworkConnectionMessage, NetworkConnectionMountCompletion, SavedNetworkConnection,
@@ -62,8 +63,15 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             NetworkConnectionMessage::AddRequested => self.open_network_connection_editor(),
-            NetworkConnectionMessage::MountStatesLoaded(Ok(states)) => {
-                self.network_connections.accept_loaded(states);
+            message @ (NetworkConnectionMessage::UnsavedRightClicked(_)
+            | NetworkConnectionMessage::UnsavedDisconnectRequested(_)
+            | NetworkConnectionMessage::UnsavedDisconnected(_)
+            | NetworkConnectionMessage::UnsavedSaveRequested(_)) => {
+                self.handle_unsaved_network_location_message(message)
+            }
+            NetworkConnectionMessage::MountStatesLoaded(Ok(mounts)) => {
+                self.network_connections.accept_loaded(mounts.states);
+                self.network_connections.unsaved = mounts.unsaved;
                 Task::none()
             }
             NetworkConnectionMessage::MountStatesLoaded(Err(error)) => {
@@ -206,6 +214,18 @@ impl FileBrowser {
             return rename_command;
         }
 
+        let position = self.cursor_or_origin();
+        self.open_sidebar_context_menu(ContextMenuState::NetworkConnection(
+            SidebarNetworkConnectionContextMenuState {
+                connection,
+                position,
+            },
+        ));
+        rename_command
+    }
+
+    /// 侧栏行上弹菜单：先收起预览、任务面板、拖拽、框选、地址栏编辑，免得和菜单叠在一起。
+    fn open_sidebar_context_menu(&mut self, menu: ContextMenuState) {
         self.preview_engine.clear_preview();
         self.operation_queue.close_panel();
         self.cancel_file_drag_interaction();
@@ -213,13 +233,65 @@ impl FileBrowser {
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
         let _ = self.cancel_address_editing();
-        self.context_menu = Some(ContextMenuState::NetworkConnection(
-            SidebarNetworkConnectionContextMenuState {
-                connection,
-                position: self.cursor_or_origin(),
-            },
-        ));
-        rename_command
+        self.context_menu = Some(menu);
+    }
+
+    fn handle_unsaved_network_location_message(
+        &mut self,
+        message: NetworkConnectionMessage,
+    ) -> Task<Message> {
+        match message {
+            NetworkConnectionMessage::UnsavedRightClicked(mounted) => {
+                let rename_command = self.commit_rename_if_active();
+                let position = self.cursor_or_origin();
+                self.open_sidebar_context_menu(ContextMenuState::UnsavedNetworkLocation(
+                    UnsavedNetworkLocationMenuState { mounted, position },
+                ));
+                rename_command
+            }
+            NetworkConnectionMessage::UnsavedDisconnectRequested(location) => {
+                self.context_menu = None;
+                network_location_unmount_command(location)
+            }
+            NetworkConnectionMessage::UnsavedDisconnected(result) => {
+                if let Err(error) = result {
+                    self.show_global_error(tr!("Could not disconnect network location: %1", error));
+                }
+                self.refresh_network_mount_states()
+            }
+            NetworkConnectionMessage::UnsavedSaveRequested(mounted) => {
+                self.context_menu = None;
+                self.save_unsaved_network_location(mounted)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// 存成侧栏里的连接：名字用挂载的名字，协议、地址照挂载的来。密码由 GVfs 存在钥匙串的
+    /// 照样有效；它没存的，下次从侧栏连时再问。
+    fn save_unsaved_network_location(
+        &mut self,
+        mounted: desktop_linux::MountedNetworkLocation,
+    ) -> Task<Message> {
+        let location = mounted.location;
+        let id = self
+            .network_connections
+            .unique_id_for(&mounted.label, &location.uri);
+        match NetworkConnection::new(id, mounted.label, location.protocol, location.uri) {
+            Ok(connection) => {
+                self.network_connections
+                    .upsert_saved(SavedNetworkConnection::new(connection, false));
+                self.user_config.network_connections = self.network_connections.saved_connections();
+                Task::batch([
+                    self.persist_user_preferences_command(),
+                    self.refresh_network_mount_states(),
+                ])
+            }
+            Err(error) => {
+                self.show_global_error(error.to_string());
+                Task::none()
+            }
+        }
     }
 
     fn perform_network_connection_action(

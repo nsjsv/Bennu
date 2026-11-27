@@ -272,6 +272,7 @@ impl FileBrowser {
             || self.archive_member_password.is_some()
             || self.encrypted_unlock.is_some()
             || self.space_shortage.is_some()
+            || self.network_address.is_some()
             || self.batch_rename.is_some()
             || self.advanced_new_folder.is_some()
             || self.network_connection_editor.is_some()

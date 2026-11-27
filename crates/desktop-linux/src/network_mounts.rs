@@ -1,15 +1,22 @@
-use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gio::glib;
-use gio::prelude::{FileExt, MountExt, MountOperationExt, ObjectExt, VolumeMonitorExt};
+use gio::prelude::{FileExt, MountExt};
 use thiserror::Error;
 
-use crate::gio_runtime::{run_on_gio_thread, GioRuntimeError};
+use crate::encrypted_volumes::PassphraseRetention;
+use crate::gio_runtime::GioRuntimeError;
 
+mod answers;
+mod locations;
 mod uri;
+use answers::UnansweredPrompt;
+pub use answers::{LoginPrompt, MountAnswers, MountLogin, MountQuestion, QuestionAnswer};
+pub use locations::{
+    load_mounted_network_locations, mount_network_location, unmount_network_location,
+    MountedNetworkLocation, NetworkLocation,
+};
 use uri::parse_network_uri;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -42,6 +49,13 @@ pub enum NetworkProtocol {
 
 impl NetworkProtocol {
     pub const ALL: [Self; 5] = [Self::Smb, Self::WebDav, Self::Sftp, Self::Ftp, Self::Nfs];
+
+    /// 地址的 scheme 是哪种协议（地址栏、局域网里来的地址按它认）。
+    pub fn for_scheme(scheme: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|protocol| protocol.mount_scheme(scheme).is_some())
+    }
 
     pub fn from_config_value(value: &str) -> Option<Self> {
         Self::ALL
@@ -82,7 +96,7 @@ impl NetworkProtocol {
     }
 
     /// 整台服务器挂成一个挂载（SFTP、FTP、NFS），还是一个共享、一个网址一个挂载（SMB、WebDAV）。
-    fn mounts_whole_server(self) -> bool {
+    pub(super) fn mounts_whole_server(self) -> bool {
         matches!(self, Self::Sftp | Self::Ftp | Self::Nfs)
     }
 
@@ -177,6 +191,13 @@ impl NetworkConnection {
             .and_then(|parts| parts.username())
     }
 
+    pub fn location(&self) -> NetworkLocation {
+        NetworkLocation {
+            protocol: self.protocol,
+            uri: self.uri.clone(),
+        }
+    }
+
     pub fn uri_without_username(&self) -> String {
         parse_network_uri(&self.uri)
             .map(|parts| parts.uri_without_username(parts.canonical_scheme()))
@@ -257,12 +278,12 @@ pub enum NetworkMountError {
         #[source]
         source: glib::Error,
     },
-    #[error("mounting {uri:?} needs an answer to {question:?}")]
-    QuestionDeclined {
+    #[error("{uri:?} needs a user name and password")]
+    LoginRequired { uri: String, prompt: LoginPrompt },
+    #[error("mounting {uri:?} asks: {}", question.message)]
+    QuestionAsked {
         uri: String,
-        question: String,
-        #[source]
-        source: glib::Error,
+        question: MountQuestion,
     },
     #[error("could not mount {uri:?}: {source}")]
     MountFailed {
@@ -282,28 +303,48 @@ pub enum NetworkMountError {
     MountPathUnavailable { uri: String },
 }
 
-pub async fn load_network_mount_states(
+/// 网络挂载的现状：保存的连接各自挂没挂，以及正挂着、但不是哪个保存的连接的位置
+/// （地址栏里连的、别的程序连的）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NetworkMounts {
+    pub states: Vec<(NetworkConnectionId, NetworkMountState)>,
+    pub unsaved: Vec<MountedNetworkLocation>,
+}
+
+pub async fn load_network_mounts(
     connections: Vec<NetworkConnection>,
-) -> Result<Vec<(NetworkConnectionId, NetworkMountState)>, NetworkMountError> {
-    run_on_gio_thread(move |monitor| async move {
-        let mounted_uris = mounted_network_uris(&monitor);
-        connections
-            .into_iter()
-            .map(|connection| {
-                let state = if mounted_uris
-                    .iter()
-                    .any(|uri| network_connection_matches_mounted_uri(&connection, uri))
-                {
-                    let location = gio::File::for_uri(&connection.uri);
-                    NetworkMountState::Mounted(local_path_of_location(&connection, &location)?)
-                } else {
-                    NetworkMountState::Disconnected
-                };
-                Ok((connection.id, state))
-            })
-            .collect()
+) -> Result<NetworkMounts, NetworkMountError> {
+    let mounted = load_mounted_network_locations().await?;
+    let states = connections
+        .iter()
+        .map(|connection| {
+            let location = connection.location();
+            let state = match mounted.iter().find(|mounted| mounted.belongs_to(&location)) {
+                // 连接的地址可能在挂载里面（SFTP 远端目录、SMB 子目录）：取它自己的路径。
+                Some(_) => NetworkMountState::Mounted(location.local_path()?),
+                None => NetworkMountState::Disconnected,
+            };
+            Ok((connection.id.clone(), state))
+        })
+        .collect::<Result<_, NetworkMountError>>()?;
+    Ok(NetworkMounts {
+        states,
+        unsaved: unsaved_locations(mounted, &connections),
     })
-    .await?
+}
+
+fn unsaved_locations(
+    mounted: Vec<MountedNetworkLocation>,
+    connections: &[NetworkConnection],
+) -> Vec<MountedNetworkLocation> {
+    mounted
+        .into_iter()
+        .filter(|mounted| {
+            !connections
+                .iter()
+                .any(|connection| mounted.belongs_to(&connection.location()))
+        })
+        .collect()
 }
 
 pub async fn mount_network_connection(
@@ -312,39 +353,30 @@ pub async fn mount_network_connection(
     mount_network_connection_with_credentials(connection, None).await
 }
 
+/// 侧栏里保存的连接：密码由我们自己存在钥匙串里（按连接），所以不让 GVfs 再存一份。
 pub async fn mount_network_connection_with_credentials(
     connection: NetworkConnection,
     credentials: Option<NetworkMountCredentials>,
 ) -> Result<MountedNetworkConnection, NetworkMountError> {
     validate_network_connection_uri(connection.protocol, &connection.uri)?;
-    let mount_uri = mount_uri_for_credentials(&connection, credentials.as_ref())?;
-    let mounting = connection.clone();
-    let mount_path = run_on_gio_thread(move |_| async move {
-        mount_on_gio_thread(&mounting, &mount_uri, credentials).await
-    })
-    .await??;
+    let location = NetworkLocation {
+        protocol: connection.protocol,
+        uri: mount_uri_for_credentials(&connection, credentials.as_ref())?,
+    };
+    let answers = MountAnswers {
+        login: credentials.map(|credentials| MountLogin::User {
+            username: credentials.username,
+            domain: None,
+            password: credentials.password,
+            retention: PassphraseRetention::Forget,
+        }),
+        question: None,
+    };
+    let mount_path = mount_network_location(location, answers).await?;
     Ok(MountedNetworkConnection {
         connection,
         mount_path,
     })
-}
-
-/// 挂载并直接从挂载结果取本地路径：GVfs 位置的 `File::path()` 就是它在 FUSE 下的路径
-/// （含 SMB 子目录、SFTP 远端路径），不扫 FUSE 目录、不轮询。
-async fn mount_on_gio_thread(
-    connection: &NetworkConnection,
-    mount_uri: &str,
-    credentials: Option<NetworkMountCredentials>,
-) -> Result<PathBuf, NetworkMountError> {
-    let location = gio::File::for_uri(mount_uri);
-    let declined = Rc::new(RefCell::new(None));
-    let operation = mount_operation(credentials, declined.clone());
-    location
-        .mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(&operation))
-        .await
-        .or_else(already_mounted_is_success)
-        .map_err(|error| classify_mount_error(connection, error, declined.take()))?;
-    local_path_of_location(connection, &location)
 }
 
 /// 位置已经挂载是幂等成功，直接取它的本地路径。
@@ -356,155 +388,32 @@ fn already_mounted_is_success(error: glib::Error) -> Result<(), glib::Error> {
     }
 }
 
-fn local_path_of_location(
-    connection: &NetworkConnection,
-    location: &gio::File,
-) -> Result<PathBuf, NetworkMountError> {
-    location
-        .path()
-        .ok_or_else(|| NetworkMountError::MountPathUnavailable {
-            uri: connection.uri.clone(),
-        })
-}
-
-/// 挂载过程中替用户放弃回答的提问；挂载以 `FailedHandled` 结束时据此区分原因。
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum DeclinedPrompt {
-    Password,
-    Question(String),
-}
-
-/// 回答挂载时的提问。密码只回答一次：密码错时 GVfs 会再问，第二次放弃，挂载以认证失败
-/// 结束（原先往 gio 标准输入写一次密码也是这样结束）。没有凭据、以及其它提问（如 SFTP
-/// 主机指纹）一律放弃，不替用户做决定。
-fn mount_operation(
-    credentials: Option<NetworkMountCredentials>,
-    declined: Rc<RefCell<Option<DeclinedPrompt>>>,
-) -> gio::MountOperation {
-    let operation = gio::MountOperation::new();
-    let answered = Cell::new(false);
-    let password_declined = declined.clone();
-    operation.connect_ask_password(move |operation, _message, user, domain, flags| {
-        let answer = password_answer(
-            credentials.as_ref(),
-            answered.replace(true),
-            user,
-            domain,
-            flags,
-        );
-        reply_to_password_request(operation, answer, &password_declined);
-    });
-    operation.connect_local("ask-question", false, move |values| {
-        let question = values
-            .get(1)
-            .and_then(|value| value.get::<String>().ok())
-            .unwrap_or_default();
-        declined.replace(Some(DeclinedPrompt::Question(question)));
-        if let Some(operation) = values
-            .first()
-            .and_then(|value| value.get::<gio::MountOperation>().ok())
-        {
-            operation.reply(gio::MountOperationResult::Aborted);
-        }
-        None
-    });
-    operation
-}
-
-fn reply_to_password_request(
-    operation: &gio::MountOperation,
-    answer: PasswordAnswer,
-    declined: &RefCell<Option<DeclinedPrompt>>,
-) {
-    match answer {
-        PasswordAnswer::Provide {
-            username,
-            domain,
-            password,
-        } => {
-            operation.set_username(username.as_deref());
-            operation.set_domain(domain.as_deref());
-            operation.set_password(password.as_deref());
-            operation.set_password_save(gio::PasswordSave::Never);
-            operation.reply(gio::MountOperationResult::Handled);
-        }
-        PasswordAnswer::Decline => {
-            declined.replace(Some(DeclinedPrompt::Password));
-            operation.reply(gio::MountOperationResult::Aborted);
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum PasswordAnswer {
-    Provide {
-        username: Option<String>,
-        domain: Option<String>,
-        password: Option<String>,
-    },
-    Decline,
-}
-
-/// 只填 GVfs 要的项：需要域时用服务端给的默认域（SMB 的 WORKGROUP 等）。
-fn password_answer(
-    credentials: Option<&NetworkMountCredentials>,
-    already_answered: bool,
-    default_user: &str,
-    default_domain: &str,
-    flags: gio::AskPasswordFlags,
-) -> PasswordAnswer {
-    let Some(credentials) = credentials.filter(|credentials| !credentials.is_empty()) else {
-        return PasswordAnswer::Decline;
-    };
-    if already_answered {
-        return PasswordAnswer::Decline;
-    }
-    PasswordAnswer::Provide {
-        username: flags
-            .contains(gio::AskPasswordFlags::NEED_USERNAME)
-            .then(|| {
-                credentials
-                    .username
-                    .clone()
-                    .unwrap_or_else(|| default_user.to_owned())
-            }),
-        domain: flags
-            .contains(gio::AskPasswordFlags::NEED_DOMAIN)
-            .then(|| default_domain.to_owned()),
-        password: flags
-            .contains(gio::AskPasswordFlags::NEED_PASSWORD)
-            .then(|| credentials.password.clone()),
-    }
-}
-
 /// GVfs 后端没装或没运行时，GIO 对网络 URI 报 `NotSupported` / `NotMountableFile`；
-/// `FailedHandled` 表示提问被放弃，原因由 `declined` 给出。
+/// `FailedHandled` 表示提问被放弃，原因由 `unanswered` 给出。
 fn classify_mount_error(
-    connection: &NetworkConnection,
+    location: &NetworkLocation,
     source: glib::Error,
-    declined: Option<DeclinedPrompt>,
+    unanswered: Option<UnansweredPrompt>,
 ) -> NetworkMountError {
-    let uri = connection.uri.clone();
+    let uri = location.uri.clone();
     match source.kind::<gio::IOErrorEnum>() {
         Some(gio::IOErrorEnum::NotSupported | gio::IOErrorEnum::NotMountableFile) => {
             NetworkMountError::BackendUnavailable {
                 uri,
-                backend: connection.protocol.backend_name(),
+                backend: location.protocol.backend_name(),
                 source,
             }
         }
         Some(gio::IOErrorEnum::PermissionDenied) => {
             NetworkMountError::AuthenticationFailed { uri, source }
         }
-        Some(gio::IOErrorEnum::FailedHandled) => match declined {
-            Some(DeclinedPrompt::Password) => {
-                NetworkMountError::AuthenticationFailed { uri, source }
+        Some(gio::IOErrorEnum::FailedHandled) => match unanswered {
+            Some(UnansweredPrompt::Login(prompt)) => {
+                NetworkMountError::LoginRequired { uri, prompt }
             }
-            Some(DeclinedPrompt::Question(question)) => NetworkMountError::QuestionDeclined {
-                uri,
-                question,
-                source,
-            },
+            Some(UnansweredPrompt::Question(question)) => {
+                NetworkMountError::QuestionAsked { uri, question }
+            }
             None => NetworkMountError::MountFailed { uri, source },
         },
         _ => NetworkMountError::MountFailed { uri, source },
@@ -515,40 +424,7 @@ pub async fn unmount_network_connection(
     connection: NetworkConnection,
 ) -> Result<(), NetworkMountError> {
     validate_network_connection_uri(connection.protocol, &connection.uri)?;
-    run_on_gio_thread(move |monitor| async move {
-        let mount = monitor
-            .mounts()
-            .into_iter()
-            .find(|mount| {
-                mount_uris(mount)
-                    .iter()
-                    .any(|uri| network_connection_matches_mounted_uri(&connection, uri))
-            })
-            .ok_or_else(|| NetworkMountError::NotMounted {
-                uri: connection.uri.clone(),
-            })?;
-        mount
-            .unmount_with_operation_future(
-                gio::MountUnmountFlags::NONE,
-                None::<&gio::MountOperation>,
-            )
-            .await
-            .map_err(|source| NetworkMountError::UnmountFailed {
-                uri: connection.uri.clone(),
-                source,
-            })
-    })
-    .await?
-}
-
-fn mounted_network_uris(monitor: &gio::VolumeMonitor) -> Vec<String> {
-    let mut uris = Vec::new();
-    for uri in monitor.mounts().iter().flat_map(mount_uris) {
-        if is_supported_network_uri(&uri) && !uris.contains(&uri) {
-            uris.push(uri);
-        }
-    }
-    uris
+    unmount_network_location(connection.location()).await
 }
 
 fn mount_uris(mount: &gio::Mount) -> [String; 2] {
@@ -632,43 +508,12 @@ fn network_uris_match(left: &str, right: &str) -> bool {
     }
 }
 
-fn network_connection_matches_mounted_uri(connection: &NetworkConnection, mount_uri: &str) -> bool {
-    if !connection.protocol.mounts_whole_server() {
-        return network_uris_match(&connection.uri, mount_uri);
-    }
-    match (
-        parse_network_uri(&connection.uri),
-        parse_network_uri(mount_uri),
-    ) {
-        (Ok(connection_parts), Ok(mount_parts)) => {
-            connection_parts.canonical_scheme() == mount_parts.canonical_scheme()
-                && connection_parts.host == mount_parts.host
-                && server_mount_users_match(
-                    connection_parts.username().as_deref(),
-                    mount_parts.username().as_deref(),
-                )
-        }
-        _ => false,
-    }
-}
-
 fn server_mount_users_match(connection_user: Option<&str>, mount_user: Option<&str>) -> bool {
     match (connection_user, mount_user) {
         (Some(connection_user), Some(mount_user)) => connection_user == mount_user,
         (None, None) => true,
         _ => false,
     }
-}
-
-fn is_supported_network_uri(uri: &str) -> bool {
-    parse_network_uri(uri)
-        .map(|parts| {
-            matches!(
-                parts.canonical_scheme(),
-                "smb" | "dav" | "davs" | "sftp" | "ftp" | "ftps" | "nfs"
-            )
-        })
-        .unwrap_or(false)
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use bennu_theme::styles::{
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, error_notification_style,
     hovered_sidebar_item_style, muted_text_color, selected_sidebar_item_style,
 };
-use desktop_linux::NetworkMountState;
+use desktop_linux::{MountedNetworkLocation, NetworkMountState};
 use iced::widget::tooltip::Position as TooltipPosition;
 use iced::widget::{column, container, mouse_area, row, scrollable, Space};
 use iced::{alignment, Element, Length, Theme};
@@ -274,6 +274,38 @@ fn connection_item(
     )
 }
 
+/// 连着、但没保存的网络位置：点开就进去。
+fn unsaved_connection_item(
+    session: &PickerSession,
+    mounted: &MountedNetworkLocation,
+) -> Element<'static, SessionMessage> {
+    let id = SidebarEntryId::Location(mounted.path.clone());
+    let selected = session
+        .target_directory()
+        .is_some_and(|directory| directory.starts_with(&mounted.path));
+    let tone = if selected {
+        IconTone::Selected
+    } else {
+        IconTone::Normal
+    };
+    sidebar_item(
+        status_label(
+            IconSymbol::Link,
+            mounted.label.clone(),
+            mounted.location.uri.clone(),
+            true,
+            false,
+            tone,
+        ),
+        selected,
+        session.sidebar().hovered.as_ref() == Some(&id),
+        SessionMessage::SidebarLocationPressed {
+            path: mounted.path.clone(),
+        },
+        id,
+    )
+}
+
 /// 侧边栏主体（含滚动接线与拖宽手柄），由 picker_window_view 组进
 /// 顶层 row 的左段。宽度当次窗口有效，不持久化。
 pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, SessionMessage> {
@@ -304,11 +336,15 @@ pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, Session
         }
     }
 
-    // 网络。
-    if !session.sidebar().connections.is_empty() {
+    // 网络：保存的连接，再是连着、但没保存的位置。
+    let sidebar = session.sidebar();
+    if !sidebar.connections.is_empty() || !sidebar.unsaved_connections.is_empty() {
         content = content.push(section_label("网络"));
-        for connection in &session.sidebar().connections {
+        for connection in &sidebar.connections {
             content = content.push(connection_item(session, connection));
+        }
+        for mounted in &sidebar.unsaved_connections {
+            content = content.push(unsaved_connection_item(session, mounted));
         }
     }
 

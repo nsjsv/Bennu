@@ -125,6 +125,19 @@ impl FileBrowser {
             return Task::none();
         };
 
+        if let Some(network) = typed_network_address(&session.draft) {
+            let Some(editing) = self.take_address_editing_session(pane_id) else {
+                return Task::none();
+            };
+            self.start_address_bar_exit(pane_id, editing.session.draft);
+            return match network {
+                Ok(location) => self.open_network_address(location),
+                Err(error) => {
+                    self.show_global_error(tr!("Could not connect network location: %1", error));
+                    Task::none()
+                }
+            };
+        }
         let selected_suggestion = session
             .suggestion_selection
             .and_then(|index| session.suggestions.get(index))
@@ -399,6 +412,19 @@ fn path_suggestion_input_stabilization_command(request: AddressSuggestionRequest
         },
         Message::AddressSuggestionInputStabilized,
     )
+}
+
+/// 打的是网络地址（`smb://`、`sftp://`……，不是 `file://`）时认出来；认不出的协议、带密码的
+/// 地址给出原因。
+pub(super) fn typed_network_address(
+    draft: &str,
+) -> Option<Result<desktop_linux::NetworkLocation, String>> {
+    let draft = draft.trim();
+    let (scheme, _) = draft.split_once("://")?;
+    if scheme.is_empty() || scheme.eq_ignore_ascii_case("file") || scheme.contains('/') {
+        return None;
+    }
+    Some(desktop_linux::NetworkLocation::parse(draft).map_err(|error| error.to_string()))
 }
 
 #[cfg(test)]

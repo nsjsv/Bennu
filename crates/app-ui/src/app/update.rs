@@ -1131,7 +1131,10 @@ impl FileBrowser {
             Message::OpenTerminalHere(directory) => self.open_terminal_here(directory),
             Message::RenameSelected => self.commit_rename(),
             Message::CreateDirectory(directory) => {
-                if self.keyboard_modifiers.shift() {
+                // 高级新建按路径建：以管理员身份看着的文件夹里只有普通新建。
+                let advanced = self.keyboard_modifiers.shift()
+                    && self.access_in_tab(&directory) == desktop_linux::FileAccess::Own;
+                if advanced {
                     self.open_advanced_new_folder(directory)
                 } else {
                     self.create_directory_in(directory)

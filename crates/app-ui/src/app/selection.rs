@@ -868,6 +868,10 @@ impl FileBrowser {
     }
 
     fn file_delete_action_for_selection(&self) -> FileDeleteAction {
+        // 以管理员身份看着的文件夹里没有回收站。
+        if self.tab_access() == desktop_linux::FileAccess::Administrator {
+            return FileDeleteAction::DeletePermanently;
+        }
         let paths = self.selected_paths_for_operation();
         let has_remote_path = paths.iter().any(|path| self.path_is_remote_mount(path));
         let has_local_path = paths.iter().any(|path| !self.path_is_remote_mount(path));

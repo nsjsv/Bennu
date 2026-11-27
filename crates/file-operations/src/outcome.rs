@@ -101,6 +101,15 @@ pub enum FileOperationOutcome {
         metadata_loss: MetadataLossSummary,
     },
     /// 用选中项新建文件夹的成果:新目录连同整批移入的条目一起撤销/重做。
+    /// 以管理员身份新建出来的（续编号后的实际路径）：之后进改名态；不进撤销历史。
+    AdministratorCreated {
+        path: PathBuf,
+    },
+    /// 以管理员身份改的名：打开着的路径跟着走；不进撤销历史。
+    AdministratorRenamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
     GatheredIntoNewFolder {
         directory: PathBuf,
         moved: Vec<CompletedTransfer>,
@@ -309,7 +318,7 @@ fn metadata_loss_warning(
 impl FileOperationOutcome {
     pub fn completed_path_migrations(&self) -> Vec<CompletedPathMigration> {
         match self {
-            Self::Rename { from, to } => {
+            Self::Rename { from, to } | Self::AdministratorRenamed { from, to } => {
                 vec![CompletedPathMigration::new(from.clone(), to.clone())]
             }
             Self::BatchRename { renames } => renames
@@ -324,6 +333,7 @@ impl FileOperationOutcome {
                 .collect(),
             Self::NoHistory
             | Self::CreateDirectory { .. }
+            | Self::AdministratorCreated { .. }
             | Self::CreateDirectories { .. }
             | Self::CreateEmptyFile { .. }
             | Self::Trash { .. }

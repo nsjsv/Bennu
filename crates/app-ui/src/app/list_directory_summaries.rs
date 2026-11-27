@@ -247,6 +247,8 @@ impl FileBrowser {
                     );
                 }
             }
+            // 以管理员身份看着的不数项数，没有要失效的。
+            QueuedFileOperation::AdministratorChange(_) => {}
             QueuedFileOperation::Move { transfers, .. }
             | QueuedFileOperation::AdministratorTransfer { transfers, .. } => {
                 for transfer in transfers {

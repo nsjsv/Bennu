@@ -114,6 +114,8 @@ pub enum QueuedFileOperation {
         transfers: Vec<QueuedTransfer>,
         access: TransferAccess,
     },
+    /// 以管理员身份看着的文件夹里新建、改名、删除：经 GVfs 做，不进撤销历史，删除不进回收站。
+    AdministratorChange(AdministratorChange),
     /// 用选中项新建文件夹:目录已由入队侧按命名规则起好名,
     /// 选中条目随之移入;撤销时整批还原(见 UngatherNewFolder)。
     GatherSelectionIntoNewFolder {
@@ -171,6 +173,26 @@ pub struct SymbolicLinkCreation {
     pub name_kind: EntryNameKind,
     /// 符号链接目标一律存绝对路径。
     pub target_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdministratorChange {
+    /// 「新建文件夹」，名字被占用时续编号。
+    CreateDirectory {
+        parent: PathBuf,
+    },
+    CreateEmptyFile {
+        parent: PathBuf,
+        name: String,
+    },
+    Rename {
+        path: PathBuf,
+        new_name: OsString,
+    },
+    /// 整棵删掉，不进回收站（GVfs 的 admin 后端没有回收站）。
+    Delete {
+        paths: Vec<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +277,18 @@ impl QueuedFileOperation {
                 kind: AdministratorTransferKind::Move,
                 ..
             } => tr_in!(language, "Move as Administrator"),
+            Self::AdministratorChange(AdministratorChange::CreateDirectory { .. }) => {
+                tr_in!(language, "New Folder")
+            }
+            Self::AdministratorChange(AdministratorChange::CreateEmptyFile { .. }) => {
+                tr_in!(language, "New File")
+            }
+            Self::AdministratorChange(AdministratorChange::Rename { .. }) => {
+                tr_in!(language, "Rename")
+            }
+            Self::AdministratorChange(AdministratorChange::Delete { .. }) => {
+                tr_in!(language, "Delete Permanently")
+            }
             Self::GatherSelectionIntoNewFolder { .. } | Self::UngatherNewFolder { .. } => {
                 tr_in!(language, "New Folder with Selection")
             }
@@ -275,7 +309,13 @@ impl QueuedFileOperation {
             Self::CreateDirectories { parent, names, .. } => {
                 names.first().map(|name| parent.join(name))
             }
-            Self::CreateEmptyFile { parent, name } => Some(parent.join(name)),
+            Self::CreateEmptyFile { parent, name }
+            | Self::AdministratorChange(AdministratorChange::CreateEmptyFile { parent, name }) => {
+                Some(parent.join(name))
+            }
+            Self::AdministratorChange(AdministratorChange::CreateDirectory { parent }) => {
+                Some(parent.join(new_directory_name()))
+            }
             // 收纳文件夹在入队侧已按命名规则确定路径,完成后照常进入重命名态。
             Self::GatherSelectionIntoNewFolder { directory, .. } => Some(directory.clone()),
             _ => None,

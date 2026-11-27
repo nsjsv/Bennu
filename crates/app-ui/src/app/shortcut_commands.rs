@@ -63,14 +63,14 @@ impl FileBrowser {
     }
 
     pub(super) fn create_folder_from_keyboard(&mut self) -> Task<Message> {
-        match self.keyboard_target_directory() {
+        match self.keyboard_creation_directory() {
             Some(directory) => self.create_directory_in(directory),
             None => Task::none(),
         }
     }
 
     pub(super) fn create_file_from_keyboard(&mut self) -> Task<Message> {
-        match self.keyboard_target_directory() {
+        match self.keyboard_creation_directory() {
             Some(directory) => self.create_empty_file_in(directory),
             None => Task::none(),
         }

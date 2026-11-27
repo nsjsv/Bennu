@@ -30,7 +30,8 @@ use file_operations::{
 fn outcome_created_path(outcome: &FileOperationOutcome) -> Option<PathBuf> {
     match outcome {
         FileOperationOutcome::CreateDirectory { path }
-        | FileOperationOutcome::CreateEmptyFile { path } => Some(path.clone()),
+        | FileOperationOutcome::CreateEmptyFile { path }
+        | FileOperationOutcome::AdministratorCreated { path } => Some(path.clone()),
         // 完成后重命名落点 = 第一个叶子实际建成的目录(重名时已续编号)。
         FileOperationOutcome::CreateDirectories { leaf_paths, .. } => leaf_paths.first().cloned(),
         FileOperationOutcome::GatheredIntoNewFolder { directory, .. } => Some(directory.clone()),
@@ -168,7 +169,11 @@ impl FileBrowser {
             (QueuedFileOperation::Copy { .. }, true) => {
                 self.schedule_visible_list_directory_summaries()
             }
-            (QueuedFileOperation::AdministratorTransfer { .. }, _) => Task::batch([
+            (
+                QueuedFileOperation::AdministratorTransfer { .. }
+                | QueuedFileOperation::AdministratorChange(_),
+                _,
+            ) => Task::batch([
                 self.reload_visible_panes_after_file_operation(),
                 self.relist_visible_administrator_panes(),
             ]),
@@ -587,9 +592,15 @@ impl FileBrowser {
 
         self.renaming = None;
         self.context_menu = None;
-        self.enqueue_file_operation(QueuedFileOperation::Rename {
-            path,
-            new_name: name.into(),
+        let new_name = name.into();
+        let administrator = self.tab().location.administrator_directory().is_some();
+        self.enqueue_file_operation(if administrator {
+            QueuedFileOperation::AdministratorChange(file_operations::AdministratorChange::Rename {
+                path,
+                new_name,
+            })
+        } else {
+            QueuedFileOperation::Rename { path, new_name }
         })
     }
 

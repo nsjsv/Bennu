@@ -8,7 +8,7 @@ use file_core::{
     TransferConflictStrategy, TrashRestoreEntry,
 };
 
-use super::{AdministratorTransferKind, QueuedFileOperation, QueuedTransfer};
+use super::{AdministratorChange, AdministratorTransferKind, QueuedFileOperation, QueuedTransfer};
 
 pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> StoredOperation {
     match operation {
@@ -117,6 +117,28 @@ pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> Sto
             transfers: stored_transfers(transfers),
             verification: stored_verification(*verification),
             recovery_version: Some(TRANSFER_JOURNAL_VERSION),
+        },
+        // 存成同类的按路径操作：任务记录里照样显示；这几类本来就不在下次启动时接着做。
+        QueuedFileOperation::AdministratorChange(change) => match change {
+            AdministratorChange::CreateDirectory { parent } => StoredOperation::CreateDirectory {
+                parent: StoredPath::from_path(parent),
+            },
+            AdministratorChange::CreateEmptyFile { parent, name } => {
+                StoredOperation::CreateEmptyFile {
+                    parent: StoredPath::from_path(parent),
+                    name: name.clone(),
+                }
+            }
+            AdministratorChange::Rename { path, new_name } => StoredOperation::Rename {
+                path: StoredPath::from_path(path),
+                new_name: StoredFileName::from_os_str(new_name),
+            },
+            AdministratorChange::Delete { paths } => StoredOperation::DeletePermanently {
+                paths: paths
+                    .iter()
+                    .map(|path| StoredPath::from_path(path))
+                    .collect(),
+            },
         },
         // 存成不带恢复日志版本的复制、移动：任务记录里照样显示，下次启动不接着做（会弹授权框）。
         QueuedFileOperation::AdministratorTransfer {

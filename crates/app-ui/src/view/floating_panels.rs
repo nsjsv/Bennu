@@ -94,6 +94,14 @@ pub(super) fn destructive_action_confirmation_panel(
             ),
             tr!("Delete Permanently"),
         ),
+        DestructiveActionConfirmation::DeleteAsAdministrator { paths } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
         DestructiveActionConfirmation::DeleteUntrashable { paths } => (
             tr!("Can't Move to Trash"),
             tr!(

@@ -144,10 +144,15 @@ impl FileBrowser {
                 });
             }
         }
-        if is_active {
-            self.entries_replaced();
+        if !is_active {
+            return self.clamp_pane_viewports(&[request.pane_id]);
         }
-        self.clamp_pane_viewports(&[request.pane_id])
+        self.entries_replaced();
+        // 刚以管理员身份新建的：列出来了就进改名态，同读完普通文件夹。
+        Task::batch([
+            self.clamp_pane_viewports(&[request.pane_id]),
+            self.focus_created_entry_for_rename(),
+        ])
     }
 
     /// `path` 是不是以管理员身份看着的文件夹本身或里面的条目（哪个窗格都算）。我们按路径读不了

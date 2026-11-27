@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gio::glib::{self, MainContext};
-use gio::prelude::{CancellableExt, FileEnumeratorExt, FileExt, FileExtManual};
+use gio::prelude::{CancellableExt, FileEnumeratorExt, FileExt, FileExtManual, OutputStreamExt};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
@@ -125,6 +125,22 @@ pub async fn access_make_directory(
             .make_directory_future(glib::Priority::DEFAULT)
             .await
             .map_err(|error| classify(error, access))
+    })
+    .await
+}
+
+/// 建一个空文件；已经有了报 `Exists`。
+pub async fn access_create_file(path: PathBuf, access: FileAccess) -> Result<(), FileAccessError> {
+    on_gio_thread(access, move || async move {
+        let classify = |error| classify(error, access);
+        let stream = gio_file(&path, access)?
+            .create_future(gio::FileCreateFlags::NONE, glib::Priority::DEFAULT)
+            .await
+            .map_err(classify)?;
+        stream
+            .close_future(glib::Priority::DEFAULT)
+            .await
+            .map_err(classify)
     })
     .await
 }

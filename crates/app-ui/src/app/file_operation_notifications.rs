@@ -8,7 +8,9 @@ use crate::config::UiLanguage;
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{sanitized_application_log_detail, Message};
 use crate::operation_queue_display::OperationPathLines;
-use file_operations::{FileOperationCompletion, FileOperationTerminalStatus, QueuedFileOperation};
+use file_operations::{
+    AdministratorChange, FileOperationCompletion, FileOperationTerminalStatus, QueuedFileOperation,
+};
 
 pub(in crate::app) const NOTIFICATION_FILE_NAME_MAX_CHARS: usize = 96;
 const NOTIFICATION_FAILURE_REASON_MAX_CHARS: usize = 160;
@@ -150,6 +152,7 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
         | QueuedFileOperation::Duplicate { .. }
         | QueuedFileOperation::Move { .. }
         | QueuedFileOperation::AdministratorTransfer { .. }
+        | QueuedFileOperation::AdministratorChange(AdministratorChange::Delete { .. })
         | QueuedFileOperation::GatherSelectionIntoNewFolder { .. }
         | QueuedFileOperation::UngatherNewFolder { .. }
         | QueuedFileOperation::CreateSymbolicLinks { .. }
@@ -159,6 +162,11 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
         | QueuedFileOperation::Convert { .. }
         | QueuedFileOperation::RunCommands { .. } => true,
         QueuedFileOperation::Rename { .. }
+        | QueuedFileOperation::AdministratorChange(
+            AdministratorChange::CreateDirectory { .. }
+            | AdministratorChange::CreateEmptyFile { .. }
+            | AdministratorChange::Rename { .. },
+        )
         | QueuedFileOperation::CreateDirectory { .. }
         | QueuedFileOperation::CreateDirectories { .. }
         | QueuedFileOperation::CreateEmptyFile { .. } => false,

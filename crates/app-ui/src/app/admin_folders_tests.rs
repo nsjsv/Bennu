@@ -445,3 +445,110 @@ fn files_dragged_out_of_an_administrator_folder_are_read_as_administrator() {
         crate::app::wayland_dnd::WaylandFileDragRequest::Unavailable
     ));
 }
+
+fn last_queued(browser: &FileBrowser) -> Option<&QueuedFileOperation> {
+    browser
+        .operation_queue
+        .tasks()
+        .last()
+        .map(|task| &task.operation)
+}
+
+#[test]
+fn new_folders_and_files_in_an_administrator_folder_are_made_as_administrator() {
+    use file_operations::AdministratorChange;
+    let mut browser = opened("/srv/locked");
+    listed(&mut browser, Ok(entries_of("/srv/locked")));
+
+    drop(browser.update(Message::CreateDirectory(PathBuf::from("/srv/locked"))));
+    assert!(matches!(
+        last_queued(&browser),
+        Some(QueuedFileOperation::AdministratorChange(
+            AdministratorChange::CreateDirectory { parent }
+        )) if parent == Path::new("/srv/locked")
+    ));
+    drop(browser.update(Message::CreateEmptyFile(PathBuf::from("/srv/locked"))));
+    assert!(matches!(
+        last_queued(&browser),
+        Some(QueuedFileOperation::AdministratorChange(
+            AdministratorChange::CreateEmptyFile { parent, .. }
+        )) if parent == Path::new("/srv/locked")
+    ));
+    // 快捷键的落点就是这个文件夹。
+    assert_eq!(
+        browser.keyboard_creation_directory(),
+        Some(PathBuf::from("/srv/locked"))
+    );
+}
+
+#[test]
+fn renaming_and_deleting_in_an_administrator_folder_go_through_gvfs() {
+    use file_operations::AdministratorChange;
+    let mut browser = opened("/srv/locked");
+    listed(&mut browser, Ok(entries_of("/srv/locked")));
+    let secret = PathBuf::from("/srv/locked/secret.txt");
+
+    drop(browser.begin_rename(secret.clone()));
+    browser.rename_input = "renamed.txt".to_owned();
+    drop(browser.commit_rename());
+    assert!(matches!(
+        last_queued(&browser),
+        Some(QueuedFileOperation::AdministratorChange(
+            AdministratorChange::Rename { path, new_name }
+        )) if *path == secret && new_name == "renamed.txt"
+    ));
+
+    // 删除：没有回收站，先问，确认了才删。
+    browser.select_path(secret.clone());
+    let queued_before = browser.operation_queue.tasks().len();
+    drop(browser.trash_selected());
+    assert!(matches!(
+        &browser.destructive_action_confirmation,
+        Some(crate::model::DestructiveActionConfirmation::DeleteAsAdministrator { paths })
+            if *paths == vec![secret.clone()]
+    ));
+    assert_eq!(browser.operation_queue.tasks().len(), queued_before);
+    drop(browser.confirm_destructive_action());
+    assert!(matches!(
+        last_queued(&browser),
+        Some(QueuedFileOperation::AdministratorChange(AdministratorChange::Delete { paths }))
+            if *paths == vec![secret]
+    ));
+}
+
+#[test]
+fn what_was_made_as_administrator_is_not_undone_by_path() {
+    use file_operations::FileOperationOutcome;
+    for outcome in [
+        FileOperationOutcome::AdministratorCreated {
+            path: PathBuf::from("/srv/locked/New Folder"),
+        },
+        FileOperationOutcome::AdministratorRenamed {
+            from: PathBuf::from("/srv/locked/a"),
+            to: PathBuf::from("/srv/locked/b"),
+        },
+    ] {
+        let mut history = crate::operation_history::FileOperationHistory::new();
+        history.record_action(&[outcome]);
+        assert!(history.undo_summaries().is_empty());
+    }
+}
+
+#[test]
+fn duplicating_in_an_administrator_folder_copies_beside_the_original_as_administrator() {
+    let mut browser = opened("/srv/locked");
+    listed(&mut browser, Ok(entries_of("/srv/locked")));
+    browser.select_path(PathBuf::from("/srv/locked/secret.txt"));
+
+    drop(browser.duplicate_selected());
+
+    assert!(matches!(
+        last_queued(&browser),
+        Some(QueuedFileOperation::AdministratorTransfer {
+            kind: AdministratorTransferKind::Copy,
+            transfers,
+            ..
+        }) if transfers[0].conflict_strategy == file_core::TransferConflictStrategy::KeepBoth
+            && transfers[0].target.parent() == Some(Path::new("/srv/locked"))
+    ));
+}

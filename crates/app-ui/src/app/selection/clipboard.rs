@@ -18,7 +18,9 @@ use crate::model::{
     TransferSources,
 };
 use desktop_linux::FileAccess;
-use file_operations::{new_directory_name, QueuedFileOperation, QueuedTransfer, TransferAccess};
+use file_operations::{
+    new_directory_name, AdministratorChange, QueuedFileOperation, QueuedTransfer, TransferAccess,
+};
 
 impl FileBrowser {
     pub(in crate::app) fn copy_selected(&mut self) -> Task<Message> {
@@ -90,6 +92,17 @@ impl FileBrowser {
                 self.duplicate_transfer(source, &parent)
             })
             .collect::<Vec<_>>();
+        // 以管理员身份看着的文件夹里：原地复制一份，同样按名字续编号。
+        if self.tab_access() == FileAccess::Administrator {
+            return self.enqueue_file_operation(QueuedFileOperation::AdministratorTransfer {
+                kind: file_operations::AdministratorTransferKind::Copy,
+                transfers,
+                access: TransferAccess {
+                    sources: FileAccess::Administrator,
+                    targets: FileAccess::Administrator,
+                },
+            });
+        }
         self.enqueue_file_operation(QueuedFileOperation::Duplicate {
             transfers,
             verification: self.file_operation_verification(),
@@ -154,19 +167,27 @@ impl FileBrowser {
         if self.tab().location == BrowserLocation::Trash {
             return self.delete_selected_trash_entries();
         }
+        if self.tab_access() == FileAccess::Administrator {
+            return self.delete_selected_permanently();
+        }
         self.trash_explicit_paths(self.active_file_selection())
     }
 
-    /// Shift+删除:跳过回收站直接永久删除,仍走破坏性操作确认框。
+    /// Shift+删除:跳过回收站直接永久删除,仍走破坏性操作确认框。以管理员身份看着的文件夹里
+    /// 没有回收站，删除都走这里。
     pub(in crate::app) fn delete_selected_permanently(&mut self) -> Task<Message> {
         self.context_menu = None;
         let paths = self.active_file_selection();
         if paths.is_empty() {
             return Task::none();
         }
-        self.request_destructive_action_confirmation(
-            DestructiveActionConfirmation::DeletePermanently { paths },
-        );
+        let confirmation = match self.tab_access() {
+            FileAccess::Own => DestructiveActionConfirmation::DeletePermanently { paths },
+            FileAccess::Administrator => {
+                DestructiveActionConfirmation::DeleteAsAdministrator { paths }
+            }
+        };
+        self.request_destructive_action_confirmation(confirmation);
         Task::none()
     }
 
@@ -256,6 +277,15 @@ impl FileBrowser {
                     self.enqueue_file_operation(QueuedFileOperation::DeletePermanently { paths })
                 }
             }
+            DestructiveActionConfirmation::DeleteAsAdministrator { paths } => {
+                if paths.is_empty() {
+                    Task::none()
+                } else {
+                    self.enqueue_file_operation(QueuedFileOperation::AdministratorChange(
+                        AdministratorChange::Delete { paths },
+                    ))
+                }
+            }
             DestructiveActionConfirmation::EmptyTrash => {
                 self.enqueue_file_operation(QueuedFileOperation::EmptyTrash)
             }
@@ -286,7 +316,33 @@ impl FileBrowser {
         self.renaming = None;
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
-        self.enqueue_file_operation(QueuedFileOperation::CreateDirectory { parent: directory })
+        self.enqueue_file_operation(match self.access_in_tab(&directory) {
+            FileAccess::Own => QueuedFileOperation::CreateDirectory { parent: directory },
+            FileAccess::Administrator => {
+                QueuedFileOperation::AdministratorChange(AdministratorChange::CreateDirectory {
+                    parent: directory,
+                })
+            }
+        })
+    }
+
+    /// 在活动标签里往 `directory` 写以什么身份：它正是以管理员身份看着的文件夹时以管理员身份
+    /// （那样的标签里没有别的文件夹：不分栏、不展开）。
+    pub(in crate::app) fn access_in_tab(&self, directory: &Path) -> FileAccess {
+        if self.tab().location.administrator_directory() == Some(directory) {
+            FileAccess::Administrator
+        } else {
+            FileAccess::Own
+        }
+    }
+
+    /// 新建、粘贴这类往「这里」写的快捷键的落点：多栏是活动栏，以管理员身份看着时是那个文件夹。
+    pub(in crate::app) fn keyboard_creation_directory(&self) -> Option<PathBuf> {
+        self.tab()
+            .location
+            .administrator_directory()
+            .map(Path::to_path_buf)
+            .or_else(|| self.keyboard_target_directory())
     }
 
     pub(in crate::app) fn create_empty_file_in(&mut self, directory: PathBuf) -> Task<Message> {
@@ -298,9 +354,18 @@ impl FileBrowser {
         self.renaming = None;
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
-        self.enqueue_file_operation(QueuedFileOperation::CreateEmptyFile {
-            parent: directory,
-            name: file_operations::new_file_name(),
+        let name = file_operations::new_file_name();
+        self.enqueue_file_operation(match self.access_in_tab(&directory) {
+            FileAccess::Own => QueuedFileOperation::CreateEmptyFile {
+                parent: directory,
+                name,
+            },
+            FileAccess::Administrator => {
+                QueuedFileOperation::AdministratorChange(AdministratorChange::CreateEmptyFile {
+                    parent: directory,
+                    name,
+                })
+            }
         })
     }
 

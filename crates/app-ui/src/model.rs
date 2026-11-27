@@ -920,9 +920,19 @@ pub(crate) struct FileDropPrompt {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DestructiveActionConfirmation {
-    DeleteTrashEntries { entries: Vec<TrashRestoreEntry> },
-    DeletePermanently { paths: Vec<PathBuf> },
-    DeleteUntrashable { paths: Vec<PathBuf> },
+    DeleteTrashEntries {
+        entries: Vec<TrashRestoreEntry>,
+    },
+    DeletePermanently {
+        paths: Vec<PathBuf>,
+    },
+    /// 以管理员身份看着的文件夹里删：没有回收站，直接删掉。
+    DeleteAsAdministrator {
+        paths: Vec<PathBuf>,
+    },
+    DeleteUntrashable {
+        paths: Vec<PathBuf>,
+    },
     EmptyTrash,
 }
 

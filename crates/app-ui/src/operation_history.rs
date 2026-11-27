@@ -478,9 +478,11 @@ impl FileOperationHistoryItem {
     fn from_outcome(outcome: &FileOperationOutcome) -> Option<Self> {
         match outcome {
             // 撤销收纳只在撤销时发生，它本身不再进历史。
-            FileOperationOutcome::NoHistory | FileOperationOutcome::NewFolderUngathered { .. } => {
-                None
-            }
+            // 以管理员身份做的撤销不了：撤销按路径做。
+            FileOperationOutcome::NoHistory
+            | FileOperationOutcome::NewFolderUngathered { .. }
+            | FileOperationOutcome::AdministratorCreated { .. }
+            | FileOperationOutcome::AdministratorRenamed { .. } => None,
             FileOperationOutcome::Convert { outputs, .. } => Self::appeared(outputs.clone()),
             FileOperationOutcome::CreatedArchive { archive } => {
                 Self::appeared(vec![archive.clone()])

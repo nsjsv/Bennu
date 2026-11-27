@@ -4,8 +4,8 @@ use file_core::{ConversionRequest, TrashRestoreEntry};
 
 use crate::formatting::format_file_size;
 use file_operations::{
-    new_directory_name, CurrentFileProgress, FileOperationStatus, FileOperationTask,
-    QueuedFileOperation, QueuedTransfer,
+    new_directory_name, AdministratorChange, CurrentFileProgress, FileOperationStatus,
+    FileOperationTask, QueuedFileOperation, QueuedTransfer,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +87,21 @@ impl OperationPathLines for QueuedFileOperation {
                 sources, target, ..
             } => path_lines_from_archive(sources, target),
             Self::Convert { requests } => path_lines_from_conversions(requests),
+            Self::AdministratorChange(change) => match change {
+                AdministratorChange::CreateDirectory { parent } => {
+                    created_entry_path_lines(parent, &new_directory_name())
+                }
+                AdministratorChange::CreateEmptyFile { parent, name } => {
+                    created_entry_path_lines(parent, name)
+                }
+                AdministratorChange::Rename { path, new_name } => FileOperationPathLines {
+                    file_name: new_name.to_string_lossy().into_owned(),
+                    original_path: path_full_text(path),
+                    directory_path: path_parent_text(path),
+                    total_items: 1,
+                },
+                AdministratorChange::Delete { paths } => path_lines_from_paths(paths),
+            },
             Self::RunCommands { invocations } => match invocations.as_slice() {
                 [] => FileOperationPathLines::empty(),
                 [first, ..] => FileOperationPathLines {

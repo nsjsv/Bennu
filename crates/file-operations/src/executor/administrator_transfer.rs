@@ -28,7 +28,7 @@ use crate::{
 
 /// 一棵树里的一项：相对这一项的根的路径（根本身是空路径），父在子前。
 #[derive(Debug, Clone)]
-struct TreeItem {
+pub(super) struct TreeItem {
     relative: PathBuf,
     info: AccessEntryInfo,
 }
@@ -161,7 +161,10 @@ fn conflict_metadata(info: AccessEntryInfo) -> TransferConflictMetadata {
 }
 
 /// 整棵树，父在子前。链接按链接本身（拷成链接，不进去）。
-async fn scan_tree(root: &Path, access: FileAccess) -> Result<Vec<TreeItem>, FileAccessError> {
+pub(super) async fn scan_tree(
+    root: &Path,
+    access: FileAccess,
+) -> Result<Vec<TreeItem>, FileAccessError> {
     let info = access_entry_info(root.to_path_buf(), access)
         .await?
         .ok_or_else(|| FileAccessError::Failed(format!("{} does not exist", root.display())))?;
@@ -324,7 +327,7 @@ async fn copy_tree(
 }
 
 /// 删掉整棵树，子在父前。
-async fn delete_tree(
+pub(super) async fn delete_tree(
     root: &Path,
     tree: &[TreeItem],
     access: FileAccess,

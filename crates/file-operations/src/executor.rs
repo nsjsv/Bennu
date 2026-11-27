@@ -63,6 +63,12 @@ pub async fn run_file_operation(
         QueuedFileOperation::Rename { path, new_name } => {
             return run_queued_rename(path, new_name, controls, task_id, output).await;
         }
+        QueuedFileOperation::AdministratorChange(change) => {
+            return administrator_change::run_administrator_change(
+                change, controls, task_id, output,
+            )
+            .await;
+        }
         QueuedFileOperation::BatchRename { items } => {
             send_file_operation_progress(
                 output,
@@ -639,6 +645,7 @@ impl QueuedTransferMode {
     }
 }
 
+mod administrator_change;
 mod administrator_transfer;
 pub use administrator_transfer::check_administrator_transfer_conflicts;
 mod batch_rename;

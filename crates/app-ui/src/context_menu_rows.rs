@@ -205,20 +205,26 @@ fn menu_entries(
 ) -> Vec<FileEntryMenuEntry> {
     if menu.place == FileMenuPlace::Administrator {
         // 以管理员身份看着时只有经 admin 后端做得到的几项。
-        let items: &[FileAreaMenuItem] = match menu.target {
-            Some(_) => &[
+        return match menu.target {
+            Some(_) => [
                 FileAreaMenuItem::Open,
                 FileAreaMenuItem::Copy,
                 FileAreaMenuItem::Move,
                 FileAreaMenuItem::CopyPath,
-            ],
-            None => &[FileAreaMenuItem::Paste],
-        };
-        return items
-            .iter()
-            .copied()
+                FileAreaMenuItem::Rename,
+                FileAreaMenuItem::Delete,
+            ]
+            .into_iter()
             .map(FileEntryMenuEntry::Item)
-            .collect();
+            .collect(),
+            None => vec![
+                FileEntryMenuEntry::Item(FileAreaMenuItem::Paste),
+                FileEntryMenuEntry::Group {
+                    anchor: FileAreaMenuItem::NewEntry,
+                    members: Vec::new(),
+                },
+            ],
+        };
     }
     let Some(_) = &menu.target else {
         return context_menus

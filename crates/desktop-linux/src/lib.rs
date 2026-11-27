@@ -34,7 +34,7 @@ pub use display_renderer::{
 };
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
 pub use file_access::{
-    access_copy_file, access_delete, access_entry_info, access_list_directory,
+    access_copy_file, access_create_file, access_delete, access_entry_info, access_list_directory,
     access_make_directory, access_rename_to, AccessEntryInfo, AccessEntryKind, FileAccess,
     FileAccessError,
 };

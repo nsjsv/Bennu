@@ -399,6 +399,8 @@ fn produced_paths(outcome: &FileOperationOutcome) -> Vec<PathBuf> {
             .map(|transfer| transfer.target.clone())
             .collect(),
         FileOperationOutcome::NoHistory
+        | FileOperationOutcome::AdministratorCreated { .. }
+        | FileOperationOutcome::AdministratorRenamed { .. }
         | FileOperationOutcome::Rename { .. }
         | FileOperationOutcome::BatchRename { .. }
         | FileOperationOutcome::CreateDirectory { .. }

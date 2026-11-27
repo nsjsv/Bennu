@@ -207,6 +207,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "Delete %1 permanently? This cannot be undone.",
         "要永久删除 %1 吗？此操作无法撤销。",
     ),
+    (
+        "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
+        "要以管理员身份删除 %1 吗？这里没有回收站，删了就找不回来。",
+    ),
     ("Can't Move to Trash", "无法放入回收站"),
     (
         "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",

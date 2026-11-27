@@ -30,7 +30,7 @@ use crate::virtual_range::{
     covered_offsets, initial_virtual_range, virtual_range_for_viewport, VirtualRange,
 };
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::{full_name_bubble, inline_text_field};
+use bennu_theme::controls::{full_name_bubble, inline_text_field, normal_button};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::measured_text::measured_middle_ellipsized_text_with_hint;
 use bennu_theme::scroll_report::report_scroll;
@@ -279,6 +279,22 @@ fn directory_column<'a>(
             virtual_column_content(range, rows, geometry)
         }
         ColumnContent::Pending => Column::new().padding(COLUMN_PADDING).width(Length::Fill),
+        ColumnContent::AccessDenied => Column::new()
+            .padding(COLUMN_PADDING)
+            .width(Length::Fill)
+            .push(column_message(tr!("No permission to view this folder")))
+            .push(
+                container(
+                    normal_button(readable_text(tr!("Open as Administrator"))).on_press(
+                        Message::AdminFolder(
+                            crate::app::admin_folders::AdminFolderMessage::Opened(
+                                directory.to_path_buf(),
+                            ),
+                        ),
+                    ),
+                )
+                .padding(COLUMN_ENTRY_PADDING),
+            ),
         ColumnContent::Empty if transfer_placeholders.is_empty() => Column::new()
             .padding(COLUMN_PADDING)
             .width(Length::Fill)
@@ -621,6 +637,7 @@ fn column_content<'a>(pane: BrowserPaneView<'a>, directory: &Path) -> ColumnCont
                 ColumnContent::Entries(&expanded.entries)
             }
             ExpandedDirectoryStatus::Error => ColumnContent::Empty,
+            ExpandedDirectoryStatus::AccessDenied => ColumnContent::AccessDenied,
         },
         None => ColumnContent::Pending,
     }
@@ -698,6 +715,8 @@ fn active_child_for_column(
 enum ColumnContent<'a> {
     Pending,
     Empty,
+    /// 当前用户进不去这一栏的文件夹：栏里说明，给「以管理员身份打开」。
+    AccessDenied,
     Entries(&'a [DirectoryEntry]),
 }
 
@@ -786,6 +805,7 @@ mod tests {
             address_transition_fraction: 0.0,
             address_exit_snapshot: None,
             directory_collection_phase: crate::model::DirectoryCollectionPhase::Ready,
+            read_failure: None,
             renaming: None,
             rename_input: "",
             rename_hint: None,

@@ -76,6 +76,12 @@ pub(crate) struct ExpandedDirectoryLoadRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DirectoryLoadFailure {
-    DirectoryUnavailable { message: String },
-    ReadFailed { message: String },
+    DirectoryUnavailable {
+        message: String,
+    },
+    /// 当前用户没有权限读：界面给「以管理员身份打开」，不当错误报。
+    AccessDenied,
+    ReadFailed {
+        message: String,
+    },
 }

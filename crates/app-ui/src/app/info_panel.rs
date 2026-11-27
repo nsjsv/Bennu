@@ -169,9 +169,10 @@ impl FileBrowser {
         self.info_panel.target = target.clone();
         let path = match target {
             Some(InfoTarget::Entry(path) | InfoTarget::Folder(path))
-                // 包里面的虚拟路径读不了，只显示名字。
+                // 包里面的虚拟路径、以管理员身份看着的读不了，只显示名字。
                 if file_core::archive_path_identity(&path)
-                    != file_core::ArchivePathIdentity::InsideArchive =>
+                    != file_core::ArchivePathIdentity::InsideArchive
+                    && !self.is_seen_as_administrator(&path) =>
             {
                 path
             }

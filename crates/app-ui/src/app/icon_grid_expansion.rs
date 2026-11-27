@@ -544,7 +544,14 @@ impl FileBrowser {
                     self.remeasure_active_file_drop_layout(),
                 ]);
             }
-            Err(DirectoryLoadFailure::ReadFailed { message }) => {
+            Err(
+                failure @ (DirectoryLoadFailure::ReadFailed { .. }
+                | DirectoryLoadFailure::AccessDenied),
+            ) => {
+                let message = match failure {
+                    DirectoryLoadFailure::ReadFailed { message } => message,
+                    _ => super::directory_recovery::access_denied_hint(&request.path),
+                };
                 let Some(expanded) = self
                     .icon_grid_expansion
                     .as_mut()

@@ -51,6 +51,9 @@ pub(crate) fn address_bar<'a>(
         ),
         BrowserLocation::Trash => return trash_address_bar(pane.id),
         BrowserLocation::Network(place) => return network_address_bar(pane.id, place),
+        BrowserLocation::Administrator(directory) => {
+            return administrator_address_bar(pane.id, directory)
+        }
         BrowserLocation::Search(search) => return search_address_bar(browser, pane, search),
     };
 
@@ -178,6 +181,52 @@ fn network_address_bar<'a>(
         container(crumbs)
             .width(Length::Fill)
             .height(Length::Fixed(ADDRESS_BAR_HEIGHT))
+            .into(),
+        pane_id,
+    )
+}
+
+/// 「管理员 › / › root › …」：点哪一级就以管理员身份去哪一级。
+fn administrator_address_bar<'a>(pane_id: BrowserPaneId, directory: &Path) -> Element<'a, Message> {
+    use crate::app::admin_folders::AdminFolderMessage;
+    let mut crumbs = iced::widget::row![container(
+        iced::widget::row![
+            themed_icon(IconSymbol::Lock, IconTone::Warning, BREADCRUMB_ICON_SIZE),
+            readable_text(tr!("Administrator")),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+    )
+    .padding([7, BREADCRUMB_HORIZONTAL_PADDING as u16])]
+    .align_y(iced::Alignment::Center);
+    let mut levels = directory.ancestors().collect::<Vec<_>>();
+    levels.reverse();
+    for level in levels {
+        let name = level.file_name().map_or_else(
+            || "/".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        crumbs = crumbs
+            .push(themed_icon(
+                IconSymbol::ChevronRight,
+                IconTone::Normal,
+                BREADCRUMB_SEPARATOR_SIZE,
+            ))
+            .push(
+                button(measured_middle_ellipsized_text(name, ADDRESS_TEXT_SIZE))
+                    .padding([7, BREADCRUMB_HORIZONTAL_PADDING as u16])
+                    .height(Length::Fixed(ADDRESS_BAR_HEIGHT))
+                    .style(|theme, status| faded_button_style(theme, status, 1.0, false))
+                    .on_press_maybe((level != directory).then(|| {
+                        Message::AdminFolder(AdminFolderMessage::Opened(level.to_path_buf()))
+                    })),
+            );
+    }
+    address_bar_surface(
+        container(crumbs)
+            .width(Length::Fill)
+            .height(Length::Fixed(ADDRESS_BAR_HEIGHT))
+            .clip(true)
             .into(),
         pane_id,
     )

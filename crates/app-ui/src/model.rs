@@ -359,6 +359,7 @@ pub(crate) enum Message {
     EncryptedUnlock(crate::app::encrypted_unlock::EncryptedUnlockMessage),
     NetworkAddress(crate::app::network_address::NetworkAddressMessage),
     NetworkNeighborhood(crate::app::network_neighborhood::NetworkNeighborhoodMessage),
+    AdminFolder(crate::app::admin_folders::AdminFolderMessage),
     NetworkConnection(NetworkConnectionMessage),
     OperationStoreLoaded(Result<LoadedOperationStore, String>),
     DirectoryDiscoveryBatch(DirectoryLoadRequest, DirectoryDiscoveryBatch),
@@ -1035,6 +1036,8 @@ pub(crate) struct ListColumnMenuState {
 pub(crate) enum FileMenuPlace {
     Folder,
     SearchResults,
+    /// 以管理员身份看着的文件夹。
+    Administrator,
 }
 
 /// 菜单打在什么上：「计算校验」只给文件，「加入收藏夹」只给还没收藏的文件夹。
@@ -1137,6 +1140,8 @@ mod browser_location;
 pub(crate) use browser_location::{BrowserLocation, LocationKey};
 mod history;
 pub(crate) use history::HistoryEntry;
+mod read_failure;
+pub(crate) use read_failure::{LocationReadFailure, ReadFailureReason};
 mod search_results;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

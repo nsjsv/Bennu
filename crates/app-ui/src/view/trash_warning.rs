@@ -15,7 +15,8 @@ use bennu_theme::typography::CAPTION_SIZE;
 const MAX_VISIBLE_WARNING_DETAILS: usize = 50;
 const WARNING_DETAIL_MAX_CHARS: usize = 140;
 
-fn trash_warning_style(theme: &Theme) -> container::Style {
+/// 文件区顶上的提醒条（回收站读出问题、以管理员身份浏览）。
+pub(super) fn notice_bar_style(theme: &Theme) -> container::Style {
     let colors = ui_colors(theme);
     container::Style {
         background: Some(Background::Color(colors.tertiary_container)),
@@ -91,7 +92,7 @@ pub(super) fn trash_warning_panel(browser: &FileBrowser) -> Option<Element<'_, M
     }
 
     Some(
-        container(container(content).padding(10).style(trash_warning_style))
+        container(container(content).padding(10).style(notice_bar_style))
             .padding([8, 18])
             .width(Length::Fill)
             .into(),
@@ -109,7 +110,7 @@ mod tests {
         for theme_mode in [ThemeMode::Light, ThemeMode::Dark] {
             let theme = schemes.active(theme_mode, ColorSchemePreset::Default);
             let colors = ui_colors(&theme);
-            let style = trash_warning_style(&theme);
+            let style = notice_bar_style(&theme);
 
             assert_eq!(
                 style.background,

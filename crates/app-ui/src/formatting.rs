@@ -22,7 +22,7 @@ pub(crate) fn item_count_label(count: usize) -> String {
 /// 还是真的没搜到。
 pub(crate) fn empty_location_message(location: &BrowserLocation) -> String {
     match location {
-        BrowserLocation::Directory(_) => tr!("No items"),
+        BrowserLocation::Directory(_) | BrowserLocation::Administrator(_) => tr!("No items"),
         BrowserLocation::Trash => tr!("Trash is empty"),
         BrowserLocation::Network(place) if place.is_whole_network() => {
             tr!("No computers found")

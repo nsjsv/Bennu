@@ -20,7 +20,9 @@ pub(crate) fn pane_blank_area<'a>(
             .on_release(Message::DropTargetReleased(pane.id, directory.clone()))
             .on_right_press(Message::BlankAreaRightClicked(pane.id, directory.clone())),
         BrowserLocation::Trash => area.on_right_press(Message::TrashBlankAreaRightClicked(pane.id)),
-        BrowserLocation::Search(_) | BrowserLocation::Network(_) => area,
+        BrowserLocation::Search(_)
+        | BrowserLocation::Network(_)
+        | BrowserLocation::Administrator(_) => area,
     }
     .into()
 }

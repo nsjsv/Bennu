@@ -8,6 +8,7 @@ const EVERYTHING_AVAILABLE: SelectionMenuAvailability = SelectionMenuAvailabilit
     can_batch_rename: true,
     can_create_symlink: true,
     can_convert: true,
+    can_open_as_administrator: true,
 };
 
 #[test]
@@ -25,6 +26,7 @@ fn defaults_match_existing_menu_structure() {
             FileEntryMenuEntry::Item(FileAreaMenuItem::SmartExtractHere),
             FileEntryMenuEntry::Item(FileAreaMenuItem::ExtractToArchiveFolder),
             FileEntryMenuEntry::Item(FileAreaMenuItem::OpenWith),
+            FileEntryMenuEntry::Item(FileAreaMenuItem::OpenAsAdministrator),
             FileEntryMenuEntry::Group {
                 anchor: FileAreaMenuItem::Copy,
                 members: vec![FileAreaMenuItem::Duplicate, FileAreaMenuItem::CopyPath],
@@ -187,8 +189,9 @@ fn selection_only_items_stay_out_of_the_blank_area_menu() {
 #[test]
 fn new_entry_position_tracks_visibility() {
     let mut preferences = ContextMenuPreferences::defaults();
-    // 隐藏前 7 项(Open/打开所在文件夹/两个解压项/OpenWith/加入收藏夹/Copy);组行随锚点一起消失。
-    for index in 0..7 {
+    // 隐藏前 8 项(Open/打开所在文件夹/两个解压项/OpenWith/加入收藏夹/以管理员身份打开/Copy);
+    // 组行随锚点一起消失。
+    for index in 0..8 {
         preferences.file_entry.toggle(index);
     }
     let entries = preferences.file_entry_menu_entries(
@@ -393,8 +396,8 @@ fn stored_layout_missing_new_items_puts_them_back_where_they_belong() {
 fn file_entry_settings_rows_project_groups_to_single_rows() {
     let preferences = ContextMenuPreferences::defaults();
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    // 25 项中 8 个成员被收进组面板,顶级行 = 17 行。
-    assert_eq!(rows.len(), 17);
+    // 26 项中 8 个成员被收进组面板,顶级行 = 18 行。
+    assert_eq!(rows.len(), 18);
     let group_anchors: Vec<_> = rows.iter().filter_map(|row| row.group_anchor).collect();
     assert_eq!(
         group_anchors,
@@ -418,18 +421,18 @@ fn file_entry_settings_rows_project_groups_to_single_rows() {
 #[test]
 fn file_entry_drag_moves_the_anchor_entry_only() {
     let mut preferences = ContextMenuPreferences::defaults();
-    // 复制组锚点在布局下标 6;拖到粘贴(下标 13)之后:
+    // 复制组锚点在布局下标 7;拖到粘贴(下标 14)之后:
     // 锚点条目换位,成员条目留在原下标。
-    preferences.reorder_settings_row(ContextMenuSettingsPage::FileEntry, 6, 13);
+    preferences.reorder_settings_row(ContextMenuSettingsPage::FileEntry, 7, 14);
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    assert_eq!(rows[13].label, "Copy");
-    // 锚点移走后,原下标 6 由成员 Duplicate 顶上;CopyPath 前移到 18。
+    assert_eq!(rows[14].label, "Copy");
+    // 锚点移走后,原下标 7 由成员 Duplicate 顶上;CopyPath 前移到 19。
     assert_eq!(
-        preferences.file_entry.entries[6].item,
+        preferences.file_entry.entries[7].item,
         FileAreaMenuItem::Duplicate
     );
     assert_eq!(
-        preferences.file_entry.entries[18].item,
+        preferences.file_entry.entries[19].item,
         FileAreaMenuItem::CopyPath
     );
 }

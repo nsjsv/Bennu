@@ -134,7 +134,11 @@ impl FileBrowser {
                     expanded.entries = Default::default();
                     expanded.directory_discovery = None;
                     expanded.load_cancel = None;
-                    expanded.status = ExpandedDirectoryStatus::Error;
+                    expanded.status = if failure == DirectoryLoadFailure::AccessDenied {
+                        ExpandedDirectoryStatus::AccessDenied
+                    } else {
+                        ExpandedDirectoryStatus::Error
+                    };
                     Some(failure)
                 }
             }

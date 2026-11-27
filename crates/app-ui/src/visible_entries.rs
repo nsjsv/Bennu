@@ -29,7 +29,9 @@ pub(crate) fn visible_entry_status_row(
     }
     match &expanded.status {
         ExpandedDirectoryStatus::Loading => None,
-        ExpandedDirectoryStatus::Error => Some(VisibleEntryStatusRow::Error),
+        ExpandedDirectoryStatus::Error | ExpandedDirectoryStatus::AccessDenied => {
+            Some(VisibleEntryStatusRow::Error)
+        }
         ExpandedDirectoryStatus::Loaded | ExpandedDirectoryStatus::Refreshing
             if expanded.entries.is_empty() =>
         {

@@ -12,7 +12,7 @@ use super::FileBrowser;
 use crate::commands::load_list_directory_summary_command;
 use crate::formatting::{format_file_size, item_count_label};
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryStatus,
+    BrowserPaneId, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryStatus,
     ListDirectorySizeDisplayMode, ListDirectorySummaryCache, ListDirectorySummaryLoadRequest,
     Message, RecursiveTotalSize,
 };
@@ -45,7 +45,7 @@ impl FileBrowser {
         let sort_direction = self.options.sort_direction;
         for pane in &mut self.panes {
             let tab = pane.tab_mut();
-            if tab.view_mode() != BrowserViewMode::List || tab.location == BrowserLocation::Trash {
+            if tab.view_mode() != BrowserViewMode::List || !tab.location.counts_folder_items() {
                 continue;
             }
             resort_list_state_by_displayed_size(
@@ -358,7 +358,7 @@ impl FileBrowser {
             return Vec::new();
         };
         if pane.view_mode != BrowserViewMode::List
-            || *pane.location == BrowserLocation::Trash
+            || !pane.location.counts_folder_items()
             || pane.directory_collection_phase.is_discovering()
         {
             return Vec::new();
@@ -405,7 +405,7 @@ impl FileBrowser {
         let Some(pane) = self.pane_view(pane_id) else {
             return Vec::new();
         };
-        if pane.view_mode != BrowserViewMode::List || *pane.location == BrowserLocation::Trash {
+        if pane.view_mode != BrowserViewMode::List || !pane.location.counts_folder_items() {
             return Vec::new();
         }
 
@@ -637,7 +637,7 @@ mod tests {
 
     use super::*;
     use crate::config;
-    use crate::model::ListDirectorySummary;
+    use crate::model::{BrowserLocation, ListDirectorySummary};
     use file_operations::{QueuedFileOperation, QueuedTransfer};
 
     fn test_entry(path: PathBuf, kind: FileKind, len: u64) -> DirectoryEntry {

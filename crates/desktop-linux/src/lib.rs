@@ -1,3 +1,4 @@
+mod admin_files;
 pub mod command_line;
 mod desktop_entries;
 pub mod desktop_file;
@@ -22,6 +23,10 @@ mod system_appearance;
 pub mod wayland_dnd;
 pub mod x11_dnd;
 
+pub use admin_files::{
+    admin_path_from_uri, list_admin_directory, read_only_copy_of_admin_file,
+    remove_admin_file_copies, AdminAccessError, AdminEntry, AdminEntryKind,
+};
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
 pub use display_renderer::{
     detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,

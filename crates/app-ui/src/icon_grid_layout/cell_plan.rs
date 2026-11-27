@@ -203,7 +203,9 @@ impl IconGridCellInputs<'_> {
     ) -> (Rc<IconGridCells>, IconGridPanelStatus) {
         match directory.status {
             ExpandedDirectoryStatus::Loading => (Rc::default(), IconGridPanelStatus::Loading),
-            ExpandedDirectoryStatus::Error => (Rc::default(), IconGridPanelStatus::Error),
+            ExpandedDirectoryStatus::Error | ExpandedDirectoryStatus::AccessDenied => {
+                (Rc::default(), IconGridPanelStatus::Error)
+            }
             ExpandedDirectoryStatus::Loaded | ExpandedDirectoryStatus::Refreshing => {
                 let (placeholders, sort) = self
                     .expanded_placeholders

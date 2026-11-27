@@ -520,7 +520,9 @@ impl FileBrowser {
     }
 
     fn thumbnail_load_policy_for_path(&self, path: &Path) -> ThumbnailLoadPolicy {
-        if self.path_is_remote_mount(path) && !self.remote_list_thumbnail_downloads_enabled() {
+        let remote_without_downloads =
+            self.path_is_remote_mount(path) && !self.remote_list_thumbnail_downloads_enabled();
+        if remote_without_downloads || self.is_seen_as_administrator(path) {
             ThumbnailLoadPolicy::CacheOnly
         } else {
             ThumbnailLoadPolicy::LoadOrGenerate

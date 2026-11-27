@@ -125,6 +125,13 @@ impl FileBrowser {
             return Task::none();
         };
 
+        if let Some(directory) = desktop_linux::admin_path_from_uri(&session.draft) {
+            let Some(editing) = self.take_address_editing_session(pane_id) else {
+                return Task::none();
+            };
+            self.start_address_bar_exit(pane_id, editing.session.draft);
+            return self.open_as_administrator(directory, NavigationMode::RecordHistory);
+        }
         if let Some(network) = typed_network_address(&session.draft) {
             let Some(editing) = self.take_address_editing_session(pane_id) else {
                 return Task::none();

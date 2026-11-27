@@ -144,6 +144,18 @@ pub(crate) fn tab_session_from_live(tab: &BrowserTab) -> BrowserTabSession {
     let forward_stack = session_history(&tab.forward_stack);
     let view_mode = tab.chosen_view_mode();
     match &tab.location {
+        // 以管理员身份看的存成普通文件夹，见 HistoryEntry::session_directory。
+        BrowserLocation::Administrator(directory) => BrowserTabSession {
+            id: tab.id,
+            location: BrowserLocation::Directory(directory.clone()),
+            selected: None,
+            selected_paths: HashSet::new(),
+            deepest_open_column_directory: None,
+            expanded_directories: Vec::new(),
+            view_mode,
+            back_stack,
+            forward_stack,
+        },
         BrowserLocation::Search(search) => BrowserTabSession {
             id: tab.id,
             location: BrowserLocation::Directory(search.origin().to_path_buf()),
@@ -300,9 +312,12 @@ fn tab_to_stored(tab: BrowserTabSession) -> Option<StoredBrowserTab> {
                 uri: place.uri().to_owned(),
                 name: place.name().map(ToOwned::to_owned),
             },
-            // 快照里的搜索标签已换成起点文件夹（见 tab_session_from_live）。
+            // 快照里的搜索、管理员标签已换成文件夹（见 tab_session_from_live）。
             BrowserLocation::Search(search) => StoredBrowserLocation::Directory {
                 path: StoredPath::from_path(search.origin()),
+            },
+            BrowserLocation::Administrator(directory) => StoredBrowserLocation::Directory {
+                path: StoredPath::from_path(directory),
             },
         },
         selected: tab.selected.as_deref().map(StoredPath::from_path),

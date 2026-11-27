@@ -11,6 +11,8 @@ pub(crate) enum FileAreaMenuItem {
     SmartExtractHere,
     ExtractToArchiveFolder,
     OpenWith,
+    /// 只给当前用户进不去的文件夹：经系统授权以管理员身份打开。
+    OpenAsAdministrator,
     /// 只给还没收藏的文件夹：加到侧栏收藏夹最后。
     AddToFavorites,
     Copy,
@@ -35,13 +37,14 @@ pub(crate) enum FileAreaMenuItem {
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 25] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 26] = [
     FileAreaMenuItem::Open,
     FileAreaMenuItem::OpenContainingFolder,
     FileAreaMenuItem::SmartExtractHere,
     FileAreaMenuItem::ExtractToArchiveFolder,
     FileAreaMenuItem::OpenWith,
     FileAreaMenuItem::AddToFavorites,
+    FileAreaMenuItem::OpenAsAdministrator,
     FileAreaMenuItem::Copy,
     FileAreaMenuItem::Duplicate,
     FileAreaMenuItem::Move,
@@ -127,6 +130,7 @@ impl FileAreaMenuItem {
             Self::SmartExtractHere => tr!("Smart Extract Here"),
             Self::ExtractToArchiveFolder => tr!("Extract to Archive Folder"),
             Self::OpenWith => tr!("Open with"),
+            Self::OpenAsAdministrator => tr!("Open as Administrator"),
             Self::AddToFavorites => tr!("Add to Favorites"),
             Self::Copy => tr!("Copy"),
             Self::Duplicate => tr!("Duplicate"),
@@ -157,6 +161,7 @@ impl FileAreaMenuItem {
             Self::SmartExtractHere => "smart_extract_here",
             Self::ExtractToArchiveFolder => "extract_to_archive_folder",
             Self::OpenWith => "open_with",
+            Self::OpenAsAdministrator => "open_as_administrator",
             Self::AddToFavorites => "add_to_favorites",
             Self::Copy => "copy",
             Self::Duplicate => "duplicate",
@@ -187,6 +192,7 @@ impl FileAreaMenuItem {
             "smart_extract_here" => Self::SmartExtractHere,
             "extract_to_archive_folder" => Self::ExtractToArchiveFolder,
             "open_with" => Self::OpenWith,
+            "open_as_administrator" => Self::OpenAsAdministrator,
             "add_to_favorites" => Self::AddToFavorites,
             "copy" => Self::Copy,
             "duplicate" => Self::Duplicate,
@@ -223,6 +229,7 @@ impl FileAreaMenuItem {
             Self::OpenContainingFolder => IconSymbol::FolderOpen,
             Self::SmartExtractHere | Self::ExtractToArchiveFolder => IconSymbol::FileArchive,
             Self::OpenWith => IconSymbol::Monitor,
+            Self::OpenAsAdministrator => IconSymbol::Lock,
             Self::AddToFavorites => IconSymbol::Bookmark,
             Self::Copy | Self::Duplicate | Self::Paste => IconSymbol::Copy,
             Self::Move => IconSymbol::ArrowRight,

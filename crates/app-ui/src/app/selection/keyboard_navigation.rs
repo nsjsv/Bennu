@@ -65,6 +65,15 @@ impl FileBrowser {
         if let Some(dropped) = self.drop_missing_search_result(&path) {
             return dropped;
         }
+        // 以管理员身份看着时，子文件夹也以管理员身份进；文件拷副本给别的程序。
+        if self.tab().location.administrator_directory().is_some() {
+            return match self.entry_kind(&path) {
+                Some(FileKind::Directory) => {
+                    self.open_as_administrator(path, NavigationMode::RecordHistory)
+                }
+                Some(_) | None => self.open_administrator_file(path),
+            };
+        }
 
         match self.entry_kind(&path) {
             // 压缩包视作目录：真实目录中的归档条目 kind 是 File，但
@@ -261,6 +270,15 @@ impl FileBrowser {
         // 新预览会话不复用上一个文件的缩放/平移；同会话内的
         // 缩略图→原图替换不经过这里，视口得以保留。
         self.preview_engine.preview_image_viewport = ImagePreviewViewport::default();
+        if self.is_seen_as_administrator(&path) {
+            if kind != FileKind::File {
+                // 文件夹预览按路径列内容，读不了。
+                return self.show_unpreviewable_file_preview();
+            }
+            let window_command =
+                self.preview_window_presentation_command(PreviewWindowProfile::Regular);
+            return Task::batch([window_command, self.preview_administrator_file(path)]);
+        }
         if kind == FileKind::File {
             // 预览会话的诞生边界：远程下载回流与本地入口共用这一道门，
             // 文本兜底同样受白名单约束。

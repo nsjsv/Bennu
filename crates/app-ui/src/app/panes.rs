@@ -10,7 +10,7 @@ use crate::model::{
     displayed_address_directory, AddressEditingSession, BrowserLocation, BrowserPane,
     BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, DirectoryCollectionPhase,
     DirectoryEntrySnapshot, DirectoryLoadingPlaceholder, ExpandedDirectory, FileDragState,
-    IconGridViewport, SplitAxis, SplitRegion,
+    IconGridViewport, ReadFailureReason, SplitAxis, SplitRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::RenameRejection;
@@ -50,6 +50,8 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) address_transition_fraction: f32,
     pub(crate) address_exit_snapshot: Option<&'a str>,
     pub(crate) directory_collection_phase: DirectoryCollectionPhase,
+    /// 正在看的位置读不出来的原因：文件区只显示说明。
+    pub(crate) read_failure: Option<&'a ReadFailureReason>,
     pub(crate) renaming: Option<&'a Path>,
     pub(crate) rename_input: &'a str,
     pub(crate) rename_hint: Option<RenameRejection>,
@@ -234,6 +236,7 @@ impl FileBrowser {
             address_transition_fraction,
             address_exit_snapshot,
             directory_collection_phase: tab.directory_collection_phase,
+            read_failure: tab.read_failure_here(),
             renaming: self.renaming.as_deref().filter(|_| is_active),
             rename_input: if is_active { &self.rename_input } else { "" },
             rename_hint: if is_active { self.rename_hint() } else { None },

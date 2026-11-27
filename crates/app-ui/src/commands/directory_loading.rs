@@ -143,20 +143,19 @@ async fn collect_directory_with_hints(
 }
 
 fn classify_directory_load_failure(file_error: FileError) -> DirectoryLoadFailure {
-    let directory_is_unavailable = matches!(
-        &file_error,
-        FileError::ReadDirectory { source, .. } | FileError::ReadEntry { source, .. }
-            if matches!(
-                source.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            )
-    );
+    let reading_failed_with = match &file_error {
+        FileError::ReadDirectory { source, .. } | FileError::ReadEntry { source, .. } => {
+            Some(source.kind())
+        }
+        _ => None,
+    };
     let message = file_error.to_string();
-
-    if directory_is_unavailable {
-        DirectoryLoadFailure::DirectoryUnavailable { message }
-    } else {
-        DirectoryLoadFailure::ReadFailed { message }
+    match reading_failed_with {
+        Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+            DirectoryLoadFailure::DirectoryUnavailable { message }
+        }
+        Some(std::io::ErrorKind::PermissionDenied) => DirectoryLoadFailure::AccessDenied,
+        _ => DirectoryLoadFailure::ReadFailed { message },
     }
 }
 
@@ -201,13 +200,18 @@ mod tests {
     }
 
     #[test]
-    fn permission_denial_remains_a_visible_read_failure() {
+    fn permission_denial_is_told_apart_from_other_read_failures() {
         let locked_path = PathBuf::from("/workspace/locked");
         let failure = classify_directory_load_failure(FileError::ReadDirectory {
-            path: locked_path,
+            path: locked_path.clone(),
             source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         });
+        assert_eq!(failure, DirectoryLoadFailure::AccessDenied);
 
+        let failure = classify_directory_load_failure(FileError::ReadDirectory {
+            path: locked_path,
+            source: std::io::Error::other("input/output error"),
+        });
         assert!(matches!(failure, DirectoryLoadFailure::ReadFailed { .. }));
     }
     #[test]

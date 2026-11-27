@@ -21,6 +21,35 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Connecting to %1...", "正在连接 %1..."),
     ("Domain", "域"),
     ("Connect Anonymously", "匿名连接"),
+    // 以管理员身份打开
+    ("Open as Administrator", "以管理员身份打开"),
+    ("Open Normally", "以普通身份打开"),
+    ("Administrator", "管理员"),
+    (
+        "No permission to view this folder",
+        "没有权限查看这个文件夹",
+    ),
+    (
+        "No permission to open “%1”. Right-click it to open it as administrator.",
+        "没有权限打开「%1」。右键它可以以管理员身份打开。",
+    ),
+    (
+        "Administrator access was not granted.",
+        "没有得到管理员授权。",
+    ),
+    (
+        "The password prompt comes from your desktop's polkit agent.",
+        "输密码的框由桌面的 polkit 授权程序弹出。",
+    ),
+    (
+        "Could not open as administrator: %1",
+        "没能以管理员身份打开：%1",
+    ),
+    (
+        "Browsing as administrator. Changes here affect the system.",
+        "正以管理员身份浏览，这里的改动直接作用到系统。",
+    ),
+    ("Could not open %1: %2", "没能打开 %1：%2"),
     // 局域网
     ("Local Network", "局域网"),
     ("No computers found", "没找到电脑"),

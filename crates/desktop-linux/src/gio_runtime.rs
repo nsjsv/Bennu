@@ -8,10 +8,16 @@ use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::thread;
+use std::time::Duration;
 
+use futures_util::stream::{self, Stream, StreamExt};
 use gio::glib::MainContext;
+use gio::prelude::{FileExt, FileMonitorExt};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
+
+/// 一次变化（发现一台电脑、写一个文件）GVfs 连着报好几次；安静这么久才算一次。
+const DIRECTORY_CHANGE_SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Error)]
 pub enum GioRuntimeStartError {
@@ -89,6 +95,44 @@ where
     response_receiver
         .await
         .map_err(|_| GioRuntimeError::Stopped)
+}
+
+/// GVfs 报 `uri` 这个目录里有变化时发一个 `()`，一阵变化只发一次。监视接上之前的变化看不到，
+/// 所以接上后先发一个；目录不支持监视（比如电脑的共享列表）时什么也不发。
+pub(crate) fn gio_directory_changes(uri: String) -> impl Stream<Item = ()> + Send + 'static {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let connected = run_on_gio_thread(move |_| async move {
+        let monitor = match gio::File::for_uri(&uri)
+            .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        {
+            Ok(monitor) => monitor,
+            Err(error) => {
+                tracing::debug!(%error, uri, "directory is not watched");
+                return;
+            }
+        };
+        let changed = sender.clone();
+        monitor.connect_changed(move |_, _, _, _| {
+            let _ = changed.send(());
+        });
+        let _ = sender.send(());
+        // 监视器只能在 GIO 线程上用：留在这里，等流被丢弃（接收端关闭）再取消。
+        MainContext::ref_thread_default().spawn_local(async move {
+            sender.closed().await;
+            monitor.cancel();
+        });
+    });
+    let changes = stream::once(connected)
+        .filter_map(|_| async { None::<()> })
+        .chain(stream::poll_fn(move |context| receiver.poll_recv(context)))
+        .boxed();
+    stream::unfold(changes, |mut changes| async move {
+        changes.next().await?;
+        while let Ok(Some(())) = tokio::time::timeout(DIRECTORY_CHANGE_SETTLE, changes.next()).await
+        {
+        }
+        Some(((), changes))
+    })
 }
 
 #[cfg(test)]

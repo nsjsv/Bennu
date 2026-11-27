@@ -21,7 +21,7 @@ use super::path_migration::{
 };
 use super::{
     displayed_address_directory, BrowserLocation, HistoryEntry, IconGridExpansionState,
-    TabDropDestination,
+    LocationReadFailure, ReadFailureReason, TabDropDestination,
 };
 
 mod load_requests;
@@ -325,6 +325,7 @@ impl BrowserPane {
         path: PathBuf,
     ) -> (DirectoryLoadRequest, CancellationToken) {
         self.cancel_directory_load();
+        self.tab_mut().read_failure = None;
         let cancellation = CancellationToken::new();
         self.directory_load_cancel = Some(cancellation.clone());
         let request = DirectoryLoadRequest {
@@ -430,6 +431,7 @@ pub(crate) struct BrowserTab {
     pub(crate) entries: DirectoryEntrySnapshot,
     pub(crate) directory_discovery: Option<DirectoryDiscovery>,
     pub(crate) trash_entries: Vec<TrashEntry>,
+    pub(crate) read_failure: Option<LocationReadFailure>,
     pub(crate) selected: Option<PathBuf>,
     pub(crate) selected_paths: SelectedPaths,
     pub(crate) selection_anchor: Option<PathBuf>,
@@ -465,6 +467,21 @@ impl BrowserTab {
         self.location.directory()
     }
 
+    /// 正在看的位置读不出来的原因。
+    pub(crate) fn read_failure_here(&self) -> Option<&ReadFailureReason> {
+        self.read_failure
+            .as_ref()
+            .filter(|failure| failure.location == self.location.key())
+            .map(|failure| &failure.reason)
+    }
+
+    pub(crate) fn fail_to_read_here(&mut self, reason: ReadFailureReason) {
+        self.read_failure = Some(LocationReadFailure {
+            location: self.location.key(),
+            reason,
+        });
+    }
+
     /// 这个标签列目录的规则：全局的显示与排序选项，加上本标签的点名路径。
     pub(crate) fn listing_options(&self, base: &ScanOptions) -> ScanOptions {
         ScanOptions {
@@ -483,7 +500,10 @@ impl BrowserTab {
     pub(crate) fn view_mode_when_chosen(&self, chosen: BrowserViewMode) -> BrowserViewMode {
         match (&self.location, chosen) {
             (
-                BrowserLocation::Trash | BrowserLocation::Search(_) | BrowserLocation::Network(_),
+                BrowserLocation::Trash
+                | BrowserLocation::Search(_)
+                | BrowserLocation::Network(_)
+                | BrowserLocation::Administrator(_),
                 BrowserViewMode::Columns,
             ) => BrowserViewMode::List,
             (_, chosen) => chosen,
@@ -510,7 +530,9 @@ impl BrowserTab {
                 )
                 .to_path_buf(),
             )),
-            BrowserLocation::Search(_) | BrowserLocation::Network(_) => None,
+            BrowserLocation::Search(_)
+            | BrowserLocation::Network(_)
+            | BrowserLocation::Administrator(_) => None,
         }
     }
 
@@ -529,6 +551,7 @@ impl BrowserTab {
             entries: empty_directory_entry_snapshot(),
             directory_discovery: None,
             trash_entries: Vec::new(),
+            read_failure: None,
             selected: None,
             selected_paths: SelectedPaths::default(),
             selection_anchor: None,
@@ -614,6 +637,9 @@ impl BrowserTab {
             }
             BrowserLocation::Search(search) => Some(HistoryEntry::Search(search.recall())),
             BrowserLocation::Network(place) => Some(HistoryEntry::Network(place.clone())),
+            BrowserLocation::Administrator(directory) => {
+                Some(HistoryEntry::Administrator(directory.clone()))
+            }
             BrowserLocation::Trash => None,
         }
     }
@@ -856,6 +882,8 @@ pub(crate) enum ExpandedDirectoryStatus {
     /// 条目是完整的，一次替换它们的扫描在跑：照常显示旧条目，结果落地整体替换。
     Refreshing,
     Error,
+    /// 当前用户没有权限读它。
+    AccessDenied,
 }
 
 impl ExpandedDirectoryStatus {

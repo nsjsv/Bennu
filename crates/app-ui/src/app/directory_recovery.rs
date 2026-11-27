@@ -6,9 +6,21 @@ use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::commands::load_directory_command;
 use crate::model::{
-    BrowserPaneId, DirectoryCollectionPhase, DirectoryLoadFailure, DirectoryLoadRequest, Message,
-    NavigationMode,
+    BrowserPaneId, BrowserViewMode, DirectoryCollectionPhase, DirectoryLoadFailure,
+    DirectoryLoadRequest, Message, NavigationMode, ReadFailureReason,
 };
+
+/// 展开进不去的文件夹时的提示：说清怎么进去。
+pub(super) fn access_denied_hint(directory: &Path) -> String {
+    let name = directory
+        .file_name()
+        .unwrap_or(directory.as_os_str())
+        .to_string_lossy();
+    tr!(
+        "No permission to open “%1”. Right-click it to open it as administrator.",
+        name
+    )
+}
 
 impl FileBrowser {
     pub(super) fn accept_directory_load_failure(
@@ -27,6 +39,14 @@ impl FileBrowser {
         match failure {
             DirectoryLoadFailure::DirectoryUnavailable { message } => {
                 self.recover_unavailable_directory(request, message)
+            }
+            DirectoryLoadFailure::AccessDenied => {
+                self.finish_failed_directory_load(request.pane_id);
+                if let Some(pane) = self.pane_by_id_mut(request.pane_id) {
+                    pane.tab_mut()
+                        .fail_to_read_here(ReadFailureReason::PermissionDenied);
+                }
+                Task::none()
             }
             DirectoryLoadFailure::ReadFailed { message } => {
                 self.finish_failed_directory_load(request.pane_id);
@@ -89,6 +109,18 @@ impl FileBrowser {
         match failure {
             DirectoryLoadFailure::DirectoryUnavailable { .. } => {
                 self.discard_unavailable_expanded_directory(pane_id, unavailable_directory);
+            }
+            // 分栏里这一栏自己说明、给按钮；列表、图标里展开的没地方说，提示一句。
+            DirectoryLoadFailure::AccessDenied => {
+                let in_columns = self
+                    .pane_by_id(pane_id)
+                    .is_some_and(|pane| pane.tab().view_mode() == BrowserViewMode::Columns);
+                if !in_columns {
+                    self.show_global_error_from(
+                        GlobalErrorSource::DirectoryLoad,
+                        access_denied_hint(unavailable_directory),
+                    );
+                }
             }
             DirectoryLoadFailure::ReadFailed { message } => {
                 self.show_global_error_from(GlobalErrorSource::DirectoryLoad, message)

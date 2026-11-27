@@ -15,7 +15,7 @@ use crate::app::convert::ConvertMessage;
 use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuExpansion,
-    FileContextMenuState, FileDeleteAction, FileEntryMenuEntry, FileGroupingMode,
+    FileContextMenuState, FileDeleteAction, FileEntryMenuEntry, FileGroupingMode, FileMenuPlace,
     FilePropertiesMessage, Message,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
@@ -89,6 +89,7 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         FileAreaMenuItem::Open
         | FileAreaMenuItem::OpenContainingFolder
         | FileAreaMenuItem::OpenWith
+        | FileAreaMenuItem::OpenAsAdministrator
         | FileAreaMenuItem::AddToFavorites
         | FileAreaMenuItem::SmartExtractHere
         | FileAreaMenuItem::ExtractToArchiveFolder => MenuSection::Open,
@@ -218,6 +219,13 @@ fn menu_entries(
             })
             .collect();
     };
+    if menu.place == FileMenuPlace::Administrator {
+        // 以管理员身份看着时只有经 admin 后端做得到的几项。
+        return [FileAreaMenuItem::Open, FileAreaMenuItem::CopyPath]
+            .into_iter()
+            .map(FileEntryMenuEntry::Item)
+            .collect();
+    }
     if menu.inside_archive {
         // 包内只读：条目菜单切换为固定的只读子集，写操作与解压入口整体不渲染。
         return [
@@ -289,6 +297,13 @@ fn item_row(
             IconSymbol::Monitor,
             None,
             Message::OpenWithRequested(path.clone()),
+        ),
+        (FileAreaMenuItem::OpenAsAdministrator, Some(path)) => row(
+            item.icon(),
+            None,
+            Message::AdminFolder(crate::app::admin_folders::AdminFolderMessage::Opened(
+                path.clone(),
+            )),
         ),
         (FileAreaMenuItem::AddToFavorites, Some(path)) => row(
             item.icon(),

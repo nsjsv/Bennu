@@ -9,6 +9,7 @@ mod archive_creation;
 mod archive_extraction;
 mod archive_member_password;
 mod encrypted_unlock;
+mod admin_folder;
 mod network_address;
 mod network_neighborhood;
 mod space_shortage;
@@ -800,6 +801,17 @@ fn browser_content_view<'a>(
     if let Some(place) = pane.location.network_neighborhood() {
         return network_neighborhood::network_neighborhood_view(browser, place);
     }
+    if let Some(reason) = pane.read_failure {
+        return admin_folder::read_failure_view(pane.location, reason);
+    }
+    if let Some(directory) = pane.location.administrator_directory() {
+        return Column::new()
+            .push(admin_folder::administrator_notice(directory))
+            .push(directory_content_view(browser, pane))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
     if let Some(search) = pane.location.search() {
         return Column::new()
             .push(search_filter_bar(browser, search, pane.entries.len()))
@@ -1076,6 +1088,9 @@ fn tab_title_content<'a>(location: &BrowserLocation) -> Row<'a, Message> {
             IconSymbol::Network,
             crate::app::network_neighborhood::neighborhood_label(place),
         ),
+        BrowserLocation::Administrator(directory) => {
+            title_row(IconSymbol::Lock, tab_title_text(directory))
+        }
     }
 }
 

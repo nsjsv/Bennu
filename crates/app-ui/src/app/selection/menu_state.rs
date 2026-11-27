@@ -19,6 +19,7 @@ impl FileBrowser {
         path: PathBuf,
         position: iced::Point,
     ) -> FileContextMenuState {
+        let can_open_as_administrator = self.can_open_as_administrator(&path);
         FileContextMenuState {
             place: self.file_menu_place(),
             target_kind: self.file_menu_target_kind(&path),
@@ -28,6 +29,7 @@ impl FileBrowser {
                 can_batch_rename: self.batch_rename_available_for_selection(),
                 can_create_symlink: self.selection_all_paths_local(),
                 can_convert: self.selection_has_convertible_file(),
+                can_open_as_administrator,
             },
             delete_action: self.file_delete_action_for_selection(),
             position,
@@ -80,9 +82,22 @@ impl FileBrowser {
     fn file_menu_place(&self) -> FileMenuPlace {
         match self.tab().location {
             BrowserLocation::Search(_) => FileMenuPlace::SearchResults,
+            BrowserLocation::Administrator(_) => FileMenuPlace::Administrator,
             BrowserLocation::Directory(_)
             | BrowserLocation::Trash
             | BrowserLocation::Network(_) => FileMenuPlace::Folder,
         }
+    }
+
+    /// 当前用户进不去（读不了或进不了）的真实文件夹；回收站、包里面的不算。
+    fn can_open_as_administrator(&self, path: &Path) -> bool {
+        matches!(self.tab().location, BrowserLocation::Directory(_))
+            && !self.current_directory_is_inside_archive()
+            && self.entry_kind(path) == Some(FileKind::Directory)
+            && rustix::fs::access(
+                path,
+                rustix::fs::Access::READ_OK | rustix::fs::Access::EXEC_OK,
+            )
+            .is_err()
     }
 }

@@ -67,6 +67,8 @@ impl FileBrowser {
             self.refresh_network_mount_states(),
             self.startup_auto_connect_network_connections(),
             operation_store_command(state_database_path, operation_store_startup_request),
+            // 上次以管理员身份拷出来的副本；它们只在这次运行里有用。
+            Task::future(desktop_linux::remove_admin_file_copies()).discard(),
         ])
     }
 

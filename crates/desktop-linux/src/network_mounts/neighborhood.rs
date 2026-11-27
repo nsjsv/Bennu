@@ -5,19 +5,15 @@
 //! 往里看，要么是挂上就能打开的网络位置（共享、SFTP 服务器……）。
 
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
 
 use futures_util::stream::{self, Stream, StreamExt};
-use gio::glib::{self, MainContext};
-use gio::prelude::{FileEnumeratorExt, FileExt, FileExtManual, FileMonitorExt};
-use tokio::sync::mpsc;
+use gio::glib;
+use gio::prelude::{FileEnumeratorExt, FileExt, FileExtManual};
 
 use super::uri::parse_network_uri;
 use super::{mount_enclosing_volume, MountAnswers, NetworkLocation, NetworkMountError};
-use crate::gio_runtime::run_on_gio_thread;
+use crate::gio_runtime::{gio_directory_changes, run_on_gio_thread};
 
-/// 发现一台电脑时 GVfs 连着报好几次变化；安静这么久才重列一次。
-const CHANGE_SETTLE: Duration = Duration::from_millis(300);
 const LISTED_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::target-uri";
 
 /// 局域网里能往里看的一处：整个局域网，或一台电脑、一个工作组。按地址认；名字只给人看
@@ -201,49 +197,14 @@ pub fn network_neighborhood_listings(
         let updates = match first {
             Ok(_) => {
                 let place = place.clone();
-                neighborhood_changes(place.clone())
+                // 电脑的共享列表 GVfs 不报变化，只有第一次。
+                gio_directory_changes(place.uri.clone())
                     .then(move |()| list_network_neighborhood(place.clone()))
                     .boxed()
             }
             Err(_) => stream::empty().boxed(),
         };
         stream::once(async { first }).chain(updates)
-    })
-}
-
-/// GVfs 报这处有变化时发一个 `()`，一阵变化只发一次。监视接上之前的变化看不到，所以接上后
-/// 先发一个。电脑的共享列表 GVfs 不报变化，只有第一次。
-fn neighborhood_changes(place: NetworkNeighborhood) -> impl Stream<Item = ()> + Send + 'static {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
-    let connected = run_on_gio_thread(move |_| async move {
-        let monitor = match gio::File::for_uri(&place.uri)
-            .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-        {
-            Ok(monitor) => monitor,
-            Err(error) => {
-                tracing::debug!(%error, uri = place.uri, "network neighborhood is not watched");
-                return;
-            }
-        };
-        let changed = sender.clone();
-        monitor.connect_changed(move |_, _, _, _| {
-            let _ = changed.send(());
-        });
-        let _ = sender.send(());
-        // 监视器只能在 GIO 线程上用：留在这里，等流被丢弃（接收端关闭）再取消。
-        MainContext::ref_thread_default().spawn_local(async move {
-            sender.closed().await;
-            monitor.cancel();
-        });
-    });
-    let changes = stream::once(connected)
-        .filter_map(|_| async { None::<()> })
-        .chain(stream::poll_fn(move |context| receiver.poll_recv(context)))
-        .boxed();
-    stream::unfold(changes, |mut changes| async move {
-        changes.next().await?;
-        while let Ok(Some(())) = tokio::time::timeout(CHANGE_SETTLE, changes.next()).await {}
-        Some(((), changes))
     })
 }
 

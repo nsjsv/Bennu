@@ -431,6 +431,14 @@ impl FileBrowser {
     }
 
     pub(super) fn navigate_up(&mut self) -> Task<Message> {
+        if let Some(directory) = self.tab().location.administrator_directory() {
+            return match directory.parent() {
+                Some(parent) => {
+                    self.open_as_administrator(parent.to_path_buf(), NavigationMode::RecordHistory)
+                }
+                None => Task::none(),
+            };
+        }
         if let Some(place) = self.tab().location.network_neighborhood() {
             return match place.parent() {
                 Some(parent) => {
@@ -476,6 +484,9 @@ impl FileBrowser {
             HistoryEntry::Search(recall) => self.return_to_search(recall),
             HistoryEntry::Network(place) => {
                 self.show_network_neighborhood(place, NavigationMode::KeepHistory)
+            }
+            HistoryEntry::Administrator(directory) => {
+                self.open_as_administrator(directory, NavigationMode::KeepHistory)
             }
         }
     }

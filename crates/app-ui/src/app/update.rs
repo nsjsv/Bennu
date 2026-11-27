@@ -86,6 +86,7 @@ impl FileBrowser {
             Message::NetworkNeighborhood(message) => {
                 self.handle_network_neighborhood_message(message)
             }
+            Message::AdminFolder(message) => self.handle_admin_folder_message(message),
             Message::NetworkConnection(message) => self.handle_network_connection_message(message),
             Message::OperationStoreLoaded(operation_store) => {
                 self.accept_operation_store(operation_store)

@@ -143,6 +143,8 @@ pub(crate) struct SelectionMenuAvailability {
     pub(crate) can_create_symlink: bool,
     /// 选中里至少有一个转换对话框会收的文件；没有的话对话框开不起来，菜单就不给这一项。
     pub(crate) can_convert: bool,
+    /// 点中的是当前用户进不去的文件夹。
+    pub(crate) can_open_as_administrator: bool,
 }
 
 /// 菜单布局的存储无关形态:8 页 × 有序 (id, visible)。由 config 层与 Stored 结构互转。
@@ -260,6 +262,7 @@ impl ContextMenuPreferences {
                     FileAreaMenuItem::BatchRename => selection.can_batch_rename,
                     FileAreaMenuItem::CreateSymlink => selection.can_create_symlink,
                     FileAreaMenuItem::ConvertFormat => selection.can_convert,
+                    FileAreaMenuItem::OpenAsAdministrator => selection.can_open_as_administrator,
                     FileAreaMenuItem::OpenContainingFolder => place == FileMenuPlace::SearchResults,
                     FileAreaMenuItem::Paste
                     | FileAreaMenuItem::NewEntry

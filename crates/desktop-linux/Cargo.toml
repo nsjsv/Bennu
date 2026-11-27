@@ -11,9 +11,11 @@ futures-util = { version = "0.3", default-features = false }
 smithay-client-toolkit = { version = "=0.19.2", default-features = false, features = ["calloop"] }
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 udisks2 = "0.3.1"
-gio = "=0.22.8"
+# g_file_move_async（2.72）：管理员一头的改名、移动不能堵住 GIO 线程。
+gio = { version = "=0.22.8", features = ["v2_72"] }
 url.workspace = true
 wayland-client = { version = "0.31.14", features = ["system"] }
 x11rb = "0.13.2"

@@ -34,7 +34,7 @@ fn x11_multi_file_directory_drop_opens_one_existing_prompt() {
         ),
     ));
     assert_eq!(
-        browser.paste_target_directory(),
+        browser.paste_target().map(|target| target.directory),
         Some(clipboard_directory.clone())
     );
     drop(browser.accept_x11_target_event(
@@ -60,11 +60,11 @@ fn x11_multi_file_directory_drop_opens_one_existing_prompt() {
 
     assert!(matches!(
         &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths: actual })
+        Some(FileDropPrompt { paste_directory, paths: actual, .. })
             if paste_directory == &destination && actual == &paths
     ));
     assert_eq!(
-        browser.paste_target_directory(),
+        browser.paste_target().map(|target| target.directory),
         Some(clipboard_directory.clone())
     );
     assert!(browser.file_drop_session.is_none());
@@ -282,7 +282,7 @@ fn x11_tab_hover_uses_shared_boundary_and_continues_on_new_page() {
 
     assert!(matches!(
         &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths })
+        Some(FileDropPrompt { paste_directory, paths, .. })
             if paste_directory == &nested_destination && paths == &vec![source]
     ));
 }

@@ -2,6 +2,7 @@ use super::entry_hover_recalc::ScrolledView;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
+use file_operations::TransferAccess;
 use iced::Task;
 impl FileBrowser {
     pub(super) fn update(&mut self, message: Message) -> Task<Message> {
@@ -1159,10 +1160,10 @@ impl FileBrowser {
             Message::PastePending => self.paste_pending(),
             Message::FileClipboardWriteFinished(result) => self.accept_file_clipboard_write(result),
             Message::DesktopClipboardReadFinished {
-                paste_directory,
+                paste_target,
                 fallback_operation,
                 content,
-            } => self.accept_desktop_clipboard_paste(paste_directory, fallback_operation, content),
+            } => self.accept_desktop_clipboard_paste(paste_target, fallback_operation, content),
             Message::ClipboardFileCreated(result) => self.accept_clipboard_file_created(result),
             Message::DesktopActivationReceived(event) => self.accept_desktop_activation(event),
             Message::DesktopActivationRuntimeFailed(error) => {
@@ -1188,14 +1189,17 @@ impl FileBrowser {
             Message::FileDropCancelled => self.cancel_file_drop(),
             Message::TransferConflictsChecked {
                 mode,
+                access,
                 transfers,
                 conflicts,
             } => self.accept_transfer_conflict_review(
                 mode,
+                access,
                 conflicts.map(|conflicts| (transfers, conflicts)),
             ),
+            // 「合并」先展开只在两头都是自己的时候做。
             Message::TransferConflictMergesExpanded { mode, expansion } => {
-                self.accept_transfer_conflict_review(mode, expansion)
+                self.accept_transfer_conflict_review(mode, TransferAccess::OWN, expansion)
             }
             Message::TransferConflictChoiceSelected(_)
             | Message::TransferConflictApplyToAllToggled

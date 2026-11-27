@@ -19,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::config;
 use crate::model::{
-    AddressSuggestionRequest, LoadedOperationStore, Message, PendingOperation, SidebarLocation,
-    StartupEnvironment, StartupSessionPlanRequest, TransferConflictMode,
+    AddressSuggestionRequest, LandingFolder, LoadedOperationStore, Message, PendingOperation,
+    SidebarLocation, StartupEnvironment, StartupSessionPlanRequest, TransferConflictMode,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use crate::startup_trace;
@@ -345,10 +345,10 @@ pub(crate) fn write_file_clipboard_command(selection: FileClipboardSelection) ->
 }
 
 pub(crate) fn read_desktop_clipboard_command(
-    paste_directory: PathBuf,
+    paste_target: LandingFolder,
     fallback_operation: Option<PendingOperation>,
 ) -> Task<Message> {
-    let issued_directory = paste_directory.clone();
+    let issued_target = paste_target;
     let issued_fallback = fallback_operation.clone();
     Task::perform(
         async move {
@@ -357,7 +357,7 @@ pub(crate) fn read_desktop_clipboard_command(
                 .map_err(|error| error.to_string())
         },
         move |content| Message::DesktopClipboardReadFinished {
-            paste_directory: issued_directory.clone(),
+            paste_target: issued_target.clone(),
             fallback_operation: issued_fallback.clone(),
             content,
         },
@@ -376,15 +376,24 @@ pub(crate) fn create_clipboard_file_command(path: PathBuf, contents: Vec<u8>) ->
     )
 }
 
+/// 两头都是自己的按路径查，有一头以管理员身份的经 GVfs 查。
 pub(crate) fn check_transfer_conflicts_command(
     mode: TransferConflictMode,
+    access: file_operations::TransferAccess,
     transfers: Vec<QueuedTransfer>,
 ) -> Task<Message> {
     let issued_transfers = transfers.clone();
     Task::perform(
-        async move { check_transfer_conflicts(&transfers).await },
+        async move {
+            if access.is_own() {
+                check_transfer_conflicts(&transfers).await
+            } else {
+                file_operations::check_administrator_transfer_conflicts(&transfers, access).await
+            }
+        },
         move |conflicts| Message::TransferConflictsChecked {
             mode,
+            access,
             transfers: issued_transfers.clone(),
             conflicts,
         },

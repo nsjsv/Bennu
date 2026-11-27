@@ -247,7 +247,8 @@ impl FileBrowser {
                     );
                 }
             }
-            QueuedFileOperation::Move { transfers, .. } => {
+            QueuedFileOperation::Move { transfers, .. }
+            | QueuedFileOperation::AdministratorTransfer { transfers, .. } => {
                 for transfer in transfers {
                     self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
                         &transfer.source,

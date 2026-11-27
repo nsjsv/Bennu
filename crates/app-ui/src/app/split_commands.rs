@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use iced::Task;
 
 use super::FileBrowser;
-use crate::model::{BrowserPaneId, BrowserPaneLayout, Message, PendingOperation, SplitAxis};
+use crate::model::{
+    BrowserLocation, BrowserPaneId, BrowserPaneLayout, LandingFolder, Message, PendingOperation,
+    SplitAxis, TransferSources,
+};
 
 impl FileBrowser {
     /// F3：只有一个窗格时，在右边再开一个窗格显示当前文件夹；已经分屏时，把另一侧的标签页
@@ -41,20 +44,23 @@ impl FileBrowser {
     /// （冲突询问、包内只读都一样），但不碰剪切状态。没分屏或另一侧不是文件夹时不做事。
     pub(super) fn transfer_selection_to_other_pane(
         &mut self,
-        operation: fn(Vec<PathBuf>) -> PendingOperation,
+        operation: fn(TransferSources) -> PendingOperation,
     ) -> Task<Message> {
         let Some(destination) = self
             .other_pane_id()
             .and_then(|other| self.pane_by_id(other))
-            .and_then(|pane| pane.tab().current_directory())
-            .map(PathBuf::from)
+            .and_then(|pane| landing_folder_of(&pane.tab().location))
         else {
             return Task::none();
         };
-        let sources = self.selected_paths_for_operation();
-        if sources.is_empty() {
+        let paths = self.selected_paths_for_operation();
+        if paths.is_empty() {
             return Task::none();
         }
+        let sources = TransferSources {
+            paths,
+            access: self.tab_access(),
+        };
         self.land_operation_in(destination, operation(sources))
             .unwrap_or_else(Task::none)
     }
@@ -69,6 +75,18 @@ impl FileBrowser {
                 ..
             } => Some(if active == first { second } else { first }),
         }
+    }
+}
+
+/// 另一侧能往里放东西的文件夹：普通文件夹，或以管理员身份看着的（以管理员身份往里写）。
+fn landing_folder_of(location: &BrowserLocation) -> Option<LandingFolder> {
+    match location {
+        BrowserLocation::Directory(directory) => Some(LandingFolder::own(directory.clone())),
+        BrowserLocation::Administrator(directory) => Some(LandingFolder {
+            directory: directory.clone(),
+            access: desktop_linux::FileAccess::Administrator,
+        }),
+        BrowserLocation::Trash | BrowserLocation::Search(_) | BrowserLocation::Network(_) => None,
     }
 }
 

@@ -34,6 +34,10 @@ pub(crate) enum FileDragHitTestMarker {
     BlockedDirectoryTarget {
         pane_id: BrowserPaneId,
     },
+    /// 以管理员身份看着的文件夹：整个窗格一个落点，里面的子文件夹不是落点。
+    AdministratorDirectoryTarget {
+        directory: PathBuf,
+    },
     SidebarDirectory {
         directory: PathBuf,
         favorite_index: Option<usize>,
@@ -121,6 +125,7 @@ struct FileDragHitTestBoundsOperation {
     breadcrumb_directories: Vec<MeasuredBreadcrumbDirectory>,
     directory_targets: Vec<DirectoryFileDragTargetBounds>,
     blocked_directories: Vec<FileDragBlockedDirectoryBounds>,
+    administrator_directories: Vec<(PathBuf, Rectangle)>,
     sidebar_directories: Vec<SidebarFileDragTargetBounds>,
     sidebar_favorites: Option<Rectangle>,
     local_send: Vec<(FileDropTarget, Rectangle)>,
@@ -143,6 +148,7 @@ impl FileDragHitTestBoundsOperation {
             breadcrumb_directories: Vec::new(),
             directory_targets: Vec::new(),
             blocked_directories: Vec::new(),
+            administrator_directories: Vec::new(),
             sidebar_directories: Vec::new(),
             sidebar_favorites: None,
             local_send: Vec::new(),
@@ -180,6 +186,7 @@ impl FileDragHitTestBoundsOperation {
             breadcrumbs: self.breadcrumb_targets(),
             directory_targets: self.directory_targets.clone(),
             blocked_directories: self.blocked_directories.clone(),
+            administrator_directories: self.administrator_directories.clone(),
             sidebar_directories: self.sidebar_directories.clone(),
             sidebar_favorites: self.sidebar_favorites,
             local_send: self.local_send.clone(),
@@ -260,6 +267,10 @@ impl widget::Operation<Message> for FileDragHitTestBoundsOperation {
                     directory: directory.clone(),
                     bounds,
                 });
+            }
+            FileDragHitTestMarker::AdministratorDirectoryTarget { directory } => {
+                self.administrator_directories
+                    .push((directory.clone(), bounds));
             }
             FileDragHitTestMarker::BlockedDirectoryTarget { pane_id } => {
                 self.blocked_directories

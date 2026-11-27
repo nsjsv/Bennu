@@ -14,6 +14,7 @@ pub(super) fn freeze_file_drop_hit_test_bounds(
 ) -> FileDropHitTestBounds {
     FileDropHitTestBounds {
         tabs: measured.tabs,
+        administrator_directories: measured.administrator_directories,
         entries: measured
             .entries
             .into_iter()
@@ -137,6 +138,14 @@ pub(super) fn resolve_file_drop_target(
     {
         return Some(FileDropTarget::Directory(target.directory.clone()));
     }
+    if let Some((directory, _)) = bounds
+        .administrator_directories
+        .iter()
+        .rev()
+        .find(|(_, pane)| pane.contains(position))
+    {
+        return Some(FileDropTarget::AdministratorDirectory(directory.clone()));
+    }
     bounds
         .directory_targets
         .iter()
@@ -155,6 +164,31 @@ mod tests {
     use crate::model::{
         BreadcrumbDropTargetBounds, TabDropDestination, TabFileDropTarget, TabFileDropTargetBounds,
     };
+
+    #[test]
+    fn an_administrator_pane_is_one_target_for_its_folder() {
+        let pane = Rectangle::new(Point::new(400.0, 0.0), Size::new(400.0, 600.0));
+        let bounds = FileDropHitTestBounds {
+            administrator_directories: vec![(PathBuf::from("/srv/locked"), pane)],
+            directory_targets: vec![crate::model::DirectoryFileDragTargetBounds {
+                pane_id: crate::model::BrowserPaneId(0),
+                directory: PathBuf::from("/home/me"),
+                bounds: Rectangle::new(Point::new(0.0, 0.0), Size::new(400.0, 600.0)),
+            }],
+            ..FileDropHitTestBounds::default()
+        };
+
+        assert_eq!(
+            resolve_file_drop_target(&bounds, Point::new(500.0, 300.0), None),
+            Some(FileDropTarget::AdministratorDirectory(PathBuf::from(
+                "/srv/locked"
+            )))
+        );
+        assert_eq!(
+            resolve_file_drop_target(&bounds, Point::new(100.0, 300.0), None),
+            Some(FileDropTarget::Directory(PathBuf::from("/home/me")))
+        );
+    }
 
     #[test]
     fn tab_target_has_priority_over_page_content() {

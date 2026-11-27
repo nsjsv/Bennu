@@ -778,6 +778,7 @@ mod tests {
         *browser.tab_mut().selected_paths = HashSet::from([selected_path]);
         browser.file_drop_prompt = Some(crate::model::FileDropPrompt {
             paste_directory: PathBuf::from("/workspace"),
+            access: desktop_linux::FileAccess::Own,
             paths: vec![PathBuf::from("/incoming/report.txt")],
         });
 
@@ -843,6 +844,7 @@ mod tests {
         *browser.tab_mut().selected_paths = HashSet::from([selected_path]);
         browser.file_drop_prompt = Some(crate::model::FileDropPrompt {
             paste_directory: PathBuf::from("/workspace"),
+            access: desktop_linux::FileAccess::Own,
             paths: vec![PathBuf::from("/incoming/report.txt")],
         });
 

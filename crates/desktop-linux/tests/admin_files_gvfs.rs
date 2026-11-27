@@ -8,7 +8,12 @@
 
 use std::path::PathBuf;
 
-use desktop_linux::{list_admin_directory, read_only_copy_of_admin_file, AdminEntryKind};
+use desktop_linux::{
+    access_copy_file, access_delete, access_entry_info, access_make_directory, access_rename_to,
+    list_admin_directory, read_only_copy_of_admin_file, AdminEntryKind, FileAccess,
+    FileAccessError,
+};
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs GVfs, a polkit rule and /srv/locked in the test VM, see the module docs"]
@@ -41,4 +46,71 @@ async fn a_root_only_folder_is_listed_and_a_file_copied_out() {
         .await
         .expect("copied again");
     assert_eq!(again, copy);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs GVfs, a polkit rule and /srv/locked in the test VM, see the module docs"]
+async fn files_go_in_and_out_of_a_root_only_folder() {
+    let admin = FileAccess::Administrator;
+    let locked = PathBuf::from("/srv/locked");
+    let own = tempfile::tempdir().unwrap();
+    let mine = own.path().join("mine.txt");
+    std::fs::write(&mine, "mine").unwrap();
+
+    // 拷进去：新文件归 root。
+    let inside = locked.join("bennu-test");
+    let _ = access_delete(inside.join("renamed.txt"), admin).await;
+    let _ = access_delete(inside.clone(), admin).await;
+    access_make_directory(inside.clone(), admin)
+        .await
+        .expect("mkdir");
+    assert!(matches!(
+        access_make_directory(inside.clone(), admin).await,
+        Err(FileAccessError::Exists(_))
+    ));
+    access_copy_file(
+        (mine.clone(), FileAccess::Own),
+        (inside.join("mine.txt"), admin),
+        |_| {},
+        CancellationToken::new(),
+    )
+    .await
+    .expect("copied in");
+    assert!(matches!(
+        access_copy_file(
+            (mine.clone(), FileAccess::Own),
+            (inside.join("mine.txt"), admin),
+            |_| {},
+            CancellationToken::new(),
+        )
+        .await,
+        Err(FileAccessError::Exists(_))
+    ));
+    access_rename_to(inside.join("mine.txt"), inside.join("renamed.txt"), admin)
+        .await
+        .expect("renamed");
+    assert!(access_entry_info(inside.join("mine.txt"), admin)
+        .await
+        .unwrap()
+        .is_none());
+    let listed = list_admin_directory(inside.clone()).await.unwrap();
+    assert_eq!(listed[0].owner.as_deref(), Some("root"));
+
+    // 拷出来：归自己。
+    let back = own.path().join("back.txt");
+    access_copy_file(
+        (inside.join("renamed.txt"), admin),
+        (back.clone(), FileAccess::Own),
+        |_| {},
+        CancellationToken::new(),
+    )
+    .await
+    .expect("copied out");
+    assert_eq!(std::fs::read_to_string(&back).unwrap(), "mine");
+
+    access_delete(inside.join("renamed.txt"), admin)
+        .await
+        .unwrap();
+    access_delete(inside.clone(), admin).await.unwrap();
+    assert!(access_entry_info(inside, admin).await.unwrap().is_none());
 }

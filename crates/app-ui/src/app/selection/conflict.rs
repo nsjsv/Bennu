@@ -9,26 +9,31 @@ use crate::model::{
     Message, TransferConflictChoice, TransferConflictItem, TransferConflictMode,
     TransferConflictState,
 };
-use file_operations::{QueuedFileOperation, QueuedTransfer};
+use file_operations::{
+    AdministratorTransferKind, QueuedFileOperation, QueuedTransfer, TransferAccess,
+};
 
 impl FileBrowser {
+    /// 两头各以什么身份读写由 `access` 说：冲突检查、对话框、入队都按它分。
     pub(in crate::app) fn enqueue_or_confirm_transfers(
         &mut self,
         mode: TransferConflictMode,
+        access: TransferAccess,
         transfers: Vec<QueuedTransfer>,
     ) -> Task<Message> {
-        check_transfer_conflicts_command(mode, transfers)
+        check_transfer_conflicts_command(mode, access, transfers)
     }
 
     /// 首次冲突检查与「合并」展开后的复查共用：检查失败（读不到某项的信息）时报错，整批不入队。
     pub(in crate::app) fn accept_transfer_conflict_review(
         &mut self,
         mode: TransferConflictMode,
+        access: TransferAccess,
         review: Result<(Vec<QueuedTransfer>, Vec<TransferConflictItem>), String>,
     ) -> Task<Message> {
         match review {
             Ok((transfers, conflicts)) => {
-                self.review_transfer_conflicts(mode, transfers, conflicts)
+                self.review_transfer_conflicts(mode, access, transfers, conflicts)
             }
             Err(error) => {
                 self.show_global_error(error);
@@ -40,11 +45,12 @@ impl FileBrowser {
     fn review_transfer_conflicts(
         &mut self,
         mode: TransferConflictMode,
+        access: TransferAccess,
         transfers: Vec<QueuedTransfer>,
         conflicts: Vec<TransferConflictItem>,
     ) -> Task<Message> {
         if conflicts.is_empty() {
-            return self.enqueue_transfer_operation(mode, transfers);
+            return self.enqueue_transfer_operation(mode, access, transfers);
         }
 
         self.dismiss_global_error();
@@ -52,6 +58,7 @@ impl FileBrowser {
         self.operation_queue.close_panel();
         self.transfer_conflict = Some(TransferConflictState {
             mode,
+            access,
             transfers,
             conflicts,
             current_index: 0,
@@ -63,8 +70,20 @@ impl FileBrowser {
     fn enqueue_transfer_operation(
         &mut self,
         mode: TransferConflictMode,
+        access: TransferAccess,
         transfers: Vec<QueuedTransfer>,
     ) -> Task<Message> {
+        if !access.is_own() {
+            let kind = match mode {
+                TransferConflictMode::Copy => AdministratorTransferKind::Copy,
+                TransferConflictMode::Move => AdministratorTransferKind::Move,
+            };
+            return self.enqueue_file_operation(QueuedFileOperation::AdministratorTransfer {
+                kind,
+                transfers,
+                access,
+            });
+        }
         match mode {
             TransferConflictMode::Copy => self.enqueue_file_operation(QueuedFileOperation::Copy {
                 transfers,
@@ -86,10 +105,12 @@ impl FileBrowser {
         };
 
         let strategy = match choice {
-            // 「合并」改写传输集本身,交给展开命令复查,不按策略标记。
-            TransferConflictChoice::Merge => {
+            // 「合并」改写传输集本身,交给展开命令复查,不按策略标记。有一头以管理员身份时
+            // 展开读不了，标成合并由执行时做（里面已有的同名文件跳过）。
+            TransferConflictChoice::Merge if state.access.is_own() => {
                 return self.expand_transfer_conflict_merges(state);
             }
+            TransferConflictChoice::Merge => TransferConflictStrategy::Merge,
             TransferConflictChoice::Replace => TransferConflictStrategy::Replace,
             TransferConflictChoice::Skip => TransferConflictStrategy::Skip,
             TransferConflictChoice::KeepBoth => TransferConflictStrategy::KeepBoth,
@@ -175,7 +196,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         if state.current_index >= state.conflicts.len() {
             self.transfer_conflict = None;
-            return self.enqueue_transfer_operation(state.mode, state.transfers);
+            return self.enqueue_transfer_operation(state.mode, state.access, state.transfers);
         }
 
         self.transfer_conflict = Some(state);
@@ -253,6 +274,7 @@ mod tests {
 
         TransferConflictState {
             mode: TransferConflictMode::Copy,
+            access: file_operations::TransferAccess::OWN,
             transfers: vec![QueuedTransfer::new(source.clone(), target.clone())],
             conflicts: vec![file_conflict("/source/report.txt", "/target/report.txt")],
             current_index: 0,
@@ -286,6 +308,7 @@ mod tests {
 
         drop(browser.accept_transfer_conflict_review(
             TransferConflictMode::Copy,
+            TransferAccess::OWN,
             Err("could not read /target/report.txt: permission denied".to_owned()),
         ));
 

@@ -203,6 +203,23 @@ fn menu_entries(
     menu: &FileContextMenuState,
     context_menus: &ContextMenuPreferences,
 ) -> Vec<FileEntryMenuEntry> {
+    if menu.place == FileMenuPlace::Administrator {
+        // 以管理员身份看着时只有经 admin 后端做得到的几项。
+        let items: &[FileAreaMenuItem] = match menu.target {
+            Some(_) => &[
+                FileAreaMenuItem::Open,
+                FileAreaMenuItem::Copy,
+                FileAreaMenuItem::Move,
+                FileAreaMenuItem::CopyPath,
+            ],
+            None => &[FileAreaMenuItem::Paste],
+        };
+        return items
+            .iter()
+            .copied()
+            .map(FileEntryMenuEntry::Item)
+            .collect();
+    }
     let Some(_) = &menu.target else {
         return context_menus
             .file_blank_items()
@@ -219,13 +236,6 @@ fn menu_entries(
             })
             .collect();
     };
-    if menu.place == FileMenuPlace::Administrator {
-        // 以管理员身份看着时只有经 admin 后端做得到的几项。
-        return [FileAreaMenuItem::Open, FileAreaMenuItem::CopyPath]
-            .into_iter()
-            .map(FileEntryMenuEntry::Item)
-            .collect();
-    }
     if menu.inside_archive {
         // 包内只读：条目菜单切换为固定的只读子集，写操作与解压入口整体不渲染。
         return [

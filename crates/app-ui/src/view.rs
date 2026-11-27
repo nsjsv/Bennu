@@ -828,12 +828,15 @@ fn directory_content_view<'a>(
     browser: &'a FileBrowser,
     pane: BrowserPaneView<'a>,
 ) -> Element<'a, Message> {
-    let drop_marker = match pane.current_directory() {
-        Some(directory) => FileDragHitTestMarker::DirectoryTarget {
+    let drop_marker = match (pane.current_directory(), pane.location.administrator_directory()) {
+        (Some(directory), _) => FileDragHitTestMarker::DirectoryTarget {
             pane_id: pane.id,
             directory: directory.to_path_buf(),
         },
-        None => FileDragHitTestMarker::BlockedDirectoryTarget { pane_id: pane.id },
+        (None, Some(directory)) => FileDragHitTestMarker::AdministratorDirectoryTarget {
+            directory: directory.to_path_buf(),
+        },
+        (None, None) => FileDragHitTestMarker::BlockedDirectoryTarget { pane_id: pane.id },
     };
     match (pane.view_mode, pane.current_directory()) {
         (BrowserViewMode::Columns, Some(directory)) => {

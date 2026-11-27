@@ -153,6 +153,11 @@ impl FileBrowser {
             );
             return WaylandFileDragRequest::Unavailable;
         }
+        // 以管理员身份看着的文件只有本进程经 admin 后端读得到，交给外部程序的地址它们打不开：
+        // 同包内成员，回退应用内拖拽，窗口里松手照常复制、移动。
+        if self.tab().location.administrator_directory().is_some() {
+            return WaylandFileDragRequest::Unavailable;
+        }
         let Some(runtime) = &self.wayland_dnd else {
             tracing::debug!(
                 path_count = paths.len(),

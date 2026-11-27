@@ -25,10 +25,10 @@ impl FileEntryContentModifier {
 impl PendingOperation {
     pub(crate) fn content_modifier_for_path(&self, path: &Path) -> FileEntryContentModifier {
         match self {
-            Self::Copy(paths) if paths.iter().any(|source| source.as_path() == path) => {
+            Self::Copy(sources) if sources.paths.iter().any(|source| source.as_path() == path) => {
                 FileEntryContentModifier::Copied
             }
-            Self::Move(paths) if paths.iter().any(|source| source.as_path() == path) => {
+            Self::Move(sources) if sources.paths.iter().any(|source| source.as_path() == path) => {
                 FileEntryContentModifier::Cut
             }
             Self::Copy(_) | Self::Move(_) => FileEntryContentModifier::None,

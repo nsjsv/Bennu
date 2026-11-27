@@ -476,6 +476,7 @@ fn transfer_conflict_thumbnail_request_matches_current_conflict() {
     .expect("target request");
     browser.transfer_conflict = Some(TransferConflictState {
         mode: TransferConflictMode::Copy,
+        access: file_operations::TransferAccess::OWN,
         transfers: vec![QueuedTransfer::new(source.clone(), target.clone())],
         conflicts: vec![TransferConflictItem {
             source,
@@ -498,6 +499,7 @@ fn transfer_conflict_thumbnail_requests_are_queued() {
     let target = PathBuf::from("/existing/photo.png");
     browser.transfer_conflict = Some(TransferConflictState {
         mode: TransferConflictMode::Copy,
+        access: file_operations::TransferAccess::OWN,
         transfers: vec![QueuedTransfer::new(source.clone(), target.clone())],
         conflicts: vec![TransferConflictItem {
             source: source.clone(),

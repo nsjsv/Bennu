@@ -233,6 +233,16 @@ pub async fn run_file_operation(
         QueuedFileOperation::Convert { requests } => {
             run_queued_convert(requests, controls, task_id, output).await
         }
+        QueuedFileOperation::AdministratorTransfer {
+            kind,
+            transfers,
+            access,
+        } => {
+            administrator_transfer::run_administrator_transfer(
+                kind, transfers, access, controls, task_id, output,
+            )
+            .await
+        }
         QueuedFileOperation::RunCommands { invocations } => {
             run_commands::run_queued_commands(invocations, controls, task_id, output).await
         }
@@ -629,6 +639,8 @@ impl QueuedTransferMode {
     }
 }
 
+mod administrator_transfer;
+pub use administrator_transfer::check_administrator_transfer_conflicts;
 mod batch_rename;
 mod convert;
 mod entry_gathering;

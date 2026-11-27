@@ -34,7 +34,11 @@ fn external_drop(
 ) -> WaylandDndFileDrop {
     WaylandDndFileDrop {
         target_session_id,
-        selection: FileClipboardSelection::new(FileClipboardOperation::Copy, paths),
+        selection: FileClipboardSelection::new(
+            FileClipboardOperation::Copy,
+            paths,
+            desktop_linux::FileAccess::Own,
+        ),
         origin: WaylandDndDropOrigin::External,
         position: Some(WaylandDndDropPosition {
             x: position.x as f64,
@@ -51,7 +55,11 @@ fn internal_drop(
 ) -> WaylandDndFileDrop {
     WaylandDndFileDrop {
         target_session_id,
-        selection: FileClipboardSelection::new(FileClipboardOperation::Move, paths),
+        selection: FileClipboardSelection::new(
+            FileClipboardOperation::Move,
+            paths,
+            desktop_linux::FileAccess::Own,
+        ),
         origin: WaylandDndDropOrigin::Internal(source_session_id),
         position: Some(WaylandDndDropPosition {
             x: position.x as f64,
@@ -251,7 +259,7 @@ fn payload_before_layout_is_consumed_after_matching_snapshot() {
 
     assert!(matches!(
         &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths })
+        Some(FileDropPrompt { paste_directory, paths, .. })
             if paste_directory == &destination && paths == &vec![source]
     ));
     assert!(browser.file_drop_session.is_none());
@@ -288,7 +296,7 @@ fn layout_before_payload_freezes_target_until_payload_arrives() {
 
     assert!(matches!(
         &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths })
+        Some(FileDropPrompt { paste_directory, paths, .. })
             if paste_directory == &destination && paths == &vec![source]
     ));
 }
@@ -356,7 +364,7 @@ fn wayland_drop_on_inactive_tab_uses_tab_destination() {
 
     assert!(matches!(
         &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths })
+        Some(FileDropPrompt { paste_directory, paths, .. })
             if paste_directory == &PathBuf::from("/workspace/tab") && paths == &sources
     ));
 }
@@ -539,7 +547,7 @@ fn tab_hover_threshold_is_500ms_and_switch_invalidates_old_layout() {
     )));
     assert!(matches!(
         &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths })
+        Some(FileDropPrompt { paste_directory, paths, .. })
             if paste_directory == &nested_destination && paths == &vec![source]
     ));
 }

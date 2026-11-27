@@ -149,6 +149,7 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
         | QueuedFileOperation::Copy { .. }
         | QueuedFileOperation::Duplicate { .. }
         | QueuedFileOperation::Move { .. }
+        | QueuedFileOperation::AdministratorTransfer { .. }
         | QueuedFileOperation::GatherSelectionIntoNewFolder { .. }
         | QueuedFileOperation::UngatherNewFolder { .. }
         | QueuedFileOperation::CreateSymbolicLinks { .. }

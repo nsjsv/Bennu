@@ -129,6 +129,7 @@ fn column_tab_drop_rejects_destination_changed_after_target_was_frozen() {
     let task = browser.dispatch_file_drop(
         FileDropOrigin::Internal(InternalFileDragSnapshot {
             source_session_id: None,
+            access: desktop_linux::FileAccess::Own,
             sources: vec![source.clone()],
             bookmark_source: None,
         }),

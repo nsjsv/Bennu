@@ -51,7 +51,7 @@ impl FileBrowser {
         position: iced::Point,
     ) -> FileContextMenuState {
         FileContextMenuState {
-            place: FileMenuPlace::Folder,
+            place: self.file_menu_place(),
             target: None,
             target_kind: FileMenuTargetKind::File,
             selection: SelectionMenuAvailability::default(),

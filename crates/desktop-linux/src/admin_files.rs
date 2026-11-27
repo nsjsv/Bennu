@@ -9,13 +9,15 @@ use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::time::SystemTime;
 
 use gio::glib;
-use gio::prelude::{FileEnumeratorExt, FileExt, FileExtManual};
-use thiserror::Error;
+use gio::prelude::{FileEnumeratorExt, FileExtManual};
 
+use crate::file_access::{
+    classify, gio_file, modified_time, mount_admin_backend, FileAccess, FileAccessError,
+};
 use crate::gio_runtime::run_on_gio_thread;
 
 const LISTED_ATTRIBUTES: &str = "standard::name,standard::type,standard::is-symlink,\
@@ -43,18 +45,6 @@ pub enum AdminEntryKind {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum AdminAccessError {
-    /// 授权框被拒、被关掉，或者桌面里没有能弹框的授权程序。
-    #[error("administrator access was not granted")]
-    NotAuthorized,
-    /// 系统的 GVfs 没有 admin 后端。
-    #[error("administrator access needs the GVfs admin backend: {0}")]
-    Unavailable(String),
-    #[error("{0}")]
-    Failed(String),
-}
-
 /// 地址栏里打的 `admin:///路径` 指的本机路径；别的地址不是。
 pub fn admin_path_from_uri(text: &str) -> Option<PathBuf> {
     let rest = text
@@ -67,10 +57,11 @@ pub fn admin_path_from_uri(text: &str) -> Option<PathBuf> {
 }
 
 /// 以管理员身份列出 `directory` 里的东西（不排序、不滤隐藏，原样给出）。
-pub async fn list_admin_directory(directory: PathBuf) -> Result<Vec<AdminEntry>, AdminAccessError> {
+pub async fn list_admin_directory(directory: PathBuf) -> Result<Vec<AdminEntry>, FileAccessError> {
+    let classify = |error| classify(error, FileAccess::Administrator);
     run_on_gio_thread(move |_| async move {
         mount_admin_backend().await?;
-        let children = admin_file(&directory)?
+        let children = gio_file(&directory, FileAccess::Administrator)?
             .enumerate_children_future(
                 LISTED_ATTRIBUTES,
                 gio::FileQueryInfoFlags::NONE,
@@ -91,17 +82,17 @@ pub async fn list_admin_directory(directory: PathBuf) -> Result<Vec<AdminEntry>,
         }
     })
     .await
-    .map_err(|error| AdminAccessError::Failed(error.to_string()))?
+    .map_err(|error| FileAccessError::Failed(error.to_string()))?
 }
 
 /// 以管理员身份把文件拷一份只读副本，给按路径读的代码（预览）和别的程序用。副本放在只有自己
 /// 能进的运行目录里（内存里，不落盘，退出登录就没了），同一个文件再拷就换掉上一份。只读：
 /// 在别的程序里改了也存不回原文件，一打开就看得出这是副本。
-pub async fn read_only_copy_of_admin_file(source: PathBuf) -> Result<PathBuf, AdminAccessError> {
-    let failed = |error: io::Error| AdminAccessError::Failed(error.to_string());
+pub async fn read_only_copy_of_admin_file(source: PathBuf) -> Result<PathBuf, FileAccessError> {
+    let failed = |error: io::Error| FileAccessError::Failed(error.to_string());
     let name = source
         .file_name()
-        .ok_or_else(|| AdminAccessError::Failed(format!("{} is not a file", source.display())))?
+        .ok_or_else(|| FileAccessError::Failed(format!("{} is not a file", source.display())))?
         .to_owned();
     let mut hasher = DefaultHasher::new();
     source.hash(&mut hasher);
@@ -147,43 +138,20 @@ fn admin_copies_root() -> io::Result<PathBuf> {
 
 /// 以管理员身份把文件 `source` 拷成本机的 `destination`（已有就覆盖）。新文件按我们自己的
 /// 默认权限建，不带上 root 原来的权限。
-async fn copy_admin_file_out(
-    source: PathBuf,
-    destination: PathBuf,
-) -> Result<(), AdminAccessError> {
+async fn copy_admin_file_out(source: PathBuf, destination: PathBuf) -> Result<(), FileAccessError> {
     run_on_gio_thread(move |_| async move {
         mount_admin_backend().await?;
-        let (copied, _progress) = admin_file(&source)?.copy_future(
+        let (copied, _progress) = gio_file(&source, FileAccess::Administrator)?.copy_future(
             &gio::File::for_path(&destination),
             gio::FileCopyFlags::OVERWRITE | gio::FileCopyFlags::TARGET_DEFAULT_PERMS,
             glib::Priority::DEFAULT,
         );
-        copied.await.map_err(classify)
+        copied
+            .await
+            .map_err(|error| classify(error, FileAccess::Administrator))
     })
     .await
-    .map_err(|error| AdminAccessError::Failed(error.to_string()))?
-}
-
-/// admin 后端整个是一个挂载，挂一次就够；已经挂着算成功。只能在 GIO 线程上调用。
-async fn mount_admin_backend() -> Result<(), AdminAccessError> {
-    match gio::File::for_uri("admin:///")
-        .mount_enclosing_volume_future(gio::MountMountFlags::NONE, None::<&gio::MountOperation>)
-        .await
-    {
-        Err(error) if !error.matches(gio::IOErrorEnum::AlreadyMounted) => Err(classify(error)),
-        _ => Ok(()),
-    }
-}
-
-fn admin_uri(path: &Path) -> Option<String> {
-    let uri = glib::filename_to_uri(path, None).ok()?;
-    Some(format!("admin://{}", uri.strip_prefix("file://")?))
-}
-
-fn admin_file(path: &Path) -> Result<gio::File, AdminAccessError> {
-    admin_uri(path)
-        .map(|uri| gio::File::for_uri(&uri))
-        .ok_or_else(|| AdminAccessError::Failed(format!("{} is not a local path", path.display())))
+    .map_err(|error| FileAccessError::Failed(error.to_string()))?
 }
 
 fn admin_entry(info: &gio::FileInfo) -> AdminEntry {
@@ -204,29 +172,12 @@ fn admin_entry(info: &gio::FileInfo) -> AdminEntry {
         kind,
         is_symlink: info.is_symlink(),
         size: u64::try_from(info.size()).unwrap_or(0),
-        modified: info
-            .has_attribute(gio::FILE_ATTRIBUTE_TIME_MODIFIED)
-            .then(|| {
-                UNIX_EPOCH
-                    + Duration::from_secs(info.attribute_uint64(gio::FILE_ATTRIBUTE_TIME_MODIFIED))
-            }),
+        modified: modified_time(info),
         mode: info
             .has_attribute(gio::FILE_ATTRIBUTE_UNIX_MODE)
             .then(|| info.attribute_uint32(gio::FILE_ATTRIBUTE_UNIX_MODE)),
         owner: text(gio::FILE_ATTRIBUTE_OWNER_USER),
         group: text(gio::FILE_ATTRIBUTE_OWNER_GROUP),
-    }
-}
-
-/// 拒绝授权、关掉授权框时 GVfs 报 PERMISSION_DENIED；没有 admin 后端时报 NOT_SUPPORTED。按错误码
-/// 分，不看（按系统语言翻译过的）消息。
-fn classify(error: glib::Error) -> AdminAccessError {
-    match error.kind::<gio::IOErrorEnum>() {
-        Some(gio::IOErrorEnum::PermissionDenied) => AdminAccessError::NotAuthorized,
-        Some(gio::IOErrorEnum::NotSupported | gio::IOErrorEnum::NotMountableFile) => {
-            AdminAccessError::Unavailable(error.message().to_owned())
-        }
-        _ => AdminAccessError::Failed(error.message().to_owned()),
     }
 }
 
@@ -243,30 +194,5 @@ mod tests {
         assert_eq!(admin_path_from_uri("admin:///"), Some(PathBuf::from("/")));
         assert_eq!(admin_path_from_uri("file:///root"), None);
         assert_eq!(admin_path_from_uri("admin://host/root"), None);
-        assert_eq!(
-            admin_uri(Path::new("/srv/a b/中")).as_deref(),
-            Some("admin:///srv/a%20b/%E4%B8%AD")
-        );
-    }
-
-    #[test]
-    fn refusals_and_a_missing_backend_are_told_apart_in_any_language() {
-        for message in ["Permission denied", "权限不足"] {
-            assert_eq!(
-                classify(glib::Error::new(
-                    gio::IOErrorEnum::PermissionDenied,
-                    message
-                )),
-                AdminAccessError::NotAuthorized
-            );
-        }
-        assert!(matches!(
-            classify(glib::Error::new(gio::IOErrorEnum::NotSupported, "不支持")),
-            AdminAccessError::Unavailable(_)
-        ));
-        assert!(matches!(
-            classify(glib::Error::new(gio::IOErrorEnum::NotFound, "没有这个文件")),
-            AdminAccessError::Failed(message) if message == "没有这个文件"
-        ));
     }
 }

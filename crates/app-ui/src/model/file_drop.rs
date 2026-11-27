@@ -23,6 +23,8 @@ pub(crate) enum FileDropSessionIdentity {
 pub(crate) struct InternalFileDragSnapshot {
     pub(crate) source_session_id: Option<WaylandFileDragSessionId>,
     pub(crate) sources: Vec<PathBuf>,
+    /// 源从哪儿读：从以管理员身份看着的文件夹里拖出来的要经 admin 后端读。
+    pub(crate) access: desktop_linux::FileAccess,
     pub(crate) bookmark_source: Option<PathBuf>,
 }
 
@@ -48,6 +50,8 @@ pub(crate) struct TabFileDropTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileDropTarget {
     Directory(PathBuf),
+    /// 以管理员身份看着的文件夹：以管理员身份往里放。
+    AdministratorDirectory(PathBuf),
     Trash,
     /// 侧栏 LocalSend 入口：放进 LocalSend 待发列表。
     LocalSend,

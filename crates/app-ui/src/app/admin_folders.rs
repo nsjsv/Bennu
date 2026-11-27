@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use desktop_linux::{AdminAccessError, AdminEntry, AdminEntryKind};
+use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::{
     is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
     FileKind, ScanOptions,
@@ -27,7 +27,7 @@ pub(crate) enum AdminFolderMessage {
     Left(PathBuf),
     Listed(
         DirectoryLoadRequest,
-        Result<Vec<DirectoryEntry>, AdminAccessError>,
+        Result<Vec<DirectoryEntry>, FileAccessError>,
     ),
     /// 要预览的文件拷好了副本。
     CopiedForPreview(PathBuf, Result<PathBuf, String>),
@@ -115,7 +115,7 @@ impl FileBrowser {
     fn accept_administrator_listing(
         &mut self,
         request: DirectoryLoadRequest,
-        listed: Result<Vec<DirectoryEntry>, AdminAccessError>,
+        listed: Result<Vec<DirectoryEntry>, FileAccessError>,
     ) -> Task<Message> {
         let is_active = request.pane_id == self.active_pane_id();
         let Some(pane) = self.pane_by_id_mut(request.pane_id) else {
@@ -139,10 +139,8 @@ impl FileBrowser {
                 tab.entries = empty_directory_entry_snapshot();
                 tab.clear_selection();
                 tab.fail_to_read_here(match error {
-                    AdminAccessError::NotAuthorized => ReadFailureReason::NotAuthorized,
-                    AdminAccessError::Unavailable(reason) | AdminAccessError::Failed(reason) => {
-                        ReadFailureReason::AdministratorFailed(reason)
-                    }
+                    FileAccessError::NotAuthorized => ReadFailureReason::NotAuthorized,
+                    error => ReadFailureReason::AdministratorFailed(error.to_string()),
                 });
             }
         }

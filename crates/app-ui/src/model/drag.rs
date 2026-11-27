@@ -143,6 +143,8 @@ impl FileDragState {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FileDragHitTestBounds {
     pub(crate) tabs: Vec<super::TabFileDropTargetBounds>,
+    /// 以管理员身份看着的文件夹（整个窗格）：文件夹 + 窗格。
+    pub(crate) administrator_directories: Vec<(PathBuf, Rectangle)>,
     pub(crate) entries: Vec<super::ColumnEntryBounds>,
     pub(crate) breadcrumbs: Vec<BreadcrumbDropTargetBounds>,
     pub(crate) directory_targets: Vec<DirectoryFileDragTargetBounds>,
@@ -209,6 +211,8 @@ pub(crate) struct FileDragSpringHover {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FileDropHitTestBounds {
     pub(crate) tabs: Vec<super::TabFileDropTargetBounds>,
+    /// 以管理员身份看着的文件夹（整个窗格）：文件夹 + 窗格。
+    pub(crate) administrator_directories: Vec<(PathBuf, Rectangle)>,
     pub(crate) entries: Vec<FileDropEntryTargetBounds>,
     pub(crate) breadcrumbs: Vec<BreadcrumbDropTargetBounds>,
     pub(crate) directory_targets: Vec<DirectoryFileDragTargetBounds>,

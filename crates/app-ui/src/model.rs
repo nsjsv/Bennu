@@ -817,7 +817,7 @@ pub(crate) enum Message {
     PastePending,
     FileClipboardWriteFinished(Result<(), String>),
     DesktopClipboardReadFinished {
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         fallback_operation: Option<PendingOperation>,
         content: Result<Option<DesktopClipboardContent>, String>,
     },
@@ -841,6 +841,7 @@ pub(crate) enum Message {
     /// 冲突检查读不到某项源或目标的信息时 `conflicts` 是错误：无从判断就不能放行入队。
     TransferConflictsChecked {
         mode: TransferConflictMode,
+        access: file_operations::TransferAccess,
         transfers: Vec<QueuedTransfer>,
         conflicts: Result<Vec<TransferConflictItem>, String>,
     },
@@ -882,13 +883,38 @@ impl From<PreviewMessage> for Message {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PendingOperation {
-    Copy(Vec<PathBuf>),
-    Move(Vec<PathBuf>),
+    Copy(TransferSources),
+    Move(TransferSources),
+}
+
+/// 一批要复制、移动的源，和从哪儿读：以管理员身份看着的文件夹里的要经 admin 后端读。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TransferSources {
+    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) access: desktop_linux::FileAccess,
+}
+
+/// 复制、移动、粘贴落到哪个文件夹，以什么身份往里写。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LandingFolder {
+    pub(crate) directory: PathBuf,
+    pub(crate) access: desktop_linux::FileAccess,
+}
+
+impl LandingFolder {
+    pub(crate) fn own(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            access: desktop_linux::FileAccess::Own,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileDropPrompt {
     pub(crate) paste_directory: PathBuf,
+    /// 以什么身份往里放：拖到以管理员身份看着的文件夹里的以管理员身份。
+    pub(crate) access: desktop_linux::FileAccess,
     pub(crate) paths: Vec<PathBuf>,
 }
 
@@ -919,6 +945,8 @@ pub(crate) enum TransferConflictChoice {
 #[derive(Debug, Clone)]
 pub(crate) struct TransferConflictState {
     pub(crate) mode: TransferConflictMode,
+    /// 两头以什么身份读写：有一头是管理员时冲突按 GVfs 查、「合并」由执行时做（不先展开）。
+    pub(crate) access: file_operations::TransferAccess,
     pub(crate) transfers: Vec<QueuedTransfer>,
     pub(crate) conflicts: Vec<TransferConflictItem>,
     pub(crate) current_index: usize,

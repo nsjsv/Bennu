@@ -8,6 +8,8 @@ use thiserror::Error;
 use tokio::process::Command;
 use wl_clipboard_rs::copy::{MimeSource, MimeType, Options as ClipboardOptions, Source};
 
+use crate::FileAccess;
+
 pub const GNOME_COPIED_FILES_MIME: &str = "x-special/gnome-copied-files";
 pub const URI_LIST_MIME: &str = "text/uri-list";
 const PLAIN_TEXT_MIME: &str = "text/plain;charset=utf-8";
@@ -35,15 +37,22 @@ pub enum FileClipboardOperation {
     Move,
 }
 
+/// 剪贴板上的一批文件。以管理员身份看着的文件夹里复制的写成 `admin:///` 地址（同 GNOME
+/// 文件）：粘贴的一头据此知道要以管理员身份去读。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileClipboardSelection {
     pub operation: FileClipboardOperation,
     pub paths: Vec<PathBuf>,
+    pub access: FileAccess,
 }
 
 impl FileClipboardSelection {
-    pub fn new(operation: FileClipboardOperation, paths: Vec<PathBuf>) -> Self {
-        Self { operation, paths }
+    pub fn new(operation: FileClipboardOperation, paths: Vec<PathBuf>, access: FileAccess) -> Self {
+        Self {
+            operation,
+            paths,
+            access,
+        }
     }
 }
 
@@ -156,7 +165,7 @@ fn file_clipboard_mime_sources(selection: &FileClipboardSelection) -> Vec<MimeSo
         MimeSource {
             mime_type: MimeType::Specific(URI_LIST_MIME.to_owned()),
             source: Source::Bytes(
-                serialize_file_uri_list(&selection.paths)
+                uri_list(&selection.paths, selection.access)
                     .into_bytes()
                     .into(),
             ),
@@ -227,8 +236,8 @@ async fn read_file_clipboard_from_mime_types(
         .any(|mime_type| mime_type == URI_LIST_MIME)
     {
         let payload = read_clipboard_text_payload(URI_LIST_MIME).await?;
-        let paths =
-            parse_file_uri_list(&payload).map_err(|source| FileClipboardError::InvalidPayload {
+        let (paths, access) =
+            parse_uri_list(&payload).map_err(|source| FileClipboardError::InvalidPayload {
                 mime: URI_LIST_MIME,
                 source,
             })?;
@@ -238,6 +247,7 @@ async fn read_file_clipboard_from_mime_types(
         return Ok(Some(FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             paths,
+            access,
         )));
     }
 
@@ -276,7 +286,7 @@ pub fn serialize_gnome_copied_files(selection: &FileClipboardSelection) -> Strin
         FileClipboardOperation::Copy => String::from("copy\n"),
         FileClipboardOperation::Move => String::from("cut\n"),
     };
-    payload.push_str(&serialize_file_uri_list(&selection.paths));
+    payload.push_str(&uri_list(&selection.paths, selection.access));
     payload
 }
 
@@ -296,18 +306,22 @@ pub fn parse_gnome_copied_files(
     };
 
     let paths_payload = lines.collect::<Vec<_>>().join("\n");
-    let paths = parse_file_uri_list(&paths_payload)?;
+    let (paths, access) = parse_uri_list(&paths_payload)?;
     if paths.is_empty() {
         return Err(FileClipboardPayloadError::EmptySelection);
     }
 
-    Ok(FileClipboardSelection::new(operation, paths))
+    Ok(FileClipboardSelection::new(operation, paths, access))
 }
 
 pub fn serialize_file_uri_list(paths: &[PathBuf]) -> String {
+    uri_list(paths, FileAccess::Own)
+}
+
+fn uri_list(paths: &[PathBuf], access: FileAccess) -> String {
     paths
         .iter()
-        .map(|path| file_uri(path))
+        .map(|path| path_uri(path, access))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -322,13 +336,42 @@ fn serialize_plain_paths(paths: &[PathBuf]) -> String {
         .join("\n")
 }
 
+/// 只认 `file:` 地址（拖放、书签）。
 pub fn parse_file_uri_list(payload: &str) -> Result<Vec<PathBuf>, FileClipboardPayloadError> {
+    uri_lines(payload).map(parse_file_uri).collect()
+}
+
+/// 剪贴板上的地址：都是 `file:`，或都是 `admin:///`（一批里两样混着的不收）。
+fn parse_uri_list(payload: &str) -> Result<(Vec<PathBuf>, FileAccess), FileClipboardPayloadError> {
+    let mut access = None;
+    let mut paths = Vec::new();
+    for uri in uri_lines(payload) {
+        let (path, this_access) = match uri.strip_prefix("admin://") {
+            Some(rest) if rest.starts_with('/') => {
+                (percent_decoded_path(rest)?, FileAccess::Administrator)
+            }
+            Some(_) => {
+                return Err(FileClipboardPayloadError::UnsupportedUri {
+                    uri: uri.to_owned(),
+                })
+            }
+            None => (parse_file_uri(uri)?, FileAccess::Own),
+        };
+        if *access.get_or_insert(this_access) != this_access {
+            return Err(FileClipboardPayloadError::UnsupportedUri {
+                uri: uri.to_owned(),
+            });
+        }
+        paths.push(path);
+    }
+    Ok((paths, access.unwrap_or(FileAccess::Own)))
+}
+
+fn uri_lines(payload: &str) -> impl Iterator<Item = &str> {
     payload
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(parse_file_uri)
-        .collect()
 }
 
 async fn read_clipboard_mime_types() -> Result<Option<Vec<String>>, FileClipboardError> {
@@ -413,8 +456,11 @@ async fn read_clipboard_bytes_payload(mime: &str) -> Result<Vec<u8>, FileClipboa
     }
 }
 
-fn file_uri(path: &Path) -> String {
-    let mut uri = String::from("file://");
+fn path_uri(path: &Path, access: FileAccess) -> String {
+    let mut uri = String::from(match access {
+        FileAccess::Own => "file://",
+        FileAccess::Administrator => "admin://",
+    });
     for byte in path.as_os_str().as_bytes() {
         match *byte {
             b'/' | b'-' | b'.' | b'_' | b'~' => uri.push(*byte as char),
@@ -448,6 +494,10 @@ fn parse_file_uri(uri: &str) -> Result<PathBuf, FileClipboardPayloadError> {
         });
     };
 
+    percent_decoded_path(path)
+}
+
+fn percent_decoded_path(path: &str) -> Result<PathBuf, FileClipboardPayloadError> {
     let bytes = percent_decode_path(path)?;
     Ok(PathBuf::from(OsString::from_vec(bytes)))
 }
@@ -534,10 +584,27 @@ mod tests {
     }
 
     #[test]
+    fn files_copied_as_administrator_travel_as_admin_addresses() {
+        let selection = FileClipboardSelection::new(
+            FileClipboardOperation::Move,
+            vec![PathBuf::from("/root/a b")],
+            FileAccess::Administrator,
+        );
+        let payload = serialize_gnome_copied_files(&selection);
+        assert_eq!(payload, "cut\nadmin:///root/a%20b");
+        assert_eq!(parse_gnome_copied_files(&payload).unwrap(), selection);
+        // 一批里两样混着的、带主机的不收；拖放、书签只认 file:。
+        assert!(parse_gnome_copied_files("copy\nadmin:///root/a\nfile:///tmp/b").is_err());
+        assert!(parse_gnome_copied_files("copy\nadmin://host/root").is_err());
+        assert!(parse_file_uri_list("admin:///root/a").is_err());
+    }
+
+    #[test]
     fn gnome_copied_files_serializes_copy_operation() {
         let selection = FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             vec![PathBuf::from("/tmp/a b")],
+            FileAccess::Own,
         );
 
         let payload = serialize_gnome_copied_files(&selection);
@@ -550,6 +617,7 @@ mod tests {
         let selection = FileClipboardSelection::new(
             FileClipboardOperation::Move,
             vec![PathBuf::from("/tmp/a b")],
+            FileAccess::Own,
         );
 
         let sources = file_clipboard_mime_sources(&selection);
@@ -599,6 +667,7 @@ mod tests {
         write_file_clipboard(FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             vec![PathBuf::from("/tmp/clipboard file")],
+            FileAccess::Own,
         ))
         .await
         .unwrap();

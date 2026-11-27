@@ -66,7 +66,8 @@ impl OperationPathLines for QueuedFileOperation {
             },
             Self::Copy { transfers, .. }
             | Self::Duplicate { transfers, .. }
-            | Self::Move { transfers, .. } => path_lines_from_transfers(transfers),
+            | Self::Move { transfers, .. }
+            | Self::AdministratorTransfer { transfers, .. } => path_lines_from_transfers(transfers),
             Self::GatherSelectionIntoNewFolder { directory, sources } => {
                 path_lines_from_gather(directory, sources)
             }

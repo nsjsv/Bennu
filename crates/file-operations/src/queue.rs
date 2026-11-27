@@ -7,6 +7,7 @@ use bennu_state::{
     RecoverableTaskRunnerLease, StateDatabase, StoredInterruptedRecoverableTask, StoredOperation,
     StoredTask, StoredTaskStatus, TaskQueueStore,
 };
+use desktop_linux::FileAccess;
 use file_core::log_detail::sanitized_application_log_detail;
 use file_core::{
     ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, ArchivePassword,
@@ -106,6 +107,13 @@ pub enum QueuedFileOperation {
         transfers: Vec<QueuedTransfer>,
         verification: FileOperationVerification,
     },
+    /// 一头或两头以管理员身份的复制、移动（见 [`TransferAccess`]）。经 GVfs 一项一项做，不走
+    /// 恢复日志：下次启动不接着做（那会弹授权框），也不进撤销历史。
+    AdministratorTransfer {
+        kind: AdministratorTransferKind,
+        transfers: Vec<QueuedTransfer>,
+        access: TransferAccess,
+    },
     /// 用选中项新建文件夹:目录已由入队侧按命名规则起好名,
     /// 选中条目随之移入;撤销时整批还原(见 UngatherNewFolder)。
     GatherSelectionIntoNewFolder {
@@ -165,6 +173,31 @@ pub struct SymbolicLinkCreation {
     pub target_path: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdministratorTransferKind {
+    Copy,
+    Move,
+}
+
+/// 复制、移动的两头各以什么身份读写。两头都是自己的走可恢复传输，不然走
+/// `AdministratorTransfer`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransferAccess {
+    pub sources: FileAccess,
+    pub targets: FileAccess,
+}
+
+impl TransferAccess {
+    pub const OWN: Self = Self {
+        sources: FileAccess::Own,
+        targets: FileAccess::Own,
+    };
+
+    pub fn is_own(self) -> bool {
+        self == Self::OWN
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedTransfer {
     pub source: PathBuf,
@@ -214,6 +247,14 @@ impl QueuedFileOperation {
             Self::Copy { .. } => tr_in!(language, "Copy"),
             Self::Duplicate { .. } => tr_in!(language, "Duplicate"),
             Self::Move { .. } => tr_in!(language, "Move"),
+            Self::AdministratorTransfer {
+                kind: AdministratorTransferKind::Copy,
+                ..
+            } => tr_in!(language, "Copy as Administrator"),
+            Self::AdministratorTransfer {
+                kind: AdministratorTransferKind::Move,
+                ..
+            } => tr_in!(language, "Move as Administrator"),
             Self::GatherSelectionIntoNewFolder { .. } | Self::UngatherNewFolder { .. } => {
                 tr_in!(language, "New Folder with Selection")
             }

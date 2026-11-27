@@ -5,6 +5,7 @@ pub mod desktop_file;
 mod desktop_notifications;
 mod encrypted_volumes;
 pub use display_renderer;
+mod file_access;
 pub mod file_clipboard;
 mod file_dnd_runtime;
 mod file_manager_activation;
@@ -25,13 +26,18 @@ pub mod x11_dnd;
 
 pub use admin_files::{
     admin_path_from_uri, list_admin_directory, read_only_copy_of_admin_file,
-    remove_admin_file_copies, AdminAccessError, AdminEntry, AdminEntryKind,
+    remove_admin_file_copies, AdminEntry, AdminEntryKind,
 };
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
 pub use display_renderer::{
     detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,
 };
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
+pub use file_access::{
+    access_copy_file, access_delete, access_entry_info, access_list_directory,
+    access_make_directory, access_rename_to, AccessEntryInfo, AccessEntryKind, FileAccess,
+    FileAccessError,
+};
 pub use file_clipboard::{
     parse_file_uri_list, parse_gnome_copied_files, read_desktop_clipboard, read_file_clipboard,
     serialize_file_uri_list, serialize_gnome_copied_files, write_desktop_clipboard_text,

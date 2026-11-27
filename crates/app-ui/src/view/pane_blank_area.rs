@@ -20,9 +20,11 @@ pub(crate) fn pane_blank_area<'a>(
             .on_release(Message::DropTargetReleased(pane.id, directory.clone()))
             .on_right_press(Message::BlankAreaRightClicked(pane.id, directory.clone())),
         BrowserLocation::Trash => area.on_right_press(Message::TrashBlankAreaRightClicked(pane.id)),
-        BrowserLocation::Search(_)
-        | BrowserLocation::Network(_)
-        | BrowserLocation::Administrator(_) => area,
+        // 以管理员身份看着的：空白处只能粘贴（菜单按位置挑，见 context_menu_rows）。
+        BrowserLocation::Administrator(directory) => {
+            area.on_right_press(Message::BlankAreaRightClicked(pane.id, directory.clone()))
+        }
+        BrowserLocation::Search(_) | BrowserLocation::Network(_) => area,
     }
     .into()
 }

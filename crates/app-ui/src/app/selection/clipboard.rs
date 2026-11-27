@@ -14,9 +14,11 @@ use crate::commands::{
 };
 use crate::model::{
     BrowserLocation, BrowserViewMode, ContextMenuState, DestructiveActionConfirmation,
-    FileDropPrompt, Message, PendingOperation, TransferConflictMode,
+    FileDropPrompt, LandingFolder, Message, PendingOperation, TransferConflictMode,
+    TransferSources,
 };
-use file_operations::{new_directory_name, QueuedFileOperation, QueuedTransfer};
+use desktop_linux::FileAccess;
+use file_operations::{new_directory_name, QueuedFileOperation, QueuedTransfer, TransferAccess};
 
 impl FileBrowser {
     pub(in crate::app) fn copy_selected(&mut self) -> Task<Message> {
@@ -28,10 +30,15 @@ impl FileBrowser {
         if paths.is_empty() {
             return Task::none();
         }
-        self.pending_operation = Some(PendingOperation::Copy(paths.clone()));
+        let access = self.tab_access();
+        self.pending_operation = Some(PendingOperation::Copy(TransferSources {
+            paths: paths.clone(),
+            access,
+        }));
         write_file_clipboard_command(FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             paths,
+            access,
         ))
     }
 
@@ -44,11 +51,25 @@ impl FileBrowser {
         if paths.is_empty() {
             return Task::none();
         }
-        self.pending_operation = Some(PendingOperation::Move(paths.clone()));
+        let access = self.tab_access();
+        self.pending_operation = Some(PendingOperation::Move(TransferSources {
+            paths: paths.clone(),
+            access,
+        }));
         write_file_clipboard_command(FileClipboardSelection::new(
             FileClipboardOperation::Move,
             paths,
+            access,
         ))
+    }
+
+    /// 活动标签里的东西以什么身份读写：以管理员身份看着的文件夹里的经 admin 后端。
+    pub(in crate::app) fn tab_access(&self) -> FileAccess {
+        if self.tab().location.administrator_directory().is_some() {
+            FileAccess::Administrator
+        } else {
+            FileAccess::Own
+        }
     }
 
     /// 「复制副本」(Finder Duplicate):每个选中项在所在父目录原位复制,
@@ -284,12 +305,12 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn paste_pending(&mut self) -> Task<Message> {
-        let paste_directory = self.paste_target_directory();
+        let paste_target = self.paste_target();
         self.context_menu = None;
-        let Some(paste_directory) = paste_directory else {
+        let Some(paste_target) = paste_target else {
             return Task::none();
         };
-        read_desktop_clipboard_command(paste_directory, self.pending_operation.clone())
+        read_desktop_clipboard_command(paste_target, self.pending_operation.clone())
     }
 
     pub(in crate::app) fn accept_file_clipboard_write(
@@ -305,16 +326,16 @@ impl FileBrowser {
 
     pub(in crate::app) fn accept_desktop_clipboard_paste(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         fallback_operation: Option<PendingOperation>,
         content: Result<Option<DesktopClipboardContent>, String>,
     ) -> Task<Message> {
         match content {
-            Ok(Some(content)) => self.paste_desktop_clipboard_content(paste_directory, content),
-            Ok(None) => self.paste_optional_operation(paste_directory, fallback_operation),
+            Ok(Some(content)) => self.paste_desktop_clipboard_content(paste_target, content),
+            Ok(None) => self.paste_optional_operation(paste_target, fallback_operation),
             Err(error) => {
                 if fallback_operation.is_some() {
-                    self.paste_optional_operation(paste_directory, fallback_operation)
+                    self.paste_optional_operation(paste_target, fallback_operation)
                 } else {
                     self.show_global_error(error);
                     Task::none()
@@ -342,7 +363,7 @@ impl FileBrowser {
 
     pub(super) fn request_file_drop_prompt(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         paths: Vec<PathBuf>,
     ) -> Task<Message> {
         if paths.is_empty() {
@@ -362,7 +383,8 @@ impl FileBrowser {
         self.operation_queue.close_panel();
         let _ = self.cancel_address_editing();
         self.file_drop_prompt = Some(FileDropPrompt {
-            paste_directory,
+            paste_directory: paste_target.directory,
+            access: paste_target.access,
             paths,
         });
         Task::none()
@@ -376,8 +398,11 @@ impl FileBrowser {
             return Task::none();
         };
         self.paste_file_clipboard_selection(
-            prompt.paste_directory,
-            FileClipboardSelection::new(operation, prompt.paths),
+            LandingFolder {
+                directory: prompt.paste_directory,
+                access: prompt.access,
+            },
+            FileClipboardSelection::new(operation, prompt.paths, FileAccess::Own),
         )
     }
 
@@ -388,32 +413,36 @@ impl FileBrowser {
 
     fn paste_desktop_clipboard_content(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         content: DesktopClipboardContent,
     ) -> Task<Message> {
         match content {
             DesktopClipboardContent::Files(selection) => {
-                self.paste_file_clipboard_selection(paste_directory, selection)
+                self.paste_file_clipboard_selection(paste_target, selection)
             }
             DesktopClipboardContent::Text(text) => {
-                self.create_clipboard_text_file(paste_directory, text)
+                self.create_clipboard_text_file(paste_target.directory, text)
             }
             DesktopClipboardContent::Image(image) => {
-                self.create_clipboard_image_file(paste_directory, image)
+                self.create_clipboard_image_file(paste_target.directory, image)
             }
         }
     }
 
     fn paste_file_clipboard_selection(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         selection: FileClipboardSelection,
     ) -> Task<Message> {
-        let operation = match selection.operation {
-            FileClipboardOperation::Copy => PendingOperation::Copy(selection.paths),
-            FileClipboardOperation::Move => PendingOperation::Move(selection.paths),
+        let sources = TransferSources {
+            paths: selection.paths,
+            access: selection.access,
         };
-        self.paste_operation(paste_directory, operation)
+        let operation = match selection.operation {
+            FileClipboardOperation::Copy => PendingOperation::Copy(sources),
+            FileClipboardOperation::Move => PendingOperation::Move(sources),
+        };
+        self.paste_operation(paste_target, operation)
     }
 
     fn create_clipboard_text_file(
@@ -438,23 +467,23 @@ impl FileBrowser {
 
     fn paste_optional_operation(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         operation: Option<PendingOperation>,
     ) -> Task<Message> {
         let Some(operation) = operation else {
             return Task::none();
         };
-        self.paste_operation(paste_directory, operation)
+        self.paste_operation(paste_target, operation)
     }
 
     /// 粘贴落地唯一入口(桌面剪贴板/内部待粘贴共用):落地后，移动消耗掉剪切状态。
     pub(super) fn paste_operation(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         operation: PendingOperation,
     ) -> Task<Message> {
         let consumes_cut = matches!(operation, PendingOperation::Move(_));
-        let Some(landing) = self.land_operation_in(paste_directory, operation) else {
+        let Some(landing) = self.land_operation_in(paste_target, operation) else {
             return Task::none();
         };
         if consumes_cut {
@@ -465,12 +494,43 @@ impl FileBrowser {
 
     /// 把一组复制 / 移动落到某个文件夹：包内只读门控与源拆分在此收口(包内源走提取)，
     /// 冲突询问随后。粘贴和“复制 / 移动到另一侧”共用；不碰剪贴板状态。目标在包内时
-    /// 什么都不做，返回 None。
+    /// 什么都不做，返回 None。有一头以管理员身份时整批经 GVfs（包里的、包内目标都不会出现：
+    /// 以管理员身份看不了包里面）。
     pub(in crate::app) fn land_operation_in(
         &mut self,
-        paste_directory: PathBuf,
+        paste_target: LandingFolder,
         operation: PendingOperation,
     ) -> Option<Task<Message>> {
+        let (mode, sources) = match operation {
+            PendingOperation::Copy(sources) => (TransferConflictMode::Copy, sources),
+            PendingOperation::Move(sources) => (TransferConflictMode::Move, sources),
+        };
+        let access = TransferAccess {
+            sources: sources.access,
+            targets: paste_target.access,
+        };
+        if !access.is_own() {
+            let transfers = match mode {
+                TransferConflictMode::Copy => paths::transfers_into_directory(
+                    &paste_target.directory,
+                    &sources.paths,
+                    PasteTargetMode::Copy,
+                ),
+                TransferConflictMode::Move => {
+                    move_paste_transfers(&paste_target.directory, &sources.paths)
+                }
+            };
+            return Some(if transfers.is_empty() {
+                Task::none()
+            } else {
+                self.enqueue_or_confirm_transfers(mode, access, transfers)
+            });
+        }
+        let paste_directory = paste_target.directory;
+        let operation = match mode {
+            TransferConflictMode::Copy => PendingOperation::Copy(sources),
+            TransferConflictMode::Move => PendingOperation::Move(sources),
+        };
         // 包内只读：目标在包内时粘贴语义不成立，直接吞掉。
         if file_core::archive_path_identity(&paste_directory)
             != file_core::ArchivePathIdentity::RealFile
@@ -479,7 +539,7 @@ impl FileBrowser {
         }
         let (mode, transfers, archive_members) = match operation {
             PendingOperation::Copy(sources) => {
-                let (archive_sources, real_sources) = split_archive_member_sources(sources);
+                let (archive_sources, real_sources) = split_archive_member_sources(sources.paths);
                 let members = (!archive_sources.is_empty()).then(|| {
                     QueuedFileOperation::ExtractArchiveMembers {
                         sources: archive_sources,
@@ -497,7 +557,7 @@ impl FileBrowser {
             }
             PendingOperation::Move(sources) => {
                 // 包内不可写，「移动」里的包内源降级为提取(复制后源无法删除)。
-                let (archive_sources, real_sources) = split_archive_member_sources(sources);
+                let (archive_sources, real_sources) = split_archive_member_sources(sources.paths);
                 let members = (!archive_sources.is_empty()).then(|| {
                     QueuedFileOperation::ExtractArchiveMembers {
                         sources: archive_sources,
@@ -516,21 +576,27 @@ impl FileBrowser {
             commands.push(self.enqueue_file_operation(members));
         }
         if !transfers.is_empty() {
-            commands.push(self.enqueue_or_confirm_transfers(mode, transfers));
+            commands.push(self.enqueue_or_confirm_transfers(mode, TransferAccess::OWN, transfers));
         }
         Some(Task::batch(commands))
     }
 
-    /// 回收站和搜索结果不是目录，没有粘贴目标。
-    pub(super) fn paste_target_directory(&self) -> Option<PathBuf> {
+    /// 回收站和搜索结果不是目录，没有粘贴目标；以管理员身份看着的文件夹以管理员身份往里放。
+    pub(in crate::app) fn paste_target(&self) -> Option<LandingFolder> {
+        if let Some(directory) = self.tab().location.administrator_directory() {
+            return Some(LandingFolder {
+                directory: directory.to_path_buf(),
+                access: FileAccess::Administrator,
+            });
+        }
         let current_directory = self.tab().current_directory()?;
-        Some(
+        Some(LandingFolder::own(
             self.context_menu
                 .as_ref()
                 .and_then(ContextMenuState::paste_directory)
                 .cloned()
                 .unwrap_or_else(|| self.keyboard_paste_directory(current_directory)),
-        )
+        ))
     }
 
     /// Cmd+V 的目的地:多栏视图贴进"活动栏"(聚焦且已渲染的那一栏),不看指针悬停;

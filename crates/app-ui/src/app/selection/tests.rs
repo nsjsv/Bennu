@@ -791,7 +791,10 @@ fn right_clicking_directory_selects_menu_target_without_focusing_it() {
         context_menu.target_kind,
         crate::model::FileMenuTargetKind::Folder
     );
-    assert_eq!(browser.paste_target_directory(), Some(current_dir));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(current_dir)
+    );
 }
 
 #[test]

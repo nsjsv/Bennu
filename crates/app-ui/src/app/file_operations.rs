@@ -168,6 +168,10 @@ impl FileBrowser {
             (QueuedFileOperation::Copy { .. }, true) => {
                 self.schedule_visible_list_directory_summaries()
             }
+            (QueuedFileOperation::AdministratorTransfer { .. }, _) => Task::batch([
+                self.reload_visible_panes_after_file_operation(),
+                self.relist_visible_administrator_panes(),
+            ]),
             _ => self.reload_visible_panes_after_file_operation(),
         }
     }

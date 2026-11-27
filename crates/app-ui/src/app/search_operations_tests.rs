@@ -99,7 +99,7 @@ fn copy_and_cut_take_the_selected_results() {
     drop(fixture.browser.copy_selected());
     assert!(matches!(
         fixture.browser.pending_operation,
-        Some(PendingOperation::Copy(ref paths)) if *paths == expected
+        Some(PendingOperation::Copy(ref sources)) if sources.paths == expected
     ));
 
     let mut fixture = searched_folder();
@@ -107,7 +107,7 @@ fn copy_and_cut_take_the_selected_results() {
     drop(fixture.browser.move_selected());
     assert!(matches!(
         fixture.browser.pending_operation,
-        Some(PendingOperation::Move(ref paths)) if *paths == expected
+        Some(PendingOperation::Move(ref sources)) if sources.paths == expected
     ));
 }
 

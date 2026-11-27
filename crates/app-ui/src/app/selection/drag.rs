@@ -8,10 +8,11 @@ use super::super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use super::clipboard::split_archive_member_sources;
 use crate::model::{
     BrowserLocation, BrowserPaneId, FileDragDropIntent, FileDragGestureId, FileDragNativeDndState,
-    FileDragPhase, FileDragState, FileDragStationaryAction, FileDropTarget, Message,
-    SelectionMarqueeSource, TabDropDestination, TransferConflictMode,
+    FileDragPhase, FileDragState, FileDragStationaryAction, FileDropTarget,
+    InternalFileDragSnapshot, LandingFolder, Message, PendingOperation, SelectionMarqueeSource,
+    TabDropDestination, TransferConflictMode, TransferSources,
 };
-use file_operations::{QueuedFileOperation, QueuedTransfer};
+use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
 
 impl FileBrowser {
     pub(crate) fn update_file_drag(&mut self, position: iced::Point) -> Task<Message> {
@@ -395,6 +396,28 @@ impl FileBrowser {
         FileDragDropIntent::Move
     }
 
+    /// 有一头以管理员身份的拖放：按修饰键是复制还是移动（建不了链接，按移动），和粘贴同一个
+    /// 落地入口。
+    pub(super) fn land_dragged_files(
+        &mut self,
+        snapshot: InternalFileDragSnapshot,
+        target: LandingFolder,
+    ) -> Task<Message> {
+        let intent = self.file_drag_drop_intent(&snapshot.sources, &target.directory);
+        let sources = TransferSources {
+            paths: snapshot.sources,
+            access: snapshot.access,
+        };
+        let operation = match intent {
+            FileDragDropIntent::Copy => PendingOperation::Copy(sources),
+            FileDragDropIntent::Move | FileDragDropIntent::CreateLink => {
+                PendingOperation::Move(sources)
+            }
+        };
+        self.land_operation_in(target, operation)
+            .unwrap_or_else(Task::none)
+    }
+
     pub(super) fn move_dragged_files(
         &mut self,
         sources: Vec<PathBuf>,
@@ -464,7 +487,7 @@ impl FileBrowser {
                 };
                 Task::batch([
                     open_drop_target,
-                    self.enqueue_or_confirm_transfers(mode, transfers),
+                    self.enqueue_or_confirm_transfers(mode, TransferAccess::OWN, transfers),
                 ])
             }
         };
@@ -501,7 +524,11 @@ impl FileBrowser {
                 self.duplicate_transfer(&transfer.source, &parent)
             })
             .collect::<Vec<_>>();
-        self.enqueue_or_confirm_transfers(TransferConflictMode::Copy, transfers)
+        self.enqueue_or_confirm_transfers(
+            TransferConflictMode::Copy,
+            TransferAccess::OWN,
+            transfers,
+        )
     }
 
     /// Alt 拖放的落地:在落点目录为每个源创建符号链接,目标一律源路径,
@@ -539,7 +566,8 @@ impl FileBrowser {
         }
         let session = self.file_drop_session.as_ref()?;
         match session.hovered_target.as_ref()? {
-            FileDropTarget::Directory(directory) => {
+            FileDropTarget::Directory(directory)
+            | FileDropTarget::AdministratorDirectory(directory) => {
                 self.file_drag_directory_capsule(&drag.sources, directory)
             }
             FileDropTarget::Trash => Some(tr!("Move to Trash")),
@@ -637,7 +665,8 @@ pub(super) fn resolve_file_drag_target(
             }
         }
         target @ Some(
-            FileDropTarget::Trash
+            FileDropTarget::AdministratorDirectory(_)
+            | FileDropTarget::Trash
             | FileDropTarget::LocalSend
             | FileDropTarget::LocalSendDevice(_)
             | FileDropTarget::SidebarBookmarkSlot(_)

@@ -123,9 +123,12 @@ async fn shift_f5_and_shift_f6_copy_and_move_into_the_other_side() {
     press(&mut browser, f(3), Modifiers::CTRL);
     browser.select_path(report.clone());
     // 之前剪切的东西不受“移动到另一侧”影响。
-    browser.pending_operation = Some(crate::model::PendingOperation::Move(vec![PathBuf::from(
-        "/elsewhere/cut.txt",
-    )]));
+    browser.pending_operation = Some(crate::model::PendingOperation::Move(
+        crate::model::TransferSources {
+            paths: vec![PathBuf::from("/elsewhere/cut.txt")],
+            access: desktop_linux::FileAccess::Own,
+        },
+    ));
 
     let expected = vec![right.path().join("report.txt")];
     assert_eq!(

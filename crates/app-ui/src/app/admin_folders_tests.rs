@@ -1,12 +1,19 @@
 use std::os::unix::fs::PermissionsExt;
 
-use desktop_linux::{AdminAccessError, AdminEntry, AdminEntryKind};
+use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::ScanOptions;
 
 use super::*;
 use crate::app::global_error::{recorded_global_error_count, reset_recorded_global_errors};
 use crate::config;
-use crate::model::{DirectoryLoadFailure, FileMenuPlace, HistoryEntry, ReadFailureReason};
+use crate::model::{
+    DirectoryLoadFailure, FileMenuPlace, HistoryEntry, LandingFolder, PendingOperation,
+    ReadFailureReason, TransferConflictMode, TransferSources,
+};
+use desktop_linux::FileAccess;
+use file_operations::{AdministratorTransferKind, QueuedFileOperation, TransferAccess};
+use iced::futures::StreamExt;
+use iced_runtime::Action;
 
 fn admin_entry(name: &str, kind: AdminEntryKind) -> AdminEntry {
     AdminEntry {
@@ -22,7 +29,7 @@ fn admin_entry(name: &str, kind: AdminEntryKind) -> AdminEntry {
 }
 
 /// 活动窗格正在读的那次管理员列表的结果回来了。
-fn listed(browser: &mut FileBrowser, result: Result<Vec<DirectoryEntry>, AdminAccessError>) {
+fn listed(browser: &mut FileBrowser, result: Result<Vec<DirectoryEntry>, FileAccessError>) {
     let pane = browser.pane();
     let directory = pane
         .tab()
@@ -113,7 +120,7 @@ fn opening_as_administrator_lists_through_the_admin_backend() {
 #[test]
 fn a_refused_prompt_can_be_tried_again() {
     let mut browser = opened("/srv/locked");
-    listed(&mut browser, Err(AdminAccessError::NotAuthorized));
+    listed(&mut browser, Err(FileAccessError::NotAuthorized));
     assert_eq!(
         browser.tab().read_failure_here(),
         Some(&ReadFailureReason::NotAuthorized)
@@ -258,4 +265,183 @@ fn only_folders_the_user_cannot_enter_offer_opening_as_administrator() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(locked_offers);
     assert!(!offers(&browser, &open));
+}
+
+/// 跑落地返回的命令，拿到冲突检查回来的那条（检查本身在测试里经 GIO 会失败，不要紧：
+/// 要看的是带着什么身份、哪些传输去查）。
+async fn checked_transfers(
+    task: Task<Message>,
+) -> (
+    TransferConflictMode,
+    TransferAccess,
+    Vec<file_operations::QueuedTransfer>,
+) {
+    let mut stream = iced_runtime::task::into_stream(task).expect("a conflict check");
+    while let Some(action) = stream.next().await {
+        if let Action::Output(Message::TransferConflictsChecked {
+            mode,
+            access,
+            transfers,
+            ..
+        }) = action
+        {
+            return (mode, access, transfers);
+        }
+    }
+    panic!("expected a conflict check");
+}
+
+#[test]
+fn copying_inside_an_administrator_folder_remembers_how_to_read_the_files() {
+    let mut browser = opened("/srv/locked");
+    listed(&mut browser, Ok(entries_of("/srv/locked")));
+    browser.select_path(PathBuf::from("/srv/locked/secret.txt"));
+
+    drop(browser.copy_selected());
+
+    assert!(matches!(
+        &browser.pending_operation,
+        Some(PendingOperation::Copy(TransferSources { paths, access: FileAccess::Administrator }))
+            if paths == &vec![PathBuf::from("/srv/locked/secret.txt")]
+    ));
+    // 粘贴目标：以管理员身份看着的文件夹以管理员身份往里放。
+    assert_eq!(
+        browser.paste_target(),
+        Some(LandingFolder {
+            directory: PathBuf::from("/srv/locked"),
+            access: FileAccess::Administrator,
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pasting_across_the_administrator_boundary_checks_and_queues_through_gvfs() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let copied_out = browser
+        .land_operation_in(
+            LandingFolder::own(PathBuf::from("/home/me")),
+            PendingOperation::Copy(TransferSources {
+                paths: vec![PathBuf::from("/srv/locked/secret.txt")],
+                access: FileAccess::Administrator,
+            }),
+        )
+        .expect("lands");
+    let (mode, access, transfers) = checked_transfers(copied_out).await;
+    assert_eq!(mode, TransferConflictMode::Copy);
+    assert_eq!(
+        access,
+        TransferAccess {
+            sources: FileAccess::Administrator,
+            targets: FileAccess::Own,
+        }
+    );
+    assert_eq!(transfers[0].target, PathBuf::from("/home/me/secret.txt"));
+
+    // 没有冲突就入队成以管理员身份的移动。
+    let moved_in = TransferAccess {
+        sources: FileAccess::Own,
+        targets: FileAccess::Administrator,
+    };
+    drop(browser.update(Message::TransferConflictsChecked {
+        mode: TransferConflictMode::Move,
+        access: moved_in,
+        transfers: transfers.clone(),
+        conflicts: Ok(Vec::new()),
+    }));
+    assert!(matches!(
+        browser.operation_queue.tasks().last().map(|task| &task.operation),
+        Some(QueuedFileOperation::AdministratorTransfer {
+            kind: AdministratorTransferKind::Move,
+            access,
+            ..
+        }) if *access == moved_in
+    ));
+}
+
+#[test]
+fn merging_into_an_administrator_folder_is_left_to_the_transfer() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let source = PathBuf::from("/home/me/photos");
+    let target = PathBuf::from("/srv/locked/photos");
+    let folder = file_core::TransferConflictMetadata {
+        is_directory: true,
+        len: 0,
+        modified: None,
+    };
+    let access = TransferAccess {
+        sources: FileAccess::Own,
+        targets: FileAccess::Administrator,
+    };
+    drop(browser.update(Message::TransferConflictsChecked {
+        mode: TransferConflictMode::Copy,
+        access,
+        transfers: vec![file_operations::QueuedTransfer::new(
+            source.clone(),
+            target.clone(),
+        )],
+        conflicts: Ok(vec![file_core::TransferConflictItem {
+            source,
+            target,
+            source_metadata: folder.clone(),
+            target_metadata: folder,
+        }]),
+    }));
+    assert!(browser.transfer_conflict.is_some());
+
+    drop(browser.resolve_transfer_conflict_choice(crate::model::TransferConflictChoice::Merge));
+
+    assert!(browser.transfer_conflict.is_none());
+    let Some(QueuedFileOperation::AdministratorTransfer { transfers, .. }) = browser
+        .operation_queue
+        .tasks()
+        .last()
+        .map(|task| &task.operation)
+    else {
+        panic!("queued as an administrator transfer");
+    };
+    assert_eq!(
+        transfers[0].conflict_strategy,
+        file_core::TransferConflictStrategy::Merge
+    );
+}
+
+#[test]
+fn the_administrator_menus_offer_copy_cut_and_paste() {
+    let mut browser = opened("/srv/locked");
+    listed(&mut browser, Ok(entries_of("/srv/locked")));
+    let entry =
+        browser.entry_menu_state(PathBuf::from("/srv/locked/secret.txt"), iced::Point::ORIGIN);
+    let blank = browser.blank_menu_state(PathBuf::from("/srv/locked"), iced::Point::ORIGIN);
+    assert_eq!(entry.place, FileMenuPlace::Administrator);
+    assert_eq!(blank.place, FileMenuPlace::Administrator);
+}
+
+#[test]
+fn files_dragged_out_of_an_administrator_folder_are_read_as_administrator() {
+    let mut browser = opened("/srv/locked");
+    listed(&mut browser, Ok(entries_of("/srv/locked")));
+    let drag = crate::model::FileDragState {
+        gesture_id: crate::model::FileDragGestureId(1),
+        source_pane_id: browser.active_pane_id(),
+        source_tab_id: browser.active_tab_id(),
+        pressed_path: PathBuf::from("/srv/locked/secret.txt"),
+        sources: vec![PathBuf::from("/srv/locked/secret.txt")],
+        bookmark_source: None,
+        stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,
+        phase: crate::model::FileDragPhase::Dragging,
+        native_dnd: crate::model::FileDragNativeDndState::NotRequested,
+        column_directories_snapshot: Vec::new(),
+        press_origin: iced::Point::ORIGIN,
+        preview_entries: Vec::new(),
+        wayland_drag_icon: None,
+    };
+    assert_eq!(
+        browser.file_drag_source_access(&drag),
+        FileAccess::Administrator
+    );
+    // 拖出去给别的程序没用（它们读不到）：只在窗口里拖。
+    assert!(matches!(
+        browser.request_wayland_file_drag(drag.sources.clone()),
+        crate::app::wayland_dnd::WaylandFileDragRequest::Unavailable
+    ));
 }

@@ -1,6 +1,9 @@
 //! 文件操作：任务队列、自动起名、属性窗口与权限。
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
+    // 以管理员身份的复制、移动（任务标题）
+    ("Copy as Administrator", "以管理员身份复制"),
+    ("Move as Administrator", "以管理员身份移动"),
     // 目标盘放不下
     ("Not Enough Space", "空间不够"),
     (

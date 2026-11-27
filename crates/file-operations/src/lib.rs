@@ -19,7 +19,7 @@ pub use events::{
     DurableDirectMoveCommit, FileOperationEvent, FileOperationEventSender,
     FILE_OPERATION_EVENT_CAPACITY,
 };
-pub use executor::run_file_operation;
+pub use executor::{check_administrator_transfer_conflicts, run_file_operation};
 pub use outcome::{
     completed_migrations_change_path, completed_migrations_leaving_directory_tree,
     completed_migrations_move_within_directory_tree, completed_migrations_touch_directory_tree,

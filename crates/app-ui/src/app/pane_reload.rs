@@ -42,17 +42,34 @@ impl FileBrowser {
     /// 用户正在做的事。
     pub(super) fn reload_visible_panes_after_file_operation(&mut self) -> Task<Message> {
         let trash = self.refresh_trash_snapshot_after_change();
-        // 搜索结果在操作完成时已就地更新（改名跟着走、删掉的拿掉），不整次重搜。
+        // 搜索结果在操作完成时已就地更新（改名跟着走、删掉的拿掉），不整次重搜。以管理员身份
+        // 看着的只在用户要的时候读（授权过期了一读就弹框），见 relist_visible_administrator_panes。
         let rescanned_panes = self
             .pane_layout
             .visible_pane_ids()
             .into_iter()
             .filter(|pane_id| {
-                self.pane_by_id(*pane_id)
-                    .is_some_and(|pane| pane.tab().location.search().is_none())
+                self.pane_by_id(*pane_id).is_some_and(|pane| {
+                    let location = &pane.tab().location;
+                    location.search().is_none() && location.administrator_directory().is_none()
+                })
             })
             .collect();
         Task::batch([trash, self.reload_panes(rescanned_panes)])
+    }
+
+    /// 以管理员身份的操作做完：看得见的管理员文件夹重列（这次操作是用户要的，授权刚用过）。
+    pub(super) fn relist_visible_administrator_panes(&mut self) -> Task<Message> {
+        let administrator_panes = self
+            .pane_layout
+            .visible_pane_ids()
+            .into_iter()
+            .filter(|pane_id| {
+                self.pane_by_id(*pane_id)
+                    .is_some_and(|pane| pane.tab().location.administrator_directory().is_some())
+            })
+            .collect();
+        self.reload_panes(administrator_panes)
     }
 
     /// 用户要求的重读：文件夹项数重数；显示着回收站时，正在读的那次可能早于用户看到的变化，

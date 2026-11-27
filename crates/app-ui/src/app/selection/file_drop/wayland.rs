@@ -137,6 +137,7 @@ impl FileBrowser {
                 FileDropOrigin::Internal(InternalFileDragSnapshot {
                     source_session_id: Some(source_session_id),
                     sources: file_drag.sources.clone(),
+                    access: self.file_drag_source_access(file_drag),
                     bookmark_source: file_drag.bookmark_source.clone(),
                 })
             }

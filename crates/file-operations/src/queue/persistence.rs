@@ -8,7 +8,7 @@ use file_core::{
     TransferConflictStrategy, TrashRestoreEntry,
 };
 
-use super::{QueuedFileOperation, QueuedTransfer};
+use super::{AdministratorTransferKind, QueuedFileOperation, QueuedTransfer};
 
 pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> StoredOperation {
     match operation {
@@ -117,6 +117,25 @@ pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> Sto
             transfers: stored_transfers(transfers),
             verification: stored_verification(*verification),
             recovery_version: Some(TRANSFER_JOURNAL_VERSION),
+        },
+        // 存成不带恢复日志版本的复制、移动：任务记录里照样显示，下次启动不接着做（会弹授权框）。
+        QueuedFileOperation::AdministratorTransfer {
+            kind: AdministratorTransferKind::Copy,
+            transfers,
+            ..
+        } => StoredOperation::Copy {
+            transfers: stored_transfers(transfers),
+            verification: StoredFileOperationVerification::default(),
+            recovery_version: None,
+        },
+        QueuedFileOperation::AdministratorTransfer {
+            kind: AdministratorTransferKind::Move,
+            transfers,
+            ..
+        } => StoredOperation::Move {
+            transfers: stored_transfers(transfers),
+            verification: StoredFileOperationVerification::default(),
+            recovery_version: None,
         },
         QueuedFileOperation::CreateArchive {
             sources,

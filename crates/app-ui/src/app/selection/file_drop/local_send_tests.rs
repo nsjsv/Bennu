@@ -22,6 +22,7 @@ fn dragging_from_bennu_onto_local_send_stages_the_sources() {
     drop(browser.dispatch_file_drop(
         FileDropOrigin::Internal(InternalFileDragSnapshot {
             source_session_id: None,
+            access: desktop_linux::FileAccess::Own,
             sources: vec![source.clone()],
             bookmark_source: None,
         }),

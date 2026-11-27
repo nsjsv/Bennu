@@ -260,7 +260,8 @@ fn breadcrumb_layer<'a>(
         match session.hovered_target.as_ref() {
             Some(FileDropTarget::Directory(directory)) => Some(directory.clone()),
             Some(
-                FileDropTarget::Trash
+                FileDropTarget::AdministratorDirectory(_)
+                | FileDropTarget::Trash
                 | FileDropTarget::LocalSend
                 | FileDropTarget::LocalSendDevice(_)
                 | FileDropTarget::SidebarBookmarkSlot(_)

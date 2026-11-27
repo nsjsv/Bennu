@@ -9,7 +9,7 @@ mod local_send_tests;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use desktop_linux::{FileClipboardOperation, FileClipboardSelection};
+use desktop_linux::{FileAccess, FileClipboardOperation, FileClipboardSelection};
 use iced::{Point, Task};
 
 use super::super::FileBrowser;
@@ -23,7 +23,8 @@ use crate::model::{
     BreadcrumbDropTargetBounds, FileDragHitTestBounds, FileDragSpringSource, FileDragState,
     FileDropLayoutRequest, FileDropLayoutState, FileDropOrigin, FileDropSessionIdentity,
     FileDropSessionPhase, FileDropSessionState, FileDropTarget, FrozenFileDropTarget,
-    InternalFileDragSnapshot, Message, TabDropDestination, TabDropHover, TabFileDropTarget,
+    InternalFileDragSnapshot, LandingFolder, Message, TabDropDestination, TabDropHover,
+    TabFileDropTarget,
 };
 
 const TAB_FILE_DROP_HOVER_DELAY: Duration = Duration::from_millis(500);
@@ -199,6 +200,7 @@ impl FileBrowser {
             FileDropOrigin::Internal(InternalFileDragSnapshot {
                 source_session_id: None,
                 sources: file_drag.sources.clone(),
+                access: self.file_drag_source_access(&file_drag),
                 bookmark_source: file_drag.bookmark_source,
             }),
             target,
@@ -314,6 +316,7 @@ impl FileBrowser {
             FileDropOrigin::Internal(InternalFileDragSnapshot {
                 source_session_id: None,
                 sources: file_drag.sources.clone(),
+                access: self.file_drag_source_access(&file_drag),
                 bookmark_source: file_drag.bookmark_source,
             }),
             Some(FileDropTarget::Tab(target)),
@@ -498,8 +501,22 @@ impl FileBrowser {
         Some(InternalFileDragSnapshot {
             source_session_id: file_drag.native_dnd.session_id(),
             sources: file_drag.sources.clone(),
+            access: self.file_drag_source_access(file_drag),
             bookmark_source: file_drag.bookmark_source.clone(),
         })
+    }
+
+    /// 拖着的东西从哪儿读：从以管理员身份看着的文件夹里拖出来的要经 admin 后端读。
+    pub(in crate::app) fn file_drag_source_access(&self, drag: &FileDragState) -> FileAccess {
+        let from_administrator = self
+            .pane_by_id(drag.source_pane_id)
+            .and_then(|pane| pane.tabs.iter().find(|tab| tab.id == drag.source_tab_id))
+            .is_some_and(|tab| tab.location.administrator_directory().is_some());
+        if from_administrator {
+            FileAccess::Administrator
+        } else {
+            FileAccess::Own
+        }
     }
 
     pub(in crate::app) fn refresh_hovered_target_from_ready_layout(&mut self) -> Task<Message> {
@@ -699,6 +716,39 @@ impl FileBrowser {
             return Task::none();
         };
         match (origin, target) {
+            // 有一头以管理员身份：经 GVfs 复制、移动；回收站、LocalSend 按路径读，读不了。
+            (
+                FileDropOrigin::Internal(snapshot),
+                FileDropTarget::AdministratorDirectory(directory),
+            ) => self.land_dragged_files(
+                snapshot,
+                LandingFolder {
+                    directory,
+                    access: FileAccess::Administrator,
+                },
+            ),
+            (FileDropOrigin::External, FileDropTarget::AdministratorDirectory(directory)) => self
+                .request_file_drop_prompt(
+                    LandingFolder {
+                        directory,
+                        access: FileAccess::Administrator,
+                    },
+                    paths,
+                ),
+            (FileDropOrigin::Internal(snapshot), FileDropTarget::Directory(directory))
+                if snapshot.access == FileAccess::Administrator =>
+            {
+                self.land_dragged_files(snapshot, LandingFolder::own(directory))
+            }
+            (
+                FileDropOrigin::Internal(InternalFileDragSnapshot {
+                    access: FileAccess::Administrator,
+                    ..
+                }),
+                FileDropTarget::Trash
+                | FileDropTarget::LocalSend
+                | FileDropTarget::LocalSendDevice(_),
+            ) => Task::none(),
             (FileDropOrigin::Internal(snapshot), FileDropTarget::Directory(directory)) => {
                 let Some(FileDropTarget::Directory(directory)) = safe_file_drop_target(
                     &snapshot.sources,
@@ -737,7 +787,7 @@ impl FileBrowser {
                 })
             }
             (FileDropOrigin::External, FileDropTarget::Directory(directory)) => {
-                self.request_file_drop_prompt(directory, paths)
+                self.request_file_drop_prompt(LandingFolder::own(directory), paths)
             }
             (FileDropOrigin::External, FileDropTarget::Trash) => self.trash_explicit_paths(paths),
             (FileDropOrigin::External, FileDropTarget::SidebarBookmarkSlot(_))

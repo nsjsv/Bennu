@@ -10,6 +10,7 @@ use crate::file_clipboard::{
     parse_file_uri_list, parse_gnome_copied_files, serialize_file_uri_list, FileClipboardOperation,
     FileClipboardSelection, GNOME_COPIED_FILES_MIME,
 };
+use crate::FileAccess;
 
 pub(super) struct DragPayload {
     uri_list: String,
@@ -78,7 +79,7 @@ pub(super) fn parse_drop_selection(
         FileClipboardOperation::Copy
     };
     Ok(ParsedDropSelection {
-        selection: FileClipboardSelection::new(operation, paths),
+        selection: FileClipboardSelection::new(operation, paths, FileAccess::Own),
     })
 }
 

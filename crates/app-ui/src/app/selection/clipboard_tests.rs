@@ -11,7 +11,7 @@ use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
     BrowserViewMode, DestructiveActionConfirmation, FileDragStationaryAction, FileDropTarget,
-    FileEntryContentModifier, PendingOperation,
+    FileEntryContentModifier, LandingFolder, PendingOperation,
 };
 use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -84,9 +84,15 @@ fn entry_hover_uses_current_level_for_paste_and_directory_for_drop() {
     .into();
 
     drop(browser.handle_entry_hovered(directory.clone()));
-    assert_eq!(browser.paste_target_directory(), Some(current_dir.clone()));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(current_dir.clone())
+    );
     drop(browser.handle_entry_hovered(source.clone()));
-    assert_eq!(browser.paste_target_directory(), Some(current_dir.clone()));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(current_dir.clone())
+    );
 
     browser
         .cursor_position
@@ -95,9 +101,15 @@ fn entry_hover_uses_current_level_for_paste_and_directory_for_drop() {
     drop(browser.update_file_drag(iced::Point::new(10.0, 0.0)));
     drop(browser.handle_entry_hovered(directory.clone()));
 
-    assert_eq!(browser.paste_target_directory(), Some(current_dir.clone()));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(current_dir.clone())
+    );
     drop(browser.handle_drop_target_hovered(directory.clone()));
-    assert_eq!(browser.paste_target_directory(), Some(current_dir.clone()));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(current_dir.clone())
+    );
     assert!(matches!(
         browser
             .file_drop_session
@@ -110,7 +122,7 @@ fn entry_hover_uses_current_level_for_paste_and_directory_for_drop() {
 #[test]
 fn cut_visual_modifier_requires_exact_move_source_membership() {
     let source = PathBuf::from("/workspace/report.txt");
-    let move_operation = PendingOperation::Move(vec![source.clone()]);
+    let move_operation = PendingOperation::Move(own_sources(vec![source.clone()]));
 
     assert_eq!(
         move_operation.content_modifier_for_path(&source),
@@ -125,11 +137,12 @@ fn cut_visual_modifier_requires_exact_move_source_membership() {
         FileEntryContentModifier::None
     );
     assert_eq!(
-        PendingOperation::Copy(vec![source.clone()]).content_modifier_for_path(&source),
+        PendingOperation::Copy(own_sources(vec![source.clone()]))
+            .content_modifier_for_path(&source),
         FileEntryContentModifier::Copied
     );
     assert_eq!(
-        PendingOperation::Copy(vec![source.clone()])
+        PendingOperation::Copy(own_sources(vec![source.clone()]))
             .content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
         FileEntryContentModifier::None
     );
@@ -177,8 +190,8 @@ fn move_paste_consumes_cut_visual_membership() {
     );
 
     drop(browser.paste_operation(
-        PathBuf::from("/destination"),
-        PendingOperation::Move(vec![source.clone()]),
+        LandingFolder::own(PathBuf::from("/destination")),
+        PendingOperation::Move(own_sources(vec![source.clone()])),
     ));
     assert!(browser.pending_operation.is_none());
     assert_eq!(
@@ -195,8 +208,8 @@ fn move_paste_into_own_subtree_enqueues_nothing() {
     // 与拖拽落地同一不变量:目录移入自身子树是空操作,直接跳过,
     // 不入队由传输引擎报错。
     drop(browser.paste_operation(
-        project.join("inner"),
-        PendingOperation::Move(vec![project.clone()]),
+        LandingFolder::own(project.join("inner")),
+        PendingOperation::Move(own_sources(vec![project.clone()])),
     ));
     assert!(browser.operation_queue.tasks().is_empty());
 }
@@ -281,7 +294,10 @@ fn columns_keyboard_paste_targets_focused_column_not_pointer_hover() {
     browser.focused_column_directory = Some(project.clone());
     browser.cursor_paste_directory = Some(PathBuf::from("/workspace"));
 
-    assert_eq!(browser.paste_target_directory(), Some(project));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(project)
+    );
 }
 
 #[test]
@@ -292,7 +308,10 @@ fn columns_keyboard_paste_falls_back_to_deepest_open_column_without_focus() {
     browser.tab_mut().deepest_open_column_directory = Some(project.clone());
     browser.cursor_paste_directory = Some(PathBuf::from("/workspace"));
 
-    assert_eq!(browser.paste_target_directory(), Some(project));
+    assert_eq!(
+        browser.paste_target().map(|target| target.directory),
+        Some(project)
+    );
 }
 
 #[test]
@@ -301,7 +320,7 @@ fn columns_keyboard_paste_falls_back_to_current_dir_when_nothing_open() {
     browser.tab_mut().choose_view_mode(BrowserViewMode::Columns);
 
     assert_eq!(
-        browser.paste_target_directory(),
+        browser.paste_target().map(|target| target.directory),
         Some(PathBuf::from("/workspace"))
     );
 }
@@ -437,5 +456,12 @@ fn the_trash_has_no_paste_target() {
     let mut browser = browser_with_entries(&[PathBuf::from("/workspace/a.txt")]);
     browser.tab_mut().location = BrowserLocation::Trash;
 
-    assert_eq!(browser.paste_target_directory(), None);
+    assert_eq!(browser.paste_target().map(|target| target.directory), None);
+}
+
+fn own_sources(paths: Vec<PathBuf>) -> crate::model::TransferSources {
+    crate::model::TransferSources {
+        paths,
+        access: desktop_linux::FileAccess::Own,
+    }
 }

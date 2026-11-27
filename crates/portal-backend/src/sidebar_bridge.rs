@@ -25,22 +25,32 @@ pub(crate) fn sidebar_data_task(window_id: window::Id) -> Task<Message> {
     })
 }
 
-/// 未挂载设备：挂载回信携带目标路径/错误。
-pub(crate) fn mount_device_task(
+/// 设备挂载 / 解锁：回信携带结果（打开的路径、要密码、错误）。
+pub(crate) fn device_action_task(
     window_id: window::Id,
     id: desktop_linux::StorageDeviceId,
+    action: bennu_sidebar::SidebarDeviceAction,
 ) -> Task<Message> {
     Task::perform(
-        desktop_linux::mount_storage_device(id.clone()),
+        bennu_sidebar::perform_sidebar_device_action(id.clone(), action),
         move |outcome| {
             Message::Session(
                 window_id,
-                SessionMessage::SidebarDeviceMountFinished {
-                    id,
-                    mount_path: outcome.map_err(|error| error.to_string()),
-                },
+                SessionMessage::SidebarDeviceActionFinished { id, outcome },
             )
         },
+    )
+}
+
+/// 解锁表单提交的一次解锁。
+pub(crate) fn unlock_device_task(
+    window_id: window::Id,
+    attempt: bennu_sidebar::UnlockAttempt,
+) -> Task<Message> {
+    let id = attempt.device.clone();
+    Task::perform(
+        bennu_sidebar::unlock_sidebar_device(attempt),
+        move |outcome| Message::Session(window_id, SessionMessage::UnlockFinished { id, outcome }),
     )
 }
 

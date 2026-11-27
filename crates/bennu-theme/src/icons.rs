@@ -38,6 +38,8 @@ pub enum IconSymbol {
     /// 传输记录（带指针的逆时针箭头）。
     History,
     House,
+    /// 锁着的加密分区。
+    Lock,
     Link,
     List,
     Minus,
@@ -201,6 +203,7 @@ impl IconSymbol {
             Self::Hash => include_bytes!("../assets/icons/lucide/hash.svg"),
             Self::History => include_bytes!("../assets/icons/lucide/history.svg"),
             Self::House => include_bytes!("../assets/icons/lucide/house.svg"),
+            Self::Lock => include_bytes!("../assets/icons/lucide/lock.svg"),
             Self::Link => include_bytes!("../assets/icons/lucide/link.svg"),
             Self::RotateCcw => include_bytes!("../assets/icons/lucide/rotate-ccw.svg"),
             Self::List => LIST_ICON,

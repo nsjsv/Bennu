@@ -336,6 +336,7 @@ pub(crate) mod device_action_config_values {
 
     pub(crate) fn device_config_value(action: SidebarDeviceAction) -> &'static str {
         match action {
+            SidebarDeviceAction::Unlock => "unlock",
             SidebarDeviceAction::Mount => "mount",
             SidebarDeviceAction::Unmount => "unmount",
             SidebarDeviceAction::Eject => "eject",
@@ -344,6 +345,7 @@ pub(crate) mod device_action_config_values {
 
     pub(crate) fn device_from_config_value(value: &str) -> Option<SidebarDeviceAction> {
         Some(match value {
+            "unlock" => SidebarDeviceAction::Unlock,
             "mount" => SidebarDeviceAction::Mount,
             "unmount" => SidebarDeviceAction::Unmount,
             "eject" => SidebarDeviceAction::Eject,
@@ -351,7 +353,8 @@ pub(crate) mod device_action_config_values {
         })
     }
 
-    pub(crate) const DEVICE_MENU_ITEMS: [SidebarDeviceAction; 3] = [
+    pub(crate) const DEVICE_MENU_ITEMS: [SidebarDeviceAction; 4] = [
+        SidebarDeviceAction::Unlock,
         SidebarDeviceAction::Mount,
         SidebarDeviceAction::Unmount,
         SidebarDeviceAction::Eject,

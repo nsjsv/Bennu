@@ -187,6 +187,10 @@ fn trash_item(session: &PickerSession) -> Element<'static, SessionMessage> {
 fn device_detail(device: &SidebarDeviceEntry, mounting: bool) -> String {
     if mounting {
         "处理中...".to_string()
+    } else if device.locked && device.size_bytes > 0 {
+        bennu_localization::tr!("Locked · %1", format_file_size(device.size_bytes))
+    } else if device.locked {
+        bennu_localization::tr!("Locked")
     } else if device.is_mounted() {
         device
             .detail
@@ -216,7 +220,11 @@ fn device_item(
     };
     sidebar_item(
         sidebar_detailed_label(
-            IconSymbol::HardDrive,
+            if device.locked {
+                IconSymbol::Lock
+            } else {
+                IconSymbol::HardDrive
+            },
             device.label.clone(),
             device_detail(device, session.sidebar_device_is_mounting(&device.id)),
             tone,

@@ -705,6 +705,7 @@ impl ContextMenuPreferences {
 
 fn device_settings_label(action: SidebarDeviceAction) -> String {
     match action {
+        SidebarDeviceAction::Unlock => tr!("Unlock"),
         SidebarDeviceAction::Mount => tr!("Mount"),
         SidebarDeviceAction::Unmount => tr!("Unmount"),
         SidebarDeviceAction::Eject => tr!("Eject"),

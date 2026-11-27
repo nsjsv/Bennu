@@ -6,8 +6,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::network_mounts::{NetworkConnection, NetworkMountCredentials};
+use crate::secret_tool::{password_from_lookup_stdout, stderr_text, SECRET_TOOL};
 
-const SECRET_TOOL: &str = "secret-tool";
 const APP_ATTRIBUTE: &str = "bennu";
 /// 改名前的 keyring application 属性；仅用于读取回退与一次性迁移，
 /// 新写入一律使用 APP_ATTRIBUTE。
@@ -277,21 +277,6 @@ fn secret_tool_failed(
     }
 }
 
-fn stderr_text(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).trim().to_owned()
-}
-
-fn password_from_lookup_stdout(stdout: &[u8]) -> Option<String> {
-    let mut bytes = stdout;
-    if let Some(stripped) = bytes.strip_suffix(b"\n") {
-        bytes = stripped;
-    }
-    if let Some(stripped) = bytes.strip_suffix(b"\r") {
-        bytes = stripped;
-    }
-    (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,23 +315,5 @@ mod tests {
         assert!(args.contains(&"store".to_owned()));
         assert!(args.iter().any(|arg| arg.starts_with("--label=")));
         assert!(!args.iter().any(|arg| arg.contains("secret-password")));
-    }
-
-    #[test]
-    fn lookup_stdout_strips_line_ending_without_trimming_spaces() {
-        assert_eq!(
-            password_from_lookup_stdout(b" secret-password \n").as_deref(),
-            Some(" secret-password ")
-        );
-        assert_eq!(
-            password_from_lookup_stdout(b"secret-password\r\n").as_deref(),
-            Some("secret-password")
-        );
-    }
-
-    #[test]
-    fn empty_lookup_stdout_is_missing_secret() {
-        assert!(password_from_lookup_stdout(b"").is_none());
-        assert!(password_from_lookup_stdout(b"\n").is_none());
     }
 }

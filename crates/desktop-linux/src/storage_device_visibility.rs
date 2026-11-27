@@ -9,6 +9,8 @@ pub(super) struct UdisksVisibilityFacts {
     pub(super) hint_ignore: bool,
     pub(super) mount_points: Vec<PathBuf>,
     pub(super) fstab_entries: Vec<UdisksFstabEntry>,
+    /// 加密分区在 `/etc/crypttab` 里写了 `x-gvfs-show` / `x-gvfs-hide`。
+    pub(super) crypttab_visibility: Option<bool>,
     pub(super) loop_setup_by_uid: Option<u32>,
 }
 
@@ -70,6 +72,9 @@ pub(super) fn udisks_device_is_visible(
         }
     }
     if facts.mount_points.is_empty() {
+        if let Some(visible) = facts.crypttab_visibility {
+            return visible;
+        }
         // No fstab reference means an unmounted data volume, which stays
         // listed so it can be mounted from the sidebar.
         facts
@@ -206,6 +211,7 @@ mod tests {
             hint_ignore: false,
             mount_points: paths.iter().map(PathBuf::from).collect(),
             fstab_entries: Vec::new(),
+            crypttab_visibility: None,
             loop_setup_by_uid,
         }
     }
@@ -215,6 +221,7 @@ mod tests {
             hint_ignore: false,
             mount_points: Vec::new(),
             fstab_entries,
+            crypttab_visibility: None,
             loop_setup_by_uid: None,
         }
     }
@@ -318,6 +325,34 @@ mod tests {
         let facts = UdisksVisibilityFacts {
             hint_ignore: true,
             ..mounted_facts(&["/media/usb0"], None)
+        };
+
+        assert!(!udisks_device_is_visible(&facts, &user()));
+    }
+
+    #[test]
+    fn crypttab_show_and_hide_decide_a_locked_volume() {
+        let hidden = UdisksVisibilityFacts {
+            crypttab_visibility: Some(false),
+            ..unmounted_facts(Vec::new())
+        };
+        let shown = UdisksVisibilityFacts {
+            crypttab_visibility: Some(true),
+            ..unmounted_facts(vec![UdisksFstabEntry {
+                dir: PathBuf::from("/srv/data"),
+                visibility_override: None,
+            }])
+        };
+
+        assert!(!udisks_device_is_visible(&hidden, &user()));
+        assert!(udisks_device_is_visible(&shown, &user()));
+    }
+
+    #[test]
+    fn crypttab_options_do_not_override_where_the_volume_is_mounted() {
+        let facts = UdisksVisibilityFacts {
+            crypttab_visibility: Some(true),
+            ..mounted_facts(&["/srv/data"], None)
         };
 
         assert!(!udisks_device_is_visible(&facts, &user()));

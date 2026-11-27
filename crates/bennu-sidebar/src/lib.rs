@@ -5,6 +5,8 @@
 //! 侧边栏视图各自用 bennu-theme 的图标词汇映射。
 
 pub mod config;
+pub mod device_actions;
+pub mod encrypted_unlock;
 pub mod entries;
 pub mod locations;
 pub mod saved_connections;
@@ -14,6 +16,10 @@ pub use config::{
     parse_toml_network_connections, parse_toml_sidebar_favorites, SidebarConfig,
     SidebarFavoriteConfig,
 };
+pub use device_actions::{
+    perform_sidebar_device_action, unlock_sidebar_device, SidebarDeviceActionOutcome,
+};
+pub use encrypted_unlock::{EncryptedUnlock, Passphrase, UnlockAttempt};
 pub use entries::{
     path_is_on_network, selected_sidebar_device, SidebarDeviceAction, SidebarDeviceEntry,
     SidebarNetworkConnectionAction, SidebarNetworkConnectionEntry,

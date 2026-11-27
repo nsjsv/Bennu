@@ -435,6 +435,59 @@ fn choice_rows(
     Some(layout.into())
 }
 
+/// 解锁加密分区：放在确认栏上方，和覆盖确认同一处（选择窗没有模态框）。
+fn unlock_form(
+    unlock: &bennu_sidebar::EncryptedUnlock,
+    emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
+) -> Element<'static, SessionMessage> {
+    let mut passphrase = text_field(
+        &bennu_localization::tr!("Password"),
+        unlock.passphrase().as_str(),
+    )
+    .secure(true)
+    .width(Length::Fill);
+    let mut remember =
+        check_box(unlock.remembers()).label(bennu_localization::tr!("Remember password"));
+    let mut submit = suggested_button(readable_label(if unlock.is_unlocking() {
+        bennu_localization::tr!("Unlocking...")
+    } else {
+        bennu_localization::tr!("Unlock")
+    }));
+    if !unlock.is_unlocking() {
+        let changed = emit.clone();
+        let toggled = emit.clone();
+        passphrase = passphrase
+            .on_input(move |text| {
+                changed(SessionMessage::UnlockPassphraseChanged(
+                    bennu_sidebar::Passphrase::new(text),
+                ))
+            })
+            .on_submit(emit(SessionMessage::UnlockSubmitted));
+        remember = remember
+            .on_toggle(move |remember| toggled(SessionMessage::UnlockRememberToggled(remember)));
+    }
+    if unlock.can_submit() {
+        submit = submit.on_press(emit(SessionMessage::UnlockSubmitted));
+    }
+    let cancel = normal_button(readable_label("取消".to_string()))
+        .on_press(emit(SessionMessage::UnlockCancelled));
+    let mut form = column![
+        readable_label(unlock.title()),
+        row![passphrase, remember, cancel, submit]
+            .spacing(10)
+            .align_y(alignment::Vertical::Center),
+    ]
+    .spacing(6);
+    if let Some(problem) = unlock.problem() {
+        form = form.push(readable_label(problem.to_owned()));
+    }
+    container(form)
+        .width(Length::Fill)
+        .padding([8, 12])
+        .style(bennu_theme::styles::context_menu_style)
+        .into()
+}
+
 fn confirm_footer(
     session: &PickerSession,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
@@ -444,6 +497,10 @@ fn confirm_footer(
     // choices 行在最上（表单字段优先于动作确认条）。
     if let Some(rows) = choice_rows(session, emit.clone()) {
         layout = layout.push(rows);
+    }
+
+    if let Some(unlock) = &session.sidebar().unlock {
+        layout = layout.push(unlock_form(unlock, emit.clone()));
     }
 
     let overwrite_targets = session.overwrite_targets();

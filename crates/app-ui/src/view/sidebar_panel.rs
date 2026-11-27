@@ -701,8 +701,13 @@ fn sidebar_device_label(
     tone: IconTone,
 ) -> Row<'static, Message> {
     let detail = sidebar_device_detail(device, pending);
+    let icon = if device.locked {
+        IconSymbol::Lock
+    } else {
+        IconSymbol::HardDrive
+    };
     row![
-        themed_icon(IconSymbol::HardDrive, tone, MENU_ICON_SIZE),
+        themed_icon(icon, tone, MENU_ICON_SIZE),
         column![
             ellipsized_with_full_text(device.label.clone(), BODY_SIZE),
             ellipsized_with_full_text(detail, CAPTION_SIZE)
@@ -752,6 +757,10 @@ fn sidebar_network_connection_detail(
 fn sidebar_device_detail(device: &SidebarDeviceEntry, pending: bool) -> String {
     if pending {
         tr!("Working...")
+    } else if device.locked && device.size_bytes > 0 {
+        tr!("Locked · %1", format_file_size(device.size_bytes))
+    } else if device.locked {
+        tr!("Locked")
     } else if device.is_mounted() {
         device.detail.clone().unwrap_or_else(|| tr!("Mounted"))
     } else if device.size_bytes > 0 {

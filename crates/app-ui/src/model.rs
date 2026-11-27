@@ -354,8 +354,9 @@ pub(crate) enum Message {
     SidebarDeviceActionFinished(
         SidebarDeviceActionRequest,
         SidebarDeviceAction,
-        Result<Option<PathBuf>, String>,
+        Result<bennu_sidebar::SidebarDeviceActionOutcome, String>,
     ),
+    EncryptedUnlock(crate::app::encrypted_unlock::EncryptedUnlockMessage),
     NetworkConnection(NetworkConnectionMessage),
     OperationStoreLoaded(Result<LoadedOperationStore, String>),
     DirectoryDiscoveryBatch(DirectoryLoadRequest, DirectoryDiscoveryBatch),

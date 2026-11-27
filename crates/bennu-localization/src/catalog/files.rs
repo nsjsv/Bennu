@@ -60,6 +60,26 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Mounted", "已挂载"),
     ("Not mounted", "未挂载"),
     ("Not mounted · %1", "未挂载 · %1"),
+    // 加密分区
+    ("Unlock", "解锁"),
+    ("Unlock %1", "解锁 %1"),
+    ("Locked", "已锁定"),
+    ("Locked · %1", "已锁定 · %1"),
+    (
+        "This drive is encrypted. Enter its password to unlock it.",
+        "这个盘是加密的，输入密码解锁。",
+    ),
+    ("Remember password", "记住密码"),
+    ("Unlocking...", "正在解锁..."),
+    (
+        "The saved password did not work: %1",
+        "保存的密码解不开：%1",
+    ),
+    (
+        "%1 is unlocked, but it has no filesystem that can be opened.",
+        "%1 已解锁，但里面没有能直接打开的文件系统。",
+    ),
+    ("The password was not saved: %1", "密码没存进钥匙串：%1"),
     // 列表、大图、多栏视图与地址栏
     ("Path", "路径"),
     ("File name", "文件名"),

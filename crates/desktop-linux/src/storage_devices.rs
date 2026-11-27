@@ -5,6 +5,10 @@ use std::fmt;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use crate::encrypted_volumes::{
+    has_filesystem, udisks_row_kind, unlock, unlock_with_saved_passphrase, PassphraseRetention,
+    SavedPassphraseUnlock, UdisksRowKind, UdisksVolume, UnlockedStorageDevice,
+};
 use crate::gvfs_devices;
 use crate::storage_device_visibility::{
     udisks_device_is_visible, DesktopUserContext, UdisksFstabEntry, UdisksVisibilityFacts,
@@ -14,7 +18,7 @@ use udisks2::zbus::names::OwnedInterfaceName;
 use udisks2::zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use udisks2::{standard_options, Client};
 
-const FILESYSTEM_INTERFACE: &str = "org.freedesktop.UDisks2.Filesystem";
+pub(crate) const FILESYSTEM_INTERFACE: &str = "org.freedesktop.UDisks2.Filesystem";
 const LOOP_INTERFACE: &str = "org.freedesktop.UDisks2.Loop";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -56,17 +60,19 @@ pub enum StorageDeviceRemoval {
     SafelyRemove,
 }
 
+/// 卷走到哪一步了：加密分区先要解锁才谈得上挂载，所以锁着是同一条线上更前面的一步。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StorageDeviceMountState {
     Mounted(Vec<PathBuf>),
     Unmounted,
+    Locked,
 }
 
 impl StorageDeviceMountState {
     pub fn mount_points(&self) -> &[PathBuf] {
         match self {
             Self::Mounted(paths) => paths,
-            Self::Unmounted => &[],
+            Self::Unmounted | Self::Locked => &[],
         }
     }
 
@@ -138,6 +144,14 @@ pub enum StorageDeviceError {
     Gvfs(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("storage device action is unavailable: {0}")]
     ActionUnavailable(&'static str),
+    #[error("the encrypted volume is locked")]
+    Locked,
+    #[error("the unlocked volume has no filesystem that can be mounted")]
+    NoFilesystem,
+    #[error("{0}")]
+    Unlock(String),
+    #[error("keyring error: {0}")]
+    Keyring(String),
 }
 
 impl From<Infallible> for StorageDeviceError {
@@ -195,15 +209,29 @@ async fn load_udisks_storage_devices() -> Result<Vec<StorageDevice>, StorageDevi
     let user = DesktopUserContext::from_process_environment();
     let mut devices = Vec::new();
 
-    for (object_path, interfaces) in managed_objects {
-        if !has_interface(&interfaces, FILESYSTEM_INTERFACE) {
-            continue;
-        }
-        let is_loop_device = has_interface(&interfaces, LOOP_INTERFACE);
-        let object = client.object(object_path.clone())?;
-        if let Some(device) =
-            storage_device_from_object(&client, object_path, object, is_loop_device, &user).await?
-        {
+    for (object_path, interfaces) in &managed_objects {
+        let content = match udisks_row_kind(interfaces) {
+            UdisksRowKind::Skipped => continue,
+            UdisksRowKind::Filesystem => {
+                RowContent::Filesystem(client.object(object_path.clone())?)
+            }
+            UdisksRowKind::Encrypted { cleartext: None } => RowContent::Locked,
+            UdisksRowKind::Encrypted {
+                cleartext: Some(cleartext),
+            } => match managed_objects.get(&cleartext) {
+                Some(cleartext_interfaces) if has_filesystem(cleartext_interfaces) => {
+                    RowContent::Filesystem(client.object(cleartext)?)
+                }
+                _ => RowContent::NoFilesystem,
+            },
+        };
+        let row = UdisksRow {
+            id: object_path.clone(),
+            device: client.object(object_path.clone())?,
+            content,
+            is_loop_device: has_interface(interfaces, LOOP_INTERFACE),
+        };
+        if let Some(device) = storage_device_from_row(&client, row, &user).await? {
             devices.push(device);
         }
     }
@@ -224,12 +252,42 @@ pub async fn mount_storage_device(id: StorageDeviceId) -> Result<PathBuf, Storag
             .map_err(|error| StorageDeviceError::Gvfs(Box::new(error))),
         StorageDeviceId::UdisksObject(object_path) => {
             let client = Client::new().await?;
-            let object = client.object(object_path)?;
-            let filesystem = object.filesystem().await?;
-            let mount_path = filesystem.mount(standard_options(false)).await?;
-            Ok(PathBuf::from(mount_path))
+            UdisksVolume::resolve(&client, object_path)
+                .await?
+                .mount()
+                .await
         }
     }
+}
+
+/// 锁着的加密分区：先用钥匙串里存的密码试。
+pub async fn unlock_storage_device_with_saved_passphrase(
+    id: StorageDeviceId,
+) -> Result<SavedPassphraseUnlock, StorageDeviceError> {
+    let StorageDeviceId::UdisksObject(object_path) = id else {
+        return Err(StorageDeviceError::ActionUnavailable(
+            "device is not encrypted",
+        ));
+    };
+    let client = Client::new().await?;
+    let volume = UdisksVolume::resolve(&client, object_path).await?;
+    unlock_with_saved_passphrase(&client, &volume).await
+}
+
+/// 用解锁框里输入的密码解锁并挂载。
+pub async fn unlock_storage_device(
+    id: StorageDeviceId,
+    passphrase: String,
+    retention: PassphraseRetention,
+) -> Result<UnlockedStorageDevice, StorageDeviceError> {
+    let StorageDeviceId::UdisksObject(object_path) = id else {
+        return Err(StorageDeviceError::ActionUnavailable(
+            "device is not encrypted",
+        ));
+    };
+    let client = Client::new().await?;
+    let volume = UdisksVolume::resolve(&client, object_path).await?;
+    unlock(&client, &volume, &passphrase, retention).await
 }
 
 pub async fn unmount_storage_device(id: StorageDeviceId) -> Result<(), StorageDeviceError> {
@@ -241,10 +299,10 @@ pub async fn unmount_storage_device(id: StorageDeviceId) -> Result<(), StorageDe
         }
         StorageDeviceId::UdisksObject(object_path) => {
             let client = Client::new().await?;
-            let object = client.object(object_path)?;
-            let filesystem = object.filesystem().await?;
-            filesystem.unmount(standard_options(false)).await?;
-            Ok(())
+            UdisksVolume::resolve(&client, object_path)
+                .await?
+                .unmount()
+                .await
         }
     }
 }
@@ -258,17 +316,10 @@ pub async fn eject_or_power_off_storage_device(
             .map_err(|error| StorageDeviceError::Gvfs(Box::new(error))),
         StorageDeviceId::UdisksObject(object_path) => {
             let client = Client::new().await?;
-            let object = client.object(object_path)?;
-            let filesystem = object.filesystem().await?;
-            let block = object.block().await?;
+            let volume = UdisksVolume::resolve(&client, object_path).await?;
+            volume.unmount().await?;
+            let block = volume.device().block().await?;
             let drive = client.drive_for_block(&block).await?;
-
-            if !filesystem.mount_points().await?.is_empty() {
-                match filesystem.unmount(standard_options(false)).await {
-                    Ok(()) | Err(udisks2::Error::NotMounted) => {}
-                    Err(error) => return Err(error.into()),
-                }
-            }
 
             if drive.can_power_off().await.unwrap_or(false) {
                 drive.power_off(standard_options(false)).await?;
@@ -286,31 +337,58 @@ pub async fn eject_or_power_off_storage_device(
     }
 }
 
-async fn storage_device_from_object(
-    client: &Client,
-    object_path: OwnedObjectPath,
-    object: udisks2::Object,
+/// 设备列表里的一行。`device` 是这一行自己：普通分区，或加密分区的承载设备；`content`
+/// 是要显示、挂载的文件系统，普通分区就是它自己，加密分区解锁后是明文设备。
+struct UdisksRow {
+    id: OwnedObjectPath,
+    device: udisks2::Object,
+    content: RowContent,
     is_loop_device: bool,
+}
+
+enum RowContent {
+    Filesystem(udisks2::Object),
+    /// 锁着的加密分区。
+    Locked,
+    /// 解锁了，但里面不是能直接挂载的文件系统（LVM 等）。
+    NoFilesystem,
+}
+
+async fn storage_device_from_row(
+    client: &Client,
+    row: UdisksRow,
     user: &DesktopUserContext,
 ) -> Result<Option<StorageDevice>, StorageDeviceError> {
-    let block = object.block().await?;
-    let filesystem = object.filesystem().await?;
-    let mount_points = filesystem
-        .mount_points()
-        .await?
-        .into_iter()
-        .filter_map(path_from_udisks_bytes)
-        .collect::<Vec<_>>();
+    let block = row.device.block().await?;
+    let (content_block, mount_points) = match &row.content {
+        RowContent::Filesystem(content) => {
+            let mount_points = content
+                .filesystem()
+                .await?
+                .mount_points()
+                .await?
+                .into_iter()
+                .filter_map(path_from_udisks_bytes)
+                .collect::<Vec<_>>();
+            (Some(content.block().await?), mount_points)
+        }
+        RowContent::Locked | RowContent::NoFilesystem => (None, Vec::new()),
+    };
+    // 解锁了就按里面的文件系统判（GVfs 对明文设备的判法）；锁着按加密分区自己。
+    let shown_block = content_block.as_ref().unwrap_or(&block);
+    let configuration = if mount_points.is_empty() {
+        udisks_configuration(shown_block).await
+    } else {
+        UdisksConfiguration::default()
+    };
     let facts = UdisksVisibilityFacts {
-        hint_ignore: block.hint_ignore().await.unwrap_or(false),
-        fstab_entries: if mount_points.is_empty() {
-            unmounted_udisks_fstab_entries(&block).await
-        } else {
-            Vec::new()
-        },
+        hint_ignore: block.hint_ignore().await.unwrap_or(false)
+            || shown_block.hint_ignore().await.unwrap_or(false),
+        fstab_entries: configuration.fstab_entries,
+        crypttab_visibility: configuration.crypttab_visibility,
         mount_points: mount_points.clone(),
-        loop_setup_by_uid: if is_loop_device {
-            match object.r#loop().await {
+        loop_setup_by_uid: if row.is_loop_device {
+            match row.device.r#loop().await {
                 Ok(loop_device) => loop_device.setup_by_uid().await.ok(),
                 Err(_) => None,
             }
@@ -342,11 +420,8 @@ async fn storage_device_from_object(
         Some(path) => Some(path),
         None => block.device().await.ok().and_then(path_from_udisks_bytes),
     };
-    let filesystem_type = block.id_type().await.unwrap_or_default();
-    let size_bytes = match block.size().await {
-        Ok(size) => size,
-        Err(_) => filesystem.size().await.unwrap_or(0),
-    };
+    let filesystem_type = shown_block.id_type().await.unwrap_or_default();
+    let size_bytes = shown_block.size().await.unwrap_or(0);
     let (can_eject, can_power_off, drive_label) = if let Some(drive) = drive.as_ref() {
         (
             drive.ejectable().await.unwrap_or(false),
@@ -360,21 +435,23 @@ async fn storage_device_from_object(
         (false, false, None)
     };
     let label = storage_device_label(
-        block.hint_name().await.unwrap_or_default(),
-        block.id_label().await.unwrap_or_default(),
+        shown_block.hint_name().await.unwrap_or_default(),
+        shown_block.id_label().await.unwrap_or_default(),
         drive_label,
         device_path.as_deref(),
         &filesystem_type,
     );
-    let mount_state = if mount_points.is_empty() {
-        StorageDeviceMountState::Unmounted
-    } else {
-        StorageDeviceMountState::Mounted(mount_points)
+    let mount_state = match row.content {
+        RowContent::Locked => StorageDeviceMountState::Locked,
+        _ if mount_points.is_empty() => StorageDeviceMountState::Unmounted,
+        _ => StorageDeviceMountState::Mounted(mount_points),
     };
+    // 解锁了但里面挂载不了的（LVM 等），里面的卷各自成行，这一行只剩弹出。
+    let can_mount = !matches!(row.content, RowContent::NoFilesystem);
 
     let can_unmount = mount_state.is_mounted();
     Ok(Some(StorageDevice {
-        id: StorageDeviceId::UdisksObject(object_path.to_string()),
+        id: StorageDeviceId::UdisksObject(row.id.to_string()),
         label,
         device_path,
         filesystem_type,
@@ -382,7 +459,7 @@ async fn storage_device_from_object(
         mount_state,
         access: StorageDeviceAccess::LocalFilesystem,
         is_removable,
-        can_mount: true,
+        can_mount,
         can_unmount,
         can_eject,
         can_power_off,
@@ -396,41 +473,60 @@ async fn storage_device_from_object(
     }))
 }
 
-/// fstab rows tracked by UDisks only decide visibility while the volume is
-/// unmounted, mirroring GVfs `should_include_volume_check_configuration()`.
-async fn unmounted_udisks_fstab_entries(
-    block: &udisks2::block::BlockProxy<'_>,
-) -> Vec<UdisksFstabEntry> {
+/// `Block.Configuration` 里和可见性有关的部分：fstab 行和 crypttab 的 `x-gvfs-show` / `x-gvfs-hide`。
+/// 只在卷没挂载时才决定可见性，和 GVfs `should_include_volume_check_configuration()` 一样。
+#[derive(Default)]
+struct UdisksConfiguration {
+    fstab_entries: Vec<UdisksFstabEntry>,
+    crypttab_visibility: Option<bool>,
+}
+
+async fn udisks_configuration(block: &udisks2::block::BlockProxy<'_>) -> UdisksConfiguration {
     let Ok(configuration) = block.configuration().await else {
-        return Vec::new();
+        return UdisksConfiguration::default();
     };
-    configuration
-        .iter()
-        .filter(|(entry_type, _)| entry_type == "fstab")
-        .filter_map(|(_, values)| fstab_entry_from_udisks_values(values))
-        .collect()
+    let mut parsed = UdisksConfiguration::default();
+    for (entry_type, values) in &configuration {
+        match entry_type.as_str() {
+            "fstab" => parsed
+                .fstab_entries
+                .extend(fstab_entry_from_udisks_values(values)),
+            "crypttab" => {
+                parsed.crypttab_visibility = parsed
+                    .crypttab_visibility
+                    .or_else(|| gvfs_visibility_override(&bytestring_text(values.get("options"))));
+            }
+            _ => {}
+        }
+    }
+    parsed
 }
 
 fn fstab_entry_from_udisks_values(
     values: &HashMap<String, OwnedValue>,
 ) -> Option<UdisksFstabEntry> {
     let dir = path_from_udisks_bytes(udisks_bytestring_value(values.get("dir")?)?)?;
-    let options = values
-        .get("opts")
+    Some(UdisksFstabEntry {
+        dir,
+        visibility_override: gvfs_visibility_override(&bytestring_text(values.get("opts"))),
+    })
+}
+
+fn bytestring_text(value: Option<&OwnedValue>) -> String {
+    value
         .and_then(udisks_bytestring_value)
         .map(|bytes| String::from_utf8_lossy(&trim_nul_bytes(bytes)).into_owned())
-        .unwrap_or_default();
-    let visibility_override = if options.split(',').any(|option| option == "x-gvfs-show") {
+        .unwrap_or_default()
+}
+
+fn gvfs_visibility_override(options: &str) -> Option<bool> {
+    if options.split(',').any(|option| option == "x-gvfs-show") {
         Some(true)
     } else if options.split(',').any(|option| option == "x-gvfs-hide") {
         Some(false)
     } else {
         None
-    };
-    Some(UdisksFstabEntry {
-        dir,
-        visibility_override,
-    })
+    }
 }
 
 /// UDisks encodes `fstab` fields as `ay` bytestrings, which zvariant surfaces

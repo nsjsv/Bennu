@@ -9,13 +9,16 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use bennu_localization::tr;
 use bennu_sidebar::{
-    normalize_sidebar_width, sidebar_locations, SidebarConfig, SidebarDeviceEntry, SidebarLocation,
+    normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarConfig,
+    SidebarDeviceAction, SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation,
     SidebarNetworkConnectionEntry, DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
     load_network_mount_states, load_storage_devices, NetworkConnection, NetworkConnectionId,
-    NetworkMountState, StorageDeviceId, StorageDeviceProviderFailure,
+    NetworkMountState, PassphraseRetention, StorageDeviceId, StorageDeviceProviderFailure,
+    UnlockedStorageDevice,
 };
 
 use super::{PickerLocation, PickerSession, SessionEffect};
@@ -43,6 +46,8 @@ pub(crate) struct PickerSidebarState {
     pub(crate) hovered: Option<SidebarEntryId>,
     /// 最近一次失败提示（挂载失败等）；下次成功操作清除。
     pub(crate) notice: Option<String>,
+    /// 解锁加密分区的表单（显示在确认栏上方）。
+    pub(crate) unlock: Option<EncryptedUnlock>,
 }
 
 impl Default for PickerSidebarState {
@@ -56,6 +61,7 @@ impl Default for PickerSidebarState {
             width: DEFAULT_SIDEBAR_WIDTH,
             hovered: None,
             notice: None,
+            unlock: None,
         }
     }
 }
@@ -165,8 +171,8 @@ impl PickerSession {
         self.begin_navigation(PickerLocation::Trash)
     }
 
-    /// 已挂载设备点击导航挂载点；未挂载且可挂载则置 busy 并发起挂载
-    /// 效果；busy 期间同条目点击忽略（防重入）。
+    /// 已挂载设备点击导航挂载点；未挂载的挂载、锁着的解锁（先试钥匙串里存的密码），
+    /// 置 busy 并发起效果；busy 期间同条目点击忽略（防重入）。
     pub(crate) fn sidebar_device_pressed(&mut self, id: StorageDeviceId) -> SessionEffect {
         let Some(device) = self.sidebar.devices.iter().find(|device| device.id == id) else {
             return SessionEffect::None;
@@ -174,40 +180,148 @@ impl PickerSession {
         if let Some(mount_path) = device.primary_mount_path() {
             return self.begin_navigation(PickerLocation::Directory(mount_path.to_path_buf()));
         }
-        if !device.can_mount || self.sidebar.mounting_devices.contains(&id) {
+        let action = if device.locked {
+            SidebarDeviceAction::Unlock
+        } else if device.can_mount {
+            SidebarDeviceAction::Mount
+        } else {
+            return SessionEffect::None;
+        };
+        if self.sidebar.mounting_devices.contains(&id) {
             return SessionEffect::None;
         }
         self.sidebar.mounting_devices.insert(id.clone());
-        SessionEffect::MountDevice(id)
+        SessionEffect::DeviceAction(id, action)
     }
 
-    /// 挂载回信：成功则刷新该条目挂载状态并导航（清除提示），失败只
-    /// 在侧栏底部提示。数据重载后条目已消失的迟到回信直接丢弃。
-    pub(crate) fn sidebar_device_mount_finished(
+    /// 挂载 / 解锁回信：打开了就刷新该条目挂载状态并导航（清除提示），要密码就开解锁表单，
+    /// 失败只在侧栏底部提示。数据重载后条目已消失的迟到回信直接丢弃。
+    pub(crate) fn sidebar_device_action_finished(
         &mut self,
         id: StorageDeviceId,
-        outcome: Result<PathBuf, String>,
+        outcome: Result<SidebarDeviceActionOutcome, String>,
     ) -> SessionEffect {
         self.sidebar.mounting_devices.remove(&id);
-        let Some(device) = self
-            .sidebar
-            .devices
-            .iter_mut()
-            .find(|device| device.id == id)
-        else {
+        let Some(device) = self.sidebar.devices.iter().find(|device| device.id == id) else {
             return SessionEffect::None;
         };
         match outcome {
-            Ok(mount_path) => {
-                device.mount_points = vec![mount_path.clone()];
-                self.sidebar.notice = None;
-                self.begin_navigation(PickerLocation::Directory(mount_path))
+            Ok(SidebarDeviceActionOutcome::Opened(mount_path)) => {
+                self.open_mounted_device(&id, mount_path)
             }
+            Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
+                saved_passphrase_problem,
+            }) => {
+                self.sidebar.unlock = Some(match saved_passphrase_problem {
+                    Some(problem) => {
+                        EncryptedUnlock::after_rejected_saved_passphrase(device, &problem)
+                    }
+                    None => EncryptedUnlock::new(device),
+                });
+                SessionEffect::None
+            }
+            Ok(SidebarDeviceActionOutcome::UnlockedWithoutFilesystem) => {
+                self.sidebar.notice = Some(unlocked_without_filesystem_text(device));
+                SessionEffect::None
+            }
+            Ok(SidebarDeviceActionOutcome::Done) => SessionEffect::None,
             Err(details) => {
                 self.sidebar.notice = Some(details);
                 SessionEffect::None
             }
         }
+    }
+
+    fn open_mounted_device(&mut self, id: &StorageDeviceId, mount_path: PathBuf) -> SessionEffect {
+        if let Some(device) = self
+            .sidebar
+            .devices
+            .iter_mut()
+            .find(|device| &device.id == id)
+        {
+            device.mount_points = vec![mount_path.clone()];
+            device.locked = false;
+        }
+        self.sidebar.notice = None;
+        self.begin_navigation(PickerLocation::Directory(mount_path))
+    }
+
+    pub(crate) fn unlock_passphrase_changed(&mut self, passphrase: Passphrase) -> SessionEffect {
+        if let Some(unlock) = &mut self.sidebar.unlock {
+            unlock.set_passphrase(passphrase);
+        }
+        SessionEffect::None
+    }
+
+    pub(crate) fn unlock_remember_toggled(&mut self, remember: bool) -> SessionEffect {
+        if let Some(unlock) = &mut self.sidebar.unlock {
+            unlock.set_retention(if remember {
+                PassphraseRetention::Remember
+            } else {
+                PassphraseRetention::Forget
+            });
+        }
+        SessionEffect::None
+    }
+
+    pub(crate) fn unlock_submitted(&mut self) -> SessionEffect {
+        let Some(unlock) = &mut self.sidebar.unlock else {
+            return SessionEffect::None;
+        };
+        if self.sidebar.mounting_devices.contains(unlock.device()) {
+            return SessionEffect::None;
+        }
+        let Some(attempt) = unlock.submit() else {
+            return SessionEffect::None;
+        };
+        self.sidebar.mounting_devices.insert(attempt.device.clone());
+        SessionEffect::UnlockDevice(attempt)
+    }
+
+    pub(crate) fn unlock_cancelled(&mut self) -> SessionEffect {
+        self.sidebar.unlock = None;
+        SessionEffect::None
+    }
+
+    /// 解锁表单提交的回信；途中取消了表单就只记下设备不再忙，不替用户打开。
+    pub(crate) fn unlock_finished(
+        &mut self,
+        id: StorageDeviceId,
+        outcome: Result<UnlockedStorageDevice, String>,
+    ) -> SessionEffect {
+        self.sidebar.mounting_devices.remove(&id);
+        let Some(unlock) = self
+            .sidebar
+            .unlock
+            .as_mut()
+            .filter(|unlock| unlock.device() == &id && unlock.is_unlocking())
+        else {
+            return SessionEffect::None;
+        };
+        let unlocked = match outcome {
+            Ok(unlocked) => unlocked,
+            Err(reason) => {
+                unlock.fail(reason);
+                return SessionEffect::None;
+            }
+        };
+        self.sidebar.unlock = None;
+        let effect = match unlocked.mount_path {
+            Some(mount_path) => self.open_mounted_device(&id, mount_path),
+            None => {
+                self.sidebar.notice = self
+                    .sidebar
+                    .devices
+                    .iter()
+                    .find(|device| device.id == id)
+                    .map(unlocked_without_filesystem_text);
+                SessionEffect::None
+            }
+        };
+        if let Some(reason) = unlocked.retention_failure {
+            self.sidebar.notice = Some(tr!("The password was not saved: %1", reason));
+        }
+        effect
     }
 
     pub(crate) fn sidebar_connection_pressed(&mut self, id: NetworkConnectionId) -> SessionEffect {
@@ -264,6 +378,13 @@ impl PickerSession {
     pub(crate) fn sidebar_hover_changed(&mut self, entry: Option<SidebarEntryId>) {
         self.sidebar.hovered = entry;
     }
+}
+
+fn unlocked_without_filesystem_text(device: &SidebarDeviceEntry) -> String {
+    tr!(
+        "%1 is unlocked, but it has no filesystem that can be opened.",
+        device.label
+    )
 }
 
 #[cfg(test)]

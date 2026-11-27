@@ -91,6 +91,7 @@ fn alt_drag_intent_falls_back_to_move_on_remote_mount() {
         size_bytes: 0,
         mount_points: vec![PathBuf::from("/run/user/1000/gvfs")],
         access: StorageDeviceAccess::RemoteFilesystem,
+        locked: false,
         can_mount: true,
         can_unmount: true,
         removal: None,

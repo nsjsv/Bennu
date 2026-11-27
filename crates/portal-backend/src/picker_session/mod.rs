@@ -401,9 +401,18 @@ impl PickerSession {
             SessionMessage::SidebarTrashPressed => self.sidebar_trash_pressed(),
             SessionMessage::SidebarDevicePressed { id } => self.sidebar_device_pressed(id),
             SessionMessage::SidebarConnectionPressed { id } => self.sidebar_connection_pressed(id),
-            SessionMessage::SidebarDeviceMountFinished { id, mount_path } => {
-                self.sidebar_device_mount_finished(id, mount_path)
+            SessionMessage::SidebarDeviceActionFinished { id, outcome } => {
+                self.sidebar_device_action_finished(id, outcome)
             }
+            SessionMessage::UnlockPassphraseChanged(passphrase) => {
+                self.unlock_passphrase_changed(passphrase)
+            }
+            SessionMessage::UnlockRememberToggled(remember) => {
+                self.unlock_remember_toggled(remember)
+            }
+            SessionMessage::UnlockSubmitted => self.unlock_submitted(),
+            SessionMessage::UnlockCancelled => self.unlock_cancelled(),
+            SessionMessage::UnlockFinished { id, outcome } => self.unlock_finished(id, outcome),
             SessionMessage::SidebarConnectionMountFinished { id, mount_path } => {
                 self.sidebar_connection_mount_finished(id, mount_path)
             }

@@ -1,11 +1,8 @@
-use std::path::PathBuf;
-
-use desktop_linux::{
-    eject_or_power_off_storage_device, load_storage_devices, mount_storage_device,
-    unmount_storage_device, StorageDeviceId, StorageDeviceSnapshot,
-};
+use bennu_sidebar::{perform_sidebar_device_action, unlock_sidebar_device, UnlockAttempt};
+use desktop_linux::{load_storage_devices, StorageDeviceSnapshot};
 use iced::Task;
 
+use crate::app::encrypted_unlock::EncryptedUnlockMessage;
 use crate::model::Message;
 use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
 
@@ -28,22 +25,12 @@ async fn load_sidebar_devices() -> StorageDeviceSnapshot {
     load_storage_devices().await
 }
 
-async fn perform_sidebar_device_action(
-    id: StorageDeviceId,
-    action: SidebarDeviceAction,
-) -> Result<Option<PathBuf>, String> {
-    match action {
-        SidebarDeviceAction::Mount => mount_storage_device(id)
-            .await
-            .map(Some)
-            .map_err(|error| error.to_string()),
-        SidebarDeviceAction::Unmount => unmount_storage_device(id)
-            .await
-            .map(|()| None)
-            .map_err(|error| error.to_string()),
-        SidebarDeviceAction::Eject => eject_or_power_off_storage_device(id)
-            .await
-            .map(|()| None)
-            .map_err(|error| error.to_string()),
-    }
+/// 解锁框提交的一次解锁；`request` 让侧栏那一行在解锁时显示「处理中」。
+pub(crate) fn encrypted_unlock_command(
+    request: SidebarDeviceActionRequest,
+    attempt: UnlockAttempt,
+) -> Task<Message> {
+    Task::perform(unlock_sidebar_device(attempt), move |outcome| {
+        Message::EncryptedUnlock(EncryptedUnlockMessage::Finished(request, outcome))
+    })
 }

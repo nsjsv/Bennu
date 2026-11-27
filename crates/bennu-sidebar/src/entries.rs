@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use bennu_localization::tr;
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkMountState,
-    StorageDevice, StorageDeviceAccess, StorageDeviceId, StorageDeviceRemoval,
+    StorageDevice, StorageDeviceAccess, StorageDeviceId, StorageDeviceMountState,
+    StorageDeviceRemoval,
 };
 
 use crate::saved_connections::SavedNetworkConnection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarDeviceAction {
+    /// 锁着的加密分区：解锁并挂载（先试钥匙串里存的密码，不行再弹框）。
+    Unlock,
     Mount,
     Unmount,
     Eject,
@@ -22,6 +25,7 @@ pub enum SidebarDeviceAction {
 impl SidebarDeviceAction {
     pub fn label(self, device: &SidebarDeviceEntry) -> String {
         match self {
+            Self::Unlock => tr!("Unlock"),
             Self::Mount => tr!("Mount"),
             Self::Unmount => tr!("Unmount"),
             Self::Eject if device.removal == Some(StorageDeviceRemoval::SafelyRemove) => {
@@ -40,6 +44,8 @@ pub struct SidebarDeviceEntry {
     pub size_bytes: u64,
     pub mount_points: Vec<PathBuf>,
     pub access: StorageDeviceAccess,
+    /// 锁着的加密分区：要先解锁才能挂载。
+    pub locked: bool,
     pub can_mount: bool,
     pub can_unmount: bool,
     pub removal: Option<StorageDeviceRemoval>,
@@ -48,6 +54,7 @@ pub struct SidebarDeviceEntry {
 impl SidebarDeviceEntry {
     pub fn from_storage_device(device: StorageDevice) -> Self {
         let mount_points = device.mount_state.mount_points().to_vec();
+        let locked = device.mount_state == StorageDeviceMountState::Locked;
         let detail = device
             .primary_mount_path()
             .map(|path| path.to_string_lossy().into_owned())
@@ -66,6 +73,7 @@ impl SidebarDeviceEntry {
             size_bytes: device.size_bytes,
             mount_points,
             access: device.access,
+            locked,
             can_mount: device.can_mount,
             can_unmount: device.can_unmount,
             removal: device.removal,
@@ -85,7 +93,9 @@ impl SidebarDeviceEntry {
         if self.is_mounted() && self.can_unmount {
             actions.push(SidebarDeviceAction::Unmount);
         }
-        if !self.is_mounted() && self.can_mount {
+        if self.locked {
+            actions.push(SidebarDeviceAction::Unlock);
+        } else if !self.is_mounted() && self.can_mount {
             actions.push(SidebarDeviceAction::Mount);
         }
         if self.removal.is_some() {
@@ -237,6 +247,22 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_locked_device_offers_unlock_instead_of_mount() {
+        let mut locked = device("luks", Vec::new());
+        locked.locked = true;
+        locked.removal = Some(StorageDeviceRemoval::SafelyRemove);
+
+        assert_eq!(
+            locked.available_actions(),
+            [SidebarDeviceAction::Unlock, SidebarDeviceAction::Eject]
+        );
+        assert_eq!(
+            device("plain", Vec::new()).available_actions(),
+            [SidebarDeviceAction::Mount]
+        );
+    }
+
     fn device(id: &str, mount_points: Vec<PathBuf>) -> SidebarDeviceEntry {
         SidebarDeviceEntry {
             id: StorageDeviceId::new(id),
@@ -245,6 +271,7 @@ mod tests {
             size_bytes: 0,
             mount_points,
             access: StorageDeviceAccess::LocalFilesystem,
+            locked: false,
             can_mount: true,
             can_unmount: true,
             removal: None,

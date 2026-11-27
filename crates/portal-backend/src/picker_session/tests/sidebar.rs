@@ -4,12 +4,12 @@
 use super::*;
 use crate::picker_session::sidebar::PickerSidebarData;
 use bennu_sidebar::{
-    SavedNetworkConnection, SidebarDeviceEntry, SidebarLocation, SidebarLocationKind,
-    SidebarNetworkConnectionEntry,
+    Passphrase, SavedNetworkConnection, SidebarDeviceAction, SidebarDeviceActionOutcome,
+    SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
 };
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol,
-    StorageDeviceAccess, StorageDeviceId,
+    PassphraseRetention, StorageDeviceAccess, StorageDeviceId, UnlockedStorageDevice,
 };
 use file_core::entry::{EntryMetadata, FileKind};
 
@@ -29,6 +29,7 @@ fn unmounted_device(id: &str) -> SidebarDeviceEntry {
         size_bytes: 1024,
         mount_points: Vec::new(),
         access: StorageDeviceAccess::LocalFilesystem,
+        locked: false,
         can_mount: true,
         can_unmount: false,
         removal: None,
@@ -150,7 +151,10 @@ fn unmounted_device_press_mounts_once_and_navigates_on_success() {
     let effect = session.update(SessionMessage::SidebarDevicePressed {
         id: StorageDeviceId::new("udisk"),
     });
-    assert!(matches!(effect, SessionEffect::MountDevice(_)));
+    assert!(matches!(
+        effect,
+        SessionEffect::DeviceAction(_, SidebarDeviceAction::Mount)
+    ));
     assert!(session.sidebar_device_is_mounting(&StorageDeviceId::new("udisk")));
 
     // busy 防重入：挂载期间重复点击忽略。
@@ -159,9 +163,11 @@ fn unmounted_device_press_mounts_once_and_navigates_on_success() {
     });
     assert!(matches!(effect, SessionEffect::None));
 
-    let effect = session.update(SessionMessage::SidebarDeviceMountFinished {
+    let effect = session.update(SessionMessage::SidebarDeviceActionFinished {
         id: StorageDeviceId::new("udisk"),
-        mount_path: Ok(PathBuf::from("/run/media/user/udisk")),
+        outcome: Ok(SidebarDeviceActionOutcome::Opened(PathBuf::from(
+            "/run/media/user/udisk",
+        ))),
     });
     assert!(matches!(
         effect,
@@ -185,9 +191,9 @@ fn device_mount_failure_shows_notice_and_clears_on_next_success() {
     session.update(SessionMessage::SidebarDevicePressed {
         id: StorageDeviceId::new("udisk"),
     });
-    session.update(SessionMessage::SidebarDeviceMountFinished {
+    session.update(SessionMessage::SidebarDeviceActionFinished {
         id: StorageDeviceId::new("udisk"),
-        mount_path: Err("mount failed".to_string()),
+        outcome: Err("mount failed".to_string()),
     });
 
     assert_eq!(session.sidebar().notice.as_deref(), Some("mount failed"));
@@ -197,11 +203,102 @@ fn device_mount_failure_shows_notice_and_clears_on_next_success() {
     session.update(SessionMessage::SidebarDevicePressed {
         id: StorageDeviceId::new("udisk"),
     });
-    session.update(SessionMessage::SidebarDeviceMountFinished {
+    session.update(SessionMessage::SidebarDeviceActionFinished {
         id: StorageDeviceId::new("udisk"),
-        mount_path: Ok(PathBuf::from("/media/udisk")),
+        outcome: Ok(SidebarDeviceActionOutcome::Opened(PathBuf::from(
+            "/media/udisk",
+        ))),
     });
     assert!(session.sidebar().notice.is_none());
+}
+
+fn locked_session() -> PickerSession {
+    let (mut session, _receiver) = session(PickerKind::OpenFile {
+        multiple: false,
+        directory: false,
+    });
+    let mut data = sidebar_data();
+    data.devices[0].locked = true;
+    session.update(SessionMessage::SidebarDataLoaded(Box::new(data)));
+    session
+}
+
+#[test]
+fn a_locked_device_tries_the_saved_password_then_asks_for_one() {
+    let mut session = locked_session();
+    let udisk = StorageDeviceId::new("udisk");
+
+    let effect = session.update(SessionMessage::SidebarDevicePressed { id: udisk.clone() });
+    assert!(matches!(
+        effect,
+        SessionEffect::DeviceAction(_, SidebarDeviceAction::Unlock)
+    ));
+    session.update(SessionMessage::SidebarDeviceActionFinished {
+        id: udisk.clone(),
+        outcome: Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
+            saved_passphrase_problem: None,
+        }),
+    });
+    assert!(session.sidebar().unlock.is_some());
+    assert!(!session.sidebar_device_is_mounting(&udisk));
+
+    session.update(SessionMessage::UnlockPassphraseChanged(Passphrase::new(
+        "secret".to_owned(),
+    )));
+    session.update(SessionMessage::UnlockRememberToggled(true));
+    let SessionEffect::UnlockDevice(attempt) = session.update(SessionMessage::UnlockSubmitted)
+    else {
+        panic!("submitting starts the unlock");
+    };
+    assert_eq!(attempt.passphrase.as_str(), "secret");
+    assert_eq!(attempt.retention, PassphraseRetention::Remember);
+    assert!(session.sidebar_device_is_mounting(&udisk));
+
+    let effect = session.update(SessionMessage::UnlockFinished {
+        id: udisk.clone(),
+        outcome: Ok(UnlockedStorageDevice {
+            mount_path: Some(PathBuf::from("/run/media/user/udisk")),
+            retention_failure: None,
+        }),
+    });
+    assert!(session.sidebar().unlock.is_none());
+    assert!(matches!(
+        effect,
+        SessionEffect::NavigateLocation(PickerLocation::Directory(ref path))
+            if *path == std::path::Path::new("/run/media/user/udisk")
+    ));
+    assert!(!session.sidebar().devices[0].locked);
+}
+
+#[test]
+fn a_wrong_password_keeps_the_form_open_and_escape_closes_it() {
+    let mut session = locked_session();
+    let udisk = StorageDeviceId::new("udisk");
+    session.update(SessionMessage::SidebarDevicePressed { id: udisk.clone() });
+    session.update(SessionMessage::SidebarDeviceActionFinished {
+        id: udisk.clone(),
+        outcome: Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
+            saved_passphrase_problem: Some("old".to_owned()),
+        }),
+    });
+    session.update(SessionMessage::UnlockPassphraseChanged(Passphrase::new(
+        "wrong".to_owned(),
+    )));
+    session.update(SessionMessage::UnlockSubmitted);
+    session.update(SessionMessage::UnlockFinished {
+        id: udisk,
+        outcome: Err("No key available with this passphrase".to_owned()),
+    });
+
+    let unlock = session.sidebar().unlock.as_ref().expect("form stays open");
+    assert!(!unlock.is_unlocking());
+    assert_eq!(
+        unlock.problem(),
+        Some("No key available with this passphrase")
+    );
+
+    session.update(SessionMessage::UnlockCancelled);
+    assert!(session.sidebar().unlock.is_none());
 }
 
 #[test]

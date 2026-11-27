@@ -143,9 +143,18 @@ pub(crate) enum SessionMessage {
     SidebarConnectionPressed {
         id: desktop_linux::NetworkConnectionId,
     },
-    SidebarDeviceMountFinished {
+    SidebarDeviceActionFinished {
         id: desktop_linux::StorageDeviceId,
-        mount_path: Result<std::path::PathBuf, String>,
+        outcome: Result<bennu_sidebar::SidebarDeviceActionOutcome, String>,
+    },
+    /// 解锁表单：输入、勾选、提交、取消与回信。
+    UnlockPassphraseChanged(bennu_sidebar::Passphrase),
+    UnlockRememberToggled(bool),
+    UnlockSubmitted,
+    UnlockCancelled,
+    UnlockFinished {
+        id: desktop_linux::StorageDeviceId,
+        outcome: Result<desktop_linux::UnlockedStorageDevice, String>,
     },
     SidebarConnectionMountFinished {
         id: desktop_linux::NetworkConnectionId,

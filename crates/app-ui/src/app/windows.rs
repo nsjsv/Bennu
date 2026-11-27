@@ -624,6 +624,11 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
+        if self.encrypted_unlock.is_some() {
+            self.encrypted_unlock = None;
+            return Some(Task::none());
+        }
+
         if self.batch_rename.is_some() {
             self.batch_rename = None;
             return Some(Task::none());

@@ -24,6 +24,7 @@ mod directory_metadata_in_flight;
 mod directory_recovery;
 mod displayed_directory_totals;
 mod duplicate_selection;
+pub(crate) mod encrypted_unlock;
 mod entry_changes;
 mod entry_hover_recalc;
 mod events;
@@ -266,6 +267,8 @@ pub(crate) struct FileBrowser {
     pub(crate) checksum: Option<ChecksumState>,
     pub(crate) archive_extraction: Option<ArchiveExtractionState>,
     pub(crate) archive_member_password: Option<archive_member_password::ArchiveMemberPasswordState>,
+    /// 解锁加密分区的框。
+    pub(crate) encrypted_unlock: Option<bennu_sidebar::EncryptedUnlock>,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
@@ -703,6 +706,7 @@ impl FileBrowser {
             checksum: None,
             archive_extraction: None,
             archive_member_password: None,
+            encrypted_unlock: None,
             batch_rename: None,
             advanced_new_folder: None,
             pending_created_entry_after: None,

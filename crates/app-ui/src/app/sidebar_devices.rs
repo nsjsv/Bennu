@@ -8,7 +8,9 @@ use crate::commands::{sidebar_device_action_command, sidebar_devices_command};
 use crate::model::{BrowserPaneId, ContextMenuState, Message, NavigationMode};
 use crate::sidebar_devices::{
     SidebarDeviceAction, SidebarDeviceActionRequest, SidebarDeviceContextMenuState,
+    SidebarDeviceEntry,
 };
+use bennu_sidebar::{EncryptedUnlock, SidebarDeviceActionOutcome};
 
 impl FileBrowser {
     pub(crate) fn sidebar_device_is_selected(&self, id: &StorageDeviceId) -> bool {
@@ -65,16 +67,20 @@ impl FileBrowser {
                 self.navigate_to(path, NavigationMode::RecordHistory),
             ]);
         }
-        if !device.can_mount {
+        let action = if device.locked {
+            SidebarDeviceAction::Unlock
+        } else if device.can_mount {
+            SidebarDeviceAction::Mount
+        } else {
             return rename_command;
-        }
+        };
 
         let Some(request) = self.sidebar_devices.begin_action(id) else {
             return rename_command;
         };
         Task::batch([
             rename_command,
-            sidebar_device_action_command(request, SidebarDeviceAction::Mount),
+            sidebar_device_action_command(request, action),
         ])
     }
 
@@ -146,27 +152,41 @@ impl FileBrowser {
         &mut self,
         request: SidebarDeviceActionRequest,
         action: SidebarDeviceAction,
-        result: Result<Option<PathBuf>, String>,
+        result: Result<SidebarDeviceActionOutcome, String>,
     ) -> Task<Message> {
         let is_current = self.sidebar_devices.accept_action_finished(&request);
         let refresh_command = self.refresh_sidebar_devices();
         if !is_current {
             return refresh_command;
         }
+        // 拔掉了的设备不再打开、不再问密码；出的错照样报。
+        let device = self.sidebar_devices.device(&request.id).cloned();
 
-        match result {
-            Ok(Some(path)) if action == SidebarDeviceAction::Mount => {
-                if self.sidebar_devices.device(&request.id).is_some() {
-                    Task::batch([
-                        refresh_command,
-                        self.navigate_to(path, NavigationMode::RecordHistory),
-                    ])
-                } else {
-                    refresh_command
-                }
+        match (result, device) {
+            (Ok(SidebarDeviceActionOutcome::Opened(path)), Some(_)) => Task::batch([
+                refresh_command,
+                self.navigate_to(path, NavigationMode::RecordHistory),
+            ]),
+            (
+                Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
+                    saved_passphrase_problem,
+                }),
+                Some(device),
+            ) => {
+                self.encrypted_unlock = Some(match saved_passphrase_problem {
+                    Some(problem) => {
+                        EncryptedUnlock::after_rejected_saved_passphrase(&device, &problem)
+                    }
+                    None => EncryptedUnlock::new(&device),
+                });
+                refresh_command
             }
-            Ok(_) => refresh_command,
-            Err(error) => {
+            (Ok(SidebarDeviceActionOutcome::UnlockedWithoutFilesystem), Some(device)) => {
+                self.show_global_error(unlocked_without_filesystem_text(&device));
+                refresh_command
+            }
+            (Ok(_), _) => refresh_command,
+            (Err(error), _) => {
                 self.show_global_error(format!(
                     "Could not {} storage device: {error}",
                     sidebar_device_action_error_verb(action)
@@ -176,8 +196,17 @@ impl FileBrowser {
         }
     }
 }
+
+pub(super) fn unlocked_without_filesystem_text(device: &SidebarDeviceEntry) -> String {
+    tr!(
+        "%1 is unlocked, but it has no filesystem that can be opened.",
+        device.label
+    )
+}
+
 fn sidebar_device_action_error_verb(action: SidebarDeviceAction) -> &'static str {
     match action {
+        SidebarDeviceAction::Unlock => "unlock",
         SidebarDeviceAction::Mount => "mount",
         SidebarDeviceAction::Unmount => "unmount",
         SidebarDeviceAction::Eject => "eject",

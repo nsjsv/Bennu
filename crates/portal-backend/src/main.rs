@@ -432,7 +432,12 @@ fn apply_session_message(
         // 侧栏数据一次性加载（打开时读一次）。
         SessionEffect::LoadSidebarData => sidebar_bridge::sidebar_data_task(window_id),
         // 未挂载设备：挂载回信携带目标路径/错误。
-        SessionEffect::MountDevice(id) => sidebar_bridge::mount_device_task(window_id, id),
+        SessionEffect::DeviceAction(id, action) => {
+            sidebar_bridge::device_action_task(window_id, id, action)
+        }
+        SessionEffect::UnlockDevice(attempt) => {
+            sidebar_bridge::unlock_device_task(window_id, attempt)
+        }
         // 网络连接：先查主程序已存凭证（密钥环），查不到按无 app 凭证
         // 挂载——选择器没有凭据表单，失败只在侧栏提示（app-ui 手动连接
         // 的 lookup 流程裁剪版）。

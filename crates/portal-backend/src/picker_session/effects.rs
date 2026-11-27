@@ -23,8 +23,13 @@ pub(crate) enum SessionEffect {
     /// 窗口打开时一次性读取侧边栏数据（位置/收藏/设备/网络连接），
     /// 与每窗重解析主题同模式；回信 `SidebarDataLoaded`。
     LoadSidebarData,
-    /// 侧边栏未挂载设备挂载：回信 `SidebarDeviceMountFinished`。
-    MountDevice(desktop_linux::StorageDeviceId),
+    /// 侧边栏设备挂载 / 解锁（先试钥匙串里存的密码）：回信 `SidebarDeviceActionFinished`。
+    DeviceAction(
+        desktop_linux::StorageDeviceId,
+        bennu_sidebar::SidebarDeviceAction,
+    ),
+    /// 解锁表单提交：回信 `UnlockFinished`。
+    UnlockDevice(bennu_sidebar::UnlockAttempt),
     /// 侧边栏网络连接挂载（先查主程序已存凭证）：回信
     /// `SidebarConnectionMountFinished`。
     MountConnection(desktop_linux::NetworkConnectionId),

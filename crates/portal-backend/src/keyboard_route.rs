@@ -140,6 +140,10 @@ fn key_message(
 /// Esc 优先级：编辑态退编辑（无视 captured）> type-ahead 清缓冲 > 未
 /// 捕获时关窗。缓冲对用户不可见，直接关窗会丢掉"取消跳转"的意图。
 fn escape_message(session: &PickerSession, captured: bool) -> Option<SessionMessage> {
+    // 解锁表单的密码框总是有焦点（captured），Esc 先收表单。
+    if session.sidebar().unlock.is_some() {
+        return Some(SessionMessage::UnlockCancelled);
+    }
     if session.address_editing().is_some() {
         return Some(SessionMessage::AddressEditingCancelled);
     }

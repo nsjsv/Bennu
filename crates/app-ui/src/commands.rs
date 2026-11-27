@@ -89,7 +89,9 @@ pub(crate) use search_service::{
 };
 pub(crate) use search_service_recovery::search_service_recovery_command;
 mod sidebar_devices;
-pub(crate) use sidebar_devices::{sidebar_device_action_command, sidebar_devices_command};
+pub(crate) use sidebar_devices::{
+    encrypted_unlock_command, sidebar_device_action_command, sidebar_devices_command,
+};
 mod startup_paths;
 #[cfg(test)]
 pub(crate) use startup_paths::classify_startup_session;

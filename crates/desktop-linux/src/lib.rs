@@ -2,6 +2,7 @@ pub mod command_line;
 mod desktop_entries;
 pub mod desktop_file;
 mod desktop_notifications;
+mod encrypted_volumes;
 pub use display_renderer;
 pub mod file_clipboard;
 mod file_dnd_runtime;
@@ -13,6 +14,7 @@ pub mod network_mounts;
 pub mod network_secrets;
 pub mod open;
 pub mod open_with;
+mod secret_tool;
 mod storage_changes;
 mod storage_device_visibility;
 pub mod storage_devices;
@@ -24,6 +26,7 @@ pub use desktop_notifications::{publish_desktop_notification, DesktopNotificatio
 pub use display_renderer::{
     detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,
 };
+pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
 pub use file_clipboard::{
     parse_file_uri_list, parse_gnome_copied_files, read_desktop_clipboard, read_file_clipboard,
     serialize_file_uri_list, serialize_gnome_copied_files, write_desktop_clipboard_text,
@@ -60,8 +63,9 @@ pub use open_with::{
 pub use storage_changes::storage_changes;
 pub use storage_devices::{
     eject_or_power_off_storage_device, load_storage_devices, mount_storage_device,
-    unmount_storage_device, StorageDevice, StorageDeviceAccess, StorageDeviceError,
-    StorageDeviceId, StorageDeviceMountState, StorageDeviceProvider, StorageDeviceProviderFailure,
+    unlock_storage_device, unlock_storage_device_with_saved_passphrase, unmount_storage_device,
+    StorageDevice, StorageDeviceAccess, StorageDeviceError, StorageDeviceId,
+    StorageDeviceMountState, StorageDeviceProvider, StorageDeviceProviderFailure,
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
 pub use system_appearance::portal_prefers_dark_changes;

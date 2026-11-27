@@ -149,7 +149,7 @@ pub fn is_video_file(path: impl AsRef<Path>) -> bool {
 
 /// 视频要候选全是视频；候选里有音频的（`.ogg`、`.mp2`）归音频——分类时视频先于音频，
 /// 否则会把它们抢走；也不让音乐文件夹里每个 `.ogg` 都为缩略图读一次内容。
-fn media_of_name(types: &MimeDatabase, name: &NameType) -> MediaByName {
+pub(crate) fn media_of_name(types: &MimeDatabase, name: &NameType) -> MediaByName {
     if let Some(kind) = image_kind_of_name(types, name) {
         return MediaByName::Image(kind);
     }

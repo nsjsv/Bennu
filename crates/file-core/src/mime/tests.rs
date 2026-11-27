@@ -8,6 +8,7 @@ use super::{MimeDatabase, NameType, TEXT_PLAIN};
 #[derive(Default)]
 struct CacheBuilder {
     aliases: Vec<(&'static str, &'static str)>,
+    generic_icons: Vec<(&'static str, &'static str)>,
     parents: Vec<(&'static str, Vec<&'static str>)>,
     literals: Vec<(&'static str, &'static str, u32)>,
     suffixes: Vec<(&'static str, &'static str, u32)>,
@@ -162,8 +163,19 @@ impl CacheBuilder {
         }
         writer.set(24, magic_list);
 
+        self.generic_icons.sort();
+        let icon_list = writer.reserve(1 + self.generic_icons.len() * 2);
+        writer.set(icon_list, self.generic_icons.len() as u32);
+        for (index, (mime, icon)) in self.generic_icons.iter().enumerate() {
+            let mime_at = writer.string(mime);
+            let icon_at = writer.string(icon);
+            writer.set(icon_list + 4 + index as u32 * 8, mime_at);
+            writer.set(icon_list + 8 + index as u32 * 8, icon_at);
+        }
+        writer.set(36, icon_list);
+
         let empty = writer.reserve(1);
-        for field in [28, 32, 36] {
+        for field in [28, 32] {
             writer.set(field, empty);
         }
         MimeCache::from_bytes(writer.bytes).expect("built cache is valid")
@@ -235,6 +247,10 @@ fn database() -> MimeDatabase {
         aliases: vec![
             ("application/x-gzip", "application/gzip"),
             ("text/x-markdown", "text/markdown"),
+        ],
+        generic_icons: vec![
+            ("application/gzip", "package-x-generic"),
+            ("text/markdown", "x-office-document"),
         ],
         parents: vec![
             ("application/x-compressed-tar", vec!["application/gzip"]),
@@ -454,6 +470,20 @@ fn aliases_and_subclasses() {
     assert!(!database.is_subclass("application/gzip", TEXT_PLAIN));
     assert!(database.is_subclass("application/gzip", "application/octet-stream"));
     assert!(!database.is_subclass("inode/directory", "application/octet-stream"));
+}
+
+#[test]
+fn generic_icons_are_looked_up_by_canonical_type() {
+    let database = database();
+    assert_eq!(
+        database.generic_icon("application/x-gzip"),
+        Some("package-x-generic")
+    );
+    assert_eq!(
+        database.generic_icon("text/markdown"),
+        Some("x-office-document")
+    );
+    assert_eq!(database.generic_icon(TEXT_PLAIN), None);
 }
 
 #[test]

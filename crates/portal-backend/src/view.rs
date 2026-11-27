@@ -245,13 +245,13 @@ fn entry_row(
                 .height(Length::Fixed(18.0))
                 .into(),
             // 未就绪/失败 backoff 期间保持类型图标占位。
-            None => file_entry_icon_symbol(entry.kind(), entry.name())
+            None => file_entry_icon_symbol(entry)
                 .view(18.0)
                 .style(icon_tone)
                 .into(),
         }
     } else {
-        file_entry_icon_symbol(entry.kind(), entry.name())
+        file_entry_icon_symbol(entry)
             .view(18.0)
             .style(icon_tone)
             .into()

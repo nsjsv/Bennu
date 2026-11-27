@@ -25,9 +25,18 @@ pub enum IconSymbol {
     EyeOff,
     File,
     FileArchive,
+    FileAudio,
     FileCode,
+    FileDatabase,
+    FileExecutable,
+    FileFont,
     FileImage,
+    FilePresentation,
+    FileSpreadsheet,
     FileText,
+    FileVideo,
+    /// 光盘、硬盘、虚拟机磁盘映像。
+    DiskImage,
     Folder,
     FolderOpen,
     Grid,
@@ -114,59 +123,6 @@ fn rotated_chevron_right_bytes(rotation_degrees: f32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// 普通文件按扩展名选图标；目录、链接等按条目种类选图标的映射在 bennu-preview，
-/// 因为种类类型 `FileKind` 属于 file-core，而本 crate 不依赖它。
-pub fn file_extension_icon_symbol(extension: Option<&str>) -> IconSymbol {
-    let Some(extension) = extension else {
-        return IconSymbol::File;
-    };
-
-    if is_image_extension(extension) {
-        IconSymbol::FileImage
-    } else if is_archive_extension(extension) {
-        IconSymbol::FileArchive
-    } else if is_code_extension(extension) {
-        IconSymbol::FileCode
-    } else if is_text_extension(extension) {
-        IconSymbol::FileText
-    } else {
-        IconSymbol::File
-    }
-}
-
-fn is_image_extension(extension: &str) -> bool {
-    [
-        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "avif",
-    ]
-    .iter()
-    .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-}
-
-fn is_archive_extension(extension: &str) -> bool {
-    [
-        "zip", "tar", "gz", "tgz", "xz", "bz2", "7z", "rar", "zst", "deb", "rpm",
-    ]
-    .iter()
-    .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-}
-
-fn is_code_extension(extension: &str) -> bool {
-    [
-        "rs", "py", "js", "ts", "tsx", "jsx", "c", "h", "cpp", "hpp", "go", "java", "kt", "swift",
-        "sh", "bash", "zsh", "fish", "html", "css", "scss", "xml",
-    ]
-    .iter()
-    .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-}
-
-fn is_text_extension(extension: &str) -> bool {
-    [
-        "txt", "md", "markdown", "rst", "log", "toml", "yaml", "yml", "json", "csv",
-    ]
-    .iter()
-    .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-}
-
 impl IconSymbol {
     pub fn view(self, size: f32) -> Svg<'static, Theme> {
         Svg::new(svg::Handle::from_memory(self.bytes()))
@@ -194,6 +150,14 @@ impl IconSymbol {
             Self::FileArchive => include_bytes!("../assets/icons/lucide/file-archive.svg"),
             Self::FileCode => include_bytes!("../assets/icons/lucide/file-code.svg"),
             Self::FileImage => include_bytes!("../assets/icons/lucide/file-image.svg"),
+            Self::FileAudio => include_bytes!("../assets/icons/lucide/file-music.svg"),
+            Self::FileDatabase => include_bytes!("../assets/icons/lucide/file-database.svg"),
+            Self::FileExecutable => include_bytes!("../assets/icons/lucide/file-cog.svg"),
+            Self::FileFont => include_bytes!("../assets/icons/lucide/file-type.svg"),
+            Self::FilePresentation => include_bytes!("../assets/icons/lucide/presentation.svg"),
+            Self::FileSpreadsheet => include_bytes!("../assets/icons/lucide/file-spreadsheet.svg"),
+            Self::FileVideo => include_bytes!("../assets/icons/lucide/file-play.svg"),
+            Self::DiskImage => include_bytes!("../assets/icons/lucide/disc.svg"),
             Self::FileText => include_bytes!("../assets/icons/lucide/file-text.svg"),
             Self::Folder => include_bytes!("../assets/icons/lucide/folder.svg"),
             Self::FolderSolid => include_bytes!("../assets/icons/solid/folder.svg"),

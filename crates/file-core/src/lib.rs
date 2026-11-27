@@ -36,6 +36,7 @@ pub mod text_encoding;
 pub mod transfer_conflict;
 pub mod trash_bin;
 pub mod type_ahead;
+pub mod type_family;
 pub mod volume;
 pub mod watch;
 
@@ -135,5 +136,6 @@ pub use trash_bin::{
     scan_trash, scan_trash_with_cancellation, trash_path, TrashEntry, TrashRestoreEntry, TrashScan,
     TrashVerificationBatch,
 };
+pub use type_family::{type_family_by_name, TypeFamily};
 pub use volume::{volume_usage, VolumeUsage};
 pub use watch::{watch_directory, DirectoryEntryChanges, DirectoryWatcher, ResolvedEntryChange};

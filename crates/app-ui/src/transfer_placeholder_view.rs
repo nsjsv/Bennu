@@ -6,7 +6,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use bennu_preview::entry_icons::file_entry_icon_symbol;
+use bennu_preview::entry_icons::named_entry_icon_symbol;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::measured_text::{
@@ -78,7 +78,7 @@ pub(crate) fn transfer_placeholder_icon(
     let symbol = if placeholder.is_directory {
         IconSymbol::Folder
     } else {
-        file_entry_icon_symbol(file_core::FileKind::File, OsStr::new(&placeholder.name))
+        named_entry_icon_symbol(file_core::FileKind::File, OsStr::new(&placeholder.name))
     };
     let icon_size = density.icon_size();
     let slot_size = density.thumbnail_size();

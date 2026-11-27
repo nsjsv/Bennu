@@ -2,6 +2,7 @@ use crate::archive_extraction::is_supported_archive_path;
 use crate::directory_metadata::DirectoryMetadataState;
 use crate::entry_record::EntryRecord;
 use crate::media::MediaByName;
+use crate::type_family::TypeFamily;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -127,12 +128,14 @@ mod tests {
     fn relocate_renames_and_infers_again() {
         let mut entry = file_entry("/workspace/notes.txt");
         assert_eq!(entry.media_by_name(), MediaByName::Other);
+        assert_eq!(entry.type_family(), TypeFamily::Document);
 
         entry.relocate(PathBuf::from("/elsewhere/clip.mp4"));
 
         assert_eq!(entry.path(), Path::new("/elsewhere/clip.mp4"));
         assert_eq!(entry.name(), OsStr::new("clip.mp4"));
         assert_eq!(entry.media_by_name(), MediaByName::Video);
+        assert_eq!(entry.type_family(), TypeFamily::Video);
         assert_eq!(entry, file_entry("/elsewhere/clip.mp4"));
     }
 }
@@ -297,6 +300,10 @@ impl DirectoryEntry {
 
     pub fn media_by_name(&self) -> MediaByName {
         self.record.media_by_name()
+    }
+
+    pub fn type_family(&self) -> TypeFamily {
+        self.record.type_family()
     }
 
     /// 条目能否在视图中就地展开:真实目录,或受支持的压缩包(视作

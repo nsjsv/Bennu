@@ -97,13 +97,13 @@ fn tile(
                 .height(Length::Fixed(ICON_EDGE as f32))
                 .into(),
             // 未就绪/失败 backoff 期间保持类型图标占位。
-            None => file_entry_icon_symbol(entry.kind(), entry.name())
+            None => file_entry_icon_symbol(entry)
                 .view(ICON_EDGE as f32)
                 .style(icon_tone)
                 .into(),
         }
     } else {
-        file_entry_icon_symbol(entry.kind(), entry.name())
+        file_entry_icon_symbol(entry)
             .view(ICON_EDGE as f32)
             .style(icon_tone)
             .into()

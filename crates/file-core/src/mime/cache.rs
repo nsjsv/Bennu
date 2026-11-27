@@ -15,6 +15,7 @@ const LITERAL_LIST: usize = 12;
 const SUFFIX_TREE: usize = 16;
 const GLOB_LIST: usize = 20;
 const MAGIC_LIST: usize = 24;
+const GENERIC_ICONS_LIST: usize = 36;
 const CASE_SENSITIVE_FLAG: u32 = 0x100;
 const WEIGHT_MASK: u32 = 0xff;
 
@@ -115,6 +116,12 @@ impl MimeCache {
 
     pub(super) fn unalias(&self, mime: &str) -> Option<&str> {
         let entry = self.binary_search(ALIAS_LIST, 8, mime)?;
+        self.string(self.offset(entry + 4)?)
+    }
+
+    /// 类型声明的通用图标名（`<generic-icon>`，如 `x-office-document`）；没声明是 None。
+    pub(super) fn generic_icon(&self, mime: &str) -> Option<&str> {
+        let entry = self.binary_search(GENERIC_ICONS_LIST, 8, mime)?;
         self.string(self.offset(entry + 4)?)
     }
 

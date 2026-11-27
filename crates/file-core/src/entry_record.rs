@@ -16,7 +16,8 @@ use crate::directory_metadata::{
     metadata_state, DirectoryFilesystemMetadata, DirectoryIdentityNames, DirectoryMetadataState,
     DirectoryMetadataUnavailable,
 };
-use crate::media::{media_by_name, MediaByName};
+use crate::media::MediaByName;
+use crate::type_family::{name_types, NameTypes, TypeFamily};
 use crate::{DirectoryMetadataAvailability, EntryMetadata, FileKind};
 
 /// 文件信息格子：只写一次，`Pending → Complete` 或 `Pending → Unavailable`。补信息是异步的，
@@ -39,9 +40,9 @@ pub(crate) struct EntryRecord {
     pub(crate) is_symlink: bool,
     pub(crate) filesystem_metadata: FilesystemCell,
     pub(crate) identity_names: IdentityCell,
-    /// 界面每帧都要问可见条目的类别（能不能出缩略图），按名字查类型库要几微秒：第一次问起时
-    /// 算、记在这里。不在列目录时算：大目录里大部分条目从不显示。
-    media_by_name: OnceLock<MediaByName>,
+    /// 界面每帧都要问可见条目的类别（能不能出缩略图、画哪个图标），按名字查类型库要几微秒：
+    /// 第一次问起时算、记在这里。不在列目录时算：大目录里大部分条目从不显示。
+    name_types: OnceLock<NameTypes>,
 }
 
 impl EntryRecord {
@@ -63,7 +64,7 @@ impl EntryRecord {
             is_symlink,
             filesystem_metadata,
             identity_names,
-            media_by_name: OnceLock::new(),
+            name_types: OnceLock::new(),
         }
     }
 
@@ -155,7 +156,15 @@ impl EntryRecord {
     }
 
     pub(crate) fn media_by_name(&self) -> MediaByName {
-        *self.media_by_name.get_or_init(|| media_by_name(&self.path))
+        self.name_types().media
+    }
+
+    pub(crate) fn type_family(&self) -> TypeFamily {
+        self.name_types().family
+    }
+
+    fn name_types(&self) -> NameTypes {
+        *self.name_types.get_or_init(|| name_types(&self.path))
     }
 
     pub(crate) fn is_broken_symlink(&self) -> bool {

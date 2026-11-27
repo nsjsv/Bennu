@@ -79,7 +79,7 @@ impl NameType {
         }
     }
 
-    fn candidates(&self) -> &[String] {
+    pub(crate) fn candidates(&self) -> &[String] {
         match self {
             Self::Known(mime) => std::slice::from_ref(mime),
             Self::Candidates(candidates) => candidates,
@@ -277,6 +277,14 @@ impl MimeDatabase {
             let xml = std::fs::read_to_string(source.path.parent()?.join(&file_name)).ok()?;
             type_comment(&xml, languages)
         })
+    }
+
+    /// 类型声明的通用图标名（GIO、Qt 给图标找不到专门图标时用的那个），先去掉别名。
+    pub fn generic_icon(&self, mime: &str) -> Option<&str> {
+        let mime = self.canonical(mime);
+        self.caches
+            .iter()
+            .find_map(|cache| cache.generic_icon(&mime))
     }
 
     /// 看内容时要读开头多少字节。

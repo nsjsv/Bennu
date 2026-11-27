@@ -156,13 +156,13 @@ fn lane_entry_row(
                 .width(Length::Fixed(LANE_ICON_EDGE))
                 .height(Length::Fixed(LANE_ICON_EDGE))
                 .into(),
-            None => file_entry_icon_symbol(entry.kind(), entry.name())
+            None => file_entry_icon_symbol(entry)
                 .view(LANE_ICON_EDGE)
                 .style(icon_tone)
                 .into(),
         }
     } else {
-        file_entry_icon_symbol(entry.kind(), entry.name())
+        file_entry_icon_symbol(entry)
             .view(LANE_ICON_EDGE)
             .style(icon_tone)
             .into()

@@ -16,7 +16,7 @@ use crate::model::{
     FilePropertiesPermissions, FilePropertiesPresentation, FilePropertiesSnapshot,
     FilePropertiesState, Message, ScrollbarRegion,
 };
-use bennu_preview::entry_icons::file_entry_icon_symbol;
+use bennu_preview::entry_icons::named_entry_icon_symbol;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::icons::IconSymbol;
 
@@ -148,7 +148,7 @@ fn single_information<'a>(
     let kind = snapshot.details.kind();
     let mut page = column![
         properties_heading(
-            file_entry_icon_symbol(kind, snapshot.name.as_os_str()),
+            named_entry_icon_symbol(kind, snapshot.name.as_os_str()),
             display_name(&snapshot.name),
             heading_subtitle(snapshot),
         ),

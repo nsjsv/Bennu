@@ -3,12 +3,13 @@
 //! 再加修改时间；底下一行总计（像状态栏，列表滚到哪都在原处）。滚动接线（smooth-scroll 包装、scrollable id、视口回传）
 //! 经 ScrollRegionWiring 由宿主注入。
 
+use std::ffi::OsStr;
 use std::ops::Range;
 
 use iced::widget::{column, container, mouse_area, row, text, Column, Space};
 use iced::{Alignment, Element, Length};
 
-use crate::entry_icons::preview_entry_icon_symbol;
+use crate::entry_icons::named_entry_icon_symbol;
 use crate::folder_preview::{
     FolderNode, FolderPreview, FolderPreviewMessage, FolderRow, FolderUsage,
 };
@@ -375,7 +376,7 @@ fn tree_row_content<Message: 'static>(
         indent,
         toggle,
         themed_icon(
-            preview_entry_icon_symbol(kind, name),
+            named_entry_icon_symbol(kind, OsStr::new(name)),
             IconTone::Normal,
             PREVIEW_ICON_SIZE,
         ),

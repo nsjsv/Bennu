@@ -384,7 +384,7 @@ fn entry_icon(
     let symbol = if entry.kind() == FileKind::Symlink && entry.is_broken_symlink() {
         IconSymbol::TriangleAlert
     } else {
-        file_entry_icon_symbol(entry.kind(), entry.name())
+        file_entry_icon_symbol(entry)
     };
     let tone = match (symbol, tone) {
         (IconSymbol::TriangleAlert, _) => FileEntryIconTone::Warning,

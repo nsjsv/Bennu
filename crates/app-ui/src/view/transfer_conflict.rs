@@ -15,7 +15,7 @@ use crate::model::{
 use crate::thumbnail_cache::{
     request_for_transfer_conflict_path, ThumbnailCache, TRANSFER_CONFLICT_THUMBNAIL_EDGE,
 };
-use bennu_preview::entry_icons::file_entry_icon_symbol;
+use bennu_preview::entry_icons::named_entry_icon_symbol;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::check_box;
 use bennu_theme::controls::normal_button;
@@ -211,7 +211,7 @@ fn conflict_icon_symbol(metadata: &TransferConflictMetadata, path: &Path) -> Ico
     if metadata.is_directory {
         IconSymbol::Folder
     } else {
-        file_entry_icon_symbol(
+        named_entry_icon_symbol(
             file_core::FileKind::File,
             path.file_name().unwrap_or_else(|| OsStr::new("")),
         )

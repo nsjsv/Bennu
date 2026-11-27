@@ -32,7 +32,7 @@ use crate::text_highlight::HighlightPalette;
 use crate::text_view::{TextViewChange, TextViewSettings};
 pub use find::focus_preview_keyboard;
 use geometry::{
-    anchor_index, is_at_bottom, normalize_anchor, note_measured_height, row_height,
+    anchor_index, anchor_row_top, is_at_bottom, normalize_anchor, note_measured_height, row_height,
     scroll_viewer_by, scroll_viewer_horizontally, visible_rows, window_span,
 };
 use render::{
@@ -599,6 +599,10 @@ impl widget::operation::Scrollable for ScrollBridge<'_> {
 
 /// 重建可见行的段落与行号缓存：仍在视口里的复用，只排版新进入的行；排版出的真实高度
 /// 回填行高（只增不减），不换行时记下最宽行。
+///
+/// 从锚点往下一行一行走，每行排完、用量出的高度决定下一行还在不在视口里，不先按估计的
+/// 行高圈出可见行再排：没量过的行按一行高估，而超长行切成的一段（一万字节）换行后有几百
+/// 行高，按估计一屏能放几十段，一次就要排几十万字、临时分配上百 MB，排完大都不可见。
 fn refresh_retained_content(state: &mut TextPreviewViewerState, document: &TextPreviewDocument) {
     let text_width = state.text_width();
     // 宽度还没建立（第一次布局之前）时排版出的高度是错的，不能写进行高表。
@@ -610,8 +614,11 @@ fn refresh_retained_content(state: &mut TextPreviewViewerState, document: &TextP
     let mut previous = std::mem::take(&mut state.retained_rows);
     let mut retained = Vec::new();
     let rows = document.rows();
-    for entry in visible_rows(state, document) {
-        let row = &rows[entry.index];
+    let mut index = anchor_index(state, document).unwrap_or(rows.len());
+    let mut y = anchor_row_top(state);
+    while index < rows.len() && y < state.viewport_height {
+        let row = &rows[index];
+        index += 1;
         let tokens = document.row_tokens(row.start);
         let reused = (!(width_changed && view.wrap))
             .then(|| {
@@ -642,6 +649,11 @@ fn refresh_retained_content(state: &mut TextPreviewViewerState, document: &TextP
                 (paragraph, None)
             }
         };
+        y += row_height(state, row.start);
+        // 锚点行被触控板整个拉出视口顶边时不留。
+        if y <= 0.0 {
+            continue;
+        }
         let marks = marks.unwrap_or_else(|| find::row_match_marks(document, row, &paragraph));
         retained.push(RetainedRow {
             start: row.start,

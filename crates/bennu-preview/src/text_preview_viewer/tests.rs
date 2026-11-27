@@ -99,6 +99,45 @@ fn wrapped_rows_measure_taller_and_still_end_at_the_viewport_bottom() {
     assert!((bottom - state.viewport_height).abs() < 0.01);
 }
 
+/// 只有真正看得见的行才排版：一行超长的文件切成许多段，每段换行后都比视口高。排过的行
+/// 都会记下量出的高度，第一次同步和滚动之后，量过的行都得是某一刻真的可见的行，没有按
+/// 一行高估进视口、排完才发现看不见的。
+#[test]
+fn only_the_rows_that_end_up_visible_are_laid_out() {
+    let text = "word ".repeat(40_000).into_bytes();
+    let document = document_from_bytes(text, TextJump::Start);
+    assert!(
+        document.rows().len() > 10,
+        "the long line is cut into segments"
+    );
+    let mut state = synced_state(&document);
+    let mut seen = visible_starts(&state, &document);
+    assert!(row_height(&state, document.rows()[0].start) > state.viewport_height);
+    assert_only_seen_rows_were_measured(&state, &seen);
+
+    let three_screens = state.viewport_height * 3.0;
+    scroll_viewer_by(&mut state, &document, three_screens);
+    refresh_retained_content(&mut state, &document);
+    seen.extend(visible_starts(&state, &document));
+    assert_only_seen_rows_were_measured(&state, &seen);
+}
+
+fn visible_starts(state: &TextPreviewViewerState, document: &TextPreviewDocument) -> Vec<u64> {
+    visible_rows(state, document)
+        .iter()
+        .map(|entry| document.rows()[entry.index].start)
+        .collect()
+}
+
+fn assert_only_seen_rows_were_measured(state: &TextPreviewViewerState, seen: &[u64]) {
+    let mut measured: Vec<u64> = state.heights.keys().copied().collect();
+    measured.sort_unstable();
+    assert!(
+        measured.iter().all(|start| seen.contains(start)),
+        "laid out {measured:?}, visible {seen:?}"
+    );
+}
+
 #[test]
 fn scrolling_stops_at_the_window_edge_and_reports_the_visible_range() {
     let document = document_from_bytes(lines(200_000), TextJump::Start);

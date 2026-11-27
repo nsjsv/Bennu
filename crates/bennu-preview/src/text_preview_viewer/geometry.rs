@@ -62,6 +62,12 @@ pub(super) fn note_measured_height(state: &mut TextPreviewViewerState, start: u6
     }
 }
 
+/// 锚点行顶边在视口里的纵坐标。触控板拉过文件头尾时整体挪开画；绘制和点选都从这里取
+/// 位置，挪开的也点得准。
+pub(super) fn anchor_row_top(state: &TextPreviewViewerState) -> f32 {
+    -state.pixel - state.touch.displacement().y
+}
+
 /// 从锚点起收集可见行；行内偏移使首行可为部分行，由绘制裁剪。
 pub(super) fn visible_rows(
     state: &TextPreviewViewerState,
@@ -73,8 +79,7 @@ pub(super) fn visible_rows(
     let rows = document.rows();
     let limit = state.viewport_height;
     let mut entries = Vec::new();
-    // 触控板拉过文件头尾时整体挪开画；绘制和点选都从这里取位置，挪开的也点得准。
-    let mut y = -state.pixel - state.touch.displacement().y;
+    let mut y = anchor_row_top(state);
     while index < rows.len() && y < limit {
         let height = row_height(state, rows[index].start);
         if y + height > 0.0 {

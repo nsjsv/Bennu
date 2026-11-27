@@ -30,7 +30,7 @@ use crate::virtual_range::{
     covered_offsets, initial_virtual_range, virtual_range_for_viewport, VirtualRange,
 };
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::{full_name_bubble, inline_text_field, normal_button};
+use bennu_theme::controls::{full_name_bubble, inline_text_field};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::measured_text::measured_middle_ellipsized_text_with_hint;
 use bennu_theme::scroll_report::report_scroll;
@@ -279,22 +279,11 @@ fn directory_column<'a>(
             virtual_column_content(range, rows, geometry)
         }
         ColumnContent::Pending => Column::new().padding(COLUMN_PADDING).width(Length::Fill),
+        // 只写一行字：这一栏太窄放不下按钮，双击、回车这个文件夹时浮出来问。
         ColumnContent::AccessDenied => Column::new()
             .padding(COLUMN_PADDING)
             .width(Length::Fill)
-            .push(column_message(tr!("No permission to view this folder")))
-            .push(
-                container(
-                    normal_button(readable_text(tr!("Open as Administrator"))).on_press(
-                        Message::AdminFolder(
-                            crate::app::admin_folders::AdminFolderMessage::Opened(
-                                directory.to_path_buf(),
-                            ),
-                        ),
-                    ),
-                )
-                .padding(COLUMN_ENTRY_PADDING),
-            ),
+            .push(column_message(tr!("No permission to view this folder"))),
         ColumnContent::Empty if transfer_placeholders.is_empty() => Column::new()
             .padding(COLUMN_PADDING)
             .width(Length::Fill)

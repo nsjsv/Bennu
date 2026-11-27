@@ -312,6 +312,13 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
+    } else if let Some(prompt) = &browser.admin_open_prompt {
+        floating_input = BrowserFloatingInput::Modal;
+        floating.push(FloatingContent {
+            element: admin_folder::admin_open_prompt_panel(prompt),
+            placement: FloatingPlacement::Center,
+            captures_pointer: true,
+        });
     } else if let Some(file_drop_prompt) = &browser.file_drop_prompt {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
@@ -802,7 +809,7 @@ fn browser_content_view<'a>(
         return network_neighborhood::network_neighborhood_view(browser, place);
     }
     if let Some(reason) = pane.read_failure {
-        return admin_folder::read_failure_view(pane.location, reason);
+        return admin_folder::read_failure_view(reason);
     }
     if let Some(directory) = pane.location.administrator_directory() {
         return Column::new()

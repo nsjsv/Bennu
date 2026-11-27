@@ -7,7 +7,8 @@ use super::*;
 use crate::app::global_error::{recorded_global_error_count, reset_recorded_global_errors};
 use crate::config;
 use crate::model::{
-    DirectoryLoadFailure, FileMenuPlace, HistoryEntry, LandingFolder, PendingOperation,
+    BrowserViewMode, DirectoryLoadFailure, DirectoryOrderPhase, ExpandedDirectory,
+    ExpandedDirectoryStatus, FileMenuPlace, HistoryEntry, LandingFolder, PendingOperation,
     ReadFailureReason, TransferConflictMode, TransferSources,
 };
 use desktop_linux::FileAccess;
@@ -98,6 +99,142 @@ fn a_folder_the_user_cannot_read_explains_itself_instead_of_raising_an_error() {
     assert_eq!(browser.tab().read_failure_here(), None);
 }
 
+fn denied(browser: &mut FileBrowser, pane_id: BrowserPaneId, directory: &Path) {
+    let pane = browser.pane_by_id_mut(pane_id).expect("pane");
+    pane.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
+    pane.directory_load_generation += 1;
+    let generation = pane.directory_load_generation;
+    drop(browser.accept_directory_load_failure(
+        DirectoryLoadRequest {
+            pane_id,
+            path: directory.to_path_buf(),
+            generation,
+        },
+        DirectoryLoadFailure::AccessDenied,
+    ));
+}
+
+fn asked(directory: &str, reason: ReadFailureReason) -> Option<AdminOpenPrompt> {
+    Some(AdminOpenPrompt {
+        directory: PathBuf::from(directory),
+        reason,
+    })
+}
+
+#[test]
+fn opening_a_folder_the_user_cannot_read_asks_above_the_window() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let locked = PathBuf::from("/srv/locked");
+    denied(&mut browser, BrowserPaneId::PRIMARY, &locked);
+    assert_eq!(
+        browser.admin_open_prompt,
+        asked("/srv/locked", ReadFailureReason::PermissionDenied)
+    );
+
+    // 取消：留在里面，只剩一行字。
+    drop(browser.update(Message::AdminFolder(AdminFolderMessage::PromptDismissed)));
+    assert_eq!(browser.admin_open_prompt, None);
+    assert_eq!(
+        browser.tab().location,
+        BrowserLocation::Directory(locked.clone())
+    );
+    assert_eq!(
+        browser.tab().read_failure_here(),
+        Some(&ReadFailureReason::PermissionDenied)
+    );
+
+    // 刷新又问；Esc 也是取消。
+    denied(&mut browser, BrowserPaneId::PRIMARY, &locked);
+    assert!(browser.admin_open_prompt.is_some());
+    assert!(browser.dismiss_overlay_layer().is_some());
+    assert_eq!(browser.admin_open_prompt, None);
+
+    // 「以管理员身份打开」：框关掉，进去。
+    denied(&mut browser, BrowserPaneId::PRIMARY, &locked);
+    drop(
+        browser.update(Message::AdminFolder(AdminFolderMessage::Opened(
+            locked.clone(),
+        ))),
+    );
+    assert_eq!(browser.admin_open_prompt, None);
+    assert_eq!(
+        browser.tab().location,
+        BrowserLocation::Administrator(locked)
+    );
+}
+
+#[test]
+fn a_pane_not_in_use_only_says_it_cannot_read() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/srv"));
+    drop(browser.toggle_split_view());
+    let other = browser
+        .panes
+        .iter()
+        .map(|pane| pane.id)
+        .find(|id| *id != browser.active_pane_id())
+        .expect("split");
+
+    denied(&mut browser, other, Path::new("/srv/locked"));
+
+    assert_eq!(browser.admin_open_prompt, None);
+    assert_eq!(
+        browser
+            .pane_by_id(other)
+            .and_then(|pane| pane.tab().read_failure_here()),
+        Some(&ReadFailureReason::PermissionDenied)
+    );
+}
+
+#[test]
+fn a_folder_already_known_to_be_locked_asks_without_leaving_the_columns() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.tab_mut().choose_view_mode(BrowserViewMode::Columns);
+    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/srv"));
+    let locked = PathBuf::from("/srv/locked");
+    browser.set_entries(
+        vec![DirectoryEntry::new(
+            locked.clone(),
+            FileKind::Directory,
+            EntryMetadata::default(),
+            false,
+            false,
+            false,
+        )]
+        .into(),
+    );
+    browser.tab_mut().expanded_directories.insert(
+        locked.clone(),
+        ExpandedDirectory {
+            entries: empty_directory_entry_snapshot(),
+            directory_discovery: None,
+            status: ExpandedDirectoryStatus::AccessDenied,
+            is_expanded: true,
+            is_collapsing: false,
+            animation_progress: 1.0,
+            load_generation: 1,
+            load_context: None,
+            load_cancel: None,
+            directory_order_phase: DirectoryOrderPhase::Ready {
+                field: file_core::SortField::Name,
+                direction: file_core::SortDirection::Ascending,
+            },
+        },
+    );
+
+    drop(browser.activate_path(locked.clone()));
+
+    assert_eq!(
+        browser.admin_open_prompt,
+        asked("/srv/locked", ReadFailureReason::PermissionDenied)
+    );
+    assert_eq!(
+        browser.tab().location,
+        BrowserLocation::Directory(PathBuf::from("/srv"))
+    );
+    assert!(browser.tab().expanded_directories.contains_key(&locked));
+}
+
 #[test]
 fn opening_as_administrator_lists_through_the_admin_backend() {
     let mut browser = opened("/srv/locked");
@@ -125,6 +262,10 @@ fn a_refused_prompt_can_be_tried_again() {
         browser.tab().read_failure_here(),
         Some(&ReadFailureReason::NotAuthorized)
     );
+    assert_eq!(
+        browser.admin_open_prompt,
+        asked("/srv/locked", ReadFailureReason::NotAuthorized)
+    );
 
     drop(
         browser.update(Message::AdminFolder(AdminFolderMessage::Opened(
@@ -133,6 +274,7 @@ fn a_refused_prompt_can_be_tried_again() {
     );
 
     assert_eq!(browser.tab().read_failure_here(), None);
+    assert_eq!(browser.admin_open_prompt, None);
     assert!(browser.tab().directory_collection_phase.is_discovering());
     assert!(
         browser.tab().back_stack.len() == 1,

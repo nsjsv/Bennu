@@ -54,6 +54,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "没能以管理员身份打开：%1",
     ),
     (
+        "Opening it as administrator asks for your password. Changes there affect the system.",
+        "以管理员身份打开要输入密码，在里面的改动直接作用到系统。",
+    ),
+    (
         "Browsing as administrator. Changes here affect the system.",
         "正以管理员身份浏览，这里的改动直接作用到系统。",
     ),

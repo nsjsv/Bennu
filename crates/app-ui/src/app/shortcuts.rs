@@ -264,6 +264,7 @@ impl FileBrowser {
             || self.incoming_transfer.is_some()
             || !self.incoming_messages.is_empty()
             || self.file_drop_prompt.is_some()
+            || self.admin_open_prompt.is_some()
             || self.transfer_conflict.is_some()
             || self.archive_creation.is_some()
             || self.convert.is_some()

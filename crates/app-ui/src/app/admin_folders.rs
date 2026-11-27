@@ -19,10 +19,20 @@ use crate::model::{
     DirectoryLoadRequest, Message, NavigationMode, PreviewState, ReadFailureReason,
 };
 
+/// 浮在窗口上的「以管理员身份打开」：点开进不去的文件夹、授权没给时问一句。不放进文件区：
+/// 多栏里一栏太窄，放按钮很挤。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AdminOpenPrompt {
+    pub(crate) directory: PathBuf,
+    pub(crate) reason: ReadFailureReason,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum AdminFolderMessage {
-    /// 「以管理员身份打开」：进不去的文件夹的说明、右键菜单、地址栏里打的 `admin:///…`。
+    /// 「以管理员身份打开」：问的框、右键菜单、地址栏里打的 `admin:///…`。
     Opened(PathBuf),
+    /// 问的框上的「取消」：留在原处。
+    PromptDismissed,
     /// 提醒条上的「以普通身份打开」。
     Left(PathBuf),
     Listed(
@@ -43,7 +53,12 @@ impl FileBrowser {
         match message {
             AdminFolderMessage::Opened(directory) => {
                 self.context_menu = None;
+                self.admin_open_prompt = None;
                 self.open_as_administrator(directory, NavigationMode::RecordHistory)
+            }
+            AdminFolderMessage::PromptDismissed => {
+                self.admin_open_prompt = None;
+                Task::none()
             }
             AdminFolderMessage::Left(directory) => {
                 self.navigate_to(directory, NavigationMode::RecordHistory)
@@ -72,6 +87,17 @@ impl FileBrowser {
                 }
             },
         }
+    }
+
+    /// 问要不要以管理员身份打开 `directory`。只在活动窗格里用户点开、刷新时问；别的窗格里读不出来
+    /// 只写一行字，不打断正在用的那边。
+    pub(super) fn ask_to_open_as_administrator(
+        &mut self,
+        directory: PathBuf,
+        reason: ReadFailureReason,
+    ) {
+        self.context_menu = None;
+        self.admin_open_prompt = Some(AdminOpenPrompt { directory, reason });
     }
 
     /// 活动标签以管理员身份去看 `directory`（已经在看就重读：授权被拒后再点一次）。
@@ -138,10 +164,14 @@ impl FileBrowser {
             Err(error) => {
                 tab.entries = empty_directory_entry_snapshot();
                 tab.clear_selection();
-                tab.fail_to_read_here(match error {
+                let reason = match error {
                     FileAccessError::NotAuthorized => ReadFailureReason::NotAuthorized,
                     error => ReadFailureReason::AdministratorFailed(error.to_string()),
-                });
+                };
+                tab.fail_to_read_here(reason.clone());
+                if is_active {
+                    self.ask_to_open_as_administrator(request.path.clone(), reason);
+                }
             }
         }
         if !is_active {

@@ -267,6 +267,7 @@ pub(crate) struct FileBrowser {
     /// 框发出的命令和它们最后一次的结果；不跟着框关掉。
     pub(crate) super_box_commands: super_box_shell::SuperBoxCommands,
     pub(crate) file_drop_prompt: Option<FileDropPrompt>,
+    pub(crate) admin_open_prompt: Option<admin_folders::AdminOpenPrompt>,
     pub(crate) archive_creation: Option<ArchiveCreationState>,
     pub(crate) convert: Option<ConvertState>,
     pub(crate) checksum: Option<ChecksumState>,
@@ -713,6 +714,7 @@ impl FileBrowser {
             super_box: None,
             super_box_commands: Default::default(),
             file_drop_prompt: None,
+            admin_open_prompt: None,
             archive_creation: None,
             convert: None,
             checksum: None,

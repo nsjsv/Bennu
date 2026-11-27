@@ -46,6 +46,12 @@ impl FileBrowser {
                     pane.tab_mut()
                         .fail_to_read_here(ReadFailureReason::PermissionDenied);
                 }
+                if request.pane_id == self.active_pane_id() {
+                    self.ask_to_open_as_administrator(
+                        request.path,
+                        ReadFailureReason::PermissionDenied,
+                    );
+                }
                 Task::none()
             }
             DirectoryLoadFailure::ReadFailed { message } => {

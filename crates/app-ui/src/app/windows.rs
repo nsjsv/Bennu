@@ -594,6 +594,11 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
+        if self.admin_open_prompt.is_some() {
+            self.admin_open_prompt = None;
+            return Some(Task::none());
+        }
+
         if self.transfer_conflict.is_some() {
             self.transfer_conflict = None;
             return Some(Task::none());

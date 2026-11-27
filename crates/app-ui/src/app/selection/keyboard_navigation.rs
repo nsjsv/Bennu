@@ -14,6 +14,7 @@ use crate::commands::{
 use crate::model::{
     BrowserLocation, DirectoryExpansionLoadContext, ExpandedDirectory, ExpandedDirectoryStatus,
     ImagePreviewViewport, Message, NavigationMode, PreviewState, PreviewWindowProfile,
+    ReadFailureReason,
 };
 
 impl FileBrowser {
@@ -73,6 +74,19 @@ impl FileBrowser {
                 }
                 Some(_) | None => self.open_administrator_file(path),
             };
+        }
+
+        // 已经知道进不去（多栏里点开过、列表里展开过）：直接问，不进去，栏不动。
+        if self
+            .tab()
+            .expanded_directories
+            .get(&path)
+            .is_some_and(|expanded| {
+                matches!(expanded.status, ExpandedDirectoryStatus::AccessDenied)
+            })
+        {
+            self.ask_to_open_as_administrator(path, ReadFailureReason::PermissionDenied);
+            return Task::none();
         }
 
         match self.entry_kind(&path) {

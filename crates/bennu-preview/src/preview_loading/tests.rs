@@ -12,8 +12,59 @@ fn default_rules() -> crate::preview_config::PreviewExtensionRules {
     crate::preview_config::PreviewExtensionRules::default_rules()
 }
 
-const TEST_MAX_PREVIEW_FILE_BYTES: u64 = 8 * 1024 * 1024;
-const TEST_LARGE_MAX_PREVIEW_FILE_BYTES: u64 = 32 * 1024 * 1024;
+#[test]
+fn only_images_documents_and_databases_have_a_size_limit_and_zero_lifts_it() {
+    let mut limits = crate::preview_config::PreviewFileSizeLimits::with_default_limits();
+    limits.image_bytes = 10;
+    assert_eq!(PreviewPathKind::Image.size_limit(limits), 10);
+    assert_eq!(PreviewPathKind::Text.size_limit(limits), 0);
+    assert_eq!(PreviewPathKind::Video.size_limit(limits), 0);
+    limits.image_bytes = 0;
+    assert_eq!(PreviewPathKind::Image.size_limit(limits), 0);
+}
+
+/// 不能预览不是错误：类型不支持的文件、特殊条目都给文件卡片（名字、类型、大小）。
+#[tokio::test]
+async fn files_without_a_preview_get_a_file_card_not_an_error() {
+    let temp_dir = tempdir().expect("temp dir");
+    let disk_image = temp_dir.path().join("luks-test.img");
+    std::fs::write(&disk_image, vec![0_u8; 4096]).expect("write disk image");
+
+    let content = load_preview(
+        disk_image.clone(),
+        FileKind::File,
+        &default_rules(),
+        ScanOptions::default(),
+    )
+    .await
+    .expect("file card");
+    let PreviewContent::FileFacts(facts) = content else {
+        panic!("expected a file card, got {content:?}");
+    };
+    assert_eq!(facts.path, disk_image);
+    assert_eq!(facts.kind, FileKind::File);
+    assert_eq!(facts.size, Some(4096));
+    assert!(facts.type_name.is_some_and(|name| !name.is_empty()));
+
+    for kind in [FileKind::Symlink, FileKind::Other] {
+        let path = temp_dir.path().join("special");
+        let content = load_preview(path.clone(), kind, &default_rules(), ScanOptions::default())
+            .await
+            .expect("file card");
+        let PreviewContent::FileFacts(facts) = content else {
+            panic!("expected a file card, got {content:?}");
+        };
+        assert_eq!(
+            facts,
+            FileFacts {
+                path,
+                kind,
+                type_name: Some(file_kind_label(kind)),
+                size: None,
+            }
+        );
+    }
+}
 
 #[tokio::test]
 async fn load_preview_reads_zip_archive_tree() {
@@ -26,7 +77,6 @@ async fn load_preview_reads_zip_archive_tree() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("zip archive preview");
@@ -84,7 +134,6 @@ async fn archive_preview_keeps_every_member() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("archive preview");
@@ -112,7 +161,6 @@ async fn load_preview_reads_directory_top_layer_only() {
         FileKind::Directory,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("directory preview");
@@ -170,7 +218,6 @@ async fn load_preview_reads_gzip_tar_archive_tree() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("tar.gz archive preview");
@@ -195,7 +242,6 @@ async fn load_preview_keeps_utf8_text_preview() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("text preview");
@@ -224,7 +270,6 @@ async fn load_preview_renders_markdown_text_preview() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("markdown preview");
@@ -253,7 +298,6 @@ async fn load_preview_reads_a_first_window_of_rows() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("text preview");
@@ -266,46 +310,6 @@ async fn load_preview_reads_a_first_window_of_rows() {
     assert!(opened.batch.at_start && opened.batch.at_end);
     assert_eq!(opened.batch.rows[149].text, "line 149");
     assert_eq!(opened.batch.rows[149].line_number, Some(149));
-}
-
-#[tokio::test]
-async fn load_preview_rejects_file_over_configured_limit() {
-    let temp_dir = tempdir().expect("temp dir");
-    let text_path = temp_dir.path().join("single-line.txt");
-    let content = "a".repeat(1025);
-    std::fs::write(&text_path, content).expect("write text file");
-
-    let error = load_preview(
-        text_path,
-        FileKind::File,
-        &default_rules(),
-        ScanOptions::default(),
-        1024,
-    )
-    .await
-    .expect_err("file should be rejected");
-
-    assert!(error.contains("File is too large to preview"));
-}
-
-#[tokio::test]
-async fn load_preview_allows_any_size_when_limit_is_zero() {
-    let temp_dir = tempdir().expect("temp dir");
-    let text_path = temp_dir.path().join("single-line.txt");
-    let content = "a".repeat(4096);
-    std::fs::write(&text_path, content).expect("write text file");
-
-    let preview_content = load_preview(
-        text_path,
-        FileKind::File,
-        &default_rules(),
-        ScanOptions::default(),
-        0,
-    )
-    .await
-    .expect("zero limit must not reject");
-
-    assert!(matches!(preview_content, PreviewContent::Text { .. }));
 }
 
 #[test]
@@ -433,14 +437,7 @@ async fn ambiguous_ts_opens_as_video_or_text_by_content() {
     let code = temp_dir.path().join("component.ts");
     std::fs::write(&code, "export const answer: number = 42;\n").expect("write code");
     let open = |path: PathBuf, rules: PreviewExtensionRules| async move {
-        load_preview(
-            path,
-            FileKind::File,
-            &rules,
-            ScanOptions::default(),
-            TEST_MAX_PREVIEW_FILE_BYTES,
-        )
-        .await
+        load_preview(path, FileKind::File, &rules, ScanOptions::default()).await
     };
 
     // 内容是 MPEG-TS：交给视频加载（这几个包只有同步字节，ffprobe 读不出画面就报视频错误；
@@ -483,7 +480,6 @@ async fn videos_are_probed_once_and_picture_less_ones_open_as_audio() {
             FileKind::File,
             &default_rules(),
             ScanOptions::default(),
-            TEST_MAX_PREVIEW_FILE_BYTES,
         )
         .await
         .expect("preview")
@@ -528,7 +524,6 @@ async fn load_preview_dispatches_type_library_audio_to_the_audio_loader() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
     )
     .await;
 
@@ -623,15 +618,10 @@ async fn load_preview_sniffs_custom_archive_extension_by_content() {
 
     let mut rules = default_rules();
     rules.archive.push("datpack".to_owned());
-    let preview_content = load_preview(
-        archive_path,
-        FileKind::File,
-        &rules,
-        ScanOptions::default(),
-        TEST_MAX_PREVIEW_FILE_BYTES,
-    )
-    .await
-    .expect("custom archive extension preview");
+    let preview_content =
+        load_preview(archive_path, FileKind::File, &rules, ScanOptions::default())
+            .await
+            .expect("custom archive extension preview");
 
     assert!(matches!(preview_content, PreviewContent::Archive { .. }));
 }
@@ -647,7 +637,6 @@ async fn load_preview_splits_a_long_markdown_line_on_character_boundaries() {
         FileKind::File,
         &default_rules(),
         ScanOptions::default(),
-        TEST_LARGE_MAX_PREVIEW_FILE_BYTES,
     )
     .await
     .expect("text preview");

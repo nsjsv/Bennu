@@ -12,38 +12,29 @@ use file_core::{
 
 use crate::audio_preview::{probe_audio_preview, AudioProbeError};
 use crate::folder_preview::FolderPreview;
-use crate::formatting::format_file_size;
+use crate::formatting::file_kind_label;
 use crate::preview::{
-    ArchiveSummary, AudioPreviewDetails, PreviewContent, PreviewTreeEntry, TreeViewport,
+    ArchiveSummary, AudioPreviewDetails, FileFacts, PreviewContent, PreviewTreeEntry, TreeViewport,
     VideoPreviewDetails,
 };
-use crate::preview_config::{PreviewExtensionRules, PreviewFileSizeKind, PreviewSizeLimitKind};
+use crate::preview_config::{
+    PreviewExtensionRules, PreviewFileSizeKind, PreviewFileSizeLimits, PreviewSizeLimitKind,
+};
 use crate::sqlite_preview::load_sqlite_preview;
 use crate::text_preview_loading::{load_initial_text_preview, TextOpening};
 use crate::video_preview::{
     find_external_subtitles, probe_video_preview, subtitle_choices, VideoProbeError,
 };
 
-/// 所有预览入口（本地、远程缓存、动图、文档、文件选择器）共用的超限提示。
-pub fn file_too_large_to_preview(size: u64, maximum: u64) -> String {
-    tr!(
-        "File is too large to preview (%1). Maximum preview size is %2.",
-        format_file_size(size),
-        format_file_size(maximum)
-    )
-}
-
 pub async fn load_preview(
     path: PathBuf,
     kind: FileKind,
     rules: &PreviewExtensionRules,
     options: ScanOptions,
-    max_file_bytes: u64,
 ) -> Result<PreviewContent, String> {
     match kind {
         FileKind::Directory => load_directory_preview(path, options).await,
         FileKind::File => {
-            reject_file_over_preview_limit(&path, max_file_bytes).await?;
             match classify_preview_path(&path, rules) {
                 Some(PreviewPathKind::Archive) => load_archive_preview(path).await,
                 Some(PreviewPathKind::Audio) => load_audio_preview(path).await,
@@ -57,29 +48,47 @@ pub async fn load_preview(
                         TextOpening::Video => load_video_preview(path).await,
                     }
                 }
-                // 文档、图片各有专门的加载命令，不经过这里；未分类的文件在宿主门禁就被拦下。
-                Some(PreviewPathKind::Document | PreviewPathKind::Image) | None => {
+                None => load_file_facts(path, kind).await,
+                // 文档、图片各有专门的加载命令，不经过这里。
+                Some(PreviewPathKind::Document | PreviewPathKind::Image) => {
                     Err(unsupported_preview_kind())
                 }
             }
         }
-        FileKind::Symlink | FileKind::Other => Err(unsupported_preview_kind()),
+        FileKind::Symlink | FileKind::Other => load_file_facts(path, kind).await,
+    }
+}
+
+/// 没有内容可预览时的卡片。种类由调用方给（列表里早就知道），大小和类型名各读一次；
+/// 读不到的留空，卡片至少有图标和名字，不报错。
+pub async fn load_file_facts(path: PathBuf, kind: FileKind) -> Result<PreviewContent, String> {
+    tokio::task::spawn_blocking(move || PreviewContent::FileFacts(read_file_facts(path, kind)))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn read_file_facts(path: PathBuf, kind: FileKind) -> FileFacts {
+    let (type_name, size) = match kind {
+        FileKind::File => {
+            let types = MimeDatabase::system();
+            let mime = types.type_of_file(&path);
+            (
+                types.description(&mime, bennu_localization::current_language().locale_tags()),
+                std::fs::metadata(&path).ok().map(|metadata| metadata.len()),
+            )
+        }
+        kind => (Some(file_kind_label(kind)), None),
+    };
+    FileFacts {
+        path,
+        kind,
+        type_name,
+        size,
     }
 }
 
 fn unsupported_preview_kind() -> String {
     tr!("Preview is only available for directories, archives, audio files, images, and text files")
-}
-
-async fn reject_file_over_preview_limit(path: &Path, max_file_bytes: u64) -> Result<(), String> {
-    let metadata = tokio::fs::metadata(path)
-        .await
-        .map_err(|error| format!("could not inspect preview file: {error}"))?;
-    if max_file_bytes == 0 || metadata.len() <= max_file_bytes {
-        return Ok(());
-    }
-
-    Err(file_too_large_to_preview(metadata.len(), max_file_bytes))
 }
 
 /// 预览路径的单一事实源分类：分支顺序必须镜像
@@ -110,6 +119,11 @@ impl PreviewPathKind {
             | PreviewPathKind::Text
             | PreviewPathKind::Archive => None,
         }
+    }
+
+    /// 这一类的大小上限，0 = 不限制（没有上限的类型也是 0）。
+    pub fn size_limit(self, limits: PreviewFileSizeLimits) -> u64 {
+        self.size_limit_kind().map_or(0, |kind| limits.limit(kind))
     }
 
     /// 要先把远程挂载上的文件整个下载到本地缓存才能预览（解码器、转换器只认本地文件）。

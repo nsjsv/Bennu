@@ -233,7 +233,7 @@ impl FileBrowser {
         close_window_command.chain(self.present_preview_target(path, pinned))
     }
 
-    /// 打开预览的后半段：登记目标、过门禁（不能预览、太大、远程先下载），再按类型加载。
+    /// 打开预览的后半段：登记目标和钉住，再进会话诞生的边界。
     /// 空格先关窗再走这里；←/→ 换图在原来的窗口里直接走这里。
     pub(in crate::app) fn present_preview_target(
         &mut self,
@@ -242,40 +242,12 @@ impl FileBrowser {
     ) -> Task<Message> {
         let kind = self.entry_kind(&path).unwrap_or(FileKind::Other);
         self.preview_engine.preview_shown_path = Some(path.clone());
-        if kind == FileKind::File {
-            // 门禁放在远程下载与大小检查之前：不可预览的远程文件不值得下载，
-            // 也不应误报“文件太大”。
-            let Some(classification) =
-                classify_preview_path(&path, &self.user_config.preview_extension_rules)
-            else {
-                self.preview_engine.preview_window_pinned = pinned;
-                return self.show_unpreviewable_file_preview();
-            };
-            if let Some(command) = self.reject_oversized_file_preview(&path) {
-                return command;
-            }
-            // 文本按需读挂载路径，不先整个下载。
-            if classification.needs_local_copy() && self.path_is_remote_mount(&path) {
-                self.preview_engine.preview_window_pinned = pinned;
-                return self.start_remote_preview_download(path);
-            }
-        }
-
         self.preview_engine.preview_window_pinned = pinned;
         self.open_preview_for_resolved_path(path, kind)
     }
 
-    /// QuickLook 式占位：不可预览类型弹预览窗口显示错误，与“文件太大”同一表现。
-    fn show_unpreviewable_file_preview(&mut self) -> Task<Message> {
-        let window_command =
-            self.preview_window_presentation_command(PreviewWindowProfile::Regular);
-        self.preview_engine.clear_preview();
-        self.preview_engine.preview = Some(PreviewState::Error(bennu_localization::tr!(
-            "No preview available for this file type."
-        )));
-        window_command
-    }
-
+    /// 预览会话诞生的唯一边界：空格、面板、重试，以及远程下载和管理员副本的回流都从这里进。
+    /// 没有内容可预览的显示文件卡片；有大小上限的先过大小关，过了再往下走。
     pub(in crate::app) fn open_preview_for_resolved_path(
         &mut self,
         path: PathBuf,
@@ -284,47 +256,70 @@ impl FileBrowser {
         // 新预览会话不复用上一个文件的缩放/平移；同会话内的
         // 缩略图→原图替换不经过这里，视口得以保留。
         self.preview_engine.preview_image_viewport = ImagePreviewViewport::default();
-        if self.is_seen_as_administrator(&path) {
-            if kind != FileKind::File {
-                // 文件夹预览按路径列内容，读不了。
-                return self.show_unpreviewable_file_preview();
+        if kind != FileKind::File {
+            if self.is_seen_as_administrator(&path) {
+                // 文件夹预览按路径列内容，以管理员身份看着的读不了。
+                return self
+                    .preview_engine
+                    .show_file_facts(path, kind)
+                    .map(Message::Preview);
             }
+            // 目录由 load_preview 展开成文件夹预览，Symlink/Other 是文件卡片。
+            let window_command =
+                self.preview_window_presentation_command(PreviewWindowProfile::Regular);
+            self.preview_engine.clear_preview();
+            self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
+            self.retract_global_error(GlobalErrorSource::Preview);
+            return Task::batch([
+                window_command,
+                self.preview_engine
+                    .load_preview(
+                        path,
+                        kind,
+                        self.user_config.preview_extension_rules.clone(),
+                        self.options.clone(),
+                    )
+                    .map(Message::Preview),
+                self.request_browser_session_save(),
+            ]);
+        }
+        let Some(classification) =
+            classify_preview_path(&path, &self.user_config.preview_extension_rules)
+        else {
+            return self
+                .preview_engine
+                .show_file_facts(path, kind)
+                .map(Message::Preview);
+        };
+        if self.is_seen_as_administrator(&path) {
+            // 只读副本拷好后从这里再进一次，大小关量的是副本。
             let window_command =
                 self.preview_window_presentation_command(PreviewWindowProfile::Regular);
             return Task::batch([window_command, self.preview_administrator_file(path)]);
         }
-        if kind == FileKind::File {
-            // 预览会话的诞生边界：远程下载回流与本地入口共用这一道门，
-            // 文本兜底同样受白名单约束。
-            let classification =
-                classify_preview_path(&path, &self.user_config.preview_extension_rules);
-            let Some(classification) = classification else {
-                return self.show_unpreviewable_file_preview();
-            };
-            return self.start_classified_preview(path, classification);
+        let limit = classification.size_limit(self.user_config.preview_size_limits);
+        if limit == 0 {
+            return self.continue_admitted_preview(path, classification);
         }
+        self.preview_engine
+            .check_size_before_preview(path, classification, limit)
+            .map(Message::Preview)
+    }
 
-        // 目录与未识别类型不走文件分类：目录预览由 load_preview 展开，
-        // Symlink/Other 的错误仍由 load_preview 边界返回。
-        let window_command =
-            self.preview_window_presentation_command(PreviewWindowProfile::Regular);
-        self.preview_engine.clear_preview();
-        self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
-        self.retract_global_error(GlobalErrorSource::Preview);
-        let max_file_bytes = self.preview_file_size_limit_for(&path);
-        Task::batch([
-            window_command,
-            self.preview_engine
-                .load_preview(
-                    path,
-                    kind,
-                    self.user_config.preview_extension_rules.clone(),
-                    self.options.clone(),
-                    max_file_bytes,
-                )
-                .map(Message::Preview),
-            self.request_browser_session_save(),
-        ])
+    /// 过了大小关：空格窗口里远程挂载上要整个拿到本地才能解的文件先下载（下载完从会话边界
+    /// 再进一次）；面板直接读挂载路径。其余按类型起加载。
+    pub(in crate::app) fn continue_admitted_preview(
+        &mut self,
+        path: PathBuf,
+        classification: PreviewPathKind,
+    ) -> Task<Message> {
+        if self.preview_engine.preview_load_surface == PreviewLoadSurface::StandaloneWindow
+            && classification.needs_local_copy()
+            && self.path_is_remote_mount(&path)
+        {
+            return self.start_remote_preview_download(path);
+        }
+        self.start_classified_preview(path, classification)
     }
 
     fn start_classified_preview(
@@ -350,7 +345,6 @@ impl FileBrowser {
             PreviewPathKind::Video => {
                 self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
                 self.retract_global_error(GlobalErrorSource::Preview);
-                let max_file_bytes = self.preview_file_size_limit_for(&path);
                 Task::batch([
                     self.preview_engine
                         .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
@@ -359,7 +353,6 @@ impl FileBrowser {
                         FileKind::File,
                         self.user_config.preview_extension_rules.clone(),
                         self.options.clone(),
-                        max_file_bytes,
                     ),
                 ])
                 .map(Message::Preview)
@@ -370,7 +363,6 @@ impl FileBrowser {
                 self.preview_engine.clear_preview();
                 self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
                 self.retract_global_error(GlobalErrorSource::Preview);
-                let max_file_bytes = self.preview_file_size_limit_for(&path);
                 Task::batch([
                     window_command,
                     self.preview_engine
@@ -379,7 +371,6 @@ impl FileBrowser {
                             FileKind::File,
                             self.user_config.preview_extension_rules.clone(),
                             self.options.clone(),
-                            max_file_bytes,
                         )
                         .map(Message::Preview),
                     self.request_browser_session_save(),
@@ -391,7 +382,6 @@ impl FileBrowser {
                 self.preview_engine.clear_preview();
                 self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
                 self.retract_global_error(GlobalErrorSource::Preview);
-                let max_file_bytes = self.preview_file_size_limit_for(&path);
                 Task::batch([
                     window_command,
                     self.preview_engine
@@ -400,30 +390,12 @@ impl FileBrowser {
                             FileKind::File,
                             self.user_config.preview_extension_rules.clone(),
                             self.options.clone(),
-                            max_file_bytes,
                         )
                         .map(Message::Preview),
                     self.request_browser_session_save(),
                 ])
             }
         }
-    }
-
-    fn reject_oversized_file_preview(&mut self, path: &Path) -> Option<Task<Message>> {
-        let entry = self.entry_for_path(path)?;
-        let max_bytes = self.preview_file_size_limit_for(path);
-        let file_bytes = entry.metadata().len;
-        if max_bytes == 0 || file_bytes <= max_bytes {
-            return None;
-        }
-
-        let window_command =
-            self.preview_window_presentation_command(PreviewWindowProfile::Regular);
-        self.preview_engine.clear_preview();
-        self.preview_engine.preview = Some(PreviewState::Error(
-            bennu_preview::preview_loading::file_too_large_to_preview(file_bytes, max_bytes),
-        ));
-        Some(window_command)
     }
 }
 

@@ -26,6 +26,8 @@ use crate::text_preview::MarkdownPreviewMode;
 #[derive(Debug, Clone)]
 pub enum PreviewMessage {
     PreviewLoaded(PathBuf, Result<PreviewContent, String>),
+    /// 大小关量完了；继续往下加载要宿主分派（下载、按类型起加载），归宿主。
+    FileSizeMeasured(crate::engine::FileSizeMeasured),
     DocumentPreview(DocumentPreviewMessage),
     SqlitePreview(SqlitePreviewMessage),
     RemotePreviewCache(RemotePreviewCacheMessage),

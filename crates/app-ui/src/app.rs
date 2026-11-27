@@ -141,7 +141,7 @@ pub(crate) use runtime::run;
 pub(crate) use super_box::{super_box_input_id, SuperBoxMessage};
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -164,7 +164,6 @@ use bennu_preview::preview::PreviewSize;
 use bennu_preview::video_preview::video_preview_subscription;
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 
-use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use bennu_preview::preview_message::PreviewMessage;
 use bennu_theme::{AppearanceMode, ApplicationTheme};
 
@@ -585,14 +584,6 @@ impl FileBrowser {
 
     pub(crate) fn remote_list_thumbnail_downloads_enabled(&self) -> bool {
         self.user_config.network_list_thumbnail_downloads_enabled
-    }
-
-    /// 这个路径的预览大小上限，0 = 不限制（命令层的既有约定）。文本按需读取，没有上限；
-    /// 调用点都位于预览门禁之后，分类不会失败。
-    pub(crate) fn preview_file_size_limit_for(&self, path: &Path) -> u64 {
-        classify_preview_path(path, &self.user_config.preview_extension_rules)
-            .and_then(PreviewPathKind::size_limit_kind)
-            .map_or(0, |kind| self.user_config.preview_size_limits.limit(kind))
     }
 
     pub(crate) fn preview_directory_expand_levels(&self) -> u8 {

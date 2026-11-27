@@ -31,7 +31,6 @@ const PREVIEW_RESIZE_EXTRA_PIXELS: u32 = 128;
 struct OriginalImagePreviewRequest {
     path: PathBuf,
     generation: u64,
-    max_file_bytes: u64,
     bound: file_core::image_decode::DecodeBound,
     cancellation: CancellationToken,
     placeholder_handle: Option<iced::widget::image::Handle>,
@@ -42,7 +41,6 @@ impl OriginalImagePreviewRequest {
         original_image_preview_command(
             self.path,
             self.generation,
-            self.max_file_bytes,
             self.bound,
             self.placeholder_handle,
             self.cancellation,
@@ -256,10 +254,9 @@ impl FileBrowser {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                let max_file_bytes = self.preview_file_size_limit_for(&path);
                 return self
                     .preview_engine
-                    .start_animated_image_preview(path, max_file_bytes)
+                    .start_animated_image_preview(path)
                     .map(Message::Preview);
             }
             Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
@@ -302,7 +299,6 @@ impl FileBrowser {
         let original = OriginalImagePreviewRequest {
             path: path.clone(),
             generation,
-            max_file_bytes: self.user_config.preview_size_limits.image_bytes,
             bound: self.preview_engine.image_decode_bound(),
             placeholder_handle: None,
             cancellation: self

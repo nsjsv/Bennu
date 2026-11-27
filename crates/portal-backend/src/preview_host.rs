@@ -2,13 +2,13 @@
 //! 的 request_preview/open_preview + preview_state.rs 转发层的对齐物）。
 //! 守卫顺序逐条镜像 app-ui：InsideArchive 拦截（BrowsingRoot 放行，
 //! fe877207 语义）→ StandaloneWindow 表面标记 → 先关后开（保留固定）→
-//! 无选中静默 → 分类门禁 → 大小限制 → 分类分发。预览状态机本体在
+//! 无选中静默 → 分类门禁（不能预览的显示文件卡片）→ 大小关 → 分类分发。预览状态机本体在
 //! `bennu_preview::PreviewEngine`（全进程单实例），本层只做宿主簿记：
 //! 焦点跟踪、请求窗登记、会话级偏好重读与引擎不处理消息的回退路由
 //! （内容回流在 [`content`] 子模块）。
 
 use bennu_theme::pointer_tracker::PointerPosition;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use file_core::archive_path_identity;
 use file_core::{ArchivePathIdentity, FileKind, ScanOptions};
@@ -25,9 +25,7 @@ use bennu_preview::engine::{
 use bennu_preview::image_preview_viewport::ImagePreviewViewport;
 use bennu_preview::preview::{PreviewState, PreviewWindowProfile};
 use bennu_preview::preview_config::{MediaEndAction, PreviewPreferences};
-use bennu_preview::preview_loading::{
-    classify_preview_path, file_too_large_to_preview, PreviewPathKind,
-};
+use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use bennu_preview::preview_message::PreviewMessage;
 
 use crate::picker_session::PickerSession;
@@ -46,11 +44,10 @@ const PORTAL_PREVIEW_WINDOW_APP_ID: &str = "bennu-filechooser-preview";
 pub(crate) const DIALOG_AUDIO_END_ACTIONS: [MediaEndAction; 2] =
     [MediaEndAction::Stop, MediaEndAction::Repeat];
 
-/// 空格预览的目标条目（选择窗主选中行的快照：路径 + 种类 + 行缓存大小）。
+/// 空格预览的目标条目（选择窗主选中行的快照：路径 + 种类）。
 pub(crate) struct PreviewSelection {
     pub(crate) path: PathBuf,
     pub(crate) kind: FileKind,
-    pub(crate) file_bytes: u64,
     /// 在网络位置上（按选择窗侧栏的网络连接与设备判断，与主程序同一规则）。
     pub(crate) on_network: bool,
 }
@@ -179,18 +176,6 @@ impl PreviewHost {
         self.engine.preview_shown_path = Some(selection.path.clone());
         self.preview_on_network = selection.on_network;
         self.request_window = source;
-        if selection.kind == FileKind::File {
-            // 门禁放在大小检查之前：不可预览的文件不应误报“文件太大”。
-            if classify_preview_path(&selection.path, &self.preferences.extension_rules).is_none() {
-                self.engine.preview_window_pinned = pinned;
-                return close_command.chain(self.show_unpreviewable_file_preview());
-            }
-            if let Some(reject_command) = self.reject_oversized_file_preview(selection) {
-                // 主软件此分支不复位 pinned（与不可预览分支不对称），
-                // 逐字节对齐，不在 portal 侧擅自修正。
-                return close_command.chain(reject_command);
-            }
-        }
         self.engine.preview_window_pinned = pinned;
         close_command
             .chain(self.open_preview_for_resolved_path(selection.path.clone(), selection.kind))
@@ -226,46 +211,8 @@ impl PreviewHost {
         Task::none()
     }
 
-    /// QuickLook 式占位：不可预览类型弹预览窗口显示错误（主软件同款）。
-    fn show_unpreviewable_file_preview(&mut self) -> Task<PreviewMessage> {
-        let window_command = self
-            .engine
-            .preview_window_presentation_command(PreviewWindowProfile::Regular);
-        self.engine.clear_preview();
-        self.engine.preview = Some(PreviewState::Error(bennu_localization::tr!(
-            "No preview available for this file type."
-        )));
-        window_command
-    }
-
-    /// 超限拒绝：与不可预览同一表现（错误窗），文案逐字对齐主软件。
-    fn reject_oversized_file_preview(
-        &mut self,
-        selection: &PreviewSelection,
-    ) -> Option<Task<PreviewMessage>> {
-        let max_bytes = self.file_size_limit_for(&selection.path);
-        if max_bytes == 0 || selection.file_bytes <= max_bytes {
-            return None;
-        }
-        let window_command = self
-            .engine
-            .preview_window_presentation_command(PreviewWindowProfile::Regular);
-        self.engine.clear_preview();
-        self.engine.preview = Some(PreviewState::Error(file_too_large_to_preview(
-            selection.file_bytes,
-            max_bytes,
-        )));
-        Some(window_command)
-    }
-
-    /// 分类器 + 上限查询的单一事实源（主软件 preview_file_size_limit_for
-    /// 的对齐物）：0 = 不限制；文本按需读取，没有上限。
-    fn file_size_limit_for(&self, path: &Path) -> u64 {
-        classify_preview_path(path, &self.preferences.extension_rules)
-            .and_then(PreviewPathKind::size_limit_kind)
-            .map_or(0, |kind| self.preferences.size_limits.limit(kind))
-    }
-
+    /// 预览会话诞生的边界（主软件同名函数的对齐物）：没有内容可预览的显示文件卡片；
+    /// 有大小上限的先过大小关，过了再按类型分派（`route_engine_fallback` 接回流）。
     fn open_preview_for_resolved_path(
         &mut self,
         path: PathBuf,
@@ -274,33 +221,33 @@ impl PreviewHost {
         // 新预览会话不复用上一个文件的缩放/平移；同会话内的缩略图→
         // 原图替换不经过这里，视口得以保留。
         self.engine.preview_image_viewport = ImagePreviewViewport::default();
-        if kind == FileKind::File {
-            let Some(classification) =
-                classify_preview_path(&path, &self.preferences.extension_rules)
-            else {
-                return self.show_unpreviewable_file_preview();
-            };
+        if kind != FileKind::File {
+            // 目录由 load_preview 展开成文件夹预览，Symlink/Other 是文件卡片。
+            let window_command = self
+                .engine
+                .preview_window_presentation_command(PreviewWindowProfile::Regular);
+            self.engine.clear_preview();
+            self.engine.preview = Some(PreviewState::Loading(path.clone()));
+            return Task::batch([
+                window_command,
+                self.engine.load_preview(
+                    path,
+                    kind,
+                    self.preferences.extension_rules.clone(),
+                    ScanOptions::default(),
+                ),
+            ]);
+        }
+        let Some(classification) = classify_preview_path(&path, &self.preferences.extension_rules)
+        else {
+            return self.engine.show_file_facts(path, kind);
+        };
+        let limit = classification.size_limit(self.preferences.size_limits);
+        if limit == 0 {
             return self.start_classified_preview(path, classification);
         }
-
-        // 目录与未识别类型不走文件分类：目录预览由 load_preview 展开，
-        // Symlink/Other 的错误仍由 load_preview 边界返回。
-        let window_command = self
-            .engine
-            .preview_window_presentation_command(PreviewWindowProfile::Regular);
-        self.engine.clear_preview();
-        self.engine.preview = Some(PreviewState::Loading(path.clone()));
-        let max_file_bytes = self.file_size_limit_for(&path);
-        Task::batch([
-            window_command,
-            self.engine.load_preview(
-                path,
-                kind,
-                self.preferences.extension_rules.clone(),
-                ScanOptions::default(),
-                max_file_bytes,
-            ),
-        ])
+        self.engine
+            .check_size_before_preview(path, classification, limit)
     }
 
     /// 分类分发（主软件 start_classified_preview 的对齐物）：窗口档位与
@@ -312,11 +259,10 @@ impl PreviewHost {
     ) -> Task<PreviewMessage> {
         let rules = self.preferences.extension_rules.clone();
         match classification {
-            PreviewPathKind::Document => {
-                let max_file_bytes = self.file_size_limit_for(&path);
-                // 引擎内部完成 Regular 开窗 + Loading 态 + prepare 命令。
-                self.engine.start_document_preview(path, max_file_bytes)
-            }
+            // 引擎内部完成 Regular 开窗 + Loading 态 + prepare 命令；上限只用来查 Office 转换产物。
+            PreviewPathKind::Document => self
+                .engine
+                .start_document_preview(path, self.preferences.size_limits.document_bytes),
             PreviewPathKind::Image => {
                 // 图片先完成尺寸探测（是不是动图也在这时看内容），窗口按内容尺寸在
                 // 探测回流时开启（accept_image_preview_dimensions），探测慢时到点先开。
@@ -330,17 +276,11 @@ impl PreviewHost {
             }
             PreviewPathKind::Video => {
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
-                let max_file_bytes = self.file_size_limit_for(&path);
                 Task::batch([
                     self.engine
                         .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
-                    self.engine.load_preview(
-                        path,
-                        FileKind::File,
-                        rules,
-                        ScanOptions::default(),
-                        max_file_bytes,
-                    ),
+                    self.engine
+                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
                 ])
             }
             PreviewPathKind::Audio => {
@@ -349,16 +289,10 @@ impl PreviewHost {
                     .preview_window_presentation_command(PreviewWindowProfile::Audio);
                 self.engine.clear_preview();
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
-                let max_file_bytes = self.file_size_limit_for(&path);
                 Task::batch([
                     window_command,
-                    self.engine.load_preview(
-                        path,
-                        FileKind::File,
-                        rules,
-                        ScanOptions::default(),
-                        max_file_bytes,
-                    ),
+                    self.engine
+                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
                 ])
             }
             PreviewPathKind::Archive | PreviewPathKind::Sqlite | PreviewPathKind::Text => {
@@ -367,16 +301,10 @@ impl PreviewHost {
                     .preview_window_presentation_command(PreviewWindowProfile::Regular);
                 self.engine.clear_preview();
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
-                let max_file_bytes = self.file_size_limit_for(&path);
                 Task::batch([
                     window_command,
-                    self.engine.load_preview(
-                        path,
-                        FileKind::File,
-                        rules,
-                        ScanOptions::default(),
-                        max_file_bytes,
-                    ),
+                    self.engine
+                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
                 ])
             }
         }
@@ -417,7 +345,6 @@ pub(crate) fn preview_selection(session: &PickerSession) -> Option<PreviewSelect
     Some(PreviewSelection {
         path: entry.path().to_path_buf(),
         kind: entry.kind(),
-        file_bytes: entry.metadata().len,
         on_network: bennu_sidebar::path_is_on_network(
             entry.path(),
             &sidebar.connections,

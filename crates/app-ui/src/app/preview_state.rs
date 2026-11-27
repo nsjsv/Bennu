@@ -7,6 +7,7 @@
 //! 回传，文件夹的自动展开层数实时读取 user_config 传入（引擎配置快照只随
 //! 持久化刷新）。
 
+use bennu_preview::engine::SizeCheck;
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
@@ -55,6 +56,16 @@ impl FileBrowser {
     fn handle_host_preview_message(&mut self, message: PreviewMessage) -> Task<Message> {
         match message {
             PreviewMessage::PreviewLoaded(path, outcome) => self.accept_preview(path, outcome),
+            PreviewMessage::FileSizeMeasured(measured) => {
+                match self.preview_engine.accept_file_size(measured) {
+                    None => Task::none(),
+                    Some(SizeCheck::TooLarge(task)) => task.map(Message::Preview),
+                    Some(SizeCheck::Fits {
+                        path,
+                        classification,
+                    }) => self.continue_admitted_preview(path, classification),
+                }
+            }
             PreviewMessage::DocumentPreview(message) => {
                 self.handle_document_preview_message(message)
             }

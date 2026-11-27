@@ -9,6 +9,7 @@ use crate::animated_image_preview_panel::animated_frames;
 use crate::docked_media_panel::{docked_audio_panel, docked_video_panel};
 use crate::document_preview_panel::docked_document_panel;
 use crate::engine::SqlitePreviewState;
+use crate::file_facts_panel::file_facts_panel;
 use crate::image_preview_panel::docked_image_panel;
 use crate::loading_hint::loading_hint;
 use crate::operation_progress::remote_preview_download_panel;
@@ -112,6 +113,7 @@ where
         }) => archive_preview_panel(entries, summary, *viewport, size, archive_scroll).into(),
         // 面板的目标不含文件夹（宿主的 `panel_preview_target`），不会走到这里。
         PreviewState::Ready(PreviewContent::Folder(_)) => Space::new().into(),
+        PreviewState::Ready(PreviewContent::FileFacts(facts)) => file_facts_panel(facts),
         PreviewState::Ready(PreviewContent::ToolRequired { tool, .. }) => {
             tool_required_panel(*tool)
         }

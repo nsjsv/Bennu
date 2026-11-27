@@ -29,6 +29,27 @@ fn browser_with_image(path: &Path) -> FileBrowser {
     browser
 }
 
+/// 把正在等的大小关按量到 `size` 字节收尾：路径、类型、上限都是宿主自己会给的。
+pub(super) fn size_measured(browser: &FileBrowser, size: u64) -> Message {
+    let Some(PreviewState::Loading(path)) = &browser.preview_engine.preview else {
+        panic!("no size check is waiting");
+    };
+    let classification = bennu_preview::preview_loading::classify_preview_path(
+        path,
+        &browser.user_config.preview_extension_rules,
+    )
+    .expect("a size check runs only for classified files");
+    Message::Preview(PreviewMessage::FileSizeMeasured(
+        bennu_preview::engine::FileSizeMeasured {
+            generation: browser.preview_engine.size_check_generation,
+            path: path.clone(),
+            classification,
+            limit: classification.size_limit(browser.user_config.preview_size_limits),
+            size: Some(size),
+        },
+    ))
+}
+
 fn raster_result() -> bennu_preview::original_image_preview::OriginalImagePreview {
     bennu_preview::original_image_preview::OriginalImagePreview::Raster {
         raster_handle: image::Handle::from_rgba(4, 3, vec![0; 48]),
@@ -597,4 +618,87 @@ fn opening_from_the_folder_preview_enters_folders_and_archives_in_the_main_windo
             crate::model::BrowserLocation::Directory(expected)
         );
     }
+}
+
+/// 不能预览不是错误：类型不支持的文件显示文件卡片（加载中 → 卡片），不再是警告。
+#[test]
+fn unsupported_files_open_the_file_card_not_an_error() {
+    let path = PathBuf::from("/workspace/luks-test.img");
+    let mut browser = browser_with_image(&path);
+
+    drop(browser.open_preview_for_resolved_path(path.clone(), FileKind::File));
+
+    assert!(matches!(
+        &browser.preview_engine.preview,
+        Some(PreviewState::Loading(loading)) if *loading == path
+    ));
+}
+
+/// 大小关是唯一的检查：超过上限的文件不进它的加载管线，显示文件卡片。
+#[test]
+fn files_over_the_limit_never_start_their_loader() {
+    let path = PathBuf::from("/workspace/big.pdf");
+    let mut browser = browser_with_image(&path);
+    let limit = browser.user_config.preview_size_limits.document_bytes;
+
+    drop(browser.open_preview_for_resolved_path(path.clone(), FileKind::File));
+    drop(browser.update(size_measured(&browser, limit + 1)));
+
+    assert!(browser.preview_engine.pending_document_preview.is_none());
+    assert!(matches!(
+        &browser.preview_engine.preview,
+        Some(PreviewState::Loading(loading)) if *loading == path
+    ));
+}
+
+/// 远程文件先量后下：超限不下载；没超限时只有空格窗口下载，面板直接读挂载路径。
+#[test]
+fn remote_files_are_measured_before_they_are_downloaded() {
+    use crate::app::right_preview_panel::PreviewLoadSurface;
+    use crate::sidebar_devices::SidebarDeviceEntry;
+    use desktop_linux::{StorageDeviceAccess, StorageDeviceId};
+
+    let path = PathBuf::from("/run/user/1000/gvfs/dav/report.pdf");
+    let opened = |surface, size: u64| {
+        let mut browser = browser_with_image(&path);
+        browser.sidebar_devices.devices = vec![SidebarDeviceEntry {
+            id: StorageDeviceId::new("gvfs"),
+            label: "gvfs".to_owned(),
+            detail: None,
+            size_bytes: 0,
+            mount_points: vec![PathBuf::from("/run/user/1000/gvfs")],
+            access: StorageDeviceAccess::RemoteFilesystem,
+            locked: false,
+            can_mount: true,
+            can_unmount: true,
+            removal: None,
+        }];
+        browser.preview_engine.preview_load_surface = surface;
+        drop(browser.open_preview_for_resolved_path(path.clone(), FileKind::File));
+        assert!(matches!(
+            browser.preview_engine.preview,
+            Some(PreviewState::Loading(_))
+        ));
+        drop(browser.update(size_measured(&browser, size)));
+        browser
+    };
+    let limit = ui_thread_startup_config()
+        .preview_size_limits
+        .document_bytes;
+
+    let too_large = opened(PreviewLoadSurface::StandaloneWindow, limit + 1);
+    assert!(matches!(
+        too_large.preview_engine.preview,
+        Some(PreviewState::Loading(_))
+    ));
+    assert!(too_large.preview_engine.pending_document_preview.is_none());
+
+    let window = opened(PreviewLoadSurface::StandaloneWindow, 1024);
+    assert!(matches!(
+        window.preview_engine.preview,
+        Some(PreviewState::DownloadingRemoteFile(_))
+    ));
+
+    let panel = opened(PreviewLoadSurface::RightDockedPanel, 1024);
+    assert!(panel.preview_engine.pending_document_preview.is_some());
 }

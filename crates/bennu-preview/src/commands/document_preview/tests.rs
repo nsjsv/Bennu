@@ -174,25 +174,6 @@ async fn child_runner_times_out_cancels_and_rejects_excess_output() {
 }
 
 #[tokio::test]
-async fn source_growth_is_rejected_before_poppler_starts() {
-    let directory = tempdir().unwrap();
-    let source = directory.path().join("valid-fake.pdf");
-    tokio::fs::write(&source, b"now larger than scan metadata")
-        .await
-        .unwrap();
-    let marker = PathBuf::from(format!("{}.started", source.display()));
-
-    let outcome =
-        prepare_document_with_programs(request(source, 4), fake_document_programs()).await;
-    let DocumentPrepareOutcome::Failed(_, error) = outcome else {
-        panic!("expected size failure");
-    };
-
-    assert!(error.contains("File is too large to preview"));
-    assert!(!marker.exists());
-}
-
-#[tokio::test]
 async fn page_children_share_the_global_two_process_limit() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("page-block.pdf");

@@ -109,6 +109,8 @@ mod video_track_text;
 pub mod animated_image_preview_panel;
 // 目录/归档预览树面板（缩进条目行/展开切换/状态行）。
 pub mod preview_tree_panel;
+
+mod file_facts_panel;
 // 预览主面板：按 PreviewState 内容分派到各分类型子面板。
 pub mod preview_panel;
 // 右侧停靠区的预览面板：同一份内容，窄栏自己的版式。

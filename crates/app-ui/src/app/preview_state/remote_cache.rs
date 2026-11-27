@@ -19,10 +19,9 @@ impl FileBrowser {
         &mut self,
         source_path: PathBuf,
     ) -> Task<Message> {
-        let max_file_bytes = self.preview_file_size_limit_for(&source_path);
         let command = self
             .preview_engine
-            .start_remote_preview_download(source_path, max_file_bytes);
+            .start_remote_preview_download(source_path);
         self.retract_global_error(GlobalErrorSource::Preview);
         command.map(Message::Preview)
     }
@@ -85,6 +84,12 @@ mod tests {
                 outcome: Ok(cache_path.clone()),
             }),
         );
+        // 下载好的本地副本从会话边界再进一次：先量（本地，很快），再分派。
+        drop(
+            browser.update(crate::app::preview_state::tests::size_measured(
+                &browser, 1024,
+            )),
+        );
 
         assert!(matches!(
             browser.preview_engine.preview,
@@ -117,6 +122,12 @@ mod tests {
                 generation: 4,
                 outcome: Ok(cache_path.clone()),
             }),
+        );
+        // 下载好的本地副本从会话边界再进一次：先量（本地，很快），再分派。
+        drop(
+            browser.update(crate::app::preview_state::tests::size_measured(
+                &browser, 1024,
+            )),
         );
 
         assert!(matches!(

@@ -50,6 +50,7 @@ pub struct DocumentViewportKey {
 #[derive(Debug, Clone)]
 pub struct DocumentPrepareRequest {
     pub key: DocumentPreviewRequestKey,
+    /// Office 转换出来的 PDF 不能超过它（用户的文件本身在预览开始时已过了大小关）。
     pub max_file_bytes: u64,
     pub cancellation: CancellationToken,
 }

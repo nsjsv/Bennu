@@ -111,6 +111,9 @@ pub enum PreviewContent {
         /// 同上，没有歌词就一直是 None。
         lyrics: Option<Arc<AudioLyrics>>,
     },
+    /// 没有内容可预览（类型不支持、超过大小上限、特殊条目、读不了的文件夹）：只给图标、名字、
+    /// 类型和大小。这不是错误，界面不画警告。
+    FileFacts(FileFacts),
     /// 预览要靠的外部工具（音视频靠 ffmpeg，zip/7z/rar 靠 7-Zip）没装；面板给出安装命令。
     ToolRequired {
         path: PathBuf,
@@ -122,6 +125,16 @@ pub enum PreviewContent {
         /// 正在显示的那一帧；第一帧解出来之前是 None。
         frame: Option<Arc<VideoPicture>>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFacts {
+    pub path: PathBuf,
+    pub kind: FileKind,
+    /// 类型库里的本地化类型名（「原始磁盘映像」）；读不到是 None。
+    pub type_name: Option<String>,
+    /// 只有文件有。
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone)]

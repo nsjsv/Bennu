@@ -110,6 +110,13 @@ fn office_document_dispatch_enters_the_typed_document_pipeline() {
     let source = PathBuf::from("/tmp/report.DOCX");
 
     drop(browser.open_preview_for_resolved_path(source.clone(), FileKind::File));
+    // 文档有大小上限：先量，量完才进文档管线。
+    assert!(browser.preview_engine.pending_document_preview.is_none());
+    drop(
+        browser.update(crate::app::preview_state::tests::size_measured(
+            &browser, 1024,
+        )),
+    );
 
     assert!(matches!(
         browser.preview_engine.preview,

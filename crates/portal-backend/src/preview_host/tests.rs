@@ -36,13 +36,29 @@ fn host() -> PreviewHost {
     PreviewHost::new(missing)
 }
 
-fn file_selection(path: &Path, file_bytes: u64) -> PreviewSelection {
+fn file_selection(path: &Path) -> PreviewSelection {
     PreviewSelection {
         path: path.to_path_buf(),
         kind: FileKind::File,
-        file_bytes,
         on_network: false,
     }
+}
+
+/// 把正在等的大小关按量到 `size` 字节收尾（路径、类型、上限照宿主自己会给的）。
+fn finish_size_check(host: &mut PreviewHost, size: u64) {
+    let Some(PreviewState::Loading(path)) = &host.engine.preview else {
+        panic!("no size check is waiting");
+    };
+    let classification = classify_preview_path(path, &host.preferences.extension_rules)
+        .expect("a size check runs only for classified files");
+    let measured = bennu_preview::engine::FileSizeMeasured {
+        generation: host.engine.size_check_generation,
+        path: path.clone(),
+        classification,
+        limit: classification.size_limit(host.preferences.size_limits),
+        size: Some(size),
+    };
+    let _ = host.route_engine_fallback(PreviewMessage::FileSizeMeasured(measured));
 }
 
 #[test]
@@ -56,7 +72,7 @@ fn space_without_selection_is_silent() {
 #[test]
 fn space_with_selection_enters_loading() {
     let mut host = host();
-    let selection = file_selection(Path::new("/tmp/notes.txt"), 16);
+    let selection = file_selection(Path::new("/tmp/notes.txt"));
     let _ = host.request_preview(None, Some(&selection));
     assert!(matches!(
         &host.engine.preview,
@@ -74,7 +90,7 @@ fn space_without_selection_closes_stale_session_instead_of_orphaning() {
     // portal 特有态：预览活跃期间选中被清空（导航换目录/清选）。
     // 再按空格必须收回预览窗，而不是丢掉关窗 Task 留孤儿窗。
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     assert!(host.engine.preview_window.is_some());
     let _ = host.request_preview(None, None);
     assert!(host.engine.preview.is_none());
@@ -84,7 +100,7 @@ fn space_without_selection_closes_stale_session_instead_of_orphaning() {
 #[test]
 fn space_on_same_path_toggles_close() {
     let mut host = host();
-    let selection = file_selection(Path::new("/tmp/notes.txt"), 16);
+    let selection = file_selection(Path::new("/tmp/notes.txt"));
     let _ = host.request_preview(None, Some(&selection));
     assert!(host.standalone_session_active());
     let _ = host.request_preview(None, Some(&selection));
@@ -97,8 +113,8 @@ fn space_on_same_path_toggles_close() {
 #[test]
 fn space_on_different_path_replaces_session() {
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"))));
     assert!(matches!(
         &host.engine.preview,
         Some(PreviewState::Loading(path)) if path == Path::new("/tmp/b.txt")
@@ -114,13 +130,13 @@ fn inside_archive_member_is_silent_but_browsing_root_previews() {
 
     // 包内成员：静默拦截（虚拟路径读不了文件）。
     let mut host = host();
-    let member = file_selection(&archive.join("inner.txt"), 16);
+    let member = file_selection(&archive.join("inner.txt"));
     let _ = host.request_preview(None, Some(&member));
     assert!(host.engine.preview.is_none());
     assert!(host.engine.preview_window.is_none());
 
     // 包根本身（BrowsingRoot）：真实文件，归档预览照常发起。
-    let root = file_selection(&archive, 16);
+    let root = file_selection(&archive);
     let _ = host.request_preview(None, Some(&root));
     assert!(matches!(
         &host.engine.preview,
@@ -129,51 +145,46 @@ fn inside_archive_member_is_silent_but_browsing_root_previews() {
 }
 
 #[test]
-fn oversized_file_is_rejected_with_error_window() {
+fn oversized_file_shows_the_file_card() {
     let mut host = host();
-    // 默认图片上限 100 MiB（preview_config 默认值），101 MiB 必超限。
-    let oversized = 101 * 1024 * 1024;
-    let selection = file_selection(Path::new("/tmp/big.png"), oversized);
-    let _ = host.request_preview(None, Some(&selection));
-    let Some(PreviewState::Error(message)) = &host.engine.preview else {
-        panic!("超限文件必须进入错误态");
-    };
-    assert!(message.contains("too large to preview"));
+    let limit = host.preferences.size_limits.image_bytes;
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/big.png"))));
+    // 先量：量完之前不开窗、不探测尺寸。
+    assert!(host.engine.preview_window.is_none());
+    finish_size_check(&mut host, limit + 1);
+    assert!(matches!(
+        &host.engine.preview,
+        Some(PreviewState::Loading(path)) if path == Path::new("/tmp/big.png")
+    ));
     assert!(host.engine.preview_window.is_some());
 }
 
 #[test]
-fn zero_limit_disables_size_guard() {
-    // 0 = 不限制（与历史行为相反）；判定源是会话偏好。
+fn only_types_with_a_size_limit_are_measured() {
     let mut host = host();
-    let oversized = 26 * 1024 * 1024;
-    let selection = file_selection(Path::new("/tmp/big.png"), oversized);
-    host.preferences.size_limits.image_bytes = 0;
-    assert!(host.reject_oversized_file_preview(&selection).is_none());
-    host.preferences.size_limits.image_bytes = 1024;
-    assert!(host.reject_oversized_file_preview(&selection).is_some());
-    // 文本按需读取，多大都不拦。
-    let text = file_selection(Path::new("/tmp/big.log"), u64::MAX / 2);
-    assert!(host.reject_oversized_file_preview(&text).is_none());
+    // 文本按需读取，没有上限，不量。
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/big.log"))));
+    assert_eq!(host.engine.size_check_generation, 0);
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/big.png"))));
+    assert_eq!(host.engine.size_check_generation, 1);
 }
 
 #[test]
-fn unpreviewable_type_shows_error_window() {
+fn unpreviewable_type_shows_the_file_card_not_an_error() {
     let mut host = host();
-    // 类型库按名字就能确定是非文本（共享库），门禁直接拒绝。
-    let selection = file_selection(Path::new("/tmp/libblob.so"), 16);
-    let _ = host.request_preview(None, Some(&selection));
-    let Some(PreviewState::Error(message)) = &host.engine.preview else {
-        panic!("不可预览类型必须进入错误态");
-    };
-    assert_eq!(message, "No preview available for this file type.");
+    // 类型库按名字就能确定是非文本（共享库），没有内容可预览。
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/libblob.so"))));
+    assert!(matches!(
+        &host.engine.preview,
+        Some(PreviewState::Loading(path)) if path == Path::new("/tmp/libblob.so")
+    ));
     assert!(host.engine.preview_window.is_some());
 }
 
 #[test]
 fn image_selection_waits_for_dimensions_before_window() {
     let mut host = host();
-    let selection = file_selection(Path::new("/tmp/photo.png"), 16);
+    let selection = file_selection(Path::new("/tmp/photo.png"));
     let _ = host.request_preview(None, Some(&selection));
     // 图片窗口按内容尺寸开启：尺寸探测回流前不开窗（主软件同款）。
     assert!(matches!(
@@ -186,7 +197,7 @@ fn image_selection_waits_for_dimensions_before_window() {
 #[test]
 fn audio_selection_uses_audio_profile_window() {
     let mut host = host();
-    let selection = file_selection(Path::new("/tmp/track.flac"), 16);
+    let selection = file_selection(Path::new("/tmp/track.flac"));
     let _ = host.request_preview(None, Some(&selection));
     assert!(matches!(
         host.engine.preview,
@@ -203,9 +214,9 @@ fn audio_selection_uses_audio_profile_window() {
 #[test]
 fn pinned_state_survives_session_switch() {
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     host.engine.preview_window_pinned = true;
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"))));
     assert!(host.engine.preview_window_pinned);
 }
 
@@ -213,7 +224,7 @@ fn pinned_state_survives_session_switch() {
 fn missing_preferences_database_falls_back_to_default_rules() {
     // host() 的库路径不存在：默认规则仍把 .txt 分类为文本预览。
     let mut host = host();
-    let selection = file_selection(Path::new("/tmp/notes.txt"), 16);
+    let selection = file_selection(Path::new("/tmp/notes.txt"));
     let _ = host.request_preview(None, Some(&selection));
     assert!(matches!(
         host.engine.preview,
@@ -238,15 +249,20 @@ fn session_preferences_drive_classification_and_limits() {
     )
     .is_some());
     host.preferences.size_limits.image_bytes = 10;
-    assert_eq!(host.file_size_limit_for(Path::new("/tmp/photo.png")), 10);
+    let limit_of = |path: &str| {
+        classify_preview_path(Path::new(path), &host.preferences.extension_rules)
+            .unwrap()
+            .size_limit(host.preferences.size_limits)
+    };
+    assert_eq!(limit_of("/tmp/photo.png"), 10);
     // 文本没有上限（0 = 不限制）。
-    assert_eq!(host.file_size_limit_for(Path::new("/tmp/notes.md")), 0);
+    assert_eq!(limit_of("/tmp/notes.md"), 0);
 }
 
 #[test]
 fn window_close_replaces_session_state() {
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let Some(preview_window) = host.engine.preview_window else {
         panic!("会话必须持有预览窗");
     };
@@ -260,7 +276,7 @@ fn window_close_replaces_session_state() {
 fn esc_close_clears_session_and_host_bookkeeping() {
     // Esc 分层的域内收尾：会话/请求窗全部复位。
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
     host.focused_window = Some(preview_window);
 
@@ -276,13 +292,13 @@ fn unfocused_close_honors_pinned_exception() {
     // 失焦自动关闭门禁：未钉住关闭，钉住保留（主软件
     // should_close_unfocused_window 同语义）。
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
 
     let _ = host.handle_window_unfocused(preview_window);
     assert!(host.engine.preview_window.is_none());
 
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
     host.engine.preview_window_pinned = true;
     let _ = host.handle_window_unfocused(preview_window);
@@ -297,7 +313,7 @@ fn resize_follows_pending_target_before_accepting_user_size() {
     // pending resize 匹配语义：未到目标尺寸时重发 resize 且不采纳
     // 当帧尺寸；匹配后清 pending 并采纳。
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
     let pending = host.engine.pending_preview_resize.unwrap();
 
@@ -327,7 +343,7 @@ fn resize_follows_pending_target_before_accepting_user_size() {
 #[test]
 fn pointer_tracking_is_scoped_to_the_preview_window() {
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
     let picker_window = window::Id::unique();
 
@@ -434,7 +450,8 @@ fn fake_cached(request: &ThumbnailRequest, width: u32, height: u32) -> CachedThu
 fn open_image_preview_loading(daemon: &mut PickerDaemon, window: window::Id, path: &Path) -> u64 {
     let _ = daemon
         .preview
-        .request_preview(Some(window), Some(&file_selection(path, 16)));
+        .request_preview(Some(window), Some(&file_selection(path)));
+    finish_size_check(&mut daemon.preview, 16);
     daemon.preview.engine.original_image_preview_generation
 }
 
@@ -649,7 +666,7 @@ fn sqlite_drag_start_uses_tracked_pointer_x() {
     // SQLite 表格列宽拖拽：起点横坐标来自宿主指针簿记（标准窗口
     // chrome 分支同样追踪）。
     let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"), 16)));
+    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
     // 窗口根部的指针记录器静默记下的位置。
     host.preview_window_pointer

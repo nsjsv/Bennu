@@ -176,11 +176,10 @@ impl super::PreviewEngine {
             return Task::none();
         }
         self.full_image_requested = true;
-        // 大小已在打开时查过，这里不再限；同一代际，换图或关掉时一起作废。
+        // 同一代际，换图或关掉时一起作废。
         original_image_preview_command(
             path.clone(),
             self.original_image_preview_generation,
-            0,
             DecodeBound::FULL,
             Some(raster_handle.clone()),
             self.original_image_preview_cancel

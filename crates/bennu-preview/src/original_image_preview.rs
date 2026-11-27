@@ -69,7 +69,6 @@ pub enum OriginalImagePreview {
 /// `bound`：按屏幕大小解（放大到超过它时再用 `DecodeBound::FULL` 解一次原图）。
 pub async fn load_original_image_preview(
     path: PathBuf,
-    max_file_bytes: u64,
     bound: DecodeBound,
     cancellation: CancellationToken,
     placeholder_handle: Option<iced_image::Handle>,
@@ -82,13 +81,7 @@ pub async fn load_original_image_preview(
     let error_path = path.clone();
     let decode_cancellation = cancellation.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        load_original_image_preview_blocking(
-            &path,
-            max_file_bytes,
-            bound,
-            &decode_cancellation,
-            placeholder_handle,
-        )
+        load_original_image_preview_blocking(&path, bound, &decode_cancellation, placeholder_handle)
     })
     .await
     .map_err(|error| {
@@ -100,7 +93,6 @@ pub async fn load_original_image_preview(
 
 fn load_original_image_preview_blocking(
     path: &Path,
-    max_file_bytes: u64,
     bound: DecodeBound,
     cancellation: &CancellationToken,
     placeholder_handle: Option<iced_image::Handle>,
@@ -108,10 +100,9 @@ fn load_original_image_preview_blocking(
     if cancellation.is_cancelled() {
         return Err(original_image_preview_cancelled(path));
     }
-    ensure_preview_file_size(path, max_file_bytes)?;
     // 名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
     let source = match file_core::media_by_name(path).image_kind() {
-        Some(ImageKind::Vector) => return load_svg_preview(path, max_file_bytes, cancellation),
+        Some(ImageKind::Vector) => return load_svg_preview(path, cancellation),
         Some(ImageKind::Raster(source)) => source,
         None => RasterSource::Picture,
     };
@@ -154,15 +145,10 @@ fn load_original_image_preview_blocking(
 
 fn load_svg_preview(
     path: &Path,
-    max_file_bytes: u64,
     cancellation: &CancellationToken,
 ) -> Result<OriginalImagePreview, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("could not read original image {path:?}: {error}"))?;
-    let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if max_file_bytes != 0 && byte_len > max_file_bytes {
-        return Err(preview_file_size_error(path, byte_len, max_file_bytes));
-    }
     let has_intrinsic_size = svg_has_intrinsic_pixel_size(&bytes);
     let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
         .map_err(|error| format!("could not parse original SVG {path:?}: {error}"))?;
@@ -207,25 +193,6 @@ fn original_image_preview_cancelled(path: &Path) -> String {
     format!("original image preview cancelled for {path:?}")
 }
 
-fn ensure_preview_file_size(path: &Path, max_file_bytes: u64) -> Result<(), String> {
-    if max_file_bytes == 0 {
-        return Ok(());
-    }
-    let byte_len = std::fs::metadata(path)
-        .map_err(|error| format!("could not inspect original image {path:?}: {error}"))?
-        .len();
-    if byte_len > max_file_bytes {
-        return Err(preview_file_size_error(path, byte_len, max_file_bytes));
-    }
-    Ok(())
-}
-
-fn preview_file_size_error(path: &Path, byte_len: u64, max_file_bytes: u64) -> String {
-    format!(
-        "Original image {path:?} is too large to preview ({byte_len} bytes; limit {max_file_bytes} bytes)"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -237,8 +204,6 @@ mod tests {
     use iced::advanced::svg::Data;
     use tempfile::tempdir;
 
-    const MAX_FILE_BYTES: u64 = 1024 * 1024;
-
     #[tokio::test]
     async fn loads_png_as_rgba_source_with_full_dimensions() {
         let directory = tempdir().unwrap();
@@ -249,15 +214,10 @@ mod tests {
             .save_with_format(&path, ::image::ImageFormat::Png)
             .unwrap();
 
-        let preview = load_original_image_preview(
-            path,
-            MAX_FILE_BYTES,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap();
+        let preview =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .unwrap();
         let OriginalImagePreview::Raster {
             raster_handle,
             placeholder_handle,
@@ -295,7 +255,6 @@ mod tests {
 
         let preview = load_original_image_preview(
             path,
-            MAX_FILE_BYTES,
             DecodeBound::FULL,
             CancellationToken::new(),
             Some(placeholder_handle),
@@ -321,15 +280,10 @@ mod tests {
             .save_with_format(&path, ::image::ImageFormat::Jpeg)
             .unwrap();
 
-        let preview = load_original_image_preview(
-            path,
-            MAX_FILE_BYTES,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap();
+        let preview =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .unwrap();
         let OriginalImagePreview::Raster { width, height, .. } = preview else {
             panic!("JPEG must load as a raster preview");
         };
@@ -346,15 +300,10 @@ mod tests {
         )
         .unwrap();
 
-        let preview = load_original_image_preview(
-            path,
-            MAX_FILE_BYTES,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap();
+        let preview =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .unwrap();
         let OriginalImagePreview::Svg {
             handle,
             width,
@@ -376,7 +325,6 @@ mod tests {
         .unwrap();
         let no_size = load_original_image_preview(
             no_size_path,
-            MAX_FILE_BYTES,
             DecodeBound::FULL,
             CancellationToken::new(),
             None,
@@ -398,15 +346,10 @@ mod tests {
         let path = directory.path().join("rotated.jpg");
         write_exif_rotated_jpeg(&path, 4, 2);
 
-        let preview = load_original_image_preview(
-            path,
-            MAX_FILE_BYTES,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap();
+        let preview =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .unwrap();
         let OriginalImagePreview::Raster {
             placeholder_handle,
             width,
@@ -433,15 +376,10 @@ mod tests {
         let path = directory.path().join("broken.png");
         std::fs::write(&path, b"not an image").unwrap();
 
-        let error = load_original_image_preview(
-            path,
-            MAX_FILE_BYTES,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .expect_err("invalid image must fail");
+        let error =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .expect_err("invalid image must fail");
         assert!(error.contains("original image"));
     }
 
@@ -471,15 +409,10 @@ mod tests {
             .expect("truncated payload must retain a valid PNG header");
         assert_eq!(decoder.dimensions(), (32, 32));
 
-        let error = load_original_image_preview(
-            path,
-            MAX_FILE_BYTES,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .expect_err("truncated pixel data must fail before reaching the renderer");
+        let error =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .expect_err("truncated pixel data must fail before reaching the renderer");
 
         assert!(error.contains("could not decode original image"));
     }
@@ -491,7 +424,6 @@ mod tests {
 
         let error = load_original_image_preview(
             PathBuf::from("/workspace/photo.png"),
-            MAX_FILE_BYTES,
             DecodeBound::FULL,
             cancellation,
             None,
@@ -500,28 +432,6 @@ mod tests {
         .expect_err("cancelled original image load must stop");
 
         assert!(error.contains("cancelled"));
-    }
-
-    #[tokio::test]
-    async fn rejects_source_over_preview_file_limit() {
-        let directory = tempdir().unwrap();
-        let path = directory.path().join("large.png");
-        let source = ::image::RgbaImage::from_pixel(8, 8, ::image::Rgba([1, 2, 3, 255]));
-        source
-            .save_with_format(&path, ::image::ImageFormat::Png)
-            .unwrap();
-        let source_len = std::fs::metadata(&path).unwrap().len();
-
-        let error = load_original_image_preview(
-            path,
-            source_len - 1,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .expect_err("source over the configured limit must fail");
-        assert!(error.contains("too large to preview"));
     }
 
     #[tokio::test]
@@ -538,17 +448,11 @@ mod tests {
             .save_with_format(&path, ::image::ImageFormat::Png)
             .unwrap();
         drop(source);
-        let source_len = std::fs::metadata(&path).unwrap().len();
 
-        let preview = load_original_image_preview(
-            path,
-            source_len,
-            DecodeBound::FULL,
-            CancellationToken::new(),
-            None,
-        )
-        .await
-        .expect("a real 183 MiB decoded RGBA image must pass the decoder budget");
+        let preview =
+            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
+                .await
+                .expect("a real 183 MiB decoded RGBA image must pass the decoder budget");
         let OriginalImagePreview::Raster {
             raster_handle,
             placeholder_handle,

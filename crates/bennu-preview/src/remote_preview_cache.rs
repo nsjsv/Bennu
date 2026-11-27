@@ -12,8 +12,6 @@ use file_core::{
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
-use crate::preview_loading::file_too_large_to_preview;
-
 const NETWORK_PREVIEW_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// 磁盘侧容量预算：缓存总量不允许越过该值，防止长期使用无限膨胀。
 const NETWORK_PREVIEW_CACHE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
@@ -22,21 +20,14 @@ const NETWORK_PREVIEW_CACHE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 pub struct RemotePreviewCacheRequest {
     pub source_path: PathBuf,
     pub cache_dir: PathBuf,
-    pub max_file_bytes: u64,
     pub cancel: CancellationToken,
 }
 
 impl RemotePreviewCacheRequest {
-    pub fn new(
-        source_path: PathBuf,
-        cache_dir: PathBuf,
-        max_file_bytes: u64,
-        cancel: CancellationToken,
-    ) -> Self {
+    pub fn new(source_path: PathBuf, cache_dir: PathBuf, cancel: CancellationToken) -> Self {
         Self {
             source_path,
             cache_dir,
-            max_file_bytes,
             cancel,
         }
     }
@@ -86,12 +77,6 @@ pub async fn cache_remote_preview_file(
         return Err(format!(
             "remote preview source is not a regular file: {:?}",
             request.source_path
-        ));
-    }
-    if request.max_file_bytes != 0 && source_metadata.len() > request.max_file_bytes {
-        return Err(file_too_large_to_preview(
-            source_metadata.len(),
-            request.max_file_bytes,
         ));
     }
 
@@ -372,45 +357,16 @@ mod tests {
         assert!(!entry.exists());
     }
 
-    #[tokio::test]
-    async fn cache_remote_preview_file_rejects_source_over_limit_before_copy() {
-        let temp_dir = tempdir().expect("temp dir");
-        let source = temp_dir.path().join("remote.txt");
-        let cache_dir = temp_dir.path().join("cache");
-        tokio::fs::write(&source, b"remote")
-            .await
-            .expect("write source");
-
-        let error = cache_once_with_limit(&source, &cache_dir, 3)
-            .await
-            .expect_err("oversized preview");
-        let mut entries = tokio::fs::read_dir(&cache_dir)
-            .await
-            .expect("read cache dir");
-
-        assert!(error.contains("File is too large to preview"));
-        assert!(entries.next_entry().await.expect("cache entry").is_none());
-    }
-
     async fn cache_once(source: &Path, cache_dir: &Path) -> PathBuf {
-        cache_once_with_limit(source, cache_dir, u64::MAX)
-            .await
-            .expect("cache preview")
-    }
-
-    async fn cache_once_with_limit(
-        source: &Path,
-        cache_dir: &Path,
-        max_file_bytes: u64,
-    ) -> Result<PathBuf, String> {
         let (progress, _receiver) = mpsc::unbounded_channel();
         let request = RemotePreviewCacheRequest::new(
             source.to_path_buf(),
             cache_dir.to_path_buf(),
-            max_file_bytes,
             CancellationToken::new(),
         );
-        cache_remote_preview_file(request, progress).await
+        cache_remote_preview_file(request, progress)
+            .await
+            .expect("cache preview")
     }
 
     /// 清理失败不拦预览，但要留下日志事件。

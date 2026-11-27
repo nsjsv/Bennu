@@ -17,6 +17,7 @@ use crate::animated_image_preview_panel::animated_image_preview_panel;
 use crate::audio_preview_panel::{audio_preview_panel, AudioPanelInput};
 use crate::document_preview_panel::document_preview_panel;
 use crate::engine::SqlitePreviewState;
+use crate::file_facts_panel::file_facts_panel;
 use crate::image_preview_panel::image_preview_panel;
 use crate::loading_hint::loading_hint;
 use crate::media_keys::{image_keys, media_keys};
@@ -203,6 +204,7 @@ where
             media_settings,
             size,
         }),
+        PreviewState::Ready(PreviewContent::FileFacts(facts)) => file_facts_panel(facts),
         PreviewState::Ready(PreviewContent::ToolRequired { tool, .. }) => {
             tool_required_panel(*tool)
         }

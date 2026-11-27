@@ -95,7 +95,7 @@ async fn convert_office_document_in_workspace(
     let Some(_permit) = acquire_office_conversion_permit(request).await? else {
         return Ok(None);
     };
-    // 等待全局转换许可期间源文件可能增长，因此必须在 spawn 前重新执行同一预算边界。
+    // 等待全局转换许可期间源文件可能被删掉或换成别的东西，spawn 前再确认一次。
     if validate_document_source(request, format).await?.is_none() {
         return Ok(None);
     }

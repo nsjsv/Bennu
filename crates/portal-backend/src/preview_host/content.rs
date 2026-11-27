@@ -12,7 +12,9 @@ use iced::Task;
 
 use bennu_preview::commands::preview::original_image_preview_command;
 use bennu_preview::document_preview::DocumentPreviewMessage;
-use bennu_preview::engine::{image_preview_size_from_dimensions, PendingPreviewThumbnailDisplay};
+use bennu_preview::engine::{
+    image_preview_size_from_dimensions, PendingPreviewThumbnailDisplay, SizeCheck,
+};
 use bennu_preview::original_image_preview::{ImageProbe, ImageProbeError};
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use bennu_preview::preview_message::PreviewMessage;
@@ -189,10 +191,9 @@ impl PreviewHost {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                let max_file_bytes = host.file_size_limit_for(&path);
                 return host
                     .engine
-                    .start_animated_image_preview(path, max_file_bytes)
+                    .start_animated_image_preview(path)
                     .map(Message::Preview);
             }
             Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
@@ -225,7 +226,6 @@ impl PreviewHost {
             .original_image_preview_cancel
             .clone()
             .expect("image preview generation must own cancellation");
-        let max_file_bytes = host.preferences.size_limits.image_bytes;
         let bound = host.engine.image_decode_bound();
         let preview_edge =
             preview_thumbnail_edge_for_size(image_preview_size_from_dimensions(width, height));
@@ -233,7 +233,6 @@ impl PreviewHost {
             original_image_preview_command(
                 path.clone(),
                 generation,
-                max_file_bytes,
                 bound,
                 placeholder,
                 cancellation.clone(),
@@ -310,6 +309,16 @@ impl PreviewHost {
         message: PreviewMessage,
     ) -> Task<PreviewMessage> {
         match message {
+            PreviewMessage::FileSizeMeasured(measured) => {
+                match self.engine.accept_file_size(measured) {
+                    None => Task::none(),
+                    Some(SizeCheck::TooLarge(task)) => task,
+                    Some(SizeCheck::Fits {
+                        path,
+                        classification,
+                    }) => self.start_classified_preview(path, classification),
+                }
+            }
             PreviewMessage::PreviewLoaded(path, outcome) => {
                 let (_, task) = self.engine.accept_preview(
                     path,

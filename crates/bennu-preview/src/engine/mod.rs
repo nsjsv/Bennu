@@ -67,6 +67,8 @@ pub struct PreviewEngine {
     /// 加载下一张图时垫着的上一张，连同它垫给的是哪个路径（只在加载那张时显示）。
     pub(crate) loading_backdrop: Option<(std::path::PathBuf, crate::preview::ImagePreviewContent)>,
     pub remote_preview_download_generation: u64,
+    /// 最近一次大小关的号（`size_check`）。
+    pub size_check_generation: u64,
     pub text_preview_generation: u64,
     /// 文件夹预览会话的代号：读目录、监视的回流带着它，旧会话的丢弃。
     pub folder_preview_generation: u64,
@@ -166,6 +168,7 @@ impl PreviewEngine {
             image_info: None,
             loading_backdrop: None,
             remote_preview_download_generation: 0,
+            size_check_generation: 0,
             text_preview_generation: 0,
             folder_preview_generation: 0,
             sqlite_preview: None,
@@ -204,13 +207,27 @@ impl PreviewEngine {
         kind: file_core::FileKind,
         rules: PreviewExtensionRules,
         options: file_core::ScanOptions,
-        max_file_bytes: u64,
     ) -> Task<PreviewMessage> {
         let (task, handle) =
-            crate::commands::preview::preview_command(path, kind, rules, options, max_file_bytes)
-                .abortable();
+            crate::commands::preview::preview_command(path, kind, rules, options).abortable();
         self.preview_load = Some(handle.abort_on_drop());
         task
+    }
+
+    /// 没有内容可预览（类型不支持、超过大小上限、特殊条目、读不了的文件夹）：显示文件卡片。
+    /// 独立窗口会话开普通窗口，面板会话不开。
+    pub fn show_file_facts(
+        &mut self,
+        path: std::path::PathBuf,
+        kind: file_core::FileKind,
+    ) -> Task<PreviewMessage> {
+        let window_command =
+            self.preview_window_presentation_command(PreviewWindowProfile::Regular);
+        self.clear_preview();
+        self.preview = Some(PreviewState::Loading(path.clone()));
+        let (task, handle) = crate::commands::preview::file_facts_command(path, kind).abortable();
+        self.preview_load = Some(handle.abort_on_drop());
+        Task::batch([window_command, task])
     }
 
     /// 处理只依赖引擎自身状态的 [`PreviewMessage`] 变体。需要宿主参数
@@ -385,6 +402,7 @@ mod pointer;
 mod remote_cache;
 mod session;
 mod session_handoff;
+mod size_check;
 mod sqlite;
 #[cfg(test)]
 mod test_support;
@@ -401,6 +419,7 @@ pub use media::{audio_preview_tick_subscription, video_preview_tick_subscription
 pub use original_image::PendingPreviewThumbnailDisplay;
 pub use pointer::PointerInterest;
 pub use remote_cache::RemotePreviewCacheCompletion;
+pub use size_check::{FileSizeMeasured, SizeCheck};
 pub use sqlite::{SqlitePreviewState, SqliteTablesResizeDrag, SQLITE_DEFAULT_TABLES_WIDTH};
 pub use windows::{
     animated_image_preview_size_from_dimensions, clamp_preview_size_to_minimum,

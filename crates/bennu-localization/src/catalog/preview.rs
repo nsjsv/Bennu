@@ -7,11 +7,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Select an item to preview", "请选择一个项目进行预览"),
     ("Select a file and press Space to load preview", "选择一个文件并按空格键加载预览"),
     ("Loading preview...", "正在加载预览..."),
-    ("No preview available for this file type.", "无法预览此文件类型。"),
-    (
-        "File is too large to preview (%1). Maximum preview size is %2.",
-        "文件过大，无法预览（%1）。最大预览大小为 %2。",
-    ),
     (
         "Preview is only available for directories, archives, audio files, images, and text files",
         "仅支持预览目录、归档、音频、图像和文本文件",

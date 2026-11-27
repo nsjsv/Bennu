@@ -109,7 +109,6 @@ mod tests {
             Some(&crate::preview_host::PreviewSelection {
                 path: "/tmp/a.txt".into(),
                 kind: file_core::FileKind::File,
-                file_bytes: 16,
                 on_network: false,
             }),
         );

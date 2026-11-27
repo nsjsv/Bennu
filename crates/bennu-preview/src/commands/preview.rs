@@ -20,7 +20,7 @@ use crate::preview::{
     RemotePreviewCacheProgress, VideoPreviewFrame,
 };
 use crate::preview_config::PreviewExtensionRules;
-use crate::preview_loading::load_preview;
+use crate::preview_loading::{load_file_facts, load_preview};
 use crate::preview_message::PreviewMessage;
 use crate::remote_preview_cache::{cache_remote_preview_file, RemotePreviewCacheRequest};
 use crate::video_preview::{load_video_still, FramePlan, SeekPrecision};
@@ -33,13 +33,19 @@ pub fn preview_command(
     kind: FileKind,
     rules: PreviewExtensionRules,
     options: ScanOptions,
-    max_file_bytes: u64,
 ) -> Task<PreviewMessage> {
     let preview_path = path.clone();
     Task::perform(
-        async move { load_preview(path, kind, &rules, options, max_file_bytes).await },
+        async move { load_preview(path, kind, &rules, options).await },
         move |preview_outcome| PreviewMessage::PreviewLoaded(preview_path.clone(), preview_outcome),
     )
+}
+
+pub fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage> {
+    let preview_path = path.clone();
+    Task::perform(load_file_facts(path, kind), move |preview_outcome| {
+        PreviewMessage::PreviewLoaded(preview_path.clone(), preview_outcome)
+    })
 }
 
 /// 右侧面板信息区元数据:符号链接本身不展开(与属性窗口一致),
@@ -48,11 +54,9 @@ pub fn remote_preview_cache_command(
     source_path: PathBuf,
     generation: u64,
     cache_dir: PathBuf,
-    max_file_bytes: u64,
     cancel: CancellationToken,
 ) -> Task<PreviewMessage> {
-    let request =
-        RemotePreviewCacheRequest::new(source_path.clone(), cache_dir, max_file_bytes, cancel);
+    let request = RemotePreviewCacheRequest::new(source_path.clone(), cache_dir, cancel);
     Task::stream(iced::stream::channel(
         NETWORK_PREVIEW_CACHE_CHANNEL_SIZE,
         async move |mut output| {
@@ -119,20 +123,13 @@ pub fn image_preview_dimensions_command(path: PathBuf, generation: u64) -> Task<
 pub fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
-    max_file_bytes: u64,
     bound: DecodeBound,
     placeholder_handle: Option<iced::widget::image::Handle>,
     cancellation: CancellationToken,
 ) -> Task<PreviewMessage> {
     let image_path = path.clone();
     Task::perform(
-        load_original_image_preview(
-            path,
-            max_file_bytes,
-            bound,
-            cancellation,
-            placeholder_handle,
-        ),
+        load_original_image_preview(path, bound, cancellation, placeholder_handle),
         move |outcome| {
             PreviewMessage::OriginalImagePreviewLoaded(image_path.clone(), generation, outcome)
         },
@@ -202,14 +199,10 @@ async fn send_remote_preview_progress(
         .await;
 }
 
-pub fn animated_image_preview_command(
-    path: PathBuf,
-    generation: u64,
-    max_file_bytes: u64,
-) -> Task<PreviewMessage> {
+pub fn animated_image_preview_command(path: PathBuf, generation: u64) -> Task<PreviewMessage> {
     let image_path = path.clone();
     Task::perform(
-        load_animated_image_preview(path, generation, max_file_bytes),
+        load_animated_image_preview(path, generation),
         move |preview_outcome| {
             PreviewMessage::AnimatedImagePreviewLoaded(
                 image_path.clone(),

@@ -1,8 +1,7 @@
 //! 远程预览缓存下载状态机：自 app-ui 的 preview_state/remote_cache.rs
 //! 迁入（impl FileBrowser → impl PreviewEngine，逐字节保真；下载命令
 //! 直连本 crate 命令层）。缓存命中后的本地打开入口归宿主（分类/门禁/
-//! 会话保存是宿主语义），经完成结论回传；大小上限由宿主实时读取
-//! user_config 后传入（引擎配置快照只随持久化刷新）。
+//! 会话保存是宿主语义），经完成结论回传；大小上限在下载前已由大小关判断过。
 
 use std::path::PathBuf;
 
@@ -25,11 +24,7 @@ pub enum RemotePreviewCacheCompletion {
 }
 
 impl super::PreviewEngine {
-    pub fn start_remote_preview_download(
-        &mut self,
-        source_path: PathBuf,
-        max_file_bytes: u64,
-    ) -> Task<PreviewMessage> {
+    pub fn start_remote_preview_download(&mut self, source_path: PathBuf) -> Task<PreviewMessage> {
         let window_command =
             self.preview_window_presentation_command(PreviewWindowProfile::Regular);
         self.clear_preview();
@@ -49,7 +44,6 @@ impl super::PreviewEngine {
                 source_path,
                 generation,
                 default_remote_preview_cache_dir(),
-                max_file_bytes,
                 cancel,
             ),
         ])

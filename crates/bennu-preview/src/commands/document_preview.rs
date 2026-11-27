@@ -18,7 +18,6 @@ use crate::document_preview::{
     DocumentPrepareOutcome, DocumentPrepareRequest, DocumentPreviewFormat, DocumentPreviewMessage,
     DocumentPreviewWorkspace, DocumentScaleAxis, OfficeDocumentFormat, PreparedDocumentPreview,
 };
-use crate::preview_loading::file_too_large_to_preview;
 use crate::preview_message::PreviewMessage;
 
 const PDFINFO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -147,12 +146,6 @@ pub(super) async fn validate_document_source(
             DocumentPreviewFormat::Pdf => tr!("PDF preview source is not a regular file"),
             DocumentPreviewFormat::Office(_) => tr!("Office preview source is not a regular file"),
         });
-    }
-    if request.max_file_bytes != 0 && metadata.len() > request.max_file_bytes {
-        return Err(file_too_large_to_preview(
-            metadata.len(),
-            request.max_file_bytes,
-        ));
     }
     Ok(Some(metadata))
 }

@@ -299,7 +299,7 @@ async fn nonzero_libreoffice_does_not_fall_back_to_soffice() {
 }
 
 #[tokio::test]
-async fn waiting_cancellation_and_post_wait_size_check_never_spawn_a_child() {
+async fn waiting_cancellation_never_spawns_a_child() {
     let directory = tempdir().unwrap();
     let holding_dir = directory.path().join("first");
     tokio::fs::create_dir(&holding_dir).await.unwrap();
@@ -341,50 +341,6 @@ async fn waiting_cancellation_and_post_wait_size_check_never_spawn_a_child() {
     assert!(waiting.await.unwrap().unwrap().is_none());
     assert!(!cancelled_marker.exists());
     let _ = first.await.unwrap();
-
-    let second_holding_dir = directory.path().join("second");
-    tokio::fs::create_dir(&second_holding_dir).await.unwrap();
-    let second_holding_source = create_source(&second_holding_dir, "holding.docx").await;
-    let second_holding_marker =
-        PathBuf::from(format!("{}.started", second_holding_source.display()));
-    let holding_request = office_request(second_holding_source, 1024);
-    let holding_workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
-    let programs = fake_office_programs();
-    let holder = tokio::spawn(async move {
-        convert_office_document_in_workspace(
-            &holding_request,
-            DocumentPreviewFormat::Office(OfficeDocumentFormat::Docx),
-            &holding_workspace,
-            &programs,
-            OfficeConversionLimits::default(),
-        )
-        .await
-    });
-    wait_for_path(&second_holding_marker).await;
-
-    let growing_source = create_source(directory.path(), "growing.docx").await;
-    let growing_marker = PathBuf::from(format!("{}.started", growing_source.display()));
-    let growing_request = office_request(growing_source.clone(), 32);
-    let growing_workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
-    let programs = fake_office_programs();
-    let growing = tokio::spawn(async move {
-        convert_office_document_in_workspace(
-            &growing_request,
-            DocumentPreviewFormat::Office(OfficeDocumentFormat::Docx),
-            &growing_workspace,
-            &programs,
-            OfficeConversionLimits::default(),
-        )
-        .await
-    });
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    tokio::fs::write(&growing_source, vec![0_u8; 64])
-        .await
-        .unwrap();
-    let _ = holder.await.unwrap();
-    let error = growing.await.unwrap().expect_err("post-wait size check");
-    assert!(error.contains("File is too large to preview"));
-    assert!(!growing_marker.exists());
 }
 
 #[tokio::test]
@@ -609,25 +565,6 @@ async fn missing_libreoffice_is_reported_before_poppler_is_considered() {
     };
     assert_eq!(error, libreoffice_missing());
     assert!(!error.contains("Poppler"));
-}
-
-#[tokio::test]
-async fn oversized_office_source_is_rejected_before_libreoffice_starts() {
-    let directory = tempdir().unwrap();
-    let source = create_source(directory.path(), "oversized-source.docx").await;
-    tokio::fs::write(&source, vec![0_u8; 64]).await.unwrap();
-    let marker = PathBuf::from(format!("{}.started", source.display()));
-    let programs = DocumentPrograms {
-        poppler: PopplerPrograms::default(),
-        office: fake_office_programs(),
-    };
-
-    let outcome = prepare_document_with_programs(office_request(source, 32), programs).await;
-    let DocumentPrepareOutcome::Failed(_, error) = outcome else {
-        panic!("expected source budget failure");
-    };
-    assert!(error.contains("File is too large to preview"));
-    assert!(!marker.exists());
 }
 
 #[test]

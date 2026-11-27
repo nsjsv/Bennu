@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bennu_localization::tr;
+use bennu_localization::{format_file_size, tr};
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkMountState,
     StorageDevice, StorageDeviceAccess, StorageDeviceId, StorageDeviceMountState,
@@ -86,6 +86,23 @@ impl SidebarDeviceEntry {
 
     pub fn is_mounted(&self) -> bool {
         self.primary_mount_path().is_some()
+    }
+
+    /// 悬停提示里名字下面那行：挂载点，或者「已锁定 · 64 MiB」「未挂载 · 1 TB」。
+    pub fn status_text(&self) -> String {
+        if self.is_mounted() {
+            return self.detail.clone().unwrap_or_else(|| tr!("Mounted"));
+        }
+        let state = if self.locked {
+            tr!("Locked")
+        } else {
+            tr!("Not mounted")
+        };
+        if self.size_bytes > 0 {
+            format!("{state} · {}", format_file_size(self.size_bytes))
+        } else {
+            state
+        }
     }
 
     pub fn available_actions(&self) -> Vec<SidebarDeviceAction> {
@@ -177,6 +194,16 @@ impl SidebarNetworkConnectionEntry {
         }
     }
 
+    /// 悬停提示里名字下面那行：挂载点或连接状态。
+    pub fn status_text(&self) -> String {
+        match &self.state {
+            NetworkMountState::Disconnected => tr!("Not connected"),
+            NetworkMountState::Connecting => tr!("Connecting..."),
+            NetworkMountState::Mounted(path) => path.to_string_lossy().into_owned(),
+            NetworkMountState::Error(_) => tr!("Connection error"),
+        }
+    }
+
     pub fn available_actions(&self) -> Vec<SidebarNetworkConnectionAction> {
         match &self.state {
             NetworkMountState::Mounted(_) => vec![
@@ -260,6 +287,23 @@ mod tests {
         assert_eq!(
             device("plain", Vec::new()).available_actions(),
             [SidebarDeviceAction::Mount]
+        );
+    }
+
+    #[test]
+    fn device_status_says_where_it_is_mounted_or_why_it_is_not_open() {
+        let mut mounted = device("disk", vec![PathBuf::from("/run/media/user/disk")]);
+        mounted.detail = Some("/run/media/user/disk".to_owned());
+        let mut locked = device("luks", Vec::new());
+        locked.locked = true;
+        locked.size_bytes = 64 << 20;
+
+        assert_eq!(mounted.status_text(), "/run/media/user/disk");
+        assert!(locked.status_text().contains(&format_file_size(64 << 20)));
+        assert_ne!(
+            locked.status_text(),
+            device("plain", Vec::new()).status_text(),
+            "locked and merely unmounted read differently"
         );
     }
 

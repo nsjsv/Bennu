@@ -2,7 +2,8 @@ use iced::widget::{svg, Svg};
 use iced::{Length, Theme};
 
 use crate::styles::{
-    icon_svg_style, on_accent_icon_svg_style, selected_icon_svg_style, warning_icon_svg_style,
+    icon_svg_style, muted_icon_svg_style, on_accent_icon_svg_style, selected_icon_svg_style,
+    warning_icon_svg_style,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +251,8 @@ impl IconSymbol {
 #[derive(Debug, Clone, Copy)]
 pub enum IconTone {
     Normal,
+    /// 用不了、没接上的东西：没挂载的盘、没连接的网络位置。
+    Muted,
     /// 选中的文件行这类强调色淡底上。
     Selected,
     Warning,
@@ -261,6 +264,7 @@ pub enum IconTone {
 pub fn icon_tone_style(tone: IconTone) -> fn(&Theme, svg::Status) -> svg::Style {
     match tone {
         IconTone::Normal => icon_svg_style(),
+        IconTone::Muted => muted_icon_svg_style(),
         IconTone::Selected => selected_icon_svg_style(),
         IconTone::Warning => warning_icon_svg_style(),
         IconTone::OnAccent => on_accent_icon_svg_style(),

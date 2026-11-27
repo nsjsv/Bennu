@@ -104,7 +104,7 @@ fn toolbar_segment_button(
 ) -> Button<'static, Message> {
     let interaction = match tone {
         IconTone::Selected | IconTone::OnAccent => SegmentedButtonTone::Selected,
-        IconTone::Normal | IconTone::Warning => SegmentedButtonTone::Normal,
+        IconTone::Normal | IconTone::Muted | IconTone::Warning => SegmentedButtonTone::Normal,
     };
     segmented_button(themed_icon(icon, tone, icon_size), interaction, message)
 }

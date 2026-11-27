@@ -59,12 +59,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Connection error", "连接错误"),
     ("Mounted", "已挂载"),
     ("Not mounted", "未挂载"),
-    ("Not mounted · %1", "未挂载 · %1"),
     // 加密分区
     ("Unlock", "解锁"),
     ("Unlock %1", "解锁 %1"),
     ("Locked", "已锁定"),
-    ("Locked · %1", "已锁定 · %1"),
     (
         "This drive is encrypted. Enter its password to unlock it.",
         "这个盘是加密的，输入密码解锁。",

@@ -1,6 +1,4 @@
-use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, stack, Column, Row, Space,
-};
+use iced::widget::{button, container, mouse_area, row, scrollable, stack, Column, Row, Space};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
@@ -13,7 +11,6 @@ use crate::appearance::{
 use crate::config::FavoriteTransferDevice;
 use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
-use crate::formatting::format_file_size;
 use crate::model::{
     BrowserLocation, FileDropTarget, Message, ScrollbarRegion, SidebarBookmarkDropSlot,
     SidebarLocation,
@@ -23,13 +20,17 @@ use crate::sidebar_devices::SidebarDeviceEntry;
 use bennu_preview::panel_text::readable_text;
 use bennu_sidebar::SidebarLocationKind;
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::measured_text::measured_middle_ellipsized_text_with_hint;
+use bennu_theme::measured_text::{
+    measured_middle_ellipsized_text, measured_middle_ellipsized_text_with_hint,
+};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
+use bennu_theme::styles::muted_text_color;
 use iced::alignment::Vertical;
+use iced::widget::tooltip::Position as TooltipPosition;
 
 use super::local_send_tiles::device_icon;
 use super::{tab_motion, themed_icon, IconTone, MENU_ICON_SIZE};
-use bennu_theme::controls::{full_name_bubble, icon_button, icon_button_style};
+use bennu_theme::controls::{full_name_bubble, icon_button, icon_button_style, spinner, tooltip};
 use bennu_theme::typography::{BODY_SIZE, BOLD, CAPTION_SIZE};
 
 /// 位置行图标。侧边栏数据 crate 不依赖图标词汇，映射由两个宿主的视图各持一份
@@ -699,73 +700,67 @@ fn sidebar_device_label(
     device: &SidebarDeviceEntry,
     pending: bool,
     tone: IconTone,
-) -> Row<'static, Message> {
-    let detail = sidebar_device_detail(device, pending);
+) -> Element<'static, Message> {
     let icon = if device.locked {
         IconSymbol::Lock
     } else {
         IconSymbol::HardDrive
     };
-    row![
-        themed_icon(icon, tone, MENU_ICON_SIZE),
-        column![
-            ellipsized_with_full_text(device.label.clone(), BODY_SIZE),
-            ellipsized_with_full_text(detail, CAPTION_SIZE)
-        ]
-        .spacing(1)
-        .width(Length::Fill)
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
+    sidebar_status_label(
+        icon,
+        device.label.clone(),
+        device.status_text(),
+        device.is_mounted(),
+        pending,
+        tone,
+    )
 }
 
 fn sidebar_network_connection_label(
     connection: &SidebarNetworkConnectionEntry,
     pending: bool,
     tone: IconTone,
-) -> Row<'static, Message> {
-    let detail = sidebar_network_connection_detail(connection, pending);
-    row![
-        themed_icon(IconSymbol::Link, tone, MENU_ICON_SIZE),
-        column![
-            ellipsized_with_full_text(connection.label(), BODY_SIZE),
-            ellipsized_with_full_text(detail, CAPTION_SIZE)
-        ]
-        .spacing(1)
-        .width(Length::Fill)
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
+) -> Element<'static, Message> {
+    sidebar_status_label(
+        IconSymbol::Link,
+        connection.label(),
+        connection.status_text(),
+        connection.mount_path().is_some(),
+        pending,
+        tone,
+    )
 }
 
-fn sidebar_network_connection_detail(
-    connection: &SidebarNetworkConnectionEntry,
+/// 设备、网络位置这类有状态的行：和别的行一样只有一行名字。没挂载、没连接的整行变灰；
+/// 正在挂载、连接、解锁时图标换成转圈；挂载点、大小、状态放在悬停提示里名字下面。
+fn sidebar_status_label(
+    icon: IconSymbol,
+    label: String,
+    status: String,
+    available: bool,
     pending: bool,
-) -> String {
-    if pending {
-        tr!("Working...")
+    tone: IconTone,
+) -> Element<'static, Message> {
+    let status = if pending { tr!("Working...") } else { status };
+    let icon: Element<'static, Message> = if pending {
+        spinner(MENU_ICON_SIZE)
+    } else if available {
+        themed_icon(icon, tone, MENU_ICON_SIZE).into()
     } else {
-        match &connection.state {
-            desktop_linux::NetworkMountState::Disconnected => tr!("Not connected"),
-            desktop_linux::NetworkMountState::Connecting => tr!("Connecting..."),
-            desktop_linux::NetworkMountState::Mounted(path) => path.to_string_lossy().into_owned(),
-            desktop_linux::NetworkMountState::Error(_) => tr!("Connection error"),
-        }
+        themed_icon(icon, IconTone::Muted, MENU_ICON_SIZE).into()
+    };
+    let mut name = container(measured_middle_ellipsized_text(label.clone(), BODY_SIZE));
+    if !available {
+        name = name.style(|theme| container::Style {
+            text_color: Some(muted_text_color(theme)),
+            ..container::Style::default()
+        });
     }
-}
-
-fn sidebar_device_detail(device: &SidebarDeviceEntry, pending: bool) -> String {
-    if pending {
-        tr!("Working...")
-    } else if device.locked && device.size_bytes > 0 {
-        tr!("Locked · %1", format_file_size(device.size_bytes))
-    } else if device.locked {
-        tr!("Locked")
-    } else if device.is_mounted() {
-        device.detail.clone().unwrap_or_else(|| tr!("Mounted"))
-    } else if device.size_bytes > 0 {
-        tr!("Not mounted · %1", format_file_size(device.size_bytes))
-    } else {
-        tr!("Not mounted")
-    }
+    tooltip(
+        row![icon, name]
+            .spacing(SIDEBAR_LABEL_SPACING)
+            .align_y(Alignment::Center),
+        full_name_bubble(format!("{label}\n{status}")),
+        TooltipPosition::Bottom,
+    )
 }

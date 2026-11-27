@@ -3,19 +3,20 @@
 //! （portal 视觉词汇契约：禁本地配色）。滚动遵守接线契约：widget id
 //! 按请求路径命名空间（`SessionScrollRegion::Sidebar`）。
 
-use bennu_preview::formatting::format_file_size;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
     SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
 };
+use bennu_theme::controls::{full_name_bubble, spinner, tooltip};
 use bennu_theme::icons::{icon_tone_style, IconSymbol, IconTone};
 use bennu_theme::measured_text::measured_middle_ellipsized_text;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::{
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, error_notification_style,
-    hovered_sidebar_item_style, selected_sidebar_item_style,
+    hovered_sidebar_item_style, muted_text_color, selected_sidebar_item_style,
 };
 use desktop_linux::NetworkMountState;
+use iced::widget::tooltip::Position as TooltipPosition;
 use iced::widget::{column, container, mouse_area, row, scrollable, Space};
 use iced::{alignment, Element, Length, Theme};
 
@@ -24,7 +25,7 @@ use crate::picker_session::{PickerSession, SessionMessage, SessionScrollRegion, 
 
 use super::readable_label;
 use crate::picker_session::PickerLocation;
-use bennu_theme::typography::{BODY_SIZE, CAPTION_SIZE};
+use bennu_theme::typography::BODY_SIZE;
 
 /// 行图标尺寸（与主软件 MENU_ICON_SIZE 同值）。
 const SIDEBAR_ICON_SIZE: f32 = 16.0;
@@ -88,25 +89,44 @@ fn sidebar_label(
     .into()
 }
 
-/// 设备/网络行：图标 + 主标签 + 详情副行（挂载点/容量/连接状态）。
-fn sidebar_detailed_label(
+/// 设备/网络行：和位置行一样一行名字（主程序侧栏同规则）。没挂载、没连接的整行变灰，
+/// 正在挂载、连接、解锁时图标换成转圈；挂载点、大小、状态放在悬停提示里。
+fn status_label(
     symbol: IconSymbol,
     label: String,
-    detail: String,
+    status: String,
+    available: bool,
+    pending: bool,
     tone: IconTone,
 ) -> Element<'static, SessionMessage> {
-    row![
-        symbol.view(SIDEBAR_ICON_SIZE).style(icon_tone_style(tone)),
-        column![
-            measured_middle_ellipsized_text(label, BODY_SIZE),
-            measured_middle_ellipsized_text(detail, CAPTION_SIZE)
-        ]
-        .spacing(1)
-        .width(Length::Fill)
-    ]
-    .spacing(8)
-    .align_y(alignment::Vertical::Center)
-    .into()
+    let status = if pending {
+        "处理中...".to_string()
+    } else {
+        status
+    };
+    let icon: Element<'static, SessionMessage> = if pending {
+        spinner(SIDEBAR_ICON_SIZE)
+    } else {
+        let tone = if available { tone } else { IconTone::Muted };
+        symbol
+            .view(SIDEBAR_ICON_SIZE)
+            .style(icon_tone_style(tone))
+            .into()
+    };
+    let mut name = container(measured_middle_ellipsized_text(label.clone(), BODY_SIZE));
+    if !available {
+        name = name.style(|theme| container::Style {
+            text_color: Some(muted_text_color(theme)),
+            ..container::Style::default()
+        });
+    }
+    tooltip(
+        row![icon, name]
+            .spacing(8)
+            .align_y(alignment::Vertical::Center),
+        full_name_bubble(format!("{label}\n{status}")),
+        TooltipPosition::Bottom,
+    )
 }
 
 fn sidebar_item(
@@ -184,25 +204,6 @@ fn trash_item(session: &PickerSession) -> Element<'static, SessionMessage> {
     )
 }
 
-fn device_detail(device: &SidebarDeviceEntry, mounting: bool) -> String {
-    if mounting {
-        "处理中...".to_string()
-    } else if device.locked && device.size_bytes > 0 {
-        bennu_localization::tr!("Locked · %1", format_file_size(device.size_bytes))
-    } else if device.locked {
-        bennu_localization::tr!("Locked")
-    } else if device.is_mounted() {
-        device
-            .detail
-            .clone()
-            .unwrap_or_else(|| "已挂载".to_string())
-    } else if device.size_bytes > 0 {
-        format!("未挂载 · {}", format_file_size(device.size_bytes))
-    } else {
-        "未挂载".to_string()
-    }
-}
-
 fn device_item(
     session: &PickerSession,
     device: &SidebarDeviceEntry,
@@ -219,14 +220,16 @@ fn device_item(
         IconTone::Normal
     };
     sidebar_item(
-        sidebar_detailed_label(
+        status_label(
             if device.locked {
                 IconSymbol::Lock
             } else {
                 IconSymbol::HardDrive
             },
             device.label.clone(),
-            device_detail(device, session.sidebar_device_is_mounting(&device.id)),
+            device.status_text(),
+            device.is_mounted(),
+            session.sidebar_device_is_mounting(&device.id),
             tone,
         ),
         selected,
@@ -236,15 +239,6 @@ fn device_item(
         },
         id,
     )
-}
-
-fn connection_detail(connection: &SidebarNetworkConnectionEntry) -> String {
-    match &connection.state {
-        NetworkMountState::Disconnected => "未连接".to_string(),
-        NetworkMountState::Connecting => "连接中...".to_string(),
-        NetworkMountState::Mounted(path) => path.to_string_lossy().into_owned(),
-        NetworkMountState::Error(_) => "连接错误".to_string(),
-    }
 }
 
 fn connection_item(
@@ -262,13 +256,15 @@ fn connection_item(
     } else {
         IconTone::Normal
     };
-    let detail = if matches!(connection.state, NetworkMountState::Connecting) {
-        "处理中...".to_string()
-    } else {
-        connection_detail(connection)
-    };
     sidebar_item(
-        sidebar_detailed_label(IconSymbol::Link, connection.label(), detail, tone),
+        status_label(
+            IconSymbol::Link,
+            connection.label(),
+            connection.status_text(),
+            connection.mount_path().is_some(),
+            matches!(connection.state, NetworkMountState::Connecting),
+            tone,
+        ),
         selected,
         session.sidebar().hovered.as_ref() == Some(&id),
         SessionMessage::SidebarConnectionPressed {

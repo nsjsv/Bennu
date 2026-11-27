@@ -3,6 +3,7 @@ pub mod command_line;
 mod desktop_entries;
 pub mod desktop_file;
 mod desktop_notifications;
+mod dropped_content;
 mod encrypted_volumes;
 pub use display_renderer;
 mod file_access;
@@ -31,6 +32,9 @@ pub use admin_files::{
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
 pub use display_renderer::{
     detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,
+};
+pub use dropped_content::{
+    web_link, web_link_desktop_entry, web_link_of_desktop_entry, DroppedContent, DroppedPayload,
 };
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
 pub use file_access::{

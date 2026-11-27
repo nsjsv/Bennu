@@ -9,7 +9,7 @@ mod local_send_tests;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use desktop_linux::{FileAccess, FileClipboardOperation, FileClipboardSelection};
+use desktop_linux::{DroppedPayload, FileAccess, FileClipboardOperation};
 use iced::{Point, Task};
 
 use super::super::FileBrowser;
@@ -121,7 +121,7 @@ impl FileBrowser {
     pub(super) fn accept_external_file_drop_payload(
         &mut self,
         identity: FileDropSessionIdentity,
-        selection: FileClipboardSelection,
+        payload: DroppedPayload,
     ) -> Task<Message> {
         let matches = self.file_drop_session.as_ref().is_some_and(|session| {
             session.identity == identity && session.origin == FileDropOrigin::External
@@ -130,7 +130,7 @@ impl FileBrowser {
             return Task::none();
         }
         if let Some(session) = &mut self.file_drop_session {
-            session.pending_payload = Some(selection);
+            session.pending_payload = Some(payload);
         }
         self.consume_ready_file_drop()
     }
@@ -688,10 +688,19 @@ impl FileBrowser {
         } else {
             self.clear_file_drop_visuals();
         }
-        let payload = session.pending_payload.expect("ready file drop payload");
         let target = match session.frozen_drop_target {
             Some(FrozenFileDropTarget::Target(target)) => Some(target),
             Some(FrozenFileDropTarget::Rejected) | None => None,
+        };
+        let payload = match session.pending_payload.expect("ready file drop payload") {
+            DroppedPayload::Files(selection) => selection,
+            // 别的程序拖进来的图片、文字、网址：存成新文件。
+            DroppedPayload::Content(content) => {
+                return match session.origin {
+                    FileDropOrigin::External => self.save_dropped_content(target, content),
+                    FileDropOrigin::Internal(_) => Task::none(),
+                };
+            }
         };
         let paths = match &session.origin {
             FileDropOrigin::Internal(snapshot)
@@ -809,7 +818,10 @@ impl FileBrowser {
         }
     }
 
-    fn tab_file_drop_target_is_selectable(&self, target: &TabFileDropTarget) -> bool {
+    pub(in crate::app) fn tab_file_drop_target_is_selectable(
+        &self,
+        target: &TabFileDropTarget,
+    ) -> bool {
         let tab = self
             .pane_by_id(target.pane_id)
             .and_then(|pane| pane.tabs.iter().find(|tab| tab.id == target.tab_id));

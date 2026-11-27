@@ -6,7 +6,9 @@ mod target_session;
 #[cfg(test)]
 mod tests;
 
-use payload::{parse_drop_selection, DragPayload};
+use payload::DragPayload;
+
+use crate::dropped_content::{DropReading, DropStep, DroppedPayload, MAX_DROPPED_CONTENT_BYTES};
 use source_session::WaylandDndCommand;
 pub use source_session::{
     WaylandDndCommandError, WaylandDndController, WaylandFileDragIcon, WaylandFileDragIconError,
@@ -44,21 +46,11 @@ use wayland_client::protocol::{
 use wayland_client::{Connection, Proxy, QueueHandle};
 
 use self::drag_icon::{WaylandDragIconSurface, INITIAL_DRAG_ICON_POOL_BYTES};
-use crate::file_clipboard::{
-    FileClipboardPayloadError, FileClipboardSelection, GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
-};
+use crate::file_clipboard::{FileClipboardPayloadError, URI_LIST_MIME};
 use crate::file_dnd_runtime::{file_dnd_runtime, FileDndRuntime};
 
 const FILE_DRAG_SOURCE_MIME_TYPES: &[&str] = &[
     INTERNAL_FILE_DRAG_MIME,
-    URI_LIST_MIME,
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-];
-const FILE_DROP_TARGET_MIME_TYPES: &[&str] = &[
-    INTERNAL_FILE_DRAG_MIME,
-    GNOME_COPIED_FILES_MIME,
     URI_LIST_MIME,
     "text/plain;charset=utf-8",
     "UTF8_STRING",
@@ -98,7 +90,8 @@ pub enum WaylandDndEvent {
 #[derive(Debug, Clone)]
 pub struct WaylandDndFileDrop {
     pub target_session_id: WaylandFileDropTargetSessionId,
-    pub selection: FileClipboardSelection,
+    /// 文件（复制、移动），或拖进来的内容（图片、文字、网址：存成新文件）。
+    pub payload: DroppedPayload,
     pub origin: WaylandDndDropOrigin,
     pub position: Option<WaylandDndDropPosition>,
 }
@@ -235,7 +228,9 @@ struct DragSession {
 struct ActiveDropTarget {
     target_session_id: WaylandFileDropTargetSessionId,
     origin: WaylandDndDropOrigin,
+    /// 先读的格式（悬停时接受的就是它）。
     mime_type: String,
+    reading: DropReading,
     position: WaylandDndDropPosition,
 }
 
@@ -257,6 +252,7 @@ struct DropRead {
     offer: DragOffer,
     target_session_id: WaylandFileDropTargetSessionId,
     mime_type: String,
+    reading: DropReading,
     origin: WaylandDndDropOrigin,
     data: Vec<u8>,
     position: Option<WaylandDndDropPosition>,
@@ -608,14 +604,33 @@ impl WaylandFileDnd {
             target_session_id,
             origin,
             mime_type,
+            reading,
             position,
         } = target;
-        let read_pipe = match offer.receive(mime_type.clone()) {
+        self.read_drop_mime(DropRead {
+            offer,
+            target_session_id,
+            mime_type,
+            reading,
+            origin,
+            data: Vec::new(),
+            position: Some(position),
+        });
+    }
+
+    /// 读 `drop_read.mime_type`；同一次拖放可以接着读别的格式（offer 一直留到读完）。
+    fn read_drop_mime(&mut self, drop_read: DropRead) {
+        let offer = drop_read.offer.clone();
+        let target_session_id = drop_read.target_session_id;
+        let read_pipe = match offer.receive(drop_read.mime_type.clone()) {
             Ok(read_pipe) => read_pipe,
             Err(error) => {
                 self.emit_file_drop_failed(
                     target_session_id,
-                    format!("could not receive Wayland drag payload for {mime_type}: {error:?}"),
+                    format!(
+                        "could not receive Wayland drag payload for {}: {error:?}",
+                        drop_read.mime_type
+                    ),
                 );
                 offer.finish();
                 offer.destroy();
@@ -623,14 +638,7 @@ impl WaylandFileDnd {
             }
         };
 
-        self.drop_reads.push(DropRead {
-            offer: offer.clone(),
-            target_session_id,
-            mime_type,
-            origin,
-            data: Vec::new(),
-            position: Some(position),
-        });
+        self.drop_reads.push(drop_read);
 
         let offer_key = offer.clone();
         if let Err(error) = self
@@ -669,6 +677,12 @@ impl WaylandFileDnd {
             let mut reader = BufReader::new(file);
             match reader.fill_buf() {
                 Ok([]) => DropReadOutcome::Finished,
+                Ok(buffer) if drop_read.data.len() + buffer.len() > MAX_DROPPED_CONTENT_BYTES => {
+                    DropReadOutcome::Failed(std::io::Error::other(format!(
+                        "it is larger than {} MB",
+                        MAX_DROPPED_CONTENT_BYTES / 1024 / 1024
+                    )))
+                }
                 Ok(buffer) => {
                     drop_read.data.extend_from_slice(buffer);
                     consumed = buffer.len();
@@ -703,20 +717,31 @@ impl WaylandFileDnd {
         }
     }
 
-    fn finish_drop_read(&mut self, drop_read: DropRead) {
-        match parse_drop_selection(&drop_read.mime_type, &drop_read.data) {
-            Ok(parsed_drop) => {
+    fn finish_drop_read(&mut self, mut drop_read: DropRead) {
+        let step = drop_read.reading.accept(
+            &drop_read.mime_type,
+            &drop_read.data,
+            INTERNAL_FILE_DRAG_MIME,
+        );
+        match step {
+            DropStep::Read(next) => {
+                drop_read.mime_type = next;
+                drop_read.data.clear();
+                self.read_drop_mime(drop_read);
+                return;
+            }
+            DropStep::Finished(Ok(payload)) => {
                 let _ = self
                     .event_sender
                     .send(WaylandDndEvent::FilesDropped(WaylandDndFileDrop {
                         target_session_id: drop_read.target_session_id,
-                        selection: parsed_drop.selection,
+                        payload,
                         origin: drop_read.origin,
                         position: drop_read.position,
                     }));
             }
-            Err(error) => {
-                self.emit_file_drop_failed(drop_read.target_session_id, error.to_string());
+            DropStep::Finished(Err(error)) => {
+                self.emit_file_drop_failed(drop_read.target_session_id, error);
             }
         }
         drop_read.offer.finish();

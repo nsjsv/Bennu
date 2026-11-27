@@ -2,15 +2,14 @@ use super::atoms::{read_property, X11Atoms, XDND_VERSION};
 use super::lifecycle::ProxyLifecycle;
 use super::protocol::{
     finished_data, offered_types, source_conflicts_with_target_windows, status_data,
-    unpack_signed_root_position, TargetSession,
+    unpack_signed_root_position, AcceptedOffer, TargetSession,
 };
-use super::selection::{
-    PropertyPayload, SelectionProgress, SelectionTransfer, MAX_SELECTION_BYTES,
-};
+use super::selection::{PropertyPayload, SelectionProgress, SelectionTransfer};
 use super::{
     X11DndController, X11DndDropPosition, X11DndEvent, X11DndFileDrop, X11DndWindowHandle,
     X11FileDropTargetEvent, X11FileDropTargetSessionId,
 };
+use crate::dropped_content::{DropReading, DropStep, MAX_DROPPED_CONTENT_BYTES};
 use smithay_client_toolkit::reexports::calloop::channel::Channel;
 use smithay_client_toolkit::reexports::calloop::generic::Generic;
 use smithay_client_toolkit::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -311,9 +310,7 @@ impl X11FileDndRuntime {
         } else {
             offered_types(inline_types, None)
         };
-        let accepts_uri_list = offered_types
-            .into_iter()
-            .any(|atom| atom == self.atoms.text_uri_list);
+        let accepted = self.accepted_offer(offered_types);
 
         if self.active.is_some() {
             let reading_selection = self.selection.is_some();
@@ -327,8 +324,30 @@ impl X11FileDndRuntime {
             source,
             event.window,
             version.min(XDND_VERSION as u8),
-            accepts_uri_list,
+            accepted,
         ));
+    }
+
+    /// 给的格式里收得下的：按名字认（X11 只给原子，要问服务器名字）。
+    fn accepted_offer(&self, atoms: Vec<Atom>) -> Option<AcceptedOffer> {
+        let offered = atoms
+            .into_iter()
+            .filter_map(|atom| {
+                let reply = self.conn.get_atom_name(atom).ok()?.reply().ok()?;
+                Some((String::from_utf8(reply.name).ok()?, atom))
+            })
+            .collect::<Vec<_>>();
+        let names = offered
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        // 我们自己的拖动不走 X11（走 Wayland 或窗口里），没有内部格式。
+        let (reading, mime) = DropReading::start(&names, "")?;
+        Some(AcceptedOffer {
+            offered,
+            reading,
+            mime,
+        })
     }
 
     fn handle_position(&mut self, event: ClientMessageEvent) {
@@ -353,7 +372,7 @@ impl X11FileDndRuntime {
             && self
                 .active
                 .as_ref()
-                .is_some_and(|session| session.accepts_uri_list);
+                .is_some_and(|session| session.accepted.is_some());
         if self.send_status(source, event.window, accepted).is_err() {
             self.terminate_active("could not reply to the X11 drag source", false, true);
             return;
@@ -431,16 +450,10 @@ impl X11FileDndRuntime {
             }
             return;
         };
-        let Some(session) = &self.active else {
+        let Some(session) = &mut self.active else {
             return;
         };
-        let property = match self.atoms.selection_property(&self.conn, session.id) {
-            Ok(property) => property,
-            Err(error) => {
-                self.terminate_active(&error.to_string(), true, true);
-                return;
-            }
-        };
+        session.drop_time = data[2];
         let target_session_id = session.id;
         let _ = self.event_sender.send(X11DndEvent::FileDropTarget(
             X11FileDropTargetEvent::Dropped {
@@ -448,6 +461,31 @@ impl X11FileDndRuntime {
                 position,
             },
         ));
+        self.request_selection();
+    }
+
+    /// 向源要这次拖放现在该读的格式（读法定的）。
+    fn request_selection(&mut self) {
+        let Some(session) = &self.active else {
+            return;
+        };
+        let target_session_id = session.id;
+        let time = session.drop_time;
+        let Some(target) = session
+            .accepted
+            .as_ref()
+            .and_then(|accepted| accepted.atom_of(&accepted.mime))
+        else {
+            self.terminate_active("X11 drop has no readable format", true, true);
+            return;
+        };
+        let property = match self.atoms.selection_property(&self.conn, target_session_id) {
+            Ok(property) => property,
+            Err(error) => {
+                self.terminate_active(&error.to_string(), true, true);
+                return;
+            }
+        };
         let requestor = match self.create_selection_requestor() {
             Ok(requestor) => requestor,
             Err(details) => {
@@ -463,13 +501,7 @@ impl X11FileDndRuntime {
                 .check()
                 .map_err(|error| error.to_string())?;
             self.conn
-                .convert_selection(
-                    requestor,
-                    self.atoms.xdnd_selection,
-                    self.atoms.text_uri_list,
-                    property,
-                    data[2],
-                )
+                .convert_selection(requestor, self.atoms.xdnd_selection, target, property, time)
                 .map_err(|error| error.to_string())?
                 .check()
                 .map_err(|error| error.to_string())?;
@@ -489,11 +521,11 @@ impl X11FileDndRuntime {
             request: SelectionRequestIdentity::new(
                 requestor,
                 self.atoms.xdnd_selection,
-                self.atoms.text_uri_list,
+                target,
                 property,
-                data[2],
+                time,
             ),
-            transfer: SelectionTransfer::new(self.atoms.text_uri_list, self.atoms.incr),
+            transfer: SelectionTransfer::new(self.atoms.incr),
             selection_notified: false,
             reading_incr: false,
             started_at: Instant::now(),
@@ -512,7 +544,7 @@ impl X11FileDndRuntime {
             return;
         }
         if event.property == AtomEnum::NONE.into() {
-            self.terminate_active("X11 drag source refused text/uri-list", true, true);
+            self.terminate_active("X11 drag source refused the requested format", true, true);
             return;
         }
         let payload = match self.read_selection_property(request.requestor, request.property) {
@@ -568,29 +600,49 @@ impl X11FileDndRuntime {
         let _ = self.conn.flush();
         match progress {
             Ok(SelectionProgress::ReadingIncr) => {}
-            Ok(SelectionProgress::Complete(paths)) => self.complete_selection(paths),
+            Ok(SelectionProgress::Complete(data)) => self.complete_selection(data),
             Err(details) => self.terminate_active(&details, true, true),
         }
     }
 
-    fn complete_selection(&mut self, paths: Vec<std::path::PathBuf>) {
+    /// 读完一种格式：交给读法，要再读就接着要，成了就报给界面。
+    fn complete_selection(&mut self, data: Vec<u8>) {
         let Some(selection) = self.selection.take() else {
             return;
         };
         self.destroy_selection_requestor(selection.request.requestor, selection.request.property);
-        let Some(mut session) = self.active.take() else {
+        let Some(session) = &mut self.active else {
             return;
         };
-        if session.id != selection.target_session_id || !session.finish_once() {
+        if session.id != selection.target_session_id {
             return;
         }
-        let _ = self
-            .event_sender
-            .send(X11DndEvent::FilesDropped(X11DndFileDrop {
-                target_session_id: session.id,
-                paths,
-            }));
-        let _ = self.send_finished(&session, true);
+        let Some(accepted) = &mut session.accepted else {
+            return;
+        };
+        let read = accepted.mime.clone();
+        match accepted.reading.accept(&read, &data, "") {
+            DropStep::Read(next) => {
+                accepted.mime = next;
+                self.request_selection();
+            }
+            DropStep::Finished(Ok(payload)) => {
+                let Some(mut session) = self.active.take() else {
+                    return;
+                };
+                if !session.finish_once() {
+                    return;
+                }
+                let _ = self
+                    .event_sender
+                    .send(X11DndEvent::FilesDropped(X11DndFileDrop {
+                        target_session_id: session.id,
+                        payload,
+                    }));
+                let _ = self.send_finished(&session, true);
+            }
+            DropStep::Finished(Err(details)) => self.terminate_active(&details, true, true),
+        }
     }
 
     fn expire_selection(&mut self) {
@@ -751,7 +803,7 @@ impl X11FileDndRuntime {
         requestor: Window,
         property: Atom,
     ) -> Result<PropertyPayload, String> {
-        let long_length = MAX_SELECTION_BYTES.div_ceil(4) as u32;
+        let long_length = MAX_DROPPED_CONTENT_BYTES.div_ceil(4) as u32;
         let reply: GetPropertyReply = self
             .conn
             .get_property(false, requestor, property, AtomEnum::ANY, 0, long_length)

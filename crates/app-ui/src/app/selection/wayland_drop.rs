@@ -34,11 +34,11 @@ fn external_drop(
 ) -> WaylandDndFileDrop {
     WaylandDndFileDrop {
         target_session_id,
-        selection: FileClipboardSelection::new(
+        payload: desktop_linux::DroppedPayload::Files(FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             paths,
             desktop_linux::FileAccess::Own,
-        ),
+        )),
         origin: WaylandDndDropOrigin::External,
         position: Some(WaylandDndDropPosition {
             x: position.x as f64,
@@ -55,11 +55,11 @@ fn internal_drop(
 ) -> WaylandDndFileDrop {
     WaylandDndFileDrop {
         target_session_id,
-        selection: FileClipboardSelection::new(
+        payload: desktop_linux::DroppedPayload::Files(FileClipboardSelection::new(
             FileClipboardOperation::Move,
             paths,
             desktop_linux::FileAccess::Own,
-        ),
+        )),
         origin: WaylandDndDropOrigin::Internal(source_session_id),
         position: Some(WaylandDndDropPosition {
             x: position.x as f64,
@@ -1084,4 +1084,51 @@ fn iced_fallback_trash_tab_uses_drag_snapshot_paths() {
     ));
     assert!(browser.file_drag.is_none());
     assert!(browser.file_drop_session.is_none());
+}
+
+#[tokio::test]
+async fn content_dropped_from_a_browser_is_saved_as_new_files_without_asking() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let destination = tempfile::tempdir().unwrap();
+    std::fs::write(destination.path().join("Dropped Text.txt"), "older").unwrap();
+    let target_session_id = WaylandFileDropTargetSessionId::unique();
+    let position = Point::new(30.0, 30.0);
+    let request = begin_external_session(&mut browser, target_session_id, position);
+    drop(browser.accept_wayland_target_event(drop_target_event(target_session_id, position)));
+    drop(browser.accept_drop_layout(
+        request,
+        directory_bounds(
+            browser.active_pane_id(),
+            destination.path().to_path_buf(),
+            rectangle(0.0, 0.0, 100.0, 100.0),
+        ),
+    ));
+
+    let saved = browser.accept_wayland_file_drop(WaylandDndFileDrop {
+        target_session_id,
+        payload: desktop_linux::DroppedPayload::Content(desktop_linux::DroppedContent::Text(
+            "new words".to_owned(),
+        )),
+        origin: WaylandDndDropOrigin::External,
+        position: Some(WaylandDndDropPosition { x: 30.0, y: 30.0 }),
+    });
+    assert!(
+        browser.file_drop_prompt.is_none(),
+        "content never asks copy or move"
+    );
+    let mut stream = iced_runtime::task::into_stream(saved).expect("a save");
+    while let Some(action) = stream.next().await {
+        if let Action::Output(Message::ClipboardFileCreated(created)) = action {
+            let created = created.expect("saved");
+            // 名字被占用时续编号，已有的不动。
+            assert_ne!(created, destination.path().join("Dropped Text.txt"));
+            assert_eq!(std::fs::read_to_string(created).unwrap(), "new words");
+            assert_eq!(
+                std::fs::read_to_string(destination.path().join("Dropped Text.txt")).unwrap(),
+                "older"
+            );
+            return;
+        }
+    }
+    panic!("nothing was saved");
 }

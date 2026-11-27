@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bennu_state::{BrowserSessionStore, StateDatabase, TaskQueueStore, UserSettingsStore};
 use desktop_linux::{
@@ -260,12 +260,30 @@ pub(crate) fn open_file_command(
     let opened_path = path.clone();
     Task::perform(
         async move {
+            // 拖网址存成的链接文件：把网址交给浏览器，不让 .desktop 的默认程序去处理它。
+            if let Some(url) = web_link_file(&path).await {
+                return open_url(&url).await.map_err(|error| error.to_string());
+            }
             open_path_with_terminal_emulator(path, terminal_emulator)
                 .await
                 .map_err(|error| error.to_string())
         },
         move |result| Message::OpenFileFinished(opened_path.clone(), result),
     )
+}
+
+/// 链接文件里的网址（见 `desktop_linux::web_link_of_desktop_entry`）；别的文件、太大的不算。
+async fn web_link_file(path: &Path) -> Option<String> {
+    const MAX_LINK_FILE_BYTES: u64 = 64 * 1024;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("desktop") {
+        return None;
+    }
+    let metadata = tokio::fs::metadata(path).await.ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_LINK_FILE_BYTES {
+        return None;
+    }
+    let text = tokio::fs::read_to_string(path).await.ok()?;
+    desktop_linux::web_link_of_desktop_entry(&text)
 }
 
 pub(crate) fn open_with_applications_command(path: PathBuf) -> Task<Message> {

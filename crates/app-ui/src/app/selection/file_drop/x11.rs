@@ -1,7 +1,4 @@
-use desktop_linux::{
-    FileClipboardOperation, FileClipboardSelection, X11DndDropPosition, X11DndFileDrop,
-    X11FileDropTargetEvent,
-};
+use desktop_linux::{X11DndDropPosition, X11DndFileDrop, X11FileDropTargetEvent};
 use iced::{Point, Task};
 
 use crate::app::FileBrowser;
@@ -68,11 +65,7 @@ impl FileBrowser {
     pub(in crate::app) fn accept_x11_file_drop(&mut self, drop: X11DndFileDrop) -> Task<Message> {
         self.accept_external_file_drop_payload(
             FileDropSessionIdentity::X11(drop.target_session_id),
-            FileClipboardSelection::new(
-                FileClipboardOperation::Copy,
-                drop.paths,
-                desktop_linux::FileAccess::Own,
-            ),
+            drop.payload,
         )
     }
 

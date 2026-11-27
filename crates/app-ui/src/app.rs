@@ -46,6 +46,7 @@ mod list_row_cache_tests;
 mod list_size_sorting_tests;
 mod list_view_settings;
 pub(crate) mod admin_folders;
+mod dropped_content;
 pub(crate) mod network_address;
 pub(crate) mod network_neighborhood;
 mod navigation;

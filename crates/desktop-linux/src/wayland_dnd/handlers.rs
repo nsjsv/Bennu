@@ -26,7 +26,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, QueueHandle};
 
-use super::payload::{drop_origin_for_mime, negotiated_drop_action, pick_mime};
+use super::payload::{drop_origin_for_mime, negotiated_drop_action, start_drop_reading};
 use super::{
     ActiveDropTarget, WaylandFileDnd, WaylandFileDragSourceEvent, WaylandFileDropTargetEvent,
     WaylandFileDropTargetSessionId,
@@ -139,7 +139,7 @@ impl DataDeviceHandler for WaylandFileDnd {
             offer.set_actions(DndAction::empty(), DndAction::empty());
             return;
         }
-        let Some(mime_type) = offer.with_mime_types(pick_mime) else {
+        let Some((reading, mime_type)) = offer.with_mime_types(start_drop_reading) else {
             offer.accept_mime_type(offer.serial, None);
             offer.set_actions(DndAction::empty(), DndAction::empty());
             return;
@@ -159,6 +159,7 @@ impl DataDeviceHandler for WaylandFileDnd {
             target_session_id,
             origin,
             mime_type: mime_type.clone(),
+            reading,
             position,
         });
         self.emit_file_drop_target_event(WaylandFileDropTargetEvent::Entered {
@@ -241,8 +242,8 @@ impl DataOfferHandler for WaylandFileDnd {
         _actions: DndAction,
     ) {
         let action = offer
-            .with_mime_types(pick_mime)
-            .map_or(DndAction::empty(), |mime_type| {
+            .with_mime_types(start_drop_reading)
+            .map_or(DndAction::empty(), |(_, mime_type)| {
                 negotiated_drop_action(&mime_type)
             });
         offer.set_actions(action, action);

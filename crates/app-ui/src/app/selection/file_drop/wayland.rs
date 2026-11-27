@@ -45,7 +45,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         let identity = FileDropSessionIdentity::Wayland(drop.target_session_id);
         if drop.origin == WaylandDndDropOrigin::External {
-            return self.accept_external_file_drop_payload(identity, drop.selection);
+            return self.accept_external_file_drop_payload(identity, drop.payload);
         }
         let origin_matches = self.file_drop_session.as_ref().is_some_and(|session| {
             session.identity == identity
@@ -55,7 +55,7 @@ impl FileBrowser {
             return Task::none();
         }
         if let Some(session) = &mut self.file_drop_session {
-            session.pending_payload = Some(drop.selection);
+            session.pending_payload = Some(drop.payload);
         }
         self.consume_ready_file_drop()
     }

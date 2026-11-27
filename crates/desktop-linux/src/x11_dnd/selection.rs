@@ -1,10 +1,6 @@
-use std::path::PathBuf;
-
 use x11rb::protocol::xproto::Atom;
 
-use crate::parse_file_uri_list;
-
-pub(super) const MAX_SELECTION_BYTES: usize = 16 * 1024 * 1024;
+use crate::dropped_content::MAX_DROPPED_CONTENT_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PropertyPayload {
@@ -17,12 +13,11 @@ pub(super) struct PropertyPayload {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SelectionProgress {
     ReadingIncr,
-    Complete(Vec<PathBuf>),
+    Complete(Vec<u8>),
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct SelectionTransfer {
-    expected_type: Atom,
     incr_type: Atom,
     data: Vec<u8>,
     incremental: bool,
@@ -30,9 +25,8 @@ pub(super) struct SelectionTransfer {
 }
 
 impl SelectionTransfer {
-    pub fn new(expected_type: Atom, incr_type: Atom) -> Self {
+    pub fn new(incr_type: Atom) -> Self {
         Self {
-            expected_type,
             incr_type,
             data: Vec::new(),
             incremental: false,
@@ -56,7 +50,7 @@ impl SelectionTransfer {
                     .try_into()
                     .map_err(|_| "invalid INCR selection header".to_owned())?,
             ) as usize;
-            if announced > MAX_SELECTION_BYTES {
+            if announced > MAX_DROPPED_CONTENT_BYTES {
                 return self.fail("X11 file drop payload exceeds the size limit");
             }
             self.incremental = true;
@@ -98,39 +92,26 @@ impl SelectionTransfer {
         }
     }
 
+    /// 源回的类型不一定和要的一样（要 `text/plain` 回 `STRING`）：只看是不是一份完整的 8 位数据。
     fn validate_data_property(&mut self, payload: &PropertyPayload) -> Result<(), String> {
-        if payload.type_ != self.expected_type || payload.format != 8 || payload.bytes_after != 0 {
-            return self.fail("invalid text/uri-list selection property");
+        if payload.format != 8 || payload.bytes_after != 0 {
+            return self.fail("invalid X11 drop selection property");
         }
         Ok(())
     }
 
     fn append(&mut self, chunk: &[u8]) -> Result<(), String> {
-        if self.data.len().saturating_add(chunk.len()) > MAX_SELECTION_BYTES {
+        if self.data.len().saturating_add(chunk.len()) > MAX_DROPPED_CONTENT_BYTES {
             return self.fail("X11 file drop payload exceeds the size limit");
         }
         self.data.extend_from_slice(chunk);
         Ok(())
     }
 
+    /// 读到的原样交出去；算文件还是内容由读法（`DropReading`）定。
     fn complete(&mut self) -> Result<SelectionProgress, String> {
-        let parsed = (|| {
-            let text = std::str::from_utf8(&self.data)
-                .map_err(|error| format!("X11 file drop payload is not UTF-8: {error}"))?;
-            let paths = parse_file_uri_list(text)
-                .map_err(|error| format!("X11 file drop URI list is invalid: {error}"))?;
-            if paths.is_empty() {
-                return Err("X11 file drop URI list is empty".to_owned());
-            }
-            Ok(paths)
-        })();
-        match parsed {
-            Ok(paths) => {
-                self.terminal = true;
-                Ok(SelectionProgress::Complete(paths))
-            }
-            Err(details) => self.fail(details),
-        }
+        self.terminal = true;
+        Ok(SelectionProgress::Complete(std::mem::take(&mut self.data)))
     }
 
     fn fail<T>(&mut self, details: impl Into<String>) -> Result<T, String> {

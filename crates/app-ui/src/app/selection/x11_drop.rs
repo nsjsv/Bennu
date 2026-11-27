@@ -51,11 +51,11 @@ fn x11_multi_file_directory_drop_opens_one_existing_prompt() {
     ];
     drop(browser.accept_x11_file_drop(X11DndFileDrop {
         target_session_id: id,
-        paths: paths.clone(),
+        payload: x11_files(paths.clone()),
     }));
     drop(browser.accept_x11_file_drop(X11DndFileDrop {
         target_session_id: id,
-        paths: vec![PathBuf::from("/outside/late.txt")],
+        payload: x11_files(vec![PathBuf::from("/outside/late.txt")]),
     }));
 
     assert!(matches!(
@@ -95,11 +95,11 @@ fn x11_multi_file_trash_tab_queues_one_explicit_path_batch() {
     let tasks_before = browser.operation_queue.tasks().len();
     drop(browser.accept_x11_file_drop(X11DndFileDrop {
         target_session_id: id,
-        paths: paths.clone(),
+        payload: x11_files(paths.clone()),
     }));
     drop(browser.accept_x11_file_drop(X11DndFileDrop {
         target_session_id: id,
-        paths: paths.clone(),
+        payload: x11_files(paths.clone()),
     }));
 
     assert_eq!(browser.operation_queue.tasks().len(), tasks_before + 1);
@@ -277,7 +277,7 @@ fn x11_tab_hover_uses_shared_boundary_and_continues_on_new_page() {
     let source = PathBuf::from("/outside/after-switch.txt");
     drop(browser.accept_x11_file_drop(X11DndFileDrop {
         target_session_id: id,
-        paths: vec![source.clone()],
+        payload: x11_files(vec![source.clone()]),
     }));
 
     assert!(matches!(
@@ -401,4 +401,12 @@ fn x11_drop_positions_follow_window_and_interface_scale() {
         (drop_position.y - 180.0 / units).abs() < 0.001,
         "{drop_position:?}"
     );
+}
+
+fn x11_files(paths: Vec<PathBuf>) -> desktop_linux::DroppedPayload {
+    desktop_linux::DroppedPayload::Files(desktop_linux::FileClipboardSelection::new(
+        desktop_linux::FileClipboardOperation::Copy,
+        paths,
+        desktop_linux::FileAccess::Own,
+    ))
 }

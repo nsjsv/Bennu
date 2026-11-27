@@ -1,6 +1,16 @@
-use super::payload::{drop_origin_for_mime, negotiated_drop_action};
+use super::payload::{drop_origin_for_mime, negotiated_drop_action, start_drop_reading};
 use super::*;
-use crate::file_clipboard::FileClipboardOperation;
+use crate::file_clipboard::{FileClipboardOperation, GNOME_COPIED_FILES_MIME};
+
+/// 只给一种格式时读到的结果。
+fn read_only(mime: &str, data: &[u8]) -> DroppedPayload {
+    let (mut reading, first) = start_drop_reading(&[mime.to_owned()]).expect("accepted");
+    assert_eq!(first, mime);
+    match reading.accept(mime, data, INTERNAL_FILE_DRAG_MIME) {
+        DropStep::Finished(Ok(payload)) => payload,
+        other => panic!("unexpected {other:?}"),
+    }
+}
 
 #[test]
 fn drag_payload_is_operation_neutral_and_uses_uri_list_line_endings() {
@@ -13,19 +23,19 @@ fn drag_payload_is_operation_neutral_and_uses_uri_list_line_endings() {
     assert_eq!(payload.for_mime(URI_LIST_MIME), Some(expected));
     assert_eq!(payload.for_mime(GNOME_COPIED_FILES_MIME), None);
     assert!(!FILE_DRAG_SOURCE_MIME_TYPES.contains(&GNOME_COPIED_FILES_MIME));
-    assert!(FILE_DROP_TARGET_MIME_TYPES.contains(&GNOME_COPIED_FILES_MIME));
+    assert!(start_drop_reading(&[GNOME_COPIED_FILES_MIME.to_owned()]).is_some());
 }
 
 #[test]
 fn drop_payload_forces_copy_even_if_gnome_payload_says_cut() {
-    let selection =
-        parse_drop_selection(GNOME_COPIED_FILES_MIME, b"cut\nfile:///tmp/source").unwrap();
+    let DroppedPayload::Files(selection) =
+        read_only(GNOME_COPIED_FILES_MIME, b"cut\nfile:///tmp/source")
+    else {
+        panic!("files");
+    };
 
-    assert_eq!(selection.selection.operation, FileClipboardOperation::Copy);
-    assert_eq!(
-        selection.selection.paths,
-        vec![PathBuf::from("/tmp/source")]
-    );
+    assert_eq!(selection.operation, FileClipboardOperation::Copy);
+    assert_eq!(selection.paths, vec![PathBuf::from("/tmp/source")]);
     assert_eq!(
         drop_origin_for_mime(GNOME_COPIED_FILES_MIME, None).unwrap(),
         WaylandDndDropOrigin::External
@@ -58,14 +68,14 @@ fn internal_drag_payload_requires_and_preserves_source_session() {
     let session_id = controller
         .start_file_drag(vec![PathBuf::from("/tmp/source")], test_drag_icon())
         .unwrap();
-    let selection =
-        parse_drop_selection(INTERNAL_FILE_DRAG_MIME, b"file:///tmp/source\r\n").unwrap();
+    let DroppedPayload::Files(selection) =
+        read_only(INTERNAL_FILE_DRAG_MIME, b"file:///tmp/source\r\n")
+    else {
+        panic!("files");
+    };
 
-    assert_eq!(selection.selection.operation, FileClipboardOperation::Move);
-    assert_eq!(
-        selection.selection.paths,
-        vec![PathBuf::from("/tmp/source")]
-    );
+    assert_eq!(selection.operation, FileClipboardOperation::Move);
+    assert_eq!(selection.paths, vec![PathBuf::from("/tmp/source")]);
     assert_eq!(
         drop_origin_for_mime(INTERNAL_FILE_DRAG_MIME, Some(session_id)).unwrap(),
         WaylandDndDropOrigin::Internal(session_id)

@@ -7,7 +7,6 @@ mod selection;
 mod tests;
 
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -106,7 +105,8 @@ pub enum X11FileDropTargetEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X11DndFileDrop {
     pub target_session_id: X11FileDropTargetSessionId,
-    pub paths: Vec<PathBuf>,
+    /// 文件（复制），或拖进来的内容（图片、文字、网址：存成新文件）。
+    pub payload: crate::DroppedPayload,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

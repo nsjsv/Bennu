@@ -18,7 +18,6 @@ pub(super) struct X11Atoms {
     pub xdnd_selection: Atom,
     pub xdnd_action_copy: Atom,
     pub xdnd_type_list: Atom,
-    pub text_uri_list: Atom,
     pub incr: Atom,
 }
 
@@ -36,7 +35,6 @@ impl X11Atoms {
             xdnd_selection: intern(conn, b"XdndSelection")?,
             xdnd_action_copy: intern(conn, b"XdndActionCopy")?,
             xdnd_type_list: intern(conn, b"XdndTypeList")?,
-            text_uri_list: intern(conn, b"text/uri-list")?,
             incr: intern(conn, b"INCR")?,
         })
     }

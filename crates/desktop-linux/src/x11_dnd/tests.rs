@@ -17,15 +17,16 @@ use super::atoms::{
 };
 use super::protocol::{
     finished_data, offered_types, source_conflicts_with_target_windows, status_data,
-    unpack_signed_root_position, TargetSession,
+    unpack_signed_root_position, AcceptedOffer, TargetSession,
 };
 use super::runtime::{selection_timeout_elapsed, SelectionRequestIdentity};
-use super::selection::{
-    PropertyPayload, SelectionProgress, SelectionTransfer, MAX_SELECTION_BYTES,
-};
+use super::selection::{PropertyPayload, SelectionProgress, SelectionTransfer};
 use super::{
     spawn_x11_file_dnd, X11DndController, X11DndDropPosition, X11DndEvent, X11DndWindowHandle,
 };
+use crate::dropped_content::MAX_DROPPED_CONTENT_BYTES;
+
+mod browser_content;
 
 #[test]
 fn xdnd_property_contract_requires_exact_type_format_length_and_value() {
@@ -90,8 +91,8 @@ fn signed_root_coordinates_keep_negative_virtual_desktop_positions() {
 
 #[test]
 fn enter_replacement_has_unique_identity_and_stale_source_cannot_drop() {
-    let old = TargetSession::new(10, 20, 5, true);
-    let mut current = TargetSession::new(11, 20, 5, true);
+    let old = TargetSession::new(10, 20, 5, Some(uri_list_offer()));
+    let mut current = TargetSession::new(11, 20, 5, Some(uri_list_offer()));
     assert_ne!(old.id, current.id);
 
     current.acknowledge_position(position(1));
@@ -101,7 +102,7 @@ fn enter_replacement_has_unique_identity_and_stale_source_cannot_drop() {
 
 #[test]
 fn drop_only_freezes_last_acknowledged_position_at_current_scale() {
-    let mut session = TargetSession::new(10, 20, 5, true);
+    let mut session = TargetSession::new(10, 20, 5, Some(uri_list_offer()));
     assert!(!session.drop_requested);
     assert!(session.freeze_drop(10, 20, 3).is_none());
     assert!(session.acknowledge_position(position(3)));
@@ -139,14 +140,14 @@ fn type_list_replaces_inline_types_and_filters_none() {
 }
 
 #[test]
-fn normal_uri_list_completes_as_one_path_batch() {
-    let mut transfer = SelectionTransfer::new(10, 20);
+fn a_whole_property_completes_as_the_bytes_read() {
+    let mut transfer = SelectionTransfer::new(20);
     let progress = transfer
         .accept_initial(payload(10, 8, b"file:///tmp/a\r\nfile:///tmp/b\n"))
         .expect("normal URI list");
     assert_eq!(
         progress,
-        SelectionProgress::Complete(vec![PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")])
+        SelectionProgress::Complete(b"file:///tmp/a\r\nfile:///tmp/b\n".to_vec())
     );
     assert!(transfer
         .accept_initial(payload(10, 8, b"file:///tmp/late"))
@@ -155,7 +156,7 @@ fn normal_uri_list_completes_as_one_path_batch() {
 
 #[test]
 fn incr_uri_list_waits_for_empty_chunk_and_completes_once() {
-    let mut transfer = SelectionTransfer::new(10, 20);
+    let mut transfer = SelectionTransfer::new(20);
     assert_eq!(
         transfer
             .accept_initial(PropertyPayload {
@@ -183,32 +184,31 @@ fn incr_uri_list_waits_for_empty_chunk_and_completes_once() {
         transfer
             .accept_chunk(payload(10, 8, b""))
             .expect("terminal chunk"),
-        SelectionProgress::Complete(vec![
-            PathBuf::from("/tmp/first"),
-            PathBuf::from("/tmp/second"),
-        ])
+        SelectionProgress::Complete(b"file:///tmp/first\nfile:///tmp/second\n".to_vec())
     );
     assert!(transfer.accept_chunk(payload(10, 8, b"")).is_err());
 }
 
 #[test]
 fn oversize_malformed_and_incomplete_properties_fail_the_whole_batch() {
-    let mut oversize = SelectionTransfer::new(10, 20);
+    let mut oversize = SelectionTransfer::new(20);
     assert!(oversize
         .accept_initial(PropertyPayload {
             type_: 20,
             format: 32,
             bytes_after: 0,
-            value: ((MAX_SELECTION_BYTES + 1) as u32).to_ne_bytes().to_vec(),
+            value: ((MAX_DROPPED_CONTENT_BYTES + 1) as u32)
+                .to_ne_bytes()
+                .to_vec(),
         })
         .is_err());
 
-    let mut malformed = SelectionTransfer::new(10, 20);
+    let mut malformed = SelectionTransfer::new(20);
     assert!(malformed
-        .accept_initial(payload(10, 8, b"file:///tmp/ok\nhttps://example.com/no"))
+        .accept_initial(payload(10, 16, b"file:///tmp/ok"))
         .is_err());
 
-    let mut incomplete = SelectionTransfer::new(10, 20);
+    let mut incomplete = SelectionTransfer::new(20);
     let mut property = payload(10, 8, b"file:///tmp/partial");
     property.bytes_after = 1;
     assert!(incomplete.accept_initial(property).is_err());
@@ -227,12 +227,12 @@ fn timeout_and_source_destroy_terminal_are_exactly_once() {
     ));
 
     for details in ["selection timed out", "source destroyed"] {
-        let mut transfer = SelectionTransfer::new(10, 20);
+        let mut transfer = SelectionTransfer::new(20);
         assert_eq!(transfer.fail_terminal(details), Some(details.to_owned()));
         assert_eq!(transfer.fail_terminal("late terminal"), None);
     }
 
-    let mut session = TargetSession::new(10, 20, 5, true);
+    let mut session = TargetSession::new(10, 20, 5, Some(uri_list_offer()));
     assert!(session.finish_once());
     assert!(!session.finish_once());
 }
@@ -403,7 +403,13 @@ fn real_x11_source_covers_identity_normal_incr_and_exactly_once() {
         proxy,
         main,
         atoms.xdnd_enter,
-        [source, (XDND_VERSION << 24) | 1, atoms.text_uri_list, 0, 0],
+        [
+            source,
+            (XDND_VERSION << 24) | 1,
+            uri_list_atom(&source_conn),
+            0,
+            0,
+        ],
     );
     send_client_message(
         &source_conn,
@@ -462,7 +468,13 @@ fn real_x11_source_covers_identity_normal_incr_and_exactly_once() {
             proxy,
             protocol_target,
             atoms.xdnd_enter,
-            [source, XDND_VERSION << 24, atoms.text_uri_list, 0, 0],
+            [
+                source,
+                XDND_VERSION << 24,
+                uri_list_atom(&source_conn),
+                0,
+                0,
+            ],
         );
         let packed_position = (20_u32 << 16) | 30;
         send_client_message(
@@ -599,9 +611,9 @@ fn real_x11_source_covers_identity_normal_incr_and_exactly_once() {
             files,
             X11DndEvent::FilesDropped(super::X11DndFileDrop {
                 target_session_id: id,
-                paths,
+                payload: crate::DroppedPayload::Files(selection),
             }) if id == target_session_id
-                && paths == vec![
+                && selection.paths == vec![
                     PathBuf::from(format!("/tmp/x11-{case}-first")),
                     PathBuf::from(format!("/tmp/x11-{case}-second")),
                 ]
@@ -623,7 +635,13 @@ fn real_x11_source_covers_identity_normal_incr_and_exactly_once() {
         proxy,
         main,
         atoms.xdnd_enter,
-        [source, XDND_VERSION << 24, atoms.text_uri_list, 0, 0],
+        [
+            source,
+            XDND_VERSION << 24,
+            uri_list_atom(&source_conn),
+            0,
+            0,
+        ],
     );
     send_client_message(
         &source_conn,
@@ -676,7 +694,13 @@ fn real_x11_source_covers_identity_normal_incr_and_exactly_once() {
         proxy,
         proxy,
         atoms.xdnd_enter,
-        [source, XDND_VERSION << 24, atoms.text_uri_list, 0, 0],
+        [
+            source,
+            XDND_VERSION << 24,
+            uri_list_atom(&source_conn),
+            0,
+            0,
+        ],
     );
     send_client_message(
         &source_conn,
@@ -951,5 +975,24 @@ fn position(scale_generation: u64) -> X11DndDropPosition {
         client_y: 6,
         timestamp: 7,
         scale_generation,
+    }
+}
+
+fn uri_list_atom(conn: &RustConnection) -> Atom {
+    conn.intern_atom(false, b"text/uri-list")
+        .expect("intern text/uri-list")
+        .reply()
+        .expect("text/uri-list atom")
+        .atom
+}
+
+fn uri_list_offer() -> AcceptedOffer {
+    let (reading, mime) =
+        crate::dropped_content::DropReading::start(&["text/uri-list".to_owned()], "")
+            .expect("accepted");
+    AcceptedOffer {
+        offered: vec![("text/uri-list".to_owned(), 10)],
+        reading,
+        mime,
     }
 }

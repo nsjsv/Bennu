@@ -21,6 +21,14 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Connecting to %1...", "正在连接 %1..."),
     ("Domain", "域"),
     ("Connect Anonymously", "匿名连接"),
+    // 别的程序拖进来的内容存成的文件
+    ("Dropped Image", "拖进来的图片"),
+    ("Dropped Text", "拖进来的文字"),
+    ("Dropped File", "拖进来的文件"),
+    (
+        "Dropped content can't be saved into a folder opened as administrator.",
+        "拖进来的内容不能直接存进以管理员身份打开的文件夹。",
+    ),
     // 以管理员身份打开
     ("Open as Administrator", "以管理员身份打开"),
     ("Open Normally", "以普通身份打开"),

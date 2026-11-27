@@ -1,6 +1,24 @@
 use x11rb::protocol::xproto::{Atom, Window};
 
 use super::{X11DndDropPosition, X11FileDropTargetSessionId};
+use crate::dropped_content::DropReading;
+
+/// 收得下的一次拖放：给了哪些格式（名字和原子），怎么读，下一个读哪种。
+#[derive(Debug, Clone)]
+pub(super) struct AcceptedOffer {
+    pub offered: Vec<(String, Atom)>,
+    pub reading: DropReading,
+    pub mime: String,
+}
+
+impl AcceptedOffer {
+    pub fn atom_of(&self, mime: &str) -> Option<Atom> {
+        self.offered
+            .iter()
+            .find(|(name, _)| name == mime)
+            .map(|(_, atom)| *atom)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct TargetSession {
@@ -8,7 +26,10 @@ pub(super) struct TargetSession {
     pub source: Window,
     pub protocol_target: Window,
     pub version: u8,
-    pub accepts_uri_list: bool,
+    /// 收不下（一种能读的格式都没给）时是 `None`。
+    pub accepted: Option<AcceptedOffer>,
+    /// 松手时源给的时间：同一次拖放接着读别的格式时还要用它。
+    pub drop_time: u32,
     pub ui_entered: bool,
     pub last_position: Option<X11DndDropPosition>,
     pub drop_requested: bool,
@@ -20,14 +41,15 @@ impl TargetSession {
         source: Window,
         protocol_target: Window,
         version: u8,
-        accepts_uri_list: bool,
+        accepted: Option<AcceptedOffer>,
     ) -> Self {
         Self {
             id: X11FileDropTargetSessionId::unique(),
             source,
             protocol_target,
             version,
-            accepts_uri_list,
+            accepted,
+            drop_time: 0,
             ui_entered: false,
             last_position: None,
             drop_requested: false,
@@ -40,7 +62,7 @@ impl TargetSession {
     }
 
     pub fn acknowledge_position(&mut self, position: X11DndDropPosition) -> bool {
-        if self.finished || !self.accepts_uri_list {
+        if self.finished || self.accepted.is_none() {
             return false;
         }
         self.last_position = Some(position);

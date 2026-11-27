@@ -620,18 +620,7 @@ fn uri_for_network_connection_save(protocol: NetworkProtocol, uri: &str) -> Stri
     if trimmed.contains("://") {
         trimmed.to_owned()
     } else {
-        format!(
-            "{}{trimmed}",
-            default_network_connection_uri_prefix(protocol)
-        )
-    }
-}
-
-fn default_network_connection_uri_prefix(protocol: NetworkProtocol) -> &'static str {
-    match protocol {
-        NetworkProtocol::Smb => "smb://",
-        NetworkProtocol::WebDav => "https://",
-        NetworkProtocol::Sftp => "sftp://",
+        format!("{}{trimmed}", protocol.uri_prefix())
     }
 }
 

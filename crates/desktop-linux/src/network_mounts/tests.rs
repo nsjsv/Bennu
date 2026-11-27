@@ -151,6 +151,58 @@ fn sftp_mounted_uri_matches_host_and_user_without_remote_path() {
     ));
 }
 
+#[test]
+fn ftp_and_nfs_connections_validate_and_match_their_server_mount() {
+    assert!(
+        validate_network_connection_uri(NetworkProtocol::Ftp, "ftp://files.example.test/pub")
+            .is_ok()
+    );
+    assert!(validate_network_connection_uri(
+        NetworkProtocol::Ftp,
+        "ftps://user@files.example.test"
+    )
+    .is_ok());
+    assert!(
+        validate_network_connection_uri(NetworkProtocol::Nfs, "nfs://nas/export/media").is_ok()
+    );
+    assert!(validate_network_connection_uri(NetworkProtocol::Ftp, "nfs://nas/export").is_err());
+    assert!(validate_network_connection_uri(NetworkProtocol::Nfs, "ftp://nas/export").is_err());
+
+    // 这两种也是整台服务器挂成一个挂载：同一台机器、同一个用户就算连上了。
+    let ftp = connection(NetworkProtocol::Ftp, "ftp://user@files/pub/docs");
+    assert!(network_connection_matches_mounted_uri(
+        &ftp,
+        "ftp://user@files/"
+    ));
+    assert!(!network_connection_matches_mounted_uri(
+        &ftp,
+        "ftp://other@files/"
+    ));
+    assert!(!network_connection_matches_mounted_uri(
+        &ftp,
+        "sftp://user@files/"
+    ));
+    let nfs = connection(NetworkProtocol::Nfs, "nfs://nas/export/media");
+    assert!(network_connection_matches_mounted_uri(&nfs, "nfs://nas/"));
+    assert!(is_supported_network_uri("ftps://files/"));
+    assert!(is_supported_network_uri("nfs://nas/export"));
+}
+
+#[test]
+fn every_protocol_round_trips_through_its_config_value() {
+    for protocol in NetworkProtocol::ALL {
+        assert_eq!(
+            NetworkProtocol::from_config_value(protocol.config_value()),
+            Some(protocol)
+        );
+        assert!(validate_network_connection_uri(
+            protocol,
+            &format!("{}host/share", protocol.uri_prefix())
+        )
+        .is_ok());
+    }
+}
+
 fn credentials() -> NetworkMountCredentials {
     NetworkMountCredentials::new(Some("ym".to_owned()), "secret-password")
 }

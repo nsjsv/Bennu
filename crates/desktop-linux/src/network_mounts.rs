@@ -36,16 +36,17 @@ pub enum NetworkProtocol {
     Smb,
     WebDav,
     Sftp,
+    Ftp,
+    Nfs,
 }
 
 impl NetworkProtocol {
+    pub const ALL: [Self; 5] = [Self::Smb, Self::WebDav, Self::Sftp, Self::Ftp, Self::Nfs];
+
     pub fn from_config_value(value: &str) -> Option<Self> {
-        match value {
-            "smb" => Some(Self::Smb),
-            "webdav" => Some(Self::WebDav),
-            "sftp" => Some(Self::Sftp),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|protocol| protocol.config_value() == value)
     }
 
     pub fn config_value(self) -> &'static str {
@@ -53,7 +54,36 @@ impl NetworkProtocol {
             Self::Smb => "smb",
             Self::WebDav => "webdav",
             Self::Sftp => "sftp",
+            Self::Ftp => "ftp",
+            Self::Nfs => "nfs",
         }
+    }
+
+    /// 界面上的协议名（不翻译）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Smb => "SMB",
+            Self::WebDav => "WebDAV",
+            Self::Sftp => "SFTP",
+            Self::Ftp => "FTP",
+            Self::Nfs => "NFS",
+        }
+    }
+
+    /// 新建连接时地址框里预填的开头。
+    pub fn uri_prefix(self) -> &'static str {
+        match self {
+            Self::Smb => "smb://",
+            Self::WebDav => "https://",
+            Self::Sftp => "sftp://",
+            Self::Ftp => "ftp://",
+            Self::Nfs => "nfs://",
+        }
+    }
+
+    /// 整台服务器挂成一个挂载（SFTP、FTP、NFS），还是一个共享、一个网址一个挂载（SMB、WebDAV）。
+    fn mounts_whole_server(self) -> bool {
+        matches!(self, Self::Sftp | Self::Ftp | Self::Nfs)
     }
 
     fn mount_scheme(self, scheme: &str) -> Option<&'static str> {
@@ -65,6 +95,12 @@ impl NetworkProtocol {
                 _ => None,
             },
             Self::Sftp if scheme == "sftp" => Some("sftp"),
+            Self::Ftp => match scheme {
+                "ftp" => Some("ftp"),
+                "ftps" => Some("ftps"),
+                _ => None,
+            },
+            Self::Nfs if scheme == "nfs" => Some("nfs"),
             _ => None,
         }
     }
@@ -74,6 +110,8 @@ impl NetworkProtocol {
             Self::Smb => "gvfs-smb",
             Self::WebDav => "gvfs-dav",
             Self::Sftp => "gvfs-sftp",
+            Self::Ftp => "gvfs",
+            Self::Nfs => "gvfs-nfs",
         }
     }
 }
@@ -595,29 +633,26 @@ fn network_uris_match(left: &str, right: &str) -> bool {
 }
 
 fn network_connection_matches_mounted_uri(connection: &NetworkConnection, mount_uri: &str) -> bool {
-    match connection.protocol {
-        NetworkProtocol::Sftp => match (
-            parse_network_uri(&connection.uri),
-            parse_network_uri(mount_uri),
-        ) {
-            (Ok(connection_parts), Ok(mount_parts)) => {
-                connection_parts.canonical_scheme() == "sftp"
-                    && mount_parts.canonical_scheme() == "sftp"
-                    && connection_parts.host == mount_parts.host
-                    && sftp_uri_users_match(
-                        connection_parts.username().as_deref(),
-                        mount_parts.username().as_deref(),
-                    )
-            }
-            _ => false,
-        },
-        NetworkProtocol::Smb | NetworkProtocol::WebDav => {
-            network_uris_match(&connection.uri, mount_uri)
+    if !connection.protocol.mounts_whole_server() {
+        return network_uris_match(&connection.uri, mount_uri);
+    }
+    match (
+        parse_network_uri(&connection.uri),
+        parse_network_uri(mount_uri),
+    ) {
+        (Ok(connection_parts), Ok(mount_parts)) => {
+            connection_parts.canonical_scheme() == mount_parts.canonical_scheme()
+                && connection_parts.host == mount_parts.host
+                && server_mount_users_match(
+                    connection_parts.username().as_deref(),
+                    mount_parts.username().as_deref(),
+                )
         }
+        _ => false,
     }
 }
 
-fn sftp_uri_users_match(connection_user: Option<&str>, mount_user: Option<&str>) -> bool {
+fn server_mount_users_match(connection_user: Option<&str>, mount_user: Option<&str>) -> bool {
     match (connection_user, mount_user) {
         (Some(connection_user), Some(mount_user)) => connection_user == mount_user,
         (None, None) => true,
@@ -627,7 +662,12 @@ fn sftp_uri_users_match(connection_user: Option<&str>, mount_user: Option<&str>)
 
 fn is_supported_network_uri(uri: &str) -> bool {
     parse_network_uri(uri)
-        .map(|parts| matches!(parts.canonical_scheme(), "smb" | "dav" | "davs" | "sftp"))
+        .map(|parts| {
+            matches!(
+                parts.canonical_scheme(),
+                "smb" | "dav" | "davs" | "sftp" | "ftp" | "ftps" | "nfs"
+            )
+        })
         .unwrap_or(false)
 }
 

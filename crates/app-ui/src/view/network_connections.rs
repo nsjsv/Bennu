@@ -132,38 +132,19 @@ fn editor_primary_action_label(editor: &NetworkConnectionEditorState) -> String 
 
 /// 协议名不翻译。
 fn protocol_selector(selected: desktop_linux::NetworkProtocol) -> Element<'static, Message> {
-    segmented_choice_row(vec![
-        SegmentedChoice {
-            label: "SMB".to_owned(),
-            selected: selected == desktop_linux::NetworkProtocol::Smb,
-            message: Some(Message::NetworkConnection(
-                NetworkConnectionMessage::EditorProtocolSelected(
-                    desktop_linux::NetworkProtocol::Smb,
-                ),
-            )),
-            tooltip: None,
-        },
-        SegmentedChoice {
-            label: "WebDAV".to_owned(),
-            selected: selected == desktop_linux::NetworkProtocol::WebDav,
-            message: Some(Message::NetworkConnection(
-                NetworkConnectionMessage::EditorProtocolSelected(
-                    desktop_linux::NetworkProtocol::WebDav,
-                ),
-            )),
-            tooltip: None,
-        },
-        SegmentedChoice {
-            label: "SFTP".to_owned(),
-            selected: selected == desktop_linux::NetworkProtocol::Sftp,
-            message: Some(Message::NetworkConnection(
-                NetworkConnectionMessage::EditorProtocolSelected(
-                    desktop_linux::NetworkProtocol::Sftp,
-                ),
-            )),
-            tooltip: None,
-        },
-    ])
+    segmented_choice_row(
+        desktop_linux::NetworkProtocol::ALL
+            .into_iter()
+            .map(|protocol| SegmentedChoice {
+                label: protocol.label().to_owned(),
+                selected: selected == protocol,
+                message: Some(Message::NetworkConnection(
+                    NetworkConnectionMessage::EditorProtocolSelected(protocol),
+                )),
+                tooltip: None,
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn network_connection_context_menu_panel<'a>(

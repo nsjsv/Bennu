@@ -358,6 +358,7 @@ pub(crate) enum Message {
     ),
     EncryptedUnlock(crate::app::encrypted_unlock::EncryptedUnlockMessage),
     NetworkAddress(crate::app::network_address::NetworkAddressMessage),
+    NetworkNeighborhood(crate::app::network_neighborhood::NetworkNeighborhoodMessage),
     NetworkConnection(NetworkConnectionMessage),
     OperationStoreLoaded(Result<LoadedOperationStore, String>),
     DirectoryDiscoveryBatch(DirectoryLoadRequest, DirectoryDiscoveryBatch),

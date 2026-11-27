@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use desktop_linux::{LoginPrompt, MountQuestion, NetworkLocation};
+use desktop_linux::{LoginPrompt, MountQuestion};
+
+use crate::model::BrowserLocation;
 
 use super::*;
 
@@ -26,7 +28,7 @@ fn host_key() -> MountQuestion {
 
 fn opened(address: &str) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    drop(browser.open_network_address(NetworkLocation::parse(address).unwrap()));
+    drop(browser.open_network_address(NetworkTarget::parse(address).unwrap()));
     browser
 }
 
@@ -39,7 +41,7 @@ fn send(browser: &mut FileBrowser, message: NetworkAddressMessage) {
 }
 
 /// 当前这次挂载的结果回来了。
-fn mounted(browser: &mut FileBrowser, result: Result<PathBuf, NetworkAddressFailure>) {
+fn mounted(browser: &mut FileBrowser, result: Result<NetworkArrival, NetworkAddressFailure>) {
     let id = attempt(browser);
     send(browser, NetworkAddressMessage::Mounted(id, result));
 }
@@ -125,10 +127,39 @@ fn connecting_opens_the_location_and_closes_the_dialog() {
     let mut browser = opened("smb://nas/photos");
     let mount = PathBuf::from("/run/user/1000/gvfs/smb-share:server=nas,share=photos");
 
-    mounted(&mut browser, Ok(mount.clone()));
+    mounted(&mut browser, Ok(NetworkArrival::Folder(mount.clone())));
 
     assert!(browser.network_address.is_none());
     assert_eq!(browser.tab().current_directory(), Some(mount.as_path()));
+}
+
+#[test]
+fn a_connected_computer_shows_its_shares_and_back_returns_to_the_folder() {
+    let mut browser = opened("smb://nas");
+    let before = browser.tab().location.clone();
+    let NetworkTarget::Neighborhood(nas) = browser.network_address.as_ref().unwrap().target.clone()
+    else {
+        panic!("a computer is browsed");
+    };
+
+    mounted(&mut browser, Ok(NetworkArrival::Neighborhood(nas.clone())));
+
+    assert!(browser.network_address.is_none());
+    assert_eq!(
+        browser.tab().location,
+        BrowserLocation::Network(nas.clone())
+    );
+    drop(browser.update(Message::Back));
+    assert_eq!(browser.tab().location, before);
+    drop(browser.update(Message::Forward));
+    assert_eq!(browser.tab().location, BrowserLocation::Network(nas));
+
+    // 电脑的上一级是整个局域网。
+    drop(browser.update(Message::PaneUp(browser.active_pane_id())));
+    assert_eq!(
+        browser.tab().location,
+        BrowserLocation::Network(desktop_linux::NetworkNeighborhood::whole_network())
+    );
 }
 
 #[test]
@@ -141,7 +172,12 @@ fn a_result_after_the_dialog_was_closed_does_not_open_anything() {
 
     send(
         &mut browser,
-        NetworkAddressMessage::Mounted(id, Ok(PathBuf::from("/run/user/1000/gvfs/x"))),
+        NetworkAddressMessage::Mounted(
+            id,
+            Ok(NetworkArrival::Folder(PathBuf::from(
+                "/run/user/1000/gvfs/x",
+            ))),
+        ),
     );
 
     assert_eq!(browser.tab().current_directory().map(PathBuf::from), before);
@@ -157,6 +193,10 @@ fn typed_network_addresses_are_told_apart_from_paths() {
     assert!(matches!(
         typed_network_address("mtp://phone/"),
         Some(Err(_))
+    ));
+    assert!(matches!(
+        typed_network_address("smb://nas"),
+        Some(Ok(NetworkTarget::Neighborhood(_)))
     ));
     for path in ["/home/ym", "~/Documents", "file:///home/ym", "docs/a://b"] {
         assert!(typed_network_address(path).is_none(), "{path}");

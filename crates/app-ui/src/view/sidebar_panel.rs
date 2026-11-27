@@ -24,7 +24,7 @@ use bennu_theme::measured_text::{
     measured_middle_ellipsized_text, measured_middle_ellipsized_text_with_hint,
 };
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
-use bennu_theme::styles::muted_text_color;
+use bennu_theme::styles::{muted_text_color, sidebar_item_button_style};
 use iced::alignment::Vertical;
 use iced::widget::tooltip::Position as TooltipPosition;
 
@@ -173,6 +173,7 @@ fn append_sidebar_network_connections<'a>(
     browser: &'a FileBrowser,
 ) -> Column<'a, Message> {
     sidebar = sidebar.push(sidebar_network_section_header());
+    sidebar = sidebar.push(sidebar_network_neighborhood_item(browser));
     for connection in &browser.network_connections.entries {
         sidebar = sidebar.push(sidebar_network_connection_item(browser, connection));
     }
@@ -484,6 +485,34 @@ fn sidebar_network_connection_item<'a>(
         .on_release(Message::DragSelectionFinished)
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
+}
+
+/// 「局域网」：在文件区里看局域网里的电脑；看着其中任何一处时算选中。
+fn sidebar_network_neighborhood_item(browser: &FileBrowser) -> Element<'_, Message> {
+    use crate::app::network_neighborhood::NetworkNeighborhoodMessage;
+    let selected = browser.tab().location.network_neighborhood().is_some();
+    let tone = if selected {
+        IconTone::Selected
+    } else {
+        IconTone::Normal
+    };
+    button(
+        container(sidebar_label(
+            IconSymbol::Network,
+            &tr!("Local Network"),
+            tone,
+        ))
+        .height(Length::Fill)
+        .align_y(Vertical::Center),
+    )
+    .on_press(Message::NetworkNeighborhood(
+        NetworkNeighborhoodMessage::Shown(desktop_linux::NetworkNeighborhood::whole_network()),
+    ))
+    .padding([0.0, SIDEBAR_ROW_PADDING_X])
+    .height(Length::Fixed(SIDEBAR_ROW_HEIGHT))
+    .width(Length::Fill)
+    .style(move |theme, status| sidebar_item_button_style(theme, status, selected))
+    .into()
 }
 
 /// 连着、但没保存的网络位置（地址栏里连的、别的程序连的）：断开就不显示了。

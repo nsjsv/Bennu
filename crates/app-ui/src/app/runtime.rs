@@ -306,6 +306,42 @@ fn storage_change_stream() -> impl iced::futures::Stream<Item = Message> {
         .chain(iced::futures::stream::pending())
 }
 
+/// 局域网里一处的电脑、共享：先列一次，之后每变一次再列。`generation` 换了就是重新列：
+/// 旧流停掉，新流从头列。
+pub(super) fn network_neighborhood_subscription(
+    place: desktop_linux::NetworkNeighborhood,
+    generation: u64,
+) -> Subscription<Message> {
+    Subscription::run_with((place, generation), network_neighborhood_stream)
+}
+
+fn network_neighborhood_stream(
+    (place, generation): &(desktop_linux::NetworkNeighborhood, u64),
+) -> impl iced::futures::Stream<Item = Message> {
+    use crate::app::network_neighborhood::NetworkNeighborhoodMessage;
+    use desktop_linux::NetworkMountError;
+    use iced::futures::StreamExt;
+    let (place, generation) = (place.clone(), *generation);
+    desktop_linux::network_neighborhood_listings(place.clone())
+        .map(move |listed| {
+            let listed = listed.map_err(|error| match error {
+                // 没回答提问时挂不上：点「连接」问用户。
+                NetworkMountError::LoginRequired { .. }
+                | NetworkMountError::QuestionAsked { .. } => {
+                    tr!("Connect to see what is shared here.")
+                }
+                error => error.to_string(),
+            });
+            Message::NetworkNeighborhood(NetworkNeighborhoodMessage::Listed(
+                place.clone(),
+                generation,
+                listed,
+            ))
+        })
+        // 列不出来时流只有一项就结束；结束会被 iced 重新拉起反复重列，所以挂住。
+        .chain(iced::futures::stream::pending())
+}
+
 pub(super) fn wayland_file_dnd_subscription(
     window_handle: WaylandDndWindowHandle,
     controller: Arc<WaylandDndController>,

@@ -137,12 +137,20 @@ pub struct StoredColumnBrowserViewport {
     pub width: f32,
 }
 
-/// 标签保存时所在的位置。回收站不是目录，不存路径。
+/// 标签保存时所在的位置。回收站不是目录，不存路径；局域网里的一处存它的地址（`network:///`、
+/// `smb://电脑/`）和显示的名字。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StoredBrowserLocation {
-    Directory { path: StoredPath },
+    Directory {
+        path: StoredPath,
+    },
     Trash,
+    Network {
+        uri: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -278,6 +286,10 @@ mod tests {
             StoredBrowserLocation::Trash,
             StoredBrowserLocation::Directory {
                 path: StoredPath::from_path(Path::new("/home/me")),
+            },
+            StoredBrowserLocation::Network {
+                uri: "smb://[fe80::1]/".to_owned(),
+                name: Some("NAS".to_owned()),
             },
         ] {
             let tab = StoredBrowserTab {

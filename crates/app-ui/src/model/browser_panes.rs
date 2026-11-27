@@ -473,8 +473,8 @@ impl BrowserTab {
         }
     }
 
-    /// 这个位置实际的显示方式。分栏要沿一串目录展开，回收站和搜索结果不是目录，选了分栏
-    /// 也按列表显示。
+    /// 这个位置实际的显示方式。分栏要沿一串目录展开，回收站、搜索结果和局域网不是目录，选了
+    /// 分栏也按列表显示。
     pub(crate) fn view_mode(&self) -> BrowserViewMode {
         self.view_mode_when_chosen(self.chosen_view_mode)
     }
@@ -482,9 +482,10 @@ impl BrowserTab {
     /// 在这个位置选了 `chosen` 时实际的显示方式。
     pub(crate) fn view_mode_when_chosen(&self, chosen: BrowserViewMode) -> BrowserViewMode {
         match (&self.location, chosen) {
-            (BrowserLocation::Trash | BrowserLocation::Search(_), BrowserViewMode::Columns) => {
-                BrowserViewMode::List
-            }
+            (
+                BrowserLocation::Trash | BrowserLocation::Search(_) | BrowserLocation::Network(_),
+                BrowserViewMode::Columns,
+            ) => BrowserViewMode::List,
             (_, chosen) => chosen,
         }
     }
@@ -497,7 +498,7 @@ impl BrowserTab {
         self.chosen_view_mode = view_mode;
     }
 
-    /// 把文件拖到这个标签上时放到哪儿；搜索结果不是放文件的地方。
+    /// 把文件拖到这个标签上时放到哪儿；搜索结果、局域网不是放文件的地方。
     pub(crate) fn file_drop_destination(&self) -> Option<TabDropDestination> {
         match &self.location {
             BrowserLocation::Trash => Some(TabDropDestination::Trash),
@@ -509,7 +510,7 @@ impl BrowserTab {
                 )
                 .to_path_buf(),
             )),
-            BrowserLocation::Search(_) => None,
+            BrowserLocation::Search(_) | BrowserLocation::Network(_) => None,
         }
     }
 
@@ -612,6 +613,7 @@ impl BrowserTab {
                 Some(HistoryEntry::Directory(directory.clone()))
             }
             BrowserLocation::Search(search) => Some(HistoryEntry::Search(search.recall())),
+            BrowserLocation::Network(place) => Some(HistoryEntry::Network(place.clone())),
             BrowserLocation::Trash => None,
         }
     }

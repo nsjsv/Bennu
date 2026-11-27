@@ -103,7 +103,7 @@ fn validated_browser_session(mut session: BrowserSessionSnapshot) -> BrowserSess
     for pane in &mut session.panes {
         pane.tabs.retain(|tab| match &tab.location {
             BrowserLocation::Directory(directory) => directory_is_usable(directory),
-            BrowserLocation::Trash => true,
+            BrowserLocation::Trash | BrowserLocation::Network(_) => true,
             // 会话里的搜索标签已存成起点文件夹，这里不会出现。
             BrowserLocation::Search(search) => directory_is_usable(search.origin()),
         });

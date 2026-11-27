@@ -24,6 +24,10 @@ pub(crate) fn empty_location_message(location: &BrowserLocation) -> String {
     match location {
         BrowserLocation::Directory(_) => tr!("No items"),
         BrowserLocation::Trash => tr!("Trash is empty"),
+        BrowserLocation::Network(place) if place.is_whole_network() => {
+            tr!("No computers found")
+        }
+        BrowserLocation::Network(_) => tr!("No shared folders"),
         BrowserLocation::Search(search) => {
             if let Some(failure) = &search.window.failure {
                 failure.clone()

@@ -70,6 +70,9 @@ impl FileBrowser {
                 self.navigate_to(directory, NavigationMode::KeepHistory)
             }
             BrowserLocation::Trash => self.open_trash_view(NavigationMode::KeepHistory),
+            BrowserLocation::Network(place) => {
+                self.show_network_neighborhood(place, NavigationMode::KeepHistory)
+            }
             // 快照里的搜索标签已经换成了发起搜索的文件夹。
             BrowserLocation::Search(_) => Task::none(),
         };

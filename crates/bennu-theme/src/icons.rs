@@ -46,6 +46,8 @@ pub enum IconSymbol {
     Minus,
     Monitor,
     Music,
+    /// 局域网。
+    Network,
     Pause,
     PanelRight,
     Pencil,
@@ -211,6 +213,7 @@ impl IconSymbol {
             Self::Minus => MINUS_ICON,
             Self::Monitor => include_bytes!("../assets/icons/lucide/monitor.svg"),
             Self::Music => include_bytes!("../assets/icons/lucide/music.svg"),
+            Self::Network => include_bytes!("../assets/icons/lucide/network.svg"),
             Self::PanelRight => include_bytes!("../assets/icons/lucide/panel-right.svg"),
             Self::Pause => PAUSE_ICON,
             Self::Pencil => include_bytes!("../assets/icons/lucide/pencil.svg"),

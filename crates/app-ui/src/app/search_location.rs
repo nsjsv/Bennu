@@ -61,11 +61,12 @@ impl FileBrowser {
         ])
     }
 
-    /// 活动标签进入一次搜索。与进入文件夹同一套清理：离开的位置记进历史（`mode` 要求时），
-    /// 展开、选择、视口、在途的目录读取都作废。
-    pub(super) fn enter_search_location(
+    /// 活动标签进入一处不是文件夹、内容不从目录读的位置（一次搜索、局域网里的一处）。与进入
+    /// 文件夹同一套清理：离开的位置记进历史（`mode` 要求时），展开、选择、视口、在途的目录
+    /// 读取都作废。
+    pub(super) fn enter_location(
         &mut self,
-        search: SearchWorkspaceState,
+        location: BrowserLocation,
         mode: NavigationMode,
     ) -> Task<Message> {
         self.cancel_expansion_follow_plans();
@@ -82,7 +83,7 @@ impl FileBrowser {
             drag.column_directories_snapshot.clear();
         }
         let tab = self.tab_mut();
-        tab.location = BrowserLocation::Search(Box::new(search));
+        tab.location = location;
         tab.trash_entries.clear();
         tab.directory_discovery = None;
         tab.close_expanded_directories();
@@ -112,7 +113,10 @@ impl FileBrowser {
             self.next_search_session_id(),
         );
         let session_id = search.session_id();
-        let entered = self.enter_search_location(search, NavigationMode::KeepHistory);
+        let entered = self.enter_location(
+            BrowserLocation::Search(Box::new(search)),
+            NavigationMode::KeepHistory,
+        );
         Task::batch([entered, self.restart_search(session_id)])
     }
 

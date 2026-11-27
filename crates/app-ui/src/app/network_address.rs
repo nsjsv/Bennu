@@ -1,4 +1,5 @@
-//! 地址栏里打的网络地址（smb://、sftp://、ftp://、nfs://、davs://……）：挂载后打开。
+//! 连一个网络地址：地址栏里打的（smb://、sftp://、ftp://、nfs://、davs://……），局域网里点的
+//! 电脑、共享。挂载后打开文件夹，或进去看电脑共享了什么。
 //!
 //! 挂载时 GVfs 要登录或问问题（SFTP 主机指纹），挂载就先停下，把问题交回来：框里问用户，带着
 //! 回答再挂一次。连上的位置不存进侧栏，连着时出现在「网络」里（`load_network_mounts` 的
@@ -8,11 +9,12 @@ use std::path::PathBuf;
 
 use bennu_sidebar::Passphrase;
 use desktop_linux::{
-    LoginPrompt, MountAnswers, MountLogin, MountQuestion, NetworkLocation, PassphraseRetention,
-    QuestionAnswer,
+    LoginPrompt, MountAnswers, MountLogin, MountQuestion, NetworkNeighborhood, NetworkTarget,
+    PassphraseRetention, QuestionAnswer,
 };
 use iced::Task;
 
+use super::network_neighborhood::neighborhood_label;
 use super::FileBrowser;
 use crate::commands::network_address_mount_command;
 use crate::model::{Message, NavigationMode};
@@ -25,9 +27,16 @@ pub(crate) enum NetworkAddressFailure {
     Failed(String),
 }
 
+/// 连上之后去哪儿。
+#[derive(Debug, Clone)]
+pub(crate) enum NetworkArrival {
+    Folder(PathBuf),
+    Neighborhood(NetworkNeighborhood),
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum NetworkAddressMessage {
-    Mounted(u64, Result<PathBuf, NetworkAddressFailure>),
+    Mounted(u64, Result<NetworkArrival, NetworkAddressFailure>),
     UsernameChanged(String),
     DomainChanged(String),
     PasswordChanged(Passphrase),
@@ -86,25 +95,41 @@ pub(crate) enum NetworkAddressStep {
 
 #[derive(Debug, Clone)]
 pub(crate) struct NetworkAddressOpen {
-    pub(crate) location: NetworkLocation,
+    pub(crate) target: NetworkTarget,
     pub(crate) step: NetworkAddressStep,
     answers: MountAnswers,
     /// 第几次挂载：关掉框、又打了别的地址之后，迟到的结果对不上号就不管。
     attempt: u64,
 }
 
+impl NetworkAddressOpen {
+    pub(crate) fn label(&self) -> String {
+        match &self.target {
+            NetworkTarget::Location(location) => location.label(),
+            NetworkTarget::Neighborhood(place) => neighborhood_label(place),
+        }
+    }
+
+    pub(crate) fn uri(&self) -> &str {
+        match &self.target {
+            NetworkTarget::Location(location) => &location.uri,
+            NetworkTarget::Neighborhood(place) => place.uri(),
+        }
+    }
+}
+
 impl FileBrowser {
-    /// 地址栏提交了网络地址。
-    pub(super) fn open_network_address(&mut self, location: NetworkLocation) -> Task<Message> {
+    /// 地址栏提交了网络地址，局域网里点了电脑、共享。
+    pub(super) fn open_network_address(&mut self, target: NetworkTarget) -> Task<Message> {
         let attempt = self.network_address_attempts + 1;
         self.network_address_attempts = attempt;
         self.network_address = Some(NetworkAddressOpen {
-            location: location.clone(),
+            target: target.clone(),
             step: NetworkAddressStep::Connecting,
             answers: MountAnswers::default(),
             attempt,
         });
-        network_address_mount_command(attempt, location, MountAnswers::default())
+        network_address_mount_command(attempt, target, MountAnswers::default())
     }
 
     pub(super) fn handle_network_address_message(
@@ -168,13 +193,13 @@ impl FileBrowser {
         answer(&mut open.answers);
         open.step = NetworkAddressStep::Connecting;
         open.attempt = attempt;
-        network_address_mount_command(attempt, open.location.clone(), open.answers.clone())
+        network_address_mount_command(attempt, open.target.clone(), open.answers.clone())
     }
 
     fn accept_network_address_mounted(
         &mut self,
         attempt: u64,
-        result: Result<PathBuf, NetworkAddressFailure>,
+        result: Result<NetworkArrival, NetworkAddressFailure>,
     ) -> Task<Message> {
         let Some(open) = self
             .network_address
@@ -184,21 +209,26 @@ impl FileBrowser {
             return Task::none();
         };
         match result {
-            Ok(path) => {
+            Ok(NetworkArrival::Folder(path)) => {
                 self.network_address = None;
                 Task::batch([
                     self.navigate_to(path, NavigationMode::RecordHistory),
                     self.refresh_network_mount_states(),
                 ])
             }
+            Ok(NetworkArrival::Neighborhood(place)) => {
+                self.network_address = None;
+                self.show_network_neighborhood(place, NavigationMode::RecordHistory)
+            }
             Err(NetworkAddressFailure::Login(prompt)) => {
-                let username = open
-                    .location
-                    .username()
-                    .or_else(|| match &open.answers.login {
-                        Some(MountLogin::User { username, .. }) => username.clone(),
-                        _ => None,
-                    });
+                let in_address = match &open.target {
+                    NetworkTarget::Location(location) => location.username(),
+                    NetworkTarget::Neighborhood(_) => None,
+                };
+                let username = in_address.or_else(|| match &open.answers.login {
+                    Some(MountLogin::User { username, .. }) => username.clone(),
+                    _ => None,
+                });
                 open.step = NetworkAddressStep::Login(LoginForm::new(prompt, username));
                 Task::none()
             }

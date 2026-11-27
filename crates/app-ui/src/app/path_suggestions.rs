@@ -131,7 +131,7 @@ impl FileBrowser {
             };
             self.start_address_bar_exit(pane_id, editing.session.draft);
             return match network {
-                Ok(location) => self.open_network_address(location),
+                Ok(target) => self.open_network_address(target),
                 Err(error) => {
                     self.show_global_error(tr!("Could not connect network location: %1", error));
                     Task::none()
@@ -414,17 +414,17 @@ fn path_suggestion_input_stabilization_command(request: AddressSuggestionRequest
     )
 }
 
-/// 打的是网络地址（`smb://`、`sftp://`……，不是 `file://`）时认出来；认不出的协议、带密码的
-/// 地址给出原因。
+/// 打的是网络地址（`smb://`、`sftp://`……，不是 `file://`）时认出来：共享、服务器挂载打开，
+/// 没写共享的 `smb://电脑` 进去看它的共享；认不出的协议、带密码的地址给出原因。
 pub(super) fn typed_network_address(
     draft: &str,
-) -> Option<Result<desktop_linux::NetworkLocation, String>> {
+) -> Option<Result<desktop_linux::NetworkTarget, String>> {
     let draft = draft.trim();
     let (scheme, _) = draft.split_once("://")?;
     if scheme.is_empty() || scheme.eq_ignore_ascii_case("file") || scheme.contains('/') {
         return None;
     }
-    Some(desktop_linux::NetworkLocation::parse(draft).map_err(|error| error.to_string()))
+    Some(desktop_linux::NetworkTarget::parse(draft).map_err(|error| error.to_string()))
 }
 
 #[cfg(test)]

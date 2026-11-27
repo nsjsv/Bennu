@@ -5,11 +5,17 @@
 //!   BENNU_SFTP_TEST_URI=sftp://arch@localhost/home/arch BENNU_SFTP_TEST_PASSWORD=arch \
 //!   ./network_location_gvfs --ignored --nocapture
 //! ```
+//!
+//! 局域网那条要一台 Samba 服务器和它上面一个游客能进的共享：
+//! `BENNU_SMB_TEST_SERVER=smb://bennu-vm.local BENNU_SMB_TEST_SHARE=photos`。
 
 use desktop_linux::{
-    load_mounted_network_locations, mount_network_location, unmount_network_location, MountAnswers,
-    MountLogin, NetworkLocation, NetworkMountError, PassphraseRetention, QuestionAnswer,
+    list_network_neighborhood, load_mounted_network_locations, mount_network_location,
+    network_neighborhood_listings, unmount_network_location, MountAnswers, MountLogin,
+    NetworkLocation, NetworkMountError, NetworkNeighborhood, NetworkTarget, PassphraseRetention,
+    QuestionAnswer,
 };
+use futures_util::StreamExt;
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("set {name}"))
@@ -72,4 +78,50 @@ async fn sftp_asks_its_questions_through_the_user_and_then_mounts() {
         }
     }
     panic!("did not mount after answering");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs GVfs and a Samba server in the test VM, see the module docs"]
+async fn a_computer_lists_its_shares_and_a_guest_share_opens() {
+    let whole = Box::pin(network_neighborhood_listings(
+        NetworkNeighborhood::whole_network(),
+    ))
+    .next()
+    .await
+    .expect("a first listing");
+    println!("whole network: {whole:?}");
+    assert!(whole.is_ok());
+
+    let server = NetworkNeighborhood::parse(&env("BENNU_SMB_TEST_SERVER")).unwrap();
+    let shares = list_network_neighborhood(server)
+        .await
+        .expect("list shares");
+    println!("shares: {shares:?}");
+    let share_name = env("BENNU_SMB_TEST_SHARE");
+    let share = shares
+        .iter()
+        .find(|share| share.name == share_name)
+        .expect("the share is listed");
+    let NetworkTarget::Location(location) = &share.target else {
+        panic!("a share opens as a location: {share:?}");
+    };
+    let mut answers = MountAnswers::default();
+    for _ in 0..2 {
+        match mount_network_location(location.clone(), answers.clone()).await {
+            Ok(path) => {
+                println!("mounted at {}", path.display());
+                assert!(path.is_dir());
+                unmount_network_location(location.clone())
+                    .await
+                    .expect("unmount");
+                return;
+            }
+            Err(NetworkMountError::LoginRequired { prompt, .. }) => {
+                assert!(prompt.anonymous_supported, "{prompt:?}");
+                answers.login = Some(MountLogin::Anonymous);
+            }
+            Err(other) => panic!("{other}"),
+        }
+    }
+    panic!("the guest share did not mount");
 }

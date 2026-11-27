@@ -50,6 +50,7 @@ pub(crate) fn address_bar<'a>(
             pane.deepest_open_column_directory,
         ),
         BrowserLocation::Trash => return trash_address_bar(pane.id),
+        BrowserLocation::Network(place) => return network_address_bar(pane.id, place),
         BrowserLocation::Search(search) => return search_address_bar(browser, pane, search),
     };
 
@@ -137,6 +138,49 @@ fn trash_address_bar<'a>(pane_id: BrowserPaneId) -> Element<'a, Message> {
     .height(Length::Fixed(ADDRESS_BAR_HEIGHT));
 
     address_bar_surface(content.into(), pane_id)
+}
+
+/// 「局域网 › 电脑」：点「局域网」回到整个局域网。
+fn network_address_bar<'a>(
+    pane_id: BrowserPaneId,
+    place: &desktop_linux::NetworkNeighborhood,
+) -> Element<'a, Message> {
+    use crate::app::network_neighborhood::{neighborhood_label, NetworkNeighborhoodMessage};
+    let whole_network = desktop_linux::NetworkNeighborhood::whole_network();
+    let mut crumbs = iced::widget::row![button(
+        iced::widget::row![
+            themed_icon(IconSymbol::Network, IconTone::Normal, BREADCRUMB_ICON_SIZE),
+            readable_text(neighborhood_label(&whole_network)),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+    )
+    .padding([7, BREADCRUMB_HORIZONTAL_PADDING as u16])
+    .height(Length::Fixed(ADDRESS_BAR_HEIGHT))
+    .style(|theme, status| faded_button_style(theme, status, 1.0, false))
+    .on_press_maybe((*place != whole_network).then(|| {
+        Message::NetworkNeighborhood(NetworkNeighborhoodMessage::Shown(whole_network.clone()))
+    }))]
+    .align_y(iced::Alignment::Center);
+    if place.host().is_some() {
+        crumbs = crumbs
+            .push(themed_icon(
+                IconSymbol::ChevronRight,
+                IconTone::Normal,
+                BREADCRUMB_SEPARATOR_SIZE,
+            ))
+            .push(
+                container(readable_text(neighborhood_label(place)))
+                    .padding([7, BREADCRUMB_HORIZONTAL_PADDING as u16]),
+            );
+    }
+    address_bar_surface(
+        container(crumbs)
+            .width(Length::Fill)
+            .height(Length::Fixed(ADDRESS_BAR_HEIGHT))
+            .into(),
+        pane_id,
+    )
 }
 
 fn address_bar_surface<'a>(

@@ -10,6 +10,7 @@ mod archive_extraction;
 mod archive_member_password;
 mod encrypted_unlock;
 mod network_address;
+mod network_neighborhood;
 mod space_shortage;
 mod auxiliary_window_layout;
 mod batch_rename;
@@ -796,6 +797,9 @@ fn browser_content_view<'a>(
     browser: &'a FileBrowser,
     pane: BrowserPaneView<'a>,
 ) -> Element<'a, Message> {
+    if let Some(place) = pane.location.network_neighborhood() {
+        return network_neighborhood::network_neighborhood_view(browser, place);
+    }
     if let Some(search) = pane.location.search() {
         return Column::new()
             .push(search_filter_bar(browser, search, pane.entries.len()))
@@ -1068,6 +1072,10 @@ fn tab_title_content<'a>(location: &BrowserLocation) -> Row<'a, Message> {
         BrowserLocation::Directory(directory) => directory_title_content(directory),
         BrowserLocation::Trash => title_row(IconSymbol::Trash, tr!("Trash")),
         BrowserLocation::Search(search) => title_row(IconSymbol::Search, search_tab_title(search)),
+        BrowserLocation::Network(place) => title_row(
+            IconSymbol::Network,
+            crate::app::network_neighborhood::neighborhood_label(place),
+        ),
     }
 }
 

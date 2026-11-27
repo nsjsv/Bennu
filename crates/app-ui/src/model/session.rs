@@ -137,7 +137,7 @@ pub(crate) fn tab_session_from_live(tab: &BrowserTab) -> BrowserTabSession {
     let session_history = |history: &[HistoryEntry]| {
         history
             .iter()
-            .map(|entry| entry.session_directory().to_path_buf())
+            .filter_map(|entry| entry.session_directory().map(Path::to_path_buf))
             .collect()
     };
     let back_stack = session_history(&tab.back_stack);
@@ -155,7 +155,9 @@ pub(crate) fn tab_session_from_live(tab: &BrowserTab) -> BrowserTabSession {
             back_stack,
             forward_stack,
         },
-        location @ (BrowserLocation::Directory(_) | BrowserLocation::Trash) => BrowserTabSession {
+        location @ (BrowserLocation::Directory(_)
+        | BrowserLocation::Trash
+        | BrowserLocation::Network(_)) => BrowserTabSession {
             id: tab.id,
             location: location.clone(),
             selected: tab.selected.clone(),
@@ -225,6 +227,9 @@ fn tab_from_stored(stored: StoredBrowserTab) -> Option<BrowserTabSession> {
                 BrowserLocation::Directory(path.to_path_buf())
             }
             StoredBrowserLocation::Trash => BrowserLocation::Trash,
+            StoredBrowserLocation::Network { uri, name } => BrowserLocation::Network(
+                desktop_linux::NetworkNeighborhood::parse(&uri)?.with_name(name),
+            ),
         },
         selected: stored.selected.map(|path| path.to_path_buf()),
         selected_paths: stored
@@ -291,6 +296,10 @@ fn tab_to_stored(tab: BrowserTabSession) -> Option<StoredBrowserTab> {
                 path: StoredPath::from_path(directory),
             },
             BrowserLocation::Trash => StoredBrowserLocation::Trash,
+            BrowserLocation::Network(place) => StoredBrowserLocation::Network {
+                uri: place.uri().to_owned(),
+                name: place.name().map(ToOwned::to_owned),
+            },
             // 快照里的搜索标签已换成起点文件夹（见 tab_session_from_live）。
             BrowserLocation::Search(search) => StoredBrowserLocation::Directory {
                 path: StoredPath::from_path(search.origin()),
@@ -455,6 +464,28 @@ mod tests {
         };
 
         assert_eq!(layout_from_stored(layout_to_stored(layout)), layout);
+    }
+
+    #[test]
+    fn a_tab_in_the_local_network_comes_back_there_without_network_history() {
+        let nas = desktop_linux::NetworkNeighborhood::parse("smb://192.168.1.5")
+            .unwrap()
+            .with_name(Some("NAS".to_owned()));
+        let mut tab = BrowserTab::at(1, BrowserLocation::Network(nas.clone()));
+        tab.back_stack = vec![
+            HistoryEntry::Directory(PathBuf::from("/srv")),
+            HistoryEntry::Network(desktop_linux::NetworkNeighborhood::whole_network()),
+        ];
+
+        let restored =
+            tab_from_stored(tab_to_stored(tab_session_from_live(&tab)).unwrap()).unwrap();
+
+        let BrowserLocation::Network(restored_place) = &restored.location else {
+            panic!("restored in the local network");
+        };
+        assert_eq!(restored_place, &nas);
+        assert_eq!(restored_place.name(), Some("NAS"));
+        assert_eq!(restored.back_stack, vec![PathBuf::from("/srv")]);
     }
 
     #[test]

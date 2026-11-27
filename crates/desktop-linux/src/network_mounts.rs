@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::fmt;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gio::glib;
 use gio::prelude::{FileExt, MountExt};
@@ -10,12 +12,17 @@ use crate::gio_runtime::GioRuntimeError;
 
 mod answers;
 mod locations;
+mod neighborhood;
 mod uri;
-use answers::UnansweredPrompt;
+use answers::{mount_operation, UnansweredPrompt};
 pub use answers::{LoginPrompt, MountAnswers, MountLogin, MountQuestion, QuestionAnswer};
 pub use locations::{
     load_mounted_network_locations, mount_network_location, unmount_network_location,
     MountedNetworkLocation, NetworkLocation,
+};
+pub use neighborhood::{
+    connect_network_neighborhood, list_network_neighborhood, network_neighborhood_listings,
+    NetworkNeighbor, NetworkNeighborhood, NetworkTarget,
 };
 use uri::parse_network_uri;
 
@@ -291,6 +298,12 @@ pub enum NetworkMountError {
         #[source]
         source: glib::Error,
     },
+    #[error("could not list {uri:?}: {source}")]
+    ListingFailed {
+        uri: String,
+        #[source]
+        source: glib::Error,
+    },
     #[error("{uri:?} is not mounted")]
     NotMounted { uri: String },
     #[error("could not unmount {uri:?}: {source}")]
@@ -379,6 +392,22 @@ pub async fn mount_network_connection_with_credentials(
     })
 }
 
+/// 挂上 `uri` 所在的卷，已经挂着也算成功。提问按 `answers` 回答，没回答的放进错误。
+/// `backend` 是负责它的 GVfs 包，没装时报出来。只能在 GIO 线程上调用。
+async fn mount_enclosing_volume(
+    uri: &str,
+    backend: &'static str,
+    answers: MountAnswers,
+) -> Result<(), NetworkMountError> {
+    let unanswered = Rc::new(RefCell::new(None));
+    let operation = mount_operation(answers, unanswered.clone());
+    gio::File::for_uri(uri)
+        .mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(&operation))
+        .await
+        .or_else(already_mounted_is_success)
+        .map_err(|error| classify_mount_error(uri, backend, error, unanswered.take()))
+}
+
 /// 位置已经挂载是幂等成功，直接取它的本地路径。
 fn already_mounted_is_success(error: glib::Error) -> Result<(), glib::Error> {
     if error.matches(gio::IOErrorEnum::AlreadyMounted) {
@@ -391,16 +420,17 @@ fn already_mounted_is_success(error: glib::Error) -> Result<(), glib::Error> {
 /// GVfs 后端没装或没运行时，GIO 对网络 URI 报 `NotSupported` / `NotMountableFile`；
 /// `FailedHandled` 表示提问被放弃，原因由 `unanswered` 给出。
 fn classify_mount_error(
-    location: &NetworkLocation,
+    uri: &str,
+    backend: &'static str,
     source: glib::Error,
     unanswered: Option<UnansweredPrompt>,
 ) -> NetworkMountError {
-    let uri = location.uri.clone();
+    let uri = uri.to_owned();
     match source.kind::<gio::IOErrorEnum>() {
         Some(gio::IOErrorEnum::NotSupported | gio::IOErrorEnum::NotMountableFile) => {
             NetworkMountError::BackendUnavailable {
                 uri,
-                backend: location.protocol.backend_name(),
+                backend,
                 source,
             }
         }

@@ -1,18 +1,15 @@
 //! 网络位置：协议加地址。侧栏里保存的连接、地址栏里打的地址、局域网里点的共享都是它；挂载、
 //! 卸载、列出正挂着的只有这一套。
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gio::prelude::{FileExt, MountExt, VolumeMonitorExt};
 
-use super::answers::{mount_operation, MountAnswers};
+use super::answers::MountAnswers;
 use super::uri::parse_network_uri;
 use super::{
-    already_mounted_is_success, classify_mount_error, mount_uris,
-    network_connection_label_from_uri, network_uris_match, normalize_network_connection_uri,
-    server_mount_users_match, NetworkMountError, NetworkProtocol,
+    mount_enclosing_volume, mount_uris, network_connection_label_from_uri, network_uris_match,
+    normalize_network_connection_uri, server_mount_users_match, NetworkMountError, NetworkProtocol,
 };
 use crate::gio_runtime::run_on_gio_thread;
 
@@ -86,13 +83,7 @@ pub async fn mount_network_location(
     answers: MountAnswers,
 ) -> Result<PathBuf, NetworkMountError> {
     run_on_gio_thread(move |_| async move {
-        let file = gio::File::for_uri(&location.uri);
-        let unanswered = Rc::new(RefCell::new(None));
-        let operation = mount_operation(answers, unanswered.clone());
-        file.mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(&operation))
-            .await
-            .or_else(already_mounted_is_success)
-            .map_err(|error| classify_mount_error(&location, error, unanswered.take()))?;
+        mount_enclosing_volume(&location.uri, location.protocol.backend_name(), answers).await?;
         location.local_path()
     })
     .await?

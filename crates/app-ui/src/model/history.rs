@@ -1,23 +1,26 @@
 use std::path::{Path, PathBuf};
 
+use desktop_linux::NetworkNeighborhood;
 use file_operations::{path_after_completed_migrations, CompletedPathMigration};
 
 use super::search::SearchRecall;
 
-/// 前进后退历史里的一站：一个文件夹，或一次搜索（回去时按记下的意图重搜）。
-/// 回收站不进历史。
+/// 前进后退历史里的一站：一个文件夹，一次搜索（回去时按记下的意图重搜），或局域网里的
+/// 一处。回收站不进历史。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum HistoryEntry {
     Directory(PathBuf),
     Search(SearchRecall),
+    Network(NetworkNeighborhood),
 }
 
 impl HistoryEntry {
-    /// 会话里只存文件夹：一次搜索存成它的起点文件夹。
-    pub(crate) fn session_directory(&self) -> &Path {
+    /// 会话里只存文件夹：一次搜索存成它的起点文件夹，局域网不存。
+    pub(crate) fn session_directory(&self) -> Option<&Path> {
         match self {
-            Self::Directory(directory) => directory,
-            Self::Search(recall) => &recall.origin,
+            Self::Directory(directory) => Some(directory),
+            Self::Search(recall) => Some(&recall.origin),
+            Self::Network(_) => None,
         }
     }
 
@@ -27,7 +30,8 @@ impl HistoryEntry {
 
     /// 这一站是否落在 `subtree` 里（文件夹本身或搜索的起点）。
     pub(crate) fn lies_in(&self, subtree: &Path) -> bool {
-        self.session_directory().starts_with(subtree)
+        self.session_directory()
+            .is_some_and(|directory| directory.starts_with(subtree))
     }
 
     pub(crate) fn migrate(&mut self, migrations: &[CompletedPathMigration]) {
@@ -38,6 +42,7 @@ impl HistoryEntry {
             Self::Search(recall) => {
                 recall.origin = path_after_completed_migrations(&recall.origin, migrations);
             }
+            Self::Network(_) => {}
         }
     }
 }

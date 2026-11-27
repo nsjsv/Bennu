@@ -21,6 +21,20 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Connecting to %1...", "正在连接 %1..."),
     ("Domain", "域"),
     ("Connect Anonymously", "匿名连接"),
+    // 局域网
+    ("Local Network", "局域网"),
+    ("No computers found", "没找到电脑"),
+    ("No shared folders", "没有共享文件夹"),
+    ("Looking for computers...", "正在找电脑..."),
+    ("Loading shared folders...", "正在读取共享文件夹..."),
+    (
+        "You can also type smb://computer into a folder's address bar.",
+        "也可以在文件夹的地址栏里直接输入 smb://电脑名。",
+    ),
+    (
+        "Connect to see what is shared here.",
+        "连上才能看到这里共享了什么。",
+    ),
     (
         "The user name or password was not accepted.",
         "用户名或密码不对。"

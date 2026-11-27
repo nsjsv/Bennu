@@ -481,7 +481,7 @@ fn missing_backends_are_classified_by_error_code_in_any_language() {
         "位置不可挂载",
     )) {
         assert!(matches!(
-            classify_mount_error(&smb, error, None),
+            classify_mount_error(&smb.uri, smb.protocol.backend_name(), error, None),
             NetworkMountError::BackendUnavailable {
                 backend: "gvfs-smb",
                 ..
@@ -499,7 +499,7 @@ fn rejected_sign_ins_are_classified_by_error_code_in_any_language() {
         "权限不够",
     ) {
         assert!(matches!(
-            classify_mount_error(&dav, error, None),
+            classify_mount_error(&dav.uri, dav.protocol.backend_name(), error, None),
             NetworkMountError::AuthenticationFailed { .. }
         ));
     }
@@ -519,7 +519,12 @@ fn rejected_sign_ins_are_classified_by_error_code_in_any_language() {
             rejected: false,
         };
         assert!(matches!(
-            classify_mount_error(&dav, error, Some(UnansweredPrompt::Login(prompt.clone()))),
+            classify_mount_error(
+                &dav.uri,
+                dav.protocol.backend_name(),
+                error,
+                Some(UnansweredPrompt::Login(prompt.clone()))
+            ),
             NetworkMountError::LoginRequired { prompt: asked, .. } if asked == prompt
         ));
     }
@@ -529,7 +534,8 @@ fn rejected_sign_ins_are_classified_by_error_code_in_any_language() {
 fn declined_questions_and_other_failures_keep_their_own_kind() {
     let sftp = connection(NetworkProtocol::Sftp, "sftp://ym@server/srv").location();
     let asked = classify_mount_error(
-        &sftp,
+        &sftp.uri,
+        sftp.protocol.backend_name(),
         glib::Error::new(gio::IOErrorEnum::FailedHandled, "已取消"),
         Some(UnansweredPrompt::Question(MountQuestion {
             message: "Unknown host key".to_owned(),
@@ -546,7 +552,7 @@ fn declined_questions_and_other_failures_keep_their_own_kind() {
         "找不到主机",
     ) {
         assert!(matches!(
-            classify_mount_error(&sftp, error, None),
+            classify_mount_error(&sftp.uri, sftp.protocol.backend_name(), error, None),
             NetworkMountError::MountFailed { uri, .. } if uri == "sftp://ym@server/srv"
         ));
     }

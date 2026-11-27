@@ -82,8 +82,8 @@ impl FileBrowser {
         )
     }
 
-    /// 重新加载窗格活动标签的内容：回收站视图重拉快照，搜索结果按同样的意图重搜，
-    /// 其余重扫目录并刷新已展开的子目录。图标展开只属于活动窗格的交互上下文。
+    /// 重新加载窗格活动标签的内容：回收站视图重拉快照，搜索结果按同样的意图重搜，局域网
+    /// 重列，其余重扫目录并刷新已展开的子目录。图标展开只属于活动窗格的交互上下文。
     pub(super) fn reload_pane(&mut self, pane_id: BrowserPaneId) -> Task<Message> {
         let is_active = pane_id == self.active_pane_id();
         let has_trash_snapshot = self.trash_refresh.snapshot().is_some();
@@ -93,6 +93,10 @@ impl FileBrowser {
             .expect("a reload targets an existing pane");
         let current_dir = match location {
             LocationKey::Search(session_id) => return self.restart_search(session_id),
+            LocationKey::Network(place) => {
+                self.network_neighborhoods.relist(&place);
+                return Task::none();
+            }
             LocationKey::Trash => {
                 if is_active {
                     self.clear_icon_grid_expansion();

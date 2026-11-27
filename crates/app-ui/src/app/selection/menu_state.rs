@@ -80,7 +80,9 @@ impl FileBrowser {
     fn file_menu_place(&self) -> FileMenuPlace {
         match self.tab().location {
             BrowserLocation::Search(_) => FileMenuPlace::SearchResults,
-            BrowserLocation::Directory(_) | BrowserLocation::Trash => FileMenuPlace::Folder,
+            BrowserLocation::Directory(_)
+            | BrowserLocation::Trash
+            | BrowserLocation::Network(_) => FileMenuPlace::Folder,
         }
     }
 }

@@ -1,4 +1,4 @@
-//! 地址栏里打的网络地址：连接中、要登录、问问题的框。
+//! 连网络地址（地址栏里打的、局域网里点的）：连接中、要登录、问问题的框。
 
 use iced::{Element, Length};
 
@@ -23,14 +23,11 @@ fn cancel_button() -> Element<'static, Message> {
 }
 
 pub(super) fn network_address_panel(open: &NetworkAddressOpen) -> Element<'_, Message> {
-    let title = tr!("Connect to %1", open.location.label());
+    let title = tr!("Connect to %1", open.label());
     match &open.step {
         NetworkAddressStep::Connecting => Dialog::new(
             title,
-            dialog::fields(vec![dialog::hint(tr!(
-                "Connecting to %1...",
-                open.location.uri
-            ))]),
+            dialog::fields(vec![dialog::hint(tr!("Connecting to %1...", open.uri()))]),
         )
         .actions(vec![cancel_button()])
         .into(),

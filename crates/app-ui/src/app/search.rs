@@ -17,12 +17,12 @@ use crate::commands::{
 };
 use crate::model::search::{SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, DirectoryFallbackOutcome, IndexedSearchOutcome,
-    IndexedSearchRequest, Message, NavigationMode, SearchDateField, SearchDatePreset,
-    SearchDirectoryScope, SearchEntryTypePreset, SearchFilterMenu, SearchFilterPick,
-    SearchInputStabilizationRequest, SearchInputStabilizationSubject, SearchServiceDiagnostic,
-    SearchServiceDiagnosticKind, SearchServiceRecoveryAction, SearchServiceStatusRequest,
-    SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
+    BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryFallbackOutcome,
+    IndexedSearchOutcome, IndexedSearchRequest, Message, NavigationMode, SearchDateField,
+    SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset, SearchFilterMenu,
+    SearchFilterPick, SearchInputStabilizationRequest, SearchInputStabilizationSubject,
+    SearchServiceDiagnostic, SearchServiceDiagnosticKind, SearchServiceRecoveryAction,
+    SearchServiceStatusRequest, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
 };
 
 const SEARCH_INPUT_STABILIZATION_DELAY: Duration = Duration::from_millis(120);
@@ -397,7 +397,10 @@ impl FileBrowser {
             self.next_search_session_id(),
         );
         self.clear_pointer_driven_interaction_state();
-        Ok(self.enter_search_location(state, NavigationMode::RecordHistory))
+        Ok(self.enter_location(
+            BrowserLocation::Search(Box::new(state)),
+            NavigationMode::RecordHistory,
+        ))
     }
 
     pub(super) fn next_search_session_id(&mut self) -> SearchWorkspaceSessionId {

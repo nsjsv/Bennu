@@ -46,6 +46,7 @@ mod list_row_cache_tests;
 mod list_size_sorting_tests;
 mod list_view_settings;
 pub(crate) mod network_address;
+pub(crate) mod network_neighborhood;
 mod navigation;
 mod network_connections;
 mod network_settings;
@@ -273,9 +274,11 @@ pub(crate) struct FileBrowser {
     pub(crate) encrypted_unlock: Option<bennu_sidebar::EncryptedUnlock>,
     /// 目标盘放不下、等用户回答的任务。
     pub(crate) space_shortage: Option<space_shortage::SpaceShortagePrompt>,
-    /// 地址栏里打的网络地址：连接中、要登录、问问题。
+    /// 正在连的网络地址（地址栏里打的、局域网里点的）：连接中、要登录、问问题。
     pub(crate) network_address: Option<network_address::NetworkAddressOpen>,
     pub(crate) network_address_attempts: u64,
+    /// 局域网里各处列出来的电脑、共享（几个标签看同一处时共用）。
+    pub(crate) network_neighborhoods: network_neighborhood::NetworkNeighborhoods,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
@@ -717,6 +720,7 @@ impl FileBrowser {
             space_shortage: None,
             network_address: None,
             network_address_attempts: 0,
+            network_neighborhoods: Default::default(),
             batch_rename: None,
             advanced_new_folder: None,
             pending_created_entry_after: None,
@@ -956,6 +960,7 @@ impl FileBrowser {
             );
         }
         subscriptions.push(storage_change_subscription());
+        subscriptions.extend(self.network_neighborhood_subscriptions());
         subscriptions.push(matugen_colors_subscription(
             config::matugen_theme_file_path(),
         ));

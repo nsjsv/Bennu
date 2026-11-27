@@ -139,7 +139,7 @@ sidebar_favorites = [
 network_connections = [
     { id = "nas", label = "NAS", protocol = "smb", uri = "smb://server/share", auto_connect = true },
     { id = "", protocol = "smb", uri = "smb://server/other" },
-    { id = "bad", protocol = "ftp", uri = "ftp://server" },
+    { id = "bad", protocol = "afp", uri = "afp://server" },
     { id = "dav", protocol = "webdav", uri = "davs://server" },
 ]
 "#

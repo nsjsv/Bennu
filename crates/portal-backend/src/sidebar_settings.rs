@@ -65,7 +65,7 @@ mod tests {
             }]),
             network_connections: vec![
                 stored_connection("nas", "smb", "smb://server/share"),
-                stored_connection("bad", "ftp", "ftp://server"),
+                stored_connection("bad", "afp", "afp://server"),
             ],
         };
         UserSettingsStore::new(&database)

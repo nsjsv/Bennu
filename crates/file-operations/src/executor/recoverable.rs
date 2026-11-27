@@ -140,6 +140,9 @@ pub(super) async fn run_queued_transfers(
     {
         return settle(error, SettledTransfers::default()).await;
     }
+    if let Err(error) = wait_until_space_fits(&records, &controls, task_id, output).await {
+        return settle(error, SettledTransfers::default()).await;
+    }
     let mut runner = TransferRunner::new(&records, mode, task_id, output);
     let options = FileTransferOptions::new(controls.clone());
     // 一个文件出错不拦其它文件：能做的都做完，任务最后按出错的那个收尾。
@@ -243,6 +246,29 @@ async fn prepare_transfer_manifests(
             }
         }
     }
+}
+
+/// 动手前看目标盘放不放得下（清单刚建好，大小都在里面）。放不下就停住问用户，一个字节都
+/// 不写：界面把任务暂停、弹框；恢复运行（重试）就重新算，取消就按取消收尾。
+async fn wait_until_space_fits(
+    records: &[TransferJournalRecord],
+    controls: &FileOperationControls,
+    task_id: u64,
+    output: &FileOperationEventSender,
+) -> Result<(), RecoverableTransferError> {
+    let mut controls = controls.clone();
+    while let Some(shortage) = file_core::transfer_space_shortage(records).await {
+        let ask = async {
+            let _ = output
+                .send(FileOperationEvent::SpaceShortage { task_id, shortage })
+                .await;
+        };
+        controls
+            .ask_and_wait_for_resume(ask)
+            .await
+            .map_err(RecoverableTransferError::FileOperation)?;
+    }
+    Ok(())
 }
 
 /// 顺序切段：累计满 `TRANSFER_SEGMENT_FILES` 个文件或 `TRANSFER_SEGMENT_BYTES`

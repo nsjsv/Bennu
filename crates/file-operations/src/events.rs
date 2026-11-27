@@ -33,6 +33,12 @@ pub enum FileOperationEvent {
         task_id: u64,
         commits: Vec<DurableDirectMoveCommit>,
     },
+    /// 目标盘放不下:任务还一个字节都没写,停着等用户——界面收到就把它暂停并问「重试/取消」,
+    /// 恢复运行就重新算,取消就按取消收尾。
+    SpaceShortage {
+        task_id: u64,
+        shortage: file_core::SpaceShortage,
+    },
     /// 包内成员提取缺密码或密码错误:执行器按失败收尾,界面询问密码后让用户重新入队。
     ArchiveMemberPasswordRequested {
         sources: Vec<PathBuf>,

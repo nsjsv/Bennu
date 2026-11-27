@@ -929,26 +929,45 @@ impl FileOperationQueue {
     }
 
     pub fn toggle_pause(&mut self, id: u64) {
+        let status = self
+            .tasks
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| task.status);
+        match status {
+            Some(FileOperationStatus::Running) => self.pause(id),
+            Some(FileOperationStatus::Paused) => self.resume(id),
+            _ => {}
+        }
+    }
+
+    /// 只停运行中的：任务要用户拿主意（目标盘放不下）时由界面调；已经停着的不动。
+    pub fn pause(&mut self, id: u64) {
         let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
             return;
         };
-        match self.tasks[position].status {
-            FileOperationStatus::Running => {
-                let task = &mut self.tasks[position];
-                let _ = task.run_state_sender.send(FileOperationRunState::Paused);
-                task.status = FileOperationStatus::Paused;
-                self.queue_task_status(position);
-            }
-            FileOperationStatus::Paused => {
-                let task = &mut self.tasks[position];
-                let _ = task.run_state_sender.send(FileOperationRunState::Running);
-                task.status = FileOperationStatus::Running;
-                // 暂停期间驱动者合法静默;恢复后重计信号超时,防误判死亡。
-                task.last_driver_signal = Some(std::time::Instant::now());
-                self.queue_task_status(position);
-            }
-            _ => {}
+        if self.tasks[position].status != FileOperationStatus::Running {
+            return;
         }
+        let task = &mut self.tasks[position];
+        let _ = task.run_state_sender.send(FileOperationRunState::Paused);
+        task.status = FileOperationStatus::Paused;
+        self.queue_task_status(position);
+    }
+
+    pub fn resume(&mut self, id: u64) {
+        let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
+            return;
+        };
+        if self.tasks[position].status != FileOperationStatus::Paused {
+            return;
+        }
+        let task = &mut self.tasks[position];
+        let _ = task.run_state_sender.send(FileOperationRunState::Running);
+        task.status = FileOperationStatus::Running;
+        // 暂停期间驱动者合法静默;恢复后重计信号超时,防误判死亡。
+        task.last_driver_signal = Some(std::time::Instant::now());
+        self.queue_task_status(position);
     }
 
     pub fn cancel(&mut self, id: u64) {

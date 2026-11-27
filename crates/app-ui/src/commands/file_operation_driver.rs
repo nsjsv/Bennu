@@ -52,6 +52,9 @@ fn file_operation_event_message(event: FileOperationEvent) -> Message {
         FileOperationEvent::DirectMovesCommitted { task_id, commits } => {
             Message::FileOperationDirectMovesCommitted { task_id, commits }
         }
+        FileOperationEvent::SpaceShortage { task_id, shortage } => {
+            Message::FileOperationSpaceShortage { task_id, shortage }
+        }
         FileOperationEvent::ArchiveMemberPasswordRequested {
             sources,
             destination,

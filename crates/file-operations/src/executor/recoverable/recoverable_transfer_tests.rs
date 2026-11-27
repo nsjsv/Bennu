@@ -12,6 +12,7 @@ mod direct_moves;
 mod driver_adoption;
 mod failure_settlement;
 mod segments;
+mod space_shortage;
 mod start_latency_harness;
 
 fn task_queue_transfer_journal(

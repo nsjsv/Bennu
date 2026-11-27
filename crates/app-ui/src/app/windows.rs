@@ -629,6 +629,13 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
+        // 关掉「空间不够」框等于取消那个任务：它还停着等回答。
+        if self.space_shortage.is_some() {
+            return Some(
+                self.answer_space_shortage(crate::app::space_shortage::SpaceShortageAnswer::Cancel),
+            );
+        }
+
         if self.batch_rename.is_some() {
             self.batch_rename = None;
             return Some(Task::none());

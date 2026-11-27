@@ -1389,6 +1389,28 @@ fn silent_driver_is_restarted_with_a_new_generation() {
     assert_eq!(relaunch.generation, 1);
 }
 
+/// 「目标盘放不下」时界面只停运行中的任务、只恢复停着的：用户自己已经暂停的不会被这一下
+/// 反过来恢复。
+#[test]
+fn pause_and_resume_only_move_in_their_own_direction() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut queue, task_id) = supervised_queue(directory.path());
+
+    queue.resume(task_id);
+    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
+    queue.pause(task_id);
+    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Paused);
+    queue.pause(task_id);
+    assert_eq!(
+        queue.tasks()[0].status,
+        FileOperationStatus::Paused,
+        "pausing a paused task leaves it paused"
+    );
+    queue.resume(task_id);
+    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
+    assert_persisted(&mut queue);
+}
+
 #[test]
 fn paused_driver_is_not_restarted_for_silence() {
     let directory = tempfile::tempdir().unwrap();

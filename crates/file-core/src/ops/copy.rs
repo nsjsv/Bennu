@@ -112,6 +112,27 @@ impl FileOperationControls {
         Some(*self.run_state.borrow_and_update())
     }
 
+    /// 任务要用户拿主意（目标盘放不下）时：`ask` 把问题发给界面，之后队列对运行状态的任何改动
+    /// 都算回答——界面停下任务、用户点重试再恢复，两次改动可能被合成一次；任务原本就停着时
+    /// 界面不再停，只等恢复。最后等它在运行；取消、退出照常返回错误。
+    /// 先记下当前状态再发问题，回答来得再快也不会漏看。
+    pub async fn ask_and_wait_for_resume(
+        &mut self,
+        ask: impl std::future::Future<Output = ()>,
+    ) -> Result<(), FileError> {
+        self.run_state.borrow_and_update();
+        ask.await;
+        tokio::select! {
+            changed = self.run_state.changed() => {
+                if changed.is_err() {
+                    return Err(FileError::ApplicationStopping);
+                }
+            }
+            _ = self.cancel.cancelled() => {}
+        }
+        self.wait_until_running().await
+    }
+
     pub async fn wait_until_running(&mut self) -> Result<(), FileError> {
         loop {
             match *self.run_state.borrow() {
@@ -808,4 +829,63 @@ async fn remove_copy_target(
         to: to.to_path_buf(),
         source,
     })
+}
+
+#[cfg(test)]
+mod controls_tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    #[tokio::test]
+    async fn the_answer_is_a_pause_and_then_a_resume() {
+        let (run_state, receiver) = watch::channel(FileOperationRunState::Running);
+        let mut controls = FileOperationControls::new(CancellationToken::new(), receiver);
+        let wait = tokio::spawn(async move { controls.ask_and_wait_for_resume(async {}).await });
+
+        settle().await;
+        assert!(!wait.is_finished(), "asked, no answer yet");
+        run_state.send(FileOperationRunState::Paused).unwrap();
+        settle().await;
+        assert!(!wait.is_finished(), "paused: the user is deciding");
+        run_state.send(FileOperationRunState::Running).unwrap();
+
+        assert!(wait.await.unwrap().is_ok());
+    }
+
+    /// 界面停下又马上恢复，两次改动合成一次也算回答。
+    #[tokio::test]
+    async fn an_answer_that_arrives_at_once_is_not_missed() {
+        let (run_state, receiver) = watch::channel(FileOperationRunState::Running);
+        let mut controls = FileOperationControls::new(CancellationToken::new(), receiver);
+
+        let answer = async {
+            run_state.send(FileOperationRunState::Paused).unwrap();
+            run_state.send(FileOperationRunState::Running).unwrap();
+        };
+        let waited = tokio::time::timeout(
+            Duration::from_secs(5),
+            controls.ask_and_wait_for_resume(answer),
+        )
+        .await;
+
+        assert!(matches!(waited, Ok(Ok(()))));
+    }
+
+    #[tokio::test]
+    async fn cancelling_while_waiting_for_an_answer_stops_the_wait() {
+        let (_run_state, receiver) = watch::channel(FileOperationRunState::Paused);
+        let cancel = CancellationToken::new();
+        let mut controls = FileOperationControls::new(cancel.clone(), receiver);
+        let wait = tokio::spawn(async move { controls.ask_and_wait_for_resume(async {}).await });
+
+        settle().await;
+        cancel.cancel();
+
+        assert!(matches!(wait.await.unwrap(), Err(FileError::Cancelled)));
+    }
 }

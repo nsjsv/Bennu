@@ -1,6 +1,16 @@
 //! 文件操作：任务队列、自动起名、属性窗口与权限。
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
+    // 目标盘放不下
+    ("Not Enough Space", "空间不够"),
+    (
+        "%1 needs %2, but only %3 is free there.",
+        "要往 %1 写入 %2，那里只剩 %3。"
+    ),
+    (
+        "Nothing has been written yet. Make some room, then press Retry.",
+        "还没有写入任何东西。腾出空间后点「重试」。"
+    ),
     // 任务名与状态
     ("Batch Rename", "批量重命名"),
     ("New Folders", "批量新建文件夹"),

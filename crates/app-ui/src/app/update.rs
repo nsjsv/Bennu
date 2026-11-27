@@ -155,6 +155,11 @@ impl FileBrowser {
                 self.operation_queue.update_scan(task_id, scanned_items);
                 Task::none()
             }
+            Message::FileOperationSpaceShortage { task_id, shortage } => {
+                self.operation_queue.note_driver_signal(task_id);
+                self.accept_space_shortage(task_id, shortage)
+            }
+            Message::SpaceShortageAnswered(answer) => self.answer_space_shortage(answer),
             Message::FileOperationDirectMovesCommitted { task_id, commits } => {
                 self.operation_queue.note_driver_signal(task_id);
                 self.accept_file_operation_direct_moves_committed(task_id, commits)

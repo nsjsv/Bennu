@@ -388,6 +388,12 @@ pub(crate) enum Message {
         task_id: u64,
         scanned_items: usize,
     },
+    /// 目标盘放不下：任务停着等回答。
+    FileOperationSpaceShortage {
+        task_id: u64,
+        shortage: file_core::SpaceShortage,
+    },
+    SpaceShortageAnswered(crate::app::space_shortage::SpaceShortageAnswer),
     FileOperationDirectMovesCommitted {
         task_id: u64,
         commits: Vec<file_operations::DurableDirectMoveCommit>,

@@ -244,6 +244,7 @@ impl FileBrowser {
         task_id: u64,
         completion: FileOperationCompletion,
     ) -> Task<Message> {
+        self.close_space_shortage_of(task_id);
         let completed_operation = self.operation_queue.operation(task_id).cloned();
         let queue_outcome = queue_finish_from_completion(&completion);
         let Some(terminal_status) = self.operation_queue.finish(task_id, queue_outcome) else {

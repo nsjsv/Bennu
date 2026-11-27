@@ -46,6 +46,7 @@ pub(crate) use recoverable_transfer::{
 };
 mod transfer_metadata;
 mod transfer_object;
+mod transfer_space;
 mod transfer_strategy;
 pub use batch_rename::{batch_rename_paths, BatchRenameItem, CompletedBatchRename};
 pub use copy::{
@@ -67,6 +68,7 @@ pub use metadata_loss::{
 };
 pub use symbolic_links::{create_symbolic_links, SymbolicLinkRequest};
 use transfer_object::{TransferSourceKind, TransferSourceObject};
+pub use transfer_space::{transfer_space_shortage, SpaceShortage};
 pub use transfer_strategy::{
     copy_regular_file_payload, ficlone_supported, PayloadCopyOutcome, PayloadCopyStrategy,
     RegularFilePayloadCopy, TransferStrategyEngine,

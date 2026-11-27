@@ -93,6 +93,7 @@ mod sidebar_resize;
 mod smart_extract;
 mod smart_folders;
 pub(crate) mod smooth_scroll;
+pub(crate) mod space_shortage;
 mod split_commands;
 mod split_resize;
 mod startup;
@@ -269,6 +270,8 @@ pub(crate) struct FileBrowser {
     pub(crate) archive_member_password: Option<archive_member_password::ArchiveMemberPasswordState>,
     /// 解锁加密分区的框。
     pub(crate) encrypted_unlock: Option<bennu_sidebar::EncryptedUnlock>,
+    /// 目标盘放不下、等用户回答的任务。
+    pub(crate) space_shortage: Option<space_shortage::SpaceShortagePrompt>,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
@@ -707,6 +710,7 @@ impl FileBrowser {
             archive_extraction: None,
             archive_member_password: None,
             encrypted_unlock: None,
+            space_shortage: None,
             batch_rename: None,
             advanced_new_folder: None,
             pending_created_entry_after: None,

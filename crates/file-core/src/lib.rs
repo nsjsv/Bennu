@@ -116,6 +116,7 @@ pub use ops::{
 pub use ops::{
     CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
 };
+pub use ops::{transfer_space_shortage, SpaceShortage};
 pub use scan::{
     discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,
     scan_directory_with_progress, DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryScan,

@@ -434,6 +434,7 @@ impl FileBrowser {
         self.focused_window = window;
         self.system_focused_window = Some(window);
         if window == self.main_window {
+            self.note_git_focus_returned();
             self.request_search_input_focus_check(
                 crate::model::SearchInputFocusCheckOrigin::MainWindowFocused,
             )

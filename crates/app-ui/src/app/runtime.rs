@@ -163,6 +163,33 @@ fn properties_watch_stream(
     })
 }
 
+/// 显示着的仓库看着它的仓库目录（`.git`）：暂存、提交、切分支都写在那里。
+pub(super) fn git_dir_watch_subscription(
+    work_tree: file_core::git_status::GitWorkTree,
+) -> Subscription<Message> {
+    Subscription::run_with((work_tree.root, work_tree.git_dir), git_dir_watch_stream)
+}
+
+fn git_dir_watch_stream(
+    (root, git_dir): &(PathBuf, PathBuf),
+) -> impl iced::futures::Stream<Item = Message> + 'static {
+    let (root, git_dir) = (root.clone(), git_dir.clone());
+    iced::stream::channel(1, async move |mut output| {
+        // 看不了就只在目录变化、回到窗口时重读。
+        if let Ok(mut watcher) = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE) {
+            while watcher.recv().await.is_some() {
+                let message = Message::GitStatus(
+                    crate::app::git_status::GitStatusMessage::GitDirChanged(root.clone()),
+                );
+                if output.send(message).await.is_err() {
+                    break;
+                }
+            }
+        }
+        iced::futures::future::pending().await
+    })
+}
+
 /// 搜索服务推来的已知标签（侧栏、标签菜单、筛选栏的候选）。服务没运行或断开时报一份空的，
 /// 侧栏那一组随之收起；隔一会儿重连，服务起来了就又有。
 pub(super) fn known_tags_subscription() -> Subscription<Message> {

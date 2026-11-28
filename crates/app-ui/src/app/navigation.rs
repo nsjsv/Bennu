@@ -356,6 +356,7 @@ impl FileBrowser {
         change: file_core::DirectoryEntryChanges,
     ) -> Task<Message> {
         let folder_tree = self.accept_folder_tree_changes(&change);
+        self.note_git_directory_changes(&change);
         Task::batch([folder_tree, self.reload_observed_directory_in_panes(change)])
     }
 

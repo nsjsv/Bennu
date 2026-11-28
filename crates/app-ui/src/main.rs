@@ -46,6 +46,7 @@ mod file_entry_view;
 mod file_grouping_rail;
 mod floating_surface;
 mod formatting;
+mod git_marks;
 mod icon_grid_geometry;
 mod icon_grid_layout;
 mod icon_grid_view;

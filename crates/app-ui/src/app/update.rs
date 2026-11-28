@@ -47,12 +47,14 @@ impl FileBrowser {
             .preview_surface_resized(self.preview_surface_viewport())
             .map(Message::Preview);
         let entry_tags_command = self.start_entry_tag_reads();
+        let git_status_command = self.sync_git_status();
         Task::batch([
             command,
             right_preview_panel_command,
             fullscreen_command,
             preview_surface_command,
             entry_tags_command,
+            git_status_command,
         ])
     }
 
@@ -276,6 +278,7 @@ impl FileBrowser {
             }
             Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),
             Message::EntryTagsRead(paths) => self.accept_entry_tags_read(paths),
+            Message::GitStatus(message) => self.handle_git_status_message(message),
             Message::Tags(message) => self.handle_tag_message(message),
             Message::BrowserViewModeSelected(pane_id, view_mode) => {
                 self.select_browser_view_mode(pane_id, view_mode)

@@ -27,6 +27,7 @@ mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_changes;
 mod entry_tags;
+pub(crate) mod git_status;
 pub(crate) mod tags;
 mod entry_hover_recalc;
 mod events;
@@ -250,6 +251,8 @@ pub(crate) struct FileBrowser {
     directory_metadata_in_flight: directory_metadata_in_flight::DirectoryMetadataInFlight,
     /// 要给哪些显示着的条目读标签、哪些在读。
     entry_tag_reads: entry_tags::EntryTagReads,
+    /// 显示着的目录在 git 仓库里时各条目的状态。
+    git_status: git_status::GitStatusState,
     /// 补文件信息的结果每到一次加一。信息是后台写进条目里的一次性格子，条目快照不变，
     /// 按大小、日期分组的列表行流靠它知道要重排。
     pub(crate) entry_metadata_revision: u64,
@@ -698,6 +701,7 @@ impl FileBrowser {
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
             entry_tag_reads: Default::default(),
+            git_status: Default::default(),
             entry_metadata_revision: 0,
             main_window,
             maximized_windows: HashSet::new(),
@@ -1051,6 +1055,7 @@ impl FileBrowser {
         );
 
         subscriptions.push(known_tags_subscription());
+        subscriptions.extend(self.git_dir_watch_subscriptions());
         subscriptions.push(self.terminal_events_subscription());
         subscriptions.push(actions::action_library_subscription(self.active_language()));
         subscriptions.extend(self.rule_watch_subscriptions());

@@ -476,21 +476,30 @@ fn icon_grid_entry<'a>(
             base_icon
         };
 
-    // 圆点放在图标右上角：名字那一行高度固定，放不下。
-    let icon = match crate::tags::tag_dots(entry, &browser.user_config().tag_colors) {
-        Some(dots) => Stack::with_children([
-            icon,
-            container(dots)
+    // 名字是多行居中的，标记放在图标上：标签圆点在右上角，git 字母在左上角（左下角是剪切、复制的角标）。
+    let corners = [
+        crate::tags::tag_dots(entry, &browser.user_config().tag_colors)
+            .map(|dots| (dots, Horizontal::Right)),
+        browser
+            .git_mark(entry)
+            .map(|mark| crate::git_marks::git_mark_view(mark, label_size(icon_edge)))
+            .map(|mark| (mark, Horizontal::Left)),
+    ];
+    let icon = if corners.iter().any(Option::is_some) {
+        let overlays = corners.into_iter().flatten().map(|(mark, side)| {
+            container(mark)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .align_x(Horizontal::Right)
+                .align_x(side)
                 .align_y(Vertical::Top)
-                .into(),
-        ])
-        .width(Length::Fixed(icon_edge as f32))
-        .height(Length::Fixed(icon_edge as f32))
-        .into(),
-        None => icon,
+                .into()
+        });
+        Stack::with_children(std::iter::once(icon).chain(overlays))
+            .width(Length::Fixed(icon_edge as f32))
+            .height(Length::Fixed(icon_edge as f32))
+            .into()
+    } else {
+        icon
     };
 
     let label: Element<'a, Message> = if pane.renaming == Some(entry.path()) {

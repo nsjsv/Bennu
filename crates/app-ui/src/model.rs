@@ -431,6 +431,7 @@ pub(crate) enum Message {
     Tags(crate::app::tags::TagMessage),
     /// 这些显示着的条目的标签读好了（已写进条目里）。
     EntryTagsRead(Vec<PathBuf>),
+    GitStatus(crate::app::git_status::GitStatusMessage),
     BrowserViewModeSelected(BrowserPaneId, BrowserViewMode),
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
     IconGridPanelPressed(BrowserPaneId, PathBuf),

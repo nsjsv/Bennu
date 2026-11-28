@@ -1,21 +1,13 @@
-//! 驱动者监督:不变量是"非终态 journal 记录在租约存活期内必须有且仅有一个
-//! 活驱动者"。驱动者现在是界面侧的 `Task::stream`(app-ui 的 `file_operation_driver_task`),它的
-//! 死亡不再被框架记账,只能由本模块的信号超时发现;发现后换代重启,新驱动者
-//! 从 journal 断点续跑。跨实例的同类问题(其他进程退出后遗留的非终态任务)
-//! 由任务锁本身叫醒:拿不到锁就阻塞等它被放手,持有进程退出时内核放锁,
-//! 醒来后复用启动恢复路径按锁仲裁认领。全程没有定时扫描。
+//! 驱动签发与别的进程的任务。
+//!
+//! 驱动者是界面侧的 `Task::stream`(app-ui 的 `file_operation_driver_task`):它要么发出结束消息,
+//! 要么整个进程没了(release 是 panic = "abort"),所以这里只管签发,不检测它死没死。
+//! 别的进程退出后留下的未完成任务由任务锁叫醒:拿不到锁就阻塞等它被放手,持有进程退出时内核
+//! 放锁,醒来后复用启动恢复路径按锁仲裁认领。全程没有定时扫描。
 
 use std::hash::{Hash, Hasher};
-use std::time::{Duration, Instant};
 
 use super::*;
-
-/// Running 任务的驱动者超过该时长没有任何生命信号即判定死亡。
-/// 取值须宽容于最长静默阶段(目录指纹校验等纯元数据工作),
-/// 误判的代价只是重复一次幂等的断点校验,漏判的代价是任务永久挂起。
-pub const DRIVER_SIGNAL_TIMEOUT: Duration = Duration::from_secs(60);
-/// 监督 tick 周期;只在 [`FileOperationQueue::needs_driver_supervision`] 时订阅。
-pub const SUPERVISION_INTERVAL: Duration = Duration::from_secs(5);
 
 /// 一条被别的进程拿着锁的可恢复任务:等它放手再认领。
 ///
@@ -46,10 +38,8 @@ impl ForeignTaskWait {
 }
 
 impl FileOperationQueue {
-    /// update 出口统一签发驱动者:第一个 Running/Canceling 且尚未持有驱动者的任务。
-    /// 恢复路径重建的 Canceling 任务没有驱动者,取消协议只能靠驱动者收敛到终态,
-    /// 不签发就会永远停在取消中并经 active_subscription 堵死整个队列。
-    /// 序列性由 start_next 保证(同一时刻至多一个任务处于非终态推进中)。
+    /// 签发驱动者:第一个 Running/Canceling 且尚未签发的任务。恢复出的 Canceling 任务也要一个
+    /// 驱动者——取消协议只能靠它收敛到终态,不签发就会永远停在取消中。
     pub fn poll_driver_launch(&mut self) -> Option<RunningFileOperation> {
         let position = self.tasks.iter().position(|task| {
             !task.driver_running
@@ -61,7 +51,6 @@ impl FileOperationQueue {
         })?;
         let task = &mut self.tasks[position];
         task.driver_running = true;
-        task.last_driver_signal = Some(Instant::now());
         Some(RunningFileOperation {
             id: task.id,
             stored_id: task.stored_id,
@@ -71,64 +60,7 @@ impl FileOperationQueue {
                 task.run_state_receiver.clone(),
             ),
             store: self.store.clone(),
-            generation: task.driver_generation,
         })
-    }
-
-    /// 驱动者生命信号:驱动者发出的任何任务级消息都刷新计时。
-    pub fn note_driver_signal(&mut self, task_id: u64) {
-        if let Some(task) = self.tasks.iter_mut().find(|task| task.id == task_id) {
-            task.last_driver_signal = Some(Instant::now());
-        }
-    }
-
-    /// 过期驱动者的终态消息必须被拒,否则会终结已被换代重启的任务。
-    pub fn driver_generation_is_current(&self, task_id: u64, generation: u64) -> bool {
-        self.tasks
-            .iter()
-            .find(|task| task.id == task_id)
-            .is_some_and(|task| task.driver_generation == generation)
-    }
-
-    /// 有驱动者需要监督时才订阅 tick;空闲时没有任何定时器。
-    pub fn needs_driver_supervision(&self) -> bool {
-        self.tasks.iter().any(driver_is_supervised)
-    }
-
-    /// Running/Canceling 任务信号超时 → 判定驱动者死亡,换代重启。仅恢复式(journal)
-    /// 任务可安全重放;瞬时任务(重命名/回收站等)不可重放,不重启。
-    pub fn supervise_drivers(&mut self, now: Instant) {
-        let stale = self.tasks.iter().position(|task| {
-            driver_is_supervised(task)
-                && task
-                    .last_driver_signal
-                    .is_some_and(|signal| now.duration_since(signal) >= DRIVER_SIGNAL_TIMEOUT)
-        });
-        let Some(position) = stale else {
-            return;
-        };
-        let task = &mut self.tasks[position];
-        task.driver_generation += 1;
-        task.driver_running = false;
-        task.last_driver_signal = Some(now);
-        // 旧驱动者可能只是假死仍在 I/O 中:作废旧 token,它会在下一个检查点
-        // (checkpoint_now/wait_until_running)以 Cancelled 退出,防止双驱动。
-        // 取消中任务换代不得丢失取消意图:新 token 保持已取消,重启的驱动者直接收敛取消。
-        let was_canceling = task.status == FileOperationStatus::Canceling;
-        task.cancel = CancellationToken::new();
-        if was_canceling {
-            task.cancel.cancel();
-        }
-        let (run_state_sender, run_state_receiver) = watch::channel(FileOperationRunState::Running);
-        task.run_state_sender = run_state_sender;
-        task.run_state_receiver = run_state_receiver;
-        tracing::warn!(
-            target: "app_ui::operation_supervision",
-            task_id = task.id,
-            generation = task.driver_generation,
-            operation = %task.operation.title(),
-            "driver showed no signal; restarting from recovery journal"
-        );
     }
 
     /// 当前要等的外来任务;每条对应界面侧一个阻塞等待。
@@ -204,12 +136,4 @@ impl FileOperationQueue {
         self.foreign_tasks
             .insert(stored_task_id, self.next_foreign_wait_generation);
     }
-}
-
-fn driver_is_supervised(task: &FileOperationTask) -> bool {
-    matches!(
-        task.status,
-        FileOperationStatus::Running | FileOperationStatus::Canceling
-    ) && task.driver_running
-        && task.operation.uses_recovery_journal()
 }

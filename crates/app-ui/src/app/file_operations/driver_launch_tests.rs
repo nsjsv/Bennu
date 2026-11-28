@@ -16,18 +16,10 @@ fn create_directory() -> QueuedFileOperation {
     }
 }
 
-fn assert_active_tasks_have_drivers(browser: &FileBrowser) {
-    for task in browser.operation_queue.tasks() {
-        if matches!(
-            task.status,
-            FileOperationStatus::Running | FileOperationStatus::Canceling
-        ) {
-            assert!(
-                task.driver_running,
-                "task {} is {:?} without a driver",
-                task.id, task.status
-            );
-        }
+/// 转换之后没有留下等签发的驱动：运行中、取消中的任务都已经交出去了。
+fn assert_active_tasks_have_drivers(browser: &mut FileBrowser) {
+    if let Some(left) = browser.operation_queue.poll_driver_launch() {
+        panic!("task {} is active without a driver", left.id);
     }
 }
 
@@ -37,9 +29,11 @@ fn enqueue_launches_the_driver_in_the_same_transition() {
 
     drop(browser.enqueue_file_operation(create_directory()));
 
-    let task = &browser.operation_queue.tasks()[0];
-    assert_eq!(task.status, FileOperationStatus::Running);
-    assert!(task.driver_running);
+    assert_eq!(
+        browser.operation_queue.tasks()[0].status,
+        FileOperationStatus::Running
+    );
+    assert_active_tasks_have_drivers(&mut browser);
 }
 
 #[test]
@@ -55,14 +49,14 @@ fn finishing_the_active_task_launches_the_next_one() {
 
     drop(browser.update(Message::FileOperationFinished(
         first,
-        0,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
     )));
 
-    let second = &browser.operation_queue.tasks()[1];
-    assert_eq!(second.status, FileOperationStatus::Running);
-    assert!(second.driver_running);
-    assert_active_tasks_have_drivers(&browser);
+    assert_eq!(
+        browser.operation_queue.tasks()[1].status,
+        FileOperationStatus::Running
+    );
+    assert_active_tasks_have_drivers(&mut browser);
 }
 
 #[tokio::test]
@@ -82,9 +76,10 @@ async fn persistence_receipt_launches_the_recoverable_task_it_unblocks() {
         )],
     });
     // 可恢复任务要等写库回执配上存储 id 才能启动。
-    let task = &browser.operation_queue.tasks()[0];
-    assert_eq!(task.status, FileOperationStatus::Pending);
-    assert!(!task.driver_running);
+    assert_eq!(
+        browser.operation_queue.tasks()[0].status,
+        FileOperationStatus::Pending
+    );
 
     let mut stream = iced_runtime::task::into_stream(enqueue).expect("persistence request");
     let Some(iced_runtime::Action::Output(receipt)) = stream.next().await else {
@@ -96,25 +91,24 @@ async fn persistence_receipt_launches_the_recoverable_task_it_unblocks() {
     ));
     drop(browser.update(receipt));
 
-    let task = &browser.operation_queue.tasks()[0];
-    assert_eq!(task.status, FileOperationStatus::Running);
-    assert!(task.driver_running);
+    assert_eq!(
+        browser.operation_queue.tasks()[0].status,
+        FileOperationStatus::Running
+    );
+    assert_active_tasks_have_drivers(&mut browser);
 }
 
 #[test]
-fn cancel_and_supervision_keep_every_active_task_driven() {
+fn cancel_keeps_every_active_task_driven() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     drop(browser.enqueue_file_operation(create_directory()));
     drop(browser.enqueue_file_operation(create_directory()));
     let running = browser.operation_queue.tasks()[0].id;
-
-    drop(browser.update(Message::OperationSupervisionTick));
-    assert_active_tasks_have_drivers(&browser);
 
     drop(browser.update(Message::FileOperationCancelRequested(running)));
     assert_eq!(
         browser.operation_queue.tasks()[0].status,
         FileOperationStatus::Canceling
     );
-    assert_active_tasks_have_drivers(&browser);
+    assert_active_tasks_have_drivers(&mut browser);
 }

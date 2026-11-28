@@ -327,7 +327,6 @@ fn trash_watch_event_during_batch_operation_defers_rescan_until_it_finishes() {
         .id;
     drop(browser.update(crate::model::Message::FileOperationFinished(
         task_id,
-        0,
         file_operations::FileOperationCompletion::Succeeded(
             file_operations::FileOperationOutcome::NoHistory,
         ),

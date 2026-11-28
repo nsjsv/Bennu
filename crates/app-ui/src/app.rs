@@ -1037,15 +1037,8 @@ impl FileBrowser {
             );
         }
 
-        // 驱动者监督 tick:只在有可恢复任务在跑时检测信号超时的驱动者并换代重启。
-        if self.operation_queue.needs_driver_supervision() {
-            subscriptions.push(
-                time::every(::file_operations::SUPERVISION_INTERVAL)
-                    .map(|_| Message::OperationSupervisionTick),
-            );
-        }
         // 认领其他进程留下的任务、拿其他进程改的设置:状态库有写入时重新看,拿不到锁的
-        // 任务阻塞等它被放手(见 file_operations 的 supervision)。
+        // 任务阻塞等它被放手(见 file_operations 的 drivers)。
         if let Some(database) = self.operation_queue.state_database() {
             subscriptions.push(state_database_subscription(database.path().to_path_buf()));
         }

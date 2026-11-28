@@ -264,7 +264,7 @@ fn state_database_stream(
                 }
             }
             Err(error) => tracing::warn!(
-                target: "app_ui::operation_supervision",
+                target: "app_ui::file_operations",
                 event = "operation_store_watch_unavailable",
                 path = %directory.display(),
                 %error,

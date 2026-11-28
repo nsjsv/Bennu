@@ -7,13 +7,13 @@ use file_operations::{
 };
 
 /// 驱动者是 `Task::stream`:一次性托付给执行器跑到流结束,不进订阅 hash 名册,
-/// 不会被 subscription() 重评估静默回收。驱动者死亡由队列监督检测并换代重启,
-/// 见 `file_operations::FileOperationQueue` 的监督。
+/// 不会被 subscription() 重评估静默回收。它要么发出 `FileOperationFinished`,要么整个进程
+/// 没了(release 是 panic = "abort"),所以不需要另外检测它死没死。
 pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> iced::Task<Message> {
     iced::Task::stream(iced::stream::channel(
         FILE_OPERATION_EVENT_CAPACITY,
         async move |mut output| {
-            let (task_id, generation) = (task.id, task.generation);
+            let task_id = task.id;
             let (events, mut received) = tokio::sync::mpsc::channel(FILE_OPERATION_EVENT_CAPACITY);
             // 转发与执行并行:界面不取走时事件通道填满,执行器随之停在发送上。
             // 执行器返回即关闭发送端,转发读空余下事件后结束,终态因此总排在事件之后。
@@ -24,9 +24,7 @@ pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> iced::Ta
             };
             let (completion, ()) = tokio::join!(run_file_operation(task, events), forward_events);
             let _ = output
-                .send(Message::FileOperationFinished(
-                    task_id, generation, completion,
-                ))
+                .send(Message::FileOperationFinished(task_id, completion))
                 .await;
         },
     ))
@@ -46,8 +44,8 @@ fn file_operation_event_message(event: FileOperationEvent) -> Message {
             task_id,
             scanned_items,
         },
-        FileOperationEvent::MovesRenamed { task_id, moves } => {
-            Message::FileOperationMovesRenamed { task_id, moves }
+        FileOperationEvent::MovesRenamed { moves, .. } => {
+            Message::FileOperationMovesRenamed { moves }
         }
         FileOperationEvent::DirectMovesCommitted { task_id, commits } => {
             Message::FileOperationDirectMovesCommitted { task_id, commits }
@@ -84,7 +82,7 @@ mod tests {
             parent: directory.path().to_path_buf(),
         });
         let running = queue.active_subscription().unwrap();
-        let (task_id, generation) = (running.id, running.generation);
+        let task_id = running.id;
 
         let mut stream =
             iced_runtime::task::into_stream(file_operation_driver_task(running)).unwrap();
@@ -99,14 +97,8 @@ mod tests {
             messages.as_slice(),
             [
                 Message::FileOperationProgressed(progressed_id, _, _),
-                Message::FileOperationFinished(
-                    finished_id,
-                    finished_generation,
-                    FileOperationCompletion::Succeeded(_),
-                ),
-            ] if *progressed_id == task_id
-                && *finished_id == task_id
-                && *finished_generation == generation
+                Message::FileOperationFinished(finished_id, FileOperationCompletion::Succeeded(_)),
+            ] if *progressed_id == task_id && *finished_id == task_id
         ));
     }
 }

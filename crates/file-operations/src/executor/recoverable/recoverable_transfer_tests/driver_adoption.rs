@@ -46,11 +46,9 @@ async fn supervision_adopts_a_foreign_nonterminal_task_with_a_free_lease() {
     assert_eq!(survivor.tasks().len(), 1);
     assert_eq!(survivor.tasks()[0].status, FileOperationStatus::Running);
     assert_eq!(survivor.tasks()[0].stored_id, Some(stored_task_id));
-    assert_eq!(survivor.tasks()[0].driver_generation, 0);
 
     let launch = survivor.poll_driver_launch().unwrap();
     assert_eq!(launch.id, stored_task_id);
-    assert_eq!(launch.generation, 0);
     let (output, _messages) = tokio::sync::mpsc::channel(32);
     let completion = run_queued_transfers(
         transfers,

@@ -1184,9 +1184,7 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
     assert_eq!(canceled_queue.tasks()[0].error, None);
 }
 
-// ===== 驱动者监督(operation_queue::supervision)不变量 =====
-
-fn supervised_queue(directory: &std::path::Path) -> (FileOperationQueue, u64) {
+fn running_transfer_queue(directory: &std::path::Path) -> (FileOperationQueue, u64) {
     let store = TaskQueueStore::new(directory.join("state.sqlite")).unwrap();
     let mut queue = FileOperationQueue::new();
     attach_store(&mut queue, store);
@@ -1197,53 +1195,12 @@ fn supervised_queue(directory: &std::path::Path) -> (FileOperationQueue, u64) {
     (queue, task_id)
 }
 
-#[test]
-fn only_a_running_recoverable_driver_needs_supervision_ticks() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut idle = FileOperationQueue::new();
-    attach_store(&mut idle, store);
-    // 空闲时不该有任何定时器把界面叫醒。
-    assert!(!idle.needs_driver_supervision());
-
-    let other = tempfile::tempdir().unwrap();
-    let (mut running, task_id) = supervised_queue(other.path());
-    assert!(running.needs_driver_supervision());
-    running.toggle_pause(task_id);
-    assert_persisted(&mut running);
-    assert!(!running.needs_driver_supervision());
-}
-
-#[test]
-fn silent_driver_is_restarted_with_a_new_generation() {
-    let directory = tempfile::tempdir().unwrap();
-    let (mut queue, task_id) = supervised_queue(directory.path());
-    let launched_at = Instant::now();
-
-    // 未超时:监督不动驱动者。
-    queue.supervise_drivers(launched_at);
-    assert_eq!(queue.tasks()[0].driver_generation, 0);
-    assert!(queue.tasks()[0].driver_running);
-
-    // 超时:换代重启,旧代终态被拒,新代可再次签发。
-    let after_timeout = launched_at + super::supervision::DRIVER_SIGNAL_TIMEOUT;
-    queue.supervise_drivers(after_timeout);
-    assert_eq!(queue.tasks()[0].driver_generation, 1);
-    assert!(!queue.tasks()[0].driver_running);
-    assert!(!queue.driver_generation_is_current(task_id, 0));
-    assert!(queue.driver_generation_is_current(task_id, 1));
-
-    let relaunch = queue.poll_driver_launch().unwrap();
-    assert_eq!(relaunch.id, task_id);
-    assert_eq!(relaunch.generation, 1);
-}
-
 /// 「目标盘放不下」时界面只停运行中的任务、只恢复停着的：用户自己已经暂停的不会被这一下
 /// 反过来恢复。
 #[test]
 fn pause_and_resume_only_move_in_their_own_direction() {
     let directory = tempfile::tempdir().unwrap();
-    let (mut queue, task_id) = supervised_queue(directory.path());
+    let (mut queue, task_id) = running_transfer_queue(directory.path());
 
     queue.resume(task_id);
     assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
@@ -1258,60 +1215,6 @@ fn pause_and_resume_only_move_in_their_own_direction() {
     queue.resume(task_id);
     assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
     assert_persisted(&mut queue);
-}
-
-#[test]
-fn paused_driver_is_not_restarted_for_silence() {
-    let directory = tempfile::tempdir().unwrap();
-    let (mut queue, task_id) = supervised_queue(directory.path());
-    let launched_at = Instant::now();
-    queue.toggle_pause(task_id);
-    assert_persisted(&mut queue);
-
-    let after_timeout = launched_at + super::supervision::DRIVER_SIGNAL_TIMEOUT;
-    queue.supervise_drivers(after_timeout);
-    // 暂停是驱动者合法的静默:不得换代,已签发的驱动者保持原样。
-    assert_eq!(queue.tasks()[0].driver_generation, 0);
-    assert!(queue.tasks()[0].driver_running);
-    assert!(queue.driver_generation_is_current(task_id, 0));
-}
-
-#[test]
-fn silent_canceling_driver_is_restarted_without_losing_cancel_intent() {
-    let directory = tempfile::tempdir().unwrap();
-    let (mut queue, task_id) = supervised_queue(directory.path());
-    queue.cancel(task_id);
-    assert_persisted(&mut queue);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Canceling);
-    let launched_at = queue.tasks()[0].last_driver_signal.unwrap();
-
-    // 取消中任务的驱动者静默超时:同样必须换代重启,否则取消协议永远无法收敛。
-    let after_timeout = launched_at + super::supervision::DRIVER_SIGNAL_TIMEOUT;
-    queue.supervise_drivers(after_timeout);
-    assert_eq!(queue.tasks()[0].driver_generation, 1);
-    assert!(!queue.tasks()[0].driver_running);
-    // 换代不得丢失取消意图:新 token 保持已取消,重启的驱动者直接收敛取消。
-    assert!(queue.tasks()[0].cancel.is_cancelled());
-    let relaunch = queue.poll_driver_launch().unwrap();
-    assert_eq!(relaunch.id, task_id);
-    assert_eq!(relaunch.generation, 1);
-    assert!(relaunch.controls.cancellation_token().is_cancelled());
-}
-
-#[test]
-fn transient_operation_driver_is_never_restarted() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    queued_task_id(queue.enqueue(sample_operation()));
-    assert!(queue.poll_driver_launch().is_some());
-
-    let after_timeout = Instant::now() + super::supervision::DRIVER_SIGNAL_TIMEOUT;
-    queue.supervise_drivers(after_timeout);
-    // 瞬时操作不可重放,监督绝不重启它的驱动者。
-    assert_eq!(queue.tasks()[0].driver_generation, 0);
-    assert!(queue.tasks()[0].driver_running);
 }
 
 /// 压缩、解压的暂停现在真的能停住（7z 子进程 SIGSTOP、Rust 实现在读数据处等），

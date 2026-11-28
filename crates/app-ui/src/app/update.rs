@@ -8,10 +8,9 @@ impl FileBrowser {
     pub(super) fn update(&mut self, message: Message) -> Task<Message> {
         if !self.application_shutdown_phase.is_running() {
             return match message {
-                Message::FileOperationFinished(task_id, generation, completion) => self
-                    .accept_application_shutdown_operation_finished(
-                        task_id, generation, completion,
-                    ),
+                Message::FileOperationFinished(task_id, completion) => {
+                    self.accept_application_shutdown_operation_finished(task_id, completion)
+                }
                 Message::FileOperationPersistenceFinished(outcome) => {
                     self.accept_file_operation_persistence_finished(outcome)
                 }
@@ -148,7 +147,6 @@ impl FileBrowser {
                 self.accept_file_properties_message(properties_message)
             }
             Message::FileOperationProgressed(task_id, progress, transfer_snapshots) => {
-                self.operation_queue.note_driver_signal(task_id);
                 if let Some(error) =
                     self.operation_queue
                         .update_progress(task_id, progress, transfer_snapshots)
@@ -161,44 +159,21 @@ impl FileBrowser {
                 task_id,
                 scanned_items,
             } => {
-                self.operation_queue.note_driver_signal(task_id);
                 self.operation_queue.update_scan(task_id, scanned_items);
                 Task::none()
             }
             Message::FileOperationSpaceShortage { task_id, shortage } => {
-                self.operation_queue.note_driver_signal(task_id);
                 self.accept_space_shortage(task_id, shortage)
             }
             Message::SpaceShortageAnswered(answer) => self.answer_space_shortage(answer),
             Message::FileOperationDirectMovesCommitted { task_id, commits } => {
-                self.operation_queue.note_driver_signal(task_id);
                 self.accept_file_operation_direct_moves_committed(task_id, commits)
             }
-            Message::FileOperationMovesRenamed { task_id, moves } => {
-                self.operation_queue.note_driver_signal(task_id);
+            Message::FileOperationMovesRenamed { moves } => {
                 self.accept_file_operation_moves_renamed(moves)
             }
-            Message::FileOperationFinished(task_id, generation, completion) => {
-                self.operation_queue.note_driver_signal(task_id);
-                if !self
-                    .operation_queue
-                    .driver_generation_is_current(task_id, generation)
-                {
-                    // 换代重启后被取消的旧驱动者迟到的终态:任务已由新驱动者接手。
-                    tracing::warn!(
-                        target: "app_ui::operation_supervision",
-                        task_id,
-                        generation,
-                        "stale driver completion was rejected"
-                    );
-                    return Task::none();
-                }
+            Message::FileOperationFinished(task_id, completion) => {
                 self.accept_file_operation_finished(task_id, completion)
-            }
-            Message::OperationSupervisionTick => {
-                self.operation_queue
-                    .supervise_drivers(std::time::Instant::now());
-                self.launch_ready_driver()
             }
             Message::StateDatabaseChanged => {
                 if let Some(error) = self.operation_queue.adopt_foreign_tasks() {

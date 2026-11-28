@@ -110,7 +110,6 @@ fn direct_move_commit_batch_message(
 
 fn direct_move_renamed_batch_message(moves: Vec<(PathBuf, PathBuf)>) -> Message {
     Message::FileOperationMovesRenamed {
-        task_id: 0,
         moves: moves
             .into_iter()
             .map(|(source, target)| file_operations::CompletedTransfer { source, target })
@@ -209,7 +208,6 @@ fn progress_and_completion_keep_queue_panel_closed() {
 
     drop(browser.update(Message::FileOperationFinished(
         task_id,
-        0,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
     )));
     assert!(!browser.operation_queue.is_panel_open());

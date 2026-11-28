@@ -451,12 +451,8 @@ pub struct FileOperationTask {
     post_insert_disposition: PostInsertDisposition,
     terminal_persistence_pending: bool,
     accepted_direct_move_revisions: HashMap<file_core::TransferWorkKey, u64>,
-    /// 当前驱动者代数;监督换代时递增,旧代驱动者的迟到终态凭此被拒。
-    pub driver_generation: u64,
-    /// 是否已签发驱动者(Task::stream)。监督换代时清零等待重新签发。
-    pub driver_running: bool,
-    /// 最近一次该任务驱动者的生命信号(任意进度/终态消息)。
-    pub last_driver_signal: Option<std::time::Instant>,
+    /// 已签发驱动者(Task::stream),防止同一任务签发第二个。
+    driver_running: bool,
 }
 
 impl FileOperationTask {
@@ -491,7 +487,6 @@ pub struct RunningFileOperation {
     pub operation: QueuedFileOperation,
     pub controls: FileOperationControls,
     pub store: Option<TaskQueueStore>,
-    pub generation: u64,
 }
 
 pub struct FileOperationShutdownDisposition {
@@ -645,9 +640,7 @@ impl FileOperationQueue {
             post_insert_disposition: PostInsertDisposition::Continue,
             terminal_persistence_pending: false,
             accepted_direct_move_revisions: HashMap::new(),
-            driver_generation: 0,
             driver_running: false,
-            last_driver_signal: None,
         });
 
         if let (Some(operation), Some(store)) = (recovery_record, self.store.clone()) {
@@ -684,7 +677,6 @@ impl FileOperationQueue {
                     task.run_state_receiver.clone(),
                 ),
                 store: self.store.clone(),
-                generation: task.driver_generation,
             })
     }
 
@@ -932,9 +924,7 @@ impl FileOperationQueue {
         };
         task.is_read = is_read;
         task.execution_phase = None;
-        // 任务到终态,驱动者不复存在;标记清零,与监督的存活判断保持一致。
         task.driver_running = false;
-        task.last_driver_signal = None;
         if let (Some(store), Some(stored_task_id)) = (self.store.clone(), task.stored_id) {
             task.terminal_persistence_pending = true;
             let action = match record {
@@ -1005,8 +995,6 @@ impl FileOperationQueue {
         let task = &mut self.tasks[position];
         let _ = task.run_state_sender.send(FileOperationRunState::Running);
         task.status = FileOperationStatus::Running;
-        // 暂停期间驱动者合法静默;恢复后重计信号超时,防误判死亡。
-        task.last_driver_signal = Some(std::time::Instant::now());
         self.queue_task_status(position);
     }
 
@@ -1172,8 +1160,8 @@ impl FileOperationQueue {
 
 mod runtime;
 
-mod supervision;
-pub use supervision::{ForeignTaskWait, SUPERVISION_INTERVAL};
+mod drivers;
+pub use drivers::ForeignTaskWait;
 
 fn storage_error(error: impl std::fmt::Display) -> String {
     format!("File operation queue storage failed: {error}")

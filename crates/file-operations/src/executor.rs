@@ -56,7 +56,6 @@ pub async fn run_file_operation(
         operation,
         controls,
         store,
-        generation: _,
     } = task;
     let output = &events;
     let result = match operation {

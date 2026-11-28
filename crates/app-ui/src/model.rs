@@ -401,15 +401,11 @@ pub(crate) enum Message {
         commits: Vec<file_operations::DurableDirectMoveCommit>,
     },
     FileOperationMovesRenamed {
-        task_id: u64,
         moves: Vec<file_operations::CompletedTransfer>,
     },
-    /// 第二个参数是驱动者 generation:换代重启后,被取消的旧驱动者
-    /// 迟到的终态消息凭它被拒,不会把已重启的任务提前终结。
-    FileOperationFinished(u64, u64, FileOperationCompletion),
+    FileOperationFinished(u64, FileOperationCompletion),
     FileOperationPersistenceFinished(file_operations::FileOperationPersistenceOutcome),
     OperationProgressAnimationTick,
-    OperationSupervisionTick,
     /// 状态库有写入（或刚开始监视）：看看别的进程是否留下或拿着可恢复任务、是否改了设置。
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。

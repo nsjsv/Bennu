@@ -509,8 +509,8 @@ impl FileBrowser {
     }
 
     /// 队列状态转换后签发驱动者(Task::stream)。凡是能让任务进入
-    /// Running/Canceling 的入口（入队、终结、取消、写库回执、监督 tick、
-    /// 启动恢复）都在转换当处调用；无待签发任务时为空操作。
+    /// Running/Canceling 的入口（入队、终结、取消、写库回执、
+    /// 别的进程放手的任务、启动恢复）都在转换当处调用；无待签发任务时为空操作。
     pub(super) fn launch_ready_driver(&mut self) -> Task<Message> {
         self.operation_queue
             .poll_driver_launch()

@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use file_core::SpaceShortage;
-use file_operations::test_persistence::queued_task_id;
 use file_operations::{FileOperationStatus, QueuedFileOperation};
 
 use super::*;
@@ -17,14 +16,12 @@ fn shortage() -> SpaceShortage {
 /// 一个在跑的任务（改名不用日志，入队就开始跑；这里只看暂停、恢复、取消）。
 fn browser_with_running_task() -> (FileBrowser, u64) {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    let task_id = queued_task_id(
-        browser
-            .operation_queue
-            .enqueue(QueuedFileOperation::Rename {
-                path: PathBuf::from("/tmp/a"),
-                new_name: "b".into(),
-            }),
-    );
+    let task_id = browser
+        .operation_queue
+        .enqueue(QueuedFileOperation::Rename {
+            path: PathBuf::from("/tmp/a"),
+            new_name: "b".into(),
+        });
     (browser, task_id)
 }
 
@@ -103,14 +100,12 @@ fn the_dialog_closes_when_its_task_ends_elsewhere() {
 #[test]
 fn two_shortages_are_asked_one_after_the_other() {
     let (mut browser, first) = browser_with_running_task();
-    let second = queued_task_id(
-        browser
-            .operation_queue
-            .enqueue(QueuedFileOperation::Rename {
-                path: PathBuf::from("/tmp/c"),
-                new_name: "d".into(),
-            }),
-    );
+    let second = browser
+        .operation_queue
+        .enqueue(QueuedFileOperation::Rename {
+            path: PathBuf::from("/tmp/c"),
+            new_name: "d".into(),
+        });
     report_shortage(&mut browser, first);
     report_shortage(&mut browser, second);
     assert_eq!(browser.space_shortage.front().unwrap().task_id, first);

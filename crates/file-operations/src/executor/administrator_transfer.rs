@@ -1,9 +1,8 @@
 //! 一头或两头以管理员身份的复制、移动：经 GVfs 一项一项做（`desktop_linux::access_*`）。不走
-//! 可恢复传输：那套按路径直接读写，以管理员身份的一头它读写不了；也不在下次启动时接着做，
-//! 那会在用户什么都没做时弹授权框。
+//! 普通的复制、移动：那套按路径直接读写，以管理员身份的一头它读写不了。
 //!
-//! 冲突在入队前问过用户，每项带着答案（同可恢复传输）。合并进已有的文件夹时，里面已有的同名
-//! 文件跳过、同名文件夹接着往里合并（同可恢复传输的合并）。替换会先删掉目标（不进回收站）。
+//! 冲突在入队前问过用户，每项带着答案（和普通复制一样）。合并进已有的文件夹时，里面已有的同名
+//! 文件跳过、同名文件夹接着往里合并（和普通复制的合并一样）。替换会先删掉目标（不进回收站）。
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,7 +19,7 @@ use file_core::{
     TransferConflictMetadata, TransferConflictStrategy,
 };
 
-use super::{send_file_operation_progress, should_send_byte_progress};
+use super::{progress_due, send_file_operation_progress};
 use crate::{
     AdministratorTransferKind, FileOperationEventSender, FileOperationOutcome,
     FileOperationProgressUpdate, QueuedTransfer, TransferAccess,
@@ -374,7 +373,7 @@ impl TransferProgress {
 
     async fn report(&mut self, task_id: u64, output: &FileOperationEventSender, always: bool) {
         let now = Instant::now();
-        if !always && !should_send_byte_progress(self.last_sent_at, now) {
+        if !always && !progress_due(self.last_sent_at, now) {
             return;
         }
         self.last_sent_at = Some(now);

@@ -18,7 +18,7 @@ use crate::model::Message;
 impl FileBrowser {
     /// 状态库有写入：重读设置，看是不是别的进程改的。
     pub(super) fn reread_user_preferences_command(&self) -> Task<Message> {
-        let Some(database) = self.operation_queue.state_database() else {
+        let Some(database) = self.state_database.clone() else {
             return Task::none();
         };
         let path = database.path().to_path_buf();

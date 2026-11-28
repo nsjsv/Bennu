@@ -177,9 +177,8 @@ use crate::app::checksum::ChecksumState;
 use crate::app::column_resize::ColumnResizeDrag;
 use crate::app::events::global_event_message;
 use crate::app::runtime::{
-    desktop_activation_subscription, directory_watch_subscription, foreign_task_wait_subscription,
-    known_tags_subscription, matugen_colors_subscription, properties_watch_subscription,
-    state_database_subscription,
+    desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
+    matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
     storage_change_subscription, system_mode_subscription, wayland_file_dnd_subscription,
     x11_file_dnd_subscription,
 };
@@ -487,6 +486,8 @@ pub(crate) struct FileBrowser {
     list_column_reorder_drag: Option<crate::app::list_view_settings::ListColumnReorderDrag>,
     last_activation_click: Option<crate::model::LastActivationClick>,
     pub(crate) operation_queue: FileOperationQueue,
+    /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
+    pub(crate) state_database: Option<bennu_state::StateDatabase>,
     pub(crate) operation_progress_animation_frame: u8,
     operation_history: FileOperationHistory,
     /// 动作文件夹最近一次读出来的内容；第一次读完之前是空的。
@@ -880,6 +881,7 @@ impl FileBrowser {
             list_column_reorder_drag: None,
             last_activation_click: None,
             operation_queue: FileOperationQueue::new(),
+            state_database: None,
             operation_progress_animation_frame: 0,
             operation_history: FileOperationHistory::new(),
             action_library: crate::actions::ActionLibrary::empty(),
@@ -1038,17 +1040,10 @@ impl FileBrowser {
             );
         }
 
-        // 认领其他进程留下的任务、拿其他进程改的设置:状态库有写入时重新看,拿不到锁的
-        // 任务阻塞等它被放手(见 file_operations 的 drivers)。
-        if let Some(database) = self.operation_queue.state_database() {
+        // 拿其他 Bennu 进程改的设置:状态库有写入时重新读。
+        if let Some(database) = self.state_database.as_ref() {
             subscriptions.push(state_database_subscription(database.path().to_path_buf()));
         }
-        subscriptions.extend(
-            self.operation_queue
-                .foreign_task_waits()
-                .into_iter()
-                .map(foreign_task_wait_subscription),
-        );
 
         subscriptions.push(known_tags_subscription());
         subscriptions.extend(self.git_dir_watch_subscriptions());

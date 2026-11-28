@@ -1,30 +1,21 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use bennu_state::TaskQueueStore;
 use file_core::{
     create_archive_with_controls_and_progress, create_directory_at_available_name,
     create_empty_file_at_available_name, create_symbolic_links, delete_path_permanently,
     extract_archive_with_controls_and_progress, rename_entry, ArchiveCreationRequest,
     ArchiveExtractionRequest, ArchiveProgress, FileError, FileOperationControls,
-    FileTransferOptions, RecoverableTransferError, RecoverableTransferOperation,
-    RecoverableTransferOutcome, SymbolicLinkRequest, TransferConflictStrategy, TransferJournal,
-    TransferJournalError, TransferJournalFuture, TransferJournalMutation, TransferJournalRecord,
-    TrashRestoreEntry, TrashVerificationBatch,
+    SymbolicLinkRequest, TransferConflictStrategy, TrashRestoreEntry, TrashVerificationBatch,
 };
 
 use crate::FileOperationProgressUpdate;
 use crate::{
-    new_directory_name, FileOperationEvent, FileOperationEventSender, QueuedFileOperation,
-    QueuedTransfer, RunningFileOperation,
+    new_directory_name, FileOperationEventSender, QueuedFileOperation, RunningFileOperation,
 };
-use crate::{
-    CompletedTransfer, FileOperationCompletion, FileOperationHistoryEligibility,
-    FileOperationOutcome, RenameRejection,
-};
+use crate::{FileOperationCompletion, FileOperationOutcome, RenameRejection};
 
 use self::batch_rename::{rename_failure_text, run_queued_batch_rename};
 use self::convert::run_queued_convert;
@@ -37,7 +28,7 @@ use self::step_pacer::QueuedStepPacer;
 
 const BYTE_PROGRESS_UI_INTERVAL: Duration = file_core::PROGRESS_REPORT_INTERVAL;
 
-fn should_send_byte_progress(last_sent_at: Option<Instant>, now: Instant) -> bool {
+fn progress_due(last_sent_at: Option<Instant>, now: Instant) -> bool {
     match last_sent_at {
         Some(last_sent_at) => now.duration_since(last_sent_at) >= BYTE_PROGRESS_UI_INTERVAL,
         None => true,
@@ -52,10 +43,8 @@ pub async fn run_file_operation(
 ) -> FileOperationCompletion {
     let RunningFileOperation {
         id: task_id,
-        stored_id: stored_task_id,
         operation,
         controls,
-        store,
     } = task;
     let output = &events;
     let result = match operation {
@@ -119,34 +108,16 @@ pub async fn run_file_operation(
             run_queued_delete_permanently(paths, controls, task_id, output).await
         }
         QueuedFileOperation::EmptyTrash => run_queued_empty_trash(controls, task_id, output).await,
-        QueuedFileOperation::Copy { transfers } => {
-            return {
-                run_queued_transfers(
-                    transfers,
-                    controls,
-                    stored_task_id.expect("recoverable copy has a persisted task id"),
-                    task_id,
-                    output,
-                    store,
-                    QueuedTransferMode::Copy,
-                )
-                .await
-            }
-        }
-        QueuedFileOperation::Duplicate { transfers } => {
-            return {
-                // 副本走复制管线;完成后由 UI 按 duplicate_selection_targets 选中。
-                run_queued_transfers(
-                    transfers,
-                    controls,
-                    stored_task_id.expect("recoverable duplicate has a persisted task id"),
-                    task_id,
-                    output,
-                    store,
-                    QueuedTransferMode::Copy,
-                )
-                .await
-            };
+        // 副本走复制管线;完成后由 UI 按 duplicate_selection_targets 选中。
+        QueuedFileOperation::Copy { transfers } | QueuedFileOperation::Duplicate { transfers } => {
+            return run_queued_transfers(
+                transfers,
+                controls,
+                task_id,
+                output,
+                QueuedTransferMode::Copy,
+            )
+            .await;
         }
         QueuedFileOperation::GatherSelectionIntoNewFolder { directory, sources } => {
             run_queued_gather_selection_into_new_folder(
@@ -173,18 +144,14 @@ pub async fn run_file_operation(
             run_queued_create_symbolic_links(links, controls, task_id, output).await
         }
         QueuedFileOperation::Move { transfers } => {
-            return {
-                run_queued_transfers(
-                    transfers,
-                    controls,
-                    stored_task_id.expect("recoverable move has a persisted task id"),
-                    task_id,
-                    output,
-                    store,
-                    QueuedTransferMode::Move,
-                )
-                .await
-            }
+            return run_queued_transfers(
+                transfers,
+                controls,
+                task_id,
+                output,
+                QueuedTransferMode::Move,
+            )
+            .await;
         }
         QueuedFileOperation::CreateArchive {
             sources,
@@ -314,7 +281,7 @@ where
                 match changed {
                     Ok(()) => {
                         let now = Instant::now();
-                        if should_send_byte_progress(last_progress_sent_at, now) {
+                        if progress_due(last_progress_sent_at, now) {
                             let progress = progress_receiver.borrow_and_update().clone();
                             if let Some(progress) = progress {
                                 send_archive_progress(output, task_id, progress.clone()).await;
@@ -623,15 +590,6 @@ enum QueuedTransferMode {
     Move,
 }
 
-impl QueuedTransferMode {
-    fn operation(self) -> RecoverableTransferOperation {
-        match self {
-            Self::Copy => RecoverableTransferOperation::Copy,
-            Self::Move => RecoverableTransferOperation::Move,
-        }
-    }
-}
-
 mod administrator_change;
 mod administrator_transfer;
 pub use administrator_transfer::check_administrator_transfer_conflicts;
@@ -639,11 +597,13 @@ mod batch_rename;
 mod convert;
 mod entry_gathering;
 mod extract_members;
-mod recoverable;
+mod progress_events;
 mod run_commands;
 mod step_pacer;
+mod transfers;
 
 #[cfg(test)]
 mod archive_progress_tests;
 
-use recoverable::{run_queued_transfers, send_archive_progress, send_file_operation_progress};
+use progress_events::{send_archive_progress, send_file_operation_progress};
+use transfers::run_queued_transfers;

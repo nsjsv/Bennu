@@ -284,10 +284,6 @@ mod tests {
     fn browser_resolving(state: TransferConflictState) -> (FileBrowser, tempfile::TempDir) {
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         let state_directory = tempfile::tempdir().unwrap();
-        file_operations::test_persistence::attach_store(
-            &mut browser.operation_queue,
-            bennu_state::TaskQueueStore::new(state_directory.path().join("state.sqlite")).unwrap(),
-        );
         browser.transfer_conflict = Some(state);
         (browser, state_directory)
     }

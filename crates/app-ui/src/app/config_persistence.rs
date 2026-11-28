@@ -80,9 +80,7 @@ impl FileBrowser {
                 seen: self.user_preferences_seen.clone(),
                 current: preferences,
             },
-            self.operation_queue
-                .state_database()
-                .map(UserSettingsStore::from),
+            self.state_database.clone().map(UserSettingsStore::from),
         )
     }
 

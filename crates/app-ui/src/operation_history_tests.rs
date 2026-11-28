@@ -39,13 +39,10 @@ pub(super) struct FakeQueue {
 }
 
 impl FakeQueue {
-    pub(super) fn enqueue(
-        &mut self,
-        operation: QueuedFileOperation,
-    ) -> FileOperationEnqueueOutcome {
+    pub(super) fn enqueue(&mut self, operation: QueuedFileOperation) -> u64 {
         let task_id = self.operations.len() as u64 + 1;
         self.operations.push((task_id, operation));
-        FileOperationEnqueueOutcome::Queued { task_id }
+        task_id
     }
 
     pub(super) fn last(&self) -> (u64, QueuedFileOperation) {
@@ -61,10 +58,7 @@ pub(super) fn request(
     queue: &mut FakeQueue,
     direction: HistoryDirection,
 ) {
-    assert_eq!(
-        history.request(direction, &mut |operation| queue.enqueue(operation)),
-        None
-    );
+    history.request(direction, &mut |operation| queue.enqueue(operation));
 }
 
 pub(super) fn end_replay(
@@ -73,10 +67,7 @@ pub(super) fn end_replay(
     task_id: u64,
     end: TaskEnd<'_>,
 ) {
-    assert_eq!(
-        history.accept_replay_end(task_id, end, &mut |operation| queue.enqueue(operation)),
-        None
-    );
+    history.accept_replay_end(task_id, end, &mut |operation| queue.enqueue(operation));
 }
 
 pub(super) fn entry(item: FileOperationHistoryItem) -> HistoryEntry {
@@ -212,11 +203,6 @@ fn stopped_task_keeps_undo_for_the_part_that_finished() {
 
     history.record(TaskEnd::Canceled(&FileOperationOutcome::NoHistory));
     assert_eq!(history.redo_stack.len(), 1);
-
-    history.record(TaskEnd::Interrupted(&moved(vec![transfer(
-        "/a/one", "/b/one",
-    )])));
-    assert!(history.undo_stack.is_empty());
 
     history.record(TaskEnd::Canceled(&moved(vec![transfer(
         "/a/one", "/b/one",

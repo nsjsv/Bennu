@@ -28,7 +28,7 @@ impl FileBrowser {
         self.operation_queue.pause(task_id);
         self.space_shortage
             .push_back(SpaceShortagePrompt { task_id, shortage });
-        self.continue_file_operation_persistence()
+        Task::none()
     }
 
     pub(super) fn answer_space_shortage(&mut self, answer: SpaceShortageAnswer) -> Task<Message> {
@@ -36,18 +36,10 @@ impl FileBrowser {
             return Task::none();
         };
         match answer {
-            SpaceShortageAnswer::Retry => {
-                self.operation_queue.resume(prompt.task_id);
-                self.continue_file_operation_persistence()
-            }
-            SpaceShortageAnswer::Cancel => {
-                self.operation_queue.cancel(prompt.task_id);
-                Task::batch([
-                    self.continue_file_operation_persistence(),
-                    self.launch_ready_driver(),
-                ])
-            }
+            SpaceShortageAnswer::Retry => self.operation_queue.resume(prompt.task_id),
+            SpaceShortageAnswer::Cancel => self.operation_queue.cancel(prompt.task_id),
         }
+        Task::none()
     }
 
     /// 任务在别处结束了（任务面板里取消等）：它的框跟着去掉。

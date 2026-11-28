@@ -3,7 +3,7 @@ use std::fs;
 use tempfile::tempdir;
 
 use super::super::entry_moves::ObjectIdentity;
-use super::super::recoverable_transfer::NoReplaceRenameError;
+use super::super::rename_noreplace::NoReplaceRenameError;
 use crate::entry_naming::InvalidEntryName;
 use crate::ops::fake_entry_filesystem::{fake_path, is_temporary_name, FakeDirectory};
 

@@ -657,7 +657,6 @@ dependencies = [
 name = "bennu-state"
 version = "0.4.8"
 dependencies = [
- "nix",
  "rusqlite",
  "rustix 1.1.4",
  "serde",
@@ -1826,12 +1825,10 @@ name = "file-operations"
 version = "0.4.8"
 dependencies = [
  "bennu-localization",
- "bennu-state",
  "bennu-subprocess",
  "desktop-linux",
  "file-core",
  "libc",
- "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",

@@ -4,7 +4,6 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind, InvalidEntryName};
 
 use super::*;
 use crate::config;
-use file_operations::test_persistence::queued_task_id;
 
 fn file_entry(path: &PathBuf) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -34,7 +33,7 @@ fn queue_rename(browser: &mut FileBrowser, path: &PathBuf, new_name: &str) -> u6
         path: path.clone(),
         new_name: new_name.into(),
     };
-    queued_task_id(browser.operation_queue.enqueue(rename))
+    browser.operation_queue.enqueue(rename)
 }
 
 fn rejected_rename(path: &PathBuf, attempted_name: &str) -> FileOperationCompletion {

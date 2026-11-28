@@ -1,12 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use bennu_state::{
-    RecoverableTaskRunnerLease, StateDatabase, StoredInterruptedRecoverableTask, StoredOperation,
-    StoredTask, StoredTaskStatus, TaskQueueStore,
-};
 use desktop_linux::FileAccess;
 use file_core::log_detail::sanitized_application_log_detail;
 use file_core::{
@@ -18,18 +13,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::progress::{
-    FileOperationProgress, FileOperationProgressUpdate, TransferEntrySnapshot,
+    FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange, TransferEntrySnapshot,
     TransferEntrySnapshotState,
-};
-
-mod persistence;
-use persistence::{queued_operation_from_stored, recovery_record, stored_operation_is_resumable};
-mod persistence_worker;
-pub use persistence_worker::{
-    execute_file_operation_persistence, run_file_operation_persistence,
-    FileOperationPersistenceAction, FileOperationPersistenceCompletion,
-    FileOperationPersistenceOutcome, FileOperationPersistenceRequest, PersistedFileOperation,
-    PersistenceEffect, TaskStatePersistence,
 };
 
 /// 新建、收纳时的首选名，跟界面语言（同 GNOME、KDE）；被占用时 file-core 续编号。
@@ -40,8 +25,6 @@ pub fn new_directory_name() -> String {
 pub fn new_file_name() -> String {
     tr!("New File")
 }
-
-const LOCAL_TASK_ID_START: u64 = 1 << 63;
 
 fn record_file_operation_failure(task_id: u64, operation: &str, log_error: &str) {
     tracing::error!(
@@ -196,7 +179,7 @@ pub enum AdministratorTransferKind {
     Move,
 }
 
-/// 复制、移动的两头各以什么身份读写。两头都是自己的走可恢复传输，不然走
+/// 复制、移动的两头各以什么身份读写。两头都是自己的走普通复制、移动，不然走
 /// `AdministratorTransfer`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransferAccess {
@@ -327,22 +310,10 @@ impl QueuedFileOperation {
     pub fn supports_pause(&self) -> bool {
         !matches!(self, Self::Convert { .. })
     }
-
-    fn uses_recovery_journal(&self) -> bool {
-        matches!(
-            self,
-            Self::Copy { .. } | Self::Duplicate { .. } | Self::Move { .. }
-        )
-    }
-
-    fn from_resumable_stored(operation: StoredOperation) -> Option<Self> {
-        queued_operation_from_stored(operation)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileOperationStatus {
-    Pending,
     Running,
     Paused,
     Canceling,
@@ -353,17 +324,11 @@ pub enum FileOperationStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileOperationExecutionPhase {
-    /// 动手之前（复制、移动先建清单）。`scanned_items` 是已经扫过的项数。
+    /// 动手之前（复制、移动先数一遍）。`scanned_items` 是已经数过的项数。
     Preparing {
         scanned_items: usize,
     },
     Executing,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PostInsertDisposition {
-    Continue,
-    ShutdownRecoverable(StoredTaskStatus),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -376,7 +341,6 @@ pub enum FileOperationTerminalStatus {
 impl FileOperationStatus {
     pub fn label(self) -> String {
         match self {
-            Self::Pending => tr!("Pending"),
             Self::Running => tr!("In Progress"),
             Self::Paused => tr!("Paused"),
             Self::Canceling => tr!("Canceling"),
@@ -389,17 +353,6 @@ impl FileOperationStatus {
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Failed | Self::Completed | Self::Canceled)
     }
-
-    /// 终态没有对应：任务一到终态，它的记录就删了。
-    fn stored(self) -> Option<StoredTaskStatus> {
-        match self {
-            Self::Pending => Some(StoredTaskStatus::Pending),
-            Self::Running => Some(StoredTaskStatus::Running),
-            Self::Paused => Some(StoredTaskStatus::Paused),
-            Self::Canceling => Some(StoredTaskStatus::Canceling),
-            Self::Failed | Self::Completed | Self::Canceled => None,
-        }
-    }
 }
 
 pub enum FileOperationFinish {
@@ -407,14 +360,6 @@ pub enum FileOperationFinish {
     SucceededWithWarning(String),
     Canceled,
     Failed(String),
-    RecoveryInterrupted(String),
-    RecoveryBlocked(String),
-}
-
-/// 入队只决定任务能否开始;写库结果经 `accept_persistence_outcome` 的回执返回。
-pub enum FileOperationEnqueueOutcome {
-    Queued { task_id: u64 },
-    Rejected { error: String },
 }
 
 pub struct FileOperationTask {
@@ -422,24 +367,18 @@ pub struct FileOperationTask {
     pub operation: QueuedFileOperation,
     pub status: FileOperationStatus,
     pub progress: FileOperationProgress,
-    /// 传入条目的逐条目快照(占位行单一事实源)。入队即初始化:
-    /// Copy/Duplicate 全量 Queued(占位立即出现),Move 置空——同盘移动
-    /// 走瞬时 rename 全程无字节进度,跨盘 move 从首条复制进度起出现。
-    pub transfer_progress: Vec<TransferEntrySnapshot>,
+    /// 传入条目的占位快照，复制、移动的每一项一格：`None` 表示这一项不出占位（移动的项只在
+    /// 真的在复制字节时出现，同盘改名一闪就完）。执行器只发变了的格。
+    pub transfer_progress: Vec<Option<TransferEntrySnapshot>>,
     /// 任务入队时刻;占位行在 Modified 排序下的缺省键(≈最新)。
     pub enqueued_at: std::time::SystemTime,
     pub completion_warning: Option<String>,
     pub error: Option<String>,
     is_read: bool,
     cancel: CancellationToken,
-    _runner_lease: Option<Arc<RecoverableTaskRunnerLease>>,
     run_state_sender: watch::Sender<FileOperationRunState>,
     run_state_receiver: watch::Receiver<FileOperationRunState>,
-    pub stored_id: Option<u64>,
     execution_phase: Option<FileOperationExecutionPhase>,
-    post_insert_disposition: PostInsertDisposition,
-    terminal_persistence_pending: bool,
-    accepted_direct_move_revisions: HashMap<file_core::TransferWorkKey, u64>,
     /// 已签发驱动者(Task::stream),防止同一任务签发第二个。
     driver_running: bool,
 }
@@ -461,52 +400,22 @@ impl FileOperationTask {
 
     /// 有驱动在做或在等的任务（运行、暂停、取消中）。
     fn is_active(&self) -> bool {
-        matches!(
-            self.status,
-            FileOperationStatus::Running
-                | FileOperationStatus::Paused
-                | FileOperationStatus::Canceling
-        )
-    }
-
-    fn is_running(&self) -> bool {
-        matches!(
-            self.status,
-            FileOperationStatus::Pending
-                | FileOperationStatus::Running
-                | FileOperationStatus::Paused
-                | FileOperationStatus::Canceling
-        )
+        !self.status.is_terminal()
     }
 }
 
 pub struct RunningFileOperation {
     pub id: u64,
-    pub stored_id: Option<u64>,
     pub operation: QueuedFileOperation,
     pub controls: FileOperationControls,
-    pub store: Option<TaskQueueStore>,
 }
 
-pub struct FileOperationShutdownDisposition {
-    pub waiting_for_operation_ids: BTreeSet<u64>,
-    pub interrupted_recoverable_tasks: Vec<StoredInterruptedRecoverableTask>,
-    pub stopping_signal_count: usize,
-    pub journal_read_count: usize,
-}
-
+/// 文件操作任务。任务之间不排队：入队就开始，各有各的驱动（一个大复制不该挡住后来的小操作）；
+/// 不写状态库，程序退出时由界面等它们做完。
 pub struct FileOperationQueue {
     tasks: Vec<FileOperationTask>,
-    next_local_id: u64,
-    next_persistence_request_id: u64,
-    persistence_requests: VecDeque<FileOperationPersistenceRequest>,
-    persistence_in_flight: Option<u64>,
-    pending_deletions: BTreeSet<u64>,
+    next_id: u64,
     is_panel_open: bool,
-    store: Option<TaskQueueStore>,
-    /// 别的进程拿着锁的可恢复任务（stored id → 等待代数），见 supervision。
-    foreign_tasks: BTreeMap<u64, u64>,
-    next_foreign_wait_generation: u64,
 }
 
 impl Default for FileOperationQueue {
@@ -519,51 +428,9 @@ impl FileOperationQueue {
     pub fn new() -> Self {
         Self {
             tasks: Vec::new(),
-            next_local_id: LOCAL_TASK_ID_START,
-            next_persistence_request_id: 1,
-            persistence_requests: VecDeque::new(),
-            persistence_in_flight: None,
-            pending_deletions: BTreeSet::new(),
+            next_id: 1,
             is_panel_open: false,
-            store: None,
-            foreign_tasks: BTreeMap::new(),
-            next_foreign_wait_generation: 0,
         }
-    }
-
-    pub fn set_store_and_restore(&mut self, store: TaskQueueStore) -> Option<String> {
-        let restore_coordinator = match store.try_acquire_recoverable_restore_coordinator() {
-            Ok(Some(restore_coordinator)) => restore_coordinator,
-            Ok(None) => {
-                self.store = Some(store);
-                return None;
-            }
-            Err(error) => {
-                self.store = Some(store);
-                return Some(storage_error(error));
-            }
-        };
-        let stored_tasks = match store.read_tasks() {
-            Ok(stored_tasks) => stored_tasks,
-            Err(error) => {
-                self.store = Some(store);
-                return Some(storage_error(error));
-            }
-        };
-        self.store = Some(store);
-        let mut storage_error = None;
-
-        for stored_task in stored_tasks {
-            storage_error =
-                combine_storage_errors(storage_error, self.restore_stored_task(stored_task));
-        }
-        drop(restore_coordinator);
-        storage_error
-    }
-
-    /// 进程的状态库句柄：设置、浏览会话与关机提交各自从它派生存储，不再各开一份连接。
-    pub fn state_database(&self) -> Option<StateDatabase> {
-        self.store.as_ref().map(|store| store.database().clone())
     }
 
     pub fn tasks(&self) -> &[FileOperationTask] {
@@ -574,7 +441,7 @@ impl FileOperationQueue {
     pub fn has_running_trash_change_operation(&self) -> bool {
         self.tasks
             .iter()
-            .any(|task| task.is_running() && task.operation.changes_trash())
+            .any(|task| task.is_active() && task.operation.changes_trash())
     }
 
     pub fn is_panel_open(&self) -> bool {
@@ -583,7 +450,9 @@ impl FileOperationQueue {
 
     pub fn open_panel(&mut self) {
         self.is_panel_open = true;
-        self.mark_all_read();
+        for task in &mut self.tasks {
+            task.is_read = true;
+        }
     }
 
     pub fn close_panel(&mut self) {
@@ -606,55 +475,28 @@ impl FileOperationQueue {
             .any(|task| !task.is_read && task.status == FileOperationStatus::Failed)
     }
 
-    pub fn enqueue(&mut self, operation: QueuedFileOperation) -> FileOperationEnqueueOutcome {
-        let recovery_record = recovery_record(&operation);
-        if self.store.is_none() && recovery_record.is_some() {
-            return FileOperationEnqueueOutcome::Rejected {
-                error:
-                    "File operation queue storage is unavailable; copy and move were not started"
-                        .to_owned(),
-            };
-        }
-        let id = self.allocate_local_id();
+    /// 入队即开始；返回任务 id（从入队到清除不变）。
+    pub fn enqueue(&mut self, operation: QueuedFileOperation) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
         let (run_state_sender, run_state_receiver) = watch::channel(FileOperationRunState::Running);
-        let is_read = self.is_panel_open;
         self.tasks.push(FileOperationTask {
             id,
-            operation: operation.clone(),
-            status: FileOperationStatus::Pending,
-            progress: FileOperationProgress::pending(),
             transfer_progress: initial_transfer_progress(&operation),
+            operation,
+            status: FileOperationStatus::Running,
+            progress: FileOperationProgress::pending(),
             enqueued_at: std::time::SystemTime::now(),
             completion_warning: None,
             error: None,
-            is_read,
+            is_read: self.is_panel_open,
             cancel: CancellationToken::new(),
-            _runner_lease: None,
             run_state_sender,
             run_state_receiver,
-            stored_id: None,
-            execution_phase: None,
-            post_insert_disposition: PostInsertDisposition::Continue,
-            terminal_persistence_pending: false,
-            accepted_direct_move_revisions: HashMap::new(),
+            execution_phase: Some(FileOperationExecutionPhase::Preparing { scanned_items: 0 }),
             driver_running: false,
         });
-
-        match (recovery_record, self.store.clone()) {
-            // 可恢复任务等日志写好（回执里）再开始。
-            (Some(operation), Some(store)) => {
-                self.queue_persistence_action(FileOperationPersistenceAction::Insert {
-                    ui_task_id: id,
-                    store,
-                    operation,
-                });
-            }
-            _ => self.start(self.tasks.len() - 1),
-        }
-
-        // 写库结果经 accept_persistence_outcome 的回执返回:初始写库失败时
-        // 可恢复任务在那里被移除并报告 rejected_task_id。
-        FileOperationEnqueueOutcome::Queued { task_id: id }
+        id
     }
 
     /// 测试用：第一个活跃任务的驱动句柄（正式版经 `poll_driver_launch` 签发）。
@@ -662,68 +504,22 @@ impl FileOperationQueue {
     pub fn active_subscription(&self) -> Option<RunningFileOperation> {
         self.tasks
             .iter()
-            .find(|task| {
-                matches!(
-                    task.status,
-                    FileOperationStatus::Running
-                        | FileOperationStatus::Paused
-                        | FileOperationStatus::Canceling
-                ) && (!task.operation.uses_recovery_journal() || task.stored_id.is_some())
-            })
-            .map(|task| RunningFileOperation {
-                id: task.id,
-                stored_id: task.stored_id,
-                operation: task.operation.clone(),
-                controls: FileOperationControls::new(
-                    task.cancel.clone(),
-                    task.run_state_receiver.clone(),
-                ),
-                store: self.store.clone(),
-            })
+            .find(|task| task.is_active())
+            .map(FileOperationTask::running)
     }
 
-    pub fn accept_durable_direct_move_commit(
-        &mut self,
-        id: u64,
-        work_key: &file_core::TransferWorkKey,
-        source: &std::path::Path,
-        intent_revision: u64,
-    ) -> bool {
-        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
-            return false;
-        };
-        if intent_revision == 0
-            || !matches!(
-                task.status,
-                FileOperationStatus::Running
-                    | FileOperationStatus::Paused
-                    | FileOperationStatus::Canceling
-            )
-            || task.accepted_direct_move_revisions.contains_key(work_key)
-        {
-            return false;
-        }
-        let QueuedFileOperation::Move { transfers, .. } = &task.operation else {
-            return false;
-        };
-        let Some(transfer) = usize::try_from(work_key.transfer_index)
-            .ok()
-            .and_then(|index| transfers.get(index))
-        else {
-            return false;
-        };
-        let expected_source = if work_key.relative_path.as_os_str().is_empty() {
-            transfer.source.clone()
-        } else {
-            transfer.source.join(&work_key.relative_path)
-        };
-        if expected_source != source {
-            return false;
-        }
-        task.accepted_direct_move_revisions
-            .insert(work_key.clone(), intent_revision);
-        task.execution_phase = Some(FileOperationExecutionPhase::Executing);
-        true
+    /// 签发驱动者:第一个运行中、取消中且尚未签发的任务。暂停的任务等恢复后再签发也一样：
+    /// 驱动一开头就会停在运行状态上。
+    pub fn poll_driver_launch(&mut self) -> Option<RunningFileOperation> {
+        let task = self.tasks.iter_mut().find(|task| {
+            !task.driver_running
+                && matches!(
+                    task.status,
+                    FileOperationStatus::Running | FileOperationStatus::Canceling
+                )
+        })?;
+        task.driver_running = true;
+        Some(task.running())
     }
 
     pub fn operation(&self, id: u64) -> Option<&QueuedFileOperation> {
@@ -738,70 +534,12 @@ impl FileOperationQueue {
     }
 
     pub fn clear_terminal_task(&mut self, id: u64) {
-        let task_ids = self
-            .tasks
-            .iter()
-            .filter(|task| {
-                task.id == id
-                    && task.status.is_terminal()
-                    && !self.pending_deletions.contains(&task.id)
-                    && !task.terminal_persistence_pending
-            })
-            .map(|task| task.id)
-            .collect::<BTreeSet<_>>();
-        self.clear_terminal_task_ids(&task_ids)
+        self.tasks
+            .retain(|task| task.id != id || !task.status.is_terminal());
     }
 
     pub fn clear_terminal_tasks(&mut self) {
-        let task_ids = self
-            .tasks
-            .iter()
-            .filter(|task| {
-                task.status.is_terminal()
-                    && !self.pending_deletions.contains(&task.id)
-                    && !task.terminal_persistence_pending
-            })
-            .map(|task| task.id)
-            .collect::<BTreeSet<_>>();
-        self.clear_terminal_task_ids(&task_ids)
-    }
-
-    fn clear_terminal_task_ids(&mut self, task_ids: &BTreeSet<u64>) {
-        if task_ids.is_empty() {
-            return;
-        }
-        let persisted = self
-            .tasks
-            .iter()
-            .filter(|task| task_ids.contains(&task.id))
-            .filter_map(|task| task.stored_id.map(|stored_id| (task.id, stored_id)))
-            .collect::<Vec<_>>();
-        let persisted_ui_ids = persisted
-            .iter()
-            .map(|(ui_task_id, _)| *ui_task_id)
-            .collect::<BTreeSet<_>>();
-        self.tasks
-            .retain(|task| !task_ids.contains(&task.id) || persisted_ui_ids.contains(&task.id));
-        if persisted.is_empty() {
-            return;
-        }
-
-        self.pending_deletions
-            .extend(persisted.iter().map(|(ui_task_id, _)| *ui_task_id));
-        self.queue_persistence_action(FileOperationPersistenceAction::DeleteTasks {
-            store: self
-                .store
-                .clone()
-                .expect("persisted file operation task has an operation store"),
-            stored_task_ids: persisted
-                .iter()
-                .map(|(_, stored_task_id)| *stored_task_id)
-                .collect(),
-            ui_task_ids: persisted
-                .iter()
-                .map(|(ui_task_id, _)| *ui_task_id)
-                .collect(),
-        });
+        self.tasks.retain(|task| !task.status.is_terminal());
     }
 
     /// 扫描计数只在还没开始执行时生效：执行开始后迟到的计数不能把状态拉回“准备中”。
@@ -819,138 +557,93 @@ impl FileOperationQueue {
         }
     }
 
+    /// 只有运行中、取消中的任务收进度；暂停的冻结在当前值，终态的忽略迟到消息。
     pub fn update_progress(
         &mut self,
         id: u64,
         update: FileOperationProgressUpdate,
-        transfer_snapshots: Vec<TransferEntrySnapshot>,
-    ) -> Option<String> {
-        let position = self.tasks.iter().position(|task| task.id == id)?;
+        changes: Vec<TransferEntryChange>,
+    ) {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return;
+        };
         if !matches!(
-            self.tasks[position].status,
+            task.status,
             FileOperationStatus::Running | FileOperationStatus::Canceling
         ) {
-            return None;
+            return;
         }
-        self.tasks[position].execution_phase = Some(FileOperationExecutionPhase::Executing);
-        self.tasks[position].progress.update(update);
-        // 快照流只由恢复式传输的后台发送;空向量表示本消息不携带逐条目
-        // 语义(直移 rename 结算/非传输操作),保留已有快照不回退。
-        if !transfer_snapshots.is_empty() {
-            self.tasks[position].transfer_progress = transfer_snapshots;
+        task.execution_phase = Some(FileOperationExecutionPhase::Executing);
+        task.progress.update(update);
+        for change in changes {
+            if let Some(slot) = task.transfer_progress.get_mut(change.index) {
+                *slot = Some(change.snapshot);
+            }
         }
-        None
     }
 
+    /// 终态唯一的接受边界：只接受运行中、暂停、取消中的任务；未知 id、已经结束的返回 `None`。
     pub fn finish(
         &mut self,
         id: u64,
         outcome: FileOperationFinish,
     ) -> Option<FileOperationTerminalStatus> {
-        let position = self.tasks.iter().position(|task| task.id == id)?;
-        if !matches!(
-            self.tasks[position].status,
-            FileOperationStatus::Running
-                | FileOperationStatus::Paused
-                | FileOperationStatus::Canceling
-        ) {
-            return None;
-        }
-
-        let was_canceling = self.tasks[position].status == FileOperationStatus::Canceling;
         let is_read = self.is_panel_open;
-        let task = &mut self.tasks[position];
-        let record = match outcome {
+        let task = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id && task.is_active())?;
+        let was_canceling = task.status == FileOperationStatus::Canceling;
+        let terminal_status = match outcome {
             FileOperationFinish::Succeeded => {
-                task.status = FileOperationStatus::Completed;
                 task.progress.mark_complete();
                 task.completion_warning = None;
                 task.error = None;
-                TerminalRecord::Delete
+                FileOperationTerminalStatus::Completed
             }
             FileOperationFinish::SucceededWithWarning(warning) => {
-                task.status = FileOperationStatus::Completed;
                 task.progress.mark_complete();
                 task.completion_warning = Some(warning);
                 task.error = None;
-                TerminalRecord::Delete
+                FileOperationTerminalStatus::Completed
+            }
+            // 取消中收到的失败多半就是取消本身（底层把取消包成了自己的错误）。
+            FileOperationFinish::Canceled | FileOperationFinish::Failed(_) if was_canceling => {
+                task.error = None;
+                FileOperationTerminalStatus::Canceled
             }
             FileOperationFinish::Canceled => {
-                task.status = FileOperationStatus::Canceled;
                 task.error = None;
-                TerminalRecord::Delete
+                FileOperationTerminalStatus::Canceled
             }
-            FileOperationFinish::Failed(_)
-                if was_canceling && !task.operation.uses_recovery_journal() =>
-            {
-                task.status = FileOperationStatus::Canceled;
-                task.error = None;
-                TerminalRecord::Delete
-            }
-            FileOperationFinish::Failed(error) | FileOperationFinish::RecoveryBlocked(error) => {
+            FileOperationFinish::Failed(error) => {
                 record_file_operation_failure(
                     id,
                     &task.operation.title(),
                     &sanitized_application_log_detail(&error),
                 );
-                task.status = FileOperationStatus::Failed;
                 task.error = Some(error);
-                TerminalRecord::Delete
+                FileOperationTerminalStatus::Failed
             }
-            FileOperationFinish::RecoveryInterrupted(error) => {
-                record_file_operation_failure(
-                    id,
-                    &task.operation.title(),
-                    &sanitized_application_log_detail(&error),
-                );
-                task.status = FileOperationStatus::Failed;
-                task.error = Some(error);
-                TerminalRecord::KeepForRestart
-            }
+        };
+        task.status = match terminal_status {
+            FileOperationTerminalStatus::Completed => FileOperationStatus::Completed,
+            FileOperationTerminalStatus::Failed => FileOperationStatus::Failed,
+            FileOperationTerminalStatus::Canceled => FileOperationStatus::Canceled,
         };
         task.is_read = is_read;
         task.execution_phase = None;
         task.driver_running = false;
-        if let (Some(store), Some(stored_task_id)) = (self.store.clone(), task.stored_id) {
-            task.terminal_persistence_pending = true;
-            let action = match record {
-                TerminalRecord::Delete => FileOperationPersistenceAction::DeleteFinishedTask {
-                    store,
-                    stored_task_id,
-                },
-                TerminalRecord::KeepForRestart => FileOperationPersistenceAction::UpdateState {
-                    store,
-                    stored_task_id,
-                    status: StoredTaskStatus::RecoveryPending,
-                    progress: task.progress.to_stored(),
-                    error: task.error.clone(),
-                    persistence: TaskStatePersistence::PreserveRecovery,
-                },
-            };
-            self.queue_persistence_action(action);
-        }
-        let terminal_status = match self.tasks[position].status {
-            FileOperationStatus::Completed => FileOperationTerminalStatus::Completed,
-            FileOperationStatus::Failed => FileOperationTerminalStatus::Failed,
-            FileOperationStatus::Canceled => FileOperationTerminalStatus::Canceled,
-            FileOperationStatus::Pending
-            | FileOperationStatus::Running
-            | FileOperationStatus::Paused
-            | FileOperationStatus::Canceling => {
-                unreachable!("file operation finish did not produce a terminal status");
-            }
-        };
-
         Some(terminal_status)
     }
 
     pub fn toggle_pause(&mut self, id: u64) {
-        let status = self
+        match self
             .tasks
             .iter()
             .find(|task| task.id == id)
-            .map(|task| task.status);
-        match status {
+            .map(|task| task.status)
+        {
             Some(FileOperationStatus::Running) => self.pause(id),
             Some(FileOperationStatus::Paused) => self.resume(id),
             _ => {}
@@ -959,132 +652,51 @@ impl FileOperationQueue {
 
     /// 只停运行中的：任务要用户拿主意（目标盘放不下）时由界面调；已经停着的不动。
     pub fn pause(&mut self, id: u64) {
-        let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
-            return;
-        };
-        if self.tasks[position].status != FileOperationStatus::Running {
-            return;
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id && task.status == FileOperationStatus::Running)
+        {
+            let _ = task.run_state_sender.send(FileOperationRunState::Paused);
+            task.status = FileOperationStatus::Paused;
         }
-        let task = &mut self.tasks[position];
-        let _ = task.run_state_sender.send(FileOperationRunState::Paused);
-        task.status = FileOperationStatus::Paused;
-        self.queue_task_status(position);
     }
 
     pub fn resume(&mut self, id: u64) {
-        let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
-            return;
-        };
-        if self.tasks[position].status != FileOperationStatus::Paused {
-            return;
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id && task.status == FileOperationStatus::Paused)
+        {
+            let _ = task.run_state_sender.send(FileOperationRunState::Running);
+            task.status = FileOperationStatus::Running;
         }
-        let task = &mut self.tasks[position];
-        let _ = task.run_state_sender.send(FileOperationRunState::Running);
-        task.status = FileOperationStatus::Running;
-        self.queue_task_status(position);
     }
 
+    /// 请求取消：触发取消令牌、放开暂停，等驱动收敛后由 `finish` 进入终态。
     pub fn cancel(&mut self, id: u64) {
-        let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
-            return;
-        };
         let is_read = self.is_panel_open;
-        let task = &mut self.tasks[position];
-        match task.status {
-            // 只有可恢复任务会停在 Pending（等日志写好）：取消也要由驱动把日志收敛到取消。
-            FileOperationStatus::Pending
-            | FileOperationStatus::Running
-            | FileOperationStatus::Paused => {
-                task.cancel.cancel();
-                let _ = task.run_state_sender.send(FileOperationRunState::Running);
-                task.status = FileOperationStatus::Canceling;
-                task.error = None;
-            }
-            FileOperationStatus::Canceling
-            | FileOperationStatus::Failed
-            | FileOperationStatus::Completed
-            | FileOperationStatus::Canceled => return,
-        }
-        task.is_read = is_read;
-        self.queue_task_status(position);
-    }
-
-    pub fn begin_application_shutdown(&mut self) -> FileOperationShutdownDisposition {
-        let mut waiting_for_operation_ids = BTreeSet::new();
-        let mut interrupted_recoverable_tasks = Vec::new();
-        let mut stopping_signal_count = 0;
-
-        for task in &mut self.tasks {
-            let is_waiting_for_insert = task.operation.uses_recovery_journal()
-                && task.stored_id.is_none()
+        if let Some(task) = self.tasks.iter_mut().find(|task| {
+            task.id == id
                 && matches!(
                     task.status,
-                    FileOperationStatus::Pending | FileOperationStatus::Canceling
-                );
-            if is_waiting_for_insert {
-                let shutdown_status = if task.status == FileOperationStatus::Canceling {
-                    StoredTaskStatus::Canceling
-                } else {
-                    StoredTaskStatus::RecoveryPending
-                };
-                task.post_insert_disposition =
-                    PostInsertDisposition::ShutdownRecoverable(shutdown_status);
-                continue;
-            }
-            let is_active = matches!(
-                task.status,
-                FileOperationStatus::Running
-                    | FileOperationStatus::Paused
-                    | FileOperationStatus::Canceling
-            );
-            if is_active {
-                waiting_for_operation_ids.insert(task.id);
-                let _ = task
-                    .run_state_sender
-                    .send(FileOperationRunState::ApplicationStopping);
-                stopping_signal_count += 1;
-                if task.stored_id.is_none() {
-                    task.cancel.cancel();
-                }
-            }
-
-            // 有记录的就是可恢复任务：还在跑的、终态还没写完的，下次启动接着收尾。
-            if let Some(task_id) = task
-                .stored_id
-                .filter(|_| is_active || task.terminal_persistence_pending)
-            {
-                interrupted_recoverable_tasks.push(StoredInterruptedRecoverableTask {
-                    task_id,
-                    status: if is_active && task.status == FileOperationStatus::Canceling {
-                        StoredTaskStatus::Canceling
-                    } else {
-                        StoredTaskStatus::RecoveryPending
-                    },
-                    progress: task.progress.to_stored(),
-                    error: Some("Application stopped with recoverable work pending".to_owned()),
-                });
-            }
-        }
-        self.is_panel_open = false;
-
-        FileOperationShutdownDisposition {
-            waiting_for_operation_ids,
-            interrupted_recoverable_tasks,
-            stopping_signal_count,
-            journal_read_count: 0,
+                    FileOperationStatus::Running | FileOperationStatus::Paused
+                )
+        }) {
+            task.cancel.cancel();
+            let _ = task.run_state_sender.send(FileOperationRunState::Running);
+            task.status = FileOperationStatus::Canceling;
+            task.is_read = is_read;
         }
     }
 
-    pub fn release_application_shutdown_ownership(&mut self) {
-        self.tasks.clear();
-        self.is_panel_open = false;
-    }
-
-    pub fn operation_uses_recovery_journal(&self, id: u64) -> bool {
+    /// 还没做完的任务；程序退出前等它们做完。
+    pub fn active_task_ids(&self) -> BTreeSet<u64> {
         self.tasks
             .iter()
-            .find(|task| task.id == id)
-            .is_some_and(|task| task.operation.uses_recovery_journal())
+            .filter(|task| task.is_active())
+            .map(|task| task.id)
+            .collect()
     }
 
     pub fn task_count(&self) -> usize {
@@ -1124,57 +736,46 @@ impl FileOperationQueue {
     }
 }
 
-mod runtime;
-
-mod drivers;
-pub use drivers::ForeignTaskWait;
-
-fn storage_error(error: impl std::fmt::Display) -> String {
-    format!("File operation queue storage failed: {error}")
-}
-
-fn combine_storage_errors(first: Option<String>, second: Option<String>) -> Option<String> {
-    match (first, second) {
-        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
-        (Some(error), None) | (None, Some(error)) => Some(error),
-        (None, None) => None,
+impl FileOperationTask {
+    fn running(&self) -> RunningFileOperation {
+        RunningFileOperation {
+            id: self.id,
+            operation: self.operation.clone(),
+            controls: FileOperationControls::new(
+                self.cancel.clone(),
+                self.run_state_receiver.clone(),
+            ),
+        }
     }
 }
 
-/// 任务结束后它的记录怎么办：一般删掉；日志写不进去而中断的留着，下次启动接着做。
-enum TerminalRecord {
-    Delete,
-    KeepForRestart,
-}
-
-/// 入队/恢复时的占位初值:Copy/Duplicate 全部条目以 Queued 快照出现
-/// (占位立即可见,空环),Move 置空留待运行期按实际复制进度出现。
-/// is_directory 在边界处对源做一次 metadata 判定;恢复时源可能已不存在,
-/// 判定失败按文件图标处理,首条进度快照会用清单事实替换。
-fn initial_transfer_progress(operation: &QueuedFileOperation) -> Vec<TransferEntrySnapshot> {
-    let transfers = match operation {
-        QueuedFileOperation::Copy { transfers, .. }
-        | QueuedFileOperation::Duplicate { transfers, .. } => transfers,
-        _ => return Vec::new(),
-    };
-    transfers
-        .iter()
-        .map(|transfer| TransferEntrySnapshot {
-            target: transfer.target.clone(),
-            is_directory: std::fs::metadata(&transfer.source)
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(false),
-            completed_bytes: None,
-            total_bytes: None,
-            state: TransferEntrySnapshotState::Queued,
-        })
-        .collect()
+/// 复制的每一项入队就以“排队中”占位出现（空环）；移动的项先不出现，真的在复制字节时才出现。
+/// is_directory 在入队边界对源做一次 metadata 判定。
+fn initial_transfer_progress(
+    operation: &QueuedFileOperation,
+) -> Vec<Option<TransferEntrySnapshot>> {
+    match operation {
+        QueuedFileOperation::Copy { transfers } | QueuedFileOperation::Duplicate { transfers } => {
+            transfers
+                .iter()
+                .map(|transfer| {
+                    Some(TransferEntrySnapshot {
+                        target: transfer.target.clone(),
+                        is_directory: std::fs::metadata(&transfer.source)
+                            .is_ok_and(|metadata| metadata.is_dir()),
+                        completed_bytes: None,
+                        total_bytes: None,
+                        state: TransferEntrySnapshotState::Queued,
+                    })
+                })
+                .collect()
+        }
+        QueuedFileOperation::Move { transfers } => vec![None; transfers.len()],
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
 mod progress_tests;
-/// 按正式版顺序驱动持久化的测试辅助；app-ui 的测试经 `test-support` feature 使用。
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_persistence;
 #[cfg(test)]
 mod tests;

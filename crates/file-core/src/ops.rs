@@ -16,7 +16,6 @@ mod entry_moves;
 #[cfg(test)]
 mod fake_entry_filesystem;
 mod metadata_loss;
-mod recoverable_transfer;
 #[cfg(test)]
 mod scripted_pacer;
 mod symbolic_links;
@@ -27,27 +26,12 @@ pub use convert::{
     OutputLocation, PhotoMetadata, QualitySpec, ResizeSpec, TrimRange, VideoRotation, VideoSound,
     VideoTargetFormat,
 };
-pub use recoverable_transfer::{
-    advance_recoverable_transfer, durable_direct_move_commit, persist_source_manifests,
-    run_recoverable_segment, run_recoverable_transfer, settle_failed_recoverable_transfers,
-    ArtifactOwner, ArtifactToken, BackupCreationTransfer, CommitPayload, CommitTransfer,
-    CommittedTransfer, CompletedTarget, DurableDirectMoveCommit, FileIdentity, FileObjectKind,
-    MergeChildCompletion, MergeChildOutcome, MergeTransfer, OwnedArtifact, OwnedArtifactKind,
-    OwnedArtifactPlan, PreparedTransfer, RecoverableTransferError, RecoverableTransferOperation,
-    RecoverableTransferOutcome, RecoverableTransferRequest, RenamedDirectMove, RetiredSource,
-    SourceDisposition, SourceManifest, SourceManifestEntry, SourceRetirementPlan,
-    StagedSourceLocation, StagingTransfer, TransferAdvance, TransferCheckpoint,
-    TransferExecutionKind, TransferFailureIntent, TransferJournal, TransferJournalError,
-    TransferJournalFuture, TransferJournalMutation, TransferJournalRecord, TransferSegmentEvent,
-    TransferTransition, TransferWorkKey,
-};
 mod rename_noreplace;
 pub(crate) use rename_noreplace::{move_without_replacing, rename_noreplace, NoReplaceRenameError};
 mod transfer_metadata;
 mod transfer_object;
-mod transfer_space;
-mod transfer_survey;
 mod transfer_strategy;
+mod transfer_survey;
 pub use batch_rename::{batch_rename_paths, BatchRenameItem, CompletedBatchRename};
 pub use copy::{
     copy_path, copy_path_with_options, move_path_with_options, CopiedTarget, CopyProgress,
@@ -67,14 +51,12 @@ pub use metadata_loss::{
     MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
 };
 pub use symbolic_links::{create_symbolic_links, SymbolicLinkRequest};
-use transfer_object::{TransferSourceKind, TransferSourceObject};
-pub use transfer_space::{transfer_space_shortage, SpaceShortage};
-pub use transfer_survey::{
-    TransferOperation, TransferRequest, TransferSurvey, TransferTally,
-};
 pub use transfer_strategy::{
     copy_regular_file_payload, ficlone_supported, PayloadCopyOutcome, PayloadCopyStrategy,
     RegularFilePayloadCopy, TransferStrategyEngine,
+};
+pub use transfer_survey::{
+    SpaceShortage, TransferOperation, TransferRequest, TransferSurvey, TransferTally,
 };
 
 pub async fn create_directory(path: impl AsRef<Path>) -> Result<PathBuf, FileError> {

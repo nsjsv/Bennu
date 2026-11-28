@@ -1,6 +1,7 @@
 use tokio_util::sync::CancellationToken;
 
 use super::*;
+use crate::FileOperationEvent;
 
 async fn collected_progress_updates(
     receiver: &mut tokio::sync::mpsc::Receiver<FileOperationEvent>,

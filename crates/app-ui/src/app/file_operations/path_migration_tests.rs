@@ -10,7 +10,6 @@ use crate::model::{
     ExpandedDirectoryStatus, SplitAxis,
 };
 use crate::thumbnail_cache::ColumnViewport;
-use file_operations::test_persistence::{attach_store, enqueue_persisted};
 use file_operations::FileOperationOutcome;
 
 fn directory_entry(path: &str) -> DirectoryEntry {
@@ -100,21 +99,12 @@ fn cross_directory_move_drops_only_departed_subtree_and_preserves_target_tab_tre
         active: BrowserPaneId::PRIMARY,
         first_portion: 500,
     };
-    let operation_directory = tempfile::tempdir().expect("create operation directory");
-    attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(operation_directory.path().join("state.sqlite"))
-            .expect("create operation store"),
-    );
-    let task_id = enqueue_persisted(
-        &mut browser.operation_queue,
-        QueuedFileOperation::Move {
-            transfers: vec![file_operations::QueuedTransfer::new(
-                source_path.clone(),
-                target_path.clone(),
-            )],
-        },
-    );
+    let task_id = browser.operation_queue.enqueue(QueuedFileOperation::Move {
+        transfers: vec![file_operations::QueuedTransfer::new(
+            source_path.clone(),
+            target_path.clone(),
+        )],
+    });
 
     drop(browser.accept_file_operation_finished(
         task_id,

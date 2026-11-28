@@ -2,11 +2,8 @@
 // 都在同一次处理里把驱动者交出去（可能好几个），而不是等某个统一出口来轮询。
 use std::path::PathBuf;
 
-use iced::futures::StreamExt;
-
 use super::*;
 use crate::config;
-use file_operations::test_persistence::attach_store;
 use file_operations::FileOperationStatus;
 
 fn create_directory() -> QueuedFileOperation {
@@ -22,17 +19,26 @@ fn assert_active_tasks_have_drivers(browser: &mut FileBrowser) {
     }
 }
 
+/// 复制、移动也不例外：不写库，没有要等的回执。
 #[test]
 fn enqueue_launches_the_driver_in_the_same_transition() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let copy = QueuedFileOperation::Copy {
+        transfers: vec![file_operations::QueuedTransfer::new(
+            PathBuf::from("/workspace/source"),
+            PathBuf::from("/workspace/target"),
+        )],
+    };
+    for operation in [create_directory(), copy] {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-    drop(browser.enqueue_file_operation(create_directory()));
+        drop(browser.enqueue_file_operation(operation));
 
-    assert_eq!(
-        browser.operation_queue.tasks()[0].status,
-        FileOperationStatus::Running
-    );
-    assert_active_tasks_have_drivers(&mut browser);
+        assert_eq!(
+            browser.operation_queue.tasks()[0].status,
+            FileOperationStatus::Running
+        );
+        assert_active_tasks_have_drivers(&mut browser);
+    }
 }
 
 /// 任务同时跑：前一个还在跑，后入队的也立刻开始、立刻有驱动。
@@ -47,45 +53,6 @@ fn enqueueing_while_another_task_runs_launches_it_right_away() {
         .tasks()
         .iter()
         .all(|task| task.status == FileOperationStatus::Running));
-    assert_active_tasks_have_drivers(&mut browser);
-}
-
-#[tokio::test]
-async fn persistence_receipt_launches_the_recoverable_task_it_unblocks() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let operation_directory = tempfile::tempdir().expect("create operation directory");
-    attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(operation_directory.path().join("state.sqlite"))
-            .expect("create operation store"),
-    );
-
-    let enqueue = browser.enqueue_file_operation(QueuedFileOperation::Copy {
-        transfers: vec![file_operations::QueuedTransfer::new(
-            PathBuf::from("/workspace/source"),
-            PathBuf::from("/workspace/target"),
-        )],
-    });
-    // 可恢复任务要等写库回执配上存储 id 才能启动。
-    assert_eq!(
-        browser.operation_queue.tasks()[0].status,
-        FileOperationStatus::Pending
-    );
-
-    let mut stream = iced_runtime::task::into_stream(enqueue).expect("persistence request");
-    let Some(iced_runtime::Action::Output(receipt)) = stream.next().await else {
-        panic!("enqueue must produce the persistence receipt");
-    };
-    assert!(matches!(
-        receipt,
-        Message::FileOperationPersistenceFinished(_)
-    ));
-    drop(browser.update(receipt));
-
-    assert_eq!(
-        browser.operation_queue.tasks()[0].status,
-        FileOperationStatus::Running
-    );
     assert_active_tasks_have_drivers(&mut browser);
 }
 

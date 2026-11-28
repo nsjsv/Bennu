@@ -247,7 +247,7 @@ async fn copy_path_with_transfer_options(
     copy_path_with_inspected_source(&from, &to, &source_object, transfer_options).await
 }
 
-pub(super) async fn copy_path_with_inspected_source(
+async fn copy_path_with_inspected_source(
     from: &Path,
     to: &Path,
     source_object: &TransferSourceObject,
@@ -319,7 +319,7 @@ pub async fn move_path_with_options(
 /// 符号链接复制的唯一规则：建链接、校验链接目标、尽力恢复元数据，返回没能保留的种类。
 /// 串行复制和可恢复传输的并行暂存都走这里，保真结果不因路径不同而不同。
 #[cfg(unix)]
-pub(crate) async fn copy_symbolic_link_to_target(
+pub(super) async fn copy_symbolic_link_to_target(
     from: &Path,
     to: &Path,
     source_object: &TransferSourceObject,
@@ -348,7 +348,7 @@ pub(crate) async fn copy_symbolic_link_to_target(
 }
 
 #[cfg(not(unix))]
-pub(crate) async fn copy_symbolic_link_to_target(
+pub(super) async fn copy_symbolic_link_to_target(
     from: &Path,
     _to: &Path,
     _source_object: &TransferSourceObject,

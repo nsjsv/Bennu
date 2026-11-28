@@ -18,7 +18,6 @@ pub(super) enum GlobalErrorSource {
     ArchiveMemberOpen,
     /// 复制路径文本、写文件剪贴板。
     ClipboardWrite,
-    FileOperationEnqueue,
 }
 
 pub(super) struct GlobalErrorNotification {
@@ -294,7 +293,6 @@ mod tests {
             GlobalErrorSource::Preview,
             GlobalErrorSource::ArchiveMemberOpen,
             GlobalErrorSource::ClipboardWrite,
-            GlobalErrorSource::FileOperationEnqueue,
         ] {
             browser.retract_global_error(source);
         }

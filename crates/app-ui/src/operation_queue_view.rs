@@ -312,7 +312,7 @@ fn operation_task_controls(task: &FileOperationTask) -> Element<'static, Message
     ) && task.operation.supports_pause();
     let can_cancel = matches!(
         task.status,
-        FileOperationStatus::Pending | FileOperationStatus::Running | FileOperationStatus::Paused
+        FileOperationStatus::Running | FileOperationStatus::Paused
     );
 
     let mut controls = row![task_control_button(
@@ -486,7 +486,6 @@ fn indicator_svg(ring: QueueIndicatorRing, badge: QueueIndicatorBadge) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use file_operations::test_persistence::queued_task_id;
 
     #[test]
     fn indicator_hides_progress_ring_for_completed_only_tasks() {
@@ -517,16 +516,12 @@ mod tests {
     #[test]
     fn task_panel_displays_newest_first() {
         let mut queue = FileOperationQueue::new();
-        let first_id = queued_task_id(queue.enqueue(
-            file_operations::QueuedFileOperation::CreateDirectory {
-                parent: std::path::PathBuf::from("/first"),
-            },
-        ));
-        let second_id = queued_task_id(queue.enqueue(
-            file_operations::QueuedFileOperation::CreateDirectory {
-                parent: std::path::PathBuf::from("/second"),
-            },
-        ));
+        let first_id = queue.enqueue(file_operations::QueuedFileOperation::CreateDirectory {
+            parent: std::path::PathBuf::from("/first"),
+        });
+        let second_id = queue.enqueue(file_operations::QueuedFileOperation::CreateDirectory {
+            parent: std::path::PathBuf::from("/second"),
+        });
 
         let displayed_ids = operation_queue_display_tasks(&queue)
             .map(|task| task.id)
@@ -540,11 +535,11 @@ mod tests {
         let (mut browser, _) = crate::app::FileBrowser::new(crate::config::default_user_config());
         let older = crate::app::transfer::tests::start_sending(&mut browser, "phone");
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let file = queued_task_id(browser.operation_queue.enqueue(
+        let file = browser.operation_queue.enqueue(
             file_operations::QueuedFileOperation::CreateDirectory {
                 parent: std::path::PathBuf::from("/first"),
             },
-        ));
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
         let newer = crate::app::transfer::tests::start_sending(&mut browser, "tablet");
 

@@ -17,71 +17,27 @@ fn test_root() -> PathBuf {
     std::env::temp_dir().join(format!(
         "bennu-state-test-{}-{}-{}",
         std::process::id(),
-        current_time_ms(),
+        crate::database::current_time_ms(),
         NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed)
     ))
 }
 
-fn settings(store: &TaskQueueStore) -> UserSettingsStore {
-    store.database().clone().into()
+fn settings(database: &StateDatabase) -> UserSettingsStore {
+    database.clone().into()
 }
 
-fn sessions(store: &TaskQueueStore) -> BrowserSessionStore {
-    store.database().clone().into()
+fn sessions(database: &StateDatabase) -> BrowserSessionStore {
+    database.clone().into()
 }
 
-fn test_store() -> (TaskQueueStore, PathBuf) {
+fn test_store() -> (StateDatabase, PathBuf) {
     let root = test_root();
-    let store = TaskQueueStore::new(root.join("state.sqlite")).unwrap();
-    (store, root)
+    let database = StateDatabase::open(root.join("state.sqlite")).unwrap();
+    (database, root)
 }
 
-fn recoverable_copy_row(store: &TaskQueueStore) -> u64 {
-    let claimed = store
-        .insert_claimed_recoverable_transfer_task(&stored_recoverable_copy())
-        .unwrap();
-    claimed.task_id
-}
-
-#[test]
-fn recoverable_task_rows_read_update_and_delete() {
-    let (store, root) = test_store();
-    let id = recoverable_copy_row(&store);
-    let task = store.read_task(id).unwrap().unwrap();
-    assert_eq!(task.operation, stored_recoverable_copy());
-    assert_eq!(task.status, StoredTaskStatus::Pending);
-    assert_eq!(task.progress, StoredProgress::pending());
-
-    store
-        .update_task_state(
-            id,
-            StoredTaskStatus::RecoveryPending,
-            StoredProgress::with_fraction(0.5),
-            Some("boom"),
-        )
-        .unwrap();
-    let updated = store.read_task(id).unwrap().unwrap();
-    assert_eq!(updated.status, StoredTaskStatus::RecoveryPending);
-    assert_eq!(updated.progress, StoredProgress::with_fraction(0.5));
-    assert_eq!(updated.error.as_deref(), Some("boom"));
-
-    let kept = recoverable_copy_row(&store);
-    let third = recoverable_copy_row(&store);
-    store.delete_tasks(&[id, third]).unwrap();
-    assert_eq!(store.read_task_ids().unwrap(), [kept]);
-    assert!(store
-        .read_transfer_recovery(id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-
-    assert!(store.delete_tasks(&[kept, u64::MAX]).is_err());
-    assert_eq!(store.read_task_ids().unwrap(), [kept]);
-    let _ = fs::remove_dir_all(root);
-}
-
-/// 旧版本写下的库：建表、写行都用裸连接，再用本版本打开。
-fn old_database(rows: &[(&str, &str)]) -> PathBuf {
+/// 旧版本留下的库：任务表、日志、清单表都在，清单里塞了一大堆行；用裸连接写，再用本版本打开。
+fn old_database_with_tasks(manifest_rows: usize) -> PathBuf {
     let root = test_root();
     fs::create_dir_all(&root).unwrap();
     let path = root.join("state.sqlite");
@@ -90,65 +46,80 @@ fn old_database(rows: &[(&str, &str)]) -> PathBuf {
         .pragma_update(None, "journal_mode", "WAL")
         .unwrap();
     for schema in [
-        crate::task_queue::SCHEMA_SQL,
-        crate::recoverable_transfer::SCHEMA_SQL,
         crate::user_settings::SCHEMA_SQL,
         crate::browser_session::SCHEMA_SQL,
         crate::transfer_history::SCHEMA_SQL,
         crate::command_outputs::SCHEMA_SQL,
+        "CREATE TABLE task_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, payload_json TEXT);
+         CREATE TABLE transfer_journal (task_id INTEGER, checkpoint_json TEXT);
+         CREATE TABLE transfer_manifest (task_id INTEGER, relative_path_json TEXT, identity_json TEXT);
+         CREATE TABLE transfer_replacement_manifest (task_id INTEGER, identity_json TEXT);
+         CREATE TABLE transfer_merge_completion (task_id INTEGER, completion_json TEXT);",
     ] {
         connection.execute_batch(schema).unwrap();
     }
-    for (kind, status) in rows {
+    connection
+        .execute("INSERT INTO task_queue (payload_json) VALUES ('{}')", [])
+        .unwrap();
+    let identity = "x".repeat(1_000);
+    for index in 0..manifest_rows {
         connection
             .execute(
-                "INSERT INTO task_queue (
-                    operation_kind, payload_json, status, created_at_ms, updated_at_ms
-                 ) VALUES (?1, ?2, ?3, 0, 0)",
-                params![
-                    kind,
-                    serde_json::to_string(&stored_recoverable_copy()).unwrap(),
-                    status
-                ],
+                "INSERT INTO transfer_manifest VALUES (1, ?1, ?2)",
+                params![format!("file-{index}"), identity],
             )
             .unwrap();
     }
     path
 }
 
-/// 打开旧库时只留以后还要接着做的复制、移动；终态行和别的任务的行连同日志一起删掉。
+fn table_names(database: &StateDatabase) -> Vec<String> {
+    let connection = database.read();
+    let mut statement = connection
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+        .unwrap();
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    names
+}
+
+/// 打开旧库：任务、日志、清单表连同没做完的任务删掉，空出来的页还给文件系统。
 #[test]
-fn opening_an_old_database_keeps_only_unfinished_copies_and_moves() {
-    let path = old_database(&[
-        ("copy", "completed"),
-        ("move", "failed"),
-        ("copy", "canceled"),
-        ("rename", "pending"),
-        ("trash", "completed"),
-        ("copy", "running"),
-        ("move", "recovery_pending"),
-    ]);
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute(
-            "INSERT INTO transfer_manifest (task_id, transfer_index, relative_path_json, identity_json)
-             VALUES (1, 0, '\"a\"', '{}')",
-            [],
-        )
+fn opening_an_old_database_drops_the_task_tables_and_returns_their_space() {
+    let path = old_database_with_tasks(2_000);
+    let before = fs::metadata(&path).unwrap().len();
+
+    let database = StateDatabase::open(&path).unwrap();
+
+    let names = table_names(&database);
+    for retired in [
+        "task_queue",
+        "transfer_journal",
+        "transfer_manifest",
+        "transfer_replacement_manifest",
+        "transfer_merge_completion",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == retired),
+            "{retired} in {names:?}"
+        );
+    }
+    let connection = database.read();
+    let free: i64 = connection
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
         .unwrap();
+    let pages: i64 = connection
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .unwrap();
+    assert_eq!(free, 0);
+    assert!(
+        pages * 4096 < before as i64 / 10,
+        "{pages} pages, {before} bytes before"
+    );
     drop(connection);
-
-    let store = TaskQueueStore::new(&path).unwrap();
-
-    assert_eq!(store.read_task_ids().unwrap(), [6, 7]);
-    let manifest_rows: i64 = store
-        .database()
-        .read()
-        .query_row("SELECT COUNT(*) FROM transfer_manifest", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(manifest_rows, 0);
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
 
@@ -158,128 +129,40 @@ fn opening_an_old_database_keeps_only_unfinished_copies_and_moves() {
 fn a_read_only_old_database_still_opens() {
     use std::os::unix::fs::PermissionsExt;
 
-    let path = old_database(&[("copy", "running"), ("rename", "completed")]);
+    let path = old_database_with_tasks(1);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
 
-    let store = TaskQueueStore::new(&path).unwrap();
+    let database = StateDatabase::open(&path).unwrap();
 
-    assert_eq!(store.read_task_ids().unwrap(), [1, 2]);
+    assert!(settings(&database).read_column_widths().unwrap().is_empty());
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
 
-fn page_counts(store: &TaskQueueStore) -> (i64, i64) {
-    let connection = store.database().read();
-    let pages = connection
-        .pragma_query_value(None, "page_count", |row| row.get(0))
-        .unwrap();
-    let free = connection
-        .pragma_query_value(None, "freelist_count", |row| row.get(0))
-        .unwrap();
-    (pages, free)
-}
-
-fn fill_manifest(store: &TaskQueueStore, task_id: u64) {
-    let connection = store.database().write();
-    let identity = "x".repeat(1_000);
-    for index in 0..2_000 {
-        connection
-            .execute(
-                "INSERT INTO transfer_manifest (task_id, transfer_index, relative_path_json, identity_json)
-                 VALUES (?1, 0, ?2, ?3)",
-                params![task_id as i64, format!("\"file-{index}\""), identity],
-            )
-            .unwrap();
-    }
-}
-
-/// 旧库没开 auto_vacuum：打开时转一次，删掉的大清单留下的空页还给文件系统。
+/// 旧版本的任务锁文件，打开库时删掉；还被拿着的留下，别的库的不碰。
 #[test]
-fn opening_an_old_database_returns_its_free_pages() {
-    let path = old_database(&[("copy", "completed")]);
-    let connection = Connection::open(&path).unwrap();
-    let identity = "x".repeat(1_000);
-    for index in 0..2_000 {
-        connection
-            .execute(
-                "INSERT INTO transfer_manifest (task_id, transfer_index, relative_path_json, identity_json)
-                 VALUES (1, 0, ?1, ?2)",
-                params![format!("\"file-{index}\""), identity],
-            )
-            .unwrap();
+fn opening_the_database_removes_unheld_task_lock_files() {
+    let root = test_root();
+    fs::create_dir_all(&root).unwrap();
+    let file = |name: &str| root.join(name);
+    for name in [
+        "state.sqlite.task-3.runner.lock",
+        "state.sqlite.task-40.runner.lock",
+        "state.sqlite.restore-coordinator.lock",
+        "state.sqlite.lock",
+        "other.sqlite.task-3.runner.lock",
+    ] {
+        fs::write(file(name), b"").unwrap();
     }
-    drop(connection);
-    let before = fs::metadata(&path).unwrap().len();
+    let held = fs::File::open(file("state.sqlite.task-40.runner.lock")).unwrap();
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).unwrap();
 
-    let store = TaskQueueStore::new(&path).unwrap();
+    StateDatabase::open(root.join("state.sqlite")).unwrap();
 
-    let auto_vacuum: i64 = store
-        .database()
-        .read()
-        .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
-        .unwrap();
-    assert_eq!(auto_vacuum, 2);
-    let (pages, free) = page_counts(&store);
-    assert_eq!(free, 0);
-    assert!(
-        pages * 4096 < before as i64 / 10,
-        "{pages} pages, {before} bytes before"
-    );
-    let _ = fs::remove_dir_all(path.parent().unwrap());
-}
-
-/// 做完的可恢复任务：行、日志、清单一起删，空页当场还回去。
-#[test]
-fn deleting_a_finished_transfer_returns_its_pages() {
-    let (store, root) = test_store();
-    let id = recoverable_copy_row(&store);
-    let (empty_pages, _) = page_counts(&store);
-    fill_manifest(&store, id);
-    assert!(page_counts(&store).0 > empty_pages * 10);
-
-    store.delete_recoverable_transfer_task(id).unwrap();
-
-    assert!(store.read_task(id).unwrap().is_none());
-    assert!(store
-        .read_transfer_recovery(id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-    let (pages, free) = page_counts(&store);
-    assert_eq!(free, 0);
-    assert!(
-        pages <= empty_pages + 1,
-        "{pages} pages, {empty_pages} before the manifest"
-    );
-    let _ = fs::remove_dir_all(root);
-}
-
-/// 读不懂的行（比如旧版本进程刚写下的终态）读的时候删掉，不让整次读取失败。
-#[test]
-fn unreadable_rows_are_deleted_on_read() {
-    let (store, root) = test_store();
-    let kept = recoverable_copy_row(&store);
-    {
-        let connection = store.database().write();
-        connection
-            .execute(
-                "INSERT INTO task_queue (operation_kind, payload_json, status, created_at_ms, updated_at_ms)
-                 VALUES ('copy', ?1, 'completed', 0, 0)",
-                params![serde_json::to_string(&stored_recoverable_copy()).unwrap()],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO task_queue (operation_kind, payload_json, status, created_at_ms, updated_at_ms)
-                 VALUES ('copy', '{\"kind\":\"empty_trash\"}', 'pending', 0, 0)",
-                [],
-            )
-            .unwrap();
-    }
-
-    let tasks = store.read_tasks().unwrap();
-
-    assert_eq!(tasks.iter().map(|task| task.id).collect::<Vec<_>>(), [kept]);
-    assert_eq!(store.read_task_ids().unwrap(), [kept]);
+    assert!(!file("state.sqlite.task-3.runner.lock").exists());
+    assert!(!file("state.sqlite.restore-coordinator.lock").exists());
+    assert!(!file("state.sqlite.lock").exists());
+    assert!(file("state.sqlite.task-40.runner.lock").exists());
+    assert!(file("other.sqlite.task-3.runner.lock").exists());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -376,29 +259,12 @@ fn stored_browser_session(path: &Path) -> StoredBrowserSession {
     }
 }
 
-fn stored_recoverable_copy() -> StoredOperation {
-    StoredOperation::Copy {
-        transfers: vec![StoredTransfer {
-            source: StoredPath::from_path(Path::new("/tmp/source")),
-            target: StoredPath::from_path(Path::new("/tmp/target")),
-            conflict_strategy: StoredTransferConflictStrategy::Fail,
-        }],
-        recovery_version: Some(TRANSFER_JOURNAL_VERSION),
-    }
-}
-
 #[test]
-fn application_shutdown_commits_session_and_recovery_atomically() {
+fn application_shutdown_commits_session_and_preferences_together() {
     let (store, root) = test_store();
-    let claimed = store
-        .insert_claimed_recoverable_transfer_task(&stored_recoverable_copy())
-        .unwrap();
-    let recoverable_task_id = claimed.task_id;
-    drop(claimed.runner_lease);
     let session = stored_browser_session(Path::new("/tmp/final-session"));
 
     store
-        .database()
         .commit_application_shutdown(StoredApplicationShutdown {
             browser_session: StoredBrowserSessionShutdown::Persist(session.clone()),
             user_preferences: Some(PreferencesChange {
@@ -407,12 +273,6 @@ fn application_shutdown_commits_session_and_recovery_atomically() {
                     search_history: vec!["report".to_owned()],
                 },
             }),
-            interrupted_recoverable_tasks: vec![StoredInterruptedRecoverableTask {
-                task_id: recoverable_task_id,
-                status: StoredTaskStatus::RecoveryPending,
-                progress: StoredProgress::with_fraction(0.25),
-                error: Some("application stopped".to_owned()),
-            }],
         })
         .unwrap();
 
@@ -424,30 +284,12 @@ fn application_shutdown_commits_session_and_recovery_atomically() {
         stored_preferences(&store).unwrap().search_history,
         ["report"]
     );
-    assert_eq!(
-        store
-            .read_task(recoverable_task_id)
-            .unwrap()
-            .unwrap()
-            .status,
-        StoredTaskStatus::RecoveryPending
-    );
-    assert!(!store
-        .read_transfer_recovery(recoverable_task_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
-fn application_shutdown_rolls_back_prior_task_writes_when_session_write_fails() {
+fn application_shutdown_rolls_back_preferences_when_session_write_fails() {
     let (store, root) = test_store();
-    let claimed = store
-        .insert_claimed_recoverable_transfer_task(&stored_recoverable_copy())
-        .unwrap();
-    let recoverable_task_id = claimed.task_id;
-    drop(claimed.runner_lease);
     let connection = rusqlite::Connection::open(root.join("state.sqlite")).unwrap();
     connection
         .execute_batch(
@@ -460,7 +302,6 @@ fn application_shutdown_rolls_back_prior_task_writes_when_session_write_fails() 
         .unwrap();
 
     let error = store
-        .database()
         .commit_application_shutdown(StoredApplicationShutdown {
             browser_session: StoredBrowserSessionShutdown::Persist(stored_browser_session(
                 Path::new("/tmp/new-session"),
@@ -471,31 +312,12 @@ fn application_shutdown_rolls_back_prior_task_writes_when_session_write_fails() 
                     search_history: vec!["report".to_owned()],
                 },
             }),
-            interrupted_recoverable_tasks: vec![StoredInterruptedRecoverableTask {
-                task_id: recoverable_task_id,
-                status: StoredTaskStatus::RecoveryPending,
-                progress: StoredProgress::with_fraction(0.5),
-                error: Some("application stopped".to_owned()),
-            }],
         })
         .unwrap_err();
 
     assert!(matches!(error, StoreError::Sqlite(_)));
-    assert_eq!(
-        store
-            .read_task(recoverable_task_id)
-            .unwrap()
-            .unwrap()
-            .status,
-        StoredTaskStatus::Pending
-    );
     assert!(sessions(&store).read_browser_session().unwrap().is_none());
     assert!(stored_preferences(&store).is_none());
-    assert!(!store
-        .read_transfer_recovery(recoverable_task_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -578,7 +400,7 @@ struct SettingsDocument {
     search_history: Vec<String>,
 }
 
-fn stored_preferences(store: &TaskQueueStore) -> Option<SettingsDocument> {
+fn stored_preferences(store: &StateDatabase) -> Option<SettingsDocument> {
     settings(store)
         .read_user_preferences(&SettingsDocument::default())
         .unwrap()
@@ -620,7 +442,7 @@ fn browser_session_missing_column_browser_viewport_defaults_to_start() {
         .unwrap()
         .remove("column_browser_viewport");
     let payload_json = serde_json::to_string(&payload).unwrap();
-    let connection = Connection::open(store.db_path()).unwrap();
+    let connection = Connection::open(store.path()).unwrap();
     connection
         .execute(
             "INSERT INTO browser_session (session_key, payload_json, updated_at_ms)
@@ -635,66 +457,6 @@ fn browser_session_missing_column_browser_viewport_defaults_to_start() {
     assert_eq!(
         restored.panes[0].column_browser_viewport,
         StoredColumnBrowserViewport::default()
-    );
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn unreadable_old_task_payload_rows_are_deleted_on_read() {
-    let (store, root) = test_store();
-    let connection = Connection::open(store.db_path()).unwrap();
-    connection
-        .execute(
-            "INSERT INTO task_queue (
-                operation_kind, payload_json, status, progress_fraction, error,
-                created_at_ms, updated_at_ms
-             ) VALUES (?1, ?2, ?3, NULL, NULL, 1, 1)",
-            params![
-                "search_index",
-                r#"{"kind":"search_index","root":{"encoding":"utf8","value":"/workspace"},"index_dir":{"encoding":"utf8","value":"/cache/old"},"selected_paths":[],"include_hidden":false}"#,
-                StoredTaskStatus::Pending.as_str(),
-            ],
-        )
-        .unwrap();
-    drop(connection);
-
-    assert!(store.read_tasks().unwrap().is_empty());
-    let connection = Connection::open(store.db_path()).unwrap();
-    let task_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM task_queue", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(task_count, 0);
-    let _ = fs::remove_dir_all(root);
-}
-
-#[cfg(unix)]
-#[test]
-fn non_utf8_unix_path_roundtrips_through_json_and_database() {
-    let (store, root) = test_store();
-    let path = PathBuf::from(OsString::from_vec(b"/tmp/non-utf8-\xFF".to_vec()));
-    let operation = StoredOperation::Copy {
-        transfers: vec![StoredTransfer {
-            source: StoredPath::from_path(&path),
-            target: StoredPath::from_path(Path::new("/tmp/target")),
-            conflict_strategy: StoredTransferConflictStrategy::Fail,
-        }],
-        recovery_version: Some(TRANSFER_JOURNAL_VERSION),
-    };
-    let json = serde_json::to_string(&operation).unwrap();
-    let decoded: StoredOperation = serde_json::from_str(&json).unwrap();
-    assert_eq!(decoded, operation);
-
-    let id = store
-        .insert_claimed_recoverable_transfer_task(&operation)
-        .unwrap()
-        .task_id;
-    let task = store.read_task(id).unwrap().unwrap();
-    let StoredOperation::Copy { transfers, .. } = task.operation else {
-        panic!("expected copy operation");
-    };
-    assert_eq!(
-        transfers[0].source.to_path_buf().as_os_str().as_bytes(),
-        path.as_os_str().as_bytes()
     );
     let _ = fs::remove_dir_all(root);
 }

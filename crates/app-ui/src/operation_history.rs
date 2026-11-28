@@ -9,8 +9,8 @@ use file_core::{
     BatchRenameItem, CompletedBatchRename, TransferConflictStrategy, TrashRestoreEntry,
 };
 use file_operations::{
-    CompletedTransfer, FileOperationEnqueueOutcome, FileOperationHistoryEligibility,
-    FileOperationOutcome, QueuedFileOperation, QueuedTransfer,
+    CompletedTransfer, FileOperationHistoryEligibility, FileOperationOutcome, QueuedFileOperation,
+    QueuedTransfer,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,15 +23,11 @@ pub(crate) enum HistoryDirection {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum TaskEnd<'a> {
     Completed(&'a FileOperationOutcome),
-    /// 失败，或者还没开始就被拒。
     Failed {
         partial: &'a FileOperationOutcome,
         error: &'a str,
     },
-    /// 用户取消，或者还没开始就被取消。
     Canceled(&'a FileOperationOutcome),
-    /// 恢复中断：之后还会接着恢复，到时候再结束一次。
-    Interrupted(&'a FileOperationOutcome),
 }
 
 impl<'a> TaskEnd<'a> {
@@ -42,15 +38,13 @@ impl<'a> TaskEnd<'a> {
             | Self::Failed {
                 partial: outcome, ..
             }
-            | Self::Canceled(outcome)
-            | Self::Interrupted(outcome) => outcome,
+            | Self::Canceled(outcome) => outcome,
         }
     }
 }
 
 /// 把一个操作放进任务队列。历史只通过它入队，拿到的任务 id 用来认它的结束。
-pub(crate) type EnqueueOperation<'a> =
-    dyn FnMut(QueuedFileOperation) -> FileOperationEnqueueOutcome + 'a;
+pub(crate) type EnqueueOperation<'a> = dyn FnMut(QueuedFileOperation) -> u64 + 'a;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileOperationHistoryItem {
@@ -204,8 +198,6 @@ impl FileOperationHistory {
                     self.redo_stack.clear();
                 }
             }
-            // 恢复完会再以完成或停下结束一次，那时再记。
-            TaskEnd::Interrupted(_) => {}
         }
     }
 
@@ -240,30 +232,35 @@ impl FileOperationHistory {
         self.running_task_id() == Some(task_id)
     }
 
-    /// Ctrl+Z / Ctrl+Shift+Z。有重放在跑时排队，等它结束再做。返回入队被拒的原因。
+    /// Ctrl+Z / Ctrl+Shift+Z。有重放在跑时排队，等它结束再做。
     pub(crate) fn request(
         &mut self,
         direction: HistoryDirection,
         enqueue: &mut EnqueueOperation<'_>,
-    ) -> Option<String> {
+    ) {
         if self.replay.is_some() {
             self.requested.push_back(direction);
-            return None;
+            return;
         }
-        self.start_replay(direction, enqueue)
+        self.start_replay(direction, enqueue);
     }
 
-    /// 重放的那一项结束了：做完就放下一项，停下就把这条拆开放回去。返回入队被拒的原因。
+    /// 重放的那一项结束了：做完就放下一项，停下就把这条拆开放回去。
     pub(crate) fn accept_replay_end(
         &mut self,
         task_id: u64,
         end: TaskEnd<'_>,
         enqueue: &mut EnqueueOperation<'_>,
-    ) -> Option<String> {
-        let replay = self.replay.as_mut()?;
-        let (_, item) = replay
+    ) {
+        let Some(replay) = self.replay.as_mut() else {
+            return;
+        };
+        let Some((_, item)) = replay
             .running
-            .take_if(|(running_task_id, _)| *running_task_id == task_id)?;
+            .take_if(|(running_task_id, _)| *running_task_id == task_id)
+        else {
+            return;
+        };
         match end {
             TaskEnd::Completed(outcome) => {
                 let opposite = match replay.direction {
@@ -273,13 +270,12 @@ impl FileOperationHistory {
                 replay.finished.extend(opposite);
                 self.advance_replay(enqueue)
             }
-            TaskEnd::Failed { .. } | TaskEnd::Canceled(_) | TaskEnd::Interrupted(_) => {
+            TaskEnd::Failed { .. } | TaskEnd::Canceled(_) => {
                 let (unfinished, finished) =
                     split_stopped_replay(replay.direction, item, end.outcome());
                 replay.finished.extend(finished);
                 replay.remaining.extend(unfinished);
                 self.stop_replay();
-                None
             }
         }
     }
@@ -291,16 +287,14 @@ impl FileOperationHistory {
             .map(|(task_id, _)| *task_id)
     }
 
-    fn start_replay(
-        &mut self,
-        direction: HistoryDirection,
-        enqueue: &mut EnqueueOperation<'_>,
-    ) -> Option<String> {
+    fn start_replay(&mut self, direction: HistoryDirection, enqueue: &mut EnqueueOperation<'_>) {
         let stack = match direction {
             HistoryDirection::Undo => &mut self.undo_stack,
             HistoryDirection::Redo => &mut self.redo_stack,
         };
-        let HistoryEntry { mut items } = stack.pop()?;
+        let Some(HistoryEntry { mut items }) = stack.pop() else {
+            return;
+        };
         if direction == HistoryDirection::Redo {
             items.reverse();
         }
@@ -314,12 +308,16 @@ impl FileOperationHistory {
     }
 
     /// 放下一项进队列。这条做完了就收尾，再开始排着的下一次请求。
-    fn advance_replay(&mut self, enqueue: &mut EnqueueOperation<'_>) -> Option<String> {
-        let replay = self.replay.as_mut()?;
+    fn advance_replay(&mut self, enqueue: &mut EnqueueOperation<'_>) {
+        let Some(replay) = self.replay.as_mut() else {
+            return;
+        };
         let Some(item) = replay.remaining.pop() else {
             self.finish_replay();
-            let direction = self.requested.pop_front()?;
-            return self.start_replay(direction, enqueue);
+            if let Some(direction) = self.requested.pop_front() {
+                self.start_replay(direction, enqueue);
+            }
+            return;
         };
         let operation = match replay.direction {
             HistoryDirection::Undo => item.undo_operation(),
@@ -329,19 +327,9 @@ impl FileOperationHistory {
         let Some(operation) = operation else {
             replay.remaining.push(item);
             self.stop_replay();
-            return None;
+            return;
         };
-        match enqueue(operation) {
-            FileOperationEnqueueOutcome::Queued { task_id } => {
-                replay.running = Some((task_id, item));
-                None
-            }
-            FileOperationEnqueueOutcome::Rejected { error } => {
-                replay.remaining.push(item);
-                self.stop_replay();
-                Some(error)
-            }
-        }
+        replay.running = Some((enqueue(operation), item));
     }
 
     /// 整条都做完：做完的项成为另一边的一条。

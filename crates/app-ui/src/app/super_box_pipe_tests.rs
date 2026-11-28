@@ -12,14 +12,9 @@ use crate::model::{BrowserLocation, Message, NavigationMode, SettingsSubpage};
 use crate::shortcuts::ShortcutAction;
 use crate::super_box::BoxRow;
 
-/// 列出这个文件夹（通配看列出来的条目），窗口在前台（普通完成通知不弹）。复制、移动要有任务的
-/// 状态库才肯开始，放在 `state` 里（不放进列出来的文件夹）。
-async fn browser_listing(directory: &Path, state: &Path) -> FileBrowser {
+/// 列出这个文件夹（通配看列出来的条目），窗口在前台（普通完成通知不弹）。
+async fn browser_listing(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    file_operations::test_persistence::attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(state.join("state.sqlite")).unwrap(),
-    );
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
     browser.system_focused_window = Some(iced::window::Id::unique());
     let load = browser.navigate_to(directory.to_path_buf(), NavigationMode::RecordHistory);
@@ -71,8 +66,7 @@ async fn a_name_pattern_picks_files_here_and_the_steps_run_and_undo_at_once() {
     for name in ["a.txt", "b.txt", "c.md", ".hidden.txt"] {
         std::fs::write(root.join(name), name).unwrap();
     }
-    let state = tempfile::tempdir().unwrap();
-    let mut browser = browser_listing(&root, state.path()).await;
+    let mut browser = browser_listing(&root).await;
 
     type_in_box(&mut browser, "*.txt | 复制到 {dir}/备份").await;
     let super_box = browser.super_box.as_ref().unwrap();
@@ -104,8 +98,7 @@ async fn an_action_by_name_runs_on_the_selection() {
     let root = directory.path().canonicalize().unwrap();
     std::fs::write(root.join("a.txt"), b"a").unwrap();
     std::fs::write(root.join("b.txt"), b"b").unwrap();
-    let state = tempfile::tempdir().unwrap();
-    let mut browser = browser_listing(&root, state.path()).await;
+    let mut browser = browser_listing(&root).await;
     browser.action_library =
         ActionLibrary::from_definitions(vec![(*tidy_action("{dir}/整理好")).clone()]);
     browser.select_path(root.join("a.txt"));
@@ -122,8 +115,7 @@ async fn ctrl_s_drafts_an_action_with_the_steps_in_the_settings() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     std::fs::write(root.join("a.txt"), b"a").unwrap();
-    let state = tempfile::tempdir().unwrap();
-    let mut browser = browser_listing(&root, state.path()).await;
+    let mut browser = browser_listing(&root).await;
     browser.action_library =
         ActionLibrary::from_definitions(vec![(*tidy_action("{dir}/整理好")).clone()]);
 

@@ -144,11 +144,6 @@ pub enum FileOperationCompletion {
         partial_outcome: FileOperationOutcome,
     },
     Canceled(FileOperationOutcome),
-    RecoveryInterrupted(String, FileOperationOutcome),
-    RecoveryBlocked {
-        error: String,
-        partial_outcome: FileOperationOutcome,
-    },
     /// 重命名在改动任何东西之前被拒。与 `Failed` 分开：用户发起的重命名据此
     /// 重新打开输入框让用户换名字，而不只是弹一条错误。
     RenameRejected {
@@ -215,12 +210,7 @@ impl FileOperationCompletion {
                 partial_outcome: outcome,
                 ..
             }
-            | Self::Canceled(outcome)
-            | Self::RecoveryInterrupted(_, outcome)
-            | Self::RecoveryBlocked {
-                partial_outcome: outcome,
-                ..
-            } => outcome.completed_path_migrations(),
+            | Self::Canceled(outcome) => outcome.completed_path_migrations(),
             Self::RenameRejected { .. } => Vec::new(),
         }
     }

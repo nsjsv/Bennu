@@ -90,23 +90,12 @@ pub use media::{
 pub use ops::{
     available_conversion_encoders, batch_rename_paths, convert_file_with_controls, copy_path,
     copy_path_with_options, create_directory, create_empty_file, create_file_with_contents,
-    delete_path_permanently, durable_direct_move_commit, locate_media_tool, media_duration,
-    persist_source_manifests, rename_entry, run_recoverable_segment, run_recoverable_transfer,
-    settle_failed_recoverable_transfers, ArtifactOwner, ArtifactToken, AudioChannelSpec,
-    AudioTargetFormat, BackupCreationTransfer, BatchRenameItem, CommitPayload, CommitTransfer,
-    CommittedTransfer, CompletedBatchRename, CompletedTarget, ConversionEncoderAvailability,
+    delete_path_permanently, locate_media_tool, media_duration, rename_entry, AudioChannelSpec,
+    AudioTargetFormat, BatchRenameItem, CompletedBatchRename, ConversionEncoderAvailability,
     ConversionQualityPreset, ConversionRequest, ConversionTarget, ConvertedFile, CopyProgress,
-    DurableDirectMoveCommit, FileIdentity, FileObjectKind, FileOperationControls,
-    FileOperationRunState, FileTransferOptions, ImageTargetFormat, MediaEdits,
-    MergeChildCompletion, MergeChildOutcome, MergeTransfer, OutputLocation, OwnedArtifact,
-    OwnedArtifactKind, OwnedArtifactPlan, PhotoMetadata, PreparedTransfer, ProgressSender,
-    QualitySpec, RecoverableTransferError, RecoverableTransferOperation,
-    RecoverableTransferOutcome, RecoverableTransferRequest, RenamedDirectMove, ResizeSpec,
-    RetiredSource, SourceDisposition, SourceManifest, SourceManifestEntry, SourceRetirementPlan,
-    StagedSourceLocation, StagingTransfer, TransferCheckpoint, TransferConflictStrategy,
-    TransferExecutionKind, TransferFailureIntent, TransferJournal, TransferJournalError,
-    TransferJournalFuture, TransferJournalMutation, TransferJournalRecord, TransferSegmentEvent,
-    TransferTransition, TransferWorkKey, TrimRange, UnrestoredEntry, VideoRotation, VideoSound,
+    FileOperationControls, FileOperationRunState, FileTransferOptions, ImageTargetFormat,
+    MediaEdits, OutputLocation, PhotoMetadata, ProgressSender, QualitySpec, ResizeSpec,
+    TransferConflictStrategy, TrimRange, UnrestoredEntry, VideoRotation, VideoSound,
     VideoTargetFormat,
 };
 pub use ops::{
@@ -121,9 +110,9 @@ pub use ops::{
 pub use ops::{
     CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
 };
-pub use ops::{transfer_space_shortage, SpaceShortage};
 pub use ops::{
-    move_path_with_options, TransferOperation, TransferRequest, TransferSurvey, TransferTally,
+    move_path_with_options, SpaceShortage, TransferOperation, TransferRequest,
+    TransferStrategyEngine, TransferSurvey, TransferTally,
 };
 pub use scan::{
     discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,

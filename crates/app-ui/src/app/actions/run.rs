@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use file_operations::{FileOperationEnqueueOutcome, FileOperationOutcome};
+use file_operations::FileOperationOutcome;
 use iced::Task;
 
 use super::steps::{prepare_step, FollowUp, PreparedStep, StepContext, StepPlan};
@@ -217,21 +217,11 @@ impl FileBrowser {
             if run.stop.is_some() {
                 break;
             }
-            match self.operation_queue.enqueue(step_work.operation) {
-                FileOperationEnqueueOutcome::Queued { task_id } => {
-                    run.waiting.push((task_id, step_work.then));
-                    self.action_runs.labels.insert(task_id, label.clone());
-                }
-                FileOperationEnqueueOutcome::Rejected { error } => {
-                    run.stop = Some(RunStop::Failed(error));
-                }
-            }
+            let task_id = self.operation_queue.enqueue(step_work.operation);
+            run.waiting.push((task_id, step_work.then));
+            self.action_runs.labels.insert(task_id, label.clone());
         }
-        Task::batch([
-            self.settle_action_step(run_id),
-            self.continue_file_operation_persistence(),
-            self.launch_ready_driver(),
-        ])
+        Task::batch([self.settle_action_step(run_id), self.launch_ready_driver()])
     }
 
     /// 动作里的一个任务结束了（任务结束收口交过来的）。
@@ -279,11 +269,6 @@ impl FileBrowser {
                 run.outcomes.push(partial.clone());
                 run.stop.get_or_insert(RunStop::Canceled);
             }
-            // 恢复完它还会再结束一次，那时按普通操作记；动作不再往下走。
-            TaskEnd::Interrupted(_) => {
-                run.stop
-                    .get_or_insert(RunStop::Failed(tr!("The task was interrupted")));
-            }
         }
         Task::batch([follow_up_task, self.settle_action_step(run_id)])
     }
@@ -296,19 +281,10 @@ impl FileBrowser {
         let Some(run) = self.action_runs.runs.get_mut(&run_id) else {
             return Task::none();
         };
-        match self.operation_queue.enqueue(operation) {
-            FileOperationEnqueueOutcome::Queued { task_id } => {
-                run.waiting.push((task_id, None));
-                self.action_runs.labels.insert(task_id, run.label());
-            }
-            FileOperationEnqueueOutcome::Rejected { error } => {
-                run.stop.get_or_insert(RunStop::Failed(error));
-            }
-        }
-        Task::batch([
-            self.continue_file_operation_persistence(),
-            self.launch_ready_driver(),
-        ])
+        let task_id = self.operation_queue.enqueue(operation);
+        run.waiting.push((task_id, None));
+        self.action_runs.labels.insert(task_id, run.label());
+        self.launch_ready_driver()
     }
 
     /// 这一步的任务都结束了：停下了就结束，否则把做出来的交给下一步。

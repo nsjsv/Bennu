@@ -78,8 +78,6 @@ impl OpenDatabase {
         }
         writer.pragma_update(None, "journal_mode", "WAL")?;
         for schema in [
-            crate::task_queue::SCHEMA_SQL,
-            crate::recoverable_transfer::SCHEMA_SQL,
             crate::user_settings::SCHEMA_SQL,
             crate::browser_session::SCHEMA_SQL,
             crate::transfer_history::SCHEMA_SQL,
@@ -87,10 +85,9 @@ impl OpenDatabase {
         ] {
             writer.execute_batch(schema)?;
         }
-        crate::recoverable_transfer::drop_verification_column(&writer)?;
-        unless_unwritable(crate::task_queue::delete_rows_nothing_resumes(&writer))?;
+        unless_unwritable(drop_retired_task_tables(&writer))?;
         unless_unwritable(convert_to_incremental_vacuum(&writer))?;
-        crate::recoverable_transfer::remove_legacy_lock_files(&path);
+        remove_retired_lock_files(&path);
         let reader = open_connection(&path)?;
         reader.pragma_update(None, "query_only", "ON")?;
         Ok(Self {
@@ -98,6 +95,57 @@ impl OpenDatabase {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
         })
+    }
+}
+
+/// 复制、移动不再记任务和日志（崩溃续传已经去掉）：旧版本的这几张表连同里面没做完的任务一次删掉。
+/// 旧版本再打开时会建回空表，互不影响；它们留在目标目录里的暂存目录不动。
+fn drop_retired_task_tables(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE IF EXISTS transfer_merge_completion;
+         DROP TABLE IF EXISTS transfer_replacement_manifest;
+         DROP TABLE IF EXISTS transfer_manifest;
+         DROP TABLE IF EXISTS transfer_journal;
+         DROP TABLE IF EXISTS task_queue;",
+    )
+}
+
+/// 旧版本给任务加锁用的空文件（每个任务一个、恢复协调者一个、一个字节锁文件），从来不删。
+/// 拿得到锁的才删：拿不到说明还有旧版本进程在用。删不掉的留着下次再试——它们只是空文件。
+fn remove_retired_lock_files(database_path: &Path) {
+    let (Some(directory), Some(database_name)) =
+        (database_path.parent(), database_path.file_name())
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let database_name = database_name.to_string_lossy();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(suffix) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&*database_name))
+        else {
+            continue;
+        };
+        let legacy = suffix == ".lock"
+            || suffix == ".restore-coordinator.lock"
+            || suffix
+                .strip_prefix(".task-")
+                .and_then(|rest| rest.strip_suffix(".runner.lock"))
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+        if !legacy {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        if rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok() {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 

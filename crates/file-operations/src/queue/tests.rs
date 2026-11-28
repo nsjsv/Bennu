@@ -1,10 +1,4 @@
-use super::test_persistence::{
-    assert_persisted, attach_store, drain_persistence_errors, enqueue_persisted, queued_task_id,
-};
 use super::*;
-use bennu_state::StoredProgress;
-use file_core::TransferCheckpoint;
-use std::time::{Duration, Instant};
 
 fn sample_operation() -> QueuedFileOperation {
     QueuedFileOperation::CreateDirectory {
@@ -21,290 +15,185 @@ fn sample_transfer_operation() -> QueuedFileOperation {
     }
 }
 
-/// 让之后对任务表的 `INSERT`/`DELETE` 失败，模拟存储变得不可用。存储对库持有长连接，
-/// 换掉库文件影响不到它，所以用触发器注入。
-fn reject_task_queue_writes(database_path: &std::path::Path, statement: &str) {
-    rusqlite::Connection::open(database_path)
-        .unwrap()
-        .execute_batch(&format!(
-            "CREATE TRIGGER reject_task_queue_{statement}
-             BEFORE {statement} ON task_queue
-             BEGIN SELECT RAISE(ABORT, 'injected storage failure'); END;"
-        ))
-        .unwrap();
+fn status(queue: &FileOperationQueue, id: u64) -> FileOperationStatus {
+    queue
+        .tasks()
+        .iter()
+        .find(|task| task.id == id)
+        .expect("task")
+        .status
 }
 
+/// 任务一入队就开始：一个复制在跑时，后来的改名、新建、回收站、第二个复制都不排队，每个都有自己的驱动。
 #[test]
-fn enqueue_accepts_before_a_contended_store_writer_releases() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("state.sqlite");
-    let store = TaskQueueStore::new(&database_path).unwrap();
+fn every_task_starts_as_soon_as_it_is_queued() {
     let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    let (writer_ready, wait_for_writer) = std::sync::mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let mut connection = rusqlite::Connection::open(database_path).unwrap();
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .unwrap();
-        writer_ready.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        drop(transaction);
+    let ids = [
+        sample_transfer_operation(),
+        sample_operation(),
+        QueuedFileOperation::Rename {
+            path: PathBuf::from("/tmp/a"),
+            new_name: "b".into(),
+        },
+        QueuedFileOperation::Trash {
+            paths: vec![PathBuf::from("/tmp/c")],
+        },
+        sample_transfer_operation(),
+    ]
+    .map(|operation| queue.enqueue(operation));
+
+    assert!(ids
+        .iter()
+        .all(|id| status(&queue, *id) == FileOperationStatus::Running));
+    let launched = std::iter::from_fn(|| queue.poll_driver_launch())
+        .map(|launch| launch.id)
+        .collect::<Vec<_>>();
+    assert_eq!(launched, ids);
+    assert!(queue.poll_driver_launch().is_none(), "one driver per task");
+}
+
+/// 复制的每一项入队就有占位（排队中）；移动的项先不出占位，执行器发来变化才出现。
+#[test]
+fn copies_show_placeholders_at_once_and_moves_only_when_told() {
+    let mut queue = FileOperationQueue::new();
+    let copy = queue.enqueue(sample_transfer_operation());
+    let moving = queue.enqueue(QueuedFileOperation::Move {
+        transfers: vec![QueuedTransfer::new(
+            PathBuf::from("/tmp/source"),
+            PathBuf::from("/tmp/elsewhere"),
+        )],
     });
-    wait_for_writer.recv().unwrap();
+    let task = |id: u64| queue.tasks().iter().find(|task| task.id == id).unwrap();
+    assert!(matches!(
+        task(copy).transfer_progress.as_slice(),
+        [Some(TransferEntrySnapshot {
+            state: TransferEntrySnapshotState::Queued,
+            ..
+        })]
+    ));
+    assert_eq!(task(moving).transfer_progress, [None]);
 
-    let started_at = Instant::now();
-    let outcome = queue.enqueue(sample_transfer_operation());
-    let acceptance_latency = started_at.elapsed();
-    writer.join().unwrap();
-    eprintln!("contended enqueue acceptance latency: {acceptance_latency:?}");
-
-    queued_task_id(outcome);
-    assert!(
-        acceptance_latency < Duration::from_millis(50),
-        "enqueue blocked the caller for {acceptance_latency:?}"
-    );
-}
-
-#[test]
-fn recoverable_task_waits_for_journal_ack_before_starting() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-
-    let outcome = queue.enqueue(sample_transfer_operation());
-    let local_task_id = match outcome {
-        FileOperationEnqueueOutcome::Queued { task_id } => task_id,
-        _ => panic!("unexpected enqueue outcome"),
+    let snapshot = TransferEntrySnapshot {
+        target: PathBuf::from("/tmp/elsewhere"),
+        is_directory: false,
+        completed_bytes: Some(5),
+        total_bytes: Some(10),
+        state: TransferEntrySnapshotState::Active,
     };
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Pending);
-    assert!(queue.active_subscription().is_none());
-
-    let request = queue
-        .take_next_persistence_request()
-        .expect("insert must be the first persistence request");
-    let persistence_outcome = execute_file_operation_persistence(request);
-    let acceptance = queue.accept_persistence_outcome(persistence_outcome);
-
-    assert!(acceptance.error.is_none());
-    assert!(
-        queue.tasks()[0].stored_id.is_some(),
-        "insert assigned stored id"
-    );
-    // 写库后任务在队列里的 id 不变：进度、完成、取消消息一直用它。
-    assert_eq!(queue.tasks()[0].id, local_task_id);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
-    assert_eq!(queue.tasks()[0].status_label(), "Preparing");
-    assert!(queue.active_subscription().is_some());
-
-    let task_id = queue.tasks()[0].id;
-    queue.update_scan(task_id, 1_200);
-    assert_eq!(queue.tasks()[0].status_label(), "Preparing · 1200 scanned");
-
     queue.update_progress(
-        task_id,
+        moving,
         FileOperationProgressUpdate::Indeterminate,
-        Vec::new(),
+        vec![
+            TransferEntryChange {
+                index: 0,
+                snapshot: snapshot.clone(),
+            },
+            // 越界的变化不该出现，出现了也不碰别的格。
+            TransferEntryChange {
+                index: 3,
+                snapshot: snapshot.clone(),
+            },
+        ],
     );
-    assert_eq!(queue.tasks()[0].status_label(), "In Progress");
-    // 执行开始后迟到的扫描计数不能把状态拉回“准备中”。
-    queue.update_scan(task_id, 1_300);
-    assert_eq!(queue.tasks()[0].status_label(), "In Progress");
+    let task = |id: u64| queue.tasks().iter().find(|task| task.id == id).unwrap();
+    assert_eq!(task(moving).transfer_progress, [Some(snapshot)]);
 }
 
 #[test]
-fn direct_move_commit_revisions_are_accepted_once_for_the_active_work_item() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
+fn clearing_removes_only_finished_tasks() {
     let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    let first_source = PathBuf::from("/tmp/first-source");
-    let second_source = PathBuf::from("/tmp/second-source");
-    queue.enqueue(QueuedFileOperation::Move {
-        transfers: vec![
-            QueuedTransfer::new(first_source.clone(), PathBuf::from("/tmp/first-target")),
-            QueuedTransfer::new(second_source.clone(), PathBuf::from("/tmp/second-target")),
-        ],
-    });
-    let request = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(request));
-    let task_id = queue.tasks()[0].id;
-    let first_key = file_core::TransferWorkKey::top_level(0);
-    let second_key = file_core::TransferWorkKey::top_level(1);
-    let nested_key = file_core::TransferWorkKey {
-        transfer_index: 1,
-        relative_path: PathBuf::from("nested/child"),
-    };
-    let nested_source = second_source.join("nested/child");
+    let finished = queue.enqueue(sample_operation());
+    let running = queue.enqueue(sample_operation());
+    queue.finish(finished, FileOperationFinish::Succeeded);
 
-    assert!(queue.accept_durable_direct_move_commit(task_id, &first_key, &first_source, 4));
-    assert_eq!(queue.tasks()[0].status_label(), "In Progress");
-    assert!(!queue.accept_durable_direct_move_commit(task_id, &first_key, &first_source, 4));
-    assert!(!queue.accept_durable_direct_move_commit(task_id, &first_key, &first_source, 5));
-    assert!(!queue.accept_durable_direct_move_commit(task_id, &second_key, &first_source, 4));
-    assert!(queue.accept_durable_direct_move_commit(task_id, &nested_key, &nested_source, 9));
+    queue.clear_terminal_task(running);
+    assert_eq!(queue.task_count(), 2);
+    queue.clear_terminal_tasks();
+
     assert_eq!(
-        queue.finish(task_id, FileOperationFinish::Succeeded),
+        queue.tasks().iter().map(|task| task.id).collect::<Vec<_>>(),
+        [running]
+    );
+    assert_eq!(queue.active_task_ids(), [running].into());
+}
+
+#[test]
+fn finished_and_unknown_tasks_reject_completion_messages() {
+    let mut queue = FileOperationQueue::new();
+    let id = queue.enqueue(sample_operation());
+
+    assert_eq!(queue.finish(id + 100, FileOperationFinish::Succeeded), None);
+    assert_eq!(
+        queue.finish(id, FileOperationFinish::Succeeded),
         Some(FileOperationTerminalStatus::Completed)
     );
-    assert!(!queue.accept_durable_direct_move_commit(task_id, &second_key, &second_source, 4));
-}
-
-#[test]
-fn persistence_requests_are_fifo_across_multiple_accepts() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    queue.enqueue(sample_transfer_operation());
-    queue.enqueue(sample_transfer_operation());
-
-    let first = queue
-        .take_next_persistence_request()
-        .expect("first insert must be available");
-    let first_id = first.request_id;
-    assert!(queue.take_next_persistence_request().is_none());
-    let first_outcome = execute_file_operation_persistence(first);
-    queue.accept_persistence_outcome(first_outcome);
-
-    let second = queue
-        .take_next_persistence_request()
-        .expect("second insert must remain at the head of the FIFO");
-    assert!(matches!(
-        second.action,
-        FileOperationPersistenceAction::Insert { .. }
-    ));
-    assert_ne!(second.request_id, first_id);
-}
-
-#[test]
-fn failed_recoverable_insert_removes_transient_task_without_starting_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("state.sqlite");
-    let store = TaskQueueStore::new(&database_path).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    let task_id = queued_task_id(queue.enqueue(sample_transfer_operation()));
-    let request = queue
-        .take_next_persistence_request()
-        .expect("insert must be available");
-
-    reject_task_queue_writes(&database_path, "INSERT");
-    let acceptance = queue.accept_persistence_outcome(execute_file_operation_persistence(request));
-
-    assert!(acceptance.error.is_some());
-    assert_eq!(acceptance.rejected_task_id, Some(task_id));
-    assert!(queue.tasks().is_empty());
-    assert!(queue.active_subscription().is_none());
-}
-
-#[test]
-fn shutdown_persists_in_flight_recoverable_insert_into_the_final_transaction() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    queue.enqueue(sample_transfer_operation());
-    let request = queue
-        .take_next_persistence_request()
-        .expect("insert must be in flight");
-
-    let disposition = queue.begin_application_shutdown();
-    assert!(disposition.waiting_for_operation_ids.is_empty());
-    assert!(disposition.interrupted_recoverable_tasks.is_empty());
-
-    let acceptance = queue.accept_persistence_outcome(execute_file_operation_persistence(request));
-    assert!(matches!(
-        acceptance.inserted_during_shutdown,
-        Some(StoredInterruptedRecoverableTask {
-            status: StoredTaskStatus::RecoveryPending,
-            ..
-        })
-    ));
-}
-fn completed_checkpoint(path: &std::path::Path) -> TransferCheckpoint {
-    TransferCheckpoint::Completed(file_core::CompletedTarget {
-        path: path.to_path_buf(),
-        identity: file_core::FileIdentity {
-            device: 1,
-            inode: 2,
-            object_kind: file_core::FileObjectKind::RegularFile,
-            size: 3,
-            modified_seconds: 4,
-            modified_nanoseconds: 5,
-            changed_seconds: 6,
-            changed_nanoseconds: 7,
-            symbolic_link_target: None,
-        },
-        metadata_loss: Default::default(),
-    })
-}
-
-fn persist_terminal_checkpoint(
-    store: &TaskQueueStore,
-    task_id: u64,
-    checkpoint: &TransferCheckpoint,
-) {
-    let kind = match checkpoint {
-        TransferCheckpoint::Completed(_) => bennu_state::StoredTransferCheckpointKind::Completed,
-        TransferCheckpoint::Failed { .. } => bennu_state::StoredTransferCheckpointKind::Failed,
-        _ => panic!("test terminal checkpoint must be completed or failed"),
-    };
-    let checkpoint = bennu_state::StoredTransferCheckpoint::new(
-        kind,
-        serde_json::to_string(checkpoint).unwrap(),
-    )
-    .unwrap();
-    store
-        .apply_transfer_mutations(&[bennu_state::StoredTransferMutation {
-            task_id,
-            key: bennu_state::StoredTransferWorkKey::top_level(0),
-            expected_revision: 0,
-            change: bennu_state::StoredTransferChange::Checkpoint(checkpoint),
-        }])
-        .unwrap();
-}
-
-#[test]
-fn copy_and_move_fail_closed_without_operation_store() {
-    let mut queue = FileOperationQueue::new();
-
-    let FileOperationEnqueueOutcome::Rejected { error } =
-        queue.enqueue(sample_transfer_operation())
-    else {
-        panic!("transfer without a store must be rejected");
-    };
-
-    assert!(error.contains("storage is unavailable"));
-    assert!(queue.tasks().is_empty());
-}
-
-#[test]
-fn recoverable_transfer_enqueue_atomically_creates_journal() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-
-    enqueue_persisted(&mut queue, sample_transfer_operation());
-
-    let task = &queue.tasks()[0];
-    let snapshot = store
-        .read_transfer_recovery(task.stored_id.unwrap())
-        .unwrap();
-    assert_eq!(snapshot.journal_entries.len(), 1);
     assert_eq!(
-        snapshot.journal_entries[0].checkpoint.kind,
-        bennu_state::StoredTransferCheckpointKind::AwaitingManifest
+        queue.finish(id, FileOperationFinish::Failed("late".to_owned())),
+        None
     );
-    assert!(queue.active_subscription().unwrap().store.is_some());
+    assert_eq!(status(&queue, id), FileOperationStatus::Completed);
+    assert_eq!(queue.tasks()[0].progress.fraction(), Some(1.0));
+}
+
+/// 取消中收到的失败算取消（底层常把取消包成自己的错误）；暂停的任务取消时先放开暂停。
+#[test]
+fn cancel_converges_through_the_driver() {
+    let mut queue = FileOperationQueue::new();
+    let paused = queue.enqueue(sample_operation());
+    let controls = queue.poll_driver_launch().unwrap().controls;
+    queue.pause(paused);
+
+    queue.cancel(paused);
+    assert_eq!(status(&queue, paused), FileOperationStatus::Canceling);
+    assert!(controls.checkpoint_now().is_err());
+    assert_eq!(
+        queue.finish(paused, FileOperationFinish::Failed("Cancelled".to_owned())),
+        Some(FileOperationTerminalStatus::Canceled)
+    );
+    assert_eq!(queue.tasks()[0].error, None);
+    queue.cancel(paused);
+    assert_eq!(status(&queue, paused), FileOperationStatus::Canceled);
+}
+
+/// 「目标盘放不下」时界面只停运行中的任务、只恢复停着的：用户自己已经暂停的不会被这一下
+/// 反过来恢复。
+#[test]
+fn pause_and_resume_only_move_in_their_own_direction() {
+    let mut queue = FileOperationQueue::new();
+    let task_id = queue.enqueue(sample_transfer_operation());
+
+    queue.resume(task_id);
+    assert_eq!(status(&queue, task_id), FileOperationStatus::Running);
+    queue.pause(task_id);
+    assert_eq!(status(&queue, task_id), FileOperationStatus::Paused);
+    queue.pause(task_id);
+    assert_eq!(
+        status(&queue, task_id),
+        FileOperationStatus::Paused,
+        "pausing a paused task leaves it paused"
+    );
+    queue.toggle_pause(task_id);
+    assert_eq!(status(&queue, task_id), FileOperationStatus::Running);
+}
+
+/// 面板开着时入队的任务直接算已读；打开面板把所有任务标成已读。
+#[test]
+fn opening_the_panel_reads_every_task() {
+    let mut queue = FileOperationQueue::new();
+    let failed = queue.enqueue(sample_operation());
+    queue.finish(failed, FileOperationFinish::Failed("broken".to_owned()));
+    assert_eq!(queue.unread_count(), 1);
+    assert!(queue.has_unread_failed_task());
+
+    queue.open_panel();
+    assert_eq!(queue.unread_count(), 0);
+    queue.enqueue(sample_operation());
+    assert_eq!(queue.unread_count(), 0);
 }
 
 #[test]
 fn only_completed_failed_and_canceled_statuses_are_terminal() {
     for (status, expected) in [
-        (FileOperationStatus::Pending, false),
         (FileOperationStatus::Running, false),
         (FileOperationStatus::Paused, false),
         (FileOperationStatus::Canceling, false),
@@ -314,757 +203,6 @@ fn only_completed_failed_and_canceled_statuses_are_terminal() {
     ] {
         assert_eq!(status.is_terminal(), expected, "{status:?}");
     }
-}
-
-/// 不能接着做的任务从入队到清除都不碰库。
-#[test]
-fn transient_tasks_never_touch_the_store_and_clearing_keeps_unfinished_ones() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    for _ in 0..4 {
-        queued_task_id(queue.enqueue(sample_operation()));
-    }
-    let id = |queue: &FileOperationQueue, index: usize| queue.tasks()[index].id;
-    let (completed_id, failed_id, canceled_id, running_id) =
-        (id(&queue, 0), id(&queue, 1), id(&queue, 2), id(&queue, 3));
-    assert_eq!(
-        queue.finish(completed_id, FileOperationFinish::Succeeded),
-        Some(FileOperationTerminalStatus::Completed)
-    );
-    queue.cancel(canceled_id);
-    assert_eq!(
-        queue.finish(canceled_id, FileOperationFinish::Canceled),
-        Some(FileOperationTerminalStatus::Canceled)
-    );
-    assert_eq!(
-        queue.finish(
-            failed_id,
-            FileOperationFinish::Failed("create failed".to_owned())
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    queue.clear_terminal_tasks();
-
-    let remaining_ids = queue.tasks().iter().map(|task| task.id).collect::<Vec<_>>();
-    assert_eq!(remaining_ids, vec![running_id]);
-    assert!(queue.tasks().iter().all(|task| task.stored_id.is_none()));
-    assert!(queue.take_next_persistence_request().is_none());
-    let disposition = queue.begin_application_shutdown();
-    assert!(disposition.interrupted_recoverable_tasks.is_empty());
-    assert!(queue.take_next_persistence_request().is_none());
-    assert!(store.read_task_ids().unwrap().is_empty());
-}
-
-/// 任务一就绪就开始：一个复制在跑时，后来的改名、新建、回收站、第二个复制都不排队，
-/// 每个都有自己的驱动；只有可恢复任务会短暂停在 Pending（等日志写好）。
-#[test]
-fn every_task_starts_as_soon_as_it_is_ready() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let first_copy = enqueue_persisted(&mut queue, sample_transfer_operation());
-    for operation in [
-        sample_operation(),
-        QueuedFileOperation::Rename {
-            path: PathBuf::from("/tmp/a"),
-            new_name: "b".into(),
-        },
-        QueuedFileOperation::Trash {
-            paths: vec![PathBuf::from("/tmp/c")],
-        },
-    ] {
-        let task_id = queued_task_id(queue.enqueue(operation));
-        let task = queue
-            .tasks()
-            .iter()
-            .find(|task| task.id == task_id)
-            .unwrap();
-        assert_eq!(task.status, FileOperationStatus::Running);
-    }
-    let second_copy = queued_task_id(queue.enqueue(sample_transfer_operation()));
-    assert_eq!(
-        queue.tasks().last().unwrap().status,
-        FileOperationStatus::Pending
-    );
-    assert_persisted(&mut queue);
-
-    assert!(queue
-        .tasks()
-        .iter()
-        .all(|task| task.status == FileOperationStatus::Running));
-    let mut launched = std::iter::from_fn(|| queue.poll_driver_launch())
-        .map(|launch| launch.id)
-        .collect::<Vec<_>>();
-    launched.sort_unstable();
-    let mut all = queue.tasks().iter().map(|task| task.id).collect::<Vec<_>>();
-    all.sort_unstable();
-    assert_eq!(launched, all);
-    for copy in [first_copy, second_copy] {
-        let stored_id = queue
-            .tasks()
-            .iter()
-            .find(|task| task.id == copy)
-            .unwrap()
-            .stored_id
-            .unwrap();
-        // 各自拿着自己的运行锁。
-        assert!(store
-            .try_acquire_recoverable_task_runner(stored_id)
-            .unwrap()
-            .is_none());
-    }
-}
-
-/// 日志写不进去而中断的复制：界面上是失败，库里留着等下次启动接着做；清除它才删记录。
-fn interrupted_transfer(queue: &mut FileOperationQueue) -> (u64, u64) {
-    let task_id = enqueue_persisted(queue, sample_transfer_operation());
-    let stored_id = queue.tasks()[0].stored_id.unwrap();
-    assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::RecoveryInterrupted("checkpoint write failed".to_owned()),
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    assert_persisted(queue);
-    (task_id, stored_id)
-}
-
-#[test]
-fn clearing_an_interrupted_transfer_deletes_its_record() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let (task_id, stored_id) = interrupted_transfer(&mut queue);
-    assert!(store.read_task(stored_id).unwrap().is_some());
-
-    queue.clear_terminal_task(task_id);
-    assert_persisted(&mut queue);
-
-    assert!(queue.tasks().is_empty());
-    assert!(store.read_task(stored_id).unwrap().is_none());
-}
-
-#[test]
-fn clearing_keeps_an_interrupted_transfer_when_its_record_cannot_be_deleted() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("state.sqlite");
-    let store = TaskQueueStore::new(&database_path).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    let (task_id, _) = interrupted_transfer(&mut queue);
-    reject_task_queue_writes(&database_path, "DELETE");
-
-    queue.clear_terminal_task(task_id);
-    queue.clear_terminal_tasks();
-    let error = drain_persistence_errors(&mut queue)
-        .into_iter()
-        .next()
-        .expect("a failing database must fail deletion");
-
-    assert!(error.contains("File operation queue storage failed"));
-    assert_eq!(
-        queue.tasks().iter().map(|task| task.id).collect::<Vec<_>>(),
-        vec![task_id]
-    );
-}
-
-#[test]
-fn clearing_rejects_nonterminal_tasks() {
-    let mut queue = FileOperationQueue::new();
-    let task_id = queued_task_id(queue.enqueue(sample_operation()));
-
-    queue.clear_terminal_task(task_id);
-
-    assert_eq!(queue.tasks().len(), 1);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
-}
-
-#[test]
-fn terminal_completion_releases_recoverable_runner_lease() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let task_id_stored = queue.tasks()[0].stored_id.unwrap();
-    persist_terminal_checkpoint(
-        &store,
-        task_id_stored,
-        &completed_checkpoint(std::path::Path::new("/tmp/target")),
-    );
-
-    assert_eq!(
-        queue.finish(task_id, FileOperationFinish::Succeeded),
-        Some(FileOperationTerminalStatus::Completed)
-    );
-    assert_persisted(&mut queue);
-    assert!(store
-        .try_acquire_recoverable_task_runner(task_id_stored)
-        .unwrap()
-        .is_some());
-    assert_eq!(queue.tasks().len(), 1);
-    assert_eq!(queue.tasks()[0].stored_id, None);
-    assert!(store.read_task(task_id_stored).unwrap().is_none());
-    assert!(store
-        .read_transfer_recovery(task_id_stored)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[test]
-fn terminal_persistence_keeps_recoverable_runner_lease_until_fifo_ack() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    queue.enqueue(sample_transfer_operation());
-
-    let insert = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(insert));
-    let ui_task_id = queue.tasks()[0].id;
-    let stored_task_id = queue.tasks()[0].stored_id.unwrap();
-    persist_terminal_checkpoint(
-        &store,
-        stored_task_id,
-        &completed_checkpoint(std::path::Path::new("/tmp/target")),
-    );
-    assert_eq!(
-        queue.finish(ui_task_id, FileOperationFinish::Succeeded),
-        Some(FileOperationTerminalStatus::Completed)
-    );
-
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_task_id)
-        .unwrap()
-        .is_none());
-    assert!(queue.tasks()[0].terminal_persistence_pending);
-    queue.clear_terminal_task(ui_task_id);
-    assert_eq!(queue.tasks().len(), 1);
-
-    let running_state = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(running_state));
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_task_id)
-        .unwrap()
-        .is_none());
-
-    let terminal_state = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(terminal_state));
-    assert!(!queue.tasks()[0].terminal_persistence_pending);
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_task_id)
-        .unwrap()
-        .is_some());
-}
-
-#[test]
-fn shutdown_snapshots_recoverable_terminal_task_until_terminal_persistence_ack() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    queue.enqueue(sample_transfer_operation());
-
-    let insert = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(insert));
-    let task_id = queue.tasks()[0].id;
-    let stored_task_id = queue.tasks()[0].stored_id.unwrap();
-    persist_terminal_checkpoint(
-        &store,
-        stored_task_id,
-        &completed_checkpoint(std::path::Path::new("/tmp/target")),
-    );
-    assert_eq!(
-        queue.finish(task_id, FileOperationFinish::Succeeded),
-        Some(FileOperationTerminalStatus::Completed)
-    );
-    let running_state = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(running_state));
-
-    let disposition = queue.begin_application_shutdown();
-
-    assert_eq!(
-        disposition
-            .interrupted_recoverable_tasks
-            .iter()
-            .map(|task| task.task_id)
-            .collect::<Vec<_>>(),
-        vec![stored_task_id]
-    );
-    assert_eq!(
-        disposition.interrupted_recoverable_tasks[0].status,
-        StoredTaskStatus::RecoveryPending
-    );
-
-    let terminal_state = queue.take_next_persistence_request().unwrap();
-    queue.accept_persistence_outcome(execute_file_operation_persistence(terminal_state));
-    assert!(!queue.tasks()[0].terminal_persistence_pending);
-}
-
-#[test]
-fn second_process_does_not_restore_task_with_active_runner_lease() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut owner = FileOperationQueue::new();
-    attach_store(&mut owner, store.clone());
-    enqueue_persisted(&mut owner, sample_transfer_operation());
-    let task_id = owner.tasks()[0].stored_id.unwrap();
-
-    let mut observer = FileOperationQueue::new();
-    assert!(observer.set_store_and_restore(store.clone()).is_none());
-
-    assert!(observer.tasks().is_empty());
-    assert_eq!(
-        store.read_task(task_id).unwrap().unwrap().status,
-        StoredTaskStatus::Running
-    );
-    assert_eq!(owner.tasks().len(), 1);
-}
-
-#[test]
-fn restore_coordinator_keeps_restart_task_claims_in_one_process() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut original = FileOperationQueue::new();
-    attach_store(&mut original, store.clone());
-    enqueue_persisted(&mut original, sample_transfer_operation());
-    enqueue_persisted(&mut original, sample_transfer_operation());
-    let disposition = original.begin_application_shutdown();
-    assert_eq!(disposition.journal_read_count, 0);
-    original.release_application_shutdown_ownership();
-    let coordinator = store
-        .try_acquire_recoverable_restore_coordinator()
-        .unwrap()
-        .unwrap();
-
-    let mut losing_process = FileOperationQueue::new();
-    assert!(losing_process
-        .set_store_and_restore(store.clone())
-        .is_none());
-    assert!(losing_process.tasks().is_empty());
-    drop(coordinator);
-
-    let mut recovery_owner = FileOperationQueue::new();
-    assert!(recovery_owner.set_store_and_restore(store).is_none());
-    assert_eq!(recovery_owner.tasks().len(), 2);
-}
-
-#[test]
-fn restore_reloads_task_state_after_coordinator_acquisition() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut original = FileOperationQueue::new();
-    attach_store(&mut original, store.clone());
-    enqueue_persisted(&mut original, sample_transfer_operation());
-    let task_id = original.tasks()[0].stored_id.unwrap();
-    let stale_snapshot = store.read_tasks().unwrap();
-    assert_eq!(stale_snapshot[0].status, StoredTaskStatus::Running);
-    // 持有进程把它做完了，记录随之删掉。
-    store.delete_recoverable_transfer_task(task_id).unwrap();
-    drop(original);
-
-    let mut restored = FileOperationQueue::new();
-    assert!(restored.set_store_and_restore(store).is_none());
-    assert!(restored.tasks().is_empty());
-}
-
-#[test]
-fn current_recovery_journal_is_requeued_after_restart() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut original = FileOperationQueue::new();
-    attach_store(&mut original, store.clone());
-    enqueue_persisted(&mut original, sample_transfer_operation());
-    let task_id = original.tasks()[0].stored_id.unwrap();
-    drop(original);
-
-    let mut restored = FileOperationQueue::new();
-    assert!(restored.set_store_and_restore(store.clone()).is_none());
-
-    assert_eq!(restored.tasks().len(), 1);
-    assert_eq!(restored.tasks()[0].id, task_id);
-    assert_eq!(restored.tasks()[0].status, FileOperationStatus::Running);
-}
-
-#[test]
-fn paused_and_canceling_recovery_states_preserve_controls() {
-    for (stored_status, expected_status, cancellation_expected) in [
-        (StoredTaskStatus::Paused, FileOperationStatus::Paused, false),
-        (
-            StoredTaskStatus::Canceling,
-            FileOperationStatus::Canceling,
-            true,
-        ),
-    ] {
-        let directory = tempfile::tempdir().unwrap();
-        let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-        let mut original = FileOperationQueue::new();
-        attach_store(&mut original, store.clone());
-        enqueue_persisted(&mut original, sample_transfer_operation());
-        let task_id = original.tasks()[0].stored_id.unwrap();
-        store.update_status(task_id, stored_status).unwrap();
-        drop(original);
-
-        let mut restored = FileOperationQueue::new();
-        assert!(restored.set_store_and_restore(store.clone()).is_none());
-
-        assert_eq!(restored.tasks()[0].status, expected_status);
-        assert_eq!(
-            restored
-                .active_subscription()
-                .unwrap()
-                .controls
-                .cancellation_token()
-                .is_cancelled(),
-            cancellation_expected
-        );
-    }
-}
-
-#[test]
-fn restored_canceling_task_is_handed_a_driver() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut original = FileOperationQueue::new();
-    attach_store(&mut original, store.clone());
-    enqueue_persisted(&mut original, sample_transfer_operation());
-    let stored_id = original.tasks()[0].stored_id.unwrap();
-    store
-        .update_status(stored_id, StoredTaskStatus::Canceling)
-        .unwrap();
-    drop(original);
-
-    let mut restored = FileOperationQueue::new();
-    assert!(restored.set_store_and_restore(store).is_none());
-    assert_eq!(restored.tasks()[0].status, FileOperationStatus::Canceling);
-
-    // 恢复出的取消中任务没有驱动者:poll 必须签发,否则取消协议无法收敛,
-    // 任务永远停在取消中并经 active_subscription 堵死整个队列。
-    let launch = restored.poll_driver_launch().unwrap();
-    assert_eq!(launch.id, restored.tasks()[0].id);
-    assert!(launch.controls.cancellation_token().is_cancelled());
-}
-
-#[test]
-fn recovery_pending_transfer_with_unfinished_checkpoint_is_requeued_after_restart() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut original = FileOperationQueue::new();
-    attach_store(&mut original, store.clone());
-    enqueue_persisted(&mut original, sample_transfer_operation());
-    let task_id = original.tasks()[0].stored_id.unwrap();
-    store
-        .update_task_state(
-            task_id,
-            StoredTaskStatus::RecoveryPending,
-            StoredProgress::pending(),
-            Some("transfer journal failed"),
-        )
-        .unwrap();
-    drop(original);
-
-    let mut restored = FileOperationQueue::new();
-    assert!(restored.set_store_and_restore(store.clone()).is_none());
-
-    assert_eq!(restored.tasks().len(), 1);
-    assert_eq!(restored.tasks()[0].status, FileOperationStatus::Running);
-}
-
-#[test]
-fn pending_recoverable_cancel_uses_recovery_runner() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    // 日志还没写好就取消：日志写好后由驱动把它收敛到取消，不直接算取消。
-    let transfer_id = queued_task_id(queue.enqueue(sample_transfer_operation()));
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Pending);
-
-    queue.cancel(transfer_id);
-    assert_persisted(&mut queue);
-    let transfer_id_stored = queue.tasks()[0].stored_id.unwrap();
-
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Canceling);
-    assert!(queue.tasks()[0].cancel.is_cancelled());
-    assert_eq!(queue.poll_driver_launch().unwrap().id, transfer_id);
-    assert_eq!(
-        store.read_task(transfer_id_stored).unwrap().unwrap().status,
-        StoredTaskStatus::Canceling
-    );
-    assert!(!store
-        .read_transfer_recovery(transfer_id_stored)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[tokio::test]
-async fn shutdown_preserves_nonterminal_recoverable_task_until_transaction() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let stored_id = queue.tasks()[0].stored_id.unwrap();
-    let mut controls = queue.active_subscription().unwrap().controls;
-
-    let disposition = queue.begin_application_shutdown();
-
-    assert_eq!(
-        disposition.waiting_for_operation_ids,
-        BTreeSet::from([task_id])
-    );
-    assert_eq!(disposition.stopping_signal_count, 1);
-    assert_eq!(disposition.journal_read_count, 0);
-    assert_eq!(disposition.interrupted_recoverable_tasks.len(), 1);
-    assert_eq!(
-        disposition.interrupted_recoverable_tasks[0].status,
-        StoredTaskStatus::RecoveryPending
-    );
-    assert!(matches!(
-        controls.wait_until_running().await,
-        Err(file_core::FileError::ApplicationStopping)
-    ));
-    assert_eq!(queue.tasks().len(), 1);
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_id)
-        .unwrap()
-        .is_none());
-
-    queue.release_application_shutdown_ownership();
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_id)
-        .unwrap()
-        .is_some());
-    assert!(!store
-        .read_transfer_recovery(stored_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[test]
-fn recovery_interruption_persists_distinct_restart_state() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let task_id_stored = queue.tasks()[0].stored_id.unwrap();
-
-    assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::RecoveryInterrupted("checkpoint write failed".to_owned()),
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    assert_persisted(&mut queue);
-    assert_eq!(
-        store.read_task(task_id_stored).unwrap().unwrap().status,
-        StoredTaskStatus::RecoveryPending
-    );
-    drop(queue);
-
-    let mut restored = FileOperationQueue::new();
-    assert!(restored.set_store_and_restore(store.clone()).is_none());
-    assert_eq!(restored.tasks()[0].status, FileOperationStatus::Running);
-}
-
-#[test]
-fn late_cancel_does_not_mask_recorded_recoverable_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("late-cancel-state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let task_id_stored = queue.tasks()[0].stored_id.unwrap();
-    persist_terminal_checkpoint(
-        &store,
-        task_id_stored,
-        &TransferCheckpoint::Failed {
-            final_target: None,
-            diagnostic: "source changed".to_owned(),
-        },
-    );
-    queue.cancel(task_id);
-    assert_persisted(&mut queue);
-
-    assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::Failed("source changed".to_owned()),
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    assert_persisted(&mut queue);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Failed);
-    assert!(store.read_task(task_id_stored).unwrap().is_none());
-}
-
-#[test]
-fn cancellation_checkpoint_interruption_stays_recoverable() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("cancel-state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let task_id_stored = queue.tasks()[0].stored_id.unwrap();
-    queue.cancel(task_id);
-    assert_persisted(&mut queue);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Canceling);
-
-    assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::RecoveryInterrupted("cancel checkpoint failed".to_owned()),
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    assert_persisted(&mut queue);
-    assert_eq!(
-        store.read_task(task_id_stored).unwrap().unwrap().status,
-        StoredTaskStatus::RecoveryPending
-    );
-    assert!(!store
-        .read_transfer_recovery(task_id_stored)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[test]
-fn terminal_recoverable_failure_discards_terminal_recovery_details() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let task_id_stored = queue.tasks()[0].stored_id.unwrap();
-    persist_terminal_checkpoint(
-        &store,
-        task_id_stored,
-        &TransferCheckpoint::Failed {
-            final_target: None,
-            diagnostic: "source changed".to_owned(),
-        },
-    );
-
-    assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::Failed("source changed".to_owned()),
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    assert_persisted(&mut queue);
-    assert!(store
-        .read_transfer_recovery(task_id_stored)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[test]
-fn blocked_recovery_deletes_its_record_without_restart() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let task_id_stored = queue.tasks()[0].stored_id.unwrap();
-
-    assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::RecoveryBlocked("owner marker changed".to_owned()),
-        ),
-        Some(FileOperationTerminalStatus::Failed)
-    );
-    assert_persisted(&mut queue);
-    assert!(store.read_task(task_id_stored).unwrap().is_none());
-    assert!(store
-        .read_transfer_recovery(task_id_stored)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-
-    let mut restored = FileOperationQueue::new();
-    assert!(restored.set_store_and_restore(store.clone()).is_none());
-    assert!(restored.tasks().is_empty());
-}
-
-#[test]
-fn local_and_persisted_task_ids_do_not_collide() {
-    let mut queue = FileOperationQueue::new();
-    queue.enqueue(sample_operation());
-    let local_id = queue.tasks()[0].id;
-
-    let root = std::env::temp_dir().join(format!(
-        "app-ui-operation-queue-test-{}-{}",
-        std::process::id(),
-        local_id
-    ));
-    let store = TaskQueueStore::new(root.join("state.sqlite")).unwrap();
-    attach_store(&mut queue, store);
-    enqueue_persisted(&mut queue, sample_transfer_operation());
-
-    let second_local_id = queue.tasks()[1].id;
-    let persisted_id = queue.tasks()[1].stored_id.unwrap();
-    assert!(local_id > i64::MAX as u64);
-    assert!(second_local_id > i64::MAX as u64);
-    assert!(persisted_id <= i64::MAX as u64);
-    assert_ne!(local_id, persisted_id);
-    assert_ne!(second_local_id, persisted_id);
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[test]
-fn finished_tasks_stay_until_queue_is_cleared() {
-    let root = std::env::temp_dir().join(format!(
-        "app-ui-operation-queue-finish-test-{}",
-        std::process::id()
-    ));
-    let store = TaskQueueStore::new(root.join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store.clone());
-    let task_id = enqueue_persisted(&mut queue, sample_operation());
-
-    let terminal_status = queue.finish(task_id, FileOperationFinish::Succeeded);
-    assert_persisted(&mut queue);
-
-    assert_eq!(
-        terminal_status,
-        Some(FileOperationTerminalStatus::Completed)
-    );
-    assert_eq!(queue.tasks().len(), 1);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Completed);
-    assert_eq!(queue.tasks()[0].progress.fraction(), Some(1.0));
-    assert!(!queue.has_active_task());
-    assert_eq!(queue.unread_count(), 1);
-
-    queue.open_panel();
-    assert_eq!(queue.unread_count(), 0);
-
-    let disposition = queue.begin_application_shutdown();
-    assert!(disposition.waiting_for_operation_ids.is_empty());
-    store
-        .database()
-        .commit_application_shutdown(bennu_state::StoredApplicationShutdown {
-            browser_session: bennu_state::StoredBrowserSessionShutdown::Skip,
-            user_preferences: None::<bennu_state::PreferencesChange<serde_json::Value>>,
-            interrupted_recoverable_tasks: disposition.interrupted_recoverable_tasks,
-        })
-        .unwrap();
-    queue.release_application_shutdown_ownership();
-    assert!(store.read_tasks().unwrap().is_empty());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -1091,37 +229,6 @@ fn completed_warning_keeps_completed_status_and_marks_the_task_for_attention() {
 }
 
 #[test]
-fn pending_and_terminal_tasks_reject_completion_messages() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    queue.enqueue(sample_operation());
-    // 日志还没写好的复制停在 Pending。
-    queue.enqueue(sample_transfer_operation());
-    let running_task_id = queue.tasks()[0].id;
-    let pending_task_id = queue.tasks()[1].id;
-
-    assert_eq!(
-        queue.finish(pending_task_id, FileOperationFinish::Succeeded),
-        None
-    );
-    assert_eq!(
-        queue.tasks()[1].status,
-        FileOperationStatus::Pending,
-        "pending task must not accept another task's completion"
-    );
-    assert_eq!(
-        queue.finish(running_task_id, FileOperationFinish::Succeeded),
-        Some(FileOperationTerminalStatus::Completed)
-    );
-    assert_eq!(
-        queue.finish(running_task_id, FileOperationFinish::Succeeded),
-        None
-    );
-}
-
-#[test]
 fn late_cancel_request_keeps_successful_completion_semantics() {
     let mut queue = FileOperationQueue::new();
     queue.enqueue(sample_operation());
@@ -1135,12 +242,58 @@ fn late_cancel_request_keeps_successful_completion_semantics() {
     assert_eq!(queue.tasks()[0].status, FileOperationStatus::Completed);
 }
 
-/// 统计 `action` 期间本线程里正式代码发出的 `file_operation_failed` 日志事件,
-/// 不需要在正式代码里放测试计数器。
-///
-/// 订阅器必须进程级安装一次:日志调用点的 interest 是全局缓存的,并行的其它测试先
-/// 命中同一调用点时,线程级的 `with_default` 会拿到被缓存为「无人订阅」的结果而收不到
-/// 事件。计数放在线程局部,并行测试互不串数。
+/// 压缩、解压的暂停现在真的能停住（7z 子进程 SIGSTOP、Rust 实现在读数据处等），
+/// 任务行要给暂停按钮；格式转换的外部进程不受监督，不给。
+#[test]
+fn archive_tasks_offer_pause_but_format_conversion_does_not() {
+    let extract = QueuedFileOperation::ExtractArchive {
+        request: file_core::ArchiveExtractionRequest::new(
+            "/tmp/a.7z",
+            file_core::ArchiveExtractionPlacement::Smart,
+        )
+        .unwrap(),
+    };
+    let create = QueuedFileOperation::CreateArchive {
+        sources: vec![PathBuf::from("/tmp/a")],
+        target: PathBuf::from("/tmp/a.zip"),
+        format: file_core::ArchiveFormat::Zip,
+        compression_level: file_core::ArchiveCompressionLevel::Store,
+        password: None,
+    };
+
+    assert!(extract.supports_pause());
+    assert!(create.supports_pause());
+    assert!(!QueuedFileOperation::Convert {
+        requests: Vec::new()
+    }
+    .supports_pause());
+}
+
+/// 圆钮看的是全部在做的任务：进度取有比例的平均，全都停着才算暂停。
+#[test]
+fn the_indicator_sums_up_every_active_task() {
+    let mut queue = FileOperationQueue::new();
+    let first = queue.enqueue(sample_operation());
+    let second = queue.enqueue(sample_operation());
+    let third = queue.enqueue(sample_operation());
+    let bytes = |completed_bytes| FileOperationProgressUpdate::Bytes {
+        completed_bytes,
+        total_bytes: 100,
+        completed_items: 0,
+        total_items: None,
+    };
+    queue.update_progress(first, bytes(20), Vec::new());
+    queue.update_progress(second, bytes(60), Vec::new());
+    assert_eq!(queue.indicator_progress(), Some(0.4));
+
+    for task in [first, second] {
+        queue.pause(task);
+    }
+    assert!(!queue.active_work_is_paused(), "the third one still runs");
+    queue.pause(third);
+    assert!(queue.active_work_is_paused());
+}
+
 fn count_file_operation_failure_logs(action: impl FnOnce()) -> usize {
     use std::cell::Cell;
     use std::sync::Once;
@@ -1231,103 +384,4 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
         FileOperationStatus::Canceled
     );
     assert_eq!(canceled_queue.tasks()[0].error, None);
-}
-
-fn running_transfer_queue(directory: &std::path::Path) -> (FileOperationQueue, u64) {
-    let store = TaskQueueStore::new(directory.join("state.sqlite")).unwrap();
-    let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    let task_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    // 写库回执交回后,任务已拿到 stored_id 并被推进到 Running。
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
-    assert!(queue.poll_driver_launch().is_some());
-    (queue, task_id)
-}
-
-/// 「目标盘放不下」时界面只停运行中的任务、只恢复停着的：用户自己已经暂停的不会被这一下
-/// 反过来恢复。
-#[test]
-fn pause_and_resume_only_move_in_their_own_direction() {
-    let directory = tempfile::tempdir().unwrap();
-    let (mut queue, task_id) = running_transfer_queue(directory.path());
-
-    queue.resume(task_id);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
-    queue.pause(task_id);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Paused);
-    queue.pause(task_id);
-    assert_eq!(
-        queue.tasks()[0].status,
-        FileOperationStatus::Paused,
-        "pausing a paused task leaves it paused"
-    );
-    queue.resume(task_id);
-    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Running);
-    assert_persisted(&mut queue);
-}
-
-/// 压缩、解压的暂停现在真的能停住（7z 子进程 SIGSTOP、Rust 实现在读数据处等），
-/// 任务行要给暂停按钮；格式转换的外部进程不受监督，不给。
-#[test]
-fn archive_tasks_offer_pause_but_format_conversion_does_not() {
-    let extract = QueuedFileOperation::ExtractArchive {
-        request: file_core::ArchiveExtractionRequest::new(
-            "/tmp/a.7z",
-            file_core::ArchiveExtractionPlacement::Smart,
-        )
-        .unwrap(),
-    };
-    let create = QueuedFileOperation::CreateArchive {
-        sources: vec![PathBuf::from("/tmp/a")],
-        target: PathBuf::from("/tmp/a.zip"),
-        format: file_core::ArchiveFormat::Zip,
-        compression_level: file_core::ArchiveCompressionLevel::Store,
-        password: None,
-    };
-
-    assert!(extract.supports_pause());
-    assert!(create.supports_pause());
-    assert!(!QueuedFileOperation::Convert {
-        requests: Vec::new()
-    }
-    .supports_pause());
-}
-
-/// 执行命令的任务不写库：程序退出后不会再跑一遍。
-#[test]
-fn commands_are_never_recorded() {
-    let operation = QueuedFileOperation::RunCommands {
-        invocations: vec![CommandInvocation {
-            program: "ffmpeg".into(),
-            arguments: vec!["-i".into(), "a b.mp4".into()],
-            working_directory: PathBuf::from("/videos"),
-        }],
-    };
-    assert!(!operation.uses_recovery_journal());
-    assert!(recovery_record(&operation).is_none());
-}
-
-/// 圆钮看的是全部在做的任务：进度取有比例的平均，全都停着才算暂停。
-#[test]
-fn the_indicator_sums_up_every_active_task() {
-    let mut queue = FileOperationQueue::new();
-    let first = queued_task_id(queue.enqueue(sample_operation()));
-    let second = queued_task_id(queue.enqueue(sample_operation()));
-    let third = queued_task_id(queue.enqueue(sample_operation()));
-    let bytes = |completed_bytes| FileOperationProgressUpdate::Bytes {
-        completed_bytes,
-        total_bytes: 100,
-        completed_items: 0,
-        total_items: None,
-    };
-    queue.update_progress(first, bytes(20), Vec::new());
-    queue.update_progress(second, bytes(60), Vec::new());
-    assert_eq!(queue.indicator_progress(), Some(0.4));
-
-    for task in [first, second] {
-        queue.pause(task);
-    }
-    assert!(!queue.active_work_is_paused(), "the third one still runs");
-    queue.pause(third);
-    assert!(queue.active_work_is_paused());
 }

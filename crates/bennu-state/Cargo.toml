@@ -8,7 +8,6 @@ repository.workspace = true
 
 [dependencies]
 rusqlite = { version = "0.32.1", features = ["bundled"] }
-nix = { version = "0.28.0", features = ["fs"] }
 rustix = { version = "1.1.4", features = ["fs"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"

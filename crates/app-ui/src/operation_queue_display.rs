@@ -342,7 +342,6 @@ fn path_parent_text(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use file_operations::test_persistence::queued_task_id;
 
     #[test]
     fn transfer_path_lines_expose_name_original_and_directory() {
@@ -403,9 +402,9 @@ mod tests {
             "/workspace/destination/another-very-long-directory-name-that-must-remain-complete",
         );
         let mut queue = file_operations::FileOperationQueue::new();
-        let task_id = queued_task_id(queue.enqueue(QueuedFileOperation::CreateDirectory {
+        let task_id = queue.enqueue(QueuedFileOperation::CreateDirectory {
             parent: long_parent.clone(),
-        }));
+        });
         let full_error =
             "a complete diagnostic that is intentionally longer than the task row error limit"
                 .repeat(3);
@@ -429,9 +428,9 @@ mod tests {
     #[test]
     fn transfer_progress_text_leads_with_items_and_names_the_current_file() {
         let mut queue = file_operations::FileOperationQueue::new();
-        let task_id = queued_task_id(queue.enqueue(QueuedFileOperation::CreateDirectory {
+        let task_id = queue.enqueue(QueuedFileOperation::CreateDirectory {
             parent: PathBuf::from("/tmp"),
-        }));
+        });
         queue.update_progress(
             task_id,
             file_operations::FileOperationProgressUpdate::Transfer {

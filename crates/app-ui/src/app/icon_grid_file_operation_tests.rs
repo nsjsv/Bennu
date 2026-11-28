@@ -10,7 +10,6 @@ use crate::model::{
     ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, IconGridExpansionAnchor,
     IconGridExpansionContext, IconGridExpansionSessionId, IconGridExpansionState,
 };
-use file_operations::test_persistence::queued_task_id;
 use file_operations::QueuedFileOperation;
 use file_operations::{FileOperationCompletion, FileOperationOutcome};
 
@@ -91,7 +90,7 @@ fn completed_root_rename_migrates_temporary_icon_grid_tree() {
         path: root.clone(),
         new_name: "renamed".into(),
     };
-    let task_id = queued_task_id(browser.operation_queue.enqueue(rename));
+    let task_id = browser.operation_queue.enqueue(rename);
 
     drop(browser.accept_file_operation_finished(
         task_id,
@@ -212,9 +211,9 @@ fn successful_trash_prunes_deleted_icon_grid_branch_before_reload() {
         loaded_directory(),
     ));
     browser.icon_grid_expansion = Some(state);
-    let task_id = queued_task_id(browser.operation_queue.enqueue(QueuedFileOperation::Trash {
+    let task_id = browser.operation_queue.enqueue(QueuedFileOperation::Trash {
         paths: vec![branch.clone()],
-    }));
+    });
 
     drop(browser.accept_file_operation_finished(
         task_id,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bennu_state::TaskQueueStore;
+use bennu_state::StateDatabase;
 use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use desktop_linux::{
@@ -293,8 +293,8 @@ pub(crate) struct ClassifiedStartupSession {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct LoadedOperationStore {
-    pub(crate) task_queue_store: TaskQueueStore,
+pub(crate) struct LoadedStateDatabase {
+    pub(crate) database: StateDatabase,
     pub(crate) column_width_overrides: HashMap<usize, f32>,
     /// 上次保存栏宽时的参考内容宽度;None 表示旧数据未记录过(按当前窗口兜底)。
     pub(crate) column_width_reference_content_width: Option<f32>,
@@ -360,7 +360,7 @@ pub(crate) enum Message {
     NetworkNeighborhood(crate::app::network_neighborhood::NetworkNeighborhoodMessage),
     AdminFolder(crate::app::admin_folders::AdminFolderMessage),
     NetworkConnection(NetworkConnectionMessage),
-    OperationStoreLoaded(Result<LoadedOperationStore, String>),
+    StateDatabaseLoaded(Result<LoadedStateDatabase, String>),
     DirectoryDiscoveryBatch(DirectoryLoadRequest, DirectoryDiscoveryBatch),
     DirectoryEntriesReady(
         DirectoryLoadRequest,
@@ -384,7 +384,7 @@ pub(crate) enum Message {
     FileOperationProgressed(
         u64,
         file_operations::FileOperationProgressUpdate,
-        Vec<file_operations::TransferEntrySnapshot>,
+        Vec<file_operations::TransferEntryChange>,
     ),
     FileOperationScanned {
         task_id: u64,
@@ -396,22 +396,16 @@ pub(crate) enum Message {
         shortage: file_core::SpaceShortage,
     },
     SpaceShortageAnswered(crate::app::space_shortage::SpaceShortageAnswer),
-    FileOperationDirectMovesCommitted {
-        task_id: u64,
-        commits: Vec<file_operations::DurableDirectMoveCommit>,
-    },
     FileOperationMovesRenamed {
         moves: Vec<file_operations::CompletedTransfer>,
     },
     FileOperationFinished(u64, FileOperationCompletion),
-    FileOperationPersistenceFinished(file_operations::FileOperationPersistenceOutcome),
     OperationProgressAnimationTick,
     /// 状态库有写入（或刚开始监视）：看看别的进程是否留下或拿着可恢复任务、是否改了设置。
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
     StoredUserPreferencesRead(Result<crate::config::UserPreferences, String>),
     /// 别的进程放掉了一条任务的锁：(stored id, 等待代数, 等待本身的结果)。
-    ForeignTaskReleased(u64, u64, Result<(), String>),
     FileDragSpringOpenTick,
     BreadcrumbDropTargetHovered(BrowserPaneId, PathBuf),
     BreadcrumbDropTargetHoverCleared(BrowserPaneId, PathBuf),

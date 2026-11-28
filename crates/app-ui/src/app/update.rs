@@ -11,8 +11,8 @@ impl FileBrowser {
                 Message::FileOperationFinished(task_id, completion) => {
                     self.accept_application_shutdown_operation_finished(task_id, completion)
                 }
-                Message::FileOperationPersistenceFinished(outcome) => {
-                    self.accept_file_operation_persistence_finished(outcome)
+                Message::FileOperationSpaceShortage { task_id, .. } => {
+                    self.accept_application_shutdown_space_shortage(task_id)
                 }
                 Message::BrowserSessionSaved(outcome) => {
                     self.accept_application_shutdown_browser_session_saved(outcome)
@@ -92,8 +92,8 @@ impl FileBrowser {
             }
             Message::AdminFolder(message) => self.handle_admin_folder_message(message),
             Message::NetworkConnection(message) => self.handle_network_connection_message(message),
-            Message::OperationStoreLoaded(operation_store) => {
-                self.accept_operation_store(operation_store)
+            Message::StateDatabaseLoaded(operation_store) => {
+                self.accept_state_database(operation_store)
             }
             Message::DirectoryDiscoveryBatch(request, batch) => {
                 self.accept_directory_discovery_batch(request, batch)
@@ -146,13 +146,9 @@ impl FileBrowser {
             Message::FileProperties(properties_message) => {
                 self.accept_file_properties_message(properties_message)
             }
-            Message::FileOperationProgressed(task_id, progress, transfer_snapshots) => {
-                if let Some(error) =
-                    self.operation_queue
-                        .update_progress(task_id, progress, transfer_snapshots)
-                {
-                    self.show_global_error(error);
-                }
+            Message::FileOperationProgressed(task_id, progress, transfer_changes) => {
+                self.operation_queue
+                    .update_progress(task_id, progress, transfer_changes);
                 Task::none()
             }
             Message::FileOperationScanned {
@@ -166,42 +162,14 @@ impl FileBrowser {
                 self.accept_space_shortage(task_id, shortage)
             }
             Message::SpaceShortageAnswered(answer) => self.answer_space_shortage(answer),
-            Message::FileOperationDirectMovesCommitted { task_id, commits } => {
-                self.accept_file_operation_direct_moves_committed(task_id, commits)
-            }
             Message::FileOperationMovesRenamed { moves } => {
                 self.accept_file_operation_moves_renamed(moves)
             }
             Message::FileOperationFinished(task_id, completion) => {
                 self.accept_file_operation_finished(task_id, completion)
             }
-            Message::StateDatabaseChanged => {
-                if let Some(error) = self.operation_queue.adopt_foreign_tasks() {
-                    self.show_global_error(error);
-                }
-                Task::batch([
-                    self.launch_ready_driver(),
-                    self.reread_user_preferences_command(),
-                ])
-            }
+            Message::StateDatabaseChanged => self.reread_user_preferences_command(),
             Message::StoredUserPreferencesRead(read) => self.accept_stored_user_preferences(read),
-            Message::ForeignTaskReleased(stored_task_id, generation, outcome) => {
-                if let Err(error) = outcome {
-                    self.show_global_error(error);
-                }
-                if let Some(error) = self
-                    .operation_queue
-                    .accept_foreign_task_release(stored_task_id, generation)
-                {
-                    self.show_global_error(error);
-                }
-                self.launch_ready_driver()
-            }
-            Message::FileOperationPersistenceFinished(outcome) => Task::batch([
-                self.accept_file_operation_persistence_finished(outcome),
-                // 写库回执给可恢复任务配上存储 id，它此刻才具备启动条件。
-                self.launch_ready_driver(),
-            ]),
             Message::OperationProgressAnimationTick => {
                 self.operation_progress_animation_frame =
                     self.operation_progress_animation_frame.wrapping_add(1);
@@ -225,14 +193,11 @@ impl FileBrowser {
             }
             Message::FileOperationPauseToggled(task_id) => {
                 self.operation_queue.toggle_pause(task_id);
-                self.continue_file_operation_persistence()
+                Task::none()
             }
             Message::FileOperationCancelRequested(task_id) => {
                 self.operation_queue.cancel(task_id);
-                Task::batch([
-                    self.continue_file_operation_persistence(),
-                    self.launch_ready_driver(),
-                ])
+                Task::none()
             }
             Message::FileOperationDetailsCopyRequested(task_id) => self
                 .operation_queue
@@ -244,12 +209,12 @@ impl FileBrowser {
                 .unwrap_or_else(Task::none),
             Message::FileOperationClearRequested(task_id) => {
                 self.operation_queue.clear_terminal_task(task_id);
-                self.continue_file_operation_persistence()
+                Task::none()
             }
             Message::FileOperationClearFinishedRequested => {
                 self.operation_queue.clear_terminal_tasks();
                 self.transfer_tasks.clear_finished();
-                self.continue_file_operation_persistence()
+                Task::none()
             }
             Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),
             Message::EntryTagsFound => Task::none(),

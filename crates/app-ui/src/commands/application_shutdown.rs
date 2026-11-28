@@ -18,15 +18,13 @@ pub(crate) fn commit_application_shutdown_command(
                 None => None,
             };
             let Some(database) = database else {
-                if shutdown.interrupted_recoverable_tasks.is_empty()
-                    && matches!(
-                        shutdown.browser_session,
-                        bennu_state::StoredBrowserSessionShutdown::Skip
-                    )
-                {
+                if matches!(
+                    shutdown.browser_session,
+                    bennu_state::StoredBrowserSessionShutdown::Skip
+                ) {
                     return Ok(());
                 }
-                return Err("operation store is unavailable during application shutdown".to_owned());
+                return Err("state database is unavailable during application shutdown".to_owned());
             };
             tokio::task::spawn_blocking(move || database.commit_application_shutdown(shutdown))
                 .await

@@ -77,10 +77,6 @@ async fn a_failing_step_stops_the_rest_and_keeps_what_was_done() {
     std::fs::create_dir(root.join("a")).unwrap();
     std::fs::write(root.join("a/blocked"), b"file").unwrap();
     let mut browser = browser_in(&root);
-    file_operations::test_persistence::attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(root.join("state.sqlite")).unwrap(),
-    );
 
     let start = browser.start_action_run(
         action(vec![
@@ -110,10 +106,6 @@ async fn moving_into_an_existing_folder_never_overwrites_and_selects_results_her
     std::fs::create_dir(inbox.join("incoming")).unwrap();
     std::fs::write(&note, b"new").unwrap();
     let mut browser = browser_in(&inbox);
-    file_operations::test_persistence::attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(root.join("state.sqlite")).unwrap(),
-    );
 
     let start =
         browser.start_action_run(action(vec![move_to(inbox.to_str().unwrap())]), vec![note]);
@@ -134,10 +126,6 @@ async fn copying_into_a_new_folder_copies_into_the_folder_actually_made() {
     let note = root.join("note.txt");
     std::fs::write(&note, b"hello").unwrap();
     let mut browser = browser_in(&root);
-    file_operations::test_persistence::attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(root.join("state.sqlite")).unwrap(),
-    );
 
     let start = browser.start_action_run(
         action(vec![ActionStep::CopyTo(

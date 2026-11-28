@@ -283,9 +283,7 @@ impl FileBrowser {
     }
 
     fn command_output_store(&self) -> Option<CommandOutputStore> {
-        self.operation_queue
-            .state_database()
-            .map(CommandOutputStore::from)
+        self.state_database.clone().map(CommandOutputStore::from)
     }
 
     /// Ctrl+Enter（命令模式）：关框，打开终端面板，把命令打进去。选中项不传：终端里自己写路径。

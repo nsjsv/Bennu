@@ -15,7 +15,6 @@ use crate::model::{
 };
 use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use file_operations::test_persistence::{attach_store, enqueue_persisted};
 use file_operations::{
     CompletedTransfer, FileOperationCompletion, FileOperationHistoryEligibility,
     FileOperationOutcome,
@@ -330,12 +329,6 @@ fn duplicate_selected_enqueues_in_place_copies_for_whole_selection() {
     let report = PathBuf::from("/workspace/report.pdf");
     let notes = PathBuf::from("/workspace/notes");
     let mut browser = browser_with_entries(&[report.clone(), notes.clone()]);
-    // 副本走复制管线,恢复日志需要任务存储。
-    let state_directory = tempfile::tempdir().unwrap();
-    attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(state_directory.path().join("state.sqlite")).unwrap(),
-    );
 
     drop(browser.duplicate_selected());
 
@@ -360,18 +353,13 @@ fn duplicate_completion_selects_the_copies_actually_created() {
     let report = PathBuf::from("/workspace/report.pdf");
     let notes = PathBuf::from("/workspace/notes");
     let mut browser = browser_with_entries(&[report.clone(), notes.clone()]);
-    let state_directory = tempfile::tempdir().unwrap();
-    attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(state_directory.path().join("state.sqlite")).unwrap(),
-    );
     let duplicate = QueuedFileOperation::Duplicate {
         transfers: vec![
             QueuedTransfer::new(report.clone(), PathBuf::from("/workspace/report副本.pdf")),
             QueuedTransfer::new(notes.clone(), PathBuf::from("/workspace/notes副本")),
         ],
     };
-    let task_id = enqueue_persisted(&mut browser.operation_queue, duplicate);
+    let task_id = browser.operation_queue.enqueue(duplicate);
     // 首选名已被占用，引擎续编号后的实际副本。
     let first_copy = PathBuf::from("/workspace/report副本 2.pdf");
     let second_copy = PathBuf::from("/workspace/notes副本 2");

@@ -1,31 +1,26 @@
-//! 复制后没能保留的元数据摘要:从元数据恢复一路带到传输检查点和任务完成提示。
+//! 复制后没能保留的元数据摘要:从元数据恢复一路带到任务完成提示。
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-/// 摘要要写进每条传输检查点 JSON。大目录(例如复制到 U 盘时每个文件的权限都
-/// 设不上)不能让检查点无限增长,所以只保留受影响条目总数和前几条样本;
-/// 界面最多也只展示这么多条。
+/// 大目录(例如复制到 U 盘时每个文件的权限都设不上)不能让摘要无限增长,所以只保留
+/// 受影响条目总数和前几条样本;界面最多也只展示这么多条。
 pub const METADATA_LOSS_SAMPLE_LIMIT: usize = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MetadataKind {
     Permissions,
     ExtendedAttributes,
     AccessControlList,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataLossSample {
-    #[serde(with = "super::recoverable_transfer::path_codec")]
     pub path: PathBuf,
     pub kinds: BTreeSet<MetadataKind>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MetadataLossSummary {
     pub affected_entries: u64,
     pub samples: Vec<MetadataLossSample>,

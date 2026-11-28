@@ -41,7 +41,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Move the selected items to the trash", "把选中的项移到回收站"),
     ("Run %1", "执行 %1"),
     ("%1 · %2 (%3/%4)", "%1 · %2（%3/%4）"),
-    ("The task was interrupted", "任务被中断了"),
     ("There is nothing left to work on", "没有可以处理的项了"),
     ("None of the items fit this step (%1)", "没有能交给这一步的项（%1）"),
     ("%1: cannot be converted", "%1：不能转换"),

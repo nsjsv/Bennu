@@ -251,24 +251,3 @@ fn presses_during_a_replay_wait_their_turn() {
         "the second press starts only after the first entry is done: {operation:?}"
     );
 }
-
-/// 队列拒收：这条原样回到撤销栈，原因交给界面报出来。
-#[test]
-fn a_rejected_replay_puts_the_entry_back() {
-    let mut history = FileOperationHistory::new();
-    history
-        .undo_stack
-        .push(entry(FileOperationHistoryItem::Move {
-            transfers: vec![transfer("/a", "/b")],
-        }));
-
-    let rejection = history.request(HistoryDirection::Undo, &mut |_| {
-        FileOperationEnqueueOutcome::Rejected {
-            error: "storage is unavailable".to_owned(),
-        }
-    });
-
-    assert_eq!(rejection.as_deref(), Some("storage is unavailable"));
-    assert_eq!(history.undo_depth(), 1);
-    assert!(history.replay.is_none());
-}

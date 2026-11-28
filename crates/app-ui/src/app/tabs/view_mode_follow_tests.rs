@@ -11,7 +11,6 @@ use crate::model::{
     ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, IconGridExpansionAnchor,
     IconGridExpansionContext, IconGridExpansionSessionId, IconGridExpansionState, NavigationMode,
 };
-use file_operations::test_persistence::queued_task_id;
 use file_operations::QueuedFileOperation;
 use file_operations::{FileOperationCompletion, FileOperationOutcome};
 
@@ -53,7 +52,7 @@ fn finish_queued_rename(browser: &mut FileBrowser, from: PathBuf, to: PathBuf) {
         path: from.clone(),
         new_name: to.file_name().expect("rename target name").to_os_string(),
     };
-    let task_id = queued_task_id(browser.operation_queue.enqueue(rename));
+    let task_id = browser.operation_queue.enqueue(rename);
     drop(browser.accept_file_operation_finished(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Rename { from, to }),

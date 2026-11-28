@@ -1,16 +1,13 @@
-//! 关闭程序时的一次性提交：任务收尾、设置与浏览会话落在同一个事务里。
-//! 它跨越三类存储，所以挂在共用的 `StateDatabase` 上，而不属于其中任何一类。
+//! 关闭程序时的一次性提交：设置与浏览会话落在同一个事务里。
+//! 它跨越两类存储，所以挂在共用的 `StateDatabase` 上，而不属于其中任何一类。
 
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 use serde::Serialize;
 
 use crate::browser_session::upsert_browser_session;
-use crate::database::{current_time_ms, StateDatabase};
+use crate::database::StateDatabase;
 use crate::preferences_payload::{write_user_preferences, PreferencesChange};
-use crate::{
-    StoreError, StoreResult, StoredBrowserSession, StoredInterruptedRecoverableTask,
-    StoredTaskStatus,
-};
+use crate::{StoreResult, StoredBrowserSession};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoredBrowserSessionShutdown {
@@ -23,7 +20,6 @@ pub enum StoredBrowserSessionShutdown {
 pub struct StoredApplicationShutdown<T> {
     pub browser_session: StoredBrowserSessionShutdown,
     pub user_preferences: Option<PreferencesChange<T>>,
-    pub interrupted_recoverable_tasks: Vec<StoredInterruptedRecoverableTask>,
 }
 
 impl StateDatabase {
@@ -34,7 +30,6 @@ impl StateDatabase {
         let StoredApplicationShutdown {
             browser_session,
             user_preferences,
-            interrupted_recoverable_tasks,
         } = shutdown;
         let browser_session_json = match &browser_session {
             StoredBrowserSessionShutdown::Skip => None,
@@ -42,35 +37,6 @@ impl StateDatabase {
         };
         let mut connection = self.write();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-        for task in interrupted_recoverable_tasks {
-            if !matches!(
-                task.status,
-                StoredTaskStatus::RecoveryPending | StoredTaskStatus::Canceling
-            ) || !task_has_recovery_rows(&transaction, task.task_id)?
-            {
-                return Err(StoreError::InvalidRecoverableOperation(
-                    "shutdown recoverable task has no preserved recovery state",
-                ));
-            }
-            let updated = transaction.execute(
-                "UPDATE task_queue
-                 SET status = ?1, progress_fraction = ?2, error = ?3, updated_at_ms = ?4
-                 WHERE id = ?5",
-                params![
-                    task.status.as_str(),
-                    task.progress.fraction,
-                    task.error,
-                    current_time_ms(),
-                    task.task_id
-                ],
-            )?;
-            if updated != 1 {
-                return Err(StoreError::InvalidRecoverableOperation(
-                    "shutdown recoverable task row is missing",
-                ));
-            }
-        }
 
         if let Some(change) = &user_preferences {
             write_user_preferences(&transaction, self.path(), change)?;
@@ -81,20 +47,4 @@ impl StateDatabase {
         transaction.commit()?;
         Ok(())
     }
-}
-
-fn task_has_recovery_rows(
-    transaction: &rusqlite::Transaction<'_>,
-    task_id: u64,
-) -> StoreResult<bool> {
-    let has_rows = transaction.query_row(
-        "SELECT
-            EXISTS(SELECT 1 FROM transfer_journal WHERE task_id = ?1)
-            OR EXISTS(SELECT 1 FROM transfer_manifest WHERE task_id = ?1)
-            OR EXISTS(SELECT 1 FROM transfer_replacement_manifest WHERE task_id = ?1)
-            OR EXISTS(SELECT 1 FROM transfer_merge_completion WHERE task_id = ?1)",
-        params![task_id],
-        |row| row.get::<_, bool>(0),
-    )?;
-    Ok(has_rows)
 }

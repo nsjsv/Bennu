@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bennu_state::{BrowserSessionStore, StateDatabase, TaskQueueStore, UserSettingsStore};
+use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use desktop_linux::{
     open_path_with_application, open_path_with_terminal_emulator, open_terminal_at_directory,
     open_url, open_with_applications, read_desktop_clipboard, write_file_clipboard,
@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::config;
 use crate::model::{
-    AddressSuggestionRequest, LandingFolder, LoadedOperationStore, Message, PendingOperation,
+    AddressSuggestionRequest, LandingFolder, LoadedStateDatabase, Message, PendingOperation,
     SidebarLocation, StartupEnvironment, StartupSessionPlanRequest, TransferConflictMode,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
@@ -52,8 +52,6 @@ mod directory_metadata;
 pub(crate) use directory_metadata::load_directory_metadata_command;
 mod file_operation_driver;
 pub(crate) use file_operation_driver::file_operation_driver_task;
-mod file_operation_persistence;
-pub(crate) use file_operation_persistence::file_operation_persistence_command;
 mod desktop_notifications;
 pub(crate) use desktop_notifications::publish_desktop_notification_command;
 mod list_directory_summary;
@@ -123,13 +121,13 @@ pub(crate) fn sidebar_locations_command(
     )
 }
 
-pub(crate) fn operation_store_command(
+pub(crate) fn state_database_command(
     path: PathBuf,
     startup_session_request: Option<StartupSessionPlanRequest>,
 ) -> Task<Message> {
     Task::perform(
-        load_operation_store(path, startup_session_request),
-        Message::OperationStoreLoaded,
+        load_state_database(path, startup_session_request),
+        Message::StateDatabaseLoaded,
     )
 }
 
@@ -576,10 +574,10 @@ fn settings_after_load_crash(error: &str) -> LoadedStartupSettings {
     }
 }
 
-async fn load_operation_store(
+async fn load_state_database(
     path: PathBuf,
     startup_session_request: Option<StartupSessionPlanRequest>,
-) -> Result<LoadedOperationStore, String> {
+) -> Result<LoadedStateDatabase, String> {
     let store_outcome = tokio::task::spawn_blocking(move || {
         let database = StateDatabase::open(path)?;
         let saved_session = browser_session::read_saved_browser_session(
@@ -598,8 +596,8 @@ async fn load_operation_store(
             .map(|width| width as f32);
         let classified_startup_session = startup_session_request
             .map(|request| startup_paths::classify_startup_session(request, saved_session));
-        Ok::<LoadedOperationStore, bennu_state::StoreError>(LoadedOperationStore {
-            task_queue_store: TaskQueueStore::from(database),
+        Ok::<LoadedStateDatabase, bennu_state::StoreError>(LoadedStateDatabase {
+            database,
             column_width_overrides,
             column_width_reference_content_width,
             classified_startup_session,

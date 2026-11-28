@@ -36,10 +36,6 @@ async fn an_undone_persisted_move_can_be_redone() {
     std::fs::create_dir(&target_folder).unwrap();
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.system_focused_window = Some(iced::window::Id::unique());
-    file_operations::test_persistence::attach_store(
-        &mut browser.operation_queue,
-        bennu_state::TaskQueueStore::new(root.join("state.sqlite")).unwrap(),
-    );
 
     let move_task = browser.enqueue_file_operation(file_operations::QueuedFileOperation::Move {
         transfers: vec![file_operations::QueuedTransfer::new(

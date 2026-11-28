@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortField};
-use file_operations::test_persistence::{attach_store, enqueue_persisted};
 
 use super::FileBrowser;
 use crate::config;
@@ -211,22 +210,16 @@ fn every_input_change_lays_out_again() {
                     PathBuf::from("/workspace/incoming.txt"),
                 );
                 transfer.conflict_strategy = file_core::TransferConflictStrategy::Fail;
-                enqueue_persisted(
-                    &mut browser.operation_queue,
-                    file_operations::QueuedFileOperation::Copy {
+                browser
+                    .operation_queue
+                    .enqueue(file_operations::QueuedFileOperation::Copy {
                         transfers: vec![transfer],
-                    },
-                );
+                    });
             }),
         ),
     ];
     for (input, change) in cases {
-        let storage = tempfile::tempdir().unwrap();
         let mut browser = browser();
-        attach_store(
-            &mut browser.operation_queue,
-            bennu_state::TaskQueueStore::new(storage.path().join("state.sqlite")).unwrap(),
-        );
         let before = layout(&browser);
 
         change(&mut browser);

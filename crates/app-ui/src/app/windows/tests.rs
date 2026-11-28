@@ -1,4 +1,4 @@
-use bennu_state::{BrowserSessionStore, TaskQueueStore, UserSettingsStore};
+use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use iced::futures::StreamExt;
 use iced::Task;
 use iced_runtime::Action;
@@ -11,7 +11,7 @@ use super::*;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, LoadedOperationStore, Message, PreviewContent, PreviewMessage, PreviewSize,
+    BrowserViewMode, LoadedStateDatabase, Message, PreviewContent, PreviewMessage, PreviewSize,
     PreviewState, PreviewWindowProfile, SettingsCategory, SettingsSubpage, WindowFrameState,
 };
 use bennu_preview::animated_image_preview::{
@@ -20,7 +20,6 @@ use bennu_preview::animated_image_preview::{
 use bennu_preview::engine::preview_window_settings;
 use bennu_preview::preview::PreviewBottomControlsState;
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
-use file_operations::test_persistence::enqueue_persisted;
 use file_operations::FileOperationCompletion;
 use file_operations::{QueuedFileOperation, QueuedTransfer};
 
@@ -169,33 +168,26 @@ fn assert_close(actual: f32, expected: f32) {
     );
 }
 
-/// 文件操作写库回执像运行时一样立即交回 `update`;其余输出只记录,
-/// 由测试逐条发送,以便断言关机每一步。
+/// 关机各步的输出只记录，由测试逐条发送，以便断言每一步。
 async fn shutdown_actions(
     browser: &mut FileBrowser,
     start: impl FnOnce(&mut FileBrowser) -> Task<Message>,
 ) -> Vec<ShutdownAction> {
-    let mut pending = vec![start(browser)];
     let mut actions = Vec::new();
-    while let Some(task) = pending.pop() {
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
-            continue;
-        };
-        while let Some(action) = stream.next().await {
-            match action {
-                Action::Window(iced_runtime::window::Action::Close(window)) => {
-                    actions.push(ShutdownAction::WindowClosed(window));
-                }
-                Action::Output(Message::ApplicationShutdownPersisted(result)) => {
-                    assert_eq!(result, Ok(()));
-                    actions.push(ShutdownAction::PersistenceFinished);
-                }
-                Action::Output(message @ Message::FileOperationPersistenceFinished(_)) => {
-                    pending.push(browser.update(message));
-                }
-                Action::Exit => actions.push(ShutdownAction::Exit),
-                _ => {}
+    let Some(mut stream) = iced_runtime::task::into_stream(start(browser)) else {
+        return actions;
+    };
+    while let Some(action) = stream.next().await {
+        match action {
+            Action::Window(iced_runtime::window::Action::Close(window)) => {
+                actions.push(ShutdownAction::WindowClosed(window));
             }
+            Action::Output(Message::ApplicationShutdownPersisted(result)) => {
+                assert_eq!(result, Ok(()));
+                actions.push(ShutdownAction::PersistenceFinished);
+            }
+            Action::Exit => actions.push(ShutdownAction::Exit),
+            _ => {}
         }
     }
     actions
@@ -840,18 +832,18 @@ async fn close_command_completion_is_a_bounded_missing_event_fallback() {
 async fn shutdown_waits_for_old_preferences_save_then_commits_latest_search_history() {
     let temp_dir = tempfile::tempdir().expect("create temp dir");
     let store =
-        TaskQueueStore::new(temp_dir.path().join("state.sqlite")).expect("create state store");
+        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
     let mut old_preferences = config::default_user_config().user_preferences().to_stored();
     old_preferences.search_history = vec!["old".to_owned()];
-    UserSettingsStore::from(store.database().clone())
+    UserSettingsStore::from(store.clone())
         .save_user_preferences(&bennu_state::PreferencesChange {
             seen: config::default_user_config().user_preferences().to_stored(),
             current: old_preferences,
         })
         .expect("store old preferences");
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.accept_operation_store(Ok(LoadedOperationStore {
-        task_queue_store: store.clone(),
+    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
+        database: store.clone(),
         column_width_overrides: HashMap::new(),
         column_width_reference_content_width: None,
         classified_startup_session: None,
@@ -876,7 +868,7 @@ async fn shutdown_waits_for_old_preferences_save_then_commits_latest_search_hist
         vec![ShutdownAction::PersistenceFinished]
     );
     assert_eq!(
-        UserSettingsStore::from(store.database().clone())
+        UserSettingsStore::from(store.clone())
             .read_user_preferences(&config::StoredUserPreferences::default())
             .unwrap()
             .unwrap()
@@ -890,13 +882,13 @@ async fn shutdown_waits_for_old_preferences_save_then_commits_latest_search_hist
 async fn final_shutdown_session_waits_for_an_older_save_outcome() {
     let temp_dir = tempfile::tempdir().expect("create temp dir");
     let store =
-        TaskQueueStore::new(temp_dir.path().join("state.sqlite")).expect("create state store");
+        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
     let mut user_config = config::default_user_config();
     user_config.startup_location_policy = config::StartupLocationPolicy::PreviousSession;
     user_config.save_view_state = true;
     let (mut browser, _) = FileBrowser::new(user_config);
-    drop(browser.accept_operation_store(Ok(LoadedOperationStore {
-        task_queue_store: store.clone(),
+    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
+        database: store.clone(),
         column_width_overrides: HashMap::new(),
         column_width_reference_content_width: None,
         classified_startup_session: None,
@@ -922,7 +914,7 @@ async fn final_shutdown_session_waits_for_an_older_save_outcome() {
     })
     .await;
     assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-    let stored = BrowserSessionStore::from(store.database().clone())
+    let stored = BrowserSessionStore::from(store.clone())
         .read_browser_session()
         .unwrap()
         .unwrap();
@@ -933,120 +925,60 @@ async fn final_shutdown_session_waits_for_an_older_save_outcome() {
     assert_eq!(path.to_path_buf(), final_directory);
 }
 
+/// 关窗口时还在跑的任务在后台做完：窗口立刻关，等所有任务都结束才提交一次、退出。
 #[tokio::test(flavor = "multi_thread")]
-async fn recoverable_runner_ack_precedes_one_shutdown_transaction_and_exit() {
+async fn closing_the_window_lets_running_tasks_finish_before_the_shutdown_commit() {
     let temp_dir = tempfile::tempdir().expect("create temp dir");
     let store =
-        TaskQueueStore::new(temp_dir.path().join("state.sqlite")).expect("create state store");
+        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.accept_operation_store(Ok(LoadedOperationStore {
-        task_queue_store: store.clone(),
+    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
+        database: store.clone(),
         column_width_overrides: HashMap::new(),
         column_width_reference_content_width: None,
         classified_startup_session: None,
     })));
-    let task_id = enqueue_persisted(
-        &mut browser.operation_queue,
-        QueuedFileOperation::Copy {
-            transfers: vec![QueuedTransfer::new(
-                temp_dir.path().join("source"),
-                temp_dir.path().join("target"),
-            )],
-        },
-    );
+    let copy = |name: &str| QueuedFileOperation::Copy {
+        transfers: vec![QueuedTransfer::new(
+            temp_dir.path().join(name),
+            temp_dir.path().join("target").join(name),
+        )],
+    };
+    let first = browser.operation_queue.enqueue(copy("first"));
+    let second = browser.operation_queue.enqueue(copy("second"));
 
     let initial = shutdown_actions(&mut browser, |browser| {
         browser.close_auxiliary_window(browser.main_window)
     })
     .await;
-    let stored_task_id = browser.operation_queue.tasks()[0].stored_id.unwrap();
     assert!(initial.contains(&ShutdownAction::WindowClosed(browser.main_window)));
-    assert!(!initial.contains(&ShutdownAction::PersistenceFinished));
     assert!(shutdown_actions(&mut browser, |browser| browser
         .update(Message::ApplicationWindowClosed(browser.main_window)))
     .await
     .is_empty());
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_task_id)
-        .unwrap()
-        .is_none());
 
-    let persisted = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::FileOperationFinished(
+    // 取消的任务不发通知，测试不碰桌面通知服务；等待只看任务有没有结束。
+    let finish = |task_id| {
+        Message::FileOperationFinished(
             task_id,
-            FileOperationCompletion::RecoveryInterrupted(
-                "application stopping".to_owned(),
-                file_operations::FileOperationOutcome::NoHistory,
-            ),
-        ))
-    })
-    .await;
-    assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-    assert_eq!(
-        store.read_task(stored_task_id).unwrap().unwrap().status,
-        bennu_state::StoredTaskStatus::RecoveryPending
+            FileOperationCompletion::Canceled(file_operations::FileOperationOutcome::NoHistory),
+        )
+    };
+    assert!(
+        shutdown_actions(&mut browser, |browser| browser.update(finish(first)))
+            .await
+            .is_empty()
     );
-    assert!(!store
-        .read_transfer_recovery(stored_task_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_task_id)
-        .unwrap()
-        .is_none());
-
+    assert_eq!(
+        shutdown_actions(&mut browser, |browser| browser.update(finish(second))).await,
+        vec![ShutdownAction::PersistenceFinished]
+    );
     assert_eq!(
         shutdown_actions(&mut browser, |browser| browser
             .update(Message::ApplicationShutdownPersisted(Ok(()))))
         .await,
         vec![ShutdownAction::Exit]
     );
-    assert!(store
-        .try_acquire_recoverable_task_runner(stored_task_id)
-        .unwrap()
-        .is_some());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn terminal_recoverable_completion_is_not_rewritten_as_recovery_pending() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let store =
-        TaskQueueStore::new(temp_dir.path().join("state.sqlite")).expect("create state store");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.accept_operation_store(Ok(LoadedOperationStore {
-        task_queue_store: store.clone(),
-        column_width_overrides: HashMap::new(),
-        column_width_reference_content_width: None,
-        classified_startup_session: None,
-    })));
-    let task_id = enqueue_persisted(
-        &mut browser.operation_queue,
-        QueuedFileOperation::Copy {
-            transfers: vec![QueuedTransfer::new(
-                temp_dir.path().join("source"),
-                temp_dir.path().join("target"),
-            )],
-        },
-    );
-    let stored_task_id = browser.operation_queue.tasks()[0].stored_id.unwrap();
-
-    drop(browser.close_auxiliary_window(browser.main_window));
-    drop(browser.update(Message::ApplicationWindowClosed(browser.main_window)));
-    let persisted = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::FileOperationFinished(
-            task_id,
-            FileOperationCompletion::RecoveryBlocked {
-                error: "manual recovery required".to_owned(),
-                partial_outcome: file_operations::FileOperationOutcome::NoHistory,
-            },
-        ))
-    })
-    .await;
-
-    assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-    // 受阻的恢复是终态：记录删掉，下次启动不再碰它。
-    assert!(store.read_task(stored_task_id).unwrap().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1056,15 +988,15 @@ async fn close_all_windows_saves_browser_session_before_exit() {
     let deepest = root.join("project").join("src");
     fs::create_dir_all(&deepest).expect("create column directory chain");
     let store =
-        TaskQueueStore::new(temp_dir.path().join("state.sqlite")).expect("create state store");
+        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
 
     let mut user_config = config::default_user_config();
     user_config.startup_location_policy = config::StartupLocationPolicy::PreviousSession;
     user_config.save_view_state = user_config.startup_location_policy.saves_view_state();
     user_config.browser_view_mode = BrowserViewMode::Columns;
     let (mut browser, _) = FileBrowser::new(user_config);
-    drop(browser.accept_operation_store(Ok(LoadedOperationStore {
-        task_queue_store: store.clone(),
+    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
+        database: store.clone(),
         column_width_overrides: HashMap::new(),
         column_width_reference_content_width: None,
         classified_startup_session: None,
@@ -1094,7 +1026,7 @@ async fn close_all_windows_saves_browser_session_before_exit() {
     .await;
     assert_eq!(exit, vec![ShutdownAction::Exit]);
 
-    let stored_session = BrowserSessionStore::from(store.database().clone())
+    let stored_session = BrowserSessionStore::from(store.clone())
         .read_browser_session()
         .expect("read browser session")
         .expect("browser session should be stored");

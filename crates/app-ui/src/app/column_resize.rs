@@ -151,7 +151,7 @@ impl FileBrowser {
     }
 
     pub(super) fn persist_column_width_overrides_command(&self) -> Task<Message> {
-        let Some(database) = self.operation_queue.state_database() else {
+        let Some(database) = self.state_database.clone() else {
             return Task::none();
         };
         let reference_content_width = (!self.column_width_overrides.is_empty())

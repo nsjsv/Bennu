@@ -33,11 +33,7 @@ impl FileBrowser {
             self.pending_browser_session_save = false;
             return Task::none();
         }
-        let Some(store) = self
-            .operation_queue
-            .state_database()
-            .map(BrowserSessionStore::from)
-        else {
+        let Some(store) = self.state_database.clone().map(BrowserSessionStore::from) else {
             self.pending_browser_session_save = true;
             return Task::none();
         };
@@ -59,11 +55,7 @@ impl FileBrowser {
             self.pending_browser_session_save = false;
             return Task::none();
         }
-        let Some(store) = self
-            .operation_queue
-            .state_database()
-            .map(BrowserSessionStore::from)
-        else {
+        let Some(store) = self.state_database.clone().map(BrowserSessionStore::from) else {
             return Task::none();
         };
         self.last_browser_session_save = Some(Instant::now());

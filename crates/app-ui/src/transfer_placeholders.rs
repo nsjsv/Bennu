@@ -39,8 +39,8 @@ pub(crate) struct TransferSortOptions {
     pub(crate) directories_first: bool,
 }
 
-/// 收集目标为 `directory` 的未终结传输占位。排队未运行的批次同样出现
-/// (入队即初始化快照);运行中任务由后台逐条目快照整批替换驱动。
+/// 收集目标为 `directory` 的未终结传输占位。复制入队就有（排队中），移动的项在真的复制字节时才有；
+/// 执行器只发变了的项。
 pub(crate) fn transfer_placeholders_for_directory(
     queue: &FileOperationQueue,
     directory: &Path,
@@ -50,7 +50,7 @@ pub(crate) fn transfer_placeholders_for_directory(
         if task.status.is_terminal() {
             continue;
         }
-        for snapshot in &task.transfer_progress {
+        for snapshot in task.transfer_progress.iter().flatten() {
             if snapshot.target.parent() != Some(directory) {
                 continue;
             }
@@ -282,7 +282,6 @@ mod tests {
     use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortField};
 
     use super::*;
-    use file_operations::test_persistence::{attach_store, enqueue_persisted};
 
     fn entry(path: &str, kind: FileKind, len: u64, modified: Option<SystemTime>) -> DirectoryEntry {
         DirectoryEntry::new(
@@ -320,7 +319,7 @@ mod tests {
     #[test]
     fn terminal_tasks_stop_producing_placeholders() {
         let directory = Path::new("/target");
-        let (mut queue, _storage) = placeholder_test_queue();
+        let mut queue = FileOperationQueue::new();
         let running_id = enqueue_transfer(&mut queue, vec![transfer("/target/incoming.txt")]);
         let canceled_id = enqueue_transfer(&mut queue, vec![transfer("/target/canceled.txt")]);
         queue.cancel(canceled_id);
@@ -336,7 +335,7 @@ mod tests {
     #[test]
     fn queued_copy_shows_placeholders_with_unknown_progress() {
         let directory = Path::new("/target");
-        let (mut queue, _storage) = placeholder_test_queue();
+        let mut queue = FileOperationQueue::new();
         enqueue_transfer(
             &mut queue,
             vec![transfer("/target/b.txt"), transfer("/target/a.txt")],
@@ -353,7 +352,7 @@ mod tests {
     #[test]
     fn move_task_without_transfer_progress_stays_empty() {
         let directory = Path::new("/target");
-        let (mut queue, _storage) = placeholder_test_queue();
+        let mut queue = FileOperationQueue::new();
         enqueue_move(&mut queue, vec![transfer("/target/renamed.txt")]);
 
         // 同盘 move 的占位初值为空:rename 路径无字节进度,永不出现占位。
@@ -362,10 +361,12 @@ mod tests {
 
     #[test]
     fn running_snapshot_progress_maps_to_ring_fraction_and_completion() {
-        use file_operations::{TransferEntrySnapshot, TransferEntrySnapshotState};
+        use file_operations::{
+            TransferEntryChange, TransferEntrySnapshot, TransferEntrySnapshotState,
+        };
 
         let directory = Path::new("/target");
-        let (mut queue, _storage) = placeholder_test_queue();
+        let mut queue = FileOperationQueue::new();
         let task_id = enqueue_transfer(&mut queue, vec![transfer("/target/incoming.txt")]);
         queue.update_progress(
             task_id,
@@ -375,12 +376,15 @@ mod tests {
                 completed_items: 0,
                 total_items: Some(1),
             },
-            vec![TransferEntrySnapshot {
-                target: PathBuf::from("/target/incoming.txt"),
-                is_directory: false,
-                completed_bytes: Some(250),
-                total_bytes: Some(1_000),
-                state: TransferEntrySnapshotState::Active,
+            vec![TransferEntryChange {
+                index: 0,
+                snapshot: TransferEntrySnapshot {
+                    target: PathBuf::from("/target/incoming.txt"),
+                    is_directory: false,
+                    completed_bytes: Some(250),
+                    total_bytes: Some(1_000),
+                    state: TransferEntrySnapshotState::Active,
+                },
             }],
         );
 
@@ -400,12 +404,15 @@ mod tests {
                 completed_items: 1,
                 total_items: Some(1),
             },
-            vec![TransferEntrySnapshot {
-                target: PathBuf::from("/target/incoming.txt"),
-                is_directory: false,
-                completed_bytes: Some(1_000),
-                total_bytes: Some(1_000),
-                state: TransferEntrySnapshotState::Completed,
+            vec![TransferEntryChange {
+                index: 0,
+                snapshot: TransferEntrySnapshot {
+                    target: PathBuf::from("/target/incoming.txt"),
+                    is_directory: false,
+                    completed_bytes: Some(1_000),
+                    total_bytes: Some(1_000),
+                    state: TransferEntrySnapshotState::Completed,
+                },
             }],
         );
         let placeholders = transfer_placeholders_for_directory(&queue, directory);
@@ -414,7 +421,7 @@ mod tests {
 
     #[test]
     fn placeholders_match_only_their_target_directory() {
-        let (mut queue, _storage) = placeholder_test_queue();
+        let mut queue = FileOperationQueue::new();
         enqueue_transfer(&mut queue, vec![transfer("/elsewhere/file.txt")]);
 
         assert!(transfer_placeholders_for_directory(&queue, Path::new("/target")).is_empty());
@@ -719,16 +726,6 @@ mod tests {
         file_operations::QueuedTransfer::new(PathBuf::from("/source"), PathBuf::from(target))
     }
 
-    /// 恢复式传输入队需要任务存储;TempDir 由测试绑定到用例结束。
-    fn placeholder_test_queue() -> (FileOperationQueue, tempfile::TempDir) {
-        let directory = tempfile::tempdir().unwrap();
-        let store =
-            bennu_state::TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-        let mut queue = FileOperationQueue::new();
-        attach_store(&mut queue, store);
-        (queue, directory)
-    }
-
     fn enqueue_transfer(
         queue: &mut FileOperationQueue,
         mut transfers: Vec<file_operations::QueuedTransfer>,
@@ -736,19 +733,13 @@ mod tests {
         for transfer in &mut transfers {
             transfer.conflict_strategy = file_core::TransferConflictStrategy::Fail;
         }
-        enqueue_persisted(
-            queue,
-            file_operations::QueuedFileOperation::Copy { transfers },
-        )
+        queue.enqueue(file_operations::QueuedFileOperation::Copy { transfers })
     }
 
     fn enqueue_move(
         queue: &mut FileOperationQueue,
         transfers: Vec<file_operations::QueuedTransfer>,
     ) -> u64 {
-        enqueue_persisted(
-            queue,
-            file_operations::QueuedFileOperation::Move { transfers },
-        )
+        queue.enqueue(file_operations::QueuedFileOperation::Move { transfers })
     }
 }

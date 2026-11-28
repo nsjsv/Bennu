@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use bennu_state::StoredProgress;
 use file_core::byte_progress::{active_byte_fraction, ACTIVE_PROGRESS_LIMIT};
 
 /// 驱动进度条比例的度量。字节数和项数可以同时存在（文字都显示），
@@ -82,13 +81,6 @@ impl FileOperationProgress {
             .items
             .map(|(completed, total)| (total.unwrap_or(completed), total));
         self.current_file = None;
-    }
-
-    pub fn to_stored(&self) -> StoredProgress {
-        match self.fraction() {
-            Some(fraction) => StoredProgress::with_fraction(fraction as f64),
-            None => StoredProgress::pending(),
-        }
     }
 
     pub fn update(&mut self, update: FileOperationProgressUpdate) {
@@ -197,14 +189,14 @@ pub enum FileOperationProgressUpdate {
     Indeterminate,
 }
 
-/// 单个传入条目的传输快照:占位行的单一事实源,由任务 `transfer_progress`
-/// 全量替换持有,视图渲染时从队列派生,不另建占位状态。
+/// 单个传入条目的传输快照:占位行的单一事实源,存在任务的 `transfer_progress` 里,
+/// 视图渲染时从队列派生,不另建占位状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferEntrySnapshot {
     /// 最终落地路径(含重名序号,入队后不变),`parent()` 用于匹配目标目录。
     pub target: PathBuf,
     pub is_directory: bool,
-    /// `None` 表示未开始或字节数未知(排队中/清单缺失),占位画空环。
+    /// `None` 表示未开始或字节数未知(排队中/数不出来),占位画空环。
     pub completed_bytes: Option<u64>,
     pub total_bytes: Option<u64>,
     pub state: TransferEntrySnapshotState,
@@ -215,4 +207,12 @@ pub enum TransferEntrySnapshotState {
     Queued,
     Active,
     Completed,
+}
+
+/// 占位快照里变了的一项：`index` 是它在任务各项（`QueuedTransfer`）里的位置。
+/// 进度消息只带变了的项——整份快照随每条消息发一遍时，选中 1 万个文件复制一次要搬 119 万条。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferEntryChange {
+    pub index: usize,
+    pub snapshot: TransferEntrySnapshot,
 }

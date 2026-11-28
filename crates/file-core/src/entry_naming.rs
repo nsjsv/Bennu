@@ -5,7 +5,6 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use crate::entry::FileKind;
-use crate::ops::FileObjectKind;
 
 /// 候选序列在首选名之后编号到的最大值。超过后由调用方报告"没有可用名字"，
 /// 不能退回冲突的原名。
@@ -34,15 +33,6 @@ impl From<FileKind> for EntryNameKind {
         match kind {
             FileKind::Directory => Self::Directory,
             FileKind::File | FileKind::Symlink | FileKind::Other => Self::File,
-        }
-    }
-}
-
-impl From<FileObjectKind> for EntryNameKind {
-    fn from(kind: FileObjectKind) -> Self {
-        match kind {
-            FileObjectKind::Directory => Self::Directory,
-            FileObjectKind::RegularFile | FileObjectKind::SymbolicLink => Self::File,
         }
     }
 }
@@ -297,13 +287,5 @@ mod tests {
             EntryNameKind::Directory
         );
         assert_eq!(EntryNameKind::from(FileKind::Symlink), EntryNameKind::File);
-        assert_eq!(
-            EntryNameKind::from(FileObjectKind::Directory),
-            EntryNameKind::Directory
-        );
-        assert_eq!(
-            EntryNameKind::from(FileObjectKind::SymbolicLink),
-            EntryNameKind::File
-        );
     }
 }

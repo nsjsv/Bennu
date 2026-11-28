@@ -5,14 +5,10 @@ use rusqlite::Connection;
 use tempfile::tempdir;
 
 use super::*;
-use crate::{
-    BrowserSessionStore, StoredOperation, StoredPath, StoredTaskStatus, TaskQueueStore,
-    UserSettingsStore,
-};
+use crate::{BrowserSessionStore, UserSettingsStore};
 
 /// 上一版发布时建库用的语句原文。故意不引用 `crate::SCHEMA_SQL`：本测试要证明的是
-/// 新版本打开一个旧版本建出来的库时，除了删掉已不存在的校验模式列不改它的结构，
-/// 也读得出里面的数据（包括没做完的复制留下的日志）。
+/// 新版本打开一个旧版本建出来的库时，设置、会话原样读得出来，任务、日志表（崩溃续传已去掉）被删掉。
 const PREVIOUS_RELEASE_SCHEMA: &str = r#"
 CREATE TABLE task_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,7 +78,7 @@ fn every_open_of_one_file_shares_one_handle() {
 
     let first = StateDatabase::open(&path).unwrap();
     let respelled = StateDatabase::open(directory.path().join("nested/../state.sqlite")).unwrap();
-    let through_a_store = TaskQueueStore::new(&path).unwrap();
+    let through_a_store = UserSettingsStore::new(&path).unwrap();
 
     assert!(Arc::ptr_eq(&first.open, &respelled.open));
     assert!(Arc::ptr_eq(&first.open, &through_a_store.database.open));
@@ -117,44 +113,34 @@ fn the_read_connection_refuses_writes() {
 
     assert!(database
         .read()
-        .execute("DELETE FROM task_queue", [])
+        .execute("DELETE FROM ui_column_view_preferences", [])
         .is_err());
     assert!(database
         .write()
-        .execute("DELETE FROM task_queue", [])
+        .execute("DELETE FROM ui_column_view_preferences", [])
         .is_ok());
 }
 
 #[test]
-fn reading_tasks_is_not_blocked_by_an_open_write_transaction() {
+fn reading_is_not_blocked_by_an_open_write_transaction() {
     let directory = tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    store
-        .insert_claimed_recoverable_transfer_task(&StoredOperation::Copy {
-            transfers: vec![crate::StoredTransfer {
-                source: StoredPath::from_path(std::path::Path::new("/a")),
-                target: StoredPath::from_path(std::path::Path::new("/b")),
-                conflict_strategy: crate::StoredTransferConflictStrategy::Fail,
-            }],
-            recovery_version: Some(crate::TRANSFER_JOURNAL_VERSION),
-        })
-        .expect("insert task");
+    let database = StateDatabase::open(directory.path().join("state.sqlite")).unwrap();
+    let settings = UserSettingsStore::from(database.clone());
 
-    let writer = store.database.write();
+    let writer = database.write();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let (sender, receiver) = mpsc::channel();
-    let reader_store = store.clone();
     std::thread::spawn(move || {
-        let _ = sender.send(reader_store.read_tasks());
+        let _ = sender.send(settings.read_column_widths());
     });
     // 读取与写入共用一把锁时，这里会一直等到超时。
-    let tasks = receiver
+    let widths = receiver
         .recv_timeout(Duration::from_secs(5))
         .expect("a read must not wait for the writer")
         .unwrap();
     writer.execute_batch("ROLLBACK").unwrap();
 
-    assert_eq!(tasks.len(), 1);
+    assert!(widths.is_empty());
 }
 
 #[test]
@@ -212,15 +198,9 @@ fn a_database_from_the_previous_release_opens_unchanged() {
         .unwrap();
 
     let database = StateDatabase::open(&path).unwrap();
-    let store = TaskQueueStore::from(database.clone());
     let settings = UserSettingsStore::from(database.clone());
     let sessions = BrowserSessionStore::from(database);
 
-    // 终态行打开时就删掉；没做完的复制原样留着。
-    let tasks = store.read_tasks().unwrap();
-    assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].id, 8);
-    assert_eq!(tasks[0].status, StoredTaskStatus::Running);
     assert_eq!(settings.read_column_widths().unwrap().get(&0), Some(&222.0));
     assert_eq!(
         settings
@@ -241,21 +221,8 @@ fn a_database_from_the_previous_release_opens_unchanged() {
     assert!(preferences.unreadable.is_none());
     assert_eq!(preferences.preferences["sidebar_width"], 248.0);
     assert_eq!(preferences.preferences["show_hidden_files"], true);
-    // 旧库缺的表由新版本补上，已有的表一张不动。
-    assert!(table_exists(&previous, "transfer_manifest"));
-    assert!(table_exists(&previous, "transfer_journal"));
-    let journal = store.read_transfer_recovery(8).unwrap().journal_entries;
-    assert_eq!(journal.len(), 1);
-    assert_eq!(
-        journal[0].source,
-        StoredPath::from_path(std::path::Path::new("/a"))
-    );
-    let verification_columns: i64 = previous
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('transfer_journal') WHERE name = 'verification'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(verification_columns, 0);
+    // 任务、日志表连同没做完的任务删掉，不再接着做。
+    for retired in ["task_queue", "transfer_journal", "transfer_manifest"] {
+        assert!(!table_exists(&previous, retired), "{retired}");
+    }
 }

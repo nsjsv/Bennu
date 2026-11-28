@@ -161,12 +161,7 @@ pub(crate) fn record_directory_metadata_resolution(
     );
 }
 
-pub(crate) fn record_application_shutdown_plan(
-    waiting_operation_count: usize,
-    stopping_signal_count: usize,
-    journal_read_count: usize,
-    interrupted_recoverable_count: usize,
-) {
+pub(crate) fn record_application_shutdown_plan(waiting_operation_count: usize) {
     if current_trace().is_none() {
         return;
     }
@@ -174,9 +169,6 @@ pub(crate) fn record_application_shutdown_plan(
         target: "app_ui::startup",
         event = "application_shutdown_plan",
         waiting_operation_count,
-        stopping_signal_count,
-        journal_read_count,
-        interrupted_recoverable_count,
         "application shutdown plan captured"
     );
 }

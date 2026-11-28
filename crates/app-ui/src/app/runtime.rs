@@ -8,7 +8,6 @@ use desktop_linux::{
     X11DndController, X11DndEvent, X11DndWindowHandle,
 };
 use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
-use file_operations::ForeignTaskWait;
 use iced::futures::SinkExt;
 use iced::Subscription;
 
@@ -232,7 +231,7 @@ fn known_tags_stream() -> impl iced::futures::Stream<Item = Message> + 'static {
 }
 
 /// 状态库（含 WAL、回滚日志）有写入时报一次；开始监视时先报一次，补上监视建立之前
-/// 别的进程已经写下的任务与设置。
+/// 别的进程已经写下的设置。
 pub(super) fn state_database_subscription(database_path: PathBuf) -> Subscription<Message> {
     Subscription::run_with(database_path, state_database_stream)
 }
@@ -265,17 +264,17 @@ fn state_database_stream(
             }
             Err(error) => tracing::warn!(
                 target: "app_ui::file_operations",
-                event = "operation_store_watch_unavailable",
+                event = "state_database_watch_unavailable",
                 path = %directory.display(),
                 %error,
-                "tasks left by other Bennu processes will be adopted at the next start"
+                "settings changed by other Bennu processes are picked up at the next start"
             ),
         }
         iced::futures::future::pending().await
     })
 }
 
-/// 同目录里还有本进程自己建的任务锁文件，那些变化与别的进程的任务无关。
+/// 同目录里还有别的文件（LocalSend 的锁、搜索索引），它们的变化与设置无关。
 fn change_touches_database(change: &ResolvedEntryChange, database_name: &OsStr) -> bool {
     let is_database_file = |path: &Path| {
         path.file_name().is_some_and(|name| {
@@ -297,43 +296,6 @@ fn change_touches_database(change: &ResolvedEntryChange, database_name: &OsStr) 
         }
         ResolvedEntryChange::RescanRequired => true,
     }
-}
-
-/// 阻塞等一条外来任务的锁被放手。等待放在独立线程里，而不是 tokio 的阻塞线程池：
-/// 持锁进程可能一直不退出，阻塞线程池会在运行时关闭时等它，拖住 Bennu 退出。
-pub(super) fn foreign_task_wait_subscription(wait: ForeignTaskWait) -> Subscription<Message> {
-    Subscription::run_with(wait, foreign_task_wait_stream)
-}
-
-fn foreign_task_wait_stream(
-    wait: &ForeignTaskWait,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
-    let wait = wait.clone();
-    iced::stream::channel(1, async move |mut output| {
-        let (released, release) = tokio::sync::oneshot::channel();
-        let waiter = wait.clone();
-        let spawned = std::thread::Builder::new()
-            .name("foreign-task-wait".to_owned())
-            .spawn(move || {
-                let _ = released.send(waiter.wait_for_release());
-            });
-        let outcome = match spawned {
-            Ok(_) => release
-                .await
-                .unwrap_or_else(|_| Err("foreign task wait stopped".to_owned())),
-            Err(error) => Err(format!(
-                "could not start waiting for a foreign task: {error}"
-            )),
-        };
-        let _ = output
-            .send(Message::ForeignTaskReleased(
-                wait.stored_task_id,
-                wait.generation,
-                outcome,
-            ))
-            .await;
-        iced::futures::future::pending().await
-    })
 }
 
 pub(super) fn matugen_colors_subscription(path: PathBuf) -> Subscription<Message> {

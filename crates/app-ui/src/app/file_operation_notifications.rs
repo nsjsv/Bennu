@@ -54,11 +54,7 @@ impl FileBrowser {
             }
             FileOperationTerminalStatus::Failed => {
                 let error = match completion {
-                    FileOperationCompletion::Failed { error, .. }
-                    | FileOperationCompletion::RecoveryInterrupted(error, _)
-                    | FileOperationCompletion::RecoveryBlocked { error, .. } => {
-                        Cow::Borrowed(error.as_str())
-                    }
+                    FileOperationCompletion::Failed { error, .. } => Cow::Borrowed(error.as_str()),
                     FileOperationCompletion::RenameRejected { reason, .. } => {
                         Cow::Owned(reason.message(self.active_language()))
                     }

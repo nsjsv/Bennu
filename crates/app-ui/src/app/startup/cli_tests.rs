@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bennu_state::TaskQueueStore;
+use bennu_state::StateDatabase;
 use tempfile::TempDir;
 
 use super::FileBrowser;
@@ -14,7 +14,7 @@ use crate::model::BrowserLocation;
 use crate::model::{
     BrowserPaneId, BrowserPaneLayout, BrowserPaneSession, BrowserSessionSnapshot,
     BrowserTabSession, BrowserViewMode, ClassifiedStartupSession, ColumnBrowserViewport,
-    LoadedOperationStore, StartupEnvironment, StartupSessionPlanRequest, StartupSessionSource,
+    LoadedStateDatabase, StartupEnvironment, StartupSessionPlanRequest, StartupSessionSource,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 
@@ -60,9 +60,9 @@ fn explicit_launch_request(
 fn loaded_store(
     root: &TempDir,
     classified_startup_session: Option<ClassifiedStartupSession>,
-) -> LoadedOperationStore {
-    LoadedOperationStore {
-        task_queue_store: TaskQueueStore::new(root.path().join("state.sqlite"))
+) -> LoadedStateDatabase {
+    LoadedStateDatabase {
+        database: StateDatabase::open(root.path().join("state.sqlite"))
             .expect("create operation store"),
         column_width_overrides: HashMap::new(),
         column_width_reference_content_width: None,
@@ -148,7 +148,7 @@ fn explicit_workspace_replaces_previous_session_without_persisting_it() {
             active: BrowserPaneId::PRIMARY,
         },
     };
-    drop(browser.accept_operation_store(Ok(loaded_store(
+    drop(browser.accept_state_database(Ok(loaded_store(
         &temp_dir,
         Some(classify_previous_session(home, old_snapshot)),
     ))));

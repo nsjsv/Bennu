@@ -62,7 +62,7 @@ impl FileBrowser {
         } else {
             StoredBrowserSessionShutdown::Skip
         };
-        let store = self.operation_queue.state_database();
+        let store = self.state_database.clone();
         let user_preferences_need_final_commit = store.is_some()
             || self.user_preferences_save_in_flight
             || self.pending_user_preferences_save.is_some();
@@ -76,13 +76,10 @@ impl FileBrowser {
                     current: self.user_config.user_preferences(),
                 })
             });
-        let disposition = self.operation_queue.begin_application_shutdown();
-        startup_trace::record_application_shutdown_plan(
-            disposition.waiting_for_operation_ids.len(),
-            disposition.stopping_signal_count,
-            disposition.journal_read_count,
-            disposition.interrupted_recoverable_tasks.len(),
-        );
+        // 还没做完的任务（复制、移动……）在后台做完再退出，窗口照关：用户关窗口是不想看了，
+        // 不是想丢掉做了一半的复制。每个做完照常发桌面通知。
+        let waiting_for_operation_ids = self.operation_queue.active_task_ids();
+        startup_trace::record_application_shutdown_plan(waiting_for_operation_ids.len());
         startup_trace::mark("shutdown_state_captured");
 
         self.cancel_work_for_application_shutdown();
@@ -103,7 +100,6 @@ impl FileBrowser {
         startup_trace::mark("window_close_dispatched");
         startup_trace::mark("shutdown_operation_quiescence_requested");
 
-        let waiting_for_operation_ids = disposition.waiting_for_operation_ids;
         let waiting_is_empty = waiting_for_operation_ids.is_empty();
         let pending_windows_are_empty = pending_window_ids.is_empty();
         self.application_shutdown_phase =
@@ -113,7 +109,6 @@ impl FileBrowser {
                 commit: Some(StoredApplicationShutdown {
                     browser_session,
                     user_preferences,
-                    interrupted_recoverable_tasks: disposition.interrupted_recoverable_tasks,
                 }),
                 persistence_started: false,
                 pending_window_ids,
@@ -204,53 +199,37 @@ impl FileBrowser {
         if !is_waiting {
             return Task::none();
         }
-        let is_recoverable = self
-            .operation_queue
-            .operation_uses_recovery_journal(task_id);
-        if is_recoverable
-            && !matches!(
-                completion,
-                FileOperationCompletion::RecoveryInterrupted(_, _)
-            )
-        {
-            // 终态写库完成后,回执经 accept_file_operation_persistence_progress
-            // 把该任务移出 interrupted_recoverable_tasks。
+        let operation = self.operation_queue.operation(task_id).cloned();
+        let notification = match (
+            operation,
             self.operation_queue
-                .finish(task_id, queue_finish_from_completion(&completion));
-        }
+                .finish(task_id, queue_finish_from_completion(&completion)),
+        ) {
+            (Some(operation), Some(terminal_status)) => {
+                self.file_operation_notification_command(&operation, terminal_status, &completion)
+            }
+            _ => Task::none(),
+        };
 
         let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase else {
-            return Task::none();
+            return notification;
         };
         drain.waiting_for_operation_ids.remove(&task_id);
         if !drain.waiting_for_operation_ids.is_empty() {
-            return self.continue_file_operation_persistence();
+            return notification;
         }
         startup_trace::mark("shutdown_operation_quiescence_finished");
-        Task::batch([
-            self.continue_file_operation_persistence(),
-            self.start_application_shutdown_persistence(),
-        ])
+        // 通知发出去之后再提交、退出：先退出的话通知可能还没送到桌面。
+        notification.chain(self.start_application_shutdown_persistence())
     }
 
-    pub(super) fn accept_file_operation_persistence_progress(
+    /// 窗口关了以后任务问「空间不够」：没有人能回答了，这个任务还一个字节都没写，取消它。
+    pub(super) fn accept_application_shutdown_space_shortage(
         &mut self,
-        persisted_recoverable_terminal_stored_id: Option<u64>,
-        inserted_during_shutdown: Option<bennu_state::StoredInterruptedRecoverableTask>,
+        task_id: u64,
     ) -> Task<Message> {
-        if let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase {
-            if let Some(commit) = &mut drain.commit {
-                if let Some(stored_task_id) = persisted_recoverable_terminal_stored_id {
-                    commit
-                        .interrupted_recoverable_tasks
-                        .retain(|task| task.task_id != stored_task_id);
-                }
-                commit
-                    .interrupted_recoverable_tasks
-                    .extend(inserted_during_shutdown);
-            }
-        }
-        self.start_application_shutdown_persistence()
+        self.operation_queue.cancel(task_id);
+        Task::none()
     }
 
     pub(super) fn accept_application_shutdown_persisted(
@@ -274,8 +253,6 @@ impl FileBrowser {
                 );
             }
         }
-        self.operation_queue
-            .release_application_shutdown_ownership();
         self.application_shutdown_phase = ApplicationShutdownPhase::ExitRequested;
         startup_trace::mark("iced_exit_requested");
         iced::exit()
@@ -290,7 +267,6 @@ impl FileBrowser {
             || !drain.waiting_for_operation_ids.is_empty()
             || self.user_preferences_save_in_flight
             || self.browser_session_saves_in_flight > 0
-            || !self.operation_queue.persistence_is_idle()
         {
             return Task::none();
         }

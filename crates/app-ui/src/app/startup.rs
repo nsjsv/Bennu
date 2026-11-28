@@ -2,12 +2,12 @@ use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::{
-    operation_store_command, sidebar_devices_command, sidebar_locations_command,
-    startup_session_plan_command,
+    sidebar_devices_command, sidebar_locations_command, startup_session_plan_command,
+    state_database_command,
 };
 use crate::config::UserConfig;
 use crate::model::{
-    LoadedOperationStore, Message, SidebarLocation, StartupEnvironment, StartupSessionPlan,
+    LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment, StartupSessionPlan,
 };
 use crate::startup_trace;
 use bennu_sidebar::{home_sidebar_location, sidebar_favorite_configs};
@@ -56,7 +56,7 @@ impl FileBrowser {
                 crate::model::StartupSessionSource::PreviousSession => Task::none(),
             }
         };
-        let operation_store_startup_request = self.previous_session_plan_request(&home);
+        let state_database_startup_request = self.previous_session_plan_request(&home);
         // 放在启动目录处理之后：那里同步弹出的提示不会顶掉设置提示。
         self.accept_settings_recoveries(settings_recoveries);
 
@@ -66,7 +66,7 @@ impl FileBrowser {
             sidebar_devices_command(),
             self.refresh_network_mount_states(),
             self.startup_auto_connect_network_connections(),
-            operation_store_command(state_database_path, operation_store_startup_request),
+            state_database_command(state_database_path, state_database_startup_request),
             // 上次以管理员身份拷出来的副本；它们只在这次运行里有用。
             Task::future(desktop_linux::remove_admin_file_copies()).discard(),
         ])
@@ -90,9 +90,9 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn accept_operation_store(
+    pub(super) fn accept_state_database(
         &mut self,
-        operation_store: Result<LoadedOperationStore, String>,
+        operation_store: Result<LoadedStateDatabase, String>,
     ) -> Task<Message> {
         match operation_store {
             Ok(loaded_store) => {
@@ -100,12 +100,7 @@ impl FileBrowser {
                 let persisted_reference_content_width =
                     loaded_store.column_width_reference_content_width;
                 let classified_startup_session = loaded_store.classified_startup_session;
-                if let Some(error) = self
-                    .operation_queue
-                    .set_store_and_restore(loaded_store.task_queue_store)
-                {
-                    self.show_global_error(error);
-                }
+                self.state_database = Some(loaded_store.database);
                 if !persisted_column_width_overrides.is_empty() {
                     self.apply_column_width_overrides(
                         persisted_column_width_overrides,
@@ -118,17 +113,12 @@ impl FileBrowser {
                 return Task::batch([
                     session_command,
                     self.maybe_flush_pending_browser_session_save(),
-                    self.continue_file_operation_persistence(),
-                    self.launch_ready_driver(),
                     self.load_transfer_history(),
                     self.load_past_super_box_runs(),
                 ]);
             }
             Err(error) => {
-                self.show_global_error(tr!(
-                    "Failed to initialize file operation queue storage: %1",
-                    error
-                ));
+                self.show_global_error(tr!("Failed to open the state database: %1", error));
                 if self.previous_session_plan_request(&self.home_dir).is_some() {
                     let home_dir = self.home_dir.clone();
                     return self
@@ -199,7 +189,7 @@ mod tests {
     use crate::model::{
         BrowserPaneId, BrowserPaneLayout, BrowserPaneSession, BrowserSessionSnapshot,
         BrowserTabSession, BrowserViewMode, ClassifiedStartupSession, ColumnBrowserViewport,
-        ExpandedDirectoryStatus, LoadedOperationStore, SavedBrowserSession, SidebarLocation,
+        ExpandedDirectoryStatus, LoadedStateDatabase, SavedBrowserSession, SidebarLocation,
         SidebarLocationKind, SplitAxis, StartupEnvironment, StartupSessionPlanRequest,
         StartupSessionSource,
     };
@@ -207,10 +197,7 @@ mod tests {
     use crate::startup_rendering::{
         StartupRenderingEnvironment, StartupRenderingEnvironmentStatus,
     };
-    use bennu_state::{
-        StoredOperation, StoredPath, StoredTransfer, StoredTransferConflictStrategy,
-        TaskQueueStore, TRANSFER_JOURNAL_VERSION,
-    };
+    use bennu_state::StateDatabase;
     use bennu_theme::{ColorSchemePreset, ThemeMode};
     use desktop_linux::{
         NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol,
@@ -245,41 +232,14 @@ mod tests {
     fn loaded_store(
         root: &TempDir,
         classified_startup_session: Option<ClassifiedStartupSession>,
-    ) -> LoadedOperationStore {
-        LoadedOperationStore {
-            task_queue_store: TaskQueueStore::new(root.path().join("state.sqlite"))
-                .expect("create operation store"),
+    ) -> LoadedStateDatabase {
+        LoadedStateDatabase {
+            database: StateDatabase::open(root.path().join("state.sqlite"))
+                .expect("open state database"),
             column_width_overrides: HashMap::new(),
             column_width_reference_content_width: None,
             classified_startup_session,
         }
-    }
-
-    #[test]
-    fn restoring_file_operations_keeps_queue_panel_closed() {
-        let temp_dir = tempfile::tempdir().expect("create temp dir");
-        let loaded_store = loaded_store(&temp_dir, None);
-        let claimed_task = loaded_store
-            .task_queue_store
-            .insert_claimed_recoverable_transfer_task(&StoredOperation::Copy {
-                transfers: vec![StoredTransfer {
-                    source: StoredPath::from_path(&temp_dir.path().join("source")),
-                    target: StoredPath::from_path(&temp_dir.path().join("target")),
-                    conflict_strategy: StoredTransferConflictStrategy::Fail,
-                }],
-                recovery_version: Some(TRANSFER_JOURNAL_VERSION),
-            })
-            .expect("persist recoverable task");
-        drop(claimed_task);
-
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        assert!(!browser.operation_queue.is_panel_open());
-
-        drop(browser.accept_operation_store(Ok(loaded_store)));
-
-        assert_eq!(browser.operation_queue.task_count(), 1);
-        assert!(!browser.operation_queue.is_panel_open());
-        assert_eq!(browser.operation_queue.unread_count(), 1);
     }
 
     fn classify_previous_session(
@@ -471,7 +431,7 @@ mod tests {
             user_config,
             temp_dir.path().join("state.sqlite"),
         )));
-        drop(browser.accept_operation_store(Ok(loaded_store(
+        drop(browser.accept_state_database(Ok(loaded_store(
             &temp_dir,
             Some(classify_previous_session(
                 home,
@@ -491,7 +451,7 @@ mod tests {
         user_config.save_view_state = false;
         let (mut browser, _) = FileBrowser::new(user_config);
 
-        drop(browser.accept_operation_store(Ok(loaded_store(&temp_dir, None))));
+        drop(browser.accept_state_database(Ok(loaded_store(&temp_dir, None))));
         drop(browser.request_browser_session_save());
 
         assert!(!browser.pending_browser_session_save);
@@ -569,7 +529,7 @@ mod tests {
             user_config,
             temp_dir.path().join("state.sqlite"),
         )));
-        drop(browser.accept_operation_store(Ok(loaded_store(
+        drop(browser.accept_state_database(Ok(loaded_store(
             &temp_dir,
             Some(classify_previous_session(
                 home.clone(),
@@ -658,7 +618,7 @@ mod tests {
             user_config,
             temp_dir.path().join("state.sqlite"),
         )));
-        drop(browser.accept_operation_store(Ok(loaded_store(
+        drop(browser.accept_state_database(Ok(loaded_store(
             &temp_dir,
             Some(classify_previous_session(
                 home.clone(),
@@ -701,7 +661,7 @@ mod tests {
             user_config,
             temp_dir.path().join("state.sqlite"),
         )));
-        drop(browser.accept_operation_store(Ok(loaded_store(
+        drop(browser.accept_state_database(Ok(loaded_store(
             &temp_dir,
             Some(classify_previous_session(
                 home.clone(),
@@ -742,7 +702,7 @@ mod tests {
             user_config,
             temp_dir.path().join("state.sqlite"),
         )));
-        drop(browser.accept_operation_store(Ok(loaded_store(
+        drop(browser.accept_state_database(Ok(loaded_store(
             &temp_dir,
             Some(classify_previous_session(
                 home.clone(),
@@ -769,7 +729,7 @@ mod tests {
             user_config,
             temp_dir.path().join("state.sqlite"),
         )));
-        drop(browser.accept_operation_store(Err("state database is unavailable".to_owned())));
+        drop(browser.accept_state_database(Err("state database is unavailable".to_owned())));
 
         assert!(browser
             .current_error()

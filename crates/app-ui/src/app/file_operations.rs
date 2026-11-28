@@ -9,20 +9,16 @@ use file_operations::{
     FileOperationOutcome, RenameRejection,
 };
 
-use super::global_error::GlobalErrorSource;
 use super::task_end::TaskOwner;
 use super::FileBrowser;
-use crate::commands::{file_operation_driver_task, file_operation_persistence_command};
+use crate::commands::file_operation_driver_task;
 use crate::model::{
     BrowserLocation, BrowserViewMode, CreatedEntryAfter, DestructiveActionConfirmation,
     IconGridExpansionMigration, Message, NavigationMode,
 };
 use crate::operation_history::TaskEnd;
 use crate::view::rename_input_id;
-use file_operations::{
-    FileOperationEnqueueOutcome, FileOperationFinish, FileOperationPersistenceOutcome,
-    QueuedFileOperation,
-};
+use file_operations::{FileOperationFinish, QueuedFileOperation};
 
 /// 完成后自动进入重命名的入口跟随执行结果的真实路径:执行器按唯一名
 /// 规则落地时(重名换「新建文件夹 2」、收纳竞争重选),入队侧的预测
@@ -93,12 +89,6 @@ pub(super) fn queue_finish_from_completion(
         }
         FileOperationCompletion::Canceled(_) => FileOperationFinish::Canceled,
         FileOperationCompletion::Failed { error, .. } => FileOperationFinish::Failed(error.clone()),
-        FileOperationCompletion::RecoveryInterrupted(error, _) => {
-            FileOperationFinish::RecoveryInterrupted(error.clone())
-        }
-        FileOperationCompletion::RecoveryBlocked { error, .. } => {
-            FileOperationFinish::RecoveryBlocked(error.clone())
-        }
         FileOperationCompletion::RenameRejected { reason, .. } => {
             FileOperationFinish::Failed(reason.message(bennu_localization::current_language()))
         }
@@ -106,46 +96,6 @@ pub(super) fn queue_finish_from_completion(
 }
 
 impl FileBrowser {
-    pub(super) fn accept_file_operation_direct_moves_committed(
-        &mut self,
-        task_id: u64,
-        commits: Vec<file_operations::DurableDirectMoveCommit>,
-    ) -> Task<Message> {
-        let mut migrations = Vec::with_capacity(commits.len());
-        for commit in commits {
-            if !self.operation_queue.accept_durable_direct_move_commit(
-                task_id,
-                &commit.work_key,
-                &commit.source,
-                commit.checkpoint_revision,
-            ) {
-                continue;
-            }
-            tracing::debug!(
-                target: "app_ui::file_operations",
-                event = "direct_move_committed",
-                task_id,
-                checkpoint_revision = commit.checkpoint_revision,
-                source = %commit.source.display(),
-                target_path = %commit.target.display(),
-                "durable basic direct move target became visible"
-            );
-            migrations.push(CompletedPathMigration::new(commit.source, commit.target));
-        }
-        if migrations.is_empty() {
-            return Task::none();
-        }
-
-        // rename 事实已由 FileOperationMovesRenamed 处理（列表增量 + 路径迁移 + 搜索刷新）。
-        // 这里只剩 summaries 失效重算：journal 落盘晚于 rename，整页 reload 不再等它。
-        let operation = self.operation_queue.operation(task_id).cloned();
-        if let Some(operation) = operation.as_ref() {
-            self.invalidate_list_directory_summaries_for_file_operation(operation);
-            return self.schedule_visible_list_directory_summaries();
-        }
-        Task::none()
-    }
-
     // 操作完成后的刷新分流：成功 Move 的条目变更已由 renamed 消息增量应用，
     // 这里只对账（对不上才全量兜底）；Copy 交给 watcher 增量补入 + 溢出兜底；
     // 其余操作类型维持全量重扫。
@@ -401,10 +351,6 @@ impl FileBrowser {
                 partial: partial_outcome,
                 error,
             },
-            FileOperationCompletion::RecoveryInterrupted(_, partial_outcome)
-            | FileOperationCompletion::RecoveryBlocked {
-                partial_outcome, ..
-            } => TaskEnd::Interrupted(partial_outcome),
             FileOperationCompletion::RenameRejected { .. } => TaskEnd::Failed {
                 partial: &FileOperationOutcome::NoHistory,
                 error: &rejected_rename_reason,
@@ -451,51 +397,12 @@ impl FileBrowser {
             path_migration_task,
             pane_reload_task,
             trash_batch_rescan_task,
-            self.continue_file_operation_persistence(),
-            self.launch_ready_driver(),
         ])
         .chain(Task::batch(tasks))
     }
 
-    pub(super) fn accept_file_operation_persistence_finished(
-        &mut self,
-        persistence_outcome: FileOperationPersistenceOutcome,
-    ) -> Task<Message> {
-        let acceptance = self
-            .operation_queue
-            .accept_persistence_outcome(persistence_outcome);
-        let rejection = acceptance.error.unwrap_or_default();
-        if !rejection.is_empty() {
-            self.show_global_error(rejection.clone());
-        }
-        let mut ended_without_running = Vec::new();
-        if let Some(task_id) = acceptance.rejected_task_id {
-            ended_without_running.push(self.accept_task_end(
-                task_id,
-                TaskEnd::Failed {
-                    partial: &FileOperationOutcome::NoHistory,
-                    error: &rejection,
-                },
-            ));
-        }
-        let next_persistence = self.continue_file_operation_persistence();
-        let shutdown_progress = self.accept_file_operation_persistence_progress(
-            acceptance.persisted_recoverable_terminal_stored_id,
-            acceptance.inserted_during_shutdown,
-        );
-        Task::batch(ended_without_running).chain(Task::batch([next_persistence, shutdown_progress]))
-    }
-
-    pub(super) fn continue_file_operation_persistence(&mut self) -> Task<Message> {
-        self.operation_queue
-            .take_next_persistence_request()
-            .map(file_operation_persistence_command)
-            .unwrap_or_else(Task::none)
-    }
-
-    /// 队列状态转换后签发驱动者(Task::stream)。凡是能让任务进入
-    /// Running/Canceling 的入口（入队、终结、取消、写库回执、
-    /// 别的进程放手的任务、启动恢复）都在转换当处调用；任务同时跑，一次可能有好几个要签发。
+    /// 队列状态转换后签发驱动者(Task::stream)。凡是能让任务进入运行、取消中的入口（入队、
+    /// 取消、恢复暂停的任务）都在转换当处调用；一次可能有好几个要签发（重放、动作连着放）。
     pub(super) fn launch_ready_driver(&mut self) -> Task<Message> {
         Task::batch(
             std::iter::from_fn(|| self.operation_queue.poll_driver_launch())
@@ -714,16 +621,8 @@ impl FileBrowser {
         &mut self,
         operation: QueuedFileOperation,
     ) -> Task<Message> {
-        self.retract_global_error(GlobalErrorSource::FileOperationEnqueue);
-        if let FileOperationEnqueueOutcome::Rejected { error } =
-            self.operation_queue.enqueue(operation)
-        {
-            self.show_global_error_from(GlobalErrorSource::FileOperationEnqueue, error);
-        }
-        Task::batch([
-            self.continue_file_operation_persistence(),
-            self.launch_ready_driver(),
-        ])
+        self.operation_queue.enqueue(operation);
+        self.launch_ready_driver()
     }
     fn focus_after_file_operation_removal(
         &mut self,

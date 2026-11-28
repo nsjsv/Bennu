@@ -4,7 +4,7 @@ use tempfile::tempdir;
 
 use super::*;
 use crate::ops::entry_moves::{EntryFilesystem, ObjectIdentity};
-use crate::ops::recoverable_transfer::NoReplaceRenameError;
+use crate::ops::rename_noreplace::NoReplaceRenameError;
 use crate::ops::scripted_pacer::ScriptedPacer;
 
 type RenameFailure = Box<dyn Fn(&Path, &Path) -> bool + Send>;

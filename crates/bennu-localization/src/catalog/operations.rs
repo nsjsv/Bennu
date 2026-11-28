@@ -19,7 +19,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("New Folders", "批量新建文件夹"),
     ("Create Archive", "创建归档"),
     ("Extract Archive", "解压归档"),
-    ("Pending", "等待中"),
     ("Paused", "已暂停"),
     ("Canceling", "取消中"),
     ("Completed", "已完成"),
@@ -66,8 +65,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Current file: %1 (%2)", "当前文件：%1（%2）"),
     ("Warning: %1", "警告：%1"),
     ("Error: %1", "错误：%1"),
-    ("Failed to initialize file operation queue storage: %1", "初始化文件操作队列存储失败：%1"),
-    ("File operation queue storage failed: %1", "文件操作队列存储失败：%1"),
+    ("Failed to open the state database: %1", "打开状态库失败：%1"),
     ("%1 completed", "%1已完成"),
     ("%1 failed", "%1失败"),
     // 完成后的警告与失败详情；清单项之间用分隔符连接

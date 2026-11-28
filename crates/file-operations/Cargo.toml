@@ -5,12 +5,11 @@ publish.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# 文件操作编排：任务队列、可恢复传输驱动、日志接入、结算与执行。
-# 只依赖文件系统层与状态存储，不依赖任何界面包；界面经 `FileOperationEvent` 与队列的
+# 文件操作编排：任务队列、复制移动的驱动、结算与执行。
+# 只依赖文件系统层，不依赖任何界面包、不写状态库；界面经 `FileOperationEvent` 与队列的
 # 同步接口发起操作、展示进度与结果。
 [dependencies]
 bennu-localization = { path = "../bennu-localization" }
-bennu-state = { path = "../bennu-state" }
 bennu-subprocess = { path = "../bennu-subprocess" }
 # 一头或两头以管理员身份的复制、移动经它的 GIO 原语做（GVfs admin 后端）。
 desktop-linux = { path = "../desktop-linux" }
@@ -23,11 +22,10 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [features]
-# 暴露 `test_persistence`：按正式版顺序驱动队列写库的测试辅助，供 app-ui 的测试使用。
+# 暴露 `FileOperationQueue::active_subscription`（取第一个活跃任务的驱动句柄），供 app-ui 的测试使用。
 test-support = []
 
 [dev-dependencies]
 libc = "0.2"
-rusqlite = { version = "0.32.1", features = ["bundled"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true

@@ -365,9 +365,7 @@ impl FileBrowser {
     }
 
     fn history_store(&self) -> Option<TransferHistoryStore> {
-        self.operation_queue
-            .state_database()
-            .map(TransferHistoryStore::from)
+        self.state_database.clone().map(TransferHistoryStore::from)
     }
 }
 

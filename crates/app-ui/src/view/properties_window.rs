@@ -153,6 +153,7 @@ fn single_information<'a>(
             heading_subtitle(snapshot),
         ),
         settings_card(basic_rows(snapshot)),
+        settings_card(vec![tags_row(properties, snapshot)]),
     ];
     if let FilePropertiesKindDetails::File(file) = &snapshot.details {
         if let Some(details) = file.media_details.as_ref().and_then(media_details_group) {
@@ -167,6 +168,27 @@ fn single_information<'a>(
             Some(&snapshot.owner),
             kind == FileKind::Directory,
         ))
+}
+
+/// 「标签」：有哪些，旁边「编辑…」在主窗口里打开编辑标签对话框。存不了标签的盘上说明原因、
+/// 按钮不能点。
+fn tags_row<'a>(
+    properties: &FilePropertiesState,
+    snapshot: &FilePropertiesSnapshot,
+) -> SettingsRow<'a> {
+    let note = match &snapshot.tags {
+        Ok(tags) if tags.is_empty() => RowNote::Hint(tr!("No tags yet")),
+        Ok(tags) => RowNote::Hint(crate::tags::tag_names_text(tags)),
+        Err(error) => RowNote::Hint(crate::app::tags::tag_access_error_text(error)),
+    };
+    let edit = bennu_theme::controls::normal_button(readable_text(tr!("Edit...")));
+    let edit = match snapshot.tags {
+        Ok(_) => edit.on_press(Message::Tags(
+            crate::app::tags::TagMessage::EditorRequested(properties.targets.paths().to_vec()),
+        )),
+        Err(_) => edit,
+    };
+    control_row(tr!("Tags"), Some(note), edit)
 }
 
 /// 普通文件「PNG 图像 · 2.1 MB」，其余是种类名。
@@ -612,6 +634,7 @@ mod tests {
             },
             volume: Err("not measured".to_owned()),
             permissions: None,
+            tags: Ok(Vec::new()),
         }
     }
 

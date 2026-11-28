@@ -376,6 +376,7 @@ fn read_file_properties(
             },
             volume,
             permissions: metadata_properties_permissions(&metadata, metadata.is_symlink()),
+            tags: file_core::read_tags(&path),
         },
         lookups,
     ))

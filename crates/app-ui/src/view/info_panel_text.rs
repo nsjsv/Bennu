@@ -127,6 +127,12 @@ fn snapshot_value(snapshot: &FilePropertiesSnapshot, field: InfoField) -> Option
     let is_directory = matches!(snapshot.details, FilePropertiesKindDetails::Directory(_));
     match field {
         InfoField::Type => Some(type_text(&snapshot.details)),
+        InfoField::Tags => snapshot
+            .tags
+            .as_ref()
+            .ok()
+            .filter(|tags| !tags.is_empty())
+            .map(|tags| crate::tags::tag_names_text(tags)),
         InfoField::Size => (!is_directory).then(|| display_size(snapshot.size_bytes)),
         InfoField::DiskSize => (!is_directory).then(|| display_size(snapshot.disk_size_bytes)),
         InfoField::Location => Some(display_path(&snapshot.location)),

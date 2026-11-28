@@ -322,17 +322,22 @@ impl FileBrowser {
     fn schedule_visible_icon_grid_thumbnails_for_pane(&mut self, pane_id: BrowserPaneId) {
         let icon_edge = self.user_config.icons_icon_edge();
         let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
-        let Some((location, requests)) = self.pane_view(pane_id).map(|pane| {
+        let Some((location, requests, shown)) = self.pane_view(pane_id).map(|pane| {
             let layout = self.icon_grid_layout_for_pane(pane);
-            let requests = layout
-                .visible_entries(pane.icon_grid_viewport)
-                .into_iter()
+            let visible = layout.visible_entries(pane.icon_grid_viewport);
+            let requests = visible
+                .iter()
                 .filter_map(|visible| request_for_entry(visible.entry, thumbnail_edge))
                 .collect::<Vec<_>>();
-            (pane.location.key(), requests)
+            let shown = visible
+                .iter()
+                .map(|visible| visible.entry.clone())
+                .collect::<Vec<_>>();
+            (pane.location.key(), requests, shown)
         }) else {
             return;
         };
+        self.entry_tag_reads.want(&shown);
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
         let keep = requests
             .iter()
@@ -381,11 +386,13 @@ impl FileBrowser {
                 )
             })
             .unwrap_or_else(|| layout.initial_range(initial_rows));
-        let requests = layout
+        let shown = layout
             .entries_in(pane, range.start..range.end)
-            .filter_map(|(_, visible_entry)| {
-                request_for_entry(visible_entry.entry, LIST_THUMBNAIL_EDGE)
-            })
+            .map(|(_, visible_entry)| visible_entry.entry.clone())
+            .collect::<Vec<_>>();
+        let requests = shown
+            .iter()
+            .filter_map(|entry| request_for_entry(entry, LIST_THUMBNAIL_EDGE))
             .collect::<Vec<_>>();
         tracing::debug!(
             target: "app_ui::thumbnail",
@@ -396,6 +403,7 @@ impl FileBrowser {
             requests = requests.len(),
             "list thumbnail schedule"
         );
+        self.entry_tag_reads.want(&shown);
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
         let keep = requests
             .iter()
@@ -417,6 +425,8 @@ impl FileBrowser {
         directory: &Path,
         priority: ThumbnailPriority,
     ) {
+        let shown = self.shown_entries_for_pane_directory(pane_id, directory);
+        self.entry_tag_reads.want(&shown);
         let requests = self.thumbnail_requests_for_pane_directory_range(pane_id, directory);
         let scope =
             thumbnail_scope_for_pane_location(pane_id, LocationKey::Directory(directory.into()));
@@ -547,6 +557,20 @@ impl FileBrowser {
             .iter()
             .filter_map(|entry| request_for_entry(entry, COLUMN_THUMBNAIL_EDGE))
             .collect()
+    }
+
+    /// 多栏里一栏正显示的条目（和缩略图同一个范围）。
+    fn shown_entries_for_pane_directory(
+        &self,
+        pane_id: BrowserPaneId,
+        directory: &Path,
+    ) -> Vec<DirectoryEntry> {
+        let Some(entries) = self.entries_for_pane_directory(pane_id, directory) else {
+            return Vec::new();
+        };
+        let (start, end) =
+            self.thumbnail_range_for_pane_directory(pane_id, directory, entries.len());
+        entries[start..end].to_vec()
     }
 
     fn entries_for_pane_directory(

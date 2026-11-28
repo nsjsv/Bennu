@@ -36,6 +36,7 @@ use bennu_theme::typography::{BODY_SIZE, BOLD, CAPTION_SIZE};
 /// 位置行图标。侧边栏数据 crate 不依赖图标词汇，映射由两个宿主的视图各持一份
 /// （portal 侧栏同一张表）：没有同时能看到两种类型的共享 crate，为一张 8 行的表不值得再建一个。
 mod smart_folders;
+mod tags;
 
 fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
     match location.kind {
@@ -101,6 +102,9 @@ pub(crate) fn sidebar_body(browser: &FileBrowser) -> Element<'_, Message> {
     }
     if let Some(smart_folders) = smart_folders::smart_folders_section(browser) {
         sidebar = sidebar.push(smart_folders);
+    }
+    if let Some(tags) = tags::tags_section(browser) {
+        sidebar = sidebar.push(tags);
     }
 
     sidebar = append_sidebar_network_connections(sidebar, browser);

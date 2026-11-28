@@ -36,6 +36,8 @@ pub(crate) enum ShortcutAction {
     Undo,
     Redo,
     FileProperties,
+    /// 编辑选中项的标签；默认不绑键。
+    EditTags,
     AddToFavorites,
     OpenContextMenu,
     SelectAll,

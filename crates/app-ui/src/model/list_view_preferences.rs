@@ -21,10 +21,12 @@ pub(crate) enum ListColumnKind {
     Created,
     /// 状态改变时间（ctime）；默认不显示，只在文件夹里能排序（搜索服务的索引里没有它）。
     Changed,
+    /// 文件的标签；默认不显示，不能排序。
+    Tags,
 }
 
 impl ListColumnKind {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Name,
         Self::Location,
         Self::Modified,
@@ -36,6 +38,7 @@ impl ListColumnKind {
         Self::Accessed,
         Self::Created,
         Self::Changed,
+        Self::Tags,
     ];
 
     pub(crate) fn label(self) -> String {
@@ -51,6 +54,7 @@ impl ListColumnKind {
             Self::Accessed => tr!("Accessed Time"),
             Self::Created => tr!("Created Time"),
             Self::Changed => tr!("Status Change Time"),
+            Self::Tags => tr!("Tags"),
         }
     }
 
@@ -67,6 +71,7 @@ impl ListColumnKind {
             Self::Accessed => "accessed",
             Self::Created => "created",
             Self::Changed => "changed",
+            Self::Tags => "tags",
         }
     }
 
@@ -83,6 +88,7 @@ impl ListColumnKind {
             "accessed" => Some(Self::Accessed),
             "created" => Some(Self::Created),
             "changed" => Some(Self::Changed),
+            "tags" => Some(Self::Tags),
             _ => None,
         }
     }
@@ -99,7 +105,8 @@ impl ListColumnKind {
             | Self::Group
             | Self::Permissions
             | Self::Accessed
-            | Self::Created => None,
+            | Self::Created
+            | Self::Tags => None,
         }
     }
 
@@ -360,6 +367,7 @@ fn default_column_width(kind: ListColumnKind) -> f32 {
         ListColumnKind::Accessed => 168.0,
         ListColumnKind::Created => 168.0,
         ListColumnKind::Changed => 168.0,
+        ListColumnKind::Tags => 160.0,
     }
 }
 
@@ -464,6 +472,7 @@ mod tests {
                 ListColumnKind::Accessed,
                 ListColumnKind::Created,
                 ListColumnKind::Changed,
+                ListColumnKind::Tags,
             ]
         );
     }
@@ -538,6 +547,7 @@ mod tests {
                 ListColumnKind::Accessed,
                 ListColumnKind::Created,
                 ListColumnKind::Changed,
+                ListColumnKind::Tags,
             ]
         );
     }
@@ -562,6 +572,7 @@ mod tests {
                 ListColumnKind::Accessed,
                 ListColumnKind::Created,
                 ListColumnKind::Changed,
+                ListColumnKind::Tags,
             ]
         );
         assert!(!preferences.move_column_to(ListColumnKind::Name, ListColumnKind::Name));
@@ -587,6 +598,7 @@ mod tests {
                 ListColumnKind::Accessed,
                 ListColumnKind::Created,
                 ListColumnKind::Changed,
+                ListColumnKind::Tags,
             ]
         );
     }

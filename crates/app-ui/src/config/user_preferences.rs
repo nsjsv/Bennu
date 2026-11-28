@@ -20,6 +20,7 @@ use super::{
     sort_field_from_config_value, transfer_port_from, transfer_receive_pin_from,
     ColumnWidthAdjustMode, FavoriteTransferDevice, LaunchWindowPolicy, PreviewExtensionRules,
     PreviewFileSizeLimits, SidebarFavoriteConfig, StoredLastSearchScope, StoredListViewColumn,
+    StoredTagColor,
     StoredUserPreferences, StoredWindowControlPlacement, TransferAcceptMode, UiLanguageSetting,
     UserConfig, ViewDensityLevel,
 };
@@ -89,6 +90,7 @@ pub(crate) struct UserPreferences {
     pub(crate) super_box_mode: crate::super_box::BoxMode,
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     pub(crate) smart_folders: Vec<String>,
+    pub(crate) tag_colors: crate::tags::TagColors,
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
@@ -153,6 +155,7 @@ impl UserPreferences {
             super_box_mode: config.super_box_mode,
             super_box_found_in_columns: config.super_box_found_in_columns,
             smart_folders: config.smart_folders.clone(),
+            tag_colors: config.tag_colors.clone(),
             last_search_scope: config.last_search_scope.clone(),
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
@@ -216,6 +219,7 @@ impl UserPreferences {
         config.super_box_mode = self.super_box_mode;
         config.super_box_found_in_columns = self.super_box_found_in_columns;
         config.smart_folders = self.smart_folders.clone();
+        config.tag_colors = self.tag_colors.clone();
         config.last_search_scope = self.last_search_scope.clone();
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
@@ -318,6 +322,14 @@ impl UserPreferences {
         stored.super_box_found_in_columns =
             Some(self.super_box_found_in_columns.config_value().to_owned());
         stored.smart_folders = self.smart_folders.clone();
+        stored.tag_colors = self
+            .tag_colors
+            .persisted()
+            .map(|(tag, color)| StoredTagColor {
+                tag: tag.to_owned(),
+                color: color.config_value().to_owned(),
+            })
+            .collect();
         stored.last_search_scope = self.last_search_scope.as_ref().map(|scope| match scope {
             LastSearchScope::Global => StoredLastSearchScope::Global,
             LastSearchScope::Directory(path) => StoredLastSearchScope::Directory {
@@ -532,6 +544,13 @@ impl UserPreferences {
                 stored.super_box_history.clone(),
             ),
             smart_folders: stored.smart_folders.clone(),
+            // 认不得的颜色（以后的版本加的）丢掉，按灰色画。
+            tag_colors: crate::tags::TagColors::from_persisted(
+                stored.tag_colors.iter().filter_map(|stored| {
+                    crate::tags::TagColor::from_config_value(&stored.color)
+                        .map(|color| (stored.tag.clone(), color))
+                }),
+            ),
             // None = 旧版本数据，用默认值。
             super_box_found_in_columns: match stored.super_box_found_in_columns.as_deref() {
                 None => default_preferences.super_box_found_in_columns,

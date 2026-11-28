@@ -225,6 +225,27 @@ impl FileBrowser {
         )
     }
 
+    /// 改了标签：所有搜索结果里的这些条目换上新标签。
+    pub(super) fn replace_search_result_tags(
+        &mut self,
+        changed: &[(PathBuf, Vec<file_core::TagName>)],
+    ) -> Task<Message> {
+        let mut retagged = Vec::new();
+        for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {
+            if let Some(session_id) = tab.location.search().map(SearchWorkspaceState::session_id) {
+                if tab.retag_search_results(changed) {
+                    retagged.push(session_id);
+                }
+            }
+        }
+        Task::batch(
+            retagged
+                .into_iter()
+                .map(|session_id| self.search_results_changed(session_id))
+                .collect::<Vec<_>>(),
+        )
+    }
+
     /// 拆分窗格复制出的搜索标签换一个会话号，免得两个标签争同一份回信。
     pub(super) fn rebind_copied_search(
         &mut self,

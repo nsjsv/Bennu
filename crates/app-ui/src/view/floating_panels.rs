@@ -321,6 +321,10 @@ pub(super) fn context_menu_panel<'a>(
             .into(),
             submenu: None,
         },
+        ContextMenuState::SidebarTag(menu) => ContextMenuPanels {
+            root: sidebar_tag_menu_panel(menu, &config.tag_colors),
+            submenu: None,
+        },
         ContextMenuState::SmartFolder(menu) => ContextMenuPanels {
             root: container(menu_button(
                 IconSymbol::Trash,
@@ -334,6 +338,48 @@ pub(super) fn context_menu_panel<'a>(
             submenu: None,
         },
     }
+}
+
+/// 侧栏标签的右键菜单：七种颜色，当前的打勾。
+fn sidebar_tag_menu_panel(
+    menu: &crate::model::SidebarTagContextMenuState,
+    colors: &crate::tags::TagColors,
+) -> Element<'static, Message> {
+    use crate::app::tags::TagMessage;
+    use crate::tags::{tag_dot, TagColor};
+    let current = colors.color_of(&menu.tag);
+    let rows = TagColor::ALL.into_iter().map(|color| {
+        let mut label = row![
+            container(tag_dot(color))
+                .width(Length::Fixed(MENU_ICON_SIZE))
+                .center_x(Length::Fixed(MENU_ICON_SIZE)),
+            readable_text(color.label()).width(Length::Fill),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+        if color == current {
+            label = label.push(themed_icon(
+                IconSymbol::Check,
+                IconTone::Normal,
+                MENU_ICON_SIZE,
+            ));
+        }
+        button(label)
+            .on_press(Message::Tags(TagMessage::SidebarTagColorChosen(
+                menu.tag.clone(),
+                color,
+            )))
+            .width(Length::Fill)
+            .height(Length::Fixed(CONTEXT_MENU_ITEM_HEIGHT))
+            .style(context_menu_item_button_style())
+            .into()
+    });
+    container(Column::with_children(rows).spacing(2))
+        .padding(8)
+        .width(Length::Fixed(190.0))
+        .style(context_menu_style)
+        .into()
 }
 
 /// 终端网格的右键菜单：复制（有选区才能点）、粘贴、全选、清屏、新标签。

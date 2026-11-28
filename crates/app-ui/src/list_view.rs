@@ -743,6 +743,7 @@ fn list_entry_cell<'a>(
         ListColumnKind::Accessed => text_cell(accessed_text(&metadata), geometry, column.width),
         ListColumnKind::Created => text_cell(created_text(&metadata), geometry, column.width),
         ListColumnKind::Changed => text_cell(changed_text(metadata), geometry, column.width),
+        ListColumnKind::Tags => text_cell(tags_text(entry), geometry, column.width),
     }
 }
 
@@ -783,6 +784,7 @@ fn list_placeholder_entry_cell<'a>(
         ListColumnKind::Changed => {
             text_cell(changed_text(&entry.metadata()), geometry, column.width)
         }
+        ListColumnKind::Tags => text_cell(String::new(), geometry, column.width),
     }
 }
 
@@ -871,6 +873,10 @@ fn list_name_cell<'a>(
         ),
         name
     ]
+    .push(crate::tags::tag_dots(
+        entry,
+        &browser.user_config().tag_colors,
+    ))
     .spacing(geometry.row_spacing)
     .align_y(Alignment::Center)
     .width(list_column_width(width))
@@ -908,6 +914,13 @@ fn list_directory_toggle<'a>(
     .interaction(iced::mouse::Interaction::Pointer)
     .into()
 }
+/// 还没读到时先空着，读到了就有。
+fn tags_text(entry: &DirectoryEntry) -> String {
+    entry
+        .tags()
+        .map_or_else(String::new, crate::tags::tag_names_text)
+}
+
 fn kind_text(entry: &DirectoryEntry) -> String {
     match entry.kind() {
         FileKind::Directory => tr!("Folder"),

@@ -128,6 +128,27 @@ impl BrowserTab {
         true
     }
 
+    /// 在本软件里改了标签：结果不受监视，按写完的报告换上新标签。有改动时返回 true。
+    pub(crate) fn retag_search_results(
+        &mut self,
+        changed: &[(PathBuf, Vec<file_core::TagName>)],
+    ) -> bool {
+        if self.location.search().is_none()
+            || !self
+                .entries
+                .iter()
+                .any(|entry| changed.iter().any(|(path, _)| path == entry.path()))
+        {
+            return false;
+        }
+        for entry in self.entries.make_mut() {
+            if let Some((_, tags)) = changed.iter().find(|(path, _)| path == entry.path()) {
+                *entry = entry.with_tags(tags.clone());
+            }
+        }
+        true
+    }
+
     /// 改名或移动后结果跟着走：条目路径、详情、选择、起点文件夹都换成新路径，名字高亮按
     /// 新名字重算。
     pub(super) fn migrate_search_results(&mut self, migrations: &[CompletedPathMigration]) {
@@ -201,7 +222,7 @@ impl BrowserTab {
     }
 }
 
-/// 一条命中当作普通条目：大小与时间来自索引；属主、权限索引里没有，标为拿不到。
+/// 一条命中当作普通条目：大小、时间、标签来自索引；属主、权限索引里没有，标为拿不到。
 fn entry_from_hit(hit: &SearchHit) -> DirectoryEntry {
     let kind = match hit.kind {
         SearchFileKind::Directory => FileKind::Directory,
@@ -228,6 +249,12 @@ fn entry_from_hit(hit: &SearchHit) -> DirectoryEntry {
         is_hidden,
         kind == FileKind::Symlink,
         false,
+    )
+    .with_tags(
+        hit.tags
+            .iter()
+            .filter_map(|name| file_core::TagName::parse(name).ok())
+            .collect(),
     )
 }
 

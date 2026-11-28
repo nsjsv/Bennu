@@ -11,6 +11,7 @@ pub(crate) enum SearchFilterMenu {
     TextScope,
     Time,
     Size,
+    Tags,
 }
 
 /// 下拉里点一下就定下来的选项。类型（多选）和时间种类（选完还要挑范围）不在这里，

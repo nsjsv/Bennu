@@ -302,6 +302,21 @@ impl SearchFilterPresetState {
         self == &Self::default()
     }
 
+    pub(crate) fn requires_tag(&self, tag: &file_core::TagName) -> bool {
+        self.required_tags
+            .iter()
+            .any(|required| file_core::tag_key(required) == tag.key())
+    }
+
+    pub(crate) fn toggle_required_tag(&mut self, tag: &file_core::TagName) {
+        if self.requires_tag(tag) {
+            self.required_tags
+                .retain(|required| file_core::tag_key(required) != tag.key());
+        } else {
+            self.required_tags.push(tag.as_str().to_owned());
+        }
+    }
+
     pub(crate) fn query_filters_at<Tz>(&self, now: DateTime<Tz>) -> Result<SearchFilters, String>
     where
         Tz: TimeZone,

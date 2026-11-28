@@ -68,6 +68,7 @@ mod selection_marquee;
 mod selection_summary;
 mod shortcuts;
 mod sidebar_devices;
+mod tags;
 mod startup_probe_cache;
 mod startup_rendering;
 mod startup_trace;

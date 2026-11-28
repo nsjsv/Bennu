@@ -190,6 +190,15 @@ pub(crate) struct StoredUserPreferences {
     /// 智能文件夹：存下的 `f:` 写法（词和筛选），侧栏里点开就是这样一次搜索。
     #[serde(default)]
     pub smart_folders: Vec<String>,
+    /// 标签的颜色；文件里只存标签名。
+    #[serde(default)]
+    pub tag_colors: Vec<StoredTagColor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredTagColor {
+    pub tag: String,
+    pub color: String,
 }
 
 /// 收藏设备条目:fingerprint 是 LocalSend 设备身份(证书指纹)。
@@ -308,6 +317,7 @@ impl Default for StoredUserPreferences {
             super_box_mode: None,
             super_box_found_in_columns: None,
             smart_folders: Vec::new(),
+            tag_colors: Vec::new(),
         }
     }
 }

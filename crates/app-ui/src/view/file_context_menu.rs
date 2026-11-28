@@ -11,7 +11,7 @@ use crate::appearance::{
     muted_text_color,
 };
 use crate::config::UserConfig;
-use crate::context_menu_rows::{file_context_menu_rows, MenuRow, MenuSection};
+use crate::context_menu_rows::{file_context_menu_rows, MenuRow, MenuSection, RowMark};
 use crate::model::{FileContextMenuExpansion, FileContextMenuState, Message};
 use crate::shortcuts::LiveKeymap;
 use bennu_preview::panel_text::readable_text;
@@ -164,6 +164,14 @@ fn menu_row(
     if let Some(icon) = row.icon {
         content = content.push(themed_icon(icon, IconTone::Normal, MENU_ICON_SIZE));
     }
+    if let Some(color) = row.dot {
+        // 圆点放在图标那么宽的格子里，名字和别的行对齐。
+        content = content.push(
+            container(crate::tags::tag_dot(color))
+                .width(Length::Fixed(MENU_ICON_SIZE))
+                .center_x(Length::Fixed(MENU_ICON_SIZE)),
+        );
+    }
     content = content.push(readable_text(row.label.clone()).width(Length::Fill));
     if let Some(key) = row
         .shortcut
@@ -182,12 +190,15 @@ fn menu_row(
             IconTone::Normal,
             MENU_ICON_SIZE,
         ));
-    } else if row.checked {
-        content = content.push(themed_icon(
-            IconSymbol::Check,
-            IconTone::Normal,
-            MENU_ICON_SIZE,
-        ));
+    } else {
+        let mark = match row.mark {
+            RowMark::Checked => Some(IconSymbol::Check),
+            RowMark::Mixed => Some(IconSymbol::Minus),
+            RowMark::None => None,
+        };
+        if let Some(mark) = mark {
+            content = content.push(themed_icon(mark, IconTone::Normal, MENU_ICON_SIZE));
+        }
     }
     let style = if highlighted {
         context_menu_highlighted_item_button_style()

@@ -321,6 +321,10 @@ impl FileBrowser {
                 Task::batch([self.commit_rename_if_active(), self.navigate_up()])
             }
             ShortcutAction::FileProperties => self.open_selected_file_properties(),
+            ShortcutAction::EditTags => {
+                let targets = self.selected_paths_for_operation();
+                self.open_tag_editor(targets)
+            }
             ShortcutAction::Refresh => {
                 Task::batch([self.commit_rename_if_active(), self.reload_visible_panes()])
             }

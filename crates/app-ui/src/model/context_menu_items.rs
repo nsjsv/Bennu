@@ -31,13 +31,15 @@ pub(crate) enum FileAreaMenuItem {
     CopyPath,
     CreateSymlink,
     Delete,
+    /// 选中项的标签：子菜单里逐个勾，末尾「编辑标签…」。
+    Tags,
     Properties,
     SendToPhone,
     /// 适用于这一批的自定义动作所在的位置：不超过 4 个直接排开，多了收进一个子菜单。
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 26] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 27] = [
     FileAreaMenuItem::Open,
     FileAreaMenuItem::OpenContainingFolder,
     FileAreaMenuItem::SmartExtractHere,
@@ -63,6 +65,7 @@ pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 26] = [
     FileAreaMenuItem::SendToPhone,
     FileAreaMenuItem::Actions,
     FileAreaMenuItem::Delete,
+    FileAreaMenuItem::Tags,
     FileAreaMenuItem::Properties,
 ];
 
@@ -148,6 +151,7 @@ impl FileAreaMenuItem {
             Self::CopyPath => tr!("Copy Path"),
             Self::CreateSymlink => tr!("Create Symbolic Link"),
             Self::Delete => tr!("Delete"),
+            Self::Tags => tr!("Tags"),
             Self::Properties => tr!("Properties"),
             Self::SendToPhone => tr!("Send to Phone"),
             Self::Actions => tr!("Actions"),
@@ -179,6 +183,7 @@ impl FileAreaMenuItem {
             Self::CopyPath => "copy_path",
             Self::CreateSymlink => "create_symlink",
             Self::Delete => "delete",
+            Self::Tags => "tags",
             Self::Properties => "properties",
             Self::SendToPhone => "send_to_phone",
             Self::Actions => "actions",
@@ -210,6 +215,7 @@ impl FileAreaMenuItem {
             "copy_path" => Self::CopyPath,
             "create_symlink" => Self::CreateSymlink,
             "delete" => Self::Delete,
+            "tags" => Self::Tags,
             "properties" => Self::Properties,
             "send_to_phone" => Self::SendToPhone,
             "actions" => Self::Actions,
@@ -246,6 +252,7 @@ impl FileAreaMenuItem {
             Self::SendToPhone => IconSymbol::Download,
             Self::Actions => IconSymbol::Play,
             Self::Delete => IconSymbol::Trash,
+            Self::Tags => IconSymbol::Tag,
             Self::Properties => IconSymbol::FileText,
         }
     }

@@ -652,6 +652,14 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
+        // 编辑标签：先收起展开的颜色，再按一次才关（没改的不写）。
+        if let Some(editor) = &mut self.tag_editor {
+            if editor.colors_open.take().is_none() {
+                self.tag_editor = None;
+            }
+            return Some(Task::none());
+        }
+
         if let Some(state) = &mut self.advanced_new_folder {
             // 同 GTK：Esc 先收起展开的菜单，再按一次才关对话框。
             if state.after_menu_open {

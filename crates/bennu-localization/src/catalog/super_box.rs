@@ -66,8 +66,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Type what to look for; filters only narrow it down", "写上要找的词，筛选只是缩小范围"),
     (
-        "Type what to look for. type:, time: and size: narrow it down, for example type:images time:7d size:>10m. Ctrl+Enter opens the search page, Ctrl+S saves it as a smart folder in the sidebar.",
-        "输入要找的词。用 类型:、时间:、大小: 缩小范围，例如 类型:图片 时间:7天 大小:>10m。Ctrl+Enter 打开搜索页，Ctrl+S 存成侧栏里的智能文件夹。",
+        "Type what to look for. type:, time:, size: and tag: narrow it down, for example type:images time:7d size:>10m tag:work. Ctrl+Enter opens the search page, Ctrl+S saves it as a smart folder in the sidebar.",
+        "输入要找的词。用 类型:、时间:、大小:、标签: 缩小范围，例如 类型:图片 时间:7天 大小:>10m 标签:工作。Ctrl+Enter 打开搜索页，Ctrl+S 存成侧栏里的智能文件夹。",
     ),
     ("Unknown time “%1”. You can use: %2", "不认识的时间“%1”，可以写：%2"),
     ("Unknown type “%1”. You can use: %2", "不认识的类型“%1”，可以写：%2"),

@@ -54,6 +54,7 @@ fn defaults_match_existing_menu_structure() {
             FileEntryMenuEntry::Item(FileAreaMenuItem::SendToPhone),
             FileEntryMenuEntry::Item(FileAreaMenuItem::Actions),
             FileEntryMenuEntry::Item(FileAreaMenuItem::Delete),
+            FileEntryMenuEntry::Item(FileAreaMenuItem::Tags),
             FileEntryMenuEntry::Item(FileAreaMenuItem::Properties),
         ]
     );
@@ -396,8 +397,8 @@ fn stored_layout_missing_new_items_puts_them_back_where_they_belong() {
 fn file_entry_settings_rows_project_groups_to_single_rows() {
     let preferences = ContextMenuPreferences::defaults();
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    // 26 项中 8 个成员被收进组面板,顶级行 = 18 行。
-    assert_eq!(rows.len(), 18);
+    // 27 项中 8 个成员被收进组面板,顶级行 = 19 行。
+    assert_eq!(rows.len(), 19);
     let group_anchors: Vec<_> = rows.iter().filter_map(|row| row.group_anchor).collect();
     assert_eq!(
         group_anchors,

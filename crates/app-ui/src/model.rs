@@ -428,6 +428,9 @@ pub(crate) enum Message {
     FileOperationClearRequested(u64),
     FileOperationClearFinishedRequested,
     ThumbnailBatchLoaded(Vec<ThumbnailLoadOutcome>),
+    Tags(crate::app::tags::TagMessage),
+    /// 这些显示着的条目的标签读好了（已写进条目里）。
+    EntryTagsRead(Vec<PathBuf>),
     BrowserViewModeSelected(BrowserPaneId, BrowserViewMode),
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
     IconGridPanelPressed(BrowserPaneId, PathBuf),
@@ -602,6 +605,8 @@ pub(crate) enum Message {
     SearchFilterMenuClosed,
     SearchFilterPicked(SearchFilterPick),
     SearchEntryTypeToggled(SearchEntryTypePreset),
+    /// 筛选栏「标签」里勾或取消一个标签（都要有）。
+    SearchTagToggled(file_core::TagName),
     SearchRegexToggled,
     SearchCustomExtensionsChanged(String),
     SearchDateFieldSelected(SearchDateField),
@@ -990,6 +995,7 @@ pub(crate) enum ContextMenuState {
     NetworkConnection(SidebarNetworkConnectionContextMenuState),
     UnsavedNetworkLocation(UnsavedNetworkLocationMenuState),
     SmartFolder(SmartFolderContextMenuState),
+    SidebarTag(SidebarTagContextMenuState),
     RightDock(RightDockMenuState),
     Terminal(TerminalMenuState),
 }
@@ -1035,6 +1041,7 @@ impl ContextMenuState {
             Self::NetworkConnection(menu) => menu.position,
             Self::UnsavedNetworkLocation(menu) => menu.position,
             Self::SmartFolder(menu) => menu.position,
+            Self::SidebarTag(menu) => menu.position,
             Self::RightDock(menu) => menu.position,
             Self::Terminal(menu) => menu.position,
         }
@@ -1048,7 +1055,10 @@ impl ContextMenuState {
             Self::SidebarBookmark(_) => None,
             Self::SidebarDevice(_) => None,
             Self::NetworkConnection(_) | Self::UnsavedNetworkLocation(_) => None,
-            Self::SmartFolder(_) | Self::RightDock(_) | Self::Terminal(_) => None,
+            Self::SmartFolder(_)
+            | Self::SidebarTag(_)
+            | Self::RightDock(_)
+            | Self::Terminal(_) => None,
         }
     }
 }
@@ -1114,6 +1124,8 @@ pub(crate) struct FileContextMenuState {
     pub(crate) keyboard_highlight: Option<MenuHighlight>,
     /// 打开菜单那一刻适用于这一批的自定义动作和服务菜单。
     pub(crate) actions: crate::actions::ApplicableActions,
+    /// 「标签」子菜单要的：这一批是哪些、各有什么标签、已知标签和颜色。
+    pub(crate) tags: crate::app::tags::MenuTags,
 }
 
 /// 键盘在菜单里的位置：第几行，展开了子菜单时还有子菜单里的第几项。
@@ -1150,6 +1162,8 @@ pub(crate) enum FileContextMenuExpansion {
     FileGrouping,
     /// 服务菜单自己的子菜单（`X-KDE-Submenu`），序号是它在菜单里的第几个。
     ServiceSubmenu(usize),
+    /// 「标签」子菜单：列出标签，勾上的是选中的都有的。
+    Tags,
 }
 
 #[derive(Debug, Clone)]
@@ -1168,6 +1182,13 @@ pub(crate) struct UnsavedNetworkLocationMenuState {
 #[derive(Debug, Clone)]
 pub(crate) struct SmartFolderContextMenuState {
     pub(crate) query: String,
+    pub(crate) position: Point,
+}
+
+/// 侧栏一个标签的右键菜单：选颜色。
+#[derive(Debug, Clone)]
+pub(crate) struct SidebarTagContextMenuState {
+    pub(crate) tag: file_core::TagName,
     pub(crate) position: Point,
 }
 

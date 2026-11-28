@@ -58,6 +58,7 @@ mod shortcut_settings;
 mod sidebar_panel;
 mod super_box;
 mod tab_bar;
+mod tag_editor;
 pub(crate) mod tab_motion;
 mod toolbar_controls;
 mod transfer_conflict;
@@ -373,6 +374,13 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
             element: batch_rename_panel(batch_rename),
+            placement: FloatingPlacement::Center,
+            captures_pointer: true,
+        });
+    } else if let Some(editor) = &browser.tag_editor {
+        floating_input = BrowserFloatingInput::Modal;
+        floating.push(FloatingContent {
+            element: tag_editor::tag_editor_panel(editor),
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });

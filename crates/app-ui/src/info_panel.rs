@@ -4,6 +4,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum InfoField {
     Type,
+    /// 没有标签时不显示这一行。
+    Tags,
     Size,
     DiskSize,
     Location,
@@ -21,8 +23,9 @@ pub(crate) enum InfoField {
 }
 
 impl InfoField {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Type,
+        Self::Tags,
         Self::Size,
         Self::DiskSize,
         Self::Location,
@@ -40,6 +43,7 @@ impl InfoField {
     pub(crate) fn storage_name(self) -> &'static str {
         match self {
             Self::Type => "type",
+            Self::Tags => "tags",
             Self::Size => "size",
             Self::DiskSize => "disk_size",
             Self::Location => "location",

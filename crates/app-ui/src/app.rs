@@ -26,6 +26,8 @@ mod displayed_directory_totals;
 mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_changes;
+mod entry_tags;
+pub(crate) mod tags;
 mod entry_hover_recalc;
 mod events;
 mod file_drag_edge_scroll;
@@ -175,7 +177,8 @@ use crate::app::column_resize::ColumnResizeDrag;
 use crate::app::events::global_event_message;
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, foreign_task_wait_subscription,
-    matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
+    known_tags_subscription, matugen_colors_subscription, properties_watch_subscription,
+    state_database_subscription,
     storage_change_subscription, system_mode_subscription, wayland_file_dnd_subscription,
     x11_file_dnd_subscription,
 };
@@ -245,6 +248,8 @@ pub(crate) struct FileBrowser {
     pub(crate) preview_engine: bennu_preview::engine::PreviewEngine,
     next_directory_metadata_request_generation: u64,
     directory_metadata_in_flight: directory_metadata_in_flight::DirectoryMetadataInFlight,
+    /// 要给哪些显示着的条目读标签、哪些在读。
+    entry_tag_reads: entry_tags::EntryTagReads,
     /// 补文件信息的结果每到一次加一。信息是后台写进条目里的一次性格子，条目快照不变，
     /// 按大小、日期分组的列表行流靠它知道要重排。
     pub(crate) entry_metadata_revision: u64,
@@ -283,6 +288,10 @@ pub(crate) struct FileBrowser {
     pub(crate) network_neighborhoods: network_neighborhood::NetworkNeighborhoods,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
+    /// 编辑标签对话框。
+    pub(crate) tag_editor: Option<tags::TagEditorState>,
+    /// 搜索服务推来的已知标签（索引里出现过的），按名字排好；服务没运行时是空的。
+    pub(crate) known_tags: Vec<file_core::TagName>,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
     pub(crate) sidebar_locations: Vec<SidebarLocation>,
@@ -688,6 +697,7 @@ impl FileBrowser {
             ),
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
+            entry_tag_reads: Default::default(),
             entry_metadata_revision: 0,
             main_window,
             maximized_windows: HashSet::new(),
@@ -718,6 +728,8 @@ impl FileBrowser {
             network_neighborhoods: Default::default(),
             batch_rename: None,
             advanced_new_folder: None,
+            tag_editor: None,
+            known_tags: Vec::new(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),
             sidebar_devices: SidebarDeviceState::loading(),
@@ -1038,6 +1050,7 @@ impl FileBrowser {
                 .map(foreign_task_wait_subscription),
         );
 
+        subscriptions.push(known_tags_subscription());
         subscriptions.push(self.terminal_events_subscription());
         subscriptions.push(actions::action_library_subscription(self.active_language()));
         subscriptions.extend(self.rule_watch_subscriptions());

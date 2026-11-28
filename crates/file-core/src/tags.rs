@@ -156,7 +156,7 @@ pub struct TagChange {
 
 /// `changed` 带着写进去的完整标签（不受监视的位置，比如搜索结果，按它更新）；本来就是这样的
 /// 文件不写，也不出现在这里。
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagChangeReport {
     pub changed: Vec<(PathBuf, Vec<TagName>)>,
     pub failed: Vec<(PathBuf, TagAccessError)>,

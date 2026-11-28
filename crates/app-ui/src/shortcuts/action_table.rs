@@ -286,6 +286,15 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         keys: &[KeyPress::alt_named(NamedKey::Enter), KeyPress::ctrl('I')],
     },
     ActionSpec {
+        action: ShortcutAction::EditTags,
+        config_key: "edit_tags",
+        label: || tr!("Edit Tags"),
+        group: G::Files,
+        scope: Browser,
+        context: Content,
+        keys: &[],
+    },
+    ActionSpec {
         action: ShortcutAction::AddToFavorites,
         config_key: "add_to_favorites",
         label: || tr!("Add to Favorites"),

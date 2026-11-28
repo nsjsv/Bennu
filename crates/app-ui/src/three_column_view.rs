@@ -527,9 +527,13 @@ fn column_entry_row<'a>(
             transfer,
             geometry.icon_density.thumbnail_size(),
         ),
-        name,
-        trailing
+        name
     ]
+    .push(crate::tags::tag_dots(
+        entry,
+        &browser.user_config().tag_colors,
+    ))
+    .push(trailing)
     .spacing(geometry.entry_spacing)
     .align_y(Alignment::Center);
     let row_container = container(row_content)

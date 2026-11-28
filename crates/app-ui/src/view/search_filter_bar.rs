@@ -53,6 +53,7 @@ pub(super) fn search_filter_bar<'a>(
         .push(text_scope_filter(filters, open))
         .push(time_filter(filters, open))
         .push(size_filter(filters, open))
+        .push(tags_filter(&browser.known_tags, filters, open))
         .push(regex_toggle(filters));
     if !filters.is_default() {
         buttons = buttons.push(
@@ -264,6 +265,58 @@ fn types_label(filters: &SearchFilterPresetState, type_order: &[SearchEntryTypeP
         count if count <= NAMED_TYPE_LIMIT => tr!("%1, %2", names[0].clone(), names[1].clone()),
         count => tr!("%1 types", count),
     }
+}
+
+/// 「标签」：已知标签多选，选上的都要有。一个已知标签都没有、也没有在筛的时候不出现。
+fn tags_filter<'a>(
+    known: &[file_core::TagName],
+    filters: &'a SearchFilterPresetState,
+    open: Option<SearchFilterMenu>,
+) -> Option<Element<'a, Message>> {
+    let required = filters
+        .required_tags
+        .iter()
+        .filter_map(|name| file_core::TagName::parse(name).ok())
+        .collect::<Vec<_>>();
+    let mut choices = known.to_vec();
+    for tag in &required {
+        if !choices.iter().any(|known| known.key() == tag.key()) {
+            choices.push(tag.clone());
+        }
+    }
+    if choices.is_empty() {
+        return None;
+    }
+    let menu = SearchFilterMenu::Tags;
+    let panel = (open == Some(menu)).then(|| {
+        let items = choices
+            .iter()
+            .map(|tag| {
+                menu_item(
+                    tag.as_str().to_owned(),
+                    None,
+                    filters.requires_tag(tag),
+                    Message::SearchTagToggled(tag.clone()),
+                )
+            })
+            .collect::<Vec<_>>();
+        menu_panel(items, NARROW_MENU_WIDTH)
+    });
+    let label = match required.as_slice() {
+        [] => tr!("Tags"),
+        [only] => only.as_str().to_owned(),
+        several => tr!("%1 tags", several.len()),
+    };
+    Some(anchored_dropdown(
+        filter_button(
+            Some(IconSymbol::Tag),
+            label,
+            !required.is_empty(),
+            menu,
+            open,
+        ),
+        panel,
+    ))
 }
 
 fn text_scope_filter<'a>(

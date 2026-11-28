@@ -40,6 +40,7 @@ fn snapshot_of(path: &str) -> FilePropertiesSnapshot {
         },
         volume: Err("none".to_owned()),
         permissions: None,
+        tags: Ok(Vec::new()),
     }
 }
 

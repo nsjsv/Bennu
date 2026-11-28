@@ -46,11 +46,13 @@ impl FileBrowser {
             .preview_engine
             .preview_surface_resized(self.preview_surface_viewport())
             .map(Message::Preview);
+        let entry_tags_command = self.start_entry_tag_reads();
         Task::batch([
             command,
             right_preview_panel_command,
             fullscreen_command,
             preview_surface_command,
+            entry_tags_command,
         ])
     }
 
@@ -273,6 +275,8 @@ impl FileBrowser {
                 self.continue_file_operation_persistence()
             }
             Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),
+            Message::EntryTagsRead(paths) => self.accept_entry_tags_read(paths),
+            Message::Tags(message) => self.handle_tag_message(message),
             Message::BrowserViewModeSelected(pane_id, view_mode) => {
                 self.select_browser_view_mode(pane_id, view_mode)
             }
@@ -735,6 +739,7 @@ impl FileBrowser {
             Message::SearchEntryTypeToggled(entry_type) => {
                 self.toggle_search_entry_type(entry_type)
             }
+            Message::SearchTagToggled(tag) => self.toggle_search_tag(&tag),
             Message::SearchRegexToggled => self.toggle_search_regex(),
             Message::SearchDateFieldSelected(date_field) => {
                 self.select_search_date_field(date_field)

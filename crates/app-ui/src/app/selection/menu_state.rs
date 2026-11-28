@@ -41,6 +41,8 @@ impl FileBrowser {
             inside_archive: self.current_directory_is_inside_archive(),
             keyboard_highlight: None,
             actions: self.applicable_actions(&ActionSubject::Selection),
+            // 打开右键菜单时才填（`read_menu_tags`）；快捷操作面板不用它。
+            tags: Default::default(),
         }
     }
 
@@ -66,6 +68,7 @@ impl FileBrowser {
             keyboard_highlight: None,
             actions: self.applicable_actions(&ActionSubject::Folder(directory.clone())),
             paste_directory: directory,
+            tags: Default::default(),
         }
     }
 

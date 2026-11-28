@@ -12,6 +12,7 @@ use crate::app::actions::{ActionMessage, ActionSubject};
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
+use crate::app::tags::{MenuTags, TagMessage, TagPresence, MENU_TAG_LIMIT};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuExpansion,
@@ -19,6 +20,7 @@ use crate::model::{
     FilePropertiesMessage, Message,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
+use crate::tags::TagColor;
 use bennu_theme::icons::IconSymbol;
 
 /// 菜单里的几段。段跟着每一项走，不按位置写死：用户在设置里调了顺序，
@@ -43,9 +45,28 @@ pub(crate) struct MenuRow {
     pub(crate) label: String,
     pub(crate) section: MenuSection,
     pub(crate) shortcut: Option<ShortcutTarget>,
-    /// 单选项（分组方式）的当前项。
-    pub(crate) checked: bool,
+    /// 右边的勾：单选项（分组方式）的当前项、选中的都有的标签；只有一部分有的标签是横杠。
+    pub(crate) mark: RowMark,
+    /// 标签行在名字前画标签颜色的圆点（不画图标）。
+    pub(crate) dot: Option<TagColor>,
     pub(crate) kind: MenuRowKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowMark {
+    None,
+    Checked,
+    Mixed,
+}
+
+impl RowMark {
+    pub(crate) fn checked_if(checked: bool) -> Self {
+        if checked {
+            Self::Checked
+        } else {
+            Self::None
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +132,7 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         | FileAreaMenuItem::SendToPhone
         | FileAreaMenuItem::Actions => MenuSection::NewAndShare,
         FileAreaMenuItem::Delete => MenuSection::Delete,
-        FileAreaMenuItem::Properties => MenuSection::Properties,
+        FileAreaMenuItem::Tags | FileAreaMenuItem::Properties => MenuSection::Properties,
     }
 }
 
@@ -127,7 +148,8 @@ fn action_row(
         label,
         section: item_section(item),
         shortcut: shortcut.map(ShortcutTarget::Builtin),
-        checked: false,
+        mark: RowMark::None,
+        dot: None,
         kind: MenuRowKind::Action(message),
     }
 }
@@ -354,9 +376,79 @@ fn item_row(
             None,
             Message::Transfer(TransferMessage::SendToPhoneRequested),
         ),
+        (FileAreaMenuItem::Tags, Some(_)) => tags_row(&menu.tags),
         // 组锚点不经普通行渲染;条目专属项不进空白菜单;组成员只渲染在子菜单里。
         _ => return None,
     })
+}
+
+/// 「标签」：子菜单列出标签，选中的都有的打勾、部分有的打横杠，点一下全加或全去；末尾
+/// 「编辑标签…」。先列选中项已有的，再按名字补已知的，最多 `MENU_TAG_LIMIT` 个。
+fn tags_row(tags: &MenuTags) -> MenuRow {
+    let expansion = FileContextMenuExpansion::Tags;
+    let editor = Message::Tags(TagMessage::EditorRequested(tags.targets.clone()));
+    let note = |label: String| MenuRow {
+        icon: None,
+        label,
+        section: MenuSection::Properties,
+        shortcut: None,
+        mark: RowMark::None,
+        dot: None,
+        kind: MenuRowKind::Action(editor.clone()),
+    };
+    let mut members = match &tags.read {
+        None => vec![note(tr!("Reading tags..."))],
+        Some(read) if read.none_can_hold_tags() => {
+            vec![note(tr!("This location can't store tags"))]
+        }
+        Some(read) => {
+            let own = read.tags();
+            let others = tags
+                .known
+                .iter()
+                .filter(|known| read.presence(known) == TagPresence::None);
+            own.chain(others)
+                .take(MENU_TAG_LIMIT)
+                .map(|tag| MenuRow {
+                    icon: None,
+                    label: tag.as_str().to_owned(),
+                    section: MenuSection::Properties,
+                    shortcut: None,
+                    mark: match read.presence(tag) {
+                        TagPresence::All => RowMark::Checked,
+                        TagPresence::Some => RowMark::Mixed,
+                        TagPresence::None => RowMark::None,
+                    },
+                    dot: Some(tags.colors.color_of(tag)),
+                    kind: MenuRowKind::Action(Message::Tags(TagMessage::MenuTagToggled(
+                        tag.clone(),
+                    ))),
+                })
+                .collect()
+        }
+    };
+    members.push(MenuRow {
+        icon: Some(IconSymbol::Pencil),
+        label: tr!("Edit Tags..."),
+        section: MenuSection::Properties,
+        shortcut: Some(ShortcutTarget::Builtin(ShortcutAction::EditTags)),
+        mark: RowMark::None,
+        dot: None,
+        kind: MenuRowKind::Action(editor),
+    });
+    MenuRow {
+        icon: Some(FileAreaMenuItem::Tags.icon()),
+        label: FileAreaMenuItem::Tags.label(),
+        section: MenuSection::Properties,
+        shortcut: None,
+        mark: RowMark::None,
+        dot: None,
+        kind: MenuRowKind::Submenu {
+            expansion,
+            on_press: Message::FileContextMenuExpansionChanged(expansion),
+            members,
+        },
+    }
 }
 
 /// "动作"那一块不超过这么多个时直接排在菜单里，多了收进"动作"子菜单（同 KIO）。
@@ -378,7 +470,8 @@ fn action_rows(menu: &FileContextMenuState) -> Vec<MenuRow> {
         label: name.to_owned(),
         section: MenuSection::NewAndShare,
         shortcut: Some(ShortcutTarget::Action(id.clone())),
-        checked: false,
+        mark: RowMark::None,
+        dot: None,
         kind: MenuRowKind::Action(Message::Action(ActionMessage::Invoked {
             action: id,
             subject: subject.clone(),
@@ -451,7 +544,8 @@ fn submenu_row(
         label,
         section: MenuSection::NewAndShare,
         shortcut: None,
-        checked: false,
+        mark: RowMark::None,
+        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press: Message::FileContextMenuExpansionChanged(expansion),
@@ -557,7 +651,8 @@ fn group_row(
         label,
         section: item_section(anchor),
         shortcut,
-        checked: false,
+        mark: RowMark::None,
+        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press,
@@ -615,7 +710,8 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         label: mode.label(),
         section: MenuSection::View,
         shortcut: None,
-        checked: mode == current,
+        mark: RowMark::checked_if(mode == current),
+        dot: None,
         kind: MenuRowKind::Action(Message::FileGroupingModeSelected(mode)),
     })
     .collect();
@@ -624,7 +720,8 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         label: tr!("Group By"),
         section: MenuSection::View,
         shortcut: None,
-        checked: false,
+        mark: RowMark::None,
+        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press: Message::FileContextMenuExpansionChanged(expansion),

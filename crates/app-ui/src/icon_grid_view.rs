@@ -476,6 +476,23 @@ fn icon_grid_entry<'a>(
             base_icon
         };
 
+    // 圆点放在图标右上角：名字那一行高度固定，放不下。
+    let icon = match crate::tags::tag_dots(entry, &browser.user_config().tag_colors) {
+        Some(dots) => Stack::with_children([
+            icon,
+            container(dots)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Horizontal::Right)
+                .align_y(Vertical::Top)
+                .into(),
+        ])
+        .width(Length::Fixed(icon_edge as f32))
+        .height(Length::Fixed(icon_edge as f32))
+        .into(),
+        None => icon,
+    };
+
     let label: Element<'a, Message> = if pane.renaming == Some(entry.path()) {
         rename_field(
             container(

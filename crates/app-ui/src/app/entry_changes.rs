@@ -43,8 +43,17 @@ impl FileBrowser {
             .iter()
             .any(|change| matches!(change, ResolvedEntryChange::RescanRequired))
         {
+            // 一下子变了太多、整目录重读：里面的哪个都可能变了。
+            self.info_panel
+                .note_changed_on_disk(|shown| shown.parent() == Some(directory));
             return None;
         }
+        self.info_panel.note_changed_on_disk(|shown| {
+            changes
+                .iter()
+                .flat_map(changed_paths)
+                .any(|changed| changed == shown)
+        });
 
         let removed_paths = removed_paths(changes);
         // 全局选项提前克隆一份：遍历窗格要独占借用 self.panes。

@@ -444,6 +444,7 @@ impl FileBrowser {
             expansion_command,
             rename_command,
             self.schedule_selected_metadata_for_all_panes(),
+            self.read_menu_tags(),
         ])
     }
 

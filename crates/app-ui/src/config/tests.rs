@@ -441,6 +441,7 @@ fn stored_preferences_drop_removed_list_columns_and_restore_supported_defaults()
             ListColumnKind::Accessed,
             ListColumnKind::Created,
             ListColumnKind::Changed,
+            ListColumnKind::Tags,
         ]
     );
     assert!(preferences

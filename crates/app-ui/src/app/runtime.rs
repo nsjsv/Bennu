@@ -163,6 +163,47 @@ fn properties_watch_stream(
     })
 }
 
+/// 搜索服务推来的已知标签（侧栏、标签菜单、筛选栏的候选）。服务没运行或断开时报一份空的，
+/// 侧栏那一组随之收起；隔一会儿重连，服务起来了就又有。
+pub(super) fn known_tags_subscription() -> Subscription<Message> {
+    Subscription::run(known_tags_stream)
+}
+
+/// 重连间隔从这么长起，每次失败翻倍。
+const KNOWN_TAGS_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+const KNOWN_TAGS_RETRY_LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn known_tags_stream() -> impl iced::futures::Stream<Item = Message> + 'static {
+    use crate::app::tags::TagMessage;
+    iced::stream::channel(1, async move |mut output| {
+        let mut retry = KNOWN_TAGS_RETRY_FIRST;
+        let mut reported_empty = false;
+        loop {
+            if let Ok(socket_path) = file_search::default_socket_path() {
+                if let Ok(mut watch) = file_search::KnownTagsWatch::connect(&socket_path).await {
+                    while let Ok(tags) = watch.next().await {
+                        retry = KNOWN_TAGS_RETRY_FIRST;
+                        reported_empty = tags.is_empty();
+                        let message = Message::Tags(TagMessage::KnownTagsChanged(tags));
+                        if output.send(message).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+            if !reported_empty {
+                reported_empty = true;
+                let message = Message::Tags(TagMessage::KnownTagsChanged(Vec::new()));
+                if output.send(message).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(retry).await;
+            retry = (retry * 2).min(KNOWN_TAGS_RETRY_LONGEST);
+        }
+    })
+}
+
 /// 状态库（含 WAL、回滚日志）有写入时报一次；开始监视时先报一次，补上监视建立之前
 /// 别的进程已经写下的任务与设置。
 pub(super) fn state_database_subscription(database_path: PathBuf) -> Subscription<Message> {

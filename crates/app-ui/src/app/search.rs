@@ -232,6 +232,14 @@ impl FileBrowser {
         self.restart_active_search()
     }
 
+    pub(super) fn toggle_search_tag(&mut self, tag: &file_core::TagName) -> Task<Message> {
+        let Some(workspace) = self.active_search_mut() else {
+            return Task::none();
+        };
+        workspace.filters.toggle_required_tag(tag);
+        self.restart_active_search()
+    }
+
     /// 超级输入框的 Ctrl+Enter：在当前标签页打开搜索页，带上框里的词和筛选，范围是全部索引
     /// （框里查的就是全部）。
     pub(super) fn open_search_with(

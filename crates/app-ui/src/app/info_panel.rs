@@ -2,7 +2,7 @@
 //! 结果对不对得上。单个条目用属性窗口同一个快速读取，另在后台读详细信息和 PDF 页数；多选和
 //! 文件夹的数字用底栏已经算好的，不读盘。只在信息面板显示着时读（停靠区契约）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bennu_preview::info_overlay::InfoRow;
 use iced::widget::text_editor;
@@ -74,6 +74,8 @@ pub(crate) struct InfoPanelState {
     cancellation: Option<CancellationToken>,
     facts: Option<EntryFacts>,
     rows: InfoPanelRows,
+    /// 显示着的条目在磁盘上变了（改了标签、内容、权限）：目标没换也要重读。
+    reread_due: bool,
 }
 
 impl InfoPanelState {
@@ -93,6 +95,13 @@ impl InfoPanelState {
                 Some(facts)
             }
             _ => None,
+        }
+    }
+
+    /// 监视器报来这些路径变了；面板正显示其中一个就在下次同步时重读。
+    pub(crate) fn note_changed_on_disk(&mut self, changed: impl Fn(&Path) -> bool) {
+        if let Some(InfoTarget::Entry(path) | InfoTarget::Folder(path)) = &self.target {
+            self.reread_due |= changed(path);
         }
     }
 
@@ -164,8 +173,9 @@ impl FileBrowser {
     fn retarget_info_panel(&mut self) -> Task<Message> {
         let target = self.info_panel_target();
         if target == self.info_panel.target {
-            return Task::none();
+            return self.reread_info_panel_target();
         }
+        self.info_panel.reread_due = false;
         self.info_panel.target = target.clone();
         let path = match target {
             Some(InfoTarget::Entry(path) | InfoTarget::Folder(path))
@@ -191,6 +201,23 @@ impl FileBrowser {
             details: None,
             pages: None,
         });
+        crate::commands::info_panel_command(request, path, cancellation)
+    }
+
+    /// 同一个条目重读：旧的文字留到新的读到为止，面板不闪。
+    fn reread_info_panel_target(&mut self) -> Task<Message> {
+        if !std::mem::take(&mut self.info_panel.reread_due) {
+            return Task::none();
+        }
+        let Some(path) = self
+            .info_panel
+            .facts
+            .as_ref()
+            .map(|facts| facts.path.clone())
+        else {
+            return Task::none();
+        };
+        let (request, cancellation) = self.info_panel.replace_request();
         crate::commands::info_panel_command(request, path, cancellation)
     }
 

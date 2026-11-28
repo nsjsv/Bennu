@@ -407,6 +407,7 @@ fn snapshot(path: PathBuf, details: FilePropertiesKindDetails) -> FileProperties
         },
         volume: Err("not measured".to_owned()),
         permissions: Some(FilePropertiesPermissions::from_mode(0o755)),
+        tags: Ok(Vec::new()),
     }
 }
 

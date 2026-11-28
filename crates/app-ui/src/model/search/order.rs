@@ -116,7 +116,8 @@ fn search_sort_field(column: ListColumnKind) -> Option<SearchSortField> {
         | ListColumnKind::Permissions
         | ListColumnKind::Accessed
         | ListColumnKind::Created
-        | ListColumnKind::Changed => None,
+        | ListColumnKind::Changed
+        | ListColumnKind::Tags => None,
     }
 }
 

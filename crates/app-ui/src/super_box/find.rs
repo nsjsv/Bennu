@@ -36,6 +36,7 @@ enum FilterKey {
     Type,
     Time,
     Size,
+    Tag,
 }
 
 impl FilterKey {
@@ -44,6 +45,7 @@ impl FilterKey {
             "类型" | "type" => Self::Type,
             "时间" | "time" | "date" => Self::Time,
             "大小" | "size" => Self::Size,
+            "标签" | "tag" | "tags" => Self::Tag,
             _ => return None,
         })
     }
@@ -113,6 +115,16 @@ pub(crate) fn read_find_query(text: &str) -> Result<FindQuery, String> {
                 }
             }
             FilterKey::Time => filters.date_preset = date_preset(value)?,
+            // 几个标签都要有：`标签:工作,发票`。
+            FilterKey::Tag => {
+                for part in value.split([',', '，']).filter(|part| !part.is_empty()) {
+                    let tag = file_core::TagName::parse(part)
+                        .map_err(crate::app::tags::tag_name_error_text)?;
+                    if !filters.requires_tag(&tag) {
+                        filters.toggle_required_tag(&tag);
+                    }
+                }
+            }
             FilterKey::Size => {
                 let (min, max) = size_bounds(value)?;
                 filters.select_size_preset(SearchSizePreset::Custom);

@@ -71,6 +71,7 @@ pub enum IconSymbol {
     /// 恢复默认（逆时针箭头）。
     RotateCcw,
     Search,
+    Tag,
     Scissors,
     Send,
     Settings,
@@ -189,6 +190,7 @@ impl IconSymbol {
             Self::Regex => include_bytes!("../assets/icons/lucide/regex.svg"),
             Self::RestoreWindow => include_bytes!("../assets/icons/lucide/copy.svg"),
             Self::Search => include_bytes!("../assets/icons/lucide/search.svg"),
+            Self::Tag => include_bytes!("../assets/icons/lucide/tag.svg"),
             Self::Scissors => include_bytes!("../assets/icons/lucide/scissors.svg"),
             Self::Send => include_bytes!("../assets/icons/lucide/send.svg"),
             Self::Settings => SETTINGS_ICON,

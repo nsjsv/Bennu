@@ -8,8 +8,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use thumbnails::{
     file_uri, is_supported_thumbnail_media, load_cached_thumbnail, load_image_dimensions,
-    load_or_generate_thumbnail, path_is_in_thumbnail_cache, thumbnail_cache_dir, ThumbnailError,
-    ThumbnailRequest, ThumbnailSourceMetadata,
+    load_or_generate_thumbnail, path_is_in_thumbnail_cache, store_decoded_thumbnail,
+    thumbnail_cache_dir, ThumbnailError, ThumbnailRequest, ThumbnailSourceMetadata,
 };
 
 const AVIF_FIXTURE: &str = concat!(
@@ -181,6 +181,49 @@ async fn thumbnail_written_by_another_program_is_used_as_is() {
     assert!(thumbnail.cache_hit);
     assert_eq!(thumbnail.output, foreign);
     assert_eq!((thumbnail.width, thumbnail.height), (7, 5));
+}
+
+/// 预览解出来的像素顺带存成那一档：读缓存就能拿到；已有对得上的不重写；像素不够那一档不存。
+#[tokio::test]
+async fn decoded_preview_pixels_are_stored_as_the_requested_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("photo.png");
+    let cache_dir = dir.path().join("cache");
+    image::RgbImage::new(2000, 1500).save(&source).unwrap();
+    let request = thumbnail_request(&source, 1024);
+    let facts = request.metadata;
+    // 预览按 1200 宽解出来的像素。
+    let decoded = image::RgbaImage::from_pixel(1200, 900, image::Rgba([10, 20, 30, 255]));
+
+    store_decoded_thumbnail(&cache_dir, &request, facts, (2000, 1500), &decoded).unwrap();
+    let stored = load_cached_thumbnail(&cache_dir, request.clone())
+        .await
+        .unwrap()
+        .expect("the size is cached now");
+    assert_eq!((stored.width, stored.height), (1024, 768));
+
+    let written = std::fs::metadata(&stored.output)
+        .unwrap()
+        .modified()
+        .unwrap();
+    store_decoded_thumbnail(&cache_dir, &request, facts, (2000, 1500), &decoded).unwrap();
+    assert_eq!(
+        std::fs::metadata(&stored.output)
+            .unwrap()
+            .modified()
+            .unwrap(),
+        written,
+        "a valid thumbnail is not written again"
+    );
+
+    // 预览框比这一档小：解出来的像素不够，不存。
+    let small_request = thumbnail_request(&source, 512);
+    let too_small = image::RgbaImage::new(400, 300);
+    store_decoded_thumbnail(&cache_dir, &small_request, facts, (2000, 1500), &too_small).unwrap();
+    assert!(load_cached_thumbnail(&cache_dir, small_request)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[test]

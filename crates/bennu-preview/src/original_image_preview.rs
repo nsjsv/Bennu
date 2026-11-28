@@ -66,12 +66,20 @@ pub enum OriginalImagePreview {
     },
 }
 
+/// 解原图时顺带存的那一档缩略图（见 `thumbnails::store_decoded_thumbnail`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewThumbnailStore {
+    pub cache_dir: PathBuf,
+    pub request: thumbnails::ThumbnailRequest,
+}
+
 /// `bound`：按屏幕大小解（放大到超过它时再用 `DecodeBound::FULL` 解一次原图）。
 pub async fn load_original_image_preview(
     path: PathBuf,
     bound: DecodeBound,
     cancellation: CancellationToken,
     placeholder_handle: Option<iced_image::Handle>,
+    thumbnail: Option<PreviewThumbnailStore>,
 ) -> Result<OriginalImagePreview, String> {
     let permit = tokio::select! {
         _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
@@ -81,7 +89,13 @@ pub async fn load_original_image_preview(
     let error_path = path.clone();
     let decode_cancellation = cancellation.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        load_original_image_preview_blocking(&path, bound, &decode_cancellation, placeholder_handle)
+        load_original_image_preview_blocking(
+            &path,
+            bound,
+            &decode_cancellation,
+            placeholder_handle,
+            thumbnail,
+        )
     })
     .await
     .map_err(|error| {
@@ -96,6 +110,7 @@ fn load_original_image_preview_blocking(
     bound: DecodeBound,
     cancellation: &CancellationToken,
     placeholder_handle: Option<iced_image::Handle>,
+    thumbnail: Option<PreviewThumbnailStore>,
 ) -> Result<OriginalImagePreview, String> {
     if cancellation.is_cancelled() {
         return Err(original_image_preview_cancelled(path));
@@ -106,6 +121,15 @@ fn load_original_image_preview_blocking(
         Some(ImageKind::Raster(source)) => source,
         None => RasterSource::Picture,
     };
+    // 缩略图记的源文件版本在解码之前读：解码途中文件变了，存下的这份下次对不上、会重做。
+    let thumbnail = thumbnail.and_then(|target| {
+        let metadata = std::fs::metadata(path).ok()?;
+        let facts = thumbnails::ThumbnailSourceMetadata {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        };
+        Some((target, facts))
+    });
     let decoded = decode_image(path, source, bound)
         .map_err(|error| format!("could not decode original image {path:?}: {error}"))?;
     if cancellation.is_cancelled() {
@@ -114,6 +138,23 @@ fn load_original_image_preview_blocking(
 
     let (width, height) = (decoded.width, decoded.height);
     let raster = decoded.pixels;
+    if let Some((target, facts)) = thumbnail {
+        // 存不下只是下次还得解原图，预览照常。
+        if let Err(error) = thumbnails::store_decoded_thumbnail(
+            &target.cache_dir,
+            &target.request,
+            facts,
+            (width, height),
+            &raster,
+        ) {
+            tracing::debug!(
+                target: "bennu_preview::image",
+                path = ?path,
+                %error,
+                "preview thumbnail was not stored"
+            );
+        }
+    }
     let placeholder_handle = placeholder_handle.unwrap_or_else(|| {
         let (placeholder_width, placeholder_height) = DecodeBound::within(
             ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
@@ -214,10 +255,15 @@ mod tests {
             .save_with_format(&path, ::image::ImageFormat::Png)
             .unwrap();
 
-        let preview =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .unwrap();
+        let preview = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let OriginalImagePreview::Raster {
             raster_handle,
             placeholder_handle,
@@ -243,6 +289,45 @@ mod tests {
         ));
     }
 
+    /// 原图解出来时顺带存预览档位缩略图：之后只读缓存就能拿到，不用再解一遍。
+    #[tokio::test]
+    async fn the_decoded_original_stores_the_preview_thumbnail() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("photo.png");
+        ::image::RgbaImage::from_pixel(1600, 1200, ::image::Rgba([1, 2, 3, 255]))
+            .save_with_format(&path, ::image::ImageFormat::Png)
+            .unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        let request = thumbnails::ThumbnailRequest::new(
+            &path,
+            thumbnails::ThumbnailSourceMetadata {
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+            },
+            1024,
+        );
+        let cache_dir = directory.path().join("cache");
+
+        load_original_image_preview(
+            path,
+            DecodeBound::within(1200, 1200),
+            CancellationToken::new(),
+            None,
+            Some(PreviewThumbnailStore {
+                cache_dir: cache_dir.clone(),
+                request: request.clone(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        let stored = thumbnails::load_cached_thumbnail(&cache_dir, request)
+            .await
+            .unwrap()
+            .expect("the preview size is cached");
+        assert_eq!((stored.width, stored.height), (1024, 768));
+    }
+
     #[tokio::test]
     async fn reuses_provided_placeholder_handle() {
         let directory = tempdir().unwrap();
@@ -258,6 +343,7 @@ mod tests {
             DecodeBound::FULL,
             CancellationToken::new(),
             Some(placeholder_handle),
+            None,
         )
         .await
         .unwrap();
@@ -280,10 +366,15 @@ mod tests {
             .save_with_format(&path, ::image::ImageFormat::Jpeg)
             .unwrap();
 
-        let preview =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .unwrap();
+        let preview = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let OriginalImagePreview::Raster { width, height, .. } = preview else {
             panic!("JPEG must load as a raster preview");
         };
@@ -300,10 +391,15 @@ mod tests {
         )
         .unwrap();
 
-        let preview =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .unwrap();
+        let preview = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let OriginalImagePreview::Svg {
             handle,
             width,
@@ -328,6 +424,7 @@ mod tests {
             DecodeBound::FULL,
             CancellationToken::new(),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -346,10 +443,15 @@ mod tests {
         let path = directory.path().join("rotated.jpg");
         write_exif_rotated_jpeg(&path, 4, 2);
 
-        let preview =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .unwrap();
+        let preview = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let OriginalImagePreview::Raster {
             placeholder_handle,
             width,
@@ -376,10 +478,15 @@ mod tests {
         let path = directory.path().join("broken.png");
         std::fs::write(&path, b"not an image").unwrap();
 
-        let error =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .expect_err("invalid image must fail");
+        let error = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .expect_err("invalid image must fail");
         assert!(error.contains("original image"));
     }
 
@@ -409,10 +516,15 @@ mod tests {
             .expect("truncated payload must retain a valid PNG header");
         assert_eq!(decoder.dimensions(), (32, 32));
 
-        let error =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .expect_err("truncated pixel data must fail before reaching the renderer");
+        let error = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .expect_err("truncated pixel data must fail before reaching the renderer");
 
         assert!(error.contains("could not decode original image"));
     }
@@ -426,6 +538,7 @@ mod tests {
             PathBuf::from("/workspace/photo.png"),
             DecodeBound::FULL,
             cancellation,
+            None,
             None,
         )
         .await
@@ -449,10 +562,15 @@ mod tests {
             .unwrap();
         drop(source);
 
-        let preview =
-            load_original_image_preview(path, DecodeBound::FULL, CancellationToken::new(), None)
-                .await
-                .expect("a real 183 MiB decoded RGBA image must pass the decoder budget");
+        let preview = load_original_image_preview(
+            path,
+            DecodeBound::FULL,
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .expect("a real 183 MiB decoded RGBA image must pass the decoder budget");
         let OriginalImagePreview::Raster {
             raster_handle,
             placeholder_handle,

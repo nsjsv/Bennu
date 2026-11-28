@@ -253,7 +253,7 @@ fn small_ready_thumbnail_upgrades_when_preview_thumbnail_arrives() {
 }
 
 #[test]
-fn cold_cache_starts_original_and_display_upgrades_from_generated_thumbnail() {
+fn cold_cache_starts_original_and_display_upgrades_from_cached_thumbnail() {
     let path = PathBuf::from("/workspace/photo.png");
     let image_entry = image_entry(path.to_string_lossy().as_ref());
     let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
@@ -551,7 +551,8 @@ fn preview_work(request: ThumbnailRequest) -> ThumbnailWork {
         request,
         purpose: ThumbnailPurpose::Preview,
         priority: ThumbnailPriority::Preview,
-        load_policy: ThumbnailLoadPolicy::LoadOrGenerate,
+        // 预览档位只读缓存，那一档由解原图顺带存。
+        load_policy: ThumbnailLoadPolicy::CacheOnly,
         scope: None,
     }
 }

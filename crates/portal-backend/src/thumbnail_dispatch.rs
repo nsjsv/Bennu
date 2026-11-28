@@ -6,7 +6,7 @@
 
 use iced::{window, Task};
 
-use crate::picker_session::thumbnails::ThumbnailLoadFailed;
+use crate::picker_session::thumbnails::{DueThumbnail, ThumbnailLoadFailed};
 use crate::picker_session::PickerSession;
 use crate::{Message, SessionMessage};
 
@@ -21,17 +21,25 @@ pub(crate) fn spawn_thumbnail_tasks(
     session
         .drain_pending_thumbnail_requests()
         .into_iter()
-        .map(|request| {
-            let reply_request = request.clone();
+        .map(|due| {
+            let reply_request = due.request().clone();
             let load_cache_dir = cache_dir.clone();
             Task::perform(
                 async move {
-                    thumbnails::load_or_generate_thumbnail(load_cache_dir, request)
-                        .await
-                        .map_err(|error| {
-                            tracing::debug!(%error, "文件选择器缩略图生成失败");
-                            ThumbnailLoadFailed
-                        })
+                    let outcome = match due {
+                        DueThumbnail::Row(request) => {
+                            thumbnails::load_or_generate_thumbnail(load_cache_dir, request)
+                                .await
+                                .map(Some)
+                        }
+                        DueThumbnail::Preview(request) => {
+                            thumbnails::load_cached_thumbnail(load_cache_dir, request).await
+                        }
+                    };
+                    outcome.map_err(|error| {
+                        tracing::debug!(%error, "文件选择器缩略图生成失败");
+                        ThumbnailLoadFailed
+                    })
                 },
                 move |outcome| {
                     Message::Session(

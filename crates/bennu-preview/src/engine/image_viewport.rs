@@ -185,6 +185,7 @@ impl super::PreviewEngine {
             self.original_image_preview_cancel
                 .clone()
                 .unwrap_or_default(),
+            None,
         )
     }
 }

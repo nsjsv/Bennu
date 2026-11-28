@@ -14,7 +14,9 @@ use crate::audio_preview::{
     compute_audio_spectrogram, compute_audio_waveform, load_audio_cover, load_audio_lyrics,
     measure_audio_preview_duration, start_audio_preview_at,
 };
-use crate::original_image_preview::{load_original_image_preview, probe_image};
+use crate::original_image_preview::{
+    load_original_image_preview, probe_image, PreviewThumbnailStore,
+};
 use crate::preview::{
     DisplayMetrics, ImageInfo, RemotePreviewCacheFinished, RemotePreviewCacheMessage,
     RemotePreviewCacheProgress, VideoPreviewFrame,
@@ -126,10 +128,11 @@ pub fn original_image_preview_command(
     bound: DecodeBound,
     placeholder_handle: Option<iced::widget::image::Handle>,
     cancellation: CancellationToken,
+    thumbnail: Option<PreviewThumbnailStore>,
 ) -> Task<PreviewMessage> {
     let image_path = path.clone();
     Task::perform(
-        load_original_image_preview(path, bound, cancellation, placeholder_handle),
+        load_original_image_preview(path, bound, cancellation, placeholder_handle, thumbnail),
         move |outcome| {
             PreviewMessage::OriginalImagePreviewLoaded(image_path.clone(), generation, outcome)
         },

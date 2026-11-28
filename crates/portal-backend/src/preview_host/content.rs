@@ -15,6 +15,7 @@ use bennu_preview::document_preview::DocumentPreviewMessage;
 use bennu_preview::engine::{
     image_preview_size_from_dimensions, PendingPreviewThumbnailDisplay, SizeCheck,
 };
+use bennu_preview::original_image_preview::PreviewThumbnailStore;
 use bennu_preview::original_image_preview::{ImageProbe, ImageProbeError};
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use bennu_preview::preview_message::PreviewMessage;
@@ -229,32 +230,40 @@ impl PreviewHost {
         let bound = host.engine.image_decode_bound();
         let preview_edge =
             preview_thumbnail_edge_for_size(image_preview_size_from_dimensions(width, height));
-        let original_command = |placeholder: Option<iced::widget::image::Handle>| {
-            original_image_preview_command(
-                path.clone(),
-                generation,
-                bound,
-                placeholder,
-                cancellation.clone(),
-            )
-            .map(Message::Preview)
-        };
+        let original_command =
+            |placeholder: Option<iced::widget::image::Handle>,
+             thumbnail: Option<PreviewThumbnailStore>| {
+                original_image_preview_command(
+                    path.clone(),
+                    generation,
+                    bound,
+                    placeholder,
+                    cancellation.clone(),
+                    thumbnail,
+                )
+                .map(Message::Preview)
+            };
 
         // 请求窗已亡或已不含该路径（导航走了）：无档位可查，原图直解
         // （主软件 entry_for_path 为 None 的同款回落）。
         let Some(request_window) = daemon.preview.request_window else {
-            return Task::batch([window_command, original_command(None)]);
+            return Task::batch([window_command, original_command(None, None)]);
         };
         let Some(session) = daemon.windows.get_mut(&request_window) else {
-            return Task::batch([window_command, original_command(None)]);
+            return Task::batch([window_command, original_command(None, None)]);
         };
         let Some(entry) = session.directory_entry_for_path(&path).cloned() else {
-            return Task::batch([window_command, original_command(None)]);
+            return Task::batch([window_command, original_command(None, None)]);
         };
         let Some(request) = preview_thumbnail_request(&entry, preview_edge) else {
-            return Task::batch([window_command, original_command(None)]);
+            return Task::batch([window_command, original_command(None, None)]);
         };
 
+        // 预览档位缩略图只从缓存拿；缓存里没有时由解原图顺带存（同一张图不解两遍）。
+        let store = Some(PreviewThumbnailStore {
+            cache_dir: session.thumbnail_cache_dir().to_path_buf(),
+            request: request.clone(),
+        });
         // 首帧不变量（主软件同款）：任一就绪缩略图（含列表阶段的
         // 128 档小图）立即铺满上屏，原图并行解码；预览档位缩略图只作
         // 展示替换，永不阻塞原图启动。
@@ -265,18 +274,17 @@ impl PreviewHost {
                 .set_thumbnail_display(path.clone(), &ready, ready_edge);
             let placeholder = Some(ready.image_handle());
             if preview_edge > ready_edge.saturating_add(PREVIEW_RESIZE_EXTRA_PIXELS) {
-                // 已有缩略图明显小于预览档位：并行生成预览档位升级展示。
+                // 已有缩略图明显小于预览档位：缓存里有预览档位的就拿来升级展示。
                 session.enqueue_preview_thumbnail_request(request);
                 let pump = Task::batch(spawn_thumbnail_tasks(request_window, session));
-                return Task::batch([window_command, pump, original_command(placeholder)]);
+                return Task::batch([window_command, pump, original_command(placeholder, store)]);
             }
-            return Task::batch([window_command, original_command(placeholder)]);
+            return Task::batch([window_command, original_command(placeholder, store)]);
         }
 
-        // 无就绪缩略图：并行生成预览档位，到达即铺满上屏；原图解码
-        // 互不等待。等待标记只决定探测回流是否替换 Loading 展示
-        // （命中判定与标记清理在引擎，见 pending_preview_thumbnail_
-        // display_matches）。
+        // 无就绪缩略图：缓存里有预览档位的就先铺满上屏，原图解码互不等待。
+        // 等待标记只决定读缓存的回流是否替换 Loading 展示（命中判定与标记清理在引擎，见
+        // pending_preview_thumbnail_display_matches）。
         let waits_for_thumbnail = session.enqueue_preview_thumbnail_request(request.clone());
         if waits_for_thumbnail {
             daemon.preview.engine.pending_preview_thumbnail_display = Some(
@@ -284,7 +292,7 @@ impl PreviewHost {
             );
         }
         let pump = Task::batch(spawn_thumbnail_tasks(request_window, session));
-        Task::batch([window_command, pump, original_command(None)])
+        Task::batch([window_command, pump, original_command(None, store)])
     }
 
     /// 尺寸无效/读取失败的统一出口：主软件另弹全局错误 Toast，portal
@@ -494,10 +502,10 @@ impl PreviewHost {
     pub(crate) fn accept_session_thumbnail_outcome(
         &mut self,
         request: &ThumbnailRequest,
-        outcome: &Result<CachedThumbnail, ThumbnailLoadFailed>,
+        outcome: &Result<Option<CachedThumbnail>, ThumbnailLoadFailed>,
     ) -> Task<Message> {
         match outcome {
-            Ok(ready) => {
+            Ok(Some(ready)) => {
                 let ready_edge = ready.width.max(ready.height);
                 if self
                     .engine
@@ -511,7 +519,7 @@ impl PreviewHost {
                     }
                 }
             }
-            Err(_) => {
+            Ok(None) | Err(_) => {
                 if self
                     .engine
                     .pending_preview_thumbnail_display_matches(request)

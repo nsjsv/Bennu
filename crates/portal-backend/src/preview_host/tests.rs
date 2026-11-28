@@ -430,8 +430,13 @@ fn seed_row_thumbnail(daemon: &mut PickerDaemon, window: window::Id) {
         },
     });
     session.schedule_visible_thumbnails();
-    for request in session.drain_pending_thumbnail_requests() {
-        session.accept_thumbnail_ready(request.clone(), Ok(fake_cached(&request, 128, 128)));
+    for request in session
+        .drain_pending_thumbnail_requests()
+        .into_iter()
+        .map(|due| due.request().clone())
+        .collect::<Vec<_>>()
+    {
+        session.accept_thumbnail_ready(request.clone(), Ok(Some(fake_cached(&request, 128, 128))));
     }
 }
 
@@ -518,7 +523,11 @@ fn session_enqueues_preview_tier_with_dedup() {
     let session = daemon.windows.get_mut(&window).unwrap();
     assert!(session.enqueue_preview_thumbnail_request(request.clone()));
     assert!(session.enqueue_preview_thumbnail_request(request.clone()));
-    let drained = session.drain_pending_thumbnail_requests();
+    let drained = session
+        .drain_pending_thumbnail_requests()
+        .into_iter()
+        .map(|due| due.request().clone())
+        .collect::<Vec<_>>();
     assert_eq!(drained.len(), 1);
     assert_eq!(drained[0].max_edge, preview_edge_for_test_dimensions());
     assert_eq!(drained[0].source, path);
@@ -585,7 +594,7 @@ fn image_first_frame_pending_replaced_by_ready_reply() {
     let ready = fake_cached(&request, edge, edge);
     let _ = daemon
         .preview
-        .accept_session_thumbnail_outcome(&request, &Ok(ready));
+        .accept_session_thumbnail_outcome(&request, &Ok(Some(ready)));
     assert_eq!(displayed_thumbnail_edge(&daemon.preview), Some(edge));
     assert!(daemon
         .preview
@@ -615,7 +624,7 @@ fn late_smaller_thumbnail_never_downgrades_display() {
     let tier_request = preview_tier_request(&path);
     let _ = daemon.preview.accept_session_thumbnail_outcome(
         &tier_request,
-        &Ok(fake_cached(&tier_request, edge, edge)),
+        &Ok(Some(fake_cached(&tier_request, edge, edge))),
     );
     assert_eq!(displayed_thumbnail_edge(&daemon.preview), Some(edge));
 
@@ -623,14 +632,14 @@ fn late_smaller_thumbnail_never_downgrades_display() {
     let small = ThumbnailRequest::new(&path, test_metadata(), 128);
     let _ = daemon
         .preview
-        .accept_session_thumbnail_outcome(&small, &Ok(fake_cached(&small, 128, 128)));
+        .accept_session_thumbnail_outcome(&small, &Ok(Some(fake_cached(&small, 128, 128))));
     assert_eq!(displayed_thumbnail_edge(&daemon.preview), Some(edge));
 
     // 更大：升级。
     let bigger = ThumbnailRequest::new(&path, test_metadata(), 1024);
     let _ = daemon
         .preview
-        .accept_session_thumbnail_outcome(&bigger, &Ok(fake_cached(&bigger, 1024, 1024)));
+        .accept_session_thumbnail_outcome(&bigger, &Ok(Some(fake_cached(&bigger, 1024, 1024))));
     assert_eq!(displayed_thumbnail_edge(&daemon.preview), Some(1024));
 }
 

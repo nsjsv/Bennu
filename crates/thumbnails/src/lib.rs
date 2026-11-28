@@ -304,6 +304,42 @@ pub async fn load_cached_thumbnail(
     Ok(slot.cached(request).await?.ok())
 }
 
+/// 预览原图解出来的像素（已转正；原图转正后是 `full_size`）顺带存成 `request` 那一档，下次预览直接拿，
+/// 不用再解一遍——第一次预览时再单独生成这一档，等于把同一张大图解两遍。`facts` 要在解码之前读：
+/// 解码途中文件变了，这份缩略图下次对不上、会重做。像素小于这一档（预览按更小的地方解）时不存；
+/// 磁盘上已有对得上的不重写。
+pub fn store_decoded_thumbnail(
+    cache_dir: &Path,
+    request: &ThumbnailRequest,
+    facts: ThumbnailSourceMetadata,
+    (full_width, full_height): (u32, u32),
+    pixels: &image::RgbaImage,
+) -> Result<(), ThumbnailError> {
+    let slot = CacheSlot::for_request(cache_dir, request)?;
+    if valid_thumbnail_dimensions(&slot.output, &slot.uri, facts).is_some() {
+        return Ok(());
+    }
+    let edge = request.bucket().edge();
+    let (width, height) = DecodeBound::within(edge, edge).fit(full_width, full_height);
+    if pixels.width() < width || pixels.height() < height {
+        return Ok(());
+    }
+    let resized;
+    let image = if pixels.dimensions() == (width, height) {
+        pixels
+    } else {
+        resized = image::imageops::thumbnail(pixels, width, height);
+        &resized
+    };
+    let temporary = temporary_output_path(&slot.output);
+    write_thumbnail(image, &slot.output, &temporary, &slot.uri, facts).map_err(|source| {
+        ThumbnailError::WriteThumbnail {
+            path: slot.output.clone(),
+            source,
+        }
+    })
+}
+
 /// 按档的边长生成（不按请求的边长），写成规范的 PNG 后原子替换旧文件。
 fn generate_thumbnail_blocking(
     request: ThumbnailRequest,

@@ -20,7 +20,9 @@ use crate::thumbnail_cache::{
     PREVIEW_THUMBNAIL_MAX_EDGE,
 };
 use bennu_preview::engine::PendingPreviewThumbnailDisplay;
-use bennu_preview::original_image_preview::{ImageProbe, ImageProbeError, OriginalImagePreview};
+use bennu_preview::original_image_preview::{
+    ImageProbe, ImageProbeError, OriginalImagePreview, PreviewThumbnailStore,
+};
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +36,8 @@ struct OriginalImagePreviewRequest {
     bound: file_core::image_decode::DecodeBound,
     cancellation: CancellationToken,
     placeholder_handle: Option<iced::widget::image::Handle>,
+    /// 预览档位那一档缩略图由这次解码顺带存（缓存里没有时）。
+    thumbnail: Option<PreviewThumbnailStore>,
 }
 
 impl OriginalImagePreviewRequest {
@@ -44,6 +48,7 @@ impl OriginalImagePreviewRequest {
             self.bound,
             self.placeholder_handle,
             self.cancellation,
+            self.thumbnail,
         )
     }
 }
@@ -79,6 +84,12 @@ impl FileBrowser {
             );
             return original.load_command();
         };
+        // 预览档位缩略图只从缓存拿：缓存里没有时由这次解原图顺带存——单独生成要把同一张
+        // 大图再解一遍（大照片目录连续预览实测 CPU 8.4 s → 4.9 s）。
+        original.thumbnail = Some(PreviewThumbnailStore {
+            cache_dir: self.thumbnail_cache.cache_dir().to_path_buf(),
+            request: request.clone(),
+        });
 
         // 首帧不变量:任一就绪缩略图(含列表阶段的小图)立即铺满上屏,
         // 原图并行解码;预览档位缩略图只作展示替换,永不阻塞原图启动。
@@ -99,10 +110,9 @@ impl FileBrowser {
                 entry.path().to_path_buf(),
                 ready,
             )));
-            // 已有缩略图明显小于预览档位时,并行生成预览档位缩略图升级展示
-            // (release 实测参考图 1500x2104 冷生成 24-68ms,远低于 200ms 预算)。
+            // 已有缩略图明显小于预览档位时,缓存里有预览档位的就拿来升级展示。
             if max_edge > ready_max_edge + PREVIEW_RESIZE_EXTRA_PIXELS {
-                self.thumbnail_cache.enqueue_request(
+                self.thumbnail_cache.enqueue_cached_request(
                     request,
                     ThumbnailPurpose::Preview,
                     ThumbnailPriority::Preview,
@@ -118,9 +128,8 @@ impl FileBrowser {
             max_edge,
             "preview thumbnail queued"
         );
-        // 内存无缩略图:并行生成预览档位缩略图,到达即铺满上屏,
-        // 与原图解码互不等待。
-        let waits_for_thumbnail = self.thumbnail_cache.enqueue_request(
+        // 内存无缩略图:缓存里有预览档位的就先铺满上屏,与原图解码互不等待。
+        let waits_for_thumbnail = self.thumbnail_cache.enqueue_cached_request(
             request.clone(),
             ThumbnailPurpose::Preview,
             ThumbnailPriority::Preview,
@@ -301,6 +310,7 @@ impl FileBrowser {
             generation,
             bound: self.preview_engine.image_decode_bound(),
             placeholder_handle: None,
+            thumbnail: None,
             cancellation: self
                 .preview_engine
                 .original_image_preview_cancel

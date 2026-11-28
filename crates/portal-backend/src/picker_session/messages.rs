@@ -127,7 +127,8 @@ pub(crate) enum SessionMessage {
     /// key 已不在 in_flight 的迟到回信（换目录后）由会话直接丢弃。
     ThumbnailReady {
         request: ThumbnailRequest,
-        outcome: Result<CachedThumbnail, ThumbnailLoadFailed>,
+        /// `Ok(None)`：只读缓存的预览档位请求没命中。
+        outcome: Result<Option<CachedThumbnail>, ThumbnailLoadFailed>,
     },
     /// 侧边栏数据回填（窗口打开时一次性读取）。
     SidebarDataLoaded(Box<super::sidebar::PickerSidebarData>),

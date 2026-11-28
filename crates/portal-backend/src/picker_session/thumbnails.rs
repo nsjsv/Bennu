@@ -52,6 +52,22 @@ pub(super) const VISIBLE_MARGIN_ROWS: isize = 8;
 #[derive(Debug, Clone)]
 pub(crate) struct ThumbnailLoadFailed;
 
+/// 出队的一个请求：行里的读缓存或生成；预览档位只读缓存——第一次预览时那一档由解原图顺带存
+/// （`PreviewThumbnailStore`），再单独生成等于同一张大图解两遍。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DueThumbnail {
+    Row(ThumbnailRequest),
+    Preview(ThumbnailRequest),
+}
+
+impl DueThumbnail {
+    pub(crate) fn request(&self) -> &ThumbnailRequest {
+        match self {
+            Self::Row(request) | Self::Preview(request) => request,
+        }
+    }
+}
+
 /// 缩略图调度状态：就绪表（LRU）、在途集合、排队队列、失败 backoff。
 #[derive(Debug)]
 pub(crate) struct SessionThumbnailState {
@@ -66,7 +82,7 @@ pub(crate) struct SessionThumbnailState {
     in_flight: HashSet<ThumbnailKey>,
     /// 行里（列表、大图、各栏）可见的。
     queued: VecDeque<ThumbnailRequest>,
-    /// 预览要的：先做，不受滚动暂停影响。
+    /// 预览要的（只读缓存）：先做，不受滚动暂停影响。
     preview_queued: VecDeque<ThumbnailRequest>,
     /// 两个队列的 key 镜像：视口每次滚动都会重算可见区间，靠它去重。
     queued_keys: HashSet<ThumbnailKey>,
@@ -204,20 +220,21 @@ impl SessionThumbnailState {
     /// 出队补满并发额度：main 层在每条会话消息处理后调用；回信
     /// （ThumbnailReady）本身也走会话消息路径，处理完再 drain 即自然
     /// 补位，无需定时器。
-    fn drain_due_requests(&mut self) -> Vec<ThumbnailRequest> {
+    fn drain_due_requests(&mut self) -> Vec<DueThumbnail> {
         let mut drained = Vec::new();
         while self.in_flight.len() < MAX_IN_FLIGHT {
             let next = match self.preview_queued.pop_front() {
-                Some(request) => Some(request),
+                Some(request) => Some(DueThumbnail::Preview(request)),
                 None if self.scrolling => None,
-                None => self.queued.pop_front(),
+                None => self.queued.pop_front().map(DueThumbnail::Row),
             };
-            let Some(request) = next else {
+            let Some(due) = next else {
                 break;
             };
-            self.queued_keys.remove(&request.key());
-            self.in_flight.insert(request.key());
-            drained.push(request);
+            let key = due.request().key();
+            self.queued_keys.remove(&key);
+            self.in_flight.insert(key);
+            drained.push(due);
         }
         drained
     }
@@ -227,7 +244,7 @@ impl SessionThumbnailState {
     fn accept_thumbnail_outcome(
         &mut self,
         request: ThumbnailRequest,
-        outcome: Result<CachedThumbnail, ThumbnailLoadFailed>,
+        outcome: Result<Option<CachedThumbnail>, ThumbnailLoadFailed>,
         now: Instant,
     ) -> bool {
         let key = request.key();
@@ -235,7 +252,9 @@ impl SessionThumbnailState {
             return false;
         }
         match outcome {
-            Ok(cached) => {
+            // 只读缓存没有：不算失败，解完原图就有了。
+            Ok(None) => false,
+            Ok(Some(cached)) => {
                 let edge = request.max_edge;
                 let source = request.source;
                 // 不降档：大档就绪后迟到的小档回信（切换视图前已在途）不覆盖。
@@ -354,7 +373,7 @@ impl PickerSession {
     }
 
     /// main 层入口：拿走已到并发额度的请求，逐个 Task::perform 发起。
-    pub(crate) fn drain_pending_thumbnail_requests(&mut self) -> Vec<ThumbnailRequest> {
+    pub(crate) fn drain_pending_thumbnail_requests(&mut self) -> Vec<DueThumbnail> {
         self.thumbnails.drain_due_requests()
     }
 
@@ -362,7 +381,7 @@ impl PickerSession {
     pub(crate) fn accept_thumbnail_ready(
         &mut self,
         request: ThumbnailRequest,
-        outcome: Result<CachedThumbnail, ThumbnailLoadFailed>,
+        outcome: Result<Option<CachedThumbnail>, ThumbnailLoadFailed>,
     ) {
         self.thumbnails
             .accept_thumbnail_outcome(request, outcome, Instant::now());
@@ -475,6 +494,16 @@ mod tests {
         }
     }
 
+    impl PickerSession {
+        /// 出队的请求本身（不分行里的、预览的）。
+        fn drained_requests(&mut self) -> Vec<ThumbnailRequest> {
+            self.drain_pending_thumbnail_requests()
+                .into_iter()
+                .map(|due| due.request().clone())
+                .collect()
+        }
+    }
+
     fn failure() -> ThumbnailLoadFailed {
         ThumbnailLoadFailed
     }
@@ -483,12 +512,12 @@ mod tests {
     fn drain_and_complete(session: &mut PickerSession) -> Vec<ThumbnailRequest> {
         let mut all = Vec::new();
         loop {
-            let drained = session.drain_pending_thumbnail_requests();
+            let drained = session.drained_requests();
             if drained.is_empty() {
                 break;
             }
             for request in drained {
-                session.accept_thumbnail_ready(request.clone(), Ok(cached_png(&request)));
+                session.accept_thumbnail_ready(request.clone(), Ok(Some(cached_png(&request))));
                 all.push(request);
             }
         }
@@ -513,16 +542,16 @@ mod tests {
 
         session.schedule_visible_thumbnails();
         // 并发上限 4：一次 drain 最多给出 4 个请求。
-        let drained = session.drain_pending_thumbnail_requests();
+        let drained = session.drained_requests();
         assert_eq!(drained.len(), 4);
         assert_eq!(session.thumbnails.in_flight.len(), 4);
-        assert!(session.drain_pending_thumbnail_requests().is_empty());
+        assert!(session.drained_requests().is_empty());
 
         // 就绪回信释放额度后，下一次 drain 自然补位（无需定时器）。
         let completed = drained[0].clone();
-        session.accept_thumbnail_ready(completed.clone(), Ok(cached_png(&completed)));
+        session.accept_thumbnail_ready(completed.clone(), Ok(Some(cached_png(&completed))));
         assert_eq!(session.thumbnails.in_flight.len(), 3);
-        assert_eq!(session.drain_pending_thumbnail_requests().len(), 1);
+        assert_eq!(session.drained_requests().len(), 1);
         assert_eq!(session.thumbnails.in_flight.len(), 4);
     }
 
@@ -551,7 +580,7 @@ mod tests {
             THUMBNAIL_MAX_EDGE,
         );
         assert!(session.enqueue_preview_thumbnail_request(preview.clone()));
-        let drained = session.drain_pending_thumbnail_requests();
+        let drained = session.drained_requests();
         assert_eq!(
             drained
                 .iter()
@@ -577,12 +606,12 @@ mod tests {
         install_viewport(&mut session, viewport_at(0.0, 300.0));
 
         session.schedule_visible_thumbnails();
-        let request = session.drain_pending_thumbnail_requests().pop().unwrap();
+        let request = session.drained_requests().pop().unwrap();
         session.accept_thumbnail_ready(request.clone(), Err(failure()));
 
         // backoff 期内不再对该图发请求。
         session.schedule_visible_thumbnails();
-        assert!(session.drain_pending_thumbnail_requests().is_empty());
+        assert!(session.drained_requests().is_empty());
 
         // 到期（人为回拨时间戳）后允许重试。
         let expired = Instant::now() - FAILURE_BACKOFF;
@@ -591,7 +620,32 @@ mod tests {
             .failed_until
             .insert(request.key(), expired);
         session.schedule_visible_thumbnails();
-        assert_eq!(session.drain_pending_thumbnail_requests().len(), 1);
+        assert_eq!(session.drained_requests().len(), 1);
+    }
+
+    /// 预览档位只读缓存（解原图时顺带存那一档）；缓存里没有不算失败，下次照样去读。
+    #[test]
+    fn preview_requests_only_read_the_cache_and_a_miss_is_not_a_failure() {
+        let mut session = image_session(&["photo.png"]);
+        let request = ThumbnailRequest::new(
+            session.rows[0].entry.path(),
+            ThumbnailSourceMetadata {
+                len: 1,
+                modified: None,
+            },
+            1024,
+        );
+
+        assert!(session.enqueue_preview_thumbnail_request(request.clone()));
+        assert_eq!(
+            session.drain_pending_thumbnail_requests(),
+            [DueThumbnail::Preview(request.clone())]
+        );
+        session.accept_thumbnail_ready(request.clone(), Ok(None));
+
+        assert!(session.thumbnail_ready(&request.source).is_none());
+        assert!(session.enqueue_preview_thumbnail_request(request.clone()));
+        assert_eq!(session.drained_requests(), [request]);
     }
 
     #[test]
@@ -599,11 +653,11 @@ mod tests {
         let mut session = image_session(&["old.png"]);
         install_viewport(&mut session, viewport_at(0.0, 300.0));
         session.schedule_visible_thumbnails();
-        let request = session.drain_pending_thumbnail_requests().pop().unwrap();
+        let request = session.drained_requests().pop().unwrap();
 
         // 换目录清空在途/排队：旧目录的迟到回信必须整体丢弃。
         session.enter_location(PickerLocation::Directory(PathBuf::from("/other/directory")));
-        session.accept_thumbnail_ready(request.clone(), Ok(cached_png(&request)));
+        session.accept_thumbnail_ready(request.clone(), Ok(Some(cached_png(&request))));
         assert!(session.thumbnail_ready(&request.source).is_none());
     }
 
@@ -626,7 +680,7 @@ mod tests {
             session.thumbnails.in_flight.insert(request.key());
             session.thumbnails.accept_thumbnail_outcome(
                 request.clone(),
-                Ok(cached_png(&request)),
+                Ok(Some(cached_png(&request))),
                 now,
             );
         }
@@ -753,16 +807,16 @@ mod tests {
 
         // 列表档就绪后切大图：就绪档位不足，必须补请求大档。
         session.schedule_visible_thumbnails();
-        let small = session.drain_pending_thumbnail_requests().pop().unwrap();
+        let small = session.drained_requests().pop().unwrap();
         assert_eq!(small.max_edge, THUMBNAIL_MAX_EDGE);
-        session.accept_thumbnail_ready(small.clone(), Ok(cached_png(&small)));
+        session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
         session.update(SessionMessage::ViewModeSelected {
             mode: crate::picker_session::PickerViewMode::Icons,
         });
         session.schedule_visible_thumbnails();
-        let large = session.drain_pending_thumbnail_requests().pop().unwrap();
+        let large = session.drained_requests().pop().unwrap();
         assert_eq!(large.max_edge, 192);
-        session.accept_thumbnail_ready(large.clone(), Ok(cached_png(&large)));
+        session.accept_thumbnail_ready(large.clone(), Ok(Some(cached_png(&large))));
         assert_eq!(session.thumbnails.ready[&source].0, 192);
 
         // 切回列表：大档覆盖小档需求，不再请求。
@@ -770,11 +824,11 @@ mod tests {
             mode: crate::picker_session::PickerViewMode::List,
         });
         session.schedule_visible_thumbnails();
-        assert!(session.drain_pending_thumbnail_requests().is_empty());
+        assert!(session.drained_requests().is_empty());
 
         // 迟到的小档回信不降档。
         session.thumbnails.in_flight.insert(small.key());
-        session.accept_thumbnail_ready(small.clone(), Ok(cached_png(&small)));
+        session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
         assert_eq!(session.thumbnails.ready[&source].0, 192);
     }
 }

@@ -234,30 +234,27 @@ impl FileBrowser {
         self.sidebar_bookmark_drop_slot = None;
         self.selection_marquee = None;
         let _ = self.cancel_address_editing();
-        let refresh_selected_category =
-            self.refresh_settings_category(self.selected_settings_category);
+        let refresh_visible_page = self.refresh_visible_settings_page();
         Task::batch([
             self.commit_rename_if_active(),
             self.ensure_settings_window(),
-            refresh_selected_category,
+            refresh_visible_page,
         ])
     }
 
-    /// 设置页显示前读它要的数据：搜索服务状态、日志、装了的字体。
-    fn refresh_settings_category(&mut self, category: SettingsCategory) -> Task<Message> {
-        match category {
-            SettingsCategory::Search => Task::batch([
+    /// 设置窗口正在显示的那一页（分类 + 二级页）要先读的数据：搜索服务状态、日志、装了的字体。
+    /// 打开窗口、换分类、进二级页都走这里，“哪页要什么”只写在这一处。
+    fn refresh_visible_settings_page(&mut self) -> Task<Message> {
+        match (self.selected_settings_category, &self.settings_subpage) {
+            (SettingsCategory::Search, _) => Task::batch([
                 self.refresh_search_service_status(),
                 self.refresh_search_path_configuration(),
             ]),
-            SettingsCategory::Logs => self.refresh_application_logs(),
-            SettingsCategory::Appearance => self.read_installed_fonts(),
-            SettingsCategory::General
-            | SettingsCategory::Files
-            | SettingsCategory::Transfer
-            | SettingsCategory::Shortcuts
-            | SettingsCategory::Actions
-            | SettingsCategory::About => Task::none(),
+            (SettingsCategory::About, Some(SettingsSubpage::Logs)) => {
+                self.refresh_application_logs()
+            }
+            (SettingsCategory::Appearance, _) => self.read_installed_fonts(),
+            _ => Task::none(),
         }
     }
 
@@ -273,13 +270,15 @@ impl FileBrowser {
         self.selected_settings_category = category;
         self.settings_subpage = None;
         let reset_scroll = self.reset_settings_detail_scroll();
-        let refresh = self.refresh_settings_category(category);
+        let refresh = self.refresh_visible_settings_page();
         Task::batch([reset_scroll, refresh])
     }
 
     pub(super) fn select_settings_subpage(&mut self, subpage: SettingsSubpage) -> Task<Message> {
         self.settings_subpage = Some(subpage);
-        self.reset_settings_detail_scroll()
+        let reset_scroll = self.reset_settings_detail_scroll();
+        let refresh = self.refresh_visible_settings_page();
+        Task::batch([reset_scroll, refresh])
     }
 
     pub(super) fn close_settings_subpage(&mut self) -> Task<Message> {

@@ -728,6 +728,7 @@ pub(crate) enum Message {
     PreviewExtensionInputChanged(usize, String),
     PreviewExtensionInputCommitted(usize),
     PreviewExtensionExpandToggled(usize),
+    SearchStatusDetailsToggled,
     PreviewExtensionRemoved(usize, String),
     PreviewExtensionResetRequested(usize),
     PreviewExtensionResetConfirmed(usize),

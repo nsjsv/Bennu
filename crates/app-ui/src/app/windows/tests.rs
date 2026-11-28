@@ -1422,11 +1422,11 @@ fn unpinned_preview_closes_when_preview_window_unfocuses() {
 #[test]
 fn selecting_settings_category_clears_open_subpage() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.selected_settings_category = SettingsCategory::Files;
-    drop(browser.select_settings_subpage(SettingsSubpage::Preview));
+    browser.selected_settings_category = SettingsCategory::About;
+    drop(browser.select_settings_subpage(SettingsSubpage::Logs));
     assert!(matches!(
         browser.settings_subpage,
-        Some(SettingsSubpage::Preview)
+        Some(SettingsSubpage::Logs)
     ));
 
     drop(browser.select_settings_category(SettingsCategory::Appearance));
@@ -1438,18 +1438,31 @@ fn selecting_settings_category_clears_open_subpage() {
     );
 }
 
+/// 日志是“关于”下的二级页：读日志跟着这一页走，不跟分类走。
+#[test]
+fn logs_load_when_their_subpage_opens_not_when_about_opens() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.settings_window = Some(window::Id::unique());
+
+    drop(browser.select_settings_category(SettingsCategory::About));
+    assert!(!browser.application_logs.is_loading());
+
+    drop(browser.select_settings_subpage(SettingsSubpage::Logs));
+    assert!(browser.application_logs.is_loading());
+}
+
 #[test]
 fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let settings_window = window::Id::unique();
     browser.settings_window = Some(settings_window);
-    browser.selected_settings_category = SettingsCategory::Files;
-    drop(browser.select_settings_subpage(SettingsSubpage::Preview));
+    browser.selected_settings_category = SettingsCategory::About;
+    drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
     drop(browser.update(Message::SettingsSubpageClosed));
 
     assert!(browser.settings_subpage.is_none());
-    assert_eq!(browser.selected_settings_category, SettingsCategory::Files);
+    assert_eq!(browser.selected_settings_category, SettingsCategory::About);
     assert_eq!(browser.settings_window, Some(settings_window));
 }
 
@@ -1459,8 +1472,8 @@ fn escape_returns_from_settings_subpage_before_closing_settings_window() {
     let settings_window = window::Id::unique();
     browser.settings_window = Some(settings_window);
     browser.focused_window = settings_window;
-    browser.selected_settings_category = SettingsCategory::Files;
-    drop(browser.select_settings_subpage(SettingsSubpage::Preview));
+    browser.selected_settings_category = SettingsCategory::About;
+    drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
     drop(browser.handle_focused_window_escape_pressed());
     assert!(browser.settings_subpage.is_none());

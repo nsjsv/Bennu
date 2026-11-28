@@ -1,9 +1,8 @@
 use std::fmt;
 
-use iced::{Element, Length};
+use iced::Element;
 
-use super::settings_group::{control_row, settings_group, RowNote};
-use super::settings_window::SETTINGS_DROPDOWN_WIDTH;
+use super::settings_group::{dropdown_row, settings_group, RowNote, SettingsRow};
 use crate::app::font_settings::{FontRole, InstalledFontList};
 use crate::app::FileBrowser;
 use crate::model::Message;
@@ -28,21 +27,14 @@ pub(super) fn font_settings_group(browser: &FileBrowser) -> Element<'_, Message>
         tr!("Fonts"),
         None,
         vec![
-            control_row(
-                tr!("Interface font"),
-                None,
-                font_dropdown(browser, FontRole::Interface),
-            ),
-            control_row(
+            font_row(browser, FontRole::Interface, tr!("Interface font"), None),
+            font_row(
+                browser,
+                FontRole::Monospace,
                 tr!("Monospace font"),
                 Some(RowNote::Hint(tr!("Code previews and the terminal"))),
-                font_dropdown(browser, FontRole::Monospace),
             ),
-            control_row(
-                tr!("Text size"),
-                Some(RowNote::Hint(tr!("Icons and spacing scale with the text"))),
-                text_size_dropdown(browser),
-            ),
+            text_size_row(browser),
         ],
     )
 }
@@ -60,17 +52,24 @@ impl fmt::Display for TextSizeOption {
     }
 }
 
-fn text_size_dropdown(browser: &FileBrowser) -> Element<'_, Message> {
-    dropdown(
-        TEXT_SIZE_CHOICES.map(TextSizeOption).to_vec(),
-        Some(TextSizeOption(browser.user_config().interface_text_size)),
-        |selected| Message::TextSizeSelected(selected.0),
+fn text_size_row(browser: &FileBrowser) -> SettingsRow<'static> {
+    dropdown_row(
+        tr!("Text size"),
+        Some(RowNote::Hint(tr!("Icons and spacing scale with the text"))),
+        dropdown(
+            TEXT_SIZE_CHOICES.map(TextSizeOption).to_vec(),
+            Some(TextSizeOption(browser.user_config().interface_text_size)),
+            |selected| Message::TextSizeSelected(selected.0),
+        ),
     )
-    .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH))
-    .into()
 }
 
-fn font_dropdown(browser: &FileBrowser, role: FontRole) -> Element<'_, Message> {
+fn font_row<'a>(
+    browser: &'a FileBrowser,
+    role: FontRole,
+    title: String,
+    note: Option<RowNote>,
+) -> SettingsRow<'a> {
     let config = browser.user_config();
     let chosen = match role {
         FontRole::Interface => config.interface_font.as_str(),
@@ -89,9 +88,11 @@ fn font_dropdown(browser: &FileBrowser, role: FontRole) -> Element<'_, Message> 
         options.push(FontPickOption(chosen));
     }
 
-    dropdown(options, Some(FontPickOption(chosen)), move |selected| {
-        Message::FontSelected(role, selected.0.to_owned())
-    })
-    .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH))
-    .into()
+    dropdown_row(
+        title,
+        note,
+        dropdown(options, Some(FontPickOption(chosen)), move |selected| {
+            Message::FontSelected(role, selected.0.to_owned())
+        }),
+    )
 }

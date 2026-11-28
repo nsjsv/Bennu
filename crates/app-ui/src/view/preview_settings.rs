@@ -4,14 +4,14 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 use crate::app::FileBrowser;
 use crate::appearance::{muted_text_color, subtle_border_color};
 use crate::config;
-use crate::model::{Message, SettingsSubpage};
+use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{destructive_button, normal_button, text_field};
 use bennu_theme::typography::CAPTION_SIZE;
 use bennu_theme::ui_colors;
 
-use super::network_settings::preview_size_limit_rows;
-use super::settings_group::{expander_row, navigation_row, settings_card, SettingsRow};
+use super::network_settings::{network_thumbnails_row, preview_size_limit_rows};
+use super::settings_group::{expander_row, settings_group, SettingsRow};
 
 /// 每行标签数量：标签按内容收缩，设置面板宽度下 8 个一行不溢出。
 const CHIPS_PER_ROW: usize = 8;
@@ -19,19 +19,8 @@ const CHIPS_PER_ROW: usize = 8;
 /// 折叠状态下每种类别默认展示的标签数量，余量靠切换标签展开。
 const COLLAPSED_CHIPS_PER_KIND: usize = 3;
 
-/// Files 分类里的预览设置入口：一行导航条，点击进入预览二级页面。
-pub(super) fn preview_settings_entry_card() -> Element<'static, Message> {
-    settings_card(vec![navigation_row(
-        tr!("Preview settings"),
-        None,
-        Message::SettingsSubpageOpened(SettingsSubpage::Preview),
-    )])
-}
-
-/// 预览设置二级页面：各类型扩展名 + 最大预览大小（后退在顶栏）。
-pub(super) fn preview_settings_subpage_sections(
-    browser: &FileBrowser,
-) -> Vec<Element<'_, Message>> {
+/// 预览分类页：哪些后缀按什么预览、预览多大的文件、远程位置要不要缩略图。
+pub(super) fn preview_settings_sections(browser: &FileBrowser) -> Vec<Element<'_, Message>> {
     let extension_rows = config::PreviewFileSizeKind::ALL
         .iter()
         .enumerate()
@@ -39,8 +28,9 @@ pub(super) fn preview_settings_subpage_sections(
         .collect();
 
     vec![
-        settings_card(extension_rows),
-        settings_card(preview_size_limit_rows(browser)),
+        settings_group(tr!("File types"), None, extension_rows),
+        settings_group(tr!("Size limits"), None, preview_size_limit_rows(browser)),
+        settings_group(tr!("Network"), None, vec![network_thumbnails_row(browser)]),
     ]
 }
 

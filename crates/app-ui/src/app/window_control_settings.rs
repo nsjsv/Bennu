@@ -209,7 +209,7 @@ mod tests {
     fn settings_and_pointer_lifecycle_leave_window_controls_untouched() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-        drop(browser.select_settings_category(crate::model::SettingsCategory::Logs));
+        drop(browser.select_settings_category(crate::model::SettingsCategory::Appearance));
         drop(browser.close_settings_window());
         drop(browser.finish_pointer_drag_interactions());
         browser.clear_pointer_driven_interaction_state();

@@ -1,26 +1,30 @@
+use bennu_theme::icons::IconSymbol;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsCategory {
     General,
     Appearance,
-    Files,
-    Transfer,
-    Search,
-    Shortcuts,
+    View,
+    Preview,
+    ContextMenu,
     Actions,
-    Logs,
+    Search,
+    Transfer,
+    Shortcuts,
     About,
 }
 
 impl SettingsCategory {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::General,
         Self::Appearance,
-        Self::Files,
-        Self::Transfer,
-        Self::Search,
-        Self::Shortcuts,
+        Self::View,
+        Self::Preview,
+        Self::ContextMenu,
         Self::Actions,
-        Self::Logs,
+        Self::Search,
+        Self::Transfer,
+        Self::Shortcuts,
         Self::About,
     ];
 
@@ -28,13 +32,29 @@ impl SettingsCategory {
         match self {
             Self::General => tr!("General"),
             Self::Appearance => tr!("Appearance"),
-            Self::Files => tr!("Files"),
-            Self::Transfer => tr!("Transfer"),
-            Self::Search => tr!("Search"),
-            Self::Shortcuts => tr!("Shortcuts"),
+            Self::View => tr!("View"),
+            Self::Preview => tr!("Preview"),
+            Self::ContextMenu => tr!("Context menus"),
             Self::Actions => tr!("Actions"),
-            Self::Logs => tr!("Logs"),
+            Self::Search => tr!("Search"),
+            Self::Transfer => tr!("Transfer"),
+            Self::Shortcuts => tr!("Shortcuts"),
             Self::About => tr!("About"),
+        }
+    }
+
+    pub(crate) fn icon(self) -> IconSymbol {
+        match self {
+            Self::General => IconSymbol::Settings,
+            Self::Appearance => IconSymbol::Palette,
+            Self::View => IconSymbol::Grid,
+            Self::Preview => IconSymbol::Eye,
+            Self::ContextMenu => IconSymbol::Menu,
+            Self::Actions => IconSymbol::Play,
+            Self::Search => IconSymbol::Search,
+            Self::Transfer => IconSymbol::Send,
+            Self::Shortcuts => IconSymbol::Keyboard,
+            Self::About => IconSymbol::Info,
         }
     }
 }
@@ -43,7 +63,8 @@ impl SettingsCategory {
 /// “在哪一页”和“那一页的状态”只有一个主人。
 #[derive(Debug, Clone)]
 pub(crate) enum SettingsSubpage {
-    Preview,
+    /// “关于”分类下的日志。
+    Logs,
     /// “动作”分类下编辑一个动作。
     ActionEditor(Box<crate::actions::editor::ActionEditor>),
 }

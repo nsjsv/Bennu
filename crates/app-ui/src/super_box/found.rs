@@ -20,8 +20,8 @@ impl FoundInColumns {
 
     pub(crate) fn label(self) -> String {
         match self {
-            Self::ExpandFromFirstColumn => tr!("Expand from the first column"),
-            Self::FolderAsFirstColumn => tr!("Its folder as the first column"),
+            Self::ExpandFromFirstColumn => tr!("Expand down to it"),
+            Self::FolderAsFirstColumn => tr!("Start at its folder"),
             Self::OpenFile => tr!("Open the file"),
         }
     }

@@ -1,15 +1,17 @@
 //! 卡片行的骨架：每种行一个函数，统一内边距、最矮高度、标题与附注的排法。
 //! 行的种类是不同概念（开关、输入、跳转……），所以拆成不同函数，不用种类参数。
 
+use std::borrow::Borrow;
+
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, Column, Row, Space};
+use iced::widget::{button, column, container, row, Column, PickList, Row, Space};
 use iced::{Alignment, Element, Length, Padding, Theme};
 
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{
-    destructive_button_style, icon_button, on_escape, progress_bar, segmented_choice_row, switch,
+    destructive_button_style, icon_button, on_escape, progress_bar, segmented_choice, switch,
     text_field, SegmentedChoice,
 };
 use bennu_theme::icons::{rotated_chevron_right_view, themed_icon, IconSymbol, IconTone};
@@ -17,15 +19,22 @@ use bennu_theme::metrics::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y};
 use bennu_theme::typography::CAPTION_SIZE;
 use bennu_theme::ui_colors;
 
+use super::beside_or_below::beside_or_below;
 use super::{card_row_button_style, RowNote, SettingsRow};
 use crate::appearance::muted_text_color;
 
 const ROW_ICON_SIZE: f32 = 14.0;
-const LABEL_SPACING: f32 = 2.0;
-const ROW_CONTENT_SPACING: f32 = 12.0;
+pub(super) const LABEL_SPACING: f32 = 2.0;
+pub(super) const ROW_CONTENT_SPACING: f32 = 12.0;
 
-/// 输入行：上面小字标题，下面是输入框（框的左边缘与其它行的标题对齐）；
-/// 草稿和已保存值不同时框右边出现 ✓。
+/// 行右边控件槽的上限宽度：下拉框、短值输入框不比它宽，宽窗口里右边缘对齐。
+pub(in crate::view) const VALUE_CONTROL_MAX_WIDTH: f32 = 220.0;
+/// 标题列和控件槽按 3:2 分行宽。控件写死宽度时，窄窗口（平铺窗口管理器）里标题被挤成
+/// 一字一行；按比例分，两边一起缩，标题始终留六成。
+const TITLE_PORTION: u16 = 3;
+const VALUE_PORTION: u16 = 2;
+
+/// 输入行：草稿和已保存值不同时框右边出现 ✓。
 /// 点别处草稿保留；在输入框里按 Esc 恢复成已保存的值。
 pub(in crate::view) struct EntryRow<'a> {
     pub(in crate::view) title: String,
@@ -56,7 +65,7 @@ pub(in crate::view) fn switch_row(
     )
 }
 
-/// 右边放一个控件（下拉框、按钮、图标按钮）的行。
+/// 右边放一个按自身宽度的控件（按钮、图标按钮）的行。下拉框用 [`dropdown_row`]。
 pub(in crate::view) fn control_row<'a>(
     title: String,
     note: Option<RowNote>,
@@ -69,20 +78,64 @@ pub(in crate::view) fn control_row<'a>(
     )
 }
 
-/// 分段选择放在标题下面占整行。
+/// 几个短选项：分段按钮按文字宽放在标题右边。选项字长的用 [`dropdown_row`]。
 pub(in crate::view) fn choice_row(
     title: String,
     note: Option<RowNote>,
     choices: Vec<SegmentedChoice<Message>>,
 ) -> SettingsRow<'static> {
+    wide_control_row(
+        readable_text(title),
+        note.map(note_text),
+        segmented_choice(choices),
+    )
+}
+
+/// 右边的控件缩不了（分段按钮、一串控件）：标题在旁边放得下一行就并排，放不下控件挪到下面。
+/// `title` 按自身宽度给出。
+pub(in crate::view) fn wide_control_row<'a>(
+    title: impl Into<Element<'a, Message>>,
+    note: Option<Element<'a, Message>>,
+    control: impl Into<Element<'a, Message>>,
+) -> SettingsRow<'a> {
+    framed(beside_or_below(title, note, control))
+}
+
+/// 下拉框放在标题右边的控件槽里；宽度只由控件槽决定，调用方不设。
+pub(in crate::view) fn dropdown_row<'a, T, L, V>(
+    title: String,
+    note: Option<RowNote>,
+    dropdown: PickList<'a, T, L, V, Message>,
+) -> SettingsRow<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    L: Borrow<[T]> + 'a,
+    V: Borrow<T> + 'a,
+{
+    framed(with_value_slot(
+        labels(title, note),
+        dropdown.width(Length::Fill),
+    ))
+}
+
+/// 短值（端口、名字、大小）的输入行：输入框在标题右边的控件槽里。
+pub(in crate::view) fn entry_row(entry: EntryRow<'_>) -> SettingsRow<'_> {
+    let (labels, field_line) = entry_parts(entry);
+    framed(with_value_slot(labels, field_line))
+}
+
+/// 路径的输入行：路径长，输入框在标题下面占整行（框的左边缘与标题对齐）。
+pub(in crate::view) fn path_entry_row(entry: EntryRow<'_>) -> SettingsRow<'_> {
+    let (labels, field_line) = entry_parts(entry);
     framed(
-        column![labels(title, note), segmented_choice_row(choices)]
-            .spacing(8)
+        column![labels, field_line]
+            .spacing(6)
             .padding(Padding::default().top(4.0).bottom(4.0)),
     )
 }
 
-pub(in crate::view) fn entry_row(entry: EntryRow<'_>) -> SettingsRow<'_> {
+/// 拆成标题（含附注）和输入框那一行；单位、✓、图标按钮跟在框后面，与框对齐。
+fn entry_parts(entry: EntryRow<'_>) -> (Column<'static, Message>, Row<'_, Message>) {
     let EntryRow {
         title,
         saved,
@@ -101,7 +154,6 @@ pub(in crate::view) fn entry_row(entry: EntryRow<'_>) -> SettingsRow<'_> {
         .on_submit(submit.clone())
         .width(Length::Fill);
 
-    // 单位、✓ 和图标按钮都跟在输入框那一行，与框对齐。
     let mut field_line = Row::new()
         .push(on_escape(field, revert))
         .spacing(6)
@@ -115,13 +167,22 @@ pub(in crate::view) fn entry_row(entry: EntryRow<'_>) -> SettingsRow<'_> {
     for element in trailing {
         field_line = field_line.push(element);
     }
-    let mut value = column![caption(title, muted_text_color), field_line]
-        .spacing(4)
-        .width(Length::Fill);
-    if let Some(note) = note {
-        value = value.push(note_text(note));
-    }
-    framed(value)
+    (labels(title, note), field_line)
+}
+
+/// 左边标题，右边控件槽：槽里的控件靠右、最宽 [`VALUE_CONTROL_MAX_WIDTH`]。
+fn with_value_slot<'a>(
+    labels: Column<'a, Message>,
+    control: impl Into<Element<'a, Message>>,
+) -> Row<'a, Message> {
+    row![
+        labels.width(Length::FillPortion(TITLE_PORTION)),
+        container(container(control).max_width(VALUE_CONTROL_MAX_WIDTH))
+            .width(Length::FillPortion(VALUE_PORTION))
+            .align_x(Horizontal::Right),
+    ]
+    .spacing(ROW_CONTENT_SPACING)
+    .align_y(Alignment::Center)
 }
 
 /// 表单里的输入行：上面小字标题，下面是输入框，再下面是附注（错误、展开后的预览）。

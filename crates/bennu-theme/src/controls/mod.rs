@@ -37,7 +37,8 @@ pub use primary_selection::FocusedTextControl;
 pub use selectable_text::{selectable_text, SelectableTextContent};
 pub use spinner::spinner;
 pub use toggles::{
-    check_box, segmented_choice_row, switch, SegmentedChoice, SWITCH_HEIGHT, SWITCH_WIDTH,
+    check_box, segmented_choice, segmented_choice_row, switch, SegmentedChoice, SWITCH_HEIGHT,
+    SWITCH_WIDTH,
 };
 pub(crate) use toggles::{segment_style, segment_track_style, SEGMENT_INSET};
 

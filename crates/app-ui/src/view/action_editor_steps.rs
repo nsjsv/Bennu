@@ -17,10 +17,9 @@ use bennu_theme::icons::IconSymbol;
 use file_core::{ArchiveExtractionPlacement, ArchiveFormat};
 
 use super::settings_group::{
-    action_row, control_row, field_row, notice_row, settings_card, settings_group, RowNote,
-    SettingsRow,
+    action_row, control_row, dropdown_row, field_row, notice_row, settings_card, settings_group,
+    RowNote, SettingsRow, VALUE_CONTROL_MAX_WIDTH,
 };
-use super::settings_window::SETTINGS_DROPDOWN_WIDTH;
 use super::{themed_icon, IconTone};
 
 const ROW_ICON_SIZE: f32 = 14.0;
@@ -74,7 +73,7 @@ fn step_rows<'a>(
             Some(KindChoice(step.kind())),
             move |choice: KindChoice| edit(DraftEdit::StepKind(index, choice.0)),
         )
-        .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH)),
+        .width(Length::Fixed(VALUE_CONTROL_MAX_WIDTH)),
     );
     controls = controls
         .push(step_button(
@@ -128,12 +127,11 @@ fn value_row<'a>(
     step: &'a StepDraft,
     focused: Option<&'a Path>,
 ) -> Option<SettingsRow<'a>> {
-    let option_row =
-        |title: String, element: Element<'a, Message>| Some(control_row(title, None, element));
     let choose = move |option: StepOption| edit(DraftEdit::StepOption(index, option));
     match step {
-        StepDraft::Convert(format) => option_row(
+        StepDraft::Convert(format) => Some(dropdown_row(
             tr!("Format"),
+            None,
             dropdown(
                 crate::actions::CONVERT_FORMATS
                     .iter()
@@ -142,22 +140,20 @@ fn value_row<'a>(
                     .collect::<Vec<_>>(),
                 Some(FormatChoice(*format)),
                 move |choice: FormatChoice| choose(StepOption::Format(choice.0)),
-            )
-            .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH))
-            .into(),
-        ),
-        StepDraft::Compress(format) => option_row(
+            ),
+        )),
+        StepDraft::Compress(format) => Some(dropdown_row(
             tr!("Format"),
+            None,
             dropdown(
                 crate::actions::COMPRESS_FORMATS.map(ArchiveChoice),
                 Some(ArchiveChoice(*format)),
                 move |choice: ArchiveChoice| choose(StepOption::Archive(choice.0)),
-            )
-            .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH))
-            .into(),
-        ),
-        StepDraft::Extract(placement) => option_row(
+            ),
+        )),
+        StepDraft::Extract(placement) => Some(dropdown_row(
             tr!("Where"),
+            None,
             dropdown(
                 [
                     ArchiveExtractionPlacement::Smart,
@@ -166,20 +162,17 @@ fn value_row<'a>(
                 .map(PlacementChoice),
                 Some(PlacementChoice(*placement)),
                 move |choice: PlacementChoice| choose(StepOption::Placement(choice.0)),
-            )
-            .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH))
-            .into(),
-        ),
-        StepDraft::Trash(scope) => option_row(
+            ),
+        )),
+        StepDraft::Trash(scope) => Some(dropdown_row(
             tr!("What"),
+            None,
             dropdown(
                 [TrashScope::Current, TrashScope::Selected].map(ScopeChoice),
                 Some(ScopeChoice(*scope)),
                 move |choice: ScopeChoice| choose(StepOption::Scope(choice.0)),
-            )
-            .width(Length::Fixed(SETTINGS_DROPDOWN_WIDTH))
-            .into(),
-        ),
+            ),
+        )),
         StepDraft::CopyTo(folder) | StepDraft::MoveTo(folder) => {
             let preview = folder.value().zip(focused).map(|(template, item)| {
                 tr!(
@@ -346,8 +339,8 @@ struct ScopeChoice(TrashScope);
 impl fmt::Display for ScopeChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&match self.0 {
-            TrashScope::Current => tr!("What the step before made"),
-            TrashScope::Selected => tr!("The items selected at the start"),
+            TrashScope::Current => tr!("Last step's output"),
+            TrashScope::Selected => tr!("Starting selection"),
         })
     }
 }

@@ -63,29 +63,58 @@ pub struct SegmentedChoice<Message> {
     pub tooltip: Option<String>,
 }
 
-/// 2~4 个短标签的互斥选择：浅灰底槽，选中的那格是一块抬起的浅色块。
+/// 2~4 个短标签的互斥选择，撑满所在宽度、各格等宽：浅灰底槽，选中的那格是一块抬起的浅色块。
 pub fn segmented_choice_row<'a, Message: Clone + 'a>(
     choices: Vec<SegmentedChoice<Message>>,
 ) -> Element<'a, Message> {
+    segment_track(choices, Length::Fill, Length::FillPortion(1), 8.0)
+}
+
+/// 和 [`segmented_choice_row`] 同一外观，但按文字宽：放在设置行右边，不撑满一行。
+pub fn segmented_choice<'a, Message: Clone + 'a>(
+    choices: Vec<SegmentedChoice<Message>>,
+) -> Element<'a, Message> {
+    segment_track(choices, Length::Shrink, Length::Shrink, 12.0)
+}
+
+fn segment_track<'a, Message: Clone + 'a>(
+    choices: Vec<SegmentedChoice<Message>>,
+    track_width: Length,
+    segment_width: Length,
+    label_padding_x: f32,
+) -> Element<'a, Message> {
     let mut segments = Row::new().spacing(0).align_y(Alignment::Center);
     for choice in choices {
-        segments = segments.push(segment(choice));
+        segments = segments.push(segment(choice, segment_width, label_padding_x));
     }
     container(segments)
         .padding(SEGMENT_INSET)
-        .width(Length::Fill)
+        .width(track_width)
         .height(Length::Fixed(CONTROL_HEIGHT))
         .style(segment_track_style)
         .into()
 }
 
-fn segment<'a, Message: Clone + 'a>(choice: SegmentedChoice<Message>) -> Element<'a, Message> {
+fn segment<'a, Message: Clone + 'a>(
+    choice: SegmentedChoice<Message>,
+    width: Length,
+    label_padding_x: f32,
+) -> Element<'a, Message> {
     let selected = choice.selected;
-    let label = container(text(choice.label)).center(Length::Fill);
+    // 等宽格里文字居中；按文字宽的格本身就和文字一样宽，标签不能是 Fill，否则把格撑开。
+    let label_width = if width == Length::Shrink {
+        Length::Shrink
+    } else {
+        Length::Fill
+    };
+    let label = container(text(choice.label))
+        .width(label_width)
+        .center_y(Length::Fill)
+        .align_x(Alignment::Center);
     let mut segment = button(label)
-        .width(Length::FillPortion(1))
+        .width(width)
         .height(Length::Fill)
-        .padding([0, 8])
+        .padding([0.0, label_padding_x])
         .style(move |theme: &Theme, status| segment_style(theme, status, selected));
     if let Some(message) = choice.message {
         segment = segment.on_press(message);

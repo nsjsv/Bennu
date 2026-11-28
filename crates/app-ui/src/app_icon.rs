@@ -37,13 +37,29 @@ fn icon_png_for_mode(theme_mode: ThemeMode) -> &'static [u8] {
     }
 }
 
+/// 关于页大图标的显示边长（逻辑像素）。图标固定尺寸：按视口宽度缩放时，滚动条出现/消失
+/// 会改变滚动区宽度，图标跟着抖。
+pub(crate) const DISPLAY_ICON_SIZE: f32 = 140.0;
+
 /// 界面内展示用的品牌图标 Handle（如关于页）。iced 以 Handle 的 id 作图片
 /// 缓存键，from_bytes 每次 Id::unique()；视图每帧重建若现场造 Handle 会
 /// 让缓存永远 miss、纹理反复异步上传导致闪烁，因此这里用静态句柄保证 id 稳定。
 pub(crate) fn display_icon_handle() -> Handle {
-    static DISPLAY_HANDLE: LazyLock<Handle> =
-        LazyLock::new(|| Handle::from_bytes(DISPLAY_ICON_PNG));
+    static DISPLAY_HANDLE: LazyLock<Handle> = LazyLock::new(downscaled_display_icon);
     DISPLAY_HANDLE.clone()
+}
+
+/// 512 源图交给显卡一次缩到 140，双线性采样会漏掉图标外圈一两像素宽的描边，显示成一圈虚线。
+/// 先用 Lanczos 缩到显示边长的两倍，显卡再缩时正好 2:1，细线不丢；2 倍缩放的屏幕上是 1:1。
+/// 只在第一次打开关于页时解码一次。
+fn downscaled_display_icon() -> Handle {
+    let side = (DISPLAY_ICON_SIZE * 2.0) as u32;
+    let pixels = image::load_from_memory_with_format(DISPLAY_ICON_PNG, image::ImageFormat::Png)
+        .expect("the bundled app icon is a valid PNG")
+        .resize_exact(side, side, image::imageops::FilterType::Lanczos3)
+        .into_rgba8()
+        .into_raw();
+    Handle::from_rgba(side, side, pixels)
 }
 
 fn automatic_mode_png() -> &'static [u8] {
@@ -75,6 +91,15 @@ fn decode_window_icon(png: &[u8]) -> Option<window::Icon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn about_icon_is_handed_to_the_gpu_at_twice_its_display_size() {
+        let Handle::Rgba { width, height, .. } = downscaled_display_icon() else {
+            panic!("the about icon must be pre-decoded pixels");
+        };
+        let side = (DISPLAY_ICON_SIZE * 2.0) as u32;
+        assert_eq!((width, height), (side, side));
+    }
 
     #[test]
     fn embedded_icons_decode_to_expected_square_dimensions() {

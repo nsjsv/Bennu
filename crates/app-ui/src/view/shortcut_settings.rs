@@ -12,7 +12,9 @@ use bennu_theme::controls::{icon_button, normal_button, tooltip_bubble};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::metrics::CONTROL_HEIGHT;
 
-use super::settings_group::{choice_row, control_row, settings_group, RowNote, SettingsRow};
+use super::settings_group::{
+    choice_row, control_row, settings_card, settings_group, wide_control_row, RowNote, SettingsRow,
+};
 use super::{themed_icon, IconTone};
 
 const ROW_ICON_SIZE: f32 = 14.0;
@@ -76,13 +78,13 @@ fn letter_mode_section(selected: LetterMode) -> Element<'static, Message> {
             tooltip: None,
         })
         .collect();
-    settings_group(
+    settings_card(vec![choice_row(
         tr!("Letter Keys"),
-        Some(tr!(
+        Some(RowNote::Hint(tr!(
             "What plain letters do in the file list. With Vim commands, h j k l move, y x p copy, cut and paste, d moves to the trash and / jumps to a name; F1 lists them all."
-        )),
-        vec![choice_row(tr!("Letter Keys"), None, choices)],
-    )
+        ))),
+        choices,
+    )])
 }
 
 /// 名称在左，键按钮在右，后面是“加一个键”，改过的行再加“恢复默认”（动作是“删掉键”）。
@@ -126,7 +128,11 @@ fn target_row(
     } else {
         controls.push(Space::new().width(Length::Fixed(CONTROL_HEIGHT)))
     };
-    control_row(browser.shortcut_target_label(&target), None, controls)
+    wide_control_row(
+        readable_text(browser.shortcut_target_label(&target)),
+        None,
+        controls,
+    )
 }
 
 fn row_icon_button(

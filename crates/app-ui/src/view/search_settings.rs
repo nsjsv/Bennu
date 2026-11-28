@@ -1,3 +1,5 @@
+use std::fmt;
+
 use file_search::{
     IndexHealth, IndexPhase, IndexedQueryAvailability, SearchPathConfigurationPhase,
     SearchRootAvailability, SearchServicePhase, SearchServiceStatus,
@@ -6,19 +8,25 @@ use iced::widget::Column;
 use iced::{Element, Length};
 
 use crate::app::FileBrowser;
+use crate::appearance::muted_text_color;
 use crate::formatting::{format_file_size, format_middle_ellipsized_text, format_system_time};
 use crate::model::{
     Message, SearchEndpointState, SearchPathEntryKind, SearchServiceDiagnosticKind,
     SearchServiceIncident, SearchServiceIncidentState, SearchServiceRecoveryAction,
     SearchServiceRecoveryState,
 };
+use crate::shortcuts::ShortcutAction;
+use crate::super_box::{BoxMode, FoundInColumns};
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::{icon_button, normal_button, tooltip, tooltip_bubble};
+use bennu_theme::controls::{
+    dropdown, icon_button, normal_button, tooltip, tooltip_bubble, SegmentedChoice,
+};
 use bennu_theme::icons::IconSymbol;
 
 use super::settings_group::{
-    action_row, control_row, custom_row, destructive_action_row, entry_row, label_row, notice_row,
-    settings_group, switch_row, value_row, EntryRow, RowNote, SettingsRow,
+    action_row, choice_row, control_row, custom_row, destructive_action_row, dropdown_row,
+    expander_rows, label_row, notice_row, path_entry_row, settings_group, switch_row, value_row,
+    EntryRow, RowNote, SettingsRow,
 };
 use super::{themed_icon, IconTone};
 use bennu_theme::typography::{CAPTION_SIZE, SMALL_SIZE};
@@ -40,17 +48,97 @@ pub(super) fn search_settings_sections(browser: &FileBrowser) -> Vec<Element<'_,
         settings_group(
             tr!("Content indexing"),
             None,
-            content_indexing_rows(browser),
+            vec![content_indexing_row(browser)],
         ),
-        settings_group(tr!("Status overview"), None, status_overview_rows(browser)),
-        settings_group(tr!("Index progress"), None, index_progress_rows(browser)),
-        settings_group(tr!("Recent issues"), None, recent_issue_rows(browser)),
-        settings_group(
-            tr!("Service recovery"),
-            None,
-            service_recovery_rows(browser),
+        settings_group(tr!("Super Box"), None, super_box_rows(browser)),
+        settings_group(tr!("Index status"), None, index_status_rows(browser)),
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FoundInColumnsPickOption(FoundInColumns);
+
+impl fmt::Display for FoundInColumnsPickOption {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0.label())
+    }
+}
+
+/// 超级输入框打开时的模式（打开后 Shift+Tab 照样能切），以及多栏视图里怎么打开找到的文件。
+fn super_box_rows(browser: &FileBrowser) -> Vec<SettingsRow<'static>> {
+    let selected = browser.user_config().super_box_mode;
+    let choices = BoxMode::DEFAULT_CHOICES
+        .into_iter()
+        .map(|mode| SegmentedChoice {
+            label: mode.label(),
+            selected: mode == selected,
+            message: Some(Message::SuperBoxDefaultModeSelected(mode)),
+            tooltip: None,
+        })
+        .collect();
+    let key = browser
+        .keymap()
+        .keys(ShortcutAction::OpenSuperBox)
+        .first()
+        .map(|key| key.display_label());
+    let hint = match key {
+        Some(key) => tr!(
+            "%1 opens the super box; Shift+Tab switches the mode while it is open.",
+            key
+        ),
+        None => tr!("Shift+Tab switches the mode while the super box is open."),
+    };
+    vec![
+        choice_row(
+            tr!("Super Box Opens In"),
+            Some(RowNote::Hint(hint)),
+            choices,
+        ),
+        dropdown_row(
+            tr!("Opening a Found File in Columns View"),
+            Some(RowNote::Hint(tr!(
+                "Other views always open its folder and select it."
+            ))),
+            dropdown(
+                FoundInColumns::ALL.map(FoundInColumnsPickOption),
+                Some(FoundInColumnsPickOption(
+                    browser.user_config().super_box_found_in_columns,
+                )),
+                |selected| Message::SuperBoxFoundInColumnsSelected(selected.0),
+            ),
         ),
     ]
+}
+
+/// 服务出错、正在检查时的提示一直露着；服务、进度、问题、恢复收进默认折叠的“详细状态”。
+fn index_status_rows(browser: &FileBrowser) -> Vec<SettingsRow<'_>> {
+    let mut rows = endpoint_notice_rows(&browser.search_service.endpoint);
+    let details = browser.search_status_details_expanded.then(|| {
+        let mut details = status_overview_rows(browser);
+        details.extend(index_progress_rows(browser));
+        details.extend(recent_issue_rows(browser));
+        details.extend(service_recovery_rows(browser));
+        details
+    });
+    rows.extend(expander_rows(
+        tr!("Status details"),
+        readable_text(service_summary_label(browser))
+            .size(CAPTION_SIZE)
+            .style(|theme: &iced::Theme| iced::widget::text::Style {
+                color: Some(muted_text_color(theme)),
+            }),
+        Message::SearchStatusDetailsToggled,
+        details,
+    ));
+    rows
+}
+
+/// 折叠时“详细状态”右边的一句话：服务现在怎么样。
+fn service_summary_label(browser: &FileBrowser) -> String {
+    match browser.search_service.confirmed_status.as_ref() {
+        Some(status) => service_phase_label(&status.phase),
+        None => endpoint_without_snapshot_label(&browser.search_service.endpoint),
+    }
 }
 
 fn indexed_location_rows(browser: &FileBrowser) -> Vec<SettingsRow<'_>> {
@@ -229,7 +317,7 @@ fn search_path_input_row(
         iced::widget::tooltip::Position::Left,
     )
     .into();
-    entry_row(EntryRow {
+    path_entry_row(EntryRow {
         title: tr!("Add a location"),
         saved: String::new(),
         draft: value,
@@ -242,42 +330,40 @@ fn search_path_input_row(
     })
 }
 
-fn content_indexing_rows(browser: &FileBrowser) -> Vec<SettingsRow<'_>> {
-    vec![
-        switch_row(
-            tr!("Index File Contents"),
-            None,
-            browser.user_config().search_content_indexing_enabled,
-            Message::SearchContentIndexingToggled,
-        ),
-        notice_row(RowNote::Hint(tr!(
+fn content_indexing_row(browser: &FileBrowser) -> SettingsRow<'static> {
+    switch_row(
+        tr!("Index File Contents"),
+        Some(RowNote::Hint(tr!(
             "Maximum content extraction: %1",
             format_file_size(browser.user_config().search_max_extract_bytes)
         ))),
-    ]
+        browser.user_config().search_content_indexing_enabled,
+        Message::SearchContentIndexingToggled,
+    )
+}
+
+fn endpoint_notice_rows(endpoint: &SearchEndpointState) -> Vec<SettingsRow<'static>> {
+    match endpoint {
+        SearchEndpointState::Starting => vec![status_notice(tr!(
+            "Checking the search service. Status will update automatically."
+        ))],
+        SearchEndpointState::Connected => Vec::new(),
+        SearchEndpointState::Rechecking {
+            consecutive_failures,
+            ..
+        } => vec![status_notice(tr!(
+            "Connection is unstable. Rechecking automatically (%1/3); showing the last confirmed status.",
+            consecutive_failures
+        ))],
+        SearchEndpointState::Unavailable { diagnostic } => {
+            vec![diagnostic_notice(diagnostic.kind)]
+        }
+    }
 }
 
 fn status_overview_rows(browser: &FileBrowser) -> Vec<SettingsRow<'_>> {
     let service = &browser.search_service;
     let mut rows = Vec::new();
-
-    match &service.endpoint {
-        SearchEndpointState::Starting => rows.push(status_notice(tr!(
-            "Checking the search service. Status will update automatically."
-        ))),
-        SearchEndpointState::Connected => {}
-        SearchEndpointState::Rechecking {
-            consecutive_failures,
-            ..
-        } => rows.push(status_notice(tr!(
-            "Connection is unstable. Rechecking automatically (%1/3); showing the last confirmed status.",
-            consecutive_failures
-        ))),
-        SearchEndpointState::Unavailable { diagnostic } => {
-            rows.push(diagnostic_notice(diagnostic.kind));
-        }
-    }
-
     if let Some(status) = service.confirmed_status.as_ref() {
         rows.extend(confirmed_status_summary_rows(status));
         if let Some(confirmed_at) = service.last_confirmed_at {
@@ -543,7 +629,7 @@ fn recovery_status_text(state: &SearchServiceRecoveryState) -> Option<String> {
             Some(tr!("Index service force restarted successfully."))
         }
         SearchServiceRecoveryState::Failed { .. } => Some(tr!(
-            "Index service restart failed. See Recent Issues for technical details."
+            "Index service restart failed. The issue above has the technical details."
         )),
     }
 }

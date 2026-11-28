@@ -1,4 +1,4 @@
-//! 设置窗口：通用、外观、文件、传输、快捷键、关于。
+//! 设置窗口：通用、外观、视图、预览、右键菜单、搜索、传输、快捷键、关于。
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 分类与通用
@@ -11,6 +11,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Shortcuts", "快捷键"),
     ("Logs", "日志"),
     ("About", "关于"),
+    ("File types", "文件类型"),
+    ("Size limits", "大小上限"),
+    ("Index status", "索引状态"),
+    ("Status details", "详细状态"),
     ("Language", "语言"),
     ("Startup location", "启动位置"),
     ("Home directory", "主目录"),
@@ -23,7 +27,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Saved view state could not be restored; opening the home directory.", "无法恢复已保存的视图状态；将打开主目录。"),
     ("Failed to restore saved view state: %1; opening the home directory.", "恢复已保存的视图状态失败：%1；将打开主目录。"),
     ("Launch behavior", "启动行为"),
-    ("Merge into existing window", "合并到已有窗口"),
+    ("Use the open window", "合并到已有窗口"),
     ("Open a new window", "打开新窗口"),
     ("Terminal", "终端"),
     ("Shell", "Shell"),
@@ -38,8 +42,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     // Matugen 壁纸取色还没有生成配色文件。
     ("Not generated yet", "还没有生成"),
     ("Window controls", "窗口控制"),
-    ("Left side", "左侧"),
-    ("Right side", "右侧"),
     ("Left", "左侧"),
     ("Right", "右侧"),
     // 外观 → 窗口控制：侧栏样式。
@@ -51,13 +53,11 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Columns view", "多栏视图"),
     ("Column width", "栏宽"),
     ("All columns together", "所有栏一起"),
-    ("Adjust each column separately", "单独调整每栏"),
+    ("Per column", "单独调整每栏"),
     ("Visible columns", "可见栏数"),
     ("%1 columns", "%1 栏"),
-    ("Pointer", "指针"),
     ("Hand Pointer Over Clickable Items", "可点的地方显示手形指针"),
     ("When off, only links show the hand", "关掉时只有链接显示手形"),
-    ("Rendering", "渲染"),
     ("Discrete GPU", "独立显卡"),
     ("Restart Required", "需要重启"),
     ("Restart", "重启"),
@@ -73,13 +73,11 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Show Hidden Files", "显示隐藏文件"),
     ("Show Recursive Folder Size In List View", "在列表视图中显示文件夹递归大小"),
     ("Context menus", "右键菜单"),
-    ("Verification", "校验"),
     ("Strong Verification", "强校验"),
     ("Compare copied file content hashes after standard metadata checks.", "在标准元数据检查后，对复制文件的内容哈希再做比较。"),
     ("Network", "网络"),
     ("Remote List Thumbnails", "远程位置列表缩略图"),
     ("When enabled, images and videos on remote locations may use more data.", "启用后，远程位置中的图片和视频可能会使用更多流量。"),
-    ("Preview settings", "预览设置"),
     ("Enter a whole number from 0 to 3.", "请输入 0 到 3 的整数。"),
     ("Enter an extension like txt (a leading dot is optional).", "请输入类似 txt 的后缀（前导点可省略）。"),
     ("Extra Text Extensions", "额外当作文本的后缀"),

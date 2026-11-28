@@ -4,12 +4,14 @@
 //! （[`SettingsRow`] 的字段是私有的）。以前卡片收任意 Element、各页自己加内边距，
 //! 漏加的行左边就对不齐、分隔线贴字——现在裸 row/column 放不进卡片。
 
+mod beside_or_below;
 mod rows;
 
 pub(super) use rows::{
-    action_row, choice_row, control_row, custom_row, destructive_action_row, entry_row,
-    expander_row, expander_rows, field_row, label_row, link_row, meter_row, navigation_row,
-    notice_row, switch_row, value_row, EntryRow,
+    action_row, choice_row, control_row, custom_row, destructive_action_row, dropdown_row,
+    entry_row, expander_row, expander_rows, field_row, label_row, link_row, meter_row,
+    navigation_row, notice_row, path_entry_row, switch_row, value_row, wide_control_row, EntryRow,
+    VALUE_CONTROL_MAX_WIDTH,
 };
 
 use iced::widget::{button, column, container, Column, Space};
@@ -19,7 +21,7 @@ use crate::appearance::{base_text_color, muted_text_color, subtle_border_color};
 use crate::model::{Message, ScrollbarRegion};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::metrics::{CARD_INSET, CARD_RADIUS, PAGE_MAX_WIDTH, ROW_PADDING_X, ROW_RADIUS};
-use bennu_theme::typography::{BOLD, CAPTION_SIZE, HEADING_SIZE};
+use bennu_theme::typography::{BOLD, CAPTION_SIZE};
 use bennu_theme::ui_colors;
 
 use super::auxiliary_window_layout::auxiliary_detail_scroller;
@@ -55,7 +57,15 @@ pub(super) fn settings_group<'a>(
     description: Option<String>,
     rows: Vec<SettingsRow<'a>>,
 ) -> Element<'a, Message> {
-    let mut heading = column![readable_text(header).size(HEADING_SIZE).font(BOLD)].spacing(2);
+    // 组标题比行标题小一号、灰色：和卡片里的行分开层次。只靠粗体不够，中文字体常常没有粗体字重。
+    let mut heading =
+        column![readable_text(header)
+            .size(CAPTION_SIZE)
+            .font(BOLD)
+            .style(|theme: &Theme| iced::widget::text::Style {
+                color: Some(muted_text_color(theme)),
+            })]
+        .spacing(2);
     if let Some(description) = description {
         heading = heading.push(muted_setting_text(description));
     }

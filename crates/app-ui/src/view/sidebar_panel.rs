@@ -53,17 +53,17 @@ fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
 
 const SIDEBAR_RESIZE_HANDLE_WIDTH: f32 = 6.0;
 const SIDEBAR_BOOKMARK_DROP_SLOT_HEIGHT: f32 = 3.0;
-const SIDEBAR_ROW_PADDING_X: f32 = 8.0;
-const SIDEBAR_LABEL_SPACING: f32 = 8.0;
+pub(super) const SIDEBAR_ROW_PADDING_X: f32 = 8.0;
+pub(super) const SIDEBAR_LABEL_SPACING: f32 = 8.0;
 
 // 侧栏列表的几何。拖动收藏调顺序时，动画按行高加间距一格一格地挪（app/sidebar_bookmarks），
 // 所以行高必须固定，不能跟着字号变。拖放落点不靠这些常量，按量出来的位置算。
 pub(crate) const SIDEBAR_ROW_HEIGHT: f32 = 32.0;
 pub(crate) const SIDEBAR_ROW_SPACING: f32 = 2.0;
 const SIDEBAR_SECTION_LABEL_HEIGHT: f32 = 30.0;
-const SIDEBAR_LIST_PADDING_TOP: f32 = 4.0;
-const SIDEBAR_LIST_PADDING_X: f32 = 8.0;
-const SIDEBAR_LIST_PADDING_BOTTOM: f32 = 12.0;
+pub(super) const SIDEBAR_LIST_PADDING_TOP: f32 = 4.0;
+pub(super) const SIDEBAR_LIST_PADDING_X: f32 = 8.0;
+pub(super) const SIDEBAR_LIST_PADDING_BOTTOM: f32 = 12.0;
 
 /// 侧栏顶栏右边：设置按钮。不写标题：窗口内容就是当前目录，标题没有新信息。
 pub(crate) fn sidebar_settings_button() -> Element<'static, Message> {

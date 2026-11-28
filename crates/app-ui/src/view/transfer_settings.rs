@@ -1,17 +1,19 @@
 //! 设置 → 传输：接收开关与原因、接收确认、PIN、端口、接收目录、设备名、收藏设备。
 
+use std::fmt;
+
 use iced::Element;
 
 use crate::app::transfer::{receiver_failure_message, TransferMessage};
 use crate::app::FileBrowser;
 use crate::config::{TransferAcceptMode, TRANSFER_PORT_RANGE};
 use crate::model::Message;
-use bennu_theme::controls::{icon_button, tooltip, tooltip_bubble, SegmentedChoice};
+use bennu_theme::controls::{dropdown, icon_button, tooltip, tooltip_bubble};
 use bennu_theme::icons::IconSymbol;
 
 use super::settings_group::{
-    choice_row, entry_row, label_row, notice_row, settings_group, switch_row, EntryRow, RowNote,
-    SettingsRow,
+    dropdown_row, entry_row, label_row, notice_row, path_entry_row, settings_group, switch_row,
+    EntryRow, RowNote, SettingsRow,
 };
 use super::{themed_icon, IconTone};
 
@@ -54,28 +56,36 @@ pub(super) fn transfer_receive_rows(browser: &FileBrowser) -> Vec<SettingsRow<'_
     rows
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AcceptModePickOption(TransferAcceptMode);
+
+impl fmt::Display for AcceptModePickOption {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&match self.0 {
+            TransferAcceptMode::AskEveryone => tr!("Always ask"),
+            TransferAcceptMode::AcceptFavorites => tr!("Accept from favorites"),
+            TransferAcceptMode::AcceptEveryone => tr!("Accept from everyone"),
+        })
+    }
+}
+
 /// 接收确认三档；"所有人自动收"时附注一直是红字提醒：同一网络里谁都能直接往这台电脑塞文件。
 fn accept_mode_row(browser: &FileBrowser) -> SettingsRow<'static> {
     let current = browser.user_config().transfer_accept_mode;
-    let choices = TransferAcceptMode::ALL
-        .into_iter()
-        .map(|mode| SegmentedChoice {
-            label: match mode {
-                TransferAcceptMode::AskEveryone => tr!("Always ask"),
-                TransferAcceptMode::AcceptFavorites => tr!("Accept from favorites"),
-                TransferAcceptMode::AcceptEveryone => tr!("Accept from everyone"),
-            },
-            selected: mode == current,
-            message: Some(Message::Transfer(TransferMessage::AcceptModeSelected(mode))),
-            tooltip: None,
-        })
-        .collect();
     let note = (current == TransferAcceptMode::AcceptEveryone).then(|| {
         RowNote::Error(tr!(
             "Anyone on your local network can send you files without asking."
         ))
     });
-    choice_row(tr!("Confirm incoming files"), note, choices)
+    dropdown_row(
+        tr!("Confirm incoming files"),
+        note,
+        dropdown(
+            TransferAcceptMode::ALL.map(AcceptModePickOption),
+            Some(AcceptModePickOption(current)),
+            |selected| Message::Transfer(TransferMessage::AcceptModeSelected(selected.0)),
+        ),
+    )
 }
 
 /// PIN 行：明文输入（要念给发送方听）；保存了非空的才生效。
@@ -155,7 +165,7 @@ fn receive_directory_row(browser: &FileBrowser) -> SettingsRow<'_> {
         iced::widget::tooltip::Position::Left,
     )
     .into();
-    entry_row(EntryRow {
+    path_entry_row(EntryRow {
         title: tr!("Receive directory"),
         saved: browser.configured_transfer_download_dir(),
         draft: &browser.transfer_download_dir_input,

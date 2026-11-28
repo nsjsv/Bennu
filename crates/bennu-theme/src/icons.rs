@@ -96,6 +96,9 @@ pub enum IconSymbol {
     ZoomOut,
     /// 图片适应窗口（四角括号）。
     Maximize,
+    Palette,
+    Keyboard,
+    Menu,
 }
 
 pub fn rotated_chevron_right_view(rotation_degrees: f32, size: f32) -> Svg<'static, Theme> {
@@ -212,6 +215,9 @@ impl IconSymbol {
             Self::ZoomIn => include_bytes!("../assets/icons/lucide/zoom-in.svg"),
             Self::ZoomOut => include_bytes!("../assets/icons/lucide/zoom-out.svg"),
             Self::Maximize => include_bytes!("../assets/icons/lucide/maximize.svg"),
+            Self::Palette => include_bytes!("../assets/icons/lucide/palette.svg"),
+            Self::Keyboard => include_bytes!("../assets/icons/lucide/keyboard.svg"),
+            Self::Menu => include_bytes!("../assets/icons/lucide/menu.svg"),
         }
     }
 }

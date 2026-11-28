@@ -20,6 +20,7 @@ pub mod entry;
 pub mod entry_naming;
 mod entry_record;
 pub mod external_tools;
+pub mod git_status;
 pub mod image_decode;
 pub mod log_detail;
 pub mod media;

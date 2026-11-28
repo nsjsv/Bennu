@@ -714,7 +714,7 @@ fn recursive_scope_treats_wildcards_and_case_as_literal_path_components() {
 }
 
 #[test]
-fn recursive_scope_includes_only_the_directory_and_its_descendants() {
+fn recursive_scope_includes_only_what_is_under_the_directory() {
     let database = SearchDatabase::in_memory().unwrap();
     for path in [
         "/tmp/范围",
@@ -744,7 +744,6 @@ fn recursive_scope_includes_only_the_directory_and_its_descendants() {
     assert_eq!(
         directory_paths,
         [
-            Path::new("/tmp/范围").to_path_buf(),
             Path::new("/tmp/范围/inside.txt").to_path_buf(),
             Path::new("/tmp/范围/deeper/nested.txt").to_path_buf(),
         ]

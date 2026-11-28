@@ -652,6 +652,26 @@ fn write_observable_file(connection: &Connection, file: &IndexedFile) -> SearchR
     Ok(())
 }
 
+/// 文件夹行：全文里只有名字，名字由 path 定，所以只在这条路径第一次成为文件夹行时写全文，
+/// 之后改时间、改标签都不碰全文。文件夹没有正文，也就没有 stage 行；原来是文件时留下的一并删掉，
+/// 否则正文刷新会去读一个文件夹。
+fn write_directory_row(connection: &Connection, directory: &IndexedFile) -> SearchResult<()> {
+    let storage_path = path_to_storage(&directory.path);
+    let was_directory = connection
+        .prepare_cached("SELECT kind = 'directory' FROM files WHERE path = ?1")?
+        .query_row(params![storage_path], |row| row.get::<_, bool>(0))
+        .optional()?
+        .unwrap_or(false);
+    upsert_query_visible_metadata(connection, &directory.query_visible_metadata_row())?;
+    if !was_directory {
+        replace_fulltext_content(connection, &directory.fulltext_content_row())?;
+        connection
+            .prepare_cached("DELETE FROM file_stage_state WHERE path = ?1")?
+            .execute(params![storage_path])?;
+    }
+    Ok(())
+}
+
 /// 返回写进去（或本来就在）的文字的指纹。
 fn replace_fulltext_content(
     connection: &Connection,

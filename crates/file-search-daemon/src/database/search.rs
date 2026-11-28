@@ -584,7 +584,7 @@ fn append_metadata_conditions(
     match recursive_path_range(query) {
         Some(range) => {
             sql.push_str(" WHERE f.rowid IN (SELECT rowid FROM files WHERE ");
-            append_recursive_path_range(sql, values, "path", &range);
+            append_descendant_path_range(sql, values, "path", &range);
             sql.push_str(") AND ");
             sql.push_str(QUERY_VISIBLE_PREDICATE);
         }
@@ -641,7 +641,7 @@ fn append_scope_filter(sql: &mut String, values: &mut Vec<Value>, query: &Search
     if query.recursive {
         let range = recursive_path_range(query).expect("recursive directory range");
         sql.push_str(" AND ");
-        append_recursive_path_range(sql, values, "f.path", &range);
+        append_descendant_path_range(sql, values, "f.path", &range);
     } else {
         sql.push_str(" AND f.parent_path = ?");
         values.push(Value::Blob(path_to_storage(directory)));
@@ -658,7 +658,8 @@ fn recursive_path_range(query: &SearchQuery) -> Option<RecursiveStorageRange> {
     Some(recursive_storage_range(directory))
 }
 
-fn append_recursive_path_range(
+/// 在某个文件夹里搜只要它下面的条目，不含它自己（它自己也有一行），和逐个读目录的回退一致。
+fn append_descendant_path_range(
     sql: &mut String,
     values: &mut Vec<Value>,
     column: &str,
@@ -666,12 +667,9 @@ fn append_recursive_path_range(
 ) {
     sql.push('(');
     sql.push_str(column);
-    sql.push_str(" = ? OR (");
-    values.push(Value::Blob(range.exact_path.clone()));
-    sql.push_str(column);
     sql.push_str(" >= ? AND ");
     sql.push_str(column);
-    sql.push_str(" < ?))");
+    sql.push_str(" < ?)");
     values.push(Value::Blob(range.descendant_lower.clone()));
     values.push(Value::Blob(range.descendant_upper.clone()));
 }

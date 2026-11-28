@@ -7,7 +7,7 @@ use crate::model::SearchFileKind;
 
 use super::write_batch::WriteSavepoint;
 use super::{
-    path_from_storage_bytes, path_to_storage, recursive_storage_range, write_observable_file,
+    path_from_storage_bytes, path_to_storage, recursive_storage_range, write_directory_row,
     DirectorySignature, DirectorySnapshot, EntryObservationState, EntryStageProgress,
     FileSignature, IndexedEntryStageState, IndexedFile, KnownDirectChild, KnownDirectory,
     KnownEntryState, KnownFileEntry, SearchDatabase,
@@ -100,6 +100,18 @@ const DIRECTORY_SNAPSHOTS_PAGE_SQL: &str = "SELECT * FROM (
              )
              ORDER BY path
              LIMIT ?5";
+
+// 两边都沿 `(parent_path, path)` 索引从游标往后取，一页的工作量只看页大小，不看文件夹多大。
+// 文件夹只从快照来：文件夹行不进 `files_child_files`，否则文件那边每页都要跳过全部子文件夹。
+const DIRECT_CHILDREN_PAGE_SQL: &str = "SELECT path, kind AS entry_kind
+             FROM files
+             WHERE parent_path = ?1 AND path > ?2 AND kind <> 'directory' AND tombstoned = 0
+             UNION ALL
+             SELECT path, 'directory' AS entry_kind
+             FROM directory_snapshots
+             WHERE parent_path = ?1 AND path > ?2
+             ORDER BY path
+             LIMIT ?3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObservedFile {
@@ -244,7 +256,7 @@ impl SearchDatabase {
         let transaction = WriteSavepoint::begin(&self.connection)?;
         self.upsert_directory_snapshot(snapshot)?;
         if let Some(row) = listing_row {
-            write_observable_file(&transaction, row)?;
+            write_directory_row(&transaction, row)?;
         }
         transaction.release()?;
         Ok(())
@@ -350,21 +362,7 @@ impl SearchDatabase {
         validate_page_limit(limit)?;
         let parent = path_to_storage(parent);
         let after_path = after_path.map(path_to_storage).unwrap_or_default();
-        let mut statement = self.connection.prepare_cached(
-            "SELECT path, entry_kind
-             FROM (
-                SELECT path, 'file' AS entry_kind
-                FROM files
-                WHERE parent_path = ?1 AND tombstoned = 0 AND kind <> 'directory'
-                UNION ALL
-                SELECT path, 'directory' AS entry_kind
-                FROM directory_snapshots
-                WHERE parent_path = ?1
-             )
-             WHERE path > ?2
-             ORDER BY path
-             LIMIT ?3",
-        )?;
+        let mut statement = self.connection.prepare_cached(DIRECT_CHILDREN_PAGE_SQL)?;
         let rows = statement.query_map(params![parent, after_path, limit as i64], |row| {
             let path = path_from_storage_bytes(row.get::<_, Vec<u8>>(0)?);
             let kind = SearchFileKind::from_storage_value(&row.get::<_, String>(1)?);
@@ -664,5 +662,152 @@ mod tests {
                 "{label} page query sorts the recursive scope: {plan:#?}"
             );
         }
+    }
+
+    #[test]
+    fn direct_children_pages_seek_from_the_cursor_on_both_sides() {
+        let directory = tempdir().unwrap();
+        let database = SearchDatabase::open(&directory.path().join("search.sqlite")).unwrap();
+        let plan = database
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {DIRECT_CHILDREN_PAGE_SQL}"))
+            .unwrap()
+            .query_map(params![b"/p".to_vec(), Vec::<u8>::new(), 128_i64], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        let cursor_steps = plan
+            .iter()
+            .filter(|step| step.contains("(parent_path=? AND path>?)"))
+            .count();
+        assert_eq!(cursor_steps, 2, "{plan:#?}");
+        assert!(
+            !plan.iter().any(|step| step.contains("USE TEMP B-TREE")),
+            "a page sorts the whole directory: {plan:#?}"
+        );
+    }
+
+    fn entry_row(path: &str, kind: SearchFileKind) -> IndexedFile {
+        let path = PathBuf::from(path);
+        IndexedFile {
+            parent_path: path.parent().unwrap().to_path_buf(),
+            display_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            path,
+            kind,
+            size: 0,
+            modified_ms: Some(1),
+            accessed_ms: None,
+            created_ms: None,
+            mime_type: None,
+            stage_state: IndexedEntryStageState {
+                metadata: EntryStageProgress::Complete,
+                content: EntryStageProgress::Skipped,
+            },
+            content: None,
+            extraction_status: crate::extractor::ExtractionStatus::Indexed,
+            device: Some(1),
+            inode: Some(1),
+            mtime_ns: Some(1),
+            ctime_ns: Some(1),
+            tags: Vec::new(),
+        }
+    }
+
+    fn snapshot(path: &str, observation_state: EntryObservationState) -> DirectorySnapshot {
+        DirectorySnapshot {
+            path: PathBuf::from(path),
+            parent_path: Path::new(path).parent().unwrap().to_path_buf(),
+            root_path: PathBuf::from("/p"),
+            signature: DirectorySignature {
+                device: 1,
+                inode: 2,
+                mtime_ns: 3,
+                ctime_ns: 4,
+            },
+            observation_state,
+        }
+    }
+
+    /// 文件夹行没有 stage 行；时间变了重写这一行，全文不动（不多出 segment）。
+    #[test]
+    fn a_folder_row_keeps_its_name_text_and_has_no_stage_row() {
+        let database = SearchDatabase::in_memory().unwrap();
+        let folder = snapshot("/p/Clients", EntryObservationState::Observable);
+        let mut row = entry_row("/p/Clients", SearchFileKind::Directory);
+        database.upsert_directory(&folder, Some(&row)).unwrap();
+        let fts_rows = |database: &SearchDatabase| {
+            database
+                .connection
+                .query_row("SELECT count(*) FROM file_search_fts_data", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        let written = fts_rows(&database);
+
+        row.modified_ms = Some(2);
+        row.mtime_ns = Some(2);
+        database.upsert_directory(&folder, Some(&row)).unwrap();
+
+        assert_eq!(fts_rows(&database), written);
+        assert!(database
+            .entry_stage_state(Path::new("/p/Clients"))
+            .unwrap()
+            .is_none());
+        let hits = database
+            .search(
+                &crate::model::SearchQuery::global(1, "clients"),
+                &crate::query_state::QueryState::default(),
+            )
+            .unwrap()
+            .hits;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].modified_ms, Some(2));
+    }
+
+    /// 文件夹有行也有快照，只报一次；只有快照的（不可访问）也在；孙子不算。
+    #[test]
+    fn direct_children_pages_list_each_child_once_with_its_kind() {
+        let database = SearchDatabase::in_memory().unwrap();
+        for file in ["/p/a.txt", "/p/d.txt", "/p/b/x.txt"] {
+            database
+                .upsert_file(&entry_row(file, SearchFileKind::File))
+                .unwrap();
+        }
+        database
+            .upsert_directory(
+                &snapshot("/p/b", EntryObservationState::Observable),
+                Some(&entry_row("/p/b", SearchFileKind::Directory)),
+            )
+            .unwrap();
+        database
+            .upsert_directory_snapshot(&snapshot("/p/c", EntryObservationState::Inaccessible))
+            .unwrap();
+
+        let mut children = Vec::new();
+        let mut after = None;
+        loop {
+            let page = database
+                .direct_children_page(Path::new("/p"), after.as_deref(), 2)
+                .unwrap();
+            let Some(last) = page.last() else {
+                break;
+            };
+            after = Some(last.path.clone());
+            children.extend(page.into_iter().map(|child| (child.path, child.kind)));
+        }
+
+        assert_eq!(
+            children,
+            [
+                (PathBuf::from("/p/a.txt"), SearchFileKind::File),
+                (PathBuf::from("/p/b"), SearchFileKind::Directory),
+                (PathBuf::from("/p/c"), SearchFileKind::Directory),
+                (PathBuf::from("/p/d.txt"), SearchFileKind::File),
+            ]
+        );
     }
 }

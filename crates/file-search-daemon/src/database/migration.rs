@@ -126,8 +126,11 @@ impl SearchDatabase {
 
     /// schema 16：条目的标签。旧行 `tags` 是 NULL（还没读）：启动核对看到签名没变但标签没读的
     /// 文件只补读标签，不重读正文；文件夹那一行由同一次核对补上。
+    /// 按父目录的索引换成只收非文件夹行的 `(parent_path, path)`：核对直接子项要按 path 翻页，
+    /// 旧索引按修改时间排，每页都得把整个文件夹读出来重排，文件夹行进来后大文件夹会慢到不能用。
     fn add_tag_columns(&self) -> SearchResult<()> {
         let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute_batch("DROP INDEX IF EXISTS files_parent_visible_modified_name;")?;
         if !self.column_exists("files", "tags")? {
             transaction.execute_batch("ALTER TABLE files ADD COLUMN tags TEXT;")?;
         }

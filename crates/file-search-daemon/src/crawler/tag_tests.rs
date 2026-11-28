@@ -62,6 +62,22 @@ async fn folders_are_found_by_name_and_the_root_itself_is_not() {
             content.path().join("Projects/Archive"),
         ]
     );
+
+    // 在文件夹里搜：只有它下面的，没有它自己。
+    let mut inside = SearchQuery::global(3, "");
+    inside.scope = crate::model::SearchScope::Directory(content.path().join("Projects"));
+    let mut inside_paths = search(&db_dir, &inside)
+        .into_iter()
+        .map(|hit| hit.path)
+        .collect::<Vec<_>>();
+    inside_paths.sort();
+    assert_eq!(
+        inside_paths,
+        [
+            content.path().join("Projects/Archive"),
+            content.path().join("Projects/plan.txt"),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -130,8 +146,8 @@ async fn changing_only_the_tags_does_not_read_the_content_again() {
     );
 }
 
-/// 升级前（schema 15）的索引：文件没读过标签，文件夹没有自己那一行。第一次启动核对补齐，
-/// 不重读任何文件的内容；再启动一次什么都不写。
+/// 升级前（schema 15）的索引：文件没读过标签，文件夹没有自己那一行，父目录索引按修改时间排。
+/// 第一次启动核对补齐、换掉索引，不重读任何文件的内容；再启动一次什么都不写。
 #[tokio::test]
 async fn an_index_from_before_tags_is_completed_without_reading_content() {
     let content = tempdir().unwrap();
@@ -155,6 +171,9 @@ async fn an_index_from_before_tags_is_completed_without_reading_content() {
                 WHERE path IN (SELECT path FROM files WHERE kind = 'directory');
              DELETE FROM files WHERE kind = 'directory';
              DROP INDEX files_tagged;
+             DROP INDEX files_child_files;
+             CREATE INDEX files_parent_visible_modified_name
+                ON files(parent_path, tombstoned, observation_state, modified_ms DESC, display_name);
              ALTER TABLE files DROP COLUMN tags;
              ALTER TABLE files DROP COLUMN tag_keys;
              PRAGMA user_version = 15;",
@@ -175,6 +194,23 @@ async fn an_index_from_before_tags_is_completed_without_reading_content() {
     let clients = search(&db_dir, &tagged("", &["客户"]));
     assert_eq!(clients.len(), 1);
     assert_eq!(clients[0].path, folder);
+
+    let indexes = Connection::open(&database_path)
+        .unwrap()
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'files_%'")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(
+        indexes.contains(&"files_child_files".to_owned()),
+        "{indexes:?}"
+    );
+    assert!(
+        !indexes.contains(&"files_parent_visible_modified_name".to_owned()),
+        "{indexes:?}"
+    );
 
     let settled = indexer.rebuild().await.unwrap();
     assert_eq!(settled.database_mutations, 0);

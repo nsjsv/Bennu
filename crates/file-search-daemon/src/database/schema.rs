@@ -80,8 +80,9 @@ pub(super) const SNIPPET_SCHEMA: &str = "CREATE TABLE file_search_snippets (
 
 pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible_modified_name
         ON files(tombstoned, observation_state, modified_ms DESC, display_name);
-     CREATE INDEX IF NOT EXISTS files_parent_visible_modified_name
-        ON files(parent_path, tombstoned, observation_state, modified_ms DESC, display_name);
+     CREATE INDEX IF NOT EXISTS files_child_files
+        ON files(parent_path, path)
+        WHERE kind <> 'directory';
      CREATE INDEX IF NOT EXISTS files_hidden_query_rows
         ON files(tombstoned, observation_state)
         WHERE tombstoned <> 0 OR observation_state <> 'observable';
@@ -211,7 +212,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
          WHERE type = 'index'
            AND name IN (
                'files_visible_modified_name',
-               'files_parent_visible_modified_name',
+               'files_child_files',
                'files_hidden_query_rows',
                'directory_snapshots_root_path',
                'directory_snapshots_parent_path',

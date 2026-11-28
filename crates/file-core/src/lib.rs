@@ -31,6 +31,7 @@ pub mod scan;
 mod seven_zip_job;
 pub mod seven_zip_password;
 pub mod sort;
+pub mod tags;
 mod tar_job;
 pub mod text_encoding;
 pub mod transfer_conflict;
@@ -74,7 +75,9 @@ pub use directory_metadata::{
 pub use directory_usage::{
     DirectoryUsage, HiddenEntries, UsageMeasurement, UsageProgress, UsageSnapshot,
 };
-pub use entry::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
+pub use entry::{
+    read_entry_tags, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind,
+};
 pub use entry_naming::{
     entry_name_candidates, entry_name_with_suffix, entry_stem, validate_entry_name,
     EntryNameCandidates, EntryNameKind, InvalidEntryName, ENTRY_NAME_LAST_CANDIDATE_NUMBER,
@@ -126,6 +129,10 @@ pub use scan::{
 pub use sort::{
     compare_entries, compare_names, discovered_sort_is_ready, sort_discovered_entry_indices, sort_entries,
     SortDirection, SortField,
+};
+pub use tags::{
+    change_tags, read_tags, tag_key, TagAccessError, TagChange, TagChangeReport, TagName,
+    TagNameError, TAGS_ATTRIBUTE,
 };
 pub use transfer_conflict::{
     check_transfer_conflicts, is_transfer_target_available, TransferConflictCheck,

@@ -324,7 +324,19 @@ async fn resolve_raw_changes(folded: Vec<RawEntryChange>) -> Vec<ResolvedEntryCh
 }
 
 async fn discovered_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
-    let metadata = tokio::fs::symlink_metadata(path).await.ok()?;
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let entry = observed_entry_at(&path)?;
+        entry.read_tags();
+        Some(entry)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn observed_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
     let name = path.file_name()?.to_os_string();
     let is_hidden = is_hidden_name(&name);
     let file_type = metadata.file_type();
@@ -513,5 +525,19 @@ mod tests {
         .affects_listing(&options));
         assert!(!ResolvedEntryChange::Added(other_entry).affects_listing(&options));
         assert!(!ResolvedEntryChange::Removed { path: other }.affects_listing(&options));
+    }
+
+    /// 带标签的文件被改了：换上的新条目一进列表就带着标签，不用等界面再读一次。
+    #[tokio::test]
+    async fn changed_entries_arrive_with_their_tags_already_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("tagged.txt");
+        std::fs::write(&path, b"x").unwrap();
+        xattr::set(&path, crate::tags::TAGS_ATTRIBUTE, b"work").unwrap();
+
+        let entry = discovered_entry_at(&path).await.unwrap().display_entry();
+
+        let tags = entry.tags().expect("tags read together with stat");
+        assert_eq!(tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>(), ["work"]);
     }
 }

@@ -2,6 +2,7 @@ use crate::archive_extraction::is_supported_archive_path;
 use crate::directory_metadata::DirectoryMetadataState;
 use crate::entry_record::EntryRecord;
 use crate::media::MediaByName;
+use crate::tags::TagName;
 use crate::type_family::TypeFamily;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -306,6 +307,19 @@ impl DirectoryEntry {
         self.record.type_family()
     }
 
+    /// 读到的标签；还没读是 None（见 [`read_entry_tags`]）。
+    pub fn tags(&self) -> Option<&[TagName]> {
+        self.record.tags()
+    }
+
+    /// 换上已知的标签（刚写进去的、索引给的）。只换自己这个句柄。
+    pub fn with_tags(&self, tags: Vec<TagName>) -> Self {
+        Self {
+            record: Arc::new(self.record.with_tags(tags)),
+            discovery_index: self.discovery_index,
+        }
+    }
+
     /// 条目能否在视图中就地展开:真实目录,或受支持的压缩包(视作
     /// 目录)。列表展开、图标网格 disclosure、视图切换迁移共用这一判定。
     pub fn expands_as_directory(&self) -> bool {
@@ -324,7 +338,8 @@ impl PartialEq for DirectoryEntry {
                     && self.is_hidden() == other.is_hidden()
                     && self.is_symlink() == other.is_symlink()
                     && self.is_broken_symlink() == other.is_broken_symlink()
-                    && self.metadata() == other.metadata()))
+                    && self.metadata() == other.metadata()
+                    && self.tags() == other.tags()))
     }
 }
 
@@ -343,5 +358,13 @@ impl fmt::Debug for DirectoryEntry {
             .field("is_broken_symlink", &self.is_broken_symlink())
             .field("discovery_index", &self.discovery_index)
             .finish()
+    }
+}
+
+/// 给还没读过标签的条目读标签，写进各自的记录（指向同一记录的句柄都看得到）。阻塞：每条一次
+/// `getxattr`，调用方放到阻塞线程里。只该拿显示出来的条目来读。
+pub fn read_entry_tags(entries: &[DirectoryEntry]) {
+    for entry in entries {
+        entry.record.read_tags();
     }
 }

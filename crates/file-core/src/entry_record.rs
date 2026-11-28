@@ -17,6 +17,7 @@ use crate::directory_metadata::{
     DirectoryMetadataUnavailable,
 };
 use crate::media::MediaByName;
+use crate::tags::TagName;
 use crate::type_family::{name_types, NameTypes, TypeFamily};
 use crate::{DirectoryMetadataAvailability, EntryMetadata, FileKind};
 
@@ -26,6 +27,10 @@ pub(crate) type FilesystemCell =
     OnceCell<Result<DirectoryFilesystemMetadata, DirectoryMetadataUnavailable>>;
 pub(crate) type IdentityCell =
     OnceCell<Result<DirectoryIdentityNames, DirectoryMetadataUnavailable>>;
+/// 标签格子：空 = 还没读。读到没有标签不分配（大目录里绝大多数文件没有标签），有就装箱，
+/// 让格子只占 16 字节。读不到（存不了标签的盘、没权限）按没有记：显示上两者一样，改标签时另读、
+/// 错误照实报。
+pub(crate) type TagsCell = OnceLock<Option<Box<Vec<TagName>>>>;
 
 /// 现成条目（搜索命中、占位条目等）说拿不到信息时没有原因可写。
 const UNAVAILABLE_WITHOUT_REASON: &str = "metadata unavailable";
@@ -43,6 +48,8 @@ pub(crate) struct EntryRecord {
     /// 界面每帧都要问可见条目的类别（能不能出缩略图、画哪个图标），按名字查类型库要几微秒：
     /// 第一次问起时算、记在这里。不在列目录时算：大目录里大部分条目从不显示。
     name_types: OnceLock<NameTypes>,
+    /// 只给显示出来的条目读（文件名旁的圆点、标签列），列目录时不读。
+    pub(crate) tags: TagsCell,
 }
 
 impl EntryRecord {
@@ -65,6 +72,7 @@ impl EntryRecord {
             filesystem_metadata,
             identity_names,
             name_types: OnceLock::new(),
+            tags: OnceLock::new(),
         }
     }
 
@@ -122,9 +130,10 @@ impl EntryRecord {
         )
     }
 
-    /// 换到新路径（改名、移动）：文件信息不变，已补的照用；类别按新名字重新推断。
+    /// 换到新路径（改名、移动）：文件信息和标签不变（扩展属性跟着文件走），已补的照用；
+    /// 类别按新名字重新推断。
     pub(crate) fn renamed_to(&self, path: PathBuf, name: OsString) -> Self {
-        Self::new(
+        let mut renamed = Self::new(
             path,
             name,
             self.kind,
@@ -132,7 +141,28 @@ impl EntryRecord {
             self.is_symlink,
             self.filesystem_metadata.clone(),
             self.identity_names.clone(),
-        )
+        );
+        renamed.tags = self.tags.clone();
+        renamed
+    }
+
+    /// 同一个条目换上已知的标签（刚写进去的、索引给的）。
+    pub(crate) fn with_tags(&self, tags: Vec<TagName>) -> Self {
+        let mut tagged = self.renamed_to(self.path.clone(), self.name().to_os_string());
+        tagged.tags = OnceLock::from(boxed_tags(tags));
+        tagged
+    }
+
+    pub(crate) fn tags(&self) -> Option<&[TagName]> {
+        self.tags
+            .get()
+            .map(|tags| tags.as_deref().map_or(&[][..], Vec::as_slice))
+    }
+
+    /// 没读过就读一次；别的线程正读着就等它。阻塞。
+    pub(crate) fn read_tags(&self) {
+        self.tags
+            .get_or_init(|| boxed_tags(crate::tags::read_tags(&self.path).unwrap_or_default()));
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -206,6 +236,12 @@ impl EntryRecord {
         }
         metadata
     }
+}
+
+// 装箱的 Vec 是细指针，格子才是 16 字节；`Box<[TagName]>` 是胖指针，每条多 8 字节。
+#[allow(clippy::box_collection)]
+pub(crate) fn boxed_tags(tags: Vec<TagName>) -> Option<Box<Vec<TagName>>> {
+    (!tags.is_empty()).then(|| Box::new(tags))
 }
 
 /// 没有最后一段的路径（`/`）拿整个路径当名字。

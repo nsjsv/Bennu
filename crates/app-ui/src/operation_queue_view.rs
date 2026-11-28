@@ -98,10 +98,10 @@ pub(crate) fn operation_queue_panel<'a>(
     if let Some(clear) = clear_finished_button(queue, transfers) {
         header = header.push(clear);
     }
-    let header = header.push(readable_text(tr!(
-        "%1 tasks",
-        panel_rows(queue, transfers).len()
-    )));
+    let header = header.push(readable_text(match panel_rows(queue, transfers).len() {
+        1 => tr!("1 task"),
+        count => tr!("%1 tasks", count),
+    }));
     let tasks = operation_task_list(queue, transfers, action_runs, animation_frame);
 
     let scroll_region = ScrollbarRegion::OperationQueue;

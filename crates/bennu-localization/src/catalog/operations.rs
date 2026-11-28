@@ -44,6 +44,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Undo to Here", "撤回到这里"),
     ("Nothing to undo", "没有可撤销的操作"),
     ("Show or Hide Tasks Panel", "显示 / 隐藏任务面板"),
+    ("1 task", "1 个任务"),
     ("%1 tasks", "%1 个任务"),
     ("No tasks", "没有任务"),
     ("No items", "没有项目"),

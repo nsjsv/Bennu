@@ -36,6 +36,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Searching...", "正在搜索..."),
     ("No search results", "没有搜索结果"),
     ("Type to search", "输入要搜索的内容"),
+    ("1 result", "1 个结果"),
     ("%1 results", "%1 个结果"),
     ("%1+ results", "%1+ 个结果"),
     ("Search “%1”", "搜索“%1”"),

@@ -121,6 +121,8 @@ fn result_count_label(search: &SearchWorkspaceState, loaded_results: usize) -> O
     Some(
         if search.window.completion == Some(SearchResultCompletion::MoreAvailable) {
             tr!("%1+ results", loaded_results)
+        } else if loaded_results == 1 {
+            tr!("1 result")
         } else {
             tr!("%1 results", loaded_results)
         },

@@ -36,6 +36,7 @@ const TASK_ICON_SIZE: f32 = 13.0;
 const TASK_BUTTON_SIZE: f32 = 24.0;
 const TASK_LIST_MAX_HEIGHT: f32 = 320.0;
 
+/// 列表里一个任务都没有时不显示：空着的圆钮一直压在侧栏角上，点开也只有「没有任务」。
 /// `colors` 是当前主题的配色：圆钮的底、进度、暂停、出错都跟主题走。
 pub(crate) fn operation_queue_indicator<'a>(
     queue: &'a FileOperationQueue,
@@ -43,6 +44,9 @@ pub(crate) fn operation_queue_indicator<'a>(
     animation_frame: u8,
     colors: &UiColorRoles,
 ) -> Option<Element<'a, Message>> {
+    if queue.task_count() == 0 && transfers.panel_tasks().next().is_none() {
+        return None;
+    }
     let svg = Svg::new(svg::Handle::from_memory(
         indicator_svg(
             queue_indicator_ring(queue, transfers, animation_frame),
@@ -527,6 +531,30 @@ mod tests {
         assert!(svg.contains(&format!(r#"stroke="{}""#, hex_color(colors.primary))));
         assert!(svg.contains(&format!(r#"fill="{}""#, hex_color(colors.error))));
         assert!(!svg.contains("#3b82f6"));
+    }
+
+    #[test]
+    fn the_indicator_shows_only_while_the_list_has_tasks() {
+        let mut queue = FileOperationQueue::new();
+        let transfers = TransferTasks::default();
+        let colors = bennu_theme::ui_colors(&iced::Theme::Dark);
+        assert!(operation_queue_indicator(&queue, &transfers, 0, &colors).is_none());
+
+        let task_id = queue.enqueue(file_operations::QueuedFileOperation::CreateDirectory {
+            parent: std::path::PathBuf::from("/first"),
+        });
+        assert!(operation_queue_indicator(&queue, &transfers, 0, &colors).is_some());
+
+        // 做完了还在列表里（没清掉）：照样显示，点开能看结果、重试。
+        queue.finish(
+            task_id,
+            file_operations::FileOperationFinish::Succeeded(
+                file_operations::FileOperationOutcome::NoHistory,
+            ),
+        );
+        assert!(operation_queue_indicator(&queue, &transfers, 0, &colors).is_some());
+        queue.clear_terminal_tasks();
+        assert!(operation_queue_indicator(&queue, &transfers, 0, &colors).is_none());
     }
 
     #[test]

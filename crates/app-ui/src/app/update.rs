@@ -146,9 +146,12 @@ impl FileBrowser {
             Message::FileProperties(properties_message) => {
                 self.accept_file_properties_message(properties_message)
             }
-            Message::FileOperationProgressed(task_id, progress, transfer_changes) => {
-                self.operation_queue
-                    .update_progress(task_id, progress, transfer_changes);
+            Message::FileOperationProgressed(task_id, progress) => {
+                self.operation_queue.update_progress(task_id, progress);
+                Task::none()
+            }
+            Message::FileOperationIncomingChanged { task_id, changes } => {
+                self.operation_queue.update_incoming(task_id, changes);
                 Task::none()
             }
             Message::FileOperationScanned {

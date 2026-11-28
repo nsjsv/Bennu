@@ -16,7 +16,7 @@ use file_core::{
 
 use crate::{
     CompletedTransfer, FileOperationCompletion, FileOperationEvent, FileOperationEventSender,
-    FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer,
+    FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer, TransferEntryChange,
 };
 
 use super::{progress_due, QueuedTransferMode, BYTE_PROGRESS_UI_INTERVAL};
@@ -50,6 +50,8 @@ pub(super) async fn run_queued_transfers(
             conflict_strategy: transfer.conflict_strategy,
         })
         .collect::<Vec<_>>();
+    let mut progress = TransferProgress::new(&transfers, mode);
+    send_incoming(output, task_id, progress.take_changes()).await;
     let survey = match survey_transfers(&requests, &controls, task_id, output).await {
         Ok(survey) => survey,
         Err(error) => return settled.stopped(error),
@@ -57,9 +59,10 @@ pub(super) async fn run_queued_transfers(
     if let Err(error) = wait_until_space_fits(&survey, &controls, task_id, output).await {
         return settled.stopped(error);
     }
+    progress.count(&survey);
 
     let mut runner = TransferRunner {
-        progress: TransferProgress::new(&transfers, &survey, mode),
+        progress,
         last_sent_at: None,
         renamed: Vec::new(),
         task_id,
@@ -174,10 +177,23 @@ impl TransferRunner<'_> {
             .send(FileOperationEvent::Progressed {
                 task_id: self.task_id,
                 update: self.progress.update(),
-                entries: self.progress.take_changes(),
             })
             .await;
+        send_incoming(self.output, self.task_id, self.progress.take_changes()).await;
     }
+}
+
+async fn send_incoming(
+    output: &FileOperationEventSender,
+    task_id: u64,
+    changes: Vec<TransferEntryChange>,
+) {
+    if changes.is_empty() {
+        return;
+    }
+    let _ = output
+        .send(FileOperationEvent::IncomingChanged { task_id, changes })
+        .await;
 }
 
 /// 已经放好的项；成功和中途停下用同一种结果：停下时它就是已完成的那部分。

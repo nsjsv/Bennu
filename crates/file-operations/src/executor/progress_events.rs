@@ -1,4 +1,4 @@
-//! 发往界面的进度事件（不带占位条目的那几种操作共用）。
+//! 发往界面的进度事件（复制、移动以外的操作共用：它们没有传入目标目录的占位条目）。
 
 use file_core::ArchiveProgress;
 
@@ -23,7 +23,6 @@ pub(crate) async fn send_file_operation_progress(
         .send(FileOperationEvent::Progressed {
             task_id,
             update: progress,
-            entries: Vec::new(),
         })
         .await;
 }

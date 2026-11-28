@@ -210,11 +210,25 @@ fn every_input_change_lays_out_again() {
                     PathBuf::from("/workspace/incoming.txt"),
                 );
                 transfer.conflict_strategy = file_core::TransferConflictStrategy::Fail;
-                browser
-                    .operation_queue
-                    .enqueue(file_operations::QueuedFileOperation::Copy {
-                        transfers: vec![transfer],
-                    });
+                let task_id =
+                    browser
+                        .operation_queue
+                        .enqueue(file_operations::QueuedFileOperation::Copy {
+                            transfers: vec![transfer],
+                        });
+                browser.operation_queue.update_incoming(
+                    task_id,
+                    vec![file_operations::TransferEntryChange {
+                        index: 0,
+                        snapshot: file_operations::TransferEntrySnapshot {
+                            target: PathBuf::from("/workspace/incoming.txt"),
+                            is_directory: false,
+                            completed_bytes: None,
+                            total_bytes: None,
+                            state: file_operations::TransferEntrySnapshotState::Queued,
+                        },
+                    }],
+                );
             }),
         ),
     ];

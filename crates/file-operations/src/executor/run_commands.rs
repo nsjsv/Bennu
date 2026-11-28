@@ -40,7 +40,6 @@ pub(super) async fn run_queued_commands(
                     completed: index + 1,
                     total,
                 },
-                entries: Vec::new(),
             })
             .await;
     }

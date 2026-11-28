@@ -40,45 +40,50 @@ struct ItemProgress {
 }
 
 impl TransferProgress {
-    pub(super) fn new(
-        transfers: &[QueuedTransfer],
-        survey: &TransferSurvey,
-        mode: QueuedTransferMode,
-    ) -> Self {
+    /// 复制的每一项一开始就算“变了”：头一批占位（排队中）在清点之前就发出去，
+    /// 大文件夹数上好几秒时目标目录里也立刻看得到要来的东西。
+    pub(super) fn new(transfers: &[QueuedTransfer], mode: QueuedTransferMode) -> Self {
         let items = transfers
             .iter()
-            .enumerate()
-            .map(|(index, transfer)| {
-                let tally = survey.tally(index);
-                ItemProgress {
-                    files: tally.map_or(1, |tally| tally.files),
-                    bytes: tally.map(|tally| tally.bytes),
-                    state: TransferEntrySnapshotState::Queued,
-                    copied_files: 0,
-                    copied_bytes: 0,
-                    in_flight: HashMap::new(),
-                    target: transfer.target.clone(),
-                    is_directory: std::fs::symlink_metadata(&transfer.source)
-                        .is_ok_and(|metadata| metadata.is_dir()),
-                    shows_placeholder: mode == QueuedTransferMode::Copy,
-                }
+            .map(|transfer| ItemProgress {
+                files: 1,
+                bytes: None,
+                state: TransferEntrySnapshotState::Queued,
+                copied_files: 0,
+                copied_bytes: 0,
+                in_flight: HashMap::new(),
+                target: transfer.target.clone(),
+                is_directory: std::fs::symlink_metadata(&transfer.source)
+                    .is_ok_and(|metadata| metadata.is_dir()),
+                shows_placeholder: mode == QueuedTransferMode::Copy,
             })
             .collect::<Vec<_>>();
-        let total_bytes = items
-            .iter()
-            .try_fold(0_u64, |total, item| total.checked_add(item.bytes?))
-            .filter(|total| *total > 0);
         Self {
-            total_items: items.iter().map(|item| item.files).sum(),
-            total_bytes,
+            total_items: items.len(),
+            total_bytes: None,
             item_by_source: transfers
                 .iter()
                 .enumerate()
                 .map(|(index, transfer)| (transfer.source.clone(), index))
                 .collect(),
-            changed: BTreeSet::new(),
+            changed: (0..items.len()).collect(),
             items,
         }
+    }
+
+    /// 清点完：每项的文件数、字节数成为进度的总数。
+    pub(super) fn count(&mut self, survey: &TransferSurvey) {
+        for (index, item) in self.items.iter_mut().enumerate() {
+            let tally = survey.tally(index);
+            item.files = tally.map_or(1, |tally| tally.files);
+            item.bytes = tally.map(|tally| tally.bytes);
+        }
+        self.total_items = self.items.iter().map(|item| item.files).sum();
+        self.total_bytes = self
+            .items
+            .iter()
+            .try_fold(0_u64, |total, item| total.checked_add(item.bytes?))
+            .filter(|total| *total > 0);
     }
 
     pub(super) fn start(&mut self, index: usize) {

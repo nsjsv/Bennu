@@ -27,8 +27,8 @@ use crate::model::{
 };
 use crate::progress_ring::progress_ring;
 use crate::transfer_placeholders::{
-    merge_entries_with_placeholders, transfer_placeholders_for_directory, MergedTransferItem,
-    TransferPlaceholder, TransferSortOptions,
+    merge_entries_with_placeholders, transfer_placeholders_for_directory, IncomingPlaceholders,
+    MergedTransferItem, TransferPlaceholder, TransferSortOptions,
 };
 
 /// 根目录分组划分:目录置顶 + 文件段按组分段,列表/大图的当前目录
@@ -312,7 +312,7 @@ pub(crate) fn column_transfer_item_count(
     let Some(entries) = column_directory_entries(pane, directory) else {
         return 0;
     };
-    entries.len() + transfer_placeholders_for_directory(&browser.operation_queue, directory).len()
+    entries.len() + IncomingPlaceholders::of(&browser.operation_queue, directory).len()
 }
 
 #[cfg(test)]

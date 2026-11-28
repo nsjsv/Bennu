@@ -381,11 +381,12 @@ pub(crate) enum Message {
     OpenTerminalFinished(Result<(), String>),
     NewWindowOpenFinished(Result<(), String>),
     FileProperties(FilePropertiesMessage),
-    FileOperationProgressed(
-        u64,
-        file_operations::FileOperationProgressUpdate,
-        Vec<file_operations::TransferEntryChange>,
-    ),
+    FileOperationProgressed(u64, file_operations::FileOperationProgressUpdate),
+    /// 复制、移动传入目标目录的条目（占位行）变了。
+    FileOperationIncomingChanged {
+        task_id: u64,
+        changes: Vec<file_operations::TransferEntryChange>,
+    },
     FileOperationScanned {
         task_id: u64,
         scanned_items: usize,
@@ -401,11 +402,10 @@ pub(crate) enum Message {
     },
     FileOperationFinished(u64, FileOperationCompletion),
     OperationProgressAnimationTick,
-    /// 状态库有写入（或刚开始监视）：看看别的进程是否留下或拿着可恢复任务、是否改了设置。
+    /// 状态库有写入（或刚开始监视）：看看别的进程是否改了设置。
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
     StoredUserPreferencesRead(Result<crate::config::UserPreferences, String>),
-    /// 别的进程放掉了一条任务的锁：(stored id, 等待代数, 等待本身的结果)。
     FileDragSpringOpenTick,
     BreadcrumbDropTargetHovered(BrowserPaneId, PathBuf),
     BreadcrumbDropTargetHoverCleared(BrowserPaneId, PathBuf),

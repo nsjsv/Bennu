@@ -1,4 +1,7 @@
+use std::path::Path;
+
 use super::*;
+use crate::{TransferEntrySnapshot, TransferEntrySnapshotState};
 
 fn sample_operation() -> QueuedFileOperation {
     QueuedFileOperation::CreateDirectory {
@@ -52,51 +55,91 @@ fn every_task_starts_as_soon_as_it_is_queued() {
     assert!(queue.poll_driver_launch().is_none(), "one driver per task");
 }
 
-/// 复制的每一项入队就有占位（排队中）；移动的项先不出占位，执行器发来变化才出现。
-#[test]
-fn copies_show_placeholders_at_once_and_moves_only_when_told() {
-    let mut queue = FileOperationQueue::new();
-    let copy = queue.enqueue(sample_transfer_operation());
-    let moving = queue.enqueue(QueuedFileOperation::Move {
-        transfers: vec![QueuedTransfer::new(
-            PathBuf::from("/tmp/source"),
-            PathBuf::from("/tmp/elsewhere"),
-        )],
-    });
-    let task = |id: u64| queue.tasks().iter().find(|task| task.id == id).unwrap();
-    assert!(matches!(
-        task(copy).transfer_progress.as_slice(),
-        [Some(TransferEntrySnapshot {
-            state: TransferEntrySnapshotState::Queued,
-            ..
-        })]
-    ));
-    assert_eq!(task(moving).transfer_progress, [None]);
-
-    let snapshot = TransferEntrySnapshot {
-        target: PathBuf::from("/tmp/elsewhere"),
+fn incoming(target: &str, state: TransferEntrySnapshotState) -> TransferEntrySnapshot {
+    TransferEntrySnapshot {
+        target: PathBuf::from(target),
         is_directory: false,
-        completed_bytes: Some(5),
-        total_bytes: Some(10),
-        state: TransferEntrySnapshotState::Active,
-    };
-    queue.update_progress(
-        moving,
-        FileOperationProgressUpdate::Indeterminate,
+        completed_bytes: None,
+        total_bytes: None,
+        state,
+    }
+}
+
+fn change(index: usize, snapshot: TransferEntrySnapshot) -> TransferEntryChange {
+    TransferEntryChange { index, snapshot }
+}
+
+fn incoming_targets(queue: &FileOperationQueue, directory: &str) -> Vec<PathBuf> {
+    queue
+        .incoming(Path::new(directory))
+        .map(|incoming| {
+            incoming
+                .entries()
+                .map(|entry| entry.snapshot.target.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 传入条目按目标目录分好：一个目录变了只换它的修订号；先入队的任务排前面；任务结束它的条目就没了。
+#[test]
+fn incoming_entries_are_kept_per_directory_until_their_task_ends() {
+    let mut queue = FileOperationQueue::new();
+    let first = queue.enqueue(sample_transfer_operation());
+    let second = queue.enqueue(sample_transfer_operation());
+    queue.update_incoming(
+        second,
+        vec![change(
+            0,
+            incoming("/in/c", TransferEntrySnapshotState::Queued),
+        )],
+    );
+    queue.update_incoming(
+        first,
         vec![
-            TransferEntryChange {
-                index: 0,
-                snapshot: snapshot.clone(),
-            },
-            // 越界的变化不该出现，出现了也不碰别的格。
-            TransferEntryChange {
-                index: 3,
-                snapshot: snapshot.clone(),
-            },
+            change(0, incoming("/in/a", TransferEntrySnapshotState::Queued)),
+            change(1, incoming("/in/b", TransferEntrySnapshotState::Queued)),
+            change(2, incoming("/other/d", TransferEntrySnapshotState::Queued)),
         ],
     );
-    let task = |id: u64| queue.tasks().iter().find(|task| task.id == id).unwrap();
-    assert_eq!(task(moving).transfer_progress, [Some(snapshot)]);
+    assert_eq!(
+        incoming_targets(&queue, "/in"),
+        [
+            PathBuf::from("/in/a"),
+            PathBuf::from("/in/b"),
+            PathBuf::from("/in/c")
+        ]
+    );
+    let revision = |queue: &FileOperationQueue, directory: &str| {
+        queue
+            .incoming(Path::new(directory))
+            .map(IncomingDirectory::revision)
+    };
+    let (before_in, before_other) = (revision(&queue, "/in"), revision(&queue, "/other"));
+
+    queue.update_incoming(
+        first,
+        vec![change(
+            1,
+            incoming("/in/b", TransferEntrySnapshotState::Active),
+        )],
+    );
+    assert_ne!(revision(&queue, "/in"), before_in);
+    assert_eq!(revision(&queue, "/other"), before_other);
+    assert_eq!(queue.incoming(Path::new("/in")).unwrap().entries().len(), 3);
+
+    queue.finish(first, FileOperationFinish::Succeeded);
+    assert_eq!(incoming_targets(&queue, "/in"), [PathBuf::from("/in/c")]);
+    assert!(queue.incoming(Path::new("/other")).is_none());
+    // 结束了的任务迟到的变化不再收。
+    queue.update_incoming(
+        first,
+        vec![change(
+            0,
+            incoming("/in/a", TransferEntrySnapshotState::Completed),
+        )],
+    );
+    assert_eq!(incoming_targets(&queue, "/in"), [PathBuf::from("/in/c")]);
 }
 
 #[test]
@@ -282,8 +325,8 @@ fn the_indicator_sums_up_every_active_task() {
         completed_items: 0,
         total_items: None,
     };
-    queue.update_progress(first, bytes(20), Vec::new());
-    queue.update_progress(second, bytes(60), Vec::new());
+    queue.update_progress(first, bytes(20));
+    queue.update_progress(second, bytes(60));
     assert_eq!(queue.indicator_progress(), Some(0.4));
 
     for task in [first, second] {

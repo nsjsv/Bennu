@@ -73,7 +73,6 @@ async fn send_convert_progress(
         .send(FileOperationEvent::Progressed {
             task_id,
             update: FileOperationProgressUpdate::IndeterminateItems { completed, total },
-            entries: Vec::new(),
         })
         .await;
 }

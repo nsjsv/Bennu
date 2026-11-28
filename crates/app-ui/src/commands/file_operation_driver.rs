@@ -32,11 +32,12 @@ pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> iced::Ta
 
 fn file_operation_event_message(event: FileOperationEvent) -> Message {
     match event {
-        FileOperationEvent::Progressed {
-            task_id,
-            update,
-            entries,
-        } => Message::FileOperationProgressed(task_id, update, entries),
+        FileOperationEvent::Progressed { task_id, update } => {
+            Message::FileOperationProgressed(task_id, update)
+        }
+        FileOperationEvent::IncomingChanged { task_id, changes } => {
+            Message::FileOperationIncomingChanged { task_id, changes }
+        }
         FileOperationEvent::Scanned {
             task_id,
             scanned_items,
@@ -93,7 +94,7 @@ mod tests {
         assert!(matches!(
             messages.as_slice(),
             [
-                Message::FileOperationProgressed(progressed_id, _, _),
+                Message::FileOperationProgressed(progressed_id, _),
                 Message::FileOperationFinished(finished_id, FileOperationCompletion::Succeeded(_)),
             ] if *progressed_id == task_id && *finished_id == task_id
         ));

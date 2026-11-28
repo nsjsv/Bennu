@@ -297,13 +297,13 @@ impl<'a> IconGridLayout<'a> {
             expansion.filter(|state| Some(state.context().current_dir.as_path()) == root_directory);
         let plan = IconGridCellInputs {
             root: root_entries,
-            root_placeholders,
+            root_incoming: Default::default(),
             root_sort,
             grouping: root_grouping,
             children: visible_expansion_directories(expansion),
-            expanded_placeholders,
+            expanded_incoming: Vec::new(),
         }
-        .build(0);
+        .lay_out(0, root_placeholders, expanded_placeholders);
         Self::from_plan(
             root_directory,
             root_entries,

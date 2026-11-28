@@ -443,7 +443,6 @@ mod tests {
                     total_bytes: 4_096,
                 }),
             },
-            Vec::new(),
         );
         let task = &queue.tasks()[0];
 

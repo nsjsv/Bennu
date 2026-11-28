@@ -64,29 +64,22 @@ pub(crate) fn icon_grid_view<'a>(
     pane: BrowserPaneView<'a>,
 ) -> Element<'a, Message> {
     let pane_id = pane.id;
-    // 空目录但目标正在传入(占位非空)时按有内容渲染,占位格子顶掉
-    // 「No items」提示;占位派生一次,避免布局与空态判定各查一遍队列。
-    let transfer_placeholders = pane
-        .current_directory()
-        .map(|directory| {
-            crate::transfer_placeholders::transfer_placeholders_for_directory(
-                &browser.operation_queue,
-                directory,
-            )
-        })
-        .unwrap_or_default();
+    // 空目录但目标正在传入时按有内容渲染,占位格子顶掉「No items」提示。
+    let has_incoming = pane.current_directory().is_some_and(|directory| {
+        !crate::transfer_placeholders::IncomingPlaceholders::of(&browser.operation_queue, directory)
+            .is_empty()
+    });
     // 分组索引栏数据与根面板 flow 同源派生;Pending/空目录无组头段。
     let mut rail_entries = Vec::new();
     // 排好的格子盖得住视口的偏移范围：没按视口排（加载中、空目录）时每次变化都要知道。
     let mut covered = 0.0..0.0;
     let content: Element<'a, Message> = match pane.current_directory_content() {
         DirectoryContentAvailability::Pending => Space::new().height(Length::Fill).into(),
-        DirectoryContentAvailability::Available([]) if transfer_placeholders.is_empty() => {
+        DirectoryContentAvailability::Available([]) if !has_incoming => {
             grid_message(empty_location_message(pane.location))
         }
         DirectoryContentAvailability::Available(_) => {
-            let layout =
-                browser.icon_grid_layout_for_pane_with_placeholders(pane, &transfer_placeholders);
+            let layout = browser.icon_grid_layout_for_pane(pane);
             rail_entries = layout.root().file_group_rail_entries();
             covered = crate::icon_grid_geometry::covered_grid_offsets(
                 pane.icon_grid_viewport,

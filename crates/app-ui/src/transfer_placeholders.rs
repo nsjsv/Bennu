@@ -1,6 +1,5 @@
-//! 传入条目占位的派生层:占位不是独立状态,而是渲染时从操作队列任务
-//! 快照(`FileOperationTask::transfer_progress`)过滤推导的纯函数结果。
-//! 任务终结后占位自动消失,无清理逻辑、无漂移可能。
+//! 传入条目占位的派生层:占位不是独立状态,而是从操作队列按目标目录建的传入条目
+//! (`FileOperationQueue::incoming`)推导的纯函数结果。任务终结后占位自动消失,无清理逻辑、无漂移可能。
 //!
 //! 排序语义对齐 `file_core::sort`(sort.rs 的 compare_entries):
 //! 先 directories_first,再按字段比较,平局回退名字,最后套方向。
@@ -13,8 +12,7 @@ use std::time::SystemTime;
 use file_core::byte_progress::active_byte_fraction;
 use file_core::{DirectoryEntry, SortDirection, SortField};
 
-use file_operations::FileOperationQueue;
-use file_operations::TransferEntrySnapshotState;
+use file_operations::{FileOperationQueue, IncomingDirectory, TransferEntrySnapshotState};
 
 /// 目标目录正在传入的顶层条目占位。
 #[derive(Debug, Clone, PartialEq)]
@@ -39,62 +37,70 @@ pub(crate) struct TransferSortOptions {
     pub(crate) directories_first: bool,
 }
 
-/// 收集目标为 `directory` 的未终结传输占位。复制入队就有（排队中），移动的项在真的复制字节时才有；
-/// 执行器只发变了的项。
+/// 一个目录正在传入的条目（复制入队后很快就有，移动的项在真的复制字节时才有）。
+///
+/// 排好的行流、格子只拿修订号当指纹，占位等真要重排时才派生：一万个文件传进来时，每帧派生一遍
+/// 再整份哈希，光这一项就占了界面线程一成（2026-11-28 实测）。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IncomingPlaceholders<'a>(Option<&'a IncomingDirectory>);
+
+impl<'a> IncomingPlaceholders<'a> {
+    pub(crate) fn of(queue: &'a FileOperationQueue, directory: &Path) -> Self {
+        Self(queue.incoming(directory))
+    }
+
+    /// 内容变了就换；没有传入的条目时为 `None`。
+    pub(crate) fn revision(self) -> Option<u64> {
+        self.0.map(IncomingDirectory::revision)
+    }
+
+    pub(crate) fn is_empty(self) -> bool {
+        self.0.is_none()
+    }
+
+    pub(crate) fn len(self) -> usize {
+        self.0.map_or(0, |incoming| incoming.entries().len())
+    }
+
+    pub(crate) fn placeholders(self) -> Vec<TransferPlaceholder> {
+        let Some(incoming) = self.0 else {
+            return Vec::new();
+        };
+        incoming
+            .entries()
+            .map(|entry| {
+                let snapshot = &entry.snapshot;
+                let progress = match snapshot.state {
+                    TransferEntrySnapshotState::Completed => Some(1.0),
+                    TransferEntrySnapshotState::Queued => None,
+                    TransferEntrySnapshotState::Active => snapshot
+                        .completed_bytes
+                        .zip(snapshot.total_bytes)
+                        .and_then(|(completed, total)| active_byte_fraction(completed, total)),
+                };
+                TransferPlaceholder {
+                    name: snapshot
+                        .target
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    is_directory: snapshot.is_directory,
+                    progress,
+                    total_bytes: snapshot.total_bytes,
+                    enqueued_at: entry.enqueued_at,
+                }
+            })
+            .collect()
+    }
+}
+
+/// 目标为 `directory` 的传输占位（不缓存的视图用；排好的行流、格子用 [`IncomingPlaceholders`]）。
 pub(crate) fn transfer_placeholders_for_directory(
     queue: &FileOperationQueue,
     directory: &Path,
 ) -> Vec<TransferPlaceholder> {
-    let mut placeholders = Vec::new();
-    for task in queue.tasks() {
-        if task.status.is_terminal() {
-            continue;
-        }
-        for snapshot in task.transfer_progress.iter().flatten() {
-            if snapshot.target.parent() != Some(directory) {
-                continue;
-            }
-            let progress = match snapshot.state {
-                TransferEntrySnapshotState::Completed => Some(1.0),
-                TransferEntrySnapshotState::Queued => None,
-                TransferEntrySnapshotState::Active => snapshot
-                    .completed_bytes
-                    .zip(snapshot.total_bytes)
-                    .and_then(|(completed, total)| active_byte_fraction(completed, total)),
-            };
-            placeholders.push(TransferPlaceholder {
-                name: snapshot
-                    .target
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                is_directory: snapshot.is_directory,
-                progress,
-                total_bytes: snapshot.total_bytes,
-                enqueued_at: task.enqueued_at,
-            });
-        }
-    }
-    placeholders
-}
-
-/// 排好的行流/格子按它判断占位变没变:全部字段,含进度(进度画在行里)。
-pub(crate) fn hash_transfer_placeholders(
-    placeholders: &[TransferPlaceholder],
-    state: &mut impl std::hash::Hasher,
-) {
-    use std::hash::Hash;
-    for placeholder in placeholders {
-        (
-            &placeholder.name,
-            placeholder.is_directory,
-            placeholder.progress.map(f32::to_bits),
-            placeholder.total_bytes,
-            placeholder.enqueued_at,
-        )
-            .hash(state);
-    }
+    IncomingPlaceholders::of(queue, directory).placeholders()
 }
 
 /// 占位相对真实条目的排序位置:Greater 表示占位应排在条目之后。
@@ -355,7 +361,7 @@ mod tests {
         let mut queue = FileOperationQueue::new();
         enqueue_move(&mut queue, vec![transfer("/target/renamed.txt")]);
 
-        // 同盘 move 的占位初值为空:rename 路径无字节进度,永不出现占位。
+        // 执行器不报的项（同盘改名）就没有占位。
         assert!(transfer_placeholders_for_directory(&queue, directory).is_empty());
     }
 
@@ -368,14 +374,8 @@ mod tests {
         let directory = Path::new("/target");
         let mut queue = FileOperationQueue::new();
         let task_id = enqueue_transfer(&mut queue, vec![transfer("/target/incoming.txt")]);
-        queue.update_progress(
+        queue.update_incoming(
             task_id,
-            file_operations::FileOperationProgressUpdate::Bytes {
-                completed_bytes: 0,
-                total_bytes: 0,
-                completed_items: 0,
-                total_items: Some(1),
-            },
             vec![TransferEntryChange {
                 index: 0,
                 snapshot: TransferEntrySnapshot {
@@ -396,14 +396,8 @@ mod tests {
         assert!((progress - 0.25).abs() < 0.001, "got {progress}");
 
         // 完成态精确 1.0;排队态保持 None(空环)。
-        queue.update_progress(
+        queue.update_incoming(
             task_id,
-            file_operations::FileOperationProgressUpdate::Bytes {
-                completed_bytes: 1_000,
-                total_bytes: 1_000,
-                completed_items: 1,
-                total_items: Some(1),
-            },
             vec![TransferEntryChange {
                 index: 0,
                 snapshot: TransferEntrySnapshot {
@@ -726,6 +720,7 @@ mod tests {
         file_operations::QueuedTransfer::new(PathBuf::from("/source"), PathBuf::from(target))
     }
 
+    /// 入队一个复制，并像执行器开头那样报出每一项（排队中）。
     fn enqueue_transfer(
         queue: &mut FileOperationQueue,
         mut transfers: Vec<file_operations::QueuedTransfer>,
@@ -733,7 +728,23 @@ mod tests {
         for transfer in &mut transfers {
             transfer.conflict_strategy = file_core::TransferConflictStrategy::Fail;
         }
-        queue.enqueue(file_operations::QueuedFileOperation::Copy { transfers })
+        let queued = transfers
+            .iter()
+            .enumerate()
+            .map(|(index, transfer)| file_operations::TransferEntryChange {
+                index,
+                snapshot: file_operations::TransferEntrySnapshot {
+                    target: transfer.target.clone(),
+                    is_directory: false,
+                    completed_bytes: None,
+                    total_bytes: None,
+                    state: file_operations::TransferEntrySnapshotState::Queued,
+                },
+            })
+            .collect();
+        let task_id = queue.enqueue(file_operations::QueuedFileOperation::Copy { transfers });
+        queue.update_incoming(task_id, queued);
+        task_id
     }
 
     fn enqueue_move(

@@ -14,11 +14,14 @@ pub type FileOperationEventSender = tokio::sync::mpsc::Sender<FileOperationEvent
 
 #[derive(Debug, Clone)]
 pub enum FileOperationEvent {
-    /// 进度，连同上次之后变了的占位条目。
     Progressed {
         task_id: u64,
         update: FileOperationProgressUpdate,
-        entries: Vec<TransferEntryChange>,
+    },
+    /// 复制、移动传入目标目录的条目（占位行）变了：只带变了的项。复制开头先报一遍全部（排队中）。
+    IncomingChanged {
+        task_id: u64,
+        changes: Vec<TransferEntryChange>,
     },
     /// 动手前数的时候已经数过多少项；任务仍算“准备中”。
     Scanned { task_id: u64, scanned_items: usize },

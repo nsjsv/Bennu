@@ -28,6 +28,7 @@ use crate::model::{
     IconGridExpansionContext, IconGridExpansionSessionId, IconGridExpansionState,
     IconGridRemovedPathReconciliation, Message,
 };
+use crate::transfer_placeholders::IncomingPlaceholders;
 
 const ICON_GRID_EXPANSION_ANIMATION_STEP: f32 = 0.18;
 
@@ -36,25 +37,6 @@ impl FileBrowser {
         &'a self,
         pane: BrowserPaneView<'a>,
     ) -> IconGridLayout<'a> {
-        let root_placeholders = pane
-            .current_directory()
-            .map(|directory| {
-                crate::transfer_placeholders::transfer_placeholders_for_directory(
-                    &self.operation_queue,
-                    directory,
-                )
-            })
-            .unwrap_or_default();
-        self.icon_grid_layout_for_pane_with_placeholders(pane, &root_placeholders)
-    }
-
-    /// 空目录但有传入占位时,视图用预派生的占位集合建布局,避免
-    /// 「No items」空态与布局各查一遍队列导致两帧之间闪烁。
-    pub(crate) fn icon_grid_layout_for_pane_with_placeholders<'a>(
-        &'a self,
-        pane: BrowserPaneView<'a>,
-        root_placeholders: &[crate::transfer_placeholders::TransferPlaceholder],
-    ) -> IconGridLayout<'a> {
         let expansion = self.icon_grid_expansion.as_ref().filter(|state| {
             pane.view_mode == BrowserViewMode::Icons
                 && state.context().pane_id == pane.id
@@ -62,33 +44,22 @@ impl FileBrowser {
         });
         // 展开子面板与根面板同一事实源:拖放进展开中的目录时,band 内
         // 占位按该目录的排序出现,与列表/多栏行为一致。
-        let mut expanded_placeholders =
-            crate::icon_grid_layout::ExpandedTransferPlaceholderIndex::new();
-        if let Some(expansion) = expansion {
-            for (path, directory) in expansion
-                .directories()
-                .filter(|(_, directory)| directory.is_visible())
-            {
-                let placeholders =
-                    crate::transfer_placeholders::transfer_placeholders_for_directory(
-                        &self.operation_queue,
-                        path,
-                    );
-                if placeholders.is_empty() {
-                    continue;
-                }
-                expanded_placeholders.insert(
-                    path.to_path_buf(),
-                    (
-                        placeholders,
-                        crate::transfer_placeholder_view::transfer_sort_for_expanded(
-                            crate::transfer_placeholder_view::transfer_sort_for_root(self),
-                            &directory.contents,
-                        ),
+        let expanded_incoming = expansion
+            .into_iter()
+            .flat_map(|expansion| expansion.directories())
+            .filter(|(_, directory)| directory.is_visible())
+            .map(|(path, directory)| {
+                (
+                    path,
+                    IncomingPlaceholders::of(&self.operation_queue, path),
+                    crate::transfer_placeholder_view::transfer_sort_for_expanded(
+                        crate::transfer_placeholder_view::transfer_sort_for_root(self),
+                        &directory.contents,
                     ),
-                );
-            }
-        }
+                )
+            })
+            .filter(|(_, incoming, _)| !incoming.is_empty())
+            .collect();
         // 大图根面板与列表共用同一分组划分器:分组开启时根格子先按
         // 目录置顶、文件段按组划分;子面板/band 永远平铺。分组键与列表行流同源。
         let root_grouping =
@@ -100,11 +71,14 @@ impl FileBrowser {
             pane.icon_cells,
             &crate::icon_grid_layout::IconGridCellInputs {
                 root: pane.entries,
-                root_placeholders,
+                root_incoming: pane
+                    .current_directory()
+                    .map(|directory| IncomingPlaceholders::of(&self.operation_queue, directory))
+                    .unwrap_or_default(),
                 root_sort: crate::transfer_placeholder_view::transfer_sort_for_root(self),
                 grouping: root_grouping.as_ref(),
                 children: crate::icon_grid_layout::visible_expansion_directories(expansion),
-                expanded_placeholders: &expanded_placeholders,
+                expanded_incoming,
             },
             pane.entries.revision(),
             self.entry_metadata_revision,

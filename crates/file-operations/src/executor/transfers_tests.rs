@@ -136,10 +136,9 @@ async fn moves_are_reported_in_batches_and_renames_show_no_placeholders() {
         .collect::<Vec<_>>();
     expected.sort();
     assert_eq!(moved, expected);
-    assert!(events.iter().all(|event| !matches!(
-        event,
-        FileOperationEvent::Progressed { entries, .. } if !entries.is_empty()
-    )));
+    assert!(events
+        .iter()
+        .all(|event| !matches!(event, FileOperationEvent::IncomingChanged { .. })));
 }
 
 #[tokio::test]

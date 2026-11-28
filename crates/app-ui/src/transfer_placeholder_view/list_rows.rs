@@ -20,14 +20,16 @@ use crate::app::FileBrowser;
 use crate::list_view::list_snippet_line_height;
 use crate::model::{DirectoryEntrySnapshot, ExpandedDirectory};
 use crate::transfer_placeholders::{
-    hash_transfer_placeholders, merge_entries_with_placeholders,
-    transfer_placeholders_for_directory, MergedTransferItem, TransferPlaceholder,
+    merge_entries_with_placeholders, IncomingPlaceholders, MergedTransferItem, TransferPlaceholder,
     TransferSortOptions,
 };
 use crate::visible_entries::{visible_entry_status_row, ListEntryHeights};
 
 /// 窗格上次排好的行流。
 pub(crate) type ListRowCache = RefCell<Option<Rc<ListRowLayout>>>;
+
+/// 排一次行流时各目录的占位（只在重排时派生）。
+type PlaceholdersByDirectory<'a> = HashMap<&'a Path, Vec<TransferPlaceholder>>;
 
 /// 窗格的列表行流：输入没变就是上次那份。调用方在自己的函数里用完，期间不改模型（`row` 按下标现取条目）。
 pub(crate) fn list_row_layout(
@@ -56,29 +58,31 @@ struct ListRowSources<'a> {
     root_sort: TransferSortOptions,
     grouping: Option<RootGrouping>,
     expanded: &'a HashMap<PathBuf, ExpandedDirectory>,
-    /// 根目录和显示中的展开目录正在传入的占位；没有占位的目录不在表里。
-    placeholders: HashMap<&'a Path, Vec<TransferPlaceholder>>,
+    /// 根目录和显示中的展开目录正在传入的条目；没有的目录不在表里。
+    incoming: Vec<(&'a Path, IncomingPlaceholders<'a>)>,
     heights: ListEntryHeights<'a>,
     entry_metadata_revision: u64,
 }
 
 impl<'a> ListRowSources<'a> {
-    fn of(browser: &FileBrowser, pane: BrowserPaneView<'a>, row_height: f32) -> Self {
+    fn of(browser: &'a FileBrowser, pane: BrowserPaneView<'a>, row_height: f32) -> Self {
         // 传输只会落进真实目录，回收站、搜索的根层没有占位。
         let shown_expanded = pane
             .expanded_directories
             .iter()
             .filter(|(_, expanded)| expanded.is_expanded || expanded.is_collapsing)
             .map(|(path, _)| path.as_path());
-        let placeholders = pane
+        let incoming = pane
             .current_directory()
             .into_iter()
             .chain(shown_expanded)
-            .filter_map(|directory| {
-                let placeholders =
-                    transfer_placeholders_for_directory(&browser.operation_queue, directory);
-                (!placeholders.is_empty()).then_some((directory, placeholders))
+            .map(|directory| {
+                (
+                    directory,
+                    IncomingPlaceholders::of(&browser.operation_queue, directory),
+                )
             })
+            .filter(|(_, incoming)| !incoming.is_empty())
             .collect();
         Self {
             root: pane.entries,
@@ -86,7 +90,7 @@ impl<'a> ListRowSources<'a> {
             root_sort: transfer_sort_for_root(browser),
             grouping: RootGrouping::for_pane_root(browser, pane.location),
             expanded: pane.expanded_directories,
-            placeholders,
+            incoming,
             heights: ListEntryHeights::at(
                 pane.location,
                 row_height,
@@ -104,7 +108,7 @@ impl<'a> ListRowSources<'a> {
             root_sort,
             grouping,
             expanded,
-            placeholders,
+            incoming,
             heights,
             entry_metadata_revision,
         } = self;
@@ -122,15 +126,14 @@ impl<'a> ListRowSources<'a> {
         let reads_entry_metadata = grouping
             .as_ref()
             .is_some_and(RootGrouping::reads_entry_metadata)
-            || !placeholders.is_empty();
+            || !incoming.is_empty();
         reads_entry_metadata
             .then_some(*entry_metadata_revision)
             .hash(&mut hasher);
-        // 两张表都按项相加，与遍历顺序无关。
-        hasher.write_u64(unordered(placeholders.iter().map(|(directory, list)| {
+        // 两张表都按项相加，与遍历顺序无关。占位只看修订号：内容变了它就变。
+        hasher.write_u64(unordered(incoming.iter().map(|(directory, incoming)| {
             let mut hasher = DefaultHasher::new();
-            directory.hash(&mut hasher);
-            hash_transfer_placeholders(list, &mut hasher);
+            (directory, incoming.revision()).hash(&mut hasher);
             hasher.finish()
         })));
         hasher.write_u64(unordered(expanded.iter().map(|(path, directory)| {
@@ -151,6 +154,19 @@ impl<'a> ListRowSources<'a> {
     }
 
     fn build(&self, fingerprint: u64) -> ListRowLayout {
+        let placeholders = self
+            .incoming
+            .iter()
+            .map(|(directory, incoming)| (*directory, incoming.placeholders()))
+            .collect();
+        self.lay_out(fingerprint, &placeholders)
+    }
+
+    fn lay_out(
+        &self,
+        fingerprint: u64,
+        placeholders: &PlaceholdersByDirectory<'_>,
+    ) -> ListRowLayout {
         let mut layout = ListRowLayout::new(
             fingerprint,
             self.heights.row_height(),
@@ -159,12 +175,12 @@ impl<'a> ListRowSources<'a> {
         let root = layout.add_segment(None, 0, 1.0);
         let merged = merge_entries_with_placeholders(
             self.root,
-            self.placeholders_in(self.root_directory),
+            placeholders_in(placeholders, self.root_directory),
             self.root_sort,
         );
         let Some(grouping) = &self.grouping else {
             for item in &merged {
-                self.push_item(&mut layout, root, item);
+                self.push_item(&mut layout, placeholders, root, item);
             }
             return layout;
         };
@@ -172,7 +188,7 @@ impl<'a> ListRowSources<'a> {
         // 文件段按组分段,每组先输出组头行再摊平组内条目/占位行。
         let (directories, files) = split_directories_first(merged);
         for item in &directories {
-            self.push_item(&mut layout, root, item);
+            self.push_item(&mut layout, placeholders, root, item);
         }
         for section in grouping.partition(&files) {
             layout.push_group_header(
@@ -181,20 +197,20 @@ impl<'a> ListRowSources<'a> {
                 section.items.len(),
             );
             for item in section.items {
-                self.push_item(&mut layout, root, item);
+                self.push_item(&mut layout, placeholders, root, item);
             }
         }
         layout
     }
 
-    fn placeholders_in(&self, directory: Option<&Path>) -> &[TransferPlaceholder] {
-        directory
-            .and_then(|directory| self.placeholders.get(directory))
-            .map_or(&[], Vec::as_slice)
-    }
-
     /// 单个合并项:条目行后紧跟其展开子行,占位行直接入流。
-    fn push_item(&self, layout: &mut ListRowLayout, segment: u32, item: &MergedTransferItem<'_>) {
+    fn push_item(
+        &self,
+        layout: &mut ListRowLayout,
+        placeholders: &PlaceholdersByDirectory<'_>,
+        segment: u32,
+        item: &MergedTransferItem<'_>,
+    ) {
         match item {
             MergedTransferItem::Entry {
                 entry,
@@ -207,7 +223,7 @@ impl<'a> ListRowSources<'a> {
                     self.heights.snippet_height(entry),
                     transfer.clone(),
                 );
-                self.push_expansion(layout, segment, entry.path());
+                self.push_expansion(layout, placeholders, segment, entry.path());
             }
             // 占位行参与条纹交替。被同名真实条目替换时序号 1:1 传承,行相位不跳变;
             // 仅取消且未落地时后续行移一次相位,与任何普通行增删一致。
@@ -219,7 +235,13 @@ impl<'a> ListRowSources<'a> {
 
     /// 展开目录的状态行与子行:折叠中仍显示,Loading 不暴露子条目,Error/空目录显示状态行;
     /// 刷新中照常显示旧条目,结果落地整体替换(磁盘变化触发的重扫不闪)。
-    fn push_expansion(&self, layout: &mut ListRowLayout, parent: u32, path: &Path) {
+    fn push_expansion(
+        &self,
+        layout: &mut ListRowLayout,
+        placeholders: &PlaceholdersByDirectory<'_>,
+        parent: u32,
+        path: &Path,
+    ) {
         let Some(expanded) = self
             .expanded
             .get(path)
@@ -242,13 +264,22 @@ impl<'a> ListRowSources<'a> {
         );
         let merged = merge_entries_with_placeholders(
             &expanded.entries,
-            self.placeholders_in(Some(path)),
+            placeholders_in(placeholders, Some(path)),
             transfer_sort_for_expanded(self.root_sort, expanded),
         );
         for item in &merged {
-            self.push_item(layout, children, item);
+            self.push_item(layout, placeholders, children, item);
         }
     }
+}
+
+fn placeholders_in<'p>(
+    placeholders: &'p PlaceholdersByDirectory<'_>,
+    directory: Option<&Path>,
+) -> &'p [TransferPlaceholder] {
+    directory
+        .and_then(|directory| placeholders.get(directory))
+        .map_or(&[], Vec::as_slice)
 }
 
 fn unordered(hashes: impl Iterator<Item = u64>) -> u64 {
@@ -263,9 +294,11 @@ pub(super) fn list_row_layout_with_root_placeholders(
     row_height: f32,
     placeholders: Vec<TransferPlaceholder>,
 ) -> ListRowLayout {
-    let mut sources = ListRowSources::of(browser, pane, row_height);
-    if let Some(directory) = sources.root_directory {
-        sources.placeholders.insert(directory, placeholders);
-    }
-    sources.build(0)
+    let sources = ListRowSources::of(browser, pane, row_height);
+    let by_directory = sources
+        .root_directory
+        .map(|directory| (directory, placeholders))
+        .into_iter()
+        .collect();
+    sources.lay_out(0, &by_directory)
 }

@@ -31,7 +31,9 @@ async fn progress_for(transfers: &[QueuedTransfer]) -> TransferProgress {
     )
     .await
     .unwrap();
-    TransferProgress::new(transfers, &survey, QueuedTransferMode::Copy)
+    let mut progress = TransferProgress::new(transfers, QueuedTransferMode::Copy);
+    progress.count(&survey);
+    progress
 }
 
 fn items(update: FileOperationProgressUpdate) -> (usize, usize, Option<(u64, u64)>) {
@@ -76,7 +78,7 @@ async fn files_drive_the_bar_and_bytes_follow_the_writes() {
     assert_eq!(items(progress.update()), (2, 3, Some((150, 160))));
 }
 
-/// 占位只发变了的项。
+/// 复制开头先报全部（排队中），之后只发变了的项。
 #[tokio::test]
 async fn only_changed_items_are_sent() {
     let directory = tempfile::tempdir().unwrap();
@@ -88,6 +90,11 @@ async fn only_changed_items_are_sent() {
         })
         .collect::<Vec<_>>();
     let mut progress = progress_for(&transfers).await;
+    let announced = progress.take_changes();
+    assert_eq!(announced.len(), 3);
+    assert!(announced
+        .iter()
+        .all(|change| change.snapshot.state == TransferEntrySnapshotState::Queued));
 
     progress.start(1);
     let changes = progress.take_changes();

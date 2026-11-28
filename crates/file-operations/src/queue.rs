@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use desktop_linux::FileAccess;
 use file_core::log_detail::sanitized_application_log_detail;
@@ -12,10 +12,11 @@ use file_core::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::progress::{
-    FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange, TransferEntrySnapshot,
-    TransferEntrySnapshotState,
-};
+use crate::progress::{FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange};
+
+mod incoming;
+use incoming::IncomingEntries;
+pub use incoming::{IncomingDirectory, IncomingEntry};
 
 /// 新建、收纳时的首选名，跟界面语言（同 GNOME、KDE）；被占用时 file-core 续编号。
 pub fn new_directory_name() -> String {
@@ -367,9 +368,6 @@ pub struct FileOperationTask {
     pub operation: QueuedFileOperation,
     pub status: FileOperationStatus,
     pub progress: FileOperationProgress,
-    /// 传入条目的占位快照，复制、移动的每一项一格：`None` 表示这一项不出占位（移动的项只在
-    /// 真的在复制字节时出现，同盘改名一闪就完）。执行器只发变了的格。
-    pub transfer_progress: Vec<Option<TransferEntrySnapshot>>,
     /// 任务入队时刻;占位行在 Modified 排序下的缺省键(≈最新)。
     pub enqueued_at: std::time::SystemTime,
     pub completion_warning: Option<String>,
@@ -416,6 +414,8 @@ pub struct FileOperationQueue {
     tasks: Vec<FileOperationTask>,
     next_id: u64,
     is_panel_open: bool,
+    /// 复制、移动正在传入的条目（目标目录里的占位行），任务结束就去掉。
+    incoming: IncomingEntries,
 }
 
 impl Default for FileOperationQueue {
@@ -430,6 +430,7 @@ impl FileOperationQueue {
             tasks: Vec::new(),
             next_id: 1,
             is_panel_open: false,
+            incoming: IncomingEntries::default(),
         }
     }
 
@@ -482,7 +483,6 @@ impl FileOperationQueue {
         let (run_state_sender, run_state_receiver) = watch::channel(FileOperationRunState::Running);
         self.tasks.push(FileOperationTask {
             id,
-            transfer_progress: initial_transfer_progress(&operation),
             operation,
             status: FileOperationStatus::Running,
             progress: FileOperationProgress::pending(),
@@ -558,12 +558,7 @@ impl FileOperationQueue {
     }
 
     /// 只有运行中、取消中的任务收进度；暂停的冻结在当前值，终态的忽略迟到消息。
-    pub fn update_progress(
-        &mut self,
-        id: u64,
-        update: FileOperationProgressUpdate,
-        changes: Vec<TransferEntryChange>,
-    ) {
+    pub fn update_progress(&mut self, id: u64, update: FileOperationProgressUpdate) {
         let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
             return;
         };
@@ -575,11 +570,23 @@ impl FileOperationQueue {
         }
         task.execution_phase = Some(FileOperationExecutionPhase::Executing);
         task.progress.update(update);
-        for change in changes {
-            if let Some(slot) = task.transfer_progress.get_mut(change.index) {
-                *slot = Some(change.snapshot);
-            }
-        }
+    }
+
+    /// 传入条目变了（执行器只报变了的）。暂停中的也收：条目在不在是事实，不像进度那样冻结显示。
+    pub fn update_incoming(&mut self, id: u64, changes: Vec<TransferEntryChange>) {
+        let Some(task) = self
+            .tasks
+            .iter()
+            .find(|task| task.id == id && task.is_active())
+        else {
+            return;
+        };
+        self.incoming.apply(id, task.enqueued_at, changes);
+    }
+
+    /// 正在传入 `directory` 的条目；没有时为 `None`。
+    pub fn incoming(&self, directory: &Path) -> Option<&IncomingDirectory> {
+        self.incoming.in_directory(directory)
     }
 
     /// 终态唯一的接受边界：只接受运行中、暂停、取消中的任务；未知 id、已经结束的返回 `None`。
@@ -634,6 +641,7 @@ impl FileOperationQueue {
         task.is_read = is_read;
         task.execution_phase = None;
         task.driver_running = false;
+        self.incoming.remove_task(id);
         Some(terminal_status)
     }
 
@@ -746,32 +754,6 @@ impl FileOperationTask {
                 self.run_state_receiver.clone(),
             ),
         }
-    }
-}
-
-/// 复制的每一项入队就以“排队中”占位出现（空环）；移动的项先不出现，真的在复制字节时才出现。
-/// is_directory 在入队边界对源做一次 metadata 判定。
-fn initial_transfer_progress(
-    operation: &QueuedFileOperation,
-) -> Vec<Option<TransferEntrySnapshot>> {
-    match operation {
-        QueuedFileOperation::Copy { transfers } | QueuedFileOperation::Duplicate { transfers } => {
-            transfers
-                .iter()
-                .map(|transfer| {
-                    Some(TransferEntrySnapshot {
-                        target: transfer.target.clone(),
-                        is_directory: std::fs::metadata(&transfer.source)
-                            .is_ok_and(|metadata| metadata.is_dir()),
-                        completed_bytes: None,
-                        total_bytes: None,
-                        state: TransferEntrySnapshotState::Queued,
-                    })
-                })
-                .collect()
-        }
-        QueuedFileOperation::Move { transfers } => vec![None; transfers.len()],
-        _ => Vec::new(),
     }
 }
 

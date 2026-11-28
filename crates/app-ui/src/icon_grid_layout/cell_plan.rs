@@ -18,8 +18,8 @@ use super::{ExpandedTransferPlaceholderIndex, IconGridPanelStatus};
 use crate::model::{ExpandedDirectory, ExpandedDirectoryStatus};
 use crate::transfer_placeholder_view::root_grouping::RootGrouping;
 use crate::transfer_placeholders::{
-    hash_transfer_placeholders, merge_entries_with_placeholders, MergedTransferItem,
-    TransferPlaceholder, TransferSortOptions,
+    merge_entries_with_placeholders, IncomingPlaceholders, MergedTransferItem, TransferPlaceholder,
+    TransferSortOptions,
 };
 
 /// 格子：条目（所属目录条目里的下标）或传输占位（面板占位表里的下标）。
@@ -161,18 +161,33 @@ pub(crate) type IconGridCellCache = RefCell<Option<Rc<IconGridCellPlan>>>;
 /// 排格子读的全部输入（指纹另外要根层条目快照的版本号，见 `icon_grid_cell_plan`）。
 pub(crate) struct IconGridCellInputs<'a> {
     pub(crate) root: &'a [DirectoryEntry],
-    pub(crate) root_placeholders: &'a [TransferPlaceholder],
+    pub(crate) root_incoming: IncomingPlaceholders<'a>,
     pub(crate) root_sort: TransferSortOptions,
     pub(crate) grouping: Option<&'a RootGrouping>,
     /// 显示中的展开目录。
     pub(crate) children: Vec<(&'a Path, &'a ExpandedDirectory)>,
-    pub(crate) expanded_placeholders: &'a ExpandedTransferPlaceholderIndex,
+    /// 显示中的展开目录正在传入的条目和该目录的排序；没有的目录不在表里。
+    pub(crate) expanded_incoming: Vec<(&'a Path, IncomingPlaceholders<'a>, TransferSortOptions)>,
 }
 
 impl IconGridCellInputs<'_> {
-    pub(crate) fn build(&self, fingerprint: u64) -> IconGridCellPlan {
-        let merged =
-            merge_entries_with_placeholders(self.root, self.root_placeholders, self.root_sort);
+    /// 占位只在重排时派生。
+    fn build(&self, fingerprint: u64) -> IconGridCellPlan {
+        let expanded = self
+            .expanded_incoming
+            .iter()
+            .map(|(path, incoming, sort)| (path.to_path_buf(), (incoming.placeholders(), *sort)))
+            .collect();
+        self.lay_out(fingerprint, &self.root_incoming.placeholders(), &expanded)
+    }
+
+    pub(crate) fn lay_out(
+        &self,
+        fingerprint: u64,
+        root_placeholders: &[TransferPlaceholder],
+        expanded_placeholders: &ExpandedTransferPlaceholderIndex,
+    ) -> IconGridCellPlan {
+        let merged = merge_entries_with_placeholders(self.root, root_placeholders, self.root_sort);
         let (root, root_rows) = split_root_cells(merged, self.grouping);
         // 分组开启时根单元格只含置顶目录,文件组也可能非空——两者皆空才算空态。
         let root_status = if root.is_empty() {
@@ -183,7 +198,12 @@ impl IconGridCellInputs<'_> {
         let children = self
             .children
             .iter()
-            .map(|(path, directory)| (path.to_path_buf(), self.child_cells(path, directory)))
+            .map(|(path, directory)| {
+                (
+                    path.to_path_buf(),
+                    self.child_cells(expanded_placeholders, path, directory),
+                )
+            })
             .collect();
         IconGridCellPlan {
             fingerprint,
@@ -198,6 +218,7 @@ impl IconGridCellInputs<'_> {
     /// 空目录但有占位时按有内容渲染,顶掉空态。刷新中照常显示旧条目。
     fn child_cells(
         &self,
+        expanded_placeholders: &ExpandedTransferPlaceholderIndex,
         path: &Path,
         directory: &ExpandedDirectory,
     ) -> (Rc<IconGridCells>, IconGridPanelStatus) {
@@ -207,8 +228,7 @@ impl IconGridCellInputs<'_> {
                 (Rc::default(), IconGridPanelStatus::Error)
             }
             ExpandedDirectoryStatus::Loaded | ExpandedDirectoryStatus::Refreshing => {
-                let (placeholders, sort) = self
-                    .expanded_placeholders
+                let (placeholders, sort) = expanded_placeholders
                     .get(path)
                     .map(|(placeholders, sort)| (placeholders.as_slice(), *sort))
                     .unwrap_or((&[], self.root_sort));
@@ -230,18 +250,18 @@ impl IconGridCellInputs<'_> {
     fn fingerprint(&self, root_revision: u64, entry_metadata_revision: u64) -> u64 {
         let Self {
             root: _,
-            root_placeholders,
+            root_incoming,
             root_sort,
             grouping,
             children,
-            expanded_placeholders,
+            expanded_incoming,
         } = self;
         let mut hasher = DefaultHasher::new();
-        (root_revision, root_sort, grouping).hash(&mut hasher);
-        hash_transfer_placeholders(root_placeholders, &mut hasher);
+        // 占位只看修订号：内容变了它就变。
+        (root_revision, root_sort, grouping, root_incoming.revision()).hash(&mut hasher);
         let reads_entry_metadata = grouping.is_some_and(RootGrouping::reads_entry_metadata)
-            || !root_placeholders.is_empty()
-            || !expanded_placeholders.is_empty();
+            || !root_incoming.is_empty()
+            || !expanded_incoming.is_empty();
         reads_entry_metadata
             .then_some(entry_metadata_revision)
             .hash(&mut hasher);
@@ -256,11 +276,10 @@ impl IconGridCellInputs<'_> {
                 .hash(&mut hasher);
             hasher.finish()
         })));
-        hasher.write_u64(unordered(expanded_placeholders.iter().map(
-            |(path, (placeholders, sort))| {
+        hasher.write_u64(unordered(expanded_incoming.iter().map(
+            |(path, incoming, sort)| {
                 let mut hasher = DefaultHasher::new();
-                (path, sort).hash(&mut hasher);
-                hash_transfer_placeholders(placeholders, &mut hasher);
+                (path, incoming.revision(), sort).hash(&mut hasher);
                 hasher.finish()
             },
         )));

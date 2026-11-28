@@ -189,7 +189,7 @@ pub enum FileOperationProgressUpdate {
     Indeterminate,
 }
 
-/// 单个传入条目的传输快照:占位行的单一事实源,存在任务的 `transfer_progress` 里,
+/// 单个传入条目的传输快照:占位行的单一事实源,存在队列按目标目录建的索引里(`FileOperationQueue::incoming`),
 /// 视图渲染时从队列派生,不另建占位状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferEntrySnapshot {

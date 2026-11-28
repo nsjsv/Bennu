@@ -148,13 +148,11 @@ impl FileOperationQueue {
 
     /// 任务库有写入(或刚开始监视):找新出现的、别的进程留下或正拿着的可恢复任务。
     ///
-    /// 库被写得很频繁(本进程的进度、会话也写这里),所以先只读未终态任务的 id,
-    /// 只有不认识的那几条才读内容。只认可恢复任务:它们有锁,锁能证明持有进程是否
-    /// 还活着。瞬时任务没有锁,在这里看到未终态时可能正被另一个活进程执行,
-    /// 不能当遗留判失败(那只在启动恢复时做)。
+    /// 库被写得很频繁(本进程的进度、会话也写这里),所以先只读任务 id,只有不认识的那几条
+    /// 才读内容。库里只有可恢复任务:它们有锁,锁能证明持有进程是否还活着。
     pub fn adopt_foreign_tasks(&mut self) -> Option<String> {
         let store = self.store.clone()?;
-        let unfinished = match store.read_unfinished_task_ids() {
+        let unfinished = match store.read_task_ids() {
             Ok(unfinished) => unfinished,
             Err(error) => return Some(storage_error(error)),
         };

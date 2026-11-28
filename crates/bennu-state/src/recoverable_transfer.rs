@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     current_time_ms, sqlite_id_to_u64, StoreError, StoreResult, StoredOperation, StoredPath,
-    StoredProgress, StoredTaskStatus, StoredTransfer, TaskQueueStore,
+    StoredTaskStatus, StoredTransfer, TaskQueueStore,
 };
 
 pub const TRANSFER_JOURNAL_VERSION: u32 = 1;
@@ -65,10 +65,8 @@ pub(crate) fn drop_verification_column(connection: &rusqlite::Connection) -> Sto
 mod lease;
 mod model;
 
-use lease::{
-    recoverable_restore_coordinator_lock_path, recoverable_task_runner_lock_path, try_acquire_lock,
-    wait_for_lock_release,
-};
+pub(crate) use lease::remove_legacy_lock_files;
+use lease::{try_acquire_lock, wait_for_lock_release, RESTORE_COORDINATOR_LOCK};
 pub use lease::{
     ClaimedRecoverableTask, RecoverableRestoreCoordinatorLease, RecoverableTaskRunnerLease,
 };
@@ -170,24 +168,22 @@ impl TaskQueueStore {
         &self,
         task_id: u64,
     ) -> StoreResult<Option<RecoverableTaskRunnerLease>> {
-        try_acquire_lock(recoverable_task_runner_lock_path(self.db_path(), task_id))
+        try_acquire_lock(self.db_path(), task_id)
             .map(|lock_file| lock_file.map(|_lock_file| RecoverableTaskRunnerLease { _lock_file }))
     }
 
     /// 阻塞到别的进程放掉这条任务的锁（它退出或任务结束）。只用来叫醒认领方：
     /// 醒来后认领仍走 [`Self::try_acquire_recoverable_task_runner`]，与其他进程按锁仲裁。
     pub fn wait_for_recoverable_task_runner_release(&self, task_id: u64) -> StoreResult<()> {
-        wait_for_lock_release(recoverable_task_runner_lock_path(self.db_path(), task_id))
+        wait_for_lock_release(self.db_path(), task_id)
     }
 
     pub fn try_acquire_recoverable_restore_coordinator(
         &self,
     ) -> StoreResult<Option<RecoverableRestoreCoordinatorLease>> {
-        try_acquire_lock(recoverable_restore_coordinator_lock_path(self.db_path())).map(
-            |lock_file| {
-                lock_file.map(|_lock_file| RecoverableRestoreCoordinatorLease { _lock_file })
-            },
-        )
+        try_acquire_lock(self.db_path(), RESTORE_COORDINATOR_LOCK).map(|lock_file| {
+            lock_file.map(|_lock_file| RecoverableRestoreCoordinatorLease { _lock_file })
+        })
     }
 
     pub fn read_transfer_recovery(
@@ -420,93 +416,22 @@ impl TaskQueueStore {
         Ok(Some(revisions))
     }
 
-    pub fn finalize_recoverable_transfer_task(
-        &self,
-        task_id: u64,
-        status: StoredTaskStatus,
-        progress: StoredProgress,
-        error: Option<&str>,
-    ) -> StoreResult<()> {
-        if !matches!(
-            status,
-            StoredTaskStatus::Completed | StoredTaskStatus::Canceled | StoredTaskStatus::Failed
-        ) {
-            return Err(StoreError::InvalidRecoverableOperation(
-                "only completed, canceled, or failed transfers can discard recovery details",
-            ));
-        }
+    /// 任务到了终态（做完、取消、失败、恢复受阻）：删掉它的行，日志、清单随外键一起走，空出来的页
+    /// 在同一个事务里还给文件系统——大复制的清单一个文件一行，不还的话库会一直停在最大那次的大小。
+    /// 不检查日志是否都到了终态：终态由执行器定，恢复受阻时日志本来就停在中间，之后没有谁会读它。
+    pub fn delete_recoverable_transfer_task(&self, task_id: u64) -> StoreResult<()> {
         let mut connection = self.database.write();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sqlite_task_id = sqlite_index(task_id)?;
-        let journal_rows: i64 = transaction.query_row(
-            "SELECT COUNT(*) FROM transfer_journal WHERE task_id = ?1",
-            params![sqlite_task_id],
-            |row| row.get(0),
+        transaction.execute(
+            "DELETE FROM task_queue WHERE id = ?1",
+            params![sqlite_index(task_id)?],
         )?;
-        let unfinished_rows: i64 = transaction.query_row(
-            "SELECT COUNT(*) FROM transfer_journal
-             WHERE task_id = ?1
-               AND checkpoint_kind NOT IN ('completed', 'canceled', 'failed', 'skipped')",
-            params![sqlite_task_id],
-            |row| row.get(0),
-        )?;
-        if journal_rows == 0 || unfinished_rows != 0 {
-            return Err(StoreError::InvalidRecoverableOperation(
-                "transfer recovery details are not terminal",
-            ));
+        {
+            // 每还一页出一行结果，要一直取到没有为止。
+            let mut vacuum = transaction.prepare("PRAGMA incremental_vacuum")?;
+            let mut freed_pages = vacuum.query([])?;
+            while freed_pages.next()?.is_some() {}
         }
-        transaction.execute(
-            "UPDATE task_queue
-             SET status = ?1, progress_fraction = ?2, error = ?3, updated_at_ms = ?4
-             WHERE id = ?5",
-            params![
-                status.as_str(),
-                progress.fraction,
-                error,
-                current_time_ms(),
-                sqlite_task_id
-            ],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_manifest WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_replacement_manifest WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_merge_completion WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_journal WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.commit()?;
-        Ok(())
-    }
-
-    pub fn delete_transfer_recovery(&self, task_id: u64) -> StoreResult<()> {
-        let mut connection = self.database.write();
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sqlite_task_id = sqlite_index(task_id)?;
-        transaction.execute(
-            "DELETE FROM transfer_manifest WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_replacement_manifest WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_merge_completion WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM transfer_journal WHERE task_id = ?1",
-            params![sqlite_task_id],
-        )?;
         transaction.commit()?;
         Ok(())
     }

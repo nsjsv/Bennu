@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use rusqlite::params;
@@ -160,27 +161,78 @@ fn restore_coordinator_lease_prevents_split_task_claims() {
         .is_some());
 }
 
+/// 所有锁在同一个文件里：各任务、协调者互不挡，同一把锁同进程里第二次拿不到。
 #[test]
-fn startup_failure_marking_preserves_recoverable_task_state() {
+fn every_lease_is_one_byte_of_a_single_lock_file() {
     let directory = tempdir().unwrap();
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let operation = recoverable_copy(vec![transfer(
-        Path::new("/tmp/source"),
-        Path::new("/tmp/target"),
-    )]);
-    let task_id = store.insert_recoverable_transfer_task(&operation).unwrap();
-    store
-        .update_status(task_id, StoredTaskStatus::Paused)
+    let coordinator = store
+        .try_acquire_recoverable_restore_coordinator()
+        .unwrap()
         .unwrap();
-
-    store
-        .mark_unfinished_tasks_failed("previous process stopped")
+    let first = store
+        .try_acquire_recoverable_task_runner(1)
+        .unwrap()
         .unwrap();
+    let second = store
+        .try_acquire_recoverable_task_runner(2)
+        .unwrap()
+        .unwrap();
+    assert!(store
+        .try_acquire_recoverable_task_runner(2)
+        .unwrap()
+        .is_none());
 
-    assert_eq!(
-        store.read_task(task_id).unwrap().unwrap().status,
-        StoredTaskStatus::Paused
-    );
+    let lock_files = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".lock"))
+        .collect::<Vec<_>>();
+    assert_eq!(lock_files, ["state.sqlite.lock"]);
+    drop((coordinator, first, second));
+}
+
+/// 放手的锁叫醒等着的人。
+#[test]
+fn waiting_for_a_lease_returns_once_its_holder_lets_go() {
+    let directory = tempdir().unwrap();
+    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
+    let lease = store
+        .try_acquire_recoverable_task_runner(7)
+        .unwrap()
+        .unwrap();
+    let waiter = {
+        let store = store.clone();
+        std::thread::spawn(move || store.wait_for_recoverable_task_runner_release(7))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(!waiter.is_finished());
+    drop(lease);
+    waiter.join().unwrap().unwrap();
+}
+
+/// 旧版本留下的每任务锁文件和协调者锁文件，打开库时删掉；还被拿着的留下。
+#[test]
+fn opening_the_database_removes_unheld_legacy_lock_files() {
+    let directory = tempdir().unwrap();
+    let legacy = |name: &str| directory.path().join(name);
+    for name in [
+        "state.sqlite.task-3.runner.lock",
+        "state.sqlite.task-40.runner.lock",
+        "state.sqlite.restore-coordinator.lock",
+        "other.sqlite.task-3.runner.lock",
+    ] {
+        std::fs::write(legacy(name), b"").unwrap();
+    }
+    let held = File::open(legacy("state.sqlite.task-40.runner.lock")).unwrap();
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).unwrap();
+
+    TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
+
+    assert!(!legacy("state.sqlite.task-3.runner.lock").exists());
+    assert!(!legacy("state.sqlite.restore-coordinator.lock").exists());
+    assert!(legacy("state.sqlite.task-40.runner.lock").exists());
+    assert!(legacy("other.sqlite.task-3.runner.lock").exists());
 }
 
 #[test]
@@ -544,7 +596,7 @@ fn merge_completion_and_cursor_commit_atomically_and_reload_identity_fact() {
     assert_eq!(snapshot.merge_completions, vec![completion]);
     assert_eq!(snapshot.journal_entries[0].checkpoint, completed_merge);
 
-    store.delete_transfer_recovery(task_id).unwrap();
+    store.delete_recoverable_transfer_task(task_id).unwrap();
     assert!(store
         .read_transfer_recovery(task_id)
         .unwrap()
@@ -553,7 +605,7 @@ fn merge_completion_and_cursor_commit_atomically_and_reload_identity_fact() {
 }
 
 #[test]
-fn manifest_roundtrips_and_is_removed_with_recovery_details() {
+fn manifest_roundtrips_and_is_removed_with_its_task() {
     let directory = tempdir().unwrap();
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     let operation = recoverable_copy(vec![transfer(
@@ -585,7 +637,7 @@ fn manifest_roundtrips_and_is_removed_with_recovery_details() {
         entries
     );
 
-    store.delete_transfer_recovery(task_id).unwrap();
+    store.delete_recoverable_transfer_task(task_id).unwrap();
     assert_eq!(
         store.read_transfer_recovery(task_id).unwrap(),
         StoredTransferRecoverySnapshot {
@@ -595,88 +647,12 @@ fn manifest_roundtrips_and_is_removed_with_recovery_details() {
             merge_completions: Vec::new(),
         }
     );
-    assert!(store.read_task(task_id).unwrap().is_some());
+    assert!(store.read_task(task_id).unwrap().is_none());
 }
 
+/// 任务行和它的日志在同一个事务里删：日志删不掉，任务行也留着。
 #[test]
-fn terminal_task_state_and_recovery_cleanup_commit_atomically() {
-    let directory = tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let operation = recoverable_copy(vec![transfer(
-        Path::new("/tmp/source"),
-        Path::new("/tmp/target"),
-    )]);
-    let task_id = store.insert_recoverable_transfer_task(&operation).unwrap();
-
-    assert!(store
-        .finalize_recoverable_transfer_task(
-            task_id,
-            StoredTaskStatus::Completed,
-            StoredProgress::with_fraction(1.0),
-            None,
-        )
-        .is_err());
-    assert_eq!(
-        store.read_task(task_id).unwrap().unwrap().status,
-        StoredTaskStatus::Pending
-    );
-
-    persist_initial_checkpoint(&store, task_id, &completed_checkpoint());
-    store
-        .finalize_recoverable_transfer_task(
-            task_id,
-            StoredTaskStatus::Completed,
-            StoredProgress::with_fraction(1.0),
-            None,
-        )
-        .unwrap();
-
-    let task = store.read_task(task_id).unwrap().unwrap();
-    assert_eq!(task.status, StoredTaskStatus::Completed);
-    assert_eq!(task.progress, StoredProgress::with_fraction(1.0));
-    assert!(store
-        .read_transfer_recovery(task_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[test]
-fn failed_checkpoint_can_finalize_task_without_losing_error() {
-    let directory = tempdir().unwrap();
-    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
-    let operation = recoverable_copy(vec![transfer(
-        Path::new("/tmp/source"),
-        Path::new("/tmp/target"),
-    )]);
-    let task_id = store.insert_recoverable_transfer_task(&operation).unwrap();
-    persist_initial_checkpoint(
-        &store,
-        task_id,
-        &stored_checkpoint(StoredTransferCheckpointKind::Failed),
-    );
-
-    store
-        .finalize_recoverable_transfer_task(
-            task_id,
-            StoredTaskStatus::Failed,
-            StoredProgress::pending(),
-            Some("source changed"),
-        )
-        .unwrap();
-
-    let task = store.read_task(task_id).unwrap().unwrap();
-    assert_eq!(task.status, StoredTaskStatus::Failed);
-    assert_eq!(task.error.as_deref(), Some("source changed"));
-    assert!(store
-        .read_transfer_recovery(task_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-}
-
-#[test]
-fn terminal_finalize_rolls_back_task_state_when_cleanup_fails() {
+fn a_finished_task_keeps_its_row_when_its_journal_cannot_be_deleted() {
     let directory = tempdir().unwrap();
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     let operation = recoverable_copy(vec![transfer(
@@ -697,19 +673,9 @@ fn terminal_finalize_rolls_back_task_state_when_cleanup_fails() {
         .unwrap();
     drop(connection);
 
-    assert!(store
-        .finalize_recoverable_transfer_task(
-            task_id,
-            StoredTaskStatus::Completed,
-            StoredProgress::with_fraction(1.0),
-            None,
-        )
-        .is_err());
+    assert!(store.delete_recoverable_transfer_task(task_id).is_err());
 
-    assert_eq!(
-        store.read_task(task_id).unwrap().unwrap().status,
-        StoredTaskStatus::Pending
-    );
+    assert!(store.read_task(task_id).unwrap().is_some());
     assert_eq!(
         store
             .read_transfer_recovery(task_id)
@@ -795,7 +761,7 @@ fn deleting_task_cascades_recovery_rows() {
     )]);
     let task_id = store.insert_recoverable_transfer_task(&operation).unwrap();
 
-    store.delete_task(task_id).unwrap();
+    store.delete_tasks(&[task_id]).unwrap();
 
     let connection = rusqlite::Connection::open(store.db_path()).unwrap();
     let journal_count: i64 = connection

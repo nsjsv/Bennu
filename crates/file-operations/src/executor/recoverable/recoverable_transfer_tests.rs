@@ -250,11 +250,9 @@ async fn mismatched_operation_blocks_recovery_without_filesystem_effects() {
         Some(crate::FileOperationTerminalStatus::Failed)
     );
     assert_persisted(&mut queue);
-    assert_eq!(
-        store.read_task(stored_task_id).unwrap().unwrap().status,
-        bennu_state::StoredTaskStatus::Failed
-    );
-    assert!(!store
+    // 终态：记录连同日志一起删掉。
+    assert!(store.read_task(stored_task_id).unwrap().is_none());
+    assert!(store
         .read_transfer_recovery(stored_task_id)
         .unwrap()
         .journal_entries
@@ -494,10 +492,8 @@ async fn sqlite_runner_skips_committed_batch_item_and_finishes_remaining_item() 
         Some(crate::FileOperationTerminalStatus::Completed)
     );
     assert_persisted(&mut restored_queue);
-    assert_eq!(
-        store.read_task(stored_task_id).unwrap().unwrap().status,
-        bennu_state::StoredTaskStatus::Completed
-    );
+    // 终态：记录连同日志一起删掉。
+    assert!(store.read_task(stored_task_id).unwrap().is_none());
     assert!(store
         .read_transfer_recovery(stored_task_id)
         .unwrap()

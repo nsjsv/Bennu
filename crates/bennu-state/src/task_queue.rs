@@ -7,7 +7,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::database::{current_time_ms, StateDatabase};
-use crate::{StoreError, StoreResult, StoredFileName, StoredPath, StoredTransferConflictStrategy};
+use crate::{StoreError, StoreResult, StoredPath, StoredTransferConflictStrategy};
 
 pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS task_queue (
@@ -30,173 +30,40 @@ pub struct StoredTransfer {
     pub conflict_strategy: StoredTransferConflictStrategy,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredBatchRenameItem {
-    pub from: StoredPath,
-    pub to: StoredPath,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredSymbolicLinkCreation {
-    pub link_path: StoredPath,
-    pub target_path: StoredPath,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredTrashEntry {
-    pub trash_path: StoredPath,
-    pub info_path: StoredPath,
-    pub original_path: StoredPath,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StoredArchiveFormat {
-    Zip,
-    SevenZip,
-    TarGz,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StoredArchiveCompressionLevel {
-    Store,
-    Fast,
-    Balanced,
-    Maximum,
-}
-
+/// 库里只记以后还要接着做的复制、移动（复制副本也记成复制）。别的任务做完就算，重启后不会再做，不写库。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StoredOperation {
-    Rename {
-        path: StoredPath,
-        new_name: StoredFileName,
-    },
-    BatchRename {
-        items: Vec<StoredBatchRenameItem>,
-    },
-    CreateDirectory {
-        parent: StoredPath,
-    },
-    /// 高级新建文件夹：一次创建多个目录，可选把选中条目移入第一个。
-    CreateDirectories {
-        parent: StoredPath,
-        names: Vec<String>,
-        gather_sources: Vec<StoredPath>,
-    },
-    CreateEmptyFile {
-        parent: StoredPath,
-        /// 旧记录没有这一项；新建文件不会从记录里恢复执行，只用来显示。
-        #[serde(default)]
-        name: String,
-    },
-    Trash {
-        paths: Vec<StoredPath>,
-    },
-    Restore {
-        entries: Vec<StoredTrashEntry>,
-    },
-    DeleteTrashEntries {
-        entries: Vec<StoredTrashEntry>,
-    },
-    DeletePermanently {
-        paths: Vec<StoredPath>,
-    },
-    EmptyTrash,
     Copy {
         transfers: Vec<StoredTransfer>,
         #[serde(default)]
         recovery_version: Option<u32>,
-    },
-    GatherSelectionIntoNewFolder {
-        directory: StoredPath,
-        sources: Vec<StoredPath>,
-    },
-    UngatherNewFolder {
-        directory: StoredPath,
-        restore_targets: Vec<StoredPath>,
-        /// 加入前写下的行没有这个字段，解码为空。
-        #[serde(default)]
-        created_directories: Vec<StoredPath>,
-    },
-    CreateSymbolicLinks {
-        links: Vec<StoredSymbolicLinkCreation>,
     },
     Move {
         transfers: Vec<StoredTransfer>,
         #[serde(default)]
         recovery_version: Option<u32>,
     },
-    CreateArchive {
-        sources: Vec<StoredPath>,
-        target: StoredPath,
-        format: StoredArchiveFormat,
-        compression_level: StoredArchiveCompressionLevel,
-        password_required: bool,
-    },
-    ExtractArchive {
-        archive: StoredPath,
-        destination: StoredPath,
-        password_required: bool,
-    },
-    /// 包内成员提取是一次性动作,不可重启恢复;存储只保留事实记录,
-    /// 密码本体绝不落盘,只记是否需要密码(比照 ExtractArchive)。
-    ExtractArchiveMembers {
-        sources: Vec<StoredPath>,
-        destination: StoredPath,
-        password_required: bool,
-    },
-    /// 格式转换任务;转换不可恢复,存储只保留历史展示所需的源与目标扩展名。
-    Convert {
-        sources: Vec<StoredPath>,
-        output_extensions: Vec<String>,
-    },
-    /// 动作里执行的外部命令。只留给人看的命令行，程序退出后绝不重跑：
-    /// 命令做了什么 Bennu 不知道，重跑可能做第二遍。
-    RunCommands {
-        commands: Vec<String>,
-    },
 }
 
 impl StoredOperation {
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Rename { .. } => "rename",
-            Self::BatchRename { .. } => "batch_rename",
-            Self::CreateDirectory { .. } => "create_directory",
-            Self::CreateDirectories { .. } => "create_directories",
-            Self::CreateEmptyFile { .. } => "create_empty_file",
-            Self::Trash { .. } => "trash",
-            Self::Restore { .. } => "restore",
-            Self::DeleteTrashEntries { .. } => "delete_trash_entries",
-            Self::DeletePermanently { .. } => "delete_permanently",
-            Self::EmptyTrash => "empty_trash",
             Self::Copy { .. } => "copy",
             Self::Move { .. } => "move",
-            Self::GatherSelectionIntoNewFolder { .. } => "gather_selection_into_new_folder",
-            Self::UngatherNewFolder { .. } => "ungather_new_folder",
-            Self::CreateSymbolicLinks { .. } => "create_symbolic_links",
-            Self::CreateArchive { .. } => "create_archive",
-            Self::ExtractArchive { .. } => "extract_archive",
-            Self::ExtractArchiveMembers { .. } => "extract_archive_members",
-            Self::Convert { .. } => "convert",
-            Self::RunCommands { .. } => "run_commands",
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+/// 只有没做完的状态：任务一到终态，它的行就删掉。
 pub enum StoredTaskStatus {
     Pending,
     Running,
     Paused,
     Canceling,
     RecoveryPending,
-    Failed,
-    Completed,
-    Canceled,
 }
 
 impl StoredTaskStatus {
@@ -207,9 +74,6 @@ impl StoredTaskStatus {
             Self::Paused => "paused",
             Self::Canceling => "canceling",
             Self::RecoveryPending => "recovery_pending",
-            Self::Failed => "failed",
-            Self::Completed => "completed",
-            Self::Canceled => "canceled",
         }
     }
 
@@ -220,9 +84,6 @@ impl StoredTaskStatus {
             "paused" => Ok(Self::Paused),
             "canceling" => Ok(Self::Canceling),
             "recovery_pending" => Ok(Self::RecoveryPending),
-            "failed" => Ok(Self::Failed),
-            "completed" => Ok(Self::Completed),
-            "canceled" => Ok(Self::Canceled),
             _ => Err(StoreError::InvalidStatus(status)),
         }
     }
@@ -289,25 +150,6 @@ impl TaskQueueStore {
         self.database.path()
     }
 
-    pub fn insert_task(&self, operation: &StoredOperation) -> StoreResult<u64> {
-        let connection = self.database.write();
-        let now = current_time_ms();
-        let payload_json = serde_json::to_string(operation)?;
-        connection.execute(
-            "INSERT INTO task_queue (
-                operation_kind, payload_json, status, progress_fraction, error,
-                created_at_ms, updated_at_ms
-            ) VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?4)",
-            params![
-                operation.kind(),
-                payload_json,
-                StoredTaskStatus::Pending.as_str(),
-                now
-            ],
-        )?;
-        sqlite_id_to_u64(connection.last_insert_rowid())
-    }
-
     pub fn read_task(&self, id: u64) -> StoreResult<Option<StoredTask>> {
         let connection = self.database.read();
         let mut statement = connection.prepare(
@@ -335,9 +177,12 @@ impl TaskQueueStore {
             for row in rows {
                 let task_row = row?;
                 let id = task_row.id;
+                // 读不懂的行（旧版本的任务种类、日志格式或状态）一律删掉：没有谁还能接着做它。
                 match StoredTask::try_from(task_row) {
                     Ok(task) => tasks.push(task),
-                    Err(StoreError::Json(_)) => invalid_task_ids.push(id),
+                    Err(StoreError::Json(_) | StoreError::InvalidStatus(_)) => {
+                        invalid_task_ids.push(id)
+                    }
                     Err(error) => return Err(error),
                 }
             }
@@ -351,21 +196,11 @@ impl TaskQueueStore {
         Ok(tasks)
     }
 
-    /// 未终态任务的 id。只读状态列、不解析任务内容：库每次被写都可能来问，
-    /// 而一个大复制任务的清单能有几十 MB。
-    pub fn read_unfinished_task_ids(&self) -> StoreResult<Vec<u64>> {
+    /// 所有任务的 id，不解析任务内容：库每次被写都可能来问，而一个大复制任务的清单能有几十 MB。
+    pub fn read_task_ids(&self) -> StoreResult<Vec<u64>> {
         let connection = self.database.read();
-        let mut statement = connection.prepare(
-            "SELECT id FROM task_queue WHERE status NOT IN (?1, ?2, ?3) ORDER BY id ASC",
-        )?;
-        let ids = statement.query_map(
-            params![
-                StoredTaskStatus::Failed.as_str(),
-                StoredTaskStatus::Completed.as_str(),
-                StoredTaskStatus::Canceled.as_str(),
-            ],
-            |row| row.get::<_, i64>(0),
-        )?;
+        let mut statement = connection.prepare("SELECT id FROM task_queue ORDER BY id ASC")?;
+        let ids = statement.query_map([], |row| row.get::<_, i64>(0))?;
         ids.map(|id| sqlite_id_to_u64(id?)).collect()
     }
 
@@ -374,24 +209,6 @@ impl TaskQueueStore {
         connection.execute(
             "UPDATE task_queue SET status = ?1, updated_at_ms = ?2 WHERE id = ?3",
             params![status.as_str(), current_time_ms(), id],
-        )?;
-        Ok(())
-    }
-
-    pub fn update_progress(&self, id: u64, progress: StoredProgress) -> StoreResult<()> {
-        let connection = self.database.write();
-        connection.execute(
-            "UPDATE task_queue SET progress_fraction = ?1, updated_at_ms = ?2 WHERE id = ?3",
-            params![progress.fraction, current_time_ms(), id],
-        )?;
-        Ok(())
-    }
-
-    pub fn update_error(&self, id: u64, error: Option<&str>) -> StoreResult<()> {
-        let connection = self.database.write();
-        connection.execute(
-            "UPDATE task_queue SET error = ?1, updated_at_ms = ?2 WHERE id = ?3",
-            params![error, current_time_ms(), id],
         )?;
         Ok(())
     }
@@ -419,12 +236,6 @@ impl TaskQueueStore {
         Ok(())
     }
 
-    pub fn delete_task(&self, id: u64) -> StoreResult<()> {
-        let connection = self.database.write();
-        connection.execute("DELETE FROM task_queue WHERE id = ?1", params![id])?;
-        Ok(())
-    }
-
     pub fn delete_tasks(&self, ids: &[u64]) -> StoreResult<()> {
         if ids.is_empty() {
             return Ok(());
@@ -440,35 +251,19 @@ impl TaskQueueStore {
         transaction.commit()?;
         Ok(())
     }
+}
 
-    pub fn clear_tasks(&self) -> StoreResult<()> {
-        let connection = self.database.write();
-        connection.execute("DELETE FROM task_queue", [])?;
-        Ok(())
-    }
-
-    pub fn mark_unfinished_tasks_failed(&self, error: &str) -> StoreResult<()> {
-        let connection = self.database.write();
-        connection.execute(
-            "UPDATE task_queue
-             SET status = ?1, error = ?2, updated_at_ms = ?3
-             WHERE status IN (?4, ?5, ?6, ?7)
-               AND NOT EXISTS (
-                   SELECT 1 FROM transfer_journal
-                   WHERE transfer_journal.task_id = task_queue.id
-               )",
-            params![
-                StoredTaskStatus::Failed.as_str(),
-                error,
-                current_time_ms(),
-                StoredTaskStatus::Pending.as_str(),
-                StoredTaskStatus::Running.as_str(),
-                StoredTaskStatus::Paused.as_str(),
-                StoredTaskStatus::Canceling.as_str(),
-            ],
-        )?;
-        Ok(())
-    }
+/// 旧版本留下的终态行、不能接着做的任务的行，打开库时一次删掉（外键级联带走它们的日志与清单）。
+pub(crate) fn delete_rows_nothing_resumes(
+    connection: &rusqlite::Connection,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "DELETE FROM task_queue
+         WHERE status IN ('completed', 'failed', 'canceled')
+            OR operation_kind NOT IN ('copy', 'move')",
+        [],
+    )?;
+    Ok(())
 }
 
 struct TaskRow {

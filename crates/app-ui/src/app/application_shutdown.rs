@@ -12,7 +12,6 @@ use crate::config;
 use crate::model::{snapshot_to_stored, Message};
 use crate::startup_trace;
 use file_operations::FileOperationCompletion;
-use file_operations::PersistedShutdownFileOperation;
 
 enum ShutdownWindowFact {
     CloseRequired,
@@ -83,7 +82,6 @@ impl FileBrowser {
             disposition.stopping_signal_count,
             disposition.journal_read_count,
             disposition.interrupted_recoverable_tasks.len(),
-            disposition.transient_task_ids.len(),
         );
         startup_trace::mark("shutdown_state_captured");
 
@@ -116,7 +114,6 @@ impl FileBrowser {
                     browser_session,
                     user_preferences,
                     interrupted_recoverable_tasks: disposition.interrupted_recoverable_tasks,
-                    transient_task_ids: disposition.transient_task_ids,
                 }),
                 persistence_started: false,
                 pending_window_ids,
@@ -255,7 +252,7 @@ impl FileBrowser {
     pub(super) fn accept_file_operation_persistence_progress(
         &mut self,
         persisted_recoverable_terminal_stored_id: Option<u64>,
-        persisted_shutdown_operation: Option<PersistedShutdownFileOperation>,
+        inserted_during_shutdown: Option<bennu_state::StoredInterruptedRecoverableTask>,
     ) -> Task<Message> {
         if let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase {
             if let Some(commit) = &mut drain.commit {
@@ -264,15 +261,9 @@ impl FileBrowser {
                         .interrupted_recoverable_tasks
                         .retain(|task| task.task_id != stored_task_id);
                 }
-                match persisted_shutdown_operation {
-                    Some(PersistedShutdownFileOperation::Recoverable(task)) => {
-                        commit.interrupted_recoverable_tasks.push(task);
-                    }
-                    Some(PersistedShutdownFileOperation::Transient(stored_task_id)) => {
-                        commit.transient_task_ids.push(stored_task_id);
-                    }
-                    None => {}
-                }
+                commit
+                    .interrupted_recoverable_tasks
+                    .extend(inserted_during_shutdown);
             }
         }
         self.start_application_shutdown_persistence()

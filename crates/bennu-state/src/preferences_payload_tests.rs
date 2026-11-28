@@ -219,7 +219,6 @@ fn keys_this_version_does_not_know_survive_the_shutdown_commit() {
             browser_session: StoredBrowserSessionShutdown::Skip,
             user_preferences: Some(unchanged(Document::default())),
             interrupted_recoverable_tasks: Vec::new(),
-            transient_task_ids: Vec::new(),
         })
         .unwrap();
 

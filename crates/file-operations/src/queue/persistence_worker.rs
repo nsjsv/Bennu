@@ -4,10 +4,10 @@ use bennu_state::{
     RecoverableTaskRunnerLease, StoredOperation, StoredProgress, StoredTaskStatus, TaskQueueStore,
 };
 
+/// 改一条还活着的记录：`Update` 只改；`PreserveRecovery` 记成等下次启动接着做，并放掉运行锁。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskStatePersistence {
     Update,
-    FinalizeRecovery,
     PreserveRecovery,
 }
 
@@ -15,7 +15,7 @@ pub enum TaskStatePersistence {
 pub enum PersistenceEffect {
     None,
     DeleteUiTasks(Vec<u64>),
-    PersistRecoverableTerminalState { stored_task_id: u64 },
+    FinishedTaskDeleted { stored_task_id: u64 },
     ReleaseRecoverableRunnerLease { stored_task_id: u64 },
 }
 
@@ -24,7 +24,6 @@ pub enum FileOperationPersistenceAction {
         ui_task_id: u64,
         store: TaskQueueStore,
         operation: StoredOperation,
-        requires_recovery_journal: bool,
     },
     UpdateStatus {
         store: TaskQueueStore,
@@ -39,6 +38,11 @@ pub enum FileOperationPersistenceAction {
         error: Option<String>,
         persistence: TaskStatePersistence,
     },
+    /// 任务到了终态：记录连同日志、清单删掉。
+    DeleteFinishedTask {
+        store: TaskQueueStore,
+        stored_task_id: u64,
+    },
     DeleteTasks {
         store: TaskQueueStore,
         stored_task_ids: Vec<u64>,
@@ -48,10 +52,7 @@ pub enum FileOperationPersistenceAction {
 
 #[derive(Debug, Clone)]
 enum PersistenceWorkerFailureTarget {
-    Insert {
-        ui_task_id: u64,
-        requires_recovery_journal: bool,
-    },
+    Insert { ui_task_id: u64 },
     Mutation(PersistenceEffect),
 }
 
@@ -59,12 +60,8 @@ impl PersistenceWorkerFailureTarget {
     fn completion(self, error: tokio::task::JoinError) -> FileOperationPersistenceCompletion {
         let error = format!("File operation queue persistence worker failed: {error}");
         match self {
-            Self::Insert {
+            Self::Insert { ui_task_id } => FileOperationPersistenceCompletion::Insert {
                 ui_task_id,
-                requires_recovery_journal,
-            } => FileOperationPersistenceCompletion::Insert {
-                ui_task_id,
-                requires_recovery_journal,
                 outcome: Err(error),
             },
             Self::Mutation(effect) => FileOperationPersistenceCompletion::Mutation {
@@ -84,14 +81,13 @@ pub struct FileOperationPersistenceRequest {
 pub struct PersistedFileOperation {
     pub ui_task_id: u64,
     pub stored_task_id: u64,
-    pub runner_lease: Option<Arc<RecoverableTaskRunnerLease>>,
+    pub runner_lease: Arc<RecoverableTaskRunnerLease>,
 }
 
 #[derive(Debug, Clone)]
 pub enum FileOperationPersistenceCompletion {
     Insert {
         ui_task_id: u64,
-        requires_recovery_journal: bool,
         outcome: Result<PersistedFileOperation, String>,
     },
     Mutation {
@@ -129,32 +125,17 @@ pub fn execute_file_operation_persistence(
             ui_task_id,
             store,
             operation,
-            requires_recovery_journal,
-        } => {
-            let outcome = if requires_recovery_journal {
-                store
-                    .insert_claimed_recoverable_transfer_task(&operation)
-                    .map(|claimed| PersistedFileOperation {
-                        ui_task_id,
-                        stored_task_id: claimed.task_id,
-                        runner_lease: Some(Arc::new(claimed.runner_lease)),
-                    })
-            } else {
-                store
-                    .insert_task(&operation)
-                    .map(|stored_task_id| PersistedFileOperation {
-                        ui_task_id,
-                        stored_task_id,
-                        runner_lease: None,
-                    })
-            }
-            .map_err(storage_error);
-            FileOperationPersistenceCompletion::Insert {
-                ui_task_id,
-                requires_recovery_journal,
-                outcome,
-            }
-        }
+        } => FileOperationPersistenceCompletion::Insert {
+            ui_task_id,
+            outcome: store
+                .insert_claimed_recoverable_transfer_task(&operation)
+                .map(|claimed| PersistedFileOperation {
+                    ui_task_id,
+                    stored_task_id: claimed.task_id,
+                    runner_lease: Arc::new(claimed.runner_lease),
+                })
+                .map_err(storage_error),
+        },
         FileOperationPersistenceAction::UpdateStatus {
             store,
             stored_task_id,
@@ -172,22 +153,21 @@ pub fn execute_file_operation_persistence(
             progress,
             error,
             persistence,
-        } => {
-            let outcome = match persistence {
-                TaskStatePersistence::Update | TaskStatePersistence::PreserveRecovery => {
-                    store.update_task_state(stored_task_id, status, progress, error.as_deref())
-                }
-                TaskStatePersistence::FinalizeRecovery => store.finalize_recoverable_transfer_task(
-                    stored_task_id,
-                    status,
-                    progress,
-                    error.as_deref(),
-                ),
-            }
-            .map_err(storage_error);
-            let effect = persistence_effect(persistence, status, stored_task_id);
-            FileOperationPersistenceCompletion::Mutation { effect, outcome }
-        }
+        } => FileOperationPersistenceCompletion::Mutation {
+            effect: persistence_effect(persistence, stored_task_id),
+            outcome: store
+                .update_task_state(stored_task_id, status, progress, error.as_deref())
+                .map_err(storage_error),
+        },
+        FileOperationPersistenceAction::DeleteFinishedTask {
+            store,
+            stored_task_id,
+        } => FileOperationPersistenceCompletion::Mutation {
+            effect: PersistenceEffect::FinishedTaskDeleted { stored_task_id },
+            outcome: store
+                .delete_recoverable_transfer_task(stored_task_id)
+                .map_err(storage_error),
+        },
         FileOperationPersistenceAction::DeleteTasks {
             store,
             stored_task_ids,
@@ -207,24 +187,24 @@ fn persistence_worker_failure_target(
     action: &FileOperationPersistenceAction,
 ) -> PersistenceWorkerFailureTarget {
     match action {
-        FileOperationPersistenceAction::Insert {
-            ui_task_id,
-            requires_recovery_journal,
-            ..
-        } => PersistenceWorkerFailureTarget::Insert {
-            ui_task_id: *ui_task_id,
-            requires_recovery_journal: *requires_recovery_journal,
-        },
+        FileOperationPersistenceAction::Insert { ui_task_id, .. } => {
+            PersistenceWorkerFailureTarget::Insert {
+                ui_task_id: *ui_task_id,
+            }
+        }
         FileOperationPersistenceAction::UpdateState {
             stored_task_id,
-            status,
             persistence,
             ..
         } => PersistenceWorkerFailureTarget::Mutation(persistence_effect(
             *persistence,
-            *status,
             *stored_task_id,
         )),
+        FileOperationPersistenceAction::DeleteFinishedTask { stored_task_id, .. } => {
+            PersistenceWorkerFailureTarget::Mutation(PersistenceEffect::FinishedTaskDeleted {
+                stored_task_id: *stored_task_id,
+            })
+        }
         FileOperationPersistenceAction::DeleteTasks { ui_task_ids, .. } => {
             PersistenceWorkerFailureTarget::Mutation(PersistenceEffect::DeleteUiTasks(
                 ui_task_ids.clone(),
@@ -236,28 +216,11 @@ fn persistence_worker_failure_target(
     }
 }
 
-fn persistence_effect(
-    persistence: TaskStatePersistence,
-    status: StoredTaskStatus,
-    stored_task_id: u64,
-) -> PersistenceEffect {
+fn persistence_effect(persistence: TaskStatePersistence, stored_task_id: u64) -> PersistenceEffect {
     match persistence {
-        TaskStatePersistence::FinalizeRecovery => {
-            PersistenceEffect::PersistRecoverableTerminalState { stored_task_id }
-        }
-        TaskStatePersistence::PreserveRecovery if status == StoredTaskStatus::RecoveryPending => {
+        TaskStatePersistence::Update => PersistenceEffect::None,
+        TaskStatePersistence::PreserveRecovery => {
             PersistenceEffect::ReleaseRecoverableRunnerLease { stored_task_id }
-        }
-        TaskStatePersistence::PreserveRecovery
-            if matches!(
-                status,
-                StoredTaskStatus::Failed | StoredTaskStatus::Completed | StoredTaskStatus::Canceled
-            ) =>
-        {
-            PersistenceEffect::PersistRecoverableTerminalState { stored_task_id }
-        }
-        TaskStatePersistence::Update | TaskStatePersistence::PreserveRecovery => {
-            PersistenceEffect::None
         }
     }
 }

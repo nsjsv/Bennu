@@ -24,7 +24,6 @@ pub struct StoredApplicationShutdown<T> {
     pub browser_session: StoredBrowserSessionShutdown,
     pub user_preferences: Option<PreferencesChange<T>>,
     pub interrupted_recoverable_tasks: Vec<StoredInterruptedRecoverableTask>,
-    pub transient_task_ids: Vec<u64>,
 }
 
 impl StateDatabase {
@@ -36,7 +35,6 @@ impl StateDatabase {
             browser_session,
             user_preferences,
             interrupted_recoverable_tasks,
-            transient_task_ids,
         } = shutdown;
         let browser_session_json = match &browser_session {
             StoredBrowserSessionShutdown::Skip => None,
@@ -72,15 +70,6 @@ impl StateDatabase {
                     "shutdown recoverable task row is missing",
                 ));
             }
-        }
-
-        for task_id in transient_task_ids {
-            if task_has_recovery_rows(&transaction, task_id)? {
-                return Err(StoreError::InvalidRecoverableOperation(
-                    "transient shutdown task owns recovery state",
-                ));
-            }
-            transaction.execute("DELETE FROM task_queue WHERE id = ?1", params![task_id])?;
         }
 
         if let Some(change) = &user_preferences {

@@ -36,250 +36,250 @@ fn test_store() -> (TaskQueueStore, PathBuf) {
     (store, root)
 }
 
-#[test]
-fn insert_read_update_and_delete_task() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::Copy {
-        transfers: vec![StoredTransfer {
-            source: StoredPath::from_path(Path::new("/tmp/source")),
-            target: StoredPath::from_path(Path::new("/tmp/target")),
-            conflict_strategy: StoredTransferConflictStrategy::Fail,
-        }],
-        recovery_version: None,
-    };
+fn recoverable_copy_row(store: &TaskQueueStore) -> u64 {
+    let claimed = store
+        .insert_claimed_recoverable_transfer_task(&stored_recoverable_copy())
+        .unwrap();
+    claimed.task_id
+}
 
-    let id = store.insert_task(&operation).unwrap();
+#[test]
+fn recoverable_task_rows_read_update_and_delete() {
+    let (store, root) = test_store();
+    let id = recoverable_copy_row(&store);
     let task = store.read_task(id).unwrap().unwrap();
-    assert_eq!(task.id, id);
-    assert_eq!(task.operation, operation);
+    assert_eq!(task.operation, stored_recoverable_copy());
     assert_eq!(task.status, StoredTaskStatus::Pending);
     assert_eq!(task.progress, StoredProgress::pending());
-    assert_eq!(task.error, None);
-
-    store.update_status(id, StoredTaskStatus::Running).unwrap();
-    store
-        .update_progress(id, StoredProgress::with_fraction(0.5))
-        .unwrap();
-    store.update_error(id, Some("boom")).unwrap();
-
-    let updated = store.read_task(id).unwrap().unwrap();
-    assert_eq!(updated.status, StoredTaskStatus::Running);
-    assert_eq!(updated.progress, StoredProgress::with_fraction(0.5));
-    assert_eq!(updated.error.as_deref(), Some("boom"));
 
     store
         .update_task_state(
             id,
-            StoredTaskStatus::Completed,
-            StoredProgress::with_fraction(1.0),
-            None,
+            StoredTaskStatus::RecoveryPending,
+            StoredProgress::with_fraction(0.5),
+            Some("boom"),
         )
         .unwrap();
-    let completed = store.read_task(id).unwrap().unwrap();
-    assert_eq!(completed.status, StoredTaskStatus::Completed);
-    assert_eq!(completed.progress, StoredProgress::with_fraction(1.0));
-    assert_eq!(completed.error, None);
+    let updated = store.read_task(id).unwrap().unwrap();
+    assert_eq!(updated.status, StoredTaskStatus::RecoveryPending);
+    assert_eq!(updated.progress, StoredProgress::with_fraction(0.5));
+    assert_eq!(updated.error.as_deref(), Some("boom"));
 
-    store.delete_task(id).unwrap();
-    assert!(store.read_task(id).unwrap().is_none());
+    let kept = recoverable_copy_row(&store);
+    let third = recoverable_copy_row(&store);
+    store.delete_tasks(&[id, third]).unwrap();
+    assert_eq!(store.read_task_ids().unwrap(), [kept]);
+    assert!(store
+        .read_transfer_recovery(id)
+        .unwrap()
+        .journal_entries
+        .is_empty());
+
+    assert!(store.delete_tasks(&[kept, u64::MAX]).is_err());
+    assert_eq!(store.read_task_ids().unwrap(), [kept]);
     let _ = fs::remove_dir_all(root);
 }
 
-#[test]
-fn marks_unfinished_tasks_failed_without_touching_failed_rows() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::CreateDirectory {
-        parent: StoredPath::from_path(Path::new("/tmp")),
-    };
-    let pending_id = store.insert_task(&operation).unwrap();
-    let failed_id = store.insert_task(&operation).unwrap();
-    store
-        .update_status(failed_id, StoredTaskStatus::Failed)
+/// 旧版本写下的库：建表、写行都用裸连接，再用本版本打开。
+fn old_database(rows: &[(&str, &str)]) -> PathBuf {
+    let root = test_root();
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("state.sqlite");
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
         .unwrap();
-    store.update_error(failed_id, Some("old error")).unwrap();
-    let completed_id = store.insert_task(&operation).unwrap();
-    store
-        .update_status(completed_id, StoredTaskStatus::Completed)
+    for schema in [
+        crate::task_queue::SCHEMA_SQL,
+        crate::recoverable_transfer::SCHEMA_SQL,
+        crate::user_settings::SCHEMA_SQL,
+        crate::browser_session::SCHEMA_SQL,
+        crate::transfer_history::SCHEMA_SQL,
+        crate::command_outputs::SCHEMA_SQL,
+    ] {
+        connection.execute_batch(schema).unwrap();
+    }
+    for (kind, status) in rows {
+        connection
+            .execute(
+                "INSERT INTO task_queue (
+                    operation_kind, payload_json, status, created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, 0, 0)",
+                params![
+                    kind,
+                    serde_json::to_string(&stored_recoverable_copy()).unwrap(),
+                    status
+                ],
+            )
+            .unwrap();
+    }
+    path
+}
+
+/// 打开旧库时只留以后还要接着做的复制、移动；终态行和别的任务的行连同日志一起删掉。
+#[test]
+fn opening_an_old_database_keeps_only_unfinished_copies_and_moves() {
+    let path = old_database(&[
+        ("copy", "completed"),
+        ("move", "failed"),
+        ("copy", "canceled"),
+        ("rename", "pending"),
+        ("trash", "completed"),
+        ("copy", "running"),
+        ("move", "recovery_pending"),
+    ]);
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO transfer_manifest (task_id, transfer_index, relative_path_json, identity_json)
+             VALUES (1, 0, '\"a\"', '{}')",
+            [],
+        )
         .unwrap();
-    let canceled_id = store.insert_task(&operation).unwrap();
-    store
-        .update_status(canceled_id, StoredTaskStatus::Canceled)
+    drop(connection);
+
+    let store = TaskQueueStore::new(&path).unwrap();
+
+    assert_eq!(store.read_task_ids().unwrap(), [6, 7]);
+    let manifest_rows: i64 = store
+        .database()
+        .read()
+        .query_row("SELECT COUNT(*) FROM transfer_manifest", [], |row| {
+            row.get(0)
+        })
         .unwrap();
-
-    store
-        .mark_unfinished_tasks_failed("recovered after restart")
-        .unwrap();
-
-    let recovered = store.read_task(pending_id).unwrap().unwrap();
-    assert_eq!(recovered.status, StoredTaskStatus::Failed);
-    assert_eq!(recovered.error.as_deref(), Some("recovered after restart"));
-
-    let already_failed = store.read_task(failed_id).unwrap().unwrap();
-    assert_eq!(already_failed.status, StoredTaskStatus::Failed);
-    assert_eq!(already_failed.error.as_deref(), Some("old error"));
-    let completed = store.read_task(completed_id).unwrap().unwrap();
-    assert_eq!(completed.status, StoredTaskStatus::Completed);
-    let canceled = store.read_task(canceled_id).unwrap().unwrap();
-    assert_eq!(canceled.status, StoredTaskStatus::Canceled);
-    let _ = fs::remove_dir_all(root);
+    assert_eq!(manifest_rows, 0);
+    let _ = fs::remove_dir_all(path.parent().unwrap());
 }
 
-#[test]
-fn delete_tasks_removes_only_selected_rows() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::CreateDirectory {
-        parent: StoredPath::from_path(Path::new("/tmp")),
-    };
-    let first_id = store.insert_task(&operation).unwrap();
-    let kept_id = store.insert_task(&operation).unwrap();
-    let third_id = store.insert_task(&operation).unwrap();
-
-    store.delete_tasks(&[first_id, third_id]).unwrap();
-
-    assert!(store.read_task(first_id).unwrap().is_none());
-    assert!(store.read_task(third_id).unwrap().is_none());
-    assert!(store.read_task(kept_id).unwrap().is_some());
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn delete_tasks_rolls_back_when_any_id_is_invalid() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::CreateDirectory {
-        parent: StoredPath::from_path(Path::new("/tmp")),
-    };
-    let first_id = store.insert_task(&operation).unwrap();
-    let second_id = store.insert_task(&operation).unwrap();
-
-    assert!(store.delete_tasks(&[first_id, u64::MAX]).is_err());
-
-    assert!(store.read_task(first_id).unwrap().is_some());
-    assert!(store.read_task(second_id).unwrap().is_some());
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn clear_tasks_removes_all_rows() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::CreateDirectory {
-        parent: StoredPath::from_path(Path::new("/tmp")),
-    };
-    store.insert_task(&operation).unwrap();
-    store.insert_task(&operation).unwrap();
-
-    store.clear_tasks().unwrap();
-
-    assert!(store.read_tasks().unwrap().is_empty());
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn delete_permanently_operation_roundtrips_through_json_and_database() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::DeletePermanently {
-        paths: vec![
-            StoredPath::from_path(Path::new("/tmp/network/file.txt")),
-            StoredPath::from_path(Path::new("/tmp/network/folder")),
-        ],
-    };
-    let json = serde_json::to_string(&operation).unwrap();
-    let decoded: StoredOperation = serde_json::from_str(&json).unwrap();
-    assert_eq!(decoded, operation);
-    assert_eq!(operation.kind(), "delete_permanently");
-
-    let id = store.insert_task(&operation).unwrap();
-    let task = store.read_task(id).unwrap().unwrap();
-
-    assert_eq!(task.operation, operation);
-    let _ = fs::remove_dir_all(root);
-}
-
+/// 只读的旧库：打开时的清理做不了就跳过，库照样打得开、读得出。
 #[cfg(unix)]
 #[test]
-fn rename_operation_keeps_non_utf8_new_name_bytes() {
-    use std::os::unix::ffi::OsStringExt;
+fn a_read_only_old_database_still_opens() {
+    use std::os::unix::fs::PermissionsExt;
 
+    let path = old_database(&[("copy", "running"), ("rename", "completed")]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+
+    let store = TaskQueueStore::new(&path).unwrap();
+
+    assert_eq!(store.read_task_ids().unwrap(), [1, 2]);
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}
+
+fn page_counts(store: &TaskQueueStore) -> (i64, i64) {
+    let connection = store.database().read();
+    let pages = connection
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .unwrap();
+    let free = connection
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
+        .unwrap();
+    (pages, free)
+}
+
+fn fill_manifest(store: &TaskQueueStore, task_id: u64) {
+    let connection = store.database().write();
+    let identity = "x".repeat(1_000);
+    for index in 0..2_000 {
+        connection
+            .execute(
+                "INSERT INTO transfer_manifest (task_id, transfer_index, relative_path_json, identity_json)
+                 VALUES (?1, 0, ?2, ?3)",
+                params![task_id as i64, format!("\"file-{index}\""), identity],
+            )
+            .unwrap();
+    }
+}
+
+/// 旧库没开 auto_vacuum：打开时转一次，删掉的大清单留下的空页还给文件系统。
+#[test]
+fn opening_an_old_database_returns_its_free_pages() {
+    let path = old_database(&[("copy", "completed")]);
+    let connection = Connection::open(&path).unwrap();
+    let identity = "x".repeat(1_000);
+    for index in 0..2_000 {
+        connection
+            .execute(
+                "INSERT INTO transfer_manifest (task_id, transfer_index, relative_path_json, identity_json)
+                 VALUES (1, 0, ?1, ?2)",
+                params![format!("\"file-{index}\""), identity],
+            )
+            .unwrap();
+    }
+    drop(connection);
+    let before = fs::metadata(&path).unwrap().len();
+
+    let store = TaskQueueStore::new(&path).unwrap();
+
+    let auto_vacuum: i64 = store
+        .database()
+        .read()
+        .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+        .unwrap();
+    assert_eq!(auto_vacuum, 2);
+    let (pages, free) = page_counts(&store);
+    assert_eq!(free, 0);
+    assert!(
+        pages * 4096 < before as i64 / 10,
+        "{pages} pages, {before} bytes before"
+    );
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// 做完的可恢复任务：行、日志、清单一起删，空页当场还回去。
+#[test]
+fn deleting_a_finished_transfer_returns_its_pages() {
     let (store, root) = test_store();
-    let new_name = OsString::from_vec(b"caf\xe9.txt".to_vec());
-    let operation = StoredOperation::Rename {
-        path: StoredPath::from_path(Path::new("/docs/old.txt")),
-        new_name: StoredFileName::from_os_str(&new_name),
-    };
+    let id = recoverable_copy_row(&store);
+    let (empty_pages, _) = page_counts(&store);
+    fill_manifest(&store, id);
+    assert!(page_counts(&store).0 > empty_pages * 10);
 
-    let id = store.insert_task(&operation).unwrap();
-    let task = store.read_task(id).unwrap().unwrap();
+    store.delete_recoverable_transfer_task(id).unwrap();
 
-    let StoredOperation::Rename {
-        new_name: stored, ..
-    } = task.operation
-    else {
-        panic!("expected a rename operation");
-    };
-    assert_eq!(stored.to_os_string(), new_name);
+    assert!(store.read_task(id).unwrap().is_none());
+    assert!(store
+        .read_transfer_recovery(id)
+        .unwrap()
+        .journal_entries
+        .is_empty());
+    let (pages, free) = page_counts(&store);
+    assert_eq!(free, 0);
+    assert!(
+        pages <= empty_pages + 1,
+        "{pages} pages, {empty_pages} before the manifest"
+    );
     let _ = fs::remove_dir_all(root);
 }
 
+/// 读不懂的行（比如旧版本进程刚写下的终态）读的时候删掉，不让整次读取失败。
 #[test]
-fn rename_rows_written_with_text_new_names_still_decode() {
+fn unreadable_rows_are_deleted_on_read() {
     let (store, root) = test_store();
-    let legacy_payload = r#"{"kind":"rename","path":{"encoding":"utf8","value":"/docs/old.txt"},"new_name":"new.txt"}"#;
-    store
-        .database
-        .write()
-        .execute(
-            "INSERT INTO task_queue (
-                operation_kind, payload_json, status, progress_fraction, error,
-                created_at_ms, updated_at_ms
-            ) VALUES ('rename', ?1, 'failed', NULL, NULL, 0, 0)",
-            params![legacy_payload],
-        )
-        .unwrap();
+    let kept = recoverable_copy_row(&store);
+    {
+        let connection = store.database().write();
+        connection
+            .execute(
+                "INSERT INTO task_queue (operation_kind, payload_json, status, created_at_ms, updated_at_ms)
+                 VALUES ('copy', ?1, 'completed', 0, 0)",
+                params![serde_json::to_string(&stored_recoverable_copy()).unwrap()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO task_queue (operation_kind, payload_json, status, created_at_ms, updated_at_ms)
+                 VALUES ('copy', '{\"kind\":\"empty_trash\"}', 'pending', 0, 0)",
+                [],
+            )
+            .unwrap();
+    }
 
     let tasks = store.read_tasks().unwrap();
 
-    assert_eq!(tasks.len(), 1);
-    let StoredOperation::Rename { new_name, .. } = &tasks[0].operation else {
-        panic!("expected a rename operation");
-    };
-    assert_eq!(new_name.to_os_string(), OsString::from("new.txt"));
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn ungather_rows_written_before_created_directories_still_decode() {
-    let legacy_payload = r#"{"kind":"ungather_new_folder","directory":{"encoding":"utf8","value":"/docs/folder"},"restore_targets":[{"encoding":"utf8","value":"/docs/a.txt"}]}"#;
-
-    let decoded: StoredOperation = serde_json::from_str(legacy_payload).unwrap();
-
-    let StoredOperation::UngatherNewFolder {
-        directory,
-        restore_targets,
-        created_directories,
-    } = decoded
-    else {
-        panic!("expected an ungather operation, got {decoded:?}");
-    };
-    assert_eq!(directory.to_path_buf(), PathBuf::from("/docs/folder"));
-    assert_eq!(restore_targets.len(), 1);
-    assert!(created_directories.is_empty());
-}
-
-#[test]
-fn ungather_operation_roundtrips_created_directories() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::UngatherNewFolder {
-        directory: StoredPath::from_path(Path::new("/docs/p/q")),
-        restore_targets: vec![StoredPath::from_path(Path::new("/docs/a.txt"))],
-        created_directories: vec![
-            StoredPath::from_path(Path::new("/docs/p")),
-            StoredPath::from_path(Path::new("/docs/p/q")),
-        ],
-    };
-
-    let id = store.insert_task(&operation).unwrap();
-    let task = store.read_task(id).unwrap().unwrap();
-
-    assert_eq!(task.operation, operation);
+    assert_eq!(tasks.iter().map(|task| task.id).collect::<Vec<_>>(), [kept]);
+    assert_eq!(store.read_task_ids().unwrap(), [kept]);
     let _ = fs::remove_dir_all(root);
 }
 
@@ -347,33 +347,6 @@ fn column_width_reference_roundtrip_without_widths() {
     let _ = fs::remove_dir_all(root);
 }
 
-#[test]
-fn clear_tasks_keeps_column_widths() {
-    let (store, root) = test_store();
-    let operation = StoredOperation::CreateDirectory {
-        parent: StoredPath::from_path(Path::new("/tmp")),
-    };
-    store.insert_task(&operation).unwrap();
-    settings(&store)
-        .replace_column_widths(HashMap::from([(0, 240.0), (2, 360.0)]), Some(1_600.0))
-        .unwrap();
-
-    store.clear_tasks().unwrap();
-
-    assert!(store.read_tasks().unwrap().is_empty());
-    assert_eq!(
-        settings(&store).read_column_widths().unwrap(),
-        HashMap::from([(0, 240.0), (2, 360.0)])
-    );
-    assert_eq!(
-        settings(&store)
-            .read_column_width_reference_content_width()
-            .unwrap(),
-        Some(1_600.0)
-    );
-    let _ = fs::remove_dir_all(root);
-}
-
 fn stored_browser_session(path: &Path) -> StoredBrowserSession {
     StoredBrowserSession {
         panes: vec![StoredBrowserPane {
@@ -415,18 +388,13 @@ fn stored_recoverable_copy() -> StoredOperation {
 }
 
 #[test]
-fn application_shutdown_commits_session_recovery_and_transient_cleanup_atomically() {
+fn application_shutdown_commits_session_and_recovery_atomically() {
     let (store, root) = test_store();
     let claimed = store
         .insert_claimed_recoverable_transfer_task(&stored_recoverable_copy())
         .unwrap();
     let recoverable_task_id = claimed.task_id;
     drop(claimed.runner_lease);
-    let transient_task_id = store
-        .insert_task(&StoredOperation::CreateDirectory {
-            parent: StoredPath::from_path(Path::new("/tmp")),
-        })
-        .unwrap();
     let session = stored_browser_session(Path::new("/tmp/final-session"));
 
     store
@@ -445,7 +413,6 @@ fn application_shutdown_commits_session_recovery_and_transient_cleanup_atomicall
                 progress: StoredProgress::with_fraction(0.25),
                 error: Some("application stopped".to_owned()),
             }],
-            transient_task_ids: vec![transient_task_id],
         })
         .unwrap();
 
@@ -465,46 +432,6 @@ fn application_shutdown_commits_session_recovery_and_transient_cleanup_atomicall
             .status,
         StoredTaskStatus::RecoveryPending
     );
-    assert!(store.read_task(transient_task_id).unwrap().is_none());
-    assert!(!store
-        .read_transfer_recovery(recoverable_task_id)
-        .unwrap()
-        .journal_entries
-        .is_empty());
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn application_shutdown_rejects_transient_id_with_recovery_and_rolls_back() {
-    let (store, root) = test_store();
-    let previous_session = stored_browser_session(Path::new("/tmp/previous-session"));
-    sessions(&store)
-        .replace_browser_session(&previous_session)
-        .unwrap();
-    let claimed = store
-        .insert_claimed_recoverable_transfer_task(&stored_recoverable_copy())
-        .unwrap();
-    let recoverable_task_id = claimed.task_id;
-    drop(claimed.runner_lease);
-
-    let error = store
-        .database()
-        .commit_application_shutdown(StoredApplicationShutdown {
-            browser_session: StoredBrowserSessionShutdown::Persist(stored_browser_session(
-                Path::new("/tmp/new-session"),
-            )),
-            user_preferences: None::<PreferencesChange<SettingsDocument>>,
-            interrupted_recoverable_tasks: Vec::new(),
-            transient_task_ids: vec![recoverable_task_id],
-        })
-        .unwrap_err();
-
-    assert!(matches!(error, StoreError::InvalidRecoverableOperation(_)));
-    assert_eq!(
-        sessions(&store).read_browser_session().unwrap(),
-        Some(previous_session)
-    );
-    assert!(store.read_task(recoverable_task_id).unwrap().is_some());
     assert!(!store
         .read_transfer_recovery(recoverable_task_id)
         .unwrap()
@@ -521,11 +448,6 @@ fn application_shutdown_rolls_back_prior_task_writes_when_session_write_fails() 
         .unwrap();
     let recoverable_task_id = claimed.task_id;
     drop(claimed.runner_lease);
-    let transient_task_id = store
-        .insert_task(&StoredOperation::CreateDirectory {
-            parent: StoredPath::from_path(Path::new("/tmp")),
-        })
-        .unwrap();
     let connection = rusqlite::Connection::open(root.join("state.sqlite")).unwrap();
     connection
         .execute_batch(
@@ -555,7 +477,6 @@ fn application_shutdown_rolls_back_prior_task_writes_when_session_write_fails() 
                 progress: StoredProgress::with_fraction(0.5),
                 error: Some("application stopped".to_owned()),
             }],
-            transient_task_ids: vec![transient_task_id],
         })
         .unwrap_err();
 
@@ -568,7 +489,6 @@ fn application_shutdown_rolls_back_prior_task_writes_when_session_write_fails() 
             .status,
         StoredTaskStatus::Pending
     );
-    assert!(store.read_task(transient_task_id).unwrap().is_some());
     assert!(sessions(&store).read_browser_session().unwrap().is_none());
     assert!(stored_preferences(&store).is_none());
     assert!(!store
@@ -752,20 +672,28 @@ fn unreadable_old_task_payload_rows_are_deleted_on_read() {
 fn non_utf8_unix_path_roundtrips_through_json_and_database() {
     let (store, root) = test_store();
     let path = PathBuf::from(OsString::from_vec(b"/tmp/non-utf8-\xFF".to_vec()));
-    let operation = StoredOperation::Trash {
-        paths: vec![StoredPath::from_path(&path)],
+    let operation = StoredOperation::Copy {
+        transfers: vec![StoredTransfer {
+            source: StoredPath::from_path(&path),
+            target: StoredPath::from_path(Path::new("/tmp/target")),
+            conflict_strategy: StoredTransferConflictStrategy::Fail,
+        }],
+        recovery_version: Some(TRANSFER_JOURNAL_VERSION),
     };
     let json = serde_json::to_string(&operation).unwrap();
     let decoded: StoredOperation = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, operation);
 
-    let id = store.insert_task(&operation).unwrap();
+    let id = store
+        .insert_claimed_recoverable_transfer_task(&operation)
+        .unwrap()
+        .task_id;
     let task = store.read_task(id).unwrap().unwrap();
-    let StoredOperation::Trash { paths } = task.operation else {
-        panic!("expected trash operation");
+    let StoredOperation::Copy { transfers, .. } = task.operation else {
+        panic!("expected copy operation");
     };
     assert_eq!(
-        paths[0].to_path_buf().as_os_str().as_bytes(),
+        transfers[0].source.to_path_buf().as_os_str().as_bytes(),
         path.as_os_str().as_bytes()
     );
     let _ = fs::remove_dir_all(root);

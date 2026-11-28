@@ -657,6 +657,7 @@ dependencies = [
 name = "bennu-state"
 version = "0.4.8"
 dependencies = [
+ "nix",
  "rusqlite",
  "rustix 1.1.4",
  "serde",

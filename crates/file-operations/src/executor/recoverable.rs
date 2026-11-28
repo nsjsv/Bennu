@@ -444,8 +444,8 @@ impl<'a> TransferRunner<'a> {
     }
 }
 
-/// 这些错误类的完成语义本身要求保留恢复细节(RecoveryInterrupted/
-/// RecoveryBlocked),队列不会以 FinalizeRecovery 收尾,因此不由失败结算关账。
+/// 这几类错误不做失败结算:日志写不进去的(RecoveryInterrupted)留着日志等下次启动接着做;
+/// 恢复受阻的(RecoveryBlocked)日志与磁盘对不上,结算会去碰说不清来历的对象。
 fn failure_preserves_recovery_details(error: &RecoverableTransferError) -> bool {
     matches!(
         error,
@@ -506,10 +506,9 @@ async fn settle_recoverable_transfer_failure(
         .await;
     }
 
-    // 普通失败与取消一样必须关账:把所有未终态记录就地结算为失败,队列才
-    // 能以 FinalizeRecovery 写入失败状态。任一记录无法结算(日志故障或
-    // forward-only 检查点)时降级为 RecoveryInterrupted 保留恢复细节,交给
-    // 启动恢复收敛,避免任务卡在数据库中间状态、每次启动重跑重报。
+    // 普通失败与取消一样先把没做完的记录就地结算为失败(收掉中间产物),队列随后删掉记录。
+    // 任一记录无法结算(日志故障或只能向前恢复的检查点)时降级为 RecoveryInterrupted,
+    // 留着日志交给启动恢复收敛。
     if let Err(settlement_error) =
         file_core::settle_failed_recoverable_transfers(records, journal, &error.to_string()).await
     {

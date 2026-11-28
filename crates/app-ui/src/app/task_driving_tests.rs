@@ -63,3 +63,51 @@ async fn an_undone_persisted_move_can_be_redone() {
     assert!(target_folder.join("note.txt").exists());
     assert!(!source.exists());
 }
+
+/// 排在别的任务后面、还没开始就被取消的撤销：重放照样收尾，这一步回到撤销栈，再按一次还能撤。
+/// 有没有任务库都一样。
+#[test]
+fn canceling_a_queued_undo_ends_the_replay() {
+    let without_store = tempfile::tempdir().unwrap();
+    let with_store = tempfile::tempdir().unwrap();
+    let store = bennu_state::TaskQueueStore::new(with_store.path().join("state.sqlite")).unwrap();
+    for (directory, store) in [(without_store, None), (with_store, Some(store))] {
+        let root = directory.path().canonicalize().unwrap();
+        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        if let Some(store) = store {
+            file_operations::test_persistence::attach_store(&mut browser.operation_queue, store);
+        }
+        let (renamed_from, renamed_to) = (root.join("a"), root.join("b"));
+        browser
+            .operation_history
+            .record(crate::operation_history::TaskEnd::Completed(
+                &file_operations::FileOperationOutcome::Rename {
+                    from: renamed_from.clone(),
+                    to: renamed_to.clone(),
+                },
+            ));
+        // 先占住队列：这个任务一直不结束，撤销只能排在它后面。
+        browser
+            .operation_queue
+            .enqueue(file_operations::QueuedFileOperation::CreateDirectory {
+                parent: root.clone(),
+            });
+        drop(browser.undo_file_operation());
+        file_operations::test_persistence::assert_persisted(&mut browser.operation_queue);
+        let undo = browser.operation_queue.tasks().last().unwrap();
+        assert_eq!(undo.status, file_operations::FileOperationStatus::Pending);
+        let undo_id = undo.id;
+
+        drop(browser.update(Message::FileOperationCancelRequested(undo_id)));
+        file_operations::test_persistence::assert_persisted(&mut browser.operation_queue);
+
+        assert!(!browser.operation_history.is_replaying(undo_id));
+        assert!(
+            matches!(
+                browser.operation_history.next_undo_operation(),
+                Some(file_operations::QueuedFileOperation::Rename { path, .. }) if path == renamed_to
+            ),
+            "the canceled undo step went back to the undo stack"
+        );
+    }
+}

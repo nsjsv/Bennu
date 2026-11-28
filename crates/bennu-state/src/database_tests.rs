@@ -130,7 +130,14 @@ fn reading_tasks_is_not_blocked_by_an_open_write_transaction() {
     let directory = tempdir().unwrap();
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     store
-        .insert_task(&StoredOperation::EmptyTrash)
+        .insert_claimed_recoverable_transfer_task(&StoredOperation::Copy {
+            transfers: vec![crate::StoredTransfer {
+                source: StoredPath::from_path(std::path::Path::new("/a")),
+                target: StoredPath::from_path(std::path::Path::new("/b")),
+                conflict_strategy: crate::StoredTransferConflictStrategy::Fail,
+            }],
+            recovery_version: Some(crate::TRANSFER_JOURNAL_VERSION),
+        })
         .expect("insert task");
 
     let writer = store.database.write();
@@ -209,16 +216,11 @@ fn a_database_from_the_previous_release_opens_unchanged() {
     let settings = UserSettingsStore::from(database.clone());
     let sessions = BrowserSessionStore::from(database);
 
+    // 终态行打开时就删掉；没做完的复制原样留着。
     let tasks = store.read_tasks().unwrap();
-    assert_eq!(tasks.len(), 2);
-    assert_eq!(tasks[0].id, 7);
-    assert_eq!(tasks[0].status, StoredTaskStatus::Completed);
-    assert_eq!(
-        tasks[0].operation,
-        StoredOperation::DeletePermanently {
-            paths: vec![StoredPath::from_path(std::path::Path::new("/srv"))],
-        }
-    );
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].id, 8);
+    assert_eq!(tasks[0].status, StoredTaskStatus::Running);
     assert_eq!(settings.read_column_widths().unwrap().get(&0), Some(&222.0));
     assert_eq!(
         settings

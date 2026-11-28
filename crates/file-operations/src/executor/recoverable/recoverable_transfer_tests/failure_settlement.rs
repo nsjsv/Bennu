@@ -80,10 +80,8 @@ async fn prepare_failure_settles_journal_and_finalizes_failed_task() {
         Some(crate::FileOperationTerminalStatus::Failed)
     );
     assert_persisted(&mut queue);
-    assert_eq!(
-        store.read_task(stored_task_id).unwrap().unwrap().status,
-        bennu_state::StoredTaskStatus::Failed
-    );
+    // 终态：记录连同日志一起删掉。
+    assert!(store.read_task(stored_task_id).unwrap().is_none());
     assert!(store
         .read_transfer_recovery(stored_task_id)
         .unwrap()

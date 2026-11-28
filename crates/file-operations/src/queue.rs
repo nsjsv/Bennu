@@ -23,9 +23,7 @@ use crate::progress::{
 };
 
 mod persistence;
-use persistence::{
-    queued_operation_from_stored, queued_operation_to_stored, stored_operation_is_resumable,
-};
+use persistence::{queued_operation_from_stored, recovery_record, stored_operation_is_resumable};
 mod persistence_worker;
 pub use persistence_worker::{
     execute_file_operation_persistence, run_file_operation_persistence,
@@ -337,10 +335,6 @@ impl QueuedFileOperation {
         )
     }
 
-    fn to_stored(&self) -> StoredOperation {
-        queued_operation_to_stored(self)
-    }
-
     fn from_resumable_stored(operation: StoredOperation) -> Option<Self> {
         queued_operation_from_stored(operation)
     }
@@ -370,7 +364,6 @@ pub enum FileOperationExecutionPhase {
 enum PostInsertDisposition {
     Continue,
     ShutdownRecoverable(StoredTaskStatus),
-    ShutdownTransient,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,15 +390,14 @@ impl FileOperationStatus {
         matches!(self, Self::Failed | Self::Completed | Self::Canceled)
     }
 
-    fn to_stored(self) -> StoredTaskStatus {
+    /// 终态没有对应：任务一到终态，它的记录就删了。
+    fn stored(self) -> Option<StoredTaskStatus> {
         match self {
-            Self::Pending => StoredTaskStatus::Pending,
-            Self::Running => StoredTaskStatus::Running,
-            Self::Paused => StoredTaskStatus::Paused,
-            Self::Canceling => StoredTaskStatus::Canceling,
-            Self::Failed => StoredTaskStatus::Failed,
-            Self::Completed => StoredTaskStatus::Completed,
-            Self::Canceled => StoredTaskStatus::Canceled,
+            Self::Pending => Some(StoredTaskStatus::Pending),
+            Self::Running => Some(StoredTaskStatus::Running),
+            Self::Paused => Some(StoredTaskStatus::Paused),
+            Self::Canceling => Some(StoredTaskStatus::Canceling),
+            Self::Failed | Self::Completed | Self::Canceled => None,
         }
     }
 }
@@ -423,6 +415,17 @@ pub enum FileOperationFinish {
 pub enum FileOperationEnqueueOutcome {
     Queued { task_id: u64 },
     Rejected { error: String },
+}
+
+/// 取消之后由谁报任务结束。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOperationCancel {
+    /// 还没开始就取消了，不会有驱动再报：调用方自己报结束（什么都没做）。
+    EndedBeforeStart,
+    /// 交给驱动收敛，结束照常从驱动来。
+    Requested,
+    /// 已经在取消或已经结束，什么都没变。
+    Ignored,
 }
 
 pub struct FileOperationTask {
@@ -494,7 +497,6 @@ pub struct RunningFileOperation {
 pub struct FileOperationShutdownDisposition {
     pub waiting_for_operation_ids: BTreeSet<u64>,
     pub interrupted_recoverable_tasks: Vec<StoredInterruptedRecoverableTask>,
-    pub transient_task_ids: Vec<u64>,
     pub stopping_signal_count: usize,
     pub journal_read_count: usize,
 }
@@ -613,8 +615,8 @@ impl FileOperationQueue {
     }
 
     pub fn enqueue(&mut self, operation: QueuedFileOperation) -> FileOperationEnqueueOutcome {
-        let requires_recovery_journal = operation.uses_recovery_journal();
-        if self.store.is_none() && requires_recovery_journal {
+        let recovery_record = recovery_record(&operation);
+        if self.store.is_none() && recovery_record.is_some() {
             return FileOperationEnqueueOutcome::Rejected {
                 error:
                     "File operation queue storage is unavailable; copy and move were not started"
@@ -648,12 +650,11 @@ impl FileOperationQueue {
             last_driver_signal: None,
         });
 
-        if let Some(store) = self.store.clone() {
+        if let (Some(operation), Some(store)) = (recovery_record, self.store.clone()) {
             self.queue_persistence_action(FileOperationPersistenceAction::Insert {
                 ui_task_id: id,
                 store,
-                operation: operation.to_stored(),
-                requires_recovery_journal,
+                operation,
             });
         }
         self.start_next();
@@ -750,7 +751,7 @@ impl FileOperationQueue {
                 task.id == id
                     && task.status.is_terminal()
                     && !self.pending_deletions.contains(&task.id)
-                    && self.can_clear_terminal_task(task)
+                    && !task.terminal_persistence_pending
             })
             .map(|task| task.id)
             .collect::<BTreeSet<_>>();
@@ -764,28 +765,11 @@ impl FileOperationQueue {
             .filter(|task| {
                 task.status.is_terminal()
                     && !self.pending_deletions.contains(&task.id)
-                    && self.can_clear_terminal_task(task)
+                    && !task.terminal_persistence_pending
             })
             .map(|task| task.id)
             .collect::<BTreeSet<_>>();
         self.clear_terminal_task_ids(&task_ids)
-    }
-
-    fn can_clear_terminal_task(&self, task: &FileOperationTask) -> bool {
-        if task.stored_id.is_some() || self.store.is_none() {
-            return !task.terminal_persistence_pending;
-        }
-        if task.status != FileOperationStatus::Canceled {
-            return true;
-        }
-        self.persistence_in_flight.is_none()
-            && !self.persistence_requests.iter().any(|request| {
-                matches!(
-                    &request.action,
-                    FileOperationPersistenceAction::Insert { ui_task_id, .. }
-                        if *ui_task_id == task.id
-                )
-            })
     }
 
     fn clear_terminal_task_ids(&mut self, task_ids: &BTreeSet<u64>) {
@@ -896,101 +880,79 @@ impl FileOperationQueue {
         }
 
         let was_canceling = self.tasks[position].status == FileOperationStatus::Canceling;
-        let (stored_status, persistence) = match outcome {
+        let is_read = self.is_panel_open;
+        let task = &mut self.tasks[position];
+        let record = match outcome {
             FileOperationFinish::Succeeded => {
-                let task = &mut self.tasks[position];
                 task.status = FileOperationStatus::Completed;
                 task.progress.mark_complete();
                 task.completion_warning = None;
                 task.error = None;
-                task.is_read = self.is_panel_open;
-                (
-                    StoredTaskStatus::Completed,
-                    terminal_persistence(&task.operation),
-                )
+                TerminalRecord::Delete
             }
             FileOperationFinish::SucceededWithWarning(warning) => {
-                let task = &mut self.tasks[position];
                 task.status = FileOperationStatus::Completed;
                 task.progress.mark_complete();
                 task.completion_warning = Some(warning);
                 task.error = None;
-                task.is_read = self.is_panel_open;
-                (
-                    StoredTaskStatus::Completed,
-                    terminal_persistence(&task.operation),
-                )
+                TerminalRecord::Delete
             }
             FileOperationFinish::Canceled => {
-                let task = &mut self.tasks[position];
                 task.status = FileOperationStatus::Canceled;
                 task.error = None;
-                task.is_read = self.is_panel_open;
-                (
-                    StoredTaskStatus::Canceled,
-                    terminal_persistence(&task.operation),
-                )
+                TerminalRecord::Delete
             }
-            FileOperationFinish::Failed(error)
-                if was_canceling && !self.tasks[position].operation.uses_recovery_journal() =>
+            FileOperationFinish::Failed(_)
+                if was_canceling && !task.operation.uses_recovery_journal() =>
             {
-                let task = &mut self.tasks[position];
-                drop(error);
                 task.status = FileOperationStatus::Canceled;
                 task.error = None;
-                task.is_read = self.is_panel_open;
-                (StoredTaskStatus::Canceled, TaskStatePersistence::Update)
+                TerminalRecord::Delete
             }
-            FileOperationFinish::Failed(error) => {
-                let task = &mut self.tasks[position];
-                let log_error = sanitized_application_log_detail(&error);
-                record_file_operation_failure(id, &task.operation.title(), &log_error);
+            FileOperationFinish::Failed(error) | FileOperationFinish::RecoveryBlocked(error) => {
+                record_file_operation_failure(
+                    id,
+                    &task.operation.title(),
+                    &sanitized_application_log_detail(&error),
+                );
                 task.status = FileOperationStatus::Failed;
                 task.error = Some(error);
-                task.is_read = self.is_panel_open;
-                (
-                    StoredTaskStatus::Failed,
-                    terminal_persistence(&task.operation),
-                )
+                TerminalRecord::Delete
             }
             FileOperationFinish::RecoveryInterrupted(error) => {
-                let task = &mut self.tasks[position];
-                let log_error = sanitized_application_log_detail(&error);
-                record_file_operation_failure(id, &task.operation.title(), &log_error);
+                record_file_operation_failure(
+                    id,
+                    &task.operation.title(),
+                    &sanitized_application_log_detail(&error),
+                );
                 task.status = FileOperationStatus::Failed;
                 task.error = Some(error);
-                task.is_read = self.is_panel_open;
-                (
-                    StoredTaskStatus::RecoveryPending,
-                    TaskStatePersistence::PreserveRecovery,
-                )
-            }
-            FileOperationFinish::RecoveryBlocked(error) => {
-                let task = &mut self.tasks[position];
-                let log_error = sanitized_application_log_detail(&error);
-                record_file_operation_failure(id, &task.operation.title(), &log_error);
-                task.status = FileOperationStatus::Failed;
-                task.error = Some(error);
-                task.is_read = self.is_panel_open;
-                (
-                    StoredTaskStatus::Failed,
-                    TaskStatePersistence::PreserveRecovery,
-                )
+                TerminalRecord::KeepForRestart
             }
         };
-        self.tasks[position].execution_phase = None;
+        task.is_read = is_read;
+        task.execution_phase = None;
         // 任务到终态,驱动者不复存在;标记清零,与监督的存活判断保持一致。
-        self.tasks[position].driver_running = false;
-        self.tasks[position].last_driver_signal = None;
-        if self.tasks[position].operation.uses_recovery_journal()
-            && matches!(
-                persistence,
-                TaskStatePersistence::FinalizeRecovery | TaskStatePersistence::PreserveRecovery
-            )
-        {
-            self.tasks[position].terminal_persistence_pending = true;
+        task.driver_running = false;
+        task.last_driver_signal = None;
+        if let (Some(store), Some(stored_task_id)) = (self.store.clone(), task.stored_id) {
+            task.terminal_persistence_pending = true;
+            let action = match record {
+                TerminalRecord::Delete => FileOperationPersistenceAction::DeleteFinishedTask {
+                    store,
+                    stored_task_id,
+                },
+                TerminalRecord::KeepForRestart => FileOperationPersistenceAction::UpdateState {
+                    store,
+                    stored_task_id,
+                    status: StoredTaskStatus::RecoveryPending,
+                    progress: task.progress.to_stored(),
+                    error: task.error.clone(),
+                    persistence: TaskStatePersistence::PreserveRecovery,
+                },
+            };
+            self.queue_persistence_action(action);
         }
-        self.queue_task_state(position, stored_status, persistence);
         let terminal_status = match self.tasks[position].status {
             FileOperationStatus::Completed => FileOperationTerminalStatus::Completed,
             FileOperationStatus::Failed => FileOperationTerminalStatus::Failed,
@@ -1048,82 +1010,63 @@ impl FileOperationQueue {
         self.queue_task_status(position);
     }
 
-    pub fn cancel(&mut self, id: u64) {
+    pub fn cancel(&mut self, id: u64) -> FileOperationCancel {
         let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
-            return;
+            return FileOperationCancel::Ignored;
         };
-
-        match self.tasks[position].status {
-            FileOperationStatus::Pending
-                if self.tasks[position].operation.uses_recovery_journal() =>
-            {
-                let task = &mut self.tasks[position];
+        let is_read = self.is_panel_open;
+        let task = &mut self.tasks[position];
+        let cancel = match task.status {
+            // 可恢复的复制、移动要由驱动把日志收敛到取消，即使还没开始。
+            FileOperationStatus::Pending if task.operation.uses_recovery_journal() => {
                 task.cancel.cancel();
                 let _ = task.run_state_sender.send(FileOperationRunState::Running);
                 task.status = FileOperationStatus::Canceling;
                 task.error = None;
-                task.is_read = self.is_panel_open;
-                self.queue_task_status(position);
+                FileOperationCancel::Requested
             }
             FileOperationStatus::Pending => {
-                let task = &mut self.tasks[position];
                 task.status = FileOperationStatus::Canceled;
                 task.error = None;
-                task.is_read = self.is_panel_open;
-                self.queue_task_state(
-                    position,
-                    StoredTaskStatus::Canceled,
-                    TaskStatePersistence::Update,
-                );
+                FileOperationCancel::EndedBeforeStart
             }
             FileOperationStatus::Running | FileOperationStatus::Paused => {
-                let task = &mut self.tasks[position];
                 task.cancel.cancel();
                 let _ = task.run_state_sender.send(FileOperationRunState::Running);
                 task.status = FileOperationStatus::Canceling;
-                task.is_read = self.is_panel_open;
-                self.queue_task_status(position);
+                FileOperationCancel::Requested
             }
             FileOperationStatus::Canceling
             | FileOperationStatus::Failed
             | FileOperationStatus::Completed
-            | FileOperationStatus::Canceled => return,
-        }
-
+            | FileOperationStatus::Canceled => return FileOperationCancel::Ignored,
+        };
+        task.is_read = is_read;
+        self.queue_task_status(position);
         self.start_next();
+        cancel
     }
 
     pub fn begin_application_shutdown(&mut self) -> FileOperationShutdownDisposition {
         let mut waiting_for_operation_ids = BTreeSet::new();
         let mut interrupted_recoverable_tasks = Vec::new();
-        let mut transient_task_ids = Vec::new();
         let mut stopping_signal_count = 0;
 
         for task in &mut self.tasks {
-            let is_recoverable = task.operation.uses_recovery_journal();
-            let is_waiting_for_insert = task.stored_id.is_none()
-                && ((is_recoverable
-                    && matches!(
-                        task.status,
-                        FileOperationStatus::Pending | FileOperationStatus::Canceling
-                    ))
-                    || (!is_recoverable && task.status == FileOperationStatus::Canceled));
+            let is_waiting_for_insert = task.operation.uses_recovery_journal()
+                && task.stored_id.is_none()
+                && matches!(
+                    task.status,
+                    FileOperationStatus::Pending | FileOperationStatus::Canceling
+                );
             if is_waiting_for_insert {
-                match is_recoverable {
-                    true => {
-                        let shutdown_status = if task.status == FileOperationStatus::Canceling {
-                            StoredTaskStatus::Canceling
-                        } else {
-                            StoredTaskStatus::RecoveryPending
-                        };
-                        task.post_insert_disposition =
-                            PostInsertDisposition::ShutdownRecoverable(shutdown_status);
-                    }
-                    false => {
-                        task.status = FileOperationStatus::Canceled;
-                        task.post_insert_disposition = PostInsertDisposition::ShutdownTransient;
-                    }
-                }
+                let shutdown_status = if task.status == FileOperationStatus::Canceling {
+                    StoredTaskStatus::Canceling
+                } else {
+                    StoredTaskStatus::RecoveryPending
+                };
+                task.post_insert_disposition =
+                    PostInsertDisposition::ShutdownRecoverable(shutdown_status);
                 continue;
             }
             let is_active = matches!(
@@ -1132,36 +1075,32 @@ impl FileOperationQueue {
                     | FileOperationStatus::Paused
                     | FileOperationStatus::Canceling
             );
-            let is_recoverable = task.operation.uses_recovery_journal() && task.stored_id.is_some();
             if is_active {
                 waiting_for_operation_ids.insert(task.id);
                 let _ = task
                     .run_state_sender
                     .send(FileOperationRunState::ApplicationStopping);
                 stopping_signal_count += 1;
-                if !is_recoverable {
+                if task.stored_id.is_none() {
                     task.cancel.cancel();
                 }
             }
 
-            if is_recoverable {
-                if is_active || task.terminal_persistence_pending {
-                    interrupted_recoverable_tasks.push(StoredInterruptedRecoverableTask {
-                        task_id: task.stored_id.expect("recoverable task is persisted"),
-                        status: if is_active && task.status == FileOperationStatus::Canceling {
-                            StoredTaskStatus::Canceling
-                        } else {
-                            StoredTaskStatus::RecoveryPending
-                        },
-                        progress: task.progress.to_stored(),
-                        error: Some("Application stopped with recoverable work pending".to_owned()),
-                    });
-                }
-                continue;
-            }
-
-            if let Some(stored_id) = task.stored_id {
-                transient_task_ids.push(stored_id);
+            // 有记录的就是可恢复任务：还在跑的、终态还没写完的，下次启动接着收尾。
+            if let Some(task_id) = task
+                .stored_id
+                .filter(|_| is_active || task.terminal_persistence_pending)
+            {
+                interrupted_recoverable_tasks.push(StoredInterruptedRecoverableTask {
+                    task_id,
+                    status: if is_active && task.status == FileOperationStatus::Canceling {
+                        StoredTaskStatus::Canceling
+                    } else {
+                        StoredTaskStatus::RecoveryPending
+                    },
+                    progress: task.progress.to_stored(),
+                    error: Some("Application stopped with recoverable work pending".to_owned()),
+                });
             }
         }
         self.is_panel_open = false;
@@ -1169,7 +1108,6 @@ impl FileOperationQueue {
         FileOperationShutdownDisposition {
             waiting_for_operation_ids,
             interrupted_recoverable_tasks,
-            transient_task_ids,
             stopping_signal_count,
             journal_read_count: 0,
         }
@@ -1233,7 +1171,7 @@ impl FileOperationQueue {
 }
 
 mod runtime;
-pub use runtime::PersistedShutdownFileOperation;
+
 mod supervision;
 pub use supervision::{ForeignTaskWait, SUPERVISION_INTERVAL};
 
@@ -1249,12 +1187,10 @@ fn combine_storage_errors(first: Option<String>, second: Option<String>) -> Opti
     }
 }
 
-fn terminal_persistence(operation: &QueuedFileOperation) -> TaskStatePersistence {
-    if operation.uses_recovery_journal() {
-        TaskStatePersistence::FinalizeRecovery
-    } else {
-        TaskStatePersistence::Update
-    }
+/// 任务结束后它的记录怎么办：一般删掉；日志写不进去而中断的留着，下次启动接着做。
+enum TerminalRecord {
+    Delete,
+    KeepForRestart,
 }
 
 /// 入队/恢复时的占位初值:Copy/Duplicate 全部条目以 Queued 快照出现
@@ -1279,13 +1215,6 @@ fn initial_transfer_progress(operation: &QueuedFileOperation) -> Vec<TransferEnt
             state: TransferEntrySnapshotState::Queued,
         })
         .collect()
-}
-
-fn stored_status_is_terminal(status: StoredTaskStatus) -> bool {
-    matches!(
-        status,
-        StoredTaskStatus::Failed | StoredTaskStatus::Completed | StoredTaskStatus::Canceled
-    )
 }
 
 #[cfg(test)]

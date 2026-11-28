@@ -39,13 +39,7 @@ impl FileBrowser {
                 self.operation_queue.resume(prompt.task_id);
                 self.continue_file_operation_persistence()
             }
-            SpaceShortageAnswer::Cancel => {
-                self.operation_queue.cancel(prompt.task_id);
-                Task::batch([
-                    self.continue_file_operation_persistence(),
-                    self.launch_ready_driver(),
-                ])
-            }
+            SpaceShortageAnswer::Cancel => self.cancel_file_operation(prompt.task_id),
         }
     }
 

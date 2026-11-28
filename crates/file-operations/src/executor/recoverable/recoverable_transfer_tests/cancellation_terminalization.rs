@@ -22,10 +22,8 @@ fn assert_canceled_task_finalizes(
         Some(crate::FileOperationTerminalStatus::Canceled)
     );
     assert_persisted(queue);
-    assert_eq!(
-        store.read_task(stored_task_id).unwrap().unwrap().status,
-        bennu_state::StoredTaskStatus::Canceled
-    );
+    // 终态：记录连同日志一起删掉。
+    assert!(store.read_task(stored_task_id).unwrap().is_none());
     assert!(store
         .read_transfer_recovery(stored_task_id)
         .unwrap()

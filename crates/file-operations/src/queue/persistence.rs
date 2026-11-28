@@ -1,207 +1,25 @@
 use bennu_state::{
-    StoredArchiveCompressionLevel, StoredArchiveFormat, StoredBatchRenameItem, StoredFileName,
-    StoredOperation, StoredPath, StoredSymbolicLinkCreation, StoredTransfer,
-    StoredTransferConflictStrategy, StoredTrashEntry, TRANSFER_JOURNAL_VERSION,
+    StoredOperation, StoredPath, StoredTransfer, StoredTransferConflictStrategy,
+    TRANSFER_JOURNAL_VERSION,
 };
-use file_core::{
-    ArchiveCompressionLevel, ArchiveFormat, BatchRenameItem, TransferConflictStrategy,
-    TrashRestoreEntry,
-};
+use file_core::TransferConflictStrategy;
 
-use super::{AdministratorChange, AdministratorTransferKind, QueuedFileOperation, QueuedTransfer};
+use super::{QueuedFileOperation, QueuedTransfer};
 
-pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> StoredOperation {
+/// 只有可恢复的复制、移动要写库：重启后要靠这份记录接着做。复制副本记成复制。
+pub(super) fn recovery_record(operation: &QueuedFileOperation) -> Option<StoredOperation> {
     match operation {
-        QueuedFileOperation::Rename { path, new_name } => StoredOperation::Rename {
-            path: StoredPath::from_path(path),
-            new_name: StoredFileName::from_os_str(new_name),
-        },
-        QueuedFileOperation::BatchRename { items } => StoredOperation::BatchRename {
-            items: stored_batch_rename_items(items),
-        },
-        QueuedFileOperation::CreateDirectory { parent } => StoredOperation::CreateDirectory {
-            parent: StoredPath::from_path(parent),
-        },
-        QueuedFileOperation::CreateDirectories {
-            parent,
-            names,
-            gather_sources,
-        } => StoredOperation::CreateDirectories {
-            parent: StoredPath::from_path(parent),
-            names: names.clone(),
-            gather_sources: gather_sources
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-        },
-        QueuedFileOperation::CreateEmptyFile { parent, name } => StoredOperation::CreateEmptyFile {
-            parent: StoredPath::from_path(parent),
-            name: name.clone(),
-        },
-        QueuedFileOperation::Trash { paths } => StoredOperation::Trash {
-            paths: paths
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-        },
-        QueuedFileOperation::Restore { entries } => StoredOperation::Restore {
-            entries: stored_trash_entries(entries),
-        },
-        QueuedFileOperation::DeleteTrashEntries { entries } => {
-            StoredOperation::DeleteTrashEntries {
-                entries: stored_trash_entries(entries),
-            }
-        }
-        QueuedFileOperation::DeletePermanently { paths } => StoredOperation::DeletePermanently {
-            paths: paths
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-        },
-        QueuedFileOperation::EmptyTrash => StoredOperation::EmptyTrash,
         QueuedFileOperation::Copy { transfers } | QueuedFileOperation::Duplicate { transfers } => {
-            // 复制副本与复制共用同一存储与恢复语义;重启恢复后按普通复制续跑,
-            // 丢掉的只是「完成后选中新副本」这一层收尾。
-            StoredOperation::Copy {
+            Some(StoredOperation::Copy {
                 transfers: stored_transfers(transfers),
                 recovery_version: Some(TRANSFER_JOURNAL_VERSION),
-            }
+            })
         }
-        QueuedFileOperation::GatherSelectionIntoNewFolder { directory, sources } => {
-            StoredOperation::GatherSelectionIntoNewFolder {
-                directory: StoredPath::from_path(directory),
-                sources: sources
-                    .iter()
-                    .map(|path| StoredPath::from_path(path))
-                    .collect(),
-            }
-        }
-        QueuedFileOperation::UngatherNewFolder {
-            directory,
-            restore_targets,
-            created_directories,
-        } => StoredOperation::UngatherNewFolder {
-            directory: StoredPath::from_path(directory),
-            restore_targets: restore_targets
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-            created_directories: created_directories
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-        },
-        QueuedFileOperation::CreateSymbolicLinks { links } => {
-            StoredOperation::CreateSymbolicLinks {
-                links: links
-                    .iter()
-                    .map(|link| StoredSymbolicLinkCreation {
-                        link_path: StoredPath::from_path(&link.link_path),
-                        target_path: StoredPath::from_path(&link.target_path),
-                    })
-                    .collect(),
-            }
-        }
-        QueuedFileOperation::Move { transfers } => StoredOperation::Move {
+        QueuedFileOperation::Move { transfers } => Some(StoredOperation::Move {
             transfers: stored_transfers(transfers),
             recovery_version: Some(TRANSFER_JOURNAL_VERSION),
-        },
-        // 存成同类的按路径操作：任务记录里照样显示；这几类本来就不在下次启动时接着做。
-        QueuedFileOperation::AdministratorChange(change) => match change {
-            AdministratorChange::CreateDirectory { parent } => StoredOperation::CreateDirectory {
-                parent: StoredPath::from_path(parent),
-            },
-            AdministratorChange::CreateEmptyFile { parent, name } => {
-                StoredOperation::CreateEmptyFile {
-                    parent: StoredPath::from_path(parent),
-                    name: name.clone(),
-                }
-            }
-            AdministratorChange::Rename { path, new_name } => StoredOperation::Rename {
-                path: StoredPath::from_path(path),
-                new_name: StoredFileName::from_os_str(new_name),
-            },
-            AdministratorChange::Delete { paths } => StoredOperation::DeletePermanently {
-                paths: paths
-                    .iter()
-                    .map(|path| StoredPath::from_path(path))
-                    .collect(),
-            },
-        },
-        // 存成不带恢复日志版本的复制、移动：任务记录里照样显示，下次启动不接着做（会弹授权框）。
-        QueuedFileOperation::AdministratorTransfer {
-            kind: AdministratorTransferKind::Copy,
-            transfers,
-            ..
-        } => StoredOperation::Copy {
-            transfers: stored_transfers(transfers),
-            recovery_version: None,
-        },
-        QueuedFileOperation::AdministratorTransfer {
-            kind: AdministratorTransferKind::Move,
-            transfers,
-            ..
-        } => StoredOperation::Move {
-            transfers: stored_transfers(transfers),
-            recovery_version: None,
-        },
-        QueuedFileOperation::CreateArchive {
-            sources,
-            target,
-            format,
-            compression_level,
-            password,
-        } => StoredOperation::CreateArchive {
-            sources: sources
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-            target: StoredPath::from_path(target),
-            format: stored_archive_format(*format),
-            compression_level: stored_archive_compression_level(*compression_level),
-            password_required: password.is_some(),
-        },
-        QueuedFileOperation::ExtractArchive { request } => StoredOperation::ExtractArchive {
-            archive: StoredPath::from_path(&request.archive),
-            destination: StoredPath::from_path(&request.landing_directory),
-            password_required: request.password.is_some(),
-        },
-        // 成员提取是一次性动作,不参与重启恢复(恢复侧仍返回 None);
-        // 落盘只记事实,密码本体绝不入库存,比照 ExtractArchive 只存布尔。
-        QueuedFileOperation::ExtractArchiveMembers {
-            sources,
-            destination,
-            password,
-        } => StoredOperation::ExtractArchiveMembers {
-            sources: sources
-                .iter()
-                .map(|path| StoredPath::from_path(path))
-                .collect(),
-            destination: StoredPath::from_path(destination),
-            password_required: password.is_some(),
-        },
-        QueuedFileOperation::RunCommands { invocations } => StoredOperation::RunCommands {
-            commands: invocations
-                .iter()
-                .map(|invocation| {
-                    std::iter::once(&invocation.program)
-                        .chain(&invocation.arguments)
-                        .map(|word| word.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .collect(),
-        },
-        QueuedFileOperation::Convert { requests } => StoredOperation::Convert {
-            sources: requests
-                .iter()
-                .map(|request| StoredPath::from_path(&request.source))
-                .collect(),
-            output_extensions: requests
-                .iter()
-                .map(|request| request.target.extension().to_owned())
-                .collect(),
-        },
+        }),
+        _ => None,
     }
 }
 
@@ -283,45 +101,5 @@ fn stored_conflict_strategy(
         file_core::TransferConflictStrategy::Skip => StoredTransferConflictStrategy::Skip,
         file_core::TransferConflictStrategy::KeepBoth => StoredTransferConflictStrategy::KeepBoth,
         file_core::TransferConflictStrategy::Merge => StoredTransferConflictStrategy::Merge,
-    }
-}
-
-fn stored_batch_rename_items(items: &[BatchRenameItem]) -> Vec<StoredBatchRenameItem> {
-    items
-        .iter()
-        .map(|item| StoredBatchRenameItem {
-            from: StoredPath::from_path(&item.from),
-            to: StoredPath::from_path(&item.to),
-        })
-        .collect()
-}
-
-fn stored_trash_entries(entries: &[TrashRestoreEntry]) -> Vec<StoredTrashEntry> {
-    entries
-        .iter()
-        .map(|entry| StoredTrashEntry {
-            trash_path: StoredPath::from_path(&entry.trash_path),
-            info_path: StoredPath::from_path(&entry.info_path),
-            original_path: StoredPath::from_path(&entry.original_path),
-        })
-        .collect()
-}
-
-fn stored_archive_format(format: ArchiveFormat) -> StoredArchiveFormat {
-    match format {
-        ArchiveFormat::Zip => StoredArchiveFormat::Zip,
-        ArchiveFormat::SevenZip => StoredArchiveFormat::SevenZip,
-        ArchiveFormat::TarGz => StoredArchiveFormat::TarGz,
-    }
-}
-
-fn stored_archive_compression_level(
-    compression_level: ArchiveCompressionLevel,
-) -> StoredArchiveCompressionLevel {
-    match compression_level {
-        ArchiveCompressionLevel::Store => StoredArchiveCompressionLevel::Store,
-        ArchiveCompressionLevel::Fast => StoredArchiveCompressionLevel::Fast,
-        ArchiveCompressionLevel::Balanced => StoredArchiveCompressionLevel::Balanced,
-        ArchiveCompressionLevel::Maximum => StoredArchiveCompressionLevel::Maximum,
     }
 }

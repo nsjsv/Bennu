@@ -66,7 +66,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Current file: %1 (%2)", "当前文件：%1（%2）"),
     ("Warning: %1", "警告：%1"),
     ("Error: %1", "错误：%1"),
-    ("Task was interrupted and cannot safely resume", "任务已中断，无法安全恢复"),
     ("Failed to initialize file operation queue storage: %1", "初始化文件操作队列存储失败：%1"),
     ("File operation queue storage failed: %1", "文件操作队列存储失败：%1"),
     ("%1 completed", "%1已完成"),

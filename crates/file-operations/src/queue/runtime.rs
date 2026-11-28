@@ -1,22 +1,14 @@
 use std::sync::Arc;
 
-use bennu_state::StoredProgress;
-
 use super::*;
-
-#[derive(Debug, Clone)]
-pub enum PersistedShutdownFileOperation {
-    Recoverable(StoredInterruptedRecoverableTask),
-    Transient(u64),
-}
 
 #[derive(Debug, Default)]
 pub struct FileOperationPersistenceAcceptance {
     pub error: Option<String>,
     pub rejected_task_id: Option<u64>,
-    pub canceled_before_start_task_id: Option<u64>,
     pub persisted_recoverable_terminal_stored_id: Option<u64>,
-    pub persisted_shutdown_operation: Option<PersistedShutdownFileOperation>,
+    /// 关机时日志才写好的任务：并进那一次关机提交，下次启动接着做。
+    pub inserted_during_shutdown: Option<StoredInterruptedRecoverableTask>,
 }
 
 impl FileOperationQueue {
@@ -58,16 +50,11 @@ impl FileOperationQueue {
             id,
             operation,
             status,
-            progress,
             ..
         } = stored_task;
 
-        if stored_status_is_terminal(status) {
-            return None;
-        }
-
         let Some(operation) = QueuedFileOperation::from_resumable_stored(operation) else {
-            self.mark_interrupted_non_resumable_task_failed(id, progress);
+            self.delete_unresumable_task(id);
             return None;
         };
         let runner_lease = match self
@@ -102,9 +89,6 @@ impl FileOperationQueue {
                 FileOperationRunState::Running,
                 false,
             ),
-            StoredTaskStatus::Failed | StoredTaskStatus::Completed | StoredTaskStatus::Canceled => {
-                return None;
-            }
         };
         let (run_state_sender, run_state_receiver) = watch::channel(initial_run_state);
         let cancel = CancellationToken::new();
@@ -139,30 +123,19 @@ impl FileOperationQueue {
             driver_running: false,
             last_driver_signal: None,
         });
-        let position = self.tasks.len().saturating_sub(1);
-        self.queue_task_state(
-            position,
-            self.tasks[position].status.to_stored(),
-            TaskStatePersistence::Update,
-        );
+        self.queue_task_status(self.tasks.len() - 1);
         None
     }
 
-    pub(super) fn mark_interrupted_non_resumable_task_failed(
-        &mut self,
-        id: u64,
-        progress: StoredProgress,
-    ) {
-        let Some(store) = self.store.clone() else {
-            return;
-        };
-        self.queue_persistence_action(FileOperationPersistenceAction::UpdateState {
-            store,
-            stored_task_id: id,
-            status: StoredTaskStatus::Failed,
-            progress,
-            error: Some(tr!("Task was interrupted and cannot safely resume")),
-            persistence: TaskStatePersistence::Update,
+    /// 旧日志版本的记录：没有谁接得着做，删掉。
+    fn delete_unresumable_task(&mut self, stored_task_id: u64) {
+        self.queue_persistence_action(FileOperationPersistenceAction::DeleteTasks {
+            store: self
+                .store
+                .clone()
+                .expect("restored queue has an operation store"),
+            stored_task_ids: vec![stored_task_id],
+            ui_task_ids: Vec::new(),
         });
     }
 
@@ -214,40 +187,24 @@ impl FileOperationQueue {
         match persistence_outcome.completion {
             FileOperationPersistenceCompletion::Insert {
                 ui_task_id,
-                requires_recovery_journal,
                 outcome,
             } => match outcome {
                 Ok(persisted) => {
-                    let local_task_id = persisted.ui_task_id;
-                    let stored_task_id = persisted.stored_task_id;
-                    acceptance.persisted_shutdown_operation = self.accept_inserted_task(persisted);
-                    acceptance.canceled_before_start_task_id = self
-                        .tasks
-                        .iter()
-                        .find(|task| task.id == local_task_id)
-                        .filter(|task| {
-                            task.status == FileOperationStatus::Canceled
-                                && task.post_insert_disposition == PostInsertDisposition::Continue
-                        })
-                        .map(|_| stored_task_id);
+                    acceptance.inserted_during_shutdown = self.accept_inserted_task(persisted);
                 }
                 Err(error) => {
                     acceptance.error = Some(error.clone());
                     if let Some(position) = self.tasks.iter().position(|task| task.id == ui_task_id)
                     {
-                        if requires_recovery_journal {
-                            record_file_operation_failure(
-                                ui_task_id,
-                                &self.tasks[position].operation.title(),
-                                &sanitized_application_log_detail(&error),
-                            );
-                            acceptance.rejected_task_id = Some(ui_task_id);
-                            // 没有持久日志就不能承诺崩溃恢复:任务直接移除(fail-closed),
-                            // 错误经回执交给调用方显示。
-                            self.tasks.remove(position);
-                        } else if self.tasks[position].status == FileOperationStatus::Canceled {
-                            acceptance.canceled_before_start_task_id = Some(ui_task_id);
-                        }
+                        record_file_operation_failure(
+                            ui_task_id,
+                            &self.tasks[position].operation.title(),
+                            &sanitized_application_log_detail(&error),
+                        );
+                        acceptance.rejected_task_id = Some(ui_task_id);
+                        // 没有持久日志就不能承诺崩溃恢复:任务直接移除(fail-closed),
+                        // 错误经回执交给调用方显示。
+                        self.tasks.remove(position);
                         self.start_next();
                     }
                 }
@@ -269,7 +226,7 @@ impl FileOperationQueue {
                             }
                             self.tasks.retain(|task| !ui_task_ids.contains(&task.id));
                         }
-                        PersistenceEffect::PersistRecoverableTerminalState { stored_task_id } => {
+                        PersistenceEffect::FinishedTaskDeleted { stored_task_id } => {
                             if let Some(task) = self
                                 .tasks
                                 .iter_mut()
@@ -277,6 +234,7 @@ impl FileOperationQueue {
                             {
                                 task._runner_lease = None;
                                 task.terminal_persistence_pending = false;
+                                task.stored_id = None;
                             }
                             acceptance.persisted_recoverable_terminal_stored_id =
                                 Some(stored_task_id);
@@ -301,7 +259,7 @@ impl FileOperationQueue {
     fn accept_inserted_task(
         &mut self,
         persisted: PersistedFileOperation,
-    ) -> Option<PersistedShutdownFileOperation> {
+    ) -> Option<StoredInterruptedRecoverableTask> {
         let Some(position) = self
             .tasks
             .iter()
@@ -318,66 +276,37 @@ impl FileOperationQueue {
             return None;
         };
         self.tasks[position].stored_id = Some(persisted.stored_task_id);
-        self.tasks[position]._runner_lease = persisted.runner_lease;
+        self.tasks[position]._runner_lease = Some(persisted.runner_lease);
 
-        let post_insert_disposition = self.tasks[position].post_insert_disposition;
-        match post_insert_disposition {
-            PostInsertDisposition::ShutdownRecoverable(status) => {
-                return Some(PersistedShutdownFileOperation::Recoverable(
-                    StoredInterruptedRecoverableTask {
-                        task_id: persisted.stored_task_id,
-                        status,
-                        progress: self.tasks[position].progress.to_stored(),
-                        error: Some("Application stopped with recoverable work pending".to_owned()),
-                    },
-                ));
-            }
-            PostInsertDisposition::ShutdownTransient => {
-                return Some(PersistedShutdownFileOperation::Transient(
-                    persisted.stored_task_id,
-                ));
-            }
-            PostInsertDisposition::Continue => {}
+        if let PostInsertDisposition::ShutdownRecoverable(status) =
+            self.tasks[position].post_insert_disposition
+        {
+            return Some(StoredInterruptedRecoverableTask {
+                task_id: persisted.stored_task_id,
+                status,
+                progress: self.tasks[position].progress.to_stored(),
+                error: Some("Application stopped with recoverable work pending".to_owned()),
+            });
         }
-
+        // 日志写好之前任务不会开始：这时只可能还在等（Pending）或已被取消（Canceling）。
         match self.tasks[position].status {
-            FileOperationStatus::Pending => {
-                self.start_next();
-            }
-            FileOperationStatus::Running => {
-                self.queue_task_state(
-                    position,
-                    StoredTaskStatus::Running,
-                    TaskStatePersistence::Update,
-                );
-            }
-            FileOperationStatus::Paused => self.queue_task_status(position),
-            FileOperationStatus::Canceling => self.queue_task_status(position),
-            FileOperationStatus::Canceled => {
-                self.queue_task_state(
-                    position,
-                    StoredTaskStatus::Canceled,
-                    TaskStatePersistence::Update,
-                );
-                self.start_next();
-            }
-            FileOperationStatus::Failed | FileOperationStatus::Completed => {
-                let status = self.tasks[position].status;
-                self.queue_task_state(position, status.to_stored(), TaskStatePersistence::Update);
-            }
+            FileOperationStatus::Pending => self.start_next(),
+            _ => self.queue_task_status(position),
         }
         None
     }
 
     pub(super) fn queue_task_status(&mut self, position: usize) {
         let task = &self.tasks[position];
-        let (Some(store), Some(stored_task_id)) = (self.store.clone(), task.stored_id) else {
+        let (Some(store), Some(stored_task_id), Some(status)) =
+            (self.store.clone(), task.stored_id, task.status.stored())
+        else {
             return;
         };
         self.queue_persistence_action(FileOperationPersistenceAction::UpdateStatus {
             store,
             stored_task_id,
-            status: task.status.to_stored(),
+            status,
         });
     }
 

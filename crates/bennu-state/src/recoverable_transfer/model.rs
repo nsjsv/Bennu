@@ -18,11 +18,6 @@ pub(super) fn recoverable_transfer_seeds(
             transfers,
             recovery_version,
         } => (transfers, StoredTransferOperation::Move, *recovery_version),
-        _ => {
-            return Err(StoreError::InvalidRecoverableOperation(
-                "only copy and move tasks have transfer journals",
-            ));
-        }
     };
     if recovery_version != Some(TRANSFER_JOURNAL_VERSION) {
         return Err(StoreError::InvalidRecoverableOperation(

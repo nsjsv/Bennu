@@ -1030,6 +1030,7 @@ async fn terminal_recoverable_completion_is_not_rewritten_as_recovery_pending() 
             )],
         },
     );
+    let stored_task_id = browser.operation_queue.tasks()[0].stored_id.unwrap();
 
     drop(browser.close_auxiliary_window(browser.main_window));
     drop(browser.update(Message::ApplicationWindowClosed(browser.main_window)));
@@ -1046,11 +1047,8 @@ async fn terminal_recoverable_completion_is_not_rewritten_as_recovery_pending() 
     .await;
 
     assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-    let stored_task_id = browser.operation_queue.tasks()[0].stored_id.unwrap();
-    assert_eq!(
-        store.read_task(stored_task_id).unwrap().unwrap().status,
-        bennu_state::StoredTaskStatus::Failed
-    );
+    // 受阻的恢复是终态：记录删掉，下次启动不再碰它。
+    assert!(store.read_task(stored_task_id).unwrap().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

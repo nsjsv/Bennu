@@ -166,7 +166,6 @@ pub(crate) fn record_application_shutdown_plan(
     stopping_signal_count: usize,
     journal_read_count: usize,
     interrupted_recoverable_count: usize,
-    transient_task_count: usize,
 ) {
     if current_trace().is_none() {
         return;
@@ -178,7 +177,6 @@ pub(crate) fn record_application_shutdown_plan(
         stopping_signal_count,
         journal_read_count,
         interrupted_recoverable_count,
-        transient_task_count,
         "application shutdown plan captured"
     );
 }

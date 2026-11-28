@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use file_core::{validate_entry_name, EntryNameKind, ResolvedEntryChange};
 use file_operations::{
-    path_after_completed_migrations, CompletedPathMigration, FileOperationCompletion,
-    FileOperationOutcome, RenameRejection,
+    path_after_completed_migrations, CompletedPathMigration, FileOperationCancel,
+    FileOperationCompletion, FileOperationOutcome, RenameRejection,
 };
 
 use super::global_error::GlobalErrorSource;
@@ -478,15 +478,10 @@ impl FileBrowser {
                 },
             ));
         }
-        if let Some(task_id) = acceptance.canceled_before_start_task_id {
-            ended_without_running.push(
-                self.accept_task_end(task_id, TaskEnd::Canceled(&FileOperationOutcome::NoHistory)),
-            );
-        }
         let next_persistence = self.continue_file_operation_persistence();
         let shutdown_progress = self.accept_file_operation_persistence_progress(
             acceptance.persisted_recoverable_terminal_stored_id,
-            acceptance.persisted_shutdown_operation,
+            acceptance.inserted_during_shutdown,
         );
         Task::batch(ended_without_running).chain(Task::batch([next_persistence, shutdown_progress]))
     }
@@ -496,6 +491,21 @@ impl FileBrowser {
             .take_next_persistence_request()
             .map(file_operation_persistence_command)
             .unwrap_or_else(Task::none)
+    }
+
+    /// 任务面板、空间不够的询问里的取消。还没开始的任务没有驱动会报结束，在这里报。
+    pub(super) fn cancel_file_operation(&mut self, task_id: u64) -> Task<Message> {
+        let ended = match self.operation_queue.cancel(task_id) {
+            FileOperationCancel::EndedBeforeStart => {
+                self.accept_task_end(task_id, TaskEnd::Canceled(&FileOperationOutcome::NoHistory))
+            }
+            FileOperationCancel::Requested | FileOperationCancel::Ignored => Task::none(),
+        };
+        Task::batch([
+            ended,
+            self.continue_file_operation_persistence(),
+            self.launch_ready_driver(),
+        ])
     }
 
     /// 队列状态转换后签发驱动者(Task::stream)。凡是能让任务进入

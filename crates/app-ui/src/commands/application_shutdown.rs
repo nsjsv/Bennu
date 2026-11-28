@@ -19,7 +19,6 @@ pub(crate) fn commit_application_shutdown_command(
             };
             let Some(database) = database else {
                 if shutdown.interrupted_recoverable_tasks.is_empty()
-                    && shutdown.transient_task_ids.is_empty()
                     && matches!(
                         shutdown.browser_session,
                         bennu_state::StoredBrowserSessionShutdown::Skip

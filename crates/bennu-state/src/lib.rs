@@ -38,11 +38,10 @@ pub use recoverable_transfer::{
     TRANSFER_JOURNAL_VERSION,
 };
 pub use shutdown::{StoredApplicationShutdown, StoredBrowserSessionShutdown};
-pub use stored_path::{StoredFileName, StoredPath};
+pub use stored_path::StoredPath;
 pub use task_queue::{
-    StoredArchiveCompressionLevel, StoredArchiveFormat, StoredBatchRenameItem,
-    StoredInterruptedRecoverableTask, StoredOperation, StoredProgress, StoredSymbolicLinkCreation,
-    StoredTask, StoredTaskStatus, StoredTransfer, StoredTrashEntry, TaskQueueStore,
+    StoredInterruptedRecoverableTask, StoredOperation, StoredProgress, StoredTask,
+    StoredTaskStatus, StoredTransfer, TaskQueueStore,
 };
 pub use transfer_history::{
     StoredTransferDirection, StoredTransferItem, StoredTransferRecord, StoredTransferResult,

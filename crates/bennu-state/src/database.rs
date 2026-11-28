@@ -18,6 +18,8 @@ use rusqlite::Connection;
 
 use crate::StoreResult;
 
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 static OPEN_DATABASES: Mutex<BTreeMap<PathBuf, Weak<OpenDatabase>>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug)]
@@ -65,6 +67,15 @@ impl StateDatabase {
 impl OpenDatabase {
     fn create(path: PathBuf) -> StoreResult<Self> {
         let writer = open_connection(&path)?;
+        let has_tables: bool = writer.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_tables {
+            // 新库在建表前设就直接生效；旧库见 `convert_to_incremental_vacuum`。
+            writer.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        }
         writer.pragma_update(None, "journal_mode", "WAL")?;
         for schema in [
             crate::task_queue::SCHEMA_SQL,
@@ -77,6 +88,9 @@ impl OpenDatabase {
             writer.execute_batch(schema)?;
         }
         crate::recoverable_transfer::drop_verification_column(&writer)?;
+        unless_unwritable(crate::task_queue::delete_rows_nothing_resumes(&writer))?;
+        unless_unwritable(convert_to_incremental_vacuum(&writer))?;
+        crate::recoverable_transfer::remove_legacy_lock_files(&path);
         let reader = open_connection(&path)?;
         reader.pragma_update(None, "query_only", "ON")?;
         Ok(Self {
@@ -84,6 +98,40 @@ impl OpenDatabase {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
         })
+    }
+}
+
+/// 大复制的清单一个文件一行、做完就删；库不开 auto_vacuum 时这些页一直留在文件里
+/// （见过 97 MB 的库里 96 MB 是空页）。旧库得 VACUUM 一次才能打开它；别的进程正用着库就不等。
+fn convert_to_incremental_vacuum(connection: &Connection) -> rusqlite::Result<()> {
+    const INCREMENTAL: i64 = 2;
+    let mode: i64 = connection.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+    if mode == INCREMENTAL {
+        return Ok(());
+    }
+    connection.busy_timeout(Duration::ZERO)?;
+    let vacuumed = connection
+        .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+        .and_then(|()| connection.execute_batch("VACUUM"));
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    vacuumed
+}
+
+/// 打开时的清理（旧行、空页）只关乎占用：库是只读的、正被别的进程占着时跳过，下次打开再做，
+/// 不让它把库整个打不开。
+fn unless_unwritable(cleanup: rusqlite::Result<()>) -> StoreResult<()> {
+    match cleanup {
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseBusy
+                    | rusqlite::ErrorCode::DatabaseLocked
+                    | rusqlite::ErrorCode::ReadOnly
+            ) =>
+        {
+            Ok(())
+        }
+        cleanup => Ok(cleanup?),
     }
 }
 
@@ -98,7 +146,7 @@ pub(crate) fn current_time_ms() -> i64 {
 
 fn open_connection(path: &Path) -> StoreResult<Connection> {
     let connection = Connection::open(path)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
     connection.pragma_update(None, "synchronous", "FULL")?;
     Ok(connection)

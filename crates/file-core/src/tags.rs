@@ -1,5 +1,5 @@
 //! 文件标签：存在文件自己的扩展属性 `user.xdg.tags` 里，逗号分隔。这是 freedesktop 通用扩展属性
-//! 的约定，KDE 的文件元数据库和 Flux 读写的都是它，所以三边互认；改名、移动时属性跟着文件走。
+//! 的约定，别的程序按它写的标签这里也认；改名、移动时属性跟着文件走。
 //! 界面、搜索索引里的标签都是从这里读出来的副本，改标签只写文件。
 
 use std::io;
@@ -134,7 +134,7 @@ impl TagAccessError {
     }
 }
 
-/// 跟着符号链接读：链接本身放不了用户属性，Dolphin 也是读写目标。
+/// 跟着符号链接读：链接本身放不了用户属性，标签属于它指向的文件。
 fn read_tags_value(path: &Path) -> Result<TagsValue, TagAccessError> {
     match xattr::get_deref(path, TAGS_ATTRIBUTE) {
         Ok(Some(bytes)) => Ok(TagsValue::parse(&bytes)),

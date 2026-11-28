@@ -68,7 +68,7 @@ fn changes_are_written_to_the_shared_attribute_and_read_back() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("report.pdf");
     fs::write(&path, b"x").unwrap();
-    xattr::set(&path, TAGS_ATTRIBUTE, b"from-dolphin").unwrap();
+    xattr::set(&path, TAGS_ATTRIBUTE, b"from-elsewhere").unwrap();
 
     let report = change_tags(
         std::slice::from_ref(&path),
@@ -80,9 +80,12 @@ fn changes_are_written_to_the_shared_attribute_and_read_back() {
 
     assert!(report.failed.is_empty());
     assert_eq!(report.changed.len(), 1);
-    assert_eq!(names(&report.changed[0].1), ["from-dolphin", "工作"]);
-    assert_eq!(raw_value(&path).unwrap(), "from-dolphin,工作".as_bytes());
-    assert_eq!(names(&read_tags(&path).unwrap()), ["from-dolphin", "工作"]);
+    assert_eq!(names(&report.changed[0].1), ["from-elsewhere", "工作"]);
+    assert_eq!(raw_value(&path).unwrap(), "from-elsewhere,工作".as_bytes());
+    assert_eq!(
+        names(&read_tags(&path).unwrap()),
+        ["from-elsewhere", "工作"]
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use std::fs;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use tempfile::tempdir;
@@ -57,5 +57,47 @@ fn files_created_and_deleted_before_settling_never_reach_the_index() {
 
     fs::write(home.join("settled-note.txt"), "settled").unwrap();
     wait_for_global_hit_count(&database_path, "settled-note", 1);
+    core.shutdown().unwrap();
+}
+
+/// 客户端说刚改了标签：不等监听的静默（2 秒），已知标签马上换；同一个文件紧接着再改也不退避。
+#[test]
+fn paths_a_client_changed_skip_settling_and_backoff() {
+    let directory = tempdir().unwrap();
+    let home = directory.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let file = home.join("tagged-note.txt");
+    fs::write(&file, "note").unwrap();
+    let database_path = directory.path().join("search.sqlite");
+    let core = SearchDaemonCore::new(
+        database_path.clone(),
+        search_path_file_beside(&database_path),
+        SearchIndexConfig {
+            roots: vec![home.clone()],
+            ..SearchIndexConfig::default()
+        },
+    )
+    .unwrap();
+    core.start_index_maintenance().unwrap();
+    wait_for_global_hit_count(&database_path, "tagged-note", 1);
+    let known_tags = core.known_tags();
+
+    for name in ["工作", "发票"] {
+        xattr::set(&file, file_core::TAGS_ATTRIBUTE, name.as_bytes()).unwrap();
+        let started = Instant::now();
+        core.observe_changed_paths(vec![file.clone()]);
+        while known_tags
+            .borrow()
+            .iter()
+            .map(|tag| tag.as_str())
+            .ne([name])
+        {
+            assert!(
+                started.elapsed() < Duration::from_millis(1500),
+                "{name} waited like a watched change"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     core.shutdown().unwrap();
 }

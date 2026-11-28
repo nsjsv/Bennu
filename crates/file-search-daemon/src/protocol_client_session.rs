@@ -1,4 +1,5 @@
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::io::AsyncReadExt;
@@ -181,6 +182,9 @@ pub(super) async fn handle_client(
                                     continue 'client;
                                 }
                                 SearchServiceRequest::Cancel { .. } => {}
+                                SearchServiceRequest::PathsChanged { paths } => {
+                                    backend_observe_changed_paths(&backend, paths);
+                                }
                                 SearchServiceRequest::Status => {
                                     write_service_event(
                                         &mut stream,
@@ -259,6 +263,9 @@ pub(super) async fn handle_client(
                 }
             }
             SearchServiceRequest::Cancel { .. } => {}
+            SearchServiceRequest::PathsChanged { paths } => {
+                backend_observe_changed_paths(&backend, paths);
+            }
             SearchServiceRequest::Version => {
                 write_service_event(
                     &mut stream,
@@ -315,6 +322,14 @@ impl TagWatch {
                 }
             }
         }
+    }
+}
+
+/// 只读库的后端没有维护在跑，没有可核对的。
+fn backend_observe_changed_paths(backend: &SearchServiceBackend, paths: Vec<PathBuf>) {
+    match backend {
+        SearchServiceBackend::DirectDatabase { .. } => {}
+        SearchServiceBackend::Runtime(service) => service.observe_changed_paths(paths),
     }
 }
 

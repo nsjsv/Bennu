@@ -433,7 +433,7 @@ pub enum SearchProviderFailure {
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {
@@ -459,6 +459,13 @@ pub enum SearchServiceRequest {
     Shutdown,
     /// 订阅已知标签：先回一次 `KnownTags`，之后标签集合变了再发。这条连接从此只用于订阅。
     WatchTags,
+    /// 客户端自己刚改了这些路径（比如写了标签）。监听到的变化要等写完、常变的还要退避，那是
+    /// 防一直在写的文件；用户在界面上做的改动该马上反映到搜索和侧栏。服务按文件系统现在的
+    /// 样子核对，不在索引范围里的照常不收。没有回复。
+    PathsChanged {
+        #[serde(with = "crate::path_encoding::serde_path_vec")]
+        paths: Vec<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -167,6 +167,42 @@ pub async fn version_via_socket(socket_path: &Path) -> SearchResult<(u32, String
     }
 }
 
+/// 告诉服务这些路径刚被改过（见 [`SearchServiceRequest::PathsChanged`]），不等回复。
+/// 路径按字节编码，一个字节最多占四个字符；多了就分几帧，每帧都在请求上限以内。
+pub async fn report_changed_paths_via_socket(
+    socket_path: &Path,
+    paths: Vec<PathBuf>,
+) -> SearchResult<()> {
+    let mut stream = UnixStream::connect(socket_path).await?;
+    for paths in changed_path_frames(paths) {
+        write_service_request(&mut stream, &SearchServiceRequest::PathsChanged { paths }).await?;
+    }
+    Ok(())
+}
+
+/// 留出请求外壳的余量；每条路径另算编码的外壳。
+const CHANGED_PATH_FRAME_BUDGET: usize = MAX_REQUEST_FRAME_BYTES as usize - 256;
+const ENCODED_PATH_OVERHEAD: usize = 64;
+
+fn changed_path_frames(paths: Vec<PathBuf>) -> Vec<Vec<PathBuf>> {
+    let mut frames: Vec<Vec<PathBuf>> = Vec::new();
+    let mut frame_bytes = 0;
+    for path in paths {
+        let encoded = path.as_os_str().len() * 4 + ENCODED_PATH_OVERHEAD;
+        match frames.last_mut() {
+            Some(frame) if frame_bytes + encoded <= CHANGED_PATH_FRAME_BUDGET => {
+                frame_bytes += encoded;
+                frame.push(path);
+            }
+            _ => {
+                frame_bytes = encoded;
+                frames.push(vec![path]);
+            }
+        }
+    }
+    frames
+}
+
 /// 订阅已知标签的连接。服务在标签集合变了的时候才发，没变化时连接一直空着。
 pub struct KnownTagsWatch {
     stream: UnixStream,
@@ -268,4 +304,34 @@ async fn write_frame<T: Serialize>(
     writer.write_all(&bytes).await?;
     writer.flush().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 最长的路径、每个字节都编成三位数：每帧照样在请求上限以内，路径一条不少、顺序不变。
+    #[test]
+    fn changed_paths_are_split_into_frames_within_the_request_limit() {
+        use std::os::unix::ffi::OsStringExt;
+        let paths = (0..200)
+            .map(|index| {
+                let mut bytes = format!("/{index}/").into_bytes();
+                bytes.resize(4096, 0xFF);
+                PathBuf::from(std::ffi::OsString::from_vec(bytes))
+            })
+            .collect::<Vec<_>>();
+
+        let frames = changed_path_frames(paths.clone());
+
+        assert!(frames.len() > 1);
+        for frame in &frames {
+            let request = SearchServiceRequest::PathsChanged {
+                paths: frame.clone(),
+            };
+            let encoded = serde_json::to_vec(&request).unwrap();
+            assert!(encoded.len() <= MAX_REQUEST_FRAME_BYTES as usize);
+        }
+        assert_eq!(frames.concat(), paths);
+    }
 }

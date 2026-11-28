@@ -262,6 +262,10 @@ pub trait SearchSocketService: Send + Sync + 'static {
         None
     }
 
+    /// 客户端刚改了这些路径：不等监听的静默和退避，马上排进维护（见
+    /// `SearchServiceRequest::PathsChanged`）。维护没在跑时不用管，下次启动的全量检查会看到。
+    fn observe_changed_paths(&self, _paths: Vec<PathBuf>) {}
+
     fn path_configuration(
         &self,
     ) -> Result<

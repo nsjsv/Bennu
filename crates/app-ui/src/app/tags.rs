@@ -415,7 +415,14 @@ impl FileBrowser {
     /// 写完：不受监视的位置（搜索结果）按报告换上新标签；文件夹里的由监视器换。没改成的
     /// 按原因各说一句。
     fn accept_tags_written(&mut self, report: TagChangeReport) -> Task<Message> {
-        let retagged = self.replace_search_result_tags(&report.changed);
+        let reported = report_changed_paths_command(
+            report
+                .changed
+                .iter()
+                .map(|(path, _)| path.clone())
+                .collect(),
+        );
+        let retagged = Task::batch([self.replace_search_result_tags(&report.changed), reported]);
         if report.failed.is_empty() {
             return retagged;
         }
@@ -435,6 +442,20 @@ impl FileBrowser {
         self.show_global_error(tr!("Tags were not changed on some items. %1", text));
         retagged
     }
+}
+
+/// 写完马上告诉搜索服务：侧栏的已知标签和搜索结果不用等它监听到变化后的静默和退避。服务没在
+/// 跑就算了，监听或它起来时的全量检查迟早会看到。
+fn report_changed_paths_command(paths: Vec<PathBuf>) -> Task<Message> {
+    if paths.is_empty() {
+        return Task::none();
+    }
+    Task::future(async move {
+        if let Ok(socket_path) = file_search::default_socket_path() {
+            let _ = file_search::report_changed_paths_via_socket(&socket_path, paths).await;
+        }
+    })
+    .discard()
 }
 
 pub(crate) fn tag_editor_input_id() -> iced::widget::Id {

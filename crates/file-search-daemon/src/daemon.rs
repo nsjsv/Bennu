@@ -145,6 +145,19 @@ impl SearchDaemonCore {
         self.state.writer.known_tags()
     }
 
+    pub(crate) fn observe_changed_paths(&self, paths: Vec<PathBuf>) {
+        if let Some(maintenance) = self
+            .state
+            .runtime_state
+            .lock()
+            .expect("search daemon runtime mutex poisoned")
+            .maintenance
+            .as_ref()
+        {
+            maintenance.observe_changed_paths(paths);
+        }
+    }
+
     /// 给服务运行时的测试模拟维护后端坏掉。
     #[cfg(test)]
     pub(crate) fn record_maintenance_failure(&self, message: String) {

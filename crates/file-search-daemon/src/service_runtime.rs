@@ -244,6 +244,18 @@ impl SearchSocketService for SearchServiceRuntime {
         state.query_core.as_ref().map(|core| core.known_tags())
     }
 
+    fn observe_changed_paths(&self, paths: Vec<PathBuf>) {
+        let query_core = self
+            .state
+            .lock()
+            .expect("search service state mutex poisoned")
+            .query_core
+            .clone();
+        if let Some(core) = query_core {
+            core.observe_changed_paths(paths);
+        }
+    }
+
     fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {
         let query_core = {
             let state = self

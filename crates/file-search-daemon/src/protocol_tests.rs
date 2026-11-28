@@ -23,7 +23,7 @@ use super::{
 };
 use file_search::protocol::MAX_REQUEST_FRAME_BYTES;
 use file_search::{
-    read_service_event, read_service_request, search_via_socket,
+    read_service_event, read_service_request, report_changed_paths_via_socket, search_via_socket,
     search_via_socket_with_cancellation, shutdown_via_socket, status_via_socket,
     version_via_socket, write_service_event, write_service_request,
 };
@@ -798,6 +798,58 @@ impl SearchSocketService for TaggedSearchService {
     fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<crate::writer::KnownTags>> {
         Some(self.known_tags.clone())
     }
+}
+
+#[derive(Default)]
+struct ChangedPathRecorder {
+    paths: Mutex<Vec<std::path::PathBuf>>,
+}
+
+impl SearchSocketService for ChangedPathRecorder {
+    fn status(&self) -> SearchServiceStatus {
+        UnavailableSearchService.status()
+    }
+
+    fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {
+        UnavailableSearchService.open_query_reader()
+    }
+
+    fn observe_changed_paths(&self, paths: Vec<std::path::PathBuf>) {
+        self.paths.lock().unwrap().extend(paths);
+    }
+}
+
+/// 客户端说改了哪些路径：多到要分好几帧也一条不少、按顺序交给服务，不用等回复。
+#[tokio::test]
+async fn changed_paths_from_a_client_reach_the_service_across_frames() {
+    let temporary_directory = tempfile::tempdir().unwrap();
+    let socket_path = temporary_directory.path().join("search.sock");
+    let bound_socket = BoundSearchSocket::bind(socket_path.clone()).unwrap();
+    let recorder = Arc::new(ChangedPathRecorder::default());
+    let server = tokio::spawn(serve_bound_search_socket(
+        bound_socket,
+        Arc::clone(&recorder) as Arc<dyn SearchSocketService>,
+        missing_recently_used_file(),
+        || async { Ok(()) },
+    ));
+    let paths = (0..64)
+        .map(|index| std::path::PathBuf::from(format!("/home/me/{index}/{}", "长".repeat(1000))))
+        .collect::<Vec<_>>();
+
+    report_changed_paths_via_socket(&socket_path, paths.clone())
+        .await
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while recorder.paths.lock().unwrap().len() < paths.len() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("every frame arrives");
+    assert_eq!(*recorder.paths.lock().unwrap(), paths);
+    server.abort();
+    let _ = server.await;
 }
 
 /// 订阅连接先收到一份，集合变了再收到一份；订阅一直开着也不占查询的名额。

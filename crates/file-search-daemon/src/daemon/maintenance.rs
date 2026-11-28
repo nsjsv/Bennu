@@ -28,6 +28,13 @@ impl ActiveMaintenance {
     pub(super) fn retry_failed_roots_now(&self) {
         self.work_queue.retry_failed_roots_now();
     }
+
+    /// 直接排进工作，不经监听的静默和退避。只在关机时排不进去，那时也不用再核对了。
+    pub(super) fn observe_changed_paths(&self, changed_paths: Vec<PathBuf>) {
+        let _ = self
+            .work_queue
+            .enqueue(DaemonWorkRequest::ChangedPaths { changed_paths });
+    }
 }
 
 /// 只由 `DaemonState::start_maintenance` 调用。返回的错误表示 worker 没起来；

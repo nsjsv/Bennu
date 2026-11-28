@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use super::run_blocking;
 use crate::entry_naming::{entry_name_candidates, validate_entry_name, EntryNameKind};
 use crate::FileError;
 
@@ -94,19 +95,6 @@ pub async fn create_file_with_contents_at_available_name(
         )
     })
     .await
-}
-
-async fn run_blocking(
-    operation: impl FnOnce() -> Result<PathBuf, FileError> + Send + 'static,
-) -> Result<PathBuf, FileError> {
-    match tokio::task::spawn_blocking(operation).await {
-        Ok(result) => result,
-        Err(join_error) if join_error.is_panic() => {
-            std::panic::resume_unwind(join_error.into_panic())
-        }
-        // 阻塞任务只会在运行时关闭时被取消。
-        Err(_) => Err(FileError::ApplicationStopping),
-    }
 }
 
 #[cfg(test)]

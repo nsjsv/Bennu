@@ -5,12 +5,12 @@
 //! 用户一眼看得出，不替用户删任何东西。
 //! 复制与跨盘移动共用这一套：移动在每项放好、核对源没被改过之后删掉源。
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-
 use tokio::fs;
 
 use crate::ops::rename_noreplace::{move_without_replacing, NoReplaceRenameError};
@@ -22,7 +22,8 @@ use crate::{EntryNameKind, FileError};
 
 use super::super::copy_verification::{verify_copied_directory, verify_copied_file};
 use super::super::metadata_loss::{MetadataKind, MetadataLossSummary};
-use super::super::transfer_metadata::apply_transfer_metadata;
+use super::super::run_blocking;
+use super::super::transfer_metadata::{apply_transfer_metadata, preserve_transfer_metadata};
 use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
@@ -266,6 +267,7 @@ async fn place_directory_tree(
     pending.push(TreeStep::PlaceChildren {
         source: from.to_path_buf(),
         target: to.to_path_buf(),
+        into: root_source.map_or(TargetDirectory::Existing, |_| TargetDirectory::Created),
     });
     verify_copied_directory(from, to).await?;
 
@@ -283,10 +285,15 @@ async fn place_directory_tree(
             TreeStep::RemoveSourceDirectory { source } => {
                 remove_placed_source_directory(&source, placement.source_after).await?;
             }
-            TreeStep::PlaceChildren { source, target } => {
+            TreeStep::PlaceChildren {
+                source,
+                target,
+                into,
+            } => {
                 place_children(
                     &source,
                     &target,
+                    into,
                     conflict_strategy,
                     placement,
                     &mut pending,
@@ -303,6 +310,7 @@ enum TreeStep {
     PlaceChildren {
         source: PathBuf,
         target: PathBuf,
+        into: TargetDirectory,
     },
     PreserveMetadata {
         source: PathBuf,
@@ -314,9 +322,23 @@ enum TreeStep {
     },
 }
 
+/// 子项要放进的目录是这次新建的，还是本来就有（合并进去）。新建的目录里本来什么都没有，子项不用先查
+/// 目标在不在：落名用的都是不覆盖的原语，真有别人同时放了同名的东西也只会报冲突，不会盖掉。
+/// 一个小文件省一趟线程池。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetDirectory {
+    Created,
+    Existing,
+}
+
+/// 一个目录下的子项按目标盘的并行度同时放。一个小文件要在线程池里来回好几趟（打开、建 `.part`、
+/// 校验、补元数据、改名），一个接一个放时，10 万个小文件的文件夹要 17 s（2026-11-28 实测，cp 2.2 s）。
+/// 子目录在这里建好，它的子项和元数据交回外层的步骤栈，目录元数据照样等所有后代放完才补。
+/// 一项出错就不再开始新的，已经在放的放完，再报第一个错误。
 async fn place_children(
     source_directory: &Path,
     target_directory: &Path,
+    into: TargetDirectory,
     conflict_strategy: TransferConflictStrategy,
     placement: &mut Placement<'_>,
     pending: &mut Vec<TreeStep>,
@@ -325,70 +347,154 @@ async fn place_children(
     let mut entries = fs::read_dir(source_directory)
         .await
         .map_err(|source| copy_error(source_directory, target_directory, source))?;
-    while let Some(entry) = entries
-        .next_entry()
-        .await
-        .map_err(|source| copy_error(source_directory, target_directory, source))?
-    {
-        placement.controls.wait_until_running().await?;
-        let source_child = entry.path();
-        let source_object = inspect_transfer_source(&source_child).await?;
-        // 合并时子目录接着合并，子文件、链接撞名就留着已有的。
-        let child_strategy = match (&source_object.kind, conflict_strategy) {
-            (TransferSourceKind::Directory, _) => conflict_strategy,
-            (_, TransferConflictStrategy::Merge) => TransferConflictStrategy::Skip,
-            _ => conflict_strategy,
-        };
-        let Some(destination) = resolve_destination(
-            &source_child,
-            &target_directory.join(entry.file_name()),
-            &source_object.metadata,
-            child_strategy,
-        )
-        .await?
-        else {
-            continue;
-        };
-        match (&source_object.kind, destination) {
-            (TransferSourceKind::Directory, Destination::Fresh(target_child)) => {
-                let target_child =
-                    create_directory(&source_child, target_child, child_strategy).await?;
-                pending.push(TreeStep::RemoveSourceDirectory {
-                    source: source_child.clone(),
-                });
-                pending.push(TreeStep::PreserveMetadata {
-                    source: source_child.clone(),
-                    target: target_child.clone(),
-                    source_object,
-                });
-                pending.push(TreeStep::PlaceChildren {
-                    source: source_child,
-                    target: target_child,
-                });
+    let parallelism = placement
+        .strategy_engine
+        .map_or(1, TransferStrategyEngine::parallelism);
+    let siblings = Siblings {
+        into,
+        conflict_strategy,
+        progress: placement.progress,
+        strategy_engine: placement.strategy_engine,
+        source_after: placement.source_after,
+    };
+    let mut running = FuturesUnordered::new();
+    let mut listing = true;
+    let mut first_error = None;
+    loop {
+        while listing && first_error.is_none() && running.len() < parallelism {
+            match entries.next_entry().await {
+                Ok(Some(entry)) => running.push(place_child(
+                    entry.path(),
+                    target_directory.join(entry.file_name()),
+                    placement.controls.clone(),
+                    siblings,
+                )),
+                Ok(None) => listing = false,
+                Err(source) => {
+                    listing = false;
+                    first_error = Some(copy_error(source_directory, target_directory, source));
+                }
             }
-            (TransferSourceKind::Directory, Destination::MergeInto(target_child)) => {
-                pending.push(TreeStep::RemoveSourceDirectory {
-                    source: source_child.clone(),
-                });
-                pending.push(TreeStep::PlaceChildren {
-                    source: source_child,
-                    target: target_child,
-                });
-            }
-            (_, destination) => {
-                let placed = Box::pin(place(
-                    &source_child,
-                    destination,
-                    &source_object,
-                    child_strategy,
-                    placement,
-                ))
-                .await?;
-                metadata_loss.absorb(placed.metadata_loss);
+        }
+        let Some(placed) = running.next().await else {
+            break;
+        };
+        match placed {
+            Ok(PlacedChild::Leaf(lost)) => metadata_loss.absorb(lost),
+            Ok(PlacedChild::Directory(steps)) => pending.extend(steps),
+            Ok(PlacedChild::Skipped) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
             }
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
+}
+
+enum PlacedChild {
+    Leaf(MetadataLossSummary),
+    /// 建好了（或合并进已有的）子目录：它的步骤，按出栈顺序的反序排好。
+    Directory(Vec<TreeStep>),
+    Skipped,
+}
+
+/// 同一目录下各子项共用的放法。
+#[derive(Clone, Copy)]
+struct Siblings<'a> {
+    into: TargetDirectory,
+    conflict_strategy: TransferConflictStrategy,
+    progress: Option<&'a ProgressSender>,
+    strategy_engine: Option<&'a TransferStrategyEngine>,
+    source_after: SourceAfterPlacement,
+}
+
+/// 同时放的子项各拿一份控制句柄（暂停、取消对它们一起生效）。
+async fn place_child(
+    source_child: PathBuf,
+    target_child: PathBuf,
+    mut controls: FileOperationControls,
+    siblings: Siblings<'_>,
+) -> Result<PlacedChild, FileError> {
+    let Siblings {
+        into,
+        conflict_strategy,
+        progress,
+        strategy_engine,
+        source_after,
+    } = siblings;
+    controls.wait_until_running().await?;
+    let source_child = source_child.as_path();
+    let source_object = inspect_transfer_source(source_child).await?;
+    // 合并时子目录接着合并，子文件、链接撞名就留着已有的。
+    let child_strategy = match (&source_object.kind, conflict_strategy) {
+        (TransferSourceKind::Directory, _) => conflict_strategy,
+        (_, TransferConflictStrategy::Merge) => TransferConflictStrategy::Skip,
+        _ => conflict_strategy,
+    };
+    let destination = match into {
+        TargetDirectory::Created => Some(Destination::Fresh(target_child)),
+        TargetDirectory::Existing => {
+            resolve_destination(
+                source_child,
+                &target_child,
+                &source_object.metadata,
+                child_strategy,
+            )
+            .await?
+        }
+    };
+    let Some(destination) = destination else {
+        return Ok(PlacedChild::Skipped);
+    };
+    let source = source_child.to_path_buf();
+    match (&source_object.kind, destination) {
+        (TransferSourceKind::Directory, Destination::Fresh(target_child)) => {
+            let target = create_directory(source_child, target_child, child_strategy).await?;
+            Ok(PlacedChild::Directory(vec![
+                TreeStep::RemoveSourceDirectory {
+                    source: source.clone(),
+                },
+                TreeStep::PreserveMetadata {
+                    source: source.clone(),
+                    target: target.clone(),
+                    source_object,
+                },
+                TreeStep::PlaceChildren {
+                    source,
+                    target,
+                    into: TargetDirectory::Created,
+                },
+            ]))
+        }
+        (TransferSourceKind::Directory, Destination::MergeInto(target)) => {
+            Ok(PlacedChild::Directory(vec![
+                TreeStep::RemoveSourceDirectory {
+                    source: source.clone(),
+                },
+                TreeStep::PlaceChildren {
+                    source,
+                    target,
+                    into: TargetDirectory::Existing,
+                },
+            ]))
+        }
+        (_, destination) => {
+            let placed = Box::pin(place(
+                source_child,
+                destination,
+                &source_object,
+                child_strategy,
+                &mut Placement {
+                    controls: &mut controls,
+                    progress,
+                    strategy_engine,
+                    source_after,
+                },
+            ))
+            .await?;
+            Ok(PlacedChild::Leaf(placed.metadata_loss))
+        }
+    }
 }
 
 /// 新建目录；定名之后有人抢先用了这个名字时，「保留两者」换下一个，其它策略报冲突。
@@ -418,9 +524,19 @@ async fn write_part(
     source_object: &TransferSourceObject,
     placement: &mut Placement<'_>,
 ) -> Result<(PathBuf, BTreeSet<MetadataKind>), FileError> {
-    let part = first_available_entry_path(&part_path(to), EntryNameKind::File).await?;
-    let lost = write_part_at(from, &part, source_object, placement).await?;
-    Ok((part, lost))
+    // 先直接新建「名字.part」，被占用了才去找下一个空名：先查再建要多走一趟线程池，还挡不住
+    // 查完之后才出现的同名文件。
+    let mut part = part_path(to);
+    loop {
+        match write_part_at(from, &part, source_object, placement).await {
+            Err(FileError::Copy { source, .. })
+                if source.kind() == io::ErrorKind::AlreadyExists =>
+            {
+                part = first_available_entry_path(&part, EntryNameKind::File).await?;
+            }
+            written => return written.map(|lost| (part, lost)),
+        }
+    }
 }
 
 async fn write_part_at(
@@ -448,8 +564,18 @@ async fn write_part_at(
         progress: placement.progress,
     })
     .await?;
-    verify_copied_file(from, part, metadata, placement.controls).await?;
-    let lost = apply_transfer_metadata(from, part, source_object).await?;
+    placement.controls.wait_until_running().await?;
+    // 校验写好的类型、长度，再补元数据：放在线程池的同一趟里，小文件少一次线程往返。
+    let (source, part, source_object) = (
+        from.to_path_buf(),
+        part.to_path_buf(),
+        source_object.clone(),
+    );
+    let lost = run_blocking(move || {
+        verify_copied_file(&source, &part, &source_object.metadata)?;
+        preserve_transfer_metadata(&source, &part, &source_object)
+    })
+    .await?;
     placement.controls.wait_until_running().await?;
     Ok(lost)
 }

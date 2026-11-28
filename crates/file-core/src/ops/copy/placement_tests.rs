@@ -275,3 +275,78 @@ async fn moving_across_filesystems_copies_then_removes_the_source() {
     assert_eq!(std::fs::read(target.join("sub/file")).unwrap(), b"data");
     assert_eq!(names(&target.join("sub")), ["file"]);
 }
+
+/// 同一目录的子项同时放：树完整、目录时间照样在所有后代放完之后才补；
+/// 一个子项出错时其余已经放好的留着，报那个错。
+#[tokio::test]
+async fn children_placed_side_by_side_finish_the_tree() {
+    use std::os::unix::fs::MetadataExt;
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("source");
+    for folder in ["a", "b"] {
+        std::fs::create_dir_all(source.join(folder)).unwrap();
+        for index in 0..40 {
+            std::fs::write(source.join(folder).join(format!("{index}")), [index as u8]).unwrap();
+        }
+    }
+    let old = filetime::FileTime::from_unix_time(1_000_000, 0);
+    filetime::set_file_mtime(source.join("a"), old).unwrap();
+    let target = directory.path().join("copy");
+    let engine = std::sync::Arc::new(TransferStrategyEngine::probe(
+        std::fs::metadata(directory.path()).unwrap().dev(),
+        directory.path(),
+    ));
+    let parallel = || options(TransferConflictStrategy::Fail).with_strategy_engine(engine.clone());
+
+    copy_path_with_options(&source, &target, parallel())
+        .await
+        .unwrap();
+
+    for folder in ["a", "b"] {
+        assert_eq!(names(&target.join(folder)).len(), 40);
+    }
+    assert_eq!(std::fs::read(target.join("b/7")).unwrap(), [7]);
+    assert_eq!(
+        std::fs::metadata(target.join("a")).unwrap().mtime(),
+        1_000_000
+    );
+
+    // 读不了的那个报错；同时在放的照样放完，正式名下的都是完整内容。
+    std::fs::set_permissions(source.join("b/3"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let again = directory.path().join("again");
+    let failed = copy_path_with_options(&source.join("b"), &again, parallel()).await;
+    std::fs::set_permissions(source.join("b/3"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(failed.is_err());
+    for name in names(&again) {
+        if let Some(index) = name.strip_suffix(".part") {
+            assert_eq!(index, "3");
+            continue;
+        }
+        let index: u8 = name.parse().unwrap();
+        assert_eq!(std::fs::read(again.join(&name)).unwrap(), [index]);
+    }
+}
+
+/// 上次没写完留下的 `.part` 不碰：这次写到下一个空名，写完照常改成正式名。
+#[tokio::test]
+async fn a_leftover_part_file_is_left_alone() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("file.txt");
+    std::fs::write(&source, b"new").unwrap();
+    let target = directory.path().join("copy.txt");
+    std::fs::write(directory.path().join("copy.txt.part"), b"half").unwrap();
+
+    copy_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    assert_eq!(
+        std::fs::read(directory.path().join("copy.txt.part")).unwrap(),
+        b"half"
+    );
+    assert_eq!(
+        names(directory.path()),
+        ["copy.txt", "copy.txt.part", "file.txt"]
+    );
+}

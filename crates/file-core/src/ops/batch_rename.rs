@@ -34,17 +34,7 @@ pub async fn batch_rename_paths(
 ) -> Result<Vec<CompletedBatchRename>, FileError> {
     // 校验、两阶段改名与回滚都是同步文件系统调用,整批放进一个阻塞任务;
     // 逐个 tokio::fs 调用只会多出线程切换。
-    let execution =
-        tokio::task::spawn_blocking(move || run_batch_rename(&mut SystemEntryFilesystem, items))
-            .await;
-    match execution {
-        Ok(result) => result,
-        Err(join_error) if join_error.is_panic() => {
-            std::panic::resume_unwind(join_error.into_panic())
-        }
-        // 阻塞任务只会在运行时关闭时被取消。
-        Err(_) => Err(FileError::ApplicationStopping),
-    }
+    super::run_blocking(move || run_batch_rename(&mut SystemEntryFilesystem, items)).await
 }
 
 /// 文件系统操作经 `EntryFilesystem` 注入:回滚失败只会在"第 k 次改名失败"时出现,

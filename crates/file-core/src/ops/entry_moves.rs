@@ -87,18 +87,8 @@ impl EntryTreeFilesystem for SystemEntryFilesystem {
 /// 在同一目录内把条目改名为 `new_name`，绝不覆盖已有条目。
 pub async fn rename_entry(path: PathBuf, new_name: OsString) -> Result<PathBuf, FileError> {
     // 两次改名与身份比对都是同步系统调用，整体放进一个阻塞任务。
-    let execution = tokio::task::spawn_blocking(move || {
-        rename_entry_with(&mut SystemEntryFilesystem, &path, &new_name)
-    })
-    .await;
-    match execution {
-        Ok(result) => result,
-        Err(join_error) if join_error.is_panic() => {
-            std::panic::resume_unwind(join_error.into_panic())
-        }
-        // 阻塞任务只会在运行时关闭时被取消。
-        Err(_) => Err(FileError::ApplicationStopping),
-    }
+    super::run_blocking(move || rename_entry_with(&mut SystemEntryFilesystem, &path, &new_name))
+        .await
 }
 
 pub(crate) fn rename_entry_with(

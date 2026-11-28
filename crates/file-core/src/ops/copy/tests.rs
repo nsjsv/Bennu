@@ -2,10 +2,8 @@ use std::io;
 
 use tempfile::tempdir;
 use tokio::fs;
-use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::ops::copy::FileOperationControls;
 
 #[tokio::test]
 async fn verification_rejects_a_target_of_another_length() {
@@ -17,10 +15,7 @@ async fn verification_rejects_a_target_of_another_length() {
     fs::write(&target, b"cut").await.unwrap();
 
     let source_metadata = fs::metadata(&source_path).await.unwrap();
-    let mut controls = FileOperationControls::running(CancellationToken::new());
-    let error = verify_copied_file(&source_path, &target, &source_metadata, &mut controls)
-        .await
-        .unwrap_err();
+    let error = verify_copied_file(&source_path, &target, &source_metadata).unwrap_err();
 
     match error {
         FileError::Copy { from, to, source } => {
@@ -47,9 +42,6 @@ async fn basic_verification_does_not_treat_permission_metadata_as_content() {
         .unwrap();
 
     let source_metadata = fs::metadata(&source_path).await.unwrap();
-    let mut controls = FileOperationControls::running(CancellationToken::new());
 
-    verify_copied_file(&source_path, &target, &source_metadata, &mut controls)
-        .await
-        .unwrap();
+    verify_copied_file(&source_path, &target, &source_metadata).unwrap();
 }

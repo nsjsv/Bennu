@@ -11,9 +11,8 @@ use crate::FileError;
 
 /// 把源对象的元数据恢复到目标上,返回没能保留的种类(空集合表示全部保留)。
 ///
-/// 时间单独作为错误返回:可恢复传输按 mtime 快照校验(identity.rs 的
-/// `matches_staging_snapshot`),时间没恢复必然在后续校验里被误报成"源已变化",
-/// 所以必须在这里报出真实原因。
+/// 时间单独作为错误返回:时间是用户判断"是不是同一份"的主要依据,复制成功却换了时间
+/// 等于悄悄改了文件,所以必须报出真实原因。
 pub(super) async fn apply_transfer_metadata(
     source: &Path,
     target: &Path,
@@ -22,19 +21,16 @@ pub(super) async fn apply_transfer_metadata(
     let source = source.to_path_buf();
     let target = target.to_path_buf();
     let source_object = source_object.clone();
-    let restoration = tokio::task::spawn_blocking(move || {
-        preserve_metadata(&mut HostMetadataSystem, &source, &target, &source_object)
-    })
-    .await;
+    super::run_blocking(move || preserve_transfer_metadata(&source, &target, &source_object)).await
+}
 
-    match restoration {
-        Ok(result) => result,
-        Err(join_error) if join_error.is_panic() => {
-            std::panic::resume_unwind(join_error.into_panic())
-        }
-        // 阻塞任务只会在运行时关闭时被取消。
-        Err(_) => Err(FileError::ApplicationStopping),
-    }
+/// 同 [`apply_transfer_metadata`]，给已经在线程池里的调用方。
+pub(super) fn preserve_transfer_metadata(
+    source: &Path,
+    target: &Path,
+    source_object: &TransferSourceObject,
+) -> Result<BTreeSet<MetadataKind>, FileError> {
+    preserve_metadata(&mut HostMetadataSystem, source, target, source_object)
 }
 
 /// 摘要只记录"哪类没保留"(用户确定的提示格式),具体系统错误不进入摘要。

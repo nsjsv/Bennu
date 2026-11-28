@@ -6,7 +6,7 @@ use std::path::Path;
 
 use rustix::fs::{copy_file_range, fadvise, ioctl_ficlone, Advice};
 use rustix::io::Errno;
-use tokio::fs::{File, OpenOptions};
+use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::{PayloadCopyStrategy, TransferStrategyEngine};
@@ -47,25 +47,12 @@ pub async fn copy_regular_file_payload(
         controls,
         progress,
     } = copy;
-    let mut source_file = File::open(source)
-        .await
-        .map_err(|error_source| copy_error(source, target, error_source))?;
+    let (mut source_file, mut target_file, target_device) =
+        open_payload_files(source, target).await?;
     // tokio fs::File 默认单次派发上限 2 MiB,会对缓冲再切半;对齐后
     // 顺序大文件每个缓冲一次系统调用。
     source_file.set_max_buf_size(USER_LOOP_BUFFER_SIZE);
-    let mut target_file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)
-        .await
-        .map_err(|error_source| copy_error(source, target, error_source))?;
     target_file.set_max_buf_size(USER_LOOP_BUFFER_SIZE);
-    // 目标设备号在 create_new 之后才能拿到：payload 目录与最终目标同设备。
-    let target_device = target_file
-        .metadata()
-        .await
-        .map_err(|error_source| copy_error(source, target, error_source))?
-        .dev();
 
     // 开始事件先于任何数据：接收方据此知道哪些文件正在搬运；之后第一条
     // done == total 即完成。空文件的 0/0 同时是开始和完成——各策略对空文件
@@ -145,6 +132,29 @@ pub async fn copy_regular_file_payload(
             Err(StrategyFailure::Io(error)) => return Err(copy_error(source, target, error)),
         }
     }
+}
+
+/// 打开源、新建目标（create_new）、读目标的设备号：放在线程池的同一趟里做。各走一趟时，
+/// 小文件光这三步的线程往返就比搬数据本身还慢。目标设备号在新建之后才拿得到。
+async fn open_payload_files(source: &Path, target: &Path) -> Result<(File, File, u64), FileError> {
+    let (source, target) = (source.to_path_buf(), target.to_path_buf());
+    crate::ops::run_blocking(move || {
+        let open = || -> io::Result<_> {
+            let source_file = std::fs::File::open(&source)?;
+            let target_file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)?;
+            let target_device = target_file.metadata()?.dev();
+            Ok((
+                File::from_std(source_file),
+                File::from_std(target_file),
+                target_device,
+            ))
+        };
+        open().map_err(|error_source| copy_error(&source, &target, error_source))
+    })
+    .await
 }
 
 enum StrategyFailure {

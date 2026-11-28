@@ -59,6 +59,21 @@ pub use transfer_survey::{
     SpaceShortage, TransferOperation, TransferRequest, TransferSurvey, TransferTally,
 };
 
+/// 一串同步文件系统调用整个放进线程池跑一趟：逐个 `tokio::fs` 调用各走一趟，
+/// 小文件上线程往返比系统调用本身还贵。
+pub(crate) async fn run_blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T, FileError> + Send + 'static,
+) -> Result<T, FileError> {
+    match tokio::task::spawn_blocking(operation).await {
+        Ok(result) => result,
+        Err(join_error) if join_error.is_panic() => {
+            std::panic::resume_unwind(join_error.into_panic())
+        }
+        // 阻塞任务只会在运行时关闭时被取消。
+        Err(_) => Err(FileError::ApplicationStopping),
+    }
+}
+
 pub async fn create_directory(path: impl AsRef<Path>) -> Result<PathBuf, FileError> {
     let path = path.as_ref().to_path_buf();
     fs::create_dir(&path)

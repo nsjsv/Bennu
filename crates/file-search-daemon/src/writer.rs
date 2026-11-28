@@ -121,7 +121,7 @@ pub struct IndexWriter {
 }
 
 /// 索引里出现过的全部标签名（见 `SearchDatabase::known_tags`）。
-pub(crate) type KnownTags = Arc<[String]>;
+pub(crate) type KnownTags = Arc<[file_core::Tag]>;
 
 impl IndexWriter {
     /// Takes ownership of the one writable database connection and moves it onto
@@ -758,8 +758,10 @@ fn observed_metadata_payload_bytes(file: &ObservedFileMetadata) -> usize {
         .saturating_add(tags_payload_bytes(&file.tags))
 }
 
-fn tags_payload_bytes(tags: &[file_core::TagName]) -> usize {
-    tags.iter().map(|tag| tag.as_str().len()).sum()
+fn tags_payload_bytes(tags: &[file_core::Tag]) -> usize {
+    tags.iter()
+        .map(|tag| tag.name.as_str().len() + tag.color.as_str().len())
+        .sum()
 }
 
 fn validate_scan_file_batch(mutations: &[ScanFileMutation]) -> SearchResult<()> {

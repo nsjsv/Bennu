@@ -2034,7 +2034,10 @@ fn regex_mode_still_applies_directory_scope_and_filters() {
 fn a_tag_filter_without_terms_reads_only_tagged_rows() {
     let database = SearchDatabase::in_memory().unwrap();
     let mut tagged = indexed_file("/workspace/invoice.pdf", "invoice.pdf", "");
-    tagged.tags = vec![file_core::TagName::parse("发票").unwrap()];
+    tagged.tags = vec![file_core::Tag {
+        name: file_core::TagName::parse("发票").unwrap(),
+        color: file_core::TagColor::Gray,
+    }];
     database.upsert_file(&tagged).unwrap();
     database
         .upsert_file(&indexed_file("/workspace/plain.txt", "plain.txt", ""))
@@ -2045,7 +2048,10 @@ fn a_tag_filter_without_terms_reads_only_tagged_rows() {
     ] {
         let mut query = SearchQuery::global(1, "");
         query.scope = scope;
-        query.filters.required_tags = vec!["发票".to_owned()];
+        query.filters.required_tags = vec![crate::model::TagFilter {
+            name: "发票".to_owned(),
+            color: None,
+        }];
 
         let plan = database.search_plan(&query).unwrap();
 

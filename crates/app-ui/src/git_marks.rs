@@ -7,7 +7,8 @@ use iced::{Element, Length, Theme};
 
 use crate::app::git_status::GitMark;
 use crate::model::Message;
-use crate::tags::TagColor;
+use crate::tags::TagColorLook;
+use file_core::TagColor;
 
 fn tone_color(tone: GitTone) -> TagColor {
     match tone {

@@ -228,7 +228,7 @@ impl FileBrowser {
     /// 改了标签：所有搜索结果里的这些条目换上新标签。
     pub(super) fn replace_search_result_tags(
         &mut self,
-        changed: &[(PathBuf, Vec<file_core::TagName>)],
+        changed: &[(PathBuf, Vec<file_core::Tag>)],
     ) -> Task<Message> {
         let mut retagged = Vec::new();
         for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {

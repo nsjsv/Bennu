@@ -10,7 +10,7 @@ use crate::model::{
 };
 use crate::query_state::QueryState;
 use crate::text_matching::normalize_search_text;
-use file_core::TagName;
+use file_core::{Tag, TagColor, TagName};
 use file_search::filter_semantics::EntryFacts;
 use file_search::mime::MimeDatabase;
 
@@ -26,16 +26,40 @@ pub(crate) struct FilterCase {
     pub(crate) expected: bool,
 }
 
-fn tag_names(names: &[&str]) -> Vec<TagName> {
-    names
+/// 「名字」是灰色，「名字:颜色」带颜色。
+fn name_and_color(written: &str) -> (&str, Option<TagColor>) {
+    match written.rsplit_once(':') {
+        Some((name, color)) => (name, Some(TagColor::parse(color).unwrap())),
+        None => (written, None),
+    }
+}
+
+fn tag_names(written: &[&str]) -> Vec<Tag> {
+    written
         .iter()
-        .map(|name| TagName::parse(name).unwrap())
+        .map(|written| {
+            let (name, color) = name_and_color(written);
+            Tag {
+                name: TagName::parse(name).unwrap(),
+                color: color.unwrap_or_default(),
+            }
+        })
         .collect()
 }
 
-fn required_tags(names: &[&str]) -> SearchFilters {
+/// 「名字」哪种颜色都算，「名字:颜色」要同色。
+fn required_tags(written: &[&str]) -> SearchFilters {
     SearchFilters {
-        required_tags: names.iter().map(|name| (*name).to_owned()).collect(),
+        required_tags: written
+            .iter()
+            .map(|written| {
+                let (name, color) = name_and_color(written);
+                crate::model::TagFilter {
+                    name: name.to_owned(),
+                    color,
+                }
+            })
+            .collect(),
         ..SearchFilters::default()
     }
 }
@@ -295,6 +319,46 @@ pub(crate) fn filter_cases() -> Vec<FilterCase> {
             SearchFileKind::File,
             false,
         ),
+        FilterCase {
+            tags: &["工作:red"],
+            ..case(
+                "a name alone matches the tag in any color",
+                required_tags(&["工作"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
+        FilterCase {
+            tags: &["Work:red"],
+            ..case(
+                "a name with a color matches only that color",
+                required_tags(&["work:red"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
+        FilterCase {
+            tags: &["工作:red"],
+            ..case(
+                "the same name in another color is another tag",
+                required_tags(&["工作:blue"]),
+                "a",
+                SearchFileKind::File,
+                false,
+            )
+        },
+        FilterCase {
+            tags: &["工作"],
+            ..case(
+                "a tag without a recorded color is gray",
+                required_tags(&["工作:gray"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
     ]
 }
 

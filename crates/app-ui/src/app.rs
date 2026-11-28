@@ -295,7 +295,9 @@ pub(crate) struct FileBrowser {
     /// 编辑标签对话框。
     pub(crate) tag_editor: Option<tags::TagEditorState>,
     /// 搜索服务推来的已知标签（索引里出现过的），按名字排好；服务没运行时是空的。
-    pub(crate) known_tags: Vec<file_core::TagName>,
+    pub(crate) known_tags: Vec<file_core::Tag>,
+    /// 侧栏「标签」那排颜色收着还是展开、挑了哪个颜色。不存：下次打开照旧列出全部。
+    pub(crate) sidebar_tag_colors: tags::SidebarTagColors,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
     pub(crate) sidebar_locations: Vec<SidebarLocation>,
@@ -735,6 +737,7 @@ impl FileBrowser {
             advanced_new_folder: None,
             tag_editor: None,
             known_tags: Vec::new(),
+            sidebar_tag_colors: tags::SidebarTagColors::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),
             sidebar_devices: SidebarDeviceState::loading(),

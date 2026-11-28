@@ -44,7 +44,7 @@ mod unrecognized_settings;
 pub(crate) use stored_preferences::{
     StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts,
     StoredDockGroup, StoredFavoriteTransferDevice, StoredInfoPanel, StoredRightDock, StoredLastSearchScope, StoredListViewColumn,
-    StoredShortcutOverride, StoredTagColor, StoredUserPreferences, StoredWindowControlPlacement,
+    StoredShortcutOverride, StoredUserPreferences, StoredWindowControlPlacement,
     COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN, COLUMN_WIDTH_ADJUST_MODE_UNIFORM,
     LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING, LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
 };
@@ -357,8 +357,6 @@ pub(crate) struct UserConfig {
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     /// 智能文件夹：存下的 `f:` 写法，侧栏里点开就是这样一次搜索。
     pub(crate) smart_folders: Vec<String>,
-    /// 标签的颜色（文件里只存标签名）。
-    pub(crate) tag_colors: crate::tags::TagColors,
     /// 最近一次搜索的范围记忆；打开下一个搜索工作区时恢复为默认档。
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
@@ -515,7 +513,6 @@ pub(crate) fn default_user_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
-        tag_colors: Default::default(),
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -581,7 +578,6 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
-        tag_colors: Default::default(),
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,

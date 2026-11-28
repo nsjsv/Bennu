@@ -219,7 +219,7 @@ pub(crate) struct FilePropertiesSnapshot {
     pub(crate) volume: Result<VolumeUsage, String>,
     pub(crate) permissions: Option<FilePropertiesPermissions>,
     /// 读不到时带着原因：存不了标签的盘上，属性窗口的「编辑…」要灰掉并说明。
-    pub(crate) tags: Result<Vec<file_core::TagName>, file_core::TagAccessError>,
+    pub(crate) tags: Result<Vec<file_core::Tag>, file_core::TagAccessError>,
 }
 
 /// 只有某种条目才有的信息跟着种类走：文件夹才有内容统计，链接才有指向。

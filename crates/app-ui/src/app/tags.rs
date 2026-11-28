@@ -5,52 +5,136 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use file_core::{TagAccessError, TagChange, TagChangeReport, TagName};
+use file_core::{Tag, TagAccessError, TagChangeReport, TagColor, TagEdit, TagName};
 use iced::Task;
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message};
-use crate::tags::{TagColor, TagColors};
+use crate::tags::next_color;
 
 #[derive(Debug, Clone)]
 pub(crate) enum TagMessage {
     /// 打开右键菜单时对选中项读的标签。
     MenuTagsRead {
         targets: Vec<PathBuf>,
-        tags: SelectionTags,
+        tags: TargetTags,
     },
     /// 菜单里点了一个标签：选中的全都有就都去掉，否则都加上。
-    MenuTagToggled(TagName),
+    MenuTagToggled(Tag),
     /// 打开编辑对话框（右键菜单「编辑标签…」、属性窗口「编辑…」、快捷键）。
     EditorRequested(Vec<PathBuf>),
     EditorTagsRead {
         targets: Vec<PathBuf>,
-        tags: SelectionTags,
+        tags: TargetTags,
     },
     EditorInputChanged(String),
-    /// 输入框回车，或点了一个补全。
+    /// 输入框回车：加打的名字。
     EditorTagAdded(String),
-    EditorTagRemoved(TagName),
-    /// 点了标签前的圆点：展开或收起它的颜色。
-    EditorColorsToggled(TagName),
-    EditorColorChosen(TagName, TagColor),
+    /// 点了一个补全：加这个已知标签，名字和颜色都是它的。
+    EditorSuggestionChosen(Tag),
+    EditorTagRemoved(Tag),
+    /// 点了标签前（或输入框前）的圆点：展开或收起那一处的颜色。
+    EditorColorsToggled(EditorColorTarget),
+    EditorColorChosen(EditorColorTarget, TagColor),
     EditorConfirmed,
     Written(Box<TagChangeReport>),
-    /// 搜索服务推来的已知标签（索引里出现过的全部标签名）。
-    KnownTagsChanged(Vec<String>),
-    /// 侧栏点了一个标签：搜带这个标签的文件和文件夹。
-    SidebarTagOpened(TagName),
-    SidebarTagMenuRequested(TagName),
-    SidebarTagColorChosen(TagName, TagColor),
+    /// 搜索服务推来的已知标签（索引里出现过的全部标签）。
+    KnownTagsChanged(Vec<Tag>),
+    /// 侧栏点了一个标签：搜带这个标签（名字和颜色都对上）的文件和文件夹。
+    SidebarTagOpened(Tag),
+    /// 侧栏「标签」标题旁的箭头：展开或收起那排颜色。
+    SidebarColorsToggled,
+    /// 那排颜色里点了一个：只列这个颜色的标签；点已挑中的就回到全部。
+    SidebarColorPicked(TagColor),
 }
 
-/// 一批条目各有哪些标签。
+/// 侧栏「标签」一组标题旁箭头展开的那排颜色。收起就不再按颜色挑：列表少了一部分，却看不出
+/// 在按哪个颜色筛，像是标签丢了。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SidebarTagColors {
+    #[default]
+    Folded,
+    Shown {
+        only: Option<TagColor>,
+    },
+}
+
+/// 侧栏这一组此刻画什么。
+pub(crate) struct SidebarTagList<'a> {
+    /// 展开时：用到的颜色（按固定顺序）和挑中的那个。收着时没有。
+    pub(crate) color_row: Option<(Vec<TagColor>, Option<TagColor>)>,
+    pub(crate) tags: Vec<&'a Tag>,
+}
+
+impl SidebarTagColors {
+    pub(crate) fn list(self, known: &[Tag]) -> SidebarTagList<'_> {
+        let Self::Shown { only } = self else {
+            return SidebarTagList {
+                color_row: None,
+                tags: known.iter().collect(),
+            };
+        };
+        let used = TagColor::ALL
+            .into_iter()
+            .filter(|color| known.iter().any(|tag| tag.color == *color))
+            .collect::<Vec<_>>();
+        // 挑中的颜色已经没有标签（标签没了）：当没挑，不留一个空列表。
+        let only = only.filter(|color| used.contains(color));
+        SidebarTagList {
+            tags: known
+                .iter()
+                .filter(|tag| only.is_none_or(|color| tag.color == color))
+                .collect(),
+            color_row: Some((used, only)),
+        }
+    }
+}
+
+/// 一批条目各自的标签；读不了的（FAT U 盘、网络共享、没权限）只记个数。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TargetTags {
+    files: Vec<Vec<Tag>>,
+    unavailable: usize,
+}
+
+impl TargetTags {
+    /// 阻塞：每个文件两次 `getxattr`。
+    pub(crate) fn read(paths: &[PathBuf]) -> Self {
+        let mut read = Self::default();
+        for path in paths {
+            match file_core::read_tags(path) {
+                Ok(tags) => read.files.push(tags),
+                Err(_) => read.unavailable += 1,
+            }
+        }
+        read
+    }
+
+    /// 按这串改动改完后，每个标签在几项上：和写文件同一个 `apply_tag_edits`，看到的就是写进去的。
+    pub(crate) fn counted(&self, edits: &[TagEdit]) -> SelectionTags {
+        let mut counts: BTreeMap<(String, TagColor), (Tag, usize)> = BTreeMap::new();
+        for tags in &self.files {
+            let mut tags = tags.clone();
+            file_core::apply_tag_edits(&mut tags, edits);
+            for tag in tags {
+                counts.entry(tag.identity()).or_insert((tag, 0)).1 += 1;
+            }
+        }
+        SelectionTags {
+            items: self.files.len() + self.unavailable,
+            counts: counts.into_values().collect(),
+            unavailable: self.unavailable,
+        }
+    }
+}
+
+/// 一批条目上每个标签有几项。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SelectionTags {
     pub(crate) items: usize,
-    /// 每个标签有几项；同一个标签不同大小写算一个，留第一次见到的写法。按名字排好。
-    pub(crate) counts: Vec<(TagName, usize)>,
-    /// 存不了或读不了标签的有几项（FAT U 盘、网络共享、没权限）。
+    /// 名字不分大小写、颜色相同的算一个，留第一次见到的写法。按名字、颜色排好。
+    pub(crate) counts: Vec<(Tag, usize)>,
+    /// 存不了或读不了标签的有几项。
     pub(crate) unavailable: usize,
 }
 
@@ -63,33 +147,23 @@ pub(crate) enum TagPresence {
 }
 
 impl SelectionTags {
-    /// 阻塞：每个文件一次 `getxattr`。
-    pub(crate) fn read(paths: &[PathBuf]) -> Self {
-        let mut counts: BTreeMap<String, (TagName, usize)> = BTreeMap::new();
-        let mut unavailable = 0;
-        for path in paths {
-            match file_core::read_tags(path) {
-                Ok(tags) => {
-                    for tag in tags {
-                        counts.entry(tag.key()).or_insert((tag, 0)).1 += 1;
-                    }
-                }
-                Err(_) => unavailable += 1,
-            }
-        }
-        Self {
-            items: paths.len(),
-            counts: counts.into_values().collect(),
-            unavailable,
+    pub(crate) fn presence(&self, tag: &Tag) -> TagPresence {
+        let identity = tag.identity();
+        match self
+            .counts
+            .iter()
+            .find(|(known, _)| known.identity() == identity)
+        {
+            Some((_, count)) => self.presence_of_count(*count),
+            None => TagPresence::None,
         }
     }
 
-    pub(crate) fn presence(&self, tag: &TagName) -> TagPresence {
-        let key = tag.key();
-        match self.counts.iter().find(|(known, _)| known.key() == key) {
-            Some((_, count)) if *count == self.items => TagPresence::All,
-            Some(_) => TagPresence::Some,
-            None => TagPresence::None,
+    fn presence_of_count(&self, count: usize) -> TagPresence {
+        if count == self.items {
+            TagPresence::All
+        } else {
+            TagPresence::Some
         }
     }
 
@@ -98,22 +172,23 @@ impl SelectionTags {
         self.items > 0 && self.unavailable == self.items
     }
 
-    pub(crate) fn tags(&self) -> impl Iterator<Item = &TagName> {
+    pub(crate) fn tags(&self) -> impl Iterator<Item = &Tag> {
         self.counts.iter().map(|(tag, _)| tag)
+    }
+
+    /// 对话框一行一个：标签和它在全部还是部分项上。
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (&Tag, TagPresence)> {
+        self.counts
+            .iter()
+            .map(|(tag, count)| (tag, self.presence_of_count(*count)))
     }
 }
 
 /// 点一下标签行的效果：全都有就都去掉，否则（没有、部分有）都加上。
-pub(crate) fn toggle_change(selection: &SelectionTags, tag: &TagName) -> TagChange {
+pub(crate) fn toggle_edit(selection: &SelectionTags, tag: &Tag) -> TagEdit {
     match selection.presence(tag) {
-        TagPresence::All => TagChange {
-            add: Vec::new(),
-            remove: vec![tag.clone()],
-        },
-        TagPresence::Some | TagPresence::None => TagChange {
-            add: vec![tag.clone()],
-            remove: Vec::new(),
-        },
+        TagPresence::All => TagEdit::Remove(tag.clone()),
+        TagPresence::Some | TagPresence::None => TagEdit::Add(tag.clone()),
     }
 }
 
@@ -122,100 +197,136 @@ pub(crate) fn toggle_change(selection: &SelectionTags, tag: &TagName) -> TagChan
 pub(crate) struct MenuTags {
     pub(crate) targets: Vec<PathBuf>,
     pub(crate) read: Option<SelectionTags>,
-    pub(crate) known: Vec<TagName>,
-    pub(crate) colors: TagColors,
+    pub(crate) known: Vec<Tag>,
 }
 
-/// 编辑标签对话框。改动先记着，「完成」时一次写进全部文件。
+/// 编辑对话框里给哪一处挑颜色：列表里已有的一个标签，或输入框里正要加的那个。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EditorColorTarget {
+    Tag(Tag),
+    Typed,
+}
+
+/// 编辑标签对话框。改动按做的顺序记着，「完成」时一次写进全部文件。
 #[derive(Debug, Clone)]
 pub(crate) struct TagEditorState {
     pub(crate) targets: Vec<PathBuf>,
     /// 打开时读到的；读到前是 None。
-    pub(crate) original: Option<SelectionTags>,
-    pub(crate) added: Vec<TagName>,
-    pub(crate) removed: Vec<TagName>,
+    pub(crate) original: Option<TargetTags>,
+    edits: Vec<TagEdit>,
     pub(crate) input: String,
     pub(crate) input_error: Option<String>,
-    /// 改过的颜色，「完成」时存进设置。
-    pub(crate) colors: TagColors,
-    pub(crate) colors_open: Option<TagName>,
-    pub(crate) known: Vec<TagName>,
-}
-
-/// 编辑对话框里列出的一个标签。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EditedTag {
-    pub(crate) tag: TagName,
-    pub(crate) presence: TagPresence,
+    pub(crate) colors_open: Option<EditorColorTarget>,
+    /// 给正要加的标签挑的颜色；没挑时按 `automatic_color` 定。加上后清掉。
+    pub(crate) typed_color: Option<TagColor>,
+    pub(crate) known: Vec<Tag>,
 }
 
 impl TagEditorState {
-    /// 现在的样子：原有的去掉删了的，加上新加的（新加的算全都有）。
-    pub(crate) fn tags(&self) -> Vec<EditedTag> {
-        let Some(original) = &self.original else {
-            return Vec::new();
-        };
-        let removed = |tag: &TagName| self.removed.iter().any(|gone| gone.key() == tag.key());
-        let mut tags = original
-            .tags()
-            .filter(|tag| !removed(tag))
-            .map(|tag| EditedTag {
-                tag: tag.clone(),
-                presence: if self.added.iter().any(|added| added.key() == tag.key()) {
-                    TagPresence::All
-                } else {
-                    original.presence(tag)
-                },
-            })
-            .collect::<Vec<_>>();
-        for tag in &self.added {
-            if !tags.iter().any(|edited| edited.tag.key() == tag.key()) {
-                tags.push(EditedTag {
-                    tag: tag.clone(),
-                    presence: TagPresence::All,
-                });
-            }
+    fn new(targets: Vec<PathBuf>, known: Vec<Tag>) -> Self {
+        Self {
+            targets,
+            original: None,
+            edits: Vec::new(),
+            input: String::new(),
+            input_error: None,
+            colors_open: None,
+            typed_color: None,
+            known,
         }
-        tags
+    }
+
+    /// 现在的样子：读到的标签按这次的改动改过。读到前是 None。
+    pub(crate) fn shown(&self) -> Option<SelectionTags> {
+        self.original
+            .as_ref()
+            .map(|original| original.counted(&self.edits))
     }
 
     /// 输入框下面的补全：已知标签里名字以输入开头（不分大小写）、还没在列表里的，最多几个。
-    pub(crate) fn suggestions(&self) -> Vec<&TagName> {
+    pub(crate) fn suggestions(&self) -> Vec<&Tag> {
         let typed = file_core::tag_key(self.input.trim());
         if typed.is_empty() {
             return Vec::new();
         }
-        let shown = self.tags();
+        let shown = self.shown().unwrap_or_default();
         self.known
             .iter()
-            .filter(|tag| tag.key().starts_with(&typed))
-            .filter(|tag| !shown.iter().any(|edited| edited.tag.key() == tag.key()))
+            .filter(|tag| tag.name.key().starts_with(&typed))
+            .filter(|tag| shown.presence(tag) == TagPresence::None)
             .take(EDITOR_SUGGESTION_LIMIT)
             .collect()
     }
 
-    fn add(&mut self, tag: TagName) {
-        self.removed.retain(|gone| gone.key() != tag.key());
-        if !self.added.iter().any(|added| added.key() == tag.key()) {
-            self.added.push(tag);
+    /// 回车、点「完成」时框里还有字，都经这里加。名字不行就留在框里报错，返回 false。
+    fn add_typed(&mut self, input: &str) -> bool {
+        match TagName::parse(input) {
+            Ok(name) => {
+                let color = self
+                    .typed_color
+                    .unwrap_or_else(|| self.automatic_color(&name));
+                self.add(Tag { name, color });
+                true
+            }
+            Err(error) => {
+                self.input_error = Some(tag_name_error_text(error));
+                false
+            }
         }
     }
 
-    fn remove(&mut self, tag: TagName) {
-        self.added.retain(|added| added.key() != tag.key());
-        let was_there = self
-            .original
-            .as_ref()
-            .is_some_and(|original| original.presence(&tag) != TagPresence::None);
-        if was_there && !self.removed.iter().any(|gone| gone.key() == tag.key()) {
-            self.removed.push(tag);
+    fn add(&mut self, tag: Tag) {
+        self.edits.push(TagEdit::Add(tag));
+        self.input.clear();
+        self.input_error = None;
+        self.typed_color = None;
+        self.colors_open = None;
+    }
+
+    /// 已知标签加上这几项上现在的（包括刚加的）：新标签的颜色照着它们挑。
+    fn tags_in_use(&self) -> Vec<Tag> {
+        let mut tags = self.known.clone();
+        if let Some(shown) = self.shown() {
+            tags.extend(shown.tags().cloned());
+        }
+        tags
+    }
+
+    /// 没挑颜色时：这个名字已有、而且只有一种颜色，就用它（加上就是同一个标签）；否则分一个
+    /// 还没人用的。
+    fn automatic_color(&self, name: &TagName) -> TagColor {
+        let in_use = self.tags_in_use();
+        let key = name.key();
+        let mut colors = in_use
+            .iter()
+            .filter(|tag| tag.name.key() == key)
+            .map(|tag| tag.color)
+            .collect::<Vec<_>>();
+        colors.sort();
+        colors.dedup();
+        match colors.as_slice() {
+            [only] => *only,
+            _ => next_color(&in_use),
         }
     }
 
-    fn change(&self) -> TagChange {
-        TagChange {
-            add: self.added.clone(),
-            remove: self.removed.clone(),
+    /// 输入框前圆点的颜色，就是回车或「完成」时这个标签会有的颜色。
+    pub(crate) fn typed_tag_color(&self) -> TagColor {
+        self.typed_color
+            .unwrap_or_else(|| match TagName::parse(&self.input) {
+                Ok(name) => self.automatic_color(&name),
+                Err(_) => next_color(&self.tags_in_use()),
+            })
+    }
+
+    pub(crate) fn colors_open_at(&self, target: &EditorColorTarget) -> bool {
+        self.colors_open.as_ref() == Some(target)
+    }
+
+    /// 列表里一行换颜色：只换这几项里带着它的，没带的不会多出这个标签。
+    fn recolor(&mut self, tag: Tag, color: TagColor) {
+        if tag.color != color {
+            self.edits.push(TagEdit::Recolor(tag, color));
         }
     }
 }
@@ -231,7 +342,7 @@ impl FileBrowser {
             TagMessage::MenuTagsRead { targets, tags } => {
                 if let Some(ContextMenuState::FileArea(menu)) = &mut self.context_menu {
                     if menu.tags.targets == targets {
-                        menu.tags.read = Some(tags);
+                        menu.tags.read = Some(tags.counted(&[]));
                     }
                 }
                 Task::none()
@@ -243,12 +354,8 @@ impl FileBrowser {
                 let Some(read) = &menu.tags.read else {
                     return Task::none();
                 };
-                let change = toggle_change(read, &tag);
-                self.ensure_tag_colors(&change.add);
-                Task::batch([
-                    write_tags_command(menu.tags.targets.clone(), change),
-                    self.persist_user_preferences_command(),
-                ])
+                let edit = toggle_edit(read, &tag);
+                write_tags_command(menu.tags.targets.clone(), vec![edit])
             }
             TagMessage::EditorRequested(targets) => self.open_tag_editor(targets),
             TagMessage::EditorTagsRead { targets, tags } => {
@@ -268,95 +375,90 @@ impl FileBrowser {
             }
             TagMessage::EditorTagAdded(input) => {
                 if let Some(editor) = &mut self.tag_editor {
-                    match TagName::parse(&input) {
-                        Ok(tag) => {
-                            if !editor.colors.has_color(&tag) {
-                                let color = editor.colors.next_color();
-                                editor.colors.set(&tag, color);
-                            }
-                            editor.add(tag);
-                            editor.input.clear();
-                            editor.input_error = None;
-                        }
-                        Err(error) => editor.input_error = Some(tag_name_error_text(error)),
-                    }
+                    editor.add_typed(&input);
+                }
+                Task::none()
+            }
+            TagMessage::EditorSuggestionChosen(tag) => {
+                if let Some(editor) = &mut self.tag_editor {
+                    editor.add(tag);
                 }
                 Task::none()
             }
             TagMessage::EditorTagRemoved(tag) => {
                 if let Some(editor) = &mut self.tag_editor {
-                    editor.remove(tag);
+                    editor.edits.push(TagEdit::Remove(tag));
                 }
                 Task::none()
             }
-            TagMessage::EditorColorsToggled(tag) => {
+            TagMessage::EditorColorsToggled(target) => {
                 if let Some(editor) = &mut self.tag_editor {
-                    editor.colors_open = match &editor.colors_open {
-                        Some(open) if open.key() == tag.key() => None,
-                        _ => Some(tag),
-                    };
+                    editor.colors_open = (!editor.colors_open_at(&target)).then_some(target);
                 }
                 Task::none()
             }
-            TagMessage::EditorColorChosen(tag, color) => {
+            TagMessage::EditorColorChosen(target, color) => {
                 if let Some(editor) = &mut self.tag_editor {
-                    editor.colors.set(&tag, color);
+                    match target {
+                        EditorColorTarget::Tag(tag) => editor.recolor(tag, color),
+                        EditorColorTarget::Typed => editor.typed_color = Some(color),
+                    }
                     editor.colors_open = None;
                 }
                 Task::none()
             }
             TagMessage::EditorConfirmed => {
-                let Some(editor) = self.tag_editor.take() else {
+                let Some(mut editor) = self.tag_editor.take() else {
                     return Task::none();
                 };
-                self.user_config.tag_colors = editor.colors.clone();
-                let change = editor.change();
-                let write = if change.add.is_empty() && change.remove.is_empty() {
-                    Task::none()
-                } else {
-                    write_tags_command(editor.targets, change)
-                };
-                Task::batch([write, self.persist_user_preferences_command()])
+                // 框里打了字没回车也算加上（输入法的回车常只是上屏）；名字不行就不关，让人看到报错。
+                let typed = editor.input.clone();
+                if !typed.trim().is_empty() && !editor.add_typed(&typed) {
+                    self.tag_editor = Some(editor);
+                    return Task::none();
+                }
+                if editor.edits.is_empty() {
+                    return Task::none();
+                }
+                write_tags_command(editor.targets, editor.edits)
             }
             TagMessage::Written(report) => self.accept_tags_written(*report),
-            TagMessage::KnownTagsChanged(names) => {
-                self.known_tags = names
-                    .iter()
-                    .filter_map(|name| TagName::parse(name).ok())
-                    .collect();
+            TagMessage::KnownTagsChanged(tags) => {
+                self.known_tags = tags;
                 Task::none()
             }
             TagMessage::SidebarTagOpened(tag) => {
                 self.context_menu = None;
                 let filters = crate::model::SearchFilterPresetState {
-                    required_tags: vec![tag.as_str().to_owned()],
+                    required_tags: vec![file_search::TagFilter {
+                        name: tag.name.as_str().to_owned(),
+                        color: Some(tag.color),
+                    }],
                     ..Default::default()
                 };
                 self.open_search_with(String::new(), filters)
             }
-            TagMessage::SidebarTagMenuRequested(tag) => {
-                self.context_menu = Some(ContextMenuState::SidebarTag(
-                    crate::model::SidebarTagContextMenuState {
-                        tag,
-                        position: self.cursor_or_origin(),
-                    },
-                ));
+            TagMessage::SidebarColorsToggled => {
+                self.sidebar_tag_colors = match self.sidebar_tag_colors {
+                    SidebarTagColors::Folded => SidebarTagColors::Shown { only: None },
+                    SidebarTagColors::Shown { .. } => SidebarTagColors::Folded,
+                };
                 Task::none()
             }
-            TagMessage::SidebarTagColorChosen(tag, color) => {
-                self.context_menu = None;
-                self.user_config.tag_colors.set(&tag, color);
-                self.persist_user_preferences_command()
+            TagMessage::SidebarColorPicked(color) => {
+                if let SidebarTagColors::Shown { only } = &mut self.sidebar_tag_colors {
+                    *only = (*only != Some(color)).then_some(color);
+                }
+                Task::none()
             }
         }
     }
 
-    /// 右键菜单打开时：记下这一刻的选中项、已知标签、颜色，起一次读（选中项各有哪些标签），
+    /// 右键菜单打开时：记下这一刻的选中项、已知标签，起一次读（选中项各有哪些标签），
     /// 读到了子菜单才列出勾。
     pub(super) fn read_menu_tags(&mut self) -> Task<Message> {
         let targets = self.selected_paths_for_operation();
         let known = self.known_tags.clone();
-        let colors = self.user_config.tag_colors.clone();
         let Some(ContextMenuState::FileArea(menu)) = &mut self.context_menu else {
             return Task::none();
         };
@@ -367,7 +469,6 @@ impl FileBrowser {
             targets: targets.clone(),
             read: None,
             known,
-            colors,
         };
         read_selection_tags_command(targets, |targets, tags| TagMessage::MenuTagsRead {
             targets,
@@ -380,17 +481,10 @@ impl FileBrowser {
         if targets.is_empty() {
             return Task::none();
         }
-        self.tag_editor = Some(TagEditorState {
-            targets: targets.clone(),
-            original: None,
-            added: Vec::new(),
-            removed: Vec::new(),
-            input: String::new(),
-            input_error: None,
-            colors: self.user_config.tag_colors.clone(),
-            colors_open: None,
-            known: self.known_tags.clone(),
-        });
+        self.tag_editor = Some(TagEditorState::new(
+            targets.clone(),
+            self.known_tags.clone(),
+        ));
         Task::batch([
             read_selection_tags_command(targets, |targets, tags| TagMessage::EditorTagsRead {
                 targets,
@@ -400,16 +494,6 @@ impl FileBrowser {
             // 从属性窗口打开时对话框在主窗口里，把主窗口叫到前面。
             iced::window::gain_focus(self.main_window),
         ])
-    }
-
-    /// 在菜单里新加的标签（没设过颜色的）按顺序取一个颜色。
-    fn ensure_tag_colors(&mut self, tags: &[TagName]) {
-        for tag in tags {
-            if !self.user_config.tag_colors.has_color(tag) {
-                let color = self.user_config.tag_colors.next_color();
-                self.user_config.tag_colors.set(tag, color);
-            }
-        }
     }
 
     /// 写完：不受监视的位置（搜索结果）按报告换上新标签；文件夹里的由监视器换。没改成的
@@ -464,12 +548,12 @@ pub(crate) fn tag_editor_input_id() -> iced::widget::Id {
 
 fn read_selection_tags_command(
     targets: Vec<PathBuf>,
-    message: impl FnOnce(Vec<PathBuf>, SelectionTags) -> TagMessage + Send + 'static,
+    message: impl FnOnce(Vec<PathBuf>, TargetTags) -> TagMessage + Send + 'static,
 ) -> Task<Message> {
     Task::perform(
         async move {
             let read_targets = targets.clone();
-            let tags = tokio::task::spawn_blocking(move || SelectionTags::read(&read_targets))
+            let tags = tokio::task::spawn_blocking(move || TargetTags::read(&read_targets))
                 .await
                 .unwrap_or_default();
             (targets, tags)
@@ -478,10 +562,10 @@ fn read_selection_tags_command(
     )
 }
 
-fn write_tags_command(targets: Vec<PathBuf>, change: TagChange) -> Task<Message> {
+fn write_tags_command(targets: Vec<PathBuf>, edits: Vec<TagEdit>) -> Task<Message> {
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || file_core::change_tags(&targets, &change))
+            tokio::task::spawn_blocking(move || file_core::change_tags(&targets, &edits))
                 .await
                 .unwrap_or_default()
         },

@@ -35,7 +35,7 @@ pub use model::{
     SearchProviderFailure, SearchQuery, SearchResultBatch, SearchRootAvailability,
     SearchRootStatus, SearchScope, SearchServiceEvent, SearchServicePhase, SearchServiceRequest,
     SearchServiceStatus, SearchSortDirection, SearchSortField, SearchTextScope, SizeRange,
-    TimeRange, MAX_EXTENSION_TOKEN_BYTES, MAX_QUERY_EXTENSIONS, MAX_QUERY_RESULTS,
+    TagFilter, TimeRange, MAX_EXTENSION_TOKEN_BYTES, MAX_QUERY_EXTENSIONS, MAX_QUERY_RESULTS,
     PROTOCOL_VERSION,
 };
 pub use protocol::{

@@ -131,7 +131,7 @@ impl BrowserTab {
     /// 在本软件里改了标签：结果不受监视，按写完的报告换上新标签。有改动时返回 true。
     pub(crate) fn retag_search_results(
         &mut self,
-        changed: &[(PathBuf, Vec<file_core::TagName>)],
+        changed: &[(PathBuf, Vec<file_core::Tag>)],
     ) -> bool {
         if self.location.search().is_none()
             || !self
@@ -250,12 +250,7 @@ fn entry_from_hit(hit: &SearchHit) -> DirectoryEntry {
         kind == FileKind::Symlink,
         false,
     )
-    .with_tags(
-        hit.tags
-            .iter()
-            .filter_map(|name| file_core::TagName::parse(name).ok())
-            .collect(),
-    )
+    .with_tags(hit.tags.clone())
 }
 
 fn system_time_from_ms(milliseconds: i64) -> SystemTime {

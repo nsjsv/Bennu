@@ -471,7 +471,7 @@ fn icon_grid_entry<'a>(
 
     // 名字是多行居中的，标记放在图标上：标签圆点在右上角，git 字母在左上角（左下角是剪切、复制的角标）。
     let corners = [
-        crate::tags::tag_dots(entry, &browser.user_config().tag_colors)
+        crate::tags::tag_dots(entry)
             .map(|dots| (dots, Horizontal::Right)),
         browser
             .git_mark(entry)

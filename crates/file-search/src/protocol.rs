@@ -216,7 +216,7 @@ impl KnownTagsWatch {
     }
 
     /// 等下一份已知标签。服务退出或重启时返回错误，调用方隔一会儿重连。
-    pub async fn next(&mut self) -> SearchResult<Vec<String>> {
+    pub async fn next(&mut self) -> SearchResult<Vec<file_core::Tag>> {
         loop {
             if let SearchServiceEvent::KnownTags(tags) =
                 read_service_event(&mut self.stream).await?

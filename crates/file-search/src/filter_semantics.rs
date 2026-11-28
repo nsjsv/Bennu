@@ -5,7 +5,7 @@
 //! 类型条件要按类型库解释（别名、“某类型及其子类”），所以先 `resolve` 成具体的类型名，
 //! 判断和 SQL 都只看解释好的结果。
 
-use file_core::{tag_key, TagName};
+use file_core::{tag_key, Tag, TagColor};
 use rusqlite::types::Value;
 
 use crate::mime::MimeDatabase;
@@ -23,7 +23,7 @@ pub struct EntryFacts<'a> {
     pub accessed_ms: Option<i64>,
     pub created_ms: Option<i64>,
     /// 读标签要多一次系统调用：只在 [`ResolvedFilters::needs_tags`] 时才需要填真实值。
-    pub tags: &'a [TagName],
+    pub tags: &'a [Tag],
 }
 
 /// 按类型库解释好的过滤条件。类型条件之间是“或”：任一类别、任一具体类型、任一前缀。
@@ -32,24 +32,34 @@ pub struct ResolvedFilters<'a> {
     kinds: Vec<SearchFileKind>,
     mime_types: Vec<String>,
     mime_prefixes: Vec<&'a str>,
-    required_tag_keys: Vec<String>,
+    /// 名字的比较写法和颜色；颜色为空 = 哪种颜色都算。
+    required_tags: Vec<(String, Option<TagColor>)>,
 }
 
-/// `files.tag_keys` 列的写法：每个标签的比较写法两边各包一个 `\x1f`，筛选按整段找，
-/// 「工作」不会命中「工作室」。没有标签时为空串。
-pub fn tag_keys_storage_value(tags: &[TagName]) -> String {
+/// `files.tag_keys` 列的写法：每个标签是「比较写法 `\x1e` 颜色」，前后各一个 `\x1f`，筛选按整段找：
+/// 「工作」不会命中「工作室」；只给名字时找到 `\x1e` 为止，哪种颜色都算。名字里没有控制字符，
+/// 两个分隔符不会混。没有标签时为空串。
+pub fn tag_keys_storage_value(tags: &[Tag]) -> String {
     if tags.is_empty() {
         return String::new();
     }
     let mut value = String::from(TAG_KEY_SEPARATOR);
     for tag in tags {
-        value.push_str(&tag.key());
+        value.push_str(&tag_key_needle_body(&tag.name.key(), Some(tag.color)));
         value.push(TAG_KEY_SEPARATOR);
     }
     value
 }
 
+fn tag_key_needle_body(key: &str, color: Option<TagColor>) -> String {
+    match color {
+        Some(color) => format!("{key}{TAG_COLOR_SEPARATOR}{}", color.as_str()),
+        None => format!("{key}{TAG_COLOR_SEPARATOR}"),
+    }
+}
+
 const TAG_KEY_SEPARATOR: char = '\u{1f}';
+const TAG_COLOR_SEPARATOR: char = '\u{1e}';
 
 impl SearchFilters {
     /// 精确类型去别名，“某类型及其子类”展开成库里的全部子类。
@@ -59,14 +69,14 @@ impl SearchFilters {
             kinds: Vec::new(),
             mime_types: Vec::new(),
             mime_prefixes: Vec::new(),
-            required_tag_keys: self
+            required_tags: self
                 .required_tags
                 .iter()
-                .map(|name| tag_key(name.trim()))
+                .map(|filter| (tag_key(filter.name.trim()), filter.color))
                 .collect(),
         };
-        resolved.required_tag_keys.sort();
-        resolved.required_tag_keys.dedup();
+        resolved.required_tags.sort();
+        resolved.required_tags.dedup();
         for rule in &self.entry_type_rules {
             match rule {
                 SearchEntryTypeRule::Kind(kind) => resolved.kinds.push(*kind),
@@ -96,7 +106,7 @@ impl ResolvedFilters<'_> {
 
     /// 有标签条件：判断前要先读条目的标签。
     pub fn needs_tags(&self) -> bool {
-        !self.required_tag_keys.is_empty()
+        !self.required_tags.is_empty()
     }
 
     pub fn matches(&self, entry: &EntryFacts<'_>) -> bool {
@@ -109,10 +119,12 @@ impl ResolvedFilters<'_> {
             && self.tags_match(entry.tags)
     }
 
-    fn tags_match(&self, tags: &[TagName]) -> bool {
-        self.required_tag_keys
-            .iter()
-            .all(|required| tags.iter().any(|tag| tag.key() == *required))
+    fn tags_match(&self, tags: &[Tag]) -> bool {
+        self.required_tags.iter().all(|(key, color)| {
+            tags.iter().any(|tag| {
+                tag.name.key() == *key && color.is_none_or(|color| tag.color == color)
+            })
+        })
     }
 
     fn type_matches(&self, entry: &EntryFacts<'_>) -> bool {
@@ -143,15 +155,17 @@ impl ResolvedFilters<'_> {
 
     /// `f.tags <> ''` 原样写出：查询条件里有它，SQLite 才肯用只收带标签条目的部分索引。
     fn append_tags_sql(&self, sql: &mut String, values: &mut Vec<Value>) {
-        if self.required_tag_keys.is_empty() {
+        if self.required_tags.is_empty() {
             return;
         }
         sql.push_str(" AND f.tags <> ''");
-        for key in &self.required_tag_keys {
+        for (key, color) in &self.required_tags {
             sql.push_str(" AND instr(f.tag_keys, ?) > 0");
-            values.push(Value::Text(format!(
-                "{TAG_KEY_SEPARATOR}{key}{TAG_KEY_SEPARATOR}"
-            )));
+            let body = tag_key_needle_body(key, *color);
+            values.push(Value::Text(match color {
+                Some(_) => format!("{TAG_KEY_SEPARATOR}{body}{TAG_KEY_SEPARATOR}"),
+                None => format!("{TAG_KEY_SEPARATOR}{body}"),
+            }));
         }
     }
 

@@ -592,7 +592,7 @@ mod tests {
 
         let tags = entry.tags().expect("tags read together with stat");
         assert_eq!(
-            tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>(),
+            tags.iter().map(|tag| tag.name.as_str()).collect::<Vec<_>>(),
             ["work"]
         );
     }

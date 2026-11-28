@@ -8,7 +8,7 @@ use file_search::mime::{MimeDatabase, NameType};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{SearchExcludeRules, SearchIndexConfig};
-use file_core::TagName;
+use file_core::Tag;
 
 use crate::database::{
     wall_clock_ms, DirectorySignature, EntryStageProgress, FileSignature, IndexedEntryStageState,
@@ -81,7 +81,7 @@ struct ChangedFilePipelinePlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stage2MetadataShape {
     mime_type: Option<String>,
-    tags: Vec<TagName>,
+    tags: Vec<Tag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,7 +509,7 @@ fn directory_listing_row(path: &Path, metadata: &std::fs::Metadata) -> IndexedFi
 }
 
 /// 索引里记的标签。读不到（文件系统不支持、没权限）就当没有：索引只能记下能读到的。
-pub(crate) fn indexed_tags(path: &Path) -> Vec<TagName> {
+pub(crate) fn indexed_tags(path: &Path) -> Vec<Tag> {
     file_core::read_tags(path).unwrap_or_default()
 }
 

@@ -89,7 +89,7 @@ fn paths_a_client_changed_skip_settling_and_backoff() {
         while known_tags
             .borrow()
             .iter()
-            .map(|tag| tag.as_str())
+            .map(|tag| tag.name.as_str())
             .ne([name])
         {
             assert!(

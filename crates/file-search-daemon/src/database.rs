@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
-use file_core::TagName;
+use file_core::{Tag, TagColor, TagName};
 
 use crate::error::{SearchError, SearchResult};
 use crate::extractor::{DurableContentStageState, ExtractionStatus};
@@ -49,7 +49,7 @@ pub(crate) use scan::{
 };
 
 /// Bumped whenever the on-disk schema changes in a way that requires a migration.
-pub(crate) const SCHEMA_VERSION: i64 = 16;
+pub(crate) const SCHEMA_VERSION: i64 = 17;
 pub(super) const SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT: usize = 1_024;
 
 const WRITER_PAGE_CACHE_KIB: i64 = 2_048;
@@ -136,8 +136,8 @@ pub struct IndexedFile {
     pub inode: Option<u64>,
     pub mtime_ns: Option<i64>,
     pub ctime_ns: Option<i64>,
-    /// 文件扩展属性 `user.xdg.tags` 里的标签。
-    pub tags: Vec<TagName>,
+    /// 条目的标签（名字和颜色，见 `file_core::tags`）。
+    pub tags: Vec<Tag>,
 }
 
 #[derive(Debug)]
@@ -163,7 +163,7 @@ pub(crate) struct ObservedFileMetadata {
     pub accessed_ms: Option<i64>,
     pub created_ms: Option<i64>,
     pub mime_type: Option<String>,
-    pub tags: Vec<TagName>,
+    pub tags: Vec<Tag>,
 }
 
 struct QueryVisibleMetadataRow<'file> {
@@ -178,7 +178,7 @@ struct QueryVisibleMetadataRow<'file> {
     mime_type: Option<&'file str>,
     extraction_status: &'file ExtractionStatus,
     signature: FileSignature,
-    tags: &'file [TagName],
+    tags: &'file [Tag],
 }
 
 struct FulltextContentRow<'file> {
@@ -520,28 +520,33 @@ fn upsert_inaccessible_metadata(
     Ok(())
 }
 
-/// `files.tags` 列：名字原样用换行连起来（合法的标签名里没有控制字符）；没有标签是空串，
-/// NULL 只留给升级前入库、还没读过标签的行。
-fn tags_storage_value(tags: &[TagName]) -> String {
+/// `files.tags` 列：一行一个「名字\t颜色」（合法的标签名里没有控制字符）；没有标签是空串，
+/// NULL 只留给还没读过标签的行（升级上来的）。
+fn tags_storage_value(tags: &[Tag]) -> String {
     tags.iter()
-        .map(TagName::as_str)
+        .map(|tag| format!("{}\t{}", tag.name.as_str(), tag.color.as_str()))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn tags_from_storage(value: &str) -> Vec<String> {
+fn tags_from_storage(value: &str) -> Vec<Tag> {
     value
         .split('\n')
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+        .filter_map(|line| {
+            let (name, color) = line.split_once('\t')?;
+            Some(Tag {
+                name: TagName::parse(name).ok()?,
+                color: TagColor::parse(color)?,
+            })
+        })
         .collect()
 }
 
 impl SearchDatabase {
-    /// 索引里出现过的全部标签名，按比较写法排好；同一个标签不同大小写留按字节最小的那种写法
-    /// （不随扫描顺序变，集合没变就不会误报变化）。只扫带标签的行（部分索引），每次提交后都要跑，
-    /// 不能随索引大小变慢。
-    pub(crate) fn known_tags(&self) -> SearchResult<Vec<String>> {
+    /// 索引里出现过的全部标签（名字 + 颜色），按名字的比较写法再按颜色排好；同名同色不同大小写
+    /// 留按字节最小的那种写法（不随扫描顺序变，集合没变就不会误报变化）。只扫带标签的行（部分
+    /// 索引），每次提交后都要跑，不能随索引大小变慢。
+    pub(crate) fn known_tags(&self) -> SearchResult<Vec<Tag>> {
         let mut statement = self.connection.prepare_cached(
             "SELECT tags FROM files INDEXED BY files_tagged
              WHERE tags <> '' AND tombstoned = 0 AND observation_state = 'observable'",
@@ -550,12 +555,12 @@ impl SearchDatabase {
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let value: String = row.get(0)?;
-            for name in tags_from_storage(&value) {
+            for tag in tags_from_storage(&value) {
                 let spelling = by_key
-                    .entry(file_core::tag_key(&name))
-                    .or_insert_with(|| name.clone());
-                if name < *spelling {
-                    *spelling = name;
+                    .entry(tag.identity())
+                    .or_insert_with(|| tag.clone());
+                if tag.name < spelling.name {
+                    *spelling = tag;
                 }
             }
         }

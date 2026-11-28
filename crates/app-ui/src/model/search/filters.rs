@@ -3,7 +3,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone};
 use file_search::{
     normalize_extension_tokens, normalize_size_range, FilterInputError, MimePattern,
     SearchEntryTypeRule, SearchFileKind, SearchFilters, SearchMatchMode, SearchTextScope,
-    SizeRange, TimeRange,
+    SizeRange, TagFilter, TimeRange,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,7 +233,7 @@ pub(crate) struct SearchFilterPresetState {
     pub(crate) custom_size_min: String,
     pub(crate) custom_size_max: String,
     /// 都要有的标签（筛选栏的标签按钮、`标签:`、侧栏的标签）。
-    pub(crate) required_tags: Vec<String>,
+    pub(crate) required_tags: Vec<TagFilter>,
 }
 
 impl Default for SearchFilterPresetState {
@@ -311,18 +311,18 @@ impl SearchFilterPresetState {
         self == &Self::default()
     }
 
-    pub(crate) fn requires_tag(&self, tag: &file_core::TagName) -> bool {
+    pub(crate) fn requires_tag(&self, tag: &TagFilter) -> bool {
         self.required_tags
             .iter()
-            .any(|required| file_core::tag_key(required) == tag.key())
+            .any(|required| same_tag_filter(required, tag))
     }
 
-    pub(crate) fn toggle_required_tag(&mut self, tag: &file_core::TagName) {
-        if self.requires_tag(tag) {
+    pub(crate) fn toggle_required_tag(&mut self, tag: TagFilter) {
+        if self.requires_tag(&tag) {
             self.required_tags
-                .retain(|required| file_core::tag_key(required) != tag.key());
+                .retain(|required| !same_tag_filter(required, &tag));
         } else {
-            self.required_tags.push(tag.as_str().to_owned());
+            self.required_tags.push(tag);
         }
     }
 
@@ -364,6 +364,11 @@ impl SearchFilterPresetState {
             required_tags: self.required_tags.clone(),
         })
     }
+}
+
+/// 名字不分大小写；颜色要一样（「任何颜色」和「红色」是两个筛选）。
+pub(crate) fn same_tag_filter(left: &TagFilter, right: &TagFilter) -> bool {
+    left.color == right.color && file_core::tag_key(&left.name) == file_core::tag_key(&right.name)
 }
 
 fn filter_input_error_message(error: FilterInputError) -> String {
@@ -824,7 +829,10 @@ mod tests {
         presets.date_preset = SearchDatePreset::Today;
         assert!(!presets.searches_without_terms());
 
-        presets.required_tags = vec!["工作".to_owned()];
+        presets.required_tags = vec![TagFilter {
+            name: "工作".to_owned(),
+            color: None,
+        }];
         assert!(presets.searches_without_terms());
     }
 }

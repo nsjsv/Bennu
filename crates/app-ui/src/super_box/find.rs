@@ -124,10 +124,15 @@ pub(crate) fn read_find_query(text: &str) -> Result<FindQuery, String> {
             // 几个标签都要有：`标签:工作,发票`。
             FilterKey::Tag => {
                 for part in value.split([',', '，']).filter(|part| !part.is_empty()) {
-                    let tag = file_core::TagName::parse(part)
+                    let name = file_core::TagName::parse(part)
                         .map_err(crate::app::tags::tag_name_error_text)?;
+                    // 只写了名字：哪种颜色的都算。
+                    let tag = file_search::TagFilter {
+                        name: name.as_str().to_owned(),
+                        color: None,
+                    };
                     if !filters.requires_tag(&tag) {
-                        filters.toggle_required_tag(&tag);
+                        filters.toggle_required_tag(tag);
                     }
                 }
             }

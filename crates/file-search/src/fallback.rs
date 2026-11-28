@@ -163,10 +163,7 @@ pub fn search_directory_fallback(
             continue;
         }
         let tags = filter_tags
-            .unwrap_or_else(|| file_core::read_tags(entry.path()).unwrap_or_default())
-            .iter()
-            .map(|tag| tag.as_str().to_owned())
-            .collect();
+            .unwrap_or_else(|| file_core::read_tags(entry.path()).unwrap_or_default());
 
         batch.push(SearchHit {
             path: entry.path().to_path_buf(),
@@ -253,7 +250,16 @@ mod tests {
         fs::write(content.path().join("plain.txt"), "y").unwrap();
         fs::create_dir(&folder).unwrap();
         xattr::set(&invoice, file_core::TAGS_ATTRIBUTE, "工作,发票".as_bytes()).unwrap();
+        xattr::set(&invoice, file_core::TAG_COLORS_ATTRIBUTE, "工作\tred".as_bytes()).unwrap();
         xattr::set(&folder, file_core::TAGS_ATTRIBUTE, "工作".as_bytes()).unwrap();
+        let filter = |name: &str, color| crate::TagFilter {
+            name: name.to_owned(),
+            color,
+        };
+        let tag = |name: &str, color| file_core::Tag {
+            name: file_core::TagName::parse(name).unwrap(),
+            color,
+        };
         let run = |query: &SearchQuery| {
             let mut hits = Vec::new();
             search_directory_fallback(
@@ -268,9 +274,11 @@ mod tests {
             hits
         };
         let mut work = directory_query(content.path().to_path_buf(), "");
-        work.filters.required_tags = vec!["工作".to_owned()];
+        work.filters.required_tags = vec![filter("工作", None)];
         let mut both = work.clone();
-        both.filters.required_tags.push("发票".to_owned());
+        both.filters.required_tags.push(filter("发票", None));
+        let mut red_work = work.clone();
+        red_work.filters.required_tags = vec![filter("工作", Some(file_core::TagColor::Red))];
 
         let work_hits = run(&work);
         assert_eq!(
@@ -280,11 +288,17 @@ mod tests {
                 .collect::<Vec<_>>(),
             [folder, invoice.clone()]
         );
+        let tagged = [
+            tag("工作", file_core::TagColor::Red),
+            tag("发票", file_core::TagColor::Gray),
+        ];
         let both_hits = run(&both);
         assert_eq!(both_hits.len(), 1);
-        assert_eq!(both_hits[0].tags, ["工作", "发票"]);
+        assert_eq!(both_hits[0].tags, tagged);
+        let red_hits = run(&red_work);
+        assert_eq!(red_hits.len(), 1, "the folder's 工作 is gray");
         let by_name = run(&directory_query(content.path().to_path_buf(), "invoice"));
-        assert_eq!(by_name[0].tags, ["工作", "发票"]);
+        assert_eq!(by_name[0].tags, tagged);
     }
 
     #[test]

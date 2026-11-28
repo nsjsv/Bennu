@@ -534,10 +534,7 @@ fn column_entry_row<'a>(
             .git_mark(entry)
             .map(|mark| crate::git_marks::git_mark_view(mark, geometry.text_size)),
     )
-    .push(crate::tags::tag_dots(
-        entry,
-        &browser.user_config().tag_colors,
-    ))
+    .push(crate::tags::tag_dots(entry))
     .push(trailing)
     .spacing(geometry.entry_spacing)
     .align_y(Alignment::Center);

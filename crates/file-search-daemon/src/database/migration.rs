@@ -121,6 +121,19 @@ impl SearchDatabase {
         if current < 16 {
             self.add_tag_columns()?;
         }
+        if current < 17 {
+            self.reread_tagged_rows()?;
+        }
+        Ok(())
+    }
+
+    /// schema 17：标签带上了颜色（文件上另存在 `user.bennu.tag_colors`）。带标签的行标成还没读过，
+    /// 走 schema 16 那条路：启动核对只补读这些文件、文件夹的标签，不重读正文；没标签的行不动。
+    fn reread_tagged_rows(&self) -> SearchResult<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute_batch("UPDATE files SET tags = NULL, tag_keys = '' WHERE tags <> '';")?;
+        transaction.pragma_update(None, "user_version", 17)?;
+        transaction.commit()?;
         Ok(())
     }
 

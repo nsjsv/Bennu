@@ -2,7 +2,7 @@ use crate::archive_extraction::is_supported_archive_path;
 use crate::directory_metadata::DirectoryMetadataState;
 use crate::entry_record::EntryRecord;
 use crate::media::MediaByName;
-use crate::tags::TagName;
+use crate::tags::Tag;
 use crate::type_family::TypeFamily;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -308,12 +308,12 @@ impl DirectoryEntry {
     }
 
     /// 读到的标签；还没读是 None（见 [`read_entry_tags`]）。
-    pub fn tags(&self) -> Option<&[TagName]> {
+    pub fn tags(&self) -> Option<&[Tag]> {
         self.record.tags()
     }
 
     /// 换上已知的标签（刚写进去的、索引给的）。只换自己这个句柄。
-    pub fn with_tags(&self, tags: Vec<TagName>) -> Self {
+    pub fn with_tags(&self, tags: Vec<Tag>) -> Self {
         Self {
             record: Arc::new(self.record.with_tags(tags)),
             discovery_index: self.discovery_index,

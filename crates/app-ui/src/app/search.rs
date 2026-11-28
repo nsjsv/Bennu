@@ -232,7 +232,7 @@ impl FileBrowser {
         self.restart_active_search()
     }
 
-    pub(super) fn toggle_search_tag(&mut self, tag: &file_core::TagName) -> Task<Message> {
+    pub(super) fn toggle_search_tag(&mut self, tag: file_search::TagFilter) -> Task<Message> {
         let Some(workspace) = self.active_search_mut() else {
             return Task::none();
         };

@@ -716,7 +716,13 @@ fn a_tag_alone_asks_the_index_but_a_type_alone_asks_for_words() {
     else {
         panic!("a tag alone asks the index");
     };
-    assert_eq!(query.search_filters.required_tags, ["工作"]);
+    assert_eq!(
+        query.search_filters.required_tags,
+        [file_search::TagFilter {
+            name: "工作".to_owned(),
+            color: None,
+        }]
+    );
 
     assert!(super_box
         .set_input("type:images".to_owned(), &context)

@@ -72,7 +72,7 @@ pub(crate) struct SettledFile {
     accessed: Option<SystemTime>,
     created: Option<SystemTime>,
     /// 查询里可能有 `标签:`；比对在界面线程上，不能那时再读盘。
-    tags: Vec<file_core::TagName>,
+    tags: Vec<file_core::Tag>,
 }
 
 impl FileBrowser {

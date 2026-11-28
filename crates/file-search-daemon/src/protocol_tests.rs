@@ -858,8 +858,12 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
     let temporary_directory = tempfile::tempdir().unwrap();
     let socket_path = temporary_directory.path().join("search.sock");
     let bound_socket = BoundSearchSocket::bind(socket_path.clone()).unwrap();
+    let tag = |name: &str| file_core::Tag {
+        name: file_core::TagName::parse(name).unwrap(),
+        color: file_core::TagColor::Gray,
+    };
     let (publisher, known_tags) =
-        tokio::sync::watch::channel(crate::writer::KnownTags::from(vec!["工作".to_owned()]));
+        tokio::sync::watch::channel(crate::writer::KnownTags::from(vec![tag("工作")]));
     let server = tokio::spawn(serve_bound_search_socket(
         bound_socket,
         Arc::new(TaggedSearchService { known_tags }),
@@ -872,7 +876,7 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
         let mut watcher = file_search::KnownTagsWatch::connect(&socket_path)
             .await
             .unwrap();
-        assert_eq!(watcher.next().await.unwrap(), ["工作"]);
+        assert_eq!(watcher.next().await.unwrap(), [tag("工作")]);
         watchers.push(watcher);
     }
     assert!(
@@ -882,9 +886,9 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
             .is_ok()
     );
 
-    publisher.send_replace(vec!["发票".to_owned(), "工作".to_owned()].into());
+    publisher.send_replace(vec![tag("发票"), tag("工作")].into());
     for watcher in &mut watchers {
-        assert_eq!(watcher.next().await.unwrap(), ["发票", "工作"]);
+        assert_eq!(watcher.next().await.unwrap(), [tag("发票"), tag("工作")]);
     }
 
     server.abort();

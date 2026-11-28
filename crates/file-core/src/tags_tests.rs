@@ -6,12 +6,46 @@ fn tag(name: &str) -> TagName {
     TagName::parse(name).unwrap()
 }
 
-fn names(tags: &[TagName]) -> Vec<&str> {
-    tags.iter().map(TagName::as_str).collect()
+fn gray(name: &str) -> Tag {
+    colored(name, TagColor::Gray)
+}
+
+fn colored(name: &str, color: TagColor) -> Tag {
+    Tag {
+        name: tag(name),
+        color,
+    }
+}
+
+fn names(tags: &[Tag]) -> Vec<&str> {
+    tags.iter().map(|tag| tag.name.as_str()).collect()
 }
 
 fn raw_value(path: &Path) -> Option<Vec<u8>> {
     xattr::get(path, TAGS_ATTRIBUTE).unwrap()
+}
+
+fn raw_colors(path: &Path) -> Option<String> {
+    xattr::get(path, TAG_COLORS_ATTRIBUTE)
+        .unwrap()
+        .map(|bytes| String::from_utf8(bytes).unwrap())
+}
+
+fn file_with(names: &[u8], colors: Option<&str>) -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("file.txt");
+    fs::write(&path, b"x").unwrap();
+    if !names.is_empty() {
+        xattr::set(&path, TAGS_ATTRIBUTE, names).unwrap();
+    }
+    if let Some(colors) = colors {
+        xattr::set(&path, TAG_COLORS_ATTRIBUTE, colors.as_bytes()).unwrap();
+    }
+    (directory, path)
+}
+
+fn change(path: &Path, edits: &[TagEdit]) -> TagChangeReport {
+    change_tags(std::slice::from_ref(&path.to_path_buf()), edits)
 }
 
 #[test]
@@ -30,29 +64,112 @@ fn tag_names_are_trimmed_and_reject_separators_and_control_characters() {
 #[test]
 fn values_written_by_other_programs_are_split_trimmed_and_deduplicated() {
     let value = TagsValue::parse(b" Work, home,,work ,");
-    assert_eq!(names(&value.tags), ["Work", "home"]);
+    let read = value.tags.iter().map(TagName::as_str).collect::<Vec<_>>();
+    assert_eq!(read, ["Work", "home"]);
     assert!(value.foreign.is_empty());
 }
 
 #[test]
 fn items_we_cannot_read_survive_a_rewrite() {
-    let mut value = TagsValue::parse(b"a,\x01odd,\xff\xfe");
-    assert_eq!(names(&value.tags), ["a"]);
-    value.apply(&TagChange {
-        add: vec![tag("b")],
-        remove: vec![tag("a")],
-    });
-    assert_eq!(value.format().unwrap(), b"b,\x01odd,\xff\xfe");
+    let (_directory, path) = file_with(b"a,\x01odd,\xff\xfe", None);
+    change(
+        &path,
+        &[TagEdit::Remove(gray("a")), TagEdit::Add(gray("b"))],
+    );
+    assert_eq!(raw_value(&path).unwrap(), b"b,\x01odd,\xff\xfe");
 }
 
 #[test]
 fn adding_and_removing_compare_names_without_case() {
-    let mut value = TagsValue::parse(b"Work,home");
-    value.apply(&TagChange {
-        add: vec![tag("WORK"), tag("new")],
-        remove: vec![tag("HOME")],
-    });
-    assert_eq!(names(&value.tags), ["Work", "new"]);
+    let (_directory, path) = file_with(b"Work,home", None);
+    change(
+        &path,
+        &[
+            TagEdit::Add(gray("WORK")),
+            TagEdit::Add(gray("new")),
+            TagEdit::Remove(gray("HOME")),
+        ],
+    );
+    assert_eq!(names(&read_tags(&path).unwrap()), ["Work", "new"]);
+}
+
+/// 别的程序只写名字：读出来是灰色；颜色属性里名字已经不在的行、写错的行不认。
+#[test]
+fn tags_without_a_recorded_color_are_gray() {
+    let (_directory, path) = file_with(b"from-elsewhere,Work", Some("work\tblue\ngone\tred\nbad"));
+    assert_eq!(
+        read_tags(&path).unwrap(),
+        [gray("from-elsewhere"), colored("Work", TagColor::Blue)]
+    );
+}
+
+/// 一个文件上同一个名字只有一种颜色：加蓝的就把红的换掉；名字属性不动，别的程序看不出变化。
+#[test]
+fn adding_a_name_in_another_color_recolors_it_on_that_file() {
+    let (_directory, path) = file_with(b"work,home", Some("work\tred"));
+
+    let report = change(&path, &[TagEdit::Add(colored("work", TagColor::Blue))]);
+
+    assert_eq!(
+        report.changed[0].1,
+        [colored("work", TagColor::Blue), gray("home")]
+    );
+    assert_eq!(raw_value(&path).unwrap(), b"work,home");
+    assert_eq!(raw_colors(&path).unwrap(), "work\tblue");
+}
+
+/// 去掉要名字和颜色都对上：去蓝「work」不碰红的。全灰时没有颜色属性。
+#[test]
+fn removing_needs_the_same_color_and_gray_tags_store_no_color() {
+    let (_directory, path) = file_with(b"work,home", Some("work\tred"));
+
+    assert_eq!(
+        change(&path, &[TagEdit::Remove(colored("work", TagColor::Blue))]),
+        TagChangeReport::default()
+    );
+    change(&path, &[TagEdit::Remove(colored("WORK", TagColor::Red))]);
+
+    assert_eq!(read_tags(&path).unwrap(), [gray("home")]);
+    assert_eq!(raw_colors(&path), None);
+}
+
+/// 只在一部分文件上的标签换颜色：带着的换，没带的不多出来，同名别的颜色不动。
+#[test]
+fn recoloring_changes_only_files_that_carry_that_tag() {
+    let mut red_work = vec![colored("work", TagColor::Red), gray("home")];
+    let mut blue_work = vec![colored("work", TagColor::Blue)];
+    let mut plain = vec![gray("home")];
+    let edits = [TagEdit::Recolor(
+        colored("WORK", TagColor::Red),
+        TagColor::Green,
+    )];
+
+    for tags in [&mut red_work, &mut blue_work, &mut plain] {
+        apply_tag_edits(tags, &edits);
+    }
+
+    assert_eq!(red_work, [colored("work", TagColor::Green), gray("home")]);
+    assert_eq!(blue_work, [colored("work", TagColor::Blue)]);
+    assert_eq!(plain, [gray("home")]);
+}
+
+/// 一串编辑按顺序作用：先去后加还在，先加后去就没了。
+#[test]
+fn edits_apply_in_order() {
+    let red = colored("work", TagColor::Red);
+    let mut readded = vec![red.clone()];
+    apply_tag_edits(
+        &mut readded,
+        &[TagEdit::Remove(red.clone()), TagEdit::Add(red.clone())],
+    );
+    let mut dropped = Vec::new();
+    apply_tag_edits(
+        &mut dropped,
+        &[TagEdit::Add(red.clone()), TagEdit::Remove(red.clone())],
+    );
+
+    assert_eq!(readded, [red]);
+    assert_eq!(dropped, []);
 }
 
 #[test]
@@ -70,18 +187,13 @@ fn changes_are_written_to_the_shared_attribute_and_read_back() {
     fs::write(&path, b"x").unwrap();
     xattr::set(&path, TAGS_ATTRIBUTE, b"from-elsewhere").unwrap();
 
-    let report = change_tags(
-        std::slice::from_ref(&path),
-        &TagChange {
-            add: vec![tag("工作")],
-            remove: Vec::new(),
-        },
-    );
+    let report = change(&path, &[TagEdit::Add(colored("工作", TagColor::Red))]);
 
     assert!(report.failed.is_empty());
     assert_eq!(report.changed.len(), 1);
     assert_eq!(names(&report.changed[0].1), ["from-elsewhere", "工作"]);
     assert_eq!(raw_value(&path).unwrap(), "from-elsewhere,工作".as_bytes());
+    assert_eq!(raw_colors(&path).unwrap(), "工作\tred");
     assert_eq!(
         names(&read_tags(&path).unwrap()),
         ["from-elsewhere", "工作"]
@@ -95,13 +207,7 @@ fn removing_the_last_tag_deletes_the_attribute() {
     fs::write(&path, b"x").unwrap();
     xattr::set(&path, TAGS_ATTRIBUTE, b"only").unwrap();
 
-    let report = change_tags(
-        std::slice::from_ref(&path),
-        &TagChange {
-            add: Vec::new(),
-            remove: vec![tag("ONLY")],
-        },
-    );
+    let report = change(&path, &[TagEdit::Remove(gray("ONLY"))]);
 
     assert_eq!(report.changed, vec![(path.clone(), Vec::new())]);
     assert_eq!(raw_value(&path), None);
@@ -114,12 +220,9 @@ fn a_change_that_alters_nothing_does_not_write() {
     fs::write(&path, b"x").unwrap();
     xattr::set(&path, TAGS_ATTRIBUTE, b"a").unwrap();
 
-    let report = change_tags(
-        std::slice::from_ref(&path),
-        &TagChange {
-            add: vec![tag("A")],
-            remove: vec![tag("missing")],
-        },
+    let report = change(
+        &path,
+        &[TagEdit::Add(gray("A")), TagEdit::Remove(gray("missing"))],
     );
 
     assert_eq!(report, TagChangeReport::default());
@@ -133,13 +236,7 @@ fn symlinks_carry_the_tags_of_their_target() {
     fs::write(&target, b"x").unwrap();
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    let report = change_tags(
-        std::slice::from_ref(&link),
-        &TagChange {
-            add: vec![tag("linked")],
-            remove: Vec::new(),
-        },
-    );
+    let report = change(&link, &[TagEdit::Add(gray("linked"))]);
 
     assert!(report.failed.is_empty());
     assert_eq!(names(&read_tags(&target).unwrap()), ["linked"]);
@@ -154,10 +251,7 @@ fn failures_are_reported_per_file_with_their_reason() {
 
     let report = change_tags(
         &[missing.clone(), present.clone()],
-        &TagChange {
-            add: vec![tag("a")],
-            remove: Vec::new(),
-        },
+        &[TagEdit::Add(gray("a"))],
     );
 
     assert_eq!(report.failed, vec![(missing, TagAccessError::Missing)]);
@@ -245,7 +339,7 @@ mod entries {
         entry.relocate(directory.path().join("b.txt"));
         assert_eq!(names(entry.tags().unwrap()), ["keep"]);
 
-        let retagged = original.with_tags(vec![tag("new")]);
+        let retagged = original.with_tags(vec![gray("new")]);
         assert_eq!(names(retagged.tags().unwrap()), ["new"]);
         assert_eq!(names(original.tags().unwrap()), ["keep"]);
         assert_ne!(retagged, original);

@@ -17,7 +17,7 @@ use crate::directory_metadata::{
     DirectoryMetadataUnavailable,
 };
 use crate::media::MediaByName;
-use crate::tags::TagName;
+use crate::tags::Tag;
 use crate::type_family::{name_types, NameTypes, TypeFamily};
 use crate::{DirectoryMetadataAvailability, EntryMetadata, FileKind};
 
@@ -30,7 +30,7 @@ pub(crate) type IdentityCell =
 /// 标签格子：空 = 还没读。读到没有标签不分配（大目录里绝大多数文件没有标签），有就装箱，
 /// 让格子只占 16 字节。读不到（存不了标签的盘、没权限）按没有记：显示上两者一样，改标签时另读、
 /// 错误照实报。
-pub(crate) type TagsCell = OnceLock<Option<Box<Vec<TagName>>>>;
+pub(crate) type TagsCell = OnceLock<Option<Box<Vec<Tag>>>>;
 
 /// 现成条目（搜索命中、占位条目等）说拿不到信息时没有原因可写。
 const UNAVAILABLE_WITHOUT_REASON: &str = "metadata unavailable";
@@ -147,13 +147,13 @@ impl EntryRecord {
     }
 
     /// 同一个条目换上已知的标签（刚写进去的、索引给的）。
-    pub(crate) fn with_tags(&self, tags: Vec<TagName>) -> Self {
+    pub(crate) fn with_tags(&self, tags: Vec<Tag>) -> Self {
         let mut tagged = self.renamed_to(self.path.clone(), self.name().to_os_string());
         tagged.tags = OnceLock::from(boxed_tags(tags));
         tagged
     }
 
-    pub(crate) fn tags(&self) -> Option<&[TagName]> {
+    pub(crate) fn tags(&self) -> Option<&[Tag]> {
         self.tags
             .get()
             .map(|tags| tags.as_deref().map_or(&[][..], Vec::as_slice))
@@ -238,9 +238,9 @@ impl EntryRecord {
     }
 }
 
-// 装箱的 Vec 是细指针，格子才是 16 字节；`Box<[TagName]>` 是胖指针，每条多 8 字节。
+// 装箱的 Vec 是细指针，格子才是 16 字节；`Box<[Tag]>` 是胖指针，每条多 8 字节。
 #[allow(clippy::box_collection)]
-pub(crate) fn boxed_tags(tags: Vec<TagName>) -> Option<Box<Vec<TagName>>> {
+pub(crate) fn boxed_tags(tags: Vec<Tag>) -> Option<Box<Vec<Tag>>> {
     (!tags.is_empty()).then(|| Box::new(tags))
 }
 

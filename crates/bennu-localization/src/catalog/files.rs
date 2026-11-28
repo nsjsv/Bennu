@@ -271,6 +271,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Purple", "紫色"),
     ("Gray", "灰色"),
+    ("Any color", "任何颜色"),
     ("Reading tags...", "正在读取标签..."),
     ("This location can't store tags", "这个位置存不了标签"),
     ("Edit Tags...", "编辑标签..."),

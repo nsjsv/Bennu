@@ -602,7 +602,7 @@ pub(crate) enum Message {
     SearchFilterPicked(SearchFilterPick),
     SearchEntryTypeToggled(SearchEntryTypePreset),
     /// 筛选栏「标签」里勾或取消一个标签（都要有）。
-    SearchTagToggled(file_core::TagName),
+    SearchTagToggled(file_search::TagFilter),
     SearchRegexToggled,
     SearchCustomExtensionsChanged(String),
     SearchDateFieldSelected(SearchDateField),
@@ -991,7 +991,6 @@ pub(crate) enum ContextMenuState {
     NetworkConnection(SidebarNetworkConnectionContextMenuState),
     UnsavedNetworkLocation(UnsavedNetworkLocationMenuState),
     SmartFolder(SmartFolderContextMenuState),
-    SidebarTag(SidebarTagContextMenuState),
     RightDock(RightDockMenuState),
     Terminal(TerminalMenuState),
     FileOperation(FileOperationMenuState),
@@ -1047,7 +1046,6 @@ impl ContextMenuState {
             Self::NetworkConnection(menu) => menu.position,
             Self::UnsavedNetworkLocation(menu) => menu.position,
             Self::SmartFolder(menu) => menu.position,
-            Self::SidebarTag(menu) => menu.position,
             Self::RightDock(menu) => menu.position,
             Self::Terminal(menu) => menu.position,
             Self::FileOperation(menu) => menu.position,
@@ -1063,7 +1061,6 @@ impl ContextMenuState {
             Self::SidebarDevice(_) => None,
             Self::NetworkConnection(_) | Self::UnsavedNetworkLocation(_) => None,
             Self::SmartFolder(_)
-            | Self::SidebarTag(_)
             | Self::RightDock(_)
             | Self::Terminal(_)
             | Self::FileOperation(_) => None,
@@ -1190,13 +1187,6 @@ pub(crate) struct UnsavedNetworkLocationMenuState {
 #[derive(Debug, Clone)]
 pub(crate) struct SmartFolderContextMenuState {
     pub(crate) query: String,
-    pub(crate) position: Point,
-}
-
-/// 侧栏一个标签的右键菜单：选颜色。
-#[derive(Debug, Clone)]
-pub(crate) struct SidebarTagContextMenuState {
-    pub(crate) tag: file_core::TagName,
     pub(crate) position: Point,
 }
 

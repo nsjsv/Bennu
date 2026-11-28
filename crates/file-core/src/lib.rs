@@ -108,11 +108,11 @@ pub use ops::{
     LeftoverEntry, RestoredGatheredEntries, SymbolicLinkRequest,
 };
 pub use ops::{
-    CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
-};
-pub use ops::{
     move_path_with_options, SpaceShortage, TransferOperation, TransferRequest,
     TransferStrategyEngine, TransferSurvey, TransferTally,
+};
+pub use ops::{
+    CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
 };
 pub use scan::{
     discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,
@@ -120,12 +120,12 @@ pub use scan::{
     DirectoryScanBatch, FileError, ScanOptions, ScanWarning,
 };
 pub use sort::{
-    compare_entries, compare_names, discovered_sort_is_ready, sort_discovered_entry_indices, sort_entries,
-    SortDirection, SortField,
+    compare_entries, compare_names, discovered_sort_is_ready, sort_discovered_entry_indices,
+    sort_entries, SortDirection, SortField,
 };
 pub use tags::{
-    change_tags, read_tags, tag_key, TagAccessError, TagChange, TagChangeReport, TagName,
-    TagNameError, TAGS_ATTRIBUTE,
+    apply_tag_edits, change_tags, read_tags, tag_key, Tag, TagAccessError, TagChangeReport,
+    TagColor, TagEdit, TagName, TagNameError, TAGS_ATTRIBUTE, TAG_COLORS_ATTRIBUTE,
 };
 pub use transfer_conflict::{
     check_transfer_conflicts, claim_keep_both_targets, is_transfer_target_available,

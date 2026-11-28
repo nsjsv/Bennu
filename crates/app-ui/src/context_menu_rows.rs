@@ -20,8 +20,8 @@ use crate::model::{
     FilePropertiesMessage, Message,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
-use crate::tags::TagColor;
 use bennu_theme::icons::IconSymbol;
+use file_core::TagColor;
 
 /// 菜单里的几段。段跟着每一项走，不按位置写死：用户在设置里调了顺序，
 /// 同一段的项挨在一起就合成一段，被拆开了就各自成段。
@@ -411,7 +411,7 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
                 .take(MENU_TAG_LIMIT)
                 .map(|tag| MenuRow {
                     icon: None,
-                    label: tag.as_str().to_owned(),
+                    label: tag.name.as_str().to_owned(),
                     section: MenuSection::Properties,
                     shortcut: None,
                     mark: match read.presence(tag) {
@@ -419,7 +419,7 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
                         TagPresence::Some => RowMark::Mixed,
                         TagPresence::None => RowMark::None,
                     },
-                    dot: Some(tags.colors.color_of(tag)),
+                    dot: Some(tag.color),
                     kind: MenuRowKind::Action(Message::Tags(TagMessage::MenuTagToggled(
                         tag.clone(),
                     ))),

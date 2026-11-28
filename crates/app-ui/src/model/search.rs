@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 mod filters;
 pub(crate) use filters::{
-    SearchDateField, SearchDatePreset, SearchEntryTypePreset, SearchFilterPresetState,
-    SearchSizePreset,
+    same_tag_filter, SearchDateField, SearchDatePreset, SearchEntryTypePreset,
+    SearchFilterPresetState, SearchSizePreset,
 };
 mod history;
 pub(crate) use history::{InputHistory, SearchHistory};

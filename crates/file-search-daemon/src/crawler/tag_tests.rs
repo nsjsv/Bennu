@@ -10,7 +10,7 @@ use tempfile::tempdir;
 use crate::database::SearchDatabase;
 use crate::model::{SearchEntryTypeRule, SearchFileKind, SearchQuery};
 use crate::query_state::QueryState;
-use file_core::TAGS_ATTRIBUTE;
+use file_core::{Tag, TagColor, TAGS_ATTRIBUTE, TAG_COLORS_ATTRIBUTE};
 
 use super::tests::{config_for, writer_in};
 use super::SearchIndexer;
@@ -23,14 +23,29 @@ fn search(db_dir: &tempfile::TempDir, query: &SearchQuery) -> Vec<crate::model::
         .hits
 }
 
+/// 只给名字：哪种颜色都算。
 fn tagged(terms: &str, tags: &[&str]) -> SearchQuery {
     let mut query = SearchQuery::global(1, terms);
-    query.filters.required_tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    query.filters.required_tags = tags
+        .iter()
+        .map(|tag| crate::model::TagFilter {
+            name: (*tag).to_owned(),
+            color: None,
+        })
+        .collect();
     query
 }
 
 fn tag(path: &Path, value: &str) {
     xattr::set(path, TAGS_ATTRIBUTE, value.as_bytes()).unwrap();
+}
+
+fn color(path: &Path, value: &str) {
+    xattr::set(path, TAG_COLORS_ATTRIBUTE, value.as_bytes()).unwrap();
+}
+
+fn names(tags: &[Tag]) -> Vec<&str> {
+    tags.iter().map(|tag| tag.name.as_str()).collect()
 }
 
 #[tokio::test]
@@ -117,7 +132,7 @@ async fn tags_of_files_and_folders_are_indexed_and_returned_with_hits() {
         work.iter().map(|hit| hit.path.clone()).collect::<Vec<_>>(),
         [folder.clone(), invoice.clone()]
     );
-    assert_eq!(work[1].tags, ["工作", "发票"]);
+    assert_eq!(names(&work[1].tags), ["工作", "发票"]);
     let both = search(&db_dir, &tagged("", &["工作", "发票"]));
     assert_eq!(both.len(), 1);
     assert_eq!(both[0].path, invoice);
@@ -230,7 +245,7 @@ async fn known_tags_change_only_when_the_set_of_names_changes() {
     let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
     indexer.rebuild().await.unwrap();
     let mut known = writer.known_tags();
-    assert_eq!(&**known.borrow_and_update(), ["home", "Work"]);
+    assert_eq!(names(&known.borrow_and_update()), ["home", "Work"]);
 
     // 同一个标签换个大小写写在另一个文件上：集合没变，不通知。
     tag(&second, "work");
@@ -240,5 +255,78 @@ async fn known_tags_change_only_when_the_set_of_names_changes() {
     tag(&second, "travel");
     indexer.rebuild_paths(vec![second]).await.unwrap();
     assert!(known.has_changed().unwrap());
-    assert_eq!(&**known.borrow_and_update(), ["home", "travel", "Work"]);
+    assert_eq!(names(&known.borrow_and_update()), ["home", "travel", "Work"]);
+}
+
+/// 同名不同色是两个标签：已知标签各一份；按名字找哪种颜色都出，带颜色只出同色的。
+#[tokio::test]
+async fn the_same_name_in_two_colors_is_two_tags() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let red = content.path().join("red.txt");
+    let plain = content.path().join("plain.txt");
+    fs::write(&red, "x").unwrap();
+    fs::write(&plain, "y").unwrap();
+    tag(&red, "工作");
+    color(&red, "工作\tred");
+    tag(&plain, "工作");
+    let writer = writer_in(&db_dir);
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+
+    let known = writer.known_tags().borrow().to_vec();
+    assert_eq!(
+        known.iter().map(Tag::identity).collect::<Vec<_>>(),
+        [
+            ("工作".to_owned(), TagColor::Red),
+            ("工作".to_owned(), TagColor::Gray)
+        ]
+    );
+    assert_eq!(search(&db_dir, &tagged("", &["工作"])).len(), 2);
+    let mut red_only = tagged("", &[]);
+    red_only.filters.required_tags = vec![crate::model::TagFilter {
+        name: "工作".to_owned(),
+        color: Some(TagColor::Red),
+    }];
+    let hits = search(&db_dir, &red_only);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, red);
+    assert_eq!(hits[0].tags[0].color, TagColor::Red);
+}
+
+/// schema 16 的索引里标签没有颜色：升级时带标签的行重读（不读正文）后有了颜色，再启动什么都不写。
+#[tokio::test]
+async fn tags_indexed_without_colors_are_read_again_once() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let file = content.path().join("contract.txt");
+    fs::write(&file, "signed needle").unwrap();
+    tag(&file, "合同");
+    color(&file, "合同\tblue");
+    {
+        let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+        indexer.rebuild().await.unwrap();
+        indexer.writer().shutdown().unwrap();
+    }
+    let database_path = db_dir.path().join("search.sqlite");
+    Connection::open(&database_path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE files SET tags = '合同', tag_keys = char(31) || '合同' || char(31)
+                WHERE tags <> '';
+             PRAGMA user_version = 16;",
+        )
+        .unwrap();
+
+    let writer = Arc::new(crate::writer::IndexWriter::spawn(
+        SearchDatabase::open(&database_path).unwrap(),
+    ));
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    let upgraded = indexer.rebuild().await.unwrap();
+
+    assert_eq!(upgraded.content_reads, 0);
+    let hits = search(&db_dir, &tagged("needle", &["合同"]));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].tags[0].color, TagColor::Blue);
+    assert_eq!(indexer.rebuild().await.unwrap().database_mutations, 0);
 }

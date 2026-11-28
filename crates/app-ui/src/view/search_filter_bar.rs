@@ -2,7 +2,7 @@
 //! 当前值，改过的高亮；点开是下拉。末尾是结果数、提示图标、关闭。窗口窄时按钮折到下一行，
 //! 所有筛选始终看得见。
 
-use file_search::{SearchMatchMode, SearchTextScope};
+use file_search::{SearchMatchMode, SearchTextScope, TagFilter};
 use iced::widget::{button, container, row, Column, Row, Space};
 use iced::{Alignment, Element, Length};
 
@@ -10,12 +10,13 @@ use super::search_panel::tooltip_label;
 use super::{themed_icon, IconTone};
 use crate::app::FileBrowser;
 use crate::appearance::list_panel_style;
-use crate::model::search::SearchFilterPresetState;
+use crate::model::search::{same_tag_filter, SearchFilterPresetState};
 use crate::model::{
     Message, SearchDateField, SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset,
     SearchFilterMenu, SearchFilterPick, SearchResultCompletion, SearchSizePreset,
     SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
 };
+use crate::tags::TagColorLook;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::anchored_popup::{anchored_dropdown, dismiss_on_outside_press};
 use bennu_theme::controls::{
@@ -270,19 +271,22 @@ fn types_label(filters: &SearchFilterPresetState, type_order: &[SearchEntryTypeP
 }
 
 /// 「标签」：已知标签多选，选上的都要有。一个已知标签都没有、也没有在筛的时候不出现。
+/// 同名不同色是两个标签，名字后面写上颜色；`标签:工作` 只写了名字，写「任何颜色」。
 fn tags_filter<'a>(
-    known: &[file_core::TagName],
+    known: &[file_core::Tag],
     filters: &'a SearchFilterPresetState,
     open: Option<SearchFilterMenu>,
 ) -> Option<Element<'a, Message>> {
-    let required = filters
-        .required_tags
+    let required = &filters.required_tags;
+    let mut choices = known
         .iter()
-        .filter_map(|name| file_core::TagName::parse(name).ok())
+        .map(|tag| TagFilter {
+            name: tag.name.as_str().to_owned(),
+            color: Some(tag.color),
+        })
         .collect::<Vec<_>>();
-    let mut choices = known.to_vec();
-    for tag in &required {
-        if !choices.iter().any(|known| known.key() == tag.key()) {
+    for tag in required {
+        if !choices.iter().any(|choice| same_tag_filter(choice, tag)) {
             choices.push(tag.clone());
         }
     }
@@ -292,13 +296,16 @@ fn tags_filter<'a>(
     let menu = SearchFilterMenu::Tags;
     let panel = (open == Some(menu)).then(|| {
         let items = choices
-            .iter()
+            .into_iter()
             .map(|tag| {
+                let color = tag
+                    .color
+                    .map_or_else(|| tr!("Any color"), TagColorLook::label);
                 menu_item(
-                    tag.as_str().to_owned(),
-                    None,
-                    filters.requires_tag(tag),
-                    Message::SearchTagToggled(tag.clone()),
+                    tag.name.clone(),
+                    Some(color),
+                    filters.requires_tag(&tag),
+                    Message::SearchTagToggled(tag),
                 )
             })
             .collect::<Vec<_>>();
@@ -306,7 +313,7 @@ fn tags_filter<'a>(
     });
     let label = match required.as_slice() {
         [] => tr!("Tags"),
-        [only] => only.as_str().to_owned(),
+        [only] => only.name.clone(),
         several => tr!("%1 tags", several.len()),
     };
     Some(anchored_dropdown(

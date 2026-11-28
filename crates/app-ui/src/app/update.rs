@@ -697,7 +697,7 @@ impl FileBrowser {
             Message::SearchEntryTypeToggled(entry_type) => {
                 self.toggle_search_entry_type(entry_type)
             }
-            Message::SearchTagToggled(tag) => self.toggle_search_tag(&tag),
+            Message::SearchTagToggled(tag) => self.toggle_search_tag(tag),
             Message::SearchRegexToggled => self.toggle_search_regex(),
             Message::SearchDateFieldSelected(date_field) => {
                 self.select_search_date_field(date_field)

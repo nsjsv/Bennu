@@ -98,10 +98,11 @@ fn start_notify_watcher(
     path: &Path,
     raw_tx: mpsc::UnboundedSender<Vec<RawEntryChange>>,
 ) -> notify::Result<RecommendedWatcher> {
+    let watched = path.to_path_buf();
     let mut watcher =
         notify::recommended_watcher(move |result: notify::Result<notify::Event>| match result {
             Ok(event) => {
-                let _ = raw_tx.send(raw_entry_changes(&event));
+                let _ = raw_tx.send(raw_entry_changes(&watched, &event));
             }
             Err(_) => {
                 let _ = raw_tx.send(vec![RawEntryChange::Rescan]);
@@ -210,12 +211,18 @@ enum RawEntryChange {
     Rescan,
 }
 
-fn raw_entry_changes(event: &notify::Event) -> Vec<RawEntryChange> {
+fn raw_entry_changes(watched: &Path, event: &notify::Event) -> Vec<RawEntryChange> {
     if event.need_rescan() {
         return vec![RawEntryChange::Rescan];
     }
     let paths = &event.paths;
     match &event.kind {
+        // 不是改动（溢出已按 need_rescan 处理）。读目录本身也报访问，所以访问不能引出重读，
+        // 否则重读又引出访问，没完没了。
+        EventKind::Other | EventKind::Access(_) | EventKind::Any => Vec::new(),
+        // 说的是监听的路径自己（属性改了、被删被换；当目录浏览的压缩包文件被改写）：它不是
+        // 自己列表里的一项，当成条目会让它出现在自己里面。和轮询一样整个重读，由重读给出真实结果。
+        _ if paths.iter().any(|path| path == watched) => vec![RawEntryChange::Rescan],
         EventKind::Create(_) => paths
             .first()
             .map(|path| vec![RawEntryChange::Added(path.clone())])
@@ -246,8 +253,6 @@ fn raw_entry_changes(event: &notify::Event) -> Vec<RawEntryChange> {
             .first()
             .map(|path| vec![RawEntryChange::ContentChanged(path.clone())])
             .unwrap_or_default(),
-        // inotify 溢出等不可解析信号：保守要求全量对账。
-        EventKind::Other | EventKind::Access(_) | EventKind::Any => Vec::new(),
     }
 }
 
@@ -525,6 +530,54 @@ mod tests {
         .affects_listing(&options));
         assert!(!ResolvedEntryChange::Added(other_entry).affects_listing(&options));
         assert!(!ResolvedEntryChange::Removed { path: other }.affects_listing(&options));
+    }
+
+    /// 监听的路径自己变了（给打开着的文件夹、当目录浏览的压缩包加标签）：要求整个重读，
+    /// 不能当成它自己列表里的一项——那样它会出现在自己里面，界面沿展开树走时没完没了。
+    #[tokio::test]
+    async fn a_change_to_the_watched_path_itself_asks_for_a_rescan() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("open-folder");
+        std::fs::create_dir(&folder).unwrap();
+        let archive = directory.path().join("browsed.zip");
+        std::fs::write(&archive, b"zip").unwrap();
+
+        for watched in [&folder, &archive] {
+            let mut watcher = watch_directory(watched, Duration::from_millis(20)).unwrap();
+            xattr::set(watched, crate::tags::TAGS_ATTRIBUTE, b"work").unwrap();
+
+            let changes = tokio::time::timeout(Duration::from_secs(5), watcher.recv())
+                .await
+                .expect("the change is reported")
+                .unwrap();
+            assert_eq!(&changes.directory, watched);
+            assert!(
+                matches!(
+                    changes.changes.as_slice(),
+                    [ResolvedEntryChange::RescanRequired]
+                ),
+                "{}: {:?}",
+                watched.display(),
+                changes.changes
+            );
+        }
+    }
+
+    /// 读目录会报一次对它自己的访问：不能因此重读，否则重读又引出访问，一直转下去。
+    #[tokio::test]
+    async fn reading_the_watched_folder_reports_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("a.txt"), b"a").unwrap();
+        let mut watcher = watch_directory(directory.path(), Duration::from_millis(20)).unwrap();
+
+        let listed = std::fs::read_dir(directory.path()).unwrap().count();
+
+        assert_eq!(listed, 1);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), watcher.recv())
+                .await
+                .is_err()
+        );
     }
 
     /// 带标签的文件被改了：换上的新条目一进列表就带着标签，不用等界面再读一次。

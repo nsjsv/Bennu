@@ -5,10 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use file_core::{
-    copy_path_with_options, CopiedTarget, FileTransferOptions, ProgressSender,
-    TransferConflictStrategy,
-};
+use file_core::{copy_path_with_options, CopiedTarget, FileTransferOptions, ProgressSender};
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
@@ -86,17 +83,28 @@ pub async fn cache_remote_preview_file(
         return Ok(cache_path);
     }
 
-    let transfer_options = FileTransferOptions::running(request.cancel)
-        .with_progress_sender(progress)
-        .with_conflict_strategy(TransferConflictStrategy::Replace);
+    // 先下载进缓存目录里这一项自己的临时目录，下完再挪到位。复制在失败、取消时会留下没写完的
+    // `.part`（用户的复制要留，这里是缓存的内部文件），所以临时目录由缓存自己整个删掉——
+    // 预览常被切走取消，不删的话缓存里会堆满半截文件。
+    let incoming = incoming_directory(&cache_path);
+    let _ = fs::remove_dir_all(&incoming).await;
+    fs::create_dir_all(&incoming)
+        .await
+        .map_err(|error| format!("could not prepare remote preview download: {error}"))?;
+    let downloaded = incoming.join("file");
+    let transfer_options =
+        FileTransferOptions::running(request.cancel).with_progress_sender(progress);
     // 预览缓存只需要文件内容:权限/扩展属性/ACL 与缓存语义无关,所以不采用
     // metadata_loss;修改时间没能恢复仍然作为错误返回。
-    let CopiedTarget {
-        target: _,
-        metadata_loss: _,
-    } = copy_path_with_options(&request.source_path, &cache_path, transfer_options)
-        .await
-        .map_err(|error| format!("could not download remote preview file: {error}"))?;
+    let moved_into_place =
+        match copy_path_with_options(&request.source_path, &downloaded, transfer_options).await {
+            Ok(CopiedTarget { .. }) => fs::rename(&downloaded, &cache_path)
+                .await
+                .map_err(|error| format!("could not store remote preview file: {error}")),
+            Err(error) => Err(format!("could not download remote preview file: {error}")),
+        };
+    let _ = fs::remove_dir_all(&incoming).await;
+    moved_into_place?;
     // 下载新增文件后再次清理，保证总量始终在预算内。
     log_cache_cleanup_failure(
         &request.cache_dir,
@@ -121,6 +129,13 @@ fn log_cache_cleanup_failure(cache_dir: &Path, step: &'static str, outcome: io::
             "remote preview cache cleanup failed"
         );
     }
+}
+
+/// 一项下载用的临时目录：缓存目录里的隐藏目录，名字跟着缓存文件走，下一次下载同一项时先清掉上次的残留。
+fn incoming_directory(cache_path: &Path) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".incoming-");
+    name.push(cache_path.file_name().unwrap_or_default());
+    cache_path.with_file_name(name)
 }
 
 fn remote_preview_cache_path(
@@ -354,6 +369,26 @@ mod tests {
             .expect("cleanup");
 
         assert!(!entry.exists());
+    }
+
+    /// 下载被取消：缓存目录里什么半截东西都不留（复制本身会把没写完的留成 `.part`）。
+    #[tokio::test]
+    async fn a_canceled_download_leaves_nothing_in_the_cache() {
+        let temp_dir = tempdir().expect("temp dir");
+        let source = temp_dir.path().join("remote.bin");
+        let cache_dir = temp_dir.path().join("cache");
+        tokio::fs::write(&source, vec![1; 1 << 20])
+            .await
+            .expect("write source");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let (progress, _receiver) = mpsc::unbounded_channel();
+        let request = RemotePreviewCacheRequest::new(source.clone(), cache_dir.clone(), cancel);
+
+        assert!(cache_remote_preview_file(request, progress).await.is_err());
+
+        let mut left = tokio::fs::read_dir(&cache_dir).await.expect("cache dir");
+        assert!(left.next_entry().await.expect("read cache dir").is_none());
     }
 
     async fn cache_once(source: &Path, cache_dir: &Path) -> PathBuf {

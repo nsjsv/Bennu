@@ -1,21 +1,21 @@
 use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use tokio::fs;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
-use crate::{EntryNameKind, FileError};
+use crate::FileError;
 
-use super::copy_verification::{
-    verify_copied_directory, verify_copied_file, verify_copied_symbolic_link,
-};
+use super::copy_verification::verify_copied_symbolic_link;
 use super::metadata_loss::{MetadataKind, MetadataLossSummary};
 use super::transfer_metadata::apply_transfer_metadata;
 use super::transfer_object::{inspect_transfer_source, TransferSourceKind, TransferSourceObject};
-use super::{already_exists_error, ensure_replace_target_does_not_contain_source_path};
+
+mod moving;
+mod placement;
+use moving::move_item;
+use placement::{place, resolve_destination, Placement, SourceAfterPlacement};
 
 /// 一次复制的结果:`target` 为 `None` 表示冲突策略跳过了本次复制;
 /// `metadata_loss` 是内容已复制成功、但没能保留下来的元数据。
@@ -23,6 +23,15 @@ use super::{already_exists_error, ensure_replace_target_does_not_contain_source_
 pub struct CopiedTarget {
     pub target: Option<PathBuf>,
     pub metadata_loss: MetadataLossSummary,
+}
+
+impl CopiedTarget {
+    fn skipped() -> Self {
+        Self {
+            target: None,
+            metadata_loss: MetadataLossSummary::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,133 +253,67 @@ pub(super) async fn copy_path_with_inspected_source(
     source_object: &TransferSourceObject,
     transfer_options: FileTransferOptions,
 ) -> Result<CopiedTarget, FileError> {
-    let mut controls = transfer_options.controls;
-    let progress = transfer_options.progress;
-    let conflict_strategy = transfer_options.conflict_strategy;
-    controls.wait_until_running().await?;
-
-    let Some(to) =
-        prepare_copy_target(from, to, &source_object.metadata, conflict_strategy).await?
-    else {
-        return Ok(CopiedTarget {
-            target: None,
-            metadata_loss: MetadataLossSummary::default(),
-        });
-    };
-
-    let metadata_loss = match &source_object.kind {
-        TransferSourceKind::Directory => {
-            copy_directory(
-                from,
-                &to,
-                source_object,
-                &mut controls,
-                progress.as_ref(),
-                conflict_strategy,
-                transfer_options.strategy_engine.as_deref(),
-            )
-            .await?
-        }
-        TransferSourceKind::RegularFile => {
-            let lost = copy_file_to_target(
-                FileCopyTarget {
-                    from,
-                    to: &to,
-                    source_object,
-                    strategy_engine: transfer_options.strategy_engine.as_deref(),
-                },
-                &mut controls,
-                progress.as_ref(),
-            )
-            .await?;
-            single_entry_metadata_loss(&to, lost)
-        }
-        TransferSourceKind::SymbolicLink { .. } => {
-            let lost =
-                copy_symbolic_link_to_target(from, &to, source_object, &mut controls).await?;
-            single_entry_metadata_loss(&to, lost)
-        }
-    };
-
-    Ok(CopiedTarget {
-        target: Some(to),
-        metadata_loss,
-    })
-}
-
-fn single_entry_metadata_loss(target: &Path, lost: BTreeSet<MetadataKind>) -> MetadataLossSummary {
-    let mut summary = MetadataLossSummary::default();
-    summary.record(target, lost);
-    summary
-}
-
-/// 单个普通文件落到目标的请求集合;引擎未注入时按设备现场探测。
-struct FileCopyTarget<'a> {
-    from: &'a Path,
-    to: &'a Path,
-    source_object: &'a TransferSourceObject,
-    strategy_engine: Option<&'a crate::ops::transfer_strategy::TransferStrategyEngine>,
-}
-
-async fn copy_file_to_target(
-    target: FileCopyTarget<'_>,
-    controls: &mut FileOperationControls,
-    progress: Option<&ProgressSender>,
-) -> Result<BTreeSet<MetadataKind>, FileError> {
-    let FileCopyTarget {
-        from,
-        to,
-        source_object,
+    let FileTransferOptions {
+        mut controls,
+        progress,
+        conflict_strategy,
         strategy_engine,
-    } = target;
-    let metadata = &source_object.metadata;
-
-    // 引擎未注入(内部低层调用)时按调用点设备现场探测,能力缓存仅覆盖
-    // 本文件;用户任务的引擎由 run 层注入并跨文件复用。
-    let local_engine;
-    let engine = match strategy_engine {
-        Some(engine) => engine,
-        None => {
-            local_engine =
-                crate::ops::transfer_strategy::TransferStrategyEngine::probe(metadata.dev(), to);
-            &local_engine
-        }
+    } = transfer_options;
+    controls.wait_until_running().await?;
+    let Some(destination) =
+        resolve_destination(from, to, &source_object.metadata, conflict_strategy).await?
+    else {
+        return Ok(CopiedTarget::skipped());
     };
-
-    let payload_outcome = crate::ops::transfer_strategy::copy_regular_file_payload(
-        crate::ops::transfer_strategy::RegularFilePayloadCopy {
-            source: from,
-            target: to,
-            source_device: metadata.dev(),
-            bytes_total: metadata.len(),
-            engine,
-            controls,
-            progress,
+    place(
+        from,
+        destination,
+        source_object,
+        conflict_strategy,
+        &mut Placement {
+            controls: &mut controls,
+            progress: progress.as_ref(),
+            strategy_engine: strategy_engine.as_deref(),
+            source_after: SourceAfterPlacement::Keep,
         },
     )
-    .await;
-    if let Err(error) = payload_outcome {
-        let _ = fs::remove_file(to).await;
-        return Err(error);
-    }
-    if let Err(error) = verify_copied_file(from, to, metadata, controls).await {
-        let _ = fs::remove_file(to).await;
-        return Err(error);
-    }
+    .await
+}
 
-    let lost = match apply_transfer_metadata(from, to, source_object).await {
-        Ok(lost) => lost,
-        Err(error) => {
-            let _ = fs::remove_file(to).await;
-            return Err(error);
-        }
+/// 移动一项。同一个文件系统上是不覆盖的改名；跨文件系统时按复制的规则放到目标，每项放好、
+/// 核对源没被改过之后才删源。冲突策略与复制相同。
+pub async fn move_path_with_options(
+    from: impl AsRef<Path>,
+    to: impl AsRef<Path>,
+    transfer_options: FileTransferOptions,
+) -> Result<CopiedTarget, FileError> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    let FileTransferOptions {
+        mut controls,
+        progress,
+        conflict_strategy,
+        strategy_engine,
+    } = transfer_options;
+    controls.wait_until_running().await?;
+    let source_object = inspect_transfer_source(from).await?;
+    let Some(destination) =
+        resolve_destination(from, to, &source_object.metadata, conflict_strategy).await?
+    else {
+        return Ok(CopiedTarget::skipped());
     };
-    if let Err(error) = controls.wait_until_running().await {
-        let _ = fs::remove_file(to).await;
-        return Err(error);
-    }
-
-    Ok(lost)
+    move_item(
+        from,
+        &source_object,
+        destination,
+        conflict_strategy,
+        &mut Placement {
+            controls: &mut controls,
+            progress: progress.as_ref(),
+            strategy_engine: strategy_engine.as_deref(),
+            source_after: SourceAfterPlacement::Keep,
+        },
+    )
+    .await
 }
 
 /// 符号链接复制的唯一规则：建链接、校验链接目标、尽力恢复元数据，返回没能保留的种类。
@@ -396,19 +339,12 @@ pub(crate) async fn copy_symbolic_link_to_target(
             source,
         })?;
 
-    let completion = async {
-        verify_copied_symbolic_link(from, to, link_target).await?;
-        controls.wait_until_running().await?;
-        let lost = apply_transfer_metadata(from, to, source_object).await?;
-        controls.wait_until_running().await?;
-        Ok(lost)
-    }
-    .await;
-
-    if completion.is_err() {
-        let _ = fs::remove_file(to).await;
-    }
-    completion
+    // 建好的链接出了问题也留着：失败时不删用户看得见的东西。
+    verify_copied_symbolic_link(from, to, link_target).await?;
+    controls.wait_until_running().await?;
+    let lost = apply_transfer_metadata(from, to, source_object).await?;
+    controls.wait_until_running().await?;
+    Ok(lost)
 }
 
 #[cfg(not(unix))]
@@ -421,280 +357,6 @@ pub(crate) async fn copy_symbolic_link_to_target(
     Err(FileError::InvalidInput {
         path: from.to_path_buf(),
         message: "cannot transfer symbolic links on this platform".to_owned(),
-    })
-}
-
-enum DirectoryCopyStep {
-    CopyChildren {
-        source: PathBuf,
-        target: PathBuf,
-    },
-    PreserveMetadata {
-        source: PathBuf,
-        target: PathBuf,
-        source_object: TransferSourceObject,
-    },
-}
-
-async fn copy_directory(
-    from: &Path,
-    to: &Path,
-    source_object: &TransferSourceObject,
-    controls: &mut FileOperationControls,
-    progress: Option<&ProgressSender>,
-    conflict_strategy: TransferConflictStrategy,
-    strategy_engine: Option<&crate::ops::transfer_strategy::TransferStrategyEngine>,
-) -> Result<MetadataLossSummary, FileError> {
-    if to.starts_with(from) {
-        return Err(FileError::InvalidInput {
-            path: to.to_path_buf(),
-            message: "cannot copy a directory into itself".to_owned(),
-        });
-    }
-
-    let created_root = ensure_copy_directory_target(from, to).await?;
-    let mut pending_steps = Vec::new();
-    if created_root {
-        pending_steps.push(DirectoryCopyStep::PreserveMetadata {
-            source: from.to_path_buf(),
-            target: to.to_path_buf(),
-            source_object: source_object.clone(),
-        });
-    }
-    pending_steps.push(DirectoryCopyStep::CopyChildren {
-        source: from.to_path_buf(),
-        target: to.to_path_buf(),
-    });
-
-    let copy_outcome = async {
-        verify_copied_directory(from, to).await?;
-        copy_directory_contents(
-            pending_steps,
-            controls,
-            progress,
-            conflict_strategy,
-            strategy_engine,
-        )
-        .await
-    }
-    .await;
-
-    if copy_outcome.is_err() && created_root {
-        let _ = fs::remove_dir_all(to).await;
-    }
-    copy_outcome
-}
-
-async fn copy_directory_contents(
-    mut pending_steps: Vec<DirectoryCopyStep>,
-    controls: &mut FileOperationControls,
-    progress: Option<&ProgressSender>,
-    conflict_strategy: TransferConflictStrategy,
-    strategy_engine: Option<&crate::ops::transfer_strategy::TransferStrategyEngine>,
-) -> Result<MetadataLossSummary, FileError> {
-    let mut metadata_loss = MetadataLossSummary::default();
-
-    while let Some(step) = pending_steps.pop() {
-        controls.wait_until_running().await?;
-        let (source_directory, target_directory) = match step {
-            DirectoryCopyStep::CopyChildren { source, target } => (source, target),
-            DirectoryCopyStep::PreserveMetadata {
-                source,
-                target,
-                source_object,
-            } => {
-                let lost = apply_transfer_metadata(&source, &target, &source_object).await?;
-                metadata_loss.record(&target, lost);
-                controls.wait_until_running().await?;
-                continue;
-            }
-        };
-        let mut entries =
-            fs::read_dir(&source_directory)
-                .await
-                .map_err(|source| FileError::Copy {
-                    from: source_directory.clone(),
-                    to: target_directory.clone(),
-                    source,
-                })?;
-
-        loop {
-            controls.wait_until_running().await?;
-            let Some(entry) = entries
-                .next_entry()
-                .await
-                .map_err(|source| FileError::Copy {
-                    from: source_directory.clone(),
-                    to: target_directory.clone(),
-                    source,
-                })?
-            else {
-                break;
-            };
-
-            let source_child = entry.path();
-            let target_child = target_directory.join(entry.file_name());
-            let source_object = inspect_transfer_source(&source_child).await?;
-            let child_conflict_strategy = match &source_object.kind {
-                TransferSourceKind::Directory => conflict_strategy,
-                TransferSourceKind::RegularFile | TransferSourceKind::SymbolicLink { .. } => {
-                    nested_copy_conflict_strategy(conflict_strategy)
-                }
-            };
-            let Some(target_child) = prepare_copy_target(
-                &source_child,
-                &target_child,
-                &source_object.metadata,
-                child_conflict_strategy,
-            )
-            .await?
-            else {
-                continue;
-            };
-
-            match &source_object.kind {
-                TransferSourceKind::Directory => {
-                    let created_directory =
-                        ensure_copy_directory_target(&source_child, &target_child).await?;
-                    verify_copied_directory(&source_child, &target_child).await?;
-                    if created_directory {
-                        pending_steps.push(DirectoryCopyStep::PreserveMetadata {
-                            source: source_child.clone(),
-                            target: target_child.clone(),
-                            source_object: source_object.clone(),
-                        });
-                    }
-                    pending_steps.push(DirectoryCopyStep::CopyChildren {
-                        source: source_child,
-                        target: target_child,
-                    });
-                }
-                TransferSourceKind::RegularFile => {
-                    let lost = copy_file_to_target(
-                        FileCopyTarget {
-                            from: &source_child,
-                            to: &target_child,
-                            source_object: &source_object,
-                            strategy_engine,
-                        },
-                        controls,
-                        progress,
-                    )
-                    .await?;
-                    metadata_loss.record(&target_child, lost);
-                }
-                TransferSourceKind::SymbolicLink { .. } => {
-                    let lost = copy_symbolic_link_to_target(
-                        &source_child,
-                        &target_child,
-                        &source_object,
-                        controls,
-                    )
-                    .await?;
-                    metadata_loss.record(&target_child, lost);
-                }
-            }
-        }
-    }
-
-    Ok(metadata_loss)
-}
-
-async fn prepare_copy_target(
-    from: &Path,
-    to: &Path,
-    source_metadata: &std::fs::Metadata,
-    conflict_strategy: TransferConflictStrategy,
-) -> Result<Option<PathBuf>, FileError> {
-    if from == to && conflict_strategy != TransferConflictStrategy::KeepBoth {
-        return Ok(None);
-    }
-
-    let Some(target_metadata) = transfer_target_metadata_if_exists(to)
-        .await
-        .map_err(|source| FileError::Copy {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
-            source,
-        })?
-    else {
-        return Ok(Some(to.to_path_buf()));
-    };
-
-    match conflict_strategy {
-        TransferConflictStrategy::Fail => Err(FileError::Copy {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
-            source: already_exists_error(),
-        }),
-        TransferConflictStrategy::Replace => {
-            ensure_replace_target_does_not_contain_source_path(from, to, &target_metadata)?;
-            remove_copy_target(from, to, &target_metadata).await?;
-            Ok(Some(to.to_path_buf()))
-        }
-        TransferConflictStrategy::Skip => Ok(None),
-        TransferConflictStrategy::KeepBoth => {
-            first_available_entry_path(to, EntryNameKind::of_metadata(source_metadata))
-                .await
-                .map(Some)
-        }
-        TransferConflictStrategy::Merge => {
-            if source_metadata.is_dir() && target_metadata.is_dir() {
-                Ok(Some(to.to_path_buf()))
-            } else {
-                Ok(None)
-            }
-        }
-    }
-}
-
-async fn ensure_copy_directory_target(from: &Path, to: &Path) -> Result<bool, FileError> {
-    if transfer_target_metadata_if_exists(to)
-        .await
-        .map_err(|source| FileError::Copy {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
-            source,
-        })?
-        .is_some()
-    {
-        return Ok(false);
-    }
-
-    fs::create_dir(to).await.map_err(|source| FileError::Copy {
-        from: from.to_path_buf(),
-        to: to.to_path_buf(),
-        source,
-    })?;
-
-    Ok(true)
-}
-
-fn nested_copy_conflict_strategy(
-    conflict_strategy: TransferConflictStrategy,
-) -> TransferConflictStrategy {
-    if conflict_strategy == TransferConflictStrategy::Merge {
-        TransferConflictStrategy::Skip
-    } else {
-        conflict_strategy
-    }
-}
-
-async fn remove_copy_target(
-    from: &Path,
-    to: &Path,
-    metadata: &std::fs::Metadata,
-) -> Result<(), FileError> {
-    let result = if metadata.is_dir() {
-        fs::remove_dir_all(to).await
-    } else {
-        fs::remove_file(to).await
-    };
-
-    result.map_err(|source| FileError::Copy {
-        from: from.to_path_buf(),
-        to: to.to_path_buf(),
-        source,
     })
 }
 

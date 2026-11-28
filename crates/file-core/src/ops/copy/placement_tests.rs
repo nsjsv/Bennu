@@ -1,0 +1,277 @@
+use std::os::unix::fs::PermissionsExt;
+
+use tempfile::tempdir;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::ops::copy::{copy_path_with_options, move_path_with_options, FileTransferOptions};
+
+fn options(conflict_strategy: TransferConflictStrategy) -> FileTransferOptions {
+    FileTransferOptions::running(CancellationToken::new()).with_conflict_strategy(conflict_strategy)
+}
+
+fn names(directory: &Path) -> Vec<String> {
+    let mut names = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_copied_tree_leaves_no_part_files() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("source");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    std::fs::write(source.join("a.txt"), b"a").unwrap();
+    std::fs::write(source.join("nested/b.txt"), b"b").unwrap();
+    let target = directory.path().join("copy");
+
+    let copied = copy_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
+        .await
+        .unwrap();
+
+    assert_eq!(copied.target.as_deref(), Some(target.as_path()));
+    assert_eq!(names(&target), ["a.txt", "nested"]);
+    assert_eq!(names(&target.join("nested")), ["b.txt"]);
+    assert_eq!(std::fs::read(target.join("nested/b.txt")).unwrap(), b"b");
+}
+
+/// 写好的 `.part` 改名时正式名被别人占了：报冲突，`.part` 和别人的都留着。
+#[tokio::test]
+async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
+    let directory = tempdir().unwrap();
+    let part = directory.path().join("file.txt.part");
+    let taken = directory.path().join("file.txt");
+    std::fs::write(&part, b"new").unwrap();
+    std::fs::write(&taken, b"theirs").unwrap();
+
+    let error = publish(
+        &part,
+        taken.clone(),
+        EntryNameKind::File,
+        TransferConflictStrategy::Fail,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(error, FileError::Copy { ref source, .. } if source.kind() == io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(std::fs::read(&part).unwrap(), b"new");
+    assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
+
+    let kept_both = publish(
+        &part,
+        taken.clone(),
+        EntryNameKind::File,
+        TransferConflictStrategy::KeepBoth,
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_both, directory.path().join("file 2.txt"));
+    assert_eq!(std::fs::read(kept_both).unwrap(), b"new");
+}
+
+/// 取消在写文件时到：写了一截的 `.part` 留着，正式名不出现。
+#[tokio::test]
+async fn a_canceled_copy_keeps_its_part_file() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("big.bin");
+    std::fs::write(&source, vec![7; 4 << 20]).unwrap();
+    let target = directory.path().join("copy.bin");
+    let cancel = CancellationToken::new();
+    let source_object = inspect_transfer_source(&source).await.unwrap();
+    let (progress, mut events) = tokio::sync::mpsc::unbounded_channel();
+    // 第一条进度（开始写这个文件）到了就取消。
+    let canceler = {
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            events.recv().await;
+            cancel.cancel();
+        })
+    };
+    let mut controls = FileOperationControls::running(cancel.clone());
+    // 先写好 `.part`（可能已经写完），再模拟取消在改名之前到来。
+    let written = write_part(
+        &source,
+        &target,
+        &source_object,
+        &mut Placement {
+            controls: &mut controls,
+            progress: Some(&progress),
+            strategy_engine: None,
+            source_after: SourceAfterPlacement::Keep,
+        },
+    )
+    .await;
+    canceler.await.unwrap();
+    let part = directory.path().join("copy.bin.part");
+    match written {
+        Ok((written_part, _)) => assert_eq!(written_part, part),
+        Err(error) => assert!(matches!(error, FileError::Cancelled), "{error:?}"),
+    }
+    assert!(part.exists());
+    assert!(!target.exists());
+}
+
+#[tokio::test]
+async fn replacing_swaps_in_the_new_item_and_leaves_nothing_behind() {
+    for (source_is_directory, target_is_directory) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("source");
+        let target = directory.path().join("target");
+        let make = |path: &Path, is_directory: bool, content: &[u8]| {
+            if is_directory {
+                std::fs::create_dir(path).unwrap();
+                std::fs::write(path.join("inside"), content).unwrap();
+            } else {
+                std::fs::write(path, content).unwrap();
+            }
+        };
+        make(&source, source_is_directory, b"new");
+        make(&target, target_is_directory, b"old");
+
+        copy_path_with_options(&source, &target, options(TransferConflictStrategy::Replace))
+            .await
+            .unwrap();
+
+        let content = if source_is_directory {
+            std::fs::read(target.join("inside")).unwrap()
+        } else {
+            std::fs::read(&target).unwrap()
+        };
+        assert_eq!(content, b"new");
+        assert_eq!(names(directory.path()), ["source", "target"]);
+    }
+}
+
+/// 替换时新内容没写完就失败：旧目标一点不动，写了一半的新内容留在 `.part` 里。
+#[tokio::test]
+async fn a_failed_replacement_leaves_the_old_target_alone() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("source");
+    std::fs::create_dir_all(source.join("locked")).unwrap();
+    std::fs::write(source.join("locked/secret"), b"x").unwrap();
+    std::fs::set_permissions(
+        source.join("locked"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let target = directory.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("old"), b"old").unwrap();
+
+    let copied =
+        copy_path_with_options(&source, &target, options(TransferConflictStrategy::Replace)).await;
+    std::fs::set_permissions(
+        source.join("locked"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    assert!(copied.is_err());
+    assert_eq!(names(&target), ["old"]);
+    assert!(directory.path().join("target.part").is_dir());
+}
+
+#[tokio::test]
+async fn moving_on_one_filesystem_renames_and_never_replaces() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("a"), b"a").unwrap();
+    let target = directory.path().join("moved");
+
+    move_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
+        .await
+        .unwrap();
+    assert!(!source.exists());
+    assert_eq!(std::fs::read(target.join("a")).unwrap(), b"a");
+
+    let other = directory.path().join("other");
+    std::fs::write(&other, b"other").unwrap();
+    assert!(
+        move_path_with_options(&other, &target, options(TransferConflictStrategy::Fail))
+            .await
+            .is_err()
+    );
+    let kept = move_path_with_options(&other, &target, options(TransferConflictStrategy::KeepBoth))
+        .await
+        .unwrap();
+    assert_eq!(kept.target, Some(directory.path().join("moved 2")));
+    assert_eq!(std::fs::read(target.join("a")).unwrap(), b"a");
+}
+
+/// 合并移动：子项移进已有目录；撞名的文件留在源里，源目录因此也留着。
+#[tokio::test]
+async fn a_merging_move_keeps_conflicting_files_in_the_source() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("source");
+    let target = directory.path().join("target");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::create_dir_all(target.join("sub")).unwrap();
+    std::fs::write(source.join("new"), b"new").unwrap();
+    std::fs::write(source.join("sub/clash"), b"mine").unwrap();
+    std::fs::write(target.join("sub/clash"), b"theirs").unwrap();
+
+    move_path_with_options(&source, &target, options(TransferConflictStrategy::Merge))
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(target.join("new")).unwrap(), b"new");
+    assert_eq!(std::fs::read(target.join("sub/clash")).unwrap(), b"theirs");
+    assert_eq!(std::fs::read(source.join("sub/clash")).unwrap(), b"mine");
+    assert!(!source.join("new").exists());
+}
+
+/// 跨盘移动删源之前核对：源在复制期间被改了就留着它。
+#[tokio::test]
+async fn a_source_changed_while_moving_is_kept() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("source");
+    std::fs::write(&source, b"before").unwrap();
+    let source_object = inspect_transfer_source(&source).await.unwrap();
+    std::fs::write(&source, b"after, longer").unwrap();
+
+    let removed = remove_placed_source(
+        &source,
+        &directory.path().join("target"),
+        &source_object,
+        SourceAfterPlacement::Remove,
+    )
+    .await;
+
+    assert!(matches!(removed, Err(FileError::Move { .. })));
+    assert_eq!(std::fs::read(&source).unwrap(), b"after, longer");
+}
+
+/// 跨文件系统移动：目标在另一个文件系统上时复制过去再删源（沙盒里找不到第二个文件系统就跳过）。
+#[tokio::test]
+async fn moving_across_filesystems_copies_then_removes_the_source() {
+    use std::os::unix::fs::MetadataExt;
+    let here = tempdir().unwrap();
+    let Ok(elsewhere) = tempfile::tempdir_in("/dev/shm") else {
+        return;
+    };
+    if std::fs::metadata(here.path()).unwrap().dev()
+        == std::fs::metadata(elsewhere.path()).unwrap().dev()
+    {
+        return;
+    }
+    let source = here.path().join("folder");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::write(source.join("sub/file"), b"data").unwrap();
+    let target = elsewhere.path().join("folder");
+
+    move_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
+        .await
+        .unwrap();
+
+    assert!(!source.exists());
+    assert_eq!(std::fs::read(target.join("sub/file")).unwrap(), b"data");
+    assert_eq!(names(&target.join("sub")), ["file"]);
+}

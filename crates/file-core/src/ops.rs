@@ -41,17 +41,18 @@ pub use recoverable_transfer::{
     TransferJournalFuture, TransferJournalMutation, TransferJournalRecord, TransferSegmentEvent,
     TransferTransition, TransferWorkKey,
 };
-pub(crate) use recoverable_transfer::{
-    move_without_replacing, rename_noreplace, NoReplaceRenameError,
-};
+mod rename_noreplace;
+pub(crate) use rename_noreplace::{move_without_replacing, rename_noreplace, NoReplaceRenameError};
 mod transfer_metadata;
 mod transfer_object;
 mod transfer_space;
+mod transfer_survey;
 mod transfer_strategy;
 pub use batch_rename::{batch_rename_paths, BatchRenameItem, CompletedBatchRename};
 pub use copy::{
-    copy_path, copy_path_with_options, CopiedTarget, CopyProgress, FileOperationControls,
-    FileOperationRunState, FileTransferOptions, ProgressSender, TransferConflictStrategy,
+    copy_path, copy_path_with_options, move_path_with_options, CopiedTarget, CopyProgress,
+    FileOperationControls, FileOperationRunState, FileTransferOptions, ProgressSender,
+    TransferConflictStrategy,
 };
 pub use entry_creation::{
     create_directory_at_available_name, create_empty_file_at_available_name,
@@ -68,6 +69,9 @@ pub use metadata_loss::{
 pub use symbolic_links::{create_symbolic_links, SymbolicLinkRequest};
 use transfer_object::{TransferSourceKind, TransferSourceObject};
 pub use transfer_space::{transfer_space_shortage, SpaceShortage};
+pub use transfer_survey::{
+    TransferOperation, TransferRequest, TransferSurvey, TransferTally,
+};
 pub use transfer_strategy::{
     copy_regular_file_payload, ficlone_supported, PayloadCopyOutcome, PayloadCopyStrategy,
     RegularFilePayloadCopy, TransferStrategyEngine,

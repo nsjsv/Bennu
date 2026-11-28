@@ -5,8 +5,6 @@
 //! btrfs 时可能是同一个盘的两个子卷（设备号不同，复制照样走克隆），这些都不占新空间。
 
 use std::collections::HashMap;
-use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::recoverable_transfer::{
@@ -15,51 +13,11 @@ use super::recoverable_transfer::{
 };
 use crate::TransferConflictStrategy;
 
-const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
-const XFS_SUPER_MAGIC: u64 = 0x5846_5342;
-const BCACHEFS_SUPER_MAGIC: u64 = 0xca45_1a4e;
+pub use super::transfer_survey::SpaceShortage;
+#[cfg(test)]
+use super::transfer_survey::XFS_SUPER_MAGIC;
+use super::transfer_survey::{FilesystemFacts, BTRFS_SUPER_MAGIC};
 
-/// 目标盘放不下：往哪儿写、要多少、现在有多少（普通用户可用的，同 `df` 的 Avail）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpaceShortage {
-    pub destination: PathBuf,
-    pub required_bytes: u64,
-    pub available_bytes: u64,
-}
-
-/// 一个文件系统上和这件事有关的几样：哪个设备、什么类型、按多大的块分配、还剩多少。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FilesystemFacts {
-    pub(crate) device: u64,
-    pub(crate) kind: u64,
-    pub(crate) block_size: u64,
-    /// 报不出容量（网络盘、虚拟文件系统）时为 None：不查。
-    pub(crate) available_bytes: Option<u64>,
-}
-
-impl FilesystemFacts {
-    fn read(path: &Path) -> io::Result<Self> {
-        let device = std::fs::metadata(path)?.dev();
-        let stats = rustix::fs::statfs(path)?;
-        let block_size = (stats.f_frsize as u64).max(1);
-        Ok(Self {
-            device,
-            kind: stats.f_type as u64,
-            block_size,
-            available_bytes: (stats.f_blocks > 0)
-                .then(|| (stats.f_bavail as u64).saturating_mul(block_size)),
-        })
-    }
-
-    fn clones_copies(self) -> bool {
-        matches!(
-            self.kind,
-            BTRFS_SUPER_MAGIC | XFS_SUPER_MAGIC | BCACHEFS_SUPER_MAGIC
-        )
-    }
-}
-
-/// 一条记录要在目标盘上新占多少字节。
 pub(crate) fn required_bytes(
     manifest: &SourceManifest,
     operation: RecoverableTransferOperation,

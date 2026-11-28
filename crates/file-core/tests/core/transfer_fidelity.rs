@@ -384,7 +384,7 @@ mod unix {
     }
 
     #[tokio::test]
-    async fn new_directory_target_is_removed_when_child_fifo_is_rejected() {
+    async fn new_directory_target_stays_when_child_fifo_is_rejected() {
         let directory = tempdir().unwrap();
         let source = directory.path().join("source");
         let source_fifo = source.join("child-fifo");
@@ -410,7 +410,9 @@ mod unix {
             .unwrap_err();
 
         assert!(matches!(error, FileError::InvalidInput { path, .. } if path == source_fifo));
-        assert!(fs::symlink_metadata(target).is_err());
+        // 失败时已经建好的留着：不替用户删看得见的东西。
+        assert!(fs::symlink_metadata(&target).unwrap().is_dir());
+        assert!(fs::symlink_metadata(target.join("child-fifo")).is_err());
     }
 
     #[tokio::test]

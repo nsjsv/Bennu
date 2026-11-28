@@ -6,7 +6,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::recoverable_transfer::{rename_noreplace, NoReplaceRenameError};
+use super::rename_noreplace::{rename_noreplace, NoReplaceRenameError};
 use crate::entry_naming::validate_entry_name;
 use crate::FileError;
 

@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::entry_moves::{EntryFilesystem, ObjectIdentity, TEMPORARY_NAME_PREFIX};
-use super::recoverable_transfer::NoReplaceRenameError;
+use super::rename_noreplace::NoReplaceRenameError;
 
 /// 判定某一步改名（from → to）是否注入失败。
 pub(super) type InjectedRenameFailure = Box<dyn Fn(&Path, &Path) -> bool>;

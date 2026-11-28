@@ -9,7 +9,7 @@ use super::settings_group::card_row_button_style;
 use super::{themed_icon, IconTone};
 use crate::app::network_neighborhood::{NeighborhoodListing, NetworkNeighborhoodMessage};
 use crate::app::FileBrowser;
-use crate::formatting::{empty_location_message, format_middle_ellipsized_text};
+use crate::formatting::{empty_location, format_middle_ellipsized_text};
 use crate::model::{BrowserLocation, Message};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{normal_button, spinner};
@@ -33,9 +33,9 @@ pub(super) fn network_neighborhood_view<'a>(
             }),
         ]),
         Some(NeighborhoodListing::Listed(neighbors)) if neighbors.is_empty() => {
-            let mut lines = vec![centered_muted_text(empty_location_message(
-                &BrowserLocation::Network(place.clone()),
-            ))];
+            let mut lines = vec![centered_muted_text(
+                empty_location(&BrowserLocation::Network(place.clone())).into_text(),
+            )];
             if place.is_whole_network() {
                 lines.push(centered_muted_text(tr!(
                     "You can also type smb://computer into a folder's address bar."
@@ -71,7 +71,10 @@ fn neighbor_tile(neighbor: &NetworkNeighbor) -> Element<'_, Message> {
     // 名字是 GVfs 报的电脑名、共享名，不做本地化。
     let body = column![
         themed_icon(symbol, IconTone::Normal, TILE_ICON_SIZE),
-        readable_text(format_middle_ellipsized_text(&neighbor.name, NAME_MAX_CHARS)),
+        readable_text(format_middle_ellipsized_text(
+            &neighbor.name,
+            NAME_MAX_CHARS
+        )),
     ]
     .spacing(6)
     .align_x(Alignment::Center)

@@ -65,52 +65,45 @@ pub(super) fn search_filter_bar<'a>(
                 .style(icon_button_style),
         );
     }
+    // 结果数和提示排在按钮后面：它们搜完才有，要是放在右边占宽度，搜完那一下前面的按钮会
+    // 换行、整排跳一下。排在最后，多出来也只是它自己换到下一行。
+    if let Some(count) = result_count_label(search, loaded_results) {
+        buttons = buttons.push(
+            container(readable_text(count).size(CAPTION_SIZE).style(|theme| {
+                iced::widget::text::Style {
+                    color: Some(muted_text_color(theme)),
+                }
+            }))
+            .padding([0, 4]),
+        );
+    }
+    let notices = search_notices(search, loaded_results);
+    if !notices.is_empty() {
+        buttons = buttons.push(tooltip(
+            themed_icon(IconSymbol::TriangleAlert, IconTone::Warning, 14.0),
+            tooltip_label(notices.join("\n")),
+            iced::widget::tooltip::Position::Bottom,
+        ));
+    }
     let buttons = buttons
         .spacing(6)
         .align_y(Alignment::Center)
         .width(Length::Fill)
         .wrap()
         .vertical_spacing(6);
+    let close = tooltip(
+        button(themed_icon(IconSymbol::Close, IconTone::Normal, 13.0))
+            .on_press(Message::SearchWorkspaceClosed)
+            .padding([6, 8])
+            .style(icon_button_style),
+        tooltip_label(tr!("Close search")),
+        iced::widget::tooltip::Position::Bottom,
+    );
 
-    container(
-        row![buttons, status_area(search, loaded_results)]
-            .spacing(10)
-            .align_y(Alignment::Start),
-    )
-    .padding([7, 10])
-    .width(Length::Fill)
-    .style(list_panel_style)
-    .into()
-}
-
-/// 结果数、提示图标、关闭。
-fn status_area<'a>(search: &SearchWorkspaceState, loaded_results: usize) -> Element<'a, Message> {
-    let mut status = Row::new().spacing(8).align_y(Alignment::Center);
-    if let Some(count) = result_count_label(search, loaded_results) {
-        status = status.push(readable_text(count).size(CAPTION_SIZE).style(|theme| {
-            iced::widget::text::Style {
-                color: Some(muted_text_color(theme)),
-            }
-        }));
-    }
-    let notices = search_notices(search, loaded_results);
-    if !notices.is_empty() {
-        status = status.push(tooltip(
-            themed_icon(IconSymbol::TriangleAlert, IconTone::Warning, 14.0),
-            tooltip_label(notices.join("\n")),
-            iced::widget::tooltip::Position::Bottom,
-        ));
-    }
-    status
-        .push(tooltip(
-            button(themed_icon(IconSymbol::Close, IconTone::Normal, 13.0))
-                .on_press(Message::SearchWorkspaceClosed)
-                .padding([6, 8])
-                .style(icon_button_style),
-            tooltip_label(tr!("Close search")),
-            iced::widget::tooltip::Position::Bottom,
-        ))
-        .height(Length::Fixed(FILTER_BUTTON_HEIGHT))
+    container(row![buttons, close].spacing(10).align_y(Alignment::Start))
+        .padding([7, 10])
+        .width(Length::Fill)
+        .style(list_panel_style)
         .into()
 }
 

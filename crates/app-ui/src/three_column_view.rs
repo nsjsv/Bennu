@@ -21,7 +21,7 @@ use crate::file_entry_view::{
     entry_text_input_style, entry_thumbnail_or_icon, themed_icon, FileEntryIconDensity,
     FileEntryVisualState,
 };
-use crate::formatting::empty_location_message;
+use crate::formatting::empty_location;
 use crate::input_blocking_space::input_blocking_space;
 use crate::keyed_rows::keyed_rows;
 use crate::model::{BrowserPaneId, ExpandedDirectoryStatus, Message, ScrollbarRegion};
@@ -287,7 +287,7 @@ fn directory_column<'a>(
         ColumnContent::Empty if transfer_placeholders.is_empty() => Column::new()
             .padding(COLUMN_PADDING)
             .width(Length::Fill)
-            .push(column_message(empty_location_message(pane.location))),
+            .push(column_message(empty_location(pane.location).into_text())),
         ColumnContent::Empty => {
             let merged_items = crate::transfer_placeholders::merge_entries_with_placeholders(
                 &[],

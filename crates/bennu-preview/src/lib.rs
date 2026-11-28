@@ -85,6 +85,7 @@ pub mod media_controls;
 pub mod preview_surface;
 // 换文件时内容淡入、加载久了才显出「加载中」（转圈 + 灰字）。
 mod loading_hint;
+pub use loading_hint::delayed_waiting_hint;
 mod preview_reveal;
 mod shimmer_text;
 // 静态图片预览面板（缩略图/光栅/SVG）与缩放平移媒体区。

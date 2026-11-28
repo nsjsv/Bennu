@@ -18,10 +18,27 @@ pub(crate) fn item_count_label(count: usize) -> String {
     }
 }
 
+/// 一个位置一项都没有时显示什么。
+pub(crate) enum EmptyLocation {
+    /// 一句话说明为什么空着。
+    Message(String),
+    /// 结果还没到（在搜）：内容区正中画等待提示，和预览加载同一个样子。
+    Waiting(String),
+}
+
+impl EmptyLocation {
+    /// 只能写一行字的地方（分栏、局域网）：搜索按列表显示，走不到这里时在等。
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            Self::Message(text) | Self::Waiting(text) => text,
+        }
+    }
+}
+
 /// 列表、大图、多栏三种视图的空内容提示。搜索结果为空时说清是在搜、搜错了、还没输入，
 /// 还是真的没搜到。
-pub(crate) fn empty_location_message(location: &BrowserLocation) -> String {
-    match location {
+pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
+    let message = match location {
         BrowserLocation::Directory(_) | BrowserLocation::Administrator(_) => tr!("No items"),
         BrowserLocation::Trash => tr!("Trash is empty"),
         BrowserLocation::Network(place) if place.is_whole_network() => {
@@ -32,14 +49,15 @@ pub(crate) fn empty_location_message(location: &BrowserLocation) -> String {
             if let Some(failure) = &search.window.failure {
                 failure.clone()
             } else if search.window.is_loading {
-                tr!("Searching...")
+                return EmptyLocation::Waiting(tr!("Searching..."));
             } else if search.run.active_query.is_none() {
                 tr!("Type to search")
             } else {
                 tr!("No search results")
             }
         }
-    }
+    };
+    EmptyLocation::Message(message)
 }
 
 /// 显示用的时间：本机时区（跟着系统的 `TZ`、`/etc/localtime` 走，系统改了时区不用重启）。

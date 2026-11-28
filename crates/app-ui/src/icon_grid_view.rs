@@ -18,7 +18,7 @@ use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
 use crate::file_entry_view::{
     entry_text_input_style, entry_thumbnail_or_icon, FileEntryIconDensity, FileEntryVisualState,
 };
-use crate::formatting::empty_location_message;
+use crate::formatting::{empty_location, EmptyLocation};
 use crate::icon_grid_geometry::{
     grid_gap, icon_label_spacing, label_height, label_line_height, label_size, row_height,
     tile_padding_horizontal, tile_padding_vertical, tile_visual_height, tile_width,
@@ -32,7 +32,7 @@ use crate::icon_grid_layout::{
 use crate::input_blocking_space::input_blocking_space;
 use crate::keyed_rows::keyed_rows;
 use crate::model::{IconGridExpansionAnchor, IconGridViewport, Message, ScrollbarRegion};
-use crate::view::{pane_blank_area, rename_field, rename_input_id};
+use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
 use crate::virtual_range::both_quiet;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::inline_text_field;
@@ -73,10 +73,17 @@ pub(crate) fn icon_grid_view<'a>(
     let mut rail_entries = Vec::new();
     // 排好的格子盖得住视口的偏移范围：没按视口排（加载中、空目录）时每次变化都要知道。
     let mut covered = 0.0..0.0;
+    let mut waiting = None;
     let content: Element<'a, Message> = match pane.current_directory_content() {
         DirectoryContentAvailability::Pending => Space::new().height(Length::Fill).into(),
         DirectoryContentAvailability::Available([]) if !has_incoming => {
-            grid_message(empty_location_message(pane.location))
+            match empty_location(pane.location) {
+                EmptyLocation::Message(text) => grid_message(text),
+                EmptyLocation::Waiting(label) => {
+                    waiting = Some(label);
+                    Space::new().height(Length::Fill).into()
+                }
+            }
         }
         DirectoryContentAvailability::Available(_) => {
             let layout = browser.icon_grid_layout_for_pane(pane);
@@ -131,6 +138,10 @@ pub(crate) fn icon_grid_view<'a>(
         .height(Length::Fill)
         .style(list_panel_style)
         .into();
+    let pane_surface = match waiting {
+        Some(label) => pane_waiting(pane_surface, label, 0.0),
+        None => pane_surface,
+    };
     // 索引栏叠层:分组开启且组数 ≥2 时挂上;当前可视区顶部所在组由
     // flow 派生的 offsets 与视口偏移在渲染期推得,不占持久状态。
     let pane_surface: Element<'a, Message> = if rail_visible {
@@ -471,8 +482,7 @@ fn icon_grid_entry<'a>(
 
     // 名字是多行居中的，标记放在图标上：标签圆点在右上角，git 字母在左上角（左下角是剪切、复制的角标）。
     let corners = [
-        crate::tags::tag_dots(entry)
-            .map(|dots| (dots, Horizontal::Right)),
+        crate::tags::tag_dots(entry).map(|dots| (dots, Horizontal::Right)),
         browser
             .git_mark(entry)
             .map(|mark| crate::git_marks::git_mark_view(mark, label_size(icon_edge)))

@@ -18,14 +18,14 @@ use crate::file_entry_view::{
     entry_text_input_style, entry_thumbnail_or_icon, FileEntryIconDensity, FileEntryIconTone,
     FileEntryVisualState,
 };
-use crate::formatting::{empty_location_message, format_system_time};
+use crate::formatting::{empty_location, format_system_time, EmptyLocation};
 use crate::keyed_rows::keyed_rows;
 use crate::model::{
     BrowserPaneId, DirectoryLoadingPlaceholderEntry, FilePropertiesPermissions, ListColumnConfig,
     ListColumnKind, Message, ScrollbarRegion,
 };
 use crate::thumbnail_cache::LIST_THUMBNAIL_SIZE;
-use crate::view::{pane_blank_area, rename_field, rename_input_id};
+use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
 use crate::virtual_range::{both_quiet, covered_offsets};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::full_name_bubble;
@@ -131,6 +131,7 @@ pub(crate) fn list_browser_view<'a>(
     let mut rail_entries = Vec::new();
     // 已排的行盖得住视口的偏移范围：没按视口排（加载占位、空目录、还没有视口）时每次变化都要知道。
     let mut covered = 0.0..0.0;
+    let mut waiting = None;
     if matches!(
         pane.current_directory_content(),
         DirectoryContentAvailability::Pending
@@ -160,7 +161,10 @@ pub(crate) fn list_browser_view<'a>(
         // 索引栏条目从同一份行流派生,组头顶点偏移与渲染高度累计同口径。
         rail_entries = layout.rail_entries().to_vec();
         if pane.entries.is_empty() && !layout.has_placeholder_rows() {
-            rows = rows.push(list_message(empty_location_message(pane.location)));
+            match empty_location(pane.location) {
+                EmptyLocation::Message(text) => rows = rows.push(list_message(text)),
+                EmptyLocation::Waiting(label) => waiting = Some(label),
+            }
         } else {
             let range = pane
                 .list_viewport
@@ -292,6 +296,15 @@ pub(crate) fn list_browser_view<'a>(
         .height(Length::Fill)
         .style(list_panel_style)
         .into();
+    // 表头照常在，提示放在表头下面的空处：它淡入时盖的那层底色不能盖住表头。
+    let pane_surface = match waiting {
+        Some(label) => pane_waiting(
+            pane_surface,
+            label,
+            LIST_CONTENT_PADDING.top + LIST_HEADER_HEIGHT,
+        ),
+        None => pane_surface,
+    };
     // 索引栏叠层:分组开启且组数 ≥2 时挂在滚动区之上;当前可视区顶部
     // 所在组在渲染期由派生 offsets 与视口偏移推得,不占持久状态。栏右
     // 缘自带避开滚动条 thumb 的间隙,不会遮挡 overlay 滚动条。

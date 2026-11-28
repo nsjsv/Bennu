@@ -221,6 +221,11 @@ impl ThumbnailCache {
         }
     }
 
+    /// 这个位置正在滚动：一闪而过的条目先不做（缩略图、标签）。
+    pub(crate) fn is_moving(&self, scope: &ThumbnailScope) -> bool {
+        self.moving.contains(scope)
+    }
+
     pub(crate) fn prune_scope_except(&mut self, scope: &ThumbnailScope, keep: &[ThumbnailKey]) {
         self.queued.retain(|key, work| {
             work.scope.as_ref() != Some(scope) || keep.iter().any(|keep_key| keep_key == key)

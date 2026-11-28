@@ -429,8 +429,8 @@ pub(crate) enum Message {
     FileOperationClearFinishedRequested,
     ThumbnailBatchLoaded(Vec<ThumbnailLoadOutcome>),
     Tags(crate::app::tags::TagMessage),
-    /// 这些显示着的条目的标签读好了（已写进条目里）。
-    EntryTagsRead(Vec<PathBuf>),
+    /// 刚读完的一批显示着的条目里有带标签的（已写进条目里）：界面要重画出圆点。
+    EntryTagsFound,
     GitStatus(crate::app::git_status::GitStatusMessage),
     BrowserViewModeSelected(BrowserPaneId, BrowserViewMode),
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),

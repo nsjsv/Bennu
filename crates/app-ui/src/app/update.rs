@@ -277,7 +277,7 @@ impl FileBrowser {
                 self.continue_file_operation_persistence()
             }
             Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),
-            Message::EntryTagsRead(paths) => self.accept_entry_tags_read(paths),
+            Message::EntryTagsFound => Task::none(),
             Message::GitStatus(message) => self.handle_git_status_message(message),
             Message::Tags(message) => self.handle_tag_message(message),
             Message::BrowserViewModeSelected(pane_id, view_mode) => {

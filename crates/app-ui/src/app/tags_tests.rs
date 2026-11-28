@@ -244,3 +244,71 @@ fn tag_filters_are_read_from_the_find_box() {
     assert_eq!(found.terms, "报告");
     assert_eq!(found.search_filters.required_tags, ["工作", "发票", "旅行"]);
 }
+
+/// 显示出来的条目在后台读标签：有的显示出来，没有的也算读过，不会一直挂在「在读」里。
+#[tokio::test]
+async fn shown_entries_get_their_tags_read_once() {
+    let (directory, first, second) = two_files();
+    let root = first.parent().unwrap().to_path_buf();
+
+    let mut browser = browser_listing(&root).await;
+    let tags_of = |browser: &FileBrowser, path: &Path| {
+        browser
+            .tab()
+            .entries
+            .iter()
+            .find(|entry| entry.path() == path)
+            .and_then(|entry| entry.tags().map(<[TagName]>::to_vec))
+    };
+
+    assert_eq!(tags_of(&browser, &first), Some(vec![tag("工作")]));
+    assert_eq!(tags_of(&browser, &second), Some(Vec::new()));
+    let shown = browser.tab().entries.clone();
+    let scope = crate::thumbnail_cache::ThumbnailScope::PaneLocation {
+        pane_id: browser.active_pane_id().key(),
+        location: crate::model::LocationKey::Directory(root.clone()),
+    };
+    browser.entry_tag_reads.want(scope, &shown);
+    assert!(browser.entry_tag_reads.take_resting(|_| false).is_empty());
+    drop(directory);
+}
+
+/// 滚动中一闪而过的行不读标签，停下来才读停住时看得见的。
+#[tokio::test]
+async fn tags_are_read_once_the_view_stops_scrolling() {
+    let (directory, first, _) = two_files();
+    let root = first.parent().unwrap().to_path_buf();
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory(root.clone());
+    browser.system_focused_window = Some(iced::window::Id::unique());
+    let pane = browser.active_pane_id();
+    let moving = browser.update(Message::ListScrolled(
+        pane,
+        0.0,
+        iced::Rectangle::with_size(iced::Size::new(800.0, 600.0)),
+        bennu_theme::scroll_report::ScrollMotion::Moving,
+    ));
+    drive(&mut browser, moving).await;
+    let load = browser.navigate_to(root.clone(), crate::model::NavigationMode::RecordHistory);
+    drive(&mut browser, load).await;
+    let tags_of_first = |browser: &FileBrowser| {
+        browser
+            .tab()
+            .entries
+            .iter()
+            .find(|entry| entry.path() == first)
+            .and_then(|entry| entry.tags().map(<[TagName]>::to_vec))
+    };
+    assert_eq!(tags_of_first(&browser), None);
+
+    let resting = browser.update(Message::ListScrolled(
+        pane,
+        0.0,
+        iced::Rectangle::with_size(iced::Size::new(800.0, 600.0)),
+        bennu_theme::scroll_report::ScrollMotion::Resting,
+    ));
+    drive(&mut browser, resting).await;
+
+    assert_eq!(tags_of_first(&browser), Some(vec![tag("工作")]));
+    drop(directory);
+}

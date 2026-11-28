@@ -337,8 +337,8 @@ impl FileBrowser {
         }) else {
             return;
         };
-        self.entry_tag_reads.want(&shown);
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
+        self.entry_tag_reads.want(scope.clone(), &shown);
         let keep = requests
             .iter()
             .map(ThumbnailRequest::key)
@@ -403,8 +403,8 @@ impl FileBrowser {
             requests = requests.len(),
             "list thumbnail schedule"
         );
-        self.entry_tag_reads.want(&shown);
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
+        self.entry_tag_reads.want(scope.clone(), &shown);
         let keep = requests
             .iter()
             .map(ThumbnailRequest::key)
@@ -426,10 +426,10 @@ impl FileBrowser {
         priority: ThumbnailPriority,
     ) {
         let shown = self.shown_entries_for_pane_directory(pane_id, directory);
-        self.entry_tag_reads.want(&shown);
-        let requests = self.thumbnail_requests_for_pane_directory_range(pane_id, directory);
         let scope =
             thumbnail_scope_for_pane_location(pane_id, LocationKey::Directory(directory.into()));
+        self.entry_tag_reads.want(scope.clone(), &shown);
+        let requests = self.thumbnail_requests_for_pane_directory_range(pane_id, directory);
         let keep = requests
             .iter()
             .map(ThumbnailRequest::key)

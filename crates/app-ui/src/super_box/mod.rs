@@ -518,7 +518,7 @@ impl SuperBox {
             }),
             BoxMode::Files => find::read_find_query(text)
                 .ok()
-                .filter(|query| !query.terms.is_empty())
+                .filter(FindQuery::finds_something)
                 .map(|query| BoxLookup::Find {
                     generation,
                     query: Box::new(query),

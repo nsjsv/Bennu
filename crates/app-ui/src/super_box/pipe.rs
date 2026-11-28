@@ -144,7 +144,7 @@ fn read_source(mode: BoxMode, text: &str) -> Result<PipeSource, String> {
     match mode {
         BoxMode::Files => {
             let query = find::read_find_query(text)?;
-            if query.terms.is_empty() {
+            if !query.finds_something() {
                 return Err(tr!("Type what to look for; filters only narrow it down"));
             }
             Ok(PipeSource::Find(Box::new(query)))

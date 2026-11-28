@@ -29,6 +29,12 @@ impl FindQuery {
             search_filters: SearchFilters::default(),
         }
     }
+
+    /// 能拿去查索引：有词，或者筛选自己就能搜（`标签:工作`）。只读条件的地方（自动规则逐个
+    /// 比对文件）不问这个，只有筛选也照样用。
+    pub(crate) fn finds_something(&self) -> bool {
+        !self.terms.is_empty() || self.filters.searches_without_terms()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

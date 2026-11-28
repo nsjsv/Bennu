@@ -532,7 +532,7 @@ impl FileBrowser {
         }
         let query = super_box.input().trim().to_owned();
         let finds_something =
-            crate::super_box::read_find_query(&query).is_ok_and(|found| !found.terms.is_empty());
+            crate::super_box::read_find_query(&query).is_ok_and(|found| found.finds_something());
         if super_box.mode() != BoxMode::Files || !finds_something {
             return Task::none();
         }

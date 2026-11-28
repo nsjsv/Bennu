@@ -436,10 +436,7 @@ impl FileBrowser {
             return Task::none();
         };
         search.invalidate_input_stabilization();
-        if search.input.trim().is_empty()
-            && !search.filters.custom_extensions_are_active()
-            && !search.filters.custom_size_has_intent()
-        {
+        if search.input.trim().is_empty() && !search.filters.searches_without_terms() {
             tab.clear_search_query();
             return self.search_results_changed(session_id);
         }

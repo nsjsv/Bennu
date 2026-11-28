@@ -707,6 +707,24 @@ fn index_results_follow_the_other_entries_and_stale_ones_are_dropped() {
 }
 
 #[test]
+fn a_tag_alone_asks_the_index_but_a_type_alone_asks_for_words() {
+    let taken = nothing_taken;
+    let context = context(&taken);
+    let mut super_box =
+        SuperBox::open(BoxMode::Files, Vec::new(), Vec::new(), Vec::new(), &context);
+    let [BoxLookup::Find { query, .. }] = &super_box.set_input("tag:工作".to_owned(), &context)[..]
+    else {
+        panic!("a tag alone asks the index");
+    };
+    assert_eq!(query.search_filters.required_tags, ["工作"]);
+
+    assert!(super_box
+        .set_input("type:images".to_owned(), &context)
+        .is_empty());
+    assert!(matches!(super_box.rows(), [BoxRow::Problem(_)]));
+}
+
+#[test]
 fn a_command_run_belongs_to_its_session() {
     let taken = nothing_taken;
     let context = context(&taken);

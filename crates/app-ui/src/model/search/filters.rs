@@ -294,6 +294,15 @@ impl SearchFilterPresetState {
             && (!self.custom_size_min.trim().is_empty() || !self.custom_size_max.trim().is_empty())
     }
 
+    /// 没有搜索词时这些筛选自己就是要找的东西：手写的后缀、手写的大小、要有的标签（侧栏点
+    /// 标签就是只按它找）。类型、时间只缩小范围，单靠它们仍是空闲态。搜索页和文件模式的
+    /// 超级框都按这一条放行。
+    pub(crate) fn searches_without_terms(&self) -> bool {
+        self.custom_extensions_are_active()
+            || self.custom_size_has_intent()
+            || !self.required_tags.is_empty()
+    }
+
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
@@ -806,5 +815,16 @@ mod tests {
         presets.reset();
         assert!(presets.is_default());
         assert_eq!(presets.size_preset, SearchSizePreset::Any);
+    }
+
+    #[test]
+    fn a_required_tag_searches_without_terms_but_type_and_time_do_not() {
+        let mut presets = SearchFilterPresetState::default();
+        presets.toggle_entry_type(SearchEntryTypePreset::Images);
+        presets.date_preset = SearchDatePreset::Today;
+        assert!(!presets.searches_without_terms());
+
+        presets.required_tags = vec!["工作".to_owned()];
+        assert!(presets.searches_without_terms());
     }
 }

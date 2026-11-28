@@ -42,7 +42,7 @@ impl SuperBox {
                     Ok(query) => query,
                     Err(reason) => return vec![BoxRow::Problem(reason)],
                 };
-                if query.terms.is_empty() {
+                if !query.finds_something() {
                     return vec![BoxRow::Problem(tr!(
                         "Type what to look for; filters only narrow it down"
                     ))];

@@ -12,6 +12,7 @@ use crate::model::{
     SearchServicePhase, SearchServiceStatus,
 };
 use crate::protocol::SearchSocketService;
+use crate::writer::KnownTags;
 use crate::{
     SearchDatabase, SearchIndexConfig, SearchPathPreferences, VersionedSearchPathPreferences,
 };
@@ -235,6 +236,14 @@ impl SearchSocketService for SearchServiceRuntime {
         self.status_snapshot()
     }
 
+    fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<KnownTags>> {
+        let state = self
+            .state
+            .lock()
+            .expect("search service state mutex poisoned");
+        state.query_core.as_ref().map(|core| core.known_tags())
+    }
+
     fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {
         let query_core = {
             let state = self
@@ -411,6 +420,7 @@ mod tests {
             inode: Some(1),
             mtime_ns: Some(1),
             ctime_ns: Some(1),
+            tags: Vec::new(),
         }
     }
 

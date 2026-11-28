@@ -1,0 +1,208 @@
+//! 标签进索引、文件夹进索引，以及它们对增量维护的影响。
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use rusqlite::Connection;
+use tempfile::tempdir;
+
+use crate::database::SearchDatabase;
+use crate::model::{SearchEntryTypeRule, SearchFileKind, SearchQuery};
+use crate::query_state::QueryState;
+use file_core::TAGS_ATTRIBUTE;
+
+use super::tests::{config_for, writer_in};
+use super::SearchIndexer;
+
+fn search(db_dir: &tempfile::TempDir, query: &SearchQuery) -> Vec<crate::model::SearchHit> {
+    SearchDatabase::open_read_only(&db_dir.path().join("search.sqlite"))
+        .unwrap()
+        .search(query, &QueryState::default())
+        .unwrap()
+        .hits
+}
+
+fn tagged(terms: &str, tags: &[&str]) -> SearchQuery {
+    let mut query = SearchQuery::global(1, terms);
+    query.filters.required_tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    query
+}
+
+fn tag(path: &Path, value: &str) {
+    xattr::set(path, TAGS_ATTRIBUTE, value.as_bytes()).unwrap();
+}
+
+#[tokio::test]
+async fn folders_are_found_by_name_and_the_root_itself_is_not() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    fs::create_dir_all(content.path().join("Projects/Archive")).unwrap();
+    fs::write(content.path().join("Projects/plan.txt"), "x").unwrap();
+
+    let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+
+    let hits = search(&db_dir, &SearchQuery::global(1, "archive"));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].kind, SearchFileKind::Directory);
+    assert_eq!(hits[0].path, content.path().join("Projects/Archive"));
+
+    let mut folders = SearchQuery::global(2, "");
+    folders.filters.entry_type_rules = vec![SearchEntryTypeRule::Kind(SearchFileKind::Directory)];
+    let mut folder_paths = search(&db_dir, &folders)
+        .into_iter()
+        .map(|hit| hit.path)
+        .collect::<Vec<_>>();
+    folder_paths.sort();
+    assert_eq!(
+        folder_paths,
+        [
+            content.path().join("Projects"),
+            content.path().join("Projects/Archive"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_folder_leaves_no_row_behind() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let folder = content.path().join("Drafts");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("a.txt"), "x").unwrap();
+    let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+    assert_eq!(search(&db_dir, &SearchQuery::global(1, "drafts")).len(), 1);
+
+    fs::remove_dir_all(&folder).unwrap();
+    indexer.rebuild_paths(vec![folder]).await.unwrap();
+
+    assert!(search(&db_dir, &SearchQuery::global(2, "drafts")).is_empty());
+}
+
+#[tokio::test]
+async fn tags_of_files_and_folders_are_indexed_and_returned_with_hits() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let invoice = content.path().join("invoice.pdf");
+    let folder = content.path().join("Clients");
+    fs::write(&invoice, "x").unwrap();
+    fs::create_dir(&folder).unwrap();
+    tag(&invoice, "工作,发票");
+    tag(&folder, "工作");
+
+    let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+
+    let mut work = search(&db_dir, &tagged("", &["工作"]));
+    work.sort_by(|left, right| left.path.cmp(&right.path));
+    assert_eq!(
+        work.iter().map(|hit| hit.path.clone()).collect::<Vec<_>>(),
+        [folder.clone(), invoice.clone()]
+    );
+    assert_eq!(work[1].tags, ["工作", "发票"]);
+    let both = search(&db_dir, &tagged("", &["工作", "发票"]));
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].path, invoice);
+}
+
+#[tokio::test]
+async fn changing_only_the_tags_does_not_read_the_content_again() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let path = content.path().join("report.txt");
+    fs::write(&path, "quarterly needle").unwrap();
+    let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+
+    tag(&path, "季度");
+    let changed = indexer.rebuild_paths(vec![path.clone()]).await.unwrap();
+
+    assert_eq!(changed.content_reads, 0);
+    assert_eq!(changed.reindexed, 0);
+    assert_eq!(changed.changed, 1);
+    let hits = search(&db_dir, &tagged("needle", &["季度"]));
+    assert_eq!(
+        hits.len(),
+        1,
+        "content stays searchable and the tag is found"
+    );
+}
+
+/// 升级前（schema 15）的索引：文件没读过标签，文件夹没有自己那一行。第一次启动核对补齐，
+/// 不重读任何文件的内容；再启动一次什么都不写。
+#[tokio::test]
+async fn an_index_from_before_tags_is_completed_without_reading_content() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let folder = content.path().join("Clients");
+    let file = folder.join("contract.txt");
+    fs::create_dir(&folder).unwrap();
+    fs::write(&file, "signed needle").unwrap();
+    {
+        let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+        indexer.rebuild().await.unwrap();
+        indexer.writer().shutdown().unwrap();
+    }
+    let database_path = db_dir.path().join("search.sqlite");
+    Connection::open(&database_path)
+        .unwrap()
+        .execute_batch(
+            "DELETE FROM file_search_fts
+                WHERE rowid IN (SELECT rowid FROM files WHERE kind = 'directory');
+             DELETE FROM file_stage_state
+                WHERE path IN (SELECT path FROM files WHERE kind = 'directory');
+             DELETE FROM files WHERE kind = 'directory';
+             DROP INDEX files_tagged;
+             ALTER TABLE files DROP COLUMN tags;
+             ALTER TABLE files DROP COLUMN tag_keys;
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+    tag(&file, "合同");
+    tag(&folder, "客户");
+
+    let writer = Arc::new(crate::writer::IndexWriter::spawn(
+        SearchDatabase::open(&database_path).unwrap(),
+    ));
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    let upgraded = indexer.rebuild().await.unwrap();
+
+    assert_eq!(upgraded.content_reads, 0);
+    assert_eq!(upgraded.reindexed, 0);
+    assert_eq!(search(&db_dir, &tagged("needle", &["合同"])).len(), 1);
+    let clients = search(&db_dir, &tagged("", &["客户"]));
+    assert_eq!(clients.len(), 1);
+    assert_eq!(clients[0].path, folder);
+
+    let settled = indexer.rebuild().await.unwrap();
+    assert_eq!(settled.database_mutations, 0);
+    assert_eq!(settled.directory_snapshots_changed, 0);
+}
+
+#[tokio::test]
+async fn known_tags_change_only_when_the_set_of_names_changes() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let first = content.path().join("a.txt");
+    let second = content.path().join("b.txt");
+    fs::write(&first, "x").unwrap();
+    fs::write(&second, "y").unwrap();
+    tag(&first, "Work,home");
+    let writer = writer_in(&db_dir);
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+    let mut known = writer.known_tags();
+    assert_eq!(&**known.borrow_and_update(), ["home", "Work"]);
+
+    // 同一个标签换个大小写写在另一个文件上：集合没变，不通知。
+    tag(&second, "work");
+    indexer.rebuild_paths(vec![second.clone()]).await.unwrap();
+    assert!(!known.has_changed().unwrap());
+
+    tag(&second, "travel");
+    indexer.rebuild_paths(vec![second]).await.unwrap();
+    assert!(known.has_changed().unwrap());
+    assert_eq!(&**known.borrow_and_update(), ["home", "travel", "Work"]);
+}

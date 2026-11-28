@@ -39,6 +39,7 @@ fn hit(index: usize) -> SearchHit {
         rank: 1.0,
         snippet: None,
         match_source: MatchSource::Name,
+        tags: Vec::new(),
     }
 }
 

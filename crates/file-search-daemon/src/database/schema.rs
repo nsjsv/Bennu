@@ -23,7 +23,9 @@ pub(super) const BASE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS files (
         observation_state TEXT NOT NULL DEFAULT 'observable'
             CHECK (observation_state IN ('observable', 'inaccessible')),
         scan_generation INTEGER NOT NULL DEFAULT 0,
-        search_name TEXT NOT NULL DEFAULT ''
+        search_name TEXT NOT NULL DEFAULT '',
+        tags TEXT,
+        tag_keys TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS file_stage_state (
         path BLOB PRIMARY KEY,
@@ -89,7 +91,10 @@ pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible
         ON directory_snapshots(parent_path, path);
      CREATE INDEX IF NOT EXISTS file_stage_state_content_refresh_due
         ON file_stage_state(content_cooldown_until_ms)
-        WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL;";
+        WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL;
+     CREATE INDEX IF NOT EXISTS files_tagged
+        ON files(tombstoned, observation_state, modified_ms DESC, display_name)
+        WHERE tags <> '';";
 
 impl SearchDatabase {
     pub(super) fn initialize(&self) -> SearchResult<()> {
@@ -210,7 +215,8 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
                'files_hidden_query_rows',
                'directory_snapshots_root_path',
                'directory_snapshots_parent_path',
-               'file_stage_state_content_refresh_due'
+               'file_stage_state_content_refresh_due',
+               'files_tagged'
            )",
         [],
         |row| row.get::<_, i64>(0),
@@ -234,25 +240,31 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         [],
         |row| row.get::<_, bool>(0),
     )?;
+    let tag_columns = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name IN ('tags', 'tag_keys')",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?;
     if !normalized_fts_schema.contains("content=''")
         || !normalized_fts_schema.contains("contentless_delete=1")
         || !normalized_fts_schema.contains("detail=full")
         || !normalized_fts_schema.contains("remove_diacritics0categories''l*m*n*co''")
         || !search_name_column_exists
+        || tag_columns != 2
         || fts_columns != "name,content"
         || snippet_columns != "file_rowid,preview"
         || !normalized_snippet_schema.contains("check(length(preview)<=1024)")
         || required_table_count != 6
         || path_configuration_columns != "singleton,revision,preferences"
         || search_root_mount_columns != "root_path,mount_point,device"
-        || required_index_count != 6
+        || required_index_count != 7
         || stage_columns
             != "path,metadata_stage_state,content_stage_state,content_digest,content_cooldown_until_ms"
         || raw_fts_content_table_exists
     {
         return Err(SearchError::InvalidDatabaseSchema {
             message: format!(
-                "schema {SCHEMA_VERSION} requires an exact durable path snapshot, root mount identities, normalized search names, a space-tokenized contentless full-detail FTS, bounded snippets, and content cooldown stage columns"
+                "schema {SCHEMA_VERSION} requires an exact durable path snapshot, root mount identities, normalized search names, tag columns, a space-tokenized contentless full-detail FTS, bounded snippets, and content cooldown stage columns"
             ),
         });
     }

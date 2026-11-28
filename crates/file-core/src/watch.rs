@@ -538,6 +538,9 @@ mod tests {
         let entry = discovered_entry_at(&path).await.unwrap().display_entry();
 
         let tags = entry.tags().expect("tags read together with stat");
-        assert_eq!(tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>(), ["work"]);
+        assert_eq!(
+            tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>(),
+            ["work"]
+        );
     }
 }

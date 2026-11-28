@@ -7,9 +7,10 @@ use crate::model::SearchFileKind;
 
 use super::write_batch::WriteSavepoint;
 use super::{
-    path_from_storage_bytes, path_to_storage, recursive_storage_range, DirectorySignature,
-    DirectorySnapshot, EntryObservationState, EntryStageProgress, FileSignature,
-    IndexedEntryStageState, KnownDirectChild, KnownEntryState, KnownFileEntry, SearchDatabase,
+    path_from_storage_bytes, path_to_storage, recursive_storage_range, write_observable_file,
+    DirectorySignature, DirectorySnapshot, EntryObservationState, EntryStageProgress,
+    FileSignature, IndexedEntryStageState, IndexedFile, KnownDirectChild, KnownDirectory,
+    KnownEntryState, KnownFileEntry, SearchDatabase,
 };
 
 /// 单批上限同时约束 SQL 参数、writer 交接和返回状态，容量与索引规模无关。
@@ -32,10 +33,12 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                     s.metadata_stage_state,
                     s.content_stage_state,
                     f.observation_state,
-                    s.content_cooldown_until_ms
+                    s.content_cooldown_until_ms,
+                    f.tags IS NOT NULL
                 FROM files AS f
                 LEFT JOIN file_stage_state AS s ON s.path = f.path
                 WHERE likely(f.tombstoned = 0)
+                  AND f.kind <> 'directory'
                   AND f.path > ?4
                   AND f.path = ?1
                   AND NOT EXISTS (
@@ -56,10 +59,12 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                     s.metadata_stage_state,
                     s.content_stage_state,
                     f.observation_state,
-                    s.content_cooldown_until_ms
+                    s.content_cooldown_until_ms,
+                    f.tags IS NOT NULL
                 FROM files AS f
                 LEFT JOIN file_stage_state AS s ON s.path = f.path
                 WHERE likely(f.tombstoned = 0)
+                  AND f.kind <> 'directory'
                   AND f.path > ?4
                   AND f.path > ?1
                   AND f.path >= ?2
@@ -77,14 +82,16 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
 const DIRECTORY_SNAPSHOTS_PAGE_SQL: &str = "SELECT * FROM (
                 SELECT
                     path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
-                    observation_state
+                    observation_state, (SELECT f.tags IS NOT NULL FROM files AS f
+                                        WHERE f.path = directory_snapshots.path)
                 FROM directory_snapshots
                 WHERE path > ?4
                   AND path = ?1
                 UNION ALL
                 SELECT
                     path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
-                    observation_state
+                    observation_state, (SELECT f.tags IS NOT NULL FROM files AS f
+                                        WHERE f.path = directory_snapshots.path)
                 FROM directory_snapshots
                 WHERE path > ?4
                   AND path > ?1
@@ -133,10 +140,11 @@ impl SearchDatabase {
                 s.metadata_stage_state,
                 s.content_stage_state,
                 f.observation_state,
-                s.content_cooldown_until_ms
+                s.content_cooldown_until_ms,
+                f.tags IS NOT NULL
              FROM files AS f
              LEFT JOIN file_stage_state AS s ON s.path = f.path
-             WHERE f.path = ?1 AND f.tombstoned = 0",
+             WHERE f.path = ?1 AND f.tombstoned = 0 AND f.kind <> 'directory'",
         )?;
 
         observed_files
@@ -191,7 +199,7 @@ impl SearchDatabase {
         scope: &Path,
         after_path: Option<&Path>,
         limit: usize,
-    ) -> SearchResult<Vec<DirectorySnapshot>> {
+    ) -> SearchResult<Vec<KnownDirectory>> {
         validate_page_limit(limit)?;
         let scope_range = recursive_storage_range(scope);
         let after_path = after_path.map(path_to_storage).unwrap_or_default();
@@ -206,9 +214,40 @@ impl SearchDatabase {
                 after_path,
                 limit as i64,
             ],
-            read_directory_snapshot_row,
+            |row| {
+                Ok(KnownDirectory {
+                    snapshot: read_directory_snapshot_row(row)?,
+                    listing_row_current: row.get::<_, Option<bool>>(8)?.unwrap_or(false),
+                })
+            },
         )?;
         rows.map(|row| row.map_err(Into::into)).collect()
+    }
+
+    /// 目录在搜索结果里的那一行在，而且读过标签。
+    pub(crate) fn directory_listing_row_current(&self, path: &Path) -> SearchResult<bool> {
+        let current = self
+            .connection
+            .prepare_cached("SELECT tags IS NOT NULL FROM files WHERE path = ?1")?
+            .query_row(params![path_to_storage(path)], |row| row.get::<_, bool>(0))
+            .optional()?;
+        Ok(current.unwrap_or(false))
+    }
+
+    /// 目录快照和它在搜索结果里的那一行一起写：行跟着快照走，没有哪条维护路径能只写一边；
+    /// 删除走范围删除，快照和行同一条范围。根目录本身不是结果，没有行。
+    pub(crate) fn upsert_directory(
+        &self,
+        snapshot: &DirectorySnapshot,
+        listing_row: Option<&IndexedFile>,
+    ) -> SearchResult<()> {
+        let transaction = WriteSavepoint::begin(&self.connection)?;
+        self.upsert_directory_snapshot(snapshot)?;
+        if let Some(row) = listing_row {
+            write_observable_file(&transaction, row)?;
+        }
+        transaction.release()?;
+        Ok(())
     }
 
     pub(crate) fn directory_snapshot_paths_page(
@@ -316,7 +355,7 @@ impl SearchDatabase {
              FROM (
                 SELECT path, 'file' AS entry_kind
                 FROM files
-                WHERE parent_path = ?1 AND tombstoned = 0
+                WHERE parent_path = ?1 AND tombstoned = 0 AND kind <> 'directory'
                 UNION ALL
                 SELECT path, 'directory' AS entry_kind
                 FROM directory_snapshots
@@ -493,6 +532,7 @@ struct StoredKnownEntryFields {
     content_stage_state: Option<String>,
     observation_state: String,
     content_cooldown_until_ms: Option<i64>,
+    tags_read: bool,
 }
 
 impl StoredKnownEntryFields {
@@ -508,6 +548,7 @@ impl StoredKnownEntryFields {
             content_stage_state: row.get(first_column + 7)?,
             observation_state: row.get(first_column + 8)?,
             content_cooldown_until_ms: row.get(first_column + 9)?,
+            tags_read: row.get(first_column + 10)?,
         })
     }
 
@@ -531,6 +572,7 @@ impl StoredKnownEntryFields {
             mime_type: self.mime_type,
             observation_state: EntryObservationState::from_storage_value(&self.observation_state)?,
             content_cooldown_until_ms: self.content_cooldown_until_ms,
+            tags_read: self.tags_read,
         })
     }
 }

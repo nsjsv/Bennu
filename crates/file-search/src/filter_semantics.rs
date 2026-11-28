@@ -1,10 +1,11 @@
-//! 过滤条件（类型、MIME、后缀、大小、时间）的唯一语义：本地回退按条目事实判断，
+//! 过滤条件（类型、MIME、后缀、大小、时间、标签）的唯一语义：本地回退按条目事实判断，
 //! 索引查询拼成同义的 SQL 条件。两份实现放在一起，共用 file-search-daemon 里
 //! `filter_semantics_tests` 的测试矩阵（需要真实数据库），改一边必须同时改另一边。
 //!
 //! 类型条件要按类型库解释（别名、“某类型及其子类”），所以先 `resolve` 成具体的类型名，
 //! 判断和 SQL 都只看解释好的结果。
 
+use file_core::{tag_key, TagName};
 use rusqlite::types::Value;
 
 use crate::mime::MimeDatabase;
@@ -21,6 +22,8 @@ pub struct EntryFacts<'a> {
     pub modified_ms: Option<i64>,
     pub accessed_ms: Option<i64>,
     pub created_ms: Option<i64>,
+    /// 读标签要多一次系统调用：只在 [`ResolvedFilters::needs_tags`] 时才需要填真实值。
+    pub tags: &'a [TagName],
 }
 
 /// 按类型库解释好的过滤条件。类型条件之间是“或”：任一类别、任一具体类型、任一前缀。
@@ -29,7 +32,24 @@ pub struct ResolvedFilters<'a> {
     kinds: Vec<SearchFileKind>,
     mime_types: Vec<String>,
     mime_prefixes: Vec<&'a str>,
+    required_tag_keys: Vec<String>,
 }
+
+/// `files.tag_keys` 列的写法：每个标签的比较写法两边各包一个 `\x1f`，筛选按整段找，
+/// 「工作」不会命中「工作室」。没有标签时为空串。
+pub fn tag_keys_storage_value(tags: &[TagName]) -> String {
+    if tags.is_empty() {
+        return String::new();
+    }
+    let mut value = String::from(TAG_KEY_SEPARATOR);
+    for tag in tags {
+        value.push_str(&tag.key());
+        value.push(TAG_KEY_SEPARATOR);
+    }
+    value
+}
+
+const TAG_KEY_SEPARATOR: char = '\u{1f}';
 
 impl SearchFilters {
     /// 精确类型去别名，“某类型及其子类”展开成库里的全部子类。
@@ -39,7 +59,14 @@ impl SearchFilters {
             kinds: Vec::new(),
             mime_types: Vec::new(),
             mime_prefixes: Vec::new(),
+            required_tag_keys: self
+                .required_tags
+                .iter()
+                .map(|name| tag_key(name.trim()))
+                .collect(),
         };
+        resolved.required_tag_keys.sort();
+        resolved.required_tag_keys.dedup();
         for rule in &self.entry_type_rules {
             match rule {
                 SearchEntryTypeRule::Kind(kind) => resolved.kinds.push(*kind),
@@ -67,6 +94,11 @@ impl ResolvedFilters<'_> {
         !self.filters.entry_type_rules.is_empty()
     }
 
+    /// 有标签条件：判断前要先读条目的标签。
+    pub fn needs_tags(&self) -> bool {
+        !self.required_tag_keys.is_empty()
+    }
+
     pub fn matches(&self, entry: &EntryFacts<'_>) -> bool {
         (!self.has_type_rules() || self.type_matches(entry))
             && extension_matches(&self.filters.extensions, entry)
@@ -74,6 +106,13 @@ impl ResolvedFilters<'_> {
             && time_matches(self.filters.modified, entry.modified_ms)
             && time_matches(self.filters.accessed, entry.accessed_ms)
             && time_matches(self.filters.created, entry.created_ms)
+            && self.tags_match(entry.tags)
+    }
+
+    fn tags_match(&self, tags: &[TagName]) -> bool {
+        self.required_tag_keys
+            .iter()
+            .all(|required| tags.iter().any(|tag| tag.key() == *required))
     }
 
     fn type_matches(&self, entry: &EntryFacts<'_>) -> bool {
@@ -99,6 +138,21 @@ impl ResolvedFilters<'_> {
         append_time_sql(sql, values, "f.modified_ms", self.filters.modified);
         append_time_sql(sql, values, "f.accessed_ms", self.filters.accessed);
         append_time_sql(sql, values, "f.created_ms", self.filters.created);
+        self.append_tags_sql(sql, values);
+    }
+
+    /// `f.tags <> ''` 原样写出：查询条件里有它，SQLite 才肯用只收带标签条目的部分索引。
+    fn append_tags_sql(&self, sql: &mut String, values: &mut Vec<Value>) {
+        if self.required_tag_keys.is_empty() {
+            return;
+        }
+        sql.push_str(" AND f.tags <> ''");
+        for key in &self.required_tag_keys {
+            sql.push_str(" AND instr(f.tag_keys, ?) > 0");
+            values.push(Value::Text(format!(
+                "{TAG_KEY_SEPARATOR}{key}{TAG_KEY_SEPARATOR}"
+            )));
+        }
     }
 
     fn append_type_sql(&self, sql: &mut String, values: &mut Vec<Value>) {

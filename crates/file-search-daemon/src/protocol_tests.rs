@@ -110,6 +110,7 @@ fn insert_note(database: &SearchDatabase, parent_path: &std::path::Path) {
             inode: Some(1),
             mtime_ns: Some(1),
             ctime_ns: Some(1),
+            tags: Vec::new(),
         })
         .unwrap();
 }
@@ -133,7 +134,7 @@ async fn consecutive_request_frames_round_trip_without_trailing_payload() {
         SearchEntryTypeRule::Mime(MimePattern::Exact("application/pdf".to_owned())),
         SearchEntryTypeRule::Mime(MimePattern::Prefix("image/".to_owned())),
     ];
-    let second = SearchServiceRequest::Search(search_query);
+    let second = SearchServiceRequest::Search(Box::new(search_query));
 
     write_service_request(&mut client, &first).await.unwrap();
     write_service_request(&mut client, &second).await.unwrap();
@@ -343,7 +344,7 @@ async fn matching_cancel_is_the_only_terminal_event_and_does_not_interrupt_anoth
     let mut independent_client = UnixStream::connect(&socket_path).await.unwrap();
     write_service_request(
         &mut cancelled_client,
-        &SearchServiceRequest::Search(SearchQuery::global(11, "needle")),
+        &SearchServiceRequest::Search(Box::new(SearchQuery::global(11, "needle"))),
     )
     .await
     .unwrap();
@@ -361,7 +362,7 @@ async fn matching_cancel_is_the_only_terminal_event_and_does_not_interrupt_anoth
     .unwrap();
     write_service_request(
         &mut independent_client,
-        &SearchServiceRequest::Search(SearchQuery::global(12, "needle")),
+        &SearchServiceRequest::Search(Box::new(SearchQuery::global(12, "needle"))),
     )
     .await
     .unwrap();
@@ -402,7 +403,7 @@ async fn client_write_eof_stops_the_active_query_without_a_terminal_event() {
     let mut client = UnixStream::connect(&socket_path).await.unwrap();
     write_service_request(
         &mut client,
-        &SearchServiceRequest::Search(SearchQuery::global(15, "needle")),
+        &SearchServiceRequest::Search(Box::new(SearchQuery::global(15, "needle"))),
     )
     .await
     .unwrap();
@@ -473,7 +474,7 @@ async fn shutdown_waits_for_the_active_query_worker_to_exit() {
     let mut search_client = UnixStream::connect(&socket_path).await.unwrap();
     write_service_request(
         &mut search_client,
-        &SearchServiceRequest::Search(SearchQuery::global(14, "blocked")),
+        &SearchServiceRequest::Search(Box::new(SearchQuery::global(14, "blocked"))),
     )
     .await
     .unwrap();
@@ -779,4 +780,61 @@ async fn shutdown_is_sticky_for_concurrent_requests_and_idle_client() {
     assert_eq!(second_shutdown.read(&mut byte).await.unwrap(), 0);
     assert_eq!(idle_client.read(&mut byte).await.unwrap(), 0);
     assert!(!socket_path.exists());
+}
+
+struct TaggedSearchService {
+    known_tags: tokio::sync::watch::Receiver<crate::writer::KnownTags>,
+}
+
+impl SearchSocketService for TaggedSearchService {
+    fn status(&self) -> SearchServiceStatus {
+        UnavailableSearchService.status()
+    }
+
+    fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {
+        UnavailableSearchService.open_query_reader()
+    }
+
+    fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<crate::writer::KnownTags>> {
+        Some(self.known_tags.clone())
+    }
+}
+
+/// 订阅连接先收到一份，集合变了再收到一份；订阅一直开着也不占查询的名额。
+#[tokio::test]
+async fn tag_watchers_get_updates_without_taking_query_slots() {
+    let temporary_directory = tempfile::tempdir().unwrap();
+    let socket_path = temporary_directory.path().join("search.sock");
+    let bound_socket = BoundSearchSocket::bind(socket_path.clone()).unwrap();
+    let (publisher, known_tags) =
+        tokio::sync::watch::channel(crate::writer::KnownTags::from(vec!["工作".to_owned()]));
+    let server = tokio::spawn(serve_bound_search_socket(
+        bound_socket,
+        Arc::new(TaggedSearchService { known_tags }),
+        missing_recently_used_file(),
+        || async { Ok(()) },
+    ));
+
+    let mut watchers = Vec::new();
+    for _ in 0..MAX_ACTIVE_CLIENTS + 1 {
+        let mut watcher = file_search::KnownTagsWatch::connect(&socket_path)
+            .await
+            .unwrap();
+        assert_eq!(watcher.next().await.unwrap(), ["工作"]);
+        watchers.push(watcher);
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), version_via_socket(&socket_path))
+            .await
+            .expect("a query client still gets a slot")
+            .is_ok()
+    );
+
+    publisher.send_replace(vec!["发票".to_owned(), "工作".to_owned()].into());
+    for watcher in &mut watchers {
+        assert_eq!(watcher.next().await.unwrap(), ["发票", "工作"]);
+    }
+
+    server.abort();
+    let _ = server.await;
 }

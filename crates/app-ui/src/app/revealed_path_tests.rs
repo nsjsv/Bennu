@@ -260,6 +260,7 @@ async fn found_hidden_file_is_listed_and_selected_in_its_folder() {
         rank: 1.0,
         snippet: None,
         match_source: MatchSource::Name,
+        tags: Vec::new(),
     };
 
     drop(browser.open_super_box_found(hit));

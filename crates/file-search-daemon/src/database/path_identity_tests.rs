@@ -33,6 +33,7 @@ fn indexed_file(path: PathBuf, content: &str) -> IndexedFile {
         inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
+        tags: Vec::new(),
     }
 }
 
@@ -204,7 +205,7 @@ fn recursive_non_utf8_scope_uses_raw_component_boundaries() {
             .directory_snapshots_page(&scope, None, 128)
             .unwrap()
             .into_iter()
-            .map(|snapshot| snapshot.path)
+            .map(|known| known.snapshot.path)
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([scope.clone(), nested_directory.clone()])
     );

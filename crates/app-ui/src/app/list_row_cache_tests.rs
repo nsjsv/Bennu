@@ -284,6 +284,7 @@ fn search_snippets_change_lays_out_again() {
             rank: 1.0,
             snippet: Some("a report line".to_owned()),
             match_source: file_search::MatchSource::Content,
+            tags: Vec::new(),
         }],
         &["a.txt".to_owned()],
     );

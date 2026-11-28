@@ -42,7 +42,7 @@ pub async fn search_via_socket_with_cancellation(
         _ = cancellation.cancelled() => return Err(SearchError::Cancelled),
         stream = UnixStream::connect(socket_path) => stream?,
     };
-    let search_request = SearchServiceRequest::Search(query.clone());
+    let search_request = SearchServiceRequest::Search(Box::new(query.clone()));
     tokio::select! {
         biased;
         _ = cancellation.cancelled() => return Err(SearchError::Cancelled),
@@ -163,6 +163,30 @@ pub async fn version_via_socket(socket_path: &Path) -> SearchResult<(u32, String
             read_service_event(&mut stream).await?
         {
             return Ok((protocol, build));
+        }
+    }
+}
+
+/// 订阅已知标签的连接。服务在标签集合变了的时候才发，没变化时连接一直空着。
+pub struct KnownTagsWatch {
+    stream: UnixStream,
+}
+
+impl KnownTagsWatch {
+    pub async fn connect(socket_path: &Path) -> SearchResult<Self> {
+        let mut stream = UnixStream::connect(socket_path).await?;
+        write_service_request(&mut stream, &SearchServiceRequest::WatchTags).await?;
+        Ok(Self { stream })
+    }
+
+    /// 等下一份已知标签。服务退出或重启时返回错误，调用方隔一会儿重连。
+    pub async fn next(&mut self) -> SearchResult<Vec<String>> {
+        loop {
+            if let SearchServiceEvent::KnownTags(tags) =
+                read_service_event(&mut self.stream).await?
+            {
+                return Ok(tags);
+            }
         }
     }
 }

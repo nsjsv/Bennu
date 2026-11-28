@@ -504,6 +504,7 @@ fn search_with_results(browser: &mut FileBrowser, hits: &[PathBuf]) -> u64 {
             rank: 1.0,
             snippet: Some("a report line".to_owned()),
             match_source: file_search::MatchSource::Content,
+            tags: Vec::new(),
         })
         .collect();
     drop(browser.accept_search_results(

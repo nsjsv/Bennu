@@ -12,7 +12,10 @@ use rusqlite::{params, Connection};
 use crate::error::SearchResult;
 
 use super::write_batch::WriteSavepoint;
-use super::{path_from_storage_bytes, path_to_storage, FileSignature, SearchDatabase};
+use super::{
+    path_from_storage_bytes, path_to_storage, update_observed_metadata, ObservedFileMetadata,
+    SearchDatabase,
+};
 
 /// 读入正文的固定开销（元数据几页、一个 FTS segment、预览），再小的文件也冷却这么久。
 const CONTENT_COOLDOWN_BASE_MS: i64 = 15_000;
@@ -63,49 +66,18 @@ pub(super) fn fulltext_digest(name_text: &str, content_text: &str, preview: Opti
     i64::from_le_bytes(leading_bytes)
 }
 
-/// 正文还在冷却的文件这次观察到的元数据。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CoolingFile {
-    pub path: PathBuf,
-    pub signature: FileSignature,
-    pub modified_ms: Option<i64>,
-    pub accessed_ms: Option<i64>,
-    pub created_ms: Option<i64>,
-    pub mime_type: Option<String>,
-}
-
-/// 只写能看到的元数据和签名，全文、预览、内容状态停在已入索引的那一版，冷却截止时间
-/// 不动；值都没变时不改写（启动核对再看到同一个冷却中的文件不产生写入）。
-pub(super) fn record_cooling_file(connection: &Connection, file: &CoolingFile) -> SearchResult<()> {
-    let path = path_to_storage(&file.path);
-    connection
-        .prepare_cached(
-            "UPDATE files
-             SET size = ?2, modified_ms = ?3, accessed_ms = ?4, created_ms = ?5, mime_type = ?6,
-                 device = ?7, inode = ?8, mtime_ns = ?9, ctime_ns = ?10
-             WHERE path = ?1
-               AND (size IS NOT ?2 OR modified_ms IS NOT ?3 OR accessed_ms IS NOT ?4
-                    OR created_ms IS NOT ?5 OR mime_type IS NOT ?6 OR device IS NOT ?7
-                    OR inode IS NOT ?8 OR mtime_ns IS NOT ?9 OR ctime_ns IS NOT ?10)",
-        )?
-        .execute(params![
-            path,
-            file.signature.size as i64,
-            file.modified_ms,
-            file.accessed_ms,
-            file.created_ms,
-            file.mime_type,
-            file.signature.device.map(|device| device as i64),
-            file.signature.inode.map(|inode| inode as i64),
-            file.signature.mtime_ns,
-            file.signature.ctime_ns,
-        ])?;
+/// 正文还在冷却的文件：元数据照记，正文阶段置回 pending，冷却截止时间不动。
+pub(super) fn record_cooling_file(
+    connection: &Connection,
+    file: &ObservedFileMetadata,
+) -> SearchResult<()> {
+    update_observed_metadata(connection, file)?;
     connection
         .prepare_cached(
             "UPDATE file_stage_state SET content_stage_state = 'pending'
              WHERE path = ?1 AND content_stage_state <> 'pending'",
         )?
-        .execute(params![path])?;
+        .execute(params![path_to_storage(&file.path)])?;
     Ok(())
 }
 
@@ -191,6 +163,7 @@ mod tests {
                 inode: Some(1),
                 mtime_ns: Some(1),
                 ctime_ns: Some(1),
+                tags: Vec::new(),
             })
             .unwrap();
         database

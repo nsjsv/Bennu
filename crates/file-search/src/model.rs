@@ -113,6 +113,9 @@ pub struct SearchFilters {
     // 旧客户端不带该字段：serde default 兜底为不过滤大小，保持协议双向兼容。
     #[serde(default)]
     pub size: Option<SizeRange>,
+    /// 这些标签都要有（名字比较不分大小写）。
+    #[serde(default)]
+    pub required_tags: Vec<String>,
 }
 
 /// 文件大小区间，语义统一为 `[min_bytes, max_bytes)`（上界排他）。
@@ -263,6 +266,9 @@ pub struct SearchHit {
     pub rank: f64,
     pub snippet: Option<String>,
     pub match_source: MatchSource,
+    /// 这个条目的标签（文件扩展属性 `user.xdg.tags` 里的），没有就是空的。
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,7 +433,7 @@ pub enum SearchProviderFailure {
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {
@@ -442,7 +448,8 @@ pub enum SearchServiceRequest {
         expected_revision: u64,
         preferences: SearchPathPreferences,
     },
-    Search(SearchQuery),
+    // 装箱：查询比其余请求大好几倍，整个枚举不该跟着变大。
+    Search(Box<SearchQuery>),
     Cancel {
         query_id: u64,
     },
@@ -450,6 +457,8 @@ pub enum SearchServiceRequest {
     Version,
     /// 请求 daemon 完成待处理写入后退出，用于退休不兼容的旧进程。
     Shutdown,
+    /// 订阅已知标签：先回一次 `KnownTags`，之后标签集合变了再发。这条连接从此只用于订阅。
+    WatchTags,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -476,6 +485,8 @@ pub enum SearchServiceEvent {
         protocol: u32,
         build: String,
     },
+    /// 索引里出现过的全部标签名，按名字排好；同一个标签不同大小写只留一种写法（按字节最小的）。
+    KnownTags(Vec<String>),
 }
 
 #[cfg(test)]

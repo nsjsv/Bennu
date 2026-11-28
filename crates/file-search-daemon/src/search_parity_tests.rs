@@ -65,6 +65,7 @@ fn index_directory(database: &SearchDatabase, directory: &Path) {
                 inode: None,
                 mtime_ns: None,
                 ctime_ns: None,
+                tags: Vec::new(),
             })
             .unwrap();
         if kind == SearchFileKind::Directory {

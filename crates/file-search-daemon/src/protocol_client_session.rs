@@ -1,6 +1,7 @@
 use std::io;
 use std::sync::Arc;
 
+use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -12,6 +13,7 @@ use crate::model::{
     SearchResultBatch, SearchServiceEvent, SearchServiceRequest, PROTOCOL_VERSION,
 };
 use crate::query_state::QueryState;
+use crate::writer::KnownTags;
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
 
 use super::{
@@ -55,7 +57,7 @@ pub(super) async fn handle_client(
     mut shutdown_requested_receiver: watch::Receiver<bool>,
     mut shutdown_finished_receiver: watch::Receiver<bool>,
     client_ready_sender: mpsc::UnboundedSender<()>,
-) -> SearchResult<()> {
+) -> SearchResult<ClientSessionEnd> {
     let mut shutdown_readiness = ClientShutdownReadiness(Some(client_ready_sender));
     let mut client_reader = None;
     'client: loop {
@@ -65,15 +67,15 @@ pub(super) async fn handle_client(
             _ = wait_for_signal(&mut shutdown_requested_receiver) => {
                 shutdown_readiness.report();
                 wait_for_signal(&mut shutdown_finished_receiver).await;
-                return Ok(());
+                return Ok(ClientSessionEnd::Closed);
             }
-            _ = wait_for_signal(&mut shutdown_finished_receiver) => return Ok(()),
+            _ = wait_for_signal(&mut shutdown_finished_receiver) => return Ok(ClientSessionEnd::Closed),
         };
         let request = match request_outcome {
             Ok(Some(request)) => request,
-            Ok(None) => return Ok(()),
+            Ok(None) => return Ok(ClientSessionEnd::Closed),
             Err(SearchError::ProtocolIo(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
-                return Ok(());
+                return Ok(ClientSessionEnd::Closed);
             }
             Err(error) => return Err(error),
         };
@@ -147,7 +149,7 @@ pub(super) async fn handle_client(
                     backend.clone(),
                     Arc::clone(&query_state),
                     client_reader.take(),
-                    query,
+                    *query,
                 );
                 loop {
                     tokio::select! {
@@ -159,7 +161,7 @@ pub(super) async fn handle_client(
                                     if error.kind() == io::ErrorKind::UnexpectedEof =>
                                 {
                                     let _ = interrupt_and_join_client_query(active_query).await?;
-                                    return Ok(());
+                                    return Ok(ClientSessionEnd::Closed);
                                 }
                                 Err(error) => {
                                     let _ = interrupt_and_join_client_query(active_query).await?;
@@ -224,12 +226,12 @@ pub(super) async fn handle_client(
                                     let _ = interrupt_and_join_client_query(active_query).await?;
                                     shutdown_readiness.report();
                                     wait_for_signal(&mut shutdown_finished_receiver).await;
-                                    return Ok(());
+                                    return Ok(ClientSessionEnd::Closed);
                                 }
-                                SearchServiceRequest::Search(_) => {
+                                SearchServiceRequest::Search(_) | SearchServiceRequest::WatchTags => {
                                     let _ = interrupt_and_join_client_query(active_query).await?;
                                     return Err(SearchError::InvalidQuery(
-                                        "a client cannot start a second search while one is active"
+                                        "a client cannot start a second search or a tag watch while a search is active"
                                             .to_owned(),
                                     ));
                                 }
@@ -239,7 +241,7 @@ pub(super) async fn handle_client(
                             let _ = interrupt_and_join_client_query(active_query).await?;
                             shutdown_readiness.report();
                             wait_for_signal(&mut shutdown_finished_receiver).await;
-                            return Ok(());
+                            return Ok(ClientSessionEnd::Closed);
                         }
                         joined = &mut active_query.worker => {
                             let completion = joined.map_err(|error| {
@@ -271,9 +273,55 @@ pub(super) async fn handle_client(
                 shutdown_requested_sender.send_replace(true);
                 shutdown_readiness.report();
                 wait_for_signal(&mut shutdown_finished_receiver).await;
-                return Ok(());
+                return Ok(ClientSessionEnd::Closed);
+            }
+            SearchServiceRequest::WatchTags => {
+                let Some(known_tags) = backend_known_tags(&backend) else {
+                    return Ok(ClientSessionEnd::Closed);
+                };
+                return Ok(ClientSessionEnd::TagWatch(TagWatch { stream, known_tags }));
             }
         }
+    }
+}
+
+/// 会话怎么结束的：订阅已知标签的连接交回服务端，另算名额——它一直开着，占着查询的名额
+/// 会把搜索挤掉（每个 Bennu 进程、文件选择框各有一条）。
+pub(super) enum ClientSessionEnd {
+    Closed,
+    TagWatch(TagWatch),
+}
+
+pub(super) struct TagWatch {
+    stream: UnixStream,
+    known_tags: watch::Receiver<KnownTags>,
+}
+
+impl TagWatch {
+    /// 先发一次，之后集合变了再发。没变化时连接本来就该空着，不受空闲超时限制；客户端关掉、
+    /// 写库线程退出（索引重开）时结束，客户端自己重连。服务退出时由服务端直接取消。
+    pub(super) async fn serve(mut self) -> SearchResult<()> {
+        loop {
+            let tags = self.known_tags.borrow_and_update().to_vec();
+            write_service_event(&mut self.stream, &SearchServiceEvent::KnownTags(tags)).await?;
+            let mut probe = [0_u8; 1];
+            tokio::select! {
+                // 订阅连接上客户端不再发东西：读到什么（包括 EOF）都说明它不要了。
+                _ = self.stream.read(&mut probe) => return Ok(()),
+                changed = self.known_tags.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn backend_known_tags(backend: &SearchServiceBackend) -> Option<watch::Receiver<KnownTags>> {
+    match backend {
+        SearchServiceBackend::DirectDatabase { .. } => None,
+        SearchServiceBackend::Runtime(service) => service.known_tags(),
     }
 }
 

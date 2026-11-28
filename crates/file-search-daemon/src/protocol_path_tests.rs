@@ -44,6 +44,7 @@ fn indexed_file(path: PathBuf) -> IndexedFile {
         inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
+        tags: Vec::new(),
     }
 }
 
@@ -71,7 +72,7 @@ async fn wait_for_socket(path: &Path) {
 async fn non_utf8_scope_hit_and_phase_round_trip_through_protocol_frames() {
     let scope = PathBuf::from(OsString::from_vec(b"/tmp/\x80".to_vec()));
     let hit_path = scope.join("note.txt");
-    let request = SearchServiceRequest::Search(SearchQuery {
+    let request = SearchServiceRequest::Search(Box::new(SearchQuery {
         query_id: 9,
         terms: "needle".to_owned(),
         text_scope: SearchTextScope::NameAndContent,
@@ -82,7 +83,7 @@ async fn non_utf8_scope_hit_and_phase_round_trip_through_protocol_frames() {
         order: file_search::SearchOrder::Relevance,
         limit: 50,
         cursor: None,
-    });
+    }));
     let result_event = SearchServiceEvent::Results(SearchResultBatch {
         query_id: 9,
         hits: vec![SearchHit {
@@ -96,6 +97,7 @@ async fn non_utf8_scope_hit_and_phase_round_trip_through_protocol_frames() {
             rank: 1.0,
             snippet: None,
             match_source: MatchSource::Name,
+            tags: Vec::new(),
         }],
         next_cursor: None,
         finished: true,

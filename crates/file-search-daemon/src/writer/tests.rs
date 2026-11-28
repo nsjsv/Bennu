@@ -107,6 +107,7 @@ fn sample_file(path: &Path, inode: u64, mtime_ns: i64) -> IndexedFile {
         inode: Some(inode),
         mtime_ns: Some(mtime_ns),
         ctime_ns: Some(mtime_ns),
+        tags: Vec::new(),
     }
 }
 
@@ -475,7 +476,7 @@ fn a_batch_commits_as_soon_as_it_holds_enough_changes() {
     let db_path = dir.path().join("search.sqlite");
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
-    let mut batch = WriteBatch::default();
+    let mut batch = WriteBatch::new(tokio::sync::watch::channel(KnownTags::from(Vec::new())).0);
     let file = |index: u64| {
         sample_file(
             &dir.path().join(format!("file-{index}.txt")),
@@ -511,10 +512,8 @@ fn a_timed_commit_failure_reaches_the_next_write_exactly_once() {
     let db_path = dir.path().join("search.sqlite");
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
-    let mut batch = WriteBatch {
-        open: None,
-        undelivered_commit_failure: Some(SearchError::WorkerFailed("timed commit".to_owned())),
-    };
+    let mut batch = WriteBatch::new(tokio::sync::watch::channel(KnownTags::from(Vec::new())).0);
+    batch.undelivered_commit_failure = Some(SearchError::WorkerFailed("timed commit".to_owned()));
 
     let outcome = batch.write(&database, &maintenance_cancelled, |database| {
         database.upsert_file(&sample_file(&dir.path().join("note.txt"), 1, 1))

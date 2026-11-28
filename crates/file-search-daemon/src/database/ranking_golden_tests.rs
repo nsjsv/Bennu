@@ -73,6 +73,7 @@ fn indexed(fixture: &Fixture<'_>) -> IndexedFile {
         inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
+        tags: Vec::new(),
     }
 }
 

@@ -145,6 +145,10 @@ pub fn search_directory_fallback(
         } else {
             None
         };
+        // 标签只给有标签条件时的候选和最后命中的条目读，名字没对上的不读。
+        let filter_tags = filters
+            .needs_tags()
+            .then(|| file_core::read_tags(entry.path()).unwrap_or_default());
         let facts = EntryFacts {
             search_name: &search_name,
             kind: entry.kind(),
@@ -153,10 +157,16 @@ pub fn search_directory_fallback(
             modified_ms,
             accessed_ms,
             created_ms,
+            tags: filter_tags.as_deref().unwrap_or_default(),
         };
         if !filters.matches(&facts) {
             continue;
         }
+        let tags = filter_tags
+            .unwrap_or_else(|| file_core::read_tags(entry.path()).unwrap_or_default())
+            .iter()
+            .map(|tag| tag.as_str().to_owned())
+            .collect();
 
         batch.push(SearchHit {
             path: entry.path().to_path_buf(),
@@ -173,6 +183,7 @@ pub fn search_directory_fallback(
             } else {
                 MatchSource::Name
             },
+            tags,
         });
 
         if batch.len() == batch_size {
@@ -230,6 +241,50 @@ mod tests {
             limit: 50,
             cursor: None,
         }
+    }
+
+    /// 服务没运行时按标签找：直接读条目的标签；命中都带着自己的标签，没有标签条件时也带。
+    #[test]
+    fn tag_filters_read_the_entries_own_tags() {
+        let content = tempdir().unwrap();
+        let invoice = content.path().join("invoice.pdf");
+        let folder = content.path().join("Clients");
+        fs::write(&invoice, "x").unwrap();
+        fs::write(content.path().join("plain.txt"), "y").unwrap();
+        fs::create_dir(&folder).unwrap();
+        xattr::set(&invoice, file_core::TAGS_ATTRIBUTE, "工作,发票".as_bytes()).unwrap();
+        xattr::set(&folder, file_core::TAGS_ATTRIBUTE, "工作".as_bytes()).unwrap();
+        let run = |query: &SearchQuery| {
+            let mut hits = Vec::new();
+            search_directory_fallback(
+                query,
+                &SearchExcludeRules::new(Vec::new()),
+                complete_traversal_limits(),
+                &CancellationToken::new(),
+                |batch| hits.extend(batch),
+            )
+            .unwrap();
+            hits.sort_by(|left, right| left.path.cmp(&right.path));
+            hits
+        };
+        let mut work = directory_query(content.path().to_path_buf(), "");
+        work.filters.required_tags = vec!["工作".to_owned()];
+        let mut both = work.clone();
+        both.filters.required_tags.push("发票".to_owned());
+
+        let work_hits = run(&work);
+        assert_eq!(
+            work_hits
+                .iter()
+                .map(|hit| hit.path.clone())
+                .collect::<Vec<_>>(),
+            [folder, invoice.clone()]
+        );
+        let both_hits = run(&both);
+        assert_eq!(both_hits.len(), 1);
+        assert_eq!(both_hits[0].tags, ["工作", "发票"]);
+        let by_name = run(&directory_query(content.path().to_path_buf(), "invoice"));
+        assert_eq!(by_name[0].tags, ["工作", "发票"]);
     }
 
     #[test]

@@ -42,6 +42,7 @@ fn settled(path: &Path) -> SettledFile {
         modified: metadata.modified().ok(),
         accessed: metadata.accessed().ok(),
         created: metadata.created().ok(),
+        tags: Vec::new(),
     }
 }
 
@@ -52,16 +53,17 @@ fn the_query_is_matched_by_name_and_type() {
         modified: Some(SystemTime::now()),
         accessed: None,
         created: None,
+        tags: Vec::new(),
     };
-    assert!(matches_query("类型:图片", Path::new("/w/a.jpg"), file));
-    assert!(!matches_query("类型:图片", Path::new("/w/a.txt"), file));
-    assert!(matches_query("截图", Path::new("/w/截图 2026.png"), file));
-    assert!(!matches_query("截图", Path::new("/w/照片.png"), file));
+    assert!(matches_query("类型:图片", Path::new("/w/a.jpg"), &file));
+    assert!(!matches_query("类型:图片", Path::new("/w/a.txt"), &file));
+    assert!(matches_query("截图", Path::new("/w/截图 2026.png"), &file));
+    assert!(!matches_query("截图", Path::new("/w/照片.png"), &file));
     assert!(
-        matches_query("", Path::new("/w/anything"), file),
+        matches_query("", Path::new("/w/anything"), &file),
         "nothing is everything"
     );
-    assert!(!matches_query("大小:>1m", Path::new("/w/a.jpg"), file));
+    assert!(!matches_query("大小:>1m", Path::new("/w/a.jpg"), &file));
 }
 
 #[tokio::test]

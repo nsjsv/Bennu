@@ -616,6 +616,7 @@ async fn ctrl_enter_does_not_also_run_the_selected_result() {
         rank: 1.0,
         snippet: None,
         match_source: file_search::MatchSource::Name,
+        tags: Vec::new(),
     };
     drop(browser.accept_super_box_found(
         generation,
@@ -654,6 +655,7 @@ fn file_hit(path: &Path) -> file_search::SearchHit {
         rank: 1.0,
         snippet: None,
         match_source: file_search::MatchSource::Name,
+        tags: Vec::new(),
     }
 }
 

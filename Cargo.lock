@@ -1858,6 +1858,7 @@ dependencies = [
  "tracing",
  "unicase",
  "unicode-segmentation",
+ "xattr",
 ]
 
 [[package]]
@@ -1880,6 +1881,7 @@ dependencies = [
  "tracing",
  "tracing-journald",
  "tracing-subscriber",
+ "xattr",
  "zip",
 ]
 

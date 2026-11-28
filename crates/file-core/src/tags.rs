@@ -176,7 +176,10 @@ pub fn change_tags(paths: &[PathBuf], change: &TagChange) -> TagChangeReport {
     report
 }
 
-fn change_file_tags(path: &Path, change: &TagChange) -> Result<Option<Vec<TagName>>, TagAccessError> {
+fn change_file_tags(
+    path: &Path,
+    change: &TagChange,
+) -> Result<Option<Vec<TagName>>, TagAccessError> {
     let mut value = read_tags_value(path)?;
     let before = value.format();
     value.apply(change);

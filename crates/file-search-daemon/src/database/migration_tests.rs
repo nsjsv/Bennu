@@ -276,6 +276,7 @@ fn schema_ten_migration_adds_path_configuration_without_losing_search_rows() {
             inode: Some(2),
             mtime_ns: Some(3),
             ctime_ns: Some(4),
+            tags: Vec::new(),
         })
         .unwrap();
     database
@@ -352,6 +353,7 @@ fn schema_twelve_migration_indexes_names_by_any_part_and_queues_content_again() 
                 inode: Some(2),
                 mtime_ns: Some(3),
                 ctime_ns: Some(4),
+                tags: Vec::new(),
             })
             .unwrap();
     }
@@ -600,6 +602,7 @@ fn schema_eleven_migration_resets_skipped_office_content_for_reextraction() {
         inode: Some(2),
         mtime_ns: Some(3),
         ctime_ns: Some(4),
+        tags: Vec::new(),
     };
     let skipped_plain_text_file = IndexedFile {
         path: Path::new("/tmp/legacy.txt").to_path_buf(),
@@ -621,6 +624,7 @@ fn schema_eleven_migration_resets_skipped_office_content_for_reextraction() {
         inode: Some(6),
         mtime_ns: Some(7),
         ctime_ns: Some(8),
+        tags: Vec::new(),
     };
     database.upsert_file(&skipped_office_file).unwrap();
     database.upsert_file(&skipped_plain_text_file).unwrap();
@@ -684,6 +688,7 @@ fn indexed_file(path: &str, mime_type: Option<&str>, content: EntryStageProgress
         inode: Some(2),
         mtime_ns: Some(3),
         ctime_ns: Some(4),
+        tags: Vec::new(),
     }
 }
 

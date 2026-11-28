@@ -118,6 +118,25 @@ impl SearchDatabase {
         if current < 15 {
             self.add_content_cooldown_columns()?;
         }
+        if current < 16 {
+            self.add_tag_columns()?;
+        }
+        Ok(())
+    }
+
+    /// schema 16：条目的标签。旧行 `tags` 是 NULL（还没读）：启动核对看到签名没变但标签没读的
+    /// 文件只补读标签，不重读正文；文件夹那一行由同一次核对补上。
+    fn add_tag_columns(&self) -> SearchResult<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        if !self.column_exists("files", "tags")? {
+            transaction.execute_batch("ALTER TABLE files ADD COLUMN tags TEXT;")?;
+        }
+        if !self.column_exists("files", "tag_keys")? {
+            transaction
+                .execute_batch("ALTER TABLE files ADD COLUMN tag_keys TEXT NOT NULL DEFAULT '';")?;
+        }
+        transaction.pragma_update(None, "user_version", 16)?;
+        transaction.commit()?;
         Ok(())
     }
 

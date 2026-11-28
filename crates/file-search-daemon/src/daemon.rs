@@ -8,7 +8,7 @@ use crate::logging::bounded_search_log_detail;
 use crate::managed_search_index::ManagedSearchIndex;
 use crate::model::{IndexStatus, SearchPathConfigurationPhase};
 use crate::search_path_store::SearchPathStore;
-use crate::writer::IndexWriter;
+use crate::writer::{IndexWriter, KnownTags};
 use crate::{
     SearchIndexConfig, SearchPathPolicy, SearchPathPreferences, VersionedSearchPathPreferences,
 };
@@ -139,6 +139,10 @@ impl SearchDaemonCore {
 
     pub fn open_query_reader(&self) -> SearchResult<SearchDatabase> {
         SearchDatabase::open_read_only(&self.state.database_path)
+    }
+
+    pub(crate) fn known_tags(&self) -> tokio::sync::watch::Receiver<KnownTags> {
+        self.state.writer.known_tags()
     }
 
     /// 给服务运行时的测试模拟维护后端坏掉。

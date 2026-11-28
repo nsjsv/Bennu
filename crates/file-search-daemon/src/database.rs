@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+
+use file_core::TagName;
 
 use crate::error::{SearchError, SearchResult};
 use crate::extractor::{DurableContentStageState, ExtractionStatus};
@@ -8,6 +11,7 @@ use crate::model::SearchFileKind;
 use crate::path_encoding::{path_from_storage, storage_bytes};
 use crate::text_matching::{content_index_text, name_index_text, normalize_search_text};
 use content_cooldown::{content_cooldown_until_ms, fulltext_digest, record_cooling_file};
+use file_search::filter_semantics::tag_keys_storage_value;
 use write_batch::WriteSavepoint;
 
 #[path = "database/content_cooldown.rs"]
@@ -32,9 +36,10 @@ mod storage_workspace;
 #[path = "database/write_batch.rs"]
 mod write_batch;
 
-pub(crate) use content_cooldown::{wall_clock_ms, CoolingFile};
+pub(crate) use content_cooldown::wall_clock_ms;
 pub(crate) use known_entry::{
-    DirectorySignature, DirectorySnapshot, EntryObservationState, KnownDirectChild, KnownFileEntry,
+    DirectorySignature, DirectorySnapshot, EntryObservationState, KnownDirectChild, KnownDirectory,
+    KnownFileEntry,
 };
 pub use known_entry::{FileSignature, KnownEntryState};
 pub(crate) use path_configuration::SearchRootMount;
@@ -44,7 +49,7 @@ pub(crate) use scan::{
 };
 
 /// Bumped whenever the on-disk schema changes in a way that requires a migration.
-pub(crate) const SCHEMA_VERSION: i64 = 15;
+pub(crate) const SCHEMA_VERSION: i64 = 16;
 pub(super) const SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT: usize = 1_024;
 
 const WRITER_PAGE_CACHE_KIB: i64 = 2_048;
@@ -131,6 +136,8 @@ pub struct IndexedFile {
     pub inode: Option<u64>,
     pub mtime_ns: Option<i64>,
     pub ctime_ns: Option<i64>,
+    /// 文件扩展属性 `user.xdg.tags` 里的标签。
+    pub tags: Vec<TagName>,
 }
 
 #[derive(Debug)]
@@ -141,7 +148,22 @@ pub(crate) enum ScanFileMutation {
         file: IndexedFile,
     },
     /// 正文还在冷却：只记这次的元数据，正文等冷却到期再补建。
-    ContentCooling(CoolingFile),
+    ContentCooling(ObservedFileMetadata),
+    /// 内容没变（大小、mtime、inode 都和入库时一样），只是标签、权限这类 ctime 才记的东西变了，
+    /// 或者升级前入库的文件还没读过标签：只记元数据，正文和全文索引原样保留。
+    MetadataChanged(ObservedFileMetadata),
+}
+
+/// 一个已入库文件这次观察到的元数据（不含正文）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ObservedFileMetadata {
+    pub path: PathBuf,
+    pub signature: FileSignature,
+    pub modified_ms: Option<i64>,
+    pub accessed_ms: Option<i64>,
+    pub created_ms: Option<i64>,
+    pub mime_type: Option<String>,
+    pub tags: Vec<TagName>,
 }
 
 struct QueryVisibleMetadataRow<'file> {
@@ -156,6 +178,7 @@ struct QueryVisibleMetadataRow<'file> {
     mime_type: Option<&'file str>,
     extraction_status: &'file ExtractionStatus,
     signature: FileSignature,
+    tags: &'file [TagName],
 }
 
 struct FulltextContentRow<'file> {
@@ -184,6 +207,7 @@ impl IndexedFile {
                 ctime_ns: self.ctime_ns,
                 size: self.size,
             },
+            tags: &self.tags,
         }
     }
 
@@ -287,6 +311,9 @@ impl SearchDatabase {
                     upsert_stage_state(&transaction, metadata_row.path, &file.stage_state)?;
                 }
                 ScanFileMutation::ContentCooling(file) => record_cooling_file(&transaction, file)?,
+                ScanFileMutation::MetadataChanged(file) => {
+                    update_observed_metadata(&transaction, file)?;
+                }
             }
         }
         transaction.release()?;
@@ -392,9 +419,9 @@ fn upsert_query_visible_metadata(
             "INSERT INTO files (
             path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
             created_ms, mime_type, content_status, device, inode, mtime_ns, ctime_ns, search_name,
-            tombstoned, observation_state
+            tags, tag_keys, tombstoned, observation_state
          )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, 'observable')
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, 'observable')
          ON CONFLICT(path) DO UPDATE SET
             parent_path = excluded.parent_path,
             display_name = excluded.display_name,
@@ -410,6 +437,8 @@ fn upsert_query_visible_metadata(
             inode = excluded.inode,
             mtime_ns = excluded.mtime_ns,
             ctime_ns = excluded.ctime_ns,
+            tags = excluded.tags,
+            tag_keys = excluded.tag_keys,
             tombstoned = 0,
             observation_state = 'observable'",
         )?
@@ -429,6 +458,8 @@ fn upsert_query_visible_metadata(
             metadata_row.signature.mtime_ns,
             metadata_row.signature.ctime_ns,
             normalize_search_text(metadata_row.display_name),
+            tags_storage_value(metadata_row.tags),
+            tag_keys_storage_value(metadata_row.tags),
         ])?;
     Ok(())
 }
@@ -445,9 +476,9 @@ fn upsert_inaccessible_metadata(
             "INSERT INTO files (
             path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
             created_ms, mime_type, content_status, device, inode, mtime_ns, ctime_ns, search_name,
-            tombstoned, observation_state
+            tags, tag_keys, tombstoned, observation_state
          )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, 'inaccessible')
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, 'inaccessible')
          ON CONFLICT(path) DO UPDATE SET
             parent_path = excluded.parent_path,
             display_name = excluded.display_name,
@@ -462,6 +493,8 @@ fn upsert_inaccessible_metadata(
             inode = excluded.inode,
             mtime_ns = excluded.mtime_ns,
             ctime_ns = excluded.ctime_ns,
+            tags = excluded.tags,
+            tag_keys = excluded.tag_keys,
             tombstoned = 0,
             observation_state = 'inaccessible'",
         )?
@@ -481,6 +514,87 @@ fn upsert_inaccessible_metadata(
             metadata_row.signature.mtime_ns,
             metadata_row.signature.ctime_ns,
             normalize_search_text(metadata_row.display_name),
+            tags_storage_value(metadata_row.tags),
+            tag_keys_storage_value(metadata_row.tags),
+        ])?;
+    Ok(())
+}
+
+/// `files.tags` 列：名字原样用换行连起来（合法的标签名里没有控制字符）；没有标签是空串，
+/// NULL 只留给升级前入库、还没读过标签的行。
+fn tags_storage_value(tags: &[TagName]) -> String {
+    tags.iter()
+        .map(TagName::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tags_from_storage(value: &str) -> Vec<String> {
+    value
+        .split('\n')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+impl SearchDatabase {
+    /// 索引里出现过的全部标签名，按比较写法排好；同一个标签不同大小写留按字节最小的那种写法
+    /// （不随扫描顺序变，集合没变就不会误报变化）。只扫带标签的行（部分索引），每次提交后都要跑，
+    /// 不能随索引大小变慢。
+    pub(crate) fn known_tags(&self) -> SearchResult<Vec<String>> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT tags FROM files INDEXED BY files_tagged
+             WHERE tags <> '' AND tombstoned = 0 AND observation_state = 'observable'",
+        )?;
+        let mut by_key = BTreeMap::new();
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let value: String = row.get(0)?;
+            for name in tags_from_storage(&value) {
+                let spelling = by_key
+                    .entry(file_core::tag_key(&name))
+                    .or_insert_with(|| name.clone());
+                if name < *spelling {
+                    *spelling = name;
+                }
+            }
+        }
+        Ok(by_key.into_values().collect())
+    }
+}
+
+/// 只写能看到的元数据、签名和标签，正文、全文索引、内容状态不动；值都没变时不改写
+/// （启动核对再看到同一个文件不产生写入）。
+pub(super) fn update_observed_metadata(
+    connection: &Connection,
+    file: &ObservedFileMetadata,
+) -> SearchResult<()> {
+    let tags = tags_storage_value(&file.tags);
+    connection
+        .prepare_cached(
+            "UPDATE files
+             SET size = ?2, modified_ms = ?3, accessed_ms = ?4, created_ms = ?5, mime_type = ?6,
+                 device = ?7, inode = ?8, mtime_ns = ?9, ctime_ns = ?10, tags = ?11,
+                 tag_keys = ?12
+             WHERE path = ?1
+               AND (size IS NOT ?2 OR modified_ms IS NOT ?3 OR accessed_ms IS NOT ?4
+                    OR created_ms IS NOT ?5 OR mime_type IS NOT ?6 OR device IS NOT ?7
+                    OR inode IS NOT ?8 OR mtime_ns IS NOT ?9 OR ctime_ns IS NOT ?10
+                    OR tags IS NOT ?11)",
+        )?
+        .execute(params![
+            path_to_storage(&file.path),
+            file.signature.size as i64,
+            file.modified_ms,
+            file.accessed_ms,
+            file.created_ms,
+            file.mime_type,
+            file.signature.device.map(|device| device as i64),
+            file.signature.inode.map(|inode| inode as i64),
+            file.signature.mtime_ns,
+            file.signature.ctime_ns,
+            tags,
+            tag_keys_storage_value(&file.tags),
         ])?;
     Ok(())
 }

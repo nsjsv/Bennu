@@ -1130,6 +1130,7 @@ fn indexed_file(path: &str, display_name: &str, content: &str) -> IndexedFile {
         inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
+        tags: Vec::new(),
     }
 }
 
@@ -1709,13 +1710,21 @@ fn recursive_root_pages_return_each_exact_path_once() {
         .directory_snapshots_page(Path::new("/"), None, 1)
         .unwrap();
     let second_snapshot_page = database
-        .directory_snapshots_page(Path::new("/"), Some(&first_snapshot_page[0].path), 1)
+        .directory_snapshots_page(
+            Path::new("/"),
+            Some(&first_snapshot_page[0].snapshot.path),
+            1,
+        )
         .unwrap();
     let final_snapshot_page = database
-        .directory_snapshots_page(Path::new("/"), Some(&second_snapshot_page[0].path), 1)
+        .directory_snapshots_page(
+            Path::new("/"),
+            Some(&second_snapshot_page[0].snapshot.path),
+            1,
+        )
         .unwrap();
-    assert_eq!(first_snapshot_page[0].path, Path::new("/"));
-    assert_eq!(second_snapshot_page[0].path, Path::new("/child"));
+    assert_eq!(first_snapshot_page[0].snapshot.path, Path::new("/"));
+    assert_eq!(second_snapshot_page[0].snapshot.path, Path::new("/child"));
     assert!(final_snapshot_page.is_empty());
 }
 
@@ -1763,7 +1772,11 @@ fn directory_snapshots_page_stably_and_local_delete_cleans_all_rows() {
         .unwrap();
     assert_eq!(first_page.len(), 1);
     let second_page = database
-        .directory_snapshots_page(Path::new("/tmp/root"), Some(&first_page[0].path), 1)
+        .directory_snapshots_page(
+            Path::new("/tmp/root"),
+            Some(&first_page[0].snapshot.path),
+            1,
+        )
         .unwrap();
     assert_eq!(second_page.len(), 1);
 
@@ -2014,4 +2027,41 @@ fn regex_mode_still_applies_directory_scope_and_filters() {
 
     assert_eq!(batch.hits.len(), 1);
     assert_eq!(batch.hits[0].path, Path::new("/tmp/docs/log-1.txt"));
+}
+
+/// 只按标签找（没有搜索词）时从只收带标签条目的部分索引出发：带标签的通常只有几百个，
+/// 扫全部 50 万行会慢上千倍。
+#[test]
+fn a_tag_filter_without_terms_reads_only_tagged_rows() {
+    let database = SearchDatabase::in_memory().unwrap();
+    let mut tagged = indexed_file("/workspace/invoice.pdf", "invoice.pdf", "");
+    tagged.tags = vec![file_core::TagName::parse("发票").unwrap()];
+    database.upsert_file(&tagged).unwrap();
+    database
+        .upsert_file(&indexed_file("/workspace/plain.txt", "plain.txt", ""))
+        .unwrap();
+    for scope in [
+        SearchScope::Global,
+        SearchScope::Directory(PathBuf::from("/workspace")),
+    ] {
+        let mut query = SearchQuery::global(1, "");
+        query.scope = scope;
+        query.filters.required_tags = vec!["发票".to_owned()];
+
+        let plan = database.search_plan(&query).unwrap();
+
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING INDEX files_tagged")),
+            "the tag filter scans more than the tagged rows: {plan:#?}"
+        );
+        assert_eq!(
+            database
+                .search(&query, &QueryState::default())
+                .unwrap()
+                .hits
+                .len(),
+            1
+        );
+    }
 }

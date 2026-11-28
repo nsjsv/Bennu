@@ -31,6 +31,8 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 
 [dev-dependencies]
 tempfile.workspace = true
+# 测试里直接写文件的标签属性；file-core 已经依赖它。
+xattr = "1.6.1"
 
 [[bin]]
 name = "bennu-searchd"

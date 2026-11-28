@@ -233,10 +233,7 @@ impl DiscoveredDirectoryEntry {
             identity_names,
         );
         // 包里的条目没有扩展属性可读。
-        record
-            .tags
-            .set(None)
-            .expect("new tags cell must be empty");
+        record.tags.set(None).expect("new tags cell must be empty");
         Self {
             inner: Arc::new(record),
         }

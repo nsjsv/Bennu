@@ -21,8 +21,8 @@ use crate::text_matching::{
 };
 
 use super::{
-    path_from_storage_bytes, path_to_storage, recursive_storage_range, RecursiveStorageRange,
-    SearchDatabase,
+    path_from_storage_bytes, path_to_storage, recursive_storage_range, tags_from_storage,
+    RecursiveStorageRange, SearchDatabase,
 };
 
 #[path = "ordered_search.rs"]
@@ -31,7 +31,7 @@ mod ordered_search;
 const QUERY_VISIBLE_PREDICATE: &str = "f.tombstoned = 0 AND f.observation_state = 'observable'";
 /// 命中行的列，顺序固定，后面紧跟预览列；`hit_from_row` 按这个顺序读。
 const HIT_COLUMNS: &str = "f.path, f.display_name, f.kind, f.size, f.modified_ms, f.accessed_ms,
-    f.created_ms, f.search_name";
+    f.created_ms, f.search_name, f.tags";
 const SEARCH_SNIPPET_CHARACTER_LIMIT: usize = 240;
 
 /// 查询词按 `text_matching` 的规则落到 SQL：够 3 个字的词进 FTS 表达式（名称 trigram
@@ -276,6 +276,11 @@ impl SearchDatabase {
                     } else {
                         MatchSource::Name
                     },
+                    tags: row
+                        .get::<_, Option<String>>(7)?
+                        .as_deref()
+                        .map(tags_from_storage)
+                        .unwrap_or_default(),
                 });
                 if hits.len() == fetch_limit {
                     break;
@@ -363,7 +368,7 @@ pub(super) fn full_text_match_expression(
 fn regex_scan_sql(query: &SearchQuery, filters: &ResolvedFilters<'_>) -> (String, Vec<Value>) {
     let mut values = Vec::new();
     let mut sql = "SELECT f.path, f.display_name, f.kind, f.size, f.modified_ms,
-                f.accessed_ms, f.created_ms
+                f.accessed_ms, f.created_ms, f.tags
              FROM files f
              WHERE "
         .to_owned()
@@ -605,7 +610,8 @@ fn hit_from_row(
     let display_name: String = row.get(first_column + 1)?;
     let kind = SearchFileKind::from_storage_value(row.get_ref(first_column + 2)?.as_str()?);
     let search_name: String = row.get(first_column + 7)?;
-    let preview: Option<String> = row.get(first_column + 8)?;
+    let tags: Option<String> = row.get(first_column + 8)?;
+    let preview: Option<String> = row.get(first_column + 9)?;
     let match_source = match_source_for_hit(query.text_scope, terms, &search_name);
     let snippet = match (match_source, preview) {
         (MatchSource::Content, Some(preview)) => {
@@ -624,6 +630,7 @@ fn hit_from_row(
         rank,
         snippet,
         match_source,
+        tags: tags.as_deref().map(tags_from_storage).unwrap_or_default(),
     })
 }
 

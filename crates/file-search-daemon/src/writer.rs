@@ -6,10 +6,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::database::{
-    validate_classification_batch, CoolingFile, DirectorySnapshot, FileClassification, IndexedFile,
-    KnownDirectChild, KnownFileEntry, ObservedFile, ScanFileMutation, SearchDatabase,
-    SearchRootMount, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
+    validate_classification_batch, DirectorySnapshot, FileClassification, IndexedFile,
+    KnownDirectChild, KnownDirectory, KnownFileEntry, ObservedFile, ObservedFileMetadata,
+    ScanFileMutation, SearchDatabase, SearchRootMount, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
 };
+use tokio::sync::watch;
+
 use crate::error::{SearchError, SearchResult};
 use crate::extractor::ExtractionStatus;
 use crate::logging::bounded_search_log_detail;
@@ -40,13 +42,18 @@ enum WriteCommand {
         mutations: Vec<ScanFileMutation>,
         reply: Sender<SearchResult<()>>,
     },
-    UpsertDirectorySnapshot {
+    UpsertDirectory {
         snapshot: Box<DirectorySnapshot>,
+        listing_row: Option<Box<IndexedFile>>,
         reply: Sender<SearchResult<()>>,
     },
     DirectorySnapshot {
         path: PathBuf,
         reply: Sender<SearchResult<Option<DirectorySnapshot>>>,
+    },
+    DirectoryListingRowCurrent {
+        path: PathBuf,
+        reply: Sender<SearchResult<bool>>,
     },
     KnownFilesPage {
         scope: PathBuf,
@@ -58,7 +65,7 @@ enum WriteCommand {
         scope: PathBuf,
         after_path: Option<PathBuf>,
         limit: usize,
-        reply: Sender<SearchResult<Vec<DirectorySnapshot>>>,
+        reply: Sender<SearchResult<Vec<KnownDirectory>>>,
     },
     DirectChildrenPage {
         parent: PathBuf,
@@ -110,7 +117,11 @@ pub struct IndexWriter {
     interrupt: rusqlite::InterruptHandle,
     maintenance_cancelled: Arc<AtomicBool>,
     join: Mutex<Option<JoinHandle<()>>>,
+    known_tags: watch::Receiver<KnownTags>,
 }
+
+/// 索引里出现过的全部标签名（见 `SearchDatabase::known_tags`）。
+pub(crate) type KnownTags = Arc<[String]>;
 
 impl IndexWriter {
     /// Takes ownership of the one writable database connection and moves it onto
@@ -121,16 +132,30 @@ impl IndexWriter {
         let interrupt = database.interrupt_handle();
         let maintenance_cancelled = Arc::new(AtomicBool::new(false));
         let writer_maintenance_cancelled = Arc::clone(&maintenance_cancelled);
+        let (known_tags_sender, known_tags) = watch::channel(read_known_tags(&database));
         let join = thread::Builder::new()
             .name("file-search-writer".to_owned())
-            .spawn(move || writer_loop(database, receiver, writer_maintenance_cancelled))
+            .spawn(move || {
+                writer_loop(
+                    database,
+                    receiver,
+                    writer_maintenance_cancelled,
+                    known_tags_sender,
+                )
+            })
             .expect("spawn search writer thread");
         Self {
             sender,
             interrupt,
             maintenance_cancelled,
             join: Mutex::new(Some(join)),
+            known_tags,
         }
+    }
+
+    /// 订阅已知标签：写库线程每次提交后重算，集合变了才通知。写库线程退出后 `changed` 报错。
+    pub(crate) fn known_tags(&self) -> watch::Receiver<KnownTags> {
+        self.known_tags.clone()
     }
 
     /// Blocks until the dedicated writer has applied the file and returns that write's outcome.
@@ -167,9 +192,11 @@ impl IndexWriter {
         outcome.recv().map_err(|_| writer_gone())?
     }
 
-    pub(crate) fn upsert_directory_snapshot(
+    /// 目录快照和它在搜索结果里的那一行（根目录没有行）。
+    pub(crate) fn upsert_directory(
         &self,
         snapshot: DirectorySnapshot,
+        listing_row: Option<IndexedFile>,
     ) -> SearchResult<()> {
         let path_bytes = snapshot.path.as_os_str().as_encoded_bytes().len();
         if path_bytes > MAX_WRITER_SCOPE_PATH_BYTES {
@@ -179,12 +206,24 @@ impl IndexWriter {
                 max_bytes: MAX_WRITER_SCOPE_PATH_BYTES,
             });
         }
+        if let Some(row) = &listing_row {
+            validate_indexed_file_payload(row)?;
+        }
         let (reply, outcome) = mpsc::channel();
         self.sender
-            .send(WriteCommand::UpsertDirectorySnapshot {
+            .send(WriteCommand::UpsertDirectory {
                 snapshot: Box::new(snapshot),
+                listing_row: listing_row.map(Box::new),
                 reply,
             })
+            .map_err(|_| writer_gone())?;
+        outcome.recv().map_err(|_| writer_gone())?
+    }
+
+    pub(crate) fn directory_listing_row_current(&self, path: PathBuf) -> SearchResult<bool> {
+        let (reply, outcome) = mpsc::channel();
+        self.sender
+            .send(WriteCommand::DirectoryListingRowCurrent { path, reply })
             .map_err(|_| writer_gone())?;
         outcome.recv().map_err(|_| writer_gone())?
     }
@@ -223,7 +262,7 @@ impl IndexWriter {
         scope: PathBuf,
         after_path: Option<PathBuf>,
         limit: usize,
-    ) -> SearchResult<Vec<DirectorySnapshot>> {
+    ) -> SearchResult<Vec<KnownDirectory>> {
         let (reply, outcome) = mpsc::channel();
         self.sender
             .send(WriteCommand::DirectorySnapshotsPage {
@@ -373,8 +412,9 @@ fn writer_loop(
     database: SearchDatabase,
     receiver: Receiver<WriteCommand>,
     maintenance_cancelled: Arc<AtomicBool>,
+    known_tags: watch::Sender<KnownTags>,
 ) {
-    let mut batch = WriteBatch::default();
+    let mut batch = WriteBatch::new(known_tags);
     loop {
         let command = match batch.deadline() {
             None => match receiver.recv() {
@@ -408,14 +448,21 @@ fn writer_loop(
                 });
                 let _ = reply.send(outcome);
             }
-            WriteCommand::UpsertDirectorySnapshot { snapshot, reply } => {
+            WriteCommand::UpsertDirectory {
+                snapshot,
+                listing_row,
+                reply,
+            } => {
                 let outcome = batch.write(&database, cancelled, |database| {
-                    database.upsert_directory_snapshot(&snapshot)
+                    database.upsert_directory(&snapshot, listing_row.as_deref())
                 });
                 let _ = reply.send(outcome);
             }
             WriteCommand::DirectorySnapshot { path, reply } => {
                 let _ = reply.send(database.directory_snapshot(&path));
+            }
+            WriteCommand::DirectoryListingRowCurrent { path, reply } => {
+                let _ = reply.send(database.directory_listing_row_current(&path));
             }
             WriteCommand::KnownFilesPage {
                 scope,
@@ -482,6 +529,8 @@ fn writer_loop(
                     }),
                     cancelled,
                 );
+                // 移出索引范围的条目连同它们的标签一起没了。
+                batch.publish_known_tags(&database);
                 let _ = reply.send(outcome);
             }
             WriteCommand::TakeDueContentRefreshes { now_ms, reply } => {
@@ -515,12 +564,12 @@ fn writer_loop(
 
 /// 写库连接上当前打开的一批写入。同一连接上的读命令能看到批内还没提交的写入，
 /// 维护工作依赖这一点（例如目录换成同名文件后按 path 重读快照）。
-#[derive(Default)]
 struct WriteBatch {
     open: Option<OpenWriteBatch>,
     /// 超时提交没有调用方可以回复，失败留到下一条写命令或 CommitPending 交付。
     /// 批不跨维护工作，所以拿到它的一定是写入这批数据的那件工作。
     undelivered_commit_failure: Option<SearchError>,
+    known_tags: watch::Sender<KnownTags>,
 }
 
 struct OpenWriteBatch {
@@ -529,6 +578,26 @@ struct OpenWriteBatch {
 }
 
 impl WriteBatch {
+    fn new(known_tags: watch::Sender<KnownTags>) -> Self {
+        Self {
+            open: None,
+            undelivered_commit_failure: None,
+            known_tags,
+        }
+    }
+
+    /// 提交过的改动可能加了、去了标签：重算一遍（只扫带标签的行），变了才通知订阅者。
+    fn publish_known_tags(&self, database: &SearchDatabase) {
+        let tags = read_known_tags(database);
+        self.known_tags.send_if_modified(|current| {
+            let changed = **current != *tags;
+            if changed {
+                *current = tags;
+            }
+            changed
+        });
+    }
+
     fn deadline(&self) -> Option<Instant> {
         self.open
             .as_ref()
@@ -594,8 +663,11 @@ impl WriteBatch {
         self.forget_if_rolled_back(database);
         let committed = match self.open.take() {
             Some(_) => database.commit_write_batch(),
-            None => Ok(()),
+            None => return self.take_undelivered_failure(),
         };
+        if committed.is_ok() {
+            self.publish_known_tags(database);
+        }
         self.take_undelivered_failure().and(committed)
     }
 
@@ -636,6 +708,22 @@ fn logged_write<T>(
     write_outcome
 }
 
+/// 读不出来时记一笔、当没有：已知标签只用来列候选，不能因此停掉写库线程。
+fn read_known_tags(database: &SearchDatabase) -> KnownTags {
+    database
+        .known_tags()
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                target: "file_search::writer",
+                event = "known_tags_failed",
+                detail = %bounded_search_log_detail(&error.to_string()),
+                "known tags could not be read"
+            );
+            Vec::new()
+        })
+        .into()
+}
+
 fn writer_gone() -> SearchError {
     SearchError::WorkerFailed("search index writer thread is no longer running".to_owned())
 }
@@ -657,14 +745,21 @@ pub(crate) fn scan_file_mutation_bytes(mutation: &ScanFileMutation) -> usize {
         ScanFileMutation::Observable(file) => indexed_file_payload_bytes(file),
         ScanFileMutation::Inaccessible { scope, file } => indexed_file_payload_bytes(file)
             .saturating_add(scope.as_os_str().as_encoded_bytes().len()),
-        ScanFileMutation::ContentCooling(file) => cooling_file_payload_bytes(file),
+        ScanFileMutation::ContentCooling(file) | ScanFileMutation::MetadataChanged(file) => {
+            observed_metadata_payload_bytes(file)
+        }
     }
 }
 
-fn cooling_file_payload_bytes(file: &CoolingFile) -> usize {
+fn observed_metadata_payload_bytes(file: &ObservedFileMetadata) -> usize {
     INDEXED_FILE_FIXED_BYTES
         .saturating_add(file.path.as_os_str().as_encoded_bytes().len())
         .saturating_add(file.mime_type.as_ref().map_or(0, String::len))
+        .saturating_add(tags_payload_bytes(&file.tags))
+}
+
+fn tags_payload_bytes(tags: &[file_core::TagName]) -> usize {
+    tags.iter().map(|tag| tag.as_str().len()).sum()
 }
 
 fn validate_scan_file_batch(mutations: &[ScanFileMutation]) -> SearchResult<()> {
@@ -691,6 +786,7 @@ fn indexed_file_payload_bytes(file: &IndexedFile) -> usize {
         .saturating_add(file.mime_type.as_ref().map_or(0, String::len))
         .saturating_add(file.content.as_ref().map_or(0, String::len))
         .saturating_add(extraction_status_bytes(&file.extraction_status))
+        .saturating_add(tags_payload_bytes(&file.tags))
 }
 
 fn extraction_status_bytes(status: &ExtractionStatus) -> usize {

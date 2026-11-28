@@ -232,6 +232,8 @@ pub(crate) struct SearchFilterPresetState {
     pub(crate) custom_extensions: String,
     pub(crate) custom_size_min: String,
     pub(crate) custom_size_max: String,
+    /// 都要有的标签（筛选栏的标签按钮、`标签:`、侧栏的标签）。
+    pub(crate) required_tags: Vec<String>,
 }
 
 impl Default for SearchFilterPresetState {
@@ -246,6 +248,7 @@ impl Default for SearchFilterPresetState {
             custom_extensions: String::new(),
             custom_size_min: String::new(),
             custom_size_max: String::new(),
+            required_tags: Vec::new(),
         }
     }
 }
@@ -334,6 +337,7 @@ impl SearchFilterPresetState {
             created,
             extensions,
             size,
+            required_tags: self.required_tags.clone(),
         })
     }
 }

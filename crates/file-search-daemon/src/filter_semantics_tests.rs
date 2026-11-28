@@ -10,6 +10,7 @@ use crate::model::{
 };
 use crate::query_state::QueryState;
 use crate::text_matching::normalize_search_text;
+use file_core::TagName;
 use file_search::filter_semantics::EntryFacts;
 use file_search::mime::MimeDatabase;
 
@@ -21,7 +22,22 @@ pub(crate) struct FilterCase {
     pub(crate) mime_type: Option<&'static str>,
     pub(crate) size: u64,
     pub(crate) modified_ms: Option<i64>,
+    pub(crate) tags: &'static [&'static str],
     pub(crate) expected: bool,
+}
+
+fn tag_names(names: &[&str]) -> Vec<TagName> {
+    names
+        .iter()
+        .map(|name| TagName::parse(name).unwrap())
+        .collect()
+}
+
+fn required_tags(names: &[&str]) -> SearchFilters {
+    SearchFilters {
+        required_tags: names.iter().map(|name| (*name).to_owned()).collect(),
+        ..SearchFilters::default()
+    }
 }
 
 fn extensions(tokens: &[&str]) -> SearchFilters {
@@ -46,6 +62,7 @@ fn case(
         mime_type: None,
         size: 10,
         modified_ms: Some(1_000),
+        tags: &[],
         expected,
     }
 }
@@ -221,6 +238,63 @@ pub(crate) fn filter_cases() -> Vec<FilterCase> {
                 false,
             )
         },
+        FilterCase {
+            tags: &["工作", "发票"],
+            ..case(
+                "every required tag is present",
+                required_tags(&["工作", "发票"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
+        FilterCase {
+            tags: &["工作"],
+            ..case(
+                "one required tag is missing",
+                required_tags(&["工作", "发票"]),
+                "a",
+                SearchFileKind::File,
+                false,
+            )
+        },
+        FilterCase {
+            tags: &["Work"],
+            ..case(
+                "tags compare without case",
+                required_tags(&["work"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
+        FilterCase {
+            tags: &["工作室"],
+            ..case(
+                "a tag is matched whole, not as part of a longer one",
+                required_tags(&["工作"]),
+                "a",
+                SearchFileKind::File,
+                false,
+            )
+        },
+        FilterCase {
+            tags: &["项目"],
+            ..case(
+                "folders carry tags too",
+                required_tags(&["项目"]),
+                "a",
+                SearchFileKind::Directory,
+                true,
+            )
+        },
+        case(
+            "an untagged entry never matches a tag filter",
+            required_tags(&["工作"]),
+            "a",
+            SearchFileKind::File,
+            false,
+        ),
     ]
 }
 
@@ -249,6 +323,7 @@ fn index_sql_follows_the_same_filter_matrix() {
                 inode: None,
                 mtime_ns: None,
                 ctime_ns: None,
+                tags: tag_names(case.tags),
             })
             .unwrap();
         let mut query = SearchQuery::global(1, "");
@@ -268,6 +343,7 @@ fn index_sql_follows_the_same_filter_matrix() {
 fn entry_facts_follow_the_filter_matrix() {
     for case in filter_cases() {
         let search_name = normalize_search_text(case.display_name);
+        let tags = tag_names(case.tags);
         let entry = EntryFacts {
             search_name: &search_name,
             kind: case.kind,
@@ -276,6 +352,7 @@ fn entry_facts_follow_the_filter_matrix() {
             modified_ms: case.modified_ms,
             accessed_ms: None,
             created_ms: None,
+            tags: &tags,
         };
         assert_eq!(
             case.filters

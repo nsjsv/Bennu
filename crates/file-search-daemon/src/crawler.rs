@@ -8,9 +8,11 @@ use file_search::mime::{MimeDatabase, NameType};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{SearchExcludeRules, SearchIndexConfig};
+use file_core::TagName;
+
 use crate::database::{
-    wall_clock_ms, CoolingFile, DirectorySignature, EntryStageProgress, FileSignature,
-    IndexedEntryStageState, IndexedFile, KnownEntryState, ScanFileMutation,
+    wall_clock_ms, DirectorySignature, EntryStageProgress, FileSignature, IndexedEntryStageState,
+    IndexedFile, KnownEntryState, ObservedFileMetadata, ScanFileMutation,
     MAX_CLASSIFICATION_BATCH_BYTES, MAX_CLASSIFICATION_BATCH_ENTRIES,
 };
 use crate::error::{SearchError, SearchResult};
@@ -79,6 +81,7 @@ struct ChangedFilePipelinePlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stage2MetadataShape {
     mime_type: Option<String>,
+    tags: Vec<TagName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +293,7 @@ impl SearchIndexer {
         let size = stage1_visible_fields.signature.size;
         let stage2_metadata_shape = Stage2MetadataShape {
             mime_type: content_type_for(path, size, types).await,
+            tags: indexed_tags(path),
         };
         let stage3_content_plan =
             self.plan_stage3_content(stage2_metadata_shape.mime_type.as_deref(), size, types);
@@ -336,6 +340,36 @@ impl SearchIndexer {
         }
     }
 
+    /// 内容和类型都没变的已入库文件（改的是标签、权限，或者升级前入库的还没读过标签）：
+    /// 只记元数据，不定类型、不读正文。只差 ctime 时可能是改了权限，得这次就确认还能打开；打不开的返回
+    /// None，交给流水线标成不可访问。
+    fn unchanged_content_mutation(
+        &self,
+        path: &Path,
+        metadata: &std::fs::Metadata,
+        observed_signature: FileSignature,
+        known_entry: &KnownEntryState,
+        name_type: &NameType,
+    ) -> Option<ScanFileMutation> {
+        if !known_entry.content_unchanged(observed_signature, name_type) {
+            return None;
+        }
+        if !known_entry.signature.matches(observed_signature) && std::fs::File::open(path).is_err()
+        {
+            return None;
+        }
+        let visible_fields = self.plan_stage1_visible_fields(path, metadata, observed_signature);
+        Some(ScanFileMutation::MetadataChanged(ObservedFileMetadata {
+            path: visible_fields.path,
+            signature: visible_fields.signature,
+            modified_ms: visible_fields.modified_ms,
+            accessed_ms: visible_fields.accessed_ms,
+            created_ms: visible_fields.created_ms,
+            mime_type: known_entry.mime_type.clone(),
+            tags: indexed_tags(path),
+        }))
+    }
+
     /// 签名变了的文件要交给写库线程的变更：已入索引的正文还在冷却就只记元数据，
     /// 否则走完整条流水线。
     async fn changed_file_mutation(
@@ -354,7 +388,7 @@ impl SearchIndexer {
             && known_entry.is_some_and(|known| known.content_is_cooling(now_ms))
             && std::fs::File::open(path).is_ok()
         {
-            return Ok(ScanFileMutation::ContentCooling(cooling_file(
+            return Ok(ScanFileMutation::ContentCooling(observed_metadata(
                 changed_file_pipeline,
             )));
         }
@@ -434,16 +468,49 @@ impl SearchIndexer {
     }
 }
 
-fn cooling_file(changed_file_pipeline: ChangedFilePipelinePlan) -> CoolingFile {
+fn observed_metadata(changed_file_pipeline: ChangedFilePipelinePlan) -> ObservedFileMetadata {
     let visible_fields = changed_file_pipeline.stage1_visible_fields;
-    CoolingFile {
+    ObservedFileMetadata {
         path: visible_fields.path,
         signature: visible_fields.signature,
         modified_ms: visible_fields.modified_ms,
         accessed_ms: visible_fields.accessed_ms,
         created_ms: visible_fields.created_ms,
         mime_type: changed_file_pipeline.stage2_metadata_shape.mime_type,
+        tags: changed_file_pipeline.stage2_metadata_shape.tags,
     }
+}
+
+/// 目录在搜索结果里的那一行：名字、时间、标签，没有正文、没有类型（和本地回退一样）。
+fn directory_listing_row(path: &Path, metadata: &std::fs::Metadata) -> IndexedFile {
+    let signature = observed_file_signature(metadata);
+    IndexedFile {
+        path: path.to_path_buf(),
+        parent_path: path.parent().unwrap_or(Path::new("")).to_path_buf(),
+        display_name: display_name(path),
+        kind: SearchFileKind::Directory,
+        size: signature.size,
+        modified_ms: file_time_ms(metadata.modified().ok()),
+        accessed_ms: file_time_ms(metadata.accessed().ok()),
+        created_ms: file_time_ms(metadata.created().ok()),
+        mime_type: None,
+        stage_state: IndexedEntryStageState {
+            metadata: EntryStageProgress::Complete,
+            content: EntryStageProgress::Skipped,
+        },
+        content: None,
+        extraction_status: ExtractionStatus::Unsupported,
+        device: signature.device,
+        inode: signature.inode,
+        mtime_ns: signature.mtime_ns,
+        ctime_ns: signature.ctime_ns,
+        tags: indexed_tags(path),
+    }
+}
+
+/// 索引里记的标签。读不到（文件系统不支持、没权限）就当没有：索引只能记下能读到的。
+pub(crate) fn indexed_tags(path: &Path) -> Vec<TagName> {
+    file_core::read_tags(path).unwrap_or_default()
 }
 
 fn content_stage_progress_for_extraction_status(
@@ -487,6 +554,7 @@ fn materialize_indexed_file(
         inode: stage1_visible_fields.signature.inode,
         mtime_ns: stage1_visible_fields.signature.mtime_ns,
         ctime_ns: stage1_visible_fields.signature.ctime_ns,
+        tags: stage2_metadata_shape.tags,
     }
 }
 
@@ -515,6 +583,7 @@ fn materialize_inaccessible_file(
         inode: stage1_visible_fields.signature.inode,
         mtime_ns: stage1_visible_fields.signature.mtime_ns,
         ctime_ns: stage1_visible_fields.signature.ctime_ns,
+        tags: stage2_metadata_shape.tags,
     }
 }
 
@@ -728,3 +797,7 @@ mod tests;
 #[cfg(test)]
 #[path = "crawler/content_type_tests.rs"]
 mod content_type_tests;
+
+#[cfg(test)]
+#[path = "crawler/tag_tests.rs"]
+mod tag_tests;

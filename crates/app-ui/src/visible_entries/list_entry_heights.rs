@@ -87,6 +87,7 @@ mod tests {
             rank: 1.0,
             snippet: snippet.map(str::to_owned),
             match_source: MatchSource::Content,
+            tags: Vec::new(),
         };
         let (mut browser, _) = crate::app::FileBrowser::new(crate::config::default_user_config());
         let tab = browser.tab_mut();

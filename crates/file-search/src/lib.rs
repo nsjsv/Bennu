@@ -43,6 +43,7 @@ pub use protocol::{
     read_service_event, read_service_request, search_via_socket,
     search_via_socket_with_cancellation, shutdown_connected_service, shutdown_via_socket,
     status_via_socket, version_via_socket, write_service_event, write_service_request,
+    KnownTagsWatch,
 };
 pub use runtime_identity::{SearchRuntimeIdentity, SEARCH_RUNTIME_IDENTITY_ENV};
 pub use search_path_store::{load_search_path_preferences, search_path_file_in};

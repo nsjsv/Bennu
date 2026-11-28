@@ -22,9 +22,13 @@ use crate::model::{
 };
 use crate::query_state::QueryState;
 use crate::recent_files::RecentFiles;
+use crate::writer::KnownTags;
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
 
 const MAX_ACTIVE_CLIENTS: usize = 8;
+/// 订阅已知标签的连接另算：每个 Bennu 进程一条，空着时只是一个等通知的任务。满了就关掉新来的，
+/// 客户端过一会儿重连。
+const MAX_TAG_WATCHERS: usize = 64;
 const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_QUERY_TERMS_BYTES: usize = 4_096;
 const MAX_QUERY_PATH_BYTES: usize = 4_096;
@@ -35,7 +39,7 @@ const MAX_QUERY_OFFSET: usize = 1_000_000;
 #[path = "protocol_client_session.rs"]
 mod client_session;
 
-use client_session::handle_client;
+use client_session::{handle_client, ClientSessionEnd};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SocketIdentity {
@@ -253,6 +257,11 @@ pub trait SearchSocketService: Send + Sync + 'static {
 
     fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure>;
 
+    /// 已知标签的订阅；索引还没打开时没有，客户端过一会儿重连。
+    fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<KnownTags>> {
+        None
+    }
+
     fn path_configuration(
         &self,
     ) -> Result<
@@ -372,6 +381,7 @@ where
     let (shutdown_finished_sender, _) = watch::channel(false);
     let (client_ready_sender, mut client_ready_receiver) = mpsc::unbounded_channel();
     let mut client_tasks = JoinSet::new();
+    let mut tag_watchers = JoinSet::new();
 
     let accept_outcome = loop {
         tokio::select! {
@@ -417,16 +427,24 @@ where
                         error = %error,
                         "search client task panicked"
                     ),
-                    Some(Ok(Ok(()))) | None => {}
+                    Some(Ok(Ok(ClientSessionEnd::TagWatch(watch)))) => {
+                        if tag_watchers.len() < MAX_TAG_WATCHERS {
+                            tag_watchers.spawn(watch.serve());
+                        }
+                    }
+                    Some(Ok(Ok(ClientSessionEnd::Closed))) | None => {}
                 }
                 let _ = client_ready_receiver.recv().await;
             }
+            // 结束了的订阅只要收走；断开是常事，不记。
+            _ = tag_watchers.join_next(), if !tag_watchers.is_empty() => {}
         };
     };
 
     shutdown_requested_sender.send_replace(true);
     drop(listener);
     result_snapshot_release.abort();
+    tag_watchers.abort_all();
     for _ in 0..client_tasks.len() {
         let _ = client_ready_receiver.recv().await;
     }

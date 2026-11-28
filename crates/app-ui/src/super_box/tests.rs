@@ -658,6 +658,7 @@ fn hit(name: &str) -> file_search::SearchHit {
         rank: 1.0,
         snippet: None,
         match_source: file_search::MatchSource::Name,
+        tags: Vec::new(),
     }
 }
 

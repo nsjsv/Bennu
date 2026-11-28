@@ -29,6 +29,7 @@ fn needle_file(path: &str, content: &str) -> IndexedFile {
         inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
+        tags: Vec::new(),
     }
 }
 

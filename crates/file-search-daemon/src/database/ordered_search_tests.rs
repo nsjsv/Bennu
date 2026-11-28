@@ -33,6 +33,7 @@ fn indexed(path: &str, kind: SearchFileKind, size: u64, modified_ms: i64) -> Ind
         inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
+        tags: Vec::new(),
     }
 }
 

@@ -17,9 +17,9 @@ use crate::model::SearchFileKind;
 use crate::writer::{scan_file_mutation_bytes, MAX_WRITER_FILE_PAYLOAD_BYTES};
 
 use super::{
-    directory_signature, name_type_for, observed_file_signature, report_checking_if_needed,
-    report_crawling, report_crawling_if_needed, IndexMaintenanceProgress,
-    PendingClassificationBatch, RebuildStats, SearchIndexer,
+    directory_listing_row, directory_signature, name_type_for, observed_file_signature,
+    report_checking_if_needed, report_crawling, report_crawling_if_needed,
+    IndexMaintenanceProgress, PendingClassificationBatch, RebuildStats, SearchIndexer,
 };
 
 impl SearchIndexer {
@@ -66,21 +66,26 @@ impl SearchIndexer {
             if page.is_empty() {
                 break;
             }
-            after_directory = page.last().map(|snapshot| snapshot.path.clone());
+            after_directory = page.last().map(|known| known.snapshot.path.clone());
             let page_snapshot_epoch = stats.directory_snapshots_changed;
-            for snapshot in page {
+            for known in page {
                 ensure_not_cancelled(cancellation)?;
-                let snapshot = if stats.directory_snapshots_changed == page_snapshot_epoch {
-                    snapshot
-                } else {
-                    // 父目录核对可能删除本页后续子树；继续使用页内旧快照会误删刚替换的新条目。
-                    let Some(current_snapshot) =
-                        self.writer.directory_snapshot(snapshot.path.clone())?
-                    else {
-                        continue;
+                let (snapshot, listing_row_current) =
+                    if stats.directory_snapshots_changed == page_snapshot_epoch {
+                        (known.snapshot, known.listing_row_current)
+                    } else {
+                        // 父目录核对可能删除本页后续子树；继续使用页内旧快照会误删刚替换的新条目。
+                        let Some(current_snapshot) = self
+                            .writer
+                            .directory_snapshot(known.snapshot.path.clone())?
+                        else {
+                            continue;
+                        };
+                        let listing_row_current = self
+                            .writer
+                            .directory_listing_row_current(current_snapshot.path.clone())?;
+                        (current_snapshot, listing_row_current)
                     };
-                    current_snapshot
-                };
                 stats.checked += 1;
                 match self.observe_index_path(&snapshot.path)? {
                     FilesystemObservation::Complete(entry)
@@ -90,6 +95,16 @@ impl SearchIndexer {
                         if snapshot.observation_state == EntryObservationState::Observable
                             && snapshot.signature == signature
                         {
+                            // 升级前入库的目录没有搜索结果里的那一行：补上，不重新列子项。
+                            if !listing_row_current && snapshot.path != snapshot.root_path {
+                                self.persist_directory_snapshot(
+                                    &snapshot.path,
+                                    &snapshot.root_path,
+                                    EntryObservationState::Observable,
+                                    stats,
+                                    on_progress,
+                                )?;
+                            }
                             report_checking_if_needed(stats, on_progress);
                             continue;
                         }
@@ -573,24 +588,37 @@ impl SearchIndexer {
                 continue;
             }
 
-            let changed_file_pipeline = self
-                .plan_changed_file_pipeline(
+            let unchanged_content = classification.known_entry.as_ref().and_then(|known_entry| {
+                self.unchanged_content_mutation(
                     entry.path(),
                     entry.metadata(),
                     observed_signature,
-                    &types,
+                    known_entry,
+                    &name_type,
                 )
-                .await;
-            let mutation = self
-                .changed_file_mutation(
-                    entry.path(),
-                    changed_file_pipeline,
-                    classification.known_entry.as_ref(),
-                    now_ms,
-                    stats,
-                    cancellation,
-                )
-                .await?;
+            });
+            let mutation = match unchanged_content {
+                Some(mutation) => mutation,
+                None => {
+                    let changed_file_pipeline = self
+                        .plan_changed_file_pipeline(
+                            entry.path(),
+                            entry.metadata(),
+                            observed_signature,
+                            &types,
+                        )
+                        .await;
+                    self.changed_file_mutation(
+                        entry.path(),
+                        changed_file_pipeline,
+                        classification.known_entry.as_ref(),
+                        now_ms,
+                        stats,
+                        cancellation,
+                    )
+                    .await?
+                }
+            };
             let mutation_bytes = scan_file_mutation_bytes(&mutation);
             if !pending_mutations.is_empty()
                 && pending_mutation_bytes.saturating_add(mutation_bytes)
@@ -651,20 +679,33 @@ impl SearchIndexer {
             signature: directory_signature(entry.metadata()),
             observation_state,
         };
-        if self
+        let snapshot_changed = self
             .writer
             .directory_snapshot(directory.to_path_buf())?
             .as_ref()
-            == Some(&next_snapshot)
-        {
+            != Some(&next_snapshot);
+        // 根目录自己不是搜索结果；不可访问的目录由范围标记藏起来。
+        let has_listing_row =
+            observation_state == EntryObservationState::Observable && directory != root;
+        let listing_row_due = has_listing_row
+            && (snapshot_changed
+                || !self
+                    .writer
+                    .directory_listing_row_current(directory.to_path_buf())?);
+        if !snapshot_changed && !listing_row_due {
             return Ok(());
         }
         on_progress(IndexMaintenanceProgress::Applying {
             pending_mutations: 1,
         });
-        self.writer.upsert_directory_snapshot(next_snapshot)?;
+        self.writer.upsert_directory(
+            next_snapshot,
+            listing_row_due.then(|| directory_listing_row(directory, entry.metadata())),
+        )?;
         stats.database_mutations += 1;
-        stats.directory_snapshots_changed += 1;
+        if snapshot_changed {
+            stats.directory_snapshots_changed += 1;
+        }
         Ok(())
     }
 

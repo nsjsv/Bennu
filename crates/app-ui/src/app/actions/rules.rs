@@ -65,12 +65,14 @@ impl Rules {
 }
 
 /// 写完了的文件这一刻的样子，比对查询用。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SettledFile {
     size: u64,
     modified: Option<SystemTime>,
     accessed: Option<SystemTime>,
     created: Option<SystemTime>,
+    /// 查询里可能有 `标签:`；比对在界面线程上，不能那时再读盘。
+    tags: Vec<file_core::TagName>,
 }
 
 impl FileBrowser {
@@ -138,7 +140,7 @@ impl FileBrowser {
             return Task::none();
         };
         if path.parent() != Some(watch.folder.as_path())
-            || !matches_query(&watch.query, &path, file)
+            || !matches_query(&watch.query, &path, &file)
         {
             return Task::none();
         }
@@ -168,7 +170,7 @@ fn settle(rule: ActionId, path: PathBuf) -> Task<Message> {
         let before = settled_file(&looked_at).await;
         tokio::time::sleep(SETTLE).await;
         let after = settled_file(&looked_at).await;
-        before.filter(|_| before == after)
+        before.filter(|before| Some(before) == after.as_ref())
     })
     .and_then(move |file| {
         Task::done(Message::Action(ActionMessage::RuleFileSettled {
@@ -180,17 +182,24 @@ fn settle(rule: ActionId, path: PathBuf) -> Task<Message> {
 }
 
 async fn settled_file(path: &Path) -> Option<SettledFile> {
-    let metadata = tokio::fs::symlink_metadata(path).await.ok()?;
-    metadata.is_file().then(|| SettledFile {
-        size: metadata.len(),
-        modified: metadata.modified().ok(),
-        accessed: metadata.accessed().ok(),
-        created: metadata.created().ok(),
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        metadata.is_file().then(|| SettledFile {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+            accessed: metadata.accessed().ok(),
+            created: metadata.created().ok(),
+            tags: file_core::read_tags(&path).unwrap_or_default(),
+        })
     })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// 和搜索服务的后备遍历同一套比对：词都在名字里，筛选（类型按名字猜）都满足。
-fn matches_query(query: &str, path: &Path, file: SettledFile) -> bool {
+fn matches_query(query: &str, path: &Path, file: &SettledFile) -> bool {
     let Ok(found) = crate::super_box::read_find_query(query) else {
         return false;
     };
@@ -213,6 +222,7 @@ fn matches_query(query: &str, path: &Path, file: SettledFile) -> bool {
         modified_ms: milliseconds(file.modified),
         accessed_ms: milliseconds(file.accessed),
         created_ms: milliseconds(file.created),
+        tags: &file.tags,
     })
 }
 

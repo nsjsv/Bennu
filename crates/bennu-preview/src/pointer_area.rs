@@ -2,13 +2,15 @@
 //!
 //! iced 的 `mouse_area` 只有 `on_move` 给位置，要拿到「按下、滚轮时指针在哪」只能每次移动都发消息；
 //! 每条消息都要重建、重画所有窗口，指针在图片、文档上随便晃一下，主窗口也跟着画。这里位置随
-//! 按下、滚轮、双击一起交出去，逐次的移动只在视图挂上 `on_move` 时（正在拖：平移图片、拖选文字）
-//! 才报告。语义照 `mouse_area`：移动、按下、滚轮都只在指针在区里时算。
+//! 按下、滚轮、双击一起交出去，移动只在视图挂上 `on_move` 时（正在拖：平移图片、拖选文字）才报告，
+//! 而且每帧最多一次（见 `HeldMove`）。语义照 `mouse_area`：移动、按下、滚轮都只在指针在区里时算。
 
 use iced::advanced::mouse::{click, Click};
 use iced::advanced::widget::{tree, Operation, Tree};
 use iced::advanced::{layout, overlay, renderer, Clipboard, Layout, Shell, Widget};
 use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
+
+use bennu_theme::pointer_tracker::HeldMove;
 
 type OnPoint<'a, Message> = Box<dyn Fn(Point) -> Message + 'a>;
 
@@ -87,6 +89,7 @@ struct State {
     cursor: Option<Point>,
     bounds: Rectangle,
     previous_click: Option<Click>,
+    held_move: HeldMove,
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -153,6 +156,11 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let state = tree.state.downcast_mut::<State>();
+        if let (Some(position), Some(on_move)) = (state.held_move.due_before(event), &self.on_move)
+        {
+            shell.publish(on_move(position));
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -175,13 +183,18 @@ where
             state.cursor = cursor.position();
             state.bounds = bounds;
             match (&self.on_move, inside) {
-                (Some(on_move), Some(position)) => shell.publish(on_move(position)),
-                _ if was_hovered && !state.hovered => {
-                    if let Some(on_exit) = &self.on_exit {
-                        shell.publish(on_exit.clone());
+                (Some(_), Some(position)) => state.held_move.hold(position, shell),
+                (on_move, _) => {
+                    // 指针出了这个区：攒着的位置赶在接手的那个区（拖选跨页）之前发出去。
+                    if let (Some(on_move), Some(position)) = (on_move, state.held_move.take()) {
+                        shell.publish(on_move(position));
+                    }
+                    if was_hovered && !state.hovered {
+                        if let Some(on_exit) = &self.on_exit {
+                            shell.publish(on_exit.clone());
+                        }
                     }
                 }
-                _ => {}
             }
         }
         let Some(position) = inside else {

@@ -565,7 +565,7 @@ fn view_picker(daemon: &PickerDaemon, window_id: window::Id) -> Element<'_, Mess
 }
 
 /// 这个窗口的指针移动怎样作为消息进来。每条消息都会重建所有窗口，所以只在跟着指针走时才要：
-/// 按住左键的窗口每次都要（拖宽侧栏、拖列宽、平移）；预览窗按引擎要的（底部控制条只要进出底部
+/// 按住左键的窗口要跟（拖宽侧栏、拖列宽、平移）；预览窗按引擎要的（底部控制条只要进出底部
 /// 那一条，全屏时只在控件藏着时要）。其余时候位置和时刻只记在窗口根部的记录器里。
 fn pointer_follow(daemon: &PickerDaemon, window: window::Id) -> PointerFollow<'static, Message> {
     let on_move = move |position| Message::PreviewPointerMoved { window, position };

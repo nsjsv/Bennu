@@ -71,6 +71,15 @@ impl Harness {
         self.send(Event::Mouse(mouse::Event::CursorMoved { position: at }), at)
     }
 
+    fn next_frame(&mut self, at: Point) -> Vec<Note> {
+        self.send(
+            Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            )),
+            at,
+        )
+    }
+
     fn press(&mut self, at: Point) -> Vec<Note> {
         self.send(
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
@@ -101,18 +110,38 @@ fn moving_is_silent_and_presses_carry_the_position() {
     assert_eq!(area.move_to(Point::new(300.0, 300.0)), vec![Note::Left]);
 }
 
-/// 拖着时（视图挂上了 `on_move`）每次移动都报告位置。
+/// 拖着时（视图挂上了 `on_move`）一帧里的移动只报告一次最新的位置；帧没到就松开，先报告移动。
 #[test]
-fn moves_are_reported_while_dragging() {
+fn moves_are_reported_once_per_frame_while_dragging() {
     let mut area = Harness::new(true);
+    assert!(area.move_to(Point::new(30.0, 40.0)).is_empty());
+    assert!(area.move_to(Point::new(35.0, 45.0)).is_empty());
     assert_eq!(
-        area.move_to(Point::new(30.0, 40.0)),
-        vec![Note::Moved(Point::new(10.0, 10.0))]
-    );
-    assert_eq!(
-        area.move_to(Point::new(35.0, 45.0)),
+        area.next_frame(Point::new(35.0, 45.0)),
         vec![Note::Moved(Point::new(15.0, 15.0))]
     );
+    assert!(area.next_frame(Point::new(35.0, 45.0)).is_empty());
+
+    assert!(area.move_to(Point::new(40.0, 50.0)).is_empty());
+    assert_eq!(
+        area.send(
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            Point::new(40.0, 50.0),
+        ),
+        vec![Note::Moved(Point::new(20.0, 20.0)), Note::Released]
+    );
+}
+
+/// 拖着出了区：攒着的位置当场报告，不等下一帧，免得排在接手的区后面。
+#[test]
+fn leaving_while_dragging_reports_the_held_move_at_once() {
+    let mut area = Harness::new(true);
+    assert!(area.move_to(Point::new(30.0, 40.0)).is_empty());
+    assert_eq!(
+        area.move_to(Point::new(300.0, 300.0)),
+        vec![Note::Moved(Point::new(10.0, 10.0)), Note::Left]
+    );
+    assert!(area.next_frame(Point::new(300.0, 300.0)).is_empty());
 }
 
 /// 连按两下在同一处：第二下同时报告双击。

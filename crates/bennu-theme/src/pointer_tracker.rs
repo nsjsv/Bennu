@@ -37,7 +37,7 @@ impl PointerPosition {
 pub enum PointerFollow<'a, Message> {
     /// 没有东西跟着指针走：只记位置和时刻。
     Still,
-    /// 每次移动都发：拖动、改大小、框选，全屏时把藏着的控件叫出来。
+    /// 拖动、改大小、框选，全屏时把藏着的控件叫出来：每帧最多发一次最新的位置（见 [`HeldMove`]）。
     Moves(Box<dyn Fn(Point) -> Message + 'a>),
     /// 第一次移动、以及进出这一条（窗口坐标的纵向范围）时才发：底部控制条移到这里才出现。
     Band {
@@ -45,6 +45,34 @@ pub enum PointerFollow<'a, Message> {
         bottom: f32,
         on_move: Box<dyn Fn(Point) -> Message + 'a>,
     },
+}
+
+/// 跟着指针走时还没发出去的最新位置：每帧最多发一次。
+///
+/// 高回报率鼠标每秒上千次移动，而 iced 每条消息都要重建所有窗口的界面，逐次发会让主线程
+/// 跟不上、越拖越卡；屏幕一帧只画一次，中间的位置没人看得见。下一帧的重画、或者先到的
+/// 按下、松开、按键，都先把攒着的位置发出去，拖动的终点和先后不变。
+#[derive(Debug, Default)]
+pub struct HeldMove(Option<Point>);
+
+impl HeldMove {
+    /// 换成最新的位置，并要下一帧来把它发出去。
+    pub fn hold<Message>(&mut self, position: Point, shell: &mut Shell<'_, Message>) {
+        self.0 = Some(position);
+        shell.request_redraw();
+    }
+
+    pub fn take(&mut self) -> Option<Point> {
+        self.0.take()
+    }
+
+    /// 处理 `event` 之前该发出去的位置：移动只会换掉它，别的事件都要它先走。
+    pub fn due_before(&mut self, event: &Event) -> Option<Point> {
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => None,
+            _ => self.take(),
+        }
+    }
 }
 
 /// 包住一个窗口的整棵界面：记下指针位置和移动时刻，按 `follow` 决定哪些移动作为消息发出去。
@@ -71,10 +99,12 @@ struct PointerTracker<'a, Message, Theme, Renderer> {
     follow: PointerFollow<'a, Message>,
 }
 
-/// 上次发出移动时指针在不在那一条里；不是按「一条」跟着时清掉，再按一条跟时第一次移动照发。
 #[derive(Debug, Default)]
 struct TrackerState {
+    /// 上次发出移动时指针在不在那一条里；不是按「一条」跟着时清掉，再按一条跟时第一次移动照发。
     in_band: Option<bool>,
+    /// 按 [`PointerFollow::Moves`] 跟着时，这一帧还没发出去的最新位置。
+    held_move: HeldMove,
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -140,18 +170,23 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let state = tree.state.downcast_mut::<TrackerState>();
+        if let (Some(position), PointerFollow::Moves(on_move)) =
+            (state.held_move.due_before(event), &self.follow)
+        {
+            shell.publish(on_move(position));
+        }
         // 坐标取自事件本身：指针在浮层上时 iced 把 `cursor` 标成不可用，但根部照样收到移动。
         if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
             if let Some(tracked) = &self.position {
                 tracked.set(Some(*position));
                 tracked.motion.record(Instant::now());
             }
-            let state = tree.state.downcast_mut::<TrackerState>();
             match &self.follow {
                 PointerFollow::Still => state.in_band = None,
-                PointerFollow::Moves(on_move) => {
+                PointerFollow::Moves(_) => {
                     state.in_band = None;
-                    shell.publish(on_move(*position));
+                    state.held_move.hold(*position, shell);
                 }
                 PointerFollow::Band {
                     top,
@@ -241,14 +276,24 @@ mod tests {
 
     use super::*;
 
-    /// 让一串指针移动经过记录器：返回记下的位置、有没有记下时刻、发出的消息。
-    fn move_pointer_through(
-        follow: impl Fn() -> PointerFollow<'static, Point>,
-        moves: &[Point],
-    ) -> (Option<Point>, bool, Vec<Point>) {
+    fn moved(x: f32, y: f32) -> Event {
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(x, y),
+        })
+    }
+
+    fn next_frame() -> Event {
+        Event::Window(iced::window::Event::RedrawRequested(Instant::now()))
+    }
+
+    /// 让一串事件经过记录器：返回记下的位置、有没有记下时刻、发出的消息、要没要下一帧。
+    fn pass_through(
+        follow: PointerFollow<'static, Point>,
+        events: &[Event],
+    ) -> (Option<Point>, bool, Vec<Point>, bool) {
         let tracked = PointerPosition::default();
         let mut element: Element<'_, Point, (), ()> =
-            track_pointer(iced::widget::Space::new(), Some(tracked.clone()), follow());
+            track_pointer(iced::widget::Space::new(), Some(tracked.clone()), follow);
         let mut tree = Tree::new(&element);
         let node = element.as_widget_mut().layout(
             &mut tree,
@@ -256,13 +301,12 @@ mod tests {
             &Limits::new(Size::ZERO, Size::new(100.0, 100.0)),
         );
         let mut messages = Vec::new();
-        for moved_to in moves {
+        let mut wants_frame = false;
+        for event in events {
             let mut shell = Shell::new(&mut messages);
             element.as_widget_mut().update(
                 &mut tree,
-                &Event::Mouse(mouse::Event::CursorMoved {
-                    position: *moved_to,
-                }),
+                event,
                 Layout::new(&node),
                 mouse::Cursor::Unavailable,
                 &(),
@@ -270,26 +314,66 @@ mod tests {
                 &mut shell,
                 &Rectangle::new(Point::ORIGIN, Size::new(100.0, 100.0)),
             );
+            wants_frame |= shell.redraw_request() == iced::window::RedrawRequest::NextFrame;
         }
-        (tracked.get(), tracked.motion().last().is_some(), messages)
+        (
+            tracked.get(),
+            tracked.motion().last().is_some(),
+            messages,
+            wants_frame,
+        )
     }
 
-    /// 没人跟着指针走时只记位置和时刻、不发消息；每次都跟时每次都发。
-    #[test]
-    fn movement_is_recorded_and_only_published_while_followed() {
-        let moved_to = Point::new(12.0, 24.0);
+    fn follow_moves() -> PointerFollow<'static, Point> {
+        PointerFollow::Moves(Box::new(|position| position))
+    }
 
+    /// 没人跟着指针走时只记位置和时刻、不发消息，也不要重画。
+    #[test]
+    fn movement_is_recorded_silently_while_nothing_follows_it() {
         assert_eq!(
-            move_pointer_through(|| PointerFollow::Still, &[moved_to]),
-            (Some(moved_to), true, Vec::new())
+            pass_through(PointerFollow::Still, &[moved(12.0, 24.0), next_frame()]),
+            (Some(Point::new(12.0, 24.0)), true, Vec::new(), false)
         );
-        assert_eq!(
-            move_pointer_through(
-                || PointerFollow::Moves(Box::new(|position| position)),
-                &[moved_to]
-            ),
-            (Some(moved_to), true, vec![moved_to])
+    }
+
+    /// 跟着指针走时一帧里的多次移动只发一次、发的是最后的位置；位置照样每次都记。
+    #[test]
+    fn followed_moves_are_published_once_per_frame_with_the_latest_position() {
+        let (position, _, published, wants_frame) = pass_through(
+            follow_moves(),
+            &[moved(1.0, 1.0), moved(2.0, 2.0), moved(3.0, 3.0)],
         );
+        assert_eq!(position, Some(Point::new(3.0, 3.0)));
+        assert!(published.is_empty());
+        assert!(wants_frame);
+
+        let (_, _, published, _) = pass_through(
+            follow_moves(),
+            &[
+                moved(1.0, 1.0),
+                moved(2.0, 2.0),
+                next_frame(),
+                next_frame(),
+                moved(3.0, 3.0),
+                next_frame(),
+            ],
+        );
+        assert_eq!(published, vec![Point::new(2.0, 2.0), Point::new(3.0, 3.0)]);
+    }
+
+    /// 帧还没到就松开：攒着的位置先发，拖动的终点不丢。
+    #[test]
+    fn a_release_before_the_next_frame_publishes_the_last_move_first() {
+        let (_, _, published, _) = pass_through(
+            follow_moves(),
+            &[
+                moved(4.0, 5.0),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                next_frame(),
+            ],
+        );
+        assert_eq!(published, vec![Point::new(4.0, 5.0)]);
     }
 
     /// 按一条跟着时：第一次移动发，之后只在进出那一条时发。
@@ -303,13 +387,14 @@ mod tests {
             Point::new(9.0, 40.0),
             Point::new(9.0, 41.0),
         ];
-        let (_, _, published) = move_pointer_through(
-            || PointerFollow::Band {
+        let events: Vec<Event> = moves.iter().map(|point| moved(point.x, point.y)).collect();
+        let (_, _, published, _) = pass_through(
+            PointerFollow::Band {
                 top: 80.0,
                 bottom: 100.0,
                 on_move: Box::new(|position| position),
             },
-            &moves,
+            &events,
         );
         assert_eq!(published, vec![moves[0], moves[2], moves[4]]);
     }

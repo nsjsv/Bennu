@@ -382,9 +382,8 @@ fn manifest_entry_path(manifest: &SourceManifest, relative_path: &Path) -> PathB
 #[cfg(test)]
 mod tests {
     use file_core::{
-        FileIdentity, FileOperationVerification, RecoverableTransferOperation,
-        RecoverableTransferRequest, SourceManifestEntry, TransferCheckpoint,
-        TransferConflictStrategy, TransferWorkKey,
+        FileIdentity, RecoverableTransferOperation, RecoverableTransferRequest,
+        SourceManifestEntry, TransferCheckpoint, TransferConflictStrategy, TransferWorkKey,
     };
 
     use super::*;
@@ -413,7 +412,6 @@ mod tests {
                 requested_target: PathBuf::from(format!("{root}-target")),
                 operation: RecoverableTransferOperation::Copy,
                 conflict_strategy: TransferConflictStrategy::Fail,
-                verification: FileOperationVerification::BasicMetadata,
             },
             checkpoint: TransferCheckpoint::AwaitingManifest,
             revision: 1,

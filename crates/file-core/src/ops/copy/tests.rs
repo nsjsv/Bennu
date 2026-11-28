@@ -8,29 +8,19 @@ use super::*;
 use crate::ops::copy::FileOperationControls;
 
 #[tokio::test]
-async fn strong_verification_rejects_matching_size_hash_mismatch() {
+async fn verification_rejects_a_target_of_another_length() {
     let directory = tempdir().unwrap();
     let source_path = directory.path().join("source.bin");
     let target = directory.path().join("target.bin");
-    let source_contents = b"same length data";
-    let target_contents = b"same length DATA";
 
-    fs::write(&source_path, source_contents).await.unwrap();
-    fs::write(&target, target_contents).await.unwrap();
+    fs::write(&source_path, b"source data").await.unwrap();
+    fs::write(&target, b"cut").await.unwrap();
 
     let source_metadata = fs::metadata(&source_path).await.unwrap();
     let mut controls = FileOperationControls::running(CancellationToken::new());
-    let mut buffer = vec![0; 1024];
-    let error = verify_copied_file(
-        &source_path,
-        &target,
-        &source_metadata,
-        &mut controls,
-        &mut buffer,
-        Some(blake3::hash(source_contents)),
-    )
-    .await
-    .unwrap_err();
+    let error = verify_copied_file(&source_path, &target, &source_metadata, &mut controls)
+        .await
+        .unwrap_err();
 
     match error {
         FileError::Copy { from, to, source } => {
@@ -58,16 +48,8 @@ async fn basic_verification_does_not_treat_permission_metadata_as_content() {
 
     let source_metadata = fs::metadata(&source_path).await.unwrap();
     let mut controls = FileOperationControls::running(CancellationToken::new());
-    let mut buffer = vec![0; 1024];
 
-    verify_copied_file(
-        &source_path,
-        &target,
-        &source_metadata,
-        &mut controls,
-        &mut buffer,
-        None,
-    )
-    .await
-    .unwrap();
+    verify_copied_file(&source_path, &target, &source_metadata, &mut controls)
+        .await
+        .unwrap();
 }

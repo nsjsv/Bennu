@@ -11,7 +11,8 @@ use crate::{
 };
 
 /// 上一版发布时建库用的语句原文。故意不引用 `crate::SCHEMA_SQL`：本测试要证明的是
-/// 新版本打开一个旧版本建出来的库时，既不改它的结构，也读得出里面的数据。
+/// 新版本打开一个旧版本建出来的库时，除了删掉已不存在的校验模式列不改它的结构，
+/// 也读得出里面的数据（包括没做完的复制留下的日志）。
 const PREVIOUS_RELEASE_SCHEMA: &str = r#"
 CREATE TABLE task_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,6 +56,8 @@ CREATE TABLE transfer_journal (
 
 const PREVIOUS_RELEASE_TASK: &str =
     r#"{"kind":"delete_permanently","paths":[{"encoding":"unix_bytes","bytes":[47,115,114,118]}]}"#;
+
+const PREVIOUS_RELEASE_COPY_TASK: &str = r#"{"kind":"copy","transfers":[{"source":{"encoding":"unix_bytes","bytes":[47,97]},"target":{"encoding":"unix_bytes","bytes":[47,98]}}],"verification":"strong","recovery_version":1}"#;
 
 const PREVIOUS_RELEASE_SESSION: &str = r#"{"panes":[{"id":0,"tabs":[{"id":0,"directory":{"encoding":"unix_bytes","bytes":[47,115,114,118]},"is_trash_view":false,"selected":null,"selected_paths":[],"deepest_open_column_directory":null,"expanded_directories":[],"view_mode":"list","back_stack":[],"forward_stack":[]}],"active_tab_id":0,"column_browser_viewport":{"offset_x":0.0,"width":800.0},"column_viewports":[]}],"layout":{"kind":"single","active":0}}"#;
 
@@ -182,13 +185,32 @@ fn a_database_from_the_previous_release_opens_unchanged() {
         )
         .unwrap();
 
+    previous
+        .execute(
+            "INSERT INTO task_queue (id, operation_kind, payload_json, status, progress_fraction,
+                                     error, created_at_ms, updated_at_ms)
+             VALUES (8, 'copy', ?1, 'running', NULL, NULL, 50, 60)",
+            [PREVIOUS_RELEASE_COPY_TASK],
+        )
+        .unwrap();
+    previous
+        .execute_batch(
+            r#"INSERT INTO transfer_journal VALUES (
+                8, 0, '{"encoding":"unix_bytes","bytes":[]}', 'copy',
+                '{"encoding":"unix_bytes","bytes":[47,97]}',
+                '{"encoding":"unix_bytes","bytes":[47,98]}',
+                'fail', 'strong', 'awaiting_manifest', '{"state":"awaiting_manifest"}', 0
+            );"#,
+        )
+        .unwrap();
+
     let database = StateDatabase::open(&path).unwrap();
     let store = TaskQueueStore::from(database.clone());
     let settings = UserSettingsStore::from(database.clone());
     let sessions = BrowserSessionStore::from(database);
 
     let tasks = store.read_tasks().unwrap();
-    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].id, 7);
     assert_eq!(tasks[0].status, StoredTaskStatus::Completed);
     assert_eq!(
@@ -220,4 +242,18 @@ fn a_database_from_the_previous_release_opens_unchanged() {
     // 旧库缺的表由新版本补上，已有的表一张不动。
     assert!(table_exists(&previous, "transfer_manifest"));
     assert!(table_exists(&previous, "transfer_journal"));
+    let journal = store.read_transfer_recovery(8).unwrap().journal_entries;
+    assert_eq!(journal.len(), 1);
+    assert_eq!(
+        journal[0].source,
+        StoredPath::from_path(std::path::Path::new("/a"))
+    );
+    let verification_columns: i64 = previous
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('transfer_journal') WHERE name = 'verification'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(verification_columns, 0);
 }

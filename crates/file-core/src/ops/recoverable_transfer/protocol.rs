@@ -2,12 +2,9 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use super::super::copy::{FileOperationVerification, TransferConflictStrategy};
+use super::super::copy::TransferConflictStrategy;
 use super::super::metadata_loss::MetadataLossSummary;
-use super::{
-    ArtifactOwner, FileIdentity, ObjectFingerprint, OwnedArtifact, OwnedArtifactPlan,
-    SourceManifest, SourceManifestEntry, TransferFingerprint,
-};
+use super::{ArtifactOwner, FileIdentity, OwnedArtifact, OwnedArtifactPlan, SourceManifest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,7 +21,6 @@ pub struct RecoverableTransferRequest {
     pub requested_target: PathBuf,
     pub operation: RecoverableTransferOperation,
     pub conflict_strategy: TransferConflictStrategy,
-    pub verification: FileOperationVerification,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -58,9 +54,6 @@ pub struct PreparedTransfer {
     #[serde(with = "super::path_codec")]
     pub resolved_target: PathBuf,
     pub expected_target_identity: Option<FileIdentity>,
-    pub expected_target_fingerprint: Option<ObjectFingerprint>,
-    #[serde(with = "required_optional_fingerprint")]
-    pub source_fingerprint: Option<ObjectFingerprint>,
     pub execution: TransferExecutionKind,
     pub staging_plan: Option<OwnedArtifactPlan>,
 }
@@ -78,12 +71,11 @@ pub struct StagingTransfer {
     pub artifact: OwnedArtifact,
 }
 
+/// 枚举形态是旧检查点 JSON 的编码(`{"kind":"artifact","fields":{..}}`),保留
+/// 它旧检查点才解码得出来。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "fields", rename_all = "snake_case")]
 pub enum CommitPayload {
-    DirectSource {
-        identity: FileIdentity,
-    },
     Artifact {
         artifact: OwnedArtifact,
         payload_identity: FileIdentity,
@@ -95,7 +87,6 @@ pub enum CommitPayload {
 pub struct CommitTransfer {
     pub prepared: PreparedTransfer,
     pub payload: CommitPayload,
-    pub fingerprint: TransferFingerprint,
     #[serde(default)]
     pub backup_identity: Option<FileIdentity>,
     /// 暂存时发现、已换算到最终位置的元数据问题,沿检查点一路带到 Completed,
@@ -115,7 +106,6 @@ pub struct RenamedDirectMove {
 pub struct BackupCreationTransfer {
     pub prepared: PreparedTransfer,
     pub payload: CommitPayload,
-    pub fingerprint: ObjectFingerprint,
     /// 见 `CommitTransfer::metadata_loss`。
     #[serde(default, skip_serializing_if = "MetadataLossSummary::is_empty")]
     pub metadata_loss: MetadataLossSummary,
@@ -134,16 +124,10 @@ pub struct CommittedTransfer {
     #[serde(with = "super::path_codec")]
     pub final_target: PathBuf,
     pub target_identity: FileIdentity,
-    pub fingerprint: TransferFingerprint,
     pub artifact: Option<OwnedArtifact>,
     pub source_disposition: SourceDisposition,
     #[serde(default)]
     pub backup_identity: Option<FileIdentity>,
-    pub backup_fingerprint: Option<ObjectFingerprint>,
-    #[serde(default)]
-    pub backup_cleanup_index: usize,
-    #[serde(default)]
-    pub backup_cleanup_intent: Option<OwnedTreeEntryDeletionIntent>,
     /// 见 `CommitTransfer::metadata_loss`。
     #[serde(default, skip_serializing_if = "MetadataLossSummary::is_empty")]
     pub metadata_loss: MetadataLossSummary,
@@ -161,22 +145,6 @@ pub struct SourceRetirementPlan {
 pub struct RetiredSource {
     pub committed: CommittedTransfer,
     pub artifact: OwnedArtifact,
-    #[serde(default)]
-    pub payload_identity: Option<FileIdentity>,
-    #[serde(default)]
-    pub cleanup_index: usize,
-    #[serde(default)]
-    pub cleanup_intent: Option<OwnedTreeEntryDeletionIntent>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OwnedTreeEntryDeletionIntent {
-    pub entry: SourceManifestEntry,
-    pub fingerprint: Option<ObjectFingerprint>,
-    #[serde(default)]
-    pub expected_identity: Option<FileIdentity>,
-    #[serde(default)]
-    pub deletion_slot_identity: Option<FileIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -223,7 +191,6 @@ pub struct CompletedTarget {
     #[serde(with = "super::path_codec")]
     pub path: PathBuf,
     pub identity: FileIdentity,
-    pub fingerprint: TransferFingerprint,
     /// 见 `CommitTransfer::metadata_loss`;Merge 的根完成记录汇总全部子项。
     #[serde(default, skip_serializing_if = "MetadataLossSummary::is_empty")]
     pub metadata_loss: MetadataLossSummary,
@@ -262,26 +229,6 @@ pub enum TransferCheckpoint {
         diagnostic: String,
     },
     Skipped,
-}
-
-mod required_optional_fingerprint {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    use super::ObjectFingerprint;
-
-    pub fn serialize<S>(value: &Option<ObjectFingerprint>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        value.serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<ObjectFingerprint>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Option::<ObjectFingerprint>::deserialize(deserializer)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

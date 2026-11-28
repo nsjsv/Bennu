@@ -1,11 +1,11 @@
 use bennu_state::{
     StoredArchiveCompressionLevel, StoredArchiveFormat, StoredBatchRenameItem, StoredFileName,
-    StoredFileOperationVerification, StoredOperation, StoredPath, StoredSymbolicLinkCreation,
-    StoredTransfer, StoredTransferConflictStrategy, StoredTrashEntry, TRANSFER_JOURNAL_VERSION,
+    StoredOperation, StoredPath, StoredSymbolicLinkCreation, StoredTransfer,
+    StoredTransferConflictStrategy, StoredTrashEntry, TRANSFER_JOURNAL_VERSION,
 };
 use file_core::{
-    ArchiveCompressionLevel, ArchiveFormat, BatchRenameItem, FileOperationVerification,
-    TransferConflictStrategy, TrashRestoreEntry,
+    ArchiveCompressionLevel, ArchiveFormat, BatchRenameItem, TransferConflictStrategy,
+    TrashRestoreEntry,
 };
 
 use super::{AdministratorChange, AdministratorTransferKind, QueuedFileOperation, QueuedTransfer};
@@ -59,19 +59,11 @@ pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> Sto
                 .collect(),
         },
         QueuedFileOperation::EmptyTrash => StoredOperation::EmptyTrash,
-        QueuedFileOperation::Copy {
-            transfers,
-            verification,
-        }
-        | QueuedFileOperation::Duplicate {
-            transfers,
-            verification,
-        } => {
+        QueuedFileOperation::Copy { transfers } | QueuedFileOperation::Duplicate { transfers } => {
             // 复制副本与复制共用同一存储与恢复语义;重启恢复后按普通复制续跑,
             // 丢掉的只是「完成后选中新副本」这一层收尾。
             StoredOperation::Copy {
                 transfers: stored_transfers(transfers),
-                verification: stored_verification(*verification),
                 recovery_version: Some(TRANSFER_JOURNAL_VERSION),
             }
         }
@@ -110,12 +102,8 @@ pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> Sto
                     .collect(),
             }
         }
-        QueuedFileOperation::Move {
-            transfers,
-            verification,
-        } => StoredOperation::Move {
+        QueuedFileOperation::Move { transfers } => StoredOperation::Move {
             transfers: stored_transfers(transfers),
-            verification: stored_verification(*verification),
             recovery_version: Some(TRANSFER_JOURNAL_VERSION),
         },
         // 存成同类的按路径操作：任务记录里照样显示；这几类本来就不在下次启动时接着做。
@@ -147,7 +135,6 @@ pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> Sto
             ..
         } => StoredOperation::Copy {
             transfers: stored_transfers(transfers),
-            verification: StoredFileOperationVerification::default(),
             recovery_version: None,
         },
         QueuedFileOperation::AdministratorTransfer {
@@ -156,7 +143,6 @@ pub(super) fn queued_operation_to_stored(operation: &QueuedFileOperation) -> Sto
             ..
         } => StoredOperation::Move {
             transfers: stored_transfers(transfers),
-            verification: StoredFileOperationVerification::default(),
             recovery_version: None,
         },
         QueuedFileOperation::CreateArchive {
@@ -240,19 +226,15 @@ pub(super) fn queued_operation_from_stored(
     match operation {
         StoredOperation::Copy {
             transfers,
-            verification,
             recovery_version: Some(TRANSFER_JOURNAL_VERSION),
         } => Some(QueuedFileOperation::Copy {
             transfers: queued_transfers(transfers),
-            verification: queued_verification(verification),
         }),
         StoredOperation::Move {
             transfers,
-            verification,
             recovery_version: Some(TRANSFER_JOURNAL_VERSION),
         } => Some(QueuedFileOperation::Move {
             transfers: queued_transfers(transfers),
-            verification: queued_verification(verification),
         }),
         _ => None,
     }
@@ -281,13 +263,6 @@ fn queued_conflict_strategy(
     }
 }
 
-fn queued_verification(verification: StoredFileOperationVerification) -> FileOperationVerification {
-    match verification {
-        StoredFileOperationVerification::BasicMetadata => FileOperationVerification::BasicMetadata,
-        StoredFileOperationVerification::Strong => FileOperationVerification::Strong,
-    }
-}
-
 fn stored_transfers(transfers: &[QueuedTransfer]) -> Vec<StoredTransfer> {
     transfers
         .iter()
@@ -308,17 +283,6 @@ fn stored_conflict_strategy(
         file_core::TransferConflictStrategy::Skip => StoredTransferConflictStrategy::Skip,
         file_core::TransferConflictStrategy::KeepBoth => StoredTransferConflictStrategy::KeepBoth,
         file_core::TransferConflictStrategy::Merge => StoredTransferConflictStrategy::Merge,
-    }
-}
-
-fn stored_verification(
-    verification: file_core::FileOperationVerification,
-) -> StoredFileOperationVerification {
-    match verification {
-        file_core::FileOperationVerification::BasicMetadata => {
-            StoredFileOperationVerification::BasicMetadata
-        }
-        file_core::FileOperationVerification::Strong => StoredFileOperationVerification::Strong,
     }
 }
 

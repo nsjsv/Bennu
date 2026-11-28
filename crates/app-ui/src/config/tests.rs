@@ -6,7 +6,7 @@ use bennu_state::UserSettingsStore;
 use desktop_linux::{
     DisplayRendererGpu, NetworkConnection, NetworkConnectionId, NetworkProtocol, TerminalEmulator,
 };
-use file_core::{FileOperationVerification, SortDirection, SortField};
+use file_core::{SortDirection, SortField};
 
 use crate::model::{
     BrowserViewMode, LastSearchScope, ListColumnKind, ListDirectorySizeDisplayMode,
@@ -59,10 +59,6 @@ network_connections = [
     assert_eq!(
         parsed.rendering_gpu_preference,
         RenderingGpuPreference::HighPerformanceGpu
-    );
-    assert_eq!(
-        parsed.file_operation_verification,
-        FileOperationVerification::Strong
     );
     assert_eq!(parsed.browser_view_mode, BrowserViewMode::List);
     assert_eq!(
@@ -242,7 +238,6 @@ fn user_preferences_round_trip_through_sqlite() {
         .select_sort_column(ListColumnKind::Size);
     config.list_directory_size_display_mode = ListDirectorySizeDisplayMode::RecursiveTotalSize;
     config.terminal_emulator = TerminalEmulator::Ghostty;
-    config.file_operation_verification = FileOperationVerification::Strong;
     config.network_list_thumbnail_downloads_enabled = true;
     config
         .preview_size_limits
@@ -323,10 +318,6 @@ fn user_preferences_round_trip_through_sqlite() {
         ListDirectorySizeDisplayMode::RecursiveTotalSize
     );
     assert_eq!(loaded.terminal_emulator, TerminalEmulator::Ghostty);
-    assert_eq!(
-        loaded.file_operation_verification,
-        FileOperationVerification::Strong
-    );
     assert!(loaded.network_list_thumbnail_downloads_enabled);
     assert_eq!(loaded.preview_size_limits.sqlite_bytes, 8 * 1024 * 1024);
     assert_eq!(loaded.search_history.entries(), ["images", "report"]);
@@ -705,10 +696,6 @@ save_view_state = "maybe"
     assert_eq!(
         parsed.rendering_gpu_preference,
         default.rendering_gpu_preference
-    );
-    assert_eq!(
-        parsed.file_operation_verification,
-        default.file_operation_verification
     );
     assert_eq!(parsed.browser_view_mode, default.browser_view_mode);
     assert_eq!(

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use file_core::{
     ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, EntryNameKind, FileKind,
-    FileOperationVerification, OutputLocation, TransferConflictStrategy,
+    OutputLocation, TransferConflictStrategy,
 };
 use file_operations::{CommandInvocation, QueuedFileOperation, QueuedTransfer};
 
@@ -62,7 +62,6 @@ impl FollowUp {
         match self {
             Self::CopyInto(sources) => QueuedFileOperation::Copy {
                 transfers: transfers_into(&sources, created_folder),
-                verification: FileOperationVerification::default(),
             },
         }
     }
@@ -300,17 +299,10 @@ fn prepare_transfer(
                     continue;
                 }
                 let transfers = transfers_into(&items, &target);
-                let verification = FileOperationVerification::default();
                 plan.work.push(StepWork {
                     operation: match transfer {
-                        Transfer::Copy => QueuedFileOperation::Copy {
-                            transfers,
-                            verification,
-                        },
-                        Transfer::Move => QueuedFileOperation::Move {
-                            transfers,
-                            verification,
-                        },
+                        Transfer::Copy => QueuedFileOperation::Copy { transfers },
+                        Transfer::Move => QueuedFileOperation::Move { transfers },
                     },
                     then: None,
                 });

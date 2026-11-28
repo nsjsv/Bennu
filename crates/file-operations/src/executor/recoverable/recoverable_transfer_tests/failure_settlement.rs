@@ -30,7 +30,6 @@ async fn prepare_failure_settles_journal_and_finalizes_failed_task() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -48,7 +47,6 @@ async fn prepare_failure_settles_journal_and_finalizes_failed_task() {
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
 
@@ -159,7 +157,6 @@ async fn an_unbuildable_progress_manifest_is_logged_and_the_real_error_still_sur
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable copy should enqueue");
@@ -184,7 +181,6 @@ async fn an_unbuildable_progress_manifest_is_logged_and_the_real_error_still_sur
             &output,
             running.store,
             QueuedTransferMode::Copy,
-            FileOperationVerification::BasicMetadata,
         )
         .await
     };

@@ -46,7 +46,6 @@ async fn an_undone_persisted_move_can_be_redone() {
             source.clone(),
             target_folder.join("note.txt"),
         )],
-        verification: Default::default(),
     });
     drive(&mut browser, move_task).await;
     assert!(target_folder.join("note.txt").exists());

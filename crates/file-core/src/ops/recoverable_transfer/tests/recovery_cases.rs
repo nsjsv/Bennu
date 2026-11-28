@@ -84,9 +84,7 @@ async fn replace_move_failure_restores_hidden_objects_after_target_race() {
     let TransferCheckpoint::CommitIntent(commit) = &record.checkpoint else {
         panic!("commit intent expected");
     };
-    let CommitPayload::Artifact { artifact, .. } = &commit.payload else {
-        panic!("replace move artifact expected");
-    };
+    let CommitPayload::Artifact { artifact, .. } = &commit.payload;
     let artifact_root = artifact.plan.root.clone();
     let payload = artifact.plan.payload_path();
     fs::write(&target, b"external-content").await.unwrap();
@@ -268,9 +266,7 @@ async fn commit_intent_rejects_equal_content_from_different_object() {
     let TransferCheckpoint::CommitIntent(commit) = &record.checkpoint else {
         panic!("commit intent expected");
     };
-    let CommitPayload::Artifact { artifact, .. } = &commit.payload else {
-        panic!("copy commit must use an artifact");
-    };
+    let CommitPayload::Artifact { artifact, .. } = &commit.payload;
     fs::remove_file(artifact.plan.payload_path()).await.unwrap();
     fs::write(&target, b"same-content").await.unwrap();
 
@@ -325,13 +321,13 @@ async fn copy_recovers_after_every_journal_boundary() {
 }
 
 #[tokio::test]
-async fn basic_direct_move_persists_target_visibility_before_content_hash() {
+async fn direct_move_persists_target_visibility_then_completes() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"move-content").await.unwrap();
     let source_identity = inspect_file_identity(&source).await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -374,7 +370,7 @@ async fn basic_direct_move_persists_target_visibility_before_content_hash() {
     );
     assert!(matches!(
         record.checkpoint,
-        TransferCheckpoint::TargetCommitted(_)
+        TransferCheckpoint::Completed(_)
     ));
 }
 
@@ -384,7 +380,7 @@ async fn basic_direct_move_recovers_when_renamed_checkpoint_write_fails() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"move-content").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -428,7 +424,7 @@ async fn basic_direct_move_recovers_when_target_committed_write_fails() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"move-content").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -467,56 +463,50 @@ async fn basic_direct_move_recovers_when_target_committed_write_fails() {
 }
 
 #[tokio::test]
-async fn basic_and_strong_move_recover_after_every_journal_boundary() {
-    for verification in [
-        FileOperationVerification::BasicMetadata,
-        FileOperationVerification::Strong,
-    ] {
-        for failed_attempt in 1.. {
-            let directory = tempdir().unwrap();
-            let source = directory.path().join("source");
-            let target = directory.path().join("target");
-            fs::write(&source, b"move-content").await.unwrap();
-            let mut request = transfer_request(
-                source.clone(),
-                target.clone(),
-                RecoverableTransferOperation::Move,
-                TransferConflictStrategy::Fail,
-            );
-            request.verification = verification;
-            let journal = MemoryJournal::new(
-                200 + failed_attempt as u64,
-                TransferWorkKey::top_level(0),
-                Some(failed_attempt),
-            );
+async fn move_recovers_after_every_journal_boundary() {
+    for failed_attempt in 1.. {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("source");
+        let target = directory.path().join("target");
+        fs::write(&source, b"move-content").await.unwrap();
+        let request = transfer_request(
+            source.clone(),
+            target.clone(),
+            RecoverableTransferOperation::Move,
+            TransferConflictStrategy::Fail,
+        );
+        let journal = MemoryJournal::new(
+            200 + failed_attempt as u64,
+            TransferWorkKey::top_level(0),
+            Some(failed_attempt),
+        );
 
-            let first_run = run_recoverable_transfer(
+        let first_run = run_recoverable_transfer(
+            journal.record(request.clone()),
+            &journal,
+            running_transfer_options(),
+        )
+        .await;
+        let hit_journal_boundary = match first_run {
+            Err(RecoverableTransferError::Journal { .. }) => true,
+            Ok(_) => false,
+            Err(error) => panic!("unexpected transfer error: {error:?}"),
+        };
+        if hit_journal_boundary {
+            run_recoverable_transfer(
                 journal.record(request.clone()),
                 &journal,
                 running_transfer_options(),
             )
-            .await;
-            let hit_journal_boundary = match first_run {
-                Err(RecoverableTransferError::Journal { .. }) => true,
-                Ok(_) => false,
-                Err(error) => panic!("unexpected transfer error: {error:?}"),
-            };
-            if hit_journal_boundary {
-                run_recoverable_transfer(
-                    journal.record(request.clone()),
-                    &journal,
-                    running_transfer_options(),
-                )
-                .await
-                .unwrap();
-            }
+            .await
+            .unwrap();
+        }
 
-            assert!(fs::symlink_metadata(&source).await.is_err());
-            assert_eq!(fs::read(&target).await.unwrap(), b"move-content");
-            assert_no_transfer_artifacts(directory.path());
-            if !hit_journal_boundary {
-                break;
-            }
+        assert!(fs::symlink_metadata(&source).await.is_err());
+        assert_eq!(fs::read(&target).await.unwrap(), b"move-content");
+        assert_no_transfer_artifacts(directory.path());
+        if !hit_journal_boundary {
+            break;
         }
     }
 }
@@ -772,7 +762,7 @@ async fn cancellation_after_source_retirement_intent_finishes_safe_boundary() {
 async fn cross_filesystem_move_recovers_target_commit_and_source_retirement() {
     use std::os::unix::fs::MetadataExt;
 
-    for failed_attempt in 1..=10 {
+    for failed_attempt in 1.. {
         let source_directory = tempdir().unwrap();
         let Ok(target_directory) = tempfile::tempdir_in("/dev/shm") else {
             return;
@@ -797,33 +787,40 @@ async fn cross_filesystem_move_recovers_target_commit_and_source_retirement() {
             Some(failed_attempt),
         );
 
-        assert!(matches!(
-            run_recoverable_transfer(
-                journal.record(request.clone()),
-                &journal,
-                running_transfer_options()
-            )
-            .await,
-            Err(RecoverableTransferError::Journal { .. })
-        ));
-        run_recoverable_transfer(
-            journal.record(request),
+        let hit_journal_boundary = match run_recoverable_transfer(
+            journal.record(request.clone()),
             &journal,
             running_transfer_options(),
         )
         .await
-        .unwrap();
+        {
+            Err(RecoverableTransferError::Journal { .. }) => true,
+            Ok(_) => false,
+            Err(error) => panic!("unexpected transfer error: {error:?}"),
+        };
+        if hit_journal_boundary {
+            run_recoverable_transfer(
+                journal.record(request),
+                &journal,
+                running_transfer_options(),
+            )
+            .await
+            .unwrap();
+        }
 
         assert!(fs::symlink_metadata(&source).await.is_err());
         assert_eq!(fs::read(&target).await.unwrap(), b"cross-device");
         assert_no_transfer_artifacts(source_directory.path());
         assert_no_transfer_artifacts(target_directory.path());
+        if !hit_journal_boundary {
+            break;
+        }
     }
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn source_retirement_resumes_after_entry_delete_checkpoint_failure() {
+async fn source_retirement_finishes_when_the_deletion_never_reached_the_journal() {
     use std::os::unix::fs::MetadataExt;
 
     let source_directory = tempdir().unwrap();
@@ -850,16 +847,7 @@ async fn source_retirement_resumes_after_entry_delete_checkpoint_failure() {
     );
     let journal = MemoryJournal::new(700, TransferWorkKey::top_level(0), None);
     let mut record = journal.record(request.clone());
-    for _ in 0..24 {
-        if matches!(
-            &record.checkpoint,
-            TransferCheckpoint::SourceRetired(retired)
-                if retired.cleanup_intent.as_ref().is_some_and(|intent| {
-                    intent.entry.relative_path.as_path() == Path::new("nested/file")
-                })
-        ) {
-            break;
-        }
+    while !matches!(record.checkpoint, TransferCheckpoint::SourceRetired(_)) {
         assert_eq!(
             advance_recoverable_transfer(&mut record, &journal, &running_transfer_options())
                 .await
@@ -868,10 +856,9 @@ async fn source_retirement_resumes_after_entry_delete_checkpoint_failure() {
         );
     }
     let TransferCheckpoint::SourceRetired(retired) = &record.checkpoint else {
-        panic!("source retirement cleanup intent expected");
+        unreachable!();
     };
-    let retired_file = retired.artifact.plan.payload_path().join("nested/file");
-    let deletion_slot = retired.artifact.plan.backup_path();
+    let artifact_root = retired.artifact.plan.root.clone();
     journal.set_failure(Some(journal.attempt_count() + 1));
 
     let interrupted =
@@ -880,8 +867,7 @@ async fn source_retirement_resumes_after_entry_delete_checkpoint_failure() {
         matches!(interrupted, Err(RecoverableTransferError::Journal { .. })),
         "unexpected cleanup outcome: {interrupted:?}"
     );
-    assert!(fs::symlink_metadata(&retired_file).await.is_err());
-    assert!(fs::symlink_metadata(&deletion_slot).await.is_ok());
+    assert!(fs::symlink_metadata(&artifact_root).await.is_err());
 
     journal.set_failure(None);
     run_recoverable_transfer(

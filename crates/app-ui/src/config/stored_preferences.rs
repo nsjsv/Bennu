@@ -87,6 +87,9 @@ pub(crate) struct StoredUserPreferences {
     /// 正文字号（像素）；None 为旧版本数据，用默认字号。文件选择对话框也读这个键。
     #[serde(default)]
     pub interface_text_size: Option<u16>,
+    /// 复制移动校验设置已经删了,这个键不再读。旧版本没有它就读不了整份设置,
+    /// 所以照旧写旧的默认值,降级回去设置不丢。
+    #[serde(default)]
     pub file_operation_verification: String,
     pub browser_view_mode: String,
     /// 旧版本用边长而不是档位保存图标大小。只读：`icons_view_density` 缺失时

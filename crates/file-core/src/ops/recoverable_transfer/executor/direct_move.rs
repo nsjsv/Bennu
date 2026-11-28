@@ -3,10 +3,10 @@ use super::{path_exists, target_parent, wait_until_running};
 use crate::ops::metadata_loss::MetadataLossSummary;
 use crate::ops::recoverable_transfer::CommitBarrier;
 use crate::ops::recoverable_transfer::{
-    inspect_file_identity, plan_owned_artifact, rename_noreplace, CommittedTransfer,
-    NoReplaceRenameError, OwnedArtifactKind, PreparedTransfer, ProofContext,
-    RecoverableTransferError, RenamedDirectMove, SourceDisposition, TransferCheckpoint,
-    TransferExecutionKind, TransferFingerprint, TransferJournalRecord, TransferTransition,
+    inspect_file_identity, plan_owned_artifact, rename_noreplace, CompletedTarget,
+    NoReplaceRenameError, OwnedArtifactKind, PreparedTransfer, RecoverableTransferError,
+    RenamedDirectMove, TransferCheckpoint, TransferExecutionKind, TransferJournalRecord,
+    TransferTransition,
 };
 use crate::transfer_conflict::first_available_entry_path;
 use crate::{EntryNameKind, FileTransferOptions, TransferConflictStrategy};
@@ -38,7 +38,7 @@ pub(super) async fn advance_direct_move_intent(
             .map_err(|error| RecoverableTransferError::RecoveryRequired {
                 diagnostic: error.to_string(),
             })?;
-        renamed_target_matches_source(&target_identity, &prepared.source_identity)
+        target_identity.same_object_unchanged(&prepared.source_identity)
     } else {
         false
     };
@@ -126,7 +126,7 @@ async fn renamed_transition(
         .map_err(|error| RecoverableTransferError::RecoveryRequired {
             diagnostic: error.to_string(),
         })?;
-    if !renamed_target_matches_source(&target_identity, &prepared.source_identity) {
+    if !target_identity.same_object_unchanged(&prepared.source_identity) {
         return Err(RecoverableTransferError::RecoveryBlocked {
             diagnostic: format!(
                 "direct move target does not identify the prepared source: {:?}",
@@ -142,38 +142,20 @@ async fn renamed_transition(
     ))
 }
 
+/// 改名已落盘,目标就是源对象本身:核对它还是改名时记下的样子就完成了。
 pub(super) async fn advance_direct_move_renamed(
     renamed: RenamedDirectMove,
-    proof: &ProofContext,
 ) -> Result<TransferTransition, RecoverableTransferError> {
-    let identity_before = inspect_file_identity(&renamed.prepared.resolved_target).await?;
-    if identity_before != renamed.target_identity {
-        return Err(RecoverableTransferError::TargetConflict {
-            path: renamed.prepared.resolved_target,
-        });
-    }
-    let fingerprint = TransferFingerprint::Blake3(
-        proof
-            .fingerprint_object(&renamed.prepared.resolved_target)
-            .await?,
-    );
-    let identity_after = inspect_file_identity(&renamed.prepared.resolved_target).await?;
-    if identity_after != identity_before {
+    let identity = inspect_file_identity(&renamed.prepared.resolved_target).await?;
+    if identity != renamed.target_identity {
         return Err(RecoverableTransferError::TargetConflict {
             path: renamed.prepared.resolved_target,
         });
     }
     Ok(TransferTransition::Checkpoint(
-        TransferCheckpoint::TargetCommitted(CommittedTransfer {
-            final_target: renamed.prepared.resolved_target,
-            target_identity: identity_after,
-            fingerprint,
-            artifact: None,
-            source_disposition: SourceDisposition::MovedByCommit,
-            backup_identity: None,
-            backup_fingerprint: None,
-            backup_cleanup_index: 0,
-            backup_cleanup_intent: None,
+        TransferCheckpoint::Completed(CompletedTarget {
+            path: renamed.prepared.resolved_target,
+            identity,
             // 同盘 rename 不改动元数据,没有可丢的。
             metadata_loss: MetadataLossSummary::default(),
         }),
@@ -190,15 +172,4 @@ async fn select_keep_both_candidate(
     )
     .await?;
     Ok(prepared)
-}
-
-pub(super) fn renamed_target_matches_source(
-    current: &crate::FileIdentity,
-    expected: &crate::FileIdentity,
-) -> bool {
-    current.same_object(expected)
-        && current.size == expected.size
-        && current.modified_seconds == expected.modified_seconds
-        && current.modified_nanoseconds == expected.modified_nanoseconds
-        && current.symbolic_link_target == expected.symbolic_link_target
 }

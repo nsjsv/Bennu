@@ -974,10 +974,6 @@ impl FileBrowser {
             Message::StartupCustomDirectoryValidated(request, availability) => {
                 self.accept_startup_directory_validation(request, availability)
             }
-            Message::FileOperationVerificationSelected(verification) => {
-                self.user_config.file_operation_verification = verification;
-                self.persist_user_preferences_command()
-            }
             Message::TerminalEmulatorSelected(terminal_emulator) => {
                 self.terminal_emulator = terminal_emulator;
                 self.user_config.terminal_emulator = terminal_emulator;

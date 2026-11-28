@@ -41,7 +41,6 @@ async fn sqlite_basic_move_emits_durable_target_commit_before_runner_finishes() 
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -58,7 +57,6 @@ async fn sqlite_basic_move_emits_durable_target_commit_before_runner_finishes() 
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);
@@ -103,7 +101,6 @@ async fn sqlite_basic_move_batch_makes_every_target_durable_before_item_completi
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -120,7 +117,6 @@ async fn sqlite_basic_move_batch_makes_every_target_durable_before_item_completi
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);
@@ -229,7 +225,6 @@ async fn renamed_moves_reach_a_slow_ui_through_a_full_channel() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -249,7 +244,6 @@ async fn renamed_moves_reach_a_slow_ui_through_a_full_channel() {
                 &output,
                 running.store,
                 QueuedTransferMode::Move,
-                FileOperationVerification::BasicMetadata,
             )
             .await;
             drop(output);
@@ -310,7 +304,6 @@ async fn direct_move_segment_finishes_siblings_of_a_conflicting_item() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -327,7 +320,6 @@ async fn direct_move_segment_finishes_siblings_of_a_conflicting_item() {
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
 
@@ -378,7 +370,6 @@ async fn direct_move_segment_finishes_other_visible_items_after_one_is_replaced(
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -411,7 +402,6 @@ async fn direct_move_segment_finishes_other_visible_items_after_one_is_replaced(
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     let FileOperationCompletion::RecoveryBlocked {
@@ -486,7 +476,6 @@ async fn sqlite_merge_move_emits_the_nested_durable_target_commit() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable merge move should enqueue");
@@ -503,7 +492,6 @@ async fn sqlite_merge_move_emits_the_nested_durable_target_commit() {
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);
@@ -549,7 +537,6 @@ async fn restored_direct_move_renamed_replays_its_durable_commit() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -579,7 +566,6 @@ async fn restored_direct_move_renamed_replays_its_durable_commit() {
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);
@@ -619,7 +605,6 @@ async fn duplicate_direct_move_cas_is_rejected_and_original_completes() {
     attach_store(&mut queue, store.clone());
     let FileOperationEnqueueOutcome::Queued { .. } = queue.enqueue(QueuedFileOperation::Move {
         transfers: vec![QueuedTransfer::new(source, target.clone())],
-        verification: FileOperationVerification::BasicMetadata,
     }) else {
         panic!("recoverable move should enqueue");
     };

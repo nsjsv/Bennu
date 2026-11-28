@@ -592,10 +592,6 @@ impl FileBrowser {
         bennu_localization::set_current_language(self.active_language());
     }
 
-    pub(crate) fn file_operation_verification(&self) -> file_core::FileOperationVerification {
-        self.user_config.file_operation_verification
-    }
-
     pub(crate) fn remote_list_thumbnail_downloads_enabled(&self) -> bool {
         self.user_config.network_list_thumbnail_downloads_enabled
     }

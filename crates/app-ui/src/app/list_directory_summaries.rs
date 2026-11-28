@@ -818,7 +818,6 @@ mod tests {
                     moved_directory,
                     target_dir.join("entry"),
                 )],
-                verification: file_core::FileOperationVerification::default(),
             },
         );
 

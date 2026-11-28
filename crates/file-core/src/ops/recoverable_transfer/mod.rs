@@ -6,12 +6,9 @@ use thiserror::Error;
 mod artifacts;
 mod durability;
 mod executor;
-mod fingerprint;
 mod identity;
 mod manifest;
 pub(crate) mod path_codec;
-mod proof;
-mod proof_memo;
 mod protocol;
 mod rename;
 
@@ -31,8 +28,6 @@ pub use executor::{
     run_recoverable_segment, run_recoverable_transfer, settle_failed_recoverable_transfers,
     DurableDirectMoveCommit, TransferAdvance, TransferSegmentEvent,
 };
-pub use fingerprint::ObjectFingerprint;
-pub(crate) use fingerprint::{fingerprint_object, fingerprint_object_with_controls};
 pub(crate) use identity::inspect_file_identity;
 pub use identity::{FileIdentity, FileObjectKind};
 #[cfg(test)]
@@ -42,18 +37,14 @@ pub(crate) use manifest::{
     verify_source_manifest_with_controls,
 };
 pub use manifest::{SourceManifest, SourceManifestEntry};
-pub(crate) use proof::ProofContext;
-pub use proof::TransferFingerprint;
-pub(crate) use proof_memo::{ProofMemo, SharedProofMemo};
 pub use protocol::{
     BackupCreationTransfer, CommitPayload, CommitTransfer, CommittedTransfer, CompletedTarget,
-    MergeChildCompletion, MergeChildOutcome, MergeTransfer, OwnedTreeEntryDeletionIntent,
-    PreparedTransfer, RecoverableTransferOperation, RecoverableTransferOutcome,
-    RecoverableTransferRequest, RenamedDirectMove, RetiredSource, SourceDisposition,
-    SourceRetirementPlan, StagedSourceLocation, StagingTransfer, TransferCheckpoint,
-    TransferExecutionKind, TransferFailureIntent, TransferJournal, TransferJournalError,
-    TransferJournalFuture, TransferJournalMutation, TransferJournalRecord, TransferTransition,
-    TransferWorkKey,
+    MergeChildCompletion, MergeChildOutcome, MergeTransfer, PreparedTransfer,
+    RecoverableTransferOperation, RecoverableTransferOutcome, RecoverableTransferRequest,
+    RenamedDirectMove, RetiredSource, SourceDisposition, SourceRetirementPlan,
+    StagedSourceLocation, StagingTransfer, TransferCheckpoint, TransferExecutionKind,
+    TransferFailureIntent, TransferJournal, TransferJournalError, TransferJournalFuture,
+    TransferJournalMutation, TransferJournalRecord, TransferTransition, TransferWorkKey,
 };
 pub(crate) use rename::{move_without_replacing, rename_noreplace, NoReplaceRenameError};
 
@@ -91,8 +82,6 @@ pub enum RecoverableTransferError {
     RecordedFailure { diagnostic: String },
     #[error("invalid recoverable transfer checkpoint: {message}")]
     InvalidCheckpoint { message: String },
-    #[error("staged content does not match the source snapshot: {path:?}")]
-    FingerprintMismatch { path: PathBuf },
     #[error(transparent)]
     FileOperation(#[from] crate::FileError),
     #[error("could not obtain a transfer ownership token: {0}")]

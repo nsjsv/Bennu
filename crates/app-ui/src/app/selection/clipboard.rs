@@ -103,10 +103,7 @@ impl FileBrowser {
                 },
             });
         }
-        self.enqueue_file_operation(QueuedFileOperation::Duplicate {
-            transfers,
-            verification: self.file_operation_verification(),
-        })
+        self.enqueue_file_operation(QueuedFileOperation::Duplicate { transfers })
     }
 
     /// 「用选中项新建文件夹」:在活动栏目录下创建「新建文件夹( 2/3…)」,

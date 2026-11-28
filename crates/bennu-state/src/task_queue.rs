@@ -7,10 +7,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::database::{current_time_ms, StateDatabase};
-use crate::{
-    StoreError, StoreResult, StoredFileName, StoredFileOperationVerification, StoredPath,
-    StoredTransferConflictStrategy,
-};
+use crate::{StoreError, StoreResult, StoredFileName, StoredPath, StoredTransferConflictStrategy};
 
 pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS task_queue (
@@ -110,8 +107,6 @@ pub enum StoredOperation {
     Copy {
         transfers: Vec<StoredTransfer>,
         #[serde(default)]
-        verification: StoredFileOperationVerification,
-        #[serde(default)]
         recovery_version: Option<u32>,
     },
     GatherSelectionIntoNewFolder {
@@ -130,8 +125,6 @@ pub enum StoredOperation {
     },
     Move {
         transfers: Vec<StoredTransfer>,
-        #[serde(default)]
-        verification: StoredFileOperationVerification,
         #[serde(default)]
         recovery_version: Option<u32>,
     },

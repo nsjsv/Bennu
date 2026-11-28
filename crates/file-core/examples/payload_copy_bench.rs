@@ -60,7 +60,6 @@ async fn main() {
         engine: &engine,
         controls: &mut controls,
         progress: None,
-        source_hasher: None,
     })
     .await
     .expect("payload 搬运失败");

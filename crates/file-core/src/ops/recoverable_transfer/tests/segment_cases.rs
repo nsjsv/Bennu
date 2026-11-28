@@ -123,7 +123,7 @@ impl SegmentFixture {
             .map(|index| {
                 let name = format!("file-{index}");
                 std::fs::write(sources.join(&name), name.as_bytes()).unwrap();
-                basic_transfer_request(
+                transfer_request(
                     sources.join(&name),
                     targets.join(&name),
                     operation,
@@ -248,15 +248,15 @@ async fn move_segment_reports_renames_before_they_are_durable() {
         .expect("every durable rename is reported together");
     assert!(renamed_at < committed_at);
     fixture.assert_finished(RecoverableTransferOperation::Move);
-    // → DirectMoveIntent → DirectMoveRenamed → TargetCommitted → Completed.
-    assert_eq!(fixture.journal.commits.load(Ordering::SeqCst), 4);
+    // → DirectMoveIntent → DirectMoveRenamed → Completed.
+    assert_eq!(fixture.journal.commits.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test]
 async fn segment_recovers_from_a_crash_before_any_round_commit() {
     for (operation, rounds) in [
         (RecoverableTransferOperation::Copy, 5),
-        (RecoverableTransferOperation::Move, 4),
+        (RecoverableTransferOperation::Move, 3),
     ] {
         for crash_at in 1..=rounds {
             let fixture = SegmentFixture::new(5, operation);

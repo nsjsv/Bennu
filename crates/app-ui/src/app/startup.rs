@@ -208,8 +208,8 @@ mod tests {
         StartupRenderingEnvironment, StartupRenderingEnvironmentStatus,
     };
     use bennu_state::{
-        StoredFileOperationVerification, StoredOperation, StoredPath, StoredTransfer,
-        StoredTransferConflictStrategy, TaskQueueStore, TRANSFER_JOURNAL_VERSION,
+        StoredOperation, StoredPath, StoredTransfer, StoredTransferConflictStrategy,
+        TaskQueueStore, TRANSFER_JOURNAL_VERSION,
     };
     use bennu_theme::{ColorSchemePreset, ThemeMode};
     use desktop_linux::{
@@ -267,7 +267,6 @@ mod tests {
                     target: StoredPath::from_path(&temp_dir.path().join("target")),
                     conflict_strategy: StoredTransferConflictStrategy::Fail,
                 }],
-                verification: StoredFileOperationVerification::BasicMetadata,
                 recovery_version: Some(TRANSFER_JOURNAL_VERSION),
             })
             .expect("persist recoverable task");

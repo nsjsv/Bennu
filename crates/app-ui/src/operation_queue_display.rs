@@ -342,7 +342,6 @@ fn path_parent_text(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use file_core::FileOperationVerification;
     use file_operations::test_persistence::queued_task_id;
 
     #[test]
@@ -352,7 +351,6 @@ mod tests {
                 PathBuf::from("/home/user/report.txt"),
                 PathBuf::from("/tmp/report.txt"),
             )],
-            verification: FileOperationVerification::default(),
         };
 
         let path_lines = operation.path_lines();

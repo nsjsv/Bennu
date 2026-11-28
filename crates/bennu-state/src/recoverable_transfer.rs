@@ -19,7 +19,6 @@ CREATE TABLE IF NOT EXISTS transfer_journal (
     source_path_json TEXT NOT NULL,
     requested_target_path_json TEXT NOT NULL,
     conflict_strategy TEXT NOT NULL,
-    verification TEXT NOT NULL,
     checkpoint_kind TEXT NOT NULL,
     checkpoint_json TEXT NOT NULL,
     revision INTEGER NOT NULL,
@@ -50,6 +49,18 @@ CREATE TABLE IF NOT EXISTS transfer_merge_completion (
     PRIMARY KEY (task_id, transfer_index, child_relative_path_json)
 );
 "#;
+
+/// 旧库的日志表多一列校验模式(这个概念已经删了)。它 NOT NULL 又没有默认值,
+/// 留着就插不进新日志;未完成任务的日志要留着,重启后接着做,所以删列不删表。
+pub(crate) fn drop_verification_column(connection: &rusqlite::Connection) -> StoreResult<()> {
+    let has_column = connection
+        .prepare("SELECT 1 FROM pragma_table_info('transfer_journal') WHERE name = 'verification'")?
+        .exists([])?;
+    if has_column {
+        connection.execute_batch("ALTER TABLE transfer_journal DROP COLUMN verification")?;
+    }
+    Ok(())
+}
 
 mod lease;
 mod model;
@@ -132,8 +143,8 @@ impl TaskQueueStore {
                 "INSERT INTO transfer_journal (
                     task_id, transfer_index, relative_path_json, operation_kind,
                     source_path_json, requested_target_path_json, conflict_strategy,
-                    verification, checkpoint_kind, checkpoint_json, revision
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
+                    checkpoint_kind, checkpoint_json, revision
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
                 params![
                     sqlite_task_id,
                     sqlite_index(seed.transfer_index)?,
@@ -142,7 +153,6 @@ impl TaskQueueStore {
                     serde_json::to_string(&seed.transfer.source)?,
                     serde_json::to_string(&seed.transfer.target)?,
                     seed.transfer.conflict_strategy.as_str(),
-                    seed.verification.as_str(),
                     checkpoint.kind.as_str(),
                     checkpoint.state_json,
                 ],
@@ -190,7 +200,7 @@ impl TaskQueueStore {
         let mut statement = transaction.prepare(
             "SELECT transfer_index, relative_path_json, operation_kind,
                     source_path_json, requested_target_path_json, conflict_strategy,
-                    verification, checkpoint_kind, checkpoint_json, revision
+                    checkpoint_kind, checkpoint_json, revision
              FROM transfer_journal
              WHERE task_id = ?1
              ORDER BY transfer_index ASC, relative_path_json ASC",
@@ -203,10 +213,9 @@ impl TaskQueueStore {
                 source_path_json: row.get(3)?,
                 requested_target_path_json: row.get(4)?,
                 conflict_strategy: row.get(5)?,
-                verification: row.get(6)?,
-                checkpoint_kind: row.get(7)?,
-                checkpoint_json: row.get(8)?,
-                revision: row.get(9)?,
+                checkpoint_kind: row.get(6)?,
+                checkpoint_json: row.get(7)?,
+                revision: row.get(8)?,
             })
         })?;
         let mut journal_entries = Vec::new();
@@ -619,7 +628,6 @@ struct JournalRow {
     source_path_json: String,
     requested_target_path_json: String,
     conflict_strategy: String,
-    verification: String,
     checkpoint_kind: String,
     checkpoint_json: String,
     revision: i64,
@@ -638,7 +646,6 @@ impl TryFrom<JournalRow> for StoredTransferJournalEntry {
             source: serde_json::from_str(&row.source_path_json)?,
             requested_target: serde_json::from_str(&row.requested_target_path_json)?,
             conflict_strategy: StoredTransferConflictStrategy::parse(row.conflict_strategy)?,
-            verification: StoredFileOperationVerification::parse(row.verification)?,
             checkpoint: StoredTransferCheckpoint::new(
                 StoredTransferCheckpointKind::parse(row.checkpoint_kind)?,
                 row.checkpoint_json,

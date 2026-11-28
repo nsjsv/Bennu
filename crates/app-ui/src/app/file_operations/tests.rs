@@ -151,7 +151,6 @@ fn file_operation_events_preserve_queue_panel_visibility() {
             PathBuf::from("/workspace/copy-source"),
             PathBuf::from("/workspace/copy-target"),
         )],
-        verification: file_core::FileOperationVerification::default(),
     }));
     assert!(!browser.operation_queue.is_panel_open());
     assert_eq!(browser.operation_queue.unread_count(), 1);
@@ -165,7 +164,6 @@ fn file_operation_events_preserve_queue_panel_visibility() {
             PathBuf::from("/workspace/move-source"),
             PathBuf::from("/workspace/move-target"),
         )],
-        verification: file_core::FileOperationVerification::default(),
     }));
     assert!(browser.operation_queue.is_panel_open());
     assert_eq!(browser.operation_queue.unread_count(), 0);
@@ -329,7 +327,6 @@ async fn moved_renames_migrate_paths_before_terminal_completion() {
                 source.clone(),
                 destination.clone(),
             )],
-            verification: file_core::FileOperationVerification::BasicMetadata,
         },
     )
     .await;
@@ -390,7 +387,6 @@ async fn moved_renames_batch_migrates_all_paths_with_one_pane_refresh() {
                 file_operations::QueuedTransfer::new(first_source.clone(), first_target.clone()),
                 file_operations::QueuedTransfer::new(second_source.clone(), second_target.clone()),
             ],
-            verification: file_core::FileOperationVerification::BasicMetadata,
         },
     )
     .await;
@@ -763,20 +759,12 @@ fn rejected_recoverable_history_replay_returns_item_to_original_stack() {
         .operation_history
         .next_undo_operation()
         .expect("rejected move returned to undo stack");
-    let QueuedFileOperation::Move {
-        transfers,
-        verification,
-    } = restored_operation
-    else {
+    let QueuedFileOperation::Move { transfers } = restored_operation else {
         panic!("expected restored move undo");
     };
     assert_eq!(transfers.len(), 1);
     assert_eq!(transfers[0].source, target);
     assert_eq!(transfers[0].target, source);
-    assert_eq!(
-        verification,
-        file_core::FileOperationVerification::default()
-    );
     assert!(browser.operation_queue.tasks().is_empty());
 }
 
@@ -799,7 +787,6 @@ fn failed_move_migrates_paths_for_completed_transfers_only() {
                 source.clone(),
                 destination.clone(),
             )],
-            verification: file_core::FileOperationVerification::default(),
         },
     );
 

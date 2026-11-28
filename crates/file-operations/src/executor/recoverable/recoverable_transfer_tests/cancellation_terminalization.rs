@@ -51,7 +51,6 @@ async fn cancellation_before_manifest_preparation_terminalizes_every_record() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable copy should enqueue");
@@ -71,7 +70,6 @@ async fn cancellation_before_manifest_preparation_terminalizes_every_record() {
         &output,
         running.store,
         QueuedTransferMode::Copy,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
 
@@ -107,7 +105,6 @@ async fn cancellation_after_direct_move_intents_terminalizes_every_record() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable move should enqueue");
@@ -144,7 +141,6 @@ async fn cancellation_after_direct_move_intents_terminalizes_every_record() {
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
 

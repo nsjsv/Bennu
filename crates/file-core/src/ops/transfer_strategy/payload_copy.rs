@@ -25,9 +25,6 @@ pub struct PayloadCopyOutcome {
 }
 
 /// 把单个普通文件搬运到尚不存在的 `target`（create_new 语义由本函数持有）。
-///
-/// `source_hasher` 只在 UserLoop 路径被喂数据：克隆与内核快拷不过用户态，
-/// Strong 校验的调用方须依据返回 outcome 的 strategy 自行补读源内容计算哈希。
 pub struct RegularFilePayloadCopy<'a> {
     pub source: &'a Path,
     pub target: &'a Path,
@@ -36,7 +33,6 @@ pub struct RegularFilePayloadCopy<'a> {
     pub engine: &'a TransferStrategyEngine,
     pub controls: &'a mut FileOperationControls,
     pub progress: Option<&'a ProgressSender>,
-    pub source_hasher: Option<&'a mut blake3::Hasher>,
 }
 
 pub async fn copy_regular_file_payload(
@@ -50,7 +46,6 @@ pub async fn copy_regular_file_payload(
         engine,
         controls,
         progress,
-        mut source_hasher,
     } = copy;
     let mut source_file = File::open(source)
         .await
@@ -119,7 +114,6 @@ pub async fn copy_regular_file_payload(
                     controls,
                     progress,
                     bytes_total,
-                    source_hasher: source_hasher.as_deref_mut(),
                 })
                 .await
             }
@@ -276,7 +270,6 @@ struct UserLoopCopy<'a> {
     controls: &'a mut FileOperationControls,
     progress: Option<&'a ProgressSender>,
     bytes_total: u64,
-    source_hasher: Option<&'a mut blake3::Hasher>,
 }
 
 async fn try_user_loop(
@@ -288,7 +281,6 @@ async fn try_user_loop(
         controls,
         progress,
         bytes_total,
-        mut source_hasher,
     }: UserLoopCopy<'_>,
 ) -> Result<PayloadCopyOutcome, StrategyFailure> {
     let mut buffer = vec![0u8; USER_LOOP_BUFFER_SIZE];
@@ -304,9 +296,6 @@ async fn try_user_loop(
             .map_err(StrategyFailure::Io)?;
         if read == 0 {
             break;
-        }
-        if let Some(hasher) = source_hasher.as_deref_mut() {
-            hasher.update(&buffer[..read]);
         }
         target_file
             .write_all(&buffer[..read])

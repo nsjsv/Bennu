@@ -94,7 +94,6 @@ async fn payload_copy_preserves_content_on_default_ladder() {
         engine: &engine,
         controls: &mut controls,
         progress: None,
-        source_hasher: None,
     })
     .await
     .unwrap();
@@ -126,7 +125,6 @@ async fn forced_user_loop_copies_and_second_file_hits_cached_strategy() {
             engine: &engine,
             controls: &mut controls,
             progress: None,
-            source_hasher: None,
         })
         .await
         .unwrap();
@@ -157,7 +155,6 @@ async fn unsupported_ladder_falls_back_to_user_loop_and_still_copies() {
         engine: &engine,
         controls: &mut controls,
         progress: None,
-        source_hasher: None,
     })
     .await
     .unwrap();
@@ -187,7 +184,6 @@ async fn progress_events_are_monotonic_and_end_at_total() {
         engine: &engine,
         controls: &mut controls,
         progress: Some(&sender),
-        source_hasher: None,
     })
     .await
     .unwrap();
@@ -243,7 +239,6 @@ async fn every_strategy_reports_one_start_and_one_completion_per_file() {
             engine: &engine,
             controls: &mut controls,
             progress: Some(&sender),
-            source_hasher: None,
         })
         .await
         .unwrap();
@@ -293,7 +288,6 @@ async fn cancel_while_paused_in_user_loop_returns_cancelled() {
             engine: &engine,
             controls: &mut controls,
             progress: None,
-            source_hasher: None,
         })
         .await
     });

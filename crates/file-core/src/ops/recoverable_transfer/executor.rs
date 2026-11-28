@@ -8,19 +8,16 @@ use super::super::copy::{
 };
 use super::super::ensure_replace_target_does_not_contain_source_path;
 use super::super::metadata_loss::MetadataLossSummary;
-use super::super::transfer_metadata::apply_transfer_metadata;
 use super::super::transfer_object::inspect_transfer_source;
-use super::super::transfer_strategy::copy_regular_file_payload;
-use super::super::transfer_strategy::RegularFilePayloadCopy;
 use super::{
-    build_source_manifest_with_controls, fingerprint_object_with_controls, inspect_file_identity,
-    plan_owned_artifact, recover_owned_artifact, remove_owned_artifact, rename_noreplace,
+    build_source_manifest_with_controls, inspect_file_identity, plan_owned_artifact,
+    recover_owned_artifact, remove_owned_artifact, rename_noreplace,
     verify_source_manifest_with_controls, BackupCreationTransfer, CommitBarrier, CommitPayload,
     CommitTransfer, FileIdentity, FileObjectKind, NoReplaceRenameError, OwnedArtifact,
-    OwnedArtifactKind, PreparedTransfer, ProofContext, RecoverableTransferError,
-    RecoverableTransferOperation, RecoverableTransferOutcome, SourceManifest, StagedSourceLocation,
-    StagingTransfer, TransferCheckpoint, TransferExecutionKind, TransferFingerprint,
-    TransferJournalError, TransferJournalRecord, TransferTransition,
+    OwnedArtifactKind, PreparedTransfer, RecoverableTransferError, RecoverableTransferOperation,
+    RecoverableTransferOutcome, SourceManifest, StagedSourceLocation, StagingTransfer,
+    TransferCheckpoint, TransferExecutionKind, TransferJournalError, TransferJournalRecord,
+    TransferTransition,
 };
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
 use crate::EntryNameKind;
@@ -71,10 +68,6 @@ async fn step_recoverable_transfer(
     transfer_options: &FileTransferOptions,
     barrier: &mut CommitBarrier,
 ) -> Result<TransferStep, RecoverableTransferError> {
-    let proof = ProofContext::new(
-        record.request.verification,
-        transfer_options.proof_memo.clone(),
-    );
     let checkpoint = record.checkpoint.clone();
     validate_checkpoint_semantics(record, &checkpoint)?;
     if checkpoint_accepts_controls(&checkpoint) {
@@ -100,34 +93,35 @@ async fn step_recoverable_transfer(
             }))
         }
         TransferCheckpoint::Staging(staging) => {
-            stage_transfer(record, transfer_options, staging, &proof, barrier).await?
+            stage_transfer(record, transfer_options, staging, barrier).await?
         }
         TransferCheckpoint::DirectMoveIntent(prepared) => {
             advance_direct_move_intent(record, transfer_options, prepared, barrier).await?
         }
         TransferCheckpoint::DirectMoveRenamed(renamed) => {
-            advance_direct_move_renamed(renamed, &proof).await?
+            advance_direct_move_renamed(renamed).await?
         }
         TransferCheckpoint::BackupCreationIntent(backup) => {
-            create_replace_backup(backup, &proof, barrier).await?
+            create_replace_backup(backup, barrier).await?
         }
         TransferCheckpoint::CommitIntent(commit) => {
-            if path_exists(&commit_payload_path(record, &commit)).await? {
+            if path_exists(&commit_payload_path(&commit)).await? {
                 wait_until_running(transfer_options).await?;
             }
-            commit_transfer(record, commit, &proof, barrier).await?
+            commit_transfer(record, commit, barrier).await?
         }
         TransferCheckpoint::TargetCommitted(committed) => {
-            advance_committed_transfer(record, committed, &proof, barrier).await?
+            advance_committed_transfer(record, committed, &transfer_options.controls, barrier)
+                .await?
         }
         TransferCheckpoint::SourceRetirementIntent(retirement) => {
-            retire_source(record, *retirement, &proof, barrier).await?
+            retire_source(record, *retirement, barrier).await?
         }
         TransferCheckpoint::SourceRetired(retired) => {
-            advance_retired_source(record, *retired, &proof, barrier).await?
+            advance_retired_source(record, *retired, &transfer_options.controls, barrier).await?
         }
         TransferCheckpoint::Completed(completed) => {
-            verify_completed_target(&completed, &proof).await?;
+            verify_completed_target(&completed).await?;
             return Ok(TransferStep::Complete(RecoverableTransferOutcome {
                 source: record.request.source.clone(),
                 final_target: Some(completed.path),
@@ -135,11 +129,11 @@ async fn step_recoverable_transfer(
             }));
         }
         TransferCheckpoint::CancelIntent(previous) => {
-            finish_cancel(record, *previous, &proof, barrier).await?
+            finish_cancel(record, *previous, barrier).await?
         }
         TransferCheckpoint::Canceled { .. } => return Err(crate::FileError::Cancelled.into()),
         TransferCheckpoint::FailureIntent(failure) => {
-            finish_failure(record, failure, &proof, barrier).await?
+            finish_failure(record, failure, barrier).await?
         }
         TransferCheckpoint::Failed { diagnostic, .. } => {
             return Err(RecoverableTransferError::RecordedFailure { diagnostic });
@@ -168,12 +162,6 @@ async fn prepare_transfer(
         Some(manifest) => manifest.clone(),
         None => build_source_manifest_with_controls(&record.request.source, &mut controls).await?,
     };
-    let source_fingerprint = match record.request.verification {
-        crate::ops::FileOperationVerification::BasicMetadata => None,
-        crate::ops::FileOperationVerification::Strong => {
-            Some(fingerprint_object_with_controls(&record.request.source, &controls).await?)
-        }
-    };
     if manifest_was_persisted {
         verify_source_manifest_with_controls(&manifest, &mut controls).await?;
     }
@@ -198,145 +186,96 @@ async fn prepare_transfer(
         }
     }
 
-    let (
-        resolved_target,
-        expected_target_identity,
-        expected_target_fingerprint,
-        replacement_manifest,
-    ) = match requested_target_identity {
-        None => (record.request.requested_target.clone(), None, None, None),
-        Some(target_identity) => match record.request.conflict_strategy {
-            TransferConflictStrategy::Fail => {
-                return Err(RecoverableTransferError::TargetConflict {
-                    path: record.request.requested_target.clone(),
-                });
-            }
-            TransferConflictStrategy::Skip => {
-                return Ok(TransferTransition::Checkpoint(TransferCheckpoint::Skipped));
-            }
-            TransferConflictStrategy::KeepBoth => (
-                first_available_entry_path(
-                    &record.request.requested_target,
-                    EntryNameKind::from(source_identity.object_kind),
-                )
-                .await?,
-                None,
-                None,
-                None,
-            ),
-            TransferConflictStrategy::Replace => {
-                let metadata = fs::symlink_metadata(&record.request.requested_target)
-                    .await
-                    .map_err(|source| {
-                        RecoverableTransferError::file_system(
-                            "read replace target metadata for",
-                            &record.request.requested_target,
-                            source,
-                        )
-                    })?;
-                ensure_replace_target_does_not_contain_source_path(
-                    &record.request.source,
-                    &record.request.requested_target,
-                    &metadata,
-                )?;
-                let replacement_manifest = build_source_manifest_with_controls(
-                    &record.request.requested_target,
-                    &mut controls,
-                )
-                .await?;
-                let fingerprint = match record.request.verification {
-                    crate::ops::FileOperationVerification::BasicMetadata => None,
-                    crate::ops::FileOperationVerification::Strong => Some(
-                        fingerprint_object_with_controls(
-                            &record.request.requested_target,
-                            &controls,
-                        )
-                        .await?,
-                    ),
-                };
-                verify_source_manifest_with_controls(&replacement_manifest, &mut controls).await?;
-                if manifest_root_identity(&replacement_manifest)? != &target_identity {
+    let (resolved_target, expected_target_identity, replacement_manifest) =
+        match requested_target_identity {
+            None => (record.request.requested_target.clone(), None, None),
+            Some(target_identity) => match record.request.conflict_strategy {
+                TransferConflictStrategy::Fail => {
                     return Err(RecoverableTransferError::TargetConflict {
                         path: record.request.requested_target.clone(),
                     });
                 }
-                (
-                    record.request.requested_target.clone(),
-                    Some(target_identity),
-                    fingerprint,
-                    Some(replacement_manifest),
-                )
-            }
-            TransferConflictStrategy::Merge => {
-                return Err(RecoverableTransferError::InvalidCheckpoint {
-                    message: "directory merge requires child journal expansion".to_owned(),
-                });
-            }
-        },
-    };
+                TransferConflictStrategy::Skip => {
+                    return Ok(TransferTransition::Checkpoint(TransferCheckpoint::Skipped));
+                }
+                TransferConflictStrategy::KeepBoth => (
+                    first_available_entry_path(
+                        &record.request.requested_target,
+                        EntryNameKind::from(source_identity.object_kind),
+                    )
+                    .await?,
+                    None,
+                    None,
+                ),
+                TransferConflictStrategy::Replace => {
+                    let metadata = fs::symlink_metadata(&record.request.requested_target)
+                        .await
+                        .map_err(|source| {
+                            RecoverableTransferError::file_system(
+                                "read replace target metadata for",
+                                &record.request.requested_target,
+                                source,
+                            )
+                        })?;
+                    ensure_replace_target_does_not_contain_source_path(
+                        &record.request.source,
+                        &record.request.requested_target,
+                        &metadata,
+                    )?;
+                    let replacement_manifest = build_source_manifest_with_controls(
+                        &record.request.requested_target,
+                        &mut controls,
+                    )
+                    .await?;
+                    verify_source_manifest_with_controls(&replacement_manifest, &mut controls)
+                        .await?;
+                    if manifest_root_identity(&replacement_manifest)? != &target_identity {
+                        return Err(RecoverableTransferError::TargetConflict {
+                            path: record.request.requested_target.clone(),
+                        });
+                    }
+                    (
+                        record.request.requested_target.clone(),
+                        Some(target_identity),
+                        Some(replacement_manifest),
+                    )
+                }
+                TransferConflictStrategy::Merge => {
+                    return Err(RecoverableTransferError::InvalidCheckpoint {
+                        message: "directory merge requires child journal expansion".to_owned(),
+                    });
+                }
+            },
+        };
 
-    let execution = match (record.request.operation, record.request.verification) {
-        (RecoverableTransferOperation::Copy, _) => TransferExecutionKind::CopyToStage,
-        (RecoverableTransferOperation::Move, crate::FileOperationVerification::BasicMetadata)
-            if expected_target_identity.is_none() =>
-        {
-            TransferExecutionKind::MoveDirect
-        }
-        (RecoverableTransferOperation::Move, _) if expected_target_identity.is_some() => {
-            TransferExecutionKind::MoveToStage
-        }
-        (RecoverableTransferOperation::Move, crate::FileOperationVerification::Strong) => {
-            TransferExecutionKind::MoveDirect
-        }
-        (RecoverableTransferOperation::Move, crate::FileOperationVerification::BasicMetadata) => {
-            unreachable!("basic move with a replacement target must use staging")
-        }
+    let staging_plan = || {
+        plan_owned_artifact(
+            target_parent(&resolved_target)?,
+            OwnedArtifactKind::TargetStaging,
+            record.owner(0),
+        )
     };
-    let staging_plan = match execution {
-        TransferExecutionKind::CopyToStage | TransferExecutionKind::MoveToStage => {
-            let parent = target_parent(&resolved_target)?;
-            Some(plan_owned_artifact(
-                parent,
-                OwnedArtifactKind::TargetStaging,
-                record.owner(0),
-            )?)
+    // 有要替换的目标时移动也走暂存:旧目标先挪进备份,提交才能无覆盖。
+    let (execution, staging_plan) = match record.request.operation {
+        RecoverableTransferOperation::Copy => {
+            (TransferExecutionKind::CopyToStage, Some(staging_plan()?))
         }
-        TransferExecutionKind::MoveDirect => None,
-        TransferExecutionKind::MergeDirectory => unreachable!(),
+        RecoverableTransferOperation::Move if expected_target_identity.is_some() => {
+            (TransferExecutionKind::MoveToStage, Some(staging_plan()?))
+        }
+        RecoverableTransferOperation::Move => (TransferExecutionKind::MoveDirect, None),
     };
     let prepared = PreparedTransfer {
         source_identity,
         resolved_target,
         expected_target_identity,
-        expected_target_fingerprint,
-        source_fingerprint,
         execution,
         staging_plan,
     };
-    let checkpoint = match (execution, record.request.verification) {
-        (TransferExecutionKind::MoveDirect, crate::FileOperationVerification::BasicMetadata) => {
-            TransferCheckpoint::DirectMoveIntent(prepared)
-        }
-        (TransferExecutionKind::MoveDirect, crate::FileOperationVerification::Strong) => {
-            TransferCheckpoint::CommitIntent(CommitTransfer {
-                prepared: prepared.clone(),
-                payload: CommitPayload::DirectSource {
-                    identity: prepared.source_identity.clone(),
-                },
-                fingerprint: TransferFingerprint::Blake3(prepared.source_fingerprint.ok_or_else(
-                    || RecoverableTransferError::InvalidCheckpoint {
-                        message: "direct move has no preflight content fingerprint".to_owned(),
-                    },
-                )?),
-                backup_identity: None,
-                // 同盘 rename 不改动元数据,没有可丢的。
-                metadata_loss: MetadataLossSummary::default(),
-            })
-        }
-        (TransferExecutionKind::CopyToStage | TransferExecutionKind::MoveToStage, _) => {
-            TransferCheckpoint::StageCreationIntent(prepared)
-        }
-        (TransferExecutionKind::MergeDirectory, _) => unreachable!(),
+    let checkpoint = if execution == TransferExecutionKind::MoveDirect {
+        TransferCheckpoint::DirectMoveIntent(prepared)
+    } else {
+        TransferCheckpoint::StageCreationIntent(prepared)
     };
     Ok(TransferTransition::ManifestAndCheckpoint {
         manifest,
@@ -349,7 +288,6 @@ async fn stage_transfer(
     record: &TransferJournalRecord,
     transfer_options: &FileTransferOptions,
     staging: StagingTransfer,
-    proof: &ProofContext,
     barrier: &mut CommitBarrier,
 ) -> Result<TransferTransition, RecoverableTransferError> {
     super::validate_owned_artifact(&staging.artifact).await?;
@@ -357,10 +295,6 @@ async fn stage_transfer(
     let source_exists = path_exists(&record.request.source).await?;
     let payload_exists = path_exists(&payload_path).await?;
 
-    let kernel_clone_staging = !payload_exists
-        && kernel_clone_staging_candidate(record, &staging)
-        && transfer_options.strategy_engine.is_some();
-    let mut kernel_clone_used = false;
     // 暂存时发现的元数据问题;rename 进暂存区的对象元数据原样保留,没有可丢的。
     let (source_location, staged_metadata_loss) = if payload_exists {
         let payload_identity = inspect_file_identity(&payload_path).await?;
@@ -397,40 +331,6 @@ async fn stage_transfer(
         verify_prepared_source_with_controls(record, &staging.prepared, &transfer_options.controls)
             .await?;
         match staging.prepared.execution {
-            TransferExecutionKind::CopyToStage if kernel_clone_staging => {
-                // Basic 单文件同盘复制:优先 FICLONE 原子克隆直达 payload。
-                // 只有策略确实命中克隆时才允许 KernelClone 证明;阶梯降级
-                // (内核快拷/用户态循环)都是真实数据搬运,必须回退全文哈希。
-                let mut controls = transfer_options.controls.clone();
-                let engine = transfer_options
-                    .strategy_engine
-                    .as_ref()
-                    .expect("clone candidacy requires an engine");
-                let payload_outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-                    source: &record.request.source,
-                    target: &payload_path,
-                    source_device: staging.prepared.source_identity.device,
-                    bytes_total: staging.prepared.source_identity.size,
-                    engine,
-                    controls: &mut controls,
-                    progress: transfer_options.progress.as_ref(),
-                    source_hasher: None,
-                })
-                .await
-                .map_err(RecoverableTransferError::FileOperation)?;
-                kernel_clone_used = payload_outcome.strategy
-                    == crate::ops::transfer_strategy::PayloadCopyStrategy::KernelClone;
-                // 快照比对按源 mtime(2 秒桶)校验,FICLONE 只克隆数据块,
-                // payload 的时间戳仍是克隆时刻——必须像普通路径一样在提交
-                // 前恢复源元数据,保真与快照校验都依赖它。
-                let clone_source = inspect_transfer_source(&record.request.source).await?;
-                let lost =
-                    apply_transfer_metadata(&record.request.source, &payload_path, &clone_source)
-                        .await?;
-                let mut metadata_loss = MetadataLossSummary::default();
-                metadata_loss.record(&payload_path, lost);
-                (StagedSourceLocation::OriginalPath, metadata_loss)
-            }
             TransferExecutionKind::CopyToStage => (
                 StagedSourceLocation::OriginalPath,
                 copy_to_payload(record, transfer_options, &payload_path).await?,
@@ -469,32 +369,6 @@ async fn stage_transfer(
     }
     barrier.require_parent_of(&payload_path);
     let payload_identity = inspect_file_identity(&payload_path).await?;
-    // 克隆 staging 的证明 = 内核原子克隆 + 此处 payload 身份与后续夹心;
-    // 其余路径按"身份→哈希→身份"夹心产出 Blake3 证明(Basic 走运行内 memo)。
-    let payload_fingerprint = if kernel_clone_used {
-        TransferFingerprint::KernelClone {
-            payload_identity: payload_identity.clone(),
-        }
-    } else {
-        let fingerprint = proof
-            .fingerprint_object_with_controls(&payload_path, &transfer_options.controls)
-            .await?;
-        TransferFingerprint::Blake3(fingerprint)
-    };
-    if inspect_file_identity(&payload_path).await? != payload_identity {
-        return Err(RecoverableTransferError::SourceChanged { path: payload_path });
-    }
-    match (&payload_fingerprint, staging.prepared.source_fingerprint) {
-        (TransferFingerprint::Blake3(fingerprint), Some(expected_fingerprint)) => {
-            if fingerprint != &expected_fingerprint {
-                return Err(RecoverableTransferError::FingerprintMismatch { path: payload_path });
-            }
-        }
-        (TransferFingerprint::KernelClone { .. }, Some(_)) => {
-            return Err(RecoverableTransferError::FingerprintMismatch { path: payload_path });
-        }
-        _ => {}
-    }
     if !payload_identity.matches_staging_snapshot(&staging.prepared.source_identity) {
         return Err(RecoverableTransferError::SourceChanged { path: payload_path });
     }
@@ -506,42 +380,20 @@ async fn stage_transfer(
         source_location,
     };
     let checkpoint = if staging.prepared.expected_target_identity.is_some() {
-        // Replace 备份证明永远要求全文哈希;克隆 staging 不进入该分支
-        // (候选条件已排除 Replace),此处还原 Blake3 即可。
         TransferCheckpoint::BackupCreationIntent(BackupCreationTransfer {
             prepared: staging.prepared,
             payload,
-            fingerprint: payload_fingerprint.as_blake3().ok_or_else(|| {
-                RecoverableTransferError::InvalidCheckpoint {
-                    message: "replace staging produced a non-content fingerprint".to_owned(),
-                }
-            })?,
             metadata_loss,
         })
     } else {
         TransferCheckpoint::CommitIntent(CommitTransfer {
             prepared: staging.prepared,
             payload,
-            fingerprint: payload_fingerprint,
             backup_identity: None,
             metadata_loss,
         })
     };
     Ok(TransferTransition::Checkpoint(checkpoint))
-}
-
-/// KernelClone staging 的候选条件:Basic 校验、顶层普通文件、Copy 且无
-/// Replace 备份。目录树、Merge、Move、Strong、Replace 一律走原路径。
-fn kernel_clone_staging_candidate(
-    record: &TransferJournalRecord,
-    staging: &StagingTransfer,
-) -> bool {
-    staging.prepared.execution == TransferExecutionKind::CopyToStage
-        && record.request.operation == RecoverableTransferOperation::Copy
-        && record.request.verification == crate::ops::FileOperationVerification::BasicMetadata
-        && staging.prepared.expected_target_identity.is_none()
-        && staging.prepared.source_identity.object_kind == FileObjectKind::RegularFile
-        && staging.prepared.source_fingerprint.is_none()
 }
 
 async fn copy_to_payload(
@@ -569,10 +421,10 @@ async fn copy_to_payload(
         }
     }
 
-    let options = FileTransferOptions::new(transfer_options.controls.clone())
-        .with_optional_progress(transfer_options.progress.clone())
-        .with_conflict_strategy(TransferConflictStrategy::Fail)
-        .with_verification(record.request.verification);
+    // 带上任务共用的搬运引擎:同盘先克隆,设备能力也不必每个文件重新探测。
+    let options = transfer_options
+        .clone()
+        .with_conflict_strategy(TransferConflictStrategy::Fail);
     let copied = copy_path_with_inspected_source(
         &record.request.source,
         payload_path,
@@ -599,16 +451,6 @@ fn record_manifest(
         })
 }
 
-fn record_replacement_manifest(
-    record: &TransferJournalRecord,
-) -> Result<&SourceManifest, RecoverableTransferError> {
-    record.replacement_manifest.as_ref().ok_or_else(|| {
-        RecoverableTransferError::InvalidCheckpoint {
-            message: "checkpoint requires a replacement target manifest".to_owned(),
-        }
-    })
-}
-
 fn manifest_root_identity(
     manifest: &SourceManifest,
 ) -> Result<&FileIdentity, RecoverableTransferError> {
@@ -622,20 +464,13 @@ fn manifest_root_identity(
         })
 }
 
-fn commit_payload_path(record: &TransferJournalRecord, commit: &CommitTransfer) -> PathBuf {
-    match &commit.payload {
-        CommitPayload::DirectSource { .. } => record.request.source.clone(),
-        CommitPayload::Artifact { artifact, .. } => artifact.plan.payload_path(),
-    }
+fn commit_payload_path(commit: &CommitTransfer) -> PathBuf {
+    commit_artifact(commit).plan.payload_path()
 }
 
-fn commit_artifact(commit: &CommitTransfer) -> Result<&OwnedArtifact, RecoverableTransferError> {
-    match &commit.payload {
-        CommitPayload::Artifact { artifact, .. } => Ok(artifact),
-        CommitPayload::DirectSource { .. } => Err(RecoverableTransferError::InvalidCheckpoint {
-            message: "replace commit has no owned backup artifact".to_owned(),
-        }),
-    }
+fn commit_artifact(commit: &CommitTransfer) -> &OwnedArtifact {
+    let CommitPayload::Artifact { artifact, .. } = &commit.payload;
+    artifact
 }
 
 async fn inspect_optional_identity(

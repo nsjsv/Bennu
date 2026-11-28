@@ -18,7 +18,6 @@ fn sample_transfer_operation() -> QueuedFileOperation {
             PathBuf::from("/tmp/source"),
             PathBuf::from("/tmp/target"),
         )],
-        verification: FileOperationVerification::BasicMetadata,
     }
 }
 
@@ -127,7 +126,6 @@ fn direct_move_commit_revisions_are_accepted_once_for_the_active_work_item() {
             QueuedTransfer::new(first_source.clone(), PathBuf::from("/tmp/first-target")),
             QueuedTransfer::new(second_source.clone(), PathBuf::from("/tmp/second-target")),
         ],
-        verification: FileOperationVerification::BasicMetadata,
     });
     let request = queue.take_next_persistence_request().unwrap();
     queue.accept_persistence_outcome(execute_file_operation_persistence(request));
@@ -279,9 +277,6 @@ fn completed_checkpoint(path: &std::path::Path) -> TransferCheckpoint {
             changed_nanoseconds: 7,
             symbolic_link_target: None,
         },
-        fingerprint: file_core::ops::TransferFingerprint::Blake3(file_core::ObjectFingerprint(
-            [8; 32],
-        )),
         metadata_loss: Default::default(),
     })
 }

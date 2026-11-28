@@ -4,33 +4,20 @@ pub(super) struct RecoverableTransferSeed<'a> {
     pub(super) transfer_index: u64,
     pub(super) operation: StoredTransferOperation,
     pub(super) transfer: &'a StoredTransfer,
-    pub(super) verification: StoredFileOperationVerification,
 }
 
 pub(super) fn recoverable_transfer_seeds(
     operation: &StoredOperation,
 ) -> StoreResult<Vec<RecoverableTransferSeed<'_>>> {
-    let (transfers, transfer_operation, verification, recovery_version) = match operation {
+    let (transfers, transfer_operation, recovery_version) = match operation {
         StoredOperation::Copy {
             transfers,
-            verification,
             recovery_version,
-        } => (
-            transfers,
-            StoredTransferOperation::Copy,
-            *verification,
-            *recovery_version,
-        ),
+        } => (transfers, StoredTransferOperation::Copy, *recovery_version),
         StoredOperation::Move {
             transfers,
-            verification,
             recovery_version,
-        } => (
-            transfers,
-            StoredTransferOperation::Move,
-            *verification,
-            *recovery_version,
-        ),
+        } => (transfers, StoredTransferOperation::Move, *recovery_version),
         _ => {
             return Err(StoreError::InvalidRecoverableOperation(
                 "only copy and move tasks have transfer journals",
@@ -57,7 +44,6 @@ pub(super) fn recoverable_transfer_seeds(
                     .map_err(|_| StoreError::InvalidRecoverableOperation("too many transfers"))?,
                 operation: transfer_operation,
                 transfer,
-                verification,
             })
         })
         .collect()
@@ -93,31 +79,6 @@ impl StoredTransferConflictStrategy {
             "keep_both" => Ok(Self::KeepBoth),
             "merge" => Ok(Self::Merge),
             _ => Err(invalid_transfer_value("conflict_strategy", value)),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum StoredFileOperationVerification {
-    #[default]
-    BasicMetadata,
-    Strong,
-}
-
-impl StoredFileOperationVerification {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::BasicMetadata => "basic_metadata",
-            Self::Strong => "strong",
-        }
-    }
-
-    pub(super) fn parse(value: String) -> StoreResult<Self> {
-        match value.as_str() {
-            "basic_metadata" => Ok(Self::BasicMetadata),
-            "strong" => Ok(Self::Strong),
-            _ => Err(invalid_transfer_value("verification", value)),
         }
     }
 }
@@ -303,7 +264,6 @@ pub struct StoredTransferJournalEntry {
     pub source: StoredPath,
     pub requested_target: StoredPath,
     pub conflict_strategy: StoredTransferConflictStrategy,
-    pub verification: StoredFileOperationVerification,
     pub checkpoint: StoredTransferCheckpoint,
     pub revision: u64,
 }

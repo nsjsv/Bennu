@@ -6,7 +6,7 @@ async fn direct_move_renames_only_after_its_intent_is_durable() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"source").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -51,7 +51,7 @@ async fn copy_preparation_has_no_filesystem_effects() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"source").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Copy,
@@ -78,7 +78,7 @@ async fn canceled_direct_move_before_rename_keeps_the_source() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"source").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -116,7 +116,7 @@ async fn direct_move_intent_rejects_an_unrelated_target_after_source_disappears(
     let external = directory.path().join("external");
     fs::write(&source, b"source").await.unwrap();
     fs::write(&external, b"external").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -157,7 +157,7 @@ async fn direct_move_renamed_rejects_target_identity_replacement() {
     let external = directory.path().join("external");
     fs::write(&source, b"source").await.unwrap();
     fs::write(&external, b"external").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -197,7 +197,7 @@ async fn basic_direct_move_keep_both_reselects_an_occupied_candidate() {
     let target = directory.path().join("target");
     fs::write(&source, b"source").await.unwrap();
     fs::write(&target, b"existing").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -244,7 +244,7 @@ async fn basic_direct_move_cross_device_falls_back_before_any_side_effect() {
     let source = source_directory.path().join("source");
     let target = target_directory.path().join("target");
     fs::write(&source, b"cross-device").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -284,7 +284,7 @@ async fn cancellation_after_direct_move_rename_before_checkpoint_finishes_forwar
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"source").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -319,7 +319,7 @@ async fn direct_move_intent_blocks_when_source_is_recreated_after_rename() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"original").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -352,7 +352,7 @@ async fn direct_move_renamed_ignores_a_recreated_source_path() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"original").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,
@@ -386,7 +386,7 @@ async fn cancellation_after_direct_move_renamed_finishes_forward() {
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"source").await.unwrap();
-    let request = basic_transfer_request(
+    let request = transfer_request(
         source.clone(),
         target.clone(),
         RecoverableTransferOperation::Move,

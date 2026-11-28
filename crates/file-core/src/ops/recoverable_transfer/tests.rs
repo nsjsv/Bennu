@@ -238,9 +238,7 @@ fn recovered_name_keeps_original_name_bytes() {
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::{
-    FileOperationControls, FileOperationVerification, FileTransferOptions, TransferConflictStrategy,
-};
+use crate::{FileOperationControls, FileTransferOptions, TransferConflictStrategy};
 use tokio_util::sync::CancellationToken;
 
 use super::executor::{
@@ -370,22 +368,6 @@ fn transfer_request(
         requested_target: target,
         operation,
         conflict_strategy,
-        verification: FileOperationVerification::Strong,
-    }
-}
-
-fn basic_transfer_request(
-    source: PathBuf,
-    target: PathBuf,
-    operation: RecoverableTransferOperation,
-    conflict_strategy: TransferConflictStrategy,
-) -> RecoverableTransferRequest {
-    RecoverableTransferRequest {
-        source,
-        requested_target: target,
-        operation,
-        conflict_strategy,
-        verification: FileOperationVerification::BasicMetadata,
     }
 }
 
@@ -476,49 +458,22 @@ fn assert_no_transfer_artifacts(parent: &Path) {
     }
 }
 
-#[tokio::test]
-async fn prepare_records_content_fingerprints_only_for_strong_verification() {
-    let directory = tempdir().unwrap();
-
-    for (task_id, verification) in [
-        (2_003, FileOperationVerification::BasicMetadata),
-        (2_004, FileOperationVerification::Strong),
-    ] {
-        let source = directory.path().join(format!("source-{task_id}"));
-        let target = directory.path().join(format!("target-{task_id}"));
-        fs::write(&source, b"content").await.unwrap();
-        let mut request = basic_transfer_request(
-            source.clone(),
-            target,
-            RecoverableTransferOperation::Move,
-            TransferConflictStrategy::Fail,
-        );
-        request.verification = verification;
-        let journal = MemoryJournal::new(task_id, TransferWorkKey::top_level(0), None);
-        let mut record = journal.record(request);
-
-        assert_eq!(
-            advance_recoverable_transfer(&mut record, &journal, &running_transfer_options())
-                .await
-                .unwrap(),
-            TransferAdvance::Continue
-        );
-        match (verification, &record.checkpoint) {
-            (
-                FileOperationVerification::BasicMetadata,
-                TransferCheckpoint::DirectMoveIntent(prepared),
-            ) => assert!(prepared.source_fingerprint.is_none()),
-            (FileOperationVerification::Strong, TransferCheckpoint::CommitIntent(commit)) => {
-                assert!(commit.prepared.source_fingerprint.is_some())
-            }
-            _ => panic!("verification mode selected the wrong pre-side-effect checkpoint"),
-        }
-        assert!(source.exists());
-    }
+async fn advance_checkpoint(
+    record: &mut TransferJournalRecord,
+    journal: &MemoryJournal,
+    options: &FileTransferOptions,
+) -> TransferCheckpoint {
+    assert_eq!(
+        advance_recoverable_transfer(record, journal, options)
+            .await
+            .unwrap(),
+        TransferAdvance::Continue
+    );
+    record.checkpoint.clone()
 }
 
 #[tokio::test]
-async fn basic_copy_and_same_filesystem_move_build_complete_post_side_effect_proofs() {
+async fn copy_and_same_filesystem_move_record_identity_proofs() {
     let directory = tempdir().unwrap();
 
     for (task_id, operation) in [
@@ -528,7 +483,7 @@ async fn basic_copy_and_same_filesystem_move_build_complete_post_side_effect_pro
         let source = directory.path().join(format!("source-{task_id}"));
         let target = directory.path().join(format!("target-{task_id}"));
         fs::write(&source, b"content").await.unwrap();
-        let request = basic_transfer_request(
+        let request = transfer_request(
             source.clone(),
             target.clone(),
             operation,
@@ -537,90 +492,65 @@ async fn basic_copy_and_same_filesystem_move_build_complete_post_side_effect_pro
         let journal = MemoryJournal::new(task_id, TransferWorkKey::top_level(0), None);
         let mut record = journal.record(request);
         let options = running_transfer_options();
-
-        assert_eq!(
-            advance_recoverable_transfer(&mut record, &journal, &options)
-                .await
-                .unwrap(),
-            TransferAdvance::Continue
-        );
         match operation {
             RecoverableTransferOperation::Copy => {
-                let TransferCheckpoint::StageCreationIntent(prepared) = &record.checkpoint else {
-                    panic!("Basic copy must persist staging before its first payload write");
+                assert!(matches!(
+                    advance_checkpoint(&mut record, &journal, &options).await,
+                    TransferCheckpoint::StageCreationIntent(_)
+                ));
+                assert!(matches!(
+                    advance_checkpoint(&mut record, &journal, &options).await,
+                    TransferCheckpoint::Staging(_)
+                ));
+                let TransferCheckpoint::CommitIntent(commit) =
+                    advance_checkpoint(&mut record, &journal, &options).await
+                else {
+                    panic!("a staged copy must persist its commit intent");
                 };
-                assert!(prepared.source_fingerprint.is_none());
-                assert!(source.exists());
-
+                let CommitPayload::Artifact {
+                    artifact,
+                    payload_identity,
+                    ..
+                } = &commit.payload;
                 assert_eq!(
-                    advance_recoverable_transfer(&mut record, &journal, &options)
+                    &inspect_file_identity(&artifact.plan.payload_path())
                         .await
                         .unwrap(),
-                    TransferAdvance::Continue
-                );
-                assert!(matches!(record.checkpoint, TransferCheckpoint::Staging(_)));
-                assert!(source.exists());
-
-                assert_eq!(
-                    advance_recoverable_transfer(&mut record, &journal, &options)
-                        .await
-                        .unwrap(),
-                    TransferAdvance::Continue
-                );
-                let TransferCheckpoint::CommitIntent(commit) = &record.checkpoint else {
-                    panic!("staged Basic copy must persist a complete commit proof");
-                };
-                let CommitPayload::Artifact { artifact, .. } = &commit.payload else {
-                    panic!("Basic copy must commit from owned staging");
-                };
-                assert_eq!(
-                    fingerprint_object(&artifact.plan.payload_path())
-                        .await
-                        .unwrap(),
-                    commit
-                        .fingerprint
-                        .as_blake3()
-                        .expect("basic copy keeps a blake3 proof")
+                    payload_identity
                 );
                 assert!(source.exists());
                 assert!(!target.exists());
+                let TransferCheckpoint::TargetCommitted(committed) =
+                    advance_checkpoint(&mut record, &journal, &options).await
+                else {
+                    panic!("the commit must persist the target identity");
+                };
+                assert_eq!(
+                    inspect_file_identity(&target).await.unwrap(),
+                    committed.target_identity
+                );
             }
             RecoverableTransferOperation::Move => {
-                let TransferCheckpoint::DirectMoveIntent(prepared) = &record.checkpoint else {
-                    panic!("Basic same-filesystem move must persist a direct move intent");
-                };
-                assert!(prepared.source_fingerprint.is_none());
+                assert!(matches!(
+                    advance_checkpoint(&mut record, &journal, &options).await,
+                    TransferCheckpoint::DirectMoveIntent(_)
+                ));
                 assert!(source.exists());
                 assert!(!target.exists());
-
-                assert_eq!(
-                    advance_recoverable_transfer(&mut record, &journal, &options)
-                        .await
-                        .unwrap(),
-                    TransferAdvance::Continue
-                );
                 assert!(matches!(
-                    record.checkpoint,
+                    advance_checkpoint(&mut record, &journal, &options).await,
                     TransferCheckpoint::DirectMoveRenamed(_)
                 ));
                 assert!(!source.exists());
-                assert_eq!(fs::read(&target).await.unwrap(), b"content");
-
-                assert_eq!(
-                    advance_recoverable_transfer(&mut record, &journal, &options)
-                        .await
-                        .unwrap(),
-                    TransferAdvance::Continue
-                );
-                let TransferCheckpoint::TargetCommitted(committed) = &record.checkpoint else {
-                    panic!("visible Basic move must persist a complete target proof");
+                // 改名本身就是全部工作:下一步直接完成,不再经过 TargetCommitted。
+                let TransferCheckpoint::Completed(completed) =
+                    advance_checkpoint(&mut record, &journal, &options).await
+                else {
+                    panic!("a durable rename completes the move");
                 };
                 assert_eq!(
-                    fingerprint_object(&target).await.unwrap(),
-                    committed
-                        .fingerprint
-                        .as_blake3()
-                        .expect("direct move keeps a blake3 proof")
+                    inspect_file_identity(&target).await.unwrap(),
+                    completed.identity
                 );
             }
         }
@@ -631,7 +561,6 @@ mod artifact_cases;
 mod conflict_cases;
 mod direct_move_cases;
 mod invalid_checkpoint_cases;
-mod kernel_clone_cases;
 mod merge_and_control_cases;
 mod metadata_loss_cases;
 mod payload_integrity_cases;

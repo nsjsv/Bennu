@@ -184,7 +184,6 @@ fn every_input_change_lays_out_again() {
                     &mut browser.operation_queue,
                     file_operations::QueuedFileOperation::Copy {
                         transfers: vec![transfer],
-                        verification: file_core::FileOperationVerification::BasicMetadata,
                     },
                 );
             }),

@@ -738,10 +738,7 @@ mod tests {
         }
         enqueue_persisted(
             queue,
-            file_operations::QueuedFileOperation::Copy {
-                transfers,
-                verification: file_core::FileOperationVerification::BasicMetadata,
-            },
+            file_operations::QueuedFileOperation::Copy { transfers },
         )
     }
 
@@ -751,10 +748,7 @@ mod tests {
     ) -> u64 {
         enqueue_persisted(
             queue,
-            file_operations::QueuedFileOperation::Move {
-                transfers,
-                verification: file_core::FileOperationVerification::BasicMetadata,
-            },
+            file_operations::QueuedFileOperation::Move { transfers },
         )
     }
 }

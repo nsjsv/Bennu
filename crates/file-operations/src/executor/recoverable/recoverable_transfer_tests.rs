@@ -155,7 +155,6 @@ async fn recoverable_copy_uses_one_manifest_byte_denominator_for_the_batch() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable copy should enqueue");
@@ -172,7 +171,6 @@ async fn recoverable_copy_uses_one_manifest_byte_denominator_for_the_batch() {
         &output,
         running.store,
         QueuedTransferMode::Copy,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);
@@ -210,7 +208,7 @@ async fn recoverable_copy_uses_one_manifest_byte_denominator_for_the_batch() {
 }
 
 #[tokio::test]
-async fn mismatched_verification_blocks_recovery_without_filesystem_effects() {
+async fn mismatched_operation_blocks_recovery_without_filesystem_effects() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("source");
     let target = directory.path().join("target");
@@ -222,7 +220,6 @@ async fn mismatched_verification_blocks_recovery_without_filesystem_effects() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable copy should enqueue");
@@ -239,12 +236,11 @@ async fn mismatched_verification_blocks_recovery_without_filesystem_effects() {
         task_id,
         &output,
         running.store,
-        QueuedTransferMode::Copy,
-        FileOperationVerification::Strong,
+        QueuedTransferMode::Move,
     )
     .await;
     let FileOperationCompletion::RecoveryBlocked { error, .. } = completion else {
-        panic!("verification mismatch must block recovery");
+        panic!("a journal of another operation must block recovery");
     };
     assert!(error.contains("does not match"));
     assert!(tokio::fs::symlink_metadata(&target).await.is_err());
@@ -286,7 +282,6 @@ async fn sqlite_replace_runner_persists_backup_manifest_until_terminal_cleanup()
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::Strong,
         })
     else {
         panic!("recoverable replace copy should enqueue");
@@ -304,7 +299,6 @@ async fn sqlite_replace_runner_persists_backup_manifest_until_terminal_cleanup()
         &output,
         running.store,
         QueuedTransferMode::Copy,
-        FileOperationVerification::Strong,
     )
     .await;
     assert!(matches!(completion, FileOperationCompletion::Succeeded(_)));
@@ -349,7 +343,6 @@ async fn sqlite_move_runner_preserves_committed_item_and_history_after_restart()
     assert!(matches!(
         original_queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         }),
         FileOperationEnqueueOutcome::Queued { .. }
     ));
@@ -386,7 +379,6 @@ async fn sqlite_move_runner_preserves_committed_item_and_history_after_restart()
         &output,
         restored_running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
 
@@ -442,7 +434,6 @@ async fn sqlite_runner_skips_committed_batch_item_and_finishes_remaining_item() 
     assert!(matches!(
         original_queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         }),
         FileOperationEnqueueOutcome::Queued { .. }
     ));
@@ -481,7 +472,6 @@ async fn sqlite_runner_skips_committed_batch_item_and_finishes_remaining_item() 
         &output,
         restored_running.store,
         QueuedTransferMode::Copy,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
 

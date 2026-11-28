@@ -48,7 +48,6 @@ async fn sqlite_cross_filesystem_move_resumes_from_identified_retirement_artifac
     let FileOperationEnqueueOutcome::Queued { task_id } =
         original_queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::Strong,
         })
     else {
         panic!("recoverable cross-filesystem move should enqueue");
@@ -108,7 +107,6 @@ async fn sqlite_cross_filesystem_move_resumes_from_identified_retirement_artifac
         &output,
         restored_running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::Strong,
     )
     .await;
     assert!(matches!(completion, FileOperationCompletion::Succeeded(_)));

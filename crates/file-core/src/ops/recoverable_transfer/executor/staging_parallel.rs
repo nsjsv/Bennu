@@ -301,19 +301,18 @@ async fn copy_staged_file(
             engine,
             controls: &mut controls,
             progress,
-            source_hasher: None,
         })
         .await
         .map_err(RecoverableTransferError::FileOperation)?;
     }
 
-    // 硬成功校验:类型 + 长度(树级内容证明由 stage_transfer 聚合执行)。
+    // 硬成功校验:类型 + 长度。长度对不上是复制途中源被改了。
     let payload_identity = inspect_file_identity(&entry.payload).await?;
     if payload_identity.object_kind != FileObjectKind::RegularFile
         || payload_identity.size != entry.length
     {
-        return Err(RecoverableTransferError::FingerprintMismatch {
-            path: entry.payload.clone(),
+        return Err(RecoverableTransferError::SourceChanged {
+            path: entry.source.clone(),
         });
     }
     Ok(apply_transfer_metadata(&entry.source, &entry.payload, &source_object).await?)

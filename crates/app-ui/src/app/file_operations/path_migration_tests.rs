@@ -113,7 +113,6 @@ fn cross_directory_move_drops_only_departed_subtree_and_preserves_target_tab_tre
                 source_path.clone(),
                 target_path.clone(),
             )],
-            verification: file_core::FileOperationVerification::default(),
         },
     );
 

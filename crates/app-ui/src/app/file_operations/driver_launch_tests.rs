@@ -80,7 +80,6 @@ async fn persistence_receipt_launches_the_recoverable_task_it_unblocks() {
             PathBuf::from("/workspace/source"),
             PathBuf::from("/workspace/target"),
         )],
-        verification: file_core::FileOperationVerification::default(),
     });
     // 可恢复任务要等写库回执配上存储 id 才能启动。
     let task = &browser.operation_queue.tasks()[0];

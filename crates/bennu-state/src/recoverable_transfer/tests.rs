@@ -8,7 +8,6 @@ use super::*;
 fn recoverable_copy(transfers: Vec<StoredTransfer>) -> StoredOperation {
     StoredOperation::Copy {
         transfers,
-        verification: StoredFileOperationVerification::Strong,
         recovery_version: Some(TRANSFER_JOURNAL_VERSION),
     }
 }
@@ -244,10 +243,6 @@ fn initial_journal_preserves_transfer_semantics() {
     assert_eq!(
         snapshot.journal_entries[1].conflict_strategy,
         StoredTransferConflictStrategy::Replace
-    );
-    assert_eq!(
-        snapshot.journal_entries[1].verification,
-        StoredFileOperationVerification::Strong
     );
     assert_eq!(
         snapshot.journal_entries[1].checkpoint,
@@ -727,14 +722,14 @@ fn terminal_finalize_rolls_back_task_state_when_cleanup_fails() {
 
 #[test]
 fn legacy_transfer_payload_defaults_to_nonrecoverable_semantics() {
+    // 旧版本还写过校验模式字段,读取时忽略。
     let decoded: StoredOperation = serde_json::from_str(
-        r#"{"kind":"copy","transfers":[{"source":{"encoding":"utf8","value":"a"},"target":{"encoding":"utf8","value":"b"}}]}"#,
+        r#"{"kind":"copy","transfers":[{"source":{"encoding":"utf8","value":"a"},"target":{"encoding":"utf8","value":"b"}}],"verification":"strong"}"#,
     )
     .unwrap();
 
     let StoredOperation::Copy {
         transfers,
-        verification,
         recovery_version,
     } = decoded
     else {
@@ -744,7 +739,6 @@ fn legacy_transfer_payload_defaults_to_nonrecoverable_semantics() {
         transfers[0].conflict_strategy,
         StoredTransferConflictStrategy::Fail
     );
-    assert_eq!(verification, StoredFileOperationVerification::BasicMetadata);
     assert_eq!(recovery_version, None);
 }
 

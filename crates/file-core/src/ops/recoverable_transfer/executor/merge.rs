@@ -10,9 +10,9 @@ use crate::ops::metadata_loss::MetadataLossSummary;
 use crate::ops::recoverable_transfer::CommitBarrier;
 use crate::ops::recoverable_transfer::{
     inspect_file_identity, verify_source_manifest, CompletedTarget, FileIdentity,
-    MergeChildCompletion, MergeChildOutcome, MergeTransfer, ProofContext, RecoverableTransferError,
+    MergeChildCompletion, MergeChildOutcome, MergeTransfer, RecoverableTransferError,
     RecoverableTransferOperation, RecoverableTransferRequest, SourceManifest, TransferCheckpoint,
-    TransferFingerprint, TransferJournalRecord, TransferTransition, TransferWorkKey,
+    TransferJournalRecord, TransferTransition, TransferWorkKey,
 };
 use crate::{FileTransferOptions, TransferConflictStrategy};
 
@@ -51,10 +51,6 @@ pub(super) async fn advance_merge_transfer(
     mut merge: MergeTransfer,
     barrier: &mut CommitBarrier,
 ) -> Result<TransferTransition, RecoverableTransferError> {
-    let proof = ProofContext::new(
-        record.request.verification,
-        transfer_options.proof_memo.clone(),
-    );
     let current_target_identity = inspect_file_identity(&record.request.requested_target).await?;
     if !current_target_identity.same_object(&merge.target_root_identity) {
         return Err(RecoverableTransferError::TargetConflict {
@@ -65,7 +61,7 @@ pub(super) async fn advance_merge_transfer(
         merge.child_names = merge_child_names(record_manifest(record)?);
     }
     if !merge.completed_prefix_verified {
-        verify_completed_prefix(record, &merge, &proof).await?;
+        verify_completed_prefix(record, &merge).await?;
         merge.completed_prefix_verified = true;
     }
     if merge.next_child < merge.child_names.len() {
@@ -122,7 +118,7 @@ pub(super) async fn advance_merge_transfer(
             message: "merge cursor passed the manifest while a child is still active".to_owned(),
         });
     }
-    verify_completed_prefix(record, &merge, &proof).await?;
+    verify_completed_prefix(record, &merge).await?;
 
     if record.request.operation == RecoverableTransferOperation::Copy {
         verify_source_manifest(record_manifest(record)?).await?;
@@ -144,12 +140,6 @@ pub(super) async fn advance_merge_transfer(
         }
     }
     let path = record.request.requested_target.clone();
-    // Merge 顶层完成事实保持 Blake3(Merge 不走克隆);Basic 子项的哈希
-    // 已在各子 advance 内经 memo 去重。
-    let proof = ProofContext::new(
-        record.request.verification,
-        transfer_options.proof_memo.clone(),
-    );
     // 根是已存在的目标目录,按规范不覆盖它的元数据,摘要只来自各子项。
     let mut metadata_loss = MetadataLossSummary::default();
     for completion in &merge.completed_children {
@@ -159,7 +149,6 @@ pub(super) async fn advance_merge_transfer(
     }
     let completed = CompletedTarget {
         identity: inspect_file_identity(&path).await?,
-        fingerprint: TransferFingerprint::Blake3(proof.fingerprint_object(&path).await?),
         path,
         metadata_loss,
     };
@@ -194,7 +183,6 @@ fn merge_child_record(
             requested_target: parent.request.requested_target.join(child_name),
             operation: parent.request.operation,
             conflict_strategy: TransferConflictStrategy::Merge,
-            verification: parent.request.verification,
         },
         checkpoint: TransferCheckpoint::AwaitingManifest,
         revision: 0,
@@ -245,7 +233,6 @@ fn merge_child_manifest(
 async fn verify_completed_prefix(
     record: &TransferJournalRecord,
     merge: &MergeTransfer,
-    proof: &ProofContext,
 ) -> Result<(), RecoverableTransferError> {
     if merge.next_child > merge.child_names.len()
         || merge.completed_children.len() != merge.next_child
@@ -270,7 +257,7 @@ async fn verify_completed_prefix(
             });
         }
         if let MergeChildOutcome::Committed(completed) = &completion.outcome {
-            verify_completed_target(completed, proof).await?;
+            verify_completed_target(completed).await?;
         }
     }
     Ok(())

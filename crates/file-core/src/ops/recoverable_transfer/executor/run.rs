@@ -56,18 +56,9 @@ pub async fn run_recoverable_segment<J: TransferJournal>(
     events: &UnboundedSender<TransferSegmentEvent>,
 ) -> Result<(), RecoverableTransferError> {
     let mut engines = HashMap::new();
-    let proof_memo = transfer_options
-        .proof_memo
-        .clone()
-        .or_else(|| Some(crate::ops::recoverable_transfer::ProofMemo::shared()));
     let mut active = Vec::with_capacity(records.len());
     for (index, record) in records.into_iter().enumerate() {
         let mut options = transfer_options.clone();
-        // Basic 校验在一次前向运行内每个对象至多全文哈希一次;崩溃重启后
-        // memo 随运行重建,恢复路径仍全文重验。
-        if record.request.verification == crate::ops::FileOperationVerification::BasicMetadata {
-            options.proof_memo = proof_memo.clone();
-        }
         if options.strategy_engine.is_none() {
             options.strategy_engine = strategy_engine_for(&record, &mut engines).await;
         }

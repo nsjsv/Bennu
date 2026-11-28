@@ -17,7 +17,7 @@ impl FileObjectKind {
     /// 普通文件的 size 是内容长度,符号链接的 size 是目标路径长度,跨文件系统
     /// 一致;目录的 st_size 是各文件系统自己的记账(btrfs 按名字字节、ext4 按块、
     /// tmpfs 按条目、exFAT 按簇),跨文件系统复制后必然不同,不代表内容。目录
-    /// 内容由源清单与指纹逐条证明,口径与 fingerprint.rs 的 Directory 条目一致。
+    /// 内容由源清单逐条证明。
     fn size_is_content(self) -> bool {
         match self {
             Self::RegularFile | Self::SymbolicLink => true,
@@ -52,19 +52,16 @@ impl FileIdentity {
             && self.object_kind == other.object_kind
     }
 
-    /// 运行内证明记忆的键:device/inode/size/mtime/ctime 全量身份事实。
-    /// 键含 ctime 是因为 ctime 无法被普通用户进程改写——内容被篡改必然
-    /// 更新 ctime,使 memo 失配并触发重新全文校验。
-    pub fn proof_memo_key(&self) -> crate::ops::recoverable_transfer::proof_memo::ProofMemoKey {
-        (
-            self.device,
-            self.inode,
-            self.size,
-            self.modified_seconds,
-            self.modified_nanoseconds,
-            self.changed_seconds,
-            self.changed_nanoseconds,
-        )
+    /// 同一个对象、内容事实没变:用在对象被 rename 过之后(提交、直接移动、挪进
+    /// 退休区或备份槽)和删树时。rename 会改 ctime,删掉一个硬链接会改同 inode
+    /// 其它链接的 ctime,所以不比 ctime;改内容必然改 size 或 mtime。没改过名的
+    /// 对象用 `==`,连 ctime 一起比。
+    pub fn same_object_unchanged(&self, recorded: &Self) -> bool {
+        self.same_object(recorded)
+            && self.size == recorded.size
+            && self.modified_seconds == recorded.modified_seconds
+            && self.modified_nanoseconds == recorded.modified_nanoseconds
+            && self.symbolic_link_target == recorded.symbolic_link_target
     }
 
     /// 判断副本身份是否仍对应源快照:kind/符号链接精确相等,size 仅在代表内容

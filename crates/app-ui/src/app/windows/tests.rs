@@ -952,7 +952,6 @@ async fn recoverable_runner_ack_precedes_one_shutdown_transaction_and_exit() {
                 temp_dir.path().join("source"),
                 temp_dir.path().join("target"),
             )],
-            verification: file_core::FileOperationVerification::BasicMetadata,
         },
     );
 
@@ -1029,7 +1028,6 @@ async fn terminal_recoverable_completion_is_not_rewritten_as_recovery_pending() 
                 temp_dir.path().join("source"),
                 temp_dir.path().join("target"),
             )],
-            verification: file_core::FileOperationVerification::BasicMetadata,
         },
     );
 

@@ -1,17 +1,16 @@
 use std::collections::BTreeMap;
 
 use bennu_state::{
-    StoreError, StoreResult, StoredFileIdentity, StoredFileObjectKind,
-    StoredFileOperationVerification, StoredManifestEntry, StoredMergeChildCompletion, StoredPath,
-    StoredTransferChange, StoredTransferCheckpoint, StoredTransferCheckpointKind,
-    StoredTransferConflictStrategy, StoredTransferMutation, StoredTransferOperation,
-    StoredTransferRecoverySnapshot, StoredTransferWorkKey,
+    StoreError, StoreResult, StoredFileIdentity, StoredFileObjectKind, StoredManifestEntry,
+    StoredMergeChildCompletion, StoredPath, StoredTransferChange, StoredTransferCheckpoint,
+    StoredTransferCheckpointKind, StoredTransferConflictStrategy, StoredTransferMutation,
+    StoredTransferOperation, StoredTransferRecoverySnapshot, StoredTransferWorkKey,
 };
 use file_core::{
-    FileIdentity, FileObjectKind, FileOperationVerification, MergeChildCompletion,
-    RecoverableTransferOperation, RecoverableTransferRequest, SourceManifest, SourceManifestEntry,
-    TransferCheckpoint, TransferConflictStrategy, TransferJournalMutation, TransferJournalRecord,
-    TransferTransition, TransferWorkKey,
+    FileIdentity, FileObjectKind, MergeChildCompletion, RecoverableTransferOperation,
+    RecoverableTransferRequest, SourceManifest, SourceManifestEntry, TransferCheckpoint,
+    TransferConflictStrategy, TransferJournalMutation, TransferJournalRecord, TransferTransition,
+    TransferWorkKey,
 };
 
 pub(super) fn encode_work_key(key: &TransferWorkKey) -> StoredTransferWorkKey {
@@ -210,7 +209,6 @@ pub(super) fn decode_recovery_snapshot(
                 requested_target,
                 operation: decode_operation(entry.operation),
                 conflict_strategy: decode_conflict_strategy(entry.conflict_strategy),
-                verification: decode_verification(entry.verification),
             },
             checkpoint,
             revision: entry.revision,
@@ -369,13 +367,6 @@ fn decode_conflict_strategy(strategy: StoredTransferConflictStrategy) -> Transfe
     }
 }
 
-fn decode_verification(verification: StoredFileOperationVerification) -> FileOperationVerification {
-    match verification {
-        StoredFileOperationVerification::BasicMetadata => FileOperationVerification::BasicMetadata,
-        StoredFileOperationVerification::Strong => FileOperationVerification::Strong,
-    }
-}
-
 fn invalid<T>(message: &'static str) -> StoreResult<T> {
     Err(StoreError::InvalidRecoverableOperation(message))
 }
@@ -385,8 +376,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use file_core::{
-        BackupCreationTransfer, CommitPayload, CompletedTarget, MergeChildOutcome, MergeTransfer,
-        ObjectFingerprint, PreparedTransfer, RenamedDirectMove, TransferCheckpoint,
+        ArtifactOwner, ArtifactToken, BackupCreationTransfer, CommitPayload, CompletedTarget,
+        MergeChildOutcome, MergeTransfer, OwnedArtifact, OwnedArtifactKind, OwnedArtifactPlan,
+        PreparedTransfer, RenamedDirectMove, StagedSourceLocation, TransferCheckpoint,
         TransferExecutionKind,
     };
 
@@ -436,8 +428,6 @@ mod tests {
             source_identity: identity(1),
             resolved_target: PathBuf::from("/tmp/target"),
             expected_target_identity: None,
-            expected_target_fingerprint: None,
-            source_fingerprint: None,
             execution: TransferExecutionKind::MoveDirect,
             staging_plan: None,
         };
@@ -463,20 +453,32 @@ mod tests {
 
     #[test]
     fn backup_creation_checkpoint_round_trips_with_its_distinct_kind() {
+        let plan = OwnedArtifactPlan {
+            kind: OwnedArtifactKind::TargetStaging,
+            root: PathBuf::from("/tmp/.staging"),
+            token: ArtifactToken::from_bytes([7; 16]),
+            owner: ArtifactOwner {
+                task_id: 1,
+                transfer_index: 0,
+                work_index: 0,
+            },
+        };
         let checkpoint = TransferCheckpoint::BackupCreationIntent(BackupCreationTransfer {
             prepared: PreparedTransfer {
                 source_identity: identity(1),
                 resolved_target: PathBuf::from("/tmp/target"),
                 expected_target_identity: Some(identity(2)),
-                expected_target_fingerprint: None,
-                source_fingerprint: None,
                 execution: TransferExecutionKind::MoveToStage,
-                staging_plan: None,
+                staging_plan: Some(plan.clone()),
             },
-            payload: CommitPayload::DirectSource {
-                identity: identity(1),
+            payload: CommitPayload::Artifact {
+                artifact: OwnedArtifact {
+                    plan,
+                    root_identity: identity(3),
+                },
+                payload_identity: identity(1),
+                source_location: StagedSourceLocation::ArtifactPayload,
             },
-            fingerprint: ObjectFingerprint([7; 32]),
             metadata_loss: Default::default(),
         });
 
@@ -503,9 +505,6 @@ mod tests {
             outcome: MergeChildOutcome::Committed(Box::new(CompletedTarget {
                 path: target.join("child"),
                 identity: identity(2),
-                fingerprint: file_core::ops::TransferFingerprint::Blake3(ObjectFingerprint(
-                    [9; 32],
-                )),
                 metadata_loss: Default::default(),
             })),
         };
@@ -524,7 +523,6 @@ mod tests {
                 source: StoredPath::from_path(&source),
                 requested_target: StoredPath::from_path(&target),
                 conflict_strategy: StoredTransferConflictStrategy::Merge,
-                verification: StoredFileOperationVerification::Strong,
                 checkpoint: encode_checkpoint(&checkpoint).unwrap(),
                 revision: 2,
             }],

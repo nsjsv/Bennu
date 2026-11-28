@@ -30,40 +30,17 @@ impl HarnessOperation {
         }
     }
 
-    fn queued_operation(
-        self,
-        transfer: QueuedTransfer,
-        verification: FileOperationVerification,
-    ) -> QueuedFileOperation {
+    fn queued_operation(self, transfer: QueuedTransfer) -> QueuedFileOperation {
         match self {
             Self::Copy => QueuedFileOperation::Copy {
                 transfers: vec![transfer],
-                verification,
             },
             Self::Move => QueuedFileOperation::Move {
                 transfers: vec![transfer],
-                verification,
             },
         }
     }
 }
-
-#[derive(Clone, Copy)]
-struct HarnessVerification {
-    value: FileOperationVerification,
-    name: &'static str,
-}
-
-const VERIFICATIONS: [HarnessVerification; 2] = [
-    HarnessVerification {
-        value: FileOperationVerification::BasicMetadata,
-        name: "basic",
-    },
-    HarnessVerification {
-        value: FileOperationVerification::Strong,
-        name: "strong",
-    },
-];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "release-only startup latency harness; run explicitly with --ignored --nocapture"]
@@ -75,9 +52,7 @@ async fn file_operation_start_latency_release_harness() {
     assert_disk_backed(&corpus_root);
 
     for operation in [HarnessOperation::Copy, HarnessOperation::Move] {
-        for verification in VERIFICATIONS {
-            run_scenario(&corpus_root, operation, verification).await;
-        }
+        run_scenario(&corpus_root, operation).await;
     }
 
     fs::remove_dir_all(corpus_root).unwrap();
@@ -92,7 +67,7 @@ async fn basic_same_filesystem_move_target_visibility_release_harness() {
     fs::create_dir_all(&corpus_root).unwrap();
     assert_disk_backed(&corpus_root);
 
-    run_scenario(&corpus_root, HarnessOperation::Move, VERIFICATIONS[0]).await;
+    run_scenario(&corpus_root, HarnessOperation::Move).await;
 
     fs::remove_dir_all(corpus_root).unwrap();
 }
@@ -193,7 +168,6 @@ async fn run_real_directory_move_batch_trace(
     let acceptance_started = Instant::now();
     let FileOperationEnqueueOutcome::Queued { .. } = queue.enqueue(QueuedFileOperation::Move {
         transfers: transfers.clone(),
-        verification: FileOperationVerification::BasicMetadata,
     }) else {
         panic!("comparison fixture enqueue failed");
     };
@@ -252,7 +226,6 @@ async fn run_real_directory_move_batch_trace(
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     let runner_finished = Instant::now();
@@ -301,16 +274,12 @@ async fn run_real_directory_move_batch_trace(
     }
 }
 
-async fn run_scenario(
-    corpus_root: &Path,
-    operation: HarnessOperation,
-    verification: HarnessVerification,
-) {
+async fn run_scenario(corpus_root: &Path, operation: HarnessOperation) {
     let scenario_name = match operation {
         HarnessOperation::Copy => "copy",
         HarnessOperation::Move => "move",
     };
-    let scenario_root = corpus_root.join(format!("{scenario_name}-{}", verification.name));
+    let scenario_root = corpus_root.join(scenario_name);
     fs::create_dir_all(&scenario_root).unwrap();
     let source = scenario_root.join("source.bin");
     let target = scenario_root.join("target.bin");
@@ -338,7 +307,7 @@ async fn run_scenario(
 
     let measurement_start = Instant::now();
     let acceptance_start = Instant::now();
-    let outcome = queue.enqueue(operation.queued_operation(transfer.clone(), verification.value));
+    let outcome = queue.enqueue(operation.queued_operation(transfer.clone()));
     let acceptance_finished = Instant::now();
     let _local_task_id = match outcome {
         FileOperationEnqueueOutcome::Queued { task_id } => task_id,
@@ -449,7 +418,6 @@ async fn run_scenario(
             &output,
             store,
             operation.queued_mode(),
-            verification.value,
         )
         .await
     });
@@ -500,8 +468,7 @@ async fn run_scenario(
         );
     }
     println!(
-        "start_latency scenario={scenario_name} verification={} accepted_ms={:.3} persistence_started_ms={:.3} persistence_finished_ms={:.3} runner_started_ms={:.3} first_progress_ms={} first_side_effect_ms={:.3} target_visible_ms={:.3} runner_finished_ms={:.3} ui_handler_ms={:.3} sqlite_worker_ms={:.3} sqlite_lock_wait_ms={:.3} core_preparation_ms={:.3} target_visibility_ms={:.3}",
-        verification.name,
+        "start_latency scenario={scenario_name} accepted_ms={:.3} persistence_started_ms={:.3} persistence_finished_ms={:.3} runner_started_ms={:.3} first_progress_ms={} first_side_effect_ms={:.3} target_visible_ms={:.3} runner_finished_ms={:.3} ui_handler_ms={:.3} sqlite_worker_ms={:.3} sqlite_lock_wait_ms={:.3} core_preparation_ms={:.3} target_visibility_ms={:.3}",
         elapsed_ms(measurement_start, acceptance_finished),
         elapsed_ms(measurement_start, persistence_started),
         elapsed_ms(measurement_start, persistence_finished),
@@ -521,17 +488,15 @@ async fn run_scenario(
         acceptance_finished.duration_since(acceptance_start) <= Duration::from_millis(50),
         "UI acceptance exceeded 50 ms"
     );
-    if verification.value == FileOperationVerification::BasicMetadata {
+    assert!(
+        first_side_effect.duration_since(runner_started) <= Duration::from_millis(100),
+        "{scenario_name} first side effect exceeded 100 ms"
+    );
+    if operation == HarnessOperation::Move {
         assert!(
-            first_side_effect.duration_since(runner_started) <= Duration::from_millis(100),
-            "Basic {scenario_name} first side effect exceeded 100 ms"
+            target_visible.duration_since(runner_started) <= Duration::from_millis(100),
+            "same-filesystem Move target visibility exceeded 100 ms"
         );
-        if operation == HarnessOperation::Move {
-            assert!(
-                target_visible.duration_since(runner_started) <= Duration::from_millis(100),
-                "Basic same-filesystem Move target visibility exceeded 100 ms"
-            );
-        }
     }
 }
 
@@ -554,7 +519,6 @@ async fn run_move_batch_visibility_scenario(scenario_root: &Path) {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Move {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("batch visibility harness enqueue failed");
@@ -601,7 +565,6 @@ async fn run_move_batch_visibility_scenario(scenario_root: &Path) {
         &output,
         running.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     let runner_finished = Instant::now();

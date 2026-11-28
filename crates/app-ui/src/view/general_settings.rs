@@ -10,7 +10,6 @@ use crate::config::{LaunchWindowPolicy, StartupLocationPolicy, UiLanguageSetting
 use crate::model::Message;
 use bennu_theme::controls::dropdown;
 
-use super::file_operation_verification_settings::file_operation_verification_options;
 use super::rendering_settings::rendering_gpu_preference_row;
 use super::settings_group::{
     dropdown_row, path_entry_row, settings_card, settings_group, EntryRow, RowNote, SettingsRow,
@@ -90,10 +89,9 @@ pub(super) fn general_settings_sections(browser: &FileBrowser) -> Vec<Element<'_
                 terminal_shell_row(browser.user_config().terminal_shell.clone()),
             ],
         ),
-        settings_card(vec![
-            file_operation_verification_options(browser.file_operation_verification()),
-            rendering_gpu_preference_row(browser.rendering_gpu_preference),
-        ]),
+        settings_card(vec![rendering_gpu_preference_row(
+            browser.rendering_gpu_preference,
+        )]),
     ]
 }
 

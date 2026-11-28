@@ -21,7 +21,6 @@ async fn supervision_adopts_a_foreign_nonterminal_task_with_a_free_lease() {
     // 认领的任务以存储 id 作为内存 id;所有者的本地 task_id 与幸存者无关。
     let FileOperationEnqueueOutcome::Queued { .. } = owner.enqueue(QueuedFileOperation::Move {
         transfers: transfers.clone(),
-        verification: FileOperationVerification::BasicMetadata,
     }) else {
         panic!("recoverable move should enqueue");
     };
@@ -61,7 +60,6 @@ async fn supervision_adopts_a_foreign_nonterminal_task_with_a_free_lease() {
         &output,
         launch.store,
         QueuedTransferMode::Move,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);
@@ -94,7 +92,6 @@ async fn foreign_task_is_adopted_as_soon_as_its_lease_is_released() {
     attach_store(&mut survivor, store.clone());
     let FileOperationEnqueueOutcome::Queued { .. } = owner.enqueue(QueuedFileOperation::Copy {
         transfers: vec![QueuedTransfer::new(source, directory.path().join("target"))],
-        verification: FileOperationVerification::BasicMetadata,
     }) else {
         panic!("recoverable copy should enqueue");
     };

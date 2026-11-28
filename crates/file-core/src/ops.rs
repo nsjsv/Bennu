@@ -32,14 +32,14 @@ pub use recoverable_transfer::{
     run_recoverable_segment, run_recoverable_transfer, settle_failed_recoverable_transfers,
     ArtifactOwner, ArtifactToken, BackupCreationTransfer, CommitPayload, CommitTransfer,
     CommittedTransfer, CompletedTarget, DurableDirectMoveCommit, FileIdentity, FileObjectKind,
-    MergeChildCompletion, MergeChildOutcome, MergeTransfer, ObjectFingerprint, OwnedArtifact,
-    OwnedArtifactKind, OwnedArtifactPlan, PreparedTransfer, RecoverableTransferError,
-    RecoverableTransferOperation, RecoverableTransferOutcome, RecoverableTransferRequest,
-    RenamedDirectMove, RetiredSource, SourceDisposition, SourceManifest, SourceManifestEntry,
-    SourceRetirementPlan, StagedSourceLocation, StagingTransfer, TransferAdvance,
-    TransferCheckpoint, TransferExecutionKind, TransferFailureIntent, TransferFingerprint,
-    TransferJournal, TransferJournalError, TransferJournalFuture, TransferJournalMutation,
-    TransferJournalRecord, TransferSegmentEvent, TransferTransition, TransferWorkKey,
+    MergeChildCompletion, MergeChildOutcome, MergeTransfer, OwnedArtifact, OwnedArtifactKind,
+    OwnedArtifactPlan, PreparedTransfer, RecoverableTransferError, RecoverableTransferOperation,
+    RecoverableTransferOutcome, RecoverableTransferRequest, RenamedDirectMove, RetiredSource,
+    SourceDisposition, SourceManifest, SourceManifestEntry, SourceRetirementPlan,
+    StagedSourceLocation, StagingTransfer, TransferAdvance, TransferCheckpoint,
+    TransferExecutionKind, TransferFailureIntent, TransferJournal, TransferJournalError,
+    TransferJournalFuture, TransferJournalMutation, TransferJournalRecord, TransferSegmentEvent,
+    TransferTransition, TransferWorkKey,
 };
 pub(crate) use recoverable_transfer::{
     move_without_replacing, rename_noreplace, NoReplaceRenameError,
@@ -51,8 +51,7 @@ mod transfer_strategy;
 pub use batch_rename::{batch_rename_paths, BatchRenameItem, CompletedBatchRename};
 pub use copy::{
     copy_path, copy_path_with_options, CopiedTarget, CopyProgress, FileOperationControls,
-    FileOperationRunState, FileOperationVerification, FileTransferOptions, ProgressSender,
-    TransferConflictStrategy,
+    FileOperationRunState, FileTransferOptions, ProgressSender, TransferConflictStrategy,
 };
 pub use entry_creation::{
     create_directory_at_available_name, create_empty_file_at_available_name,

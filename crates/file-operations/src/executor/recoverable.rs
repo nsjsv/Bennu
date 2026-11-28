@@ -70,7 +70,6 @@ pub(super) async fn run_queued_transfers(
     output: &FileOperationEventSender,
     store: Option<TaskQueueStore>,
     mode: QueuedTransferMode,
-    verification: FileOperationVerification,
 ) -> FileOperationCompletion {
     let Some(store) = store else {
         return FileOperationCompletion::from_result(Err(
@@ -102,7 +101,6 @@ pub(super) async fn run_queued_transfers(
                     || record.request.source != transfer.source
                     || record.request.requested_target != transfer.target
                     || record.request.conflict_strategy != transfer.conflict_strategy
-                    || record.request.verification != verification
                     || record.request.operation != mode.operation()
             })
     {

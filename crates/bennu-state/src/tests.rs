@@ -45,7 +45,6 @@ fn insert_read_update_and_delete_task() {
             target: StoredPath::from_path(Path::new("/tmp/target")),
             conflict_strategy: StoredTransferConflictStrategy::Fail,
         }],
-        verification: StoredFileOperationVerification::BasicMetadata,
         recovery_version: None,
     };
 
@@ -411,7 +410,6 @@ fn stored_recoverable_copy() -> StoredOperation {
             target: StoredPath::from_path(Path::new("/tmp/target")),
             conflict_strategy: StoredTransferConflictStrategy::Fail,
         }],
-        verification: StoredFileOperationVerification::BasicMetadata,
         recovery_version: Some(TRANSFER_JOURNAL_VERSION),
     }
 }

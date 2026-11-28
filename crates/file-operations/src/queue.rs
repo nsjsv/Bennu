@@ -12,7 +12,7 @@ use file_core::log_detail::sanitized_application_log_detail;
 use file_core::{
     ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, ArchivePassword,
     BatchRenameItem, ConversionRequest, EntryNameKind, FileOperationControls,
-    FileOperationRunState, FileOperationVerification, TransferConflictStrategy, TrashRestoreEntry,
+    FileOperationRunState, TransferConflictStrategy, TrashRestoreEntry,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -95,17 +95,14 @@ pub enum QueuedFileOperation {
     EmptyTrash,
     Copy {
         transfers: Vec<QueuedTransfer>,
-        verification: FileOperationVerification,
     },
     /// 右键「复制副本」:与 Copy 同一条恢复管线,仅多一个
     /// 「完成后选中新副本」的收尾语义(见 selects_completed_copies)。
     Duplicate {
         transfers: Vec<QueuedTransfer>,
-        verification: FileOperationVerification,
     },
     Move {
         transfers: Vec<QueuedTransfer>,
-        verification: FileOperationVerification,
     },
     /// 一头或两头以管理员身份的复制、移动（见 [`TransferAccess`]）。经 GVfs 一项一项做，不走
     /// 恢复日志：下次启动不接着做（那会弹授权框），也不进撤销历史。

@@ -22,7 +22,6 @@ mod context_menu_settings;
 mod convert;
 mod dialog;
 mod file_context_menu;
-mod file_operation_verification_settings;
 mod file_view_settings;
 mod floating_panels;
 mod font_settings;

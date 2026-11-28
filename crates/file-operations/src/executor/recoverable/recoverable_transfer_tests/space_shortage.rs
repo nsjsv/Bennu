@@ -42,7 +42,6 @@ async fn a_copy_that_does_not_fit_waits_and_writes_nothing() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable copy should enqueue");
@@ -59,7 +58,6 @@ async fn a_copy_that_does_not_fit_waits_and_writes_nothing() {
             &output,
             running.store,
             QueuedTransferMode::Copy,
-            FileOperationVerification::BasicMetadata,
         )
         .await
     });

@@ -4,7 +4,6 @@ use bennu_preview::preview_config::{StoredPreviewExtensionRules, StoredPreviewPr
 use bennu_sidebar::{StoredNetworkConnection, StoredSidebarFavorite};
 use bennu_state::{PreferencesChange, StoreResult, StoredPath, UserSettingsStore};
 use desktop_linux::TerminalEmulator;
-use file_core::FileOperationVerification;
 
 use super::app_config::AppConfig;
 use super::convert_defaults::StoredConvertDefaults;
@@ -12,7 +11,6 @@ use super::startup::StartupLocationPolicy;
 use super::unrecognized_settings::UnrecognizedSettings;
 use super::{
     browser_view_mode_config_value, browser_view_mode_from_config_value, default_user_config,
-    file_operation_verification_config_value, file_operation_verification_from_config_value,
     list_directory_size_display_mode_config_value,
     list_directory_size_display_mode_from_config_value, normalize_sidebar_width,
     normalize_visible_column_count,
@@ -66,7 +64,6 @@ pub(crate) struct UserPreferences {
     pub(crate) interface_font: String,
     pub(crate) monospace_font: String,
     pub(crate) interface_text_size: u16,
-    pub(crate) file_operation_verification: FileOperationVerification,
     pub(crate) browser_view_mode: BrowserViewMode,
     pub(crate) visible_column_count: usize,
     pub(crate) window_controls: WindowControlsConfig,
@@ -131,7 +128,6 @@ impl UserPreferences {
             interface_font: config.interface_font.clone(),
             monospace_font: config.monospace_font.clone(),
             interface_text_size: config.interface_text_size,
-            file_operation_verification: config.file_operation_verification,
             browser_view_mode: config.browser_view_mode,
             visible_column_count: normalize_visible_column_count(config.visible_column_count),
             window_controls: config.window_controls.clone(),
@@ -195,7 +191,6 @@ impl UserPreferences {
         config.interface_font = self.interface_font.clone();
         config.monospace_font = self.monospace_font.clone();
         config.interface_text_size = self.interface_text_size;
-        config.file_operation_verification = self.file_operation_verification;
         config.browser_view_mode = self.browser_view_mode;
         config.visible_column_count = normalize_visible_column_count(self.visible_column_count);
         config.window_controls = self.window_controls.clone();
@@ -288,8 +283,6 @@ impl UserPreferences {
         stored.interface_font = Some(self.interface_font.clone());
         stored.monospace_font = Some(self.monospace_font.clone());
         stored.interface_text_size = Some(self.interface_text_size);
-        stored.file_operation_verification =
-            file_operation_verification_config_value(self.file_operation_verification).to_owned();
         stored.browser_view_mode =
             browser_view_mode_config_value(self.browser_view_mode).to_owned();
         stored.visible_column_count =
@@ -489,11 +482,6 @@ impl UserPreferences {
             interface_text_size: stored.interface_text_size.map_or(
                 default_preferences.interface_text_size,
                 bennu_theme::typography::nearest_text_size,
-            ),
-            file_operation_verification: unrecognized.value_or_default(
-                "file_operation_verification",
-                file_operation_verification_from_config_value(&stored.file_operation_verification),
-                default_preferences.file_operation_verification,
             ),
             browser_view_mode: unrecognized.value_or_default(
                 "browser_view_mode",

@@ -72,7 +72,6 @@ async fn main() {
             requested_target: run_target.clone(),
             operation: RecoverableTransferOperation::Copy,
             conflict_strategy: TransferConflictStrategy::Fail,
-            verification: file_core::ops::FileOperationVerification::BasicMetadata,
         };
         let journal = NoopJournal;
         let record = TransferJournalRecord {

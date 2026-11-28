@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use desktop_linux::{DisplayRendererGpu, TerminalEmulator};
-use file_core::{FileOperationVerification, SortDirection, SortField};
+use file_core::{SortDirection, SortField};
 
 use crate::model::{
     BrowserViewMode, ContextMenuPreferences, FileGroupingMode, LastSearchScope,
@@ -62,8 +62,6 @@ const STATE_DATABASE_FILE_NAME: &str = "state.sqlite";
 pub(crate) const DEFAULT_TERMINAL_EMULATOR: TerminalEmulator = TerminalEmulator::Automatic;
 pub(crate) const DEFAULT_RENDERING_GPU_PREFERENCE: RenderingGpuPreference =
     RenderingGpuPreference::DisplayGpu;
-pub(crate) const DEFAULT_FILE_OPERATION_VERIFICATION: FileOperationVerification =
-    FileOperationVerification::BasicMetadata;
 
 // 纯搬移：侧边栏宽度契约（默认/夹取范围/归一化）与 SidebarFavoriteConfig
 // 已下沉 bennu-sidebar（portal 侧栏与主程序共用同一组值）；re-export 维持
@@ -241,25 +239,6 @@ impl RenderingGpuPreference {
     }
 }
 
-pub(crate) fn file_operation_verification_from_config_value(
-    value: &str,
-) -> Option<FileOperationVerification> {
-    match value {
-        "basic_metadata" => Some(FileOperationVerification::BasicMetadata),
-        "strong" => Some(FileOperationVerification::Strong),
-        _ => None,
-    }
-}
-
-pub(crate) fn file_operation_verification_config_value(
-    verification: FileOperationVerification,
-) -> &'static str {
-    match verification {
-        FileOperationVerification::BasicMetadata => "basic_metadata",
-        FileOperationVerification::Strong => "strong",
-    }
-}
-
 pub(crate) fn browser_view_mode_from_config_value(value: &str) -> Option<BrowserViewMode> {
     match value {
         "columns" => Some(BrowserViewMode::Columns),
@@ -386,7 +365,6 @@ pub(crate) struct UserConfig {
     pub(crate) color_scheme: ColorSchemePreset,
     /// 可点的控件上显示手形指针；关掉时只有真链接显示手形。
     pub(crate) hand_pointer_on_controls: bool,
-    pub(crate) file_operation_verification: FileOperationVerification,
     pub(crate) browser_view_mode: BrowserViewMode,
     pub(crate) visible_column_count: usize,
     pub(crate) window_controls: crate::model::WindowControlsConfig,
@@ -542,7 +520,6 @@ pub(crate) fn default_user_config() -> UserConfig {
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
-        file_operation_verification: DEFAULT_FILE_OPERATION_VERIFICATION,
         browser_view_mode: BrowserViewMode::Columns,
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
         window_controls: crate::model::WindowControlsConfig::default(),
@@ -609,7 +586,6 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
-        file_operation_verification: DEFAULT_FILE_OPERATION_VERIFICATION,
         browser_view_mode: BrowserViewMode::Columns,
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
         window_controls: crate::model::WindowControlsConfig::default(),

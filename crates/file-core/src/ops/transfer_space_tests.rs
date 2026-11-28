@@ -145,7 +145,6 @@ async fn a_real_copy_that_does_not_fit_on_a_real_disk_is_reported() {
             requested_target: target.join("folder"),
             operation,
             conflict_strategy: TransferConflictStrategy::Fail,
-            verification: crate::FileOperationVerification::default(),
         },
         checkpoint: TransferCheckpoint::AwaitingManifest,
         revision: 0,

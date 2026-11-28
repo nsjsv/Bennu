@@ -2,9 +2,8 @@ use super::super::{
     BackupCreationTransfer, CommitPayload, CommitTransfer, PreparedTransfer,
     RecoverableTransferError, RecoverableTransferOperation, RenamedDirectMove, SourceDisposition,
     StagedSourceLocation, StagingTransfer, TransferCheckpoint, TransferExecutionKind,
-    TransferFingerprint, TransferJournalRecord,
+    TransferJournalRecord,
 };
-use super::direct_move::renamed_target_matches_source;
 
 pub(super) fn validate_checkpoint_semantics(
     record: &TransferJournalRecord,
@@ -76,11 +75,7 @@ pub(super) fn validate_checkpoint_semantics(
             if !valid_disposition
                 || record.replacement_manifest.is_some()
                     && record.request.conflict_strategy != crate::TransferConflictStrategy::Replace
-                || committed.backup_fingerprint.is_some() != record.replacement_manifest.is_some()
                 || committed.backup_identity.is_some() != record.replacement_manifest.is_some()
-                    && !(record.request.verification == crate::FileOperationVerification::Strong
-                        && record.replacement_manifest.is_some()
-                        && committed.backup_identity.is_none())
                 || record.replacement_manifest.is_some() && committed.artifact.is_none()
             {
                 return invalid("committed checkpoint does not match the transfer request");
@@ -104,8 +99,6 @@ pub(super) fn validate_checkpoint_semantics(
             validate_manifest_roots(record)?;
             if record.request.operation != RecoverableTransferOperation::Move
                 || retired.committed.source_disposition != SourceDisposition::RequiresRetirement
-                || retired.payload_identity.is_none()
-                    && record.request.verification != crate::FileOperationVerification::Strong
             {
                 return invalid("retired source does not belong to a cross-filesystem move");
             }
@@ -124,7 +117,6 @@ fn validate_direct_move_prepared(
 ) -> Result<(), RecoverableTransferError> {
     validate_prepared_facts(record, prepared)?;
     if record.request.operation == RecoverableTransferOperation::Move
-        && record.request.verification == crate::FileOperationVerification::BasicMetadata
         && prepared.execution == TransferExecutionKind::MoveDirect
         && prepared.staging_plan.is_none()
         && prepared.expected_target_identity.is_none()
@@ -132,7 +124,7 @@ fn validate_direct_move_prepared(
     {
         Ok(())
     } else {
-        invalid("direct move intent does not match a basic no-replace move")
+        invalid("direct move intent does not match a no-replace move")
     }
 }
 
@@ -141,7 +133,10 @@ fn validate_direct_move_renamed(
     renamed: &RenamedDirectMove,
 ) -> Result<(), RecoverableTransferError> {
     validate_direct_move_prepared(record, &renamed.prepared)?;
-    if renamed_target_matches_source(&renamed.target_identity, &renamed.prepared.source_identity) {
+    if renamed
+        .target_identity
+        .same_object_unchanged(&renamed.prepared.source_identity)
+    {
         Ok(())
     } else {
         invalid("renamed direct move does not identify the prepared source")
@@ -164,23 +159,11 @@ fn validate_backup_creation(
     backup: &BackupCreationTransfer,
 ) -> Result<(), RecoverableTransferError> {
     validate_staged_prepared(record, &backup.prepared)?;
-    let valid_payload = match &backup.payload {
-        CommitPayload::Artifact { artifact, .. } => {
-            backup.prepared.staging_plan.as_ref() == Some(&artifact.plan)
-        }
-        CommitPayload::DirectSource { .. } => false,
-    };
-    let valid_target_proof = backup.prepared.expected_target_identity.is_some()
+    let CommitPayload::Artifact { artifact, .. } = &backup.payload;
+    if backup.prepared.staging_plan.as_ref() == Some(&artifact.plan)
+        && backup.prepared.expected_target_identity.is_some()
         && record.replacement_manifest.is_some()
-        && match record.request.verification {
-            crate::FileOperationVerification::BasicMetadata => {
-                backup.prepared.expected_target_fingerprint.is_none()
-            }
-            crate::FileOperationVerification::Strong => {
-                backup.prepared.expected_target_fingerprint.is_some()
-            }
-        };
-    if valid_payload && valid_target_proof {
+    {
         Ok(())
     } else {
         invalid("backup creation checkpoint does not match a replacement transfer")
@@ -191,52 +174,21 @@ fn validate_commit(
     record: &TransferJournalRecord,
     commit: &CommitTransfer,
 ) -> Result<(), RecoverableTransferError> {
-    validate_commit_prepared(record, &commit.prepared)?;
-    let valid_payload = match (
-        record.request.operation,
-        commit.prepared.execution,
-        &commit.payload,
-    ) {
-        (
-            RecoverableTransferOperation::Copy,
-            TransferExecutionKind::CopyToStage,
-            CommitPayload::Artifact {
-                artifact,
-                source_location: StagedSourceLocation::OriginalPath,
-                ..
-            },
-        ) => commit.prepared.staging_plan.as_ref() == Some(&artifact.plan),
-        (
-            RecoverableTransferOperation::Move,
-            TransferExecutionKind::MoveToStage,
-            CommitPayload::Artifact { artifact, .. },
-        ) => commit.prepared.staging_plan.as_ref() == Some(&artifact.plan),
-        (
-            RecoverableTransferOperation::Move,
-            TransferExecutionKind::MoveDirect,
-            CommitPayload::DirectSource { .. },
-        ) => true,
-        _ => false,
-    };
-    let strong_payload_matches = record.request.verification
-        != crate::FileOperationVerification::Strong
-        || match &commit.fingerprint {
-            TransferFingerprint::Blake3(fingerprint) => {
-                commit.prepared.source_fingerprint.as_ref() == Some(fingerprint)
-            }
-            // Strong 校验不允许克隆证明
-            TransferFingerprint::KernelClone { .. } => false,
-        };
+    validate_staged_prepared(record, &commit.prepared)?;
+    let CommitPayload::Artifact {
+        artifact,
+        source_location,
+        ..
+    } = &commit.payload;
+    let valid_payload = commit.prepared.staging_plan.as_ref() == Some(&artifact.plan)
+        && (record.request.operation == RecoverableTransferOperation::Move
+            || *source_location == StagedSourceLocation::OriginalPath);
     let replacement_proof_matches = if record.replacement_manifest.is_some() {
-        commit.prepared.expected_target_fingerprint.is_some()
-            && (commit.backup_identity.is_some()
-                || record.request.verification == crate::FileOperationVerification::Strong)
+        commit.backup_identity.is_some()
     } else {
-        commit.backup_identity.is_none()
-            && commit.prepared.expected_target_identity.is_none()
-            && commit.prepared.expected_target_fingerprint.is_none()
+        commit.backup_identity.is_none() && commit.prepared.expected_target_identity.is_none()
     };
-    if !valid_payload || !strong_payload_matches || !replacement_proof_matches {
+    if !valid_payload || !replacement_proof_matches {
         return invalid("commit payload does not match the transfer operation");
     }
     Ok(())
@@ -264,28 +216,6 @@ fn validate_staged_prepared(
     }
 }
 
-fn validate_commit_prepared(
-    record: &TransferJournalRecord,
-    prepared: &PreparedTransfer,
-) -> Result<(), RecoverableTransferError> {
-    validate_prepared_facts(record, prepared)?;
-    let valid_plan = match prepared.execution {
-        TransferExecutionKind::CopyToStage | TransferExecutionKind::MoveToStage => {
-            prepared.staging_plan.is_some()
-        }
-        TransferExecutionKind::MoveDirect => {
-            prepared.staging_plan.is_none()
-                && record.request.verification == crate::FileOperationVerification::Strong
-        }
-        TransferExecutionKind::MergeDirectory => false,
-    };
-    if valid_plan {
-        Ok(())
-    } else {
-        invalid("commit preparation has an invalid staging plan")
-    }
-}
-
 fn validate_prepared_facts(
     record: &TransferJournalRecord,
     prepared: &PreparedTransfer,
@@ -304,20 +234,8 @@ fn validate_prepared_facts(
     let replacement_facts_are_paired = prepared.expected_target_identity.is_some()
         == record.replacement_manifest.is_some()
         && (prepared.expected_target_identity.is_none()
-            || record.request.conflict_strategy == crate::TransferConflictStrategy::Replace)
-        && !(prepared.expected_target_fingerprint.is_some()
-            && prepared.expected_target_identity.is_none())
-        && !(record.request.verification == crate::FileOperationVerification::Strong
-            && prepared.expected_target_identity.is_some()
-            && prepared.expected_target_fingerprint.is_none());
-    let source_fingerprint_matches_mode = match record.request.verification {
-        crate::FileOperationVerification::BasicMetadata => prepared.source_fingerprint.is_none(),
-        crate::FileOperationVerification::Strong => prepared.source_fingerprint.is_some(),
-    };
-    if !source_identity_matches_manifest
-        || !replacement_facts_are_paired
-        || !source_fingerprint_matches_mode
-    {
+            || record.request.conflict_strategy == crate::TransferConflictStrategy::Replace);
+    if !source_identity_matches_manifest || !replacement_facts_are_paired {
         return invalid("prepared checkpoint does not match the transfer request");
     }
     Ok(())

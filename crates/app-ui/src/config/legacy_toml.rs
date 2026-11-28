@@ -6,9 +6,9 @@ use desktop_linux::TerminalEmulator;
 
 use super::startup;
 use super::{
-    browser_view_mode_from_config_value, file_operation_verification_from_config_value,
-    normalize_preview_directory_expand_levels, normalize_sidebar_width, toml_string,
-    PreviewFileSizeLimits, PreviewSizeLimitKind, UserConfig, ViewDensityLevel, CONFIG_FILE_NAME,
+    browser_view_mode_from_config_value, normalize_preview_directory_expand_levels,
+    normalize_sidebar_width, toml_string, PreviewFileSizeLimits, PreviewSizeLimitKind, UserConfig,
+    ViewDensityLevel, CONFIG_FILE_NAME,
 };
 
 const NETWORK_LIST_THUMBNAIL_DOWNLOADS_ENABLED_KEY: &str =
@@ -32,7 +32,6 @@ const SHOW_HIDDEN_FILES_KEY: &str = "show_hidden_files";
 const SIDEBAR_WIDTH_KEY: &str = "sidebar_width";
 const TERMINAL_EMULATOR_KEY: &str = "terminal_emulator";
 const RENDERING_BACKEND_KEY: &str = "rendering_backend";
-const FILE_OPERATION_VERIFICATION_KEY: &str = "file_operation_verification";
 const BROWSER_VIEW_MODE_KEY: &str = "browser_view_mode";
 const ICON_GRID_SIZE_KEY: &str = "icon_grid_size";
 const COLUMNS_VIEW_DENSITY_KEY: &str = "columns_view_density";
@@ -111,11 +110,6 @@ pub(super) fn parse_toml_user_config(content: &str, default: UserConfig) -> User
     if let Some(value) = toml_string(&document, RENDERING_BACKEND_KEY) {
         if let Some(preference) = super::RenderingGpuPreference::from_config_value(value) {
             config.rendering_gpu_preference = preference;
-        }
-    }
-    if let Some(value) = toml_string(&document, FILE_OPERATION_VERIFICATION_KEY) {
-        if let Some(verification) = file_operation_verification_from_config_value(value) {
-            config.file_operation_verification = verification;
         }
     }
     if let Some(value) = toml_string(&document, BROWSER_VIEW_MODE_KEY) {

@@ -36,7 +36,6 @@ fn record_with_files(index: u64, files: &[u64]) -> TransferJournalRecord {
             requested_target: PathBuf::from(format!("/target-{index}")),
             operation: RecoverableTransferOperation::Copy,
             conflict_strategy: TransferConflictStrategy::Fail,
-            verification: FileOperationVerification::BasicMetadata,
         },
         checkpoint: file_core::TransferCheckpoint::AwaitingManifest,
         revision: 1,
@@ -108,7 +107,6 @@ async fn one_failing_file_does_not_stop_the_later_segments() {
     let FileOperationEnqueueOutcome::Queued { task_id } =
         queue.enqueue(QueuedFileOperation::Copy {
             transfers: transfers.clone(),
-            verification: FileOperationVerification::BasicMetadata,
         })
     else {
         panic!("recoverable copy should enqueue");
@@ -126,7 +124,6 @@ async fn one_failing_file_does_not_stop_the_later_segments() {
         &output,
         running.store,
         QueuedTransferMode::Copy,
-        FileOperationVerification::BasicMetadata,
     )
     .await;
     drop(output);

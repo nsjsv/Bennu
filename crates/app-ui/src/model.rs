@@ -10,7 +10,6 @@ use desktop_linux::{
     WaylandDndFileDrop, WaylandDndWindowHandle, WaylandFileDragIcon, WaylandFileDragSourceEvent,
     WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
-use file_core::FileOperationVerification;
 use file_core::{
     DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution,
     FileKind, TrashRestoreEntry, TrashScan,
@@ -747,7 +746,6 @@ pub(crate) enum Message {
     ApplicationWindowClosed(window::Id),
     ApplicationWindowCloseCommandsFinished,
     ApplicationShutdownPersisted(Result<(), String>),
-    FileOperationVerificationSelected(FileOperationVerification),
     TerminalEmulatorSelected(TerminalEmulator),
     TerminalShellSelected(String),
     RenderingGpuPreferenceSelected(RenderingGpuPreference),

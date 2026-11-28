@@ -194,7 +194,7 @@ mod tests {
 
     use file_core::{
         ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, BatchRenameItem,
-        FileOperationVerification, TrashRestoreEntry,
+        TrashRestoreEntry,
     };
     use iced::window;
     use iced_runtime::task::into_stream;
@@ -212,7 +212,6 @@ mod tests {
                     QueuedTransfer::new(PathBuf::from(source), PathBuf::from(target))
                 })
                 .collect(),
-            verification: FileOperationVerification::default(),
         }
     }
 
@@ -251,7 +250,6 @@ mod tests {
                     PathBuf::from("/tmp/report.txt"),
                     PathBuf::from("/var/tmp/report.txt"),
                 )],
-                verification: FileOperationVerification::default(),
             },
             QueuedFileOperation::CreateArchive {
                 sources: vec![PathBuf::from("/tmp/report.txt")],

@@ -370,7 +370,6 @@ fn duplicate_completion_selects_the_copies_actually_created() {
             QueuedTransfer::new(report.clone(), PathBuf::from("/workspace/report副本.pdf")),
             QueuedTransfer::new(notes.clone(), PathBuf::from("/workspace/notes副本")),
         ],
-        verification: browser.file_operation_verification(),
     };
     let task_id = enqueue_persisted(&mut browser.operation_queue, duplicate);
     // 首选名已被占用，引擎续编号后的实际副本。

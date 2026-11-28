@@ -6,8 +6,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use file_core::{
-    BatchRenameItem, CompletedBatchRename, FileOperationVerification, TransferConflictStrategy,
-    TrashRestoreEntry,
+    BatchRenameItem, CompletedBatchRename, TransferConflictStrategy, TrashRestoreEntry,
 };
 use file_operations::{
     CompletedTransfer, FileOperationEnqueueOutcome, FileOperationHistoryEligibility,
@@ -604,7 +603,6 @@ impl FileOperationHistoryItem {
             }),
             Self::Move { transfers } => Some(QueuedFileOperation::Move {
                 transfers: reverse_transfers(transfers),
-                verification: FileOperationVerification::default(),
             }),
             Self::GatheredIntoNewFolder { directory, moved } => {
                 Some(QueuedFileOperation::UngatherNewFolder {
@@ -647,11 +645,9 @@ impl FileOperationHistoryItem {
             Self::Appeared { .. } => None,
             Self::Copy { transfers } => Some(QueuedFileOperation::Copy {
                 transfers: forward_transfers(transfers),
-                verification: FileOperationVerification::default(),
             }),
             Self::Move { transfers } => Some(QueuedFileOperation::Move {
                 transfers: forward_transfers(transfers),
-                verification: FileOperationVerification::default(),
             }),
             // 重做沿用原目录名;若名字在撤销期间被占,执行器会按同一规则重选。
             Self::GatheredIntoNewFolder { directory, moved } => {

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use file_core::{
-    copy_path_with_options, CopiedTarget, FileOperationVerification, FileTransferOptions,
-    ProgressSender, TransferConflictStrategy,
+    copy_path_with_options, CopiedTarget, FileTransferOptions, ProgressSender,
+    TransferConflictStrategy,
 };
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
@@ -88,8 +88,7 @@ pub async fn cache_remote_preview_file(
 
     let transfer_options = FileTransferOptions::running(request.cancel)
         .with_progress_sender(progress)
-        .with_conflict_strategy(TransferConflictStrategy::Replace)
-        .with_verification(FileOperationVerification::BasicMetadata);
+        .with_conflict_strategy(TransferConflictStrategy::Replace);
     // 预览缓存只需要文件内容:权限/扩展属性/ACL 与缓存语义无关,所以不采用
     // metadata_loss;修改时间没能恢复仍然作为错误返回。
     let CopiedTarget {

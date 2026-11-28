@@ -76,6 +76,7 @@ impl OpenDatabase {
         ] {
             writer.execute_batch(schema)?;
         }
+        crate::recoverable_transfer::drop_verification_column(&writer)?;
         let reader = open_connection(&path)?;
         reader.pragma_update(None, "query_only", "ON")?;
         Ok(Self {

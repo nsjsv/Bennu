@@ -10,10 +10,10 @@ use file_core::{
     create_empty_file_at_available_name, create_symbolic_links, delete_path_permanently,
     extract_archive_with_controls_and_progress, rename_entry, ArchiveCreationRequest,
     ArchiveExtractionRequest, ArchiveProgress, FileError, FileOperationControls,
-    FileOperationVerification, FileTransferOptions, RecoverableTransferError,
-    RecoverableTransferOperation, RecoverableTransferOutcome, SymbolicLinkRequest,
-    TransferConflictStrategy, TransferJournal, TransferJournalError, TransferJournalFuture,
-    TransferJournalMutation, TransferJournalRecord, TrashRestoreEntry, TrashVerificationBatch,
+    FileTransferOptions, RecoverableTransferError, RecoverableTransferOperation,
+    RecoverableTransferOutcome, SymbolicLinkRequest, TransferConflictStrategy, TransferJournal,
+    TransferJournalError, TransferJournalFuture, TransferJournalMutation, TransferJournalRecord,
+    TrashRestoreEntry, TrashVerificationBatch,
 };
 
 use crate::FileOperationProgressUpdate;
@@ -120,10 +120,7 @@ pub async fn run_file_operation(
             run_queued_delete_permanently(paths, controls, task_id, output).await
         }
         QueuedFileOperation::EmptyTrash => run_queued_empty_trash(controls, task_id, output).await,
-        QueuedFileOperation::Copy {
-            transfers,
-            verification,
-        } => {
+        QueuedFileOperation::Copy { transfers } => {
             return {
                 run_queued_transfers(
                     transfers,
@@ -133,15 +130,11 @@ pub async fn run_file_operation(
                     output,
                     store,
                     QueuedTransferMode::Copy,
-                    verification,
                 )
                 .await
             }
         }
-        QueuedFileOperation::Duplicate {
-            transfers,
-            verification,
-        } => {
+        QueuedFileOperation::Duplicate { transfers } => {
             return {
                 // 副本走复制管线;完成后由 UI 按 duplicate_selection_targets 选中。
                 run_queued_transfers(
@@ -152,7 +145,6 @@ pub async fn run_file_operation(
                     output,
                     store,
                     QueuedTransferMode::Copy,
-                    verification,
                 )
                 .await
             };
@@ -181,10 +173,7 @@ pub async fn run_file_operation(
         QueuedFileOperation::CreateSymbolicLinks { links } => {
             run_queued_create_symbolic_links(links, controls, task_id, output).await
         }
-        QueuedFileOperation::Move {
-            transfers,
-            verification,
-        } => {
+        QueuedFileOperation::Move { transfers } => {
             return {
                 run_queued_transfers(
                     transfers,
@@ -194,7 +183,6 @@ pub async fn run_file_operation(
                     output,
                     store,
                     QueuedTransferMode::Move,
-                    verification,
                 )
                 .await
             }

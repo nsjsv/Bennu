@@ -3,7 +3,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use tokio::fs;
-use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -17,8 +16,6 @@ use super::metadata_loss::{MetadataKind, MetadataLossSummary};
 use super::transfer_metadata::apply_transfer_metadata;
 use super::transfer_object::{inspect_transfer_source, TransferSourceKind, TransferSourceObject};
 use super::{already_exists_error, ensure_replace_target_does_not_contain_source_path};
-
-const COPY_BUFFER_SIZE: usize = 1024 * 1024;
 
 /// 一次复制的结果:`target` 为 `None` 表示冲突策略跳过了本次复制;
 /// `metadata_loss` 是内容已复制成功、但没能保留下来的元数据。
@@ -46,14 +43,6 @@ pub enum TransferConflictStrategy {
     Skip,
     KeepBoth,
     Merge,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileOperationVerification {
-    #[default]
-    BasicMetadata,
-    Strong,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,9 +157,6 @@ pub struct FileTransferOptions {
     pub(super) controls: FileOperationControls,
     pub(super) progress: Option<ProgressSender>,
     pub(super) conflict_strategy: TransferConflictStrategy,
-    pub(super) verification: FileOperationVerification,
-    /// Basic 校验的运行内证明记忆;Strong 校验忽略该字段。
-    pub(super) proof_memo: Option<crate::ops::recoverable_transfer::SharedProofMemo>,
     /// 按设备对缓存的搬运策略引擎(克隆/内核快拷/用户态阶梯)。
     pub(super) strategy_engine:
         Option<std::sync::Arc<crate::ops::transfer_strategy::TransferStrategyEngine>>,
@@ -182,8 +168,6 @@ impl FileTransferOptions {
             controls,
             progress: None,
             conflict_strategy: TransferConflictStrategy::Fail,
-            verification: FileOperationVerification::default(),
-            proof_memo: None,
             strategy_engine: None,
         }
     }
@@ -204,21 +188,6 @@ impl FileTransferOptions {
 
     pub fn with_conflict_strategy(mut self, conflict_strategy: TransferConflictStrategy) -> Self {
         self.conflict_strategy = conflict_strategy;
-        self
-    }
-
-    pub fn with_verification(mut self, verification: FileOperationVerification) -> Self {
-        self.verification = verification;
-        self
-    }
-
-    /// 附加运行内证明记忆。同一批传输(同一任务)应共享同一份 memo,
-    /// 使"每对象每次运行至多全文哈希一次"跨批次记录生效。
-    pub fn with_proof_memo(
-        mut self,
-        proof_memo: crate::ops::recoverable_transfer::SharedProofMemo,
-    ) -> Self {
-        self.proof_memo = Some(proof_memo);
         self
     }
 
@@ -278,7 +247,6 @@ pub(super) async fn copy_path_with_inspected_source(
     let mut controls = transfer_options.controls;
     let progress = transfer_options.progress;
     let conflict_strategy = transfer_options.conflict_strategy;
-    let verification = transfer_options.verification;
     controls.wait_until_running().await?;
 
     let Some(to) =
@@ -299,24 +267,20 @@ pub(super) async fn copy_path_with_inspected_source(
                 &mut controls,
                 progress.as_ref(),
                 conflict_strategy,
-                verification,
                 transfer_options.strategy_engine.as_deref(),
             )
             .await?
         }
         TransferSourceKind::RegularFile => {
-            let mut buffer = vec![0; COPY_BUFFER_SIZE];
             let lost = copy_file_to_target(
                 FileCopyTarget {
                     from,
                     to: &to,
                     source_object,
-                    verification,
                     strategy_engine: transfer_options.strategy_engine.as_deref(),
                 },
                 &mut controls,
                 progress.as_ref(),
-                &mut buffer,
             )
             .await?;
             single_entry_metadata_loss(&to, lost)
@@ -345,7 +309,6 @@ struct FileCopyTarget<'a> {
     from: &'a Path,
     to: &'a Path,
     source_object: &'a TransferSourceObject,
-    verification: FileOperationVerification,
     strategy_engine: Option<&'a crate::ops::transfer_strategy::TransferStrategyEngine>,
 }
 
@@ -353,13 +316,11 @@ async fn copy_file_to_target(
     target: FileCopyTarget<'_>,
     controls: &mut FileOperationControls,
     progress: Option<&ProgressSender>,
-    buffer: &mut [u8],
 ) -> Result<BTreeSet<MetadataKind>, FileError> {
     let FileCopyTarget {
         from,
         to,
         source_object,
-        verification,
         strategy_engine,
     } = target;
     let metadata = &source_object.metadata;
@@ -376,74 +337,23 @@ async fn copy_file_to_target(
         }
     };
 
-    // Strong 校验在 UserLoop 内联喂数据;克隆/内核快拷不过用户态,
-    // 由下方补读源内容计算,总读次数与历史实现持平。
-    let mut source_content_hasher =
-        (verification == FileOperationVerification::Strong).then(blake3::Hasher::new);
-    let payload_outcome = {
-        crate::ops::transfer_strategy::copy_regular_file_payload(
-            crate::ops::transfer_strategy::RegularFilePayloadCopy {
-                source: from,
-                target: to,
-                source_device: metadata.dev(),
-                bytes_total: metadata.len(),
-                engine,
-                controls,
-                progress,
-                source_hasher: match source_content_hasher.as_mut() {
-                    Some(hasher) => Some(hasher),
-                    None => None,
-                },
-            },
-        )
-        .await
-    };
+    let payload_outcome = crate::ops::transfer_strategy::copy_regular_file_payload(
+        crate::ops::transfer_strategy::RegularFilePayloadCopy {
+            source: from,
+            target: to,
+            source_device: metadata.dev(),
+            bytes_total: metadata.len(),
+            engine,
+            controls,
+            progress,
+        },
+    )
+    .await;
     if let Err(error) = payload_outcome {
         let _ = fs::remove_file(to).await;
         return Err(error);
     }
-
-    if verification == FileOperationVerification::Strong {
-        let writer = fs::OpenOptions::new().write(true).open(to).await;
-        match writer {
-            Ok(writer) => {
-                if let Err(source) = writer.sync_all().await {
-                    let _ = fs::remove_file(to).await;
-                    return Err(FileError::Copy {
-                        from: from.to_path_buf(),
-                        to: to.to_path_buf(),
-                        source,
-                    });
-                }
-            }
-            Err(source) => {
-                let _ = fs::remove_file(to).await;
-                return Err(FileError::Copy {
-                    from: from.to_path_buf(),
-                    to: to.to_path_buf(),
-                    source,
-                });
-            }
-        }
-    }
-
-    let source_content_hash = match verification {
-        FileOperationVerification::Strong => {
-            if strategy_inlined_hash(payload_outcome.as_ref().unwrap()) {
-                source_content_hasher.map(|hasher| hasher.finalize())
-            } else {
-                let hash = hash_source_content(from, controls, buffer).await;
-                if hash.is_err() {
-                    let _ = fs::remove_file(to).await;
-                }
-                Some(hash?)
-            }
-        }
-        FileOperationVerification::BasicMetadata => None,
-    };
-    if let Err(error) =
-        verify_copied_file(from, to, metadata, controls, buffer, source_content_hash).await
-    {
+    if let Err(error) = verify_copied_file(from, to, metadata, controls).await {
         let _ = fs::remove_file(to).await;
         return Err(error);
     }
@@ -461,42 +371,6 @@ async fn copy_file_to_target(
     }
 
     Ok(lost)
-}
-
-fn strategy_inlined_hash(outcome: &crate::ops::transfer_strategy::PayloadCopyOutcome) -> bool {
-    outcome.strategy == crate::ops::transfer_strategy::PayloadCopyStrategy::UserLoop
-}
-
-/// 补读源内容计算 BLAKE3:克隆/内核快拷路径的字节不过用户态,Strong 校验
-/// 用它换取与历史实现相同的读次数(内联源哈希 + 目标重读)。
-async fn hash_source_content(
-    from: &Path,
-    controls: &mut FileOperationControls,
-    buffer: &mut [u8],
-) -> Result<blake3::Hash, FileError> {
-    let mut reader = fs::File::open(from)
-        .await
-        .map_err(|source| FileError::Copy {
-            from: from.to_path_buf(),
-            to: from.to_path_buf(),
-            source,
-        })?;
-    let mut hasher = blake3::Hasher::new();
-    loop {
-        controls.wait_until_running().await?;
-        let read = reader
-            .read(buffer)
-            .await
-            .map_err(|source| FileError::Copy {
-                from: from.to_path_buf(),
-                to: from.to_path_buf(),
-                source,
-            })?;
-        if read == 0 {
-            return Ok(hasher.finalize());
-        }
-        hasher.update(&buffer[..read]);
-    }
 }
 
 /// 符号链接复制的唯一规则：建链接、校验链接目标、尽力恢复元数据，返回没能保留的种类。
@@ -562,7 +436,6 @@ enum DirectoryCopyStep {
     },
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn copy_directory(
     from: &Path,
     to: &Path,
@@ -570,7 +443,6 @@ async fn copy_directory(
     controls: &mut FileOperationControls,
     progress: Option<&ProgressSender>,
     conflict_strategy: TransferConflictStrategy,
-    verification: FileOperationVerification,
     strategy_engine: Option<&crate::ops::transfer_strategy::TransferStrategyEngine>,
 ) -> Result<MetadataLossSummary, FileError> {
     if to.starts_with(from) {
@@ -601,7 +473,6 @@ async fn copy_directory(
             controls,
             progress,
             conflict_strategy,
-            verification,
             strategy_engine,
         )
         .await
@@ -619,10 +490,8 @@ async fn copy_directory_contents(
     controls: &mut FileOperationControls,
     progress: Option<&ProgressSender>,
     conflict_strategy: TransferConflictStrategy,
-    verification: FileOperationVerification,
     strategy_engine: Option<&crate::ops::transfer_strategy::TransferStrategyEngine>,
 ) -> Result<MetadataLossSummary, FileError> {
-    let mut buffer = vec![0; COPY_BUFFER_SIZE];
     let mut metadata_loss = MetadataLossSummary::default();
 
     while let Some(step) = pending_steps.pop() {
@@ -706,12 +575,10 @@ async fn copy_directory_contents(
                             from: &source_child,
                             to: &target_child,
                             source_object: &source_object,
-                            verification,
                             strategy_engine,
                         },
                         controls,
                         progress,
-                        &mut buffer,
                     )
                     .await?;
                     metadata_loss.record(&target_child, lost);

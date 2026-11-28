@@ -222,11 +222,13 @@ impl FileBrowser {
             Message::FileOperationRetryRequested(task_id) => self.retry_file_operation(task_id),
             Message::FileOperationClearRequested(task_id) => {
                 self.operation_queue.clear_terminal_task(task_id);
+                self.close_task_panel_once_empty();
                 Task::none()
             }
             Message::FileOperationClearFinishedRequested => {
                 self.operation_queue.clear_terminal_tasks();
                 self.transfer_tasks.clear_finished();
+                self.close_task_panel_once_empty();
                 Task::none()
             }
             Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),

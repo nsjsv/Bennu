@@ -375,6 +375,7 @@ impl FileBrowser {
             TransferMessage::HistoryRecordOpened(id) => self.open_history_record(&id),
             TransferMessage::TaskClearRequested(task) => {
                 self.transfer_tasks.clear(task);
+                self.close_task_panel_once_empty();
                 iced::Task::none()
             }
             TransferMessage::IncomingAddToFavoritesToggled(add) => {

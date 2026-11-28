@@ -36,6 +36,11 @@ const TASK_ICON_SIZE: f32 = 13.0;
 const TASK_BUTTON_SIZE: f32 = 24.0;
 const TASK_LIST_MAX_HEIGHT: f32 = 320.0;
 
+/// 圆钮藏不藏、开着的列表收不收都看它，两边不会一个在一个不在。
+pub(crate) fn task_list_is_empty(queue: &FileOperationQueue, transfers: &TransferTasks) -> bool {
+    queue.task_count() == 0 && transfers.panel_tasks().next().is_none()
+}
+
 /// 列表里一个任务都没有时不显示：空着的圆钮一直压在侧栏角上，点开也只有「没有任务」。
 /// `colors` 是当前主题的配色：圆钮的底、进度、暂停、出错都跟主题走。
 pub(crate) fn operation_queue_indicator<'a>(
@@ -44,7 +49,7 @@ pub(crate) fn operation_queue_indicator<'a>(
     animation_frame: u8,
     colors: &UiColorRoles,
 ) -> Option<Element<'a, Message>> {
-    if queue.task_count() == 0 && transfers.panel_tasks().next().is_none() {
+    if task_list_is_empty(queue, transfers) {
         return None;
     }
     let svg = Svg::new(svg::Handle::from_memory(

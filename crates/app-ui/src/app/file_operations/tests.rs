@@ -94,6 +94,44 @@ fn copying_task_details_goes_through_the_row_menu() {
     assert!(browser.operation_queue.is_panel_open());
 }
 
+/// 清掉最后一行，圆钮跟着藏了，开着的列表也收起；还剩没做完的就照样开着。
+#[test]
+fn clearing_the_last_task_row_closes_the_task_list() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let running = browser
+        .operation_queue
+        .enqueue(QueuedFileOperation::CreateDirectory {
+            parent: PathBuf::from("/running"),
+        });
+    let finished = browser
+        .operation_queue
+        .enqueue(QueuedFileOperation::CreateDirectory {
+            parent: PathBuf::from("/finished"),
+        });
+    browser.operation_queue.finish(
+        finished,
+        file_operations::FileOperationFinish::Succeeded(
+            file_operations::FileOperationOutcome::NoHistory,
+        ),
+    );
+    drop(browser.update(Message::FileOperationIndicatorPressed));
+
+    drop(browser.update(Message::FileOperationClearFinishedRequested));
+    assert!(
+        browser.operation_queue.is_panel_open(),
+        "one is still running"
+    );
+
+    browser.operation_queue.finish(
+        running,
+        file_operations::FileOperationFinish::Succeeded(
+            file_operations::FileOperationOutcome::NoHistory,
+        ),
+    );
+    drop(browser.update(Message::FileOperationClearRequested(running)));
+    assert!(!browser.operation_queue.is_panel_open());
+}
+
 #[test]
 fn file_operation_events_preserve_queue_panel_visibility() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());

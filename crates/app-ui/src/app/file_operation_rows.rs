@@ -27,6 +27,17 @@ impl FileBrowser {
         }));
     }
 
+    /// 手动清掉行之后：清空了就把列表收起来。圆钮这时已经藏了，留着的「没有任务」够不着也
+    /// 关不掉。重试不走这里：它清掉旧行马上放进新的，列表要开着。
+    pub(super) fn close_task_panel_once_empty(&mut self) {
+        if crate::operation_queue_view::task_list_is_empty(
+            &self.operation_queue,
+            &self.transfer_tasks,
+        ) {
+            self.operation_queue.close_panel();
+        }
+    }
+
     /// 结果所在的文件夹在当前标签打开，同一文件夹里的结果都选中；进了回收站的打开回收站。
     pub(super) fn open_file_operation_landing(&mut self, task_id: u64) -> Task<Message> {
         self.context_menu = None;

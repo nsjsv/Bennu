@@ -486,7 +486,10 @@ mod tests {
         assert_eq!(
             queue.finish(
                 task_id,
-                file_operations::FileOperationFinish::Failed(full_error.clone()),
+                file_operations::FileOperationFinish::Failed(
+                    full_error.clone(),
+                    file_operations::FileOperationOutcome::NoHistory
+                ),
             ),
             Some(file_operations::FileOperationTerminalStatus::Failed)
         );

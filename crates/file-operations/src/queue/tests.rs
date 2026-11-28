@@ -128,7 +128,10 @@ fn incoming_entries_are_kept_per_directory_until_their_task_ends() {
     assert_eq!(revision(&queue, "/other"), before_other);
     assert_eq!(queue.incoming(Path::new("/in")).unwrap().entries().len(), 3);
 
-    queue.finish(first, FileOperationFinish::Succeeded);
+    queue.finish(
+        first,
+        FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory),
+    );
     assert_eq!(incoming_targets(&queue, "/in"), [PathBuf::from("/in/c")]);
     assert!(queue.incoming(Path::new("/other")).is_none());
     // 结束了的任务迟到的变化不再收。
@@ -147,7 +150,10 @@ fn clearing_removes_only_finished_tasks() {
     let mut queue = FileOperationQueue::new();
     let finished = queue.enqueue(sample_operation());
     let running = queue.enqueue(sample_operation());
-    queue.finish(finished, FileOperationFinish::Succeeded);
+    queue.finish(
+        finished,
+        FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory),
+    );
 
     queue.clear_terminal_task(running);
     assert_eq!(queue.task_count(), 2);
@@ -165,13 +171,25 @@ fn finished_and_unknown_tasks_reject_completion_messages() {
     let mut queue = FileOperationQueue::new();
     let id = queue.enqueue(sample_operation());
 
-    assert_eq!(queue.finish(id + 100, FileOperationFinish::Succeeded), None);
     assert_eq!(
-        queue.finish(id, FileOperationFinish::Succeeded),
+        queue.finish(
+            id + 100,
+            FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory)
+        ),
+        None
+    );
+    assert_eq!(
+        queue.finish(
+            id,
+            FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory)
+        ),
         Some(FileOperationTerminalStatus::Completed)
     );
     assert_eq!(
-        queue.finish(id, FileOperationFinish::Failed("late".to_owned())),
+        queue.finish(
+            id,
+            FileOperationFinish::Failed("late".to_owned(), FileOperationOutcome::NoHistory)
+        ),
         None
     );
     assert_eq!(status(&queue, id), FileOperationStatus::Completed);
@@ -190,7 +208,10 @@ fn cancel_converges_through_the_driver() {
     assert_eq!(status(&queue, paused), FileOperationStatus::Canceling);
     assert!(controls.checkpoint_now().is_err());
     assert_eq!(
-        queue.finish(paused, FileOperationFinish::Failed("Cancelled".to_owned())),
+        queue.finish(
+            paused,
+            FileOperationFinish::Failed("Cancelled".to_owned(), FileOperationOutcome::NoHistory)
+        ),
         Some(FileOperationTerminalStatus::Canceled)
     );
     assert_eq!(queue.tasks()[0].error, None);
@@ -224,7 +245,10 @@ fn pause_and_resume_only_move_in_their_own_direction() {
 fn opening_the_panel_reads_every_task() {
     let mut queue = FileOperationQueue::new();
     let failed = queue.enqueue(sample_operation());
-    queue.finish(failed, FileOperationFinish::Failed("broken".to_owned()));
+    queue.finish(
+        failed,
+        FileOperationFinish::Failed("broken".to_owned(), FileOperationOutcome::NoHistory),
+    );
     assert_eq!(queue.unread_count(), 1);
     assert!(queue.has_unread_failed_task());
 
@@ -256,7 +280,10 @@ fn completed_warning_keeps_completed_status_and_marks_the_task_for_attention() {
 
     let terminal_status = queue.finish(
         task_id,
-        FileOperationFinish::SucceededWithWarning("undo tracking failed".to_owned()),
+        FileOperationFinish::SucceededWithWarning(
+            "undo tracking failed".to_owned(),
+            FileOperationOutcome::NoHistory,
+        ),
     );
 
     assert_eq!(
@@ -279,7 +306,10 @@ fn late_cancel_request_keeps_successful_completion_semantics() {
     queue.cancel(task_id);
 
     assert_eq!(
-        queue.finish(task_id, FileOperationFinish::Succeeded),
+        queue.finish(
+            task_id,
+            FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory)
+        ),
         Some(FileOperationTerminalStatus::Completed)
     );
     assert_eq!(queue.tasks()[0].status, FileOperationStatus::Completed);
@@ -396,21 +426,30 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
         assert_eq!(
             failed_queue.finish(
                 failed_task_id,
-                FileOperationFinish::Failed("create failed".to_owned()),
+                FileOperationFinish::Failed(
+                    "create failed".to_owned(),
+                    FileOperationOutcome::NoHistory
+                ),
             ),
             Some(FileOperationTerminalStatus::Failed)
         );
         assert_eq!(
             failed_queue.finish(
                 failed_task_id,
-                FileOperationFinish::Failed("duplicate failure".to_owned()),
+                FileOperationFinish::Failed(
+                    "duplicate failure".to_owned(),
+                    FileOperationOutcome::NoHistory
+                ),
             ),
             None
         );
         assert_eq!(
             canceled_queue.finish(
                 canceled_task_id,
-                FileOperationFinish::Failed("cancelled".to_owned()),
+                FileOperationFinish::Failed(
+                    "cancelled".to_owned(),
+                    FileOperationOutcome::NoHistory
+                ),
             ),
             Some(FileOperationTerminalStatus::Canceled)
         );

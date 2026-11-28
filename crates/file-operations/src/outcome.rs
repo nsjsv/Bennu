@@ -305,6 +305,49 @@ fn metadata_loss_warning(
     ))
 }
 
+/// 做完的任务留下的东西在哪：点任务行时去那里看。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Landing {
+    /// 生成、放到、改成的这些条目（第一项所在的文件夹打开，同一文件夹里的都选中）。
+    Entries(Vec<PathBuf>),
+    /// 进了回收站。
+    Trash,
+    /// 没有能看的：永久删除了、清空了回收站、执行了命令。
+    #[default]
+    Nowhere,
+}
+
+impl FileOperationOutcome {
+    pub fn landing(&self) -> Landing {
+        let entries = match self {
+            Self::NoHistory | Self::NewFolderUngathered { .. } => return Landing::Nowhere,
+            Self::Trash { .. } => return Landing::Trash,
+            Self::Rename { to, .. } | Self::AdministratorRenamed { to, .. } => vec![to.clone()],
+            Self::BatchRename { renames } => {
+                renames.iter().map(|rename| rename.to.clone()).collect()
+            }
+            Self::CreateDirectory { path }
+            | Self::CreateEmptyFile { path }
+            | Self::AdministratorCreated { path } => vec![path.clone()],
+            Self::CreateDirectories { leaf_paths, .. } => leaf_paths.clone(),
+            Self::Restore { restored_paths, .. } => restored_paths.clone(),
+            Self::Copy { transfers, .. } | Self::Move { transfers, .. } => transfers
+                .iter()
+                .map(|transfer| transfer.target.clone())
+                .collect(),
+            Self::GatheredIntoNewFolder { directory, .. } => vec![directory.clone()],
+            Self::Convert { outputs, .. } => outputs.clone(),
+            Self::CreatedArchive { archive } => vec![archive.clone()],
+            Self::Extracted { placed } => vec![placed.clone()],
+        };
+        if entries.is_empty() {
+            Landing::Nowhere
+        } else {
+            Landing::Entries(entries)
+        }
+    }
+}
+
 impl FileOperationOutcome {
     pub fn completed_path_migrations(&self) -> Vec<CompletedPathMigration> {
         match self {

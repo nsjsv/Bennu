@@ -332,7 +332,10 @@ mod tests {
         queue.finish(canceled_id, file_operations::FileOperationFinish::Canceled);
         queue.finish(
             running_id,
-            file_operations::FileOperationFinish::Failed("disk full".to_owned()),
+            file_operations::FileOperationFinish::Failed(
+                "disk full".to_owned(),
+                file_operations::FileOperationOutcome::NoHistory,
+            ),
         );
 
         assert!(transfer_placeholders_for_directory(&queue, directory).is_empty());

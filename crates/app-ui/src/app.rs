@@ -34,6 +34,7 @@ mod events;
 mod file_drag_edge_scroll;
 mod file_grouping_rail_scroll;
 mod file_operation_notifications;
+mod file_operation_rows;
 mod file_operations;
 pub(crate) mod font_settings;
 mod global_error;

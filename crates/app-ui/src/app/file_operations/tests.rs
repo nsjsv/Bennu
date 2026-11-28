@@ -922,6 +922,6 @@ fn copy_with_metadata_loss_finishes_as_success_with_warning() {
     // 文案语言取决于全局当前语言,两种语言下文件名都会原样出现。
     assert!(matches!(
         queue_finish_from_completion(&completion),
-        FileOperationFinish::SucceededWithWarning(warning) if warning.contains("a.txt")
+        FileOperationFinish::SucceededWithWarning(warning, _) if warning.contains("a.txt")
     ));
 }

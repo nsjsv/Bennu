@@ -213,14 +213,13 @@ impl FileBrowser {
                     .unwrap_or_else(Task::none)
             }
             Message::FileOperationMenuRequested(task_id) => {
-                self.context_menu = Some(crate::model::ContextMenuState::FileOperation(
-                    crate::model::FileOperationMenuState {
-                        position: self.cursor_or_origin(),
-                        task_id,
-                    },
-                ));
+                self.open_file_operation_menu(task_id);
                 Task::none()
             }
+            Message::FileOperationLandingOpened(task_id) => {
+                self.open_file_operation_landing(task_id)
+            }
+            Message::FileOperationRetryRequested(task_id) => self.retry_file_operation(task_id),
             Message::FileOperationClearRequested(task_id) => {
                 self.operation_queue.clear_terminal_task(task_id);
                 Task::none()

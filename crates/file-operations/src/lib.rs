@@ -23,7 +23,7 @@ pub use outcome::{
     completed_migrations_move_within_directory_tree, completed_migrations_touch_directory_tree,
     path_after_completed_migrations, CompletedPathMigration, CompletedTransfer,
     FileOperationCompletion, FileOperationHistoryEligibility, FileOperationOutcome, KeptNewFolder,
-    RenameRejection,
+    Landing, RenameRejection,
 };
 pub use progress::{
     CurrentFileProgress, FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange,

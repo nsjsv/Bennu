@@ -416,6 +416,10 @@ pub(crate) enum Message {
     FileOperationDetailsCopyRequested(u64),
     /// 任务行上右键。
     FileOperationMenuRequested(u64),
+    /// 点做完的任务行：去结果所在的地方看。
+    FileOperationLandingOpened(u64),
+    /// 失败的任务再试一次（只做没做成的部分）。
+    FileOperationRetryRequested(u64),
     FileOperationClearRequested(u64),
     FileOperationClearFinishedRequested,
     ThumbnailBatchLoaded(Vec<ThumbnailLoadOutcome>),
@@ -993,11 +997,13 @@ pub(crate) enum ContextMenuState {
     FileOperation(FileOperationMenuState),
 }
 
-/// 任务行的右键菜单。
+/// 任务行的右键菜单。`opens_landing`、`retries` 是打开菜单那一刻这个任务能不能去看结果、能不能重试。
 #[derive(Debug, Clone)]
 pub(crate) struct FileOperationMenuState {
     pub(crate) position: Point,
     pub(crate) task_id: u64,
+    pub(crate) opens_landing: bool,
+    pub(crate) retries: bool,
 }
 
 /// 终端网格里右键（程序没要鼠标时）：复制、粘贴、全选、清屏、新标签。

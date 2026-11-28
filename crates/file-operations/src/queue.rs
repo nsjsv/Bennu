@@ -12,10 +12,12 @@ use file_core::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::outcome::{FileOperationOutcome, Landing};
 use crate::progress::{FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange};
 use crate::progress_rate::ProgressRate;
 
 mod incoming;
+mod retry;
 use incoming::IncomingEntries;
 pub use incoming::{IncomingDirectory, IncomingEntry};
 
@@ -39,7 +41,7 @@ fn record_file_operation_failure(task_id: u64, operation: &str, log_error: &str)
     );
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum QueuedFileOperation {
     Rename {
         path: PathBuf,
@@ -357,11 +359,13 @@ impl FileOperationStatus {
     }
 }
 
+/// 驱动报来的结束，带着已经做成的部分：完成的据此记下结果在哪，失败的据此算出重试做什么。
 pub enum FileOperationFinish {
-    Succeeded,
-    SucceededWithWarning(String),
+    Succeeded(FileOperationOutcome),
+    SucceededWithWarning(String, FileOperationOutcome),
     Canceled,
-    Failed(String),
+    /// 出错原因和失败前已经做成的部分。
+    Failed(String, FileOperationOutcome),
 }
 
 pub struct FileOperationTask {
@@ -371,6 +375,10 @@ pub struct FileOperationTask {
     pub progress: FileOperationProgress,
     /// 最近一段的速度和剩余时间（任务行上显示）。
     pub rate: ProgressRate,
+    /// 做完之后结果在哪（点任务行去看）。
+    pub landing: Landing,
+    /// 失败之后再试一次要做的（只做没做成的部分）；不能重试时为 `None`。
+    pub retry: Option<QueuedFileOperation>,
     /// 任务入队时刻;占位行在 Modified 排序下的缺省键(≈最新)。
     pub enqueued_at: std::time::SystemTime,
     pub completion_warning: Option<String>,
@@ -498,6 +506,8 @@ impl FileOperationQueue {
             status: FileOperationStatus::Running,
             progress: FileOperationProgress::pending(),
             rate: ProgressRate::default(),
+            landing: Landing::Nowhere,
+            retry: None,
             enqueued_at: std::time::SystemTime::now(),
             completion_warning: None,
             error: None,
@@ -619,20 +629,22 @@ impl FileOperationQueue {
             .find(|task| task.id == id && task.is_active())?;
         let was_canceling = task.status == FileOperationStatus::Canceling;
         let terminal_status = match outcome {
-            FileOperationFinish::Succeeded => {
+            FileOperationFinish::Succeeded(outcome) => {
                 task.progress.mark_complete();
                 task.completion_warning = None;
                 task.error = None;
+                task.landing = outcome.landing();
                 FileOperationTerminalStatus::Completed
             }
-            FileOperationFinish::SucceededWithWarning(warning) => {
+            FileOperationFinish::SucceededWithWarning(warning, outcome) => {
                 task.progress.mark_complete();
                 task.completion_warning = Some(warning);
                 task.error = None;
+                task.landing = outcome.landing();
                 FileOperationTerminalStatus::Completed
             }
             // 取消中收到的失败多半就是取消本身（底层把取消包成了自己的错误）。
-            FileOperationFinish::Canceled | FileOperationFinish::Failed(_) if was_canceling => {
+            FileOperationFinish::Canceled | FileOperationFinish::Failed(..) if was_canceling => {
                 task.error = None;
                 FileOperationTerminalStatus::Canceled
             }
@@ -640,13 +652,14 @@ impl FileOperationQueue {
                 task.error = None;
                 FileOperationTerminalStatus::Canceled
             }
-            FileOperationFinish::Failed(error) => {
+            FileOperationFinish::Failed(error, done) => {
                 record_file_operation_failure(
                     id,
                     &task.operation.title(),
                     &sanitized_application_log_detail(&error),
                 );
                 task.error = Some(error);
+                task.retry = task.operation.retry_after(&done);
                 FileOperationTerminalStatus::Failed
             }
         };

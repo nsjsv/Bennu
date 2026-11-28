@@ -427,18 +427,32 @@ fn terminal_menu_panel(menu: &crate::model::TerminalMenuState) -> Element<'stati
         .into()
 }
 
-/// 任务行的右键菜单：复制详情（完整路径、状态、进度、出错原因）。
+/// 任务行的右键菜单：去看结果（做完的）、重试（失败的），复制详情（完整路径、状态、进度、出错原因）。
 fn file_operation_menu_panel(
     menu: &crate::model::FileOperationMenuState,
 ) -> Element<'static, Message> {
-    let content = Column::new()
+    let mut content = Column::new()
         .spacing(CONTEXT_MENU_ITEM_SPACING)
-        .padding(CONTEXT_MENU_PADDING)
-        .push(menu_button(
-            IconSymbol::Copy,
-            tr!("Copy Details"),
-            Message::FileOperationDetailsCopyRequested(menu.task_id),
+        .padding(CONTEXT_MENU_PADDING);
+    if menu.opens_landing {
+        content = content.push(menu_button(
+            IconSymbol::FolderOpen,
+            tr!("Open Containing Folder"),
+            Message::FileOperationLandingOpened(menu.task_id),
         ));
+    }
+    if menu.retries {
+        content = content.push(menu_button(
+            IconSymbol::RotateCcw,
+            tr!("Retry"),
+            Message::FileOperationRetryRequested(menu.task_id),
+        ));
+    }
+    let content = content.push(menu_button(
+        IconSymbol::Copy,
+        tr!("Copy Details"),
+        Message::FileOperationDetailsCopyRequested(menu.task_id),
+    ));
     container(content)
         .width(Length::Fixed(RIGHT_DOCK_MENU_WIDTH))
         .style(context_menu_style)

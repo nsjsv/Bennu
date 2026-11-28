@@ -83,15 +83,21 @@ pub(super) fn queue_finish_from_completion(
     match completion {
         FileOperationCompletion::Succeeded(outcome) => {
             match outcome.completion_warning(bennu_localization::current_language()) {
-                Some(warning) => FileOperationFinish::SucceededWithWarning(warning),
-                None => FileOperationFinish::Succeeded,
+                Some(warning) => {
+                    FileOperationFinish::SucceededWithWarning(warning, outcome.clone())
+                }
+                None => FileOperationFinish::Succeeded(outcome.clone()),
             }
         }
         FileOperationCompletion::Canceled(_) => FileOperationFinish::Canceled,
-        FileOperationCompletion::Failed { error, .. } => FileOperationFinish::Failed(error.clone()),
-        FileOperationCompletion::RenameRejected { reason, .. } => {
-            FileOperationFinish::Failed(reason.message(bennu_localization::current_language()))
-        }
+        FileOperationCompletion::Failed {
+            error,
+            partial_outcome,
+        } => FileOperationFinish::Failed(error.clone(), partial_outcome.clone()),
+        FileOperationCompletion::RenameRejected { reason, .. } => FileOperationFinish::Failed(
+            reason.message(bennu_localization::current_language()),
+            FileOperationOutcome::NoHistory,
+        ),
     }
 }
 

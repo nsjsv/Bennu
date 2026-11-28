@@ -23,7 +23,7 @@ use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::typography::{BOLD, CAPTION_SIZE, TITLE_SIZE};
 use bennu_theme::{hex_color, UiColorRoles};
-use file_operations::{FileOperationQueue, FileOperationStatus, FileOperationTask};
+use file_operations::{FileOperationQueue, FileOperationStatus, FileOperationTask, Landing};
 
 pub(crate) const OPERATION_QUEUE_PANEL_WIDTH: f32 = 360.0;
 pub(crate) const OPERATION_QUEUE_PANEL_BOTTOM: f32 = 18.0;
@@ -218,9 +218,15 @@ fn operation_task_row<'a>(
     } else {
         item.style(path_suggestion_item_style)
     };
-    mouse_area(item)
-        .on_right_press(Message::FileOperationMenuRequested(task.id))
-        .into()
+    let row = mouse_area(item).on_right_press(Message::FileOperationMenuRequested(task.id));
+    // 做完了、结果看得到的行：点一下去结果所在的地方。
+    if task.status == FileOperationStatus::Completed && task.landing != Landing::Nowhere {
+        row.on_press(Message::FileOperationLandingOpened(task.id))
+            .interaction(iced::mouse::Interaction::Pointer)
+            .into()
+    } else {
+        row.into()
+    }
 }
 
 fn task_progress_bar(task: &FileOperationTask, animation_frame: u8) -> Element<'static, Message> {
@@ -253,7 +259,7 @@ fn empty_queue_row() -> Element<'static, Message> {
         .into()
 }
 
-/// 暂停 / 继续、取消（在做时）或清除（结束后）：小图标，悬停说是什么。
+/// 暂停 / 继续、取消（在做时），重试（失败了、能只做剩下的），清除（结束后）：小图标，悬停说是什么。
 fn operation_task_controls(task: &FileOperationTask) -> Element<'static, Message> {
     let active = matches!(
         task.status,
@@ -276,6 +282,13 @@ fn operation_task_controls(task: &FileOperationTask) -> Element<'static, Message
             IconSymbol::Close,
             tr!("Cancel"),
             Message::FileOperationCancelRequested(task.id),
+        ));
+    }
+    if task.retry.is_some() {
+        controls = controls.push(task_icon_button(
+            IconSymbol::RotateCcw,
+            tr!("Retry"),
+            Message::FileOperationRetryRequested(task.id),
         ));
     }
     if task.status.is_terminal() {

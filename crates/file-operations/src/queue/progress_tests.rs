@@ -102,7 +102,7 @@ fn paused_and_terminal_tasks_ignore_late_progress_updates() {
 
     queue.finish(
         task_id,
-        FileOperationFinish::Failed("write failed".to_owned()),
+        FileOperationFinish::Failed("write failed".to_owned(), FileOperationOutcome::NoHistory),
     );
     queue.update_progress(task_id, update(900));
     assert_eq!(queue.tasks()[0].progress.bytes(), Some((500, 1_000)));
@@ -149,7 +149,7 @@ fn failure_and_cancellation_preserve_last_trusted_progress() {
 
     failed_queue.finish(
         failed_task_id,
-        FileOperationFinish::Failed("write failed".to_owned()),
+        FileOperationFinish::Failed("write failed".to_owned(), FileOperationOutcome::NoHistory),
     );
 
     assert_eq!(failed_queue.tasks()[0].progress.fraction(), Some(0.4));

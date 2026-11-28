@@ -1,5 +1,6 @@
 /*
- * 用系统的 libjpeg-turbo 逐行解 JPEG：超大图切块时只占几行的内存（纯 Rust 的解码器只能整张解）。
+ * 用系统的 libjpeg-turbo 逐行解 JPEG：超大图切块时只占几行的内存（纯 Rust 的解码器只能整张解）；
+ * 要缩小时在反变换里就缩（见 bennu_jpeg_start），熵解码也比纯 Rust 的快几倍。
  *
  * libjpeg 出错时默认调 exit()。这里换成 longjmp 回到本文件的入口函数，转成错误文字返回；
  * setjmp/longjmp 只在本文件和 libjpeg 的 C 帧之间跳，不穿过 Rust（本项目 panic = abort，
@@ -61,9 +62,12 @@ static void bennu_jpeg_free(struct bennu_jpeg *jpeg) {
     free(jpeg);
 }
 
-/* 打开并读完文件头，开始解码；输出每像素 4 字节 RGBA（灰度也转成 RGBA）。 */
+/* 打开并读完文件头（连同 EXIF 段，方向在里面），还不开始解码。`*exif` 指向 TIFF 头开始的
+ * EXIF 数据（没有时为 NULL），关掉之前一直有效。 */
 int bennu_jpeg_open(const char *path, struct bennu_jpeg **out, unsigned *width, unsigned *height,
-                    char *message, size_t message_len) {
+                    const unsigned char **exif, size_t *exif_len, char *message,
+                    size_t message_len) {
+    static const char EXIF_HEADER[6] = {'E', 'x', 'i', 'f', 0, 0};
     struct bennu_jpeg *jpeg = calloc(1, sizeof(*jpeg));
     if (jpeg == NULL) {
         copy_message(message, message_len, "out of memory");
@@ -85,6 +89,7 @@ int bennu_jpeg_open(const char *path, struct bennu_jpeg **out, unsigned *width, 
     }
     jpeg_create_decompress(&jpeg->decompress);
     jpeg_stdio_src(&jpeg->decompress, jpeg->file);
+    jpeg_save_markers(&jpeg->decompress, JPEG_APP0 + 1, 0xFFFF);
     jpeg_read_header(&jpeg->decompress, TRUE);
     if (jpeg->decompress.jpeg_color_space == JCS_CMYK
         || jpeg->decompress.jpeg_color_space == JCS_YCCK) {
@@ -92,11 +97,46 @@ int bennu_jpeg_open(const char *path, struct bennu_jpeg **out, unsigned *width, 
         bennu_jpeg_free(jpeg);
         return BENNU_JPEG_UNSUPPORTED;
     }
-    jpeg->decompress.out_color_space = JCS_EXT_RGBA;
-    jpeg_start_decompress(&jpeg->decompress);
-    *width = jpeg->decompress.output_width;
-    *height = jpeg->decompress.output_height;
+    *exif = NULL;
+    *exif_len = 0;
+    for (jpeg_saved_marker_ptr marker = jpeg->decompress.marker_list; marker != NULL;
+         marker = marker->next) {
+        if (marker->marker == JPEG_APP0 + 1 && marker->data_length > sizeof(EXIF_HEADER)
+            && memcmp(marker->data, EXIF_HEADER, sizeof(EXIF_HEADER)) == 0) {
+            *exif = marker->data + sizeof(EXIF_HEADER);
+            *exif_len = marker->data_length - sizeof(EXIF_HEADER);
+            break;
+        }
+    }
+    *width = jpeg->decompress.image_width;
+    *height = jpeg->decompress.image_height;
     *out = jpeg;
+    return BENNU_JPEG_OK;
+}
+
+/* 开始解码，输出每像素 4 字节 RGBA（灰度也转成 RGBA）。JPEG 按 8×8 块存频率系数，libjpeg 只对
+ * 低频那几个做反变换就直接得到 n/8 大小：取每边都不小于 `min_width`×`min_height` 的最小一档，
+ * 1.08 亿像素的照片做缩略图不用先解出整图。要原尺寸（切块）时给原图大小。 */
+int bennu_jpeg_start(struct bennu_jpeg *jpeg, unsigned min_width, unsigned min_height,
+                     unsigned *width, unsigned *height, char *message, size_t message_len) {
+    struct jpeg_decompress_struct *decompress = &jpeg->decompress;
+    if (setjmp(jpeg->error.jump)) {
+        copy_message(message, message_len, jpeg->error.message);
+        return BENNU_JPEG_FAILED;
+    }
+    unsigned num = 1;
+    /* libjpeg 自己也是这样向上取整算缩放后的大小。 */
+    while (num < 8
+           && ((decompress->image_width * num + 7) / 8 < min_width
+               || (decompress->image_height * num + 7) / 8 < min_height)) {
+        num++;
+    }
+    decompress->scale_num = num;
+    decompress->scale_denom = 8;
+    decompress->out_color_space = JCS_EXT_RGBA;
+    jpeg_start_decompress(decompress);
+    *width = decompress->output_width;
+    *height = decompress->output_height;
     return BENNU_JPEG_OK;
 }
 

@@ -76,11 +76,15 @@ fn a_jpeg_shrunk_while_decoding_matches_the_whole_picture_shrunk() {
     let bound = DecodeBound::within(200, 200);
 
     // 1/8 正好是 200×150：真的在解码时缩了，不是整图解了再缩。
-    let scaled = scaled_jpeg::read_header(&path)
+    let scaled = super::jpeg_rows::JpegFile::open(&path)
         .expect("jpeg header")
-        .decode_scaled((200, 150))
-        .expect("8-bit RGB");
-    assert_eq!((scaled.width(), scaled.height()), (200, 150));
+        .expect("RGB JPEG")
+        .start((200, 150))
+        .expect("start decoding");
+    assert_eq!(
+        super::row_reader::RowReader::dimensions(&scaled),
+        (200, 150)
+    );
 
     let shrunk = decode_image(&path, RasterSource::Picture, bound).expect("decode");
     let whole = whole_jpeg(&path, bound);

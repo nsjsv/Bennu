@@ -5,7 +5,7 @@ use std::path::Path;
 use image::{ImageFormat, RgbaImage};
 
 use super::area_shrink::AreaShrink;
-use super::jpeg_rows::JpegRows;
+use super::jpeg_rows::JpegFile;
 use super::png_rows::PngRows;
 use super::tiff_rows::TiffRows;
 use super::ImageDecodeError;
@@ -31,7 +31,13 @@ pub(super) fn open(
         Box::new(reader)
     }
     Ok(match format {
-        ImageFormat::Jpeg => JpegRows::open(path)?.map(boxed),
+        ImageFormat::Jpeg => JpegFile::open(path)?
+            .map(|file| {
+                let original = file.dimensions();
+                file.start(original)
+            })
+            .transpose()?
+            .map(boxed),
         ImageFormat::Png => PngRows::open(path)?.map(boxed),
         ImageFormat::Tiff => TiffRows::open(path)?.map(boxed),
         _ => None,

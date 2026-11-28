@@ -11,7 +11,6 @@ mod iso_media;
 mod jpeg_rows;
 mod png_rows;
 mod row_reader;
-mod scaled_jpeg;
 mod tiff;
 mod tiff_rows;
 pub mod tiles;
@@ -139,14 +138,15 @@ fn decode_builtin(
         return Ok(None);
     };
     let format = reader.format();
-    // JPEG 先由缩小解码的解码器读文件头：image 的 JPEG 解码器一建就把整个文件读进内存。
+    // JPEG 先由 libjpeg 读文件头：image 的 JPEG 解码器一建就把整个文件读进内存。读不了的
+    // （CMYK、坏文件）交给通用解码器，由它给出结果或错误。
     if format == Some(ImageFormat::Jpeg) {
-        if let Some(header) = scaled_jpeg::read_header(path) {
-            let plan = ShrinkPlan::new(header.dimensions(), header.orientation(), bound);
+        if let Ok(Some(file)) = jpeg_rows::JpegFile::open(path) {
+            let plan = ShrinkPlan::new(file.dimensions(), file.orientation(), bound);
             if decode_route(format, &plan, 0) == DecodeRoute::ShrinkJpeg {
-                if let Some(image) = header.decode_scaled(plan.stored_target) {
-                    return Ok(Some(plan.finish(image)));
-                }
+                let mut rows = file.start(plan.stored_target)?;
+                let pixels = row_reader::shrink(&mut rows, plan.stored_target)?;
+                return Ok(Some(plan.finish(DynamicImage::ImageRgba8(pixels))));
             }
         }
     }

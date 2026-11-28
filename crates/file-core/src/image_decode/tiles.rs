@@ -14,8 +14,9 @@ use image::metadata::Orientation;
 use image::{ImageDecoder, ImageFormat, RgbaImage};
 use tokio_util::sync::CancellationToken;
 
+use super::jpeg_rows::JpegFile;
 use super::row_reader::{self, RowReader, BAND_ROWS};
-use super::{guessed_reader, oriented_dimensions, scaled_jpeg, ImageDecodeError};
+use super::{guessed_reader, oriented_dimensions, ImageDecodeError};
 use crate::decode_budget;
 
 pub const TILE_SIZE: u32 = 256;
@@ -376,11 +377,12 @@ fn half_row(upper: &[u8], lower: Option<&[u8]>, half: &mut [u8]) {
     }
 }
 
-/// 文件里记的方向。JPEG 用缩小解码那边读文件头（image 的 JPEG 解码器一建就把整个文件读进内存）。
+/// 文件里记的方向。JPEG 由 libjpeg 读文件头（image 的 JPEG 解码器一建就把整个文件读进内存）。
 fn stored_orientation(path: &Path, format: ImageFormat) -> Result<Orientation, ImageDecodeError> {
     if format == ImageFormat::Jpeg {
-        return Ok(scaled_jpeg::read_header(path)
-            .map_or(Orientation::NoTransforms, |header| header.orientation()));
+        return Ok(
+            JpegFile::open(path)?.map_or(Orientation::NoTransforms, |file| file.orientation())
+        );
     }
     let Some(reader) = guessed_reader(path)? else {
         return Ok(Orientation::NoTransforms);

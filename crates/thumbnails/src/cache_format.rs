@@ -172,6 +172,9 @@ fn encode_thumbnail(
     let mut encoder = png::Encoder::new(BufWriter::new(file), image.width(), image.height());
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    // 照片压不动，默认的 Balanced 在这种数据上最慢：1024 像素的照片缩略图 324 ms，Fast 4 ms、
+    // 文件一样大；大色块的截图 Fast 大一些（8 KB → 24 KB）。预览大照片时这一步曾占四成 CPU。
+    encoder.set_compression(png::Compression::Fast);
     encoder
         .add_text_chunk(URI_KEY.to_owned(), uri.to_owned())
         .map_err(io::Error::other)?;

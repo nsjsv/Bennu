@@ -13,6 +13,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::progress::{FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange};
+use crate::progress_rate::ProgressRate;
 
 mod incoming;
 use incoming::IncomingEntries;
@@ -368,6 +369,8 @@ pub struct FileOperationTask {
     pub operation: QueuedFileOperation,
     pub status: FileOperationStatus,
     pub progress: FileOperationProgress,
+    /// 最近一段的速度和剩余时间（任务行上显示）。
+    pub rate: ProgressRate,
     /// 任务入队时刻;占位行在 Modified 排序下的缺省键(≈最新)。
     pub enqueued_at: std::time::SystemTime,
     pub completion_warning: Option<String>,
@@ -394,6 +397,14 @@ impl FileOperationTask {
             ) => tr!("Preparing · %1 scanned", scanned_items),
             _ => self.status.label(),
         }
+    }
+
+    /// 还在动手前的准备（复制、移动先数一遍）。
+    pub fn is_preparing(&self) -> bool {
+        matches!(
+            self.execution_phase,
+            Some(FileOperationExecutionPhase::Preparing { .. })
+        )
     }
 
     /// 有驱动在做或在等的任务（运行、暂停、取消中）。
@@ -486,6 +497,7 @@ impl FileOperationQueue {
             operation,
             status: FileOperationStatus::Running,
             progress: FileOperationProgress::pending(),
+            rate: ProgressRate::default(),
             enqueued_at: std::time::SystemTime::now(),
             completion_warning: None,
             error: None,
@@ -570,6 +582,11 @@ impl FileOperationQueue {
         }
         task.execution_phase = Some(FileOperationExecutionPhase::Executing);
         task.progress.update(update);
+        task.rate.observe(
+            std::time::Instant::now(),
+            task.progress.bytes().map(|(completed, _)| completed),
+            task.progress.fraction(),
+        );
     }
 
     /// 传入条目变了（执行器只报变了的）。暂停中的也收：条目在不在是事实，不像进度那样冻结显示。
@@ -678,6 +695,8 @@ impl FileOperationQueue {
         {
             let _ = task.run_state_sender.send(FileOperationRunState::Running);
             task.status = FileOperationStatus::Running;
+            // 停着的那段不算进速度。
+            task.rate.restart();
         }
     }
 

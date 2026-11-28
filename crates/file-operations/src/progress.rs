@@ -55,9 +55,17 @@ impl FileOperationProgress {
             FileOperationProgressMeasure::Bytes => self
                 .bytes
                 .and_then(|(completed, total)| active_byte_fraction(completed, total)),
+            // 正在写的那个文件写了多少也算进去：只复制一个大文件时，按项数的条要一直停在 0。
             // 和字节比例同一个上限：最后一项写完到结算之间不显示满格。
             FileOperationProgressMeasure::Items => self.items.and_then(|(completed, total)| {
-                total.map(|total| (completed as f32 / total as f32).min(ACTIVE_PROGRESS_LIMIT))
+                let writing = self
+                    .current_file
+                    .as_ref()
+                    .and_then(CurrentFileProgress::fraction)
+                    .unwrap_or(0.0);
+                total.map(|total| {
+                    ((completed as f32 + writing) / total as f32).min(ACTIVE_PROGRESS_LIMIT)
+                })
             }),
         }
     }

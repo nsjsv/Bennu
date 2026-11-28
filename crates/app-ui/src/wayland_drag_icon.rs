@@ -5,6 +5,7 @@ use desktop_linux::WaylandFileDragIcon;
 use resvg::tiny_skia::Pixmap;
 use resvg::usvg::{fontdb, Options, Tree};
 
+use bennu_theme::hex_color;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::CAPTION_SIZE;
 
@@ -340,10 +341,6 @@ fn row_right_edges(pixmap: &Pixmap, row_height: u32) -> Vec<f32> {
     right_edges.into_iter().map(|edge| edge as f32).collect()
 }
 
-fn color_channel_u8(channel: f32) -> u8 {
-    (channel.clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
 /// 字体库复制界面排版的那份系统字体列表（不读字体文件）;sans-serif 别名绑定到实际存在、
 /// 尽量带 CJK 字形的家族,保证文件名可渲染。
 fn font_database() -> Arc<fontdb::Database> {
@@ -407,15 +404,6 @@ fn escape_xml_text(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('\'', "&apos;")
         .replace('"', "&quot;")
-}
-
-fn hex_color(color: iced::Color) -> String {
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        color_channel_u8(color.r),
-        color_channel_u8(color.g),
-        color_channel_u8(color.b),
-    )
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use crate::app::actions::ActionRuns;
-use iced::widget::{button, column, container, row, scrollable, svg, Column, Svg};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, svg, Column, Svg};
 use iced::{Alignment, Element, Length};
 
 use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
@@ -10,22 +10,20 @@ use crate::appearance::{
 };
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{Message, ScrollbarRegion};
-use crate::operation_queue_display::{
-    current_file_size_text, file_operation_progress_text, FileOperationPathLines,
-    OperationPathLines,
-};
+use crate::operation_queue_display::{task_detail_text, task_summary};
 use crate::view::transfer_task_row::transfer_task_row;
 use bennu_preview::operation_progress::{
     active_indeterminate_track_handle, static_indeterminate_track_handle,
 };
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::normal_button;
-use bennu_theme::controls::progress_bar;
+use bennu_theme::controls::{
+    icon_button_style, normal_button, progress_bar, tooltip, tooltip_bubble,
+};
+use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::typography::{BOLD, CAPTION_SIZE, TITLE_SIZE};
-use file_operations::{
-    CurrentFileProgress, FileOperationQueue, FileOperationStatus, FileOperationTask,
-};
+use bennu_theme::{hex_color, UiColorRoles};
+use file_operations::{FileOperationQueue, FileOperationStatus, FileOperationTask};
 
 pub(crate) const OPERATION_QUEUE_PANEL_WIDTH: f32 = 360.0;
 pub(crate) const OPERATION_QUEUE_PANEL_BOTTOM: f32 = 18.0;
@@ -33,20 +31,23 @@ pub(crate) const OPERATION_QUEUE_INDICATOR_SIZE: f32 = 30.0;
 pub(crate) const OPERATION_QUEUE_INDICATOR_RIGHT: f32 = 14.0;
 pub(crate) const OPERATION_QUEUE_INDICATOR_BOTTOM: f32 = 14.0;
 
-const TASK_FILE_NAME_MAX_CHARS: usize = 24;
-const TASK_PATH_MAX_CHARS: usize = 46;
 const TASK_ERROR_MAX_CHARS: usize = 120;
+const TASK_ICON_SIZE: f32 = 13.0;
+const TASK_BUTTON_SIZE: f32 = 24.0;
 const TASK_LIST_MAX_HEIGHT: f32 = 320.0;
 
+/// `colors` 是当前主题的配色：圆钮的底、进度、暂停、出错都跟主题走。
 pub(crate) fn operation_queue_indicator<'a>(
     queue: &'a FileOperationQueue,
     transfers: &TransferTasks,
     animation_frame: u8,
+    colors: &UiColorRoles,
 ) -> Option<Element<'a, Message>> {
     let svg = Svg::new(svg::Handle::from_memory(
         indicator_svg(
             queue_indicator_ring(queue, transfers, animation_frame),
             queue_indicator_badge(queue, transfers),
+            &IndicatorPalette::from(colors),
         )
         .into_bytes(),
     ))
@@ -173,36 +174,57 @@ fn panel_rows<'a>(
     rows
 }
 
+/// 一行一个任务：一句话说清做什么、右边是小图标按钮；在做时一条进度条，下面一行进度或状态；
+/// 有提示、出错再各一行。右键是这一行的菜单（复制详情）。
 fn operation_task_row<'a>(
     task: &'a FileOperationTask,
     action_label: Option<&str>,
     animation_frame: u8,
 ) -> Element<'a, Message> {
-    let path_lines = task.operation.path_lines();
-    let title = action_label.map_or_else(|| task.operation.title(), str::to_owned);
-    let title = row![
-        readable_text(operation_title_text(title, &path_lines)).width(Length::Fill),
-        readable_text(task.status_label()).size(CAPTION_SIZE),
+    let header = row![
+        readable_text(task_summary(&task.operation, action_label)).width(Length::Fill),
+        operation_task_controls(task),
     ]
-    .spacing(6)
+    .spacing(4)
     .align_y(Alignment::Center);
 
-    let paths = column![
-        readable_text(tr!(
-            "Original: %1",
-            format_middle_ellipsized_text(&path_lines.original_path, TASK_PATH_MAX_CHARS)
-        ))
-        .size(CAPTION_SIZE),
-        readable_text(tr!(
-            "Directory: %1",
-            format_middle_ellipsized_text(&path_lines.directory_path, TASK_PATH_MAX_CHARS)
-        ))
-        .size(CAPTION_SIZE),
-    ]
-    .spacing(2)
-    .width(Length::Fill);
+    let mut body = column![header].spacing(4).width(Length::Fill);
+    if !task.status.is_terminal() {
+        body = body.push(task_progress_bar(task, animation_frame));
+    }
+    body = body.push(
+        readable_text(task_detail_text(task))
+            .size(CAPTION_SIZE)
+            .width(Length::Fill),
+    );
+    if let Some(warning) = task.completion_warning.as_deref() {
+        body = body.push(
+            readable_text(warning.to_owned())
+                .size(CAPTION_SIZE)
+                .width(Length::Fill),
+        );
+    }
+    if let Some(error) = task.error.as_deref() {
+        body = body.push(
+            readable_text(format_middle_ellipsized_text(error, TASK_ERROR_MAX_CHARS))
+                .size(CAPTION_SIZE)
+                .width(Length::Fill),
+        );
+    }
 
-    let progress: Element<'static, Message> = match task.progress.fraction() {
+    let item = container(body).padding([6, 8]).width(Length::Fill);
+    let item = if task.status == FileOperationStatus::Failed {
+        item.style(error_notification_style)
+    } else {
+        item.style(path_suggestion_item_style)
+    };
+    mouse_area(item)
+        .on_right_press(Message::FileOperationMenuRequested(task.id))
+        .into()
+}
+
+fn task_progress_bar(task: &FileOperationTask, animation_frame: u8) -> Element<'static, Message> {
+    match task.progress.fraction() {
         Some(fraction) => progress_bar(0.0..=1.0, fraction)
             .girth(Length::Fixed(3.0))
             .into(),
@@ -220,76 +242,6 @@ fn operation_task_row<'a>(
             .width(Length::Fill)
             .height(Length::Fixed(4.0))
             .into(),
-    };
-
-    let mut body = column![title, paths].spacing(4).width(Length::Fill);
-    if let Some(current_file) = task.progress.current_file() {
-        body = body.push(current_file_progress(current_file));
-    }
-    body = body.push(progress);
-
-    if let Some(detail) = file_operation_progress_text(task) {
-        body = body.push(readable_text(detail).size(CAPTION_SIZE).width(Length::Fill));
-    }
-
-    if let Some(warning) = task.completion_warning.as_deref() {
-        body = body.push(
-            readable_text(warning.to_owned())
-                .size(CAPTION_SIZE)
-                .width(Length::Fill),
-        );
-    }
-
-    if let Some(error) = task.error.as_deref() {
-        body = body.push(
-            readable_text(format_middle_ellipsized_text(error, TASK_ERROR_MAX_CHARS))
-                .size(CAPTION_SIZE)
-                .width(Length::Fill),
-        );
-    }
-
-    let content = column![body, operation_task_controls(task)]
-        .spacing(6)
-        .width(Length::Fill);
-    let item = container(content).padding(8).width(Length::Fill);
-    let item = if task.status == FileOperationStatus::Failed {
-        item.style(error_notification_style)
-    } else {
-        item.style(path_suggestion_item_style)
-    };
-
-    item.into()
-}
-
-/// 当前文件一行（名字 + 已搬/总大小）加一条细进度条，放在总进度条上面。
-fn current_file_progress(current_file: &CurrentFileProgress) -> Element<'_, Message> {
-    let label = row![
-        readable_text(format_middle_ellipsized_text(
-            &current_file.name,
-            TASK_FILE_NAME_MAX_CHARS
-        ))
-        .size(CAPTION_SIZE)
-        .width(Length::Fill),
-        readable_text(current_file_size_text(current_file)).size(CAPTION_SIZE),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    column![
-        label,
-        progress_bar(0.0..=1.0, current_file.fraction().unwrap_or(0.0)).girth(Length::Fixed(2.0)),
-    ]
-    .spacing(2)
-    .width(Length::Fill)
-    .into()
-}
-
-fn operation_title_text(title: String, path_lines: &FileOperationPathLines) -> String {
-    let file_name = format_middle_ellipsized_text(&path_lines.file_name, TASK_FILE_NAME_MAX_CHARS);
-    let more_count = path_lines.total_items.saturating_sub(1);
-    if more_count == 0 {
-        format!("{title} - {file_name}")
-    } else {
-        format!("{title} - {file_name} (+{more_count})")
     }
 }
 
@@ -301,46 +253,57 @@ fn empty_queue_row() -> Element<'static, Message> {
         .into()
 }
 
+/// 暂停 / 继续、取消（在做时）或清除（结束后）：小图标，悬停说是什么。
 fn operation_task_controls(task: &FileOperationTask) -> Element<'static, Message> {
-    let pause_label = match task.status {
-        FileOperationStatus::Paused => tr!("Resume"),
-        _ => tr!("Pause"),
-    };
-    let can_pause = matches!(
-        task.status,
-        FileOperationStatus::Running | FileOperationStatus::Paused
-    ) && task.operation.supports_pause();
-    let can_cancel = matches!(
+    let active = matches!(
         task.status,
         FileOperationStatus::Running | FileOperationStatus::Paused
     );
-
-    let mut controls = row![task_control_button(
-        tr!("Copy Details"),
-        Message::FileOperationDetailsCopyRequested(task.id),
-    )]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    if can_pause {
-        controls = controls.push(task_control_button(
-            pause_label,
+    let mut controls = row![].spacing(2).align_y(Alignment::Center);
+    if active && task.operation.supports_pause() {
+        let (icon, label) = match task.status {
+            FileOperationStatus::Paused => (IconSymbol::Play, tr!("Resume")),
+            _ => (IconSymbol::Pause, tr!("Pause")),
+        };
+        controls = controls.push(task_icon_button(
+            icon,
+            label,
             Message::FileOperationPauseToggled(task.id),
         ));
     }
-    if can_cancel {
-        controls = controls.push(task_control_button(
+    if active {
+        controls = controls.push(task_icon_button(
+            IconSymbol::Close,
             tr!("Cancel"),
             Message::FileOperationCancelRequested(task.id),
         ));
     }
     if task.status.is_terminal() {
-        controls = controls.push(task_control_button(
+        controls = controls.push(task_icon_button(
+            IconSymbol::Close,
             tr!("Clear"),
             Message::FileOperationClearRequested(task.id),
         ));
     }
-
     controls.into()
+}
+
+pub(crate) fn task_icon_button(
+    icon: IconSymbol,
+    label: String,
+    message: Message,
+) -> Element<'static, Message> {
+    tooltip(
+        button(themed_icon(icon, IconTone::Normal, TASK_ICON_SIZE))
+            .padding(4)
+            .width(Length::Fixed(TASK_BUTTON_SIZE))
+            .height(Length::Fixed(TASK_BUTTON_SIZE))
+            .style(icon_button_style)
+            .on_press(message),
+        tooltip_bubble(label),
+        iced::widget::tooltip::Position::Top,
+    )
+    .into()
 }
 
 fn task_control_button(label: String, message: Message) -> Element<'static, Message> {
@@ -427,15 +390,48 @@ fn queue_indicator_badge(
     }
 }
 
-fn indicator_svg(ring: QueueIndicatorRing, badge: QueueIndicatorBadge) -> String {
+/// 圆钮各部分的颜色（`#rrggbb`）。
+struct IndicatorPalette {
+    disc: String,
+    glyph: String,
+    track: String,
+    active: String,
+    on_active: String,
+    paused: String,
+    on_paused: String,
+    error: String,
+    on_error: String,
+}
+
+impl From<&UiColorRoles> for IndicatorPalette {
+    fn from(colors: &UiColorRoles) -> Self {
+        Self {
+            disc: hex_color(colors.surface_container_highest),
+            glyph: hex_color(colors.on_surface),
+            track: hex_color(colors.outline_variant),
+            active: hex_color(colors.primary),
+            on_active: hex_color(colors.on_primary),
+            paused: hex_color(colors.tertiary),
+            on_paused: hex_color(colors.on_tertiary),
+            error: hex_color(colors.error),
+            on_error: hex_color(colors.on_error),
+        }
+    }
+}
+
+fn indicator_svg(
+    ring: QueueIndicatorRing,
+    badge: QueueIndicatorBadge,
+    palette: &IndicatorPalette,
+) -> String {
     let circumference = 2.0 * std::f32::consts::PI * 12.0;
     let progress_svg = match ring {
         QueueIndicatorRing::Hidden => String::new(),
         QueueIndicatorRing::Determinate { fraction, tone } => {
             let offset = circumference * (1.0 - fraction.clamp(0.0, 1.0));
             let stroke = match tone {
-                QueueIndicatorTone::Active => "#3b82f6",
-                QueueIndicatorTone::Paused => "#f59e0b",
+                QueueIndicatorTone::Active => &palette.active,
+                QueueIndicatorTone::Paused => &palette.paused,
             };
             format!(
                 r#"<circle data-progress-kind="determinate" cx="15" cy="15" r="12" fill="none" stroke="{stroke}" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="{circumference:.2}" stroke-dashoffset="{offset:.2}" transform="rotate(-90 15 15)"/>"#
@@ -443,35 +439,46 @@ fn indicator_svg(ring: QueueIndicatorRing, badge: QueueIndicatorBadge) -> String
         }
         QueueIndicatorRing::ActiveIndeterminate { animation_frame } => {
             let dash_offset = animation_frame % 12;
+            let stroke = &palette.active;
             format!(
-                r##"<circle data-progress-kind="indeterminate" cx="15" cy="15" r="12" fill="none" stroke="#3b82f6" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 5" stroke-dashoffset="-{dash_offset}" transform="rotate(-90 15 15)"/>"##
+                r##"<circle data-progress-kind="indeterminate" cx="15" cy="15" r="12" fill="none" stroke="{stroke}" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 5" stroke-dashoffset="-{dash_offset}" transform="rotate(-90 15 15)"/>"##
             )
         }
-        QueueIndicatorRing::PausedIndeterminate => r##"<circle data-progress-kind="indeterminate" cx="15" cy="15" r="12" fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 5" transform="rotate(-90 15 15)"/>"##.to_owned(),
+        QueueIndicatorRing::PausedIndeterminate => {
+            let stroke = &palette.paused;
+            format!(
+                r##"<circle data-progress-kind="indeterminate" cx="15" cy="15" r="12" fill="none" stroke="{stroke}" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 5" transform="rotate(-90 15 15)"/>"##
+            )
+        }
     };
 
-    let (badge_label, badge_fill) = match badge {
-        QueueIndicatorBadge::Hidden => (None, "#2563eb"),
-        QueueIndicatorBadge::Count(count) => (Some(count.to_string()), "#2563eb"),
-        QueueIndicatorBadge::Error => (Some("!".to_owned()), "#ef4444"),
-        QueueIndicatorBadge::Warning => (Some("!".to_owned()), "#f59e0b"),
-        QueueIndicatorBadge::Paused => (Some("||".to_owned()), "#f59e0b"),
+    let badge = match badge {
+        QueueIndicatorBadge::Hidden => None,
+        QueueIndicatorBadge::Count(count) => {
+            Some((count.to_string(), &palette.active, &palette.on_active))
+        }
+        QueueIndicatorBadge::Error => Some(("!".to_owned(), &palette.error, &palette.on_error)),
+        QueueIndicatorBadge::Warning => Some(("!".to_owned(), &palette.paused, &palette.on_paused)),
+        QueueIndicatorBadge::Paused => Some(("||".to_owned(), &palette.paused, &palette.on_paused)),
     };
-    let badge_svg = badge_label
-        .map(|label| {
+    let badge_svg = badge
+        .map(|(label, fill, text)| {
             format!(
-                r##"<circle cx="23" cy="7" r="5.2" fill="{badge_fill}"/>
-<text x="23" y="9.8" text-anchor="middle" font-family="sans-serif" font-size="7.4" font-weight="700" fill="#ffffff">{label}</text>"##
+                r##"<circle cx="23" cy="7" r="5.2" fill="{fill}"/>
+<text x="23" y="9.8" text-anchor="middle" font-family="sans-serif" font-size="7.4" font-weight="700" fill="{text}">{label}</text>"##
             )
         })
         .unwrap_or_default();
 
+    let IndicatorPalette {
+        disc, glyph, track, ..
+    } = palette;
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30">
-<circle cx="15" cy="15" r="14" fill="#111827" fill-opacity="0.78"/>
-<circle cx="15" cy="15" r="12" fill="none" stroke="#64748b" stroke-opacity="0.34" stroke-width="2.6"/>
+<circle cx="15" cy="15" r="14" fill="{disc}" fill-opacity="0.94"/>
+<circle cx="15" cy="15" r="12" fill="none" stroke="{track}" stroke-opacity="0.6" stroke-width="2.6"/>
 {progress_svg}
-<g transform="translate(6.4 6.4) scale(0.72)" fill="none" stroke="#f8fafc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(6.4 6.4) scale(0.72)" fill="none" stroke="{glyph}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
 <rect x="3" y="5" width="6" height="6" rx="1"/>
 <path d="m3 17 2 2 4-4"/>
 <path d="M13 6h8"/>
@@ -487,16 +494,46 @@ fn indicator_svg(ring: QueueIndicatorRing, badge: QueueIndicatorBadge) -> String
 mod tests {
     use super::*;
 
+    fn palette() -> IndicatorPalette {
+        IndicatorPalette::from(&bennu_theme::ui_colors(&iced::Theme::Dark))
+    }
+
+    /// 圆钮的进度、出错颜色来自主题，不是写死的蓝、红。
+    #[test]
+    fn indicator_colors_follow_the_theme() {
+        let colors = bennu_theme::ui_colors(&iced::Theme::Light);
+        let svg = indicator_svg(
+            QueueIndicatorRing::Determinate {
+                fraction: 0.5,
+                tone: QueueIndicatorTone::Active,
+            },
+            QueueIndicatorBadge::Error,
+            &IndicatorPalette::from(&colors),
+        );
+
+        assert!(svg.contains(&format!(r#"stroke="{}""#, hex_color(colors.primary))));
+        assert!(svg.contains(&format!(r#"fill="{}""#, hex_color(colors.error))));
+        assert!(!svg.contains("#3b82f6"));
+    }
+
     #[test]
     fn indicator_hides_progress_ring_for_completed_only_tasks() {
-        let svg = indicator_svg(QueueIndicatorRing::Hidden, QueueIndicatorBadge::Count(1));
+        let svg = indicator_svg(
+            QueueIndicatorRing::Hidden,
+            QueueIndicatorBadge::Count(1),
+            &palette(),
+        );
 
         assert!(!svg.contains("data-progress-kind"));
     }
 
     #[test]
     fn indicator_hides_badge_after_tasks_are_read() {
-        let svg = indicator_svg(QueueIndicatorRing::Hidden, QueueIndicatorBadge::Hidden);
+        let svg = indicator_svg(
+            QueueIndicatorRing::Hidden,
+            QueueIndicatorBadge::Hidden,
+            &palette(),
+        );
 
         assert!(!svg.contains("<text"));
     }
@@ -506,6 +543,7 @@ mod tests {
         let svg = indicator_svg(
             QueueIndicatorRing::ActiveIndeterminate { animation_frame: 0 },
             QueueIndicatorBadge::Hidden,
+            &palette(),
         );
 
         assert!(svg.contains(r#"data-progress-kind="indeterminate""#));
@@ -571,10 +609,12 @@ mod tests {
         let first = indicator_svg(
             QueueIndicatorRing::ActiveIndeterminate { animation_frame: 0 },
             QueueIndicatorBadge::Hidden,
+            &palette(),
         );
         let second = indicator_svg(
             QueueIndicatorRing::ActiveIndeterminate { animation_frame: 1 },
             QueueIndicatorBadge::Hidden,
+            &palette(),
         );
 
         assert!(first.contains(r#"stroke-dasharray="7 5""#));

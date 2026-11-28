@@ -85,7 +85,7 @@ fn thumbnail(roles: &UiColorRoles, selected: bool) -> Svg<'static, Theme> {
 /// 96×64 的迷你窗口：左边侧栏（选中条 + 两行字），右边内容（标题、一行次要文字、
 /// 一张卡片和强调色按钮）。选中时外框换成强调色粗边。
 fn thumbnail_svg(roles: &UiColorRoles, selected: bool) -> Vec<u8> {
-    let hex = |color| color_hex(color);
+    let hex = |color| bennu_theme::hex_color(color);
     let (frame, frame_width) = if selected {
         (hex(roles.primary), 2.5)
     } else {
@@ -131,16 +131,6 @@ fn thumbnail_svg(roles: &UiColorRoles, selected: bool) -> Vec<u8> {
     .into_bytes()
 }
 
-fn color_hex(color: iced::Color) -> String {
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        channel(color.r),
-        channel(color.g),
-        channel(color.b)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,9 +149,12 @@ mod tests {
             roles.primary,
             roles.on_surface,
         ] {
-            assert!(svg.contains(&format!("fill=\"{}\"", color_hex(role))));
+            assert!(svg.contains(&format!("fill=\"{}\"", bennu_theme::hex_color(role))));
         }
         let selected = String::from_utf8(thumbnail_svg(&roles, true)).expect("UTF-8 SVG");
-        assert!(selected.contains(&format!("stroke=\"{}\"", color_hex(roles.primary))));
+        assert!(selected.contains(&format!(
+            "stroke=\"{}\"",
+            bennu_theme::hex_color(roles.primary)
+        )));
     }
 }

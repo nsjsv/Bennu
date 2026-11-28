@@ -288,6 +288,10 @@ pub(super) fn context_menu_panel<'a>(
             root: terminal_menu_panel(menu),
             submenu: None,
         },
+        ContextMenuState::FileOperation(menu) => ContextMenuPanels {
+            root: file_operation_menu_panel(menu),
+            submenu: None,
+        },
         ContextMenuState::RightDock(menu) => ContextMenuPanels {
             root: right_dock_menu_panel(menu),
             submenu: None,
@@ -416,6 +420,24 @@ fn terminal_menu_panel(menu: &crate::model::TerminalMenuState) -> Element<'stati
             IconSymbol::Plus,
             tr!("New Terminal Tab"),
             Message::TerminalPanel(T::TabAddRequested),
+        ));
+    container(content)
+        .width(Length::Fixed(RIGHT_DOCK_MENU_WIDTH))
+        .style(context_menu_style)
+        .into()
+}
+
+/// 任务行的右键菜单：复制详情（完整路径、状态、进度、出错原因）。
+fn file_operation_menu_panel(
+    menu: &crate::model::FileOperationMenuState,
+) -> Element<'static, Message> {
+    let content = Column::new()
+        .spacing(CONTEXT_MENU_ITEM_SPACING)
+        .padding(CONTEXT_MENU_PADDING)
+        .push(menu_button(
+            IconSymbol::Copy,
+            tr!("Copy Details"),
+            Message::FileOperationDetailsCopyRequested(menu.task_id),
         ));
     container(content)
         .width(Length::Fixed(RIGHT_DOCK_MENU_WIDTH))

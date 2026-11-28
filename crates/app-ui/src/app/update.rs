@@ -202,14 +202,25 @@ impl FileBrowser {
                 self.operation_queue.cancel(task_id);
                 Task::none()
             }
-            Message::FileOperationDetailsCopyRequested(task_id) => self
-                .operation_queue
-                .tasks()
-                .iter()
-                .find(|task| task.id == task_id)
-                .map(crate::operation_queue_display::file_operation_copy_text)
-                .map(iced::clipboard::write)
-                .unwrap_or_else(Task::none),
+            Message::FileOperationDetailsCopyRequested(task_id) => {
+                self.context_menu = None;
+                self.operation_queue
+                    .tasks()
+                    .iter()
+                    .find(|task| task.id == task_id)
+                    .map(crate::operation_queue_display::file_operation_copy_text)
+                    .map(iced::clipboard::write)
+                    .unwrap_or_else(Task::none)
+            }
+            Message::FileOperationMenuRequested(task_id) => {
+                self.context_menu = Some(crate::model::ContextMenuState::FileOperation(
+                    crate::model::FileOperationMenuState {
+                        position: self.cursor_or_origin(),
+                        task_id,
+                    },
+                ));
+                Task::none()
+            }
             Message::FileOperationClearRequested(task_id) => {
                 self.operation_queue.clear_terminal_task(task_id);
                 Task::none()

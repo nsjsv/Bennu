@@ -305,6 +305,17 @@ pub fn parse_hex_color(value: &str, field: &str) -> Result<Color, String> {
     Ok(Color::from_rgb8(channels[0], channels[1], channels[2]))
 }
 
+/// `#rrggbb`，拼进 SVG 用（透明度另给）。
+pub fn hex_color(color: Color) -> String {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(color.r),
+        channel(color.g),
+        channel(color.b)
+    )
+}
+
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),

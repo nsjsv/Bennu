@@ -72,6 +72,28 @@ fn loaded_expanded_directory() -> ExpandedDirectory {
     }
 }
 
+/// 「复制详情」在任务行的右键菜单里：右键开这一行的菜单，点了菜单就关，任务面板开着照样开着。
+#[test]
+fn copying_task_details_goes_through_the_row_menu() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let task_id = browser
+        .operation_queue
+        .enqueue(QueuedFileOperation::CreateDirectory {
+            parent: PathBuf::from("/workspace"),
+        });
+    drop(browser.update(Message::FileOperationIndicatorPressed));
+
+    drop(browser.update(Message::FileOperationMenuRequested(task_id)));
+    assert!(matches!(
+        &browser.context_menu,
+        Some(crate::model::ContextMenuState::FileOperation(menu)) if menu.task_id == task_id
+    ));
+
+    drop(browser.update(Message::FileOperationDetailsCopyRequested(task_id)));
+    assert!(browser.context_menu.is_none());
+    assert!(browser.operation_queue.is_panel_open());
+}
+
 #[test]
 fn file_operation_events_preserve_queue_panel_visibility() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());

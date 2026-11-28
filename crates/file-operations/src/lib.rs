@@ -13,6 +13,7 @@ mod events;
 mod executor;
 mod outcome;
 mod progress;
+mod progress_rate;
 mod queue;
 
 pub use events::{FileOperationEvent, FileOperationEventSender, FILE_OPERATION_EVENT_CAPACITY};
@@ -28,5 +29,6 @@ pub use progress::{
     CurrentFileProgress, FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange,
     TransferEntrySnapshot, TransferEntrySnapshotState,
 };
+pub use progress_rate::ProgressRate;
 // 队列的公开面就是它自己声明为 pub 的那些项（模块私有细节仍是 pub(super)）。
 pub use queue::*;

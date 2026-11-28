@@ -414,6 +414,8 @@ pub(crate) enum Message {
     FileOperationPauseToggled(u64),
     FileOperationCancelRequested(u64),
     FileOperationDetailsCopyRequested(u64),
+    /// 任务行上右键。
+    FileOperationMenuRequested(u64),
     FileOperationClearRequested(u64),
     FileOperationClearFinishedRequested,
     ThumbnailBatchLoaded(Vec<ThumbnailLoadOutcome>),
@@ -988,6 +990,14 @@ pub(crate) enum ContextMenuState {
     SidebarTag(SidebarTagContextMenuState),
     RightDock(RightDockMenuState),
     Terminal(TerminalMenuState),
+    FileOperation(FileOperationMenuState),
+}
+
+/// 任务行的右键菜单。
+#[derive(Debug, Clone)]
+pub(crate) struct FileOperationMenuState {
+    pub(crate) position: Point,
+    pub(crate) task_id: u64,
 }
 
 /// 终端网格里右键（程序没要鼠标时）：复制、粘贴、全选、清屏、新标签。
@@ -1034,6 +1044,7 @@ impl ContextMenuState {
             Self::SidebarTag(menu) => menu.position,
             Self::RightDock(menu) => menu.position,
             Self::Terminal(menu) => menu.position,
+            Self::FileOperation(menu) => menu.position,
         }
     }
 
@@ -1048,7 +1059,8 @@ impl ContextMenuState {
             Self::SmartFolder(_)
             | Self::SidebarTag(_)
             | Self::RightDock(_)
-            | Self::Terminal(_) => None,
+            | Self::Terminal(_)
+            | Self::FileOperation(_) => None,
         }
     }
 }

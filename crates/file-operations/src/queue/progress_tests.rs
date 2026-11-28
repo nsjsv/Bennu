@@ -235,6 +235,24 @@ fn transfer_items_only_grow_and_current_file_follows_the_latest_update() {
     assert_eq!(progress.items(), Some((2_049, Some(2_049))));
 }
 
+/// 只复制一个大文件时，条跟着这个文件写了多少走，不一直停在 0。
+#[test]
+fn the_file_being_written_counts_toward_the_bar() {
+    let mut progress = FileOperationProgress::pending();
+    progress.update(FileOperationProgressUpdate::Transfer {
+        completed_items: 0,
+        total_items: 1,
+        bytes: Some((300, 400)),
+        current_file: Some(CurrentFileProgress {
+            name: "disk.iso".to_owned(),
+            completed_bytes: 300,
+            total_bytes: 400,
+        }),
+    });
+
+    assert_eq!(progress.fraction(), Some(0.75));
+}
+
 /// 同一任务的进度条只用一种度量：先按项数，之后来的字节更新不改用字节。
 #[test]
 fn the_first_trusted_measure_keeps_driving_the_fraction() {

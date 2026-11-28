@@ -1,5 +1,5 @@
-//! 任务面板里 LocalSend 收发的一行：与文件任务同一种卡片，标题、状态、进度条、
-//! "已传 / 总量 · 速度 · 第几个"，结束后列出没成的文件；取消、清除。
+//! 任务面板里 LocalSend 收发的一行：与文件任务同一种卡片，标题和小图标按钮（取消、清除）一行、
+//! 进度条、「状态 · 已传 / 总量 · 速度 · 第几个」，结束后列出没成的文件。
 
 use iced::widget::{column, container, row, Svg};
 use iced::{Alignment, Element, Length};
@@ -11,10 +11,11 @@ use crate::app::transfer::{
 use crate::appearance::{error_notification_style, path_suggestion_item_style};
 use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::Message;
+use crate::operation_queue_view::task_icon_button;
 use bennu_preview::operation_progress::active_indeterminate_track_handle;
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::normal_button;
 use bennu_theme::controls::progress_bar;
+use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::CAPTION_SIZE;
 
 const TITLE_ITEM_MAX_CHARS: usize = 24;
@@ -32,12 +33,9 @@ pub(crate) fn transfer_task_row<'a>(
         TransferKind::Send(send) => send_lines(send, fraction),
         TransferKind::Receive(receive) => receive_lines(receive),
     };
-    let header = row![
-        readable_text(title).width(Length::Fill),
-        readable_text(status).size(CAPTION_SIZE),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    let header = row![readable_text(title).width(Length::Fill), controls(task)]
+        .spacing(4)
+        .align_y(Alignment::Center);
     let mut body = column![header].spacing(4).width(Length::Fill);
     if !task.is_terminal() {
         let progress: Element<'_, Message> = match fraction {
@@ -51,9 +49,12 @@ pub(crate) fn transfer_task_row<'a>(
         };
         body = body.push(progress);
     }
-    if let Some(detail) = detail {
-        body = body.push(readable_text(detail).size(CAPTION_SIZE).width(Length::Fill));
-    }
+    // 和文件任务一样，状态和进度在进度条下面同一行。
+    let detail = match detail {
+        Some(detail) => format!("{status} · {detail}"),
+        None => status,
+    };
+    body = body.push(readable_text(detail).size(CAPTION_SIZE).width(Length::Fill));
     for failure in failures {
         body = body.push(
             readable_text(failure)
@@ -61,8 +62,7 @@ pub(crate) fn transfer_task_row<'a>(
                 .width(Length::Fill),
         );
     }
-    let content = column![body, controls(task)].spacing(6).width(Length::Fill);
-    let item = container(content).padding(8).width(Length::Fill);
+    let item = container(body).padding([6, 8]).width(Length::Fill);
     if task.is_failed() {
         item.style(error_notification_style).into()
     } else {
@@ -231,7 +231,7 @@ fn failure_lines<'a>(failures: impl ExactSizeIterator<Item = (&'a str, &'a str)>
 }
 
 fn controls(task: &TransferTask) -> Element<'static, Message> {
-    let mut controls = row![].spacing(6).align_y(Alignment::Center);
+    let mut controls = row![].spacing(2).align_y(Alignment::Center);
     let can_cancel = match &task.kind {
         TransferKind::Send(send) => matches!(
             send.phase,
@@ -240,22 +240,18 @@ fn controls(task: &TransferTask) -> Element<'static, Message> {
         TransferKind::Receive(receive) => receive.phase == ReceivePhase::Receiving,
     };
     if can_cancel {
-        controls = controls.push(control_button(
+        controls = controls.push(task_icon_button(
+            IconSymbol::Close,
             tr!("Cancel"),
-            TransferMessage::TaskCancelRequested(task.id),
+            Message::Transfer(TransferMessage::TaskCancelRequested(task.id)),
         ));
     }
     if task.is_terminal() {
-        controls = controls.push(control_button(
+        controls = controls.push(task_icon_button(
+            IconSymbol::Close,
             tr!("Clear"),
-            TransferMessage::TaskClearRequested(task.id),
+            Message::Transfer(TransferMessage::TaskClearRequested(task.id)),
         ));
     }
     controls.into()
-}
-
-fn control_button(label: String, message: TransferMessage) -> Element<'static, Message> {
-    normal_button(readable_text(label))
-        .on_press(Message::Transfer(message))
-        .into()
 }

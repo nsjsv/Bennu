@@ -447,7 +447,11 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
-    } else if let Some(context_menu) = &browser.context_menu {
+    } else if let Some(context_menu) = browser
+        .context_menu
+        .as_ref()
+        .filter(|menu| !matches!(menu, crate::model::ContextMenuState::FileOperation(_)))
+    {
         floating_input = BrowserFloatingInput::ContextMenuReplacement;
         let panels = context_menu_panel(
             context_menu,
@@ -586,6 +590,23 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         });
     }
 
+    // 任务行的菜单放在任务列表之后：从弹出的任务列表里右键时，菜单得盖在列表上面。
+    if let Some(menu @ crate::model::ContextMenuState::FileOperation(_)) = &browser.context_menu {
+        floating_input =
+            floating_input.with_additional_panel(BrowserFloatingInput::ContextMenuReplacement);
+        let panels = context_menu_panel(
+            menu,
+            browser.keyboard_modifiers,
+            browser.user_config(),
+            &browser.action_library,
+        );
+        floating.push(FloatingContent {
+            element: panels.root,
+            placement: FloatingPlacement::At(menu.position()),
+            captures_pointer: true,
+        });
+    }
+
     // 任务面板显示着时进度在面板里看得到，右下角的圆钮多余。
     let task_log_shown = browser
         .right_dock
@@ -595,6 +616,7 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         &browser.operation_queue,
         &browser.transfer_tasks,
         browser.operation_progress_animation_frame,
+        &browser.color_scheme_roles(browser.user_config().color_scheme),
     )
     .filter(|_| !task_log_shown)
     {

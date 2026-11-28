@@ -269,3 +269,61 @@ async fn next_shortage(
         .ok()
         .flatten()
 }
+
+/// 同时放的几项想要同一个名字：「保留两者」的名字开头就按顺序定好，「撞名就报错」的那项
+/// 不会因为别的项先改了名而白白失败；占位行一开始就是最后的名字，不挂在已有的同名文件上。
+#[tokio::test]
+async fn keep_both_names_are_settled_before_items_run_side_by_side() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    for folder in ["one", "two", "target"] {
+        std::fs::create_dir(directory.path().join(folder)).unwrap();
+    }
+    for (folder, name) in [
+        ("one", "a.txt"),
+        ("two", "a.txt"),
+        ("one", "b.txt"),
+        ("two", "b.txt"),
+    ] {
+        std::fs::write(directory.path().join(folder).join(name), folder).unwrap();
+    }
+    std::fs::write(target.join("a.txt"), b"already here").unwrap();
+    let transfer = |folder: &str, name: &str, strategy| QueuedTransfer {
+        conflict_strategy: strategy,
+        ..QueuedTransfer::new(directory.path().join(folder).join(name), target.join(name))
+    };
+    let transfers = vec![
+        transfer("one", "a.txt", TransferConflictStrategy::KeepBoth),
+        transfer("two", "a.txt", TransferConflictStrategy::KeepBoth),
+        transfer("one", "b.txt", TransferConflictStrategy::Fail),
+        transfer("two", "b.txt", TransferConflictStrategy::KeepBoth),
+    ];
+
+    let (completion, events) = run(transfers, QueuedTransferMode::Copy).await;
+
+    assert!(
+        matches!(completion, FileOperationCompletion::Succeeded(_)),
+        "{completion:?}"
+    );
+    let announced = events
+        .iter()
+        .find_map(|event| match event {
+            FileOperationEvent::IncomingChanged { changes, .. } => Some(
+                changes
+                    .iter()
+                    .map(|change| change.snapshot.target.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .unwrap();
+    let expected = ["a 2.txt", "a 3.txt", "b.txt", "b 2.txt"].map(|name| target.join(name));
+    assert_eq!(announced, expected);
+    assert_eq!(
+        std::fs::read(target.join("a.txt")).unwrap(),
+        b"already here"
+    );
+    assert_eq!(std::fs::read(target.join("a 3.txt")).unwrap(), b"two");
+    assert_eq!(std::fs::read(target.join("b.txt")).unwrap(), b"one");
+    assert_eq!(std::fs::read(target.join("b 2.txt")).unwrap(), b"two");
+}

@@ -128,8 +128,8 @@ pub use tags::{
     TagNameError, TAGS_ATTRIBUTE,
 };
 pub use transfer_conflict::{
-    check_transfer_conflicts, is_transfer_target_available, TransferConflictCheck,
-    TransferConflictItem, TransferConflictMetadata,
+    check_transfer_conflicts, claim_keep_both_targets, is_transfer_target_available,
+    TransferConflictCheck, TransferConflictItem, TransferConflictMetadata,
 };
 pub use trash_bin::{
     delete_trash_entry, empty_trash, empty_trash_with_cancellation, restore_trash_entry,

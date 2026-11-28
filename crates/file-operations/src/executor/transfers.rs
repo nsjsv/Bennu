@@ -1,4 +1,5 @@
-//! 复制、复制副本、移动：先数（进度总数、空间检查），再按目标盘的并行度同时做顶层各项。
+//! 复制、复制副本、移动：先给「保留两者」的项定名、数一遍（进度总数、空间检查），
+//! 再按目标盘的并行度同时做顶层各项。
 //! 不写状态库；中途崩溃就停在那，已经放好的留着，没写完的文件是它的 `.part`。
 //! 一项出错不拦其它项：能做的都做完，最后按第一个错误收尾，已完成的照常进入部分结果。
 
@@ -9,9 +10,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use file_core::{
-    copy_path_with_options, move_path_with_options, CopiedTarget, FileError, FileOperationControls,
-    FileTransferOptions, TransferConflictStrategy, TransferOperation, TransferRequest,
-    TransferStrategyEngine, TransferSurvey,
+    claim_keep_both_targets, copy_path_with_options, move_path_with_options, CopiedTarget,
+    FileError, FileOperationControls, FileTransferOptions, TransferConflictStrategy,
+    TransferOperation, TransferRequest, TransferStrategyEngine, TransferSurvey,
 };
 
 use crate::{
@@ -25,7 +26,7 @@ mod progress;
 use progress::TransferProgress;
 
 pub(super) async fn run_queued_transfers(
-    transfers: Vec<QueuedTransfer>,
+    mut transfers: Vec<QueuedTransfer>,
     controls: FileOperationControls,
     task_id: u64,
     output: &FileOperationEventSender,
@@ -41,7 +42,7 @@ pub(super) async fn run_queued_transfers(
         transfers: Vec::new(),
         metadata_loss: file_core::MetadataLossSummary::default(),
     };
-    let requests = transfers
+    let mut requests = transfers
         .iter()
         .map(|transfer| TransferRequest {
             source: transfer.source.clone(),
@@ -50,6 +51,15 @@ pub(super) async fn run_queued_transfers(
             conflict_strategy: transfer.conflict_strategy,
         })
         .collect::<Vec<_>>();
+    // 各项同时放，「保留两者」的名字先按顺序定好：占位行从一开始就是最后的名字。
+    let targets = match claim_keep_both_targets(&requests).await {
+        Ok(targets) => targets,
+        Err(error) => return settled.stopped(error),
+    };
+    for ((transfer, request), target) in transfers.iter_mut().zip(&mut requests).zip(targets) {
+        request.target.clone_from(&target);
+        transfer.target = target;
+    }
     let mut progress = TransferProgress::new(&transfers, mode);
     send_incoming(output, task_id, progress.take_changes()).await;
     let survey = match survey_transfers(&requests, &controls, task_id, output).await {

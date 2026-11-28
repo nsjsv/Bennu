@@ -201,7 +201,7 @@ pub enum FileOperationProgressUpdate {
 /// 视图渲染时从队列派生,不另建占位状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferEntrySnapshot {
-    /// 最终落地路径(含重名序号,入队后不变),`parent()` 用于匹配目标目录。
+    /// 最终落地路径(「保留两者」的序号在动手前就定好了),`parent()` 用于匹配目标目录。
     pub target: PathBuf,
     pub is_directory: bool,
     /// `None` 表示未开始或字节数未知(排队中/数不出来),占位画空环。

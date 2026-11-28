@@ -215,10 +215,8 @@ impl FileBrowser {
         {
             // 终态写库完成后,回执经 accept_file_operation_persistence_progress
             // 把该任务移出 interrupted_recoverable_tasks。
-            self.operation_queue.finish_for_application_shutdown(
-                task_id,
-                queue_finish_from_completion(&completion),
-            );
+            self.operation_queue
+                .finish(task_id, queue_finish_from_completion(&completion));
         }
 
         let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase else {

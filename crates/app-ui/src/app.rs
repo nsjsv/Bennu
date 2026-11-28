@@ -282,8 +282,9 @@ pub(crate) struct FileBrowser {
     pub(crate) archive_member_password: Option<archive_member_password::ArchiveMemberPasswordState>,
     /// 解锁加密分区的框。
     pub(crate) encrypted_unlock: Option<bennu_sidebar::EncryptedUnlock>,
-    /// 目标盘放不下、等用户回答的任务。
-    pub(crate) space_shortage: Option<space_shortage::SpaceShortagePrompt>,
+    /// 目标盘放不下、等用户回答的任务，按问的先后；一次只显示最前面那个。任务同时跑，
+    /// 两个可能一起问，后问的不能把先问的盖掉（先问的那个会一直停着）。
+    pub(crate) space_shortage: std::collections::VecDeque<space_shortage::SpaceShortagePrompt>,
     /// 正在连的网络地址（地址栏里打的、局域网里点的）：连接中、要登录、问问题。
     pub(crate) network_address: Option<network_address::NetworkAddressOpen>,
     pub(crate) network_address_attempts: u64,
@@ -724,7 +725,7 @@ impl FileBrowser {
             archive_extraction: None,
             archive_member_password: None,
             encrypted_unlock: None,
-            space_shortage: None,
+            space_shortage: std::collections::VecDeque::new(),
             network_address: None,
             network_address_attempts: 0,
             network_neighborhoods: Default::default(),

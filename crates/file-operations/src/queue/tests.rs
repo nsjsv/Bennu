@@ -323,19 +323,20 @@ fn transient_tasks_never_touch_the_store_and_clearing_keeps_unfinished_ones() {
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     let mut queue = FileOperationQueue::new();
     attach_store(&mut queue, store.clone());
-    for _ in 0..5 {
+    for _ in 0..4 {
         queued_task_id(queue.enqueue(sample_operation()));
     }
     let id = |queue: &FileOperationQueue, index: usize| queue.tasks()[index].id;
-    let (completed_id, failed_id, canceled_id) = (id(&queue, 0), id(&queue, 1), id(&queue, 2));
-    let (running_id, pending_id) = (id(&queue, 3), id(&queue, 4));
+    let (completed_id, failed_id, canceled_id, running_id) =
+        (id(&queue, 0), id(&queue, 1), id(&queue, 2), id(&queue, 3));
     assert_eq!(
         queue.finish(completed_id, FileOperationFinish::Succeeded),
         Some(FileOperationTerminalStatus::Completed)
     );
+    queue.cancel(canceled_id);
     assert_eq!(
-        queue.cancel(canceled_id),
-        FileOperationCancel::EndedBeforeStart
+        queue.finish(canceled_id, FileOperationFinish::Canceled),
+        Some(FileOperationTerminalStatus::Canceled)
     );
     assert_eq!(
         queue.finish(
@@ -347,7 +348,7 @@ fn transient_tasks_never_touch_the_store_and_clearing_keeps_unfinished_ones() {
     queue.clear_terminal_tasks();
 
     let remaining_ids = queue.tasks().iter().map(|task| task.id).collect::<Vec<_>>();
-    assert_eq!(remaining_ids, vec![running_id, pending_id]);
+    assert_eq!(remaining_ids, vec![running_id]);
     assert!(queue.tasks().iter().all(|task| task.stored_id.is_none()));
     assert!(queue.take_next_persistence_request().is_none());
     let disposition = queue.begin_application_shutdown();
@@ -356,22 +357,65 @@ fn transient_tasks_never_touch_the_store_and_clearing_keeps_unfinished_ones() {
     assert!(store.read_task_ids().unwrap().is_empty());
 }
 
-/// 谁来报结束：排队中的瞬时任务由取消方自己报，运行中的、可恢复的交给驱动，已结束的不变。
+/// 任务一就绪就开始：一个复制在跑时，后来的改名、新建、回收站、第二个复制都不排队，
+/// 每个都有自己的驱动；只有可恢复任务会短暂停在 Pending（等日志写好）。
 #[test]
-fn cancel_says_who_reports_the_task_end() {
+fn every_task_starts_as_soon_as_it_is_ready() {
     let directory = tempfile::tempdir().unwrap();
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     let mut queue = FileOperationQueue::new();
-    attach_store(&mut queue, store);
-    let running = queued_task_id(queue.enqueue(sample_operation()));
-    let queued = queued_task_id(queue.enqueue(sample_operation()));
-    let transfer = enqueue_persisted(&mut queue, sample_transfer_operation());
+    attach_store(&mut queue, store.clone());
+    let first_copy = enqueue_persisted(&mut queue, sample_transfer_operation());
+    for operation in [
+        sample_operation(),
+        QueuedFileOperation::Rename {
+            path: PathBuf::from("/tmp/a"),
+            new_name: "b".into(),
+        },
+        QueuedFileOperation::Trash {
+            paths: vec![PathBuf::from("/tmp/c")],
+        },
+    ] {
+        let task_id = queued_task_id(queue.enqueue(operation));
+        let task = queue
+            .tasks()
+            .iter()
+            .find(|task| task.id == task_id)
+            .unwrap();
+        assert_eq!(task.status, FileOperationStatus::Running);
+    }
+    let second_copy = queued_task_id(queue.enqueue(sample_transfer_operation()));
+    assert_eq!(
+        queue.tasks().last().unwrap().status,
+        FileOperationStatus::Pending
+    );
+    assert_persisted(&mut queue);
 
-    assert_eq!(queue.cancel(queued), FileOperationCancel::EndedBeforeStart);
-    assert_eq!(queue.cancel(transfer), FileOperationCancel::Requested);
-    assert_eq!(queue.cancel(running), FileOperationCancel::Requested);
-    assert_eq!(queue.cancel(running), FileOperationCancel::Ignored);
-    assert_eq!(queue.cancel(queued), FileOperationCancel::Ignored);
+    assert!(queue
+        .tasks()
+        .iter()
+        .all(|task| task.status == FileOperationStatus::Running));
+    let mut launched = std::iter::from_fn(|| queue.poll_driver_launch())
+        .map(|launch| launch.id)
+        .collect::<Vec<_>>();
+    launched.sort_unstable();
+    let mut all = queue.tasks().iter().map(|task| task.id).collect::<Vec<_>>();
+    all.sort_unstable();
+    assert_eq!(launched, all);
+    for copy in [first_copy, second_copy] {
+        let stored_id = queue
+            .tasks()
+            .iter()
+            .find(|task| task.id == copy)
+            .unwrap()
+            .stored_id
+            .unwrap();
+        // 各自拿着自己的运行锁。
+        assert!(store
+            .try_acquire_recoverable_task_runner(stored_id)
+            .unwrap()
+            .is_none());
+    }
 }
 
 /// 日志写不进去而中断的复制：界面上是失败，库里留着等下次启动接着做；清除它才删记录。
@@ -738,16 +782,17 @@ fn pending_recoverable_cancel_uses_recovery_runner() {
     let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     let mut queue = FileOperationQueue::new();
     attach_store(&mut queue, store.clone());
-    enqueue_persisted(&mut queue, sample_operation());
-    let transfer_id = enqueue_persisted(&mut queue, sample_transfer_operation());
-    let transfer_id_stored = queue.tasks()[1].stored_id.unwrap();
-    assert_eq!(queue.tasks()[1].status, FileOperationStatus::Pending);
+    // 日志还没写好就取消：日志写好后由驱动把它收敛到取消，不直接算取消。
+    let transfer_id = queued_task_id(queue.enqueue(sample_transfer_operation()));
+    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Pending);
 
     queue.cancel(transfer_id);
     assert_persisted(&mut queue);
+    let transfer_id_stored = queue.tasks()[0].stored_id.unwrap();
 
-    assert_eq!(queue.tasks()[1].status, FileOperationStatus::Canceling);
-    assert!(queue.tasks()[1].cancel.is_cancelled());
+    assert_eq!(queue.tasks()[0].status, FileOperationStatus::Canceling);
+    assert!(queue.tasks()[0].cancel.is_cancelled());
+    assert_eq!(queue.poll_driver_launch().unwrap().id, transfer_id);
     assert_eq!(
         store.read_task(transfer_id_stored).unwrap().unwrap().status,
         StoredTaskStatus::Canceling
@@ -1047,9 +1092,13 @@ fn completed_warning_keeps_completed_status_and_marks_the_task_for_attention() {
 
 #[test]
 fn pending_and_terminal_tasks_reject_completion_messages() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = TaskQueueStore::new(directory.path().join("state.sqlite")).unwrap();
     let mut queue = FileOperationQueue::new();
+    attach_store(&mut queue, store);
     queue.enqueue(sample_operation());
-    queue.enqueue(sample_operation());
+    // 日志还没写好的复制停在 Pending。
+    queue.enqueue(sample_transfer_operation());
     let running_task_id = queue.tasks()[0].id;
     let pending_task_id = queue.tasks()[1].id;
 
@@ -1256,4 +1305,29 @@ fn commands_are_never_recorded() {
     };
     assert!(!operation.uses_recovery_journal());
     assert!(recovery_record(&operation).is_none());
+}
+
+/// 圆钮看的是全部在做的任务：进度取有比例的平均，全都停着才算暂停。
+#[test]
+fn the_indicator_sums_up_every_active_task() {
+    let mut queue = FileOperationQueue::new();
+    let first = queued_task_id(queue.enqueue(sample_operation()));
+    let second = queued_task_id(queue.enqueue(sample_operation()));
+    let third = queued_task_id(queue.enqueue(sample_operation()));
+    let bytes = |completed_bytes| FileOperationProgressUpdate::Bytes {
+        completed_bytes,
+        total_bytes: 100,
+        completed_items: 0,
+        total_items: None,
+    };
+    queue.update_progress(first, bytes(20), Vec::new());
+    queue.update_progress(second, bytes(60), Vec::new());
+    assert_eq!(queue.indicator_progress(), Some(0.4));
+
+    for task in [first, second] {
+        queue.pause(task);
+    }
+    assert!(!queue.active_work_is_paused(), "the third one still runs");
+    queue.pause(third);
+    assert!(queue.active_work_is_paused());
 }

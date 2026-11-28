@@ -26,12 +26,13 @@ impl FileBrowser {
         shortage: SpaceShortage,
     ) -> Task<Message> {
         self.operation_queue.pause(task_id);
-        self.space_shortage = Some(SpaceShortagePrompt { task_id, shortage });
+        self.space_shortage
+            .push_back(SpaceShortagePrompt { task_id, shortage });
         self.continue_file_operation_persistence()
     }
 
     pub(super) fn answer_space_shortage(&mut self, answer: SpaceShortageAnswer) -> Task<Message> {
-        let Some(prompt) = self.space_shortage.take() else {
+        let Some(prompt) = self.space_shortage.pop_front() else {
             return Task::none();
         };
         match answer {
@@ -39,19 +40,20 @@ impl FileBrowser {
                 self.operation_queue.resume(prompt.task_id);
                 self.continue_file_operation_persistence()
             }
-            SpaceShortageAnswer::Cancel => self.cancel_file_operation(prompt.task_id),
+            SpaceShortageAnswer::Cancel => {
+                self.operation_queue.cancel(prompt.task_id);
+                Task::batch([
+                    self.continue_file_operation_persistence(),
+                    self.launch_ready_driver(),
+                ])
+            }
         }
     }
 
-    /// 任务在别处结束了（任务面板里取消等）：框跟着关。
+    /// 任务在别处结束了（任务面板里取消等）：它的框跟着去掉。
     pub(super) fn close_space_shortage_of(&mut self, task_id: u64) {
-        if self
-            .space_shortage
-            .as_ref()
-            .is_some_and(|prompt| prompt.task_id == task_id)
-        {
-            self.space_shortage = None;
-        }
+        self.space_shortage
+            .retain(|prompt| prompt.task_id != task_id);
     }
 }
 

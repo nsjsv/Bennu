@@ -358,7 +358,7 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
-    } else if let Some(prompt) = &browser.space_shortage {
+    } else if let Some(prompt) = browser.space_shortage.front() {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
             element: space_shortage_panel(prompt),

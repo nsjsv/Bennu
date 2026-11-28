@@ -383,14 +383,14 @@ fn queue_indicator_ring(
     if let Some(fraction) = queue.indicator_progress() {
         return QueueIndicatorRing::Determinate {
             fraction,
-            tone: if queue.is_active_paused() {
+            tone: if queue.active_work_is_paused() {
                 QueueIndicatorTone::Paused
             } else {
                 QueueIndicatorTone::Active
             },
         };
     }
-    if queue.is_active_paused() {
+    if queue.active_work_is_paused() {
         return QueueIndicatorRing::PausedIndeterminate;
     }
     // 文件任务没有确定进度时，进度环跟着 LocalSend 收发走。
@@ -420,7 +420,7 @@ fn queue_indicator_badge(
         QueueIndicatorBadge::Error
     } else if queue.has_unread_warning_task() {
         QueueIndicatorBadge::Warning
-    } else if queue.is_active_paused() {
+    } else if queue.active_work_is_paused() {
         QueueIndicatorBadge::Paused
     } else {
         QueueIndicatorBadge::Hidden
@@ -515,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn task_panel_displays_newest_first_without_changing_fifo_runner() {
+    fn task_panel_displays_newest_first() {
         let mut queue = FileOperationQueue::new();
         let first_id = queued_task_id(queue.enqueue(
             file_operations::QueuedFileOperation::CreateDirectory {
@@ -533,7 +533,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(displayed_ids, vec![second_id, first_id]);
-        assert_eq!(queue.active_subscription().unwrap().id, first_id);
     }
 
     #[test]

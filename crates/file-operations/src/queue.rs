@@ -417,17 +417,6 @@ pub enum FileOperationEnqueueOutcome {
     Rejected { error: String },
 }
 
-/// 取消之后由谁报任务结束。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileOperationCancel {
-    /// 还没开始就取消了，不会有驱动再报：调用方自己报结束（什么都没做）。
-    EndedBeforeStart,
-    /// 交给驱动收敛，结束照常从驱动来。
-    Requested,
-    /// 已经在取消或已经结束，什么都没变。
-    Ignored,
-}
-
 pub struct FileOperationTask {
     pub id: u64,
     pub operation: QueuedFileOperation,
@@ -468,6 +457,16 @@ impl FileOperationTask {
             ) => tr!("Preparing · %1 scanned", scanned_items),
             _ => self.status.label(),
         }
+    }
+
+    /// 有驱动在做或在等的任务（运行、暂停、取消中）。
+    fn is_active(&self) -> bool {
+        matches!(
+            self.status,
+            FileOperationStatus::Running
+                | FileOperationStatus::Paused
+                | FileOperationStatus::Canceling
+        )
     }
 
     fn is_running(&self) -> bool {
@@ -559,8 +558,6 @@ impl FileOperationQueue {
                 combine_storage_errors(storage_error, self.restore_stored_task(stored_task));
         }
         drop(restore_coordinator);
-
-        self.start_next();
         storage_error
     }
 
@@ -643,20 +640,25 @@ impl FileOperationQueue {
             driver_running: false,
         });
 
-        if let (Some(operation), Some(store)) = (recovery_record, self.store.clone()) {
-            self.queue_persistence_action(FileOperationPersistenceAction::Insert {
-                ui_task_id: id,
-                store,
-                operation,
-            });
+        match (recovery_record, self.store.clone()) {
+            // 可恢复任务等日志写好（回执里）再开始。
+            (Some(operation), Some(store)) => {
+                self.queue_persistence_action(FileOperationPersistenceAction::Insert {
+                    ui_task_id: id,
+                    store,
+                    operation,
+                });
+            }
+            _ => self.start(self.tasks.len() - 1),
         }
-        self.start_next();
 
         // 写库结果经 accept_persistence_outcome 的回执返回:初始写库失败时
         // 可恢复任务在那里被移除并报告 rejected_task_id。
         FileOperationEnqueueOutcome::Queued { task_id: id }
     }
 
+    /// 测试用：第一个活跃任务的驱动句柄（正式版经 `poll_driver_launch` 签发）。
+    #[cfg(any(test, feature = "test-support"))]
     pub fn active_subscription(&self) -> Option<RunningFileOperation> {
         self.tasks
             .iter()
@@ -845,22 +847,6 @@ impl FileOperationQueue {
         id: u64,
         outcome: FileOperationFinish,
     ) -> Option<FileOperationTerminalStatus> {
-        let terminal_status = self.finish_without_advancing_queue(id, outcome);
-        self.start_next();
-        terminal_status
-    }
-
-    /// 关机期间不再启动下一个任务;终态写库完成后由回执的
-    /// `persisted_recoverable_terminal_stored_id` 推进关机流程。
-    pub fn finish_for_application_shutdown(&mut self, id: u64, outcome: FileOperationFinish) {
-        self.finish_without_advancing_queue(id, outcome);
-    }
-
-    fn finish_without_advancing_queue(
-        &mut self,
-        id: u64,
-        outcome: FileOperationFinish,
-    ) -> Option<FileOperationTerminalStatus> {
         let position = self.tasks.iter().position(|task| task.id == id)?;
         if !matches!(
             self.tasks[position].status,
@@ -998,41 +984,29 @@ impl FileOperationQueue {
         self.queue_task_status(position);
     }
 
-    pub fn cancel(&mut self, id: u64) -> FileOperationCancel {
+    pub fn cancel(&mut self, id: u64) {
         let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
-            return FileOperationCancel::Ignored;
+            return;
         };
         let is_read = self.is_panel_open;
         let task = &mut self.tasks[position];
-        let cancel = match task.status {
-            // 可恢复的复制、移动要由驱动把日志收敛到取消，即使还没开始。
-            FileOperationStatus::Pending if task.operation.uses_recovery_journal() => {
+        match task.status {
+            // 只有可恢复任务会停在 Pending（等日志写好）：取消也要由驱动把日志收敛到取消。
+            FileOperationStatus::Pending
+            | FileOperationStatus::Running
+            | FileOperationStatus::Paused => {
                 task.cancel.cancel();
                 let _ = task.run_state_sender.send(FileOperationRunState::Running);
                 task.status = FileOperationStatus::Canceling;
                 task.error = None;
-                FileOperationCancel::Requested
-            }
-            FileOperationStatus::Pending => {
-                task.status = FileOperationStatus::Canceled;
-                task.error = None;
-                FileOperationCancel::EndedBeforeStart
-            }
-            FileOperationStatus::Running | FileOperationStatus::Paused => {
-                task.cancel.cancel();
-                let _ = task.run_state_sender.send(FileOperationRunState::Running);
-                task.status = FileOperationStatus::Canceling;
-                FileOperationCancel::Requested
             }
             FileOperationStatus::Canceling
             | FileOperationStatus::Failed
             | FileOperationStatus::Completed
-            | FileOperationStatus::Canceled => return FileOperationCancel::Ignored,
-        };
+            | FileOperationStatus::Canceled => return,
+        }
         task.is_read = is_read;
         self.queue_task_status(position);
-        self.start_next();
-        cancel
     }
 
     pub fn begin_application_shutdown(&mut self) -> FileOperationShutdownDisposition {
@@ -1117,21 +1091,14 @@ impl FileOperationQueue {
         self.tasks.len()
     }
 
-    pub fn is_active_paused(&self) -> bool {
-        self.tasks
-            .iter()
-            .any(|task| task.status == FileOperationStatus::Paused)
+    /// 有任务在做、而且全都停着（暂停）：圆钮这时显示暂停。只要还有一个在跑就不算。
+    pub fn active_work_is_paused(&self) -> bool {
+        let mut active = self.tasks.iter().filter(|task| task.is_active()).peekable();
+        active.peek().is_some() && active.all(|task| task.status == FileOperationStatus::Paused)
     }
 
     pub fn has_active_task(&self) -> bool {
-        self.tasks.iter().any(|task| {
-            matches!(
-                task.status,
-                FileOperationStatus::Running
-                    | FileOperationStatus::Paused
-                    | FileOperationStatus::Canceling
-            )
-        })
+        self.tasks.iter().any(FileOperationTask::is_active)
     }
 
     pub fn has_active_indeterminate_progress(&self) -> bool {
@@ -1143,18 +1110,17 @@ impl FileOperationQueue {
         })
     }
 
+    /// 圆钮的进度：在做的任务里有比例的取平均（任务同时跑）；一个都没有比例时为 `None`。
     pub fn indicator_progress(&self) -> Option<f32> {
-        self.tasks
+        let fractions = self
+            .tasks
             .iter()
-            .find(|task| {
-                matches!(
-                    task.status,
-                    FileOperationStatus::Running
-                        | FileOperationStatus::Paused
-                        | FileOperationStatus::Canceling
-                )
-            })
-            .and_then(|task| task.progress.fraction())
+            .filter(|task| task.is_active())
+            .filter_map(|task| task.progress.fraction());
+        let (sum, count) = fractions.fold((0.0, 0_u16), |(sum, count), fraction| {
+            (sum + fraction, count.saturating_add(1))
+        });
+        (count > 0).then(|| sum / f32::from(count))
     }
 }
 

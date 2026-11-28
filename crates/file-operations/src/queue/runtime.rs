@@ -12,35 +12,21 @@ pub struct FileOperationPersistenceAcceptance {
 }
 
 impl FileOperationQueue {
-    pub(super) fn start_next(&mut self) {
-        if self.active_subscription().is_some() {
-            return;
-        }
-        if let Some(position) = self
-            .tasks
-            .iter()
-            .find(|task| {
-                task.status == FileOperationStatus::Pending
-                    && (!task.operation.uses_recovery_journal() || task.stored_id.is_some())
-            })
-            .map(|task| task.id)
-            .and_then(|id| self.tasks.iter().position(|task| task.id == id))
-        {
-            let task = &mut self.tasks[position];
-            task.status = FileOperationStatus::Running;
-            task.execution_phase =
-                Some(FileOperationExecutionPhase::Preparing { scanned_items: 0 });
-            task.progress = FileOperationProgress::pending();
-            task.completion_warning = None;
-            task.error = None;
-            task.driver_running = false;
-            let _ = task.run_state_sender.send(FileOperationRunState::Running);
-            self.queue_task_state(
-                position,
-                StoredTaskStatus::Running,
-                TaskStatePersistence::Update,
-            );
-        }
+    /// 任务一就绪就开始（瞬时任务入队时、可恢复任务日志写好时、恢复出来时）：任务之间不排队。
+    pub(super) fn start(&mut self, position: usize) {
+        let task = &mut self.tasks[position];
+        task.status = FileOperationStatus::Running;
+        task.execution_phase = Some(FileOperationExecutionPhase::Preparing { scanned_items: 0 });
+        task.progress = FileOperationProgress::pending();
+        task.completion_warning = None;
+        task.error = None;
+        task.driver_running = false;
+        let _ = task.run_state_sender.send(FileOperationRunState::Running);
+        self.queue_task_state(
+            position,
+            StoredTaskStatus::Running,
+            TaskStatePersistence::Update,
+        );
     }
 
     pub(super) fn restore_stored_task(&mut self, stored_task: StoredTask) -> Option<String> {
@@ -119,7 +105,11 @@ impl FileOperationQueue {
             accepted_direct_move_revisions: HashMap::new(),
             driver_running: false,
         });
-        self.queue_task_status(self.tasks.len() - 1);
+        let position = self.tasks.len() - 1;
+        match task_status {
+            FileOperationStatus::Pending => self.start(position),
+            _ => self.queue_task_status(position),
+        }
         None
     }
 
@@ -201,7 +191,6 @@ impl FileOperationQueue {
                         // 没有持久日志就不能承诺崩溃恢复:任务直接移除(fail-closed),
                         // 错误经回执交给调用方显示。
                         self.tasks.remove(position);
-                        self.start_next();
                     }
                 }
             },
@@ -286,7 +275,7 @@ impl FileOperationQueue {
         }
         // 日志写好之前任务不会开始：这时只可能还在等（Pending）或已被取消（Canceling）。
         match self.tasks[position].status {
-            FileOperationStatus::Pending => self.start_next(),
+            FileOperationStatus::Pending => self.start(position),
             _ => self.queue_task_status(position),
         }
         None

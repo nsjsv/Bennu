@@ -641,7 +641,7 @@ impl FileBrowser {
         }
 
         // 关掉「空间不够」框等于取消那个任务：它还停着等回答。
-        if self.space_shortage.is_some() {
+        if !self.space_shortage.is_empty() {
             return Some(
                 self.answer_space_shortage(crate::app::space_shortage::SpaceShortageAnswer::Cancel),
             );

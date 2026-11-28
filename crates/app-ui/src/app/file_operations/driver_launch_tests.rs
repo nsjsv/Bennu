@@ -1,5 +1,5 @@
 // 驱动者签发不变量：任何让任务进入 Running/Canceling 的队列转换，
-// 都在同一次处理里把驱动者交出去，而不是等某个统一出口来轮询。
+// 都在同一次处理里把驱动者交出去（可能好几个），而不是等某个统一出口来轮询。
 use std::path::PathBuf;
 
 use iced::futures::StreamExt;
@@ -7,7 +7,6 @@ use iced::futures::StreamExt;
 use super::*;
 use crate::config;
 use file_operations::test_persistence::attach_store;
-use file_operations::FileOperationOutcome;
 use file_operations::FileOperationStatus;
 
 fn create_directory() -> QueuedFileOperation {
@@ -36,26 +35,18 @@ fn enqueue_launches_the_driver_in_the_same_transition() {
     assert_active_tasks_have_drivers(&mut browser);
 }
 
+/// 任务同时跑：前一个还在跑，后入队的也立刻开始、立刻有驱动。
 #[test]
-fn finishing_the_active_task_launches_the_next_one() {
+fn enqueueing_while_another_task_runs_launches_it_right_away() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     drop(browser.enqueue_file_operation(create_directory()));
     drop(browser.enqueue_file_operation(create_directory()));
-    let first = browser.operation_queue.tasks()[0].id;
-    assert_eq!(
-        browser.operation_queue.tasks()[1].status,
-        FileOperationStatus::Pending
-    );
 
-    drop(browser.update(Message::FileOperationFinished(
-        first,
-        FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
-    )));
-
-    assert_eq!(
-        browser.operation_queue.tasks()[1].status,
-        FileOperationStatus::Running
-    );
+    assert!(browser
+        .operation_queue
+        .tasks()
+        .iter()
+        .all(|task| task.status == FileOperationStatus::Running));
     assert_active_tasks_have_drivers(&mut browser);
 }
 

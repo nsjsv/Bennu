@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use file_core::{validate_entry_name, EntryNameKind, ResolvedEntryChange};
 use file_operations::{
-    path_after_completed_migrations, CompletedPathMigration, FileOperationCancel,
-    FileOperationCompletion, FileOperationOutcome, RenameRejection,
+    path_after_completed_migrations, CompletedPathMigration, FileOperationCompletion,
+    FileOperationOutcome, RenameRejection,
 };
 
 use super::global_error::GlobalErrorSource;
@@ -493,29 +493,14 @@ impl FileBrowser {
             .unwrap_or_else(Task::none)
     }
 
-    /// 任务面板、空间不够的询问里的取消。还没开始的任务没有驱动会报结束，在这里报。
-    pub(super) fn cancel_file_operation(&mut self, task_id: u64) -> Task<Message> {
-        let ended = match self.operation_queue.cancel(task_id) {
-            FileOperationCancel::EndedBeforeStart => {
-                self.accept_task_end(task_id, TaskEnd::Canceled(&FileOperationOutcome::NoHistory))
-            }
-            FileOperationCancel::Requested | FileOperationCancel::Ignored => Task::none(),
-        };
-        Task::batch([
-            ended,
-            self.continue_file_operation_persistence(),
-            self.launch_ready_driver(),
-        ])
-    }
-
     /// 队列状态转换后签发驱动者(Task::stream)。凡是能让任务进入
     /// Running/Canceling 的入口（入队、终结、取消、写库回执、
-    /// 别的进程放手的任务、启动恢复）都在转换当处调用；无待签发任务时为空操作。
+    /// 别的进程放手的任务、启动恢复）都在转换当处调用；任务同时跑，一次可能有好几个要签发。
     pub(super) fn launch_ready_driver(&mut self) -> Task<Message> {
-        self.operation_queue
-            .poll_driver_launch()
-            .map(file_operation_driver_task)
-            .unwrap_or_else(Task::none)
+        Task::batch(
+            std::iter::from_fn(|| self.operation_queue.poll_driver_launch())
+                .map(file_operation_driver_task),
+        )
     }
 
     fn migrate_paths_after_file_operation(

@@ -227,7 +227,13 @@ impl FileBrowser {
                 self.operation_queue.toggle_pause(task_id);
                 self.continue_file_operation_persistence()
             }
-            Message::FileOperationCancelRequested(task_id) => self.cancel_file_operation(task_id),
+            Message::FileOperationCancelRequested(task_id) => {
+                self.operation_queue.cancel(task_id);
+                Task::batch([
+                    self.continue_file_operation_persistence(),
+                    self.launch_ready_driver(),
+                ])
+            }
             Message::FileOperationDetailsCopyRequested(task_id) => self
                 .operation_queue
                 .tasks()

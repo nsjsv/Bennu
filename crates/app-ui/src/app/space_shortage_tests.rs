@@ -53,10 +53,10 @@ fn a_shortage_pauses_the_task_and_asks() {
     assert_eq!(status(&browser, task_id), FileOperationStatus::Paused);
     assert_eq!(
         browser.space_shortage,
-        Some(SpaceShortagePrompt {
+        [SpaceShortagePrompt {
             task_id,
             shortage: shortage()
-        })
+        }]
     );
 }
 
@@ -68,7 +68,7 @@ fn retry_lets_the_task_run_again() {
     drop(browser.update(Message::SpaceShortageAnswered(SpaceShortageAnswer::Retry)));
 
     assert_eq!(status(&browser, task_id), FileOperationStatus::Running);
-    assert!(browser.space_shortage.is_none());
+    assert!(browser.space_shortage.is_empty());
 }
 
 #[test]
@@ -77,13 +77,13 @@ fn cancel_and_closing_the_dialog_both_cancel_the_task() {
     report_shortage(&mut browser, task_id);
     drop(browser.update(Message::SpaceShortageAnswered(SpaceShortageAnswer::Cancel)));
     assert_eq!(status(&browser, task_id), FileOperationStatus::Canceling);
-    assert!(browser.space_shortage.is_none());
+    assert!(browser.space_shortage.is_empty());
 
     let (mut browser, task_id) = browser_with_running_task();
     report_shortage(&mut browser, task_id);
     drop(browser.update(Message::DismissFloating));
     assert_eq!(status(&browser, task_id), FileOperationStatus::Canceling);
-    assert!(browser.space_shortage.is_none());
+    assert!(browser.space_shortage.is_empty());
 }
 
 #[test]
@@ -96,5 +96,31 @@ fn the_dialog_closes_when_its_task_ends_elsewhere() {
         file_operations::FileOperationCompletion::from_result(Err("Cancelled".to_owned())),
     ));
 
-    assert!(browser.space_shortage.is_none());
+    assert!(browser.space_shortage.is_empty());
+}
+
+/// 两个同时跑的任务都放不下：一个一个问，先问的先答；后问的不会把先问的盖掉。
+#[test]
+fn two_shortages_are_asked_one_after_the_other() {
+    let (mut browser, first) = browser_with_running_task();
+    let second = queued_task_id(
+        browser
+            .operation_queue
+            .enqueue(QueuedFileOperation::Rename {
+                path: PathBuf::from("/tmp/c"),
+                new_name: "d".into(),
+            }),
+    );
+    report_shortage(&mut browser, first);
+    report_shortage(&mut browser, second);
+    assert_eq!(browser.space_shortage.front().unwrap().task_id, first);
+
+    drop(browser.update(Message::SpaceShortageAnswered(SpaceShortageAnswer::Retry)));
+    assert_eq!(status(&browser, first), FileOperationStatus::Running);
+    assert_eq!(status(&browser, second), FileOperationStatus::Paused);
+    assert_eq!(browser.space_shortage.front().unwrap().task_id, second);
+
+    drop(browser.update(Message::SpaceShortageAnswered(SpaceShortageAnswer::Cancel)));
+    assert_eq!(status(&browser, second), FileOperationStatus::Canceling);
+    assert!(browser.space_shortage.is_empty());
 }

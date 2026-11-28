@@ -13,6 +13,7 @@ mod driver_adoption;
 mod failure_settlement;
 mod segments;
 mod space_shortage;
+mod parallel_tasks;
 mod start_latency_harness;
 
 fn task_queue_transfer_journal(

@@ -107,7 +107,6 @@ impl FileOperationQueue {
                 }
             }
         }
-        self.start_next();
         errors
     }
 
@@ -126,9 +125,7 @@ impl FileOperationQueue {
             Ok(stored_task) => stored_task?,
             Err(error) => return Some(storage_error(error)),
         };
-        let error = self.restore_stored_task(stored_task);
-        self.start_next();
-        error
+        self.restore_stored_task(stored_task)
     }
 
     pub(super) fn wait_for_foreign_task(&mut self, stored_task_id: u64) {

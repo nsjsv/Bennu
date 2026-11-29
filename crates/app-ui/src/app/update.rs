@@ -45,7 +45,8 @@ impl FileBrowser {
             .preview_engine
             .preview_surface_resized(self.preview_surface_viewport())
             .map(Message::Preview);
-        let entry_tags_command = self.start_entry_tag_reads();
+        let entry_tags_command = self.start_entry_attribute_reads();
+        let folder_styles_command = self.start_folder_style_reads();
         let git_status_command = self.sync_git_status();
         Task::batch([
             command,
@@ -53,6 +54,7 @@ impl FileBrowser {
             fullscreen_command,
             preview_surface_command,
             entry_tags_command,
+            folder_styles_command,
             git_status_command,
         ])
     }
@@ -232,7 +234,12 @@ impl FileBrowser {
                 Task::none()
             }
             Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),
-            Message::EntryTagsFound => Task::none(),
+            // 读到了封面的文件夹要排上缩略图（排的时候按条目算请求，这时才算得出封面的）。
+            Message::EntryAttributesFound => self.schedule_thumbnail_refresh(),
+            Message::FolderStylesRead(read) => {
+                self.folder_styles.accept(read);
+                Task::none()
+            }
             Message::GitStatus(message) => self.handle_git_status_message(message),
             Message::Tags(message) => self.handle_tag_message(message),
             Message::BrowserViewModeSelected(pane_id, view_mode) => {

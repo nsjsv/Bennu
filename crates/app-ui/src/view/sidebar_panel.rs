@@ -258,7 +258,26 @@ fn sidebar_location_item_content<'a>(
     let is_favorite = favorite_index.is_some();
     let label = location.display_label();
 
-    let item_container = container(sidebar_label(location_icon_symbol(location), &label, tone))
+    // 收藏的文件夹设了样式（颜色、小图标）就画成那样的文件夹。
+    let label_row = match browser
+        .folder_styles
+        .get(&location.path)
+        .filter(|_| location.kind.is_user_favorite())
+    {
+        Some(style) => row![
+            crate::folder_looks::styled_folder_icon(
+                style,
+                sidebar_icon_tone(tone),
+                MENU_ICON_SIZE,
+                1.0
+            ),
+            ellipsized_with_full_text(label.to_owned(), BODY_SIZE)
+        ]
+        .spacing(SIDEBAR_LABEL_SPACING)
+        .align_y(Alignment::Center),
+        None => sidebar_label(location_icon_symbol(location), &label, tone),
+    };
+    let item_container = container(label_row)
         .padding([0.0, SIDEBAR_ROW_PADDING_X])
         .height(Length::Fixed(SIDEBAR_ROW_HEIGHT))
         .align_y(Vertical::Center)
@@ -779,6 +798,13 @@ impl SidebarPresentation {
 /// 侧栏一行放不下的名字、说明：中间省略，鼠标停一会儿显示全文。
 fn ellipsized_with_full_text(content: String, size: f32) -> Element<'static, Message> {
     measured_middle_ellipsized_text_with_hint(content.clone(), size, full_name_bubble(content))
+}
+
+fn sidebar_icon_tone(tone: IconTone) -> crate::file_entry_view::FileEntryIconTone {
+    match tone {
+        IconTone::Selected => crate::file_entry_view::FileEntryIconTone::Selected,
+        _ => crate::file_entry_view::FileEntryIconTone::Normal,
+    }
 }
 
 fn sidebar_label(icon: IconSymbol, label: &str, tone: IconTone) -> Row<'static, Message> {

@@ -327,6 +327,11 @@ fn read_file_properties(
         default_application_for: None,
         media: None,
     };
+    let folder_style = if file_kind_for_metadata(&metadata) == FileKind::Directory {
+        file_core::read_folder_style(&path)
+    } else {
+        Ok(file_core::FolderStyle::default())
+    };
     let details = match file_kind_for_metadata(&metadata) {
         FileKind::File => {
             let types = MimeDatabase::system();
@@ -377,6 +382,7 @@ fn read_file_properties(
             volume,
             permissions: metadata_properties_permissions(&metadata, metadata.is_symlink()),
             tags: file_core::read_tags(&path),
+            folder_style,
         },
         lookups,
     ))

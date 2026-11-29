@@ -349,6 +349,7 @@ fn browser_with_loaded_properties(
         load_generation: generation,
         load_cancel: CancellationToken::new(),
         unsettled_changes: None,
+        folder_style_failure: None,
     });
     browser.properties_load_generation = generation;
     browser
@@ -408,6 +409,7 @@ fn snapshot(path: PathBuf, details: FilePropertiesKindDetails) -> FileProperties
         volume: Err("not measured".to_owned()),
         permissions: Some(FilePropertiesPermissions::from_mode(0o755)),
         tags: Ok(Vec::new()),
+        folder_style: Ok(file_core::FolderStyle::default()),
     }
 }
 
@@ -706,4 +708,36 @@ fn the_refresh_key_in_the_properties_window_reads_them_again() {
     ));
 
     assert_ne!(browser.properties.as_ref().unwrap().load_generation, 1);
+}
+
+/// 改了样式：写完的结果换进属性窗口里那个文件夹；改不了的原因留着显示，别的请求（换了目标、重读过）
+/// 的迟到结果不理。
+#[test]
+fn a_written_folder_style_shows_in_the_properties_and_failures_are_explained() {
+    let path = PathBuf::from("/workspace/album");
+    let mut browser = browser_with_loaded_directory_properties(path.clone(), 4);
+    let blue = file_core::FolderStyle {
+        color: Some(file_core::TagColor::Blue),
+        ..file_core::FolderStyle::default()
+    };
+    let report = file_core::FolderStyleChangeReport {
+        changed: vec![(path.clone(), blue.clone())],
+        failed: Vec::new(),
+    };
+
+    let _ = browser.accept_properties_folder_style(properties_request(path.clone(), 3), report.clone());
+    assert!(loaded_single_snapshot(&browser).folder_style.as_ref().unwrap().is_default());
+
+    let _ = browser.accept_properties_folder_style(properties_request(path.clone(), 4), report);
+    assert_eq!(loaded_single_snapshot(&browser).folder_style.as_ref().unwrap(), &blue);
+
+    let failed = file_core::FolderStyleChangeReport {
+        changed: Vec::new(),
+        failed: vec![(path.clone(), file_core::AttributeAccessError::Unsupported)],
+    };
+    let _ = browser.accept_properties_folder_style(properties_request(path, 4), failed);
+    assert_eq!(
+        browser.properties.as_ref().unwrap().folder_style_failure.as_deref(),
+        Some("This location can't store a folder style")
+    );
 }

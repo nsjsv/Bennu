@@ -67,6 +67,11 @@ impl FileBrowser {
                 self.accept_file_properties_enclosed_permissions(request, outcome)
             }
             FilePropertiesMessage::Requested(path) => self.open_file_properties(path),
+            FilePropertiesMessage::FolderStyleEdited(edit) => self.edit_properties_folder_style(edit),
+            FilePropertiesMessage::FolderCoverRequested => self.request_properties_folder_cover(),
+            FilePropertiesMessage::FolderStyleWritten(request, report) => {
+                self.accept_properties_folder_style(request, report)
+            }
             FilePropertiesMessage::RefreshRequested => self.refresh_file_properties(),
             FilePropertiesMessage::DiskChanged(change) => {
                 self.accept_file_properties_disk_change(&change)
@@ -530,6 +535,10 @@ fn current_file_properties_request(properties: &FilePropertiesState) -> FileProp
         generation: properties.load_generation,
     }
 }
+
+#[path = "properties/folder_style.rs"]
+mod folder_style;
+pub(crate) use folder_style::folder_style_error_text;
 
 #[cfg(test)]
 #[path = "properties_tests.rs"]

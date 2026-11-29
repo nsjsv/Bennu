@@ -254,24 +254,8 @@ fn failures_are_reported_per_file_with_their_reason() {
         &[TagEdit::Add(gray("a"))],
     );
 
-    assert_eq!(report.failed, vec![(missing, TagAccessError::Missing)]);
+    assert_eq!(report.failed, vec![(missing, AttributeAccessError::Missing)]);
     assert_eq!(report.changed.len(), 1);
-}
-
-#[test]
-fn file_systems_without_user_attributes_are_named_as_such() {
-    for (errno, expected) in [
-        (libc::ENOTSUP, TagAccessError::Unsupported),
-        (libc::EACCES, TagAccessError::PermissionDenied),
-        (libc::EROFS, TagAccessError::PermissionDenied),
-        (libc::E2BIG, TagAccessError::TooLarge),
-        (libc::ENOSPC, TagAccessError::TooLarge),
-    ] {
-        assert_eq!(
-            TagAccessError::from_io(&io::Error::from_raw_os_error(errno)),
-            expected
-        );
-    }
 }
 
 mod entries {
@@ -279,7 +263,7 @@ mod entries {
 
     use super::*;
     use crate::directory_metadata::DiscoveredDirectoryEntry;
-    use crate::entry::{read_entry_tags, FileKind};
+    use crate::entry::{read_entry_attributes, FileKind};
 
     fn discovered(path: &Path) -> DiscoveredDirectoryEntry {
         DiscoveredDirectoryEntry::new(
@@ -291,10 +275,92 @@ mod entries {
         )
     }
 
+    fn discovered_folder(path: &Path) -> DiscoveredDirectoryEntry {
+        DiscoveredDirectoryEntry::new(
+            path.to_path_buf(),
+            OsString::from(path.file_name().unwrap()),
+            FileKind::Directory,
+            false,
+            false,
+        )
+    }
+
+    /// 文件夹的样式和标签同一趟读；文件不读样式（也就没有）。
+    #[test]
+    fn folders_read_their_style_in_the_same_pass_as_tags() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder_path = directory.path().join("music");
+        fs::create_dir(&folder_path).unwrap();
+        let file_path = directory.path().join("a.txt");
+        fs::write(&file_path, b"x").unwrap();
+        for path in [&folder_path, &file_path] {
+            xattr::set(path, crate::folder_style::FOLDER_STYLE_ATTRIBUTE, b"color\0blue\0").unwrap();
+        }
+        let folder = discovered_folder(&folder_path).display_entry();
+        let file = discovered(&file_path).display_entry();
+        assert_eq!(folder.folder_style(), None);
+
+        read_entry_attributes(&[folder.clone(), file.clone()]);
+
+        assert_eq!(folder.folder_style().unwrap().color, Some(TagColor::Blue));
+        assert!(file.folder_style().unwrap().is_default());
+    }
+
+    /// 封面图在才有封面（带着它的版本）；删了就没有，显示默认图标。
+    #[test]
+    fn a_cover_counts_only_while_the_picture_is_there() {
+        let directory = tempfile::tempdir().unwrap();
+        let picture = directory.path().join("cover.png");
+        fs::write(&picture, b"png bytes").unwrap();
+        let mut value = b"cover\0".to_vec();
+        value.extend_from_slice(picture.as_os_str().as_encoded_bytes());
+        value.push(0);
+        let folders = ["kept", "lost"].map(|name| {
+            let path = directory.path().join(name);
+            fs::create_dir(&path).unwrap();
+            xattr::set(&path, crate::folder_style::FOLDER_STYLE_ATTRIBUTE, &value).unwrap();
+            discovered_folder(&path).display_entry()
+        });
+
+        read_entry_attributes(&folders[..1]);
+        fs::remove_file(&picture).unwrap();
+        read_entry_attributes(&folders[1..]);
+
+        let cover = folders[0].folder_cover().expect("picture was there");
+        assert_eq!((cover.path.as_path(), cover.len), (picture.as_path(), 9));
+        assert_eq!(folders[1].folder_cover(), None);
+        assert_eq!(folders[1].folder_style().unwrap().cover.as_deref(), Some(picture.as_path()));
+    }
+
+    /// 换上已知标签时，还没读过的文件夹不能被当成「没有样式」：整个留着，显示时再读。
+    #[test]
+    fn known_tags_do_not_hide_an_unread_folder_style() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder_path = directory.path().join("work");
+        fs::create_dir(&folder_path).unwrap();
+        xattr::set(&folder_path, crate::folder_style::FOLDER_STYLE_ATTRIBUTE, b"emblem\0code\0").unwrap();
+        let unread = discovered_folder(&folder_path).display_entry();
+
+        let retagged = unread.with_tags(vec![gray("new")]);
+        assert_eq!(retagged.tags(), None);
+        read_entry_attributes(std::slice::from_ref(&retagged));
+        assert_eq!(
+            retagged.folder_style().unwrap().emblem,
+            Some(crate::folder_style::FolderEmblem::Code)
+        );
+
+        let shown_again = retagged.with_tags(vec![gray("newer")]);
+        assert_eq!(names(shown_again.tags().unwrap()), ["newer"]);
+        assert_eq!(
+            shown_again.folder_style().unwrap().emblem,
+            Some(crate::folder_style::FolderEmblem::Code)
+        );
+    }
+
     /// 10 万条的目录里每条都有这个格子：别让它把记录撑大一截。
     #[test]
-    fn the_tags_cell_costs_sixteen_bytes_per_entry() {
-        assert_eq!(std::mem::size_of::<crate::entry_record::TagsCell>(), 16);
+    fn the_attributes_cell_costs_sixteen_bytes_per_entry() {
+        assert_eq!(std::mem::size_of::<crate::entry_record::AttributesCell>(), 16);
     }
 
     #[test]
@@ -308,7 +374,7 @@ mod entries {
         let other_handle = entry.display_entry();
         assert_eq!(shown.tags(), None);
 
-        read_entry_tags(std::slice::from_ref(&shown));
+        read_entry_attributes(std::slice::from_ref(&shown));
 
         assert_eq!(names(other_handle.tags().unwrap()), ["one", "two"]);
     }
@@ -320,7 +386,7 @@ mod entries {
         fs::write(plain.path(), b"x").unwrap();
         let vanished = discovered(&directory.path().join("gone.txt")).display_entry();
 
-        read_entry_tags(&[plain.clone(), vanished.clone()]);
+        read_entry_attributes(&[plain.clone(), vanished.clone()]);
 
         assert_eq!(plain.tags(), Some(&[][..]));
         assert_eq!(vanished.tags(), Some(&[][..]));
@@ -333,7 +399,7 @@ mod entries {
         fs::write(&path, b"x").unwrap();
         xattr::set(&path, TAGS_ATTRIBUTE, b"keep").unwrap();
         let mut entry = discovered(&path).display_entry();
-        read_entry_tags(std::slice::from_ref(&entry));
+        read_entry_attributes(std::slice::from_ref(&entry));
         let original = entry.clone();
 
         entry.relocate(directory.path().join("b.txt"));

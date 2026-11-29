@@ -30,6 +30,8 @@ pub mod scan;
 mod seven_zip_job;
 pub mod seven_zip_password;
 pub mod sort;
+mod extended_attributes;
+pub mod folder_style;
 pub mod tags;
 mod tar_job;
 pub mod text_encoding;
@@ -75,7 +77,7 @@ pub use directory_usage::{
     DirectoryUsage, HiddenEntries, UsageMeasurement, UsageProgress, UsageSnapshot,
 };
 pub use entry::{
-    read_entry_tags, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind,
+    read_entry_attributes, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind,
 };
 pub use entry_naming::{
     entry_name_candidates, entry_name_with_suffix, entry_stem, validate_entry_name,
@@ -121,8 +123,13 @@ pub use sort::{
     compare_entries, compare_names, discovered_sort_is_ready, sort_discovered_entry_indices,
     sort_entries, SortDirection, SortField,
 };
+pub use extended_attributes::AttributeAccessError;
+pub use folder_style::{
+    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderStyle,
+    FolderStyleChangeReport, FolderStyleEdit,
+};
 pub use tags::{
-    apply_tag_edits, change_tags, read_tags, tag_key, Tag, TagAccessError, TagChangeReport,
+    apply_tag_edits, change_tags, read_tags, tag_key, Tag, TagChangeReport,
     TagColor, TagEdit, TagName, TagNameError, TAGS_ATTRIBUTE, TAG_COLORS_ATTRIBUTE,
 };
 pub use transfer_conflict::{

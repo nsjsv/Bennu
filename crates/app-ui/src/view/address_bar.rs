@@ -256,6 +256,11 @@ fn breadcrumb_layer<'a>(
 ) -> Element<'a, Message> {
     let pane_id = pane.id;
     let segments = breadcrumb_segments(address_bar_directory, &browser.home_dir);
+    // 设了样式的文件夹在路径栏里前面带一个小文件夹图标（颜色、小图标）。
+    let styles: Vec<Option<file_core::FolderStyle>> = segments
+        .iter()
+        .map(|segment| browser.folder_styles.get(&segment.target).cloned())
+        .collect();
     let active_drop_target = browser.file_drop_session.as_ref().and_then(|session| {
         match session.hovered_target.as_ref() {
             Some(FileDropTarget::Directory(directory)) => Some(directory.clone()),
@@ -275,6 +280,7 @@ fn breadcrumb_layer<'a>(
         breadcrumb_scrollable(
             pane_id,
             segments.clone(),
+            styles.clone(),
             opacity,
             viewport_size.width,
             active_drop_target.clone(),
@@ -289,6 +295,7 @@ fn breadcrumb_layer<'a>(
 fn breadcrumb_scrollable<'a>(
     pane_id: BrowserPaneId,
     segments: Vec<BreadcrumbSegment>,
+    styles: Vec<Option<file_core::FolderStyle>>,
     opacity: f32,
     viewport_width: f32,
     active_drop_target: Option<PathBuf>,
@@ -298,6 +305,7 @@ fn breadcrumb_scrollable<'a>(
     let breadcrumbs = elastic_breadcrumbs(
         pane_id,
         segments,
+        styles,
         opacity,
         viewport_width,
         active_drop_target,
@@ -323,6 +331,7 @@ fn breadcrumb_scrollable<'a>(
 fn elastic_breadcrumbs<'a>(
     pane_id: BrowserPaneId,
     segments: Vec<BreadcrumbSegment>,
+    styles: Vec<Option<file_core::FolderStyle>>,
     opacity: f32,
     viewport_width: f32,
     active_drop_target: Option<PathBuf>,
@@ -331,7 +340,7 @@ fn elastic_breadcrumbs<'a>(
     let mut children = Vec::with_capacity(segments.len().saturating_mul(2).saturating_sub(1));
     let mut measurements = Vec::with_capacity(segments.len());
 
-    for (index, segment) in segments.into_iter().enumerate() {
+    for (index, (segment, style)) in segments.into_iter().zip(styles).enumerate() {
         if index > 0 {
             children.push(faded_icon(
                 IconSymbol::ChevronRight,
@@ -346,7 +355,22 @@ fn elastic_breadcrumbs<'a>(
                 faded_icon(IconSymbol::House, BREADCRUMB_ICON_SIZE, opacity)
             }
             BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
-                measured_middle_ellipsized_text(display_text.clone(), ADDRESS_TEXT_SIZE)
+                let name = measured_middle_ellipsized_text(display_text.clone(), ADDRESS_TEXT_SIZE);
+                match &style {
+                    Some(style) => iced::widget::row![
+                        crate::folder_looks::styled_folder_icon(
+                            style,
+                            crate::file_entry_view::FileEntryIconTone::Normal,
+                            BREADCRUMB_ICON_SIZE,
+                            opacity,
+                        ),
+                        name
+                    ]
+                    .spacing(4)
+                    .align_y(iced::Alignment::Center)
+                    .into(),
+                    None => name,
+                }
             }
         };
         let target = segment.target;

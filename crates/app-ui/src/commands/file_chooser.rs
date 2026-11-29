@@ -20,11 +20,41 @@ pub(crate) async fn choose_directory(title: String) -> Result<Option<PathBuf>, S
     selected_directory(selected.uris())
 }
 
+/// 门户文件选择器，只列图片；取消返回 `Ok(None)`。
+pub(crate) async fn choose_picture(title: String) -> Result<Option<PathBuf>, String> {
+    let accept_label = tr!("Select");
+    let pictures = ashpd::desktop::file_chooser::FileFilter::new(&tr!("Pictures")).mimetype("image/*");
+    let request = ashpd::desktop::file_chooser::SelectedFiles::open_file()
+        .title(title.as_str())
+        .accept_label(accept_label.as_str())
+        .modal(true)
+        .multiple(false)
+        .filter(pictures)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let selected = match request.response() {
+        Ok(selected) => selected,
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    selected_local_file(selected.uris())
+}
+
 fn selected_directory(uris: &[url::Url]) -> Result<Option<PathBuf>, String> {
     uris.first()
         .map(|uri| {
             uri.to_file_path()
                 .map_err(|_| tr!("the selected location is not a local directory"))
+        })
+        .transpose()
+}
+
+fn selected_local_file(uris: &[url::Url]) -> Result<Option<PathBuf>, String> {
+    uris.first()
+        .map(|uri| {
+            uri.to_file_path()
+                .map_err(|_| tr!("the selected picture is not a local file"))
         })
         .transpose()
 }

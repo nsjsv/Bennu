@@ -2,6 +2,7 @@ use crate::archive_extraction::is_supported_archive_path;
 use crate::directory_metadata::DirectoryMetadataState;
 use crate::entry_record::EntryRecord;
 use crate::media::MediaByName;
+use crate::folder_style::{FolderCover, FolderStyle};
 use crate::tags::Tag;
 use crate::type_family::TypeFamily;
 use std::ffi::{OsStr, OsString};
@@ -307,9 +308,19 @@ impl DirectoryEntry {
         self.record.type_family()
     }
 
-    /// 读到的标签；还没读是 None（见 [`read_entry_tags`]）。
+    /// 读到的标签；还没读是 None（见 [`read_entry_attributes`]）。
     pub fn tags(&self) -> Option<&[Tag]> {
         self.record.tags()
+    }
+
+    /// 文件夹的样式；还没读是 None（见 [`read_entry_attributes`]），不是文件夹的是默认样式。
+    pub fn folder_style(&self) -> Option<&FolderStyle> {
+        self.record.folder_style()
+    }
+
+    /// 文件夹的封面图：设了、并且读样式时图还在才有。
+    pub fn folder_cover(&self) -> Option<&FolderCover> {
+        self.record.folder_cover()
     }
 
     /// 换上已知的标签（刚写进去的、索引给的）。只换自己这个句柄。
@@ -361,10 +372,10 @@ impl fmt::Debug for DirectoryEntry {
     }
 }
 
-/// 给还没读过标签的条目读标签，写进各自的记录（指向同一记录的句柄都看得到）。阻塞：每条一次
-/// `getxattr`，调用方放到阻塞线程里。只该拿显示出来的条目来读。
-pub fn read_entry_tags(entries: &[DirectoryEntry]) {
+/// 给还没读过的条目读扩展属性（标签，文件夹再读样式），写进各自的记录（指向同一记录的句柄都看得到）。
+/// 阻塞：文件一次 `getxattr`、文件夹两次，调用方放到阻塞线程里。只该拿显示出来的条目来读。
+pub fn read_entry_attributes(entries: &[DirectoryEntry]) {
     for entry in entries {
-        entry.record.read_tags();
+        entry.record.read_attributes();
     }
 }

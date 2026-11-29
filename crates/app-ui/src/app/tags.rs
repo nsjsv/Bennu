@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use file_core::{Tag, TagAccessError, TagChangeReport, TagColor, TagEdit, TagName};
+use file_core::{Tag, AttributeAccessError, TagChangeReport, TagColor, TagEdit, TagName};
 use iced::Task;
 
 use super::FileBrowser;
@@ -573,13 +573,13 @@ fn write_tags_command(targets: Vec<PathBuf>, edits: Vec<TagEdit>) -> Task<Messag
     )
 }
 
-pub(crate) fn tag_access_error_text(error: &TagAccessError) -> String {
+pub(crate) fn tag_access_error_text(error: &AttributeAccessError) -> String {
     match error {
-        TagAccessError::Unsupported => tr!("This location can't store tags"),
-        TagAccessError::PermissionDenied => tr!("No permission to change the tags"),
-        TagAccessError::TooLarge => tr!("Too many tags for this file system"),
-        TagAccessError::Missing => tr!("The item no longer exists"),
-        TagAccessError::Other(detail) => detail.clone(),
+        AttributeAccessError::Unsupported => tr!("This location can't store tags"),
+        AttributeAccessError::PermissionDenied => tr!("No permission to change the tags"),
+        AttributeAccessError::TooLarge => tr!("Too many tags for this file system"),
+        AttributeAccessError::Missing => tr!("The item no longer exists"),
+        AttributeAccessError::Other(detail) => detail.clone(),
     }
 }
 

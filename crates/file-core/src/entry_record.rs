@@ -17,6 +17,7 @@ use crate::directory_metadata::{
     DirectoryMetadataUnavailable,
 };
 use crate::media::MediaByName;
+use crate::folder_style::{FolderCover, FolderStyle};
 use crate::tags::Tag;
 use crate::type_family::{name_types, NameTypes, TypeFamily};
 use crate::{DirectoryMetadataAvailability, EntryMetadata, FileKind};
@@ -27,10 +28,31 @@ pub(crate) type FilesystemCell =
     OnceCell<Result<DirectoryFilesystemMetadata, DirectoryMetadataUnavailable>>;
 pub(crate) type IdentityCell =
     OnceCell<Result<DirectoryIdentityNames, DirectoryMetadataUnavailable>>;
-/// 标签格子：空 = 还没读。读到没有标签不分配（大目录里绝大多数文件没有标签），有就装箱，
-/// 让格子只占 16 字节。读不到（存不了标签的盘、没权限）按没有记：显示上两者一样，改标签时另读、
-/// 错误照实报。
-pub(crate) type TagsCell = OnceLock<Option<Box<Vec<Tag>>>>;
+/// 扩展属性格子（标签；文件夹另有样式）：空 = 还没读。读到什么都没有不分配（大目录里绝大多数条目
+/// 都没有），有就装箱，让格子只占 16 字节——两样放一个格子，每条不多占。读不到（存不了扩展属性的盘、
+/// 没权限）按没有记：显示上两者一样，改的时候另读、错误照实报。
+pub(crate) type AttributesCell = OnceLock<Option<Box<EntryAttributes>>>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EntryAttributes {
+    tags: Vec<Tag>,
+    /// 只有文件夹有。
+    folder_style: FolderStyle,
+    /// 样式里的封面图读样式时顺带看过：还在才有。
+    folder_cover: Option<FolderCover>,
+}
+
+impl EntryAttributes {
+    fn boxed(self) -> Option<Box<Self>> {
+        (self != Self::default()).then(|| Box::new(self))
+    }
+}
+
+static DEFAULT_FOLDER_STYLE: FolderStyle = FolderStyle {
+    color: None,
+    emblem: None,
+    cover: None,
+};
 
 /// 现成条目（搜索命中、占位条目等）说拿不到信息时没有原因可写。
 const UNAVAILABLE_WITHOUT_REASON: &str = "metadata unavailable";
@@ -48,8 +70,8 @@ pub(crate) struct EntryRecord {
     /// 界面每帧都要问可见条目的类别（能不能出缩略图、画哪个图标），按名字查类型库要几微秒：
     /// 第一次问起时算、记在这里。不在列目录时算：大目录里大部分条目从不显示。
     name_types: OnceLock<NameTypes>,
-    /// 只给显示出来的条目读（文件名旁的圆点、标签列），列目录时不读。
-    pub(crate) tags: TagsCell,
+    /// 只给显示出来的条目读（文件名旁的圆点、标签列、文件夹样式），列目录时不读。
+    pub(crate) attributes: AttributesCell,
 }
 
 impl EntryRecord {
@@ -72,7 +94,7 @@ impl EntryRecord {
             filesystem_metadata,
             identity_names,
             name_types: OnceLock::new(),
-            tags: OnceLock::new(),
+            attributes: OnceLock::new(),
         }
     }
 
@@ -142,27 +164,61 @@ impl EntryRecord {
             self.filesystem_metadata.clone(),
             self.identity_names.clone(),
         );
-        renamed.tags = self.tags.clone();
+        renamed.attributes = self.attributes.clone();
         renamed
     }
 
-    /// 同一个条目换上已知的标签（刚写进去的、索引给的）。
+    /// 同一个条目换上已知的标签（刚写进去的、索引给的）。还没读过的文件夹样式不知道，就整个留着不读：
+    /// 显示时连标签一起再读一次，不能把样式当成没有。
     pub(crate) fn with_tags(&self, tags: Vec<Tag>) -> Self {
         let mut tagged = self.renamed_to(self.path.clone(), self.name().to_os_string());
-        tagged.tags = OnceLock::from(boxed_tags(tags));
+        let mut attributes = match self.attributes.get() {
+            Some(attributes) => attributes.as_deref().cloned().unwrap_or_default(),
+            None if self.kind == FileKind::Directory => return tagged,
+            None => EntryAttributes::default(),
+        };
+        attributes.tags = tags;
+        tagged.attributes = OnceLock::from(attributes.boxed());
         tagged
     }
 
     pub(crate) fn tags(&self) -> Option<&[Tag]> {
-        self.tags
-            .get()
-            .map(|tags| tags.as_deref().map_or(&[][..], Vec::as_slice))
+        self.attributes.get().map(|attributes| {
+            attributes
+                .as_deref()
+                .map_or(&[][..], |attributes| attributes.tags.as_slice())
+        })
     }
 
-    /// 没读过就读一次；别的线程正读着就等它。阻塞。
-    pub(crate) fn read_tags(&self) {
-        self.tags
-            .get_or_init(|| boxed_tags(crate::tags::read_tags(&self.path).unwrap_or_default()));
+    /// 文件夹的样式；还没读是 `None`，不是文件夹的是默认样式。
+    pub(crate) fn folder_style(&self) -> Option<&FolderStyle> {
+        self.attributes.get().map(|attributes| {
+            attributes
+                .as_deref()
+                .map_or(&DEFAULT_FOLDER_STYLE, |attributes| &attributes.folder_style)
+        })
+    }
+
+    /// 封面图还在时它的路径和版本（缩略图按大小、修改时间认版本）；还没读、没设、图不在了都是 `None`。
+    pub(crate) fn folder_cover(&self) -> Option<&FolderCover> {
+        self.attributes.get()?.as_deref()?.folder_cover.as_ref()
+    }
+
+    /// 没读过就读一次（文件读标签，文件夹再读样式、看一眼封面图）；别的线程正读着就等它。阻塞。
+    pub(crate) fn read_attributes(&self) {
+        self.attributes.get_or_init(|| {
+            let folder_style = if self.kind == FileKind::Directory {
+                crate::folder_style::read_folder_style(&self.path).unwrap_or_default()
+            } else {
+                FolderStyle::default()
+            };
+            EntryAttributes {
+                tags: crate::tags::read_tags(&self.path).unwrap_or_default(),
+                folder_cover: folder_style.cover.as_deref().and_then(FolderCover::look_at),
+                folder_style,
+            }
+            .boxed()
+        });
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -236,12 +292,6 @@ impl EntryRecord {
         }
         metadata
     }
-}
-
-// 装箱的 Vec 是细指针，格子才是 16 字节；`Box<[Tag]>` 是胖指针，每条多 8 字节。
-#[allow(clippy::box_collection)]
-pub(crate) fn boxed_tags(tags: Vec<Tag>) -> Option<Box<Vec<Tag>>> {
-    (!tags.is_empty()).then(|| Box::new(tags))
 }
 
 /// 没有最后一段的路径（`/`）拿整个路径当名字。

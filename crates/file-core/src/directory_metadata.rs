@@ -233,7 +233,7 @@ impl DiscoveredDirectoryEntry {
             identity_names,
         );
         // 包里的条目没有扩展属性可读。
-        record.tags.set(None).expect("new tags cell must be empty");
+        record.attributes.set(None).expect("new attributes cell must be empty");
         Self {
             inner: Arc::new(record),
         }
@@ -275,10 +275,10 @@ impl DiscoveredDirectoryEntry {
         self.inner.identity_names()
     }
 
-    /// 监视器报来的变化条目在 stat 的同一次阻塞调用里顺带读标签：带标签的文件被编辑后，
-    /// 换上的新条目一进列表就有标签，圆点不会先消失再出现。
-    pub(crate) fn read_tags(&self) {
-        self.inner.read_tags();
+    /// 监视器报来的变化条目在 stat 的同一次阻塞调用里顺带读扩展属性：带标签的文件被编辑后，
+    /// 换上的新条目一进列表就有标签，圆点不会先消失再出现；改了样式的文件夹马上换样子。
+    pub(crate) fn read_attributes(&self) {
+        self.inner.read_attributes();
     }
 
     /// 界面用的条目：指向同一份记录，之后补上的文件信息两边都看得到。

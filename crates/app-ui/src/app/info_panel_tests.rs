@@ -41,6 +41,7 @@ fn snapshot_of(path: &str) -> FilePropertiesSnapshot {
         volume: Err("none".to_owned()),
         permissions: None,
         tags: Ok(Vec::new()),
+        folder_style: Ok(file_core::FolderStyle::default()),
     }
 }
 

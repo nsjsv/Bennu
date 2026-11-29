@@ -5,10 +5,11 @@
 //! 界面、搜索索引里的标签都是从这里读出来的副本，改标签只写文件。
 
 use std::collections::HashMap;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::extended_attributes::{read_attribute, write_attribute, AttributeAccessError};
 
 pub const TAGS_ATTRIBUTE: &str = "user.xdg.tags";
 
@@ -217,37 +218,7 @@ fn parse_colors(bytes: &[u8]) -> HashMap<String, TagColor> {
         .collect()
 }
 
-/// 读写标签失败的原因，界面按它说清楚为什么改不了。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TagAccessError {
-    /// 文件系统不支持用户扩展属性：FAT/exFAT U 盘、多数网络共享。
-    Unsupported,
-    /// 没有写权限、只读挂载，或者别人的文件。
-    PermissionDenied,
-    /// 标签太多，文件系统给扩展属性的空间放不下。
-    TooLarge,
-    Missing,
-    Other(String),
-}
-
-impl TagAccessError {
-    fn from_io(error: &io::Error) -> Self {
-        match error.raw_os_error() {
-            Some(libc::ENOTSUP) => Self::Unsupported,
-            Some(libc::EPERM | libc::EACCES | libc::EROFS) => Self::PermissionDenied,
-            Some(libc::E2BIG | libc::ENOSPC | libc::ERANGE | libc::EDQUOT) => Self::TooLarge,
-            Some(libc::ENOENT | libc::ENOTDIR) => Self::Missing,
-            _ => Self::Other(error.to_string()),
-        }
-    }
-}
-
-/// 跟着符号链接读：链接本身放不了用户属性，标签属于它指向的文件。
-fn read_attribute(path: &Path, attribute: &str) -> Result<Option<Vec<u8>>, TagAccessError> {
-    xattr::get_deref(path, attribute).map_err(|error| TagAccessError::from_io(&error))
-}
-
-fn read_file_tags(path: &Path) -> Result<FileTags, TagAccessError> {
+fn read_file_tags(path: &Path) -> Result<FileTags, AttributeAccessError> {
     let names = read_attribute(path, TAGS_ATTRIBUTE)?
         .map(|bytes| TagsValue::parse(&bytes))
         .unwrap_or_default();
@@ -272,7 +243,7 @@ fn read_file_tags(path: &Path) -> Result<FileTags, TagAccessError> {
     })
 }
 
-pub fn read_tags(path: &Path) -> Result<Vec<Tag>, TagAccessError> {
+pub fn read_tags(path: &Path) -> Result<Vec<Tag>, AttributeAccessError> {
     read_file_tags(path).map(|file| file.tags)
 }
 
@@ -316,7 +287,7 @@ pub fn apply_tag_edits(tags: &mut Vec<Tag>, edits: &[TagEdit]) {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagChangeReport {
     pub changed: Vec<(PathBuf, Vec<Tag>)>,
-    pub failed: Vec<(PathBuf, TagAccessError)>,
+    pub failed: Vec<(PathBuf, AttributeAccessError)>,
 }
 
 /// 逐个文件读、改、写。阻塞，调用方放到阻塞线程里。没变化的不写：写属性会改 ctime，
@@ -333,7 +304,7 @@ pub fn change_tags(paths: &[PathBuf], edits: &[TagEdit]) -> TagChangeReport {
     report
 }
 
-fn change_file_tags(path: &Path, edits: &[TagEdit]) -> Result<Option<Vec<Tag>>, TagAccessError> {
+fn change_file_tags(path: &Path, edits: &[TagEdit]) -> Result<Option<Vec<Tag>>, AttributeAccessError> {
     let FileTags { tags, foreign } = read_file_tags(path)?;
     let mut changed = tags.clone();
     apply_tag_edits(&mut changed, edits);
@@ -350,22 +321,6 @@ fn change_file_tags(path: &Path, edits: &[TagEdit]) -> Result<Option<Vec<Tag>>, 
         write_attribute(path, TAG_COLORS_ATTRIBUTE, colors_after.as_deref())?;
     }
     Ok(Some(changed))
-}
-
-/// 空了就删掉属性，而不是留一个空串。
-fn write_attribute(
-    path: &Path,
-    attribute: &str,
-    value: Option<&[u8]>,
-) -> Result<(), TagAccessError> {
-    let written = match value {
-        Some(bytes) => xattr::set_deref(path, attribute, bytes),
-        None => match xattr::remove_deref(path, attribute) {
-            Err(error) if error.raw_os_error() == Some(libc::ENODATA) => Ok(()),
-            outcome => outcome,
-        },
-    };
-    written.map_err(|error| TagAccessError::from_io(&error))
 }
 
 #[cfg(test)]

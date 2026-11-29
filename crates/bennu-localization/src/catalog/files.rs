@@ -264,6 +264,26 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("%1 (default)", "%1（默认）"),
     // 标签
     ("Tags", "标签"),
+    // 文件夹样式（属性窗口「样式」）。
+    ("Style", "样式"),
+    ("Color", "颜色"),
+    ("Emblem", "小图标"),
+    ("Cover", "封面"),
+    ("No cover", "没有封面"),
+    ("Choose...", "选择…"),
+    ("Reset style", "恢复默认样式"),
+    ("Choose a cover picture", "选一张封面图"),
+    ("This location can't store a folder style", "这里存不了文件夹样式"),
+    ("No permission to change this folder", "没有权限改这个文件夹"),
+    (
+        "The file system has no room left for this folder's attributes",
+        "文件系统给这个文件夹的扩展属性的空间不够了",
+    ),
+    // 文件夹样式里的小图标。
+    ("Code", "代码"),
+    ("Private", "私密"),
+    ("Bookmark", "书签"),
+    ("Tag", "标签"),
     ("Red", "红色"),
     ("Orange", "橙色"),
     ("Yellow", "黄色"),

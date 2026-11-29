@@ -26,7 +26,8 @@ mod displayed_directory_totals;
 mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_changes;
-mod entry_tags;
+mod entry_attributes;
+mod folder_styles;
 pub(crate) mod git_status;
 pub(crate) mod tags;
 mod entry_hover_recalc;
@@ -141,6 +142,7 @@ mod windows;
 mod x11_dnd;
 
 use auxiliary_window::AuxiliaryWindow;
+pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
 pub(crate) use super_box::{super_box_input_id, SuperBoxMessage};
 
@@ -250,7 +252,9 @@ pub(crate) struct FileBrowser {
     next_directory_metadata_request_generation: u64,
     directory_metadata_in_flight: directory_metadata_in_flight::DirectoryMetadataInFlight,
     /// 要给哪些显示着的条目读标签、哪些在读。
-    entry_tag_reads: entry_tags::EntryTagReads,
+    entry_attribute_reads: entry_attributes::EntryAttributeReads,
+    /// 侧栏收藏、路径栏上的文件夹样式（它们不是目录条目）。
+    pub(crate) folder_styles: folder_styles::FolderStyles,
     /// 显示着的目录在 git 仓库里时各条目的状态。
     git_status: git_status::GitStatusState,
     /// 补文件信息的结果每到一次加一。信息是后台写进条目里的一次性格子，条目快照不变，
@@ -703,7 +707,8 @@ impl FileBrowser {
             ),
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
-            entry_tag_reads: Default::default(),
+            entry_attribute_reads: Default::default(),
+            folder_styles: Default::default(),
             git_status: Default::default(),
             entry_metadata_revision: 0,
             main_window,

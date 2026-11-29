@@ -361,8 +361,8 @@ async fn shown_entries_get_their_tags_read_once() {
         pane_id: browser.active_pane_id().key(),
         location: crate::model::LocationKey::Directory(root.clone()),
     };
-    browser.entry_tag_reads.want(scope, &shown);
-    assert!(browser.entry_tag_reads.take_resting(|_| false).is_empty());
+    browser.entry_attribute_reads.want(scope, &shown);
+    assert!(browser.entry_attribute_reads.take_resting(|_| false).is_empty());
     drop(directory);
 }
 

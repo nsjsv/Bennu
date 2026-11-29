@@ -255,9 +255,7 @@ pub(crate) fn entry_thumbnail_or_icon<'a>(
     } else {
         let icon_size = density.icon_size();
         centered_file_entry_icon_slot(
-            entry_icon(entry, tone, density)
-                .opacity(modifier.opacity())
-                .into(),
+            entry_icon(entry, tone, density, modifier.opacity()),
             icon_size,
             thumbnail_size,
             modifier,
@@ -386,7 +384,11 @@ fn entry_icon(
     entry: &DirectoryEntry,
     tone: FileEntryIconTone,
     density: FileEntryIconDensity,
-) -> Svg<'static, Theme> {
+    opacity: f32,
+) -> Element<'static, Message> {
+    if let Some(style) = entry.folder_style().filter(|style| !style.is_default()) {
+        return crate::folder_looks::styled_folder_icon(style, tone, density.icon_size(), opacity);
+    }
     let symbol = if entry.kind() == FileKind::Symlink && entry.is_broken_symlink() {
         IconSymbol::TriangleAlert
     } else {
@@ -397,9 +399,11 @@ fn entry_icon(
         _ => tone,
     };
     themed_icon(symbol, tone, density.icon_size())
+        .opacity(opacity)
+        .into()
 }
 
-fn icon_tone_style(
+pub(crate) fn icon_tone_style(
     tone: FileEntryIconTone,
 ) -> fn(&Theme, iced::widget::svg::Status) -> iced::widget::svg::Style {
     match tone {

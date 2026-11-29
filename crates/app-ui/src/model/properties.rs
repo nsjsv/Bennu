@@ -72,6 +72,11 @@ pub(crate) enum FilePropertiesMessage {
         Result<FilePropertiesPermissions, String>,
     ),
     Requested(PathBuf),
+    /// 「样式」里改了一项：改在所有选中的文件夹上。
+    FolderStyleEdited(file_core::FolderStyleEdit),
+    /// 「选封面图…」：打开文件选择对话框。
+    FolderCoverRequested,
+    FolderStyleWritten(FilePropertiesRequest, file_core::FolderStyleChangeReport),
     /// 顶栏的刷新按钮或刷新键：全部重读。
     RefreshRequested,
     /// 看着的目录（目标所在的、单个文件夹自己）有变化。
@@ -103,6 +108,8 @@ pub(crate) struct FilePropertiesState {
     pub(crate) load_cancel: CancellationToken,
     /// 磁盘上有了变化、还没重读：在等它们停一会儿（`ChangesSettled`）。
     pub(crate) unsettled_changes: Option<FilePropertiesReread>,
+    /// 上一次改样式没改成的原因（几个文件夹里有改不了的也算）。
+    pub(crate) folder_style_failure: Option<String>,
 }
 
 impl FilePropertiesState {
@@ -114,6 +121,7 @@ impl FilePropertiesState {
             load_generation: request.generation,
             load_cancel: cancellation,
             unsettled_changes: None,
+            folder_style_failure: None,
         }
     }
 
@@ -219,7 +227,9 @@ pub(crate) struct FilePropertiesSnapshot {
     pub(crate) volume: Result<VolumeUsage, String>,
     pub(crate) permissions: Option<FilePropertiesPermissions>,
     /// 读不到时带着原因：存不了标签的盘上，属性窗口的「编辑…」要灰掉并说明。
-    pub(crate) tags: Result<Vec<file_core::Tag>, file_core::TagAccessError>,
+    pub(crate) tags: Result<Vec<file_core::Tag>, file_core::AttributeAccessError>,
+    /// 文件夹的样式；不是文件夹的是默认样式。读不到时同样带着原因。
+    pub(crate) folder_style: Result<file_core::FolderStyle, file_core::AttributeAccessError>,
 }
 
 /// 只有某种条目才有的信息跟着种类走：文件夹才有内容统计，链接才有指向。

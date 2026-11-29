@@ -26,6 +26,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "the selected location is not a local directory",
         "所选位置不是本地目录",
     ),
+    ("the selected picture is not a local file", "选的图片不是本机文件"),
     (
         "Could not start transfer service: %1",
         "传输服务启动失败：%1",

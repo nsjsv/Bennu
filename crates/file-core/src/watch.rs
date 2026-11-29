@@ -332,7 +332,7 @@ async fn discovered_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let entry = observed_entry_at(&path)?;
-        entry.read_tags();
+        entry.read_attributes();
         Some(entry)
     })
     .await

@@ -29,6 +29,7 @@ use super::settings_group::{
     settings_group, value_row, RowNote, SettingsRow, SETTINGS_GROUP_SPACING,
 };
 use super::{auxiliary_window_message, themed_icon, IconTone};
+use folder_style_card::{folder_style_card, FolderStyleCard};
 use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
 use bennu_theme::controls::{icon_button, toggle_button_style, tooltip, tooltip_bubble};
 use bennu_theme::typography::{BOLD, TITLE_SIZE};
@@ -84,7 +85,16 @@ fn properties_body(properties: &FilePropertiesState) -> Element<'_, Message> {
             properties_page(single_information(properties, snapshot))
         }
         FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Aggregate(snapshot)) => {
-            properties_page(aggregate_information(snapshot).push(permissions_section(
+            let mut page = aggregate_information(snapshot);
+            // 选中的里有文件夹：一起改样式（文件不受影响），没有「当前」可高亮。
+            if snapshot.directory_count > 0 {
+                page = page.push(folder_style_card(FolderStyleCard {
+                    current: None,
+                    unavailable: None,
+                    failure: properties.folder_style_failure.as_deref(),
+                }));
+            }
+            properties_page(page.push(permissions_section(
                 &properties.permission_update,
                 snapshot.permissions,
                 None,
@@ -155,6 +165,17 @@ fn single_information<'a>(
         settings_card(basic_rows(snapshot)),
         settings_card(vec![tags_row(properties, snapshot)]),
     ];
+    if kind == FileKind::Directory {
+        page = page.push(folder_style_card(FolderStyleCard {
+            current: snapshot.folder_style.as_ref().ok(),
+            unavailable: snapshot
+                .folder_style
+                .as_ref()
+                .err()
+                .map(crate::app::folder_style_error_text),
+            failure: properties.folder_style_failure.as_deref(),
+        }));
+    }
     if let FilePropertiesKindDetails::File(file) = &snapshot.details {
         if let Some(details) = file.media_details.as_ref().and_then(media_details_group) {
             page = page.push(details);
@@ -561,6 +582,9 @@ fn with_unreadable_contents_note(counts: String, unreadable_entries: u64) -> Str
     }
 }
 
+#[path = "properties_window/folder_style_card.rs"]
+mod folder_style_card;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,6 +659,7 @@ mod tests {
             volume: Err("not measured".to_owned()),
             permissions: None,
             tags: Ok(Vec::new()),
+            folder_style: Ok(file_core::FolderStyle::default()),
         }
     }
 

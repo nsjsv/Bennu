@@ -15,7 +15,7 @@ use super::super::FileBrowser;
 use super::{Outgoing, TransferMessage};
 use crate::directory_summary::{measure_directories, MeasureFailure, RecursiveTotalSize};
 use crate::model::Message;
-use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
+use bennu_preview::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 
 const LOCAL_SEND_WINDOW_APP_ID: &str = "bennu-localsend";
 const DEFAULT_WIDTH: f32 = 440.0;
@@ -74,7 +74,7 @@ impl FileBrowser {
             self.focused_window = window;
             return window::gain_focus(window);
         }
-        let (window, command) = window::open(local_send_window_settings());
+        let (window, command) = open_child_window(self.main_window, local_send_window_settings());
         self.local_send_window = Some(window);
         self.focused_window = window;
         command.discard()

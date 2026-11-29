@@ -208,13 +208,19 @@ impl Compositor {
 
             match result {
                 Ok((device, queue)) => {
-                    let engine = Engine::new(
+                    let mut engine = Engine::new(
                         &adapter,
                         device,
                         queue,
                         format,
                         settings.antialiasing,
                         shell,
+                    );
+                    // Bennu 补丁：Auto 可能就是不透明，不算。
+                    engine.transparent_surface = matches!(
+                        alpha_mode,
+                        wgpu::CompositeAlphaMode::PreMultiplied
+                            | wgpu::CompositeAlphaMode::PostMultiplied
                     );
 
                     return Ok(Compositor {

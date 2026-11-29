@@ -49,7 +49,7 @@ pub(crate) fn handle_preview_message(
         }
         // 文件夹预览里双击：关掉预览窗，交给发起预览的那个选择窗（进入文件夹、选文件）。
         PreviewMessage::FolderEntryOpened { path, kind } => {
-            let Some(window) = daemon.preview.request_window else {
+            let Some(window) = daemon.preview.engine.owner_window else {
                 return Task::none();
             };
             let close = daemon.preview.close_preview_session().map(Message::Preview);
@@ -119,7 +119,7 @@ fn refresh_preview_thumbnail_after_resize(daemon: &mut PickerDaemon) -> Task<Mes
     if desired_edge <= current_edge.saturating_add(PREVIEW_RESIZE_EXTRA_PIXELS) {
         return Task::none();
     }
-    let Some(request_window) = host.request_window else {
+    let Some(request_window) = host.engine.owner_window else {
         return Task::none();
     };
     let Some(session) = daemon.windows.get_mut(&request_window) else {
@@ -246,7 +246,7 @@ impl PreviewHost {
 
         // 请求窗已亡或已不含该路径（导航走了）：无档位可查，原图直解
         // （主软件 entry_for_path 为 None 的同款回落）。
-        let Some(request_window) = daemon.preview.request_window else {
+        let Some(request_window) = daemon.preview.engine.owner_window else {
             return Task::batch([window_command, original_command(None, None)]);
         };
         let Some(session) = daemon.windows.get_mut(&request_window) else {

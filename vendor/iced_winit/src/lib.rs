@@ -33,6 +33,8 @@ mod error;
 mod proxy;
 mod window;
 
+pub mod wayland;
+
 pub use clipboard::Clipboard;
 pub use error::Error;
 pub use proxy::Proxy;
@@ -314,7 +316,8 @@ where
                                 let target =
                                     settings.platform_specific.target.clone();
 
-                                let window_attributes =
+                                let window_attributes = wayland::with_parent(
+                                    id,
                                     conversion::window_attributes(
                                         settings,
                                         &title,
@@ -323,7 +326,8 @@ where
                                             .or(event_loop.primary_monitor()),
                                         self.id.clone(),
                                     )
-                                    .with_visible(false);
+                                    .with_visible(false),
+                                );
 
                                 #[cfg(target_arch = "wasm32")]
                                 let window_attributes = {
@@ -670,6 +674,7 @@ async fn run_instance<P>(
                 window.raw.set_theme(conversion::window_theme(
                     window.state.theme_mode(),
                 ));
+                wayland::window_created(id, &window.raw);
 
                 debug::theme_changed(|| {
                     if is_first {
@@ -1423,6 +1428,8 @@ fn run_action<'a, P, C>(
             window::Action::Close(id) => {
                 let _ = ui_caches.remove(&id);
                 let _ = interfaces.remove(&id);
+                // 在 winit 窗口随 `remove` 销毁之前，不再持有它的 xdg_toplevel。
+                wayland::window_closed(id);
 
                 if let Some(window) = window_manager.remove(id) {
                     if clipboard.window_id() == Some(window.raw.id()) {

@@ -18,6 +18,8 @@ pub struct Engine {
     #[cfg(any(feature = "image", feature = "svg"))]
     pub(crate) image_pipeline: crate::image::Pipeline,
     pub(crate) primitive_storage: Arc<RwLock<primitive::Storage>>,
+    /// Bennu 补丁：窗口表面带 alpha，合成器按像素透明度混合（见 `Renderer::has_transparent_surface`）。
+    pub(crate) transparent_surface: bool,
     _shell: Shell,
 }
 
@@ -52,6 +54,7 @@ impl Engine {
                 primitive::Storage::default(),
             )),
 
+            transparent_surface: false,
             device,
             queue,
             _shell: shell,

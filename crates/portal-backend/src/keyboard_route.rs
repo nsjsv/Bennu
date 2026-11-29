@@ -661,7 +661,7 @@ mod tests {
             .preview
             .engine
             .ensure_preview_window(PreviewWindowProfile::Regular);
-        daemon.preview.request_window = Some(window_id);
+        daemon.preview.engine.owner_window = Some(window_id);
         // 预览窗内空格：无论 captured 与否都作用于请求窗选中项。
         assert_eq!(
             space_toggle_source(&daemon, preview_window, true),
@@ -672,7 +672,7 @@ mod tests {
             Some(Some(window_id))
         );
         // 请求窗已亡：toggle 退化为关闭（选中项元 None）。
-        daemon.preview.request_window = None;
+        daemon.preview.engine.owner_window = None;
         assert_eq!(
             space_toggle_source(&daemon, preview_window, false),
             Some(None)

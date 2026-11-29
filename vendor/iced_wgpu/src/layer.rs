@@ -389,14 +389,14 @@ impl graphics::Layer for Layer {
     }
 }
 
-// Bennu 补丁：两帧在这层画的东西完全一样才相等，用来跳过没变的帧。自定义着色器图元比较不了内容，有就不等。
+// Bennu 补丁：两帧在这层画的东西完全一样才相等，用来跳过没变的帧。自定义着色器图元按它自己的
+// `Primitive::repeats` 比，没实现的算不等。
 impl PartialEq for Layer {
     fn eq(&self, other: &Self) -> bool {
         self.bounds == other.bounds
             && self.quads == other.quads
             && self.triangles == other.triangles
-            && self.primitives.is_empty()
-            && other.primitives.is_empty()
+            && self.primitives == other.primitives
             && self.images == other.images
             && self.text == other.text
             && self.pending_meshes == other.pending_meshes

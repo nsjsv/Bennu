@@ -125,6 +125,16 @@ panic = "abort"
 # 不算画全，传完那帧照常提交（否则预览大图一直停在模糊的占位图上）；这一条要真显卡上传
 # 才能复现，只在虚拟机里验证过。
 #
+# 子窗口和圆角：iced 的窗口设置里没有父窗口；winit 0.30 在 Wayland 上忽略 `parent_window`、不让
+# 改不透明区域。winit 一处补丁（src/platform_impl/linux/wayland/window/mod.rs）：Wayland 上有
+# `parent_window` 就在第一次提交之前 `xdg_toplevel.set_parent`——建窗时 winit 提交后会等初始
+# configure，有的合成器回它时就按有没有父窗口定悬浮、给多大，之后再设就按平铺的尺寸开了。只 vendor 了
+# src 和 build.rs，Cargo.toml 去掉了 example/test 目标。iced_winit 的 `wayland` 模块
+# （src/wayland.rs）记着 iced 窗口 id 和 wl_surface：子窗口建窗时把父窗口的 wl_surface 交给
+# winit；四角擦透明的那一帧 `set_opaque_region` 报「整窗减四角」。iced_wgpu 的自定义图元可以
+# 实现 `Primitive::repeats` 跟上一帧比（擦角图元每帧都有，不比就永远不能跳过没变的帧），
+# `Renderer::has_transparent_surface` 告诉部件表面带不带 alpha（不带时擦掉的角是黑的）。
+#
 # cosmic-text 四处补丁：按名字找字体家族时取字重最接近的一款（src/font/fallback/mod.rs；
 # 上游只认字重正好相等的，只有 500 字重的文泉驿正黑永远选不上，中文界面回退到日文宋体）；
 # 字形横向落在整像素上（src/layout.rs；上游按 1/4 像素分档，同一个字母光栅化成几种点阵，
@@ -147,4 +157,5 @@ iced_graphics = { path = "vendor/iced_graphics" }
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 iced_wgpu = { path = "vendor/iced_wgpu" }
 iced_winit = { path = "vendor/iced_winit" }
+winit = { path = "vendor/winit" }
 cryoglyph = { path = "vendor/cryoglyph" }

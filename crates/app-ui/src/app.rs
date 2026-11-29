@@ -923,6 +923,7 @@ impl FileBrowser {
         // 全屏视频的控件亮着时，指针移动只由窗口根部的记录器记下时刻，引擎到点时读。
         let pointer_motion = browser.cursor_position.motion();
         browser.preview_engine.share_pointer_motion(pointer_motion);
+        browser.preview_engine.owner_window = Some(main_window);
         browser.refresh_current_language();
         browser.apply_media_preferences_to_preview();
         browser.refresh_column_width_reference_content_width();

@@ -184,6 +184,12 @@ impl Renderer {
         encoder
     }
 
+    /// Bennu 补丁：窗口表面带 alpha，合成器按像素透明度混合——只有这时把像素擦透明才会透出窗口后面，
+    /// 否则擦掉的地方是黑的。
+    pub fn has_transparent_surface(&self) -> bool {
+        self.engine.transparent_surface
+    }
+
     /// Bennu 补丁：这一帧的编号。
     pub(crate) fn frame(&self) -> u64 {
         self.frame

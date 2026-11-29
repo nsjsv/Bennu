@@ -7,9 +7,10 @@
 //! 属于宿主进程，经 [`WindowShell`] 注入。
 
 mod title_drag;
+mod window_corners;
 
 use iced::widget::{column, container, mouse_area, row, Row, Space, Stack};
-use iced::{window, Background, Border, Element, Length, Padding, Theme};
+use iced::{window, Background, Border, Element, Length, Padding, Task, Theme};
 
 use bennu_theme::metrics::CARD_RADIUS;
 use bennu_theme::window_controls::{
@@ -18,6 +19,7 @@ use bennu_theme::window_controls::{
 use bennu_theme::{typography::BOLD, ui_colors};
 
 use crate::panel_text::readable_text;
+use window_corners::window_corners;
 use crate::preview_window_chrome::{window_control_group, WINDOW_CONTROL_SPACING};
 use bennu_theme::window_chrome_styles::WINDOW_CONTROL_SIZE;
 
@@ -136,6 +138,17 @@ impl HeaderEdges {
     }
 }
 
+/// 开一个挂在 `owner` 下面的窗口（设置、属性、预览……）：合成器把它当对话框，悬浮、摆在主人窗口
+/// 旁边、保持在它上面，用户不用自己配窗口规则。
+pub fn open_child_window(
+    owner: window::Id,
+    settings: window::Settings,
+) -> (window::Id, Task<window::Id>) {
+    let (window, open) = window::open(settings);
+    iced_winit::wayland::set_parent(window, owner);
+    (window, open)
+}
+
 pub fn single_window<'a, Message>(
     header: HeaderBar<'a, Message>,
     body: impl Into<Element<'a, Message>>,
@@ -144,7 +157,7 @@ pub fn single_window<'a, Message>(
 where
     Message: Clone + 'static,
 {
-    resize_frame(
+    window_frame(
         container(column![
             header_bar(header, HeaderEdges::Both, shell),
             body.into()
@@ -214,7 +227,7 @@ where
     .clip(true)
     .style(content_surface_style);
 
-    resize_frame(
+    window_frame(
         // 底色垫满整窗：悬浮侧栏四周的空露出的是内容区的底色。
         container(row![sidebar, content])
             .width(Length::Fill)
@@ -236,9 +249,10 @@ const RESIZE_DIRECTIONS: [window::Direction; 8] = [
     window::Direction::SouthWest,
 ];
 
-/// 没有系统边框，缩放靠窗口四边四角的命中区；最大化时不画。两种骨架都必须经过这里，
-/// 否则那类窗口拖边缘没反应。
-fn resize_frame<'a, Message>(
+/// 没有系统边框：窗口的外框（边框线、圆角）和四边四角的缩放命中区都在这里，最大化时都不画。
+/// 两种骨架都必须经过这里，否则那类窗口在堆叠桌面上和后面的窗口分不开、拖边缘也没反应。
+/// 不画阴影：阴影在窗口外面，得把窗口画大一圈、再告诉合成器哪块才是窗口，winit 不让改。
+fn window_frame<'a, Message>(
     content: Element<'a, Message>,
     shell: &WindowShell<'a, Message>,
 ) -> Element<'a, Message>
@@ -248,7 +262,9 @@ where
     if shell.frame_state == WindowFrameState::Maximized {
         return content;
     }
-    let mut frame = Stack::with_children([content])
+    // 外框盖在内容最外一圈上，不让内容缩进去：内容坐标仍是窗口坐标，宿主算的命中区不偏。
+    // 它必须在内容之上：擦角要在整窗画完之后。
+    let mut frame = Stack::with_children([content, window_corners(shell.window)])
         .width(Length::Fill)
         .height(Length::Fill);
     for direction in RESIZE_DIRECTIONS {
@@ -539,9 +555,9 @@ mod tests {
         }
     }
 
-    /// 最外层是“内容 + 八个缩放命中区”的叠层时，子节点正好 9 个。
-    fn has_resize_zones(element: &Element<'_, ShellMessage>) -> bool {
-        element.as_widget().children().len() == 1 + RESIZE_DIRECTIONS.len()
+    /// 最外层是“内容 + 边框 + 八个缩放命中区”的叠层时，子节点正好 10 个。
+    fn has_window_frame(element: &Element<'_, ShellMessage>) -> bool {
+        element.as_widget().children().len() == 2 + RESIZE_DIRECTIONS.len()
     }
 
     fn body() -> Element<'static, ShellMessage> {
@@ -549,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn both_skeletons_are_resizable_from_the_edges_only_while_restored() {
+    fn both_skeletons_get_a_border_and_resizable_edges_only_while_restored() {
         let config = WindowControlsConfig::default();
         let pane = || SplitPane {
             header: HeaderBar::new(),
@@ -564,12 +580,12 @@ mod tests {
             let shell = shell(&config, frame_state, sidebar_style);
             let expected = frame_state == WindowFrameState::Restored;
             assert_eq!(
-                has_resize_zones(&single_window(HeaderBar::new(), body(), &shell)),
+                has_window_frame(&single_window(HeaderBar::new(), body(), &shell)),
                 expected,
                 "single_window {frame_state:?}"
             );
             assert_eq!(
-                has_resize_zones(&split_window(pane(), pane(), 200.0, &shell)),
+                has_window_frame(&split_window(pane(), pane(), 200.0, &shell)),
                 expected,
                 "split_window {frame_state:?} {sidebar_style:?}"
             );

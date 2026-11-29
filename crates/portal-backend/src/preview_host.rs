@@ -57,9 +57,6 @@ pub(crate) struct PreviewHost {
     /// 焦点簿记：最近聚焦的本进程窗口。预览窗的 Esc 分层与失焦自动
     /// 关闭（步骤 3）读它；本步先落跟踪。
     pub(crate) focused_window: Option<window::Id>,
-    /// 发起当前预览会话的选择窗：预览窗内的空格作用于它的选中项，
-    /// 预览窗关闭后焦点回到它；会话关闭即清空。
-    pub(crate) request_window: Option<window::Id>,
     /// 会话级预览偏好快照：每次开预览会话重读主软件 state.sqlite，
     /// 读失败回落共享 crate 默认（design 决策 #2）。
     pub(crate) preferences: PreviewPreferences,
@@ -90,7 +87,6 @@ impl PreviewHost {
         Self {
             engine,
             focused_window: None,
-            request_window: None,
             preferences,
             preferences_database,
             preview_window_pointer,
@@ -116,7 +112,7 @@ impl PreviewHost {
     /// （主软件单窗口下 Space 恒作用于主窗口选中项的同构展开）。
     pub(crate) fn selection_source_window(&self, pressed_window: window::Id) -> Option<window::Id> {
         if self.is_preview_window(pressed_window) {
-            self.request_window
+            self.engine.owner_window
         } else {
             Some(pressed_window)
         }
@@ -175,7 +171,7 @@ impl PreviewHost {
         self.refresh_session_preferences();
         self.engine.preview_shown_path = Some(selection.path.clone());
         self.preview_on_network = selection.on_network;
-        self.request_window = source;
+        self.engine.owner_window = source;
         self.engine.preview_window_pinned = pinned;
         close_command
             .chain(self.open_preview_for_resolved_path(selection.path.clone(), selection.kind))
@@ -187,7 +183,7 @@ impl PreviewHost {
     /// 此路径。
     pub(crate) fn close_preview_session(&mut self) -> Task<PreviewMessage> {
         let (closed_window, command) = self.engine.close_preview_window();
-        let request_window = self.request_window.take();
+        let request_window = self.engine.owner_window.take();
         let Some(closed) = closed_window else {
             return command;
         };
@@ -205,7 +201,7 @@ impl PreviewHost {
     /// 结束会话。引擎不复观窗口事件，这里补上复位；window::close 对
     /// 已消失的窗口是 no-op（app-ui 外部关窗同款路径）。
     pub(crate) fn handle_window_closed(&mut self, window: window::Id) -> Task<Message> {
-        if self.is_preview_window(window) || self.request_window == Some(window) {
+        if self.is_preview_window(window) || self.engine.owner_window == Some(window) {
             return self.close_preview_session().map(Message::Preview);
         }
         Task::none()

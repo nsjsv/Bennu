@@ -52,6 +52,7 @@ wayland = [
     "winit/wayland-dlopen",
     "winit/wayland-csd-adwaita",
     "window_clipboard/wayland",
+    "dep:wayland-client",
 ]
 x11 = [
     "winit/x11",
@@ -103,6 +104,13 @@ features = [
     "Window",
     "HtmlCanvasElement",
 ]
+
+# Bennu 补丁：winit 不让改不透明区域，直接对它的 wl_surface 发请求（见 `src/wayland.rs`）。
+# 与 winit/sctk 用的是同一份，不多编译。
+[target.'cfg(target_os = "linux")'.dependencies.wayland-client]
+version = "0.31"
+features = ["system"]
+optional = true
 
 [target.'cfg(target_os = "linux")'.dependencies.mundy]
 version = "0.2"

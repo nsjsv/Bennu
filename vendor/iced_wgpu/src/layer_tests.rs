@@ -175,7 +175,7 @@ impl Primitive for Custom {
     }
 }
 
-/// 自定义着色器图元比较不了内容：有它的层永远不等。
+/// 没实现 `repeats` 的自定义着色器图元比较不了内容：有它的层永远不等。
 #[test]
 fn layers_with_custom_primitives_are_never_equal() {
     let with_custom = || {
@@ -184,4 +184,47 @@ fn layers_with_custom_primitives_are_never_equal() {
         })
     };
     assert!(with_custom() != with_custom());
+}
+
+#[derive(Debug, PartialEq)]
+struct Comparable(u32);
+
+impl Primitive for Comparable {
+    type Pipeline = CustomPipeline;
+
+    fn prepare(
+        &self,
+        _pipeline: &mut CustomPipeline,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _bounds: &Rectangle,
+        _viewport: &graphics::Viewport,
+    ) {
+    }
+
+    fn repeats(&self, previous: &Self) -> bool {
+        self == previous
+    }
+}
+
+/// 实现了 `repeats` 的图元：同样的图元画在同样的位置才相等，换了内容、位置或图元种类都不等。
+#[test]
+fn comparable_primitives_repeat_only_when_drawn_the_same() {
+    let with = |bounds: Rectangle, value: u32| {
+        layer(|layer| {
+            layer.draw_primitive(
+                bounds,
+                Comparable(value),
+                Transformation::IDENTITY,
+            );
+        })
+    };
+    assert!(with(BOUNDS, 1) == with(BOUNDS, 1));
+    assert!(with(BOUNDS, 1) != with(BOUNDS, 2));
+    let moved = Rectangle { x: 1.0, ..BOUNDS };
+    assert!(with(BOUNDS, 1) != with(moved, 1));
+    let other_kind = layer(|layer| {
+        layer.draw_primitive(BOUNDS, Custom, Transformation::IDENTITY);
+    });
+    assert!(with(BOUNDS, 1) != other_kind);
 }

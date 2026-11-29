@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::window_shell::HEADER_BAR_HEIGHT;
+use crate::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 use iced::window::{self, Id};
 use iced::{Size, Task};
 
@@ -249,7 +249,7 @@ impl PreviewEngine {
         self.preview_window_pointer_y = None;
         self.reset_preview_window_bottom_controls();
         let initial_controls = self.start_preview_window_initial_controls();
-        let (window, command) = window::open(self.preview_window_open_settings(profile, size));
+        let (window, command) = self.open_preview_window(profile, size);
         self.preview_window = Some(window);
         (
             window,
@@ -343,8 +343,7 @@ impl PreviewEngine {
         self.preview_window_pointer_y = None;
         self.reset_preview_window_bottom_controls();
         let initial_controls = self.start_preview_window_initial_controls();
-        let (window, command) =
-            window::open(self.preview_window_open_settings(profile, self.preview_size));
+        let (window, command) = self.open_preview_window(profile, self.preview_size);
         self.preview_window = Some(window);
         (
             window,
@@ -468,16 +467,16 @@ impl PreviewEngine {
         (Some(window), window::close(window))
     }
 
-    /// 新开预览窗口的设置：全屏着「播下一个」时新窗口直接以全屏打开（开好再切会和开窗赛跑）。
-    fn preview_window_open_settings(
-        &self,
-        profile: PreviewWindowProfile,
-        size: PreviewSize,
-    ) -> window::Settings {
+    /// 新开预览窗口，挂在主人窗口下面。全屏着「播下一个」时新窗口直接以全屏打开（开好再切会和
+    /// 开窗赛跑）。
+    fn open_preview_window(&self, profile: PreviewWindowProfile, size: PreviewSize) -> (Id, Task<Id>) {
         let mut settings = preview_window_settings(profile, size, &self.window_identity);
         settings.fullscreen =
             self.video_fullscreen == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow);
-        settings
+        match self.owner_window {
+            Some(owner) => open_child_window(owner, settings),
+            None => window::open(settings),
+        }
     }
 
     /// 失焦自动关闭的判定：预览窗口失焦且未被钉住时按 Space 语义关闭。

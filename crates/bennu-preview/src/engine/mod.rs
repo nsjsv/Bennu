@@ -103,6 +103,9 @@ pub struct PreviewEngine {
     pub preview_image_viewport: ImagePreviewViewport,
     pub preview_window_initial_controls_generation: u64,
     pub preview_window: Option<Id>,
+    /// 预览窗口挂在哪个窗口下面：app-ui 是主窗口；portal 是请求预览的那个选择窗口，关预览后焦点
+    /// 也回到它。
+    pub owner_window: Option<Id>,
     /// 预览档位缩略图的展示占位标记（原图已并行加载，标记只决定磁盘
     /// 缓存探测回流是否替换 Loading 展示）；入队/回流入口在宿主缩略图
     /// 管线，状态归预览会话所有。
@@ -197,6 +200,7 @@ impl PreviewEngine {
             preview_image_viewport: ImagePreviewViewport::default(),
             preview_window_initial_controls_generation: 0,
             preview_window: None,
+            owner_window: None,
             pending_preview_thumbnail_display: None,
             preview_load_surface: PreviewLoadSurface::StandaloneWindow,
             window_identity,

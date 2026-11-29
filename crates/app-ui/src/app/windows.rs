@@ -8,7 +8,7 @@ use super::FileBrowser;
 use crate::app::smooth_scroll::smooth_scroll_id;
 use crate::model::{Message, ScrollbarRegion, SettingsCategory, SettingsSubpage};
 use crate::view::{address_input_id, rename_input_id};
-use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
+use bennu_preview::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 
 // 预览窗口机械（设置/尺寸档位常量/开关适配状态机/初始 chrome 计时）
 // 已迁 bennu-preview 的 PreviewEngine（engine/windows.rs）；此处
@@ -305,7 +305,7 @@ impl FileBrowser {
             return window::gain_focus(window);
         }
 
-        let (window, command) = window::open(settings_window_settings());
+        let (window, command) = open_child_window(self.main_window, settings_window_settings());
         self.settings_window = Some(window);
         self.focused_window = window;
         command.discard()
@@ -328,7 +328,7 @@ impl FileBrowser {
             return window::gain_focus(window);
         }
 
-        let (window, command) = window::open(properties_window_settings());
+        let (window, command) = open_child_window(self.main_window, properties_window_settings());
         self.properties_window = Some(window);
         self.focused_window = window;
         command.discard()
@@ -365,7 +365,7 @@ impl FileBrowser {
             return window::gain_focus(window);
         }
 
-        let (window, command) = window::open(transfer_window_settings());
+        let (window, command) = open_child_window(self.main_window, transfer_window_settings());
         self.transfer_window = Some(window);
         self.focused_window = window;
         command.discard()

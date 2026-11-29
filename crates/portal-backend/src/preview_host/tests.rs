@@ -107,7 +107,7 @@ fn space_on_same_path_toggles_close() {
     assert!(host.engine.preview.is_none());
     assert!(host.engine.preview_window.is_none());
     assert!(host.engine.preview_shown_path.is_none());
-    assert!(host.request_window.is_none());
+    assert!(host.engine.owner_window.is_none());
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn esc_close_clears_session_and_host_bookkeeping() {
     let _ = host.close_focused_preview();
     assert!(host.engine.preview_window.is_none());
     assert!(host.engine.preview.is_none());
-    assert!(host.request_window.is_none());
+    assert!(host.engine.owner_window.is_none());
     assert_eq!(host.focused_window, None);
 }
 
@@ -648,7 +648,7 @@ fn image_dimensions_without_session_falls_back_to_original_only() {
     // 请求窗已亡（会话不在）：无缩略图档位可查，原图直解，状态仍就绪。
     let (mut daemon, window, path) = daemon_with_image_row("photo.png");
     let generation = open_image_preview_loading(&mut daemon, window, &path);
-    daemon.preview.request_window = None;
+    daemon.preview.engine.owner_window = None;
 
     let _ = PreviewHost::accept_image_preview_dimensions(
         &mut daemon,

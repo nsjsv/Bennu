@@ -65,6 +65,15 @@ pub trait Primitive: Debug + MaybeSend + MaybeSync + 'static {
         _clip_bounds: &Rectangle<u32>,
     ) {
     }
+
+    /// Bennu 补丁：画出来和上一帧同位置的 `previous` 完全一样时返回 `true`，画面没变的帧才能跳过
+    /// （见 `Renderer::repeats`）。默认比不了内容，算作变了。
+    fn repeats(&self, _previous: &Self) -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
 }
 
 /// The pipeline of a graphics [`Primitive`].
@@ -113,6 +122,11 @@ pub(crate) trait Stored:
         target: &wgpu::TextureView,
         clip_bounds: &Rectangle<u32>,
     );
+
+    fn as_any(&self) -> &dyn Any;
+
+    /// 同一种图元才比（见 [`Primitive::repeats`]）。
+    fn repeats(&self, previous: &dyn Stored) -> bool;
 }
 
 #[derive(Debug)]
@@ -174,6 +188,17 @@ impl<P: Primitive> Stored for BlackBox<P> {
         self.primitive
             .render(renderer, encoder, target, clip_bounds);
     }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn repeats(&self, previous: &dyn Stored) -> bool {
+        previous
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|previous| self.primitive.repeats(&previous.primitive))
+    }
 }
 
 #[derive(Debug)]
@@ -184,6 +209,14 @@ pub struct Instance {
 
     /// The [`Primitive`] to render.
     pub(crate) primitive: Box<dyn Stored>,
+}
+
+// Bennu 补丁：比较前后两帧用（见 `Renderer::repeats`）。`self` 是这一帧，`other` 是上一帧。
+impl PartialEq for Instance {
+    fn eq(&self, other: &Self) -> bool {
+        self.bounds == other.bounds
+            && self.primitive.repeats(other.primitive.as_ref())
+    }
 }
 
 impl Instance {

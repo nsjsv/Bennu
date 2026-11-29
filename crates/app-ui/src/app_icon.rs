@@ -52,6 +52,7 @@ pub(crate) fn display_icon_handle() -> Handle {
 /// 512 源图交给显卡一次缩到 140，双线性采样会漏掉图标外圈一两像素宽的描边，显示成一圈虚线。
 /// 先用 Lanczos 缩到显示边长的两倍，显卡再缩时正好 2:1，细线不丢；2 倍缩放的屏幕上是 1:1。
 /// 只在第一次打开关于页时解码一次。
+#[allow(clippy::disallowed_methods, reason = "程序自带的图标 PNG")]
 fn downscaled_display_icon() -> Handle {
     let side = (DISPLAY_ICON_SIZE * 2.0) as u32;
     let pixels = image::load_from_memory_with_format(DISPLAY_ICON_PNG, image::ImageFormat::Png)
@@ -82,6 +83,7 @@ fn stored_theme_mode() -> ThemeMode {
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "程序自带的图标 PNG")]
 fn decode_window_icon(png: &[u8]) -> Option<window::Icon> {
     let decoded = image::load_from_memory(png).ok()?.to_rgba8();
     let (width, height) = decoded.dimensions();
@@ -89,6 +91,7 @@ fn decode_window_icon(png: &[u8]) -> Option<window::Icon> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 mod tests {
     use super::*;
 

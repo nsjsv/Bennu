@@ -9,6 +9,7 @@ use crate::preview::{
     ImagePreviewContent, ImageView, PreviewContent, PreviewState, PreviewWindowProfile,
 };
 use crate::preview_message::PreviewMessage;
+use crate::zoom_tiles::ZoomDetail;
 
 impl super::PreviewEngine {
     /// 开始加载一张图（静态或动图）：显示进入加载中，正显示的图留作底。
@@ -46,7 +47,11 @@ impl super::PreviewEngine {
                     matches!(&self.preview, Some(PreviewState::Loading(path)) if path == loading)
                         .then_some(content)
                 }),
-            zoom_tiles: self.visible_zoom_tiles(),
+            zoom_detail: match (self.visible_zoom_tiles(), self.visible_svg_detail()) {
+                (Some(tiles), _) => ZoomDetail::Tiles(tiles),
+                (None, Some(detail)) => ZoomDetail::Svg(detail),
+                (None, None) => ZoomDetail::None,
+            },
         }
     }
 

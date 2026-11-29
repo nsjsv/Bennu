@@ -1,0 +1,52 @@
+[package]
+name = "bennu-decoder"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 受限解码进程：主程序把文件交给它解，它自己什么都碰不到。只产出 `bennu-decoder` 这个二进制；库那一半
+# 只给它自己的二进制、测试和红队载荷用，别的 crate 不许依赖它（解码器只能在这个进程里跑）。
+[[bin]]
+name = "bennu-decoder"
+path = "src/main.rs"
+
+[dependencies]
+gif = "0.14.2"
+# 主程序那份只有编码要的格式；不可信文件的解码器都在这里打开。
+image = { workspace = true, features = ["avif-native", "gif", "webp"] }
+# 与 file-core 原来用的同一版本：从各种照片容器（含 HEIC）读 EXIF，重写成转换后该有的样子。
+kamadak-exif = "0.6"
+landlock = "0.4.8"
+libc = "0.2"
+memmap2 = "0.9.10"
+rustix = { workspace = true, features = ["fs", "net", "process", "thread", "mm"] }
+sandboxed-decoding = { path = "../sandboxed-decoding" }
+seccompiler = "0.5"
+# 与 image 用的同一版本：超出解码预算的大 PNG 逐行读、边读边缩。
+png = "0.18"
+resvg.workspace = true
+roxmltree = "0.20.0"
+# 与工作区其余地方同一版本、同样自带 SQLite：预览数据库在这里只读打开。
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+# 与 image 用的同一版本：要缩小的 TIFF 按条带/图块边读边缩。
+tiff = "0.11"
+thiserror.workspace = true
+# 与 usvg 用的同一版本：SVG 文字缺字时看已加载的字体里有没有这个字。
+ttf-parser = "0.25"
+
+[build-dependencies]
+# 编 jpeg_rows.c、找系统 libjpeg-turbo（见 build.rs）。
+cc = "1"
+pkg-config = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+
+[features]
+# 开发用：不在允许表里的系统调用不杀进程，打出调用号再退出，用来找允许表漏了什么。发布构建不开。
+lockdown-trace = []
+# 红队用：锁死、打招呼以后不走正常的请求循环，改跑 `src/red_team.rs` 里的载荷（模拟坏文件已经在解码进程里拿到执行权）。
+# 发布构建不开。
+red-team = []

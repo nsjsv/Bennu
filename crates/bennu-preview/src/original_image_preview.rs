@@ -1,14 +1,19 @@
 use std::path::{Path, PathBuf};
 
-use file_core::image_decode::{decode_image, DecodeBound};
+use std::sync::Arc;
+
 use file_core::{ImageKind, RasterSource};
-use iced::widget::{image as iced_image, svg};
+use iced::widget::image as iced_image;
+use sandboxed_decoding::protocol::{DecodeBound, PixelSize, SvgInfo, SvgView};
+use sandboxed_decoding::{DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 /// 解原图（整张或切块）一次只解一张：几张超大图同时解会叠出几倍的内存。
 pub(crate) static ORIGINAL_IMAGE_DECODE_SEMAPHORE: Semaphore = Semaphore::const_new(1);
 const ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE: u32 = 512;
+/// SVG 先渲染的整张最多这么大：更大的屏幕、放大后要的细节按看得见的部分另渲染（`svg_detail`）。
+const SVG_BASE_MAX_EDGE: u32 = 4096;
 
 /// 读图片尺寸失败：没装 ffmpeg 要显示安装命令，其余只显示原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,26 +30,34 @@ pub struct ImageProbe {
     pub animated: bool,
 }
 
+/// 尺寸和是不是动图在解码进程里一次看完。名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
 pub async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeError> {
-    let animation_path = path.clone();
-    let animated = tokio::task::spawn_blocking(move || {
-        crate::animated_image_preview::is_animated_image(&animation_path)
-    });
-    let (width, height) =
-        thumbnails::load_image_dimensions(path)
-            .await
-            .map_err(|error| match error {
-                thumbnails::ThumbnailError::DecodeImage {
-                    source: file_core::image_decode::ImageDecodeError::FfmpegMissing,
-                    ..
-                } => ImageProbeError::FfmpegMissing,
-                error => ImageProbeError::Failed(error.to_string()),
-            })?;
-    Ok(ImageProbe {
-        width,
-        height,
-        animated: animated.await.unwrap_or(false),
-    })
+    let pool = DecoderPool::shared();
+    let probe = match file_core::media_by_name(&path).image_kind() {
+        Some(ImageKind::Vector) => {
+            let source = SourceFile::open(&path)
+                .map_err(|error| ImageProbeError::Failed(error.to_string()))?;
+            pool.svg_info(&source).await.map(|info| {
+                let size = info.rounded_size();
+                sandboxed_decoding::protocol::ImageProbe {
+                    width: size.width,
+                    height: size.height,
+                    animated: false,
+                }
+            })
+        }
+        Some(ImageKind::Raster(kind)) => pool.probe_picture(&path, kind).await,
+        None => pool.probe_picture(&path, RasterSource::Picture).await,
+    };
+    match probe {
+        Ok(probe) => Ok(ImageProbe {
+            width: probe.width,
+            height: probe.height,
+            animated: probe.animated,
+        }),
+        Err(DecodeError::FfmpegMissing) => Err(ImageProbeError::FfmpegMissing),
+        Err(error) => Err(ImageProbeError::Failed(error.to_string())),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -59,12 +72,18 @@ pub enum OriginalImagePreview {
         has_alpha: bool,
     },
     Svg {
-        handle: svg::Handle,
-        width: u32,
-        height: u32,
-        has_intrinsic_size: bool,
+        /// 整张按屏幕大小渲染的那张；放大到超过它时再按需渲染看得见的部分（`session`）。
+        base_handle: iced_image::Handle,
+        base_pixel_width: u32,
+        info: SvgInfo,
+        session: SharedSvgSession,
     },
 }
+
+/// 开着的 SVG 会话（解码进程里留着解析好的树），预览内容的几份拷贝共用；最后一份放掉时那个进程
+/// 跟着结束。
+#[derive(Debug, Clone)]
+pub struct SharedSvgSession(pub(crate) Arc<tokio::sync::Mutex<SvgSession>>);
 
 /// 解原图时顺带存的那一档缩略图（见 `thumbnails::store_decoded_thumbnail`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +92,8 @@ pub struct PreviewThumbnailStore {
     pub request: thumbnails::ThumbnailRequest,
 }
 
-/// `bound`：按屏幕大小解（放大到超过它时再用 `DecodeBound::FULL` 解一次原图）。
+/// `bound`：按屏幕大小解（放大到超过它时再用 `DecodeBound::FULL` 解一次原图）。解码在受限的解码
+/// 进程里；取消时那个进程直接杀掉，不再把没人要的图解完。
 pub async fn load_original_image_preview(
     path: PathBuf,
     bound: DecodeBound,
@@ -81,61 +101,53 @@ pub async fn load_original_image_preview(
     placeholder_handle: Option<iced_image::Handle>,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Result<OriginalImagePreview, String> {
-    let permit = tokio::select! {
+    let _permit = tokio::select! {
         _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
         permit = ORIGINAL_IMAGE_DECODE_SEMAPHORE.acquire() => permit
             .map_err(|_| "original image decoder is unavailable".to_owned())?,
     };
-    let error_path = path.clone();
-    let decode_cancellation = cancellation.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        load_original_image_preview_blocking(
-            &path,
-            bound,
-            &decode_cancellation,
-            placeholder_handle,
-            thumbnail,
-        )
-    })
-    .await
-    .map_err(|error| {
-        format!("could not join original image preview task for {error_path:?}: {error}")
-    })?;
-    drop(permit);
-    outcome
-}
-
-fn load_original_image_preview_blocking(
-    path: &Path,
-    bound: DecodeBound,
-    cancellation: &CancellationToken,
-    placeholder_handle: Option<iced_image::Handle>,
-    thumbnail: Option<PreviewThumbnailStore>,
-) -> Result<OriginalImagePreview, String> {
-    if cancellation.is_cancelled() {
-        return Err(original_image_preview_cancelled(path));
-    }
     // 名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
-    let source = match file_core::media_by_name(path).image_kind() {
-        Some(ImageKind::Vector) => return load_svg_preview(path, cancellation),
-        Some(ImageKind::Raster(source)) => source,
+    let kind = match file_core::media_by_name(&path).image_kind() {
+        Some(ImageKind::Vector) => {
+            return tokio::select! {
+                _ = cancellation.cancelled() => Err(original_image_preview_cancelled(&path)),
+                preview = load_svg_preview(&path, bound) => preview,
+            }
+        }
+        Some(ImageKind::Raster(kind)) => kind,
         None => RasterSource::Picture,
     };
     // 缩略图记的源文件版本在解码之前读：解码途中文件变了，存下的这份下次对不上、会重做。
-    let thumbnail = thumbnail.and_then(|target| {
-        let metadata = std::fs::metadata(path).ok()?;
-        let facts = thumbnails::ThumbnailSourceMetadata {
-            len: metadata.len(),
-            modified: metadata.modified().ok(),
-        };
-        Some((target, facts))
-    });
-    let decoded = decode_image(path, source, bound)
-        .map_err(|error| format!("could not decode original image {path:?}: {error}"))?;
-    if cancellation.is_cancelled() {
-        return Err(original_image_preview_cancelled(path));
-    }
+    let thumbnail = match thumbnail {
+        Some(target) => tokio::fs::metadata(&path).await.ok().map(|metadata| {
+            let facts = thumbnails::ThumbnailSourceMetadata {
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+            };
+            (target, facts)
+        }),
+        None => None,
+    };
+    let decoded = tokio::select! {
+        _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
+        decoded = DecoderPool::shared().decode_picture(&path, kind, bound) => decoded
+            .map_err(|error| format!("could not decode original image {path:?}: {error}"))?,
+    };
+    // 缩小、压缩 PNG 都要算一会儿，放到 blocking 线程池。
+    tokio::task::spawn_blocking(move || {
+        finish_original_preview(&path, decoded, placeholder_handle, thumbnail)
+    })
+    .await
+    .map_err(|error| format!("could not finish the original image preview: {error}"))
+}
 
+/// 顺带存预览档位缩略图、做占位小图，交给界面的句柄直接引用解码进程交回的像素。
+fn finish_original_preview(
+    path: &Path,
+    decoded: DecodedImage,
+    placeholder_handle: Option<iced_image::Handle>,
+    thumbnail: Option<(PreviewThumbnailStore, thumbnails::ThumbnailSourceMetadata)>,
+) -> OriginalImagePreview {
     let (width, height) = (decoded.width, decoded.height);
     let raster = decoded.pixels;
     if let Some((target, facts)) = thumbnail {
@@ -155,79 +167,66 @@ fn load_original_image_preview_blocking(
             );
         }
     }
-    let placeholder_handle = placeholder_handle.unwrap_or_else(|| {
-        let (placeholder_width, placeholder_height) = DecodeBound::within(
-            ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
-            ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
-        )
-        .fit(raster.width(), raster.height());
-        let placeholder =
-            ::image::imageops::thumbnail(&raster, placeholder_width, placeholder_height);
-        iced_image::Handle::from_rgba(
-            placeholder.width(),
-            placeholder.height(),
-            placeholder.into_raw(),
-        )
-    });
-
-    Ok(OriginalImagePreview::Raster {
+    let placeholder_handle = placeholder_handle.unwrap_or_else(|| placeholder(&raster));
+    OriginalImagePreview::Raster {
         pixel_width: raster.width(),
         raster_handle: iced_image::Handle::from_rgba(
             raster.width(),
             raster.height(),
-            raster.into_raw(),
+            raster.into_bytes(),
         ),
         placeholder_handle,
         width,
         height,
         has_alpha: decoded.has_alpha,
-    })
-}
-
-fn load_svg_preview(
-    path: &Path,
-    cancellation: &CancellationToken,
-) -> Result<OriginalImagePreview, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("could not read original image {path:?}: {error}"))?;
-    let has_intrinsic_size = svg_has_intrinsic_pixel_size(&bytes);
-    let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
-        .map_err(|error| format!("could not parse original SVG {path:?}: {error}"))?;
-    if cancellation.is_cancelled() {
-        return Err(original_image_preview_cancelled(path));
     }
-    let size = tree.size();
+}
+
+fn placeholder(raster: &RgbaPixels) -> iced_image::Handle {
+    let (width, height) = DecodeBound::within(
+        ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
+        ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
+    )
+    .fit(raster.width(), raster.height());
+    let view = ::image::ImageBuffer::<::image::Rgba<u8>, &[u8]>::from_raw(
+        raster.width(),
+        raster.height(),
+        raster.as_bytes(),
+    )
+    .expect("RgbaPixels always holds width × height × 4 bytes");
+    let small = ::image::imageops::thumbnail(&view, width, height);
+    iced_image::Handle::from_rgba(small.width(), small.height(), small.into_raw())
+}
+
+/// SVG 在解码进程里解析一次、留着；先按屏幕大小（`bound`，小图也放大到它）渲染整张。
+async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalImagePreview, String> {
+    let failed = |error: DecodeError| format!("could not render original SVG {path:?}: {error}");
+    let source = SourceFile::open(path)
+        .map_err(|error| format!("could not read original image {path:?}: {error}"))?;
+    let mut session = DecoderPool::shared().open_svg(&source).await.map_err(failed)?;
+    let info = session.info();
+    let (max_width, max_height) = (
+        bound.max_width().min(SVG_BASE_MAX_EDGE),
+        bound.max_height().min(SVG_BASE_MAX_EDGE),
+    );
+    let scale = (max_width as f32 / info.width).min(max_height as f32 / info.height);
+    let pixels = PixelSize {
+        width: (info.width * scale).round().max(1.0) as u32,
+        height: (info.height * scale).round().max(1.0) as u32,
+    };
+    let whole = SvgView {
+        x: 0.0,
+        y: 0.0,
+        width: info.width,
+        height: info.height,
+    };
+    let base = session.render(whole, pixels).await.map_err(failed)?;
     Ok(OriginalImagePreview::Svg {
-        handle: svg::Handle::from_memory(bytes),
-        width: size.width().round().max(1.0) as u32,
-        height: size.height().round().max(1.0) as u32,
-        has_intrinsic_size,
+        base_pixel_width: base.width(),
+        base_handle: iced_image::Handle::from_rgba(base.width(), base.height(), base.into_bytes()),
+        info,
+        session: SharedSvgSession(Arc::new(tokio::sync::Mutex::new(session))),
     })
-}
-
-fn svg_has_intrinsic_pixel_size(bytes: &[u8]) -> bool {
-    let Ok(source) = std::str::from_utf8(bytes) else {
-        return false;
-    };
-    let Ok(document) = roxmltree::Document::parse(source) else {
-        return false;
-    };
-    let root = document.root_element();
-    let Some(width) = root.attribute("width") else {
-        return false;
-    };
-    let Some(height) = root.attribute("height") else {
-        return false;
-    };
-    svg_length_is_intrinsic(width) && svg_length_is_intrinsic(height)
-}
-
-fn svg_length_is_intrinsic(value: &str) -> bool {
-    let value = value.trim();
-    !value.is_empty()
-        && !value.ends_with('%')
-        && !value.eq_ignore_ascii_case("auto")
-        && !value.eq_ignore_ascii_case("inherit")
 }
 
 fn original_image_preview_cancelled(path: &Path) -> String {
@@ -235,6 +234,7 @@ fn original_image_preview_cancelled(path: &Path) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 mod tests {
     use std::io::Cursor;
 
@@ -242,7 +242,6 @@ mod tests {
 
     use super::*;
     use ::image::ImageEncoder;
-    use iced::advanced::svg::Data;
     use tempfile::tempdir;
 
     #[tokio::test]
@@ -382,7 +381,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn loads_svg_from_source_bytes_without_rasterizing() {
+    async fn loads_svg_as_a_screen_sized_render() {
         let directory = tempdir().unwrap();
         let path = directory.path().join("vector.svg");
         std::fs::write(
@@ -401,17 +400,14 @@ mod tests {
         .await
         .unwrap();
         let OriginalImagePreview::Svg {
-            handle,
-            width,
-            height,
-            has_intrinsic_size,
+            base_handle, info, ..
         } = preview
         else {
-            panic!("SVG must retain an SVG handle");
+            panic!("SVG must load as an SVG preview");
         };
-        assert_eq!((width, height), (7, 5));
-        assert!(has_intrinsic_size);
-        assert!(matches!(handle.data(), Data::Bytes(_)));
+        assert_eq!((info.width, info.height), (7.0, 5.0));
+        assert!(info.has_intrinsic_size);
+        assert!(matches!(base_handle, iced_image::Handle::Rgba { .. }));
 
         let no_size_path = directory.path().join("viewbox-only.svg");
         std::fs::write(
@@ -428,13 +424,61 @@ mod tests {
         )
         .await
         .unwrap();
-        let OriginalImagePreview::Svg {
-            has_intrinsic_size, ..
-        } = no_size
-        else {
+        let OriginalImagePreview::Svg { info, .. } = no_size else {
             panic!("viewBox-only SVG must load as SVG preview");
         };
-        assert!(!has_intrinsic_size);
+        assert!(!info.has_intrinsic_size);
+    }
+
+    /// 放大后要的那块渲染的就是那部分：左红右蓝的图只要右半边，出来全蓝，像素数就是要的。
+    #[tokio::test]
+    async fn the_svg_session_renders_only_the_asked_region() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("halves.svg");
+        std::fs::write(
+            &path,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="10" height="10" fill="red"/><rect x="10" width="10" height="10" fill="blue"/></svg>"#,
+        )
+        .unwrap();
+        let preview = load_original_image_preview(
+            path,
+            DecodeBound::within(64, 64),
+            CancellationToken::new(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let OriginalImagePreview::Svg { session, .. } = preview else {
+            panic!("SVG must load as an SVG preview");
+        };
+
+        let pixels = session
+            .0
+            .lock()
+            .await
+            .render(
+                sandboxed_decoding::protocol::SvgView {
+                    x: 10.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                },
+                sandboxed_decoding::protocol::PixelSize {
+                    width: 40,
+                    height: 40,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!((pixels.width(), pixels.height()), (40, 40));
+        assert!(pixels
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [0, 0, 255, 255]));
     }
 
     #[tokio::test]

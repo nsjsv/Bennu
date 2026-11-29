@@ -200,6 +200,24 @@ fn changed(fields: &[u8]) -> Option<GitEntryStatus> {
     })
 }
 
+/// 工作树、仓库目录（链接工作树、子模块的在别处，再加它们共用的那个），和用户的全局配置（忽略规则这些）。
+fn git_access(work_tree: &GitWorkTree) -> tool_confinement::ToolAccess {
+    let mut access = tool_confinement::ToolAccess::reading(&work_tree.root).and_reading(&work_tree.git_dir);
+    if let Ok(common) = std::fs::read_to_string(work_tree.git_dir.join("commondir")) {
+        access = access.and_reading(work_tree.git_dir.join(common.trim()));
+    }
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".config")));
+    if let Some(config_home) = config_home {
+        access = access.and_reading(config_home.join("git"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        access = access.and_reading(home.join(".gitconfig"));
+    }
+    access
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitStatusError {
     /// 系统里没有 `git`：之后不必再试。
@@ -214,9 +232,12 @@ pub async fn read_git_status(
     scopes: &[PathBuf],
     timeout: Duration,
 ) -> Result<GitStatusSnapshot, GitStatusError> {
-    let mut command = tokio::process::Command::new("git");
+    // 浏览到的仓库是不可信的：它的 `.git/config` 能让 `git status` 跑命令（fsmonitor、clean 过滤器）。
+    // 经受限启动器起：只读得到这个仓库和用户自己的 git 配置，写不了、连不了网、执行不了仓库里的文件。
+    let mut command = tool_confinement::command("git", &git_access(work_tree));
     command
         .arg("--no-optional-locks")
+        .args(["-c", "core.fsmonitor=false"])
         .arg("--literal-pathspecs")
         .arg("-C")
         .arg(&work_tree.root)

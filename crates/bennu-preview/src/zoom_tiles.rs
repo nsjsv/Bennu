@@ -1,4 +1,5 @@
-//! 超大图放大后的切块显示（切块存储见 `file_core::image_decode::tiles`）：算视口里看得见哪些块、
+//! 放大后盖在屏幕大小那张上面的细节。超大像素图：切块显示（切块存储见
+//! `sandboxed_decoding::TiledImage`）：算视口里看得见哪些块、
 //! 读进来、离开视口的丢掉，把读进来的块摆到放大后的图上。只在放大到超过按屏幕大小解的那张时用；
 //! 内存只跟窗口大小有关（1:1 时 2000×1200 的窗口约 54 块 × 256 KB）。
 
@@ -7,11 +8,32 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use file_core::image_decode::tiles::{TiledImage, TILE_SIZE};
+use sandboxed_decoding::tile_layout::TILE_SIZE;
+use sandboxed_decoding::TiledImage;
 use iced::widget::image::{self, FilterMethod};
 use iced::{Element, Length, Point, Size, Vector};
+use sandboxed_decoding::protocol::SvgView;
 
 use bennu_theme::translated_surface::translated_surface;
+
+/// 放大后要盖在上面的细节：超大像素图的块，或 SVG 看得见那部分按屏幕像素的渲染。
+#[derive(Debug, Clone, Copy, Default)]
+pub enum ZoomDetail<'a> {
+    #[default]
+    None,
+    Tiles(&'a ZoomTiles),
+    Svg(&'a SvgDetail),
+}
+
+/// SVG 渲染好的一块（见 `engine::svg_detail`）。
+#[derive(Debug, Clone)]
+pub struct SvgDetail {
+    /// 渲染的是哪一块（SVG 坐标）。
+    pub(crate) region: SvgView,
+    pub(crate) handle: image::Handle,
+    /// 每个 SVG 单位渲染了多少像素。
+    pub(crate) density: f32,
+}
 
 /// 视口外再多读一圈：平移时边上的块已经在了。
 const PREFETCH_TILES: u32 = 1;
@@ -49,6 +71,11 @@ pub enum ZoomTilesMessage {
     Loaded {
         generation: u64,
         tiles: Vec<(TileKey, Option<image::Handle>)>,
+    },
+    /// SVG 看得见那块渲染好了。
+    SvgRendered {
+        generation: u64,
+        outcome: Result<SvgDetail, String>,
     },
 }
 
@@ -163,6 +190,25 @@ impl TileView {
         )
     }
 
+    /// 看得见的那部分占整张图的比例（左、上、右、下，0–1）；图完全在视口外时没有。
+    pub(crate) fn visible_fraction(&self) -> Option<[f32; 4]> {
+        let origin = self.image_origin();
+        let scaled = self.scaled();
+        if scaled.width <= 0.0 || scaled.height <= 0.0 {
+            return None;
+        }
+        let left = (-origin.x / scaled.width).clamp(0.0, 1.0);
+        let top = (-origin.y / scaled.height).clamp(0.0, 1.0);
+        let right = ((self.panel.width - origin.x) / scaled.width).clamp(0.0, 1.0);
+        let bottom = ((self.panel.height - origin.y) / scaled.height).clamp(0.0, 1.0);
+        (right > left && bottom > top).then_some([left, top, right, bottom])
+    }
+
+    /// 现在这样显示，整张图横向一共占多少个屏幕像素。
+    pub(crate) fn shown_pixel_width(&self) -> f32 {
+        self.scaled().width * self.display_scale
+    }
+
     /// 用哪一级：一个原图像素显示不到半个屏幕像素时用一半那级，不用读四倍的块。
     fn level(&self, levels: &TileLevels) -> usize {
         let shown = self.scaled().width * self.display_scale;
@@ -247,6 +293,34 @@ where
         layer = layer.push(translated_surface(tile, Vector::new(left, top)));
     }
     Some(layer.into())
+}
+
+/// SVG 渲染好的那块摆到放大后的图上（`svg_size` 是 SVG 自己的宽高）。
+pub(crate) fn svg_detail_layer<Message>(
+    detail: &SvgDetail,
+    view: &TileView,
+    svg_size: (f32, f32),
+    filter: FilterMethod,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone,
+{
+    let scaled = view.scaled();
+    let per_unit_x = scaled.width / svg_size.0;
+    let per_unit_y = scaled.height / svg_size.1;
+    let region = detail.region;
+    let left = region.x * per_unit_x;
+    let top = region.y * per_unit_y;
+    let piece = image::Image::new(detail.handle.clone())
+        .width(Length::Fixed(region.width * per_unit_x))
+        .height(Length::Fixed(region.height * per_unit_y))
+        .content_fit(iced::ContentFit::Fill)
+        .filter_method(filter);
+    iced::widget::Stack::new()
+        .width(Length::Fixed(scaled.width))
+        .height(Length::Fixed(scaled.height))
+        .push(translated_surface(piece, Vector::new(left, top)))
+        .into()
 }
 
 #[cfg(test)]

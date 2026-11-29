@@ -203,3 +203,30 @@ async fn a_real_repository_reports_what_changed_under_the_scope() {
         None
     );
 }
+
+/// 浏览到的仓库自带的配置想在 `git status` 时跑命令（fsmonitor、clean 过滤器）：碰不到仓库外面。
+#[tokio::test]
+async fn a_hostile_repository_cannot_act_outside_itself() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("repository");
+    let outside = directory.path().join("outside");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let root = root.canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("notes.txt"), "one").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    let marker = outside.join("ran");
+    let touch = format!("sh -c 'touch {}; cat'", marker.display());
+    git(&root, &["config", "core.fsmonitor", &format!("sh -c 'touch {}'", marker.display())]);
+    git(&root, &["config", "filter.hostile.clean", &touch]);
+    fs::write(root.join(".gitattributes"), "*.txt filter=hostile\n").unwrap();
+    // 改了内容、时间戳也新：git 要过一遍 clean 过滤器才知道改没改。
+    fs::write(root.join("notes.txt"), "two").unwrap();
+    let work_tree = find_git_work_tree(&root).unwrap();
+
+    let _ = read_git_status(&work_tree, std::slice::from_ref(&root), Duration::from_secs(10)).await;
+
+    assert!(!marker.exists(), "the repository's own commands reached outside it");
+}

@@ -1,0 +1,235 @@
+//! 替身工具 `bennu-confine-probe` 在 `bennu-confine` 的限制下试着越界。文件、抽象 socket、信号的限制
+//! 要内核有 landlock（5.13 起；抽象 socket、信号 6.12 起）：这些测试在没有的内核上会失败，不跳过。
+
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const LAUNCHER: &str = env!("CARGO_BIN_EXE_bennu-confine");
+const PROBE: &str = env!("CARGO_BIN_EXE_bennu-confine-probe");
+
+fn confined(flags: &[&str], probe: &[&str]) -> Output {
+    Command::new(LAUNCHER)
+        .args(flags)
+        .arg("--")
+        .arg(PROBE)
+        .args(probe)
+        .output()
+        .unwrap()
+}
+
+#[track_caller]
+fn assert_denied(output: &Output) {
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "expected denied, got {:?}: {}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[track_caller]
+fn assert_allowed(output: &Output) {
+    assert!(
+        output.status.success(),
+        "expected allowed, got {:?}: {}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn the_tool_gets_its_arguments_and_output_passes_through() {
+    let output = Command::new(LAUNCHER)
+        .args(["--", "/bin/echo", "--read", "ok"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"--read ok\n");
+}
+
+#[test]
+fn a_tool_that_cannot_start_exits_127() {
+    let output = Command::new(LAUNCHER)
+        .args(["--", "/nonexistent/tool"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(127));
+}
+
+#[test]
+fn the_network_is_unreachable() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    assert_denied(&confined(&[], &["tcp", &port]));
+    assert_denied(&confined(&[], &["udp"]));
+    // 要本机 unix socket 的（LibreOffice）也只给 unix。
+    assert_denied(&confined(&["--unix-sockets"], &["tcp", &port]));
+}
+
+#[test]
+fn unix_sockets_are_refused_unless_asked_for() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("bus");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    assert_denied(&confined(&[], &["unix", path.to_str().unwrap()]));
+}
+
+#[test]
+fn other_processes_cannot_be_traced() {
+    let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+    let outcome = confined(&[], &["ptrace", &sleeper.id().to_string()]);
+    sleeper.kill().unwrap();
+    sleeper.wait().unwrap();
+    assert_denied(&outcome);
+}
+
+#[test]
+fn kernel_interfaces_that_widen_the_reach_are_refused() {
+    for probe in ["io-uring", "keyring", "user-namespace"] {
+        assert_denied(&confined(&[], &[probe]));
+    }
+}
+
+/// 主程序里没设 CLOEXEC 的 fd 不漏给工具。
+#[test]
+fn inherited_descriptors_do_not_reach_the_tool() {
+    let mut fds = [0; 2];
+    // SAFETY: 两个 fd 归这个测试，最后关掉。不设 CLOEXEC：模拟主程序里漏设的。
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let outcome = confined(&[], &["inherited-fd", &fds[0].to_string()]);
+    // SAFETY: 上面建的。
+    unsafe {
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+    }
+    assert_denied(&outcome);
+}
+
+#[test]
+fn only_the_given_file_and_system_files_are_readable() {
+    let home = tempfile::tempdir().unwrap();
+    let ssh = home.path().join(".ssh");
+    std::fs::create_dir(&ssh).unwrap();
+    let secret = ssh.join("id_ed25519");
+    std::fs::write(&secret, "secret").unwrap();
+    let input = home.path().join("video.mp4");
+    std::fs::write(&input, "video").unwrap();
+    let read = |path: &Path| {
+        Command::new(LAUNCHER)
+            .env("HOME", home.path())
+            .args(["--read", input.to_str().unwrap(), "--", PROBE, "read"])
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+    assert_allowed(&read(&input));
+    assert_allowed(&read(Path::new("/etc/os-release")));
+    assert_denied(&read(&secret));
+    // 别的进程的环境变量（里面常有令牌）也读不到。
+    assert_denied(&read(
+        &Path::new("/proc")
+            .join(std::process::id().to_string())
+            .join("environ"),
+    ));
+}
+
+#[test]
+fn only_the_given_directory_is_writable() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("output");
+    std::fs::create_dir(&output).unwrap();
+    let flags = ["--write", output.to_str().unwrap()];
+    assert_allowed(&confined(
+        &flags,
+        &["write", output.join("page.png").to_str().unwrap()],
+    ));
+    assert_denied(&confined(
+        &flags,
+        &["write", directory.path().join("outside").to_str().unwrap()],
+    ));
+}
+
+#[test]
+fn the_session_and_other_processes_are_out_of_reach() {
+    // 抽象 socket（不少桌面服务用它）：给了 unix socket 也连不上域外的。
+    use std::os::linux::net::SocketAddrExt;
+    let name = format!("bennu-confine-test-{}", std::process::id());
+    let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind_addr(&address).unwrap();
+    assert_denied(&confined(&["--unix-sockets"], &["abstract", &name]));
+    // 给域外进程（这里是测试进程自己）发信号。
+    assert_denied(&confined(&[], &["signal", &std::process::id().to_string()]));
+}
+
+/// 读 stdin 的工具照样拿得到主程序给的管道（stdin、stdout、stderr 不受 CLOEXEC 影响）。
+#[test]
+fn standard_streams_are_kept() {
+    let mut child = Command::new(LAUNCHER)
+        .args(["--", "/bin/cat"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(b"piped").unwrap();
+    let mut echoed = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut echoed)
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(echoed, "piped");
+}
+
+/// 私有 /tmp（LibreOffice 用）：真正的 /tmp 看不到；往 /tmp 写的落在它自己的内存盘里；交给它的工作区照样
+/// 写得进真的；交给它读的文档（本来就在 /tmp 下）读得到、改不了。
+#[test]
+fn a_private_tmp_hides_the_real_one_and_keeps_the_given_paths() {
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret");
+    std::fs::write(&secret, "secret").unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let document_directory = tempfile::tempdir().unwrap();
+    let document = document_directory.path().join("report.docx");
+    std::fs::write(&document, "document").unwrap();
+    assert!(outside.path().starts_with("/tmp") && workspace.path().starts_with("/tmp"));
+    let flags = [
+        "--private-dirs",
+        "--read",
+        document.to_str().unwrap(),
+        "--write",
+        workspace.path().to_str().unwrap(),
+    ];
+
+    assert_denied(&confined(&flags, &["read", secret.to_str().unwrap()]));
+    let scratch = format!("/tmp/bennu-private-tmp-test-{}", std::process::id());
+    assert_allowed(&confined(&flags, &["write", &scratch]));
+    assert!(!Path::new(&scratch).exists(), "the scratch write must stay private");
+    let output = workspace.path().join("output.pdf");
+    assert_allowed(&confined(&flags, &["write", output.to_str().unwrap()]));
+    assert!(output.exists(), "the workspace is the real one");
+    assert_allowed(&confined(&flags, &["read", document.to_str().unwrap()]));
+    assert_denied(&confined(&flags, &["write", document.to_str().unwrap()]));
+}
+
+/// 能建 unix socket 的工具（LibreOffice）连不上会话里的 socket（gpg-agent、ssh-agent、D-Bus 都在运行目录里）：
+/// 内核的 landlock 管不了按路径连 socket，靠的是它看到的运行目录是空的。
+#[test]
+fn session_sockets_in_the_runtime_directory_are_out_of_reach() {
+    let runtime = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let agent = runtime.path().join("gpg-agent");
+    let _listener = std::os::unix::net::UnixListener::bind(&agent).unwrap();
+    let output = Command::new(LAUNCHER)
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .args(["--unix-sockets", "--private-dirs", "--", PROBE, "unix"])
+        .arg(&agent)
+        .output()
+        .unwrap();
+    assert_denied(&output);
+}

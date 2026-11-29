@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 use std::sync::Arc;
 
 use file_core::FileKind;
@@ -46,7 +47,7 @@ fn prepare_current_document(browser: &mut FileBrowser, source: PathBuf, page_cou
         .unwrap()
         .key
         .clone();
-    let workspace = Arc::new(DocumentPreviewWorkspace::create_for_pdf(source).unwrap());
+    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(source));
     let prepared = PreparedDocumentPreview {
         key,
         workspace,
@@ -70,7 +71,7 @@ async fn prepared_document_resets_stable_scrollable_before_page_commands() {
         .clone();
     let prepared = PreparedDocumentPreview {
         key,
-        workspace: Arc::new(DocumentPreviewWorkspace::create_for_pdf(source).unwrap()),
+        workspace: Arc::new(DocumentPreviewWorkspace::for_pdf(source)),
         pages: vec![DocumentPageSize::from_crop_box(600.0, 800.0, 0).unwrap(); 4],
     };
 

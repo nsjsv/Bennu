@@ -143,7 +143,7 @@ fn ffmpeg_pcm_command(
     speed: PlaybackSpeed,
     format: PcmFormat,
 ) -> Command {
-    let mut command = Command::new("ffmpeg");
+    let mut command = tool_confinement::std_command("ffmpeg", &tool_confinement::ToolAccess::reading(path));
     command.args(["-nostdin", "-hide_banner", "-v", "error"]);
     if start > Duration::ZERO {
         // 放在 -i 前是输入端跳转：先按索引快速定位，再解码丢弃到精确位置。

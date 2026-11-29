@@ -2,7 +2,7 @@
 //! 读不到的行不写。
 
 use bennu_localization::{format_file_size, tr};
-use file_core::image_decode::ImageFacts;
+use sandboxed_decoding::protocol::ImageFacts;
 
 use crate::info_overlay::InfoRow;
 use crate::preview::{ImageInfo, ImagePreviewContent};

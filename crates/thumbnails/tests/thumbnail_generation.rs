@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 use file_core::media_by_name;
 use image::ImageEncoder;
 use std::ffi::OsString;
@@ -193,7 +194,7 @@ async fn decoded_preview_pixels_are_stored_as_the_requested_size() {
     let request = thumbnail_request(&source, 1024);
     let facts = request.metadata;
     // 预览按 1200 宽解出来的像素。
-    let decoded = image::RgbaImage::from_pixel(1200, 900, image::Rgba([10, 20, 30, 255]));
+    let decoded = rgba(image::RgbaImage::from_pixel(1200, 900, image::Rgba([10, 20, 30, 255])));
 
     store_decoded_thumbnail(&cache_dir, &request, facts, (2000, 1500), &decoded).unwrap();
     let stored = load_cached_thumbnail(&cache_dir, request.clone())
@@ -218,7 +219,7 @@ async fn decoded_preview_pixels_are_stored_as_the_requested_size() {
 
     // 预览框比这一档小：解出来的像素不够，不存。
     let small_request = thumbnail_request(&source, 512);
-    let too_small = image::RgbaImage::new(400, 300);
+    let too_small = rgba(image::RgbaImage::new(400, 300));
     store_decoded_thumbnail(&cache_dir, &small_request, facts, (2000, 1500), &too_small).unwrap();
     assert!(load_cached_thumbnail(&cache_dir, small_request)
         .await
@@ -465,6 +466,14 @@ fn cache_location_follows_the_freedesktop_rules() {
         thumbnail_cache_dir(),
         PathBuf::from("/home/user/.cache/thumbnails")
     );
+}
+
+fn rgba(image: image::RgbaImage) -> sandboxed_decoding::RgbaPixels {
+    let size = sandboxed_decoding::protocol::PixelSize {
+        width: image.width(),
+        height: image.height(),
+    };
+    sandboxed_decoding::RgbaPixels::from_vec(size, image.into_raw()).unwrap()
 }
 
 fn thumbnail_request(source: &Path, max_edge: u32) -> ThumbnailRequest {

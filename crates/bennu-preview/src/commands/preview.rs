@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use file_core::image_decode::DecodeBound;
+use sandboxed_decoding::protocol::{DecodeBound, ImageFacts};
+use sandboxed_decoding::DecoderPool;
 use file_core::{CopyProgress, FileKind, ScanOptions};
 use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::SinkExt;
@@ -82,16 +83,20 @@ pub(crate) fn image_info_command(
     path: PathBuf,
     kind: file_core::ImageKind,
 ) -> Task<PreviewMessage> {
-    let read = move || {
-        let byte_len = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+    let read = async move {
+        let byte_len = tokio::fs::metadata(&path)
+            .await
+            .map_or(0, |metadata| metadata.len());
         let facts = match kind {
-            file_core::ImageKind::Vector => file_core::image_decode::ImageFacts {
+            file_core::ImageKind::Vector => ImageFacts {
                 format: Some("SVG".to_owned()),
                 ..Default::default()
             },
-            file_core::ImageKind::Raster(source) => {
-                file_core::image_decode::image_facts(&path, source)
-            }
+            // 解码进程崩了也只是没有这些项。
+            file_core::ImageKind::Raster(source) => DecoderPool::shared()
+                .picture_facts(&path, source)
+                .await
+                .unwrap_or_default(),
         };
         ImageInfo {
             path,
@@ -99,9 +104,7 @@ pub(crate) fn image_info_command(
             byte_len,
         }
     };
-    // 读的线程崩了就是没有信息，信息层不出来，再按一次 I 重读。
-    Task::future(async move { tokio::task::spawn_blocking(read).await.ok() })
-        .and_then(|info| Task::done(PreviewMessage::ImageInfoLoaded(Arc::new(info))))
+    Task::future(read).map(|info| PreviewMessage::ImageInfoLoaded(Arc::new(info)))
 }
 
 /// 先量屏幕（原图按屏幕大小解、1:1 要知道缩放倍数），量完再读尺寸：宿主收到尺寸时屏幕一定量好了。

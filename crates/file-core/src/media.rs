@@ -11,7 +11,7 @@ const VIDEO_CONTAINER_TYPES: [&str; 3] = [
     "application/vnd.ms-asf",
     "application/mxf",
 ];
-/// 像素图：内置解码器认得的自己解，其余交给 ffmpeg（见 `image_decode`）。只列画得出来的；
+/// 像素图：内置解码器认得的自己解，其余交给 ffmpeg（在解码进程里，见 `sandboxed_decoding`）。只列画得出来的；
 /// 类型库里还有 XCF、EPS、DjVu、WMF、CAD、3D 之类挂在 image/ 下但没法当图片画的，不算。
 const PICTURE_IMAGE_TYPES: [&str; 35] = [
     "image/png",
@@ -86,13 +86,8 @@ pub enum ImageKind {
     Raster(RasterSource),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RasterSource {
-    /// 普通像素图。
-    Picture,
-    /// 相机 RAW，画的是里面自带的预览图。
-    CameraRaw,
-}
+/// 解码进程和主程序共用这一个定义（协议里要传它）。
+pub use sandboxed_decoding::protocol::RasterSource;
 
 /// 只看名字能看出的媒体类别。几类结论互斥（图片要候选全是图片，视频要候选里没有音频，
 /// 音频只在不是图片、不是视频时成立），所以查一遍类型库就全定下来；列表里每个条目都要问，

@@ -4,11 +4,11 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use super::StoredMember;
-use crate::tar_job::{tar_command, tar_failure};
+use crate::tar_job::{previewing_tar_command, tar_failure};
 use crate::{FileError, FileKind};
 
 pub(crate) async fn list_tar_members(archive: &Path) -> Result<Vec<StoredMember>, FileError> {
-    let output = tar_command()
+    let output = previewing_tar_command(archive)
         .arg("-t")
         .arg("-v")
         .arg("--full-time")

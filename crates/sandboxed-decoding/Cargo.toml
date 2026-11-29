@@ -1,0 +1,26 @@
+[package]
+name = "sandboxed-decoding"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 主程序一侧解不可信文件内容的唯一入口：把文件交给受限的 `bennu-decoder` 进程解，收回共享内存里的
+# 结果。这里面没有任何解码器，见 `.trellis/spec/guides/decoder-sandbox-guide.md`。
+[dependencies]
+bytes = "1.11"
+# ffmpeg 兜底经受限启动器起；找 bennu-decoder 和找启动器用同一套规则。
+tool-confinement = { path = "../tool-confinement" }
+# 只用它的像素缓冲和方向类型（切块转正、缩小）；不在这里解任何文件。
+image.workspace = true
+memmap2 = "0.9.10"
+rustix = { workspace = true, features = ["fs", "net", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

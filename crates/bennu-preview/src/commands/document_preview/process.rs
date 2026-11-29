@@ -5,7 +5,8 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-use tokio::process::{Child, Command};
+use tokio::process::Child;
+use tool_confinement::ToolAccess;
 use tokio::task::JoinHandle;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
@@ -19,6 +20,8 @@ const PIPE_READER_CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(super) struct DocumentToolCommand<'a> {
     pub(super) program: &'a Path,
+    /// 工具读的是不可信的文档：只给它这些（经 `bennu-confine` 起）。
+    pub(super) access: &'a ToolAccess,
     pub(super) arguments: &'a [OsString],
     pub(super) environment: &'a [(OsString, OsString)],
     pub(super) label: &'a str,
@@ -72,7 +75,8 @@ pub(super) async fn run_document_tool_command(
     {
         return Ok(None);
     }
-    let mut command = Command::new(request.program);
+    let access = fake_tool_state::granted(request.access);
+    let mut command = tool_confinement::command(request.program, &access);
     command
         .args(request.arguments)
         .envs(request.environment.iter().map(|(key, value)| (key, value)))
@@ -372,3 +376,27 @@ fn external_diagnostic(bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 #[path = "process/tests.rs"]
 mod tests;
+
+/// 测试里的替身工具把「起来了」「进程号」「同时跑了几个」写在输入文档旁边（测试的临时目录里），由测试检查；
+/// 受限之后它们写不了，这里只在测试构建里放行系统临时目录。正式构建里原样返回。
+#[cfg(not(test))]
+mod fake_tool_state {
+    use std::borrow::Cow;
+
+    use tool_confinement::ToolAccess;
+
+    pub(super) fn granted(access: &ToolAccess) -> Cow<'_, ToolAccess> {
+        Cow::Borrowed(access)
+    }
+}
+
+#[cfg(test)]
+mod fake_tool_state {
+    use std::borrow::Cow;
+
+    use tool_confinement::ToolAccess;
+
+    pub(super) fn granted(access: &ToolAccess) -> Cow<'_, ToolAccess> {
+        Cow::Owned(access.clone().and_writing(std::env::temp_dir()))
+    }
+}

@@ -47,6 +47,7 @@ pub mod folder_preview;
 pub mod preview_loading;
 // 纯搬移：原图预览解码管线（光栅/SVG）自 app-ui 下沉。
 pub mod original_image_preview;
+pub mod svg_fonts;
 // 纯搬移：远程预览缓存（下载/容量预算/LRU 清理）自 app-ui 下沉。
 pub mod remote_preview_cache;
 // 纯搬移：文本预览分块加载自 app-ui 下沉。

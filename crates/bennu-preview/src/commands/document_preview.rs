@@ -7,6 +7,7 @@ use bennu_localization::tr;
 use iced::Task;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
+use tool_confinement::ToolAccess;
 
 use self::office::{prepare_office_document_workspace, OfficePrograms};
 use self::process::{
@@ -24,14 +25,13 @@ const PDFINFO_TIMEOUT: Duration = Duration::from_secs(5);
 const PDFTOPPM_TIMEOUT: Duration = Duration::from_secs(8);
 const PDFINFO_STDOUT_LIMIT: usize = 2 * 1024 * 1024;
 const PDFINFO_STDERR_LIMIT: usize = 16 * 1024;
-const PDFTOPPM_STDOUT_LIMIT: usize = 16 * 1024;
 const PDFTOPPM_STDERR_LIMIT: usize = 16 * 1024;
-const PAGE_PNG_FILE_LIMIT: u64 = 64 * 1024 * 1024;
 const PAGE_RENDER_CONCURRENCY: usize = 2;
 
 static PAGE_RENDER_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
 
 mod office;
+mod page_ppm;
 mod process;
 mod text;
 
@@ -63,7 +63,8 @@ struct DocumentPrograms {
 pub async fn pdf_page_count(path: PathBuf, cancellation: CancellationToken) -> Option<usize> {
     let output = run_poppler_command(
         &PopplerPrograms::default().pdfinfo,
-        &[path.into_os_string()],
+        &path,
+        &[path.clone().into_os_string()],
         "pdfinfo",
         PDFINFO_TIMEOUT,
         PDFINFO_STDOUT_LIMIT,
@@ -161,16 +162,7 @@ async fn prepare_document_inner(
 
     let workspace = match format {
         DocumentPreviewFormat::Pdf => {
-            let pdf_path = request.key.source_path.clone();
-            let workspace = tokio::select! {
-                _ = request.cancellation.cancelled() => return Ok(None),
-                workspace = tokio::task::spawn_blocking(move || DocumentPreviewWorkspace::create_for_pdf(pdf_path)) => {
-                    workspace
-                        .map_err(|error| tr!("Could not create PDF preview workspace: %1", error))?
-                        .map_err(|error| tr!("Could not create PDF preview workspace: %1", error))?
-                },
-            };
-            workspace
+            DocumentPreviewWorkspace::for_pdf(request.key.source_path.clone())
         }
         DocumentPreviewFormat::Office(_) => {
             let Some(workspace) =
@@ -189,6 +181,7 @@ async fn prepare_document_inner(
     ];
     let summary_output = match run_poppler_command(
         &programs.poppler.pdfinfo,
+        workspace.pdf_path(),
         &summary_arguments,
         "pdfinfo",
         PDFINFO_TIMEOUT,
@@ -215,6 +208,7 @@ async fn prepare_document_inner(
     ];
     let Some(page_output) = run_poppler_command(
         &programs.poppler.pdfinfo,
+        workspace.pdf_path(),
         &page_arguments,
         "pdfinfo",
         PDFINFO_TIMEOUT,
@@ -262,9 +256,6 @@ async fn render_document_page_inner(
     else {
         return Ok(None);
     };
-    let output_prefix = request.workspace.page_output_prefix(&request.key);
-    let output_file = output_prefix.with_extension("png");
-    let _ = tokio::fs::remove_file(&output_file).await;
     let page_number = request.key.page_index + 1;
     let mut arguments = vec![
         OsString::from("-f"),
@@ -273,7 +264,6 @@ async fn render_document_page_inner(
         OsString::from(page_number.to_string()),
         OsString::from("-singlefile"),
         OsString::from("-cropbox"),
-        OsString::from("-png"),
     ];
     match request.plan.scale_axis {
         DocumentScaleAxis::Width(width) => {
@@ -293,30 +283,27 @@ async fn render_document_page_inner(
             ]);
         }
     }
+    // 不给输出文件名：这一页以 PPM 写到标准输出，不落盘，主程序也不用解码 PNG。
     arguments.push(request.workspace.pdf_path().as_os_str().to_owned());
-    arguments.push(output_prefix.as_os_str().to_owned());
 
-    let command_outcome = run_poppler_command(
+    let Some(output) = run_poppler_command(
         &programs.pdftoppm,
+        request.workspace.pdf_path(),
         &arguments,
         "pdftoppm",
         PDFTOPPM_TIMEOUT,
-        PDFTOPPM_STDOUT_LIMIT,
+        page_ppm::page_ppm_limit(&request.plan),
         PDFTOPPM_STDERR_LIMIT,
         &request.document_cancellation,
         Some(&request.render_cancellation),
     )
-    .await;
-    let result = match command_outcome {
-        Ok(Some(_)) => read_rendered_page(request, &output_file)
-            .await
-            .map(Some)
-            .map_err(DocumentToolError::Failed),
-        Ok(None) => Ok(None),
-        Err(error) => Err(error),
+    .await?
+    else {
+        return Ok(None);
     };
-    let _ = tokio::fs::remove_file(&output_file).await;
-    result
+    rendered_page(request, &output.stdout.bytes)
+        .map(Some)
+        .map_err(DocumentToolError::Failed)
 }
 
 async fn acquire_page_render_permit(
@@ -334,62 +321,37 @@ async fn acquire_page_render_permit(
     }
 }
 
-async fn read_rendered_page(
+fn rendered_page(
     request: &DocumentPageRenderRequest,
-    output_file: &Path,
+    ppm: &[u8],
 ) -> Result<DocumentPageRenderResult, String> {
-    let metadata = tokio::fs::metadata(output_file)
-        .await
-        .map_err(|error| tr!("Could not read rendered PDF page: %1", error))?;
-    if !metadata.is_file() || metadata.len() == 0 {
+    if ppm.is_empty() {
         return Err(tr!("Poppler produced an empty PDF page image"));
     }
-    if metadata.len() > PAGE_PNG_FILE_LIMIT {
-        return Err(tr!("Rendered PDF page image exceeds the file budget"));
-    }
-
-    let dimensions_path = output_file.to_path_buf();
-    let (width, height) =
-        tokio::task::spawn_blocking(move || image::image_dimensions(dimensions_path))
-            .await
-            .map_err(|error| tr!("Could not inspect rendered PDF page: %1", error))?
-            .map_err(|error| tr!("Could not inspect rendered PDF page: %1", error))?;
-    let pixels = u64::from(width)
-        .checked_mul(u64::from(height))
-        .ok_or_else(|| tr!("Rendered PDF page dimensions overflowed"))?;
-    let rgba_bytes = pixels
-        .checked_mul(4)
-        .ok_or_else(|| tr!("Rendered PDF page memory size overflowed"))?;
-    if width == 0
-        || height == 0
-        || width > crate::document_preview::MAX_DOCUMENT_PAGE_EDGE
-        || height > crate::document_preview::MAX_DOCUMENT_PAGE_EDGE
-        || pixels > crate::document_preview::MAX_DOCUMENT_PAGE_PIXELS
-        || width > request.plan.width
-        || height > request.plan.height
-        || rgba_bytes > request.plan.estimated_rgba_bytes
-    {
-        return Err(tr!(
-            "Rendered PDF page exceeds the planned rendering budget"
-        ));
-    }
-    let bytes = tokio::fs::read(output_file)
-        .await
-        .map_err(|error| tr!("Could not read rendered PDF page: %1", error))?;
-
+    let page = page_ppm::parse_page_ppm(ppm, &request.plan).map_err(|error| match error {
+        page_ppm::PagePpmError::Malformed(reason) => {
+            tr!("Could not inspect rendered PDF page: %1", reason)
+        }
+        page_ppm::PagePpmError::OverBudget => {
+            tr!("Rendered PDF page exceeds the planned rendering budget")
+        }
+    })?;
+    let rgba_bytes = page.rgba.len() as u64;
     Ok(DocumentPageRenderResult {
         key: request.key.clone(),
-        handle: iced::widget::image::Handle::from_bytes(bytes),
-        width,
-        height,
+        handle: iced::widget::image::Handle::from_rgba(page.width, page.height, page.rgba),
+        width: page.width,
+        height: page.height,
         rgba_bytes,
     })
 }
 
 // 参数即一次 poppler 子进程调用的完整配置（程序 + 限制 + 双取消源）
 #[allow(clippy::too_many_arguments)]
+/// `input` 是工具要读的那个 PDF：只给它读这一个。
 async fn run_poppler_command(
     program: &Path,
+    input: &Path,
     arguments: &[OsString],
     label: &str,
     timeout: Duration,
@@ -404,6 +366,7 @@ async fn run_poppler_command(
     ];
     run_document_tool_command(DocumentToolCommand {
         program,
+        access: &ToolAccess::reading(input),
         arguments,
         environment: &environment,
         label,

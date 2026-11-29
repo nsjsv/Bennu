@@ -1,10 +1,11 @@
 //! ffprobe 读视频信息：打开时只跑这一次，解码参数、音轨字幕轨、信息层都从这里取。
 
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
+use tool_confinement::ToolAccess;
 
 use crate::audio_preview::{positive_number, seconds_field};
 
@@ -131,7 +132,7 @@ pub enum VideoProbeError {
 }
 
 pub fn probe_video_blocking(path: &Path) -> Result<VideoProbe, VideoProbeError> {
-    let output = Command::new("ffprobe")
+    let output = tool_confinement::std_command("ffprobe", &ToolAccess::reading(path))
         .args(["-v", "error", "-print_format", "json"])
         .args(["-show_format", "-show_streams"])
         .arg(path)

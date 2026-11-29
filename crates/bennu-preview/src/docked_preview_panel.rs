@@ -60,7 +60,7 @@ where
             size,
             image_view.viewport,
             image_view.display_scale,
-            image_view.zoom_tiles,
+            image_view.zoom_detail,
         )
     };
     let phase = RevealPhase::of(preview, &image_view);

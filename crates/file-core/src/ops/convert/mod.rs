@@ -521,11 +521,7 @@ async fn carried_photo_metadata(
     if request.photo_metadata == PhotoMetadata::Strip || !format.carries_photo_metadata() {
         return Ok(None);
     }
-    let source = request.source.clone();
-    let carried =
-        tokio::task::spawn_blocking(move || photo_metadata::read_carried_metadata(&source))
-            .await
-            .map_err(|error| metadata_worker_failed(&request.source, error))?;
+    let carried = photo_metadata::read_carried_metadata(&request.source).await;
     Ok((!carried.is_empty()).then_some(carried))
 }
 

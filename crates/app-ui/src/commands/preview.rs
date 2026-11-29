@@ -17,7 +17,7 @@ pub(crate) fn image_preview_dimensions_command(path: PathBuf, generation: u64) -
 pub(crate) fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
-    bound: file_core::image_decode::DecodeBound,
+    bound: sandboxed_decoding::protocol::DecodeBound,
     placeholder_handle: Option<iced::widget::image::Handle>,
     cancellation: CancellationToken,
     thumbnail: Option<bennu_preview::original_image_preview::PreviewThumbnailStore>,

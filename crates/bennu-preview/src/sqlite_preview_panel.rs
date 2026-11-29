@@ -19,7 +19,7 @@ use crate::panel_text::readable_text;
 use crate::preview_message::PreviewMessage;
 use crate::scroll_wiring::ScrollRegionWiring;
 use crate::sqlite_preview::{
-    SqlQueryOutcome, SqliteCellValue, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
+    SqliteRows, SqliteCell, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
 };
 use bennu_localization::tr;
 use bennu_theme::controls::text_field;
@@ -239,7 +239,7 @@ where
 }
 
 fn sql_result_area<'a, Message>(
-    outcome: &SqlQueryOutcome,
+    outcome: &SqliteRows,
     scroll: ScrollRegionWiring<'a, Message>,
 ) -> Element<'a, Message>
 where
@@ -253,7 +253,7 @@ where
 
 fn sqlite_grid<'a, Message>(
     columns: &[String],
-    rows: &[Vec<SqliteCellValue>],
+    rows: &[Vec<SqliteCell>],
     truncated: bool,
     scroll: ScrollRegionWiring<'a, Message>,
 ) -> Element<'a, Message>
@@ -300,7 +300,7 @@ fn grid_header_row<Message: 'static>(columns: &[String]) -> Element<'static, Mes
     header.into()
 }
 
-fn grid_data_row<Message: 'static>(values: &[SqliteCellValue]) -> Element<'static, Message> {
+fn grid_data_row<Message: 'static>(values: &[SqliteCell]) -> Element<'static, Message> {
     let mut data_row = row![].spacing(1);
     for value in values {
         data_row = data_row.push(
@@ -312,13 +312,13 @@ fn grid_data_row<Message: 'static>(values: &[SqliteCellValue]) -> Element<'stati
     data_row.into()
 }
 
-fn cell_text(value: &SqliteCellValue) -> String {
+fn cell_text(value: &SqliteCell) -> String {
     match value {
-        SqliteCellValue::Null => "NULL".to_owned(),
-        SqliteCellValue::Integer(value) => value.to_string(),
-        SqliteCellValue::Real(value) => value.to_string(),
-        SqliteCellValue::Text(value) => format_middle_ellipsized_text(value, SQLITE_CELL_MAX_CHARS),
-        SqliteCellValue::Blob(size) => format!("<BLOB {size} bytes>"),
+        SqliteCell::Null => "NULL".to_owned(),
+        SqliteCell::Integer(value) => value.to_string(),
+        SqliteCell::Real(value) => value.to_string(),
+        SqliteCell::Text(value) => format_middle_ellipsized_text(value, SQLITE_CELL_MAX_CHARS),
+        SqliteCell::Blob(size) => format!("<BLOB {size} bytes>"),
     }
 }
 

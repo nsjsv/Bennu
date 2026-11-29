@@ -12,6 +12,7 @@ use std::time::Duration;
 use iced::Size;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+use tool_confinement::ToolAccess;
 
 use crate::preview_config::PlaybackSpeed;
 use crate::video_preview::hwaccel::HardwareDecoder;
@@ -173,7 +174,14 @@ pub(crate) fn stream_command(
     hwaccel: Option<&HardwareDecoder>,
     subtitle: Option<&SubtitleBurn>,
 ) -> Command {
-    let mut command = base_command();
+    let mut access = ToolAccess::reading(path);
+    if let Some(SubtitleBurn::Text(subtitle)) = subtitle {
+        access = access.and_reading(subtitle.to_path_buf());
+    }
+    if hwaccel.is_some() {
+        access = access.with_gpu();
+    }
+    let mut command = base_command(&access);
     if let Some(decoder) = hwaccel {
         command.args(decoder.input_arguments());
         if let Some((name, value)) = decoder.environment() {
@@ -206,7 +214,7 @@ pub(crate) fn still_command(
     position: Duration,
     precision: SeekPrecision,
 ) -> Command {
-    let mut command = base_command();
+    let mut command = base_command(&ToolAccess::reading(path));
     if precision == SeekPrecision::Keyframe {
         command.arg("-noaccurate_seek");
     }
@@ -216,8 +224,8 @@ pub(crate) fn still_command(
     command
 }
 
-fn base_command() -> Command {
-    let mut command = Command::new("ffmpeg");
+fn base_command(access: &ToolAccess) -> Command {
+    let mut command = tool_confinement::command("ffmpeg", access);
     command
         .kill_on_drop(true)
         .args(["-nostdin", "-hide_banner", "-loglevel", "error"]);

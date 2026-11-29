@@ -14,8 +14,21 @@ use crate::{FileError, FileOperationControls};
 
 const PUMP_BUFFER_SIZE: usize = 256 * 1024;
 
+/// 用户自己点的解压、压缩：要写到用户选的地方，不受限。
 pub(crate) fn tar_command() -> Command {
-    let mut command = Command::new("tar");
+    with_tar_environment(Command::new("tar"))
+}
+
+/// 预览（列目录、解出一个成员看）：tar 读的是不可信的包，经受限启动器起，只读得到这个包（它调起的
+/// 解压程序同样受限）。
+pub(crate) fn previewing_tar_command(archive: &Path) -> Command {
+    with_tar_environment(tool_confinement::command(
+        "tar",
+        &crate::archive_listing::preview_tool_access(archive),
+    ))
+}
+
+fn with_tar_environment(mut command: Command) -> Command {
     // C 区域设置下名字里的非 ASCII 字节一律写成 \ooo（UTF-8 区域设置下非法序列只转义一半，
     // 还原不回原来的字节）；时间按 UTC 打印，解析时不必猜本地时区。
     command

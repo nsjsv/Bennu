@@ -62,6 +62,7 @@ async fn extract_document_text(
     ];
     let output = match run_poppler_command(
         &program,
+        request.workspace.pdf_path(),
         &arguments,
         "pdftotext",
         PDFTOTEXT_TIMEOUT,
@@ -104,7 +105,7 @@ mod tests {
     async fn extracts_words_from_a_real_pdf() {
         let pdf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/mixed-crop-rotation.pdf");
-        let workspace = Arc::new(DocumentPreviewWorkspace::create_for_pdf(pdf).expect("workspace"));
+        let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(pdf));
         let text = extract_document_text(
             DocumentTextRequest {
                 key: DocumentPreviewRequestKey {

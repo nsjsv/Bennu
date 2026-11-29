@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 // 真实 ffmpeg 冒烟:仅当系统存在 ffmpeg 时运行,覆盖体积模式与视频转码的端到端路径。
 use std::path::{Path, PathBuf};
 use std::process::Command;

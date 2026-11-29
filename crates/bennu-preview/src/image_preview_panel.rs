@@ -2,7 +2,7 @@
 //! 窗口里底部浮着的缩放控件（侧边面板没有）。交互契约见 image-preview-guidelines 第一节（视口钳制/锚点缩放/双击）。
 
 use iced::widget::image::FilterMethod;
-use iced::widget::{container, image, row, svg, Container, Space, Stack};
+use iced::widget::{container, image, row, Container, Space, Stack};
 use iced::{Alignment, ContentFit, Element, Length, Size, Vector};
 
 use bennu_theme::icons::IconSymbol;
@@ -20,7 +20,7 @@ use crate::media_keys::docked_image_keys;
 use crate::pointer_area::pointer_area;
 use crate::preview::{image_preview_size, ImageInfo, ImagePreviewContent, PreviewSize};
 use crate::preview_message::PreviewMessage;
-use crate::zoom_tiles::{tile_layer, TileView, ZoomTiles};
+use crate::zoom_tiles::{svg_detail_layer, tile_layer, TileView, ZoomDetail};
 
 const ZOOM_PERCENT_WIDTH: f32 = 52.0;
 /// 百分比和 100% 差这么多以内算 1:1（缩放倍率是浮点连乘出来的）。
@@ -33,12 +33,12 @@ pub(crate) fn image_preview_panel<Message>(
     display_scale: f32,
     controls_opacity: f32,
     info: Option<&ImageInfo>,
-    zoom_tiles: Option<&ZoomTiles>,
+    zoom_detail: ZoomDetail<'_>,
 ) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let (media, percent) = image_media(content, size, viewport, display_scale, zoom_tiles);
+    let (media, percent) = image_media(content, size, viewport, display_scale, zoom_detail);
     let mut layers = Stack::with_children([media.style(preview_media_style).into()])
         .width(Length::Fill)
         .height(Length::Fill);
@@ -60,12 +60,12 @@ pub(crate) fn docked_image_panel<Message>(
     size: PreviewSize,
     viewport: &ImagePreviewViewport,
     display_scale: f32,
-    zoom_tiles: Option<&ZoomTiles>,
+    zoom_detail: ZoomDetail<'_>,
 ) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let (media, _) = image_media(content, size, viewport, display_scale, zoom_tiles);
+    let (media, _) = image_media(content, size, viewport, display_scale, zoom_detail);
     docked_image_keys(image_pointer_area(media.into(), viewport))
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn image_media<Message>(
     size: PreviewSize,
     viewport: &ImagePreviewViewport,
     display_scale: f32,
-    zoom_tiles: Option<&ZoomTiles>,
+    zoom_detail: ZoomDetail<'_>,
 ) -> (Container<'static, Message>, Option<f32>)
 where
     Message: 'static + Clone,
@@ -86,9 +86,8 @@ where
     let (fit_width, fit_height) = image_preview_size(size, width, height);
     let percent = match content {
         ImagePreviewContent::Thumbnail { .. } => None,
-        ImagePreviewContent::OriginalRaster { width, .. }
-        | ImagePreviewContent::OriginalSvg { width, .. } => {
-            Some(viewport.zoom_percent(*width, Size::new(fit_width, fit_height), display_scale))
+        ImagePreviewContent::OriginalRaster { .. } | ImagePreviewContent::OriginalSvg { .. } => {
+            Some(viewport.zoom_percent(width, Size::new(fit_width, fit_height), display_scale))
         }
     };
     // 放大到超过原始像素后按像素块显示，不插值糊掉；适应窗口时小图被拉大照旧平滑。
@@ -109,7 +108,14 @@ where
     };
     let media = zoomable_media_area(fit_width, fit_height, size, viewport, |width, height| {
         let layers = image_layers(content, width, height, filter);
-        match zoom_tiles.and_then(|tiles| tile_layer(tiles, &tile_view, filter)) {
+        let detail = match (zoom_detail, content) {
+            (ZoomDetail::Tiles(tiles), _) => tile_layer(tiles, &tile_view, filter),
+            (ZoomDetail::Svg(detail), ImagePreviewContent::OriginalSvg { info, .. }) => Some(
+                svg_detail_layer(detail, &tile_view, (info.width, info.height), filter),
+            ),
+            _ => None,
+        };
+        match detail {
             Some(tiles) => Stack::with_children([layers, tiles])
                 .width(Length::Fixed(width))
                 .height(Length::Fixed(height))
@@ -187,14 +193,9 @@ where
             .push(sized(placeholder_handle))
             .push(sized(raster_handle))
             .into(),
-        ImagePreviewContent::OriginalSvg { handle, .. } => layers
+        ImagePreviewContent::OriginalSvg { base_handle, .. } => layers
             .push(checkerboard(width, height))
-            .push(
-                svg::Svg::new(handle.clone())
-                    .width(Length::Fixed(width))
-                    .height(Length::Fixed(height))
-                    .content_fit(ContentFit::Contain),
-            )
+            .push(sized(base_handle))
             .into(),
     }
 }

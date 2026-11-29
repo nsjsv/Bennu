@@ -16,19 +16,16 @@ filetime = "0.2.29"
 image.workspace = true
 # 转换时把 JPEG/PNG/WebP 输出里的 EXIF、ICC 补上（容器级读写，不重编码）。
 img-parts = "0.4"
-# 从各种照片容器（含 HEIC）读 EXIF，并重写成转换后该有的样子。
-kamadak-exif = "0.6"
 libc = "0.2"
 md-5.workspace = true
 memchr = "2.7"
 notify.workspace = true
-# 与 image 用的同一版本：超出解码预算的大 PNG 逐行读、边读边缩。
-png = "0.18"
 regex = "1.12.3"
 # 读类型库 `<类型>.xml` 里的类型名。
 roxmltree = "0.20.0"
-# 与 image 用的同一版本：要缩小的 TIFF 按条带/图块边读边缩。
-tiff = "0.11"
+sandboxed-decoding = { path = "../sandboxed-decoding" }
+# 预览时的 7z、tar 经受限启动器起（只读得到那个包和它的分卷）。
+tool-confinement = { path = "../tool-confinement" }
 serde = { version = "1", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 sha1.workspace = true
@@ -45,12 +42,11 @@ xattr = "1.6.1"
 exacl = "0.13.0"
 rustix = { version = "1.1.4", features = ["fs", "mm"] }
 
-[build-dependencies]
-# 编 jpeg_rows.c、找系统 libjpeg-turbo（见 build.rs）。
-cc = "1"
-pkg-config = "0.3"
-
 [dev-dependencies]
+# 仅测试用：读回 ffmpeg 转出的 WebP 看对不对（主程序那份 image 不带 WebP 解码器）。
+image = { workspace = true, features = ["webp"] }
+# 仅测试用：造带 EXIF 的照片、读回输出里的 EXIF（读照片信息在解码进程里做）。
+kamadak-exif = "0.6"
 serde_json.workspace = true
 tempfile.workspace = true
 # 仅测试用：捕获日志事件，断言退回轮询时有警告。

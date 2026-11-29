@@ -1,0 +1,25 @@
+[package]
+name = "bennu-confine"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 外部工具的受限启动器：给自己加上 landlock + seccomp 限制再 exec 成工具。主程序经 tool-confinement 起它。
+[[bin]]
+name = "bennu-confine"
+path = "src/main.rs"
+
+# 只给测试用的替身「工具」：在限制下试着越界，逐项报结果。不打包。
+[[bin]]
+name = "bennu-confine-probe"
+path = "src/bin/probe.rs"
+test = false
+
+[dependencies]
+landlock = "0.4.8"
+libc = "0.2"
+tool-confinement = { path = "../tool-confinement" }
+
+[dev-dependencies]
+tempfile.workspace = true

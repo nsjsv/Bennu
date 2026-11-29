@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 use std::path::PathBuf;
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};

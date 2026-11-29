@@ -1,0 +1,16 @@
+[package]
+name = "tool-confinement"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 主程序一侧：外部工具（ffmpeg、poppler、LibreOffice、7z……）一律经受限的启动器 `bennu-confine` 起。这里只拼命令行、
+# 找程序，不做限制本身（限制在启动器里加，见 crates/bennu-confine）。
+[dependencies]
+libc = "0.2"
+tokio = { workspace = true, features = ["process"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

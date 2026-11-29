@@ -3,13 +3,13 @@
 # Shared by the Arch tar.xz job, the deb job and the rpm job so the
 # file list can never drift between package formats.
 #
-# Usage: install-payload.sh <payload-dir> <app-binary> <daemon-binary> <portal-binary>
+# Usage: install-payload.sh <payload-dir> <app-binary> <daemon-binary> <portal-binary> <decoder-binary> <confine-binary>
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-if [[ $# -ne 4 ]]; then
-    echo "usage: $0 <payload-dir> <app-binary> <daemon-binary> <portal-binary>" >&2
+if [[ $# -ne 6 ]]; then
+    echo "usage: $0 <payload-dir> <app-binary> <daemon-binary> <portal-binary> <decoder-binary> <confine-binary>" >&2
     exit 1
 fi
 
@@ -17,9 +17,15 @@ PAYLOAD_DIR="$1"
 APP_BINARY="$2"
 DAEMON_BINARY="$3"
 PORTAL_BINARY="$4"
+DECODER_BINARY="$5"
+CONFINE_BINARY="$6"
 
 APP_NAME=bennu
 DAEMON_BINARY_NAME=bennu-searchd
+# 受限解码进程：主程序和文件选择器解不可信的文件都交给它，按 <prefix>/lib/bennu/ 找。
+DECODER_BINARY_NAME=bennu-decoder
+# 外部工具（ffmpeg、poppler、LibreOffice、7z、git）的受限启动器，同样按 <prefix>/lib/bennu/ 找。
+CONFINE_BINARY_NAME=bennu-confine
 ACTIVATION_SERVICE_FILE=io.github.nsjsv.Bennu.service
 PORTAL_BINARY_NAME=bennu-portal
 PORTAL_BUS_SERVICE_FILE=org.freedesktop.impl.portal.desktop.bennu.service
@@ -28,6 +34,8 @@ PORTAL_DECLARATION_FILE=bennu.portal
 
 install -Dm755 "${APP_BINARY}" "${PAYLOAD_DIR}/usr/bin/${APP_NAME}"
 install -Dm755 "${DAEMON_BINARY}" "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${DAEMON_BINARY_NAME}"
+install -Dm755 "${DECODER_BINARY}" "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${DECODER_BINARY_NAME}"
+install -Dm755 "${CONFINE_BINARY}" "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${CONFINE_BINARY_NAME}"
 install -Dm644 "${REPO_ROOT}/packaging/linux/bennu-search.service" \
     "${PAYLOAD_DIR}/usr/lib/systemd/user/bennu-search.service"
 install -Dm644 "${REPO_ROOT}/LICENSE" \
@@ -54,6 +62,8 @@ install -Dm644 "${REPO_ROOT}/packaging/linux/${PORTAL_DECLARATION_FILE}" \
 
 test -x "${PAYLOAD_DIR}/usr/bin/${APP_NAME}"
 test -x "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${DAEMON_BINARY_NAME}"
+test -x "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${DECODER_BINARY_NAME}"
+test -x "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${CONFINE_BINARY_NAME}"
 test -f "${PAYLOAD_DIR}/usr/lib/systemd/user/bennu-search.service"
 test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE"
 test -f "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}.desktop"

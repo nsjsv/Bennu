@@ -16,6 +16,7 @@ const PREVIEW_ENTRY_NAME_MAX_CHARS: usize = 48;
 
 /// 活动中的不定进度轨道（负 dash 偏移动画）。app-ui 的任务队列视图
 /// 经 re-export 消费同一实现。
+#[allow(clippy::disallowed_methods, reason = "自己生成的进度条 SVG")]
 pub fn active_indeterminate_track_handle(animation_frame: u8) -> svg::Handle {
     let dash_offset = animation_frame % INDETERMINATE_DASH_PERIOD;
     svg::Handle::from_memory(progress_track_svg("#3b82f6", Some(dash_offset)).into_bytes())
@@ -23,6 +24,7 @@ pub fn active_indeterminate_track_handle(animation_frame: u8) -> svg::Handle {
 
 /// 静止的不定进度轨道（排队/未知总量）。app-ui 的任务队列视图经
 /// re-export 消费同一实现。
+#[allow(clippy::disallowed_methods, reason = "自己生成的进度条 SVG")]
 pub fn static_indeterminate_track_handle() -> svg::Handle {
     svg::Handle::from_memory(progress_track_svg("#64748b", None).into_bytes())
 }

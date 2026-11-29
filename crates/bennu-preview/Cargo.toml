@@ -38,10 +38,8 @@ iced_renderer = "0.14"
 display-renderer = { path = "../display-renderer" }
 chrono.workspace = true
 tokio.workspace = true
-# 动图预览：image=GIF 帧解码（workspace 定义含 gif codec）；gif=跳帧
-# 元数据巡检（Duration 上限判定）。
+# image=把解码进程交回的像素缩成预览档缩略图（不解码文件）。
 image.workspace = true
-gif = "0.14.2"
 # 文档预览模型：tokio-util=渲染取消令牌；tempfile/url=LibreOffice 会话
 # 隔离工作区（私有临时目录与 UserInstallation URL）。
 tokio-util.workspace = true
@@ -52,14 +50,14 @@ url.workspace = true
 file-core = { path = "../file-core" }
 bennu-theme = { path = "../bennu-theme" }
 # 命令/加载层随迁依赖（版本与 app-ui 原声明一致）：
-# thumbnails=图片尺寸探测/EXIF 方向换算；resvg+roxmltree=SVG 原图预览；
-# blake3=远程缓存条目签名；dirs=缓存目录默认位置；rusqlite(bundled)=
-# SQLite 预览只读加载层。
+# thumbnails=图片尺寸探测/EXIF 方向换算；roxmltree=读 pdftotext 输出的文字位置；
+# blake3=远程缓存条目签名；dirs=缓存目录默认位置。
 thumbnails = { path = "../thumbnails" }
-resvg.workspace = true
 roxmltree = "0.20.0"
 blake3.workspace = true
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+sandboxed-decoding = { path = "../sandboxed-decoding" }
+# ffmpeg、poppler、LibreOffice 经受限启动器起（只读得到那一个文件）。
+tool-confinement = { path = "../tool-confinement" }
 # preview_config 定义预览偏好段在设置文档里的存储形态（serde）；
 # 「存储形态 → 域类型」的迁移组合语义也在那里，app-ui 与 portal 共用。
 serde = { version = "1.0.228", features = ["derive"] }

@@ -1,7 +1,7 @@
 //! 图片预览缩放/平移交互：呈现面视口尺寸由宿主传入（预览窗口/右侧面板两种表面的几何归宿主）。
 //! 放大到超过已解出的像素（先按屏幕大小解）时，在后台解一次原图换上。
 
-use file_core::image_decode::DecodeBound;
+use sandboxed_decoding::protocol::DecodeBound;
 use iced::Size;
 use iced::Task;
 
@@ -144,33 +144,54 @@ impl super::PreviewEngine {
     }
 
     fn load_full_image_when_magnified(&mut self, panel: Size, fit: Size) -> Task<PreviewMessage> {
-        let Some(PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::OriginalRaster {
-            path,
-            raster_handle,
-            width,
-            height,
-            pixel_width,
-            ..
-        }))) = &self.preview
-        else {
-            return Task::none();
-        };
         let viewport = &self.preview_image_viewport;
         let shown_pixels = fit.width * viewport.scale * self.display_scale();
-        if pixel_width >= width || shown_pixels <= *pixel_width as f32 * RESOLUTION_UPGRADE_SLACK {
-            self.release_zoom_tiles();
+        let view = TileView {
+            panel,
+            fit,
+            scale: viewport.scale,
+            offset: viewport.offset,
+            display_scale: self.display_scale(),
+        };
+        let Some(PreviewState::Ready(PreviewContent::Image(content))) = &self.preview else {
             return Task::none();
-        }
+        };
+        let (path, raster_handle, width, height) = match content {
+            ImagePreviewContent::OriginalRaster {
+                path,
+                raster_handle,
+                width,
+                height,
+                pixel_width,
+                ..
+            } => {
+                if pixel_width >= width
+                    || shown_pixels <= *pixel_width as f32 * RESOLUTION_UPGRADE_SLACK
+                {
+                    self.release_zoom_tiles();
+                    return Task::none();
+                }
+                (path, raster_handle, width, height)
+            }
+            // SVG 放多大都能渲染清楚：底下那张不够了就渲染看得见的那块。
+            ImagePreviewContent::OriginalSvg {
+                base_pixel_width, ..
+            } => {
+                if shown_pixels <= *base_pixel_width as f32 * RESOLUTION_UPGRADE_SLACK {
+                    self.release_svg_detail();
+                    return Task::none();
+                }
+                return self.request_svg_detail(view);
+            }
+            ImagePreviewContent::Thumbnail { .. } => return Task::none(),
+        };
         // 整张解超过 64 MB 的不整张解：切块，只读看得见的部分。
-        if file_core::image_decode::tiles::needs_tiling(*width, *height) {
-            let view = TileView {
-                panel,
-                fit,
-                scale: viewport.scale,
-                offset: viewport.offset,
-                display_scale: self.display_scale(),
+        if sandboxed_decoding::tile_layout::needs_tiling(*width, *height) {
+            let upright = sandboxed_decoding::protocol::PixelSize {
+                width: *width,
+                height: *height,
             };
-            return self.request_zoom_tiles(path.clone(), view);
+            return self.request_zoom_tiles(path.clone(), upright, view);
         }
         if self.full_image_requested {
             return Task::none();

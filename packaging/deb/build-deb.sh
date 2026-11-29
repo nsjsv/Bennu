@@ -119,7 +119,9 @@ require_matching_cargo_version app-ui
 require_matching_cargo_version file-search-daemon
 
 target_dir="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
-CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p portal-backend
+CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p portal-backend -p bennu-confine
+# 解码进程单独构建：和主程序同一条命令会合并 image 的特性，主程序又链上 dav1d 等解码器。
+CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p bennu-decoder
 
 dist_dir="${REPO_ROOT}/dist"
 payload_root="$(mktemp -d)"
@@ -130,7 +132,9 @@ bash "${REPO_ROOT}/packaging/common/install-payload.sh" \
     "${deb_dir}" \
     "${target_dir}/release/app-ui" \
     "${target_dir}/release/bennu-searchd" \
-    "${target_dir}/release/bennu-portal"
+    "${target_dir}/release/bennu-portal" \
+    "${target_dir}/release/bennu-decoder" \
+    "${target_dir}/release/bennu-confine"
 build_control_file "${deb_dir}/DEBIAN"
 
 mkdir -p "${dist_dir}"

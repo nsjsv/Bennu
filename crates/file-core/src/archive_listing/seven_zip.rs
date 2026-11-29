@@ -31,7 +31,8 @@ pub(crate) async fn list_seven_zip_entries(
     password: Option<&ArchivePassword>,
     cancel: &CancellationToken,
 ) -> Result<Vec<SevenZipListedEntry>, FileError> {
-    let mut command = tokio::process::Command::new(locate_seven_zip()?);
+    let mut command =
+        tool_confinement::command(locate_seven_zip()?, &super::preview_tool_access(archive));
     command.arg("l").arg("-slt").arg("-bd").arg("-bsp0");
     if let Some(password) = password {
         command.arg(format!("-p{}", password.as_str()));

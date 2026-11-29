@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 use super::super::resources::{
     page_render_plan, select_render_set, ReadyDocumentPage, ReadyDocumentPageCache,
     RenderCandidate, MAX_DOCUMENT_PAGE_EDGE, MAX_DOCUMENT_PAGE_PIXELS, MAX_READY_DOCUMENT_PAGES,
@@ -11,7 +12,7 @@ fn page(width: f64, height: f64) -> DocumentPageSize {
 
 fn preview_with_pages(pages: Vec<DocumentPageSize>) -> PagedDocumentPreview {
     let workspace = Arc::new(
-        DocumentPreviewWorkspace::create_for_pdf(PathBuf::from("/tmp/document.pdf")).unwrap(),
+        DocumentPreviewWorkspace::for_pdf(PathBuf::from("/tmp/document.pdf")),
     );
     PagedDocumentPreview::new(
         PreparedDocumentPreview {
@@ -51,7 +52,7 @@ fn cumulative_layout_height_overflow_is_rejected() {
     assert!(computed_height.is_finite());
 
     let workspace = Arc::new(
-        DocumentPreviewWorkspace::create_for_pdf(PathBuf::from("/tmp/overflow.pdf")).unwrap(),
+        DocumentPreviewWorkspace::for_pdf(PathBuf::from("/tmp/overflow.pdf")),
     );
     let error = PagedDocumentPreview::new(
         PreparedDocumentPreview {

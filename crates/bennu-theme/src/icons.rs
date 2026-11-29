@@ -101,6 +101,7 @@ pub enum IconSymbol {
     Menu,
 }
 
+#[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
 pub fn rotated_chevron_right_view(rotation_degrees: f32, size: f32) -> Svg<'static, Theme> {
     Svg::new(svg::Handle::from_memory(rotated_chevron_right_bytes(
         rotation_degrees,
@@ -128,6 +129,7 @@ fn rotated_chevron_right_bytes(rotation_degrees: f32) -> Vec<u8> {
 }
 
 impl IconSymbol {
+    #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
     pub fn view(self, size: f32) -> Svg<'static, Theme> {
         Svg::new(svg::Handle::from_memory(self.bytes()))
             .width(Length::Fixed(size))

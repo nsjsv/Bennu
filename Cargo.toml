@@ -6,6 +6,8 @@ members = [
     "crates/bennu-subprocess",
     "crates/bennu-theme",
     "crates/bennu-preview",
+    "crates/bennu-confine",
+    "crates/bennu-decoder",
     "crates/desktop-linux",
     "crates/display-renderer",
     "crates/file-core",
@@ -14,6 +16,8 @@ members = [
     "crates/file-search-daemon",
     "crates/bennu-state",
     "crates/portal-backend",
+    "crates/sandboxed-decoding",
+    "crates/tool-confinement",
     "crates/thumbnails",
     "crates/local-send",
 ]
@@ -42,7 +46,10 @@ blake3 = "1.8.5"
 chrono = "0.4.44"
 dirs = "5.0"
 iced = { version = "0.14", default-features = false, features = ["tokio", "advanced", "advanced-shaping", "canvas", "svg", "image-without-codecs", "x11", "wayland", "fira-sans", "wgpu", "tiny-skia"] }
-image = { version = "0.25", default-features = false, features = ["avif-native", "bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+# 主程序只编码（格式转换）和读自己的 PNG（图标、缩略图缓存）；解不可信文件的解码器只在 bennu-decoder 里
+# 打开（它另加 avif-native、gif、webp）。和 bennu-decoder 在同一条 cargo 命令里构建时特性会合并，主程序
+# 就又链上了 dav1d：发布时分两次构建。
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff"] }
 lexopt = "0.3.1"
 md-5 = "0.10"
 notify = "6.1"

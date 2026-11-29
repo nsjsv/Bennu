@@ -65,7 +65,9 @@ require_matching_cargo_version app-ui
 require_matching_cargo_version file-search-daemon
 
 target_dir="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
-CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p portal-backend
+CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p portal-backend -p bennu-confine
+# 解码进程单独构建：和主程序同一条命令会合并 image 的特性，主程序又链上 dav1d 等解码器。
+CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p bennu-decoder
 
 dist_dir="${REPO_ROOT}/dist"
 mkdir -p "${dist_dir}"
@@ -77,6 +79,8 @@ sed \
     -e "s|@APP_BINARY@|${target_dir}/release/app-ui|g" \
     -e "s|@DAEMON_BINARY@|${target_dir}/release/bennu-searchd|g" \
     -e "s|@PORTAL_BINARY@|${target_dir}/release/bennu-portal|g" \
+    -e "s|@DECODER_BINARY@|${target_dir}/release/bennu-decoder|g" \
+    -e "s|@CONFINE_BINARY@|${target_dir}/release/bennu-confine|g" \
     "${REPO_ROOT}/packaging/rpm/bennu.spec.in" > "${spec_path}"
 
 rpmbuild --quiet -bb \

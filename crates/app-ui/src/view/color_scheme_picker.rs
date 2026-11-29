@@ -76,6 +76,7 @@ fn scheme_cell(
         .into()
 }
 
+#[allow(clippy::disallowed_methods, reason = "自己生成的配色示意 SVG")]
 fn thumbnail(roles: &UiColorRoles, selected: bool) -> Svg<'static, Theme> {
     Svg::new(svg::Handle::from_memory(thumbnail_svg(roles, selected)))
         .width(Length::Fixed(THUMBNAIL_WIDTH))

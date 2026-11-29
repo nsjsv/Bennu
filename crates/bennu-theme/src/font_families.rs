@@ -8,11 +8,14 @@ use iced::advanced::graphics::text::cosmic_text::{
     fontconfig_faces, fontdb, skrifa, Fallback, FontSystem, PlatformFallback,
 };
 use skrifa::MetadataProvider;
-use unicode_script::Script;
+use unicode_script::{Script, UnicodeScript};
 
 /// fontconfig 首次运行可能要重建缓存；超过这个时间就放弃，界面继续用 cosmic-text 默认字体。
 const FONTCONFIG_QUERY_TIMEOUT: Duration = Duration::from_millis(300);
 const FONTCONFIG_POLL_INTERVAL: Duration = Duration::from_millis(2);
+
+/// 定下来的回退和界面语言（cosmic-text 拿走以后读不回来，留一份）：SVG 里的字也照它找。
+static INTERFACE_FALLBACK: OnceLock<(CjkFallback, String)> = OnceLock::new();
 
 /// 让 `Font::DEFAULT` / `Font::MONOSPACE` 落到用户选的字体（空串 = 跟随系统）上，并按系统的设置
 /// 给汉字找字体；必须在 iced 首次排版前调用。
@@ -61,6 +64,7 @@ pub fn adopt_font_families(interface: &str, monospace: &str) {
     let fallback = CjkFallback::new(region, &han, |family, region| {
         regional_variant(&database, family, region)
     });
+    let _ = INTERFACE_FALLBACK.set((fallback, locale.clone()));
     if let Some(family) = sans {
         database.set_sans_serif_family(family);
     }
@@ -75,6 +79,21 @@ fn font_system() -> std::sync::RwLockWriteGuard<'static, iced::advanced::graphic
     iced::advanced::graphics::text::font_system()
         .write()
         .expect("font system lock poisoned")
+}
+
+/// 界面字体没有 `ch` 时依次试的家族，和界面排字同一个顺序（先按文字系统，再通用的）：SVG 里的字
+/// 缺字时也这样找，同一个字在 SVG 里和界面上长得一样。
+pub fn fallback_families(ch: char) -> Vec<&'static str> {
+    let (fallback, locale): (&dyn Fallback, &str) = match INTERFACE_FALLBACK.get() {
+        Some((fallback, locale)) => (fallback, locale),
+        None => (&PlatformFallback, ""),
+    };
+    fallback
+        .script_fallback(ch.script(), locale)
+        .iter()
+        .chain(fallback.common_fallback())
+        .copied()
+        .collect()
 }
 
 /// 等宽字体一个字符多宽（单位 em），终端按它划格子：用户能换等宽字体，各款宽度不同
@@ -206,6 +225,7 @@ fn regional_variant(database: &fontdb::Database, family: &str, region: HanRegion
 ///
 /// cosmic-text 只认得 Noto CJK；系统没装时按字体加载顺序挑第一个有这个字的，会在中文界面挑到
 /// 日文宋体，一个词里还会因为缺字混进第二种字体。
+#[derive(Clone, Copy)]
 struct CjkFallback {
     han: &'static [&'static str],
     kana: &'static [&'static str],

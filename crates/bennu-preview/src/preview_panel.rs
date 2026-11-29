@@ -142,7 +142,7 @@ where
                 image_view.display_scale,
                 0.0,
                 None,
-                None,
+                crate::zoom_tiles::ZoomDetail::None,
             )),
             None => loading_hint(),
         },
@@ -184,7 +184,7 @@ where
             image_view.display_scale,
             preview_bottom_controls_opacity,
             image_view.info,
-            image_view.zoom_tiles,
+            image_view.zoom_detail,
         )),
         PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => {
             animated_image_preview_panel(preview, size, preview_bottom_controls_opacity)

@@ -4,10 +4,11 @@
 //! ADTS AAC 等，可能差几十秒）；后者另跑一遍只拆包不解码的扫描拿准确值。
 
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
+use tool_confinement::ToolAccess;
 
 /// ffmpeg 按码率估时长时打的警告（libavformat，warning 级别）。
 const ESTIMATED_DURATION_WARNING: &str = "Estimating duration from bitrate";
@@ -49,7 +50,7 @@ pub enum AudioProbeError {
 }
 
 pub fn probe_audio_blocking(path: &Path) -> Result<AudioProbe, AudioProbeError> {
-    let output = Command::new("ffprobe")
+    let output = tool_confinement::std_command("ffprobe", &ToolAccess::reading(path))
         .args(["-v", "warning", "-print_format", "json"])
         .args(["-show_format", "-show_streams"])
         .arg(path)
@@ -238,7 +239,7 @@ pub(crate) fn seconds_field(value: &Value) -> Option<Duration> {
 
 /// 只拆包不解码地过一遍音轨，取最后的时间戳；比解码快一个数量级，但要读完整个文件。
 pub fn measure_audio_duration_blocking(path: &Path) -> Option<Duration> {
-    let output = Command::new("ffmpeg")
+    let output = tool_confinement::std_command("ffmpeg", &ToolAccess::reading(path))
         .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
         .arg(path)
         .args(["-map", "0:a:0", "-c", "copy", "-f", "null", "-"])

@@ -72,11 +72,14 @@ mod tests {
     fn engine_showing(surface: PreviewLoadSurface, path: &str) -> PreviewEngine {
         let mut engine = test_engine(surface);
         engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
-            ImagePreviewContent::OriginalSvg {
+            ImagePreviewContent::OriginalRaster {
                 path: PathBuf::from(path),
-                handle: iced::widget::svg::Handle::from_memory(Vec::new()),
+                raster_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
+                placeholder_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
                 width: 10,
                 height: 10,
+                pixel_width: 10,
+                has_alpha: false,
             },
         )));
         engine

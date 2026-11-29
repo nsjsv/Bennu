@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use bennu_localization::UiLanguage;
-use tokio::process::Command;
+use tool_confinement::ToolAccess;
 
 use crate::video_preview::{SubtitleTrack, VideoProbe};
 
@@ -182,7 +182,9 @@ pub(crate) async fn prepare_subtitle(
 
 async fn extract_embedded(video: &Path, ordinal: usize) -> Result<SubtitleBurn, String> {
     let file = subtitle_file("ass")?;
-    let output = Command::new("ffmpeg")
+    // 只能写这一个准备好的临时文件。
+    let access = ToolAccess::reading(video).and_writing(file.path());
+    let output = tool_confinement::command("ffmpeg", &access)
         .kill_on_drop(true)
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(video)

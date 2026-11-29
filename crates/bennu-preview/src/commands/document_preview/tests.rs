@@ -123,7 +123,8 @@ async fn child_runner_times_out_cancels_and_rejects_excess_output() {
     tokio::fs::write(&timeout_source, b"fixture").await.unwrap();
     let timeout = run_poppler_command(
         &programs.pdfinfo,
-        &[timeout_source.into_os_string()],
+        &timeout_source,
+        &[timeout_source.clone().into_os_string()],
         "pdfinfo",
         Duration::from_millis(40),
         1024,
@@ -144,7 +145,8 @@ async fn child_runner_times_out_cancels_and_rejects_excess_output() {
     });
     let cancelled = run_poppler_command(
         &programs.pdfinfo,
-        &[cancel_source.into_os_string()],
+        &cancel_source,
+        &[cancel_source.clone().into_os_string()],
         "pdfinfo",
         Duration::from_secs(2),
         1024,
@@ -160,7 +162,8 @@ async fn child_runner_times_out_cancels_and_rejects_excess_output() {
     tokio::fs::write(&output_source, b"fixture").await.unwrap();
     let output_error = run_poppler_command(
         &programs.pdfinfo,
-        &[output_source.into_os_string()],
+        &output_source,
+        &[output_source.clone().into_os_string()],
         "pdfinfo",
         Duration::from_secs(2),
         32,
@@ -178,7 +181,7 @@ async fn page_children_share_the_global_two_process_limit() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("page-block.pdf");
     tokio::fs::write(&source, b"fixture").await.unwrap();
-    let workspace = Arc::new(DocumentPreviewWorkspace::create_for_pdf(source.clone()).unwrap());
+    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(source.clone()));
     let render = crate::document_preview::DocumentRenderKey {
         request: crate::document_preview::DocumentPreviewRequestKey {
             source_path: source.clone(),
@@ -241,7 +244,6 @@ async fn real_poppler_parses_rotated_crop_boxes_and_renders_only_requested_pages
         (400.0, 600.0)
     );
 
-    let workspace_root = prepared.workspace.root_path().to_path_buf();
     let mut preview =
         PagedDocumentPreview::new(prepared, CancellationToken::new(), 720.0, 440.0, 1.0).unwrap();
     let requests = preview.drain_render_requests(2);
@@ -268,11 +270,6 @@ async fn real_poppler_parses_rotated_crop_boxes_and_renders_only_requested_pages
     }
     assert!((ratios[&0] - 500.0 / 600.0).abs() < 0.01);
     assert!((ratios[&1] - 400.0 / 600.0).abs() < 0.01);
-    assert!(std::fs::read_dir(&workspace_root).unwrap().next().is_none());
-
-    drop(requests);
-    drop(preview);
-    assert!(!workspace_root.exists());
 }
 
 #[tokio::test]
@@ -309,11 +306,11 @@ async fn pdf_restricted_only_by_owner_password_still_previews() {
 }
 
 #[tokio::test]
-async fn fake_page_failure_removes_partial_output_and_stays_page_local() {
+async fn fake_page_failure_stays_page_local() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("page-fail.pdf");
     tokio::fs::write(&source, b"fixture").await.unwrap();
-    let workspace = Arc::new(DocumentPreviewWorkspace::create_for_pdf(source.clone()).unwrap());
+    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(source.clone()));
     let key = crate::document_preview::DocumentPageRequestKey {
         render: crate::document_preview::DocumentRenderKey {
             request: crate::document_preview::DocumentPreviewRequestKey {
@@ -325,7 +322,6 @@ async fn fake_page_failure_removes_partial_output_and_stays_page_local() {
         },
         page_index: 0,
     };
-    let output = workspace.page_output_prefix(&key).with_extension("png");
     let render_request = DocumentPageRenderRequest {
         key,
         workspace,
@@ -343,5 +339,4 @@ async fn fake_page_failure_removes_partial_output_and_stays_page_local() {
         .await
         .expect_err("page failure");
     assert!(error.into_message().contains("page fixture failure"));
-    assert!(!output.exists());
 }

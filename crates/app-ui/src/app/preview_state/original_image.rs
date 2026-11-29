@@ -33,7 +33,7 @@ const PREVIEW_RESIZE_EXTRA_PIXELS: u32 = 128;
 struct OriginalImagePreviewRequest {
     path: PathBuf,
     generation: u64,
-    bound: file_core::image_decode::DecodeBound,
+    bound: sandboxed_decoding::protocol::DecodeBound,
     cancellation: CancellationToken,
     placeholder_handle: Option<iced::widget::image::Handle>,
     /// 预览档位那一档缩略图由这次解码顺带存（缓存里没有时）。

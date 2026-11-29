@@ -11,9 +11,11 @@
 //! （每次起 ffmpeg、每次跳转都要付一遍）也不用。
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Once, OnceLock};
 use std::time::{Duration, Instant};
+
+use tool_confinement::ToolAccess;
 
 /// 探测进程（含建设备）超过这么久就不用硬解。醒着的卡起进程加建设备几十毫秒，唤醒断电的卡要
 /// 好几秒，两者差得很远，这个上限只为挡住后一种。
@@ -95,7 +97,8 @@ fn detect() -> Option<HardwareDecoder> {
     let render_node = display_renderer::display_render_node()?;
     let decoder = decoder_for(&render_node, Path::new("/sys"))?;
     let started = Instant::now();
-    let mut probe = Command::new("ffmpeg");
+    // 和播放时同样的限制下试：限制下用不了显卡，就当没有硬解，播放走 CPU。
+    let mut probe = tool_confinement::std_command("ffmpeg", &ToolAccess::system_only().with_gpu());
     probe
         .args(["-nostdin", "-hide_banner", "-v", "quiet", "-init_hw_device"])
         .arg(decoder.device_spec())

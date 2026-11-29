@@ -654,6 +654,7 @@ fn main() {
 
     let fonts = theme::read_stored_fonts(&theme::state_database_path());
     bennu_theme::font_families::adopt_font_families(&fonts.interface_font, &fonts.monospace_font);
+    bennu_preview::svg_fonts::share_interface_fonts();
     let interface_scale = fonts.interface_scale();
     let result = iced::daemon(boot, update, view_picker)
         .title(daemon_title)

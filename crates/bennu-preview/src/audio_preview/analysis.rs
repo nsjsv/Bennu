@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use iced::widget::image;
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tool_confinement::ToolAccess;
 use tokio_util::sync::CancellationToken;
 
 /// 只看轮廓，8 kHz 单声道足够，也让一小时的文件很快解完。
@@ -38,7 +38,7 @@ pub async fn compute_audio_waveform(
 }
 
 async fn decode_waveform(path: &Path) -> Result<AudioWaveform, String> {
-    let mut child = Command::new("ffmpeg")
+    let mut child = tool_confinement::command("ffmpeg", &ToolAccess::reading(path))
         .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
         .arg(path)
         .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1"])
@@ -144,7 +144,7 @@ pub async fn compute_audio_spectrogram(
 
 async fn render_spectrogram(path: &Path) -> Result<image::Handle, String> {
     // 直接要原始 RGBA：尺寸是自己定的，不用再编成 PNG 又解回来，也不依赖 PNG 编码器。
-    let output = Command::new("ffmpeg")
+    let output = tool_confinement::command("ffmpeg", &ToolAccess::reading(path))
         .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
         .arg(path)
         // 音轨写进滤镜图里，输出就只有这张图；另加 -map 会多出一路音频去找编码器。

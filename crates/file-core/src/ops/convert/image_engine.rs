@@ -3,7 +3,7 @@ use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{imageops::FilterType, DynamicImage, ImageFormat, ImageResult};
-use tokio_util::sync::CancellationToken;
+use sandboxed_decoding::DecoderPool;
 
 use super::super::FileOperationControls;
 use super::command_plan::lossy_image_preset_quality;
@@ -19,13 +19,15 @@ pub(super) async fn convert_with_image_crate(
     output: &Path,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
-    let source = request.source.clone();
-    let controls_token = controls.cancellation_token();
-    // 解码与缩放是 CPU 密集的同步操作,移出异步运行时线程。
-    let decoded =
-        tokio::task::spawn_blocking(move || decode_source_image(&source, &controls_token))
-            .await
-            .map_err(|error| join_error(output, error))??;
+    controls.checkpoint_now()?;
+    // 在解码进程里解（源文件不可信），拿回保留色深、已转正的整张像素。
+    let decoded = DecoderPool::shared()
+        .conversion_picture(&request.source)
+        .await
+        .map_err(|error| FileError::Convert {
+            path: request.source.clone(),
+            message: error.to_string(),
+        })?;
 
     let image = apply_resize(decoded, request.resize);
     let encoded = match request.quality {
@@ -42,19 +44,6 @@ pub(super) async fn convert_with_image_crate(
 
     write_encoded_output(output, &encoded).await?;
     Ok(encoded.len() as u64)
-}
-
-fn decode_source_image(
-    source: &Path,
-    cancel: &CancellationToken,
-) -> Result<DynamicImage, FileError> {
-    if cancel.is_cancelled() {
-        return Err(FileError::Cancelled);
-    }
-    crate::image_decode::open_picture(source).map_err(|error| FileError::Convert {
-        path: source.to_path_buf(),
-        message: error.to_string(),
-    })
 }
 
 fn apply_resize(image: DynamicImage, resize: ResizeSpec) -> DynamicImage {
@@ -218,14 +207,8 @@ async fn write_encoded_output(output: &Path, bytes: &[u8]) -> Result<(), FileErr
         })
 }
 
-fn join_error(path: &Path, error: tokio::task::JoinError) -> FileError {
-    FileError::Convert {
-        path: path.to_path_buf(),
-        message: format!("image decode task failed: {error}"),
-    }
-}
-
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 mod tests {
     use super::super::photo_metadata::fixtures::{exif_of, icc, write_phone_photo};
     use super::super::ConversionRequest;
@@ -234,6 +217,7 @@ mod tests {
         TARGET_BYTES_TOLERANCE_DENOMINATOR,
     };
     use super::*;
+    use tokio_util::sync::CancellationToken;
 
     fn gradient_png_bytes(width: u32, height: u32) -> Vec<u8> {
         let image = DynamicImage::ImageRgb8(image::RgbImage::from_fn(width, height, |x, y| {

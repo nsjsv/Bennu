@@ -18,13 +18,15 @@ optional indexed search service (bennu-search.service, enabled by the
 user via systemctl --user).
 
 %install
-bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@PORTAL_BINARY@"
+bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@PORTAL_BINARY@" "@DECODER_BINARY@" "@CONFINE_BINARY@"
 
 %files
 %license /usr/share/licenses/bennu/LICENSE
 %doc /usr/share/doc/bennu/matugen.md
 /usr/bin/bennu
 /usr/lib/bennu/bennu-searchd
+/usr/lib/bennu/bennu-decoder
+/usr/lib/bennu/bennu-confine
 /usr/lib/systemd/user/bennu-search.service
 /usr/lib/systemd/user/bennu-portal.service
 /usr/share/applications/bennu.desktop

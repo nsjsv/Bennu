@@ -7,36 +7,24 @@ use bennu_localization::tr;
 use tempfile::TempDir;
 use url::Url;
 
-use super::model::DocumentPageRequestKey;
-
 #[derive(Debug)]
 pub struct DocumentPreviewWorkspace {
-    root: TempDir,
     pdf_path: PathBuf,
+    /// 办公文档转出来的 PDF 所在的私有临时目录，预览关掉时随它删掉；直接预览的 PDF 没有
+    /// （页面从 pdftoppm 的标准输出读，不落盘）。
+    _converted_in: Option<TempDir>,
 }
 
 impl DocumentPreviewWorkspace {
-    pub fn create_for_pdf(pdf_path: PathBuf) -> Result<Self, io::Error> {
-        let root = create_private_tempdir()?;
-        Ok(Self { root, pdf_path })
+    pub fn for_pdf(pdf_path: PathBuf) -> Self {
+        Self {
+            pdf_path,
+            _converted_in: None,
+        }
     }
 
     pub fn pdf_path(&self) -> &Path {
         &self.pdf_path
-    }
-
-    pub fn page_output_prefix(&self, key: &DocumentPageRequestKey) -> PathBuf {
-        self.root.path().join(format!(
-            "page-{}-{}-{}-{}",
-            key.render.request.document_generation,
-            key.render.render_generation,
-            key.render.width_bucket,
-            key.page_index + 1
-        ))
-    }
-
-    pub fn root_path(&self) -> &Path {
-        self.root.path()
     }
 }
 
@@ -119,6 +107,11 @@ impl OfficeDocumentPreviewWorkspace {
         })
     }
 
+    /// 整个私有工作区：LibreOffice 只能写这里面。
+    pub fn root_path(&self) -> &Path {
+        self.root.path()
+    }
+
     pub fn profile_url(&self) -> &Url {
         &self.profile_url
     }
@@ -168,8 +161,8 @@ impl OfficeDocumentPreviewWorkspace {
             return Err(tr!("LibreOffice output escaped the preview workspace"));
         }
         Ok(DocumentPreviewWorkspace {
-            root: self.root,
             pdf_path,
+            _converted_in: Some(self.root),
         })
     }
 

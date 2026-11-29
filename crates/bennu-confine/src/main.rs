@@ -1,0 +1,179 @@
+//! `bennu-confine [--read 路径]... [--write 路径]... [--gpu] [--unix-sockets] -- 工具 参数...`
+//!
+//! 先给自己加上限制，再变成工具；限制跨 exec 一直有效。顺序固定：多余的 fd 设成 exec 时关、landlock、
+//! seccomp、exec。为什么用单独的启动器而不是在主程序 fork 出的子进程里加，见 `tool_confinement` 的说明。
+
+mod files;
+mod private_dirs;
+mod syscalls;
+
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+
+use tool_confinement::flags;
+
+/// 命令行要的东西。
+pub(crate) struct Invocation {
+    pub(crate) reads: Vec<PathBuf>,
+    pub(crate) writes: Vec<PathBuf>,
+    pub(crate) gpu: bool,
+    pub(crate) unix_sockets: bool,
+    pub(crate) private_dirs: bool,
+    pub(crate) tool: OsString,
+    arguments: Vec<OsString>,
+}
+
+impl Invocation {
+    fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Self, String> {
+        let mut invocation = Self {
+            reads: Vec::new(),
+            writes: Vec::new(),
+            gpu: false,
+            unix_sockets: false,
+            private_dirs: false,
+            tool: OsString::new(),
+            arguments: Vec::new(),
+        };
+        while let Some(argument) = arguments.next() {
+            match argument.to_str() {
+                Some(flags::READ) => invocation
+                    .reads
+                    .push(path_after(&mut arguments, flags::READ)?),
+                Some(flags::WRITE) => invocation
+                    .writes
+                    .push(path_after(&mut arguments, flags::WRITE)?),
+                Some(flags::GPU) => invocation.gpu = true,
+                Some(flags::UNIX_SOCKETS) => invocation.unix_sockets = true,
+                Some(flags::PRIVATE_DIRS) => invocation.private_dirs = true,
+                Some(flags::END) => {
+                    invocation.tool = arguments.next().ok_or("no tool after --")?;
+                    invocation.arguments = arguments.collect();
+                    return Ok(invocation);
+                }
+                _ => return Err(format!("unknown argument {argument:?}")),
+            }
+        }
+        Err("no -- before the tool".to_owned())
+    }
+}
+
+fn path_after(
+    arguments: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<PathBuf, String> {
+    arguments
+        .next()
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("{flag} needs a path"))
+}
+
+fn main() {
+    let invocation = match Invocation::parse(std::env::args_os().skip(1)) {
+        Ok(invocation) => invocation,
+        Err(error) => fail(2, &format!("{error} (bennu-confine is started by Bennu)")),
+    };
+    // 主程序里没设 CLOEXEC 的 fd（显卡驱动、Wayland 连接这类）不漏给工具：漏进去的 socket 能绕过断网。
+    // SAFETY: 只改 fd 标志，不关任何 fd（std 的 exec 失败报告管道还要用）。
+    let marked = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            3u32,
+            u32::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    if marked != 0 {
+        fail(
+            126,
+            &format!(
+                "could not mark inherited files: {}",
+                std::io::Error::last_os_error()
+            ),
+        );
+    }
+    // 自己的 /tmp、运行目录要在 landlock 之前进：规则按挂好以后看到的样子建。系统不让建用户命名空间时退一步：
+    // 真正的 /tmp 里只许建 socket（LibreOffice 的单实例管道），别的读写不了；退出时删不掉它，留一个空 socket。
+    let tmp = if invocation.private_dirs {
+        let readable: Vec<PathBuf> = invocation
+            .reads
+            .iter()
+            .cloned()
+            .chain(std::iter::once(PathBuf::from(&invocation.tool)))
+            .collect();
+        match private_dirs::enter(&readable, &invocation.writes) {
+            Ok(hidden) => files::TmpAccess::Private(hidden),
+            Err(error) => {
+                eprintln!("bennu-confine: no private /tmp ({error}); only sockets may be created in /tmp");
+                files::TmpAccess::SocketsOnly
+            }
+        }
+    } else {
+        files::TmpAccess::None
+    };
+    // 内核没有 landlock 时什么也不做（用户选的「照常用，只断网」，主程序记日志）；真出错就不起工具。
+    if let Err(error) = files::restrict(&invocation, tmp) {
+        fail(126, &format!("could not restrict file access: {error}"));
+    }
+    if let Err(error) = syscalls::restrict(&invocation) {
+        fail(
+            126,
+            &format!("could not install the system call filter: {error}"),
+        );
+    }
+    let error = std::process::Command::new(&invocation.tool)
+        .args(&invocation.arguments)
+        .exec();
+    let code = if error.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    };
+    fail(
+        code,
+        &format!("could not start {:?}: {error}", invocation.tool),
+    );
+}
+
+fn fail(code: i32, message: &str) -> ! {
+    eprintln!("bennu-confine: {message}");
+    std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(arguments: &[&str]) -> Result<Invocation, String> {
+        Invocation::parse(arguments.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn flags_come_before_the_tool_and_everything_after_goes_to_it() {
+        let invocation = parse(&[
+            "--read",
+            "/a",
+            "--write",
+            "/b",
+            "--gpu",
+            "--",
+            "/bin/tool",
+            "--read",
+            "x",
+        ])
+        .unwrap();
+        assert_eq!(invocation.reads, [PathBuf::from("/a")]);
+        assert_eq!(invocation.writes, [PathBuf::from("/b")]);
+        assert!(invocation.gpu && !invocation.unix_sockets);
+        assert_eq!(invocation.tool, "/bin/tool");
+        assert_eq!(invocation.arguments, ["--read", "x"].map(OsString::from));
+    }
+
+    #[test]
+    fn malformed_command_lines_are_refused() {
+        assert!(parse(&["/bin/tool"]).is_err());
+        assert!(parse(&["--read"]).is_err());
+        assert!(parse(&["--read", "/a"]).is_err());
+        assert!(parse(&["--"]).is_err());
+    }
+}

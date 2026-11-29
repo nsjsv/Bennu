@@ -96,7 +96,10 @@ jobs:
           done
 
       - name: Build release binaries
-        run: cargo build --release --locked -p "${CARGO_PACKAGE}" -p "${DAEMON_CARGO_PACKAGE}" -p portal-backend
+        # 解码进程单独构建：和主程序同一条命令会合并 image 的特性，主程序又链上 dav1d 等解码器。
+        run: |
+          cargo build --release --locked -p "${CARGO_PACKAGE}" -p "${DAEMON_CARGO_PACKAGE}" -p portal-backend -p bennu-confine
+          cargo build --release --locked -p bennu-decoder
 
       - name: Package release archive
         id: package
@@ -109,7 +112,9 @@ jobs:
             "${payload}" \
             "target/release/${CARGO_BINARY}" \
             "target/release/${DAEMON_BINARY}" \
-            "target/release/${PORTAL_BINARY}"
+            "target/release/${PORTAL_BINARY}" \
+            target/release/bennu-decoder \
+            target/release/bennu-confine
 
           # xz -T0 多线程压缩：压缩率优于 gzip（76MB 二进制 20MB 级），
           # 耗时由并行度抵消；makepkg 与 GNU tar 原生识别 .tar.xz。

@@ -43,6 +43,7 @@ pub(crate) fn run(
             .as_ref()
             .map_or("", |preferences| &preferences.monospace_font),
     );
+    bennu_preview::svg_fonts::share_interface_fonts();
     startup_trace::mark("system_fonts_adopted");
     iced::daemon(
         move || {

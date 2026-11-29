@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use file_core::{ExternalTool, FileKind};
-use iced::widget::{image, svg};
+use iced::widget::image;
 
 // 原 app-ui 内 `use super::SqliteDatabasePreview`（model.rs 门面）；下沉后
 // sqlite_preview 是本 crate 顶层模块，改为 crate 路径。
@@ -157,11 +157,14 @@ pub enum ImagePreviewContent {
         pixel_width: u32,
         has_alpha: bool,
     },
+    /// SVG 在解码进程里渲染：`base_handle` 是整张按屏幕大小（最多 4096）渲染的，放大后看得见的
+    /// 部分另渲染（`ImageView::zoom_detail`）。
     OriginalSvg {
         path: PathBuf,
-        handle: svg::Handle,
-        width: u32,
-        height: u32,
+        base_handle: image::Handle,
+        base_pixel_width: u32,
+        info: sandboxed_decoding::protocol::SvgInfo,
+        session: crate::original_image_preview::SharedSvgSession,
     },
 }
 
@@ -173,15 +176,15 @@ pub struct ImageView<'a> {
     pub display_scale: f32,
     pub info: Option<&'a ImageInfo>,
     pub loading_backdrop: Option<&'a ImagePreviewContent>,
-    /// 超大图放大后要画的块（切好了、正放大时才有）。
-    pub zoom_tiles: Option<&'a crate::zoom_tiles::ZoomTiles>,
+    /// 放大后要盖在上面的细节（超大图切好的块、SVG 看得见那部分的渲染）。
+    pub zoom_detail: crate::zoom_tiles::ZoomDetail<'a>,
 }
 
 /// 图片信息层的内容（后台读文件头得到）；跟着路径走，换了图旧的就不显示。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageInfo {
     pub path: PathBuf,
-    pub facts: file_core::image_decode::ImageFacts,
+    pub facts: sandboxed_decoding::protocol::ImageFacts,
     pub byte_len: u64,
 }
 
@@ -207,7 +210,10 @@ impl ImagePreviewContent {
         match self {
             ImagePreviewContent::Thumbnail { width, height, .. } => (*width, *height),
             ImagePreviewContent::OriginalRaster { width, height, .. } => (*width, *height),
-            ImagePreviewContent::OriginalSvg { width, height, .. } => (*width, *height),
+            ImagePreviewContent::OriginalSvg { info, .. } => {
+                let size = info.rounded_size();
+                (size.width, size.height)
+            }
         }
     }
 }

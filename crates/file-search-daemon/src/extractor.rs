@@ -301,7 +301,9 @@ async fn extract_with_system_command_cancelled(
     cancellation: &CancellationToken,
 ) -> SearchResult<ExtractionOutcome> {
     let tool_name = command.program.clone();
-    let mut process = Command::new(&command.program);
+    // 工具读的是不可信的文档：经受限启动器起，只读得到这一个文件。内存上限、父进程退出就杀
+    // （下面 `configure_extraction_process`）随启动器的 exec 一起留给工具。
+    let mut process = tool_confinement::command(&command.program, &fake_tool_state::granted(path));
     for arg in &command.args {
         process.arg(if arg == "{}" {
             path.as_os_str().to_owned()
@@ -459,6 +461,30 @@ async fn extract_with_system_command_cancelled(
             format!("could not wait for {tool_name} extraction process: {message}"),
         )),
         ExtractionProcessCompletion::Finished { .. } => unreachable!("handled above"),
+    }
+}
+
+/// 测试里的替身提取程序把进程号写在测试的临时目录里，由测试检查进程组有没有被收干净；受限之后它们写不了，
+/// 这里只在测试构建里放行系统临时目录。
+#[cfg(not(test))]
+mod fake_tool_state {
+    use std::path::Path;
+
+    use tool_confinement::ToolAccess;
+
+    pub(super) fn granted(document: &Path) -> ToolAccess {
+        ToolAccess::reading(document)
+    }
+}
+
+#[cfg(test)]
+mod fake_tool_state {
+    use std::path::Path;
+
+    use tool_confinement::ToolAccess;
+
+    pub(super) fn granted(document: &Path) -> ToolAccess {
+        ToolAccess::reading(document).and_writing(std::env::temp_dir())
     }
 }
 

@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use file_core::image_decode::tiles::TiledImage;
+use sandboxed_decoding::protocol::PixelSize;
+use sandboxed_decoding::{DecoderPool, TiledImage};
 use iced::widget::image;
 use iced::Task;
 use tokio_util::sync::CancellationToken;
@@ -25,6 +26,7 @@ impl super::PreviewEngine {
     pub(crate) fn request_zoom_tiles(
         &mut self,
         path: PathBuf,
+        upright: PixelSize,
         view: TileView,
     ) -> Task<PreviewMessage> {
         self.zoom_tile_view = Some(view);
@@ -33,6 +35,7 @@ impl super::PreviewEngine {
                 self.zoom_tiles = Some(ZoomTilesState::Building);
                 build_command(
                     path,
+                    upright,
                     self.original_image_preview_generation,
                     self.original_image_preview_cancel
                         .clone()
@@ -95,6 +98,10 @@ impl super::PreviewEngine {
                 // 读的时候视口可能又动了：丢掉已经看不见的，补上新看见的。
                 self.load_visible_tiles()
             }
+            ZoomTilesMessage::SvgRendered {
+                generation,
+                outcome,
+            } => self.accept_svg_detail(generation, outcome),
         }
     }
 
@@ -127,6 +134,7 @@ impl super::PreviewEngine {
 
 fn build_command(
     path: PathBuf,
+    upright: PixelSize,
     generation: u64,
     cancellation: CancellationToken,
 ) -> Task<PreviewMessage> {
@@ -137,13 +145,15 @@ fn build_command(
                 .acquire()
                 .await
                 .map_err(|_| "original image decoder is unavailable".to_owned())?;
-            tokio::task::spawn_blocking(move || {
-                TiledImage::build(&path, &cancellation)
+            let directory = file_core::app_dirs::app_cache_dir().join("zoom-tiles");
+            let build = TiledImage::build(DecoderPool::shared(), &path, upright, directory);
+            // 取消时丢掉 future：正在切的解码进程跟着杀掉，没写完的块文件跟着删掉。
+            tokio::select! {
+                _ = cancellation.cancelled() => Ok(None),
+                tiled = build => tiled
                     .map(|tiled| tiled.map(|tiled| SharedTiledImage(Arc::new(tiled))))
-                    .map_err(|error| error.to_string())
-            })
-            .await
-            .map_err(|error| format!("could not join the tiling task: {error}"))?
+                    .map_err(|error| error.to_string()),
+            }
         },
         move |outcome| {
             PreviewMessage::ZoomTiles(ZoomTilesMessage::Built {

@@ -43,6 +43,7 @@ pub(crate) fn task_list_is_empty(queue: &FileOperationQueue, transfers: &Transfe
 
 /// 列表里一个任务都没有时不显示：空着的圆钮一直压在侧栏角上，点开也只有「没有任务」。
 /// `colors` 是当前主题的配色：圆钮的底、进度、暂停、出错都跟主题走。
+#[allow(clippy::disallowed_methods, reason = "自己生成的任务进度 SVG")]
 pub(crate) fn operation_queue_indicator<'a>(
     queue: &'a FileOperationQueue,
     transfers: &TransferTasks,

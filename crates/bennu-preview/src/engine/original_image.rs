@@ -41,6 +41,7 @@ impl super::PreviewEngine {
         // 切块文件随最后一份共享放掉而删掉（后台读块的任务也许还拿着一份）。
         self.zoom_tiles = None;
         self.zoom_tile_view = None;
+        self.svg_detail = Default::default();
         if let Some(cancellation) = self.original_image_preview_cancel.take() {
             cancellation.cancel();
         }
@@ -128,19 +129,24 @@ impl super::PreviewEngine {
                 }
             }
             Ok(OriginalImagePreview::Svg {
-                handle,
-                width,
-                height,
-                has_intrinsic_size,
+                base_handle,
+                base_pixel_width,
+                info,
+                session,
             }) => {
-                let window_command =
-                    self.fit_image_preview_window(has_intrinsic_size.then_some((width, height)));
+                let window_command = self.fit_image_preview_window(
+                    info.has_intrinsic_size.then(|| {
+                        let size = info.rounded_size();
+                        (size.width, size.height)
+                    }),
+                );
                 self.preview = Some(PreviewState::Ready(PreviewContent::Image(
                     ImagePreviewContent::OriginalSvg {
                         path,
-                        handle,
-                        width,
-                        height,
+                        base_handle,
+                        base_pixel_width,
+                        info,
+                        session,
                     },
                 )));
                 window_command

@@ -116,6 +116,119 @@ async fn read_archive_header(path: &Path) -> Option<Vec<u8>> {
     Some(header[..read].to_vec())
 }
 
+/// 预览时 7z、tar 能读什么：这个包，分卷的话连同目录里它的其它卷（受限的工具只读得到交给它的文件）。
+pub(crate) fn preview_tool_access(archive: &Path) -> tool_confinement::ToolAccess {
+    sibling_volumes(archive)
+        .into_iter()
+        .fold(tool_confinement::ToolAccess::reading(archive), |access, volume| {
+            access.and_reading(volume)
+        })
+}
+
+/// 同一套分卷的其它卷：`x.partN.rar`；老式 `x.rar` + `x.r00`…`x.v99`；`x.zip` + `x.z01`…；`x.7z.001` 这类
+/// 三位数编号。不是分卷的名字不列目录。
+fn sibling_volumes(archive: &Path) -> Vec<PathBuf> {
+    let (Some(directory), Some(name)) = (archive.parent(), archive.file_name()) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    let Some(family) = VolumeFamily::of(&name) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let candidate = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            candidate != name && family.contains(&candidate)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// 一套分卷：共同的前缀和编号的写法（名字都按小写比）。
+struct VolumeFamily {
+    prefix: String,
+    numbering: VolumeNumbering,
+}
+
+enum VolumeNumbering {
+    /// `前缀.part数字.rar`
+    RarParts,
+    /// `前缀.rar` 的后续卷 `前缀.r00` 起，`r`→`v` 加两位数字。
+    OldRar,
+    /// `前缀.zip` 的前面几卷 `前缀.z01`……
+    ZipSplit,
+    /// `前缀.001`……（`x.7z.001` 的前缀是 `x.7z`）
+    ThreeDigits,
+}
+
+impl VolumeFamily {
+    fn of(name: &str) -> Option<Self> {
+        let family = |prefix: &str, numbering| {
+            Some(Self {
+                prefix: prefix.to_owned(),
+                numbering,
+            })
+        };
+        if let Some(stem) = name.strip_suffix(".rar") {
+            return match stem.rsplit_once(".part") {
+                Some((prefix, digits)) if is_digits(digits, 1..=4) => {
+                    family(prefix, VolumeNumbering::RarParts)
+                }
+                _ => family(stem, VolumeNumbering::OldRar),
+            };
+        }
+        if let Some(prefix) = name.strip_suffix(".zip") {
+            return family(prefix, VolumeNumbering::ZipSplit);
+        }
+        let (prefix, extension) = name.rsplit_once('.')?;
+        if is_digits(extension, 3..=3) {
+            return family(prefix, VolumeNumbering::ThreeDigits);
+        }
+        let mut letters = extension.chars();
+        match (letters.next(), &extension[1.min(extension.len())..]) {
+            (Some('r'..='v'), digits) if is_digits(digits, 2..=2) => {
+                family(prefix, VolumeNumbering::OldRar)
+            }
+            (Some('z'), digits) if is_digits(digits, 2..=2) => {
+                family(prefix, VolumeNumbering::ZipSplit)
+            }
+            _ => None,
+        }
+    }
+
+    fn contains(&self, candidate: &str) -> bool {
+        let Some(rest) = candidate
+            .strip_prefix(self.prefix.as_str())
+            .and_then(|rest| rest.strip_prefix('.'))
+        else {
+            return false;
+        };
+        match self.numbering {
+            VolumeNumbering::RarParts => rest
+                .strip_prefix("part")
+                .and_then(|rest| rest.strip_suffix(".rar"))
+                .is_some_and(|digits| is_digits(digits, 1..=4)),
+            VolumeNumbering::OldRar => {
+                rest == "rar"
+                    || matches!(rest.chars().next(), Some('r'..='v'))
+                        && is_digits(&rest[1.min(rest.len())..], 2..=2)
+            }
+            VolumeNumbering::ZipSplit => {
+                rest == "zip" || rest.starts_with('z') && is_digits(&rest[1..], 2..=2)
+            }
+            VolumeNumbering::ThreeDigits => is_digits(rest, 3..=3),
+        }
+    }
+}
+
+fn is_digits(text: &str, length: std::ops::RangeInclusive<usize>) -> bool {
+    length.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// 分卷后续卷在 7z 眼里是残缺包,只报 Headers Error,报错信息对用户
 /// 没有指向性。列表与提取两处错误包装共用这个提示文案,拼接为
 /// "...; this is a continuation volume ..."。文案与 FileError 其余消息
@@ -159,6 +272,46 @@ pub(crate) fn split_volume_hint(path: &Path) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 受限的 7z 只读得到交给它的文件：分卷要连同一套的其它卷一起给，别的文件不给。
+    #[test]
+    fn split_archives_bring_their_other_volumes_and_nothing_else() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in [
+            "movie.part1.rar",
+            "movie.part2.rar",
+            "Movie.PART3.RAR",
+            "movie.rar.txt",
+            "old.rar",
+            "old.r00",
+            "old.s01",
+            "photos.zip",
+            "photos.z01",
+            "photos.zip.bak",
+            "backup.7z.001",
+            "backup.7z.002",
+            "backup.7z",
+            "single.7z",
+            "notes.txt",
+        ] {
+            std::fs::write(directory.path().join(name), b"").unwrap();
+        }
+        let volumes = |name: &str| {
+            let mut names: Vec<String> = sibling_volumes(&directory.path().join(name))
+                .into_iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+
+        assert_eq!(volumes("movie.part1.rar"), ["Movie.PART3.RAR", "movie.part2.rar"]);
+        assert_eq!(volumes("old.rar"), ["old.r00", "old.s01"]);
+        assert_eq!(volumes("photos.zip"), ["photos.z01"]);
+        assert_eq!(volumes("backup.7z.001"), ["backup.7z.002"]);
+        assert!(volumes("single.7z").is_empty());
+        assert!(volumes("notes.txt").is_empty());
+    }
 
     #[test]
     fn split_volume_hint_flags_continuation_volumes_only() {

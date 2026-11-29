@@ -275,6 +275,7 @@ fn nested_icon_svg(symbol: IconSymbol, x: f32, y: f32, content_hex: &str) -> Str
     raw.replacen("<svg ", &format!("<svg x=\"{x}\" y=\"{y}\" "), 1)
 }
 
+#[allow(clippy::disallowed_methods, reason = "自己生成的拖拽图标 SVG")]
 fn render_svg(svg: &str, width: u32, height: u32) -> Result<Pixmap, String> {
     let mut options = Options::default();
     options.fontdb = font_database();

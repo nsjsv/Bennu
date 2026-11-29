@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bennu_localization::tr;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tool_confinement::ToolAccess;
 
 use super::process::{
     run_document_tool_command, DocumentToolCommand, DocumentToolError, DocumentToolOutput,
@@ -102,11 +103,18 @@ async fn convert_office_document_in_workspace(
 
     let arguments = office_conversion_arguments(request, workspace);
     let environment = office_conversion_environment(workspace);
+    // 读源文档，写私有工作区（配置、输出、临时目录都在里面）；单实例管道要本机 unix socket，而且写死建在
+    // /tmp（不认 TMPDIR）：给它自己的 /tmp 和运行目录（会话里的 socket 也就连不上）。
+    let access = ToolAccess::reading(&request.key.source_path)
+        .and_writing(workspace.root_path())
+        .with_unix_sockets()
+        .with_private_dirs();
     let output = match run_office_program(
         &programs.libreoffice,
         "libreoffice",
         &arguments,
         &environment,
+        &access,
         request,
         limits,
     )
@@ -118,6 +126,7 @@ async fn convert_office_document_in_workspace(
                 "soffice",
                 &arguments,
                 &environment,
+                &access,
                 request,
                 limits,
             )
@@ -171,11 +180,13 @@ async fn run_office_program(
     label: &str,
     arguments: &[OsString],
     environment: &[(OsString, OsString)],
+    access: &ToolAccess,
     request: &DocumentPrepareRequest,
     limits: OfficeConversionLimits,
 ) -> Result<Option<DocumentToolOutput>, DocumentToolError> {
     run_document_tool_command(DocumentToolCommand {
         program,
+        access,
         arguments,
         environment,
         label,

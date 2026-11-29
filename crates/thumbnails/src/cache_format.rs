@@ -10,6 +10,8 @@ use std::time::UNIX_EPOCH;
 
 use md5::{Digest, Md5};
 
+use sandboxed_decoding::RgbaPixels;
+
 use crate::ThumbnailSourceMetadata;
 
 /// 规范里最大的一档（`xx-large`）。
@@ -126,7 +128,7 @@ pub(crate) fn valid_thumbnail_dimensions(
 
 /// 先写同目录的临时文件（0600）再改名，别的程序不会读到半个文件。档目录按规范 0700。
 pub(crate) fn write_thumbnail(
-    image: &image::RgbaImage,
+    image: &RgbaPixels,
     output: &Path,
     temporary: &Path,
     uri: &str,
@@ -152,7 +154,7 @@ pub(crate) fn write_thumbnail(
 }
 
 /// 删不掉只记一笔：临时文件以 `.png` 结尾，定期清理会按时间删掉。
-pub(crate) fn remove_temporary_file(path: &Path) {
+fn remove_temporary_file(path: &Path) {
     if let Err(error) = std::fs::remove_file(path) {
         tracing::debug!(
             target: "thumbnails",
@@ -164,7 +166,7 @@ pub(crate) fn remove_temporary_file(path: &Path) {
 }
 
 fn encode_thumbnail(
-    image: &image::RgbaImage,
+    image: &RgbaPixels,
     file: File,
     uri: &str,
     metadata: ThumbnailSourceMetadata,
@@ -188,7 +190,7 @@ fn encode_thumbnail(
         .map_err(io::Error::other)?;
     let mut writer = encoder.write_header().map_err(io::Error::other)?;
     writer
-        .write_image_data(image.as_raw())
+        .write_image_data(image.as_bytes())
         .map_err(io::Error::other)?;
     writer.finish().map_err(io::Error::other)
 }

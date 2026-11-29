@@ -167,6 +167,7 @@ dependencies = [
  "resvg",
  "rusqlite",
  "rustix 1.1.4",
+ "sandboxed-decoding",
  "serde",
  "serde_json",
  "tempfile",
@@ -596,6 +597,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bennu-confine"
+version = "0.5.0"
+dependencies = [
+ "landlock",
+ "libc",
+ "tempfile",
+ "tool-confinement",
+]
+
+[[package]]
+name = "bennu-decoder"
+version = "0.5.0"
+dependencies = [
+ "cc",
+ "gif 0.14.2",
+ "image",
+ "kamadak-exif",
+ "landlock",
+ "libc",
+ "memmap2",
+ "pkg-config",
+ "png 0.18.1",
+ "resvg",
+ "roxmltree",
+ "rusqlite",
+ "rustix 1.1.4",
+ "sandboxed-decoding",
+ "seccompiler",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tiff",
+ "tokio",
+ "ttf-parser",
+]
+
+[[package]]
 name = "bennu-localization"
 version = "0.5.0"
 
@@ -611,7 +648,6 @@ dependencies = [
  "display-renderer",
  "encoding_rs",
  "file-core",
- "gif 0.14.2",
  "iced",
  "iced_renderer",
  "iced_runtime",
@@ -622,11 +658,10 @@ dependencies = [
  "notify",
  "pulldown-cmark",
  "regex",
- "resvg",
  "rodio",
  "roxmltree",
- "rusqlite",
  "rustix 1.1.4",
+ "sandboxed-decoding",
  "serde",
  "serde_json",
  "syntect",
@@ -634,6 +669,7 @@ dependencies = [
  "thumbnails",
  "tokio",
  "tokio-util",
+ "tool-confinement",
  "tracing",
  "tracing-subscriber",
  "two-face",
@@ -1785,7 +1821,6 @@ name = "file-core"
 version = "0.5.0"
 dependencies = [
  "blake3",
- "cc",
  "chardetng",
  "chrono",
  "dirs",
@@ -1801,20 +1836,19 @@ dependencies = [
  "md-5",
  "memchr",
  "notify",
- "pkg-config",
- "png 0.18.1",
  "regex",
  "roxmltree",
  "rustix 1.1.4",
+ "sandboxed-decoding",
  "serde",
  "serde_json",
  "sha1",
  "sha2",
  "tempfile",
  "thiserror 1.0.69",
- "tiff",
  "tokio",
  "tokio-util",
+ "tool-confinement",
  "tracing",
  "tracing-subscriber",
  "xattr",
@@ -1876,6 +1910,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "tool-confinement",
  "tracing",
  "tracing-journald",
  "tracing-subscriber",
@@ -3268,6 +3303,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0de8b303297635ad57c9f5059fd9cee7a47f8e8daa09df0fcd07dd39fb22977f"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -5256,6 +5302,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandboxed-decoding"
+version = "0.5.0"
+dependencies = [
+ "bytes",
+ "image",
+ "memmap2",
+ "rustix 1.1.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tool-confinement",
+ "tracing",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5278,6 +5341,15 @@ dependencies = [
  "memmap2",
  "smithay-client-toolkit 0.19.2",
  "tiny-skia",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -5886,10 +5958,11 @@ dependencies = [
  "image",
  "md-5",
  "png 0.18.1",
- "resvg",
+ "sandboxed-decoding",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tool-confinement",
  "tracing",
 ]
 
@@ -6105,6 +6178,16 @@ name = "toml_writer"
 version = "1.1.1+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "756daf9b1013ebe47a8776667b466417e2d4c5679d441c26230efd9ef78692db"
+
+[[package]]
+name = "tool-confinement"
+version = "0.5.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "tower"

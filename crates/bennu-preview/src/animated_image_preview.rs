@@ -1,5 +1,3 @@
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,18 +6,13 @@ use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::{SinkExt, Stream};
 use iced::widget::image as iced_image;
 use iced::Subscription;
+use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
-
-mod container;
-pub use container::is_animated_image;
-use container::{chunk_frame_delays, open_frames, AnimationContainer, FRAME_DELAY_SCAN_LIMIT};
 
 use crate::preview_message::PreviewMessage;
 
-const MIN_ANIMATED_IMAGE_FRAME_DELAY: Duration = Duration::from_millis(10);
+/// 和解码进程里的上限一样：这里先拦，给用户看原因。
 const ANIMATED_IMAGE_PREVIEW_MAX_RGBA_BYTES: usize = 128 * 1024 * 1024;
-/// 解码与输出之间的小队列：解码线程先行至多 2 帧，播放侧按节拍消费。
-const ANIMATED_IMAGE_DECODE_QUEUE_CAPACITY: usize = 2;
 
 #[derive(Debug, Clone)]
 pub struct AnimatedImageFrame {
@@ -159,28 +152,40 @@ impl AnimatedImagePreview {
     }
 }
 
+/// 时长、画布在解码进程里扫块表得到，第一帧也在那里解；动图的帧都不在主程序里解。
 pub async fn load_animated_image_preview(
     path: PathBuf,
     generation: u64,
 ) -> Result<AnimatedImagePreview, String> {
-    tokio::task::spawn_blocking(move || decode_animated_image_first_frame(path, generation))
+    let pool = DecoderPool::shared();
+    let source = SourceFile::open(&path)
+        .map_err(|error| format!("could not open animated image preview: {error}"))?;
+    let timing = pool.animation_timing(&source).await.map_err(decode_error)?;
+    validate_animated_image_frame_decode_budget(timing.canvas.width, timing.canvas.height)?;
+    let mut frames = pool
+        .animation_frames(&source, Duration::ZERO)
         .await
-        .map_err(|error| format!("could not decode animated image preview: {error}"))?
+        .map_err(decode_error)?;
+    let first_frame = frames
+        .next()
+        .await
+        .map_err(decode_error)?
+        .ok_or_else(|| tr!("Animated image preview has no frames"))?;
+    AnimatedImagePreview::new(
+        path.clone(),
+        AnimatedImageFrame::from_decoded(path, generation, first_frame),
+        generation,
+        timing.duration_ms.map(Duration::from_millis),
+        if timing.animated {
+            AnimatedImagePlayback::Animated
+        } else {
+            AnimatedImagePlayback::Static
+        },
+    )
 }
 
-fn decode_animated_image_first_frame(
-    path: PathBuf,
-    generation: u64,
-) -> Result<AnimatedImagePreview, String> {
-    let metadata = inspect_animated_image_metadata(path.as_path())?;
-    let first_frame = decode_animated_image_frame_at(path.as_path(), generation, Duration::ZERO)?;
-    AnimatedImagePreview::new(
-        path,
-        first_frame,
-        generation,
-        metadata.duration,
-        metadata.playback,
-    )
+fn decode_error(error: DecodeError) -> String {
+    format!("could not decode animated image preview: {error}")
 }
 
 pub fn animated_image_frame_deadline(
@@ -191,205 +196,18 @@ pub fn animated_image_frame_deadline(
     started_at + frame.position.saturating_sub(cycle_start_position) + frame.delay
 }
 
-// 以下两个解码入口供 app-ui 侧的首帧加载与流式订阅复用（原私有函数，
-// 下沉后跨 crate 调用改为 pub）。
-pub fn decode_animated_image_frame_at(
-    path: &Path,
-    generation: u64,
-    position: Duration,
-) -> Result<AnimatedImageFrame, String> {
-    decode_first_animated_image_frame_at(path, generation, position)
-}
-
-fn decode_first_animated_image_frame_at(
-    path: &Path,
-    generation: u64,
-    start_position: Duration,
-) -> Result<AnimatedImageFrame, String> {
-    let ((canvas_width, canvas_height), frames) = open_frames(path)?;
-    validate_animated_image_frame_decode_budget(canvas_width, canvas_height)?;
-
-    let mut position = Duration::ZERO;
-    let mut first_frame = None;
-    for decoded_frame in frames {
-        let decoded_frame = decoded_frame
-            .map_err(|error| format!("could not decode animated image frames: {error}"))?;
-        let delay = normalized_frame_delay(decoded_frame.delay());
-        let frame_position = position;
-        position += delay;
-        if frame_position < start_position {
-            continue;
-        }
-
-        first_frame = Some(AnimatedImageFrame::from_decoded_frame(
-            path.to_path_buf(),
-            generation,
-            frame_position,
-            delay,
-            decoded_frame,
-        )?);
-        break;
-    }
-
-    if first_frame.is_none() && start_position > Duration::ZERO {
-        return decode_first_animated_image_frame_at(path, generation, Duration::ZERO);
-    }
-
-    first_frame.ok_or_else(|| tr!("Animated image preview has no frames"))
-}
-
-pub fn decode_animated_image_frames_into_channel(
-    path: &Path,
-    generation: u64,
-    start_position: Duration,
-    frame_sender: tokio::sync::mpsc::Sender<AnimatedImageFrame>,
-) -> Result<(), String> {
-    let ((canvas_width, canvas_height), frames) = open_frames(path)?;
-    validate_animated_image_frame_decode_budget(canvas_width, canvas_height)?;
-
-    let mut position = Duration::ZERO;
-    let mut sent_any_frame = false;
-    for decoded_frame in frames {
-        let decoded_frame = decoded_frame
-            .map_err(|error| format!("could not decode animated image frames: {error}"))?;
-        let delay = normalized_frame_delay(decoded_frame.delay());
-        let frame_position = position;
-        position += delay;
-        if frame_position < start_position {
-            if frame_sender.is_closed() {
-                // 接收端已随旧 generation 丢弃：seek 叠加出的旧任务立即停止前缀解码，
-                // 不再把整段前缀扫完，消除重复 seek 的 CPU 与内存叠加。
-                return Ok(());
-            }
-            continue;
-        }
-
-        let frame = AnimatedImageFrame::from_decoded_frame(
-            path.to_path_buf(),
-            generation,
-            frame_position,
-            delay,
-            decoded_frame,
-        )?;
-        if frame_sender.blocking_send(frame).is_err() {
-            return Ok(());
-        }
-        sent_any_frame = true;
-    }
-
-    if !sent_any_frame && start_position > Duration::ZERO {
-        return decode_animated_image_frames_into_channel(
-            path,
-            generation,
-            Duration::ZERO,
-            frame_sender,
-        );
-    }
-
-    Ok(())
-}
-
-/// 时长和要不要播：GIF 扫帧头，WebP、APNG 扫块表，都不解像素。
-pub fn inspect_animated_image_metadata(path: &Path) -> Result<AnimatedImageMetadata, String> {
-    match AnimationContainer::sniff(path) {
-        Some(AnimationContainer::Gif) => inspect_gif_metadata(path),
-        Some(container) => chunk_frame_delays(path, container)
-            .map(metadata_from_frame_delays)
-            .map_err(|error| format!("could not inspect animated image frames: {error}")),
-        None => Err(tr!("Animated image preview has no frames")),
-    }
-}
-
-/// 数不完（帧太多）就按未知时长播；只有一帧按静态显示。
-fn metadata_from_frame_delays(delays: Option<Vec<Duration>>) -> AnimatedImageMetadata {
-    match delays {
-        None => AnimatedImageMetadata {
-            duration: None,
-            playback: AnimatedImagePlayback::Animated,
-        },
-        Some(delays) if delays.len() > 1 => AnimatedImageMetadata {
-            duration: Some(delays.into_iter().map(normalized_delay).sum()),
-            playback: AnimatedImagePlayback::Animated,
-        },
-        Some(_) => AnimatedImageMetadata {
-            duration: None,
-            playback: AnimatedImagePlayback::Static,
-        },
-    }
-}
-
-fn inspect_gif_metadata(path: &Path) -> Result<AnimatedImageMetadata, String> {
-    let file = File::open(path)
-        .map_err(|error| format!("could not open animated image preview: {error}"))?;
-    let mut options = gif::DecodeOptions::new();
-    options.set_color_output(gif::ColorOutput::RGBA);
-    options.skip_frame_decoding(true);
-    let mut decoder = options
-        .read_info(BufReader::new(file))
-        .map_err(|error| format!("could not decode animated image preview: {error}"))?;
-    let width = u32::from(decoder.width());
-    let height = u32::from(decoder.height());
-    validate_animated_image_frame_decode_budget(width, height)?;
-
-    let mut frame_count = 0_usize;
-    let mut duration = Duration::ZERO;
-    while let Some(frame) = decoder
-        .read_next_frame()
-        .map_err(|error| format!("could not inspect animated image frames: {error}"))?
-    {
-        frame_count = frame_count
-            .checked_add(1)
-            .ok_or_else(|| tr!("This GIF has too many frames to inspect safely"))?;
-        if frame_count > FRAME_DELAY_SCAN_LIMIT {
-            return Ok(AnimatedImageMetadata {
-                duration: None,
-                playback: AnimatedImagePlayback::Animated,
-            });
-        }
-        duration += normalized_gif_frame_delay(frame.delay);
-    }
-
-    if frame_count == 0 {
-        return Err(tr!("Animated image preview has no frames"));
-    }
-
-    Ok(AnimatedImageMetadata {
-        duration: (frame_count > 1).then_some(duration),
-        playback: if frame_count > 1 {
-            AnimatedImagePlayback::Animated
-        } else {
-            AnimatedImagePlayback::Static
-        },
-    })
-}
-
-pub struct AnimatedImageMetadata {
-    pub duration: Option<Duration>,
-    pub playback: AnimatedImagePlayback,
-}
-
 impl AnimatedImageFrame {
-    fn from_decoded_frame(
-        path: PathBuf,
-        generation: u64,
-        position: Duration,
-        delay: Duration,
-        decoded_frame: image::Frame,
-    ) -> Result<Self, String> {
-        let rgba_buffer = decoded_frame.into_buffer();
-        let width = rgba_buffer.width();
-        let height = rgba_buffer.height();
-        validate_animated_image_frame_decode_budget(width, height)?;
-
-        Ok(Self {
+    fn from_decoded(path: PathBuf, generation: u64, frame: AnimationFrame) -> Self {
+        let (width, height) = (frame.pixels.width(), frame.pixels.height());
+        Self {
             path,
             generation,
-            position,
-            delay,
-            handle: iced_image::Handle::from_rgba(width, height, rgba_buffer.into_raw()),
+            position: frame.position,
+            delay: frame.delay,
+            handle: iced_image::Handle::from_rgba(width, height, frame.pixels.into_bytes()),
             width,
             height,
-        })
+        }
     }
 }
 
@@ -419,21 +237,6 @@ fn animated_image_preview_too_many_rgba_bytes_message() -> String {
         "This animation is too large to preview safely: decoded frames are limited to %1",
         crate::formatting::format_file_size(ANIMATED_IMAGE_PREVIEW_MAX_RGBA_BYTES as u64)
     )
-}
-
-fn normalized_frame_delay(delay: image::Delay) -> Duration {
-    let (numerator, denominator) = delay.numer_denom_ms();
-    normalized_delay(Duration::from_nanos(
-        (u128::from(numerator) * 1_000_000 / u128::from(denominator)) as u64,
-    ))
-}
-
-fn normalized_gif_frame_delay(delay_centiseconds: u16) -> Duration {
-    normalized_delay(Duration::from_millis(u64::from(delay_centiseconds) * 10))
-}
-
-fn normalized_delay(duration: Duration) -> Duration {
-    duration.max(MIN_ANIMATED_IMAGE_FRAME_DELAY)
 }
 
 // 流式订阅：动图帧按播放节拍推送（自 app-ui 订阅桥迁入，逐字节保真；
@@ -488,27 +291,22 @@ async fn stream_animated_image_preview(
     start_position: Duration,
     output: &mut IcedSender<PreviewMessage>,
 ) -> Result<(), String> {
+    let pool = DecoderPool::shared();
+    let source = SourceFile::open(&path)
+        .map_err(|error| format!("could not open animated image preview: {error}"))?;
     let mut cycle_start_position = start_position;
     loop {
-        let (frame_sender, mut frame_receiver) =
-            tokio::sync::mpsc::channel(ANIMATED_IMAGE_DECODE_QUEUE_CAPACITY);
-        let decoder_task = tokio::task::spawn_blocking({
-            let path = path.clone();
-            move || {
-                decode_animated_image_frames_into_channel(
-                    path.as_path(),
-                    generation,
-                    cycle_start_position,
-                    frame_sender,
-                )
-            }
-        });
-
+        // 一遍一遍重新解（帧要按顺序合成，跳不了）；解码进程最多领先一帧，丢掉这个流就停。
+        let mut frames = pool
+            .animation_frames(&source, cycle_start_position)
+            .await
+            .map_err(decode_error)?;
         let started_at = time::Instant::now();
         let mut sent_any_frame = false;
         let mut last_frame_deadline = None;
-        while let Some(frame) = frame_receiver.recv().await {
+        while let Some(frame) = frames.next().await.map_err(decode_error)? {
             sent_any_frame = true;
+            let frame = AnimatedImageFrame::from_decoded(path.clone(), generation, frame);
             let frame_started_at = started_at + frame.position.saturating_sub(cycle_start_position);
             let frame_deadline =
                 animated_image_frame_deadline(started_at, cycle_start_position, &frame);
@@ -520,10 +318,6 @@ async fn stream_animated_image_preview(
                 .map_err(|_| "animated image preview window was closed".to_owned())?;
             last_frame_deadline = Some(frame_deadline);
         }
-
-        decoder_task
-            .await
-            .map_err(|error| format!("could not decode animated image preview: {error}"))??;
 
         if let Some(deadline) = last_frame_deadline {
             time::sleep_until(deadline).await;
@@ -538,24 +332,6 @@ async fn stream_animated_image_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn zero_image_frame_delay_is_clamped() {
-        let delay = image::Delay::from_numer_denom_ms(0, 1);
-
-        assert_eq!(
-            normalized_frame_delay(delay),
-            MIN_ANIMATED_IMAGE_FRAME_DELAY
-        );
-    }
-
-    #[test]
-    fn zero_gif_frame_delay_is_clamped() {
-        assert_eq!(
-            normalized_gif_frame_delay(0),
-            MIN_ANIMATED_IMAGE_FRAME_DELAY
-        );
-    }
 
     #[test]
     fn animated_image_last_frame_deadline_includes_its_delay() {
@@ -641,23 +417,14 @@ mod tests {
         assert!(preview.is_playing());
     }
 
-    #[test]
-    fn animated_image_frame_keeps_decoded_canvas_dimensions() {
-        let buffer = image::RgbaImage::from_raw(2, 1, vec![0, 0, 0, 255, 255, 255, 255, 255])
-            .expect("rgba buffer");
-        let frame = image::Frame::new(buffer);
-
-        let animated_frame = AnimatedImageFrame::from_decoded_frame(
-            PathBuf::from("/tmp/sample.gif"),
-            1,
-            Duration::ZERO,
-            Duration::from_millis(20),
-            frame,
-        )
-        .expect("decoded frame");
-
-        assert_eq!(animated_frame.width, 2);
-        assert_eq!(animated_frame.height, 1);
+    /// 经解码进程：时长、画布、第一帧都对，帧不在主程序里解。
+    #[tokio::test]
+    async fn a_real_animation_loads_through_the_decoder() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation/five-frames.webp");
+        let preview = load_animated_image_preview(path, 1).await.expect("animated preview");
+        assert_eq!((preview.width(), preview.height()), (64, 48));
+        assert_eq!(preview.playback_duration(), Some(Duration::from_secs(1)));
+        assert!(preview.is_playing());
     }
 
     #[test]

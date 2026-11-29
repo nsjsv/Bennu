@@ -1,30 +1,14 @@
 //! 转换时带过去的照片信息：EXIF（拍摄时间、相机、GPS……）和 ICC 颜色配置。
-//! 读：kamadak-exif 认各种照片容器（含手机的 HEIC）；ICC 用 image 解码器只读文件头。
-//! 写：img-parts 往 JPEG/PNG/WebP 输出里补，不重编码画面。
+//! 读：交给解码进程（照片信息也是不可信文件里的东西），拿回改写好的字节。
+//! 写：img-parts 往 JPEG/PNG/WebP 输出里补，不重编码画面；字节原样嵌进去，不解析。
 
-use std::io::{BufReader, Cursor};
 use std::path::Path;
 
-use exif::experimental::Writer;
-use exif::{Field, In, Tag, Value};
-use image::ImageDecoder;
 use img_parts::{DynImage, ImageEXIF, ImageICC};
+use sandboxed_decoding::{DecoderPool, SourceFile};
 
 use crate::FileError;
 
-/// 转换后会错的字段：方向另写成“正常”（像素已摆正）；尺寸变了；厂商私有数据里
-/// 存的是相对原文件的偏移，重写后会坏，还常占几十 KB。内嵌缩略图在第二个 IFD，整个不带。
-const DROPPED_TAGS: [Tag; 6] = [
-    Tag::Orientation,
-    Tag::PixelXDimension,
-    Tag::PixelYDimension,
-    Tag::ImageWidth,
-    Tag::ImageLength,
-    Tag::MakerNote,
-];
-const UPRIGHT: u16 = 1;
-/// ICC 头里色彩空间签名的位置；只带 RGB 的：CMYK/灰度源解出来已经是 RGB 像素。
-const ICC_COLOR_SPACE: std::ops::Range<usize> = 16..20;
 /// 容器为每段信息加的头（JPEG APP 段、PNG/RIFF 块）；按大小模式扣预算时算上。
 const CONTAINER_OVERHEAD_BYTES: u64 = 64;
 
@@ -49,86 +33,26 @@ impl CarriedMetadata {
     }
 }
 
-/// 阻塞：只读文件头。源文件打不开时什么都不带，转换本身会报那个错。
-pub(super) fn read_carried_metadata(source: &Path) -> CarriedMetadata {
-    CarriedMetadata {
-        exif: read_upright_exif(source),
-        icc: read_rgb_icc(source),
-    }
-}
-
-fn read_upright_exif(source: &Path) -> Option<Vec<u8>> {
-    let file = std::fs::File::open(source).ok()?;
-    let read = exif::Reader::new()
-        .continue_on_error(true)
-        .read_from_container(&mut BufReader::new(file))
-        .or_else(|error| {
-            error.distill_partial_result(|errors| {
-                tracing::warn!(
-                    target: "file_core::convert",
-                    path = %source.display(),
-                    skipped = errors.len(),
-                    "some exif fields could not be read; carrying the rest"
-                );
-            })
-        });
-    match read {
-        Ok(exif) => upright_exif(&exif, source),
-        Err(exif::Error::NotFound(_)) => None,
-        // 信息坏了不该让整张图转换失败：像素没问题，只是没信息可带。
-        Err(error) => {
-            tracing::warn!(
-                target: "file_core::convert",
-                path = %source.display(),
-                error = %error,
-                "exif could not be read; converting without it"
-            );
-            None
-        }
-    }
-}
-
-fn upright_exif(exif: &exif::Exif, source: &Path) -> Option<Vec<u8>> {
-    let upright = Field {
-        tag: Tag::Orientation,
-        ifd_num: In::PRIMARY,
-        value: Value::Short(vec![UPRIGHT]),
+/// 读不出来就什么都不带：源文件打不开时转换本身会报那个错，信息坏了不该让整张图转换失败。
+pub(super) async fn read_carried_metadata(source: &Path) -> CarriedMetadata {
+    let Ok(file) = SourceFile::open(source) else {
+        return CarriedMetadata::default();
     };
-    let mut writer = Writer::new();
-    for field in exif
-        .fields()
-        .filter(|field| field.ifd_num == In::PRIMARY && !DROPPED_TAGS.contains(&field.tag))
-    {
-        writer.push_field(field);
-    }
-    writer.push_field(&upright);
-    let mut bytes = Cursor::new(Vec::new());
-    match writer.write(&mut bytes, exif.little_endian()) {
-        Ok(()) => Some(bytes.into_inner()),
+    match DecoderPool::shared().photo_metadata(&file).await {
+        Ok(metadata) => CarriedMetadata {
+            exif: metadata.exif,
+            icc: metadata.icc,
+        },
         Err(error) => {
             tracing::warn!(
                 target: "file_core::convert",
                 path = %source.display(),
                 error = %error,
-                "exif could not be rewritten; converting without it"
+                "photo metadata could not be read; converting without it"
             );
-            None
+            CarriedMetadata::default()
         }
     }
-}
-
-fn read_rgb_icc(source: &Path) -> Option<Vec<u8>> {
-    let mut decoder = image::ImageReader::open(source)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .into_decoder()
-        .ok()?;
-    decoder
-        .icc_profile()
-        .ok()
-        .flatten()
-        .filter(|icc| icc.get(ICC_COLOR_SPACE) == Some(b"RGB ".as_slice()))
 }
 
 /// 阻塞：把信息补进已经写好的输出，返回补完后的大小。
@@ -157,8 +81,11 @@ pub(super) fn embed_carried_metadata(
 
 #[cfg(test)]
 pub(super) mod fixtures {
-    use super::*;
-    use exif::Rational;
+    use std::io::{BufReader, Cursor};
+    use std::path::Path;
+
+    use exif::experimental::Writer;
+    use exif::{Field, In, Rational, Tag, Value};
     use image::ImageEncoder;
 
     /// 假 ICC：只有头部色彩空间签名有意义。
@@ -257,17 +184,21 @@ pub(super) mod fixtures {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
 mod tests {
+    use exif::{In, Tag};
+
     use super::fixtures::*;
     use super::*;
 
-    #[test]
-    fn exif_is_rewritten_upright_without_stale_or_private_fields() {
+    /// 经解码进程读：照片信息是不可信文件里的东西。
+    #[tokio::test]
+    async fn exif_is_rewritten_upright_without_stale_or_private_fields() {
         let directory = tempfile::tempdir().expect("tempdir");
         let photo = directory.path().join("photo.jpg");
         write_phone_photo(&photo, b"RGB ");
 
-        let carried = read_carried_metadata(&photo);
+        let carried = read_carried_metadata(&photo).await;
         assert_eq!(carried.icc, Some(icc(b"RGB ")));
         let exif = exif::Reader::new()
             .read_raw(carried.exif.clone().expect("exif carried"))
@@ -286,22 +217,22 @@ mod tests {
         assert!(carried.byte_len() > carried.exif.as_ref().map_or(0, Vec::len) as u64);
     }
 
-    #[test]
-    fn only_rgb_color_profiles_are_carried() {
+    #[tokio::test]
+    async fn only_rgb_color_profiles_are_carried() {
         let directory = tempfile::tempdir().expect("tempdir");
         let photo = directory.path().join("print.jpg");
         write_phone_photo(&photo, b"CMYK");
-        assert_eq!(read_carried_metadata(&photo).icc, None);
+        assert_eq!(read_carried_metadata(&photo).await.icc, None);
     }
 
-    #[test]
-    fn plain_images_carry_nothing() {
+    #[tokio::test]
+    async fn plain_images_carry_nothing() {
         let directory = tempfile::tempdir().expect("tempdir");
         let plain = directory.path().join("plain.png");
         image::RgbImage::new(8, 8)
             .save(&plain)
             .expect("write plain png");
-        assert!(read_carried_metadata(&plain).is_empty());
+        assert!(read_carried_metadata(&plain).await.is_empty());
     }
 
     /// WebP 由 ffmpeg 编，信息由 img-parts 事后补；没装 ffmpeg 时跳过（同 convert_smoke）。

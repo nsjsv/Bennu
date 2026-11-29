@@ -9,7 +9,7 @@ use iced::{Point, Task};
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::sqlite_preview::{
-    SqlQueryOutcome, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteTableData,
+    SqliteRows, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteTableData,
 };
 
 /// SQLite 预览的交互状态：随预览会话在 `start_sqlite_preview` 重建。
@@ -22,7 +22,7 @@ pub struct SqlitePreviewState {
     pub table_data: Option<SqliteTableData>,
     pub sql_text: String,
     pub sql_running: bool,
-    pub sql_result: Option<Result<SqlQueryOutcome, String>>,
+    pub sql_result: Option<Result<SqliteRows, String>>,
     pub table_filter: String,
     pub tables_width: f32,
 }

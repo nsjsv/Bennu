@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use super::tree::{ArchiveMemberTree, WorklistMember};
 use crate::archive_extraction::archive_extraction_format_for_path;
 use crate::seven_zip_job::{locate_seven_zip, seven_zip_failure};
-use crate::tar_job::{collect_output, tar_command, tar_failure};
+use crate::tar_job::{collect_output, previewing_tar_command, tar_failure};
 use crate::{
     ArchiveExtractionFormat, ArchivePassword, ArchiveProgress, FileError, FileOperationControls,
 };
@@ -166,7 +166,7 @@ async fn extract_member(
     let member = OsStr::from_bytes(stored_member);
     let command = match format {
         ArchiveExtractionFormat::Tar => {
-            let mut command = tar_command();
+            let mut command = previewing_tar_command(archive);
             command
                 .arg("-x")
                 .arg("-O")
@@ -181,7 +181,10 @@ async fn extract_member(
         ArchiveExtractionFormat::Zip
         | ArchiveExtractionFormat::SevenZip
         | ArchiveExtractionFormat::Rar => {
-            let mut command = Command::new(locate_seven_zip()?);
+            let mut command = tool_confinement::command(
+                locate_seven_zip()?,
+                &crate::archive_listing::preview_tool_access(archive),
+            );
             // 没有密码时给空的 `-p`：7z 不会停下来问（stdin 已关），直接报需要密码。
             command
                 .arg("e")

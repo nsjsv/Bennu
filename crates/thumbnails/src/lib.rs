@@ -1,21 +1,22 @@
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use file_core::image_decode::{decode_image, image_dimensions, DecodeBound, ImageDecodeError};
 use file_core::{media_by_name, ImageKind, MediaByName, RasterSource};
 use iced_core::image::Handle;
+use sandboxed_decoding::protocol::{DecodeBound, PixelSize};
+use sandboxed_decoding::{DecodeError, DecoderPool, RgbaPixels, SourceFile, DECODER_PROCESS_BYTES};
 use thiserror::Error;
+use tool_confinement::ToolAccess;
 
 mod cache_format;
 mod purge;
-mod svg;
 
 pub use cache_format::{file_uri, LARGEST_THUMBNAIL_EDGE};
 use cache_format::{
-    remove_temporary_file, thumbnail_file_path, valid_thumbnail_dimensions, write_thumbnail,
+    thumbnail_file_path, valid_thumbnail_dimensions, write_thumbnail,
     ThumbnailBucket,
 };
 pub use purge::keep_thumbnail_cache_trimmed;
@@ -104,6 +105,7 @@ impl CachedThumbnail {
     /// 留着解码好的像素，`Handle::from_path` 的编号只由路径算，换了内容也照画旧的。这里的编号由
     /// 路径和这一版源文件一起算：同一版（界面先用空的、再用补全的大小和修改时间来要）不重复解码，
     /// 换了一版就重读文件。
+    #[allow(clippy::disallowed_methods, reason = "只借它算编号；画的是自己写的缩略图缓存（可信，见解码沙箱规范）")]
     pub fn image_handle(&self) -> Handle {
         let mut identity = self.output.clone().into_os_string();
         identity.push(format!(
@@ -127,27 +129,13 @@ pub enum ThumbnailError {
     DecodeImage {
         path: PathBuf,
         #[source]
-        source: ImageDecodeError,
+        source: DecodeError,
     },
-    #[error("could not read SVG image {path:?}: {source}")]
-    ReadSvg {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("could not parse SVG image {path:?}: {source}")]
-    ParseSvg {
-        path: PathBuf,
-        #[source]
-        source: resvg::usvg::Error,
-    },
-    #[error("could not render SVG image {path:?}")]
-    RenderSvg { path: PathBuf },
     #[error("could not read the frame the video thumbnailer wrote to {path:?}: {source}")]
     ReadVideoFrame {
         path: PathBuf,
         #[source]
-        source: image::ImageError,
+        source: DecodeError,
     },
     #[error("could not read thumbnail source {path:?}: {source}")]
     ReadSource {
@@ -290,10 +278,7 @@ pub async fn load_or_generate_thumbnail(
         }
         Err(stale) => stale,
     };
-    // 图片解码和外部视频缩略图命令都会阻塞，必须留在 blocking 线程池。
-    tokio::task::spawn_blocking(move || generate_thumbnail_blocking(request, slot, facts))
-        .await
-        .map_err(|source| ThumbnailError::Join(source.to_string()))?
+    generate_thumbnail(request, slot, facts).await
 }
 
 pub async fn load_cached_thumbnail(
@@ -313,7 +298,7 @@ pub fn store_decoded_thumbnail(
     request: &ThumbnailRequest,
     facts: ThumbnailSourceMetadata,
     (full_width, full_height): (u32, u32),
-    pixels: &image::RgbaImage,
+    pixels: &RgbaPixels,
 ) -> Result<(), ThumbnailError> {
     let slot = CacheSlot::for_request(cache_dir, request)?;
     if valid_thumbnail_dimensions(&slot.output, &slot.uri, facts).is_some() {
@@ -325,10 +310,18 @@ pub fn store_decoded_thumbnail(
         return Ok(());
     }
     let resized;
-    let image = if pixels.dimensions() == (width, height) {
+    let image = if (pixels.width(), pixels.height()) == (width, height) {
         pixels
     } else {
-        resized = image::imageops::thumbnail(pixels, width, height);
+        let view = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(
+            pixels.width(),
+            pixels.height(),
+            pixels.as_bytes(),
+        )
+        .expect("RgbaPixels always holds width × height × 4 bytes");
+        let shrunk = image::imageops::thumbnail(&view, width, height);
+        resized = RgbaPixels::from_vec(PixelSize { width, height }, shrunk.into_raw())
+            .expect("a thumbnail holds width × height × 4 bytes");
         &resized
     };
     let temporary = temporary_output_path(&slot.output);
@@ -340,52 +333,73 @@ pub fn store_decoded_thumbnail(
     })
 }
 
-/// 按档的边长生成（不按请求的边长），写成规范的 PNG 后原子替换旧文件。
-fn generate_thumbnail_blocking(
+/// 按档的边长生成（不按请求的边长），写成规范的 PNG 后原子替换旧文件。解码在受限的解码进程里，
+/// 这里只编码它交回的像素。
+async fn generate_thumbnail(
     request: ThumbnailRequest,
     slot: CacheSlot,
     facts: ThumbnailSourceMetadata,
 ) -> Result<CachedThumbnail, ThumbnailError> {
     let edge = request.bucket().edge();
     let temporary = temporary_output_path(&slot.output);
-    let image = match slot.media_kind {
+    let pixels = match slot.media_kind {
         ThumbnailMediaKind::Image(ImageKind::Vector) => {
-            svg::render_svg_thumbnail(&request.source, edge)?
+            let source = open_source(&request.source)?;
+            DecoderPool::shared()
+                .svg_thumbnail(&source, edge)
+                .await
+                .map_err(|source| ThumbnailError::DecodeImage {
+                    path: request.source.clone(),
+                    source,
+                })?
         }
         ThumbnailMediaKind::Image(ImageKind::Raster(source)) => {
-            raster_thumbnail(&request.source, source, edge)?
+            raster_thumbnail(&request.source, source, edge).await?
         }
         ThumbnailMediaKind::Video if !file_core::is_video_file(&request.source) => {
             return Err(ThumbnailError::UnsupportedFormat {
                 path: request.source,
             });
         }
-        ThumbnailMediaKind::Video => video_thumbnail(&request.source, &temporary, edge)?,
+        ThumbnailMediaKind::Video => video_thumbnail(&request.source, edge).await?,
     };
-    write_thumbnail(&image, &slot.output, &temporary, &slot.uri, facts).map_err(|source| {
-        ThumbnailError::WriteThumbnail {
-            path: slot.output.clone(),
-            source,
-        }
-    })?;
+    let (width, height) = (pixels.width(), pixels.height());
+    let output = slot.output.clone();
+    let uri = slot.uri.clone();
+    // 压缩、写文件会阻塞，放到 blocking 线程池。
+    tokio::task::spawn_blocking(move || {
+        write_thumbnail(&pixels, &output, &temporary, &uri, facts)
+            .map_err(|source| ThumbnailError::WriteThumbnail { path: output, source })
+    })
+    .await
+    .map_err(|source| ThumbnailError::Join(source.to_string()))??;
     Ok(CachedThumbnail {
         key: slot.key,
         source: request.source,
         output: slot.output,
-        width: image.width(),
-        height: image.height(),
+        width,
+        height,
         cache_hit: false,
         source_version: facts,
     })
 }
 
+fn open_source(path: &Path) -> Result<SourceFile, ThumbnailError> {
+    SourceFile::open(path).map_err(|source| ThumbnailError::ReadSource {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 /// 比这一档小的原图不放大（同 gnome-desktop），显示时再缩放。
-fn raster_thumbnail(
+async fn raster_thumbnail(
     path: &Path,
     source: RasterSource,
     edge: u32,
-) -> Result<image::RgbaImage, ThumbnailError> {
-    decode_image(path, source, DecodeBound::within(edge, edge))
+) -> Result<RgbaPixels, ThumbnailError> {
+    DecoderPool::shared()
+        .decode_picture(path, source, DecodeBound::within(edge, edge))
+        .await
         .map(|decoded| decoded.pixels)
         .map_err(|source| ThumbnailError::DecodeImage {
             path: path.to_path_buf(),
@@ -393,42 +407,58 @@ fn raster_thumbnail(
         })
 }
 
-/// 视频缩略图命令只会写普通 PNG：先写到临时位置，读回后再按规范写一遍。
-fn video_thumbnail(
-    source: &Path,
-    scratch: &Path,
-    edge: u32,
-) -> Result<image::RgbaImage, ThumbnailError> {
-    let reservation =
-        file_core::decode_budget::reserve(file_core::decode_budget::DECODER_PROCESS_BYTES);
-    run_video_thumbnailer(source, scratch, edge)?;
+/// 视频缩略图命令只会写普通 PNG：写进只给这一次的私有临时目录（受限的工具只能写那里；不能写缓存目录，
+/// 不然被坏视频控制的工具能改掉别的缩略图），再交给解码进程读回来，然后按规范写一遍。目录随函数结束删掉。
+async fn video_thumbnail(source: &Path, edge: u32) -> Result<RgbaPixels, ThumbnailError> {
+    let scratch_directory = tempfile::Builder::new()
+        .prefix("bennu-video-thumbnail-")
+        .tempdir()
+        .map_err(|source| ThumbnailError::WriteThumbnail {
+            path: std::env::temp_dir(),
+            source,
+        })?;
+    let scratch = scratch_directory.path().join("frame.png");
+    let pool = DecoderPool::shared();
+    let reservation = pool.memory_budget().reserve(DECODER_PROCESS_BYTES).await;
+    let thumbnailer = {
+        let (source, scratch) = (source.to_path_buf(), scratch.clone());
+        tokio::task::spawn_blocking(move || run_video_thumbnailer(&source, &scratch, edge))
+    };
+    thumbnailer
+        .await
+        .map_err(|source| ThumbnailError::Join(source.to_string()))??;
     drop(reservation);
-    let frame = image::open(scratch);
-    remove_temporary_file(scratch);
-    frame
-        .map(|frame| frame.to_rgba8())
+    pool.decode_picture(&scratch, RasterSource::Picture, DecodeBound::within(edge, edge))
+        .await
+        .map(|frame| frame.pixels)
         .map_err(|source| ThumbnailError::ReadVideoFrame {
-            path: scratch.to_path_buf(),
+            path: scratch.clone(),
             source,
         })
 }
 
+/// 读那个视频，只能写放成品的私有目录。
+fn video_tool_access(source: &Path, output: &Path) -> ToolAccess {
+    let access = ToolAccess::reading(source);
+    match output.parent() {
+        Some(directory) => access.and_writing(directory),
+        None => access,
+    }
+}
+
 pub async fn load_image_dimensions(source: impl AsRef<Path>) -> Result<(u32, u32), ThumbnailError> {
-    let source = source.as_ref().to_path_buf();
-    let log_source = source.clone();
+    let path = source.as_ref();
     let started_at = Instant::now();
     tracing::debug!(
         target: "thumbnails",
-        source = ?log_source,
+        source = ?path,
         "image dimensions requested"
     );
-    let dimensions = tokio::task::spawn_blocking(move || load_image_dimensions_blocking(source))
-        .await
-        .map_err(|source| ThumbnailError::Join(source.to_string()))?;
+    let dimensions = image_dimensions(path).await;
     match &dimensions {
         Ok((width, height)) => tracing::debug!(
             target: "thumbnails",
-            source = ?log_source,
+            source = ?path,
             width,
             height,
             elapsed_ms = started_at.elapsed().as_millis(),
@@ -436,7 +466,7 @@ pub async fn load_image_dimensions(source: impl AsRef<Path>) -> Result<(u32, u32
         ),
         Err(error) => tracing::debug!(
             target: "thumbnails",
-            source = ?log_source,
+            source = ?path,
             error = %error,
             elapsed_ms = started_at.elapsed().as_millis(),
             "image dimensions failed"
@@ -446,18 +476,28 @@ pub async fn load_image_dimensions(source: impl AsRef<Path>) -> Result<(u32, u32
 }
 
 /// 名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
-fn load_image_dimensions_blocking(path: PathBuf) -> Result<(u32, u32), ThumbnailError> {
-    match media_by_name(&path)
+async fn image_dimensions(path: &Path) -> Result<(u32, u32), ThumbnailError> {
+    let pool = DecoderPool::shared();
+    let decode_error = |source| ThumbnailError::DecodeImage {
+        path: path.to_path_buf(),
+        source,
+    };
+    match media_by_name(path)
         .image_kind()
         .unwrap_or(ImageKind::Raster(RasterSource::Picture))
     {
-        ImageKind::Vector => svg::load_svg_dimensions(&path),
-        ImageKind::Raster(source) => {
-            image_dimensions(&path, source).map_err(|source| ThumbnailError::DecodeImage {
-                path: path.clone(),
-                source,
-            })
+        ImageKind::Vector => {
+            let info = pool
+                .svg_info(&open_source(path)?)
+                .await
+                .map_err(decode_error)?;
+            let size = info.rounded_size();
+            Ok((size.width, size.height))
         }
+        ImageKind::Raster(source) => pool
+            .picture_dimensions(path, source)
+            .await
+            .map_err(decode_error),
     }
 }
 
@@ -481,7 +521,7 @@ fn run_ffmpegthumbnailer(
     output: &Path,
     max_edge: u32,
 ) -> Result<(), ThumbnailError> {
-    let command_output = Command::new("ffmpegthumbnailer")
+    let command_output = tool_confinement::std_command("ffmpegthumbnailer", &video_tool_access(source, output))
         .arg("-i")
         .arg(source)
         .arg("-o")
@@ -496,7 +536,7 @@ fn run_ffmpegthumbnailer(
 
 fn run_ffmpeg(source: &Path, output: &Path, max_edge: u32) -> Result<(), ThumbnailError> {
     let scale_filter = format!("scale={max_edge}:{max_edge}:force_original_aspect_ratio=decrease");
-    let command_output = Command::new("ffmpeg")
+    let command_output = tool_confinement::std_command("ffmpeg", &video_tool_access(source, output))
         .arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")

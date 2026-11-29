@@ -2,6 +2,7 @@
 //! 模型、线协议帧、目录遍历、文本匹配等两端共用的约定在 file-search，这里按原模块路径引用，
 //! 避免回退搜索与索引查询各有一份实现。
 
+mod background_priority;
 mod crawler;
 mod daemon;
 mod database;

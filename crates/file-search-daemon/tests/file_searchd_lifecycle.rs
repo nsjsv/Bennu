@@ -157,6 +157,95 @@ async fn shutdown_existing_refuses_unknown_socket_owner_without_removing_socket(
     std::fs::remove_file(&fixture.socket_path).unwrap();
 }
 
+/// 维护线程与写库线程的 comm（内核截到 15 字节）。
+const INDEX_THREAD_NAMES: [&str; 2] = ["file-search-dae", "file-search-wri"];
+/// 监听线程得及时收事件，内核队列满了就得整树重扫，所以不降。
+const WATCH_THREAD_NAMES: [&str; 2] = ["file-search-ino", "file-search-wat"];
+
+#[tokio::test]
+async fn index_threads_yield_cpu_and_disk_while_query_and_watch_threads_do_not() {
+    let fixture = DaemonProcessFixture::new();
+    let mut daemon_process = fixture.daemon_command().spawn().unwrap();
+    wait_for_endpoint(&mut daemon_process, &fixture.socket_path).await;
+    let process_id = libc::pid_t::try_from(daemon_process.id().unwrap()).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let threads = loop {
+        let threads = daemon_thread_priorities(process_id);
+        let index_threads: Vec<_> = threads
+            .iter()
+            .filter(|thread| INDEX_THREAD_NAMES.contains(&thread.name.as_str()))
+            .collect();
+        if index_threads.len() == INDEX_THREAD_NAMES.len()
+            && index_threads
+                .iter()
+                .all(|thread| thread.cpu_idle && thread.io_idle)
+        {
+            break threads;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "index threads did not reach background priority: {threads:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+
+    // 主线程收发 socket 并起查询线程，查询线程从它继承优先级。
+    let query_thread = threads
+        .iter()
+        .find(|thread| thread.thread_id == process_id)
+        .unwrap();
+    assert!(
+        !query_thread.cpu_idle && !query_thread.io_idle,
+        "query thread was lowered: {query_thread:?}"
+    );
+    for thread in threads
+        .iter()
+        .filter(|thread| WATCH_THREAD_NAMES.contains(&thread.name.as_str()))
+    {
+        assert!(
+            !thread.cpu_idle && !thread.io_idle,
+            "watch thread was lowered: {thread:?}"
+        );
+    }
+}
+
+#[derive(Debug)]
+struct DaemonThreadPriority {
+    thread_id: libc::pid_t,
+    name: String,
+    cpu_idle: bool,
+    io_idle: bool,
+}
+
+fn daemon_thread_priorities(process_id: libc::pid_t) -> Vec<DaemonThreadPriority> {
+    const IOPRIO_WHO_PROCESS: libc::c_int = 1;
+    const IOPRIO_CLASS_IDLE: libc::c_long = 3;
+    const IOPRIO_CLASS_SHIFT: libc::c_long = 13;
+    let mut threads = Vec::new();
+    for entry in std::fs::read_dir(format!("/proc/{process_id}/task")).unwrap() {
+        let entry = entry.unwrap();
+        let thread_id: libc::pid_t = entry.file_name().to_str().unwrap().parse().unwrap();
+        // 读名字和优先级之间线程可能已经退出（初始化线程），跳过即可。
+        let Ok(name) = std::fs::read_to_string(entry.path().join("comm")) else {
+            continue;
+        };
+        let policy = unsafe { libc::sched_getscheduler(thread_id) };
+        let io_priority =
+            unsafe { libc::syscall(libc::SYS_ioprio_get, IOPRIO_WHO_PROCESS, thread_id) };
+        if policy < 0 || io_priority < 0 {
+            continue;
+        }
+        threads.push(DaemonThreadPriority {
+            thread_id,
+            name: name.trim_end().to_owned(),
+            cpu_idle: policy == libc::SCHED_IDLE,
+            io_idle: io_priority >> IOPRIO_CLASS_SHIFT == IOPRIO_CLASS_IDLE,
+        });
+    }
+    threads
+}
+
 struct DaemonProcessFixture {
     _temporary_directory: TempDir,
     home_directory: PathBuf,

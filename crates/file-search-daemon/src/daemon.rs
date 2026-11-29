@@ -239,8 +239,9 @@ impl DaemonState {
             home_directory.as_deref(),
             path_store.as_ref(),
         )?;
+        // 写库线程是后台优先级，发布 Ready 之前的路径不等它。
+        let known_count = managed_index_open.database.indexed_file_count()?;
         let writer = Arc::new(IndexWriter::spawn(managed_index_open.database));
-        let known_count = writer.count()?;
         let mut lifecycle = DaemonLifecycleSnapshot::starting(
             known_count,
             recovery_rebuild_message,

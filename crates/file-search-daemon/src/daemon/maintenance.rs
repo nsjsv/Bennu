@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 
+use crate::background_priority::enter_background_priority;
 use crate::database::wall_clock_ms;
 use crate::error::{SearchError, SearchResult};
 use crate::logging::bounded_search_log_detail;
@@ -105,6 +106,7 @@ fn spawn_daemon_worker(
     thread::Builder::new()
         .name("file-search-daemon-core".to_owned())
         .spawn(move || {
+            enter_background_priority();
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

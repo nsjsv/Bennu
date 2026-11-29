@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::background_priority::enter_background_priority;
 use crate::database::{
     validate_classification_batch, DirectorySnapshot, FileClassification, IndexedFile,
     KnownDirectChild, KnownDirectory, KnownFileEntry, ObservedFile, ObservedFileMetadata,
@@ -136,6 +137,7 @@ impl IndexWriter {
         let join = thread::Builder::new()
             .name("file-search-writer".to_owned())
             .spawn(move || {
+                enter_background_priority();
                 writer_loop(
                     database,
                     receiver,

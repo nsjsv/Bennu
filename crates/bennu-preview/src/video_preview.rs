@@ -13,6 +13,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time;
 
 use crate::preview::VideoPreviewFrame;
+use crate::preview_config::PlaybackSpeed;
 use crate::preview_message::PreviewMessage;
 use crate::video_surface::VideoPicture;
 
@@ -86,6 +87,8 @@ pub struct VideoSegment {
     pub start: Duration,
     /// 要烧进画面的字幕；换字幕会开新的一段（代数变），不参与订阅身份。
     pub subtitle: Option<Arc<SubtitleBurn>>,
+    /// 定出帧帧率；同字幕，换倍速会开新的一段。
+    pub speed: PlaybackSpeed,
 }
 
 // 订阅身份是路径 + 代数 + 起点：暂停、继续、进度刷新都不重建 ffmpeg。
@@ -127,7 +130,9 @@ async fn stream_frames(
         generation,
         start,
         subtitle,
+        speed,
     } = segment;
+    let plan = &plan.at_speed(*speed);
     let hwaccel = hwaccel::decoder();
     let mut child = frames::stream_command(path, plan, *start, hwaccel, subtitle.as_deref())
         .spawn()
@@ -178,7 +183,7 @@ async fn wait_until_due(clock: &PlaybackClock, due: Duration, frame_duration: Du
         if now >= due {
             return now < due + frame_duration;
         }
-        time::sleep((due - now).min(MAX_WAIT_SLICE)).await;
+        time::sleep(clock.wall_duration(due - now).min(MAX_WAIT_SLICE)).await;
     }
 }
 

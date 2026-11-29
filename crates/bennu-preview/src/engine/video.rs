@@ -19,7 +19,7 @@ use crate::preview::{
     VideoPreviewFrame, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSeekDrag, VideoSound,
     VideoSubtitle,
 };
-use crate::preview_config::MediaEndAction;
+use crate::preview_config::{MediaEndAction, MediaPlaybackSettings};
 use crate::preview_loading::PreviewPathKind;
 use crate::preview_message::PreviewMessage;
 use crate::video_preview::{FramePlan, SeekPrecision, VideoSegment, FALLBACK_DISPLAY};
@@ -138,7 +138,7 @@ impl super::PreviewEngine {
             return Task::none();
         };
         if playback.seek_drag.is_none() {
-            playback.track_menu = None;
+            playback.open_menu = None;
             playback.seek_drag = Some(VideoSeekDrag {
                 resume_after: playback.status == VideoPreviewPlaybackStatus::Playing,
             });
@@ -227,7 +227,7 @@ impl super::PreviewEngine {
         generation: u64,
         outcome: Result<AudioPreviewRuntime, String>,
     ) -> Task<PreviewMessage> {
-        let volume = self.media_settings.volume;
+        let settings = self.media_settings;
         let Some(playback) = self.video_preview_for_path_mut(path) else {
             if let Ok(runtime) = outcome {
                 runtime.stop();
@@ -236,7 +236,9 @@ impl super::PreviewEngine {
         };
         match outcome {
             Ok(runtime) => {
-                runtime.set_volume(volume);
+                runtime.set_volume(settings.volume);
+                // 起声音期间换过倍速一定开过新的一段（代数变），下面的重开就按新倍速。
+                runtime.set_speed(settings.speed);
                 // 起声音期间换过音轨或跳转过：换到现在的音轨、从现在这段的位置放。
                 let resync = if runtime.track() != playback.audio_track {
                     runtime.switch_track(playback.audio_track, playback.clock.position())
@@ -338,7 +340,7 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        if playback.track_menu.take().is_some() {
+        if playback.open_menu.take().is_some() {
             return Task::none();
         }
         if playback.pending_click.take().is_some() {
@@ -377,6 +379,7 @@ impl super::PreviewEngine {
                 VideoSubtitle::Showing { burn, .. } => Some(Arc::clone(burn)),
                 VideoSubtitle::Off | VideoSubtitle::Preparing { .. } => None,
             },
+            speed: self.media_settings.speed,
         })
     }
 
@@ -420,12 +423,13 @@ impl super::PreviewEngine {
     }
 
     /// 从 `position` 开一段新的解码，`status` 是开好之后的状态（播放或停在那一帧）。
+    /// 倍速只在这里交给时钟和声卡：画面、声音、出帧帧率总是同一个倍速。
     pub(super) fn start_video_segment(
         &mut self,
         position: Duration,
         status: VideoPreviewPlaybackStatus,
     ) -> Task<PreviewMessage> {
-        let volume = self.media_settings.volume;
+        let MediaPlaybackSettings { volume, speed, .. } = self.media_settings;
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
@@ -442,10 +446,12 @@ impl super::PreviewEngine {
         playback.error = None;
         playback.clock.pause();
         playback.clock.seek(position);
+        playback.clock.set_speed(speed);
         if let VideoSound::Running(runtime) = &playback.sound {
             // 先放完了改按墙钟的，跳回来要重新跟声音。
             playback.clock.follow_audio(runtime.clone());
             runtime.set_volume(volume);
+            runtime.set_speed(speed);
             if let Err(error) = runtime.seek_to(position) {
                 playback.error = Some(tr!("Audio unavailable: %1", error));
             }
@@ -459,6 +465,7 @@ impl super::PreviewEngine {
 
     /// 接着当前这段放：时钟和声卡继续，第一次播还要把声音起起来。
     fn resume_video(&mut self) -> Task<PreviewMessage> {
+        let speed = self.media_settings.speed;
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
@@ -476,6 +483,7 @@ impl super::PreviewEngine {
                     playback.generation,
                     playback.audio_track,
                     playback.clock.position(),
+                    speed,
                 )
             }
             VideoSound::Silent | VideoSound::Starting | VideoSound::Failed => Task::none(),

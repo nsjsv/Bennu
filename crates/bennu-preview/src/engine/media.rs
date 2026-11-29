@@ -1,10 +1,12 @@
-//! 音频、视频预览共用的部分：播放快捷键分给当前的音频或视频，「播下一个」的排队，进度刷新节拍。
+//! 音频、视频预览共用的部分：播放快捷键分给当前的音频或视频，倍速，「播下一个」的排队，进度刷新节拍。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use iced::{Subscription, Task};
 
+use crate::preview::VideoMenu;
+use crate::preview_config::PlaybackSpeed;
 use crate::preview_message::{MediaKeyCommand, PreviewMessage};
 
 use super::video_fullscreen::VideoFullscreen;
@@ -42,6 +44,34 @@ impl super::PreviewEngine {
                 .is_some_and(|queued| queued.fullscreen.is_some())
     }
 
+    /// 选了一档或按了换档键：之后的音频、视频都按它放，这次运行内一直有效。视频有一段在解码就从
+    /// 当前位置重开一段（出帧帧率跟着倍速变），没有就等下次开段；音频在放的从当前位置换流。
+    pub fn set_media_speed(&mut self, speed: PlaybackSpeed) -> Task<PreviewMessage> {
+        if let Some(playback) = self.video_preview.as_mut() {
+            playback.open_menu.take_if(|menu| *menu == VideoMenu::Speed);
+        }
+        if let Some(playback) = self.audio_preview.as_mut() {
+            playback.speed_menu_open = false;
+        }
+        if self.media_settings.speed == speed {
+            return Task::none();
+        }
+        self.media_settings.speed = speed;
+        self.apply_audio_speed();
+        self.restart_video_segment_in_place()
+    }
+
+    /// 倍速按钮：开关正在预览的视频或音频的倍速菜单。
+    pub(super) fn toggle_media_speed_menu(&mut self) -> Task<PreviewMessage> {
+        if self.video_preview.is_some() {
+            return self.toggle_video_menu(VideoMenu::Speed);
+        }
+        if let Some(playback) = self.audio_preview.as_mut() {
+            playback.speed_menu_open = !playback.speed_menu_open;
+        }
+        Task::none()
+    }
+
     pub(super) fn handle_media_key(&mut self, command: MediaKeyCommand) -> Task<PreviewMessage> {
         let video_is_active = self.video_preview.is_some();
         match command {
@@ -68,6 +98,9 @@ impl super::PreviewEngine {
             MediaKeyCommand::ChangeVolume(delta) => Task::done(PreviewMessage::MediaVolumeChanged(
                 (self.media_settings.volume + delta).clamp(0.0, 1.0),
             )),
+            MediaKeyCommand::SlowDown => self.set_media_speed(self.media_settings.speed.slower()),
+            MediaKeyCommand::SpeedUp => self.set_media_speed(self.media_settings.speed.faster()),
+            MediaKeyCommand::NormalSpeed => self.set_media_speed(PlaybackSpeed::NORMAL),
             MediaKeyCommand::ToggleFullscreen => self.toggle_video_fullscreen(),
             MediaKeyCommand::ToggleInfo => self.toggle_video_info(),
         }
@@ -103,4 +136,42 @@ pub fn audio_preview_tick_subscription() -> Subscription<PreviewMessage> {
 
 pub fn video_preview_tick_subscription() -> Subscription<PreviewMessage> {
     iced::time::every(MEDIA_PLAYBACK_TICK_INTERVAL).map(|_| PreviewMessage::VideoPreviewTick)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::super::test_support::test_engine;
+    use super::super::PreviewLoadSurface;
+    use crate::preview::AudioPreviewPlaybackStatus;
+    use crate::preview_config::PlaybackSpeed;
+    use crate::preview_message::PreviewMessage;
+
+    #[test]
+    fn audio_speed_menu_opens_closes_and_the_choice_outlives_the_song() {
+        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        drop(engine.open_audio_preview(PathBuf::from("/music/one.opus")));
+        assert!(engine.handle(PreviewMessage::MediaSpeedMenuToggled).is_ok());
+        assert!(engine
+            .audio_preview
+            .as_ref()
+            .is_some_and(|playback| playback.speed_menu_open));
+
+        let quicker = PlaybackSpeed::STEPS[4];
+        assert!(engine
+            .handle(PreviewMessage::MediaSpeedSelected(quicker))
+            .is_ok());
+        assert!(engine
+            .audio_preview
+            .as_ref()
+            .is_some_and(|playback| !playback.speed_menu_open));
+
+        // 下一首：菜单是关着的，倍速还是刚才选的。
+        drop(engine.open_audio_preview(PathBuf::from("/music/two.opus")));
+        let playback = engine.audio_preview.as_ref().expect("audio");
+        assert_eq!(playback.status, AudioPreviewPlaybackStatus::Ready);
+        assert!(!playback.speed_menu_open);
+        assert_eq!(engine.media_settings.speed, quicker);
+    }
 }

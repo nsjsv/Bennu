@@ -278,6 +278,22 @@ fn media_volume_round_trips_as_a_percentage() {
 }
 
 #[test]
+fn playback_speed_steps_stop_at_both_ends_and_read_plainly() {
+    let labels = PlaybackSpeed::STEPS.map(PlaybackSpeed::label);
+    assert_eq!(
+        labels,
+        ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×", "3×"].map(str::to_owned)
+    );
+    let slowest = PlaybackSpeed::STEPS[0];
+    let fastest = PlaybackSpeed::STEPS[7];
+    assert_eq!(slowest.slower(), slowest);
+    assert_eq!(fastest.faster(), fastest);
+    assert_eq!(PlaybackSpeed::NORMAL.faster(), PlaybackSpeed::STEPS[3]);
+    assert_eq!(PlaybackSpeed::NORMAL.slower(), PlaybackSpeed::STEPS[1]);
+    assert_eq!(fastest.factor(), 3.0);
+}
+
+#[test]
 fn directory_expand_levels_fallback_and_clamp() {
     let fallback = 1_u8;
     let levels = |stored: Option<u8>| {

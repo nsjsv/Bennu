@@ -1,5 +1,6 @@
 //! 音频、视频、图片预览的键盘：包住面板的可聚焦壳。音视频：回车播放/暂停，←/→ 后退/前进 5 秒
-//! （Shift 加按 30 秒），↑/↓ 音量 ±5%，F 视频进出全屏（Esc 退全屏归宿主的 Esc 路由），I 视频信息层。
+//! （Shift 加按 30 秒），↑/↓ 音量 ±5%，[ / ] 慢一档/快一档、Backspace 回一倍速，
+//! F 视频进出全屏（Esc 退全屏归宿主的 Esc 路由），I 视频信息层。
 //! 图片：+/- 缩放一档，0 适应窗口，1 原始大小，I 信息层，←/→ 上一张/下一张。空格不接，照旧开关预览窗口。点一下面板才聚焦
 //! （独立预览窗口打开时由 `focus_preview_keyboard` 聚焦），点别处失焦——右侧面板里
 //! 方向键默认还归文件列表。
@@ -197,6 +198,9 @@ pub(crate) fn media_key_command(
         keyboard::Key::Named(Named::ArrowDown) if !modifiers.shift() => {
             Some(MediaKeyCommand::ChangeVolume(-VOLUME_STEP))
         }
+        keyboard::Key::Named(Named::Backspace) => Some(MediaKeyCommand::NormalSpeed),
+        keyboard::Key::Character("[") => Some(MediaKeyCommand::SlowDown),
+        keyboard::Key::Character("]") => Some(MediaKeyCommand::SpeedUp),
         keyboard::Key::Character(character) if character.eq_ignore_ascii_case("f") => {
             Some(MediaKeyCommand::ToggleFullscreen)
         }
@@ -499,6 +503,22 @@ mod tests {
         assert_eq!(
             media_key_command(&character("I"), shift),
             Some(MediaKeyCommand::ToggleInfo)
+        );
+        assert_eq!(
+            media_key_command(&character("["), none),
+            Some(MediaKeyCommand::SlowDown)
+        );
+        assert_eq!(
+            media_key_command(&character("]"), none),
+            Some(MediaKeyCommand::SpeedUp)
+        );
+        assert_eq!(
+            media_key_command(&named(Named::Backspace), none),
+            Some(MediaKeyCommand::NormalSpeed)
+        );
+        assert_eq!(
+            media_key_command(&character("]"), keyboard::Modifiers::CTRL),
+            None
         );
         // Ctrl+F 之类留给应用（文本预览的搜索）。
         assert_eq!(

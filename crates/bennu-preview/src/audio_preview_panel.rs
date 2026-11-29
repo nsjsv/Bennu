@@ -23,7 +23,8 @@ use crate::audio_timeline::{audio_timeline, TimelinePicture};
 use crate::audio_track_text::{fact_line, stream_facts, track_subtitle, track_title};
 use crate::formatting::{format_duration, format_file_size};
 use crate::media_controls::{
-    end_action_icon, AUDIO_PROGRESS_SLIDER_STEP_SECONDS, AUDIO_VOLUME_SLIDER_STEP,
+    end_action_icon, speed_menu_button, AUDIO_PROGRESS_SLIDER_STEP_SECONDS,
+    AUDIO_VOLUME_SLIDER_STEP,
 };
 use crate::media_keys::media_keys;
 use crate::panel_text::readable_text;
@@ -297,9 +298,20 @@ where
     ];
     let controls = row![
         // 左右两侧等宽，播放键才在正中。
-        container(end_action_button(input.media_settings.end_action))
-            .width(Length::Fill)
-            .align_x(Horizontal::Left),
+        container(
+            row![
+                end_action_button(input.media_settings.end_action),
+                speed_menu_button(
+                    input.media_settings.speed,
+                    input
+                        .playback
+                        .is_some_and(|playback| playback.speed_menu_open),
+                ),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .align_x(Horizontal::Left),
         play_button(input.playback),
         container(volume_control(input.media_settings.volume))
             .width(Length::Fill)

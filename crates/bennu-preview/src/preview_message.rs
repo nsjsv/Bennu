@@ -109,6 +109,10 @@ pub enum PreviewMessage {
     VideoPreviewSeekCommitted,
     /// 音频、视频共用的音量（0.0–1.0）；交给宿主记住后再由 `set_media_volume` 生效。
     MediaVolumeChanged(f32),
+    /// 倍速按钮：开关当前音频或视频的倍速菜单。
+    MediaSpeedMenuToggled,
+    /// 倍速菜单里选了一档。倍速只在这次运行里有效，引擎自己管，不交宿主。
+    MediaSpeedSelected(crate::preview_config::PlaybackSpeed),
     /// 预览区聚焦时的播放快捷键，引擎分给当前的音频或视频。
     MediaKey(MediaKeyCommand),
     VideoPreviewTick,
@@ -116,7 +120,7 @@ pub enum PreviewMessage {
     /// 单独解的一帧（右侧面板的静止画面、拖进度条时的关键帧）。
     VideoPreviewStillLoaded(VideoPreviewFrame),
     VideoPreviewStillFailed(PathBuf, u64, Duration, String),
-    VideoPreviewTrackMenuToggled(crate::preview::VideoTrackMenu),
+    VideoPreviewMenuToggled(crate::preview::VideoMenu),
     /// 字幕菜单里选了第几条（`VideoPreviewDetails::subtitles`），None 是关掉。
     VideoPreviewSubtitleSelected(Option<usize>),
     VideoPreviewSubtitleReady(
@@ -164,6 +168,10 @@ pub enum MediaKeyCommand {
     SeekBackward(Duration),
     /// 音量增减量（正数调大）。
     ChangeVolume(f32),
+    /// [ 慢一档、] 快一档、Backspace 回到一倍速。
+    SlowDown,
+    SpeedUp,
+    NormalSpeed,
     /// F：视频进出全屏（音频没有全屏，不处理）。
     ToggleFullscreen,
     /// I：视频信息层开关（音频不处理）。

@@ -8,13 +8,15 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use rodio::{ChannelCount, SampleRate, Source};
+
+use crate::preview_config::PlaybackSpeed;
 
 /// 每块的帧数与通道里最多压几块：48 kHz 立体声约半秒。暂停时音源不取数据，
 /// 通道满了读线程停下，ffmpeg 再被管道背压挂起，不占 CPU。
@@ -41,9 +43,10 @@ pub(crate) enum PcmChunk {
     Restart,
 }
 
-/// 从 `start` 开始的一条解码流。`first_chunk` 是启动时为确认能解码而先取出的一块。
+/// 从 `start` 开始、按 `speed` 倍速的一条解码流。`first_chunk` 是启动时为确认能解码而先取出的一块。
 pub(crate) struct PcmStream {
     start: Duration,
+    speed: PlaybackSpeed,
     first_chunk: Option<Vec<f32>>,
     chunks: Receiver<PcmChunk>,
 }
@@ -90,12 +93,13 @@ pub(crate) fn spawn_pcm_stream(
     path: &Path,
     track: usize,
     start: Duration,
+    speed: PlaybackSpeed,
     format: PcmFormat,
     failure: Arc<StreamFailure>,
     repeat: Arc<AtomicBool>,
 ) -> std::io::Result<PcmStream> {
     // 第一遍在这里起：没装 ffmpeg 之类的启动错误直接还给调用方。
-    let first_pass = ffmpeg_pcm_command(path, track, start, format).spawn()?;
+    let first_pass = ffmpeg_pcm_command(path, track, start, speed, format).spawn()?;
     let (sender, chunks) = sync_channel(BUFFERED_CHUNKS);
     let channels = format.channel_count();
     let path = path.to_path_buf();
@@ -113,24 +117,32 @@ pub(crate) fn spawn_pcm_stream(
                 if !repeat.load(Ordering::Acquire) || sender.send(PcmChunk::Restart).is_err() {
                     return;
                 }
-                child = match ffmpeg_pcm_command(&path, track, Duration::ZERO, format).spawn() {
-                    Ok(child) => child,
-                    Err(error) => {
-                        failure.record(format!("could not start ffmpeg: {error}"));
-                        return;
-                    }
-                };
+                child =
+                    match ffmpeg_pcm_command(&path, track, Duration::ZERO, speed, format).spawn() {
+                        Ok(child) => child,
+                        Err(error) => {
+                            failure.record(format!("could not start ffmpeg: {error}"));
+                            return;
+                        }
+                    };
             }
             // 线程结束时 sender 才释放：失败说明先写好，接收端看到断开时一定读得到。
         })?;
     Ok(PcmStream {
         start,
+        speed,
         first_chunk: None,
         chunks,
     })
 }
 
-fn ffmpeg_pcm_command(path: &Path, track: usize, start: Duration, format: PcmFormat) -> Command {
+fn ffmpeg_pcm_command(
+    path: &Path,
+    track: usize,
+    start: Duration,
+    speed: PlaybackSpeed,
+    format: PcmFormat,
+) -> Command {
     let mut command = Command::new("ffmpeg");
     command.args(["-nostdin", "-hide_banner", "-v", "error"]);
     if start > Duration::ZERO {
@@ -144,7 +156,12 @@ fn ffmpeg_pcm_command(path: &Path, track: usize, start: Duration, format: PcmFor
         .arg(path)
         .arg("-map")
         .arg(format!("0:a:{track}"))
-        .args(["-vn", "-sn", "-dn"])
+        .args(["-vn", "-sn", "-dn"]);
+    if speed != PlaybackSpeed::NORMAL {
+        // atempo 变速不变调；rodio 的变速是重采样，声音会跟着变尖变粗。
+        command.arg("-af").arg(format!("atempo={}", speed.factor()));
+    }
+    command
         .arg("-ac")
         .arg(format.channels.get().to_string())
         .arg("-ar")
@@ -272,6 +289,8 @@ pub(crate) struct PlaybackExchange {
     has_pending: AtomicBool,
     pending_start_nanos: AtomicU64,
     stream_start_nanos: AtomicU64,
+    /// 当前流的倍速（百分数）：声卡放一帧，原文件走过倍速那么多帧。
+    stream_speed_percent: AtomicU16,
     frames_played: AtomicU64,
     ended: AtomicBool,
     failure: Arc<StreamFailure>,
@@ -287,6 +306,7 @@ impl PlaybackExchange {
             has_pending: AtomicBool::new(false),
             pending_start_nanos: AtomicU64::new(0),
             stream_start_nanos: AtomicU64::new(0),
+            stream_speed_percent: AtomicU16::new(PlaybackSpeed::NORMAL.percent()),
             frames_played: AtomicU64::new(0),
             ended: AtomicBool::new(false),
             failure: Arc::new(StreamFailure::default()),
@@ -319,9 +339,11 @@ impl PlaybackExchange {
             return Duration::from_nanos(self.pending_start_nanos.load(Ordering::Acquire));
         }
         let start = self.stream_start_nanos.load(Ordering::Acquire);
-        let frames = self.frames_played.load(Ordering::Acquire);
-        let played = frames.saturating_mul(1_000_000_000) / self.sample_rate.max(1);
-        Duration::from_nanos(start.saturating_add(played))
+        let frames = u128::from(self.frames_played.load(Ordering::Acquire));
+        let speed = u128::from(self.stream_speed_percent.load(Ordering::Acquire));
+        // 三倍速放上二十多分钟，帧数 × 纳秒 × 百分数就超出 u64 了。
+        let played = frames * 1_000_000_000 * speed / (u128::from(self.sample_rate.max(1)) * 100);
+        Duration::from_nanos(start.saturating_add(u64::try_from(played).unwrap_or(u64::MAX)))
     }
 
     pub(crate) fn has_ended(&self) -> bool {
@@ -337,6 +359,8 @@ impl PlaybackExchange {
         let stream = pending.take()?;
         self.stream_start_nanos
             .store(duration_nanos(stream.start), Ordering::Release);
+        self.stream_speed_percent
+            .store(stream.speed.percent(), Ordering::Release);
         self.frames_played.store(0, Ordering::Release);
         self.ended.store(false, Ordering::Release);
         self.has_pending.store(false, Ordering::Release);

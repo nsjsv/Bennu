@@ -7,29 +7,28 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, column, container, mouse_area, row, Column, Space, Stack};
+use iced::widget::{button, column, container, mouse_area, row, Space, Stack};
 use iced::{Alignment, Element, Length};
 
 use bennu_theme::anchored_popup::anchored_dropup;
-use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
+use bennu_theme::icons::IconSymbol;
 use bennu_theme::preview_styles::{preview_media_style, preview_window_bottom_gradient_style};
-use bennu_theme::styles::{context_menu_item_button_style, context_menu_style};
-use bennu_theme::typography::BODY_SIZE;
 
 use crate::info_overlay::info_overlay;
 use crate::media_controls::{
-    end_action_icon, faded_media_button_style, faded_media_icon, faded_media_slider_style,
-    faded_media_text_style, media_position_text, mini_progress_bar_layer,
-    mini_progress_opacity_for_controls_opacity, AUDIO_CONTROL_BUTTON_SIZE, AUDIO_CONTROL_ICON_SIZE,
-    AUDIO_PROGRESS_SLIDER_STEP_SECONDS, AUDIO_TIMELINE_CONTROL_GAP, AUDIO_VOLUME_SLIDER_STEP,
-    VIDEO_CONTROL_HORIZONTAL_PADDING, VIDEO_PREVIEW_CONTROL_HEIGHT,
+    choice_menu, end_action_icon, faded_media_button_style, faded_media_icon,
+    faded_media_slider_style, faded_media_text_style, media_position_text, mini_progress_bar_layer,
+    mini_progress_opacity_for_controls_opacity, speed_button_width, speed_menu,
+    AUDIO_CONTROL_BUTTON_SIZE, AUDIO_CONTROL_ICON_SIZE, AUDIO_PROGRESS_SLIDER_STEP_SECONDS,
+    AUDIO_TIMELINE_CONTROL_GAP, AUDIO_VOLUME_SLIDER_STEP, VIDEO_CONTROL_HORIZONTAL_PADDING,
+    VIDEO_PREVIEW_CONTROL_HEIGHT,
 };
-use crate::panel_text::{estimated_text_width, readable_text};
+use crate::panel_text::readable_text;
 use crate::preview::{scaled_media_size, PreviewSize};
 use crate::preview::{
-    VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoTrackMenu,
+    VideoMenu, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus,
 };
-use crate::preview_config::{MediaEndAction, MediaPlaybackSettings};
+use crate::preview_config::{MediaEndAction, MediaPlaybackSettings, PlaybackSpeed};
 use crate::preview_message::PreviewMessage;
 use crate::video_surface::{video_surface, VideoPicture};
 use crate::video_track_text::{audio_track_label, subtitle_label, video_info_rows};
@@ -40,10 +39,7 @@ const VIDEO_PROGRESS_SLIDER_PORTION: u16 = 4;
 const VIDEO_VOLUME_SLIDER_PORTION: u16 = 1;
 const VIDEO_CONTROL_SLIDER_GAP: f32 = 14.0;
 const VIDEO_VOLUME_ICON_GAP: f32 = 6.0;
-const TRACK_MENU_ITEM_PADDING: [u16; 2] = [5, 12];
-const TRACK_MENU_CHECK_SIZE: f32 = 14.0;
-const TRACK_MENU_CHECK_GAP: f32 = 8.0;
-const TRACK_MENU_PADDING: f32 = 4.0;
+const TEXT_BUTTON_PADDING: [u16; 2] = [8, 10];
 
 pub(crate) fn video_preview_panel<Message>(
     path: &Path,
@@ -141,8 +137,7 @@ pub(crate) fn video_controls_opacity_for_playback(
     playback: Option<&VideoPreviewPlayback>,
     opacity: f32,
 ) -> f32 {
-    if playback
-        .is_some_and(|playback| playback.seek_drag.is_some() || playback.track_menu.is_some())
+    if playback.is_some_and(|playback| playback.seek_drag.is_some() || playback.open_menu.is_some())
     {
         1.0
     } else {
@@ -234,6 +229,12 @@ where
     ]
     .spacing(AUDIO_TIMELINE_CONTROL_GAP)
     .align_y(Alignment::Center);
+    let open_menu = playback.and_then(|playback| playback.open_menu);
+    top_row = top_row.push(video_speed_button(
+        media_settings.speed,
+        open_menu == Some(VideoMenu::Speed),
+        opacity,
+    ));
     top_row = top_row.push(
         button(faded_media_icon(
             IconSymbol::Info,
@@ -246,7 +247,6 @@ where
         .height(Length::Fixed(AUDIO_CONTROL_BUTTON_SIZE))
         .style(move |theme, status| faded_media_button_style(theme, status, opacity)),
     );
-    let open_menu = playback.and_then(|playback| playback.track_menu);
     if !details.subtitles.is_empty() {
         let current = playback.and_then(|playback| playback.subtitle.choice());
         let items = std::iter::once((tr!("No Subtitles"), current.is_none(), None))
@@ -260,9 +260,9 @@ where
                     Message::from(PreviewMessage::VideoPreviewSubtitleSelected(choice)),
                 )
             });
-        top_row = top_row.push(track_menu_button(
+        top_row = top_row.push(video_menu_button(
             IconSymbol::Captions,
-            VideoTrackMenu::Subtitles,
+            VideoMenu::Subtitles,
             open_menu,
             items.collect(),
             opacity,
@@ -284,9 +284,9 @@ where
                 )
             })
             .collect();
-        top_row = top_row.push(track_menu_button(
+        top_row = top_row.push(video_menu_button(
             IconSymbol::AudioLines,
-            VideoTrackMenu::Audio,
+            VideoMenu::Audio,
             open_menu,
             items,
             opacity,
@@ -330,17 +330,40 @@ where
         .align_y(Alignment::Center),
     )
     .on_press(Message::from(PreviewMessage::MediaEndActionCycled))
-    .padding([8, 10])
+    .padding(TEXT_BUTTON_PADDING)
     .height(Length::Fixed(AUDIO_CONTROL_BUTTON_SIZE))
     .style(move |theme, status| faded_media_button_style(theme, status, opacity))
     .into()
 }
 
+/// 倍速：显示当前这档，点了在上方弹出各档。
+fn video_speed_button<Message>(
+    speed: PlaybackSpeed,
+    menu_open: bool,
+    opacity: f32,
+) -> Element<'static, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    let anchor = button(
+        readable_text(speed.label())
+            .width(Length::Fill)
+            .align_x(Horizontal::Center)
+            .style(move |theme| faded_media_text_style(theme, opacity)),
+    )
+    .on_press(Message::from(PreviewMessage::MediaSpeedMenuToggled))
+    .padding(TEXT_BUTTON_PADDING)
+    .width(Length::Fixed(speed_button_width(TEXT_BUTTON_PADDING[1])))
+    .height(Length::Fixed(AUDIO_CONTROL_BUTTON_SIZE))
+    .style(move |theme, status| faded_media_button_style(theme, status, opacity));
+    anchored_dropup(anchor, menu_open.then(|| speed_menu(speed)))
+}
+
 /// 控制条上的字幕/音轨按钮，点了在上方弹出菜单（贴着窗口底边，只能往上开）。
-fn track_menu_button<Message>(
+fn video_menu_button<Message>(
     icon: IconSymbol,
-    menu: VideoTrackMenu,
-    open_menu: Option<VideoTrackMenu>,
+    menu: VideoMenu,
+    open_menu: Option<VideoMenu>,
     items: Vec<(String, bool, Message)>,
     opacity: f32,
 ) -> Element<'static, Message>
@@ -348,51 +371,15 @@ where
     Message: 'static + Clone + From<PreviewMessage>,
 {
     let anchor = button(faded_media_icon(icon, AUDIO_CONTROL_ICON_SIZE, opacity))
-        .on_press(Message::from(PreviewMessage::VideoPreviewTrackMenuToggled(
-            menu,
-        )))
+        .on_press(Message::from(PreviewMessage::VideoPreviewMenuToggled(menu)))
         .padding(8)
         .width(Length::Fixed(AUDIO_CONTROL_BUTTON_SIZE))
         .height(Length::Fixed(AUDIO_CONTROL_BUTTON_SIZE))
         .style(move |theme, status| faded_media_button_style(theme, status, opacity));
-    let popup = (open_menu == Some(menu)).then(|| {
-        // 菜单项铺满整行，菜单宽度得按最长的那项定，否则铺满整个窗口。
-        let menu_width = items
-            .iter()
-            .map(|(label, _, _)| estimated_text_width(label, BODY_SIZE))
-            .fold(0.0, f32::max)
-            + TRACK_MENU_CHECK_SIZE
-            + TRACK_MENU_CHECK_GAP
-            + f32::from(TRACK_MENU_ITEM_PADDING[1]) * 2.0
-            + TRACK_MENU_PADDING * 2.0;
-        let mut list = Column::new().spacing(2);
-        for (label, selected, message) in items {
-            let check: Element<'static, Message> = if selected {
-                themed_icon(IconSymbol::Check, IconTone::Normal, TRACK_MENU_CHECK_SIZE).into()
-            } else {
-                Space::new()
-                    .width(Length::Fixed(TRACK_MENU_CHECK_SIZE))
-                    .into()
-            };
-            list = list.push(
-                button(
-                    row![check, readable_text(label)]
-                        .spacing(TRACK_MENU_CHECK_GAP)
-                        .align_y(Alignment::Center),
-                )
-                .padding(TRACK_MENU_ITEM_PADDING)
-                .width(Length::Fill)
-                .style(context_menu_item_button_style())
-                .on_press(message),
-            );
-        }
-        container(list)
-            .padding(TRACK_MENU_PADDING)
-            .width(Length::Fixed(menu_width))
-            .style(context_menu_style)
-            .into()
-    });
-    anchored_dropup(anchor, popup)
+    anchored_dropup(
+        anchor,
+        (open_menu == Some(menu)).then(|| choice_menu(items)),
+    )
 }
 
 fn video_volume_control<Message>(media_volume: f32, opacity: f32) -> Element<'static, Message>

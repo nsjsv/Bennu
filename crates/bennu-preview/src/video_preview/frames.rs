@@ -2,7 +2,8 @@
 //!
 //! 输出 YUV 原样字节（nv12，HDR 用 p010），颜色换算交给显卡；画面不超过屏幕大小（4K 视频在
 //! 1080p 屏幕上按 1080p 解），改窗口大小不重开解码，缩放由显卡做。帧率按视频自己的，
-//! 最高 60；`fps` 滤镜把可变帧率规整成固定帧率，第 i 帧的时间就是 i / 帧率。
+//! 屏幕上每秒最多 60 张（倍速放时相应少出）；`fps` 滤镜把可变帧率规整成固定帧率，
+//! 第 i 帧的时间就是 i / 帧率。
 
 use std::path::Path;
 use std::process::Stdio;
@@ -12,12 +13,13 @@ use iced::Size;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
+use crate::preview_config::PlaybackSpeed;
 use crate::video_preview::hwaccel::HardwareDecoder;
 use crate::video_preview::subtitles::{text_subtitle_filter, SubtitleBurn};
 use crate::video_preview::VideoStreamFacts;
 use crate::video_surface::{picture_bytes, SampleDepth, VideoPicture};
 
-/// 帧率上限：更高帧率的视频按这个放，省电。
+/// 屏幕上每秒最多出这么多帧：更高帧率（或倍速放）的视频少出几帧，省电。
 const MAX_FRAME_RATE: u32 = 60;
 /// 拿不到帧率时按这个出帧。
 const FALLBACK_FRAME_RATE: (u32, u32) = (30, 1);
@@ -39,6 +41,9 @@ pub struct FramePlan {
     pub(crate) height: u32,
     depth: SampleDepth,
     color: crate::video_preview::VideoColor,
+    /// 视频自己的帧率。
+    source_rate: (u32, u32),
+    /// 出帧帧率（视频时间）：按倍速从 `source_rate` 定，见 `paced_frame_rate`。
     frame_rate: (u32, u32),
     deinterlace: bool,
 }
@@ -50,13 +55,7 @@ impl FramePlan {
         let scale = (f64::from(display.width) / natural_width)
             .min(f64::from(display.height) / natural_height)
             .min(1.0);
-        let frame_rate = match video.frame_rate {
-            Some((numerator, denominator)) if numerator > MAX_FRAME_RATE * denominator => {
-                (MAX_FRAME_RATE, 1)
-            }
-            Some(rate) => rate,
-            None => FALLBACK_FRAME_RATE,
-        };
+        let source_rate = video.frame_rate.unwrap_or(FALLBACK_FRAME_RATE);
         Self {
             video_ordinal: video.ordinal,
             width: even(natural_width * scale),
@@ -67,8 +66,17 @@ impl FramePlan {
                 SampleDepth::Eight
             },
             color: video.color,
-            frame_rate,
+            source_rate,
+            frame_rate: paced_frame_rate(source_rate, PlaybackSpeed::NORMAL),
             deinterlace: video.interlaced,
+        }
+    }
+
+    /// 按 `speed` 倍速放的那一段用的出帧方式：只有帧率不同。
+    pub(crate) fn at_speed(&self, speed: PlaybackSpeed) -> FramePlan {
+        FramePlan {
+            frame_rate: paced_frame_rate(self.source_rate, speed),
+            ..self.clone()
         }
     }
 
@@ -130,6 +138,25 @@ impl FramePlan {
         }
         .to_owned()
     }
+}
+
+/// 视频帧率 × 倍速超过 `MAX_FRAME_RATE` 时按 `MAX_FRAME_RATE` / 倍速出帧：两倍速放 60 帧的视频
+/// 出 30 帧，屏幕上还是每秒 60 张。
+fn paced_frame_rate((numerator, denominator): (u32, u32), speed: PlaybackSpeed) -> (u32, u32) {
+    let percent = u32::from(speed.percent());
+    let ceiling = MAX_FRAME_RATE * 100;
+    if u64::from(numerator) * u64::from(percent) <= u64::from(ceiling) * u64::from(denominator) {
+        return (numerator, denominator);
+    }
+    let divisor = greatest_common_divisor(ceiling, percent);
+    (ceiling / divisor, percent / divisor)
+}
+
+fn greatest_common_divisor(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// 取最近的偶数（4:2:0 的色度是一半宽高），至少 2。

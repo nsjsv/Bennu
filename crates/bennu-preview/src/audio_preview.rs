@@ -5,10 +5,12 @@ use std::fmt;
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
+
+use crate::preview_config::PlaybackSpeed;
 
 mod analysis;
 mod cover;
@@ -39,6 +41,8 @@ struct AudioPreviewHandles {
     path: PathBuf,
     /// 第几条音轨；视频换音轨时改它，之后的跳转、循环都用新的。
     track: AtomicUsize,
+    /// 之后起的解码流按这个倍速（同音轨）。
+    speed: Mutex<PlaybackSpeed>,
     format: PcmFormat,
     exchange: Arc<PlaybackExchange>,
     player: Player,
@@ -66,6 +70,7 @@ impl AudioPreviewRuntime {
             &handles.path,
             handles.track.load(std::sync::atomic::Ordering::Acquire),
             position,
+            self.speed(),
             handles.format,
             Arc::clone(handles.exchange.failure()),
             Arc::clone(handles.exchange.repeat()),
@@ -87,6 +92,23 @@ impl AudioPreviewRuntime {
             .track
             .store(track, std::sync::atomic::Ordering::Release);
         self.seek_to(position)
+    }
+
+    pub fn speed(&self) -> PlaybackSpeed {
+        *self
+            .handles
+            .speed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// 只记下倍速，正在放的流不动：调用方接着 `seek_to` 换流（视频还要和画面一起从同一位置开）。
+    pub fn set_speed(&self, speed: PlaybackSpeed) {
+        *self
+            .handles
+            .speed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = speed;
     }
 
     /// 单曲循环：开着时读线程读完一遍直接从头接上，没有停顿。
@@ -139,8 +161,9 @@ pub async fn start_audio_preview_at(
     path: PathBuf,
     track: usize,
     position: Duration,
+    speed: PlaybackSpeed,
 ) -> Result<AudioPreviewRuntime, String> {
-    tokio::task::spawn_blocking(move || start_audio_preview_blocking(path, track, position))
+    tokio::task::spawn_blocking(move || start_audio_preview_blocking(path, track, position, speed))
         .await
         .map_err(|error| format!("could not start audio preview: {error}"))?
 }
@@ -149,6 +172,7 @@ fn start_audio_preview_blocking(
     path: PathBuf,
     track: usize,
     position: Duration,
+    speed: PlaybackSpeed,
 ) -> Result<AudioPreviewRuntime, String> {
     let mut device_sink = DeviceSinkBuilder::open_default_sink()
         .map_err(|error| format!("could not open audio output: {error}"))?;
@@ -159,6 +183,7 @@ fn start_audio_preview_blocking(
         &path,
         track,
         position,
+        speed,
         format,
         Arc::clone(exchange.failure()),
         Arc::clone(exchange.repeat()),
@@ -175,6 +200,7 @@ fn start_audio_preview_blocking(
         handles: Arc::new(AudioPreviewHandles {
             path,
             track: AtomicUsize::new(track),
+            speed: Mutex::new(speed),
             format,
             exchange,
             player,

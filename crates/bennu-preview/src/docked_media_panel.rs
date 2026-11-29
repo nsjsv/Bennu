@@ -20,15 +20,16 @@ use crate::audio_preview_panel::{
 use crate::audio_track_text::fact_line;
 use crate::docked_media_layout::docked_media_stack;
 use crate::media_controls::{
-    end_action_icon, AUDIO_PROGRESS_SLIDER_STEP_SECONDS, AUDIO_VOLUME_SLIDER_STEP,
+    end_action_icon, speed_menu_button, AUDIO_PROGRESS_SLIDER_STEP_SECONDS,
+    AUDIO_VOLUME_SLIDER_STEP,
 };
 use crate::media_keys::docked_media_keys;
 use crate::panel_text::readable_text;
 use crate::preview::{
-    AudioPreviewDetails, AudioPreviewPlayback, VideoPreviewDetails, VideoPreviewPlayback,
-    VideoPreviewPlaybackStatus,
+    AudioPreviewDetails, AudioPreviewPlayback, VideoMenu, VideoPreviewDetails,
+    VideoPreviewPlayback, VideoPreviewPlaybackStatus,
 };
-use crate::preview_config::{MediaEndAction, MediaPlaybackSettings};
+use crate::preview_config::{MediaEndAction, MediaPlaybackSettings, PlaybackSpeed};
 use crate::preview_message::PreviewMessage;
 use crate::video_preview_panel::video_end_action_label;
 use crate::video_surface::{video_surface, VideoPicture};
@@ -106,6 +107,9 @@ where
         seek_committed: PreviewMessage::VideoPreviewSeekCommitted,
         end_action: media_settings.end_action,
         end_action_label: video_end_action_label(media_settings.end_action),
+        speed: media_settings.speed,
+        speed_menu_open: playback
+            .is_some_and(|playback| playback.open_menu == Some(VideoMenu::Speed)),
         volume: media_settings.volume,
     });
     docked_media_keys(docked_media_stack(
@@ -155,6 +159,8 @@ where
         seek_committed: PreviewMessage::AudioPreviewSeekCommitted,
         end_action: media_settings.end_action,
         end_action_label: audio_end_action_label(media_settings.end_action),
+        speed: media_settings.speed,
+        speed_menu_open: playback.is_some_and(|playback| playback.speed_menu_open),
         volume: media_settings.volume,
     });
     docked_media_keys(docked_media_stack(
@@ -168,7 +174,7 @@ where
     ))
 }
 
-/// 进度条、两端的时间、「播完方式 | 播放 | 音量」一行；音频、视频只是发的消息不同。
+/// 进度条、两端的时间、「播完方式、倍速 | 播放 | 音量」一行；音频、视频只是发的消息不同。
 struct DockedTransport {
     position: Duration,
     duration: Option<Duration>,
@@ -179,6 +185,8 @@ struct DockedTransport {
     end_action: MediaEndAction,
     /// 窄栏里播完按钮只有图标，全名放提示里。
     end_action_label: String,
+    speed: PlaybackSpeed,
+    speed_menu_open: bool,
     volume: f32,
 }
 
@@ -249,9 +257,15 @@ where
     .align_y(Alignment::Center);
     // 左右两格等宽，播放键才在正中。
     let buttons = row![
-        container(end_action)
-            .width(Length::Fill)
-            .align_x(Horizontal::Left),
+        container(
+            row![
+                end_action,
+                speed_menu_button(transport.speed, transport.speed_menu_open)
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .align_x(Horizontal::Left),
         play,
         container(volume).width(Length::Fill),
     ]

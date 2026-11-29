@@ -326,12 +326,10 @@ impl PreviewHost {
         self.engine.config = Self::engine_config(preferences);
         // 每次打开会话都按主程序记住的音量和播完模式来；对话框里改的只到这次会话结束。
         // 对话框没有「播下一首」，主程序设成它时这里当作「播完停」。
-        self.engine
-            .set_media_volume(preferences.media_playback.volume);
+        self.engine.set_media_volume(preferences.media_volume);
         self.engine.set_media_end_action(
             preferences
-                .media_playback
-                .end_action
+                .media_end_action
                 .within(&DIALOG_AUDIO_END_ACTIONS),
         );
     }

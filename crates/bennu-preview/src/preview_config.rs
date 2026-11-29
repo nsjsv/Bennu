@@ -369,12 +369,62 @@ impl MediaEndAction {
     }
 }
 
-/// 音频、视频预览共用的播放设置：引擎持有一份，宿主加载设置时注入，面板从参数读。
+/// 播放倍速，只能是 `STEPS` 里的一档。存百分数：比较、换算都是整数，不会因浮点误差对不上档。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaybackSpeed(u16);
+
+impl PlaybackSpeed {
+    pub const NORMAL: PlaybackSpeed = PlaybackSpeed(100);
+    /// 从慢到快。最慢 0.5 是 ffmpeg atempo 单级的下限，再慢要串几级，听感也差。
+    pub const STEPS: [PlaybackSpeed; 8] = [
+        PlaybackSpeed(50),
+        PlaybackSpeed(75),
+        PlaybackSpeed(100),
+        PlaybackSpeed(125),
+        PlaybackSpeed(150),
+        PlaybackSpeed(175),
+        PlaybackSpeed(200),
+        PlaybackSpeed(300),
+    ];
+
+    /// 快一档，已经最快就不变。
+    pub fn faster(self) -> PlaybackSpeed {
+        Self::STEPS
+            .into_iter()
+            .find(|step| step.0 > self.0)
+            .unwrap_or(self)
+    }
+
+    pub fn slower(self) -> PlaybackSpeed {
+        Self::STEPS
+            .into_iter()
+            .rev()
+            .find(|step| step.0 < self.0)
+            .unwrap_or(self)
+    }
+
+    pub fn factor(self) -> f64 {
+        f64::from(self.0) / 100.0
+    }
+
+    pub(crate) fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// 「1×」「1.25×」：浮点的 Display 不带多余的零。
+    pub fn label(self) -> String {
+        format!("{}×", self.factor())
+    }
+}
+
+/// 音频、视频预览共用的播放设置，引擎持有一份，面板从参数读。音量、播完模式由宿主记住并注入；
+/// 倍速只在这次运行里有效，引擎自己管（用户 2026-11-28 选的），不存盘。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MediaPlaybackSettings {
     /// 0.0–1.0。
     pub volume: f32,
     pub end_action: MediaEndAction,
+    pub speed: PlaybackSpeed,
 }
 
 impl Default for MediaPlaybackSettings {
@@ -382,6 +432,7 @@ impl Default for MediaPlaybackSettings {
         Self {
             volume: DEFAULT_MEDIA_PREVIEW_VOLUME,
             end_action: MediaEndAction::default(),
+            speed: PlaybackSpeed::NORMAL,
         }
     }
 }
@@ -406,7 +457,8 @@ pub struct PreviewPreferences {
     pub extension_rules: PreviewExtensionRules,
     pub directory_expand_levels: u8,
     pub text_view: TextViewSettings,
-    pub media_playback: MediaPlaybackSettings,
+    pub media_volume: f32,
+    pub media_end_action: MediaEndAction,
 }
 
 impl PreviewPreferences {
@@ -418,7 +470,8 @@ impl PreviewPreferences {
             extension_rules: PreviewExtensionRules::default_rules(),
             directory_expand_levels: DEFAULT_PREVIEW_DIRECTORY_EXPAND_LEVELS,
             text_view: TextViewSettings::default(),
-            media_playback: MediaPlaybackSettings::default(),
+            media_volume: DEFAULT_MEDIA_PREVIEW_VOLUME,
+            media_end_action: MediaEndAction::default(),
         }
     }
 }
@@ -563,10 +616,8 @@ pub fn preview_preferences_from_stored(stored: &StoredPreviewPreferences) -> Pre
             stored.text_preview_zoom_percent,
             stored.text_preview_wrap,
         ),
-        media_playback: MediaPlaybackSettings {
-            volume: media_preview_volume_from_stored(stored.media_preview_volume_percent),
-            end_action: MediaEndAction::from_stored(stored.audio_end_action.as_deref()),
-        },
+        media_volume: media_preview_volume_from_stored(stored.media_preview_volume_percent),
+        media_end_action: MediaEndAction::from_stored(stored.audio_end_action.as_deref()),
     }
 }
 

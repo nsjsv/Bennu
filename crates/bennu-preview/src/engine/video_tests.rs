@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::{
     default_preview_size, PreviewEngine, PreviewEngineConfig, PreviewWindowIdentity,
 };
-use crate::preview::{VideoSubtitle, VideoTrackMenu};
+use crate::preview::{VideoMenu, VideoSubtitle};
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::{
     AudioTrack, VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
@@ -401,25 +401,22 @@ fn the_default_audio_track_is_chosen_and_menus_toggle_and_close() {
     // details() 把第 0 条标成默认。
     assert_eq!(playback(&engine).audio_track, 0);
 
-    drop(engine.toggle_video_track_menu(VideoTrackMenu::Audio));
-    assert_eq!(playback(&engine).track_menu, Some(VideoTrackMenu::Audio));
-    drop(engine.toggle_video_track_menu(VideoTrackMenu::Subtitles));
-    assert_eq!(
-        playback(&engine).track_menu,
-        Some(VideoTrackMenu::Subtitles)
-    );
-    drop(engine.toggle_video_track_menu(VideoTrackMenu::Subtitles));
-    assert_eq!(playback(&engine).track_menu, None);
+    drop(engine.toggle_video_menu(VideoMenu::Audio));
+    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Audio));
+    drop(engine.toggle_video_menu(VideoMenu::Subtitles));
+    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Subtitles));
+    drop(engine.toggle_video_menu(VideoMenu::Subtitles));
+    assert_eq!(playback(&engine).open_menu, None);
 
-    drop(engine.toggle_video_track_menu(VideoTrackMenu::Audio));
+    drop(engine.toggle_video_menu(VideoMenu::Audio));
     drop(engine.select_video_audio_track(2));
     assert_eq!(playback(&engine).audio_track, 2);
-    assert_eq!(playback(&engine).track_menu, None);
+    assert_eq!(playback(&engine).open_menu, None);
 
     // 菜单开着时点画面只关菜单，不算一次单击。
-    drop(engine.toggle_video_track_menu(VideoTrackMenu::Audio));
+    drop(engine.toggle_video_menu(VideoMenu::Audio));
     drop(engine.video_surface_pressed());
-    assert_eq!(playback(&engine).track_menu, None);
+    assert_eq!(playback(&engine).open_menu, None);
     assert_eq!(playback(&engine).pending_click, None);
 }
 
@@ -507,4 +504,94 @@ async fn the_queued_next_video_plays_in_the_panel_and_keeps_fullscreen() {
     );
     assert_eq!(engine.video_fullscreen, Some(VideoFullscreen::MainWindow));
     assert!(engine.queued_media.is_none());
+}
+
+#[test]
+fn changing_speed_restarts_the_running_segment_where_it_is() {
+    use crate::preview_config::PlaybackSpeed;
+
+    let (mut engine, _) = opened(PreviewLoadSurface::StandaloneWindow, 0);
+    let before = engine.active_video_preview_stream().expect("decoding");
+    assert_eq!(before.speed, PlaybackSpeed::NORMAL);
+    let double = PlaybackSpeed::STEPS[6];
+    drop(engine.set_media_speed(double));
+    let after = engine.active_video_preview_stream().expect("decoding");
+    // 出帧帧率跟着倍速变，所以一定开新的一段；从刚才放到的地方接着放。
+    assert_eq!(after.generation, before.generation + 1);
+    assert_eq!(after.speed, double);
+    assert!(after.start < Duration::from_secs(1));
+    assert_eq!(
+        playback(&engine).status,
+        VideoPreviewPlaybackStatus::Playing
+    );
+
+    // 选同一档什么都不重开。
+    drop(engine.set_media_speed(double));
+    let again = engine.active_video_preview_stream().expect("decoding");
+    assert_eq!(again.generation, after.generation);
+}
+
+#[test]
+fn speed_chosen_before_playing_is_used_once_the_segment_starts() {
+    use crate::preview_config::PlaybackSpeed;
+
+    let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 1);
+    let generation = playback(&engine).generation;
+    let half = PlaybackSpeed::STEPS[0];
+    drop(engine.set_media_speed(half));
+    // 没在解码：只记下，静止画面也不作废。
+    assert!(engine.active_video_preview_stream().is_none());
+    assert_eq!(playback(&engine).generation, generation);
+
+    drop(engine.toggle_video_preview_playback());
+    assert_eq!(
+        engine
+            .active_video_preview_stream()
+            .expect("decoding")
+            .speed,
+        half
+    );
+}
+
+#[test]
+fn speed_menu_and_keys_share_one_speed() {
+    use crate::preview_config::PlaybackSpeed;
+    use crate::preview_message::MediaKeyCommand;
+
+    let (mut engine, _) = opened(PreviewLoadSurface::StandaloneWindow, 1);
+    assert!(engine.handle(PreviewMessage::MediaSpeedMenuToggled).is_ok());
+    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Speed));
+    let quicker = PlaybackSpeed::STEPS[4];
+    assert!(engine
+        .handle(PreviewMessage::MediaSpeedSelected(quicker))
+        .is_ok());
+    assert_eq!(playback(&engine).open_menu, None);
+    assert_eq!(engine.media_settings.speed, quicker);
+
+    drop(engine.handle_media_key(MediaKeyCommand::SpeedUp));
+    assert_eq!(engine.media_settings.speed, PlaybackSpeed::STEPS[5]);
+    drop(engine.handle_media_key(MediaKeyCommand::SlowDown));
+    drop(engine.handle_media_key(MediaKeyCommand::SlowDown));
+    assert_eq!(engine.media_settings.speed, PlaybackSpeed::STEPS[3]);
+    drop(engine.handle_media_key(MediaKeyCommand::NormalSpeed));
+    assert_eq!(engine.media_settings.speed, PlaybackSpeed::NORMAL);
+
+    // 换一个视频：倍速还在（这次运行内一直有效）。
+    drop(engine.set_media_speed(quicker));
+    let next = PathBuf::from("/videos/next.mkv");
+    let details = Arc::new(details(1));
+    engine.preview = Some(PreviewState::Ready(PreviewContent::Video {
+        path: next.clone(),
+        details: Arc::clone(&details),
+        frame: None,
+    }));
+    drop(engine.open_video_preview(&next, &details));
+    drop(engine.accept_video_display(&next, Some(Size::new(1920, 1080))));
+    assert_eq!(
+        engine
+            .active_video_preview_stream()
+            .expect("decoding")
+            .speed,
+        quicker
+    );
 }

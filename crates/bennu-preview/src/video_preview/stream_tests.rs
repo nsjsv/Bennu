@@ -22,6 +22,7 @@ async fn paused_stream_shows_one_frame_then_waits_and_resumes_without_restarting
         generation: 7,
         start: Duration::ZERO,
         subtitle: None,
+        speed: PlaybackSpeed::NORMAL,
     };
     let (mut sender, mut frames) = iced::futures::channel::mpsc::channel(4);
     let stream = tokio::spawn(async move { stream_frames(&segment, &mut sender).await });
@@ -56,4 +57,53 @@ async fn paused_stream_shows_one_frame_then_waits_and_resumes_without_restarting
     // 1 秒 30 帧，按时钟一帧帧放出来，不是一下子倒完。
     assert!((28..=31).contains(&count), "{count}");
     assert!(resumed_at.elapsed() >= Duration::from_millis(800));
+}
+
+#[tokio::test]
+async fn faster_playback_puts_out_fewer_frames_paced_by_the_faster_clock() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let Some(path) = video_fixture(directory.path(), "clip.mkv", "160x120", 2, &[]) else {
+        return;
+    };
+    let probe = probe_video_preview(path.clone()).await.expect("probe");
+    let video = probe.video.expect("picture");
+    let triple = PlaybackSpeed::STEPS[7];
+    let clock = PlaybackClock::new(false);
+    clock.set_speed(triple);
+    let segment = VideoSegment {
+        path,
+        plan: Arc::new(FramePlan::new(&video, iced::Size::new(1920, 1080))),
+        clock: Arc::clone(&clock),
+        generation: 1,
+        start: Duration::ZERO,
+        subtitle: None,
+        speed: triple,
+    };
+    let (mut sender, mut frames) = iced::futures::channel::mpsc::channel(4);
+    let stream = tokio::spawn(async move { stream_frames(&segment, &mut sender).await });
+    // 第一帧到了再走钟：ffmpeg 起来要时间，先走的话开头几帧已经晚了会被丢掉。
+    tokio::time::timeout(Duration::from_secs(5), frames.next())
+        .await
+        .expect("first frame")
+        .expect("message");
+    let resumed_at = Instant::now();
+    clock.resume();
+    let mut positions = Vec::new();
+    while let Some(message) = frames.next().await {
+        if let PreviewMessage::VideoPreviewFrameLoaded(frame) = message {
+            positions.push(frame.position);
+        }
+    }
+    stream.await.expect("task").expect("stream");
+    // 30 帧的视频三倍速：屏幕上每秒 60 张，也就是视频里每 50 毫秒一帧（不是每秒 90 张）；
+    // 两秒的片子三分之二秒放完。
+    assert!((36..=40).contains(&positions.len()), "{}", positions.len());
+    assert!(positions
+        .last()
+        .is_some_and(|last| *last >= Duration::from_millis(1900)));
+    let elapsed = resumed_at.elapsed();
+    assert!(
+        (Duration::from_millis(550)..Duration::from_millis(1200)).contains(&elapsed),
+        "{elapsed:?}"
+    );
 }

@@ -82,6 +82,31 @@ fn frame_rate_is_capped_at_sixty_and_drives_frame_times() {
 }
 
 #[test]
+fn faster_playback_puts_out_fewer_frames_to_stay_at_sixty_on_screen() {
+    let rate = |source, speed| {
+        FramePlan::new(
+            &VideoStreamFacts {
+                frame_rate: Some(source),
+                ..facts(1280, 720)
+            },
+            FULL_HD_SCREEN,
+        )
+        .at_speed(speed)
+        .frame_rate
+    };
+    let [half, _, _, _, one_and_a_half, one_and_three_quarters, double, triple] =
+        PlaybackSpeed::STEPS;
+    assert_eq!(rate((60, 1), double), (30, 1));
+    assert_eq!(rate((60, 1), one_and_a_half), (40, 1));
+    assert_eq!(rate((60, 1), one_and_three_quarters), (240, 7));
+    assert_eq!(rate((30, 1), triple), (20, 1));
+    // 没超过的照视频自己的放。
+    assert_eq!(rate((24000, 1001), double), (24000, 1001));
+    assert_eq!(rate((60, 1), half), (60, 1));
+    assert_eq!(rate((120, 1), half), (120, 1));
+}
+
+#[test]
 fn filters_deinterlace_only_marked_frames_and_keep_hdr_in_ten_bits() {
     let interlaced = FramePlan::new(
         &VideoStreamFacts {

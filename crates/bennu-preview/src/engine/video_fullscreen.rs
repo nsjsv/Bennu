@@ -130,7 +130,7 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        if playback.seek_drag.is_some() || playback.track_menu.is_some() {
+        if playback.seek_drag.is_some() || playback.open_menu.is_some() {
             return Task::none();
         }
         playback.cursor_hidden = true;

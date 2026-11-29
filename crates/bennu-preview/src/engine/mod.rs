@@ -83,8 +83,9 @@ pub struct PreviewEngine {
     /// 视频全屏在哪：独立预览窗口自己全屏，或右侧面板的视频铺满主窗口（宿主据此切主窗口）。
     pub video_fullscreen: Option<video_fullscreen::VideoFullscreen>,
     pub(crate) fullscreen_idle: video_fullscreen::FullscreenIdle,
-    /// 音频、视频预览共用的音量与播完模式，唯一来源：宿主加载设置时注入；改动经
-    /// `MediaVolumeChanged` / `MediaEndActionCycled` 交宿主记住后由对应的 set 方法生效。
+    /// 音频、视频预览共用的音量、播完模式与倍速，唯一来源。音量、播完模式由宿主加载设置时注入，
+    /// 改动经 `MediaVolumeChanged` / `MediaEndActionCycled` 交宿主记住后由对应的 set 方法生效；
+    /// 倍速引擎自己管（`set_media_speed`）。
     pub media_settings: MediaPlaybackSettings,
     /// 「播下一首」时宿主排进来的下一首：打开它时右侧面板也直接播。
     pub queued_media: Option<media::QueuedMedia>,
@@ -348,6 +349,8 @@ impl PreviewEngine {
             }
             PreviewMessage::VideoPreviewSeekCommitted => self.commit_video_preview_seek(),
             PreviewMessage::MediaKey(command) => self.handle_media_key(command),
+            PreviewMessage::MediaSpeedMenuToggled => self.toggle_media_speed_menu(),
+            PreviewMessage::MediaSpeedSelected(speed) => self.set_media_speed(speed),
             PreviewMessage::VideoPreviewTick => self.update_video_preview_playback(),
             PreviewMessage::VideoPreviewFrameLoaded(frame) => {
                 self.accept_video_preview_frame(frame)
@@ -362,9 +365,7 @@ impl PreviewEngine {
             PreviewMessage::VideoFullscreenToggled => self.toggle_video_fullscreen(),
             PreviewMessage::VideoPreviewInfoToggled => self.toggle_video_info(),
             PreviewMessage::VideoFullscreenIdleElapsed => self.video_fullscreen_idle_elapsed(),
-            PreviewMessage::VideoPreviewTrackMenuToggled(menu) => {
-                self.toggle_video_track_menu(menu)
-            }
+            PreviewMessage::VideoPreviewMenuToggled(menu) => self.toggle_video_menu(menu),
             PreviewMessage::VideoPreviewSubtitleSelected(choice) => {
                 self.select_video_subtitle(choice)
             }

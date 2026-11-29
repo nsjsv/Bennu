@@ -407,6 +407,7 @@ pub struct AudioPreviewPlayback {
     /// 正在拖进度条：显示拖到的位置，tick 不拿播放进度覆盖它，松手才真正跳转。
     pub seeking: bool,
     pub lyrics_browse: LyricsBrowse,
+    pub speed_menu_open: bool,
     pub error: Option<String>,
 }
 
@@ -434,6 +435,7 @@ impl AudioPreviewPlayback {
             position: Duration::ZERO,
             seeking: false,
             lyrics_browse: LyricsBrowse::default(),
+            speed_menu_open: false,
             error: None,
         }
     }
@@ -478,8 +480,8 @@ pub struct VideoPreviewPlayback {
     /// 放第几条音轨（`-map 0:a:N`）。
     pub audio_track: usize,
     pub subtitle: VideoSubtitle,
-    /// 控制条上展开着的字幕/音轨菜单。
-    pub track_menu: Option<VideoTrackMenu>,
+    /// 控制条上展开着的菜单。
+    pub open_menu: Option<VideoMenu>,
     /// 全屏时鼠标停了一会儿：画面上不显示鼠标。
     pub cursor_hidden: bool,
     /// 画面上盖着信息层（按钮或 I 键开关，只对这次预览有效）。
@@ -513,7 +515,7 @@ impl VideoPreviewPlayback {
             clicks: 0,
             audio_track: 0,
             subtitle: VideoSubtitle::Off,
-            track_menu: None,
+            open_menu: None,
             cursor_hidden: false,
             info_visible: false,
             opening: VideoOpening::ShowStill,
@@ -577,9 +579,10 @@ pub enum VideoOpening {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoTrackMenu {
+pub enum VideoMenu {
     Subtitles,
     Audio,
+    Speed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

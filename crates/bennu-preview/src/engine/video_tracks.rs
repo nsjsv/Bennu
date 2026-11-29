@@ -8,8 +8,8 @@ use bennu_localization::tr;
 use iced::Task;
 
 use crate::preview::{
-    VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
-    VideoSubtitle, VideoTrackMenu,
+    VideoMenu, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
+    VideoSubtitle,
 };
 use crate::preview_message::PreviewMessage;
 use crate::video_preview::{default_subtitle, prepare_subtitle, SubtitleBurn};
@@ -41,9 +41,9 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn toggle_video_track_menu(&mut self, menu: VideoTrackMenu) -> Task<PreviewMessage> {
+    pub fn toggle_video_menu(&mut self, menu: VideoMenu) -> Task<PreviewMessage> {
         if let Some(playback) = self.video_preview.as_mut() {
-            playback.track_menu = (playback.track_menu != Some(menu)).then_some(menu);
+            playback.open_menu = (playback.open_menu != Some(menu)).then_some(menu);
         }
         Task::none()
     }
@@ -64,7 +64,7 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        playback.track_menu = None;
+        playback.open_menu = None;
         match (choice, source) {
             (Some(index), Some(source)) => {
                 if playback.subtitle.choice() == Some(index) {
@@ -132,7 +132,7 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        playback.track_menu = None;
+        playback.open_menu = None;
         playback.audio_track = track;
         if let VideoSound::Running(runtime) = &playback.sound {
             if let Err(error) = runtime.switch_track(track, playback.clock.position()) {
@@ -143,8 +143,8 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    /// 字幕换了：正在解码的那一段从当前位置重开（播放/暂停状态不变）；没有在解码就等下次开段。
-    fn restart_video_segment_in_place(&mut self) -> Task<PreviewMessage> {
+    /// 字幕或倍速换了：正在解码的那一段从当前位置重开（播放/暂停状态不变）；没有在解码就等下次开段。
+    pub(super) fn restart_video_segment_in_place(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_ref() else {
             return Task::none();
         };

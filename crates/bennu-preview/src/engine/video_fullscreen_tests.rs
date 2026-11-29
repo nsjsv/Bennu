@@ -7,7 +7,7 @@ use crate::engine::{
     PreviewWindowIdentity,
 };
 use crate::preview::{
-    PreviewContent, PreviewState, PreviewWindowProfile, VideoPreviewDetails, VideoTrackMenu,
+    PreviewContent, PreviewState, PreviewWindowProfile, VideoMenu, VideoPreviewDetails,
 };
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::VideoProbe;
@@ -91,7 +91,7 @@ async fn idle_pointer_hides_controls_and_cursor_until_it_moves() {
     assert!(engine.preview_window_bottom_controls.target_is_visible());
 
     // 开着菜单时不藏。
-    engine.video_preview.as_mut().expect("video").track_menu = Some(VideoTrackMenu::Audio);
+    engine.video_preview.as_mut().expect("video").open_menu = Some(VideoMenu::Audio);
     engine.fullscreen_idle.deadline = Some(Instant::now());
     drop(engine.video_fullscreen_idle_elapsed());
     assert!(!engine.video_preview.as_ref().expect("video").cursor_hidden);

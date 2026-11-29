@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 use crate::audio_preview::AudioPreviewRuntime;
+use crate::preview_config::PlaybackSpeed;
 
-/// 声卡回调一次取一块采样，报上来的位置是一格一格跳的；两次跳变之间按墙钟补，最多补这么多
-/// （声音卡住时画面也跟着停，而不是一直往前走）。
+/// 声卡回调一次取一块采样，报上来的位置是一格一格跳的；两次跳变之间按墙钟补（乘倍速），
+/// 最多补这么多墙钟时间（声音卡住时画面也跟着停，而不是一直往前走）。
 const AUDIO_INTERPOLATION_LIMIT: Duration = Duration::from_millis(60);
 
 pub struct PlaybackClock {
@@ -23,7 +24,19 @@ struct ClockState {
     origin: Duration,
     /// 在走就是从什么时候开始走的；暂停时是 None。
     running_since: Option<Instant>,
+    /// 墙钟一秒走过视频的几秒。
+    speed: PlaybackSpeed,
     source: ClockSource,
+}
+
+impl ClockState {
+    /// 从 `position` 起重新计时，走着的接着走。
+    fn rebase(&mut self, position: Duration) {
+        self.origin = position;
+        if self.running_since.is_some() {
+            self.running_since = Some(Instant::now());
+        }
+    }
 }
 
 enum ClockSource {
@@ -53,6 +66,7 @@ impl PlaybackClock {
             state: Mutex::new(ClockState {
                 origin: Duration::ZERO,
                 running_since: None,
+                speed: PlaybackSpeed::NORMAL,
                 source: if awaits_audio {
                     ClockSource::AwaitingAudio
                 } else {
@@ -67,13 +81,14 @@ impl PlaybackClock {
         let mut state = self.lock();
         let running = state.running_since.is_some();
         let origin = state.origin;
+        let speed = state.speed.factor();
         match &mut state.source {
             ClockSource::AwaitingAudio => origin,
             ClockSource::Wall => {
                 origin
                     + state
                         .running_since
-                        .map_or(Duration::ZERO, |since| since.elapsed())
+                        .map_or(Duration::ZERO, |since| since.elapsed().mul_f64(speed))
             }
             ClockSource::Audio {
                 runtime,
@@ -87,12 +102,20 @@ impl PlaybackClock {
                     return now;
                 }
                 if running {
-                    now + reported_at.elapsed().min(AUDIO_INTERPOLATION_LIMIT)
+                    now + reported_at
+                        .elapsed()
+                        .min(AUDIO_INTERPOLATION_LIMIT)
+                        .mul_f64(speed)
                 } else {
                     now
                 }
             }
         }
+    }
+
+    /// 视频里走 `span` 这么长，墙钟上要多久（倍速放时更短）。
+    pub fn wall_duration(&self, span: Duration) -> Duration {
+        span.div_f64(self.lock().speed.factor())
     }
 
     pub fn is_running(&self) -> bool {
@@ -123,10 +146,7 @@ impl PlaybackClock {
     /// 跳到 `position`，走着的接着走。有声音时声卡那边由调用方让播放器换流。
     pub fn seek(&self, position: Duration) {
         let mut state = self.lock();
-        state.origin = position;
-        if state.running_since.is_some() {
-            state.running_since = Some(Instant::now());
-        }
+        state.rebase(position);
         if let ClockSource::Audio {
             reported,
             reported_at,
@@ -153,11 +173,16 @@ impl PlaybackClock {
     pub fn follow_wall(&self) {
         let position = self.position();
         let mut state = self.lock();
-        state.origin = position;
-        if state.running_since.is_some() {
-            state.running_since = Some(Instant::now());
-        }
+        state.rebase(position);
         state.source = ClockSource::Wall;
+    }
+
+    /// 从当前位置起按 `speed` 走。只在开新的一段时调用：帧流按开段时的倍速定出帧率。
+    pub fn set_speed(&self, speed: PlaybackSpeed) {
+        let position = self.position();
+        let mut state = self.lock();
+        state.rebase(position);
+        state.speed = speed;
     }
 
     /// 在走就立刻返回，暂停时等到继续。
@@ -201,6 +226,27 @@ mod tests {
         clock.pause();
         let paused = clock.position();
         std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(clock.position(), paused);
+    }
+
+    #[test]
+    fn wall_clock_runs_at_the_playback_speed() {
+        let clock = PlaybackClock::new(false);
+        clock.seek(Duration::from_secs(5));
+        clock.set_speed(PlaybackSpeed::STEPS[6]);
+        clock.resume();
+        std::thread::sleep(Duration::from_millis(40));
+        let doubled = clock.position();
+        assert!(doubled >= Duration::from_millis(5080), "{doubled:?}");
+
+        assert_eq!(
+            clock.wall_duration(Duration::from_millis(100)),
+            Duration::from_millis(50)
+        );
+        // 换倍速不跳：从换的那一刻接着走。
+        clock.pause();
+        let paused = clock.position();
+        clock.set_speed(PlaybackSpeed::NORMAL);
         assert_eq!(clock.position(), paused);
     }
 

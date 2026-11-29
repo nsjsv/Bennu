@@ -21,7 +21,7 @@ use crate::preview::{
     DisplayMetrics, ImageInfo, RemotePreviewCacheFinished, RemotePreviewCacheMessage,
     RemotePreviewCacheProgress, VideoPreviewFrame,
 };
-use crate::preview_config::PreviewExtensionRules;
+use crate::preview_config::{PlaybackSpeed, PreviewExtensionRules};
 use crate::preview_loading::{load_file_facts, load_preview};
 use crate::preview_message::PreviewMessage;
 use crate::remote_preview_cache::{cache_remote_preview_file, RemotePreviewCacheRequest};
@@ -219,10 +219,11 @@ pub fn animated_image_preview_command(path: PathBuf, generation: u64) -> Task<Pr
 pub(crate) fn start_audio_preview_at_command(
     path: PathBuf,
     position: Duration,
+    speed: PlaybackSpeed,
 ) -> Task<PreviewMessage> {
     let audio_path = path.clone();
     Task::perform(
-        start_audio_preview_at(path, 0, position),
+        start_audio_preview_at(path, 0, position, speed),
         move |playback_outcome| {
             PreviewMessage::AudioPreviewStarted(audio_path.clone(), playback_outcome)
         },
@@ -290,10 +291,11 @@ pub fn start_video_preview_audio_command(
     generation: u64,
     track: usize,
     position: Duration,
+    speed: PlaybackSpeed,
 ) -> Task<PreviewMessage> {
     let video_path = path.clone();
     Task::perform(
-        start_audio_preview_at(path, track, position),
+        start_audio_preview_at(path, track, position, speed),
         move |audio_outcome| {
             PreviewMessage::VideoPreviewAudioStarted(video_path.clone(), generation, audio_outcome)
         },

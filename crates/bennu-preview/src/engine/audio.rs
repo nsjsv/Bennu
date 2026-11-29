@@ -133,10 +133,17 @@ impl super::PreviewEngine {
             Ok(runtime) => {
                 runtime.set_volume(settings.volume);
                 runtime.set_repeat(settings.end_action == MediaEndAction::Repeat);
+                // 打开声音输出期间换了倍速：从刚开始的位置按新倍速换流。
+                let resync = if runtime.speed() == settings.speed {
+                    Ok(())
+                } else {
+                    runtime.set_speed(settings.speed);
+                    runtime.seek_to(runtime.position())
+                };
                 playback.position = runtime.position();
                 playback.runtime = Some(runtime);
                 playback.status = AudioPreviewPlaybackStatus::Playing;
-                playback.error = None;
+                playback.error = resync.err();
             }
             Err(error) => {
                 playback.runtime = None;
@@ -233,6 +240,27 @@ impl super::PreviewEngine {
         }
     }
 
+    /// 倍速换了：在放和暂停着的从当前位置按新倍速换流（顿一下，同跳转）；放完了的只记下，
+    /// 重播时用上。还在打开声音输出的由 `accept_audio_preview_started` 补。
+    pub(super) fn apply_audio_speed(&mut self) {
+        let speed = self.media_settings.speed;
+        let Some(playback) = self.audio_preview.as_mut() else {
+            return;
+        };
+        let Some(runtime) = playback.runtime.as_ref() else {
+            return;
+        };
+        runtime.set_speed(speed);
+        if matches!(
+            playback.status,
+            AudioPreviewPlaybackStatus::Playing | AudioPreviewPlaybackStatus::Paused
+        ) {
+            if let Err(error) = runtime.seek_to(runtime.position()) {
+                playback.error = Some(error);
+            }
+        }
+    }
+
     pub fn update_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
         let end_action = self.media_settings.end_action;
         let Some(playback) = self.audio_preview.as_mut() else {
@@ -316,7 +344,7 @@ impl super::PreviewEngine {
         let mut playback = AudioPreviewPlayback::loading(path.clone());
         playback.position = from;
         self.audio_preview = Some(playback);
-        start_audio_preview_at_command(path, from)
+        start_audio_preview_at_command(path, from, self.media_settings.speed)
     }
 
     /// 会话从窗口还给侧边面板：在放的停下、位置留着（面板里按播放接着放）；正在打开声音

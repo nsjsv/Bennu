@@ -7,6 +7,7 @@ const STEREO_48K: PcmFormat = PcmFormat {
     channels: NonZero::new(2).unwrap(),
     sample_rate: NonZero::new(48_000).unwrap(),
 };
+const DOUBLE_SPEED: PlaybackSpeed = PlaybackSpeed::STEPS[6];
 
 fn stream_from_chunks(start: Duration, chunks: Vec<Vec<f32>>) -> PcmStream {
     let (sender, receiver) = sync_channel(chunks.len().max(1));
@@ -15,6 +16,7 @@ fn stream_from_chunks(start: Duration, chunks: Vec<Vec<f32>>) -> PcmStream {
     }
     PcmStream {
         start,
+        speed: PlaybackSpeed::NORMAL,
         first_chunk: None,
         chunks: receiver,
     }
@@ -47,11 +49,37 @@ fn position_counts_consumed_frames_from_the_stream_start() {
 }
 
 #[test]
+fn position_advances_by_the_speed_of_the_stream_being_played() {
+    let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
+    let mut double = stream_from_chunks(Duration::from_secs(10), vec![vec![0.5; 96_000]]);
+    double.speed = DOUBLE_SPEED;
+    exchange.replace_stream(double);
+    let mut source = source_with(&exchange);
+    for _ in 0..96_000 {
+        assert_eq!(source.next(), Some(0.5));
+    }
+    let _ = source.next();
+    // 放了一秒声音，两倍速走过原文件两秒。
+    assert_eq!(exchange.position(), Duration::from_secs(12));
+
+    // 换回一倍速的流：按新流的倍速数。
+    exchange.replace_stream(stream_from_chunks(
+        Duration::from_secs(12),
+        vec![vec![0.5; 96_000]],
+    ));
+    for _ in 0..96_000 * 2 {
+        let _ = source.next();
+    }
+    assert_eq!(exchange.position(), Duration::from_secs(13));
+}
+
+#[test]
 fn underrun_outputs_whole_silent_frames_without_advancing_position() {
     let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
     let (_sender, receiver) = sync_channel::<PcmChunk>(1);
     exchange.replace_stream(PcmStream {
         start: Duration::ZERO,
+        speed: PlaybackSpeed::NORMAL,
         first_chunk: None,
         chunks: receiver,
     });
@@ -124,6 +152,7 @@ fn ffmpeg_stream_decodes_any_format_and_starts_at_the_seek_position() {
         &opus,
         0,
         Duration::ZERO,
+        PlaybackSpeed::NORMAL,
         STEREO_48K,
         Arc::clone(&failure),
         no_repeat(),
@@ -137,6 +166,7 @@ fn ffmpeg_stream_decodes_any_format_and_starts_at_the_seek_position() {
         &opus,
         0,
         Duration::from_secs(1),
+        PlaybackSpeed::NORMAL,
         STEREO_48K,
         Arc::clone(&failure),
         no_repeat(),
@@ -162,6 +192,7 @@ fn undecodable_file_fails_before_playback_starts() {
         &broken,
         0,
         Duration::ZERO,
+        PlaybackSpeed::NORMAL,
         STEREO_48K,
         Arc::clone(&failure),
         no_repeat(),
@@ -184,6 +215,7 @@ fn restart_marker_resets_the_position_to_the_start() {
         .expect("queue");
     exchange.replace_stream(PcmStream {
         start: Duration::from_secs(100),
+        speed: PlaybackSpeed::NORMAL,
         first_chunk: None,
         chunks: receiver,
     });
@@ -208,6 +240,7 @@ fn repeating_stream_starts_the_next_pass_without_ending() {
         &wav,
         0,
         Duration::ZERO,
+        PlaybackSpeed::NORMAL,
         STEREO_48K,
         Arc::clone(&failure),
         Arc::clone(&repeat),
@@ -233,6 +266,48 @@ fn repeating_stream_starts_the_next_pass_without_ending() {
     repeat.store(false, Ordering::Release);
 }
 
+/// 左声道过零的次数：440 Hz 每秒约 880 次。
+fn left_zero_crossings(samples: &[f32]) -> usize {
+    samples
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[left, _]| *left)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
+        .count()
+}
+
+#[test]
+fn faster_stream_is_shorter_but_keeps_the_pitch() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let Some(wav) = sine_fixture(directory.path(), "tone.wav", 2) else {
+        return;
+    };
+    let failure = Arc::new(StreamFailure::default());
+    let mut stream = spawn_pcm_stream(
+        &wav,
+        0,
+        Duration::ZERO,
+        DOUBLE_SPEED,
+        STEREO_48K,
+        Arc::clone(&failure),
+        no_repeat(),
+    )
+    .expect("spawn ffmpeg");
+    stream.wait_for_audio(&failure).expect("first chunk");
+    let mut samples = stream.first_chunk.take().unwrap_or_default();
+    while let Ok(PcmChunk::Samples(chunk)) = stream.chunks.recv() {
+        samples.extend(chunk);
+    }
+    // 两秒的文件两倍速放一秒；音高不变，一秒里还是约 880 次过零（重采样式的变速会翻倍）。
+    let frames = samples.len() / STEREO_48K.channel_count();
+    assert!((46_000..=50_000).contains(&frames), "{frames}");
+    let crossings = left_zero_crossings(&samples);
+    assert!((840..=920).contains(&crossings), "{crossings}");
+}
+
 #[test]
 fn the_chosen_audio_track_is_the_one_decoded() {
     // 两条音轨：440 Hz 和 880 Hz；选第 1 条，过零次数应是第 0 条的两倍。
@@ -256,6 +331,7 @@ fn the_chosen_audio_track_is_the_one_decoded() {
             &path,
             track,
             Duration::ZERO,
+            PlaybackSpeed::NORMAL,
             STEREO_48K,
             Arc::clone(&failure),
             no_repeat(),
@@ -266,16 +342,7 @@ fn the_chosen_audio_track_is_the_one_decoded() {
         while let Ok(PcmChunk::Samples(chunk)) = stream.chunks.recv() {
             samples.extend(chunk);
         }
-        // 只看左声道。
-        samples
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|[left, _]| *left)
-            .collect::<Vec<_>>()
-            .windows(2)
-            .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
-            .count()
+        left_zero_crossings(&samples)
     };
     let low = zero_crossings(0);
     let high = zero_crossings(1);

@@ -142,6 +142,15 @@ pub async fn delete_path_permanently(path: impl AsRef<Path>) -> Result<(), FileE
     outcome.map_err(|source| FileError::Delete { path, source })
 }
 
+/// 暂存位置（`.part`）里的路径换到它最终的位置；不在 `staged_root` 下的原样返回。
+fn rebased_path(path: PathBuf, staged_root: &Path, final_root: &Path) -> PathBuf {
+    match path.strip_prefix(staged_root) {
+        Ok(relative) if relative.as_os_str().is_empty() => final_root.to_path_buf(),
+        Ok(relative) => final_root.join(relative),
+        Err(_) => path,
+    }
+}
+
 fn already_exists_error() -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, "target already exists")
 }

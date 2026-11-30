@@ -145,7 +145,7 @@ impl FileBrowser {
             .cloned()
             .collect::<Vec<_>>();
         let remaining_conflicts = state
-            .conflicts
+            .pending_conflicts()
             .iter()
             .filter(|conflict| {
                 !merge_pairs.iter().any(|(source, target)| {
@@ -202,11 +202,11 @@ impl FileBrowser {
     }
 }
 
-/// 待展开的合并对:单次确认只并当前冲突;勾选应用到全部时并掉所有可合并冲突
+/// 待展开的合并对:单次确认只并当前冲突;勾选应用到全部时并掉还没答的可合并冲突
 /// (不可合并的条目留在清单里继续走冲突流程)。
 fn mergeable_conflict_pairs(state: &TransferConflictState) -> Vec<(PathBuf, PathBuf)> {
     let conflicts = if state.apply_to_all {
-        state.conflicts.as_slice()
+        state.pending_conflicts()
     } else {
         match state.current_conflict() {
             Some(conflict) => std::slice::from_ref(conflict),
@@ -397,6 +397,46 @@ mod tests {
             vec![(
                 PathBuf::from("/source/archive"),
                 PathBuf::from("/target/archive")
+            )]
+        );
+    }
+
+    #[test]
+    fn answered_conflicts_are_neither_asked_again_nor_merged() {
+        let directory_conflict = |name: &str| TransferConflictItem {
+            source: PathBuf::from("/source").join(name),
+            target: PathBuf::from("/target").join(name),
+            source_metadata: TransferConflictMetadata {
+                is_directory: true,
+                len: 0,
+                modified: None,
+            },
+            target_metadata: TransferConflictMetadata {
+                is_directory: true,
+                len: 0,
+                modified: None,
+            },
+        };
+        let mut state = test_conflict_state();
+        state.conflicts.push(directory_conflict("skipped"));
+        state.conflicts.push(directory_conflict("photos"));
+        // 前两个已经答了（文件、跳过的文件夹），现在问到 photos。
+        state.current_index = 2;
+        state.apply_to_all = true;
+
+        assert_eq!(
+            state
+                .pending_conflicts()
+                .iter()
+                .map(|conflict| conflict.source.clone())
+                .collect::<Vec<_>>(),
+            [PathBuf::from("/source/photos")]
+        );
+        assert_eq!(
+            mergeable_conflict_pairs(&state),
+            vec![(
+                PathBuf::from("/source/photos"),
+                PathBuf::from("/target/photos")
             )]
         );
     }

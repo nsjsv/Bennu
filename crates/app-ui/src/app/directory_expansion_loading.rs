@@ -1,7 +1,7 @@
 use file_core::{DirectoryDiscovery, DirectoryDiscoveryBatch};
 use iced::Task;
 
-use super::entry_changes::apply_changes_to_expanded;
+use super::entry_changes::apply_to_expanded_directory;
 use super::FileBrowser;
 use crate::model::{
     DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure, ExpandedDirectory,
@@ -119,8 +119,12 @@ impl FileBrowser {
                     expanded.directory_discovery = discovery;
                     // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
                     if !queued_changes.is_empty() {
-                        apply_changes_to_expanded(expanded, &queued_changes, &options);
+                        apply_to_expanded_directory(tab, &request.path, &queued_changes, &options);
                     }
+                    let expanded = tab
+                        .expanded_directories
+                        .get_mut(&request.path)
+                        .expect("a replayed change never removes its own directory");
                     expanded.directory_order_phase =
                         super::navigation::directory_order_phase_after_collection(
                             &options,

@@ -430,10 +430,12 @@ pub(crate) fn expand_transfer_conflict_merges_command(
 
 /// 把每个合并对(source 目录 → target 目录)展开成「子项 → target/子项」传输,
 /// 只对新子项做冲突检查:剩余传输的冲突状态已在对话框里逐项敲定,不能重查。
+/// 子项按名字顺序问(目录读出来的顺序随文件系统,tmpfs 正好倒着);子项的冲突接着
+/// 被合并的文件夹问,再问 `conflicts` 里剩下的。
 async fn expand_transfer_conflict_merges(
     merge_pairs: Vec<(PathBuf, PathBuf)>,
     mut transfers: Vec<QueuedTransfer>,
-    mut conflicts: Vec<TransferConflictItem>,
+    conflicts: Vec<TransferConflictItem>,
 ) -> Result<(Vec<QueuedTransfer>, Vec<TransferConflictItem>), String> {
     let mut reserved_targets: std::collections::HashSet<PathBuf> = transfers
         .iter()
@@ -444,16 +446,18 @@ async fn expand_transfer_conflict_merges(
         let mut entries = tokio::fs::read_dir(&source_directory)
             .await
             .map_err(|error| error.to_string())?;
+        let mut names = Vec::new();
         while let Some(entry) = entries
             .next_entry()
             .await
             .map_err(|error| error.to_string())?
         {
-            let child_source = entry.path();
-            let Some(name) = child_source.file_name() else {
-                continue;
-            };
-            let child_target = target_directory.join(name);
+            names.push(entry.file_name());
+        }
+        names.sort_by(|left, right| file_core::compare_names(left, right));
+        for name in names {
+            let child_source = source_directory.join(&name);
+            let child_target = target_directory.join(&name);
             let child_transfer = QueuedTransfer::new(child_source, child_target.clone());
             // 批内已有同名目标的后来者:目标不变,由引擎提交时续编号。
             child_transfers.push(if reserved_targets.insert(child_target) {
@@ -467,10 +471,10 @@ async fn expand_transfer_conflict_merges(
         }
     }
 
-    let new_conflicts = check_transfer_conflicts(&child_transfers).await?;
+    let mut child_conflicts = check_transfer_conflicts(&child_transfers).await?;
     transfers.extend(child_transfers);
-    conflicts.extend(new_conflicts);
-    Ok((transfers, conflicts))
+    child_conflicts.extend(conflicts);
+    Ok((transfers, child_conflicts))
 }
 
 /// 只有还没定策略（`Fail`）的传输需要问用户；带着 `KeepBoth` 等策略入场的
@@ -824,6 +828,57 @@ mod merge_expansion_tests {
         assert_eq!(
             file_conflict.source_metadata.len,
             "source content".len() as u64
+        );
+    }
+
+    #[tokio::test]
+    async fn merged_children_are_asked_by_name_before_the_remaining_conflicts() {
+        let workspace = tempfile::tempdir().unwrap();
+        let source = workspace.path().join("source");
+        let target = workspace.path().join("target");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        // 建的顺序和名字顺序相反：tmpfs 读出来就是倒着的。
+        for name in ["第10集.txt", "第2集.txt", "b.txt", "a.txt"] {
+            std::fs::write(source.join(name), b"source").unwrap();
+            std::fs::write(target.join(name), b"target").unwrap();
+        }
+        let remaining = TransferConflictItem {
+            source: workspace.path().join("other/z.txt"),
+            target: workspace.path().join("elsewhere/z.txt"),
+            source_metadata: file_core::TransferConflictMetadata {
+                is_directory: false,
+                len: 1,
+                modified: None,
+            },
+            target_metadata: file_core::TransferConflictMetadata {
+                is_directory: false,
+                len: 1,
+                modified: None,
+            },
+        };
+
+        let (_, conflicts) = expand_transfer_conflict_merges(
+            vec![(source.clone(), target.clone())],
+            Vec::new(),
+            vec![remaining.clone()],
+        )
+        .await
+        .unwrap();
+
+        let asked = conflicts
+            .iter()
+            .map(|conflict| conflict.source.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            asked,
+            [
+                source.join("a.txt"),
+                source.join("b.txt"),
+                source.join("第2集.txt"),
+                source.join("第10集.txt"),
+                remaining.source,
+            ]
         );
     }
 }

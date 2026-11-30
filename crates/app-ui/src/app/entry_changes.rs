@@ -11,7 +11,7 @@ use iced::Task;
 use super::FileBrowser;
 use crate::model::{
     display_entries_in_discovery_order, BrowserPane, BrowserPaneId, BrowserTab, ContextMenuState,
-    DirectoryEntrySnapshot, ExpandedDirectory, ExpandedDirectoryStatus, Message,
+    DirectoryEntrySnapshot, ExpandedDirectoryStatus, Message,
 };
 
 /// 目录条目增量应用唯一入口：watcher 事件与文件操作事件都汇入这里。
@@ -366,11 +366,7 @@ fn place_in_expanded_directory(
         tab.queue_changes_during_scan(directory, scan_generation, changes);
         return Some(Placement::Queued);
     }
-    apply_changes_to_expanded(
-        tab.expanded_directories.get_mut(directory)?,
-        changes,
-        sort_options,
-    )
+    apply_to_expanded_directory(tab, directory, changes, sort_options)
 }
 
 /// 当前目录扫描落地后，把它进行期间排队的变化按到达顺序重放到结果上。
@@ -401,35 +397,37 @@ fn apply_to_current_directory(
         return Some(Placement::Unchanged);
     }
     let display = DirectoryEntrySnapshot::from(display_entries_in_discovery_order(discovery));
-    // 被移走的源路径不能继续留在选中集合或锚点上。
-    for path in removed_paths {
-        tab.selected_paths.remove(path);
-        if tab.selected.as_ref() == Some(path) {
-            tab.selected = None;
-        }
-        if tab.selection_anchor.as_ref() == Some(path) {
-            tab.selection_anchor = None;
-        }
-    }
     let child_count = display.len();
     tab.entries = display;
+    forget_removed_paths(tab, removed_paths);
     Some(Placement::Applied { child_count })
 }
 
-/// 展开目录的扫描落地后同样用它重放排队的变化。
-pub(super) fn apply_changes_to_expanded(
-    expanded: &mut ExpandedDirectory,
+/// 展开目录（多栏的父栏、侧栏树、图标展开）的列表；扫描落地后也用它重放排队的变化。
+pub(super) fn apply_to_expanded_directory(
+    tab: &mut BrowserTab,
+    directory: &Path,
     changes: &[ResolvedEntryChange],
     sort_options: &file_core::ScanOptions,
 ) -> Option<Placement> {
+    let expanded = tab.expanded_directories.get_mut(directory)?;
     let discovery = expanded.directory_discovery.as_mut()?;
     if !apply_changes_to_discovery(discovery, changes, sort_options) {
         return Some(Placement::Unchanged);
     }
     expanded.entries = display_entries_in_discovery_order(discovery).into();
-    Some(Placement::Applied {
-        child_count: expanded.entries.len(),
-    })
+    let child_count = expanded.entries.len();
+    forget_removed_paths(tab, &removed_paths(changes));
+    Some(Placement::Applied { child_count })
+}
+
+/// 列表上没了的路径（删掉的、改名前的旧名）带走它们在标签里的一切：选择、锚点、多栏链（面包屑）、
+/// 它下面的展开目录。和自己的移动任务完成时（`migrate_completed_paths`）同一个收拾函数。列表要先
+/// 更新：收拾时列表里还有这些路径，会当成整棵树作废。
+fn forget_removed_paths(tab: &mut BrowserTab, removed_paths: &[PathBuf]) {
+    for path in removed_paths {
+        tab.discard_unavailable_directory_subtree(path);
+    }
 }
 
 /// 把一批变更原地应用到单个 discovery：增删改 `entries` 后整体重算 order，
@@ -505,5 +503,7 @@ fn remove_discovered_entry(discovery: &mut DirectoryDiscovery, path: &Path) -> b
     }
 }
 
+#[cfg(test)]
+mod departed_tests;
 #[cfg(test)]
 mod tests;

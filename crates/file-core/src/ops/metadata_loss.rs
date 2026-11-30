@@ -56,13 +56,8 @@ impl MetadataLossSummary {
     /// 复制,不在其下的路径原样保留。
     pub(crate) fn rebased(mut self, staged_root: &Path, final_root: &Path) -> Self {
         for sample in &mut self.samples {
-            if let Ok(relative) = sample.path.strip_prefix(staged_root) {
-                sample.path = if relative.as_os_str().is_empty() {
-                    final_root.to_path_buf()
-                } else {
-                    final_root.join(relative)
-                };
-            }
+            sample.path =
+                super::rebased_path(std::mem::take(&mut sample.path), staged_root, final_root);
         }
         self
     }

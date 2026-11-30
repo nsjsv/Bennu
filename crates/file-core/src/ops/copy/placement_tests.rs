@@ -38,16 +38,18 @@ async fn a_copied_tree_leaves_no_part_files() {
     assert_eq!(std::fs::read(target.join("nested/b.txt")).unwrap(), b"b");
 }
 
-/// 写好的 `.part` 改名时正式名被别人占了：报冲突，`.part` 和别人的都留着。
+/// 写好的 `.part` 改名时正式名被别人占了：报冲突（说的是源和正式名），`.part` 和别人的都留着。
 #[tokio::test]
 async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
     let directory = tempdir().unwrap();
+    let source = directory.path().join("source.txt");
     let part = directory.path().join("file.txt.part");
     let taken = directory.path().join("file.txt");
     std::fs::write(&part, b"new").unwrap();
     std::fs::write(&taken, b"theirs").unwrap();
 
     let error = publish(
+        &source,
         &part,
         taken.clone(),
         EntryNameKind::File,
@@ -56,13 +58,18 @@ async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
     .await
     .unwrap_err();
 
-    assert!(
-        matches!(error, FileError::Copy { ref source, .. } if source.kind() == io::ErrorKind::AlreadyExists)
-    );
+    assert!(matches!(
+        error,
+        FileError::Copy { ref from, ref to, ref source }
+            if source.kind() == io::ErrorKind::AlreadyExists
+                && from.ends_with("source.txt")
+                && *to == taken
+    ));
     assert_eq!(std::fs::read(&part).unwrap(), b"new");
     assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
 
     let kept_both = publish(
+        &source,
         &part,
         taken.clone(),
         EntryNameKind::File,
@@ -72,6 +79,86 @@ async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
     .unwrap();
     assert_eq!(kept_both, directory.path().join("file 2.txt"));
     assert_eq!(std::fs::read(kept_both).unwrap(), b"new");
+}
+
+/// 写 `.part` 失败：错误说的是源和正式名，不出现 `.part`。
+#[tokio::test]
+async fn a_failed_write_names_the_target_not_its_part_file() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("report.txt");
+    std::fs::write(&source, b"report").unwrap();
+    // 目标所在的“文件夹”其实是个文件：`.part` 建不出来（root 也一样）。
+    std::fs::write(directory.path().join("blocker"), b"").unwrap();
+    let target = directory.path().join("blocker/report.txt");
+    let source_object = inspect_transfer_source(&source).await.unwrap();
+    let mut controls = FileOperationControls::running(CancellationToken::new());
+
+    let error = write_part(
+        &source,
+        &target,
+        &source_object,
+        &mut Placement {
+            controls: &mut controls,
+            progress: None,
+            strategy_engine: None,
+            source_after: SourceAfterPlacement::Keep,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(error, FileError::Copy { ref from, ref to, .. } if *from == source && *to == target),
+        "{error:?}"
+    );
+    assert!(!error.to_string().contains(".part"), "{error}");
+}
+
+/// 替换牵涉目录时整棵新内容先放在 `名字.part`：里面出错报到正式位置。
+#[test]
+fn errors_inside_a_staged_tree_name_the_final_place() {
+    let staged = Path::new("/target/photos.part");
+    let final_path = Path::new("/target/photos");
+
+    let copy = reported_at_final_name(
+        copy_error(
+            Path::new("/source/photos/day1/a.jpg"),
+            Path::new("/target/photos.part/day1/a.jpg"),
+            io::Error::other("disk full"),
+        ),
+        staged,
+        final_path,
+    );
+    assert!(matches!(
+        copy,
+        FileError::Copy { ref from, ref to, .. }
+            if from == Path::new("/source/photos/day1/a.jpg")
+                && to == Path::new("/target/photos/day1/a.jpg")
+    ));
+
+    let times = reported_at_final_name(
+        FileError::PreserveTimes {
+            path: staged.to_path_buf(),
+            source: io::Error::other("read-only"),
+        },
+        staged,
+        final_path,
+    );
+    assert!(matches!(times, FileError::PreserveTimes { ref path, .. } if path == final_path));
+
+    // 不在暂存位置下的路径不动（源那一头、别的目录）。
+    let elsewhere = reported_at_final_name(
+        FileError::Metadata {
+            path: PathBuf::from("/target/photos.part.old"),
+            source: io::Error::other("gone"),
+        },
+        staged,
+        final_path,
+    );
+    assert!(matches!(
+        elsewhere,
+        FileError::Metadata { ref path, .. } if path == Path::new("/target/photos.part.old")
+    ));
 }
 
 /// 取消在写文件时到：写了一截的 `.part` 留着，正式名不出现。

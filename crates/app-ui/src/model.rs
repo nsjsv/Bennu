@@ -970,6 +970,11 @@ impl TransferConflictState {
     pub(crate) fn current_conflict(&self) -> Option<&TransferConflictItem> {
         self.conflicts.get(self.current_index)
     }
+
+    /// 还没答的冲突（当前这个起）：前面的已经按回答标在传输上，不能再问、再合并。
+    pub(crate) fn pending_conflicts(&self) -> &[TransferConflictItem] {
+        self.conflicts.get(self.current_index..).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -5,14 +5,14 @@ use std::borrow::Borrow;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, Column, PickList, Row, Space};
+use iced::widget::{button, column, container, row, Column, Row, Space};
 use iced::{Alignment, Element, Length, Padding, Theme};
 
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{
     destructive_button_style, icon_button, on_escape, progress_bar, segmented_choice, switch,
-    text_field, SegmentedChoice,
+    text_field, Dropdown, SegmentedChoice,
 };
 use bennu_theme::icons::{rotated_chevron_right_view, themed_icon, IconSymbol, IconTone};
 use bennu_theme::metrics::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y};
@@ -105,7 +105,7 @@ pub(in crate::view) fn wide_control_row<'a>(
 pub(in crate::view) fn dropdown_row<'a, T, L, V>(
     title: String,
     note: Option<RowNote>,
-    dropdown: PickList<'a, T, L, V, Message>,
+    dropdown: Dropdown<'a, T, L, V, Message>,
 ) -> SettingsRow<'a>
 where
     T: ToString + PartialEq + Clone + 'a,

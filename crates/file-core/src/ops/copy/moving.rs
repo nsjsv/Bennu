@@ -108,7 +108,7 @@ async fn replace_by_renaming(from: &Path, to: &Path) -> Result<Renamed, FileErro
     let backup = first_available_entry_path(&backup_path(to), EntryNameKind::Directory).await?;
     rename_without_replacing(to, &backup)
         .await
-        .map_err(|error| move_error(to, &backup, error.into_io_error()))?;
+        .map_err(|error| move_error(from, to, error.into_io_error()))?;
     match rename_without_replacing(from, to).await {
         Ok(()) => {}
         Err(error) => {

@@ -12,12 +12,13 @@ use iced::advanced::text::{self, highlighter::PlainText};
 use iced::advanced::widget;
 use iced::alignment;
 use iced::overlay::menu;
+use iced::widget::pick_list;
 use iced::widget::text::LineHeight;
 use iced::widget::text_editor::{self, TextEditor};
 use iced::widget::text_input::{self, TextInput};
-use iced::widget::{pick_list, PickList};
 use iced::{Background, Border, Color, Element, Length, Padding, Pixels, Shadow, Theme, Vector};
 
+use super::dropdown::Dropdown;
 use super::foreground_tint;
 use super::primary_selection::{
     PrimarySelection, SelectionSource, TextEditorSelection, TextInputSelection,
@@ -233,18 +234,20 @@ pub fn dropdown<'a, T, L, V, Message>(
     options: L,
     selected: Option<V>,
     on_select: impl Fn(T) -> Message + 'a,
-) -> PickList<'a, T, L, V, Message>
+) -> Dropdown<'a, T, L, V, Message>
 where
     T: ToString + PartialEq + Clone + 'a,
     L: Borrow<[T]> + 'a,
     V: Borrow<T> + 'a,
     Message: Clone,
 {
-    pick_list(options, selected, on_select)
-        .text_line_height(LineHeight::Absolute(Pixels(CONTROL_LINE_HEIGHT)))
-        .padding([CONTROL_PADDING_Y, FIELD_PADDING_X + 2.0])
-        .style(dropdown_style)
-        .menu_style(dropdown_menu_style)
+    Dropdown::new(
+        pick_list(options, selected, on_select)
+            .text_line_height(LineHeight::Absolute(Pixels(CONTROL_LINE_HEIGHT)))
+            .padding([CONTROL_PADDING_Y, FIELD_PADDING_X + 2.0])
+            .style(dropdown_style)
+            .menu_style(dropdown_menu_style),
+    )
 }
 
 /// 输入框和按钮必须一眼分得开：按钮是实心淡灰块，输入框是更淡的底 + 一圈细边框，

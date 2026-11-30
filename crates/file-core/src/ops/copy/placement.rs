@@ -126,7 +126,7 @@ async fn place_fresh(
     match &source_object.kind {
         TransferSourceKind::RegularFile => {
             let (part, lost) = write_part(from, &to, source_object, placement).await?;
-            let to = publish(&part, to, kind, conflict_strategy).await?;
+            let to = publish(from, &part, to, kind, conflict_strategy).await?;
             remove_placed_source(from, &to, source_object, placement.source_after).await?;
             Ok(single_entry(to, lost))
         }
@@ -184,12 +184,11 @@ async fn place_replacing(
     if !source_object.metadata.is_dir() && !target_metadata.is_dir() {
         let lost = match &source_object.kind {
             TransferSourceKind::RegularFile => {
-                write_part_at(from, &part, source_object, placement).await?
+                write_part_at(from, &part, source_object, placement).await
             }
-            _ => {
-                copy_symbolic_link_to_target(from, &part, source_object, placement.controls).await?
-            }
-        };
+            _ => copy_symbolic_link_to_target(from, &part, source_object, placement.controls).await,
+        }
+        .map_err(|error| reported_at_final_name(error, &part, &to))?;
         fs::rename(&part, &to)
             .await
             .map_err(|source| copy_error(from, &to, source))?;
@@ -198,17 +197,14 @@ async fn place_replacing(
     }
     let placed = place_fresh(
         from,
-        part,
+        part.clone(),
         source_object,
         TransferConflictStrategy::Fail,
         placement,
     )
-    .await?;
-    let part = placed
-        .target
-        .clone()
-        .expect("a fresh placement always has a target");
-    swap_in(&part, &to).await?;
+    .await
+    .map_err(|error| reported_at_final_name(error, &part, &to))?;
+    swap_in(from, &part, &to).await?;
     Ok(CopiedTarget {
         target: Some(to.clone()),
         metadata_loss: placed.metadata_loss.rebased(&part, &to),
@@ -216,15 +212,16 @@ async fn place_replacing(
 }
 
 /// 新的已经完整放在 `part`：旧的挪成同目录下的隐藏备份，新的改成正式名，再删备份。
-/// 新的改不过去时把旧的挪回来，两样都还在。
-async fn swap_in(part: &Path, to: &Path) -> Result<(), FileError> {
+/// 新的改不过去时把旧的挪回来，两样都还在。换不进去时报的是“复制 `from` 到 `to`”，不报中间的临时名；
+/// 只有删备份失败时报备份：它留在盘上要用户处理。
+async fn swap_in(from: &Path, part: &Path, to: &Path) -> Result<(), FileError> {
     let backup = first_available_entry_path(&backup_path(to), EntryNameKind::Directory).await?;
     rename_without_replacing(to, &backup)
         .await
-        .map_err(|error| move_error(to, &backup, error.into_io_error()))?;
+        .map_err(|error| copy_error(from, to, error.into_io_error()))?;
     if let Err(error) = rename_without_replacing(part, to).await {
         let _ = rename_without_replacing(&backup, to).await;
-        return Err(move_error(part, to, error.into_io_error()));
+        return Err(copy_error(from, to, error.into_io_error()));
     }
     let backup_metadata =
         fs::symlink_metadata(&backup)
@@ -534,7 +531,8 @@ async fn write_part(
             {
                 part = first_available_entry_path(&part, EntryNameKind::File).await?;
             }
-            written => return written.map(|lost| (part, lost)),
+            Err(error) => return Err(reported_at_final_name(error, &part, to)),
+            Ok(lost) => return Ok((part, lost)),
         }
     }
 }
@@ -582,6 +580,7 @@ async fn write_part_at(
 
 /// `.part` 改成正式名，绝不覆盖；定名之后有人抢先用了这个名字时，「保留两者」换下一个。
 async fn publish(
+    from: &Path,
     part: &Path,
     mut to: PathBuf,
     kind: EntryNameKind,
@@ -595,7 +594,7 @@ async fn publish(
             {
                 to = first_available_entry_path(&to, kind).await?;
             }
-            Err(error) => return Err(copy_error(part, &to, error.into_io_error())),
+            Err(error) => return Err(copy_error(from, &to, error.into_io_error())),
         }
     }
 }
@@ -687,6 +686,43 @@ fn single_entry(target: PathBuf, lost: BTreeSet<MetadataKind>) -> CopiedTarget {
     CopiedTarget {
         target: Some(target),
         metadata_loss,
+    }
+}
+
+/// 临时名（文件的 `.part`、替换目录时整棵新内容所在的 `.part`）只是放的过程：一项放失败时报用户要的
+/// 位置，里面的子项按同样换算。放的过程中带目标路径的错误都在这里列着，其余的不带目标路径。
+fn reported_at_final_name(error: FileError, staged: &Path, final_path: &Path) -> FileError {
+    let rebased = |path: PathBuf| super::super::rebased_path(path, staged, final_path);
+    match error {
+        FileError::Copy { from, to, source } => FileError::Copy {
+            from,
+            to: rebased(to),
+            source,
+        },
+        FileError::Move { from, to, source } => FileError::Move {
+            from,
+            to: rebased(to),
+            source,
+        },
+        FileError::PreserveTimes { path, source } => FileError::PreserveTimes {
+            path: rebased(path),
+            source,
+        },
+        FileError::Metadata { path, source } => FileError::Metadata {
+            path: rebased(path),
+            source,
+        },
+        FileError::InvalidInput { path, message } => FileError::InvalidInput {
+            path: rebased(path),
+            message,
+        },
+        FileError::EntryNameCandidatesExhausted { directory, base } => {
+            FileError::EntryNameCandidatesExhausted {
+                directory: rebased(directory),
+                base,
+            }
+        }
+        other => other,
     }
 }
 

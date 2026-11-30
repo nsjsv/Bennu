@@ -103,10 +103,18 @@ fn conflict_title(conflict: &TransferConflictItem) -> String {
         .or_else(|| conflict.source.file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "item".to_owned());
-    tr!(
-        "This folder already contains a file named \"%1\".",
-        format_middle_ellipsized_text(&file_name, TRANSFER_CONFLICT_NAME_MAX_CHARS)
-    )
+    let file_name = format_middle_ellipsized_text(&file_name, TRANSFER_CONFLICT_NAME_MAX_CHARS);
+    if conflict.target_metadata.is_directory {
+        tr!(
+            "This folder already contains a folder named \"%1\".",
+            file_name
+        )
+    } else {
+        tr!(
+            "This folder already contains a file named \"%1\".",
+            file_name
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -122,7 +130,7 @@ fn conflict_file_section<'a>(
     thumbnail_cache: &'a ThumbnailCache,
 ) -> Element<'a, Message> {
     column![
-        readable_text(conflict_section_title(section_kind, path))
+        readable_text(conflict_section_title(section_kind, metadata, path))
             .size(HEADING_SIZE)
             .font(BOLD),
         row![
@@ -142,7 +150,11 @@ fn conflict_file_section<'a>(
     .into()
 }
 
-fn conflict_section_title(section_kind: ConflictFileSectionKind, path: &Path) -> String {
+fn conflict_section_title(
+    section_kind: ConflictFileSectionKind,
+    metadata: &TransferConflictMetadata,
+    path: &Path,
+) -> String {
     let directory = path
         .parent()
         .and_then(Path::file_name)
@@ -150,11 +162,15 @@ fn conflict_section_title(section_kind: ConflictFileSectionKind, path: &Path) ->
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
     let directory = format_middle_ellipsized_text(&directory, TRANSFER_CONFLICT_PATH_MAX_CHARS);
 
-    match section_kind {
-        ConflictFileSectionKind::Existing => {
+    match (section_kind, metadata.is_directory) {
+        (ConflictFileSectionKind::Existing, false) => {
             tr!("Replace the existing file in \"%1\"", directory)
         }
-        ConflictFileSectionKind::Incoming => tr!("Use the following file?"),
+        (ConflictFileSectionKind::Existing, true) => {
+            tr!("Replace the existing folder in \"%1\"", directory)
+        }
+        (ConflictFileSectionKind::Incoming, false) => tr!("Use the following file?"),
+        (ConflictFileSectionKind::Incoming, true) => tr!("Use the following folder?"),
     }
 }
 

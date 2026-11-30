@@ -781,7 +781,8 @@ impl BrowserTab {
         cancel_and_clear_expanded_directories(&mut self.expanded_directories);
     }
 
-    fn discard_unavailable_directory_subtree(&mut self, unavailable_directory: &Path) {
+    /// `unavailable_directory` 也可以是文件：没了的路径（删掉、移走、改名前的旧名）都从这里收拾。
+    pub(crate) fn discard_unavailable_directory_subtree(&mut self, unavailable_directory: &Path) {
         if self
             .entries
             .iter()

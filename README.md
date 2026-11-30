@@ -36,13 +36,17 @@ Developed and tested mainly on Wayland.
 
 ## Features
 
-- **Multi-column browsing, with a familiar list view too.** Expand directories column by column along the hierarchy, or switch to a list view better suited for scanning and sorting. Tabs and split panes let you work with multiple locations at once.
-- **You decide the search scope.** Search the current directory recursively, your Home, or all indexed locations, and add custom indexed directories in Settings. When the background service is unavailable, current-directory search still falls back to a local scan.
-- **Take a peek instead of opening another app.** Preview text, Markdown, directory trees, archives, PDF, Office documents, images (including AVIF), audio, and video. Some formats need optional dependencies.
-- **Blends into the Linux desktop instead of reinventing it.** Supports GTK bookmarks, UDisks2 storage devices, SMB / WebDAV / SFTP network locations, desktop themes, default apps, and terminal invocation.
-- **Everyday details are yours to tune.** Hidden files, startup location, session restore, language, terminal, GPU preference, file checksums, and keyboard shortcuts are all adjustable in Settings. The properties window supports directory statistics and permission changes.
+- **Multi-column browsing, with a familiar list view too.** Expand directories column by column along the hierarchy, or switch to a list view better suited for scanning and sorting. Tabs and split panes let you work with multiple locations at once. A dock on the right holds info, tasks, quick actions, a folder tree, and a built-in terminal.
+- **You decide the search scope.** Search the current directory recursively, your Home, or all indexed locations, add custom indexed directories in Settings, and filter by tag, type, or size. Indexing runs at the lowest priority in the background. When the background service is unavailable, current-directory search still falls back to a local scan.
+- **Take a peek instead of opening another app.** Preview text, Markdown, directory trees, archives, PDF, Office documents, images (including AVIF, HEIC, JPEG XL, and camera raw), audio, and video, with adjustable playback speed. Some formats need optional dependencies.
+- **Safe with files you don't trust.** Images and similar files are decoded in a separate, locked-down process; external tools such as ffmpeg, poppler, LibreOffice, 7z, and git only reach the files they work on and can't go online.
+- **Copying and moving you can rely on.** Tasks run side by side, write to a temporary file and rename it at the end, and stop before starting when the target disk is too full. Pause, cancel, or retry failed ones; closing the window lets them finish in the background and notifies you.
+- **Tags and Git status.** Give files and folders colored tags and find them by tag in the sidebar; inside a Git repository, status shows right next to file names. Folders can also get a color, an emblem, and a cover picture.
+- **Everything from the keyboard.** Shortcuts are configurable, Vim keys are supported, F1 lists every shortcut, and typing a name (pinyin initials too) jumps to it. Alt+Space opens the super box; custom actions and Dolphin service menus go into the context menu, and rules can run them on new files automatically.
+- **Blends into the Linux desktop instead of reinventing it.** Supports GTK bookmarks, UDisks2 storage devices (including unlocking encrypted drives), SMB / WebDAV / SFTP / FTP / NFS network locations and local network browsing, opening folders as administrator, desktop themes, default apps, and terminal invocation, and can take over the system file chooser.
+- **Everyday details are yours to tune.** Hidden files, startup location, session restore, language, interface text size, terminal, GPU preference, file checksums, and keyboard shortcuts are all adjustable in Settings. The properties window supports directory statistics and permission changes.
 
-Also included: trash, batch rename, compression and extraction, drag and drop, multi-target file properties, and other everyday operations.
+Also included: trash, batch rename, compression and extraction, image, audio and video conversion, smart folders, finding large and duplicate files, drag and drop (including images, text, and links dragged in from a browser), LocalSend transfers with your phone, multi-target file properties, and other everyday operations.
 
 ## Installation
 
@@ -63,7 +67,7 @@ paru -S bennu-bin
 Download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) (Ubuntu 24.04+, Debian 13+):
 
 ```bash
-sudo apt install ./bennu_0.2.6-1_amd64.deb
+sudo apt install ./bennu_*_amd64.deb
 ```
 
 ### Fedora / openSUSE
@@ -71,7 +75,7 @@ sudo apt install ./bennu_0.2.6-1_amd64.deb
 Download the `.rpm` from [Releases](https://github.com/nsjsv/Bennu/releases):
 
 ```bash
-sudo dnf install ./bennu-0.2.6-1.*.rpm
+sudo dnf install ./bennu-*.rpm
 ```
 
 For other distributions, check [Releases](https://github.com/nsjsv/Bennu/releases) first. If the prebuilt packages don't work for you, build from source below.
@@ -108,6 +112,7 @@ bennu
 | `bennu ~/Downloads ~/Documents`| Opens multiple locations as tabs in one pane, in order|
 | `bennu report.pdf notes.txt`| Opens each file's folder and selects it|
 | `bennu --new-window .`| Opens a separate window, whatever the launch behavior setting says|
+| `bennu --box`| Opens the super box (in the running window if Bennu is already open)|
 
 If the app is already running, invoking the command again reuses the existing instance: without paths it focuses the main window; with paths it reuses existing tabs and only adds missing directories — other tabs and columns are never cleared.
 
@@ -128,6 +133,7 @@ More tutorials live in `docs/`:
 - [Niri floating windows](docs/niri.md): open the file chooser as a floating window (the app's own windows already float)
 - [Custom actions](docs/actions.md) (in Chinese): chain conversion, compression, copying, moving and commands into your own context menu entries with shortcuts
 - [Super box](docs/super-box.md) (in Chinese): Alt+Space finds features, actions and settings, goes to paths and makes new files from the keyboard
+- [File chooser](docs/filechooser-portal.md) (in Chinese): make the open / save dialogs of browsers, Flatpak apps and others use Bennu's window
 
 ## Building from source
 
@@ -138,44 +144,45 @@ sudo pacman -S --needed base-devel git rust cargo pkgconf \
   acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland wl-clipboard xdg-utils
 ```
 
-Clone the repository and run:
+Clone the repository, build, and run:
 
 ```bash
 git clone https://github.com/nsjsv/Bennu.git
 cd Bennu
-cargo run --locked -p app-ui
-```
-
-Build release binaries for the app and the search daemon:
-
-```bash
-cargo build --release --locked -p app-ui -p file-search-daemon
+cargo build --release --locked -p app-ui -p file-search-daemon -p bennu-confine
+cargo build --release --locked -p bennu-decoder
 ./target/release/app-ui
 ```
+
+`bennu-decoder` needs its own command: built together with `app-ui`, it would make `app-ui` link a set of extra image decoders. It and `bennu-confine` must sit in the same directory as `app-ui` (or in `/usr/lib/bennu/`), otherwise image previews and external tools such as ffmpeg and poppler don't work.
 
 When built from source, the app binary is named `app-ui` and the search daemon is `bennu-searchd`. These commands do not install the systemd user unit or the branded D-Bus service; without a compatible search service on the system, indexed search is unavailable, but current-directory search still falls back to a local scan.
 
 **Optional preview, archive, and desktop-integration dependencies**
 
 ```bash
-sudo pacman -S --needed 7zip ffmpeg ffmpegthumbnailer libreoffice-fresh poppler \
-  gvfs gvfs-afc gvfs-gphoto2 gvfs-mtp gvfs-smb libsecret udisks2
+sudo pacman -S --needed 7zip ffmpeg ffmpegthumbnailer git libreoffice-fresh poppler \
+  gvfs gvfs-afc gvfs-dnssd gvfs-gphoto2 gvfs-mtp gvfs-nfs gvfs-smb gvfs-wsdd libsecret udisks2
 ```
 
 | Capability| Dependency|
 | - | - |
-| Audio and video preview, media metadata|`ffmpeg`; `ffmpegthumbnailer` for video thumbnails|
+| Audio and video preview, media metadata, HEIC / JPEG XL and similar images|`ffmpeg`; `ffmpegthumbnailer` for video thumbnails|
 | PDF preview| Poppler (`pdfinfo`, `pdftoppm`)|
 | Office document preview| LibreOffice and Poppler|
 | `.zip` / `.7z` creation, plus `.zip` / `.7z` / `.rar` preview, browsing, and extraction | `7z`, `7zz`, or `7za` (Arch package: `7zip`)|
 | `.tar` / `.tar.gz` / `.tar.xz` / `.tar.zst` / `.tar.bz2` | GNU `tar` and `gzip` (preinstalled on most distributions); `xz`, `zstd`, `bzip2` for those formats |
-| SFTP, WebDAV|`gvfs`|
+| Git status|`git`|
+| SFTP, FTP, opening folders as administrator|`gvfs`|
+| WebDAV|`gvfs-dnssd` (Arch ships the WebDAV backend in it)|
 | SMB|`gvfs-smb`|
+| NFS|`gvfs-nfs`|
+| Local network browsing|`gvfs-smb` (Windows shares), `gvfs-wsdd` (WS-Discovery), `gvfs-dnssd` (mDNS)|
 | Android / MTP devices|`gvfs-mtp`|
 | Digital cameras|`gvfs-gphoto2`|
 | Apple / AFC devices|`gvfs-afc`|
 | Saving network passwords|`secret-tool` provided by `libsecret`|
-| Storage device discovery, mounting, safe removal|`udisks2`|
+| Storage device discovery, mounting, unlocking encrypted drives, safe removal|`udisks2`|
 
 A missing optional dependency only affects the matching capability. AVIF is supported by the built-in image decoder, which uses `dav1d` at build and run time; very large JPEGs are decoded row by row with the system `libjpeg-turbo` when zoomed in.
 

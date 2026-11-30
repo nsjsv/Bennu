@@ -36,13 +36,17 @@
 
 ## 功能亮点
 
-- **多栏浏览，也保留熟悉的列表视图。** 沿目录层级逐栏展开，或切换到更适合扫描和排序的列表视图。标签页与分屏面板可以同时处理多个位置。
-- **搜索范围由你决定。** 可以递归搜索当前目录、Home 或所有已索引位置，也可以在设置中加入自定义索引目录。后台服务不可用时，当前目录搜索仍会回退到本地扫描。
-- **先看一眼，不必每次都打开应用。** 可预览文本、Markdown、目录树、压缩包、PDF、Office 文档、图片（含 AVIF）、音频和视频。部分格式需要安装可选依赖。
-- **融入 Linux 桌面，而不是另起一套。** 支持 GTK 书签、UDisks2 存储设备、SMB / WebDAV / SFTP 网络位置、桌面主题、默认应用与终端调用。
-- **常用细节可以自己定。** 隐藏文件、启动位置、会话恢复、语言、终端、GPU 偏好、文件校验和快捷键都可以在设置中调整。属性窗口支持目录统计和权限修改。
+- **多栏浏览，也保留熟悉的列表视图。** 沿目录层级逐栏展开，或切换到更适合扫描和排序的列表视图。标签页与分屏面板可以同时处理多个位置。右侧停靠栏放着信息、任务、快捷操作、文件夹树和内置终端。
+- **搜索范围由你决定。** 可以递归搜索当前目录、Home 或所有已索引位置，也可以在设置中加入自定义索引目录，还能按标签、类型、大小筛选。索引在后台以最低优先级运行。后台服务不可用时，当前目录搜索仍会回退到本地扫描。
+- **先看一眼，不必每次都打开应用。** 可预览文本、Markdown、目录树、压缩包、PDF、Office 文档、图片（含 AVIF、HEIC、JPEG XL、相机 RAW）、音频和视频，音视频可以调倍速。部分格式需要安装可选依赖。
+- **打开陌生文件也放心。** 图片等文件在一个锁死的独立进程里解码；ffmpeg、poppler、LibreOffice、7z、git 这些外部工具只能碰到要处理的文件，也不能联网。
+- **复制移动靠得住。** 多个任务同时跑，先写临时文件再改名，目标盘空间不够时开始前就停下。任务可以暂停、取消、失败后重试；关掉窗口也会在后台做完再通知你。
+- **标签和 Git 状态。** 给文件和文件夹打带颜色的标签，在侧栏按标签找；Git 仓库里文件名旁边直接显示状态。文件夹还能设颜色、标记和封面图。
+- **键盘就能做完。** 快捷键可改，支持 Vim 按键，F1 列出全部快捷键，输入名字（含拼音首字母）直接跳过去。Alt+Space 打开超级输入框；自定义动作和 Dolphin 服务菜单会进右键菜单，规则能在新文件出现时自动执行。
+- **融入 Linux 桌面，而不是另起一套。** 支持 GTK 书签、UDisks2 存储设备（含解锁加密盘）、SMB / WebDAV / SFTP / FTP / NFS 网络位置与局域网浏览、以管理员身份打开文件夹、桌面主题、默认应用与终端调用，还能接管系统的文件选择框。
+- **常用细节可以自己定。** 隐藏文件、启动位置、会话恢复、语言、界面字号、终端、GPU 偏好、文件校验和快捷键都可以在设置中调整。属性窗口支持目录统计和权限修改。
 
-此外还支持回收站、批量重命名、压缩与解压、拖放，以及多目标文件属性等日常操作。
+此外还支持回收站、批量重命名、压缩与解压、图片和音视频格式转换、智能文件夹、找大文件和重复文件、拖放（包括从浏览器拖进来的图片、文字和链接）、LocalSend 与手机互传，以及多目标文件属性等日常操作。
 
 ## 安装
 
@@ -63,7 +67,7 @@ paru -S bennu-bin
 从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.deb` 安装（兼容 Ubuntu 24.04+、Debian 13+）：
 
 ```bash
-sudo apt install ./bennu_0.2.6-1_amd64.deb
+sudo apt install ./bennu_*_amd64.deb
 ```
 
 ### Fedora / openSUSE
@@ -71,7 +75,7 @@ sudo apt install ./bennu_0.2.6-1_amd64.deb
 从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.rpm` 安装：
 
 ```bash
-sudo dnf install ./bennu-0.2.6-1.*.rpm
+sudo dnf install ./bennu-*.rpm
 ```
 
 其他发行版可以先查看 [Releases](https://github.com/nsjsv/Bennu/releases)。如果预编译包无法运行，请按下文从源码构建。
@@ -108,6 +112,7 @@ bennu
 | `bennu ~/Downloads ~/Documents`| 按顺序在同一窗格中打开多个标签|
 | `bennu report.pdf notes.txt`| 打开文件所在目录并选中对应文件|
 | `bennu --new-window .`| 不管“启动行为”设置，另开一个窗口|
+| `bennu --box`| 打开超级输入框（已经开着时在现有窗口里打开）|
 
 应用已经运行时，再次执行命令会复用现有实例：不带路径时聚焦主窗口，带路径时复用已有标签并补充缺失目录，不会清空其他标签或分栏。
 
@@ -128,6 +133,7 @@ bennu --version
 - [Niri 悬浮窗口](docs/niri.md)：让文件选择器悬浮打开（应用自己的窗口已自动悬浮）
 - [自定义动作](docs/actions.md)：把转换、压缩、复制、移动、执行命令串成自己的右键菜单项，还能绑快捷键
 - [超级输入框](docs/super-box.md)：Alt+Space 打开，键盘找功能、动作、设置，跳转路径、新建文件
+- [文件选择框](docs/filechooser-portal.md)：让浏览器、Flatpak 应用等弹出的“打开 / 另存为”用 Bennu 的窗口
 
 ## 从源码构建
 
@@ -138,44 +144,45 @@ sudo pacman -S --needed base-devel git rust cargo pkgconf \
   acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland wl-clipboard xdg-utils
 ```
 
-克隆仓库并运行：
+克隆仓库，构建并运行：
 
 ```bash
 git clone https://github.com/nsjsv/Bennu.git
 cd Bennu
-cargo run --locked -p app-ui
-```
-
-构建 release 版 App 和搜索 daemon：
-
-```bash
-cargo build --release --locked -p app-ui -p file-search-daemon
+cargo build --release --locked -p app-ui -p file-search-daemon -p bennu-confine
+cargo build --release --locked -p bennu-decoder
 ./target/release/app-ui
 ```
+
+`bennu-decoder` 要单独一条命令构建：和 `app-ui` 放在同一条命令里，`app-ui` 会被多链上一批图片解码库。它和 `bennu-confine` 必须与 `app-ui` 在同一目录（或装在 `/usr/lib/bennu/`），否则图片预览和 ffmpeg、poppler 等外部工具都用不了。
 
 源码构建的 App 二进制名为 `app-ui`，搜索 daemon 为 `bennu-searchd`。这些命令不会安装 systemd user unit 或品牌 D-Bus service；如果系统中没有兼容的搜索服务，索引搜索不可用，但当前目录搜索仍可回退到本地扫描。
 
 **可选预览、压缩包与桌面集成依赖**
 
 ```bash
-sudo pacman -S --needed 7zip ffmpeg ffmpegthumbnailer libreoffice-fresh poppler \
-  gvfs gvfs-afc gvfs-gphoto2 gvfs-mtp gvfs-smb libsecret udisks2
+sudo pacman -S --needed 7zip ffmpeg ffmpegthumbnailer git libreoffice-fresh poppler \
+  gvfs gvfs-afc gvfs-dnssd gvfs-gphoto2 gvfs-mtp gvfs-nfs gvfs-smb gvfs-wsdd libsecret udisks2
 ```
 
 | 能力| 依赖|
 | - | - |
-| 音频、视频预览与元数据| `ffmpeg`；视频缩略图可使用 `ffmpegthumbnailer`|
+| 音频、视频预览与元数据，HEIC / JPEG XL 等图片| `ffmpeg`；视频缩略图可使用 `ffmpegthumbnailer`|
 | PDF 预览| Poppler（`pdfinfo`、`pdftoppm`）|
 | Office 文档预览| LibreOffice 与 Poppler|
 | `.zip` / `.7z` 创建，以及 `.zip` / `.7z` / `.rar` 预览、包内浏览和解压 | `7z`、`7zz` 或 `7za`（Arch 包名为 `7zip`）|
 | `.tar` / `.tar.gz` / `.tar.xz` / `.tar.zst` / `.tar.bz2` | GNU `tar` 与 `gzip`（多数发行版自带）；对应格式另需 `xz`、`zstd`、`bzip2`|
-| SFTP、WebDAV| `gvfs`|
+| Git 状态| `git`|
+| SFTP、FTP，以管理员身份打开文件夹| `gvfs`|
+| WebDAV| `gvfs-dnssd`（Arch 的 WebDAV 后端在这个包里）|
 | SMB|`gvfs-smb`|
+| NFS|`gvfs-nfs`|
+| 局域网浏览| `gvfs-smb`（Windows 共享）、`gvfs-wsdd`（WS-Discovery）、`gvfs-dnssd`（mDNS）|
 | Android / MTP 设备|`gvfs-mtp`|
 | 数码相机|`gvfs-gphoto2`|
 | Apple / AFC 设备|`gvfs-afc`|
 | 保存网络密码|`libsecret` 提供的 `secret-tool`|
-| 存储设备发现、挂载与安全移除| `udisks2`|
+| 存储设备发现、挂载、解锁加密盘与安全移除| `udisks2`|
 
 缺少可选依赖时，只会影响对应能力。AVIF 由内置图片解码器支持，构建和运行时使用 `dav1d`；超大 JPEG 放大查看时用系统的 `libjpeg-turbo` 逐行解码。
 

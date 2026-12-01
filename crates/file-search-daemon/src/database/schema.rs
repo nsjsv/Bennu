@@ -78,6 +78,37 @@ pub(super) const SNIPPET_SCHEMA: &str = "CREATE TABLE file_search_snippets (
         preview TEXT NOT NULL CHECK (length(preview) <= 1024)
      );";
 
+/// 可见行数由存储随写入记下：每件维护工作结束都要报这个数，53 万行的索引上数一遍要读
+/// 31 MB，文件一直在变时空闲也停不下来。三个触发器只在行的可见性真的变了时加减；写
+/// `files` 的语句都是 UPSERT/UPDATE/DELETE，不能用 REPLACE（它删掉的旧行默认不触发删除
+/// 触发器，数会漂）。每次执行都按现有行重新对齐，新库、升级、整库重建共用这一段。
+pub(super) const VISIBLE_FILE_COUNT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS visible_file_count (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        visible_files INTEGER NOT NULL
+     ) WITHOUT ROWID;
+     INSERT OR REPLACE INTO visible_file_count(singleton, visible_files)
+        SELECT 1, COUNT(*) FROM files WHERE tombstoned = 0 AND observation_state = 'observable';
+     CREATE TRIGGER IF NOT EXISTS visible_file_count_insert AFTER INSERT ON files
+        WHEN NEW.tombstoned = 0 AND NEW.observation_state = 'observable'
+     BEGIN
+        UPDATE visible_file_count SET visible_files = visible_files + 1;
+     END;
+     CREATE TRIGGER IF NOT EXISTS visible_file_count_delete AFTER DELETE ON files
+        WHEN OLD.tombstoned = 0 AND OLD.observation_state = 'observable'
+     BEGIN
+        UPDATE visible_file_count SET visible_files = visible_files - 1;
+     END;
+     CREATE TRIGGER IF NOT EXISTS visible_file_count_update
+        AFTER UPDATE OF tombstoned, observation_state ON files
+        WHEN (OLD.tombstoned = 0 AND OLD.observation_state = 'observable')
+          <> (NEW.tombstoned = 0 AND NEW.observation_state = 'observable')
+     BEGIN
+        UPDATE visible_file_count
+        SET visible_files = visible_files
+            + (NEW.tombstoned = 0 AND NEW.observation_state = 'observable')
+            - (OLD.tombstoned = 0 AND OLD.observation_state = 'observable');
+     END;";
+
 pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible_modified_name
         ON files(tombstoned, observation_state, modified_ms DESC, display_name);
      CREATE INDEX IF NOT EXISTS files_child_files
@@ -115,6 +146,7 @@ impl SearchDatabase {
         if stored_schema_version == 0 && !has_existing_search_schema {
             let transaction = self.connection.unchecked_transaction()?;
             transaction.execute_batch(BASE_SCHEMA)?;
+            transaction.execute_batch(VISIBLE_FILE_COUNT_SCHEMA)?;
             transaction.execute_batch(PATH_CONFIGURATION_SCHEMA)?;
             transaction.execute_batch(FULLTEXT_INDEX_SCHEMA)?;
             transaction.execute_batch(SNIPPET_SCHEMA)?;
@@ -190,7 +222,19 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
          WHERE type = 'table'
            AND name IN (
                'files', 'file_stage_state', 'directory_snapshots',
-               'search_data_migrations', 'file_search_fts', 'file_search_snippets'
+               'search_data_migrations', 'file_search_fts', 'file_search_snippets',
+               'visible_file_count'
+           )",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?;
+    let visible_file_count_trigger_count = connection.query_row(
+        "SELECT COUNT(*) FROM sqlite_schema
+         WHERE type = 'trigger' AND tbl_name = 'files'
+           AND name IN (
+               'visible_file_count_insert',
+               'visible_file_count_delete',
+               'visible_file_count_update'
            )",
         [],
         |row| row.get::<_, i64>(0),
@@ -255,7 +299,8 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         || fts_columns != "name,content"
         || snippet_columns != "file_rowid,preview"
         || !normalized_snippet_schema.contains("check(length(preview)<=1024)")
-        || required_table_count != 6
+        || required_table_count != 7
+        || visible_file_count_trigger_count != 3
         || path_configuration_columns != "singleton,revision,preferences"
         || search_root_mount_columns != "root_path,mount_point,device"
         || required_index_count != 7
@@ -265,7 +310,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
     {
         return Err(SearchError::InvalidDatabaseSchema {
             message: format!(
-                "schema {SCHEMA_VERSION} requires an exact durable path snapshot, root mount identities, normalized search names, tag columns, a space-tokenized contentless full-detail FTS, bounded snippets, and content cooldown stage columns"
+                "schema {SCHEMA_VERSION} requires an exact durable path snapshot, root mount identities, normalized search names, tag columns, a space-tokenized contentless full-detail FTS, bounded snippets, content cooldown stage columns, and a trigger-kept visible file count"
             ),
         });
     }

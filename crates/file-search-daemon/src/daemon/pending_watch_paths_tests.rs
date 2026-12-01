@@ -185,18 +185,49 @@ fn backoff_memory_is_bounded_and_unremembered_paths_are_not_delayed() {
     }
     assert_eq!(pending.take_due(start).len(), MAX_REMEMBERED_HANDOVERS);
 
+    // 隔开删除攒批的一秒，只看退避。
     let extra = PathBuf::from("/root/extra");
-    pending
-        .record(extra.clone(), PathChange::Removed, start)
-        .unwrap();
-    assert_eq!(pending.take_due(start), vec![extra.clone()]);
     pending
         .record(extra.clone(), PathChange::Removed, start + seconds(1))
         .unwrap();
+    assert_eq!(pending.take_due(start + seconds(1)), vec![extra.clone()]);
+    pending
+        .record(extra.clone(), PathChange::Removed, start + seconds(2))
+        .unwrap();
     assert_eq!(
-        pending.take_due(start + seconds(1)),
+        pending.take_due(start + seconds(2)),
         vec![extra],
         "a path the full memory could not take is handed over without backoff"
     );
     assert_eq!(pending.handovers.len(), MAX_REMEMBERED_HANDOVERS);
+}
+
+/// 单独一次删除马上交；紧跟着的一串删除（聊天程序接连删临时文件）攒到一秒后一起交。
+#[test]
+fn removals_close_together_are_handed_over_as_one_batch() {
+    let start = Instant::now();
+    let millis = Duration::from_millis;
+    let mut pending = paths();
+    let removed = |name: &str| PathBuf::from(format!("/root/temp/{name}"));
+
+    pending
+        .record(removed("first"), PathChange::Removed, start)
+        .unwrap();
+    assert_eq!(pending.take_due(start), vec![removed("first")]);
+
+    for (name, at) in [("second", 200), ("third", 600)] {
+        pending
+            .record(removed(name), PathChange::Removed, start + millis(at))
+            .unwrap();
+        assert!(pending.take_due(start + millis(at)).is_empty());
+    }
+    assert_eq!(pending.next_due(), Some(start + seconds(1)));
+    let mut batch = pending.take_due(start + seconds(1));
+    batch.sort();
+    assert_eq!(batch, vec![removed("second"), removed("third")]);
+
+    pending
+        .record(removed("alone"), PathChange::Removed, start + seconds(5))
+        .unwrap();
+    assert_eq!(pending.take_due(start + seconds(5)), vec![removed("alone")]);
 }

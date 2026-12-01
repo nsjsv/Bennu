@@ -18,7 +18,7 @@ use rustix::io::Errno;
 use crate::error::{SearchError, SearchResult};
 
 use super::watch_coverage::DirectoryWatchBackend;
-use super::watch_ingress::{deliver_watch_event, WatchOverflowState};
+use super::watch_ingress::{deliver_watch_event, IngressMessage, WatchOverflowState};
 use super::watched_tree::{WatchDescriptor, WatchedTree};
 
 const EVENT_BUFFER_BYTES: usize = 64 * 1024;
@@ -58,7 +58,7 @@ pub(super) struct InotifyDirectories {
 
 impl InotifyDirectories {
     pub(super) fn spawn(
-        event_sender: SyncSender<WatchEvent>,
+        event_sender: SyncSender<IngressMessage>,
         overflow_state: Arc<WatchOverflowState>,
     ) -> SearchResult<Self> {
         let setup_failed = |error: Errno| {
@@ -158,7 +158,7 @@ fn read_events(
     inotify: &OwnedFd,
     stop: &OwnedFd,
     tree: &Mutex<WatchedTree>,
-    event_sender: &SyncSender<WatchEvent>,
+    event_sender: &SyncSender<IngressMessage>,
     overflow_state: &WatchOverflowState,
 ) {
     let mut buffer = vec![MaybeUninit::<u8>::uninit(); EVENT_BUFFER_BYTES];

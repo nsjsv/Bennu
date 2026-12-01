@@ -38,6 +38,21 @@ pub(super) enum DaemonWorkRequest {
     Shutdown,
 }
 
+impl DaemonWorkRequest {
+    /// 这件工作找到的新目录有没有经过监听事件。事件带来的目录，接入线程在交出时已连同里面已有
+    /// 的子目录监听上；启动核对、溢出重查、缺口修复、超预算巡检找到的目录没有事件，做完要按快照
+    /// 补监听——它们本身就是整树或整批核对，补监听不会让小改动变贵。
+    pub(super) fn finds_directories_without_events(&self) -> bool {
+        match self {
+            Self::StartupCheck
+            | Self::DirtyRootRecovery { .. }
+            | Self::CoverageRepair { .. }
+            | Self::WatchBudgetPatrol { .. } => true,
+            Self::ChangedPaths { .. } | Self::ContentRefresh | Self::Shutdown => false,
+        }
+    }
+}
+
 /// 一件维护工作的结论。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorkOutcome {

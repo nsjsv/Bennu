@@ -319,9 +319,12 @@ impl SearchDatabase {
         plan
     }
 
+    /// 读触发器记下的数（见 `VISIBLE_FILE_COUNT_SCHEMA`），不数全表。
     pub fn indexed_file_count(&self) -> SearchResult<u64> {
-        let sql = format!("SELECT COUNT(*) FROM files f WHERE {QUERY_VISIBLE_PREDICATE}");
-        let count: i64 = self.connection.query_row(&sql, [], |row| row.get(0))?;
+        let count: i64 = self
+            .connection
+            .prepare_cached("SELECT visible_files FROM visible_file_count")?
+            .query_row([], |row| row.get(0))?;
         Ok(count.max(0) as u64)
     }
 }

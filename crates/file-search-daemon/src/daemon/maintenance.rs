@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +14,9 @@ use crate::{SearchIndexConfig, SearchIndexer};
 
 use super::lifecycle::DaemonLifecycleSnapshot;
 use super::memory::release_allocator_idle_pages;
-use super::watch_ingress::{DaemonWatchIngress, DaemonWatchIngressBootstrap};
+use super::watch_ingress::{
+    DaemonWatchIngress, DaemonWatchIngressBootstrap, IngressChannel, SnapshotRestoreRequest,
+};
 use super::work_queue::{DaemonWorkQueue, DaemonWorkRequest, WorkOutcome};
 
 pub(super) struct ActiveMaintenance {
@@ -46,7 +47,6 @@ pub(super) fn spawn_active_maintenance(
     newly_included_frontiers: Vec<PathBuf>,
     database_path: PathBuf,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
-    directory_snapshot_epoch: Arc<AtomicU64>,
 ) -> SearchResult<(ActiveMaintenance, Option<SearchError>)> {
     // 全量检查在任何线程取工作之前就排好；否则监听线程最先投进来的修补路径会抢在它前面。
     let work_queue = Arc::new(DaemonWorkQueue::starting_with_full_check(
@@ -54,24 +54,22 @@ pub(super) fn spawn_active_maintenance(
         newly_included_frontiers,
     ));
     let crawl_cancellation = CancellationToken::new();
+    let ingress_channel = IngressChannel::new();
     let worker_join = spawn_daemon_worker(
         writer,
         config.clone(),
         Arc::clone(&lifecycle_snapshot),
         Arc::clone(&work_queue),
-        Arc::clone(&directory_snapshot_epoch),
+        ingress_channel.snapshot_restore_request(),
         crawl_cancellation.clone(),
     )?;
-    let (watch_ingress, watch_failure) = match DaemonWatchIngressBootstrap::establish(
-        config,
-        database_path,
-        directory_snapshot_epoch,
-    )
-    .and_then(|bootstrap| bootstrap.spawn(Arc::clone(&work_queue), lifecycle_snapshot))
-    {
-        Ok(watch_ingress) => (Some(watch_ingress), None),
-        Err(error) => (None, Some(error)),
-    };
+    let (watch_ingress, watch_failure) =
+        match DaemonWatchIngressBootstrap::establish(config, database_path, ingress_channel)
+            .and_then(|bootstrap| bootstrap.spawn(Arc::clone(&work_queue), lifecycle_snapshot))
+        {
+            Ok(watch_ingress) => (Some(watch_ingress), None),
+            Err(error) => (None, Some(error)),
+        };
     Ok((
         ActiveMaintenance {
             work_queue,
@@ -100,7 +98,7 @@ fn spawn_daemon_worker(
     config: SearchIndexConfig,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
     work_queue: Arc<DaemonWorkQueue>,
-    directory_snapshot_epoch: Arc<AtomicU64>,
+    snapshot_restore: SnapshotRestoreRequest,
     crawl_cancellation: CancellationToken,
 ) -> SearchResult<thread::JoinHandle<SearchResult<()>>> {
     thread::Builder::new()
@@ -125,7 +123,7 @@ fn spawn_daemon_worker(
                     Arc::clone(&writer),
                     &config,
                     Arc::clone(&lifecycle_snapshot),
-                    &directory_snapshot_epoch,
+                    &snapshot_restore,
                     work_request,
                     &crawl_cancellation,
                 );
@@ -152,11 +150,12 @@ fn run_index_maintenance(
     writer: Arc<IndexWriter>,
     config: &SearchIndexConfig,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
-    directory_snapshot_epoch: &AtomicU64,
+    snapshot_restore: &SnapshotRestoreRequest,
     work_request: DaemonWorkRequest,
     crawl_cancellation: &CancellationToken,
 ) -> WorkOutcome {
     let work_label = work_request_label(&work_request);
+    let finds_directories_without_events = work_request.finds_directories_without_events();
     let high_frequency_maintenance = matches!(
         &work_request,
         DaemonWorkRequest::ChangedPaths { .. }
@@ -236,8 +235,8 @@ fn run_index_maintenance(
     release_allocator_idle_pages();
     match maintenance_outcome {
         Ok((stats, total, next_content_refresh)) => {
-            if stats.directory_snapshots_changed > 0 {
-                directory_snapshot_epoch.fetch_add(1, Ordering::AcqRel);
+            if finds_directories_without_events && stats.directory_snapshots_changed > 0 {
+                snapshot_restore.request();
             }
             if high_frequency_maintenance {
                 tracing::debug!(

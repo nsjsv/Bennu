@@ -19,13 +19,64 @@ use super::watch_coverage::{RecommendedWatchCoverage, WatchCoverageRefresh};
 use super::work_queue::WATCH_BUDGET_PATROL_INTERVAL;
 use super::{DaemonLifecycleSnapshot, DaemonWorkQueue, DaemonWorkRequest};
 
-/// 没有路径到期时也这么久醒一次，照看巡检、快照和溢出这些周期事务。
-const WATCH_INGRESS_TICK: Duration = Duration::from_millis(250);
+/// 事件源源不断时，一轮最多排干这么久就去交到期路径。
+const EVENT_DRAIN_SLICE: Duration = Duration::from_millis(250);
 const WATCH_COVERAGE_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 const WATCH_EVENT_CHANNEL_CAPACITY: usize = 32;
 const MAX_EVENT_PATH_BYTES: usize = 65_536;
 const MAX_PENDING_WATCH_PATHS: usize = 2_048;
 const MAX_PENDING_WATCH_PATH_BYTES: usize = 1_048_576;
+
+/// 接入线程收的消息。它没有定时器，平时一直等着：空闲的服务不该自己醒来。
+pub(super) enum IngressMessage {
+    Watch(WatchEvent),
+    /// 它要看的共享状态变了（溢出的根目录、按快照补监听的请求），或要它停下。
+    Wake,
+}
+
+fn wake_ingress(sender: &SyncSender<IngressMessage>) {
+    // 通道满着说明接入线程本来就要醒来排干，不用再塞。
+    let _ = sender.try_send(IngressMessage::Wake);
+}
+
+/// 接入线程的消息通道，在维护线程之前建好：维护线程要拿它请求补监听。
+pub(super) struct IngressChannel {
+    sender: SyncSender<IngressMessage>,
+    receiver: Receiver<IngressMessage>,
+    snapshot_restore_requested: Arc<AtomicBool>,
+}
+
+impl IngressChannel {
+    pub(super) fn new() -> Self {
+        let (sender, receiver) = mpsc::sync_channel(WATCH_EVENT_CHANNEL_CAPACITY);
+        Self {
+            sender,
+            receiver,
+            snapshot_restore_requested: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub(super) fn snapshot_restore_request(&self) -> SnapshotRestoreRequest {
+        SnapshotRestoreRequest {
+            requested: Arc::clone(&self.snapshot_restore_requested),
+            wake: self.sender.clone(),
+        }
+    }
+}
+
+/// 维护工作找到了没经过监听事件的目录（启动核对、溢出重查……），请接入线程按快照补监听。
+#[derive(Clone)]
+pub(super) struct SnapshotRestoreRequest {
+    requested: Arc<AtomicBool>,
+    wake: SyncSender<IngressMessage>,
+}
+
+impl SnapshotRestoreRequest {
+    pub(super) fn request(&self) {
+        self.requested.store(true, Ordering::Release);
+        wake_ingress(&self.wake);
+    }
+}
 
 pub(super) struct WatchOverflowState {
     roots: Vec<PathBuf>,
@@ -103,14 +154,14 @@ impl WatchOverflowState {
 
 pub(super) struct DaemonWatchIngressBootstrap {
     coverage: RecommendedWatchCoverage,
-    event_receiver: Receiver<WatchEvent>,
+    channel: IngressChannel,
     overflow_state: Arc<WatchOverflowState>,
-    directory_snapshot_epoch: Arc<AtomicU64>,
     initial_refresh: WatchCoverageRefresh,
 }
 
 pub(super) struct DaemonWatchIngress {
     stop_sender: Sender<()>,
+    wake: SyncSender<IngressMessage>,
     dispatch_thread: thread::JoinHandle<()>,
 }
 
@@ -151,9 +202,16 @@ impl WatchBudgetPatrolSchedule {
             .expect("watch budget patrol directories missing");
         if work_queue.try_enqueue_watch_budget_patrol(directories)? {
             self.deferred_directories = None;
-            self.next_submission = now + WATCH_BUDGET_PATROL_INTERVAL;
         }
+        // 上一批还没做完时这一批留着，隔一个间隔再试。
+        self.next_submission = now + WATCH_BUDGET_PATROL_INTERVAL;
         Ok(())
+    }
+
+    /// 只有超出监听预算、要巡检时才定时醒来。
+    fn next_wake(&self, coverage: &RecommendedWatchCoverage) -> Option<Instant> {
+        (self.deferred_directories.is_some() || coverage.needs_budget_patrol())
+            .then_some(self.next_submission)
     }
 }
 
@@ -161,16 +219,15 @@ impl DaemonWatchIngressBootstrap {
     pub(super) fn establish(
         config: SearchIndexConfig,
         database_path: PathBuf,
-        directory_snapshot_epoch: Arc<AtomicU64>,
+        channel: IngressChannel,
     ) -> SearchResult<Self> {
-        let (event_sender, event_receiver) = mpsc::sync_channel(WATCH_EVENT_CHANNEL_CAPACITY);
         let overflow_state = Arc::new(WatchOverflowState::new(
             config.available_roots().cloned().collect(),
         ));
         let mut coverage = RecommendedWatchCoverage::create(
             config,
             database_path,
-            event_sender,
+            channel.sender.clone(),
             Arc::clone(&overflow_state),
         )?;
         let initial_refresh = coverage.initialize()?;
@@ -178,9 +235,8 @@ impl DaemonWatchIngressBootstrap {
 
         Ok(Self {
             coverage,
-            event_receiver,
+            channel,
             overflow_state,
-            directory_snapshot_epoch,
             initial_refresh,
         })
     }
@@ -193,20 +249,20 @@ impl DaemonWatchIngressBootstrap {
         let (stop_sender, stop_receiver) = mpsc::channel();
         let Self {
             coverage,
-            event_receiver,
+            channel,
             overflow_state,
-            directory_snapshot_epoch,
             initial_refresh,
         } = self;
+        let wake = channel.sender.clone();
         let dispatch_thread = thread::Builder::new()
             .name("file-search-watch-ingress".to_owned())
             .spawn(move || {
                 WatchIngressLoop {
                     coverage,
                     initial_refresh,
-                    event_receiver,
+                    message_receiver: channel.receiver,
                     overflow_state,
-                    directory_snapshot_epoch,
+                    snapshot_restore_requested: channel.snapshot_restore_requested,
                     stop_receiver,
                     work_queue,
                     lifecycle_snapshot,
@@ -219,6 +275,7 @@ impl DaemonWatchIngressBootstrap {
 
         Ok(DaemonWatchIngress {
             stop_sender,
+            wake,
             dispatch_thread,
         })
     }
@@ -227,6 +284,7 @@ impl DaemonWatchIngressBootstrap {
 impl DaemonWatchIngress {
     pub(super) fn shutdown(self) {
         let _ = self.stop_sender.send(());
+        wake_ingress(&self.wake);
         let _ = self.dispatch_thread.join();
     }
 }
@@ -234,9 +292,9 @@ impl DaemonWatchIngress {
 struct WatchIngressLoop {
     coverage: RecommendedWatchCoverage,
     initial_refresh: WatchCoverageRefresh,
-    event_receiver: Receiver<WatchEvent>,
+    message_receiver: Receiver<IngressMessage>,
     overflow_state: Arc<WatchOverflowState>,
-    directory_snapshot_epoch: Arc<AtomicU64>,
+    snapshot_restore_requested: Arc<AtomicBool>,
     stop_receiver: Receiver<()>,
     work_queue: Arc<DaemonWorkQueue>,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
@@ -247,9 +305,9 @@ impl WatchIngressLoop {
         let Self {
             mut coverage,
             initial_refresh,
-            event_receiver,
+            message_receiver,
             overflow_state,
-            directory_snapshot_epoch,
+            snapshot_restore_requested,
             stop_receiver,
             work_queue,
             lifecycle_snapshot,
@@ -267,7 +325,6 @@ impl WatchIngressLoop {
         let mut next_coverage_retry = Instant::now() + WATCH_COVERAGE_RETRY_INTERVAL;
         let mut budget_patrol_schedule = WatchBudgetPatrolSchedule::new(Instant::now());
         let mut observed_overflow_epoch = overflow_state.epoch();
-        let mut observed_snapshot_epoch = directory_snapshot_epoch.load(Ordering::Acquire);
         let mut pending_paths =
             PendingWatchPaths::new(MAX_PENDING_WATCH_PATHS, MAX_PENDING_WATCH_PATH_BYTES);
 
@@ -283,9 +340,7 @@ impl WatchIngressLoop {
                 break;
             }
 
-            let current_snapshot_epoch = directory_snapshot_epoch.load(Ordering::Acquire);
-            if current_snapshot_epoch != observed_snapshot_epoch {
-                observed_snapshot_epoch = current_snapshot_epoch;
+            if snapshot_restore_requested.swap(false, Ordering::AcqRel) {
                 match coverage.restore_snapshot_directories() {
                     Ok(refresh) => {
                         release_allocator_idle_pages();
@@ -322,17 +377,28 @@ impl WatchIngressLoop {
                 continue;
             }
 
-            let now = Instant::now();
-            let wait = pending_paths.next_due().map_or(WATCH_INGRESS_TICK, |due| {
-                due.saturating_duration_since(now).min(WATCH_INGRESS_TICK)
-            });
-            let mut next_event = event_receiver.recv_timeout(wait);
-            // 事件源源不断时也要按时交出到期路径、照看周期事务。
-            let drain_deadline = Instant::now() + WATCH_INGRESS_TICK;
+            // 只等真有的期限：到期路径、监听缺口重试、超预算巡检；都没有就一直等消息。
+            let wake_at = [
+                pending_paths.next_due(),
+                coverage.has_gaps().then_some(next_coverage_retry),
+                budget_patrol_schedule.next_wake(&coverage),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let mut next_message = match wake_at {
+                Some(wake_at) => {
+                    message_receiver.recv_timeout(wake_at.saturating_duration_since(Instant::now()))
+                }
+                None => message_receiver
+                    .recv()
+                    .map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let drain_deadline = Instant::now() + EVENT_DRAIN_SLICE;
             loop {
-                let event = match next_event {
-                    Ok(event) => event,
-                    Err(RecvTimeoutError::Timeout) => break,
+                let event = match next_message {
+                    Ok(IngressMessage::Watch(event)) => event,
+                    Ok(IngressMessage::Wake) | Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => {
                         record_watch_channel_failure(&mut coverage, &lifecycle_snapshot);
                         return;
@@ -375,7 +441,7 @@ impl WatchIngressLoop {
                 if Instant::now() >= drain_deadline {
                     break;
                 }
-                next_event = event_receiver.try_recv().map_err(|error| match error {
+                next_message = message_receiver.try_recv().map_err(|error| match error {
                     TryRecvError::Empty => RecvTimeoutError::Timeout,
                     TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
                 });
@@ -484,9 +550,9 @@ fn ingress_should_stop(stop_receiver: &Receiver<()>) -> bool {
 }
 
 /// 读事件线程把变化交给接入线程。通道满或路径过长时不阻塞读线程，改记所属根目录脏，
-/// 由脏根恢复补上；内核队列溢出时所有根目录都脏。
+/// 由脏根恢复补上；内核队列溢出时所有根目录都脏。记了脏要叫醒接入线程，它不会自己醒来看。
 pub(super) fn deliver_watch_event(
-    event_sender: &SyncSender<WatchEvent>,
+    event_sender: &SyncSender<IngressMessage>,
     overflow_state: &WatchOverflowState,
     event: WatchEvent,
 ) {
@@ -494,17 +560,19 @@ pub(super) fn deliver_watch_event(
         WatchEvent::Changed(path) | WatchEvent::Removed(path) => {
             if estimated_path_bytes(path) > MAX_EVENT_PATH_BYTES {
                 overflow_state.record_paths(std::slice::from_ref(path));
+                wake_ingress(event_sender);
                 return;
             }
             Some(path.clone())
         }
         WatchEvent::QueueOverflow => {
             overflow_state.record_paths(&[]);
+            wake_ingress(event_sender);
             return;
         }
         WatchEvent::Failed(_) => None,
     };
-    match event_sender.try_send(event) {
+    match event_sender.try_send(IngressMessage::Watch(event)) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(_)) => {
             overflow_state.record_paths(path.as_slice());

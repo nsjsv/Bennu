@@ -15,7 +15,7 @@ use crate::error::{SearchError, SearchResult};
 #[cfg(unix)]
 use super::schema::{
     verify_search_storage_schema, BASE_SCHEMA, FULLTEXT_INDEX_SCHEMA, PATH_CONFIGURATION_SCHEMA,
-    QUERY_INDEXES, SNIPPET_SCHEMA,
+    QUERY_INDEXES, SNIPPET_SCHEMA, VISIBLE_FILE_COUNT_SCHEMA,
 };
 #[cfg(unix)]
 use super::search::full_text_match_expression;
@@ -191,6 +191,7 @@ fn build_replacement_database(
     let fulltext_evidence = copy_fulltext_storage(source, &target_transaction)?;
 
     target_transaction.execute_batch(QUERY_INDEXES)?;
+    target_transaction.execute_batch(VISIBLE_FILE_COUNT_SCHEMA)?;
     target_transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     validate_copied_storage(
         database_path,

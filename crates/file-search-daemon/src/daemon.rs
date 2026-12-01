@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use crate::database::{SearchDatabase, SearchRootMount};
@@ -196,7 +195,6 @@ struct DaemonState {
     path_configuration: Mutex<PathConfigurationRuntime>,
     writer: Arc<IndexWriter>,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
-    directory_snapshot_epoch: Arc<AtomicU64>,
     runtime_state: Mutex<DaemonRuntimeState>,
     operation_serialization: Mutex<()>,
 }
@@ -261,7 +259,6 @@ impl DaemonState {
             path_configuration: Mutex::new(path_configuration),
             writer,
             lifecycle_snapshot: Arc::new(Mutex::new(lifecycle)),
-            directory_snapshot_epoch: Arc::new(AtomicU64::new(0)),
             runtime_state: Mutex::new(DaemonRuntimeState::default()),
             operation_serialization: Mutex::new(()),
         })
@@ -595,7 +592,6 @@ impl DaemonState {
             newly_included_frontiers,
             self.database_path.clone(),
             Arc::clone(&self.lifecycle_snapshot),
-            Arc::clone(&self.directory_snapshot_epoch),
         ) {
             Ok((maintenance, watch_failure)) => {
                 {

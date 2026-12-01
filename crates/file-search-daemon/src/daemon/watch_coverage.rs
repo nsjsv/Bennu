@@ -1,19 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 
-use crate::config::{SearchExcludeRules, SearchIndexConfig};
+use crate::config::{SearchExcludeRules, SearchIndexConfig, SearchTraversalDecision};
 use crate::database::{SearchDatabase, MAX_KNOWN_ENTRY_PAGE_ENTRIES};
 use crate::error::SearchResult;
 use crate::filesystem::{FilesystemObservation, LocalFilesystemBoundary};
 use crate::model::SearchFileKind;
 
 use super::bounded_paths::estimated_path_bytes;
-use super::inotify_watch::{InotifyDirectories, WatchEvent};
+use super::inotify_watch::InotifyDirectories;
 use super::watch_budget_patrol::WatchBudgetPatrol;
-use super::watch_ingress::WatchOverflowState;
+use super::watch_ingress::{IngressMessage, WatchOverflowState};
 
 const TARGET_REGISTERED_DIRECTORIES: usize = 96_000;
 const RESERVED_SYSTEM_WATCHES: usize = 16_384;
@@ -54,7 +55,7 @@ impl RecommendedWatchCoverage {
     pub(super) fn create(
         config: SearchIndexConfig,
         database_path: PathBuf,
-        event_sender: SyncSender<WatchEvent>,
+        event_sender: SyncSender<IngressMessage>,
         overflow_state: Arc<WatchOverflowState>,
     ) -> SearchResult<Self> {
         let backend = InotifyDirectories::spawn(event_sender, overflow_state)?;
@@ -146,6 +147,14 @@ impl RecommendedWatchCoverage {
     pub(super) fn health(&self) -> WatchCoverageHealth {
         self.inner.health()
     }
+
+    pub(super) fn has_gaps(&self) -> bool {
+        !self.inner.coverage_gaps.is_empty()
+    }
+
+    pub(super) fn needs_budget_patrol(&self) -> bool {
+        !self.inner.watch_budget_overflow_roots.is_empty()
+    }
 }
 
 struct BoundedCoverageGaps {
@@ -207,7 +216,6 @@ impl BoundedCoverageGaps {
         self.entries.keys()
     }
 
-    #[cfg(test)]
     fn contains_key(&self, path: &Path) -> bool {
         self.entries.contains_key(path)
     }
@@ -299,7 +307,7 @@ impl<Backend: DirectoryWatchBackend> DirectoryWatchCoverage<Backend> {
     fn refresh_changed_paths(&mut self, changed_paths: &[PathBuf]) -> WatchCoverageRefresh {
         let previous_gaps = self.current_gaps();
         for changed_path in changed_paths {
-            self.refresh_path(changed_path);
+            self.refresh_event_path(changed_path);
         }
         self.finish_refresh(previous_gaps)
     }
@@ -308,9 +316,63 @@ impl<Backend: DirectoryWatchBackend> DirectoryWatchCoverage<Backend> {
         let previous_gaps = self.current_gaps();
         let retry_paths = previous_gaps.iter().cloned().collect::<Vec<_>>();
         for retry_path in retry_paths {
-            self.refresh_path(&retry_path);
+            self.refresh_event_path(&retry_path);
         }
         self.finish_refresh(previous_gaps)
+    }
+
+    /// 事件或缺口重试带来的路径。目录这次才监听上（新建、移入、之前没监听成）时，它里面在
+    /// 监听生效前就有的子目录不会再有事件——一次建一串目录、整棵移进来都是这样——顺着监听上。
+    /// 维护工作因此不必在每次目录变化后从快照重读全部目录。
+    fn refresh_event_path(&mut self, path: &Path) {
+        let subtree_unwatched =
+            !self.backend.is_watched(path) || self.coverage_gaps.contains_key(path);
+        self.refresh_path(path);
+        if subtree_unwatched && self.backend.is_watched(path) {
+            self.watch_existing_subdirectories(path);
+        }
+    }
+
+    /// 只看目录（目录项自带类型，文件不 stat），规则与爬虫共用 `directory_traversal_decision`，
+    /// 不跨设备。
+    fn watch_existing_subdirectories(&mut self, directory: &Path) {
+        let Some(root) = self.config.owning_root(directory).map(Path::to_path_buf) else {
+            return;
+        };
+        let Ok(root_device) = std::fs::symlink_metadata(&root).map(|metadata| metadata.dev())
+        else {
+            return;
+        };
+        let mut unvisited = vec![directory.to_path_buf()];
+        while let Some(parent) = unvisited.pop() {
+            let entries = match std::fs::read_dir(&parent) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    self.record_gap(parent, error.to_string());
+                    continue;
+                }
+            };
+            for entry in entries.flatten() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let path = entry.path();
+                if self.rules.directory_traversal_decision(&root, &path)
+                    != SearchTraversalDecision::Included
+                    || !entry
+                        .metadata()
+                        .is_ok_and(|metadata| metadata.dev() == root_device)
+                {
+                    continue;
+                }
+                match self.register_directory(&path) {
+                    WatchRegistration::Ready => unvisited.push(path),
+                    WatchRegistration::Failed => {}
+                    WatchRegistration::CapacityReached => return,
+                }
+            }
+        }
     }
 
     fn current_gaps(&self) -> BTreeSet<PathBuf> {
@@ -510,223 +572,5 @@ fn bounded_message(mut message: String) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-    use std::io;
-
-    use tempfile::tempdir;
-
-    use super::*;
-
-    #[derive(Default)]
-    struct RecordingBackend {
-        watched: BTreeSet<PathBuf>,
-        failing_paths: BTreeSet<PathBuf>,
-        unwatched: Vec<PathBuf>,
-    }
-
-    impl DirectoryWatchBackend for RecordingBackend {
-        fn is_watched(&self, directory: &Path) -> bool {
-            self.watched.contains(directory)
-        }
-
-        fn watch_directory(&mut self, path: &Path) -> io::Result<()> {
-            if self.failing_paths.contains(path) {
-                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-            }
-            self.watched.insert(path.to_path_buf());
-            Ok(())
-        }
-
-        fn unwatch_scope(&mut self, scope: &Path) {
-            let mut removed = self
-                .watched
-                .iter()
-                .filter(|directory| directory.starts_with(scope))
-                .cloned()
-                .collect::<Vec<_>>();
-            removed.sort_unstable();
-            for directory in removed.into_iter().rev() {
-                self.watched.remove(&directory);
-                self.unwatched.push(directory);
-            }
-        }
-
-        fn watched_count(&self) -> usize {
-            self.watched.len()
-        }
-    }
-
-    fn config_for(root: &Path) -> SearchIndexConfig {
-        SearchIndexConfig {
-            roots: vec![root.to_path_buf()],
-            excluded_paths: Vec::new(),
-            unavailable_roots: Vec::new(),
-            content_indexing_enabled: true,
-            max_extract_bytes: 1024,
-        }
-    }
-
-    #[test]
-    fn startup_registers_roots_and_persisted_directories_without_walking() {
-        let directory = tempdir().unwrap();
-        let visible = directory.path().join("visible");
-        let nested = visible.join("nested");
-        std::fs::create_dir_all(&nested).unwrap();
-
-        let mut coverage =
-            DirectoryWatchCoverage::new(RecordingBackend::default(), config_for(directory.path()));
-        coverage.register_roots();
-        coverage.register_snapshot_directories(vec![visible.clone(), nested.clone()]);
-
-        assert!(coverage.backend.is_watched(directory.path()));
-        assert!(coverage.backend.is_watched(&visible));
-        assert!(coverage.backend.is_watched(&nested));
-    }
-
-    #[test]
-    fn pruning_unwatches_nested_directories_before_their_parent() {
-        let directory = tempdir().unwrap();
-        let child = directory.path().join("child");
-        let nested = child.join("nested");
-        std::fs::create_dir_all(&nested).unwrap();
-        let mut coverage =
-            DirectoryWatchCoverage::new(RecordingBackend::default(), config_for(directory.path()));
-
-        coverage.register_roots();
-        coverage.register_snapshot_directories(vec![child.clone(), nested.clone()]);
-        coverage.prune_scope(directory.path());
-
-        assert_eq!(
-            coverage.backend.unwatched,
-            vec![nested, child, directory.path().to_path_buf()]
-        );
-    }
-
-    #[test]
-    fn interrupted_snapshot_restore_keeps_previous_gaps_retryable() {
-        let directory = tempdir().unwrap();
-        let missing = directory.path().join("missing");
-        let mut coverage =
-            DirectoryWatchCoverage::new(RecordingBackend::default(), config_for(directory.path()));
-        coverage.record_gap(missing.clone(), "backend unavailable");
-        let previous_gaps = coverage.current_gap_messages();
-
-        coverage.begin_snapshot_restore();
-        coverage.restore_previous_gaps(&previous_gaps);
-
-        assert_eq!(coverage.current_gaps(), BTreeSet::from([missing.clone()]));
-        assert_eq!(
-            coverage.coverage_gaps.entries[&missing],
-            "backend unavailable"
-        );
-    }
-
-    #[test]
-    fn one_directory_watch_failure_does_not_discard_sibling_coverage() {
-        let directory = tempdir().unwrap();
-        let denied = directory.path().join("denied");
-        let healthy = directory.path().join("healthy");
-        std::fs::create_dir_all(&denied).unwrap();
-        std::fs::create_dir_all(&healthy).unwrap();
-        let mut backend = RecordingBackend::default();
-        backend.failing_paths.insert(denied.clone());
-
-        let mut coverage = DirectoryWatchCoverage::new(backend, config_for(directory.path()));
-        coverage.register_roots();
-        coverage.register_snapshot_directories(vec![denied.clone(), healthy.clone()]);
-
-        assert!(coverage.backend.is_watched(&healthy));
-        assert!(!coverage.backend.is_watched(&denied));
-        assert!(coverage.coverage_gaps.contains_key(&denied));
-    }
-
-    #[test]
-    fn successful_retry_clears_gap_and_requests_a_repair_scan() {
-        let directory = tempdir().unwrap();
-        let denied = directory.path().join("denied");
-        std::fs::create_dir_all(&denied).unwrap();
-        let mut backend = RecordingBackend::default();
-        backend.failing_paths.insert(denied.clone());
-        let mut coverage = DirectoryWatchCoverage::new(backend, config_for(directory.path()));
-        coverage.register_snapshot_directories(vec![denied.clone()]);
-
-        coverage.backend.failing_paths.remove(&denied);
-        let refresh = coverage.retry_gaps();
-
-        assert_eq!(refresh.health, WatchCoverageHealth::Healthy);
-        assert_eq!(refresh.repair_paths, vec![denied.clone()]);
-        assert!(coverage.backend.is_watched(&denied));
-    }
-
-    #[test]
-    fn watch_failure_budget_stays_degraded_and_is_not_hybrid_patrol() {
-        let directory = tempdir().unwrap();
-        let first = directory.path().join("first");
-        let second = directory.path().join("second");
-        std::fs::create_dir_all(&first).unwrap();
-        std::fs::create_dir_all(&second).unwrap();
-        let mut backend = RecordingBackend::default();
-        backend
-            .failing_paths
-            .extend([first.clone(), second.clone()]);
-        let mut coverage = DirectoryWatchCoverage::new(backend, config_for(directory.path()));
-        coverage.coverage_gaps = BoundedCoverageGaps::new(1, usize::MAX);
-
-        coverage.register_snapshot_directories(vec![first.clone(), second.clone()]);
-
-        assert!(coverage.watch_budget_overflow_roots.is_empty());
-        assert_eq!(
-            coverage.gap_budget_exceeded_roots,
-            BTreeSet::from([directory.path().to_path_buf()])
-        );
-        assert!(matches!(
-            coverage.health(),
-            WatchCoverageHealth::Incomplete { .. }
-        ));
-
-        coverage.backend.failing_paths.clear();
-        let previous_gaps = coverage.current_gaps();
-        coverage.begin_snapshot_restore();
-        coverage.register_roots();
-        coverage.register_snapshot_directories(vec![first.clone(), second]);
-        let refresh = coverage.finish_refresh(previous_gaps);
-
-        assert_eq!(refresh.health, WatchCoverageHealth::Healthy);
-        assert_eq!(refresh.repair_paths, vec![first]);
-        assert!(coverage.gap_budget_exceeded_roots.is_empty());
-    }
-
-    #[test]
-    fn directory_registration_capacity_uses_hybrid_patrol_without_growing_paths() {
-        let directory = tempdir().unwrap();
-        let child = directory.path().join("child");
-        std::fs::create_dir_all(&child).unwrap();
-        let mut coverage =
-            DirectoryWatchCoverage::new(RecordingBackend::default(), config_for(directory.path()));
-        coverage.max_watches = 1;
-
-        coverage.register_roots();
-        coverage.register_snapshot_directories(vec![child.clone()]);
-
-        assert_eq!(coverage.backend.watched_count(), 1);
-        assert_eq!(
-            coverage.watch_budget_overflow_roots,
-            BTreeMap::from([(directory.path().to_path_buf(), child)])
-        );
-        let refresh = coverage.finish_refresh(BTreeSet::new());
-        assert!(refresh.patrol_paths.is_empty());
-        assert_eq!(
-            refresh.health,
-            WatchCoverageHealth::HybridPatrol { root_count: 1 }
-        );
-    }
-
-    #[test]
-    fn watch_budget_covers_the_observed_seventy_eight_thousand_directories() {
-        assert_eq!(watch_limit_for(524_288), TARGET_REGISTERED_DIRECTORIES);
-        assert!(watch_limit_for(524_288) >= 78_710);
-        assert_eq!(watch_limit_for(100_000), 100_000 - RESERVED_SYSTEM_WATCHES);
-        assert_eq!(watch_limit_for(RESERVED_SYSTEM_WATCHES), 1);
-    }
-}
+#[path = "watch_coverage_tests.rs"]
+mod tests;

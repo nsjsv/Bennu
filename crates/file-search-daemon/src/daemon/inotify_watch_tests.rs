@@ -5,7 +5,7 @@ use tempfile::tempdir;
 
 use super::*;
 
-fn spawn_backend() -> (InotifyDirectories, Receiver<WatchEvent>) {
+fn spawn_backend() -> (InotifyDirectories, Receiver<IngressMessage>) {
     let (sender, receiver) = mpsc::sync_channel(256);
     let overflow_state = Arc::new(WatchOverflowState::new(Vec::new()));
     (
@@ -15,11 +15,13 @@ fn spawn_backend() -> (InotifyDirectories, Receiver<WatchEvent>) {
 }
 
 /// 等到收到 `expected` 为止；中间别的事件跳过。
-fn wait_for(receiver: &Receiver<WatchEvent>, expected: &WatchEvent) {
+fn wait_for(receiver: &Receiver<IngressMessage>, expected: &WatchEvent) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        if receiver.recv_timeout(remaining).ok().as_ref() == Some(expected) {
-            return;
+        if let Ok(IngressMessage::Watch(event)) = receiver.recv_timeout(remaining) {
+            if event == *expected {
+                return;
+            }
         }
     }
     panic!("did not receive {expected:?}");

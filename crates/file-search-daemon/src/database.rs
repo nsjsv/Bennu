@@ -49,7 +49,7 @@ pub(crate) use scan::{
 };
 
 /// Bumped whenever the on-disk schema changes in a way that requires a migration.
-pub(crate) const SCHEMA_VERSION: i64 = 17;
+pub(crate) const SCHEMA_VERSION: i64 = 18;
 pub(super) const SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT: usize = 1_024;
 
 const WRITER_PAGE_CACHE_KIB: i64 = 2_048;
@@ -794,3 +794,7 @@ mod schema_tests;
 #[cfg(test)]
 #[path = "database/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "database/visible_file_count_tests.rs"]
+mod visible_file_count_tests;

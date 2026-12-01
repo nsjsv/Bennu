@@ -3,7 +3,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use file_search::{
-    status_via_socket, version_via_socket, IndexedQueryAvailability, SearchServicePhase,
+    status_via_socket, version_via_socket, IndexPhase, IndexedQueryAvailability, SearchServicePhase,
 };
 use file_search_daemon::SearchDatabase;
 use tempfile::{tempdir, TempDir};
@@ -208,6 +208,68 @@ async fn index_threads_yield_cpu_and_disk_while_query_and_watch_threads_do_not()
             "watch thread was lowered: {thread:?}"
         );
     }
+}
+
+/// 空闲的服务不自己醒来：全量检查做完、目录里什么都不变时，没有一个线程被调度。要它处理的事
+/// （文件变化、溢出、补监听、停止）都会叫醒它，用不着定时醒来看。
+#[tokio::test]
+async fn an_idle_service_never_wakes_up() {
+    let fixture = DaemonProcessFixture::new();
+    std::fs::create_dir_all(fixture.home_directory.join("notes/2026")).unwrap();
+    std::fs::write(fixture.home_directory.join("notes/2026/plan.txt"), "quiet").unwrap();
+    let mut daemon_process = fixture.daemon_command().spawn().unwrap();
+    wait_for_endpoint(&mut daemon_process, &fixture.socket_path).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !status_via_socket(&fixture.socket_path)
+        .await
+        .unwrap()
+        .index_status
+        .is_some_and(|status| status.phase == IndexPhase::Complete)
+    {
+        assert!(Instant::now() < deadline, "the full check did not finish");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let process_id = libc::pid_t::try_from(daemon_process.id().unwrap()).unwrap();
+    // 让刚才查状态的连接和做完的工作收完尾。
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let before = thread_context_switches(process_id);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let after = thread_context_switches(process_id);
+    let woken = after
+        .iter()
+        .filter_map(|(thread_id, (name, switches))| {
+            let (_, earlier) = before.get(thread_id)?;
+            (switches > earlier).then(|| format!("{name} +{}", switches - earlier))
+        })
+        .collect::<Vec<_>>();
+    assert!(woken.is_empty(), "idle threads woke up: {woken:?}");
+}
+
+/// 每个线程（按线程号）的名字和累计调度次数。
+fn thread_context_switches(
+    process_id: libc::pid_t,
+) -> std::collections::BTreeMap<String, (String, u64)> {
+    let mut threads = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(format!("/proc/{process_id}/task")).unwrap() {
+        let entry = entry.unwrap();
+        let (Ok(name), Ok(status)) = (
+            std::fs::read_to_string(entry.path().join("comm")),
+            std::fs::read_to_string(entry.path().join("status")),
+        ) else {
+            continue;
+        };
+        let switches = status
+            .lines()
+            .filter(|line| line.contains("ctxt_switches:"))
+            .filter_map(|line| line.split_whitespace().last()?.parse::<u64>().ok())
+            .sum();
+        threads.insert(
+            entry.file_name().to_string_lossy().into_owned(),
+            (name.trim_end().to_owned(), switches),
+        );
+    }
+    threads
 }
 
 #[derive(Debug)]

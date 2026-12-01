@@ -9,6 +9,7 @@ use crate::extractor::{is_markup, text_form, ExtractionStatus};
 use crate::model::SearchFileKind;
 use crate::text_matching::{name_index_text, normalize_search_text};
 
+use super::schema::VISIBLE_FILE_COUNT_SCHEMA;
 use super::{IndexedEntryStageState, SearchDatabase, SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT};
 
 const LEGACY_TOMBSTONE_RECOVERY_MIGRATION: &str = "legacy_tombstone_recovery_v1";
@@ -124,6 +125,18 @@ impl SearchDatabase {
         if current < 17 {
             self.reread_tagged_rows()?;
         }
+        if current < 18 {
+            self.add_visible_file_count()?;
+        }
+        Ok(())
+    }
+
+    /// schema 18：可见行数改由触发器记下（`VISIBLE_FILE_COUNT_SCHEMA`），升级时按现有行数一次对齐。
+    fn add_visible_file_count(&self) -> SearchResult<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute_batch(VISIBLE_FILE_COUNT_SCHEMA)?;
+        transaction.pragma_update(None, "user_version", 18)?;
+        transaction.commit()?;
         Ok(())
     }
 

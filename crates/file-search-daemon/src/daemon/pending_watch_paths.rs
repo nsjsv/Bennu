@@ -2,7 +2,8 @@
 //!
 //! - 最后一次变化后安静一会儿才算写完；一直在变的，最多等一阵。
 //! - 删除、移出马上交：建了马上就删的临时文件交出去时已经不在，索引一行都不写；删掉的文件也
-//!   马上从搜索里消失。
+//!   马上从搜索里消失。别的程序接连建删临时文件时，一秒内的删除攒成一批交，不是每删一个就
+//!   做一件维护。
 //! - 刚交出去的路径又变了要退避，越常变退得越久：一直在写的日志、数据库每分钟最多处理一次。
 //!
 //! 交出的只是路径，处理时按文件系统当时的样子核对，所以合并掉中间的变化不会丢东西。
@@ -23,6 +24,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const BACKOFF_MEMORY: Duration = Duration::from_secs(120);
 /// 记退避的路径上限；记不下的路径照常处理，只是不退避。
 const MAX_REMEMBERED_HANDOVERS: usize = 2_048;
+/// 上一批删除交出后这么久内的删除攒到这时一起交。单独一次删除仍然马上交；聊天程序每秒建删
+/// 几个临时文件时，维护从每个文件一件降到每秒最多一件。
+const REMOVAL_BATCH_WINDOW: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PathChange {
@@ -36,6 +40,7 @@ pub(super) enum PathChange {
 struct PendingPath {
     first_change: Instant,
     settles_at: Instant,
+    last_change: PathChange,
 }
 
 #[derive(Debug)]
@@ -51,6 +56,7 @@ pub(super) struct PendingWatchPaths {
     max_paths: usize,
     max_bytes: usize,
     handovers: HashMap<PathBuf, Handover>,
+    last_removal_handover: Option<Instant>,
 }
 
 impl PendingWatchPaths {
@@ -61,6 +67,7 @@ impl PendingWatchPaths {
             max_paths,
             max_bytes,
             handovers: HashMap::new(),
+            last_removal_handover: None,
         }
     }
 
@@ -71,8 +78,12 @@ impl PendingWatchPaths {
         change: PathChange,
         now: Instant,
     ) -> Result<(), PathBuf> {
+        let removals_open_at = self
+            .last_removal_handover
+            .map(|handed_over| handed_over + REMOVAL_BATCH_WINDOW);
         if let Some(pending) = self.pending.get_mut(&path) {
-            pending.settles_at = settle_time(pending.first_change, change, now);
+            pending.settles_at = settle_time(pending.first_change, change, now, removals_open_at);
+            pending.last_change = change;
             return Ok(());
         }
         let path_bytes = estimated_path_bytes(&path);
@@ -86,7 +97,8 @@ impl PendingWatchPaths {
             path,
             PendingPath {
                 first_change: now,
-                settles_at: settle_time(now, change, now),
+                settles_at: settle_time(now, change, now, removals_open_at),
+                last_change: change,
             },
         );
         Ok(())
@@ -138,18 +150,23 @@ impl PendingWatchPaths {
 
     fn hand_over(&mut self, paths: Vec<PathBuf>, now: Instant) -> Vec<PathBuf> {
         for path in &paths {
-            self.remove_pending(path);
+            if self
+                .remove_pending(path)
+                .is_some_and(|pending| pending.last_change == PathChange::Removed)
+            {
+                self.last_removal_handover = Some(now);
+            }
             self.remember_handover(path, now);
         }
         paths
     }
 
-    fn remove_pending(&mut self, path: &Path) {
-        if self.pending.remove(path).is_some() {
-            self.pending_bytes = self
-                .pending_bytes
-                .saturating_sub(estimated_path_bytes(path));
-        }
+    fn remove_pending(&mut self, path: &Path) -> Option<PendingPath> {
+        let removed = self.pending.remove(path)?;
+        self.pending_bytes = self
+            .pending_bytes
+            .saturating_sub(estimated_path_bytes(path));
+        Some(removed)
     }
 
     fn remember_handover(&mut self, path: &Path, now: Instant) {
@@ -171,9 +188,14 @@ impl PendingWatchPaths {
     }
 }
 
-fn settle_time(first_change: Instant, change: PathChange, now: Instant) -> Instant {
+fn settle_time(
+    first_change: Instant,
+    change: PathChange,
+    now: Instant,
+    removals_open_at: Option<Instant>,
+) -> Instant {
     match change {
-        PathChange::Removed => now,
+        PathChange::Removed => removals_open_at.map_or(now, |open_at| open_at.max(now)),
         PathChange::Written => (now + WRITE_SETTLE).min(first_change + MAX_SETTLE_WAIT),
     }
 }

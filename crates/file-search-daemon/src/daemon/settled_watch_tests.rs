@@ -101,3 +101,34 @@ fn paths_a_client_changed_skip_settling_and_backoff() {
     }
     core.shutdown().unwrap();
 }
+
+/// 运行中一次建好一串目录，只有最上层有事件。最深那层后来新写的文件也要能搜到：它的监听由接入
+/// 线程在交出最上层时连同已有子目录一起补上，不靠每次目录变化后从快照重读全部目录。
+#[test]
+fn a_directory_tree_created_at_once_is_watched_all_the_way_down() {
+    let directory = tempdir().unwrap();
+    let home = directory.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("startup-note.txt"), "startup").unwrap();
+    let database_path = directory.path().join("search.sqlite");
+    let core = SearchDaemonCore::new(
+        database_path.clone(),
+        search_path_file_beside(&database_path),
+        SearchIndexConfig {
+            roots: vec![home.clone()],
+            ..SearchIndexConfig::default()
+        },
+    )
+    .unwrap();
+    core.start_index_maintenance().unwrap();
+    wait_for_global_hit_count(&database_path, "startup-note", 1);
+
+    let deep = home.join("project/src/module");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("first-file.txt"), "first").unwrap();
+    wait_for_global_hit_count(&database_path, "first-file", 1);
+
+    fs::write(deep.join("second-file.txt"), "second").unwrap();
+    wait_for_global_hit_count(&database_path, "second-file", 1);
+    core.shutdown().unwrap();
+}

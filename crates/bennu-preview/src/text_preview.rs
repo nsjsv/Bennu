@@ -1,4 +1,4 @@
-//! 文本预览的格式与 Markdown 模式；文档本身是按需读取的窗口模型（`text_document`）。
+//! 文本预览的格式与渲染模式；文档本身是按需读取的窗口模型（`text_document`）。
 
 pub use crate::text_document::TextPreviewDocument;
 
@@ -6,26 +6,29 @@ pub use crate::text_document::TextPreviewDocument;
 pub enum TextPreviewFormat {
     Plain,
     Markdown,
+    /// CSV、TSV：能按表格看，也能看原文。
+    Delimited,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MarkdownPreviewMode {
+pub enum RenderedPreviewMode {
     Rendered,
     Raw,
 }
 
-/// Markdown 模式切换行的样子：能切换（当前选中哪个），或文件太大只能看原文。
+/// 渲染/原文切换行的样子：能切换（当前选中哪个），或文件太大只能看原文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MarkdownModeChoice {
-    Switchable(MarkdownPreviewMode),
+pub enum RenderedModeChoice {
+    Switchable(RenderedPreviewMode),
     RawOnly,
 }
 
-impl MarkdownModeChoice {
+impl RenderedModeChoice {
     pub fn for_document(document: &TextPreviewDocument) -> Self {
-        match document.markdown() {
-            Some(_) => Self::Switchable(document.markdown_preview_mode()),
-            None => Self::RawOnly,
+        if document.has_rendered_form() {
+            Self::Switchable(document.rendered_preview_mode())
+        } else {
+            Self::RawOnly
         }
     }
 }

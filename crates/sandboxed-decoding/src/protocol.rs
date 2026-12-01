@@ -76,6 +76,10 @@ pub enum Request {
     /// 打开 SVG 会话：解析一次留着，之后只收 `SvgRender`。会话随主程序丢掉这个 worker 结束。
     SvgOpen,
     SvgRender(SvgRender),
+    /// 字体文件的样张：worker 用这个字体排好几行样字，画成 `width` 像素宽的黑色字迹（透明底）。
+    FontSpecimen {
+        width: u32,
+    },
     SqliteTables,
     SqliteTable {
         name: String,
@@ -108,6 +112,11 @@ pub enum Reply {
     SvgInfo(SvgInfo),
     /// 回 `SvgThumbnail` 和 `SvgRender`，带像素 memfd。
     SvgRendered(PixelSize),
+    /// 回 `FontSpecimen`，带像素 memfd（`pixels` 那么大的 RGBA）。
+    FontSpecimen {
+        facts: FontFacts,
+        pixels: PixelSize,
+    },
     SqliteTables(Vec<SqliteTableSummary>),
     SqliteRows(SqliteRows),
     /// 带像素 memfd。
@@ -306,6 +315,36 @@ pub struct FontQuery {
     pub style: u8,
     /// 1（最窄）到 9（最宽），5 正常。
     pub stretch: u8,
+}
+
+/// 样张最宽、最高多少像素：主程序按它要，也按它验 worker 交回的大小。
+pub const FONT_SPECIMEN_MAX_WIDTH: u32 = 4096;
+pub const FONT_SPECIMEN_MAX_HEIGHT: u32 = 8192;
+/// 字体里的名字（族名、版本……）是字体文件作者写的，比这长的截断。
+pub const FONT_TEXT_MAX_CHARS: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FontOutlines {
+    TrueType,
+    /// OpenType 的 PostScript 轮廓（CFF、CFF2）。
+    Cff,
+    Unknown,
+}
+
+/// 字体信息层要的事实。名字读不到的项留空。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FontFacts {
+    pub family: String,
+    /// 字重字形这一档的名字（Regular、Bold Italic……）。
+    pub style: Option<String>,
+    pub full_name: Option<String>,
+    pub version: Option<String>,
+    pub glyph_count: u16,
+    pub outlines: FontOutlines,
+    pub variable: bool,
+    pub monospaced: bool,
+    /// 字体集合（.ttc）里有几套字形；单个字体是 1。
+    pub faces: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -13,6 +13,7 @@ use sandboxed_decoding::transport::{recv_blocking, send_blocking, Received};
 use crate::animation::container::is_animated_image;
 use crate::animation::{self, AnimationError};
 use crate::conversion;
+use crate::font_specimen::{self, FontError};
 use crate::image_decode::{self, tiles, Builtin, ImageDecodeError};
 use crate::lockdown::{self, FileSystemRestriction};
 use crate::source::Source;
@@ -194,6 +195,8 @@ enum RequestError {
     #[error(transparent)]
     Svg(#[from] SvgError),
     #[error(transparent)]
+    Font(#[from] FontError),
+    #[error(transparent)]
     Sqlite(#[from] SqliteError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -256,6 +259,16 @@ fn answer(
         Request::SvgThumbnail { max_edge } => {
             let (size, pixels) = SvgDocument::open(source)?.thumbnail(max_edge)?;
             rendered(size, &pixels)?
+        }
+        Request::FontSpecimen { width } => {
+            let specimen = font_specimen::specimen(source, width)?;
+            Answer {
+                reply: Reply::FontSpecimen {
+                    facts: specimen.facts,
+                    pixels: specimen.pixels,
+                },
+                fds: vec![sealed_memfd(&specimen.rgba)?],
+            }
         }
         Request::SqliteTables => {
             Answer::plain(Reply::SqliteTables(Database::open(source)?.tables()?))

@@ -287,6 +287,101 @@ async fn load_preview_renders_markdown_text_preview() {
 }
 
 #[tokio::test]
+async fn load_preview_cuts_csv_and_tsv_files_into_a_table() {
+    let temp_dir = tempdir().expect("temp dir");
+    for (name, content) in [
+        (
+            "people.csv",
+            "name,city\nAda,London\nGrace,\"New York, NY\"\n",
+        ),
+        ("people.tsv", "name\tcity\nAda\tLondon\nGrace\tNew York\n"),
+    ] {
+        let path = temp_dir.path().join(name);
+        std::fs::write(&path, content).expect("write table file");
+
+        let preview_content = load_preview(
+            path,
+            FileKind::File,
+            &default_rules(),
+            ScanOptions::default(),
+        )
+        .await
+        .expect("table preview");
+
+        let PreviewContent::Text { opened, .. } = preview_content else {
+            panic!("expected text preview for {name}");
+        };
+        assert_eq!(opened.format(), TextPreviewFormat::Delimited, "{name}");
+        let table = opened.table.as_deref().expect("parsed table");
+        assert_eq!(table.columns, ["name", "city"], "{name}");
+        assert_eq!(table.rows.len(), 2, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn load_preview_leaves_other_text_files_without_a_table() {
+    let temp_dir = tempdir().expect("temp dir");
+    let path = temp_dir.path().join("notes.txt");
+    std::fs::write(&path, "a,b\n1,2\n").expect("write text file");
+
+    let preview_content = load_preview(
+        path,
+        FileKind::File,
+        &default_rules(),
+        ScanOptions::default(),
+    )
+    .await
+    .expect("text preview");
+
+    let PreviewContent::Text { opened, .. } = preview_content else {
+        panic!("expected text preview");
+    };
+    assert_eq!(opened.format(), TextPreviewFormat::Plain);
+    assert!(opened.table.is_none());
+}
+
+/// 仓库里自带的字体（iced 的界面字体）。
+const SAMPLE_FONT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf"
+);
+
+#[tokio::test]
+async fn load_preview_shows_a_font_through_the_decoder_process() {
+    let preview_content = load_preview(
+        PathBuf::from(SAMPLE_FONT),
+        FileKind::File,
+        &default_rules(),
+        ScanOptions::default(),
+    )
+    .await
+    .expect("font preview");
+
+    let PreviewContent::Font(font) = preview_content else {
+        panic!("expected font preview");
+    };
+    assert_eq!(font.facts.family, "Fira Sans");
+    assert!(font.facts.glyph_count > 100);
+}
+
+#[tokio::test]
+async fn load_preview_reports_a_broken_font_instead_of_a_blank_panel() {
+    let temp_dir = tempdir().expect("temp dir");
+    let path = temp_dir.path().join("broken.ttf");
+    std::fs::write(&path, b"definitely not a font").expect("write broken font");
+
+    let outcome = load_preview(
+        path,
+        FileKind::File,
+        &default_rules(),
+        ScanOptions::default(),
+    )
+    .await;
+
+    assert!(outcome.is_err(), "{outcome:?}");
+}
+
+#[tokio::test]
 async fn load_preview_reads_a_first_window_of_rows() {
     let temp_dir = tempdir().expect("temp dir");
     let text_path = temp_dir.path().join("large.txt");
@@ -336,6 +431,21 @@ fn classify_preview_path_matches_preview_dispatch() {
         classify_preview_path(Path::new("backup.db3"), &rules),
         Some(PreviewPathKind::Sqlite)
     );
+    for font in ["face.ttf", "face.OTF", "faces.ttc"] {
+        assert_eq!(
+            classify_preview_path(Path::new(font), &rules),
+            Some(PreviewPathKind::Font),
+            "{font}"
+        );
+    }
+    // 网页字体解码进程不认：不预览，只给文件卡片。
+    for web_font in ["face.woff", "face.woff2"] {
+        assert_eq!(
+            classify_preview_path(Path::new(web_font), &rules),
+            None,
+            "{web_font}"
+        );
+    }
     assert_eq!(
         classify_preview_path(Path::new("clip.mp4"), &rules),
         Some(PreviewPathKind::Video)
@@ -719,4 +829,7 @@ fn text_and_media_read_on_demand_without_a_size_limit_or_a_local_copy() {
         assert!(kind.size_limit_kind().is_some(), "{kind:?}");
         assert!(kind.needs_local_copy(), "{kind:?}");
     }
+    // 字体映射进解码进程、不整个读进内存，没有上限；解码进程只认本地文件。
+    assert_eq!(PreviewPathKind::Font.size_limit_kind(), None);
+    assert!(PreviewPathKind::Font.needs_local_copy());
 }

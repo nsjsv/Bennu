@@ -21,7 +21,7 @@ use crate::preview::{
 };
 use crate::sqlite_preview::SqlitePreviewMessage;
 use crate::text_document::{TextReadReply, TextViewerEvent};
-use crate::text_preview::MarkdownPreviewMode;
+use crate::text_preview::RenderedPreviewMode;
 
 #[derive(Debug, Clone)]
 pub enum PreviewMessage {
@@ -54,7 +54,7 @@ pub enum PreviewMessage {
     TextFileChanged {
         document: u64,
     },
-    MarkdownPreviewModeSelected(MarkdownPreviewMode),
+    RenderedPreviewModeSelected(RenderedPreviewMode),
     /// 用户为当前文本预览指定编码；只对这次预览有效。
     TextPreviewEncodingSelected(&'static encoding_rs::Encoding),
     /// 状态栏的编码按钮：开或关编码菜单。

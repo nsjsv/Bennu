@@ -8,7 +8,7 @@ use crate::markdown_preview::reveal_markdown_block;
 use crate::preview_message::PreviewMessage;
 use crate::text_document::FindEvent;
 use crate::text_find_bar::focus_find_input;
-use crate::text_preview::MarkdownPreviewMode;
+use crate::text_preview::RenderedPreviewMode;
 use crate::text_preview_viewer::focus_preview_keyboard;
 
 impl super::PreviewEngine {
@@ -56,14 +56,14 @@ impl super::PreviewEngine {
     }
 
     /// Markdown 渲染/原文切换：搜索按新模式重算，渲染模式里跳到第一个匹配所在的块。
-    pub(crate) fn select_markdown_mode(
+    pub(crate) fn select_rendered_mode(
         &mut self,
-        mode: MarkdownPreviewMode,
+        mode: RenderedPreviewMode,
     ) -> Task<PreviewMessage> {
         let Some(document) = self.active_text_preview_document_mut() else {
             return Task::none();
         };
-        let reads = document.select_markdown_preview_mode(mode);
+        let reads = document.select_rendered_preview_mode(mode);
         let reveal = match document.rendered_current_block() {
             Some(block) => reveal_markdown_block(block),
             None => Task::none(),

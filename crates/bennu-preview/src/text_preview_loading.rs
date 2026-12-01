@@ -17,6 +17,7 @@ use crate::text_preview::TextPreviewFormat;
 /// 判类型和编码读的开头样本：盖住类型库最长的特征范围，也给编码检测足够的字节。
 const TEXT_PREVIEW_SAMPLE_BYTES: u64 = 64 * 1024;
 const TEXT_MARKDOWN: &str = "text/markdown";
+const TEXT_DELIMITED: [&str; 2] = ["text/csv", "text/tab-separated-values"];
 
 /// 打开时判定的结论：按什么编码、从哪个字节开始解码、按什么格式显示。
 struct TextFileInspection {
@@ -126,6 +127,13 @@ fn inspect_text_file(
     let format = match content_type {
         Some(content_type) if types.is_subclass(&content_type, TEXT_MARKDOWN) => {
             TextPreviewFormat::Markdown
+        }
+        Some(content_type)
+            if TEXT_DELIMITED
+                .iter()
+                .any(|delimited| types.is_subclass(&content_type, delimited)) =>
+        {
+            TextPreviewFormat::Delimited
         }
         _ => TextPreviewFormat::Plain,
     };

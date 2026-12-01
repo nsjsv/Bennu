@@ -276,7 +276,7 @@ impl PreviewEngine {
                 }
                 Task::none()
             }
-            PreviewMessage::MarkdownPreviewModeSelected(mode) => self.select_markdown_mode(mode),
+            PreviewMessage::RenderedPreviewModeSelected(mode) => self.select_rendered_mode(mode),
             PreviewMessage::PreviewTreeAnimationTick => self.advance_preview_tree_animation(),
             PreviewMessage::PreviewTreeScrolled(scrolled) => {
                 self.scroll_preview_tree(scrolled);

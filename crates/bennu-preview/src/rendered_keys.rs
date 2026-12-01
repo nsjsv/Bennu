@@ -1,4 +1,4 @@
-//! Markdown 渲染模式的键盘：渲染内容不是查看器，外面包一层可聚焦的壳接住搜索与缩放
+//! 渲染模式（Markdown、CSV 表格）的键盘：渲染内容不是查看器，外面包一层可聚焦的壳接住搜索与缩放
 //! 快捷键（Ctrl+F、F3、Shift+F3、Esc 关搜索条、Ctrl+=/-/0、Ctrl+滚轮）。点一下内容
 //! 才聚焦（独立预览窗口打开时由 `focus_preview_keyboard` 聚焦），点别处失焦。
 
@@ -14,12 +14,12 @@ use crate::text_preview_viewer::view_shortcut;
 use crate::text_view::TextViewChange;
 
 #[derive(Debug, Default)]
-pub(crate) struct MarkdownKeysState {
+pub(crate) struct RenderedKeysState {
     pub(crate) is_focused: bool,
     modifiers: keyboard::Modifiers,
 }
 
-impl operation::Focusable for MarkdownKeysState {
+impl operation::Focusable for RenderedKeysState {
     fn is_focused(&self) -> bool {
         self.is_focused
     }
@@ -34,17 +34,17 @@ impl operation::Focusable for MarkdownKeysState {
 }
 
 /// 包住渲染内容；`escape` 是 Esc 要发的消息（搜索条开着时关它，没开时 None，Esc 交给宿主）。
-pub(crate) fn markdown_keys<'a, Message>(
+pub(crate) fn rendered_keys<'a, Message>(
     content: Element<'a, Message>,
     escape: Option<Message>,
 ) -> Element<'a, Message>
 where
     Message: 'a + Clone + From<PreviewMessage>,
 {
-    Element::new(MarkdownKeys { content, escape })
+    Element::new(RenderedKeys { content, escape })
 }
 
-struct MarkdownKeys<'a, Message> {
+struct RenderedKeys<'a, Message> {
     content: Element<'a, Message>,
     escape: Option<Message>,
 }
@@ -53,7 +53,7 @@ fn viewer_message<Message: From<PreviewMessage>>(event: TextViewerEvent) -> Mess
     Message::from(PreviewMessage::TextViewer(event))
 }
 
-impl<Message> MarkdownKeys<'_, Message>
+impl<Message> RenderedKeys<'_, Message>
 where
     Message: Clone + From<PreviewMessage>,
 {
@@ -78,16 +78,16 @@ where
     }
 }
 
-impl<Message> Widget<Message, iced::Theme, iced::Renderer> for MarkdownKeys<'_, Message>
+impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RenderedKeys<'_, Message>
 where
     Message: Clone + From<PreviewMessage>,
 {
     fn tag(&self) -> widget::tree::Tag {
-        widget::tree::Tag::of::<MarkdownKeysState>()
+        widget::tree::Tag::of::<RenderedKeysState>()
     }
 
     fn state(&self) -> widget::tree::State {
-        widget::tree::State::new(MarkdownKeysState::default())
+        widget::tree::State::new(RenderedKeysState::default())
     }
 
     fn children(&self) -> Vec<widget::Tree> {
@@ -120,7 +120,7 @@ where
         renderer: &iced::Renderer,
         operation: &mut dyn Operation,
     ) {
-        let state = tree.state.downcast_mut::<MarkdownKeysState>();
+        let state = tree.state.downcast_mut::<RenderedKeysState>();
         operation.focusable(None, layout.bounds(), state);
         operation.custom(None, layout.bounds(), state);
         self.content
@@ -140,7 +140,7 @@ where
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let state = tree.state.downcast_mut::<MarkdownKeysState>();
+        let state = tree.state.downcast_mut::<RenderedKeysState>();
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers;

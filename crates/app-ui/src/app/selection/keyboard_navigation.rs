@@ -376,7 +376,10 @@ impl FileBrowser {
                     self.request_browser_session_save(),
                 ])
             }
-            PreviewPathKind::Archive | PreviewPathKind::Sqlite | PreviewPathKind::Text => {
+            PreviewPathKind::Archive
+            | PreviewPathKind::Sqlite
+            | PreviewPathKind::Font
+            | PreviewPathKind::Text => {
                 let window_command =
                     self.preview_window_presentation_command(PreviewWindowProfile::Regular);
                 self.preview_engine.clear_preview();

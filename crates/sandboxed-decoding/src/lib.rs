@@ -6,6 +6,7 @@ mod budget;
 mod conversion;
 mod decode;
 mod ffmpeg_still;
+mod font_specimen;
 mod fonts;
 mod memfd;
 mod pixels;
@@ -21,6 +22,7 @@ pub use budget::{MemoryBudget, MemoryReservation, DECODER_PROCESS_BYTES};
 pub use decode::{
     AnimationFrame, AnimationFrames, BuiltinOutcome, DecodedImage, RgbaPixels, SvgSession,
 };
+pub use font_specimen::FontSpecimen;
 pub use fonts::FontFiles;
 pub use memfd::sealed_memfd;
 pub use pool::{decoder_program, DecoderPool};

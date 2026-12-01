@@ -7,10 +7,9 @@ use iced::widget::{button, column, container, mouse_area, row, Space};
 use iced::{Background, Border, Element, Length};
 
 use bennu_theme::measured_text::format_middle_ellipsized_text;
-use bennu_theme::scrollbar::{enhanced_scrollbar, enhanced_scrollbar_both, ScrollbarAxis};
+use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::{
-    base_text_color, enhanced_both_scrollbar_direction, enhanced_scrollbar_style,
-    enhanced_vertical_scrollbar_direction,
+    base_text_color, enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction,
 };
 use bennu_theme::ui_colors;
 
@@ -19,15 +18,14 @@ use crate::panel_text::readable_text;
 use crate::preview_message::PreviewMessage;
 use crate::scroll_wiring::ScrollRegionWiring;
 use crate::sqlite_preview::{
-    SqliteRows, SqliteCell, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
+    SqliteCell, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteRows,
 };
+use crate::table_grid::table_grid;
 use bennu_localization::tr;
 use bennu_theme::controls::text_field;
 use bennu_theme::typography::CAPTION_SIZE;
 
 const SQLITE_TABLE_NAME_MAX_CHARS: usize = 40;
-const SQLITE_COLUMN_WIDTH: f32 = 170.0;
-const SQLITE_CELL_MAX_CHARS: usize = 64;
 const SQLITE_RESIZE_HANDLE_WIDTH: f32 = 6.0;
 
 // ponytail: 200 行 × 每列直接渲染 widget，表列数极大（数百列）时才需要虚拟化。
@@ -260,56 +258,13 @@ fn sqlite_grid<'a, Message>(
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let mut grid = column![grid_header_row(columns)].spacing(1);
-    for values in rows {
-        grid = grid.push(grid_data_row(values));
-    }
-    let scroller = scroll.scrollable(grid.into(), |scroller| {
-        enhanced_scrollbar_both(
-            scroller
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .direction(enhanced_both_scrollbar_direction())
-                .style(enhanced_scrollbar_style),
-        )
-    });
-
-    if truncated {
-        column![
-            scroller,
-            readable_text(tr!("Only the first 200 rows are shown.")).size(CAPTION_SIZE)
-        ]
-        .spacing(4)
-        .height(Length::Fill)
-        .into()
-    } else {
-        scroller
-    }
-}
-
-fn grid_header_row<Message: 'static>(columns: &[String]) -> Element<'static, Message> {
-    let mut header = row![].spacing(1);
-    for column_name in columns {
-        header = header.push(
-            container(readable_text(column_name.clone()))
-                .width(Length::Fixed(SQLITE_COLUMN_WIDTH))
-                .padding([5, 8])
-                .style(grid_header_cell_style),
-        );
-    }
-    header.into()
-}
-
-fn grid_data_row<Message: 'static>(values: &[SqliteCell]) -> Element<'static, Message> {
-    let mut data_row = row![].spacing(1);
-    for value in values {
-        data_row = data_row.push(
-            container(readable_text(cell_text(value)))
-                .width(Length::Fixed(SQLITE_COLUMN_WIDTH))
-                .padding([4, 8]),
-        );
-    }
-    data_row.into()
+    table_grid(
+        columns,
+        rows.iter()
+            .map(|values| values.iter().map(cell_text).collect()),
+        truncated.then(|| tr!("Only the first 200 rows are shown.")),
+        scroll,
+    )
 }
 
 fn cell_text(value: &SqliteCell) -> String {
@@ -317,16 +272,8 @@ fn cell_text(value: &SqliteCell) -> String {
         SqliteCell::Null => "NULL".to_owned(),
         SqliteCell::Integer(value) => value.to_string(),
         SqliteCell::Real(value) => value.to_string(),
-        SqliteCell::Text(value) => format_middle_ellipsized_text(value, SQLITE_CELL_MAX_CHARS),
+        SqliteCell::Text(value) => value.clone(),
         SqliteCell::Blob(size) => format!("<BLOB {size} bytes>"),
-    }
-}
-
-fn grid_header_cell_style(theme: &iced::Theme) -> container::Style {
-    let colors = ui_colors(theme);
-    container::Style {
-        background: Some(Background::Color(colors.surface_container_low)),
-        ..container::Style::default()
     }
 }
 

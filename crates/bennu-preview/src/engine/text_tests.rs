@@ -182,8 +182,8 @@ async fn choosing_an_encoding_keeps_the_position_and_the_markdown_mode() {
     let focus_index = document(&engine).row_index(focus).expect("focus");
     let focus_text = document(&engine).rows()[focus_index].text.clone();
     report_viewport(&mut engine, focus_index, 10, false).await;
-    let task = engine.handle(PreviewMessage::MarkdownPreviewModeSelected(
-        crate::text_preview::MarkdownPreviewMode::Raw,
+    let task = engine.handle(PreviewMessage::RenderedPreviewModeSelected(
+        crate::text_preview::RenderedPreviewMode::Raw,
     ));
     drive(&mut engine, task.expect("engine message")).await;
 
@@ -194,8 +194,8 @@ async fn choosing_an_encoding_keeps_the_position_and_the_markdown_mode() {
     assert_eq!(document.encoding(), encoding_rs::WINDOWS_1252);
     assert!(document.encoding_chosen());
     assert_eq!(
-        document.markdown_preview_mode(),
-        crate::text_preview::MarkdownPreviewMode::Raw
+        document.rendered_preview_mode(),
+        crate::text_preview::RenderedPreviewMode::Raw
     );
     let jump = document.jump().expect("focus");
     let row = &document.rows()[document.row_index(jump.row).expect("row")];

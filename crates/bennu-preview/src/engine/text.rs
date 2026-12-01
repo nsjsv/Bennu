@@ -241,13 +241,13 @@ impl super::PreviewEngine {
             return Task::none();
         };
         let path = previous.path().to_path_buf();
-        let mode = previous.markdown_preview_mode();
+        let mode = previous.rendered_preview_mode();
         let find = previous.carried_find();
         match outcome {
             Ok(opened) => {
                 let mut task = self.open_text_document(path.clone(), &opened);
                 if let Some(document) = self.text_preview_document.as_mut() {
-                    let mut reads = document.select_markdown_preview_mode(mode);
+                    let mut reads = document.select_rendered_preview_mode(mode);
                     reads.extend(document.restore_find(find));
                     task = Task::batch([task, text_read_tasks(document, reads)]);
                 }

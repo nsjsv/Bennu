@@ -5,16 +5,18 @@
 use bennu_theme::controls::{segmented_choice_row, SegmentedChoice};
 use bennu_theme::scrollbar::{enhanced_scrollbar, enhanced_scrollbar_both, ScrollbarAxis};
 
-use crate::markdown_keys::markdown_keys;
+use crate::delimited_table::DelimitedTable;
 use crate::markdown_preview::{markdown_preview_body, MarkdownMarks};
 use crate::panel_text::readable_text;
 use crate::preview_message::PreviewMessage;
+use crate::rendered_keys::rendered_keys;
 use crate::scroll_wiring::ScrollRegionWiring;
+use crate::table_grid::table_grid;
 use crate::text_document::{FindEvent, TextViewerEvent};
 use crate::text_find_bar::text_find_bar;
 use crate::text_highlight::HighlightPalette;
 use crate::text_preview::{
-    MarkdownModeChoice, MarkdownPreviewMode, TextPreviewDocument, TextPreviewFormat,
+    RenderedModeChoice, RenderedPreviewMode, TextPreviewDocument, TextPreviewFormat,
 };
 use crate::text_status_bar::text_status_bar;
 use crate::text_view::TextViewSettings;
@@ -36,10 +38,19 @@ where
         return text_not_ready();
     };
     let body = text_body(document, view, palette, plain_viewer, markdown_scroll);
-    let body: Element<'a, Message> = match document.format() {
-        TextPreviewFormat::Plain => body.into(),
-        TextPreviewFormat::Markdown => column![
-            markdown_mode_switch(MarkdownModeChoice::for_document(document)),
+    let switch_labels = match document.format() {
+        TextPreviewFormat::Plain => None,
+        TextPreviewFormat::Markdown => Some((tr!("Rendered"), tr!("Raw"))),
+        TextPreviewFormat::Delimited => Some((tr!("Table"), tr!("Text"))),
+    };
+    let body: Element<'a, Message> = match switch_labels {
+        None => body.into(),
+        Some((rendered_label, raw_label)) => column![
+            rendered_mode_switch(
+                RenderedModeChoice::for_document(document),
+                rendered_label,
+                raw_label,
+            ),
             body
         ]
         .spacing(8)
@@ -69,7 +80,7 @@ fn text_not_ready<'a, Message>() -> Column<'a, Message> {
     column![readable_text(tr!("Text preview is not ready"))]
 }
 
-/// 正文：Markdown 按当前模式渲染或原文；搜索条/跳行条在上面，读不下去时下面一行说明。
+/// 正文：Markdown、CSV 按当前模式渲染或原文；搜索条/跳行条在上面，读不下去时下面一行说明。
 fn text_body<'a, Message>(
     document: &'a TextPreviewDocument,
     view: TextViewSettings,
@@ -91,7 +102,7 @@ where
                     FindEvent::Close,
                 )))
             });
-            markdown_keys(
+            rendered_keys(
                 markdown_preview_body(
                     markdown,
                     view,
@@ -102,15 +113,19 @@ where
                 escape,
             )
         }
-        // 不换行时多一条横向细线滑块。
-        None => {
-            let viewer = plain_viewer(document, view);
-            if view.wrap {
-                enhanced_scrollbar(viewer, ScrollbarAxis::Vertical)
-            } else {
-                enhanced_scrollbar_both(viewer)
+        None => match document.table().filter(|_| document.shows_table()) {
+            // 表格里没有搜索条，Esc 交给宿主。
+            Some(table) => rendered_keys(delimited_table_body(table, markdown_scroll), None),
+            // 不换行时多一条横向细线滑块。
+            None => {
+                let viewer = plain_viewer(document, view);
+                if view.wrap {
+                    enhanced_scrollbar(viewer, ScrollbarAxis::Vertical)
+                } else {
+                    enhanced_scrollbar_both(viewer)
+                }
             }
-        }
+        },
     };
     // 搜索条/跳行条在文字上方。
     let mut panel = match text_find_bar(document) {
@@ -126,20 +141,41 @@ where
     panel
 }
 
+fn delimited_table_body<'a, Message>(
+    table: &DelimitedTable,
+    scroll: ScrollRegionWiring<'a, Message>,
+) -> Element<'a, Message>
+where
+    Message: 'static + Clone + From<PreviewMessage>,
+{
+    table_grid(
+        &table.columns,
+        table.rows.iter().cloned(),
+        table
+            .truncated
+            .then(|| tr!("Only the first %1 rows are shown.", table.rows.len())),
+        scroll,
+    )
+}
+
 /// 渲染/原文切换行。超过 2 MB 的 Markdown 没有渲染全文，「渲染」置灰并说明原因。
-fn markdown_mode_switch<Message>(choice: MarkdownModeChoice) -> Element<'static, Message>
+fn rendered_mode_switch<Message>(
+    choice: RenderedModeChoice,
+    rendered_label: String,
+    raw_label: String,
+) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
     let select = |mode| {
-        Some(Message::from(PreviewMessage::MarkdownPreviewModeSelected(
+        Some(Message::from(PreviewMessage::RenderedPreviewModeSelected(
             mode,
         )))
     };
     let (selected, rendered_message, rendered_tooltip) = match choice {
-        MarkdownModeChoice::Switchable(mode) => (mode, select(MarkdownPreviewMode::Rendered), None),
-        MarkdownModeChoice::RawOnly => (
-            MarkdownPreviewMode::Raw,
+        RenderedModeChoice::Switchable(mode) => (mode, select(RenderedPreviewMode::Rendered), None),
+        RenderedModeChoice::RawOnly => (
+            RenderedPreviewMode::Raw,
             None,
             Some(tr!(
                 "This file is larger than %1, so only the raw text is shown.",
@@ -151,15 +187,15 @@ where
     };
     segmented_choice_row(vec![
         SegmentedChoice {
-            label: tr!("Rendered"),
-            selected: selected == MarkdownPreviewMode::Rendered,
+            label: rendered_label,
+            selected: selected == RenderedPreviewMode::Rendered,
             message: rendered_message,
             tooltip: rendered_tooltip,
         },
         SegmentedChoice {
-            label: tr!("Raw"),
-            selected: selected == MarkdownPreviewMode::Raw,
-            message: select(MarkdownPreviewMode::Raw),
+            label: raw_label,
+            selected: selected == RenderedPreviewMode::Raw,
+            message: select(RenderedPreviewMode::Raw),
             tooltip: None,
         },
     ])

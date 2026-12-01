@@ -10,7 +10,7 @@ use iced::{keyboard, Font, Rectangle, Task};
 
 use super::selection::{columns_in_row, row_range_quads};
 use super::{PreviewParagraph, TextPreviewViewerState, VisibleRow};
-use crate::markdown_keys::MarkdownKeysState;
+use crate::rendered_keys::RenderedKeysState;
 use crate::media_keys::MediaKeysState;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextRow};
 
@@ -166,7 +166,7 @@ impl<T> Operation<T> for FocusPreviewKeyboard {
     fn custom(&mut self, _id: Option<&widget::Id>, _bounds: Rectangle, state: &mut dyn Any) {
         if let Some(viewer) = state.downcast_mut::<TextPreviewViewerState>() {
             viewer.is_focused = true;
-        } else if let Some(keys) = state.downcast_mut::<MarkdownKeysState>() {
+        } else if let Some(keys) = state.downcast_mut::<RenderedKeysState>() {
             keys.is_focused = true;
         } else if let Some(keys) = state.downcast_mut::<MediaKeysState>() {
             keys.is_focused = true;

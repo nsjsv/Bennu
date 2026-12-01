@@ -182,6 +182,7 @@ impl TextPreviewDocument {
 
     /// Ctrl+F：打开搜索条（`seed` 是选中的一小段文字，用来填搜索词）。
     pub(crate) fn open_search(&mut self, seed: Option<String>) -> Vec<TextRead> {
+        self.leave_table_for_raw_text();
         let reopened = self.find.bar != Some(FindBar::Search);
         self.find.bar = Some(FindBar::Search);
         self.find.goto_in_flight = None;
@@ -200,6 +201,7 @@ impl TextPreviewDocument {
         if self.shows_rendered_markdown() {
             return;
         }
+        self.leave_table_for_raw_text();
         self.stop_search();
         self.find.bar = Some(FindBar::GotoLine {
             input: String::new(),
@@ -417,8 +419,15 @@ impl TextPreviewDocument {
         self.revision += 1;
     }
 
-    /// Markdown 换了模式：搜索按新模式重算；跳行只对原文有意义，切到渲染时关掉跳行条。
+    /// 换了渲染/原文模式：搜索按新模式重算；跳行只对原文有意义，切到渲染时关掉跳行条。
+    /// 表格里没有搜索，切到表格时搜索条也关掉。
     pub(crate) fn search_after_mode_change(&mut self) -> Vec<TextRead> {
+        if self.shows_table() {
+            self.find.bar = None;
+            self.find.goto_in_flight = None;
+            self.stop_search();
+            return Vec::new();
+        }
         if self.shows_rendered_markdown() && matches!(self.find.bar, Some(FindBar::GotoLine { .. }))
         {
             self.find.bar = None;

@@ -10,6 +10,7 @@ use crate::docked_media_panel::{docked_audio_panel, docked_video_panel};
 use crate::document_preview_panel::docked_document_panel;
 use crate::engine::SqlitePreviewState;
 use crate::file_facts_panel::file_facts_panel;
+use crate::font_preview_panel::font_preview_panel;
 use crate::image_preview_panel::docked_image_panel;
 use crate::loading_hint::loading_hint;
 use crate::operation_progress::remote_preview_download_panel;
@@ -96,6 +97,9 @@ where
             markdown_scroll,
         )
         .into(),
+        PreviewState::Ready(PreviewContent::Font(font)) => {
+            font_preview_panel(font, text_palette, sqlite_data_scroll)
+        }
         PreviewState::Ready(PreviewContent::PagedDocument(document)) => {
             docked_document_panel(document, size, document_scroll)
         }

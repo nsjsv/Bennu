@@ -67,16 +67,23 @@ pub mod panel_text;
 // Markdown 预览渲染面板（借用解析好的内容画块视图），滚动接线经
 // scroll_wiring 由宿主注入。
 pub mod markdown_preview;
+// CSV/TSV 的表格形态：打开时后台切一次开头一段，文档里留着。
+pub mod delimited_table;
 // Markdown 渲染内容：打开时后台解析一次，文档里留着。
 pub mod markdown_render;
 // 渲染模式的键盘（搜索、缩放快捷键）。
-mod markdown_keys;
+mod rendered_keys;
 mod media_keys;
 // 文档（PDF/Office 分页）预览面板，滚动接线经 scroll_wiring 由宿主注入。
 mod document_page_marks;
 pub mod document_preview_panel;
+// 字体预览：解码进程排好的样张，加字体信息。
+pub mod font_preview;
+mod font_preview_panel;
 // SQLite 预览面板（表列表/数据网格/SQL 查询），标签行与滚动接线由宿主注入。
 pub mod sqlite_preview_panel;
+// SQLite 查询结果和 CSV 表格共用的网格画法。
+mod table_grid;
 // 文本/Markdown 预览面板；查看器部件与模式切换行由宿主注入（渲染器
 // 泛型与共用词汇边界，见模块注释）。
 pub mod text_preview_panel;

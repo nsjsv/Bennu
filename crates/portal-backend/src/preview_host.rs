@@ -291,7 +291,10 @@ impl PreviewHost {
                         .load_preview(path, FileKind::File, rules, ScanOptions::default()),
                 ])
             }
-            PreviewPathKind::Archive | PreviewPathKind::Sqlite | PreviewPathKind::Text => {
+            PreviewPathKind::Archive
+            | PreviewPathKind::Sqlite
+            | PreviewPathKind::Font
+            | PreviewPathKind::Text => {
                 let window_command = self
                     .engine
                     .preview_window_presentation_command(PreviewWindowProfile::Regular);

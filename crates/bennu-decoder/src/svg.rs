@@ -53,6 +53,22 @@ impl SvgDocument {
         Ok(Self { tree, info })
     }
 
+    /// 自己写的 SVG（字体样张），文字用 `fontdb` 里的字体排，不向主程序要字体。
+    pub(crate) fn from_markup(markup: &str, fontdb: fontdb::Database) -> Result<Self, SvgError> {
+        let options = Options {
+            fontdb: Arc::new(fontdb),
+            ..Options::default()
+        };
+        let tree = Tree::from_str(markup, &options)?;
+        let size = tree.size();
+        let info = SvgInfo {
+            width: size.width(),
+            height: size.height(),
+            has_intrinsic_size: true,
+        };
+        Ok(Self { tree, info })
+    }
+
     pub fn info(&self) -> SvgInfo {
         self.info
     }

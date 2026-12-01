@@ -59,8 +59,8 @@ pub(crate) fn text_status_bar<'a, Message>(
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    // Markdown 渲染模式不按行排版：换行开关不适用，位置只报总行数。
-    let rendered = document.shows_rendered_markdown();
+    // 渲染模式（Markdown、表格）不按行排版：换行开关不适用，位置只报总行数。
+    let rendered = document.shows_rendered_form();
     responsive(move |size| {
         let position = position_label(document);
         let too_large = *document.highlight_status() == HighlightStatus::TooLarge;
@@ -295,7 +295,7 @@ pub(crate) fn position_label(document: &TextPreviewDocument) -> String {
     // 渲染模式没有「当前行」，只报总行数。
     let viewport = document
         .viewport()
-        .filter(|_| !document.shows_rendered_markdown());
+        .filter(|_| !document.shows_rendered_form());
     let line = viewport.and_then(|viewport| {
         let row = viewport
             .cursor
@@ -316,7 +316,7 @@ pub(crate) fn position_label(document: &TextPreviewDocument) -> String {
 }
 
 /// 千分位：35201 → 35,201。
-fn group_digits(value: u64) -> String {
+pub(crate) fn group_digits(value: u64) -> String {
     let digits = value.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

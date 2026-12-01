@@ -1,4 +1,4 @@
-//! 打开与重新打开：读第一个窗口、Markdown 全文和用来判断文件变化的戳。全部阻塞 I/O。
+//! 打开与重新打开：读第一个窗口、Markdown 全文或 CSV 开头和用来判断文件变化的戳。全部阻塞 I/O。
 
 use std::fs::File;
 use std::io;
@@ -12,6 +12,7 @@ use super::rows::{
 };
 use super::TextDecoding;
 use super::{RowsRequest, EXTEND_BUDGET};
+use crate::delimited_table::{DelimitedTable, TABLE_HEAD_BYTES};
 use crate::markdown_render::RenderedMarkdown;
 use crate::text_preview::TextPreviewFormat;
 
@@ -80,7 +81,8 @@ pub enum FileChange {
     Deleted,
 }
 
-/// 打开后的文本：句柄、解码方式、第一个窗口与解析好的 Markdown（≤ 2 MB）。
+/// 打开后的文本：句柄、解码方式、第一个窗口，以及解析好的渲染形态（Markdown ≤ 2 MB，
+/// CSV 的开头一段）。
 pub struct TextOpened {
     pub(crate) source: Arc<dyn ByteSource>,
     pub(crate) decoding: TextDecoding,
@@ -89,6 +91,7 @@ pub struct TextOpened {
     pub(crate) stamp: FileStamp,
     pub(crate) batch: RowBatch,
     pub(crate) markdown: Option<Arc<RenderedMarkdown>>,
+    pub(crate) table: Option<Arc<DelimitedTable>>,
     pub(crate) format: TextPreviewFormat,
 }
 
@@ -135,6 +138,10 @@ pub(crate) fn open_text(
         .transpose()?
         // 渲染要的解析（含代码块高亮）在这里、后台线程里做一次，画的时候只借用。
         .map(|text| Arc::new(RenderedMarkdown::parse(&text)));
+    let table = (format == TextPreviewFormat::Delimited)
+        .then(|| read_text_head(&reader, TABLE_HEAD_BYTES))
+        .transpose()?
+        .map(|(head, whole_file)| Arc::new(DelimitedTable::parse(&head, whole_file)));
     Ok(TextOpened {
         source,
         decoding,
@@ -142,6 +149,7 @@ pub(crate) fn open_text(
         stamp,
         batch,
         markdown,
+        table,
         format,
     })
 }
@@ -205,6 +213,16 @@ fn read_whole_text(reader: &RowReader<'_>) -> io::Result<String> {
     let read = read_full(reader.source, data_start, &mut bytes)?;
     bytes.truncate(read);
     Ok(reader.decoding.decode(&bytes))
+}
+
+/// 解码文件开头至多 `limit` 字节；第二项是它是不是整个文件。
+fn read_text_head(reader: &RowReader<'_>, limit: u64) -> io::Result<(String, bool)> {
+    let data_start = reader.decoding.data_start();
+    let available = reader.len - data_start;
+    let mut bytes = vec![0; available.min(limit) as usize];
+    let read = read_full(reader.source, data_start, &mut bytes)?;
+    bytes.truncate(read);
+    Ok((reader.decoding.decode(&bytes), available <= limit))
 }
 
 pub(crate) fn file_stamp(file: &File) -> io::Result<FileStamp> {

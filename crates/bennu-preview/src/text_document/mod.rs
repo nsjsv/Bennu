@@ -48,8 +48,9 @@ pub(crate) use search_scan::{
 
 use index::LineIndex;
 
+use crate::delimited_table::DelimitedTable;
 use crate::markdown_render::RenderedMarkdown;
-use crate::text_preview::{MarkdownPreviewMode, TextPreviewFormat};
+use crate::text_preview::{RenderedPreviewMode, TextPreviewFormat};
 
 /// 往前/往后补一次读多少。
 pub(crate) const EXTEND_BUDGET: RowBudget = RowBudget {
@@ -256,7 +257,8 @@ pub struct TextPreviewDocument {
     encoding_chosen: bool,
     stamp: FileStamp,
     markdown: Option<Arc<RenderedMarkdown>>,
-    markdown_preview_mode: MarkdownPreviewMode,
+    table: Option<Arc<DelimitedTable>>,
+    rendered_preview_mode: RenderedPreviewMode,
     rows: VecDeque<TextRow>,
     /// 窗口被整个替换（跳转）时加一；旧窗口的补读结果到达时丢弃。
     generation: u64,
@@ -308,9 +310,12 @@ impl TextPreviewDocument {
             encoding_chosen: opened.encoding_chosen,
             stamp: opened.stamp.clone(),
             markdown: opened.markdown.clone(),
-            markdown_preview_mode: match (opened.format, &opened.markdown) {
-                (TextPreviewFormat::Markdown, Some(_)) => MarkdownPreviewMode::Rendered,
-                _ => MarkdownPreviewMode::Raw,
+            table: opened.table.clone(),
+            // 能渲染的格式一打开就是渲染；内容太大没渲染出来的只看原文。
+            rendered_preview_mode: if opened.markdown.is_some() || opened.table.is_some() {
+                RenderedPreviewMode::Rendered
+            } else {
+                RenderedPreviewMode::Raw
             },
             rows: VecDeque::new(),
             generation: 0,
@@ -464,27 +469,54 @@ impl TextPreviewDocument {
         self.markdown.as_deref()
     }
 
-    pub fn markdown_preview_mode(&self) -> MarkdownPreviewMode {
-        self.markdown_preview_mode
+    pub fn table(&self) -> Option<&DelimitedTable> {
+        self.table.as_deref()
+    }
+
+    pub fn rendered_preview_mode(&self) -> RenderedPreviewMode {
+        self.rendered_preview_mode
+    }
+
+    /// 这个文档有渲染形态可切（Markdown 全文或 CSV 表格都解析出来了）。
+    pub fn has_rendered_form(&self) -> bool {
+        self.markdown.is_some() || self.table.is_some()
+    }
+
+    /// 正在显示渲染形态（不是原文查看器）：不按行排版，没有「当前行」。
+    pub fn shows_rendered_form(&self) -> bool {
+        self.rendered_preview_mode == RenderedPreviewMode::Rendered && self.has_rendered_form()
+    }
+
+    /// 正在显示 CSV 表格。
+    pub fn shows_table(&self) -> bool {
+        self.rendered_preview_mode == RenderedPreviewMode::Rendered && self.table.is_some()
+    }
+
+    /// 表格里没有搜索和跳行，要用它们就先回到原文。
+    fn leave_table_for_raw_text(&mut self) {
+        if self.shows_table() {
+            self.rendered_preview_mode = RenderedPreviewMode::Raw;
+            self.revision += 1;
+        }
     }
 
     /// 正在显示渲染后的 Markdown（不是原文查看器）。
     pub fn shows_rendered_markdown(&self) -> bool {
-        self.markdown_preview_mode == MarkdownPreviewMode::Rendered && self.markdown.is_some()
+        self.rendered_preview_mode == RenderedPreviewMode::Rendered && self.markdown.is_some()
     }
 
-    /// 只有拿到了渲染内容（≤ 2 MB）才能切到渲染模式。换模式后搜索按新模式重算；跳行
-    /// 只对原文有意义，切到渲染时跳行条关掉。
-    pub(crate) fn select_markdown_preview_mode(
+    /// 只有拿到了渲染内容（Markdown ≤ 2 MB，或 CSV 表格）才能切到渲染模式。换模式后搜索按新模式
+    /// 重算；跳行只对原文有意义，切到渲染时跳行条关掉。
+    pub(crate) fn select_rendered_preview_mode(
         &mut self,
-        mode: MarkdownPreviewMode,
+        mode: RenderedPreviewMode,
     ) -> Vec<TextRead> {
-        if mode == self.markdown_preview_mode
-            || (mode == MarkdownPreviewMode::Rendered && self.markdown.is_none())
+        if mode == self.rendered_preview_mode
+            || (mode == RenderedPreviewMode::Rendered && !self.has_rendered_form())
         {
             return Vec::new();
         }
-        self.markdown_preview_mode = mode;
+        self.rendered_preview_mode = mode;
         self.revision += 1;
         self.search_after_mode_change()
     }
@@ -768,6 +800,7 @@ pub(crate) fn document_from_bytes(bytes: Vec<u8>, jump: TextJump) -> TextPreview
         },
         batch,
         markdown: None,
+        table: None,
         format: TextPreviewFormat::Plain,
     };
     TextPreviewDocument::open(1, PathBuf::from("/tmp/text-preview-test.txt"), &opened).0

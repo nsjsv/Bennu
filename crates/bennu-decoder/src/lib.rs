@@ -6,6 +6,7 @@
 pub mod animation;
 mod conversion;
 mod font_broker;
+mod font_specimen;
 pub mod image_decode;
 pub mod lockdown;
 #[cfg(feature = "red-team")]

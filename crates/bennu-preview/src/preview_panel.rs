@@ -18,6 +18,7 @@ use crate::audio_preview_panel::{audio_preview_panel, AudioPanelInput};
 use crate::document_preview_panel::document_preview_panel;
 use crate::engine::SqlitePreviewState;
 use crate::file_facts_panel::file_facts_panel;
+use crate::font_preview_panel::font_preview_panel;
 use crate::image_preview_panel::image_preview_panel;
 use crate::loading_hint::loading_hint;
 use crate::media_keys::{image_keys, media_keys};
@@ -174,6 +175,9 @@ where
             sqlite_data_scroll,
             on_sqlite_resize_drag_finished,
         ),
+        PreviewState::Ready(PreviewContent::Font(font)) => {
+            font_preview_panel(font, text_palette, sqlite_data_scroll)
+        }
         PreviewState::Ready(PreviewContent::PagedDocument(document)) => {
             document_preview_panel(document, size, document_scroll)
         }

@@ -501,7 +501,7 @@ pub(crate) fn no_fds(received: Received<Reply>) -> Result<Reply, DecodeError> {
     }
 }
 
-fn single_pixel_memfd(fds: Vec<OwnedFd>, size: PixelSize) -> Result<SharedPixels, DecodeError> {
+pub(crate) fn single_pixel_memfd(fds: Vec<OwnedFd>, size: PixelSize) -> Result<SharedPixels, DecodeError> {
     let [fd]: [OwnedFd; 1] = fds
         .try_into()
         .map_err(|_| DecodeError::Protocol("expected exactly one pixel memfd".to_owned()))?;

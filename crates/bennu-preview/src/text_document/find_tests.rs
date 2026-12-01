@@ -235,13 +235,13 @@ fn markdown_document(markdown: &str) -> TextPreviewDocument {
         crate::markdown_render::RenderedMarkdown::parse(markdown),
     ));
     document.format = crate::text_preview::TextPreviewFormat::Markdown;
-    document.markdown_preview_mode = crate::text_preview::MarkdownPreviewMode::Rendered;
+    document.rendered_preview_mode = crate::text_preview::RenderedPreviewMode::Rendered;
     document
 }
 
 #[test]
 fn rendered_markdown_is_searched_without_markup_and_steps_through_blocks() {
-    use crate::text_preview::MarkdownPreviewMode;
+    use crate::text_preview::RenderedPreviewMode;
 
     let source = "# Needle title\n\nplain **nee**dle\n\n| a | b |\n| - | - |\n| x | needle |\n";
     let mut document = markdown_document(source);
@@ -267,7 +267,7 @@ fn rendered_markdown_is_searched_without_markup_and_steps_through_blocks() {
         "wrapped to the table"
     );
     // 原文模式里同一个词按文件搜：标记符号里的「**nee**dle」不算。
-    let reads = document.select_markdown_preview_mode(MarkdownPreviewMode::Raw);
+    let reads = document.select_rendered_preview_mode(RenderedPreviewMode::Raw);
     settle(&mut document, reads);
     assert!(document.rendered_search().is_none());
     assert_eq!(
@@ -278,12 +278,12 @@ fn rendered_markdown_is_searched_without_markup_and_steps_through_blocks() {
 
 #[test]
 fn going_to_a_line_is_only_for_the_raw_text() {
-    use crate::text_preview::MarkdownPreviewMode;
+    use crate::text_preview::RenderedPreviewMode;
 
     let mut document = markdown_document("# a\n\nb\n");
     document.open_goto();
     assert!(document.find_bar().is_none());
-    let reads = document.select_markdown_preview_mode(MarkdownPreviewMode::Raw);
+    let reads = document.select_rendered_preview_mode(RenderedPreviewMode::Raw);
     settle(&mut document, reads);
     document.open_goto();
     assert!(matches!(
@@ -291,7 +291,66 @@ fn going_to_a_line_is_only_for_the_raw_text() {
         Some(FindBar::GotoLine { .. })
     ));
     // 切回渲染模式时跳行条关掉。
-    let reads = document.select_markdown_preview_mode(MarkdownPreviewMode::Rendered);
+    let reads = document.select_rendered_preview_mode(RenderedPreviewMode::Rendered);
     settle(&mut document, reads);
     assert!(document.find_bar().is_none());
+}
+
+fn table_document(csv: &str) -> TextPreviewDocument {
+    let mut document = document_from_bytes(csv.as_bytes().to_vec(), TextJump::Start);
+    document.table = Some(std::sync::Arc::new(
+        crate::delimited_table::DelimitedTable::parse(csv, true),
+    ));
+    document.format = crate::text_preview::TextPreviewFormat::Delimited;
+    document.rendered_preview_mode = crate::text_preview::RenderedPreviewMode::Rendered;
+    document
+}
+
+#[test]
+fn searching_or_going_to_a_line_leaves_the_table_for_the_raw_text() {
+    use crate::text_preview::RenderedPreviewMode;
+
+    let csv = "name,city\nAda,London\nGrace,Paris\n";
+    for open in [
+        (|document: &mut TextPreviewDocument| {
+            let reads = document.open_search(None);
+            settle(document, reads);
+        }) as fn(&mut TextPreviewDocument),
+        |document| document.open_goto(),
+    ] {
+        let mut document = table_document(csv);
+        assert!(document.shows_table());
+        open(&mut document);
+        assert!(!document.shows_table());
+        assert_eq!(document.rendered_preview_mode(), RenderedPreviewMode::Raw);
+        assert!(document.find_bar().is_some());
+    }
+}
+
+#[test]
+fn switching_back_to_the_table_closes_the_search_bar() {
+    use crate::text_preview::RenderedPreviewMode;
+
+    let mut document = table_document("name,city\nAda,London\n");
+    let reads = document.open_search(Some("Ada".to_owned()));
+    settle(&mut document, reads);
+    assert!(document.search_summary().is_some());
+
+    let reads = document.select_rendered_preview_mode(RenderedPreviewMode::Rendered);
+    settle(&mut document, reads);
+
+    assert!(document.shows_table());
+    assert!(document.find_bar().is_none());
+    assert!(document.search_summary().is_none());
+}
+
+#[test]
+fn a_document_without_a_table_cannot_switch_to_the_rendered_form() {
+    use crate::text_preview::RenderedPreviewMode;
+
+    let mut document = document_from_bytes(b"a,b\n1,2\n".to_vec(), TextJump::Start);
+    assert!(!document.has_rendered_form());
+    let reads = document.select_rendered_preview_mode(RenderedPreviewMode::Rendered);
+    assert!(reads.is_empty());
+    assert_eq!(document.rendered_preview_mode(), RenderedPreviewMode::Raw);
 }

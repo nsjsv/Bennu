@@ -547,8 +547,8 @@ fn every_message_the_engine_returns_has_a_host_handler() {
 
     for message in [
         PreviewMessage::SqliteTablesResizeStarted,
-        PreviewMessage::MarkdownPreviewModeSelected(
-            bennu_preview::text_preview::MarkdownPreviewMode::Raw,
+        PreviewMessage::RenderedPreviewModeSelected(
+            bennu_preview::text_preview::RenderedPreviewMode::Raw,
         ),
         PreviewMessage::TextFileChanged { document: 7 },
         PreviewMessage::PreviewTreeDirectoryToggled(0),

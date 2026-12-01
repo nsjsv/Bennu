@@ -15,6 +15,11 @@ pub const FILE_MANAGER_ACTIVATION_OBJECT_PATH: &str = "/io/github/nsjsv/Bennu";
 pub const FILE_MANAGER1_BUS_NAME: &str = "org.freedesktop.FileManager1";
 pub const FILE_MANAGER1_OBJECT_PATH: &str = "/org/freedesktop/FileManager1";
 const FILE_MANAGER_ACTIVATION_INTERFACE: &str = "io.github.nsjsv.Bennu.Activation1";
+/// 没有主实例时，总线对不许自动启动的调用回哪一个取决于总线实现和名字是否曾经存在过。
+const NO_OWNER_ERRORS: [&str; 2] = [
+    "org.freedesktop.DBus.Error.NameHasNoOwner",
+    "org.freedesktop.DBus.Error.ServiceUnknown",
+];
 const ACTIVATION_CHANNEL_CAPACITY: usize = 64;
 const MAX_ACTIVATION_TARGETS: usize = 256;
 const MAX_ACTIVATION_PATH_BYTES: usize = 1024 * 1024;
@@ -131,6 +136,28 @@ pub enum DesktopActivationEvent {
     OpenProperties(LocalPropertyTargets, DesktopStartupId),
     /// `bennu --box`：窗口到前面，弹出超级输入框。
     OpenSuperBox(DesktopStartupId),
+    /// `bennu --hide`：关掉主窗口，同点关闭键。
+    HideMainWindow,
+    /// `bennu --toggle`：窗口在前台就关掉，否则呼出到前面。
+    ToggleMainWindow(DesktopStartupId),
+}
+
+/// 主实例已经开着时，命令行对它说的话；没开就自己当主实例，照常启动。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimaryRequest {
+    OpenSuperBox,
+    ShowMainWindow,
+    ToggleMainWindow,
+}
+
+impl PrimaryRequest {
+    fn method(self) -> &'static str {
+        match self {
+            Self::OpenSuperBox => "OpenSuperBox",
+            Self::ShowMainWindow => "Activate",
+            Self::ToggleMainWindow => "ToggleMainWindow",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,18 +205,29 @@ impl DesktopActivationRuntime {
         }
     }
 
-    /// `bennu --box`：主实例已经在就让它弹出超级输入框，不看窗口策略（框不是新窗口）；不在就自己
-    /// 当主实例。
-    pub fn claim_or_open_super_box(
+    /// `--box`、`--show`、`--toggle`：主实例已经在就把请求交给它，不看窗口策略（这些都不是新窗口）；
+    /// 不在就自己当主实例。
+    pub fn claim_or_request_primary(
+        request: PrimaryRequest,
     ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
         let (event_sender, event_receiver) = mpsc::channel(ACTIVATION_CHANNEL_CAPACITY);
         match build_primary_connection(event_sender) {
             Ok(connection) => Ok(Self::primary(connection, event_receiver)),
             Err(zbus::Error::NameTaken) => {
-                call_primary("OpenSuperBox", &(String::new(),))?;
+                call_primary(request.method(), &(String::new(),))?;
                 Ok(FileManagerActivationClaim::Forwarded)
             }
             Err(source) => Err(FileManagerActivationError::Connect { source }),
+        }
+    }
+
+    /// `--hide`：主实例开着就让它关主窗口；没开就没有东西可关，不启动任何东西。
+    pub fn hide_primary_window() -> Result<(), FileManagerActivationError> {
+        match call_primary("HideMainWindow", &()) {
+            Err(FileManagerActivationError::Forward {
+                source: zbus::Error::MethodError(name, ..),
+            }) if NO_OWNER_ERRORS.contains(&name.as_str()) => Ok(()),
+            outcome => outcome,
         }
     }
 
@@ -586,6 +624,18 @@ impl BrandedActivationInterface {
         try_send_event(
             &self.event_sender,
             DesktopActivationEvent::OpenSuperBox(startup_id),
+        )
+    }
+
+    fn hide_main_window(&self) -> zbus::fdo::Result<()> {
+        try_send_event(&self.event_sender, DesktopActivationEvent::HideMainWindow)
+    }
+
+    fn toggle_main_window(&self, startup_id: String) -> zbus::fdo::Result<()> {
+        let startup_id = DesktopStartupId::parse(startup_id).map_err(fdo_request_error)?;
+        try_send_event(
+            &self.event_sender,
+            DesktopActivationEvent::ToggleMainWindow(startup_id),
         )
     }
 

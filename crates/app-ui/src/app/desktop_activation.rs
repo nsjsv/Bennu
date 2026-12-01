@@ -59,6 +59,25 @@ impl FileBrowser {
                 );
                 Task::batch([self.focus_main_window(), self.open_super_box()])
             }
+            DesktopActivationEvent::HideMainWindow => {
+                tracing::debug!(
+                    target: "app_ui::desktop_activation",
+                    "desktop activation requested closing the main window"
+                );
+                self.begin_application_shutdown()
+            }
+            DesktopActivationEvent::ToggleMainWindow(startup_id) => {
+                tracing::debug!(
+                    target: "app_ui::desktop_activation",
+                    startup_id = startup_id.as_str(),
+                    "desktop activation requested toggling the main window"
+                );
+                if self.system_focused_window.is_some() {
+                    self.begin_application_shutdown()
+                } else {
+                    self.focus_main_window()
+                }
+            }
             DesktopActivationEvent::OpenProperties(targets, startup_id) => {
                 tracing::debug!(
                     target: "app_ui::desktop_activation",
@@ -259,6 +278,7 @@ mod tests {
     use std::fs;
 
     use crate::model::{AddressEditingSession, AddressEditingSessionId, PaneAddressEditingSession};
+    use desktop_linux::DesktopStartupId;
     use tempfile::TempDir;
 
     use super::*;
@@ -414,5 +434,27 @@ mod tests {
             untouched_before.current_directory().unwrap()
         );
         assert_eq!(tabs[1].back_stack, untouched_before.back_stack);
+    }
+
+    #[test]
+    fn hide_closes_the_main_window_like_the_close_button() {
+        let (mut browser, _task) = FileBrowser::new(crate::config::ui_thread_startup_config());
+
+        let _task = browser.accept_desktop_activation(DesktopActivationEvent::HideMainWindow);
+
+        assert!(browser.application_shutdown_phase.is_draining());
+    }
+
+    #[test]
+    fn toggle_closes_a_window_that_is_in_front_and_raises_one_that_is_not() {
+        let toggle = || DesktopActivationEvent::ToggleMainWindow(DesktopStartupId::none());
+        let (mut browser, _task) = FileBrowser::new(crate::config::ui_thread_startup_config());
+
+        let _task = browser.accept_desktop_activation(toggle());
+        assert!(browser.application_shutdown_phase.is_running());
+
+        browser.system_focused_window = Some(browser.main_window);
+        let _task = browser.accept_desktop_activation(toggle());
+        assert!(browser.application_shutdown_phase.is_draining());
     }
 }

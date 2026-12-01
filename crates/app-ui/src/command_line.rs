@@ -11,7 +11,7 @@ use crate::model::{
     BrowserTabSession, BrowserViewMode, ColumnBrowserViewport,
 };
 
-pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --box        Open the super box (in the running window if Bennu is open)\n  -h, --help       Print help\n  -V, --version    Print version\n";
+pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
 pub(crate) const VERSION_TEXT: &str = concat!("bennu ", env!("CARGO_PKG_VERSION"), "\n");
 pub(crate) const RENDERER_PROBE_ARGUMENT: &str = "--renderer-probe";
 
@@ -21,11 +21,23 @@ pub(crate) enum CommandLineAction {
     /// `--new-window`：不管“启动行为”设置，自己开一个窗口，不交给已经开着的窗口。
     LaunchInNewWindow(ApplicationLaunchRequest),
     ActivationService,
-    /// `--box`：弹出超级输入框；Bennu 开着就交给开着的那个。
-    OpenSuperBox,
+    /// `--box`、`--show`、`--hide`、`--toggle`：对开着的 Bennu 说一句话。
+    Instance(InstanceCommand),
     RendererProbe,
     PrintHelp,
     PrintVersion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstanceCommand {
+    /// 弹出超级输入框；Bennu 没开就启动后弹出。
+    OpenSuperBox,
+    /// 窗口到前面；Bennu 没开就启动。不看“启动行为”设置。
+    Show,
+    /// 关主窗口；Bennu 没开就什么也不做，不为了关它先启动。
+    Hide,
+    /// 窗口在前台就关，否则呼出；Bennu 没开就启动。
+    Toggle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +190,7 @@ pub(crate) fn parse_arguments(
     let mut activation_service = false;
     let mut renderer_probe = false;
     let mut new_window = false;
-    let mut super_box = false;
+    let mut instance_commands = Vec::new();
     while let Some(argument) = parser
         .next()
         .map_err(|error| CommandLineError::Arguments(error.to_string()))?
@@ -189,7 +201,10 @@ pub(crate) fn parse_arguments(
             Long("activation-service") => activation_service = true,
             Long("renderer-probe") => renderer_probe = true,
             Long("new-window") => new_window = true,
-            Long("box") => super_box = true,
+            Long("box") => instance_commands.push(InstanceCommand::OpenSuperBox),
+            Long("show") => instance_commands.push(InstanceCommand::Show),
+            Long("hide") => instance_commands.push(InstanceCommand::Hide),
+            Long("toggle") => instance_commands.push(InstanceCommand::Toggle),
             Value(path) => path_arguments.push(path),
             unexpected => {
                 return Err(CommandLineError::Arguments(
@@ -210,13 +225,18 @@ pub(crate) fn parse_arguments(
         ));
     }
 
-    if super_box {
-        if activation_service || renderer_probe || new_window || !path_arguments.is_empty() {
+    if let Some(&command) = instance_commands.first() {
+        if instance_commands.len() > 1
+            || activation_service
+            || renderer_probe
+            || new_window
+            || !path_arguments.is_empty()
+        {
             return Err(CommandLineError::Arguments(
-                "--box does not take paths or other options".to_owned(),
+                "--box, --show, --hide and --toggle take no paths or other options".to_owned(),
             ));
         }
-        return Ok(CommandLineAction::OpenSuperBox);
+        return Ok(CommandLineAction::Instance(command));
     }
 
     if renderer_probe {
@@ -297,7 +317,7 @@ mod tests {
 
     use super::{
         parse_arguments, ApplicationLaunchRequest, CommandLineAction, CommandLineError,
-        ExplicitWorkspace, HELP_TEXT,
+        ExplicitWorkspace, InstanceCommand, HELP_TEXT,
     };
     use crate::model::BrowserLocation;
     use crate::model::{BrowserPaneId, BrowserPaneLayout, BrowserViewMode};
@@ -637,16 +657,38 @@ mod tests {
     }
 
     #[test]
-    fn box_opens_the_super_box_and_takes_nothing_else() {
+    fn instance_commands_take_nothing_else() {
         let here = std::path::Path::new("/");
-        assert_eq!(
-            parse_arguments([OsString::from("--box")], here).unwrap(),
-            CommandLineAction::OpenSuperBox
-        );
-        for extra in ["--new-window", "/tmp"] {
-            assert!(
-                parse_arguments([OsString::from("--box"), OsString::from(extra)], here).is_err()
+        for (flag, command) in [
+            ("--box", InstanceCommand::OpenSuperBox),
+            ("--show", InstanceCommand::Show),
+            ("--hide", InstanceCommand::Hide),
+            ("--toggle", InstanceCommand::Toggle),
+        ] {
+            assert_eq!(
+                parse_arguments([OsString::from(flag)], here).unwrap(),
+                CommandLineAction::Instance(command)
             );
+            for extra in [
+                "--new-window",
+                "--box",
+                "--show",
+                "--hide",
+                "--toggle",
+                "/tmp",
+            ] {
+                assert!(
+                    parse_arguments([OsString::from(flag), OsString::from(extra)], here).is_err(),
+                    "{flag} {extra}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn help_lists_every_instance_command() {
+        for flag in ["--box", "--show", "--hide", "--toggle"] {
+            assert!(HELP_TEXT.contains(flag), "{flag}");
         }
     }
 }

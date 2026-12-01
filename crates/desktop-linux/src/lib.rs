@@ -53,7 +53,8 @@ pub use file_dnd_runtime::FileDndRuntime;
 pub use file_manager_activation::{
     DesktopActivationEvent, DesktopActivationRuntime, DesktopLaunchWindowPolicy, DesktopStartupId,
     FileManagerActivationClaim, FileManagerActivationError, LocalPropertyTargets,
-    LocalRequestError, LocalWorkspaceRequest, LocalWorkspaceTab, StandardFileManagerServiceStatus,
+    LocalRequestError, LocalWorkspaceRequest, LocalWorkspaceTab, PrimaryRequest,
+    StandardFileManagerServiceStatus,
     FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH, FILE_MANAGER_ACTIVATION_BUS_NAME,
     FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };

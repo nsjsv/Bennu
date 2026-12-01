@@ -115,8 +115,19 @@ fn main() -> std::process::ExitCode {
         }
     };
 
+    let primary_request = match action {
+        command_line::CommandLineAction::Instance(command_line::InstanceCommand::OpenSuperBox) => {
+            Some(desktop_linux::PrimaryRequest::OpenSuperBox)
+        }
+        command_line::CommandLineAction::Instance(command_line::InstanceCommand::Show) => {
+            Some(desktop_linux::PrimaryRequest::ShowMainWindow)
+        }
+        command_line::CommandLineAction::Instance(command_line::InstanceCommand::Toggle) => {
+            Some(desktop_linux::PrimaryRequest::ToggleMainWindow)
+        }
+        _ => None,
+    };
     // `--new-window` 不看“启动行为”设置。
-    let open_super_box = action == command_line::CommandLineAction::OpenSuperBox;
     let (application_launch_request, activation_service, launch_window_override) = match action {
         command_line::CommandLineAction::Launch(request) => (Some(request), false, None),
         command_line::CommandLineAction::LaunchInNewWindow(request) => (
@@ -124,7 +135,17 @@ fn main() -> std::process::ExitCode {
             false,
             Some(config::LaunchWindowPolicy::OpenNewWindow),
         ),
-        command_line::CommandLineAction::OpenSuperBox => (
+        // 关窗口不需要启动：开着就让它关，没开就没有东西可关。
+        command_line::CommandLineAction::Instance(command_line::InstanceCommand::Hide) => {
+            return match desktop_linux::DesktopActivationRuntime::hide_primary_window() {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bennu: desktop activation failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
+        command_line::CommandLineAction::Instance(_) => (
             Some(command_line::ApplicationLaunchRequest::ConfiguredStartup),
             false,
             None,
@@ -172,13 +193,12 @@ fn main() -> std::process::ExitCode {
             desktop_linux::DesktopLaunchWindowPolicy::OpenNewWindow
         }
     };
-    let activation_claim = if open_super_box {
-        desktop_linux::DesktopActivationRuntime::claim_or_open_super_box()
-    } else {
-        desktop_linux::DesktopActivationRuntime::claim_or_forward(
+    let activation_claim = match primary_request {
+        Some(request) => desktop_linux::DesktopActivationRuntime::claim_or_request_primary(request),
+        None => desktop_linux::DesktopActivationRuntime::claim_or_forward(
             &activation_paths,
             desktop_launch_window_policy,
-        )
+        ),
     };
     let activation_claim_outcome = match &activation_claim {
         Ok(desktop_linux::FileManagerActivationClaim::Primary(_)) => {
@@ -216,10 +236,15 @@ fn main() -> std::process::ExitCode {
                     }
                 };
                 match first_event {
-                    desktop_linux::DesktopActivationEvent::FocusMainWindow(_) => (
+                    // 刚启动的进程窗口本来就在前面：呼出和切换都不用再做什么。
+                    desktop_linux::DesktopActivationEvent::FocusMainWindow(_)
+                    | desktop_linux::DesktopActivationEvent::ToggleMainWindow(_) => (
                         command_line::ApplicationLaunchRequest::ConfiguredStartup,
                         None,
                     ),
+                    desktop_linux::DesktopActivationEvent::HideMainWindow => {
+                        return std::process::ExitCode::SUCCESS;
+                    }
                     desktop_linux::DesktopActivationEvent::MergeWorkspace(workspace, _) => (
                         command_line::ApplicationLaunchRequest::ExplicitWorkspace(
                             command_line::ExplicitWorkspace::from_desktop_workspace(workspace),
@@ -234,7 +259,7 @@ fn main() -> std::process::ExitCode {
                 }
             }
             // `--box` 自己当了主实例：照常启动，起来以后弹出框。
-            _ if open_super_box => (
+            _ if primary_request == Some(desktop_linux::PrimaryRequest::OpenSuperBox) => (
                 command_line::ApplicationLaunchRequest::ConfiguredStartup,
                 Some(desktop_linux::DesktopActivationEvent::OpenSuperBox(
                     desktop_linux::DesktopStartupId::none(),

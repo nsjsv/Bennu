@@ -4,8 +4,8 @@ use std::sync::{Arc, Barrier};
 
 use desktop_linux::{
     DesktopActivationEvent, DesktopActivationRuntime, DesktopLaunchWindowPolicy,
-    FileManagerActivationClaim, StandardFileManagerServiceStatus, FILE_MANAGER1_BUS_NAME,
-    FILE_MANAGER1_OBJECT_PATH, FILE_MANAGER_ACTIVATION_BUS_NAME,
+    FileManagerActivationClaim, PrimaryRequest, StandardFileManagerServiceStatus,
+    FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH, FILE_MANAGER_ACTIVATION_BUS_NAME,
     FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
 use tempfile::TempDir;
@@ -288,4 +288,40 @@ fn isolated_bus_open_new_window_policy_detaches_instead_of_forwarding() {
         .expect("forwarded claim"),
         FileManagerActivationClaim::Forwarded
     ));
+}
+
+#[test]
+#[ignore = "run under an isolated dbus-run-session"]
+fn isolated_bus_window_requests_reach_the_primary_and_hide_needs_no_primary() {
+    DesktopActivationRuntime::hide_primary_window().expect("hiding with nothing running is fine");
+
+    let primary =
+        match DesktopActivationRuntime::claim_or_request_primary(PrimaryRequest::ShowMainWindow)
+            .expect("claim branded activation")
+        {
+            FileManagerActivationClaim::Primary(runtime) => runtime,
+            other => panic!("nothing was running, expected to become primary: {other:?}"),
+        };
+    let mut events = primary.take_event_receiver().expect("event receiver");
+
+    DesktopActivationRuntime::hide_primary_window().expect("hide the primary");
+    assert_eq!(
+        events.blocking_recv(),
+        Some(DesktopActivationEvent::HideMainWindow)
+    );
+    for (request, expected) in [
+        (PrimaryRequest::ShowMainWindow, "FocusMainWindow"),
+        (PrimaryRequest::ToggleMainWindow, "ToggleMainWindow"),
+        (PrimaryRequest::OpenSuperBox, "OpenSuperBox"),
+    ] {
+        assert!(matches!(
+            DesktopActivationRuntime::claim_or_request_primary(request).expect("forward request"),
+            FileManagerActivationClaim::Forwarded
+        ));
+        let event = events.blocking_recv().expect("forwarded event");
+        assert!(
+            format!("{event:?}").starts_with(expected),
+            "{request:?}: {event:?}"
+        );
+    }
 }

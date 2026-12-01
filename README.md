@@ -113,6 +113,7 @@ bennu
 | `bennu report.pdf notes.txt`| Opens each file's folder and selects it|
 | `bennu --new-window .`| Opens a separate window, whatever the launch behavior setting says|
 | `bennu --box`| Opens the super box (in the running window if Bennu is already open)|
+| `bennu --show` / `--hide` / `--toggle`| Bring the window to the front (starting Bennu if needed) / close it / close it when it is in front, otherwise bring it to the front. Meant for a key binding|
 
 If the app is already running, invoking the command again reuses the existing instance: without paths it focuses the main window; with paths it reuses existing tabs and only adds missing directories — other tabs and columns are never cleared.
 

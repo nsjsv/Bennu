@@ -134,12 +134,16 @@ impl DataDeviceHandler for WaylandFileDnd {
             return;
         };
         self.finish_active_drop_target_as_left();
+        // 本进程别的窗口上的拖放：不碰这个 offer。同一进程开着几个窗口时每个窗口各有一份拖放
+        // 线程，都会收到进入事件；在这里拒绝会盖掉真正那个窗口的接受。
         if surface != &self.surface {
-            offer.accept_mime_type(offer.serial, None);
-            offer.set_actions(DndAction::empty(), DndAction::empty());
             return;
         }
-        let Some((reading, mime_type)) = offer.with_mime_types(start_drop_reading) else {
+        let own_drag = self.active_file_drag_session_id();
+        let acceptance = self.acceptance;
+        let Some((reading, mime_type)) = offer
+            .with_mime_types(|mime_types| start_drop_reading(mime_types, own_drag, acceptance))
+        else {
             offer.accept_mime_type(offer.serial, None);
             offer.set_actions(DndAction::empty(), DndAction::empty());
             return;
@@ -241,8 +245,10 @@ impl DataOfferHandler for WaylandFileDnd {
         offer: &mut smithay_client_toolkit::data_device_manager::data_offer::DragOffer,
         _actions: DndAction,
     ) {
+        let own_drag = self.active_file_drag_session_id();
+        let acceptance = self.acceptance;
         let action = offer
-            .with_mime_types(start_drop_reading)
+            .with_mime_types(|mime_types| start_drop_reading(mime_types, own_drag, acceptance))
             .map_or(DndAction::empty(), |(_, mime_type)| {
                 negotiated_drop_action(&mime_type)
             });

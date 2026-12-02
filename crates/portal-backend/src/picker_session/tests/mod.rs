@@ -5,9 +5,21 @@ use crate::picker_request::FilePattern;
 use crate::picker_session::scan::DirectoryScanOutcome;
 use std::fs;
 mod address_editing;
+mod basics;
 mod columns;
 mod confirm_reply;
+mod context_menu;
+mod conversion;
+mod drop_in;
+mod folder_looks;
 mod keyboard_nav;
+mod list_sort;
+mod marquee;
+mod new_folder;
+mod paste;
+mod phone_receive;
+mod search;
+mod selection;
 mod sidebar;
 
 fn spec(kind: PickerKind, filters: Vec<FilterRule>) -> PickerRequestSpec {
@@ -29,13 +41,13 @@ pub(crate) fn session(kind: PickerKind) -> (PickerSession, oneshot::Receiver<Pic
         &spec(kind.clone(), Vec::new()),
         "/req/test".to_string(),
         base.keep(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     (session, receiver)
 }
 
-fn seeded_listing(session: &mut PickerSession, names: &[(&str, FileKind)]) {
+pub(crate) fn seeded_listing(session: &mut PickerSession, names: &[(&str, FileKind)]) {
     let entries = names
         .iter()
         .map(|&(name, kind)| {
@@ -51,12 +63,15 @@ fn seeded_listing(session: &mut PickerSession, names: &[(&str, FileKind)]) {
         .collect();
     session.apply_scan(DirectoryScanResult {
         location: session.location().clone(),
-        outcome: Ok(DirectoryScanOutcome { entries }),
+        outcome: Ok(DirectoryScanOutcome {
+            entries,
+            ..Default::default()
+        }),
     });
 }
 
 #[test]
-fn hover_follows_pointer_and_invalid_indices_are_dropped() {
+fn hover_follows_pointer_and_a_late_leave_does_not_clear_the_new_row() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: false,
         directory: false,
@@ -66,12 +81,18 @@ fn hover_follows_pointer_and_invalid_indices_are_dropped() {
         &[("a.txt", FileKind::File), ("b.txt", FileKind::File)],
     );
 
-    session.update(SessionMessage::EntryHovered { index: Some(1) });
+    session.update(session.hover_row(1));
     assert_eq!(session.hovered_index(), Some(1));
 
-    session.update(SessionMessage::EntryHovered { index: Some(9) });
-    assert_eq!(session.hovered_index(), None);
-    session.update(SessionMessage::EntryHovered { index: None });
+    // 进入下一行可能先于离开上一行到达：离开的不是当前悬停行时不清。
+    session.update(session.hover_row(0));
+    session.update(SessionMessage::EntryHoverLeft {
+        path: session.row_path(1),
+    });
+    assert_eq!(session.hovered_index(), Some(0));
+    session.update(SessionMessage::EntryHoverLeft {
+        path: session.row_path(0),
+    });
     assert_eq!(session.hovered_index(), None);
 }
 
@@ -93,14 +114,14 @@ fn filtering_shifts_visible_indices_and_invalidates_stale_hover() {
         ),
         "/req/test".to_string(),
         base.keep(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     seeded_listing(
         &mut session,
         &[("a.txt", FileKind::File), ("b.log", FileKind::File)],
     );
-    session.update(SessionMessage::EntryHovered { index: Some(1) });
+    session.update(session.hover_row(1));
 
     // 重新套用过滤规则后 b.log 被隐藏，原悬停行号失效必须清掉。
     session.update(SessionMessage::FilterSelected { rule: 0 });
@@ -123,7 +144,8 @@ fn select_all_covers_selectable_entries_only_in_multi_open_mode() {
         ],
     );
     session.update(SessionMessage::SelectAllPressed);
-    assert_eq!(session.selection(), &[0, 2]);
+    // 文件夹排在前面（dir、a.txt、b.txt），全选只选文件。
+    assert_eq!(session.selection(), &[1, 2]);
 }
 
 #[test]
@@ -144,14 +166,11 @@ fn single_click_selects_and_double_click_confirms_file() {
         &mut session,
         &[("a.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
-    assert_eq!(session.selection(), &[0]);
+    // 文件夹排在前面：a.txt 是第 1 行。
+    session.update(session.entry_click(1, false, false));
+    assert_eq!(session.selection(), &[1]);
 
-    let effect = session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    let effect = session.update(session.entry_double_click(1));
     assert!(matches!(effect, SessionEffect::Confirmed(_)));
     let expected = session.current_directory().unwrap().join("a.txt");
     assert!(matches!(
@@ -170,18 +189,11 @@ fn directory_mode_rejects_file_selection() {
         &mut session,
         &[("a.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    // 文件夹排在前面：dir 第 0 行、a.txt 第 1 行。
+    session.update(session.entry_click(1, false, false));
     assert!(session.selection().is_empty());
-    session.update(SessionMessage::EntryClicked {
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
-    assert_eq!(session.selection(), &[1]);
+    session.update(session.entry_click(0, false, false));
+    assert_eq!(session.selection(), &[0]);
 }
 
 #[test]
@@ -198,22 +210,10 @@ fn ctrl_click_accumulates_selection() {
             ("c", FileKind::File),
         ],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: true,
-        shift: false,
-    });
-    session.update(SessionMessage::EntryClicked {
-        index: 2,
-        ctrl: true,
-        shift: false,
-    });
+    session.update(session.entry_click(0, true, false));
+    session.update(session.entry_click(2, true, false));
     assert_eq!(session.selection(), &[0, 2]);
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: true,
-        shift: false,
-    });
+    session.update(session.entry_click(0, true, false));
     assert_eq!(session.selection(), &[2]);
 }
 
@@ -232,16 +232,8 @@ fn shift_click_selects_range() {
             ("d", FileKind::File),
         ],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
-    session.update(SessionMessage::EntryClicked {
-        index: 3,
-        ctrl: false,
-        shift: true,
-    });
+    session.update(session.entry_click(1, false, false));
+    session.update(session.entry_click(3, false, true));
     assert_eq!(session.selection(), &[1, 2, 3]);
 }
 
@@ -281,14 +273,14 @@ fn save_file_existing_target_requires_overwrite_step() {
         ),
         "/req/test".to_string(),
         existing.path().to_path_buf(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     let effect = session.update(SessionMessage::ConfirmPressed);
     // 第一步：进入覆盖确认，不立即完成。
     assert!(matches!(effect, SessionEffect::None));
     assert_eq!(session.overwrite_targets(), [existing_file.as_path()]);
-    assert_eq!(session.accept_button_label(), "覆盖");
+    assert_eq!(session.accept_button_label(), tr!("Overwrite"));
 
     let effect = session.update(SessionMessage::ConfirmPressed);
     assert!(matches!(effect, SessionEffect::Confirmed(_)));
@@ -305,18 +297,11 @@ fn save_file_entry_click_adopts_file_name() {
         &mut session,
         &[("模板.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    // 文件夹排在前面：模板.txt 是第 1 行。
+    session.update(session.entry_click(1, false, false));
     assert_eq!(session.name_input(), "模板.txt");
     // 目录点击不改名字
-    session.update(SessionMessage::EntryClicked {
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.entry_click(0, false, false));
     assert_eq!(session.name_input(), "模板.txt");
 }
 
@@ -345,9 +330,10 @@ fn double_click_directory_navigates() {
                 false,
                 false,
             )],
+            ..Default::default()
         }),
     });
-    let effect = session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    let effect = session.update(session.entry_double_click(0));
     assert!(
         matches!(effect, SessionEffect::NavigateLocation(target) if target == PickerLocation::Directory(child))
     );
@@ -371,20 +357,21 @@ fn filter_rule_hides_non_matching_files_but_keeps_directories() {
         ),
         "/req/test".to_string(),
         base.keep(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     seeded_listing(
         &mut session,
         &[
             ("a.png", FileKind::File),
-            ("b.jpg", FileKind::File),
+            // 文本转不成 PNG：过滤规则不收就不显示（能转换的见 conversion 测试）。
+            ("b.txt", FileKind::File),
             ("dir", FileKind::Directory),
         ],
     );
     assert_eq!(session.rows().len(), 2);
-    assert_eq!(session.rows()[0].entry.name().to_string_lossy(), "a.png");
-    assert_eq!(session.rows()[1].entry.name().to_string_lossy(), "dir");
+    assert_eq!(session.rows()[0].entry.name().to_string_lossy(), "dir");
+    assert_eq!(session.rows()[1].entry.name().to_string_lossy(), "a.png");
 }
 
 #[test]
@@ -434,6 +421,7 @@ fn scan_result(
                     )
                 })
                 .collect(),
+            ..Default::default()
         }),
     }
 }
@@ -450,7 +438,7 @@ fn expanding_a_directory_appends_indented_children() {
     );
     let child = session.current_directory().unwrap().join("sub");
 
-    let effect = session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    let effect = session.update(session.expand_toggle(0));
     assert!(matches!(effect, SessionEffect::ScanDirectory(dir) if dir == child));
     assert_eq!(session.rows().len(), 2); // 加载中：父行标记展开，无子行
 
@@ -464,7 +452,7 @@ fn expanding_a_directory_appends_indented_children() {
     assert_eq!(session.rows()[2].depth, 0);
 
     // 再点一次进入收起动画：子行保留并随进度缩回，播完才移除。
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     assert_eq!(session.rows().len(), 3);
     assert!(session.is_animating());
     while session.is_animating() {
@@ -481,7 +469,7 @@ fn expansion_animation_advances_and_holds_at_full() {
     });
     seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
     let child = session.current_directory().unwrap().join("sub");
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     session.apply_scan(scan_result(&child, Ok(vec![("inner.txt", FileKind::File)])));
 
     // 子行高度随父级展开进度级联；未推进前行高进度为 0。
@@ -507,7 +495,7 @@ fn collapse_completion_is_reported_for_scrollbar_recheck() {
     });
     seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
     let child = session.current_directory().unwrap().join("sub");
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     session.apply_scan(scan_result(&child, Ok(vec![("inner.txt", FileKind::File)])));
 
     // 纯展开阶段逐帧推进：没有任何收缩播完信号（避免每帧白探滚动条）。
@@ -520,7 +508,7 @@ fn collapse_completion_is_reported_for_scrollbar_recheck() {
 
     // 收起播完的那一帧必须上报 collapse_finished：行列表结构性收缩，
     // advance_frame 据此追加滚动条布局探针（防视口缓存陈旧）。
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     let mut collapse_finished = false;
     while session.is_animating() {
         collapse_finished |= session.advance_animations().collapse_finished;
@@ -537,17 +525,17 @@ fn toggle_during_collapse_resumes_expansion() {
     });
     seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
     let child = session.current_directory().unwrap().join("sub");
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     session.apply_scan(scan_result(&child, Ok(vec![("inner.txt", FileKind::File)])));
     while session.advance_animations().changed {}
 
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     session.advance_animations();
     let mid_collapse = session.rows()[0].expand_progress;
     assert!(mid_collapse < 1.0);
 
     // 收起中再点 = 反悔：进度折返向展开推进，而不是继续缩小。
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     session.advance_animations();
     assert!(session.rows()[0].expand_progress > mid_collapse);
     assert_eq!(session.rows().len(), 2);
@@ -574,7 +562,7 @@ fn failed_expansion_scan_collapses_the_node() {
     });
     seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
     let child = session.current_directory().unwrap().join("sub");
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     assert_eq!(session.rows().len(), 1);
 
     session.apply_scan(scan_result(&child, Err("permission denied".to_string())));
@@ -589,8 +577,8 @@ fn loading_expansion_ignores_duplicate_toggles() {
     });
     seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
 
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
-    let again = session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
+    let again = session.update(session.expand_toggle(0));
     assert!(matches!(again, SessionEffect::None));
     assert_eq!(session.rows().len(), 1);
     // 展开标记如今由动画状态表达：Pending 节点进度仍在推进。
@@ -608,10 +596,10 @@ fn history_back_and_forward_follow_the_visit_order() {
     let a = start.join("a");
     let b = a.join("b");
 
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     assert_eq!(session.current_directory().unwrap(), a);
     session.apply_scan(scan_result(&a, Ok(vec![("b", FileKind::Directory)])));
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     assert_eq!(session.current_directory().unwrap(), b);
 
     // 后退两次回到起点，前进按原路径回来；边界外再走无效。
@@ -642,10 +630,10 @@ fn new_navigation_after_back_truncates_the_forward_branch() {
     );
     let start = session.current_directory().unwrap().to_path_buf();
 
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     session.update(SessionMessage::NavigateBack);
     let forward = session.update(SessionMessage::NavigateForward);
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     session.update(SessionMessage::NavigateBack);
     let forward = session.update(SessionMessage::NavigateForward);
     assert!(matches!(forward, SessionEffect::NavigateLocation(_)));
@@ -656,7 +644,7 @@ fn new_navigation_after_back_truncates_the_forward_branch() {
         &mut session,
         &[("a", FileKind::Directory), ("c", FileKind::Directory)],
     );
-    session.update(SessionMessage::EntryDoubleClicked { index: 1 });
+    session.update(session.entry_double_click(1));
     assert_eq!(session.current_directory().unwrap(), start.join("c"));
     // 前进分支已截断：再前进无效，但仍可后退。
     let stuck = session.update(SessionMessage::NavigateForward);
@@ -673,24 +661,16 @@ fn save_file_click_selects_file_and_directory_rows() {
         &[("模板.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
 
-    // 文件点击：选中集 + anchor + 名字同步填入，预览目标可得。
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
-    assert_eq!(session.selection(), &[0]);
-    assert_eq!(session.primary_selected_row(), Some(0));
+    // 文件点击（文件夹排在前面，文件是第 1 行）：选中集 + anchor + 名字同步填入，预览目标可得。
+    session.update(session.entry_click(1, false, false));
+    assert_eq!(session.selection(), &[1]);
+    assert_eq!(session.primary_selected_row(), Some(1));
     assert_eq!(session.name_input(), "模板.txt");
 
     // 目录点击：同样选中（单击选中、双击进入），预览目标可得。
-    session.update(SessionMessage::EntryClicked {
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
-    assert_eq!(session.selection(), &[1]);
-    assert_eq!(session.primary_selected_row(), Some(1));
+    session.update(session.entry_click(0, false, false));
+    assert_eq!(session.selection(), &[0]);
+    assert_eq!(session.primary_selected_row(), Some(0));
     // 目录不改名字（既有行为）。
     assert_eq!(session.name_input(), "模板.txt");
 }
@@ -726,6 +706,7 @@ fn a_file_opened_from_the_folder_preview_is_double_clicked_once_its_folder_is_li
                 false,
                 false,
             )],
+            ..Default::default()
         }),
     })));
 
@@ -752,6 +733,7 @@ fn a_folder_opened_from_the_folder_preview_is_entered_and_nothing_is_picked() {
         location: PickerLocation::Directory(inner.clone()),
         outcome: Ok(DirectoryScanOutcome {
             entries: Vec::new(),
+            ..Default::default()
         }),
     })));
 

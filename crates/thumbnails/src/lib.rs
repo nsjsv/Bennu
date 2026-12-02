@@ -74,6 +74,33 @@ impl ThumbnailRequest {
         }
     }
 
+    /// 列出来的条目要哪张缩略图：图片、视频要它自己的；设了封面的文件夹要封面图的（读样式时看过图
+    /// 还在，带着它的版本）；别的没有。主程序和选择窗按同一条规则排缩略图。
+    pub fn for_entry(entry: &file_core::DirectoryEntry, max_edge: u32) -> Option<Self> {
+        if let Some(cover) = entry.folder_cover() {
+            return is_supported_thumbnail_media(media_by_name(&cover.path)).then(|| {
+                Self::new(
+                    &cover.path,
+                    ThumbnailSourceMetadata {
+                        len: cover.len,
+                        modified: cover.modified,
+                    },
+                    max_edge,
+                )
+            });
+        }
+        if entry.kind() != file_core::FileKind::File
+            || !is_supported_thumbnail_media(entry.media_by_name())
+        {
+            return None;
+        }
+        Some(Self::new(
+            entry.path(),
+            ThumbnailSourceMetadata::from(&entry.metadata()),
+            max_edge,
+        ))
+    }
+
     pub fn key(&self) -> ThumbnailKey {
         let mut hasher = blake3::Hasher::new();
         update_hash(&mut hasher, request_path_bytes(&self.source));

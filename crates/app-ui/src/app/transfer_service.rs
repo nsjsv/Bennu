@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 use tracing::warn;
 
 use super::transfer::{service_favorites, ReceiverRole, TransferMessage};
-use crate::config::{default_transfer_device_alias, TransferAcceptMode};
+use crate::config::TransferAcceptMode;
 use crate::model::Message;
 
 /// 设备身份文件（证书 + 私钥，权限 600），放在应用数据目录下。
@@ -113,7 +113,7 @@ pub(crate) fn transfer_download_dir(user_config: &crate::config::UserConfig) -> 
     let dir = user_config
         .transfer_download_dir
         .clone()
-        .unwrap_or_else(|| file_core::app_dirs::home_dir().join("Downloads"));
+        .unwrap_or_else(|| local_send::default_download_dir(&file_core::app_dirs::home_dir()));
     // 目录不存在时尽力创建；失败由每次写入的 per-file 错误暴露。
     if let Err(error) = std::fs::create_dir_all(&dir) {
         warn!(event = "transfer_download_dir_create_failed", %error, "create download dir failed");
@@ -142,7 +142,7 @@ pub(crate) fn service_config(
             .transfer_device_alias
             .clone()
             .filter(|alias| !alias.trim().is_empty())
-            .unwrap_or_else(default_transfer_device_alias),
+            .unwrap_or_else(local_send::default_device_alias),
         // LocalSend 官方设备类型词表（mobile/desktop/web/headless/server）的桌面端取值。
         device_type: Some("desktop".to_owned()),
         port: user_config.transfer_port,

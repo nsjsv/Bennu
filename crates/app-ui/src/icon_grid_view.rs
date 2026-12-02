@@ -30,14 +30,13 @@ use crate::icon_grid_layout::{
     ICON_GRID_STATUS_HEIGHT,
 };
 use crate::input_blocking_space::input_blocking_space;
-use crate::keyed_rows::keyed_rows;
 use crate::model::{IconGridExpansionAnchor, IconGridViewport, Message, ScrollbarRegion};
 use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
-use crate::virtual_range::both_quiet;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::inline_text_field;
 use bennu_theme::controls::{full_name_bubble, icon_button_style, tooltip, tooltip_bubble};
 use bennu_theme::icons::rotated_chevron_right_view;
+use bennu_theme::keyed_rows::keyed_rows;
 use bennu_theme::measured_text::{
     measured_middle_ellipsized_centered_emphasized_text,
     measured_middle_ellipsized_centered_text_with_hint,
@@ -45,6 +44,7 @@ use bennu_theme::measured_text::{
 use bennu_theme::scroll_report::report_scroll;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::typography::{BOLD, CAPTION_SIZE, HEADING_SIZE};
+use bennu_theme::virtual_range::both_quiet;
 
 const GRID_PADDING: f32 = ICON_GRID_CONTENT_PADDING;
 const DISCLOSURE_BUTTON_SIZE: f32 = 24.0;

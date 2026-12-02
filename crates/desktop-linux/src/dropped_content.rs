@@ -30,6 +30,15 @@ const IMAGE_MIMES: [&str; 7] = [
 ];
 const TEXT_MIMES: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 
+/// 拖放目标收哪些东西。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DropAcceptance {
+    /// 文件，和不是文件的内容（图片、文字、网址：界面存成新文件）。文件管理器窗口。
+    FilesAndContent,
+    /// 只收现成的文件（文件选择窗：要的是已有的文件，存不了新内容）。
+    FilesOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DroppedPayload {
     Files(FileClipboardSelection),
@@ -60,6 +69,7 @@ pub(crate) struct DropReading {
     /// 网址列表里读到的网址：后面的图片读不出来时存它们。
     links: Option<Vec<String>>,
     read: Vec<String>,
+    acceptance: DropAcceptance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,12 +79,18 @@ pub(crate) enum DropStep {
 }
 
 impl DropReading {
-    /// 收得下这次拖放的格式里先读的那个；一个都收不下时是 `None`。
-    pub(crate) fn start(offered: &[String], internal_mime: &str) -> Option<(Self, String)> {
+    /// 收得下这次拖放的格式里先读的那个；一个都收不下时是 `None`。`internal_mime` 只在本进程
+    /// 正拖着东西时给（别的进程——另一个窗口——给的内部格式读不出拖动会话，按普通文件列表收）。
+    pub(crate) fn start(
+        offered: &[String],
+        internal_mime: &str,
+        acceptance: DropAcceptance,
+    ) -> Option<(Self, String)> {
         let reading = Self {
             offered: offered.to_vec(),
             links: None,
             read: Vec::new(),
+            acceptance,
         };
         let first = [internal_mime, GNOME_COPIED_FILES_MIME, URI_LIST_MIME]
             .into_iter()
@@ -136,7 +152,15 @@ impl DropReading {
     }
 
     /// 这种读不成：读下一种内容格式；都试过了就存网址列表里的网址，再没有就报 `reason`。
+    /// 只收文件时没有下一种。
     fn fall_back(&mut self, reason: String) -> DropStep {
+        if self.acceptance == DropAcceptance::FilesOnly {
+            return DropStep::Finished(Err(if reason.is_empty() {
+                "only files can be dropped here".to_owned()
+            } else {
+                reason
+            }));
+        }
         if let Some(mime) = self.next_content_mime() {
             return DropStep::Read(mime);
         }
@@ -154,6 +178,9 @@ impl DropReading {
     /// 还没读过的内容格式里最好的：图片数据、文件内容；没有网址时再是文字（网址列表已经说了
     /// 是网址，文字多半只是同一个网址）。
     fn next_content_mime(&self) -> Option<String> {
+        if self.acceptance == DropAcceptance::FilesOnly {
+            return None;
+        }
         let images = IMAGE_MIMES
             .into_iter()
             .filter_map(|mime| self.offered_mime(mime));

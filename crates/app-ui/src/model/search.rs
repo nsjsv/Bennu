@@ -10,8 +10,7 @@ use file_search::{
 };
 use tokio_util::sync::CancellationToken;
 
-mod filters;
-pub(crate) use filters::{
+pub(crate) use file_search::filter_presets::{
     same_tag_filter, SearchDateField, SearchDatePreset, SearchEntryTypePreset,
     SearchFilterPresetState, SearchSizePreset,
 };

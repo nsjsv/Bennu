@@ -2,9 +2,17 @@ use super::payload::{drop_origin_for_mime, negotiated_drop_action, start_drop_re
 use super::*;
 use crate::file_clipboard::{FileClipboardOperation, GNOME_COPIED_FILES_MIME};
 
-/// 只给一种格式时读到的结果。
+/// 只给一种格式时读到的结果（本进程正拖着东西）。
 fn read_only(mime: &str, data: &[u8]) -> DroppedPayload {
-    let (mut reading, first) = start_drop_reading(&[mime.to_owned()]).expect("accepted");
+    let own_drag = WaylandDndController::new()
+        .start_file_drag(vec![PathBuf::from("/tmp/source")], test_drag_icon())
+        .ok();
+    let (mut reading, first) = start_drop_reading(
+        &[mime.to_owned()],
+        own_drag,
+        DropAcceptance::FilesAndContent,
+    )
+    .expect("accepted");
     assert_eq!(first, mime);
     match reading.accept(mime, data, INTERNAL_FILE_DRAG_MIME) {
         DropStep::Finished(Ok(payload)) => payload,
@@ -23,7 +31,12 @@ fn drag_payload_is_operation_neutral_and_uses_uri_list_line_endings() {
     assert_eq!(payload.for_mime(URI_LIST_MIME), Some(expected));
     assert_eq!(payload.for_mime(GNOME_COPIED_FILES_MIME), None);
     assert!(!FILE_DRAG_SOURCE_MIME_TYPES.contains(&GNOME_COPIED_FILES_MIME));
-    assert!(start_drop_reading(&[GNOME_COPIED_FILES_MIME.to_owned()]).is_some());
+    assert!(start_drop_reading(
+        &[GNOME_COPIED_FILES_MIME.to_owned()],
+        None,
+        DropAcceptance::FilesAndContent
+    )
+    .is_some());
 }
 
 #[test]
@@ -198,5 +211,40 @@ fn file_drag_icon_validates_dimensions_and_pixel_length() {
             actual: 15,
             ..
         })
+    ));
+}
+
+/// 另一个进程（另一个窗口、文件选择窗）拖来的：内部格式对不上本进程的拖动，按同时给的文件列表收，
+/// 不报“没有对应的拖动会话”。
+#[test]
+fn another_process_internal_drag_is_read_as_its_file_list() {
+    let offered = [INTERNAL_FILE_DRAG_MIME.to_owned(), URI_LIST_MIME.to_owned()];
+    let (_, first) =
+        start_drop_reading(&offered, None, DropAcceptance::FilesOnly).expect("accepted");
+    assert_eq!(first, URI_LIST_MIME);
+    assert_eq!(
+        drop_origin_for_mime(&first, None).unwrap(),
+        WaylandDndDropOrigin::External
+    );
+}
+
+/// 只收文件的窗口不收文字、图片；网址列表里不是本机文件的也不收。
+#[test]
+fn files_only_targets_refuse_content() {
+    assert!(start_drop_reading(
+        &["text/plain".to_owned(), "image/png".to_owned()],
+        None,
+        DropAcceptance::FilesOnly
+    )
+    .is_none());
+    let (mut reading, first) = start_drop_reading(
+        &[URI_LIST_MIME.to_owned(), "image/png".to_owned()],
+        None,
+        DropAcceptance::FilesOnly,
+    )
+    .expect("a uri list is offered");
+    assert!(matches!(
+        reading.accept(&first, b"https://example.com/a.png\r\n", ""),
+        DropStep::Finished(Err(_))
     ));
 }

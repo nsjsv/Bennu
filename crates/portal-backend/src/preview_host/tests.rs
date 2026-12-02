@@ -391,7 +391,7 @@ fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf)
         },
         "/req/preview".to_string(),
         base.keep(),
-        crate::picker_session::PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     let path = session.current_directory().unwrap().join(file_name);
@@ -406,6 +406,7 @@ fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf)
                 false,
                 false,
             )],
+            ..Default::default()
         }),
     });
     let mut daemon = crate::test_daemon();

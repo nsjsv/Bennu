@@ -88,6 +88,24 @@ where
     })
 }
 
+/// 顶栏按钮下的小框（起个名字、确认一下）：摆法同 [`anchored_popup_expanding`]，点框外收起，
+/// 规矩同 [`anchored_dropup_menu`]。
+pub fn anchored_popover<'a, Message>(
+    anchor: impl Into<Element<'a, Message>>,
+    popup: Option<Element<'a, Message>>,
+    on_dismiss: impl Fn() -> Message + 'a,
+) -> Element<'a, Message>
+where
+    Message: 'a,
+{
+    Element::new(AnchoredPopup {
+        anchor: anchor.into(),
+        popup,
+        placement: PopupPlacement::RightAligned,
+        on_outside_press: Some(Box::new(on_dismiss)),
+    })
+}
+
 /// 弹层相对锚点怎么摆。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PopupPlacement {

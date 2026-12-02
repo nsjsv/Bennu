@@ -86,7 +86,7 @@ fn finished_directory_load_starts_visible_thumbnails_at_once() {
         },
     ));
 
-    let request = request_for_entry(&image, LIST_THUMBNAIL_EDGE).unwrap();
+    let request = ThumbnailRequest::for_entry(&image, LIST_THUMBNAIL_EDGE).unwrap();
     assert!(browser.thumbnail_cache.is_in_flight(&request.key()));
 }
 
@@ -145,7 +145,8 @@ fn column_thumbnail_range_uses_shared_column_geometry() {
 #[test]
 fn inactive_pane_thumbnail_request_matches_current_entry() {
     let (browser, _, _, image_entry) = browser_with_inactive_image_pane();
-    let request = request_for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("image request");
+    let request =
+        ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("image request");
 
     assert!(browser.is_current_thumbnail_request(&request));
 }
@@ -153,7 +154,8 @@ fn inactive_pane_thumbnail_request_matches_current_entry() {
 #[test]
 fn icons_pane_rejects_thumbnail_results_from_hidden_persistent_expansions() {
     let (mut browser, _, _, image_entry) = browser_with_inactive_image_pane();
-    let request = request_for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("image request");
+    let request =
+        ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("image request");
     let tab = browser.panes.last_mut().unwrap().tab_mut();
     tab.choose_view_mode(BrowserViewMode::Icons);
     tab.entries = Vec::new().into();
@@ -374,7 +376,7 @@ fn icon_grid_schedules_visible_expansion_thumbnail_requests() {
         .collect::<HashSet<_>>();
     assert!(queued_sources.contains(main_image.path()));
     assert!(queued_sources.contains(child_image.path()));
-    let child_request = request_for_entry(
+    let child_request = ThumbnailRequest::for_entry(
         &child_image,
         crate::icon_grid_geometry::thumbnail_edge(browser.user_config.icons_icon_edge()),
     )
@@ -430,7 +432,7 @@ fn enabled_network_list_thumbnails_use_generate_policy() {
 fn cache_only_thumbnail_miss_does_not_block_later_generation() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     let image_entry = image_entry("/mnt/nas/photo.png");
-    let request = request_for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("request");
+    let request = ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("request");
     browser.thumbnail_cache.enqueue_cached_request(
         request.clone(),
         ThumbnailPurpose::List,
@@ -532,7 +534,8 @@ fn drifted_thumbnail_result_requeues_with_current_entry_metadata() {
     // 调度时条目元数据尚未落地（Pending：len=0），入队请求带着「空钥匙」。
     browser.tab_mut().entries = vec![pending_image_entry("/workspace/photo.png")].into();
     let pending_entry = browser.tab().entries.first().unwrap().clone();
-    let request = request_for_entry(&pending_entry, LIST_THUMBNAIL_EDGE).expect("pending request");
+    let request =
+        ThumbnailRequest::for_entry(&pending_entry, LIST_THUMBNAIL_EDGE).expect("pending request");
     let scope = thumbnail_scope_for_pane_location(
         BrowserPaneId::PRIMARY,
         crate::model::LocationKey::Directory(PathBuf::from("/workspace")),
@@ -572,8 +575,9 @@ fn drifted_thumbnail_result_requeues_with_current_entry_metadata() {
 fn thumbnail_result_for_removed_entry_is_not_requeued() {
     let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
     browser.tab_mut().entries = vec![image_entry("/workspace/photo.png")].into();
-    let request = request_for_entry(browser.tab().entries.first().unwrap(), LIST_THUMBNAIL_EDGE)
-        .expect("request");
+    let request =
+        ThumbnailRequest::for_entry(browser.tab().entries.first().unwrap(), LIST_THUMBNAIL_EDGE)
+            .expect("request");
     browser.thumbnail_cache.enqueue_request(
         request,
         ThumbnailPurpose::List,

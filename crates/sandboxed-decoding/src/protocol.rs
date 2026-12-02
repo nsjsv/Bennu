@@ -91,6 +91,8 @@ pub enum Request {
     ConversionSource,
     /// 转换时要带进输出的 EXIF、ICC。和像素分开要：交给 ffmpeg 转的格式也带。
     PhotoMetadata,
+    /// 交出去的照片要去掉拍摄地点：EXIF 里有 GPS 就给去掉以后的 EXIF。
+    ExifWithoutLocation,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -122,6 +124,7 @@ pub enum Reply {
     /// 带像素 memfd。
     ConversionSource(ConversionInfo),
     PhotoMetadata(PhotoMetadataBytes),
+    ExifWithoutLocation(ExifWithoutLocation),
     Failed(String),
 }
 
@@ -407,6 +410,15 @@ pub struct PhotoMetadataBytes {
     pub exif: Option<Vec<u8>>,
     /// RGB 颜色配置文件（CMYK、灰度源解出来已经是 RGB，它们的配置文件不带）。
     pub icc: Option<Vec<u8>>,
+}
+
+/// 照片的 EXIF 去掉拍摄地点以后。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExifWithoutLocation {
+    /// 本来就没有拍摄地点：原文件就能交出去。
+    NoLocation,
+    /// 去掉 GPS 以后的 EXIF：别的字段、方向都照旧（像素不动），厂商私有数据和内嵌缩略图不带。
+    Rewritten(Vec<u8>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

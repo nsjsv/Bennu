@@ -108,6 +108,20 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
             .folder_preview_subscription()
             .map(Message::Preview),
     );
+    // 各选择窗看着的文件夹：有变化就重读（订阅身份 = 窗口 + 文件夹，不再看的自然撤掉）。
+    for (window, session) in &daemon.windows {
+        for directory in session.watched_directories() {
+            subscriptions.push(Subscription::run_with(
+                WatchedDirectory {
+                    window: *window,
+                    directory,
+                },
+                directory_changes,
+            ));
+        }
+    }
+    // 别的程序拖文件进选择窗。
+    subscriptions.extend(crate::native_window::drop_subscriptions(daemon));
     let media = active_media_streams(&daemon.preview.engine);
     if media.audio_tick {
         subscriptions.push(audio_preview_tick_subscription().map(Message::Preview));
@@ -124,6 +138,39 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
         subscriptions.push(video_preview_subscription(segment).map(Message::Preview));
     }
     Subscription::batch(subscriptions)
+}
+
+/// 变化攒这么久报一次，与主程序同值：解压、批量复制时不至于每个文件重读一次。
+const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
+
+#[derive(Hash)]
+struct WatchedDirectory {
+    window: iced::window::Id,
+    directory: std::path::PathBuf,
+}
+
+fn directory_changes(watched: &WatchedDirectory) -> impl Stream<Item = Message> {
+    use iced::futures::SinkExt;
+    let window = watched.window;
+    let directory = watched.directory.clone();
+    iced::stream::channel(4, async move |mut output| {
+        // 监视不起来（文件夹没了）就不报：流结束会被重新拉起，反复重试。
+        if let Ok(mut watcher) = file_core::watch_directory(&directory, DIRECTORY_WATCH_DEBOUNCE) {
+            while watcher.recv().await.is_some() {
+                let changed = SessionMessage::DirectoryChanged {
+                    directory: directory.clone(),
+                };
+                if output
+                    .send(Message::Session(window, changed))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+        iced::futures::future::pending::<()>().await;
+    })
 }
 
 /// 系统深浅色（主程序 runtime.rs 同一来源）：先报当前值，之后每切换一次报一次。

@@ -150,7 +150,7 @@ mod tests {
     use super::*;
     use crate::app::FileBrowser;
     use crate::model::BrowserPaneId;
-    use crate::virtual_range::VirtualRange;
+    use bennu_theme::virtual_range::VirtualRange;
 
     /// 列表画出来的条目行（路径, 深度, 展开动画进度），根层是 /workspace。
     fn rows(

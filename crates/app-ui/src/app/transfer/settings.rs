@@ -11,10 +11,7 @@ use local_send::ReceiverFailure;
 use super::super::FileBrowser;
 use super::TransferMessage;
 use crate::config::UserPreferences;
-use crate::config::{
-    default_transfer_device_alias, transfer_port_from, transfer_receive_pin_from,
-    TransferAcceptMode,
-};
+use crate::config::{transfer_port_from, transfer_receive_pin_from, TransferAcceptMode};
 use crate::model::Message;
 
 impl FileBrowser {
@@ -24,7 +21,7 @@ impl FileBrowser {
             .transfer_device_alias
             .clone()
             .filter(|alias| !alias.trim().is_empty())
-            .unwrap_or_else(default_transfer_device_alias)
+            .unwrap_or_else(local_send::default_device_alias)
     }
 
     /// 别的 Bennu 进程改了 LocalSend 设置（`before` 是改之前这个进程的）：输入框跟上，

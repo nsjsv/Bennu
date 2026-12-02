@@ -8,10 +8,10 @@ use crate::app::FileBrowser;
 use crate::appearance::muted_text_color;
 use crate::formatting::format_middle_ellipsized_text;
 use crate::info_panel::InfoField;
-use crate::keyed_rows::keyed_rows;
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::selectable_text;
+use bennu_theme::keyed_rows::keyed_rows;
 use bennu_theme::typography::{BOLD, CAPTION_SIZE};
 
 /// 标签那一列的宽度；值在右边，长了折行。

@@ -7,19 +7,56 @@ use bennu_theme::scroll_report::ScrollMotion;
 use super::scrollbar::ScrollbarViewport;
 use super::sidebar::SidebarEntryId;
 use super::thumbnails::{CachedThumbnail, ThumbnailLoadFailed, ThumbnailRequest};
-use super::{DirectoryScanResult, PathSuggestionDirection, PickerViewMode, SessionScrollRegion};
+use super::{
+    DirectoryScanResult, ListColumn, PathSuggestionDirection, PickerViewMode, SelectionGesture,
+    SessionScrollRegion,
+};
+use std::path::PathBuf;
 
 /// 视图事件。
 #[derive(Debug, Clone)]
 pub(crate) enum SessionMessage {
     ScanReady(Box<DirectoryScanResult>),
+    /// 列表、大图里点了一个条目（视图报裸点击，手势由 main 按修饰键合成）。
     EntryClicked {
-        index: usize,
-        ctrl: bool,
-        shift: bool,
+        path: PathBuf,
+        gesture: SelectionGesture,
     },
     EntryDoubleClicked {
-        index: usize,
+        path: PathBuf,
+    },
+    /// 滚动区空白处按下（框选的起点；手势由 main 按修饰键合成）。
+    MarqueePressed {
+        region: SessionScrollRegion,
+        at: super::marquee::AreaPoint,
+        gesture: SelectionGesture,
+    },
+    /// 按着拖动（指针拖出这块区域也报）。
+    MarqueeDragged {
+        region: SessionScrollRegion,
+        at: super::marquee::AreaPoint,
+    },
+    MarqueeReleased,
+    /// 右键一个条目 / 空白处（`at`：窗口里的位置，由 main 按指针位置填）。
+    EntryRightClicked {
+        path: PathBuf,
+        at: super::marquee::AreaPoint,
+    },
+    BlankRightClicked {
+        at: super::marquee::AreaPoint,
+    },
+    ContextMenuDismissed,
+    ContextActionChosen(super::context_menu::MenuAction),
+    /// 改名小框：改字、提交、取消，和改的结果。
+    RenameNameChanged(String),
+    RenameSubmitted,
+    RenameCancelled,
+    EntryRenamed {
+        result: Result<PathBuf, String>,
+    },
+    /// 移到回收站完了；有没移成的带着原因。
+    EntriesTrashed {
+        failure: Option<String>,
     },
     /// 文件夹预览里双击（或回车）了一项。
     PreviewEntryOpened {
@@ -28,11 +65,32 @@ pub(crate) enum SessionMessage {
     },
     /// 目录行的展开/收起开关（访达列表语义）。
     EntryExpandToggled {
-        index: usize,
+        path: PathBuf,
     },
     NavigateUp,
     NavigateBack,
     NavigateForward,
+    /// Alt+Home：回家目录。
+    NavigateHome,
+    /// 监视到这个文件夹里有变化（增删改名）。
+    DirectoryChanged {
+        directory: PathBuf,
+    },
+    /// F5：重读正在看的位置和展开的文件夹。
+    RefreshPressed,
+    /// 别的程序拖进来的文件，带着是文件夹还是文件（拖放线程看过）。
+    ItemsDropped {
+        items: Vec<(PathBuf, file_core::FileKind)>,
+    },
+    /// 底栏的勾选框：交出去的照片去不去掉拍摄地点。
+    PhotoLocationChosen(super::conversion::PhotoLocation),
+    /// 从手机接收（侧栏「从手机接收」、二维码面板、服务的进展）。
+    PhoneReceive(super::phone_receive::PhoneReceiveMessage),
+    ImageSizeChosen(super::conversion::ImageSize),
+    /// Ctrl+V；剪贴板读回来了；粘贴的图片存好了（或存不成的原因）。
+    PasteRequested,
+    ClipboardRead(super::paste::ClipboardOffer),
+    PastedImageSaved(Result<PathBuf, String>),
     BreadcrumbActivated {
         target: std::path::PathBuf,
     },
@@ -42,30 +100,69 @@ pub(crate) enum SessionMessage {
     NameInputChanged(String),
     ConfirmPressed,
     DismissPressed,
+    /// 转换进度：转完了几个。
+    ConversionProgressed {
+        finished: usize,
+    },
+    /// 转换结束（全部成功 / 取消 / 失败）。
+    ConversionFinished {
+        outcome: super::conversion::ConversionOutcome,
+    },
+    /// ffmpeg 编码器探测完了（进程里探测一次，发给每个窗口）。
+    ConversionEncodersReady(file_core::ConversionEncoderAvailability),
     OverwriteDeclined,
     /// 下拉选择值不在已知规则中（视图与状态不一致的兜底，正常不可达）。
     FilterSelectionIgnored,
-    /// 指针悬停变化；None = 离开所有行。索引以当前扁平化行列表为准。
+    /// 指针进入一个条目（列表、大图、多栏共用）。
     EntryHovered {
-        index: Option<usize>,
+        path: PathBuf,
+    },
+    /// 指针离开一个条目：只在悬停的还是它时清掉。
+    EntryHoverLeft {
+        path: PathBuf,
     },
     /// Ctrl+A 全选可选中条目（仅 OpenFile 多选模式有意义）。
     SelectAllPressed,
-    /// 键盘列表光标移动（↑/↓）；语义实现见 keyboard_nav 子模块。
+    /// 键盘光标按条挪（↑↓，大图还有 ←→）；Shift 时手势是扩选。语义见 keyboard_nav 子模块。
     ListCursorMoved {
         delta: isize,
+        gesture: SelectionGesture,
     },
-    /// 键盘跳转列表首/尾（Home/End）。
+    /// Home / End。
     ListCursorJumped {
         to_end: bool,
+        gesture: SelectionGesture,
     },
-    /// 键盘按视口行数翻页（PageUp/PageDown）。
+    /// PageUp / PageDown。
     ListPageMoved {
         pages: isize,
+        gesture: SelectionGesture,
     },
     /// 视图模式切换（导航栏分段按钮）；语义见 view_mode 子模块。
     ViewModeSelected {
         mode: PickerViewMode,
+    },
+    /// 点了列表的列头：按它排序（三态见 list_sort 子模块）。
+    SortColumnClicked {
+        column: ListColumn,
+    },
+    /// Ctrl+H：显示 / 隐藏以 `.` 开头的条目。
+    HiddenFilesToggled,
+    /// 搜索框：打字、停下（防抖回信带着代数）、回车、清空、Ctrl+F 聚焦。
+    SearchInputChanged(String),
+    SearchInputStabilized {
+        generation: u64,
+    },
+    SearchSubmitted,
+    SearchCleared,
+    SearchFocusRequested,
+    /// 新建文件夹：打开起名框、改名字、创建、关掉、建好（或建不成）的回信。
+    NewFolderStarted,
+    NewFolderNameChanged(String),
+    NewFolderSubmitted,
+    NewFolderCancelled,
+    NewFolderCreated {
+        result: Result<PathBuf, String>,
     },
     /// type-ahead 字符输入（无 ctrl/alt/command 修饰的字符键）。
     TypeAheadChar {
@@ -75,6 +172,10 @@ pub(crate) enum SessionMessage {
     TypeAheadReset,
     /// 点击地址栏空白处进入路径编辑（草稿预填当前目录）。
     AddressEditingStarted,
+    /// 列表里打了 `/` 或 `~`：进入地址编辑，草稿就是这个字（光标在末尾）。
+    AddressEditingStartedWith {
+        text: String,
+    },
     AddressEditChanged(String),
     AddressEditingSubmitted,
     AddressEditingCancelled,
@@ -123,6 +224,10 @@ pub(crate) enum SessionMessage {
         viewport: ScrollbarViewport,
         motion: ScrollMotion,
     },
+    /// 这些条目的扩展属性读完了（读到了标签或文件夹样式才发）。
+    EntryAttributesRead {
+        paths: Vec<PathBuf>,
+    },
     /// 缩略图加载回信（main 层 drain 出队后 Task::perform 的结果）；
     /// key 已不在 in_flight 的迟到回信（换目录后）由会话直接丢弃。
     ThumbnailReady {
@@ -138,6 +243,13 @@ pub(crate) enum SessionMessage {
     },
     /// 点击垃圾桶行：进入回收站。
     SidebarTrashPressed,
+    /// 点击智能文件夹、标签行：整个索引里找。
+    SidebarSmartFolderPressed {
+        query: String,
+    },
+    SidebarTagPressed {
+        tag: file_core::Tag,
+    },
     SidebarDevicePressed {
         id: desktop_linux::StorageDeviceId,
     },
@@ -165,25 +277,23 @@ pub(crate) enum SessionMessage {
     SidebarHoverChanged {
         entry: Option<SidebarEntryId>,
     },
+    /// 指针离开侧栏一行：只在悬停的还是它时清掉。
+    SidebarHoverLeft {
+        entry: SidebarEntryId,
+    },
     /// 拖宽手柄按下：main 层拦截处理（拖宽的指针增量归 main 的指针
     /// 簿记，iced::Point 不进会话层），本臂仅为穷尽兑底。
     SidebarResizeStarted,
-    /// 多栏条目点击（视图报裸点击，ctrl/shift 由 main 层合成）。
+    /// 多栏条目点击（视图报裸点击，手势由 main 按修饰键合成）。
     ColumnEntryClicked {
         lane: usize,
-        index: usize,
-        ctrl: bool,
-        shift: bool,
+        path: PathBuf,
+        gesture: SelectionGesture,
     },
     /// 多栏条目双击/Enter 激活。
     ColumnEntryDoubleClicked {
         lane: usize,
-        index: usize,
-    },
-    /// 多栏栏内悬停变化；None = 离开该栏所有行。
-    ColumnEntryHovered {
-        lane: usize,
-        index: Option<usize>,
+        path: PathBuf,
     },
     /// 多栏 ←：焦点退回父栏（光标落在打开原焦点栏的那条目录上）。
     ColumnsBackwardRequested,

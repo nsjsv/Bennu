@@ -1,6 +1,4 @@
-use file_core::{
-    DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind, SortDirection,
-};
+use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, SortDirection};
 use iced::widget::{container, mouse_area, row, scrollable, Column, Row, Space, Stack};
 use iced::{Alignment, Element, Length};
 
@@ -19,38 +17,28 @@ use crate::file_entry_view::{
     FileEntryVisualState,
 };
 use crate::formatting::{empty_location, format_system_time, EmptyLocation};
-use crate::keyed_rows::keyed_rows;
 use crate::model::{
     BrowserPaneId, DirectoryLoadingPlaceholderEntry, FilePropertiesPermissions, ListColumnConfig,
     ListColumnKind, Message, ScrollbarRegion,
 };
-use crate::thumbnail_cache::LIST_THUMBNAIL_SIZE;
 use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
-use crate::virtual_range::{both_quiet, covered_offsets};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::full_name_bubble;
 use bennu_theme::controls::inline_text_field;
 use bennu_theme::icons::rotated_chevron_right_view;
+use bennu_theme::keyed_rows::keyed_rows;
 use bennu_theme::measured_text::{
     measured_middle_ellipsized_text, measured_middle_ellipsized_text_with_hint,
 };
 use bennu_theme::scroll_report::report_scroll;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
-use bennu_theme::typography::{BODY_SIZE, CAPTION_SIZE};
+use bennu_theme::virtual_range::{both_quiet, covered_offsets};
 
-const LIST_ROW_TEXT_SIZE: f32 = BODY_SIZE;
-const LIST_HEADER_TEXT_SIZE: f32 = CAPTION_SIZE;
-const LIST_HEADER_SORT_ICON_SIZE: f32 = 12.0;
-const LIST_CONTENT_PADDING: iced::Padding = iced::Padding {
-    top: 0.0,
-    right: 6.0,
-    bottom: 4.0,
-    left: 6.0,
+use bennu_theme::list_rows::{
+    list_column_width, LIST_CONTENT_PADDING, LIST_HEADER_SORT_ICON_SIZE, LIST_HEADER_TEXT_SIZE,
+    LIST_ROW_TEXT_SIZE,
 };
-/// 行高贴着缩略图槽推出：缩略图不会撑出行，默认档也保持紧凑；上下各留这么多空隙。
-const LIST_ROW_VERTICAL_INSET: f32 = 3.0;
-pub(crate) const LIST_ROW_HEIGHT: f32 = LIST_THUMBNAIL_SIZE + 2.0 * LIST_ROW_VERTICAL_INSET;
-pub(crate) const LIST_OVERSCAN_ROWS: usize = 16;
+pub(crate) use bennu_theme::list_rows::{LIST_OVERSCAN_ROWS, LIST_ROW_HEIGHT};
 /// 分组标题行的 chrome 高度:与表头总高同族(24 单元 + 8 内边距),
 /// 属面板 chrome 不随密度缩放;行流构建与渲染共用本常量保证同口径。
 pub(crate) const LIST_GROUP_HEADER_HEIGHT: f32 = 32.0;
@@ -100,23 +88,20 @@ impl ListGeometry {
 }
 
 pub(crate) fn list_initial_rows(window_height: f32, level: ViewDensityLevel) -> usize {
-    crate::virtual_range::initial_rows_for_height(
+    bennu_theme::virtual_range::initial_rows_for_height(
         window_height - LIST_HEADER_HEIGHT,
         ListGeometry::for_level(level).row_height,
         LIST_OVERSCAN_ROWS,
     )
 }
-const LIST_ROW_PADDING: [u16; 2] = [0, 8];
-const LIST_HEADER_PADDING: [u16; 2] = [4, 8];
-pub(crate) const LIST_ROW_SPACING: u32 = 6;
-const LIST_INDENT_WIDTH: f32 = 18.0;
-const LIST_TOGGLE_WIDTH: f32 = 18.0;
-const LIST_TOGGLE_ICON_SIZE: f32 = 14.0;
-const LIST_HEADER_CELL_HEIGHT: f32 = 24.0;
-pub(crate) const LIST_HEADER_HEIGHT: f32 =
-    LIST_HEADER_CELL_HEIGHT + LIST_HEADER_PADDING[0] as f32 * 2.0;
+pub(crate) use bennu_theme::list_rows::{
+    LIST_COLUMN_GAP_WIDTH, LIST_HEADER_HEIGHT, LIST_ROW_SPACING,
+};
+use bennu_theme::list_rows::{
+    LIST_HEADER_CELL_HEIGHT, LIST_HEADER_PADDING, LIST_INDENT_WIDTH, LIST_ROW_PADDING,
+    LIST_TOGGLE_ICON_SIZE, LIST_TOGGLE_WIDTH,
+};
 const LIST_HEADER_DROP_INDICATOR_WIDTH: f32 = 3.0;
-pub(crate) const LIST_COLUMN_GAP_WIDTH: f32 = 5.0;
 const LIST_COLUMN_RESIZE_DIVIDER_WIDTH: f32 = LIST_COLUMN_GAP_WIDTH;
 
 pub(crate) fn list_browser_view<'a>(
@@ -541,7 +526,7 @@ fn list_entry_row<'a>(
     stripe_index: usize,
     animation_progress: f32,
     snippet_height: f32,
-    selection_run_position: Option<crate::file_entry_presentation::SelectionRunPosition>,
+    selection_run_position: Option<bennu_theme::list_rows::SelectionRunPosition>,
 ) -> Element<'a, Message> {
     let visual_state = FileEntryVisualState::from_entry_context(pane, entry.path(), false);
     let modifier = browser.file_entry_content_modifier(entry.path());
@@ -747,7 +732,11 @@ fn list_entry_cell<'a>(
             geometry,
             column.width,
         ),
-        ListColumnKind::Kind => text_cell(kind_text(entry), geometry, column.width),
+        ListColumnKind::Kind => text_cell(
+            bennu_preview::formatting::entry_kind_label(entry),
+            geometry,
+            column.width,
+        ),
         ListColumnKind::Owner => text_cell(owner_text(&metadata), geometry, column.width),
         ListColumnKind::Group => text_cell(group_text(&metadata), geometry, column.width),
         ListColumnKind::Permissions => {
@@ -782,7 +771,11 @@ fn list_placeholder_entry_cell<'a>(
             geometry,
             column.width,
         ),
-        ListColumnKind::Kind => text_cell(kind_text(entry), geometry, column.width),
+        ListColumnKind::Kind => text_cell(
+            bennu_preview::formatting::entry_kind_label(entry),
+            geometry,
+            column.width,
+        ),
         ListColumnKind::Owner => text_cell(owner_text(&entry.metadata()), geometry, column.width),
         ListColumnKind::Group => text_cell(group_text(&entry.metadata()), geometry, column.width),
         ListColumnKind::Permissions => {
@@ -805,10 +798,6 @@ fn list_column_gap() -> Element<'static, Message> {
     Space::new()
         .width(Length::Fixed(LIST_COLUMN_RESIZE_DIVIDER_WIDTH))
         .into()
-}
-
-fn list_column_width(width: f32) -> Length {
-    Length::FillPortion(width.round().clamp(1.0, u16::MAX as f32) as u16)
 }
 
 fn list_placeholder_name_cell<'a>(
@@ -936,15 +925,6 @@ fn tags_text(entry: &DirectoryEntry) -> String {
         .map_or_else(String::new, crate::tags::tag_names_text)
 }
 
-fn kind_text(entry: &DirectoryEntry) -> String {
-    match entry.kind() {
-        FileKind::Directory => tr!("Folder"),
-        FileKind::File => tr!("File"),
-        FileKind::Symlink if entry.is_broken_symlink() => tr!("Broken Link"),
-        FileKind::Symlink => tr!("Link"),
-        FileKind::Other => tr!("Other"),
-    }
-}
 fn text_cell(text: String, geometry: &ListGeometry, width: f32) -> Element<'static, Message> {
     container(readable_text(text).size(geometry.text_size))
         .width(list_column_width(width))

@@ -43,13 +43,15 @@ pub(crate) enum PickerKind {
 
 impl PickerKind {
     /// 窗口标题缺省值：调用方未提供 title（空串/纯空白归一化为 None）时的兜底。
-    pub(crate) fn default_title(&self) -> &'static str {
+    pub(crate) fn default_title(&self) -> String {
         match self {
             PickerKind::OpenFile {
                 directory: true, ..
-            } => "选择文件夹",
-            PickerKind::OpenFile { .. } => "选择文件",
-            PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => "另存为",
+            } => bennu_localization::tr!("Choose a Folder"),
+            PickerKind::OpenFile { .. } => bennu_localization::tr!("Choose a File"),
+            PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => {
+                bennu_localization::tr!("Save As")
+            }
         }
     }
 }
@@ -134,12 +136,8 @@ impl PickerRequestSpec {
                 }
             }
             PickerKind::SaveFile { default_name } => {
-                for (key, value) in options {
-                    if key == "current_name" {
-                        if let Some(name) = value_as_str(value) {
-                            *default_name = Some(name);
-                        }
-                    }
+                if let Some(name) = options.get("current_name").and_then(value_as_str) {
+                    *default_name = Some(name);
                 }
             }
             PickerKind::SaveFiles { default_names } => {
@@ -163,6 +161,18 @@ impl PickerRequestSpec {
         }
         if let Some(value) = options.get("current_folder") {
             spec.start_folder = value_as_path(value);
+        }
+        // “另存已有文件”：起始文件夹和名字都取自它，压过 current_folder 与 current_name
+        // （GTK 后端最后调 set_file，同样以它为准）。
+        if let PickerKind::SaveFile { default_name } = &mut spec.kind {
+            let existing = options.get("current_file").and_then(value_as_path);
+            if let Some((folder, name)) = existing
+                .as_deref()
+                .and_then(|file| Some((file.parent()?, file.file_name()?)))
+            {
+                spec.start_folder = Some(folder.to_path_buf());
+                *default_name = Some(name.to_string_lossy().into_owned());
+            }
         }
         if let Some(value) = options.get("choices") {
             spec.choices = parse_choices(value);
@@ -213,29 +223,28 @@ fn current_names_from_value(value: &Value<'_>) -> Vec<String> {
         .collect()
 }
 
-/// `ay`（字节数组）按路径解析；`s` 也接受。路径必须以 `/` 开头才有效，
-/// 防止把杂项字符串误当目录。
+/// 路径型 option：协议给 `ay`，是以 `\0` 结尾的原始字节（GTK、ashpd 都带这个 `\0`），按字节转路径，
+/// 不要求是 UTF-8；`s` 也接受。只认绝对路径，防止把杂项字符串误当目录。
 fn value_as_path(value: &Value<'_>) -> Option<PathBuf> {
-    match value {
-        Value::Str(text) => {
-            let path = PathBuf::from(text.as_str());
-            (path.starts_with("/")).then_some(path)
-        }
+    use std::os::unix::ffi::OsStringExt;
+    let path = match unwrap_variant(value) {
+        Value::Str(text) => PathBuf::from(text.as_str()),
         Value::Array(array) => {
-            let bytes: Option<Vec<u8>> = array
+            let mut bytes = array
                 .iter()
                 .map(|item| match item {
                     Value::U8(byte) => Some(*byte),
                     _ => None,
                 })
-                .collect();
-            let bytes = bytes?;
-            let text = String::from_utf8(bytes).ok()?;
-            let path = PathBuf::from(text);
-            (path.starts_with("/")).then_some(path)
+                .collect::<Option<Vec<u8>>>()?;
+            if bytes.last() == Some(&0) {
+                bytes.pop();
+            }
+            PathBuf::from(std::ffi::OsString::from_vec(bytes))
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    path.is_absolute().then_some(path)
 }
 
 /// 解析 `choices`（`a(ssa(ss)s)`）。畸形条目跳过（与 filters 同策略：
@@ -360,409 +369,5 @@ fn filter_rule_from_structure(structure: &zbus::zvariant::Structure<'_>) -> Opti
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use zbus::zvariant::Str;
-
-    fn options(pairs: Vec<(&str, Value<'static>)>) -> HashMap<String, Value<'static>> {
-        pairs
-            .into_iter()
-            .map(|(key, value)| (key.to_string(), value))
-            .collect()
-    }
-
-    #[test]
-    fn empty_options_yields_defaults() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(Vec::new()),
-        );
-        assert_eq!(
-            spec.kind,
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false
-            }
-        );
-        assert_eq!(spec.accept_label, None);
-        assert_eq!(spec.title, None);
-        assert!(spec.filters.is_empty());
-        assert_eq!(spec.active_filter, None);
-    }
-
-    #[test]
-    fn empty_title_normalizes_to_none() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFile { default_name: None },
-            "",
-            &options(Vec::new()),
-        );
-        assert_eq!(spec.title, None);
-    }
-
-    #[test]
-    fn whitespace_title_normalizes_to_none() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFile { default_name: None },
-            " ",
-            &options(Vec::new()),
-        );
-        assert_eq!(spec.title, None);
-    }
-
-    #[test]
-    fn caller_title_parses() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFile { default_name: None },
-            "导出报告",
-            &options(Vec::new()),
-        );
-        assert_eq!(spec.title.as_deref(), Some("导出报告"));
-    }
-
-    #[test]
-    fn open_file_flags_parse() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(vec![
-                ("multiple", Value::Bool(true)),
-                ("directory", Value::Bool(true)),
-                ("accept_label", Value::Str(Str::from("上传"))),
-            ]),
-        );
-        assert_eq!(
-            spec.kind,
-            PickerKind::OpenFile {
-                multiple: true,
-                directory: true
-            }
-        );
-        assert_eq!(spec.accept_label.as_deref(), Some("上传"));
-    }
-
-    #[test]
-    fn save_file_default_name_parses() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFile { default_name: None },
-            "",
-            &options(vec![("current_name", Value::Str(Str::from("报告.pdf")))]),
-        );
-        assert_eq!(
-            spec.kind,
-            PickerKind::SaveFile {
-                default_name: Some("报告.pdf".to_string())
-            }
-        );
-    }
-
-    #[test]
-    fn multiple_flag_ignored_for_save_file() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFile { default_name: None },
-            "",
-            &options(vec![("multiple", Value::Bool(true))]),
-        );
-        assert_eq!(spec.kind, PickerKind::SaveFile { default_name: None });
-    }
-
-    #[test]
-    fn current_folder_accepts_bytes_and_str() {
-        for value in [
-            Value::Str(Str::from("/tmp")),
-            Value::Array(zbus::zvariant::Array::from(b"/tmp".to_vec())),
-        ] {
-            let spec = PickerRequestSpec::from_options(
-                PickerKind::OpenFile {
-                    multiple: false,
-                    directory: false,
-                },
-                "",
-                &options(vec![("current_folder", value)]),
-            );
-            assert_eq!(
-                spec.start_folder.as_deref(),
-                Some(std::path::Path::new("/tmp"))
-            );
-        }
-    }
-
-    #[test]
-    fn current_folder_rejects_relative_text() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(vec![("current_folder", Value::Str(Str::from("relative")))]),
-        );
-        assert_eq!(spec.start_folder, None);
-    }
-
-    #[test]
-    fn filter_rules_parse_with_current_filter_index() {
-        let glob_pattern = Value::Structure(zbus::zvariant::Structure::from((0u32, "*.png")));
-        let mime_pattern = Value::Structure(zbus::zvariant::Structure::from((1u32, "image/jpeg")));
-        let png_rule = Value::Structure(zbus::zvariant::Structure::from((
-            "PNG 图片",
-            zbus::zvariant::Array::from(vec![glob_pattern]),
-        )));
-        let jpeg_rule = Value::Structure(zbus::zvariant::Structure::from((
-            "JPEG 图片",
-            zbus::zvariant::Array::from(vec![mime_pattern]),
-        )));
-
-        let filters = Value::Array(zbus::zvariant::Array::from(vec![
-            png_rule.clone(),
-            jpeg_rule.clone(),
-        ]));
-        let current = jpeg_rule;
-
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(vec![("filters", filters), ("current_filter", current)]),
-        );
-
-        assert_eq!(spec.filters.len(), 2);
-        assert_eq!(spec.filters[0].name, "PNG 图片");
-        assert_eq!(
-            spec.filters[0].patterns,
-            vec![FilePattern::Glob("*.png".to_string())]
-        );
-        assert_eq!(spec.active_filter, Some(1));
-    }
-
-    #[test]
-    fn malformed_filter_rule_is_skipped() {
-        let broken = Value::Structure(zbus::zvariant::Structure::from((7u8, 9u8)));
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(vec![(
-                "filters",
-                Value::Array(zbus::zvariant::Array::from(vec![broken])),
-            )]),
-        );
-        assert!(spec.filters.is_empty());
-    }
-
-    /// 构造一条 `a(ssa(ss)s)` 里的 choice 结构。
-    fn choice_value(
-        id: &str,
-        label: &str,
-        opts: Vec<(&str, &str)>,
-        selected: &str,
-    ) -> Value<'static> {
-        let options = zbus::zvariant::Array::from(
-            opts.into_iter()
-                .map(|(value, text)| {
-                    Value::Structure(zbus::zvariant::Structure::from((
-                        value.to_string(),
-                        text.to_string(),
-                    )))
-                })
-                .collect::<Vec<_>>(),
-        );
-        Value::Structure(zbus::zvariant::Structure::from((
-            id.to_string(),
-            label.to_string(),
-            options,
-            selected.to_string(),
-        )))
-    }
-
-    #[test]
-    fn current_names_parse_into_save_files_kind() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFiles {
-                default_names: Vec::new(),
-            },
-            "",
-            &options(vec![(
-                "current_names",
-                Value::Array(zbus::zvariant::Array::from(vec![
-                    "a.txt".to_string(),
-                    "b.txt".to_string(),
-                ])),
-            )]),
-        );
-        assert_eq!(
-            spec.kind,
-            PickerKind::SaveFiles {
-                default_names: vec!["a.txt".to_string(), "b.txt".to_string()]
-            }
-        );
-    }
-
-    #[test]
-    fn current_names_empty_array_yields_empty_list() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFiles {
-                default_names: vec!["stale".to_string()],
-            },
-            "",
-            &options(vec![(
-                "current_names",
-                Value::Array(zbus::zvariant::Array::from(Vec::<String>::new())),
-            )]),
-        );
-        assert_eq!(
-            spec.kind,
-            PickerKind::SaveFiles {
-                default_names: Vec::new()
-            }
-        );
-    }
-
-    #[test]
-    fn current_names_rejects_non_array_and_keeps_basenames() {
-        // 非 as 容器拒绝（保持空列表）；带路径分量/空条目归一后丢弃。
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFiles {
-                default_names: Vec::new(),
-            },
-            "",
-            &options(vec![
-                ("current_names", Value::Str(Str::from("not-an-array"))),
-                (
-                    "current_names",
-                    Value::Array(zbus::zvariant::Array::from(vec![
-                        "/tmp/a.txt".to_string(),
-                        String::new(),
-                    ])),
-                ),
-            ]),
-        );
-        // HashMap 迭代顺序随机：两种取值可能，但归一结果都合法。
-        match &spec.kind {
-            PickerKind::SaveFiles { default_names } => {
-                assert!(
-                    default_names.is_empty() || default_names == &["a.txt".to_string()],
-                    "非预期归一结果：{default_names:?}"
-                );
-            }
-            other => panic!("kind 被 current_names 改写：{other:?}"),
-        }
-    }
-
-    #[test]
-    fn choices_parse_dropdown_form() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(vec![(
-                "choices",
-                Value::Array(zbus::zvariant::Array::from(vec![
-                    choice_value("fmt", "格式", vec![("pdf", "PDF"), ("docx", "DOCX")], "pdf"),
-                    choice_value("tag", "标签", vec![("a", "甲")], "b"),
-                ])),
-            )]),
-        );
-        assert_eq!(spec.choices.len(), 2);
-        assert_eq!(spec.choices[0].id, "fmt");
-        assert_eq!(spec.choices[0].label, "格式");
-        assert_eq!(
-            spec.choices[0].options,
-            vec![
-                ("pdf".to_string(), "PDF".to_string()),
-                ("docx".to_string(), "DOCX".to_string())
-            ]
-        );
-        assert_eq!(spec.choices[0].selected, "pdf");
-        // current_value 不在 options 里仍保留（原样回传由调用方裁决）。
-        assert_eq!(spec.choices[1].selected, "b");
-    }
-
-    #[test]
-    fn choices_parse_boolean_form_and_variant_wrapped_value() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::SaveFile { default_name: None },
-            "",
-            &options(vec![
-                // a{sv} 取值可能整体包在 variant 里（av 陷阱）。
-                (
-                    "choices",
-                    Value::Value(Box::new(Value::Array(zbus::zvariant::Array::from(vec![
-                        choice_value("compress", "压缩", Vec::new(), "true"),
-                    ])))),
-                ),
-            ]),
-        );
-        assert_eq!(spec.choices.len(), 1);
-        assert_eq!(spec.choices[0].id, "compress");
-        assert!(spec.choices[0].options.is_empty());
-        assert_eq!(spec.choices[0].selected, "true");
-    }
-
-    #[test]
-    fn malformed_choice_entries_are_skipped() {
-        let spec = PickerRequestSpec::from_options(
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            "",
-            &options(vec![(
-                "choices",
-                Value::Array(zbus::zvariant::Array::from(vec![
-                    Value::U8(7),
-                    Value::Structure(zbus::zvariant::Structure::from((
-                        "bad".to_string(),
-                        1u8,
-                        2u8,
-                    ))),
-                    choice_value("ok", "可用", Vec::new(), "false"),
-                ])),
-            )]),
-        );
-        assert_eq!(spec.choices.len(), 1);
-        assert_eq!(spec.choices[0].id, "ok");
-    }
-
-    #[test]
-    fn choices_parse_for_all_modes() {
-        for kind_seed in [
-            PickerKind::OpenFile {
-                multiple: false,
-                directory: false,
-            },
-            PickerKind::SaveFile { default_name: None },
-            PickerKind::SaveFiles {
-                default_names: Vec::new(),
-            },
-        ] {
-            let spec = PickerRequestSpec::from_options(
-                kind_seed,
-                "",
-                &options(vec![(
-                    "choices",
-                    Value::Array(zbus::zvariant::Array::from(vec![choice_value(
-                        "fmt",
-                        "格式",
-                        vec![("pdf", "PDF")],
-                        "pdf",
-                    )])),
-                )]),
-            );
-            assert_eq!(spec.choices.len(), 1, "三种模式都要解析 choices");
-        }
-    }
-}
+#[path = "picker_request/tests.rs"]
+mod tests;

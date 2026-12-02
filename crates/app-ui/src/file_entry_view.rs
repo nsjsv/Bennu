@@ -13,7 +13,6 @@ use crate::appearance::{
     warning_icon_svg_style,
 };
 use crate::config::ViewDensityLevel;
-use crate::file_entry_presentation::SelectionRunPosition;
 use crate::model::{FileEntryContentModifier, Message};
 use crate::progress_ring::progress_ring;
 use crate::thumbnail_cache::{
@@ -21,10 +20,11 @@ use crate::thumbnail_cache::{
 };
 use bennu_preview::entry_icons::{file_entry_icon_symbol, file_kind_solid_symbol};
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::list_rows::SelectionRunPosition;
 use bennu_theme::ui_colors;
 
-pub(crate) const ENTRY_ICON_SIZE: f32 = 18.0;
-const COLUMN_ENTRY_ICON_SIZE: f32 = 16.0;
+use bennu_theme::column_geometry::COLUMN_ENTRY_ICON_SIZE;
+use bennu_theme::list_rows::LIST_ICON_SIZE as ENTRY_ICON_SIZE;
 const ENTRY_BADGE_AREA_RATIO: f32 = 0.42;
 const ENTRY_BADGE_ICON_RATIO: f32 = 0.66;
 const ENTRY_BADGE_MIN_SIZE: f32 = 10.0;
@@ -387,7 +387,12 @@ fn entry_icon(
     opacity: f32,
 ) -> Element<'static, Message> {
     if let Some(style) = entry.folder_style().filter(|style| !style.is_default()) {
-        return crate::folder_looks::styled_folder_icon(style, tone, density.icon_size(), opacity);
+        return bennu_preview::folder_looks::styled_folder_icon(
+            style,
+            icon_tone_style(tone),
+            density.icon_size(),
+            opacity,
+        );
     }
     let symbol = if entry.kind() == FileKind::Symlink && entry.is_broken_symlink() {
         IconSymbol::TriangleAlert

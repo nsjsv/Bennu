@@ -16,8 +16,7 @@ use super::super::FileBrowser;
 use crate::commands::original_image_preview_command;
 use crate::model::{ImagePreviewContent, Message, PreviewContent, PreviewSize, PreviewState};
 use crate::thumbnail_cache::{
-    request_for_entry, ThumbnailHandleEntry, ThumbnailPriority, ThumbnailPurpose,
-    PREVIEW_THUMBNAIL_MAX_EDGE,
+    ThumbnailHandleEntry, ThumbnailPriority, ThumbnailPurpose, PREVIEW_THUMBNAIL_MAX_EDGE,
 };
 use bennu_preview::engine::PendingPreviewThumbnailDisplay;
 use bennu_preview::original_image_preview::{
@@ -75,7 +74,7 @@ impl FileBrowser {
         mut original: OriginalImagePreviewRequest,
         max_edge: u32,
     ) -> Task<Message> {
-        let Some(request) = request_for_entry(&entry, max_edge) else {
+        let Some(request) = ThumbnailRequest::for_entry(&entry, max_edge) else {
             tracing::debug!(
                 target: "app_ui::preview",
                 path = ?entry.path(),
@@ -150,7 +149,7 @@ impl FileBrowser {
         entry: DirectoryEntry,
         max_edge: u32,
     ) -> Task<Message> {
-        let Some(request) = request_for_entry(&entry, max_edge) else {
+        let Some(request) = ThumbnailRequest::for_entry(&entry, max_edge) else {
             return Task::none();
         };
         if let Some(ready) = self.thumbnail_cache.ready_for_request(&request).cloned() {

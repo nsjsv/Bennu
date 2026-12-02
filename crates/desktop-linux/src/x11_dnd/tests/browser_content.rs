@@ -29,6 +29,7 @@ fn real_x11_browser_image_is_read_after_its_address_in_the_same_drop() {
     let runtime = spawn_x11_file_dnd(
         X11DndWindowHandle::new(main, screen_num),
         X11DndController::new(1),
+        crate::DropAcceptance::FilesAndContent,
         event_sender,
     )
     .expect("spawn X11 runtime");

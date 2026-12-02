@@ -27,7 +27,9 @@ use iced::widget::{
 use iced::{alignment, mouse, Alignment, Element, Length};
 
 use crate::picker_session::scrollbar::scroll_id;
-use crate::picker_session::{PickerSession, PickerViewMode, SessionMessage, SessionScrollRegion};
+use crate::picker_session::{
+    PickerLocation, PickerSession, PickerViewMode, SearchSpec, SessionMessage, SessionScrollRegion,
+};
 
 use super::readable_label;
 use bennu_theme::controls::text_field;
@@ -56,9 +58,14 @@ pub(super) fn navigation_bar(
 ) -> Element<'static, SessionMessage> {
     // 过滤器下拉在确认栏（view.rs confirm_footer）；地址栏行 = 导航
     // 按钮组 + 面包屑（Fill 推开）+ 视图模式切换组（最右）。
-    let mut bar = iced::widget::row![].spacing(6).align_y(Alignment::Center);
+    // 与主程序工具栏同间距。
+    let mut bar = iced::widget::row![].spacing(8).align_y(Alignment::Center);
     bar = bar.push(navigation_button_group(session, emit.clone()));
     bar = bar.push(address_bar(session, emit.clone()));
+    if session.offers_new_folder() {
+        bar = bar.push(new_folder_button(session, emit.clone()));
+    }
+    bar = bar.push(search_field(session, emit.clone()));
     bar = bar.push(view_mode_button_group(session, emit));
 
     container(bar)
@@ -90,6 +97,79 @@ fn navigation_button_group(
     .align_y(Alignment::Center);
 
     segmented_button_group(group)
+}
+
+/// 新建文件夹按钮（与视图组同一种分段按钮）；起名框从它下面弹出，点框外或 Esc 收起。
+fn new_folder_button(
+    session: &PickerSession,
+    emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
+) -> Element<'static, SessionMessage> {
+    let enabled = session.can_create_folder();
+    let (tone, icon_style) = if enabled {
+        (SegmentedButtonTone::Normal, icon_svg_style())
+    } else {
+        (SegmentedButtonTone::Disabled, muted_icon_svg_style())
+    };
+    let button = segmented_button_group(iced::widget::row![segmented_button(
+        IconSymbol::FolderPlus
+            .view(VIEW_MODE_ICON_SIZE)
+            .style(icon_style),
+        tone,
+        emit(SessionMessage::NewFolderStarted),
+    )]);
+    let popup = session
+        .new_folder_draft()
+        .map(|draft| new_folder_popup(session, draft, emit.clone()));
+    let dismiss = emit(SessionMessage::NewFolderCancelled);
+    let button = bennu_theme::controls::tooltip(
+        button,
+        bennu_theme::controls::tooltip_bubble(bennu_localization::tr!("New Folder")),
+        iced::widget::tooltip::Position::Bottom,
+    );
+    bennu_theme::anchored_popup::anchored_popover(button, popup, move || dismiss.clone())
+}
+
+/// 起名框：名字输入（回车创建）+「创建」按钮，名字不能用时下面一行写原因。
+fn new_folder_popup(
+    session: &PickerSession,
+    draft: &crate::picker_session::new_folder::NewFolderDraft,
+    emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
+) -> Element<'static, SessionMessage> {
+    let on_input = emit.clone();
+    let field = text_field(&bennu_localization::tr!("New Folder"), &draft.name)
+        .id(new_folder_input_id(session.request_path()))
+        .on_input(move |name| on_input(SessionMessage::NewFolderNameChanged(name)))
+        .on_submit(emit(SessionMessage::NewFolderSubmitted))
+        .width(Length::Fixed(220.0));
+    let mut create =
+        bennu_theme::controls::suggested_button(readable_label(bennu_localization::tr!("Create")));
+    if !draft.creating {
+        create = create.on_press(emit(SessionMessage::NewFolderSubmitted));
+    }
+    let mut content = Column::new().spacing(6).push(
+        iced::widget::row![field, create]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    );
+    if let Some(problem) = &draft.problem {
+        content = content.push(
+            readable_label(problem.clone()).style(|theme: &iced::Theme| {
+                iced::widget::text::Style {
+                    color: Some(bennu_theme::ui_colors(theme).error),
+                }
+            }),
+        );
+    }
+    iced::widget::opaque(
+        container(content)
+            .padding(10)
+            .style(bennu_theme::styles::context_menu_style),
+    )
+}
+
+/// 新建文件夹名字框的 widget Id：按请求路径分开，聚焦不会落到别的选择窗。
+pub(crate) fn new_folder_input_id(request_path: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("portal-new-folder#{request_path}"))
 }
 
 /// 视图模式切换组（多栏/列表/大图，顺序同主软件）：当前模式段常亮。
@@ -202,16 +282,26 @@ fn address_bar_surface(
 
 /// 面包屑层：共享 breadcrumb_segments 折叠 Home 段后交给弹性布局；
 /// responsive 先量视口再分配段宽，横向滚动沿用 portal 的滚动接线。
-/// 回收站不是目录，没有路径段可拆：直接渲染静态标签，
+/// 回收站、侧栏点开的标签和智能文件夹不是目录，没有路径段可拆：直接写它的名字，
 /// 与主程序回收站地址栏语义一致。
 fn breadcrumb_layer(
     session: &PickerSession,
     opacity: f32,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
-    let Some(target_directory) = session.target_directory() else {
+    let Some(target_directory) = session.breadcrumb_directory() else {
+        let title = match session.location() {
+            PickerLocation::Search(SearchSpec::Tag(tag)) => tag.name.clone(),
+            PickerLocation::Search(SearchSpec::SmartFolder(query)) => query.clone(),
+            // 文件夹、搜索框的搜索总有路径，走不到这里。
+            PickerLocation::Trash
+            | PickerLocation::Directory(_)
+            | PickerLocation::Search(SearchSpec::Typed { .. }) => {
+                bennu_localization::tr!("Trash")
+            }
+        };
         return container(
-            readable_label("回收站".to_string())
+            readable_label(title)
                 .size(ADDRESS_TEXT_SIZE)
                 .width(Length::Fill),
         )
@@ -388,5 +478,53 @@ fn faded_icon(symbol: IconSymbol, size: f32, opacity: f32) -> Element<'static, S
             style.color = style.color.map(|color| scale_color_alpha(color, opacity));
             style
         })
+        .into()
+}
+
+/// 搜索框的 widget Id：按请求路径分开（Ctrl+F 聚焦不会落到别的选择窗）。
+pub(crate) fn search_input_id(request_path: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("portal-search-input#{request_path}"))
+}
+
+/// 平时窄，搜着时变宽（与主程序同宽）。
+const SEARCH_INPUT_WIDTH: f32 = 140.0;
+const SEARCHING_INPUT_WIDTH: f32 = 320.0;
+
+/// 顶栏的搜索框（与主程序同样子）：打字停下就搜，有字时右边一个 × 清空。
+fn search_field(
+    session: &PickerSession,
+    emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
+) -> Element<'static, SessionMessage> {
+    let text = session.search_input().to_owned();
+    let searching = session.location().search().is_some() || !text.is_empty();
+    let on_input = emit.clone();
+    let input = text_field(&bennu_localization::tr!("Search"), &text)
+        .id(search_input_id(session.request_path()))
+        .on_input(move |value| on_input(SessionMessage::SearchInputChanged(value)))
+        .on_submit(emit(SessionMessage::SearchSubmitted))
+        .width(Length::Fill);
+    let mut content = iced::widget::row![input]
+        .spacing(4)
+        .align_y(Alignment::Center);
+    if !text.is_empty() {
+        content = content.push(bennu_theme::controls::tooltip(
+            button(bennu_theme::icons::themed_icon(
+                IconSymbol::Close,
+                bennu_theme::icons::IconTone::Normal,
+                12.0,
+            ))
+            .on_press(emit(SessionMessage::SearchCleared))
+            .padding([8, 8])
+            .style(bennu_theme::controls::icon_button_style),
+            readable_label(bennu_localization::tr!("Clear search text")),
+            iced::widget::tooltip::Position::Bottom,
+        ));
+    }
+    container(content)
+        .width(Length::Fixed(if searching {
+            SEARCHING_INPUT_WIDTH
+        } else {
+            SEARCH_INPUT_WIDTH
+        }))
         .into()
 }

@@ -16,6 +16,10 @@ bennu-theme = { path = "../bennu-theme" }
 bennu-sidebar = { path = "../bennu-sidebar" }
 desktop-linux = { path = "../desktop-linux" }
 file-core = { path = "../file-core" }
+# 搜索：与主程序同一个索引服务客户端，服务不在时同一套目录遍历。
+file-search = { path = "../file-search" }
+# 从手机接收：主程序「通过链接接收」同一个服务。
+local-send = { path = "../local-send" }
 bennu-state = { path = "../bennu-state" }
 # 共享预览子系统（模型/状态机/面板单源）：portal 是第二个宿主，空格
 # 预览的守卫/窗口/回流全走本 crate；其 iced 声明不带渲染器 feature，
@@ -46,12 +50,15 @@ gio = "=0.22.8"
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 toml = "1.1.2"
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-segmentation = "1.13.2"
 url.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 tempfile.workspace = true

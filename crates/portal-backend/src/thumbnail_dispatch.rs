@@ -18,6 +18,7 @@ pub(crate) fn spawn_thumbnail_tasks(
     session: &mut PickerSession,
 ) -> Vec<Task<Message>> {
     let cache_dir = session.thumbnail_cache_dir().to_path_buf();
+    let attribute_reads = attribute_read_task(window_id, session.take_attribute_reads());
     session
         .drain_pending_thumbnail_requests()
         .into_iter()
@@ -52,5 +53,40 @@ pub(crate) fn spawn_thumbnail_tasks(
                 },
             )
         })
+        .chain(attribute_reads)
         .collect()
+}
+
+/// 看得见的条目读扩展属性（阻塞读放到阻塞线程）；读到了标签或文件夹样式才回信重画。
+fn attribute_read_task(
+    window_id: window::Id,
+    entries: Vec<file_core::DirectoryEntry>,
+) -> Option<Task<Message>> {
+    if entries.is_empty() {
+        return None;
+    }
+    Some(
+        Task::future(async move {
+            let paths: Vec<_> = entries
+                .iter()
+                .map(|entry| entry.path().to_path_buf())
+                .collect();
+            let found = tokio::task::spawn_blocking(move || {
+                crate::picker_session::entry_attributes::read_attributes(&entries)
+            })
+            .await
+            .unwrap_or(false);
+            (found, paths)
+        })
+        .then(move |(found, paths)| {
+            if found {
+                Task::done(Message::Session(
+                    window_id,
+                    SessionMessage::EntryAttributesRead { paths },
+                ))
+            } else {
+                Task::none()
+            }
+        }),
+    )
 }

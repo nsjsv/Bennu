@@ -108,6 +108,8 @@ struct X11FileDndRuntime {
     lifecycle: ProxyLifecycle,
     controller: Arc<X11DndController>,
     event_sender: UnboundedSender<X11DndEvent>,
+    /// 收哪些东西（文件管理器窗口：文件和内容；选择窗：只收文件）。
+    acceptance: crate::DropAcceptance,
     active: Option<TargetSession>,
     selection: Option<SelectionState>,
 }
@@ -115,6 +117,7 @@ struct X11FileDndRuntime {
 pub(super) fn run_x11_file_dnd(
     window_handle: X11DndWindowHandle,
     controller: Arc<X11DndController>,
+    acceptance: crate::DropAcceptance,
     event_sender: UnboundedSender<X11DndEvent>,
     shutdown: Channel<()>,
 ) -> Result<(), X11DndError> {
@@ -154,6 +157,7 @@ pub(super) fn run_x11_file_dnd(
         lifecycle,
         controller,
         event_sender,
+        acceptance,
         active: None,
         selection: None,
     };
@@ -342,7 +346,7 @@ impl X11FileDndRuntime {
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
         // 我们自己的拖动不走 X11（走 Wayland 或窗口里），没有内部格式。
-        let (reading, mime) = DropReading::start(&names, "")?;
+        let (reading, mime) = DropReading::start(&names, "", self.acceptance)?;
         Some(AcceptedOffer {
             offered,
             reading,

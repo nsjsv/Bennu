@@ -1,4 +1,3 @@
-use std::fmt::Display;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -60,10 +59,7 @@ pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
     EmptyLocation::Message(message)
 }
 
-/// 显示用的时间：本机时区（跟着系统的 `TZ`、`/etc/localtime` 走，系统改了时区不用重启）。
-pub(crate) fn format_system_time(time: SystemTime) -> String {
-    format_time_in(time, &Local)
-}
+pub(crate) use bennu_preview::formatting::format_system_time;
 
 /// 某个时刻在本机时区里是哪一天：按日期分组、过零点重分都按它。
 pub(crate) fn local_date(time: SystemTime) -> chrono::NaiveDate {
@@ -74,22 +70,13 @@ pub(crate) fn date_in<Zone: TimeZone>(time: SystemTime, zone: &Zone) -> chrono::
     DateTime::<Utc>::from(time).with_timezone(zone).date_naive()
 }
 
-fn format_time_in<Zone: TimeZone>(time: SystemTime, zone: &Zone) -> String
-where
-    Zone::Offset: Display,
-{
-    DateTime::<Utc>::from(time)
-        .with_timezone(zone)
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string()
-}
-
 // 中间省略纯字符串算法已随测量文本 widget 一并下沉 bennu-theme 共享；
 // re-export 保持 crate 内引用路径不变。
 pub(crate) use bennu_theme::measured_text::format_middle_ellipsized_text;
 
 #[cfg(test)]
 mod tests {
+    use bennu_preview::formatting::format_time_in;
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;

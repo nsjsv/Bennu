@@ -11,7 +11,7 @@ use crate::icon_grid_geometry::{
 };
 use crate::model::{IconGridExpandedDirectory, IconGridExpansionState, IconGridViewport};
 use crate::transfer_placeholders::{TransferPlaceholder, TransferSortOptions};
-use crate::virtual_range::vertical_scroll_delta_to_reveal;
+use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 mod cell_plan;
 mod interaction_geometry;

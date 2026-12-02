@@ -50,8 +50,7 @@ pub(crate) use address_bar::{
     AddressEditingSessionId, AddressSuggestionRequest, BreadcrumbSegment, BreadcrumbSegmentKind,
     PaneAddressBarTransition, PaneAddressEditingSession,
 };
-mod entry_naming;
-pub(crate) use entry_naming::invalid_entry_name_label;
+pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
 pub(crate) use browser_panes::{
     empty_directory_entry_snapshot, pane_entry, BrowserPane, BrowserPaneId, BrowserPaneLayout,

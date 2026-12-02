@@ -169,6 +169,7 @@ impl PickerSession {
                 motion,
             } => {
                 self.scroll_viewports.insert(region, viewport);
+                self.marquee_scrolled(region);
                 // 列表/多栏栏滚动：在动时清掉排着的、先不做（一闪而过的格子不解码）；停下后
                 // 按眼前的可见区间重新排（main 层在本入口返回后统一 drain 发起）。
                 if region == SessionScrollRegion::List
@@ -277,7 +278,9 @@ mod tests {
             },
             "/org/freedesktop/portal/desktop/request/test".to_string(),
             PathBuf::from("/tmp"),
-            crate::picker_session::PickerViewMode::List,
+            crate::picker_session::DisplayChoices::viewing(
+                crate::picker_session::PickerViewMode::List,
+            ),
             reply,
         )
     }

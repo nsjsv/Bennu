@@ -12,11 +12,11 @@ use crate::model::{
     IconGridViewport, LocationKey, Message, ScrollbarRegion,
 };
 use crate::thumbnail_cache::{
-    request_for_entry, request_for_transfer_conflict_path, ColumnViewport, ThumbnailLoadOutcome,
-    ThumbnailLoadPolicy, ThumbnailLoadResult, ThumbnailPriority, ThumbnailPurpose, ThumbnailScope,
-    ThumbnailWork, COLUMN_THUMBNAIL_EDGE, LIST_THUMBNAIL_EDGE, TRANSFER_CONFLICT_THUMBNAIL_EDGE,
+    request_for_transfer_conflict_path, ColumnViewport, ThumbnailLoadOutcome, ThumbnailLoadPolicy,
+    ThumbnailLoadResult, ThumbnailPriority, ThumbnailPurpose, ThumbnailScope, ThumbnailWork,
+    COLUMN_THUMBNAIL_EDGE, LIST_THUMBNAIL_EDGE, TRANSFER_CONFLICT_THUMBNAIL_EDGE,
 };
-use crate::virtual_range::initial_virtual_range;
+use bennu_theme::virtual_range::initial_virtual_range;
 
 /// 缩略图预热 overscan 行数：对齐视图实际 overscan（16 行），避免大量无效解码排队。
 const OVERSCAN_ROWS: usize = 12;
@@ -176,7 +176,7 @@ impl FileBrowser {
                     // 诊断埋点：插入的 key 与当前条目 key 不同 = 视图将永远查不到这份结果。
                     if let Some(entry) = self.entry_for_path(&thumbnail.source) {
                         if let Some(current_request) =
-                            request_for_entry(entry, outcome.work.request.max_edge)
+                            ThumbnailRequest::for_entry(entry, outcome.work.request.max_edge)
                         {
                             let inserted = thumbnail.key.as_str();
                             let current = current_request.key();
@@ -327,7 +327,7 @@ impl FileBrowser {
             let visible = layout.visible_entries(pane.icon_grid_viewport);
             let requests = visible
                 .iter()
-                .filter_map(|visible| request_for_entry(visible.entry, thumbnail_edge))
+                .filter_map(|visible| ThumbnailRequest::for_entry(visible.entry, thumbnail_edge))
                 .collect::<Vec<_>>();
             let shown = visible
                 .iter()
@@ -392,7 +392,7 @@ impl FileBrowser {
             .collect::<Vec<_>>();
         let requests = shown
             .iter()
-            .filter_map(|entry| request_for_entry(entry, LIST_THUMBNAIL_EDGE))
+            .filter_map(|entry| ThumbnailRequest::for_entry(entry, LIST_THUMBNAIL_EDGE))
             .collect::<Vec<_>>();
         tracing::debug!(
             target: "app_ui::thumbnail",
@@ -446,7 +446,7 @@ impl FileBrowser {
         max_edge: u32,
         priority: ThumbnailPriority,
     ) {
-        let Some(request) = request_for_entry(entry, max_edge) else {
+        let Some(request) = ThumbnailRequest::for_entry(entry, max_edge) else {
             return;
         };
         self.enqueue_thumbnail_request(request, ThumbnailPurpose::List, priority);
@@ -555,7 +555,7 @@ impl FileBrowser {
             self.thumbnail_range_for_pane_directory(pane_id, directory, entries.len());
         entries[start..end]
             .iter()
-            .filter_map(|entry| request_for_entry(entry, COLUMN_THUMBNAIL_EDGE))
+            .filter_map(|entry| ThumbnailRequest::for_entry(entry, COLUMN_THUMBNAIL_EDGE))
             .collect()
     }
 
@@ -650,7 +650,7 @@ impl FileBrowser {
         let Some(entry) = self.entry_for_path(&work.request.source) else {
             return;
         };
-        let Some(request) = request_for_entry(entry, work.request.max_edge) else {
+        let Some(request) = ThumbnailRequest::for_entry(entry, work.request.max_edge) else {
             return;
         };
         if request.key() == work.request.key() {
@@ -711,7 +711,8 @@ fn rendered_column_directories_for_browser(
 }
 
 fn thumbnail_request_matches_entry(entry: &DirectoryEntry, request: &ThumbnailRequest) -> bool {
-    request_for_entry(entry, request.max_edge).is_some_and(|current| current.key() == request.key())
+    ThumbnailRequest::for_entry(entry, request.max_edge)
+        .is_some_and(|current| current.key() == request.key())
 }
 
 fn thumbnail_request_matches_pane(pane: &BrowserPane, request: &ThumbnailRequest) -> bool {

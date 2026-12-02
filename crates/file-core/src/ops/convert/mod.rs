@@ -11,10 +11,14 @@ mod command_plan;
 mod edits;
 mod ffmpeg;
 mod image_engine;
+mod image_size;
 mod media_tools;
+mod photo_location;
 mod photo_metadata;
 
 pub use edits::{MediaEdits, TrimRange, VideoRotation, VideoSound};
+pub use image_size::image_long_edge;
+pub use photo_location::{copy_without_photo_location, PhotoLocationCopy};
 
 pub use media_tools::{
     available_conversion_encoders, locate_media_tool, media_duration, ConversionEncoderAvailability,

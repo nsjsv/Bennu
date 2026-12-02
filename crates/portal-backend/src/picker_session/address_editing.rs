@@ -10,6 +10,8 @@ use bennu_theme::address_bar::{
     AddressEditingSessionId, AddressSuggestionRequest,
 };
 
+use file_core::entry::FileKind;
+
 use super::{PickerSession, SessionEffect};
 use crate::picker_session::PickerLocation;
 
@@ -28,7 +30,7 @@ impl PickerSession {
             return SessionEffect::None;
         }
         // 回收站不是目录，没有可编辑的路径；进回收站时已取消编辑。
-        let Some(directory) = self.location.directory() else {
+        let Some(directory) = self.location.base_directory() else {
             return SessionEffect::None;
         };
         let session_id = AddressEditingSessionId(self.next_address_editing_session_id);
@@ -46,9 +48,10 @@ impl PickerSession {
     /// 改稿：清建议与选中、代数 +1、请求防抖回信；空草稿不发起读取
     /// （防抖回信按代数与内容双重匹配，陈旧回信必然被拒）。
     pub(crate) fn update_address_draft(&mut self, value: String) -> SessionEffect {
-        let (Some(session), Some(directory)) =
-            (self.address_editing.as_mut(), self.location.directory())
-        else {
+        let (Some(session), Some(directory)) = (
+            self.address_editing.as_mut(),
+            self.location.base_directory(),
+        ) else {
             return SessionEffect::None;
         };
         let request = session.replace_draft(value, directory);
@@ -91,9 +94,10 @@ impl PickerSession {
     /// 提交：选中建议优先，否则按草稿解析（trim、空=None、绝对直用、
     /// 相对拼当前目录）；两者皆无 = 静默取消（不导航、不关窗）。
     pub(crate) fn submit_address_editing(&mut self) -> SessionEffect {
-        let (Some(editing), Some(directory)) =
-            (self.address_editing.as_ref(), self.location.directory())
-        else {
+        let (Some(editing), Some(directory)) = (
+            self.address_editing.as_ref(),
+            self.location.base_directory(),
+        ) else {
             return SessionEffect::None;
         };
         let selected_suggestion = editing
@@ -152,9 +156,10 @@ impl PickerSession {
         &mut self,
         direction: PathSuggestionDirection,
     ) -> SessionEffect {
-        let (Some(session), Some(directory)) =
-            (self.address_editing.as_mut(), self.location.directory())
-        else {
+        let (Some(session), Some(directory)) = (
+            self.address_editing.as_mut(),
+            self.location.base_directory(),
+        ) else {
             return SessionEffect::None;
         };
         if session.suggestions.is_empty() {
@@ -251,7 +256,7 @@ impl PickerSession {
     }
 
     fn address_suggestion_request_matches(&self, request: &AddressSuggestionRequest) -> bool {
-        let Some(directory) = self.location.directory() else {
+        let Some(directory) = self.location.base_directory() else {
             return false;
         };
         self.address_editing
@@ -266,6 +271,10 @@ impl PickerSession {
         // 提交即开始渐出：导航扫描期间地址栏保持草稿外观，避免闪回
         // 面包屑再进编辑的抖动。
         self.start_address_bar_exit(editing.draft);
+        // 输的是文件：进它的文件夹，载好后按双击处理（选文件时就是确认），不当文件夹进去报错。
+        if target.is_file() {
+            return self.open_in_containing_folder(target, FileKind::File);
+        }
         self.begin_navigation(PickerLocation::Directory(target))
     }
 

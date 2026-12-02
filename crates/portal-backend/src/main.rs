@@ -4,16 +4,21 @@
 //! 关闭后继续驻留，换取后续唤出的热启动速度。
 
 mod address_focus_probe;
+mod conversion_task;
 mod dbus_file_chooser;
 mod filter;
 mod keyboard_route;
 mod location;
 mod message;
+mod native_window;
+mod phone_receive_task;
 mod picker_request;
 mod picker_session;
+mod picker_windows;
 mod preview_host;
 mod preview_scroll;
 mod renderer_env;
+mod session_dispatch;
 mod sidebar_bridge;
 mod sidebar_settings;
 mod subscriptions;
@@ -28,21 +33,18 @@ pub(crate) use message::Message;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use crate::picker_session::PickerLocation;
 use bennu_preview::engine::PointerInterest;
 use bennu_theme::control_pointer::{control_pointer, LinkPointer};
 use bennu_theme::pointer_tracker::{track_pointer, PointerFollow, PointerPosition};
 use iced::{keyboard, window, Element, Task};
 
-use dbus_file_chooser::{BridgeEvent, FileChooserInterface, PickerInvocation};
-use picker_session::SessionScrollRegion;
-use picker_session::{PickerSession, PickerViewMode, SessionEffect, SessionMessage};
-use tasks::{
-    breadcrumb_scroll_to_end_task, columns_rail_scroll_to_end_task, load_path_suggestions_task,
-    route_session_tasks, scan_location_task, scrollbar_layout_probe_task,
-    stabilize_address_input_task,
+use dbus_file_chooser::{BridgeEvent, FileChooserInterface};
+use picker_session::{PickerSession, SessionMessage};
+use picker_windows::{close_picker_window, open_picker_window};
+use session_dispatch::{
+    apply_session_message, check_address_input_focus, handle_address_input_focus_checked,
 };
-use thumbnail_dispatch::spawn_thumbnail_tasks;
+use tasks::{route_session_tasks, scrollbar_layout_probe_task};
 use tokio::sync::mpsc;
 
 const PORTAL_BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.bennu";
@@ -69,6 +71,25 @@ struct PickerDaemon {
     /// 全进程唯一的预览会话（多选择窗并发时新请求顶掉旧会话，
     /// design 决策 #3）；含预览窗焦点/请求窗簿记。
     preview: preview_host::PreviewHost,
+    /// 正在转换的窗口：取消按钮、关窗时停掉它（见 conversion_task）。
+    conversion_cancels: HashMap<window::Id, tokio_util::sync::CancellationToken>,
+    /// 开着「从手机接收」的窗口：关掉、收完、关窗时停掉它（见 phone_receive_task）。
+    phone_receives: HashMap<window::Id, tokio_util::sync::CancellationToken>,
+    /// 各窗口正在读的位置（目录、搜索）：换位置、关窗时停掉上一次的。
+    listing_cancels: HashMap<window::Id, tokio_util::sync::CancellationToken>,
+    /// 各选择窗的原生窗口（拖放线程、挂在调用方窗口下面），见 native_window。
+    natives: HashMap<window::Id, native_window::NativeWindowState>,
+    /// 调用方给的父窗口，等原生窗口拿到再挂。
+    pending_parents: HashMap<window::Id, desktop_linux::foreign_parent::ForeignParent>,
+    /// ffmpeg 有哪些编码器：进程里第一次遇到带过滤规则的请求时探测一次。
+    conversion_encoders: EncoderProbe,
+}
+
+/// ffmpeg 编码器的探测进度。
+enum EncoderProbe {
+    NotStarted,
+    Probing,
+    Ready(file_core::ConversionEncoderAvailability),
 }
 
 impl PickerDaemon {
@@ -85,6 +106,12 @@ impl PickerDaemon {
             sidebar_resize: HashMap::new(),
             frames: window_frames::WindowFrames::default(),
             preview: preview_host::PreviewHost::new(theme::state_database_path()),
+            conversion_cancels: HashMap::new(),
+            phone_receives: HashMap::new(),
+            listing_cancels: HashMap::new(),
+            natives: HashMap::new(),
+            pending_parents: HashMap::new(),
+            conversion_encoders: EncoderProbe::NotStarted,
         }
     }
 }
@@ -115,9 +142,31 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
         Message::Session(window_id, session_message) => {
             apply_session_message(daemon, window_id, session_message)
         }
+        Message::NativeWindowLoaded { window, native } => {
+            native_window::native_window_loaded(daemon, window, native)
+        }
+        Message::ParentAttached { window, link } => {
+            native_window::parent_attached(daemon, window, link);
+            Task::none()
+        }
+        Message::ConversionEncodersProbed(encoders) => {
+            let ready = daemon
+                .windows
+                .keys()
+                .map(|window| {
+                    Task::done(Message::Session(
+                        *window,
+                        SessionMessage::ConversionEncodersReady(encoders.clone()),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            daemon.conversion_encoders = EncoderProbe::Ready(encoders);
+            Task::batch(ready)
+        }
         Message::WindowClosed(window_id) => {
-            daemon.frames.forget(window_id);
+            // 先关会话（要记下窗口大小），再忘掉窗口框的簿记。
             close_picker_window(daemon, window_id);
+            daemon.frames.forget(window_id);
             // 预览窗被外部关闭或请求窗先亡：预览会话一并收尾。
             daemon.preview.handle_window_closed(window_id)
         }
@@ -182,7 +231,12 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             // 大图列数取自 List 视口宽缓存；多栏栏宽取自 ColumnsRail：
             // 栏容器的 on_scroll 不为 resize 发、列表的位置报告晚一帧，必须探针
             // 回写，否则拉宽窗口列数/栏宽要等下次滚动才更新。
-            Some(session) => scrollbar_layout_probe_task(window, session),
+            Some(session) => {
+                daemon
+                    .frames
+                    .observe_size(window, iced::Size::new(width, height));
+                scrollbar_layout_probe_task(window, session)
+            }
             None => preview_host::handle_window_resized(daemon, window, width, height),
         },
         Message::WindowFocused(window) => {
@@ -210,336 +264,6 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             frame_tasks.push(daemon.preview.advance_frame());
             Task::batch(frame_tasks)
         }
-    }
-}
-
-fn open_picker_window(daemon: &mut PickerDaemon, invocation: PickerInvocation) -> Task<Message> {
-    // WHY：进程常驻后主题不能锁死在登录时刻——用户在主程序换配色后，
-    // 旧主题会跟随整个会话。每次开窗重读存储偏好（本地毫秒级 IO）。
-    daemon.look = theme::resolve_look(daemon.system_mode);
-    let PickerInvocation {
-        request_path,
-        spec,
-        reply,
-    } = invocation;
-    // 记忆一次读入（目录 + 视图模式）：旧版文件无 view_mode 字段时
-    // serde default 缺省，会话侧回落列表视图。
-    let memory = location::load_portal_memory();
-    let start = location::resolve_start_directory(
-        spec.start_folder.as_deref(),
-        memory.remembered_directory(),
-    );
-    let view_mode = PickerViewMode::from_storage_value(memory.stored_view_mode());
-    let mut session = PickerSession::new(&spec, request_path, start.clone(), view_mode, reply);
-    let effects = session.begin();
-
-    let settings = window::Settings {
-        size: view::window_size(),
-        min_size: Some(view::window_min_size()),
-        resizable: true,
-        // 选择窗自己画顶栏（与主程序同一套嵌入式外壳）。
-        decorations: false,
-        ..window::Settings::default()
-    };
-    // 独立 app-id 供 niri window-rule 悬浮匹配（docs/niri.md），与 app-ui
-    // 的 bennu-* 窗口家族保持同一命名约定。
-    let mut settings = settings;
-    settings.platform_specific.application_id = "bennu-filechooser".to_owned();
-    let (window_id, open_task) = window::open(settings);
-    daemon.windows.insert(window_id, session);
-
-    // begin() 声明开窗所需效果（侧栏数据加载 + 初始导航），此处统一
-    // 翻译，与 apply_session_message 同一翻译责任；开窗路径不经会话
-    // update。扫描只翻任务本身——窗口 UI 尚未构建，面包屑滚尾挂了也
-    // 无效，初始深层目录的揭示由 ScanReady 回填时的滚尾钩子完成。
-    let mut startup_tasks = vec![open_task.discard()];
-    for effect in effects {
-        match effect {
-            SessionEffect::NavigateLocation(location) => {
-                startup_tasks.push(scan_location_task(window_id, location));
-            }
-            SessionEffect::ScanDirectory(directory) => {
-                startup_tasks.push(scan_location_task(
-                    window_id,
-                    PickerLocation::Directory(directory),
-                ));
-            }
-            SessionEffect::LoadSidebarData => {
-                startup_tasks.push(sidebar_bridge::sidebar_data_task(window_id));
-            }
-            _ => {}
-        }
-    }
-    startup_tasks.push(window::gain_focus(window_id));
-    Task::batch(startup_tasks)
-}
-
-fn apply_session_message(
-    daemon: &mut PickerDaemon,
-    window_id: window::Id,
-    session_message: SessionMessage,
-) -> Task<Message> {
-    // 侧栏拖宽按下：在取会话借用前拦截（需读 daemon 的指针簿记定
-    // 起点，iced::Point 不进会话层），不进会话 update。
-    if matches!(session_message, SessionMessage::SidebarResizeStarted)
-        && daemon.windows.contains_key(&window_id)
-    {
-        sidebar_bridge::start_sidebar_resize(daemon, window_id);
-        return Task::none();
-    }
-    let Some(session) = daemon.windows.get_mut(&window_id) else {
-        return Task::none();
-    };
-    // 预览首帧/档位升级回流：缩略图回信先抄送预览宿主（引擎按等待
-    // 标记与当前展示判定收货，迟到小图不回退），与会话行内显示互不
-    // 影响（主软件 accept_preview_thumbnail_ready 的 Purpose::Preview
-    // 分支对齐；预览属全进程，不按未窗过濾）。
-    let preview_thumbnail_task = match &session_message {
-        SessionMessage::ThumbnailReady { request, outcome } => daemon
-            .preview
-            .accept_session_thumbnail_outcome(request, outcome),
-        _ => Task::none(),
-    };
-    // 滚动/滚动条消息由会话滚动子模块处理并批量产出 Task（视口回传
-    // 内嵌的会话事件也在子模块内递归路由），不经会话效果路径。
-    if session_message.is_scroll_message() {
-        let tasks = session.handle_scroll_message(session_message);
-        // 滚动路径不经 SessionEffect：缩略图请求同样在这里 drain 发起
-        //（滚动正是视口更新 → 新行进入可见区间的触发源）。
-        let thumbnail_tasks = spawn_thumbnail_tasks(window_id, session);
-        return Task::batch(route_session_tasks(window_id, tasks).chain(thumbnail_tasks));
-    }
-    // 修饰键语义由这里合成：视图只报裸点击。
-    let session_message = match session_message {
-        SessionMessage::EntryClicked {
-            index,
-            ctrl: _,
-            shift: _,
-        } => SessionMessage::EntryClicked {
-            index,
-            ctrl: daemon.keyboard_modifiers.control(),
-            shift: daemon.keyboard_modifiers.shift(),
-        },
-        SessionMessage::ColumnEntryClicked {
-            lane,
-            index,
-            ctrl: _,
-            shift: _,
-        } => SessionMessage::ColumnEntryClicked {
-            lane,
-            index,
-            ctrl: daemon.keyboard_modifiers.control(),
-            shift: daemon.keyboard_modifiers.shift(),
-        },
-        other => other,
-    };
-    // 根目录扫描回填（初始打开或导航完成）：面包屑已按新目录布局，
-    // 此时滚尾才有效——初始深层目录的揭示只能靠这个钩子（窗口构建
-    // 时刻 UI 还不存在，open_picker_window 里挂 scroll_to 无效）。
-    let is_root_scan_ready = matches!(
-        &session_message,
-        SessionMessage::ScanReady(result) if result.location == *session.location()
-    );
-    // 会话消息的判别式须在 update 消费前留存；聚焦与否按 update 之后的
-    // 会话状态裁决（点面包屑当前段进编辑的判定在会话内完成，pre-state
-    // 还没有会话，提前算会漏聚焦）。
-    let may_begin_address_editing = matches!(
-        session_message,
-        SessionMessage::AddressEditingStarted | SessionMessage::BreadcrumbActivated { .. }
-    );
-    // 键盘补全把建议写入草稿后，光标必须落到草稿末尾（主软件
-    // move_cursor_to_end 同步）；仅凭 text_input 刷新不会移动光标。
-    let wants_address_cursor_end =
-        matches!(session_message, SessionMessage::CompleteSuggestion { .. });
-    let effect = session.update(session_message);
-    // 会话消息统一收口处的缩略图泵：ThumbnailReady 回信处理完也走到这
-    // 里再 drain，腾出的并发额度自然补位，无需定时器。
-    let thumbnail_tasks = spawn_thumbnail_tasks(window_id, session);
-    // 进入编辑的两条路径都要聚焦 + 全选：点击地址栏空白（恒真）、
-    // 点击面包屑当前段（post-state 有会话才真）。
-    let wants_address_focus = may_begin_address_editing && session.address_editing().is_some();
-    let focus_task = if wants_address_focus {
-        let input_id = view::address_input_id(session.request_path());
-        Task::batch([
-            iced::widget::operation::focus(input_id.clone()),
-            iced::widget::operation::select_all(input_id),
-        ])
-    } else {
-        Task::none()
-    };
-    let cursor_task = if wants_address_cursor_end {
-        iced::widget::operation::move_cursor_to_end(view::address_input_id(session.request_path()))
-    } else {
-        Task::none()
-    };
-    // 根目录扫描回填的滚尾。
-    let breadcrumb_reveal_task = if is_root_scan_ready {
-        breadcrumb_scroll_to_end_task(session)
-    } else {
-        Task::none()
-    };
-    let task = match effect {
-        // 导航类扫描：除扫描与布局探针外，面包屑滚到最右以揭示当前
-        // 目录段。scroll_to 可穿透惯性滚动的包装（operate 逐字转发内层），
-        // Id 已按请求路径命名空间不会串窗。
-        SessionEffect::NavigateLocation(location) => Task::batch([
-            scan_location_task(window_id, location),
-            breadcrumb_scroll_to_end_task(session),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 展开行扫描：只扫描 + 核实滚动条溢出，不滚面包屑（展开与
-        // 当前目录段无关，强滚会打断用户正在看的面包屑位置）。
-        SessionEffect::ScanDirectory(directory) => Task::batch([
-            scan_location_task(window_id, PickerLocation::Directory(directory)),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 多栏打开新栏需要扫描：扫描 + 横向滚到最右 + 探针（新栏视
-        // 口缓存驱动键盘揭示与缩略图）。
-        SessionEffect::ColumnScanAndReveal(directory) => Task::batch([
-            scan_location_task(window_id, PickerLocation::Directory(directory)),
-            columns_rail_scroll_to_end_task(session),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 多栏栏链延伸但无需扫描（内容已有缓存）：只横向滚到最右。
-        SessionEffect::ScrollColumnsRailToEnd => Task::batch([
-            columns_rail_scroll_to_end_task(session),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 多栏键盘揭示：该栏 scroll_to + 布局探针（同步视口缓存）。
-        SessionEffect::ScrollColumnLaneTo { lane, offset_y } => Task::batch([
-            iced::widget::operation::scroll_to(
-                picker_session::scrollbar::scroll_id(
-                    session.request_path(),
-                    SessionScrollRegion::ColumnsLane(lane),
-                ),
-                iced::widget::scrollable::AbsoluteOffset {
-                    x: 0.0,
-                    y: offset_y,
-                },
-            ),
-            Task::batch(route_session_tasks(
-                window_id,
-                [session.scrollbar_layout_probe_task(SessionScrollRegion::ColumnsLane(lane))],
-            )),
-        ]),
-        SessionEffect::StabilizeAddressInput { request } => {
-            stabilize_address_input_task(window_id, request)
-        }
-        SessionEffect::LoadPathSuggestions { request } => {
-            load_path_suggestions_task(window_id, request)
-        }
-        SessionEffect::VerifyScrollbarLayout => scrollbar_layout_probe_task(window_id, session),
-        // 侧栏数据一次性加载（打开时读一次）。
-        SessionEffect::LoadSidebarData => sidebar_bridge::sidebar_data_task(window_id),
-        // 未挂载设备：挂载回信携带目标路径/错误。
-        SessionEffect::DeviceAction(id, action) => {
-            sidebar_bridge::device_action_task(window_id, id, action)
-        }
-        SessionEffect::UnlockDevice(attempt) => {
-            sidebar_bridge::unlock_device_task(window_id, attempt)
-        }
-        // 网络连接：先查主程序已存凭证（密钥环），查不到按无 app 凭证
-        // 挂载——选择器没有凭据表单，失败只在侧栏提示（app-ui 手动连接
-        // 的 lookup 流程裁剪版）。
-        SessionEffect::MountConnection(id) => {
-            sidebar_bridge::mount_connection_task(window_id, session, id)
-        }
-        // 键盘导航滚动跟随：scroll_to 可穿透惯性滚动的包装直达内层
-        // scrollable（Id 按请求路径命名空间不会串窗）；只对 List 发布局
-        // 探针，回信纠偏视口缓存。
-        SessionEffect::ScrollListTo { offset_y } => Task::batch([
-            iced::widget::operation::scroll_to(
-                picker_session::scrollbar::scroll_id(
-                    session.request_path(),
-                    SessionScrollRegion::List,
-                ),
-                iced::widget::scrollable::AbsoluteOffset {
-                    x: 0.0,
-                    y: offset_y,
-                },
-            ),
-            Task::batch(route_session_tasks(
-                window_id,
-                [session.scrollbar_layout_probe_task(SessionScrollRegion::List)],
-            )),
-        ]),
-        SessionEffect::Confirmed(paths) => {
-            tracing::info!("选择完成：{} 个条目", paths.len());
-            window::close(window_id)
-        }
-        SessionEffect::Dismissed => window::close(window_id),
-        SessionEffect::None => Task::none(),
-    };
-    Task::batch([
-        task,
-        focus_task,
-        cursor_task,
-        breadcrumb_reveal_task,
-        Task::batch(thumbnail_tasks),
-        preview_thumbnail_task,
-    ])
-}
-
-fn remember_portal_memory(session: &PickerSession) {
-    // last_directory 与 view_mode 同一写入函数整体落盘，避免两个写者
-    // 互相覆盖字段。回收站不是目录：不作为下次开窗的起始目录（真实路径
-    // 记忆才有导航价值），保留旧记忆的目录，只更新视图模式。
-    let last_directory = match session.target_directory() {
-        Some(directory) => Some(directory.to_path_buf()),
-        None => location::load_portal_memory().last_directory,
-    };
-    let memory = location::PortalMemory {
-        last_directory,
-        view_mode: Some(session.chosen_view_mode().storage_value().to_owned()),
-    };
-    location::store_portal_memory(&memory);
-}
-
-fn close_picker_window(daemon: &mut PickerDaemon, window_id: window::Id) {
-    if let Some(session) = daemon.windows.remove(&window_id) {
-        // 所有关窗路径（确认/取消/窗口管理器关闭）都汇到这里：记忆在
-        // 此单点写回，点 X 关窗也记住视图模式。
-        remember_portal_memory(&session);
-        session.window_closed();
-    }
-}
-
-/// 左键按下后探查地址输入框焦点：仅窗口处于编辑态时发起（主软件
-/// handle_window_pointer_pressed 里 AddressInputFocusChecked 的机制照搬
-/// ——text_input 在点击落到自身 bounds 之外时会自行失焦，控件消息先于
-/// 本 subscription 消息入队，探查时焦点已就位，结果可信）。
-fn check_address_input_focus(daemon: &PickerDaemon, window_id: window::Id) -> Task<Message> {
-    let Some(session) = daemon.windows.get(&window_id) else {
-        return Task::none();
-    };
-    if session.address_editing().is_none() {
-        return Task::none();
-    }
-    iced::advanced::widget::operate(address_focus_probe::AddressInputFocusCheck::new(
-        window_id,
-        view::address_input_id(session.request_path()),
-    ))
-}
-
-/// 探查回信：失焦且编辑会话仍在（未被同批的提交/取消消费，如点击
-/// 建议行先提交导航）才取消编辑——与主软件 AddressInputFocusChecked
-/// 处理里的 checked_session_is_current 复核同构。
-fn handle_address_input_focus_checked(
-    daemon: &mut PickerDaemon,
-    window_id: window::Id,
-    is_focused: bool,
-) -> Task<Message> {
-    if is_focused {
-        return Task::none();
-    }
-    let session_still_editing = daemon
-        .windows
-        .get(&window_id)
-        .is_some_and(|session| session.address_editing().is_some());
-    if session_still_editing {
-        apply_session_message(daemon, window_id, SessionMessage::AddressEditingCancelled)
-    } else {
-        Task::none()
     }
 }
 
@@ -588,13 +312,13 @@ fn pointer_follow(daemon: &PickerDaemon, window: window::Id) -> PointerFollow<'s
 
 fn daemon_title(daemon: &PickerDaemon, window_id: window::Id) -> String {
     if daemon.preview.is_preview_window(window_id) {
-        return "预览".to_owned();
+        return bennu_localization::tr!("Preview - Bennu");
     }
     daemon
         .windows
         .get(&window_id)
         .map(view::session_window_title)
-        .unwrap_or_else(|| "Bennu 文件选择".to_string())
+        .unwrap_or_else(|| bennu_localization::tr!("File Chooser - Bennu"))
 }
 
 async fn build_portal_connection(
@@ -691,142 +415,15 @@ pub(crate) fn test_daemon() -> PickerDaemon {
         sidebar_resize: HashMap::new(),
         frames: window_frames::WindowFrames::default(),
         preview: preview_host::PreviewHost::new(std::path::PathBuf::new()),
+        conversion_cancels: HashMap::new(),
+        phone_receives: HashMap::new(),
+        listing_cancels: HashMap::new(),
+        natives: HashMap::new(),
+        pending_parents: HashMap::new(),
+        conversion_encoders: EncoderProbe::NotStarted,
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::picker_request::{PickerKind, PickerRequestSpec};
-
-    /// 指针移动只在跟着指针走时才作为消息：选择窗按住左键期间每次都要，松开后只记录；
-    /// 没有底部控制条的预览窗只记录。
-    #[test]
-    fn pointer_moves_become_messages_only_while_something_follows_them() {
-        let follows_every_move = |daemon: &PickerDaemon, window| {
-            matches!(pointer_follow(daemon, window), PointerFollow::Moves(_))
-        };
-        let mut daemon = test_daemon();
-        let picker = window::Id::unique();
-        assert!(matches!(
-            pointer_follow(&daemon, picker),
-            PointerFollow::Still
-        ));
-        drop(update(
-            &mut daemon,
-            Message::WindowLeftPressed { window: picker },
-        ));
-        assert!(follows_every_move(&daemon, picker));
-        drop(update(
-            &mut daemon,
-            Message::PreviewPointerReleased { window: picker },
-        ));
-        assert!(!follows_every_move(&daemon, picker));
-
-        let preview = window::Id::unique();
-        daemon.preview.engine.preview_window = Some(preview);
-        assert!(matches!(
-            pointer_follow(&daemon, preview),
-            PointerFollow::Still
-        ));
-    }
-    use crate::subscriptions::active_media_streams;
-    use crate::view::session_window_title;
-
-    fn session_with_title(title: Option<&str>) -> PickerSession {
-        let (reply, _receiver) = tokio::sync::oneshot::channel();
-        let base = tempfile::tempdir().unwrap();
-        PickerSession::new(
-            &PickerRequestSpec {
-                kind: PickerKind::SaveFile { default_name: None },
-                accept_label: None,
-                title: title.map(str::to_string),
-                filters: Vec::new(),
-                active_filter: None,
-                start_folder: None,
-                choices: Vec::new(),
-            },
-            "/req/test".to_string(),
-            base.keep(),
-            PickerViewMode::List,
-            reply,
-        )
-    }
-
-    #[test]
-    fn window_title_prefers_caller_title() {
-        let session = session_with_title(Some("导出报告"));
-        assert_eq!(session_window_title(&session), "导出报告");
-    }
-
-    #[test]
-    fn window_title_falls_back_to_kind_default() {
-        let session = session_with_title(None);
-        assert_eq!(session_window_title(&session), "另存为");
-    }
-
-    #[test]
-    fn media_streams_gated_by_engine_activity() {
-        // 空闲引擎：四路媒体订阅全部不挂载。
-        let daemon = test_daemon();
-        let media = active_media_streams(&daemon.preview.engine);
-        assert!(!media.audio_tick);
-        assert!(!media.video_tick);
-        assert!(media.animated_image.is_none());
-        assert!(media.video.is_none());
-    }
-
-    #[test]
-    fn media_streams_active_while_video_preview_is_playing() {
-        // 视频播放中：进度 tick 与帧流两路同时挂载。走真实流程：内容到了 → 量好屏幕 → 开播。
-        use bennu_preview::preview::{PreviewContent, PreviewState, VideoPreviewDetails};
-        use bennu_preview::preview_message::PreviewMessage;
-        use bennu_preview::video_preview::{
-            VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
-        };
-        let mut daemon = test_daemon();
-        let engine = &mut daemon.preview.engine;
-        let path = std::path::PathBuf::from("/tmp/movie.mp4");
-        engine.preview = Some(PreviewState::Loading(path.clone()));
-        let probe = VideoProbe {
-            video: Some(VideoStreamFacts {
-                ordinal: 0,
-                codec: "h264".to_owned(),
-                width: 640,
-                height: 360,
-                sample_aspect: (1, 1),
-                frame_rate: Some((30, 1)),
-                rotation: 0,
-                pixel_format: None,
-                color: VideoColor {
-                    matrix: YuvMatrix::Bt709,
-                    transfer: VideoTransfer::Sdr,
-                    primaries: VideoPrimaries::Bt709,
-                },
-                interlaced: false,
-                bit_rate: None,
-            }),
-            ..VideoProbe::default()
-        };
-        let content = PreviewContent::Video {
-            path: path.clone(),
-            details: std::sync::Arc::new(VideoPreviewDetails {
-                len: 1,
-                probe,
-                subtitles: Vec::new(),
-            }),
-            frame: None,
-        };
-        drop(engine.accept_preview(path.clone(), Ok(content), 1));
-        drop(engine.handle(PreviewMessage::VideoPreviewDisplayMeasured(
-            path.clone(),
-            Some(iced::Size::new(1920, 1080)),
-        )));
-
-        let media = active_media_streams(&daemon.preview.engine);
-        assert!(!media.audio_tick);
-        assert!(media.video_tick);
-        assert!(media.video.is_some_and(|segment| segment.path == path));
-        assert!(media.animated_image.is_none());
-    }
-}
+#[path = "main_tests.rs"]
+mod tests;

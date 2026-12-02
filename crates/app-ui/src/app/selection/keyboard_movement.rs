@@ -10,7 +10,7 @@ use crate::icon_grid_layout::IconGridJump;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{BrowserViewMode, ExpandedDirectoryStatus, Message, ScrollbarRegion};
 use crate::shortcuts::{MoveExtent, MoveStep, SelectionMove};
-use crate::virtual_range::vertical_scroll_delta_to_reveal;
+use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 /// 列表和多栏里沿一条直线序列移动：往前 / 往后几项，或到头到尾。
 #[derive(Debug, Clone, Copy)]

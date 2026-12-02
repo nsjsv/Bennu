@@ -4,9 +4,11 @@
 use std::io::Cursor;
 
 use exif::experimental::Writer;
-use exif::{Field, In, Tag, Value};
+use exif::{Context, Field, In, Tag, Value};
 use image::{DynamicImage, ImageDecoder, ImageReader};
-use sandboxed_decoding::protocol::{ConversionInfo, PhotoMetadataBytes, PixelLayout, PixelSize};
+use sandboxed_decoding::protocol::{
+    ConversionInfo, ExifWithoutLocation, PhotoMetadataBytes, PixelLayout, PixelSize,
+};
 
 use crate::image_decode::{self, Builtin, ImageDecodeError};
 use crate::source::Source;
@@ -89,7 +91,53 @@ pub(crate) fn photo_metadata(source: &Source) -> PhotoMetadataBytes {
     }
 }
 
+/// 照片里有拍摄地点却去不掉（EXIF 写不回去、大得不正常）：不能当没有，原样交出去就把地点漏出去了。
+#[derive(Debug, thiserror::Error)]
+#[error("the location could not be removed from the photo information: {0}")]
+pub(crate) struct LocationNotRemoved(String);
+
+/// 交出去的照片去掉拍摄地点：EXIF 里没有 GPS 就不用改；有就重写，除了 GPS 和厂商私有数据（偏移相对原文件，
+/// 重写后会坏）都留着，方向也照旧（像素不动）。读不出 EXIF 的当没有地点。
+pub(crate) fn exif_without_location(
+    source: &Source,
+) -> Result<ExifWithoutLocation, LocationNotRemoved> {
+    let Some(exif) = read_exif(source) else {
+        return Ok(ExifWithoutLocation::NoLocation);
+    };
+    if !exif
+        .fields()
+        .any(|field| field.tag.context() == Context::Gps)
+    {
+        return Ok(ExifWithoutLocation::NoLocation);
+    }
+    let mut writer = Writer::new();
+    for field in exif.fields().filter(|field| {
+        field.ifd_num == In::PRIMARY
+            && field.tag.context() != Context::Gps
+            && field.tag != Tag::MakerNote
+    }) {
+        writer.push_field(field);
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    writer
+        .write(&mut bytes, exif.little_endian())
+        .map_err(|error| LocationNotRemoved(error.to_string()))?;
+    let bytes = bytes.into_inner();
+    if bytes.len() > MAX_EXIF_BYTES {
+        return Err(LocationNotRemoved(format!(
+            "the rewritten information is {} bytes",
+            bytes.len()
+        )));
+    }
+    Ok(ExifWithoutLocation::Rewritten(bytes))
+}
+
 fn upright_exif(source: &Source) -> Option<Vec<u8>> {
+    rewritten_upright(&read_exif(source)?)
+}
+
+/// 坏了的字段跳过，读得出的照样用。
+fn read_exif(source: &Source) -> Option<exif::Exif> {
     let read = exif::Reader::new()
         .continue_on_error(true)
         .read_from_container(&mut source.buffered())
@@ -101,11 +149,8 @@ fn upright_exif(source: &Source) -> Option<Vec<u8>> {
                 );
             })
         });
-    match read {
-        Ok(exif) => rewritten_upright(&exif),
-        // 信息坏了不该让整张图转换失败：像素没问题，只是没信息可带。
-        Err(_) => None,
-    }
+    // 信息坏了不该让整张图转换失败：像素没问题，只是没信息可带。
+    read.ok()
 }
 
 fn rewritten_upright(exif: &exif::Exif) -> Option<Vec<u8>> {

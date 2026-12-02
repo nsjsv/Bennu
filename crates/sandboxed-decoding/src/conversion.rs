@@ -10,7 +10,8 @@ use crate::decode::{ffmpeg_failure, no_fds, open, unexpected};
 use crate::memfd::map_sealed;
 use crate::pool::DecoderPool;
 use crate::protocol::{
-    ConversionInfo, DecodeBound, PhotoMetadataBytes, PixelLayout, Reply, Request,
+    ConversionInfo, DecodeBound, ExifWithoutLocation, PhotoMetadataBytes, PixelLayout, Reply,
+    Request,
 };
 use crate::{ffmpeg_still, DecodeError, SourceFile};
 
@@ -54,6 +55,20 @@ impl DecoderPool {
                 .await?,
         )? {
             Reply::PhotoMetadata(metadata) => Ok(metadata),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// 这张照片的 EXIF 去掉拍摄地点以后的样子（本来就没有时说没有）。
+    pub async fn exif_without_location(
+        &self,
+        source: &SourceFile,
+    ) -> Result<ExifWithoutLocation, DecodeError> {
+        match no_fds(
+            self.request(Request::ExifWithoutLocation, &[source.as_fd()])
+                .await?,
+        )? {
+            Reply::ExifWithoutLocation(exif) => Ok(exif),
             other => Err(unexpected(other)),
         }
     }

@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use tokio::sync::mpsc::{self, Receiver, Sender};
 use url::Url;
+
+use crate::running_bennu::{ShownFoldersReply, FILES_RECEIVED_SIGNAL};
 use zbus::fdo::RequestNameFlags;
 use zbus::proxy::MethodFlags;
 
@@ -14,7 +16,7 @@ pub const FILE_MANAGER_ACTIVATION_BUS_NAME: &str = "io.github.nsjsv.Bennu";
 pub const FILE_MANAGER_ACTIVATION_OBJECT_PATH: &str = "/io/github/nsjsv/Bennu";
 pub const FILE_MANAGER1_BUS_NAME: &str = "org.freedesktop.FileManager1";
 pub const FILE_MANAGER1_OBJECT_PATH: &str = "/org/freedesktop/FileManager1";
-const FILE_MANAGER_ACTIVATION_INTERFACE: &str = "io.github.nsjsv.Bennu.Activation1";
+pub(crate) const FILE_MANAGER_ACTIVATION_INTERFACE: &str = "io.github.nsjsv.Bennu.Activation1";
 /// 没有主实例时，总线对不许自动启动的调用回哪一个取决于总线实现和名字是否曾经存在过。
 const NO_OWNER_ERRORS: [&str; 2] = [
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -140,6 +142,8 @@ pub enum DesktopActivationEvent {
     HideMainWindow,
     /// `bennu --toggle`：窗口在前台就关掉，否则呼出到前面。
     ToggleMainWindow(DesktopStartupId),
+    /// 文件选择窗口问：主窗口里看得见哪些文件夹。
+    ShownFoldersRequested(ShownFoldersReply),
 }
 
 /// 主实例已经开着时，命令行对它说的话；没开就自己当主实例，照常启动。
@@ -185,7 +189,7 @@ pub enum FileManagerActivationClaim {
 pub struct DesktopActivationRuntime {
     // zbus 内部任务只持弱引用：没有这个字段，连接会在 claim_or_forward 返回时被
     // drop，总线名随即注销、激活事件通道立即关闭。
-    _connection: zbus::blocking::Connection,
+    connection: zbus::blocking::Connection,
     event_receiver: Mutex<Option<Receiver<DesktopActivationEvent>>>,
     standard_service_status: StandardFileManagerServiceStatus,
 }
@@ -237,7 +241,7 @@ impl DesktopActivationRuntime {
     ) -> FileManagerActivationClaim {
         let standard_service_status = claim_file_manager1_name(&connection);
         FileManagerActivationClaim::Primary(Arc::new(Self {
-            _connection: connection,
+            connection,
             event_receiver: Mutex::new(Some(event_receiver)),
             standard_service_status,
         }))
@@ -267,6 +271,23 @@ impl DesktopActivationRuntime {
             .lock()
             .expect("desktop activation receiver lock")
             .take()
+    }
+
+    /// 收完一批文件后告诉总线上的人（「从手机接收」开着的文件选择窗口会选中它们）。没人听也照发。
+    pub fn announce_received_files(&self, files: &[PathBuf]) {
+        let encoded = files
+            .iter()
+            .map(|path| path.as_os_str().as_bytes().to_vec())
+            .collect::<Vec<_>>();
+        if let Err(error) = self.connection.emit_signal(
+            None::<&str>,
+            FILE_MANAGER_ACTIVATION_OBJECT_PATH,
+            FILE_MANAGER_ACTIVATION_INTERFACE,
+            FILES_RECEIVED_SIGNAL,
+            &(encoded,),
+        ) {
+            tracing::warn!(%error, "could not announce received files");
+        }
     }
 
     pub fn standard_service_status(&self) -> &StandardFileManagerServiceStatus {
@@ -637,6 +658,21 @@ impl BrandedActivationInterface {
             &self.event_sender,
             DesktopActivationEvent::ToggleMainWindow(startup_id),
         )
+    }
+
+    /// 主窗口里看得见的文件夹（每个窗格一个，正在用的在前），路径按字节给。界面线程答之前一直等着；
+    /// 它不答就丢掉回信口时是空的。
+    async fn shown_folders(&self) -> zbus::fdo::Result<Vec<Vec<u8>>> {
+        let (reply, receiver) = ShownFoldersReply::channel();
+        try_send_event(
+            &self.event_sender,
+            DesktopActivationEvent::ShownFoldersRequested(reply),
+        )?;
+        let folders = receiver.await.unwrap_or_default();
+        Ok(folders
+            .into_iter()
+            .map(|path| path.into_os_string().into_vec())
+            .collect())
     }
 
     fn open_paths(&self, encoded_paths: Vec<Vec<u8>>, startup_id: String) -> zbus::fdo::Result<()> {

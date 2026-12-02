@@ -51,11 +51,15 @@ fn saved_connection(id: &str) -> SidebarNetworkConnectionEntry {
 
 fn sidebar_data() -> PickerSidebarData {
     PickerSidebarData {
+        folder_styles: std::collections::HashMap::new(),
         locations: vec![home_location()],
         connections: vec![saved_connection("nas")],
         unsaved_connections: Vec::new(),
         devices: vec![unmounted_device("udisk")],
         provider_failures: Vec::new(),
+        smart_folders: vec!["会议 类型:文档".to_owned()],
+        tags: Vec::new(),
+        bennu_folders: vec![PathBuf::from("/srv/projects")],
     }
 }
 
@@ -72,6 +76,11 @@ fn sidebar_data_backfill_replaces_state_and_verifies_scrollbar() {
     assert!(matches!(effect, SessionEffect::VerifyScrollbarLayout));
     assert_eq!(session.sidebar().locations.len(), 1);
     assert_eq!(session.sidebar().connections.len(), 1);
+    assert_eq!(session.sidebar().smart_folders, ["会议 类型:文档"]);
+    assert_eq!(
+        session.sidebar().bennu_folders,
+        [PathBuf::from("/srv/projects")]
+    );
     assert_eq!(session.sidebar().devices.len(), 1);
 }
 
@@ -101,15 +110,12 @@ fn trash_navigation_scans_and_openfile_confirms_payload_path() {
         location: PickerLocation::Trash,
         outcome: Ok(DirectoryScanOutcome {
             entries: vec![trash_file],
+            ..Default::default()
         }),
     });
     assert_eq!(session.rows().len(), 1);
 
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.entry_click(0, false, false));
     let effect = session.update(SessionMessage::ConfirmPressed);
     assert!(
         matches!(effect, SessionEffect::Confirmed(paths) if paths == vec![PathBuf::from(
@@ -130,6 +136,7 @@ fn savefile_cannot_confirm_in_trash_view() {
         location: PickerLocation::Trash,
         outcome: Ok(DirectoryScanOutcome {
             entries: Vec::new(),
+            ..Default::default()
         }),
     });
     session.update(SessionMessage::NameInputChanged("new.txt".to_string()));

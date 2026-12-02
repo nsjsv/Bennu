@@ -9,11 +9,11 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::sidebar_item_button_style;
 
-use super::sidebar_panel::{
+use super::{themed_icon, IconTone, MENU_ICON_SIZE};
+use bennu_theme::sidebar_rows::{
     SIDEBAR_LABEL_SPACING, SIDEBAR_LIST_PADDING_BOTTOM, SIDEBAR_LIST_PADDING_TOP,
     SIDEBAR_LIST_PADDING_X, SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_PADDING_X, SIDEBAR_ROW_SPACING,
 };
-use super::{themed_icon, IconTone, MENU_ICON_SIZE};
 
 /// 设置窗口的侧栏宽度，与主窗口侧栏的默认宽度一致（主窗口侧栏可拖宽，另算）。
 pub(super) const AUXILIARY_SIDEBAR_WIDTH: f32 = bennu_sidebar::DEFAULT_SIDEBAR_WIDTH;

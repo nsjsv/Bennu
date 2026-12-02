@@ -210,6 +210,35 @@ impl StoredFonts {
     }
 }
 
+/// 主程序设置里的界面语言（`system` / `english` / `chinese`，没存过 = 跟随系统）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct StoredLanguage {
+    #[serde(default)]
+    language_setting: String,
+}
+
+/// 选择窗、它打开的预览窗与主程序用同一种界面语言。每次开窗读一次：主程序里换了语言，下一个窗口就跟上。
+pub(crate) fn apply_interface_language(db_path: &Path) {
+    bennu_localization::set_current_language(stored_interface_language(db_path));
+}
+
+fn stored_interface_language(db_path: &Path) -> bennu_localization::UiLanguage {
+    let stored = UserSettingsStore::new(db_path)
+        .and_then(|store| store.read_user_preferences(&StoredLanguage::default()))
+        .ok()
+        .flatten()
+        .map(|read| read.preferences.language_setting);
+    interface_language(stored.as_deref())
+}
+
+fn interface_language(setting: Option<&str>) -> bennu_localization::UiLanguage {
+    match setting {
+        Some("english") => bennu_localization::UiLanguage::English,
+        Some("chinese") => bennu_localization::UiLanguage::Chinese,
+        _ => bennu_localization::detect_system_language(),
+    }
+}
+
 /// 进程启动时读一次：字体要在第一次排版前定下，之后改了要等这个进程重启。
 pub(crate) fn read_stored_fonts(db_path: &Path) -> StoredFonts {
     let read = UserSettingsStore::new(db_path)
@@ -506,5 +535,34 @@ mod tests {
             })
             .count();
         assert_eq!(backups, 0);
+    }
+
+    #[test]
+    fn the_interface_language_follows_the_main_program_setting() {
+        use bennu_localization::UiLanguage;
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("state.sqlite");
+        UserSettingsStore::new(&database).unwrap();
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        for (stored, expected) in [
+            ("chinese", UiLanguage::Chinese),
+            ("english", UiLanguage::English),
+        ] {
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO user_preferences (preference_key, payload_json, updated_at_ms)
+                     VALUES (?1, ?2, 1)",
+                    [
+                        bennu_state::USER_PREFERENCES_KEY,
+                        &format!(r#"{{"language_setting":"{stored}"}}"#),
+                    ],
+                )
+                .unwrap();
+            assert_eq!(stored_interface_language(&database), expected);
+        }
+        assert_eq!(
+            interface_language(None),
+            bennu_localization::detect_system_language()
+        );
     }
 }

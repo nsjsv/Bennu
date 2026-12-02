@@ -99,8 +99,9 @@ pub use ops::{
     VideoTargetFormat,
 };
 pub use ops::{
-    create_directory_at_available_name, create_empty_file_at_available_name,
-    create_file_with_contents_at_available_name,
+    copy_without_photo_location, create_directory_at_available_name,
+    create_empty_file_at_available_name, create_file_with_contents_at_available_name,
+    image_long_edge, PhotoLocationCopy,
 };
 pub use ops::{
     create_directory_tree, create_symbolic_links, gather_entries_into_new_directory,

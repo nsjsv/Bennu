@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bennu_theme::scroll_report::ScrollMotion;
-use file_core::{DirectoryEntry, FileKind, TransferConflictMetadata};
+use file_core::{DirectoryEntry, TransferConflictMetadata};
 use iced::widget::image;
 use thumbnails::{CachedThumbnail, ThumbnailKey, ThumbnailRequest, ThumbnailSourceMetadata};
 
@@ -11,9 +11,9 @@ use crate::model::LocationKey;
 
 pub(crate) const LIST_THUMBNAIL_EDGE: u32 = 96;
 /// 列表缩略图显示槽（不是解码边长）；列表行高由它推出，改它就是改行高。
-pub(crate) const LIST_THUMBNAIL_SIZE: f32 = 22.0;
+pub(crate) use bennu_theme::list_rows::LIST_THUMBNAIL_SIZE;
 pub(crate) const COLUMN_THUMBNAIL_EDGE: u32 = 48;
-pub(crate) const COLUMN_THUMBNAIL_SIZE: f32 = 18.0;
+pub(crate) use bennu_theme::column_geometry::COLUMN_THUMBNAIL_SIZE;
 pub(crate) const TRANSFER_CONFLICT_THUMBNAIL_EDGE: u32 = 96;
 /// 规范最大一档；预览更大时先用它，再载原图。
 pub(crate) const PREVIEW_THUMBNAIL_MAX_EDGE: u32 = thumbnails::LARGEST_THUMBNAIL_EDGE;
@@ -368,7 +368,7 @@ impl ThumbnailCache {
         entry: &DirectoryEntry,
         max_edge: u32,
     ) -> Option<&ThumbnailHandleEntry> {
-        let request = request_for_entry(entry, max_edge)?;
+        let request = ThumbnailRequest::for_entry(entry, max_edge)?;
         if !self.can_cache(&request) {
             return None;
         }
@@ -513,34 +513,6 @@ impl ThumbnailCache {
     }
 }
 
-pub(crate) fn request_for_entry(entry: &DirectoryEntry, max_edge: u32) -> Option<ThumbnailRequest> {
-    // 设了封面的文件夹，缩略图就是封面图的（读样式时看过图还在，带着它的版本）。
-    if let Some(cover) = entry.folder_cover() {
-        return thumbnails::is_supported_thumbnail_media(file_core::media_by_name(&cover.path))
-            .then(|| {
-                ThumbnailRequest::new(
-                    &cover.path,
-                    ThumbnailSourceMetadata {
-                        len: cover.len,
-                        modified: cover.modified,
-                    },
-                    max_edge,
-                )
-            });
-    }
-    if entry.kind() != FileKind::File
-        || !thumbnails::is_supported_thumbnail_media(entry.media_by_name())
-    {
-        return None;
-    }
-
-    Some(ThumbnailRequest::new(
-        entry.path(),
-        ThumbnailSourceMetadata::from(&entry.metadata()),
-        max_edge,
-    ))
-}
-
 pub(crate) fn request_for_transfer_conflict_path(
     path: &Path,
     metadata: &TransferConflictMetadata,
@@ -565,41 +537,6 @@ pub(crate) fn request_for_transfer_conflict_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 设了封面的文件夹，缩略图请求是封面图的（带着图的大小）；图删了就没有，显示文件夹图标。
-    #[test]
-    fn a_folder_with_a_cover_asks_for_the_cover_thumbnail() {
-        let directory = tempfile::tempdir().unwrap();
-        let cover = directory.path().join("cover.png");
-        std::fs::write(&cover, b"not really a png").unwrap();
-        let folder_path = directory.path().join("album");
-        std::fs::create_dir(&folder_path).unwrap();
-        file_core::change_folder_styles(
-            std::slice::from_ref(&folder_path),
-            &file_core::FolderStyleEdit::Cover(Some(cover.clone())),
-        );
-        let folder = |path: &Path| {
-            DirectoryEntry::new(
-                path.to_path_buf(),
-                FileKind::Directory,
-                file_core::EntryMetadata::default(),
-                false,
-                false,
-                false,
-            )
-        };
-        let shown = folder(&folder_path);
-        assert_eq!(request_for_entry(&shown, LIST_THUMBNAIL_EDGE), None);
-
-        file_core::read_entry_attributes(std::slice::from_ref(&shown));
-        let request = request_for_entry(&shown, LIST_THUMBNAIL_EDGE).expect("cover request");
-        assert_eq!(request.source, cover);
-
-        std::fs::remove_file(&cover).unwrap();
-        let reread = folder(&folder_path);
-        file_core::read_entry_attributes(std::slice::from_ref(&reread));
-        assert_eq!(request_for_entry(&reread, LIST_THUMBNAIL_EDGE), None);
-    }
 
     #[test]
     fn cache_only_work_dispatches_with_its_policy_intact() {

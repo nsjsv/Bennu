@@ -1,22 +1,23 @@
 //! 文件夹样式在界面上的样子：上了色的文件夹图标、叠在里面的小图标、它们的名字。存储和读法在
-//! `file_core::folder_style`；颜色和标签同一套色块（`TagColorLook`）。
+//! `file_core::folder_style`；颜色和标签同一套色块（`TagColorLook`）。主程序和选择窗共用。
 
 use bennu_localization::tr;
 use bennu_theme::icons::IconSymbol;
 use file_core::{FolderEmblem, FolderStyle};
-use iced::widget::{container, Stack};
+use iced::widget::{container, svg, Stack};
 use iced::{Element, Length, Padding, Theme};
 
-use crate::file_entry_view::{icon_tone_style, FileEntryIconTone};
-use crate::model::Message;
-use crate::tags::TagColorLook;
+use crate::tag_looks::TagColorLook;
+
+/// 图标着色：没上色的文件夹、小图标按所在行的色调画（选中行、普通行）。
+pub type IconToneStyle = fn(&Theme, svg::Status) -> svg::Style;
 
 /// 小图标占文件夹图标的比例：再大就压住文件夹的轮廓，再小在列表那档（18 像素）里认不出来。
 const EMBLEM_SCALE: f32 = 0.5;
 /// 小图标往下挪这么多（按图标边长算）：文件夹的身子在下半截，放正中会压住上面的耳朵。
 const EMBLEM_DROP: f32 = 0.12;
 
-pub(crate) fn emblem_symbol(emblem: FolderEmblem) -> IconSymbol {
+pub fn emblem_symbol(emblem: FolderEmblem) -> IconSymbol {
     match emblem {
         FolderEmblem::Music => IconSymbol::Music,
         FolderEmblem::Videos => IconSymbol::Video,
@@ -33,7 +34,7 @@ pub(crate) fn emblem_symbol(emblem: FolderEmblem) -> IconSymbol {
     }
 }
 
-pub(crate) fn emblem_label(emblem: FolderEmblem) -> String {
+pub fn emblem_label(emblem: FolderEmblem) -> String {
     match emblem {
         FolderEmblem::Music => tr!("Music"),
         FolderEmblem::Videos => tr!("Videos"),
@@ -51,20 +52,20 @@ pub(crate) fn emblem_label(emblem: FolderEmblem) -> String {
 }
 
 /// 设了颜色、小图标的文件夹图标（封面走缩略图，不在这里）。选中时颜色照旧：选中的底色上也认得出是哪种颜色的文件夹。
-pub(crate) fn styled_folder_icon(
+pub fn styled_folder_icon<Message: 'static>(
     style: &FolderStyle,
-    tone: FileEntryIconTone,
+    tone: IconToneStyle,
     size: f32,
     opacity: f32,
 ) -> Element<'static, Message> {
     let folder = IconSymbol::Folder.view(size).opacity(opacity);
     let folder: Element<'static, Message> = match style.color {
         Some(color) => folder
-            .style(move |theme: &Theme, _status| iced::widget::svg::Style {
+            .style(move |theme: &Theme, _status| svg::Style {
                 color: Some(color.color(theme)),
             })
             .into(),
-        None => folder.style(icon_tone_style(tone)).into(),
+        None => folder.style(tone).into(),
     };
     let Some(emblem) = style.emblem else {
         return folder;
@@ -72,7 +73,7 @@ pub(crate) fn styled_folder_icon(
     let emblem = emblem_symbol(emblem)
         .view((size * EMBLEM_SCALE).round())
         .opacity(opacity)
-        .style(icon_tone_style(tone));
+        .style(tone);
     Stack::with_children([
         folder,
         container(emblem)

@@ -20,18 +20,14 @@ use crate::sidebar_devices::SidebarDeviceEntry;
 use bennu_preview::panel_text::readable_text;
 use bennu_sidebar::SidebarLocationKind;
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::measured_text::{
-    measured_middle_ellipsized_text, measured_middle_ellipsized_text_with_hint,
-};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
-use bennu_theme::styles::{muted_text_color, sidebar_item_button_style};
+use bennu_theme::styles::sidebar_item_button_style;
 use iced::alignment::Vertical;
-use iced::widget::tooltip::Position as TooltipPosition;
 
 use super::local_send_tiles::device_icon;
 use super::{tab_motion, themed_icon, IconTone, MENU_ICON_SIZE};
-use bennu_theme::controls::{full_name_bubble, icon_button, icon_button_style, spinner, tooltip};
-use bennu_theme::typography::{BODY_SIZE, BOLD, CAPTION_SIZE};
+use bennu_theme::controls::{icon_button, icon_button_style};
+use bennu_theme::typography::BODY_SIZE;
 
 /// 位置行图标。侧边栏数据 crate 不依赖图标词汇，映射由两个宿主的视图各持一份
 /// （portal 侧栏同一张表）：没有同时能看到两种类型的共享 crate，为一张 8 行的表不值得再建一个。
@@ -51,19 +47,17 @@ fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
     }
 }
 
-const SIDEBAR_RESIZE_HANDLE_WIDTH: f32 = 6.0;
 const SIDEBAR_BOOKMARK_DROP_SLOT_HEIGHT: f32 = 3.0;
-pub(super) const SIDEBAR_ROW_PADDING_X: f32 = 8.0;
-pub(super) const SIDEBAR_LABEL_SPACING: f32 = 8.0;
-
-// 侧栏列表的几何。拖动收藏调顺序时，动画按行高加间距一格一格地挪（app/sidebar_bookmarks），
-// 所以行高必须固定，不能跟着字号变。拖放落点不靠这些常量，按量出来的位置算。
-pub(crate) const SIDEBAR_ROW_HEIGHT: f32 = 32.0;
-pub(crate) const SIDEBAR_ROW_SPACING: f32 = 2.0;
-const SIDEBAR_SECTION_LABEL_HEIGHT: f32 = 30.0;
-pub(super) const SIDEBAR_LIST_PADDING_TOP: f32 = 4.0;
-pub(super) const SIDEBAR_LIST_PADDING_X: f32 = 8.0;
-pub(super) const SIDEBAR_LIST_PADDING_BOTTOM: f32 = 12.0;
+// 侧栏列表的几何与行的样子和文件选择器同一份（bennu-theme）。拖动收藏调顺序时，动画按行高加间距
+// 一格一格地挪（app/sidebar_bookmarks），所以行高固定；拖放落点不靠这些常量，按量出来的位置算。
+pub(super) use bennu_theme::sidebar_rows::ellipsized_with_full_text;
+use bennu_theme::sidebar_rows::{
+    sidebar_label, sidebar_section_label, sidebar_section_title as section_label_text,
+    sidebar_status_label, SIDEBAR_LIST_PADDING_BOTTOM, SIDEBAR_LIST_PADDING_TOP,
+    SIDEBAR_LIST_PADDING_X, SIDEBAR_RESIZE_HANDLE_WIDTH, SIDEBAR_SECTION_LABEL_HEIGHT,
+};
+pub(super) use bennu_theme::sidebar_rows::{SIDEBAR_LABEL_SPACING, SIDEBAR_ROW_PADDING_X};
+pub(crate) use bennu_theme::sidebar_rows::{SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_SPACING};
 
 /// 侧栏顶栏右边：设置按钮。不写标题：窗口内容就是当前目录，标题没有新信息。
 pub(crate) fn sidebar_settings_button() -> Element<'static, Message> {
@@ -265,9 +259,9 @@ fn sidebar_location_item_content<'a>(
         .filter(|_| location.kind.is_user_favorite())
     {
         Some(style) => row![
-            crate::folder_looks::styled_folder_icon(
+            bennu_preview::folder_looks::styled_folder_icon(
                 style,
-                sidebar_icon_tone(tone),
+                crate::file_entry_view::icon_tone_style(sidebar_icon_tone(tone)),
                 MENU_ICON_SIZE,
                 1.0
             ),
@@ -719,26 +713,6 @@ fn sidebar_row_button_style(
     }
 }
 
-/// 分组标题（收藏夹、网络、设备）：小号粗体灰字，固定高度——收藏夹拖放落点按它算。
-fn sidebar_section_label(label: String) -> Element<'static, Message> {
-    container(section_label_text(label))
-        .padding([0.0, SIDEBAR_ROW_PADDING_X])
-        .height(Length::Fixed(SIDEBAR_SECTION_LABEL_HEIGHT))
-        .align_y(Vertical::Bottom)
-        .width(Length::Fill)
-        .into()
-}
-
-fn section_label_text(label: String) -> Element<'static, Message> {
-    readable_text(label)
-        .size(CAPTION_SIZE)
-        .font(BOLD)
-        .style(|theme: &iced::Theme| iced::widget::text::Style {
-            color: Some(crate::appearance::muted_text_color(theme)),
-        })
-        .into()
-}
-
 fn sidebar_message_row(message: String) -> Element<'static, Message> {
     container(readable_text(message))
         .padding([4, 8])
@@ -795,25 +769,11 @@ impl SidebarPresentation {
     }
 }
 
-/// 侧栏一行放不下的名字、说明：中间省略，鼠标停一会儿显示全文。
-fn ellipsized_with_full_text(content: String, size: f32) -> Element<'static, Message> {
-    measured_middle_ellipsized_text_with_hint(content.clone(), size, full_name_bubble(content))
-}
-
 fn sidebar_icon_tone(tone: IconTone) -> crate::file_entry_view::FileEntryIconTone {
     match tone {
         IconTone::Selected => crate::file_entry_view::FileEntryIconTone::Selected,
         _ => crate::file_entry_view::FileEntryIconTone::Normal,
     }
-}
-
-fn sidebar_label(icon: IconSymbol, label: &str, tone: IconTone) -> Row<'static, Message> {
-    row![
-        themed_icon(icon, tone, MENU_ICON_SIZE),
-        ellipsized_with_full_text(label.to_owned(), BODY_SIZE)
-    ]
-    .spacing(SIDEBAR_LABEL_SPACING)
-    .align_y(Alignment::Center)
 }
 
 fn sidebar_device_label(
@@ -848,39 +808,5 @@ fn sidebar_network_connection_label(
         connection.mount_path().is_some(),
         pending,
         tone,
-    )
-}
-
-/// 设备、网络位置这类有状态的行：和别的行一样只有一行名字。没挂载、没连接的整行变灰；
-/// 正在挂载、连接、解锁时图标换成转圈；挂载点、大小、状态放在悬停提示里名字下面。
-fn sidebar_status_label(
-    icon: IconSymbol,
-    label: String,
-    status: String,
-    available: bool,
-    pending: bool,
-    tone: IconTone,
-) -> Element<'static, Message> {
-    let status = if pending { tr!("Working...") } else { status };
-    let icon: Element<'static, Message> = if pending {
-        spinner(MENU_ICON_SIZE)
-    } else if available {
-        themed_icon(icon, tone, MENU_ICON_SIZE).into()
-    } else {
-        themed_icon(icon, IconTone::Muted, MENU_ICON_SIZE).into()
-    };
-    let mut name = container(measured_middle_ellipsized_text(label.clone(), BODY_SIZE));
-    if !available {
-        name = name.style(|theme| container::Style {
-            text_color: Some(muted_text_color(theme)),
-            ..container::Style::default()
-        });
-    }
-    tooltip(
-        row![icon, name]
-            .spacing(SIDEBAR_LABEL_SPACING)
-            .align_y(Alignment::Center),
-        full_name_bubble(format!("{label}\n{status}")),
-        TooltipPosition::Bottom,
     )
 }

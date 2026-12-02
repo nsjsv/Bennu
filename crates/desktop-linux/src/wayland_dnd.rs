@@ -8,7 +8,9 @@ mod tests;
 
 use payload::DragPayload;
 
-use crate::dropped_content::{DropReading, DropStep, DroppedPayload, MAX_DROPPED_CONTENT_BYTES};
+use crate::dropped_content::{
+    DropAcceptance, DropReading, DropStep, DroppedPayload, MAX_DROPPED_CONTENT_BYTES,
+};
 use source_session::WaylandDndCommand;
 pub use source_session::{
     WaylandDndCommandError, WaylandDndController, WaylandFileDragIcon, WaylandFileDragIconError,
@@ -176,15 +178,20 @@ pub enum WaylandDndError {
 pub fn spawn_wayland_file_dnd(
     window_handle: WaylandDndWindowHandle,
     controller: Arc<WaylandDndController>,
+    acceptance: DropAcceptance,
     event_sender: UnboundedSender<WaylandDndEvent>,
 ) -> Result<FileDndRuntime, WaylandDndError> {
     let (runtime, shutdown) = file_dnd_runtime();
     thread::Builder::new()
         .name("wayland-file-dnd".to_owned())
         .spawn(move || {
-            if let Err(error) =
-                run_wayland_file_dnd(window_handle, controller, event_sender.clone(), shutdown)
-            {
+            if let Err(error) = run_wayland_file_dnd(
+                window_handle,
+                controller,
+                acceptance,
+                event_sender.clone(),
+                shutdown,
+            ) {
                 let _ = event_sender.send(WaylandDndEvent::RuntimeFailed(error.to_string()));
             }
         })
@@ -209,6 +216,7 @@ struct WaylandFileDnd {
     pending_file_drag: Option<PendingFileDrag>,
     active_left_press: Option<PointerPress>,
     event_sender: UnboundedSender<WaylandDndEvent>,
+    acceptance: DropAcceptance,
 }
 
 struct SeatObject {
@@ -261,6 +269,7 @@ struct DropRead {
 fn run_wayland_file_dnd(
     window_handle: WaylandDndWindowHandle,
     controller: Arc<WaylandDndController>,
+    acceptance: DropAcceptance,
     event_sender: UnboundedSender<WaylandDndEvent>,
     shutdown: Channel<()>,
 ) -> Result<(), WaylandDndError> {
@@ -302,6 +311,7 @@ fn run_wayland_file_dnd(
         pending_file_drag: None,
         active_left_press: None,
         event_sender,
+        acceptance,
     };
 
     tracing::debug!(

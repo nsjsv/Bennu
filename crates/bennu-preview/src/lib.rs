@@ -42,6 +42,9 @@ pub mod preview_message;
 pub mod formatting;
 // 目录条目按种类选图标（FileKind → 图标词汇），主程序与 portal 共用。
 pub mod entry_icons;
+/// 文件夹样式（颜色、小图标）、标签圆点的画法：主程序与选择窗共用。
+pub mod folder_looks;
+pub mod tag_looks;
 // 空格预览的路径分类与内容加载管线自 app-ui preview.rs 下沉。
 pub mod folder_preview;
 pub mod preview_loading;

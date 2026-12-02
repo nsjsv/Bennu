@@ -2,13 +2,12 @@
 //! 悬停（或键盘走到）组行时子菜单贴在旁边，第一项和触发行对齐。有哪些行由
 //! `context_menu_rows` 决定，这里只画；有快捷键的行右边显示它当前的键。
 
-use iced::widget::{button, container, mouse_area, row, Column, Space};
-use iced::{Alignment, Background, Element, Length, Theme};
+use iced::widget::{button, container, mouse_area, row, Column};
+use iced::{Alignment, Element, Length, Theme};
 
 use crate::actions::{ActionId, ActionLibrary};
 use crate::appearance::{
-    context_menu_highlighted_item_button_style, context_menu_item_button_style, context_menu_style,
-    muted_text_color,
+    context_menu_highlighted_item_button_style, context_menu_item_button_style, muted_text_color,
 };
 use crate::config::UserConfig;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow, MenuSection, RowMark};
@@ -17,19 +16,15 @@ use crate::shortcuts::LiveKeymap;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::CAPTION_SIZE;
-use bennu_theme::ui_colors;
 
 use super::{themed_icon, IconTone, MENU_ICON_SIZE};
 
-pub(super) const CONTEXT_MENU_PADDING: f32 = 8.0;
-pub(super) const CONTEXT_MENU_ITEM_SPACING: f32 = 4.0;
-pub(super) const CONTEXT_MENU_ITEM_HEIGHT: f32 = 28.0;
+use bennu_theme::context_menu::{section_divider, SECTION_DIVIDER_HEIGHT};
+pub(super) use bennu_theme::context_menu::{
+    CONTEXT_MENU_ITEM_HEIGHT, CONTEXT_MENU_ITEM_SPACING, CONTEXT_MENU_PADDING,
+};
 /// 主菜单和子菜单同宽：最长的一项（英文“New Folder with Selection”）加上快捷键不折行。
 const CONTEXT_MENU_WIDTH: f32 = 280.0;
-
-/// 分隔线上下各留一点空，加上行间距，段与段比行与行明显分得开。
-const SECTION_DIVIDER_GAP: f32 = 2.0;
-const SECTION_DIVIDER_HEIGHT: f32 = 1.0 + SECTION_DIVIDER_GAP * 2.0;
 
 /// 一级菜单从上往下排：换段时先插分隔线；同时记下每行顶边的纵坐标，
 /// 子菜单要贴着触发行出来，分隔线的高度也得算进去。
@@ -67,33 +62,13 @@ impl<'a> MenuRows<'a> {
 }
 
 fn menu_frame(rows: Column<'_, Message>) -> Element<'_, Message> {
-    container(
-        rows.spacing(CONTEXT_MENU_ITEM_SPACING)
-            .padding(CONTEXT_MENU_PADDING),
-    )
-    .width(Length::Fixed(CONTEXT_MENU_WIDTH))
-    .style(context_menu_style)
-    .into()
+    bennu_theme::context_menu::menu_frame(rows, CONTEXT_MENU_WIDTH)
 }
 
 /// 子菜单顶边相对主菜单顶边的偏移：两边内边距一样，往上提一个内边距，
 /// 子菜单第一项就和触发行在同一高度。
 fn submenu_top(trigger_top: f32) -> f32 {
     trigger_top - CONTEXT_MENU_PADDING
-}
-
-fn section_divider() -> Element<'static, Message> {
-    container(
-        container(Space::new().width(Length::Fill).height(Length::Fixed(1.0)))
-            .width(Length::Fill)
-            .style(|theme: &Theme| container::Style {
-                background: Some(Background::Color(ui_colors(theme).outline_variant)),
-                ..container::Style::default()
-            }),
-    )
-    .padding([SECTION_DIVIDER_GAP, 6.0])
-    .width(Length::Fill)
-    .into()
 }
 
 pub(super) fn file_context_menu_panel(
@@ -219,6 +194,7 @@ fn menu_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::widget::Space;
 
     fn placeholder_row() -> Element<'static, Message> {
         Space::new().into()

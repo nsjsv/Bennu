@@ -534,13 +534,80 @@ pub(crate) fn random_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 生成二维码矩阵（阶段 B：矩阵 → RGBA → ImageHandle 渲染）。
-pub fn qr_matrix(url: &str) -> fast_qr::QRCode {
+fn qr_matrix(url: &str) -> fast_qr::QRCode {
     // URL 来自本服务自身构造，编码失败即程序性错误，panic 合理。
     fast_qr::QRBuilder::new(url)
         .ecl(fast_qr::ECL::M)
         .build()
         .expect("qr encode failed")
+}
+
+/// 二维码图：`edge` × `edge` 的 RGBA 像素。
+pub struct QrImage {
+    pub edge: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// 链接的二维码图（扫码下载、通过链接接收共用）：白底黑模块加 4 模块静区，每个模块 4×4 像素，
+/// 界面按最近邻缩放，模块边缘不糊。
+pub fn qr_image(url: &str) -> QrImage {
+    const QUIET_ZONE: u32 = 4;
+    const SCALE: u32 = 4;
+    let code = qr_matrix(url);
+    let size = code.size as u32;
+    let edge = (size + QUIET_ZONE * 2) * SCALE;
+    let white = [255u8, 255, 255, 255];
+    let black = [0u8, 0, 0, 255];
+    let mut rgba = Vec::with_capacity((edge * edge * 4) as usize);
+    let push_pixels = |pixels: u32, color: [u8; 4], rgba: &mut Vec<u8>| {
+        for _ in 0..pixels {
+            rgba.extend_from_slice(&color);
+        }
+    };
+    // 顶部静区
+    for _ in 0..QUIET_ZONE * SCALE {
+        push_pixels(edge, white, &mut rgba);
+    }
+    for y in 0..size {
+        for _ in 0..SCALE {
+            push_pixels(QUIET_ZONE * SCALE, white, &mut rgba);
+            for x in 0..size {
+                let color = if code[y as usize][x as usize].value() {
+                    black
+                } else {
+                    white
+                };
+                push_pixels(SCALE, color, &mut rgba);
+            }
+            push_pixels(QUIET_ZONE * SCALE, white, &mut rgba);
+        }
+    }
+    // 底部静区
+    for _ in 0..QUIET_ZONE * SCALE {
+        push_pixels(edge, white, &mut rgba);
+    }
+    QrImage { edge, rgba }
+}
+
+/// 没设名字时本机在 LocalSend 里叫什么：主机名，取不到时叫 Bennu。
+pub fn default_device_alias() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: buffer 长度充足,且 gethostname 保证以 NUL 结尾或截断。
+    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if result == 0 {
+        if let Ok(name) = std::ffi::CStr::from_bytes_until_nul(&buffer) {
+            let name = name.to_string_lossy().trim().to_owned();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    "Bennu".to_owned()
+}
+
+/// 没设接收目录时收到的文件放哪：家目录下的 Downloads。
+pub fn default_download_dir(home: &std::path::Path) -> PathBuf {
+    home.join("Downloads")
 }
 
 #[cfg(test)]
@@ -551,6 +618,9 @@ mod tests {
     fn qr_matrix_encodes_url() {
         let code = qr_matrix("http://192.168.1.5:49152/abcdef");
         assert!(code.size >= 21);
+        let image = qr_image("http://192.168.1.5:49152/abcdef");
+        assert_eq!(image.edge, (code.size as u32 + 8) * 4);
+        assert_eq!(image.rgba.len(), (image.edge * image.edge * 4) as usize);
     }
 
     // 普通 #[test] 没有 tokio 运行时：若身份检查晚于 spawn 任务，这里会直接 panic。

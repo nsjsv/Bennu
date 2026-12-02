@@ -1,148 +1,181 @@
-//! 列表键盘导航：光标移动（↑/↓/Home/End/PageUp/PageDown）、type-ahead
-//! 跳转与滚动跟随。选中语义不另立规则——光标落行统一走
-//! `click_entry(row, false, false)`，与鼠标单击同源（三模式种类门控、
-//! SaveFile 文件名同步都在那里维护）；本模块只拥有键盘特有的状态：
-//! 光标行、type-ahead 缓冲（缓冲和匹配规则与主程序同一份：
-//! `file_core::type_ahead`，惰性过期，不挂定时器）。
+//! 键盘导航：光标移动（↑↓←→/Home/End/PageUp/PageDown，Shift 扩选）、type-ahead 跳转与滚动跟随。
+//! 列表、大图、多栏同一套：都在作用域（全部行 / 焦点栏）里按显示顺序走，落点的选中规则与鼠标单击
+//! 同源（`land_on_entry`）。本模块只拥有键盘特有的状态：光标路径和 type-ahead 缓冲（缓冲与匹配规则
+//! 与主程序同一份 `file_core::type_ahead`，惰性过期，不挂定时器）。
 
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use bennu_theme::icon_grid_geometry::IconGridDirection;
 use file_core::entry::FileKind;
-use file_core::type_ahead::{self, TypeAheadBuffer, TypeAheadQuery};
+use file_core::type_ahead::{self, TypeAheadBuffer};
 
-use super::scrollbar::SessionScrollRegion;
+use super::selection::SelectionGesture;
 use super::{PickerKind, PickerSession, PickerViewMode, SessionEffect, SessionMessage};
 
-/// 视口缓存缺失（首帧探针未回）时的翻页步长回落值（行）。
+/// 视口还没量到（首帧探针未回）时翻页按这么多条。
 pub(super) const PAGE_FALLBACK_ROWS: isize = 10;
 
-/// 键盘导航状态。
 #[derive(Debug, Default)]
 pub(crate) struct KeyboardNavState {
-    /// 键盘光标行；None = 本目录尚未开始键盘导航。
-    cursor: Option<usize>,
+    /// 光标所在条目；None = 这个目录（这一栏）还没开始键盘导航。
+    cursor: Option<PathBuf>,
+    /// 键盘 → 进了一个还没列出来的文件夹：列出来后光标落到它的第一项。
+    cursor_awaits_listing: Option<PathBuf>,
     type_ahead: TypeAheadBuffer,
 }
 
 impl KeyboardNavState {
-    /// 行集重建（扫描回填/过滤切换/展开收起）后的光标重验证：越界
-    /// 回退到最后一行，空列表清空光标。
-    pub(crate) fn revalidate_cursor(&mut self, row_count: usize) {
-        self.cursor = self
-            .cursor
-            .filter(|_| row_count > 0)
-            .map(|cursor| cursor.min(row_count - 1));
+    pub(crate) fn cursor(&self) -> Option<&Path> {
+        self.cursor.as_deref()
     }
 
-    /// 导航换目录：光标与缓冲整体作废。
-    pub(crate) fn reset(&mut self) {
+    pub(super) fn place_cursor(&mut self, path: &Path) {
+        self.cursor = Some(path.to_path_buf());
+        self.cursor_awaits_listing = None;
+    }
+
+    pub(super) fn clear_cursor(&mut self) {
         self.cursor = None;
-        self.clear_type_ahead();
+        self.cursor_awaits_listing = None;
     }
 
-    /// 缓冲是否仍活跃（非空且未过截止）；过期缓冲对 Esc 路由不可见。
-    fn is_type_ahead_active(&self) -> bool {
-        self.type_ahead.is_active(Instant::now())
+    pub(super) fn await_listing(&mut self, directory: PathBuf) {
+        self.cursor = None;
+        self.cursor_awaits_listing = Some(directory);
+    }
+
+    /// `directory` 刚列出来：光标是不是在等它。
+    pub(super) fn take_awaited_listing(&mut self, directory: &Path) -> bool {
+        let awaited = self.cursor_awaits_listing.as_deref() == Some(directory);
+        if awaited {
+            self.cursor_awaits_listing = None;
+        }
+        awaited
+    }
+
+    /// 换目录：光标与缓冲一起作废。
+    pub(crate) fn reset(&mut self) {
+        self.clear_cursor();
+        self.type_ahead.clear();
     }
 
     pub(crate) fn clear_type_ahead(&mut self) {
         self.type_ahead.clear();
     }
+}
 
-    /// 追加一个字符，返回这次要找什么（列表与多栏 type-ahead 共用的入口：缓冲归
-    /// keyboard_nav，匹配范围由调用方按焦点行集决定）。
-    pub(crate) fn advance_type_ahead(&mut self, ch: char) -> TypeAheadQuery {
-        self.type_ahead.push(ch, Instant::now())
-    }
+/// 光标要去哪：相对挪几条，或者跳到头尾。
+#[derive(Debug, Clone, Copy)]
+enum CursorTarget {
+    By(isize),
+    Start,
+    End,
 }
 
 impl PickerSession {
-    /// ↑/↓ 移动光标（列表键同时清空 type-ahead 缓冲）。多栏下作用于
-    /// 焦点栏（语义见 columns 子模块）。
-    pub(crate) fn move_list_cursor(&mut self, delta: isize) -> SessionEffect {
-        if self.view_mode() == PickerViewMode::Columns {
-            return self.columns_move_cursor(delta);
-        }
-        self.keyboard_nav.clear_type_ahead();
-        self.move_list_cursor_by_rows(delta)
+    /// ↑↓（大图还有 ←→）：按条挪。
+    pub(crate) fn move_list_cursor(
+        &mut self,
+        delta: isize,
+        gesture: SelectionGesture,
+    ) -> SessionEffect {
+        self.move_cursor(CursorTarget::By(delta), gesture)
     }
 
-    /// Home/End 跳列表首/尾。
-    pub(crate) fn jump_list_cursor(&mut self, to_end: bool) -> SessionEffect {
-        if self.view_mode() == PickerViewMode::Columns {
-            return self.columns_jump_cursor(to_end);
-        }
+    /// Home / End。
+    pub(crate) fn jump_list_cursor(
+        &mut self,
+        to_end: bool,
+        gesture: SelectionGesture,
+    ) -> SessionEffect {
+        self.move_cursor(
+            if to_end {
+                CursorTarget::End
+            } else {
+                CursorTarget::Start
+            },
+            gesture,
+        )
+    }
+
+    /// PageUp / PageDown：按一屏的条数挪（大图 = 屏行数 × 列数）。
+    pub(crate) fn move_list_page(
+        &mut self,
+        pages: isize,
+        gesture: SelectionGesture,
+    ) -> SessionEffect {
+        let step = self.page_step_entries_or_fallback();
+        self.move_cursor(CursorTarget::By(pages.saturating_mul(step)), gesture)
+    }
+
+    /// 第一次按键只落到起点（选中的第一项，或第一行），不挪：从选中处出发。
+    fn move_cursor(&mut self, target: CursorTarget, gesture: SelectionGesture) -> SessionEffect {
         self.keyboard_nav.clear_type_ahead();
-        let row_count = self.rows.len();
-        if row_count == 0 {
+        let scope = self.scope_entries();
+        let Some(last) = scope.len().checked_sub(1) else {
             return SessionEffect::None;
-        }
-        self.place_list_cursor(if to_end { row_count - 1 } else { 0 })
+        };
+        let current = self
+            .keyboard_nav
+            .cursor()
+            .and_then(|cursor| scope.iter().position(|entry| entry.path() == cursor));
+        let index = match (target, current) {
+            (CursorTarget::Start, _) => 0,
+            (CursorTarget::End, _) => last,
+            (CursorTarget::By(delta), Some(current)) => {
+                current.saturating_add_signed(delta).min(last)
+            }
+            (CursorTarget::By(_), None) => scope
+                .iter()
+                .position(|entry| self.selection.contains(entry.path()))
+                .unwrap_or(0),
+        };
+        let path = scope[index].path().to_path_buf();
+        self.land_on_entry(&path, gesture);
+        self.reveal_cursor()
     }
 
-    /// PageUp/PageDown 按视口行数翻页（步长随视图模式：列表按行，
-    /// 大图按行×列数，见 view_mode 子模块）。
-    pub(crate) fn move_list_page(&mut self, pages: isize) -> SessionEffect {
-        if self.view_mode() == PickerViewMode::Columns {
-            return self.columns_page_cursor(pages);
-        }
-        self.keyboard_nav.clear_type_ahead();
-        self.move_list_cursor_by_rows(pages.saturating_mul(self.list_page_rows()))
-    }
-
-    /// type-ahead 字符输入：从光标行起找名字以所打内容开头的行（同字母连打轮流跳）；
-    /// 无匹配保持原位且不清缓冲（用户可能处在更长输入的中间态）。多栏下匹配焦点栏。
+    /// type-ahead：从光标处往下找名字以所打内容开头的（同一个字母连按轮流跳）；找不到原地不动，
+    /// 缓冲也不清（可能正打到一半）。
     pub(crate) fn push_type_ahead_char(&mut self, ch: char) -> SessionEffect {
-        let query = self.keyboard_nav.advance_type_ahead(ch);
-        if self.view_mode() == PickerViewMode::Columns {
-            return self.columns_type_ahead_match(&query);
-        }
-        let names = self
-            .rows
+        let query = self.keyboard_nav.type_ahead.push(ch, Instant::now());
+        let scope = self.scope_entries();
+        let names: Vec<_> = scope
             .iter()
-            .map(|row| row.entry.name().to_string_lossy())
-            .collect::<Vec<_>>();
-        match type_ahead::find_match(&names, self.keyboard_nav.cursor, &query) {
-            Some(index) => self.place_list_cursor(index),
-            None => SessionEffect::None,
-        }
+            .map(|entry| entry.name().to_string_lossy())
+            .collect();
+        let current = self
+            .keyboard_nav
+            .cursor()
+            .and_then(|cursor| scope.iter().position(|entry| entry.path() == cursor));
+        let Some(index) = type_ahead::find_match(&names, current, &query) else {
+            return SessionEffect::None;
+        };
+        let path = scope[index].path().to_path_buf();
+        self.land_on_entry(&path, SelectionGesture::Replace);
+        self.reveal_cursor()
     }
 
-    /// 清空 type-ahead 缓冲（Esc 优先级：非编辑态时先于关窗）。
     pub(crate) fn reset_type_ahead(&mut self) {
         self.keyboard_nav.clear_type_ahead();
     }
 
-    /// main 层 Esc 路由查询：缓冲非空且未过期。
+    /// Esc 路由用：缓冲还活着（非空且没过期）时 Esc 先清它。
     pub(crate) fn type_ahead_is_active(&self) -> bool {
-        self.keyboard_nav.is_type_ahead_active()
+        self.keyboard_nav.type_ahead.is_active(Instant::now())
     }
 
-    /// 键盘光标行（测试观察口；运行时路由不需要读取光标本身）。
-    pub(crate) fn list_cursor(&self) -> Option<usize> {
-        self.keyboard_nav.cursor
+    /// 光标所在的作用域条目。
+    fn cursor_entry(&self) -> Option<&file_core::entry::DirectoryEntry> {
+        let cursor = self.keyboard_nav.cursor()?;
+        self.scope_entries()
+            .into_iter()
+            .find(|entry| entry.path() == cursor)
     }
 
-    /// 光标记录收口：键盘落点与鼠标点击统一走这里（滚动跟随由调用方
-    /// 决定）。不碰选中集——非可选行的位置可见性靠 row_highlighted。
-    pub(crate) fn place_cursor(&mut self, index: usize) {
-        self.keyboard_nav.cursor = Some(index);
-    }
-
-    /// ←/→ 折叠开关的目标行：光标所在行是目录行时返回索引（任意模式；
-    /// 文件行不劫持）。
-    pub(crate) fn cursor_directory_row(&self) -> Option<usize> {
-        let index = self.keyboard_nav.cursor?;
-        match self.rows.get(index) {
-            Some(row) if row.entry.kind() == FileKind::Directory => Some(index),
-            _ => None,
-        }
-    }
-
-    /// Enter 的激活目标消息：光标在目录行且当前模式不是“选目录”时，
-    /// 返回激活该行的消息（列表 = 双击进入；多栏 = 打开子栏）；其余
-    /// None → 调用方走确认路径（多选保持选中集）。
+    /// 回车：光标在文件夹上（且不是选文件夹）就进去——列表进入目录，多栏打开子栏；
+    /// 其余返回 None，调用方走确认。
     pub(crate) fn keyboard_enter_activation(&self) -> Option<SessionMessage> {
         if matches!(
             self.kind,
@@ -153,20 +186,23 @@ impl PickerSession {
         ) {
             return None;
         }
-        if self.view_mode() == PickerViewMode::Columns {
-            let lane = self.columns.focused();
-            let index = self.columns_cursor(lane)?;
-            let entry = self.column_entry(lane, index)?;
-            (entry.kind() == FileKind::Directory)
-                .then_some(SessionMessage::ColumnEntryDoubleClicked { lane, index })
-        } else {
-            self.cursor_directory_row()
-                .map(|index| SessionMessage::EntryDoubleClicked { index })
+        let entry = self.cursor_entry()?;
+        if entry.kind() != FileKind::Directory {
+            return None;
         }
+        let path = entry.path().to_path_buf();
+        Some(match self.view_mode() {
+            PickerViewMode::Columns => SessionMessage::ColumnEntryDoubleClicked {
+                lane: self.columns.focused(),
+                path,
+            },
+            PickerViewMode::List | PickerViewMode::Icons => {
+                SessionMessage::EntryDoubleClicked { path }
+            }
+        })
     }
 
-    /// ←/→ 无光标位移语义时的二级动作（view_mode 模式分派的键盘侧）：
-    /// 列表 = 目录行折叠开关；多栏 = 焦点在父子栏之间移动。
+    /// ←/→ 没有光标位移语义时的动作：列表 = 光标所在文件夹展开/收起；多栏 = 回父栏 / 进子栏。
     pub(crate) fn arrow_secondary_action(
         &self,
         direction: IconGridDirection,
@@ -178,60 +214,39 @@ impl PickerSession {
                 _ => None,
             };
         }
-        self.cursor_directory_row()
-            .map(|index| SessionMessage::EntryExpandToggled { index })
+        let entry = self.cursor_entry()?;
+        (entry.kind() == FileKind::Directory).then(|| SessionMessage::EntryExpandToggled {
+            path: entry.path().to_path_buf(),
+        })
     }
 
-    /// 按位移行数移动光标；空列表 no-op。首次键盘移动落在当前选中首行
-    /// （或第 0 行）且本次不位移——与“从选中处出发”的直觉一致。
-    fn move_list_cursor_by_rows(&mut self, delta: isize) -> SessionEffect {
-        let row_count = self.rows.len();
-        if row_count == 0 {
-            return SessionEffect::None;
+    /// 视图切换后揭示主选中项：只落光标并滚动跟随，不改选中集（多选集要完整保留）。
+    pub(super) fn reveal_cursor_on(&mut self, path: &Path) -> SessionEffect {
+        self.keyboard_nav.place_cursor(path);
+        self.reveal_cursor()
+    }
+
+    /// 光标滚进视野：列表、大图在主滚动区；多栏在焦点栏。
+    fn reveal_cursor(&mut self) -> SessionEffect {
+        match self.view_mode() {
+            PickerViewMode::Columns => self.columns_reveal_cursor(),
+            PickerViewMode::List | PickerViewMode::Icons => self.scroll_list_to_cursor(),
         }
-        let Some(current) = self.keyboard_nav.cursor else {
-            let landing = self.selection.first().copied().unwrap_or(0);
-            return self.place_list_cursor(landing);
-        };
-        let target = current.saturating_add_signed(delta).min(row_count - 1);
-        self.place_list_cursor(target)
     }
 
-    /// 光标落行：复用 click_entry 的单击选中规则（三模式门控 + SaveFile
-    /// 文件名同步与鼠标同源；光标记录也在其中），再滚动跟随。
-    fn place_list_cursor(&mut self, target: usize) -> SessionEffect {
-        self.click_entry(target, false, false);
-        self.scroll_list_to_cursor()
-    }
-
-    /// 视图切换后的主选中项揭示：只落光标并滚动跟随，不改选中集
-    /// （多选集在切换后必须完整保留，与键盘移动的单选语义解耦）。
-    pub(super) fn reveal_cursor_on(&mut self, index: usize) -> SessionEffect {
-        self.place_cursor(index);
-        self.scroll_list_to_cursor()
-    }
-
-    /// 翻页步长（条目数）：视口高度按当前视图步长换算，至少 1 条；
-    /// 无视口缓存（首帧探针未回）时回落 10 行（PageUp/Down 仍可用）。
-    fn list_page_rows(&self) -> isize {
-        self.scrollbar_viewport_for(&SessionScrollRegion::List)
-            .map(|viewport| self.page_step_entries(viewport.viewport_height))
-            .unwrap_or(PAGE_FALLBACK_ROWS)
-    }
-
-    /// 光标条目滚入视野：条目矩形不在视口时把偏移贴到对应边缘（上
-    /// 方贴顶/下方贴底），经 SessionEffect 交给 main 层执行 scroll_to
-    /// （即时到位，不触发惯性）。无视口缓存（首帧探针未回）时跳过
-    /// ——缓存就位后下一次移动即可跟随。行矩形按视图模式几何计算
-    /// （cursor_row_span）。
+    /// 光标条目不在视口里时把偏移贴到对应边（上方贴顶、下方贴底），交给 main 执行 scroll_to（即时到位，
+    /// 不触发惯性）。视口还没量到时跳过，量到后下一次移动就能跟上。
     fn scroll_list_to_cursor(&mut self) -> SessionEffect {
-        let Some(cursor) = self.keyboard_nav.cursor else {
+        let Some(cursor) = self.keyboard_nav.cursor() else {
             return SessionEffect::None;
         };
-        let Some(viewport) = self.scrollbar_viewport_for(&SessionScrollRegion::List) else {
+        let Some(index) = self.rows.iter().position(|row| row.entry.path() == cursor) else {
             return SessionEffect::None;
         };
-        let (row_top, row_height) = self.cursor_row_span(cursor);
+        let Some(viewport) = self.scrollbar_viewport_for(&super::SessionScrollRegion::List) else {
+            return SessionEffect::None;
+        };
+        let (row_top, row_height) = self.cursor_row_span(index);
         let row_bottom = row_top + row_height;
         let target = if row_top < viewport.offset_y {
             row_top
@@ -246,24 +261,5 @@ impl PickerSession {
         // 偏移突变让新行进入可见区间：与滚动路径同源补排缩略图。
         self.schedule_visible_thumbnails();
         SessionEffect::ScrollListTo { offset_y: clamped }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn revalidate_cursor_clamps_and_clears() {
-        let mut state = KeyboardNavState {
-            cursor: Some(5),
-            ..KeyboardNavState::default()
-        };
-        state.revalidate_cursor(3);
-        assert_eq!(state.cursor, Some(2));
-        state.revalidate_cursor(0);
-        assert_eq!(state.cursor, None);
-        state.revalidate_cursor(4);
-        assert_eq!(state.cursor, None);
     }
 }

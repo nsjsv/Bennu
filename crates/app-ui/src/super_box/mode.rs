@@ -116,16 +116,4 @@ pub(crate) fn read_history(entry: &str) -> (BoxMode, &str) {
     split_prefix(entry).unwrap_or((BoxMode::Search, entry))
 }
 
-/// 比较用的写法：小写，全角的 ASCII 字符和全角空格换成半角，中文输入法下打出来的也能匹配。
-pub(crate) fn fold(text: &str) -> String {
-    text.chars()
-        .map(|character| match character {
-            '\u{3000}' => ' ',
-            '\u{ff01}'..='\u{ff5e}' => {
-                char::from_u32(character as u32 - 0xfee0).unwrap_or(character)
-            }
-            other => other,
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
-}
+pub(crate) use file_search::find_query::fold;

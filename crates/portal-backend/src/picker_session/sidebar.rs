@@ -6,14 +6,16 @@
 //! 打开期间主程序改收藏/连接不影响已开窗口。宽度当次窗口有效，
 //! 默认 180、clamp 140–360（bennu-sidebar 共享常量），不持久化。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+
+use file_core::{FolderStyle, Tag};
 
 use bennu_localization::tr;
 use bennu_sidebar::{
-    normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarConfig,
-    SidebarDeviceAction, SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation,
-    SidebarNetworkConnectionEntry, DEFAULT_SIDEBAR_WIDTH,
+    normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarDeviceAction,
+    SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation, SidebarNetworkConnectionEntry,
+    DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
     load_network_mounts, load_storage_devices, MountedNetworkLocation, NetworkConnection,
@@ -22,7 +24,7 @@ use desktop_linux::{
 };
 
 use super::{PickerLocation, PickerSession, SessionEffect};
-use crate::sidebar_settings::read_sidebar_config;
+use crate::sidebar_settings::{read_sidebar_settings, PickerSidebarSettings};
 
 /// 侧边栏行悬停身份（驱动 hovered 行样式，对齐主程序悬停反馈）。
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +33,9 @@ pub(crate) enum SidebarEntryId {
     Trash,
     Device(desktop_linux::StorageDeviceId),
     Connection(desktop_linux::NetworkConnectionId),
+    SmartFolder(String),
+    Tag(Tag),
+    PhoneReceive,
 }
 
 /// PickerSession 的侧边栏子状态。
@@ -50,6 +55,14 @@ pub(crate) struct PickerSidebarState {
     pub(crate) notice: Option<String>,
     /// 解锁加密分区的表单（显示在确认栏上方）。
     pub(crate) unlock: Option<EncryptedUnlock>,
+    /// 收藏的文件夹里设了样式（颜色、小图标）的，与主程序侧栏画法同。
+    pub(crate) folder_styles: HashMap<PathBuf, FolderStyle>,
+    /// 主程序存下的智能文件夹（搜索写法）。
+    pub(crate) smart_folders: Vec<String>,
+    /// 搜索服务索引到的全部标签。
+    pub(crate) tags: Vec<Tag>,
+    /// 开着的 Bennu 主窗口里看得见的文件夹（正在用的窗格在前）。
+    pub(crate) bennu_folders: Vec<PathBuf>,
 }
 
 impl Default for PickerSidebarState {
@@ -65,6 +78,20 @@ impl Default for PickerSidebarState {
             hovered: None,
             notice: None,
             unlock: None,
+            folder_styles: HashMap::new(),
+            smart_folders: Vec::new(),
+            tags: Vec::new(),
+            bennu_folders: Vec::new(),
+        }
+    }
+}
+
+impl PickerSidebarState {
+    /// 上次的宽度（记下的值照样夹在允许范围里）；没记过用默认的。
+    pub(crate) fn with_width(width: Option<f32>) -> Self {
+        Self {
+            width: width.map_or(DEFAULT_SIDEBAR_WIDTH, normalize_sidebar_width),
+            ..Self::default()
         }
     }
 }
@@ -78,20 +105,25 @@ pub(crate) struct PickerSidebarData {
     pub(crate) unsaved_connections: Vec<MountedNetworkLocation>,
     pub(crate) devices: Vec<SidebarDeviceEntry>,
     pub(crate) provider_failures: Vec<StorageDeviceProviderFailure>,
+    pub(crate) folder_styles: HashMap<PathBuf, FolderStyle>,
+    pub(crate) smart_folders: Vec<String>,
+    pub(crate) tags: Vec<Tag>,
+    pub(crate) bennu_folders: Vec<PathBuf>,
 }
 
-/// 异步读取侧边栏数据：主程序设置行（收藏 + 保存的网络连接，与主程序侧边栏同一份）
-/// → 位置/收藏计算 → 设备快照 + 网络挂载状态批量查询。任何一步失败都降级为空集
-/// （portal 常驻进程不能因配置/系统异常 panic），设置读不了时记日志。
+/// 异步读取侧边栏数据：主程序设置行（收藏 + 保存的网络连接 + 智能文件夹，与主程序侧边栏同一份）
+/// → 位置/收藏计算 → 设备快照 + 网络挂载状态批量查询 + 搜索服务的已知标签 + 开着的 Bennu 看着的
+/// 文件夹。任何一步失败都降级为空集（portal 常驻进程不能因配置/系统异常 panic），设置读不了时记日志。
 pub(crate) async fn load_sidebar_data() -> PickerSidebarData {
     let home = file_core::app_dirs::home_dir();
-    let config = match read_sidebar_config(&crate::theme::state_database_path()) {
-        Ok(config) => config,
+    let settings = match read_sidebar_settings(&crate::theme::state_database_path()) {
+        Ok(settings) => settings,
         Err(error) => {
             tracing::warn!(%error, "Bennu settings could not be read; showing default places");
-            SidebarConfig::default()
+            PickerSidebarSettings::default()
         }
     };
+    let config = settings.places;
     let locations = sidebar_locations(&home, config.favorites.as_deref());
 
     let mut connections: Vec<SidebarNetworkConnectionEntry> = config
@@ -117,8 +149,33 @@ pub(crate) async fn load_sidebar_data() -> PickerSidebarData {
         }
     }
 
-    let snapshot = load_storage_devices().await;
+    let (snapshot, tags, bennu_folders) = tokio::join!(
+        load_storage_devices(),
+        super::sidebar_searches::known_tags(),
+        desktop_linux::shown_folders_of_running_bennu(),
+    );
+    let favorites: Vec<PathBuf> = locations
+        .iter()
+        .filter(|location| location.kind.is_user_favorite())
+        .map(|location| location.path.clone())
+        .collect();
+    // 每个收藏读一次扩展属性（阻塞，放阻塞线程）；没设样式的不记。
+    let folder_styles = tokio::task::spawn_blocking(move || {
+        favorites
+            .into_iter()
+            .filter_map(|path| {
+                let style = file_core::read_folder_style(&path).ok()?;
+                (!style.is_default()).then_some((path, style))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     PickerSidebarData {
+        folder_styles,
+        smart_folders: settings.smart_folders,
+        tags,
+        bennu_folders,
         locations,
         connections,
         unsaved_connections: mounts.unsaved,
@@ -167,6 +224,10 @@ impl PickerSession {
         self.sidebar.unsaved_connections = data.unsaved_connections;
         self.sidebar.devices = data.devices;
         self.sidebar.provider_failures = data.provider_failures;
+        self.sidebar.folder_styles = data.folder_styles;
+        self.sidebar.smart_folders = data.smart_folders;
+        self.sidebar.tags = data.tags;
+        self.sidebar.bennu_folders = data.bennu_folders;
         // 侧栏内容高度骤变：核实滚动条溢出。
         SessionEffect::VerifyScrollbarLayout
     }

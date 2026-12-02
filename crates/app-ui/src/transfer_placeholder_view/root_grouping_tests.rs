@@ -11,9 +11,9 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortFiel
 use super::list_row_layout::ListRowLayout;
 use super::*;
 use crate::config::{self, UiLanguage};
-use crate::file_entry_presentation::SelectionRunPosition;
 use crate::model::{BrowserLocation, BrowserPaneId, FileGroupingMode};
 use crate::transfer_placeholders::{TransferPlaceholder, TransferSortOptions};
+use bennu_theme::list_rows::SelectionRunPosition;
 
 fn file_entry(path: &str, len: u64) -> DirectoryEntry {
     DirectoryEntry::new(

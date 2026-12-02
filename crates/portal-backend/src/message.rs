@@ -26,6 +26,18 @@ pub(crate) enum Message {
     /// 系统深浅色变了（启动时也来一次）：所有打开的选择窗立刻换色。
     SystemModeChanged(bennu_theme::AppearanceMode),
     Session(window::Id, SessionMessage),
+    /// 开窗后拿到了原生窗口（拿不到是 `None`：不认识的显示协议）。
+    NativeWindowLoaded {
+        window: window::Id,
+        native: Option<desktop_linux::foreign_parent::NativeWindow>,
+    },
+    /// 挂到调用方窗口下面了（或挂不上的原因）。
+    ParentAttached {
+        window: window::Id,
+        link: Result<Arc<desktop_linux::foreign_parent::ForeignParentLink>, String>,
+    },
+    /// ffmpeg 编码器探测完了：发给每个选择窗（能转换的格式可能多了）。
+    ConversionEncodersProbed(file_core::ConversionEncoderAvailability),
     WindowClosed(window::Id),
     KeyPressed {
         window: window::Id,

@@ -26,7 +26,7 @@ impl PickerFilter {
     /// 规则组的展示名（供过滤器下拉）。
     pub(crate) fn label(&self) -> String {
         match self.rules.as_slice() {
-            [] => "所有文件".to_string(),
+            [] => bennu_localization::tr!("All Files"),
             [only] => only.name.clone(),
             _ => self
                 .rules
@@ -44,12 +44,9 @@ impl PickerFilter {
         self.rules.first()
     }
 
-    /// 目录永远放行；隐藏文件一律不放行（与桌面文件选择器惯例一致）；
-    /// 其余条目按任一规则命中放行。
-    pub(crate) fn entry_allowed(&self, name: &str, kind: FileKind, is_hidden: bool) -> bool {
-        if is_hidden {
-            return false;
-        }
+    /// 目录永远放行（进目录导航不能被挡住）；其余条目按任一规则命中放行。
+    /// 隐藏文件不归过滤规则管，见会话的隐藏文件开关。
+    pub(crate) fn entry_allowed(&self, name: &str, kind: FileKind) -> bool {
         match kind {
             FileKind::Directory => true,
             _ => {
@@ -199,18 +196,16 @@ mod tests {
     #[test]
     fn directory_bypasses_filter_and_hidden_files_filtered() {
         let filter = PickerFilter::from_rules(rule(vec![FilePattern::Glob("*.png".into())]));
-        assert!(filter.entry_allowed("docs", FileKind::Directory, false));
-        assert!(filter.entry_allowed("x.png", FileKind::File, false));
-        assert!(!filter.entry_allowed("x.jpg", FileKind::File, false));
-        assert!(!filter.entry_allowed(".hidden.png", FileKind::File, true));
+        assert!(filter.entry_allowed("docs", FileKind::Directory));
+        assert!(filter.entry_allowed("x.png", FileKind::File));
+        assert!(!filter.entry_allowed("x.jpg", FileKind::File));
     }
 
     #[test]
     fn unconstrained_filter_allows_all_visible_files() {
         let filter = PickerFilter::unconstrained();
-        assert_eq!(filter.label(), "所有文件");
-        assert!(filter.entry_allowed("任何.ext", FileKind::File, false));
-        assert!(!filter.entry_allowed(".bashrc", FileKind::File, true));
+        assert_eq!(filter.label(), bennu_localization::tr!("All Files"));
+        assert!(filter.entry_allowed("任何.ext", FileKind::File));
     }
 
     #[test]
@@ -225,9 +220,9 @@ mod tests {
                 patterns: vec![FilePattern::Glob("*.txt".into())],
             },
         ]);
-        assert!(filter.entry_allowed("a.txt", FileKind::File, false));
-        assert!(filter.entry_allowed("a.jpg", FileKind::File, false));
-        assert!(!filter.entry_allowed("a.doc", FileKind::File, false));
+        assert!(filter.entry_allowed("a.txt", FileKind::File));
+        assert!(filter.entry_allowed("a.jpg", FileKind::File));
+        assert!(!filter.entry_allowed("a.doc", FileKind::File));
     }
 
     #[test]
@@ -243,6 +238,9 @@ mod tests {
             },
         ]);
         assert_eq!(filter.label(), "图片, 音频");
-        assert_eq!(PickerFilter::unconstrained().label(), "所有文件");
+        assert_eq!(
+            PickerFilter::unconstrained().label(),
+            bennu_localization::tr!("All Files")
+        );
     }
 }

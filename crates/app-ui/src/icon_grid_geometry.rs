@@ -3,16 +3,16 @@
 //! 纯几何（常量、tile/行列/键盘目标索引等）全部再导出自共享层，
 //! 既有调用点的 `crate::icon_grid_geometry::…` 路径保持不变。
 
-#[cfg(test)]
-use crate::virtual_range::{
-    initial_rows_for_height, initial_virtual_range, vertical_scroll_delta_to_reveal,
-    virtual_range_for_viewport,
-};
 pub use bennu_theme::icon_grid_geometry::{
     column_count_for_width, grid_gap, icon_label_spacing, keyboard_target_index, label_height,
     label_line_height, label_size, row_count_for_entries, row_height, thumbnail_edge,
     tile_padding_horizontal, tile_padding_vertical, tile_visual_height, tile_width,
     IconGridDirection, ICON_GRID_CONTENT_PADDING, ICON_GRID_LABEL_SIZE, ICON_GRID_OVERSCAN_ROWS,
+};
+#[cfg(test)]
+use bennu_theme::virtual_range::{
+    initial_rows_for_height, initial_virtual_range, vertical_scroll_delta_to_reveal,
+    virtual_range_for_viewport,
 };
 
 use crate::model::IconGridViewport;
@@ -96,7 +96,7 @@ pub(crate) fn covered_grid_offsets(
         return 0.0..0.0;
     }
     let (top, bottom) = visible_vertical_window(viewport, icon_edge, viewport.height);
-    crate::virtual_range::covered_offsets(
+    bennu_theme::virtual_range::covered_offsets(
         viewport.offset_y,
         ICON_GRID_OVERSCAN_ROWS as f32 * row_height(icon_edge),
         top,

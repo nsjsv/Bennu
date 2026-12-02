@@ -1,34 +1,37 @@
-//! 多栏（访达式栏链）视图：横向栏容器（固定可见 3 栏等宽、超出横向
-//! 滚动）+ 逐栏纵向滚动的条目行（图标/行内缩略图 + 名称 + 目录行尾
-//! chevron）。交互消息与列表同源（ColumnEntryClicked /
-//! ColumnEntryDoubleClicked / ColumnEntryHovered）；视觉词汇（样式、
-//! 图标、滚动条）全部来自 bennu-theme 共享层。
+//! 多栏（访达式栏链）视图，与主程序默认档多栏同一个样子：横向栏容器（固定可见 3 栏等宽、超出横向滚动）+
+//! 每栏只排视口附近条目的纵向滚动（图标或缩略图 + 中间省略的名字 + 文件夹行尾 chevron）。视觉词汇（样式、
+//! 图标、几何）全部来自 bennu-theme 共享层。
 
-use bennu_preview::entry_icons::file_entry_icon_symbol;
-use bennu_theme::column_geometry::{ColumnEntryGeometry, COLUMN_ENTRY_TEXT_SIZE, COLUMN_PADDING};
-use bennu_theme::icons::IconSymbol;
-use bennu_theme::measured_text::measured_middle_ellipsized_text;
+use bennu_theme::column_geometry::{
+    ColumnEntryGeometry, COLUMN_ENTRY_ICON_SIZE, COLUMN_PADDING, COLUMN_THUMBNAIL_SIZE,
+};
+use bennu_theme::controls::full_name_bubble;
+use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
+use bennu_theme::keyed_rows::keyed_rows;
+use bennu_theme::list_rows::{selected_row_style_for_run, SelectionRunPosition};
+use bennu_theme::measured_text::measured_middle_ellipsized_text_with_hint;
 use bennu_theme::scroll_report::report_scroll;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::{
-    enhanced_horizontal_scrollbar_direction, enhanced_scrollbar_style,
-    enhanced_vertical_scrollbar_direction, hovered_row_style, muted_icon_svg_style,
-    open_child_row_style, selected_icon_svg_style, selected_row_style, subtle_border_color,
+    base_text_color, enhanced_horizontal_scrollbar_direction, enhanced_scrollbar_style,
+    enhanced_vertical_scrollbar_direction, hovered_row_style, open_child_row_style,
+    selected_row_style, subtle_border_color,
 };
-use file_core::entry::FileKind;
-use file_core::MediaByName;
-use iced::widget::{container, image, mouse_area, row, scrollable, Space};
+use file_core::entry::{DirectoryEntry, FileKind};
+use iced::widget::{container, mouse_area, row, scrollable, Space};
 use iced::{alignment, Element, Length, Theme};
 
+use crate::picker_session::marquee::AreaPoint;
 use crate::picker_session::scrollbar::{scroll_id, scrollbar_on_scroll, scrollbar_report};
 use crate::picker_session::{
-    PickerSession, SessionMessage, SessionScrollRegion, COLUMNS_SCALE, MIN_LANE_WIDTH,
+    PickerSession, SelectionGesture, SessionMessage, SessionScrollRegion, COLUMNS_SCALE,
+    MIN_LANE_WIDTH,
 };
 
 use super::smooth_scroll_for;
 
-/// 行内图标/缩略图边长：与列表行同尺寸（prd：行内小缩略图同列表）。
-const LANE_ICON_EDGE: f32 = 18.0;
+/// 选不了的条目变淡（与列表同）。
+const DIMMED_OPACITY: f32 = 0.55;
 /// 空栏占位数：与主软件 DEFAULT_VISIBLE_COLUMN_COUNT 同值。
 const MIN_VISIBLE_LANES: usize = 3;
 
@@ -84,8 +87,7 @@ fn empty_lane(lane_width: f32) -> Element<'static, SessionMessage> {
         .into()
 }
 
-/// 单栏：纵向滚动的过滤条目行。栏头无 chrome，行几何来自共享
-/// column_geometry（portal 固定基准档）。
+/// 单栏：只排视口附近的条目（与主程序同一套行槽几何与余量），上下用占位撑出总高。
 fn lane_view(
     session: &PickerSession,
     lane: usize,
@@ -93,13 +95,55 @@ fn lane_view(
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     let geometry = ColumnEntryGeometry::for_scale(COLUMNS_SCALE);
-    let mut content = iced::widget::column![]
-        .spacing(geometry.content_spacing)
+    let window = session.lane_row_window(lane);
+    let entries: Vec<&DirectoryEntry> = session.column_entries_iter(lane).collect();
+    let highlighted = |index: usize| {
+        entries
+            .get(index)
+            .is_some_and(|entry| session.columns_entry_highlighted(lane, entry.path()))
+    };
+    let slot_gap = iced::Padding {
+        bottom: geometry.content_spacing,
+        ..iced::Padding::ZERO
+    };
+    let mut visible = Vec::with_capacity(window.end.saturating_sub(window.start));
+    for (index, entry) in entries
+        .iter()
+        .enumerate()
+        .take(window.end)
+        .skip(window.start)
+    {
+        let run = highlighted(index).then(|| {
+            SelectionRunPosition::from_neighbors(
+                index.checked_sub(1).is_some_and(highlighted),
+                highlighted(index + 1),
+            )
+        });
+        let row = lane_entry_row(session, lane, entry, run, emit.clone());
+        visible.push((
+            index as u64,
+            container(row).width(Length::Fill).padding(slot_gap).into(),
+        ));
+    }
+    let content = iced::widget::Column::new()
         .padding(COLUMN_PADDING)
         .width(Length::Fill);
-    for (index, entry) in session.column_entries_iter(lane).enumerate() {
-        content = content.push(lane_entry_row(session, lane, index, entry, emit.clone()));
-    }
+    let content = if entries.is_empty() && session.column_listed(lane) {
+        // 空文件夹（读完了才说，还在读时空着）：与主程序栏里同一句。
+        content.push(
+            container(
+                bennu_preview::panel_text::readable_text(super::empty_message(session))
+                    .size(geometry.text_size),
+            )
+            .padding(geometry.entry_padding)
+            .width(Length::Fill),
+        )
+    } else {
+        content
+            .push(Space::new().height(Length::Fixed(window.before_height.max(0.0))))
+            .push(keyed_rows(visible))
+            .push(Space::new().height(Length::Fixed(window.after_height.max(0.0))))
+    };
 
     let region = SessionScrollRegion::ColumnsLane(lane);
     let smooth = smooth_scroll_for(region);
@@ -109,10 +153,14 @@ fn lane_view(
         .height(Length::Fill)
         .direction(enhanced_vertical_scrollbar_direction())
         .style(enhanced_scrollbar_style);
-    let scrolled = report_scroll(
-        smooth.drive(enhanced_scrollbar(scroller, ScrollbarAxis::Vertical)),
-        session.scroll_quiet(region),
-        scrollbar_report(region),
+    let scrolled = super::with_marquee(
+        session,
+        region,
+        report_scroll(
+            smooth.drive(enhanced_scrollbar(scroller, ScrollbarAxis::Vertical)),
+            session.lane_scroll_quiet(lane, &window),
+            scrollbar_report(region),
+        ),
     );
     container(scrolled)
         .width(Length::Fixed(lane_width.max(MIN_LANE_WIDTH)))
@@ -120,119 +168,105 @@ fn lane_view(
         .into()
 }
 
-/// 单个条目行：图标/行内缩略图 + 名称 + 目录行尾 chevron；高亮 =
-/// 本栏选中集 ∪ 光标（row_highlighted 唯一规则），悬停 = hover 面。
+/// 一行：图标或缩略图 + 中间省略的名字 + 文件夹行尾的 chevron（主程序 `column_entry_row` 同样子）。
+/// 样式优先级与主程序一致：选中 > 悬停 > 已打开的子栏。
 fn lane_entry_row(
     session: &PickerSession,
     lane: usize,
-    index: usize,
-    entry: &file_core::entry::DirectoryEntry,
+    entry: &DirectoryEntry,
+    selection_run: Option<SelectionRunPosition>,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     let geometry = ColumnEntryGeometry::for_scale(COLUMNS_SCALE);
-    let selected = session.columns_row_highlighted(lane, index);
-    let hovered = session.columns_hovered(lane) == Some(index);
-    // 已打开子栏：本行目录正是下一栏的内容（主软件 active_child 同义）；
-    // 视觉优先级与主软件 from_entry_context 一致：选中 > 悬停 > 已打开。
-    let open_child = !selected
-        && !hovered
-        && session
-            .columns_chain()
-            .get(lane + 1)
-            .map(std::path::PathBuf::as_path)
-            == Some(entry.path());
-    let icon_tone = if selected {
-        selected_icon_svg_style()
+    let hovered = session.entry_hovered(entry.path());
+    let open_child = session
+        .columns_chain()
+        .get(lane + 1)
+        .map(std::path::PathBuf::as_path)
+        == Some(entry.path());
+    let opacity = if session.entry_dimmed(entry) {
+        DIMMED_OPACITY
     } else {
-        muted_icon_svg_style()
+        1.0
     };
-    // 图片行有就绪缩略图时用行内 PNG 替换类型图标（与列表行同尺寸；
-    // image 默认 ContentFit::Contain 保持纵横比）。
-    let icon: Element<'static, SessionMessage> = if entry.kind() == FileKind::File
-        && matches!(entry.media_by_name(), MediaByName::Image(_))
-    {
-        match session.thumbnail_ready(entry.path()) {
-            Some(cached) => image(cached.image_handle())
-                .width(Length::Fixed(LANE_ICON_EDGE))
-                .height(Length::Fixed(LANE_ICON_EDGE))
-                .into(),
-            None => file_entry_icon_symbol(entry)
-                .view(LANE_ICON_EDGE)
-                .style(icon_tone)
-                .into(),
+    let tone = if selection_run.is_some() {
+        IconTone::Selected
+    } else {
+        IconTone::Normal
+    };
+    let name = entry.name().to_string_lossy().into_owned();
+    let name = container(measured_middle_ellipsized_text_with_hint(
+        name.clone(),
+        geometry.text_size,
+        full_name_bubble(name),
+    ))
+    .style(move |theme: &Theme| {
+        let color = match (selection_run, hovered, open_child) {
+            (Some(_), _, _) => selected_row_style(theme).text_color,
+            (None, true, _) => hovered_row_style(theme).text_color,
+            (None, false, true) => open_child_row_style(theme).text_color,
+            (None, false, false) => None,
         }
-    } else {
-        file_entry_icon_symbol(entry)
-            .view(LANE_ICON_EDGE)
-            .style(icon_tone)
-            .into()
-    };
-
-    // 目录行尾 chevron；文件行用等宽占位保证名称列对齐。
+        .unwrap_or_else(|| base_text_color(theme))
+        .scale_alpha(opacity);
+        container::Style {
+            text_color: Some(color),
+            ..container::Style::default()
+        }
+    })
+    .width(Length::Fill);
     let trailing: Element<'static, SessionMessage> = if entry.kind() == FileKind::Directory {
-        IconSymbol::ChevronRight
-            .view(geometry.chevron_icon_size)
-            .style(icon_tone)
-            .into()
+        themed_icon(IconSymbol::ChevronRight, tone, geometry.chevron_icon_size).into()
     } else {
         Space::new()
             .width(Length::Fixed(geometry.chevron_icon_size))
             .into()
     };
-
     let content = row![
-        icon,
-        // 中间省略与主软件同源（长名不换行不溢栏）：
-        // measured_middle_ellipsized_text 是 bennu-theme 唯一实现。
-        container(measured_middle_ellipsized_text(
-            entry.name().to_string_lossy().into_owned(),
-            COLUMN_ENTRY_TEXT_SIZE,
-        ))
-        .width(Length::Fill),
-        trailing
+        super::entry_icon::entry_icon(
+            session,
+            entry,
+            tone,
+            opacity,
+            COLUMN_THUMBNAIL_SIZE,
+            COLUMN_ENTRY_ICON_SIZE
+        ),
+        name
     ]
+    .push(bennu_preview::tag_looks::tag_dots(entry))
+    .push(trailing)
     .spacing(geometry.entry_spacing)
     .align_y(alignment::Vertical::Center);
-
-    // 常态透明：栏直接坐在窗口背景上（条纹容器底色契约同列表面板）。
-    let style = move |theme: &Theme| {
-        if selected {
-            selected_row_style(theme)
-        } else if hovered {
-            hovered_row_style(theme)
-        } else if open_child {
-            open_child_row_style(theme)
-        } else {
-            container::Style::default()
-        }
-    };
-
-    mouse_area(
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fixed(geometry.entry_height))
-            .center_y(Length::Fixed(geometry.entry_height))
-            .padding(geometry.entry_padding)
-            .style(style),
-    )
-    .on_enter(emit(SessionMessage::ColumnEntryHovered {
-        lane,
-        index: Some(index),
-    }))
-    .on_exit(emit(SessionMessage::ColumnEntryHovered {
-        lane,
-        index: None,
-    }))
-    .on_press(emit(SessionMessage::ColumnEntryClicked {
-        lane,
-        index,
-        ctrl: false,
-        shift: false,
-    }))
-    .on_double_click(emit(SessionMessage::ColumnEntryDoubleClicked {
-        lane,
-        index,
-    }))
-    .interaction(iced::mouse::Interaction::Pointer)
-    .into()
+    let surface = container(content)
+        .padding(geometry.entry_padding)
+        .width(Length::Fill)
+        .height(Length::Fixed(geometry.entry_height))
+        .center_y(Length::Fixed(geometry.entry_height))
+        .style(
+            move |theme: &Theme| match (selection_run, hovered, open_child) {
+                (Some(run), _, _) => selected_row_style_for_run(run)(theme),
+                (None, true, _) => hovered_row_style(theme),
+                (None, false, true) => open_child_row_style(theme),
+                (None, false, false) => container::Style::default(),
+            },
+        );
+    let path = entry.path().to_path_buf();
+    mouse_area(surface)
+        .on_enter(emit(SessionMessage::EntryHovered { path: path.clone() }))
+        .on_exit(emit(SessionMessage::EntryHoverLeft { path: path.clone() }))
+        .on_press(emit(SessionMessage::ColumnEntryClicked {
+            lane,
+            path: path.clone(),
+            gesture: SelectionGesture::Replace,
+        }))
+        .on_right_press(emit(SessionMessage::EntryRightClicked {
+            path: path.clone(),
+            at: AreaPoint { x: 0.0, y: 0.0 },
+        }))
+        .on_double_click(emit(SessionMessage::ColumnEntryDoubleClicked {
+            lane,
+            path,
+        }))
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
 }

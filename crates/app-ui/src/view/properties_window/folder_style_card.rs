@@ -12,7 +12,7 @@ use super::super::settings_group::{
     control_row, notice_row, settings_card, wide_control_row, RowNote, SettingsRow,
 };
 use super::super::{themed_icon, IconTone};
-use crate::folder_looks::{emblem_label, emblem_symbol};
+use bennu_preview::folder_looks::{emblem_label, emblem_symbol};
 use crate::model::{FilePropertiesMessage, Message};
 use crate::tags::{tag_dot, TagColorLook};
 

@@ -32,21 +32,42 @@ pub(crate) fn scrollbar_layout_probe_task(
     ))
 }
 
-/// 结果携带扫描的位置：会话据此路由回根列表或展开节点。
+/// 结果携带扫描的位置：会话据此路由回根列表或展开节点。被取消的（换了位置）不回信：
+/// 半截的结果不能当成“读不了”显示出来。
 pub(crate) fn scan_location_task(
     window_id: window::Id,
     location: crate::picker_session::PickerLocation,
+    cancellation: tokio_util::sync::CancellationToken,
 ) -> Task<Message> {
-    let scan_future = crate::picker_session::scan_location(location.clone());
-    Task::perform(scan_future, move |outcome| {
-        Message::Session(
+    let scan_future = crate::picker_session::scan_location(location.clone(), cancellation.clone());
+    Task::future(scan_future).then(move |outcome| {
+        if cancellation.is_cancelled() {
+            return Task::none();
+        }
+        Task::done(Message::Session(
             window_id,
             SessionMessage::ScanReady(Box::new(crate::picker_session::DirectoryScanResult {
                 location: location.clone(),
                 outcome,
             })),
-        )
+        ))
     })
+}
+
+/// 读正在看的位置（导航、重读）：先停掉这个窗口上一次还没读完的。
+pub(crate) fn root_listing_task(
+    listing_cancels: &mut std::collections::HashMap<
+        window::Id,
+        tokio_util::sync::CancellationToken,
+    >,
+    window_id: window::Id,
+    location: crate::picker_session::PickerLocation,
+) -> Task<Message> {
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    if let Some(previous) = listing_cancels.insert(window_id, cancellation.clone()) {
+        previous.cancel();
+    }
+    scan_location_task(window_id, location, cancellation)
 }
 
 /// 防抖回信：停笔 120ms 后原样带回凭据；会话按凭据决定是否升级为

@@ -7,7 +7,6 @@ mod container {
     pub type Appearance = Style;
 }
 mod icon_grid;
-mod list_header;
 
 pub(crate) use icon_grid::icon_grid_expansion_panel_style;
 pub(crate) use navigation_input::address_bar_style;
@@ -20,28 +19,26 @@ pub(crate) use navigation_input::address_bar_style;
 // 视觉词汇在 bennu-theme::preview_styles（面板本体已随 bennu-preview
 // 迁移，经 bennu-theme 路径直接消费，app-ui 侧无剩余调用点）。
 
-pub(crate) use list_header::{
+pub(crate) use bennu_theme::list_rows::{
     group_header_style, list_header_cell_style, list_header_reorder_indicator_style,
-    list_header_style, ListHeaderCellVisualState,
+    list_header_style, selected_row_style_for_run, ListHeaderCellVisualState,
 };
 
 // 通用样式词汇已迁至共享 crate `bennu-theme::styles`（portal 复用同一份）；
 // 这里重导出保持 crate 内调用点不变。
 pub(crate) use bennu_theme::styles::selected_sidebar_item_style as selected_tab_item_style;
 pub(crate) use bennu_theme::styles::{
-    app_content_style, base_text_color, button_hover_surface_color,
-    context_menu_highlighted_item_button_style, context_menu_item_button_style, context_menu_style,
-    enhanced_horizontal_scrollbar_direction, enhanced_scrollbar_style,
-    enhanced_vertical_scrollbar_direction, error_notification_style, faded_button_style,
-    faded_text_input_style, hovered_row_style, hovered_sidebar_item_style, icon_svg_style,
-    list_row_style, muted_icon_svg_style, muted_text_color, open_child_row_style,
+    app_content_style, base_text_color, context_menu_highlighted_item_button_style,
+    context_menu_item_button_style, context_menu_style, enhanced_horizontal_scrollbar_direction,
+    enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, error_notification_style,
+    faded_button_style, faded_text_input_style, hovered_row_style, hovered_sidebar_item_style,
+    icon_svg_style, list_row_style, muted_icon_svg_style, muted_text_color, open_child_row_style,
     path_suggestion_item_style, path_suggestions_style, scale_color_alpha, selected_icon_svg_style,
     selected_path_suggestion_item_style, selected_sidebar_item_style,
     sidebar_bookmark_drop_slot_style, subtle_border_color, transparent_button_style,
     transparent_icon_button_style, warning_icon_svg_style,
 };
 
-use crate::file_entry_presentation::SelectionRunPosition;
 use bennu_theme::ui_colors;
 
 /// 重命名输入框下方的原因提示：错误配色，与 tooltip 同款小圆角。
@@ -60,39 +57,7 @@ pub(crate) fn rename_hint_style(theme: &Theme) -> container::Appearance {
 }
 
 pub(crate) fn selected_row_style(theme: &Theme) -> container::Appearance {
-    selected_row_style_for_run(SelectionRunPosition::Single)(theme)
-}
-
-pub(crate) fn selected_row_style_for_run(
-    position: SelectionRunPosition,
-) -> impl Fn(&Theme) -> container::Appearance + Clone {
-    move |theme| selected_row_appearance(theme, position)
-}
-
-fn selected_row_appearance(theme: &Theme, position: SelectionRunPosition) -> container::Appearance {
-    // 单行选中态直接用共享实现；连续选区只有首/中/尾圆角差异在本地处理。
-    if position == SelectionRunPosition::Single {
-        return bennu_theme::styles::selected_row_style(theme);
-    }
-    let colors = ui_colors(theme);
-    container::Appearance {
-        background: Some(Background::Color(colors.primary_container)),
-        text_color: Some(colors.on_primary_container),
-        border: Border {
-            radius: selected_run_radius(position),
-            ..Border::default()
-        },
-        ..container::Appearance::default()
-    }
-}
-
-fn selected_run_radius(position: SelectionRunPosition) -> iced::border::Radius {
-    match position {
-        SelectionRunPosition::Single => iced::border::Radius::new(8.0),
-        SelectionRunPosition::First => iced::border::Radius::default().top(8.0),
-        SelectionRunPosition::Middle => iced::border::Radius::default(),
-        SelectionRunPosition::Last => iced::border::Radius::default().bottom(8.0),
-    }
+    bennu_theme::styles::selected_row_style(theme)
 }
 
 pub(crate) fn dragged_row_style(theme: &Theme) -> container::Appearance {
@@ -103,19 +68,6 @@ pub(crate) fn dragged_row_style(theme: &Theme) -> container::Appearance {
         border: Border {
             radius: 8.0.into(),
             ..Border::default()
-        },
-        ..container::Appearance::default()
-    }
-}
-
-pub(crate) fn selection_marquee_style(theme: &Theme) -> container::Appearance {
-    let accent = ui_colors(theme).primary;
-    container::Appearance {
-        background: Some(Background::Color(Color { a: 0.16, ..accent })),
-        border: Border {
-            color: accent,
-            width: 1.0,
-            radius: 4.0.into(),
         },
         ..container::Appearance::default()
     }

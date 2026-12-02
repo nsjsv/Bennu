@@ -18,6 +18,8 @@ udisks2 = "0.3.1"
 gio = { version = "=0.22.8", features = ["v2_72"] }
 url.workspace = true
 wayland-client = { version = "0.31.14", features = ["system"] }
+# xdg-foreign：把选择窗挂到调用方窗口下面（smithay-client-toolkit 已经带着同一份、同样的 feature）。
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 x11rb = "0.13.2"
 zbus.workspace = true
 wl-clipboard-rs.workspace = true

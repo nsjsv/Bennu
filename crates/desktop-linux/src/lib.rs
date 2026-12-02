@@ -9,6 +9,7 @@ pub use display_renderer;
 mod file_access;
 pub mod file_clipboard;
 mod file_dnd_runtime;
+pub mod foreign_parent;
 mod file_manager_activation;
 mod gio_runtime;
 mod gvfs_devices;
@@ -17,6 +18,7 @@ pub mod network_mounts;
 pub mod network_secrets;
 pub mod open;
 pub mod open_with;
+mod running_bennu;
 mod secret_tool;
 mod storage_changes;
 mod storage_device_visibility;
@@ -34,6 +36,7 @@ pub use display_renderer::{
     detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,
 };
 pub use dropped_content::{
+    DropAcceptance,
     web_link, web_link_desktop_entry, web_link_of_desktop_entry, DroppedContent, DroppedPayload,
 };
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
@@ -57,6 +60,10 @@ pub use file_manager_activation::{
     StandardFileManagerServiceStatus,
     FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH, FILE_MANAGER_ACTIVATION_BUS_NAME,
     FILE_MANAGER_ACTIVATION_OBJECT_PATH,
+};
+pub use running_bennu::{
+    bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,
+    ShownFoldersReply,
 };
 pub use network_mounts::{
     connect_network_neighborhood, list_network_neighborhood, load_mounted_network_locations,

@@ -7,7 +7,6 @@
 
 mod calculate;
 mod complete;
-mod find;
 mod found;
 mod matching;
 mod mode;
@@ -22,6 +21,7 @@ use std::path::{Path, PathBuf};
 use file_search::{SearchHit, SearchTextScope};
 
 pub(crate) use complete::{Candidate, Choices, ListSource, Listing};
+use file_search::find_query as find;
 pub(crate) use find::{read_find_query, FindQuery};
 pub(crate) use found::FoundInColumns;
 pub(crate) use matching::{BoxEntry, BoxTarget, EntryKind, MOST_ROWS};

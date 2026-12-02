@@ -588,3 +588,17 @@ mod tests {
         );
     }
 }
+
+/// 鼠标框选的框：强调色淡底、实边（主程序和选择窗同一个）。
+pub fn selection_marquee_style(theme: &Theme) -> container::Style {
+    let accent = ui_colors(theme).primary;
+    container::Style {
+        background: Some(Background::Color(Color { a: 0.16, ..accent })),
+        border: Border {
+            color: accent,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    }
+}

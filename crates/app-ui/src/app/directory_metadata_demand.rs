@@ -1225,7 +1225,7 @@ mod tests {
             browser.tab().entries[0].metadata().filesystem_availability,
             file_core::DirectoryMetadataAvailability::Pending
         );
-        let stale_key = crate::thumbnail_cache::request_for_entry(
+        let stale_key = thumbnails::ThumbnailRequest::for_entry(
             &browser.tab().entries[0],
             crate::thumbnail_cache::LIST_THUMBNAIL_EDGE,
         )
@@ -1268,7 +1268,7 @@ mod tests {
             browser.tab().entries[0].metadata().filesystem_availability,
             file_core::DirectoryMetadataAvailability::Complete
         );
-        let current_request = crate::thumbnail_cache::request_for_entry(
+        let current_request = thumbnails::ThumbnailRequest::for_entry(
             &browser.tab().entries[0],
             crate::thumbnail_cache::LIST_THUMBNAIL_EDGE,
         )

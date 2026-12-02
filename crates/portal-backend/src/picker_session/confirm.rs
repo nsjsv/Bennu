@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{PickerSession, SessionEffect};
+use bennu_theme::address_bar::typed_path;
+
+use super::{PickerLocation, PickerSession, SessionEffect};
 use crate::dbus_file_chooser::{PickerResolution, ResolutionPayload};
 use crate::picker_request::{FilePattern, FilterRule, PickerKind};
 
@@ -42,35 +44,52 @@ fn complete_extension(name: &str, rule: Option<&FilterRule>) -> String {
 
 impl PickerSession {
     pub(crate) fn confirm(&mut self) -> SessionEffect {
+        if self.conversion_running() {
+            return SessionEffect::None;
+        }
         if !self.overwrite_targets.is_empty() {
             return self.confirm_overwrite();
         }
         match &self.kind {
-            PickerKind::OpenFile { .. } => {
-                // 选中集唯一读取口（target_directory/selected_paths，见
-                // view_mode 子模块）：大图与列表同语义。
+            PickerKind::OpenFile { directory, .. } => {
                 let mut paths = self.selected_paths();
-                paths.sort_unstable();
-                paths.dedup();
+                // 选文件夹时什么都没选 = 选当前所在的文件夹（多栏 = 焦点栏）；回收站不是文件夹。
+                if paths.is_empty() && *directory {
+                    paths.extend(self.target_directory().map(Path::to_path_buf));
+                }
                 if paths.is_empty() {
                     return SessionEffect::None;
+                }
+                // 格式不合调用方规则的先转换，转完再交回（见 conversion 子模块）。
+                if let Some(conversion) = self.begin_conversion(&paths) {
+                    return conversion;
                 }
                 self.reply_confirmed(paths)
             }
             PickerKind::SaveFile { .. } => {
-                let name = self.name_input.trim();
-                if name.is_empty() {
-                    return SessionEffect::None;
-                }
                 // 回收站不是目录，没有保存目标（can_confirm 已禁用按钮，这里拦住
                 // 输入框回车）。
                 let Some(directory) = self.target_directory() else {
                     return SessionEffect::None;
                 };
-                // 补全在 join+exists 之前：覆盖确认文案与实际落盘名字
+                // 名字可以带路径（`~/…`、`子文件夹/名字`、绝对路径），和地址栏同样解析。
+                let Some(typed) = typed_path(&self.name_input, Some(directory), &self.home_dir)
+                else {
+                    return SessionEffect::None;
+                };
+                // 是已有的文件夹：进去、名字框清空，不是要覆盖它（GTK、KDE 同）。
+                if typed.is_dir() {
+                    self.name_input.clear();
+                    return self.begin_navigation(PickerLocation::Directory(typed));
+                }
+                let (Some(parent), Some(name)) = (typed.parent(), typed.file_name()) else {
+                    return SessionEffect::None;
+                };
+                // 补全在 exists 之前：覆盖确认文案与实际落盘名字
                 // 一致（"照片"+已有"照片.png"须触发覆盖确认）。
-                let completed = complete_extension(name, self.active_filter.active_rule());
-                let target = directory.join(completed);
+                let completed =
+                    complete_extension(&name.to_string_lossy(), self.active_filter.active_rule());
+                let target = parent.join(completed);
                 if target.exists() {
                     self.overwrite_targets = vec![target];
                     return SessionEffect::None;
@@ -125,7 +144,7 @@ impl PickerSession {
         self.reply_confirmed(targets)
     }
 
-    fn reply_confirmed(&mut self, paths: Vec<PathBuf>) -> SessionEffect {
+    pub(super) fn reply_confirmed(&mut self, paths: Vec<PathBuf>) -> SessionEffect {
         if let Some(reply) = self.reply.take() {
             let payload = ResolutionPayload {
                 paths: paths.clone(),

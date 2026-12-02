@@ -31,6 +31,8 @@ pub(crate) struct PickerInvocation {
     /// portal 预创建的 Request 对象路径，同时充当窗口的唯一标识。
     pub(crate) request_path: String,
     pub(crate) spec: PickerRequestSpec,
+    /// 调用方的窗口（`parent_window`）：选择窗挂在它下面；没给、认不出就是独立窗口。
+    pub(crate) parent: Option<desktop_linux::foreign_parent::ForeignParent>,
     pub(crate) reply: oneshot::Sender<PickerResolution>,
 }
 
@@ -57,6 +59,7 @@ impl FileChooserInterface {
     async fn begin_invocation(
         &self,
         handle: &ObjectPath<'_>,
+        parent_window: &str,
         title: &str,
         options: &HashMap<String, Value<'_>>,
         kind_seed: PickerKind,
@@ -65,13 +68,16 @@ impl FileChooserInterface {
         let invocation = PickerInvocation {
             request_path: handle.to_string(),
             spec: PickerRequestSpec::from_options(kind_seed, title, options),
+            parent: desktop_linux::foreign_parent::ForeignParent::parse(parent_window),
             reply: reply_sender,
         };
 
         self.bridge
             .send(BridgeEvent::Invocation(invocation))
             .await
-            .map_err(|_| fdo::Error::Failed("选择窗口不可用".to_string()))?;
+            .map_err(|_| {
+                fdo::Error::Failed("the file chooser window is unavailable".to_string())
+            })?;
 
         match reply_receiver.await {
             Ok(PickerResolution::Confirmed(payload)) => {
@@ -90,7 +96,7 @@ impl FileChooserInterface {
         &self,
         handle: ObjectPath<'_>,
         _app_id: &str,
-        _parent_window: &str,
+        parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
@@ -98,7 +104,7 @@ impl FileChooserInterface {
             multiple: false,
             directory: false,
         };
-        self.begin_invocation(&handle, title, &options, kind_seed)
+        self.begin_invocation(&handle, parent_window, title, &options, kind_seed)
             .await
     }
 
@@ -108,12 +114,12 @@ impl FileChooserInterface {
         &self,
         handle: ObjectPath<'_>,
         _app_id: &str,
-        _parent_window: &str,
+        parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let kind_seed = PickerKind::SaveFile { default_name: None };
-        self.begin_invocation(&handle, title, &options, kind_seed)
+        self.begin_invocation(&handle, parent_window, title, &options, kind_seed)
             .await
     }
 
@@ -123,14 +129,14 @@ impl FileChooserInterface {
         &self,
         handle: ObjectPath<'_>,
         _app_id: &str,
-        _parent_window: &str,
+        parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let kind_seed = PickerKind::SaveFiles {
             default_names: Vec::new(),
         };
-        self.begin_invocation(&handle, title, &options, kind_seed)
+        self.begin_invocation(&handle, parent_window, title, &options, kind_seed)
             .await
     }
 }

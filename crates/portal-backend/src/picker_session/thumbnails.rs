@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bennu_theme::column_geometry::ColumnEntryGeometry;
-use file_core::entry::FileKind;
 use file_core::DirectoryEntry;
 // 本模块名与 crate 同名，mod.rs 侧的 `use thumbnails::…` 解析到本模块；
 // 这两类需要出现在 SessionMessage 定义里，经本模块再导出（与 scrollbar
@@ -33,7 +32,7 @@ use super::scrollbar::ScrollbarViewport;
 /// 行内缩略图生成档位已由 view_mode 子模块按视图模式给出（列表 128 /
 /// 大图 thumbnail_edge(96)）；本常量仅剩测试夹具使用。
 #[cfg(test)]
-const THUMBNAIL_MAX_EDGE: u32 = 128;
+const THUMBNAIL_MAX_EDGE: u32 = 96;
 /// 同时在途的生成请求数：portal 是轻量弹窗，固定 4 而不跟随核数。
 const MAX_IN_FLIGHT: usize = 4;
 /// 就绪表 LRU 上限：CachedThumbnail 只持路径不驻留像素，2048 项成本
@@ -186,24 +185,17 @@ impl SessionThumbnailState {
             let Some(entry) = entry_at(index) else {
                 continue;
             };
-            // 仅图片：视频依赖外部 ffmpegthumbnailer，生成慢不做（prd 约定）。
-            if entry.kind() != FileKind::File
-                || !matches!(entry.media_by_name(), file_core::MediaByName::Image(_))
-            {
+            // 哪些条目有缩略图与主程序同一条规则（图片、视频、设了封面的文件夹）。
+            let Some(request) = ThumbnailRequest::for_entry(entry, edge) else {
+                continue;
+            };
+            if !self.can_cache(&request.source) {
                 continue;
             }
-            if !self.can_cache(entry.path()) {
-                continue;
-            }
-            let request = ThumbnailRequest::new(
-                entry.path(),
-                thumbnails::ThumbnailSourceMetadata::from(&entry.metadata()),
-                edge,
-            );
             let key = request.key();
             let ready_covers_edge = self
                 .ready
-                .get(entry.path())
+                .get(&request.source)
                 .is_some_and(|(ready_edge, _)| *ready_edge >= edge);
             if ready_covers_edge || self.in_flight.contains(&key) || self.queued_keys.contains(&key)
             {
@@ -339,6 +331,8 @@ impl PickerSession {
     /// 位按视图模式计算：列表/大图用 List 视口；多栏逐栏用各自栏
     /// 视口（行内小缩略图同列表档位）。
     pub(crate) fn schedule_visible_thumbnails(&mut self) {
+        // 看得见的条目也读扩展属性（标签、文件夹样式），同一个可见区间。
+        let mut visible = Vec::new();
         if self.view_mode() == PickerViewMode::Columns {
             for lane in 0..self.columns_chain().len() {
                 let Some(viewport) =
@@ -351,6 +345,7 @@ impl PickerSession {
                 };
                 let entries: Vec<DirectoryEntry> =
                     self.column_entries_iter(lane).cloned().collect();
+                visible.extend(entries.iter().skip(first).take(last + 1 - first).cloned());
                 self.thumbnails.enqueue_visible_lane_entries(
                     &entries,
                     first,
@@ -359,6 +354,7 @@ impl PickerSession {
                     Instant::now(),
                 );
             }
+            self.attribute_reads.want(visible);
             return;
         }
         let Some(viewport) = self.scrollbar_viewport_for(&SessionScrollRegion::List) else {
@@ -370,6 +366,16 @@ impl PickerSession {
         let rows: &[PickerRow] = &self.rows;
         self.thumbnails
             .enqueue_visible_entries(rows, first, last, edge, Instant::now());
+        visible.extend(rows[first..=last].iter().map(|row| row.entry.clone()));
+        self.attribute_reads.want(visible);
+    }
+
+    /// main 层入口：滚动停着时交出要读扩展属性的条目（滚动中一闪而过的不读，与缩略图同）。
+    pub(crate) fn take_attribute_reads(&mut self) -> Vec<DirectoryEntry> {
+        if self.thumbnails.scrolling {
+            return Vec::new();
+        }
+        self.attribute_reads.take()
     }
 
     /// main 层入口：拿走已到并发额度的请求，逐个 Task::perform 发起。
@@ -387,8 +393,16 @@ impl PickerSession {
             .accept_thumbnail_outcome(request, outcome, Instant::now());
     }
 
-    /// 视图查询：行内缩略图就绪则返回缓存 PNG 信息，否则回落类型图标。
+    /// 预览查询：这个源文件的缩略图就绪了没有。
     pub(crate) fn thumbnail_ready(&self, source: &Path) -> Option<&CachedThumbnail> {
+        self.thumbnails.ready_for(source)
+    }
+
+    /// 行里这个条目的缩略图（文件夹的是它的封面图的）；没有就画图标。
+    pub(crate) fn entry_thumbnail(&self, entry: &DirectoryEntry) -> Option<&CachedThumbnail> {
+        let source = entry
+            .folder_cover()
+            .map_or(entry.path(), |cover| cover.path.as_path());
         self.thumbnails.ready_for(source)
     }
 
@@ -413,422 +427,5 @@ impl PickerSession {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::dbus_file_chooser::PickerResolution;
-    use crate::picker_request::{PickerKind, PickerRequestSpec};
-    use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
-    use crate::picker_session::PickerLocation;
-    use crate::picker_session::SessionMessage;
-    use file_core::entry::{DirectoryEntry, EntryMetadata};
-    use thumbnails::ThumbnailSourceMetadata;
-
-    fn image_session(files: &[&str]) -> PickerSession {
-        let (reply, _receiver) = tokio::sync::oneshot::channel::<PickerResolution>();
-        let base = tempfile::tempdir().unwrap();
-        let mut session = PickerSession::new(
-            &PickerRequestSpec {
-                kind: PickerKind::OpenFile {
-                    multiple: false,
-                    directory: false,
-                },
-                accept_label: None,
-                title: None,
-                filters: Vec::new(),
-                active_filter: None,
-                start_folder: None,
-                choices: Vec::new(),
-            },
-            "/req/thumb".to_string(),
-            base.keep(),
-            crate::picker_session::PickerViewMode::List,
-            reply,
-        );
-        let entries = files
-            .iter()
-            .map(|&name| {
-                DirectoryEntry::new(
-                    session.current_directory().unwrap().join(name),
-                    FileKind::File,
-                    EntryMetadata::default(),
-                    false,
-                    false,
-                    false,
-                )
-            })
-            .collect();
-        session.apply_scan(DirectoryScanResult {
-            location: session.location().clone(),
-            outcome: Ok(DirectoryScanOutcome { entries }),
-        });
-        session
-    }
-
-    fn viewport_at(offset_y: f32, height: f32) -> ScrollbarViewport {
-        ScrollbarViewport {
-            offset_x: 0.0,
-            offset_y,
-            viewport_width: 600.0,
-            viewport_height: height,
-            content_width: 600.0,
-            content_height: 100.0 * LIST_ROW_STRIDE,
-        }
-    }
-
-    fn install_viewport(session: &mut PickerSession, viewport: ScrollbarViewport) {
-        session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-            region: SessionScrollRegion::List,
-            viewport,
-        });
-    }
-
-    fn cached_png(request: &ThumbnailRequest) -> CachedThumbnail {
-        CachedThumbnail {
-            key: request.key(),
-            source: request.source.clone(),
-            output: PathBuf::from("/tmp/fake-thumbnail.png"),
-            width: THUMBNAIL_MAX_EDGE,
-            height: THUMBNAIL_MAX_EDGE,
-            cache_hit: false,
-            source_version: request.metadata,
-        }
-    }
-
-    impl PickerSession {
-        /// 出队的请求本身（不分行里的、预览的）。
-        fn drained_requests(&mut self) -> Vec<ThumbnailRequest> {
-            self.drain_pending_thumbnail_requests()
-                .into_iter()
-                .map(|due| due.request().clone())
-                .collect()
-        }
-    }
-
-    fn failure() -> ThumbnailLoadFailed {
-        ThumbnailLoadFailed
-    }
-
-    /// 排空队列并全部标记成功，返回按出队顺序的请求列表。
-    fn drain_and_complete(session: &mut PickerSession) -> Vec<ThumbnailRequest> {
-        let mut all = Vec::new();
-        loop {
-            let drained = session.drained_requests();
-            if drained.is_empty() {
-                break;
-            }
-            for request in drained {
-                session.accept_thumbnail_ready(request.clone(), Ok(Some(cached_png(&request))));
-                all.push(request);
-            }
-        }
-        all
-    }
-
-    fn queued_sources(session: &PickerSession) -> Vec<PathBuf> {
-        session
-            .thumbnails
-            .queued
-            .iter()
-            .map(|request| request.source.clone())
-            .collect()
-    }
-
-    #[test]
-    fn drain_limits_concurrency_to_four_and_pumps_on_completion() {
-        let files: Vec<String> = (0..10).map(|index| format!("img{index}.png")).collect();
-        let names: Vec<&str> = files.iter().map(String::as_str).collect();
-        let mut session = image_session(&names);
-        install_viewport(&mut session, viewport_at(0.0, 30.0 * 10.0));
-
-        session.schedule_visible_thumbnails();
-        // 并发上限 4：一次 drain 最多给出 4 个请求。
-        let drained = session.drained_requests();
-        assert_eq!(drained.len(), 4);
-        assert_eq!(session.thumbnails.in_flight.len(), 4);
-        assert!(session.drained_requests().is_empty());
-
-        // 就绪回信释放额度后，下一次 drain 自然补位（无需定时器）。
-        let completed = drained[0].clone();
-        session.accept_thumbnail_ready(completed.clone(), Ok(Some(cached_png(&completed))));
-        assert_eq!(session.thumbnails.in_flight.len(), 3);
-        assert_eq!(session.drained_requests().len(), 1);
-        assert_eq!(session.thumbnails.in_flight.len(), 4);
-    }
-
-    /// 滚动中：排着的行内请求清掉、先不做，预览要的照做；停下后按眼前的可见区间重新排。
-    #[test]
-    fn rows_wait_while_scrolling_and_restart_from_what_is_visible() {
-        let files: Vec<String> = (0..40).map(|index| format!("img{index:02}.png")).collect();
-        let names: Vec<&str> = files.iter().map(String::as_str).collect();
-        let mut session = image_session(&names);
-        install_viewport(&mut session, viewport_at(0.0, LIST_ROW_STRIDE * 4.0));
-        session.schedule_visible_thumbnails();
-        assert!(!queued_sources(&session).is_empty());
-
-        session.handle_scroll_message(SessionMessage::ScrollReported {
-            region: SessionScrollRegion::List,
-            viewport: viewport_at(LIST_ROW_STRIDE * 30.0, LIST_ROW_STRIDE * 4.0),
-            motion: ScrollMotion::Moving,
-        });
-        assert!(queued_sources(&session).is_empty());
-        let preview = ThumbnailRequest::new(
-            "/pictures/img00.png",
-            thumbnails::ThumbnailSourceMetadata {
-                len: 1,
-                modified: None,
-            },
-            THUMBNAIL_MAX_EDGE,
-        );
-        assert!(session.enqueue_preview_thumbnail_request(preview.clone()));
-        let drained = session.drained_requests();
-        assert_eq!(
-            drained
-                .iter()
-                .map(|request| &request.source)
-                .collect::<Vec<_>>(),
-            [&preview.source]
-        );
-
-        session.handle_scroll_message(SessionMessage::ScrollReported {
-            region: SessionScrollRegion::List,
-            viewport: viewport_at(LIST_ROW_STRIDE * 30.0, LIST_ROW_STRIDE * 4.0),
-            motion: ScrollMotion::Resting,
-        });
-        // 只排眼前这一屏附近的，开头那几张（滚动前排着、已清掉）不再做。
-        let sources = queued_sources(&session);
-        assert!(sources.iter().any(|source| source.ends_with("img30.png")));
-        assert!(!sources.iter().any(|source| source.ends_with("img00.png")));
-    }
-
-    #[test]
-    fn failure_backoff_blocks_rescheduling_until_expiry() {
-        let mut session = image_session(&["broken.png"]);
-        install_viewport(&mut session, viewport_at(0.0, 300.0));
-
-        session.schedule_visible_thumbnails();
-        let request = session.drained_requests().pop().unwrap();
-        session.accept_thumbnail_ready(request.clone(), Err(failure()));
-
-        // backoff 期内不再对该图发请求。
-        session.schedule_visible_thumbnails();
-        assert!(session.drained_requests().is_empty());
-
-        // 到期（人为回拨时间戳）后允许重试。
-        let expired = Instant::now() - FAILURE_BACKOFF;
-        session
-            .thumbnails
-            .failed_until
-            .insert(request.key(), expired);
-        session.schedule_visible_thumbnails();
-        assert_eq!(session.drained_requests().len(), 1);
-    }
-
-    /// 预览档位只读缓存（解原图时顺带存那一档）；缓存里没有不算失败，下次照样去读。
-    #[test]
-    fn preview_requests_only_read_the_cache_and_a_miss_is_not_a_failure() {
-        let mut session = image_session(&["photo.png"]);
-        let request = ThumbnailRequest::new(
-            session.rows[0].entry.path(),
-            ThumbnailSourceMetadata {
-                len: 1,
-                modified: None,
-            },
-            1024,
-        );
-
-        assert!(session.enqueue_preview_thumbnail_request(request.clone()));
-        assert_eq!(
-            session.drain_pending_thumbnail_requests(),
-            [DueThumbnail::Preview(request.clone())]
-        );
-        session.accept_thumbnail_ready(request.clone(), Ok(None));
-
-        assert!(session.thumbnail_ready(&request.source).is_none());
-        assert!(session.enqueue_preview_thumbnail_request(request.clone()));
-        assert_eq!(session.drained_requests(), [request]);
-    }
-
-    #[test]
-    fn late_reply_after_directory_change_is_discarded() {
-        let mut session = image_session(&["old.png"]);
-        install_viewport(&mut session, viewport_at(0.0, 300.0));
-        session.schedule_visible_thumbnails();
-        let request = session.drained_requests().pop().unwrap();
-
-        // 换目录清空在途/排队：旧目录的迟到回信必须整体丢弃。
-        session.enter_location(PickerLocation::Directory(PathBuf::from("/other/directory")));
-        session.accept_thumbnail_ready(request.clone(), Ok(Some(cached_png(&request))));
-        assert!(session.thumbnail_ready(&request.source).is_none());
-    }
-
-    #[test]
-    fn ready_lru_is_capped_and_keeps_newest_entries() {
-        let mut session = image_session(&["seed.png"]);
-        let base = session.current_directory().unwrap().to_path_buf();
-        let now = Instant::now();
-        for index in 0..=READY_LIMIT {
-            let source = base.join(format!("img{index}.png"));
-            let request = ThumbnailRequest::new(
-                &source,
-                ThumbnailSourceMetadata {
-                    len: 0,
-                    modified: None,
-                },
-                THUMBNAIL_MAX_EDGE,
-            );
-            // 直接走状态层：先补一个在途占位再回信，模拟完整请求周期。
-            session.thumbnails.in_flight.insert(request.key());
-            session.thumbnails.accept_thumbnail_outcome(
-                request.clone(),
-                Ok(Some(cached_png(&request))),
-                now,
-            );
-        }
-
-        assert_eq!(session.thumbnails.ready.len(), READY_LIMIT);
-        assert!(session.thumbnail_ready(&base.join("img0.png")).is_none());
-        assert!(session
-            .thumbnail_ready(&base.join(format!("img{READY_LIMIT}.png")))
-            .is_some());
-        assert_eq!(session.thumbnails.ready_order.len(), READY_LIMIT);
-    }
-
-    #[test]
-    fn visible_interval_requests_only_rows_near_viewport() {
-        let files: Vec<String> = (0..100).map(|index| format!("img{index:03}.png")).collect();
-        let names: Vec<&str> = files.iter().map(String::as_str).collect();
-        let mut session = image_session(&names);
-        let base = session.current_directory().unwrap().to_path_buf();
-
-        // 无视口缓存（首帧探针未回）：不发任何请求。
-        session.schedule_visible_thumbnails();
-        assert!(queued_sources(&session).is_empty());
-
-        // 视口盖住第 40-49 行（offset 1200、高 300）：±8 行余量 → 32..=57。
-        install_viewport(&mut session, viewport_at(30.0 * 40.0, 30.0 * 10.0));
-        session.schedule_visible_thumbnails();
-        let sources = queued_sources(&session);
-        assert_eq!(sources.len(), 26);
-        assert_eq!(sources.first(), Some(&base.join("img032.png")));
-        assert_eq!(sources.last(), Some(&base.join("img057.png")));
-        // 列表模式请求 128 档（大图 192 档的断言在 view_mode 测试）。
-        assert!(session
-            .thumbnails
-            .queued
-            .iter()
-            .all(|request| request.max_edge == THUMBNAIL_MAX_EDGE));
-    }
-
-    #[test]
-    fn non_image_rows_and_cache_dir_sources_are_not_enqueued() {
-        let mut session = image_session(&[]);
-        session.apply_scan(DirectoryScanResult {
-            location: session.location().clone(),
-            outcome: Ok(DirectoryScanOutcome {
-                entries: vec![
-                    DirectoryEntry::new(
-                        session.current_directory().unwrap().join("photo.jpg"),
-                        FileKind::File,
-                        EntryMetadata::default(),
-                        false,
-                        false,
-                        false,
-                    ),
-                    DirectoryEntry::new(
-                        session.current_directory().unwrap().join("notes.txt"),
-                        FileKind::File,
-                        EntryMetadata::default(),
-                        false,
-                        false,
-                        false,
-                    ),
-                    DirectoryEntry::new(
-                        session.current_directory().unwrap().join("subdir"),
-                        FileKind::Directory,
-                        EntryMetadata::default(),
-                        false,
-                        false,
-                        false,
-                    ),
-                ],
-            }),
-        });
-        // 把缓存目录指到当前目录：其中的"图片"必须被拒（spec 合同），
-        // 非图片与目录行同样不入队。
-        session.thumbnails.cache_dir = session.current_directory().unwrap().to_path_buf();
-        install_viewport(&mut session, viewport_at(0.0, 300.0));
-
-        session.schedule_visible_thumbnails();
-        assert!(queued_sources(&session).is_empty());
-    }
-
-    #[test]
-    fn scrolling_into_new_range_requests_newly_visible_rows() {
-        let files: Vec<String> = (0..100).map(|index| format!("img{index:03}.png")).collect();
-        let names: Vec<&str> = files.iter().map(String::as_str).collect();
-        let mut session = image_session(&names);
-
-        // 首屏（第 0-1 行可见 ±8）全部完成后就绪。
-        install_viewport(&mut session, viewport_at(0.0, 30.0 * 2.0));
-        session.schedule_visible_thumbnails();
-        let first_batch = drain_and_complete(&mut session);
-        assert!(!first_batch.is_empty());
-        assert!(first_batch.iter().all(|request| request
-            .source
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("img0")));
-
-        // 滚动到第 50 行附近：视口回传走滚动消息路径写缓存并触发调度，
-        // 新进入区间的行（42..=59）必须发起请求。
-        session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-            region: SessionScrollRegion::List,
-            viewport: viewport_at(30.0 * 50.0, 30.0 * 2.0),
-        });
-        let second_batch = drain_and_complete(&mut session);
-        assert!(!second_batch.is_empty());
-        assert!(second_batch.iter().all(|request| {
-            let name = request.source.file_name().unwrap().to_string_lossy();
-            let index: u32 = name
-                .trim_start_matches("img")
-                .trim_end_matches(".png")
-                .parse()
-                .unwrap();
-            (42..=59).contains(&index)
-        }));
-    }
-
-    #[test]
-    fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrades() {
-        let mut session = image_session(&["photo.png"]);
-        let source = session.current_directory().unwrap().join("photo.png");
-        install_viewport(&mut session, viewport_at(0.0, 300.0));
-
-        // 列表档就绪后切大图：就绪档位不足，必须补请求大档。
-        session.schedule_visible_thumbnails();
-        let small = session.drained_requests().pop().unwrap();
-        assert_eq!(small.max_edge, THUMBNAIL_MAX_EDGE);
-        session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
-        session.update(SessionMessage::ViewModeSelected {
-            mode: crate::picker_session::PickerViewMode::Icons,
-        });
-        session.schedule_visible_thumbnails();
-        let large = session.drained_requests().pop().unwrap();
-        assert_eq!(large.max_edge, 192);
-        session.accept_thumbnail_ready(large.clone(), Ok(Some(cached_png(&large))));
-        assert_eq!(session.thumbnails.ready[&source].0, 192);
-
-        // 切回列表：大档覆盖小档需求，不再请求。
-        session.update(SessionMessage::ViewModeSelected {
-            mode: crate::picker_session::PickerViewMode::List,
-        });
-        session.schedule_visible_thumbnails();
-        assert!(session.drained_requests().is_empty());
-
-        // 迟到的小档回信不降档。
-        session.thumbnails.in_flight.insert(small.key());
-        session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
-        assert_eq!(session.thumbnails.ready[&source].0, 192);
-    }
-}
+#[path = "thumbnails/tests.rs"]
+mod tests;

@@ -6,7 +6,7 @@ use super::{
     WaylandDndDropOrigin, WaylandDndError, WaylandFileDragSessionId, INTERNAL_FILE_DRAG_MIME,
     URI_LIST_MIME,
 };
-use crate::dropped_content::DropReading;
+use crate::dropped_content::{DropAcceptance, DropReading};
 use crate::file_clipboard::serialize_file_uri_list;
 
 pub(super) struct DragPayload {
@@ -59,6 +59,13 @@ pub(super) fn negotiated_drop_action(mime_type: &str) -> DndAction {
 }
 
 /// 这次拖放收得下时，先读哪种格式、之后怎么读（见 `DropReading`）。
-pub(super) fn start_drop_reading(mime_types: &[String]) -> Option<(DropReading, String)> {
-    DropReading::start(mime_types, INTERNAL_FILE_DRAG_MIME)
+/// 内部格式只在本进程正拖着（`own_drag`）时认：别的进程（另一个窗口）给的内部格式对不上本进程的
+/// 拖动会话，按它同时给的文件列表收。
+pub(super) fn start_drop_reading(
+    mime_types: &[String],
+    own_drag: Option<WaylandFileDragSessionId>,
+    acceptance: DropAcceptance,
+) -> Option<(DropReading, String)> {
+    let internal_mime = own_drag.map_or("", |_| INTERNAL_FILE_DRAG_MIME);
+    DropReading::start(mime_types, internal_mime, acceptance)
 }

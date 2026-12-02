@@ -20,11 +20,11 @@ mod metadata_loss;
 mod scripted_pacer;
 mod symbolic_links;
 pub use convert::{
-    available_conversion_encoders, convert_file_with_controls, locate_media_tool, media_duration,
-    AudioChannelSpec, AudioTargetFormat, ConversionEncoderAvailability, ConversionQualityPreset,
-    ConversionRequest, ConversionTarget, ConvertedFile, ImageTargetFormat, MediaEdits,
-    OutputLocation, PhotoMetadata, QualitySpec, ResizeSpec, TrimRange, VideoRotation, VideoSound,
-    VideoTargetFormat,
+    available_conversion_encoders, convert_file_with_controls, copy_without_photo_location,
+    image_long_edge, locate_media_tool, media_duration, AudioChannelSpec, AudioTargetFormat,
+    ConversionEncoderAvailability, ConversionQualityPreset, ConversionRequest, ConversionTarget,
+    ConvertedFile, ImageTargetFormat, MediaEdits, OutputLocation, PhotoLocationCopy, PhotoMetadata,
+    QualitySpec, ResizeSpec, TrimRange, VideoRotation, VideoSound, VideoTargetFormat,
 };
 mod rename_noreplace;
 pub(crate) use rename_noreplace::{move_without_replacing, rename_noreplace, NoReplaceRenameError};

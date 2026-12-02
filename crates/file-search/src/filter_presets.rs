@@ -1,13 +1,17 @@
-use bennu_localization::BYTES_PER_KIB;
+//! 搜索筛选的选项（类型、时间、大小、标签）和选好的一组怎么变成查询条件。主程序的筛选栏、超级框的
+//! 文件模式、智能文件夹、文件选择窗口共用这一份，同一个写法在哪儿找到的都一样。
+
+use bennu_localization::{tr, BYTES_PER_KIB};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone};
-use file_search::{
+
+use crate::{
     normalize_extension_tokens, normalize_size_range, FilterInputError, MimePattern,
     SearchEntryTypeRule, SearchFileKind, SearchFilters, SearchMatchMode, SearchTextScope,
     SizeRange, TagFilter, TimeRange,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchEntryTypePreset {
+pub enum SearchEntryTypePreset {
     Spreadsheets,
     Video,
     Images,
@@ -23,7 +27,7 @@ pub(crate) enum SearchEntryTypePreset {
 
 impl SearchEntryTypePreset {
     /// 类型下拉里的默认顺序；用户可以在设置里藏掉、调顺序。
-    pub(crate) const ALL: [Self; 11] = [
+    pub const ALL: [Self; 11] = [
         Self::Spreadsheets,
         Self::Video,
         Self::Images,
@@ -37,7 +41,7 @@ impl SearchEntryTypePreset {
         Self::Links,
     ];
 
-    pub(crate) fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Spreadsheets => tr!("Spreadsheets"),
             Self::Video => tr!("Video"),
@@ -89,16 +93,16 @@ impl SearchEntryTypePreset {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchDateField {
+pub enum SearchDateField {
     Accessed,
     Modified,
     Created,
 }
 
 impl SearchDateField {
-    pub(crate) const ALL: [Self; 3] = [Self::Accessed, Self::Modified, Self::Created];
+    pub const ALL: [Self; 3] = [Self::Accessed, Self::Modified, Self::Created];
 
-    pub(crate) fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Accessed => tr!("Accessed"),
             Self::Modified => tr!("Modified"),
@@ -108,7 +112,7 @@ impl SearchDateField {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchDatePreset {
+pub enum SearchDatePreset {
     Any,
     Today,
     Yesterday,
@@ -118,7 +122,7 @@ pub(crate) enum SearchDatePreset {
 }
 
 impl SearchDatePreset {
-    pub(crate) const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6] = [
         Self::Any,
         Self::Today,
         Self::Yesterday,
@@ -127,7 +131,7 @@ impl SearchDatePreset {
         Self::PastYear,
     ];
 
-    pub(crate) fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Any => tr!("Any time"),
             Self::Today => tr!("Today"),
@@ -142,7 +146,7 @@ impl SearchDatePreset {
 /// 大小档位：与资源管理器档位一致，边界语义统一为 `[min, max)`。
 /// 档位 → 区间映射只存在于 `range()`，单位 1024 进制。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchSizePreset {
+pub enum SearchSizePreset {
     Any,
     Empty,
     Tiny,
@@ -155,7 +159,7 @@ pub(crate) enum SearchSizePreset {
 }
 
 impl SearchSizePreset {
-    pub(crate) const ALL: [Self; 9] = [
+    pub const ALL: [Self; 9] = [
         Self::Any,
         Self::Empty,
         Self::Tiny,
@@ -167,7 +171,7 @@ impl SearchSizePreset {
         Self::Custom,
     ];
 
-    pub(crate) fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Any => tr!("Any size"),
             Self::Empty => tr!("Empty (0 B)"),
@@ -182,7 +186,7 @@ impl SearchSizePreset {
     }
 
     /// 唯一的档位 → 区间映射；Custom 由查询构造时按输入文本解析，不经此表。
-    pub(crate) fn range(self) -> Option<SizeRange> {
+    pub fn range(self) -> Option<SizeRange> {
         let kib = BYTES_PER_KIB;
         let mib = kib * kib;
         let gib = mib * kib;
@@ -222,18 +226,18 @@ impl SearchSizePreset {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SearchFilterPresetState {
-    pub(crate) selected_entry_types: Vec<SearchEntryTypePreset>,
-    pub(crate) text_scope: SearchTextScope,
-    pub(crate) match_mode: SearchMatchMode,
-    pub(crate) date_field: SearchDateField,
-    pub(crate) date_preset: SearchDatePreset,
-    pub(crate) size_preset: SearchSizePreset,
-    pub(crate) custom_extensions: String,
-    pub(crate) custom_size_min: String,
-    pub(crate) custom_size_max: String,
+pub struct SearchFilterPresetState {
+    pub selected_entry_types: Vec<SearchEntryTypePreset>,
+    pub text_scope: SearchTextScope,
+    pub match_mode: SearchMatchMode,
+    pub date_field: SearchDateField,
+    pub date_preset: SearchDatePreset,
+    pub size_preset: SearchSizePreset,
+    pub custom_extensions: String,
+    pub custom_size_min: String,
+    pub custom_size_max: String,
     /// 都要有的标签（筛选栏的标签按钮、`标签:`、侧栏的标签）。
-    pub(crate) required_tags: Vec<TagFilter>,
+    pub required_tags: Vec<TagFilter>,
 }
 
 impl Default for SearchFilterPresetState {
@@ -254,7 +258,7 @@ impl Default for SearchFilterPresetState {
 }
 
 impl SearchFilterPresetState {
-    pub(crate) fn toggle_entry_type(&mut self, entry_type: SearchEntryTypePreset) {
+    pub fn toggle_entry_type(&mut self, entry_type: SearchEntryTypePreset) {
         if let Some(index) = self
             .selected_entry_types
             .iter()
@@ -266,17 +270,17 @@ impl SearchFilterPresetState {
         }
     }
 
-    pub(crate) fn entry_type_is_selected(&self, entry_type: SearchEntryTypePreset) -> bool {
+    pub fn entry_type_is_selected(&self, entry_type: SearchEntryTypePreset) -> bool {
         self.selected_entry_types.contains(&entry_type)
     }
 
     /// 自定义后缀生效：输入能解析出至少一个后缀。
-    pub(crate) fn custom_extensions_are_active(&self) -> bool {
+    pub fn custom_extensions_are_active(&self) -> bool {
         normalize_extension_tokens(&self.custom_extensions).is_ok_and(|tokens| !tokens.is_empty())
     }
 
     /// 选择档位即切换：离开 Custom 时收起输入行并清空两侧输入（进入时必为空）。
-    pub(crate) fn select_size_preset(&mut self, preset: SearchSizePreset) {
+    pub fn select_size_preset(&mut self, preset: SearchSizePreset) {
         if preset != SearchSizePreset::Custom {
             self.custom_size_min.clear();
             self.custom_size_max.clear();
@@ -289,7 +293,7 @@ impl SearchFilterPresetState {
     /// 由 `query_filters_at` 的共享解析在 restart 边界 reject（PRD：非法输入
     /// 拒绝提交并显示报错）；若按"可解析"判定，非法输入会静默回落空闲态并
     /// 吞掉报错。两侧全空 = 不限，不算意图，维持无查询空闲态。
-    pub(crate) fn custom_size_has_intent(&self) -> bool {
+    pub fn custom_size_has_intent(&self) -> bool {
         self.size_preset == SearchSizePreset::Custom
             && (!self.custom_size_min.trim().is_empty() || !self.custom_size_max.trim().is_empty())
     }
@@ -297,27 +301,27 @@ impl SearchFilterPresetState {
     /// 没有搜索词时这些筛选自己就是要找的东西：手写的后缀、手写的大小、要有的标签（侧栏点
     /// 标签就是只按它找）。类型、时间只缩小范围，单靠它们仍是空闲态。搜索页和文件模式的
     /// 超级框都按这一条放行。
-    pub(crate) fn searches_without_terms(&self) -> bool {
+    pub fn searches_without_terms(&self) -> bool {
         self.custom_extensions_are_active()
             || self.custom_size_has_intent()
             || !self.required_tags.is_empty()
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    pub(crate) fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
 
-    pub(crate) fn requires_tag(&self, tag: &TagFilter) -> bool {
+    pub fn requires_tag(&self, tag: &TagFilter) -> bool {
         self.required_tags
             .iter()
             .any(|required| same_tag_filter(required, tag))
     }
 
-    pub(crate) fn toggle_required_tag(&mut self, tag: TagFilter) {
+    pub fn toggle_required_tag(&mut self, tag: TagFilter) {
         if self.requires_tag(&tag) {
             self.required_tags
                 .retain(|required| !same_tag_filter(required, &tag));
@@ -326,7 +330,7 @@ impl SearchFilterPresetState {
         }
     }
 
-    pub(crate) fn query_filters_at<Tz>(&self, now: DateTime<Tz>) -> Result<SearchFilters, String>
+    pub fn query_filters_at<Tz>(&self, now: DateTime<Tz>) -> Result<SearchFilters, String>
     where
         Tz: TimeZone,
     {
@@ -367,7 +371,7 @@ impl SearchFilterPresetState {
 }
 
 /// 名字不分大小写；颜色要一样（「任何颜色」和「红色」是两个筛选）。
-pub(crate) fn same_tag_filter(left: &TagFilter, right: &TagFilter) -> bool {
+pub fn same_tag_filter(left: &TagFilter, right: &TagFilter) -> bool {
     left.color == right.color && file_core::tag_key(&left.name) == file_core::tag_key(&right.name)
 }
 
@@ -654,8 +658,10 @@ mod tests {
 
     #[test]
     fn custom_extensions_flow_into_query_filters_and_clearing_them_restores_the_default() {
-        let mut presets = SearchFilterPresetState::default();
-        presets.custom_extensions = ".PDF docx".to_owned();
+        let mut presets = SearchFilterPresetState {
+            custom_extensions: ".PDF docx".to_owned(),
+            ..SearchFilterPresetState::default()
+        };
         assert!(presets.custom_extensions_are_active());
 
         let filters = presets
@@ -673,8 +679,10 @@ mod tests {
 
     #[test]
     fn invalid_custom_extensions_reject_the_query_filters() {
-        let mut presets = SearchFilterPresetState::default();
-        presets.custom_extensions = "pd*f".to_owned();
+        let presets = SearchFilterPresetState {
+            custom_extensions: "pd*f".to_owned(),
+            ..SearchFilterPresetState::default()
+        };
         assert!(!presets.custom_extensions_are_active());
         assert!(presets
             .query_filters_at(New_York.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap())
@@ -754,8 +762,10 @@ mod tests {
 
     #[test]
     fn custom_size_requires_custom_preset_and_parses_both_sides() {
-        let mut presets = SearchFilterPresetState::default();
-        presets.size_preset = SearchSizePreset::Custom;
+        let mut presets = SearchFilterPresetState {
+            size_preset: SearchSizePreset::Custom,
+            ..SearchFilterPresetState::default()
+        };
         // 全空 = 不限：不算意图，维持空闲态，查询不带大小条件。
         assert!(!presets.custom_size_has_intent());
         let filters = presets

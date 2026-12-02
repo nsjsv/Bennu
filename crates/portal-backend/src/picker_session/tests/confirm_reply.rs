@@ -17,7 +17,7 @@ fn session_full(
         &request,
         "/req/test".to_string(),
         base.keep(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     (session, receiver)
@@ -94,6 +94,7 @@ fn savefiles_confirm_requires_names_and_blocks_trash() {
         location: PickerLocation::Trash,
         outcome: Ok(DirectoryScanOutcome {
             entries: Vec::new(),
+            ..Default::default()
         }),
     });
     assert!(!trash_session.can_confirm());
@@ -137,7 +138,7 @@ fn savefile_extension_completion_lands_before_overwrite_check() {
         &request,
         "/req/test".to_string(),
         existing.path().to_path_buf(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
 
@@ -169,7 +170,7 @@ fn savefile_without_filter_or_with_user_extension_stays_put() {
         ),
         "/req/test".to_string(),
         base.path().to_path_buf(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     session.update(SessionMessage::ConfirmPressed);
@@ -191,7 +192,7 @@ fn savefile_without_filter_or_with_user_extension_stays_put() {
         &request,
         "/req/test".to_string(),
         base.path().to_path_buf(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     session.update(SessionMessage::ConfirmPressed);
@@ -223,7 +224,7 @@ fn savefiles_confirm_returns_all_targets_and_conflict_gates_overwrite() {
         &request,
         "/req/test".to_string(),
         base.path().to_path_buf(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
 
@@ -279,13 +280,12 @@ fn confirmed_reply_carries_active_filter_rule() {
     )];
     session.apply_scan(DirectoryScanResult {
         location: session.location().clone(),
-        outcome: Ok(DirectoryScanOutcome { entries }),
+        outcome: Ok(DirectoryScanOutcome {
+            entries,
+            ..Default::default()
+        }),
     });
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.entry_click(0, false, false));
     session.update(SessionMessage::ConfirmPressed);
     let PickerResolution::Confirmed(payload) = receiver.blocking_recv().unwrap() else {
         panic!("应为 Confirmed 载荷");

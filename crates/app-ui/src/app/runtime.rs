@@ -528,6 +528,7 @@ fn wayland_file_dnd_stream(
         let _runtime = match desktop_linux::spawn_wayland_file_dnd(
             state.window_handle,
             state.controller,
+            desktop_linux::DropAcceptance::FilesAndContent,
             event_sender,
         ) {
             Ok(runtime) => runtime,
@@ -593,6 +594,7 @@ fn x11_file_dnd_stream(
         let _runtime = match desktop_linux::spawn_x11_file_dnd(
             state.window_handle,
             state.controller,
+            desktop_linux::DropAcceptance::FilesAndContent,
             event_sender,
         ) {
             Ok(runtime) => runtime,

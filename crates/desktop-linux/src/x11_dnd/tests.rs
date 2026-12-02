@@ -292,6 +292,7 @@ fn real_x11_proxy_properties_publish_and_teardown_in_protocol_order() {
     let runtime = spawn_x11_file_dnd(
         X11DndWindowHandle::new(main, screen_num),
         controller,
+        crate::DropAcceptance::FilesAndContent,
         event_sender,
     )
     .expect("spawn X11 runtime");
@@ -379,6 +380,7 @@ fn real_x11_source_covers_identity_normal_incr_and_exactly_once() {
     let runtime = spawn_x11_file_dnd(
         X11DndWindowHandle::new(main, screen_num),
         controller,
+        crate::DropAcceptance::FilesAndContent,
         event_sender,
     )
     .expect("spawn X11 runtime");
@@ -987,9 +989,12 @@ fn uri_list_atom(conn: &RustConnection) -> Atom {
 }
 
 fn uri_list_offer() -> AcceptedOffer {
-    let (reading, mime) =
-        crate::dropped_content::DropReading::start(&["text/uri-list".to_owned()], "")
-            .expect("accepted");
+    let (reading, mime) = crate::dropped_content::DropReading::start(
+        &["text/uri-list".to_owned()],
+        "",
+        crate::DropAcceptance::FilesAndContent,
+    )
+    .expect("accepted");
     AcceptedOffer {
         offered: vec![("text/uri-list".to_owned(), 10)],
         reading,

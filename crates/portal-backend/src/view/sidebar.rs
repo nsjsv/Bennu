@@ -1,52 +1,40 @@
-//! 选择窗口左侧栏：分节（位置/收藏/网络/设备）+ 行 + 垃圾桶 + 失败
-//! 提示。数据与条目模型全部来自 `bennu-sidebar`，样式一律 bennu-theme
-//! （portal 视觉词汇契约：禁本地配色）。滚动遵守接线契约：widget id
+//! 选择窗口左侧栏，与主程序侧栏同一个样子：行高、间距、分组标题、图标与名字、设备和网络行都来自
+//! `bennu_theme::sidebar_rows`；数据与条目模型来自 `bennu-sidebar`。滚动遵守接线契约：widget id
 //! 按请求路径命名空间（`SessionScrollRegion::Sidebar`）。
 
+use bennu_localization::tr;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
     SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
 };
-use bennu_theme::controls::{full_name_bubble, spinner, tooltip};
 use bennu_theme::icons::{icon_tone_style, IconSymbol, IconTone};
-use bennu_theme::measured_text::measured_middle_ellipsized_text;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
+use bennu_theme::sidebar_rows::{
+    ellipsized_with_full_text, sidebar_label, sidebar_section_label, sidebar_status_label,
+    SIDEBAR_ICON_SIZE, SIDEBAR_LABEL_SPACING, SIDEBAR_LIST_PADDING_BOTTOM,
+    SIDEBAR_LIST_PADDING_TOP, SIDEBAR_LIST_PADDING_X, SIDEBAR_RESIZE_HANDLE_WIDTH,
+    SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_PADDING_X, SIDEBAR_ROW_SPACING,
+};
 use bennu_theme::styles::{
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, error_notification_style,
-    hovered_sidebar_item_style, muted_text_color, selected_sidebar_item_style,
+    hovered_sidebar_item_style, selected_sidebar_item_style,
 };
 use desktop_linux::{MountedNetworkLocation, NetworkMountState};
-use iced::widget::tooltip::Position as TooltipPosition;
-use iced::widget::{column, container, mouse_area, row, scrollable, Space};
-use iced::{alignment, Element, Length, Theme};
+use file_core::Tag;
+use iced::alignment::Vertical;
+use iced::widget::{container, mouse_area, row, scrollable, Column, Space};
+use iced::{Element, Length, Padding, Theme};
+use std::path::Path;
 
+use crate::picker_session::phone_receive::PhoneReceiveMessage;
 use crate::picker_session::scrollbar::scroll_id;
-use crate::picker_session::{PickerSession, SessionMessage, SessionScrollRegion, SidebarEntryId};
+use crate::picker_session::sidebar_searches::tag_search;
+use crate::picker_session::{
+    PickerSession, SearchSpec, SessionMessage, SessionScrollRegion, SidebarEntryId,
+};
 
 use super::readable_label;
 use crate::picker_session::PickerLocation;
-use bennu_theme::typography::BODY_SIZE;
-
-/// 行图标尺寸（与主软件 MENU_ICON_SIZE 同值）。
-const SIDEBAR_ICON_SIZE: f32 = 16.0;
-/// 拖宽手柄宽度。
-const SIDEBAR_RESIZE_HANDLE_WIDTH: f32 = 6.0;
-
-/// 标准位置的中文文案：主程序经 bennu-localization 翻译同一批键；
-/// portal 无本地化层，取同一份中文（portal 既有 UI 文案即中文）。
-fn location_label(location: &SidebarLocation) -> String {
-    match location.kind {
-        SidebarLocationKind::Home => "主目录".to_string(),
-        SidebarLocationKind::Desktop => "桌面".to_string(),
-        SidebarLocationKind::Documents => "文档".to_string(),
-        SidebarLocationKind::Downloads => "下载".to_string(),
-        SidebarLocationKind::Pictures => "图片".to_string(),
-        SidebarLocationKind::Music => "音乐".to_string(),
-        SidebarLocationKind::Videos => "视频".to_string(),
-        // 收藏（配置/GTK 书签）保留用户自定义标签，与主程序一致。
-        SidebarLocationKind::Bookmark => location.label.clone(),
-    }
-}
 
 fn sidebar_row_style(selected: bool, hovered: bool) -> fn(&Theme) -> container::Style {
     if selected {
@@ -73,64 +61,17 @@ fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
     }
 }
 
-/// 行内容：图标 + 单行省略标签（像素测量组件，主程序侧栏同规则）。
-fn sidebar_label(
-    symbol: IconSymbol,
-    label: String,
-    tone: IconTone,
-    label_size: f32,
-) -> Element<'static, SessionMessage> {
-    row![
-        symbol.view(SIDEBAR_ICON_SIZE).style(icon_tone_style(tone)),
-        measured_middle_ellipsized_text(label, label_size)
-    ]
-    .spacing(8)
-    .align_y(alignment::Vertical::Center)
-    .into()
-}
-
-/// 设备/网络行：和位置行一样一行名字（主程序侧栏同规则）。没挂载、没连接的整行变灰，
-/// 正在挂载、连接、解锁时图标换成转圈；挂载点、大小、状态放在悬停提示里。
-fn status_label(
-    symbol: IconSymbol,
-    label: String,
-    status: String,
-    available: bool,
-    pending: bool,
-    tone: IconTone,
-) -> Element<'static, SessionMessage> {
-    let status = if pending {
-        "处理中...".to_string()
+fn tone_for(selected: bool) -> IconTone {
+    if selected {
+        IconTone::Selected
     } else {
-        status
-    };
-    let icon: Element<'static, SessionMessage> = if pending {
-        spinner(SIDEBAR_ICON_SIZE)
-    } else {
-        let tone = if available { tone } else { IconTone::Muted };
-        symbol
-            .view(SIDEBAR_ICON_SIZE)
-            .style(icon_tone_style(tone))
-            .into()
-    };
-    let mut name = container(measured_middle_ellipsized_text(label.clone(), BODY_SIZE));
-    if !available {
-        name = name.style(|theme| container::Style {
-            text_color: Some(muted_text_color(theme)),
-            ..container::Style::default()
-        });
+        IconTone::Normal
     }
-    tooltip(
-        row![icon, name]
-            .spacing(8)
-            .align_y(alignment::Vertical::Center),
-        full_name_bubble(format!("{label}\n{status}")),
-        TooltipPosition::Bottom,
-    )
 }
 
+/// 一行：主程序侧栏行的高度与内边距；悬停离开只清自己（进下一行可能先到）。
 fn sidebar_item(
-    content: Element<'static, SessionMessage>,
+    content: impl Into<Element<'static, SessionMessage>>,
     selected: bool,
     hovered: bool,
     on_press: SessionMessage,
@@ -138,7 +79,9 @@ fn sidebar_item(
 ) -> Element<'static, SessionMessage> {
     mouse_area(
         container(content)
-            .padding([6, 8])
+            .padding([0.0, SIDEBAR_ROW_PADDING_X])
+            .height(Length::Fixed(SIDEBAR_ROW_HEIGHT))
+            .align_y(Vertical::Center)
             .width(Length::Fill)
             .style(sidebar_row_style(selected, hovered)),
     )
@@ -146,39 +89,39 @@ fn sidebar_item(
     .on_enter(SessionMessage::SidebarHoverChanged {
         entry: Some(entry.clone()),
     })
-    .on_exit(SessionMessage::SidebarHoverChanged { entry: None })
+    .on_exit(SessionMessage::SidebarHoverLeft { entry })
     .interaction(iced::mouse::Interaction::Pointer)
     .into()
-}
-
-fn section_label(label: &str) -> Element<'static, SessionMessage> {
-    container(readable_label(label.to_string()))
-        .padding([4, 8])
-        .width(Length::Fill)
-        .into()
 }
 
 fn location_item(
     session: &PickerSession,
     location: &SidebarLocation,
-    is_favorite: bool,
 ) -> Element<'static, SessionMessage> {
     let id = SidebarEntryId::Location(location.path.clone());
     let selected = session.target_directory() == Some(location.path.as_path());
     let hovered = session.sidebar().hovered.as_ref() == Some(&id);
-    let tone = if selected {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
-    };
-    // 收藏显示自定义标签，标准位置显示本地化名（主程序同规则）。
-    let label = if is_favorite {
-        location.label.clone()
-    } else {
-        location_label(location)
+    // 收藏的文件夹设了样式（颜色、小图标）就画成那样的文件夹，与主程序侧栏同。
+    let label = match session.sidebar().folder_styles.get(&location.path) {
+        Some(style) => row![
+            bennu_preview::folder_looks::styled_folder_icon(
+                style,
+                icon_tone_style(tone_for(selected)),
+                SIDEBAR_ICON_SIZE,
+                1.0
+            ),
+            ellipsized_with_full_text(location.display_label(), bennu_theme::typography::BODY_SIZE)
+        ]
+        .spacing(SIDEBAR_LABEL_SPACING)
+        .align_y(iced::Alignment::Center),
+        None => sidebar_label(
+            location_icon_symbol(location),
+            &location.display_label(),
+            tone_for(selected),
+        ),
     };
     sidebar_item(
-        sidebar_label(location_icon_symbol(location), label, tone, BODY_SIZE),
+        label,
         selected,
         hovered,
         SessionMessage::SidebarLocationPressed {
@@ -190,17 +133,105 @@ fn location_item(
 
 fn trash_item(session: &PickerSession) -> Element<'static, SessionMessage> {
     let selected = *session.location() == PickerLocation::Trash;
-    let tone = if selected {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
-    };
     sidebar_item(
-        sidebar_label(IconSymbol::Trash, "回收站".to_string(), tone, BODY_SIZE),
+        sidebar_label(IconSymbol::Trash, &tr!("Trash"), tone_for(selected)),
         selected,
         session.sidebar().hovered.as_ref() == Some(&SidebarEntryId::Trash),
         SessionMessage::SidebarTrashPressed,
         SidebarEntryId::Trash,
+    )
+}
+
+/// 开着的 Bennu 主窗口里看得见的一个文件夹：点了直接过去，不用再找一遍路径。名字是文件夹名，
+/// 悬停看全路径。
+fn bennu_folder_item(session: &PickerSession, folder: &Path) -> Element<'static, SessionMessage> {
+    let id = SidebarEntryId::Location(folder.to_path_buf());
+    let selected = session.target_directory() == Some(folder);
+    let name = folder.file_name().map_or_else(
+        || folder.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let label = row![
+        bennu_theme::icons::themed_icon(
+            IconSymbol::FolderOpen,
+            tone_for(selected),
+            SIDEBAR_ICON_SIZE
+        ),
+        bennu_theme::measured_text::measured_middle_ellipsized_text(
+            name,
+            bennu_theme::typography::BODY_SIZE
+        ),
+    ]
+    .spacing(SIDEBAR_LABEL_SPACING)
+    .align_y(iced::Alignment::Center);
+    let item = sidebar_item(
+        label,
+        selected,
+        session.sidebar().hovered.as_ref() == Some(&id),
+        SessionMessage::SidebarLocationPressed {
+            path: folder.to_path_buf(),
+        },
+        id,
+    );
+    bennu_theme::controls::tooltip(
+        item,
+        bennu_theme::controls::full_name_bubble(folder.display().to_string()),
+        iced::widget::tooltip::Position::Right,
+    )
+}
+
+/// 智能文件夹一行：放大镜加存下的写法，与主程序同。
+fn smart_folder_item(session: &PickerSession, query: &str) -> Element<'static, SessionMessage> {
+    let id = SidebarEntryId::SmartFolder(query.to_owned());
+    let selected =
+        *session.location() == PickerLocation::Search(SearchSpec::SmartFolder(query.to_owned()));
+    sidebar_item(
+        sidebar_label(IconSymbol::Search, query, tone_for(selected)),
+        selected,
+        session.sidebar().hovered.as_ref() == Some(&id),
+        SessionMessage::SidebarSmartFolderPressed {
+            query: query.to_owned(),
+        },
+        id,
+    )
+}
+
+/// 标签一行：彩色圆点加名字，同名不同色各占一行，与主程序同。
+fn tag_item(session: &PickerSession, tag: &Tag) -> Element<'static, SessionMessage> {
+    let id = SidebarEntryId::Tag(tag.clone());
+    let selected = *session.location() == PickerLocation::Search(tag_search(tag));
+    let label = row![
+        container(bennu_preview::tag_looks::tag_dot(tag.color))
+            .center_x(Length::Fixed(SIDEBAR_ICON_SIZE)),
+        ellipsized_with_full_text(
+            tag.name.as_str().to_owned(),
+            bennu_theme::typography::BODY_SIZE
+        ),
+    ]
+    .spacing(SIDEBAR_LABEL_SPACING)
+    .align_y(iced::Alignment::Center);
+    sidebar_item(
+        label,
+        selected,
+        session.sidebar().hovered.as_ref() == Some(&id),
+        SessionMessage::SidebarTagPressed { tag: tag.clone() },
+        id,
+    )
+}
+
+/// 从手机接收：开着二维码面板时算选中。
+fn phone_receive_item(session: &PickerSession) -> Element<'static, SessionMessage> {
+    let selected = session.phone_receive().is_some();
+    sidebar_item(
+        sidebar_label(
+            IconSymbol::Smartphone,
+            &tr!("Receive from Phone"),
+            tone_for(selected),
+        ),
+        selected,
+        session.sidebar().hovered.as_ref() == Some(&SidebarEntryId::PhoneReceive),
+        SessionMessage::PhoneReceive(PhoneReceiveMessage::Requested),
+        SidebarEntryId::PhoneReceive,
     )
 }
 
@@ -214,13 +245,9 @@ fn device_item(
         .target_directory()
         .and_then(|directory| selected_sidebar_device(&session.sidebar().devices, directory))
         .is_some_and(|selected| selected.id == device.id);
-    let tone = if selected {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
-    };
+    let tone = tone_for(selected);
     sidebar_item(
-        status_label(
+        sidebar_status_label(
             if device.locked {
                 IconSymbol::Lock
             } else {
@@ -251,13 +278,9 @@ fn connection_item(
             .target_directory()
             .is_some_and(|directory| directory.starts_with(mount_path))
     });
-    let tone = if selected {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
-    };
+    let tone = tone_for(selected);
     sidebar_item(
-        status_label(
+        sidebar_status_label(
             IconSymbol::Link,
             connection.label(),
             connection.status_text(),
@@ -283,13 +306,9 @@ fn unsaved_connection_item(
     let selected = session
         .target_directory()
         .is_some_and(|directory| directory.starts_with(&mounted.path));
-    let tone = if selected {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
-    };
+    let tone = tone_for(selected);
     sidebar_item(
-        status_label(
+        sidebar_status_label(
             IconSymbol::Link,
             mounted.label.clone(),
             mounted.location.uri.clone(),
@@ -309,37 +328,63 @@ fn unsaved_connection_item(
 /// 侧边栏主体（含滚动接线与拖宽手柄），由 picker_window_view 组进
 /// 顶层 row 的左段。宽度当次窗口有效，不持久化。
 pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, SessionMessage> {
-    let mut content = column![].spacing(2).padding([4, 8]);
+    let mut content = Column::new().spacing(SIDEBAR_ROW_SPACING).padding(Padding {
+        top: SIDEBAR_LIST_PADDING_TOP,
+        right: SIDEBAR_LIST_PADDING_X,
+        bottom: SIDEBAR_LIST_PADDING_BOTTOM,
+        left: SIDEBAR_LIST_PADDING_X,
+    });
+    let sidebar = session.sidebar();
 
-    // 位置：Home + 垃圾桶（与主程序 Places 块同序）。
-    for location in session
-        .sidebar()
+    // 位置 + 回收站（与主程序同序）。
+    for location in sidebar
         .locations
         .iter()
         .filter(|location| !location.kind.is_user_favorite())
     {
-        content = content.push(location_item(session, location, false));
+        content = content.push(location_item(session, location));
     }
     content = content.push(trash_item(session));
+    if session.offers_phone_receive() {
+        content = content.push(phone_receive_item(session));
+    }
 
-    // 收藏。
-    let favorites = session
-        .sidebar()
+    let favorites = sidebar
         .locations
         .iter()
         .filter(|location| location.kind.is_user_favorite())
         .collect::<Vec<_>>();
     if !favorites.is_empty() {
-        content = content.push(section_label("收藏夹"));
+        content = content.push(sidebar_section_label(tr!("Favorites")));
         for location in favorites {
-            content = content.push(location_item(session, location, true));
+            content = content.push(location_item(session, location));
+        }
+    }
+
+    if !sidebar.bennu_folders.is_empty() {
+        content = content.push(sidebar_section_label(tr!("Open in Bennu")));
+        for folder in &sidebar.bennu_folders {
+            content = content.push(bennu_folder_item(session, folder));
+        }
+    }
+
+    if !sidebar.smart_folders.is_empty() {
+        content = content.push(sidebar_section_label(tr!("Smart Folders")));
+        for query in &sidebar.smart_folders {
+            content = content.push(smart_folder_item(session, query));
+        }
+    }
+
+    if !sidebar.tags.is_empty() {
+        content = content.push(sidebar_section_label(tr!("Tags")));
+        for tag in &sidebar.tags {
+            content = content.push(tag_item(session, tag));
         }
     }
 
     // 网络：保存的连接，再是连着、但没保存的位置。
-    let sidebar = session.sidebar();
     if !sidebar.connections.is_empty() || !sidebar.unsaved_connections.is_empty() {
-        content = content.push(section_label("网络"));
+        content = content.push(sidebar_section_label(tr!("Network")));
         for connection in &sidebar.connections {
             content = content.push(connection_item(session, connection));
         }
@@ -348,17 +393,15 @@ pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, Session
         }
     }
 
-    // 设备。
-    if !session.sidebar().devices.is_empty() {
-        content = content.push(section_label("设备"));
-        for device in &session.sidebar().devices {
+    if !sidebar.devices.is_empty() {
+        content = content.push(sidebar_section_label(tr!("Devices")));
+        for device in &sidebar.devices {
             content = content.push(device_item(session, device));
         }
     }
 
-    // 失败提示（挂载失败等；下次成功操作清除）。样式与确认栏的
-    // 覆盖提示同源（bennu-theme error_notification_style）。
-    if let Some(notice) = session.sidebar().notice.clone() {
+    // 失败提示（挂载失败等；下次成功操作清除）。
+    if let Some(notice) = sidebar.notice.clone() {
         content = content.push(
             container(readable_label(notice))
                 .padding([4, 8])

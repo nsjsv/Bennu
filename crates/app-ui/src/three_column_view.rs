@@ -16,29 +16,29 @@ use crate::column_entry_bounds::track_column_entry_bounds;
 use crate::config::ViewDensityLevel;
 use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
-use crate::file_entry_presentation::SelectionRunPosition;
 use crate::file_entry_view::{
     entry_text_input_style, entry_thumbnail_or_icon, themed_icon, FileEntryIconDensity,
     FileEntryVisualState,
 };
 use crate::formatting::empty_location;
 use crate::input_blocking_space::input_blocking_space;
-use crate::keyed_rows::keyed_rows;
 use crate::model::{BrowserPaneId, ExpandedDirectoryStatus, Message, ScrollbarRegion};
 use crate::view::{column_browser_scroll_id, pane_blank_area, rename_field, rename_input_id};
-use crate::virtual_range::{
-    covered_offsets, initial_virtual_range, virtual_range_for_viewport, VirtualRange,
-};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{full_name_bubble, inline_text_field};
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::keyed_rows::keyed_rows;
+use bennu_theme::list_rows::SelectionRunPosition;
 use bennu_theme::measured_text::measured_middle_ellipsized_text_with_hint;
 use bennu_theme::scroll_report::report_scroll;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
+use bennu_theme::virtual_range::{
+    covered_offsets, initial_virtual_range, virtual_range_for_viewport, VirtualRange,
+};
 
 pub(crate) const COLUMN_RESIZE_DIVIDER_WIDTH: f32 = 5.0;
 const COLUMN_RESIZE_LINE_WIDTH: f32 = 1.0;
-const COLUMN_OVERSCAN_ROWS: usize = 16;
+use bennu_theme::column_geometry::COLUMN_OVERSCAN_ROWS;
 
 // 多栏条目几何的唯一实现在 bennu-theme（共享单源）；本文件只保留
 // app-ui 私有的图标密度附加字段与虚拟范围换算。常量原样再导出，
@@ -89,7 +89,7 @@ impl ColumnGeometry {
 
 pub(crate) fn column_initial_rows(window_height: f32, level: ViewDensityLevel) -> usize {
     let geometry = ColumnGeometry::for_level(level);
-    crate::virtual_range::initial_rows_for_height(
+    bennu_theme::virtual_range::initial_rows_for_height(
         window_height - geometry.entries_top_padding,
         geometry.entry_scroll_height,
         COLUMN_OVERSCAN_ROWS,

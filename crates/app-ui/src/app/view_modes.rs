@@ -13,7 +13,7 @@ use crate::model::{
     ListExpansionFollowSessionId, Message, ScrollbarRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
-use crate::virtual_range::vertical_scroll_delta_to_reveal;
+use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 const LIST_DIRECTORY_ANIMATION_STEP: f32 = 0.18;
 

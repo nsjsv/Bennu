@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use file_core::{Tag, AttributeAccessError, TagChangeReport, TagColor, TagEdit, TagName};
 use iced::Task;
 
+pub(crate) use file_search::find_query::tag_name_error_text;
+
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message};
 use crate::tags::next_color;
@@ -580,17 +582,6 @@ pub(crate) fn tag_access_error_text(error: &AttributeAccessError) -> String {
         AttributeAccessError::TooLarge => tr!("Too many tags for this file system"),
         AttributeAccessError::Missing => tr!("The item no longer exists"),
         AttributeAccessError::Other(detail) => detail.clone(),
-    }
-}
-
-pub(crate) fn tag_name_error_text(error: file_core::TagNameError) -> String {
-    match error {
-        file_core::TagNameError::Empty => tr!("Type a tag name"),
-        file_core::TagNameError::ContainsComma => tr!("A tag name can't contain a comma"),
-        file_core::TagNameError::ContainsControl => {
-            tr!("A tag name can't contain line breaks or control characters")
-        }
-        file_core::TagNameError::TooLong => tr!("This tag name is too long"),
     }
 }
 

@@ -13,7 +13,7 @@ use iced::widget::Column;
 use iced::{mouse, Element, Event, Length, Rectangle, Size, Vector};
 
 /// 一列行，每行带一个在整个列表里不变的键（行序号）。
-pub(crate) fn keyed_rows<'a, Message, Theme, Renderer>(
+pub fn keyed_rows<'a, Message, Theme, Renderer>(
     rows: impl IntoIterator<Item = (u64, Element<'a, Message, Theme, Renderer>)>,
 ) -> Element<'a, Message, Theme, Renderer>
 where

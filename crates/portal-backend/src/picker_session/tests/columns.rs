@@ -32,7 +32,7 @@ fn columns_session(kind: PickerKind) -> (PickerSession, oneshot::Receiver<Picker
         },
         "/req/columns".to_string(),
         base.keep(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     // 消息管线进多栏：与真实切换路径同源。
@@ -71,7 +71,7 @@ fn list_session(
         },
         "/req/columns".to_string(),
         base.keep(),
-        PickerViewMode::List,
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
     (session, receiver)
@@ -93,7 +93,10 @@ fn scan(session: &mut PickerSession, directory: &Path, names: &[(&str, FileKind)
         .collect();
     session.update(SessionMessage::ScanReady(Box::new(DirectoryScanResult {
         location: PickerLocation::Directory(directory.to_path_buf()),
-        outcome: Ok(DirectoryScanOutcome { entries }),
+        outcome: Ok(DirectoryScanOutcome {
+            entries,
+            ..Default::default()
+        }),
     })));
 }
 
@@ -126,12 +129,7 @@ fn open_adir_lane(session: &mut PickerSession) -> (PathBuf, PathBuf) {
         &root,
         &[("adir", FileKind::Directory), ("bdir", FileKind::Directory)],
     );
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     scan(
         session,
         &adir,
@@ -147,12 +145,7 @@ fn clicking_directory_appends_and_truncates_right_side() {
     let root = session.current_directory().unwrap().to_path_buf();
 
     // 点 adir → 栏链 [root, adir]，需要扫描。
-    let effect = session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    let effect = session.update(session.column_click(0, 0, false, false));
     assert!(matches!(effect, SessionEffect::ColumnScanAndReveal(path) if path == adir));
     assert_eq!(chain(&session), vec![root.clone(), adir.clone()]);
     scan(
@@ -162,34 +155,19 @@ fn clicking_directory_appends_and_truncates_right_side() {
     );
 
     // 点 adir 里的 deep → [root, adir, deep]。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 0, false, false));
     assert_eq!(
         chain(&session),
         vec![root.clone(), adir.clone(), deep.clone()]
     );
 
     // 点中间栏另一目录 bdir：右侧栏被替换 → [root, bdir]。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 1, false, false));
     assert_eq!(chain(&session), vec![root.clone(), bdir.clone()]);
 
     // 点文件 → 截断右侧（无右侧），焦点留在文件所在栏。
     scan(&mut session, &bdir, &[("x.txt", FileKind::File)]);
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 0, false, false));
     assert_eq!(chain(&session), vec![root, bdir]);
     assert_eq!(session.columns_focused(), 1);
 }
@@ -218,12 +196,7 @@ fn target_directory_and_selected_paths_come_from_columns() {
     assert_eq!(session.target_directory(), Some(adir.as_path()));
 
     // 点文件：选中集落文件所在栏，确认集 = 该栏选中。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 1, false, false));
     assert_eq!(session.selected_paths(), vec![adir.join("note.txt")]);
 }
 
@@ -236,19 +209,9 @@ fn confirmation_takes_rightmost_lane_with_selection() {
     });
     let (adir, _bdir, deep) = seeded_root(&mut session);
     // 点 adir（第 0 栏选中）→ 点 deep（第 1 栏选中，第 2 栏打开）。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     scan(&mut session, &adir, &[("deep", FileKind::Directory)]);
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 0, false, false));
     session.update(SessionMessage::ConfirmPressed);
     let crate::dbus_file_chooser::PickerResolution::Confirmed(payload) =
         receiver.try_recv().unwrap()
@@ -263,12 +226,7 @@ fn confirmation_takes_rightmost_lane_with_selection() {
 fn multi_selection_in_one_lane_confirms_as_a_set() {
     let (mut session, mut receiver) = open_file_session(true);
     let (adir, _bdir, _deep) = seeded_root(&mut session);
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     // 第 1 栏 Ctrl 多选两个文件。
     let second_file = adir.join("pic.png");
     scan(
@@ -280,18 +238,8 @@ fn multi_selection_in_one_lane_confirms_as_a_set() {
             ("pic.png", FileKind::File),
         ],
     );
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 2,
-        ctrl: true,
-        shift: false,
-    });
+    session.update(session.column_click(1, 1, false, false));
+    session.update(session.column_click(1, 2, true, false));
     session.update(SessionMessage::ConfirmPressed);
     let crate::dbus_file_chooser::PickerResolution::Confirmed(payload) =
         receiver.try_recv().unwrap()
@@ -318,30 +266,15 @@ fn multi_selection_is_confined_within_one_lane() {
             ("sub", FileKind::Directory),
         ],
     );
-    // 点 sub（打开子栏）→ 点 c.txt（第 1 栏选中）→ 回第 0 栏点 a.txt。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 2,
-        ctrl: false,
-        shift: false,
-    });
+    // 点 sub（文件夹排在前面，第 0 行，打开子栏）→ 点 c.txt（第 1 栏选中）→ 回第 0 栏点 a.txt。
+    session.update(session.column_click(0, 0, false, false));
     scan(
         &mut session,
         &root.join("sub"),
         &[("c.txt", FileKind::File)],
     );
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 0, false, false));
+    session.update(session.column_click(0, 1, false, false));
     // 点击第 0 栏文件截断了第 1 栏，选中集 = 第 0 栏的 a.txt。
     assert_eq!(session.selected_paths(), vec![root.join("a.txt")]);
 }
@@ -354,12 +287,7 @@ fn save_file_saves_into_focused_lane_directory() {
     let root = session.current_directory().unwrap().to_path_buf();
     let adir = root.join("adir");
     scan(&mut session, &root, &[("adir", FileKind::Directory)]);
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     // 焦点在第 1 栏（点击目录后进入）：保存路径 = 第 1 栏目录 + 名字。
     assert_eq!(session.columns_focused(), 1);
     session.update(SessionMessage::ConfirmPressed);
@@ -376,19 +304,9 @@ fn navigation_resets_chain_to_single_lane() {
     let (mut session, _rx) = open_file_session(false);
     let (adir, bdir, _deep) = seeded_root(&mut session);
     let root = session.current_directory().unwrap().to_path_buf();
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     scan(&mut session, &adir, &[("deep", FileKind::Directory)]);
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 0, false, false));
     assert_eq!(chain(&session).len(), 3);
 
     // 面包屑导航（历史导航/侧边栏/地址栏同一 enter_directory 收口）。
@@ -416,40 +334,22 @@ fn view_switch_hands_over_selection_and_directory_both_ways() {
         ],
     );
 
-    // 列表多选根级条目 → 进多栏：选中承接为第 0 栏选中。
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
-    session.update(SessionMessage::EntryClicked {
-        index: 1,
-        ctrl: true,
-        shift: false,
-    });
+    // 列表多选根级条目（sub 排在前面，两个文件是第 1、2 行）→ 进多栏：选中承接为第 0 栏选中。
+    session.update(session.entry_click(1, false, false));
+    session.update(session.entry_click(2, true, false));
     session.update(SessionMessage::ViewModeSelected {
         mode: PickerViewMode::Columns,
     });
     assert_eq!(session.selected_paths().len(), 2);
 
     // 多栏里点进 sub 选中 c.txt → 回列表：目录 = 焦点栏目录，选中承接。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 2,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     scan(
         &mut session,
         &root.join("sub"),
         &[("c.txt", FileKind::File)],
     );
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 0, false, false));
     session.update(SessionMessage::ViewModeSelected {
         mode: PickerViewMode::List,
     });
@@ -472,17 +372,15 @@ fn entering_columns_with_single_directory_selection_opens_child_lane() {
         &root,
         &[("sub", FileKind::Directory), ("f.txt", FileKind::File)],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.entry_click(0, false, false));
     session.update(SessionMessage::ViewModeSelected {
         mode: PickerViewMode::Columns,
     });
     assert_eq!(chain(&session), vec![root.clone(), root.join("sub")]);
-    // 确认集仍指向被进入的目录（新栏无选中）。
-    assert_eq!(session.selected_paths(), vec![root.join("sub")]);
+    // 焦点进了子栏，那里什么都没选：确认的是焦点栏，也就是被进入的 sub。
+    assert!(session.selected_paths().is_empty());
+    assert_eq!(session.target_directory(), Some(root.join("sub").as_path()));
+    assert!(session.can_confirm());
 }
 
 #[test]
@@ -495,11 +393,7 @@ fn entering_columns_with_file_selection_keeps_single_lane() {
         &root,
         &[("sub", FileKind::Directory), ("f.txt", FileKind::File)],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.entry_click(1, false, false));
     session.update(SessionMessage::ViewModeSelected {
         mode: PickerViewMode::Columns,
     });
@@ -515,19 +409,34 @@ fn arrow_keys_move_within_lane_and_cross_lanes_without_crossing_bounds() {
 
     // ↓：首次键盘移动落在第 0 行（adir，文件模式不可选，仅光标）；
     // 边界：继续 ↓ 不越界。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.columns_cursor(0), Some(0));
-    session.update(SessionMessage::ListCursorMoved { delta: -5 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: -5,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.columns_cursor(0), Some(0));
 
-    // →：进入光标目录（新栏首项光标）。
+    // →：进入光标目录；新栏还在读，列出来后光标落到首项。
     session.update(SessionMessage::ColumnsForwardRequested);
     assert_eq!(chain(&session), vec![root.clone(), adir.clone()]);
     assert_eq!(session.columns_focused(), 1);
+    assert_eq!(session.columns_cursor(1), None);
+    scan(
+        &mut session,
+        &adir,
+        &[("deep", FileKind::Directory), ("note.txt", FileKind::File)],
+    );
     assert_eq!(session.columns_cursor(1), Some(0));
 
     // 第 1 栏 ↓ 后 ←：回到父栏光标落在打开本栏的 adir 上。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     session.update(SessionMessage::ColumnsBackwardRequested);
     assert_eq!(session.columns_focused(), 0);
     assert_eq!(session.columns_cursor(0), Some(0));
@@ -542,8 +451,14 @@ fn enter_key_activates_directory_cursor_and_otherwise_confirms() {
     let (mut session, mut receiver) = open_file_session(false);
     let (adir, _deep) = open_adir_lane(&mut session);
     // 焦点栏光标在文件行 → Enter 确认该选中。
-    session.update(SessionMessage::ListCursorMoved { delta: -1 });
-    session.update(SessionMessage::ListCursorJumped { to_end: true });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: -1,
+        gesture: SelectionGesture::Replace,
+    });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
     session.update(SessionMessage::ConfirmPressed);
     match receiver.try_recv().unwrap() {
         crate::dbus_file_chooser::PickerResolution::Confirmed(payload) => {
@@ -581,12 +496,7 @@ fn select_all_covers_focused_lane_only() {
 fn preview_target_is_focused_lane_anchor_entry() {
     let (mut session, _rx) = open_file_session(false);
     let (adir, _deep) = open_adir_lane(&mut session);
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(1, 1, false, false));
     assert_eq!(
         session
             .preview_target_entry()
@@ -638,12 +548,7 @@ fn emphasis_only_lives_in_focused_lane() {
     let (mut session, _rx) = open_file_session(false);
     let (adir, _bdir, _deep) = seeded_root(&mut session);
 
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     scan(&mut session, &adir, &[("deep", FileKind::Directory)]);
 
     // 点击把焦点推进到子栏（lane1）；cursor 留在 lane0 但 lane0 已非
@@ -661,27 +566,14 @@ fn lane_click_clears_other_lanes_selection() {
     let (adir, _bdir, _deep) = seeded_root(&mut session);
 
     // lane0 点 adir 开子栏；回填后 lane1 选中 note.txt。
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.column_click(0, 0, false, false));
     scan(
         &mut session,
         &adir,
         &[("deep", FileKind::Directory), ("note.txt", FileKind::File)],
     );
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 1,
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
-    assert_eq!(
-        session.columns_rightmost_selection_paths(),
-        &[adir.join("note.txt")]
-    );
+    session.update(session.column_click(1, 1, false, false));
+    assert_eq!(session.selected_paths(), &[adir.join("note.txt")]);
 
     // 点回 lane0 的 bdir：lane1 选中熄灭；文件模式下 bdir 不可选，
     // 选中集整体为空（目录导航不等于选中）。
@@ -691,11 +583,6 @@ fn lane_click_clears_other_lanes_selection() {
         &root,
         &[("adir", FileKind::Directory), ("bdir", FileKind::Directory)],
     );
-    session.update(SessionMessage::ColumnEntryClicked {
-        lane: 0,
-        index: 1,
-        ctrl: false,
-        shift: false,
-    });
-    assert!(session.columns_rightmost_selection_paths().is_empty());
+    session.update(session.column_click(0, 1, false, false));
+    assert!(session.selected_paths().is_empty());
 }

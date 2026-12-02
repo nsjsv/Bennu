@@ -16,10 +16,48 @@ pub(crate) enum SessionEffect {
     NavigateLocation(PickerLocation),
     /// 列表展开行扫描：结果按路径回填到展开节点，不触发面包屑滚尾。
     ScanDirectory(PathBuf),
+    /// 重读这些位置（文件夹有变化、F5）：只扫描，不滚面包屑、不清列表。
+    Rescan(Vec<PickerLocation>),
     /// 用户确认，携带选中路径。
     Confirmed(Vec<PathBuf>),
     /// 用户取消（Esc / 取消按钮）。
     Dismissed,
+    /// 确认前先处理这些文件（转成调用方要的格式、去掉照片的拍摄地点）：main 层逐个处理，回信
+    /// `ConversionProgressed` / `ConversionFinished`。
+    PrepareFiles(Vec<crate::picker_session::conversion::PendingPreparation>),
+    /// 转换中按了取消：停掉在跑的转换（窗口不关）。
+    CancelConversion,
+    /// 搜索框打字：等 120ms 没再打字（回信 `SearchInputStabilized`）再搜。
+    StabilizeSearchInput {
+        generation: u64,
+    },
+    /// Ctrl+F：聚焦搜索框并全选。
+    FocusSearchInput,
+    /// 右键菜单「复制路径」：放进剪贴板。
+    CopyText(String),
+    /// 改名小框打开了：聚焦名字框并选中主名。
+    FocusRenameInput,
+    /// 把这个条目改成这个名字：回信 `EntryRenamed`。
+    RenameEntry {
+        path: PathBuf,
+        name: std::ffi::OsString,
+    },
+    /// 移到回收站：回信 `EntriesTrashed`。
+    TrashEntries(Vec<PathBuf>),
+    /// Ctrl+V：读剪贴板，回信 `ClipboardRead`。
+    ReadClipboard,
+    /// 把粘贴的图片存到 `path`（重名续编号）：回信 `PastedImageSaved`。
+    SavePastedImage {
+        path: PathBuf,
+        bytes: std::sync::Arc<[u8]>,
+    },
+    /// 开「通过链接接收」的服务，进展回信 `PhoneReceive(Updated)`；`StopPhoneReceive` 停它。
+    StartPhoneReceive,
+    StopPhoneReceive,
+    /// 新建文件夹的起名框打开了：聚焦名字框并全选。
+    FocusNewFolderName,
+    /// 在磁盘上建这个文件夹：回信 `NewFolderCreated`。
+    CreateFolder(PathBuf),
     /// 窗口打开时一次性读取侧边栏数据（位置/收藏/设备/网络连接），
     /// 与每窗重解析主题同模式；回信 `SidebarDataLoaded`。
     LoadSidebarData,

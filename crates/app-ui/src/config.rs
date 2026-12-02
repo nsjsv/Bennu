@@ -461,23 +461,6 @@ pub(crate) struct FavoriteTransferDevice {
     pub(crate) added_at: String,
 }
 
-/// 本机默认对外设备名:hostname。gethostname 是 POSIX 标准接口,
-/// 失败回退固定名,不影响发现流程。
-pub(crate) fn default_transfer_device_alias() -> String {
-    let mut buffer = [0u8; 256];
-    // SAFETY: buffer 长度充足,且 gethostname 保证以 NUL 结尾或截断。
-    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    if result == 0 {
-        if let Ok(name) = std::ffi::CStr::from_bytes_until_nul(&buffer) {
-            let name = name.to_string_lossy().trim().to_owned();
-            if !name.is_empty() {
-                return name;
-            }
-        }
-    }
-    "Bennu".to_owned()
-}
-
 pub(crate) fn default_state_database_path() -> PathBuf {
     file_core::app_dirs::app_data_dir().join(STATE_DATABASE_FILE_NAME)
 }

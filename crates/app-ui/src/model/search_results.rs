@@ -2,11 +2,9 @@
 //! 文件处理），条目装不下的摘要与高亮记在搜索状态的详情里，两边在这里一起变。
 
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
 use file_operations::{path_after_completed_migrations, CompletedPathMigration};
-use file_search::{SearchFileKind, SearchHit, SearchQuery, SearchResultBatch};
+use file_search::{SearchHit, SearchQuery, SearchResultBatch};
 use tokio_util::sync::CancellationToken;
 
 use super::browser_panes::BrowserTab;
@@ -195,7 +193,10 @@ impl BrowserTab {
         let Some(search) = self.location.search_mut() else {
             return;
         };
-        let entries = hits.iter().map(entry_from_hit).collect::<Vec<_>>();
+        let entries = hits
+            .iter()
+            .map(SearchHit::directory_entry)
+            .collect::<Vec<_>>();
         let display_names = entries
             .iter()
             .map(|entry| entry.name().to_string_lossy().into_owned())
@@ -219,44 +220,6 @@ impl BrowserTab {
         }
         self.directory_collection_phase = DirectoryCollectionPhase::Ready;
         self.retain_direct_entry_selection();
-    }
-}
-
-/// 一条命中当作普通条目：大小、时间、标签来自索引；属主、权限索引里没有，标为拿不到。
-fn entry_from_hit(hit: &SearchHit) -> DirectoryEntry {
-    let kind = match hit.kind {
-        SearchFileKind::Directory => FileKind::Directory,
-        SearchFileKind::File => FileKind::File,
-        SearchFileKind::Symlink => FileKind::Symlink,
-        SearchFileKind::Other => FileKind::Other,
-    };
-    let is_hidden = hit
-        .path
-        .file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-    DirectoryEntry::new(
-        hit.path.clone(),
-        kind,
-        EntryMetadata {
-            filesystem_availability: DirectoryMetadataAvailability::Complete,
-            identity_names_availability: DirectoryMetadataAvailability::Unavailable,
-            len: hit.size,
-            modified: hit.modified_ms.map(system_time_from_ms),
-            accessed: hit.accessed_ms.map(system_time_from_ms),
-            created: hit.created_ms.map(system_time_from_ms),
-            ..EntryMetadata::default()
-        },
-        is_hidden,
-        kind == FileKind::Symlink,
-        false,
-    )
-    .with_tags(hit.tags.clone())
-}
-
-fn system_time_from_ms(milliseconds: i64) -> SystemTime {
-    match u64::try_from(milliseconds) {
-        Ok(after) => UNIX_EPOCH + Duration::from_millis(after),
-        Err(_) => UNIX_EPOCH - Duration::from_millis(milliseconds.unsigned_abs()),
     }
 }
 

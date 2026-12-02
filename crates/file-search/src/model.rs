@@ -120,7 +120,7 @@ pub struct SearchFilters {
 }
 
 /// 按标签筛：名字不分大小写；没写颜色时哪种颜色都算（`标签:工作`），写了就要同色（侧栏点的那一个）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TagFilter {
     pub name: String,

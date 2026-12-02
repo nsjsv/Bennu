@@ -1,15 +1,15 @@
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct VirtualRange {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) before_height: f32,
-    pub(crate) after_height: f32,
+pub struct VirtualRange {
+    pub start: usize,
+    pub end: usize,
+    pub before_height: f32,
+    pub after_height: f32,
 }
 
 impl VirtualRange {
-    pub(crate) fn empty() -> Self {
+    pub fn empty() -> Self {
         Self {
             start: 0,
             end: 0,
@@ -19,7 +19,7 @@ impl VirtualRange {
     }
 }
 
-pub(crate) fn virtual_range_for_viewport(
+pub fn virtual_range_for_viewport(
     total_rows: usize,
     row_height: f32,
     offset_y: f32,
@@ -42,7 +42,7 @@ pub(crate) fn virtual_range_for_viewport(
     heights_for_range(total_rows, row_height, start, end)
 }
 
-pub(crate) fn vertical_scroll_delta_to_reveal(
+pub fn vertical_scroll_delta_to_reveal(
     viewport_offset: f32,
     viewport_height: f32,
     item_offset: f32,
@@ -66,7 +66,7 @@ pub(crate) fn vertical_scroll_delta_to_reveal(
     }
 }
 
-pub(crate) fn initial_virtual_range(
+pub fn initial_virtual_range(
     total_rows: usize,
     row_height: f32,
     initial_rows: usize,
@@ -80,7 +80,7 @@ pub(crate) fn initial_virtual_range(
 // 初始虚拟窗口行数必须由真实视口高度上界推导。固定行数常数在内容
 // 恰好不溢出视口时（无滚动事件记录 viewport）会永久遮蔽折叠线以下
 // 的行，且无法通过滚动自愈。
-pub(crate) fn initial_rows_for_height(height: f32, row_height: f32, overscan_rows: usize) -> usize {
+pub fn initial_rows_for_height(height: f32, row_height: f32, overscan_rows: usize) -> usize {
     if row_height <= f32::EPSILON {
         return overscan_rows;
     }
@@ -99,7 +99,7 @@ fn heights_for_range(total_rows: usize, row_height: f32, start: usize, end: usiz
 /// 滚动区偏移里应用不用知道的范围（交给 `report_scroll`）：按偏移 `offset` 排内容时视口上下各多排了
 /// `overscan`，挪出多排的一半之前，排好的内容仍盖得住视口、还多出一半。没排的部分是零的那一头
 /// （顶到内容头/尾）不设限。
-pub(crate) fn covered_offsets(
+pub fn covered_offsets(
     offset: f32,
     overscan: f32,
     unrendered_above: f32,
@@ -120,7 +120,7 @@ pub(crate) fn covered_offsets(
 }
 
 /// 两个「不用知道」的范围都满足时才不用知道。
-pub(crate) fn both_quiet(a: Range<f32>, b: Range<f32>) -> Range<f32> {
+pub fn both_quiet(a: Range<f32>, b: Range<f32>) -> Range<f32> {
     a.start.max(b.start)..a.end.min(b.end)
 }
 

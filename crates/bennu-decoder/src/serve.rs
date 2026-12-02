@@ -200,6 +200,8 @@ enum RequestError {
     Sqlite(#[from] SqliteError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Location(#[from] conversion::LocationNotRemoved),
 }
 
 fn answer(
@@ -291,6 +293,9 @@ fn answer(
         Request::PhotoMetadata => {
             Answer::plain(Reply::PhotoMetadata(conversion::photo_metadata(source)))
         }
+        Request::ExifWithoutLocation => Answer::plain(Reply::ExifWithoutLocation(
+            conversion::exif_without_location(source)?,
+        )),
         other => Answer::plain(Reply::Failed(format!("unsupported request {other:?}"))),
     })
 }

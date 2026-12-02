@@ -7,9 +7,9 @@
 use std::path::Path;
 
 use bennu_theme::icon_grid_geometry::{self, IconGridDirection};
-use file_core::entry::{DirectoryEntry, FileKind};
+use file_core::entry::FileKind;
 
-use super::expansion::{LIST_ROW_HEIGHT, LIST_ROW_STRIDE};
+use super::expansion::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT, LIST_ROW_STRIDE};
 use super::scrollbar::{ScrollbarViewport, SessionScrollRegion};
 use super::thumbnails::VISIBLE_MARGIN_ROWS;
 use super::{DirectoryListing, PickerSession, SessionEffect};
@@ -19,7 +19,7 @@ use crate::picker_session::PickerLocation;
 pub(crate) const ICON_GRID_EDGE: u32 = 96;
 /// 列表行内缩略图请求档位：与主软件 normal 桶同 key 布局（多栏栏内
 /// 小缩略图同档）。
-pub(super) const LIST_THUMBNAIL_EDGE: u32 = 128;
+pub(super) const LIST_THUMBNAIL_EDGE: u32 = 96;
 /// 列表视口宽度未测量（首帧探针未回）时的列数估算基准：窗口默认宽。
 const FALLBACK_VIEWPORT_WIDTH: f32 = 820.0;
 
@@ -66,7 +66,10 @@ impl PickerSession {
 
     fn view_mode_when_chosen(&self, chosen: PickerViewMode) -> PickerViewMode {
         match (&self.location, chosen) {
-            (PickerLocation::Trash, PickerViewMode::Columns) => PickerViewMode::List,
+            // 回收站、搜索结果不是一棵目录树，没有栏可分。
+            (PickerLocation::Trash | PickerLocation::Search(_), PickerViewMode::Columns) => {
+                PickerViewMode::List
+            }
             (_, chosen) => chosen,
         }
     }
@@ -80,38 +83,9 @@ impl PickerSession {
         }
     }
 
-    /// 确认集唯一读取口：列表/大图 = 选中行路径；多栏 = 最右有选中
-    /// 项那一栏的选中路径（多选时为该栏选中集）。
-    pub(crate) fn selected_paths(&self) -> Vec<std::path::PathBuf> {
-        if self.view_mode() == PickerViewMode::Columns {
-            return self.columns_rightmost_selection_paths();
-        }
-        self.selection
-            .iter()
-            .filter_map(|&index| self.rows.get(index))
-            .map(|row| row.entry.path().to_path_buf())
-            .collect()
-    }
-
-    /// 空格预览目标条目唯一读取口：列表/大图 = 主选中行；多栏 = 焦
-    /// 点栏锚点条目（preview_host 经此取目标，禁止自读行模型）。
-    pub(crate) fn preview_target_entry(&self) -> Option<&DirectoryEntry> {
-        if self.view_mode() == PickerViewMode::Columns {
-            let lane = self.columns.focused();
-            let index = self
-                .columns_anchor(lane)
-                .or_else(|| self.columns_selection(lane).first().copied())?;
-            return self.column_entry(lane, index);
-        }
-        self.rows.get(self.selection_anchor?).map(|row| &row.entry)
-    }
-
-    /// 视图切换（design §2，与主软件 view-switch 契约对齐的精简版）：
-    /// 选中集一律按路径承接（多栏离开时取焦点栏选中集；否则根级选
-    /// 中，深层丢弃）；离开多栏时目录 = 焦点栏目录、其扫描内容上移
-    /// 为根列表；进入多栏时栏链 = [当前目录]（单选目录追加子栏）；
-    /// 展开/悬停/type-ahead 作废；List/Icons 的主选中项在新几何的探
-    /// 针回信后揭示。
+    /// 视图切换：选中按路径原样带过去（新视图里不存在的自然丢掉）；离开多栏时目录 = 焦点栏目录、
+    /// 它的扫描内容上移为根列表；进入多栏时栏链 = [当前目录]，只选中一个文件夹时追加它的子栏；
+    /// 展开、悬停、type-ahead 作废；列表与大图的主选中项等新几何的探针回信后再揭示。
     pub(crate) fn select_view_mode(&mut self, mode: PickerViewMode) -> SessionEffect {
         if mode == self.chosen_view_mode {
             return SessionEffect::None;
@@ -122,85 +96,48 @@ impl PickerSession {
             self.chosen_view_mode = mode;
             return SessionEffect::None;
         }
-        let from_columns = self.view_mode() == PickerViewMode::Columns;
-        // 选中按路径快照（行索引随行集重建位移，路径才跨模式稳定）。
-        let carried_paths: Vec<std::path::PathBuf> = if from_columns {
-            self.columns_focused_selection_paths()
-        } else {
-            self.selection
-                .iter()
-                .filter_map(|&index| self.rows.get(index))
-                .filter(|row| row.depth == 0)
-                .map(|row| row.entry.path().to_path_buf())
-                .collect()
-        };
-        if from_columns {
-            // 离开多栏：目录 = 焦点栏目录；焦点栏扫描内容上移为根列表
-            // （扫描在途时保持 Pending，回信按新目录回填根列表）。
+        if self.view_mode() == PickerViewMode::Columns {
             let focused = self.columns.focused_directory().to_path_buf();
             if self.current_directory() != Some(focused.as_path()) {
+                // 焦点栏扫描内容上移为根列表（还在扫时保持 Pending，回信按新目录回填）。
                 self.listing = self
                     .expansions
                     .remove(&focused)
                     .map(|state| state.listing)
                     .unwrap_or(DirectoryListing::Pending);
                 self.location = PickerLocation::Directory(focused);
-                // 列表视口缓存对新目录是新几何，失效等探针回信。
                 self.scroll_viewports.remove(&SessionScrollRegion::List);
             }
         }
         self.expansions.clear();
-        self.refresh_rows();
         self.chosen_view_mode = mode;
-        if shown_mode == PickerViewMode::Columns {
-            return self.begin_columns_chain(carried_paths);
-        }
-        // 目标 List/Icons：路径映射回新行集合（深层行不存在的自然丢弃）。
-        self.selection = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| carried_paths.iter().any(|path| path == row.entry.path()))
-            .map(|(index, _)| index)
-            .collect();
-        self.selection_anchor = self.selection.first().copied();
-        self.hovered_index = None;
+        self.hovered = None;
         self.keyboard_nav.reset();
-        // 此刻视口缓存（offset/content_height）仍是旧视图几何，按它钳位
-        // 会把揭示落点算错：只记下目标，等下面的探针回信再滚动。
-        self.pending_view_switch_reveal = self
-            .selection
-            .first()
-            .map(|&index| self.rows[index].entry.path().to_path_buf());
-        // 行几何随模式整体更换：核实滚动条溢出并刷新视口缓存（探针
-        // 回信按新几何重算缩略图可见区间并完成主选中项揭示）。
+        if shown_mode == PickerViewMode::Columns {
+            self.pending_view_switch_reveal = None;
+            return self.begin_columns_chain();
+        }
+        self.refresh_rows();
+        // 此刻视口缓存仍是旧视图的几何，按它钳位会算错落点：只记下目标，等探针回信再滚动。
+        self.pending_view_switch_reveal = self.selected_paths().into_iter().next();
         SessionEffect::VerifyScrollbarLayout
     }
 
-    /// 进入多栏：栏链 = [当前目录]，承接的选中路径映射为第 0 栏选中；
-    /// 承接集为单个目录时追加其子栏（扫描随打开效果发起）。
-    fn begin_columns_chain(&mut self, carried_paths: Vec<std::path::PathBuf>) -> SessionEffect {
+    /// 进入多栏：栏链 = [当前目录]；只选中了一个文件夹时追加它的子栏（扫描随打开效果发起）。
+    fn begin_columns_chain(&mut self) -> SessionEffect {
         // 只有目录会显示成多栏（见 `view_mode()`）。
         let Some(root) = self.current_directory().map(Path::to_path_buf) else {
             return SessionEffect::None;
         };
         self.columns.reset(root);
-        self.hovered_index = None;
-        self.keyboard_nav.reset();
-        // 列表几何的揭示不再适用：多栏由栏探针回信重新校准视口。
-        self.pending_view_switch_reveal = None;
-        let selection: Vec<usize> = carried_paths
-            .iter()
-            .filter_map(|path| self.column_entries_iter(0).position(|e| e.path() == path))
-            .collect();
-        let anchor = selection.first().copied();
-        self.columns.set_selection(0, selection, anchor);
-        if let (true, Some(anchor)) = (carried_paths.len() == 1, anchor) {
-            if let Some(entry) = self.column_entry(0, anchor) {
-                if entry.kind() == FileKind::Directory {
-                    let directory = entry.path().to_path_buf();
-                    return self.columns_open_child(0, directory);
-                }
+        self.refresh_rows();
+        let selected = self.selected_paths();
+        if let [only] = selected.as_slice() {
+            let opens_child = self
+                .column_entries_iter(0)
+                .any(|entry| entry.path() == only && entry.kind() == FileKind::Directory);
+            if opens_child {
+                return self.columns_open_child(0, only.clone());
             }
         }
         SessionEffect::VerifyScrollbarLayout
@@ -211,11 +148,22 @@ impl PickerSession {
     /// 返回需要执行的绝对滚动偏移（已可见则 None）。
     pub(crate) fn complete_view_switch_reveal(&mut self) -> Option<f32> {
         let path = self.pending_view_switch_reveal.take()?;
-        let index = self.rows.iter().position(|row| row.entry.path() == path)?;
-        match self.reveal_cursor_on(index) {
+        match self.reveal_cursor_on(&path) {
             SessionEffect::ScrollListTo { offset_y } => Some(offset_y),
             _ => None,
         }
+    }
+
+    /// 翻页步长（条目数）：列表与大图按主滚动区一屏，多栏按焦点栏一屏；视口还没量到时按固定条数。
+    pub(super) fn page_step_entries_or_fallback(&self) -> isize {
+        match self.view_mode() {
+            PickerViewMode::Columns => self.columns_page_rows(),
+            PickerViewMode::List | PickerViewMode::Icons => self
+                .scrollbar_viewport_for(&SessionScrollRegion::List)
+                .map(|viewport| self.page_step_entries(viewport.viewport_height))
+                .unwrap_or(super::keyboard_nav::PAGE_FALLBACK_ROWS),
+        }
+        .max(1)
     }
 
     /// 大图网格列数：视口宽（探针缓存）不足时按窗口默认宽估算。
@@ -231,15 +179,16 @@ impl PickerSession {
         }
     }
 
-    /// 当前视图的纵向步长（滚动偏移 ↔ 行号换算与翻页共用）。
+    /// 当前视图的纵向步长（翻页、缩略图余量用）：列表里行高不一时取最高的一行。
     pub(super) fn view_stride(&self) -> f32 {
         match self.view_mode() {
             PickerViewMode::Icons => icon_grid_geometry::row_height(ICON_GRID_EDGE),
-            PickerViewMode::List | PickerViewMode::Columns => LIST_ROW_STRIDE,
+            PickerViewMode::List => self.tallest_list_row(),
+            PickerViewMode::Columns => LIST_ROW_STRIDE,
         }
     }
 
-    /// 键盘光标条目的纵向矩形（滚动揭示用）：列表 = 行×步长；大图 =
+    /// 键盘光标条目的纵向矩形（滚动揭示用）：列表 = 前面各行高之和；大图 =
     /// 所在网格行（含内容顶 padding）×网格行高 + tile 视觉高。
     pub(crate) fn cursor_row_span(&self, index: usize) -> (f32, f32) {
         match self.view_mode() {
@@ -250,9 +199,14 @@ impl PickerSession {
                     + row as f32 * icon_grid_geometry::row_height(ICON_GRID_EDGE);
                 (top, icon_grid_geometry::tile_visual_height(ICON_GRID_EDGE))
             }
-            PickerViewMode::List | PickerViewMode::Columns => {
-                (index as f32 * LIST_ROW_STRIDE, LIST_ROW_HEIGHT)
-            }
+            PickerViewMode::List => (
+                LIST_HEADER_HEIGHT + self.list_row_top(index),
+                self.list_row_height(index),
+            ),
+            PickerViewMode::Columns => (
+                LIST_HEADER_HEIGHT + index as f32 * LIST_ROW_STRIDE,
+                LIST_ROW_HEIGHT,
+            ),
         }
     }
 
@@ -283,8 +237,8 @@ impl PickerSession {
         }
     }
 
-    /// 可见条目索引区间与缩略图请求档位（缩略图调度用）：列表按行
-    /// 步长换算；大图按网格行高×列数换算并请求大边长。
+    /// 可见条目索引区间与缩略图请求档位（缩略图调度用）：列表按各行实际高度找，上下余量按最高的
+    /// 行算；大图按网格行高×列数换算并请求大边长。
     pub(crate) fn visible_thumbnail_window(
         &self,
         viewport: &ScrollbarViewport,
@@ -292,12 +246,19 @@ impl PickerSession {
         if self.rows.is_empty() {
             return None;
         }
+        if self.view_mode() == PickerViewMode::List {
+            let margin = VISIBLE_MARGIN_ROWS as f32 * self.view_stride();
+            let top = viewport.offset_y - LIST_HEADER_HEIGHT;
+            let rows =
+                self.list_rows_between(top - margin, top + viewport.viewport_height + margin);
+            return (!rows.is_empty()).then(|| (rows.start, rows.end - 1, LIST_THUMBNAIL_EDGE));
+        }
         let columns = self.entries_per_row().max(1);
         let stride = self.view_stride();
-        // 大图内容有顶部 padding（列表行从 0 开始）：换算同一口径。
+        // 大图内容有顶部 padding，栏里的行从表头下面开始：换算同一口径。
         let top_offset = match self.view_mode() {
             PickerViewMode::Icons => icon_grid_geometry::ICON_GRID_CONTENT_PADDING,
-            PickerViewMode::List | PickerViewMode::Columns => 0.0,
+            PickerViewMode::List | PickerViewMode::Columns => LIST_HEADER_HEIGHT,
         };
         let row_count = self.rows.len().div_ceil(columns);
         let first_row = (((viewport.offset_y - top_offset) / stride).floor() as isize)
@@ -361,7 +322,9 @@ mod tests {
             },
             "/req/view-mode".to_string(),
             base.keep(),
-            PickerViewMode::List,
+            crate::picker_session::DisplayChoices::viewing(
+                crate::picker_session::PickerViewMode::List,
+            ),
             reply,
         );
         let entries = names
@@ -379,7 +342,10 @@ mod tests {
             .collect();
         session.apply_scan(DirectoryScanResult {
             location: session.location().clone(),
-            outcome: Ok(DirectoryScanOutcome { entries }),
+            outcome: Ok(DirectoryScanOutcome {
+                entries,
+                ..Default::default()
+            }),
         });
         session
     }
@@ -434,7 +400,7 @@ mod tests {
             ("kept.txt", FileKind::File),
         ]);
         // 展开第一行后同时选中深层子条目与根级条目。
-        session.update(SessionMessage::EntryExpandToggled { index: 0 });
+        session.update(session.expand_toggle(0));
         session.apply_scan(DirectoryScanResult {
             location: PickerLocation::Directory(
                 session.current_directory().unwrap().join("branch"),
@@ -448,20 +414,13 @@ mod tests {
                     false,
                     false,
                 )],
+                ..Default::default()
             }),
         });
         assert!(session.rows().len() > 3);
         // 行序：branch(0)、branch/deep.txt(1)、deep.txt(2)、kept.txt(3)。
-        session.update(SessionMessage::EntryClicked {
-            index: 1,
-            ctrl: false,
-            shift: false,
-        });
-        session.update(SessionMessage::EntryClicked {
-            index: 3,
-            ctrl: true,
-            shift: false,
-        });
+        session.update(session.entry_click(1, false, false));
+        session.update(session.entry_click(3, true, false));
         assert_eq!(session.selected_paths().len(), 2);
         let deep_path = session.current_directory().unwrap().join("branch/deep.txt");
 
@@ -486,16 +445,8 @@ mod tests {
             ("b.txt", FileKind::File),
             ("c.txt", FileKind::File),
         ]);
-        session.update(SessionMessage::EntryClicked {
-            index: 0,
-            ctrl: false,
-            shift: false,
-        });
-        session.update(SessionMessage::EntryClicked {
-            index: 2,
-            ctrl: true,
-            shift: false,
-        });
+        session.update(session.entry_click(0, false, false));
+        session.update(session.entry_click(2, true, false));
 
         session.update(SessionMessage::ViewModeSelected {
             mode: PickerViewMode::Icons,
@@ -533,11 +484,7 @@ mod tests {
             .map(|name| (name.as_str(), FileKind::File))
             .collect();
         let mut session = session_with_entries(&files);
-        session.update(SessionMessage::EntryClicked {
-            index: 59,
-            ctrl: false,
-            shift: false,
-        });
+        session.update(session.entry_click(59, false, false));
         session.update(SessionMessage::ViewModeSelected {
             mode: PickerViewMode::Icons,
         });
@@ -572,11 +519,7 @@ mod tests {
     #[test]
     fn switching_to_same_mode_is_a_no_op() {
         let mut session = session_with_entries(&[("a.txt", FileKind::File)]);
-        session.update(SessionMessage::EntryClicked {
-            index: 0,
-            ctrl: false,
-            shift: false,
-        });
+        session.update(session.entry_click(0, false, false));
         let effect = session.update(SessionMessage::ViewModeSelected {
             mode: PickerViewMode::List,
         });
@@ -670,11 +613,7 @@ mod tests {
     #[test]
     fn selected_paths_and_target_directory_are_the_single_read_path() {
         let mut session = session_with_entries(&[("a.txt", FileKind::File)]);
-        session.update(SessionMessage::EntryClicked {
-            index: 0,
-            ctrl: false,
-            shift: false,
-        });
+        session.update(session.entry_click(0, false, false));
         assert_eq!(session.target_directory(), session.current_directory());
         assert_eq!(
             session.selected_paths(),

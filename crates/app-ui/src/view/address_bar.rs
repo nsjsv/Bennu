@@ -358,9 +358,11 @@ fn elastic_breadcrumbs<'a>(
                 let name = measured_middle_ellipsized_text(display_text.clone(), ADDRESS_TEXT_SIZE);
                 match &style {
                     Some(style) => iced::widget::row![
-                        crate::folder_looks::styled_folder_icon(
+                        bennu_preview::folder_looks::styled_folder_icon(
                             style,
-                            crate::file_entry_view::FileEntryIconTone::Normal,
+                            crate::file_entry_view::icon_tone_style(
+                                crate::file_entry_view::FileEntryIconTone::Normal,
+                            ),
                             BREADCRUMB_ICON_SIZE,
                             opacity,
                         ),

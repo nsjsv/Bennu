@@ -3,7 +3,10 @@
 //! 字号只按“这段文字是什么”取档；正文是应用默认字号，调用方不写 `.size()`。
 //! 终端格子、文本预览正文这类内容字号不属于这里。
 
+use std::ops::Range;
+
 use iced::font::Weight;
+use iced::widget::text::Span;
 use iced::Font;
 
 /// 页面、窗口标题，配 [`BOLD`]。
@@ -23,6 +26,25 @@ pub const BOLD: Font = Font {
     weight: Weight::Bold,
     ..Font::DEFAULT
 };
+
+/// 搜到的字加粗：文字拆成常规与加粗交替的片段。换行、制表符换成空格（都是单字节，区间
+/// 不变），摘要在列表里只占一行。
+pub fn emphasized_spans(text: &str, highlights: &[Range<usize>]) -> Vec<Span<'static, (), Font>> {
+    let single_line = text.replace(['\n', '\r', '\t'], " ");
+    let mut spans = Vec::with_capacity(highlights.len() * 2 + 1);
+    let mut cursor = 0;
+    for range in highlights {
+        if range.start > cursor {
+            spans.push(Span::new(single_line[cursor..range.start].to_owned()));
+        }
+        spans.push(Span::new(single_line[range.clone()].to_owned()).font(BOLD));
+        cursor = range.end;
+    }
+    if cursor < single_line.len() {
+        spans.push(Span::new(single_line[cursor..].to_owned()));
+    }
+    spans
+}
 
 /// 设置里能选的正文字号（像素）。默认就是 [`BODY_SIZE`]。
 pub const TEXT_SIZE_CHOICES: [u16; 6] = [12, 13, 14, 15, 16, 18];
@@ -52,6 +74,19 @@ mod tests {
         assert!(TEXT_SIZE_CHOICES.contains(&DEFAULT_TEXT_SIZE));
         assert_eq!(interface_scale(DEFAULT_TEXT_SIZE), 1.0);
         assert_eq!(interface_scale(18), 18.0 / 13.0);
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn emphasized_spans_alternate_plain_and_bold() {
+        let spans = emphasized_spans("one two\nthree", &[4..7]);
+        let texts = spans
+            .iter()
+            .map(|span| span.text.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, vec!["one ", "two", " three"]);
+        assert!(spans[0].font.is_none());
+        assert!(spans[1].font.is_some());
     }
 
     #[test]

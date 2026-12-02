@@ -5,60 +5,91 @@
 //! crate `bennu-theme`，与主程序消费同一份活动主题，保证两个进程的
 //! FileChooser 窗口看起来是同一个应用。
 
-use bennu_preview::entry_icons::file_entry_icon_symbol;
-use bennu_preview::formatting::format_file_size;
-use bennu_theme::icons::rotated_chevron_right_view;
-use bennu_theme::scroll_report::report_scroll;
-use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
+use bennu_localization::tr;
 use bennu_theme::smooth_scroll::{smooth_scroll, SmoothScroll};
-use bennu_theme::styles::{
-    enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, hovered_row_style,
-    list_row_style, muted_icon_svg_style, muted_text_color, selected_icon_svg_style,
-    selected_row_style, transparent_icon_button_style,
-};
-use bennu_theme::ui_colors;
-use file_core::entry::FileKind;
-use file_core::MediaByName;
-use iced::widget::{button, column, container, mouse_area, row, scrollable, text};
-use iced::widget::{image, Space};
-use iced::{alignment, Color, Element, Length, Padding, Size, Theme};
+use bennu_theme::styles::muted_text_color;
+use iced::widget::Space;
+use iced::widget::{column, container, row, text};
+use iced::{alignment, Element, Length, Size, Theme};
 
 use crate::picker_request::PickerKind;
-use crate::picker_session::scrollbar::{scroll_axis, scroll_id, scrollbar_report};
+use crate::picker_session::conversion::{ImageSize, PhotoLocation, SHRUNK_LONG_EDGE};
+use crate::picker_session::marquee::AreaPoint;
+use crate::picker_session::scrollbar::scroll_axis;
 use crate::picker_session::{
-    DirectoryListing, PickerRow, PickerSession, PickerViewMode, SessionMessage,
-    SessionScrollRegion, LIST_ROW_HEIGHT, LIST_ROW_SPACING,
+    DirectoryListing, PickerSession, PickerViewMode, SelectionGesture, SessionMessage,
+    SessionScrollRegion,
 };
 use crate::{Message, PickerDaemon};
 use bennu_preview::window_shell::{split_window, HeaderBar, SplitPane};
 use bennu_theme::controls::check_box;
 use bennu_theme::controls::dropdown;
-use bennu_theme::controls::{text_field, TextField};
 use bennu_theme::controls::{normal_button, suggested_button};
-use bennu_theme::typography::{BODY_SIZE, BOLD, HEADING_SIZE};
+use bennu_theme::controls::{text_field, TextField};
+use bennu_theme::typography::CAPTION_SIZE;
 use iced::window;
 
 mod address_bar;
 mod columns;
+mod context_menu;
+mod entry_icon;
 mod icon_grid;
+mod list;
+mod phone_receive;
 mod preview_window;
 mod sidebar;
 mod window_frame;
 
-pub(crate) use address_bar::address_input_id;
+pub(crate) use address_bar::{address_input_id, new_folder_input_id, search_input_id};
 pub(crate) use preview_window::preview_window_view;
 
 /// 每请求窗口的初始尺寸。
 pub(crate) fn window_size() -> Size {
-    Size::new(820.0, 560.0)
+    // 列表四列按主程序默认列宽放得下（侧栏 180 + 名称 320 + 修改时间 168 + 大小、类型各 96）。
+    Size::new(960.0, 640.0)
 }
 
 pub(crate) fn window_min_size() -> Size {
     Size::new(640.0, 420.0)
 }
 
-/// 子级行相对父级的缩进。
-const EXPANSION_INDENT: f32 = 16.0;
+/// 滚动区套上框选：空白处按下拖动画框（框到的选中由会话按几何算）。
+fn with_marquee(
+    session: &PickerSession,
+    region: SessionScrollRegion,
+    content: Element<'static, SessionMessage>,
+) -> Element<'static, SessionMessage> {
+    let rectangle = session
+        .marquee_rectangle(region)
+        .map(|[x, y, width, height]| {
+            iced::Rectangle::new(iced::Point::new(x, y), Size::new(width, height))
+        });
+    let area_point = |point: iced::Point| AreaPoint {
+        x: point.x,
+        y: point.y,
+    };
+    let area = bennu_theme::marquee_area::marquee_area(
+        content,
+        rectangle,
+        move |at| SessionMessage::MarqueePressed {
+            region,
+            at: area_point(at),
+            // 手势由 main 按修饰键合成（Ctrl = 加在原来的选中上）。
+            gesture: SelectionGesture::Replace,
+        },
+        move |at| SessionMessage::MarqueeDragged {
+            region,
+            at: area_point(at),
+        },
+        SessionMessage::MarqueeReleased,
+    );
+    // 空白处右键：条目上的右键被条目自己接走了，到这里的都是空白。位置由 main 按指针填。
+    iced::widget::mouse_area(area)
+        .on_right_press(SessionMessage::BlankRightClicked {
+            at: AreaPoint { x: 0.0, y: 0.0 },
+        })
+        .into()
+}
 
 /// 区域的惯性滚动：滚轮在控件里按帧推进，不经过会话；先 `capture` 内容、放进
 /// `scrollable`，再 `drive` 这个滚动区。
@@ -75,18 +106,8 @@ pub(crate) fn picker_window_view<'a>(
 ) -> Element<'a, Message> {
     let to_window = move |message| Message::Session(window, message);
     let emit = |message| message;
-    let body = column![
-        listing_body(session, &daemon.look.theme, emit),
-        confirm_footer(session, emit),
-    ]
-    .spacing(10)
-    .padding(Padding {
-        top: 0.0,
-        right: 10.0,
-        bottom: 10.0,
-        left: 10.0,
-    });
-    split_window(
+    let body = column![listing_body(session, emit), confirm_footer(session, emit)];
+    let window_content = split_window(
         SplitPane {
             header: HeaderBar::new().title(session_window_title(session)),
             body: sidebar::sidebar_panel(session).map(to_window),
@@ -98,7 +119,12 @@ pub(crate) fn picker_window_view<'a>(
         },
         session.sidebar_width(),
         &window_frame::window_shell(daemon, window),
-    )
+    );
+    // 右键菜单、改名小框盖在整个窗口上面。
+    match context_menu::context_layer(session) {
+        Some(layer) => iced::widget::stack![window_content, layer.map(to_window)].into(),
+        None => window_content,
+    }
 }
 
 /// 窗口标题：调用方显式传入 title 则跟随，空缺时回落模式默认标题。
@@ -107,7 +133,7 @@ pub(crate) fn session_window_title(session: &PickerSession) -> String {
     session
         .title()
         .map(str::to_string)
-        .unwrap_or_else(|| session.kind().default_title().to_string())
+        .unwrap_or_else(|| session.kind().default_title())
 }
 
 /// 中文等非 ASCII 文案需要 Advanced shaping（与主程序 typography 同规则）。
@@ -121,44 +147,15 @@ fn readable_label(label: String) -> iced::widget::Text<'static, Theme> {
     }
 }
 
+/// 内容区：读取中（稍等才出现的等待提示，瞬间读完就不闪）、读取失败（居中两行灰字），读到了按视图画；
+/// 空文件夹的提示由各视图自己放（列表在表头下面）。与主程序同。
 fn listing_body(
     session: &PickerSession,
-    theme: &Theme,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
-    let body: Element<'static, SessionMessage> = match session.listing() {
-        DirectoryListing::Pending => {
-            centered_hint("正在读取目录…", BODY_SIZE, muted_text_color(theme))
-        }
-        DirectoryListing::Failed(details) => container(
-            column![
-                readable_label("目录读取失败".to_string())
-                    .size(HEADING_SIZE)
-                    .font(BOLD)
-                    .color(ui_colors(theme).error),
-                readable_label(details.clone()).color(muted_text_color(theme)),
-            ]
-            .spacing(6),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(alignment::Horizontal::Center)
-        .padding(24)
-        .into(),
-        DirectoryListing::Ready(_) => {
-            if session.rows().is_empty() {
-                centered_hint("空目录", BODY_SIZE, muted_text_color(theme))
-            } else {
-                // 视图分派：列表/网格/多栏滚动接线同一套（区域、惯性、
-                // 滚动条），仅行几何不同。
-                match session.view_mode() {
-                    PickerViewMode::Icons => icon_grid::icon_grid_body(session, emit),
-                    PickerViewMode::Columns => columns::columns_body(session, emit),
-                    PickerViewMode::List => list_body(session, theme, emit),
-                }
-            }
-        }
-    };
+    // 「从手机接收」开着时占住文件区。
+    let body = phone_receive::phone_receive_panel(session, emit.clone())
+        .unwrap_or_else(|| listing_content(session, emit));
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -172,161 +169,70 @@ fn listing_body(
                 ..container::Style::default()
             }
         })
-        .padding(6)
         .into()
 }
 
-/// 列表视图主体：逐行渲染（访达展开语义）+ 竖向滚动接线。
-fn list_body(
+fn listing_content(
     session: &PickerSession,
-    theme: &Theme,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
-    let region = SessionScrollRegion::List;
-    let mut list = column![].spacing(LIST_ROW_SPACING);
-    for (index, row) in session.rows().iter().enumerate() {
-        list = list.push(entry_row(
-            index,
-            row,
-            session,
-            theme,
-            session.row_highlighted(index),
-            session.hovered_index() == Some(index),
-            emit.clone(),
-        ));
+    match session.listing() {
+        DirectoryListing::Pending => {
+            bennu_preview::delayed_waiting_hint(match session.location() {
+                crate::picker_session::PickerLocation::Search(_) => tr!("Searching..."),
+                _ => tr!("Reading the folder..."),
+            })
+        }
+        DirectoryListing::Failed(details) => container(
+            column![
+                centered_muted_text(match session.location() {
+                    crate::picker_session::PickerLocation::Search(_) => tr!("Search failed"),
+                    _ => tr!("Could not open this folder"),
+                }),
+                centered_muted_text(details.clone()),
+            ]
+            .spacing(12)
+            .align_x(alignment::Horizontal::Center)
+            .max_width(420),
+        )
+        .center(Length::Fill)
+        .into(),
+        DirectoryListing::Ready(_) => match session.view_mode() {
+            PickerViewMode::Icons => icon_grid::icon_grid_body(session, emit),
+            PickerViewMode::Columns => columns::columns_body(session, emit),
+            PickerViewMode::List => list::list_body(session, emit),
+        },
     }
-    let smooth = smooth_scroll_for(region);
-    let list_scroller = scrollable(smooth.capture(list))
-        .id(scroll_id(session.request_path(), region))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .direction(enhanced_vertical_scrollbar_direction())
-        .style(enhanced_scrollbar_style);
-    report_scroll(
-        smooth.drive(enhanced_scrollbar(list_scroller, ScrollbarAxis::Vertical)),
-        session.scroll_quiet(region),
-        scrollbar_report(region),
-    )
 }
 
-fn centered_hint(label: &str, size: f32, color: Color) -> Element<'static, SessionMessage> {
-    container(readable_label(label.to_string()).size(size).color(color))
+/// 一项都没有时的说明（主程序同一句）。
+fn empty_message(session: &PickerSession) -> String {
+    match session.location() {
+        crate::picker_session::PickerLocation::Trash => tr!("Trash is empty"),
+        crate::picker_session::PickerLocation::Directory(_) => tr!("No items"),
+        crate::picker_session::PickerLocation::Search(_) => tr!("No search results"),
+    }
+}
+
+fn centered_muted_text(label: String) -> Element<'static, SessionMessage> {
+    readable_label(label)
+        .size(CAPTION_SIZE)
         .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
+        .align_x(alignment::Horizontal::Center)
+        .style(|theme: &Theme| iced::widget::text::Style {
+            color: Some(muted_text_color(theme)),
+        })
         .into()
 }
 
-fn entry_row(
-    index: usize,
-    row: &PickerRow,
-    session: &PickerSession,
-    theme: &Theme,
-    selected: bool,
-    hovered: bool,
-    emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
-) -> Element<'static, SessionMessage> {
-    let entry = &row.entry;
-    let icon_tone = if selected {
-        selected_icon_svg_style()
-    } else {
-        muted_icon_svg_style()
-    };
-    // 图片行有就绪缩略图时用行内 PNG 替换类型图标（18×18 与图标槽同
-    // 尺寸；image 默认 ContentFit::Contain 保持纵横比）。句柄只持路径不驻留
-    // 像素，每帧重建成本可忽略。
-    let icon: Element<'static, SessionMessage> = if entry.kind() == FileKind::File
-        && matches!(entry.media_by_name(), MediaByName::Image(_))
-    {
-        match session.thumbnail_ready(entry.path()) {
-            Some(cached) => image(cached.image_handle())
-                .width(Length::Fixed(18.0))
-                .height(Length::Fixed(18.0))
-                .into(),
-            // 未就绪/失败 backoff 期间保持类型图标占位。
-            None => file_entry_icon_symbol(entry)
-                .view(18.0)
-                .style(icon_tone)
-                .into(),
-        }
-    } else {
-        file_entry_icon_symbol(entry)
-            .view(18.0)
-            .style(icon_tone)
-            .into()
-    };
+/// 改名小框的 widget Id：按请求路径分开。
+pub(crate) fn rename_input_id(request_path: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("portal-rename#{request_path}"))
+}
 
-    let meta = match entry.kind() {
-        FileKind::Directory => "文件夹".to_string(),
-        _ => format_file_size(entry.metadata().len),
-    };
-
-    // 目录行首的展开开关（访达列表语义）：箭头随自身展开进度旋转，
-    // 收起时同步转回；文件行用等宽占位保证名称列对齐。
-    let disclosure: Element<'static, SessionMessage> = if entry.kind() == FileKind::Directory {
-        button(rotated_chevron_right_view(row.expand_progress * 90.0, 12.0).style(icon_tone))
-            .padding(2.0)
-            .style(transparent_icon_button_style)
-            .on_press(emit(SessionMessage::EntryExpandToggled { index }))
-            .into()
-    } else {
-        Space::new()
-            .width(Length::Fixed(16.0))
-            .height(Length::Fixed(12.0))
-            .into()
-    };
-
-    let mut content = row![].spacing(10).align_y(alignment::Vertical::Center);
-    content = content.push(disclosure);
-    content = content.push(icon);
-    content = content.push(readable_label(entry.name().to_string_lossy().into_owned()));
-    content = content.push(Space::new().width(Length::Fill));
-    content = content.push(readable_label(meta).color(muted_text_color(theme)));
-
-    // 条纹是常态底色（与主应用同一份实现），选中/悬停态在其上覆盖。
-    let stripe_style = list_row_style(row.depth, index);
-    let style = move |theme: &Theme| {
-        if selected {
-            selected_row_style(theme)
-        } else if hovered {
-            hovered_row_style(theme)
-        } else {
-            stripe_style(theme)
-        }
-    };
-
-    let depth_indent = row.depth as f32 * EXPANSION_INDENT;
-    let row_surface = mouse_area(
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fixed(LIST_ROW_HEIGHT))
-            .center_y(Length::Fixed(LIST_ROW_HEIGHT))
-            .padding(Padding::new(0.0).left(6.0 + depth_indent).right(6.0))
-            .style(style),
-    )
-    .on_enter(emit(SessionMessage::EntryHovered { index: Some(index) }))
-    .on_exit(emit(SessionMessage::EntryHovered { index: None }))
-    .on_press(emit(SessionMessage::EntryClicked {
-        index,
-        ctrl: false,
-        shift: false,
-    }))
-    .on_double_click(emit(SessionMessage::EntryDoubleClicked { index }));
-
-    // 展开动画中行高按祖先级联进度裁剪；完成后走普通路径，避免
-    // 浮点残差让满高行底部留缝。
-    if row.height_progress >= 1.0 {
-        row_surface.into()
-    } else {
-        container(row_surface)
-            .width(Length::Fill)
-            .height(Length::Fixed(
-                LIST_ROW_HEIGHT * row.height_progress.clamp(0.0, 1.0),
-            ))
-            .clip(true)
-            .into()
-    }
+/// 保存名输入框的 widget Id：按请求路径分开，聚焦、选中操作不会落到别的选择窗。
+pub(crate) fn save_name_input_id(request_path: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("portal-save-name#{request_path}"))
 }
 
 /// SaveFile 的文件名输入框 / SaveFiles 的只读文件名列表：放在确认栏
@@ -337,7 +243,8 @@ fn save_name_input(
 ) -> Option<TextField<'static, SessionMessage>> {
     match session.kind() {
         PickerKind::SaveFile { .. } => Some(
-            text_field("文件名", session.name_input())
+            text_field(&tr!("File name"), session.name_input())
+                .id(save_name_input_id(session.request_path()))
                 .on_input({
                     let emit = emit.clone();
                     move |value| emit(SessionMessage::NameInputChanged(value))
@@ -435,23 +342,60 @@ fn choice_rows(
     Some(layout.into())
 }
 
+/// 交出去之前处理文件的状态行（确认栏上方）：处理中（转换格式、去掉拍摄地点）写到第几个并转圈；上次失败
+/// 写原因；选中的里面有要先转换的写一句提示。都没有时不占地方。
+fn conversion_status(session: &PickerSession) -> Option<Element<'static, SessionMessage>> {
+    if let Some((finished, total)) = session.conversion_progress() {
+        return Some(
+            row![
+                bennu_theme::controls::spinner(14.0),
+                readable_label(tr!(
+                    "Preparing %1 of %2...",
+                    (finished + 1).min(total),
+                    total
+                )),
+            ]
+            .spacing(8)
+            .align_y(alignment::Vertical::Center)
+            .into(),
+        );
+    }
+    if let Some(reason) = session.conversion_failure() {
+        return Some(
+            container(readable_label(reason.to_owned()))
+                .width(Length::Fill)
+                .padding([8, 12])
+                .style(bennu_theme::styles::error_notification_style)
+                .into(),
+        );
+    }
+    let pending = session.pending_conversions();
+    let first = pending.first()?;
+    Some(
+        readable_label(tr!(
+            "Selected files will be converted to %1 first",
+            first.extension().to_ascii_uppercase()
+        ))
+        .style(|theme: &Theme| iced::widget::text::Style {
+            color: Some(muted_text_color(theme)),
+        })
+        .into(),
+    )
+}
+
 /// 解锁加密分区：放在确认栏上方，和覆盖确认同一处（选择窗没有模态框）。
 fn unlock_form(
     unlock: &bennu_sidebar::EncryptedUnlock,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
-    let mut passphrase = text_field(
-        &bennu_localization::tr!("Password"),
-        unlock.passphrase().as_str(),
-    )
-    .secure(true)
-    .width(Length::Fill);
-    let mut remember =
-        check_box(unlock.remembers()).label(bennu_localization::tr!("Remember password"));
+    let mut passphrase = text_field(&tr!("Password"), unlock.passphrase().as_str())
+        .secure(true)
+        .width(Length::Fill);
+    let mut remember = check_box(unlock.remembers()).label(tr!("Remember password"));
     let mut submit = suggested_button(readable_label(if unlock.is_unlocking() {
-        bennu_localization::tr!("Unlocking...")
+        tr!("Unlocking...")
     } else {
-        bennu_localization::tr!("Unlock")
+        tr!("Unlock")
     }));
     if !unlock.is_unlocking() {
         let changed = emit.clone();
@@ -469,7 +413,7 @@ fn unlock_form(
     if unlock.can_submit() {
         submit = submit.on_press(emit(SessionMessage::UnlockSubmitted));
     }
-    let cancel = normal_button(readable_label("取消".to_string()))
+    let cancel = normal_button(readable_label(tr!("Cancel")))
         .on_press(emit(SessionMessage::UnlockCancelled));
     let mut form = column![
         readable_label(unlock.title()),
@@ -503,21 +447,25 @@ fn confirm_footer(
         layout = layout.push(unlock_form(unlock, emit.clone()));
     }
 
+    if let Some(status) = conversion_status(session) {
+        layout = layout.push(status);
+    }
+
     let overwrite_targets = session.overwrite_targets();
     if overwrite_targets.len() == 1 {
         let target = &overwrite_targets[0];
         layout = layout.push(
             container(
                 row![
-                    readable_label(format!(
-                        "“{}” 已存在，确认覆盖？",
+                    readable_label(tr!(
+                        "“%1” already exists. Overwrite it?",
                         target
                             .file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default()
                     )),
                     Space::new().width(Length::Fill),
-                    normal_button(readable_label("换个名字".to_string()))
+                    normal_button(readable_label(tr!("Choose Another Name")))
                         .on_press(emit(SessionMessage::OverwriteDeclined)),
                 ]
                 .spacing(10)
@@ -533,12 +481,12 @@ fn confirm_footer(
         layout = layout.push(
             container(
                 row![
-                    readable_label(format!(
-                        "{} 个文件已存在，确认覆盖？",
+                    readable_label(tr!(
+                        "%1 files already exist. Overwrite them?",
                         overwrite_targets.len()
                     )),
                     Space::new().width(Length::Fill),
-                    normal_button(readable_label("取消".to_string()))
+                    normal_button(readable_label(tr!("Cancel")))
                         .on_press(emit(SessionMessage::OverwriteDeclined)),
                 ]
                 .spacing(10)
@@ -551,10 +499,41 @@ fn confirm_footer(
     }
 
     let mut footer = row![].spacing(8).align_y(alignment::Vertical::Center);
-    // SaveFile：文件名输入框占满左侧，取消/保存贴右边。
+    // SaveFile：文件名输入框占满左侧，取消/保存贴右边。选文件时选中了照片，左边是去掉拍摄地点的勾选框。
     if let Some(input) = save_name_input(session, emit.clone()) {
         footer = footer.push(input);
     } else {
+        if session.offers_photo_options() {
+            let chosen = emit.clone();
+            footer = footer.push(
+                check_box(session.photo_location() == PhotoLocation::Remove)
+                    .label(tr!("Remove the photo location"))
+                    .on_toggle(move |remove| {
+                        chosen(SessionMessage::PhotoLocationChosen(if remove {
+                            PhotoLocation::Remove
+                        } else {
+                            PhotoLocation::Keep
+                        }))
+                    }),
+            );
+            let chosen = emit.clone();
+            footer = footer.push(bennu_theme::controls::tooltip(
+                check_box(session.image_size() == ImageSize::Shrunk)
+                    .label(tr!("Shrink large images"))
+                    .on_toggle(move |shrink| {
+                        chosen(SessionMessage::ImageSizeChosen(if shrink {
+                            ImageSize::Shrunk
+                        } else {
+                            ImageSize::Original
+                        }))
+                    }),
+                readable_label(tr!(
+                    "Images longer than %1 pixels are handed over as smaller copies; the originals stay as they are",
+                    SHRUNK_LONG_EDGE
+                )),
+                iced::widget::tooltip::Position::Top,
+            ));
+        }
         footer = footer.push(Space::new().width(Length::Fill));
     }
 
@@ -579,8 +558,8 @@ fn confirm_footer(
         ));
     }
 
-    let cancel = normal_button(readable_label("取消".to_string()))
-        .on_press(emit(SessionMessage::DismissPressed));
+    let cancel =
+        normal_button(readable_label(tr!("Cancel"))).on_press(emit(SessionMessage::DismissPressed));
 
     let mut confirm = suggested_button(readable_label(session.accept_button_label()));
     if session.can_confirm() {
@@ -590,5 +569,15 @@ fn confirm_footer(
     footer = footer.push(cancel).push(confirm);
     layout = layout.push(footer);
 
-    container(layout).width(Length::Fill).into()
+    // 确认栏与内容之间一条细线（主程序面板分隔同色），栏内留白与主程序对话框按钮行同量。
+    column![
+        container(Space::new().height(Length::Fixed(1.0)))
+            .width(Length::Fill)
+            .style(|theme: &Theme| container::Style {
+                background: Some(bennu_theme::styles::subtle_border_color(theme).into()),
+                ..container::Style::default()
+            }),
+        container(layout).width(Length::Fill).padding([10, 12]),
+    ]
+    .into()
 }

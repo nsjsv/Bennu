@@ -568,3 +568,65 @@ fn write_exif_rotated_jpeg(path: &Path, width: u32, height: u32) {
         .write_image(&pixels, width, height, image::ExtendedColorType::Rgb8)
         .unwrap();
 }
+
+/// 设了封面的文件夹，缩略图请求是封面图的（带着图的大小）；图删了就没有，显示文件夹图标。
+#[test]
+fn a_folder_with_a_cover_asks_for_the_cover_thumbnail() {
+    let directory = tempfile::tempdir().unwrap();
+    let cover = directory.path().join("cover.png");
+    std::fs::write(&cover, b"not really a png").unwrap();
+    let folder_path = directory.path().join("album");
+    std::fs::create_dir(&folder_path).unwrap();
+    file_core::change_folder_styles(
+        std::slice::from_ref(&folder_path),
+        &file_core::FolderStyleEdit::Cover(Some(cover.clone())),
+    );
+    let folder = |path: &std::path::Path| {
+        file_core::DirectoryEntry::new(
+            path.to_path_buf(),
+            file_core::FileKind::Directory,
+            file_core::EntryMetadata::default(),
+            false,
+            false,
+            false,
+        )
+    };
+    let shown = folder(&folder_path);
+    assert_eq!(ThumbnailRequest::for_entry(&shown, 128), None);
+
+    file_core::read_entry_attributes(std::slice::from_ref(&shown));
+    let request = ThumbnailRequest::for_entry(&shown, 128).expect("cover request");
+    assert_eq!(request.source, cover);
+
+    std::fs::remove_file(&cover).unwrap();
+    let reread = folder(&folder_path);
+    file_core::read_entry_attributes(std::slice::from_ref(&reread));
+    assert_eq!(ThumbnailRequest::for_entry(&reread, 128), None);
+}
+
+/// 视频也有缩略图（与主程序同一条规则）；文件夹、文本没有。
+#[test]
+fn videos_have_thumbnails_and_plain_folders_and_text_do_not() {
+    let entry = |name: &str, kind: file_core::FileKind| {
+        file_core::DirectoryEntry::new(
+            std::path::PathBuf::from("/media").join(name),
+            kind,
+            file_core::EntryMetadata::default(),
+            false,
+            false,
+            false,
+        )
+    };
+    assert!(
+        ThumbnailRequest::for_entry(&entry("clip.mp4", file_core::FileKind::File), 128).is_some()
+    );
+    assert!(
+        ThumbnailRequest::for_entry(&entry("photo.png", file_core::FileKind::File), 128).is_some()
+    );
+    assert!(
+        ThumbnailRequest::for_entry(&entry("notes.txt", file_core::FileKind::File), 128).is_none()
+    );
+    assert!(
+        ThumbnailRequest::for_entry(&entry("album", file_core::FileKind::Directory), 128).is_none()
+    );
+}

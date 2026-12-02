@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::picker_session::conversion::{ImageSize, PhotoLocation};
+use crate::picker_session::{DisplayChoices, ListSort, PickerViewMode};
+
 const PORTAL_MEMORY_FILE: &str = "portal.toml";
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +19,28 @@ pub(crate) struct PortalMemory {
     /// 旧版文件（无 view_mode 字段）照常解析。
     #[serde(default)]
     pub(crate) view_mode: Option<String>,
+    /// 排序列与方向（`ListSort::storage_values`）；旧版文件没有，回落名称升序。
+    #[serde(default)]
+    pub(crate) sort_column: Option<String>,
+    #[serde(default)]
+    pub(crate) sort_direction: Option<String>,
+    /// 显示隐藏文件（Ctrl+H）。
+    #[serde(default)]
+    pub(crate) show_hidden: bool,
+    /// 上次关窗时的窗口大小（没最大化时的，逻辑像素）。
+    #[serde(default)]
+    pub(crate) window_width: Option<u32>,
+    #[serde(default)]
+    pub(crate) window_height: Option<u32>,
+    /// 上次的侧栏宽度。
+    #[serde(default)]
+    pub(crate) sidebar_width: Option<u32>,
+    /// 交出去的照片去掉拍摄地点（底栏的勾选框）。
+    #[serde(default)]
+    pub(crate) remove_photo_location: bool,
+    /// 交出去的大图片缩小（底栏的勾选框）。
+    #[serde(default)]
+    pub(crate) shrink_large_images: bool,
 }
 
 impl PortalMemory {
@@ -35,6 +60,37 @@ impl PortalMemory {
     /// 存储的视图模式原始值（语义映射在 PickerViewMode::from_storage_value）。
     pub(crate) fn stored_view_mode(&self) -> Option<&str> {
         self.view_mode.as_deref()
+    }
+
+    /// 上次的窗口大小；没记过、比最小尺寸还小（手改坏了）就用默认的。
+    pub(crate) fn window_size(&self) -> Option<iced::Size> {
+        let minimum = crate::view::window_min_size();
+        let width = self.window_width? as f32;
+        let height = self.window_height? as f32;
+        (width >= minimum.width && height >= minimum.height).then(|| iced::Size::new(width, height))
+    }
+
+    /// 上次关窗时的显示方式。
+    pub(crate) fn display_choices(&self) -> DisplayChoices {
+        DisplayChoices {
+            sidebar_width: self.sidebar_width.map(|width| width as f32),
+            view_mode: PickerViewMode::from_storage_value(self.stored_view_mode()),
+            list_sort: ListSort::from_storage_values(
+                self.sort_column.as_deref(),
+                self.sort_direction.as_deref(),
+            ),
+            show_hidden: self.show_hidden,
+            photo_location: if self.remove_photo_location {
+                PhotoLocation::Remove
+            } else {
+                PhotoLocation::Keep
+            },
+            image_size: if self.shrink_large_images {
+                ImageSize::Shrunk
+            } else {
+                ImageSize::Original
+            },
+        }
     }
 }
 
@@ -158,5 +214,42 @@ mod tests {
     fn corrupted_document_falls_back_to_default() {
         let memory: PortalMemory = toml::from_str("view_mode = [broken").unwrap_or_default();
         assert_eq!(memory, PortalMemory::default());
+    }
+
+    #[test]
+    fn sort_and_hidden_files_round_trip_and_old_files_default() {
+        let memory = PortalMemory::parse_for_test(
+            "view_mode = \"list\"\nsort_column = \"modified\"\nsort_direction = \"descending\"\nshow_hidden = true\n",
+        );
+        let display = memory.display_choices();
+        assert_eq!(
+            display.list_sort.storage_values(),
+            ("modified", "descending")
+        );
+        assert!(display.show_hidden);
+        let text = toml::to_string_pretty(&memory).unwrap();
+        assert_eq!(PortalMemory::parse_for_test(&text), memory);
+
+        let old = PortalMemory::parse_for_test("last_directory = \"/tmp\"\n").display_choices();
+        assert_eq!(old.list_sort.storage_values(), ("name", "ascending"));
+        assert!(!old.show_hidden);
+    }
+
+    #[test]
+    fn window_size_and_sidebar_width_round_trip_and_old_files_default() {
+        let memory = PortalMemory::parse_for_test(
+            "window_width = 1200\nwindow_height = 800\nsidebar_width = 240\n",
+        );
+        assert_eq!(memory.window_size(), Some(iced::Size::new(1200.0, 800.0)));
+        assert_eq!(memory.display_choices().sidebar_width, Some(240.0));
+        let text = toml::to_string_pretty(&memory).unwrap();
+        assert_eq!(PortalMemory::parse_for_test(&text), memory);
+
+        let old = PortalMemory::parse_for_test("last_directory = \"/tmp\"\n");
+        assert_eq!(old.window_size(), None);
+        assert_eq!(old.display_choices().sidebar_width, None);
+        // 小得不像话的（手改坏了）不用。
+        let tiny = PortalMemory::parse_for_test("window_width = 10\nwindow_height = 10\n");
+        assert_eq!(tiny.window_size(), None);
     }
 }

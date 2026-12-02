@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use bennu_localization::tr;
 use bennu_theme::address_bar::{AddressBarTransition, AddressEditingSession};
 use tokio::sync::oneshot;
 
@@ -19,24 +20,37 @@ mod address_editing;
 mod choices;
 mod columns;
 mod confirm;
+pub(crate) mod context_menu;
+pub(crate) mod conversion;
+mod drop_in;
 mod effects;
+pub(crate) mod entry_attributes;
 mod expansion;
 mod keyboard_nav;
+mod list_sort;
+pub(crate) mod marquee;
 mod messages;
+mod navigation;
+pub(crate) mod new_folder;
+pub(crate) mod paste;
+pub(crate) mod phone_receive;
 mod picker_location;
+mod refresh;
 pub(crate) mod scan;
 pub(crate) mod scrollbar;
+mod search;
 mod selection;
 mod sidebar;
+pub(crate) mod sidebar_searches;
 pub(crate) mod thumbnails;
 mod view_mode;
+mod visible_windows;
 
 /// 多栏栏几何常量再导出：view 层与 columns 子模块同源。
 pub(crate) use columns::{COLUMNS_SCALE, MIN_LANE_WIDTH};
 
 /// 行几何唯一真值再导出：view 层行高/间距与各子模块同源（模块本身
 /// 保持私有，只放行这两个常量）。
-pub(crate) use expansion::{LIST_ROW_HEIGHT, LIST_ROW_SPACING};
 pub(crate) use scan::{scan_location, DirectoryListing, DirectoryScanResult};
 use scrollbar::ScrollbarViewport;
 pub(crate) use scrollbar::SessionScrollRegion;
@@ -48,10 +62,35 @@ pub(crate) use effects::SessionEffect;
 use expansion::ExpansionState;
 use keyboard_nav::KeyboardNavState;
 pub(crate) use messages::SessionMessage;
-pub(crate) use picker_location::PickerLocation;
+pub(crate) use picker_location::{PickerLocation, SearchSpec};
 pub(crate) use view_mode::{PickerViewMode, ICON_GRID_EDGE};
 
 pub(crate) use expansion::PickerRow;
+pub(crate) use list_sort::{ListColumn, ListSort};
+use selection::EntrySelection;
+pub(crate) use selection::SelectionGesture;
+
+/// 上次关窗时记下的选择：视图、排序、隐藏文件、侧栏宽度、照片带不带拍摄地点、大图片缩不缩小。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DisplayChoices {
+    pub(crate) view_mode: PickerViewMode,
+    pub(crate) list_sort: ListSort,
+    pub(crate) show_hidden: bool,
+    /// 侧栏宽度；没记过用默认的。
+    pub(crate) sidebar_width: Option<f32>,
+    pub(crate) photo_location: conversion::PhotoLocation,
+    pub(crate) image_size: conversion::ImageSize,
+}
+
+#[cfg(test)]
+impl DisplayChoices {
+    pub(crate) fn viewing(view_mode: PickerViewMode) -> Self {
+        Self {
+            view_mode,
+            ..Self::default()
+        }
+    }
+}
 
 pub(crate) struct PickerSession {
     request_path: String,
@@ -67,11 +106,16 @@ pub(crate) struct PickerSession {
     expansions: HashMap<PathBuf, ExpansionState>,
     /// 扁平化可见行（根 + 展开子级），`refresh_rows` 是唯一重建点。
     rows: Vec<PickerRow>,
-    selection: Vec<usize>,
-    selection_anchor: Option<usize>,
-    /// 指针悬停的行索引；导航/刷新后必须重新验证或清空。
-    hovered_index: Option<usize>,
-    /// 键盘列表导航状态（光标行 + type-ahead 缓冲），见子模块。
+    /// 选中集与锚点，按路径记（见 selection 子模块）。
+    selection: EntrySelection,
+    /// 指针下的条目。
+    hovered: Option<PathBuf>,
+    /// 进行中的鼠标框选，见 marquee 子模块。
+    marquee: Option<marquee::Marquee>,
+    /// 开着的右键菜单、正在改名的条目，见 context_menu 子模块。
+    context_menu: Option<context_menu::ContextMenu>,
+    rename_draft: Option<context_menu::RenameDraft>,
+    /// 键盘光标（路径）与 type-ahead 缓冲，见子模块。
     keyboard_nav: KeyboardNavState,
     name_input: String,
     /// 调用方 choices 选项（选中值由 ChoiceSelected 簿记，回信时按
@@ -100,16 +144,30 @@ pub(crate) struct PickerSession {
     sidebar: PickerSidebarState,
     /// 行内缩略图调度状态（就绪 LRU/在途/排队/失败 backoff），见子模块。
     thumbnails: thumbnails::SessionThumbnailState,
+    /// 看得见的条目要读的扩展属性（标签、文件夹样式），见子模块。
+    attribute_reads: entry_attributes::EntryAttributeReads,
     /// 用户选的视图（列表/大图/多栏），跨窗口记忆的也是它；实际显示方式见
     /// `view_mode()`。
     chosen_view_mode: PickerViewMode,
+    /// 排序（列表列头改，三种视图共用），跨窗口记忆。
+    list_sort: ListSort,
+    /// 显示以 `.` 开头的条目（Ctrl+H），跨窗口记忆。
+    show_hidden: bool,
+    /// 选中格式不符时的自动转换（编码器、进度、失败原因），见 conversion 子模块。
+    conversion: conversion::ConversionState,
+    /// 搜索框、内容开关和结果的排序、命中段落，见 search 子模块。
+    search: search::SearchBox,
+    /// 正在起名的新文件夹（顶栏按钮弹出的小框），见 new_folder 子模块。
+    new_folder: Option<new_folder::NewFolderDraft>,
     /// 多栏视图状态（栏链/焦点栏/逐栏光标选中），语义见 columns 子模块。
     columns: ColumnsState,
     /// 视图切换后待揭示的主选中项：切换瞬间视口缓存仍是旧视图几何，
     /// 推迟到 List 探针回信（新几何就位）再滚动；按路径记，行集已变则丢弃。
     pending_view_switch_reveal: Option<PathBuf>,
-    /// 文件夹预览里双击的文件：进入它所在的文件夹，列表载好后对它做一次双击。
-    pending_preview_activation: Option<PathBuf>,
+    /// 进了一个文件夹、等列表载好要落到的条目（别处双击的文件、拖进来的文件），见 navigation 子模块。
+    pending_landing: Option<navigation::PendingLanding>,
+    /// 从手机接收到了哪一步；没在收是 None。
+    phone_receive: Option<phone_receive::PhoneReceive>,
     reply: Option<oneshot::Sender<PickerResolution>>,
 }
 
@@ -118,7 +176,7 @@ impl PickerSession {
         invocation_spec: &PickerRequestSpec,
         request_path: String,
         start_directory: PathBuf,
-        view_mode: PickerViewMode,
+        display: DisplayChoices,
         reply: oneshot::Sender<PickerResolution>,
     ) -> Self {
         let PickerRequestSpec {
@@ -155,9 +213,11 @@ impl PickerSession {
             listing: DirectoryListing::Pending,
             expansions: HashMap::new(),
             rows: Vec::new(),
-            selection: Vec::new(),
-            selection_anchor: None,
-            hovered_index: None,
+            selection: EntrySelection::default(),
+            hovered: None,
+            marquee: None,
+            context_menu: None,
+            rename_draft: None,
             keyboard_nav: KeyboardNavState::default(),
             name_input,
             choices: choices.clone(),
@@ -169,12 +229,22 @@ impl PickerSession {
             history: vec![PickerLocation::Directory(start_directory.clone())],
             history_position: 0,
             scroll_viewports: HashMap::new(),
-            sidebar: PickerSidebarState::default(),
+            sidebar: PickerSidebarState::with_width(display.sidebar_width),
             thumbnails: thumbnails::SessionThumbnailState::new(::thumbnails::thumbnail_cache_dir()),
-            chosen_view_mode: view_mode,
+            attribute_reads: entry_attributes::EntryAttributeReads::default(),
+            chosen_view_mode: display.view_mode,
+            list_sort: display.list_sort,
+            show_hidden: display.show_hidden,
             columns: ColumnsState::new(start_directory),
+            conversion: conversion::ConversionState::new(
+                display.photo_location,
+                display.image_size,
+            ),
+            new_folder: None,
+            search: search::SearchBox::default(),
             pending_view_switch_reveal: None,
-            pending_preview_activation: None,
+            pending_landing: None,
+            phone_receive: None,
             reply: Some(reply),
         }
     }
@@ -200,24 +270,15 @@ impl PickerSession {
         &self.rows
     }
 
-    /// 选中集直读：仅测试断言用；视图高亮走 row_highlighted（选中∪光标）。
+    /// 选中的行号（测试断言用；运行时一律按路径）。
     #[cfg(test)]
-    pub(crate) fn selection(&self) -> &[usize] {
-        &self.selection
-    }
-
-    /// 空格预览的目标行（主软件 `selected` 的对齐物）：最后交互行——
-    /// 单击/键盘光标都落锚；悬停不作依据（纯键盘操作没有悬停）。
-    /// 运行时预览目标唯一读取口是 view_mode 子模块的
-    /// `preview_target_entry`；本行号查询仅测试断言用。
-    #[cfg(test)]
-    pub(crate) fn primary_selected_row(&self) -> Option<usize> {
-        self.selection_anchor
-            .filter(|&index| index < self.rows.len())
-    }
-
-    pub(crate) fn hovered_index(&self) -> Option<usize> {
-        self.hovered_index
+    pub(crate) fn selection(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| self.selection.contains(row.entry.path()))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     pub(crate) fn filters(&self) -> &[FilterRule] {
@@ -254,12 +315,15 @@ impl PickerSession {
             return label.clone();
         }
         match &self.kind {
-            PickerKind::OpenFile { .. } => "打开".to_string(),
+            PickerKind::OpenFile {
+                directory: true, ..
+            } => tr!("Select"),
+            PickerKind::OpenFile { .. } => tr!("Open"),
             PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => {
                 if self.overwrite_targets.is_empty() {
-                    "保存".to_string()
+                    tr!("Save")
                 } else {
-                    "覆盖".to_string()
+                    tr!("Overwrite")
                 }
             }
         }
@@ -267,8 +331,15 @@ impl PickerSession {
 
     /// 确认按钮是否可点：保存要有目标目录，回收站不是目录，不能保存进去。
     pub(crate) fn can_confirm(&self) -> bool {
+        if self.conversion_running() {
+            return false;
+        }
         match &self.kind {
-            PickerKind::OpenFile { .. } => !self.selected_paths().is_empty(),
+            // 选文件夹时什么都没选 = 选当前所在的文件夹（GTK、KDE 同）；回收站不是文件夹。
+            PickerKind::OpenFile {
+                directory: true, ..
+            } => !self.selection.is_empty() || self.target_directory().is_some(),
+            PickerKind::OpenFile { .. } => !self.selection.is_empty(),
             PickerKind::SaveFile { .. } => {
                 self.target_directory().is_some() && !self.name_input.trim().is_empty()
             }
@@ -290,8 +361,15 @@ impl PickerSession {
     pub(crate) fn update(&mut self, message: SessionMessage) -> SessionEffect {
         match message {
             SessionMessage::ScanReady(result) => {
+                // 等着落的条目在根列表里：展开的文件夹先读好不算。
+                let root_listing = result.location == self.location;
                 self.apply_scan(*result);
-                match self.activate_pending_preview_entry() {
+                let landing = if root_listing {
+                    self.land_pending()
+                } else {
+                    None
+                };
+                match landing {
                     Some(SessionEffect::None) | None => {
                         // 扫描回填改变列表/面包屑内容高度：核实滚动条溢出。
                         SessionEffect::VerifyScrollbarLayout
@@ -300,17 +378,65 @@ impl PickerSession {
                 }
             }
             SessionMessage::PreviewEntryOpened { path, kind } => {
-                self.open_previewed_entry(path, kind)
+                self.open_in_containing_folder(path, kind)
             }
-            SessionMessage::EntryClicked { index, ctrl, shift } => {
-                self.click_entry(index, ctrl, shift);
+            SessionMessage::EntryClicked { path, gesture } => {
+                self.land_on_entry(&path, gesture);
                 SessionEffect::None
             }
-            SessionMessage::EntryDoubleClicked { index } => self.activate_entry(index),
-            SessionMessage::EntryExpandToggled { index } => self.toggle_expansion(index),
+            SessionMessage::EntryDoubleClicked { path } => self.activate_entry(&path),
+            SessionMessage::MarqueePressed {
+                region,
+                at,
+                gesture,
+            } => {
+                self.marquee_pressed(region, at, gesture);
+                SessionEffect::None
+            }
+            SessionMessage::MarqueeDragged { region, at } => {
+                self.marquee_dragged(region, at);
+                SessionEffect::None
+            }
+            SessionMessage::EntryRightClicked { path, at } => {
+                self.entry_right_clicked(path, at);
+                SessionEffect::None
+            }
+            SessionMessage::BlankRightClicked { at } => {
+                self.blank_right_clicked(at);
+                SessionEffect::None
+            }
+            SessionMessage::ContextMenuDismissed => {
+                self.context_menu_dismissed();
+                SessionEffect::None
+            }
+            SessionMessage::ContextActionChosen(action) => self.context_action_chosen(action),
+            SessionMessage::RenameNameChanged(name) => {
+                self.rename_name_changed(name);
+                SessionEffect::None
+            }
+            SessionMessage::RenameSubmitted => self.rename_submitted(),
+            SessionMessage::RenameCancelled => {
+                self.rename_cancelled();
+                SessionEffect::None
+            }
+            SessionMessage::EntryRenamed { result } => self.entry_renamed(result),
+            SessionMessage::EntriesTrashed { failure } => self.entries_trashed(failure),
+            SessionMessage::MarqueeReleased => {
+                self.marquee_released();
+                SessionEffect::None
+            }
+            SessionMessage::EntryExpandToggled { path } => self.toggle_expansion(&path),
             SessionMessage::NavigateUp => self.navigate_up(),
             SessionMessage::NavigateBack => self.navigate_back(),
             SessionMessage::NavigateForward => self.navigate_forward(),
+            SessionMessage::NavigateHome => self.navigate_home(),
+            SessionMessage::DirectoryChanged { directory } => self.directory_changed(directory),
+            SessionMessage::ItemsDropped { items } => self.items_dropped(items),
+            SessionMessage::PasteRequested => SessionEffect::ReadClipboard,
+            SessionMessage::ClipboardRead(offer) => self.clipboard_read(offer),
+            SessionMessage::PastedImageSaved(saved) => self.pasted_image_saved(saved),
+            SessionMessage::PhoneReceive(message) => self.phone_receive_message(message),
+            SessionMessage::RefreshPressed => self.refresh_pressed(),
             SessionMessage::BreadcrumbActivated { target } => {
                 self.activate_breadcrumb_target(target)
             }
@@ -329,37 +455,76 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::ConfirmPressed => self.confirm(),
-            SessionMessage::DismissPressed => self.finish_cancelled(),
+            SessionMessage::DismissPressed => self.dismiss_pressed(),
+            SessionMessage::ConversionProgressed { finished } => {
+                self.conversion_progressed(finished);
+                SessionEffect::None
+            }
+            SessionMessage::ConversionFinished { outcome } => self.conversion_finished(outcome),
+            SessionMessage::PhotoLocationChosen(choice) => {
+                self.photo_location_chosen(choice);
+                SessionEffect::None
+            }
+            SessionMessage::ImageSizeChosen(choice) => {
+                self.image_size_chosen(choice);
+                SessionEffect::None
+            }
+            SessionMessage::ConversionEncodersReady(encoders) => {
+                self.set_conversion_encoders(encoders);
+                SessionEffect::VerifyScrollbarLayout
+            }
             SessionMessage::OverwriteDeclined => {
                 self.overwrite_targets.clear();
                 SessionEffect::None
             }
             SessionMessage::FilterSelectionIgnored => SessionEffect::None,
-            SessionMessage::EntryHovered { index } => {
-                // 悬停索引必须落在当前行列表内，防止刷新后的越界高亮。
-                self.hovered_index = index.filter(|&index| index < self.rows.len());
+            SessionMessage::EntryHovered { path } => {
+                self.set_hovered(path);
+                SessionEffect::None
+            }
+            SessionMessage::EntryHoverLeft { path } => {
+                self.clear_hovered(&path);
                 SessionEffect::None
             }
             SessionMessage::SelectAllPressed => {
                 self.select_all();
                 SessionEffect::None
             }
-            SessionMessage::ListCursorMoved { delta } => self.move_list_cursor(delta),
-            SessionMessage::ListCursorJumped { to_end } => self.jump_list_cursor(to_end),
-            SessionMessage::ListPageMoved { pages } => self.move_list_page(pages),
+            SessionMessage::ListCursorMoved { delta, gesture } => {
+                self.move_list_cursor(delta, gesture)
+            }
+            SessionMessage::ListCursorJumped { to_end, gesture } => {
+                self.jump_list_cursor(to_end, gesture)
+            }
+            SessionMessage::ListPageMoved { pages, gesture } => self.move_list_page(pages, gesture),
             SessionMessage::ViewModeSelected { mode } => self.select_view_mode(mode),
+            SessionMessage::SortColumnClicked { column } => self.sort_column_clicked(column),
+            SessionMessage::SearchInputChanged(text) => self.search_input_changed(text),
+            SessionMessage::SearchInputStabilized { generation } => {
+                self.search_input_stabilized(generation)
+            }
+            SessionMessage::SearchSubmitted => self.search_submitted(),
+            SessionMessage::SearchCleared => self.search_cleared(),
+            SessionMessage::SearchFocusRequested => SessionEffect::FocusSearchInput,
+            SessionMessage::NewFolderStarted => self.new_folder_started(),
+            SessionMessage::NewFolderNameChanged(name) => {
+                self.new_folder_name_changed(name);
+                SessionEffect::None
+            }
+            SessionMessage::NewFolderSubmitted => self.new_folder_submitted(),
+            SessionMessage::NewFolderCancelled => {
+                self.new_folder_cancelled();
+                SessionEffect::None
+            }
+            SessionMessage::NewFolderCreated { result } => self.new_folder_created(result),
+            SessionMessage::HiddenFilesToggled => self.hidden_files_toggled(),
             SessionMessage::ColumnEntryClicked {
                 lane,
-                index,
-                ctrl,
-                shift,
-            } => self.columns_entry_clicked(lane, index, ctrl, shift),
-            SessionMessage::ColumnEntryDoubleClicked { lane, index } => {
-                self.columns_entry_double_clicked(lane, index)
-            }
-            SessionMessage::ColumnEntryHovered { lane, index } => {
-                self.columns_set_hovered(lane, index);
-                SessionEffect::None
+                path,
+                gesture,
+            } => self.columns_entry_clicked(lane, &path, gesture),
+            SessionMessage::ColumnEntryDoubleClicked { lane, path } => {
+                self.columns_entry_double_clicked(lane, &path)
             }
             SessionMessage::ColumnsBackwardRequested => self.columns_backward(),
             SessionMessage::ColumnsForwardRequested => self.columns_forward(),
@@ -369,6 +534,10 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::AddressEditingStarted => self.begin_address_editing(),
+            SessionMessage::AddressEditingStartedWith { text } => {
+                self.begin_address_editing();
+                self.update_address_draft(text)
+            }
             SessionMessage::AddressEditChanged(text) => self.update_address_draft(text),
             SessionMessage::AddressSuggestionInputStabilized { request } => {
                 self.load_stable_address_suggestions(&request)
@@ -392,6 +561,12 @@ impl PickerSession {
                 self.choice_selected(&id, value);
                 SessionEffect::None
             }
+            SessionMessage::EntryAttributesRead { paths } => {
+                self.attribute_reads.finished(&paths);
+                // 读到了封面：文件夹要排封面图的缩略图。
+                self.schedule_visible_thumbnails();
+                SessionEffect::None
+            }
             SessionMessage::ThumbnailReady { request, outcome } => {
                 self.accept_thumbnail_ready(request, outcome);
                 SessionEffect::None
@@ -399,6 +574,10 @@ impl PickerSession {
             SessionMessage::SidebarDataLoaded(data) => self.accept_sidebar_data(*data),
             SessionMessage::SidebarLocationPressed { path } => self.sidebar_location_pressed(path),
             SessionMessage::SidebarTrashPressed => self.sidebar_trash_pressed(),
+            SessionMessage::SidebarSmartFolderPressed { query } => {
+                self.sidebar_smart_folder_pressed(query)
+            }
+            SessionMessage::SidebarTagPressed { tag } => self.sidebar_tag_pressed(&tag),
             SessionMessage::SidebarDevicePressed { id } => self.sidebar_device_pressed(id),
             SessionMessage::SidebarConnectionPressed { id } => self.sidebar_connection_pressed(id),
             SessionMessage::SidebarDeviceActionFinished { id, outcome } => {
@@ -415,6 +594,12 @@ impl PickerSession {
             SessionMessage::UnlockFinished { id, outcome } => self.unlock_finished(id, outcome),
             SessionMessage::SidebarConnectionMountFinished { id, mount_path } => {
                 self.sidebar_connection_mount_finished(id, mount_path)
+            }
+            SessionMessage::SidebarHoverLeft { entry } => {
+                if self.sidebar.hovered.as_ref() == Some(&entry) {
+                    self.sidebar.hovered = None;
+                }
+                SessionEffect::None
             }
             SessionMessage::SidebarHoverChanged { entry } => {
                 self.sidebar_hover_changed(entry);
@@ -442,18 +627,18 @@ impl PickerSession {
     pub(crate) fn apply_scan(&mut self, result: DirectoryScanResult) {
         let DirectoryScanResult { location, outcome } = result;
         if location == self.location {
-            match outcome {
+            // 选中不在这里清：换目录时 enter_location 已经清过；同一目录重扫（建了文件夹、刷新）
+            // 要留住还在的选中，refresh_rows 会去掉没了的。
+            self.listing = match outcome {
                 Ok(scan) => {
-                    self.listing = DirectoryListing::Ready(scan.entries);
-                    self.selection.clear();
-                    self.selection_anchor = None;
+                    self.replace_search_matches(scan.search_matches);
+                    DirectoryListing::Ready(self.sorted(scan.entries))
                 }
                 Err(details) => {
-                    self.listing = DirectoryListing::Failed(details);
-                    self.selection.clear();
-                    self.selection_anchor = None;
+                    self.replace_search_matches(HashMap::new());
+                    DirectoryListing::Failed(details)
                 }
-            }
+            };
             self.refresh_rows();
             return;
         }
@@ -462,13 +647,18 @@ impl PickerSession {
             return;
         };
         if let Some(state) = self.expansions.get_mut(&directory) {
+            let sort = self.list_sort;
             match outcome {
-                Ok(scan) => state.listing = DirectoryListing::Ready(scan.entries),
+                Ok(mut scan) => {
+                    sort.sort(&mut scan.entries);
+                    state.listing = DirectoryListing::Ready(scan.entries);
+                }
                 Err(_) => {
                     self.expansions.remove(&directory);
                 }
             }
             self.refresh_rows();
+            self.columns_listing_arrived(&directory);
         }
         // 既非根也非展开目标（已收起/已导航）：丢弃迟到结果。
     }
@@ -476,6 +666,11 @@ impl PickerSession {
     /// 扁平化行列表的唯一重建点：根条目与展开子级在此统一过过滤规则，
     /// 选中/悬停索引在行数变化后重新验证。
     fn refresh_rows(&mut self) {
+        // 光标所在的条目没了（删了、被过滤掉）时光标留在原来的位置上（Dolphin 同），先记下位置。
+        let cursor_row = self
+            .keyboard_nav
+            .cursor()
+            .and_then(|cursor| self.rows.iter().position(|row| row.entry.path() == cursor));
         self.rows.clear();
         if let DirectoryListing::Ready(entries) = &self.listing {
             let allowed: Vec<DirectoryEntry> = entries
@@ -485,14 +680,16 @@ impl PickerSession {
                 .collect();
             self.append_rows(&allowed, 0);
         }
-        self.selection.retain(|&index| index < self.rows.len());
-        self.hovered_index = self.hovered_index.filter(|&index| index < self.rows.len());
-        // 键盘光标与悬停同规则：行集变化后必须重新验证，越界回退到
-        // 最近合法行（空列表清空）。
-        self.keyboard_nav.revalidate_cursor(self.rows.len());
-        if self.view_mode() == PickerViewMode::Columns {
-            // 多栏：行集重建同样要重验逐栏光标/选中/悬停索引。
-            self.columns_revalidate_lane_indices();
+        // 被收起、过滤掉、换了栏的条目不再算选中，确认不会返回看不见的东西。
+        self.retain_scope_state();
+        if self.view_mode() != PickerViewMode::Columns && self.keyboard_nav.cursor().is_none() {
+            let last_row = self.rows.len().checked_sub(1);
+            let landing = cursor_row
+                .zip(last_row)
+                .map(|(row, last_row)| self.rows[row.min(last_row)].entry.path().to_path_buf());
+            if let Some(landing) = landing {
+                self.keyboard_nav.place_cursor(&landing);
+            }
         }
         self.sync_row_animation();
         // 行集重建即重算可见区间：扫描回填/展开/过滤都在此触发缩略图
@@ -500,12 +697,19 @@ impl PickerSession {
         self.schedule_visible_thumbnails();
     }
 
+    /// 显不显示：隐藏文件看开关（Ctrl+H），其余看调用方的过滤规则——规则不收、但能转换成它要的格式的
+    /// 也显示（确认时先转换，见 conversion 子模块）。
     fn is_allowed(&self, entry: &DirectoryEntry) -> bool {
-        self.active_filter.entry_allowed(
-            &entry.name().to_string_lossy(),
-            entry.kind(),
-            entry.is_hidden(),
-        )
+        (self.show_hidden || !entry.is_hidden())
+            && (self
+                .active_filter
+                .entry_allowed(&entry.name().to_string_lossy(), entry.kind())
+                || self.conversion_target_of_rejected(entry).is_some())
+    }
+
+    fn sorted(&self, mut entries: Vec<DirectoryEntry>) -> Vec<DirectoryEntry> {
+        self.sort_root_entries(&mut entries);
+        entries
     }
 
     fn append_rows(&mut self, entries: &[DirectoryEntry], depth: usize) {
@@ -543,14 +747,15 @@ impl PickerSession {
     /// 点击进入收起动画（不立即移除）。展开请求通过
     /// `SessionEffect::ScanDirectory` 发出，结果由 `apply_scan` 按
     /// 路径回填。
-    fn toggle_expansion(&mut self, index: usize) -> SessionEffect {
-        let Some(row) = self.rows.get(index) else {
-            return SessionEffect::None;
-        };
-        if row.entry.kind() != FileKind::Directory {
+    fn toggle_expansion(&mut self, path: &Path) -> SessionEffect {
+        let is_directory = self
+            .rows
+            .iter()
+            .any(|row| row.entry.path() == path && row.entry.kind() == FileKind::Directory);
+        if !is_directory {
             return SessionEffect::None;
         }
-        let path = row.entry.path().to_path_buf();
+        let path = path.to_path_buf();
         if let Some(state) = self.expansions.get_mut(&path) {
             if state.is_collapsing {
                 // 收起动画中再点 = 反悔：恢复向展开推进（与主应用
@@ -587,115 +792,9 @@ impl PickerSession {
                 .as_ref()
                 .is_some_and(|transition| !transition.is_complete())
     }
-
-    /// 进入位置：派生状态（选中、锚点、悬停、展开、地址编辑）的统一
-    /// 清理点。历史栈由调用方负责记录。
-    fn enter_location(&mut self, location: PickerLocation) -> SessionEffect {
-        self.location = location;
-        self.listing = DirectoryListing::Pending;
-        self.expansions.clear();
-        self.rows.clear();
-        // 列表内容整体更换：旧视口缓存对新目录是错误几何，不清会让
-        // ScanReady 按旧 offset 对新目录错误区间入队；清掉等探针回信
-        // （NavigateDirectory 附带布局探针）重填。
-        self.scroll_viewports.remove(&SessionScrollRegion::List);
-        self.selection.clear();
-        self.selection_anchor = None;
-        self.hovered_index = None;
-        // 键盘光标与 type-ahead 缓冲随目录作废。
-        self.keyboard_nav.reset();
-        // 多栏视图：导航即重置栏链为新目录一栏（面包屑/侧边栏/后退
-        // 前进/地址栏导航统一经此处收口，prd R9）。
-        self.columns_reset_for_navigation();
-        // 在途/排队请求作废：迟到回信按 key 找不到在途记录即丢弃；就绪
-        // 表保留（返回原目录即时显示）。
-        self.thumbnails.clear_pending();
-        // 编辑中导航（双击目录/侧键/↑←→）必须走 cancel 而不是裸清空
-        // 会话：裸清空会让进行中的过渡停在 target=1.0 永不被回收，
-        // 面包屑层 opacity=0 地址栏永久空白，且该态下 Esc 会直接关窗。
-        // cancel 无会话时是 no-op，与主软件 navigate_to 首行的
-        // cancel_address_editing 同一收口。
-        self.cancel_address_editing();
-        self.pending_preview_activation = None;
-        SessionEffect::NavigateLocation(self.location.clone())
-    }
-
-    /// 文件夹预览里双击了一项：文件夹直接进入；文件进入它所在的文件夹，列表载好后
-    /// 对它做一次双击——选择模式、过滤规则都按列表的来（被过滤掉的就只是进去）。
-    fn open_previewed_entry(&mut self, path: PathBuf, kind: FileKind) -> SessionEffect {
-        if kind == FileKind::Directory {
-            return self.begin_navigation(PickerLocation::Directory(path));
-        }
-        let Some(parent) = path.parent().map(Path::to_path_buf) else {
-            return SessionEffect::None;
-        };
-        let effect = self.begin_navigation(PickerLocation::Directory(parent));
-        self.pending_preview_activation = Some(path);
-        match effect {
-            // 已经在那个文件夹里：列表是现成的，马上双击。
-            SessionEffect::None => self
-                .activate_pending_preview_entry()
-                .unwrap_or(SessionEffect::None),
-            effect => effect,
-        }
-    }
-
-    fn activate_pending_preview_entry(&mut self) -> Option<SessionEffect> {
-        if !matches!(self.listing, DirectoryListing::Ready(_)) {
-            return None;
-        }
-        let path = self.pending_preview_activation.take()?;
-        if self.view_mode() == PickerViewMode::Columns {
-            let index = self
-                .column_entries_iter(0)
-                .position(|entry| entry.path() == path)?;
-            return Some(self.columns_entry_double_clicked(0, index));
-        }
-        let index = self.rows.iter().position(|row| row.entry.path() == path)?;
-        Some(self.activate_entry(index))
-    }
-
-    /// 导航到新位置：记录历史（截断前进分支）并进入。
-    fn begin_navigation(&mut self, location: PickerLocation) -> SessionEffect {
-        if location == self.location {
-            return SessionEffect::None;
-        }
-        self.history.truncate(self.history_position + 1);
-        self.history.push(location.clone());
-        self.history_position = self.history.len() - 1;
-        self.enter_location(location)
-    }
-
-    fn navigate_back(&mut self) -> SessionEffect {
-        if self.history_position == 0 {
-            return SessionEffect::None;
-        }
-        self.history_position -= 1;
-        let target = self.history[self.history_position].clone();
-        self.enter_location(target)
-    }
-
-    fn navigate_forward(&mut self) -> SessionEffect {
-        if self.history_position + 1 >= self.history.len() {
-            return SessionEffect::None;
-        }
-        self.history_position += 1;
-        let target = self.history[self.history_position].clone();
-        self.enter_location(target)
-    }
-
-    fn navigate_up(&mut self) -> SessionEffect {
-        // 回收站不是目录，没有上级。
-        let Some(parent) = self
-            .current_directory()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf)
-        else {
-            return SessionEffect::None;
-        };
-        self.begin_navigation(PickerLocation::Directory(parent))
-    }
 }
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

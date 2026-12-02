@@ -3,8 +3,8 @@ use iced::mouse;
 use iced::widget::container;
 use iced::{Element, Event, Length, Rectangle, Size, Theme, Vector};
 
-use crate::appearance::selection_marquee_style;
 use crate::model::{Message, SelectionMarquee};
+use bennu_theme::styles::selection_marquee_style;
 
 pub(crate) fn selection_marquee_layer<'a, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,

@@ -14,7 +14,9 @@ use iced::{keyboard, window, Task};
 use bennu_theme::icon_grid_geometry::IconGridDirection;
 
 use super::{Message, PickerDaemon};
-use crate::picker_session::{PathSuggestionDirection, PickerSession, SessionMessage};
+use crate::picker_session::{
+    PathSuggestionDirection, PickerSession, SelectionGesture, SessionMessage,
+};
 
 pub(crate) fn handle_key(
     daemon: &PickerDaemon,
@@ -129,12 +131,71 @@ fn key_message(
     if captured {
         return None;
     }
+    if let Some(message) = shortcut_message(key, modifiers) {
+        return Some(message);
+    }
     if let keyboard::Key::Character(character) = key {
-        if character.eq_ignore_ascii_case("a") && modifiers.control() {
+        if modifiers.control() && character.eq_ignore_ascii_case("a") {
             return Some(SessionMessage::SelectAllPressed);
+        }
+        // 与主程序同键。
+        if modifiers.control() && !modifiers.shift() && character.eq_ignore_ascii_case("h") {
+            return Some(SessionMessage::HiddenFilesToggled);
+        }
+        if modifiers.control() && modifiers.shift() && character.eq_ignore_ascii_case("n") {
+            return Some(SessionMessage::NewFolderStarted);
+        }
+        // 粘贴截图、复制来的文件（输入框里的 Ctrl+V 被输入框接走，到不了这里）。
+        if modifiers.control() && !modifiers.shift() && character.eq_ignore_ascii_case("v") {
+            return Some(SessionMessage::PasteRequested);
+        }
+    }
+    // 打 `/`、`~`（type-ahead 没在打字时）= 开始输路径，与 GTK 同；打字途中的 `/`、`~` 照旧是找名字。
+    if let keyboard::Key::Character(character) = key {
+        if (character.as_str() == "/" || character.as_str() == "~")
+            && list_key_modifiers_clear(modifiers)
+            && !session.type_ahead_is_active()
+        {
+            return Some(SessionMessage::AddressEditingStartedWith {
+                text: character.to_string(),
+            });
         }
     }
     list_navigation_message(session, key, modifiers)
+}
+
+/// 与主程序同键的导航快捷键：Ctrl+L 编辑地址，Alt+← / → / ↑ 后退、前进、上级，Alt+Home 回家，F5 刷新。
+fn shortcut_message(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<SessionMessage> {
+    use keyboard::key::Named;
+    let only_alt = modifiers.alt() && !modifiers.control() && !modifiers.shift();
+    match key.as_ref() {
+        keyboard::Key::Character(character)
+            if modifiers.control()
+                && !modifiers.shift()
+                && !modifiers.alt()
+                && character.eq_ignore_ascii_case("l") =>
+        {
+            Some(SessionMessage::AddressEditingStarted)
+        }
+        keyboard::Key::Character(character)
+            if modifiers.control()
+                && !modifiers.shift()
+                && !modifiers.alt()
+                && character.eq_ignore_ascii_case("f") =>
+        {
+            Some(SessionMessage::SearchFocusRequested)
+        }
+        keyboard::Key::Named(Named::ArrowLeft) if only_alt => Some(SessionMessage::NavigateBack),
+        keyboard::Key::Named(Named::ArrowRight) if only_alt => {
+            Some(SessionMessage::NavigateForward)
+        }
+        keyboard::Key::Named(Named::ArrowUp) if only_alt => Some(SessionMessage::NavigateUp),
+        keyboard::Key::Named(Named::Home) if only_alt => Some(SessionMessage::NavigateHome),
+        keyboard::Key::Named(Named::F5) if !modifiers.control() && !modifiers.alt() => {
+            Some(SessionMessage::RefreshPressed)
+        }
+        _ => None,
+    }
 }
 
 /// Esc 优先级：编辑态退编辑（无视 captured）> type-ahead 清缓冲 > 未
@@ -144,8 +205,23 @@ fn escape_message(session: &PickerSession, captured: bool) -> Option<SessionMess
     if session.sidebar().unlock.is_some() {
         return Some(SessionMessage::UnlockCancelled);
     }
+    // 新建文件夹的起名框同理：Esc 只收起它。
+    if session.new_folder_draft().is_some() {
+        return Some(SessionMessage::NewFolderCancelled);
+    }
+    // 右键菜单、改名小框：Esc 只收起它们。
+    if session.rename_draft().is_some() {
+        return Some(SessionMessage::RenameCancelled);
+    }
+    if session.context_menu().is_some() {
+        return Some(SessionMessage::ContextMenuDismissed);
+    }
     if session.address_editing().is_some() {
         return Some(SessionMessage::AddressEditingCancelled);
+    }
+    // 在搜索里（或搜索框里还有字）：先清掉搜索、回到原文件夹，不关窗。
+    if session.location().search().is_some() || !session.search_input().is_empty() {
+        return Some(SessionMessage::SearchCleared);
     }
     if session.type_ahead_is_active() {
         return Some(SessionMessage::TypeAheadReset);
@@ -168,6 +244,12 @@ fn list_navigation_message(
     if !list_key_modifiers_clear(modifiers) {
         return None;
     }
+    // Shift + 移动键 = 从锚点扩选到落点（文件管理器通例）。
+    let gesture = if modifiers.shift() {
+        SelectionGesture::Extend
+    } else {
+        SelectionGesture::Replace
+    };
     match key {
         keyboard::Key::Named(Named::Enter) => {
             // 光标在目录行（非选目录模式）→ 复用双击激活（列表进入目
@@ -180,25 +262,35 @@ fn list_navigation_message(
         keyboard::Key::Named(Named::Backspace) => Some(SessionMessage::NavigateUp),
         // 方向键位移随视图模式变化（列表 ±1 行；大图上下跨列数、
         // 左右 ±1），唯一实现见 view_mode::cursor_move_delta。
-        keyboard::Key::Named(Named::ArrowUp) => cursor_move_message(session, IconGridDirection::Up),
+        keyboard::Key::Named(Named::ArrowUp) => {
+            cursor_move_message(session, IconGridDirection::Up, gesture)
+        }
         keyboard::Key::Named(Named::ArrowDown) => {
-            cursor_move_message(session, IconGridDirection::Down)
+            cursor_move_message(session, IconGridDirection::Down, gesture)
         }
         // 列表：仅目录行劫持折叠/展开开关，文件行透传；大图：光标
         // 左右移动；多栏：父子栏之间的焦点移动（← 回父栏、→ 进入
         // 选中目录）。
         keyboard::Key::Named(Named::ArrowLeft) => {
-            cursor_move_message(session, IconGridDirection::Left)
+            cursor_move_message(session, IconGridDirection::Left, gesture)
         }
         keyboard::Key::Named(Named::ArrowRight) => {
-            cursor_move_message(session, IconGridDirection::Right)
+            cursor_move_message(session, IconGridDirection::Right, gesture)
         }
-        keyboard::Key::Named(Named::Home) => {
-            Some(SessionMessage::ListCursorJumped { to_end: false })
+        keyboard::Key::Named(Named::Home) => Some(SessionMessage::ListCursorJumped {
+            to_end: false,
+            gesture,
+        }),
+        keyboard::Key::Named(Named::End) => Some(SessionMessage::ListCursorJumped {
+            to_end: true,
+            gesture,
+        }),
+        keyboard::Key::Named(Named::PageUp) => {
+            Some(SessionMessage::ListPageMoved { pages: -1, gesture })
         }
-        keyboard::Key::Named(Named::End) => Some(SessionMessage::ListCursorJumped { to_end: true }),
-        keyboard::Key::Named(Named::PageUp) => Some(SessionMessage::ListPageMoved { pages: -1 }),
-        keyboard::Key::Named(Named::PageDown) => Some(SessionMessage::ListPageMoved { pages: 1 }),
+        keyboard::Key::Named(Named::PageDown) => {
+            Some(SessionMessage::ListPageMoved { pages: 1, gesture })
+        }
         // type-ahead 只认单字符产出（组合输入取首字符）。
         keyboard::Key::Character(character) => character
             .chars()
@@ -208,9 +300,8 @@ fn list_navigation_message(
     }
 }
 
-/// 列表键与 type-ahead 的修饰键门：ctrl/alt/command 组合留给控件与
-/// 未来快捷键；shift 放行（大小写在匹配层忽略；方向键的 shift 范围
-/// 扩展不在本任务范围，shift+方向按普通移动处理）。
+/// 列表键与 type-ahead 的修饰键门：ctrl/alt/command 组合留给控件与快捷键；
+/// shift 放行（移动键扩选，字符大小写在匹配层忽略）。
 ///
 /// Enter/Backspace 不清 type-ahead：确认/返回是缓冲匹配结果的消费者
 /// 而非竞争者，清了反而打断"跳转后回车"的连贯动作。
@@ -259,9 +350,10 @@ fn address_suggestion_key_message(
 fn cursor_move_message(
     session: &PickerSession,
     direction: IconGridDirection,
+    gesture: SelectionGesture,
 ) -> Option<SessionMessage> {
     match session.cursor_move_delta(direction) {
-        Some(delta) => Some(SessionMessage::ListCursorMoved { delta }),
+        Some(delta) => Some(SessionMessage::ListCursorMoved { delta, gesture }),
         None => session.arrow_secondary_action(direction),
     }
 }
@@ -271,456 +363,5 @@ fn dispatch_session_message(window_id: window::Id, message: SessionMessage) -> T
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::picker_request::{PickerKind, PickerRequestSpec};
-    use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
-    use crate::picker_session::PickerViewMode;
-    use crate::picker_session::SessionEffect;
-    use crate::PickerDaemon;
-    use bennu_preview::preview::PreviewWindowProfile;
-    use file_core::entry::{DirectoryEntry, EntryMetadata, FileKind};
-    use std::path::PathBuf;
-
-    fn picker_session(kind: PickerKind) -> PickerSession {
-        let (reply, _receiver) = tokio::sync::oneshot::channel();
-        let base = tempfile::tempdir().unwrap();
-        PickerSession::new(
-            &PickerRequestSpec {
-                kind,
-                accept_label: None,
-                title: None,
-                filters: Vec::new(),
-                active_filter: None,
-                start_folder: None,
-                choices: Vec::new(),
-            },
-            "/req/route".to_string(),
-            base.keep(),
-            PickerViewMode::List,
-            reply,
-        )
-    }
-
-    fn seeded(session: &mut PickerSession, names: &[(&str, FileKind)]) {
-        let entries = names
-            .iter()
-            .map(|&(name, kind)| {
-                DirectoryEntry::new(
-                    session.current_directory().unwrap().join(name),
-                    kind,
-                    EntryMetadata::default(),
-                    false,
-                    false,
-                    false,
-                )
-            })
-            .collect();
-        session.update(SessionMessage::ScanReady(Box::new(DirectoryScanResult {
-            location: session.location().clone(),
-            outcome: Ok(DirectoryScanOutcome { entries }),
-        })));
-    }
-
-    fn named(name: keyboard::key::Named) -> keyboard::Key {
-        keyboard::Key::Named(name)
-    }
-
-    fn character(text: &str) -> keyboard::Key {
-        keyboard::Key::Character(text.into())
-    }
-
-    fn no_modifiers() -> keyboard::Modifiers {
-        keyboard::Modifiers::default()
-    }
-
-    #[test]
-    fn escape_prefers_editing_then_type_ahead_then_close() {
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        // 普通态：未捕获关窗、捕获不响应。
-        assert!(matches!(
-            escape_message(&session, false),
-            Some(SessionMessage::DismissPressed)
-        ));
-        assert!(escape_message(&session, true).is_none());
-
-        // type-ahead 活跃：Esc 先清缓冲而不是关窗。
-        session.update(SessionMessage::TypeAheadChar { ch: 'a' });
-        assert!(matches!(
-            escape_message(&session, false),
-            Some(SessionMessage::TypeAheadReset)
-        ));
-
-        // 编辑态优先级最高：退编辑，即使同时有缓冲。
-        session.update(SessionMessage::AddressEditingStarted);
-        assert!(matches!(
-            escape_message(&session, true),
-            Some(SessionMessage::AddressEditingCancelled)
-        ));
-    }
-
-    #[test]
-    fn list_keys_map_to_navigation_messages() {
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        seeded(&mut session, &[("a.txt", FileKind::File)]);
-        let plain = |key: keyboard::Key| key_message(&session, &key, no_modifiers(), false);
-
-        assert!(matches!(
-            plain(named(keyboard::key::Named::ArrowDown)),
-            Some(SessionMessage::ListCursorMoved { delta: 1 })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::ArrowUp)),
-            Some(SessionMessage::ListCursorMoved { delta: -1 })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::Home)),
-            Some(SessionMessage::ListCursorJumped { to_end: false })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::End)),
-            Some(SessionMessage::ListCursorJumped { to_end: true })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::PageUp)),
-            Some(SessionMessage::ListPageMoved { pages: -1 })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::PageDown)),
-            Some(SessionMessage::ListPageMoved { pages: 1 })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::Backspace)),
-            Some(SessionMessage::NavigateUp)
-        ));
-        assert!(matches!(
-            plain(character("k")),
-            Some(SessionMessage::TypeAheadChar { ch: 'k' })
-        ));
-    }
-
-    #[test]
-    fn captured_events_stop_at_ctrl_a_and_never_reach_list_navigation() {
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        seeded(&mut session, &[("a.txt", FileKind::File)]);
-        let ctrl = keyboard::Modifiers::CTRL;
-
-        // Ctrl+A 仅 Ignored 生效（捕获时归 text_input 选中文本）。
-        assert!(matches!(
-            key_message(&session, &character("a"), ctrl, false),
-            Some(SessionMessage::SelectAllPressed)
-        ));
-        assert!(key_message(&session, &character("a"), ctrl, true).is_none());
-        // 捕获的方向键/字符不进列表导航（编辑态打字不被劫持）。
-        assert!(key_message(
-            &session,
-            &named(keyboard::key::Named::ArrowDown),
-            no_modifiers(),
-            true
-        )
-        .is_none());
-        assert!(key_message(&session, &character("x"), no_modifiers(), true).is_none());
-        // ctrl/alt/command 组合不触发列表键与 type-ahead。
-        assert!(key_message(
-            &session,
-            &named(keyboard::key::Named::ArrowDown),
-            ctrl,
-            false
-        )
-        .is_none());
-        assert!(key_message(&session, &character("x"), ctrl, false).is_none());
-    }
-
-    #[test]
-    fn enter_activates_directory_cursor_and_confirms_otherwise() {
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        seeded(
-            &mut session,
-            &[("a.txt", FileKind::File), ("dir", FileKind::Directory)],
-        );
-        // 光标未在目录行：Enter 走确认。
-        assert!(matches!(
-            key_message(
-                &session,
-                &named(keyboard::key::Named::Enter),
-                no_modifiers(),
-                false
-            ),
-            Some(SessionMessage::ConfirmPressed)
-        ));
-        // 光标移到目录行：Enter 复用双击激活（进入目录）。
-        session.update(SessionMessage::ListCursorMoved { delta: 1 });
-        session.update(SessionMessage::ListCursorMoved { delta: 1 });
-        assert!(matches!(
-            key_message(
-                &session,
-                &named(keyboard::key::Named::Enter),
-                no_modifiers(),
-                false
-            ),
-            Some(SessionMessage::EntryDoubleClicked { index: 1 })
-        ));
-
-        // 选目录模式：目录行的 Enter 也走确认（选中目录而非进入）。
-        let mut dir_session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: true,
-        });
-        seeded(&mut dir_session, &[("dir", FileKind::Directory)]);
-        dir_session.update(SessionMessage::ListCursorMoved { delta: 1 });
-        assert!(matches!(
-            key_message(
-                &dir_session,
-                &named(keyboard::key::Named::Enter),
-                no_modifiers(),
-                false
-            ),
-            Some(SessionMessage::ConfirmPressed)
-        ));
-    }
-
-    #[test]
-    fn grid_arrows_move_cursor_by_columns_and_list_arrows_keep_expansion_semantics() {
-        // 大图模式：↑↓ 位移 = ∓列数、←→ = ±1（不再劫持折叠开关）。
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        seeded(&mut session, &[("dir", FileKind::Directory)]);
-        session.update(SessionMessage::ViewModeSelected {
-            mode: crate::picker_session::PickerViewMode::Icons,
-        });
-        let plain = |key: keyboard::Key| key_message(&session, &key, no_modifiers(), false);
-        assert!(matches!(
-            plain(named(keyboard::key::Named::ArrowDown)),
-            Some(SessionMessage::ListCursorMoved { delta }) if delta > 0
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::ArrowUp)),
-            Some(SessionMessage::ListCursorMoved { delta }) if delta < 0
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::ArrowRight)),
-            Some(SessionMessage::ListCursorMoved { delta: 1 })
-        ));
-        assert!(matches!(
-            plain(named(keyboard::key::Named::ArrowLeft)),
-            Some(SessionMessage::ListCursorMoved { delta: -1 })
-        ));
-    }
-
-    #[test]
-    fn arrows_toggle_expansion_only_on_directory_rows() {
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        seeded(
-            &mut session,
-            &[("dir", FileKind::Directory), ("a.txt", FileKind::File)],
-        );
-        // 文件行（首按落第 0 行是目录……先移到文件行验证不劫持）。
-        session.update(SessionMessage::ListCursorJumped { to_end: true });
-        assert!(key_message(
-            &session,
-            &named(keyboard::key::Named::ArrowRight),
-            no_modifiers(),
-            false
-        )
-        .is_none());
-        // 目录行：←/→ 都映射折叠开关。
-        session.update(SessionMessage::ListCursorJumped { to_end: false });
-        assert!(matches!(
-            key_message(
-                &session,
-                &named(keyboard::key::Named::ArrowRight),
-                no_modifiers(),
-                false
-            ),
-            Some(SessionMessage::EntryExpandToggled { index: 0 })
-        ));
-        assert!(matches!(
-            key_message(
-                &session,
-                &named(keyboard::key::Named::ArrowLeft),
-                no_modifiers(),
-                false
-            ),
-            Some(SessionMessage::EntryExpandToggled { index: 0 })
-        ));
-    }
-
-    #[test]
-    fn suggestion_panel_takes_priority_over_list_navigation() {
-        let mut session = picker_session(PickerKind::OpenFile {
-            multiple: false,
-            directory: false,
-        });
-        seeded(&mut session, &[("a.txt", FileKind::File)]);
-        session.update(SessionMessage::AddressEditingStarted);
-        // 走消息管线装填建议：改稿 → 防抖回信 → 读取回信。
-        let stabilize = session.update(SessionMessage::AddressEditChanged("/tm".to_string()));
-        let SessionEffect::StabilizeAddressInput { request } = stabilize else {
-            panic!("改稿必须发起防抖");
-        };
-        let load = session.update(SessionMessage::AddressSuggestionInputStabilized { request });
-        let SessionEffect::LoadPathSuggestions { request } = load else {
-            panic!("防抖回信必须升级为读取");
-        };
-        session.update(SessionMessage::AddressSuggestionsLoaded {
-            request,
-            suggestions: vec![PathBuf::from("/tmp/pics")],
-        });
-        assert!(session.address_suggestion_keyboard_is_active());
-
-        // 补全面板活跃：↓ 归补全（即使被 text_input 捕获），列表导航
-        // 不抢；Tab/Shift+Tab 同理。
-        assert!(matches!(
-            key_message(
-                &session,
-                &named(keyboard::key::Named::ArrowDown),
-                no_modifiers(),
-                true
-            ),
-            Some(SessionMessage::MoveSuggestionSelection { .. })
-        ));
-        assert!(matches!(
-            key_message(
-                &session,
-                &named(keyboard::key::Named::Tab),
-                no_modifiers(),
-                false
-            ),
-            Some(SessionMessage::CompleteSuggestion { .. })
-        ));
-    }
-
-    fn daemon_with_open_file_session() -> (PickerDaemon, window::Id) {
-        let mut daemon = crate::test_daemon();
-        let (reply, _receiver) = tokio::sync::oneshot::channel();
-        let base = tempfile::tempdir().unwrap();
-        let session = PickerSession::new(
-            &PickerRequestSpec {
-                kind: PickerKind::OpenFile {
-                    multiple: false,
-                    directory: false,
-                },
-                accept_label: None,
-                title: None,
-                filters: Vec::new(),
-                active_filter: None,
-                start_folder: None,
-                choices: Vec::new(),
-            },
-            "/req/space".to_string(),
-            base.keep(),
-            PickerViewMode::List,
-            reply,
-        );
-        let window_id = window::Id::unique();
-        daemon.windows.insert(window_id, session);
-        (daemon, window_id)
-    }
-
-    #[test]
-    fn space_triggers_preview_toggle_only_when_ignored_and_not_editing() {
-        let (mut daemon, window_id) = daemon_with_open_file_session();
-        // 干净状态：未捕获空格触发 toggle，来源为按下窗。
-        assert_eq!(
-            space_toggle_source(&daemon, window_id, false),
-            Some(Some(window_id))
-        );
-        // 编辑态：空格归地址输入框（主软件 captured 语义对齐）。
-        daemon
-            .windows
-            .get_mut(&window_id)
-            .unwrap()
-            .update(SessionMessage::AddressEditingStarted);
-        assert_eq!(space_toggle_source(&daemon, window_id, false), None);
-        // 非编辑态但被控件捕获：同样不触发。
-        let (daemon, window_id) = daemon_with_open_file_session();
-        assert_eq!(space_toggle_source(&daemon, window_id, true), None);
-    }
-
-    #[test]
-    fn space_inside_preview_window_toggles_from_request_window() {
-        let (mut daemon, window_id) = daemon_with_open_file_session();
-        let (preview_window, _task) = daemon
-            .preview
-            .engine
-            .ensure_preview_window(PreviewWindowProfile::Regular);
-        daemon.preview.engine.owner_window = Some(window_id);
-        // 预览窗内空格：无论 captured 与否都作用于请求窗选中项。
-        assert_eq!(
-            space_toggle_source(&daemon, preview_window, true),
-            Some(Some(window_id))
-        );
-        assert_eq!(
-            space_toggle_source(&daemon, preview_window, false),
-            Some(Some(window_id))
-        );
-        // 请求窗已亡：toggle 退化为关闭（选中项元 None）。
-        daemon.preview.engine.owner_window = None;
-        assert_eq!(
-            space_toggle_source(&daemon, preview_window, false),
-            Some(None)
-        );
-    }
-
-    #[test]
-    fn escape_layers_between_preview_and_picker_windows() {
-        // Esc 分层：预览窗的 Esc 只关预览，不穿透到选择窗的关窗/退编辑
-        // 裁决；选择窗的 Esc 维持既有会话路由；预览窗的其余键不触发。
-        let (mut daemon, window_id) = daemon_with_open_file_session();
-        let (preview_window, _task) = daemon
-            .preview
-            .engine
-            .ensure_preview_window(PreviewWindowProfile::Regular);
-        let escape = named(keyboard::key::Named::Escape);
-        let arrow = named(keyboard::key::Named::ArrowDown);
-        assert!(preview_escape_requested(
-            &daemon,
-            preview_window,
-            &escape,
-            false
-        ));
-        // 被查看器或搜索条捕获的 Esc（关菜单、关搜索条、取消选区）不关预览。
-        assert!(!preview_escape_requested(
-            &daemon,
-            preview_window,
-            &escape,
-            true
-        ));
-        // 预览窗内非 Esc 键不关预览（归 iced 控件）。
-        assert!(!preview_escape_requested(
-            &daemon,
-            preview_window,
-            &arrow,
-            false
-        ));
-        // 选择窗的 Esc 走会话裁决，不进预览分支。
-        assert!(!preview_escape_requested(
-            &daemon, window_id, &escape, false
-        ));
-        // 未知窗口（预览窗已关）：不落入预览分支。
-        daemon.preview.engine.preview_window = None;
-        assert!(!preview_escape_requested(
-            &daemon,
-            preview_window,
-            &escape,
-            false
-        ));
-    }
-}
+#[path = "keyboard_route/tests.rs"]
+mod tests;

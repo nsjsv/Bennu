@@ -7,15 +7,10 @@ use file_core::entry::DirectoryEntry;
 
 use super::{DirectoryListing, PickerSession};
 
-/// 列表行高与行间距：行几何常量的唯一真值（PickerRow 所在地），view/
-/// thumbnails/keyboard_nav 共用，消除各自硬编码的漂移。
-pub(crate) const LIST_ROW_HEIGHT: f32 = 28.0;
-/// 列表行间距：view.rs 列容器的 spacing 同值。
-pub(crate) const LIST_ROW_SPACING: f32 = 2.0;
-/// 列表行几何步长：行高 + 列间距。滚动
-/// 偏移按行数累积成 offset = index × 步长，必须用步长而不是裸行高换算
-/// ——间距会随行数累积成漂移，深滚动位置下可见余量会被它吃掉。
-pub(crate) const LIST_ROW_STRIDE: f32 = LIST_ROW_HEIGHT + LIST_ROW_SPACING;
+/// 列表几何与主程序默认档同一份（bennu-theme）：行一行接一行，没有行间距，步长就是行高；
+/// 表头在滚动内容的最上面，行从表头下面开始。
+pub(crate) use bennu_theme::list_rows::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT};
+pub(crate) const LIST_ROW_STRIDE: f32 = LIST_ROW_HEIGHT;
 
 /// 展开动画每帧步进：60Hz 下单程约 165ms，与主应用列表展开节奏一致。
 const EXPANSION_ANIMATION_STEP: f32 = 0.18;

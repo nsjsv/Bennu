@@ -47,8 +47,14 @@ impl FileBrowser {
         report: &ReceiveReport,
     ) -> Task<Message> {
         let history = self.accept_receive_finished(session_id, report);
-        let notification =
-            self.notify_transfer_receive_finished(report.saved_paths(), report.failures());
+        let saved = report.saved_paths();
+        // 开着「从手机接收」的文件选择窗口听这个，直接选中收到的。
+        if let Some(activation) = &self.file_manager_activation {
+            if !saved.is_empty() {
+                activation.announce_received_files(&saved);
+            }
+        }
+        let notification = self.notify_transfer_receive_finished(saved, report.failures());
         Task::batch([history, notification])
     }
 

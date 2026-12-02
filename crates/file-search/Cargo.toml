@@ -10,6 +10,7 @@ repository.workspace = true
 # rusqlite 只为共享的 SearchError 变体与过滤条件的 SQL 参数类型服务，客户端不打开数据库。
 [dependencies]
 bennu-localization = { path = "../bennu-localization" }
+chrono.workspace = true
 file-core = { path = "../file-core" }
 icu_normalizer = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
 libc = "0.2"
@@ -25,6 +26,7 @@ unicase = "2.9.0"
 unicode-segmentation = "1.13.2"
 
 [dev-dependencies]
+chrono-tz = "0.10.4"
 tempfile.workspace = true
 # 测试里直接写文件的标签属性；file-core 已经依赖它。
 xattr = "1.6.1"

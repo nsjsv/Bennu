@@ -16,12 +16,12 @@ fn navigation_clears_expansions_and_address_editing() {
         directory: false,
     });
     seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
-    session.update(SessionMessage::EntryExpandToggled { index: 0 });
+    session.update(session.expand_toggle(0));
     session.update(SessionMessage::AddressEditingStarted);
     assert!(session.address_editing().is_some());
 
     let target = session.current_directory().unwrap().join("sub");
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     assert_eq!(session.current_directory().unwrap(), target);
     assert!(session.address_editing().is_none());
     assert!(matches!(session.listing(), DirectoryListing::Pending));
@@ -223,7 +223,7 @@ fn navigate_back_forward_bounds_follow_history_position() {
     assert!(!session.can_navigate_back());
     assert!(!session.can_navigate_forward());
 
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     let child = start.join("a");
     assert_eq!(session.current_directory().unwrap(), child);
     assert!(session.can_navigate_back());
@@ -242,7 +242,7 @@ fn breadcrumb_current_segment_enters_editing_others_navigate() {
         directory: false,
     });
     seeded_listing(&mut session, &[("a", FileKind::Directory)]);
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     let current = session.current_directory().unwrap().to_path_buf();
     let parent = current.parent().unwrap().to_path_buf();
 

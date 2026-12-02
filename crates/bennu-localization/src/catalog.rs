@@ -5,6 +5,7 @@ mod actions;
 mod common;
 mod files;
 mod operations;
+mod picker;
 mod preview;
 mod search;
 mod settings;
@@ -17,6 +18,7 @@ pub(crate) const TABLES: &[&[(&str, &str)]] = &[
     common::ENTRIES,
     files::ENTRIES,
     operations::ENTRIES,
+    picker::ENTRIES,
     preview::ENTRIES,
     search::ENTRIES,
     settings::ENTRIES,

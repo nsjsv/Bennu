@@ -1,28 +1,28 @@
-//! 文件模式（`f:`）：框里的字分成要找的词和筛选。筛选的选项就是搜索页下拉框里那些，读出来的就是
-//! 搜索页用的那个 `SearchFilterPresetState`；真正的查询条件由它的 `query_filters_at` 算，和搜索页
-//! 一套，写错的大小也在那里报。Ctrl+Enter 把同一个状态交给搜索页。
+//! 带筛选的搜索写法（超级框的文件模式 `f:`、智能文件夹）：字分成要找的词和筛选。筛选的选项就是
+//! 搜索页下拉框里那些，读出来的就是搜索页用的那个 `SearchFilterPresetState`；真正的查询条件由它的
+//! `query_filters_at` 算，和搜索页一套，写错的大小也在那里报。主程序和文件选择窗口读同一份，存下的
+//! 智能文件夹在两边找到的一样。
 
+use bennu_localization::tr;
 use chrono::Local;
-use file_search::SearchFilters;
 
-use crate::model::{
+use crate::filter_presets::{
     SearchDatePreset, SearchEntryTypePreset, SearchFilterPresetState, SearchSizePreset,
 };
-
-use super::mode::fold;
+use crate::SearchFilters;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FindQuery {
-    pub(crate) terms: String,
+pub struct FindQuery {
+    pub terms: String,
     /// 交给搜索页的筛选。
-    pub(crate) filters: SearchFilterPresetState,
+    pub filters: SearchFilterPresetState,
     /// 拿去查索引的条件（读的时候用“现在”算好）。
-    pub(crate) search_filters: SearchFilters,
+    pub search_filters: SearchFilters,
 }
 
 impl FindQuery {
     /// 搜索模式顺带查的：整段字都是名字，不读筛选。
-    pub(crate) fn names(text: &str) -> Self {
+    pub fn names(text: &str) -> Self {
         Self {
             terms: text.to_owned(),
             filters: SearchFilterPresetState::default(),
@@ -32,7 +32,7 @@ impl FindQuery {
 
     /// 能拿去查索引：有词，或者筛选自己就能搜（`标签:工作`）。只读条件的地方（自动规则逐个
     /// 比对文件）不问这个，只有筛选也照样用。
-    pub(crate) fn finds_something(&self) -> bool {
+    pub fn finds_something(&self) -> bool {
         !self.terms.is_empty() || self.filters.searches_without_terms()
     }
 }
@@ -103,7 +103,7 @@ fn split_filter(word: &str) -> Option<(FilterKey, &str)> {
     Some((key, &word[at + colon.len_utf8()..]))
 }
 
-pub(crate) fn read_find_query(text: &str) -> Result<FindQuery, String> {
+pub fn read_find_query(text: &str) -> Result<FindQuery, String> {
     let mut terms = Vec::new();
     let mut filters = SearchFilterPresetState::default();
     for word in text.split_whitespace() {
@@ -124,10 +124,9 @@ pub(crate) fn read_find_query(text: &str) -> Result<FindQuery, String> {
             // 几个标签都要有：`标签:工作,发票`。
             FilterKey::Tag => {
                 for part in value.split([',', '，']).filter(|part| !part.is_empty()) {
-                    let name = file_core::TagName::parse(part)
-                        .map_err(crate::app::tags::tag_name_error_text)?;
+                    let name = file_core::TagName::parse(part).map_err(tag_name_error_text)?;
                     // 只写了名字：哪种颜色的都算。
-                    let tag = file_search::TagFilter {
+                    let tag = crate::TagFilter {
                         name: name.as_str().to_owned(),
                         color: None,
                     };
@@ -198,4 +197,30 @@ fn size_bounds(value: &str) -> Result<(&str, &str), String> {
         .split_once('-')
         .filter(|(min, max)| !min.is_empty() && !max.is_empty())
         .ok_or_else(|| tr!("Write sizes like >10m, <1g or 10m-1g"))
+}
+
+/// 比较用的写法：小写，全角的 ASCII 字符和全角空格换成半角，中文输入法下打出来的也能匹配。
+pub fn fold(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\u{3000}' => ' ',
+            '\u{ff01}'..='\u{ff5e}' => {
+                char::from_u32(character as u32 - 0xfee0).unwrap_or(character)
+            }
+            other => other,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// 标签名写得不对时给人看的说明（编辑标签、`标签:` 筛选共用）。
+pub fn tag_name_error_text(error: file_core::TagNameError) -> String {
+    match error {
+        file_core::TagNameError::Empty => tr!("Type a tag name"),
+        file_core::TagNameError::ContainsComma => tr!("A tag name can't contain a comma"),
+        file_core::TagNameError::ContainsControl => {
+            tr!("A tag name can't contain line breaks or control characters")
+        }
+        file_core::TagNameError::TooLong => tr!("This tag name is too long"),
+    }
 }

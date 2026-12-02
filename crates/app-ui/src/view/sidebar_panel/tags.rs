@@ -6,10 +6,7 @@ use iced::alignment::Vertical;
 use iced::widget::{button, container, row, Column, Row};
 use iced::{Alignment, Element, Length, Radians, Rotation, Theme};
 
-use super::{
-    ellipsized_with_full_text, icon_button_style, section_label_text, sidebar_row_button_style,
-    SIDEBAR_LABEL_SPACING, SIDEBAR_SECTION_LABEL_HEIGHT,
-};
+use super::{icon_button_style, sidebar_row_button_style, SIDEBAR_LABEL_SPACING};
 use super::{SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_PADDING_X, SIDEBAR_ROW_SPACING};
 use crate::app::tags::TagMessage;
 use crate::app::FileBrowser;
@@ -18,6 +15,10 @@ use crate::tags::{tag_dot, TagColorLook};
 use crate::view::{themed_icon, IconTone, MENU_ICON_SIZE};
 use bennu_theme::controls::{tooltip, tooltip_bubble};
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::sidebar_rows::{
+    ellipsized_with_full_text, sidebar_section_title as section_label_text,
+    SIDEBAR_SECTION_LABEL_HEIGHT,
+};
 use bennu_theme::styles::{hovered_sidebar_item_style, selected_sidebar_item_style};
 use bennu_theme::typography::BODY_SIZE;
 use file_core::TagColor;

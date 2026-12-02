@@ -5,6 +5,12 @@
 
 use iced::Padding;
 
+/// 缩略图槽边长（基准档）。
+pub const COLUMN_THUMBNAIL_SIZE: f32 = 18.0;
+/// 类型图标边长（基准档），居中放在缩略图槽里。
+pub const COLUMN_ENTRY_ICON_SIZE: f32 = 16.0;
+/// 每栏视口上下各多排这么多行。
+pub const COLUMN_OVERSCAN_ROWS: usize = 16;
 /// 目录行尾 chevron 图标边长（基准档）。
 pub const COLUMN_CHEVRON_ICON_SIZE: f32 = 11.0;
 /// 行与行之间的间隙（基准档）。

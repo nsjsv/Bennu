@@ -9,12 +9,12 @@ use file_core::DirectoryEntry;
 use iced::Point;
 
 use crate::app::panes::BrowserPaneView;
-use crate::file_entry_presentation::SelectionRunPosition;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
 use crate::model::{DirectoryEntrySnapshot, FileGroupRailEntry};
 use crate::transfer_placeholders::TransferPlaceholder;
-use crate::virtual_range::VirtualRange;
 use crate::visible_entries::{ListEntryHeights, VisibleEntry, VisibleEntryStatusRow};
+use bennu_theme::list_rows::SelectionRunPosition;
+use bennu_theme::virtual_range::VirtualRange;
 
 /// 列表的一行：真实条目行、展开状态行、传输占位行与组头行交错。
 ///

@@ -89,7 +89,35 @@ impl FileBrowser {
                     .expect("desktop property targets are non-empty");
                 self.open_file_properties_targets(targets)
             }
+            DesktopActivationEvent::ShownFoldersRequested(reply) => {
+                reply.send(self.shown_folders());
+                Task::none()
+            }
         }
+    }
+
+    /// 主窗口里看得见的文件夹：每个窗格地址栏上的那个，正在用的窗格在前；回收站、搜索不算。
+    fn shown_folders(&self) -> Vec<PathBuf> {
+        let active = self.active_pane_id();
+        let panes = std::iter::once(active).chain(
+            self.panes
+                .iter()
+                .map(|pane| pane.id)
+                .filter(|pane| *pane != active),
+        );
+        let mut folders = Vec::new();
+        for pane in panes {
+            let Some(folder) = self
+                .pane_view(pane)
+                .and_then(|view| view.address_bar_directory())
+            else {
+                continue;
+            };
+            if !folders.iter().any(|shown: &PathBuf| shown == folder) {
+                folders.push(folder.to_path_buf());
+            }
+        }
+        folders
     }
 
     pub(super) fn accept_desktop_activation_runtime_failure(
@@ -456,5 +484,22 @@ mod tests {
         browser.system_focused_window = Some(browser.main_window);
         let _task = browser.accept_desktop_activation(toggle());
         assert!(browser.application_shutdown_phase.is_draining());
+    }
+
+    #[test]
+    fn a_picker_asking_gets_the_folder_in_view_but_not_the_trash() {
+        let (mut browser, _task) = FileBrowser::new(crate::config::ui_thread_startup_config());
+        browser.tab_mut().location =
+            crate::model::BrowserLocation::Directory(PathBuf::from("/workspace"));
+        let (reply, mut receiver) = desktop_linux::ShownFoldersReply::channel();
+        let _task =
+            browser.accept_desktop_activation(DesktopActivationEvent::ShownFoldersRequested(reply));
+        assert_eq!(receiver.try_recv().unwrap(), [PathBuf::from("/workspace")]);
+
+        browser.tab_mut().location = crate::model::BrowserLocation::Trash;
+        let (reply, mut receiver) = desktop_linux::ShownFoldersReply::channel();
+        let _task =
+            browser.accept_desktop_activation(DesktopActivationEvent::ShownFoldersRequested(reply));
+        assert_eq!(receiver.try_recv().unwrap(), Vec::<PathBuf>::new());
     }
 }

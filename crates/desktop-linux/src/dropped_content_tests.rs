@@ -9,7 +9,9 @@ fn offered(mimes: &[&str]) -> Vec<String> {
 
 /// 按读法一步一步读，`payloads` 是这次拖放各格式给的内容。
 fn drop_reading(mimes: &[&str], payloads: &[(&str, &[u8])]) -> Result<DroppedPayload, String> {
-    let (mut reading, mut mime) = DropReading::start(&offered(mimes), INTERNAL).expect("accepted");
+    let (mut reading, mut mime) =
+        DropReading::start(&offered(mimes), INTERNAL, DropAcceptance::FilesAndContent)
+            .expect("accepted");
     loop {
         let data = payloads
             .iter()
@@ -141,7 +143,12 @@ fn our_own_drags_move_and_nothing_usable_is_refused() {
         drop_reading(&[INTERNAL, "text/uri-list"], &[(INTERNAL, b"file:///tmp/a")]),
         Ok(DroppedPayload::Files(selection)) if selection.operation == FileClipboardOperation::Move
     ));
-    assert!(DropReading::start(&offered(&["text/html", "application/pdf"]), INTERNAL).is_none());
+    assert!(DropReading::start(
+        &offered(&["text/html", "application/pdf"]),
+        INTERNAL,
+        DropAcceptance::FilesAndContent
+    )
+    .is_none());
 }
 
 #[test]

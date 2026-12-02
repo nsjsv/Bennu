@@ -3,10 +3,11 @@
 
 use super::{seeded_listing, session};
 use crate::picker_request::PickerKind;
-use crate::picker_session::expansion::{LIST_ROW_HEIGHT, LIST_ROW_STRIDE};
+use crate::picker_session::expansion::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT, LIST_ROW_STRIDE};
 use crate::picker_session::scan::DirectoryScanOutcome;
 use crate::picker_session::scrollbar::{ScrollbarViewport, SessionScrollRegion};
 use crate::picker_session::PickerSession;
+use crate::picker_session::SelectionGesture;
 use crate::picker_session::{DirectoryScanResult, SessionEffect, SessionMessage};
 use file_core::entry::FileKind;
 
@@ -53,25 +54,40 @@ fn cursor_moves_follow_click_selection_rules_in_single_file_mode() {
         ],
     );
 
-    // 首次 ↓ 落在第 0 行并按单击规则选中。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    // 文件夹排在前面：docs、alpha.txt、beta.txt。首次 ↓ 落在第 0 行（目录，文件模式不可选，
+    // 只落光标）。
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(0));
-    assert_eq!(session.selection(), &[0]);
-
-    // ↓ 到目录行：光标前进，旧选中集熄灭（文件模式目录不可选；
-    // 保留旧选中会与光标行双高亮）。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
-    assert_eq!(session.list_cursor(), Some(1));
     assert!(session.selection().is_empty());
 
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    // ↓ 到文件行：按单击规则选中。
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
+    assert_eq!(session.list_cursor(), Some(1));
+    assert_eq!(session.selection(), &[1]);
+
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(2));
     assert_eq!(session.selection(), &[2]);
 
     // 顶部/底部饱和，不越界。
-    session.update(SessionMessage::ListCursorMoved { delta: -9 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: -9,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(0));
-    session.update(SessionMessage::ListCursorMoved { delta: 9 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 9,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(2));
 }
 
@@ -90,26 +106,24 @@ fn click_records_cursor_and_arrow_moves_from_last_click() {
             ("d", FileKind::File),
         ],
     );
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: true,
-        shift: false,
-    });
-    session.update(SessionMessage::EntryClicked {
-        index: 2,
-        ctrl: true,
-        shift: false,
-    });
+    session.update(session.entry_click(0, true, false));
+    session.update(session.entry_click(2, true, false));
     assert_eq!(session.selection(), &[0, 2]);
     // 点击即落光标：最后点击行=键盘导航起点（资源管理器语义）。
     assert_eq!(session.list_cursor(), Some(2));
 
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(3));
     // 多选模式下光标移动重置选中集为光标行（资源管理器语义；shift
     // 范围扩展不在本任务范围）。
     assert_eq!(session.selection(), &[3]);
-    session.update(SessionMessage::ListCursorMoved { delta: -1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: -1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(2));
     assert_eq!(session.selection(), &[2]);
 }
@@ -125,13 +139,19 @@ fn cursor_movement_respects_directory_mode_gating() {
         &[("a.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
 
-    // 选目录模式：文件行光标可落但不进选中集；目录行进入选中集。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    // 选目录模式（dir 排在前面）：目录行进入选中集；文件行光标可落但不进选中集。
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(0));
-    assert!(session.selection().is_empty());
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    assert_eq!(session.selection(), &[0]);
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(1));
-    assert_eq!(session.selection(), &[1]);
+    assert!(session.selection().is_empty());
 }
 
 #[test]
@@ -147,22 +167,24 @@ fn cursor_row_stays_highlighted_when_not_selectable() {
         &[("dir", FileKind::Directory), ("a.txt", FileKind::File)],
     );
 
-    session.update(SessionMessage::EntryClicked {
-        index: 0,
-        ctrl: false,
-        shift: false,
-    });
+    session.update(session.entry_click(0, false, false));
     assert!(session.selection().is_empty());
     assert!(session.row_highlighted(0));
 
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.selection(), &[1]);
     // 光标移走后高亮跟随：第 0 行既非选中也非光标，熄灭。
     assert!(!session.row_highlighted(0));
     assert!(session.row_highlighted(1));
 
     // 反向：从文件移回文件夹，旧文件的选中集必须熄灭（否则双高亮）。
-    session.update(SessionMessage::ListCursorMoved { delta: -1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: -1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(session.selection().is_empty());
     assert!(session.row_highlighted(0));
     assert!(!session.row_highlighted(1));
@@ -176,11 +198,18 @@ fn save_file_cursor_movement_syncs_name_input_for_files_only() {
         &[("模板.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
 
+    // dir 排在前面：目录行不改名（与点击语义一致）。
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
+    assert_eq!(session.list_cursor(), Some(0));
+    assert_eq!(session.name_input(), "");
     // 光标落文件行 = 点击文件行：文件名同步进输入框。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
-    assert_eq!(session.name_input(), "模板.txt");
-    // 目录行不改名（与点击语义一致）。
-    session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(1));
     assert_eq!(session.name_input(), "模板.txt");
 }
@@ -200,10 +229,16 @@ fn home_and_end_jump_cursor_to_list_bounds() {
         ],
     );
 
-    session.update(SessionMessage::ListCursorJumped { to_end: true });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(2));
     assert_eq!(session.selection(), &[2]);
-    session.update(SessionMessage::ListCursorJumped { to_end: false });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: false,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(0));
     assert_eq!(session.selection(), &[0]);
 }
@@ -221,15 +256,30 @@ fn page_moves_use_viewport_row_count_and_fall_back_without_viewport() {
         list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 25.0),
     );
 
-    paged.update(SessionMessage::ListCursorMoved { delta: 1 }); // 首按落 0
-    paged.update(SessionMessage::ListPageMoved { pages: 1 });
+    paged.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    }); // 首按落 0
+    paged.update(SessionMessage::ListPageMoved {
+        pages: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(paged.list_cursor(), Some(10));
-    paged.update(SessionMessage::ListPageMoved { pages: 1 });
+    paged.update(SessionMessage::ListPageMoved {
+        pages: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(paged.list_cursor(), Some(20));
     // 底部饱和。
-    paged.update(SessionMessage::ListPageMoved { pages: 1 });
+    paged.update(SessionMessage::ListPageMoved {
+        pages: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(paged.list_cursor(), Some(24));
-    paged.update(SessionMessage::ListPageMoved { pages: -1 });
+    paged.update(SessionMessage::ListPageMoved {
+        pages: -1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(paged.list_cursor(), Some(14));
 
     // 无视口缓存（首帧探针未回）：回落 10 行。
@@ -238,8 +288,14 @@ fn page_moves_use_viewport_row_count_and_fall_back_without_viewport() {
         directory: false,
     });
     files(&mut fresh, 25);
-    fresh.update(SessionMessage::ListCursorMoved { delta: 1 }); // 落 0
-    fresh.update(SessionMessage::ListPageMoved { pages: 1 });
+    fresh.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    }); // 落 0
+    fresh.update(SessionMessage::ListPageMoved {
+        pages: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(fresh.list_cursor(), Some(10));
 }
 
@@ -250,7 +306,10 @@ fn cursor_revalidates_after_row_set_shrinks() {
         directory: false,
     });
     files(&mut session, 5);
-    session.update(SessionMessage::ListCursorJumped { to_end: true });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
     assert_eq!(session.list_cursor(), Some(4));
 
     // 扫描回填只剩 2 行：光标回退到最近合法行。
@@ -275,6 +334,7 @@ fn cursor_revalidates_after_row_set_shrinks() {
                     false,
                 ),
             ],
+            ..Default::default()
         }),
     });
     assert_eq!(session.rows().len(), 2);
@@ -291,12 +351,15 @@ fn navigation_resets_cursor_and_type_ahead() {
         &mut session,
         &[("sub", FileKind::Directory), ("a.txt", FileKind::File)],
     );
-    session.update(SessionMessage::ListCursorJumped { to_end: true });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
     session.update(SessionMessage::TypeAheadChar { ch: 's' });
     assert!(session.type_ahead_is_active());
 
     // 进入目录：光标与缓冲随目录作废。
-    session.update(SessionMessage::EntryDoubleClicked { index: 0 });
+    session.update(session.entry_double_click(0));
     assert_eq!(session.list_cursor(), None);
     assert!(!session.type_ahead_is_active());
 }
@@ -349,13 +412,22 @@ fn list_keys_clear_type_ahead_buffer() {
     assert!(session.type_ahead_is_active());
 
     // ↑↓Home/End/Page 等列表键打断 type-ahead：缓冲清空。
-    session.update(SessionMessage::ListCursorMoved { delta: -1 });
+    session.update(SessionMessage::ListCursorMoved {
+        delta: -1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(!session.type_ahead_is_active());
     session.update(SessionMessage::TypeAheadChar { ch: 'b' });
-    session.update(SessionMessage::ListCursorJumped { to_end: true });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(!session.type_ahead_is_active());
     session.update(SessionMessage::TypeAheadChar { ch: 'b' });
-    session.update(SessionMessage::ListPageMoved { pages: -1 });
+    session.update(SessionMessage::ListPageMoved {
+        pages: -1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(!session.type_ahead_is_active());
 }
 
@@ -370,15 +442,21 @@ fn enter_and_arrow_targets_depend_on_cursor_row_kind() {
         &mut file_session,
         &[("a.txt", FileKind::File), ("dir", FileKind::Directory)],
     );
-    file_session.update(SessionMessage::ListCursorMoved { delta: 1 });
-    file_session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    // dir 排在前面：首次 ↓ 落在它上面。
+    file_session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(matches!(
         file_session.keyboard_enter_activation(),
-        Some(SessionMessage::EntryDoubleClicked { index: 1 })
+        Some(SessionMessage::EntryDoubleClicked { ref path }) if *path == file_session.row_path(0)
     ));
-    assert_eq!(file_session.cursor_directory_row(), Some(1));
+    assert_eq!(file_session.cursor_directory_row(), Some(0));
     // 文件行：Enter 走确认、←/→ 不劫持。
-    file_session.update(SessionMessage::ListCursorMoved { delta: -1 });
+    file_session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(file_session.keyboard_enter_activation().is_none());
     assert_eq!(file_session.cursor_directory_row(), None);
 
@@ -388,7 +466,10 @@ fn enter_and_arrow_targets_depend_on_cursor_row_kind() {
         directory: true,
     });
     seeded_listing(&mut dir_session, &[("dir", FileKind::Directory)]);
-    dir_session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    dir_session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(dir_session.keyboard_enter_activation().is_none());
     assert_eq!(dir_session.cursor_directory_row(), Some(0));
 }
@@ -406,7 +487,10 @@ fn cursor_below_viewport_scrolls_to_bottom_edge() {
         list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 30.0),
     );
 
-    let effect = session.update(SessionMessage::ListCursorJumped { to_end: true });
+    let effect = session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
     // 第 29 行底缘 29×30+28=898，贴底 = 898-300 = 598。
     let expected = 29.0 * LIST_ROW_STRIDE + LIST_ROW_HEIGHT - LIST_ROW_STRIDE * 10.0;
     assert!(
@@ -433,17 +517,25 @@ fn cursor_above_viewport_scrolls_to_top_edge() {
         &mut session,
         list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 30.0),
     );
-    session.update(SessionMessage::ListCursorJumped { to_end: true });
+    session.update(SessionMessage::ListCursorJumped {
+        to_end: true,
+        gesture: SelectionGesture::Replace,
+    });
 
-    // Home：第 0 行顶缘 0 < 当前偏移 → 贴顶归零。
-    let effect = session.update(SessionMessage::ListCursorJumped { to_end: false });
-    assert!(matches!(effect, SessionEffect::ScrollListTo { offset_y } if offset_y == 0.0));
+    // Home：第 0 行顶缘（表头下面）在当前偏移之上 → 贴到它（与主程序同，表头滚出去）。
+    let effect = session.update(SessionMessage::ListCursorJumped {
+        to_end: false,
+        gesture: SelectionGesture::Replace,
+    });
+    assert!(
+        matches!(effect, SessionEffect::ScrollListTo { offset_y } if offset_y == LIST_HEADER_HEIGHT)
+    );
     assert_eq!(
         session
             .scrollbar_viewport_for(&SessionScrollRegion::List)
             .unwrap()
             .offset_y,
-        0.0
+        LIST_HEADER_HEIGHT
     );
 }
 
@@ -460,6 +552,9 @@ fn visible_cursor_does_not_scroll() {
     );
 
     // 行矩形已在视口内：不产生滚动。
-    let effect = session.update(SessionMessage::ListCursorMoved { delta: 1 });
+    let effect = session.update(SessionMessage::ListCursorMoved {
+        delta: 1,
+        gesture: SelectionGesture::Replace,
+    });
     assert!(matches!(effect, SessionEffect::None));
 }

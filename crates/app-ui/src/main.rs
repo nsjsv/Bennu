@@ -41,9 +41,7 @@ mod directory_summary;
 mod duplicates;
 mod file_drag_hit_test_bounds;
 mod file_drag_hit_test_marker;
-mod file_entry_presentation;
 mod file_entry_view;
-mod folder_looks;
 mod file_grouping_rail;
 mod floating_surface;
 mod formatting;
@@ -54,7 +52,6 @@ mod icon_grid_view;
 mod folder_tree;
 mod info_panel;
 mod input_blocking_space;
-mod keyed_rows;
 mod list_view;
 mod model;
 mod network_connections;
@@ -86,7 +83,6 @@ mod thumbnail_cache;
 mod transfer_placeholder_view;
 mod transfer_placeholders;
 mod view;
-mod virtual_range;
 mod visible_entries;
 mod wayland_drag_icon;
 mod window_layout_size;
@@ -243,6 +239,11 @@ fn main() -> std::process::ExitCode {
                         None,
                     ),
                     desktop_linux::DesktopActivationEvent::HideMainWindow => {
+                        return std::process::ExitCode::SUCCESS;
+                    }
+                    // 被问看着什么才启动的：还没有窗口，什么都没看，答完就走。
+                    desktop_linux::DesktopActivationEvent::ShownFoldersRequested(reply) => {
+                        reply.send(Vec::new());
                         return std::process::ExitCode::SUCCESS;
                     }
                     desktop_linux::DesktopActivationEvent::MergeWorkspace(workspace, _) => (

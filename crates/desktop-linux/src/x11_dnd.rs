@@ -125,15 +125,20 @@ pub enum X11DndEvent {
 pub fn spawn_x11_file_dnd(
     window_handle: X11DndWindowHandle,
     controller: Arc<X11DndController>,
+    acceptance: crate::DropAcceptance,
     event_sender: UnboundedSender<X11DndEvent>,
 ) -> Result<FileDndRuntime, X11DndError> {
     let (runtime, shutdown) = file_dnd_runtime();
     thread::Builder::new()
         .name("x11-file-dnd".to_owned())
         .spawn(move || {
-            if let Err(error) =
-                runtime::run_x11_file_dnd(window_handle, controller, event_sender.clone(), shutdown)
-            {
+            if let Err(error) = runtime::run_x11_file_dnd(
+                window_handle,
+                controller,
+                acceptance,
+                event_sender.clone(),
+                shutdown,
+            ) {
                 let _ = event_sender.send(X11DndEvent::RuntimeFailed(error.to_string()));
             }
         })

@@ -12,22 +12,17 @@ use crate::app::panes::BrowserPaneView;
 use crate::config::ViewDensityLevel;
 use crate::file_entry_view::FileEntryVisualState;
 use crate::model::{FileEntryContentModifier, Message, SearchHitDetail};
-use crate::search_result_text::{emphasized_spans, location_text};
+use crate::search_result_text::location_text;
 use bennu_theme::controls::full_name_bubble;
+use bennu_theme::list_rows::{LIST_SNIPPET_LINE_HEIGHT, LIST_SNIPPET_TEXT_ALPHA};
 use bennu_theme::measured_text::{
     measured_middle_ellipsized_emphasized_text_with_hint, measured_middle_ellipsized_text,
 };
-use bennu_theme::typography::CAPTION_SIZE;
-
-/// 摘要比名字淡一些，选中、悬停时跟着行的文字颜色走。
-const SNIPPET_TEXT_ALPHA: f32 = 0.72;
-/// 默认档的摘要行高。它跟摘要字号（`CAPTION_SIZE`）走，不跟行高走：行高贴着缩略图槽，
-/// 行再矮，摘要也得放得下一行字。
-const SNIPPET_LINE_HEIGHT: f32 = 18.0;
+use bennu_theme::typography::{emphasized_spans, CAPTION_SIZE};
 
 /// 搜索结果名字下面那行摘要的高度，随档位缩放；行流的几何与渲染共用。
 pub(crate) fn list_snippet_line_height(level: ViewDensityLevel) -> f32 {
-    (SNIPPET_LINE_HEIGHT * level.scale()).round()
+    (LIST_SNIPPET_LINE_HEIGHT * level.scale()).round()
 }
 
 fn search_detail<'a>(
@@ -89,7 +84,7 @@ pub(super) fn snippet_line<'a>(
             let mut style = content_style(theme);
             style.text_color = style
                 .text_color
-                .map(|color| color.scale_alpha(SNIPPET_TEXT_ALPHA));
+                .map(|color| color.scale_alpha(LIST_SNIPPET_TEXT_ALPHA));
             style
         })
         .into(),

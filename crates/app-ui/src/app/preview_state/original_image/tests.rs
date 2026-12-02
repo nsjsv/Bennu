@@ -167,7 +167,7 @@ fn ready_listing_thumbnail_shows_immediately_and_starts_original() {
         .preview_engine
         .next_original_image_preview_generation();
     let listing_request =
-        request_for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("listing request");
+        ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("listing request");
     browser.thumbnail_cache.insert_ready(
         thumbnails::CachedThumbnail {
             key: listing_request.key(),
@@ -216,7 +216,7 @@ fn small_ready_thumbnail_upgrades_when_preview_thumbnail_arrives() {
         .preview_engine
         .next_original_image_preview_generation();
     let listing_request =
-        request_for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("listing request");
+        ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("listing request");
     browser.thumbnail_cache.insert_ready(
         thumbnails::CachedThumbnail {
             key: listing_request.key(),
@@ -348,7 +348,7 @@ fn stale_preview_thumbnail_key_cannot_consume_current_request() {
         .preview_engine
         .next_original_image_preview_generation();
     let expected_request = preview_request(&image_entry, 320, 240);
-    let stale_request = request_for_entry(&image_entry, expected_request.max_edge + 128)
+    let stale_request = ThumbnailRequest::for_entry(&image_entry, expected_request.max_edge + 128)
         .expect("stale preview thumbnail request");
     drop(browser.accept_image_preview_dimensions(
         path.clone(),
@@ -469,7 +469,7 @@ fn late_smaller_preview_thumbnail_does_not_replace_larger_thumbnail() {
         },
     )));
     let smaller_request =
-        request_for_entry(&image_entry, 512).expect("smaller preview thumbnail request");
+        ThumbnailRequest::for_entry(&image_entry, 512).expect("smaller preview thumbnail request");
 
     drop(browser.accept_thumbnail_batch(vec![ready_preview_outcome(smaller_request, 512, 384)]));
 
@@ -498,7 +498,7 @@ fn late_thumbnail_result_does_not_replace_original_preview() {
             has_alpha: false,
         },
     )));
-    let request = request_for_entry(&image_entry, 512).expect("image request");
+    let request = ThumbnailRequest::for_entry(&image_entry, 512).expect("image request");
 
     drop(browser.accept_thumbnail_batch(vec![ready_preview_outcome(request, 512, 384)]));
 
@@ -516,7 +516,7 @@ fn late_thumbnail_result_does_not_replace_original_preview() {
 
 fn preview_request(entry: &DirectoryEntry, width: u32, height: u32) -> ThumbnailRequest {
     let target_size = image_preview_size_from_dimensions(width, height);
-    request_for_entry(entry, preview_thumbnail_edge_for_size(target_size))
+    ThumbnailRequest::for_entry(entry, preview_thumbnail_edge_for_size(target_size))
         .expect("preview thumbnail request")
 }
 

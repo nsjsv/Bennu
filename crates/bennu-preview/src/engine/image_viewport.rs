@@ -117,15 +117,17 @@ impl super::PreviewEngine {
         )
     }
 
-    /// 屏幕量好了：记下物理像素（下一张图按它解）和缩放倍数（1:1、文档渲染）。
+    /// 屏幕量好了：记下物理像素（下一张图按它解）和缩放倍数（1:1、文档渲染），开着的独立窗口按它再收一遍
+    /// （第一次量到、换了屏幕时窗口可能超出屏幕）。
     pub(crate) fn accept_preview_display(
         &mut self,
         display: Option<crate::preview::DisplayMetrics>,
     ) -> Task<PreviewMessage> {
-        if display.is_some() {
-            self.display = display;
-        }
-        Task::none()
+        let Some(display) = display else {
+            return Task::none();
+        };
+        self.display = Some(display);
+        self.refit_preview_window_to_screen()
     }
 
     /// 逻辑像素换物理像素的倍数；还没量到按 1。

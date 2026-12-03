@@ -323,8 +323,9 @@ fn measure_display_command() -> Task<Option<DisplayMetrics>> {
     })
 }
 
-/// 只量屏幕、记下来（文档按物理像素渲染页面要缩放倍数）。
-pub(crate) fn measure_preview_display_command() -> Task<PreviewMessage> {
+/// 只量屏幕、记下来（文档按物理像素渲染页面要缩放倍数，独立预览窗口按它收住尺寸）。宿主在自己的窗口
+/// 建好时先量一次，第一次按空格开的窗口就按屏幕开，不会开大了再缩。
+pub fn measure_preview_display_command() -> Task<PreviewMessage> {
     measure_display_command().map(PreviewMessage::PreviewDisplayMeasured)
 }
 

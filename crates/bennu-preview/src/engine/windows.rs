@@ -10,9 +10,10 @@ use iced::window::{self, Id};
 use iced::{Size, Task};
 
 use super::PreviewEngine;
+use crate::commands::preview::measure_preview_display_command;
 use crate::preview::{
-    ImagePreviewContent, PreviewContent, PreviewSize, PreviewState, PreviewWindowProfile,
-    PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION,
+    DisplayMetrics, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState,
+    PreviewWindowProfile, PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION,
 };
 use crate::preview_message::PreviewMessage;
 
@@ -38,6 +39,9 @@ const MIN_VIDEO_PREVIEW_HEIGHT: f32 = 320.0;
 const VIDEO_PREVIEW_INITIAL_FIT_MAX_WIDTH: f32 = 1080.0;
 const VIDEO_PREVIEW_INITIAL_FIT_MAX_HEIGHT: f32 = 940.0;
 const PREVIEW_RESIZE_MATCH_TOLERANCE: f32 = 1.0;
+// 窗口最多占屏幕的这么多（宽、高各自算）。Wayland 客户端拿不到面板占掉的工作区，合成器把悬浮窗放在
+// 工作区中间：留一成给面板和四周边距，窗口边框才不会顶到屏幕边上被切掉。
+const PREVIEW_SCREEN_SHARE: f32 = 0.9;
 
 /// 预览窗口的宿主进程身份：开窗 Settings 需要 app id 与图标，二者是
 /// 宿主进程属性（app-ui 与 portal 各自不同），由宿主构造引擎时注入。
@@ -118,6 +122,35 @@ pub fn clamp_preview_size_to_minimum(
     PreviewSize {
         width: size.width.max(min_size.width),
         height: size.height.max(min_size.height),
+    }
+}
+
+/// 请求的内容区尺寸按屏幕收住：窗口（内容区 + 顶栏）不超出屏幕的 [`PREVIEW_SCREEN_SHARE`]。图片、视频等比缩，
+/// 文档、音频宽高各自收；屏幕还没量到就原样返回。只收不放，最小尺寸由调用方随后保证（屏幕再小也不小于最小）。
+pub fn fit_preview_size_to_screen(
+    profile: PreviewWindowProfile,
+    size: PreviewSize,
+    display: Option<DisplayMetrics>,
+) -> PreviewSize {
+    let Some(display) = display else {
+        return size;
+    };
+    let screen = display.logical_size();
+    let max_width = screen.width * PREVIEW_SCREEN_SHARE;
+    let max_height = screen.height * PREVIEW_SCREEN_SHARE - HEADER_BAR_HEIGHT;
+    if profile.keeps_media_aspect() {
+        let scale = (max_width / size.width)
+            .min(max_height / size.height)
+            .min(1.0);
+        PreviewSize {
+            width: size.width * scale,
+            height: size.height * scale,
+        }
+    } else {
+        PreviewSize {
+            width: size.width.min(max_width),
+            height: size.height.min(max_height),
+        }
     }
 }
 
@@ -209,56 +242,13 @@ fn preview_window_initial_controls_command(generation: u64) -> Task<PreviewMessa
 }
 
 impl PreviewEngine {
-    /// 呈现/聚焦预览窗口。宿主焦点簿记不归引擎所有，窗口呈现时随任务
+    /// 呈现/聚焦预览窗口，这一档按默认尺寸。宿主焦点簿记不归引擎所有，窗口呈现时随任务
     /// 发出 [`PreviewMessage::PreviewWindowPresented`]，由宿主的消息处理者认领。
     pub fn ensure_preview_window(
         &mut self,
         profile: PreviewWindowProfile,
     ) -> (Id, Task<PreviewMessage>) {
-        let size = clamp_preview_size_to_minimum(profile, default_preview_size(profile));
-        self.preview_window_profile = profile;
-        self.preview_size = size;
-        self.pending_preview_resize = Some(size);
-
-        if let Some(window) = self.preview_window {
-            self.reset_preview_window_bottom_controls();
-            let initial_controls = self.start_preview_window_initial_controls();
-            let min_size = preview_min_size(profile);
-            let resize = window::set_min_size(
-                window,
-                Some(preview_window_size_for_content(PreviewSize {
-                    width: min_size.width,
-                    height: min_size.height,
-                })),
-            )
-            .chain(window::resize(
-                window,
-                preview_window_size_for_content(size),
-            ));
-            return (
-                window,
-                Task::batch([
-                    resize,
-                    window::gain_focus(window),
-                    initial_controls,
-                    Task::done(PreviewMessage::PreviewWindowPresented(window)),
-                ]),
-            );
-        }
-
-        self.preview_window_pointer_y = None;
-        self.reset_preview_window_bottom_controls();
-        let initial_controls = self.start_preview_window_initial_controls();
-        let (window, command) = self.open_preview_window(profile, size);
-        self.preview_window = Some(window);
-        (
-            window,
-            Task::batch([
-                command.discard(),
-                initial_controls,
-                Task::done(PreviewMessage::PreviewWindowPresented(window)),
-            ]),
-        )
+        self.update_preview_window(profile, default_preview_size(profile))
     }
 
     pub fn toggle_preview_window_pin(&mut self) -> Task<PreviewMessage> {
@@ -305,54 +295,80 @@ impl PreviewEngine {
         self.open_image_preview_window_with_default_size()
     }
 
+    /// 按这一档、这个内容区尺寸呈现预览窗口：已开着就原地改档、改大小并聚焦，没开就新开。尺寸先按屏幕
+    /// 收住；每次呈现都重新量一下屏幕，量到的和记着的不一样（第一次、换了屏幕）时 accept_preview_display
+    /// 再按同一条规则收一遍。
     fn update_preview_window(
         &mut self,
         profile: PreviewWindowProfile,
         size: PreviewSize,
     ) -> (Id, Task<PreviewMessage>) {
         self.preview_window_profile = profile;
-        self.preview_size = clamp_preview_size_to_minimum(profile, size);
+        self.preview_size = self.preview_window_content_size(profile, size);
         self.pending_preview_resize = Some(self.preview_size);
 
-        if let Some(window) = self.preview_window {
-            self.reset_preview_window_bottom_controls();
-            let min_size = preview_min_size(profile);
-            let initial_controls = self.start_preview_window_initial_controls();
-            let resize = window::set_min_size(
-                window,
-                Some(preview_window_size_for_content(PreviewSize {
-                    width: min_size.width,
-                    height: min_size.height,
-                })),
-            )
-            .chain(window::resize(
-                window,
-                preview_window_size_for_content(self.preview_size),
-            ));
-            return (
-                window,
-                Task::batch([
-                    resize,
-                    window::gain_focus(window),
-                    initial_controls,
-                    Task::done(PreviewMessage::PreviewWindowPresented(window)),
-                ]),
-            );
-        }
-
-        self.preview_window_pointer_y = None;
+        let (window, place) = match self.preview_window {
+            Some(window) => {
+                let min_size = preview_min_size(profile);
+                let resize = window::set_min_size(
+                    window,
+                    Some(preview_window_size_for_content(PreviewSize {
+                        width: min_size.width,
+                        height: min_size.height,
+                    })),
+                )
+                .chain(window::resize(
+                    window,
+                    preview_window_size_for_content(self.preview_size),
+                ));
+                (window, Task::batch([resize, window::gain_focus(window)]))
+            }
+            None => {
+                self.preview_window_pointer_y = None;
+                let (window, command) = self.open_preview_window(profile, self.preview_size);
+                self.preview_window = Some(window);
+                (window, command.discard())
+            }
+        };
+        // 新开窗口时上面先清了指针位置：底部控件按新窗口重算，不沿用旧窗口的指针。
         self.reset_preview_window_bottom_controls();
         let initial_controls = self.start_preview_window_initial_controls();
-        let (window, command) = self.open_preview_window(profile, self.preview_size);
-        self.preview_window = Some(window);
         (
             window,
             Task::batch([
-                command.discard(),
+                place,
                 initial_controls,
+                measure_preview_display_command(),
                 Task::done(PreviewMessage::PreviewWindowPresented(window)),
             ]),
         )
+    }
+
+    /// 这一档请求的内容区尺寸落到窗口上：按已知屏幕收住，再保证不小于这一档的最小尺寸。
+    fn preview_window_content_size(
+        &self,
+        profile: PreviewWindowProfile,
+        size: PreviewSize,
+    ) -> PreviewSize {
+        clamp_preview_size_to_minimum(
+            profile,
+            fit_preview_size_to_screen(profile, size, self.display),
+        )
+    }
+
+    /// 屏幕刚量到：开着的独立窗口按新屏幕再收一遍，超出了就原地缩回来；没变就什么都不发。
+    pub(super) fn refit_preview_window_to_screen(&mut self) -> Task<PreviewMessage> {
+        let Some(window) = self.preview_window else {
+            return Task::none();
+        };
+        let fitted =
+            self.preview_window_content_size(self.preview_window_profile, self.preview_size);
+        if preview_size_matches(fitted, self.preview_size) {
+            return Task::none();
+        }
+        self.preview_size = fitted;
+        self.pending_preview_resize = Some(fitted);
+        window::resize(window, preview_window_size_for_content(fitted))
     }
 
     pub(super) fn preview_window_has_bottom_media_controls(&self) -> bool {
@@ -599,6 +615,113 @@ mod tests {
         assert_eq!(engine.preview_window_profile, PreviewWindowProfile::Image);
         assert_eq!(
             engine.fit_image_preview_window(Some((4000, 3000))).units(),
+            0
+        );
+    }
+
+    // 1080p 屏开 125%：逻辑 1536×864，比文档窗口默认的 948 高还矮。
+    const FULL_HD_AT_125: DisplayMetrics = DisplayMetrics {
+        pixels: iced::Size::new(1920, 1080),
+        scale_factor: 1.25,
+    };
+
+    fn window_height(size: PreviewSize) -> f32 {
+        preview_window_size_for_content(size).height
+    }
+
+    #[test]
+    fn a_document_window_stays_inside_a_short_screen() {
+        let requested = default_preview_size(PreviewWindowProfile::Regular);
+        let fitted = fit_preview_size_to_screen(
+            PreviewWindowProfile::Regular,
+            requested,
+            Some(FULL_HD_AT_125),
+        );
+        assert!(window_height(fitted) <= 864.0 * PREVIEW_SCREEN_SHARE + 0.01);
+        // 文档没有画面比例：只收高度，宽度原样。
+        assert_eq!(fitted.width, requested.width);
+
+        // 宣传片录制时的屏幕（2560×1440 开 150%，逻辑 960 高）：上下都留出边。
+        let recording = DisplayMetrics {
+            pixels: iced::Size::new(2560, 1440),
+            scale_factor: 1.5,
+        };
+        let fitted =
+            fit_preview_size_to_screen(PreviewWindowProfile::Regular, requested, Some(recording));
+        assert!(window_height(fitted) < 960.0 - 2.0 * 40.0);
+    }
+
+    #[test]
+    fn a_portrait_photo_shrinks_without_changing_shape() {
+        let requested = image_preview_size_from_dimensions(3000, 4000);
+        let fitted = fit_preview_size_to_screen(
+            PreviewWindowProfile::Image,
+            requested,
+            Some(FULL_HD_AT_125),
+        );
+        assert!(window_height(fitted) <= 864.0 * PREVIEW_SCREEN_SHARE + 0.01);
+        assert!((fitted.width / fitted.height - 3.0 / 4.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn sizes_that_fit_and_unmeasured_screens_are_left_alone() {
+        let small = PreviewSize {
+            width: 600.0,
+            height: 400.0,
+        };
+        for profile in [PreviewWindowProfile::Regular, PreviewWindowProfile::Video] {
+            assert_eq!(
+                fit_preview_size_to_screen(profile, small, Some(FULL_HD_AT_125)),
+                small
+            );
+            let large = default_preview_size(PreviewWindowProfile::Regular);
+            assert_eq!(fit_preview_size_to_screen(profile, large, None), large);
+        }
+    }
+
+    #[test]
+    fn on_a_tiny_screen_the_minimum_size_wins() {
+        use super::super::test_support::test_engine;
+        use super::super::PreviewLoadSurface;
+
+        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+        engine.display = Some(DisplayMetrics {
+            pixels: iced::Size::new(400, 300),
+            scale_factor: 1.0,
+        });
+        let _ = engine.ensure_preview_window(PreviewWindowProfile::Regular);
+        assert_eq!(engine.preview_size.height, MIN_PREVIEW_HEIGHT);
+    }
+
+    #[test]
+    fn an_open_window_shrinks_once_the_screen_is_measured() {
+        use super::super::test_support::test_engine;
+        use super::super::PreviewLoadSurface;
+
+        // 屏幕还没量到就开了窗（量屏幕和开窗赛跑）：先按默认大小开。
+        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+        let _ = engine.ensure_preview_window(PreviewWindowProfile::Regular);
+        assert_eq!(
+            engine.preview_size,
+            default_preview_size(PreviewWindowProfile::Regular)
+        );
+
+        // 量到了：开着的窗口原地收进屏幕，并记成程序发起的 resize。
+        let refit = engine.accept_preview_display(Some(FULL_HD_AT_125));
+        assert!(refit.units() > 0);
+        assert!(window_height(engine.preview_size) <= 864.0 * PREVIEW_SCREEN_SHARE + 0.01);
+        assert_eq!(engine.pending_preview_resize, Some(engine.preview_size));
+
+        // 再量一次还是这块屏幕：已经放得下，不再发 resize。
+        assert_eq!(
+            engine.accept_preview_display(Some(FULL_HD_AT_125)).units(),
+            0
+        );
+
+        // 侧边面板没有独立窗口，量到屏幕不动窗口。
+        let mut panel = test_engine(PreviewLoadSurface::RightDockedPanel);
+        assert_eq!(
+            panel.accept_preview_display(Some(FULL_HD_AT_125)).units(),
             0
         );
     }

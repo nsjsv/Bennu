@@ -252,6 +252,16 @@ pub struct DisplayMetrics {
     pub scale_factor: f32,
 }
 
+impl DisplayMetrics {
+    /// 窗口尺寸按逻辑像素算。
+    pub fn logical_size(&self) -> iced::Size {
+        iced::Size::new(
+            self.pixels.width as f32 / self.scale_factor,
+            self.pixels.height as f32 / self.scale_factor,
+        )
+    }
+}
+
 /// 图片在预览媒体区内按纵横比缩放后的适应窗口（fit）显示尺寸。
 /// 视图层定位与视口钳制共用这一个来源。
 pub fn image_preview_size(size: PreviewSize, width: u32, height: u32) -> (f32, f32) {
@@ -628,6 +638,13 @@ pub enum PreviewWindowProfile {
     Image,
     Audio,
     Video,
+}
+
+impl PreviewWindowProfile {
+    /// 窗口比例跟着画面走的档：缩窗口要等比，不然画面四周留出空边。
+    pub fn keeps_media_aspect(self) -> bool {
+        matches!(self, Self::Image | Self::Video)
+    }
 }
 const PREVIEW_WINDOW_CHROME_REVEAL_DURATION: Duration = Duration::from_millis(160);
 pub const PREVIEW_WINDOW_CHROME_HIDE_DURATION: Duration = Duration::from_millis(220);

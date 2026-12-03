@@ -1,5 +1,6 @@
 //! 选择窗的开与关：开窗时读记忆、建会话、发起首次扫描与聚焦；关窗时写回记忆、给调用方回信。
 
+use bennu_preview::commands::preview::measure_preview_display_command;
 use iced::{window, Task};
 
 use crate::dbus_file_chooser::PickerInvocation;
@@ -77,7 +78,8 @@ pub(crate) fn open_picker_window(
     // update。扫描只翻任务本身——窗口 UI 尚未构建，面包屑滚尾挂了也
     // 无效，初始深层目录的揭示由 ScanReady 回填时的滚尾钩子完成。
     // 窗口打开时它的界面已经建好（iced_winit 先建界面再报告打开），聚焦接在打开之后才落得到。
-    // 原生窗口（拖文件进来、挂到调用方窗口下面）也要等窗口建好才拿得到。
+    // 原生窗口（拖文件进来、挂到调用方窗口下面）也要等窗口建好才拿得到。预览要的屏幕也等它建好再量
+    // （量的是最近打开的窗口所在的屏幕），选择窗里第一次按空格就按屏幕开窗。
     native_window::remember_parent(daemon, window_id, parent);
     let mut startup_tasks = vec![open_task.then(move |_| {
         let focus = match &name_focus {
@@ -87,7 +89,11 @@ pub(crate) fn open_picker_window(
             ]),
             None => Task::none(),
         };
-        Task::batch([focus, native_window::native_window_task(window_id)])
+        Task::batch([
+            focus,
+            native_window::native_window_task(window_id),
+            measure_preview_display_command().map(Message::Preview),
+        ])
     })];
     for effect in effects {
         match effect {

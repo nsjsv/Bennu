@@ -164,6 +164,7 @@ use iced::{time, Element, Point, Subscription, Task, Theme};
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
+use bennu_preview::commands::preview::measure_preview_display_command;
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
 use bennu_preview::preview::PreviewSize;
@@ -626,9 +627,10 @@ impl FileBrowser {
         );
 
         // 启动时带来的激活（`--box`、打开属性）等主窗口建好再处理：弹出的框要给输入框焦点，窗口
-        // 还没有时找不到它。
+        // 还没有时找不到它。屏幕也等主窗口建好再量（量的是最近打开的窗口所在的屏幕）。
         let open_main_window = open_main_window.then(move |window_id| {
             Task::batch([
+                measure_preview_display_command().map(Message::Preview),
                 wayland_dnd_window_handle_command(window_id),
                 x11_dnd_window_handle_command(window_id),
                 initial_desktop_activation

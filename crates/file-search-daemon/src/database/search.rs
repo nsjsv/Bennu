@@ -27,6 +27,10 @@ use super::{
 
 #[path = "ordered_search.rs"]
 mod ordered_search;
+#[path = "scan_start.rs"]
+mod scan_start;
+
+use scan_start::ScanStart;
 
 const QUERY_VISIBLE_PREDICATE: &str = "f.tombstoned = 0 AND f.observation_state = 'observable'";
 /// 命中行的列，顺序固定，后面紧跟预览列；`hit_from_row` 按这个顺序读。
@@ -307,7 +311,7 @@ impl SearchDatabase {
                 0,
             )
         } else {
-            candidate_sql(query, &text, &filters)
+            candidate_sql(&self.connection, query, &text, &filters)?
         };
         let mut statement = self
             .connection
@@ -398,17 +402,15 @@ const CANDIDATE_COLUMNS: &str =
     "f.display_name, f.search_name, f.path, f.modified_ms, f.kind, f.size";
 
 /// 全部候选，不在 SQL 里排序（见 `ranked_rows`）。有够 3 个字的词时由 FTS 驱动；
-/// 只有短词时按名字子串和正文短语扫描。
+/// 没有时从哪些行开始见 `ScanStart`。
 fn candidate_sql(
+    connection: &Connection,
     query: &SearchQuery,
     text: &TextPredicates,
     filters: &ResolvedFilters<'_>,
-) -> (String, Vec<Value>) {
+) -> SearchResult<(String, Vec<Value>)> {
     let Some(match_expression) = text.match_expression.as_ref() else {
-        let mut values = Vec::new();
-        let mut sql = format!("SELECT f.rowid, NULL, {CANDIDATE_COLUMNS} FROM files f");
-        append_metadata_conditions(&mut sql, &mut values, query, text, filters);
-        return (sql, values);
+        return Ok(ScanStart::choose(connection, query, text)?.candidate_sql(query, text, filters));
     };
     let mut values = vec![Value::Text(match_expression.clone())];
     // 名字列权重为 0：名字匹配由排序档位决定，bm25 只衡量正文。
@@ -424,7 +426,7 @@ fn candidate_sql(
     append_scope_filter(&mut sql, &mut values, query);
     text.append_short_term_sql(&mut sql, &mut values);
     filters.append_sql(&mut sql, &mut values);
-    (sql, values)
+    Ok((sql, values))
 }
 
 /// 给全部候选打分，按相关度从高到低排，同分按 rowid 排，翻页顺序因此是确定的。
@@ -441,7 +443,7 @@ fn ranked_rows(
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
-    let (sql, values) = candidate_sql(query, text, filters);
+    let (sql, values) = candidate_sql(connection, query, text, filters)?;
     let mut statement = connection.prepare(&sql)?;
     let mut rows = statement
         .query_map(params_from_iter(values), |row| {

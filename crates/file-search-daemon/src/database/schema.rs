@@ -104,6 +104,9 @@ pub(super) const VISIBLE_FILE_COUNT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS v
             - (OLD.tombstoned = 0 AND OLD.observation_state = 'observable');
      END;";
 
+/// 每次打开都执行（没有才建），旧库下次打开就补上，不必升版本。`files_visible_search_name`
+/// 只放可见文件的规范化名字（2026-12-03 用户主机 53 万行 17 MB，整张 `files` 189 MB）：
+/// 1～2 个字的词全文索引查不了、只能逐个比名字，在它上面比，对上了才回表。
 pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible_modified_name
         ON files(tombstoned, observation_state, modified_ms DESC, display_name);
      CREATE INDEX IF NOT EXISTS files_child_files
@@ -121,7 +124,10 @@ pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible
         WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL;
      CREATE INDEX IF NOT EXISTS files_tagged
         ON files(tombstoned, observation_state, modified_ms DESC, display_name)
-        WHERE tags <> '';";
+        WHERE tags <> '';
+     CREATE INDEX IF NOT EXISTS files_visible_search_name
+        ON files(search_name)
+        WHERE tombstoned = 0 AND observation_state = 'observable';";
 
 impl SearchDatabase {
     pub(super) fn initialize(&self) -> SearchResult<()> {
@@ -256,7 +262,8 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
                'directory_snapshots_root_path',
                'directory_snapshots_parent_path',
                'file_stage_state_content_refresh_due',
-               'files_tagged'
+               'files_tagged',
+               'files_visible_search_name'
            )",
         [],
         |row| row.get::<_, i64>(0),
@@ -307,7 +314,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         || visible_file_count_trigger_count != 3
         || path_configuration_columns != "singleton,revision,preferences"
         || search_root_mount_columns != "root_path,mount_point"
-        || required_index_count != 7
+        || required_index_count != 8
         || stage_columns
             != "path,metadata_stage_state,content_stage_state,content_digest,content_cooldown_until_ms"
         || raw_fts_content_table_exists

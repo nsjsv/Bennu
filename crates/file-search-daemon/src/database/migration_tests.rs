@@ -363,6 +363,7 @@ fn schema_twelve_migration_indexes_names_by_any_part_and_queues_content_again() 
              );
              INSERT INTO file_search_fts(rowid, name, content)
                 SELECT rowid, display_name, 'body' FROM files;
+             DROP INDEX files_visible_search_name;
              ALTER TABLE files DROP COLUMN search_name;
              PRAGMA user_version = 11;",
         )
@@ -420,6 +421,7 @@ fn an_interrupted_migration_resumes_at_the_failed_step() {
             "DROP TABLE search_root_mounts;
              DROP TABLE search_path_configuration;
              DROP TABLE file_search_fts;
+             DROP INDEX files_visible_search_name;
              ALTER TABLE files DROP COLUMN search_name;
              PRAGMA user_version = 9;",
         )

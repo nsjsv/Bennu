@@ -74,7 +74,7 @@ fn plain_candidates(
     text: &TextPredicates,
     filters: &ResolvedFilters<'_>,
 ) -> SearchResult<Vec<OrderedCandidate>> {
-    let (sql, values) = candidate_sql(query, text, filters);
+    let (sql, values) = candidate_sql(connection, query, text, filters)?;
     let mut statement = connection.prepare(&sql)?;
     let candidates = statement
         .query_map(params_from_iter(values), candidate_from_row)?
@@ -90,7 +90,7 @@ fn regex_candidates(
 ) -> SearchResult<Vec<OrderedCandidate>> {
     let name_regex = query.match_mode.name_regex(&query.terms)?;
     let no_terms = TextPredicates::new(&SearchTerms::parse(""), SearchTextScope::NameOnly);
-    let (sql, values) = candidate_sql(query, &no_terms, filters);
+    let (sql, values) = candidate_sql(connection, query, &no_terms, filters)?;
     let mut statement = connection.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(values))?;
     let mut candidates = Vec::new();

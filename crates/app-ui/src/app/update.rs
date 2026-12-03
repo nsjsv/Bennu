@@ -473,7 +473,7 @@ impl FileBrowser {
                     preview_engine.preview_window_pointer_y = None;
                     // 指针带着按下的左键离开预览窗口时，窗口外收不到
                     // release，就地结束平移，避免回进窗口后误跳偏移。
-                    preview_engine.preview_image_viewport.panning = false;
+                    preview_engine.image_viewports.window.panning = false;
                     preview_engine.preview_window_bottom_controls.start_hide();
                     return Task::none();
                 }

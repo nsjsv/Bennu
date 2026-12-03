@@ -84,8 +84,8 @@ impl FileBrowser {
                 .update_zoom_tiles(message)
                 .map(Message::Preview),
             PreviewMessage::RetryImagePreview(path) => self.retry_image_preview(path),
-            PreviewMessage::PreviewImageViewport(message) => {
-                self.update_preview_image_viewport(message)
+            PreviewMessage::PreviewImageViewport(surface, message) => {
+                self.update_preview_image_viewport(surface, message)
             }
             PreviewMessage::ImagePreviewDimensionsLoaded(path, generation, outcome) => {
                 self.accept_image_preview_dimensions(path, generation, outcome)

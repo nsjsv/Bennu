@@ -10,7 +10,7 @@ use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::document_preview::PendingDocumentPreview;
-use crate::image_preview_viewport::ImagePreviewViewport;
+use crate::image_preview_viewport::ImageViewports;
 use crate::preview::{
     AudioAnalysis, AudioAnalysisCache, AudioPreviewPlayback, PreviewBottomControlsState,
     PreviewSize, PreviewState, PreviewWindowProfile, VideoPreviewPlayback,
@@ -100,7 +100,7 @@ pub struct PreviewEngine {
     pub preview_window_pointer_y: Option<f32>,
     /// 宿主的指针记录器写入的最后移动时刻：全屏控件亮着时移动不发消息，到点时按它顺延。
     pointer_motion: bennu_theme::pointer_motion::PointerMotion,
-    pub preview_image_viewport: ImagePreviewViewport,
+    pub image_viewports: ImageViewports,
     pub preview_window_initial_controls_generation: u64,
     pub preview_window: Option<Id>,
     /// 预览窗口挂在哪个窗口下面：app-ui 是主窗口；portal 是请求预览的那个选择窗口，关预览后焦点
@@ -197,7 +197,7 @@ impl PreviewEngine {
             preview_window_bottom_controls: PreviewBottomControlsState::default(),
             preview_window_pointer_y: None,
             pointer_motion: bennu_theme::pointer_motion::PointerMotion::default(),
-            preview_image_viewport: ImagePreviewViewport::default(),
+            image_viewports: ImageViewports::default(),
             preview_window_initial_controls_generation: 0,
             preview_window: None,
             owner_window: None,

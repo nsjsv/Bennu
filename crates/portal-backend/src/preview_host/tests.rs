@@ -360,10 +360,10 @@ fn pointer_tracking_is_scoped_to_the_preview_window() {
         .target_is_visible());
 
     // 指针离开：清指针位置、结束平移。
-    host.engine.preview_image_viewport.panning = true;
+    host.engine.image_viewports.window.panning = true;
     let _ = host.handle_pointer_left(preview_window);
     assert_eq!(host.engine.preview_window_pointer_y, None);
-    assert!(!host.engine.preview_image_viewport.panning);
+    assert!(!host.engine.image_viewports.window.panning);
 }
 
 // ---------------------------------------------------------------------------

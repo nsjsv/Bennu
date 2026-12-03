@@ -13,8 +13,7 @@ use crate::commands::{
 };
 use crate::model::{
     BrowserLocation, DirectoryExpansionLoadContext, ExpandedDirectory, ExpandedDirectoryStatus,
-    ImagePreviewViewport, Message, NavigationMode, PreviewState, PreviewWindowProfile,
-    ReadFailureReason,
+    ImageViewports, Message, NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
 };
 
 impl FileBrowser {
@@ -253,9 +252,9 @@ impl FileBrowser {
         path: PathBuf,
         kind: FileKind,
     ) -> Task<Message> {
-        // 新预览会话不复用上一个文件的缩放/平移；同会话内的
+        // 新预览会话不复用上一个文件的缩放/平移（两个面都是）；同会话内的
         // 缩略图→原图替换不经过这里，视口得以保留。
-        self.preview_engine.preview_image_viewport = ImagePreviewViewport::default();
+        self.preview_engine.image_viewports = ImageViewports::default();
         if kind != FileKind::File {
             if self.is_seen_as_administrator(&path) {
                 // 文件夹预览按路径列内容，以管理员身份看着的读不了。

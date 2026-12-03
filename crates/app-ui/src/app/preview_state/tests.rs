@@ -9,9 +9,11 @@ use iced::Point;
 use crate::app::FileBrowser;
 use crate::config::ui_thread_startup_config;
 use crate::model::{
-    ImagePreviewContent, ImagePreviewViewport, Message, PreviewContent,
-    PreviewImageViewportMessage, PreviewMessage, PreviewState,
+    ImagePreviewContent, ImageViewports, Message, PreviewContent, PreviewImageViewportMessage,
+    PreviewMessage, PreviewState,
 };
+use bennu_preview::engine::PreviewLoadSurface;
+use bennu_preview::image_preview_viewport::ImagePreviewViewport;
 
 fn browser_with_image(path: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
@@ -476,14 +478,16 @@ fn directory_preview_children_expand_up_to_configured_levels() {
 fn opening_a_new_preview_session_resets_the_image_viewport() {
     let path = PathBuf::from("/workspace/photo.png");
     let mut browser = browser_with_image(&path);
-    browser.preview_engine.preview_image_viewport.scale = 4.0;
-    browser.preview_engine.preview_image_viewport.offset = Point::new(40.0, -20.0);
+    let viewports = &mut browser.preview_engine.image_viewports;
+    viewports.window.scale = 4.0;
+    viewports.window.offset = Point::new(40.0, -20.0);
+    viewports.panel.scale = 2.0;
 
     drop(browser.open_preview_for_resolved_path(path.clone(), FileKind::File));
 
     assert_eq!(
-        browser.preview_engine.preview_image_viewport,
-        ImagePreviewViewport::default()
+        browser.preview_engine.image_viewports,
+        ImageViewports::default()
     );
 }
 
@@ -492,10 +496,11 @@ fn image_viewport_messages_are_ignored_without_a_ready_image_preview() {
     let path = PathBuf::from("/workspace/photo.png");
     let mut browser = browser_with_image(&path);
     browser.preview_engine.preview = Some(PreviewState::Loading(path));
-    browser.preview_engine.preview_image_viewport.panning = true;
+    browser.preview_engine.image_viewports.window.panning = true;
 
     drop(
         browser.update(Message::Preview(PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::StandaloneWindow,
             PreviewImageViewportMessage::Zoomed(
                 mouse::ScrollDelta::Lines { x: 0.0, y: 3.0 },
                 Point::new(300.0, 200.0),
@@ -503,7 +508,7 @@ fn image_viewport_messages_are_ignored_without_a_ready_image_preview() {
         ))),
     );
 
-    assert_eq!(browser.preview_engine.preview_image_viewport.scale, 1.0);
+    assert_eq!(browser.preview_engine.image_viewports.window.scale, 1.0);
 }
 
 #[test]
@@ -517,6 +522,7 @@ fn zoom_and_reset_update_the_viewport_for_ready_image_previews() {
 
     drop(
         browser.update(Message::Preview(PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::StandaloneWindow,
             PreviewImageViewportMessage::Zoomed(
                 mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
                 Point::new(300.0, 200.0),
@@ -524,16 +530,72 @@ fn zoom_and_reset_update_the_viewport_for_ready_image_previews() {
         ))),
     );
 
-    assert!(browser.preview_engine.preview_image_viewport.scale > 1.0);
-    assert!(browser.preview_engine.preview_image_viewport.is_zoomed());
+    assert!(browser.preview_engine.image_viewports.window.scale > 1.0);
+    assert!(browser.preview_engine.image_viewports.window.is_zoomed());
 
     drop(
         browser.update(Message::Preview(PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::StandaloneWindow,
             PreviewImageViewportMessage::FitRequested,
         ))),
     );
     assert_eq!(
-        browser.preview_engine.preview_image_viewport,
+        browser.preview_engine.image_viewports.window,
+        ImagePreviewViewport::default()
+    );
+}
+
+/// 空格窗口拿着会话、侧边也显示着同一张时，在侧边拖图按侧边自己的大小钳制，窗口不动。
+#[test]
+fn the_side_panel_pans_within_its_own_size_while_the_window_holds_the_session() {
+    let path = PathBuf::from("/workspace/photo.png");
+    let mut browser = browser_with_image(&path);
+    browser.preview_engine.preview_window = Some(iced::window::Id::unique());
+    browser.preview_engine.preview_load_surface = PreviewLoadSurface::StandaloneWindow;
+    browser.preview_engine.preview_size = bennu_preview::preview::PreviewSize {
+        width: 1600.0,
+        height: 1200.0,
+    };
+    browser.preview_engine.preview = Some(PreviewState::Ready(thumbnail_content(
+        path,
+        image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+    )));
+    let panel = |message| {
+        Message::Preview(PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::RightDockedPanel,
+            message,
+        ))
+    };
+
+    for _ in 0..3 {
+        drop(browser.update(panel(PreviewImageViewportMessage::ZoomedIn)));
+    }
+    drop(
+        browser.update(panel(PreviewImageViewportMessage::PanStarted(
+            Point::ORIGIN,
+        ))),
+    );
+    drop(
+        browser.update(panel(PreviewImageViewportMessage::PointerMoved(
+            Point::new(10_000.0, 10_000.0),
+        ))),
+    );
+
+    // 拖到底：图片边缘停在侧边的边缘上（按窗口的大小算会远得多）。
+    let size = browser.right_preview_panel_viewport();
+    let (fit_width, fit_height) = bennu_preview::preview::image_preview_size(size, 1, 1);
+    let viewport = browser.preview_engine.image_viewports.panel;
+    let slack = |scaled: f32, side: f32| ((scaled - side) / 2.0).max(0.0);
+    assert!(viewport.is_zoomed());
+    assert_eq!(
+        viewport.offset,
+        Point::new(
+            slack(fit_width * viewport.scale, size.width),
+            slack(fit_height * viewport.scale, size.height),
+        )
+    );
+    assert_eq!(
+        browser.preview_engine.image_viewports.window,
         ImagePreviewViewport::default()
     );
 }
@@ -556,7 +618,10 @@ fn every_message_the_engine_returns_has_a_host_handler() {
             path: PathBuf::from("/workspace/notes.txt"),
             kind: FileKind::File,
         },
-        PreviewMessage::PreviewImageViewport(PreviewImageViewportMessage::FitRequested),
+        PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::StandaloneWindow,
+            PreviewImageViewportMessage::FitRequested,
+        ),
         PreviewMessage::ImageStepRequested(bennu_preview::preview_message::ImageStep::Next),
         PreviewMessage::PreviewWindowPresented(iced::window::Id::unique()),
     ] {

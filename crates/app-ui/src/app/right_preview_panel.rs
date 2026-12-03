@@ -164,7 +164,7 @@ impl FileBrowser {
             preview_engine.text_preview_document.as_ref(),
             preview_engine.sqlite_preview.as_ref(),
             self.right_preview_panel_viewport(),
-            preview_engine.image_view(),
+            preview_engine.image_view(PreviewLoadSurface::RightDockedPanel),
             preview_engine.audio_preview.as_ref(),
             preview_engine.video_preview.as_ref(),
             preview_engine.media_settings,
@@ -191,7 +191,12 @@ impl FileBrowser {
     /// 面板会话用面板估算值。预览内容的排版与缩放钳制共用这一个来源,
     /// 保证视图渲染基准与交互消息的处理基准一致。
     pub(super) fn preview_surface_viewport(&self) -> PreviewSize {
-        match self.preview_engine.preview_load_surface {
+        self.surface_viewport(self.preview_engine.preview_load_surface)
+    }
+
+    /// 某一个面的媒体区视口尺寸（图片缩放平移按发消息的那个面算）。
+    pub(super) fn surface_viewport(&self, surface: PreviewLoadSurface) -> PreviewSize {
+        match surface {
             PreviewLoadSurface::StandaloneWindow => self.preview_engine.preview_size,
             PreviewLoadSurface::RightDockedPanel => self.right_preview_panel_viewport(),
         }

@@ -1,5 +1,9 @@
 //! 图片预览缩放/平移交互：呈现面视口尺寸由宿主传入（预览窗口/右侧面板两种表面的几何归宿主）。
 //! 放大到超过已解出的像素（先按屏幕大小解）时，在后台解一次原图换上。
+//!
+//! 两个面各缩放各的；补像素（原图、超大图的块、SVG 看得见那块）只按拿着会话的那个面算：
+//! 块和 SVG 细节只跟一份视口几何。窗口开着时侧边自己放大，用屏幕大小那张——侧边那么窄，
+//! 放大好几倍也够清楚。
 
 use sandboxed_decoding::protocol::DecodeBound;
 use iced::Size;
@@ -20,10 +24,11 @@ use crate::zoom_tiles::TileView;
 const RESOLUTION_UPGRADE_SLACK: f32 = 1.02;
 
 impl super::PreviewEngine {
-    /// 图片预览的缩放/平移交互。仅在静态图片预览显示时生效：
-    /// GIF/视频等面板没有接入 mouse_area，收到迟到消息也直接忽略。
+    /// 图片预览的缩放/平移交互，`panel_size` 是 `surface` 那个面的媒体区。仅在静态图片预览
+    /// 显示时生效：GIF/视频等面板没有接入 mouse_area，收到迟到消息也直接忽略。
     pub fn update_preview_image_viewport(
         &mut self,
+        surface: super::PreviewLoadSurface,
         message: PreviewImageViewportMessage,
         panel_size: PreviewSize,
     ) -> Task<PreviewMessage> {
@@ -37,13 +42,11 @@ impl super::PreviewEngine {
             _ => Some(image_width),
         };
 
-        // 面板/独立窗口两种表面的媒体区尺寸分派，与视图渲染基准同源。
-        self.image_surface = Some(panel_size);
         let panel = Size::new(panel_size.width, panel_size.height);
         let (fit_width, fit_height) = image_preview_size(panel_size, image_width, image_height);
         let fit = Size::new(fit_width, fit_height);
         let display_scale = self.display_scale();
-        let viewport = &mut self.preview_image_viewport;
+        let viewport = self.image_viewports.of_mut(surface);
         let actual = source_width
             .map(|width| ImagePreviewViewport::actual_size_scale(width, fit, display_scale));
         let at_actual =
@@ -95,6 +98,10 @@ impl super::PreviewEngine {
                 None => {}
             },
         }
+        if surface != self.preview_load_surface {
+            return Task::none();
+        }
+        self.image_surface = Some(panel_size);
         self.load_full_image_when_magnified(panel, fit)
     }
 
@@ -145,8 +152,9 @@ impl super::PreviewEngine {
         DecodeBound::within(display.width, display.height)
     }
 
+    /// 按拿着会话的那个面看要不要更多像素。
     fn load_full_image_when_magnified(&mut self, panel: Size, fit: Size) -> Task<PreviewMessage> {
-        let viewport = &self.preview_image_viewport;
+        let viewport = self.image_viewports.of(self.preview_load_surface);
         let shown_pixels = fit.width * viewport.scale * self.display_scale();
         let view = TileView {
             panel,

@@ -15,8 +15,11 @@ const PANEL: PreviewSize = PreviewSize {
     height: 600.0,
 };
 
+const PANEL_SURFACE: PreviewLoadSurface = PreviewLoadSurface::RightDockedPanel;
+const WINDOW_SURFACE: PreviewLoadSurface = PreviewLoadSurface::StandaloneWindow;
+
 fn engine() -> PreviewEngine {
-    test_engine(PreviewLoadSurface::RightDockedPanel)
+    test_engine(PANEL_SURFACE)
 }
 
 /// 原图 3200×2400，按屏幕大小解成 1600×1200。
@@ -68,17 +71,19 @@ fn actual_size_follows_the_display_scale_and_toggles_back_to_fit() {
     screen_sized_photo(&mut engine);
 
     // 适应窗口 800 宽、两倍缩放：3200 像素的 1:1 是 2 倍。
-    drop(
-        engine
-            .update_preview_image_viewport(PreviewImageViewportMessage::ActualSizeRequested, PANEL),
-    );
-    assert_eq!(engine.preview_image_viewport.scale, 2.0);
+    drop(engine.update_preview_image_viewport(
+        PANEL_SURFACE,
+        PreviewImageViewportMessage::ActualSizeRequested,
+        PANEL,
+    ));
+    assert_eq!(engine.image_viewports.panel.scale, 2.0);
 
-    drop(
-        engine
-            .update_preview_image_viewport(PreviewImageViewportMessage::FitOrActualToggled, PANEL),
-    );
-    assert!(!engine.preview_image_viewport.is_zoomed());
+    drop(engine.update_preview_image_viewport(
+        PANEL_SURFACE,
+        PreviewImageViewportMessage::FitOrActualToggled,
+        PANEL,
+    ));
+    assert!(!engine.image_viewports.panel.is_zoomed());
     assert_eq!(engine.display_scale(), 2.0);
     assert_eq!(
         engine.image_decode_bound().fit(10_000, 10_000),
@@ -93,6 +98,7 @@ fn magnifying_past_the_decoded_pixels_asks_for_the_original_once() {
 
     // 1.5 倍还在 1600 像素以内。
     let task = engine.update_preview_image_viewport(
+        PANEL_SURFACE,
         PreviewImageViewportMessage::Zoomed(
             iced::mouse::ScrollDelta::Lines { x: 0.0, y: 4.0 },
             iced::Point::new(10.0, 10.0),
@@ -100,16 +106,23 @@ fn magnifying_past_the_decoded_pixels_asks_for_the_original_once() {
         PANEL,
     );
     assert_eq!(task.units(), 0);
-    let task = engine
-        .update_preview_image_viewport(PreviewImageViewportMessage::ActualSizeRequested, PANEL);
+    let task = engine.update_preview_image_viewport(
+        PANEL_SURFACE,
+        PreviewImageViewportMessage::ActualSizeRequested,
+        PANEL,
+    );
     assert_eq!(task.units(), 1);
-    let again = engine.update_preview_image_viewport(PreviewImageViewportMessage::ZoomedIn, PANEL);
+    let again = engine.update_preview_image_viewport(
+        PANEL_SURFACE,
+        PreviewImageViewportMessage::ZoomedIn,
+        PANEL,
+    );
     assert_eq!(again.units(), 0);
 
-    let scale = engine.preview_image_viewport.scale;
+    let scale = engine.image_viewports.panel.scale;
     drop(engine.accept_original_image_preview(path.clone(), generation, Ok(full_photo())));
     assert_eq!(shown_pixel_width(&engine), 3200);
-    assert_eq!(engine.preview_image_viewport.scale, scale);
+    assert_eq!(engine.image_viewports.panel.scale, scale);
 }
 
 #[test]
@@ -127,7 +140,7 @@ fn widening_the_surface_asks_for_more_pixels_without_zooming() {
     let mut engine = engine();
     screen_sized_photo(&mut engine);
     // 适应 800 宽时放大 1.9 倍显示 1520 像素，还在已解出的 1600 以内。
-    engine.preview_image_viewport.scale = 1.9;
+    engine.image_viewports.panel.scale = 1.9;
     assert_eq!(engine.preview_surface_resized(PANEL).units(), 0);
 
     let wider = PreviewSize {
@@ -155,7 +168,7 @@ fn a_huge_picture_starts_tiling_when_the_surface_grows() {
         },
     )));
     // 适应 800 宽时放大 4.5 倍显示 3600 像素，屏幕那张够用。
-    engine.preview_image_viewport.scale = 4.5;
+    engine.image_viewports.panel.scale = 4.5;
     assert_eq!(engine.preview_surface_resized(PANEL).units(), 0);
 
     let task = engine.preview_surface_resized(PreviewSize {
@@ -169,4 +182,60 @@ fn a_huge_picture_starts_tiling_when_the_surface_grows() {
         Some(crate::engine::zoom_tiles::ZoomTilesState::Building)
     ));
     assert!(!engine.full_image_requested);
+}
+
+/// 空格窗口开着、侧边也显示着同一张：各缩放各的，在一边放大、拖动不带着另一边动。
+#[test]
+fn the_window_and_the_panel_zoom_on_their_own() {
+    let mut engine = test_engine(WINDOW_SURFACE);
+    screen_sized_photo(&mut engine);
+    let wheel = |y| {
+        PreviewImageViewportMessage::Zoomed(
+            iced::mouse::ScrollDelta::Lines { x: 0.0, y },
+            iced::Point::new(600.0, 400.0),
+        )
+    };
+
+    drop(engine.update_preview_image_viewport(WINDOW_SURFACE, wheel(4.0), PANEL));
+    drop(engine.update_preview_image_viewport(
+        WINDOW_SURFACE,
+        PreviewImageViewportMessage::PanStarted(iced::Point::new(600.0, 400.0)),
+        PANEL,
+    ));
+    drop(engine.update_preview_image_viewport(
+        WINDOW_SURFACE,
+        PreviewImageViewportMessage::PointerMoved(iced::Point::new(500.0, 350.0)),
+        PANEL,
+    ));
+    let window = engine.image_viewports.window;
+    assert!(window.is_zoomed());
+    assert_ne!(window.offset, iced::Point::ORIGIN);
+    assert_eq!(engine.image_viewports.panel, Default::default());
+
+    drop(engine.update_preview_image_viewport(PANEL_SURFACE, wheel(2.0), PANEL));
+    assert!(engine.image_viewports.panel.is_zoomed());
+    assert_eq!(engine.image_viewports.window, window);
+}
+
+/// 补像素只跟拿着会话的面：窗口开着时侧边放大到超过屏幕那张也不去要原图（块、SVG 细节
+/// 只有一份视口几何，跟着窗口）；窗口自己放大照常要。
+#[test]
+fn only_the_surface_holding_the_session_asks_for_more_pixels() {
+    let mut engine = test_engine(WINDOW_SURFACE);
+    screen_sized_photo(&mut engine);
+
+    let panel = engine.update_preview_image_viewport(
+        PANEL_SURFACE,
+        PreviewImageViewportMessage::ActualSizeRequested,
+        PANEL,
+    );
+    assert_eq!(panel.units(), 0);
+    assert!(!engine.full_image_requested);
+
+    let window = engine.update_preview_image_viewport(
+        WINDOW_SURFACE,
+        PreviewImageViewportMessage::ActualSizeRequested,
+        PANEL,
+    );
+    assert_eq!(window.units(), 1);
 }

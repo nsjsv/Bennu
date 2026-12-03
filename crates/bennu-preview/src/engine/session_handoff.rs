@@ -70,8 +70,8 @@ impl super::PreviewEngine {
             _ => WindowFit::Regular,
         };
         self.preview_load_surface = PreviewLoadSurface::StandaloneWindow;
-        // 窗口是新的呈现，从适应窗口开始。
-        self.preview_image_viewport = ImagePreviewViewport::default();
+        // 窗口是新的呈现，从适应窗口开始；侧边看到哪就还在哪。
+        self.image_viewports.window = ImagePreviewViewport::default();
         let command = match fit {
             WindowFit::Image { width, height } => Task::batch([
                 self.fit_image_preview_window(Some((width, height))),

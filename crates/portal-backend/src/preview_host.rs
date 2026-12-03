@@ -22,7 +22,7 @@ use bennu_preview::engine::{
     preview_window_size_for_content, PreviewEngine, PreviewEngineConfig, PreviewLoadSurface,
     PreviewWindowIdentity,
 };
-use bennu_preview::image_preview_viewport::ImagePreviewViewport;
+use bennu_preview::image_preview_viewport::ImageViewports;
 use bennu_preview::preview::{PreviewState, PreviewWindowProfile};
 use bennu_preview::preview_config::{MediaEndAction, PreviewPreferences};
 use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
@@ -216,7 +216,7 @@ impl PreviewHost {
     ) -> Task<PreviewMessage> {
         // 新预览会话不复用上一个文件的缩放/平移；同会话内的缩略图→
         // 原图替换不经过这里，视口得以保留。
-        self.engine.preview_image_viewport = ImagePreviewViewport::default();
+        self.engine.image_viewports = ImageViewports::default();
         if kind != FileKind::File {
             // 目录由 load_preview 展开成文件夹预览，Symlink/Other 是文件卡片。
             let window_command = self
@@ -446,14 +446,14 @@ impl PreviewHost {
         self.engine.cancel_preview_window_initial_controls_hide();
         self.engine.preview_window_pointer_y = None;
         self.preview_window_pointer.set(None);
-        self.engine.preview_image_viewport.panning = false;
+        self.engine.image_viewports.window.panning = false;
         self.engine.preview_window_bottom_controls.start_hide();
         Task::none()
     }
 
     /// 预览窗内左键释放 / SQLite 列宽拖拽收尾。
     pub(crate) fn finish_window_drags(&mut self) -> Task<Message> {
-        self.engine.preview_image_viewport.panning = false;
+        self.engine.image_viewports.window.panning = false;
         self.engine
             .finish_sqlite_tables_resize_drag()
             .map(Message::Preview)

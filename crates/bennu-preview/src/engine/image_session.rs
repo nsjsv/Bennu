@@ -35,9 +35,9 @@ impl super::PreviewEngine {
         self.preview = Some(PreviewState::Loading(path));
     }
 
-    pub fn image_view(&self) -> ImageView<'_> {
+    pub fn image_view(&self, surface: super::PreviewLoadSurface) -> ImageView<'_> {
         ImageView {
-            viewport: &self.preview_image_viewport,
+            viewport: self.image_viewports.of(surface),
             display_scale: self.display_scale(),
             info: self.visible_image_info(),
             loading_backdrop: self
@@ -100,16 +100,22 @@ mod tests {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         engine.preview = Some(photo("/p/a.jpg"));
         engine.show_image_loading(PathBuf::from("/p/b.jpg"));
-        assert!(engine.image_view().loading_backdrop.is_some());
+        assert!(engine
+            .image_view(PreviewLoadSurface::RightDockedPanel)
+            .loading_backdrop
+            .is_some());
         // 连按：还没出来的 b 跳过，底还是 a。
         engine.show_image_loading(PathBuf::from("/p/c.jpg"));
         assert!(matches!(
-            engine.image_view().loading_backdrop,
+            engine.image_view(PreviewLoadSurface::RightDockedPanel).loading_backdrop,
             Some(ImagePreviewContent::Thumbnail { path, .. }) if path == &PathBuf::from("/p/a.jpg")
         ));
         // 别的类型直接进加载中（视频）：不垫旧图。
         engine.preview = Some(PreviewState::Loading(PathBuf::from("/p/clip.mp4")));
-        assert!(engine.image_view().loading_backdrop.is_none());
+        assert!(engine
+            .image_view(PreviewLoadSurface::RightDockedPanel)
+            .loading_backdrop
+            .is_none());
         engine.clear_preview();
         assert!(engine.loading_backdrop.is_none());
     }
@@ -118,7 +124,10 @@ mod tests {
     fn the_next_image_swaps_in_over_the_last_one_without_a_blank() {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         let phase = |engine: &crate::engine::PreviewEngine| {
-            RevealPhase::of(engine.preview.as_ref().unwrap(), &engine.image_view())
+            RevealPhase::of(
+                engine.preview.as_ref().unwrap(),
+                &engine.image_view(PreviewLoadSurface::RightDockedPanel),
+            )
         };
         engine.preview = Some(photo("/p/a.jpg"));
         engine.show_image_loading(PathBuf::from("/p/b.jpg"));

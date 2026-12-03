@@ -10,6 +10,7 @@ use bennu_theme::preview_styles::preview_media_style;
 use bennu_theme::translated_surface::translated_surface;
 
 use crate::checkerboard::checkerboard;
+use crate::engine::PreviewLoadSurface;
 use crate::image_info_text::image_info_rows;
 use crate::image_preview_viewport::{ImagePreviewViewport, PreviewImageViewportMessage};
 use crate::info_overlay::info_overlay;
@@ -51,7 +52,11 @@ where
         }
     }
     // 指针事件包住整块（含控件）：指针移到控件上不算离开。
-    image_pointer_area(layers.into(), viewport)
+    image_pointer_area(
+        layers.into(),
+        viewport,
+        PreviewLoadSurface::StandaloneWindow,
+    )
 }
 
 /// 侧边面板：没有黑底、浮条和信息层；缩放平移和键盘照旧（I 不接）。
@@ -66,7 +71,11 @@ where
     Message: 'static + Clone + From<PreviewMessage>,
 {
     let (media, _) = image_media(content, size, viewport, display_scale, zoom_detail);
-    docked_image_keys(image_pointer_area(media.into(), viewport))
+    docked_image_keys(image_pointer_area(
+        media.into(),
+        viewport,
+        PreviewLoadSurface::RightDockedPanel,
+    ))
 }
 
 /// 一张图按视口摆好：适应时居中，缩放后按位移摆；透明的垫棋盘格，超大图放大后叠上看得见的块。
@@ -126,15 +135,18 @@ where
     (media, percent)
 }
 
-/// 缩放平移的指针事件。缩放锚点随滚轮、双击一起带过去；逐次的移动只在平移时要。
-pub(crate) fn image_pointer_area<Message>(
+/// 缩放平移的指针事件，带着是哪个面上的。缩放锚点随滚轮、双击一起带过去；逐次的移动只在
+/// 平移时要。
+fn image_pointer_area<Message>(
     content: Element<'static, Message>,
     viewport: &ImagePreviewViewport,
+    surface: PreviewLoadSurface,
 ) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
 {
-    let viewport_message = |message| Message::from(PreviewMessage::PreviewImageViewport(message));
+    let viewport_message =
+        move |message| Message::from(PreviewMessage::PreviewImageViewport(surface, message));
     let area = pointer_area(content)
         .on_exit(viewport_message(PreviewImageViewportMessage::PointerLeft))
         .on_press(move |at| viewport_message(PreviewImageViewportMessage::PanStarted(at)))
@@ -238,7 +250,12 @@ where
     Message: 'static + Clone + From<PreviewMessage>,
 {
     let at_actual_size = (percent - 100.0).abs() <= ACTUAL_SIZE_TOLERANCE_PERCENT;
-    let viewport = |message| Message::from(PreviewMessage::PreviewImageViewport(message));
+    let viewport = |message| {
+        Message::from(PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::StandaloneWindow,
+            message,
+        ))
+    };
     // 在 1:1 时按钮回到适应窗口，否则去 1:1。
     let toggle: Element<'static, Message> = if at_actual_size {
         floating_icon_button(

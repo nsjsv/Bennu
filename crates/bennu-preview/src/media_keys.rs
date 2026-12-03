@@ -16,6 +16,7 @@ use iced::{Element, Event, Length, Rectangle, Size, Vector};
 use crate::document_preview::{
     DocumentPageTurn, DocumentPreviewMessage, DocumentTextMessage, DocumentZoom,
 };
+use crate::engine::PreviewLoadSurface;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview_message::{ImageStep, MediaKeyCommand, PreviewMessage};
 use crate::text_document::SearchDirection;
@@ -63,7 +64,9 @@ where
 {
     Element::new(MediaKeys {
         content,
-        keymap: Box::new(image_key_message),
+        keymap: Box::new(|key, modifiers| {
+            image_key_message(PreviewLoadSurface::StandaloneWindow, key, modifiers)
+        }),
         wheel: None,
     })
 }
@@ -105,7 +108,7 @@ fn docked_image_key_message(
     key: &keyboard::Key,
     modifiers: keyboard::Modifiers,
 ) -> Option<PreviewMessage> {
-    image_key_message(key, modifiers)
+    image_key_message(PreviewLoadSurface::RightDockedPanel, key, modifiers)
         .filter(|message| !matches!(message, PreviewMessage::ImageInfoToggled))
 }
 
@@ -211,8 +214,10 @@ pub(crate) fn media_key_command(
     }
 }
 
-/// 同上，带 Ctrl/Alt/Super 的不接；Shift 照接（多数键盘上 + 要按 Shift）。
+/// 同上，带 Ctrl/Alt/Super 的不接；Shift 照接（多数键盘上 + 要按 Shift）。缩放发给 `surface`
+/// 那个面的视口。
 pub(crate) fn image_key_message(
+    surface: PreviewLoadSurface,
     key: &keyboard::Key,
     modifiers: keyboard::Modifiers,
 ) -> Option<PreviewMessage> {
@@ -239,7 +244,7 @@ pub(crate) fn image_key_message(
         "1" => PreviewImageViewportMessage::ActualSizeRequested,
         _ => return None,
     };
-    Some(PreviewMessage::PreviewImageViewport(viewport))
+    Some(PreviewMessage::PreviewImageViewport(surface, viewport))
 }
 
 pub(crate) fn document_key_message(
@@ -471,6 +476,8 @@ where
 mod tests {
     use super::*;
 
+    const WINDOW: PreviewLoadSurface = PreviewLoadSurface::StandaloneWindow;
+
     fn named(key: Named) -> keyboard::Key {
         keyboard::Key::Named(key)
     }
@@ -530,10 +537,13 @@ mod tests {
     #[test]
     fn image_keys_zoom_and_leave_chords_alone() {
         let character = |text: &str| keyboard::Key::Character(text.into());
-        let zoom = |text: &str, modifiers| match image_key_message(&character(text), modifiers) {
-            Some(PreviewMessage::PreviewImageViewport(message)) => Some(format!("{message:?}")),
-            _ => None,
-        };
+        let zoom =
+            |text: &str, modifiers| match image_key_message(WINDOW, &character(text), modifiers) {
+                Some(PreviewMessage::PreviewImageViewport(WINDOW, message)) => {
+                    Some(format!("{message:?}"))
+                }
+                _ => None,
+            };
         let none = keyboard::Modifiers::empty();
         assert_eq!(
             zoom("+", keyboard::Modifiers::SHIFT).as_deref(),
@@ -546,18 +556,21 @@ mod tests {
         assert_eq!(zoom("1", keyboard::Modifiers::CTRL), None);
         assert_eq!(zoom("x", none), None);
         assert!(matches!(
-            image_key_message(&named(Named::ArrowRight), none),
+            image_key_message(WINDOW, &named(Named::ArrowRight), none),
             Some(PreviewMessage::ImageStepRequested(ImageStep::Next))
         ));
         assert!(matches!(
-            image_key_message(&named(Named::ArrowLeft), none),
+            image_key_message(WINDOW, &named(Named::ArrowLeft), none),
             Some(PreviewMessage::ImageStepRequested(ImageStep::Previous))
         ));
         assert!(matches!(
-            image_key_message(&character("i"), none),
+            image_key_message(WINDOW, &character("i"), none),
             Some(PreviewMessage::ImageInfoToggled)
         ));
-        assert!(image_key_message(&named(Named::ArrowLeft), keyboard::Modifiers::CTRL).is_none());
+        assert!(
+            image_key_message(WINDOW, &named(Named::ArrowLeft), keyboard::Modifiers::CTRL)
+                .is_none()
+        );
     }
 
     #[test]
@@ -615,6 +628,7 @@ mod tests {
         assert!(matches!(
             docked_image_key_message(&keyboard::Key::Character("+".into()), none),
             Some(PreviewMessage::PreviewImageViewport(
+                PreviewLoadSurface::RightDockedPanel,
                 PreviewImageViewportMessage::ZoomedIn
             ))
         ));

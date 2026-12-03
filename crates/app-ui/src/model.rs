@@ -147,10 +147,9 @@ pub(crate) use bennu_preview::preview::{
     PreviewWindowProfile, RemotePreviewCacheFinished, RemotePreviewCacheMessage,
     VideoPreviewPlayback,
 };
-// 纯搬移：视口模型已下沉 bennu-preview，此处 re-export 维持
-// crate::model::ImagePreviewViewport 既有调用路径不变。
+// 纯搬移：视口模型已下沉 bennu-preview，此处 re-export 维持 crate::model:: 调用路径。
 pub(crate) use bennu_preview::image_preview_viewport::{
-    ImagePreviewViewport, PreviewImageViewportMessage,
+    ImageViewports, PreviewImageViewportMessage,
 };
 // 预览子系统自有消息类型（命令层/状态机的输出契约）经此 re-export，
 // 宿主经 Message::Preview 单一包裹变体路由。

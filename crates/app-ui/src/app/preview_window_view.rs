@@ -1,3 +1,4 @@
+use bennu_preview::engine::PreviewLoadSurface;
 use bennu_preview::preview::PreviewSize;
 use iced::Element;
 
@@ -18,7 +19,7 @@ impl FileBrowser {
             preview_engine.text_preview_document.as_ref(),
             preview_engine.sqlite_preview.as_ref(),
             size,
-            preview_engine.image_view(),
+            preview_engine.image_view(PreviewLoadSurface::StandaloneWindow),
             preview_engine.audio_preview.as_ref(),
             preview_engine.audio_analysis.as_ref(),
             preview_engine.video_preview.as_ref(),

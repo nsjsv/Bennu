@@ -12,7 +12,7 @@ use bennu_localization::tr;
 use bennu_preview::document_preview::{
     DocumentPreviewMessage, DocumentPreviewRequestKey, DocumentRenderKey, DocumentViewportKey,
 };
-use bennu_preview::engine::SqlitePreviewState;
+use bennu_preview::engine::{PreviewLoadSurface, SqlitePreviewState};
 use bennu_preview::preview::{PreviewContent, PreviewState};
 use bennu_preview::preview_message::PreviewMessage;
 use bennu_preview::preview_panel;
@@ -42,7 +42,7 @@ pub(crate) fn preview_window_view(
         engine.text_preview_document.as_ref(),
         engine.sqlite_preview.as_ref(),
         engine.preview_size,
-        engine.image_view(),
+        engine.image_view(PreviewLoadSurface::StandaloneWindow),
         engine.audio_preview.as_ref(),
         engine.audio_analysis.as_ref(),
         engine.video_preview.as_ref(),

@@ -27,9 +27,11 @@ impl FileBrowser {
         let pane_drag_finished = self.finish_pane_drag();
         self.finish_batch_rename_preview_drag();
         self.finish_terminal_panel_pointer_interaction();
-        // 任何窗口里的左键释放都结束图片平移；面板内释放由
+        // 任何窗口里的左键释放都结束图片平移（两个面）；面板内释放由
         // mouse_area 的 PanEnded 先行处理，这里只是兜底。
-        self.preview_engine.preview_image_viewport.panning = false;
+        let viewports = &mut self.preview_engine.image_viewports;
+        viewports.window.panning = false;
+        viewports.panel.panning = false;
         Task::batch([
             tab_drag_finished,
             pane_drag_finished,

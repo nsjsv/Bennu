@@ -1,8 +1,10 @@
 use iced::{mouse, Point, Size};
 
+use crate::engine::PreviewLoadSurface;
+
 /// 图片预览的缩放/平移视口。scale 相对"适应窗口"尺寸（1.0 = fit），
 /// offset 是图片中心相对媒体区中心的偏移（媒体区坐标）。
-/// 所有权在 FileBrowser：open_preview_for_resolved_path 开启新会话时重置，
+/// 每个呈现面一份（[`ImageViewports`]），宿主开启新会话时两份一起重置，
 /// 同一会话内缩略图→原图的内容替换保留；pointer 缓存供滚轮缩放取锚点，
 /// 指针离开媒体区时清掉（右侧面板据此显隐控件）。1:1 要的屏幕缩放倍数由调用方给。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,6 +103,30 @@ impl ImagePreviewViewport {
             clamp_axis(self.offset.x, fit.width * self.scale, panel.width),
             clamp_axis(self.offset.y, fit.height * self.scale, panel.height),
         );
+    }
+}
+
+/// 两个呈现面各一份视口。内容只有一份、两个面共用（空格窗口开着时侧边也显示同一张），
+/// 看哪一块、放多大却是各个面自己的：在窗口里放大不能带着侧边动。
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct ImageViewports {
+    pub window: ImagePreviewViewport,
+    pub panel: ImagePreviewViewport,
+}
+
+impl ImageViewports {
+    pub fn of(&self, surface: PreviewLoadSurface) -> &ImagePreviewViewport {
+        match surface {
+            PreviewLoadSurface::StandaloneWindow => &self.window,
+            PreviewLoadSurface::RightDockedPanel => &self.panel,
+        }
+    }
+
+    pub fn of_mut(&mut self, surface: PreviewLoadSurface) -> &mut ImagePreviewViewport {
+        match surface {
+            PreviewLoadSurface::StandaloneWindow => &mut self.window,
+            PreviewLoadSurface::RightDockedPanel => &mut self.panel,
+        }
     }
 }
 

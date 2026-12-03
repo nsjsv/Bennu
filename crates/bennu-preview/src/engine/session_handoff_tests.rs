@@ -168,3 +168,31 @@ fn a_video_plays_in_the_window_and_shows_a_still_back_in_the_panel() {
     drop(engine.hand_session_to_panel());
     assert_eq!(opening(&engine), Some(VideoOpening::ShowStill));
 }
+
+/// 换手只换内容的主人，看哪一块、放多大各面自己留着：按空格窗口从适应窗口开始，侧边放大着
+/// 的还放大着；窗口里放大后关掉，侧边还是自己原来那样。
+#[test]
+fn each_surface_keeps_its_own_zoom_across_the_handoff() {
+    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
+        ImagePreviewContent::OriginalRaster {
+            path: PathBuf::from("/photos/lake.jpg"),
+            raster_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
+            placeholder_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
+            width: 4000,
+            height: 3000,
+            pixel_width: 2560,
+            has_alpha: false,
+        },
+    )));
+    engine.image_viewports.panel.scale = 2.0;
+    engine.image_viewports.window.scale = 3.0;
+
+    assert!(engine.hand_session_to_window().is_some());
+    assert!(!engine.image_viewports.window.is_zoomed());
+    assert_eq!(engine.image_viewports.panel.scale, 2.0);
+
+    engine.image_viewports.window.scale = 1.5;
+    drop(engine.hand_session_to_panel());
+    assert_eq!(engine.image_viewports.panel.scale, 2.0);
+}

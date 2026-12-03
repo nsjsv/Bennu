@@ -373,9 +373,9 @@ impl PreviewHost {
             PreviewMessage::DocumentPreview(inner) => self.route_document_preview_message(inner),
             // 图片缩放/平移/重置：面板事件直达引擎（主软件
             // update_preview_image_viewport 的转发）。
-            PreviewMessage::PreviewImageViewport(viewport_message) => self
+            PreviewMessage::PreviewImageViewport(surface, viewport_message) => self
                 .engine
-                .update_preview_image_viewport(viewport_message, self.engine.preview_size),
+                .update_preview_image_viewport(surface, viewport_message, self.engine.preview_size),
             // 解码失败重试：重新走分类分发（主软件 retry_image_preview）。
             PreviewMessage::RetryImagePreview(path) => {
                 self.open_preview_for_resolved_path(path, FileKind::File)

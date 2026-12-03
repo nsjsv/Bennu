@@ -14,6 +14,7 @@ use iced::window;
 use crate::animated_image_preview::{AnimatedImageFrame, AnimatedImagePreview};
 use crate::audio_preview::{AudioLyrics, AudioPreviewRuntime, AudioWaveform};
 use crate::document_preview::DocumentPreviewMessage;
+use crate::engine::PreviewLoadSurface;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::original_image_preview::{ImageProbe, ImageProbeError, OriginalImagePreview};
 use crate::preview::{
@@ -69,7 +70,8 @@ pub enum PreviewMessage {
     ImageInfoLoaded(Arc<crate::preview::ImageInfo>),
     /// 屏幕量好了（量不到是 None）：图片按它定解多大、1:1 怎么算。
     PreviewDisplayMeasured(Option<crate::preview::DisplayMetrics>),
-    PreviewImageViewport(PreviewImageViewportMessage),
+    /// 图片缩放平移，带着是哪个面上的（两个面各一份视口）。
+    PreviewImageViewport(PreviewLoadSurface, PreviewImageViewportMessage),
     AnimatedImageFrameLoaded(AnimatedImageFrame),
     AnimatedImagePreviewFinished(PathBuf, u64),
     AnimatedImagePreviewFailed(PathBuf, u64, String),

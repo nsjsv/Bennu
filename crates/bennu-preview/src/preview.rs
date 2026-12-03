@@ -680,7 +680,8 @@ impl Default for PreviewBottomControlsState {
 }
 
 impl PreviewBottomControlsState {
-    pub const REVEAL_HEIGHT: f32 = 64.0;
+    /// 就是底部控件那一块的高度：比它矮的话，指针停在上排按钮上控件就淡掉了。
+    pub const REVEAL_HEIGHT: f32 = crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
 
     pub fn start_reveal(&mut self) {
         self.retarget_at(PreviewWindowChromeTarget::Visible, Instant::now());
@@ -777,13 +778,14 @@ mod preview_window_chrome_tests {
     use super::*;
 
     #[test]
-    fn bottom_cursor_y_targets_only_the_bottom_reveal_region() {
+    fn bottom_cursor_y_targets_exactly_the_bottom_control_block() {
         let mut chrome = PreviewBottomControlsState::default();
+        let block_top = 700.0 - crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
 
-        chrome.update_for_bottom_cursor_y(636.0, 700.0);
+        chrome.update_for_bottom_cursor_y(block_top, 700.0);
         assert!(chrome.target_is_visible());
 
-        chrome.update_for_bottom_cursor_y(635.9, 700.0);
+        chrome.update_for_bottom_cursor_y(block_top - 0.1, 700.0);
         assert!(!chrome.target_is_visible());
 
         chrome.update_for_bottom_cursor_y(700.1, 700.0);

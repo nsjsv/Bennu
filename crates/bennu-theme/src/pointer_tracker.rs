@@ -176,6 +176,11 @@ where
         {
             shell.publish(on_move(position));
         }
+        // 指针出了窗口，宿主就把底部控件藏了；从底边移回来直接落在那一条里，不算进出的话
+        // 控件就一直不出来。所以出窗口就忘掉在不在那一条，回来的第一次移动照发。
+        if let Event::Mouse(mouse::Event::CursorLeft) = event {
+            state.in_band = None;
+        }
         // 坐标取自事件本身：指针在浮层上时 iced 把 `cursor` 标成不可用，但根部照样收到移动。
         if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
             if let Some(tracked) = &self.position {
@@ -397,5 +402,23 @@ mod tests {
             &events,
         );
         assert_eq!(published, vec![moves[0], moves[2], moves[4]]);
+    }
+
+    /// 从底边出窗口再从底边回来：两次都落在那一条里，回来的那次也要发。
+    #[test]
+    fn a_band_publishes_again_after_the_pointer_left_the_window() {
+        let (_, _, published, _) = pass_through(
+            PointerFollow::Band {
+                top: 80.0,
+                bottom: 100.0,
+                on_move: Box::new(|position| position),
+            },
+            &[
+                moved(5.0, 95.0),
+                Event::Mouse(mouse::Event::CursorLeft),
+                moved(6.0, 99.0),
+            ],
+        );
+        assert_eq!(published, vec![Point::new(5.0, 95.0), Point::new(6.0, 99.0)]);
     }
 }

@@ -620,7 +620,8 @@ impl FileBrowser {
         }
 
         if self.archive_extraction.is_some() {
-            self.archive_extraction = None;
+            // 跳过这一个，后面也要密码的接着问。
+            self.advance_archive_password_prompt();
             return Some(Task::none());
         }
 

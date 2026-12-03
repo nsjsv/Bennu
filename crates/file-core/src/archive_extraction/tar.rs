@@ -1,6 +1,8 @@
-//! tar 一类整包解压：本进程读包文件、送进 `tar -x -f -` 的 stdin。进度按送进去的包字节算，
+//! tar 一类整包解压和检查：本进程读包文件、送进 `tar -f -` 的 stdin。进度按送进去的包字节算，
 //! 对任何压缩方式都准；暂停就停送，取消就杀掉 tar。tar 自己挡住 `..` 和绝对路径的条目。
 
+use std::ffi::OsString;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -13,15 +15,40 @@ use crate::{ArchiveProgress, FileError, FileOperationControls};
 
 pub(super) async fn extract_tar_archive(
     request: &ArchiveExtractionRequest,
+    controls: FileOperationControls,
+    progress: impl FnMut(ArchiveProgress),
+) -> Result<ExtractionTarget, FileError> {
+    reject_tar_password(&request.archive, request.password.as_ref())?;
+    let target = extraction_target(request, async {
+        list_tar_members(&request.archive).await.ok()
+    })
+    .await?;
+
+    let mut arguments: Vec<OsString> = vec!["-x".into(), "--no-same-owner".into()];
+    if let ExtractionTarget::BesideArchive { .. } = target {
+        // 解进已有的文件夹时遇到已有文件就报错停下，不覆盖。新建的空文件夹里不加：
+        // 追加过的 tar 里同一路径可以出现多次，后面的本来就该替换前面的。
+        arguments.push("--keep-old-files".into());
+    }
+    arguments.push("-C".into());
+    arguments.push(target.directory().as_os_str().to_os_string());
+    feed_tar(&request.archive, arguments, controls, progress).await?;
+    Ok(target)
+}
+
+/// 本进程读包文件、送进 `tar <arguments> -v -f -`，按送进去的包字节报进度，按 tar 打出的名字数条目。
+/// 解压（`-x`）和检查（`-t`：只把整个流读完，解压程序沿路核对校验和）共用。
+pub(crate) async fn feed_tar(
+    archive_path: &Path,
+    arguments: Vec<OsString>,
     mut controls: FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress),
-) -> Result<ExtractionTarget, FileError> {
-    reject_tar_password(request)?;
+) -> Result<(), FileError> {
     let archive_error = |source: std::io::Error| FileError::Archive {
-        path: request.archive.clone(),
+        path: archive_path.to_path_buf(),
         message: source.to_string(),
     };
-    let mut archive = tokio::fs::File::open(&request.archive)
+    let mut archive = tokio::fs::File::open(archive_path)
         .await
         .map_err(archive_error)?;
     let total_bytes = archive.metadata().await.map_err(archive_error)?.len();
@@ -29,34 +56,22 @@ pub(super) async fn extract_tar_archive(
     let decompress = decompress_option(&mut archive)
         .await
         .map_err(archive_error)?;
-    let target = extraction_target(request, async {
-        list_tar_members(&request.archive).await.ok()
-    })
-    .await?;
 
     let mut command = tar_command();
-    command.arg("-x").arg("-v").arg("--no-same-owner");
-    if let ExtractionTarget::BesideArchive { .. } = target {
-        // 解进已有的文件夹时遇到已有文件就报错停下，不覆盖。新建的空文件夹里不加：
-        // 追加过的 tar 里同一路径可以出现多次，后面的本来就该替换前面的。
-        command.arg("--keep-old-files");
-    }
-    command.args(decompress);
+    command.args(arguments).arg("-v").args(decompress);
     let mut child = command
         .arg("-f")
         .arg("-")
-        .arg("-C")
-        .arg(target.directory())
         .stdin(std::process::Stdio::piped())
         .spawn()
         .map_err(|source| FileError::Archive {
-            path: request.archive.clone(),
+            path: archive_path.to_path_buf(),
             message: format!("could not run tar: {source}"),
         })?;
     let mut stdin = child.stdin.take().expect("tar stdin is piped");
     let stderr = collect_output(child.stderr.take().expect("tar stderr is piped"));
     let completed_files = Arc::new(AtomicUsize::new(0));
-    let listing = count_extracted_files(
+    let listing = count_listed_files(
         child.stdout.take().expect("tar stdout is piped"),
         Arc::clone(&completed_files),
     );
@@ -98,14 +113,14 @@ pub(super) async fn extract_tar_archive(
     let _ = listing.await;
     let stderr = stderr.await.unwrap_or_default();
     if !status.success() {
-        return Err(tar_failure(&request.archive, status, &stderr));
+        return Err(tar_failure(archive_path, status, &stderr));
     }
     report(&mut progress, total_bytes);
-    Ok(target)
+    Ok(())
 }
 
-/// `-v` 每解一个条目在 stdout 打一行名字（与错误分开，错误在 stderr）；目录以 `/` 结尾，不计。
-fn count_extracted_files(
+/// `-v` 每处理一个条目在 stdout 打一行名字（与错误分开，错误在 stderr）；目录以 `/` 结尾，不计。
+fn count_listed_files(
     stdout: tokio::process::ChildStdout,
     completed_files: Arc<AtomicUsize>,
 ) -> tokio::task::JoinHandle<()> {

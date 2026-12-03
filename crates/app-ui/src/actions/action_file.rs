@@ -55,10 +55,12 @@ struct RawStep {
 const STEP_KEYS: &str = "convert compress extract copy_to move_to trash run copy_paths";
 
 /// 文件里 `compress`、`extract`、`trash` 的写法。读（这里）和编辑器写共用，`compress` 写的是扩展名。
-pub(crate) const COMPRESS_FORMATS: [ArchiveFormat; 3] = [
+pub(crate) const COMPRESS_FORMATS: [ArchiveFormat; 5] = [
     ArchiveFormat::Zip,
     ArchiveFormat::SevenZip,
     ArchiveFormat::TarGz,
+    ArchiveFormat::TarXz,
+    ArchiveFormat::TarZst,
 ];
 pub(crate) const EXTRACT_PLACEMENTS: [(&str, ArchiveExtractionPlacement); 2] = [
     ("here", ArchiveExtractionPlacement::Smart),

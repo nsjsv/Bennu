@@ -1,18 +1,21 @@
-//! 右键解压：智能解压与「解压到 <包名>/」。
+//! 右键解压、检查压缩包：智能解压、解压到 <包名>/、解压到…（自己选文件夹）、检查有没有损坏。
 //!
-//! 两项共用既有 inspect→密码→入队 管线，区别只在落法（`ArchiveExtractionPlacement`）。
-//! 落在哪里由 file-core 在解压真正开始时定：排队期间同一个包可能已经被解过，
-//! 入队时看到的空位到那时不一定还空着；而且只放进原来没有的位置，从不解进已有的文件夹。
+//! 都先看打不打得开、要密码就问（`archive_extraction`），再排进任务。解压落在哪由 file-core
+//! 在解压真正开始时定：排队期间同一个包可能已经被解过，入队时看到的空位到那时不一定还空着；
+//! 而且只放进原来没有的位置，从不解进已有的文件夹。
 
 use std::path::PathBuf;
 
-use file_core::{ArchiveExtractionPlacement, ArchiveExtractionRequest};
+use file_core::{
+    ArchiveCheckRequest, ArchiveExtractionPlacement, ArchiveExtractionRequest, FileError,
+};
 
+use super::archive_extraction::ArchiveJob;
 use super::FileBrowser;
 use crate::model::Message;
 
 impl FileBrowser {
-    /// 解压只落在真实目录里：回收站不是目录，压缩包里只读。
+    /// 解压、检查只对真实目录里的压缩包：回收站不是目录，压缩包里只读。
     fn current_location_accepts_extraction(&self) -> bool {
         self.tab().current_directory().is_some_and(|directory| {
             file_core::archive_path_identity(directory) == file_core::ArchivePathIdentity::RealFile
@@ -33,16 +36,68 @@ impl FileBrowser {
         &mut self,
         placement: ArchiveExtractionPlacement,
     ) -> iced::Task<Message> {
-        self.context_menu = None;
-        if !self.current_location_accepts_extraction() {
+        let jobs = self
+            .selected_archives_to_work_on()
+            .into_iter()
+            .map(|archive| {
+                ArchiveExtractionRequest::new(archive, placement).map(ArchiveJob::Extract)
+            })
+            .collect();
+        self.start_archive_jobs(jobs)
+    }
+
+    /// 右键「解压到…」：先让用户选文件夹，选好了每个包都按智能解压的规矩放进去。
+    pub(super) fn choose_folder_to_extract_into(&mut self) -> iced::Task<Message> {
+        let archives = self.selected_archives_to_work_on();
+        if archives.is_empty() {
             return iced::Task::none();
         }
-        let commands = self
-            .archive_selection_paths()
+        iced::Task::perform(
+            crate::commands::choose_directory(tr!("Extract to")),
+            move |outcome| Message::ExtractionFolderChosen(archives.clone(), outcome),
+        )
+    }
+
+    pub(super) fn extract_into_chosen_folder(
+        &mut self,
+        archives: Vec<PathBuf>,
+        outcome: Result<Option<PathBuf>, String>,
+    ) -> iced::Task<Message> {
+        let folder = match outcome {
+            Ok(Some(folder)) => folder,
+            Ok(None) => return iced::Task::none(),
+            Err(error) => {
+                self.show_global_error(error);
+                return iced::Task::none();
+            }
+        };
+        let jobs = archives
             .into_iter()
-            .map(|archive| self.begin_archive_extraction(archive, placement))
-            .collect::<Vec<_>>();
-        iced::Task::batch(commands)
+            .map(|archive| {
+                ArchiveExtractionRequest::into_directory(
+                    archive,
+                    folder.clone(),
+                    ArchiveExtractionPlacement::Smart,
+                )
+                .map(ArchiveJob::Extract)
+            })
+            .collect();
+        self.start_archive_jobs(jobs)
+    }
+
+    /// 右键「检查归档」：每个选中的压缩包完整读一遍，看有没有损坏。
+    pub(super) fn check_selected_archives(&mut self) -> iced::Task<Message> {
+        let jobs = self
+            .selected_archives_to_work_on()
+            .into_iter()
+            .map(|archive| {
+                Ok(ArchiveJob::Check(ArchiveCheckRequest {
+                    archive,
+                    password: None,
+                }))
+            })
+            .collect();
+        self.start_archive_jobs(jobs)
     }
 
     /// 中键点击压缩包条目的解压入口：与右键智能解压同一套入口契约
@@ -61,25 +116,39 @@ impl FileBrowser {
         if !file_core::is_supported_archive_path(&archive) {
             return iced::Task::none();
         }
-        self.begin_archive_extraction(archive, ArchiveExtractionPlacement::Smart)
+        let job = ArchiveExtractionRequest::new(archive, ArchiveExtractionPlacement::Smart)
+            .map(ArchiveJob::Extract);
+        self.start_archive_jobs(vec![job])
     }
 
-    fn begin_archive_extraction(
+    /// 右键菜单上对选中压缩包的那几项共用：先收起菜单，位置不对时什么都不做。
+    fn selected_archives_to_work_on(&mut self) -> Vec<PathBuf> {
+        self.context_menu = None;
+        if !self.current_location_accepts_extraction() {
+            return Vec::new();
+        }
+        self.archive_selection_paths()
+    }
+
+    fn start_archive_jobs(
         &mut self,
-        archive: PathBuf,
-        placement: ArchiveExtractionPlacement,
+        jobs: Vec<Result<ArchiveJob, FileError>>,
     ) -> iced::Task<Message> {
-        let request = match ArchiveExtractionRequest::new(archive, placement) {
-            Ok(request) => request,
-            Err(error) => {
-                self.show_global_error(error.to_string());
-                return iced::Task::none();
-            }
-        };
+        if jobs.is_empty() {
+            return iced::Task::none();
+        }
         self.clear_state_for_archive_extraction();
-        self.archive_extraction =
-            Some(super::archive_extraction::ArchiveExtractionState::inspecting(request.clone()));
-        crate::commands::inspect_archive_extraction_command(request)
+        let tasks = jobs
+            .into_iter()
+            .map(|job| match job {
+                Ok(job) => self.start_archive_job(job),
+                Err(error) => {
+                    self.show_global_error(error.to_string());
+                    iced::Task::none()
+                }
+            })
+            .collect::<Vec<_>>();
+        iced::Task::batch(tasks)
     }
 }
 
@@ -91,6 +160,193 @@ mod tests {
 
     fn browser() -> FileBrowser {
         FileBrowser::new(crate::config::default_user_config()).0
+    }
+
+    use super::super::archive_extraction::{ArchiveExtractionInspection, ArchiveExtractionMessage};
+    use file_operations::QueuedFileOperation;
+
+    /// 放着两个压缩包的文件夹，两个都选中。
+    fn browser_with_two_archives() -> (FileBrowser, tempfile::TempDir, [PathBuf; 2]) {
+        let mut browser = browser();
+        let directory = tempfile::tempdir().expect("temp dir");
+        browser.tab_mut().location = BrowserLocation::Directory(directory.path().to_path_buf());
+        let archives = ["a.zip", "b.zip"].map(|name| directory.path().join(name));
+        browser.tab_mut().selected_paths = archives.iter().cloned().collect();
+        (browser, directory, archives)
+    }
+
+    fn inspected(browser: &mut FileBrowser, job: ArchiveJob, outcome: ArchiveExtractionInspection) {
+        drop(browser.update(Message::ArchiveExtraction(
+            ArchiveExtractionMessage::Inspected { job, outcome },
+        )));
+    }
+
+    fn smart(archive: &PathBuf) -> ArchiveJob {
+        ArchiveJob::Extract(
+            ArchiveExtractionRequest::new(archive, ArchiveExtractionPlacement::Smart).unwrap(),
+        )
+    }
+
+    fn queued(browser: &FileBrowser) -> Vec<QueuedFileOperation> {
+        browser
+            .operation_queue
+            .tasks()
+            .iter()
+            .map(|task| task.operation.clone())
+            .collect()
+    }
+
+    /// 多选几个压缩包一起解：每个包检查完都要排进去，不能只剩最后一个（以前共用一个对话框状态，
+    /// 后开始的把先开始的挤掉）。
+    #[test]
+    fn every_selected_archive_is_extracted() {
+        let (mut browser, _directory, archives) = browser_with_two_archives();
+
+        drop(browser.smart_extract_selected());
+        for archive in &archives {
+            inspected(
+                &mut browser,
+                smart(archive),
+                ArchiveExtractionInspection::Ready,
+            );
+        }
+
+        let mut extracted = queued(&browser)
+            .into_iter()
+            .filter_map(|operation| match operation {
+                QueuedFileOperation::ExtractArchive { request } => Some(request.archive),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        extracted.sort();
+        assert_eq!(extracted, archives.to_vec());
+        assert!(browser.archive_extraction.is_none());
+    }
+
+    /// 两个都要密码：一次问一个，问完（或取消）一个接着问下一个；打得开的照样直接排进去。
+    #[test]
+    fn archives_needing_passwords_are_asked_one_at_a_time() {
+        let (mut browser, _directory, [first, second]) = browser_with_two_archives();
+        drop(browser.smart_extract_selected());
+        inspected(
+            &mut browser,
+            smart(&first),
+            ArchiveExtractionInspection::PasswordRequired,
+        );
+        inspected(
+            &mut browser,
+            smart(&second),
+            ArchiveExtractionInspection::PasswordRequired,
+        );
+        assert_eq!(
+            browser.archive_extraction.as_ref().unwrap().job().archive(),
+            first.as_path()
+        );
+
+        drop(browser.update(Message::ArchiveExtraction(
+            ArchiveExtractionMessage::PasswordChanged(
+                super::super::archive_password::ArchivePasswordDraft::new("secret".to_owned()),
+            ),
+        )));
+        drop(browser.update(Message::ArchiveExtraction(
+            ArchiveExtractionMessage::Submitted,
+        )));
+        let with_password = browser.archive_extraction.as_ref().unwrap().job().clone();
+        assert!(with_password.password().is_some());
+        inspected(
+            &mut browser,
+            with_password,
+            ArchiveExtractionInspection::Ready,
+        );
+
+        // 第一个带着密码排进去，接着问第二个。
+        assert!(matches!(
+            &queued(&browser)[..],
+            [QueuedFileOperation::ExtractArchive { request }]
+                if request.archive == first && request.password.is_some()
+        ));
+        assert_eq!(
+            browser.archive_extraction.as_ref().unwrap().job().archive(),
+            second.as_path()
+        );
+        // 取消第二个：没有再等着的，框关掉。
+        drop(browser.update(Message::DismissFloating));
+        assert!(browser.archive_extraction.is_none());
+        assert_eq!(queued(&browser).len(), 1);
+    }
+
+    /// 「解压到...」：选好的文件夹就是落点，按智能解压的规矩放；取消选文件夹什么都不做。
+    #[test]
+    fn extracting_into_a_chosen_folder_lands_there() {
+        let (mut browser, _directory, archives) = browser_with_two_archives();
+        let chosen = PathBuf::from("/media/usb");
+
+        drop(browser.update(Message::ExtractionFolderChosen(archives.to_vec(), Ok(None))));
+        assert!(queued(&browser).is_empty());
+
+        drop(browser.update(Message::ExtractionFolderChosen(
+            archives.to_vec(),
+            Ok(Some(chosen.clone())),
+        )));
+        for archive in &archives {
+            let job = ArchiveJob::Extract(
+                ArchiveExtractionRequest::into_directory(
+                    archive,
+                    chosen.clone(),
+                    ArchiveExtractionPlacement::Smart,
+                )
+                .unwrap(),
+            );
+            inspected(&mut browser, job, ArchiveExtractionInspection::Ready);
+        }
+        assert!(queued(&browser).iter().all(|operation| matches!(
+            operation,
+            QueuedFileOperation::ExtractArchive { request }
+                if request.landing_directory == chosen
+                    && request.placement == ArchiveExtractionPlacement::Smart
+        )));
+        assert_eq!(queued(&browser).len(), 2);
+    }
+
+    /// 「检查归档」：打得开就排进检查任务。
+    #[test]
+    fn checking_queues_a_check_for_each_selected_archive() {
+        let (mut browser, _directory, archives) = browser_with_two_archives();
+
+        drop(browser.update(Message::CheckSelectedArchives));
+        for archive in &archives {
+            let job = ArchiveJob::Check(ArchiveCheckRequest {
+                archive: archive.clone(),
+                password: None,
+            });
+            inspected(&mut browser, job, ArchiveExtractionInspection::Ready);
+        }
+
+        let mut checked = queued(&browser)
+            .into_iter()
+            .filter_map(|operation| match operation {
+                QueuedFileOperation::CheckArchive { request } => Some(request.archive),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        checked.sort();
+        assert_eq!(checked, archives.to_vec());
+    }
+
+    /// 外壳（安装包这类）双击交给默认程序，不当文件夹进去；真正的压缩包照旧进去。
+    #[test]
+    fn opening_a_container_does_not_enter_it() {
+        let mut browser = browser();
+        let directory = tempfile::tempdir().expect("temp dir");
+        let here = BrowserLocation::Directory(directory.path().to_path_buf());
+        browser.tab_mut().location = here.clone();
+
+        drop(browser.open_path(directory.path().join("tool.deb")));
+        assert_eq!(browser.tab().location, here);
+
+        let zip = directory.path().join("photos.zip");
+        drop(browser.open_path(zip.clone()));
+        assert_eq!(browser.tab().location, BrowserLocation::Directory(zip));
     }
 
     #[test]

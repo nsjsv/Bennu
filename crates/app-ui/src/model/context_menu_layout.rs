@@ -145,6 +145,8 @@ pub(crate) struct SelectionMenuAvailability {
     pub(crate) can_convert: bool,
     /// 点中的是当前用户进不去的文件夹。
     pub(crate) can_open_as_administrator: bool,
+    /// 点中的是外壳格式的压缩包（安装包、电子书……）：双击不进去，菜单给「查看归档内容」。
+    pub(crate) can_browse_archive: bool,
 }
 
 /// 菜单布局的存储无关形态:8 页 × 有序 (id, visible)。由 config 层与 Stored 结构互转。
@@ -263,6 +265,7 @@ impl ContextMenuPreferences {
                     FileAreaMenuItem::CreateSymlink => selection.can_create_symlink,
                     FileAreaMenuItem::ConvertFormat => selection.can_convert,
                     FileAreaMenuItem::OpenAsAdministrator => selection.can_open_as_administrator,
+                    FileAreaMenuItem::BrowseArchive => selection.can_browse_archive,
                     FileAreaMenuItem::OpenContainingFolder => place == FileMenuPlace::SearchResults,
                     FileAreaMenuItem::Paste
                     | FileAreaMenuItem::NewEntry

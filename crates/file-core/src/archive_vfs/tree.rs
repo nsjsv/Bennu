@@ -135,14 +135,13 @@ impl ArchiveMemberTree {
         )
     }
 
-    /// 智能解压的单根判定：根下恰有一个子项且为目录 → 返回其名称。
-    /// 散文件、多顶层条目、空包都返回 `None`（多根语义）。
+    /// 智能解压的单根判定：根下恰有一个子项（文件夹或文件）→ 返回其名称。
+    /// 多个顶层条目、空包返回 `None`。
     pub(crate) fn single_root_name(&self) -> Option<&OsString> {
         if self.root.children.len() != 1 {
             return None;
         }
-        let (name, node) = self.root.children.iter().next()?;
-        node.is_directory().then_some(name)
+        self.root.children.keys().next()
     }
 
     /// 提取工作清单：文件成员是它自身，文件夹成员是子树内全部文件。

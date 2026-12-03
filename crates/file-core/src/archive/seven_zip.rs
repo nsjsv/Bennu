@@ -1,6 +1,5 @@
 //! 压缩成 zip / 7z：走系统 7z。总进度按 7z 报的百分比走，7z 不报单个文件的字节进度。
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
@@ -28,7 +27,7 @@ pub(super) async fn create_archive_with_seven_zip(
     })
     .await;
     let error = match outcome {
-        Ok(()) => return Ok(request.target),
+        Ok(()) => return Ok(request.first_file()),
         Err(SevenZipJobFailure::Interrupted(error)) => error,
         Err(SevenZipJobFailure::Spawn(source)) => FileError::Archive {
             path: request.target.clone(),
@@ -42,9 +41,7 @@ pub(super) async fn create_archive_with_seven_zip(
             },
         },
     };
-    // 半成品包是本次新建的那一个文件：坏了却顶着正常包的名字，
-    // 留着会被当成好包用（用户确认要删）。
-    let _ = fs::remove_file(&request.target);
+    request.remove_outputs();
     Err(error)
 }
 
@@ -60,7 +57,9 @@ fn seven_zip_archive_command(
         .arg(match request.format {
             ArchiveFormat::Zip => "-tzip",
             ArchiveFormat::SevenZip => "-t7z",
-            ArchiveFormat::TarGz => unreachable!("tar.gz archives are created with tar"),
+            ArchiveFormat::TarGz | ArchiveFormat::TarXz | ArchiveFormat::TarZst => {
+                unreachable!("tar archives are created with tar")
+            }
         })
         .arg(request.compression_level.seven_zip_level())
         .arg("-y")
@@ -69,6 +68,9 @@ fn seven_zip_archive_command(
     if request.format == ArchiveFormat::Zip {
         // 非 ASCII 的名字按 UTF-8 写并打上标记，别的系统解出来不乱码。
         command.arg("-mcu=on");
+    }
+    if let Some(volume_size) = request.volume_size {
+        command.arg(format!("-v{volume_size}b"));
     }
     if let Some(password) = &request.password {
         command.arg(format!("-p{}", password.as_str()));

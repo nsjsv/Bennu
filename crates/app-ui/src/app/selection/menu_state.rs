@@ -20,6 +20,8 @@ impl FileBrowser {
         position: iced::Point,
     ) -> FileContextMenuState {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
+        let can_browse_archive =
+            file_core::archive_kind_for_path(&path) == Some(file_core::ArchiveKind::Container);
         FileContextMenuState {
             place: self.file_menu_place(),
             target_kind: self.file_menu_target_kind(&path),
@@ -30,6 +32,7 @@ impl FileBrowser {
                 can_create_symlink: self.selection_all_paths_local(),
                 can_convert: self.selection_has_convertible_file(),
                 can_open_as_administrator,
+                can_browse_archive,
             },
             delete_action: self.file_delete_action_for_selection(),
             position,

@@ -1055,6 +1055,15 @@ impl FileBrowser {
             }
             Message::SmartExtractSelected => self.smart_extract_selected(),
             Message::ExtractSelectedToArchiveFolder => self.extract_selected_to_archive_folder(),
+            Message::ExtractSelectedToChosenFolder => self.choose_folder_to_extract_into(),
+            Message::ExtractionFolderChosen(archives, outcome) => {
+                self.extract_into_chosen_folder(archives, outcome)
+            }
+            Message::CheckSelectedArchives => self.check_selected_archives(),
+            Message::BrowseArchive(archive) => {
+                self.context_menu = None;
+                self.navigate_to(archive, NavigationMode::RecordHistory)
+            }
             Message::TrashOpened => Task::batch([
                 self.commit_rename_if_active(),
                 self.open_trash_view(NavigationMode::RecordHistory),

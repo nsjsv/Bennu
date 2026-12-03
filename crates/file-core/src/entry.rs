@@ -1,4 +1,4 @@
-use crate::archive_extraction::is_supported_archive_path;
+use crate::archive_extraction::archive_opens_as_folder;
 use crate::directory_metadata::DirectoryMetadataState;
 use crate::entry_record::EntryRecord;
 use crate::media::MediaByName;
@@ -331,10 +331,10 @@ impl DirectoryEntry {
         }
     }
 
-    /// 条目能否在视图中就地展开:真实目录,或受支持的压缩包(视作
-    /// 目录)。列表展开、图标网格 disclosure、视图切换迁移共用这一判定。
+    /// 条目能否在视图中就地展开:真实目录,或当文件夹用的压缩包(外壳不算,见
+    /// `ArchiveKind`)。列表展开、图标网格 disclosure、视图切换迁移共用这一判定。
     pub fn expands_as_directory(&self) -> bool {
-        self.kind() == FileKind::Directory || is_supported_archive_path(self.path())
+        self.kind() == FileKind::Directory || archive_opens_as_folder(self.path())
     }
 }
 

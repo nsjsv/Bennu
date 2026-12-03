@@ -1,10 +1,11 @@
 use std::ffi::OsStr;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use file_core::{
-    validate_entry_name, ArchiveCompressionLevel, ArchiveFormat, ArchivePassword, ExternalTool,
-    FileKind, InvalidEntryName,
+    validate_entry_name, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveFormat,
+    ArchivePassword, ExternalTool, FileKind, InvalidEntryName,
 };
 use iced::Task;
 
@@ -14,10 +15,12 @@ use crate::commands::check_archive_target_command;
 use crate::model::Message;
 use file_operations::QueuedFileOperation;
 
-pub(crate) const ARCHIVE_FORMATS: [ArchiveFormat; 3] = [
+pub(crate) const ARCHIVE_FORMATS: [ArchiveFormat; 5] = [
     ArchiveFormat::Zip,
     ArchiveFormat::SevenZip,
     ArchiveFormat::TarGz,
+    ArchiveFormat::TarXz,
+    ArchiveFormat::TarZst,
 ];
 pub(crate) const ARCHIVE_COMPRESSION_LEVELS: [ArchiveCompressionLevel; 4] = [
     ArchiveCompressionLevel::Store,
@@ -25,6 +28,41 @@ pub(crate) const ARCHIVE_COMPRESSION_LEVELS: [ArchiveCompressionLevel; 4] = [
     ArchiveCompressionLevel::Balanced,
     ArchiveCompressionLevel::Maximum,
 ];
+
+/// 分卷的选法：不分、几档常用大小、自己填。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArchiveVolumeChoice {
+    Whole,
+    /// 每卷多少 MiB。
+    Mebibytes(u64),
+    Custom,
+}
+
+/// FAT32 上单个文件最大 4 GiB 减 1 字节，4096 MiB 一卷放不下，取 4095 MiB。
+const FAT32_VOLUME_MEBIBYTES: u64 = 4095;
+const MEBIBYTE: u64 = 1024 * 1024;
+
+pub(crate) const ARCHIVE_VOLUME_CHOICES: [ArchiveVolumeChoice; 5] = [
+    ArchiveVolumeChoice::Whole,
+    ArchiveVolumeChoice::Mebibytes(100),
+    ArchiveVolumeChoice::Mebibytes(1024),
+    ArchiveVolumeChoice::Mebibytes(FAT32_VOLUME_MEBIBYTES),
+    ArchiveVolumeChoice::Custom,
+];
+
+impl fmt::Display for ArchiveVolumeChoice {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&match self {
+            Self::Whole => tr!("No splitting"),
+            Self::Mebibytes(FAT32_VOLUME_MEBIBYTES) => tr!("4 GB (FAT32)"),
+            Self::Mebibytes(mebibytes) if mebibytes % 1024 == 0 => {
+                format!("{} GB", mebibytes / 1024)
+            }
+            Self::Mebibytes(mebibytes) => format!("{mebibytes} MB"),
+            Self::Custom => tr!("Custom size"),
+        })
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ArchiveCreationState {
@@ -36,6 +74,9 @@ pub(crate) struct ArchiveCreationState {
     format: ArchiveFormat,
     compression_level: ArchiveCompressionLevel,
     password: ArchivePasswordDraft,
+    volume_choice: ArchiveVolumeChoice,
+    /// 选「自定义」时填的每卷 MB 数。
+    custom_volume: String,
     validation_error: Option<String>,
     checking_target: bool,
 }
@@ -57,6 +98,8 @@ impl ArchiveCreationState {
             format,
             compression_level: ArchiveCompressionLevel::Balanced,
             password: ArchivePasswordDraft::new(String::new()),
+            volume_choice: ArchiveVolumeChoice::Whole,
+            custom_volume: String::new(),
             validation_error: None,
             checking_target: false,
         }
@@ -90,6 +133,18 @@ impl ArchiveCreationState {
         &self.password
     }
 
+    pub(crate) fn volume_choice(&self) -> ArchiveVolumeChoice {
+        self.volume_choice
+    }
+
+    pub(crate) fn custom_volume(&self) -> &str {
+        &self.custom_volume
+    }
+
+    pub(crate) fn volumes_supported(&self) -> bool {
+        self.format.supports_volumes()
+    }
+
     pub(crate) fn validation_error(&self) -> Option<&str> {
         self.validation_error.as_deref()
     }
@@ -99,20 +154,57 @@ impl ArchiveCreationState {
     }
 
     pub(crate) fn password_supported(&self) -> bool {
-        self.format != ArchiveFormat::TarGz
+        self.format.supports_password()
     }
 
     pub(crate) fn can_submit(&self) -> bool {
-        !self.checking_target && self.target_path().is_ok()
+        !self.checking_target && self.creation_request().is_ok()
     }
 
-    pub(crate) fn target_path(&self) -> Result<PathBuf, String> {
+    /// 按现在填的建包请求；名字不行、自定义的分卷大小不对时是要显示的原因。
+    pub(crate) fn creation_request(&self) -> Result<ArchiveCreationRequest, String> {
         let name = self.file_name.trim();
         validate_entry_name(OsStr::new(name)).map_err(archive_name_error)?;
+        Ok(ArchiveCreationRequest {
+            sources: self.sources.clone(),
+            target: self
+                .target_directory
+                .join(format!("{}.{}", name, self.format.extension())),
+            format: self.format,
+            compression_level: self.compression_level,
+            password: self.archive_password(),
+            volume_size: self.volume_size()?,
+        })
+    }
 
-        Ok(self
-            .target_directory
-            .join(format!("{}.{}", name, self.format.extension())))
+    fn volume_size(&self) -> Result<Option<NonZeroU64>, String> {
+        if !self.volumes_supported() {
+            return Ok(None);
+        }
+        let mebibytes = match self.volume_choice {
+            ArchiveVolumeChoice::Whole => return Ok(None),
+            ArchiveVolumeChoice::Mebibytes(mebibytes) => mebibytes,
+            ArchiveVolumeChoice::Custom => self
+                .custom_volume
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|mebibytes| *mebibytes > 0)
+                .ok_or_else(|| tr!("Enter the size of each volume in MB."))?,
+        };
+        Ok(mebibytes.checked_mul(MEBIBYTE).and_then(NonZeroU64::new))
+    }
+
+    fn select_volume_choice(&mut self, choice: ArchiveVolumeChoice) {
+        self.volume_choice = choice;
+        self.validation_error = None;
+        self.checking_target = false;
+    }
+
+    fn update_custom_volume(&mut self, mebibytes: String) {
+        self.custom_volume = mebibytes;
+        self.validation_error = None;
+        self.checking_target = false;
     }
 
     fn update_name(&mut self, name: String) {
@@ -128,6 +220,9 @@ impl ArchiveCreationState {
         self.format = format;
         if !self.password_supported() {
             self.password = ArchivePasswordDraft::new(String::new());
+        }
+        if !self.volumes_supported() {
+            self.volume_choice = ArchiveVolumeChoice::Whole;
         }
         self.validation_error = None;
         self.checking_target = false;
@@ -175,6 +270,8 @@ impl fmt::Debug for ArchiveCreationState {
             .field("format", &self.format)
             .field("compression_level", &self.compression_level)
             .field("password", &self.password)
+            .field("volume_choice", &self.volume_choice)
+            .field("custom_volume", &self.custom_volume)
             .field("validation_error", &self.validation_error)
             .field("checking_target", &self.checking_target)
             .finish()
@@ -188,11 +285,12 @@ pub(crate) enum ArchiveCreationMessage {
     FormatSelected(ArchiveFormat),
     CompressionLevelSelected(ArchiveCompressionLevel),
     PasswordChanged(ArchivePasswordDraft),
+    VolumeChoiceSelected(ArchiveVolumeChoice),
+    CustomVolumeChanged(String),
     CopySevenZipInstallCommand,
     Submitted,
     TargetChecked {
         state: ArchiveCreationState,
-        target: PathBuf,
         available: Result<bool, String>,
     },
 }
@@ -228,6 +326,18 @@ impl FileBrowser {
                 }
                 Task::none()
             }
+            ArchiveCreationMessage::VolumeChoiceSelected(choice) => {
+                if let Some(state) = &mut self.archive_creation {
+                    state.select_volume_choice(choice);
+                }
+                Task::none()
+            }
+            ArchiveCreationMessage::CustomVolumeChanged(mebibytes) => {
+                if let Some(state) = &mut self.archive_creation {
+                    state.update_custom_volume(mebibytes);
+                }
+                Task::none()
+            }
             ArchiveCreationMessage::CopySevenZipInstallCommand => {
                 match ExternalTool::SevenZip.install_command() {
                     Some(command) => iced::clipboard::write(command.to_owned()),
@@ -235,11 +345,9 @@ impl FileBrowser {
                 }
             }
             ArchiveCreationMessage::Submitted => self.submit_archive_creation(),
-            ArchiveCreationMessage::TargetChecked {
-                state,
-                target,
-                available,
-            } => self.accept_archive_creation_target_check(state, target, available),
+            ArchiveCreationMessage::TargetChecked { state, available } => {
+                self.accept_archive_creation_target_check(state, available)
+            }
         }
     }
 
@@ -287,8 +395,9 @@ impl FileBrowser {
             return Task::none();
         }
 
-        let target = match state.target_path() {
-            Ok(target) => target,
+        // 分卷时看第一卷：其余几卷有没有由建包本身再查一遍。
+        let target = match state.creation_request() {
+            Ok(request) => request.first_file(),
             Err(error) => {
                 state.stop_target_check_with_error(error);
                 self.archive_creation = Some(state);
@@ -305,33 +414,30 @@ impl FileBrowser {
     fn accept_archive_creation_target_check(
         &mut self,
         mut state: ArchiveCreationState,
-        target: PathBuf,
         available: Result<bool, String>,
     ) -> Task<Message> {
         if self.archive_creation.as_ref() != Some(&state) {
             return Task::none();
         }
 
-        match available {
-            Ok(true) => {
-                let operation = QueuedFileOperation::CreateArchive {
-                    sources: state.sources.clone(),
-                    target,
-                    format: state.format,
-                    compression_level: state.compression_level,
-                    password: state.archive_password(),
-                };
+        match (available, state.creation_request()) {
+            (Ok(true), Ok(request)) => {
                 self.archive_creation = None;
-                self.enqueue_file_operation(operation)
+                self.enqueue_file_operation(QueuedFileOperation::CreateArchive { request })
             }
-            Ok(false) => {
+            (Ok(true), Err(error)) => {
+                state.stop_target_check_with_error(error);
+                self.archive_creation = Some(state);
+                Task::none()
+            }
+            (Ok(false), _) => {
                 state.stop_target_check_with_error(tr!(
                     "That archive already exists. Choose another name."
                 ));
                 self.archive_creation = Some(state);
                 Task::none()
             }
-            Err(error) => {
+            (Err(error), _) => {
                 state
                     .stop_target_check_with_error(tr!("Could not check archive target: %1", error));
                 self.archive_creation = Some(state);
@@ -346,6 +452,8 @@ pub(crate) fn archive_format_label(format: ArchiveFormat) -> String {
         ArchiveFormat::Zip => "zip",
         ArchiveFormat::SevenZip => "7z",
         ArchiveFormat::TarGz => "tar.gz",
+        ArchiveFormat::TarXz => "tar.xz",
+        ArchiveFormat::TarZst => "tar.zst",
     }
     .to_owned()
 }
@@ -361,14 +469,17 @@ pub(crate) fn archive_compression_level_label(
     }
 }
 
-/// 排在前面的是默认格式：装了 7-Zip 默认 zip，没装只能 tar.gz。只在 PATH 里找几个
+/// 排在前面的是默认格式：装了 7-Zip 默认 zip，没装是 tar.gz。只在 PATH 里找几个
 /// 文件，界面线程上做没问题。
 fn available_archive_formats() -> Vec<ArchiveFormat> {
-    if ExternalTool::SevenZip.locate().is_some() {
-        ARCHIVE_FORMATS.to_vec()
-    } else {
-        vec![ArchiveFormat::TarGz]
-    }
+    ARCHIVE_FORMATS
+        .into_iter()
+        .filter(|format| {
+            format
+                .required_tool()
+                .is_none_or(|tool| tool.locate().is_some())
+        })
+        .collect()
 }
 
 pub(in crate::app) fn archive_target_directory(sources: &[PathBuf], current_dir: &Path) -> PathBuf {
@@ -438,10 +549,14 @@ mod tests {
         state
     }
 
+    fn target_of(state: &ArchiveCreationState) -> Result<PathBuf, String> {
+        state.creation_request().map(|request| request.target)
+    }
+
     #[test]
     fn archive_names_follow_the_shared_entry_name_rules() {
         assert_eq!(
-            state_named(r"Q1\Q2").target_path(),
+            target_of(&state_named(r"Q1\Q2")),
             Ok(PathBuf::from(r"/docs/Q1\Q2.zip"))
         );
         for (name, error) in [
@@ -451,7 +566,7 @@ mod tests {
             ("a\0b", "Names cannot contain NUL characters."),
         ] {
             assert_eq!(
-                state_named(name).target_path(),
+                target_of(&state_named(name)),
                 Err(error.to_owned()),
                 "{name:?}"
             );
@@ -471,10 +586,37 @@ mod tests {
 
         state.select_format(ArchiveFormat::Zip);
         assert_eq!(state.format(), ArchiveFormat::TarGz);
+        assert_eq!(target_of(&state), Ok(PathBuf::from("/docs/report.tar.gz")));
+    }
+
+    /// 分卷：几档大小按 MiB 算，FAT32 那档放得进 U 盘；自定义要填正整数；换成 tar 就不分了。
+    #[test]
+    fn volume_choices_become_the_volume_size() {
+        let mut state = state_named("report");
+        state.select_volume_choice(ArchiveVolumeChoice::Mebibytes(FAT32_VOLUME_MEBIBYTES));
+        let request = state.creation_request().unwrap();
+        assert!(request.volume_size.unwrap().get() < 4 * 1024 * MEBIBYTE);
+        assert_eq!(request.first_file(), PathBuf::from("/docs/report.zip.001"));
+
+        state.select_volume_choice(ArchiveVolumeChoice::Custom);
+        for bad in ["", "0", "1.5", "abc"] {
+            state.update_custom_volume(bad.to_owned());
+            assert!(state.creation_request().is_err(), "{bad:?}");
+            assert!(!state.can_submit());
+        }
+        state.update_custom_volume(" 250 ".to_owned());
         assert_eq!(
-            state.target_path(),
-            Ok(PathBuf::from("/docs/report.tar.gz"))
+            state
+                .creation_request()
+                .unwrap()
+                .volume_size
+                .map(NonZeroU64::get),
+            Some(250 * MEBIBYTE)
         );
+
+        state.select_format(ArchiveFormat::TarGz);
+        assert_eq!(state.volume_choice(), ArchiveVolumeChoice::Whole);
+        assert_eq!(state.creation_request().unwrap().volume_size, None);
     }
 
     #[test]

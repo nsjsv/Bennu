@@ -13,7 +13,7 @@ use crate::archive_listing::{list_seven_zip_entries, SevenZipListedEntry};
 use crate::seven_zip_job::{
     locate_seven_zip, run_seven_zip_job, seven_zip_failure, SevenZipJobFailure,
 };
-use crate::{ArchiveProgress, FileError, FileOperationControls};
+use crate::{ArchivePassword, ArchiveProgress, FileError, FileOperationControls};
 
 mod display_names;
 
@@ -21,17 +21,17 @@ mod display_names;
 /// 只加密内容的包列得出来，再只试解代价最小的一个加密文件——错密码十几
 /// 毫秒就以 "Wrong password?" 失败，对的密码只解这一个文件。
 pub(super) async fn inspect_archive_with_seven_zip(
-    request: ArchiveExtractionRequest,
+    archive: &Path,
+    password: Option<&ArchivePassword>,
     cancel: CancellationToken,
 ) -> Result<(), FileError> {
-    let entries =
-        list_seven_zip_entries(&request.archive, request.password.as_ref(), &cancel).await?;
+    let entries = list_seven_zip_entries(archive, password, &cancel).await?;
     let Some(probe) = password_probe_entry(&entries) else {
         return Ok(());
     };
-    let Some(password) = &request.password else {
+    let Some(password) = password else {
         return Err(FileError::ArchivePasswordRequired {
-            path: request.archive.clone(),
+            path: archive.to_path_buf(),
         });
     };
     // -spd：文件名按字面匹配，不当通配符。
@@ -44,13 +44,13 @@ pub(super) async fn inspect_archive_with_seven_zip(
         .arg(format!("-p{}", password.as_str()))
         .arg("-spd")
         .arg("--")
-        .arg(&request.archive)
+        .arg(archive)
         .arg(std::ffi::OsStr::from_bytes(&probe.member.stored_path))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = tokio::select! {
         output = command.output() => output.map_err(|source| FileError::Archive {
-            path: request.archive.clone(),
+            path: archive.to_path_buf(),
             message: format!("could not run 7z: {source}"),
         })?,
         _ = cancel.cancelled() => return Err(FileError::Cancelled),
@@ -59,7 +59,7 @@ pub(super) async fn inspect_archive_with_seven_zip(
         return Ok(());
     }
     Err(seven_zip_failure(
-        &request.archive,
+        archive,
         true,
         output.status,
         &output.stdout,

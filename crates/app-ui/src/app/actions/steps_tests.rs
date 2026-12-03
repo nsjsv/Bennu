@@ -138,8 +138,9 @@ async fn archives_get_a_free_name_beside_the_sources() {
     );
     assert!(matches!(
         operations(&plan)[..],
-        [QueuedFileOperation::CreateArchive { target, password: None, .. }]
-            if *target == directory.path().join("report 2.zip")
+        [QueuedFileOperation::CreateArchive { ref request }]
+            if request.target == directory.path().join("report 2.zip")
+                && request.password.is_none()
     ));
 }
 

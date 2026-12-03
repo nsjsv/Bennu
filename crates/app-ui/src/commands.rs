@@ -39,8 +39,7 @@ mod application_shutdown;
 pub(crate) use application_shutdown::commit_application_shutdown_command;
 mod archive_extraction;
 pub(crate) use archive_extraction::{
-    inspect_archive_extraction_command, open_archive_member_with_password_command,
-    MemberOpenOutcome,
+    inspect_archive_command, open_archive_member_with_password_command, MemberOpenOutcome,
 };
 mod browser_session;
 mod config_persistence;

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use desktop_linux::FileAccess;
 use file_core::log_detail::sanitized_application_log_detail;
 use file_core::{
-    ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, ArchivePassword,
+    ArchiveCheckRequest, ArchiveCreationRequest, ArchiveExtractionRequest, ArchivePassword,
     BatchRenameItem, ConversionRequest, EntryNameKind, FileOperationControls,
     FileOperationRunState, TransferConflictStrategy, TrashRestoreEntry,
 };
@@ -115,14 +115,14 @@ pub enum QueuedFileOperation {
         links: Vec<SymbolicLinkCreation>,
     },
     CreateArchive {
-        sources: Vec<PathBuf>,
-        target: PathBuf,
-        format: ArchiveFormat,
-        compression_level: ArchiveCompressionLevel,
-        password: Option<ArchivePassword>,
+        request: ArchiveCreationRequest,
     },
     ExtractArchive {
         request: ArchiveExtractionRequest,
+    },
+    /// 检查压缩包有没有损坏：完整读一遍，什么都不写。
+    CheckArchive {
+        request: ArchiveCheckRequest,
     },
     /// 包内成员复制/拖出到真实目录:按成员提取落地,不覆盖既有内容。
     /// 密码只存在内存里供本次重试使用,不参与持久化。
@@ -279,6 +279,7 @@ impl QueuedFileOperation {
             Self::ExtractArchive { .. } | Self::ExtractArchiveMembers { .. } => {
                 tr_in!(language, "Extract Archive")
             }
+            Self::CheckArchive { .. } => tr_in!(language, "Check Archive"),
             Self::Convert { .. } => tr_in!(language, "Convert Format"),
             Self::RunCommands { .. } => tr_in!(language, "Run Command"),
         }

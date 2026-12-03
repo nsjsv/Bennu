@@ -72,9 +72,16 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Password", "密码"),
     ("Optional password", "可选密码"),
     (
-        "tar.gz archives do not support passwords.",
-        "tar.gz 归档不支持密码。",
+        "tar archives do not support passwords.",
+        "tar 归档不支持密码。",
     ),
+    ("Needs %1", "需要 %1"),
+    ("Split", "分卷"),
+    ("No splitting", "不分卷"),
+    ("4 GB (FAT32)", "4 GB（FAT32 U 盘）"),
+    ("Custom size", "自定义"),
+    ("Enter the size of each volume in MB.", "填每卷多少 MB。"),
+    ("tar archives cannot be split.", "tar 归档不能分卷。"),
     (
         "zip and 7z need 7-Zip. Install it with: %1",
         "zip 和 7z 需要 7-Zip。用这条命令安装：%1",

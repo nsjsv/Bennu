@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
-use file_core::{is_supported_archive_path, FileKind};
+use file_core::{archive_opens_as_folder, FileKind};
 use iced::Task;
 
 use super::super::{
@@ -90,9 +90,10 @@ impl FileBrowser {
 
         match self.entry_kind(&path) {
             // 压缩包视作目录：真实目录中的归档条目 kind 是 File，但
-            // 双击/Enter 的动作是进入浏览；解压入口统一收在右键菜单。
+            // 双击/Enter 的动作是进入浏览；解压入口统一收在右键菜单。外壳（安装包、
+            // 电子书……）照常交给默认程序，右键才进去看。
             Some(FileKind::Directory) => self.navigate_to(path, NavigationMode::RecordHistory),
-            Some(_) | None if is_supported_archive_path(&path) => {
+            Some(_) | None if archive_opens_as_folder(&path) => {
                 self.navigate_to(path, NavigationMode::RecordHistory)
             }
             // 打开的正是在预览的视频：预览先停下，播放器从停下的地方接着放（太靠头尾的从头放）。

@@ -107,6 +107,12 @@ fn file_operation_notification_text(
 
     let title = operation.title_in(language);
     let summary = match &completion {
+        // 「检查完成」看不出包好不好：检查成功就是包没坏，直接说。
+        FileOperationNotificationCompletion::Completed
+            if matches!(operation, QueuedFileOperation::CheckArchive { .. }) =>
+        {
+            tr_in!(language, "The archive is intact")
+        }
         FileOperationNotificationCompletion::Completed
         | FileOperationNotificationCompletion::CompletedWithWarning(_) => {
             tr_in!(language, "%1 completed", title)
@@ -155,6 +161,7 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
         | QueuedFileOperation::CreateArchive { .. }
         | QueuedFileOperation::ExtractArchive { .. }
         | QueuedFileOperation::ExtractArchiveMembers { .. }
+        | QueuedFileOperation::CheckArchive { .. }
         | QueuedFileOperation::Convert { .. }
         | QueuedFileOperation::RunCommands { .. } => true,
         QueuedFileOperation::Rename { .. }
@@ -248,11 +255,14 @@ mod tests {
                 )],
             },
             QueuedFileOperation::CreateArchive {
-                sources: vec![PathBuf::from("/tmp/report.txt")],
-                target: PathBuf::from("/tmp/report.zip"),
-                format: ArchiveFormat::Zip,
-                compression_level: ArchiveCompressionLevel::Balanced,
-                password: None,
+                request: file_core::ArchiveCreationRequest {
+                    sources: vec![PathBuf::from("/tmp/report.txt")],
+                    target: PathBuf::from("/tmp/report.zip"),
+                    format: ArchiveFormat::Zip,
+                    compression_level: ArchiveCompressionLevel::Balanced,
+                    password: None,
+                    volume_size: None,
+                },
             },
             QueuedFileOperation::ExtractArchive {
                 request: ArchiveExtractionRequest::new(

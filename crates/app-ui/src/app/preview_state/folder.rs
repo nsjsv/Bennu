@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use file_core::{is_supported_archive_path, FileKind};
+use file_core::{archive_opens_as_folder, FileKind};
 use iced::Task;
 
 use super::super::right_preview_panel::PreviewLoadSurface;
@@ -22,7 +22,7 @@ impl FileBrowser {
             PreviewLoadSurface::StandaloneWindow => self.close_preview_window(),
             PreviewLoadSurface::RightDockedPanel => Task::none(),
         };
-        let open = if kind == FileKind::Directory || is_supported_archive_path(&path) {
+        let open = if kind == FileKind::Directory || archive_opens_as_folder(&path) {
             self.navigate_to(path, NavigationMode::RecordHistory)
         } else {
             open_file_command(path, self.terminal_emulator)

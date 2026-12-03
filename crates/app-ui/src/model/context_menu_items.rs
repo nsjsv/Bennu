@@ -8,8 +8,15 @@ pub(crate) enum FileAreaMenuItem {
     Open,
     /// 只在搜索结果里有意义：打开结果所在的文件夹并选中它。
     OpenContainingFolder,
+    /// 解压一组的入口：点它就是智能解压，悬停展开下面几项。
     SmartExtractHere,
     ExtractToArchiveFolder,
+    /// 先选文件夹再解压进去。
+    ExtractTo,
+    /// 完整读一遍，看有没有损坏。
+    CheckArchive,
+    /// 只给外壳（安装包、电子书、光盘镜像……）：双击交给默认程序，从这里进去看。
+    BrowseArchive,
     OpenWith,
     /// 只给当前用户进不去的文件夹：经系统授权以管理员身份打开。
     OpenAsAdministrator,
@@ -39,11 +46,14 @@ pub(crate) enum FileAreaMenuItem {
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 27] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 30] = [
     FileAreaMenuItem::Open,
     FileAreaMenuItem::OpenContainingFolder,
     FileAreaMenuItem::SmartExtractHere,
     FileAreaMenuItem::ExtractToArchiveFolder,
+    FileAreaMenuItem::ExtractTo,
+    FileAreaMenuItem::CheckArchive,
+    FileAreaMenuItem::BrowseArchive,
     FileAreaMenuItem::OpenWith,
     FileAreaMenuItem::AddToFavorites,
     FileAreaMenuItem::OpenAsAdministrator,
@@ -84,7 +94,16 @@ pub(crate) struct FileEntryMenuGroupSpec {
     pub(crate) members: &'static [FileAreaMenuItem],
 }
 
-pub(crate) const FILE_ENTRY_MENU_GROUPS: [FileEntryMenuGroupSpec; 4] = [
+pub(crate) const FILE_ENTRY_MENU_GROUPS: [FileEntryMenuGroupSpec; 5] = [
+    FileEntryMenuGroupSpec {
+        anchor: FileAreaMenuItem::SmartExtractHere,
+        members: &[
+            FileAreaMenuItem::ExtractToArchiveFolder,
+            FileAreaMenuItem::ExtractTo,
+            FileAreaMenuItem::CheckArchive,
+            FileAreaMenuItem::BrowseArchive,
+        ],
+    },
     FileEntryMenuGroupSpec {
         anchor: FileAreaMenuItem::Copy,
         members: &[FileAreaMenuItem::Duplicate, FileAreaMenuItem::CopyPath],
@@ -132,6 +151,9 @@ impl FileAreaMenuItem {
             Self::OpenContainingFolder => tr!("Open Containing Folder"),
             Self::SmartExtractHere => tr!("Smart Extract Here"),
             Self::ExtractToArchiveFolder => tr!("Extract to Archive Folder"),
+            Self::ExtractTo => tr!("Extract To..."),
+            Self::CheckArchive => tr!("Check Archive"),
+            Self::BrowseArchive => tr!("Browse Archive Contents"),
             Self::OpenWith => tr!("Open with"),
             Self::OpenAsAdministrator => tr!("Open as Administrator"),
             Self::AddToFavorites => tr!("Add to Favorites"),
@@ -164,6 +186,9 @@ impl FileAreaMenuItem {
             Self::OpenContainingFolder => "open_containing_folder",
             Self::SmartExtractHere => "smart_extract_here",
             Self::ExtractToArchiveFolder => "extract_to_archive_folder",
+            Self::ExtractTo => "extract_to",
+            Self::CheckArchive => "check_archive",
+            Self::BrowseArchive => "browse_archive",
             Self::OpenWith => "open_with",
             Self::OpenAsAdministrator => "open_as_administrator",
             Self::AddToFavorites => "add_to_favorites",
@@ -196,6 +221,9 @@ impl FileAreaMenuItem {
             "open_containing_folder" => Self::OpenContainingFolder,
             "smart_extract_here" => Self::SmartExtractHere,
             "extract_to_archive_folder" => Self::ExtractToArchiveFolder,
+            "extract_to" => Self::ExtractTo,
+            "check_archive" => Self::CheckArchive,
+            "browse_archive" => Self::BrowseArchive,
             "open_with" => Self::OpenWith,
             "open_as_administrator" => Self::OpenAsAdministrator,
             "add_to_favorites" => Self::AddToFavorites,
@@ -234,6 +262,9 @@ impl FileAreaMenuItem {
             Self::Open => IconSymbol::Folder,
             Self::OpenContainingFolder => IconSymbol::FolderOpen,
             Self::SmartExtractHere | Self::ExtractToArchiveFolder => IconSymbol::FileArchive,
+            Self::ExtractTo => IconSymbol::FolderOpen,
+            Self::CheckArchive => IconSymbol::Check,
+            Self::BrowseArchive => IconSymbol::Eye,
             Self::OpenWith => IconSymbol::Monitor,
             Self::OpenAsAdministrator => IconSymbol::Lock,
             Self::AddToFavorites => IconSymbol::Bookmark,

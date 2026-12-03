@@ -1,26 +1,27 @@
 use desktop_linux::{open_path_with_terminal_emulator, TerminalEmulator};
-use file_core::{inspect_archive_extraction, ArchiveExtractionRequest, ArchivePassword, FileError};
+use file_core::{inspect_archive, ArchivePassword, FileError};
 use iced::Task;
 use tokio_util::sync::CancellationToken;
 
-use crate::app::archive_extraction::{ArchiveExtractionInspection, ArchiveExtractionMessage};
+use crate::app::archive_extraction::{
+    ArchiveExtractionInspection, ArchiveExtractionMessage, ArchiveJob,
+};
 use crate::app::archive_member_password::{ArchiveMemberOpenOutcome, ArchiveMemberPasswordMessage};
 use crate::model::Message;
 
-pub(crate) fn inspect_archive_extraction_command(
-    request: ArchiveExtractionRequest,
-) -> Task<Message> {
-    let issued_request = request.clone();
+pub(crate) fn inspect_archive_command(job: ArchiveJob) -> Task<Message> {
+    let archive = job.archive().to_path_buf();
+    let password = job.password().cloned();
     Task::perform(
         async move {
-            inspect_archive_extraction(request, CancellationToken::new())
+            inspect_archive(&archive, password.as_ref(), CancellationToken::new())
                 .await
                 .map(|_| ArchiveExtractionInspection::Ready)
                 .unwrap_or_else(archive_extraction_inspection_from_error)
         },
         move |outcome| {
             Message::ArchiveExtraction(ArchiveExtractionMessage::Inspected {
-                request: issued_request.clone(),
+                job: job.clone(),
                 outcome,
             })
         },

@@ -11,7 +11,6 @@ pub(crate) fn check_archive_target_command(
     target: PathBuf,
 ) -> Task<Message> {
     let issued_state = state.clone();
-    let issued_target = target.clone();
     Task::perform(
         async move {
             is_transfer_target_available(target)
@@ -21,7 +20,6 @@ pub(crate) fn check_archive_target_command(
         move |available| {
             Message::ArchiveCreation(ArchiveCreationMessage::TargetChecked {
                 state: issued_state.clone(),
-                target: issued_target.clone(),
                 available,
             })
         },

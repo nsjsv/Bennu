@@ -260,11 +260,14 @@ fn prepare_compress(
         .find(|candidate| is_free(candidate))
         .ok_or_else(|| tr!("No free name for the archive in %1", directory.display()))?;
     Ok(plan(vec![QueuedFileOperation::CreateArchive {
-        sources: input,
-        target,
-        format,
-        compression_level: ArchiveCompressionLevel::Balanced,
-        password: None,
+        request: file_core::ArchiveCreationRequest {
+            sources: input,
+            target,
+            format,
+            compression_level: ArchiveCompressionLevel::Balanced,
+            password: None,
+            volume_size: None,
+        },
     }]))
 }
 

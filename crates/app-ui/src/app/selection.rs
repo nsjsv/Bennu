@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use file_core::{is_supported_archive_path, EntryNameKind, FileKind};
+use file_core::{archive_opens_as_folder, is_supported_archive_path, EntryNameKind, FileKind};
 use iced::Task;
 
 use super::panes::BrowserPaneView;
@@ -643,10 +643,10 @@ impl FileBrowser {
             .map_or(EntryNameKind::File, EntryNameKind::from)
     }
 
-    /// 条目是否按目录对待：真实目录，或压缩包（视作目录，多栏单击、
+    /// 条目是否按目录对待：真实目录，或当文件夹用的压缩包（外壳不算；多栏单击、
     /// 列表展开、键盘下钻共用这一判定）。
     pub(crate) fn entry_acts_as_directory(&self, path: &Path) -> bool {
-        self.entry_kind(path) == Some(FileKind::Directory) || is_supported_archive_path(path)
+        self.entry_kind(path) == Some(FileKind::Directory) || archive_opens_as_folder(path)
     }
 
     /// 选中集合中的压缩包条目（真实目录语义），供解压菜单批量消费。

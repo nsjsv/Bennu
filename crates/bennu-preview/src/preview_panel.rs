@@ -283,6 +283,13 @@ pub(crate) fn tool_required_explanation(tool: ExternalTool) -> String {
         (ExternalTool::SevenZip, None) => tr!(
             "Zip, 7z and rar archives need 7-Zip. Install it with your system's package manager."
         ),
+        (ExternalTool::Xz | ExternalTool::Zstd, Some(command)) => {
+            tr!("This needs %1. Install it with:\n%2", tool.to_string(), command)
+        }
+        (ExternalTool::Xz | ExternalTool::Zstd, None) => tr!(
+            "This needs %1. Install it with your system's package manager.",
+            tool.to_string()
+        ),
     }
 }
 

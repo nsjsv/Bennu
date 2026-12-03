@@ -327,11 +327,14 @@ fn archive_tasks_offer_pause_but_format_conversion_does_not() {
         .unwrap(),
     };
     let create = QueuedFileOperation::CreateArchive {
-        sources: vec![PathBuf::from("/tmp/a")],
-        target: PathBuf::from("/tmp/a.zip"),
-        format: file_core::ArchiveFormat::Zip,
-        compression_level: file_core::ArchiveCompressionLevel::Store,
-        password: None,
+        request: file_core::ArchiveCreationRequest {
+            sources: vec![PathBuf::from("/tmp/a")],
+            target: PathBuf::from("/tmp/a.zip"),
+            format: file_core::ArchiveFormat::Zip,
+            compression_level: file_core::ArchiveCompressionLevel::Store,
+            password: None,
+            volume_size: None,
+        },
     };
 
     assert!(extract.supports_pause());

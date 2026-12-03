@@ -790,6 +790,14 @@ pub(crate) enum Message {
     SmartExtractSelected,
     /// 右键「解压到 <包名>/」：在归档旁新建包名文件夹后逐个解压。
     ExtractSelectedToArchiveFolder,
+    /// 右键「解压到...」：先选文件夹。
+    ExtractSelectedToChosenFolder,
+    /// 「解压到...」选完文件夹（取消是 `Ok(None)`）：这几个压缩包解进去。
+    ExtractionFolderChosen(Vec<PathBuf>, Result<Option<PathBuf>, String>),
+    /// 右键「检查归档」。
+    CheckSelectedArchives,
+    /// 右键「查看归档内容」：安装包、电子书这类外壳双击交给默认程序，从这里进去看。
+    BrowseArchive(PathBuf),
     TrashOpened,
     Back,
     Forward,

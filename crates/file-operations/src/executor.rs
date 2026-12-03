@@ -153,27 +153,19 @@ pub async fn run_file_operation(
             )
             .await;
         }
-        QueuedFileOperation::CreateArchive {
-            sources,
-            target,
-            format,
-            compression_level,
-            password,
-        } => {
-            run_queued_create_archive(
-                sources,
-                target,
-                format,
-                compression_level,
-                password,
-                controls,
-                task_id,
-                output,
-            )
-            .await
+        QueuedFileOperation::CreateArchive { request } => {
+            run_queued_create_archive(request, controls, task_id, output).await
         }
         QueuedFileOperation::ExtractArchive { request } => {
             run_queued_extract_archive(request, controls, task_id, output).await
+        }
+        QueuedFileOperation::CheckArchive { request } => {
+            run_archive_operation(task_id, output, |progress| {
+                file_core::check_archive_with_controls_and_progress(request, controls, progress)
+            })
+            .await
+            .map(|()| FileOperationOutcome::NoHistory)
+            .map_err(|error| error.to_string())
         }
         QueuedFileOperation::ExtractArchiveMembers {
             sources,
@@ -227,29 +219,14 @@ async fn run_queued_extract_archive(
     .map_err(|error| error.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_queued_create_archive(
-    sources: Vec<PathBuf>,
-    target: PathBuf,
-    format: file_core::ArchiveFormat,
-    compression_level: file_core::ArchiveCompressionLevel,
-    password: Option<file_core::ArchivePassword>,
+    request: ArchiveCreationRequest,
     controls: FileOperationControls,
     task_id: u64,
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
     run_archive_operation(task_id, output, |progress| {
-        create_archive_with_controls_and_progress(
-            ArchiveCreationRequest {
-                sources,
-                target,
-                format,
-                compression_level,
-                password,
-            },
-            controls,
-            progress,
-        )
+        create_archive_with_controls_and_progress(request, controls, progress)
     })
     .await
     .map(|archive| FileOperationOutcome::CreatedArchive { archive })

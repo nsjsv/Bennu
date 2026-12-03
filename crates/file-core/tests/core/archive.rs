@@ -7,8 +7,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::sync::{Arc, Mutex};
 
 use file_core::{
-    inspect_archive_extraction, list_archive_members, materialize_archive_member_for_open,
-    ExternalTool,
+    inspect_archive, list_archive_members, materialize_archive_member_for_open, ExternalTool,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -28,6 +27,7 @@ pub(super) fn request(
         format,
         compression_level: ArchiveCompressionLevel::Fast,
         password: password.and_then(ArchivePassword::new),
+        volume_size: None,
     }
 }
 
@@ -319,16 +319,30 @@ async fn aes_zip_password_check_extraction_and_member_open() {
     };
 
     assert!(matches!(
-        inspect_archive_extraction(with_password(None), CancellationToken::new()).await,
+        inspect_archive(
+            &archive,
+            with_password(None).password.as_ref(),
+            CancellationToken::new(),
+        )
+        .await,
         Err(FileError::ArchivePasswordRequired { .. })
     ));
     assert!(matches!(
-        inspect_archive_extraction(with_password(Some("wrong")), CancellationToken::new()).await,
+        inspect_archive(
+            &archive,
+            with_password(Some("wrong")).password.as_ref(),
+            CancellationToken::new(),
+        )
+        .await,
         Err(FileError::ArchiveInvalidPassword { .. })
     ));
-    inspect_archive_extraction(with_password(Some("secret")), CancellationToken::new())
-        .await
-        .unwrap();
+    inspect_archive(
+        &archive,
+        with_password(Some("secret")).password.as_ref(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     extract(with_password(Some("secret"))).await;
     assert_eq!(
         fs::read(dir.path().join("locked/source/root.txt"))
@@ -605,17 +619,30 @@ async fn seven_zip_password_check_tells_missing_wrong_and_right_passwords_apart(
             into_archive_folder(&archive).with_password(password.and_then(ArchivePassword::new))
         };
         assert!(matches!(
-            inspect_archive_extraction(with_password(None), CancellationToken::new()).await,
+            inspect_archive(
+                &archive,
+                with_password(None).password.as_ref(),
+                CancellationToken::new(),
+            )
+            .await,
             Err(FileError::ArchivePasswordRequired { .. })
         ));
         assert!(matches!(
-            inspect_archive_extraction(with_password(Some("wrong")), CancellationToken::new())
-                .await,
+            inspect_archive(
+                &archive,
+                with_password(Some("wrong")).password.as_ref(),
+                CancellationToken::new(),
+            )
+            .await,
             Err(FileError::ArchiveInvalidPassword { .. })
         ));
-        inspect_archive_extraction(with_password(Some("secret")), CancellationToken::new())
-            .await
-            .unwrap();
+        inspect_archive(
+            &archive,
+            with_password(Some("secret")).password.as_ref(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     }
 }
 

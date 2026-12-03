@@ -4,6 +4,7 @@ pub const PROGRESS_REPORT_INTERVAL: std::time::Duration = std::time::Duration::f
 
 pub mod app_dirs;
 pub mod archive;
+pub mod archive_check;
 pub mod archive_extraction;
 pub mod archive_listing;
 pub mod archive_progress;
@@ -46,11 +47,13 @@ pub use archive::{
     create_archive_with_controls_and_progress, create_archive_with_progress,
     ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveFormat, ArchivePassword,
 };
+pub use archive_check::{check_archive_with_controls_and_progress, ArchiveCheckRequest};
 pub use archive_extraction::{
-    archive_extraction_format_for_path, archive_folder_name, extract_archive,
-    extract_archive_with_controls_and_progress, extract_archive_with_progress,
-    inspect_archive_extraction, is_supported_archive_path, ArchiveExtractionFormat,
-    ArchiveExtractionPlacement, ArchiveExtractionRequest, ExtractedArchive,
+    archive_extraction_format_for_path, archive_folder_name, archive_kind_for_path,
+    archive_opens_as_folder, extract_archive, extract_archive_with_controls_and_progress,
+    extract_archive_with_progress, inspect_archive, is_supported_archive_path,
+    ArchiveExtractionFormat, ArchiveExtractionPlacement, ArchiveExtractionRequest, ArchiveKind,
+    ExtractedArchive,
 };
 pub use archive_listing::{
     list_archive_members, list_archive_members_with_format, sniff_archive_extraction_format,

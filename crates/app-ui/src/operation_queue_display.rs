@@ -87,9 +87,9 @@ impl OperationPathLines for QueuedFileOperation {
                     .collect::<Vec<_>>();
                 path_lines_from_paths(&link_paths)
             }
-            Self::CreateArchive {
-                sources, target, ..
-            } => path_lines_from_archive(sources, target),
+            Self::CreateArchive { request } => {
+                path_lines_from_archive(&request.sources, &request.first_file())
+            }
             Self::Convert { requests } => path_lines_from_conversions(requests),
             Self::AdministratorChange(change) => match change {
                 AdministratorChange::CreateDirectory { parent } => {
@@ -125,6 +125,9 @@ impl OperationPathLines for QueuedFileOperation {
             },
             Self::ExtractArchive { request } => {
                 path_lines_from_extracted_archive(&request.archive, &request.landing_directory)
+            }
+            Self::CheckArchive { request } => {
+                path_lines_from_paths(std::slice::from_ref(&request.archive))
             }
             Self::ExtractArchiveMembers {
                 sources,

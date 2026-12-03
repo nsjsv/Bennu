@@ -19,6 +19,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("New Folders", "批量新建文件夹"),
     ("Create Archive", "创建归档"),
     ("Extract Archive", "解压归档"),
+    ("Check Archive", "检查归档"),
+    ("The archive is intact", "归档完好"),
     ("Paused", "已暂停"),
     ("Canceling", "取消中"),
     ("Completed", "已完成"),

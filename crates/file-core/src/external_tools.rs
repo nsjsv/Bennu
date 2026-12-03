@@ -10,6 +10,10 @@ use std::sync::OnceLock;
 pub enum ExternalTool {
     Ffmpeg,
     SevenZip,
+    /// 新建 tar.xz；不少发行版默认装着，精简系统上可能没有。
+    Xz,
+    /// 新建 tar.zst；Debian、Ubuntu 默认只有库没有命令。
+    Zstd,
 }
 
 impl ExternalTool {
@@ -18,6 +22,8 @@ impl ExternalTool {
         match self {
             Self::Ffmpeg => &["ffmpeg"],
             Self::SevenZip => &["7z", "7zz", "7za"],
+            Self::Xz => &["xz"],
+            Self::Zstd => &["zstd"],
         }
     }
 
@@ -49,6 +55,8 @@ impl fmt::Display for ExternalTool {
         formatter.write_str(match self {
             Self::Ffmpeg => "ffmpeg",
             Self::SevenZip => "7-Zip",
+            Self::Xz => "xz",
+            Self::Zstd => "zstd",
         })
     }
 }
@@ -88,7 +96,7 @@ fn identities_in_os_release(os_release: &str) -> Vec<String> {
 }
 
 fn install_command_for_identity(tool: ExternalTool, identity: &str) -> Option<&'static str> {
-    use ExternalTool::{Ffmpeg, SevenZip};
+    use ExternalTool::{Ffmpeg, SevenZip, Xz, Zstd};
     Some(match (tool, identity) {
         (Ffmpeg, "arch") => "sudo pacman -S ffmpeg",
         (Ffmpeg, "debian" | "ubuntu") => "sudo apt install ffmpeg",
@@ -109,6 +117,24 @@ fn install_command_for_identity(tool: ExternalTool, identity: &str) -> Option<&'
         (SevenZip, "alpine") => "sudo apk add 7zip",
         (SevenZip, "void") => "sudo xbps-install 7zip",
         (SevenZip, "gentoo") => "sudo emerge app-arch/7zip",
+        (Xz, "arch") => "sudo pacman -S xz",
+        (Xz, "debian" | "ubuntu") => "sudo apt install xz-utils",
+        (Xz, "fedora") => "sudo dnf install xz",
+        (Xz, "suse" | "opensuse" | "opensuse-tumbleweed" | "opensuse-leap") => {
+            "sudo zypper install xz"
+        }
+        (Xz, "alpine") => "sudo apk add xz",
+        (Xz, "void") => "sudo xbps-install xz",
+        (Xz, "gentoo") => "sudo emerge app-arch/xz-utils",
+        (Zstd, "arch") => "sudo pacman -S zstd",
+        (Zstd, "debian" | "ubuntu") => "sudo apt install zstd",
+        (Zstd, "fedora") => "sudo dnf install zstd",
+        (Zstd, "suse" | "opensuse" | "opensuse-tumbleweed" | "opensuse-leap") => {
+            "sudo zypper install zstd"
+        }
+        (Zstd, "alpine") => "sudo apk add zstd",
+        (Zstd, "void") => "sudo xbps-install zstd",
+        (Zstd, "gentoo") => "sudo emerge app-arch/zstd",
         _ => return None,
     })
 }

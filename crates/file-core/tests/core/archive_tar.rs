@@ -330,3 +330,37 @@ async fn tar_gz_extraction_pauses_and_cancels_inside_a_large_entry() {
     assert!(destination.exists());
     drop(pause_sender);
 }
+
+/// tar.xz、tar.zst 和 tar.gz 走同一条路，只是压缩程序不同：每档压缩都建得出、解得回来。
+#[tokio::test]
+async fn tar_xz_and_tar_zst_round_trip_at_every_level() {
+    for format in [ArchiveFormat::TarXz, ArchiveFormat::TarZst] {
+        if format
+            .required_tool()
+            .is_some_and(|tool| tool.locate().is_none())
+        {
+            continue;
+        }
+        for level in [
+            ArchiveCompressionLevel::Store,
+            ArchiveCompressionLevel::Fast,
+            ArchiveCompressionLevel::Balanced,
+            ArchiveCompressionLevel::Maximum,
+        ] {
+            let dir = tempdir().unwrap();
+            let source = dir.path().join("notes");
+            fs::create_dir(&source).unwrap();
+            fs::write(source.join("a.txt"), vec![b'a'; 4096]).unwrap();
+            let archive = dir.path().join(format!("notes.{}", format.extension()));
+            let mut creation = request(vec![source.clone()], &archive, format, None);
+            creation.compression_level = level;
+
+            create(creation).await;
+            fs::remove_dir_all(&source).unwrap();
+
+            let extraction = extract(smart(&archive)).await;
+            assert_eq!(extraction.placed, source, "{format:?} {level:?}");
+            assert_eq!(fs::read(source.join("a.txt")).unwrap(), vec![b'a'; 4096]);
+        }
+    }
+}

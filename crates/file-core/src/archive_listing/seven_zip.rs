@@ -1,6 +1,7 @@
 //! `7z l -slt` 列 zip / 7z / rar。浏览只用路径、类型、大小、修改时间；整包解压的密码检查还要
 //! `Encrypted` 和 `Block`（同一 solid block 里的文件要按顺序解）。
 
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::SystemTime;
@@ -60,7 +61,23 @@ pub(crate) async fn list_seven_zip_entries(
             &output.stderr,
         ));
     }
-    Ok(parse_seven_zip_entries(&output.stdout))
+    let mut entries = parse_seven_zip_entries(&output.stdout);
+    name_the_unnamed_member(&mut entries, archive);
+    Ok(entries)
+}
+
+/// 单个文件压成的包（xz、bzip2、zstd、lzma）不记文件名，7z 解出来按包名去掉最后一个后缀
+/// 命名（`a.txt.xz` → `a.txt`），列表跟它一致。
+fn name_the_unnamed_member(entries: &mut [SevenZipListedEntry], archive: &Path) {
+    let Some(stem) = archive.file_stem() else {
+        return;
+    };
+    for entry in entries
+        .iter_mut()
+        .filter(|entry| entry.member.stored_path.is_empty())
+    {
+        entry.member.stored_path = stem.as_bytes().to_vec();
+    }
 }
 
 /// 按字节解析：包里存的名字不一定是 UTF-8（见 `member_names`），路径要原样留下。
@@ -84,31 +101,17 @@ pub(crate) fn parse_seven_zip_entries(technical_listing: &[u8]) -> Vec<SevenZipL
         }
         if let Some(path) = line.strip_prefix(b"Path = ") {
             entries.extend(current.take());
-            current = Some(SevenZipListedEntry {
-                member: StoredMember {
-                    stored_path: path.to_vec(),
-                    kind: if path.ends_with(b"/") || path.ends_with(b"\\") {
-                        FileKind::Directory
-                    } else {
-                        FileKind::File
-                    },
-                    len: 0,
-                    modified: None,
-                },
-                encrypted: false,
-                block: None,
-            });
+            current = Some(listed_entry(path));
             continue;
         }
-        let Some(entry) = current.as_mut() else {
-            continue;
-        };
         let Some((key, value)) = String::from_utf8_lossy(line)
             .split_once(" = ")
             .map(|(key, value)| (key.to_owned(), value.trim().to_owned()))
         else {
             continue;
         };
+        // 没有 `Path` 的一项（单个文件压成的包不记名字）：名字留空，由调用方按包名补上。
+        let entry = current.get_or_insert_with(|| listed_entry(b""));
         match key.as_str() {
             "Folder" if value == "+" || value.eq_ignore_ascii_case("true") => {
                 entry.member.kind = FileKind::Directory;
@@ -123,8 +126,24 @@ pub(crate) fn parse_seven_zip_entries(technical_listing: &[u8]) -> Vec<SevenZipL
     }
 
     entries.extend(current);
-    entries.retain(|entry| !entry.member.stored_path.is_empty());
     entries
+}
+
+fn listed_entry(path: &[u8]) -> SevenZipListedEntry {
+    SevenZipListedEntry {
+        member: StoredMember {
+            stored_path: path.to_vec(),
+            kind: if path.ends_with(b"/") || path.ends_with(b"\\") {
+                FileKind::Directory
+            } else {
+                FileKind::File
+            },
+            len: 0,
+            modified: None,
+        },
+        encrypted: false,
+        block: None,
+    }
 }
 
 /// `D drwxr-xr-x`、`A -rw-r--r--`、` lrwxrwxrwx`：开头是 Windows 属性字母，后面是 Unix 权限串。
@@ -151,6 +170,20 @@ fn parse_modified(value: &str) -> Option<SystemTime> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// xz、bzip2、zstd 只压一个文件、不记名字：那一项没有 `Path`，照样列出来（名字由调用方补）。
+    #[test]
+    fn a_single_unnamed_stream_is_listed() {
+        let listing = b"Path = a.txt.xz\nType = xz\n\n----------\nSize = 6\nPacked Size = 72\nMethod = LZMA2:23 CRC64\n\n";
+
+        let mut entries = parse_seven_zip_entries(listing);
+        name_the_unnamed_member(&mut entries, Path::new("/tmp/a.txt.xz"));
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].member.stored_path, b"a.txt");
+        assert_eq!(entries[0].member.kind, FileKind::File);
+        assert_eq!(entries[0].member.len, 6);
+    }
 
     #[test]
     fn listing_keeps_raw_names_and_reads_kinds_sizes_and_times() {

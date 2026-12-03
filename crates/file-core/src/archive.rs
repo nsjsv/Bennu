@@ -1,24 +1,27 @@
-//! 新建压缩包：zip、7z 交给系统 7z，tar.gz 交给系统 tar + gzip。
+//! 新建压缩包：zip、7z 交给系统 7z，tar.gz / tar.xz / tar.zst 交给系统 tar 加对应的压缩程序。
 
 use std::fmt;
 use std::fs::{self, File};
 use std::io;
+use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
+use self::compressed_tar::create_compressed_tar_archive;
 use self::seven_zip::create_archive_with_seven_zip;
-use self::tar_gz::create_tar_gz_archive;
 use crate::{ArchiveProgress, FileError, FileOperationControls};
 
+mod compressed_tar;
 mod seven_zip;
-mod tar_gz;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveFormat {
     Zip,
     SevenZip,
     TarGz,
+    TarXz,
+    TarZst,
 }
 
 impl ArchiveFormat {
@@ -27,6 +30,28 @@ impl ArchiveFormat {
             Self::Zip => "zip",
             Self::SevenZip => "7z",
             Self::TarGz => "tar.gz",
+            Self::TarXz => "tar.xz",
+            Self::TarZst => "tar.zst",
+        }
+    }
+
+    /// tar 没有加密：带密码只有 zip、7z。
+    pub fn supports_password(self) -> bool {
+        matches!(self, Self::Zip | Self::SevenZip)
+    }
+
+    /// 分卷只有 7z 写的 zip、7z 能做；tar 流要另外切，解压时也接不上。
+    pub fn supports_volumes(self) -> bool {
+        matches!(self, Self::Zip | Self::SevenZip)
+    }
+
+    /// 建这种包要的外部程序（gzip 各系统都有，不列）。
+    pub fn required_tool(self) -> Option<crate::ExternalTool> {
+        match self {
+            Self::Zip | Self::SevenZip => Some(crate::ExternalTool::SevenZip),
+            Self::TarGz => None,
+            Self::TarXz => Some(crate::ExternalTool::Xz),
+            Self::TarZst => Some(crate::ExternalTool::Zstd),
         }
     }
 }
@@ -40,15 +65,6 @@ pub enum ArchiveCompressionLevel {
 }
 
 impl ArchiveCompressionLevel {
-    /// gzip 没有不压缩的档位，「存储」按最快的压。
-    fn gzip_level(self) -> &'static str {
-        match self {
-            Self::Store | Self::Fast => "-1",
-            Self::Balanced => "-6",
-            Self::Maximum => "-9",
-        }
-    }
-
     fn seven_zip_level(self) -> &'static str {
         match self {
             Self::Store => "-mx=0",
@@ -86,6 +102,73 @@ pub struct ArchiveCreationRequest {
     pub format: ArchiveFormat,
     pub compression_level: ArchiveCompressionLevel,
     pub password: Option<ArchivePassword>,
+    /// 分卷：每卷最多这么多字节，写出 `target.001`、`target.002`……只有 zip、7z 能分
+    /// （[`ArchiveFormat::supports_volumes`]）。
+    pub volume_size: Option<NonZeroU64>,
+}
+
+impl ArchiveCreationRequest {
+    /// 建好后用户看到的那个文件：不分卷是 `target`，分卷是第一卷 `target.001`（从它打开）。
+    pub fn first_file(&self) -> PathBuf {
+        match self.volume_size {
+            Some(_) => volume_path(&self.target, 1),
+            None => self.target.clone(),
+        }
+    }
+
+    /// 这次会写出的、已经存在的文件：分卷时是名字形如 `target.NNN` 的全部文件。
+    fn existing_outputs(&self) -> Vec<PathBuf> {
+        let Some(_) = self.volume_size else {
+            return self
+                .target
+                .exists()
+                .then(|| self.target.clone())
+                .into_iter()
+                .collect();
+        };
+        let (Some(directory), Some(name)) = (self.target.parent(), self.target.file_name()) else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(directory) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| is_volume_of(path, name))
+            .collect()
+    }
+
+    /// 失败、取消后删掉这次写出的半成品：坏了却顶着正常包的名字，留着会被当成好包用
+    /// （用户确认要删）。分卷时开始前已确认一卷都不存在，`target.NNN` 都是这次写的。
+    fn remove_outputs(&self) {
+        let outputs = match self.volume_size {
+            Some(_) => self.existing_outputs(),
+            None => vec![self.target.clone()],
+        };
+        for output in outputs {
+            let _ = fs::remove_file(output);
+        }
+    }
+}
+
+/// 第 `number` 卷：`x.7z` → `x.7z.001`。
+fn volume_path(target: &Path, number: u32) -> PathBuf {
+    let mut name = target.as_os_str().to_os_string();
+    name.push(format!(".{number:03}"));
+    PathBuf::from(name)
+}
+
+fn is_volume_of(path: &Path, target_name: &std::ffi::OsStr) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let (Some(name), target) = (path.file_name(), target_name.as_bytes()) else {
+        return false;
+    };
+    let name = name.as_bytes();
+    name.len() == target.len() + 4
+        && name.starts_with(target)
+        && name[target.len()] == b'.'
+        && name[target.len() + 1..].iter().all(u8::is_ascii_digit)
 }
 
 #[derive(Debug, Clone)]
@@ -133,7 +216,9 @@ pub async fn create_archive_with_controls_and_progress(
         ArchiveFormat::Zip | ArchiveFormat::SevenZip => {
             create_archive_with_seven_zip(request, sources, controls, progress).await
         }
-        ArchiveFormat::TarGz => create_tar_gz_archive(request, sources, controls, progress).await,
+        ArchiveFormat::TarGz | ArchiveFormat::TarXz | ArchiveFormat::TarZst => {
+            create_compressed_tar_archive(request, sources, controls, progress).await
+        }
     }
 }
 
@@ -144,15 +229,27 @@ fn validate_archive_request(request: &ArchiveCreationRequest) -> Result<(), File
             message: "archive must contain at least one source".to_owned(),
         });
     }
-    if request.format == ArchiveFormat::TarGz && request.password.is_some() {
+    if !request.format.supports_password() && request.password.is_some() {
         return Err(FileError::InvalidInput {
             path: request.target.clone(),
-            message: "tar.gz archives do not support passwords".to_owned(),
+            message: format!(
+                "{} archives do not support passwords",
+                request.format.extension()
+            ),
         });
     }
-    if request.target.exists() {
-        return Err(FileError::CreateFile {
+    if request.volume_size.is_some() && !request.format.supports_volumes() {
+        return Err(FileError::InvalidInput {
             path: request.target.clone(),
+            message: format!(
+                "{} archives cannot be split into volumes",
+                request.format.extension()
+            ),
+        });
+    }
+    if let Some(existing) = request.existing_outputs().into_iter().next() {
+        return Err(FileError::CreateFile {
+            path: existing,
             source: io::Error::new(io::ErrorKind::AlreadyExists, "target already exists"),
         });
     }

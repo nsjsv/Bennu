@@ -1,13 +1,61 @@
-use std::fmt;
+//! 整包解压、检查压缩包之前，先看打不打得开。打得开的直接排进任务；要密码的弹框问，一次问一个，
+//! 其余要密码的排在后面等着，问完（或取消）一个接着问下一个。
+//!
+//! 每个压缩包各走各的：以前「正在检查」和「问密码」共用一个对话框状态，多选几个包一起解时，
+//! 后开始的把先开始的挤掉，只有一个真的解了。
 
-use file_core::{ArchiveExtractionRequest, ArchivePassword};
+use std::collections::VecDeque;
+use std::fmt;
+use std::path::Path;
+
+use file_core::{ArchiveCheckRequest, ArchiveExtractionRequest, ArchivePassword};
 use iced::Task;
 
 use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;
-use crate::commands::inspect_archive_extraction_command;
+use crate::commands::inspect_archive_command;
 use crate::model::Message;
 use file_operations::QueuedFileOperation;
+
+/// 对一个压缩包要做的事。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ArchiveJob {
+    Extract(ArchiveExtractionRequest),
+    Check(ArchiveCheckRequest),
+}
+
+impl ArchiveJob {
+    pub(crate) fn archive(&self) -> &Path {
+        match self {
+            Self::Extract(request) => &request.archive,
+            Self::Check(request) => &request.archive,
+        }
+    }
+
+    pub(crate) fn password(&self) -> Option<&ArchivePassword> {
+        match self {
+            Self::Extract(request) => request.password.as_ref(),
+            Self::Check(request) => request.password.as_ref(),
+        }
+    }
+
+    fn with_password(&self, password: Option<ArchivePassword>) -> Self {
+        match self {
+            Self::Extract(request) => Self::Extract(request.with_password(password)),
+            Self::Check(request) => Self::Check(ArchiveCheckRequest {
+                archive: request.archive.clone(),
+                password,
+            }),
+        }
+    }
+
+    fn into_operation(self) -> QueuedFileOperation {
+        match self {
+            Self::Extract(request) => QueuedFileOperation::ExtractArchive { request },
+            Self::Check(request) => QueuedFileOperation::CheckArchive { request },
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ArchiveExtractionInspection {
@@ -22,38 +70,35 @@ pub(crate) enum ArchiveExtractionMessage {
     PasswordChanged(ArchivePasswordDraft),
     Submitted,
     Inspected {
-        request: ArchiveExtractionRequest,
+        job: ArchiveJob,
         outcome: ArchiveExtractionInspection,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ArchiveExtractionPhase {
-    Inspecting,
-    WaitingForPassword,
-    CheckingPassword,
-}
-
+/// 问密码的对话框：正在问的那个压缩包，和后面也要密码、等着问的。
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ArchiveExtractionState {
-    request: ArchiveExtractionRequest,
+    job: ArchiveJob,
     password: ArchivePasswordDraft,
     validation_error: Option<String>,
-    phase: ArchiveExtractionPhase,
+    /// 填好的密码正在核对，核对完之前不能再提交。
+    checking_password: bool,
+    waiting: VecDeque<ArchiveJob>,
 }
 
 impl ArchiveExtractionState {
-    pub(super) fn inspecting(request: ArchiveExtractionRequest) -> Self {
+    fn asking(job: ArchiveJob, waiting: VecDeque<ArchiveJob>) -> Self {
         Self {
-            request,
+            job,
             password: ArchivePasswordDraft::new(String::new()),
             validation_error: None,
-            phase: ArchiveExtractionPhase::Inspecting,
+            checking_password: false,
+            waiting,
         }
     }
 
-    pub(crate) fn request(&self) -> &ArchiveExtractionRequest {
-        &self.request
+    pub(crate) fn job(&self) -> &ArchiveJob {
+        &self.job
     }
 
     pub(crate) fn password(&self) -> &ArchivePasswordDraft {
@@ -64,42 +109,41 @@ impl ArchiveExtractionState {
         self.validation_error.as_deref()
     }
 
-    pub(crate) fn is_waiting_for_password(&self) -> bool {
-        self.phase == ArchiveExtractionPhase::WaitingForPassword
-    }
-
     pub(crate) fn is_checking_password(&self) -> bool {
-        self.phase == ArchiveExtractionPhase::CheckingPassword
-    }
-
-    pub(crate) fn is_inspecting(&self) -> bool {
-        self.phase == ArchiveExtractionPhase::Inspecting
-    }
-
-    pub(crate) fn can_submit_password(&self) -> bool {
-        !self.is_checking_password()
-    }
-
-    fn wait_for_password(&mut self, validation_error: Option<String>) {
-        self.phase = ArchiveExtractionPhase::WaitingForPassword;
-        self.validation_error = validation_error;
+        self.checking_password
     }
 
     fn update_password(&mut self, password: ArchivePasswordDraft) {
-        if self.is_waiting_for_password() {
+        if !self.checking_password {
             self.password = password;
             self.validation_error = None;
         }
     }
 
-    fn archive_password(&self) -> Option<ArchivePassword> {
-        self.password.to_archive_password()
+    fn check_password(&mut self, job: ArchiveJob) {
+        self.job = job;
+        self.checking_password = true;
+        self.validation_error = None;
     }
 
-    fn check_password(&mut self, request: ArchiveExtractionRequest) {
-        self.request = request;
-        self.phase = ArchiveExtractionPhase::CheckingPassword;
-        self.validation_error = None;
+    /// 再问一遍这一个（没填、填错）。
+    fn ask_again(&mut self, job: ArchiveJob, validation_error: Option<String>) {
+        self.job = job;
+        self.checking_password = false;
+        self.validation_error = validation_error;
+    }
+
+    /// 也要密码：排到后面，同一个压缩包的同一件事不重复排。
+    fn wait_for(&mut self, job: ArchiveJob) {
+        if self.job != job && !self.waiting.contains(&job) {
+            self.waiting.push_back(job);
+        }
+    }
+
+    /// 这一个问完了：接着问排在后面的下一个，没有了就关掉。
+    fn next(self) -> Option<Self> {
+        let mut waiting = self.waiting;
+        waiting.pop_front().map(|job| Self::asking(job, waiting))
     }
 }
 
@@ -107,15 +151,21 @@ impl fmt::Debug for ArchiveExtractionState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ArchiveExtractionState")
-            .field("request", &self.request)
+            .field("job", &self.job)
             .field("password", &self.password)
             .field("validation_error", &self.validation_error)
-            .field("phase", &self.phase)
+            .field("checking_password", &self.checking_password)
+            .field("waiting", &self.waiting)
             .finish()
     }
 }
 
 impl FileBrowser {
+    /// 开始对一个压缩包做事：先看打不打得开。
+    pub(super) fn start_archive_job(&mut self, job: ArchiveJob) -> Task<Message> {
+        inspect_archive_command(job)
+    }
+
     pub(super) fn handle_archive_extraction_message(
         &mut self,
         message: ArchiveExtractionMessage,
@@ -128,8 +178,8 @@ impl FileBrowser {
                 Task::none()
             }
             ArchiveExtractionMessage::Submitted => self.submit_archive_extraction_password(),
-            ArchiveExtractionMessage::Inspected { request, outcome } => {
-                self.accept_archive_extraction_inspection(request, outcome)
+            ArchiveExtractionMessage::Inspected { job, outcome } => {
+                self.accept_archive_job_inspection(job, outcome)
             }
         }
     }
@@ -141,49 +191,67 @@ impl FileBrowser {
         if state.is_checking_password() {
             return Task::none();
         }
-        let Some(password) = state.archive_password() else {
-            state.wait_for_password(Some(tr!("Enter the archive password.")));
+        let Some(password) = state.password.to_archive_password() else {
+            let job = state.job.clone();
+            state.ask_again(job, Some(tr!("Enter the archive password.")));
             return Task::none();
         };
 
-        let request = state.request.with_password(Some(password));
-        state.check_password(request.clone());
-        inspect_archive_extraction_command(request)
+        let job = state.job.with_password(Some(password));
+        state.check_password(job.clone());
+        inspect_archive_command(job)
     }
 
-    fn accept_archive_extraction_inspection(
+    fn accept_archive_job_inspection(
         &mut self,
-        request: ArchiveExtractionRequest,
+        job: ArchiveJob,
         outcome: ArchiveExtractionInspection,
     ) -> Task<Message> {
-        let Some(mut state) = self.archive_extraction.take() else {
-            return Task::none();
-        };
-        if state.request != request {
-            self.archive_extraction = Some(state);
-            return Task::none();
-        }
-
+        let asked = self
+            .archive_extraction
+            .as_ref()
+            .is_some_and(|state| state.job == job);
         match outcome {
             ArchiveExtractionInspection::Ready => {
-                self.enqueue_file_operation(QueuedFileOperation::ExtractArchive { request })
+                if asked {
+                    self.advance_archive_password_prompt();
+                }
+                self.enqueue_file_operation(job.into_operation())
             }
             ArchiveExtractionInspection::PasswordRequired => {
-                state.request = request.without_password();
-                state.wait_for_password(None);
-                self.archive_extraction = Some(state);
+                let job = job.with_password(None);
+                match self.archive_extraction.as_mut() {
+                    Some(state) if asked => state.ask_again(job, None),
+                    Some(state) => state.wait_for(job),
+                    None => {
+                        self.archive_extraction =
+                            Some(ArchiveExtractionState::asking(job, VecDeque::new()));
+                    }
+                }
                 Task::none()
             }
             ArchiveExtractionInspection::InvalidPassword => {
-                state.wait_for_password(Some(tr!("Incorrect password. Try again.")));
-                self.archive_extraction = Some(state);
+                if let Some(state) = self.archive_extraction.as_mut().filter(|_| asked) {
+                    state.ask_again(job, Some(tr!("Incorrect password. Try again.")));
+                }
                 Task::none()
             }
             ArchiveExtractionInspection::Failed(error) => {
+                if asked {
+                    self.advance_archive_password_prompt();
+                }
                 self.show_global_error(error);
                 Task::none()
             }
         }
+    }
+
+    /// 问密码的框关掉（问完、取消）：排在后面的接着问。
+    pub(super) fn advance_archive_password_prompt(&mut self) {
+        self.archive_extraction = self
+            .archive_extraction
+            .take()
+            .and_then(ArchiveExtractionState::next);
     }
 
     pub(super) fn clear_state_for_archive_extraction(&mut self) {

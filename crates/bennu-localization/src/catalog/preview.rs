@@ -34,6 +34,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Audio, video and some image previews need ffmpeg. Install it with your system's package manager.", "音频、视频和部分图片的预览需要 ffmpeg，请用系统的包管理器安装。"),
     ("Zip, 7z and rar archives need 7-Zip. Install it with:\n%1", "zip、7z、rar 压缩包需要 7-Zip。用下面的命令安装：\n%1"),
     ("Zip, 7z and rar archives need 7-Zip. Install it with your system's package manager.", "zip、7z、rar 压缩包需要 7-Zip，请用系统的包管理器安装。"),
+    ("This needs %1. Install it with:\n%2", "这需要 %1。用下面的命令安装：\n%2"),
+    ("This needs %1. Install it with your system's package manager.", "这需要 %1，请用系统的包管理器安装。"),
     ("Copy Command", "复制命令"),
     ("Stop After Track", "播完停止"),
     ("Repeat Track", "单曲循环"),

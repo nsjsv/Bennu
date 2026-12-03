@@ -113,7 +113,10 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         | FileAreaMenuItem::OpenAsAdministrator
         | FileAreaMenuItem::AddToFavorites
         | FileAreaMenuItem::SmartExtractHere
-        | FileAreaMenuItem::ExtractToArchiveFolder => MenuSection::Open,
+        | FileAreaMenuItem::ExtractToArchiveFolder
+        | FileAreaMenuItem::ExtractTo
+        | FileAreaMenuItem::CheckArchive
+        | FileAreaMenuItem::BrowseArchive => MenuSection::Open,
         FileAreaMenuItem::Copy
         | FileAreaMenuItem::Duplicate
         | FileAreaMenuItem::CopyPath
@@ -195,6 +198,8 @@ pub(crate) fn quick_action_rows(
             item,
             FileAreaMenuItem::SmartExtractHere
                 | FileAreaMenuItem::ExtractToArchiveFolder
+                | FileAreaMenuItem::ExtractTo
+                | FileAreaMenuItem::CheckArchive
                 | FileAreaMenuItem::CreateArchive
                 | FileAreaMenuItem::ConvertFormat
                 | FileAreaMenuItem::FileChecksum
@@ -209,12 +214,18 @@ pub(crate) fn quick_action_rows(
                 rows.extend(item_row(item, menu, false, false));
             }
             FileEntryMenuEntry::Item(_) => {}
-            FileEntryMenuEntry::Group { members, .. } => rows.extend(
-                members
-                    .into_iter()
-                    .filter(is_quick_action)
-                    .filter_map(member_row),
-            ),
+            FileEntryMenuEntry::Group { anchor, members } => {
+                // 入口自己就是快捷操作（智能解压）时也列出来，不只列子菜单里的。
+                if is_quick_action(&anchor) {
+                    rows.extend(item_row(anchor, menu, false, false));
+                }
+                rows.extend(
+                    members
+                        .into_iter()
+                        .filter(is_quick_action)
+                        .filter_map(|member| member_row(member, menu)),
+                );
+            }
         }
     }
     rows
@@ -279,11 +290,15 @@ fn menu_entries(
     let mut entries =
         context_menus.file_entry_menu_entries(menu.place, menu.target_kind, menu.selection);
     if menu.selection_archives.is_empty() {
-        // 解压两项只属于压缩包条目；其余归档无关选中不含它们。
+        // 解压一组只属于压缩包条目；其余归档无关选中不含它们。
         let is_extract = |item: &FileAreaMenuItem| {
             matches!(
                 item,
-                FileAreaMenuItem::SmartExtractHere | FileAreaMenuItem::ExtractToArchiveFolder
+                FileAreaMenuItem::SmartExtractHere
+                    | FileAreaMenuItem::ExtractToArchiveFolder
+                    | FileAreaMenuItem::ExtractTo
+                    | FileAreaMenuItem::CheckArchive
+                    | FileAreaMenuItem::BrowseArchive
             )
         };
         entries.retain(|entry| match entry {
@@ -611,6 +626,12 @@ fn group_row(
             let on_press = copy.press_message();
             (copy.icon, copy.label, copy.shortcut, on_press)
         }
+        FileAreaMenuItem::SmartExtractHere => (
+            Some(anchor.icon()),
+            anchor.label(),
+            None,
+            Message::SmartExtractSelected,
+        ),
         FileAreaMenuItem::Rename => (
             Some(IconSymbol::Pencil),
             FileAreaMenuItem::Rename.label(),
@@ -645,7 +666,12 @@ fn group_row(
             Message::CreateDirectory(menu.paste_directory.clone()),
         ));
     }
-    member_rows.extend(members.iter().copied().filter_map(member_row));
+    member_rows.extend(
+        members
+            .iter()
+            .copied()
+            .filter_map(|member| member_row(member, menu)),
+    );
     MenuRow {
         icon,
         label,
@@ -662,9 +688,13 @@ fn group_row(
 }
 
 /// 子菜单成员行；成员只会是组表里声明的低频项，其余变体不可达。
-fn member_row(member: FileAreaMenuItem) -> Option<MenuRow> {
+fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<MenuRow> {
     use ShortcutAction as A;
     let (shortcut, message) = match member {
+        FileAreaMenuItem::ExtractToArchiveFolder => (None, Message::ExtractSelectedToArchiveFolder),
+        FileAreaMenuItem::ExtractTo => (None, Message::ExtractSelectedToChosenFolder),
+        FileAreaMenuItem::CheckArchive => (None, Message::CheckSelectedArchives),
+        FileAreaMenuItem::BrowseArchive => (None, Message::BrowseArchive(menu.target.clone()?)),
         FileAreaMenuItem::Duplicate => (Some(A::DuplicateSelected), Message::DuplicateSelected),
         FileAreaMenuItem::CopyPath => (Some(A::CopyPath), Message::CopyPathSelected),
         FileAreaMenuItem::CreateArchive => (

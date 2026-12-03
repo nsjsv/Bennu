@@ -173,6 +173,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 右键菜单
     ("Smart Extract Here", "智能解压到当前文件夹"),
     ("Extract to Archive Folder", "解压到归档文件夹"),
+    ("Extract To...", "解压到..."),
+    ("Browse Archive Contents", "查看归档内容"),
+    ("Extract to", "解压到"),
+    ("Check", "检查"),
     ("Open with", "打开方式"),
     ("Tools", "工具"),
     ("Create Archive...", "创建归档..."),

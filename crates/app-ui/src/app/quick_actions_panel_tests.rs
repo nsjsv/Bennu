@@ -199,3 +199,36 @@ fn the_trash_has_no_quick_actions() {
     drop(browser.sync_right_dock_panels());
     assert!(browser.quick_actions.menu().is_none());
 }
+
+/// 解压一组收在「智能解压」下面：解压到...、检查归档都在；外壳（.deb）多一项「查看归档内容」，
+/// zip 双击本来就进得去，没有这一项。快捷操作面板列出入口和解压、检查，不列「查看」。
+#[test]
+fn archive_items_fold_under_smart_extract_and_containers_can_be_browsed() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut browser = browser_in(directory.path());
+    let browse = FileAreaMenuItem::BrowseArchive.label();
+    let doers = [
+        FileAreaMenuItem::SmartExtractHere.label(),
+        FileAreaMenuItem::ExtractTo.label(),
+        FileAreaMenuItem::CheckArchive.label(),
+    ];
+
+    for (name, browsable) in [("photos.zip", false), ("tool.deb", true)] {
+        let path = directory.path().join(name);
+        browser.select_path(path.clone());
+        let menu = right_click_labels(&mut browser, path.clone());
+        for label in &doers {
+            assert!(menu.contains(label), "{label} missing for {name}");
+        }
+        assert_eq!(menu.contains(&browse), browsable, "{name}");
+
+        let panel = panel_labels(&mut browser);
+        for label in &doers {
+            assert!(
+                panel.contains(label),
+                "{label} missing in the panel for {name}"
+            );
+        }
+        assert!(!panel.contains(&browse), "{name}");
+    }
+}

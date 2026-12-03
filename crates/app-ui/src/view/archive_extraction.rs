@@ -1,27 +1,38 @@
 use iced::{Element, Length};
 
 use super::dialog::{self, Dialog};
-use crate::app::archive_extraction::{ArchiveExtractionMessage, ArchiveExtractionState};
+use crate::app::archive_extraction::{
+    ArchiveExtractionMessage, ArchiveExtractionState, ArchiveJob,
+};
 use crate::app::archive_password::ArchivePasswordDraft;
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::text_field;
 use bennu_theme::controls::{normal_button, suggested_button};
 
+/// 解压、检查之前问密码的框（打得开的不弹）。
 pub(super) fn archive_extraction_panel(state: &ArchiveExtractionState) -> Element<'_, Message> {
-    let mut body = dialog::fields(vec![dialog::hint(status_text(state))]);
-    if state.is_waiting_for_password() || state.is_checking_password() {
-        body = body.push(archive_password_input(state));
-    }
+    let status = if state.is_checking_password() {
+        tr!("Checking password...")
+    } else {
+        tr!("Enter the archive password to continue.")
+    };
+    let mut body = dialog::fields(vec![dialog::hint(status), archive_password_input(state)]);
     if let Some(problem) = state.validation_error() {
         body = body.push(dialog::error(problem.to_owned()));
     }
-    let request = state.request();
-    Dialog::new(tr!("Extract Archive"), body)
-        .subtitle(dialog::into_subtitle(
-            &dialog::path_name(&request.archive),
-            &request.landing_directory,
-        ))
+    let (title, subtitle) = match state.job() {
+        ArchiveJob::Extract(request) => (
+            tr!("Extract Archive"),
+            dialog::into_subtitle(
+                &dialog::path_name(&request.archive),
+                &request.landing_directory,
+            ),
+        ),
+        ArchiveJob::Check(request) => (tr!("Check Archive"), dialog::path_name(&request.archive)),
+    };
+    Dialog::new(title, body)
+        .subtitle(subtitle)
         .actions(archive_extraction_actions(state))
         .into()
 }
@@ -29,7 +40,7 @@ pub(super) fn archive_extraction_panel(state: &ArchiveExtractionState) -> Elemen
 fn archive_password_input(state: &ArchiveExtractionState) -> Element<'_, Message> {
     archive_password_input_field(
         state.password(),
-        state.is_waiting_for_password(),
+        !state.is_checking_password(),
         |password| Message::ArchiveExtraction(ArchiveExtractionMessage::PasswordChanged(password)),
         Message::ArchiveExtraction(ArchiveExtractionMessage::Submitted),
     )
@@ -56,32 +67,21 @@ pub(super) fn archive_password_input_field(
 }
 
 fn archive_extraction_actions(state: &ArchiveExtractionState) -> Vec<Element<'_, Message>> {
-    let extract_label = if state.is_checking_password() {
-        tr!("Checking...")
-    } else if state.is_inspecting() {
-        tr!("Checking")
-    } else {
-        tr!("Extract")
+    let submit_label = match (state.is_checking_password(), state.job()) {
+        (true, _) => tr!("Checking..."),
+        (false, ArchiveJob::Extract(_)) => tr!("Extract"),
+        (false, ArchiveJob::Check(_)) => tr!("Check"),
     };
-    let can_extract = state.is_waiting_for_password() && state.can_submit_password();
     vec![
         normal_button(readable_text(tr!("Cancel")))
             .on_press(Message::DismissFloating)
             .into(),
-        suggested_button(readable_text(extract_label))
-            .on_press_maybe(can_extract.then_some(Message::ArchiveExtraction(
-                ArchiveExtractionMessage::Submitted,
-            )))
+        suggested_button(readable_text(submit_label))
+            .on_press_maybe(
+                (!state.is_checking_password()).then_some(Message::ArchiveExtraction(
+                    ArchiveExtractionMessage::Submitted,
+                )),
+            )
             .into(),
     ]
-}
-
-fn status_text(state: &ArchiveExtractionState) -> String {
-    if state.is_checking_password() {
-        tr!("Checking password...")
-    } else if state.is_waiting_for_password() {
-        tr!("Enter the archive password to continue.")
-    } else {
-        tr!("Checking archive...")
-    }
 }

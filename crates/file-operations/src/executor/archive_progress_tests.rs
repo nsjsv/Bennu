@@ -56,11 +56,14 @@ async fn queued_archive_creation_reports_source_bytes_and_entries() {
     let (output, mut messages) = tokio::sync::mpsc::channel(32);
 
     let outcome = run_queued_create_archive(
-        vec![small, large],
-        directory.path().join("bundle.tar.gz"),
-        file_core::ArchiveFormat::TarGz,
-        file_core::ArchiveCompressionLevel::Store,
-        None,
+        ArchiveCreationRequest {
+            sources: vec![small, large],
+            target: directory.path().join("bundle.tar.gz"),
+            format: file_core::ArchiveFormat::TarGz,
+            compression_level: file_core::ArchiveCompressionLevel::Store,
+            password: None,
+            volume_size: None,
+        },
         FileOperationControls::running(CancellationToken::new()),
         task_id,
         &output,
@@ -113,6 +116,7 @@ async fn queued_archive_extraction_reports_bytes() {
                 format,
                 compression_level: file_core::ArchiveCompressionLevel::Store,
                 password: None,
+                volume_size: None,
             },
             CancellationToken::new(),
             |_| {},
@@ -156,7 +160,9 @@ async fn queued_archive_extraction_reports_bytes() {
             file_core::ArchiveFormat::Zip => {
                 assert!(matches!(last, Some((_, 2_500_000, _, Some(1)))), "{last:?}");
             }
-            file_core::ArchiveFormat::SevenZip => unreachable!(),
+            file_core::ArchiveFormat::SevenZip
+            | file_core::ArchiveFormat::TarXz
+            | file_core::ArchiveFormat::TarZst => unreachable!(),
         }
     }
 }

@@ -260,8 +260,10 @@ impl FileBrowser {
                     );
                 }
             }
-            QueuedFileOperation::CreateArchive { target, .. } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(target);
+            QueuedFileOperation::CreateArchive { request } => {
+                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
+                    &request.first_file(),
+                );
             }
             QueuedFileOperation::ExtractArchive { request } => {
                 self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
@@ -271,6 +273,8 @@ impl FileBrowser {
             QueuedFileOperation::ExtractArchiveMembers { destination, .. } => {
                 self.invalidate_list_directory_summary_subtree_and_ancestor_chain(destination);
             }
+            // 只读：哪个文件夹的内容都没变。
+            QueuedFileOperation::CheckArchive { .. } => {}
             QueuedFileOperation::Convert { requests } => {
                 for request in requests {
                     self.invalidate_list_directory_summary_subtree_and_ancestor_chain(

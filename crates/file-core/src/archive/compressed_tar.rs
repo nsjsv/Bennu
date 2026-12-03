@@ -1,5 +1,5 @@
-//! tar.gz：`tar -c` 打包，输出经本进程转送给 `gzip`，gzip 直接写目标文件。暂停就停送，
-//! 两个进程都被管道卡住；取消就杀掉。进度按转送的字节对照估算的 tar 流大小算——tar 流
+//! tar.gz / tar.xz / tar.zst：`tar -c` 打包，输出经本进程转送给压缩程序（gzip、xz、zstd），
+//! 压缩程序直接写目标文件。暂停就停送，两个进程都被管道卡住；取消就杀掉。进度按转送的字节对照估算的 tar 流大小算——tar 流
 //! 每个条目带 512 字节的头、数据按 512 对齐，小文件多时比源文件大好几倍，不能直接拿源字节比。
 
 use std::fs;
@@ -9,9 +9,12 @@ use std::process::Stdio;
 
 use tokio::process::Command;
 
-use super::{create_archive_file, ArchiveCreationRequest, ArchiveEntry, ArchiveSources};
+use super::{
+    create_archive_file, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveEntry,
+    ArchiveFormat, ArchiveSources,
+};
 use crate::tar_job::{collect_output, pump_with_controls, tar_command, tar_failure, PumpFailure};
-use crate::{ArchiveProgress, FileError, FileOperationControls};
+use crate::{ArchiveProgress, ExternalTool, FileError, FileOperationControls};
 
 const TAR_BLOCK: u64 = 512;
 /// GNU tar 默认每 20 块写一次，结尾补齐到整记录。
@@ -19,26 +22,100 @@ const TAR_RECORD: u64 = 20 * TAR_BLOCK;
 /// gnu 格式的头里名字只放得下这么长，再长要多一个长名头。
 const TAR_HEADER_NAME_BYTES: usize = 100;
 
-pub(super) async fn create_tar_gz_archive(
+/// tar 流交给哪个压缩程序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TarCompressor {
+    Gzip,
+    Xz,
+    Zstd,
+}
+
+impl TarCompressor {
+    fn of(format: ArchiveFormat) -> Self {
+        match format {
+            ArchiveFormat::TarXz => Self::Xz,
+            ArchiveFormat::TarZst => Self::Zstd,
+            ArchiveFormat::TarGz | ArchiveFormat::Zip | ArchiveFormat::SevenZip => Self::Gzip,
+        }
+    }
+
+    fn program(self) -> &'static str {
+        match self {
+            Self::Gzip => "gzip",
+            Self::Xz => "xz",
+            Self::Zstd => "zstd",
+        }
+    }
+
+    /// 从标准输入读、写到标准输出。xz、zstd 按核数开线程（xz 自己按内存收线程数）。
+    /// gzip 没有不压缩的档位，「存储」按最快的压；zstd 最高档 19 已经很慢，不开 `--ultra`。
+    fn command(self, level: ArchiveCompressionLevel) -> Result<Command, FileError> {
+        let program = match self {
+            Self::Gzip => std::path::PathBuf::from("gzip"),
+            Self::Xz => ExternalTool::Xz
+                .locate()
+                .ok_or(FileError::ToolMissing(ExternalTool::Xz))?,
+            Self::Zstd => ExternalTool::Zstd
+                .locate()
+                .ok_or(FileError::ToolMissing(ExternalTool::Zstd))?,
+        };
+        let mut command = Command::new(program);
+        command.arg("-c");
+        let level = match (self, level) {
+            (Self::Gzip, ArchiveCompressionLevel::Store | ArchiveCompressionLevel::Fast) => "-1",
+            (Self::Gzip, ArchiveCompressionLevel::Balanced) => "-6",
+            (Self::Gzip, ArchiveCompressionLevel::Maximum) => "-9",
+            (Self::Xz, ArchiveCompressionLevel::Store) => "-0",
+            (Self::Xz, ArchiveCompressionLevel::Fast) => "-1",
+            (Self::Xz, ArchiveCompressionLevel::Balanced) => "-6",
+            (Self::Xz, ArchiveCompressionLevel::Maximum) => "-9",
+            (Self::Zstd, ArchiveCompressionLevel::Store | ArchiveCompressionLevel::Fast) => "-1",
+            (Self::Zstd, ArchiveCompressionLevel::Balanced) => "-3",
+            (Self::Zstd, ArchiveCompressionLevel::Maximum) => "-19",
+        };
+        command.arg(level);
+        match self {
+            Self::Gzip => {}
+            Self::Xz => {
+                command.arg("-T0");
+            }
+            Self::Zstd => {
+                command.args(["-T0", "-q"]);
+            }
+        }
+        Ok(command)
+    }
+}
+
+pub(super) async fn create_compressed_tar_archive(
     request: ArchiveCreationRequest,
     sources: ArchiveSources,
     controls: FileOperationControls,
     progress: impl FnMut(ArchiveProgress),
 ) -> Result<PathBuf, FileError> {
+    let compressor = TarCompressor::of(request.format);
+    let command = compressor.command(request.compression_level)?;
     let target = create_archive_file(&request.target)?;
-    let outcome = run_tar_gzip(&request, &sources, target, controls, progress).await;
+    let outcome = run_tar_compressor(
+        &request,
+        &sources,
+        target,
+        (compressor, command),
+        controls,
+        progress,
+    )
+    .await;
     if outcome.is_err() {
-        // 半成品包是本次 create_new 建出的那一个文件：坏了却顶着正常包的名字，
-        // 留着会被当成好包用（用户确认要删）。
-        let _ = fs::remove_file(&request.target);
+        request.remove_outputs();
     }
     outcome.map(|()| request.target)
 }
 
-async fn run_tar_gzip(
+async fn run_tar_compressor(
     request: &ArchiveCreationRequest,
     sources: &ArchiveSources,
     target: fs::File,
+    (compressor, mut command): (TarCompressor, Command),
     mut controls: FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress),
 ) -> Result<(), FileError> {
@@ -46,15 +123,13 @@ async fn run_tar_gzip(
         path: request.target.clone(),
         message: format!("could not run {program}: {source}"),
     };
-    let mut gzip = Command::new("gzip")
-        .arg("-c")
-        .arg(request.compression_level.gzip_level())
+    let mut packer = command
         .stdin(Stdio::piped())
         .stdout(Stdio::from(target))
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|source| spawn_error("gzip", source))?;
+        .map_err(|source| spawn_error(compressor.program(), source))?;
     // --dereference / --hard-dereference：压进去的是链接指向的内容，和扫描时的大小一致；
     // --sort=name：目录内按名字排，和扫描顺序一致，条目数才对得上。
     let mut tar = tar_command();
@@ -70,37 +145,37 @@ async fn run_tar_gzip(
     let mut tar = tar.spawn().map_err(|source| spawn_error("tar", source))?;
     let mut archive_stream = tar.stdout.take().expect("tar stdout is piped");
     let tar_stderr = collect_output(tar.stderr.take().expect("tar stderr is piped"));
-    let gzip_stderr = collect_output(gzip.stderr.take().expect("gzip stderr is piped"));
-    let mut gzip_stdin = gzip.stdin.take().expect("gzip stdin is piped");
+    let packer_stderr = collect_output(packer.stderr.take().expect("compressor stderr is piped"));
+    let mut packer_stdin = packer.stdin.take().expect("compressor stdin is piped");
 
     let layout = TarStreamLayout::of(&sources.entries);
     let total_bytes = sources.total_bytes;
     progress(layout.progress(0, total_bytes));
     let pumped = pump_with_controls(
         &mut archive_stream,
-        &mut gzip_stdin,
+        &mut packer_stdin,
         &mut controls,
         |bytes| progress(layout.progress(bytes, total_bytes)),
     )
     .await;
-    // 关掉 gzip 的输入，让它写完结尾。
-    drop(gzip_stdin);
+    // 关掉压缩程序的输入，让它写完结尾。
+    drop(packer_stdin);
     match pumped {
         Ok(_) => {}
         Err(PumpFailure::Interrupted(error)) => {
             let _ = tar.kill().await;
-            let _ = gzip.kill().await;
+            let _ = packer.kill().await;
             return Err(error);
         }
         Err(PumpFailure::Read(source)) => {
             let _ = tar.kill().await;
-            let _ = gzip.kill().await;
+            let _ = packer.kill().await;
             return Err(FileError::Archive {
                 path: request.target.clone(),
                 message: source.to_string(),
             });
         }
-        // gzip 提前退出了：原因在它的 stderr 里。
+        // 压缩程序提前退出了：原因在它的 stderr 里。
         Err(PumpFailure::Write) => {
             let _ = tar.kill().await;
         }
@@ -110,13 +185,16 @@ async fn run_tar_gzip(
         message: source.to_string(),
     };
     let tar_status = tar.wait().await.map_err(wait_error)?;
-    let gzip_status = gzip.wait().await.map_err(wait_error)?;
-    let gzip_stderr = gzip_stderr.await.unwrap_or_default();
-    if !gzip_status.success() {
+    let packer_status = packer.wait().await.map_err(wait_error)?;
+    let packer_stderr = packer_stderr.await.unwrap_or_default();
+    if !packer_status.success() {
         return Err(FileError::Archive {
             path: request.target.clone(),
-            message: match String::from_utf8_lossy(&gzip_stderr).trim() {
-                "" => format!("gzip exited with status {gzip_status}"),
+            message: match String::from_utf8_lossy(&packer_stderr).trim() {
+                "" => format!(
+                    "{} exited with status {packer_status}",
+                    compressor.program()
+                ),
                 stderr => stderr.to_owned(),
             },
         });

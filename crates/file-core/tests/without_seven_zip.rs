@@ -17,6 +17,7 @@ fn creation(sources: Vec<PathBuf>, target: &Path, format: ArchiveFormat) -> Arch
         format,
         compression_level: ArchiveCompressionLevel::Fast,
         password: None,
+        volume_size: None,
     }
 }
 

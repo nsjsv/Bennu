@@ -20,9 +20,10 @@ pub use extract::{
     extract_archive_members_with_controls_and_progress, ArchiveMemberExtractionRequest,
 };
 
-/// 智能解压判定：包里所有成员都在同一个顶层文件夹下时返回它的显示名；
-/// 散文件、多个顶层条目、空包返回 `None`。
-pub(crate) fn single_root_folder(
+/// 智能解压判定：包里只有一个顶层项（一个文件夹装着全部，或者就一个文件）时返回它的
+/// 显示名；多个顶层条目、空包返回 `None`。只有一个文件时也直接放，和常见的解压工具一样：
+/// 单个文件压成的 `log.gz` 解出来就该是 `log`，不该是 `log/log`。
+pub(crate) fn single_root_entry(
     members: Vec<crate::archive_listing::StoredMember>,
 ) -> Option<std::ffi::OsString> {
     let tree = tree::ArchiveMemberTree::build(crate::archive_listing::listing_entries(members));
@@ -363,22 +364,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn single_root_folder_reports_root_and_scatter() {
+    async fn single_root_entry_reports_root_lone_file_and_scatter() {
         let workspace = tempfile::tempdir().unwrap();
         let members = crate::archive_listing::list_tar_members;
 
         let single_path = workspace.path().join("single.tar");
         write_tar(&single_path, &[("root/", b""), ("root/a.txt", b"1")]);
         assert_eq!(
-            single_root_folder(members(&single_path).await.unwrap()),
+            single_root_entry(members(&single_path).await.unwrap()),
             Some(std::ffi::OsString::from("root"))
         );
 
         let scattered_path = workspace.path().join("scattered.tar");
         write_tar(&scattered_path, &[("a.txt", b"1"), ("dir/", b"")]);
         assert_eq!(
-            single_root_folder(members(&scattered_path).await.unwrap()),
+            single_root_entry(members(&scattered_path).await.unwrap()),
             None
+        );
+
+        let lone_file_path = workspace.path().join("lone.tar");
+        write_tar(&lone_file_path, &[("only.txt", b"1")]);
+        assert_eq!(
+            single_root_entry(members(&lone_file_path).await.unwrap()),
+            Some(std::ffi::OsString::from("only.txt"))
         );
     }
 

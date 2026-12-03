@@ -595,3 +595,36 @@ fn speed_menu_and_keys_share_one_speed() {
         quicker
     );
 }
+
+/// 交给播放器：先停下预览（不然两个声音）；离开头、结尾都超过 1 秒才交出位置。
+#[test]
+fn handing_to_a_player_pauses_and_passes_the_position_away_from_the_ends() {
+    let (mut window, path) = opened(PreviewLoadSurface::StandaloneWindow, 0);
+    drop(window.seek_video_to(Duration::from_secs(30)));
+    assert_eq!(
+        playback(&window).status,
+        VideoPreviewPlaybackStatus::Playing
+    );
+    let handed = window.hand_video_to_player(&path).expect("position");
+    assert!(handed >= Duration::from_secs(30));
+    assert_eq!(playback(&window).status, VideoPreviewPlaybackStatus::Paused);
+
+    let (mut panel, path) = opened(PreviewLoadSurface::RightDockedPanel, 0);
+    // 还没放过：从头放。
+    assert_eq!(panel.hand_video_to_player(&path), None);
+    drop(panel.seek_video_to(Duration::from_secs(30)));
+    assert_eq!(
+        panel.hand_video_to_player(&path),
+        Some(Duration::from_secs(30))
+    );
+    // 别的文件不管。
+    assert_eq!(
+        panel.hand_video_to_player(Path::new("/videos/other.mkv")),
+        None
+    );
+    // 时长 60 秒：头尾 1 秒内不交位置。
+    drop(panel.seek_video_to(Duration::from_millis(900)));
+    assert_eq!(panel.hand_video_to_player(&path), None);
+    drop(panel.seek_video_to(Duration::from_millis(59_100)));
+    assert_eq!(panel.hand_video_to_player(&path), None);
+}

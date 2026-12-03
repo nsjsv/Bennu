@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use desktop_linux::{
     open_path_with_application, open_path_with_terminal_emulator, open_terminal_at_directory,
-    open_url, open_with_applications, read_desktop_clipboard, write_file_clipboard,
-    FileClipboardSelection, OpenWithLaunchMode, TerminalEmulator,
+    open_url, open_video_from, open_with_applications, read_desktop_clipboard,
+    write_file_clipboard, FileClipboardSelection, OpenWithLaunchMode, TerminalEmulator,
 };
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
@@ -263,6 +264,23 @@ pub(crate) fn open_file_command(
                 return open_url(&url).await.map_err(|error| error.to_string());
             }
             open_path_with_terminal_emulator(path, terminal_emulator)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        move |result| Message::OpenFileFinished(opened_path.clone(), result),
+    )
+}
+
+/// 正在预览的视频交给默认程序，从预览停下的 `position` 接着放（见 `desktop_linux::open_video_from`）。
+pub(crate) fn open_video_from_command(
+    path: PathBuf,
+    position: Duration,
+    terminal_emulator: TerminalEmulator,
+) -> Task<Message> {
+    let opened_path = path.clone();
+    Task::perform(
+        async move {
+            open_video_from(path, position, terminal_emulator)
                 .await
                 .map_err(|error| error.to_string())
         },

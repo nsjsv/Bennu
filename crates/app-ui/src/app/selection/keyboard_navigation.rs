@@ -9,7 +9,7 @@ use super::super::{
 };
 use crate::commands::{
     image_preview_dimensions_command, load_expanded_directory_command, open_file_command,
-    open_terminal_command,
+    open_terminal_command, open_video_from_command,
 };
 use crate::model::{
     BrowserLocation, DirectoryExpansionLoadContext, ExpandedDirectory, ExpandedDirectoryStatus,
@@ -95,7 +95,11 @@ impl FileBrowser {
             Some(_) | None if is_supported_archive_path(&path) => {
                 self.navigate_to(path, NavigationMode::RecordHistory)
             }
-            Some(_) | None => open_file_command(path, self.terminal_emulator),
+            // 打开的正是在预览的视频：预览先停下，播放器从停下的地方接着放（太靠头尾的从头放）。
+            Some(_) | None => match self.preview_engine.hand_video_to_player(&path) {
+                Some(position) => open_video_from_command(path, position, self.terminal_emulator),
+                None => open_file_command(path, self.terminal_emulator),
+            },
         }
     }
 

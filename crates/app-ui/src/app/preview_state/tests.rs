@@ -767,3 +767,30 @@ fn remote_files_are_measured_before_they_are_downloaded() {
     let panel = opened(PreviewLoadSurface::RightDockedPanel, 1024);
     assert!(panel.preview_engine.pending_document_preview.is_some());
 }
+
+/// 回车、双击打开的正是在预览的视频：预览先停下，不和播放器同时出声。
+#[test]
+fn opening_the_previewed_video_pauses_the_preview() {
+    use bennu_preview::preview::{VideoPreviewPlayback, VideoPreviewPlaybackStatus};
+
+    let path = PathBuf::from("/workspace/clip.mkv");
+    let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
+    let mut playback = VideoPreviewPlayback::ready(
+        path.clone(),
+        Some(std::time::Duration::from_secs(60)),
+        false,
+    );
+    playback.status = VideoPreviewPlaybackStatus::Playing;
+    browser.preview_engine.video_preview = Some(playback);
+
+    drop(browser.open_path(path));
+
+    assert_eq!(
+        browser
+            .preview_engine
+            .video_preview
+            .as_ref()
+            .map(|playback| playback.status),
+        Some(VideoPreviewPlaybackStatus::Paused)
+    );
+}

@@ -26,6 +26,8 @@ use crate::video_preview::{FramePlan, SeekPrecision, VideoSegment, FALLBACK_DISP
 
 /// 右侧面板没播时显示哪一帧：和缩略图一样取第 1 秒，跳过开头的黑场。
 const STILL_PICTURE_TIME: Duration = Duration::from_secs(1);
+/// 交给播放器时，离开头或结尾不到这么远就让播放器从头放：刚开始和快放完的不值得接着放。
+const HANDOFF_MARGIN: Duration = Duration::from_secs(1);
 /// 单击要等这么久没有第二下才算（第二下就是双击）。
 pub(crate) const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(300);
 
@@ -399,6 +401,19 @@ impl super::PreviewEngine {
         };
         playback.opening = VideoOpening::ShowStill;
         pause_video(playback);
+    }
+
+    /// 宿主要用别的程序打开 `path`：正在预览的就是它时先停下（不然预览和播放器两个声音），
+    /// 离开头、结尾都超过 `HANDOFF_MARGIN` 时交出停下的位置，让播放器接着放。
+    pub fn hand_video_to_player(&mut self, path: &Path) -> Option<Duration> {
+        let playback = self.video_preview_for_path_mut(path)?;
+        pause_video(playback);
+        let position = playback.position;
+        let inside = position > HANDOFF_MARGIN
+            && playback
+                .duration
+                .is_none_or(|duration| position + HANDOFF_MARGIN < duration);
+        inside.then_some(position)
     }
 
     /// 会话从侧边面板交给窗口：窗口一打开就播（和加载时一样），面板里已经在放的接着放；

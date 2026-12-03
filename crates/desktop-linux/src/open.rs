@@ -259,7 +259,7 @@ async fn terminal_default_desktop_id(path: &Path) -> Option<String> {
     desktop_entry_requires_terminal(&desktop_entry).then_some(desktop_id)
 }
 
-async fn query_file_mime_type(path: &Path) -> Option<String> {
+pub(crate) async fn query_file_mime_type(path: &Path) -> Option<String> {
     let output = Command::new(XDG_MIME)
         .arg("query")
         .arg("filetype")
@@ -270,7 +270,7 @@ async fn query_file_mime_type(path: &Path) -> Option<String> {
     successful_command_output(output)
 }
 
-async fn query_default_desktop_id(mime_type: &str) -> Option<String> {
+pub(crate) async fn query_default_desktop_id(mime_type: &str) -> Option<String> {
     let output = Command::new(XDG_MIME)
         .arg("query")
         .arg("default")

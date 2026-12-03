@@ -24,6 +24,7 @@ mod storage_changes;
 mod storage_device_visibility;
 pub mod storage_devices;
 mod system_appearance;
+mod video_handoff;
 pub mod wayland_dnd;
 pub mod x11_dnd;
 
@@ -96,6 +97,7 @@ pub use storage_devices::{
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
 pub use system_appearance::portal_prefers_dark_changes;
+pub use video_handoff::open_video_from;
 pub use wayland_dnd::{
     spawn_wayland_file_dnd, WaylandDndCommandError, WaylandDndController, WaylandDndDropOrigin,
     WaylandDndDropPosition, WaylandDndError, WaylandDndEvent, WaylandDndFileDrop,

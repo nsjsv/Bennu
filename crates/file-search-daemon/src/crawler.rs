@@ -500,8 +500,6 @@ fn directory_listing_row(path: &Path, metadata: &std::fs::Metadata) -> IndexedFi
         },
         content: None,
         extraction_status: ExtractionStatus::Unsupported,
-        device: signature.device,
-        inode: signature.inode,
         mtime_ns: signature.mtime_ns,
         ctime_ns: signature.ctime_ns,
         tags: indexed_tags(path),
@@ -550,8 +548,6 @@ fn materialize_indexed_file(
         },
         content: stage3_content_outcome.content,
         extraction_status: stage3_content_outcome.extraction_status,
-        device: stage1_visible_fields.signature.device,
-        inode: stage1_visible_fields.signature.inode,
         mtime_ns: stage1_visible_fields.signature.mtime_ns,
         ctime_ns: stage1_visible_fields.signature.ctime_ns,
         tags: stage2_metadata_shape.tags,
@@ -579,8 +575,6 @@ fn materialize_inaccessible_file(
         },
         content: None,
         extraction_status: ExtractionStatus::ReadFailed { message },
-        device: stage1_visible_fields.signature.device,
-        inode: stage1_visible_fields.signature.inode,
         mtime_ns: stage1_visible_fields.signature.mtime_ns,
         ctime_ns: stage1_visible_fields.signature.ctime_ns,
         tags: stage2_metadata_shape.tags,
@@ -627,8 +621,6 @@ async fn read_file_head(path: &Path, wanted: u64) -> std::io::Result<Vec<u8>> {
 
 fn observed_file_signature(metadata: &std::fs::Metadata) -> FileSignature {
     FileSignature {
-        device: Some(metadata.dev()),
-        inode: Some(metadata.ino()),
         mtime_ns: Some(metadata_mtime_ns(metadata)),
         ctime_ns: Some(metadata_ctime_ns(metadata)),
         size: metadata.len(),
@@ -747,8 +739,6 @@ impl PendingClassificationBatch {
 
 fn directory_signature(metadata: &std::fs::Metadata) -> DirectorySignature {
     DirectorySignature {
-        device: metadata.dev(),
-        inode: metadata.ino(),
         mtime_ns: metadata_mtime_ns(metadata),
         ctime_ns: metadata_ctime_ns(metadata),
     }
@@ -801,3 +791,7 @@ mod content_type_tests;
 #[cfg(test)]
 #[path = "crawler/tag_tests.rs"]
 mod tag_tests;
+
+#[cfg(test)]
+#[path = "crawler/signature_tests.rs"]
+mod signature_tests;

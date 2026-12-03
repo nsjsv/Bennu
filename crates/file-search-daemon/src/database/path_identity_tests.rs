@@ -29,8 +29,6 @@ fn indexed_file(path: PathBuf, content: &str) -> IndexedFile {
         },
         content: Some(content.to_owned()),
         extraction_status: ExtractionStatus::Indexed,
-        device: Some(1),
-        inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
         tags: Vec::new(),
@@ -52,15 +50,13 @@ fn non_utf8_paths_with_the_same_lossy_text_keep_independent_identity() {
     database
         .upsert_file(&indexed_file(second_path.clone(), "shared needle"))
         .unwrap();
-    for (root, inode) in [(&first_root, 10), (&second_root, 11)] {
+    for root in [&first_root, &second_root] {
         database
             .upsert_directory_snapshot(&DirectorySnapshot {
                 path: root.clone(),
                 parent_path: PathBuf::from("/tmp"),
                 root_path: root.clone(),
                 signature: DirectorySignature {
-                    device: 1,
-                    inode,
                     mtime_ns: 1,
                     ctime_ns: 1,
                 },
@@ -134,7 +130,7 @@ fn recursive_non_utf8_scope_uses_raw_component_boundaries() {
     let nested_directory = scope.join("nested");
     let prefix_directory = prefix_sibling.parent().unwrap().to_path_buf();
     let lossy_directory = lossy_sibling.parent().unwrap().to_path_buf();
-    for (index, (path, parent_path, root_path)) in [
+    for (path, parent_path, root_path) in [
         (scope.clone(), PathBuf::from("/tmp"), scope.clone()),
         (nested_directory.clone(), scope.clone(), scope.clone()),
         (
@@ -147,18 +143,13 @@ fn recursive_non_utf8_scope_uses_raw_component_boundaries() {
             PathBuf::from("/tmp"),
             lossy_directory,
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
         database
             .upsert_directory_snapshot(&DirectorySnapshot {
                 path,
                 parent_path,
                 root_path,
                 signature: DirectorySignature {
-                    device: 1,
-                    inode: index as u64 + 1,
                     mtime_ns: 1,
                     ctime_ns: 1,
                 },

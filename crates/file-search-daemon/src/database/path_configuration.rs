@@ -8,11 +8,26 @@ use crate::{SearchPathDecision, SearchPathPolicy, VersionedSearchPathPreferences
 
 use super::{recursive_storage_range, SearchDatabase};
 
+/// 搜索位置所在的挂载点。库里只存挂载点：设备号是内核挂载时分配的，btrfs 子卷、tmpfs
+/// 的号每次开机都变，跨开机拿来比会把没换过的盘当成换了，整个位置被藏起来再全部重查。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchRootMount {
     pub(crate) root_path: PathBuf,
     pub(crate) mount_point: PathBuf,
-    pub(crate) device: u64,
+    /// 本次运行里观测到的设备号：同一挂载点换了盘、中间那次卸载没被看到时靠它认出来。
+    /// 从库里读出的记录本次运行还没观测过，是 None。
+    pub(crate) device: Option<u64>,
+}
+
+impl SearchRootMount {
+    /// `observed` 和这条记录是同一个挂载：挂载点相同，本次运行里看到过的设备号也没变。
+    pub(crate) fn same_mount(&self, observed: &Self) -> bool {
+        self.mount_point == observed.mount_point
+            && self
+                .device
+                .zip(observed.device)
+                .is_none_or(|(expected, seen)| expected == seen)
+    }
 }
 
 impl SearchDatabase {
@@ -56,27 +71,17 @@ impl SearchDatabase {
 
     pub(crate) fn read_search_root_mounts(&self) -> SearchResult<Vec<SearchRootMount>> {
         let mut statement = self.connection.prepare(
-            "SELECT root_path, mount_point, device
+            "SELECT root_path, mount_point
              FROM search_root_mounts ORDER BY root_path",
         )?;
         let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, Vec<u8>>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (root_path, mount_point, device) = row?;
             Ok(SearchRootMount {
-                root_path: path_from_storage(root_path),
-                mount_point: path_from_storage(mount_point),
-                device: u64::try_from(device).map_err(|_| SearchError::InvalidDatabaseSchema {
-                    message: format!("negative root mount device identity: {device}"),
-                })?,
+                root_path: path_from_storage(row.get::<_, Vec<u8>>(0)?),
+                mount_point: path_from_storage(row.get::<_, Vec<u8>>(1)?),
+                device: None,
             })
-        })
-        .collect()
+        })?;
+        rows.map(|row| row.map_err(Into::into)).collect()
     }
 
     pub(crate) fn apply_search_path_transition(
@@ -142,15 +147,12 @@ fn replace_search_root_mounts(
     mounts: &[SearchRootMount],
 ) -> SearchResult<()> {
     transaction.execute("DELETE FROM search_root_mounts", [])?;
-    let mut statement = transaction.prepare(
-        "INSERT INTO search_root_mounts(root_path, mount_point, device)
-         VALUES (?1, ?2, ?3)",
-    )?;
+    let mut statement = transaction
+        .prepare("INSERT INTO search_root_mounts(root_path, mount_point) VALUES (?1, ?2)")?;
     for mount in mounts {
         statement.execute(params![
             storage_bytes(&mount.root_path),
             storage_bytes(&mount.mount_point),
-            revision_to_i64(mount.device)?,
         ])?;
     }
     Ok(())
@@ -430,7 +432,7 @@ mod tests {
                 &[SearchRootMount {
                     root_path: PathBuf::from("/home"),
                     mount_point: PathBuf::from("/"),
-                    device: 1,
+                    device: None,
                 }],
                 &[],
                 &[PathBuf::from("/home/private")],
@@ -516,9 +518,8 @@ mod tests {
             database
                 .connection
                 .execute(
-                    "INSERT INTO directory_snapshots(
-                         path, parent_path, root_path, device, inode, mtime_ns, ctime_ns
-                     ) VALUES (?1, ?2, ?3, 1, 1, 1, 1)",
+                    "INSERT INTO directory_snapshots(path, parent_path, root_path, mtime_ns, ctime_ns)
+                     VALUES (?1, ?2, ?3, 1, 1)",
                     params![
                         storage_bytes(directory_path),
                         storage_bytes(directory_path.parent().unwrap()),
@@ -545,7 +546,7 @@ mod tests {
                 &[SearchRootMount {
                     root_path: PathBuf::from("/home"),
                     mount_point: PathBuf::from("/"),
-                    device: 1,
+                    device: None,
                 }],
                 &[],
                 &[PathBuf::from("/home/private")],
@@ -607,12 +608,12 @@ mod tests {
             SearchRootMount {
                 root_path: PathBuf::from("/new"),
                 mount_point: PathBuf::from("/"),
-                device: 2,
+                device: None,
             },
             SearchRootMount {
                 root_path: PathBuf::from("/new"),
                 mount_point: PathBuf::from("/"),
-                device: 2,
+                device: None,
             },
         ];
         assert!(database

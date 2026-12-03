@@ -69,8 +69,6 @@ fn indexed(fixture: &Fixture<'_>) -> IndexedFile {
         },
         content: Some(fixture.content.to_owned()),
         extraction_status: ExtractionStatus::Indexed,
-        device: Some(1),
-        inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
         tags: Vec::new(),

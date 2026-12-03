@@ -1125,8 +1125,6 @@ fn indexed_file(path: &str, display_name: &str, content: &str) -> IndexedFile {
         },
         content: Some(content.to_owned()),
         extraction_status: ExtractionStatus::Indexed,
-        device: Some(1),
-        inode: Some(1),
         mtime_ns: Some(1),
         ctime_ns: Some(1),
         tags: Vec::new(),
@@ -1164,7 +1162,6 @@ fn stage_state_round_trips_separately_from_content_status() {
 fn inaccessible_content_stays_retained_hidden_and_retryable_until_recovery() {
     let database = SearchDatabase::in_memory().unwrap();
     let mut file = indexed_file("/tmp/private.txt", "private.txt", "old needle");
-    file.inode = Some(42);
     file.mtime_ns = Some(99);
     database.upsert_file(&file).unwrap();
 
@@ -1204,8 +1201,6 @@ fn inaccessible_content_stays_retained_hidden_and_retryable_until_recovery() {
         .classify_observed_files(&[ObservedFile {
             path: file.path.clone(),
             signature: FileSignature {
-                device: Some(1),
-                inode: Some(42),
                 mtime_ns: Some(99),
                 ctime_ns: Some(99),
                 size: file.size,
@@ -1222,8 +1217,6 @@ fn inaccessible_content_stays_retained_hidden_and_retryable_until_recovery() {
     );
     assert!(!inaccessible_entry.allows_signature_skip(
         FileSignature {
-            device: Some(1),
-            inode: Some(42),
             mtime_ns: Some(99),
             ctime_ns: Some(99),
             size: file.size,
@@ -1244,8 +1237,6 @@ fn inaccessible_content_stays_retained_hidden_and_retryable_until_recovery() {
         .classify_observed_files(&[ObservedFile {
             path: file.path,
             signature: FileSignature {
-                device: Some(1),
-                inode: Some(42),
                 mtime_ns: Some(99),
                 ctime_ns: Some(99),
                 size: file.size,
@@ -1491,7 +1482,8 @@ fn migration_backfills_stage_state_for_legacy_rows() {
         .unwrap();
     assert_eq!(migrated_path_type, "blob");
     assert!(database.column_exists("files", "scan_generation").unwrap());
-    assert!(database.column_exists("files", "device").unwrap());
+    assert!(!database.column_exists("files", "device").unwrap());
+    assert!(!database.column_exists("files", "inode").unwrap());
     let legacy_scan_tables: i64 = database
         .connection
         .query_row(
@@ -1569,8 +1561,6 @@ fn fts_rowid_migration_keeps_fts_rows_on_the_files_row_identity() {
 fn signatures_round_trip_and_detect_changes() {
     let database = SearchDatabase::in_memory().unwrap();
     let mut file = indexed_file("/tmp/a.txt", "a.txt", "body");
-    file.device = Some(7);
-    file.inode = Some(42);
     file.mtime_ns = Some(1_000);
     file.ctime_ns = Some(1_000);
     database.upsert_file(&file).unwrap();
@@ -1580,8 +1570,6 @@ fn signatures_round_trip_and_detect_changes() {
         .classify_observed_files(&[ObservedFile {
             path: file.path.clone(),
             signature: FileSignature {
-                device: Some(7),
-                inode: Some(42),
                 mtime_ns: Some(1_000),
                 ctime_ns: Some(1_000),
                 size: file.size,
@@ -1604,8 +1592,6 @@ fn signatures_round_trip_and_detect_changes() {
 
     assert!(stored.allows_signature_skip(
         FileSignature {
-            device: Some(7),
-            inode: Some(42),
             mtime_ns: Some(1_000),
             ctime_ns: Some(1_000),
             size: file.size,
@@ -1614,8 +1600,6 @@ fn signatures_round_trip_and_detect_changes() {
     ));
     assert!(!stored.allows_signature_skip(
         FileSignature {
-            device: Some(7),
-            inode: Some(42),
             mtime_ns: Some(2_000),
             ctime_ns: Some(1_000),
             size: file.size,
@@ -1624,8 +1608,6 @@ fn signatures_round_trip_and_detect_changes() {
     ));
     assert!(!stored.allows_signature_skip(
         FileSignature {
-            device: Some(7),
-            inode: Some(42),
             mtime_ns: Some(1_000),
             ctime_ns: Some(2_000),
             size: file.size,
@@ -1634,18 +1616,14 @@ fn signatures_round_trip_and_detect_changes() {
     ));
     assert!(!stored.allows_signature_skip(
         FileSignature {
-            device: Some(8),
-            inode: Some(42),
             mtime_ns: Some(1_000),
             ctime_ns: Some(1_000),
-            size: file.size,
+            size: file.size + 1,
         },
         &NameType::Known("text/plain".to_owned()),
     ));
     assert!(!stored.allows_signature_skip(
         FileSignature {
-            device: Some(7),
-            inode: Some(42),
             mtime_ns: Some(1_000),
             ctime_ns: Some(1_000),
             size: file.size,
@@ -1655,16 +1633,20 @@ fn signatures_round_trip_and_detect_changes() {
     // 名字定不下类型时类型来自内容，签名没变就可以跳过。
     assert!(stored.allows_signature_skip(
         FileSignature {
-            device: Some(7),
-            inode: Some(42),
             mtime_ns: Some(1_000),
             ctime_ns: Some(1_000),
             size: file.size,
         },
         &NameType::Unknown,
     ));
-    assert_eq!(signature.device, Some(7));
-    assert_eq!(signature.inode, Some(42));
+    assert_eq!(
+        signature,
+        FileSignature {
+            mtime_ns: Some(1_000),
+            ctime_ns: Some(1_000),
+            size: file.size,
+        }
+    );
 }
 
 #[test]
@@ -1677,15 +1659,13 @@ fn recursive_root_pages_return_each_exact_path_once() {
     database
         .upsert_file(&indexed_file("/child.txt", "child.txt", "child"))
         .unwrap();
-    for (path, parent_path, inode) in [("/", "/", 10), ("/child", "/", 11)] {
+    for (path, parent_path) in [("/", "/"), ("/child", "/")] {
         database
             .upsert_directory_snapshot(&DirectorySnapshot {
                 path: Path::new(path).to_path_buf(),
                 parent_path: Path::new(parent_path).to_path_buf(),
                 root_path: Path::new("/").to_path_buf(),
                 signature: DirectorySignature {
-                    device: 1,
-                    inode,
                     mtime_ns: 20,
                     ctime_ns: 30,
                 },
@@ -1743,8 +1723,6 @@ fn directory_snapshots_page_stably_and_local_delete_cleans_all_rows() {
             parent_path: Path::new("/tmp").to_path_buf(),
             root_path: Path::new("/tmp/root").to_path_buf(),
             signature: DirectorySignature {
-                device: 1,
-                inode: 10,
                 mtime_ns: 20,
                 ctime_ns: 30,
             },
@@ -1757,8 +1735,6 @@ fn directory_snapshots_page_stably_and_local_delete_cleans_all_rows() {
             parent_path: Path::new("/tmp/root").to_path_buf(),
             root_path: Path::new("/tmp/root").to_path_buf(),
             signature: DirectorySignature {
-                device: 1,
-                inode: 11,
                 mtime_ns: 21,
                 ctime_ns: 31,
             },
@@ -1803,18 +1779,13 @@ fn known_file_pages_skip_inaccessible_directories_without_hiding_retryable_files
             ))
             .unwrap();
     }
-    for (path, parent_path, inode) in [
-        ("/tmp/root", "/tmp", 10),
-        ("/tmp/root/private", "/tmp/root", 11),
-    ] {
+    for (path, parent_path) in [("/tmp/root", "/tmp"), ("/tmp/root/private", "/tmp/root")] {
         database
             .upsert_directory_snapshot(&DirectorySnapshot {
                 path: Path::new(path).to_path_buf(),
                 parent_path: Path::new(parent_path).to_path_buf(),
                 root_path: Path::new("/tmp/root").to_path_buf(),
                 signature: DirectorySignature {
-                    device: 1,
-                    inode,
                     mtime_ns: 20,
                     ctime_ns: 30,
                 },
@@ -1875,8 +1846,6 @@ fn classification_rejects_batches_above_the_fixed_capacity() {
         .map(|index| ObservedFile {
             path: Path::new("/tmp").join(format!("file-{index}.txt")),
             signature: FileSignature {
-                device: Some(1),
-                inode: Some(index as u64),
                 mtime_ns: Some(index as i64),
                 ctime_ns: Some(index as i64),
                 size: 0,

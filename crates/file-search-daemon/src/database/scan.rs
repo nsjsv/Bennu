@@ -24,8 +24,6 @@ const CLASSIFICATION_FIXED_BYTES_PER_ENTRY: usize = 96;
 const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                 SELECT
                     f.path,
-                    f.device,
-                    f.inode,
                     f.mtime_ns,
                     f.ctime_ns,
                     f.size,
@@ -50,8 +48,6 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                 UNION ALL
                 SELECT
                     f.path,
-                    f.device,
-                    f.inode,
                     f.mtime_ns,
                     f.ctime_ns,
                     f.size,
@@ -81,7 +77,7 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
 
 const DIRECTORY_SNAPSHOTS_PAGE_SQL: &str = "SELECT * FROM (
                 SELECT
-                    path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
+                    path, parent_path, root_path, mtime_ns, ctime_ns,
                     observation_state, (SELECT f.tags IS NOT NULL FROM files AS f
                                         WHERE f.path = directory_snapshots.path)
                 FROM directory_snapshots
@@ -89,7 +85,7 @@ const DIRECTORY_SNAPSHOTS_PAGE_SQL: &str = "SELECT * FROM (
                   AND path = ?1
                 UNION ALL
                 SELECT
-                    path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
+                    path, parent_path, root_path, mtime_ns, ctime_ns,
                     observation_state, (SELECT f.tags IS NOT NULL FROM files AS f
                                         WHERE f.path = directory_snapshots.path)
                 FROM directory_snapshots
@@ -143,8 +139,6 @@ impl SearchDatabase {
         validate_classification_batch(observed_files)?;
         let mut statement = self.connection.prepare_cached(
             "SELECT
-                f.device,
-                f.inode,
                 f.mtime_ns,
                 f.ctime_ns,
                 f.size,
@@ -229,7 +223,7 @@ impl SearchDatabase {
             |row| {
                 Ok(KnownDirectory {
                     snapshot: read_directory_snapshot_row(row)?,
-                    listing_row_current: row.get::<_, Option<bool>>(8)?.unwrap_or(false),
+                    listing_row_current: row.get::<_, Option<bool>>(6)?.unwrap_or(false),
                 })
             },
         )?;
@@ -310,7 +304,7 @@ impl SearchDatabase {
     ) -> SearchResult<Option<DirectorySnapshot>> {
         self.connection
             .query_row(
-                "SELECT path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
+                "SELECT path, parent_path, root_path, mtime_ns, ctime_ns,
                         observation_state
                  FROM directory_snapshots
                  WHERE path = ?1",
@@ -327,15 +321,12 @@ impl SearchDatabase {
     ) -> SearchResult<()> {
         self.connection.execute(
             "INSERT INTO directory_snapshots (
-                path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
-                observation_state
+                path, parent_path, root_path, mtime_ns, ctime_ns, observation_state
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(path) DO UPDATE SET
                 parent_path = excluded.parent_path,
                 root_path = excluded.root_path,
-                device = excluded.device,
-                inode = excluded.inode,
                 mtime_ns = excluded.mtime_ns,
                 ctime_ns = excluded.ctime_ns,
                 observation_state = excluded.observation_state",
@@ -343,8 +334,6 @@ impl SearchDatabase {
                 path_to_storage(&snapshot.path),
                 path_to_storage(&snapshot.parent_path),
                 path_to_storage(&snapshot.root_path),
-                snapshot.signature.device as i64,
-                snapshot.signature.inode as i64,
                 snapshot.signature.mtime_ns,
                 snapshot.signature.ctime_ns,
                 snapshot.observation_state.as_storage_value(),
@@ -520,8 +509,6 @@ fn read_known_entry(
 }
 
 struct StoredKnownEntryFields {
-    device: Option<i64>,
-    inode: Option<i64>,
     mtime_ns: Option<i64>,
     ctime_ns: Option<i64>,
     size: i64,
@@ -536,17 +523,15 @@ struct StoredKnownEntryFields {
 impl StoredKnownEntryFields {
     fn read(row: &rusqlite::Row<'_>, first_column: usize) -> rusqlite::Result<Self> {
         Ok(Self {
-            device: row.get(first_column)?,
-            inode: row.get(first_column + 1)?,
-            mtime_ns: row.get(first_column + 2)?,
-            ctime_ns: row.get(first_column + 3)?,
-            size: row.get(first_column + 4)?,
-            mime_type: row.get(first_column + 5)?,
-            metadata_stage_state: row.get(first_column + 6)?,
-            content_stage_state: row.get(first_column + 7)?,
-            observation_state: row.get(first_column + 8)?,
-            content_cooldown_until_ms: row.get(first_column + 9)?,
-            tags_read: row.get(first_column + 10)?,
+            mtime_ns: row.get(first_column)?,
+            ctime_ns: row.get(first_column + 1)?,
+            size: row.get(first_column + 2)?,
+            mime_type: row.get(first_column + 3)?,
+            metadata_stage_state: row.get(first_column + 4)?,
+            content_stage_state: row.get(first_column + 5)?,
+            observation_state: row.get(first_column + 6)?,
+            content_cooldown_until_ms: row.get(first_column + 7)?,
+            tags_read: row.get(first_column + 8)?,
         })
     }
 
@@ -560,8 +545,6 @@ impl StoredKnownEntryFields {
         };
         Ok(KnownEntryState {
             signature: FileSignature {
-                device: self.device.map(|value| value as u64),
-                inode: self.inode.map(|value| value as u64),
                 mtime_ns: self.mtime_ns,
                 ctime_ns: self.ctime_ns,
                 size: self.size.max(0) as u64,
@@ -576,13 +559,13 @@ impl StoredKnownEntryFields {
 }
 
 fn read_directory_snapshot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirectorySnapshot> {
-    let observation_state = row.get::<_, String>(7)?;
+    let observation_state = row.get::<_, String>(5)?;
     let observation_state = match observation_state.as_str() {
         "observable" => EntryObservationState::Observable,
         "inaccessible" => EntryObservationState::Inaccessible,
         _ => {
             return Err(rusqlite::Error::FromSqlConversionFailure(
-                7,
+                5,
                 rusqlite::types::Type::Text,
                 Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -596,10 +579,8 @@ fn read_directory_snapshot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Dire
         parent_path: path_from_storage_bytes(row.get::<_, Vec<u8>>(1)?),
         root_path: path_from_storage_bytes(row.get::<_, Vec<u8>>(2)?),
         signature: DirectorySignature {
-            device: row.get::<_, i64>(3)? as u64,
-            inode: row.get::<_, i64>(4)? as u64,
-            mtime_ns: row.get(5)?,
-            ctime_ns: row.get(6)?,
+            mtime_ns: row.get(3)?,
+            ctime_ns: row.get(4)?,
         },
         observation_state,
     })
@@ -708,8 +689,6 @@ mod tests {
             },
             content: None,
             extraction_status: crate::extractor::ExtractionStatus::Indexed,
-            device: Some(1),
-            inode: Some(1),
             mtime_ns: Some(1),
             ctime_ns: Some(1),
             tags: Vec::new(),
@@ -722,8 +701,6 @@ mod tests {
             parent_path: Path::new(path).parent().unwrap().to_path_buf(),
             root_path: PathBuf::from("/p"),
             signature: DirectorySignature {
-                device: 1,
-                inode: 2,
                 mtime_ns: 3,
                 ctime_ns: 4,
             },

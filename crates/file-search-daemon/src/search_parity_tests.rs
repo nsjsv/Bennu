@@ -61,8 +61,6 @@ fn index_directory(database: &SearchDatabase, directory: &Path) {
                 },
                 content: None,
                 extraction_status: ExtractionStatus::Unsupported,
-                device: None,
-                inode: None,
                 mtime_ns: None,
                 ctime_ns: None,
                 tags: Vec::new(),

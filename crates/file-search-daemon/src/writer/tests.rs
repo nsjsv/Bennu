@@ -66,7 +66,7 @@ fn every_failed_write_reaches_its_own_caller() {
         .unwrap();
 
     assert!(writer
-        .upsert(sample_file(&dir.path().join("first.txt"), 1, 1))
+        .upsert(sample_file(&dir.path().join("first.txt"), 1))
         .is_err());
     assert!(writer.delete_scope(dir.path().join("second.txt")).is_err());
 
@@ -80,13 +80,13 @@ fn every_failed_write_reaches_its_own_caller() {
         .unwrap()
         .is_none());
     writer
-        .upsert(sample_file(&dir.path().join("third.txt"), 3, 3))
+        .upsert(sample_file(&dir.path().join("third.txt"), 3))
         .unwrap();
     assert_eq!(writer.count().unwrap(), 1);
     writer.shutdown().unwrap();
 }
 
-fn sample_file(path: &Path, inode: u64, mtime_ns: i64) -> IndexedFile {
+fn sample_file(path: &Path, mtime_ns: i64) -> IndexedFile {
     IndexedFile {
         path: path.to_path_buf(),
         parent_path: path.parent().unwrap().to_path_buf(),
@@ -103,8 +103,6 @@ fn sample_file(path: &Path, inode: u64, mtime_ns: i64) -> IndexedFile {
         },
         content: Some("needle".to_owned()),
         extraction_status: ExtractionStatus::Indexed,
-        device: Some(1),
-        inode: Some(inode),
         mtime_ns: Some(mtime_ns),
         ctime_ns: Some(mtime_ns),
         tags: Vec::new(),
@@ -120,7 +118,7 @@ fn writes_are_visible_to_a_concurrent_reader_without_locking() {
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
     let reader = SearchDatabase::open_read_only(&db_path).unwrap();
 
-    writer.upsert(sample_file(&file_path, 10, 20)).unwrap();
+    writer.upsert(sample_file(&file_path, 20)).unwrap();
     writer.commit_pending().unwrap();
 
     // 写库线程还活着、仍持有写连接时，只读连接就能看到已提交的写入。
@@ -138,14 +136,12 @@ fn signatures_round_trip_through_the_writer() {
     let file_path = dir.path().join("note.txt");
 
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
-    writer.upsert(sample_file(&file_path, 42, 99)).unwrap();
+    writer.upsert(sample_file(&file_path, 99)).unwrap();
 
     let stored = writer
         .classify_observed(vec![ObservedFile {
             path: file_path.clone(),
             signature: crate::database::FileSignature {
-                device: Some(1),
-                inode: Some(42),
                 mtime_ns: Some(99),
                 ctime_ns: Some(99),
                 size: 6,
@@ -164,7 +160,6 @@ fn signatures_round_trip_through_the_writer() {
         }
     );
     let stored_signature = stored.signature;
-    assert_eq!(stored_signature.inode, Some(42));
     assert_eq!(stored_signature.mtime_ns, Some(99));
     assert_eq!(writer.count().unwrap(), 1);
 }
@@ -176,7 +171,7 @@ fn skipped_stage_state_round_trips_through_the_writer() {
     let file_path = dir.path().join("too-large.txt");
 
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
-    let mut file = sample_file(&file_path, 42, 99);
+    let mut file = sample_file(&file_path, 99);
     file.display_name = "too-large.txt".to_owned();
     file.content = None;
     file.extraction_status = ExtractionStatus::TooLarge;
@@ -190,8 +185,6 @@ fn skipped_stage_state_round_trips_through_the_writer() {
         .classify_observed(vec![ObservedFile {
             path: file_path,
             signature: crate::database::FileSignature {
-                device: Some(1),
-                inode: Some(42),
                 mtime_ns: Some(99),
                 ctime_ns: Some(99),
                 size: 6,
@@ -219,8 +212,8 @@ fn local_delete_only_removes_its_target() {
     let gone = dir.path().join("gone.txt");
 
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
-    writer.upsert(sample_file(&kept, 1, 1)).unwrap();
-    writer.upsert(sample_file(&gone, 2, 2)).unwrap();
+    writer.upsert(sample_file(&kept, 1)).unwrap();
+    writer.upsert(sample_file(&gone, 2)).unwrap();
 
     writer.delete_scope(gone).unwrap();
     writer.commit_pending().unwrap();
@@ -241,7 +234,7 @@ fn shutdown_drains_queued_writes_before_stopping_writer() {
     let file_path = dir.path().join("note.txt");
 
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
-    writer.upsert(sample_file(&file_path, 7, 11)).unwrap();
+    writer.upsert(sample_file(&file_path, 11)).unwrap();
     writer.shutdown().unwrap();
 
     let reader = SearchDatabase::open_read_only(&db_path).unwrap();
@@ -265,7 +258,7 @@ fn write_failure_after_cancellation_goes_to_its_caller_and_not_to_shutdown() {
 
     writer.cancel_index_maintenance();
     assert!(writer
-        .upsert(sample_file(&dir.path().join("note.txt"), 1, 1))
+        .upsert(sample_file(&dir.path().join("note.txt"), 1))
         .is_err());
 
     writer.shutdown().unwrap();
@@ -306,7 +299,7 @@ fn oversized_file_command_is_rejected_before_writer_handoff() {
     let database_path = directory.path().join("search.sqlite");
     let file_path = directory.path().join("oversized.txt");
     let writer = IndexWriter::spawn(SearchDatabase::open(&database_path).unwrap());
-    let mut file = sample_file(&file_path, 1, 1);
+    let mut file = sample_file(&file_path, 1);
     file.content = Some("x".repeat(MAX_WRITER_FILE_PAYLOAD_BYTES));
 
     assert!(matches!(
@@ -327,7 +320,7 @@ fn file_batch_commits_many_metadata_rows_with_one_handoff() {
     let mutations = (0..crate::database::MAX_CLASSIFICATION_BATCH_ENTRIES)
         .map(|index| {
             let path = directory.path().join(format!("file-{index}.bin"));
-            let mut file = sample_file(&path, index as u64, index as i64);
+            let mut file = sample_file(&path, index as i64);
             file.content = None;
             file.extraction_status = ExtractionStatus::Unsupported;
             file.stage_state.content = EntryStageProgress::Skipped;
@@ -348,7 +341,7 @@ fn file_batch_rejects_combined_payload_above_the_fixed_budget() {
     let mutations = (0..2)
         .map(|index| {
             let path = directory.path().join(format!("large-{index}.txt"));
-            let mut file = sample_file(&path, index, index as i64);
+            let mut file = sample_file(&path, index as i64);
             file.content = Some("x".repeat(1_300_000));
             ScanFileMutation::Observable(file)
         })
@@ -395,7 +388,7 @@ fn an_open_batch_is_read_by_the_writer_but_not_by_other_connections() {
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
 
     writer
-        .upsert(sample_file(&dir.path().join("note.txt"), 1, 1))
+        .upsert(sample_file(&dir.path().join("note.txt"), 1))
         .unwrap();
 
     // 维护工作的读命令走写库连接，必须看到自己还没提交的写入。
@@ -414,13 +407,13 @@ fn a_failed_write_only_undoes_itself_within_its_batch() {
     let writer = IndexWriter::spawn(database);
 
     writer
-        .upsert(sample_file(&dir.path().join("before.txt"), 1, 1))
+        .upsert(sample_file(&dir.path().join("before.txt"), 1))
         .unwrap();
     assert!(writer
-        .upsert(sample_file(&dir.path().join("rejected.txt"), 2, 2))
+        .upsert(sample_file(&dir.path().join("rejected.txt"), 2))
         .is_err());
     writer
-        .upsert(sample_file(&dir.path().join("after.txt"), 3, 3))
+        .upsert(sample_file(&dir.path().join("after.txt"), 3))
         .unwrap();
     writer.commit_pending().unwrap();
 
@@ -437,13 +430,13 @@ fn a_batch_rolled_back_by_sqlite_is_forgotten_by_the_writer() {
     let writer = IndexWriter::spawn(database);
 
     writer
-        .upsert(sample_file(&dir.path().join("lost.txt"), 1, 1))
+        .upsert(sample_file(&dir.path().join("lost.txt"), 1))
         .unwrap();
     assert!(writer
-        .upsert(sample_file(&dir.path().join("rolled-back.txt"), 2, 2))
+        .upsert(sample_file(&dir.path().join("rolled-back.txt"), 2))
         .is_err());
     writer
-        .upsert(sample_file(&dir.path().join("next.txt"), 3, 3))
+        .upsert(sample_file(&dir.path().join("next.txt"), 3))
         .unwrap();
     writer.commit_pending().unwrap();
 
@@ -457,7 +450,7 @@ fn an_open_batch_commits_by_itself_once_it_is_old_enough() {
     let writer = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
 
     writer
-        .upsert(sample_file(&dir.path().join("note.txt"), 1, 1))
+        .upsert(sample_file(&dir.path().join("note.txt"), 1))
         .unwrap();
 
     let deadline = Instant::now() + WRITE_BATCH_MAX_AGE * 5;
@@ -477,13 +470,8 @@ fn a_batch_commits_as_soon_as_it_holds_enough_changes() {
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
     let mut batch = WriteBatch::new(tokio::sync::watch::channel(KnownTags::from(Vec::new())).0);
-    let file = |index: u64| {
-        sample_file(
-            &dir.path().join(format!("file-{index}.txt")),
-            index,
-            index as i64,
-        )
-    };
+    let file =
+        |index: u64| sample_file(&dir.path().join(format!("file-{index}.txt")), index as i64);
 
     batch
         .write(&database, &maintenance_cancelled, |database| {
@@ -516,7 +504,7 @@ fn a_timed_commit_failure_reaches_the_next_write_exactly_once() {
     batch.undelivered_commit_failure = Some(SearchError::WorkerFailed("timed commit".to_owned()));
 
     let outcome = batch.write(&database, &maintenance_cancelled, |database| {
-        database.upsert_file(&sample_file(&dir.path().join("note.txt"), 1, 1))
+        database.upsert_file(&sample_file(&dir.path().join("note.txt"), 1))
     });
 
     assert!(

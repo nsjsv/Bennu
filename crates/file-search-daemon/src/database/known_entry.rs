@@ -33,30 +33,28 @@ impl EntryObservationState {
 }
 
 /// 已入库文件的持久化签名，用于增量扫描判断是否需要重新索引。
+///
+/// 不含设备号和 inode：btrfs 子卷、tmpfs 的设备号每次开机重新分配，FAT/exFAT 的 inode
+/// 每次挂载重新编号，存下来跨开机比会把没动过的文件全当成改过。文件被换掉、改内容、
+/// 改权限时内核都会刷新 ctime，用户态改不回去，所以 ctime 已经认得出换了文件。大小留着：
+/// FAT/exFAT 没有真的 ctime（读盘时等于 2 秒精度的 mtime），它是那里唯一的额外保险。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileSignature {
-    pub device: Option<u64>,
-    pub inode: Option<u64>,
     pub mtime_ns: Option<i64>,
     pub ctime_ns: Option<i64>,
     pub size: u64,
 }
 
 impl FileSignature {
-    /// device、inode、mtime 或 ctime 缺失时无法证明内容和访问权限未变，必须重新索引。
+    /// mtime 或 ctime 缺失时无法证明内容和访问权限未变，必须重新索引。
     pub(crate) fn matches(self, observed: Self) -> bool {
-        self.device.is_some()
-            && self.inode.is_some()
-            && self.mtime_ns.is_some()
-            && self.ctime_ns.is_some()
-            && self == observed
+        self.mtime_ns.is_some() && self.ctime_ns.is_some() && self == observed
     }
 }
 
+/// 目录签名，和文件签名一样不含设备号和 inode。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DirectorySignature {
-    pub device: u64,
-    pub inode: u64,
     pub mtime_ns: i64,
     pub ctime_ns: i64,
 }
@@ -110,7 +108,7 @@ impl KnownEntryState {
             && self.signature.matches(observed)
     }
 
-    /// 内容和类型判断都没变：设备、inode、大小、mtime 都和入库时一样，正文已入库（不是待补），
+    /// 内容和类型判断都没变：大小、mtime 都和入库时一样，正文已入库（不是待补），
     /// 名字给的类型也和存的一样。只差 ctime（改了标签或权限）或只差标签没读时，正文不用重读。
     pub(crate) fn content_unchanged(&self, observed: FileSignature, name_type: &NameType) -> bool {
         let type_unchanged = match name_type {
@@ -121,11 +119,7 @@ impl KnownEntryState {
         self.observation_state == EntryObservationState::Observable
             && self.stage_state.allows_signature_skip()
             && type_unchanged
-            && known.device.is_some()
-            && known.inode.is_some()
             && known.mtime_ns.is_some()
-            && known.device == observed.device
-            && known.inode == observed.inode
             && known.mtime_ns == observed.mtime_ns
             && known.size == observed.size
     }

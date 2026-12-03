@@ -22,10 +22,6 @@ impl SearchDatabase {
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if current < 1 {
             // 旧库缺少增量扫描签名；NULL 会强制首次升级后重新索引一次。
-            if !self.column_exists("files", "inode")? {
-                self.connection
-                    .execute_batch("ALTER TABLE files ADD COLUMN inode INTEGER;")?;
-            }
             if !self.column_exists("files", "mtime_ns")? {
                 self.connection
                     .execute_batch("ALTER TABLE files ADD COLUMN mtime_ns INTEGER;")?;
@@ -70,17 +66,11 @@ impl SearchDatabase {
                 .execute_batch("ALTER TABLE files ADD COLUMN ctime_ns INTEGER;")?;
         }
         if current < 7 {
-            if !self.column_exists("files", "device")? {
-                self.connection
-                    .execute_batch("ALTER TABLE files ADD COLUMN device INTEGER;")?;
-            }
             self.connection.execute_batch(
                 "CREATE TABLE IF NOT EXISTS directory_snapshots (
                     path TEXT PRIMARY KEY,
                     parent_path TEXT NOT NULL,
                     root_path TEXT NOT NULL,
-                    device INTEGER NOT NULL,
-                    inode INTEGER NOT NULL,
                     mtime_ns INTEGER NOT NULL,
                     ctime_ns INTEGER NOT NULL,
                     observation_state TEXT NOT NULL DEFAULT 'observable'
@@ -128,6 +118,30 @@ impl SearchDatabase {
         if current < 18 {
             self.add_visible_file_count()?;
         }
+        if current < 19 {
+            self.drop_boot_scoped_identities()?;
+        }
+        Ok(())
+    }
+
+    /// schema 19：签名和挂载记录不再存设备号、inode（原因见 `FileSignature`）。存着的 mtime、
+    /// ctime、大小仍然有效，所以只删列：升级后的启动核对照常跳过没变的文件，不重建。
+    /// 走过 schema 8 重建的库本来就没有这些列。
+    fn drop_boot_scoped_identities(&self) -> SearchResult<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        for (table, column) in [
+            ("files", "device"),
+            ("files", "inode"),
+            ("directory_snapshots", "device"),
+            ("directory_snapshots", "inode"),
+            ("search_root_mounts", "device"),
+        ] {
+            if self.column_exists(table, column)? {
+                transaction.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column};"))?;
+            }
+        }
+        transaction.pragma_update(None, "user_version", 19)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -461,8 +475,6 @@ impl SearchDatabase {
                 mime_type TEXT,
                 content_status TEXT NOT NULL,
                 tombstoned INTEGER NOT NULL DEFAULT 0,
-                device INTEGER,
-                inode INTEGER,
                 mtime_ns INTEGER,
                 ctime_ns INTEGER,
                 observation_state TEXT NOT NULL DEFAULT 'observable'
@@ -471,12 +483,12 @@ impl SearchDatabase {
              );
              INSERT INTO files_path_migration (
                 rowid, path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
-                created_ms, mime_type, content_status, tombstoned, device, inode, mtime_ns,
-                ctime_ns, observation_state, scan_generation
+                created_ms, mime_type, content_status, tombstoned, mtime_ns, ctime_ns,
+                observation_state, scan_generation
              )
                 SELECT rowid, CAST(path AS BLOB), CAST(parent_path AS BLOB), display_name, kind, size,
                        modified_ms, accessed_ms, created_ms, mime_type, content_status, tombstoned,
-                       device, inode, mtime_ns, ctime_ns, observation_state, scan_generation
+                       mtime_ns, ctime_ns, observation_state, scan_generation
                 FROM files;
              DROP TABLE files;
              ALTER TABLE files_path_migration RENAME TO files;
@@ -494,8 +506,6 @@ impl SearchDatabase {
                 path BLOB PRIMARY KEY,
                 parent_path BLOB NOT NULL,
                 root_path BLOB NOT NULL,
-                device INTEGER NOT NULL,
-                inode INTEGER NOT NULL,
                 mtime_ns INTEGER NOT NULL,
                 ctime_ns INTEGER NOT NULL,
                 observation_state TEXT NOT NULL DEFAULT 'observable'
@@ -503,7 +513,7 @@ impl SearchDatabase {
              );
              INSERT INTO directory_snapshots_path_migration
                 SELECT CAST(path AS BLOB), CAST(parent_path AS BLOB), CAST(root_path AS BLOB),
-                       device, inode, mtime_ns, ctime_ns, observation_state
+                       mtime_ns, ctime_ns, observation_state
                 FROM directory_snapshots;
              DROP TABLE directory_snapshots;
              ALTER TABLE directory_snapshots_path_migration RENAME TO directory_snapshots;",

@@ -72,7 +72,7 @@ fn observe_root_mount(root: &Path, mount_points: &[PathBuf]) -> SearchResult<Sea
     Ok(SearchRootMount {
         root_path: root.to_path_buf(),
         mount_point,
-        device,
+        device: Some(device),
     })
 }
 

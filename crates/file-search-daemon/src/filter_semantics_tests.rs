@@ -383,8 +383,6 @@ fn index_sql_follows_the_same_filter_matrix() {
                 },
                 content: None,
                 extraction_status: ExtractionStatus::Unsupported,
-                device: None,
-                inode: None,
                 mtime_ns: None,
                 ctime_ns: None,
                 tags: tag_names(case.tags),

@@ -138,7 +138,17 @@ pub(super) fn initialize_path_configuration(
     let observed_mounts = observe_root_mounts(policy.roots())?;
     let invalidated = invalidated_roots(policy.roots(), &previous_mounts, &observed_mounts);
     let mounts = retained_root_mounts(policy.roots(), &previous_mounts, &observed_mounts);
-    if existing.as_ref() != Some(&desired) || previous_mounts != mounts || !invalidated.is_empty() {
+    // 设备号不存库，只比存下的部分，否则每次启动都要重写一遍挂载记录。
+    let recorded = |mounts: &[SearchRootMount]| {
+        mounts
+            .iter()
+            .map(|mount| (mount.root_path.clone(), mount.mount_point.clone()))
+            .collect::<Vec<_>>()
+    };
+    if existing.as_ref() != Some(&desired)
+        || recorded(&previous_mounts) != recorded(&mounts)
+        || !invalidated.is_empty()
+    {
         database.apply_search_path_transition(
             &desired,
             &policy,
@@ -225,9 +235,9 @@ pub(super) fn unavailable_roots_for_mounts(
             let observed = observed_mounts
                 .iter()
                 .find(|mount| &mount.root_path == *root);
-            expected.zip(observed).is_none_or(|(expected, observed)| {
-                expected.mount_point != observed.mount_point || expected.device != observed.device
-            })
+            expected
+                .zip(observed)
+                .is_none_or(|(expected, observed)| !expected.same_mount(observed))
         })
         .cloned()
         .collect()
@@ -284,7 +294,7 @@ pub(super) fn changed_mount_roots(
                         .iter()
                         .find(|mount| &mount.root_path == *root),
                 )
-                .is_some_and(|(previous, current)| previous != current)
+                .is_some_and(|(previous, current)| !previous.same_mount(current))
         })
         .cloned()
         .collect()
@@ -344,10 +354,7 @@ pub(super) fn root_statuses_from_mount_observation(
                         .iter()
                         .find(|mount| mount.root_path == *root);
                     match expected.zip(observed) {
-                        Some((expected, observed))
-                            if expected.mount_point != observed.mount_point
-                                || expected.device != observed.device =>
-                        {
+                        Some((expected, observed)) if !expected.same_mount(observed) => {
                             SearchRootAvailability::MountChanged {
                                 message:
                                     "configured search root now resolves to a different filesystem"
@@ -367,4 +374,52 @@ pub(super) fn root_statuses_from_mount_observation(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mount_at(root: &Path, device: Option<u64>) -> SearchRootMount {
+        SearchRootMount {
+            root_path: root.to_path_buf(),
+            mount_point: root.to_path_buf(),
+            device,
+        }
+    }
+
+    /// 库里的记录不带设备号：开机后同一挂载点的设备号变了（btrfs 子卷每次开机重新分配），
+    /// 不算换盘，位置不被藏起来重查。
+    #[test]
+    fn a_recorded_mount_accepts_whatever_device_this_boot_assigned() {
+        let root = tempfile::tempdir().unwrap();
+        let roots = [root.path().to_path_buf()];
+        let recorded = [mount_at(root.path(), None)];
+        let observed = [mount_at(root.path(), Some(40))];
+
+        assert!(invalidated_roots(&roots, &recorded, &observed).is_empty());
+        assert!(unavailable_roots_for_mounts(&roots, &recorded, &observed).is_empty());
+    }
+
+    /// 同一次运行里同一挂载点换了设备号：中间的卸载没被看到，照样认作换了盘。
+    #[test]
+    fn a_device_change_seen_within_one_run_is_a_different_filesystem() {
+        let root = tempfile::tempdir().unwrap();
+        let roots = [root.path().to_path_buf()];
+
+        assert_eq!(
+            changed_mount_roots(
+                &roots,
+                &[mount_at(root.path(), Some(39))],
+                &[mount_at(root.path(), Some(40))],
+            ),
+            roots.to_vec()
+        );
+        assert!(changed_mount_roots(
+            &roots,
+            &[mount_at(root.path(), Some(40))],
+            &[mount_at(root.path(), Some(40))],
+        )
+        .is_empty());
+    }
 }

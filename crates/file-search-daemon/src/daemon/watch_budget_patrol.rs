@@ -137,14 +137,12 @@ mod tests {
 
     use super::*;
 
-    fn snapshot(path: PathBuf, root: &Path, inode: u64) -> DirectorySnapshot {
+    fn snapshot(path: PathBuf, root: &Path) -> DirectorySnapshot {
         DirectorySnapshot {
             parent_path: path.parent().unwrap_or(root).to_path_buf(),
             path,
             root_path: root.to_path_buf(),
             signature: DirectorySignature {
-                device: 1,
-                inode,
                 mtime_ns: 1,
                 ctime_ns: 1,
             },
@@ -160,11 +158,7 @@ mod tests {
         let database = SearchDatabase::open(&database_path).unwrap();
         for position in 0..=1_025 {
             database
-                .upsert_directory_snapshot(&snapshot(
-                    root.join(format!("d{position:04}")),
-                    &root,
-                    position + 1,
-                ))
+                .upsert_directory_snapshot(&snapshot(root.join(format!("d{position:04}")), &root))
                 .unwrap();
         }
         drop(database);
@@ -198,22 +192,21 @@ mod tests {
         let first_unwatched = first_root.join("d001");
         let database = SearchDatabase::open(&database_path).unwrap();
         database
-            .upsert_directory_snapshot(&snapshot(first_root.clone(), &first_root, 1))
+            .upsert_directory_snapshot(&snapshot(first_root.clone(), &first_root))
             .unwrap();
         for position in 0..300 {
             database
                 .upsert_directory_snapshot(&snapshot(
                     first_root.join(format!("d{position:03}")),
                     &first_root,
-                    position + 2,
                 ))
                 .unwrap();
         }
         database
-            .upsert_directory_snapshot(&snapshot(second_root.clone(), &second_root, 500))
+            .upsert_directory_snapshot(&snapshot(second_root.clone(), &second_root))
             .unwrap();
         database
-            .upsert_directory_snapshot(&snapshot(second_root.join("excluded"), &second_root, 501))
+            .upsert_directory_snapshot(&snapshot(second_root.join("excluded"), &second_root))
             .unwrap();
         drop(database);
 

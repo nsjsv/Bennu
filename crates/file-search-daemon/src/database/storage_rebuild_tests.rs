@@ -99,10 +99,10 @@ fn schema_eight_rebuild_keeps_every_legacy_hit_of_the_fixed_query_corpus() {
                 "INSERT INTO files (
                     rowid, path, parent_path, display_name, kind, size, modified_ms,
                     accessed_ms, created_ms, mime_type, content_status, tombstoned,
-                    device, inode, mtime_ns, ctime_ns, observation_state, scan_generation
+                    mtime_ns, ctime_ns, observation_state, scan_generation
                  ) VALUES (
                     ?1, ?2, ?3, ?4, 'file', ?5, ?6, ?6, ?6, ?7, ?8,
-                    0, 1, ?1, ?6, ?6, 'observable', 0
+                    0, ?6, ?6, 'observable', 0
                  )",
                 params![
                     rowid + 1,
@@ -247,9 +247,8 @@ fn schema_eight_rebuild_preserves_native_paths_stage_snapshots_and_markers() {
     connection
         .execute(
             "INSERT INTO directory_snapshots (
-                path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
-                observation_state
-             ) VALUES (?1, ?2, ?3, 1, 2, 3, 4, 'inaccessible')",
+                path, parent_path, root_path, mtime_ns, ctime_ns, observation_state
+             ) VALUES (?1, ?2, ?3, 3, 4, 'inaccessible')",
             params![
                 b"/tmp/non-utf8-\x80".as_slice(),
                 b"/tmp".as_slice(),
@@ -729,12 +728,11 @@ fn insert_schema_eight_file(
             "INSERT INTO files (
                 rowid, path, parent_path, display_name, kind, size,
                 modified_ms, accessed_ms, created_ms, mime_type, content_status,
-                tombstoned, device, inode, mtime_ns, ctime_ns, observation_state,
-                scan_generation
+                tombstoned, mtime_ns, ctime_ns, observation_state, scan_generation
              ) VALUES (
                 ?1, ?2, ?3, ?4, 'file', ?5,
                 10, 11, 12, 'text/plain', ?6,
-                0, 1, ?1, 13, 14, 'observable', 0
+                0, 13, 14, 'observable', 0
              )",
             params![
                 rowid,

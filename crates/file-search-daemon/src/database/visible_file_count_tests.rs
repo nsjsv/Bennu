@@ -30,8 +30,6 @@ fn entry(path: &str, kind: SearchFileKind) -> IndexedFile {
         },
         content: None,
         extraction_status: ExtractionStatus::Unsupported,
-        device: Some(1),
-        inode: Some(2),
         mtime_ns: Some(3),
         ctime_ns: Some(4),
         tags: Vec::new(),
@@ -44,8 +42,6 @@ fn folder(path: &str) -> DirectorySnapshot {
         parent_path: Path::new(path).parent().unwrap().to_path_buf(),
         root_path: PathBuf::from("/p"),
         signature: DirectorySignature {
-            device: 1,
-            inode: 5,
             mtime_ns: 6,
             ctime_ns: 7,
         },

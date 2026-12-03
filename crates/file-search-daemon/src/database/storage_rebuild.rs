@@ -246,8 +246,7 @@ fn copy_files(source: &Connection, target: &Connection) -> SearchResult<()> {
     let mut source_statement = source.prepare(
         "SELECT rowid, path, parent_path, display_name, kind, size,
                 modified_ms, accessed_ms, created_ms, mime_type, content_status,
-                tombstoned, device, inode, mtime_ns, ctime_ns, observation_state,
-                scan_generation
+                tombstoned, mtime_ns, ctime_ns, observation_state, scan_generation
          FROM files ORDER BY rowid",
     )?;
     let mut rows = source_statement.query([])?;
@@ -255,11 +254,11 @@ fn copy_files(source: &Connection, target: &Connection) -> SearchResult<()> {
         "INSERT INTO files (
             rowid, path, parent_path, display_name, kind, size,
             modified_ms, accessed_ms, created_ms, mime_type, content_status,
-            tombstoned, device, inode, mtime_ns, ctime_ns, observation_state,
-            scan_generation, search_name
+            tombstoned, mtime_ns, ctime_ns, observation_state, scan_generation,
+            search_name
          ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-            ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+            ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
          )",
     )?;
     while let Some(row) = rows.next()? {
@@ -280,10 +279,8 @@ fn copy_files(source: &Connection, target: &Connection) -> SearchResult<()> {
             row.get::<_, i64>(11)?,
             row.get::<_, Option<i64>>(12)?,
             row.get::<_, Option<i64>>(13)?,
-            row.get::<_, Option<i64>>(14)?,
-            row.get::<_, Option<i64>>(15)?,
-            row.get::<_, String>(16)?,
-            row.get::<_, i64>(17)?,
+            row.get::<_, String>(14)?,
+            row.get::<_, i64>(15)?,
             search_name,
         ])?;
     }
@@ -315,16 +312,14 @@ fn copy_stage_state(source: &Connection, target: &Connection) -> SearchResult<()
 #[cfg(unix)]
 fn copy_directory_snapshots(source: &Connection, target: &Connection) -> SearchResult<()> {
     let mut source_statement = source.prepare(
-        "SELECT path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
-                observation_state
+        "SELECT path, parent_path, root_path, mtime_ns, ctime_ns, observation_state
          FROM directory_snapshots ORDER BY path",
     )?;
     let mut rows = source_statement.query([])?;
     let mut insert_statement = target.prepare_cached(
         "INSERT INTO directory_snapshots (
-            path, parent_path, root_path, device, inode, mtime_ns, ctime_ns,
-            observation_state
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            path, parent_path, root_path, mtime_ns, ctime_ns, observation_state
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     while let Some(row) = rows.next()? {
         insert_statement.execute(params![
@@ -333,9 +328,7 @@ fn copy_directory_snapshots(source: &Connection, target: &Connection) -> SearchR
             row.get::<_, Vec<u8>>(2)?,
             row.get::<_, i64>(3)?,
             row.get::<_, i64>(4)?,
-            row.get::<_, i64>(5)?,
-            row.get::<_, i64>(6)?,
-            row.get::<_, String>(7)?,
+            row.get::<_, String>(5)?,
         ])?;
     }
     Ok(())

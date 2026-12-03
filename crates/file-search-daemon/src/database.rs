@@ -49,7 +49,7 @@ pub(crate) use scan::{
 };
 
 /// Bumped whenever the on-disk schema changes in a way that requires a migration.
-pub(crate) const SCHEMA_VERSION: i64 = 18;
+pub(crate) const SCHEMA_VERSION: i64 = 19;
 pub(super) const SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT: usize = 1_024;
 
 const WRITER_PAGE_CACHE_KIB: i64 = 2_048;
@@ -130,10 +130,6 @@ pub struct IndexedFile {
     pub stage_state: IndexedEntryStageState,
     pub content: Option<String>,
     pub extraction_status: ExtractionStatus,
-    pub device: Option<u64>,
-    /// Filesystem inode and nanosecond mtime used for incremental crawls.
-    /// Mirrors how tracker-miner-fs keys change detection off inode + mtime.
-    pub inode: Option<u64>,
     pub mtime_ns: Option<i64>,
     pub ctime_ns: Option<i64>,
     /// 条目的标签（名字和颜色，见 `file_core::tags`）。
@@ -149,7 +145,7 @@ pub(crate) enum ScanFileMutation {
     },
     /// 正文还在冷却：只记这次的元数据，正文等冷却到期再补建。
     ContentCooling(ObservedFileMetadata),
-    /// 内容没变（大小、mtime、inode 都和入库时一样），只是标签、权限这类 ctime 才记的东西变了，
+    /// 内容没变（大小、mtime 都和入库时一样），只是标签、权限这类 ctime 才记的东西变了，
     /// 或者升级前入库的文件还没读过标签：只记元数据，正文和全文索引原样保留。
     MetadataChanged(ObservedFileMetadata),
 }
@@ -201,8 +197,6 @@ impl IndexedFile {
             mime_type: self.mime_type.as_deref(),
             extraction_status: &self.extraction_status,
             signature: FileSignature {
-                device: self.device,
-                inode: self.inode,
                 mtime_ns: self.mtime_ns,
                 ctime_ns: self.ctime_ns,
                 size: self.size,
@@ -418,10 +412,10 @@ fn upsert_query_visible_metadata(
         .prepare_cached(
             "INSERT INTO files (
             path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
-            created_ms, mime_type, content_status, device, inode, mtime_ns, ctime_ns, search_name,
+            created_ms, mime_type, content_status, mtime_ns, ctime_ns, search_name,
             tags, tag_keys, tombstoned, observation_state
          )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, 'observable')
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, 'observable')
          ON CONFLICT(path) DO UPDATE SET
             parent_path = excluded.parent_path,
             display_name = excluded.display_name,
@@ -433,8 +427,6 @@ fn upsert_query_visible_metadata(
             created_ms = excluded.created_ms,
             mime_type = excluded.mime_type,
             content_status = excluded.content_status,
-            device = excluded.device,
-            inode = excluded.inode,
             mtime_ns = excluded.mtime_ns,
             ctime_ns = excluded.ctime_ns,
             tags = excluded.tags,
@@ -453,8 +445,6 @@ fn upsert_query_visible_metadata(
             metadata_row.created_ms,
             metadata_row.mime_type,
             content_status,
-            metadata_row.signature.device.map(|device| device as i64),
-            metadata_row.signature.inode.map(|inode| inode as i64),
             metadata_row.signature.mtime_ns,
             metadata_row.signature.ctime_ns,
             normalize_search_text(metadata_row.display_name),
@@ -475,10 +465,10 @@ fn upsert_inaccessible_metadata(
         .prepare_cached(
             "INSERT INTO files (
             path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
-            created_ms, mime_type, content_status, device, inode, mtime_ns, ctime_ns, search_name,
+            created_ms, mime_type, content_status, mtime_ns, ctime_ns, search_name,
             tags, tag_keys, tombstoned, observation_state
          )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, 'inaccessible')
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, 'inaccessible')
          ON CONFLICT(path) DO UPDATE SET
             parent_path = excluded.parent_path,
             display_name = excluded.display_name,
@@ -489,8 +479,6 @@ fn upsert_inaccessible_metadata(
             accessed_ms = excluded.accessed_ms,
             created_ms = excluded.created_ms,
             mime_type = excluded.mime_type,
-            device = excluded.device,
-            inode = excluded.inode,
             mtime_ns = excluded.mtime_ns,
             ctime_ns = excluded.ctime_ns,
             tags = excluded.tags,
@@ -509,8 +497,6 @@ fn upsert_inaccessible_metadata(
             metadata_row.created_ms,
             metadata_row.mime_type,
             content_status,
-            metadata_row.signature.device.map(|device| device as i64),
-            metadata_row.signature.inode.map(|inode| inode as i64),
             metadata_row.signature.mtime_ns,
             metadata_row.signature.ctime_ns,
             normalize_search_text(metadata_row.display_name),
@@ -579,13 +565,11 @@ pub(super) fn update_observed_metadata(
         .prepare_cached(
             "UPDATE files
              SET size = ?2, modified_ms = ?3, accessed_ms = ?4, created_ms = ?5, mime_type = ?6,
-                 device = ?7, inode = ?8, mtime_ns = ?9, ctime_ns = ?10, tags = ?11,
-                 tag_keys = ?12
+                 mtime_ns = ?7, ctime_ns = ?8, tags = ?9, tag_keys = ?10
              WHERE path = ?1
                AND (size IS NOT ?2 OR modified_ms IS NOT ?3 OR accessed_ms IS NOT ?4
-                    OR created_ms IS NOT ?5 OR mime_type IS NOT ?6 OR device IS NOT ?7
-                    OR inode IS NOT ?8 OR mtime_ns IS NOT ?9 OR ctime_ns IS NOT ?10
-                    OR tags IS NOT ?11)",
+                    OR created_ms IS NOT ?5 OR mime_type IS NOT ?6 OR mtime_ns IS NOT ?7
+                    OR ctime_ns IS NOT ?8 OR tags IS NOT ?9)",
         )?
         .execute(params![
             path_to_storage(&file.path),
@@ -594,8 +578,6 @@ pub(super) fn update_observed_metadata(
             file.accessed_ms,
             file.created_ms,
             file.mime_type,
-            file.signature.device.map(|device| device as i64),
-            file.signature.inode.map(|inode| inode as i64),
             file.signature.mtime_ns,
             file.signature.ctime_ns,
             tags,

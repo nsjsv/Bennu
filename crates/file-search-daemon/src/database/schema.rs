@@ -16,8 +16,6 @@ pub(super) const BASE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS files (
         mime_type TEXT,
         content_status TEXT NOT NULL,
         tombstoned INTEGER NOT NULL DEFAULT 0,
-        device INTEGER,
-        inode INTEGER,
         mtime_ns INTEGER,
         ctime_ns INTEGER,
         observation_state TEXT NOT NULL DEFAULT 'observable'
@@ -38,8 +36,6 @@ pub(super) const BASE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS files (
         path BLOB PRIMARY KEY,
         parent_path BLOB NOT NULL,
         root_path BLOB NOT NULL,
-        device INTEGER NOT NULL,
-        inode INTEGER NOT NULL,
         mtime_ns INTEGER NOT NULL,
         ctime_ns INTEGER NOT NULL,
         observation_state TEXT NOT NULL DEFAULT 'observable'
@@ -57,8 +53,7 @@ pub(super) const PATH_CONFIGURATION_SCHEMA: &str =
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS search_root_mounts (
         root_path BLOB PRIMARY KEY,
-        mount_point BLOB NOT NULL,
-        device INTEGER NOT NULL CHECK(device >= 0)
+        mount_point BLOB NOT NULL
     ) WITHOUT ROWID;";
 
 /// 名称与内容都由 `text_matching` 规范化、切好词、以空格连接后写入；分词器配置成只在
@@ -290,19 +285,28 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         [],
         |row| row.get::<_, i64>(0),
     )?;
+    let boot_scoped_identity_columns = connection.query_row(
+        "SELECT (SELECT COUNT(*) FROM pragma_table_info('files')
+                 WHERE name IN ('device', 'inode'))
+              + (SELECT COUNT(*) FROM pragma_table_info('directory_snapshots')
+                 WHERE name IN ('device', 'inode'))",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?;
     if !normalized_fts_schema.contains("content=''")
         || !normalized_fts_schema.contains("contentless_delete=1")
         || !normalized_fts_schema.contains("detail=full")
         || !normalized_fts_schema.contains("remove_diacritics0categories''l*m*n*co''")
         || !search_name_column_exists
         || tag_columns != 2
+        || boot_scoped_identity_columns != 0
         || fts_columns != "name,content"
         || snippet_columns != "file_rowid,preview"
         || !normalized_snippet_schema.contains("check(length(preview)<=1024)")
         || required_table_count != 7
         || visible_file_count_trigger_count != 3
         || path_configuration_columns != "singleton,revision,preferences"
-        || search_root_mount_columns != "root_path,mount_point,device"
+        || search_root_mount_columns != "root_path,mount_point"
         || required_index_count != 7
         || stage_columns
             != "path,metadata_stage_state,content_stage_state,content_digest,content_cooldown_until_ms"
@@ -310,7 +314,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
     {
         return Err(SearchError::InvalidDatabaseSchema {
             message: format!(
-                "schema {SCHEMA_VERSION} requires an exact durable path snapshot, root mount identities, normalized search names, tag columns, a space-tokenized contentless full-detail FTS, bounded snippets, content cooldown stage columns, and a trigger-kept visible file count"
+                "schema {SCHEMA_VERSION} requires an exact durable path snapshot without device or inode signatures, root mount points, normalized search names, tag columns, a space-tokenized contentless full-detail FTS, bounded snippets, content cooldown stage columns, and a trigger-kept visible file count"
             ),
         });
     }

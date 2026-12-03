@@ -30,6 +30,7 @@ use crate::preview::{
 };
 use crate::preview_config::{MediaEndAction, MediaPlaybackSettings, PlaybackSpeed};
 use crate::preview_message::PreviewMessage;
+use crate::scrub_preview::{scrub_preview, ScrubPreview};
 use crate::video_surface::{video_surface, VideoPicture};
 use crate::video_track_text::{audio_track_label, subtitle_label, video_info_rows};
 use bennu_localization::tr;
@@ -209,10 +210,15 @@ where
     })
     .step(AUDIO_PROGRESS_SLIDER_STEP_SECONDS)
     .on_release(Message::from(PreviewMessage::VideoPreviewSeekCommitted))
-    .width(Length::FillPortion(VIDEO_PROGRESS_SLIDER_PORTION))
+    .width(Length::Fill)
     .style(move |theme, status| faded_media_slider_style(theme, status, opacity));
-    let slider_row = row![
+    let progress = container(scrub_preview(
         progress_slider,
+        ScrubPreview::for_video(playback, duration),
+    ))
+    .width(Length::FillPortion(VIDEO_PROGRESS_SLIDER_PORTION));
+    let slider_row = row![
+        progress,
         container(video_volume_control(media_settings.volume, opacity))
             .width(Length::FillPortion(VIDEO_VOLUME_SLIDER_PORTION)),
     ]

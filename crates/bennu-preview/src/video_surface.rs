@@ -83,8 +83,12 @@ impl VideoPicture {
     }
 
     fn software_image(&self) -> &image::Handle {
-        self.software
-            .get_or_init(|| image::Handle::from_rgba(self.width, self.height, software_rgba(self)))
+        self.software.get_or_init(|| self.rgba_image())
+    }
+
+    /// 在 CPU 上按同一套公式换成 RGBA：颜色（含 HDR 压缩）和显卡画出来的一样。
+    pub(crate) fn rgba_image(&self) -> image::Handle {
+        image::Handle::from_rgba(self.width, self.height, software_rgba(self))
     }
 }
 

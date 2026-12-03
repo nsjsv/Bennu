@@ -506,6 +506,8 @@ pub struct VideoPreviewPlayback {
     /// 量好屏幕之后怎么开始。
     pub opening: VideoOpening,
     pub error: Option<String>,
+    /// 进度条缩略图：第一次指到进度条上才开始做。
+    pub storyboard: Option<crate::video_preview::VideoStoryboard>,
 }
 
 impl VideoPreviewPlayback {
@@ -537,6 +539,7 @@ impl VideoPreviewPlayback {
             info_visible: false,
             opening: VideoOpening::ShowStill,
             error: None,
+            storyboard: None,
         }
     }
 

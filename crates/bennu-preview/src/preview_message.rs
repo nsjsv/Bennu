@@ -122,6 +122,10 @@ pub enum PreviewMessage {
     /// 单独解的一帧（右侧面板的静止画面、拖进度条时的关键帧）。
     VideoPreviewStillLoaded(VideoPreviewFrame),
     VideoPreviewStillFailed(PathBuf, u64, Duration, String),
+    /// 指针第一次指到视频进度条上：开始做进度条缩略图（做过的不再做）。
+    VideoStoryboardWanted,
+    /// 进度条缩略图做好一格：哪个视频、第几格。
+    VideoStoryboardCellLoaded(PathBuf, u32, iced::widget::image::Handle),
     VideoPreviewMenuToggled(crate::preview::VideoMenu),
     /// 字幕菜单里选了第几条（`VideoPreviewDetails::subtitles`），None 是关掉。
     VideoPreviewSubtitleSelected(Option<usize>),

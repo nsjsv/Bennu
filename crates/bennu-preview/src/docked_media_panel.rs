@@ -31,6 +31,7 @@ use crate::preview::{
 };
 use crate::preview_config::{MediaEndAction, MediaPlaybackSettings, PlaybackSpeed};
 use crate::preview_message::PreviewMessage;
+use crate::scrub_preview::{scrub_preview, ScrubPreview};
 use crate::video_preview_panel::video_end_action_label;
 use crate::video_surface::{video_surface, VideoPicture};
 use crate::video_track_text::video_summary_facts;
@@ -96,11 +97,13 @@ where
     .align_x(Alignment::Center);
 
     let status = playback.map(|playback| playback.status);
+    let duration = playback
+        .and_then(|playback| playback.duration)
+        .or(details.probe.duration);
     let transport = docked_transport(DockedTransport {
         position: playback.map_or(Duration::ZERO, |playback| playback.position),
-        duration: playback
-            .and_then(|playback| playback.duration)
-            .or(details.probe.duration),
+        duration,
+        scrub: ScrubPreview::for_video(playback, duration),
         playing: status == Some(VideoPreviewPlaybackStatus::Playing),
         toggle: PreviewMessage::VideoPreviewPlaybackToggled,
         seek: PreviewMessage::VideoPreviewSeekRequested,
@@ -153,6 +156,7 @@ where
     let transport = docked_transport(DockedTransport {
         position: playback.map_or(Duration::ZERO, |playback| playback.position),
         duration: details.probe.duration,
+        scrub: None,
         playing: playback.is_some_and(audio_is_starting_or_playing),
         toggle: PreviewMessage::AudioPreviewPlaybackToggled,
         seek: PreviewMessage::AudioPreviewSeekRequested,
@@ -178,6 +182,8 @@ where
 struct DockedTransport {
     position: Duration,
     duration: Option<Duration>,
+    /// 进度条上方浮出的缩略图和时间：只有视频有。
+    scrub: Option<ScrubPreview>,
     playing: bool,
     toggle: PreviewMessage,
     seek: fn(f32) -> PreviewMessage,
@@ -203,14 +209,17 @@ where
         .max(1.0);
     let position_seconds = transport.position.as_secs_f32().min(duration_seconds);
     let seek = transport.seek;
-    let progress = slider(
-        0.0..=duration_seconds,
-        position_seconds,
-        move |value: f32| Message::from(seek(value)),
-    )
-    .step(AUDIO_PROGRESS_SLIDER_STEP_SECONDS)
-    .on_release(Message::from(transport.seek_committed))
-    .width(Length::Fill);
+    let progress = scrub_preview(
+        slider(
+            0.0..=duration_seconds,
+            position_seconds,
+            move |value: f32| Message::from(seek(value)),
+        )
+        .step(AUDIO_PROGRESS_SLIDER_STEP_SECONDS)
+        .on_release(Message::from(transport.seek_committed))
+        .width(Length::Fill),
+        transport.scrub,
+    );
     let caption = |content: String| readable_text(content).size(CAPTION_SIZE).style(muted_text);
     let times = row![
         caption(format_duration(transport.position)),

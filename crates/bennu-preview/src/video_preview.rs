@@ -2,7 +2,7 @@
 //! （`frames`），画面交给 `video_surface` 在显卡上换颜色、缩放。
 
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,18 +21,24 @@ mod clock;
 mod frames;
 mod hwaccel;
 mod probe;
+mod storyboard;
 mod subtitles;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 
 pub use clock::PlaybackClock;
 pub use frames::FramePlan;
+use frames::StillDecode;
 pub(crate) use frames::{SeekPrecision, FALLBACK_DISPLAY};
 pub(crate) use hwaccel::start_detection as start_hwaccel_detection;
 pub use probe::{
     AudioTrack, SubtitleTrack, VideoColor, VideoPrimaries, VideoProbe, VideoProbeError,
     VideoStreamFacts, VideoTransfer, YuvMatrix,
 };
+pub(crate) use storyboard::{
+    storyboard_cell_size, storyboard_cells, StoryboardSheet, CELL_LONG_EDGE,
+};
+pub use storyboard::{StoryboardPictures, VideoStoryboard};
 pub(crate) use subtitles::{
     default_subtitle, find_external_subtitles, prepare_subtitle, subtitle_choices,
 };
@@ -49,14 +55,32 @@ pub async fn probe_video_preview(path: PathBuf) -> Result<VideoProbe, VideoProbe
         .map_err(|error| VideoProbeError::Failed(format!("could not inspect video: {error}")))?
 }
 
-/// `position` 处的一帧（静止画面、拖动时的预览）。
+/// `position` 处的一帧（静止画面、拖动时的预览、进度条缩略图）。
 pub(crate) async fn load_video_still(
     path: PathBuf,
     plan: Arc<FramePlan>,
     position: Duration,
     precision: SeekPrecision,
 ) -> Result<Arc<VideoPicture>, String> {
-    let mut child = frames::still_command(&path, &plan, position, precision)
+    match precision {
+        // 只解关键帧最快；整条流没有关键帧标记时这样出不来画面（ffmpeg 很快就退出），再跳过去照常解。
+        SeekPrecision::Keyframe => {
+            match decode_still(&path, &plan, position, StillDecode::KeyframesOnly).await {
+                Ok(picture) => Ok(picture),
+                Err(_) => decode_still(&path, &plan, position, StillDecode::FirstAfterSeek).await,
+            }
+        }
+        SeekPrecision::Exact => decode_still(&path, &plan, position, StillDecode::Exact).await,
+    }
+}
+
+async fn decode_still(
+    path: &Path,
+    plan: &FramePlan,
+    position: Duration,
+    decode: StillDecode,
+) -> Result<Arc<VideoPicture>, String> {
+    let mut child = frames::still_command(path, plan, position, decode)
         .spawn()
         .map_err(|error| format!("could not start ffmpeg: {error}"))?;
     let mut stdout = child
@@ -64,7 +88,7 @@ pub(crate) async fn load_video_still(
         .take()
         .ok_or_else(|| "could not read the video frame from ffmpeg".to_owned())?;
     let stderr_tail = child.stderr.take().map(stderr_tail_task);
-    let picture = frames::read_picture(&mut stdout, &plan)
+    let picture = frames::read_picture(&mut stdout, plan)
         .await
         .map_err(|error| format!("could not read the video frame: {error}"))?;
     let status = child

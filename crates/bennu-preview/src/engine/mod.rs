@@ -368,6 +368,10 @@ impl PreviewEngine {
             PreviewMessage::VideoPreviewStillFailed(path, generation, position, error) => {
                 self.accept_video_preview_still_error(&path, generation, position, error)
             }
+            PreviewMessage::VideoStoryboardWanted => self.start_video_storyboard(),
+            PreviewMessage::VideoStoryboardCellLoaded(path, index, picture) => {
+                self.accept_video_storyboard_cell(&path, index, picture)
+            }
             PreviewMessage::VideoPreviewSurfacePressed => self.video_surface_pressed(),
             PreviewMessage::VideoFullscreenToggled => self.toggle_video_fullscreen(),
             PreviewMessage::VideoPreviewInfoToggled => self.toggle_video_info(),
@@ -420,6 +424,7 @@ mod text_find;
 mod tree;
 mod video;
 pub mod video_fullscreen;
+mod video_storyboard;
 mod video_tracks;
 mod windows;
 mod zoom_tiles;

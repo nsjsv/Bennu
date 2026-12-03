@@ -158,8 +158,12 @@ async fn ffmpeg_streams_whole_frames_and_seeks_to_stills() {
     // 从第 1 秒起到 2 秒结束，30 帧每秒。
     assert!((29..=31).contains(&frames), "{frames}");
 
-    for precision in [SeekPrecision::Keyframe, SeekPrecision::Exact] {
-        let mut child = still_command(&path, &plan, Duration::from_millis(1500), precision)
+    for decode in [
+        StillDecode::KeyframesOnly,
+        StillDecode::FirstAfterSeek,
+        StillDecode::Exact,
+    ] {
+        let mut child = still_command(&path, &plan, Duration::from_millis(1500), decode)
             .spawn()
             .expect("spawn ffmpeg");
         let mut stdout = child.stdout.take().expect("stdout");
@@ -197,7 +201,7 @@ async fn exact_still_is_the_same_frame_continuous_decoding_shows_there() {
     }
     let continuous = continuous.expect("frame at 1.5 s");
 
-    let mut child = still_command(&path, &plan, target, SeekPrecision::Exact)
+    let mut child = still_command(&path, &plan, target, StillDecode::Exact)
         .spawn()
         .expect("spawn ffmpeg");
     let mut stdout = child.stdout.take().expect("stdout");

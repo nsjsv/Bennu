@@ -113,6 +113,7 @@ pub mod audio_preview_panel;
 mod audio_timeline;
 mod audio_track_text;
 // 视频预览面板（帧视图/底部控件/音量/迷你进度条）。
+mod scrub_preview;
 pub mod video_preview_panel;
 // 视频画面：YUV 上显卡换颜色、缩放，软件渲染时退回图片。
 pub mod video_surface;

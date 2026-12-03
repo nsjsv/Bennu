@@ -34,6 +34,19 @@ pub(crate) enum SeekPrecision {
     Exact,
 }
 
+/// 一张单帧让 ffmpeg 怎么解。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StillDecode {
+    /// 只解关键帧，一帧之内按片分线程。只要一帧时 ffmpeg 的解码线程照样往后抢先解几十帧才停
+    /// （4K 视频每张多花约 3 秒 CPU），只解关键帧时抢先解的也只是关键帧。整条流没有关键帧标记
+    /// （逐行刷新编码）时一帧都出不来。
+    KeyframesOnly,
+    /// 跳到前一个关键帧，解出来的第一帧就要。
+    FirstAfterSeek,
+    /// 从前一个关键帧解到 `position` 那一帧。
+    Exact,
+}
+
 /// 一个视频在这块屏幕上的出帧方式：打开时按 ffprobe 信息和屏幕大小定一次。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FramePlan {
@@ -77,6 +90,16 @@ impl FramePlan {
     pub(crate) fn at_speed(&self, speed: PlaybackSpeed) -> FramePlan {
         FramePlan {
             frame_rate: paced_frame_rate(self.source_rate, speed),
+            ..self.clone()
+        }
+    }
+
+    /// 进度条缩略图用的出帧方式：颜色、去隔行照旧，长边缩到 `long_edge` 像素（不放大，取偶数）。
+    pub(crate) fn thumbnail(&self, long_edge: u32) -> FramePlan {
+        let scale = (f64::from(long_edge) / f64::from(self.width.max(self.height))).min(1.0);
+        FramePlan {
+            width: even(f64::from(self.width) * scale),
+            height: even(f64::from(self.height) * scale),
             ..self.clone()
         }
     }
@@ -207,16 +230,29 @@ pub(crate) fn stream_command(
     command
 }
 
-/// 只出 `position` 处的一帧（静止画面、拖动时的预览）。一帧用 CPU 解比初始化显卡还快。
+/// 只出 `position` 处的一帧（静止画面、拖动时的预览、进度条缩略图）。一帧用 CPU 解比初始化
+/// 显卡还快。
 pub(crate) fn still_command(
     path: &Path,
     plan: &FramePlan,
     position: Duration,
-    precision: SeekPrecision,
+    decode: StillDecode,
 ) -> Command {
     let mut command = base_command(&ToolAccess::reading(path));
-    if precision == SeekPrecision::Keyframe {
-        command.arg("-noaccurate_seek");
+    match decode {
+        StillDecode::KeyframesOnly => {
+            command.args([
+                "-skip_frame",
+                "nokey",
+                "-thread_type",
+                "slice",
+                "-noaccurate_seek",
+            ]);
+        }
+        StillDecode::FirstAfterSeek => {
+            command.arg("-noaccurate_seek");
+        }
+        StillDecode::Exact => {}
     }
     seek_and_input(&mut command, path, position);
     video_filter(&mut command, plan, plan.still_filter());

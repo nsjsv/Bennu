@@ -107,3 +107,43 @@ async fn faster_playback_puts_out_fewer_frames_paced_by_the_faster_clock() {
         "{elapsed:?}"
     );
 }
+
+/// 逐行刷新编码没有关键帧标记：只解关键帧时一帧都出不来，拖动时的画面退回照常跳过去解。
+#[tokio::test]
+async fn a_stream_without_keyframes_still_shows_a_picture_while_dragging() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = directory.path().join("refresh.mp4");
+    // 逐行刷新是 libx264 的选项，没有这个编码器就跳过。
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=160x120:rate=30:duration=4")
+        .args([
+            "-c:v",
+            "libx264",
+            "-x264-params",
+            "intra-refresh=1:keyint=30",
+        ])
+        .arg(&path)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        return;
+    }
+    let probe = probe_video_preview(path.clone()).await.expect("probe");
+    let plan = Arc::new(FramePlan::new(
+        &probe.video.expect("picture"),
+        iced::Size::new(1920, 1080),
+    ));
+    let position = Duration::from_secs(3);
+
+    assert!(
+        decode_still(&path, &plan, position, StillDecode::KeyframesOnly)
+            .await
+            .is_err()
+    );
+    assert!(
+        load_video_still(path.clone(), plan, position, SeekPrecision::Keyframe)
+            .await
+            .is_ok()
+    );
+}

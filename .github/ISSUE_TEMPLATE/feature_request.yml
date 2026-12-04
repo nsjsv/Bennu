@@ -1,0 +1,28 @@
+name: 功能建议 / Feature request
+description: 想让 Bennu 做到的事 / Something you want Bennu to do
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 想做成什么 / What you want to get done
+      description: 说要做成的事，不用说怎么实现。 Describe what you are trying to do, not how to build it.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 现在怎么凑合 / How you do it now
+      description: 现在用什么办法、别的什么工具完成。 What you do today, in Bennu or another tool.
+    validations:
+      required: true
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: 别的文件管理器怎么做 / How other file managers do it
+      description: 选填，有截图更好。 Optional; screenshots welcome.
+  - type: input
+    id: version
+    attributes:
+      label: Bennu 版本 / Bennu version
+      placeholder: 0.5.1

@@ -1,0 +1,89 @@
+name: 问题报告 / Bug report
+description: 出错、卡顿、显示不对 / Something broken, slow or drawn wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先搜一下有没有人报过。一个 issue 只报一个问题。
+        Please search existing issues first. One problem per issue.
+  - type: textarea
+    id: troubleshooting-info
+    attributes:
+      label: 诊断信息 / Troubleshooting info
+      description: |
+        在 Bennu 里打开「设置 → 关于」，点「复制诊断信息」，粘贴到这里。里面只有版本和系统环境，没有路径和文件名。
+        0.5.1 及更早的版本没有这个按钮，请写：Bennu 版本、发行版、桌面环境、Wayland 还是 X11、显卡型号和驱动。
+
+        Open Settings → About, click "Copy Troubleshooting Info" and paste it here. It holds versions and system details only, no paths or file names.
+        Version 0.5.1 and older lack the button; write instead: Bennu version, distribution, desktop, Wayland or X11, GPU and driver.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: 安装方式 / How you installed Bennu
+      options:
+        - AUR (bennu-bin)
+        - .deb
+        - .rpm
+        - Release 压缩包 / Release tarball
+        - 自己编译 / Built from source
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么触发 / Steps to reproduce
+      description: |
+        从打开 Bennu 开始，一步一步写。跟文件夹有关时，写大概有多少个文件、什么类型。
+        Step by step, starting from launching Bennu. If a folder is involved, say roughly how many files it has and of what kind.
+      placeholder: |
+        1. 打开一个有 2000 张照片的文件夹 / Open a folder with 2000 photos
+        2. 切到图标视图 / Switch to the icon view
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: 多久出现一次 / How often
+      options:
+        - 每次都出现 / Every time
+        - 有时出现 / Sometimes
+        - 只出现过一次 / Only once
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望的结果 / What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际的结果 / What happened instead
+      description: 有报错就把原文贴上。 Paste any error message as it is.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: 截图或录屏 / Screenshots or recording
+      description: 显示不对、卡顿的问题最好附上。 Especially helpful for drawing problems and lag.
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / Logs
+      description: |
+        出问题后运行下面的命令，把输出贴上。日志里可能有文件路径，贴之前看一眼。
+        Run this after the problem shows up and paste the output. Logs may contain file paths; check before pasting.
+
+        `journalctl --user -t bennu-ui -b --no-pager | tail -n 200`
+
+        搜索的问题再加上 / For search problems, also:
+        `journalctl --user -u bennu-search.service -b --no-pager | tail -n 200`
+      render: text

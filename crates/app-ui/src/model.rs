@@ -59,8 +59,8 @@ pub(crate) use browser_panes::{
     DirectoryLoadRequest, DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry,
     DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest,
     DirectoryOrderPhase, ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus,
-    IconGridExpansionSessionId, IconGridViewport, ListExpansionFollowSessionId, SplitAxis,
-    SplitRegion,
+    IconGridExpansionSessionId, IconGridViewport, ListExpansionFollowSessionId, SelectedPaths,
+    SelectedItem, SelectionChange, SelectionMark, SplitAxis, SplitRegion,
 };
 pub(crate) use browser_panes::next_content_revision;
 mod path_migration;
@@ -222,6 +222,7 @@ pub(crate) use drag::{
     SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarFileDragTargetBounds, TabDragMode,
     TabDragState, TabSplitTarget,
 };
+pub(crate) use drag::{DraggedPaths, FileDragSources};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollbarRegion {
@@ -308,8 +309,12 @@ pub(crate) struct PrebuiltDirectoryDiscovery {
 }
 
 impl PrebuiltDirectoryDiscovery {
+    /// 在后台读目录时调用：按路径找条目的索引也在这里建好，界面线程第一次按路径找（悬停、选中）
+    /// 不再现场建（10 万项要几十毫秒）。
     pub(crate) fn build(discovery: DirectoryDiscovery) -> Self {
-        let display_entries = display_entries_in_discovery_order(&discovery).into();
+        let display_entries: DirectoryEntrySnapshot =
+            display_entries_in_discovery_order(&discovery).into();
+        display_entries.build_path_index();
         Self {
             discovery,
             display_entries,

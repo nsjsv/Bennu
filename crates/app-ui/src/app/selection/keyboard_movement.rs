@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -5,6 +6,7 @@ use file_core::type_ahead;
 use iced::Task;
 
 use super::super::{FileBrowser, PendingKeyboardColumnFocus};
+use super::RangeSource;
 use crate::icon_grid_geometry::IconGridDirection;
 use crate::icon_grid_layout::IconGridJump;
 use crate::list_view::LIST_HEADER_HEIGHT;
@@ -104,9 +106,13 @@ impl FileBrowser {
         let Some(step) = LinearStep::from_vertical(step, self.list_page_rows()) else {
             return Task::none();
         };
-        let paths = self.visible_entry_paths();
-        let Some(target) = stepped_selection_target(&paths, self.tab().selected.as_deref(), step)
-        else {
+        let selected = self.tab().selected.as_deref();
+        let target = self.item_sequence().and_then(|sequence| {
+            let current = selected.and_then(|selected| sequence.position(selected));
+            let position = stepped_position(sequence.len(), current, step)?;
+            sequence.path(position).map(Path::to_path_buf)
+        });
+        let Some(target) = target else {
             return Task::none();
         };
 
@@ -125,9 +131,15 @@ impl FileBrowser {
         let Some(step) = LinearStep::from_vertical(step, self.column_page_rows(&directory)) else {
             return Task::none();
         };
-        let paths = self.entry_paths_in_directory(&directory);
-        let Some(target) = stepped_selection_target(&paths, self.tab().selected.as_deref(), step)
-        else {
+        let selected = self.tab().selected.as_deref();
+        let target = self.directory_listing(&directory).and_then(|entries| {
+            let current = selected.and_then(|selected| entries.position(selected));
+            let position = stepped_position(entries.len(), current, step)?;
+            entries
+                .get(position)
+                .map(|entry| entry.path().to_path_buf())
+        });
+        let Some(target) = target else {
             return Task::none();
         };
 
@@ -150,8 +162,9 @@ impl FileBrowser {
             return self.start_typing_path(typed);
         }
         let query = self.type_ahead.push(typed, now);
-        let jump = self
-            .jump_to_name_matching(|names, current| type_ahead::find_match(names, current, &query));
+        let jump = self.jump_to_name_matching(|count, name, current| {
+            type_ahead::find_match(count, name, current, &query)
+        });
         Task::batch([jump, letter_input_deadline()])
     }
 
@@ -177,46 +190,45 @@ impl FileBrowser {
         needle: &str,
         direction: type_ahead::MatchDirection,
     ) -> Task<Message> {
-        self.jump_to_name_matching(|names, current| {
-            type_ahead::find_adjacent_match(names, current, needle, direction)
+        self.jump_to_name_matching(|count, name, current| {
+            type_ahead::find_adjacent_match(count, name, current, needle, direction)
         })
     }
 
+    /// 在移动键走的同一串项里（列表的可见行、图标的格子、多栏的当前栏）找名字匹配的项。名字按
+    /// 下标现取，从当前项往后找，通常几步就到。
     fn jump_to_name_matching(
         &mut self,
-        find: impl FnOnce(&[std::borrow::Cow<'_, str>], Option<usize>) -> Option<usize>,
+        find: impl for<'n> FnOnce(usize, &dyn Fn(usize) -> Cow<'n, str>, Option<usize>) -> Option<usize>,
     ) -> Task<Message> {
-        let paths = self.keyboard_move_sequence();
-        let names = paths
-            .iter()
-            .map(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy())
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>();
-        let current = self
-            .tab()
-            .selected
-            .as_ref()
-            .and_then(|selected| paths.iter().position(|path| path == selected));
-        match find(&names, current) {
-            Some(index) => {
-                let target = paths[index].clone();
-                self.jump_keyboard_cursor_to(target)
-            }
-            None => Task::none(),
-        }
-    }
-
-    /// 移动键在当前视图里走的那一串项。
-    fn keyboard_move_sequence(&self) -> Vec<PathBuf> {
-        match self.tab().view_mode() {
+        let source = match self.tab().view_mode() {
             BrowserViewMode::Columns => self
                 .keyboard_column_directory()
-                .map(|directory| self.entry_paths_in_directory(&directory))
-                .unwrap_or_default(),
-            BrowserViewMode::List | BrowserViewMode::Icons => self.visible_entry_paths(),
+                .and_then(|directory| self.directory_listing(&directory))
+                .map(RangeSource::Listing),
+            BrowserViewMode::List | BrowserViewMode::Icons => {
+                self.item_sequence().map(RangeSource::Sequence)
+            }
+        };
+        let target = source.and_then(|source| {
+            let current = self
+                .tab()
+                .selected
+                .as_deref()
+                .and_then(|selected| source.position(selected));
+            let name = |position: usize| {
+                source
+                    .path(position)
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy())
+                    .unwrap_or_default()
+            };
+            let position = find(source.len(), &name, current)?;
+            source.path(position).map(Path::to_path_buf)
+        });
+        match target {
+            Some(target) => self.jump_keyboard_cursor_to(target),
+            None => Task::none(),
         }
     }
 
@@ -394,13 +406,13 @@ impl FileBrowser {
         directory: &Path,
         preferred_child: Option<&Path>,
     ) -> Option<PathBuf> {
-        let paths = self.entry_paths_in_directory(directory);
-        if let Some(preferred_child) = preferred_child {
-            if paths.iter().any(|path| path == preferred_child) {
-                return Some(preferred_child.to_path_buf());
-            }
+        let entries = self.directory_listing(directory)?;
+        if let Some(preferred_child) =
+            preferred_child.filter(|child| entries.position(child).is_some())
+        {
+            return Some(preferred_child.to_path_buf());
         }
-        paths.into_iter().next()
+        entries.first().map(|entry| entry.path().to_path_buf())
     }
 
     fn directory_children_are_loading(&self, directory: &Path) -> bool {
@@ -524,22 +536,17 @@ pub(in crate::app) fn letter_input_deadline() -> Task<Message> {
     )
 }
 
-fn stepped_selection_target(
-    paths: &[PathBuf],
-    selected: Option<&Path>,
-    step: LinearStep,
-) -> Option<PathBuf> {
-    let last = paths.len().checked_sub(1)?;
-    let current = selected.and_then(|selected| paths.iter().position(|path| path == selected));
-    let index = match (current, step) {
+/// 在 `len` 项里从 `current` 走一步落到第几项；没有当前项时往前从最后一项、往后从第一项开始。
+fn stepped_position(len: usize, current: Option<usize>, step: LinearStep) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match (current, step) {
         (_, LinearStep::First) => 0,
         (_, LinearStep::Last) => last,
         (Some(index), LinearStep::Back(rows)) => index.saturating_sub(rows),
         (Some(index), LinearStep::Forward(rows)) => index.saturating_add(rows).min(last),
         (None, LinearStep::Back(_)) => last,
         (None, LinearStep::Forward(_)) => 0,
-    };
-    paths.get(index).cloned()
+    })
 }
 
 fn page_rows(visible_height: f32, row_height: f32) -> usize {

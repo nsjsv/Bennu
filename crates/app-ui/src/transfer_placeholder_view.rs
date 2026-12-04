@@ -3,8 +3,13 @@
 //! mouse_area、不发 Message、不注册拖拽命中,因此天然不可选中、不可
 //! 交互,键盘导航按路径匹配时自动跳过。
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bennu_preview::entry_icons::named_entry_icon_symbol;
 use bennu_preview::panel_text::readable_text;
@@ -12,7 +17,6 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::measured_text::{
     measured_middle_ellipsized_centered_text, measured_middle_ellipsized_text,
 };
-use file_core::DirectoryEntry;
 use iced::widget::{column, container, row, Space};
 use iced::{Alignment, Element, Length};
 
@@ -22,13 +26,13 @@ use crate::appearance::list_row_style;
 use crate::file_entry_view::{file_entry_symbol_icon, FileEntryIconDensity, FileEntryIconTone};
 use crate::list_view::ListGeometry;
 use crate::model::{
-    DirectoryOrderPhase, ExpandedDirectory, FileEntryContentModifier, ListColumnConfig,
-    ListColumnKind, Message,
+    DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory, FileEntryContentModifier,
+    ListColumnConfig, ListColumnKind, Message,
 };
 use crate::progress_ring::progress_ring;
 use crate::transfer_placeholders::{
-    merge_entries_with_placeholders, transfer_placeholders_for_directory, IncomingPlaceholders,
-    MergedTransferItem, TransferPlaceholder, TransferSortOptions,
+    IncomingPlaceholders, MergedTransferItems, PlaceholderPlacement, TransferPlaceholder,
+    TransferSortOptions,
 };
 
 /// 根目录分组划分:目录置顶 + 文件段按组分段,列表/大图的当前目录
@@ -38,7 +42,6 @@ pub(crate) mod root_grouping;
 
 #[path = "transfer_placeholder_view/list_row_layout.rs"]
 mod list_row_layout;
-#[cfg(test)]
 pub(crate) use list_row_layout::ListRowLayout;
 pub(crate) use list_row_layout::ListTransferRow;
 #[path = "transfer_placeholder_view/list_rows.rs"]
@@ -271,14 +274,62 @@ pub(crate) fn transfer_sort_for_pane_directory(
 fn column_directory_entries<'a>(
     pane: BrowserPaneView<'a>,
     directory: &Path,
-) -> Option<&'a [DirectoryEntry]> {
+) -> Option<&'a DirectoryEntrySnapshot> {
     if pane.current_directory() == Some(directory) {
         Some(pane.entries)
     } else {
         pane.expanded_directories
             .get(directory)
-            .map(|expanded| expanded.entries.as_slice())
+            .map(|expanded| &expanded.entries)
     }
+}
+
+/// 窗格各栏上次算的占位位置：栏目录 → (输入指纹, 位置)。只留正显示着的栏（`retain_shown_columns`）。
+pub(crate) type ColumnPlacementCache = RefCell<HashMap<PathBuf, (u64, Rc<PlaceholderPlacement>)>>;
+
+/// 多栏一栏的合并流。占位位置按输入记住：条目快照、传入占位、排序，有占位时还有文件信息（按大小、
+/// 时间比位置）。渲染每帧只按下标取视口里的几十行；reveal 用同一份，占位造成的位移两侧一致。
+pub(crate) fn column_merged_items<'a>(
+    browser: &FileBrowser,
+    pane: BrowserPaneView<'_>,
+    directory: &Path,
+    entries: &'a DirectoryEntrySnapshot,
+) -> MergedTransferItems<'a> {
+    let incoming = IncomingPlaceholders::of(&browser.operation_queue, directory);
+    let sort = transfer_sort_for_pane_directory(browser, pane, directory);
+    let mut hasher = DefaultHasher::new();
+    (
+        entries.revision(),
+        incoming.revision(),
+        sort,
+        (!incoming.is_empty()).then_some(browser.entry_metadata_revision),
+    )
+        .hash(&mut hasher);
+    let fingerprint = hasher.finish();
+    let mut placements = pane.column_placements.borrow_mut();
+    let placement = match placements.get(directory) {
+        Some((cached, placement)) if *cached == fingerprint => Rc::clone(placement),
+        _ => {
+            let placement = Rc::new(PlaceholderPlacement::new(
+                entries,
+                &incoming.placeholders(),
+                sort,
+            ));
+            placements.insert(
+                directory.to_path_buf(),
+                (fingerprint, Rc::clone(&placement)),
+            );
+            placement
+        }
+    };
+    MergedTransferItems::new(entries, placement)
+}
+
+/// 离开的栏不再留着它的占位位置。
+pub(crate) fn retain_shown_columns(pane: BrowserPaneView<'_>, shown: &[PathBuf]) {
+    pane.column_placements
+        .borrow_mut()
+        .retain(|directory, _| shown.contains(directory));
 }
 
 /// 条目在多栏合并流中的纵向偏移(行距倍数):reveal 与多栏渲染共用
@@ -291,16 +342,9 @@ pub(crate) fn column_transfer_item_offset(
     row_pitch: f32,
 ) -> Option<f32> {
     let entries = column_directory_entries(pane, directory)?;
-    let placeholders = transfer_placeholders_for_directory(&browser.operation_queue, directory);
-    let merged = merge_entries_with_placeholders(
-        entries,
-        &placeholders,
-        transfer_sort_for_pane_directory(browser, pane, directory),
-    );
-    let index = merged.iter().position(
-        |item| matches!(item, MergedTransferItem::Entry { entry, .. } if entry.path() == path),
-    )?;
-    Some(index as f32 * row_pitch)
+    let entry_index = entries.position(path)?;
+    let merged = column_merged_items(browser, pane, directory, entries);
+    Some(merged.merged_index_of_entry(entry_index) as f32 * row_pitch)
 }
 
 /// 多栏合并流的格子数:视口越界自愈的内容高口径,占位计入。

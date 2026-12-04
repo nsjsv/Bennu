@@ -1,7 +1,6 @@
 //! 排好的列表行流。不借用条目：条目行只记（目录段, 下标），画哪行才现取条目，所以帧之间留得住
 //! （什么时候重排见 `list_rows`）。范围、落点按每行底边的累计高度二分，不再逐行累加。
 
-use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -76,6 +75,10 @@ struct ListRowSegment {
     directory: Option<PathBuf>,
     depth: usize,
     animation_progress: f32,
+    /// 移动键、Shift 范围走得到这段的行：正在收起（及其里面）的段只是动画，不能选。
+    selectable: bool,
+    /// 条目下标 → 行号（`u32::MAX` 表示这个条目没有行）：按路径找行不用逐行比。
+    entry_rows: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -94,6 +97,8 @@ pub(crate) struct ListRowLayout {
     /// 每行底边离第一行顶的距离，按行序逐行相加（与原来逐行累加的结果一致）。
     bottoms: Vec<f32>,
     segments: Vec<ListRowSegment>,
+    /// 能选的条目行（行号，从上到下）：移动键、Shift 范围、打字跳转、操作顺序走的那一串。
+    selectable_rows: Vec<u32>,
     placeholder_rows: Vec<TransferPlaceholder>,
     /// （行号, 占位）按行号排好：挂在真实行上的同名传输占位。
     decorations: Vec<(usize, TransferPlaceholder)>,
@@ -110,6 +115,7 @@ impl ListRowLayout {
             slots: Vec::new(),
             bottoms: Vec::new(),
             segments: Vec::new(),
+            selectable_rows: Vec::new(),
             placeholder_rows: Vec::new(),
             decorations: Vec::new(),
             headers: Vec::new(),
@@ -117,7 +123,7 @@ impl ListRowLayout {
         }
     }
 
-    pub(super) fn fingerprint(&self) -> u64 {
+    pub(crate) fn fingerprint(&self) -> u64 {
         self.fingerprint
     }
 
@@ -131,12 +137,39 @@ impl ListRowLayout {
         depth: usize,
         animation_progress: f32,
     ) -> u32 {
+        self.push_segment(directory, depth, animation_progress, true)
+    }
+
+    /// 正在收起的展开目录：行照常画（收起动画），但不在移动键走的那一串里。
+    pub(super) fn add_closing_segment(
+        &mut self,
+        directory: PathBuf,
+        depth: usize,
+        animation_progress: f32,
+    ) -> u32 {
+        self.push_segment(Some(directory), depth, animation_progress, false)
+    }
+
+    fn push_segment(
+        &mut self,
+        directory: Option<PathBuf>,
+        depth: usize,
+        animation_progress: f32,
+        selectable: bool,
+    ) -> u32 {
         self.segments.push(ListRowSegment {
             directory,
             depth,
             animation_progress,
+            selectable,
+            entry_rows: Vec::new(),
         });
         (self.segments.len() - 1) as u32
+    }
+
+    /// 段里的行能不能选（收起中的段里再展开的子段也不能）。
+    pub(super) fn segment_is_selectable(&self, segment: u32) -> bool {
+        self.segments[segment as usize].selectable
     }
 
     /// 段的（深度, 展开动画进度）。
@@ -155,6 +188,15 @@ impl ListRowLayout {
     ) {
         if let Some(transfer) = transfer {
             self.decorations.push((self.slots.len(), transfer));
+        }
+        let row = self.slots.len() as u32;
+        let rows = &mut self.segments[segment as usize].entry_rows;
+        if rows.len() <= index {
+            rows.resize(index + 1, u32::MAX);
+        }
+        rows[index] = row;
+        if self.segments[segment as usize].selectable {
+            self.selectable_rows.push(row);
         }
         let progress = self.segments[segment as usize].animation_progress;
         let height = (self.row_height + snippet_height) * progress.clamp(0.0, 1.0);
@@ -394,20 +436,71 @@ impl ListRowLayout {
         path: &Path,
         header_height: f32,
     ) -> Option<(f32, f32)> {
-        let targets = self
+        let row = self
             .segments
             .iter()
-            .enumerate()
-            .filter_map(|(segment, entries)| {
-                let index = self.segment_entries(pane, entries)?.position(path)?;
-                Some((segment as u32, index as u32))
-            })
-            .collect::<Vec<_>>();
-        let row = self.slots.iter().position(|slot| {
-            matches!(*slot, ListRowSlot::Entry { segment, index } if targets.contains(&(segment, index)))
-        })?;
+            .filter_map(|segment| self.row_in_segment(pane, segment, path))
+            .min()?;
         let top = self.top(row);
         Some((header_height + top, self.bottoms[row] - top))
+    }
+
+    /// `path` 在这一段里的行。
+    fn row_in_segment(
+        &self,
+        pane: BrowserPaneView<'_>,
+        segment: &ListRowSegment,
+        path: &Path,
+    ) -> Option<usize> {
+        let index = self.segment_entries(pane, segment)?.position(path)?;
+        segment
+            .entry_rows
+            .get(index)
+            .filter(|row| **row != u32::MAX)
+            .map(|row| *row as usize)
+    }
+
+    /// 能选的条目有几个。
+    pub(crate) fn selectable_len(&self) -> usize {
+        self.selectable_rows.len()
+    }
+
+    /// 第 `position` 个能选的条目。
+    pub(crate) fn selectable_path<'p>(
+        &self,
+        pane: BrowserPaneView<'p>,
+        position: usize,
+    ) -> Option<&'p Path> {
+        let row = *self.selectable_rows.get(position)? as usize;
+        self.entry_at(pane, row).map(|(_, entry)| entry.path())
+    }
+
+    /// 第 `position` 个能选的条目在哪份条目快照的第几项。
+    pub(crate) fn selectable_entry<'p>(
+        &self,
+        pane: BrowserPaneView<'p>,
+        position: usize,
+    ) -> Option<(&'p DirectoryEntrySnapshot, usize)> {
+        let row = *self.selectable_rows.get(position)? as usize;
+        let ListRowSlot::Entry { segment, index } = *self.slots.get(row)? else {
+            return None;
+        };
+        let entries = self.segment_entries(pane, &self.segments[segment as usize])?;
+        Some((entries, index as usize))
+    }
+
+    /// `path` 是第几个能选的条目（同一路径出现在多段里时取最上面能选的那行）。
+    pub(crate) fn selectable_position(
+        &self,
+        pane: BrowserPaneView<'_>,
+        path: &Path,
+    ) -> Option<usize> {
+        self.segments
+            .iter()
+            .filter(|segment| segment.selectable)
+            .filter_map(|segment| self.row_in_segment(pane, segment, path))
+            .filter_map(|row| self.selectable_rows.binary_search(&(row as u32)).ok())
+            .min()
     }
 
     /// 光标落点 → 条目路径:与虚拟范围/reveal 用同一份高度。组头/状态行/占位行不是条目,
@@ -434,7 +527,7 @@ impl ListRowLayout {
         &self,
         pane: BrowserPaneView<'_>,
         row: usize,
-        selected_paths: &HashSet<PathBuf>,
+        selected_paths: &crate::model::SelectedPaths,
     ) -> Option<SelectionRunPosition> {
         let selected = |row: usize| {
             self.entry_at(pane, row)

@@ -562,7 +562,9 @@ mod tests {
             gesture_id: crate::model::FileDragGestureId(1),
             source_pane_id: browser.active_pane_id(),
             source_tab_id: browser.active_tab_id(),
-            sources: vec![source.clone()],
+            sources: crate::model::FileDragSources::Fixed(
+                browser.dragged_paths_of(vec![source.clone()]),
+            ),
             pressed_path: source,
             bookmark_source: None,
             stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,
@@ -602,7 +604,7 @@ mod tests {
                 pane_id: BrowserPaneId::PRIMARY,
                 offset_y: 0.0,
             },
-            base_selection: HashSet::new(),
+            base_selection: Default::default(),
             preserve_existing: false,
         });
 
@@ -624,7 +626,10 @@ mod tests {
         let mut browser = split_browser_for_test();
         let selected_path = PathBuf::from("/workspace/left/report.txt");
         browser.tab_mut().selected = Some(selected_path.clone());
-        *browser.tab_mut().selected_paths = HashSet::from([selected_path.clone()]);
+        browser
+            .tab_mut()
+            .selected_paths
+            .replace(HashSet::from([selected_path.clone()]));
         browser.tab_mut().selection_anchor = Some(selected_path);
         browser.tab_mut().deepest_open_column_directory =
             Some(PathBuf::from("/workspace/left/src"));

@@ -54,8 +54,8 @@ pub(crate) fn run(
                 startup_rendering_environment.clone(),
             )
         },
-        FileBrowser::update,
-        FileBrowser::view,
+        super::slow_ui_trace::update,
+        super::slow_ui_trace::view,
     )
     .subscription(FileBrowser::subscription)
     .theme(FileBrowser::theme)

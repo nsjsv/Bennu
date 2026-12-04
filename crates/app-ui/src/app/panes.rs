@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryDiscovery, DirectoryEntry};
@@ -10,7 +10,7 @@ use crate::model::{
     displayed_address_directory, AddressEditingSession, BrowserLocation, BrowserPane,
     BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, DirectoryCollectionPhase,
     DirectoryEntrySnapshot, DirectoryLoadingPlaceholder, ExpandedDirectory, FileDragState,
-    IconGridViewport, ReadFailureReason, SplitAxis, SplitRegion,
+    IconGridViewport, ReadFailureReason, SelectedPaths, SplitAxis, SplitRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::RenameRejection;
@@ -31,7 +31,7 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) directory_discovery: Option<&'a DirectoryDiscovery>,
     pub(crate) directory_loading_placeholder: Option<&'a DirectoryLoadingPlaceholder>,
     pub(crate) selected: Option<&'a PathBuf>,
-    pub(crate) selected_paths: &'a HashSet<PathBuf>,
+    pub(crate) selected_paths: &'a SelectedPaths,
     pub(crate) deepest_open_column_directory: Option<&'a PathBuf>,
     pub(crate) hovered_entry: Option<&'a Path>,
     pub(crate) expanded_directories: &'a HashMap<PathBuf, ExpandedDirectory>,
@@ -39,6 +39,8 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) list_viewport: Option<ColumnViewport>,
     pub(crate) list_rows: &'a crate::transfer_placeholder_view::ListRowCache,
     pub(crate) icon_cells: &'a crate::icon_grid_layout::IconGridCellCache,
+    pub(crate) column_placements: &'a crate::transfer_placeholder_view::ColumnPlacementCache,
+    pub(crate) selection_summary: &'a crate::selection_summary::SelectionSummaryCache,
     pub(crate) icon_grid_viewport: IconGridViewport,
     pub(crate) view_mode: BrowserViewMode,
     /// 视图按钮亮的是用户的选择；回收站选了分栏时实际按列表显示（`view_mode`）。
@@ -226,6 +228,8 @@ impl FileBrowser {
             list_viewport: pane.list_viewport,
             list_rows: &pane.list_rows,
             icon_cells: &pane.icon_cells,
+            column_placements: &pane.column_placements,
+            selection_summary: &pane.selection_summary,
             icon_grid_viewport: self.icon_grid_viewport_for(pane_id, &tab.location),
             view_mode: tab.view_mode(),
             chosen_view_mode: tab.chosen_view_mode(),

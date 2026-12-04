@@ -8,7 +8,7 @@ use super::super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use super::clipboard::split_archive_member_sources;
 use crate::model::{
     BrowserLocation, BrowserPaneId, FileDragDropIntent, FileDragGestureId, FileDragNativeDndState,
-    FileDragPhase, FileDragState, FileDragStationaryAction, FileDropTarget,
+    FileDragPhase, FileDragSources, FileDragState, FileDragStationaryAction, FileDropTarget,
     InternalFileDragSnapshot, LandingFolder, Message, PendingOperation, SelectionMarqueeSource,
     TabDropDestination, TransferConflictMode, TransferSources,
 };
@@ -36,6 +36,15 @@ impl FileBrowser {
             return Task::none();
         }
 
+        let pending = self.file_drag.as_ref().is_some_and(|file_drag| {
+            matches!(file_drag.sources, FileDragSources::PendingSelection)
+        });
+        if activated && pending {
+            let dragged = self.fix_drag_sources();
+            if let Some(file_drag) = &mut self.file_drag {
+                file_drag.sources = FileDragSources::Fixed(dragged);
+            }
+        }
         if activated {
             // 激活即交接原生拖放:Wayland 上位图是全程唯一预览,窗口内
             // 落点由原生目标事件驱动;请求失败回退应用内拖拽,拖拽不凭空
@@ -78,12 +87,13 @@ impl FileBrowser {
     /// 凭空消失;后续由缓冲带重试(start_native_file_drag_for_cursor_left)
     /// 负责恢复交接。
     pub(crate) fn start_native_file_drag(&mut self) -> Task<Message> {
-        let drag_sources = self
-            .file_drag
-            .as_ref()
-            .expect("native drag start requires an active file drag")
-            .sources
-            .clone();
+        let drag_sources = self.drag_source_paths(
+            &self
+                .file_drag
+                .as_ref()
+                .expect("native drag start requires an active file drag")
+                .sources,
+        );
         match self.request_wayland_file_drag(drag_sources) {
             WaylandFileDragRequest::Requested(session_id) => {
                 if let Some(file_drag) = &mut self.file_drag {
@@ -120,12 +130,13 @@ impl FileBrowser {
             return Task::none();
         }
 
-        let drag_sources = self
-            .file_drag
-            .as_ref()
-            .expect("native drag handoff requires an active file drag")
-            .sources
-            .clone();
+        let drag_sources = self.drag_source_paths(
+            &self
+                .file_drag
+                .as_ref()
+                .expect("native drag handoff requires an active file drag")
+                .sources,
+        );
         match self.request_wayland_file_drag(drag_sources) {
             WaylandFileDragRequest::Unavailable => {
                 if let Some(file_drag) = &mut self.file_drag {
@@ -214,14 +225,21 @@ impl FileBrowser {
 
         let source_pane_id = self.active_pane_id();
         let source_tab_id = self.active_tab_id();
-        let sources = self.selected_paths_for_operation();
-        let bookmark_source = self.new_favorite_from_drag(&sources);
+        let tab = self.tab();
+        let has_sources = !tab.selected_paths.is_empty() || tab.selected.is_some();
+        let single_source = match tab.selected_paths.len() {
+            0 => tab.selected.clone(),
+            1 => tab.selected_paths.iter().next().map(Path::to_path_buf),
+            _ => None,
+        };
+        let bookmark_source = single_source
+            .and_then(|source| self.new_favorite_from_drag(std::slice::from_ref(&source)));
         self.next_file_drag_gesture_id = self.next_file_drag_gesture_id.wrapping_add(1);
-        self.file_drag = (!sources.is_empty()).then_some(FileDragState {
+        self.file_drag = has_sources.then_some(FileDragState {
             gesture_id: FileDragGestureId(self.next_file_drag_gesture_id),
             source_pane_id,
             source_tab_id,
-            sources,
+            sources: FileDragSources::PendingSelection,
             pressed_path,
             bookmark_source,
             stationary_action,
@@ -252,9 +270,7 @@ impl FileBrowser {
     ) {
         self.file_drag_viewport = viewports.iter().copied().find(|viewport| {
             bounds.iter().any(|bound| {
-                self.file_drag.as_ref().is_some_and(|file_drag| {
-                    file_drag.sources.iter().any(|source| source == &bound.path)
-                }) && viewport.contains(bound.bounds.center())
+                self.is_file_drag_source(&bound.path) && viewport.contains(bound.bounds.center())
             })
         });
     }
@@ -269,30 +285,26 @@ impl FileBrowser {
         &mut self,
         bounds: &[crate::model::ColumnEntryBounds],
     ) -> Task<Message> {
-        {
-            let Some(file_drag) = &mut self.file_drag else {
-                return Task::none();
-            };
-            if !file_drag.preview_entries.is_empty() {
-                return Task::none();
-            }
-            let source_pane_id = file_drag.source_pane_id;
-            let press_origin = file_drag.press_origin;
-            let sources: std::collections::HashSet<&std::path::Path> = file_drag
-                .sources
-                .iter()
-                .map(|path| path.as_path())
-                .collect();
-            file_drag.preview_entries = bounds
-                .iter()
-                .filter(|bound| {
-                    bound.pane_id == source_pane_id && sources.contains(bound.path.as_path())
-                })
-                .map(|bound| crate::model::FileDragPreviewEntry {
-                    path: bound.path.clone(),
-                    offset: bound.bounds.position() - press_origin,
-                })
-                .collect();
+        let Some(file_drag) = &self.file_drag else {
+            return Task::none();
+        };
+        if !file_drag.preview_entries.is_empty() {
+            return Task::none();
+        }
+        let source_pane_id = file_drag.source_pane_id;
+        let press_origin = file_drag.press_origin;
+        let preview_entries = bounds
+            .iter()
+            .filter(|bound| {
+                bound.pane_id == source_pane_id && self.is_file_drag_source(&bound.path)
+            })
+            .map(|bound| crate::model::FileDragPreviewEntry {
+                path: bound.path.clone(),
+                offset: bound.bounds.position() - press_origin,
+            })
+            .collect();
+        if let Some(file_drag) = &mut self.file_drag {
+            file_drag.preview_entries = preview_entries;
         }
         // 快照借用在上面作用域结束:发起预渲染要重新读取浏览器状态。
         if self.wayland_dnd.is_some() {
@@ -303,11 +315,8 @@ impl FileBrowser {
     }
 
     fn finish_stationary_file_drag(&mut self, file_drag: FileDragState) -> Task<Message> {
-        if file_drag.sources.len() > 1
-            && file_drag
-                .sources
-                .iter()
-                .any(|source| source == &file_drag.pressed_path)
+        if self.drag_sources_len(&file_drag.sources) > 1
+            && self.drag_sources_contain(&file_drag.sources, &file_drag.pressed_path)
         {
             self.select_path(file_drag.pressed_path.clone());
         }
@@ -381,14 +390,45 @@ impl FileBrowser {
         sources: &[PathBuf],
         target_directory: &Path,
     ) -> FileDragDropIntent {
+        self.drop_intent(
+            || {
+                sources
+                    .iter()
+                    .all(|source| !self.path_is_remote_mount(source))
+            },
+            target_directory,
+        )
+    }
+
+    /// 拖动中（每次悬停都问）：拖起来时已经知道源都在不在本地。
+    pub(crate) fn dragged_drop_intent(
+        &self,
+        sources: &FileDragSources,
+        target_directory: &Path,
+    ) -> FileDragDropIntent {
+        self.drop_intent(
+            || match sources {
+                FileDragSources::Fixed(dragged) => dragged.all_local(),
+                FileDragSources::PendingSelection => self
+                    .drag_source_paths(sources)
+                    .iter()
+                    .all(|source| !self.path_is_remote_mount(source)),
+            },
+            target_directory,
+        )
+    }
+
+    fn drop_intent(
+        &self,
+        sources_are_local: impl FnOnce() -> bool,
+        target_directory: &Path,
+    ) -> FileDragDropIntent {
         let modifiers = self.keyboard_modifiers;
         if modifiers.control() && !modifiers.shift() {
             return FileDragDropIntent::Copy;
         }
         let symlinks_supported = !modifiers.shift()
-            && sources
-                .iter()
-                .all(|source| !self.path_is_remote_mount(source))
+            && sources_are_local()
             && !self.path_is_remote_mount(target_directory);
         if modifiers.alt() && symlinks_supported {
             return FileDragDropIntent::CreateLink;
@@ -560,7 +600,7 @@ impl FileBrowser {
         if self
             .hovered_entry
             .as_ref()
-            .is_some_and(|hovered| drag.sources.contains(hovered))
+            .is_some_and(|hovered| self.drag_sources_contain(&drag.sources, hovered))
         {
             return None;
         }
@@ -593,12 +633,14 @@ impl FileBrowser {
     /// 子树、已在落点目录)才隐藏——多选里混着落点目录自身时其余条目
     /// 仍可移动,照常显示;落地按同一判定跳过空操作源。复制/链接在同
     /// 落点有原位副本/链接行为,照常显示。
-    fn file_drag_directory_capsule(&self, sources: &[PathBuf], directory: &Path) -> Option<String> {
-        let intent = self.file_drag_drop_intent(sources, directory);
+    fn file_drag_directory_capsule(
+        &self,
+        sources: &FileDragSources,
+        directory: &Path,
+    ) -> Option<String> {
+        let intent = self.dragged_drop_intent(sources, directory);
         if intent == FileDragDropIntent::Move
-            && sources
-                .iter()
-                .all(|source| paths::move_is_no_op(source, directory))
+            && self.every_dragged_move_is_no_op(sources, directory)
         {
             return None;
         }

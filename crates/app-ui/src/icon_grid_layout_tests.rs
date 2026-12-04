@@ -501,6 +501,7 @@ fn expansion_band_merges_transfer_placeholders_for_its_directory() {
         (
             vec![TransferPlaceholder {
                 name: "incoming.txt".to_owned(),
+                target: PathBuf::from("/workspace/root/incoming.txt"),
                 is_directory: false,
                 progress: None,
                 total_bytes: Some(1),

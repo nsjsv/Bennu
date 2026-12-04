@@ -433,7 +433,10 @@ fn batch_rename_resolves_selected_entries_from_icon_grid_expansion() {
     );
     finish_open_animation(&mut browser);
     browser.tab_mut().selected = Some(second.clone());
-    *browser.tab_mut().selected_paths = HashSet::from([first, second]);
+    browser
+        .tab_mut()
+        .selected_paths
+        .replace(HashSet::from([first, second]));
 
     drop(browser.handle_batch_rename_message(BatchRenameMessage::OpenSelected));
 
@@ -500,7 +503,7 @@ fn icon_grid_panel_marquee_ignores_intersecting_entries_from_other_panels() {
             pane_id: BrowserPaneId::PRIMARY,
             offset_y: 0.0,
         },
-        base_selection: HashSet::new(),
+        base_selection: Default::default(),
         preserve_existing: false,
     });
     let bounds = |path: PathBuf| ColumnEntryBounds {
@@ -632,7 +635,10 @@ fn icon_grid_nested_entries_resolve_drag_sources_and_drop_directories() {
     );
     drop(browser.handle_flat_entry_clicked(file.clone()));
     assert_eq!(
-        browser.file_drag.as_ref().map(|drag| drag.sources.clone()),
+        browser
+            .file_drag
+            .as_ref()
+            .map(|drag| browser.drag_source_paths(&drag.sources)),
         Some(vec![file])
     );
 }

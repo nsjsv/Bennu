@@ -103,3 +103,63 @@ fn icons_count_only_their_own_entries() {
         })
     );
 }
+
+fn bytes(browser: &FileBrowser) -> Option<u64> {
+    browser
+        .pane_selection_summary(browser.pane_view(BrowserPaneId::PRIMARY).unwrap())
+        .map(|summary| summary.file_total_bytes)
+}
+
+/// 记住的统计与清掉记忆从头数的一样。
+fn assert_matches_a_fresh_count(browser: &FileBrowser) {
+    let cached = bytes(browser);
+    *browser.panes[0].selection_summary.borrow_mut() = None;
+    assert_eq!(cached, bytes(browser));
+}
+
+/// 统计按输入记住（每帧都要它）：选中、根层条目、展开栏条目、视图每一样变了都跟着变。
+#[test]
+fn the_remembered_summary_follows_every_input() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let tab = browser.tab_mut();
+    tab.choose_view_mode(BrowserViewMode::List);
+    tab.location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+    tab.entries = vec![
+        entry("/workspace/project", FileKind::Directory, 4096),
+        entry("/workspace/notes.txt", FileKind::File, 10),
+    ]
+    .into();
+    tab.expanded_directories.insert(
+        PathBuf::from("/workspace/project"),
+        loaded(vec![entry("/workspace/project/a.txt", FileKind::File, 20)]),
+    );
+    tab.selected_paths
+        .insert(PathBuf::from("/workspace/notes.txt"));
+    assert_eq!(bytes(&browser), Some(10));
+
+    browser
+        .tab_mut()
+        .selected_paths
+        .insert(PathBuf::from("/workspace/project/a.txt"));
+    assert_eq!(bytes(&browser), Some(30));
+    assert_matches_a_fresh_count(&browser);
+
+    browser.tab_mut().entries = vec![
+        entry("/workspace/project", FileKind::Directory, 4096),
+        entry("/workspace/notes.txt", FileKind::File, 11),
+    ]
+    .into();
+    assert_eq!(bytes(&browser), Some(31));
+    assert_matches_a_fresh_count(&browser);
+
+    browser.tab_mut().expanded_directories.insert(
+        PathBuf::from("/workspace/project"),
+        loaded(vec![entry("/workspace/project/a.txt", FileKind::File, 21)]),
+    );
+    assert_eq!(bytes(&browser), Some(32));
+    assert_matches_a_fresh_count(&browser);
+
+    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
+    assert_eq!(bytes(&browser), Some(11));
+    assert_matches_a_fresh_count(&browser);
+}

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use iced::{Point, Rectangle};
@@ -20,7 +19,7 @@ pub(crate) struct SelectionMarquee {
     pub(crate) source: SelectionMarqueeSource,
     pub(crate) phase: SelectionMarqueePhase,
     pub(crate) scroll_anchor: SelectionMarqueeScrollAnchor,
-    pub(crate) base_selection: HashSet<PathBuf>,
+    pub(crate) base_selection: super::SelectedPaths,
     pub(crate) preserve_existing: bool,
 }
 

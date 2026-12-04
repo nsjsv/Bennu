@@ -111,10 +111,13 @@ impl FileBrowser {
             return Task::none();
         }
         let taken_names = self
-            .entry_paths_in_directory(&directory)
+            .directory_listing(&directory)
             .into_iter()
-            .filter_map(|path| {
-                path.file_name()
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| {
+                entry
+                    .path()
+                    .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
             })
             .collect::<HashSet<_>>();

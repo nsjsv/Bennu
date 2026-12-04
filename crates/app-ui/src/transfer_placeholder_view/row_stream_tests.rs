@@ -23,6 +23,7 @@ fn entry(path: &str) -> DirectoryEntry {
 fn placeholder(name: &str) -> TransferPlaceholder {
     TransferPlaceholder {
         name: name.to_owned(),
+        target: std::path::Path::new("/d").join(name),
         is_directory: false,
         progress: None,
         total_bytes: None,

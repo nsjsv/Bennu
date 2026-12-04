@@ -962,7 +962,8 @@ fn drag_preview_panel(browser: &FileBrowser) -> Option<(Element<'_, Message>, Fl
     // 快照数就说明有选中内容在屏幕外。此时(或包围盒超出列表可视
     // 区——它比窗口小,上下还隔着工具栏等)屏幕已铺不下选中内容,
     // 收拢为一行总数文字,不再逐个铺开。
-    let selection_overflows_screen = drag.sources.len() > drag.preview_entries.len();
+    let selection_overflows_screen =
+        browser.drag_sources_len(&drag.sources) > drag.preview_entries.len();
     let overflows_viewport = match browser.file_drag_viewport {
         Some(viewport) => {
             let viewport_right = viewport.x + viewport.width;

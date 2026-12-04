@@ -176,11 +176,12 @@ impl BrowserTab {
         {
             *path = path_after_completed_migrations(path, migrations);
         }
-        self.selected_paths = self
+        let migrated_selection = self
             .selected_paths
-            .drain()
-            .map(|path| path_after_completed_migrations(&path, migrations))
+            .iter()
+            .map(|path| path_after_completed_migrations(path, migrations))
             .collect();
+        self.selected_paths.replace(migrated_selection);
     }
 
     fn clear_search_entries(&mut self) {

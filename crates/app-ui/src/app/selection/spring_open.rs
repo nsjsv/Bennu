@@ -34,12 +34,12 @@ impl FileBrowser {
         let Some(drag) = &self.file_drag else {
             return true;
         };
-        let cycle_risk = drag
-            .sources
-            .iter()
-            .any(|source| source == directory || directory.starts_with(source));
+        // 落点或它的某一级上级就是被拖的项。
+        let cycle_risk = directory
+            .ancestors()
+            .any(|ancestor| self.drag_sources_contain(&drag.sources, ancestor));
         !cycle_risk
-            || self.file_drag_drop_intent(&drag.sources, directory) != FileDragDropIntent::Move
+            || self.dragged_drop_intent(&drag.sources, directory) != FileDragDropIntent::Move
     }
 
     /// 面包屑 spring 的资格:悬停 pane 的当前目录段落导航是空操作不

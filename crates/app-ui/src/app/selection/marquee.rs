@@ -1,12 +1,12 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::{Point, Rectangle, Task};
 
 use super::FileBrowser;
 use crate::app::POINTER_DRAG_ACTIVATION_DISTANCE;
 use crate::model::{
-    BrowserViewMode, ColumnEntryBounds, Message, ScrollbarRegion, SelectionMarquee,
+    BrowserViewMode, ColumnEntryBounds, Message, ScrollbarRegion, SelectedPaths, SelectionMarquee,
     SelectionMarqueePhase, SelectionMarqueeScrollAnchor, SelectionMarqueeSource,
 };
 
@@ -60,7 +60,13 @@ impl FileBrowser {
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         let preserve_existing = self.keyboard_modifiers.control();
-        let base_selection = HashSet::clone(&self.tab().selected_paths);
+        // 不保留原选中时用不到它。克隆共享位图，不复制全部路径。
+        let base_selection = if preserve_existing {
+            self.tab().selected_paths.clone()
+        } else {
+            SelectedPaths::default()
+        };
+        self.marquee_applied = None;
         if matches!(&source, SelectionMarqueeSource::PaneBlank) && !preserve_existing {
             self.set_deepest_open_column_directory(None);
         }
@@ -184,29 +190,70 @@ impl FileBrowser {
             SelectionMarqueeSource::PaneBlank | SelectionMarqueeSource::ColumnBlank { .. } => None,
         };
         let active_pane_id = self.active_pane_id();
-        let visible_paths = self
-            .visible_entry_paths()
-            .into_iter()
-            .collect::<HashSet<_>>();
-        let mut next_selection = if marquee.preserve_existing {
-            marquee.base_selection.clone()
-        } else {
-            HashSet::new()
+        let preserve_existing = marquee.preserve_existing;
+        // 框住的项只从这一帧量到的条目里找（屏幕上那几十个），看不看得见按显示顺序判断。
+        let hits = {
+            let order = self.display_order();
+            self.file_entry_bounds
+                .iter()
+                .filter(|entry_bounds| {
+                    entry_bounds.pane_id == active_pane_id
+                        && order
+                            .as_ref()
+                            .is_some_and(|order| order.contains(&entry_bounds.path))
+                        && icon_grid_panel_directory
+                            .is_none_or(|directory| entry_bounds.path.parent() == Some(directory))
+                        && rectangles_intersect(marquee_rectangle, entry_bounds.bounds)
+                })
+                .map(|entry_bounds| entry_bounds.path.clone())
+                .collect::<HashSet<_>>()
         };
-
-        for entry_bounds in &self.file_entry_bounds {
-            if entry_bounds.pane_id == active_pane_id
-                && visible_paths.contains(&entry_bounds.path)
-                && icon_grid_panel_directory
-                    .is_none_or(|directory| entry_bounds.path.parent() == Some(directory))
-                && rectangles_intersect(marquee_rectangle, entry_bounds.bounds)
-            {
-                next_selection.insert(entry_bounds.path.clone());
+        let previous = self
+            .marquee_applied
+            .take()
+            .filter(|applied| applied.selection_revision == self.tab().selected_paths.revision());
+        let base_last = match previous {
+            // 接着上一帧：选中就是原选中加上一帧框住的，只增删框住的变化。
+            Some(applied) => {
+                let base = &marquee.base_selection;
+                let released = applied
+                    .hits
+                    .difference(&hits)
+                    .filter(|path| !(preserve_existing && base.contains(path)))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let caught = hits.difference(&applied.hits).cloned().collect::<Vec<_>>();
+                let selected = &mut self.tab_mut().selected_paths;
+                for path in &released {
+                    selected.remove(path);
+                }
+                selected.extend(caught);
+                applied.base_last
             }
-        }
-
-        *self.tab_mut().selected_paths = next_selection;
-        let selected = self.last_visible_selected_path();
+            None => {
+                let mut next_selection = if preserve_existing {
+                    marquee.base_selection.clone()
+                } else {
+                    SelectedPaths::default()
+                };
+                next_selection.extend(hits.iter().cloned());
+                self.tab_mut().selected_paths.assign(next_selection);
+                // 原选中里显示得最靠后的那个（只在开始时找一遍）。
+                preserve_existing
+                    .then(|| self.last_visible_path_among(marquee_base(self)))
+                    .flatten()
+            }
+        };
+        let selected = self.last_visible_path_among(
+            hits.iter()
+                .map(PathBuf::as_path)
+                .chain(base_last.as_deref()),
+        );
+        self.marquee_applied = Some(MarqueeApplied {
+            selection_revision: self.tab().selected_paths.revision(),
+            hits,
+            base_last,
+        });
         self.tab_mut().selected = selected.clone();
         if let Some(selected) = selected {
             self.update_rename_input(&selected);
@@ -229,4 +276,19 @@ pub(super) fn rectangles_intersect(first: Rectangle, second: Rectangle) -> bool 
         && first.x + first.width > second.x
         && first.y < second.y + second.height
         && first.y + first.height > second.y
+}
+
+/// 框选上一帧选完的样子：框住了哪些项、那时的选中版本号、原选中里显示得最靠后的那个。
+#[derive(Debug)]
+pub(crate) struct MarqueeApplied {
+    selection_revision: u64,
+    hits: HashSet<PathBuf>,
+    base_last: Option<PathBuf>,
+}
+
+fn marquee_base(browser: &FileBrowser) -> impl Iterator<Item = &Path> {
+    browser
+        .selection_marquee
+        .iter()
+        .flat_map(|marquee| marquee.base_selection.iter())
 }

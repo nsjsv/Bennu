@@ -6,6 +6,10 @@ use iced::{Point, Rectangle};
 
 use super::{SplitRegion, TransferConflictMode};
 
+#[path = "drag/dragged_paths.rs"]
+mod dragged_paths;
+pub(crate) use dragged_paths::{DraggedPaths, FileDragSources};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TabDragMode {
     Reorder,
@@ -95,7 +99,7 @@ pub(crate) struct FileDragState {
     pub(crate) gesture_id: super::FileDragGestureId,
     pub(crate) source_pane_id: super::BrowserPaneId,
     pub(crate) source_tab_id: usize,
-    pub(crate) sources: Vec<PathBuf>,
+    pub(crate) sources: FileDragSources,
     pub(crate) pressed_path: PathBuf,
     pub(crate) bookmark_source: Option<PathBuf>,
     pub(crate) stationary_action: FileDragStationaryAction,

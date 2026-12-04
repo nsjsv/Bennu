@@ -68,13 +68,15 @@ impl TypeAheadBuffer {
     }
 }
 
-/// 在按显示顺序排好的名字里找匹配项的下标，到末尾绕回开头。`current` 是当前项的下标。
-pub fn find_match<S: AsRef<str>>(
-    names: &[S],
+/// 在按显示顺序排的 `count` 个名字里找匹配项的下标，到末尾绕回开头。`current` 是当前项的下标。
+/// 名字按下标现取：目录可能有几万项，从当前项往后找通常几步就到，不必先把名字全列出来。
+pub fn find_match<'n>(
+    count: usize,
+    name: impl Fn(usize) -> Cow<'n, str>,
     current: Option<usize>,
     query: &TypeAheadQuery,
 ) -> Option<usize> {
-    if names.is_empty() {
+    if count == 0 {
         return None;
     }
     let (start, needle) = match query {
@@ -84,9 +86,9 @@ pub fn find_match<S: AsRef<str>>(
             Cow::Owned(letter.to_string()),
         ),
     };
-    (0..names.len())
-        .map(|offset| (start + offset) % names.len())
-        .find(|index| name_matches(names[*index].as_ref(), &needle))
+    (0..count)
+        .map(|offset| (start + offset) % count)
+        .find(|index| name_matches(&name(*index), &needle))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,13 +98,13 @@ pub enum MatchDirection {
 }
 
 /// 从当前项的下一项（或上一项）起找下一个匹配 `needle` 的名字，到头绕回；用来重复上一次跳转。
-pub fn find_adjacent_match<S: AsRef<str>>(
-    names: &[S],
+pub fn find_adjacent_match<'n>(
+    count: usize,
+    name: impl Fn(usize) -> Cow<'n, str>,
     current: Option<usize>,
     needle: &str,
     direction: MatchDirection,
 ) -> Option<usize> {
-    let count = names.len();
     if count == 0 {
         return None;
     }
@@ -116,17 +118,21 @@ pub fn find_adjacent_match<S: AsRef<str>>(
             MatchDirection::Forward => (start + offset) % count,
             MatchDirection::Backward => (start + count - offset % count) % count,
         })
-        .find(|index| name_matches(names[*index].as_ref(), &needle))
+        .find(|index| name_matches(&name(*index), &needle))
 }
 
 /// 名字小写后以 `needle` 开头，或把常用汉字换成拼音首字母（其余字符小写，空白去掉）后
 /// 以 `needle` 开头。
 pub fn name_matches(name: &str, needle: &str) -> bool {
+    // 纯 ASCII 的名字逐字节比，不为每个名字分配一份小写串（没有匹配时一路比到底）。
+    if name.is_ascii() {
+        return name
+            .as_bytes()
+            .get(..needle.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(needle.as_bytes()));
+    }
     if name.to_lowercase().starts_with(needle) {
         return true;
-    }
-    if name.is_ascii() {
-        return false;
     }
     let mut needle = needle.chars();
     for character in name.chars().filter(|character| !character.is_whitespace()) {
@@ -208,6 +214,14 @@ mod tests {
     fn matches_start_at_the_current_item_and_wrap() {
         let names = ["apple", "banana", "avocado", "cherry", "apricot"];
         let prefix = |needle: &str| TypeAheadQuery::Prefix(needle.to_owned());
+        let find_match = |_: &[&str; 5], current, query: &TypeAheadQuery| {
+            find_match(
+                names.len(),
+                |index| Cow::Borrowed(names[index]),
+                current,
+                query,
+            )
+        };
 
         assert_eq!(find_match(&names, None, &prefix("a")), Some(0));
         assert_eq!(find_match(&names, Some(2), &prefix("a")), Some(2));
@@ -227,6 +241,15 @@ mod tests {
     #[test]
     fn adjacent_matches_skip_the_current_item_both_ways() {
         let names = ["apple", "banana", "avocado", "cherry", "apricot"];
+        let find_adjacent_match = |_: &[&str; 5], current, needle, direction| {
+            find_adjacent_match(
+                names.len(),
+                |index| Cow::Borrowed(names[index]),
+                current,
+                needle,
+                direction,
+            )
+        };
         let next = |current| find_adjacent_match(&names, current, "a", MatchDirection::Forward);
         let previous =
             |current| find_adjacent_match(&names, current, "a", MatchDirection::Backward);

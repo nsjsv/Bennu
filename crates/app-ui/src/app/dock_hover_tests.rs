@@ -22,7 +22,10 @@ fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
 
 fn select(browser: &mut FileBrowser, paths: &[&str]) {
     let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-    *browser.tab_mut().selected_paths = paths.iter().cloned().collect::<HashSet<_>>();
+    browser
+        .tab_mut()
+        .selected_paths
+        .replace(paths.iter().cloned().collect::<HashSet<_>>());
     browser.tab_mut().selected = paths.last().cloned();
 }
 

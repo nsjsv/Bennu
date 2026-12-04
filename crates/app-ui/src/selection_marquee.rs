@@ -169,7 +169,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
 
     use iced::advanced::{image, layout, mouse, renderer, widget::Tree, Layout};
     use iced::widget::Space;
@@ -224,7 +223,7 @@ mod tests {
                 pane_id: BrowserPaneId::PRIMARY,
                 offset_y: 0.0,
             },
-            base_selection: HashSet::new(),
+            base_selection: Default::default(),
             preserve_existing: false,
         };
         let content: Element<'_, Message, Theme, RecordingRenderer> =

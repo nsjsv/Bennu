@@ -106,7 +106,6 @@ fn open_with_error_with_fallback(fallback_error: Option<&str>, open_with_error: 
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
     use std::path::PathBuf;
 
     use iced::Point;
@@ -147,7 +146,9 @@ mod tests {
             gesture_id: crate::model::FileDragGestureId(1),
             source_pane_id: browser.active_pane_id(),
             source_tab_id: browser.active_tab_id(),
-            sources: vec![path.clone()],
+            sources: crate::model::FileDragSources::Fixed(
+                browser.dragged_paths_of(vec![path.clone()]),
+            ),
             pressed_path: path.clone(),
             bookmark_source: None,
             stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,
@@ -168,7 +169,7 @@ mod tests {
                 pane_id: browser.active_pane_id(),
                 offset_y: 0.0,
             },
-            base_selection: HashSet::new(),
+            base_selection: Default::default(),
             preserve_existing: false,
         });
         browser.drag_selection_anchor = Some(path.clone());

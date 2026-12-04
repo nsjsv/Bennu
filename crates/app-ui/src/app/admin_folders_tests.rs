@@ -567,7 +567,9 @@ fn files_dragged_out_of_an_administrator_folder_are_read_as_administrator() {
         source_pane_id: browser.active_pane_id(),
         source_tab_id: browser.active_tab_id(),
         pressed_path: PathBuf::from("/srv/locked/secret.txt"),
-        sources: vec![PathBuf::from("/srv/locked/secret.txt")],
+        sources: crate::model::FileDragSources::Fixed(
+            browser.dragged_paths_of(vec![PathBuf::from("/srv/locked/secret.txt")]),
+        ),
         bookmark_source: None,
         stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,
         phase: crate::model::FileDragPhase::Dragging,
@@ -583,7 +585,7 @@ fn files_dragged_out_of_an_administrator_folder_are_read_as_administrator() {
     );
     // 拖出去给别的程序没用（它们读不到）：只在窗口里拖。
     assert!(matches!(
-        browser.request_wayland_file_drag(drag.sources.clone()),
+        browser.request_wayland_file_drag(browser.drag_source_paths(&drag.sources)),
         crate::app::wayland_dnd::WaylandFileDragRequest::Unavailable
     ));
 }

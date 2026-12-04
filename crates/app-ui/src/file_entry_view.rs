@@ -179,15 +179,28 @@ impl FileBrowser {
         let Some(drag) = self.file_drag.as_ref() else {
             return (0, 0);
         };
-        let mut folders = 0;
-        let mut files = 0;
-        for source in &drag.sources {
-            match self.entry_for_path(source).map(|entry| entry.kind()) {
-                Some(FileKind::Directory) => folders += 1,
-                _ => files += 1,
+        match &drag.sources {
+            crate::model::FileDragSources::Fixed(dragged) => dragged.counts(),
+            // 还没拖起来（按下时预渲染拖出位图）：拖的就是选中，数目取选中统计（找不到条目的算文件）。
+            crate::model::FileDragSources::PendingSelection => {
+                let tab = self.tab();
+                if tab.selected_paths.is_empty() {
+                    let is_folder = tab.selected.as_deref().is_some_and(|path| {
+                        self.entry_for_path(path)
+                            .is_some_and(|entry| entry.kind() == FileKind::Directory)
+                    });
+                    return (
+                        usize::from(is_folder),
+                        usize::from(tab.selected.is_some() && !is_folder),
+                    );
+                }
+                let folders = self
+                    .pane_view(drag.source_pane_id)
+                    .and_then(|pane| self.pane_selection_summary(pane))
+                    .map_or(0, |summary| summary.directory_count);
+                (folders, tab.selected_paths.len().saturating_sub(folders))
             }
         }
-        (folders, files)
     }
 
     /// 拖拽预览的缩略图:按各视图的源尺寸依次命中缓存;文件夹与
@@ -420,7 +433,8 @@ pub(crate) fn icon_tone_style(
 
 fn is_drag_source(pane: BrowserPaneView<'_>, path: &Path) -> bool {
     pane.file_drag.is_some_and(|drag| {
-        drag.is_dragging() && drag.sources.iter().any(|source| source.as_path() == path)
+        drag.is_dragging()
+            && matches!(&drag.sources, crate::model::FileDragSources::Fixed(dragged) if dragged.contains(path))
     })
 }
 

@@ -14,6 +14,7 @@ use bennu_preview::preview_message::ImageStep;
 use file_core::FileKind;
 use iced::Task;
 
+use super::RangeSource;
 use crate::app::FileBrowser;
 use crate::model::{BrowserViewMode, Message};
 
@@ -28,9 +29,11 @@ impl FileBrowser {
             return Task::none();
         }
         let rules = &self.user_config.preview_extension_rules;
-        let next = next_media_after(&self.media_queue_order(&finished), &finished, |path| {
-            self.entry_kind(path) == Some(FileKind::File)
-                && classify_preview_path(path, rules) == Some(kind)
+        let next = self.media_queue_order(&finished).and_then(|order| {
+            next_media_after(&order, &finished, |path| {
+                self.entry_kind(path) == Some(FileKind::File)
+                    && classify_preview_path(path, rules) == Some(kind)
+            })
         });
         // 最后一个放完就停（用户定的：不回到第一个）。
         let Some(next) = next else {
@@ -54,11 +57,11 @@ impl FileBrowser {
             self.entry_kind(path) == Some(FileKind::File)
                 && classify_preview_path(path, rules) == Some(PreviewPathKind::Image)
         };
-        let mut order = self.media_queue_order(&shown);
-        if step == ImageStep::Previous {
-            order.reverse();
-        }
-        let Some(neighbour) = next_media_after(&order, &shown, is_image) else {
+        let neighbour = self.media_queue_order(&shown).and_then(|order| match step {
+            ImageStep::Previous => next_media_after(&Reversed(&order), &shown, is_image),
+            ImageStep::Next => next_media_after(&order, &shown, is_image),
+        });
+        let Some(neighbour) = neighbour else {
             return Task::none();
         };
         let select = self.select_path_from_keyboard(neighbour.clone());
@@ -73,32 +76,85 @@ impl FileBrowser {
     }
 
     /// 「当前列表的顺序」：搜索结果按结果顺序；多栏按这首所在的那一栏；列表、图标按当前可见顺序。
-    fn media_queue_order(&self, finished: &Path) -> Vec<PathBuf> {
+    fn media_queue_order(&self, finished: &Path) -> Option<RangeSource<'_>> {
         if self.active_search().is_none() && self.tab().view_mode() == BrowserViewMode::Columns {
-            return finished
-                .parent()
-                .map(|directory| self.entry_paths_in_directory(directory))
-                .unwrap_or_default();
+            return Some(RangeSource::Listing(
+                self.directory_listing(finished.parent()?)?,
+            ));
         }
-        self.visible_entry_paths()
+        self.item_sequence().map(RangeSource::Sequence)
     }
 }
 
+/// 按下标取项、按项找下标的一串路径。
+trait MediaOrder {
+    fn len(&self) -> usize;
+    fn path(&self, position: usize) -> Option<&Path>;
+    fn position(&self, path: &Path) -> Option<usize>;
+}
+
+impl MediaOrder for RangeSource<'_> {
+    fn len(&self) -> usize {
+        RangeSource::len(self)
+    }
+
+    fn path(&self, position: usize) -> Option<&Path> {
+        RangeSource::path(self, position)
+    }
+
+    fn position(&self, path: &Path) -> Option<usize> {
+        RangeSource::position(self, path)
+    }
+}
+
+/// 倒过来的顺序：往前找就是倒过来往后找。
+struct Reversed<'o, O>(&'o O);
+
+impl<O: MediaOrder> MediaOrder for Reversed<'_, O> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn path(&self, position: usize) -> Option<&Path> {
+        self.0.path(self.0.len().checked_sub(position + 1)?)
+    }
+
+    fn position(&self, path: &Path) -> Option<usize> {
+        Some(self.0.len() - 1 - self.0.position(path)?)
+    }
+}
+
+/// `order` 里 `finished` 之后第一个满足 `matches` 的项；`finished` 不在里面（被删了、列表换了）
+/// 时没有，最后一个之后也没有（不绕回）。
 fn next_media_after(
-    paths: &[PathBuf],
+    order: &impl MediaOrder,
     finished: &Path,
-    is_audio: impl Fn(&Path) -> bool,
+    matches: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let index = paths.iter().position(|path| path == finished)?;
-    paths[index + 1..]
-        .iter()
-        .find(|path| is_audio(path))
-        .cloned()
+    let index = order.position(finished)?;
+    (index + 1..order.len())
+        .filter_map(|position| order.path(position))
+        .find(|path| matches(path))
+        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl MediaOrder for Vec<PathBuf> {
+        fn len(&self) -> usize {
+            self.as_slice().len()
+        }
+
+        fn path(&self, position: usize) -> Option<&Path> {
+            self.get(position).map(PathBuf::as_path)
+        }
+
+        fn position(&self, path: &Path) -> Option<usize> {
+            self.iter().position(|candidate| candidate == path)
+        }
+    }
 
     #[test]
     fn next_audio_skips_other_files_and_stops_after_the_last() {

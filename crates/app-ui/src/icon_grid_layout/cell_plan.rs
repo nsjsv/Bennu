@@ -11,11 +11,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use file_core::DirectoryEntry;
-
 use super::root_group_plan::{split_root_cells, IconGridRowsPlan};
 use super::{ExpandedTransferPlaceholderIndex, IconGridPanelStatus};
-use crate::model::{ExpandedDirectory, ExpandedDirectoryStatus};
+use crate::model::{DirectoryEntrySnapshot, ExpandedDirectory, ExpandedDirectoryStatus};
 use crate::transfer_placeholder_view::root_grouping::RootGrouping;
 use crate::transfer_placeholders::{
     merge_entries_with_placeholders, IncomingPlaceholders, MergedTransferItem, TransferPlaceholder,
@@ -36,8 +34,10 @@ pub(crate) struct IconGridCells {
     placeholders: Vec<TransferPlaceholder>,
     /// （条目下标, 同名传输占位）按下标排好。
     decorations: Vec<(u32, TransferPlaceholder)>,
-    /// 条目下标 → 格子位置：展开锚点按它找行。有展开时才建。
+    /// 条目下标 → 格子位置：展开锚点、键盘、reveal 按它找格子。第一次用时才建。
     positions: OnceLock<Vec<u32>>,
+    /// 占位格的位置（从小到大）。占位很少：数一截格子里有几个条目、第几个条目在哪格都不用逐格看。
+    placeholder_cells: Vec<u32>,
 }
 
 /// 格子里画什么：条目或传输占位。
@@ -52,10 +52,10 @@ pub(crate) enum IconGridCellContent<'a> {
 }
 
 impl IconGridCells {
-    fn from_items<'i>(items: impl IntoIterator<Item = &'i MergedTransferItem<'i>>) -> Self {
+    fn from_items<'i>(items: impl IntoIterator<Item = MergedTransferItem<'i>>) -> Self {
         let mut cells = Self::default();
         for item in items {
-            cells.push(item);
+            cells.push(&item);
         }
         cells
             .decorations
@@ -76,6 +76,7 @@ impl IconGridCells {
             }
             MergedTransferItem::Placeholder(placeholder) => {
                 self.placeholders.push(placeholder.clone());
+                self.placeholder_cells.push(self.slots.len() as u32);
                 self.slots.push(IconGridSlot::Placeholder(
                     (self.placeholders.len() - 1) as u32,
                 ));
@@ -121,6 +122,30 @@ impl IconGridCells {
         }
     }
 
+    /// `cells` 这一截里的条目格数（占位格不算）。
+    pub(crate) fn entries_in(&self, cells: Range<usize>) -> usize {
+        let placeholders_before = |position: usize| {
+            self.placeholder_cells
+                .partition_point(|placeholder| (*placeholder as usize) < position)
+        };
+        cells.len() - (placeholders_before(cells.end) - placeholders_before(cells.start))
+    }
+
+    /// 从 `start` 起第 `nth` 个条目格（从 0 数）的位置。
+    pub(crate) fn nth_entry_from(&self, start: usize, nth: usize) -> usize {
+        let mut position = start + nth;
+        let first = self
+            .placeholder_cells
+            .partition_point(|placeholder| (*placeholder as usize) < start);
+        for placeholder in &self.placeholder_cells[first..] {
+            if *placeholder as usize > position {
+                break;
+            }
+            position += 1;
+        }
+        position
+    }
+
     /// 条目下标 → 格子位置。
     pub(crate) fn position_of(&self, entry_index: usize) -> Option<usize> {
         let positions = self.positions.get_or_init(|| {
@@ -160,7 +185,7 @@ pub(crate) type IconGridCellCache = RefCell<Option<Rc<IconGridCellPlan>>>;
 
 /// 排格子读的全部输入（指纹另外要根层条目快照的版本号，见 `icon_grid_cell_plan`）。
 pub(crate) struct IconGridCellInputs<'a> {
-    pub(crate) root: &'a [DirectoryEntry],
+    pub(crate) root: &'a DirectoryEntrySnapshot,
     pub(crate) root_incoming: IncomingPlaceholders<'a>,
     pub(crate) root_sort: TransferSortOptions,
     pub(crate) grouping: Option<&'a RootGrouping>,
@@ -188,7 +213,7 @@ impl IconGridCellInputs<'_> {
         expanded_placeholders: &ExpandedTransferPlaceholderIndex,
     ) -> IconGridCellPlan {
         let merged = merge_entries_with_placeholders(self.root, root_placeholders, self.root_sort);
-        let (root, root_rows) = split_root_cells(merged, self.grouping);
+        let (root, root_rows) = split_root_cells(merged.iter().collect(), self.grouping);
         // 分组开启时根单元格只含置顶目录,文件组也可能非空——两者皆空才算空态。
         let root_status = if root.is_empty() {
             IconGridPanelStatus::Empty
@@ -234,7 +259,7 @@ impl IconGridCellInputs<'_> {
                     .unwrap_or((&[], self.root_sort));
                 let merged =
                     merge_entries_with_placeholders(&directory.entries, placeholders, sort);
-                let cells = IconGridCells::from_items(&merged);
+                let cells = IconGridCells::from_items(merged.iter());
                 let status = if cells.is_empty() {
                     IconGridPanelStatus::Empty
                 } else {

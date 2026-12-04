@@ -9,17 +9,20 @@ use crate::icon_grid_geometry::{
     column_count_for_width, keyboard_target_index, row_count_for_entries, row_height,
     visible_vertical_window, IconGridDirection, ICON_GRID_CONTENT_PADDING,
 };
-use crate::model::{IconGridExpandedDirectory, IconGridExpansionState, IconGridViewport};
+use crate::model::{
+    DirectoryEntrySnapshot, IconGridExpandedDirectory, IconGridExpansionState, IconGridViewport,
+};
 use crate::transfer_placeholders::{TransferPlaceholder, TransferSortOptions};
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 mod cell_plan;
 mod interaction_geometry;
+mod navigation;
 mod root_group_plan;
 
 pub(crate) use cell_plan::{icon_grid_cell_plan, IconGridCellCache, IconGridCellInputs};
 use cell_plan::{IconGridCellContent, IconGridCellPlan, IconGridCellSpan, IconGridCells};
-use interaction_geometry::IconGridEntryGeometry;
+use navigation::GridNavigation;
 use root_group_plan::{IconGridRootFileGroup, IconGridRowsPlan};
 
 /// 展开子面板的占位注入表:目录 -> (占位, 排序)。由调用方(持有
@@ -74,7 +77,7 @@ pub(crate) struct IconGridRowsLayout<'a> {
     /// 这些格子所在的目录；根面板显示的位置不是目录（回收站）时没有。
     pub(crate) directory: Option<&'a Path>,
     /// 格子里的条目下标指向这里（这个面板目录的条目）。
-    entries: &'a [DirectoryEntry],
+    entries: &'a DirectoryEntrySnapshot,
     cells: Rc<IconGridCells>,
     /// 这一段排的是 `cells` 的哪一截（分组的根面板每组一截）。
     span: IconGridCellSpan,
@@ -116,11 +119,6 @@ impl<'a> IconGridRowsLayout<'a> {
         }
         self.entries
             .get(self.cells.entry_index(self.span.start + index)?)
-    }
-
-    /// 段内全部条目(按格子顺序,跳过占位)。
-    pub(crate) fn entries(&self) -> impl Iterator<Item = &'a DirectoryEntry> + '_ {
-        (0..self.cell_count()).filter_map(|index| self.entry(index))
     }
 
     pub(crate) fn visible_rows(
@@ -295,8 +293,11 @@ impl<'a> IconGridLayout<'a> {
     ) -> Self {
         let expansion =
             expansion.filter(|state| Some(state.context().current_dir.as_path()) == root_directory);
+        // 合并占位要按路径找条目，测试给的是切片：现做一份快照（测试进程里不回收）。
+        let root_snapshot: &crate::model::DirectoryEntrySnapshot =
+            Box::leak(Box::new(root_entries.to_vec().into()));
         let plan = IconGridCellInputs {
-            root: root_entries,
+            root: root_snapshot,
             root_incoming: Default::default(),
             root_sort,
             grouping: root_grouping,
@@ -306,7 +307,7 @@ impl<'a> IconGridLayout<'a> {
         .lay_out(0, root_placeholders, expanded_placeholders);
         Self::from_plan(
             root_directory,
-            root_entries,
+            root_snapshot,
             &plan,
             viewport_width,
             height_bound,
@@ -319,7 +320,7 @@ impl<'a> IconGridLayout<'a> {
     /// 这里只排几何:行段、展开带、组头,按格子数推导;交互(键盘/命中/揭示)只认真实条目。
     pub(crate) fn from_plan(
         root_directory: Option<&'a Path>,
-        root_entries: &'a [DirectoryEntry],
+        root_entries: &'a DirectoryEntrySnapshot,
         plan: &IconGridCellPlan,
         viewport_width: f32,
         height_bound: f32,
@@ -384,27 +385,53 @@ impl<'a> IconGridLayout<'a> {
         entries
     }
 
+    /// 能交互的条目一共几个（移动键、Shift 范围、打字跳转走的那一串）。
+    pub(crate) fn interactive_len(&self) -> usize {
+        self.navigation().len()
+    }
+
+    /// 从上到下第 `position` 个能交互的条目。
+    pub(crate) fn interactive_path(&self, position: usize) -> Option<&'a Path> {
+        let navigation = self.navigation();
+        let spot = navigation.nth(position)?;
+        Some(navigation.geometry(spot).entry.path())
+    }
+
+    /// 第 `position` 个能交互的条目在哪份条目快照的第几项。
+    pub(crate) fn interactive_entry(
+        &self,
+        position: usize,
+    ) -> Option<(&'a DirectoryEntrySnapshot, usize)> {
+        let navigation = self.navigation();
+        navigation.entry_of(navigation.nth(position)?)
+    }
+
+    /// `path` 是第几个能交互的条目。
+    pub(crate) fn interactive_position(&self, path: &Path) -> Option<usize> {
+        let navigation = self.navigation();
+        navigation.locate(path).map(|spot| navigation.ordinal(spot))
+    }
+
+    /// 能交互的那一串项的身份（见 `GridNavigation::identity`）。
+    pub(crate) fn interactive_order_identity(&self) -> u64 {
+        self.navigation().identity()
+    }
+
+    #[cfg(test)]
     pub(crate) fn interactive_entry_paths(&self) -> Vec<PathBuf> {
-        if let [IconGridFlowSegment::Rows(rows)] = self.root.flow.as_slice() {
-            return rows
-                .entries()
-                .map(|entry| entry.path().to_path_buf())
-                .collect();
-        }
-        self.interactive_entry_geometry()
-            .into_iter()
-            .map(|entry| entry.entry.path().to_path_buf())
+        (0..self.interactive_len())
+            .filter_map(|position| self.interactive_path(position))
+            .map(Path::to_path_buf)
             .collect()
     }
 
     pub(crate) fn interactive_paths_matching(&self, paths: &[PathBuf]) -> HashSet<PathBuf> {
-        let candidates = paths
+        let navigation = self.navigation();
+        paths
             .iter()
-            .map(|path| path.as_path())
-            .collect::<HashSet<_>>();
-        let mut matches = HashSet::new();
-        interaction_geometry::collect_interactive_paths(&self.root, &candidates, &mut matches);
-        matches
+            .filter(|path| navigation.locate(path).is_some())
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn keyboard_target(
@@ -412,49 +439,35 @@ impl<'a> IconGridLayout<'a> {
         current_path: Option<&Path>,
         direction: IconGridDirection,
     ) -> Option<IconGridNavigationTarget<'a>> {
+        let navigation = self.navigation();
+        let current = current_path.and_then(|path| navigation.locate(path));
         if let [IconGridFlowSegment::Rows(rows)] = self.root.flow.as_slice() {
-            // 键盘导航只落在真实条目上;占位格被自然跳过。
-            let entries = rows.entries().collect::<Vec<_>>();
-            let current_index = current_path.and_then(|current_path| {
-                entries
-                    .iter()
-                    .position(|entry| entry.path() == current_path)
-            });
-            let target_index =
-                keyboard_target_index(current_index, direction, entries.len(), rows.column_count)?;
+            // 一段铺满整个面板：按条目序号（占位格不算）加减列数，占位格被自然跳过。
+            let target_index = keyboard_target_index(
+                current.map(|spot| navigation.ordinal(spot)),
+                direction,
+                navigation.len(),
+                rows.column_count,
+            )?;
             return Some(IconGridNavigationTarget {
                 directory: rows.directory,
-                entry: entries[target_index],
+                entry: navigation.geometry(navigation.nth(target_index)?).entry,
             });
         }
 
-        let entries = self.interactive_entry_geometry();
-        if entries.is_empty() {
-            return None;
-        }
-
-        let current_index = current_path.and_then(|current_path| {
-            entries
-                .iter()
-                .position(|entry| entry.entry.path() == current_path)
-        });
-        let target = match current_index {
+        let target = match current {
             None => match direction {
-                IconGridDirection::Up | IconGridDirection::Left => *entries.last()?,
-                IconGridDirection::Down | IconGridDirection::Right => *entries.first()?,
+                IconGridDirection::Up | IconGridDirection::Left => navigation.last()?,
+                IconGridDirection::Down | IconGridDirection::Right => navigation.first()?,
             },
-            Some(index) => match direction {
-                IconGridDirection::Left => entries[index.saturating_sub(1)],
-                IconGridDirection::Right => entries[(index + 1).min(entries.len() - 1)],
-                IconGridDirection::Up => {
-                    interaction_geometry::adjacent_vertical_entry(&entries, index, false)
-                }
-                IconGridDirection::Down => {
-                    interaction_geometry::adjacent_vertical_entry(&entries, index, true)
-                }
+            Some(spot) => match direction {
+                IconGridDirection::Left => navigation.step(spot, false),
+                IconGridDirection::Right => navigation.step(spot, true),
+                IconGridDirection::Up => navigation.vertical(spot, false).unwrap_or(spot),
+                IconGridDirection::Down => navigation.vertical(spot, true).unwrap_or(spot),
             },
         };
-
+        let target = navigation.geometry(target);
         Some(IconGridNavigationTarget {
             directory: target.directory,
             entry: target.entry,
@@ -468,25 +481,24 @@ impl<'a> IconGridLayout<'a> {
         current_path: Option<&Path>,
         jump: IconGridJump,
     ) -> Option<IconGridNavigationTarget<'a>> {
-        let entries = self.interactive_entry_geometry();
-        let first = *entries.first()?;
-        let last = *entries.last()?;
-        let current = current_path
-            .and_then(|path| entries.iter().position(|entry| entry.entry.path() == path));
+        let navigation = self.navigation();
+        let first = navigation.first()?;
+        let last = navigation.last()?;
+        let current = current_path.and_then(|path| navigation.locate(path));
         let row_step = row_height(self.icon_edge);
         let target = match (jump, current) {
             (IconGridJump::First, _) | (IconGridJump::PageDown(_), None) => first,
             (IconGridJump::Last, _) | (IconGridJump::PageUp(_), None) => last,
-            (IconGridJump::PageUp(viewport_height), Some(index)) => {
+            (IconGridJump::PageUp(viewport_height), Some(spot)) => {
                 let distance = (viewport_height - row_step).max(row_step);
-                interaction_geometry::entry_one_page_away(&entries, index, -distance)
-                    .unwrap_or(first)
+                navigation.page(spot, -distance).unwrap_or(first)
             }
-            (IconGridJump::PageDown(viewport_height), Some(index)) => {
+            (IconGridJump::PageDown(viewport_height), Some(spot)) => {
                 let distance = (viewport_height - row_step).max(row_step);
-                interaction_geometry::entry_one_page_away(&entries, index, distance).unwrap_or(last)
+                navigation.page(spot, distance).unwrap_or(last)
             }
         };
+        let target = navigation.geometry(target);
         Some(IconGridNavigationTarget {
             directory: target.directory,
             entry: target.entry,
@@ -494,15 +506,11 @@ impl<'a> IconGridLayout<'a> {
     }
 
     pub(crate) fn scroll_delta_to_reveal(&self, viewport: IconGridViewport, path: &Path) -> f32 {
-        let Some(entry) = interaction_geometry::find_interactive_entry(
-            &self.root,
-            0.0,
-            0.0,
-            self.icon_edge,
-            path,
-        ) else {
+        let navigation = self.navigation();
+        let Some(spot) = navigation.locate(path) else {
             return 0.0;
         };
+        let entry = navigation.geometry(spot);
         vertical_scroll_delta_to_reveal(
             viewport.offset_y,
             viewport.height,
@@ -525,16 +533,8 @@ impl<'a> IconGridLayout<'a> {
         .map(|entry| entry.path())
     }
 
-    fn interactive_entry_geometry(&self) -> Vec<IconGridEntryGeometry<'a>> {
-        let mut entries = Vec::new();
-        interaction_geometry::collect_interactive_entries(
-            &self.root,
-            0.0,
-            0.0,
-            self.icon_edge,
-            &mut entries,
-        );
-        entries
+    fn navigation(&self) -> GridNavigation<'_, 'a> {
+        GridNavigation::of(&self.root, self.icon_edge)
     }
 }
 
@@ -552,7 +552,7 @@ impl<'a> PanelBuilder<'a, '_> {
     fn panel(
         &self,
         directory: Option<&'a Path>,
-        entries: &'a [DirectoryEntry],
+        entries: &'a DirectoryEntrySnapshot,
         cells: &Rc<IconGridCells>,
         status: IconGridPanelStatus,
         lead: IconGridCellSpan,

@@ -1,18 +1,17 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use file_core::{archive_opens_as_folder, is_supported_archive_path, EntryNameKind, FileKind};
 use iced::Task;
 
-use super::panes::BrowserPaneView;
 use super::{FileBrowser, DOUBLE_CLICK_THRESHOLD};
 
 use crate::model::{
-    pane_entry, BrowserLocation, BrowserPaneId, BrowserViewMode, ContextMenuState,
-    FileContextMenuExpansion, FileContextMenuState, FileDeleteAction, FileDragSpringSource,
-    FileDragStationaryAction, FileDropTarget, LastActivationClick, Message,
+    BrowserLocation, BrowserPaneId, BrowserViewMode, ContextMenuState, FileContextMenuExpansion,
+    FileContextMenuState, FileDeleteAction, FileDragSpringSource, FileDragStationaryAction,
+    FileDropTarget, LastActivationClick, Message,
 };
-use crate::selection_summary::{summarize_entries, PaneSelectionSummary};
 
 #[cfg(test)]
 mod activation_tests;
@@ -25,6 +24,7 @@ mod clipboard_tests;
 mod column_gesture_tests;
 mod conflict;
 mod drag;
+mod drag_sources;
 #[cfg(test)]
 mod drag_tests;
 mod entry_actions;
@@ -34,16 +34,21 @@ mod keyboard_movement;
 pub(in crate::app) use keyboard_movement::letter_input_deadline;
 mod keyboard_navigation;
 mod marquee;
+pub(in crate::app) use marquee::MarqueeApplied;
 mod menu_state;
+mod range_selection;
+pub(in crate::app) use range_selection::AppliedRange;
 mod media_next;
 mod scope_selection;
+mod selected_entries;
 #[cfg(test)]
 mod summary_tests;
 // spring_open 的 tick 间隔常量由 app.rs 的 subscription 引用。
 pub(super) mod spring_open;
 #[cfg(test)]
 mod tests;
-mod visible_paths;
+mod display_order;
+use display_order::RangeSource;
 #[cfg(test)]
 mod wayland_drop;
 #[cfg(test)]
@@ -655,7 +660,7 @@ impl FileBrowser {
             .selected_paths
             .iter()
             .filter(|path| is_supported_archive_path(path))
-            .cloned()
+            .map(Path::to_path_buf)
             .collect()
     }
 
@@ -745,45 +750,24 @@ impl FileBrowser {
         self.context_menu = None;
     }
 
-    fn select_range(
-        &mut self,
-        anchor: PathBuf,
-        target: PathBuf,
-        preserve_existing: bool,
-    ) -> PathBuf {
-        let effective_anchor =
-            if self.range_selection_confined_to_directory() && anchor.parent() != target.parent() {
-                target.clone()
-            } else {
-                anchor
-            };
-        if !preserve_existing {
-            self.tab_mut().selected_paths.clear();
-        }
-
-        let range = self.visible_range_paths(&effective_anchor, &target);
-        self.tab_mut().selected_paths.extend(range);
-
-        self.focus_path(target);
-        effective_anchor
-    }
-
-    fn select_drag_range(&mut self, anchor: PathBuf, target: PathBuf, preserve_existing: bool) {
-        if !preserve_existing {
-            self.tab_mut().selected_paths.clear();
-        }
-
-        let range = self.visible_range_paths(&anchor, &target);
-        self.tab_mut().selected_paths.extend(range);
-    }
-
+    /// 选中且看得见的项，按显示顺序（操作、拖动按这个顺序）；没有时是焦点那一项。
     pub(super) fn selected_paths_for_operation(&self) -> Vec<PathBuf> {
         let tab = self.tab();
         let mut paths = self
-            .visible_entry_paths()
-            .into_iter()
-            .filter(|path| tab.selected_paths.contains(path))
-            .collect::<Vec<_>>();
+            .display_order()
+            .map(|order| {
+                let mut keyed = tab
+                    .selected_paths
+                    .iter()
+                    .filter_map(|path| Some((order.key(path)?, path)))
+                    .collect::<Vec<_>>();
+                keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+                keyed
+                    .into_iter()
+                    .map(|(_, path)| path.to_path_buf())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         if paths.is_empty() {
             if let Some(path) = tab.selected.clone() {
                 paths.push(path);
@@ -792,58 +776,42 @@ impl FileBrowser {
         paths
     }
 
-    /// 窗格底部选中统计。按选中路径去找条目,范围与各视图的操作可见集同源:
-    /// 列表/多栏是直接条目+展开子条目,图标是直接条目+交互展开子条目,
-    /// 保证底栏数字与删除/复制等操作作用范围一致;已离开窗格的选中路径不计。
-    pub(crate) fn pane_selection_summary(
-        &self,
-        pane: BrowserPaneView<'_>,
-    ) -> Option<PaneSelectionSummary> {
-        let icon_expansion = self.pane_icon_expansion(pane.id, pane.current_directory());
-        let selected_entries = pane.selected_paths.iter().filter_map(|path| {
-            pane_entry(
-                pane.entries,
-                pane.view_mode,
-                pane.expanded_directories,
-                icon_expansion,
-                path,
-            )
-        });
-        let summary = summarize_entries(selected_entries);
-        (!summary.is_empty()).then_some(summary)
-    }
-
+    /// 文件操作移走了焦点所在的项：焦点落到同一串里它后面（没有就前面）第一个还在的项。
     pub(super) fn focus_after_removed_file_operation_paths(
         &mut self,
         removed_paths: &[PathBuf],
     ) -> Task<Message> {
+        let removed = removed_paths
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<HashSet<_>>();
+        // 移走一个文件夹，里面的项也一起没了。
+        let is_removed = |path: &Path| path.ancestors().any(|ancestor| removed.contains(ancestor));
         let Some(selected) = self.tab().selected.clone() else {
             return Task::none();
         };
-        if !Self::path_is_removed_by_file_operation(&selected, removed_paths) {
+        if !is_removed(&selected) {
             return Task::none();
         }
 
-        let paths = match self.tab().view_mode() {
+        let source = match self.tab().view_mode() {
             BrowserViewMode::Columns => selected
                 .parent()
                 .or(self.tab().current_directory())
-                .map(|directory| self.entry_paths_in_directory(directory))
-                .unwrap_or_default(),
-            BrowserViewMode::Icons | BrowserViewMode::List => self.visible_entry_paths(),
+                .and_then(|directory| self.directory_listing(directory))
+                .map(RangeSource::Listing),
+            BrowserViewMode::Icons | BrowserViewMode::List => {
+                self.item_sequence().map(RangeSource::Sequence)
+            }
         };
-        let Some(selected_index) = paths.iter().position(|path| path == &selected) else {
-            self.clear_file_selection();
-            self.preview_engine.clear_preview();
-            return Task::none();
-        };
-
-        let target = paths
-            .iter()
-            .skip(selected_index + 1)
-            .chain(paths[..selected_index].iter().rev())
-            .find(|path| !Self::path_is_removed_by_file_operation(path.as_path(), removed_paths))
-            .cloned();
+        let target = source.and_then(|source| {
+            let index = source.position(&selected)?;
+            (index + 1..source.len())
+                .chain((0..index).rev())
+                .filter_map(|position| source.path(position))
+                .find(|path| !is_removed(path))
+                .map(Path::to_path_buf)
+        });
         let Some(target) = target else {
             self.clear_file_selection();
             self.preview_engine.clear_preview();
@@ -857,11 +825,6 @@ impl FileBrowser {
             }
         }
         self.select_path_from_keyboard(target)
-    }
-    fn path_is_removed_by_file_operation(path: &Path, removed_paths: &[PathBuf]) -> bool {
-        removed_paths
-            .iter()
-            .any(|removed| path == removed || path.starts_with(removed))
     }
 
     pub(super) fn active_file_selection(&self) -> Vec<PathBuf> {
@@ -884,20 +847,33 @@ impl FileBrowser {
     }
 
     fn selected_trash_entries_for_operation(&self) -> Vec<file_core::TrashRestoreEntry> {
-        let paths = self.selected_paths_for_operation();
+        let paths = self
+            .selected_paths_for_operation()
+            .into_iter()
+            .collect::<HashSet<_>>();
         self.tab()
             .trash_entries
             .iter()
-            .filter(|trash_entry| paths.iter().any(|path| path == &trash_entry.trash_path))
+            .filter(|trash_entry| paths.contains(&trash_entry.trash_path))
             .map(|trash_entry| trash_entry.restore_entry())
             .collect()
     }
 
+    /// 选中项里显示得最靠后的那个。
     fn last_visible_selected_path(&self) -> Option<PathBuf> {
-        self.visible_entry_paths()
-            .into_iter()
-            .rev()
-            .find(|path| self.tab().selected_paths.contains(path))
+        self.last_visible_path_among(self.tab().selected_paths.iter())
+    }
+
+    /// `paths` 里显示得最靠后的那个（看不见的不算）。
+    fn last_visible_path_among<'p>(
+        &self,
+        paths: impl Iterator<Item = &'p Path>,
+    ) -> Option<PathBuf> {
+        let order = self.display_order()?;
+        paths
+            .filter_map(|path| Some((order.key(path)?, path)))
+            .max_by(|left, right| left.0.cmp(&right.0))
+            .map(|(_, path)| path.to_path_buf())
     }
 
     fn focus_path(&mut self, path: PathBuf) {

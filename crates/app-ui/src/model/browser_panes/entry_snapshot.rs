@@ -48,6 +48,12 @@ impl DirectoryEntrySnapshot {
             .map(|&position| position as usize)
     }
 
+    /// 现在就建好按路径找的索引（后台线程里调，界面线程用时就是现成的）。
+    pub(crate) fn build_path_index(&self) {
+        self.positions
+            .get_or_init(|| index_positions(&self.entries));
+    }
+
     /// 改条目：还有别的持有者时先复制一份；按路径找的索引作废。
     pub(crate) fn make_mut(&mut self) -> &mut Vec<DirectoryEntry> {
         self.positions = Arc::default();
@@ -69,7 +75,7 @@ impl DirectoryEntrySnapshot {
 /// 只在本进程内用，种子随机即可，建索引和查找用同一个。
 static PATH_HASHER: LazyLock<DefaultHashBuilder> = LazyLock::new(DefaultHashBuilder::default);
 
-fn path_hash(path: &Path) -> u64 {
+pub(crate) fn path_hash(path: &Path) -> u64 {
     PATH_HASHER.hash_one(path)
 }
 

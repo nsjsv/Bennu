@@ -502,7 +502,10 @@ mod tests {
         let second = PathBuf::from("/workspace/b.txt");
         let mut browser = panel_open_browser();
         browser.tab_mut().entries = vec![test_file_entry(&first), test_file_entry(&second)].into();
-        *browser.tab_mut().selected_paths = HashSet::from([first.clone(), second.clone()]);
+        browser
+            .tab_mut()
+            .selected_paths
+            .replace(HashSet::from([first.clone(), second.clone()]));
         browser.tab_mut().selected = Some(second.clone());
 
         drop(browser.sync_right_dock_panels());

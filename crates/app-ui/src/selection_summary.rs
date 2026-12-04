@@ -1,4 +1,8 @@
+use std::path::Path;
+
 use file_core::{DirectoryEntry, FileKind};
+
+use crate::model::{SelectedItem, SelectedPaths, SelectionChange, SelectionMark};
 
 /// 窗格底部选中统计:文件夹只计数量,大小只累加非文件夹条目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,21 +97,121 @@ pub(crate) fn directory_file_totals<'a>(
     totals
 }
 
-/// 统计选中的条目；大小是条目此刻的文件信息（还没补上的算 0）。
-pub(crate) fn summarize_entries<'a>(
-    selected_entries: impl Iterator<Item = &'a DirectoryEntry>,
+/// 窗格上次算的选中统计依据的条目：选中项去哪里找条目（`selection_lookup_fingerprint`），和还有
+/// 大小没补上时的文件信息版本号（都补上之后格子不会再变，不看它）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SelectionSummaryKey {
+    pub(crate) lookup: u64,
+    pub(crate) entry_metadata_revision: u64,
+}
+
+/// 上次的统计：依据的条目、算到选中流水的哪一笔、选中文件的大小是不是都补上了。
+#[derive(Debug, Clone)]
+pub(crate) struct SelectionSummaryState {
+    key: SelectionSummaryKey,
+    mark: SelectionMark,
+    summary: PaneSelectionSummary,
+    sizes_known: bool,
+}
+
+pub(crate) type SelectionSummaryCache = std::cell::RefCell<Option<SelectionSummaryState>>;
+
+/// 底栏、信息面板每帧都要的选中统计。条目没变时按选中流水只加减变化的那几项；条目变了、
+/// 流水重开了、还有大小在补时整体重数。全选 10 万项后每一步只动一两项，不必每帧重数一遍。
+pub(crate) fn selection_summary<'a>(
+    cache: &SelectionSummaryCache,
+    key: SelectionSummaryKey,
+    selection: &SelectedPaths,
+    entry_of: impl Fn(&Path) -> Option<&'a DirectoryEntry>,
 ) -> PaneSelectionSummary {
-    let mut summary = PaneSelectionSummary::default();
-    for entry in selected_entries {
-        match entry.kind() {
-            FileKind::Directory => summary.directory_count += 1,
-            FileKind::File | FileKind::Symlink | FileKind::Other => {
-                summary.file_count += 1;
-                summary.file_total_bytes += entry.size();
+    let mut cached = cache.borrow_mut();
+    if let Some(state) = cached.as_mut().filter(|state| {
+        state.key.lookup == key.lookup
+            && (state.sizes_known
+                || state.key.entry_metadata_revision == key.entry_metadata_revision)
+    }) {
+        if let Some(changes) = selection.changes_since(state.mark) {
+            // 上次的统计与此刻的文件信息一致（都补上了，或版本号没变），加减用的是同一份大小。
+            for change in changes {
+                match change {
+                    SelectionChange::Added(path) => {
+                        if let Some(entry) = entry_of(path) {
+                            state.sizes_known &= count_entry(&mut state.summary, entry);
+                        }
+                    }
+                    SelectionChange::Removed(path) => {
+                        if let Some(entry) = entry_of(path) {
+                            uncount_entry(&mut state.summary, entry);
+                        }
+                    }
+                    SelectionChange::AddedIndices { entries, indices } => {
+                        for entry in indices
+                            .iter()
+                            .filter_map(|index| entries.get(*index as usize))
+                        {
+                            state.sizes_known &= count_entry(&mut state.summary, entry);
+                        }
+                    }
+                    SelectionChange::RemovedIndices { entries, indices } => {
+                        for entry in indices
+                            .iter()
+                            .filter_map(|index| entries.get(*index as usize))
+                        {
+                            uncount_entry(&mut state.summary, entry);
+                        }
+                    }
+                }
             }
+            state.key.entry_metadata_revision = key.entry_metadata_revision;
+            state.mark = selection.mark();
+            return state.summary;
         }
     }
+    let mut summary = PaneSelectionSummary::default();
+    let mut sizes_known = true;
+    // 整段选的直接拿条目，按路径记的才去找。
+    let entries = selection.items().filter_map(|item| match item {
+        SelectedItem::Entry(entry) => Some(entry),
+        SelectedItem::Path(path) => entry_of(path),
+    });
+    for entry in entries {
+        sizes_known &= count_entry(&mut summary, entry);
+    }
+    *cached = Some(SelectionSummaryState {
+        key,
+        mark: selection.mark(),
+        summary,
+        sizes_known,
+    });
     summary
+}
+
+/// 把一个条目算进统计（文件夹只计数量，大小只累加非文件夹；还没补上的大小算 0）。返回它的大小是不是知道了。
+fn count_entry(summary: &mut PaneSelectionSummary, entry: &DirectoryEntry) -> bool {
+    match entry.kind() {
+        FileKind::Directory => {
+            summary.directory_count += 1;
+            true
+        }
+        FileKind::File | FileKind::Symlink | FileKind::Other => {
+            summary.file_count += 1;
+            let size = entry.size_if_resolved();
+            summary.file_total_bytes += size.unwrap_or(0);
+            size.is_some()
+        }
+    }
+}
+
+fn uncount_entry(summary: &mut PaneSelectionSummary, entry: &DirectoryEntry) {
+    match entry.kind() {
+        FileKind::Directory => summary.directory_count = summary.directory_count.saturating_sub(1),
+        FileKind::File | FileKind::Symlink | FileKind::Other => {
+            summary.file_count = summary.file_count.saturating_sub(1);
+            summary.file_total_bytes = summary
+                .file_total_bytes
+                .saturating_sub(entry.size_if_resolved().unwrap_or(0));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -140,7 +244,10 @@ mod tests {
             entry("/dir/d", FileKind::Directory, 4096),
         ];
 
-        let summary = summarize_entries(selected.iter());
+        let mut summary = PaneSelectionSummary::default();
+        for entry in &selected {
+            count_entry(&mut summary, entry);
+        }
 
         assert_eq!(summary.directory_count, 2);
         assert_eq!(summary.file_count, 1);
@@ -149,7 +256,7 @@ mod tests {
 
     #[test]
     fn empty_selection_yields_empty_summary() {
-        let summary = summarize_entries(std::iter::empty());
+        let summary = PaneSelectionSummary::default();
 
         assert!(summary.is_empty());
     }

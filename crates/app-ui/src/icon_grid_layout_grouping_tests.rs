@@ -16,6 +16,7 @@ use super::*;
 fn placeholder(name: &str, is_directory: bool) -> TransferPlaceholder {
     TransferPlaceholder {
         name: name.to_owned(),
+        target: Path::new("/workspace").join(name),
         is_directory,
         progress: None,
         total_bytes: None,

@@ -96,7 +96,12 @@ mod tests {
         let found = browser.invoke_shortcut(ShortcutAction::SelectDuplicates);
         drive(&mut browser, found).await;
 
-        let mut selected: Vec<_> = browser.tab().selected_paths.iter().cloned().collect();
+        let mut selected: Vec<_> = browser
+            .tab()
+            .selected_paths
+            .iter()
+            .map(std::path::Path::to_path_buf)
+            .collect();
         selected.sort();
         assert_eq!(selected, [root.join("b.jpg"), root.join("c.jpg")]);
         // 底栏的说明（drive 跑完时它已经到点收起了，这里直接看）。

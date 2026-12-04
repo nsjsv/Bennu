@@ -87,6 +87,8 @@ pub(crate) mod quick_actions_panel;
 pub(crate) mod right_dock;
 pub(crate) mod right_preview_panel;
 mod runtime;
+#[cfg(test)]
+mod scaling_tests;
 mod search;
 mod search_location;
 mod search_paths;
@@ -95,6 +97,7 @@ mod session_persistence;
 mod session_restore;
 mod shortcut_commands;
 mod shortcut_help;
+mod slow_ui_trace;
 mod shortcuts;
 mod sidebar_bookmarks;
 mod sidebar_devices;
@@ -489,6 +492,10 @@ pub(crate) struct FileBrowser {
     pub(crate) keyboard_modifiers: keyboard::Modifiers,
     pub(crate) shortcut_capture: Option<ShortcutCaptureState>,
     drag_selection_anchor: Option<PathBuf>,
+    /// 上一次 Shift 范围选完的样子（下一步只增删差，见 `range_selection`）。
+    applied_range: Option<selection::AppliedRange>,
+    /// 框选上一帧选完的样子（下一帧只增删框住的变化，见 `marquee`）。
+    marquee_applied: Option<selection::MarqueeApplied>,
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
     pending_selection_reveal: Option<(BrowserPaneId, PathBuf)>,
@@ -888,6 +895,8 @@ impl FileBrowser {
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,
             drag_selection_anchor: None,
+            applied_range: None,
+            marquee_applied: None,
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
             pending_selection_reveal: None,

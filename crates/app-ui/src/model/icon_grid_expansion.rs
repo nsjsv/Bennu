@@ -7,7 +7,8 @@ use file_operations::{path_after_completed_migrations, CompletedPathMigration};
 
 use super::path_migration::migrate_directory_entries;
 use super::{
-    BrowserPaneId, ExpandedDirectory, ExpandedDirectoryStatus, IconGridExpansionSessionId,
+    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectory, ExpandedDirectoryStatus,
+    IconGridExpansionSessionId,
 };
 
 #[path = "icon_grid_expansion_follow.rs"]
@@ -279,11 +280,11 @@ impl IconGridExpansionState {
     pub(crate) fn entries_in_interactive_directory(
         &self,
         directory: &Path,
-    ) -> Option<&[DirectoryEntry]> {
+    ) -> Option<&DirectoryEntrySnapshot> {
         self.node_is_interactive(directory)
             .then(|| self.directories.get(directory))
             .flatten()
-            .map(|expanded| expanded.contents.entries.as_slice())
+            .map(|expanded| &expanded.contents.entries)
     }
 
     pub(crate) fn entry(&self, path: &Path) -> Option<&DirectoryEntry> {

@@ -615,7 +615,7 @@ impl FileBrowser {
         if let Some(path) = &tab.selected {
             tracked_paths.push(path.clone());
         }
-        tracked_paths.extend(tab.selected_paths.iter().cloned());
+        tracked_paths.extend(tab.selected_paths.iter().map(Path::to_path_buf));
         if let Some(path) = &tab.selection_anchor {
             tracked_paths.push(path.clone());
         }
@@ -649,7 +649,7 @@ impl FileBrowser {
         tab.selected_paths
             .retain(|path| visible_paths.contains(path));
         if primary_selection_was_hidden {
-            tab.selected = tab.selected_paths.iter().min().cloned();
+            tab.selected = tab.selected_paths.iter().min().map(Path::to_path_buf);
         }
         if tab
             .selection_anchor
@@ -769,7 +769,7 @@ impl FileBrowser {
             return false;
         }
         let entries = if anchor.parent_directory == current_directory {
-            Some(tab.entries.as_slice())
+            Some(&tab.entries)
         } else {
             self.icon_grid_expansion
                 .as_ref()
@@ -822,9 +822,9 @@ impl FileBrowser {
             .as_ref()
             .is_some_and(|path| hidden_paths.contains(path.as_path()));
         tab.selected_paths
-            .retain(|path| !hidden_paths.contains(path.as_path()));
+            .retain(|path| !hidden_paths.contains(path));
         if primary_selection_was_hidden {
-            tab.selected = tab.selected_paths.iter().min().cloned();
+            tab.selected = tab.selected_paths.iter().min().map(Path::to_path_buf);
         }
         if tab
             .selection_anchor

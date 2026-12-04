@@ -12,9 +12,9 @@ use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::commands::load_directory_metadata_command;
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure,
-    DirectoryMetadataLoadRequest, ExpandedDirectory, ExpandedDirectoryStatus, ListColumnKind,
-    Message,
+    BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, DirectoryMetadataLoadContext,
+    DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, ExpandedDirectory,
+    ExpandedDirectoryStatus, ListColumnKind, Message, SelectionChange,
 };
 use crate::thumbnail_cache::ColumnViewport;
 
@@ -58,8 +58,48 @@ impl FileBrowser {
         else {
             return Task::none();
         };
-        if pane.selected_paths.is_empty() {
-            return Task::none();
+        // 条目和上次一样时只找之后新加进来的选中项（拿掉的不用补）；否则全部。
+        let lookup = self.selection_lookup_fingerprint(pane);
+        let mark = pane.selected_paths.mark();
+        let added = self
+            .directory_metadata_in_flight
+            .selected_demand(pane_id)
+            .filter(|(previous_lookup, _)| *previous_lookup == lookup)
+            .and_then(|(_, previous_mark)| pane.selected_paths.changes_since(previous_mark));
+        // 整段选在这个窗格根层快照里的项直接拿条目的扫描下标；其余按路径找。
+        let root_revision = pane.entries.revision();
+        let mut root_targets = Vec::new();
+        let mut selected: Vec<&Path> = Vec::new();
+        match added {
+            Some(changes) => {
+                for change in changes {
+                    match change {
+                        SelectionChange::Added(path) => selected.push(path),
+                        SelectionChange::AddedIndices { entries, indices } => {
+                            take_selected_indices(
+                                root_revision,
+                                entries,
+                                indices.iter().map(|index| *index as usize),
+                                &mut root_targets,
+                                &mut selected,
+                            )
+                        }
+                        SelectionChange::Removed(_) | SelectionChange::RemovedIndices { .. } => {}
+                    }
+                }
+            }
+            None => {
+                for (entries, indices) in pane.selected_paths.listing_indices() {
+                    take_selected_indices(
+                        root_revision,
+                        entries,
+                        indices,
+                        &mut root_targets,
+                        &mut selected,
+                    );
+                }
+                selected.extend(pane.selected_paths.loose_paths());
+            }
         }
         let root_generation = self
             .pane_by_id(pane_id)
@@ -74,9 +114,8 @@ impl FileBrowser {
 
         // 按选中路径去找条目（开销只与选中个数有关）：直接条目走 Root；其余在父目录展开的
         // 那一份里——列表/多栏展开的、图标交互展开的，各自走 Expanded。
-        let mut root_targets = Vec::new();
         let mut expanded_targets: Vec<(&Path, &ExpandedDirectory, Vec<usize>)> = Vec::new();
-        for path in pane.selected_paths {
+        for path in selected {
             if let Some(entry) = pane.entries.find(path) {
                 root_targets.extend(entry.discovery_index());
                 continue;
@@ -143,6 +182,8 @@ impl FileBrowser {
             ));
         }
 
+        self.directory_metadata_in_flight
+            .note_selected_demand(pane_id, lookup, mark);
         let mut tasks = Vec::new();
         for (context, discovery, cancellation, targets) in groups {
             tasks.push(self.schedule_directory_metadata_requirement(
@@ -434,9 +475,14 @@ impl FileBrowser {
             {
                 resolution
             }
-            Ok(_) => return Task::none(),
-            Err(DirectoryMetadataLoadFailure::Cancelled) => return Task::none(),
+            Ok(_) | Err(DirectoryMetadataLoadFailure::Cancelled) => {
+                self.directory_metadata_in_flight
+                    .forget_selected_demand(request.context.pane_id());
+                return Task::none();
+            }
             Err(DirectoryMetadataLoadFailure::ReadFailed(message)) => {
+                self.directory_metadata_in_flight
+                    .forget_selected_demand(request.context.pane_id());
                 self.show_global_error_from(GlobalErrorSource::DirectoryLoad, message);
                 return Task::none();
             }
@@ -607,6 +653,25 @@ fn directory_metadata_requirement_label(requirement: DirectoryMetadataRequiremen
     match requirement {
         DirectoryMetadataRequirement::Filesystem => "filesystem",
         DirectoryMetadataRequirement::IdentityNames => "identity_names",
+    }
+}
+
+/// 按下标选的一批：是这个窗格根层快照里的，直接拿条目的扫描下标；否则交给按路径找。
+fn take_selected_indices<'p>(
+    root_revision: u64,
+    entries: &'p DirectoryEntrySnapshot,
+    indices: impl Iterator<Item = usize>,
+    root_targets: &mut Vec<usize>,
+    selected: &mut Vec<&'p Path>,
+) {
+    if entries.revision() == root_revision {
+        root_targets.extend(indices.filter_map(|index| entries.get(index)?.discovery_index()));
+    } else {
+        selected.extend(
+            indices
+                .filter_map(|index| entries.get(index))
+                .map(|entry| entry.path()),
+        );
     }
 }
 

@@ -194,7 +194,9 @@ mod tests {
             gesture_id: crate::model::FileDragGestureId(1),
             source_pane_id: browser.active_pane_id(),
             source_tab_id: browser.active_tab_id(),
-            sources: vec![std::path::PathBuf::from("/tmp/a.txt")],
+            sources: crate::model::FileDragSources::Fixed(
+                browser.dragged_paths_of(vec![std::path::PathBuf::from("/tmp/a.txt")]),
+            ),
             pressed_path: std::path::PathBuf::from("/tmp/a.txt"),
             bookmark_source: None,
             stationary_action: FileDragStationaryAction::SelectionOnly,
@@ -240,7 +242,9 @@ mod tests {
             gesture_id: crate::model::FileDragGestureId(1),
             source_pane_id: browser.active_pane_id(),
             source_tab_id: browser.active_tab_id(),
-            sources: vec![std::path::PathBuf::from("/tmp/a.txt")],
+            sources: crate::model::FileDragSources::Fixed(
+                browser.dragged_paths_of(vec![std::path::PathBuf::from("/tmp/a.txt")]),
+            ),
             pressed_path: std::path::PathBuf::from("/tmp/a.txt"),
             bookmark_source: None,
             stationary_action: FileDragStationaryAction::SelectionOnly,

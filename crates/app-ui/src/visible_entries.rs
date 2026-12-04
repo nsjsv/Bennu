@@ -52,44 +52,6 @@ pub(crate) fn visible_entry_status_row_height(
     }
 }
 
-pub(crate) fn visible_entry_paths(
-    entries: &[DirectoryEntry],
-    expanded_directories: &HashMap<PathBuf, ExpandedDirectory>,
-) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    for entry in entries {
-        push_selectable_entry_path(entry, expanded_directories, &mut paths);
-    }
-    paths
-}
-
-pub(crate) fn visible_child_paths(
-    directory: &Path,
-    current_directory: Option<&Path>,
-    entries: &[DirectoryEntry],
-    expanded_directories: &HashMap<PathBuf, ExpandedDirectory>,
-) -> Vec<PathBuf> {
-    if current_directory == Some(directory) {
-        return entries
-            .iter()
-            .map(|entry| entry.path().to_path_buf())
-            .collect();
-    }
-
-    expanded_directories
-        .get(directory)
-        .filter(|expanded| expanded.is_expanded)
-        .filter(|expanded| expanded.status.has_listing())
-        .map(|expanded| {
-            expanded
-                .entries
-                .iter()
-                .map(|entry| entry.path().to_path_buf())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub(crate) fn entry_is_visible(
     path: &Path,
     entries: &[DirectoryEntry],
@@ -121,25 +83,6 @@ fn visible_subtree_contains(
             .any(|child| visible_subtree_contains(path, child, expanded_directories))
 }
 
-fn push_selectable_entry_path(
-    entry: &DirectoryEntry,
-    expanded_directories: &HashMap<PathBuf, ExpandedDirectory>,
-    paths: &mut Vec<PathBuf>,
-) {
-    paths.push(entry.path().to_path_buf());
-    let Some(expanded) = expanded_directories
-        .get(entry.path())
-        .filter(|expanded| expanded.is_expanded && !expanded.is_collapsing)
-    else {
-        return;
-    };
-    if expanded.status.has_listing() {
-        for child in &expanded.entries {
-            push_selectable_entry_path(child, expanded_directories, paths);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -169,6 +112,20 @@ mod tests {
                     visible.animation_progress,
                 )
             })
+            .collect()
+    }
+
+    /// 移动键、Shift 范围走的那一串（行流里能选的行）。
+    fn selectable(
+        entries: Vec<DirectoryEntry>,
+        expanded_directories: HashMap<PathBuf, ExpandedDirectory>,
+    ) -> Vec<PathBuf> {
+        let browser = browser_with(entries, expanded_directories);
+        let pane = browser.pane_view(BrowserPaneId::PRIMARY).unwrap();
+        let layout = crate::transfer_placeholder_view::list_row_layout(&browser, pane, 46.0);
+        (0..layout.selectable_len())
+            .filter_map(|position| layout.selectable_path(pane, position))
+            .map(Path::to_path_buf)
             .collect()
     }
 
@@ -292,7 +249,7 @@ mod tests {
         let second = test_entry(root.join("b.txt"), FileKind::File);
         let entries = vec![first.clone(), second.clone()];
 
-        let paths = visible_entry_paths(&entries, &HashMap::new());
+        let paths = selectable(entries.clone(), HashMap::new());
 
         assert_eq!(paths, vec![first.path(), second.path()]);
     }
@@ -404,7 +361,7 @@ mod tests {
         let expanded_directories =
             HashMap::from([(directory.path().to_path_buf(), expanded(vec![child], false))]);
 
-        let paths = visible_entry_paths(&entries, &expanded_directories);
+        let paths = selectable(entries.clone(), expanded_directories.clone());
 
         assert_eq!(paths, vec![directory.path()]);
     }
@@ -465,7 +422,7 @@ mod tests {
             },
         )]);
 
-        let paths = visible_entry_paths(&entries, &expanded_directories);
+        let paths = selectable(entries.clone(), expanded_directories.clone());
 
         assert_eq!(paths, vec![directory.path()]);
     }
@@ -495,14 +452,9 @@ mod tests {
             },
         )]);
 
-        let paths = visible_child_paths(
-            directory.path(),
-            Some(&root),
-            &entries,
-            &expanded_directories,
-        );
+        let browser = browser_with(entries, expanded_directories);
 
-        assert!(paths.is_empty());
+        assert!(browser.directory_listing(directory.path()).is_none());
     }
 
     #[test]
@@ -530,7 +482,7 @@ mod tests {
             },
         )]);
 
-        let selectable_paths = visible_entry_paths(&entries, &expanded_directories);
+        let selectable_paths = selectable(entries.clone(), expanded_directories.clone());
         let visible = rows(entries, expanded_directories);
 
         assert_eq!(visible.len(), 2);

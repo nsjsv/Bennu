@@ -40,6 +40,7 @@ fn directory_entry(path: &str) -> DirectoryEntry {
 fn file_placeholder(name: &str) -> TransferPlaceholder {
     TransferPlaceholder {
         name: name.to_owned(),
+        target: std::path::Path::new("/workspace").join(name),
         is_directory: false,
         progress: None,
         total_bytes: None,

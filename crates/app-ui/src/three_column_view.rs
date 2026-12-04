@@ -22,7 +22,10 @@ use crate::file_entry_view::{
 };
 use crate::formatting::empty_location;
 use crate::input_blocking_space::input_blocking_space;
-use crate::model::{BrowserPaneId, ExpandedDirectoryStatus, Message, ScrollbarRegion};
+use crate::model::{
+    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, Message, ScrollbarRegion,
+};
+use crate::transfer_placeholders::{MergedTransferItem, MergedTransferItems};
 use crate::view::{column_browser_scroll_id, pane_blank_area, rename_field, rename_input_id};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{full_name_bubble, inline_text_field};
@@ -121,6 +124,7 @@ pub(crate) fn column_browser_view<'a>(
     current_directory: &'a Path,
 ) -> Element<'a, Message> {
     let rendered_directories = column_directories_for_pane(pane);
+    crate::transfer_placeholder_view::retain_shown_columns(pane, &rendered_directories);
     let visible_column_count = rendered_directories
         .len()
         .max(browser.user_config().visible_column_count);
@@ -199,22 +203,25 @@ fn directory_column<'a>(
 ) -> Element<'a, Message> {
     let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
 
-    // 占位从操作队列按本栏目录派生,与条目按该目录的排序合入同一条
-    // 渲染流后再切虚拟窗口,滚动数学与行渲染共用同一份序列。
-    let transfer_placeholders = crate::transfer_placeholders::transfer_placeholders_for_directory(
-        &browser.operation_queue,
-        directory,
-    );
     // 已排的行盖得住视口的偏移范围：没按视口排（加载中、空目录、还没有视口）时每次变化都要知道。
     let mut covered = 0.0..0.0;
-    let content = match column_content(pane, directory) {
-        ColumnContent::Entries(entries) => {
-            let merged_items = crate::transfer_placeholders::merge_entries_with_placeholders(
-                entries,
-                &transfer_placeholders,
-                crate::transfer_placeholder_view::transfer_sort_for_pane_directory(
-                    browser, pane, directory,
-                ),
+    let has_incoming = !crate::transfer_placeholders::IncomingPlaceholders::of(
+        &browser.operation_queue,
+        directory,
+    )
+    .is_empty();
+    let listing = match column_content(pane, directory) {
+        ColumnContent::Entries(entries) => Ok(entries),
+        // 空文件夹正在传入东西：占位照样按视口排。
+        ColumnContent::Empty if has_incoming => Ok(no_entries()),
+        other => Err(other),
+    };
+    let content = match listing {
+        Ok(entries) => {
+            // 占位与条目按该目录的排序合入同一条流，渲染与 reveal 共用（`column_merged_items`）；
+            // 每帧只按下标取视口里的几十行。
+            let merged_items = crate::transfer_placeholder_view::column_merged_items(
+                browser, pane, directory, entries,
             );
             let range = pane
                 .column_viewports
@@ -252,10 +259,8 @@ fn directory_column<'a>(
                     break;
                 };
                 rows.push(match item {
-                    crate::transfer_placeholders::MergedTransferItem::Entry {
-                        entry,
-                        transfer,
-                        ..
+                    MergedTransferItem::Entry {
+                        entry, transfer, ..
                     } => column_entry_row(
                         browser,
                         pane,
@@ -268,9 +273,9 @@ fn directory_column<'a>(
                             pane.selected_paths,
                         ),
                     ),
-                    crate::transfer_placeholders::MergedTransferItem::Placeholder(placeholder) => {
+                    MergedTransferItem::Placeholder(placeholder) => {
                         crate::transfer_placeholder_view::transfer_placeholder_column_row(
-                            placeholder,
+                            &placeholder,
                             geometry,
                         )
                     }
@@ -278,40 +283,17 @@ fn directory_column<'a>(
             }
             virtual_column_content(range, rows, geometry)
         }
-        ColumnContent::Pending => Column::new().padding(COLUMN_PADDING).width(Length::Fill),
-        // 只写一行字：这一栏太窄放不下按钮，双击、回车这个文件夹时浮出来问。
-        ColumnContent::AccessDenied => Column::new()
+        Err(ColumnContent::AccessDenied) => Column::new()
             .padding(COLUMN_PADDING)
             .width(Length::Fill)
+            // 只写一行字：这一栏太窄放不下按钮，双击、回车这个文件夹时浮出来问。
             .push(column_message(tr!("No permission to view this folder"))),
-        ColumnContent::Empty if transfer_placeholders.is_empty() => Column::new()
+        Err(ColumnContent::Empty) => Column::new()
             .padding(COLUMN_PADDING)
             .width(Length::Fill)
             .push(column_message(empty_location(pane.location).into_text())),
-        ColumnContent::Empty => {
-            let merged_items = crate::transfer_placeholders::merge_entries_with_placeholders(
-                &[],
-                &transfer_placeholders,
-                crate::transfer_placeholder_view::transfer_sort_for_pane_directory(
-                    browser, pane, directory,
-                ),
-            );
-            let rows: Vec<_> = merged_items
-                .iter()
-                .filter_map(|item| match item {
-                    crate::transfer_placeholders::MergedTransferItem::Placeholder(placeholder) => {
-                        Some(
-                            crate::transfer_placeholder_view::transfer_placeholder_column_row(
-                                placeholder,
-                                geometry,
-                            ),
-                        )
-                    }
-                    crate::transfer_placeholders::MergedTransferItem::Entry { .. } => None,
-                })
-                .collect();
-            let whole = initial_virtual_range(rows.len(), geometry.entry_scroll_height, rows.len());
-            virtual_column_content(whole, rows, geometry)
+        Err(ColumnContent::Pending | ColumnContent::Entries(_)) => {
+            Column::new().padding(COLUMN_PADDING).width(Length::Fill)
         }
     };
 
@@ -578,33 +560,30 @@ fn column_entry_row<'a>(
 /// 选中连排位置:邻居只在合并流中相邻真实条目同被选中时延续连排,
 /// 占位与空槽天然断开。
 fn selection_run_position_in_merged_items(
-    merged_items: &[crate::transfer_placeholders::MergedTransferItem],
+    merged_items: &MergedTransferItems<'_>,
     index: usize,
-    selected_paths: &std::collections::HashSet<PathBuf>,
+    selected_paths: &crate::model::SelectedPaths,
 ) -> Option<SelectionRunPosition> {
-    let item = merged_items.get(index)?;
-    let entry = match item {
-        crate::transfer_placeholders::MergedTransferItem::Entry { entry, .. } => *entry,
-        crate::transfer_placeholders::MergedTransferItem::Placeholder(_) => return None,
+    let selected = |index: usize| {
+        matches!(
+            merged_items.get(index),
+            Some(MergedTransferItem::Entry { entry, .. }) if selected_paths.contains(entry.path())
+        )
     };
-    if !selected_paths.contains(entry.path()) {
+    if !selected(index) {
         return None;
     }
-    let neighbor_selected = |offset: usize| {
-        merged_items
-            .get(offset)
-            .is_some_and(|neighbor| match neighbor {
-                crate::transfer_placeholders::MergedTransferItem::Entry {
-                    entry: neighbor_entry,
-                    ..
-                } => selected_paths.contains(neighbor_entry.path()),
-                crate::transfer_placeholders::MergedTransferItem::Placeholder(_) => false,
-            })
-    };
     Some(SelectionRunPosition::from_neighbors(
-        index.checked_sub(1).is_some_and(neighbor_selected),
-        neighbor_selected(index + 1),
+        index.checked_sub(1).is_some_and(selected),
+        selected(index + 1),
     ))
+}
+
+/// 空文件夹正在传入东西时合并用的条目流。
+fn no_entries() -> &'static DirectoryEntrySnapshot {
+    static NO_ENTRIES: std::sync::LazyLock<DirectoryEntrySnapshot> =
+        std::sync::LazyLock::new(DirectoryEntrySnapshot::default);
+    &NO_ENTRIES
 }
 
 /// 多栏各栏的排序配置:当前目录用扫描选项,其余栏用各自展开目录的排序。
@@ -613,7 +592,7 @@ fn column_content<'a>(pane: BrowserPaneView<'a>, directory: &Path) -> ColumnCont
         return match pane.current_directory_content() {
             DirectoryContentAvailability::Pending => ColumnContent::Pending,
             DirectoryContentAvailability::Available([]) => ColumnContent::Empty,
-            DirectoryContentAvailability::Available(entries) => ColumnContent::Entries(entries),
+            DirectoryContentAvailability::Available(_) => ColumnContent::Entries(pane.entries),
         };
     }
 
@@ -712,7 +691,7 @@ enum ColumnContent<'a> {
     Empty,
     /// 当前用户进不去这一栏的文件夹：栏里说明，给「以管理员身份打开」。
     AccessDenied,
-    Entries(&'a [DirectoryEntry]),
+    Entries(&'a DirectoryEntrySnapshot),
 }
 
 #[cfg(test)]
@@ -769,7 +748,7 @@ mod tests {
         location: &'a BrowserLocation,
         entries: &'a crate::model::DirectoryEntrySnapshot,
         selected: Option<&'a PathBuf>,
-        selected_paths: &'a HashSet<PathBuf>,
+        selected_paths: &'a crate::model::SelectedPaths,
         deepest_open_column_directory: Option<&'a PathBuf>,
         expanded_directories: &'a HashMap<PathBuf, crate::model::ExpandedDirectory>,
         column_viewports: &'a HashMap<PathBuf, crate::thumbnail_cache::ColumnViewport>,
@@ -790,6 +769,8 @@ mod tests {
             // 这些测试不排列表行流、图标格子，借一份不回收的空缓存就够。
             list_rows: Box::leak(Box::default()),
             icon_cells: Box::leak(Box::default()),
+            column_placements: Box::leak(Box::default()),
+            selection_summary: Box::leak(Box::default()),
             icon_grid_viewport: crate::model::IconGridViewport::default(),
             view_mode: crate::model::BrowserViewMode::Columns,
             chosen_view_mode: crate::model::BrowserViewMode::Columns,
@@ -901,7 +882,7 @@ mod tests {
             directory.clone(),
             FileKind::Directory,
         )]);
-        let selected_paths = HashSet::from([directory.clone()]);
+        let selected_paths = crate::model::SelectedPaths::from(HashSet::from([directory.clone()]));
         let expanded_directories = HashMap::new();
         let column_viewports = HashMap::new();
         let location = BrowserLocation::Directory(current_dir.clone());
@@ -929,7 +910,7 @@ mod tests {
             directory.clone(),
             FileKind::Directory,
         )]);
-        let selected_paths = HashSet::from([directory.clone()]);
+        let selected_paths = crate::model::SelectedPaths::from(HashSet::from([directory.clone()]));
         let expanded_directories = HashMap::new();
         let column_viewports = HashMap::new();
         let location = BrowserLocation::Directory(current_dir.clone());
@@ -955,7 +936,8 @@ mod tests {
             test_entry(first.clone(), FileKind::Directory),
             test_entry(second.clone(), FileKind::Directory),
         ]);
-        let selected_paths = HashSet::from([first, second.clone()]);
+        let selected_paths =
+            crate::model::SelectedPaths::from(HashSet::from([first, second.clone()]));
         let expanded_directories = HashMap::new();
         let column_viewports = HashMap::new();
         let location = BrowserLocation::Directory(current_dir.clone());
@@ -981,7 +963,10 @@ mod tests {
             test_entry(open_directory.clone(), FileKind::Directory),
             test_entry(selected_file.clone(), FileKind::File),
         ]);
-        let selected_paths = HashSet::from([open_directory.clone(), selected_file.clone()]);
+        let selected_paths = crate::model::SelectedPaths::from(HashSet::from([
+            open_directory.clone(),
+            selected_file.clone(),
+        ]));
         let expanded_directories = HashMap::from([(
             open_directory.clone(),
             loaded_expanded_directory(Vec::new()),
@@ -1033,7 +1018,7 @@ mod tests {
             PathBuf::from("/origin/report.txt"),
             FileKind::File,
         )]);
-        let selected_paths = HashSet::new();
+        let selected_paths = crate::model::SelectedPaths::from(HashSet::new());
         let expanded_directories = HashMap::new();
         let column_viewports = HashMap::new();
         let pane = test_pane_view(

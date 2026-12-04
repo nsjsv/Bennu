@@ -117,7 +117,10 @@ fn shift_range_click_does_not_seed_activation_double_click() {
         .file_drag
         .as_ref()
         .expect("plain click after range selection starts file drag");
-    assert_eq!(file_drag.sources, vec![first, second]);
+    assert_eq!(
+        browser.drag_source_paths(&file_drag.sources),
+        vec![first, second]
+    );
     assert!(matches!(
         file_drag.phase,
         FileDragPhase::WaitingForMovement { .. }
@@ -810,7 +813,10 @@ fn clicking_child_column_blank_keeps_select_all_focused_on_that_column() {
     );
     browser.tab_mut().deepest_open_column_directory = Some(source.clone());
     browser.tab_mut().selected = Some(source.clone());
-    *browser.tab_mut().selected_paths = HashSet::from([source.clone()]);
+    browser
+        .tab_mut()
+        .selected_paths
+        .replace(HashSet::from([source.clone()]));
     browser.cursor_paste_directory = Some(source.clone());
 
     drop(browser.start_column_blank_selection_marquee(source.clone()));
@@ -940,7 +946,9 @@ fn active_drag_browser(origin: Point) -> FileBrowser {
         gesture_id: crate::model::FileDragGestureId(1),
         source_pane_id: browser.active_pane_id(),
         source_tab_id: browser.active_tab_id(),
-        sources: vec![PathBuf::from("/workspace/report.txt")],
+        sources: crate::model::FileDragSources::Fixed(
+            browser.dragged_paths_of(vec![PathBuf::from("/workspace/report.txt")]),
+        ),
         pressed_path: PathBuf::from("/workspace/report.txt"),
         bookmark_source: None,
         stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,

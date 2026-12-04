@@ -908,15 +908,9 @@ impl FileBrowser {
     }
 
     fn first_visible_child_path(&self, directory: &Path) -> Option<PathBuf> {
-        let tab = self.tab();
-        crate::visible_entries::visible_child_paths(
-            directory,
-            tab.current_directory(),
-            &tab.entries,
-            &tab.expanded_directories,
-        )
-        .into_iter()
-        .next()
+        self.directory_listing(directory)?
+            .first()
+            .map(|entry| entry.path().to_path_buf())
     }
 
     fn sync_expanded_directories_to_open_columns(&mut self) {

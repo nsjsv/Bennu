@@ -206,7 +206,7 @@ fn install_internal_source(
         source_pane_id: browser.active_pane_id(),
         source_tab_id: browser.active_tab_id(),
         pressed_path: sources[0].clone(),
-        sources,
+        sources: crate::model::FileDragSources::Fixed(browser.dragged_paths_of(sources)),
         bookmark_source: None,
         stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,
         phase: FileDragPhase::Dragging,

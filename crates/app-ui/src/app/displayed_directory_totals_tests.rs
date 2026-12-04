@@ -86,6 +86,29 @@ async fn totals_wait_for_every_file_size_then_sum_the_visible_files() {
     assert_eq!(status(&browser), (Some(3 + 5), Some(1)));
 }
 
+/// 底栏的选中统计按输入记住：选中文件的大小还没补齐时跟着文件信息版本号重算。
+#[tokio::test]
+async fn the_selection_total_follows_sizes_as_they_arrive() {
+    let directory = tempfile::tempdir().unwrap();
+    write_fixture(directory.path());
+    let discovery = discover(directory.path()).await;
+    let mut browser = browser_showing(directory.path(), discovery.clone());
+    browser.tab_mut().selected_paths.extend([
+        directory.path().join("a.txt"),
+        directory.path().join("b.txt"),
+    ]);
+    let selected_bytes = |browser: &FileBrowser| {
+        browser.pane_status_strip_entries()[0]
+            .selection
+            .map(|selection| selection.file_total_bytes)
+    };
+    assert_eq!(selected_bytes(&browser), Some(0));
+
+    resolve_all(&discovery).await;
+    browser.entry_metadata_revision += 1;
+    assert_eq!(selected_bytes(&browser), Some(3 + 5));
+}
+
 #[tokio::test]
 async fn shown_hidden_files_count_in_the_total() {
     let directory = tempfile::tempdir().unwrap();

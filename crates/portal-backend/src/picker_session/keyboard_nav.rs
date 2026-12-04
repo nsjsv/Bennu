@@ -149,7 +149,8 @@ impl PickerSession {
             .keyboard_nav
             .cursor()
             .and_then(|cursor| scope.iter().position(|entry| entry.path() == cursor));
-        let Some(index) = type_ahead::find_match(&names, current, &query) else {
+        let name = |index: usize| std::borrow::Cow::Borrowed(&*names[index]);
+        let Some(index) = type_ahead::find_match(names.len(), name, current, &query) else {
             return SessionEffect::None;
         };
         let path = scope[index].path().to_path_buf();

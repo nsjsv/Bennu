@@ -258,7 +258,9 @@ fn drag_action_capsule_shows_when_batch_partially_no_op() {
         gesture_id: crate::model::FileDragGestureId(1),
         source_pane_id: browser.active_pane_id(),
         source_tab_id: browser.active_tab_id(),
-        sources: vec![folder.clone(), sibling.clone()],
+        sources: crate::model::FileDragSources::Fixed(
+            browser.dragged_paths_of(vec![folder.clone(), sibling.clone()]),
+        ),
         pressed_path: sibling.clone(),
         bookmark_source: None,
         stationary_action: FileDragStationaryAction::SelectionOnly,
@@ -588,4 +590,44 @@ fn alt_drag_with_archive_members_queues_nothing() {
     // 也不悄悄退化成对剩余真实文件的移动(意图中途变卦更误导)。
     drop(browser.move_dragged_files(vec![real_file, member], target));
     assert!(browser.operation_queue.tasks().is_empty());
+}
+
+/// 拖起来以后"拖进这里是不是对每一项都是空操作"按落点的上级逐级查、数直接在落点里的项，
+/// 与逐项判断一致。
+#[test]
+fn dragged_move_no_op_check_matches_checking_every_source() {
+    let (browser, _) = crate::app::FileBrowser::new(crate::config::default_user_config());
+    let source_sets = [
+        vec!["/a/x", "/a/y"],
+        vec!["/a/x"],
+        vec!["/a", "/a/b/c"],
+        vec!["/a/b", "/c/d"],
+        vec!["/a/b", "/a/b/c", "/a/b/c/d"],
+    ];
+    let directories = [
+        "/",
+        "/a",
+        "/a/x",
+        "/a/x/deep",
+        "/a/b",
+        "/a/b/c",
+        "/a/b/c/d",
+        "/c",
+        "/c/d",
+        "/z",
+    ];
+    for sources in source_sets {
+        let paths: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+        let dragged = crate::model::FileDragSources::Fixed(browser.dragged_paths_of(paths.clone()));
+        for directory in directories {
+            let directory = std::path::Path::new(directory);
+            assert_eq!(
+                browser.every_dragged_move_is_no_op(&dragged, directory),
+                paths
+                    .iter()
+                    .all(|source| crate::app::paths::move_is_no_op(source, directory)),
+                "{paths:?} into {directory:?}"
+            );
+        }
+    }
 }

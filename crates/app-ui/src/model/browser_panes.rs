@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use file_core::{
@@ -17,7 +17,7 @@ use file_operations::{
 use super::path_migration::{
     cancel_and_clear_expanded_directories, detach_directory_discovery, migrate_directory_entries,
     migrate_directory_entry, migrate_expanded_directories, migrate_optional_path,
-    migrate_path_map_keys, migrate_path_set, retain_optional_path_outside_subtree,
+    migrate_path_map_keys, retain_optional_path_outside_subtree,
 };
 use super::{
     displayed_address_directory, BrowserLocation, HistoryEntry, IconGridExpansionState,
@@ -32,9 +32,9 @@ pub(crate) use load_requests::{
 };
 
 mod entry_snapshot;
-pub(crate) use entry_snapshot::{next_content_revision, DirectoryEntrySnapshot};
+pub(crate) use entry_snapshot::{next_content_revision, path_hash, DirectoryEntrySnapshot};
 mod selected_paths;
-pub(crate) use selected_paths::SelectedPaths;
+pub(crate) use selected_paths::{SelectedItem, SelectedPaths, SelectionChange, SelectionMark};
 
 pub(crate) fn empty_directory_entry_snapshot() -> DirectoryEntrySnapshot {
     DirectoryEntrySnapshot::default()
@@ -245,6 +245,10 @@ pub(crate) struct BrowserPane {
     pub(crate) icon_cells: crate::icon_grid_layout::IconGridCellCache,
     /// 状态栏上次算的当前目录统计（同上，见 `directory_file_totals`）。
     pub(crate) directory_totals: crate::selection_summary::DirectoryTotalsCache,
+    /// 多栏各栏上次算的传输占位位置（同上，见 `column_merged_items`）。
+    pub(crate) column_placements: crate::transfer_placeholder_view::ColumnPlacementCache,
+    /// 底栏、信息面板上次算的选中统计（同上，见 `selection_summary`）。
+    pub(crate) selection_summary: crate::selection_summary::SelectionSummaryCache,
     pub(crate) directory_load_generation: u64,
     pub(crate) directory_load_cancel: Option<CancellationToken>,
 }
@@ -289,6 +293,8 @@ impl BrowserPane {
             list_rows: Default::default(),
             icon_cells: Default::default(),
             directory_totals: Default::default(),
+            column_placements: Default::default(),
+            selection_summary: Default::default(),
             directory_load_generation: 0,
             directory_load_cancel: None,
         }
@@ -660,26 +666,23 @@ impl BrowserTab {
     /// `directory` 的列表整个换成新读到的之后：在这个目录里选中、新列表里却没有的（读之前就
     /// 没了）不再选着，和增量变化删掉条目时一样；子文件夹里的选择不归这次列表管。
     pub(crate) fn drop_selection_missing_from(&mut self, directory: &Path) {
-        let in_directory = |path: &PathBuf| path.parent() == Some(directory);
+        let in_directory = |path: &Path| path.parent() == Some(directory);
         if !self
             .selected
-            .iter()
-            .chain(&self.selected_paths)
+            .as_deref()
+            .into_iter()
+            .chain(self.selected_paths.iter())
             .any(in_directory)
         {
             return;
         }
-        let listed = self
-            .entries
-            .iter()
-            .map(DirectoryEntry::path)
-            .collect::<HashSet<_>>();
-        let missing = |path: &PathBuf| in_directory(path) && !listed.contains(path.as_path());
+        let entries = &self.entries;
+        let missing = |path: &Path| in_directory(path) && entries.position(path).is_none();
         self.selected_paths.retain(|path| !missing(path));
-        if self.selected.as_ref().is_some_and(missing) {
+        if self.selected.as_deref().is_some_and(missing) {
             self.selected = None;
         }
-        if self.selection_anchor.as_ref().is_some_and(missing) {
+        if self.selection_anchor.as_deref().is_some_and(missing) {
             self.selection_anchor = None;
         }
     }
@@ -763,7 +766,12 @@ impl BrowserTab {
             migrate_directory_entries(self.entries.make_mut().as_mut_slice(), migrations);
         }
         migrate_optional_path(&mut self.selected, migrations);
-        migrate_path_set(&mut self.selected_paths, migrations);
+        let migrated_selection = self
+            .selected_paths
+            .iter()
+            .map(|path| path_after_completed_migrations(path, migrations))
+            .collect();
+        self.selected_paths.replace(migrated_selection);
         migrate_optional_path(&mut self.selection_anchor, migrations);
         migrate_optional_path(&mut self.deepest_open_column_directory, migrations);
         migrate_optional_path(&mut self.revealed_path, migrations);
@@ -917,24 +925,18 @@ impl ExpandedDirectoryStatus {
 }
 
 pub(crate) fn retain_direct_entry_selection(
-    entries: &[DirectoryEntry],
+    entries: &DirectoryEntrySnapshot,
     selected: &mut Option<PathBuf>,
-    selected_paths: &mut HashSet<PathBuf>,
+    selected_paths: &mut SelectedPaths,
     selection_anchor: &mut Option<PathBuf>,
 ) {
     if selected.is_none() && selected_paths.is_empty() && selection_anchor.is_none() {
         return;
     }
 
-    let direct_paths = entries
-        .iter()
-        .map(|entry| entry.path())
-        .collect::<HashSet<_>>();
-    selected_paths.retain(|path| direct_paths.contains(path.as_path()));
-    if !selected
-        .as_ref()
-        .is_some_and(|path| direct_paths.contains(path.as_path()))
-    {
+    let is_direct = |path: &Path| entries.position(path).is_some();
+    selected_paths.retain(|path| is_direct(path));
+    if !selected.as_deref().is_some_and(is_direct) {
         *selected = entries
             .iter()
             .rev()
@@ -942,8 +944,8 @@ pub(crate) fn retain_direct_entry_selection(
             .map(|entry| entry.path().to_path_buf());
     }
     if selection_anchor
-        .as_ref()
-        .is_some_and(|path| !direct_paths.contains(path.as_path()))
+        .as_deref()
+        .is_some_and(|path| !is_direct(path))
     {
         *selection_anchor = None;
     }

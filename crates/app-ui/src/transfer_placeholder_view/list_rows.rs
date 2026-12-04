@@ -179,14 +179,14 @@ impl<'a> ListRowSources<'a> {
             self.root_sort,
         );
         let Some(grouping) = &self.grouping else {
-            for item in &merged {
-                self.push_item(&mut layout, placeholders, root, item);
+            for item in merged.iter() {
+                self.push_item(&mut layout, placeholders, root, &item);
             }
             return layout;
         };
         // 分组开启:目录(含目录占位)稳定置顶(不受 directories_first 影响),
         // 文件段按组分段,每组先输出组头行再摊平组内条目/占位行。
-        let (directories, files) = split_directories_first(merged);
+        let (directories, files) = split_directories_first(merged.iter().collect());
         for item in &directories {
             self.push_item(&mut layout, placeholders, root, item);
         }
@@ -257,18 +257,25 @@ impl<'a> ListRowSources<'a> {
         if !expanded.status.has_listing() {
             return;
         }
-        let children = layout.add_segment(
-            Some(path.to_path_buf()),
-            depth + 1,
-            progress * expansion_progress,
-        );
+        let children = if expanded.is_expanded
+            && !expanded.is_collapsing
+            && layout.segment_is_selectable(parent)
+        {
+            layout.add_segment(
+                Some(path.to_path_buf()),
+                depth + 1,
+                progress * expansion_progress,
+            )
+        } else {
+            layout.add_closing_segment(path.to_path_buf(), depth + 1, progress * expansion_progress)
+        };
         let merged = merge_entries_with_placeholders(
             &expanded.entries,
             placeholders_in(placeholders, Some(path)),
             transfer_sort_for_expanded(self.root_sort, expanded),
         );
-        for item in &merged {
-            self.push_item(layout, placeholders, children, item);
+        for item in merged.iter() {
+            self.push_item(layout, placeholders, children, &item);
         }
     }
 }

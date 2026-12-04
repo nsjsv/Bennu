@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryDiscovery, DirectoryEntry};
@@ -43,16 +43,6 @@ pub(super) fn retain_optional_path_outside_subtree(path: &mut Option<PathBuf>, s
     {
         *path = None;
     }
-}
-
-pub(super) fn migrate_path_set(
-    paths: &mut HashSet<PathBuf>,
-    migrations: &[CompletedPathMigration],
-) {
-    *paths = paths
-        .drain()
-        .map(|path| path_after_completed_migrations(&path, migrations))
-        .collect();
 }
 
 pub(super) fn migrate_path_map_keys<Value>(

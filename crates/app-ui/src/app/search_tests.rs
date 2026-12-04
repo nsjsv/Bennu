@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 #[cfg(unix)]
 use std::ffi::OsString;
 #[cfg(unix)]
@@ -264,7 +263,7 @@ fn opening_search_workspace_clears_file_view_pointer_interactions() {
             pane_id,
             offset_y: 0.0,
         },
-        base_selection: HashSet::new(),
+        base_selection: Default::default(),
         preserve_existing: false,
     });
     browser.drag_selection_anchor = Some(

@@ -216,8 +216,8 @@ impl FileBrowser {
             return Task::none();
         };
         let gesture_id = drag.gesture_id;
-        let paths = drag.sources.clone();
-        let entries = self.file_drag_icon_entries(&paths);
+        // 还没拖起来，不为排出完整顺序去排全部选中项：没量到位置时以按下的那一项代表。
+        let entries = self.file_drag_icon_entries(std::slice::from_ref(&drag.pressed_path));
         let (folders, files) = self.file_drag_group_counts();
         let summary = file_drag_group_summary_text(folders, files);
         let palette = self.file_drag_pill_palette();

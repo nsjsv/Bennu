@@ -190,21 +190,18 @@ impl FileBrowser {
         let fallback = self.file_drag_drop_directory_at_cursor();
         self.file_drop_session = None;
         self.clear_internal_file_drop_visuals();
-        let target = resolve_file_drag_target(
-            &file_drag.sources,
-            release_directory,
-            session_target,
-            fallback,
-        );
+        let sources = self.drag_source_paths(&file_drag.sources);
+        let target =
+            resolve_file_drag_target(&sources, release_directory, session_target, fallback);
         self.dispatch_file_drop(
             FileDropOrigin::Internal(InternalFileDragSnapshot {
                 source_session_id: None,
-                sources: file_drag.sources.clone(),
+                sources: sources.clone(),
                 access: self.file_drag_source_access(&file_drag),
                 bookmark_source: file_drag.bookmark_source,
             }),
             target,
-            file_drag.sources,
+            sources,
         )
     }
 
@@ -312,15 +309,16 @@ impl FileBrowser {
         let file_drag = self.file_drag.take().expect("matching Iced file drag");
         self.file_drop_session = None;
         self.clear_internal_file_drop_visuals();
+        let sources = self.drag_source_paths(&file_drag.sources);
         self.dispatch_file_drop(
             FileDropOrigin::Internal(InternalFileDragSnapshot {
                 source_session_id: None,
-                sources: file_drag.sources.clone(),
+                sources: sources.clone(),
                 access: self.file_drag_source_access(&file_drag),
                 bookmark_source: file_drag.bookmark_source,
             }),
             Some(FileDropTarget::Tab(target)),
-            file_drag.sources,
+            sources,
         )
     }
 
@@ -500,7 +498,7 @@ impl FileBrowser {
             .flatten()?;
         Some(InternalFileDragSnapshot {
             source_session_id: file_drag.native_dnd.session_id(),
-            sources: file_drag.sources.clone(),
+            sources: self.drag_source_paths(&file_drag.sources),
             access: self.file_drag_source_access(file_drag),
             bookmark_source: file_drag.bookmark_source.clone(),
         })

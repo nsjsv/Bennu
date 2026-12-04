@@ -2,7 +2,6 @@
 // 覆盖:组头行高计入虚拟范围/内容高/reveal 纵向界、组头断开选中连排、
 // 目录(含目录占位)置顶、
 // 分组关闭(None)回归保护、大小维度未知尺寸归最末兜底组。
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -11,8 +10,11 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortFiel
 use super::list_row_layout::ListRowLayout;
 use super::*;
 use crate::config::{self, UiLanguage};
+use crate::model::DirectoryEntrySnapshot;
 use crate::model::{BrowserLocation, BrowserPaneId, FileGroupingMode};
-use crate::transfer_placeholders::{TransferPlaceholder, TransferSortOptions};
+use crate::transfer_placeholders::{
+    merge_entries_with_placeholders, MergedTransferItem, TransferPlaceholder, TransferSortOptions,
+};
 use bennu_theme::list_rows::SelectionRunPosition;
 
 fn file_entry(path: &str, len: u64) -> DirectoryEntry {
@@ -43,6 +45,7 @@ fn directory_entry(path: &str) -> DirectoryEntry {
 fn file_placeholder(name: &str) -> TransferPlaceholder {
     TransferPlaceholder {
         name: name.to_owned(),
+        target: Path::new("/d").join(name),
         is_directory: false,
         progress: None,
         total_bytes: None,
@@ -131,7 +134,7 @@ fn selection_run_breaks_at_group_header_rows() {
     rows.push_entry(0, 0, 0.0, None);
     header(&mut rows, "A");
     rows.push_entry(0, 1, 0.0, None);
-    let selected: HashSet<PathBuf> = ["/d/a.txt", "/d/z.txt"]
+    let selected: crate::model::SelectedPaths = ["/d/a.txt", "/d/z.txt"]
         .map(PathBuf::from)
         .into_iter()
         .collect();
@@ -153,11 +156,12 @@ fn directories_and_directory_placeholders_lead_grouped_sections() {
     // 合并流按名字升序且未开 directories_first:目录实体/目录占位与文件
     // 交错;划分后两段稳定前置,文件段保持原相对顺序。
     // merge 契约要求条目按既有排序传入,这里按名字升序给入。
-    let entries = [
+    let entries: DirectoryEntrySnapshot = vec![
         directory_entry("/d/alpha-dir"),
         file_entry("/d/mid.txt", 1),
         file_entry("/d/zeta.txt", 1),
-    ];
+    ]
+    .into();
     let placeholders = [
         file_placeholder("zeta-incoming"),
         directory_placeholder("alpha-incoming-dir"),
@@ -172,7 +176,7 @@ fn directories_and_directory_placeholders_lead_grouped_sections() {
         },
     );
 
-    let (directories, files) = root_grouping::split_directories_first(merged);
+    let (directories, files) = root_grouping::split_directories_first(merged.iter().collect());
     let directory_names: Vec<String> = directories.iter().map(merged_name).collect();
     assert_eq!(directory_names, ["alpha-dir", "alpha-incoming-dir"]);
     let file_names: Vec<String> = files.iter().map(merged_name).collect();

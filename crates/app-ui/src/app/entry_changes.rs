@@ -146,7 +146,7 @@ impl FileBrowser {
         // 增量重建条目会带上 discovery 已落地的元数据，缩略图缓存 key 随之
         // 漂移；重调度每个受影响面板的可见范围，否则这些面板的缩略图要等
         // hover/滚动才出现。
-        tracing::info!(
+        tracing::debug!(
             target: "app_ui::entry_changes",
             directory = %directory.display(),
             changes = changes.len(),

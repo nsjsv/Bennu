@@ -357,8 +357,9 @@ async fn cancelled_metadata_request_leaves_cells_pending() {
     ));
 }
 
+/// 列出之后、读信息之前文件被删：行留着、格子记读不到，但不报警告（监视器随后会把它拿掉）。
 #[tokio::test]
-async fn metadata_failure_keeps_discovered_row_and_records_unavailable_warning() {
+async fn a_file_removed_after_discovery_is_unavailable_without_a_warning() {
     let dir = tempdir().unwrap();
     let file_path = dir.path().join("removed-after-discovery.txt");
     fs::write(&file_path, b"hello").unwrap();
@@ -386,7 +387,7 @@ async fn metadata_failure_keeps_discovered_row_and_records_unavailable_warning()
 
     assert_eq!(discovery.entries.len(), 1);
     assert_eq!(resolution.resolved_targets, 1);
-    assert_eq!(resolution.warnings.len(), 1);
+    assert!(resolution.warnings.is_empty());
     assert!(matches!(
         discovery.entries[0].filesystem_metadata(),
         DirectoryMetadataState::Unavailable(_)
@@ -398,6 +399,48 @@ async fn metadata_failure_keeps_discovered_row_and_records_unavailable_warning()
             .filesystem_availability,
         DirectoryMetadataAvailability::Unavailable
     );
+}
+
+/// 真读不到（这里是上级目录换成了文件）时只由读的那一次报警告：之后的请求带上同一条目不再报，
+/// 否则列表在变时同一个失败一秒弹几十次。
+#[tokio::test]
+async fn a_metadata_failure_is_reported_only_by_the_request_that_read_it() {
+    let dir = tempdir().unwrap();
+    let inner = dir.path().join("inner");
+    fs::create_dir(&inner).unwrap();
+    fs::write(inner.join("a.txt"), b"a").unwrap();
+    let discovery = discover_directory_with_progress(
+        &inner,
+        ScanOptions::default(),
+        tokio_util::sync::CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    fs::remove_dir_all(&inner).unwrap();
+    fs::write(&inner, b"now a file").unwrap();
+
+    let resolve = |generation| {
+        resolve_directory_metadata(
+            discovery.metadata_resolver.clone(),
+            DirectoryMetadataRequest {
+                request_generation: generation,
+                requirement: DirectoryMetadataRequirement::Filesystem,
+                targets: targets(&discovery, &[0]),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+    };
+    let first = resolve(1).await.unwrap();
+    let second = resolve(2).await.unwrap();
+
+    assert_eq!(first.warnings.len(), 1, "{:?}", first.warnings);
+    assert_eq!(first.warnings[0].path, inner.join("a.txt"));
+    assert!(second.warnings.is_empty(), "{:?}", second.warnings);
+    assert!(matches!(
+        discovery.entries[0].filesystem_metadata(),
+        DirectoryMetadataState::Unavailable(_)
+    ));
 }
 
 #[tokio::test]

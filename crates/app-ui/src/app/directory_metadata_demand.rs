@@ -1190,11 +1190,13 @@ mod tests {
 
     #[tokio::test]
     async fn current_metadata_warning_remains_user_visible() {
-        let directory = tempfile::tempdir().unwrap();
-        let file_path = directory.path().join("removed.dat");
-        std::fs::write(&file_path, b"data").unwrap();
+        // 真读不到（读信息前目录被换成了同名文件）；文件只是被删了不报警告。
+        let base = tempfile::tempdir().unwrap();
+        let directory = base.path().join("listed");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("unreadable.dat"), b"data").unwrap();
         let discovery = discover_directory_with_progress(
-            directory.path(),
+            &directory,
             ScanOptions::default(),
             CancellationToken::new(),
             |_| {},
@@ -1204,14 +1206,15 @@ mod tests {
         let resolver = discovery.metadata_resolver.clone();
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-        browser.tab_mut().location = BrowserLocation::Directory(directory.path().to_path_buf());
-        let load_request = browser.next_directory_load_request(directory.path().to_path_buf());
+        browser.tab_mut().location = BrowserLocation::Directory(directory.clone());
+        let load_request = browser.next_directory_load_request(directory.clone());
         let collection_generation = load_request.generation;
         drop(browser.accept_directory_discovery(
             load_request,
             crate::model::PrebuiltDirectoryDiscovery::build(discovery),
         ));
-        std::fs::remove_file(file_path).unwrap();
+        std::fs::remove_dir_all(&directory).unwrap();
+        std::fs::write(&directory, b"now a file").unwrap();
         let resolution = resolve_directory_metadata(
             resolver,
             DirectoryMetadataRequest {
@@ -1228,7 +1231,7 @@ mod tests {
             DirectoryMetadataLoadRequest {
                 context: DirectoryMetadataLoadContext::Root {
                     pane_id: BrowserPaneId::PRIMARY,
-                    path: directory.path().to_path_buf(),
+                    path: directory.clone(),
                     collection_generation,
                 },
                 request_generation: 1,

@@ -335,28 +335,18 @@ pub async fn resolve_directory_metadata(
     targets.sort_unstable_by_key(Arc::as_ptr);
     targets.dedup_by(|left, right| Arc::ptr_eq(left, right));
     let counters = Arc::new(DirectoryMetadataCounters::default());
-    match requirement {
+    let warnings = match requirement {
         DirectoryMetadataRequirement::Filesystem => {
             resolver
                 .resolve_filesystem_metadata_in_bulk(&targets, &cancellation, &counters)
-                .await?;
+                .await?
         }
         DirectoryMetadataRequirement::IdentityNames => {
             resolver
                 .resolve_identity_names(&targets, &cancellation, Arc::clone(&counters))
-                .await?;
+                .await?
         }
-    }
-    let warnings = targets
-        .iter()
-        .filter_map(|record| match record.filesystem_metadata() {
-            DirectoryMetadataState::Unavailable(unavailable) => Some(ScanWarning {
-                path: record.path().to_path_buf(),
-                message: unavailable.message().to_owned(),
-            }),
-            DirectoryMetadataState::Pending | DirectoryMetadataState::Complete(_) => None,
-        })
-        .collect();
+    };
     Ok(DirectoryMetadataResolution {
         request_generation,
         requirement,
@@ -377,23 +367,26 @@ impl DirectoryMetadataResolver {
     /// 一批条目的文件信息在阻塞线程里一口气补完，条目多时按核数分块并行。原来每条各走一次异步
     /// 文件调用（每次都要换一次线程），10 万个条目光是来回调度就比 stat 本身贵；状态栏总大小
     /// 要补全目录，这条路径必须便宜。已经补上或正在由别的请求补的条目跳过。
+    /// 补上还没有的文件信息。返回这一次读失败的警告：格子只写一次，读不到的条目之后每个请求都会
+    /// 带上它，按格子状态报会让同一个失败每次请求都弹一遍（列表在变时一秒几十次，2026-12-04 日志
+    /// 里 13 秒 539 条）。读的时候文件已经不在了不算：列出和读之间被删是常事，监视器随后会把它拿掉。
     async fn resolve_filesystem_metadata_in_bulk(
         &self,
         targets: &[Arc<EntryRecord>],
         cancellation: &CancellationToken,
         counters: &Arc<DirectoryMetadataCounters>,
-    ) -> Result<(), FileError> {
+    ) -> Result<Vec<ScanWarning>, FileError> {
         let pending = targets
             .iter()
             .filter(|record| !record.filesystem_metadata.initialized())
             .cloned()
             .collect::<Vec<_>>();
         if pending.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let worker_cancellation = cancellation.clone();
         let counters = Arc::clone(counters);
-        tokio::task::spawn_blocking(move || {
+        let warnings = tokio::task::spawn_blocking(move || {
             let workers = std::thread::available_parallelism()
                 .map(std::num::NonZeroUsize::get)
                 .unwrap_or(1)
@@ -401,22 +394,43 @@ impl DirectoryMetadataResolver {
                 .max(1);
             let chunk = pending.len().div_ceil(workers);
             std::thread::scope(|scope| {
-                for entries in pending.chunks(chunk) {
-                    let (cancellation, counters) = (&worker_cancellation, &counters);
-                    scope.spawn(move || {
-                        for entry in entries {
-                            if cancellation.is_cancelled() {
-                                return;
+                let workers = pending
+                    .chunks(chunk)
+                    .map(|entries| {
+                        let (cancellation, counters) = (&worker_cancellation, &counters);
+                        scope.spawn(move || {
+                            let mut warnings = Vec::new();
+                            for entry in entries {
+                                if cancellation.is_cancelled() {
+                                    break;
+                                }
+                                counters.filesystem_calls.fetch_add(1, Ordering::Relaxed);
+                                let read = read_filesystem_metadata(entry.path(), entry.is_symlink);
+                                let warning = read
+                                    .as_ref()
+                                    .err()
+                                    .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
+                                    .map(|error| ScanWarning {
+                                        path: entry.path().to_path_buf(),
+                                        message: error.to_string(),
+                                    });
+                                let read = read.map_err(|error| {
+                                    DirectoryMetadataUnavailable::new(error.to_string())
+                                });
+                                // 别的请求正在补这一条时 set 失败，留给它（警告也归它报）。
+                                if entry.filesystem_metadata.set(read).is_ok() {
+                                    warnings.extend(warning);
+                                }
                             }
-                            counters.filesystem_calls.fetch_add(1, Ordering::Relaxed);
-                            // 别的请求正在补这一条时 set 失败，留给它。
-                            let _ = entry
-                                .filesystem_metadata
-                                .set(read_filesystem_metadata(entry.path(), entry.is_symlink));
-                        }
-                    });
-                }
-            });
+                            warnings
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                workers
+                    .into_iter()
+                    .flat_map(|worker| worker.join().unwrap_or_default())
+                    .collect::<Vec<_>>()
+            })
         })
         .await
         .map_err(|error| FileError::InvalidInput {
@@ -426,7 +440,7 @@ impl DirectoryMetadataResolver {
         if cancellation.is_cancelled() {
             return Err(FileError::Cancelled);
         }
-        Ok(())
+        Ok(warnings)
     }
 
     async fn resolve_identity_names(
@@ -434,8 +448,9 @@ impl DirectoryMetadataResolver {
         targets: &[Arc<EntryRecord>],
         cancellation: &CancellationToken,
         counters: Arc<DirectoryMetadataCounters>,
-    ) -> Result<(), FileError> {
-        self.resolve_filesystem_metadata_in_bulk(targets, cancellation, &counters)
+    ) -> Result<Vec<ScanWarning>, FileError> {
+        let warnings = self
+            .resolve_filesystem_metadata_in_bulk(targets, cancellation, &counters)
             .await?;
 
         let mut user_ids = BTreeSet::new();
@@ -512,7 +527,7 @@ impl DirectoryMetadataResolver {
                 .identity_names
                 .set(Ok(self.identity_names_from_cache(metadata)));
         }
-        Ok(())
+        Ok(warnings)
     }
 
     fn identity_names_from_cache(
@@ -600,9 +615,8 @@ pub(crate) fn complete_entry_from_metadata(
 fn read_filesystem_metadata(
     path: &Path,
     is_symlink: bool,
-) -> Result<DirectoryFilesystemMetadata, DirectoryMetadataUnavailable> {
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|source| DirectoryMetadataUnavailable::new(source.to_string()))?;
+) -> std::io::Result<DirectoryFilesystemMetadata> {
+    let metadata = std::fs::symlink_metadata(path)?;
     let is_broken_symlink = is_symlink
         && matches!(
             std::fs::metadata(path),

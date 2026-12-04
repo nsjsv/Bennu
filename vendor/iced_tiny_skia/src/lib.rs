@@ -139,21 +139,26 @@ impl Renderer {
                     let render_span = debug::render(debug::Primitive::Triangle);
 
                     for group in &layer.primitives {
+                        // Bennu 补丁：组的裁剪框存进层时已经乘过变换（`Layer::draw_primitive_group`，
+                        // 变化区域也按这个算）。上游这里又乘一次，画布在 (x, y) 处的图形被裁到 (2x, 2y)，
+                        // 进度环这类画布在软件渲染下画不出来。
                         let Some(group_bounds) = (group.clip_bounds()
-                            * group.transformation()
                             * scale_factor)
                             .intersection(&layer_bounds)
+                            .and_then(snap_to_pixels)
                         else {
                             continue;
                         };
 
                         let _ = clip_mask.cover(group_bounds);
 
+                        // Bennu 补丁：先按组的变换放到层里，再按缩放换成物理像素（缩放在左边）。上游
+                        // 写反了，组里的平移没跟着缩放，缩放不是 1 时画布整个画到裁剪框外面去。
                         for primitive in group.as_slice() {
                             self.engine.draw_primitive(
                                 primitive,
-                                group.transformation()
-                                    * Transformation::scale(scale_factor),
+                                Transformation::scale(scale_factor)
+                                    * group.transformation(),
                                 pixels,
                                 clip_mask,
                                 group_bounds,
@@ -186,11 +191,12 @@ impl Renderer {
                     let render_span = debug::render(debug::Primitive::Image);
 
                     for group in &layer.text {
+                        // 与上面画布图形同理：缩放在左边。
                         for text in group.as_slice() {
                             self.engine.draw_text(
                                 text,
-                                group.transformation()
-                                    * Transformation::scale(scale_factor),
+                                Transformation::scale(scale_factor)
+                                    * group.transformation(),
                                 pixels,
                                 clip_mask,
                                 layer_bounds,

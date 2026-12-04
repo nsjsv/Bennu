@@ -1744,6 +1744,26 @@ fn run_action<'a, P, C>(
                         });
                     }
                 }
+                // Bennu 补丁：没开 sysinfo 也回答，只填实际在用的渲染器（后端、显卡名），其余留空。
+                // sysinfo 要枚举所有进程、依赖也重；诊断信息只要知道画面是谁画的（显卡初始化失败会
+                // 悄悄退回软件渲染，只有渲染器自己知道）。
+                #[cfg(not(feature = "sysinfo"))]
+                if let Some(compositor) = compositor {
+                    let graphics = compositor.information();
+
+                    let _ = _channel.send(system::Information {
+                        system_name: None,
+                        system_kernel: None,
+                        system_version: None,
+                        system_short_version: None,
+                        cpu_brand: String::new(),
+                        cpu_cores: None,
+                        memory_total: 0,
+                        memory_used: None,
+                        graphics_adapter: graphics.adapter,
+                        graphics_backend: graphics.backend,
+                    });
+                }
             }
             system::Action::GetTheme(channel) => {
                 let _ = channel.send(*system_theme);

@@ -825,6 +825,10 @@ impl FileBrowser {
             Message::AboutRepositoryLinkPressed => {
                 crate::commands::open_about_repository_link_command()
             }
+            Message::TroubleshootingInfoCopyRequested => self.copy_troubleshooting_info(),
+            Message::TroubleshootingInfoGathered(text) => {
+                self.finish_troubleshooting_info_copy(text)
+            }
             Message::AboutRepositoryLinkOpened(Ok(())) => {
                 self.retract_global_error(GlobalErrorSource::Launch);
                 Task::none()

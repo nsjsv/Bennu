@@ -264,6 +264,7 @@ impl FileBrowser {
         }
         self.shortcut_capture = None;
         self.search_service.cancel_force_restart_confirmation();
+        self.troubleshooting_info_copied = false;
         if category != SettingsCategory::General {
             self.invalidate_startup_directory_validation();
         }

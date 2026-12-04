@@ -684,6 +684,8 @@ pub(crate) enum Message {
     SettingsSubpageOpened(SettingsSubpage),
     SettingsSubpageClosed,
     AboutRepositoryLinkPressed,
+    TroubleshootingInfoCopyRequested,
+    TroubleshootingInfoGathered(String),
     AboutRepositoryLinkOpened(Result<(), String>),
     ContextMenuSettingsPageShifted(ContextMenuSettingsPageStep),
     ContextMenuSettingsItemToggled {

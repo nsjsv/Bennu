@@ -12,12 +12,13 @@
 //! 只在挪动量正好是整数物理像素时挪：图元平移整数像素后栅格化结果逐像素相同（文字的亚像素位置、
 //! 抗锯齿边都一样）；层的裁剪按像素中心取整（不抗锯齿），挪动区域的边界与重画区域对得上。
 
-use crate::Primitive;
 use crate::core::renderer::Quad;
 use crate::core::{Background, Point, Rectangle, Size, Vector};
 use crate::graphics::Image;
 use crate::graphics::text::Text;
-use crate::layer::{Item, Layer};
+use crate::layer::{
+    Item, Layer, primitive_item_bounds, quad_visible_bounds,
+};
 
 /// 挪了要重画的面积不到不挪的这么多才挪。
 const WORTH: f32 = 0.5;
@@ -253,7 +254,7 @@ fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
         &old.quads,
         &new.quads,
         offset,
-        |(quad, _)| vec![quad.bounds.expand(1.0)],
+        |(quad, _)| vec![quad_visible_bounds(quad)],
         |(quad_a, background_a), (quad_b, background_b)| {
             background_a == background_b
                 && shifted_quad(quad_a, offset) == *quad_b
@@ -284,7 +285,7 @@ fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
         &old.primitives,
         &new.primitives,
         offset,
-        primitive_bounds,
+        primitive_item_bounds,
         |_, _| false,
         &mut damage,
     );
@@ -532,7 +533,7 @@ fn for_each_item(
         };
     for (quad, background) in &layer.quads {
         visit_bounds(
-            quad.bounds.expand(1.0),
+            quad_visible_bounds(quad),
             uniform_zone(quad, background, area, offset),
         );
     }
@@ -545,7 +546,7 @@ fn for_each_item(
         visit_bounds(image.bounds().expand(1.0), None);
     }
     for item in &layer.primitives {
-        primitive_bounds(item)
+        primitive_item_bounds(item)
             .into_iter()
             .for_each(|bounds| visit_bounds(bounds, None));
     }
@@ -663,21 +664,6 @@ fn text_bounds(item: &Item<Text>) -> Vec<Rectangle> {
         .filter_map(Text::visible_bounds)
         .map(|bounds| bounds * item.transformation())
         .collect()
-}
-
-fn primitive_bounds(item: &Item<Primitive>) -> Vec<Rectangle> {
-    match item {
-        Item::Live(primitive) => vec![primitive.visible_bounds()],
-        Item::Group(primitives, group_bounds, transformation) => primitives
-            .iter()
-            .map(Primitive::visible_bounds)
-            .map(|bounds| bounds * *transformation)
-            .filter_map(|bounds| bounds.intersection(group_bounds))
-            .collect(),
-        Item::Cached(_, bounds, transformation) => {
-            vec![*bounds * *transformation]
-        }
-    }
 }
 
 fn area<'a>(damage: impl IntoIterator<Item = &'a Rectangle>) -> f32 {

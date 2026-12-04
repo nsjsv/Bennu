@@ -39,7 +39,10 @@ impl Engine {
     ) {
         let physical_bounds = quad.bounds * transformation;
 
-        if !clip_bounds.intersects(&physical_bounds) {
+        // Bennu 补丁：方块不在框里、阴影在时也要画阴影（见 `layer::quad_visible_bounds`）。
+        if !clip_bounds
+            .intersects(&(crate::layer::quad_visible_bounds(quad) * transformation))
+        {
             return;
         }
 
@@ -97,11 +100,22 @@ impl Engine {
                 .into_iter()
                 .map(|radius| radius * transformation.scale_factor())
                 .collect::<Vec<_>>();
+            // Bennu 补丁：只算、只画阴影落在裁剪框里的那块。上游把整块阴影不加遮罩贴上去，只重画部分
+            // 区域时阴影叠到区域外已经画好的像素上，每重画一次深一层（对话框点一下复选框，整张卡片变灰）。
+            // 裁剪框已对齐像素格，交出来的块整个在框里，与整块算完加遮罩贴逐像素相同，还省了框外的计算。
+            // 左、上越出 0 时上游按 `as u32` 截成 0、整块阴影右移，这里先向下取整再求交。
+            let left = shadow_bounds.x.floor().max(clip_bounds.x.round());
+            let top = shadow_bounds.y.floor().max(clip_bounds.y.round());
+            let right = (shadow_bounds.x.floor() + shadow_bounds.width.trunc())
+                .min((clip_bounds.x + clip_bounds.width).round());
+            let bottom = (shadow_bounds.y.floor()
+                + shadow_bounds.height.trunc())
+            .min((clip_bounds.y + clip_bounds.height).round());
             let (x, y, width, height) = (
-                shadow_bounds.x as u32,
-                shadow_bounds.y as u32,
-                shadow_bounds.width as u32,
-                shadow_bounds.height as u32,
+                left.max(0.0) as u32,
+                top.max(0.0) as u32,
+                (right - left).max(0.0) as u32,
+                (bottom - top).max(0.0) as u32,
             );
             let half_width = physical_bounds.width / 2.0;
             let half_height = physical_bounds.height / 2.0;
@@ -508,16 +522,8 @@ impl Engine {
     ) {
         match primitive {
             Primitive::Fill { path, paint, rule } => {
-                let physical_bounds = {
-                    let bounds = path.bounds();
-
-                    Rectangle {
-                        x: bounds.x(),
-                        y: bounds.y(),
-                        width: bounds.width(),
-                        height: bounds.height(),
-                    } * transformation
-                };
+                let physical_bounds =
+                    primitive.visible_bounds() * transformation;
 
                 if !clip_bounds.intersects(&physical_bounds) {
                     return;
@@ -539,16 +545,8 @@ impl Engine {
                 paint,
                 stroke,
             } => {
-                let physical_bounds = {
-                    let bounds = path.bounds();
-
-                    Rectangle {
-                        x: bounds.x() - stroke.width / 2.0,
-                        y: bounds.y() - stroke.width / 2.0,
-                        width: bounds.width() + stroke.width,
-                        height: bounds.height() + stroke.width,
-                    } * transformation
-                };
+                let physical_bounds =
+                    primitive.visible_bounds() * transformation;
 
                 if !clip_bounds.intersects(&physical_bounds) {
                     return;

@@ -399,9 +399,16 @@ impl graphics::Compositor for Compositor {
 
     fn information(&self) -> compositor::Information {
         let information = self.adapter.get_info();
+        // Bennu 补丁：显卡名后面带上驱动和版本（Mesa、NVIDIA 的版本号），诊断信息里用。
+        let driver = format!("{} {}", information.driver, information.driver_info);
+        let driver = driver.trim();
 
         compositor::Information {
-            adapter: information.name,
+            adapter: if driver.is_empty() {
+                information.name
+            } else {
+                format!("{} ({driver})", information.name)
+            },
             backend: format!("{:?}", information.backend),
         }
     }

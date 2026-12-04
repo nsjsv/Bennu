@@ -1,5 +1,6 @@
-//! 设置「关于」分类页：应用标识（图标 + 名称 + 版本）、许可证说明、开源仓库链接和日志入口。
+//! 设置「关于」分类页：应用标识（图标 + 名称 + 版本）、许可证说明、开源仓库链接、日志入口和复制诊断信息。
 
+use crate::app::FileBrowser;
 use crate::appearance::muted_text_color;
 use crate::model::{Message, SettingsSubpage};
 use bennu_preview::panel_text::readable_text;
@@ -7,15 +8,20 @@ use iced::widget::{column, container, image, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 
 use super::settings_group::{
-    link_row, navigation_row, notice_row, settings_card, settings_group, RowNote,
+    copy_row, link_row, navigation_row, notice_row, settings_card, settings_group, RowNote,
 };
 use bennu_theme::typography::{BOLD, CAPTION_SIZE, TITLE_SIZE};
 
 /// 品牌展示名，不做翻译。
 const APP_DISPLAY_NAME: &str = "Bennu";
 
-/// 关于分类页：图标名称版本在卡片外，下面许可证、仓库链接和日志。
-pub(super) fn about_settings_sections() -> Vec<Element<'static, Message>> {
+/// 关于分类页：图标名称版本在卡片外，下面许可证、仓库链接、日志和诊断信息。
+pub(super) fn about_settings_sections(browser: &FileBrowser) -> Vec<Element<'static, Message>> {
+    let troubleshooting_note = if browser.troubleshooting_info_copied {
+        tr!("Copied. Paste it into your bug report.")
+    } else {
+        tr!("Version, system and how the window is drawn, for bug reports. No file names or paths.")
+    };
     vec![
         app_identity_row(),
         settings_group(
@@ -37,6 +43,11 @@ pub(super) fn about_settings_sections() -> Vec<Element<'static, Message>> {
                 tr!("Logs"),
                 None,
                 Message::SettingsSubpageOpened(SettingsSubpage::Logs),
+            ),
+            copy_row(
+                tr!("Copy Troubleshooting Info"),
+                Some(RowNote::Hint(troubleshooting_note)),
+                Message::TroubleshootingInfoCopyRequested,
             ),
         ]),
     ]

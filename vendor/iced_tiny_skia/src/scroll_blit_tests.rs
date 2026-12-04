@@ -23,11 +23,15 @@ const BACKGROUND: Color = Color::from_rgb(0.95, 0.95, 0.97);
 
 /// 一帧：滚动区里的行（条纹、悬停高亮、圆角、文字）按偏移平移；底下是带圆角和边框的窗格底，
 /// 上面是跟着位置走的滑块和一块不动的半透明浮层。`first_row` 模拟虚拟列表换窗口。
+/// `ring`：每隔几行叠一个进度环（画布描边，各占一层，像叠在图标上那样），值是进度。
+/// `card`：最上面一张带阴影的卡片（像对话框），值是卡片里那个小方块（复选框）的颜色。
 #[derive(Clone, Copy)]
 struct Scene {
     offset: f32,
     hovered: Option<usize>,
     first_row: usize,
+    ring: Option<f32>,
+    card: Option<Color>,
 }
 
 impl Scene {
@@ -36,9 +40,19 @@ impl Scene {
             offset,
             hovered: None,
             first_row: 0,
+            ring: None,
+            card: None,
         }
     }
 }
+
+/// 右边缘的阴影正好压在进度环（横坐标 242 起）的左半边上。
+const CARD: Rectangle = Rectangle {
+    x: 80.0,
+    y: 200.0,
+    width: 150.0,
+    height: 120.0,
+};
 
 fn quad(bounds: Rectangle, radius: f32, border: f32) -> renderer::Quad {
     renderer::Quad {
@@ -83,6 +97,9 @@ fn draw_scene(renderer: &mut Renderer, labels: &[Paragraph], scene: Scene) {
             Color::BLACK,
             visible,
         );
+        if let Some(progress) = scene.ring.filter(|_| row % 4 == 1) {
+            progress_ring(renderer, visible, bounds.position(), progress);
+        }
     }
     renderer.end_transformation();
     renderer.end_layer();
@@ -101,6 +118,82 @@ fn draw_scene(renderer: &mut Renderer, labels: &[Paragraph], scene: Scene) {
         ),
         Color::from_rgba(0.1, 0.1, 0.1, 0.3),
     );
+    renderer.end_layer();
+    if let Some(checkbox) = scene.card {
+        renderer.start_layer(Rectangle::with_size(WINDOW));
+        renderer.fill_quad(
+            renderer::Quad {
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
+                    offset: Vector::new(0.0, 4.0),
+                    blur_radius: 16.0,
+                },
+                ..quad(CARD, 10.0, 0.0)
+            },
+            Color::WHITE,
+        );
+        renderer.fill_quad(
+            quad(
+                Rectangle::new(
+                    Point::new(CARD.x + 20.0, CARD.y + 80.0),
+                    Size::new(16.0, 16.0),
+                ),
+                3.0,
+                1.0,
+            ),
+            checkbox,
+        );
+        renderer.end_layer();
+    }
+}
+
+/// 进度环：画布描边，叠在行里图标那样的位置，自己一层（叠放控件把后面的子控件放进新层）。
+fn progress_ring(
+    renderer: &mut Renderer,
+    visible: Rectangle,
+    row: Point,
+    progress: f32,
+) {
+    use crate::graphics::geometry::frame::Backend as _;
+    use crate::graphics::geometry::{Path, Renderer as _, Stroke};
+    use std::f32::consts::{FRAC_PI_2, TAU};
+
+    let center = Point::new(13.0, 13.0);
+    let radius = 11.0;
+    let at = |angle: f32| {
+        Point::new(
+            center.x + radius * angle.cos(),
+            center.y + radius * angle.sin(),
+        )
+    };
+    let mut frame =
+        crate::geometry::Frame::new(Rectangle::with_size(Size::new(26.0, 26.0)));
+    frame.stroke(
+        &Path::circle(center, radius),
+        Stroke::default()
+            .with_color(Color::from_rgba(0.4, 0.4, 0.4, 0.55))
+            .with_width(2.0),
+    );
+    let steps = (64.0 * progress).ceil().max(1.0) as usize;
+    let arc = Path::new(|builder| {
+        builder.move_to(at(-FRAC_PI_2));
+        for step in 1..=steps {
+            builder.line_to(at(
+                -FRAC_PI_2 + progress * TAU * step as f32 / steps as f32
+            ));
+        }
+    });
+    frame.stroke(
+        &arc,
+        Stroke::default().with_color(Color::BLACK).with_width(2.0),
+    );
+    renderer.start_layer(visible);
+    renderer.start_transformation(Transformation::translate(
+        row.x + 200.0,
+        row.y + 1.0,
+    ));
+    renderer.draw_geometry(frame.into_geometry());
+    renderer.end_transformation();
     renderer.end_layer();
 }
 
@@ -508,4 +601,145 @@ fn only_an_identical_frame_counts_as_unchanged() {
     };
     assert!(!unchanged(&shown, &layers(hovered)));
     assert!(!unchanged(&shown, &layers(Scene::at(21.0))));
+}
+
+/// 只重画卡片里变了的小方块：带阴影的卡片在重画区域外的像素不能被阴影再叠一层（上游整块阴影不加
+/// 遮罩贴上去，每重画一次卡片深一层）。
+#[test]
+fn a_shadowed_card_redrawn_in_part_stays_as_drawn() {
+    for scale_factor in [1.0, 1.25] {
+        let unchecked = Scene {
+            card: Some(Color::WHITE),
+            ..Scene::at(30.0)
+        };
+        let checked = Scene {
+            card: Some(Color::from_rgb(0.2, 0.4, 0.9)),
+            ..unchecked
+        };
+        let plan = assert_draws_like_a_redraw(unchecked, checked, scale_factor);
+        assert!(
+            damaged_area(&plan) < CARD.area() / 4.0,
+            "{scale_factor}: {plan:?}"
+        );
+    }
+}
+
+/// 进度变了只重画环：描边伸出路径的半个线宽和抗锯齿那一圈也要算进重画范围，否则环最外一圈留着
+/// 上一帧的颜色。
+#[test]
+fn a_progress_ring_redrawn_in_part_matches_a_full_redraw() {
+    for scale_factor in [1.0, 1.25, 2.0] {
+        for (from, to) in [(0.5, 0.9), (0.9, 0.2), (0.0, 1.0)] {
+            let _ = assert_draws_like_a_redraw(
+                Scene {
+                    ring: Some(from),
+                    ..Scene::at(30.0)
+                },
+                Scene {
+                    ring: Some(to),
+                    ..Scene::at(30.0)
+                },
+                scale_factor,
+            );
+        }
+    }
+}
+
+/// 一边滚一边涨进度，挪像素的帧和不挪的帧都与整帧重画一样。
+#[test]
+fn progress_rings_stay_correct_while_scrolling() {
+    for scale_factor in [1.0, 1.25, 2.0] {
+        let mut frame = Frame::new(
+            Scene {
+                ring: Some(0.0),
+                ..Scene::at(0.0)
+            },
+            scale_factor,
+        );
+        for (offset, progress) in [
+            (8.0, 0.1),
+            (16.0, 0.2),
+            (16.0, 0.3),
+            (24.0, 0.6),
+            (12.0, 0.7),
+            (12.0, 0.9),
+            (4.0, 0.95),
+        ] {
+            let scene = Scene {
+                ring: Some(progress),
+                ..Scene::at(offset)
+            };
+            let plan = frame.update(scene);
+            let full = Frame::new(scene, scale_factor);
+            assert_close(&frame, &full, Some(PANE), "rings", &plan);
+        }
+    }
+}
+
+/// 进度环要画出来，而且画在放它的地方（行里横坐标 242 起、宽 26 的画布）。只比「局部重画 = 整帧重画」
+/// 发现不了画布整个没画：上游组的裁剪框多乘一次变换、缩放和组变换乘反，两边都是空的。
+#[test]
+fn progress_rings_are_drawn_where_they_are_placed() {
+    for scale_factor in [1.0, 1.25, 1.5, 2.0] {
+        let with = Frame::new(
+            Scene {
+                ring: Some(0.5),
+                ..Scene::at(30.0)
+            },
+            scale_factor,
+        );
+        let without = Frame::new(Scene::at(30.0), scale_factor);
+        let width = with.viewport.physical_size().width as usize;
+        let columns: Vec<usize> = with
+            .pixels
+            .iter()
+            .zip(&without.pixels)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(index, _)| index % width)
+            .collect();
+        let left = columns.iter().min().copied();
+        let right = columns.iter().max().copied();
+        assert!(
+            left.zip(right).is_some_and(|(left, right)| {
+                left as f32 >= 242.0 * scale_factor - 1.0
+                    && right as f32 <= 268.0 * scale_factor + 1.0
+            }),
+            "{scale_factor}: ring pixels span columns {left:?}..{right:?}"
+        );
+    }
+}
+
+/// 带阴影的卡片（像右键菜单）出现、消失：重画范围要连阴影一起算，否则阴影那一圈留在屏幕上。
+#[test]
+fn a_shadowed_card_leaves_no_shadow_behind() {
+    for scale_factor in [1.0, 1.25] {
+        let shown = Scene {
+            card: Some(Color::WHITE),
+            ..Scene::at(30.0)
+        };
+        let _ = assert_draws_like_a_redraw(Scene::at(30.0), shown, scale_factor);
+        let _ = assert_draws_like_a_redraw(shown, Scene::at(30.0), scale_factor);
+    }
+}
+
+/// 阴影底下的进度环变了：重画那一块时卡片本身不在里面，阴影也要画上（可见范围连阴影一起算），否则
+/// 阴影在那儿缺一块。
+#[test]
+fn a_shadow_over_a_changing_ring_is_redrawn() {
+    for scale_factor in [1.0, 1.25] {
+        let _ = assert_draws_like_a_redraw(
+            Scene {
+                ring: Some(0.2),
+                card: Some(Color::WHITE),
+                ..Scene::at(30.0)
+            },
+            Scene {
+                ring: Some(0.9),
+                card: Some(Color::WHITE),
+                ..Scene::at(30.0)
+            },
+            scale_factor,
+        );
+    }
 }

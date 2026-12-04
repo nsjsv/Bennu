@@ -218,8 +218,7 @@ impl Layer {
             &previous.quads,
             &current.quads,
             |(quad, _)| {
-                quad.bounds
-                    .expand(1.0)
+                quad_visible_bounds(quad)
                     .intersection(&current.bounds)
                     .into_iter()
                     .collect()
@@ -257,21 +256,7 @@ impl Layer {
         let primitives = damage::list(
             &previous.primitives,
             &current.primitives,
-            |item| match item {
-                Item::Live(primitive) => vec![primitive.visible_bounds()],
-                Item::Group(primitives, group_bounds, transformation) => {
-                    primitives
-                        .as_slice()
-                        .iter()
-                        .map(Primitive::visible_bounds)
-                        .map(|bounds| bounds * *transformation)
-                        .filter_map(|bounds| bounds.intersection(group_bounds))
-                        .collect()
-                }
-                Item::Cached(_, bounds, transformation) => {
-                    vec![*bounds * *transformation]
-                }
-            },
+            primitive_item_bounds,
             |primitive_a, primitive_b| match (primitive_a, primitive_b) {
                 (
                     Item::Cached(cache_a, bounds_a, transformation_a),
@@ -383,6 +368,36 @@ impl graphics::Layer for Layer {
         self.primitives.append(&mut layer.primitives);
         self.text.append(&mut layer.text);
         self.images.append(&mut layer.images);
+    }
+}
+
+/// Bennu 补丁：方块会写到的范围，连阴影一起（再加抗锯齿那一像素）。变化区域、挪像素时的比较、画的时候
+/// 跳不跳过都按它；上游只取方块本身，阴影底下的东西变了时阴影缺一块，带阴影的方块挪了留一圈旧阴影。
+pub fn quad_visible_bounds(quad: &Quad) -> Rectangle {
+    let shadow = quad.shadow;
+    let bounds = if shadow.color.a > 0.0 {
+        quad.bounds.union(
+            &(quad.bounds + shadow.offset).expand(shadow.blur_radius),
+        )
+    } else {
+        quad.bounds
+    };
+
+    bounds.expand(1.0)
+}
+
+/// Bennu 补丁：一项图元在层里会写到的范围，变化区域和挪像素时的比较都用它。组和缓存的裁剪框存进层时已经
+/// 乘过变换（`draw_primitive_group`、`draw_primitive_cache`），不再乘；上游缓存这支又乘了一次。
+pub fn primitive_item_bounds(item: &Item<Primitive>) -> Vec<Rectangle> {
+    match item {
+        Item::Live(primitive) => vec![primitive.visible_bounds()],
+        Item::Group(primitives, group_bounds, transformation) => primitives
+            .iter()
+            .map(Primitive::visible_bounds)
+            .map(|bounds| bounds * *transformation)
+            .filter_map(|bounds| bounds.intersection(group_bounds))
+            .collect(),
+        Item::Cached(_, bounds, _) => vec![*bounds],
     }
 }
 

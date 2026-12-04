@@ -106,6 +106,6 @@ fn settings_category_detail(browser: &FileBrowser) -> Element<'_, Message> {
             favorite_devices_group(browser),
         ]),
         (SettingsCategory::Shortcuts, _) => settings_page(shortcut_settings_sections(browser)),
-        (SettingsCategory::About, _) => settings_page(about_settings_sections()),
+        (SettingsCategory::About, _) => settings_page(about_settings_sections(browser)),
     }
 }

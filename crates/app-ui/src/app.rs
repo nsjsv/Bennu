@@ -131,6 +131,7 @@ pub(crate) mod transfer_service;
 mod trash;
 #[cfg(test)]
 mod trash_tests;
+mod troubleshooting_info;
 mod update;
 mod video_fullscreen;
 mod view_modes;
@@ -423,6 +424,8 @@ pub(crate) struct FileBrowser {
     pub(crate) rendering_gpu_preference: config::RenderingGpuPreference,
     /// 改了要重启才生效的设置（渲染显卡、字体）之后的提示。
     pub(crate) restart_notice_visible: bool,
+    /// 「关于」里的诊断信息复制过了：那一行改为提示已复制，离开「关于」时清掉。
+    pub(crate) troubleshooting_info_copied: bool,
     pub(crate) installed_fonts: font_settings::InstalledFontList,
     startup_rendering_environment: StartupRenderingEnvironment,
     pub(super) pending_renderer_restart_environment:
@@ -840,6 +843,7 @@ impl FileBrowser {
             startup_directory_validation_generation: 0,
             rendering_gpu_preference: user_config.rendering_gpu_preference,
             restart_notice_visible: false,
+            troubleshooting_info_copied: false,
             installed_fonts: font_settings::InstalledFontList::default(),
             startup_rendering_environment,
             pending_renderer_restart_environment: None,

@@ -257,4 +257,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Bennu is free software released under the GNU General Public License, version 3 or later.", "Bennu 是自由软件，基于 GNU 通用公共许可证第三版或更高版本授权。"),
     ("GitHub repository", "GitHub 仓库"),
     ("Report issues or browse the source code in your browser.", "在浏览器中查看源代码或提交问题。"),
+    ("Copy Troubleshooting Info", "复制诊断信息"),
+    ("Version, system and how the window is drawn, for bug reports. No file names or paths.", "版本、系统和画面的渲染方式，报问题时贴上。不含文件名和路径。"),
+    ("Copied. Paste it into your bug report.", "已复制，贴到问题反馈里就行。"),
 ];

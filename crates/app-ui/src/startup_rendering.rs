@@ -190,6 +190,10 @@ impl StartupRenderingEnvironment {
         self.backend
     }
 
+    pub(crate) fn preference(&self) -> RenderingGpuPreference {
+        self.preference
+    }
+
     pub(crate) fn matches_current_process(&self) -> bool {
         self.variables.iter().all(|variable| match &variable.value {
             Some(value) => std::env::var(variable.key).is_ok_and(|current| current == *value),

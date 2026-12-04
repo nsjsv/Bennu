@@ -8,7 +8,7 @@ mod beside_or_below;
 mod rows;
 
 pub(super) use rows::{
-    action_row, choice_row, control_row, custom_row, destructive_action_row, dropdown_row,
+    action_row, choice_row, control_row, copy_row, custom_row, destructive_action_row, dropdown_row,
     entry_row, expander_row, expander_rows, field_row, label_row, link_row, meter_row,
     navigation_row, notice_row, path_entry_row, switch_row, value_row, wide_control_row, EntryRow,
     VALUE_CONTROL_MAX_WIDTH,

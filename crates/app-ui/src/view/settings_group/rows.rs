@@ -218,6 +218,15 @@ pub(in crate::view) fn link_row(
     trailing_icon_row(title, note, IconSymbol::Link, message)
 }
 
+/// 把一段文字复制到剪贴板的行：右边是复制图标。
+pub(in crate::view) fn copy_row(
+    title: String,
+    note: Option<RowNote>,
+    message: Message,
+) -> SettingsRow<'static> {
+    trailing_icon_row(title, note, IconSymbol::Copy, message)
+}
+
 /// 整行就是一个按钮；`None` = 暂时不可点（比如操作正在进行）。
 pub(in crate::view) fn action_row(
     title: String,

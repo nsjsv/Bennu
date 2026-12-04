@@ -66,26 +66,6 @@ impl Engine {
                 .min(quad.bounds.height / 2.0);
         }
 
-        let path = clip_mask
-            .and_then(|_| {
-                visible_rectangle(
-                    quad.bounds,
-                    fill_border_radius,
-                    clip_bounds,
-                    transformation,
-                )
-            })
-            .and_then(|visible| {
-                tiny_skia::Rect::from_xywh(
-                    visible.x,
-                    visible.y,
-                    visible.width,
-                    visible.height,
-                )
-            })
-            .map(tiny_skia::PathBuilder::from_rect)
-            .unwrap_or_else(|| rounded_rectangle(quad.bounds, fill_border_radius));
-
         let shadow = quad.shadow;
 
         if shadow.color.a > 0.0 {
@@ -177,62 +157,103 @@ impl Engine {
             }
         }
 
-        pixels.fill_path(
-            &path,
-            &tiny_skia::Paint {
-                shader: match background {
-                    Background::Color(color) => {
-                        tiny_skia::Shader::SolidColor(into_color(*color))
-                    }
-                    Background::Gradient(Gradient::Linear(linear)) => {
-                        let (start, end) =
-                            linear.angle.to_distance(&quad.bounds);
+        let mut paint = tiny_skia::Paint {
+            shader: match background {
+                Background::Color(color) => {
+                    tiny_skia::Shader::SolidColor(into_color(*color))
+                }
+                Background::Gradient(Gradient::Linear(linear)) => {
+                    let (start, end) =
+                        linear.angle.to_distance(&quad.bounds);
 
-                        let stops: Vec<tiny_skia::GradientStop> = linear
-                            .stops
-                            .into_iter()
-                            .flatten()
-                            .map(|stop| {
-                                tiny_skia::GradientStop::new(
-                                    stop.offset,
-                                    tiny_skia::Color::from_rgba(
-                                        stop.color.b,
-                                        stop.color.g,
-                                        stop.color.r,
-                                        stop.color.a,
-                                    )
-                                    .expect("Create color"),
+                    let stops: Vec<tiny_skia::GradientStop> = linear
+                        .stops
+                        .into_iter()
+                        .flatten()
+                        .map(|stop| {
+                            tiny_skia::GradientStop::new(
+                                stop.offset,
+                                tiny_skia::Color::from_rgba(
+                                    stop.color.b,
+                                    stop.color.g,
+                                    stop.color.r,
+                                    stop.color.a,
                                 )
-                            })
-                            .collect();
+                                .expect("Create color"),
+                            )
+                        })
+                        .collect();
 
-                        tiny_skia::LinearGradient::new(
-                            tiny_skia::Point {
-                                x: start.x,
-                                y: start.y,
-                            },
-                            tiny_skia::Point { x: end.x, y: end.y },
-                            if stops.is_empty() {
-                                vec![tiny_skia::GradientStop::new(
-                                    0.0,
-                                    tiny_skia::Color::BLACK,
-                                )]
-                            } else {
-                                stops
-                            },
-                            tiny_skia::SpreadMode::Pad,
-                            tiny_skia::Transform::identity(),
-                        )
-                        .expect("Create linear gradient")
-                    }
-                },
-                anti_alias: true,
-                ..tiny_skia::Paint::default()
+                    tiny_skia::LinearGradient::new(
+                        tiny_skia::Point {
+                            x: start.x,
+                            y: start.y,
+                        },
+                        tiny_skia::Point { x: end.x, y: end.y },
+                        if stops.is_empty() {
+                            vec![tiny_skia::GradientStop::new(
+                                0.0,
+                                tiny_skia::Color::BLACK,
+                            )]
+                        } else {
+                            stops
+                        },
+                        tiny_skia::SpreadMode::Pad,
+                        tiny_skia::Transform::identity(),
+                    )
+                    .expect("Create linear gradient")
+                }
             },
-            tiny_skia::FillRule::EvenOdd,
-            transform,
-            clip_mask,
-        );
+            anti_alias: true,
+            ..tiny_skia::Paint::default()
+        };
+
+        if let Some(visible) = clip_mask.and_then(|_| {
+            aligned_visible_rectangle(
+                physical_bounds,
+                fill_border_radius
+                    .map(|radius| radius * transformation.scale_factor()),
+                clip_bounds,
+            )
+        }) {
+            paint.shader.transform(transform);
+            paint.anti_alias = false;
+            pixels.fill_rect(
+                visible,
+                &paint,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        } else {
+            let path = clip_mask
+                .and_then(|_| {
+                    visible_rectangle(
+                        quad.bounds,
+                        fill_border_radius,
+                        clip_bounds,
+                        transformation,
+                    )
+                })
+                .and_then(|visible| {
+                    tiny_skia::Rect::from_xywh(
+                        visible.x,
+                        visible.y,
+                        visible.width,
+                        visible.height,
+                    )
+                })
+                .map(tiny_skia::PathBuilder::from_rect)
+                .unwrap_or_else(|| {
+                    rounded_rectangle(quad.bounds, fill_border_radius)
+                });
+            pixels.fill_path(
+                &path,
+                &paint,
+                tiny_skia::FillRule::EvenOdd,
+                transform,
+                clip_mask,
+            );
+        }
 
         if border_width > 0.0 {
             // Border path is offset by half the border width
@@ -697,6 +718,39 @@ fn visible_rectangle(
         width: clip.width + 2.0 * pixel,
         height: clip.height + 2.0 * pixel,
     })?;
+    clear_of_corners(bounds, radii, visible).then_some(visible)
+}
+
+/// Bennu 补丁：方块露在裁剪框（物理像素，已对齐像素格）里的部分是整像素对齐、碰不到圆角的矩形时，
+/// 它盖住的像素非全即无：不加遮罩、不抗锯齿直接填这块，与整个路径加遮罩画逐字节相同。比重画区域大的
+/// 底色（窗口、窗格、面板）在每块重画区域里都是这样；带遮罩逐像素混合要慢近十倍（列表视图快滚时这几层
+/// 底色每帧 9.8 ms，2026-12-04 实测）。
+fn aligned_visible_rectangle(
+    bounds: Rectangle,
+    radii: [f32; 4],
+    clip_bounds: Rectangle,
+) -> Option<tiny_skia::Rect> {
+    let visible = bounds.intersection(&clip_bounds)?;
+    let edges = [
+        visible.x,
+        visible.y,
+        visible.x + visible.width,
+        visible.y + visible.height,
+    ];
+    if edges.iter().any(|edge| edge.fract() != 0.0)
+        || !clear_of_corners(bounds, radii, visible)
+    {
+        return None;
+    }
+    tiny_skia::Rect::from_ltrb(edges[0], edges[1], edges[2], edges[3])
+}
+
+/// `visible` 碰不到 `bounds` 四个圆角所在的方格。
+fn clear_of_corners(
+    bounds: Rectangle,
+    radii: [f32; 4],
+    visible: Rectangle,
+) -> bool {
     let [top_left, top_right, bottom_right, bottom_left] = radii;
     let right = bounds.x + bounds.width;
     let bottom = bounds.y + bounds.height;
@@ -706,18 +760,15 @@ fn visible_rectangle(
         (bottom_right, right - bottom_right, bottom - bottom_right),
         (bottom_left, bounds.x, bottom - bottom_left),
     ];
-    corners
-        .into_iter()
-        .all(|(radius, x, y)| {
-            radius <= 0.0
-                || !visible.intersects(&Rectangle {
-                    x,
-                    y,
-                    width: radius,
-                    height: radius,
-                })
-        })
-        .then_some(visible)
+    corners.into_iter().all(|(radius, x, y)| {
+        radius <= 0.0
+            || !visible.intersects(&Rectangle {
+                x,
+                y,
+                width: radius,
+                height: radius,
+            })
+    })
 }
 
 fn rounded_rectangle(
@@ -927,6 +978,14 @@ mod tests {
             // 矩形的直边在裁剪区里，小数坐标。
             (rect(10.3, 5.7, 70.2, 300.0), 6.0, rect(0.0, 30.2, 60.5, 40.4), 1.25),
             (rect(10.3, 5.7, 70.2, 300.0), 0.0, rect(30.5, 0.0, 200.0, 50.5), 1.0),
+            // 渲染器里的裁剪框都对齐了像素格：露出的部分整像素对齐、碰不到圆角，直接填。
+            (rect(4.0, 4.0, 90.0, 400.0), 12.0, rect(20.0, 60.0, 50.0, 31.0), 1.25),
+            (rect(0.0, 0.0, 120.0, 120.0), 0.0, rect(10.0, 10.0, 60.0, 60.0), 1.0),
+            (rect(10.0, 5.0, 70.0, 300.0), 0.0, rect(0.0, 30.0, 60.0, 40.0), 1.0),
+            (rect(8.0, 4.0, 96.0, 120.0), 0.0, rect(0.0, 20.0, 160.0, 50.0), 1.25),
+            // 碰到圆角、直边落在小数位置：照旧加遮罩。
+            (rect(4.0, 4.0, 90.0, 400.0), 12.0, rect(0.0, 0.0, 40.0, 40.0), 1.0),
+            (rect(10.4, 5.0, 70.0, 300.0), 0.0, rect(0.0, 30.0, 60.0, 40.0), 1.0),
         ];
         for (bounds, radius, clip_bounds, scale) in cases {
             let transformation = Transformation::scale(scale);

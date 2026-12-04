@@ -2,7 +2,8 @@
 //!
 //! 上游按「前后两帧同一位置的图元是否相同」算要重画的区域。滚动时内容整体平移，每个图元都不同，
 //! 整个滚动区每帧重画（分栏一列约 3.6 ms）。这里先找整层只是平移了的那一层：把旧帧这层的图元平移
-//! 后与新帧逐个比，大多相同就把这层的像素整块挪过去，再重画：
+//! 后在新帧里找同一个（按身份和位置找，不按列表里的位置：行滚进滚出时列表整体错开），大多找得到就把
+//! 这层的像素整块挪过去，再重画：
 //!
 //! - 露出的一条：挪进来的地方原来在层外，没画过；
 //! - 这层里平移后仍不同的图元：悬停高亮、贴边裁剪变了的行；
@@ -12,8 +13,10 @@
 //! 只在挪动量正好是整数物理像素时挪：图元平移整数像素后栅格化结果逐像素相同（文字的亚像素位置、
 //! 抗锯齿边都一样）；层的裁剪按像素中心取整（不抗锯齿），挪动区域的边界与重画区域对得上。
 
+use std::collections::HashMap;
+
 use crate::core::renderer::Quad;
-use crate::core::{Background, Point, Rectangle, Size, Vector};
+use crate::core::{Background, Point, Rectangle, Size, Vector, image};
 use crate::graphics::Image;
 use crate::graphics::text::Text;
 use crate::layer::{
@@ -218,23 +221,23 @@ fn shifted_layer(
     })
 }
 
-/// 同一位置的图元前后两帧的位移里最多的那个（不动的不算）。
+/// 这层整体挪了多少：前后两帧各只出现一次的同一个图元（见 [`Identity`]）的位移里最多的那个（不动的
+/// 不算）。不按列表里的位置配对：列只画碰到可见范围的子控件，一有行滚进滚出，列表就整体错开几位，按位置
+/// 配对的每一对都不是同一行（实测快滚时列表视图几乎每帧整块重画）。
 fn majority_offset(old: &Layer, new: &Layer) -> Option<Vector> {
+    let before = places(old);
+    let after = places(new);
     let mut votes: Vec<(Vector, usize)> = Vec::new();
-    let quads = old.quads.iter().zip(&new.quads).filter_map(
-        |((quad_a, background_a), (quad_b, background_b))| {
-            (background_a == background_b
-                && quad_a.bounds.size() == quad_b.bounds.size())
-            .then(|| quad_b.bounds.position() - quad_a.bounds.position())
-        },
-    );
-    let text = old.text.iter().zip(&new.text).filter_map(|(a, b)| {
-        let (Item::Live(a), Item::Live(b)) = (a, b) else {
-            return None;
+    for (identity, to) in identified(new) {
+        let (Some(Some(_)), Some(Some(from))) =
+            (after.get(&identity), before.get(&identity))
+        else {
+            continue;
         };
-        Some(b.visible_bounds()?.position() - a.visible_bounds()?.position())
-    });
-    for offset in quads.chain(text).filter(|offset| *offset != Vector::ZERO) {
+        let offset = to - *from;
+        if offset == Vector::ZERO {
+            continue;
+        }
         match votes.iter_mut().find(|(candidate, _)| *candidate == offset) {
             Some((_, count)) => *count += 1,
             None => votes.push((offset, 1)),
@@ -246,7 +249,57 @@ fn majority_offset(old: &Layer, new: &Layer) -> Option<Vector> {
         .map(|(offset, _)| offset)
 }
 
-/// 旧帧这层平移 `offset` 后与新帧逐个比（按位置配对）：不同的图元在两处都要重画。
+/// 跨帧认得出是同一个的图元：段落、编辑框按对象（旧帧手里的弱引用让旧对象的地址不会被别的占用），
+/// 图片按句柄编号和大小。没有身份的（纯色块、原始文字、画布）认不出。
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Identity {
+    Paragraph(usize),
+    Editor(usize),
+    Raster(image::Id, (u32, u32)),
+    Svg(u64, (u32, u32)),
+}
+
+/// 层里认得出的图元和它的左上角，按画的顺序。
+fn identified(layer: &Layer) -> impl Iterator<Item = (Identity, Point)> + '_ {
+    let text = layer.text.iter().filter_map(|item| {
+        let identity = match item {
+            Item::Live(Text::Paragraph { paragraph, .. }) => {
+                Identity::Paragraph(paragraph.id())
+            }
+            Item::Live(Text::Editor { editor, .. }) => {
+                Identity::Editor(editor.id())
+            }
+            _ => return None,
+        };
+        Some((identity, text_anchor(item)?))
+    });
+    let images = layer.images.iter().map(|image| {
+        let bounds = image.bounds();
+        let size = key(bounds.width, bounds.height);
+        let identity = match image {
+            Image::Raster { image, .. } => {
+                Identity::Raster(image.handle.id(), size)
+            }
+            Image::Vector { svg, .. } => Identity::Svg(svg.handle.id(), size),
+        };
+        (identity, bounds.position())
+    });
+    text.chain(images)
+}
+
+/// 每个身份在层里的位置；出现不止一次的（同一个图标画在好几行）认不出是哪个，记 `None`。
+fn places(layer: &Layer) -> HashMap<Identity, Option<Point>> {
+    let mut places = HashMap::new();
+    for (identity, point) in identified(layer) {
+        let _ = places
+            .entry(identity)
+            .and_modify(|place| *place = None)
+            .or_insert(Some(point));
+    }
+    places
+}
+
+/// 旧帧这层平移 `offset` 后在新帧里找同一个图元：不同的、找不到的在两处都要重画。
 fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
     let bounds = new.bounds;
     let mut damage = Vec::new();
@@ -254,6 +307,7 @@ fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
         &old.quads,
         &new.quads,
         offset,
+        |(quad, _)| Some(quad.bounds.position()),
         |(quad, _)| vec![quad_visible_bounds(quad)],
         |(quad_a, background_a), (quad_b, background_b)| {
             background_a == background_b
@@ -265,6 +319,7 @@ fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
         &old.text,
         &new.text,
         offset,
+        text_anchor,
         text_bounds,
         |a, b| match (a, b) {
             (Item::Live(a), Item::Live(b)) => same_text(a, b, offset, bounds),
@@ -276,15 +331,17 @@ fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
         &old.images,
         &new.images,
         offset,
+        |image| Some(image.bounds().position()),
         |image| vec![image.bounds().expand(1.0)],
         |a, b| same_image(a, b, offset, bounds),
         &mut damage,
     );
-    // 几何图元（画布）不认平移，照旧逐个比。
+    // 几何图元（画布）不认平移，全算变了。
     shifted_list(
         &old.primitives,
         &new.primitives,
         offset,
+        |_| None,
         primitive_item_bounds,
         |_, _| false,
         &mut damage,
@@ -295,28 +352,74 @@ fn shifted_damage(old: &Layer, new: &Layer, offset: Vector) -> Vec<Rectangle> {
         .collect()
 }
 
+/// 旧帧的每个图元平移后在新帧里找同一个：左上角（`anchor`）落在同一点、`same` 认可，而且找到的
+/// 前后顺序不变（层里重叠的图元按顺序画，换了顺序像素就不同）。找错了只会多重画，不会画错。
 fn shifted_list<T>(
     previous: &[T],
     current: &[T],
     offset: Vector,
+    anchor: impl Fn(&T) -> Option<Point>,
     bounds: impl Fn(&T) -> Vec<Rectangle>,
     same: impl Fn(&T, &T) -> bool,
     damage: &mut Vec<Rectangle>,
 ) {
-    for (a, b) in previous.iter().zip(current) {
-        if !same(a, b) {
-            damage.extend(bounds(a).into_iter().map(|region| region + offset));
-            damage.extend(bounds(b));
+    let mut at: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    for (index, item) in current.iter().enumerate() {
+        if let Some(point) = anchor(item) {
+            at.entry(key(point.x, point.y)).or_default().push(index);
         }
     }
-    let paired = previous.len().min(current.len());
+    let mut found = vec![false; current.len()];
+    let mut next = 0;
+    for item in previous {
+        let partner = anchor(item).and_then(|point| {
+            let point = point + offset;
+            at.get(&key(point.x, point.y))?
+                .iter()
+                .copied()
+                .find(|&index| index >= next && same(item, &current[index]))
+        });
+        match partner {
+            Some(index) => {
+                found[index] = true;
+                next = index + 1;
+            }
+            None => damage
+                .extend(bounds(item).into_iter().map(|region| region + offset)),
+        }
+    }
     damage.extend(
-        previous[paired..]
+        current
             .iter()
-            .flat_map(&bounds)
-            .map(|region| region + offset),
+            .zip(found)
+            .filter(|(_, found)| !found)
+            .flat_map(|(item, _)| bounds(item)),
     );
-    damage.extend(current[paired..].iter().flat_map(&bounds));
+}
+
+/// 文字在层里的左上角，平移后比的就是它（与 [`same_text`] 比的位置一致）。原始文字、组不认平移，没有。
+fn text_anchor(item: &Item<Text>) -> Option<Point> {
+    match item {
+        Item::Live(
+            Text::Paragraph {
+                position,
+                transformation,
+                ..
+            }
+            | Text::Editor {
+                position,
+                transformation,
+                ..
+            },
+        ) => Some(*position * *transformation),
+        Item::Live(Text::Cached { bounds, .. }) => Some(bounds.position()),
+        _ => None,
+    }
+}
+
+/// 坐标的位模式当键：浮点相等就位模式相等（加 0 把 -0 归成 0）。
+fn key(x: f32, y: f32) -> (u32, u32) {
+    ((x + 0.0).to_bits(), (y + 0.0).to_bits())
 }
 
 fn shifted_quad(quad: &Quad, offset: Vector) -> Quad {

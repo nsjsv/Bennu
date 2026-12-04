@@ -463,6 +463,11 @@ pub struct Weak {
 }
 
 impl Weak {
+    /// Bennu 补丁：对象身份（地址），跨帧认出同一个段落。手里有弱引用时旧对象的地址不会被别的占用。
+    pub fn id(&self) -> usize {
+        self.raw.as_ptr() as usize
+    }
+
     /// Tries to update the reference into a [`Paragraph`].
     pub fn upgrade(&self) -> Option<Paragraph> {
         self.raw.upgrade().map(Paragraph)

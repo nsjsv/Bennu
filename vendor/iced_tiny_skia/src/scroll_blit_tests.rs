@@ -80,6 +80,10 @@ fn draw_scene(renderer: &mut Renderer, labels: &[Paragraph], scene: Scene) {
             Point::new(PANE.x + 2.0, PANE.y + row as f32 * ROW),
             Size::new(PANE.width - 4.0, ROW - 1.0),
         );
+        // 列只画碰到可见范围的子控件：行一滚进滚出，层里的图元列表就整体错开几位。
+        if !bounds.intersects(&visible) {
+            continue;
+        }
         let color = if scene.hovered == Some(row) {
             Color::from_rgb(0.6, 0.75, 1.0)
         } else if row % 2 == 0 {
@@ -376,6 +380,31 @@ fn scrolling_moves_pixels_and_redraws_only_what_changed() {
                 damaged_area(&plan) < PANE.area() / 2.0,
                 "{scale_factor}: {} {plan:?}",
                 damaged_area(&plan)
+            );
+        }
+    }
+}
+
+/// 滚轮快滚时每帧都滚过一行以上，虚拟列表也跟着换窗口：上面有行滚出去、下面有行滚进来，层里的图元
+/// 不再按位置一一对应。照样挪像素，只重画露出的一条（实测列表视图这样每帧整块重画，只有 37 帧）。
+#[test]
+fn rows_entering_and_leaving_the_view_still_move_pixels() {
+    for scale_factor in [1.0, 1.25, 2.0] {
+        let mut frame = Frame::new(Scene::at(0.0), scale_factor);
+        for offset in [44.0, 124.0, 200.0, 160.0, 72.0] {
+            let scene = Scene {
+                first_row: (offset / ROW) as usize,
+                ..Scene::at(offset)
+            };
+            let plan = frame.update(scene);
+            let full = Frame::new(scene, scale_factor);
+            assert_close(&frame, &full, Some(PANE), "rows in and out", &plan);
+            assert!(plan.scroll.is_some(), "{scale_factor} {offset}: {plan:?}");
+            // 比计划本身：跳得远时浮层新旧两处各成一块，块数超过上限后合并成整块，那是合并的取舍。
+            assert!(
+                area(&plan.damage) < PANE.area() / 2.0,
+                "{scale_factor} {offset}: {} {plan:?}",
+                area(&plan.damage)
             );
         }
     }

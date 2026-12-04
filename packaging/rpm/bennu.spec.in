@@ -8,8 +8,8 @@ URL:            https://github.com/nsjsv/Bennu
 BuildArch:      x86_64
 
 # Runtime commands not covered by automatic soname dependencies.
-Requires:       wl-clipboard, xdg-utils
-Suggests:       7zip, ffmpeg, ffmpegthumbnailer, gvfs-smb, gvfs-mtp, gvfs-gphoto2, gvfs-afc, poppler-utils, libreoffice, libsecret
+Requires:       libnotify, wl-clipboard, xdg-utils
+Suggests:       7zip, ffmpeg, ffmpegthumbnailer, git, gvfs, gvfs-fuse, gvfs-smb, gvfs-nfs, gvfs-mtp, gvfs-gphoto2, gvfs-afc, poppler-utils, libreoffice, libsecret, udisks2
 
 %description
 Multi-column file manager with previews (text, Markdown, archives, PDF,

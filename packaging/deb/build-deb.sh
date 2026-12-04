@@ -72,7 +72,7 @@ DEB_DEPENDS=(
     libfontconfig1
     libglib2.0-0t64
     libjpeg-turbo8
-    libnotify4
+    libnotify-bin
     libwayland-client0
     libxkbcommon-x11-0
     libxkbcommon0
@@ -83,11 +83,14 @@ DEB_DEPENDS=(
 DEB_SUGGESTS=(
     ffmpeg
     ffmpegthumbnailer
+    git
     gvfs-backends
+    gvfs-fuse
     libreoffice
-    libsecret
+    libsecret-tools
     "7zip | p7zip-full"
     poppler-utils
+    udisks2
 )
 
 build_control_file() {

@@ -182,7 +182,7 @@ impl FileBrowser {
 
         let mut expanded = ExpandedDirectory {
             entries: Default::default(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
             is_collapsing: false,

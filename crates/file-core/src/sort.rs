@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 
+use crate::entry_record::EntryRecord;
 use crate::{
     DirectoryEntry, DirectoryMetadataState, DiscoveredDirectoryEntry, FileKind, ScanOptions,
 };
@@ -32,6 +33,15 @@ pub enum SortDirection {
 }
 
 pub fn sort_entries(entries: &mut [DirectoryEntry], options: &ScanOptions) {
+    let sorted = sort_entry_indices(entries, options)
+        .into_iter()
+        .map(|index| entries[index].clone())
+        .collect::<Vec<_>>();
+    entries.clone_from_slice(&sorted);
+}
+
+/// 排好的顺序：第几位是原来的第几个。一大批一起排，每个名字只算一次排序键。
+pub fn sort_entry_indices(entries: &[DirectoryEntry], options: &ScanOptions) -> Vec<usize> {
     let names = NameSortKeys::new(entries.iter().map(DirectoryEntry::name));
     let mut order = (0..entries.len()).collect::<Vec<_>>();
     order.sort_unstable_by(|&left, &right| {
@@ -39,21 +49,15 @@ pub fn sort_entries(entries: &mut [DirectoryEntry], options: &ScanOptions) {
             names.compare(left, right)
         })
     });
-    let sorted = order
-        .into_iter()
-        .map(|index| entries[index].clone())
-        .collect::<Vec<_>>();
-    entries.clone_from_slice(&sorted);
+    order
 }
 
-pub fn discovered_sort_is_ready(
-    entries: &[DiscoveredDirectoryEntry],
-    options: &ScanOptions,
-) -> bool {
+/// 按 `options` 排序要的文件信息都齐了（按大小、时间排要等全部条目补完）。
+pub fn sort_is_ready(entries: &[DirectoryEntry], options: &ScanOptions) -> bool {
     !options.sort_field.needs_filesystem_metadata()
         || entries
             .iter()
-            .all(|entry| !matches!(entry.filesystem_metadata(), DirectoryMetadataState::Pending))
+            .all(|entry| !entry.awaits_metadata(crate::DirectoryMetadataRequirement::Filesystem))
 }
 
 pub fn sort_discovered_entry_indices(
@@ -63,31 +67,36 @@ pub fn sort_discovered_entry_indices(
     let names = NameSortKeys::new(entries.iter().map(DiscoveredDirectoryEntry::name));
     let mut indices = (0..entries.len()).collect::<Vec<_>>();
     indices.sort_unstable_by(|&left, &right| {
-        compare_discovered_entries(&entries[left], &entries[right], options, || {
-            names.compare(left, right)
-        })
+        compare_records(
+            entries[left].record(),
+            entries[right].record(),
+            options,
+            || names.compare(left, right),
+        )
     });
     indices
 }
 
+/// 两个条目的先后。扫描结果、界面条目、监视器报来的条目都走这一个：增量插入的位置和整目录重读排出来的
+/// 必须一样。按大小、时间排时，信息齐的在前，拿不到的其次，还没补的最后（不随升降序翻转）。
 /// `names` 是两者名字的先后：单个比较时现比，一大批一起排时查算好的排序键。
-fn compare_discovered_entries(
-    left: &DiscoveredDirectoryEntry,
-    right: &DiscoveredDirectoryEntry,
+fn compare_records(
+    left: &EntryRecord,
+    right: &EntryRecord,
     options: &ScanOptions,
     names: impl FnOnce() -> Ordering,
 ) -> Ordering {
-    if let Some(ordering) = directory_position(left.kind(), right.kind(), options) {
+    if let Some(ordering) = directory_position(left.kind, right.kind, options) {
         return ordering;
     }
 
     let ordering = match options.sort_field {
-        SortField::Kind => kind_rank(left.kind())
-            .cmp(&kind_rank(right.kind()))
+        SortField::Kind => kind_rank(left.kind)
+            .cmp(&kind_rank(right.kind))
             .then_with(names),
         SortField::Name => names(),
         SortField::Size => {
-            return compare_discovered_filesystem_metadata(
+            return compare_filesystem_metadata(
                 left,
                 right,
                 options,
@@ -96,7 +105,7 @@ fn compare_discovered_entries(
             );
         }
         SortField::Modified => {
-            return compare_discovered_filesystem_metadata(
+            return compare_filesystem_metadata(
                 left,
                 right,
                 options,
@@ -105,7 +114,7 @@ fn compare_discovered_entries(
             );
         }
         SortField::Changed => {
-            return compare_discovered_filesystem_metadata(
+            return compare_filesystem_metadata(
                 left,
                 right,
                 options,
@@ -117,9 +126,9 @@ fn compare_discovered_entries(
     apply_sort_direction(ordering, options.sort_direction)
 }
 
-fn compare_discovered_filesystem_metadata<T: Ord>(
-    left: &DiscoveredDirectoryEntry,
-    right: &DiscoveredDirectoryEntry,
+fn compare_filesystem_metadata<T: Ord>(
+    left: &EntryRecord,
+    right: &EntryRecord,
     options: &ScanOptions,
     value: impl Fn(&crate::DirectoryFilesystemMetadata) -> T,
     names: impl FnOnce() -> Ordering,
@@ -160,21 +169,7 @@ fn compare_entries_with(
     options: &ScanOptions,
     names: impl FnOnce() -> Ordering,
 ) -> Ordering {
-    if let Some(ordering) = directory_position(left.kind(), right.kind(), options) {
-        return ordering;
-    }
-
-    let ordering = match options.sort_field {
-        SortField::Name => names(),
-        SortField::Size => left.size().cmp(&right.size()).then_with(names),
-        SortField::Kind => kind_rank(left.kind())
-            .cmp(&kind_rank(right.kind()))
-            .then_with(names),
-        SortField::Modified => left.modified().cmp(&right.modified()).then_with(names),
-        SortField::Changed => left.changed().cmp(&right.changed()).then_with(names),
-    };
-
-    apply_sort_direction(ordering, options.sort_direction)
+    compare_records(left.record(), right.record(), options, names)
 }
 
 fn directory_position(left: FileKind, right: FileKind, options: &ScanOptions) -> Option<Ordering> {

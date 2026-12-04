@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use desktop_linux::NetworkNeighborhood;
-use file_operations::{path_after_completed_migrations, CompletedPathMigration};
+use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 
 use super::search::SearchRecall;
 
@@ -36,7 +36,7 @@ impl HistoryEntry {
             .is_some_and(|directory| directory.starts_with(subtree))
     }
 
-    pub(crate) fn migrate(&mut self, migrations: &[CompletedPathMigration]) {
+    pub(crate) fn migrate(&mut self, migrations: &CompletedPathMigrations) {
         match self {
             Self::Directory(directory) | Self::Administrator(directory) => {
                 *directory = path_after_completed_migrations(directory, migrations);

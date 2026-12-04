@@ -207,7 +207,7 @@ fn a_folder_already_known_to_be_locked_asks_without_leaving_the_columns() {
         locked.clone(),
         ExpandedDirectory {
             entries: empty_directory_entry_snapshot(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::AccessDenied,
             is_expanded: true,
             is_collapsing: false,

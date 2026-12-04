@@ -33,7 +33,11 @@ async fn resolve_all(discovery: &DirectoryDiscovery) {
         DirectoryMetadataRequest {
             request_generation: 0,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: (0..discovery.entries.len()).collect(),
+            targets: discovery
+                .entries
+                .iter()
+                .map(file_core::DiscoveredDirectoryEntry::display_entry)
+                .collect(),
         },
         CancellationToken::new(),
     )
@@ -61,7 +65,9 @@ fn browser_showing(path: &Path, discovery: DirectoryDiscovery) -> FileBrowser {
     browser
 }
 
-fn status(browser: &FileBrowser) -> (Option<u64>, Option<usize>) {
+/// 状态栏显示的（统计在后台数，这里当场数完再看）。
+fn status(browser: &mut FileBrowser) -> (Option<u64>, Option<usize>) {
+    browser.count_directory_totals_now();
     let entry = browser.pane_status_strip_entries()[0];
     (
         entry.visible_files_total_size_bytes,
@@ -74,16 +80,15 @@ async fn totals_wait_for_every_file_size_then_sum_the_visible_files() {
     let directory = tempfile::tempdir().unwrap();
     write_fixture(directory.path());
     let discovery = discover(directory.path()).await;
-    let browser = browser_showing(directory.path(), discovery.clone());
+    let mut browser = browser_showing(directory.path(), discovery.clone());
 
     // 文件信息还在补：总大小未知；隐藏文件不显示，个数是扫描时见到的。
-    assert_eq!(status(&browser), (None, Some(1)));
+    assert_eq!(status(&mut browser), (None, Some(1)));
 
     resolve_all(&discovery).await;
     // 补信息的结果作为消息到达时文件信息版本号加一（`accept_directory_metadata_resolution`）。
-    let mut browser = browser;
     browser.entry_metadata_revision += 1;
-    assert_eq!(status(&browser), (Some(3 + 5), Some(1)));
+    assert_eq!(status(&mut browser), (Some(3 + 5), Some(1)));
 }
 
 /// 底栏的选中统计按输入记住：选中文件的大小还没补齐时跟着文件信息版本号重算。
@@ -128,7 +133,7 @@ async fn shown_hidden_files_count_in_the_total() {
     let mut browser = browser_showing(directory.path(), discovery);
     browser.user_config.show_hidden_files = true;
 
-    assert_eq!(status(&browser), (Some(3 + 5 + 7), Some(1)));
+    assert_eq!(status(&mut browser), (Some(3 + 5 + 7), Some(1)));
 }
 
 /// 目录里新增文件（监视到的条目自带文件信息）：总大小跟着变，不用再读盘。
@@ -139,7 +144,7 @@ async fn an_added_file_changes_the_total_without_reading_the_directory_again() {
     let discovery = discover(directory.path()).await;
     resolve_all(&discovery).await;
     let mut browser = browser_showing(directory.path(), discovery);
-    assert_eq!(status(&browser).0, Some(8));
+    assert_eq!(status(&mut browser).0, Some(8));
 
     browser
         .tab_mut()
@@ -157,7 +162,7 @@ async fn an_added_file_changes_the_total_without_reading_the_directory_again() {
             false,
         ));
 
-    assert_eq!(status(&browser).0, Some(108));
+    assert_eq!(status(&mut browser).0, Some(108));
 }
 
 /// 多栏模式下「当前目录」与地址栏同源：最深打开的那一栏，而非栏浏览根。
@@ -177,8 +182,11 @@ async fn columns_report_the_deepest_open_column() {
     browser.tab_mut().expanded_directories.insert(
         column,
         ExpandedDirectory {
-            entries: crate::model::display_entries_in_discovery_order(&column_discovery).into(),
-            directory_discovery: Some(column_discovery),
+            entries: crate::model::PrebuiltDirectoryDiscovery::build(column_discovery.clone())
+                .display_entries,
+            listing_source: Some(
+                crate::model::PrebuiltDirectoryDiscovery::build(column_discovery).source,
+            ),
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,
@@ -193,7 +201,7 @@ async fn columns_report_the_deepest_open_column() {
         },
     );
 
-    assert_eq!(status(&browser), (Some(256), Some(0)));
+    assert_eq!(status(&mut browser), (Some(256), Some(0)));
 }
 
 /// 按大小、修改时间排序要等全部条目（文件夹也算）的文件信息：图标、分栏视图也得有人去要，
@@ -226,8 +234,14 @@ async fn size_order_in_icon_view_demands_every_entry() {
 
     let demanded = browser
         .directory_metadata_in_flight
-        .iter()
-        .map(|key| key.index)
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(demanded, (0..discovery.entries.len()).collect());
+        .whole_listings()
+        .map(|(_, requirement, scope)| (requirement, scope))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        demanded,
+        [(
+            DirectoryMetadataRequirement::Filesystem,
+            crate::commands::ListingScope::Everything
+        )]
+    );
 }

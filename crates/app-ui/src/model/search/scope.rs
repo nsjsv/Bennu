@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use file_operations::{path_after_completed_migrations, CompletedPathMigration};
+use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 use file_search::SearchScope;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +158,7 @@ impl SearchRootSnapshot {
     }
 
     /// 起点文件夹被改名或移动后跟着走：关闭搜索回到它，按“当前文件夹”范围重搜也搜它。
-    pub(crate) fn migrate_origin(&mut self, migrations: &[CompletedPathMigration]) {
+    pub(crate) fn migrate_origin(&mut self, migrations: &CompletedPathMigrations) {
         self.current_folder = path_after_completed_migrations(&self.current_folder, migrations);
     }
 

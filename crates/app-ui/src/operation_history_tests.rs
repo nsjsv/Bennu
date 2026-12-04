@@ -99,7 +99,8 @@ fn completed_path_migrations_are_component_aware_longest_and_single_pass() {
             },
         ],
     };
-    let migrations = outcome.completed_path_migrations();
+    let migrations: file_operations::CompletedPathMigrations =
+        outcome.completed_path_migrations().into();
 
     assert_eq!(
         path_after_completed_migrations(Path::new("/workspace/old"), &migrations),
@@ -130,7 +131,8 @@ fn non_replayable_move_still_reports_completed_path_migration() {
         history_eligibility: FileOperationHistoryEligibility::NotReplayable,
         metadata_loss: Default::default(),
     };
-    let migrations = outcome.completed_path_migrations();
+    let migrations: file_operations::CompletedPathMigrations =
+        outcome.completed_path_migrations().into();
     let mut history = FileOperationHistory::new();
 
     history.record(TaskEnd::Completed(&outcome));
@@ -629,12 +631,14 @@ fn ungathering_that_removes_the_new_folder_has_no_warning() {
 #[test]
 fn the_task_panel_lists_what_can_be_undone_newest_first_in_words() {
     let mut history = FileOperationHistory::new();
-    history.undo_stack.push(entry(FileOperationHistoryItem::Copy {
-        transfers: vec![
-            transfer("/home/a.txt", "/home/Downloads/a.txt"),
-            transfer("/home/b.txt", "/home/Downloads/b.txt"),
-        ],
-    }));
+    history
+        .undo_stack
+        .push(entry(FileOperationHistoryItem::Copy {
+            transfers: vec![
+                transfer("/home/a.txt", "/home/Downloads/a.txt"),
+                transfer("/home/b.txt", "/home/Downloads/b.txt"),
+            ],
+        }));
     history.undo_stack.push(HistoryEntry {
         items: vec![
             FileOperationHistoryItem::Rename {
@@ -660,9 +664,11 @@ fn the_task_panel_lists_what_can_be_undone_newest_first_in_words() {
 fn undoing_to_an_older_entry_queues_one_undo_per_entry_in_order() {
     let mut history = FileOperationHistory::new();
     for name in ["first", "second", "third"] {
-        history.undo_stack.push(entry(FileOperationHistoryItem::CreateDirectory {
-            path: PathBuf::from(format!("/home/{name}")),
-        }));
+        history
+            .undo_stack
+            .push(entry(FileOperationHistoryItem::CreateDirectory {
+                path: PathBuf::from(format!("/home/{name}")),
+            }));
     }
     let mut queue = FakeQueue::default();
 

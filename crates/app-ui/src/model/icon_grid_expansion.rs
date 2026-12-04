@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, FileKind};
 
-use file_operations::{path_after_completed_migrations, CompletedPathMigration};
+use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 
-use super::path_migration::migrate_directory_entries;
 use super::{
     BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectory, ExpandedDirectoryStatus,
     IconGridExpansionSessionId,
@@ -633,18 +632,19 @@ impl IconGridExpansionState {
 
     pub(crate) fn migrate_completed_paths(
         &mut self,
-        migrations: &[CompletedPathMigration],
+        migrations: &CompletedPathMigrations,
     ) -> IconGridExpansionMigration {
         let original_current_dir = self.context.current_dir.clone();
         let migrated_current_dir =
             path_after_completed_migrations(&original_current_dir, migrations);
         let mut renamed_in_place = Vec::new();
+        let renamed_batch;
         let migrations = if migrated_current_dir == original_current_dir {
             // 换了上级目录的条目离开了原来那一格：同被删掉一样只拿掉它自己展开的子树，
             // 留在格子里的旧条目和新位置都由那里的监听重读补上。整个展开作废会让所有展开的
             // 文件夹一起收起；只有展开的顶层文件夹自己被搬走时才这样。
             let mut moved_away = Vec::new();
-            for migration in migrations {
+            for migration in migrations.iter() {
                 if migration.renames_in_place() {
                     renamed_in_place.push(migration.clone());
                 } else {
@@ -659,7 +659,8 @@ impl IconGridExpansionState {
             if renamed_in_place.is_empty() {
                 return IconGridExpansionMigration::Retained;
             }
-            renamed_in_place.as_slice()
+            renamed_batch = CompletedPathMigrations::from(renamed_in_place);
+            &renamed_batch
         } else {
             migrations
         };
@@ -691,7 +692,7 @@ impl IconGridExpansionState {
                 directory.cancel_pending_load();
                 directory.parent_directory =
                     path_after_completed_migrations(&directory.parent_directory, migrations);
-                migrate_directory_entries(directory.contents.entries.make_mut(), migrations);
+                directory.contents.entries.relocate(&path, migrations);
                 (
                     path_after_completed_migrations(&path, migrations),
                     directory,

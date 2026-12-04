@@ -1,20 +1,16 @@
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use file_core::{
-    DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind, ScanOptions,
-    SortDirection, SortField,
-};
+use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
 use iced::Task;
 
+use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::commands::load_list_directory_summary_command;
 use crate::formatting::{format_file_size, item_count_label};
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryStatus,
-    ListDirectorySizeDisplayMode, ListDirectorySummaryCache, ListDirectorySummaryLoadRequest,
-    Message, RecursiveTotalSize,
+    BrowserPaneId, BrowserViewMode, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
+    ListDirectorySummaryLoadRequest, Message, RecursiveTotalSize, SelectionEditEffect,
 };
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::QueuedFileOperation;
@@ -29,33 +25,54 @@ impl FileBrowser {
     pub(super) fn toggle_list_directory_size_display_mode(&mut self) -> Task<Message> {
         self.user_config.list_directory_size_display_mode =
             self.user_config.list_directory_size_display_mode.toggled();
-        self.resort_size_sorted_list_panes();
         Task::batch([
+            self.resort_all_by_folder_sizes(),
             self.persist_user_preferences_command(),
             self.schedule_visible_list_directory_summaries(),
         ])
     }
 
-    pub(super) fn resort_size_sorted_list_panes(&mut self) {
-        if self.options.sort_field != SortField::Size {
+    /// 一个文件夹显示的大小变了（摘要算出来、作废了，展开后知道了项目数）：列表视图按大小排时只把它挪到
+    /// 该在的位置（二分，整段搬），选中、状态栏合计跟着这次编辑走。原来每算出一个就把所有窗格整表
+    /// 重排一遍。
+    pub(super) fn reposition_folder_by_size(&mut self, folder: &Path) {
+        let Some(parent) = folder.parent() else {
             return;
-        }
-
-        let display_mode = self.user_config.list_directory_size_display_mode;
-        let sort_direction = self.options.sort_direction;
+        };
+        let derivations = self.selection_derivations_before_edit();
+        let mut effects: HashMap<BrowserPaneId, Vec<SelectionEditEffect>> = HashMap::new();
+        let summaries = &self.list_directory_summary_cache;
+        let mode = self.user_config.list_directory_size_display_mode;
         for pane in &mut self.panes {
             let tab = pane.tab_mut();
-            if tab.view_mode() != BrowserViewMode::List || !tab.location.counts_folder_items() {
+            let options = tab.listing_options(&self.options);
+            let order = ListingOrder::for_listing(tab, &options, summaries, mode, parent);
+            if !order.sorts_by_folder_size() {
                 continue;
             }
-            resort_list_state_by_displayed_size(
-                tab.entries.make_mut(),
-                &mut tab.expanded_directories,
-                &self.list_directory_summary_cache,
-                display_mode,
-                sort_direction,
-            );
+            let entries = if tab.current_directory() == Some(parent) {
+                &mut tab.entries
+            } else if let Some(expanded) = tab.expanded_directories.get_mut(parent) {
+                &mut expanded.entries
+            } else {
+                continue;
+            };
+            let Some(entry) = entries.find(folder).cloned() else {
+                continue;
+            };
+            let Some(edit) = entries.apply_edit(
+                HashMap::from([(folder.to_path_buf(), Some(entry))]),
+                |left, right| order.compare(left, right),
+            ) else {
+                continue;
+            };
+            tab.root_groups.follow_edit(entries, &edit);
+            let effect = tab.selected_paths.follow_edit(entries, &edit);
+            pane.directory_totals.follow_edit(&edit);
+            effects.entry(pane.id).or_default().push(effect);
         }
+        self.follow_selection_derivations(derivations, &effects);
+        self.entries_replaced();
     }
 
     pub(super) fn schedule_visible_list_directory_summaries(&mut self) -> Task<Message> {
@@ -118,7 +135,7 @@ impl FileBrowser {
             Err(_) => self.list_directory_summary_cache.store_failure(&request),
         };
         if changed {
-            self.resort_size_sorted_list_panes();
+            self.reposition_folder_by_size(&request.path);
         }
         Task::none()
     }
@@ -152,8 +169,12 @@ impl FileBrowser {
             .collect()
     }
 
+    /// 作废一个文件夹算好的大小。显示的大小变成不知道，按大小排的列表里它的位置也跟着挪：排好的列表
+    /// 必须一直按同一个比较函数排着，之后的二分插入才对。
     pub(super) fn invalidate_list_directory_summary(&mut self, path: &Path) {
-        self.list_directory_summary_cache.invalidate_path(path);
+        if self.list_directory_summary_cache.invalidate_path(path) {
+            self.reposition_folder_by_size(path);
+        }
     }
 
     pub(super) fn invalidate_list_directory_summary_chain(&mut self, path: &Path) {
@@ -422,200 +443,6 @@ impl FileBrowser {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DirectoryDisplayedSizeValue {
-    Known(u64),
-    Unknown,
-}
-
-fn resort_list_state_by_displayed_size(
-    entries: &mut Vec<DirectoryEntry>,
-    expanded_directories: &mut HashMap<PathBuf, ExpandedDirectory>,
-    summary_cache: &ListDirectorySummaryCache,
-    display_mode: ListDirectorySizeDisplayMode,
-    sort_direction: SortDirection,
-) {
-    let loaded_child_counts = loaded_child_counts_for_expanded_directories(expanded_directories);
-    resort_entry_tree_by_displayed_size(
-        entries,
-        expanded_directories,
-        &loaded_child_counts,
-        summary_cache,
-        display_mode,
-        sort_direction,
-    );
-}
-
-fn resort_entry_tree_by_displayed_size(
-    entries: &mut Vec<DirectoryEntry>,
-    expanded_directories: &mut HashMap<PathBuf, ExpandedDirectory>,
-    loaded_child_counts: &HashMap<PathBuf, usize>,
-    summary_cache: &ListDirectorySummaryCache,
-    display_mode: ListDirectorySizeDisplayMode,
-    sort_direction: SortDirection,
-) {
-    entries.sort_unstable_by(|left, right| {
-        compare_entries_by_displayed_size(
-            left,
-            right,
-            loaded_child_counts,
-            summary_cache,
-            display_mode,
-            sort_direction,
-        )
-    });
-
-    let expanded_paths = entries
-        .iter()
-        .filter(|entry| entry.kind() == FileKind::Directory)
-        .map(|entry| entry.path().to_path_buf())
-        .collect::<Vec<_>>();
-    for expanded_path in expanded_paths {
-        let Some(mut expanded) = expanded_directories.remove(&expanded_path) else {
-            continue;
-        };
-        resort_entry_tree_by_displayed_size(
-            expanded.entries.make_mut(),
-            expanded_directories,
-            loaded_child_counts,
-            summary_cache,
-            display_mode,
-            sort_direction,
-        );
-        expanded_directories.insert(expanded_path, expanded);
-    }
-}
-
-fn loaded_child_counts_for_expanded_directories(
-    expanded_directories: &HashMap<PathBuf, ExpandedDirectory>,
-) -> HashMap<PathBuf, usize> {
-    expanded_directories
-        .iter()
-        .filter(|(_, expanded)| matches!(expanded.status, ExpandedDirectoryStatus::Loaded))
-        .map(|(path, expanded)| (path.clone(), expanded.entries.len()))
-        .collect()
-}
-
-fn compare_entries_by_displayed_size(
-    left: &DirectoryEntry,
-    right: &DirectoryEntry,
-    loaded_child_counts: &HashMap<PathBuf, usize>,
-    summary_cache: &ListDirectorySummaryCache,
-    display_mode: ListDirectorySizeDisplayMode,
-    sort_direction: SortDirection,
-) -> Ordering {
-    match (
-        left.kind() == FileKind::Directory,
-        right.kind() == FileKind::Directory,
-    ) {
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        (false, false) => compare_file_sizes(left, right, sort_direction),
-        (true, true) => compare_directory_displayed_sizes(
-            left,
-            right,
-            loaded_child_counts,
-            summary_cache,
-            display_mode,
-            sort_direction,
-        ),
-    }
-}
-
-fn compare_file_sizes(
-    left: &DirectoryEntry,
-    right: &DirectoryEntry,
-    sort_direction: SortDirection,
-) -> Ordering {
-    apply_sort_direction(
-        left.metadata()
-            .len
-            .cmp(&right.metadata().len)
-            .then_with(|| compare_entry_names(left, right)),
-        sort_direction,
-    )
-}
-
-fn compare_directory_displayed_sizes(
-    left: &DirectoryEntry,
-    right: &DirectoryEntry,
-    loaded_child_counts: &HashMap<PathBuf, usize>,
-    summary_cache: &ListDirectorySummaryCache,
-    display_mode: ListDirectorySizeDisplayMode,
-    sort_direction: SortDirection,
-) -> Ordering {
-    let left_value =
-        directory_displayed_size_value(left, loaded_child_counts, summary_cache, display_mode);
-    let right_value =
-        directory_displayed_size_value(right, loaded_child_counts, summary_cache, display_mode);
-    match (left_value, right_value) {
-        (
-            DirectoryDisplayedSizeValue::Known(left_value),
-            DirectoryDisplayedSizeValue::Known(right_value),
-        ) => apply_sort_direction(
-            left_value
-                .cmp(&right_value)
-                .then_with(|| compare_entry_names(left, right)),
-            sort_direction,
-        ),
-        (DirectoryDisplayedSizeValue::Known(_), DirectoryDisplayedSizeValue::Unknown) => {
-            Ordering::Less
-        }
-        (DirectoryDisplayedSizeValue::Unknown, DirectoryDisplayedSizeValue::Known(_)) => {
-            Ordering::Greater
-        }
-        (DirectoryDisplayedSizeValue::Unknown, DirectoryDisplayedSizeValue::Unknown) => {
-            apply_sort_direction(compare_entry_names(left, right), sort_direction)
-        }
-    }
-}
-
-fn directory_displayed_size_value(
-    entry: &DirectoryEntry,
-    loaded_child_counts: &HashMap<PathBuf, usize>,
-    summary_cache: &ListDirectorySummaryCache,
-    display_mode: ListDirectorySizeDisplayMode,
-) -> DirectoryDisplayedSizeValue {
-    let summary = summary_cache.summary_for_path(entry.path());
-    match display_mode {
-        ListDirectorySizeDisplayMode::ItemCount => summary
-            .map(|summary| summary.direct_child_count as u64)
-            .or_else(|| {
-                loaded_child_counts
-                    .get(entry.path())
-                    .copied()
-                    .map(|count| count as u64)
-            })
-            .map(DirectoryDisplayedSizeValue::Known)
-            .unwrap_or(DirectoryDisplayedSizeValue::Unknown),
-        ListDirectorySizeDisplayMode::RecursiveTotalSize => summary
-            .and_then(|summary| summary.recursive_total_size)
-            .map(|size| DirectoryDisplayedSizeValue::Known(size.bytes))
-            .unwrap_or(DirectoryDisplayedSizeValue::Unknown),
-    }
-}
-
-fn compare_entry_names(left: &DirectoryEntry, right: &DirectoryEntry) -> Ordering {
-    file_core::compare_entries(
-        left,
-        right,
-        &ScanOptions {
-            include_hidden: true,
-            revealed_path: None,
-            sort_field: SortField::Name,
-            sort_direction: SortDirection::Ascending,
-            directories_first: false,
-        },
-    )
-}
-
-fn apply_sort_direction(ordering: Ordering, sort_direction: SortDirection) -> Ordering {
-    match sort_direction {
-        SortDirection::Ascending => ordering,
-        SortDirection::Descending => ordering.reverse(),
-    }
-}
-
 fn collect_list_directory_paths(
     entries: &[DirectoryEntry],
     expanded_directories: &std::collections::HashMap<
@@ -723,7 +550,7 @@ mod tests {
         remember_summary(&mut browser, &smaller, 1, 10);
         remember_summary(&mut browser, &larger, 3, 30);
 
-        browser.resort_size_sorted_list_panes();
+        browser.resort_all_by_folder_sizes_now();
 
         assert_eq!(
             browser

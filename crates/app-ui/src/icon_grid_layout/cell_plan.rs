@@ -9,33 +9,53 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::OnceLock;
 
-use super::root_group_plan::{split_root_cells, IconGridRowsPlan};
+use super::root_group_plan::{grouped_root_cells, IconGridRowsPlan};
 use super::{ExpandedTransferPlaceholderIndex, IconGridPanelStatus};
 use crate::model::{DirectoryEntrySnapshot, ExpandedDirectory, ExpandedDirectoryStatus};
+use crate::root_groups::RootGroupsCache;
 use crate::transfer_placeholder_view::root_grouping::RootGrouping;
 use crate::transfer_placeholders::{
-    merge_entries_with_placeholders, IncomingPlaceholders, MergedTransferItem, TransferPlaceholder,
-    TransferSortOptions,
+    merge_entries_with_placeholders, IncomingPlaceholders, MergedChunk, MergedTransferItems,
+    PlaceholderPlacement, TransferPlaceholder, TransferSortOptions,
 };
 
-/// 格子：条目（所属目录条目里的下标）或传输占位（面板占位表里的下标）。
+/// 一段格子：下标相连的一串条目，或一个传输占位（面板占位表里的下标）。
 #[derive(Debug, Clone, Copy)]
-enum IconGridSlot {
-    Entry(u32),
+enum CellPieceKind {
+    Entries { first_index: u32, count: u32 },
     Placeholder(u32),
 }
 
-/// 一个面板排好的格子。10 万个条目约 0.8 MB；占位和同名传输装饰放旁表。
+#[derive(Debug, Clone, Copy)]
+struct CellPiece {
+    /// 这段之前有几个格子。
+    first_cell: u32,
+    kind: CellPieceKind,
+}
+
+impl CellPiece {
+    fn len(&self) -> u32 {
+        match self.kind {
+            CellPieceKind::Entries { count, .. } => count,
+            CellPieceKind::Placeholder(_) => 1,
+        }
+    }
+}
+
+/// 一个面板排好的格子。下标相连的条目格记成一段，不逐格记：没有占位、不分组时整个目录只有一段，
+/// 重排和条目数无关。占位和同名传输装饰放旁表。
 #[derive(Debug, Default)]
 pub(crate) struct IconGridCells {
-    slots: Vec<IconGridSlot>,
+    pieces: Vec<CellPiece>,
     placeholders: Vec<TransferPlaceholder>,
     /// （条目下标, 同名传输占位）按下标排好。
     decorations: Vec<(u32, TransferPlaceholder)>,
-    /// 条目下标 → 格子位置：展开锚点、键盘、reveal 按它找格子。第一次用时才建。
-    positions: OnceLock<Vec<u32>>,
+    /// （起始下标, 段号）按下标排好：条目下标 → 格子位置（展开锚点、键盘、reveal）在这里二分。分组的
+    /// 根面板按分好的顺序记（见 `order`），这里的"下标"是在那个顺序里的位置。
+    pieces_by_index: Vec<(u32, u32)>,
+    /// 分组的根面板：条目按分好组的顺序（第几位是哪个下标）和反过来（下标在第几位）。
+    order: Option<(Rc<[u32]>, Rc<[u32]>)>,
     /// 占位格的位置（从小到大）。占位很少：数一截格子里有几个条目、第几个条目在哪格都不用逐格看。
     placeholder_cells: Vec<u32>,
 }
@@ -52,63 +72,124 @@ pub(crate) enum IconGridCellContent<'a> {
 }
 
 impl IconGridCells {
-    fn from_items<'i>(items: impl IntoIterator<Item = MergedTransferItem<'i>>) -> Self {
+    /// 一个目录的合并流按块排（不分组的根面板、展开的子面板）。
+    pub(super) fn from_merged(merged: &MergedTransferItems<'_>) -> Self {
         let mut cells = Self::default();
-        for item in items {
-            cells.push(&item);
-        }
-        cells
-            .decorations
-            .sort_by_key(|(entry_index, _)| *entry_index);
-        cells
-    }
-
-    pub(super) fn push(&mut self, item: &MergedTransferItem<'_>) {
-        match item {
-            MergedTransferItem::Entry {
-                index, transfer, ..
-            } => {
-                let index = *index as u32;
-                if let Some(transfer) = transfer {
-                    self.decorations.push((index, transfer.clone()));
+        for chunk in merged.chunks() {
+            match chunk {
+                MergedChunk::Entries(indices) => cells.push_entries(indices),
+                MergedChunk::Decorated { index, transfer } => {
+                    cells.decorations.push((index as u32, transfer));
+                    cells.push_entries(index..index + 1);
                 }
-                self.slots.push(IconGridSlot::Entry(index));
+                MergedChunk::Placeholder(placeholder) => cells.push_placeholder(placeholder),
             }
-            MergedTransferItem::Placeholder(placeholder) => {
-                self.placeholders.push(placeholder.clone());
-                self.placeholder_cells.push(self.slots.len() as u32);
-                self.slots.push(IconGridSlot::Placeholder(
-                    (self.placeholders.len() - 1) as u32,
-                ));
-            }
+        }
+        cells.finish();
+        cells
+    }
+
+    /// 分组的根面板：之后放的条目段给的是 `order` 里的位置。
+    pub(super) fn ordered(order: Rc<[u32]>, positions: Rc<[u32]>) -> Self {
+        Self {
+            order: Some((order, positions)),
+            ..Self::default()
         }
     }
 
-    pub(super) fn sort_decorations(&mut self) {
+    /// 挂在同名条目上的传输占位（按条目下标）。
+    pub(super) fn decorate(&mut self, decorations: &[(usize, TransferPlaceholder)]) {
+        self.decorations.extend(
+            decorations
+                .iter()
+                .map(|(index, transfer)| (*index as u32, transfer.clone())),
+        );
+    }
+
+    /// 一串条目（下标，或分组时在分好的顺序里的位置）。
+    pub(super) fn push_entries(&mut self, indices: Range<usize>) {
+        if indices.is_empty() {
+            return;
+        }
+        let count = indices.len() as u32;
+        if let Some(CellPiece {
+            kind:
+                CellPieceKind::Entries {
+                    first_index,
+                    count: last_count,
+                },
+            ..
+        }) = self.pieces.last_mut()
+        {
+            if (*first_index + *last_count) as usize == indices.start {
+                *last_count += count;
+                return;
+            }
+        }
+        self.pieces_by_index
+            .push((indices.start as u32, self.pieces.len() as u32));
+        self.push_piece(CellPieceKind::Entries {
+            first_index: indices.start as u32,
+            count,
+        });
+    }
+
+    pub(super) fn push_placeholder(&mut self, placeholder: TransferPlaceholder) {
+        self.placeholders.push(placeholder);
+        self.placeholder_cells.push(self.len() as u32);
+        self.push_piece(CellPieceKind::Placeholder(
+            (self.placeholders.len() - 1) as u32,
+        ));
+    }
+
+    fn push_piece(&mut self, kind: CellPieceKind) {
+        let first_cell = self.len() as u32;
+        self.pieces.push(CellPiece { first_cell, kind });
+    }
+
+    /// 排完：装饰、按下标找格子的表排好（分组会打乱下标顺序）。
+    pub(super) fn finish(&mut self) {
         self.decorations
             .sort_by_key(|(entry_index, _)| *entry_index);
+        self.pieces_by_index.sort_unstable();
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.slots.len()
+        self.pieces
+            .last()
+            .map_or(0, |last| (last.first_cell + last.len()) as usize)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.slots.is_empty()
+        self.pieces.is_empty()
+    }
+
+    fn piece_of(&self, position: usize) -> Option<&CellPiece> {
+        let found = self
+            .pieces
+            .partition_point(|piece| piece.first_cell as usize <= position);
+        let piece = self.pieces.get(found.checked_sub(1)?)?;
+        (position < (piece.first_cell + piece.len()) as usize).then_some(piece)
     }
 
     /// 第 `position` 个格子。
     pub(crate) fn content(&self, position: usize) -> Option<IconGridCellContent<'_>> {
-        Some(match *self.slots.get(position)? {
-            IconGridSlot::Entry(entry_index) => IconGridCellContent::Entry {
-                entry_index: entry_index as usize,
-                transfer: self
-                    .decorations
-                    .binary_search_by_key(&entry_index, |(decorated, _)| *decorated)
-                    .ok()
-                    .map(|found| &self.decorations[found].1),
-            },
-            IconGridSlot::Placeholder(placeholder) => {
+        let piece = self.piece_of(position)?;
+        Some(match piece.kind {
+            CellPieceKind::Entries { first_index, .. } => {
+                let entry_index = self
+                    .index_at(first_index as usize + position - piece.first_cell as usize)?
+                    as u32;
+                IconGridCellContent::Entry {
+                    entry_index: entry_index as usize,
+                    transfer: self
+                        .decorations
+                        .binary_search_by_key(&entry_index, |(decorated, _)| *decorated)
+                        .ok()
+                        .map(|found| &self.decorations[found].1),
+                }
+            }
+            CellPieceKind::Placeholder(placeholder) => {
                 IconGridCellContent::Placeholder(&self.placeholders[placeholder as usize])
             }
         })
@@ -116,9 +197,20 @@ impl IconGridCells {
 
     /// 第 `position` 个格子的条目下标；占位格没有。
     pub(crate) fn entry_index(&self, position: usize) -> Option<usize> {
-        match *self.slots.get(position)? {
-            IconGridSlot::Entry(entry_index) => Some(entry_index as usize),
-            IconGridSlot::Placeholder(_) => None,
+        let piece = self.piece_of(position)?;
+        match piece.kind {
+            CellPieceKind::Entries { first_index, .. } => {
+                self.index_at(first_index as usize + position - piece.first_cell as usize)
+            }
+            CellPieceKind::Placeholder(_) => None,
+        }
+    }
+
+    /// 条目段里的第 `slot` 个（分组时是分好的顺序里的位置）是哪个条目下标。
+    fn index_at(&self, slot: usize) -> Option<usize> {
+        match &self.order {
+            Some((order, _)) => order.get(slot).map(|index| *index as usize),
+            None => Some(slot),
         }
     }
 
@@ -148,21 +240,17 @@ impl IconGridCells {
 
     /// 条目下标 → 格子位置。
     pub(crate) fn position_of(&self, entry_index: usize) -> Option<usize> {
-        let positions = self.positions.get_or_init(|| {
-            let mut positions = vec![u32::MAX; self.slots.len()];
-            for (position, slot) in self.slots.iter().enumerate() {
-                if let IconGridSlot::Entry(entry_index) = *slot {
-                    if let Some(found) = positions.get_mut(entry_index as usize) {
-                        *found = position as u32;
-                    }
-                }
-            }
-            positions
-        });
-        positions
-            .get(entry_index)
-            .filter(|position| **position != u32::MAX)
-            .map(|position| *position as usize)
+        let index = match &self.order {
+            Some((_, positions)) => *positions.get(entry_index)?,
+            None => u32::try_from(entry_index).ok()?,
+        };
+        let found = self
+            .pieces_by_index
+            .partition_point(|(first_index, _)| *first_index <= index);
+        let (first_index, piece) = *self.pieces_by_index.get(found.checked_sub(1)?)?;
+        let piece = &self.pieces[piece as usize];
+        let offset = index - first_index;
+        (offset < piece.len()).then(|| (piece.first_cell + offset) as usize)
     }
 }
 
@@ -189,6 +277,8 @@ pub(crate) struct IconGridCellInputs<'a> {
     pub(crate) root_incoming: IncomingPlaceholders<'a>,
     pub(crate) root_sort: TransferSortOptions,
     pub(crate) grouping: Option<&'a RootGrouping>,
+    /// 根层条目的分组键（分组时按它分；还没算好时先不分）。
+    pub(crate) root_groups: &'a RootGroupsCache,
     /// 显示中的展开目录。
     pub(crate) children: Vec<(&'a Path, &'a ExpandedDirectory)>,
     /// 显示中的展开目录正在传入的条目和该目录的排序；没有的目录不在表里。
@@ -212,8 +302,7 @@ impl IconGridCellInputs<'_> {
         root_placeholders: &[TransferPlaceholder],
         expanded_placeholders: &ExpandedTransferPlaceholderIndex,
     ) -> IconGridCellPlan {
-        let merged = merge_entries_with_placeholders(self.root, root_placeholders, self.root_sort);
-        let (root, root_rows) = split_root_cells(merged.iter().collect(), self.grouping);
+        let (root, root_rows) = self.root_cells(root_placeholders);
         // 分组开启时根单元格只含置顶目录,文件组也可能非空——两者皆空才算空态。
         let root_status = if root.is_empty() {
             IconGridPanelStatus::Empty
@@ -239,6 +328,27 @@ impl IconGridCellInputs<'_> {
         }
     }
 
+    /// 根面板的格子：分组开启、分组键算好了按组分（文件夹置顶，每组一截）；否则照合并流平铺。
+    fn root_cells(
+        &self,
+        root_placeholders: &[TransferPlaceholder],
+    ) -> (IconGridCells, IconGridRowsPlan) {
+        let grouped = self.grouping.and_then(|grouping| {
+            let keys = self.root_groups.keys_for(self.root)?;
+            let placement = PlaceholderPlacement::new(self.root, root_placeholders, self.root_sort);
+            let grouped = keys.partition(&placement, grouping.direction, grouping.language);
+            Some((grouped, placement))
+        });
+        match grouped {
+            Some((grouped, placement)) => grouped_root_cells(&grouped, &placement),
+            None => {
+                let merged =
+                    merge_entries_with_placeholders(self.root, root_placeholders, self.root_sort);
+                (IconGridCells::from_merged(&merged), IconGridRowsPlan::Full)
+            }
+        }
+    }
+
     /// 展开子面板与根面板同一规则:目标为该目录的传入占位按该目录的排序合入;
     /// 空目录但有占位时按有内容渲染,顶掉空态。刷新中照常显示旧条目。
     fn child_cells(
@@ -259,7 +369,7 @@ impl IconGridCellInputs<'_> {
                     .unwrap_or((&[], self.root_sort));
                 let merged =
                     merge_entries_with_placeholders(&directory.entries, placeholders, sort);
-                let cells = IconGridCells::from_items(merged.iter());
+                let cells = IconGridCells::from_merged(&merged);
                 let status = if cells.is_empty() {
                     IconGridPanelStatus::Empty
                 } else {
@@ -274,19 +384,28 @@ impl IconGridCellInputs<'_> {
     /// 只有分组读它或要插占位（按大小、修改时间比位置）时才算进去。
     fn fingerprint(&self, root_revision: u64, entry_metadata_revision: u64) -> u64 {
         let Self {
-            root: _,
+            root,
             root_incoming,
             root_sort,
             grouping,
+            root_groups,
             children,
             expanded_incoming,
         } = self;
         let mut hasher = DefaultHasher::new();
+        // 分组键补到文件信息、跟着编辑改都会换号。
+        let group_keys =
+            grouping.and_then(|_| root_groups.keys_for(root).map(|keys| keys.version()));
         // 占位只看修订号：内容变了它就变。
-        (root_revision, root_sort, grouping, root_incoming.revision()).hash(&mut hasher);
-        let reads_entry_metadata = grouping.is_some_and(RootGrouping::reads_entry_metadata)
-            || !root_incoming.is_empty()
-            || !expanded_incoming.is_empty();
+        (
+            root_revision,
+            root_sort,
+            grouping,
+            group_keys,
+            root_incoming.revision(),
+        )
+            .hash(&mut hasher);
+        let reads_entry_metadata = !root_incoming.is_empty() || !expanded_incoming.is_empty();
         reads_entry_metadata
             .then_some(entry_metadata_revision)
             .hash(&mut hasher);

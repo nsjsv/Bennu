@@ -729,7 +729,7 @@ mod tests {
     fn loaded_expanded_directory(entries: Vec<DirectoryEntry>) -> crate::model::ExpandedDirectory {
         crate::model::ExpandedDirectory {
             entries: entries.into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,
@@ -757,7 +757,7 @@ mod tests {
             id: BrowserPaneId::PRIMARY,
             location,
             entries,
-            directory_discovery: None,
+            listing_source: None,
             directory_loading_placeholder: None,
             selected,
             selected_paths,
@@ -771,6 +771,7 @@ mod tests {
             icon_cells: Box::leak(Box::default()),
             column_placements: Box::leak(Box::default()),
             selection_summary: Box::leak(Box::default()),
+            root_groups: Box::leak(Box::default()),
             icon_grid_viewport: crate::model::IconGridViewport::default(),
             view_mode: crate::model::BrowserViewMode::Columns,
             chosen_view_mode: crate::model::BrowserViewMode::Columns,

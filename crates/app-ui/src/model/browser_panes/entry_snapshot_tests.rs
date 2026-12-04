@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use file_core::{EntryMetadata, FileKind};
@@ -96,4 +97,144 @@ fn revision_changes_with_content_only() {
     let before = snapshot.revision();
     snapshot.make_mut()[0].relocate(PathBuf::from("/dir/b"));
     assert_ne!(snapshot.revision(), before);
+}
+
+fn sized(path: &str, kind: FileKind, len: u64) -> DirectoryEntry {
+    DirectoryEntry::new(
+        PathBuf::from(path),
+        kind,
+        EntryMetadata {
+            len,
+            ..EntryMetadata::default()
+        },
+        false,
+        false,
+        false,
+    )
+}
+
+/// 随机一串增删改一批批合进来，每一批之后都和把剩下的条目整份重排一模一样：顺序、按路径找到的位置、
+/// 编辑给的旧位置 → 新位置。名字里大小写、数字混着（自然序），也有文件夹（排在前面）。
+#[test]
+fn batched_edits_match_a_full_sort() {
+    let options = file_core::ScanOptions::default();
+    let compare = |left: &DirectoryEntry, right: &DirectoryEntry| {
+        file_core::compare_entries(left, right, &options)
+    };
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    let name = |index: usize| {
+        let stem = ["a", "B", "file", "File", "img"][index % 5];
+        format!("/dir/{stem}{}", index / 5)
+    };
+    let kind = |index: usize| {
+        if index % 7 == 0 {
+            FileKind::Directory
+        } else {
+            FileKind::File
+        }
+    };
+    let mut generation = 0;
+    for _ in 0..200 {
+        let mut model: HashMap<usize, DirectoryEntry> = HashMap::new();
+        for index in 0..60 {
+            if random(2) == 0 {
+                model.insert(index, sized(&name(index), kind(index), 0));
+            }
+        }
+        let mut sorted = model.values().cloned().collect::<Vec<_>>();
+        sorted.sort_by(compare);
+        let mut snapshot = DirectoryEntrySnapshot::from(sorted);
+        snapshot.build_path_index();
+        for _ in 0..6 {
+            generation += 1;
+            let mut changes = HashMap::new();
+            for _ in 0..1 + random(5) {
+                let index = random(60);
+                let path = PathBuf::from(name(index));
+                if random(3) == 0 {
+                    changes.insert(path, None);
+                } else {
+                    changes.insert(path, Some(sized(&name(index), kind(index), generation)));
+                }
+            }
+            let before = snapshot.iter().cloned().collect::<Vec<_>>();
+            for (path, change) in &changes {
+                let index = (0..60)
+                    .find(|index| Path::new(&name(*index)) == path)
+                    .unwrap();
+                match change {
+                    Some(entry) => model.insert(index, entry.clone()),
+                    None => model.remove(&index),
+                };
+            }
+            let mut expected = model.values().cloned().collect::<Vec<_>>();
+            expected.sort_by(compare);
+
+            let edit = snapshot.apply_edit(changes.clone(), compare);
+
+            let shown = |entries: &[DirectoryEntry]| {
+                entries
+                    .iter()
+                    .map(|entry| (entry.path().to_path_buf(), entry.size()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(shown(&snapshot), shown(&expected));
+            for (position, entry) in snapshot.iter().enumerate() {
+                assert_eq!(snapshot.position(entry.path()), Some(position));
+            }
+            let Some(edit) = edit else {
+                assert_eq!(shown(&before), shown(&snapshot));
+                continue;
+            };
+            for (old_position, entry) in before.iter().enumerate() {
+                let expected_position = (!changes.contains_key(entry.path()))
+                    .then(|| snapshot.position(entry.path()))
+                    .flatten();
+                assert_eq!(edit.new_position(old_position), expected_position);
+            }
+        }
+    }
+}
+
+/// 整个目录重读后新旧列表的对应：同一路径的条目新旧位置对得上，没了的在 `removed`、新来的在
+/// `inserted`，其余的位置一律对不上（`None`）。
+#[test]
+fn replacing_maps_every_path_kept_across_a_reload() {
+    let old = DirectoryEntrySnapshot::from(
+        ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|name| entry(&format!("/dir/{name}")))
+            .collect::<Vec<_>>(),
+    );
+    let new = DirectoryEntrySnapshot::from(
+        ["0", "a", "c", "d", "x", "e"]
+            .iter()
+            .map(|name| entry(&format!("/dir/{name}")))
+            .collect::<Vec<_>>(),
+    );
+
+    let edit = new.replacing(&old);
+
+    let mapped = (0..old.len())
+        .map(|position| edit.new_position(position))
+        .collect::<Vec<_>>();
+    assert_eq!(mapped, [Some(1), None, Some(2), Some(3), Some(5)]);
+    let paths = |entries: &[DirectoryEntry]| {
+        entries
+            .iter()
+            .map(|entry| entry.path().display().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&edit.removed), ["/dir/b"]);
+    assert_eq!(paths(&edit.inserted), ["/dir/0", "/dir/x"]);
+    assert_eq!(
+        (edit.old_revision, edit.new_revision),
+        (old.revision(), new.revision())
+    );
 }

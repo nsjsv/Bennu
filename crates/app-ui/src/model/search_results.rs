@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use file_operations::{path_after_completed_migrations, CompletedPathMigration};
+use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 use file_search::{SearchHit, SearchQuery, SearchResultBatch};
 use tokio_util::sync::CancellationToken;
 
@@ -149,7 +149,7 @@ impl BrowserTab {
 
     /// 改名或移动后结果跟着走：条目路径、详情、选择、起点文件夹都换成新路径，名字高亮按
     /// 新名字重算。
-    pub(super) fn migrate_search_results(&mut self, migrations: &[CompletedPathMigration]) {
+    pub(super) fn migrate_search_results(&mut self, migrations: &CompletedPathMigrations) {
         let Some(search) = self.location.search_mut() else {
             return;
         };

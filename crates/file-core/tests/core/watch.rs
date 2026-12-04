@@ -87,9 +87,10 @@ async fn directory_watcher_folds_create_then_delete_to_nothing() {
 #[tokio::test]
 async fn directory_watcher_degrades_large_batches_to_rescan() {
     let dir = tempdir().unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(60)).unwrap();
+    // 一个防抖窗口里要放下超过门槛（1024）的变化：窗口放长些，写得慢的盘也能一窗写完。
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(800)).unwrap();
 
-    for index in 0..80 {
+    for index in 0..1100 {
         fs::write(dir.path().join(format!("bulk-{index}")), b"x").unwrap();
     }
 

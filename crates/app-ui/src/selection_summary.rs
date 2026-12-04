@@ -2,7 +2,9 @@ use std::path::Path;
 
 use file_core::{DirectoryEntry, FileKind};
 
-use crate::model::{SelectedItem, SelectedPaths, SelectionChange, SelectionMark};
+use crate::model::{
+    SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark,
+};
 
 /// 窗格底部选中统计:文件夹只计数量,大小只累加非文件夹条目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,75 +28,6 @@ pub(crate) struct PaneStatusStripEntry {
     pub(crate) selection: Option<PaneSelectionSummary>,
     pub(crate) visible_files_total_size_bytes: Option<u64>,
     pub(crate) hidden_entry_count: Option<usize>,
-}
-
-/// 状态栏的当前目录统计。由显示着的条目求和，与列表的大小列、选中统计用同一份文件信息；原来
-/// 另起一遍读目录、逐个 stat，结果算完就扔，目录里有一个文件变化就整遍重来（10 万个文件一次约 1 秒）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DirectoryFileTotals {
-    /// 可见文件（不含文件夹）的总大小；有文件的大小还没补上时为 `None`（显示 "-"）。
-    pub(crate) visible_files_bytes: Option<u64>,
-    pub(crate) hidden_entries: usize,
-}
-
-/// 窗格上次算的统计和它依据的输入：条目快照版本号、显不显示隐藏文件、扫描时见到的隐藏条目数；
-/// 还没补齐时另加文件信息版本号（补齐之后格子不会再变，只看快照）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DirectoryTotalsKey {
-    pub(crate) entries_revision: u64,
-    pub(crate) show_hidden: bool,
-    pub(crate) hidden_entries_seen: usize,
-    pub(crate) entry_metadata_revision: u64,
-}
-
-pub(crate) type DirectoryTotalsCache =
-    std::cell::RefCell<Option<(DirectoryTotalsKey, DirectoryFileTotals)>>;
-
-/// 输入没变就是上次那份，否则在 `entries` 上重算一遍（只读内存，不碰磁盘）。
-pub(crate) fn directory_file_totals<'a>(
-    cache: &DirectoryTotalsCache,
-    key: DirectoryTotalsKey,
-    entries: impl IntoIterator<Item = &'a DirectoryEntry>,
-) -> DirectoryFileTotals {
-    let mut cached = cache.borrow_mut();
-    if let Some((cached_key, totals)) = *cached {
-        let same_listing = (
-            cached_key.entries_revision,
-            cached_key.show_hidden,
-            cached_key.hidden_entries_seen,
-        ) == (
-            key.entries_revision,
-            key.show_hidden,
-            key.hidden_entries_seen,
-        );
-        if same_listing
-            && (totals.visible_files_bytes.is_some()
-                || cached_key.entry_metadata_revision == key.entry_metadata_revision)
-        {
-            return totals;
-        }
-    }
-    let mut visible_files_bytes = Some(0u64);
-    let mut hidden_listed = 0;
-    for entry in entries {
-        hidden_listed += usize::from(entry.is_hidden());
-        if entry.kind() != FileKind::Directory {
-            visible_files_bytes = visible_files_bytes
-                .zip(entry.size_if_resolved())
-                .map(|(total, size)| total.saturating_add(size));
-        }
-    }
-    let totals = DirectoryFileTotals {
-        visible_files_bytes,
-        // 不显示隐藏文件时它们不在条目里，用扫描时见到的数。
-        hidden_entries: if key.show_hidden {
-            hidden_listed
-        } else {
-            key.hidden_entries_seen
-        },
-    };
-    *cached = Some((key, totals));
-    totals
 }
 
 /// 窗格上次算的选中统计依据的条目：选中项去哪里找条目（`selection_lookup_fingerprint`），和还有
@@ -184,6 +117,51 @@ pub(crate) fn selection_summary<'a>(
         sizes_known,
     });
     summary
+}
+
+/// 上次的选中统计是不是最新的：依据的就是 `key` 这些条目，选中流水也数到了最后一笔。列表编辑前问它，
+/// 是的话编辑后可以只加减碰到的选中项（`follow_summary_edit`）。
+pub(crate) fn summary_is_current(
+    cache: &SelectionSummaryCache,
+    key: SelectionSummaryKey,
+    selection: &SelectedPaths,
+) -> bool {
+    cache.borrow().as_ref().is_some_and(|state| {
+        state.key.lookup == key.lookup
+            && (state.sizes_known
+                || state.key.entry_metadata_revision == key.entry_metadata_revision)
+            && selection
+                .changes_since(state.mark)
+                .is_some_and(<[SelectionChange]>::is_empty)
+    })
+}
+
+/// 列表编辑之后（编辑前统计是最新的）：按碰到的选中项加减，依据换成编辑后的条目 `lookup`、流水记到
+/// `mark`，不再整份重数。
+pub(crate) fn follow_summary_edit(
+    cache: &SelectionSummaryCache,
+    lookup: u64,
+    effects: &[SelectionEditEffect],
+    mark: SelectionMark,
+) {
+    let mut cached = cache.borrow_mut();
+    let Some(state) = cached.as_mut() else {
+        return;
+    };
+    for effect in effects {
+        for gone in &effect.dropped {
+            uncount_entry(&mut state.summary, gone);
+        }
+        for (old, new) in &effect.swapped {
+            uncount_entry(&mut state.summary, old);
+            state.sizes_known &= count_entry(&mut state.summary, new);
+        }
+        for found in &effect.gained {
+            state.sizes_known &= count_entry(&mut state.summary, found);
+        }
+    }
+    state.key.lookup = lookup;
+    state.mark = mark;
 }
 
 /// 把一个条目算进统计（文件夹只计数量，大小只累加非文件夹；还没补上的大小算 0）。返回它的大小是不是知道了。

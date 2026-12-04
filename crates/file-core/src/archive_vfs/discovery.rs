@@ -7,7 +7,6 @@
 //! discovery hint 批次（合同允许丢弃任意批次）。
 
 use std::path::Path;
-use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
@@ -65,10 +64,8 @@ pub(crate) async fn discover_archive_directory(
         ));
     }
 
-    let order = Arc::new(sort_discovered_entry_indices(&entries, &options));
-    let entries = Arc::new(entries);
-    let metadata_resolver =
-        DirectoryMetadataResolver::new(virtual_directory.to_path_buf(), Arc::clone(&entries));
+    let order = sort_discovered_entry_indices(&entries, &options);
+    let metadata_resolver = DirectoryMetadataResolver::new(virtual_directory.to_path_buf());
 
     Ok(DirectoryDiscovery {
         path: virtual_directory.to_path_buf(),

@@ -68,7 +68,9 @@ pub enum DirectoryMetadataRequirement {
 pub struct DirectoryMetadataRequest {
     pub request_generation: u64,
     pub requirement: DirectoryMetadataRequirement,
-    pub targets: Vec<usize>,
+    /// 要补的条目。补上的信息写进它们共享的记录，指向同一记录的句柄都看得到；请求不按下标找条目，
+    /// 列表在请求发出后增删也补得对。
+    pub targets: Vec<DirectoryEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +78,8 @@ pub struct DirectoryMetadataResolution {
     pub request_generation: u64,
     pub requirement: DirectoryMetadataRequirement,
     pub requested_targets: usize,
-    pub resolved_indices: Vec<usize>,
+    /// 去掉重复之后补了几个条目。
+    pub resolved_targets: usize,
     pub warnings: Vec<ScanWarning>,
     pub filesystem_calls: usize,
     pub user_name_lookups: usize,
@@ -92,21 +95,29 @@ struct DirectoryMetadataCounters {
     identity_worker_runs: AtomicUsize,
 }
 
+/// 一个目录的补信息能力：只记目录和属主、属组名缓存，不握条目（条目由请求带来）。
 #[derive(Debug, Clone)]
 pub struct DirectoryMetadataResolver {
     path: PathBuf,
-    entries: Arc<Vec<DiscoveredDirectoryEntry>>,
     user_names: Arc<Mutex<HashMap<u32, String>>>,
     group_names: Arc<Mutex<HashMap<u32, String>>>,
 }
 
 impl DirectoryMetadataResolver {
-    pub(crate) fn new(path: PathBuf, entries: Arc<Vec<DiscoveredDirectoryEntry>>) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            entries,
             user_names: Arc::new(Mutex::new(HashMap::new())),
             group_names: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+/// 界面条目背后的那份记录（移动、改名完成时从显示着的条目造新条目）。
+impl From<&DirectoryEntry> for DiscoveredDirectoryEntry {
+    fn from(entry: &DirectoryEntry) -> Self {
+        Self {
+            inner: Arc::clone(entry.record()),
         }
     }
 }
@@ -233,7 +244,10 @@ impl DiscoveredDirectoryEntry {
             identity_names,
         );
         // 包里的条目没有扩展属性可读。
-        record.attributes.set(None).expect("new attributes cell must be empty");
+        record
+            .attributes
+            .set(None)
+            .expect("new attributes cell must be empty");
         Self {
             inner: Arc::new(record),
         }
@@ -245,6 +259,10 @@ impl DiscoveredDirectoryEntry {
         Self {
             inner: Arc::new(self.inner.renamed_to(path, name)),
         }
+    }
+
+    pub(crate) fn record(&self) -> &Arc<EntryRecord> {
+        &self.inner
     }
 
     pub fn path(&self) -> &Path {
@@ -310,17 +328,12 @@ pub async fn resolve_directory_metadata(
         targets,
     } = request;
     let requested_targets = targets.len();
-    let targets = targets.into_iter().collect::<BTreeSet<_>>();
-    if let Some(invalid_index) = targets
+    let mut targets = targets
         .iter()
-        .copied()
-        .find(|index| *index >= resolver.entries.len())
-    {
-        return Err(FileError::InvalidInput {
-            path: resolver.path.clone(),
-            message: format!("directory metadata target index is out of range: {invalid_index}"),
-        });
-    }
+        .map(|entry| Arc::clone(entry.record()))
+        .collect::<Vec<_>>();
+    targets.sort_unstable_by_key(Arc::as_ptr);
+    targets.dedup_by(|left, right| Arc::ptr_eq(left, right));
     let counters = Arc::new(DirectoryMetadataCounters::default());
     match requirement {
         DirectoryMetadataRequirement::Filesystem => {
@@ -334,25 +347,21 @@ pub async fn resolve_directory_metadata(
                 .await?;
         }
     }
-    let resolved_indices = targets.iter().copied().collect::<Vec<_>>();
     let warnings = targets
         .iter()
-        .filter_map(|index| {
-            let entry = &resolver.entries[*index];
-            match entry.filesystem_metadata() {
-                DirectoryMetadataState::Unavailable(unavailable) => Some(ScanWarning {
-                    path: entry.path().to_path_buf(),
-                    message: unavailable.message().to_owned(),
-                }),
-                DirectoryMetadataState::Pending | DirectoryMetadataState::Complete(_) => None,
-            }
+        .filter_map(|record| match record.filesystem_metadata() {
+            DirectoryMetadataState::Unavailable(unavailable) => Some(ScanWarning {
+                path: record.path().to_path_buf(),
+                message: unavailable.message().to_owned(),
+            }),
+            DirectoryMetadataState::Pending | DirectoryMetadataState::Complete(_) => None,
         })
         .collect();
     Ok(DirectoryMetadataResolution {
         request_generation,
         requirement,
         requested_targets,
-        resolved_indices,
+        resolved_targets: targets.len(),
         warnings,
         filesystem_calls: counters.filesystem_calls.load(Ordering::Relaxed),
         user_name_lookups: counters.user_name_lookups.load(Ordering::Relaxed),
@@ -370,14 +379,14 @@ impl DirectoryMetadataResolver {
     /// 要补全目录，这条路径必须便宜。已经补上或正在由别的请求补的条目跳过。
     async fn resolve_filesystem_metadata_in_bulk(
         &self,
-        targets: &BTreeSet<usize>,
+        targets: &[Arc<EntryRecord>],
         cancellation: &CancellationToken,
         counters: &Arc<DirectoryMetadataCounters>,
     ) -> Result<(), FileError> {
         let pending = targets
             .iter()
-            .map(|index| self.entries[*index].clone())
-            .filter(|entry| !entry.inner.filesystem_metadata.initialized())
+            .filter(|record| !record.filesystem_metadata.initialized())
+            .cloned()
             .collect::<Vec<_>>();
         if pending.is_empty() {
             return Ok(());
@@ -402,9 +411,8 @@ impl DirectoryMetadataResolver {
                             counters.filesystem_calls.fetch_add(1, Ordering::Relaxed);
                             // 别的请求正在补这一条时 set 失败，留给它。
                             let _ = entry
-                                .inner
                                 .filesystem_metadata
-                                .set(read_filesystem_metadata(entry.path(), entry.is_symlink()));
+                                .set(read_filesystem_metadata(entry.path(), entry.is_symlink));
                         }
                     });
                 }
@@ -423,7 +431,7 @@ impl DirectoryMetadataResolver {
 
     async fn resolve_identity_names(
         &self,
-        targets: &BTreeSet<usize>,
+        targets: &[Arc<EntryRecord>],
         cancellation: &CancellationToken,
         counters: Arc<DirectoryMetadataCounters>,
     ) -> Result<(), FileError> {
@@ -432,8 +440,7 @@ impl DirectoryMetadataResolver {
 
         let mut user_ids = BTreeSet::new();
         let mut group_ids = BTreeSet::new();
-        for index in targets {
-            let entry = &self.entries[*index];
+        for entry in targets {
             if !matches!(entry.identity_names(), DirectoryMetadataState::Pending) {
                 continue;
             }
@@ -444,7 +451,6 @@ impl DirectoryMetadataResolver {
                 }
                 DirectoryMetadataState::Unavailable(unavailable) => {
                     let _ = entry
-                        .inner
                         .identity_names
                         .set(Err(DirectoryMetadataUnavailable::new(
                             unavailable.message().to_owned(),
@@ -495,8 +501,7 @@ impl DirectoryMetadataResolver {
         if cancellation.is_cancelled() {
             return Err(FileError::Cancelled);
         }
-        for index in targets {
-            let entry = &self.entries[*index];
+        for entry in targets {
             if !matches!(entry.identity_names(), DirectoryMetadataState::Pending) {
                 continue;
             }
@@ -504,7 +509,6 @@ impl DirectoryMetadataResolver {
                 continue;
             };
             let _ = entry
-                .inner
                 .identity_names
                 .set(Ok(self.identity_names_from_cache(metadata)));
         }

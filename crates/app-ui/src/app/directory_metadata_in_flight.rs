@@ -5,13 +5,30 @@
 
 use std::collections::HashMap;
 
-use file_core::DirectoryMetadataRequirement;
+use file_core::{DirectoryEntry, DirectoryMetadataRequirement};
 
-use crate::model::{BrowserPaneId, DirectoryMetadataLoadContext, SelectionMark};
+use crate::commands::ListingScope;
+
+use crate::model::{
+    BrowserPaneId, DirectoryMetadataLoadContext, DirectoryMetadataLoadRequest, SelectionMark,
+};
 
 #[derive(Debug, Default)]
 pub(super) struct DirectoryMetadataInFlight {
     targets: HashMap<(DirectoryMetadataLoadContext, DirectoryMetadataRequirement), IndexBits>,
+    /// 整份列表一起要的请求（状态栏合计要全部大小、按大小排序要全部条目）：只记请求代号，不给每个
+    /// 条目置位；要哪些条目在后台挑。同一列表、同一类信息同时只有一个。
+    whole_listings: HashMap<
+        (
+            DirectoryMetadataLoadContext,
+            DirectoryMetadataRequirement,
+            ListingScope,
+        ),
+        u64,
+    >,
+    /// 在补的选中批（列表, 请求代号）。不去重：每批只有新选上的，前一批还在补时下一批照发，后台只挑
+    /// 还缺信息的；去重就得把没发的攒着，每次再看一遍。
+    chosen: Vec<(DirectoryMetadataLoadContext, u64)>,
     /// 每个窗格上次发出选中项需求时依据的条目（`selection_lookup_fingerprint`）和处理到选中流水的
     /// 哪一笔。悬停、滚动、选择都会走到选中项的需求：条目没变时只看之后新加进来的选中项。
     selected_demands: HashMap<BrowserPaneId, (u64, SelectionMark)>,
@@ -23,13 +40,17 @@ impl DirectoryMetadataInFlight {
         &mut self,
         context: &DirectoryMetadataLoadContext,
         requirement: DirectoryMetadataRequirement,
-        indices: impl IntoIterator<Item = usize>,
-    ) -> Vec<usize> {
+        entries: impl IntoIterator<Item = DirectoryEntry>,
+    ) -> Vec<DirectoryEntry> {
         let key = (context.clone(), requirement);
         let in_flight = self.targets.entry(key.clone()).or_default();
-        let started = indices
+        let started = entries
             .into_iter()
-            .filter(|index| in_flight.insert(*index))
+            .filter(|entry| {
+                entry
+                    .discovery_index()
+                    .is_some_and(|index| in_flight.insert(index))
+            })
             .collect();
         if in_flight.is_empty() {
             self.targets.remove(&key);
@@ -37,13 +58,65 @@ impl DirectoryMetadataInFlight {
         started
     }
 
-    pub(super) fn finish(
+    /// 记下整份列表一起要的请求；这一份已经在补时返回 false。
+    pub(super) fn start_whole_listing(
         &mut self,
         context: &DirectoryMetadataLoadContext,
         requirement: DirectoryMetadataRequirement,
-        indices: &[usize],
+        request_generation: u64,
+        scope: ListingScope,
+    ) -> bool {
+        let key = (context.clone(), requirement, scope);
+        if self.whole_listings.contains_key(&key) {
+            return false;
+        }
+        self.whole_listings.insert(key, request_generation);
+        true
+    }
+
+    /// 记下一批选中项的请求。
+    pub(super) fn start_chosen(
+        &mut self,
+        context: &DirectoryMetadataLoadContext,
+        request_generation: u64,
     ) {
-        let key = (context.clone(), requirement);
+        self.chosen.push((context.clone(), request_generation));
+    }
+
+    /// 在补选中批的列表。
+    #[cfg(test)]
+    pub(super) fn chosen(&self) -> impl Iterator<Item = &DirectoryMetadataLoadContext> {
+        self.chosen.iter().map(|(context, _)| context)
+    }
+
+    /// 在补的整份列表请求：（列表, 哪类信息, 要哪些条目）。
+    #[cfg(test)]
+    pub(super) fn whole_listings(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &DirectoryMetadataLoadContext,
+            DirectoryMetadataRequirement,
+            ListingScope,
+        ),
+    > {
+        self.whole_listings
+            .keys()
+            .map(|(context, requirement, scope)| (context, *requirement, *scope))
+    }
+
+    pub(super) fn finish(&mut self, request: &DirectoryMetadataLoadRequest) {
+        self.chosen.retain(|(context, generation)| {
+            !(*context == request.context && *generation == request.request_generation)
+        });
+        self.whole_listings
+            .retain(|(context, requirement, _), generation| {
+                !(*context == request.context
+                    && *requirement == request.requirement
+                    && *generation == request.request_generation)
+            });
+        let key = (request.context.clone(), request.requirement);
+        let indices = &request.targets;
         let Some(in_flight) = self.targets.get_mut(&key) else {
             return;
         };
@@ -58,11 +131,17 @@ impl DirectoryMetadataInFlight {
     pub(super) fn forget_pane(&mut self, pane_id: BrowserPaneId) {
         self.targets
             .retain(|(context, _), _| context.pane_id() != pane_id);
+        self.whole_listings
+            .retain(|(context, _, _), _| context.pane_id() != pane_id);
+        self.chosen
+            .retain(|(context, _)| context.pane_id() != pane_id);
         self.selected_demands.remove(&pane_id);
     }
 
     pub(super) fn clear(&mut self) {
         self.targets.clear();
+        self.whole_listings.clear();
+        self.chosen.clear();
         self.selected_demands.clear();
     }
 
@@ -92,7 +171,7 @@ impl DirectoryMetadataInFlight {
 
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
-        self.targets.is_empty()
+        self.targets.is_empty() && self.whole_listings.is_empty() && self.chosen.is_empty()
     }
 
     #[cfg(test)]

@@ -1,28 +1,27 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 
-use file_core::{
-    discovered_sort_is_ready, sort_discovered_entry_indices, DirectoryDiscovery,
-    DirectoryMetadataRequirement, DirectoryMetadataResolution, DirectoryMetadataState,
-};
+use file_core::{DirectoryEntry, DirectoryMetadataRequirement, DirectoryMetadataResolution};
 use iced::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::commands::load_directory_metadata_command;
+use crate::commands::{load_directory_metadata_command, ListingScope, MetadataTargets};
 use crate::model::{
     BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, DirectoryMetadataLoadContext,
     DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, ExpandedDirectory,
-    ExpandedDirectoryStatus, ListColumnKind, Message, SelectionChange,
+    ExpandedDirectoryStatus, ListColumnKind, ListingSource, Message, SelectionChange,
 };
 use crate::thumbnail_cache::ColumnViewport;
 
 struct DirectoryMetadataDemandSource {
     context: DirectoryMetadataLoadContext,
-    discovery: DirectoryDiscovery,
+    source: ListingSource,
+    entries: DirectoryEntrySnapshot,
+    /// 按要求的顺序（大小、时间）排好了：文件信息都齐了，不用再整份要。
+    order_ready: bool,
     cancellation: tokio_util::sync::CancellationToken,
-    targets: Vec<usize>,
+    targets: Vec<DirectoryEntry>,
 }
 
 impl FileBrowser {
@@ -50,6 +49,9 @@ impl FileBrowser {
     /// 大小,而可见范围 demand 只覆盖视口内且相关列可见的行。选中的文件
     /// 一律纳入,覆盖三种视图:直接条目走 Root,列表/多栏/图标的展开子
     /// 条目走 Expanded。是否真的发起由 in-flight 去重决定,重复调度安全。
+    ///
+    /// 按下标选的一批（全选、Shift 范围、框选，在某份列表里）整批交给后台挑出还缺信息的，界面线程只
+    /// 记下标，不逐个复制条目、不逐个看：重读目录后全选的 10 万项要全部重新补。按路径记的逐个找。
     fn schedule_selected_directory_metadata(&mut self, pane_id: BrowserPaneId) -> Task<Message> {
         // 元数据按目录的扫描结果补齐；回收站条目来自回收站列表，没有可补的。
         let Some((pane, current_directory)) = self
@@ -66,9 +68,7 @@ impl FileBrowser {
             .selected_demand(pane_id)
             .filter(|(previous_lookup, _)| *previous_lookup == lookup)
             .and_then(|(_, previous_mark)| pane.selected_paths.changes_since(previous_mark));
-        // 整段选在这个窗格根层快照里的项直接拿条目的扫描下标；其余按路径找。
-        let root_revision = pane.entries.revision();
-        let mut root_targets = Vec::new();
+        let mut batches: Vec<(&DirectoryEntrySnapshot, Vec<u32>)> = Vec::new();
         let mut selected: Vec<&Path> = Vec::new();
         match added {
             Some(changes) => {
@@ -76,13 +76,7 @@ impl FileBrowser {
                     match change {
                         SelectionChange::Added(path) => selected.push(path),
                         SelectionChange::AddedIndices { entries, indices } => {
-                            take_selected_indices(
-                                root_revision,
-                                entries,
-                                indices.iter().map(|index| *index as usize),
-                                &mut root_targets,
-                                &mut selected,
-                            )
+                            batches.push((entries, indices.clone()));
                         }
                         SelectionChange::Removed(_) | SelectionChange::RemovedIndices { .. } => {}
                     }
@@ -90,13 +84,7 @@ impl FileBrowser {
             }
             None => {
                 for (entries, indices) in pane.selected_paths.listing_indices() {
-                    take_selected_indices(
-                        root_revision,
-                        entries,
-                        indices,
-                        &mut root_targets,
-                        &mut selected,
-                    );
+                    batches.push((entries, indices.map(|index| index as u32).collect()));
                 }
                 selected.extend(pane.selected_paths.loose_paths());
             }
@@ -105,96 +93,125 @@ impl FileBrowser {
             .pane_by_id(pane_id)
             .map(|pane| pane.directory_load_generation)
             .unwrap_or_default();
-        let root_context = DirectoryMetadataLoadContext::Root {
-            pane_id,
-            path: current_directory.to_path_buf(),
-            collection_generation: root_generation,
-        };
+        let root_owner = pane.listing_source.map(|source| MetadataOwner {
+            context: DirectoryMetadataLoadContext::Root {
+                pane_id,
+                path: current_directory.to_path_buf(),
+                collection_generation: root_generation,
+            },
+            source: source.clone(),
+            cancellation: self.directory_load_cancel_for_pane(pane_id),
+        });
         let icon_expansion = self.pane_icon_expansion(pane_id, Some(current_directory));
-
-        // 按选中路径去找条目（开销只与选中个数有关）：直接条目走 Root；其余在父目录展开的
-        // 那一份里——列表/多栏展开的、图标交互展开的，各自走 Expanded。
-        let mut expanded_targets: Vec<(&Path, &ExpandedDirectory, Vec<usize>)> = Vec::new();
-        for path in selected {
-            if let Some(entry) = pane.entries.find(path) {
-                root_targets.extend(entry.discovery_index());
-                continue;
+        // 一份列表归谁补：根层的走 Root；列表/多栏展开的、图标交互展开的走 Expanded。
+        let owner_of = |entries: &DirectoryEntrySnapshot| -> Option<MetadataOwner> {
+            if entries.revision() == pane.entries.revision() {
+                return root_owner.clone();
             }
-            let Some(directory) = path.parent() else {
-                continue;
-            };
+            let directory = entries.directory()?;
             let listed = pane.expanded_directories.get(directory);
             let icon_listed = icon_expansion
                 .and_then(|expansion| expansion.directory(directory))
                 .map(|expanded| &expanded.contents);
-            for expanded in listed.into_iter().chain(icon_listed) {
-                let Some(index) = expanded
-                    .entries
-                    .find(path)
-                    .and_then(|entry| entry.discovery_index())
-                else {
-                    continue;
-                };
-                match expanded_targets
-                    .iter_mut()
-                    .find(|(_, known, _)| std::ptr::eq(*known, expanded))
-                {
-                    Some((_, _, targets)) => targets.push(index),
-                    None => expanded_targets.push((directory, expanded, vec![index])),
-                }
-            }
-        }
+            listed
+                .into_iter()
+                .chain(icon_listed)
+                .find(|expanded| {
+                    expanded.entries.revision() == entries.revision()
+                        && matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
+                })
+                .and_then(|expanded| expanded_owner(pane_id, directory, expanded))
+        };
 
-        // (context, discovery, cancellation, targets):一次性收集后统一调度
-        let mut groups: Vec<(
-            DirectoryMetadataLoadContext,
-            DirectoryDiscovery,
-            tokio_util::sync::CancellationToken,
-            Vec<usize>,
-        )> = Vec::new();
-        if let Some(discovery) = pane
-            .directory_discovery
-            .filter(|_| !root_targets.is_empty())
-        {
-            groups.push((
-                root_context,
-                discovery.clone(),
-                self.directory_load_cancel_for_pane(pane_id),
-                root_targets,
-            ));
-        }
-        for (directory, expanded, targets) in expanded_targets {
-            if !matches!(expanded.status, ExpandedDirectoryStatus::Loaded) {
-                continue;
+        let mut chosen = Vec::new();
+        for (entries, indices) in batches {
+            match owner_of(entries) {
+                Some(owner) => chosen.push((owner, entries.clone(), indices)),
+                // 指着已经换掉的旧列表：按路径到现在的列表里找。
+                None => selected.extend(
+                    indices
+                        .iter()
+                        .filter_map(|index| entries.get(*index as usize))
+                        .map(DirectoryEntry::path),
+                ),
             }
-            let Some(discovery) = expanded.directory_discovery.clone() else {
+        }
+        // 按路径记的逐个找（开销只与这些个数有关）。
+        let mut by_path: Vec<(MetadataOwner, Vec<DirectoryEntry>)> = Vec::new();
+        for path in selected {
+            let Some(directory) = path.parent() else {
                 continue;
             };
-            groups.push((
-                DirectoryMetadataLoadContext::Expanded {
-                    pane_id,
-                    path: directory.to_path_buf(),
-                    load_generation: expanded.load_generation,
-                },
-                discovery,
-                expanded.load_cancel.clone().unwrap_or_default(),
-                targets,
-            ));
+            let found = pane
+                .entries
+                .find(path)
+                .and_then(|entry| Some((root_owner.clone()?, entry.clone())))
+                .or_else(|| {
+                    let listed = pane.expanded_directories.get(directory);
+                    let icon_listed = icon_expansion
+                        .and_then(|expansion| expansion.directory(directory))
+                        .map(|expanded| &expanded.contents);
+                    listed.into_iter().chain(icon_listed).find_map(|expanded| {
+                        if !matches!(expanded.status, ExpandedDirectoryStatus::Loaded) {
+                            return None;
+                        }
+                        let entry = expanded.entries.find(path)?.clone();
+                        Some((expanded_owner(pane_id, directory, expanded)?, entry))
+                    })
+                });
+            let Some((owner, entry)) = found else {
+                continue;
+            };
+            match by_path
+                .iter_mut()
+                .find(|(known, _)| known.context == owner.context)
+            {
+                Some((_, targets)) => targets.push(entry),
+                None => by_path.push((owner, vec![entry])),
+            }
         }
 
-        self.directory_metadata_in_flight
-            .note_selected_demand(pane_id, lookup, mark);
-        let mut tasks = Vec::new();
-        for (context, discovery, cancellation, targets) in groups {
+        let mut tasks = chosen
+            .into_iter()
+            .map(|(owner, entries, indices)| self.schedule_chosen_metadata(owner, entries, indices))
+            .collect::<Vec<_>>();
+        for (owner, targets) in by_path {
             tasks.push(self.schedule_directory_metadata_requirement(
-                context,
-                &discovery,
-                cancellation,
+                owner.context,
+                &owner.source,
+                owner.cancellation,
                 DirectoryMetadataRequirement::Filesystem,
                 targets,
             ));
         }
+        self.directory_metadata_in_flight
+            .note_selected_demand(pane_id, lookup, mark);
         Task::batch(tasks)
+    }
+
+    /// 一份列表里选中的一批下标：后台挑出还缺文件信息的去补。
+    fn schedule_chosen_metadata(
+        &mut self,
+        owner: MetadataOwner,
+        entries: DirectoryEntrySnapshot,
+        indices: Vec<u32>,
+    ) -> Task<Message> {
+        let requirement = DirectoryMetadataRequirement::Filesystem;
+        let request_generation = self.next_directory_metadata_request_generation;
+        self.next_directory_metadata_request_generation = request_generation.wrapping_add(1);
+        self.directory_metadata_in_flight
+            .start_chosen(&owner.context, request_generation);
+        load_directory_metadata_command(
+            DirectoryMetadataLoadRequest {
+                context: owner.context,
+                request_generation,
+                requirement,
+                targets: Vec::new(),
+            },
+            MetadataTargets::Chosen { entries, indices },
+            owner.source.resolver().clone(),
+            owner.cancellation,
+        )
     }
 
     /// 所有窗格选中条目的大小需求。选中集合变化的转换调用；重复调度由
@@ -236,8 +253,8 @@ impl FileBrowser {
             if pane.view_mode != BrowserViewMode::List {
                 return Task::none();
             }
-            let (Some(current_directory), Some(root_discovery)) =
-                (pane.current_directory(), pane.directory_discovery.cloned())
+            let (Some(current_directory), Some(root_source)) =
+                (pane.current_directory(), pane.listing_source.cloned())
             else {
                 return Task::none();
             };
@@ -250,7 +267,11 @@ impl FileBrowser {
                 root_context.clone(),
                 DirectoryMetadataDemandSource {
                     context: root_context.clone(),
-                    discovery: root_discovery,
+                    source: root_source,
+                    entries: pane.entries.clone(),
+                    order_ready: self
+                        .pane_by_id(pane_id)
+                        .is_some_and(|pane| pane.tab().directory_order_phase.is_ready()),
                     cancellation: root_cancellation,
                     targets: Vec::new(),
                 },
@@ -275,9 +296,9 @@ impl FileBrowser {
                     ))
                 });
             for (_, visible) in layout.entries_in(pane, range.start..range.end) {
-                let Some(index) = visible.entry.discovery_index() else {
+                if visible.entry.discovery_index().is_none() {
                     continue;
-                };
+                }
                 let context = if visible.entry.path().parent() == Some(current_directory) {
                     root_context.clone()
                 } else {
@@ -289,7 +310,7 @@ impl FileBrowser {
                     }) else {
                         continue;
                     };
-                    let Some(discovery) = expanded.directory_discovery.clone() else {
+                    let Some(source) = expanded.listing_source.clone() else {
                         continue;
                     };
                     let context = DirectoryMetadataLoadContext::Expanded {
@@ -300,7 +321,9 @@ impl FileBrowser {
                     sources.entry(context.clone()).or_insert_with(|| {
                         DirectoryMetadataDemandSource {
                             context: context.clone(),
-                            discovery,
+                            source,
+                            entries: expanded.entries.clone(),
+                            order_ready: expanded.directory_order_phase.is_ready(),
                             cancellation: expanded.load_cancel.clone().unwrap_or_default(),
                             targets: Vec::new(),
                         }
@@ -308,7 +331,7 @@ impl FileBrowser {
                     context
                 };
                 if let Some(source) = sources.get_mut(&context) {
-                    source.targets.push(index);
+                    source.targets.push(visible.entry.clone());
                 }
             }
             sources.into_values().collect::<Vec<_>>()
@@ -336,16 +359,23 @@ impl FileBrowser {
         let sort_requires_filesystem = self.options.sort_field.needs_filesystem_metadata();
         let mut tasks = Vec::new();
         for source in sources {
-            let filesystem_targets = if sort_requires_filesystem {
-                (0..source.discovery.entries.len()).collect()
-            } else if filesystem_is_visible {
+            if sort_requires_filesystem && !source.order_ready {
+                tasks.push(self.schedule_whole_listing_metadata(
+                    source.context.clone(),
+                    &source.source,
+                    source.cancellation.clone(),
+                    source.entries.clone(),
+                    ListingScope::Everything,
+                ));
+            }
+            let filesystem_targets = if filesystem_is_visible {
                 source.targets.clone()
             } else {
                 Vec::new()
             };
             tasks.push(self.schedule_directory_metadata_requirement(
                 source.context.clone(),
-                &source.discovery,
+                &source.source,
                 source.cancellation.clone(),
                 DirectoryMetadataRequirement::Filesystem,
                 filesystem_targets,
@@ -353,7 +383,7 @@ impl FileBrowser {
             if identity_names_are_visible {
                 tasks.push(self.schedule_directory_metadata_requirement(
                     source.context,
-                    &source.discovery,
+                    &source.source,
                     source.cancellation,
                     DirectoryMetadataRequirement::IdentityNames,
                     source.targets,
@@ -373,7 +403,7 @@ impl FileBrowser {
             .values_mut()
             .filter(|expanded| {
                 matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
-                    && expanded.directory_discovery.is_some()
+                    && expanded.listing_source.is_some()
             })
         {
             if expanded.load_cancel.is_none() {
@@ -385,24 +415,14 @@ impl FileBrowser {
     pub(super) fn schedule_directory_metadata_requirement(
         &mut self,
         context: DirectoryMetadataLoadContext,
-        discovery: &DirectoryDiscovery,
+        source: &ListingSource,
         cancellation: tokio_util::sync::CancellationToken,
         requirement: DirectoryMetadataRequirement,
-        targets: impl IntoIterator<Item = usize>,
+        targets: impl IntoIterator<Item = DirectoryEntry>,
     ) -> Task<Message> {
-        let pending = targets.into_iter().filter(|index| {
-            discovery
-                .entries
-                .get(*index)
-                .is_some_and(|entry| match requirement {
-                    DirectoryMetadataRequirement::Filesystem => {
-                        matches!(entry.filesystem_metadata(), DirectoryMetadataState::Pending)
-                    }
-                    DirectoryMetadataRequirement::IdentityNames => {
-                        matches!(entry.identity_names(), DirectoryMetadataState::Pending)
-                    }
-                })
-        });
+        let pending = targets
+            .into_iter()
+            .filter(|entry| entry.awaits_metadata(requirement));
         let targets = self
             .directory_metadata_in_flight
             .start(&context, requirement, pending);
@@ -421,9 +441,51 @@ impl FileBrowser {
                 context,
                 request_generation,
                 requirement,
-                targets,
+                targets: targets
+                    .iter()
+                    .filter_map(DirectoryEntry::discovery_index)
+                    .collect(),
             },
-            discovery.metadata_resolver.clone(),
+            MetadataTargets::Entries(targets),
+            source.resolver().clone(),
+            cancellation,
+        )
+    }
+
+    /// 整份列表一起要（状态栏合计要全部文件大小、按大小排序要全部条目）：界面线程只记"这份在补"，
+    /// 还缺哪些条目在后台挑。原来在界面线程把全部条目过一遍、逐个复制句柄、逐个记进在补的位图，
+    /// 10 万项读完时要几毫秒，大小没补齐之前每次滚动都再过一遍。
+    pub(super) fn schedule_whole_listing_metadata(
+        &mut self,
+        context: DirectoryMetadataLoadContext,
+        source: &ListingSource,
+        cancellation: tokio_util::sync::CancellationToken,
+        entries: DirectoryEntrySnapshot,
+        scope: ListingScope,
+    ) -> Task<Message> {
+        let requirement = DirectoryMetadataRequirement::Filesystem;
+        let request_generation = self.next_directory_metadata_request_generation;
+        if !self.directory_metadata_in_flight.start_whole_listing(
+            &context,
+            requirement,
+            request_generation,
+            scope,
+        ) {
+            return Task::none();
+        }
+        self.next_directory_metadata_request_generation = request_generation.wrapping_add(1);
+        if self.options.sort_field.needs_filesystem_metadata() {
+            self.set_directory_order_waiting(&context, request_generation);
+        }
+        load_directory_metadata_command(
+            DirectoryMetadataLoadRequest {
+                context,
+                request_generation,
+                requirement,
+                targets: Vec::new(),
+            },
+            MetadataTargets::WholeListing { entries, scope },
+            source.resolver().clone(),
             cancellation,
         )
     }
@@ -460,11 +522,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         // 过期的请求也照样写了条目里的格子（同一条目可能还在别的快照里显示），一律算一次。
         self.entry_metadata_revision += 1;
-        self.directory_metadata_in_flight.finish(
-            &request.context,
-            request.requirement,
-            &request.targets,
-        );
+        self.directory_metadata_in_flight.finish(&request);
         if !self.directory_metadata_request_is_current(&request) {
             return Task::none();
         }
@@ -490,13 +548,13 @@ impl FileBrowser {
         crate::startup_trace::record_directory_metadata_resolution(
             directory_metadata_requirement_label(request.requirement),
             request.targets.len(),
-            resolution.resolved_indices.len(),
+            resolution.resolved_targets,
             resolution.warnings.len(),
         );
         if let Some(warning) = resolution.warnings.first() {
             self.show_global_error_from(GlobalErrorSource::DirectoryLoad, warning.message.clone());
         }
-        self.commit_requested_metadata_sort_if_ready(&request.context, request.request_generation)
+        self.resort_when_metadata_ready(&request.context, request.request_generation)
     }
 
     fn directory_metadata_request_is_current(
@@ -515,7 +573,7 @@ impl FileBrowser {
             } => {
                 tab.current_directory() == Some(path.as_path())
                     && *collection_generation == pane.directory_load_generation
-                    && tab.directory_discovery.is_some()
+                    && tab.listing_source.is_some()
             }
             DirectoryMetadataLoadContext::Expanded {
                 path,
@@ -524,129 +582,10 @@ impl FileBrowser {
             } => tab.expanded_directories.get(path).is_some_and(|expanded| {
                 *load_generation == expanded.load_generation
                     && matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
-                    && expanded.directory_discovery.is_some()
+                    && expanded.listing_source.is_some()
             }),
         }
     }
-
-    fn commit_requested_metadata_sort_if_ready(
-        &mut self,
-        context: &DirectoryMetadataLoadContext,
-        request_generation: u64,
-    ) -> Task<Message> {
-        match context {
-            DirectoryMetadataLoadContext::Root { pane_id, .. } => {
-                self.commit_root_metadata_sort_if_ready(*pane_id, request_generation)
-            }
-            DirectoryMetadataLoadContext::Expanded { pane_id, path, .. } => {
-                self.commit_expanded_metadata_sort_if_ready(*pane_id, path, request_generation)
-            }
-        }
-    }
-
-    fn commit_root_metadata_sort_if_ready(
-        &mut self,
-        pane_id: BrowserPaneId,
-        request_generation: u64,
-    ) -> Task<Message> {
-        let base_options = self.options.clone();
-        let Some(pane) = self.pane_by_id_mut(pane_id) else {
-            return Task::none();
-        };
-        let tab = pane.tab_mut();
-        let crate::model::DirectoryOrderPhase::WaitingForMetadata {
-            request_generation: expected_generation,
-            field,
-            direction,
-        } = tab.directory_order_phase
-        else {
-            return Task::none();
-        };
-        if request_generation != expected_generation {
-            return Task::none();
-        }
-        let options = file_core::ScanOptions {
-            sort_field: field,
-            sort_direction: direction,
-            ..base_options
-        };
-        let Some(discovery) = tab.directory_discovery.as_mut() else {
-            return Task::none();
-        };
-        if !discovered_sort_is_ready(&discovery.entries, &options) {
-            return Task::none();
-        }
-        discovery.order = Arc::new(sort_discovered_entry_indices(&discovery.entries, &options));
-        tab.entries = crate::model::display_entries_in_discovery_order(discovery).into();
-        tab.directory_order_phase = crate::model::DirectoryOrderPhase::Ready { field, direction };
-        let entry_count = tab.entries.len();
-        self.entries_replaced();
-        if pane_id == self.active_pane_id() {
-            crate::startup_trace::mark_once("initial_directory_requested_sort_ready");
-            crate::startup_trace::mark_once("initial_directory_ready");
-        }
-        // 条目元数据从 Pending 落地为真实值，缩略图缓存 key 随之漂移；
-        // 重建后必须用新条目重新调度，否则缩略图要等 hover/滚动才出现。
-        tracing::info!(
-            target: "app_ui::entry_changes",
-            entries = entry_count,
-            "metadata commit rebuilt root entries; rescheduling thumbnails"
-        );
-        self.schedule_thumbnail_refresh_for_pane(pane_id)
-    }
-
-    fn commit_expanded_metadata_sort_if_ready(
-        &mut self,
-        pane_id: BrowserPaneId,
-        path: &std::path::Path,
-        request_generation: u64,
-    ) -> Task<Message> {
-        let base_options = self.options.clone();
-        let Some(expanded) = self
-            .pane_by_id_mut(pane_id)
-            .and_then(|pane| pane.tab_mut().expanded_directories.get_mut(path))
-        else {
-            return Task::none();
-        };
-        if !commit_expanded_metadata_sort(expanded, request_generation, &base_options) {
-            return Task::none();
-        }
-        // 展开目录条目元数据落地同样漂移缩略图 key，重调度整个窗格可见范围。
-        self.schedule_thumbnail_refresh_for_pane(pane_id)
-    }
-}
-
-fn commit_expanded_metadata_sort(
-    expanded: &mut crate::model::ExpandedDirectory,
-    request_generation: u64,
-    base_options: &file_core::ScanOptions,
-) -> bool {
-    let crate::model::DirectoryOrderPhase::WaitingForMetadata {
-        request_generation: expected_generation,
-        field,
-        direction,
-    } = expanded.directory_order_phase
-    else {
-        return false;
-    };
-    if request_generation != expected_generation {
-        return false;
-    }
-    let options = file_core::ScanOptions {
-        sort_field: field,
-        sort_direction: direction,
-        ..base_options.clone()
-    };
-    let Some(discovery) = expanded.directory_discovery.as_mut() else {
-        return false;
-    };
-    if !discovered_sort_is_ready(&discovery.entries, &options) {
-        return false;
-    }
-    discovery.order = Arc::new(sort_discovered_entry_indices(&discovery.entries, &options));
-    expanded.entries = crate::model::display_entries_in_discovery_order(discovery).into();
-    expanded.directory_order_phase = crate::model::DirectoryOrderPhase::Ready { field, direction };
-    true
 }
 
 fn directory_metadata_requirement_label(requirement: DirectoryMetadataRequirement) -> &'static str {
@@ -656,23 +595,29 @@ fn directory_metadata_requirement_label(requirement: DirectoryMetadataRequiremen
     }
 }
 
-/// 按下标选的一批：是这个窗格根层快照里的，直接拿条目的扫描下标；否则交给按路径找。
-fn take_selected_indices<'p>(
-    root_revision: u64,
-    entries: &'p DirectoryEntrySnapshot,
-    indices: impl Iterator<Item = usize>,
-    root_targets: &mut Vec<usize>,
-    selected: &mut Vec<&'p Path>,
-) {
-    if entries.revision() == root_revision {
-        root_targets.extend(indices.filter_map(|index| entries.get(index)?.discovery_index()));
-    } else {
-        selected.extend(
-            indices
-                .filter_map(|index| entries.get(index))
-                .map(|entry| entry.path()),
-        );
-    }
+/// 一份列表的补信息归属：哪份列表（上下文）、用哪个来源、哪个取消令牌。
+#[derive(Clone)]
+struct MetadataOwner {
+    context: DirectoryMetadataLoadContext,
+    source: ListingSource,
+    cancellation: tokio_util::sync::CancellationToken,
+}
+
+/// 展开目录（读完了、有列表来源）的补信息归属。
+fn expanded_owner(
+    pane_id: BrowserPaneId,
+    directory: &Path,
+    expanded: &ExpandedDirectory,
+) -> Option<MetadataOwner> {
+    Some(MetadataOwner {
+        context: DirectoryMetadataLoadContext::Expanded {
+            pane_id,
+            path: directory.to_path_buf(),
+            load_generation: expanded.load_generation,
+        },
+        source: expanded.listing_source.clone()?,
+        cancellation: expanded.load_cancel.clone().unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]
@@ -692,10 +637,49 @@ mod tests {
 
     use super::*;
 
+    /// 后台重排在测试里当场做：和真的一样先问要不要排，排好再交回去。
+    fn finish_resort(
+        browser: &mut FileBrowser,
+        context: &DirectoryMetadataLoadContext,
+        request_generation: u64,
+    ) {
+        let (request, entries, order) = browser
+            .metadata_resort(context, request_generation)
+            .expect("the listing waits for this request");
+        drop(browser.accept_listing_resorted(
+            request.clone(),
+            crate::commands::resorted_listing(&entries, &order, request.reason),
+        ));
+    }
+
+    /// 扫描结果里这几个下标的条目（补信息请求直接带条目）。
+    fn scanned_entries(
+        discovery: &file_core::DirectoryDiscovery,
+        ids: &[usize],
+    ) -> Vec<DirectoryEntry> {
+        ids.iter()
+            .map(|id| discovery.entries[*id].display_entry())
+            .collect()
+    }
+
+    /// 根层列表里编号是这些的条目。
+    fn root_entries_numbered(browser: &FileBrowser, ids: &[usize]) -> Vec<DirectoryEntry> {
+        ids.iter()
+            .filter_map(|id| {
+                browser
+                    .tab()
+                    .entries
+                    .iter()
+                    .find(|entry| entry.discovery_index() == Some(*id))
+                    .cloned()
+            })
+            .collect()
+    }
+
     async fn discovered_fixture(
         entry_count: usize,
         options: ScanOptions,
-    ) -> (tempfile::TempDir, DirectoryDiscovery) {
+    ) -> (tempfile::TempDir, file_core::DirectoryDiscovery) {
         let directory = tempfile::tempdir().unwrap();
         for index in 0..entry_count {
             std::fs::write(directory.path().join(format!("file-{index:04}.dat")), []).unwrap();
@@ -715,7 +699,7 @@ mod tests {
     async fn discovered_folders_fixture(
         entry_count: usize,
         options: ScanOptions,
-    ) -> (tempfile::TempDir, DirectoryDiscovery) {
+    ) -> (tempfile::TempDir, file_core::DirectoryDiscovery) {
         let directory = tempfile::tempdir().unwrap();
         for index in 0..entry_count {
             std::fs::create_dir(directory.path().join(format!("folder-{index:04}"))).unwrap();
@@ -756,7 +740,8 @@ mod tests {
         );
     }
 
-    /// 状态栏的总大小要当前目录每个文件的大小：一次全要，之后不重复要。
+    /// 状态栏的总大小要当前目录每个文件的大小：整份列表一起要一次（缺哪些在后台挑），之后不重复要，
+    /// 也不给每个条目记在补。
     #[tokio::test]
     async fn every_file_size_of_the_displayed_directory_is_demanded_once() {
         let options = ScanOptions::default();
@@ -771,14 +756,26 @@ mod tests {
             request,
             crate::model::PrebuiltDirectoryDiscovery::build(discovery),
         ));
-        assert_eq!(browser.directory_metadata_in_flight.len(), 300);
-        assert!(browser
-            .directory_metadata_in_flight
-            .iter()
-            .all(|key| key.requirement == DirectoryMetadataRequirement::Filesystem));
+        // 状态栏统计在后台数；数出来还有文件大小不知道才要整份列表。
+        browser.count_directory_totals_now();
+        let whole_listings = |browser: &FileBrowser| {
+            browser
+                .directory_metadata_in_flight
+                .whole_listings()
+                .map(|(_, requirement, scope)| (requirement, scope))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            whole_listings(&browser),
+            [(
+                DirectoryMetadataRequirement::Filesystem,
+                ListingScope::Files
+            )]
+        );
+        assert_eq!(browser.directory_metadata_in_flight.len(), 0);
 
         drop(browser.schedule_visible_directory_metadata(BrowserPaneId::PRIMARY, None));
-        assert_eq!(browser.directory_metadata_in_flight.len(), 300);
+        assert_eq!(whole_listings(&browser).len(), 1);
     }
 
     #[tokio::test]
@@ -800,17 +797,21 @@ mod tests {
             crate::model::PrebuiltDirectoryDiscovery::build(discovery),
         ));
 
-        assert_eq!(browser.directory_metadata_in_flight.len(), 300);
-        assert!(browser.directory_metadata_in_flight.iter().all(|key| {
-            key.requirement == DirectoryMetadataRequirement::Filesystem
-                && matches!(
-                    key.context,
-                    DirectoryMetadataLoadContext::Root {
-                        collection_generation,
-                        ..
-                    } if *collection_generation == browser.pane().directory_load_generation
-                )
-        }));
+        let whole_listings = browser
+            .directory_metadata_in_flight
+            .whole_listings()
+            .collect::<Vec<_>>();
+        assert_eq!(whole_listings.len(), 1);
+        let (context, requirement, scope) = whole_listings[0];
+        assert_eq!(requirement, DirectoryMetadataRequirement::Filesystem);
+        assert_eq!(scope, ListingScope::Everything);
+        assert!(matches!(
+            context,
+            DirectoryMetadataLoadContext::Root {
+                collection_generation,
+                ..
+            } if *collection_generation == browser.pane().directory_load_generation
+        ));
     }
 
     #[tokio::test]
@@ -864,7 +865,7 @@ mod tests {
             DirectoryMetadataRequest {
                 request_generation: 98,
                 requirement: DirectoryMetadataRequirement::Filesystem,
-                targets: vec![0],
+                targets: scanned_entries(&discovery, &[0]),
             },
             CancellationToken::new(),
         )
@@ -898,7 +899,7 @@ mod tests {
             DirectoryMetadataRequest {
                 request_generation: stale_request_generation,
                 requirement: DirectoryMetadataRequirement::Filesystem,
-                targets: targets.clone(),
+                targets: root_entries_numbered(&browser, &targets),
             },
             CancellationToken::new(),
         )
@@ -930,7 +931,7 @@ mod tests {
             DirectoryMetadataRequest {
                 request_generation,
                 requirement: DirectoryMetadataRequirement::Filesystem,
-                targets: targets.clone(),
+                targets: root_entries_numbered(&browser, &targets),
             },
             CancellationToken::new(),
         )
@@ -950,6 +951,15 @@ mod tests {
             },
             Ok(resolution),
         ));
+        finish_resort(
+            &mut browser,
+            &DirectoryMetadataLoadContext::Root {
+                pane_id: BrowserPaneId::PRIMARY,
+                path: directory.path().to_path_buf(),
+                collection_generation,
+            },
+            request_generation,
+        );
 
         assert!(browser.tab().directory_order_phase.is_ready());
         assert_eq!(
@@ -999,7 +1009,7 @@ mod tests {
                 request_generation: 1,
                 requirement: DirectoryMetadataRequirement::Filesystem,
                 requested_targets: 1,
-                resolved_indices: vec![0],
+                resolved_targets: 1,
                 warnings: Vec::new(),
                 filesystem_calls: 1,
                 user_name_lookups: 0,
@@ -1012,7 +1022,7 @@ mod tests {
             browser.tab().directory_collection_phase,
             crate::model::DirectoryCollectionPhase::Discovering
         );
-        assert!(browser.tab().directory_discovery.is_none());
+        assert!(browser.tab().listing_source.is_none());
     }
 
     #[tokio::test]
@@ -1126,13 +1136,13 @@ mod tests {
             load_request,
             crate::model::PrebuiltDirectoryDiscovery::build(root_discovery),
         ));
-        let expanded_entries =
-            crate::model::display_entries_in_discovery_order(&expanded_discovery);
+        let expanded_listing =
+            crate::model::PrebuiltDirectoryDiscovery::build(expanded_discovery.clone());
         browser.tab_mut().expanded_directories.insert(
             expanded_path.clone(),
             crate::model::ExpandedDirectory {
-                entries: expanded_entries.into(),
-                directory_discovery: Some(expanded_discovery.clone()),
+                entries: expanded_listing.display_entries,
+                listing_source: Some(expanded_listing.source),
                 status: ExpandedDirectoryStatus::Loaded,
                 is_expanded: true,
                 is_collapsing: false,
@@ -1165,7 +1175,7 @@ mod tests {
             DirectoryMetadataRequest {
                 request_generation: 99,
                 requirement: DirectoryMetadataRequirement::Filesystem,
-                targets: vec![0],
+                targets: scanned_entries(&expanded_discovery, &[0]),
             },
             CancellationToken::new(),
         )
@@ -1207,7 +1217,7 @@ mod tests {
             DirectoryMetadataRequest {
                 request_generation: 1,
                 requirement: DirectoryMetadataRequirement::Filesystem,
-                targets: vec![0],
+                targets: root_entries_numbered(&browser, &[0]),
             },
             CancellationToken::new(),
         )
@@ -1308,7 +1318,7 @@ mod tests {
             DirectoryMetadataRequest {
                 request_generation: expected_generation,
                 requirement: DirectoryMetadataRequirement::Filesystem,
-                targets: vec![0],
+                targets: root_entries_numbered(&browser, &[0]),
             },
             CancellationToken::new(),
         )
@@ -1327,6 +1337,12 @@ mod tests {
             },
             Ok(resolution),
         ));
+        let context = DirectoryMetadataLoadContext::Root {
+            pane_id: BrowserPaneId::PRIMARY,
+            path: browser.tab().current_directory().unwrap().to_path_buf(),
+            collection_generation: browser.pane().directory_load_generation,
+        };
+        finish_resort(&mut browser, &context, expected_generation);
 
         // 排序提交重建条目后元数据落地，且必须已经用真实 key 重新入队缩略图。
         assert_eq!(
@@ -1377,12 +1393,18 @@ mod tests {
         (directory, browser, target, index)
     }
 
+    /// 这一项的大小在补：单独要的（点选、键盘），或整批选中的那一批（全选、拖选，后台挑）。
     fn filesystem_demand_exists(browser: &FileBrowser, index: usize) -> bool {
-        browser.directory_metadata_in_flight.iter().any(|key| {
+        let one_by_one = browser.directory_metadata_in_flight.iter().any(|key| {
             key.requirement == DirectoryMetadataRequirement::Filesystem
                 && matches!(key.context, DirectoryMetadataLoadContext::Root { .. })
                 && key.index == index
-        })
+        });
+        let chosen = browser
+            .directory_metadata_in_flight
+            .chosen()
+            .any(|context| matches!(context, DirectoryMetadataLoadContext::Root { .. }));
+        one_by_one || chosen
     }
 
     #[tokio::test]

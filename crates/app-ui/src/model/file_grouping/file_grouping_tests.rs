@@ -2,7 +2,6 @@
 use std::time::Duration;
 
 use chrono::TimeZone;
-use file_core::SortDirection;
 
 use super::*;
 
@@ -293,101 +292,6 @@ fn size_key_title_shows_range_or_single_value() {
         max_bytes: 45 * 1024 * 1024,
     };
     assert_eq!(range.title(english), "1.0 KiB ~ 45.0 MiB");
-}
-
-#[test]
-fn partition_preserves_within_group_order_and_sorts_groups_by_rank() {
-    let names = ["apple", "banana", "avocado", "cherry", "1file", "apricot"];
-    let sections = partition_files_into_groups(
-        &names,
-        FileGroupingContext {
-            direction: SortDirection::Ascending,
-            language: UiLanguage::English,
-        },
-        |name| name_initial_key(name),
-    );
-    let titles: Vec<&str> = sections
-        .iter()
-        .map(|section| section.descriptor.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["#", "A", "B", "C"]);
-
-    let a_items: Vec<&str> = sections[1].items.iter().map(|name| **name).collect();
-    assert_eq!(a_items, vec!["apple", "avocado", "apricot"]);
-}
-
-#[test]
-fn partition_reverses_group_order_for_descending_but_keeps_items() {
-    let names = ["apple", "banana", "cherry", "1file"];
-    let sections = partition_files_into_groups(
-        &names,
-        FileGroupingContext {
-            direction: SortDirection::Descending,
-            language: UiLanguage::English,
-        },
-        |name| name_initial_key(name),
-    );
-    let titles: Vec<&str> = sections
-        .iter()
-        .map(|section| section.descriptor.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["C", "B", "A", "#"]);
-    // 组内条目保持输入序：降序只反转组序列。
-    assert_eq!(sections[2].items.len(), 1);
-    assert_eq!(*sections[2].items[0], "apple");
-}
-
-#[test]
-fn partition_stays_stable_for_equal_keys_and_empty_input() {
-    let names = ["a1", "a2", "a3"];
-    let sections = partition_files_into_groups(
-        &names,
-        FileGroupingContext {
-            direction: SortDirection::Ascending,
-            language: UiLanguage::English,
-        },
-        |name| name_initial_key(name),
-    );
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0].items.len(), 3);
-    assert_eq!(*sections[0].items[0], "a1");
-    assert_eq!(*sections[0].items[2], "a3");
-
-    let empty: [&str; 0] = [];
-    let sections = partition_files_into_groups(
-        &empty,
-        FileGroupingContext {
-            direction: SortDirection::Ascending,
-            language: UiLanguage::English,
-        },
-        |name| name_initial_key(name),
-    );
-    assert!(sections.is_empty());
-}
-
-#[test]
-fn partition_carries_descriptor_rank_for_date_keys() {
-    let now = system_time(2024, 4, 15, 12, 0);
-    let timestamps = [
-        (system_time(2024, 4, 15, 9, 0), "today-log"),
-        (system_time(2023, 6, 1, 9, 0), "old-log"),
-        (system_time(2024, 4, 10, 9, 0), "week-log"),
-    ];
-    let sections = partition_files_into_groups(
-        &timestamps,
-        FileGroupingContext {
-            direction: SortDirection::Ascending,
-            language: UiLanguage::English,
-        },
-        |(timestamp, _)| FileGroupKey::Date(utc_date_group_key(Some(*timestamp), now)),
-    );
-    let titles: Vec<&str> = sections
-        .iter()
-        .map(|section| section.descriptor.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["Earlier", "This Week", "Today"]);
-    assert!(sections[0].descriptor.rank < sections[1].descriptor.rank);
-    assert!(sections[1].descriptor.rank < sections[2].descriptor.rank);
 }
 
 #[test]

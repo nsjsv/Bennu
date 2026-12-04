@@ -26,7 +26,7 @@ fn directory_entry(path: &str) -> DirectoryEntry {
 fn loading_expanded_directory(load_cancel: CancellationToken) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: Default::default(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
         is_expanded: true,
         is_collapsing: false,
@@ -192,8 +192,9 @@ async fn moves_already_reflected_keep_the_listing_incremental() {
     )
     .await
     .expect("discover current");
-    browser.set_entries(crate::model::display_entries_in_discovery_order(&discovery).into());
-    browser.tab_mut().directory_discovery = Some(discovery);
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
+    browser.set_entries(listing.display_entries);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
     let listing_token = CancellationToken::new();
     browser.pane_mut().directory_load_cancel = Some(listing_token.clone());
@@ -227,7 +228,7 @@ async fn moves_already_reflected_keep_the_listing_incremental() {
             .collect::<Vec<_>>()
     };
     assert_eq!(names(&browser), ["sub", "kept.txt", "new.txt"]);
-    assert!(browser.tab().directory_discovery.is_some());
+    assert!(browser.tab().listing_source.is_some());
     assert!(!listing_token.is_cancelled());
     assert!(!sub_token.is_cancelled());
     assert!(browser

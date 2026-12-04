@@ -142,7 +142,7 @@ async fn resolve_directory_metadata_deduplicates_filesystem_targets() {
         DirectoryMetadataRequest {
             request_generation: 7,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: vec![0, 0],
+            targets: targets(&discovery, &[0, 0]),
         },
         tokio_util::sync::CancellationToken::new(),
     )
@@ -150,7 +150,7 @@ async fn resolve_directory_metadata_deduplicates_filesystem_targets() {
     .unwrap();
 
     assert_eq!(resolution.request_generation, 7);
-    assert_eq!(resolution.resolved_indices, vec![0]);
+    assert_eq!(resolution.resolved_targets, 1);
     assert_eq!(resolution.requested_targets, 2);
     assert_eq!(resolution.filesystem_calls, 1);
     assert!(resolution.warnings.is_empty());
@@ -185,14 +185,14 @@ async fn resolve_directory_identity_names_caches_unique_ids() {
         DirectoryMetadataRequest {
             request_generation: 8,
             requirement: DirectoryMetadataRequirement::IdentityNames,
-            targets: vec![0, 1, 0],
+            targets: targets(&discovery, &[0, 1, 0]),
         },
         tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
 
-    assert_eq!(resolution.resolved_indices, vec![0, 1]);
+    assert_eq!(resolution.resolved_targets, 2);
     assert_eq!(resolution.filesystem_calls, 2);
     assert_eq!(resolution.user_name_lookups, 1);
     assert_eq!(resolution.group_name_lookups, 1);
@@ -232,7 +232,7 @@ async fn concurrent_metadata_requests_keep_request_counters_disjoint() {
         DirectoryMetadataRequest {
             request_generation: 20,
             requirement: DirectoryMetadataRequirement::IdentityNames,
-            targets: vec![0],
+            targets: targets(&discovery, &[0]),
         },
         tokio_util::sync::CancellationToken::new(),
     );
@@ -241,7 +241,7 @@ async fn concurrent_metadata_requests_keep_request_counters_disjoint() {
         DirectoryMetadataRequest {
             request_generation: 21,
             requirement: DirectoryMetadataRequirement::IdentityNames,
-            targets: vec![1],
+            targets: targets(&discovery, &[1]),
         },
         tokio_util::sync::CancellationToken::new(),
     );
@@ -296,20 +296,20 @@ async fn size_sort_waits_for_filesystem_metadata_then_orders_by_size() {
     .await
     .unwrap();
 
-    assert!(!discovered_sort_is_ready(&discovery.entries, &options));
+    assert!(!sort_is_ready(&targets(&discovery, &[0, 1]), &options));
     resolve_directory_metadata(
         discovery.metadata_resolver.clone(),
         DirectoryMetadataRequest {
             request_generation: 9,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: vec![0, 1],
+            targets: targets(&discovery, &[0, 1]),
         },
         tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
 
-    assert!(discovered_sort_is_ready(&discovery.entries, &options));
+    assert!(sort_is_ready(&targets(&discovery, &[0, 1]), &options));
     let order = sort_discovered_entry_indices(&discovery.entries, &options);
     let ordered_names = order
         .iter()
@@ -343,7 +343,7 @@ async fn cancelled_metadata_request_leaves_cells_pending() {
         DirectoryMetadataRequest {
             request_generation: 10,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: vec![0],
+            targets: targets(&discovery, &[0]),
         },
         cancellation,
     )
@@ -377,7 +377,7 @@ async fn metadata_failure_keeps_discovered_row_and_records_unavailable_warning()
         DirectoryMetadataRequest {
             request_generation: 11,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: vec![0],
+            targets: targets(&discovery, &[0]),
         },
         tokio_util::sync::CancellationToken::new(),
     )
@@ -385,7 +385,7 @@ async fn metadata_failure_keeps_discovered_row_and_records_unavailable_warning()
     .unwrap();
 
     assert_eq!(discovery.entries.len(), 1);
-    assert_eq!(resolution.resolved_indices, vec![0]);
+    assert_eq!(resolution.resolved_targets, 1);
     assert_eq!(resolution.warnings.len(), 1);
     assert!(matches!(
         discovery.entries[0].filesystem_metadata(),
@@ -525,7 +525,7 @@ async fn staged_symlink_broken_fact_resolves_on_filesystem_demand() {
         DirectoryMetadataRequest {
             request_generation: 12,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: vec![broken_index],
+            targets: targets(&discovery, &[broken_index]),
         },
         tokio_util::sync::CancellationToken::new(),
     )
@@ -562,7 +562,7 @@ async fn display_entries_see_metadata_resolved_after_they_were_made() {
         DirectoryMetadataRequest {
             request_generation: 1,
             requirement: DirectoryMetadataRequirement::Filesystem,
-            targets: vec![0],
+            targets: targets(&discovery, &[0]),
         },
         tokio_util::sync::CancellationToken::new(),
     )
@@ -745,4 +745,12 @@ async fn scan_unreadable_directory_reports_error_when_os_denies_access() {
     if let Err(FileError::ReadDirectory { source, .. }) = result {
         assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
     }
+}
+
+/// 扫描结果里这几个下标的条目（补信息请求直接带条目）。
+fn targets(discovery: &file_core::DirectoryDiscovery, indices: &[usize]) -> Vec<DirectoryEntry> {
+    indices
+        .iter()
+        .map(|index| discovery.entries[*index].display_entry())
+        .collect()
 }

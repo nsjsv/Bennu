@@ -176,8 +176,9 @@ async fn disk_changes_to_the_revealed_entry_follow_and_other_hidden_changes_do_n
     )
     .await
     .unwrap();
-    browser.set_entries(crate::model::display_entries_in_discovery_order(&discovery).into());
-    browser.tab_mut().directory_discovery = Some(discovery);
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
+    browser.set_entries(listing.display_entries);
+    browser.tab_mut().listing_source = Some(listing.source);
     assert_eq!(root_names(&browser), [".config", "Documents"]);
 
     let removed = ResolvedEntryChange::Removed {

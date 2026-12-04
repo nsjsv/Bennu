@@ -16,7 +16,7 @@ use file_operations::{FileOperationCompletion, FileOperationOutcome};
 fn loaded_directory() -> ExpandedDirectory {
     ExpandedDirectory {
         entries: Default::default(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -71,7 +71,7 @@ fn completed_root_rename_migrates_temporary_icon_grid_tree() {
                 false,
             )]
             .into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,
@@ -188,7 +188,7 @@ fn successful_trash_prunes_deleted_icon_grid_branch_before_reload() {
         },
         ExpandedDirectory {
             entries: vec![directory_entry("/workspace/root/branch")].into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,

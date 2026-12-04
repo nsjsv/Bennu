@@ -227,7 +227,7 @@ mod tests {
     fn expanded(entries: Vec<DirectoryEntry>, is_expanded: bool) -> ExpandedDirectory {
         ExpandedDirectory {
             entries: entries.into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded,
             is_collapsing: false,
@@ -376,7 +376,7 @@ mod tests {
             directory.path().to_path_buf(),
             ExpandedDirectory {
                 entries: vec![child].into(),
-                directory_discovery: None,
+                listing_source: None,
                 status: ExpandedDirectoryStatus::Loaded,
                 is_expanded: false,
                 is_collapsing: false,
@@ -407,7 +407,7 @@ mod tests {
             directory.path().to_path_buf(),
             ExpandedDirectory {
                 entries: vec![child].into(),
-                directory_discovery: None,
+                listing_source: None,
                 status: ExpandedDirectoryStatus::Loading,
                 is_expanded: true,
                 is_collapsing: false,
@@ -437,7 +437,7 @@ mod tests {
             directory.path().to_path_buf(),
             ExpandedDirectory {
                 entries: vec![child].into(),
-                directory_discovery: None,
+                listing_source: None,
                 status: ExpandedDirectoryStatus::Loading,
                 is_expanded: true,
                 is_collapsing: false,
@@ -467,7 +467,7 @@ mod tests {
             directory.path().to_path_buf(),
             ExpandedDirectory {
                 entries: vec![child.clone()].into(),
-                directory_discovery: None,
+                listing_source: None,
                 status: ExpandedDirectoryStatus::Loaded,
                 is_expanded: true,
                 is_collapsing: true,

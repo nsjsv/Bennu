@@ -92,6 +92,7 @@ impl FileBrowser {
                 parent_request,
                 self.listing_options(request.pane_id),
                 cancellation,
+                self.root_groups_request(request.pane_id),
             ),
             self.request_browser_session_save(),
         ])
@@ -603,7 +604,7 @@ mod tests {
     fn loading_expanded_directory(pane_id: BrowserPaneId, generation: u64) -> ExpandedDirectory {
         ExpandedDirectory {
             entries: Default::default(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
             is_collapsing: false,

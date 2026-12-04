@@ -26,8 +26,8 @@ async fn discovery_for(path: &Path) -> DirectoryDiscovery {
 async fn loaded(path: &Path) -> ExpandedDirectory {
     let discovery = discovery_for(path).await;
     ExpandedDirectory {
-        entries: crate::model::display_entries_in_discovery_order(&discovery).into(),
-        directory_discovery: Some(discovery),
+        entries: crate::model::PrebuiltDirectoryDiscovery::build(discovery.clone()).display_entries,
+        listing_source: Some(crate::model::PrebuiltDirectoryDiscovery::build(discovery).source),
         status: crate::model::ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -51,11 +51,10 @@ async fn columns_open_down_to_trip(root: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let tab = browser.tab_mut();
     tab.location = BrowserLocation::Directory(root.to_path_buf());
-    tab.directory_discovery = Some(discovery_for(root).await);
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(root).await);
+    tab.listing_source = Some(listing.source);
     tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
-    tab.entries =
-        crate::model::display_entries_in_discovery_order(tab.directory_discovery.as_ref().unwrap())
-            .into();
+    tab.entries = listing.display_entries.into();
     tab.expanded_directories
         .insert(photos.clone(), loaded(&photos).await);
     tab.expanded_directories

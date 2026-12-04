@@ -164,7 +164,10 @@ mod tests {
             file_entry("/workspace/z.txt"),
         ]
         .into();
+        browser.tab_mut().directory_collection_phase =
+            crate::model::DirectoryCollectionPhase::Ready;
         browser.user_config.file_grouping = FileGroupingMode::NameInitial;
+        browser.compute_root_groups_now();
         (browser, root, pane_id)
     }
 

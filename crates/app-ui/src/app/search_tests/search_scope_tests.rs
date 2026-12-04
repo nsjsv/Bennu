@@ -52,7 +52,7 @@ fn columns_browser(root: &Path) -> (FileBrowser, PathBuf, PathBuf, PathBuf) {
                 false,
             )]
             .into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,

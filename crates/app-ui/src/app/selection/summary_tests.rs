@@ -27,7 +27,7 @@ fn entry(path: &str, kind: FileKind, len: u64) -> DirectoryEntry {
 fn loaded(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,

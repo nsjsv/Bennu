@@ -40,6 +40,7 @@ pub(crate) struct DirectoryMetadataLoadRequest {
     pub(crate) context: DirectoryMetadataLoadContext,
     pub(crate) request_generation: u64,
     pub(crate) requirement: DirectoryMetadataRequirement,
+    /// 要补的条目编号（`DirectoryEntry::discovery_index`），收尾时按它从在飞位图里清掉。
     pub(crate) targets: Vec<usize>,
 }
 

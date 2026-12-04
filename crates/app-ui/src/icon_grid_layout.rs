@@ -296,11 +296,21 @@ impl<'a> IconGridLayout<'a> {
         // 合并占位要按路径找条目，测试给的是切片：现做一份快照（测试进程里不回收）。
         let root_snapshot: &crate::model::DirectoryEntrySnapshot =
             Box::leak(Box::new(root_entries.to_vec().into()));
+        let root_groups: &crate::root_groups::RootGroupsCache = Box::leak(Box::default());
+        if let Some(grouping) = root_grouping {
+            root_groups.accept(crate::root_groups::RootGroupKeys::compute(
+                root_snapshot,
+                grouping.key_spec(),
+                grouping.now,
+                0,
+            ));
+        }
         let plan = IconGridCellInputs {
             root: root_snapshot,
             root_incoming: Default::default(),
             root_sort,
             grouping: root_grouping,
+            root_groups,
             children: visible_expansion_directories(expansion),
             expanded_incoming: Vec::new(),
         }

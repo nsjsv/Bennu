@@ -39,6 +39,7 @@ fn list_browser(paths: &[&str]) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
     browser.tab_mut().entries = paths.iter().map(|path| file_entry(path)).collect();
+    browser.tab_mut().directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
     browser.tab_mut().choose_view_mode(BrowserViewMode::List);
     browser
 }
@@ -135,6 +136,7 @@ fn list_scroll_over_header_or_trailing_blank_clears_hover() {
 fn list_scroll_over_group_header_clears_hover() {
     let mut browser = list_browser(&["/workspace/apple.txt", "/workspace/zebra.txt"]);
     browser.user_config.file_grouping = FileGroupingMode::NameInitial;
+    browser.compute_root_groups_now();
     // 行流:[组头A, apple, 组头Z, zebra];光标压在组头 Z 上。
     let row_height = ListGeometry::for_level(browser.user_config().list_view_density).row_height;
     browser.hovered_entry = Some(PathBuf::from("/workspace/apple.txt"));
@@ -198,6 +200,7 @@ fn grouping_rail_enter_clears_hover_and_blocks_scroll_recalc() {
     let mut browser = list_browser(&["/workspace/a.txt", "/workspace/b.txt"]);
     // 分组开启且组数 ≥2,索引栏真实可见(生产中屏障只在该状态下入账)。
     browser.user_config.file_grouping = FileGroupingMode::NameInitial;
+    browser.compute_root_groups_now();
     browser.hovered_entry = Some(PathBuf::from("/workspace/a.txt"));
     // 行流:[组头A, a, 组头B, b];光标压在 a 行上。
     browser.cursor_position.set(cursor_at_content_y(
@@ -302,8 +305,10 @@ fn icon_grid_scroll_over_group_header_clears_hover() {
         file_entry("/workspace/zebra.txt"),
     ]
     .into();
+    browser.tab_mut().directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
     browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
     browser.user_config.file_grouping = FileGroupingMode::NameInitial;
+    browser.compute_root_groups_now();
     let viewport = Rectangle::new(Point::new(200.0, 120.0), Size::new(600.0, 500.0));
     let edge = browser.user_config.icons_icon_edge();
     browser.hovered_entry = Some(PathBuf::from("/workspace/apple.txt"));

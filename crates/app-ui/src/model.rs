@@ -11,8 +11,8 @@ use desktop_linux::{
     WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
 use file_core::{
-    DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution,
-    FileKind, TrashRestoreEntry, TrashScan,
+    DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
+    TrashRestoreEntry, TrashScan,
 };
 use file_search::{
     SearchHit, SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
@@ -52,17 +52,22 @@ pub(crate) use address_bar::{
 };
 pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
+mod directory_listing;
+pub(crate) use browser_panes::next_content_revision;
 pub(crate) use browser_panes::{
     empty_directory_entry_snapshot, pane_entry, BrowserPane, BrowserPaneId, BrowserPaneLayout,
     BrowserTab, BrowserViewMode, ColumnBrowserViewport, DirectoryCollectionPhase,
     DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure,
     DirectoryLoadRequest, DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry,
     DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest,
-    DirectoryOrderPhase, ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus,
-    IconGridExpansionSessionId, IconGridViewport, ListExpansionFollowSessionId, SelectedPaths,
-    SelectedItem, SelectionChange, SelectionMark, SplitAxis, SplitRegion,
+    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest,
+    ExpandedDirectoryStatus, IconGridExpansionSessionId, IconGridViewport,
+    ListExpansionFollowSessionId, SelectedItem, SelectedPaths, SelectionChange,
+    SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
 };
-pub(crate) use browser_panes::next_content_revision;
+pub(crate) use directory_listing::{
+    ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
+};
 mod path_migration;
 mod split_layout;
 pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_PORTION_TOTAL};
@@ -90,13 +95,12 @@ mod file_grouping;
 pub(crate) use file_grouping::{
     active_file_group_index, active_file_group_span, date_group_key, dynamic_size_buckets,
     file_group_rail_visible, file_group_scroll_target_offset, file_grouping_entry_visible,
-    kind_category_group_key, name_initial_group_key, partition_files_into_groups,
-    size_group_bucket_index, FileGroupKey, FileGroupRailEntry, FileGroupSection,
-    FileGroupingContext, FileGroupingMode,
+    kind_category_group_key, name_initial_group_key, size_group_bucket_index, FileGroupDescriptor,
+    FileGroupKey, FileGroupRailEntry, FileGroupingMode,
 };
 mod list_directory_summary;
 pub(crate) use list_directory_summary::{
-    ListDirectorySizeDisplayMode, ListDirectorySummary, ListDirectorySummaryCache,
+    FolderSummaries, ListDirectorySizeDisplayMode, ListDirectorySummary, ListDirectorySummaryCache,
     ListDirectorySummaryLoadRequest, RecursiveTotalSize,
 };
 mod file_entry_content_modifier;
@@ -301,42 +305,6 @@ pub(crate) struct LoadedStateDatabase {
 }
 
 #[derive(Debug, Clone)]
-// 权威目录发现 + 预构建显示条目：display 深拷贝在 discovery 命令任务内完成，
-// update 线程只做整体替换——目录提交路径不在 UI 线程逐条深拷贝。
-pub(crate) struct PrebuiltDirectoryDiscovery {
-    pub(crate) discovery: DirectoryDiscovery,
-    pub(crate) display_entries: DirectoryEntrySnapshot,
-}
-
-impl PrebuiltDirectoryDiscovery {
-    /// 在后台读目录时调用：按路径找条目的索引也在这里建好，界面线程第一次按路径找（悬停、选中）
-    /// 不再现场建（10 万项要几十毫秒）。
-    pub(crate) fn build(discovery: DirectoryDiscovery) -> Self {
-        let display_entries: DirectoryEntrySnapshot =
-            display_entries_in_discovery_order(&discovery).into();
-        display_entries.build_path_index();
-        Self {
-            discovery,
-            display_entries,
-        }
-    }
-}
-
-pub(crate) fn display_entries_in_discovery_order(
-    discovery: &DirectoryDiscovery,
-) -> Vec<DirectoryEntry> {
-    discovery
-        .order
-        .iter()
-        .map(|index| {
-            discovery.entries[*index]
-                .display_entry()
-                .with_discovery_index(*index)
-        })
-        .collect()
-}
-
-#[derive(Debug, Clone)]
 pub(crate) enum Message {
     StartupEnvironmentLoaded(Box<StartupEnvironment>),
     /// 预览子系统的全部消息（命令层、订阅、状态机、面板共用的 PreviewMessage）：
@@ -372,6 +340,15 @@ pub(crate) enum Message {
     DirectoryMetadataResolved(
         DirectoryMetadataLoadRequest,
         Result<DirectoryMetadataResolution, DirectoryMetadataLoadFailure>,
+    ),
+    /// 后台算好的根层分组键（见 `compute_stale_root_groups`）。
+    RootGroupKeysComputed(BrowserPaneId, crate::root_groups::RootGroupKeys),
+    /// 后台数好的状态栏统计（见 `count_stale_directory_totals`）。
+    DirectoryTotalsCounted(BrowserPaneId, crate::directory_totals::DirectoryTotalsState),
+    /// 后台按文件信息排好的列表；信息还没齐时没有（见 `resort_listing_command`）。
+    ListingResorted(
+        ListingResortRequest,
+        Option<crate::commands::ResortedListing>,
     ),
     TrashLoaded(u64, Result<TrashScan, String>),
     TrashWarningsToggled,

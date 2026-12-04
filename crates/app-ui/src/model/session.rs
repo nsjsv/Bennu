@@ -437,7 +437,7 @@ fn restored_column_chain_directories(current_dir: &Path, open_directory: &Path) 
 fn restored_expanded_directory() -> ExpandedDirectory {
     ExpandedDirectory {
         entries: Default::default(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
         is_expanded: true,
         is_collapsing: false,

@@ -1,9 +1,10 @@
-//! 大图根面板的分组计划:复用列表侧的 RootGrouping 划分器(单一划分
-//! 事实源,禁止复制划分逻辑),把根合并流切成"置顶目录单元格 + 按组
-//! 的文件段"。分组是纯视图概念,划分只在排格子时发生,不触目录数据。
+//! 大图根面板的分组计划:和列表行流用同一份分好的组(`RootGroupKeys::partition`),切成"置顶
+//! 目录单元格 + 按组的文件段"。分组是纯视图概念,划分只在排格子时发生,不触目录数据。
 
-use crate::transfer_placeholder_view::root_grouping::{split_directories_first, RootGrouping};
-use crate::transfer_placeholders::MergedTransferItem;
+use std::rc::Rc;
+
+use crate::root_groups::GroupedRoot;
+use crate::transfer_placeholders::PlaceholderPlacement;
 
 use super::cell_plan::{IconGridCellSpan, IconGridCells};
 
@@ -27,41 +28,37 @@ pub(crate) enum IconGridRowsPlan {
     },
 }
 
-/// 根合并流 -> (根格子, 行区计划)。分组关闭:合并序即格子序。分组开启:目录(含目录占位)
-/// 稳定置顶,文件段按组依次接在后面。格子的条目下标取合并项带的下标,重排后展开锚点也不漂移。
-pub(crate) fn split_root_cells(
-    merged: Vec<MergedTransferItem<'_>>,
-    grouping: Option<&RootGrouping>,
+/// 分好组的根层 -> (根格子, 行区计划)：置顶的文件夹铺成行，每组一截。格子按分好的顺序整段放，只在
+/// 插着传输占位处断开；同名传输挂在条目上（按条目下标找），不用断开。
+pub(crate) fn grouped_root_cells(
+    grouped: &GroupedRoot,
+    placement: &PlaceholderPlacement,
 ) -> (IconGridCells, IconGridRowsPlan) {
-    let mut cells = IconGridCells::default();
-    let Some(grouping) = grouping else {
-        for item in &merged {
-            cells.push(item);
+    let mut cells =
+        IconGridCells::ordered(Rc::clone(&grouped.order), Rc::clone(&grouped.positions));
+    cells.decorate(placement.decorations());
+    let mut directories = 0..0;
+    let mut groups = Vec::new();
+    for section in &grouped.sections {
+        let start = cells.len();
+        let mut next = section.members.start;
+        for (before, placeholder) in &section.placeholders {
+            let at = section.members.start + before;
+            cells.push_entries(next..at);
+            cells.push_placeholder(placeholder.clone());
+            next = at;
         }
-        cells.sort_decorations();
-        return (cells, IconGridRowsPlan::Full);
-    };
-    let (directories, files) = split_directories_first(merged);
-    for item in &directories {
-        cells.push(item);
-    }
-    let directories = 0..cells.len();
-    let groups = grouping
-        .partition(&files)
-        .into_iter()
-        .map(|section| {
-            let start = cells.len();
-            for item in &section.items {
-                cells.push(item);
-            }
-            IconGridRootFileGroup {
-                title: section.descriptor.title,
-                index_label: section.descriptor.index_label,
+        cells.push_entries(next..section.members.end);
+        match &section.descriptor {
+            None => directories = start..cells.len(),
+            Some(descriptor) => groups.push(IconGridRootFileGroup {
+                title: descriptor.title.clone(),
+                index_label: descriptor.index_label.clone(),
                 span: start..cells.len(),
-            }
-        })
-        .collect();
-    cells.sort_decorations();
+            }),
+        }
+    }
+    cells.finish();
     (
         cells,
         IconGridRowsPlan::GroupedFiles {

@@ -1,19 +1,24 @@
 //! 一个目录的条目：共享不复制，能按路径直接找到条目。
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::BuildHasher;
 use std::ops::Deref;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{self, AtomicU64};
+use std::sync::{mpsc, Arc, LazyLock, OnceLock};
 
 use file_core::DirectoryEntry;
+use file_operations::{
+    completed_migrations_change_path, path_after_completed_migrations, CompletedPathMigrations,
+};
 use hashbrown::{DefaultHashBuilder, HashTable};
 
 /// 条目（显示顺序）。克隆只增引用计数；改动走 `make_mut`，还有别的持有者时先复制一份。
 ///
 /// 按路径找条目的索引第一次用到时才建，只存位置（8 万项约 0.5 MB）。`make_mut` 一律换掉它：增删、换序、
-/// 原地改路径（重命名迁移）之后索引不会和条目对不上。
+/// 原地改路径（重命名迁移）之后索引不会和条目对不上。`apply_edit` 不换：按编辑把位置平移过去。
 ///
 /// 版本号认内容：新建、`make_mut` 换新号，克隆沿用。由它派生的数据（列表行流）靠它判断要不要重算；
 /// 不能比 `Arc` 指针，独占时 `make_mut` 原地改，指针不变。
@@ -22,12 +27,15 @@ pub(crate) struct DirectoryEntrySnapshot {
     entries: Arc<Vec<DirectoryEntry>>,
     positions: Arc<OnceLock<HashTable<u32>>>,
     revision: u64,
+    /// 是一个目录的列表时是那个目录（条目都是它的直接子项）；搜索结果这类混合的没有。按目录拿掉
+    /// 一整棵子树时靠它判断，不必逐项看。
+    directory: Option<Arc<Path>>,
 }
 
 /// 内容版本号：全进程一个计数器，不同来源、不同标签的号不会撞上。0 留给空快照。
 pub(crate) fn next_content_revision() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+    NEXT.fetch_add(1, atomic::Ordering::Relaxed)
 }
 
 impl DirectoryEntrySnapshot {
@@ -65,6 +73,217 @@ impl DirectoryEntrySnapshot {
         self.revision
     }
 
+    /// 标明这是 `directory` 的列表（读目录时调）。
+    pub(crate) fn in_directory(mut self, directory: &Path) -> Self {
+        self.directory = Some(Arc::from(directory));
+        self
+    }
+
+    /// 条目都是它的直接子项的那个目录；不知道（搜索结果等）时没有。
+    pub(crate) fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
+    /// 把一批变化合进来：`changes` 里每个路径最后是 `Some` 的放进来（同路径的旧条目先拿掉），是 `None` 的
+    /// 拿掉。新条目按 `compare` 二分找位置，整份只线性合并一次；按路径找的索引按编辑平移，不重算哈希。
+    /// 列表上什么都没变（要删的本来就不在、也没有要加的）时返回 `None`，快照原样不动。
+    ///
+    /// 二分要求列表按 `compare` 排好；排序还在等文件信息时列表不是最终顺序，插在哪都行，等重排。
+    pub(crate) fn apply_edit(
+        &mut self,
+        changes: HashMap<PathBuf, Option<DirectoryEntry>>,
+        compare: impl Fn(&DirectoryEntry, &DirectoryEntry) -> Ordering,
+    ) -> Option<EntryEdit> {
+        let mut removed = changes
+            .keys()
+            .filter_map(|path| self.position(path))
+            .collect::<Vec<_>>();
+        removed.sort_unstable();
+        let mut inserted = changes
+            .into_values()
+            .flatten()
+            .map(|entry| {
+                let before = self
+                    .entries
+                    .partition_point(|existing| compare(existing, &entry) == Ordering::Less);
+                (before, entry)
+            })
+            .collect::<Vec<_>>();
+        if removed.is_empty() && inserted.is_empty() {
+            return None;
+        }
+        inserted.sort_by(|(left_before, left), (right_before, right)| {
+            left_before
+                .cmp(right_before)
+                .then_with(|| compare(left, right))
+        });
+
+        let old_len = self.entries.len();
+        // 独占时直接挪走条目；还有别的持有者（选中、缓存）时复制句柄。两种都按段整段搬。
+        let merged = match Arc::get_mut(&mut self.entries) {
+            Some(entries) => merge_runs(
+                std::mem::take(entries).into_iter(),
+                old_len,
+                &removed,
+                inserted,
+            ),
+            None => merge_runs(self.entries.iter().cloned(), old_len, &removed, inserted),
+        };
+        let edit_runs = EditRuns::of(&merged.kept);
+
+        if let Some(positions) = Arc::make_mut(&mut self.positions).get_mut() {
+            // 拿掉的条目按旧位置从小到大收的，和 `removed` 一一对应。
+            for (&old_position, gone) in removed.iter().zip(&merged.removed) {
+                if let Ok(found) = positions.find_entry(path_hash(gone.path()), |&position| {
+                    position as usize == old_position
+                }) {
+                    found.remove();
+                }
+            }
+            edit_runs.shift_all(positions.iter_mut());
+            let entries = &merged.entries;
+            for &position in &merged.inserted_positions {
+                positions.insert_unique(
+                    path_hash(entries[position as usize].path()),
+                    position,
+                    |&other| path_hash(entries[other as usize].path()),
+                );
+            }
+        }
+        let inserted = merged
+            .inserted_positions
+            .iter()
+            .map(|position| merged.entries[*position as usize].clone())
+            .collect();
+        self.entries = Arc::new(merged.entries);
+        let old_revision = self.revision;
+        self.revision = next_content_revision();
+        Some(EntryEdit {
+            old_revision,
+            new_revision: self.revision,
+            runs: edit_runs,
+            removed: merged.removed,
+            inserted,
+        })
+    }
+
+    /// 整个目录重读了，这份换掉 `old`：同一路径的条目从旧位置到新位置怎么对应。条目记录都是新的（文件
+    /// 信息要重新补），所以只用来平移选中这类按位置记的状态。在后台读目录时算（逐个按路径找）。
+    pub(crate) fn replacing(&self, old: &DirectoryEntrySnapshot) -> EntryEdit {
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+        let mut removed = Vec::new();
+        let mut matched = vec![false; self.len()];
+        for (old_position, entry) in old.iter().enumerate() {
+            let Some(new_position) = self.position(entry.path()) else {
+                removed.push(entry.clone());
+                continue;
+            };
+            matched[new_position] = true;
+            let (old_position, new_position) = (old_position as u32, new_position as u32);
+            match runs.last_mut() {
+                Some((old_start, new_start, len))
+                    if *old_start + *len == old_position && *new_start + *len == new_position =>
+                {
+                    *len += 1;
+                }
+                _ => runs.push((old_position, new_position, 1)),
+            }
+        }
+        let inserted = self
+            .iter()
+            .zip(&matched)
+            .filter(|(_, matched)| !**matched)
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        EntryEdit {
+            old_revision: old.revision,
+            new_revision: self.revision,
+            runs: EditRuns(runs),
+            removed,
+            inserted,
+        }
+    }
+
+    /// 拿掉 `path` 这一项（不在就是 `None`）。
+    pub(crate) fn remove_path(&mut self, path: &Path) -> Option<EntryEdit> {
+        self.apply_edit(HashMap::from([(path.to_path_buf(), None)]), |_, _| {
+            Ordering::Equal
+        })
+    }
+
+    /// 改名、移动完成：这份快照（`directory` 的列表）里被搬走的条目原地换成新路径，位置不变，索引换键。
+    /// `directory` 自己（或上级）被搬走时整棵树换了地方，全部条目都换。没有要换的返回 `None`。
+    pub(crate) fn relocate(
+        &mut self,
+        directory: &Path,
+        migrations: &CompletedPathMigrations,
+    ) -> Option<EntryEdit> {
+        let moves: Vec<(usize, PathBuf)> =
+            if completed_migrations_change_path(directory, migrations) {
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .map(|(position, entry)| {
+                        (
+                            position,
+                            path_after_completed_migrations(entry.path(), migrations),
+                        )
+                    })
+                    .collect()
+            } else {
+                migrations
+                    .sources_in(directory)
+                    .filter_map(|migration| {
+                        let position = self.position(migration.source())?;
+                        Some((
+                            position,
+                            path_after_completed_migrations(migration.source(), migrations),
+                        ))
+                    })
+                    .collect()
+            };
+        if moves.is_empty() {
+            return None;
+        }
+        if let Some(listed) = &mut self.directory {
+            *listed = Arc::from(path_after_completed_migrations(listed, migrations));
+        }
+        let entries = Arc::make_mut(&mut self.entries);
+        // 先按旧路径拿掉索引里的键，换完路径再按新路径放回去（放回时要按位置读条目的路径）。
+        let mut index = Arc::make_mut(&mut self.positions).take();
+        if let Some(index) = &mut index {
+            for (position, _) in &moves {
+                if let Ok(found) = index.find_entry(path_hash(entries[*position].path()), |&at| {
+                    at as usize == *position
+                }) {
+                    found.remove();
+                }
+            }
+        }
+        for (position, path) in &moves {
+            entries[*position].relocate(path.clone());
+        }
+        if let Some(index) = &mut index {
+            for (position, _) in &moves {
+                index.insert_unique(
+                    path_hash(entries[*position].path()),
+                    *position as u32,
+                    |&other| path_hash(entries[other as usize].path()),
+                );
+            }
+        }
+        self.positions = Arc::new(index.map(OnceLock::from).unwrap_or_default());
+        let old_revision = self.revision;
+        self.revision = next_content_revision();
+        Some(EntryEdit {
+            old_revision,
+            new_revision: self.revision,
+            runs: EditRuns::unmoved(self.entries.len()),
+            removed: Vec::new(),
+            inserted: Vec::new(),
+        })
+    }
+
     /// 与 `other` 是不是同一份条目（没有复制过）。
     #[cfg(test)]
     pub(crate) fn shares_entries_with(&self, other: &Self) -> bool {
@@ -89,6 +308,40 @@ fn index_positions(entries: &[DirectoryEntry]) -> HashTable<u32> {
     positions
 }
 
+/// 列表到这么长，最后一份没了时交给后台线程释放。
+const RELEASE_IN_BACKGROUND_FROM: usize = 4096;
+
+/// 最后一份大列表放到后台线程释放：10 万个条目逐个释放要二十毫秒以上，重读目录、换目录时这占了
+/// 界面线程那一下的九成（2026-12-04 采样）。还有别的持有者时只是少一个引用，照常就地放下。
+impl Drop for DirectoryEntrySnapshot {
+    fn drop(&mut self) {
+        if self.entries.len() < RELEASE_IN_BACKGROUND_FROM {
+            return;
+        }
+        if let Some(entries) = Arc::get_mut(&mut self.entries) {
+            release_in_background(std::mem::take(entries));
+        }
+    }
+}
+
+fn release_in_background(entries: Vec<DirectoryEntry>) {
+    static RELEASER: LazyLock<Option<mpsc::Sender<Vec<DirectoryEntry>>>> = LazyLock::new(|| {
+        let (sender, receiver) = mpsc::channel::<Vec<DirectoryEntry>>();
+        std::thread::Builder::new()
+            .name("entry-release".into())
+            .spawn(move || receiver.into_iter().for_each(drop))
+            .ok()?;
+        Some(sender)
+    });
+    match &*RELEASER {
+        Some(sender) => {
+            // 线程没了时 send 把条目原样还回来，就地放下。
+            let _ = sender.send(entries);
+        }
+        None => drop(entries),
+    }
+}
+
 impl Deref for DirectoryEntrySnapshot {
     type Target = Vec<DirectoryEntry>;
 
@@ -103,6 +356,7 @@ impl From<Vec<DirectoryEntry>> for DirectoryEntrySnapshot {
             entries: Arc::new(entries),
             positions: Arc::default(),
             revision: next_content_revision(),
+            directory: None,
         }
     }
 }
@@ -125,6 +379,138 @@ impl<'a> IntoIterator for &'a DirectoryEntrySnapshot {
 impl fmt::Debug for DirectoryEntrySnapshot {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.entries.fmt(formatter)
+    }
+}
+
+/// 一次编辑把位置怎么变了：派生状态（选中位图）靠它从旧快照平移到新快照。
+#[derive(Debug, Clone)]
+pub(crate) struct EntryEdit {
+    /// 编辑前快照的版本号：只有指着这一份的派生状态能平移。
+    pub(crate) old_revision: u64,
+    pub(crate) new_revision: u64,
+    /// 留下来的条目一段段挪到了哪。
+    pub(crate) runs: EditRuns,
+    /// 拿掉的条目（含被同路径新条目换掉的旧条目）和放进来的条目：合计这类按条目加总的数据只加减它们。
+    pub(crate) removed: Vec<DirectoryEntry>,
+    pub(crate) inserted: Vec<DirectoryEntry>,
+}
+
+impl EntryEdit {
+    /// 旧快照里第 `position` 项在新快照里的位置；拿掉了是 `None`。
+    #[cfg(test)]
+    pub(crate) fn new_position(&self, position: usize) -> Option<usize> {
+        self.runs.new_position(position)
+    }
+}
+
+/// 留下来的条目：一段段（旧起点, 新起点, 长度），按旧起点排好。段数跟变化数走，不跟条目数走。
+#[derive(Debug, Clone)]
+pub(crate) struct EditRuns(Vec<(u32, u32, u32)>);
+
+impl EditRuns {
+    fn of(runs: &[(u32, u32, u32)]) -> Self {
+        Self(runs.to_vec())
+    }
+
+    /// 位置都没变（只换了路径）。
+    fn unmoved(len: usize) -> Self {
+        Self(vec![(0, 0, len as u32)])
+    }
+
+    #[cfg(test)]
+    fn new_position(&self, position: usize) -> Option<usize> {
+        let position = u32::try_from(position).ok()?;
+        let found = self
+            .0
+            .partition_point(|(old_start, _, _)| *old_start <= position);
+        let (old_start, new_start, len) = *self.0.get(found.checked_sub(1)?)?;
+        let offset = position - old_start;
+        (offset < len).then(|| (new_start + offset) as usize)
+    }
+
+    /// 一批留下来的条目的位置（不能有拿掉的）原地换成新位置。段通常只有两三段，从后往前找比二分省。
+    fn shift_all<'a>(&self, positions: impl Iterator<Item = &'a mut u32>) {
+        let runs = &self.0;
+        for position in positions {
+            let mut run = runs.len() - 1;
+            while runs[run].0 > *position {
+                run -= 1;
+            }
+            *position = runs[run].1 + (*position - runs[run].0);
+        }
+    }
+
+    /// 一段段（旧起点, 新起点, 长度）。
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        self.0
+            .iter()
+            .map(|(old, new, len)| (*old as usize, *new as usize, *len as usize))
+    }
+}
+
+/// 合并的结果：新数组、留下来的段、拿掉的条目（按旧位置排）、新条目在新数组里的位置（从小到大）。
+struct Merged {
+    entries: Vec<DirectoryEntry>,
+    kept: Vec<(u32, u32, u32)>,
+    removed: Vec<DirectoryEntry>,
+    inserted_positions: Vec<u32>,
+}
+
+/// 按段合并：两个变化点之间的旧条目整段搬，拿掉的跳过，新条目插在各自位置前。`removed` 是旧位置
+/// （从小到大），`inserted` 是（插在第几个旧条目前, 新条目），已排好。
+fn merge_runs(
+    mut old: impl Iterator<Item = DirectoryEntry>,
+    old_len: usize,
+    removed: &[usize],
+    inserted: Vec<(usize, DirectoryEntry)>,
+) -> Merged {
+    let mut merged = Merged {
+        entries: Vec::with_capacity(old_len - removed.len() + inserted.len()),
+        kept: Vec::with_capacity(removed.len() + inserted.len() + 1),
+        removed: Vec::with_capacity(removed.len()),
+        inserted_positions: Vec::with_capacity(inserted.len()),
+    };
+    let mut next_old = 0;
+    let mut removed = removed.iter().copied().peekable();
+    let mut inserted = inserted.into_iter().peekable();
+    loop {
+        let next_removed = removed.peek().copied();
+        let next_inserted = inserted.peek().map(|(before, _)| *before);
+        match (next_removed, next_inserted) {
+            // 插在第 i 个旧条目前的先放，第 i 个旧条目拿不拿掉再说。
+            (_, Some(before)) if next_removed.is_none_or(|gone| before <= gone) => {
+                copy_until(&mut old, &mut merged, &mut next_old, before);
+                let (_, entry) = inserted.next().expect("peeked");
+                merged.inserted_positions.push(merged.entries.len() as u32);
+                merged.entries.push(entry);
+            }
+            (Some(gone), _) => {
+                copy_until(&mut old, &mut merged, &mut next_old, gone);
+                removed.next();
+                merged.removed.extend(old.next());
+                next_old = gone + 1;
+            }
+            _ => break,
+        }
+    }
+    copy_until(&mut old, &mut merged, &mut next_old, old_len);
+    merged
+}
+
+/// 把旧条目从 `next_old` 起整段搬到 `until` 之前，记下这一段挪到了哪。
+fn copy_until(
+    old: &mut impl Iterator<Item = DirectoryEntry>,
+    merged: &mut Merged,
+    next_old: &mut usize,
+    until: usize,
+) {
+    if until > *next_old {
+        let len = until - *next_old;
+        merged
+            .kept
+            .push((*next_old as u32, merged.entries.len() as u32, len as u32));
+        merged.entries.extend(old.by_ref().take(len));
+        *next_old = until;
     }
 }
 

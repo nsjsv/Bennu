@@ -21,9 +21,9 @@ pub use executor::{check_administrator_transfer_conflicts, run_file_operation};
 pub use outcome::{
     completed_migrations_change_path, completed_migrations_leaving_directory_tree,
     completed_migrations_move_within_directory_tree, completed_migrations_touch_directory_tree,
-    path_after_completed_migrations, CompletedPathMigration, CompletedTransfer,
-    FileOperationCompletion, FileOperationHistoryEligibility, FileOperationOutcome, KeptNewFolder,
-    Landing, RenameRejection,
+    path_after_completed_migrations, CompletedPathMigration, CompletedPathMigrations,
+    CompletedTransfer, FileOperationCompletion, FileOperationHistoryEligibility,
+    FileOperationOutcome, KeptNewFolder, Landing, RenameRejection,
 };
 pub use progress::{
     CurrentFileProgress, FileOperationProgress, FileOperationProgressUpdate, TransferEntryChange,

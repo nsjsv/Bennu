@@ -2,7 +2,6 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use chrono::Datelike;
-use file_core::SortDirection;
 
 use crate::config::UiLanguage;
 use crate::formatting::{format_file_size, format_file_size_compact};
@@ -53,6 +52,14 @@ impl FileGroupingMode {
             Self::CreatedTime => "date_created",
             Self::AccessedTime => "date_accessed",
         }
+    }
+
+    /// 按日期分组：组随今天是哪天变。
+    pub(crate) fn reads_timestamps(self) -> bool {
+        matches!(
+            self,
+            Self::ModifiedTime | Self::CreatedTime | Self::AccessedTime
+        )
     }
 
     pub(crate) fn from_config_value(value: &str) -> Option<Self> {
@@ -210,7 +217,7 @@ pub(crate) enum FileGroupKey {
 }
 
 impl FileGroupKey {
-    fn descriptor(self, language: UiLanguage) -> FileGroupDescriptor {
+    pub(crate) fn descriptor(self, language: UiLanguage) -> FileGroupDescriptor {
         FileGroupDescriptor {
             title: self.title(language),
             index_label: self.index_label(language),
@@ -218,7 +225,7 @@ impl FileGroupKey {
         }
     }
 
-    fn rank(self) -> usize {
+    pub(crate) fn rank(self) -> usize {
         match self {
             Self::NameInitial(initial) => {
                 if initial == '#' {
@@ -449,54 +456,6 @@ pub(crate) fn size_group_bucket_index(buckets: &[(u64, u64)], size_bytes: u64) -
         .iter()
         .rposition(|&(lower, _)| lower <= size_bytes)
         .unwrap_or(0)
-}
-
-/// 划分入参：排序方向决定组序列是否反转；语言用于在构造时本地化组标题。
-pub(crate) struct FileGroupingContext {
-    pub(crate) direction: SortDirection,
-    pub(crate) language: UiLanguage,
-}
-
-/// 一个已划分的组段：组身份 + 组内条目引用（保持输入序，不重排）。
-pub(crate) struct FileGroupSection<'a, T> {
-    pub(crate) descriptor: FileGroupDescriptor,
-    pub(crate) items: Vec<&'a T>,
-}
-
-/// 稳定划分：对"已按当前排序排好"的条目序列按分组键切段，组内条目
-/// 相对顺序不变（组内顺序沿用现有排序），组序列按秩升序；排序方向为
-/// 降序时仅反转组序列。通过键提取闭包解耦 UI 类型，列表行流与网格
-/// 流段共用同一实现。分组是纯视图概念，绝不触发目录重扫。
-pub(crate) fn partition_files_into_groups<'a, T>(
-    items: &'a [T],
-    context: FileGroupingContext,
-    group_key_of: impl Fn(&T) -> FileGroupKey,
-) -> Vec<FileGroupSection<'a, T>> {
-    // 组数受维度上限约束（≤27），线性查重即可，不值得引入哈希容器。
-    let mut encountered: Vec<(FileGroupKey, Vec<usize>)> = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let key = group_key_of(item);
-        match encountered
-            .iter_mut()
-            .find(|(existing, _)| *existing == key)
-        {
-            Some((_, members)) => members.push(index),
-            None => encountered.push((key, vec![index])),
-        }
-    }
-    // 稳定排序：同秩（同维度下不会出现）保持首次出现序，保证确定性。
-    encountered.sort_by_key(|(key, _)| key.rank());
-    let mut sections: Vec<FileGroupSection<T>> = encountered
-        .into_iter()
-        .map(|(key, members)| FileGroupSection {
-            descriptor: key.descriptor(context.language),
-            items: members.into_iter().map(|index| &items[index]).collect(),
-        })
-        .collect();
-    if context.direction == SortDirection::Descending {
-        sections.reverse();
-    }
-    sections
 }
 
 /// 分组索引栏的一个条目：组短标签 + 组头顶点在内容流中的纵向偏移。

@@ -46,7 +46,7 @@ fn browser_with_entries(paths: &[PathBuf]) -> FileBrowser {
 fn loaded_directory(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -298,7 +298,7 @@ fn list_single_click_selects_directory_without_expanding_or_opening_column() {
         directory.clone(),
         ExpandedDirectory {
             entries: vec![test_entry(child, FileKind::File)].into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: false,
             is_collapsing: false,
@@ -574,7 +574,7 @@ fn list_right_arrow_expands_then_focuses_first_child() {
         parent.clone(),
         ExpandedDirectory {
             entries: vec![test_entry(child.clone(), FileKind::File)].into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: false,
             is_collapsing: false,

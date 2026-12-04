@@ -27,7 +27,7 @@ fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
 fn loaded_directory(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -285,8 +285,9 @@ async fn disk_rescan_between_press_and_release_still_opens_the_pressed_column() 
     let mut browser = browser_with_entries(Vec::new());
     browser.tab_mut().location = BrowserLocation::Directory(root.clone());
     let discovery = scan().await.unwrap();
-    browser.set_entries(crate::model::display_entries_in_discovery_order(&discovery).into());
-    browser.tab_mut().directory_discovery = Some(discovery);
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
+    browser.set_entries(listing.display_entries);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser
         .tab_mut()
         .expanded_directories

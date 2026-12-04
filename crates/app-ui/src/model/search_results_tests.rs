@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use file_operations::CompletedPathMigration;
+use file_operations::{CompletedPathMigration, CompletedPathMigrations};
 use file_search::{
     MatchSource, SearchCursor, SearchFileKind, SearchHit, SearchMatchMode, SearchOrder,
     SearchQuery, SearchResultBatch, SearchScope, SearchTextScope,
@@ -301,10 +301,12 @@ fn renamed_results_follow_their_new_path_and_name() {
     tab.selected_paths
         .insert(PathBuf::from("/workspace/old/report.txt"));
 
-    tab.migrate_search_results(&[CompletedPathMigration::new(
-        PathBuf::from("/workspace/old/report.txt"),
-        PathBuf::from("/workspace/new/my-report.txt"),
-    )]);
+    tab.migrate_search_results(&CompletedPathMigrations::from(vec![
+        CompletedPathMigration::new(
+            PathBuf::from("/workspace/old/report.txt"),
+            PathBuf::from("/workspace/new/my-report.txt"),
+        ),
+    ]));
 
     let moved = PathBuf::from("/workspace/new/my-report.txt");
     assert_eq!(entry_paths(&tab), vec![moved.clone()]);

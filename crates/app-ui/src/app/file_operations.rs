@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use file_core::{validate_entry_name, EntryNameKind, ResolvedEntryChange};
 use file_operations::{
-    path_after_completed_migrations, CompletedPathMigration, FileOperationCompletion,
-    FileOperationOutcome, RenameRejection,
+    path_after_completed_migrations, CompletedPathMigration, CompletedPathMigrations,
+    FileOperationCompletion, FileOperationOutcome, RenameRejection,
 };
 
 use super::task_end::TaskOwner;
@@ -194,12 +194,13 @@ impl FileBrowser {
             }
         }
 
-        let migrations = moves
+        let migrations: CompletedPathMigrations = moves
             .iter()
             .map(|completed| {
                 CompletedPathMigration::new(completed.source.clone(), completed.target.clone())
             })
-            .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+            .into();
         tasks.push(self.migrate_completed_paths(&migrations));
         Task::batch(tasks)
     }
@@ -424,7 +425,7 @@ impl FileBrowser {
         self.migrate_completed_paths(&migrations)
     }
 
-    fn migrate_completed_paths(&mut self, migrations: &[CompletedPathMigration]) -> Task<Message> {
+    fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) -> Task<Message> {
         if migrations.is_empty() {
             return Task::none();
         }

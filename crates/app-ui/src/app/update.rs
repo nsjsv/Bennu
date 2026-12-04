@@ -48,6 +48,10 @@ impl FileBrowser {
         let entry_tags_command = self.start_entry_attribute_reads();
         let folder_styles_command = self.start_folder_style_reads();
         let git_status_command = self.sync_git_status();
+        // 状态栏统计对不上了（换了列表、补到了文件信息）就交给后台重数，界面线程不整份看一遍。
+        let directory_totals_command = self.count_stale_directory_totals();
+        // 分组键对不上了（换了分组方式、补到了文件信息、过了零点）就交给后台重算。
+        let root_groups_command = self.compute_stale_root_groups();
         Task::batch([
             command,
             right_preview_panel_command,
@@ -56,6 +60,8 @@ impl FileBrowser {
             entry_tags_command,
             folder_styles_command,
             git_status_command,
+            directory_totals_command,
+            root_groups_command,
         ])
     }
 
@@ -108,6 +114,15 @@ impl FileBrowser {
             }
             Message::DirectoryMetadataResolved(request, outcome) => {
                 self.accept_directory_metadata_resolution(request, outcome)
+            }
+            Message::ListingResorted(request, sorted) => {
+                self.accept_listing_resorted(request, sorted)
+            }
+            Message::DirectoryTotalsCounted(pane_id, counted) => {
+                self.accept_directory_totals(pane_id, counted)
+            }
+            Message::RootGroupKeysComputed(pane_id, keys) => {
+                self.accept_root_group_keys(pane_id, keys)
             }
             Message::TrashLoaded(generation, outcome) => {
                 self.accept_trash_refresh_completion(generation, outcome)

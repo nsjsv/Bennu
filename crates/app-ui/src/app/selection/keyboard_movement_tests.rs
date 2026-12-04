@@ -39,7 +39,7 @@ fn entry(index: usize) -> DirectoryEntry {
 fn expanded_directory(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,

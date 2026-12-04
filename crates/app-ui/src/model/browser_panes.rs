@@ -2,22 +2,20 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use file_core::{
-    DirectoryDiscovery, DirectoryEntry, ResolvedEntryChange, ScanOptions, SortDirection, SortField,
-    TrashEntry,
+    DirectoryEntry, ResolvedEntryChange, ScanOptions, SortDirection, SortField, TrashEntry,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::{
-    completed_migrations_change_path, completed_migrations_leaving_directory_tree,
-    completed_migrations_move_within_directory_tree, completed_migrations_touch_directory_tree,
-    path_after_completed_migrations, CompletedPathMigration,
+    completed_migrations_leaving_directory_tree, completed_migrations_move_within_directory_tree,
+    completed_migrations_touch_directory_tree, path_after_completed_migrations,
+    CompletedPathMigrations,
 };
 
 use super::path_migration::{
-    cancel_and_clear_expanded_directories, detach_directory_discovery, migrate_directory_entries,
-    migrate_directory_entry, migrate_expanded_directories, migrate_optional_path,
-    migrate_path_map_keys, retain_optional_path_outside_subtree,
+    cancel_and_clear_expanded_directories, migrate_directory_entry, migrate_expanded_directories,
+    migrate_optional_path, migrate_path_map_keys, retain_optional_path_outside_subtree,
 };
 use super::{
     displayed_address_directory, BrowserLocation, HistoryEntry, IconGridExpansionState,
@@ -32,9 +30,13 @@ pub(crate) use load_requests::{
 };
 
 mod entry_snapshot;
-pub(crate) use entry_snapshot::{next_content_revision, path_hash, DirectoryEntrySnapshot};
+pub(crate) use entry_snapshot::{
+    next_content_revision, path_hash, DirectoryEntrySnapshot, EditRuns, EntryEdit,
+};
 mod selected_paths;
-pub(crate) use selected_paths::{SelectedItem, SelectedPaths, SelectionChange, SelectionMark};
+pub(crate) use selected_paths::{
+    SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark,
+};
 
 pub(crate) fn empty_directory_entry_snapshot() -> DirectoryEntrySnapshot {
     DirectoryEntrySnapshot::default()
@@ -244,7 +246,7 @@ pub(crate) struct BrowserPane {
     /// 图标视图上次排好的格子（同上，见 `icon_grid_cell_plan`）。
     pub(crate) icon_cells: crate::icon_grid_layout::IconGridCellCache,
     /// 状态栏上次算的当前目录统计（同上，见 `directory_file_totals`）。
-    pub(crate) directory_totals: crate::selection_summary::DirectoryTotalsCache,
+    pub(crate) directory_totals: crate::directory_totals::DirectoryTotalsCache,
     /// 多栏各栏上次算的传输占位位置（同上，见 `column_merged_items`）。
     pub(crate) column_placements: crate::transfer_placeholder_view::ColumnPlacementCache,
     /// 底栏、信息面板上次算的选中统计（同上，见 `selection_summary`）。
@@ -348,10 +350,10 @@ impl BrowserPane {
             cancel.cancel();
         }
         self.directory_load_generation = self.directory_load_generation.wrapping_add(1);
-        self.tab_mut().directory_discovery = None;
+        self.tab_mut().listing_source = None;
     }
 
-    pub(crate) fn migrate_completed_paths(&mut self, migrations: &[CompletedPathMigration]) {
+    pub(crate) fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) {
         let active_tab_id = self.active_tab_id;
         let mut active_effect = TabMigrationEffect::default();
         for tab in &mut self.tabs {
@@ -391,7 +393,7 @@ impl BrowserPane {
         tab.trash_entries.clear();
         tab.invalidate_cached_directory_tree();
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
-        tab.directory_discovery = None;
+        tab.listing_source = None;
         self.reset_directory_view();
     }
 
@@ -409,13 +411,7 @@ impl BrowserPane {
         }
         // File-operation callers synchronously schedule the replacement load; that
         // request owns the single generation advance for the whole commit batch.
-        let tab = self.tab_mut();
-        detach_directory_discovery(
-            tab.entries.make_mut().as_mut_slice(),
-            &mut tab.directory_discovery,
-            &mut tab.directory_order_phase,
-        );
-        tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
+        self.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
     }
 
     /// 活动标签换了目录或缓存的目录树作废时，窗格自己持有的那部分：占位与
@@ -435,7 +431,7 @@ pub(crate) struct BrowserTab {
     pub(crate) id: usize,
     pub(crate) location: BrowserLocation,
     pub(crate) entries: DirectoryEntrySnapshot,
-    pub(crate) directory_discovery: Option<DirectoryDiscovery>,
+    pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) trash_entries: Vec<TrashEntry>,
     pub(crate) read_failure: Option<LocationReadFailure>,
     pub(crate) selected: Option<PathBuf>,
@@ -454,6 +450,8 @@ pub(crate) struct BrowserTab {
     pub(crate) directory_order_phase: DirectoryOrderPhase,
     /// 目录 → 它正在被扫描时到达、还没落到列表上的变化。
     pub(crate) pending_changes: HashMap<PathBuf, PendingDirectoryChanges>,
+    /// 根层条目的分组键（分组显示时用；跟着列表编辑走）。
+    pub(crate) root_groups: crate::root_groups::RootGroupsCache,
 }
 
 /// 一次扫描期间到达的目录变化，按到达顺序排队，等这次扫描落地后重放到结果上。
@@ -555,7 +553,7 @@ impl BrowserTab {
             id,
             location,
             entries: empty_directory_entry_snapshot(),
-            directory_discovery: None,
+            listing_source: None,
             trash_entries: Vec::new(),
             read_failure: None,
             selected: None,
@@ -573,6 +571,7 @@ impl BrowserTab {
                 direction: SortDirection::Ascending,
             },
             pending_changes: HashMap::new(),
+            root_groups: Default::default(),
         }
     }
 
@@ -665,20 +664,18 @@ impl BrowserTab {
 
     /// `directory` 的列表整个换成新读到的之后：在这个目录里选中、新列表里却没有的（读之前就
     /// 没了）不再选着，和增量变化删掉条目时一样；子文件夹里的选择不归这次列表管。
-    pub(crate) fn drop_selection_missing_from(&mut self, directory: &Path) {
-        let in_directory = |path: &Path| path.parent() == Some(directory);
-        if !self
-            .selected
-            .as_deref()
-            .into_iter()
-            .chain(self.selected_paths.iter())
-            .any(in_directory)
-        {
-            return;
-        }
+    /// 当前目录整个重读成了 `self.entries`：选中、锚点跟到新列表，没了的去掉（见
+    /// `SelectedPaths::follow_replacement`）。
+    pub(crate) fn follow_listing_replacement(
+        &mut self,
+        directory: &Path,
+        replacement: Option<&EntryEdit>,
+    ) {
+        self.selected_paths
+            .follow_replacement(directory, &self.entries, replacement);
         let entries = &self.entries;
-        let missing = |path: &Path| in_directory(path) && entries.position(path).is_none();
-        self.selected_paths.retain(|path| !missing(path));
+        let missing =
+            |path: &Path| path.parent() == Some(directory) && entries.position(path).is_none();
         if self.selected.as_deref().is_some_and(missing) {
             self.selected = None;
         }
@@ -699,7 +696,7 @@ impl BrowserTab {
 
     fn migrate_completed_paths(
         &mut self,
-        migrations: &[CompletedPathMigration],
+        migrations: &CompletedPathMigrations,
     ) -> TabMigrationEffect {
         for entry in self
             .back_stack
@@ -736,7 +733,7 @@ impl BrowserTab {
 
         self.location = BrowserLocation::Directory(migrated_directory);
         let cached_tree = if paths_moved_with_tree {
-            self.migrate_cached_directory_tree_paths(migrations);
+            self.migrate_cached_directory_tree_paths(&original_directory, migrations);
             CachedTreeEffect::PathsMigrated
         } else {
             CachedTreeEffect::Kept
@@ -750,37 +747,40 @@ impl BrowserTab {
         }
     }
 
-    fn migrate_cached_directory_tree_paths(&mut self, migrations: &[CompletedPathMigration]) {
-        // 增量已经把改名、移走写进扫描记录时这里没有路径要改，记录要留着：丢了它，
-        // 这个目录下一次变化就只能整个重扫。
-        if self
+    /// 树里的路径跟着改名、移动走。列表里被搬走的条目原地换路径，扫描记录照留：下一次变化还能增量。
+    /// 增量已经把改名、移走合进列表时这里没有条目要换。只碰被搬走的那些，和列表、选中多大无关。
+    fn migrate_cached_directory_tree_paths(
+        &mut self,
+        original_directory: &Path,
+        migrations: &CompletedPathMigrations,
+    ) {
+        let listed_directory = self
             .entries
-            .iter()
-            .any(|entry| completed_migrations_change_path(entry.path(), migrations))
-        {
-            detach_directory_discovery(
-                self.entries.make_mut().as_mut_slice(),
-                &mut self.directory_discovery,
-                &mut self.directory_order_phase,
-            );
-            migrate_directory_entries(self.entries.make_mut().as_mut_slice(), migrations);
+            .directory()
+            .map_or_else(|| original_directory.to_path_buf(), Path::to_path_buf);
+        if let Some(edit) = self.entries.relocate(&listed_directory, migrations) {
+            self.root_groups.follow_edit(&self.entries, &edit);
+            self.selected_paths.follow_edit(&self.entries, &edit);
+        }
+        for edit in migrate_expanded_directories(&mut self.expanded_directories, migrations) {
+            if let Some(expanded) = self
+                .expanded_directories
+                .values()
+                .find(|expanded| expanded.entries.revision() == edit.new_revision)
+            {
+                self.selected_paths.follow_edit(&expanded.entries, &edit);
+            }
         }
         migrate_optional_path(&mut self.selected, migrations);
-        let migrated_selection = self
-            .selected_paths
-            .iter()
-            .map(|path| path_after_completed_migrations(path, migrations))
-            .collect();
-        self.selected_paths.replace(migrated_selection);
+        self.selected_paths.migrate(migrations);
         migrate_optional_path(&mut self.selection_anchor, migrations);
         migrate_optional_path(&mut self.deepest_open_column_directory, migrations);
         migrate_optional_path(&mut self.revealed_path, migrations);
-        migrate_expanded_directories(&mut self.expanded_directories, migrations);
     }
 
     fn invalidate_cached_directory_tree(&mut self) {
         self.entries = empty_directory_entry_snapshot();
-        self.directory_discovery = None;
+        self.listing_source = None;
         self.selected = None;
         self.selected_paths.clear();
         self.selection_anchor = None;
@@ -790,24 +790,14 @@ impl BrowserTab {
     }
 
     /// `unavailable_directory` 也可以是文件：没了的路径（删掉、移走、改名前的旧名）都从这里收拾。
+    /// 只碰它自己和它下面的东西：列表里按目录判断、按索引拿掉，选中只看那一段（见 `forget_subtree`）。
     pub(crate) fn discard_unavailable_directory_subtree(&mut self, unavailable_directory: &Path) {
-        if self
-            .entries
-            .iter()
-            .any(|entry| entry.path().starts_with(unavailable_directory))
-        {
-            detach_directory_discovery(
-                self.entries.make_mut().as_mut_slice(),
-                &mut self.directory_discovery,
-                &mut self.directory_order_phase,
-            );
-            self.entries
-                .make_mut()
-                .retain(|entry| !entry.path().starts_with(unavailable_directory));
+        if let Some(edit) = drop_subtree_from(&mut self.entries, unavailable_directory) {
+            self.root_groups.follow_edit(&self.entries, &edit);
+            self.selected_paths.follow_edit(&self.entries, &edit);
         }
         retain_optional_path_outside_subtree(&mut self.selected, unavailable_directory);
-        self.selected_paths
-            .retain(|path| !path.starts_with(unavailable_directory));
+        self.selected_paths.forget_subtree(unavailable_directory);
         retain_optional_path_outside_subtree(&mut self.selection_anchor, unavailable_directory);
         if self
             .deepest_open_column_directory
@@ -822,23 +812,6 @@ impl BrowserTab {
                     (!outside_column_chain).then(|| parent.to_path_buf())
                 });
         }
-        for expanded_directory in self.expanded_directories.values_mut() {
-            if expanded_directory
-                .entries
-                .iter()
-                .any(|entry| entry.path().starts_with(unavailable_directory))
-            {
-                detach_directory_discovery(
-                    expanded_directory.entries.make_mut(),
-                    &mut expanded_directory.directory_discovery,
-                    &mut expanded_directory.directory_order_phase,
-                );
-                expanded_directory
-                    .entries
-                    .make_mut()
-                    .retain(|entry| !entry.path().starts_with(unavailable_directory));
-            }
-        }
         self.expanded_directories
             .retain(|path, expanded_directory| {
                 let directory_remains_available = !path.starts_with(unavailable_directory);
@@ -849,6 +822,38 @@ impl BrowserTab {
                 }
                 directory_remains_available
             });
+        for expanded_directory in self.expanded_directories.values_mut() {
+            if let Some(edit) =
+                drop_subtree_from(&mut expanded_directory.entries, unavailable_directory)
+            {
+                self.selected_paths
+                    .follow_edit(&expanded_directory.entries, &edit);
+            }
+        }
+    }
+}
+
+/// 从一份列表里拿掉 `root` 和它下面的条目。知道列表是哪个目录的：目录在 `root` 下面就全拿掉，`root`
+/// 是它的直接子项就按索引拿掉这一项，否则不碰。不知道目录的（搜索结果）才逐项看。
+fn drop_subtree_from(entries: &mut DirectoryEntrySnapshot, root: &Path) -> Option<EntryEdit> {
+    match entries.directory() {
+        Some(directory) if directory.starts_with(root) => {
+            let directory = directory.to_path_buf();
+            (!entries.is_empty()).then(|| {
+                *entries = empty_directory_entry_snapshot().in_directory(&directory);
+            });
+            None
+        }
+        Some(directory) if root.parent() == Some(directory) => entries.remove_path(root),
+        Some(_) => None,
+        None => {
+            if entries.iter().any(|entry| entry.path().starts_with(root)) {
+                entries
+                    .make_mut()
+                    .retain(|entry| !entry.path().starts_with(root));
+            }
+            None
+        }
     }
 }
 
@@ -872,7 +877,7 @@ pub(crate) fn pane_entry<'a>(
 #[derive(Debug, Clone)]
 pub(crate) struct ExpandedDirectory {
     pub(crate) entries: DirectoryEntrySnapshot,
-    pub(crate) directory_discovery: Option<DirectoryDiscovery>,
+    pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) status: ExpandedDirectoryStatus,
     pub(crate) is_expanded: bool,
     pub(crate) is_collapsing: bool,

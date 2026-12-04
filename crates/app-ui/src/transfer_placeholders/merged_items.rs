@@ -90,6 +90,20 @@ impl PlaceholderPlacement {
     }
 }
 
+impl PlaceholderPlacement {
+    /// 单独成行的占位：（插在第几个条目前, 占位），按合并后的顺序。
+    pub(crate) fn standalone(&self) -> impl Iterator<Item = (usize, &TransferPlaceholder)> + '_ {
+        self.inserted
+            .iter()
+            .map(|inserted| (inserted.before_entry, &inserted.placeholder))
+    }
+
+    /// 挂在同名条目上的占位：（条目下标, 占位），按下标排好。
+    pub(crate) fn decorations(&self) -> &[(usize, TransferPlaceholder)] {
+        &self.decorations
+    }
+}
+
 /// 一个目录的条目合入占位以后的流：按下标取、遍历、由条目下标换算行号。
 #[derive(Debug, Clone)]
 pub(crate) struct MergedTransferItems<'a> {
@@ -134,6 +148,45 @@ impl<'a> MergedTransferItems<'a> {
         (0..self.len()).filter_map(|index| self.get(index))
     }
 
+    /// 按块走一遍：连着的、没有挂传输的条目给下标范围，不逐个给。开销和占位、挂着的传输个数有关，
+    /// 和条目数无关（行流、格子按段排就靠它）。
+    pub(crate) fn chunks(&self) -> Vec<MergedChunk> {
+        let placement = &self.placement;
+        let mut chunks = Vec::new();
+        let mut next = 0;
+        let mut inserted = placement.inserted.iter().peekable();
+        let mut decorations = placement.decorations.iter().peekable();
+        loop {
+            let before_placeholder = inserted.peek().map(|inserted| inserted.before_entry);
+            let decorated = decorations.peek().map(|(index, _)| *index);
+            // 插在第 i 个条目前的占位排在第 i 个条目（可能挂着传输）前面。
+            let stop = match (before_placeholder, decorated) {
+                (Some(placeholder), Some(decorated)) => placeholder.min(decorated),
+                (Some(stop), None) | (None, Some(stop)) => stop,
+                (None, None) => break,
+            };
+            if next < stop {
+                chunks.push(MergedChunk::Entries(next..stop));
+                next = stop;
+            }
+            if before_placeholder == Some(stop) {
+                let placeholder = inserted.next().expect("peeked");
+                chunks.push(MergedChunk::Placeholder(placeholder.placeholder.clone()));
+            } else {
+                let (index, transfer) = decorations.next().expect("peeked");
+                chunks.push(MergedChunk::Decorated {
+                    index: *index,
+                    transfer: transfer.clone(),
+                });
+                next = index + 1;
+            }
+        }
+        if next < self.entries.len() {
+            chunks.push(MergedChunk::Entries(next..self.entries.len()));
+        }
+        chunks
+    }
+
     /// 第 `entry_index` 个条目合并后在第几行。
     pub(crate) fn merged_index_of_entry(&self, entry_index: usize) -> usize {
         entry_index
@@ -155,6 +208,19 @@ pub(crate) fn merge_entries_with_placeholders<'a>(
         entries,
         Rc::new(PlaceholderPlacement::new(entries, placeholders, sort)),
     )
+}
+
+/// 合并流里的一块（见 `MergedTransferItems::chunks`）。
+#[derive(Debug, Clone)]
+pub(crate) enum MergedChunk {
+    /// 连着的条目，中间没有单独成行的占位，也都没挂传输。
+    Entries(std::ops::Range<usize>),
+    /// 挂着同名传输的条目。
+    Decorated {
+        index: usize,
+        transfer: TransferPlaceholder,
+    },
+    Placeholder(TransferPlaceholder),
 }
 
 #[derive(Debug, Clone)]

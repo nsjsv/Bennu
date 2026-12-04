@@ -47,9 +47,18 @@ pub(crate) use config_persistence::{save_app_config_command, save_user_preferenc
 mod file_chooser;
 pub(crate) use file_chooser::{choose_directory, choose_picture};
 mod directory_loading;
-pub(crate) use directory_loading::{load_directory_command, load_expanded_directory_command};
+pub(crate) use directory_loading::{
+    load_directory_command, load_expanded_directory_command, reload_directory_command,
+    reload_expanded_directory_command,
+};
 mod directory_metadata;
-pub(crate) use directory_metadata::load_directory_metadata_command;
+mod listing_resort;
+pub(crate) use directory_metadata::{
+    load_directory_metadata_command, ListingScope, MetadataTargets,
+};
+#[cfg(test)]
+pub(crate) use listing_resort::resorted_listing;
+pub(crate) use listing_resort::{resort_listing_command, ResortedListing};
 mod file_operation_driver;
 pub(crate) use file_operation_driver::file_operation_driver_task;
 mod desktop_notifications;
@@ -64,9 +73,7 @@ pub(crate) use network_connections::{
     network_location_unmount_command, network_mount_states_command,
 };
 mod preview;
-pub(crate) use preview::{
-    image_preview_dimensions_command, original_image_preview_command,
-};
+pub(crate) use preview::{image_preview_dimensions_command, original_image_preview_command};
 mod properties;
 pub(crate) use properties::{
     apply_file_properties_permissions_to_enclosed_items_command, file_properties_command,

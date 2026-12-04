@@ -1,6 +1,7 @@
 //! 文件操作执行后的结果：成功/失败/取消各自带着"已经生效的那一部分"，
 //! 界面据此记撤销历史、迁移浏览路径、给完成提示。
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -203,15 +204,15 @@ impl FileOperationCompletion {
         }
     }
 
-    pub fn completed_path_migrations(&self) -> Vec<CompletedPathMigration> {
+    pub fn completed_path_migrations(&self) -> CompletedPathMigrations {
         match self {
             Self::Succeeded(outcome)
             | Self::Failed {
                 partial_outcome: outcome,
                 ..
             }
-            | Self::Canceled(outcome) => outcome.completed_path_migrations(),
-            Self::RenameRejected { .. } => Vec::new(),
+            | Self::Canceled(outcome) => outcome.completed_path_migrations().into(),
+            Self::RenameRejected { .. } => CompletedPathMigrations::default(),
         }
     }
 }
@@ -381,38 +382,91 @@ impl FileOperationOutcome {
     }
 }
 
+/// 一批完成的路径迁移，按源路径建了索引：问一个路径迁到了哪、变没变，只沿它的上级逐级查，和这批
+/// 有多少条无关。一次移动、改名上万个文件时，界面要对每个条目、每个选中项问一遍，逐条比是平方级。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompletedPathMigrations {
+    migrations: Vec<CompletedPathMigration>,
+    by_source: HashMap<PathBuf, usize>,
+    /// 源路径的上级目录 → 这些迁移：一个目录的列表里哪些条目被搬走了，不用把整批过一遍。
+    by_source_parent: HashMap<PathBuf, Vec<usize>>,
+}
+
+impl From<Vec<CompletedPathMigration>> for CompletedPathMigrations {
+    fn from(migrations: Vec<CompletedPathMigration>) -> Self {
+        let by_source = migrations
+            .iter()
+            .enumerate()
+            .map(|(index, migration)| (migration.source.clone(), index))
+            .collect();
+        let mut by_source_parent: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        for (index, migration) in migrations.iter().enumerate() {
+            if let Some(parent) = migration.source.parent() {
+                by_source_parent
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .push(index);
+            }
+        }
+        Self {
+            migrations,
+            by_source,
+            by_source_parent,
+        }
+    }
+}
+
+impl std::ops::Deref for CompletedPathMigrations {
+    type Target = [CompletedPathMigration];
+
+    fn deref(&self) -> &Self::Target {
+        &self.migrations
+    }
+}
+
+impl CompletedPathMigrations {
+    /// 源路径直接在 `directory` 里的迁移。
+    pub fn sources_in<'a>(
+        &'a self,
+        directory: &Path,
+    ) -> impl Iterator<Item = &'a CompletedPathMigration> + 'a {
+        self.by_source_parent
+            .get(directory)
+            .into_iter()
+            .flatten()
+            .map(|index| &self.migrations[*index])
+    }
+
+    /// 管着 `path` 的那条迁移：源是它自己或它最近的一级上级（嵌套搬动时里层的说了算）。
+    fn governing(&self, path: &Path) -> Option<&CompletedPathMigration> {
+        path.ancestors()
+            .find_map(|ancestor| self.by_source.get(ancestor))
+            .map(|index| &self.migrations[*index])
+    }
+}
+
 pub fn path_after_completed_migrations(
     original_path: &Path,
-    migrations: &[CompletedPathMigration],
+    migrations: &CompletedPathMigrations,
 ) -> PathBuf {
-    // ponytail: 交互式批次和浏览状态规模有限；若支持超大批次，再升级为组件前缀索引。
-    migrations
-        .iter()
-        .filter_map(|migration| {
-            let relative_suffix = original_path.strip_prefix(&migration.source).ok()?;
-            Some((
-                migration.source.components().count(),
-                migration.destination.join(relative_suffix),
-            ))
-        })
-        .max_by_key(|(source_component_count, _)| *source_component_count)
-        .map(|(_, migrated_path)| migrated_path)
-        .unwrap_or_else(|| original_path.to_path_buf())
+    match migrations.governing(original_path) {
+        Some(migration) => match original_path.strip_prefix(&migration.source) {
+            Ok(suffix) if suffix.as_os_str().is_empty() => migration.destination.clone(),
+            Ok(suffix) => migration.destination.join(suffix),
+            Err(_) => original_path.to_path_buf(),
+        },
+        None => original_path.to_path_buf(),
+    }
 }
 
 /// 这批改动会不会改掉 `path`：它自己或它的某一级上级正是被搬走的源。
-pub fn completed_migrations_change_path(
-    path: &Path,
-    migrations: &[CompletedPathMigration],
-) -> bool {
-    migrations
-        .iter()
-        .any(|migration| path.starts_with(&migration.source))
+pub fn completed_migrations_change_path(path: &Path, migrations: &CompletedPathMigrations) -> bool {
+    migrations.governing(path).is_some()
 }
 
 pub fn completed_migrations_touch_directory_tree(
     directory: &Path,
-    migrations: &[CompletedPathMigration],
+    migrations: &CompletedPathMigrations,
 ) -> bool {
     migrations.iter().any(|migration| {
         migration.source.strip_prefix(directory).is_ok()
@@ -424,7 +478,7 @@ pub fn completed_migrations_touch_directory_tree(
 /// 那是整棵树换了地方，调用方要另算。
 pub fn completed_migrations_leaving_directory_tree<'a>(
     directory: &'a Path,
-    migrations: &'a [CompletedPathMigration],
+    migrations: &'a CompletedPathMigrations,
 ) -> impl Iterator<Item = &'a Path> {
     migrations
         .iter()
@@ -436,7 +490,7 @@ pub fn completed_migrations_leaving_directory_tree<'a>(
 
 pub fn completed_migrations_move_within_directory_tree(
     directory: &Path,
-    migrations: &[CompletedPathMigration],
+    migrations: &CompletedPathMigrations,
 ) -> bool {
     migrations.iter().any(|migration| {
         migration.source.starts_with(directory) && migration.destination.starts_with(directory)

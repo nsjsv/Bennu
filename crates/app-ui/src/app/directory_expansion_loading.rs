@@ -1,11 +1,13 @@
-use file_core::{DirectoryDiscovery, DirectoryDiscoveryBatch};
+use file_core::DirectoryDiscoveryBatch;
 use iced::Task;
 
 use super::entry_changes::apply_to_expanded_directory;
+use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::model::{
-    DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure, ExpandedDirectory,
-    ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, Message,
+    DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure, EntryEdit,
+    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, ListingSource,
+    Message,
 };
 
 impl FileBrowser {
@@ -58,7 +60,13 @@ impl FileBrowser {
             let entries = prebuilt.map(|prebuilt| prebuilt.display_entries);
             return self.accept_icon_grid_directory_entries(request, entries);
         }
-        let entries = prebuilt.map(|prebuilt| (prebuilt.display_entries, Some(prebuilt.discovery)));
+        let entries = prebuilt.map(|prebuilt| {
+            (
+                prebuilt.display_entries,
+                Some(prebuilt.source),
+                prebuilt.replacement,
+            )
+        });
         self.accept_expanded_directory_entries(request, entries)
     }
 
@@ -77,14 +85,21 @@ impl FileBrowser {
         }
         self.accept_expanded_directory_entries(
             request,
-            scan.map(|scan| (scan.entries.into(), None)),
+            scan.map(|scan| (scan.entries.into(), None, None)),
         )
     }
 
     fn accept_expanded_directory_entries(
         &mut self,
         request: ExpandedDirectoryLoadRequest,
-        entries: Result<(DirectoryEntrySnapshot, Option<DirectoryDiscovery>), DirectoryLoadFailure>,
+        entries: Result<
+            (
+                DirectoryEntrySnapshot,
+                Option<ListingSource>,
+                Option<EntryEdit>,
+            ),
+            DirectoryLoadFailure,
+        >,
     ) -> Task<Message> {
         let Some(load_owner) = self.browser_tree_load_owner(&request) else {
             return Task::none();
@@ -114,12 +129,22 @@ impl FileBrowser {
             expanded.load_context = None;
 
             match entries {
-                Ok((entries, discovery)) => {
+                Ok((entries, source, replacement)) => {
                     expanded.entries = entries;
-                    expanded.directory_discovery = discovery;
+                    expanded.listing_source = source;
+                    tab.selected_paths.follow_replacement(
+                        &request.path,
+                        &expanded.entries,
+                        replacement.as_ref(),
+                    );
                     // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
                     if !queued_changes.is_empty() {
-                        apply_to_expanded_directory(tab, &request.path, &queued_changes, &options);
+                        apply_to_expanded_directory(
+                            tab,
+                            &request.path,
+                            &queued_changes,
+                            &ListingOrder::as_scanned(&options),
+                        );
                     }
                     let expanded = tab
                         .expanded_directories
@@ -136,7 +161,7 @@ impl FileBrowser {
                 }
                 Err(failure) => {
                     expanded.entries = Default::default();
-                    expanded.directory_discovery = None;
+                    expanded.listing_source = None;
                     expanded.load_cancel = None;
                     expanded.status = if failure == DirectoryLoadFailure::AccessDenied {
                         ExpandedDirectoryStatus::AccessDenied
@@ -162,9 +187,28 @@ impl FileBrowser {
         if let Some(failure) = pending_failure {
             self.accept_expanded_directory_load_failure(pane_id, &request.path, failure);
         }
+        // 列表视图按大小排时：这一份按文件夹大小整表排；它自己在上级列表里显示的项目数也知道了，挪一下。
+        let folder_sizes = match self.pane_by_id(pane_id).and_then(|pane| {
+            Some(
+                pane.tab()
+                    .expanded_directories
+                    .get(&loaded_path)?
+                    .load_generation,
+            )
+        }) {
+            Some(load_generation) => {
+                self.resort_by_folder_sizes(&crate::model::DirectoryMetadataLoadContext::Expanded {
+                    pane_id,
+                    path: loaded_path.clone(),
+                    load_generation,
+                })
+            }
+            None => Task::none(),
+        };
+        self.reposition_folder_by_size(&loaded_path);
         if pane_id != self.active_pane_id() {
-            self.resort_size_sorted_list_panes();
             return Task::batch([
+                folder_sizes,
                 self.clamp_pane_viewports(&[pane_id]),
                 self.schedule_visible_list_directory_summaries_for_pane(pane_id),
                 self.schedule_visible_directory_metadata(pane_id, None),
@@ -178,8 +222,8 @@ impl FileBrowser {
         };
         let view_switch_reveal = self.complete_pending_selection_reveal(&loaded_path);
         let command = self.focus_created_entry_for_rename();
-        self.resort_size_sorted_list_panes();
         Task::batch([
+            folder_sizes,
             pending_keyboard_focus,
             expansion_follow,
             view_switch_reveal,

@@ -215,12 +215,22 @@ fn every_input_change_lays_out_again() {
 
 #[test]
 fn entry_metadata_counts_only_when_grouping_reads_it() {
-    // 按大小分组读条目里的大小：补上文件信息（快照不变）也要重排。
+    // 按大小分组读条目里的大小：补上文件信息（快照不变）后分组键重算，换了键就重排；按名字分组的
+    // 键不读文件信息，不重算也不重排。
     let mut browser = browser();
     browser.user_config.file_grouping = FileGroupingMode::Size;
+    browser.compute_root_groups_now();
     let (before, _) = lay_out(&browser);
 
     browser.entry_metadata_revision += 1;
+    browser.compute_root_groups_now();
 
     assert!(!Rc::ptr_eq(&before, &lay_out(&browser).0));
+
+    browser.user_config.file_grouping = FileGroupingMode::NameInitial;
+    browser.compute_root_groups_now();
+    let (before, _) = lay_out(&browser);
+    browser.entry_metadata_revision += 1;
+    browser.compute_root_groups_now();
+    assert!(Rc::ptr_eq(&before, &lay_out(&browser).0));
 }

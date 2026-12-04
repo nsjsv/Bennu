@@ -13,20 +13,28 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::list_row_layout::ListRowLayout;
-use super::root_grouping::{split_directories_first, RootGrouping};
+use super::root_grouping::RootGrouping;
 use super::{transfer_sort_for_expanded, transfer_sort_for_root};
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
 use crate::list_view::list_snippet_line_height;
 use crate::model::{DirectoryEntrySnapshot, ExpandedDirectory};
+use crate::root_groups::RootGroupsCache;
 use crate::transfer_placeholders::{
-    merge_entries_with_placeholders, IncomingPlaceholders, MergedTransferItem, TransferPlaceholder,
-    TransferSortOptions,
+    merge_entries_with_placeholders, IncomingPlaceholders, MergedChunk, MergedTransferItem,
+    MergedTransferItems, PlaceholderPlacement, TransferPlaceholder, TransferSortOptions,
 };
 use crate::visible_entries::{visible_entry_status_row, ListEntryHeights};
 
 /// 窗格上次排好的行流。
 pub(crate) type ListRowCache = RefCell<Option<Rc<ListRowLayout>>>;
+
+/// 分好组的根层按段放时要断开的地方：挂着传输的、展开了的条目（都是 `order` 里的位置，排好）。
+struct OrderedRun<'a> {
+    order: &'a [u32],
+    decorated: &'a [(usize, TransferPlaceholder)],
+    expanded: &'a [usize],
+}
 
 /// 排一次行流时各目录的占位（只在重排时派生）。
 type PlaceholdersByDirectory<'a> = HashMap<&'a Path, Vec<TransferPlaceholder>>;
@@ -57,6 +65,8 @@ struct ListRowSources<'a> {
     root_directory: Option<&'a Path>,
     root_sort: TransferSortOptions,
     grouping: Option<RootGrouping>,
+    /// 根层条目的分组键（分组时按它分；还没算好时先不分）。
+    root_groups: &'a RootGroupsCache,
     expanded: &'a HashMap<PathBuf, ExpandedDirectory>,
     /// 根目录和显示中的展开目录正在传入的条目；没有的目录不在表里。
     incoming: Vec<(&'a Path, IncomingPlaceholders<'a>)>,
@@ -89,6 +99,7 @@ impl<'a> ListRowSources<'a> {
             root_directory: pane.current_directory(),
             root_sort: transfer_sort_for_root(browser),
             grouping: RootGrouping::for_pane_root(browser, pane.location),
+            root_groups: pane.root_groups,
             expanded: pane.expanded_directories,
             incoming,
             heights: ListEntryHeights::at(
@@ -107,26 +118,29 @@ impl<'a> ListRowSources<'a> {
             root_directory,
             root_sort,
             grouping,
+            root_groups,
             expanded,
             incoming,
             heights,
             entry_metadata_revision,
         } = self;
         let mut hasher = DefaultHasher::new();
+        // 分组键补到文件信息、跟着编辑改都会换号（`RootGroupKeys::version`）。
+        let group_keys = grouping
+            .as_ref()
+            .and_then(|_| root_groups.keys_for(root).map(|keys| keys.version()));
         (
             root.revision(),
             root_directory,
             root_sort,
             grouping,
+            group_keys,
             heights,
         )
             .hash(&mut hasher);
-        // 条目里的文件信息补上时快照不变。只有按大小、日期分组和插入占位（按大小、修改时间比位置）
-        // 读它，只在这时算进去；否则滚动中可见行补信息会让行流一直重排。
-        let reads_entry_metadata = grouping
-            .as_ref()
-            .is_some_and(RootGrouping::reads_entry_metadata)
-            || !incoming.is_empty();
+        // 条目里的文件信息补上时快照不变。插入占位（按大小、修改时间比位置）读它，只在这时算进去；
+        // 否则滚动中可见行补信息会让行流一直重排。按大小、日期分组读的信息在分组键里。
+        let reads_entry_metadata = !incoming.is_empty();
         reads_entry_metadata
             .then_some(*entry_metadata_revision)
             .hash(&mut hasher);
@@ -172,35 +186,166 @@ impl<'a> ListRowSources<'a> {
             self.heights.row_height(),
             self.heights.snippet_line_height(),
         );
-        let root = layout.add_segment(None, 0, 1.0);
-        let merged = merge_entries_with_placeholders(
-            self.root,
-            placeholders_in(placeholders, self.root_directory),
-            self.root_sort,
-        );
-        let Some(grouping) = &self.grouping else {
-            for item in merged.iter() {
-                self.push_item(&mut layout, placeholders, root, &item);
-            }
-            return layout;
+        let root_placeholders = placeholders_in(placeholders, self.root_directory);
+        let grouped = self.grouping.as_ref().and_then(|grouping| {
+            let keys = self.root_groups.keys_for(self.root)?;
+            let placement = PlaceholderPlacement::new(self.root, root_placeholders, self.root_sort);
+            let grouped = keys.partition(&placement, grouping.direction, grouping.language);
+            Some((grouped, placement))
+        });
+        let Some((grouped, placement)) = grouped else {
+            let root = layout.add_segment(None, 0, 1.0);
+            let merged =
+                merge_entries_with_placeholders(self.root, root_placeholders, self.root_sort);
+            self.push_merged(&mut layout, placeholders, root, self.root, &merged);
+            return layout.finish();
         };
-        // 分组开启:目录(含目录占位)稳定置顶(不受 directories_first 影响),
-        // 文件段按组分段,每组先输出组头行再摊平组内条目/占位行。
-        let (directories, files) = split_directories_first(merged.iter().collect());
-        for item in &directories {
-            self.push_item(&mut layout, placeholders, root, item);
-        }
-        for section in grouping.partition(&files) {
-            layout.push_group_header(
-                section.descriptor.title,
-                section.descriptor.index_label,
-                section.items.len(),
+        // 分组开启:目录(含目录占位)稳定置顶(不受 directories_first 影响),文件段按组分段,每组先输出
+        // 组头行再摊平组内条目/占位行。条目按分好的顺序整段放，只在挂着传输、展开了的条目处断开。
+        let root = layout
+            .add_grouped_root_segment(Rc::clone(&grouped.order), Rc::clone(&grouped.positions));
+        let at_position = |index: usize| grouped.positions[index] as usize;
+        let mut decorated = placement
+            .decorations()
+            .iter()
+            .map(|(index, transfer)| (at_position(*index), transfer.clone()))
+            .collect::<Vec<_>>();
+        decorated.sort_by_key(|(position, _)| *position);
+        let expanded = self
+            .expanded_positions(self.root)
+            .into_iter()
+            .map(at_position)
+            .collect::<Vec<_>>();
+        let mut expanded = expanded;
+        expanded.sort_unstable();
+        let run = OrderedRun {
+            order: &grouped.order,
+            decorated: &decorated,
+            expanded: &expanded,
+        };
+        for section in &grouped.sections {
+            if let Some(descriptor) = &section.descriptor {
+                layout.push_group_header(
+                    descriptor.title.clone(),
+                    descriptor.index_label.clone(),
+                    section.len(),
+                );
+            }
+            let mut start = section.members.start;
+            for (before, placeholder) in &section.placeholders {
+                let at = section.members.start + before;
+                self.push_ordered(&mut layout, placeholders, root, start..at, &run);
+                layout.push_placeholder(placeholder.clone());
+                start = at;
+            }
+            self.push_ordered(
+                &mut layout,
+                placeholders,
+                root,
+                start..section.members.end,
+                &run,
             );
-            for item in section.items {
-                self.push_item(&mut layout, placeholders, root, item);
+        }
+        layout.finish()
+    }
+
+    /// 分好组的根层一段（`order` 里的位置）：整段放，挂着传输的、展开了的条目单独放（展开的接上子行）。
+    fn push_ordered(
+        &self,
+        layout: &mut ListRowLayout,
+        placeholders: &PlaceholdersByDirectory<'_>,
+        segment: u32,
+        positions: std::ops::Range<usize>,
+        run: &OrderedRun<'_>,
+    ) {
+        let in_range = |list: &[usize]| {
+            let start = list.partition_point(|position| *position < positions.start);
+            let end = list.partition_point(|position| *position < positions.end);
+            list[start..end].to_vec()
+        };
+        let decorated_positions = run
+            .decorated
+            .iter()
+            .map(|(position, _)| *position)
+            .collect::<Vec<_>>();
+        let mut stops = in_range(&decorated_positions);
+        stops.extend(in_range(run.expanded));
+        stops.sort_unstable();
+        stops.dedup();
+        let mut start = positions.start;
+        for stop in stops {
+            layout.push_entries(segment, start..stop, 0.0);
+            let transfer = run
+                .decorated
+                .binary_search_by_key(&stop, |(position, _)| *position)
+                .ok()
+                .map(|found| run.decorated[found].1.clone());
+            layout.push_entry(segment, stop, 0.0, transfer);
+            if run.expanded.binary_search(&stop).is_ok() {
+                let index = run.order[stop] as usize;
+                self.push_expansion(layout, placeholders, segment, self.root[index].path());
+            }
+            start = stop + 1;
+        }
+        layout.push_entries(segment, start..positions.end, 0.0);
+    }
+
+    /// 一个目录段按块排：连着的条目整段放进去，只在展开了的条目处断开、接上它的子行。开销和占位、
+    /// 展开目录的个数有关，和条目数无关。搜索结果里行高随摘要变，才逐个排。
+    fn push_merged(
+        &self,
+        layout: &mut ListRowLayout,
+        placeholders: &PlaceholdersByDirectory<'_>,
+        segment: u32,
+        entries: &DirectoryEntrySnapshot,
+        merged: &MergedTransferItems<'_>,
+    ) {
+        if !self.heights.uniform() {
+            for item in merged.iter() {
+                self.push_item(layout, placeholders, segment, &item);
+            }
+            return;
+        }
+        let expanded = self.expanded_positions(entries);
+        for chunk in merged.chunks() {
+            match chunk {
+                MergedChunk::Entries(range) => {
+                    let mut start = range.start;
+                    let first = expanded.partition_point(|position| *position < range.start);
+                    for &position in expanded[first..]
+                        .iter()
+                        .take_while(|position| **position < range.end)
+                    {
+                        layout.push_entries(segment, start..position + 1, 0.0);
+                        self.push_expansion(
+                            layout,
+                            placeholders,
+                            segment,
+                            entries[position].path(),
+                        );
+                        start = position + 1;
+                    }
+                    layout.push_entries(segment, start..range.end, 0.0);
+                }
+                MergedChunk::Decorated { index, transfer } => {
+                    layout.push_entry(segment, index, 0.0, Some(transfer));
+                    self.push_expansion(layout, placeholders, segment, entries[index].path());
+                }
+                MergedChunk::Placeholder(placeholder) => layout.push_placeholder(placeholder),
             }
         }
-        layout
+    }
+
+    /// 这份条目里展开着（含正在收起）的目录在第几项，从小到大。
+    fn expanded_positions(&self, entries: &DirectoryEntrySnapshot) -> Vec<usize> {
+        let mut positions = self
+            .expanded
+            .iter()
+            .filter(|(_, expanded)| expanded.is_expanded || expanded.is_collapsing)
+            .filter_map(|(path, _)| entries.position(path))
+            .collect::<Vec<_>>();
+        positions.sort_unstable();
+        positions
     }
 
     /// 单个合并项:条目行后紧跟其展开子行,占位行直接入流。
@@ -274,9 +419,7 @@ impl<'a> ListRowSources<'a> {
             placeholders_in(placeholders, Some(path)),
             transfer_sort_for_expanded(self.root_sort, expanded),
         );
-        for item in merged.iter() {
-            self.push_item(layout, placeholders, children, &item);
-        }
+        self.push_merged(layout, placeholders, children, &expanded.entries, &merged);
     }
 }
 

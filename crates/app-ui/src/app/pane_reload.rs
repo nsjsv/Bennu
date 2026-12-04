@@ -6,7 +6,7 @@ use iced::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::commands::{load_directory_command, load_expanded_directory_command};
+use crate::commands::{reload_directory_command, reload_expanded_directory_command};
 use crate::model::{
     BrowserLocation, BrowserPaneId, DirectoryCollectionPhase, LocationKey, Message,
 };
@@ -157,11 +157,17 @@ impl FileBrowser {
         if is_active {
             commands.extend(self.refresh_icon_grid_expansion_commands());
         }
+        let shown = self
+            .pane_by_id(pane_id)
+            .map(|pane| pane.tab().entries.clone())
+            .unwrap_or_default();
         let (request, cancellation) = self.begin_directory_load(pane_id, current_dir);
-        commands.push(load_directory_command(
+        commands.push(reload_directory_command(
             request,
             self.listing_options(pane_id),
             cancellation,
+            shown,
+            self.root_groups_request(pane_id),
         ));
         Task::batch(commands)
     }
@@ -193,12 +199,14 @@ impl FileBrowser {
                     .tab_mut()
                     .expanded_directories
                     .get_mut(&path)?;
+                let shown = expanded.entries.clone();
                 let (request, cancellation) =
                     Self::next_expanded_directory_load_request(load_context, path, expanded);
-                Some(load_expanded_directory_command(
+                Some(reload_expanded_directory_command(
                     request,
                     self.listing_options(pane_id),
                     cancellation,
+                    shown,
                 ))
             })
             .collect()

@@ -32,7 +32,7 @@ fn expanded(
 ) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status,
         is_expanded: true,
         is_collapsing: false,

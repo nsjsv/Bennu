@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -144,4 +144,200 @@ fn selecting_a_whole_listing_needs_no_paths() {
     assert!(selected
         .items()
         .all(|item| matches!(item, SelectedItem::Entry(_))));
+}
+
+fn file(name: &str) -> DirectoryEntry {
+    DirectoryEntry::new(
+        Path::new("/d").join(name),
+        FileKind::File,
+        EntryMetadata::default(),
+        false,
+        false,
+        false,
+    )
+}
+
+fn set(names: &[&str]) -> HashSet<PathBuf> {
+    names
+        .iter()
+        .map(|name| Path::new("/d").join(name))
+        .collect()
+}
+
+/// 列表编辑后选中跟到新快照：位置挪了的照样选着，内容变了（同路径换了条目）的仍选着，删掉的不再选，
+/// 新加的不选；选中的位图指着新快照（旧快照不再被留着）。
+#[test]
+fn selection_follows_a_listing_edit() {
+    let compare = |left: &DirectoryEntry, right: &DirectoryEntry| left.path().cmp(right.path());
+    let mut entries = listing(&["b", "c", "d", "e"]).in_directory(Path::new("/d"));
+    let mut selected = SelectedPaths::default();
+    selected.select_indices(&entries, 0..4);
+    let edit = entries
+        .apply_edit(
+            HashMap::from([
+                (PathBuf::from("/d/a"), Some(file("a"))),
+                (PathBuf::from("/d/c"), None),
+                (PathBuf::from("/d/d"), Some(file("d"))),
+            ]),
+            compare,
+        )
+        .unwrap();
+
+    selected.follow_edit(&entries, &edit);
+
+    assert_eq!(paths(&selected), set(&["b", "d", "e"]));
+    assert_eq!(selected.len(), 3);
+    assert!(selected
+        .listing_indices()
+        .all(|(listed, _)| listed.revision() == entries.revision()));
+}
+
+/// 拿掉一棵子树只碰它自己和它下面的：目录在它下面的位图整个丢掉，它是列表的直接子项时清那一位，
+/// 按路径记的那一段删掉，别的不动。
+#[test]
+fn forgetting_a_subtree_drops_only_what_is_under_it() {
+    let root = listing(&["a", "sub", "z"]).in_directory(Path::new("/d"));
+    let below = ["x", "y"]
+        .iter()
+        .map(|name| {
+            DirectoryEntry::new(
+                Path::new("/d/sub").join(name),
+                FileKind::File,
+                EntryMetadata::default(),
+                false,
+                false,
+                false,
+            )
+        })
+        .collect::<DirectoryEntrySnapshot>()
+        .in_directory(Path::new("/d/sub"));
+    let mut selected = SelectedPaths::default();
+    selected.select_indices(&root, 0..3);
+    selected.select_indices(&below, 0..2);
+    selected.insert(PathBuf::from("/d/sub/deep/file"));
+    selected.insert(PathBuf::from("/d/sub-other"));
+
+    selected.forget_subtree(Path::new("/d/sub"));
+
+    assert_eq!(
+        paths(&selected),
+        HashSet::from([
+            PathBuf::from("/d/a"),
+            PathBuf::from("/d/z"),
+            PathBuf::from("/d/sub-other"),
+        ])
+    );
+    assert_eq!(selected.len(), 3);
+}
+
+/// 改名、移动后选中跟着换路径；一批里 a→b、b→c 时原来的 a 到 b、原来的 b 到 c，不会串。
+#[test]
+fn selection_migrates_with_completed_moves() {
+    let entries = listing(&["a", "b", "keep"]).in_directory(Path::new("/d"));
+    let mut selected = SelectedPaths::default();
+    selected.select_indices(&entries, 0..3);
+    selected.insert(PathBuf::from("/d/folder/inner"));
+    let migrations = CompletedPathMigrations::from(vec![
+        file_operations::CompletedPathMigration::new(PathBuf::from("/d/a"), PathBuf::from("/d/b")),
+        file_operations::CompletedPathMigration::new(PathBuf::from("/d/b"), PathBuf::from("/d/c")),
+        file_operations::CompletedPathMigration::new(
+            PathBuf::from("/d/folder"),
+            PathBuf::from("/e/folder"),
+        ),
+    ]);
+
+    selected.migrate(&migrations);
+
+    assert_eq!(
+        paths(&selected),
+        HashSet::from([
+            PathBuf::from("/d/b"),
+            PathBuf::from("/d/c"),
+            PathBuf::from("/d/keep"),
+            PathBuf::from("/e/folder/inner"),
+        ])
+    );
+    assert_eq!(selected.len(), 4);
+}
+
+/// 整字搬位和逐位搬结果一样：随机的位图、随机的起点和长度（跨字、不对齐、整 64 位都有）。
+#[test]
+fn copying_bit_ranges_matches_copying_bit_by_bit() {
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    let mut random = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    for _ in 0..2000 {
+        let source = (0..6)
+            .map(|_| random(usize::MAX) as u64)
+            .collect::<Vec<_>>();
+        let from = random(300);
+        let len = random(384 - from);
+        let to = random(384 - len + 1);
+        let mut target = vec![0; 6];
+        copy_bits(&source, from, &mut target, to, len);
+        let bit = |words: &[u64], at: usize| words[at / 64] >> (at % 64) & 1 == 1;
+        for at in 0..384 {
+            let expected = at >= to && at < to + len && bit(&source, from + at - to);
+            assert_eq!(
+                bit(&target, at),
+                expected,
+                "from {from} len {len} to {to} at {at}"
+            );
+        }
+    }
+}
+
+/// 目录整个重读：指着原来那份的选中按对应关系换到新列表，没了的去掉；读的过程中显示的半截列表上
+/// 选的、按路径记的也逐个换过去。
+#[test]
+fn selection_follows_a_reloaded_listing() {
+    let old = listing(&["a", "b", "c"]).in_directory(Path::new("/d"));
+    let partial = listing(&["c"]).in_directory(Path::new("/d"));
+    let new = listing(&["a", "c", "z"]).in_directory(Path::new("/d"));
+    let mut selected = SelectedPaths::default();
+    selected.select_indices(&old, 0..2);
+    selected.select_indices(&partial, [0]);
+    selected.insert(PathBuf::from("/d/z"));
+    selected.insert(PathBuf::from("/elsewhere/kept"));
+
+    selected.follow_replacement(Path::new("/d"), &new, Some(&new.replacing(&old)));
+
+    assert_eq!(
+        paths(&selected),
+        HashSet::from([
+            PathBuf::from("/d/a"),
+            PathBuf::from("/d/c"),
+            PathBuf::from("/d/z"),
+            PathBuf::from("/elsewhere/kept"),
+        ])
+    );
+    assert_eq!(selected.len(), 4);
+    assert!(selected
+        .listing_indices()
+        .all(|(listed, _)| listed.revision() == new.revision()));
+}
+
+/// 整表重排后选中按新旧位置换到新快照，选的还是那些。
+#[test]
+fn selection_follows_a_reorder() {
+    let old = listing(&["a", "b", "c", "d"]);
+    let new = listing(&["d", "c", "b", "a"]);
+    let mut selected = SelectedPaths::default();
+    selected.select_indices(&old, [0, 2]);
+
+    selected.follow_reorder(old.revision(), &new, &[3, 2, 1, 0]);
+
+    assert_eq!(paths(&selected), set(&["a", "c"]));
+    let indices = selected
+        .listing_indices()
+        .flat_map(|(listed, indices)| {
+            assert_eq!(listed.revision(), new.revision());
+            indices.collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(indices, [1, 3]);
 }

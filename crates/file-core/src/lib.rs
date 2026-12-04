@@ -19,7 +19,9 @@ pub mod directory_usage;
 pub mod entry;
 pub mod entry_naming;
 mod entry_record;
+mod extended_attributes;
 pub mod external_tools;
+pub mod folder_style;
 pub mod git_status;
 pub mod log_detail;
 pub mod media;
@@ -31,8 +33,6 @@ pub mod scan;
 mod seven_zip_job;
 pub mod seven_zip_password;
 pub mod sort;
-mod extended_attributes;
-pub mod folder_style;
 pub mod tags;
 mod tar_job;
 pub mod text_encoding;
@@ -86,7 +86,12 @@ pub use entry_naming::{
     entry_name_candidates, entry_name_with_suffix, entry_stem, validate_entry_name,
     EntryNameCandidates, EntryNameKind, InvalidEntryName, ENTRY_NAME_LAST_CANDIDATE_NUMBER,
 };
+pub use extended_attributes::AttributeAccessError;
 pub use external_tools::ExternalTool;
+pub use folder_style::{
+    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderStyle,
+    FolderStyleChangeReport, FolderStyleEdit,
+};
 pub use media::{
     is_video_content, is_video_file, media_by_name, ImageKind, MediaByName, RasterSource,
 };
@@ -124,17 +129,12 @@ pub use scan::{
     DirectoryScanBatch, FileError, ScanOptions, ScanWarning,
 };
 pub use sort::{
-    compare_entries, compare_names, discovered_sort_is_ready, sort_discovered_entry_indices,
-    sort_entries, SortDirection, SortField,
-};
-pub use extended_attributes::AttributeAccessError;
-pub use folder_style::{
-    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderStyle,
-    FolderStyleChangeReport, FolderStyleEdit,
+    compare_entries, compare_names, sort_discovered_entry_indices, sort_entries,
+    sort_entry_indices, sort_is_ready, SortDirection, SortField,
 };
 pub use tags::{
-    apply_tag_edits, change_tags, read_tags, tag_key, Tag, TagChangeReport,
-    TagColor, TagEdit, TagName, TagNameError, TAGS_ATTRIBUTE, TAG_COLORS_ATTRIBUTE,
+    apply_tag_edits, change_tags, read_tags, tag_key, Tag, TagChangeReport, TagColor, TagEdit,
+    TagName, TagNameError, TAGS_ATTRIBUTE, TAG_COLORS_ATTRIBUTE,
 };
 pub use transfer_conflict::{
     check_transfer_conflicts, claim_keep_both_targets, is_transfer_target_available,

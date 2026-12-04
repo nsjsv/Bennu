@@ -163,7 +163,7 @@ fn icons_pane_rejects_thumbnail_results_from_hidden_persistent_expansions() {
         PathBuf::from("/inactive/hidden"),
         ExpandedDirectory {
             entries: vec![image_entry].into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,
@@ -257,7 +257,7 @@ fn icon_grid_schedules_only_shared_visible_range_at_dynamic_edge() {
         PathBuf::from("/workspace/subdir"),
         ExpandedDirectory {
             entries: vec![image_entry("/workspace/subdir/hidden.png")].into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,
@@ -340,7 +340,7 @@ fn icon_grid_schedules_visible_expansion_thumbnail_requests() {
         },
         ExpandedDirectory {
             entries: vec![child_image.clone()].into(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,

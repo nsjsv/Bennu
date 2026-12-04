@@ -64,29 +64,26 @@ async fn added_entries_land_in_sorted_position() {
     std::fs::write(workspace.path().join("c.txt"), b"c").unwrap();
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
 
     std::fs::write(workspace.path().join("b.txt"), b"b").unwrap();
     let change = added(workspace.path().join("b.txt"));
     drop(browser.apply_entry_changes(workspace.path(), &[change]));
 
     assert_eq!(entry_paths(&browser), vec!["a.txt", "b.txt", "c.txt"]);
-    // discovery 与显示列表同步：新增条目进入 discovery 且带正确的 discovery_index。
-    let discovery = browser.tab().directory_discovery.as_ref().unwrap();
-    assert_eq!(discovery.entries.len(), 3);
-    assert!(browser
+    // 新条目编上下一个号（扫描时编了 0、1），补信息按编号认得出它。
+    let ids = browser
         .tab()
         .entries
         .iter()
-        .enumerate()
-        .all(|(position, entry)| { entry.discovery_index() == Some(discovery.order[position]) }));
+        .map(|entry| entry.discovery_index())
+        .collect::<Vec<_>>();
+    assert_eq!(ids[1], Some(2));
+    assert!(ids[0].is_some_and(|id| id < 2) && ids[2].is_some_and(|id| id < 2));
 }
 
 #[tokio::test]
@@ -97,14 +94,11 @@ async fn removed_entries_drop_out_and_clear_selection() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
     browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
     let removed_path = workspace.path().join("a.txt");
     browser.select_path(removed_path.clone());
 
@@ -126,14 +120,11 @@ async fn same_directory_rename_moves_entry_in_place() {
     std::fs::write(workspace.path().join("old.txt"), b"x").unwrap();
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
 
     let from = workspace.path().join("old.txt");
     let to = workspace.path().join("new.txt");
@@ -199,8 +190,8 @@ async fn cross_directory_move_updates_both_expanded_lists_without_trespass() {
 
 fn expanded_loaded(discovery: DirectoryDiscovery) -> crate::model::ExpandedDirectory {
     crate::model::ExpandedDirectory {
-        entries: crate::model::display_entries_in_discovery_order(&discovery).into(),
-        directory_discovery: Some(discovery),
+        entries: crate::model::PrebuiltDirectoryDiscovery::build(discovery.clone()).display_entries,
+        listing_source: Some(crate::model::PrebuiltDirectoryDiscovery::build(discovery).source),
         status: crate::model::ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -221,14 +212,11 @@ async fn hidden_additions_are_ignored_when_hidden_files_are_excluded() {
     std::fs::write(workspace.path().join("a.txt"), b"a").unwrap();
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
 
     std::fs::write(workspace.path().join(".hidden"), b"h").unwrap();
     let change = added(workspace.path().join(".hidden"));
@@ -249,8 +237,11 @@ async fn hidden_changes_apply_incrementally_when_hidden_files_are_shown() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.options.include_hidden = true;
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
+    browser.set_entries(listing.display_entries);
 
     std::fs::write(workspace.path().join(".hidden"), b"h").unwrap();
     let change = added(workspace.path().join(".hidden"));
@@ -373,14 +364,11 @@ async fn transfer_reconciliation_requires_source_gone_and_target_visible() {
     std::fs::write(workspace.path().join("kept.txt"), b"k").unwrap();
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
 
     let moved_out = workspace.path().join("kept.txt");
     let moved_in = workspace.path().join("fresh.txt");
@@ -415,22 +403,17 @@ async fn transfer_reconciliation_requires_source_gone_and_target_visible() {
 async fn split_browser_with_panes(active_dir: &Path, inactive_dir: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(active_dir.to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(active_dir).await);
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(active_dir).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
 
     let mut inactive_tab = BrowserTab::directory(1, inactive_dir.to_path_buf());
-    inactive_tab.directory_discovery = Some(discovery_for(inactive_dir).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(inactive_dir).await);
+    inactive_tab.listing_source = Some(listing.source);
     inactive_tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
-    inactive_tab.entries = crate::model::display_entries_in_discovery_order(
-        inactive_tab.directory_discovery.as_ref().unwrap(),
-    )
-    .into();
+    inactive_tab.entries = listing.display_entries.into();
     browser
         .panes
         .push(BrowserPane::new(BrowserPaneId(1), inactive_tab));
@@ -617,12 +600,11 @@ async fn changes_reach_background_tab_showing_the_same_directory() {
     std::fs::write(workspace.path().join("a.txt"), b"a").unwrap();
     let mut browser = split_browser_with_panes(workspace.path(), workspace.path()).await;
     let mut background_tab = BrowserTab::directory(9, workspace.path().to_path_buf());
-    background_tab.directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    background_tab.listing_source = Some(listing.source);
     background_tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
-    background_tab.entries = crate::model::display_entries_in_discovery_order(
-        background_tab.directory_discovery.as_ref().unwrap(),
-    )
-    .into();
+    background_tab.entries = listing.display_entries.into();
     browser.pane_mut().tabs.push(background_tab);
 
     std::fs::write(workspace.path().join("fresh.txt"), b"f").unwrap();
@@ -657,14 +639,11 @@ async fn incremental_removals_reclamp_a_viewport_left_past_the_content() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
     browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().directory_discovery = Some(discovery_for(workspace.path()).await);
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
     browser.pane_mut().list_viewport = Some(ColumnViewport {
         offset_y: 22000.0,
         height: 800.0,
@@ -844,7 +823,7 @@ async fn changes_during_an_expanded_directory_scan_are_applied_after_it_lands() 
     let mut expanded = expanded_loaded(snapshot.clone());
     expanded.status = ExpandedDirectoryStatus::Loading;
     expanded.entries = Default::default();
-    expanded.directory_discovery = None;
+    expanded.listing_source = None;
     let (request, _cancel) = FileBrowser::next_expanded_directory_load_request(
         DirectoryExpansionLoadContext::BrowserTree {
             pane_id: BrowserPaneId::PRIMARY,
@@ -882,14 +861,10 @@ async fn changes_during_an_expanded_directory_scan_are_applied_after_it_lands() 
 async fn ready_browser_at(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.tab_mut().directory_discovery = Some(discovery_for(directory).await);
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(directory).await);
+    browser.tab_mut().listing_source = Some(listing.source);
     browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(
-        crate::model::display_entries_in_discovery_order(
-            browser.tab().directory_discovery.as_ref().unwrap(),
-        )
-        .into(),
-    );
+    browser.set_entries(listing.display_entries.into());
     browser
 }
 
@@ -930,7 +905,7 @@ async fn disk_change_rescan_keeps_the_list_and_releases_only_vanished_targets() 
         request.clone(),
         file_core::DirectoryDiscoveryBatch {
             path: workspace.path().to_path_buf(),
-            entries: partial.entries.as_ref().clone(),
+            entries: partial.entries.clone(),
             warnings: Vec::new(),
         },
     ));
@@ -971,4 +946,146 @@ async fn removing_the_menu_target_from_disk_closes_only_that_menu() {
         .apply_entry_changes(workspace.path(), &[removed(b)])
         .is_some());
     assert!(browser.context_menu.is_none());
+}
+
+/// 变化合进列表之后补信息照样补对：请求带的是列表里的条目本身。原来补信息那边握着加载时的数组、
+/// 按下标找条目：新加的条目下标越界报错，删过条目后下标错位，补到别的条目上。
+#[tokio::test]
+async fn metadata_resolves_the_entries_now_listed_after_changes() {
+    let workspace = tempfile::tempdir().unwrap();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(workspace.path().join(name), b"x").unwrap();
+    }
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
+    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
+    browser.set_entries(listing.display_entries);
+
+    std::fs::write(workspace.path().join("d.txt"), b"dddd").unwrap();
+    let changes = [
+        removed(workspace.path().join("a.txt")),
+        added(workspace.path().join("d.txt")),
+    ];
+    std::fs::remove_file(workspace.path().join("a.txt")).unwrap();
+    drop(browser.apply_entry_changes(workspace.path(), &changes));
+    assert_eq!(entry_paths(&browser), vec!["b.txt", "c.txt", "d.txt"]);
+
+    let targets = browser.tab().entries.to_vec();
+    file_core::resolve_directory_metadata(
+        browser
+            .tab()
+            .listing_source
+            .as_ref()
+            .unwrap()
+            .resolver()
+            .clone(),
+        file_core::DirectoryMetadataRequest {
+            request_generation: 1,
+            requirement: file_core::DirectoryMetadataRequirement::IdentityNames,
+            targets,
+        },
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    for entry in browser.tab().entries.iter() {
+        assert!(!entry.awaits_metadata(file_core::DirectoryMetadataRequirement::Filesystem));
+        assert!(!entry.awaits_metadata(file_core::DirectoryMetadataRequirement::IdentityNames));
+    }
+    assert_eq!(browser.tab().entries[2].size(), 4);
+}
+
+/// 全选之后目录里有变化（新建、删掉选中的、选中的内容变了），选中统计和状态栏合计只加减碰到的那几项，
+/// 结果和整份重数一样。
+#[tokio::test]
+async fn selection_summary_and_totals_follow_changes_like_a_recount() {
+    let workspace = tempfile::tempdir().unwrap();
+    for (name, size) in [("a.txt", 1), ("b.txt", 20), ("c.txt", 300), ("d.txt", 4000)] {
+        std::fs::write(workspace.path().join(name), vec![b'x'; size]).unwrap();
+    }
+    std::fs::create_dir(workspace.path().join("folder")).unwrap();
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+    browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
+    let discovery = discover_directory_with_progress(
+        workspace.path(),
+        ScanOptions::default(),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    file_core::resolve_directory_metadata(
+        discovery.metadata_resolver.clone(),
+        file_core::DirectoryMetadataRequest {
+            request_generation: 0,
+            requirement: file_core::DirectoryMetadataRequirement::Filesystem,
+            targets: discovery
+                .entries
+                .iter()
+                .map(DiscoveredDirectoryEntry::display_entry)
+                .collect(),
+        },
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
+    browser.tab_mut().listing_source = Some(listing.source);
+    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
+    browser.set_entries(listing.display_entries);
+    drop(browser.select_all_in_file_selection_scope());
+    let pane = BrowserPaneId::PRIMARY;
+    let summary =
+        |browser: &FileBrowser| browser.pane_selection_summary(browser.pane_view(pane).unwrap());
+    let before = summary(&browser).unwrap();
+    assert_eq!(before.file_count, 4);
+    browser.count_directory_totals_now();
+    assert_eq!(
+        browser
+            .displayed_directory_totals(pane)
+            .unwrap()
+            .visible_files_bytes,
+        Some(4321)
+    );
+
+    std::fs::write(workspace.path().join("e.txt"), vec![b'x'; 50_000]).unwrap();
+    std::fs::write(workspace.path().join("c.txt"), vec![b'x'; 7]).unwrap();
+    std::fs::remove_file(workspace.path().join("b.txt")).unwrap();
+    let content_changed = match added(workspace.path().join("c.txt")) {
+        ResolvedEntryChange::Added(entry) => ResolvedEntryChange::ContentChanged(entry),
+        _ => unreachable!(),
+    };
+    drop(browser.apply_entry_changes(
+        workspace.path(),
+        &[
+            added(workspace.path().join("e.txt")),
+            content_changed,
+            removed(workspace.path().join("b.txt")),
+        ],
+    ));
+
+    let followed = summary(&browser).unwrap();
+    let followed_totals = browser.displayed_directory_totals(pane).unwrap();
+    *browser.pane().selection_summary.borrow_mut() = None;
+    browser.pane().directory_totals.forget();
+    browser.count_directory_totals_now();
+    assert_eq!(followed, summary(&browser).unwrap());
+    assert_eq!(
+        followed_totals,
+        browser.displayed_directory_totals(pane).unwrap()
+    );
+    // 剩 a、c（内容变了，仍选着）、d 和文件夹；新建的 e 没选上。
+    assert_eq!(
+        (followed.file_count, followed.file_total_bytes),
+        (3, 1 + 7 + 4000)
+    );
+    assert_eq!(
+        followed_totals.visible_files_bytes,
+        Some(1 + 7 + 4000 + 50_000)
+    );
 }

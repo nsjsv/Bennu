@@ -37,6 +37,11 @@ impl<'a> ListEntryHeights<'a> {
         self.snippet_line_height
     }
 
+    /// 每个条目行都一样高（不在搜索结果里，没有摘要）：行流可以整段排，不必逐个问。
+    pub(crate) fn uniform(&self) -> bool {
+        self.search.is_none()
+    }
+
     /// 条目名字下面那行摘要的高度；没有摘要为 0。
     pub(crate) fn snippet_height(&self, entry: &DirectoryEntry) -> f32 {
         match self.search {

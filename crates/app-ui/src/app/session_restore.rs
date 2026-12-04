@@ -127,6 +127,7 @@ impl FileBrowser {
             request,
             self.listing_options(BrowserPaneId::PRIMARY),
             cancellation,
+            self.root_groups_request(BrowserPaneId::PRIMARY),
         )
     }
 

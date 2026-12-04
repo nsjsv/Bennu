@@ -69,7 +69,7 @@ fn child_column_preserves_pending_loaded_and_failed_mappings() {
         directory.clone(),
         ExpandedDirectory {
             entries: Default::default(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
             is_collapsing: false,

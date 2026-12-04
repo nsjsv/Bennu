@@ -41,8 +41,11 @@ async fn browser_with_selected_expanded_child() -> (tempfile::TempDir, FileBrows
     browser.tab_mut().expanded_directories.insert(
         expanded_path.clone(),
         ExpandedDirectory {
-            entries: crate::model::display_entries_in_discovery_order(&expanded_discovery).into(),
-            directory_discovery: Some(expanded_discovery),
+            entries: crate::model::PrebuiltDirectoryDiscovery::build(expanded_discovery.clone())
+                .display_entries,
+            listing_source: Some(
+                crate::model::PrebuiltDirectoryDiscovery::build(expanded_discovery).source,
+            ),
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
             is_collapsing: false,
@@ -105,11 +108,14 @@ fn finish_without_resolving(browser: &mut FileBrowser, expanded_path: &Path, ind
         path: expanded_path.to_path_buf(),
         load_generation: 3,
     };
-    browser.directory_metadata_in_flight.finish(
-        &context,
-        DirectoryMetadataRequirement::Filesystem,
-        &[index],
-    );
+    browser
+        .directory_metadata_in_flight
+        .finish(&crate::model::DirectoryMetadataLoadRequest {
+            context,
+            request_generation: 0,
+            requirement: DirectoryMetadataRequirement::Filesystem,
+            targets: vec![index],
+        });
 }
 
 /// 悬停、滚动每次都会走到选中项的需求：选中和条目都没变时不再把选中项找一遍（全选 10 万项时

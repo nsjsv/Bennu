@@ -32,7 +32,7 @@ fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
 fn expanded(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -51,12 +51,16 @@ fn expanded(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDi
 fn browser() -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+    browser
+        .tab_mut()
+        .choose_view_mode(crate::model::BrowserViewMode::List);
     browser.tab_mut().entries = vec![
         entry("/workspace/project", FileKind::Directory),
         entry("/workspace/a.txt", FileKind::File),
         entry("/workspace/m.txt", FileKind::File),
     ]
     .into();
+    browser.tab_mut().directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
     browser.tab_mut().expanded_directories.insert(
         PathBuf::from("/workspace/project"),
         expanded(
@@ -246,14 +250,24 @@ fn every_input_change_lays_out_again() {
 
 #[test]
 fn entry_metadata_counts_only_when_grouping_reads_it() {
-    // 按大小分组读条目里的大小：补上文件信息（快照不变）也要重排。
+    // 按大小分组读条目里的大小：补上文件信息（快照不变）后分组键重算，换了键就重排；按名字分组的
+    // 键不读文件信息，不重算也不重排。
     let mut browser = browser();
     browser.user_config.file_grouping = FileGroupingMode::Size;
+    browser.compute_root_groups_now();
     let before = layout(&browser);
 
     browser.entry_metadata_revision += 1;
+    browser.compute_root_groups_now();
 
     assert!(!Rc::ptr_eq(&before, &layout(&browser)));
+
+    browser.user_config.file_grouping = FileGroupingMode::NameInitial;
+    browser.compute_root_groups_now();
+    let before = layout(&browser);
+    browser.entry_metadata_revision += 1;
+    browser.compute_root_groups_now();
+    assert!(Rc::ptr_eq(&before, &layout(&browser)));
 }
 
 #[test]

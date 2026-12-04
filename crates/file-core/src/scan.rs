@@ -6,7 +6,6 @@ use std::mem::MaybeUninit;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use thiserror::Error;
 use tokio::fs;
@@ -75,8 +74,10 @@ impl Default for ScanOptions {
 #[derive(Debug, Clone)]
 pub struct DirectoryDiscovery {
     pub path: PathBuf,
-    pub entries: Arc<Vec<DiscoveredDirectoryEntry>>,
-    pub order: Arc<Vec<usize>>,
+    /// 扫描顺序。
+    pub entries: Vec<DiscoveredDirectoryEntry>,
+    /// 按扫描规则排好的下标。
+    pub order: Vec<usize>,
     pub metadata_resolver: DirectoryMetadataResolver,
     pub warnings: Vec<ScanWarning>,
     /// 读到的隐藏条目数，不论这次列没列出来：状态栏不显示隐藏文件时也要告诉用户有几个。
@@ -219,9 +220,8 @@ pub async fn discover_directory_with_progress(
         &mut batch_warnings,
         &mut on_batch,
     );
-    let order = Arc::new(sort_discovered_entry_indices(&entries, &options));
-    let entries = Arc::new(entries);
-    let metadata_resolver = DirectoryMetadataResolver::new(path.clone(), Arc::clone(&entries));
+    let order = sort_discovered_entry_indices(&entries, &options);
+    let metadata_resolver = DirectoryMetadataResolver::new(path.clone());
 
     Ok(DirectoryDiscovery {
         path,
@@ -265,13 +265,16 @@ pub async fn scan_directory_with_progress(
     let discovery =
         discover_directory_with_progress(path, options.clone(), cancellation.clone(), |_| {})
             .await?;
-    let target_count = discovery.entries.len();
     let metadata_resolution = resolve_directory_metadata(
         discovery.metadata_resolver.clone(),
         DirectoryMetadataRequest {
             request_generation: 0,
             requirement: DirectoryMetadataRequirement::IdentityNames,
-            targets: (0..target_count).collect(),
+            targets: discovery
+                .entries
+                .iter()
+                .map(DiscoveredDirectoryEntry::display_entry)
+                .collect(),
         },
         cancellation,
     )

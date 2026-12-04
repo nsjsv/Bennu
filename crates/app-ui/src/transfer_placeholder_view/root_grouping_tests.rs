@@ -5,15 +5,18 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use std::collections::HashMap;
+
 use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortField};
 
 use super::list_row_layout::ListRowLayout;
 use super::*;
 use crate::config::{self, UiLanguage};
-use crate::model::DirectoryEntrySnapshot;
 use crate::model::{BrowserLocation, BrowserPaneId, FileGroupingMode};
+use crate::model::{DirectoryEntrySnapshot, EntryEdit};
+use crate::root_groups::RootGroupKeys;
 use crate::transfer_placeholders::{
-    merge_entries_with_placeholders, MergedTransferItem, TransferPlaceholder, TransferSortOptions,
+    PlaceholderPlacement, TransferPlaceholder, TransferSortOptions,
 };
 use bennu_theme::list_rows::SelectionRunPosition;
 
@@ -66,13 +69,6 @@ fn grouping(mode: FileGroupingMode, direction: SortDirection) -> root_grouping::
         direction,
         language: UiLanguage::English,
         now: SystemTime::UNIX_EPOCH,
-    }
-}
-
-fn merged_name(item: &MergedTransferItem<'_>) -> String {
-    match item {
-        MergedTransferItem::Entry { entry, .. } => entry.name().to_string_lossy().into_owned(),
-        MergedTransferItem::Placeholder(placeholder) => placeholder.name.clone(),
     }
 }
 
@@ -151,120 +147,6 @@ fn selection_run_breaks_at_group_header_rows() {
     );
 }
 
-#[test]
-fn directories_and_directory_placeholders_lead_grouped_sections() {
-    // 合并流按名字升序且未开 directories_first:目录实体/目录占位与文件
-    // 交错;划分后两段稳定前置,文件段保持原相对顺序。
-    // merge 契约要求条目按既有排序传入,这里按名字升序给入。
-    let entries: DirectoryEntrySnapshot = vec![
-        directory_entry("/d/alpha-dir"),
-        file_entry("/d/mid.txt", 1),
-        file_entry("/d/zeta.txt", 1),
-    ]
-    .into();
-    let placeholders = [
-        file_placeholder("zeta-incoming"),
-        directory_placeholder("alpha-incoming-dir"),
-    ];
-    let merged = merge_entries_with_placeholders(
-        &entries,
-        &placeholders,
-        TransferSortOptions {
-            field: SortField::Name,
-            direction: SortDirection::Ascending,
-            directories_first: false,
-        },
-    );
-
-    let (directories, files) = root_grouping::split_directories_first(merged.iter().collect());
-    let directory_names: Vec<String> = directories.iter().map(merged_name).collect();
-    assert_eq!(directory_names, ["alpha-dir", "alpha-incoming-dir"]);
-    let file_names: Vec<String> = files.iter().map(merged_name).collect();
-    assert_eq!(file_names, ["mid.txt", "zeta-incoming", "zeta.txt"]);
-}
-
-#[test]
-fn partition_emits_header_counts_and_reverses_sections_on_descending() {
-    let entries = [
-        file_entry("/d/apple.txt", 1),
-        file_entry("/d/1file", 1),
-        file_entry("/d/avocado.md", 1),
-    ];
-    let files: Vec<MergedTransferItem<'_>> = entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| MergedTransferItem::Entry {
-            entry,
-            index,
-            transfer: None,
-        })
-        .collect();
-
-    // 划分结果借用划分器与文件段,先绑定再分区避免临时值提前释放。
-    let ascending_grouping = grouping(FileGroupingMode::NameInitial, SortDirection::Ascending);
-    let ascending = ascending_grouping.partition(&files);
-    let ascending_titles: Vec<&str> = ascending
-        .iter()
-        .map(|section| section.descriptor.title.as_str())
-        .collect();
-    assert_eq!(ascending_titles, ["#", "A"]);
-    let ascending_counts: Vec<usize> = ascending
-        .iter()
-        .map(|section| section.items.len())
-        .collect();
-    assert_eq!(ascending_counts, [1, 2]);
-
-    // 降序只反转组序列,组内保持输入序(沿用现有排序)。
-    let descending_grouping = grouping(FileGroupingMode::NameInitial, SortDirection::Descending);
-    let descending = descending_grouping.partition(&files);
-    let descending_titles: Vec<&str> = descending
-        .iter()
-        .map(|section| section.descriptor.title.as_str())
-        .collect();
-    assert_eq!(descending_titles, ["A", "#"]);
-    assert_eq!(merged_name(descending[0].items[0]), "apple.txt");
-    assert_eq!(merged_name(descending[0].items[1]), "avocado.md");
-}
-
-#[test]
-fn size_grouping_sends_unknown_placeholder_size_to_last_bucket() {
-    let entries = [
-        file_entry("/d/a.bin", 100),
-        file_entry("/d/b.bin", 300),
-        file_entry("/d/c.bin", 700),
-    ];
-    let placeholder = file_placeholder("incoming.bin");
-    let files = vec![
-        MergedTransferItem::Entry {
-            entry: &entries[0],
-            index: 0,
-            transfer: None,
-        },
-        MergedTransferItem::Entry {
-            entry: &entries[1],
-            index: 1,
-            transfer: None,
-        },
-        MergedTransferItem::Entry {
-            entry: &entries[2],
-            index: 2,
-            transfer: None,
-        },
-        MergedTransferItem::Placeholder(placeholder),
-    ];
-
-    let size_grouping = grouping(FileGroupingMode::Size, SortDirection::Ascending);
-    let sections = size_grouping.partition(&files);
-
-    // 已知尺寸 100/300/700 各成一组;未知尺寸占位归最末兜底组。
-    assert_eq!(sections.len(), 3);
-    assert_eq!(
-        sections.iter().map(|s| s.items.len()).collect::<Vec<_>>(),
-        [1, 1, 2]
-    );
-    assert_eq!(merged_name(sections[2].items[1]), "incoming.bin");
-}
-
 /// 分组开关来自用户设置：按给定模式建一个浏览器。
 fn browser_with_grouping(mode: FileGroupingMode) -> crate::app::FileBrowser {
     let mut config = config::default_user_config();
@@ -318,4 +200,221 @@ fn rail_entries_stay_empty_without_group_header_rows() {
     rows.push_entry(0, 1, 0.0, None);
     assert!(rows.rail_entries().is_empty());
     assert!(!crate::model::file_group_rail_visible(rows.rail_entries()));
+}
+
+const BY_NAME: TransferSortOptions = TransferSortOptions {
+    field: SortField::Name,
+    direction: SortDirection::Ascending,
+    directories_first: false,
+};
+
+/// 按组分好的样子：（组头, 这组依次是哪些名字）；置顶文件夹那段组头是 None。
+fn sections(
+    entries: &DirectoryEntrySnapshot,
+    placeholders: &[TransferPlaceholder],
+    grouping: &root_grouping::RootGrouping,
+    keys: &RootGroupKeys,
+) -> Vec<(Option<String>, Vec<String>)> {
+    let placement = PlaceholderPlacement::new(entries, placeholders, BY_NAME);
+    let grouped = keys.partition(&placement, grouping.direction, grouping.language);
+    grouped
+        .sections
+        .iter()
+        .map(|section| {
+            let mut names = Vec::new();
+            let mut placeholders = section.placeholders.iter().peekable();
+            for (offset, position) in section.members.clone().enumerate() {
+                while let Some((_, placeholder)) =
+                    placeholders.next_if(|(before, _)| *before <= offset)
+                {
+                    names.push(placeholder.name.clone());
+                }
+                let index = grouped.order[position] as usize;
+                names.push(entries[index].name().to_string_lossy().into_owned());
+            }
+            names.extend(placeholders.map(|(_, placeholder)| placeholder.name.clone()));
+            (
+                section
+                    .descriptor
+                    .as_ref()
+                    .map(|descriptor| descriptor.title.clone()),
+                names,
+            )
+        })
+        .collect()
+}
+
+fn computed(
+    entries: &DirectoryEntrySnapshot,
+    grouping: &root_grouping::RootGrouping,
+) -> RootGroupKeys {
+    RootGroupKeys::compute(entries, grouping.key_spec(), grouping.now, 0)
+}
+
+#[test]
+fn directories_and_directory_placeholders_lead_grouped_sections() {
+    // 按名字升序且未开 directories_first:目录实体/目录占位与文件交错;分组后两段稳定前置,
+    // 文件段保持原相对顺序。
+    let entries: DirectoryEntrySnapshot = vec![
+        directory_entry("/d/alpha-dir"),
+        file_entry("/d/mid.txt", 1),
+        file_entry("/d/zeta.txt", 1),
+    ]
+    .into();
+    let placeholders = [
+        file_placeholder("zeta-incoming"),
+        directory_placeholder("alpha-incoming-dir"),
+    ];
+    let grouping = grouping(FileGroupingMode::Kind, SortDirection::Ascending);
+
+    let shown = sections(
+        &entries,
+        &placeholders,
+        &grouping,
+        &computed(&entries, &grouping),
+    );
+
+    assert_eq!(
+        shown[0],
+        (
+            None,
+            vec!["alpha-dir".to_owned(), "alpha-incoming-dir".to_owned()]
+        )
+    );
+    assert_eq!(
+        shown[1..],
+        [
+            (
+                Some("Documents".to_owned()),
+                vec!["mid.txt".to_owned(), "zeta.txt".to_owned()]
+            ),
+            (Some("Other".to_owned()), vec!["zeta-incoming".to_owned()]),
+        ]
+    );
+}
+
+#[test]
+fn groups_follow_rank_keep_their_order_and_reverse_on_descending() {
+    let entries: DirectoryEntrySnapshot = ["1file", "apple.txt", "apricot", "avocado.md", "banana"]
+        .iter()
+        .map(|name| file_entry(&format!("/d/{name}"), 1))
+        .collect();
+    let names = |list: &[&str]| {
+        list.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let ascending = grouping(FileGroupingMode::NameInitial, SortDirection::Ascending);
+    assert_eq!(
+        sections(&entries, &[], &ascending, &computed(&entries, &ascending))[1..],
+        [
+            (Some("#".to_owned()), names(&["1file"])),
+            (
+                Some("A".to_owned()),
+                names(&["apple.txt", "apricot", "avocado.md"])
+            ),
+            (Some("B".to_owned()), names(&["banana"])),
+        ]
+    );
+
+    // 降序只反转组序列,组内保持原序(沿用现有排序)。
+    let descending = grouping(FileGroupingMode::NameInitial, SortDirection::Descending);
+    assert_eq!(
+        sections(&entries, &[], &descending, &computed(&entries, &descending))[1..],
+        [
+            (Some("B".to_owned()), names(&["banana"])),
+            (
+                Some("A".to_owned()),
+                names(&["apple.txt", "apricot", "avocado.md"])
+            ),
+            (Some("#".to_owned()), names(&["1file"])),
+        ]
+    );
+
+    // 空目录:只剩没有条目的置顶段。
+    let empty = DirectoryEntrySnapshot::default();
+    assert_eq!(
+        sections(&empty, &[], &ascending, &computed(&empty, &ascending)),
+        [(None, Vec::new())]
+    );
+}
+
+#[test]
+fn size_grouping_sends_unknown_placeholder_size_to_last_bucket() {
+    let entries: DirectoryEntrySnapshot = vec![
+        file_entry("/d/a.bin", 100),
+        file_entry("/d/b.bin", 300),
+        file_entry("/d/c.bin", 700),
+    ]
+    .into();
+    let grouping = grouping(FileGroupingMode::Size, SortDirection::Ascending);
+
+    let shown = sections(
+        &entries,
+        &[file_placeholder("incoming.bin")],
+        &grouping,
+        &computed(&entries, &grouping),
+    );
+
+    // 已知尺寸 100/300/700 各成一组;未知尺寸占位归最末兜底组。
+    let counts = shown[1..]
+        .iter()
+        .map(|(_, names)| names.len())
+        .collect::<Vec<_>>();
+    assert_eq!(counts, [1, 1, 2]);
+    assert_eq!(shown[3].1[1], "incoming.bin");
+}
+
+/// 目录有变化、整表重排时键跟着走，和在新列表上整份重算出来的分组一样（按名字、类型分组：键只看
+/// 名字）。
+#[test]
+fn followed_group_keys_match_a_recompute() {
+    let options = file_core::ScanOptions::default();
+    let compare = |left: &DirectoryEntry, right: &DirectoryEntry| {
+        file_core::compare_entries(left, right, &options)
+    };
+    let names = [
+        "a.png", "B.txt", "c.mp4", "dir", "e.zip", "1.md", "f.png", "zz",
+    ];
+    let entry_for = |name: &str| {
+        if name == "dir" {
+            directory_entry(&format!("/d/{name}"))
+        } else {
+            file_entry(&format!("/d/{name}"), 1)
+        }
+    };
+    for mode in [FileGroupingMode::Kind, FileGroupingMode::NameInitial] {
+        let grouping = grouping(mode, SortDirection::Ascending);
+        let mut entries = names[..4]
+            .iter()
+            .map(|name| entry_for(name))
+            .collect::<Vec<_>>();
+        entries.sort_by(compare);
+        let mut entries = DirectoryEntrySnapshot::from(entries);
+        let mut keys = computed(&entries, &grouping);
+        let changes: HashMap<_, _> = names[4..]
+            .iter()
+            .map(|name| (PathBuf::from(format!("/d/{name}")), Some(entry_for(name))))
+            .chain([(PathBuf::from("/d/B.txt"), None)])
+            .collect();
+        let edit: EntryEdit = entries.apply_edit(changes, compare).unwrap();
+        keys.follow_edit(&entries, &edit);
+        assert_eq!(
+            sections(&entries, &[], &grouping, &keys),
+            sections(&entries, &[], &grouping, &computed(&entries, &grouping))
+        );
+
+        let reversed = entries
+            .iter()
+            .rev()
+            .cloned()
+            .collect::<DirectoryEntrySnapshot>();
+        let new_to_old = (0..entries.len() as u32).rev().collect::<Vec<_>>();
+        keys.follow_reorder(reversed.revision(), &new_to_old);
+        assert_eq!(
+            sections(&reversed, &[], &grouping, &keys),
+            sections(&reversed, &[], &grouping, &computed(&reversed, &grouping))
+        );
+    }
 }

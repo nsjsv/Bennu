@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub(crate) use crate::directory_summary::RecursiveTotalSize;
 
@@ -56,9 +58,25 @@ pub(crate) struct ListDirectorySummaryLoadRequest {
     pub(crate) include_recursive_total_size: bool,
 }
 
+/// 文件夹的摘要（项目数、总大小）。按上级目录分开存、各自共享：后台按文件夹大小排一个目录时只拿走
+/// 那一份（加一次引用），排的过程中这边又补到了摘要才复制那一份。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ListDirectorySummaryCache {
-    entries: HashMap<PathBuf, ListDirectorySummaryCacheEntry>,
+    directories: HashMap<PathBuf, FolderSummaries>,
+}
+
+/// 一个目录下各文件夹（按名字）的摘要。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FolderSummaries(Arc<HashMap<OsString, ListDirectorySummaryCacheEntry>>);
+
+impl FolderSummaries {
+    pub(crate) fn summary(&self, name: &OsStr) -> Option<ListDirectorySummary> {
+        let entry = self.0.get(name)?;
+        Some(ListDirectorySummary {
+            direct_child_count: entry.direct_child_count?,
+            recursive_total_size: entry.recursive_total_size,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -72,17 +90,49 @@ struct ListDirectorySummaryCacheEntry {
     recursive_total_size_failed: bool,
 }
 
+impl ListDirectorySummaryCacheEntry {
+    fn invalidate(&mut self) {
+        *self = Self {
+            generation: self.generation.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+}
+
+/// 路径的（上级目录, 名字）；根目录没有上级，记在空路径下。
+fn parts(path: &Path) -> (&Path, &OsStr) {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => (parent, name),
+        _ => (Path::new(""), path.as_os_str()),
+    }
+}
+
 impl ListDirectorySummaryCache {
     pub(crate) fn summary_for_path(&self, path: &Path) -> Option<ListDirectorySummary> {
-        let entry = self.entries.get(path)?;
-        Some(ListDirectorySummary {
-            direct_child_count: entry.direct_child_count?,
-            recursive_total_size: entry.recursive_total_size,
-        })
+        let (directory, name) = parts(path);
+        self.directories.get(directory)?.summary(name)
+    }
+
+    /// `directory` 下各文件夹的摘要（共享，不复制）。
+    pub(crate) fn folder_summaries(&self, directory: &Path) -> FolderSummaries {
+        self.directories.get(directory).cloned().unwrap_or_default()
+    }
+
+    fn entry_mut(&mut self, path: &Path) -> Option<&mut ListDirectorySummaryCacheEntry> {
+        let (directory, name) = parts(path);
+        Arc::make_mut(&mut self.directories.get_mut(directory)?.0).get_mut(name)
+    }
+
+    fn entry_or_default(&mut self, path: &Path) -> &mut ListDirectorySummaryCacheEntry {
+        let (directory, name) = parts(path);
+        let summaries = self.directories.entry(directory.to_path_buf()).or_default();
+        Arc::make_mut(&mut summaries.0)
+            .entry(name.to_os_string())
+            .or_default()
     }
 
     pub(crate) fn remember_direct_child_count(&mut self, path: PathBuf, direct_child_count: usize) {
-        let entry = self.entries.entry(path).or_default();
+        let entry = self.entry_or_default(&path);
         entry.direct_child_count = Some(direct_child_count);
         entry.direct_child_count_loading = false;
         entry.direct_child_count_failed = false;
@@ -93,7 +143,25 @@ impl ListDirectorySummaryCache {
         path: PathBuf,
         include_recursive_total_size: bool,
     ) -> Option<ListDirectorySummaryLoadRequest> {
-        let entry = self.entries.entry(path.clone()).or_default();
+        // 只读看要不要发：大多数调用（每次滚动）都不用发，不必为此复制被后台拿着的那一份。
+        let (directory, name) = parts(&path);
+        if let Some(entry) = self
+            .directories
+            .get(directory)
+            .and_then(|summaries| summaries.0.get(name))
+        {
+            let direct_wanted = entry.direct_child_count.is_none()
+                && !entry.direct_child_count_failed
+                && !entry.direct_child_count_loading;
+            let recursive_wanted = include_recursive_total_size
+                && entry.recursive_total_size.is_none()
+                && !entry.recursive_total_size_failed
+                && !entry.recursive_total_size_loading;
+            if !direct_wanted && !recursive_wanted {
+                return None;
+            }
+        }
+        let entry = self.entry_or_default(&path);
         let direct_child_count_missing =
             entry.direct_child_count.is_none() && !entry.direct_child_count_failed;
         let recursive_total_size_missing = include_recursive_total_size
@@ -116,8 +184,8 @@ impl ListDirectorySummaryCache {
         }
 
         Some(ListDirectorySummaryLoadRequest {
-            path,
             generation: entry.generation,
+            path,
             include_recursive_total_size: should_start_recursive_request,
         })
     }
@@ -127,13 +195,12 @@ impl ListDirectorySummaryCache {
         request: &ListDirectorySummaryLoadRequest,
         summary: ListDirectorySummary,
     ) -> bool {
-        let Some(entry) = self.entries.get_mut(&request.path) else {
+        let Some(entry) = self
+            .entry_mut(&request.path)
+            .filter(|entry| entry.generation == request.generation)
+        else {
             return false;
         };
-        if entry.generation != request.generation {
-            return false;
-        }
-
         entry.direct_child_count = Some(summary.direct_child_count);
         entry.direct_child_count_loading = false;
         entry.direct_child_count_failed = false;
@@ -146,13 +213,12 @@ impl ListDirectorySummaryCache {
     }
 
     pub(crate) fn store_failure(&mut self, request: &ListDirectorySummaryLoadRequest) -> bool {
-        let Some(entry) = self.entries.get_mut(&request.path) else {
+        let Some(entry) = self
+            .entry_mut(&request.path)
+            .filter(|entry| entry.generation == request.generation)
+        else {
             return false;
         };
-        if entry.generation != request.generation {
-            return false;
-        }
-
         entry.direct_child_count_loading = false;
         if entry.direct_child_count.is_none() {
             entry.direct_child_count_failed = true;
@@ -164,28 +230,25 @@ impl ListDirectorySummaryCache {
         true
     }
 
-    pub(crate) fn invalidate_path(&mut self, path: &Path) {
-        let Some(entry) = self.entries.get_mut(path) else {
-            return;
-        };
-        entry.generation = entry.generation.wrapping_add(1);
-        entry.direct_child_count = None;
-        entry.recursive_total_size = None;
-        entry.direct_child_count_loading = false;
-        entry.direct_child_count_failed = false;
-        entry.recursive_total_size_loading = false;
-        entry.recursive_total_size_failed = false;
+    /// 作废 `path` 算好的大小；原来有记录（显示的大小因此变成不知道）时返回 true。
+    pub(crate) fn invalidate_path(&mut self, path: &Path) -> bool {
+        match self.entry_mut(path) {
+            Some(entry) => {
+                entry.invalidate();
+                true
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn invalidate_path_subtree(&mut self, path: &Path) {
-        let affected_paths = self
-            .entries
-            .keys()
-            .filter(|candidate| candidate.starts_with(path))
-            .cloned()
-            .collect::<Vec<_>>();
-        for affected_path in affected_paths {
-            self.invalidate_path(&affected_path);
+        self.invalidate_path(path);
+        for (directory, summaries) in &mut self.directories {
+            if directory.starts_with(path) {
+                Arc::make_mut(&mut summaries.0)
+                    .values_mut()
+                    .for_each(ListDirectorySummaryCacheEntry::invalidate);
+            }
         }
     }
 
@@ -193,10 +256,20 @@ impl ListDirectorySummaryCache {
     // 其余整键删除。这是该缓存的内存上界机制，防止键集合随浏览过的
     // 目录数量无限增长；被裁剪的键下次需要时照常重新发起请求。
     pub(crate) fn retain_roots(&mut self, roots: &[PathBuf]) {
-        self.entries.retain(|key, _| {
-            roots
-                .iter()
-                .any(|root| key == root || key.starts_with(root))
+        self.directories.retain(|directory, summaries| {
+            if roots.iter().any(|root| directory.starts_with(root)) {
+                return true;
+            }
+            // 上级不在任何根下：只有正是某个根的那个文件夹留着。
+            if summaries
+                .0
+                .keys()
+                .all(|name| !roots.contains(&directory.join(name)))
+            {
+                return false;
+            }
+            Arc::make_mut(&mut summaries.0).retain(|name, _| roots.contains(&directory.join(name)));
+            true
         });
     }
 }

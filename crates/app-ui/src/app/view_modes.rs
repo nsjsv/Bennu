@@ -875,7 +875,7 @@ impl FileBrowser {
 
         let mut expanded = ExpandedDirectory {
             entries: Default::default(),
-            directory_discovery: None,
+            listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
             is_collapsing: false,
@@ -1007,7 +1007,7 @@ fn list_directory_is_followable(expanded: &ExpandedDirectory) -> bool {
 fn loading_list_directory() -> ExpandedDirectory {
     ExpandedDirectory {
         entries: Default::default(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
         is_expanded: true,
         is_collapsing: false,

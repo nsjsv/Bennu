@@ -57,7 +57,7 @@ fn direct_move_renamed_batch_message(moves: Vec<(PathBuf, PathBuf)>) -> Message 
 fn loaded_expanded_directory() -> ExpandedDirectory {
     ExpandedDirectory {
         entries: Default::default(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -387,7 +387,11 @@ async fn direct_move_batch_rejects_late_scan_when_current_directory_path_is_unch
     browser.tab_mut().location = BrowserLocation::Directory(current_directory.clone());
     let stale_request = browser.next_directory_load_request(current_directory.clone());
 
-    drop(browser.migrate_completed_paths(&[CompletedPathMigration::new(source, target)]));
+    drop(
+        browser.migrate_completed_paths(&CompletedPathMigrations::from(vec![
+            CompletedPathMigration::new(source, target),
+        ])),
+    );
     drop(browser.reload_visible_panes_after_file_operation());
 
     assert_eq!(

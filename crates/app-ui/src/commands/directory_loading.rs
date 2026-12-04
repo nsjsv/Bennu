@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{
-    DirectoryLoadFailure, DirectoryLoadRequest, ExpandedDirectoryLoadRequest, Message,
+    DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
+    ExpandedDirectoryLoadRequest, Message,
 };
+use crate::root_groups::RootGroupsRequest;
 use crate::startup_trace;
 
 /// 目录加载 UI 提示节流：对齐 60Hz 帧步进，提示密度与渲染节奏一致。
@@ -38,6 +40,28 @@ pub(crate) fn load_directory_command(
     request: DirectoryLoadRequest,
     options: ScanOptions,
     cancellation: CancellationToken,
+    root_groups: Option<RootGroupsRequest>,
+) -> Task<Message> {
+    directory_command(request, options, cancellation, None, root_groups)
+}
+
+/// 重读显示着的目录：落地时选中照着 `shown` 怎么对应到新列表平移（对应关系在后台算）。
+pub(crate) fn reload_directory_command(
+    request: DirectoryLoadRequest,
+    options: ScanOptions,
+    cancellation: CancellationToken,
+    shown: DirectoryEntrySnapshot,
+    root_groups: Option<RootGroupsRequest>,
+) -> Task<Message> {
+    directory_command(request, options, cancellation, Some(shown), root_groups)
+}
+
+fn directory_command(
+    request: DirectoryLoadRequest,
+    options: ScanOptions,
+    cancellation: CancellationToken,
+    shown: Option<DirectoryEntrySnapshot>,
+    root_groups: Option<RootGroupsRequest>,
 ) -> Task<Message> {
     Task::stream(iced::stream::channel(
         DIRECTORY_LOAD_CHANNEL_SIZE,
@@ -53,14 +77,8 @@ pub(crate) fn load_directory_command(
                 },
             )
             .await;
-            let authoritative = collected.map(|collected| {
-                startup_trace::record_directory_collection_hint_counts(
-                    collected.produced_hint_count,
-                    collected.accepted_hint_count,
-                    collected.dropped_hint_count,
-                );
-                crate::model::PrebuiltDirectoryDiscovery::build(collected.discovery)
-            });
+            let authoritative = collected
+                .map(|collected| prebuilt(collected, shown.as_ref()).with_root_groups(root_groups));
             let _ = output
                 .send(Message::DirectoryEntriesReady(request, authoritative))
                 .await;
@@ -72,6 +90,25 @@ pub(crate) fn load_expanded_directory_command(
     request: ExpandedDirectoryLoadRequest,
     options: ScanOptions,
     cancellation: CancellationToken,
+) -> Task<Message> {
+    expanded_directory_command(request, options, cancellation, None)
+}
+
+/// 重读显示着的展开目录（见 `reload_directory_command`）。
+pub(crate) fn reload_expanded_directory_command(
+    request: ExpandedDirectoryLoadRequest,
+    options: ScanOptions,
+    cancellation: CancellationToken,
+    shown: DirectoryEntrySnapshot,
+) -> Task<Message> {
+    expanded_directory_command(request, options, cancellation, Some(shown))
+}
+
+fn expanded_directory_command(
+    request: ExpandedDirectoryLoadRequest,
+    options: ScanOptions,
+    cancellation: CancellationToken,
+    shown: Option<DirectoryEntrySnapshot>,
 ) -> Task<Message> {
     Task::stream(iced::stream::channel(
         DIRECTORY_LOAD_CHANNEL_SIZE,
@@ -90,14 +127,7 @@ pub(crate) fn load_expanded_directory_command(
                 },
             )
             .await;
-            let authoritative = collected.map(|collected| {
-                startup_trace::record_directory_collection_hint_counts(
-                    collected.produced_hint_count,
-                    collected.accepted_hint_count,
-                    collected.dropped_hint_count,
-                );
-                crate::model::PrebuiltDirectoryDiscovery::build(collected.discovery)
-            });
+            let authoritative = collected.map(|collected| prebuilt(collected, shown.as_ref()));
             let _ = output
                 .send(Message::ExpandedDirectoryEntriesReady(
                     request,
@@ -106,6 +136,24 @@ pub(crate) fn load_expanded_directory_command(
                 .await;
         },
     ))
+}
+
+/// 读完的目录在后台排好、建好索引（重读时另算和显示着那份的对应）。
+fn prebuilt(
+    collected: CollectedDirectory,
+    shown: Option<&DirectoryEntrySnapshot>,
+) -> crate::model::PrebuiltDirectoryDiscovery {
+    startup_trace::record_directory_collection_hint_counts(
+        collected.produced_hint_count,
+        collected.accepted_hint_count,
+        collected.dropped_hint_count,
+    );
+    match shown {
+        Some(shown) => {
+            crate::model::PrebuiltDirectoryDiscovery::build_replacing(collected.discovery, shown)
+        }
+        None => crate::model::PrebuiltDirectoryDiscovery::build(collected.discovery),
+    }
 }
 
 struct CollectedDirectory {

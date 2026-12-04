@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use file_core::{DirectoryDiscovery, DirectoryEntry};
+use file_core::DirectoryEntry;
 use iced::Point;
 
 use super::tabs::{TabAnimationState, TabBarReveal};
@@ -28,7 +28,7 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) id: BrowserPaneId,
     pub(crate) location: &'a BrowserLocation,
     pub(crate) entries: &'a DirectoryEntrySnapshot,
-    pub(crate) directory_discovery: Option<&'a DirectoryDiscovery>,
+    pub(crate) listing_source: Option<&'a crate::model::ListingSource>,
     pub(crate) directory_loading_placeholder: Option<&'a DirectoryLoadingPlaceholder>,
     pub(crate) selected: Option<&'a PathBuf>,
     pub(crate) selected_paths: &'a SelectedPaths,
@@ -41,6 +41,7 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) icon_cells: &'a crate::icon_grid_layout::IconGridCellCache,
     pub(crate) column_placements: &'a crate::transfer_placeholder_view::ColumnPlacementCache,
     pub(crate) selection_summary: &'a crate::selection_summary::SelectionSummaryCache,
+    pub(crate) root_groups: &'a crate::root_groups::RootGroupsCache,
     pub(crate) icon_grid_viewport: IconGridViewport,
     pub(crate) view_mode: BrowserViewMode,
     /// 视图按钮亮的是用户的选择；回收站选了分栏时实际按列表显示（`view_mode`）。
@@ -217,7 +218,7 @@ impl FileBrowser {
             id: pane_id,
             location: &tab.location,
             entries: &tab.entries,
-            directory_discovery: tab.directory_discovery.as_ref(),
+            listing_source: tab.listing_source.as_ref(),
             directory_loading_placeholder: pane.directory_loading_placeholder.as_ref(),
             selected: tab.selected.as_ref(),
             selected_paths: &tab.selected_paths,
@@ -230,6 +231,7 @@ impl FileBrowser {
             icon_cells: &pane.icon_cells,
             column_placements: &pane.column_placements,
             selection_summary: &pane.selection_summary,
+            root_groups: &tab.root_groups,
             icon_grid_viewport: self.icon_grid_viewport_for(pane_id, &tab.location),
             view_mode: tab.view_mode(),
             chosen_view_mode: tab.chosen_view_mode(),

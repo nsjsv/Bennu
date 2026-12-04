@@ -1,17 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use file_core::{
-    sort_discovered_entry_indices, DirectoryDiscovery, DirectoryEntry, DiscoveredDirectoryEntry,
-    ResolvedEntryChange,
-};
+use file_core::{DiscoveredDirectoryEntry, ResolvedEntryChange};
 use iced::Task;
 
+use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::model::{
-    display_entries_in_discovery_order, BrowserPane, BrowserPaneId, BrowserTab, ContextMenuState,
-    DirectoryEntrySnapshot, ExpandedDirectoryStatus, Message,
+    BrowserPane, BrowserPaneId, BrowserTab, ContextMenuState, DirectoryEntrySnapshot, EntryEdit,
+    ExpandedDirectoryStatus, ListingSource, Message, SelectionEditEffect,
 };
 
 /// 目录条目增量应用唯一入口：watcher 事件与文件操作事件都汇入这里。
@@ -19,8 +16,8 @@ use crate::model::{
 /// 增量的作用域是「所有窗格的所有标签里显示该目录的位置」：标签的当前
 /// 目录与它已加载的展开目录各自独立，凡命中的都应用一次——同一目录被
 /// 多个窗格显示时每份都要修正，后台标签也一样，切回时才不会看到陈旧列表。
-/// 应用只修正受影响条目并重建显示顺序，不进入 Discovering 占位、不重置
-/// 未变化条目。目标正在被扫描时变化不碰旧列表，排进该标签的
+/// 应用只把变了的条目合进显示快照（见 `DirectoryEntrySnapshot::apply_edit`），不进入 Discovering 占位、
+/// 不重置未变化条目。目标正在被扫描时变化不碰旧列表，排进该标签的
 /// `pending_changes`，扫描落地后按到达顺序重放（见 `replay_changes_*`）。
 ///
 /// 返回 `None` 表示没有任何位置显示着这个目录（含 RescanRequired、discovery
@@ -58,6 +55,8 @@ impl FileBrowser {
         let removed_paths = removed_paths(changes);
         // 全局选项提前克隆一份：遍历窗格要独占借用 self.panes。
         let base_options = self.options.clone();
+        let summaries = &self.list_directory_summary_cache;
+        let size_display = self.user_config.list_directory_size_display_mode;
         let mut placed_any = false;
         let mut affected_any = false;
         // summaries 需要的直接子条目数必须来自刚应用成功的位置：显示该目录
@@ -65,6 +64,10 @@ impl FileBrowser {
         let mut applied_child_count = None;
         // 只有窗格的活动标签可见，缩略图只为它们重排。
         let mut thumbnail_pane_ids: Vec<BrowserPaneId> = Vec::new();
+        // 由选中派生的统计、大小需求只加减碰到的选中项（窗格只算活动标签）。
+        let derivations = self.selection_derivations_before_edit();
+        let mut selection_effects: HashMap<BrowserPaneId, Vec<SelectionEditEffect>> =
+            HashMap::new();
 
         for pane in &mut self.panes {
             let active_tab_id = pane.active_tab_id;
@@ -72,6 +75,13 @@ impl FileBrowser {
             for tab in &mut pane.tabs {
                 // 每个标签按自己的点名路径决定哪些隐藏条目在列表里。
                 let sort_options = tab.listing_options(&base_options);
+                let order = ListingOrder::for_listing(
+                    tab,
+                    &sort_options,
+                    summaries,
+                    size_display,
+                    directory,
+                );
                 // 窗格同一时刻只扫描活动标签；后台标签的 Discovering 只是还没
                 // 加载过，切回时会整个重扫，没有扫描可等。
                 let scan_generation = (tab.id == active_tab_id
@@ -84,21 +94,34 @@ impl FileBrowser {
                         changes,
                         &removed_paths,
                         scan_generation,
-                        &sort_options,
+                        &order,
                     ),
-                    place_in_expanded_directory(tab, directory, changes, &sort_options),
+                    place_in_expanded_directory(tab, directory, changes, &order),
                 ];
                 for placement in placements.into_iter().flatten() {
                     placed_any = true;
                     if !matches!(placement, Placement::Unchanged) {
                         affected_any = true;
                     }
-                    let Placement::Applied { child_count } = placement else {
+                    let Placement::Applied {
+                        child_count,
+                        edit,
+                        selection,
+                    } = placement
+                    else {
                         continue;
                     };
                     applied_child_count.get_or_insert(child_count);
-                    if tab.id == active_tab_id && !thumbnail_pane_ids.contains(&pane.id) {
-                        thumbnail_pane_ids.push(pane.id);
+                    // 状态栏合计只加减变了的条目（它记着依据的是哪份列表，不是这份就不动）。
+                    pane.directory_totals.follow_edit(&edit);
+                    if tab.id == active_tab_id {
+                        selection_effects
+                            .entry(pane.id)
+                            .or_default()
+                            .push(selection);
+                        if !thumbnail_pane_ids.contains(&pane.id) {
+                            thumbnail_pane_ids.push(pane.id);
+                        }
                     }
                 }
             }
@@ -110,6 +133,7 @@ impl FileBrowser {
         if !affected_any {
             return Some(Task::none());
         }
+        self.follow_selection_derivations(derivations, &selection_effects);
         self.release_interactions_targeting(|path| removed_paths.iter().any(|gone| gone == path));
         self.entries_replaced();
 
@@ -181,30 +205,18 @@ impl FileBrowser {
         })
     }
 
-    /// 在任意窗格的任意标签里找路径对应的 discovery 条目：跨面板移动的
-    /// 源条目可能只被某个非活动窗格或后台标签显示，查不到会导致整批移动
-    /// 跳过增量、各处一起陈旧。
+    /// 在任意窗格的任意标签里找路径对应的条目（按路径索引找，不逐个比）：跨面板移动的源条目可能只被
+    /// 某个非活动窗格或后台标签显示，查不到会导致整批移动跳过增量、各处一起陈旧。
     pub(super) fn find_discovered_entry(&self, path: &Path) -> Option<DiscoveredDirectoryEntry> {
-        let find_in = |discovery: &DirectoryDiscovery| {
-            discovery
-                .entries
-                .iter()
-                .find(|entry| entry.path() == path)
-                .cloned()
-        };
         self.panes
             .iter()
             .flat_map(|pane| &pane.tabs)
             .find_map(|tab| {
-                tab.directory_discovery
-                    .as_ref()
-                    .and_then(find_in)
-                    .or_else(|| {
-                        tab.expanded_directories
-                            .values()
-                            .filter_map(|expanded| expanded.directory_discovery.as_ref())
-                            .find_map(find_in)
+                listed_entry(&tab.entries, tab.listing_source.as_ref(), path).or_else(|| {
+                    tab.expanded_directories.values().find_map(|expanded| {
+                        listed_entry(&expanded.entries, expanded.listing_source.as_ref(), path)
                     })
+                })
             })
     }
 
@@ -213,7 +225,7 @@ impl FileBrowser {
     fn displayed_entry_lists_across_panes<'a>(
         &'a self,
         directory: &Path,
-    ) -> Vec<&'a [DirectoryEntry]> {
+    ) -> Vec<&'a DirectoryEntrySnapshot> {
         self.pane_layout
             .visible_pane_ids()
             .into_iter()
@@ -221,14 +233,14 @@ impl FileBrowser {
             .filter_map(|pane| {
                 let tab = pane.tab();
                 if tab.current_directory() == Some(directory) {
-                    Some(tab.entries.as_slice())
+                    Some(&tab.entries)
                 } else {
                     tab.expanded_directories
                         .get(directory)
                         .filter(|expanded| {
                             matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
                         })
-                        .map(|expanded| expanded.entries.as_slice())
+                        .map(|expanded| &expanded.entries)
                 }
             })
             .collect()
@@ -241,10 +253,7 @@ impl FileBrowser {
             return false;
         };
         let lists = self.displayed_entry_lists_across_panes(parent);
-        lists.is_empty()
-            || lists
-                .iter()
-                .all(|entries| !entries.iter().any(|entry| entry.path() == path))
+        lists.is_empty() || lists.iter().all(|entries| entries.position(path).is_none())
     }
 
     /// 「目标条目必须可见」逐面板核对；空列表同上视为通过。
@@ -253,11 +262,18 @@ impl FileBrowser {
             return false;
         };
         let lists = self.displayed_entry_lists_across_panes(parent);
-        lists.is_empty()
-            || lists
-                .iter()
-                .all(|entries| entries.iter().any(|entry| entry.path() == path))
+        lists.is_empty() || lists.iter().all(|entries| entries.position(path).is_some())
     }
+}
+
+/// 有列表来源（读完了、能补信息）的列表里 `path` 的条目。
+fn listed_entry(
+    entries: &DirectoryEntrySnapshot,
+    source: Option<&ListingSource>,
+    path: &Path,
+) -> Option<DiscoveredDirectoryEntry> {
+    source?;
+    entries.find(path).map(DiscoveredDirectoryEntry::from)
 }
 
 /// 这条变化之后，这些路径上的文件不再是原来那个了。
@@ -304,7 +320,7 @@ impl FileBrowser {
     pub(super) fn interaction_targets_missing_from(
         &self,
         directory: &Path,
-        listed: &[DirectoryEntry],
+        listed: &DirectoryEntrySnapshot,
     ) -> Vec<PathBuf> {
         let menu_target = match &self.context_menu {
             Some(ContextMenuState::FileArea(menu)) => menu.target.as_deref(),
@@ -314,8 +330,7 @@ impl FileBrowser {
             .into_iter()
             .flatten()
             .filter(|target| {
-                target.parent() == Some(directory)
-                    && !listed.iter().any(|entry| entry.path() == *target)
+                target.parent() == Some(directory) && listed.position(target).is_none()
             })
             .map(Path::to_path_buf)
             .collect()
@@ -323,8 +338,13 @@ impl FileBrowser {
 }
 
 pub(super) enum Placement {
-    /// 已落到列表上；`child_count` 是应用后的直接子条目数（供摘要缓存回填）。
-    Applied { child_count: usize },
+    /// 已落到列表上；`child_count` 是应用后的直接子条目数（供摘要缓存回填），`edit` 是列表怎么变的，
+    /// `selection` 是碰到的选中项。
+    Applied {
+        child_count: usize,
+        edit: EntryEdit,
+        selection: SelectionEditEffect,
+    },
     /// 这里显示着该目录，但这批变化在列表上看不见。
     Unchanged,
     /// 目标正在扫描，已排队，落地后重放。
@@ -340,7 +360,7 @@ fn place_in_current_directory(
     changes: &[ResolvedEntryChange],
     removed_paths: &[PathBuf],
     scan_generation: Option<u64>,
-    sort_options: &file_core::ScanOptions,
+    order: &ListingOrder,
 ) -> Option<Placement> {
     if tab.current_directory() != Some(directory) {
         return None;
@@ -349,7 +369,7 @@ fn place_in_current_directory(
         tab.queue_changes_during_scan(directory, scan_generation, changes);
         return Some(Placement::Queued);
     }
-    apply_to_current_directory(tab, changes, removed_paths, sort_options)
+    apply_to_current_directory(tab, changes, removed_paths, order)
 }
 
 /// 标签里已加载的展开目录（列视图父列、侧栏树、图标展开共用）；重新加载
@@ -358,7 +378,7 @@ fn place_in_expanded_directory(
     tab: &mut BrowserTab,
     directory: &Path,
     changes: &[ResolvedEntryChange],
-    sort_options: &file_core::ScanOptions,
+    order: &ListingOrder,
 ) -> Option<Placement> {
     let expanded = tab.expanded_directories.get(directory)?;
     if expanded.status.scan_in_flight() {
@@ -366,11 +386,11 @@ fn place_in_expanded_directory(
         tab.queue_changes_during_scan(directory, scan_generation, changes);
         return Some(Placement::Queued);
     }
-    apply_to_expanded_directory(tab, directory, changes, sort_options)
+    apply_to_expanded_directory(tab, directory, changes, order)
 }
 
 /// 当前目录扫描落地后，把它进行期间排队的变化按到达顺序重放到结果上。
-/// 与直接应用走同一个函数，增量语义完全一致。
+/// 与直接应用走同一个函数，增量语义完全一致。按读目录时的顺序放（见 `ListingOrder::as_scanned`）。
 pub(super) fn replay_changes_queued_during_current_scan(
     tab: &mut BrowserTab,
     scan_generation: u64,
@@ -381,26 +401,35 @@ pub(super) fn replay_changes_queued_during_current_scan(
     };
     let changes = tab.take_changes_queued_during_scan(&directory, scan_generation);
     if !changes.is_empty() {
-        apply_to_current_directory(tab, &changes, &removed_paths(&changes), sort_options);
+        apply_to_current_directory(
+            tab,
+            &changes,
+            &removed_paths(&changes),
+            &ListingOrder::as_scanned(sort_options),
+        );
     }
 }
 
-/// 标签当前目录的主列表；没有 discovery（还没加载到可应用状态）时为 `None`。
+/// 标签当前目录的主列表；没有列表来源（还没加载到可应用状态）时为 `None`。
 fn apply_to_current_directory(
     tab: &mut BrowserTab,
     changes: &[ResolvedEntryChange],
     removed_paths: &[PathBuf],
-    sort_options: &file_core::ScanOptions,
+    order: &ListingOrder,
 ) -> Option<Placement> {
-    let discovery = tab.directory_discovery.as_mut()?;
-    if !apply_changes_to_discovery(discovery, changes, sort_options) {
+    let source = tab.listing_source.as_mut()?;
+    let Some(edit) = edit_listing(&mut tab.entries, source, changes, order) else {
         return Some(Placement::Unchanged);
-    }
-    let display = DirectoryEntrySnapshot::from(display_entries_in_discovery_order(discovery));
-    let child_count = display.len();
-    tab.entries = display;
+    };
+    let child_count = tab.entries.len();
+    tab.root_groups.follow_edit(&tab.entries, &edit);
+    let selection = tab.selected_paths.follow_edit(&tab.entries, &edit);
     forget_removed_paths(tab, removed_paths);
-    Some(Placement::Applied { child_count })
+    Some(Placement::Applied {
+        child_count,
+        edit,
+        selection,
+    })
 }
 
 /// 展开目录（多栏的父栏、侧栏树、图标展开）的列表；扫描落地后也用它重放排队的变化。
@@ -408,17 +437,21 @@ pub(super) fn apply_to_expanded_directory(
     tab: &mut BrowserTab,
     directory: &Path,
     changes: &[ResolvedEntryChange],
-    sort_options: &file_core::ScanOptions,
+    order: &ListingOrder,
 ) -> Option<Placement> {
     let expanded = tab.expanded_directories.get_mut(directory)?;
-    let discovery = expanded.directory_discovery.as_mut()?;
-    if !apply_changes_to_discovery(discovery, changes, sort_options) {
+    let source = expanded.listing_source.as_mut()?;
+    let Some(edit) = edit_listing(&mut expanded.entries, source, changes, order) else {
         return Some(Placement::Unchanged);
-    }
-    expanded.entries = display_entries_in_discovery_order(discovery).into();
+    };
     let child_count = expanded.entries.len();
+    let selection = tab.selected_paths.follow_edit(&expanded.entries, &edit);
     forget_removed_paths(tab, &removed_paths(changes));
-    Some(Placement::Applied { child_count })
+    Some(Placement::Applied {
+        child_count,
+        edit,
+        selection,
+    })
 }
 
 /// 列表上没了的路径（删掉的、改名前的旧名）带走它们在标签里的一切：选择、锚点、多栏链（面包屑）、
@@ -430,77 +463,36 @@ fn forget_removed_paths(tab: &mut BrowserTab, removed_paths: &[PathBuf]) {
     }
 }
 
-/// 把一批变更原地应用到单个 discovery：增删改 `entries` 后整体重算 order，
-/// 返回列表上是否真有变化。整体重排是纯内存比较（与全量扫描同一排序函数），
-/// 保证与权威扫描顺序一致。
-fn apply_changes_to_discovery(
-    discovery: &mut DirectoryDiscovery,
+/// 把一批变化合进一个列表：按到达顺序折成"每个路径最后是什么"，新条目编号后一次合进快照。
+/// 只碰变了的条目，开销和列表长短无关（见 `DirectoryEntrySnapshot::apply_edit`）。比较函数和整表
+/// 排序是同一个（`ListingOrder`），合进来的顺序和重排一遍一样。列表上什么都没变时返回 `None`。
+fn edit_listing(
+    entries: &mut DirectoryEntrySnapshot,
+    source: &mut ListingSource,
     changes: &[ResolvedEntryChange],
-    sort_options: &file_core::ScanOptions,
-) -> bool {
-    let mut changed = false;
+    order: &ListingOrder,
+) -> Option<EntryEdit> {
+    let mut latest = HashMap::new();
     for change in changes {
-        match change {
+        let (gone, arrived) = match change {
             ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
-                if upsert_discovered_entry(discovery, entry, sort_options) {
-                    changed = true;
-                }
+                (None, Some(entry))
             }
-            ResolvedEntryChange::Renamed { from, to } => {
-                if remove_discovered_entry(discovery, from) {
-                    changed = true;
-                }
-                if upsert_discovered_entry(discovery, to, sort_options) {
-                    changed = true;
-                }
-            }
-            ResolvedEntryChange::Removed { path } => {
-                if remove_discovered_entry(discovery, path) {
-                    changed = true;
-                }
-            }
-            ResolvedEntryChange::RescanRequired => {}
+            ResolvedEntryChange::Renamed { from, to } => (Some(from), Some(to)),
+            ResolvedEntryChange::Removed { path } => (Some(path), None),
+            ResolvedEntryChange::RescanRequired => (None, None),
+        };
+        if let Some(path) = gone {
+            latest.insert(path.clone(), None);
+        }
+        if let Some(entry) = arrived.filter(|entry| order.options().includes_path(entry.path())) {
+            latest.insert(
+                entry.path().to_path_buf(),
+                Some(source.number(entry.display_entry())),
+            );
         }
     }
-    if changed {
-        discovery.order = Arc::new(sort_discovered_entry_indices(
-            &discovery.entries,
-            sort_options,
-        ));
-    }
-    changed
-}
-
-fn upsert_discovered_entry(
-    discovery: &mut DirectoryDiscovery,
-    entry: &DiscoveredDirectoryEntry,
-    options: &file_core::ScanOptions,
-) -> bool {
-    if !options.includes_path(entry.path()) {
-        return false;
-    }
-    let entries = Arc::make_mut(&mut discovery.entries);
-    match entries
-        .iter()
-        .position(|existing| existing.path() == entry.path())
-    {
-        Some(index) => {
-            entries[index] = entry.clone();
-        }
-        None => entries.push(entry.clone()),
-    }
-    true
-}
-
-fn remove_discovered_entry(discovery: &mut DirectoryDiscovery, path: &Path) -> bool {
-    let entries = Arc::make_mut(&mut discovery.entries);
-    match entries.iter().position(|existing| existing.path() == path) {
-        Some(index) => {
-            entries.remove(index);
-            true
-        }
-        None => false,
-    }
+    entries.apply_edit(latest, |left, right| order.compare(left, right))
 }
 
 #[cfg(test)]

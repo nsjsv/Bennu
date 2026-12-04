@@ -1,16 +1,19 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use file_core::DirectoryEntry;
+use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 
-use super::{next_content_revision, DirectoryEntrySnapshot};
+use super::{next_content_revision, DirectoryEntrySnapshot, EditRuns, EntryEdit};
 
 /// 标签里选中的项。
 ///
 /// 整段选的（全选、Shift 范围、框选）按"哪份条目快照里第几项"记在位图里：10 万项全选只是置
 /// 一千多个字，清空只是丢掉位图，不复制 10 万个路径。单独点选、不在这些快照里的按路径记。
-/// 快照被新的取代（目录有变化）后旧快照照样留着回答"选没选"：按路径问，答案不变。
+/// 目录有变化时位图跟着编辑平移到新快照（`follow_edit`）；别的原因换了快照时旧快照照样留着回答
+/// "选没选"：按路径问，答案不变。
 ///
 /// 改动只走这里的方法：每次改动换一个新版本号（跟着选中走的面板按它判断选中变没变），逐项或
 /// 按下标的变化记进流水，由选中派生的统计、大小需求只按流水增量更新。整体换掉、清空、按条件
@@ -18,8 +21,8 @@ use super::{next_content_revision, DirectoryEntrySnapshot};
 #[derive(Debug, Default)]
 pub(crate) struct SelectedPaths {
     listings: Vec<ListingSelection>,
-    /// 不在任何一份已记快照里的路径。
-    loose: HashSet<PathBuf>,
+    /// 不在任何一份已记快照里的路径。按路径排着：一棵子树的路径挨在一起，拿掉、搬走一棵子树只碰那一段。
+    loose: BTreeSet<PathBuf>,
     len: usize,
     revision: u64,
     /// 这本流水的号：全进程唯一，克隆出来的另开一本。
@@ -67,6 +70,19 @@ impl ListingSelection {
         true
     }
 
+    /// 按编辑平移到新快照：留下来的一段段整字搬，不逐位看。
+    fn moved(&self, entries: &DirectoryEntrySnapshot, runs: &EditRuns) -> Self {
+        let mut bits = vec![0; entries.len().div_ceil(64)];
+        for (old, new, len) in runs.iter() {
+            copy_bits(&self.bits, old, &mut bits, new, len);
+        }
+        Self {
+            count: bits.iter().map(|word| word.count_ones() as usize).sum(),
+            bits: Arc::new(bits),
+            entries: entries.clone(),
+        }
+    }
+
     fn position_of(&self, path: &Path) -> Option<usize> {
         self.entries.position(path).filter(|index| self.has(*index))
     }
@@ -85,6 +101,33 @@ impl ListingSelection {
     }
 }
 
+/// 把 `source` 里从 `from` 起的 `len` 位抄到 `target` 里从 `to` 起（目标那段原来是 0）。每次抄到
+/// 目标一个字的末尾为止，一个字一个字地走。
+fn copy_bits(source: &[u64], from: usize, target: &mut [u64], to: usize, len: usize) {
+    let mut done = 0;
+    while done < len {
+        let at = to + done;
+        let take = (len - done).min(64 - at % 64);
+        target[at / 64] |= read_bits(source, from + done, take) << (at % 64);
+        done += take;
+    }
+}
+
+/// `source` 里从 `at` 起的 `count` 位（1 到 64 位），放在低位。
+fn read_bits(source: &[u64], at: usize, count: usize) -> u64 {
+    let (word, shift) = (at / 64, at % 64);
+    let low = source.get(word).copied().unwrap_or(0) >> shift;
+    let high = match shift {
+        0 => 0,
+        _ => source.get(word + 1).copied().unwrap_or(0) << (64 - shift),
+    };
+    let value = low | high;
+    match count {
+        64 => value,
+        _ => value & ((1 << count) - 1),
+    }
+}
+
 /// 一项或一批变化。
 #[derive(Debug, Clone)]
 pub(crate) enum SelectionChange {
@@ -99,6 +142,15 @@ pub(crate) enum SelectionChange {
         entries: DirectoryEntrySnapshot,
         indices: Vec<u32>,
     },
+}
+
+/// 一次列表编辑碰到的选中项：没了的、换了条目的（同路径，内容变了）、原来找不到条目现在有了的
+/// （按路径记着、条目刚出现）。
+#[derive(Debug, Default)]
+pub(crate) struct SelectionEditEffect {
+    pub(crate) dropped: Vec<DirectoryEntry>,
+    pub(crate) swapped: Vec<(DirectoryEntry, DirectoryEntry)>,
+    pub(crate) gained: Vec<DirectoryEntry>,
 }
 
 /// 记到哪一笔：派生数据处理完时记下，下次从这里接着看。
@@ -321,8 +373,104 @@ impl SelectedPaths {
     pub(crate) fn replace(&mut self, paths: HashSet<PathBuf>) {
         self.listings.clear();
         self.len = paths.len();
-        self.loose = paths;
+        self.loose = paths.into_iter().collect();
         self.open_new_ledger();
+    }
+
+    /// 拿掉 `root` 和它下面的选中项（删掉、移走的路径）。只看 `root` 自己、目录在它下面的那几份位图和按
+    /// 路径记的那一段；不知道目录的快照（搜索结果）才逐项看。
+    pub(crate) fn forget_subtree(&mut self, root: &Path) {
+        let before = self.len;
+        for listing in &mut self.listings {
+            match listing.entries.directory() {
+                Some(directory) if directory.starts_with(root) => {
+                    listing.count = 0;
+                }
+                Some(_) => {
+                    if let Some(index) = listing.position_of(root) {
+                        listing.set(index, false);
+                    }
+                }
+                None => {
+                    let under: Vec<usize> = listing
+                        .selected_indices()
+                        .filter(|index| listing.entries[*index].path().starts_with(root))
+                        .collect();
+                    for index in under {
+                        listing.set(index, false);
+                    }
+                }
+            }
+        }
+        self.listings.retain(|listing| listing.count > 0);
+        for path in self.loose_under(root) {
+            self.loose.remove(&path);
+        }
+        self.recount();
+        if self.len != before {
+            self.open_new_ledger();
+        }
+    }
+
+    /// 改名、移动完成后选中项跟着换路径。只看被搬走的源自己、目录在源下面的位图和按路径记的那一段。
+    /// 先按原路径收齐再换：一批里 a→b、b→c 时，原来的 a 要到 b，不能接着被搬到 c。
+    pub(crate) fn migrate(&mut self, migrations: &CompletedPathMigrations) {
+        let mut moved = Vec::new();
+        for migration in migrations.iter() {
+            let source = migration.source();
+            if self.contains(source) {
+                moved.push(source.to_path_buf());
+            }
+            for listing in &self.listings {
+                if listing
+                    .entries
+                    .directory()
+                    .is_some_and(|directory| directory.starts_with(source))
+                {
+                    moved.extend(
+                        listing
+                            .selected_indices()
+                            .map(|index| listing.entries[index].path().to_path_buf()),
+                    );
+                }
+            }
+            moved.extend(
+                self.loose_under(source)
+                    .into_iter()
+                    .filter(|path| path != source),
+            );
+        }
+        if moved.is_empty() {
+            return;
+        }
+        moved.sort_unstable();
+        moved.dedup();
+        let targets = moved
+            .iter()
+            .map(|path| path_after_completed_migrations(path, migrations))
+            .collect::<Vec<_>>();
+        for path in &moved {
+            self.remove(path);
+        }
+        self.extend(targets);
+    }
+
+    /// 按路径记的、在 `root` 下面（含它自己）的那一段。
+    fn loose_under(&self, root: &Path) -> Vec<PathBuf> {
+        self.loose
+            .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
+            .take_while(|path| path.starts_with(root))
+            .cloned()
+            .collect()
+    }
+
+    fn recount(&mut self) {
+        self.len = self.loose.len()
+            + self
+                .listings
+                .iter()
+                .map(|listing| listing.count)
+                .sum::<usize>();
     }
 
     /// 整体换成另一份选中（框选从开始时的选中加框住的项算出来）。
@@ -333,9 +481,183 @@ impl SelectedPaths {
         self.open_new_ledger();
     }
 
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Path) -> bool) {
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&Path) -> bool) {
+        self.retain_listed(|_| false, keep);
+    }
+
+    /// 列表编辑之后：指着编辑前那份快照的位图平移到新快照 `entries`。被同路径新条目换掉的（内容变了）
+    /// 仍然选着；真没了的从选中里去掉。按路径记的选中项也一样看。返回选中项碰到了什么，由选中派生的
+    /// 统计只加减这几项。开销和选中项数、变化数有关，和列表长短无关。
+    pub(crate) fn follow_edit(
+        &mut self,
+        entries: &DirectoryEntrySnapshot,
+        edit: &EntryEdit,
+    ) -> SelectionEditEffect {
+        let mut effect = SelectionEditEffect::default();
+        if let Some(listing) = self
+            .listings
+            .iter_mut()
+            .find(|listing| listing.entries.revision() == edit.old_revision)
+        {
+            let mut moved = listing.moved(entries, &edit.runs);
+            for old in &edit.removed {
+                let selected = listing
+                    .entries
+                    .position(old.path())
+                    .is_some_and(|old_position| listing.has(old_position));
+                if !selected {
+                    continue;
+                }
+                match entries.position(old.path()) {
+                    Some(new_position) => {
+                        moved.set(new_position, true);
+                        effect
+                            .swapped
+                            .push((old.clone(), entries[new_position].clone()));
+                    }
+                    None => effect.dropped.push(old.clone()),
+                }
+            }
+            *listing = moved;
+        }
+        if !self.loose.is_empty() {
+            for old in &edit.removed {
+                if !self.loose.contains(old.path()) {
+                    continue;
+                }
+                match entries.find(old.path()) {
+                    Some(new) => effect.swapped.push((old.clone(), new.clone())),
+                    None => {
+                        self.loose.remove(old.path());
+                        effect.dropped.push(old.clone());
+                    }
+                }
+            }
+            for new in &edit.inserted {
+                let replaced = effect
+                    .swapped
+                    .iter()
+                    .any(|(_, swapped)| swapped.path() == new.path());
+                if !replaced && self.loose.contains(new.path()) {
+                    effect.gained.push(new.clone());
+                }
+            }
+        }
+        self.listings.retain(|listing| listing.count > 0);
+        if !effect.dropped.is_empty() {
+            self.len -= effect.dropped.len();
+            self.open_new_ledger();
+        }
+        effect
+    }
+
+    /// 列表只是换了顺序（整表重排）：指着旧那份的位图按新旧位置平移到新快照，选中的还是那些。
+    pub(crate) fn follow_reorder(
+        &mut self,
+        old_revision: u64,
+        entries: &DirectoryEntrySnapshot,
+        new_to_old: &[u32],
+    ) {
+        let Some(listing) = self
+            .listings
+            .iter_mut()
+            .find(|listing| listing.entries.revision() == old_revision)
+        else {
+            return;
+        };
+        let mut moved = ListingSelection::new(entries);
+        for (new_position, old_position) in new_to_old.iter().enumerate() {
+            if listing.has(*old_position as usize) {
+                moved.set(new_position, true);
+            }
+        }
+        *listing = moved;
+    }
+
+    /// `directory` 整个重读成了 `entries`：选中都换到新列表上，没了的去掉。`replacement` 是后台算好的
+    /// 原来那份怎么对应到新列表，指着那份的位图按段平移；别的指着这个目录旧列表的（读的过程中显示的
+    /// 半截列表）和按路径记的才逐个找，它们通常很少。
+    pub(crate) fn follow_replacement(
+        &mut self,
+        directory: &Path,
+        entries: &DirectoryEntrySnapshot,
+        replacement: Option<&EntryEdit>,
+    ) {
         let before = self.len;
-        for listing in &mut self.listings {
+        if let Some(edit) = replacement {
+            self.follow_edit(entries, edit);
+        }
+        let stale = |listing: &ListingSelection| {
+            listing.entries.directory() == Some(directory)
+                && listing.entries.revision() != entries.revision()
+        };
+        let mut kept = Vec::new();
+        for listing in self.listings.iter().filter(|listing| stale(listing)) {
+            kept.extend(
+                listing
+                    .selected_indices()
+                    .filter_map(|index| entries.position(listing.entries[index].path())),
+            );
+        }
+        self.listings.retain(|listing| !stale(listing));
+        let loose_here = self
+            .loose_under(directory)
+            .into_iter()
+            .filter(|path| path.parent() == Some(directory));
+        for path in loose_here {
+            self.loose.remove(&path);
+            kept.extend(entries.position(&path));
+        }
+        if !kept.is_empty() {
+            let listing = self.listing_for(entries);
+            for position in kept {
+                self.listings[listing].set(position, true);
+            }
+        }
+        self.recount();
+        if self.len != before {
+            self.open_new_ledger();
+        }
+    }
+
+    /// 选中项里不在 `shown` 这份列表里的（它里面的都看得见，不用问）。
+    pub(crate) fn outside<'s>(
+        &'s self,
+        shown: &'s DirectoryEntrySnapshot,
+    ) -> impl Iterator<Item = &'s Path> + 's {
+        self.listings
+            .iter()
+            .filter(move |listing| listing.entries.revision() != shown.revision())
+            .flat_map(|listing| {
+                listing
+                    .selected_indices()
+                    .map(|index| listing.entries[index].path())
+            })
+            .chain(self.loose.iter().map(PathBuf::as_path))
+    }
+
+    /// 只筛不在 `shown` 里的选中项；`shown` 里的整份留着。
+    pub(crate) fn retain_outside(
+        &mut self,
+        shown: &DirectoryEntrySnapshot,
+        keep: impl FnMut(&Path) -> bool,
+    ) {
+        let revision = shown.revision();
+        self.retain_listed(|listing| listing.entries.revision() == revision, keep);
+    }
+
+    /// 按 `keep` 筛选中项；`kept_whole` 说的那几份位图不看、整份留着。
+    fn retain_listed(
+        &mut self,
+        kept_whole: impl Fn(&ListingSelection) -> bool,
+        mut keep: impl FnMut(&Path) -> bool,
+    ) {
+        let before = self.len;
+        for listing in self
+            .listings
+            .iter_mut()
+            .filter(|listing| !kept_whole(listing))
+        {
             let dropped: Vec<usize> = listing
                 .selected_indices()
                 .filter(|index| !keep(listing.entries[*index].path()))
@@ -346,12 +668,7 @@ impl SelectedPaths {
         }
         self.listings.retain(|listing| listing.count > 0);
         self.loose.retain(|path| keep(path));
-        self.len = self.loose.len()
-            + self
-                .listings
-                .iter()
-                .map(|listing| listing.count)
-                .sum::<usize>();
+        self.recount();
         if self.len != before {
             self.open_new_ledger();
         }

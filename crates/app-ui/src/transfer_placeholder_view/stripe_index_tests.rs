@@ -56,14 +56,20 @@ fn browser_with_entries(
     user_config.file_grouping = grouping;
     let (mut browser, _) = FileBrowser::new(user_config);
     browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+    browser
+        .tab_mut()
+        .choose_view_mode(crate::model::BrowserViewMode::List);
     browser.tab_mut().entries = entries.into();
+    browser.tab_mut().directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
+    // 分组键平时在后台算（读目录时、update 出口），这里当场算好。
+    browser.compute_root_groups_now();
     browser
 }
 
 fn expanded(entries: Vec<DirectoryEntry>, status: ExpandedDirectoryStatus) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status,
         is_expanded: true,
         is_collapsing: false,

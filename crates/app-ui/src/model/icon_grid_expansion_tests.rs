@@ -4,7 +4,7 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use file_operations::CompletedPathMigration;
+use file_operations::{CompletedPathMigration, CompletedPathMigrations};
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -20,7 +20,7 @@ fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
 fn loaded(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
         is_collapsing: false,
@@ -297,10 +297,10 @@ fn pending_child_moved_to_another_folder_is_dropped() {
         loaded(Vec::new()),
     ));
     state.begin_child_switch(anchor("/workspace/root", "/workspace/root/beta", 1));
-    let migrations = [CompletedPathMigration::new(
+    let migrations = CompletedPathMigrations::from(vec![CompletedPathMigration::new(
         PathBuf::from("/workspace/root/beta"),
         PathBuf::from("/workspace/other/beta"),
-    )];
+    )]);
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),
@@ -419,10 +419,10 @@ fn root_reload_reports_removed_root() {
 #[test]
 fn in_tree_path_migration_preserves_expansion_identity() {
     let mut state = state_with_root();
-    let migrations = [CompletedPathMigration::new(
+    let migrations = CompletedPathMigrations::from(vec![CompletedPathMigration::new(
         PathBuf::from("/workspace/root"),
         PathBuf::from("/workspace/renamed"),
-    )];
+    )]);
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),
@@ -468,7 +468,7 @@ fn entries_moved_between_folders_keep_the_rest_expanded() {
             FileKind::File,
         )]),
     ));
-    let migrations = [
+    let migrations = CompletedPathMigrations::from(vec![
         CompletedPathMigration::new(
             PathBuf::from("/workspace/root/alpha/report.txt"),
             PathBuf::from("/elsewhere/report.txt"),
@@ -481,7 +481,7 @@ fn entries_moved_between_folders_keep_the_rest_expanded() {
             PathBuf::from("/workspace/root/beta"),
             PathBuf::from("/workspace/root/alpha/beta"),
         ),
-    ];
+    ]);
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),
@@ -502,10 +502,10 @@ fn expanded_child_moved_to_another_folder_drops_only_its_branch() {
         anchor("/workspace/root", "/workspace/root/alpha", 0),
         loaded(Vec::new()),
     ));
-    let migrations = [CompletedPathMigration::new(
+    let migrations = CompletedPathMigrations::from(vec![CompletedPathMigration::new(
         PathBuf::from("/workspace/root/alpha"),
         PathBuf::from("/workspace/other/alpha"),
-    )];
+    )]);
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),
@@ -520,10 +520,10 @@ fn expanded_child_moved_to_another_folder_drops_only_its_branch() {
 #[test]
 fn cross_tree_path_migration_invalidates_expansion() {
     let mut state = state_with_root();
-    let migrations = [CompletedPathMigration::new(
+    let migrations = CompletedPathMigrations::from(vec![CompletedPathMigration::new(
         PathBuf::from("/workspace/root"),
         PathBuf::from("/archive/root"),
-    )];
+    )]);
 
     assert_eq!(
         state.migrate_completed_paths(&migrations),

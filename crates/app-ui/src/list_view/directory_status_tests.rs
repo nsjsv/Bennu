@@ -31,7 +31,7 @@ fn browser_with_expanded_directory(
         expanded_path,
         ExpandedDirectory {
             entries: child_entries.into(),
-            directory_discovery: None,
+            listing_source: None,
             status,
             is_expanded: true,
             is_collapsing: false,

@@ -77,6 +77,7 @@ impl FileBrowser {
                     .unwrap_or_default(),
                 root_sort: crate::transfer_placeholder_view::transfer_sort_for_root(self),
                 grouping: root_grouping.as_ref(),
+                root_groups: pane.root_groups,
                 children: crate::icon_grid_layout::visible_expansion_directories(expansion),
                 expanded_incoming,
             },
@@ -604,8 +605,11 @@ impl FileBrowser {
             return;
         }
 
+        // 根层的条目总是看得见：只问不在根层列表里的选中项（展开的子目录里的），全选 10 万项时
+        // 不必逐个问一遍。
+        let outside_root = tab.selected_paths.outside(&tab.entries).count();
         let mut tracked_paths = Vec::with_capacity(
-            tab.selected_paths.len()
+            outside_root
                 + usize::from(tab.selected.is_some())
                 + usize::from(tab.selection_anchor.is_some())
                 + usize::from(self.drag_selection_anchor.is_some())
@@ -615,7 +619,11 @@ impl FileBrowser {
         if let Some(path) = &tab.selected {
             tracked_paths.push(path.clone());
         }
-        tracked_paths.extend(tab.selected_paths.iter().map(Path::to_path_buf));
+        tracked_paths.extend(
+            tab.selected_paths
+                .outside(&tab.entries)
+                .map(Path::to_path_buf),
+        );
         if let Some(path) = &tab.selection_anchor {
             tracked_paths.push(path.clone());
         }
@@ -646,8 +654,9 @@ impl FileBrowser {
             .selected
             .as_ref()
             .is_some_and(|path| !visible_paths.contains(path));
+        let root = tab.entries.clone();
         tab.selected_paths
-            .retain(|path| visible_paths.contains(path));
+            .retain_outside(&root, |path| visible_paths.contains(path));
         if primary_selection_was_hidden {
             tab.selected = tab.selected_paths.iter().min().map(Path::to_path_buf);
         }
@@ -864,7 +873,7 @@ impl FileBrowser {
 fn loading_icon_grid_directory() -> ExpandedDirectory {
     ExpandedDirectory {
         entries: Default::default(),
-        directory_discovery: None,
+        listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
         is_expanded: true,
         is_collapsing: false,

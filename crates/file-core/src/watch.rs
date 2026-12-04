@@ -9,9 +9,10 @@ use crate::directory_metadata::DiscoveredDirectoryEntry;
 use crate::scan::{is_hidden_name, ScanOptions};
 use crate::FileError;
 
-/// 单窗口聚合后允许的最大条目变更数：超过即视为批量写入（解压、批量生成），
-/// 逐条应用反而慢于一次全量重扫，整体退化为 RescanRequired。
-const ENTRY_CHANGE_RESCAN_THRESHOLD: usize = 64;
+/// 单窗口聚合后允许的最大条目变更数：超过就整目录重读（RescanRequired）。界面把一批变化合进列表时
+/// 每个新条目二分一次找位置，1024 个在 10 万项的目录里约 1 ms；再多（每秒几千个文件涌进来）重读
+/// 一次比逐个二分省。原来是 64：那时每批都整表重排，往大目录里复制一批文件就一直在重读。
+const ENTRY_CHANGE_RESCAN_THRESHOLD: usize = 1024;
 
 /// watcher 产出的一条条目级变更。新增/改名目标/内容变化的条目都在
 /// resolve 阶段完成 stat（携带完整显示元数据），应用方无需再做 IO。

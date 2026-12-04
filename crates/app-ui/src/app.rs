@@ -1,4 +1,5 @@
 pub(crate) mod actions;
+pub(crate) mod admin_folders;
 mod advanced_new_folder;
 mod application_logs;
 mod application_shutdown;
@@ -23,13 +24,12 @@ mod directory_metadata_demand;
 mod directory_metadata_in_flight;
 mod directory_recovery;
 mod displayed_directory_totals;
+pub(crate) mod dock_hover;
+mod dropped_content;
 mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
-mod entry_changes;
 mod entry_attributes;
-mod folder_styles;
-pub(crate) mod git_status;
-pub(crate) mod tags;
+mod entry_changes;
 mod entry_hover_recalc;
 mod events;
 mod file_drag_edge_scroll;
@@ -37,31 +37,38 @@ mod file_grouping_rail_scroll;
 mod file_operation_notifications;
 mod file_operation_rows;
 mod file_operations;
+#[cfg(test)]
+mod focused_control_keys_tests;
+mod folder_styles;
+pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
+pub(crate) mod git_status;
 mod global_error;
 mod icon_grid_expansion;
 #[cfg(test)]
 mod icon_grid_file_operation_tests;
 #[cfg(test)]
 mod icon_grid_invariant_tests;
+pub(crate) mod info_panel;
+pub(crate) mod info_panel_rows;
 mod list_directory_summaries;
 #[cfg(test)]
 mod list_row_cache_tests;
 #[cfg(test)]
 mod list_size_sorting_tests;
 mod list_view_settings;
-pub(crate) mod admin_folders;
-mod dropped_content;
-pub(crate) mod network_address;
-pub(crate) mod network_neighborhood;
+pub(crate) mod listing_order;
+mod listing_resort;
 mod navigation;
+pub(crate) mod network_address;
 mod network_connections;
+pub(crate) mod network_neighborhood;
 mod network_settings;
 mod open_with;
 mod pane_drag;
-mod pane_reload;
 #[cfg(test)]
 mod pane_lifecycle_tests;
+mod pane_reload;
 pub(crate) mod panes;
 mod path_suggestions;
 mod paths;
@@ -74,18 +81,15 @@ pub(crate) mod preview_state;
 mod preview_window_keys_tests;
 mod preview_window_view;
 mod properties;
+pub(crate) mod quick_actions_panel;
 mod remote_mounts;
 mod rendering_settings;
 mod revealed_path;
 #[cfg(test)]
 mod revealed_path_tests;
-pub(crate) mod dock_hover;
-pub(crate) mod folder_tree;
-pub(crate) mod info_panel;
-pub(crate) mod info_panel_rows;
-pub(crate) mod quick_actions_panel;
 pub(crate) mod right_dock;
 pub(crate) mod right_preview_panel;
+mod root_group_keys;
 mod runtime;
 #[cfg(test)]
 mod scaling_tests;
@@ -97,11 +101,11 @@ mod session_persistence;
 mod session_restore;
 mod shortcut_commands;
 mod shortcut_help;
-mod slow_ui_trace;
 mod shortcuts;
 mod sidebar_bookmarks;
 mod sidebar_devices;
 mod sidebar_resize;
+mod slow_ui_trace;
 mod smart_extract;
 mod smart_folders;
 pub(crate) mod smooth_scroll;
@@ -118,6 +122,7 @@ mod super_box_find;
 mod super_box_pipe;
 mod super_box_shell;
 mod tabs;
+pub(crate) mod tags;
 #[cfg(test)]
 mod task_driving_tests;
 mod task_end;
@@ -125,8 +130,6 @@ mod task_end;
 mod terminal_follow_tests;
 #[cfg(test)]
 mod terminal_keys_tests;
-#[cfg(test)]
-mod focused_control_keys_tests;
 mod text_input_shortcuts;
 mod thumbnailing;
 pub(crate) mod transfer;

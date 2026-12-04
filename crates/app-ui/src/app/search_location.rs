@@ -85,7 +85,7 @@ impl FileBrowser {
         let tab = self.tab_mut();
         tab.location = location;
         tab.trash_entries.clear();
-        tab.directory_discovery = None;
+        tab.listing_source = None;
         tab.close_expanded_directories();
         tab.clear_selection();
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;

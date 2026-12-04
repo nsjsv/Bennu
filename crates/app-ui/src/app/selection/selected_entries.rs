@@ -5,13 +5,19 @@
 //! 只处理之后加进来、拿掉的那几项，条目变了才整体重来。
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 use super::super::FileBrowser;
 use crate::app::panes::BrowserPaneView;
-use crate::model::{pane_entry, ExpandedDirectory};
-use crate::selection_summary::{selection_summary, PaneSelectionSummary, SelectionSummaryKey};
+use crate::model::{
+    pane_entry, BrowserPaneId, ExpandedDirectory, SelectionChange, SelectionEditEffect,
+};
+use crate::selection_summary::{
+    follow_summary_edit, selection_summary, summary_is_current, PaneSelectionSummary,
+    SelectionSummaryKey,
+};
 
 impl FileBrowser {
     /// "按路径找到选中项的条目、给它们补文件信息"读到的全部状态（不含选中本身），算成一个数：
@@ -22,7 +28,7 @@ impl FileBrowser {
         (
             pane.entries.revision(),
             std::mem::discriminant(&pane.view_mode),
-            pane.directory_discovery.is_some(),
+            pane.listing_source.is_some(),
             self.pane_by_id(pane.id)
                 .map(|pane| pane.directory_load_generation),
         )
@@ -73,6 +79,79 @@ impl FileBrowser {
     }
 }
 
+/// 列表编辑前一个窗格由选中派生的数据是不是最新的（编辑后才能只加减碰到的选中项）。
+pub(crate) struct SelectionDerivations {
+    pane_id: BrowserPaneId,
+    summary_current: bool,
+    demand_current: bool,
+}
+
+impl FileBrowser {
+    /// 列表编辑前记下：哪些窗格的选中统计、选中项大小需求正好依据此刻的条目、看到了选中流水最后一笔。
+    pub(crate) fn selection_derivations_before_edit(&self) -> Vec<SelectionDerivations> {
+        self.panes
+            .iter()
+            .filter_map(|pane| {
+                let view = self.pane_view(pane.id)?;
+                let lookup = self.selection_lookup_fingerprint(view);
+                let key = SelectionSummaryKey {
+                    lookup,
+                    entry_metadata_revision: self.entry_metadata_revision,
+                };
+                let demand_current = self
+                    .directory_metadata_in_flight
+                    .selected_demand(pane.id)
+                    .is_some_and(|(demanded, mark)| {
+                        demanded == lookup
+                            && view
+                                .selected_paths
+                                .changes_since(mark)
+                                .is_some_and(<[SelectionChange]>::is_empty)
+                    });
+                Some(SelectionDerivations {
+                    pane_id: pane.id,
+                    summary_current: summary_is_current(
+                        view.selection_summary,
+                        key,
+                        view.selected_paths,
+                    ),
+                    demand_current,
+                })
+            })
+            .collect()
+    }
+
+    /// 列表编辑后：编辑前是最新的那些按碰到的选中项加减，依据换成编辑后的条目。原来条目一变就把全部选中
+    /// 重数、重找一遍（全选 10 万项时目录里每个变化都是一次）。编辑碰到的选中项变化都在 `effects` 里，
+    /// 新换上的条目来自监视器，文件信息已经齐了，大小需求不用补发。
+    pub(crate) fn follow_selection_derivations(
+        &mut self,
+        before: Vec<SelectionDerivations>,
+        effects: &HashMap<BrowserPaneId, Vec<SelectionEditEffect>>,
+    ) {
+        for derivations in before {
+            let Some(view) = self.pane_view(derivations.pane_id) else {
+                continue;
+            };
+            let lookup = self.selection_lookup_fingerprint(view);
+            let mark = view.selected_paths.mark();
+            let pane_effects = effects
+                .get(&derivations.pane_id)
+                .map_or(&[][..], Vec::as_slice);
+            if derivations.summary_current {
+                follow_summary_edit(view.selection_summary, lookup, pane_effects, mark);
+            }
+            if derivations.demand_current {
+                self.directory_metadata_in_flight.note_selected_demand(
+                    derivations.pane_id,
+                    lookup,
+                    mark,
+                );
+            }
+        }
+    }
+}
+
 /// 一个展开目录里影响"找条目、补信息"的状态：条目、能不能交互、加载状态和代号、有没有扫描结果。
 fn expanded_lookup_hash(path: &Path, directory: &ExpandedDirectory, interactive: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -82,7 +161,7 @@ fn expanded_lookup_hash(path: &Path, directory: &ExpandedDirectory, interactive:
         interactive,
         std::mem::discriminant(&directory.status),
         directory.load_generation,
-        directory.directory_discovery.is_some(),
+        directory.listing_source.is_some(),
     )
         .hash(&mut hasher);
     hasher.finish()

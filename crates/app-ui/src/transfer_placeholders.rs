@@ -16,7 +16,8 @@ use file_operations::{FileOperationQueue, IncomingDirectory, TransferEntrySnapsh
 
 mod merged_items;
 pub(crate) use merged_items::{
-    merge_entries_with_placeholders, MergedTransferItem, MergedTransferItems, PlaceholderPlacement,
+    merge_entries_with_placeholders, MergedChunk, MergedTransferItem, MergedTransferItems,
+    PlaceholderPlacement,
 };
 
 /// 目标目录正在传入的顶层条目占位。

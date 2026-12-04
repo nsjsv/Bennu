@@ -1,8 +1,8 @@
 use crate::archive_extraction::archive_opens_as_folder;
-use crate::directory_metadata::DirectoryMetadataState;
+use crate::directory_metadata::{DirectoryMetadataRequirement, DirectoryMetadataState};
 use crate::entry_record::EntryRecord;
-use crate::media::MediaByName;
 use crate::folder_style::{FolderCover, FolderStyle};
+use crate::media::MediaByName;
 use crate::tags::Tag;
 use crate::type_family::TypeFamily;
 use std::ffi::{OsStr, OsString};
@@ -192,6 +192,10 @@ impl DirectoryEntry {
         )))
     }
 
+    pub(crate) fn record(&self) -> &Arc<EntryRecord> {
+        &self.record
+    }
+
     pub(crate) fn from_record(record: Arc<EntryRecord>) -> Self {
         Self {
             record,
@@ -243,6 +247,18 @@ impl DirectoryEntry {
         match self.record.filesystem_metadata() {
             DirectoryMetadataState::Complete(metadata) => metadata.len,
             DirectoryMetadataState::Pending | DirectoryMetadataState::Unavailable(_) => 0,
+        }
+    }
+
+    /// 这一类信息还没补上（补信息的请求只要这些）。
+    pub fn awaits_metadata(&self, requirement: DirectoryMetadataRequirement) -> bool {
+        match requirement {
+            DirectoryMetadataRequirement::Filesystem => {
+                !self.record.filesystem_metadata.initialized()
+            }
+            DirectoryMetadataRequirement::IdentityNames => {
+                !self.record.identity_names.initialized()
+            }
         }
     }
 

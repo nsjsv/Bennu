@@ -1,6 +1,4 @@
-use file_core::{
-    sort_entries, DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryEntry, FileKind,
-};
+use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry, FileKind};
 use iced::Task;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -8,13 +6,13 @@ use tokio_util::sync::CancellationToken;
 use super::entry_changes::replay_changes_queued_during_current_scan;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::commands::{load_directory_command, load_expanded_directory_command};
+use crate::commands::{load_directory_command, reload_expanded_directory_command};
 use crate::model::{
     empty_directory_entry_snapshot, pane_entry, BrowserLocation, BrowserPaneId, BrowserViewMode,
     DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryExpansionLoadContext,
     DirectoryLoadRequest, DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry,
-    DirectoryOrderPhase, ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry,
-    IconGridExpansionState, Message, NavigationMode,
+    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry,
+    IconGridExpansionState, ListingSource, Message, NavigationMode,
 };
 use crate::startup_trace;
 impl FileBrowser {
@@ -93,8 +91,11 @@ impl FileBrowser {
         if !pane.tab().directory_collection_phase.is_discovering() {
             return Task::none();
         }
+        let appended = entries.len();
+        let old_revision = pane.tab().entries.revision();
         pane.tab_mut().entries.make_mut().extend(entries);
         pane.directory_loading_placeholder = None;
+        self.follow_discovery_batch(request.pane_id, old_revision, appended);
         Task::none()
     }
 
@@ -103,13 +104,13 @@ impl FileBrowser {
         request: DirectoryLoadRequest,
         prebuilt: crate::model::PrebuiltDirectoryDiscovery,
     ) -> Task<Message> {
-        let path = prebuilt.discovery.path.clone();
-        let entries = prebuilt.display_entries;
         self.accept_authoritative_directory_entries(
             request,
-            path,
-            entries,
-            Some(prebuilt.discovery),
+            prebuilt.path,
+            prebuilt.display_entries,
+            Some(prebuilt.source),
+            prebuilt.replacement,
+            prebuilt.root_groups,
         )
     }
 
@@ -119,7 +120,14 @@ impl FileBrowser {
         request: DirectoryLoadRequest,
         scan: file_core::DirectoryScan,
     ) -> Task<Message> {
-        self.accept_authoritative_directory_entries(request, scan.path, scan.entries.into(), None)
+        self.accept_authoritative_directory_entries(
+            request,
+            scan.path,
+            scan.entries.into(),
+            None,
+            None,
+            None,
+        )
     }
 
     fn accept_authoritative_directory_entries(
@@ -127,7 +135,9 @@ impl FileBrowser {
         request: DirectoryLoadRequest,
         path: PathBuf,
         entries: DirectoryEntrySnapshot,
-        discovery: Option<DirectoryDiscovery>,
+        source: Option<ListingSource>,
+        replacement: Option<EntryEdit>,
+        root_groups: Option<crate::root_groups::RootGroupKeys>,
     ) -> Task<Message> {
         let pane_id = request.pane_id;
         let sort_options = self.listing_options(pane_id);
@@ -147,8 +157,11 @@ impl FileBrowser {
         let tab = pane.tab_mut();
         tab.location = BrowserLocation::Directory(path.clone());
         tab.entries = entries.clone();
-        tab.drop_selection_missing_from(&path);
-        tab.directory_discovery = discovery;
+        tab.follow_listing_replacement(&path, replacement.as_ref());
+        if let Some(keys) = root_groups {
+            tab.root_groups.accept(keys);
+        }
+        tab.listing_source = source;
         // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
         replay_changes_queued_during_current_scan(tab, request.generation, &sort_options);
         // 图标视图的选择修正在活动窗格要结合展开状态，非活动窗格只剩直接条目。
@@ -166,9 +179,15 @@ impl FileBrowser {
             self.reconcile_icon_grid_root_after_scan(&entries);
         }
 
+        let root_context = crate::model::DirectoryMetadataLoadContext::Root {
+            pane_id,
+            path: path.clone(),
+            collection_generation: request.generation,
+        };
+        let folder_sizes = self.resort_by_folder_sizes(&root_context);
         if !is_active {
-            self.resort_size_sorted_list_panes();
             return Task::batch([
+                folder_sizes,
                 self.clamp_pane_viewports(&[pane_id]),
                 self.schedule_thumbnail_refresh_for_pane(pane_id),
                 self.schedule_visible_list_directory_summaries_for_pane(pane_id),
@@ -186,9 +205,9 @@ impl FileBrowser {
             startup_trace::mark_once("initial_directory_ready");
         }
         let command = self.focus_created_entry_for_rename();
-        self.resort_size_sorted_list_panes();
         Task::batch([
             command,
+            folder_sizes,
             // 往上走时选中的子文件夹：列表到了才知道它在哪一行，这时滚到看得见。
             self.complete_pending_selection_reveal(&path),
             self.clamp_pane_viewports(&[pane_id]),
@@ -246,6 +265,7 @@ impl FileBrowser {
                 request,
                 self.listing_options(self.active_pane_id()),
                 cancellation,
+                self.root_groups_request(self.active_pane_id()),
             ),
             self.request_browser_session_save(),
             self.reveal_address_bar_current_segment(self.active_pane_id()),
@@ -326,7 +346,7 @@ impl FileBrowser {
         let tab = self.tab_mut();
         tab.location = BrowserLocation::Trash;
         tab.trash_entries = trash_entries;
-        tab.directory_discovery = None;
+        tab.listing_source = None;
         tab.close_expanded_directories();
         tab.clear_selection();
         tab.directory_collection_phase = if has_cached_entries {
@@ -426,9 +446,10 @@ impl FileBrowser {
         expanded.is_expanded = true;
         expanded.is_collapsing = false;
         expanded.animation_progress = 1.0;
+        let shown = expanded.entries.clone();
         let (request, cancellation) =
             Self::next_expanded_directory_load_request(load_context, path.to_path_buf(), expanded);
-        load_expanded_directory_command(request, options, cancellation)
+        reload_expanded_directory_command(request, options, cancellation, shown)
     }
 
     pub(super) fn navigate_up(&mut self) -> Task<Message> {
@@ -687,7 +708,6 @@ mod tests {
     use file_core::{
         discover_directory_with_progress, DirectoryMetadataAvailability, EntryMetadata, ScanOptions,
     };
-    use std::sync::Arc;
 
     use super::*;
     use crate::model::ExpandedDirectoryStatus;
@@ -707,7 +727,6 @@ mod tests {
         )
         .await
         .unwrap();
-        let discovery_entries = Arc::clone(&discovery.entries);
 
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         browser.tab_mut().location = BrowserLocation::Directory(directory.path().to_path_buf());
@@ -730,15 +749,7 @@ mod tests {
                 && entry.metadata().identity_names_availability
                     == DirectoryMetadataAvailability::Pending
         }));
-        let committed_discovery = browser
-            .tab()
-            .directory_discovery
-            .as_ref()
-            .expect("authoritative discovery");
-        assert!(Arc::ptr_eq(
-            &committed_discovery.entries,
-            &discovery_entries
-        ));
+        assert!(browser.tab().listing_source.is_some());
     }
 
     #[test]
@@ -862,7 +873,7 @@ mod tests {
             project.path().to_path_buf(),
             ExpandedDirectory {
                 entries: Default::default(),
-                directory_discovery: None,
+                listing_source: None,
                 status: ExpandedDirectoryStatus::Error,
                 is_expanded: true,
                 is_collapsing: false,

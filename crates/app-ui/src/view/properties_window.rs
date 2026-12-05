@@ -26,8 +26,9 @@ use super::property_text::{
     display_path, display_permissions, display_size, time_rows, type_text,
 };
 use super::settings_group::{
-    action_row, control_row, label_row, meter_row, muted_setting_text, notice_row, settings_card,
-    settings_group, value_row, RowNote, SettingsRow, SETTINGS_GROUP_SPACING,
+    action_row, control_row, counting_value_row, label_row, meter_row, muted_setting_text,
+    notice_row, settings_card, settings_group, value_row, RowNote, SettingsRow,
+    SETTINGS_GROUP_SPACING,
 };
 use super::{auxiliary_window_message, icon_tone_style, themed_icon, IconTone};
 use folder_style_card::{folder_style_card, FolderStyleCard};
@@ -78,16 +79,14 @@ fn properties_body(properties: &FilePropertiesState, icons: FileIconStyle) -> El
             tr!("Loading properties..."),
             Some(RowNote::Hint(properties_target_label(properties))),
         )])),
-        FilePropertiesLoadState::LoadingAggregate(snapshot) => properties_page(
-            aggregate_information(snapshot, icons).push(settings_card(vec![notice_row(RowNote::Hint(
-                tr!("Calculating..."),
-            ))])),
-        ),
+        FilePropertiesLoadState::LoadingAggregate(snapshot) => {
+            properties_page(aggregate_information(snapshot, icons, counting_value_row))
+        }
         FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Single(snapshot)) => {
             properties_page(single_information(properties, snapshot, icons))
         }
         FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Aggregate(snapshot)) => {
-            let mut page = aggregate_information(snapshot, icons);
+            let mut page = aggregate_information(snapshot, icons, value_row);
             // 选中的里有文件夹：一起改样式（文件不受影响），没有「当前」可高亮。
             if snapshot.directory_count > 0 {
                 page = page.push(folder_style_card(FolderStyleCard {
@@ -234,13 +233,20 @@ fn heading_subtitle(snapshot: &FilePropertiesSnapshot) -> String {
 }
 
 fn basic_rows(snapshot: &FilePropertiesSnapshot) -> Vec<SettingsRow<'static>> {
+    // 重量（Refreshing）时摆着的是上次数完的数，不转圈：小文件夹重量一眨眼就完，转圈会一闪一闪。
+    let total_row: TotalRow = match &snapshot.details {
+        FilePropertiesKindDetails::Directory(FilePropertiesDirectoryContentsState::Loading(_)) => {
+            counting_value_row
+        }
+        _ => value_row,
+    };
     let mut rows = vec![
         value_row(tr!("Type"), type_text(&snapshot.details)),
-        value_row(tr!("Size"), display_size(snapshot.size_bytes)),
-        value_row(tr!("Size on disk"), display_size(snapshot.disk_size_bytes)),
+        total_row(tr!("Size"), display_size(snapshot.size_bytes)),
+        total_row(tr!("Size on disk"), display_size(snapshot.disk_size_bytes)),
     ];
     if let FilePropertiesKindDetails::Directory(contents) = &snapshot.details {
-        rows.push(value_row(tr!("Contents"), contents_text(contents)));
+        rows.push(total_row(tr!("Contents"), contents_text(contents)));
     }
     rows.push(value_row(tr!("Location"), display_path(&snapshot.location)));
     match &snapshot.details {
@@ -340,10 +346,14 @@ fn times_card(snapshot: &FilePropertiesSnapshot) -> Element<'static, Message> {
     )
 }
 
+/// 大小、占用、内容这几行：文件夹里面还在数时是 [`counting_value_row`]，数完是 [`value_row`]。
+type TotalRow = fn(String, String) -> SettingsRow<'static>;
+
 /// 多选：标题是“N 项”，卡片里是各类各几个、在哪、总大小，时间只在大家都一样时有。
 fn aggregate_information(
     snapshot: &FilePropertiesAggregateSnapshot,
     icons: FileIconStyle,
+    total_row: TotalRow,
 ) -> Column<'_, Message> {
     let location = snapshot
         .common_parent
@@ -357,14 +367,6 @@ fn aggregate_information(
         snapshot.symlink_count,
         snapshot.other_count
     );
-    let contents = with_unreadable_contents_note(
-        tr!(
-            "%1 files, %2 folders",
-            snapshot.recursive_contents.file_count,
-            snapshot.recursive_contents.directory_count
-        ),
-        snapshot.recursive_contents.unreadable_entries,
-    );
     column![
         properties_heading(
             match icons {
@@ -377,12 +379,15 @@ fn aggregate_information(
         settings_card(vec![
             value_row(tr!("Types"), counts),
             value_row(tr!("Location"), location),
-            value_row(tr!("Size"), display_size(snapshot.total_size_bytes)),
-            value_row(
+            total_row(tr!("Size"), display_size(snapshot.total_size_bytes)),
+            total_row(
                 tr!("Size on disk"),
                 display_size(snapshot.total_disk_size_bytes)
             ),
-            value_row(tr!("Contents"), contents),
+            total_row(
+                tr!("Contents"),
+                display_contents(&snapshot.recursive_contents)
+            ),
         ]),
         settings_card(vec![
             value_row(
@@ -576,19 +581,14 @@ fn display_name(name: &OsStr) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// 只数个数：总大小上面「大小」「占用」两行已经有了。有读不了的子项时注明：数字只算了读得到的部分。
 fn display_contents(contents: &FilePropertiesDirectoryContents) -> String {
     let counts = tr!(
-        "%1 files, %2 folders, total %3",
+        "%1 files, %2 folders",
         contents.file_count,
-        contents.directory_count,
-        format_file_size(contents.total_size_bytes)
+        contents.directory_count
     );
-    with_unreadable_contents_note(counts, contents.unreadable_entries)
-}
-
-/// 有读不了的子项时注明：数字只算了读得到的部分。
-fn with_unreadable_contents_note(counts: String, unreadable_entries: u64) -> String {
-    if unreadable_entries == 0 {
+    if contents.unreadable_entries == 0 {
         counts
     } else {
         tr!("%1 (some contents unreadable)", counts)
@@ -709,6 +709,12 @@ mod tests {
         assert!(!complete.contains("unreadable") && !complete.contains("无法读取"));
         assert!(incomplete.starts_with(&complete));
         assert!(incomplete.contains("unreadable") || incomplete.contains("无法读取"));
+    }
+
+    #[test]
+    fn contents_count_items_and_leave_the_total_to_the_size_rows() {
+        let contents = contents(0);
+        assert!(!display_contents(&contents).contains(&format_file_size(contents.total_size_bytes)));
     }
 
     #[test]

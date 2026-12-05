@@ -11,7 +11,7 @@ use iced::{Alignment, Element, Length, Padding, Theme};
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{
-    icon_button, on_escape, progress_bar, segmented_choice, switch, text_field, Dropdown,
+    icon_button, on_escape, progress_bar, segmented_choice, spinner, switch, text_field, Dropdown,
     SegmentedChoice,
 };
 use bennu_theme::icons::{rotated_chevron_right_view, themed_icon, IconSymbol, IconTone};
@@ -245,6 +245,12 @@ pub(in crate::view) fn label_row(title: String, note: Option<RowNote>) -> Settin
 /// 标题不让位也不被挤成一列。
 pub(in crate::view) fn value_row(title: String, value: String) -> SettingsRow<'static> {
     framed(value_line(title, value))
+}
+
+/// 值还在统计、数字还会涨（文件夹里面还没数完）：[`value_row`] 最右边加一个转圈，
+/// 免得把数到一半的数当成结果。数完换回 [`value_row`]。
+pub(in crate::view) fn counting_value_row(title: String, value: String) -> SettingsRow<'static> {
+    framed(value_line(title, value).push(spinner(CAPTION_SIZE)))
 }
 
 /// 用量行（磁盘空间）：和 [`value_row`] 一样左标题右灰字，下面一条 0～1 的用量条。

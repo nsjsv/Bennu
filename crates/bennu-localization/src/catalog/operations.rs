@@ -131,7 +131,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Multiple locations", "多个位置"),
     ("%1 files, %2 folders, %3 links, %4 other", "%1 个文件，%2 个文件夹，%3 个链接，%4 个其它项目"),
     ("%1 files, %2 folders", "%1 个文件，%2 个文件夹"),
-    ("%1 files, %2 folders, total %3", "%1 个文件，%2 个文件夹，总计 %3"),
     ("%1 (some contents unreadable)", "%1（部分内容无法读取）"),
     ("%1 (%2 bytes)", "%1（%2 字节）"),
     ("Points to", "链接指向"),

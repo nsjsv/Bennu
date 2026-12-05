@@ -1,4 +1,4 @@
-//! config.toml 里归用户设置的三个键。文件的读写规则见 `config_file`，探针缓存段见
+//! config.toml 里归用户设置的两个键。文件的读写规则见 `config_file`，探针缓存段见
 //! `renderer_probe_cache`。
 
 use std::io;
@@ -13,29 +13,25 @@ use super::settings_recovery::{ResetSettings, SettingsRecovery, SettingsSource};
 use super::{default_user_config, RenderingGpuPreference, UserConfig};
 
 const RENDERING_BACKEND_KEY: &str = "rendering_backend";
-const SEARCH_CONTENT_INDEXING_ENABLED_KEY: &str = "search_content_indexing_enabled";
-const SEARCH_MAX_EXTRACT_BYTES_KEY: &str = "search_max_extract_bytes";
+const SEARCH_INDEX_ENABLED_KEY: &str = "search_index_enabled";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppConfig {
     pub(crate) rendering_gpu_preference: RenderingGpuPreference,
-    pub(crate) search_content_indexing_enabled: bool,
-    pub(crate) search_max_extract_bytes: u64,
+    pub(crate) search_index_enabled: bool,
 }
 
 impl AppConfig {
     pub(crate) fn from_user_config(config: &UserConfig) -> Self {
         Self {
             rendering_gpu_preference: config.rendering_gpu_preference,
-            search_content_indexing_enabled: config.search_content_indexing_enabled,
-            search_max_extract_bytes: config.search_max_extract_bytes,
+            search_index_enabled: config.search_index_enabled,
         }
     }
 
     pub(crate) fn apply_to_user_config(&self, config: &mut UserConfig) {
         config.rendering_gpu_preference = self.rendering_gpu_preference;
-        config.search_content_indexing_enabled = self.search_content_indexing_enabled;
-        config.search_max_extract_bytes = self.search_max_extract_bytes;
+        config.search_index_enabled = self.search_index_enabled;
     }
 }
 
@@ -187,23 +183,11 @@ fn app_config_from_document(document: &toml::Table) -> InterpretedAppConfig {
     }
     if let Some(enabled) = read_key(
         document,
-        SEARCH_CONTENT_INDEXING_ENABLED_KEY,
+        SEARCH_INDEX_ENABLED_KEY,
         &mut unreadable,
         toml::Value::as_bool,
     ) {
-        config.search_content_indexing_enabled = enabled;
-    }
-    if let Some(bytes) = read_key(
-        document,
-        SEARCH_MAX_EXTRACT_BYTES_KEY,
-        &mut unreadable,
-        |value| {
-            value
-                .as_integer()
-                .and_then(|bytes| u64::try_from(bytes).ok())
-        },
-    ) {
-        config.search_max_extract_bytes = bytes.max(1);
+        config.search_index_enabled = enabled;
     }
     InterpretedAppConfig { config, unreadable }
 }
@@ -245,11 +229,7 @@ fn insert_app_config_keys(document: &mut toml::Table, config: &AppConfig) {
         toml::Value::String(config.rendering_gpu_preference.config_value().to_owned()),
     );
     document.insert(
-        SEARCH_CONTENT_INDEXING_ENABLED_KEY.to_owned(),
-        toml::Value::Boolean(config.search_content_indexing_enabled),
-    );
-    document.insert(
-        SEARCH_MAX_EXTRACT_BYTES_KEY.to_owned(),
-        toml::Value::Integer(config.search_max_extract_bytes as i64),
+        SEARCH_INDEX_ENABLED_KEY.to_owned(),
+        toml::Value::Boolean(config.search_index_enabled),
     );
 }

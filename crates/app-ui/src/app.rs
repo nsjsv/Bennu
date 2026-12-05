@@ -94,6 +94,7 @@ mod runtime;
 #[cfg(test)]
 mod scaling_tests;
 mod search;
+mod search_index_switch;
 mod search_location;
 mod search_paths;
 mod selection;
@@ -689,8 +690,13 @@ impl FileBrowser {
         let placeholder_dir = PathBuf::from("/");
         let options = ScanOptions::default();
         let initial_view_mode = user_config.browser_view_mode;
-        let mut search_service = SearchServiceState::new();
-        let initial_search_service_request = search_service.begin_initial_status_request();
+        let (search_service, initial_search_service_request) = if user_config.search_index_enabled {
+            let mut search_service = SearchServiceState::new();
+            let request = search_service.begin_initial_status_request();
+            (search_service, Some(request))
+        } else {
+            (SearchServiceState::turned_off(), None)
+        };
         let mut initial_tab = BrowserTab::directory(0, placeholder_dir.clone());
         initial_tab.choose_view_mode(initial_view_mode);
         initial_tab.directory_order_phase = DirectoryOrderPhase::Ready {
@@ -955,7 +961,9 @@ impl FileBrowser {
             browser,
             Task::batch([
                 startup_environment_command(startup_rendering_environment),
-                ensure_search_service_command(initial_search_service_request),
+                initial_search_service_request
+                    .map(ensure_search_service_command)
+                    .unwrap_or_else(Task::none),
                 thumbnail_cache_trimming,
             ]),
         )
@@ -1031,6 +1039,7 @@ impl FileBrowser {
 
         if self.settings_window.is_some()
             && self.selected_settings_category == crate::model::SettingsCategory::Index
+            && !self.search_service.is_off()
         {
             subscriptions.push(
                 time::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)
@@ -1073,7 +1082,9 @@ impl FileBrowser {
             subscriptions.push(state_database_subscription(database.path().to_path_buf()));
         }
 
-        subscriptions.push(known_tags_subscription());
+        if !self.search_service.is_off() {
+            subscriptions.push(known_tags_subscription());
+        }
         subscriptions.extend(self.git_dir_watch_subscriptions());
         subscriptions.push(self.terminal_events_subscription());
         subscriptions.push(actions::action_library_subscription(self.active_language()));

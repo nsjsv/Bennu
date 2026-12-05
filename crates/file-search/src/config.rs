@@ -12,12 +12,30 @@ pub const MAX_CONFIGURED_PATH_BYTES: usize = 4_096;
 pub const MAX_CONFIGURED_TOTAL_PATH_BYTES: usize = 262_144;
 pub const MAX_EXTRACT_BYTES: u64 = 2_000_000;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchPathPreferences {
     #[serde(with = "serde_path_vec")]
     pub custom_roots: Vec<PathBuf>,
     #[serde(with = "serde_path_vec")]
     pub exclusions: Vec<PathBuf>,
+    /// 索引不索引文件内容。和位置放在一起：都决定索引里有什么，一起存、按同一个版本号切换。
+    /// 早先存下的配置没有这一项，按开读。
+    #[serde(default = "content_indexing_is_on_by_default")]
+    pub content_indexing_enabled: bool,
+}
+
+impl Default for SearchPathPreferences {
+    fn default() -> Self {
+        Self {
+            custom_roots: Vec::new(),
+            exclusions: Vec::new(),
+            content_indexing_enabled: content_indexing_is_on_by_default(),
+        }
+    }
+}
+
+fn content_indexing_is_on_by_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +110,7 @@ impl SearchPathPolicy {
         let preferences = SearchPathPreferences {
             custom_roots,
             exclusions,
+            content_indexing_enabled: preferences.content_indexing_enabled,
         };
         let mut roots = Vec::with_capacity(preferences.custom_roots.len() + 1);
         roots.push(home);
@@ -276,7 +295,7 @@ impl Default for SearchIndexConfig {
             excluded_paths: Vec::new(),
             unavailable_roots: Vec::new(),
             content_indexing_enabled: true,
-            max_extract_bytes: 2_000_000,
+            max_extract_bytes: MAX_EXTRACT_BYTES,
         }
     }
 }
@@ -355,6 +374,7 @@ impl SearchIndexConfig {
             SearchPathPreferences {
                 custom_roots: self.roots[1..].to_vec(),
                 exclusions: self.excluded_paths.clone(),
+                content_indexing_enabled: self.content_indexing_enabled,
             },
         )
         .map(Some)
@@ -534,6 +554,7 @@ mod tests {
                     PathBuf::from("/archive/private"),
                     PathBuf::from("/outside/secret"),
                 ],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -592,6 +613,7 @@ mod tests {
             SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/a/b/c")],
                 exclusions: vec![PathBuf::from("/a/b"), PathBuf::from("/a/b/c/tmp")],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -633,6 +655,7 @@ mod tests {
             SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/archive")],
                 exclusions: vec![PathBuf::from("/a/b")],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -641,6 +664,7 @@ mod tests {
             SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/archive"), PathBuf::from("/mnt/disk")],
                 exclusions: vec![PathBuf::from("/a/b/c/tmp")],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -671,6 +695,7 @@ mod tests {
                     PathBuf::from("/missing/root"),
                 ],
                 exclusions: vec![PathBuf::from("/future/./excluded")],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -692,6 +717,7 @@ mod tests {
             SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("relative")],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         )
         .is_err());
@@ -700,6 +726,7 @@ mod tests {
             SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/home/me")],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         )
         .is_err());
@@ -708,6 +735,7 @@ mod tests {
             SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/data/root")],
                 exclusions: vec![PathBuf::from("/data/./root")],
+                ..Default::default()
             },
         )
         .is_err());

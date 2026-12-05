@@ -284,8 +284,13 @@ impl SearchPathSettingsState {
     }
 }
 
+#[path = "search_service_power.rs"]
+mod power;
+pub(crate) use power::IndexPower;
+
 #[derive(Debug, Clone)]
 pub(crate) struct SearchServiceState {
+    pub(crate) power: IndexPower,
     pub(crate) endpoint: SearchEndpointState,
     pub(crate) confirmed_status: Option<SearchServiceStatus>,
     pub(crate) last_confirmed_at: Option<SystemTime>,
@@ -300,6 +305,7 @@ pub(crate) struct SearchServiceState {
 impl SearchServiceState {
     pub(crate) fn new() -> Self {
         Self {
+            power: IndexPower::On,
             endpoint: SearchEndpointState::Starting,
             confirmed_status: None,
             last_confirmed_at: None,
@@ -317,8 +323,9 @@ impl SearchServiceState {
         self.begin_status_request()
     }
 
+    /// 关索引之前已经排进队列的刷新也会走到这里，所以关着的判断放在这，不只靠撤掉计时器。
     pub(crate) fn request_status_refresh(&mut self) -> Option<SearchServiceStatusRequest> {
-        if self.pending_status_request.is_some() || self.recovery.is_running() {
+        if self.is_off() || self.pending_status_request.is_some() || self.recovery.is_running() {
             return None;
         }
         Some(self.begin_status_request())
@@ -332,7 +339,11 @@ impl SearchServiceState {
         self.accept_status_request_at(request, outcome, SystemTime::now())
     }
 
+    /// 关着索引时服务本来就不在，连不上不算问题。
     pub(crate) fn observe_query_transport_failure(&mut self, technical_detail: impl AsRef<str>) {
+        if self.is_off() {
+            return;
+        }
         let diagnostic = SearchServiceDiagnostic::new(
             SearchServiceDiagnosticKind::EndpointUnavailable,
             technical_detail,
@@ -699,6 +710,7 @@ mod tests {
             preferences: SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/mnt/current")],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         };
         state.accept_snapshot(current.clone());
@@ -750,16 +762,19 @@ mod tests {
         let first = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/mnt/first")],
             exclusions: Vec::new(),
+            ..Default::default()
         };
         let pending = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/mnt/pending")],
             exclusions: Vec::new(),
+            ..Default::default()
         };
         let newer = VersionedSearchPathPreferences {
             revision: 6,
             preferences: SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/mnt/peer")],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         };
         state.queue(first.clone()).unwrap();
@@ -788,10 +803,12 @@ mod tests {
         let first_preferences = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/media/first")],
             exclusions: Vec::new(),
+            ..Default::default()
         };
         let second_preferences = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/media/second")],
             exclusions: vec![PathBuf::from("/media/second/private")],
+            ..Default::default()
         };
 
         let first = state
@@ -821,6 +838,7 @@ mod tests {
         let draft = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/mnt/archive")],
             exclusions: Vec::new(),
+            ..Default::default()
         };
         state.queue(draft.clone()).unwrap();
         state.accept_apply_failure("stale revision".to_owned());
@@ -831,6 +849,7 @@ mod tests {
                 preferences: SearchPathPreferences {
                     custom_roots: vec![PathBuf::from("/mnt/peer")],
                     exclusions: Vec::new(),
+                    ..Default::default()
                 },
             })
             .expect("fresh snapshot must rebase the pending draft");
@@ -846,6 +865,7 @@ mod tests {
         let desired = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/mnt/archive")],
             exclusions: Vec::new(),
+            ..Default::default()
         };
         state.accept_snapshot(VersionedSearchPathPreferences {
             revision: 2,

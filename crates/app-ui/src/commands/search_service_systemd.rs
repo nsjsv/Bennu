@@ -30,6 +30,7 @@ pub(super) enum SearchUnitAction {
     DaemonReload,
     Start,
     Restart,
+    Stop,
     KillControlGroup,
     ResetFailed,
 }
@@ -62,6 +63,8 @@ impl SearchUnitAction {
             // （或启动失败、超时）才返回，返回即可直接确认端点。
             Self::Start => vec!["--user", "--no-pager", "start"],
             Self::Restart => vec!["--user", "--no-pager", "restart"],
+            // 同样不加 --no-block：关索引要等进程真退出了才能删库。
+            Self::Stop => vec!["--user", "--no-pager", "stop"],
             Self::KillControlGroup => vec![
                 "--user",
                 "--no-pager",
@@ -81,11 +84,11 @@ impl SearchUnitAction {
         arguments
     }
 
-    /// start/restart 要等 systemd 走完停止和启动（unit 里各最多 30 秒），
+    /// start/restart/stop 要等 systemd 走完停止和启动（unit 里各最多 30 秒），
     /// 其余操作是即时的。
     fn attempt_timeout(self) -> Duration {
         match self {
-            Self::Start | Self::Restart => SEARCH_UNIT_JOB_TIMEOUT,
+            Self::Start | Self::Restart | Self::Stop => SEARCH_UNIT_JOB_TIMEOUT,
             Self::Show | Self::DaemonReload | Self::KillControlGroup | Self::ResetFailed => {
                 SEARCH_CONTROL_ATTEMPT_TIMEOUT
             }
@@ -98,6 +101,7 @@ impl SearchUnitAction {
             Self::DaemonReload => "daemon-reload",
             Self::Start => "start",
             Self::Restart => "restart",
+            Self::Stop => "stop",
             Self::KillControlGroup => "kill",
             Self::ResetFailed => "reset-failed",
         }

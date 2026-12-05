@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::error::{SearchError, SearchResult};
+use crate::extractor::ExtractionStatus;
 use crate::path_encoding::{path_from_storage, storage_bytes};
 use crate::{SearchPathDecision, SearchPathPolicy, VersionedSearchPathPreferences};
 
@@ -92,8 +93,20 @@ impl SearchDatabase {
         unavailable_roots: &[PathBuf],
         affected_scopes: &[PathBuf],
     ) -> SearchResult<()> {
+        // 还没有生效配置的库是正文开着时建的。
+        let previous_content_indexing = self
+            .read_search_path_configuration()?
+            .map(|previous| previous.preferences)
+            .unwrap_or_default()
+            .content_indexing_enabled;
         let transaction = self.connection.unchecked_transaction()?;
         collect_path_transition_rows(&transaction, policy, unavailable_roots, affected_scopes)?;
+        if previous_content_indexing != effective.preferences.content_indexing_enabled {
+            requeue_content_after_switch(
+                &transaction,
+                effective.preferences.content_indexing_enabled,
+            )?;
+        }
         replace_search_path_snapshot(&transaction, effective)?;
         replace_search_root_mounts(&transaction, mounts)?;
         transaction.execute_batch(
@@ -124,6 +137,27 @@ impl SearchDatabase {
         transaction.commit()?;
         Ok(())
     }
+}
+
+/// 正文开关切换后，正文和新开关对不上的文件重新排队：关了的把已经入索引的正文清掉，开了的把
+/// 因为关着而跳过的读进来。温核对只放过正文阶段不是 pending 的行，排队就是把阶段置回 pending；
+/// 冷却一并清掉，关正文不读文件，不该等冷却到期。
+fn requeue_content_after_switch(
+    transaction: &Transaction<'_>,
+    content_indexing_enabled: bool,
+) -> SearchResult<()> {
+    let mismatched_status = if content_indexing_enabled {
+        ExtractionStatus::Disabled
+    } else {
+        ExtractionStatus::Indexed
+    };
+    transaction.execute(
+        "UPDATE file_stage_state
+         SET content_stage_state = 'pending', content_cooldown_until_ms = NULL
+         WHERE path IN (SELECT path FROM files WHERE content_status = ?1)",
+        [serde_json::to_string(&mismatched_status)?],
+    )?;
+    Ok(())
 }
 
 fn replace_search_path_snapshot(
@@ -345,6 +379,8 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    use crate::database::{EntryStageProgress, IndexedEntryStageState, IndexedFile};
+    use crate::model::SearchFileKind;
     use crate::SearchPathPreferences;
 
     #[test]
@@ -356,6 +392,7 @@ mod tests {
             preferences: SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("/data")],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         };
         let later_default = VersionedSearchPathPreferences {
@@ -375,6 +412,125 @@ mod tests {
                 .unwrap(),
             first
         );
+    }
+
+    fn note(path: &str, content: Option<&str>, extraction_status: ExtractionStatus) -> IndexedFile {
+        let path = PathBuf::from(path);
+        IndexedFile {
+            parent_path: path.parent().unwrap().to_path_buf(),
+            display_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            path,
+            kind: SearchFileKind::File,
+            size: 6,
+            modified_ms: Some(1),
+            accessed_ms: None,
+            created_ms: None,
+            mime_type: Some("text/plain".to_owned()),
+            stage_state: IndexedEntryStageState {
+                metadata: EntryStageProgress::Complete,
+                content: if extraction_status == ExtractionStatus::Indexed {
+                    EntryStageProgress::Complete
+                } else {
+                    EntryStageProgress::Skipped
+                },
+            },
+            content: content.map(str::to_owned),
+            extraction_status,
+            mtime_ns: Some(1),
+            ctime_ns: Some(1),
+            tags: Vec::new(),
+        }
+    }
+
+    fn content_stages(database: &SearchDatabase) -> Vec<(String, String, Option<i64>)> {
+        database
+            .connection
+            .prepare(
+                "SELECT path, content_stage_state, content_cooldown_until_ms
+                 FROM file_stage_state ORDER BY path",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    String::from_utf8(row.get::<_, Vec<u8>>(0)?).unwrap(),
+                    row.get(1)?,
+                    row.get(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn switching_content_indexing_requeues_only_the_files_whose_content_no_longer_matches() {
+        let directory = tempdir().unwrap();
+        let database = SearchDatabase::open(&directory.path().join("search.sqlite")).unwrap();
+        database
+            .initialize_search_path_configuration(&VersionedSearchPathPreferences {
+                revision: 0,
+                preferences: SearchPathPreferences::default(),
+            })
+            .unwrap();
+        database
+            .upsert_file(&note(
+                "/home/read.txt",
+                Some("needle"),
+                ExtractionStatus::Indexed,
+            ))
+            .unwrap();
+        database
+            .upsert_file(&note("/home/skipped.txt", None, ExtractionStatus::Disabled))
+            .unwrap();
+        database
+            .upsert_file(&note(
+                "/home/binary.txt",
+                None,
+                ExtractionStatus::Unsupported,
+            ))
+            .unwrap();
+        let switch_to = |revision, content_indexing_enabled| {
+            let preferences = SearchPathPreferences {
+                content_indexing_enabled,
+                ..Default::default()
+            };
+            let policy =
+                SearchPathPolicy::new(PathBuf::from("/home"), preferences.clone()).unwrap();
+            database
+                .apply_search_path_transition(
+                    &VersionedSearchPathPreferences {
+                        revision,
+                        preferences,
+                    },
+                    &policy,
+                    &[SearchRootMount {
+                        root_path: PathBuf::from("/home"),
+                        mount_point: PathBuf::from("/"),
+                        device: None,
+                    }],
+                    &[],
+                    &[],
+                )
+                .unwrap();
+        };
+        let untouched = content_stages(&database);
+        assert!(untouched[1].2.is_some(), "indexed text starts a cooldown");
+
+        switch_to(1, true);
+        assert_eq!(content_stages(&database), untouched);
+
+        switch_to(2, false);
+        assert_eq!(
+            content_stages(&database),
+            [
+                ("/home/binary.txt".to_owned(), "skipped".to_owned(), None),
+                ("/home/read.txt".to_owned(), "pending".to_owned(), None),
+                ("/home/skipped.txt".to_owned(), "skipped".to_owned(), None),
+            ]
+        );
+
+        switch_to(3, true);
+        assert_eq!(content_stages(&database)[2].1, "pending");
     }
 
     #[test]
@@ -419,6 +575,7 @@ mod tests {
         let preferences = SearchPathPreferences {
             custom_roots: Vec::new(),
             exclusions: vec![PathBuf::from("/home/private")],
+            ..Default::default()
         };
         let policy = SearchPathPolicy::new(PathBuf::from("/home"), preferences.clone()).unwrap();
         let started = Instant::now();
@@ -532,6 +689,7 @@ mod tests {
         let new_preferences = SearchPathPreferences {
             custom_roots: vec![PathBuf::from("/home/private/reinclude")],
             exclusions: vec![PathBuf::from("/home/private")],
+            ..Default::default()
         };
         let policy =
             SearchPathPolicy::new(PathBuf::from("/home"), new_preferences.clone()).unwrap();

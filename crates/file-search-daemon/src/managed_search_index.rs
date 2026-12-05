@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use file_search::existing_search_index_files;
 use rusqlite::ffi::ErrorCode;
 
 use crate::database::{inspect_existing_schema, SearchDatabase};
@@ -57,7 +58,7 @@ impl ManagedSearchIndex {
     }
 
     pub(crate) fn open(&self) -> SearchResult<ManagedIndexOpen> {
-        let existing_paths = self.validate_managed_files()?;
+        let existing_paths = existing_search_index_files(&self.database_path)?;
         if existing_paths
             .iter()
             .any(|path| path == &self.database_path)
@@ -102,21 +103,8 @@ impl ManagedSearchIndex {
         }
     }
 
-    fn validate_managed_files(&self) -> SearchResult<Vec<PathBuf>> {
-        let mut existing_paths = Vec::new();
-        for path in self.managed_paths() {
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_file() => existing_paths.push(path),
-                Ok(_) => return Err(SearchError::InvalidManagedIndexMember { path }),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(source) => return Err(SearchError::Io { path, source }),
-            }
-        }
-        Ok(existing_paths)
-    }
-
     fn quarantine_managed_files(&self) -> SearchResult<PathBuf> {
-        let managed_paths = self.validate_managed_files()?;
+        let managed_paths = existing_search_index_files(&self.database_path)?;
         let quarantine_directory = self.create_quarantine_directory()?;
         self.move_managed_paths(
             managed_paths,
@@ -193,14 +181,6 @@ impl ManagedSearchIndex {
             message: "could not allocate a unique quarantine directory".to_owned(),
         })
     }
-
-    fn managed_paths(&self) -> [PathBuf; 3] {
-        [
-            self.database_path.clone(),
-            sidecar_path(&self.database_path, "-wal"),
-            sidecar_path(&self.database_path, "-shm"),
-        ]
-    }
 }
 
 fn index_corruption(error: &SearchError) -> Option<IndexCorruption> {
@@ -212,12 +192,6 @@ fn index_corruption(error: &SearchError) -> Option<IndexCorruption> {
         Some(ErrorCode::NotADatabase) => Some(IndexCorruption::NotADatabase),
         _ => None,
     }
-}
-
-fn sidecar_path(database_path: &Path, suffix: &str) -> PathBuf {
-    let mut sidecar = database_path.as_os_str().to_os_string();
-    sidecar.push(suffix);
-    PathBuf::from(sidecar)
 }
 
 fn rollback_moved_paths(moved_paths: &[(PathBuf, PathBuf)]) -> Option<String> {

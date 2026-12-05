@@ -225,6 +225,13 @@ impl FileBrowser {
         self.queue_search_path_preferences(preferences)
     }
 
+    /// 正文开关和位置是同一份配置：改它也是发一次配置请求，由服务切换。
+    pub(super) fn toggle_search_content_indexing(&mut self) -> Task<Message> {
+        let mut preferences = self.search_service.path_settings.draft.clone();
+        preferences.content_indexing_enabled = !preferences.content_indexing_enabled;
+        self.queue_search_path_preferences(preferences)
+    }
+
     fn queue_search_path_preferences(
         &mut self,
         preferences: file_search::SearchPathPreferences,
@@ -251,4 +258,34 @@ fn configure_search_path_request(request: Option<SearchPathConfigureRequest>) ->
     request
         .map(configure_search_paths_command)
         .unwrap_or_else(Task::none)
+}
+
+#[cfg(test)]
+mod tests {
+    use file_search::{SearchPathPreferences, VersionedSearchPathPreferences};
+
+    use crate::app::FileBrowser;
+    use crate::config::default_user_config;
+
+    #[test]
+    fn the_content_switch_sends_the_loaded_configuration_with_content_flipped() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser
+            .search_service
+            .path_settings
+            .accept_snapshot(VersionedSearchPathPreferences {
+                revision: 4,
+                preferences: SearchPathPreferences::default(),
+            });
+
+        assert!(browser.toggle_search_content_indexing().units() > 0);
+
+        let settings = &browser.search_service.path_settings;
+        assert!(settings.apply_in_flight);
+        assert!(!settings.draft.content_indexing_enabled);
+        assert_eq!(
+            settings.draft.custom_roots,
+            Vec::<std::path::PathBuf>::new()
+        );
+    }
 }

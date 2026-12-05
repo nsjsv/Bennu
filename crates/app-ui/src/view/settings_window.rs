@@ -2,7 +2,10 @@ use iced::widget::Button;
 use iced::{window, Element};
 
 use crate::app::FileBrowser;
-use crate::model::{Message, SettingsCategory, SettingsSubpage};
+use crate::floating_surface::{
+    modal_floating_surface, FloatingArea, FloatingContent, FloatingPlacement,
+};
+use crate::model::{IndexPower, Message, SettingsCategory, SettingsSubpage};
 use bennu_theme::icons::IconSymbol;
 
 use super::about_settings::about_settings_sections;
@@ -14,7 +17,7 @@ use super::auxiliary_window_layout::{
 use super::context_menu_settings::context_menu_settings_section;
 use super::file_view_settings::file_view_settings_sections;
 use super::general_settings::general_settings_sections;
-use super::index_settings::index_settings_sections;
+use super::index_settings::{index_settings_sections, turn_off_index_dialog};
 use super::preview_settings::preview_settings_sections;
 use super::search_settings::search_settings_sections;
 use super::settings_group::{custom_row, settings_card, settings_group, settings_page};
@@ -47,7 +50,22 @@ pub(crate) fn view_settings_window(
         header: settings_content_header(browser),
         body: settings_category_detail(browser),
     };
-    split_window(sidebar, content, AUXILIARY_SIDEBAR_WIDTH, &shell)
+    let window = split_window(sidebar, content, AUXILIARY_SIDEBAR_WIDTH, &shell);
+    if browser.search_service.power != IndexPower::ConfirmingTurnOff {
+        return window;
+    }
+    modal_floating_surface(
+        window,
+        vec![FloatingContent {
+            element: turn_off_index_dialog(),
+            placement: FloatingPlacement::Center,
+            captures_pointer: true,
+        }],
+        FloatingArea {
+            top: 0.0,
+            bottom: 0.0,
+        },
+    )
 }
 
 /// 内容顶栏：标题是当前分类；二级页左边放后退，回上一级的入口和标题在同一条上。

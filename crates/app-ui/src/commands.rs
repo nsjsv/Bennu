@@ -85,6 +85,8 @@ pub(crate) use search::{
     directory_fallback_search_command, search_command, search_once,
     search_with_scope_root_check_command,
 };
+mod search_index_switch;
+pub(crate) use search_index_switch::turn_off_search_index_command;
 mod search_service;
 mod search_service_endpoint;
 mod search_service_recovery;

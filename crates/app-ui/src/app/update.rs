@@ -756,6 +756,10 @@ impl FileBrowser {
                 self.accept_search_service_status(request, outcome)
             }
             Message::SearchServiceStatusRefreshRequested => self.refresh_search_service_status(),
+            Message::SearchIndexSwitchPressed => self.press_search_index_switch(),
+            Message::SearchIndexTurnOffCanceled => self.cancel_search_index_turn_off(),
+            Message::SearchIndexTurnOffConfirmed => self.confirm_search_index_turn_off(),
+            Message::SearchIndexTurnedOff(outcome) => self.accept_search_index_turned_off(outcome),
             Message::SearchServiceStatusLoaded(request, outcome) => {
                 self.accept_search_service_status(request, outcome)
             }

@@ -214,6 +214,7 @@ pub(super) fn index_config_for_policy(
     let mut config = base_config.clone();
     config.roots = policy.roots().to_vec();
     config.excluded_paths = policy.preferences().exclusions.clone();
+    config.content_indexing_enabled = policy.preferences().content_indexing_enabled;
     config.unavailable_roots = unavailable_roots;
     config
 }

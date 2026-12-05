@@ -81,7 +81,6 @@ pub(crate) const MAX_COLUMN_WIDTH: f32 = 960.0;
 pub(crate) const MIN_VISIBLE_COLUMN_COUNT: usize = 3;
 pub(crate) const DEFAULT_VISIBLE_COLUMN_COUNT: usize = 3;
 pub(crate) const MAX_VISIBLE_COLUMN_COUNT: usize = 5;
-pub(crate) const DEFAULT_SEARCH_MAX_EXTRACT_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_ICON_GRID_SIZE: u32 = 96;
 pub(crate) const MIN_ICON_GRID_SIZE: u32 = 64;
 pub(crate) const MAX_ICON_GRID_SIZE: u32 = 192;
@@ -347,8 +346,8 @@ pub(crate) struct UserConfig {
     /// 正文字号（`typography::TEXT_SIZE_CHOICES` 里的一档）；整个界面按它等比缩放，马上生效。
     pub(crate) interface_text_size: u16,
     pub(crate) rendering_gpu_preference: RenderingGpuPreference,
-    pub(crate) search_content_indexing_enabled: bool,
-    pub(crate) search_max_extract_bytes: u64,
+    /// 关着就不拉起索引服务（设置「索引」页的总开关）。
+    pub(crate) search_index_enabled: bool,
     pub(crate) search_history: SearchHistory,
     pub(crate) super_box_history: crate::super_box::SuperBoxHistory,
     /// 超级输入框打开时的模式。
@@ -491,8 +490,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         monospace_font: String::new(),
         interface_text_size: bennu_theme::typography::DEFAULT_TEXT_SIZE,
         rendering_gpu_preference: DEFAULT_RENDERING_GPU_PREFERENCE,
-        search_content_indexing_enabled: true,
-        search_max_extract_bytes: DEFAULT_SEARCH_MAX_EXTRACT_BYTES,
+        search_index_enabled: true,
         search_history: SearchHistory::default(),
         super_box_history: Default::default(),
         super_box_mode: crate::super_box::BoxMode::Search,
@@ -557,8 +555,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         monospace_font: String::new(),
         interface_text_size: bennu_theme::typography::DEFAULT_TEXT_SIZE,
         rendering_gpu_preference: DEFAULT_RENDERING_GPU_PREFERENCE,
-        search_content_indexing_enabled: true,
-        search_max_extract_bytes: DEFAULT_SEARCH_MAX_EXTRACT_BYTES,
+        search_index_enabled: true,
         search_history: SearchHistory::default(),
         super_box_history: Default::default(),
         super_box_mode: crate::super_box::BoxMode::Search,

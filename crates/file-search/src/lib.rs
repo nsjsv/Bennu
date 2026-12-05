@@ -13,6 +13,7 @@ pub mod filter_presets;
 pub mod filter_semantics;
 pub mod find_query;
 mod hit_entry;
+mod index_files;
 pub use file_core::mime;
 pub mod model;
 pub mod path_encoding;
@@ -29,6 +30,9 @@ pub use config::{
 pub use error::{SearchError, SearchResult};
 pub use fallback::{
     search_directory_fallback, DirectoryFallbackCompletion, DirectoryFallbackLimits,
+};
+pub use index_files::{
+    existing_search_index_files, remove_search_index, search_index_database_in, search_index_files,
 };
 pub use model::{
     daemon_build_id, normalize_extension_tokens, normalize_size_range, ExtractorCapability,

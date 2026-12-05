@@ -150,6 +150,7 @@ async fn non_utf8_path_configuration_round_trips_in_desired_effective_and_status
         preferences: SearchPathPreferences {
             custom_roots: vec![custom_root.clone()],
             exclusions: vec![exclusion.clone()],
+            ..Default::default()
         },
     };
     let event = SearchServiceEvent::PathConfiguration {

@@ -11,7 +11,9 @@ use tempfile::tempdir;
 use crate::database::{SearchDatabase, SCHEMA_VERSION};
 use crate::error::SearchError;
 
-use super::{index_corruption, sidecar_path, IndexCorruption, ManagedSearchIndex};
+use file_search::{existing_search_index_files, search_index_files};
+
+use super::{index_corruption, IndexCorruption, ManagedSearchIndex};
 
 #[test]
 fn sqlite_corruption_classifier_accepts_only_corrupt_and_notadb() {
@@ -73,8 +75,7 @@ fn notadb_main_is_quarantined_before_rebuild() {
 fn quarantine_moves_main_wal_and_shm_as_one_managed_set() {
     let directory = tempdir().unwrap();
     let database_path = directory.path().join("search.sqlite");
-    let wal_path = sidecar_path(&database_path, "-wal");
-    let shm_path = sidecar_path(&database_path, "-shm");
+    let [_, wal_path, shm_path] = search_index_files(&database_path);
     fs::write(&database_path, b"main evidence").unwrap();
     fs::write(&wal_path, b"wal evidence").unwrap();
     fs::write(&shm_path, b"shm evidence").unwrap();
@@ -104,15 +105,14 @@ fn quarantine_moves_main_wal_and_shm_as_one_managed_set() {
 fn sidecar_move_failure_rolls_back_the_already_moved_main_database() {
     let directory = tempdir().unwrap();
     let database_path = directory.path().join("search.sqlite");
-    let wal_path = sidecar_path(&database_path, "-wal");
-    let shm_path = sidecar_path(&database_path, "-shm");
+    let [_, wal_path, shm_path] = search_index_files(&database_path);
     fs::write(&database_path, b"main evidence").unwrap();
     fs::write(&wal_path, b"wal evidence").unwrap();
     fs::write(&shm_path, b"shm evidence").unwrap();
     let quarantine_directory = directory.path().join("quarantine");
     fs::create_dir(&quarantine_directory).unwrap();
     let managed_index = ManagedSearchIndex::new(database_path.clone());
-    let managed_paths = managed_index.validate_managed_files().unwrap();
+    let managed_paths = existing_search_index_files(&database_path).unwrap();
 
     let error = managed_index
         .move_managed_paths(

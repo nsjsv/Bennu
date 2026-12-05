@@ -368,6 +368,7 @@ fn an_unreadable_config_key_is_reset_and_the_rest_is_kept() {
     let directory = tempfile::tempdir().unwrap();
     let original = "thumbnail_cache_dir = \"/tmp/thumbs\"\n\
                     search_content_indexing_enabled = false\n\
+                    search_index_enabled = \"sometimes\"\n\
                     rendering_backend = \"quantum\"\n\
                     search_max_extract_bytes = -5\n\
                     from_a_newer_version = 7\n";
@@ -380,11 +381,11 @@ fn an_unreadable_config_key_is_reset_and_the_rest_is_kept() {
         reset,
         ResetSettings::Keys(vec![
             "rendering_backend".to_owned(),
-            "search_max_extract_bytes".to_owned()
+            "search_index_enabled".to_owned()
         ])
     );
     assert_eq!(fs::read_to_string(backup).unwrap(), original);
-    assert!(!loaded.config.search_content_indexing_enabled);
+    assert!(loaded.config.search_index_enabled);
     assert_eq!(
         loaded.config.rendering_gpu_preference,
         default_app_config().rendering_gpu_preference
@@ -567,13 +568,13 @@ fn saving_the_config_file_keeps_a_key_another_window_changed() {
         },
     )
     .unwrap();
-    // 窗口 B 手上还是启动时读到的那份，它只改了内容索引。
+    // 窗口 B 手上还是启动时读到的那份，它只关了索引。
     app_config::save_app_config_at(
         &path,
         &bennu_state::PreferencesChange {
             seen: defaults.clone(),
             current: AppConfig {
-                search_content_indexing_enabled: !defaults.search_content_indexing_enabled,
+                search_index_enabled: !defaults.search_index_enabled,
                 ..defaults.clone()
             },
         },
@@ -582,10 +583,7 @@ fn saving_the_config_file_keeps_a_key_another_window_changed() {
 
     let saved = app_config::load_app_config_at(&path);
     assert_eq!(saved.rendering_gpu_preference, other_gpu);
-    assert_eq!(
-        saved.search_content_indexing_enabled,
-        !defaults.search_content_indexing_enabled
-    );
+    assert_eq!(saved.search_index_enabled, !defaults.search_index_enabled);
 }
 
 /// 0.4.6 写的设置：全部快捷键都在 `shortcuts` 里，还没有 `shortcut_overrides`。

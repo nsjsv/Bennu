@@ -391,6 +391,10 @@ fn unit_actions_use_user_systemd_without_a_shell() {
         ["--user", "--no-pager", "restart", "bennu-search.service"]
     );
     assert_eq!(
+        SearchUnitAction::Stop.arguments(development_identity),
+        ["--user", "--no-pager", "stop", "bennu-search-dev.service"]
+    );
+    assert_eq!(
         SearchUnitAction::KillControlGroup.arguments(release_identity),
         [
             "--user",

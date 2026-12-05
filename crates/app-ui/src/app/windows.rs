@@ -246,6 +246,8 @@ impl FileBrowser {
     /// 打开窗口、换分类、进二级页都走这里，“哪页要什么”只写在这一处。
     fn refresh_visible_settings_page(&mut self) -> Task<Message> {
         match (self.selected_settings_category, &self.settings_subpage) {
+            // 关着索引时这一页只有开关，没有要问服务的。
+            (SettingsCategory::Index, _) if self.search_service.is_off() => Task::none(),
             (SettingsCategory::Index, _) => Task::batch([
                 self.refresh_search_service_status(),
                 self.refresh_search_path_configuration(),
@@ -265,6 +267,7 @@ impl FileBrowser {
         }
         self.shortcut_capture = None;
         self.search_service.cancel_force_restart_confirmation();
+        self.search_service.cancel_turn_off();
         self.troubleshooting_info_copied = false;
         if category != SettingsCategory::General {
             self.invalidate_startup_directory_validation();
@@ -316,6 +319,7 @@ impl FileBrowser {
     pub(super) fn close_settings_window(&mut self) -> Task<Message> {
         self.shortcut_capture = None;
         self.search_service.cancel_force_restart_confirmation();
+        self.search_service.cancel_turn_off();
         self.invalidate_startup_directory_validation();
         let Some(window) = self.settings_window.take() else {
             return Task::none();
@@ -461,7 +465,9 @@ impl FileBrowser {
     pub(super) fn handle_focused_window_escape_pressed(&mut self) -> Task<Message> {
         match self.auxiliary_window(self.focused_window) {
             Some(AuxiliaryWindow::Settings) => {
-                if self.search_service.cancel_force_restart_confirmation() {
+                if self.search_service.cancel_turn_off()
+                    || self.search_service.cancel_force_restart_confirmation()
+                {
                     return Task::none();
                 }
                 if self.settings_subpage.is_some() {

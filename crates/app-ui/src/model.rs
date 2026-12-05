@@ -197,10 +197,10 @@ pub(crate) use search::{
 };
 mod search_service;
 pub(crate) use search_service::{
-    SearchEndpointState, SearchPathConfigureRequest, SearchPathEntryKind, SearchServiceDiagnostic,
-    SearchServiceDiagnosticKind, SearchServiceIncident, SearchServiceIncidentState,
-    SearchServiceRecoveryAction, SearchServiceRecoveryState, SearchServiceState,
-    SearchServiceStatusRequest,
+    IndexPower, SearchEndpointState, SearchPathConfigureRequest, SearchPathEntryKind,
+    SearchServiceDiagnostic, SearchServiceDiagnosticKind, SearchServiceIncident,
+    SearchServiceIncidentState, SearchServiceRecoveryAction, SearchServiceRecoveryState,
+    SearchServiceState, SearchServiceStatusRequest,
 };
 mod session;
 pub(crate) use session::{
@@ -608,6 +608,12 @@ pub(crate) enum Message {
         Result<SearchServiceStatus, SearchServiceDiagnostic>,
     ),
     SearchServiceStatusRefreshRequested,
+    /// 设置「索引」页的总开关：开着时先弹确认，关着时直接开。
+    SearchIndexSwitchPressed,
+    SearchIndexTurnOffCanceled,
+    SearchIndexTurnOffConfirmed,
+    /// 停服务、删库的结果。
+    SearchIndexTurnedOff(Result<(), String>),
     SearchServiceStatusLoaded(
         SearchServiceStatusRequest,
         Result<SearchServiceStatus, SearchServiceDiagnostic>,

@@ -96,8 +96,7 @@ fn app_config_toml_contains_only_startup_level_keys() {
     let path = temp_dir.path().join("config.toml");
     let app_config = AppConfig {
         rendering_gpu_preference: RenderingGpuPreference::HighPerformanceGpu,
-        search_content_indexing_enabled: false,
-        search_max_extract_bytes: 4096,
+        search_index_enabled: false,
     };
 
     app_config::save_app_config_at(
@@ -113,7 +112,7 @@ fn app_config_toml_contains_only_startup_level_keys() {
         .parse::<toml::Table>()
         .unwrap();
 
-    assert_eq!(document.len(), 3);
+    assert_eq!(document.len(), 2);
     assert_eq!(
         document
             .get("rendering_backend")
@@ -122,16 +121,11 @@ fn app_config_toml_contains_only_startup_level_keys() {
     );
     assert_eq!(
         document
-            .get("search_content_indexing_enabled")
+            .get("search_index_enabled")
             .and_then(toml::Value::as_bool),
         Some(false)
     );
-    assert_eq!(
-        document
-            .get("search_max_extract_bytes")
-            .and_then(toml::Value::as_integer),
-        Some(4096)
-    );
+
     for key in [
         "show_hidden_files",
         "sidebar_width",
@@ -157,8 +151,7 @@ fn writes_app_config_without_user_preferences() {
     let path = temp_dir.path().join("config.toml");
     let app_config = AppConfig {
         rendering_gpu_preference: RenderingGpuPreference::DisplayGpu,
-        search_content_indexing_enabled: true,
-        search_max_extract_bytes: 8192,
+        search_index_enabled: true,
     };
 
     app_config::save_app_config_at(
@@ -173,8 +166,7 @@ fn writes_app_config_without_user_preferences() {
     let content = fs::read_to_string(path).expect("read app config");
     assert!(content.starts_with("# Bennu application configuration\n"));
     assert!(content.contains("rendering_backend = \"display\""));
-    assert!(content.contains("search_content_indexing_enabled = true"));
-    assert!(content.contains("search_max_extract_bytes = 8192"));
+    assert!(content.contains("search_index_enabled = true"));
     assert!(!content.contains("show_hidden_files"));
     assert!(!content.contains("shortcuts"));
 }
@@ -186,8 +178,7 @@ fn user_preferences_round_trip_through_sqlite() {
     let store = UserSettingsStore::new(&state_database_path).expect("create state store");
     let app_config = AppConfig {
         rendering_gpu_preference: RenderingGpuPreference::HighPerformanceGpu,
-        search_content_indexing_enabled: false,
-        search_max_extract_bytes: 1234,
+        search_index_enabled: false,
     };
     let mut config = default_user_config();
     config.show_hidden_files = true;

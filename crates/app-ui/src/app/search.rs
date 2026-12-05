@@ -686,12 +686,6 @@ impl FileBrowser {
             .unwrap_or_else(Task::none)
     }
 
-    pub(super) fn toggle_search_content_indexing(&mut self) -> Task<Message> {
-        self.user_config.search_content_indexing_enabled =
-            !self.user_config.search_content_indexing_enabled;
-        self.persist_app_config_command()
-    }
-
     fn switch_to_directory_fallback(
         &mut self,
         session_id: SearchWorkspaceSessionId,

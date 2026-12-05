@@ -58,6 +58,7 @@ fn semantic_sidecar_failure_keeps_the_last_effective_configuration() {
             preferences: SearchPathPreferences {
                 custom_roots: vec![PathBuf::from("relative")],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         })
         .unwrap();
@@ -91,6 +92,7 @@ fn startup_repairs_an_older_sidecar_from_the_newer_effective_snapshot() {
         preferences: SearchPathPreferences {
             custom_roots: Vec::new(),
             exclusions: vec![home.join("private")],
+            ..Default::default()
         },
     };
     database
@@ -176,6 +178,7 @@ fn failed_transition_retries_the_same_desired_revision() {
     let preferences = SearchPathPreferences {
         custom_roots: vec![archive],
         exclusions: Vec::new(),
+        ..Default::default()
     };
     let schema_connection = Connection::open(&database_path).unwrap();
     schema_connection
@@ -239,6 +242,7 @@ fn maintenance_keeps_running_after_a_failed_configuration_change() {
             SearchPathPreferences {
                 custom_roots: Vec::new(),
                 exclusions: vec![home.join("private")],
+                ..Default::default()
             },
         )
         .is_err());
@@ -273,6 +277,7 @@ fn restarting_maintenance_clears_a_previous_watch_failure() {
         SearchPathPreferences {
             custom_roots: vec![later.clone()],
             exclusions: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -336,6 +341,7 @@ fn status_queries_and_path_reads_are_pure_reads() {
         SearchPathPreferences {
             custom_roots: vec![archive],
             exclusions: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -415,6 +421,7 @@ fn a_missing_root_is_indexed_once_created_without_anyone_polling_status() {
         SearchPathPreferences {
             custom_roots: vec![missing.clone()],
             exclusions: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -461,6 +468,7 @@ fn a_deleted_root_turns_unavailable_and_comes_back_when_recreated() {
         SearchPathPreferences {
             custom_roots: vec![archive.clone()],
             exclusions: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -549,6 +557,7 @@ fn mount_replacement_hides_retains_recrawls_and_explicit_removal_purges() {
         SearchPathPreferences {
             custom_roots: vec![mount_root.clone()],
             exclusions: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -663,6 +672,7 @@ fn removing_an_exclusion_explicitly_recrawls_the_newly_included_frontier() {
         SearchPathPreferences {
             custom_roots: Vec::new(),
             exclusions: vec![private.clone()],
+            ..Default::default()
         },
     )
     .unwrap();

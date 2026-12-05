@@ -312,7 +312,7 @@ async fn serve(socket_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 fn database_path() -> PathBuf {
     // 守护进程独立启动，同样要在读索引前完成改名迁移。
     file_core::data_dir_migration::migrate_legacy_data_dir(&file_core::app_dirs::user_data_dir());
-    file_core::app_dirs::app_data_dir().join("search.sqlite")
+    file_search::search_index_database_in(&file_core::app_dirs::app_data_dir())
 }
 
 /// 桌面的最近使用列表；搜索排序拿它给最近打开过的文件加分。

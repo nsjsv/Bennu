@@ -678,6 +678,9 @@ fn daemon_core_stopped() -> SearchError {
 #[path = "daemon/content_refresh_tests.rs"]
 mod content_refresh_tests;
 #[cfg(test)]
+#[path = "daemon/content_switch_tests.rs"]
+mod content_switch_tests;
+#[cfg(test)]
 #[path = "daemon/settled_watch_tests.rs"]
 mod settled_watch_tests;
 #[cfg(test)]

@@ -248,6 +248,7 @@ mod tests {
         let preferences = SearchPathPreferences {
             custom_roots: Vec::new(),
             exclusions: vec![PathBuf::from("/home/user/private")],
+            ..Default::default()
         };
         SearchPathStore::at(search_path_file_in(config_directory.path()))
             .replace(&VersionedSearchPathPreferences {
@@ -288,6 +289,7 @@ mod tests {
                     b"/mnt/root-\x80".to_vec(),
                 ))],
                 exclusions: Vec::new(),
+                ..Default::default()
             },
         };
 

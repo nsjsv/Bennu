@@ -84,6 +84,15 @@ pub fn path_entry_icon(style: FileIconStyle, kind: FileKind, path: &Path) -> Ent
     }
 }
 
+/// 侧栏收藏夹里的文件夹：整组都是文件夹，彩色时和列表里这个文件夹同一个图标；单色时用侧栏给这个
+/// 位置的线条图标 `symbol`（下载是箭头、收藏的是书签）。
+pub fn favorite_icon(style: FileIconStyle, path: &Path, symbol: IconSymbol) -> EntryIcon {
+    match style {
+        FileIconStyle::Colored => path_entry_icon(style, FileKind::Directory, path),
+        FileIconStyle::Monochrome => EntryIcon::Monochrome(symbol),
+    }
+}
+
 /// 拖拽堆叠用的单色实心图标:中空线条图标叠放会互相穿透,实心形状靠遮挡产生层次。
 pub fn file_kind_solid_symbol(kind: FileKind) -> IconSymbol {
     match kind {
@@ -281,6 +290,19 @@ mod tests {
         assert_eq!(
             path_entry_icon(FileIconStyle::Monochrome, FileKind::Directory, &home),
             EntryIcon::Monochrome(IconSymbol::Folder)
+        );
+    }
+
+    #[test]
+    fn favorites_are_list_folders_or_their_own_line_icons() {
+        let src = Path::new("/srv/project/src");
+        assert_eq!(
+            colored(favorite_icon(FileIconStyle::Colored, src, IconSymbol::Bookmark)),
+            "folder-src"
+        );
+        assert_eq!(
+            favorite_icon(FileIconStyle::Monochrome, src, IconSymbol::Bookmark),
+            EntryIcon::Monochrome(IconSymbol::Bookmark)
         );
     }
 

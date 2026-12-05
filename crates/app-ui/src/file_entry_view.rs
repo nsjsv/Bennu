@@ -417,19 +417,6 @@ fn entry_icon(
     opacity: f32,
 ) -> Element<'static, Message> {
     let size = density.icon_size();
-    if let Some(style) = entry.folder_style().filter(|style| !style.is_default()) {
-        return match icons {
-            FileIconStyle::Colored => {
-                bennu_preview::folder_looks::styled_entry_folder_icon(style, open, size, opacity)
-            }
-            FileIconStyle::Monochrome => bennu_preview::folder_looks::styled_folder_icon(
-                style,
-                icon_tone_style(tone),
-                size,
-                opacity,
-            ),
-        };
-    }
     if is_broken_link(entry) {
         return themed_icon(IconSymbol::TriangleAlert, FileEntryIconTone::Warning, size)
             .opacity(opacity)
@@ -437,7 +424,13 @@ fn entry_icon(
     }
     let icon = file_entry_icon(icons, entry);
     let icon = if open { icon.opened() } else { icon };
-    icon.view(size, icon_tone_style(tone), opacity)
+    bennu_preview::folder_looks::entry_icon_with_style(
+        icon,
+        entry.folder_style().filter(|style| !style.is_default()),
+        icon_tone_style(tone),
+        size,
+        opacity,
+    )
 }
 
 fn is_broken_link(entry: &DirectoryEntry) -> bool {

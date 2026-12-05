@@ -3,7 +3,7 @@
 //! （按主程序设置，彩色图标不随选中染色，单色图标跟着选中换色）。
 
 use bennu_preview::entry_icons::file_entry_icon;
-use bennu_preview::folder_looks::{styled_entry_folder_icon, styled_folder_icon};
+use bennu_preview::folder_looks::entry_icon_with_style;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{icon_tone_style, themed_icon, IconSymbol, IconTone};
 use file_core::entry::DirectoryEntry;
@@ -41,19 +41,16 @@ pub(super) fn entry_icon(
         themed_icon(IconSymbol::TriangleAlert, IconTone::Warning, icon_size)
             .opacity(opacity)
             .into()
-    } else if let Some(style) = entry.folder_style().filter(|style| !style.is_default()) {
-        match look.style {
-            FileIconStyle::Colored => {
-                styled_entry_folder_icon(style, look.open, icon_size, opacity)
-            }
-            FileIconStyle::Monochrome => {
-                styled_folder_icon(style, icon_tone_style(look.tone), icon_size, opacity)
-            }
-        }
     } else {
         let icon = file_entry_icon(look.style, entry);
         let icon = if look.open { icon.opened() } else { icon };
-        icon.view(icon_size, icon_tone_style(look.tone), opacity)
+        entry_icon_with_style(
+            icon,
+            entry.folder_style().filter(|style| !style.is_default()),
+            icon_tone_style(look.tone),
+            icon_size,
+            opacity,
+        )
     };
     container(icon)
         .center_x(Length::Fixed(slot))

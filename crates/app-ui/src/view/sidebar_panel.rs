@@ -17,6 +17,8 @@ use crate::model::{
 };
 use crate::network_connections::{NetworkConnectionMessage, SidebarNetworkConnectionEntry};
 use crate::sidebar_devices::SidebarDeviceEntry;
+use bennu_preview::entry_icons::favorite_icon;
+use bennu_preview::folder_looks::entry_icon_with_style;
 use bennu_preview::panel_text::readable_text;
 use bennu_sidebar::SidebarLocationKind;
 use bennu_theme::icons::IconSymbol;
@@ -25,9 +27,8 @@ use bennu_theme::styles::sidebar_item_button_style;
 use iced::alignment::Vertical;
 
 use super::local_send_tiles::device_icon;
-use super::{tab_motion, themed_icon, IconTone, MENU_ICON_SIZE};
+use super::{icon_tone_style, tab_motion, themed_icon, IconTone, MENU_ICON_SIZE};
 use bennu_theme::controls::{icon_button, icon_button_style};
-use bennu_theme::typography::BODY_SIZE;
 
 /// 位置行图标。侧边栏数据 crate 不依赖图标词汇，映射由两个宿主的视图各持一份
 /// （portal 侧栏同一张表）：没有同时能看到两种类型的共享 crate，为一张 8 行的表不值得再建一个。
@@ -50,10 +51,10 @@ fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
 const SIDEBAR_BOOKMARK_DROP_SLOT_HEIGHT: f32 = 3.0;
 // 侧栏列表的几何与行的样子和文件选择器同一份（bennu-theme）。拖动收藏调顺序时，动画按行高加间距
 // 一格一格地挪（app/sidebar_bookmarks），所以行高固定；拖放落点不靠这些常量，按量出来的位置算。
-pub(super) use bennu_theme::sidebar_rows::ellipsized_with_full_text;
 use bennu_theme::sidebar_rows::{
-    sidebar_label, sidebar_section_label, sidebar_section_title as section_label_text,
-    sidebar_status_label, SIDEBAR_LIST_PADDING_BOTTOM, SIDEBAR_LIST_PADDING_TOP,
+    sidebar_icon_label, sidebar_label, sidebar_section_label,
+    sidebar_section_title as section_label_text, sidebar_status_label, SIDEBAR_ICON_SIZE,
+    SIDEBAR_LIST_PADDING_BOTTOM, SIDEBAR_LIST_PADDING_TOP,
     SIDEBAR_LIST_PADDING_X, SIDEBAR_RESIZE_HANDLE_WIDTH, SIDEBAR_SECTION_LABEL_HEIGHT,
 };
 pub(super) use bennu_theme::sidebar_rows::{SIDEBAR_LABEL_SPACING, SIDEBAR_ROW_PADDING_X};
@@ -250,28 +251,22 @@ fn sidebar_location_item_content<'a>(
         IconTone::Normal
     };
     let is_favorite = favorite_index.is_some();
-    let label = location.display_label();
+    let symbol = location_icon_symbol(location);
 
-    // 收藏的文件夹设了样式（颜色、小图标）就画成那样的文件夹。
-    let label_row = match browser
-        .folder_styles
-        .get(&location.path)
-        .filter(|_| location.kind.is_user_favorite())
-    {
-        Some(style) => row![
-            bennu_preview::folder_looks::styled_folder_icon(
-                style,
-                crate::file_entry_view::icon_tone_style(sidebar_icon_tone(tone)),
-                MENU_ICON_SIZE,
-                1.0
-            ),
-            ellipsized_with_full_text(label.to_owned(), BODY_SIZE)
-        ]
-        .spacing(SIDEBAR_LABEL_SPACING)
-        .align_y(Alignment::Center),
-        None => sidebar_label(location_icon_symbol(location), &label, tone),
+    // 收藏夹整组是文件夹，跟着设置里的文件图标走（彩色时和列表里同一个图标）；设了样式（颜色、
+    // 小图标）就画成那样的文件夹。主目录在上面那组，和回收站、LocalSend 一样是线条图标。
+    let icon = if location.kind.is_user_favorite() {
+        entry_icon_with_style(
+            favorite_icon(browser.user_config().file_icon_style, &location.path, symbol),
+            browser.folder_styles.get(&location.path),
+            icon_tone_style(tone),
+            SIDEBAR_ICON_SIZE,
+            1.0,
+        )
+    } else {
+        themed_icon(symbol, tone, SIDEBAR_ICON_SIZE).into()
     };
-    let item_container = container(label_row)
+    let item_container = container(sidebar_icon_label(icon, &location.display_label()))
         .padding([0.0, SIDEBAR_ROW_PADDING_X])
         .height(Length::Fixed(SIDEBAR_ROW_HEIGHT))
         .align_y(Vertical::Center)
@@ -766,13 +761,6 @@ enum SidebarPresentation {
 impl SidebarPresentation {
     fn is_selected(self) -> bool {
         matches!(self, Self::Selected)
-    }
-}
-
-fn sidebar_icon_tone(tone: IconTone) -> crate::file_entry_view::FileEntryIconTone {
-    match tone {
-        IconTone::Selected => crate::file_entry_view::FileEntryIconTone::Selected,
-        _ => crate::file_entry_view::FileEntryIconTone::Normal,
     }
 }
 

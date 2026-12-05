@@ -115,7 +115,7 @@ pub(crate) fn picker_window_view<'a>(
     let window_content = split_window(
         SplitPane {
             header: HeaderBar::new().title(session_window_title(session)),
-            body: sidebar::sidebar_panel(session).map(to_window),
+            body: sidebar::sidebar_panel(session, icons).map(to_window),
         },
         SplitPane {
             header: HeaderBar::new()

@@ -41,12 +41,17 @@ pub fn sidebar_label<'a, Message: 'a>(
     label: &str,
     tone: IconTone,
 ) -> Row<'a, Message> {
-    row![
-        themed_icon(icon, tone, SIDEBAR_ICON_SIZE),
-        ellipsized_with_full_text(label.to_owned(), BODY_SIZE)
-    ]
-    .spacing(SIDEBAR_LABEL_SPACING)
-    .align_y(Alignment::Center)
+    sidebar_icon_label(Element::from(themed_icon(icon, tone, SIDEBAR_ICON_SIZE)), label)
+}
+
+/// 图标是调用方画好的（收藏夹的彩色文件夹、设了样式的文件夹），边长 `SIDEBAR_ICON_SIZE`。
+pub fn sidebar_icon_label<'a, Message: 'a>(
+    icon: Element<'a, Message>,
+    label: &str,
+) -> Row<'a, Message> {
+    row![icon, ellipsized_with_full_text(label.to_owned(), BODY_SIZE)]
+        .spacing(SIDEBAR_LABEL_SPACING)
+        .align_y(Alignment::Center)
 }
 
 /// 设备、网络位置：和位置行一样一行名字。没挂载、没连接的整行变灰，正在挂载、连接、解锁时图标换成转圈；

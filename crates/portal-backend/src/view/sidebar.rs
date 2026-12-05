@@ -7,10 +7,14 @@ use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
     SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
 };
+use bennu_preview::entry_icons::{favorite_icon, EntryIcon};
+use bennu_preview::folder_looks::entry_icon_with_style;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{icon_tone_style, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::sidebar_rows::{
-    ellipsized_with_full_text, sidebar_label, sidebar_section_label, sidebar_status_label,
+    ellipsized_with_full_text, sidebar_icon_label, sidebar_label, sidebar_section_label,
+    sidebar_status_label,
     SIDEBAR_ICON_SIZE, SIDEBAR_LABEL_SPACING, SIDEBAR_LIST_PADDING_BOTTOM,
     SIDEBAR_LIST_PADDING_TOP, SIDEBAR_LIST_PADDING_X, SIDEBAR_RESIZE_HANDLE_WIDTH,
     SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_PADDING_X, SIDEBAR_ROW_SPACING,
@@ -96,32 +100,29 @@ fn sidebar_item(
 
 fn location_item(
     session: &PickerSession,
+    icons: FileIconStyle,
     location: &SidebarLocation,
 ) -> Element<'static, SessionMessage> {
     let id = SidebarEntryId::Location(location.path.clone());
     let selected = session.target_directory() == Some(location.path.as_path());
     let hovered = session.sidebar().hovered.as_ref() == Some(&id);
-    // 收藏的文件夹设了样式（颜色、小图标）就画成那样的文件夹，与主程序侧栏同。
-    let label = match session.sidebar().folder_styles.get(&location.path) {
-        Some(style) => row![
-            bennu_preview::folder_looks::styled_folder_icon(
-                style,
-                icon_tone_style(tone_for(selected)),
-                SIDEBAR_ICON_SIZE,
-                1.0
-            ),
-            ellipsized_with_full_text(location.display_label(), bennu_theme::typography::BODY_SIZE)
-        ]
-        .spacing(SIDEBAR_LABEL_SPACING)
-        .align_y(iced::Alignment::Center),
-        None => sidebar_label(
-            location_icon_symbol(location),
-            &location.display_label(),
-            tone_for(selected),
-        ),
+    // 收藏夹整组是文件夹，跟着设置里的文件图标走；设了样式（颜色、小图标）就画成那样的文件夹，
+    // 与主程序侧栏同。
+    let symbol = location_icon_symbol(location);
+    let icon = if location.kind.is_user_favorite() {
+        favorite_icon(icons, &location.path, symbol)
+    } else {
+        EntryIcon::Monochrome(symbol)
     };
+    let icon = entry_icon_with_style(
+        icon,
+        session.sidebar().folder_styles.get(&location.path),
+        icon_tone_style(tone_for(selected)),
+        SIDEBAR_ICON_SIZE,
+        1.0,
+    );
     sidebar_item(
-        label,
+        sidebar_icon_label(icon, &location.display_label()),
         selected,
         hovered,
         SessionMessage::SidebarLocationPressed {
@@ -327,7 +328,10 @@ fn unsaved_connection_item(
 
 /// 侧边栏主体（含滚动接线与拖宽手柄），由 picker_window_view 组进
 /// 顶层 row 的左段。宽度当次窗口有效，不持久化。
-pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, SessionMessage> {
+pub(super) fn sidebar_panel(
+    session: &PickerSession,
+    icons: FileIconStyle,
+) -> Element<'static, SessionMessage> {
     let mut content = Column::new().spacing(SIDEBAR_ROW_SPACING).padding(Padding {
         top: SIDEBAR_LIST_PADDING_TOP,
         right: SIDEBAR_LIST_PADDING_X,
@@ -342,7 +346,7 @@ pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, Session
         .iter()
         .filter(|location| !location.kind.is_user_favorite())
     {
-        content = content.push(location_item(session, location));
+        content = content.push(location_item(session, icons, location));
     }
     content = content.push(trash_item(session));
     if session.offers_phone_receive() {
@@ -357,7 +361,7 @@ pub(super) fn sidebar_panel(session: &PickerSession) -> Element<'static, Session
     if !favorites.is_empty() {
         content = content.push(sidebar_section_label(tr!("Favorites")));
         for location in favorites {
-            content = content.push(location_item(session, location));
+            content = content.push(location_item(session, icons, location));
         }
     }
 

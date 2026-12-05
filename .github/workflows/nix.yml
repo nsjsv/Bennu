@@ -1,0 +1,64 @@
+name: Nix
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+    paths:
+      - flake.nix
+      - flake.lock
+      - packaging/nix/**
+      - packaging/common/**
+      - packaging/linux/**
+      - Cargo.lock
+      - .github/workflows/nix.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - packaging/nix/**
+      - packaging/common/**
+      - packaging/linux/**
+      - Cargo.lock
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the flake package
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # 从源码完整编译要十几 GB：先删掉镜像里用不到的大工具链。
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+
+      - name: Build
+        run: nix build -L .#bennu
+
+      - name: Check the installed layout
+        run: |
+          for path in bin/bennu bin/bennu-portal lib/bennu/bennu-searchd lib/bennu/bennu-decoder \
+            lib/bennu/bennu-confine lib/systemd/user/bennu-search.service \
+            share/dbus-1/services/io.github.nsjsv.Bennu.service \
+            share/xdg-desktop-portal/portals/bennu.portal share/applications/bennu.desktop; do
+            test -e "result/$path" || { echo "missing $path" >&2; exit 1; }
+          done
+          result/bin/bennu --version

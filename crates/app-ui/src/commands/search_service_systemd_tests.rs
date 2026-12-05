@@ -3,19 +3,22 @@ use std::path::PathBuf;
 
 use file_search::SearchRuntimeIdentity;
 
-use super::{
-    expected_user_fragment, SearchUnitSnapshot, UnitActiveState, PACKAGED_RELEASE_EXEC_START_PATH,
-    PACKAGED_RELEASE_FRAGMENT_PATH,
-};
+use super::{expected_user_fragment, installed_search_daemon, SearchUnitSnapshot, UnitActiveState};
+
+const PACKAGED_RELEASE_FRAGMENT_PATH: &str = "/usr/lib/systemd/user/bennu-search.service";
+
+/// 测试程序自己的安装前缀下的搜索服务：正式版只认这一份。
+fn installed_daemon() -> String {
+    installed_search_daemon()
+        .expect("the test binary has an install prefix")
+        .to_string_lossy()
+        .into_owned()
+}
 
 #[test]
 fn packaged_release_definition_has_no_override_guidance() {
-    let description = release_snapshot(
-        PACKAGED_RELEASE_FRAGMENT_PATH,
-        "",
-        PACKAGED_RELEASE_EXEC_START_PATH,
-    )
-    .description();
+    let description =
+        release_snapshot(PACKAGED_RELEASE_FRAGMENT_PATH, "", &installed_daemon()).description();
 
     assert!(description.contains("FragmentPath=/usr/lib/systemd/user/bennu-search.service"));
     assert!(description.contains("DropInPaths=<none>"));
@@ -27,8 +30,7 @@ fn packaged_release_definition_has_no_override_guidance() {
 fn release_user_fragment_identifies_the_actual_override_source() {
     let fragment_path = expected_user_fragment(SearchRuntimeIdentity::Release);
     let fragment_text = fragment_path.to_string_lossy();
-    let description =
-        release_snapshot(&fragment_text, "", PACKAGED_RELEASE_EXEC_START_PATH).description();
+    let description = release_snapshot(&fragment_text, "", &installed_daemon()).description();
 
     assert!(description.contains(fragment_text.as_ref()));
     assert!(description.contains("a user unit definition or drop-in overrides"));
@@ -41,12 +43,25 @@ fn packaged_fragment_with_drop_in_names_the_drop_in_conflict() {
     let description = release_snapshot(
         PACKAGED_RELEASE_FRAGMENT_PATH,
         drop_in_path,
-        PACKAGED_RELEASE_EXEC_START_PATH,
+        &installed_daemon(),
     )
     .description();
 
     assert!(description.contains(drop_in_path));
     assert!(description.contains("a user unit definition or drop-in overrides"));
+}
+
+/// unit 文件放在哪由安装方式定（NixOS 在 /etc/systemd/user）：起的是装在一起的那份搜索服务就不是故障。
+#[test]
+fn a_unit_outside_the_distribution_directory_running_the_installed_daemon_is_expected() {
+    let description = release_snapshot(
+        "/etc/systemd/user/bennu-search.service",
+        "",
+        &installed_daemon(),
+    )
+    .description();
+
+    assert!(!description.contains("unit source guidance"));
 }
 
 #[test]

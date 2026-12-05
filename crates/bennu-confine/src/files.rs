@@ -13,8 +13,18 @@ use crate::Invocation;
 /// 这个 crate 认得的最新 ABI；老内核上 landlock 自动降级。
 const ABI: ABI = ABI::V10;
 
-/// 程序、库、配置：读、执行。
-const SYSTEM: [&str; 7] = ["/usr", "/etc", "/opt", "/bin", "/sbin", "/lib", "/lib64"];
+/// 程序、库、配置：读、执行。NixOS 的程序、库都在 /nix/store（`/run/current-system/sw`、显卡驱动的
+/// `/run/opengl-driver` 都是指过去的链接，按链接指到的文件判断）；没有的目录 landlock 跳过。
+const SYSTEM: [&str; 8] = [
+    "/usr",
+    "/etc",
+    "/opt",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/nix/store",
+];
 /// 只读的零碎：`/proc/self` 打开时就解析成本进程自己的目录（exec 后 pid 不变），别的进程的 `environ`、
 /// `cmdline` 读不到；`/sys` 给 CPU 拓扑、显卡驱动。
 const READ_ONLY: [&str; 7] = [

@@ -23,8 +23,6 @@ const REQUIRED_MEMORY_MAX: u64 = 640_000_000;
 const REQUIRED_MEMORY_SWAP_MAX: u64 = 0;
 const REQUIRED_SERVICE_SLICE: &str = "background.slice";
 const MAXIMUM_SUPPORTED_BASE_PAGE_BYTES: u64 = 65_536;
-const PACKAGED_RELEASE_FRAGMENT_PATH: &str = "/usr/lib/systemd/user/bennu-search.service";
-const PACKAGED_RELEASE_EXEC_START_PATH: &str = "/usr/lib/bennu/bennu-searchd";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SearchUnitAction {
@@ -692,16 +690,16 @@ impl SearchUnitSnapshot {
     }
 
     fn matches_expected_definition(&self) -> bool {
+        let runs_installed_daemon = installed_search_daemon()
+            .is_some_and(|path| path == Path::new(&self.exec_start_path));
         match self.runtime_identity {
-            SearchRuntimeIdentity::Release => {
-                self.fragment_path == PACKAGED_RELEASE_FRAGMENT_PATH
-                    && self.exec_start_path == PACKAGED_RELEASE_EXEC_START_PATH
-            }
+            // 正式版的 unit 文件在哪由安装方式定（发行版的包在 /usr/lib/systemd/user，NixOS 在
+            // /etc/systemd/user），只认它起的是不是和本程序装在一起的那份搜索服务。
+            SearchRuntimeIdentity::Release => runs_installed_daemon,
             SearchRuntimeIdentity::Development => {
-                expected_user_fragment(SearchRuntimeIdentity::Development)
-                    == Path::new(&self.fragment_path)
-                    && expected_development_exec_start()
-                        .is_some_and(|path| path == Path::new(&self.exec_start_path))
+                runs_installed_daemon
+                    && expected_user_fragment(SearchRuntimeIdentity::Development)
+                        == Path::new(&self.fragment_path)
             }
         }
     }
@@ -791,7 +789,9 @@ fn expected_user_fragment(runtime_identity: SearchRuntimeIdentity) -> PathBuf {
         .join(runtime_identity.systemd_unit())
 }
 
-fn expected_development_exec_start() -> Option<PathBuf> {
+/// 和本程序装在一起的搜索服务：`<前缀>/bin/bennu` 对应 `<前缀>/lib/bennu/bennu-searchd`，前缀是
+/// /usr、/nix/store/… 还是开发安装都一样。
+fn installed_search_daemon() -> Option<PathBuf> {
     let application_path = std::env::current_exe().ok()?;
     let install_prefix = application_path.parent()?.parent()?;
     Some(install_prefix.join("lib/bennu/bennu-searchd"))

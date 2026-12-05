@@ -78,6 +78,30 @@ Download the `.rpm` from [Releases](https://github.com/nsjsv/Bennu/releases):
 sudo dnf install ./bennu-*.rpm
 ```
 
+### NixOS
+
+The repository is a flake. Add it to your system flake and register the package, its user services and its D-Bus activation:
+
+```nix
+# flake.nix
+inputs.bennu.url = "github:nsjsv/Bennu";
+
+# configuration.nix (with `inputs` passed through `specialArgs`)
+{ pkgs, inputs, ... }:
+let
+  bennu = inputs.bennu.packages.${pkgs.stdenv.hostPlatform.system}.default;
+in
+{
+  environment.systemPackages = [ bennu ];
+  systemd.packages = [ bennu ];       # bennu-search.service, bennu-portal.service
+  services.dbus.packages = [ bennu ];
+  # Optional, to offer Bennu as the file chooser (then select it in portals.conf):
+  # xdg.portal.extraPortals = [ bennu ];
+}
+```
+
+The package is built from source, which takes a while the first time. To try Bennu without installing it: `nix run github:nsjsv/Bennu`.
+
 For other distributions, check [Releases](https://github.com/nsjsv/Bennu/releases) first. If the prebuilt packages don't work for you, build from source below.
 
 The prebuilt packages above never enable the background service automatically, and the optional software needed for PDF/Office, audio, video, and archive previews (poppler, ffmpeg, 7zip, gvfs, etc.) is declared as weak dependencies — install it as needed.

@@ -78,6 +78,30 @@ sudo apt install ./bennu_*_amd64.deb
 sudo dnf install ./bennu-*.rpm
 ```
 
+### NixOS
+
+仓库本身是一个 flake。把它加进系统的 flake，再注册软件包、它的用户服务和 D-Bus 唤起：
+
+```nix
+# flake.nix
+inputs.bennu.url = "github:nsjsv/Bennu";
+
+# configuration.nix（`inputs` 经 `specialArgs` 传进来）
+{ pkgs, inputs, ... }:
+let
+  bennu = inputs.bennu.packages.${pkgs.stdenv.hostPlatform.system}.default;
+in
+{
+  environment.systemPackages = [ bennu ];
+  systemd.packages = [ bennu ];       # bennu-search.service、bennu-portal.service
+  services.dbus.packages = [ bennu ];
+  # 可选：把 Bennu 作为文件选择窗口（再在 portals.conf 里选它）：
+  # xdg.portal.extraPortals = [ bennu ];
+}
+```
+
+软件包从源码编译，第一次装要等一会儿。不安装先试试：`nix run github:nsjsv/Bennu`。
+
 其他发行版可以先查看 [Releases](https://github.com/nsjsv/Bennu/releases)。如果预编译包无法运行，请按下文从源码构建。
 
 以上预编译包均不自动启用后台服务，PDF/Office、音频、视频、压缩包等预览依赖的可选软件（poppler、ffmpeg、7zip、gvfs 等）以弱依赖声明，需要时自行安装。

@@ -138,19 +138,7 @@ impl FileBrowser {
             Message::OpenFileFinished(path, Err(error)) => {
                 self.request_open_with_after_default_open_failed(path, error)
             }
-            Message::OpenWithRequested(path) => self.request_open_with_applications(path),
-            Message::OpenWithApplicationsLoaded(path, applications) => {
-                self.accept_open_with_applications(path, applications)
-            }
-            Message::OpenWithDefaultApplicationToggled(selected) => {
-                self.toggle_open_with_default_application(selected)
-            }
-            Message::OpenWithApplicationSelected(desktop_id) => {
-                self.select_open_with_application(desktop_id)
-            }
-            Message::OpenWithApplicationFinished(result) => {
-                self.accept_open_with_application_finished(result)
-            }
+            Message::OpenWith(message) => self.update_open_with(message),
             Message::OpenTerminalFinished(Ok(())) | Message::NewWindowOpenFinished(Ok(())) => {
                 self.retract_global_error(GlobalErrorSource::Launch);
                 Task::none()

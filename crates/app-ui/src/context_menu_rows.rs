@@ -349,7 +349,9 @@ fn item_row(
         (FileAreaMenuItem::OpenWith, Some(path)) => row(
             IconSymbol::Monitor,
             None,
-            Message::OpenWithRequested(path.clone()),
+            Message::OpenWith(crate::app::open_with::OpenWithMessage::Requested(
+                path.clone(),
+            )),
         ),
         (FileAreaMenuItem::OpenAsAdministrator, Some(path)) => row(
             item.icon(),

@@ -1,4 +1,4 @@
-use desktop_linux::{open_path_with_terminal_emulator, TerminalChoice};
+use desktop_linux::TerminalChoice;
 use file_core::{inspect_archive, ArchivePassword, FileError};
 use iced::Task;
 use tokio_util::sync::CancellationToken;
@@ -60,9 +60,9 @@ pub(crate) fn open_archive_member_with_password_command(
             .await
             {
                 Ok(materialized) => {
-                    match open_path_with_terminal_emulator(materialized, &terminal).await {
+                    match super::open_with_default_program(materialized, &terminal).await {
                         Ok(()) => ArchiveMemberOpenOutcome::Opened,
-                        Err(error) => ArchiveMemberOpenOutcome::Failed(error.to_string()),
+                        Err(error) => ArchiveMemberOpenOutcome::Failed(error),
                     }
                 }
                 Err(FileError::ArchiveInvalidPassword { .. }) => {

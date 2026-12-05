@@ -178,12 +178,12 @@ async fn read_slow_properties(
     };
     let application = async {
         if let Some(mime_type) = &lookups.default_application_for {
-            let outcome = desktop_linux::default_application_name(
-                path,
-                mime_type,
+            let outcome = desktop_linux::default_application(
+                mime_type.clone(),
                 bennu_localization::current_language().locale_tags(),
             )
             .await
+            .map(|application| application.map(|application| application.name))
             .map_err(|error| error.to_string());
             let _ = output
                 .clone()

@@ -63,6 +63,7 @@ mod shortcut_settings;
 mod sidebar_panel;
 mod super_box;
 mod tab_bar;
+mod open_with;
 mod tag_editor;
 pub(crate) mod tab_motion;
 mod toolbar_controls;
@@ -148,10 +149,11 @@ use checksum::checksum_panel;
 use convert::convert_panel;
 use floating_panels::{
     context_menu_panel, destructive_action_confirmation_panel, error_notification_panel,
-    file_drop_operation_panel, open_with_panel,
+    file_drop_operation_panel,
 };
 use incoming_message_panel::incoming_message_panel;
 use incoming_transfer_panel::incoming_transfer_confirmation_panel;
+use open_with::open_with_panel;
 use rendering_settings::restart_notice_panel;
 use right_dock::right_dock;
 use search_filter_bar::search_filter_bar;

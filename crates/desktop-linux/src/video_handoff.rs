@@ -7,51 +7,50 @@ use std::time::Duration;
 
 use gio::glib;
 use gio::prelude::*;
+use gio_unix::DesktopAppInfo;
 
-use crate::desktop_entries::{desktop_entry_requires_terminal, read_desktop_entry_text};
-use crate::desktop_file::DesktopFile;
+use crate::applications::open_path;
 use crate::gio_runtime::run_on_gio_thread;
-use crate::open::{
-    open_path_with_terminal_emulator, query_default_desktop_id, query_file_mime_type, OpenError,
-};
+use crate::open::OpenError;
 use crate::terminal_emulators::TerminalChoice;
 
-const DESKTOP_ENTRY: &str = "Desktop Entry";
-
-/// 用默认程序从 `position` 接着放 `path`；带不上位置时照常打开。
+/// 用 `mime_type` 的默认程序从 `position` 接着放 `path`；带不上位置时照常打开。
 pub async fn open_video_from(
     path: impl AsRef<Path>,
+    mime_type: &str,
     position: Duration,
     terminal: &TerminalChoice,
 ) -> Result<(), OpenError> {
     let path = path.as_ref().to_path_buf();
-    if let Some(launch) = timed_launch(&path, position).await {
-        let file = path.clone();
-        if let Ok(Ok(())) = run_on_gio_thread(move |_| async move { launch.start(&file) }).await {
-            return Ok(());
-        }
+    let file = path.clone();
+    let video_type = mime_type.to_owned();
+    let started = run_on_gio_thread(move |_| async move {
+        timed_launch(&video_type, position).map(|launch| launch.start(&file))
+    })
+    .await;
+    if let Ok(Some(Ok(()))) = started {
+        return Ok(());
     }
-    open_path_with_terminal_emulator(path, terminal).await
+    open_path(path, mime_type, terminal).await
 }
 
 /// 默认程序的启动命令改成从 `position` 开始。不是认得的播放器、要在终端里开的（照常打开时
 /// 才会套上用户选的终端）、读不到的为 None。
-async fn timed_launch(path: &Path, position: Duration) -> Option<TimedLaunch> {
-    let mime_type = query_file_mime_type(path).await?;
-    let desktop_id = query_default_desktop_id(&mime_type).await?;
-    let text = read_desktop_entry_text(&desktop_id).await?;
-    if desktop_entry_requires_terminal(&text) {
+fn timed_launch(mime_type: &str, position: Duration) -> Option<TimedLaunch> {
+    let app = gio::AppInfo::default_for_type(mime_type, false)?
+        .downcast::<DesktopAppInfo>()
+        .ok()?;
+    if app.boolean("Terminal") {
         return None;
     }
-    let entry = DesktopFile::parse(&text).ok()?;
-    let exec = entry.value(DESKTOP_ENTRY, "Exec")?;
+    let exec = app.string("Exec")?;
     Some(TimedLaunch {
         command_line: command_line_from(&exec, position)?,
         takes_uris: exec
             .split_whitespace()
             .any(|token| matches!(token, "%u" | "%U")),
-        startup_notify: entry.value(DESKTOP_ENTRY, "StartupNotify").as_deref() == Some("true"),
-        name: entry.value(DESKTOP_ENTRY, "Name").unwrap_or(desktop_id),
+        startup_notify: app.boolean("StartupNotify"),
+        name: app.name().into(),
     })
 }
 

@@ -1,22 +1,21 @@
 //! 外部终端：系统里装了哪些（`.desktop` 的 `Categories` 含 `TerminalEmulator`）、用哪个、怎么起。
-//! 怎么起由终端自己的 `.desktop` 声明（Default Terminal Execution 规范的键，规范还在提议阶段，带 `X-`）。
+//! 装了哪些和打开方式用同一份 GIO 程序数据；怎么起由终端自己的 `.desktop` 声明（Default Terminal
+//! Execution 规范的键，规范还在提议阶段，带 `X-`）。
 
-use std::collections::HashSet;
 use std::env;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 
+use gio::prelude::*;
+use gio_unix::DesktopAppInfo;
 use tokio::process::Command;
 
+use crate::applications::{application_name, command_argument};
 use crate::command_line::split_command_line;
-use crate::desktop_entries::applications_directories;
-use crate::desktop_file::DesktopFile;
-use crate::open::query_default_desktop_id;
+use crate::gio_runtime::{run_on_gio_thread, GioRuntimeError};
 
-const DESKTOP_ENTRY: &str = "Desktop Entry";
 const TERMINAL_CATEGORY: &str = "TerminalEmulator";
 /// 系统设的默认终端记在这个类型的默认程序上。
 const DEFAULT_TERMINAL_SCHEME: &str = "x-scheme-handler/terminal";
@@ -115,12 +114,12 @@ pub struct InstalledTerminal {
 
 /// 系统里装了的终端，按名字排好。`languages` 是程序名的本地化标签，先具体后笼统。
 pub async fn installed_terminals(languages: &'static [&'static str]) -> Vec<InstalledTerminal> {
-    tokio::task::spawn_blocking(move || {
-        let mut terminals = scan_terminals(&applications_directories(), languages)
+    run_on_gio_thread(move |_| async move {
+        let mut terminals = standalone_terminals()
             .into_iter()
-            .map(|terminal| InstalledTerminal {
+            .map(|(app, terminal)| InstalledTerminal {
                 desktop_id: terminal.desktop_id,
-                name: terminal.name,
+                name: application_name(app.upcast_ref(), languages),
             })
             .collect::<Vec<_>>();
         terminals.sort_by_cached_key(|terminal| terminal.name.to_lowercase());
@@ -131,29 +130,31 @@ pub async fn installed_terminals(languages: &'static [&'static str]) -> Vec<Inst
 }
 
 /// 用 `choice` 起一个能用的终端；找不到为 None。
-pub(crate) async fn terminal_launcher(choice: &TerminalChoice) -> Option<TerminalLauncher> {
-    let default_desktop_id = match choice {
-        TerminalChoice::Automatic => query_default_desktop_id(DEFAULT_TERMINAL_SCHEME).await,
-        TerminalChoice::DesktopEntry(_) => None,
-    };
+pub(crate) async fn terminal_launcher(
+    choice: &TerminalChoice,
+) -> Result<Option<TerminalLauncher>, GioRuntimeError> {
     let choice = choice.clone();
-    tokio::task::spawn_blocking(move || {
-        let terminals = scan_terminals(&applications_directories(), &[]);
-        match choice {
-            TerminalChoice::Automatic => automatic_launcher(
-                terminals,
-                default_desktop_id.as_deref(),
+    run_on_gio_thread(move |_| async move { terminal_launcher_now(&choice) }).await
+}
+
+/// 同 `terminal_launcher`，给已经在 GIO 线程上的调用方。
+pub(crate) fn terminal_launcher_now(choice: &TerminalChoice) -> Option<TerminalLauncher> {
+    match choice {
+        TerminalChoice::Automatic => {
+            let default = gio::AppInfo::default_for_type(DEFAULT_TERMINAL_SCHEME, false)
+                .and_then(|app| app.id());
+            automatic_launcher(
+                standalone_terminals()
+                    .into_iter()
+                    .map(|(_, terminal)| terminal)
+                    .collect(),
+                default.as_deref(),
                 program_exists(XDG_TERMINAL_EXEC),
-            ),
-            TerminalChoice::DesktopEntry(desktop_id) => terminals
-                .into_iter()
-                .find(|terminal| terminal.desktop_id == desktop_id)
-                .map(|terminal| terminal.launcher),
+            )
         }
-    })
-    .await
-    .ok()
-    .flatten()
+        TerminalChoice::DesktopEntry(desktop_id) => DesktopAppInfo::new(desktop_id)
+            .and_then(|app| standalone_terminal_launcher(desktop_id, &app)),
+    }
 }
 
 fn automatic_launcher(
@@ -183,75 +184,50 @@ fn automatic_launcher(
 
 struct ScannedTerminal {
     desktop_id: String,
-    name: String,
     launcher: TerminalLauncher,
 }
 
-/// 每个目录只看一层，目录内按 ID 排序；同一个 ID 先出现的算数，后面目录里的不再看（用户自己的
-/// `Hidden=true` 能盖住系统的）。
-fn scan_terminals(directories: &[PathBuf], languages: &[&str]) -> Vec<ScannedTerminal> {
-    let mut seen = HashSet::new();
-    let mut terminals = Vec::new();
-    for directory in directories {
-        let Ok(entries) = fs::read_dir(directory) else {
-            continue;
-        };
-        let mut desktop_ids = entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|file_name| file_name.ends_with(".desktop"))
-            .collect::<Vec<_>>();
-        desktop_ids.sort();
-        for desktop_id in desktop_ids {
-            if !seen.insert(desktop_id.clone()) {
-                continue;
-            }
-            let Ok(text) = fs::read_to_string(directory.join(&desktop_id)) else {
-                continue;
-            };
-            // 几百个程序里终端就几个，先粗筛再交给 GKeyFile 解析。
-            if !text.contains(TERMINAL_CATEGORY) {
-                continue;
-            }
-            let Ok(entry) = DesktopFile::parse(&text) else {
-                continue;
-            };
-            if let Some(launcher) = standalone_terminal_launcher(&desktop_id, &entry) {
-                terminals.push(ScannedTerminal {
-                    name: entry
-                        .localized(DESKTOP_ENTRY, "Name", languages.first().copied())
-                        .unwrap_or_else(|| desktop_id.trim_end_matches(".desktop").to_owned()),
+/// 该显示的终端（`Hidden`、`NoDisplay`、`TryExec` 找不到的、同 ID 被用户目录盖住的 GIO 已经去掉），
+/// 按 desktop ID 排序（「自动」最后取第一个，结果要稳定）。
+fn standalone_terminals() -> Vec<(DesktopAppInfo, ScannedTerminal)> {
+    let mut terminals = gio::AppInfo::all()
+        .into_iter()
+        .filter(|app| app.should_show())
+        .filter_map(|app| {
+            let desktop_id = app.id()?.to_string();
+            let app = app.downcast::<DesktopAppInfo>().ok()?;
+            let launcher = standalone_terminal_launcher(&desktop_id, &app)?;
+            Some((
+                app,
+                ScannedTerminal {
                     desktop_id,
                     launcher,
-                });
-            }
-        }
-    }
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
+    terminals.sort_by(|(_, left), (_, right)| left.desktop_id.cmp(&right.desktop_id));
     terminals
 }
 
-fn standalone_terminal_launcher(desktop_id: &str, entry: &DesktopFile) -> Option<TerminalLauncher> {
-    let is_flag_set = |key| entry.value(DESKTOP_ENTRY, key).as_deref() == Some("true");
-    let is_standalone_terminal = entry.value(DESKTOP_ENTRY, "Type").as_deref()
-        == Some("Application")
-        && entry
-            .list(DESKTOP_ENTRY, "Categories")
-            .iter()
+fn standalone_terminal_launcher(
+    desktop_id: &str,
+    app: &DesktopAppInfo,
+) -> Option<TerminalLauncher> {
+    let is_standalone_terminal = app.categories().is_some_and(|categories| {
+        categories
+            .split(';')
             .any(|category| category == TERMINAL_CATEGORY)
-        && !is_flag_set("Hidden")
-        && !is_flag_set("NoDisplay")
-        && !NOT_STANDALONE_TERMINALS.contains(&desktop_id)
-        && entry
-            .value(DESKTOP_ENTRY, "TryExec")
-            .is_none_or(|program| program_exists(&program));
+    }) && !NOT_STANDALONE_TERMINALS.contains(&desktop_id);
     if !is_standalone_terminal {
         return None;
     }
-    let mut exec = split_command_line(&entry.value(DESKTOP_ENTRY, "Exec")?)
+    let mut exec = split_command_line(&app.string("Exec")?)
         .ok()?
         .into_iter()
         .filter_map(without_field_codes);
     let program = exec.next()?;
-    let exec_argument = first_declared(entry, &EXEC_ARGUMENT_KEYS)
+    let exec_argument = first_declared(app, &EXEC_ARGUMENT_KEYS)
         .or_else(|| {
             UNDECLARED_EXEC_ARGUMENTS
                 .iter()
@@ -263,13 +239,14 @@ fn standalone_terminal_launcher(desktop_id: &str, entry: &DesktopFile) -> Option
         program,
         program_arguments: exec.collect(),
         exec_argument: (!exec_argument.is_empty()).then_some(exec_argument),
-        directory_argument: first_declared(entry, &DIRECTORY_ARGUMENT_KEYS)
+        directory_argument: first_declared(app, &DIRECTORY_ARGUMENT_KEYS)
             .filter(|argument| !argument.is_empty()),
     })
 }
 
-fn first_declared(entry: &DesktopFile, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| entry.value(DESKTOP_ENTRY, key))
+fn first_declared(app: &DesktopAppInfo, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| app.string(key).map(String::from))
 }
 
 /// 去掉 Exec 里的字段码：文件、链接是「用它打开文件」时才有的，图标、名字、自身路径起终端用不上。
@@ -290,11 +267,7 @@ fn without_field_codes(argument: String) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// `TryExec` 和 `xdg-terminal-exec`：带 `/` 的是路径，否则在 PATH 里找。
 fn program_exists(program: &str) -> bool {
-    if program.contains('/') {
-        return Path::new(program).is_file();
-    }
     env::var_os("PATH").is_some_and(|search_path| {
         env::split_paths(&search_path).any(|directory| directory.join(program).is_file())
     })
@@ -326,18 +299,14 @@ impl TerminalLauncher {
         command
     }
 
-    /// 在终端里跑 `program arguments…`。
-    pub(crate) fn run_command<'a>(
-        &self,
-        program: &str,
-        arguments: impl IntoIterator<Item = &'a OsStr>,
-    ) -> Command {
-        let mut command = self.terminal_command();
-        command
-            .args(self.exec_argument.as_slice())
-            .arg(program)
-            .args(arguments);
-        command
+    /// 在终端里运行命令时写在命令前面的部分，`Exec` 的写法。
+    pub(crate) fn exec_prefix(&self) -> String {
+        std::iter::once(&self.program)
+            .chain(&self.program_arguments)
+            .chain(&self.exec_argument)
+            .map(|argument| command_argument(argument))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn terminal_command(&self) -> Command {

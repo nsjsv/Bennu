@@ -5,10 +5,10 @@ use bennu_state::StateDatabase;
 use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use desktop_linux::{
-    DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation,
-    OpenWithApplicationList, StorageDeviceId, StorageDeviceSnapshot, TerminalChoice,
-    WaylandDndFileDrop, WaylandDndWindowHandle, WaylandFileDragIcon, WaylandFileDragSourceEvent,
-    WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
+    DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
+    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop, WaylandDndWindowHandle,
+    WaylandFileDragIcon, WaylandFileDragSourceEvent, WaylandFileDropTargetEvent,
+    WaylandFileDropTargetSessionId,
 };
 use file_core::{
     DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
@@ -353,11 +353,7 @@ pub(crate) enum Message {
     TrashLoaded(u64, Result<TrashScan, String>),
     TrashWarningsToggled,
     OpenFileFinished(PathBuf, Result<(), String>),
-    OpenWithRequested(PathBuf),
-    OpenWithApplicationsLoaded(PathBuf, Result<OpenWithApplicationList, String>),
-    OpenWithDefaultApplicationToggled(bool),
-    OpenWithApplicationSelected(String),
-    OpenWithApplicationFinished(Result<(), String>),
+    OpenWith(crate::app::open_with::OpenWithMessage),
     OpenTerminalFinished(Result<(), String>),
     NewWindowOpenFinished(Result<(), String>),
     FileProperties(FilePropertiesMessage),

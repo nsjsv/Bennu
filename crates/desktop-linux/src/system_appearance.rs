@@ -1,6 +1,6 @@
 //! 系统深浅色偏好：读自桌面 portal 的 `org.freedesktop.appearance` `color-scheme`，
 //! 并跟着系统设置实时变。主程序和文件选择对话框
-//! 都从这里读，所以两个进程同时换色。
+//! 都从这里读，所以两个进程同时换色。图标主题也从 portal 读，用的时候读一次。
 //!
 //! 系统强调色不读：默认配色是固定的黑白灰，出名配色用自己的强调色（2026-11-10 决定）。
 
@@ -11,6 +11,12 @@ const APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME_KEY: &str = "color-scheme";
 /// portal 规范：`color-scheme` 0 = 没偏好、1 = 深色、2 = 浅色。
 const PREFERS_DARK: u32 = 1;
+/// 图标主题不在标准的外观命名空间里：GNOME 系的 portal（niri、Hyprland 等也多用它）转发
+/// gsettings，KDE 的 portal 转发 kdeglobals，各自一个键。
+const ICON_THEME_SETTINGS: [(&str, &str); 2] = [
+    ("org.gnome.desktop.interface", "icon-theme"),
+    ("org.kde.kdeglobals.Icons", "Theme"),
+];
 
 #[zbus::proxy(
     interface = "org.freedesktop.portal.Settings",
@@ -35,7 +41,7 @@ pub fn portal_prefers_dark_changes() -> impl Stream<Item = bool> + Send + 'stati
             WatchState::Connecting => match connect().await {
                 None => Some((false, WatchState::Finished)),
                 Some((proxy, changes)) => {
-                    let prefers_dark = read_color_scheme(&proxy)
+                    let prefers_dark = read_setting(&proxy, APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY)
                         .await
                         .is_some_and(|value| value_prefers_dark(&value));
                     Some((
@@ -105,29 +111,54 @@ async fn connect() -> Option<(PortalSettingsProxy<'static>, SettingChangedStream
     Some((proxy, changes))
 }
 
+/// 用户选的图标主题（目录名）；连不上 portal、桌面没告诉的为 None（调用方退到 hicolor）。
+pub async fn icon_theme_name() -> Option<String> {
+    let connection = zbus::Connection::session().await.ok()?;
+    let proxy = PortalSettingsProxy::new(&connection).await.ok()?;
+    for (namespace, key) in ICON_THEME_SETTINGS {
+        let name = read_setting(&proxy, namespace, key)
+            .await
+            .and_then(|value| text_value(&value));
+        if name.is_some() {
+            return name;
+        }
+    }
+    None
+}
+
 /// 没设置、portal 不认识这个键：`None`。
-async fn read_color_scheme(proxy: &PortalSettingsProxy<'_>) -> Option<OwnedValue> {
-    match proxy.read_one(APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY).await {
+async fn read_setting(
+    proxy: &PortalSettingsProxy<'_>,
+    namespace: &str,
+    key: &str,
+) -> Option<OwnedValue> {
+    match proxy.read_one(namespace, key).await {
         Ok(value) => Some(value),
         Err(zbus::Error::MethodError(name, _, _))
             if name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod" =>
         {
-            proxy
-                .read(APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY)
-                .await
-                .ok()
+            proxy.read(namespace, key).await.ok()
         }
         Err(_) => None,
     }
 }
 
-fn value_prefers_dark(value: &Value<'_>) -> bool {
-    // `Read` 的返回值多包了一层 variant。
-    let value = match value {
+/// `Read` 的返回值多包了一层 variant。
+fn unwrapped<'a>(value: &'a Value<'a>) -> &'a Value<'a> {
+    match value {
         Value::Value(inner) => inner,
         value => value,
-    };
-    u32::try_from(value).is_ok_and(|scheme| scheme == PREFERS_DARK)
+    }
+}
+
+fn value_prefers_dark(value: &Value<'_>) -> bool {
+    u32::try_from(unwrapped(value)).is_ok_and(|scheme| scheme == PREFERS_DARK)
+}
+
+/// 非空的字符串值。
+fn text_value(value: &Value<'_>) -> Option<String> {
+    let text = <&str>::try_from(unwrapped(value)).ok()?;
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 #[cfg(test)]
@@ -140,6 +171,20 @@ mod tests {
         assert!(!value_prefers_dark(&Value::U32(0)));
         assert!(!value_prefers_dark(&Value::U32(2)));
         assert!(!value_prefers_dark(&Value::Str("dark".into())));
+    }
+
+    #[test]
+    fn icon_theme_names_are_non_empty_strings_from_either_read_method() {
+        assert_eq!(
+            text_value(&Value::Str("Papirus".into())).as_deref(),
+            Some("Papirus")
+        );
+        assert_eq!(
+            text_value(&Value::Value(Box::new(Value::Str("breeze".into())))).as_deref(),
+            Some("breeze")
+        );
+        assert_eq!(text_value(&Value::Str("".into())), None);
+        assert_eq!(text_value(&Value::U32(1)), None);
     }
 
     #[test]

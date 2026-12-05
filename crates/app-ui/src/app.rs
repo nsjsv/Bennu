@@ -64,7 +64,7 @@ pub(crate) mod network_address;
 mod network_connections;
 pub(crate) mod network_neighborhood;
 mod network_settings;
-mod open_with;
+pub(crate) mod open_with;
 mod pane_drag;
 #[cfg(test)]
 mod pane_lifecycle_tests;

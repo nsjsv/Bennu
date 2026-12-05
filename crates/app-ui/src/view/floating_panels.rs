@@ -1,27 +1,22 @@
-use iced::widget::{button, column, container, mouse_area, row, scrollable, Button, Column, Row};
+use iced::widget::{button, column, container, mouse_area, row, Button, Column, Row};
 use iced::{Alignment, Element, Length};
 
 use desktop_linux::FileClipboardOperation;
 
-use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
 use crate::appearance::{
-    context_menu_item_button_style, context_menu_style, enhanced_scrollbar_style,
-    enhanced_vertical_scrollbar_direction, error_notification_style,
+    context_menu_item_button_style, context_menu_style, error_notification_style,
 };
 use crate::formatting::format_middle_ellipsized_text;
 use crate::formatting::item_count_label;
 use crate::model::{
-    ContextMenuPreferences, ContextMenuState, DestructiveActionConfirmation, FileDropPrompt,
-    FilePropertiesMessage, ListColumnConfig, ListColumnKind, ListViewPreferences, Message,
-    DockMenuPanelSection, RightDockMenuState, ScrollbarRegion, SidebarBookmarkContextMenuState,
-    TrashContextMenuState,
+    ContextMenuPreferences, ContextMenuState, DestructiveActionConfirmation, DockMenuPanelSection,
+    FileDropPrompt, FilePropertiesMessage, ListColumnConfig, ListColumnKind, ListViewPreferences,
+    Message, RightDockMenuState, SidebarBookmarkContextMenuState, TrashContextMenuState,
     TrashMenuItem,
 };
-use crate::open_with::OpenWithState;
 use crate::sidebar_devices::SidebarDeviceContextMenuState;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 
 use super::dialog::{self, Dialog};
 use super::file_context_menu::{
@@ -31,17 +26,11 @@ use super::file_context_menu::{
 use super::network_connections::network_connection_context_menu_panel;
 use super::option_controls::action_choice_row;
 use super::{themed_icon, IconTone, MENU_ICON_SIZE};
-use bennu_theme::controls::check_box;
 use bennu_theme::controls::icon_button_style;
 use bennu_theme::controls::{destructive_button, normal_button};
-use bennu_theme::typography::CAPTION_SIZE;
 
 const ERROR_NOTIFICATION_FLOAT_WIDTH: f32 = 560.0;
 const ERROR_NOTIFICATION_MAX_CHARS: usize = 96;
-const OPEN_WITH_PANEL_WIDTH: f32 = 420.0;
-const OPEN_WITH_APPLICATION_LIST_HEIGHT: f32 = 240.0;
-const OPEN_WITH_PATH_MAX_CHARS: usize = 62;
-const OPEN_WITH_ERROR_MAX_CHARS: usize = 96;
 const LIST_COLUMN_MENU_WIDTH: f32 = 230.0;
 const RIGHT_DOCK_MENU_WIDTH: f32 = 190.0;
 const LIST_COLUMN_VISIBILITY_BUTTON_HEIGHT: f32 = 28.0;
@@ -153,83 +142,6 @@ pub(super) fn file_drop_operation_panel(prompt: &FileDropPrompt) -> Element<'_, 
             .on_press(Message::FileDropCancelled)
             .into()])
         .into()
-}
-
-pub(super) fn open_with_panel(state: &OpenWithState) -> Element<'static, Message> {
-    let mut subtitle =
-        format_middle_ellipsized_text(&dialog::path_name(state.path()), OPEN_WITH_PATH_MAX_CHARS);
-    if let Some(mime_type) = state.mime_type() {
-        subtitle = format!("{subtitle} · {mime_type}");
-    }
-    let mut body = dialog::fields(Vec::new());
-    if let Some(fallback_error) = state.fallback_error() {
-        body = body.push(dialog::error(tr!(
-            "Default open failed: %1",
-            format_middle_ellipsized_text(fallback_error, OPEN_WITH_ERROR_MAX_CHARS)
-        )));
-    }
-    match state {
-        OpenWithState::Loading { .. } => {
-            body = body.push(dialog::hint(tr!("Loading applications...")));
-        }
-        OpenWithState::Ready { .. } => {
-            body = body.push(open_with_application_list(state)).push(
-                check_box(state.set_default_selected())
-                    .label(tr!("Set as default application"))
-                    .on_toggle(Message::OpenWithDefaultApplicationToggled),
-            );
-        }
-    }
-    Dialog::new(tr!("Open With"), body)
-        .subtitle(subtitle)
-        .actions(vec![normal_button(readable_text(tr!("Cancel")))
-            .on_press(Message::DismissFloating)
-            .into()])
-        .width(OPEN_WITH_PANEL_WIDTH)
-        .into()
-}
-
-fn open_with_application_list(state: &OpenWithState) -> Element<'static, Message> {
-    let mut applications = Column::new().spacing(4);
-    for application in state.applications() {
-        let label = if application.is_default {
-            tr!("%1 (default)", application.name)
-        } else {
-            application.name.clone()
-        };
-        applications = applications.push(
-            button(
-                row![
-                    themed_icon(IconSymbol::Monitor, IconTone::Normal, MENU_ICON_SIZE),
-                    column![
-                        readable_text(label).width(Length::Fill),
-                        readable_text(application.desktop_id.clone()).size(CAPTION_SIZE),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .on_press(Message::OpenWithApplicationSelected(
-                application.desktop_id.clone(),
-            ))
-            .padding([7, 8])
-            .width(Length::Fill)
-            .style(context_menu_item_button_style()),
-        );
-    }
-
-    let scroll_region = ScrollbarRegion::OpenWithApplications;
-    let smooth = smooth_scroll(&scroll_region);
-    let scroller = scrollable(smooth.capture(applications))
-        .id(smooth_scroll_id(&scroll_region))
-        .direction(enhanced_vertical_scrollbar_direction())
-        .style(enhanced_scrollbar_style)
-        .height(Length::Fixed(OPEN_WITH_APPLICATION_LIST_HEIGHT))
-        .width(Length::Fill);
-
-    smooth.drive(enhanced_scrollbar(scroller, ScrollbarAxis::Vertical))
 }
 
 fn action_label(icon: IconSymbol, label: String, size: f32) -> Row<'static, Message> {

@@ -4,10 +4,8 @@ use std::time::Duration;
 
 use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use desktop_linux::{
-    installed_terminals, open_path_with_application, open_path_with_terminal_emulator,
-    open_terminal_at_directory, open_url, open_video_from, open_with_applications,
-    read_desktop_clipboard, write_file_clipboard, FileClipboardSelection, OpenWithLaunchMode,
-    TerminalChoice,
+    installed_terminals, open_terminal_at_directory, open_url, read_desktop_clipboard,
+    write_file_clipboard, FileClipboardSelection, TerminalChoice,
 };
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
@@ -46,7 +44,13 @@ mod browser_session;
 mod config_persistence;
 pub(crate) use config_persistence::{save_app_config_command, save_user_preferences_command};
 mod file_chooser;
+use file_chooser::choose_file;
 pub(crate) use file_chooser::{choose_directory, choose_picture};
+mod open_with;
+pub(crate) use open_with::{
+    application_icons_command, choose_program_command, open_with_default_program,
+    open_with_launch_command, open_with_listing_command, other_applications_command,
+};
 mod directory_loading;
 pub(crate) use directory_loading::{
     load_directory_command, load_expanded_directory_command, reload_directory_command,
@@ -230,12 +234,9 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
                 )
                 .await
                 {
-                    Ok(materialized) => {
-                        let outcome = open_path_with_terminal_emulator(materialized, &terminal)
-                            .await
-                            .map_err(|error| error.to_string());
-                        MemberOpenOutcome::Opened(outcome)
-                    }
+                    Ok(materialized) => MemberOpenOutcome::Opened(
+                        open_with_default_program(materialized, &terminal).await,
+                    ),
                     Err(file_core::FileError::ArchivePasswordRequired { .. }) => {
                         MemberOpenOutcome::PasswordRequired {
                             invalid_retry: false,
@@ -268,9 +269,7 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
             if let Some(url) = web_link_file(&path).await {
                 return open_url(&url).await.map_err(|error| error.to_string());
             }
-            open_path_with_terminal_emulator(path, &terminal)
-                .await
-                .map_err(|error| error.to_string())
+            open_with_default_program(path, &terminal).await
         },
         move |result| Message::OpenFileFinished(opened_path.clone(), result),
     )
@@ -284,11 +283,7 @@ pub(crate) fn open_video_from_command(
 ) -> Task<Message> {
     let opened_path = path.clone();
     Task::perform(
-        async move {
-            open_video_from(path, position, &terminal)
-                .await
-                .map_err(|error| error.to_string())
-        },
+        async move { open_with::open_video_with_default_program(path, position, &terminal).await },
         move |result| Message::OpenFileFinished(opened_path.clone(), result),
     )
 }
@@ -305,35 +300,6 @@ async fn web_link_file(path: &Path) -> Option<String> {
     }
     let text = tokio::fs::read_to_string(path).await.ok()?;
     desktop_linux::web_link_of_desktop_entry(&text)
-}
-
-pub(crate) fn open_with_applications_command(path: PathBuf) -> Task<Message> {
-    let requested_path = path.clone();
-    Task::perform(
-        async move {
-            open_with_applications(path, bennu_localization::current_language().locale_tags())
-                .await
-                .map_err(|error| error.to_string())
-        },
-        move |applications| {
-            Message::OpenWithApplicationsLoaded(requested_path.clone(), applications)
-        },
-    )
-}
-
-pub(crate) fn open_with_application_command(
-    path: PathBuf,
-    desktop_id: String,
-    launch_mode: OpenWithLaunchMode,
-) -> Task<Message> {
-    Task::perform(
-        async move {
-            open_path_with_application(path, desktop_id, launch_mode)
-                .await
-                .map_err(|error| error.to_string())
-        },
-        Message::OpenWithApplicationFinished,
-    )
 }
 
 pub(crate) fn installed_terminals_command() -> Task<Message> {

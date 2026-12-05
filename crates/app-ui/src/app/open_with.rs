@@ -1,19 +1,155 @@
 use std::path::PathBuf;
 
+use desktop_linux::{Application, ApplicationLaunch, CommandHost, TypeApplications};
 use iced::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::commands::{open_with_application_command, open_with_applications_command};
+use crate::commands::{
+    application_icons_command, choose_program_command, open_with_launch_command,
+    open_with_listing_command, other_applications_command,
+};
 use crate::model::Message;
-use crate::open_with::OpenWithState;
+use crate::open_with::{OpenWithRequestId, OpenWithState, OpenWithTypes};
+
+#[derive(Debug, Clone)]
+pub(crate) enum OpenWithMessage {
+    /// 右键「打开方式」：点的那一项在选中里就是全部选中的，否则只有它。
+    Requested(PathBuf),
+    Listed(
+        OpenWithRequestId,
+        Result<(OpenWithTypes, TypeApplications), String>,
+    ),
+    ShowAllRequested,
+    OthersLoaded(OpenWithRequestId, Result<Vec<Application>, String>),
+    IconsLoaded(
+        OpenWithRequestId,
+        Vec<(String, iced::widget::image::Handle)>,
+    ),
+    QueryChanged(String),
+    /// 输入框里按回车。
+    QuerySubmitted,
+    BrowseRequested,
+    ProgramChosen(OpenWithRequestId, Result<Option<PathBuf>, String>),
+    SetAsDefaultToggled(bool),
+    RunInTerminalToggled(bool),
+    ApplicationChosen(String),
+    CommandChosen,
+    Finished(Result<(), String>),
+}
 
 impl FileBrowser {
-    pub(super) fn request_open_with_applications(&mut self, path: PathBuf) -> Task<Message> {
-        let rename_command = self.commit_rename_if_active();
-        self.open_with = Some(OpenWithState::loading(path.clone(), None));
-        self.prepare_open_with_floating_state();
-        Task::batch([rename_command, open_with_applications_command(path)])
+    pub(super) fn update_open_with(&mut self, message: OpenWithMessage) -> Task<Message> {
+        match message {
+            OpenWithMessage::Requested(path) => {
+                let selection = self.selected_paths_for_operation();
+                let paths = if selection.contains(&path) {
+                    selection
+                } else {
+                    vec![path]
+                };
+                let rename_command = self.commit_rename_if_active();
+                Task::batch([rename_command, self.show_open_with(paths, None)])
+            }
+            OpenWithMessage::Listed(request, listing) => {
+                self.accept_open_with_listing(request, listing)
+            }
+            OpenWithMessage::ShowAllRequested => {
+                let Some(open_with) = &mut self.open_with else {
+                    return Task::none();
+                };
+                if open_with.begin_loading_others() {
+                    other_applications_command(open_with.request())
+                } else {
+                    Task::none()
+                }
+            }
+            OpenWithMessage::OthersLoaded(request, others) => {
+                let Some(open_with) = self.open_with_of(request) else {
+                    return Task::none();
+                };
+                match others {
+                    Ok(others) => {
+                        open_with.accept_others(others);
+                        application_icons_command(request, open_with.other_icons())
+                    }
+                    Err(error) => {
+                        open_with.accept_others(Vec::new());
+                        self.show_global_error_from(GlobalErrorSource::Launch, error);
+                        Task::none()
+                    }
+                }
+            }
+            OpenWithMessage::IconsLoaded(request, icons) => {
+                if let Some(open_with) = self.open_with_of(request) {
+                    open_with.accept_icons(icons);
+                }
+                Task::none()
+            }
+            OpenWithMessage::QueryChanged(query) => self.change_open_with_query(query),
+            OpenWithMessage::QuerySubmitted => {
+                let launch = self
+                    .open_with
+                    .as_ref()
+                    .and_then(OpenWithState::first_launch);
+                launch.map_or_else(Task::none, |launch| self.launch_open_with(launch))
+            }
+            OpenWithMessage::BrowseRequested => self
+                .open_with
+                .as_ref()
+                .map_or_else(Task::none, |open_with| {
+                    choose_program_command(open_with.request())
+                }),
+            OpenWithMessage::ProgramChosen(request, chosen) => {
+                if self.open_with_of(request).is_none() {
+                    return Task::none();
+                }
+                match chosen {
+                    Ok(Some(program)) => self.change_open_with_query(
+                        desktop_linux::command_argument(&program.to_string_lossy()),
+                    ),
+                    Ok(None) => Task::none(),
+                    Err(error) => {
+                        self.show_global_error_from(GlobalErrorSource::Launch, error);
+                        Task::none()
+                    }
+                }
+            }
+            OpenWithMessage::SetAsDefaultToggled(selected) => {
+                if let Some(open_with) = &mut self.open_with {
+                    open_with.select_set_as_default(selected);
+                }
+                Task::none()
+            }
+            OpenWithMessage::RunInTerminalToggled(selected) => {
+                if let Some(open_with) = &mut self.open_with {
+                    open_with.select_command_host(if selected {
+                        CommandHost::Terminal
+                    } else {
+                        CommandHost::Direct
+                    });
+                }
+                Task::none()
+            }
+            OpenWithMessage::ApplicationChosen(desktop_id) => {
+                let launch = self
+                    .open_with
+                    .as_ref()
+                    .map(|open_with| open_with.application_launch(&desktop_id));
+                launch.map_or_else(Task::none, |launch| self.launch_open_with(launch))
+            }
+            OpenWithMessage::CommandChosen => {
+                let launch = self.open_with.as_ref().map(OpenWithState::command_launch);
+                launch.map_or_else(Task::none, |launch| self.launch_open_with(launch))
+            }
+            OpenWithMessage::Finished(result) => {
+                match result {
+                    Ok(()) => self.retract_global_error(GlobalErrorSource::Launch),
+                    Err(error) => self.show_global_error_from(GlobalErrorSource::Launch, error),
+                }
+                Task::none()
+            }
+        }
     }
 
     pub(super) fn request_open_with_after_default_open_failed(
@@ -21,29 +157,44 @@ impl FileBrowser {
         path: PathBuf,
         fallback_error: String,
     ) -> Task<Message> {
-        self.open_with = Some(OpenWithState::loading(path.clone(), Some(fallback_error)));
-        self.prepare_open_with_floating_state();
-        open_with_applications_command(path)
+        self.show_open_with(vec![path], Some(fallback_error))
     }
 
-    pub(super) fn accept_open_with_applications(
+    fn show_open_with(
         &mut self,
-        path: PathBuf,
-        applications: Result<desktop_linux::OpenWithApplicationList, String>,
+        paths: Vec<PathBuf>,
+        fallback_error: Option<String>,
     ) -> Task<Message> {
-        let Some(open_with) = self
-            .open_with
+        let open_with = OpenWithState::new(paths.clone(), fallback_error);
+        let request = open_with.request();
+        self.open_with = Some(open_with);
+        self.prepare_open_with_floating_state();
+        Task::batch([
+            open_with_listing_command(request, paths),
+            iced::widget::operation::focus(open_with_query_input_id()),
+        ])
+    }
+
+    fn open_with_of(&mut self, request: OpenWithRequestId) -> Option<&mut OpenWithState> {
+        self.open_with
             .as_mut()
-            .filter(|open_with| *open_with.path() == path)
-        else {
+            .filter(|open_with| open_with.request() == request)
+    }
+
+    fn accept_open_with_listing(
+        &mut self,
+        request: OpenWithRequestId,
+        listing: Result<(OpenWithTypes, TypeApplications), String>,
+    ) -> Task<Message> {
+        let Some(open_with) = self.open_with_of(request) else {
             return Task::none();
         };
-
-        match applications {
-            Ok(applications) => {
-                if open_with.accept_application_list(applications) {
-                    self.retract_global_error(GlobalErrorSource::Launch);
-                }
+        match listing {
+            Ok((types, applications)) => {
+                open_with.accept_listing(types, applications);
+                let icons = application_icons_command(request, open_with.listing_icons());
+                self.retract_global_error(GlobalErrorSource::Launch);
+                icons
             }
             Err(error) => {
                 let fallback_error = open_with.fallback_error().map(str::to_owned);
@@ -52,38 +203,36 @@ impl FileBrowser {
                     GlobalErrorSource::Launch,
                     open_with_error_with_fallback(fallback_error.as_deref(), &error),
                 );
+                Task::none()
             }
         }
-        Task::none()
     }
 
-    pub(super) fn toggle_open_with_default_application(&mut self, selected: bool) -> Task<Message> {
-        if let Some(open_with) = &mut self.open_with {
-            open_with.select_default_application_setting(selected);
-        }
-        Task::none()
-    }
-
-    pub(super) fn select_open_with_application(&mut self, desktop_id: String) -> Task<Message> {
-        let Some(open_with) = self.open_with.as_ref() else {
+    fn change_open_with_query(&mut self, query: String) -> Task<Message> {
+        let Some(open_with) = &mut self.open_with else {
             return Task::none();
         };
-        let path = open_with.path().clone();
-        let launch_mode = open_with.launch_mode();
-        self.open_with = None;
-        self.retract_global_error(GlobalErrorSource::Launch);
-        open_with_application_command(path, desktop_id, launch_mode)
+        if open_with.change_query(query) {
+            other_applications_command(open_with.request())
+        } else {
+            Task::none()
+        }
     }
 
-    pub(super) fn accept_open_with_application_finished(
+    fn launch_open_with(
         &mut self,
-        result: Result<(), String>,
+        (launch, default_for): (ApplicationLaunch, Option<String>),
     ) -> Task<Message> {
-        match result {
-            Ok(()) => self.retract_global_error(GlobalErrorSource::Launch),
-            Err(error) => self.show_global_error_from(GlobalErrorSource::Launch, error),
-        }
-        Task::none()
+        let Some(open_with) = self.open_with.take() else {
+            return Task::none();
+        };
+        self.retract_global_error(GlobalErrorSource::Launch);
+        open_with_launch_command(
+            open_with.into_paths(),
+            launch,
+            default_for,
+            self.terminal_emulator.clone(),
+        )
     }
 
     fn prepare_open_with_floating_state(&mut self) {
@@ -95,6 +244,10 @@ impl FileBrowser {
         self.clear_pointer_driven_interaction_state();
         self.shortcut_capture = None;
     }
+}
+
+pub(crate) fn open_with_query_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("open-with-query-input")
 }
 
 fn open_with_error_with_fallback(fallback_error: Option<&str>, open_with_error: &str) -> String {
@@ -182,7 +335,7 @@ mod tests {
         });
         browser.sidebar_bookmark_drop_slot = Some(SidebarBookmarkDropSlot::Insert { index: 0 });
 
-        let _ = browser.request_open_with_applications(path);
+        let _ = browser.update_open_with(OpenWithMessage::Requested(path));
 
         assert!(browser.tab_drag.is_none());
         assert!(browser.pane_drag.is_none());

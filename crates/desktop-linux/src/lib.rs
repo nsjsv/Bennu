@@ -1,6 +1,6 @@
 mod admin_files;
+mod applications;
 pub mod command_line;
-mod desktop_entries;
 pub mod desktop_file;
 mod desktop_notifications;
 mod dropped_content;
@@ -17,7 +17,6 @@ mod gvfs_paths;
 pub mod network_mounts;
 pub mod network_secrets;
 pub mod open;
-pub mod open_with;
 mod running_bennu;
 mod secret_tool;
 mod storage_changes;
@@ -32,6 +31,11 @@ pub mod x11_dnd;
 pub use admin_files::{
     admin_path_from_uri, list_admin_directory, read_only_copy_of_admin_file,
     remove_admin_file_copies, AdminEntry, AdminEntryKind,
+};
+pub use applications::{
+    application_icon_file, applications_for_type, command_argument, default_application, open_path,
+    open_paths_with, other_applications, Application, ApplicationIcon, ApplicationLaunch,
+    CommandHost, TypeApplications,
 };
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
 pub use display_renderer::{
@@ -76,14 +80,7 @@ pub use network_secrets::{
     clear_network_connection_credentials, lookup_network_connection_credentials,
     store_network_connection_credentials, NetworkSecretError,
 };
-pub use open::{
-    open_path, open_path_with_terminal_emulator, open_terminal_at_directory, open_url, OpenError,
-    UrlOpenError,
-};
-pub use open_with::{
-    default_application_name, open_path_with_application, open_with_applications,
-    OpenWithApplication, OpenWithApplicationList, OpenWithError, OpenWithLaunchMode,
-};
+pub use open::{open_terminal_at_directory, open_url, OpenError, UrlOpenError};
 pub use running_bennu::{
     bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,
     ShownFoldersReply,
@@ -96,7 +93,7 @@ pub use storage_devices::{
     StorageDeviceMountState, StorageDeviceProvider, StorageDeviceProviderFailure,
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
-pub use system_appearance::portal_prefers_dark_changes;
+pub use system_appearance::{icon_theme_name, portal_prefers_dark_changes};
 pub use terminal_emulators::{installed_terminals, InstalledTerminal, TerminalChoice};
 pub use video_handoff::open_video_from;
 pub use wayland_dnd::{

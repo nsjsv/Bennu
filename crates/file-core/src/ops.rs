@@ -155,21 +155,6 @@ fn already_exists_error() -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, "target already exists")
 }
 
-pub(super) fn ensure_replace_target_does_not_contain_source_path(
-    from: &Path,
-    to: &Path,
-    target_metadata: &std::fs::Metadata,
-) -> Result<(), FileError> {
-    if target_metadata.is_dir() && from.starts_with(to) {
-        return Err(FileError::InvalidInput {
-            path: to.to_path_buf(),
-            message: "cannot replace a target directory that contains the source path".to_owned(),
-        });
-    }
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

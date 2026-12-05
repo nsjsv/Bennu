@@ -20,6 +20,7 @@ use crate::ops::transfer_strategy::{
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
 use crate::{EntryNameKind, FileError};
 
+use super::super::already_exists_error;
 use super::super::copy_verification::{verify_copied_directory, verify_copied_file};
 use super::super::metadata_loss::{MetadataKind, MetadataLossSummary};
 use super::super::run_blocking;
@@ -27,24 +28,20 @@ use super::super::transfer_metadata::{apply_transfer_metadata, preserve_transfer
 use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
-use super::super::{already_exists_error, ensure_replace_target_does_not_contain_source_path};
+use super::nesting::ensure_replace_target_does_not_contain_source;
+use super::source_removal::{
+    remove_placed_source, remove_placed_source_directory, SourceAfterPlacement, SourceRemovals,
+};
 use super::{
     copy_symbolic_link_to_target, CopiedTarget, FileOperationControls, ProgressSender,
     TransferConflictStrategy,
 };
 
-/// 放好之后源怎么办：复制留着；跨盘移动核对没变就删。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceAfterPlacement {
-    Keep,
-    Remove,
-}
-
 pub(super) struct Placement<'a> {
     pub(super) controls: &'a mut FileOperationControls,
     pub(super) progress: Option<&'a ProgressSender>,
     pub(super) strategy_engine: Option<&'a TransferStrategyEngine>,
-    pub(super) source_after: SourceAfterPlacement,
+    pub(super) source_after: SourceAfterPlacement<'a>,
 }
 
 /// 按冲突策略定下来的落点。
@@ -83,7 +80,7 @@ pub(super) async fn resolve_destination(
                 .map(|path| Some(Destination::Fresh(path)))
         }
         TransferConflictStrategy::Replace => {
-            ensure_replace_target_does_not_contain_source_path(from, to, &target_metadata)?;
+            ensure_replace_target_does_not_contain_source(from, to, &target_metadata).await?;
             Ok(Some(Destination::Replace(to.to_path_buf())))
         }
         TransferConflictStrategy::Merge => Ok((source_metadata.is_dir()
@@ -150,12 +147,6 @@ async fn place_fresh(
             Ok(single_entry(to, lost))
         }
         TransferSourceKind::Directory => {
-            if to.starts_with(from) {
-                return Err(FileError::InvalidInput {
-                    path: to,
-                    message: "cannot copy a directory into itself".to_owned(),
-                });
-            }
             let to = create_directory(from, to, conflict_strategy).await?;
             let metadata_loss =
                 place_directory_tree(from, &to, Some(source_object), conflict_strategy, placement)
@@ -195,16 +186,30 @@ async fn place_replacing(
         remove_placed_source(from, &to, source_object, placement.source_after).await?;
         return Ok(single_entry(to, lost));
     }
+    let removals = SourceRemovals::default();
+    let source_after = match placement.source_after {
+        SourceAfterPlacement::Remove => SourceAfterPlacement::RemoveAfterSwap(&removals),
+        other => other,
+    };
     let placed = place_fresh(
         from,
         part.clone(),
         source_object,
         TransferConflictStrategy::Fail,
-        placement,
+        &mut Placement {
+            controls: placement.controls,
+            progress: placement.progress,
+            strategy_engine: placement.strategy_engine,
+            source_after,
+        },
     )
     .await
     .map_err(|error| reported_at_final_name(error, &part, &to))?;
     swap_in(from, &part, &to).await?;
+    removals
+        .remove_moved_sources()
+        .await
+        .map_err(|error| reported_at_final_name(error, &part, &to))?;
     Ok(CopiedTarget {
         target: Some(to.clone()),
         metadata_loss: placed.metadata_loss.rebased(&part, &to),
@@ -402,7 +407,7 @@ struct Siblings<'a> {
     conflict_strategy: TransferConflictStrategy,
     progress: Option<&'a ProgressSender>,
     strategy_engine: Option<&'a TransferStrategyEngine>,
-    source_after: SourceAfterPlacement,
+    source_after: SourceAfterPlacement<'a>,
 }
 
 /// 同时放的子项各拿一份控制句柄（暂停、取消对它们一起生效）。
@@ -599,62 +604,6 @@ async fn publish(
     }
 }
 
-/// 跨盘移动：放好的这一项，源从开始复制到现在没被改过（设备、inode、大小、修改与变更时间都一样）才删。
-async fn remove_placed_source(
-    from: &Path,
-    to: &Path,
-    source_object: &TransferSourceObject,
-    source_after: SourceAfterPlacement,
-) -> Result<(), FileError> {
-    if source_after == SourceAfterPlacement::Keep {
-        return Ok(());
-    }
-    let now = fs::symlink_metadata(from)
-        .await
-        .map_err(|source| move_error(from, to, source))?;
-    if !unchanged_since(&source_object.metadata, &now) {
-        return Err(move_error(
-            from,
-            to,
-            io::Error::other("the source changed while it was being moved; it was kept"),
-        ));
-    }
-    fs::remove_file(from)
-        .await
-        .map_err(|source| FileError::Delete {
-            path: from.to_path_buf(),
-            source,
-        })
-}
-
-/// 子项都移走之后删源目录；里面还有东西（合并时跳过的、移动期间新出现的）就留着它。
-async fn remove_placed_source_directory(
-    source: &Path,
-    source_after: SourceAfterPlacement,
-) -> Result<(), FileError> {
-    if source_after == SourceAfterPlacement::Keep {
-        return Ok(());
-    }
-    match fs::remove_dir(source).await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        Err(source_error) => Err(FileError::Delete {
-            path: source.to_path_buf(),
-            source: source_error,
-        }),
-    }
-}
-
-fn unchanged_since(before: &std::fs::Metadata, now: &std::fs::Metadata) -> bool {
-    before.dev() == now.dev()
-        && before.ino() == now.ino()
-        && before.len() == now.len()
-        && before.mtime() == now.mtime()
-        && before.mtime_nsec() == now.mtime_nsec()
-        && before.ctime() == now.ctime()
-        && before.ctime_nsec() == now.ctime_nsec()
-}
-
 pub(super) async fn rename_without_replacing(
     from: &Path,
     to: &Path,
@@ -726,7 +675,7 @@ fn reported_at_final_name(error: FileError, staged: &Path, final_path: &Path) ->
     }
 }
 
-fn copy_error(from: &Path, to: &Path, source: io::Error) -> FileError {
+pub(super) fn copy_error(from: &Path, to: &Path, source: io::Error) -> FileError {
     FileError::Copy {
         from: from.to_path_buf(),
         to: to.to_path_buf(),

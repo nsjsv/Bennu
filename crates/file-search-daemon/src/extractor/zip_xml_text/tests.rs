@@ -200,6 +200,36 @@ fn oversized_documents_report_too_large() {
     assert_eq!(status, ExtractionStatus::TooLarge);
 }
 
+/// 解压炸弹：正文几乎没有，XML 却大得多（一整段没有标签的空白）。解压到正文预算的倍数就停，
+/// 报太大，不把它整段读进内存。
+#[test]
+fn a_document_that_decompresses_far_beyond_the_budget_is_too_large() {
+    let directory = tempdir().unwrap();
+    let document_path = directory.path().join("bomb.docx");
+    let padding = " ".repeat(200_000);
+    write_zip(
+        &document_path,
+        &[(
+            "word/document.xml",
+            WORD_DOCUMENT_XML.replace("<w:body>", &format!("<w:body>{padding}")),
+        )],
+    );
+
+    assert_eq!(
+        extract(&document_path, ZippedXmlDocumentKind::WordDocument, 4096),
+        ExtractionStatus::TooLarge
+    );
+    // 同样的正文，XML 在预算以内照常提取。
+    write_zip(
+        &document_path,
+        &[("word/document.xml", WORD_DOCUMENT_XML.to_owned())],
+    );
+    assert_eq!(
+        extract(&document_path, ZippedXmlDocumentKind::WordDocument, 4096),
+        ExtractionStatus::Indexed
+    );
+}
+
 #[test]
 fn oversize_shared_string_table_is_bounded() {
     let directory = tempdir().unwrap();

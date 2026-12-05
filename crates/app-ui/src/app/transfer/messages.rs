@@ -98,9 +98,15 @@ impl FileBrowser {
         )
     }
 
-    /// 关掉这条（关闭按钮、Esc、点外面），下一条接着显示。
+    /// 关掉这条（关闭按钮、Esc、点外面），下一条接着显示。都关完了告诉服务：弹着的时候
+    /// 它只收收藏设备发来的文字。
     pub(in crate::app) fn close_incoming_message(&mut self) {
         self.incoming_messages.pop_front();
+        if self.incoming_messages.is_empty() {
+            if let Some(runtime) = &self.transfer_runtime {
+                runtime.handle.received_texts_closed();
+            }
+        }
     }
 }
 

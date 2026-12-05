@@ -336,19 +336,21 @@ async fn a_source_changed_while_moving_is_kept() {
     assert_eq!(std::fs::read(&source).unwrap(), b"after, longer");
 }
 
-/// 跨文件系统移动：目标在另一个文件系统上时复制过去再删源（沙盒里找不到第二个文件系统就跳过）。
+/// 和 `here` 不在同一个文件系统上的临时目录；沙盒里找不到第二个文件系统时没有，用到它的测试跳过。
+fn other_filesystem(here: &Path) -> Option<tempfile::TempDir> {
+    use std::os::unix::fs::MetadataExt;
+    let elsewhere = tempfile::tempdir_in("/dev/shm").ok()?;
+    let device = |path: &Path| std::fs::metadata(path).unwrap().dev();
+    (device(here) != device(elsewhere.path())).then_some(elsewhere)
+}
+
+/// 跨文件系统移动：目标在另一个文件系统上时复制过去再删源。
 #[tokio::test]
 async fn moving_across_filesystems_copies_then_removes_the_source() {
-    use std::os::unix::fs::MetadataExt;
     let here = tempdir().unwrap();
-    let Ok(elsewhere) = tempfile::tempdir_in("/dev/shm") else {
+    let Some(elsewhere) = other_filesystem(here.path()) else {
         return;
     };
-    if std::fs::metadata(here.path()).unwrap().dev()
-        == std::fs::metadata(elsewhere.path()).unwrap().dev()
-    {
-        return;
-    }
     let source = here.path().join("folder");
     std::fs::create_dir_all(source.join("sub")).unwrap();
     std::fs::write(source.join("sub/file"), b"data").unwrap();
@@ -361,6 +363,70 @@ async fn moving_across_filesystems_copies_then_removes_the_source() {
     assert!(!source.exists());
     assert_eq!(std::fs::read(target.join("sub/file")).unwrap(), b"data");
     assert_eq!(names(&target.join("sub")), ["file"]);
+}
+
+/// 跨盘移动替换一个文件夹：新内容换到正式名字之后才删源，源一样不剩。
+#[tokio::test]
+async fn a_replacing_move_across_filesystems_removes_the_source_after_the_swap() {
+    let here = tempdir().unwrap();
+    let Some(elsewhere) = other_filesystem(here.path()) else {
+        return;
+    };
+    let source = here.path().join("folder");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::write(source.join("a"), b"new a").unwrap();
+    std::fs::write(source.join("sub/b"), b"new b").unwrap();
+    let target = elsewhere.path().join("folder");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("old"), b"old").unwrap();
+
+    move_path_with_options(&source, &target, options(TransferConflictStrategy::Replace))
+        .await
+        .unwrap();
+
+    assert!(!source.exists());
+    assert_eq!(names(&target), ["a", "sub"]);
+    assert_eq!(std::fs::read(target.join("sub/b")).unwrap(), b"new b");
+    assert_eq!(names(elsewhere.path()), ["folder"]);
+}
+
+/// 跨盘移动替换一个文件夹，放进 `.part` 放到一半出错：已经放进 `.part` 的源一样不删，旧目标不动。
+#[tokio::test]
+async fn a_replacing_move_that_fails_before_the_swap_keeps_the_whole_source() {
+    let here = tempdir().unwrap();
+    let Some(elsewhere) = other_filesystem(here.path()) else {
+        return;
+    };
+    let source = here.path().join("folder");
+    // 一个一个放时根下的文件先放好，子文件夹里的东西后放：读不了的文件夹放到一半才出错。
+    std::fs::create_dir_all(source.join("sub/locked")).unwrap();
+    std::fs::write(source.join("a"), b"new a").unwrap();
+    std::fs::set_permissions(
+        source.join("sub/locked"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let target = elsewhere.path().join("folder");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("old"), b"old").unwrap();
+
+    let moved =
+        move_path_with_options(&source, &target, options(TransferConflictStrategy::Replace)).await;
+    std::fs::set_permissions(
+        source.join("sub/locked"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    assert!(moved.is_err());
+    assert_eq!(std::fs::read(source.join("a")).unwrap(), b"new a");
+    assert!(source.join("sub/locked").is_dir());
+    assert_eq!(names(&target), ["old"]);
+    assert_eq!(
+        std::fs::read(elsewhere.path().join("folder.part/a")).unwrap(),
+        b"new a",
+        "what was already placed stays in the part folder"
+    );
 }
 
 /// 同一目录的子项同时放：树完整、目录时间照样在所有后代放完之后才补；

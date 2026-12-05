@@ -232,6 +232,8 @@ enum ServiceCommand {
     RefreshDevices(oneshot::Sender<()>),
     /// 本机取消一次接收。
     CancelReceive { session_id: String },
+    /// 界面上收到的文字都关掉了。
+    ReceivedTextsClosed,
 }
 
 impl ServiceHandle {
@@ -314,6 +316,11 @@ impl ServiceHandle {
         let _ = self.commands.send(ServiceCommand::CancelReceive {
             session_id: session_id.to_string(),
         });
+    }
+
+    /// 界面上收到的文字都关掉了：别的设备发来的文字又能收了（弹着的时候只收收藏设备的）。
+    pub fn received_texts_closed(&self) {
+        let _ = self.commands.send(ServiceCommand::ReceivedTextsClosed);
     }
 
     /// 手动刷新设备列表：清空现有条目，立即扫整个子网。future 结束即这一轮找完（服务停了
@@ -455,6 +462,11 @@ impl LocalSendService {
                         Some(ServiceCommand::CancelReceive { session_id }) => {
                             if let Some(state) = &receive_state {
                                 state.sessions.end_session(&session_id).await;
+                            }
+                        }
+                        Some(ServiceCommand::ReceivedTextsClosed) => {
+                            if let Some(state) = &receive_state {
+                                state.received_texts_closed();
                             }
                         }
                         Some(ServiceCommand::RefreshDevices(done)) => {

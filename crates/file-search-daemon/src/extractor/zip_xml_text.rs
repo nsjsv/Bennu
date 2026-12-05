@@ -1,5 +1,6 @@
+use std::cell::Cell;
 use std::fs;
-use std::io::BufReader;
+use std::io::{self, BufReader, Read};
 use std::path::Path;
 
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -13,6 +14,11 @@ use super::{ExtractionOutcome, ExtractionStatus};
 /// 共享字符串表的条目数上限。字符串总字节数受输出预算约束，但空条目不占字节；
 /// 没有硬上限时恶意压缩包可以用海量空条目撑大 daemon 常驻内存。
 const MAX_SHARED_STRING_ENTRIES: usize = 262_144;
+
+/// 一份文档最多解压正文预算这么多倍的 XML。正文预算只管写出来的字，管不住解压：1 MB 的包能解出
+/// 1 GB 没有标签的一整段，XML 解析器得把它整段读进内存才交出来，服务会被内存上限杀掉。正常文档的
+/// XML 是正文的几倍（标记、样式），正文写满预算之前用不到这么多。
+const DECOMPRESSED_BYTES_PER_OUTPUT_BYTE: u64 = 16;
 
 /// zip 容器 + XML 正文的文档格式。这些格式的正文提取都在进程内完成，
 /// 不依赖外部工具，因此不存在 ToolUnavailable 降级路径。
@@ -122,31 +128,88 @@ pub(crate) fn extract_zipped_xml_text(
         }
     };
 
+    let budget = DecompressionBudget::new(
+        max_output_bytes.saturating_mul(DECOMPRESSED_BYTES_PER_OUTPUT_BYTE),
+    );
     let outcome = match document_kind {
         ZippedXmlDocumentKind::WordDocument => {
-            extract_word_document(&mut archive, max_output_bytes)
+            extract_word_document(&mut archive, &budget, max_output_bytes)
         }
-        ZippedXmlDocumentKind::Spreadsheet => extract_spreadsheet(&mut archive, max_output_bytes),
-        ZippedXmlDocumentKind::Presentation => extract_presentation(&mut archive, max_output_bytes),
+        ZippedXmlDocumentKind::Spreadsheet => {
+            extract_spreadsheet(&mut archive, &budget, max_output_bytes)
+        }
+        ZippedXmlDocumentKind::Presentation => {
+            extract_presentation(&mut archive, &budget, max_output_bytes)
+        }
         ZippedXmlDocumentKind::OpenDocumentText => {
-            extract_open_document_text(&mut archive, max_output_bytes)
+            extract_open_document_text(&mut archive, &budget, max_output_bytes)
         }
     };
+    // 解压到上限时解析器看到的是读出错，这里统一改报太大。
+    if budget.exhausted.get() {
+        return Ok(ExtractionOutcome::skipped(ExtractionStatus::TooLarge));
+    }
     Ok(outcome)
+}
+
+/// 一份文档里所有条目共用的解压字节数。
+struct DecompressionBudget {
+    remaining: Cell<u64>,
+    exhausted: Cell<bool>,
+}
+
+impl DecompressionBudget {
+    fn new(max_bytes: u64) -> Self {
+        Self {
+            remaining: Cell::new(max_bytes),
+            exhausted: Cell::new(false),
+        }
+    }
+
+    /// 一个条目的 XML 读法：从这份预算里扣。
+    fn xml_reader<R: Read>(&self, entry: R) -> Reader<BufReader<BudgetedRead<'_, R>>> {
+        Reader::from_reader(BufReader::new(BudgetedRead {
+            inner: entry,
+            budget: self,
+        }))
+    }
+}
+
+struct BudgetedRead<'a, R> {
+    inner: R,
+    budget: &'a DecompressionBudget,
+}
+
+impl<R: Read> Read for BudgetedRead<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.budget.remaining.get();
+        if remaining == 0 {
+            if self.inner.read(&mut [0])? == 0 {
+                return Ok(0);
+            }
+            self.budget.exhausted.set(true);
+            return Err(io::Error::other("decompressed size limit reached"));
+        }
+        let len = buf
+            .len()
+            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+        let read = self.inner.read(&mut buf[..len])?;
+        self.budget.remaining.set(remaining - read as u64);
+        Ok(read)
+    }
 }
 
 /// docx：正文在 word/document.xml，`w:t` 是文本，`w:p` 结束即段落换行。
 fn extract_word_document(
     archive: &mut ZipArchive<BufReader<fs::File>>,
+    budget: &DecompressionBudget,
     max_output_bytes: u64,
 ) -> ExtractionOutcome {
     let entry_outcome = read_required_entry(
         archive,
         "word/document.xml",
         max_output_bytes,
-        |entry, text| {
-            read_tagged_text_document(&mut Reader::from_reader(BufReader::new(entry)), text)
-        },
+        |entry, text| read_tagged_text_document(&mut budget.xml_reader(entry), text),
     );
     finish_extraction(entry_outcome)
 }
@@ -155,9 +218,10 @@ fn extract_word_document(
 /// 单元格按行拼接、以制表符分隔，保证相邻单元格文本不会拼成同一个词。
 fn extract_spreadsheet(
     archive: &mut ZipArchive<BufReader<fs::File>>,
+    budget: &DecompressionBudget,
     max_output_bytes: u64,
 ) -> ExtractionOutcome {
-    let shared_strings = match read_shared_strings(archive, max_output_bytes) {
+    let shared_strings = match read_shared_strings(archive, budget, max_output_bytes) {
         Ok(Some(shared_strings)) => shared_strings,
         Ok(None) => return ExtractionOutcome::skipped(ExtractionStatus::TooLarge),
         Err(failure) => return xml_failure_outcome(failure),
@@ -171,7 +235,7 @@ fn extract_spreadsheet(
             Ok(entry) => entry,
             Err(source) => return xml_failure_outcome(xml_entry_error(&sheet_name, source)),
         };
-        let mut reader = Reader::from_reader(BufReader::new(entry));
+        let mut reader = budget.xml_reader(entry);
         if let Err(source) = read_worksheet(&mut reader, &mut text, &shared_strings) {
             return xml_failure_outcome(source);
         }
@@ -183,6 +247,7 @@ fn extract_spreadsheet(
 /// 让 slide10 排在 slide2 之后，正文顺序与演示顺序一致。
 fn extract_presentation(
     archive: &mut ZipArchive<BufReader<fs::File>>,
+    budget: &DecompressionBudget,
     max_output_bytes: u64,
 ) -> ExtractionOutcome {
     let mut slide_names = zip_entry_names(archive, "ppt/slides/slide", ".xml");
@@ -196,7 +261,7 @@ fn extract_presentation(
             Ok(entry) => entry,
             Err(source) => return xml_failure_outcome(xml_entry_error(&entry_name, source)),
         };
-        let mut reader = Reader::from_reader(BufReader::new(entry));
+        let mut reader = budget.xml_reader(entry);
         if let Err(source) = read_tagged_text_document(&mut reader, &mut text) {
             return xml_failure_outcome(source);
         }
@@ -207,11 +272,12 @@ fn extract_presentation(
 /// odt：正文在 content.xml，`text:p`/`text:h` 是块级文本，结束即换行。
 fn extract_open_document_text(
     archive: &mut ZipArchive<BufReader<fs::File>>,
+    budget: &DecompressionBudget,
     max_output_bytes: u64,
 ) -> ExtractionOutcome {
     let entry_outcome =
         read_required_entry(archive, "content.xml", max_output_bytes, |entry, text| {
-            read_block_text_document(&mut Reader::from_reader(BufReader::new(entry)), text)
+            read_block_text_document(&mut budget.xml_reader(entry), text)
         });
     finish_extraction(entry_outcome)
 }
@@ -392,6 +458,7 @@ fn resolved_reference(reference: &BytesRef<'_>) -> String {
 /// 共享字符串表不存在时返回空表（只用了内联字符串的工作簿是合法的）。
 fn read_shared_strings(
     archive: &mut ZipArchive<BufReader<fs::File>>,
+    budget: &DecompressionBudget,
     max_output_bytes: u64,
 ) -> Result<Option<Vec<String>>, String> {
     let entry = match archive.by_name("xl/sharedStrings.xml") {
@@ -399,7 +466,7 @@ fn read_shared_strings(
         Err(zip::result::ZipError::FileNotFound) => return Ok(Some(Vec::new())),
         Err(source) => return Err(xml_entry_error("xl/sharedStrings.xml", source)),
     };
-    let mut reader = Reader::from_reader(BufReader::new(entry));
+    let mut reader = budget.xml_reader(entry);
     let mut strings = Vec::new();
     let mut total_bytes = 0_u64;
     let mut current = String::new();

@@ -340,6 +340,7 @@ impl ReceiveSessions {
         // futures-util StreamExt：axum 的 BodyDataStream 走 futures Stream 接口。
         use futures_util::StreamExt;
         let mut body = body.into_data_stream();
+        let mut oversized = false;
         loop {
             // 会话被结束：半成品由 `end_session` 删掉，这里只停下。
             let chunk = tokio::select! {
@@ -349,12 +350,26 @@ impl ReceiveSessions {
             let Some(chunk) = chunk else {
                 break;
             };
-            let chunk = chunk.map_err(|error| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    format!("read body failed: {error}"),
-                )
-            })?;
+            // 传到一半断了：这个文件收不成，删掉半截，不留着等重发。
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    return Err(self
+                        .fail_upload(
+                            query,
+                            dest,
+                            "upload aborted",
+                            StatusCode::BAD_REQUEST,
+                            format!("read body failed: {error}"),
+                        )
+                        .await)
+                }
+            };
+            // 超出声明大小的部分不落盘：声明 10 字节的文件，对方不能先往下载目录里写几个 G。
+            if chunk.len() as u64 > meta.size - received {
+                oversized = true;
+                break;
+            }
             if let Err(error) = file.write_all(&chunk).await {
                 return Err(self
                     .fail_upload(
@@ -375,6 +390,17 @@ impl ReceiveSessions {
                 self.events
                     .progress(&query.session_id, &query.file_id, received);
             }
+        }
+        if oversized || meta.size != received {
+            return Err(self
+                .fail_upload(
+                    query,
+                    dest,
+                    "size mismatch",
+                    StatusCode::BAD_REQUEST,
+                    format!("size mismatch: expected {} bytes", meta.size),
+                )
+                .await);
         }
         // 写入经 tokio 的后台缓冲，磁盘错误可能到这里才冒出来；没落盘就不能报接收成功。
         if let Err(error) = file.sync_data().await {
@@ -410,18 +436,6 @@ impl ReceiveSessions {
                     )
                     .await);
             }
-        }
-
-        if meta.size != received {
-            return Err(self
-                .fail_upload(
-                    query,
-                    dest,
-                    "size mismatch",
-                    StatusCode::BAD_REQUEST,
-                    format!("size mismatch: expected {} bytes", meta.size),
-                )
-                .await);
         }
 
         {

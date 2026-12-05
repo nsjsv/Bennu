@@ -546,6 +546,44 @@ async fn a_checksum_mismatch_may_be_resent_until_the_third_attempt() {
     assert!(!server._dir.path().join("sum.txt").exists());
 }
 
+/// 对方发的比声明的多：多出来的那一块一到就判大小不符，不等它发完，多的也不落盘。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upload_longer_than_declared_is_refused_as_soon_as_it_overflows() {
+    use futures_util::StreamExt;
+    let (mut server, session) = run_trusted_session(vec![("0", meta("0", "small.txt", 5))]).await;
+    // 先发 12 个字节，之后既不发也不结束：只有边收边比大小才回得了话。
+    let body =
+        futures_util::stream::once(async { Ok::<_, std::io::Error>(b"hello, world".to_vec()) })
+            .chain(futures_util::stream::pending());
+    let upload = post(
+        &server,
+        &format!(
+            "/api/localsend/v2/upload?sessionId={}&fileId=0&token={}",
+            session.session_id, session.files["0"],
+        ),
+    )
+    .body(reqwest::Body::wrap_stream(body))
+    .send();
+
+    let response = tokio::time::timeout(TEST_TIMEOUT, upload)
+        .await
+        .expect("an overflowing upload must be answered before it ends")
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let event = wait_for(&mut server.events, |e| {
+        matches!(e, ServiceEvent::ReceiveFinished { .. })
+    })
+    .await;
+    let ServiceEvent::ReceiveFinished { report, .. } = event else {
+        unreachable!()
+    };
+    assert_eq!(
+        report.failures(),
+        [("small.txt".to_owned(), "size mismatch".to_owned())]
+    );
+    assert!(!server._dir.path().join("small.txt").exists());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_resent_file_lands_in_the_same_place_after_a_mismatch() {
     let mut checksum_meta = meta("0", "sum.txt", 5);
@@ -677,8 +715,8 @@ async fn cancel_deletes_partials_and_keeps_done_files() {
     }
     assert!(appeared, "partial file never appeared");
     assert_eq!(std::fs::read(&partial).unwrap(), b"abc");
-    stalled_upload.abort();
 
+    // 上传还连着时取消（先断开的话，断开本身就让这个文件失败、会话收尾了）。
     assert_eq!(
         post(
             &server,
@@ -710,6 +748,7 @@ async fn cancel_deletes_partials_and_keeps_done_files() {
         std::fs::read(server._dir.path().join("done.txt")).unwrap(),
         b"hello"
     );
+    stalled_upload.abort();
 }
 
 fn sha256_hex(data: &[u8]) -> String {

@@ -195,6 +195,59 @@ async fn canceling_mid_transfer_stops_and_tells_the_device() {
     assert_eq!(cancels.load(Ordering::SeqCst), 1);
 }
 
+/// 传到一半连接断了：这个文件算失败，收到的半截删掉，会话照常收尾，不挂着等重发。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_dropped_mid_upload_fails_the_file_and_removes_what_arrived() {
+    let (mut server, session) =
+        run_trusted_session(vec![("0", meta("0", "partial.bin", 100))]).await;
+    // 先发 3 个字节，等接收端写进盘，再让发送端出错断开：真的是传到一半断的。
+    let (chunks, chunk_rx) = mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
+    let body = futures_util::stream::unfold(chunk_rx, |mut chunk_rx| async move {
+        chunk_rx.recv().await.map(|chunk| (chunk, chunk_rx))
+    });
+    let upload = tokio::spawn(
+        post(
+            &server,
+            &format!(
+                "/api/localsend/v2/upload?sessionId={}&fileId=0&token={}",
+                session.session_id, session.files["0"],
+            ),
+        )
+        .body(reqwest::Body::wrap_stream(body))
+        .send(),
+    );
+    chunks
+        .send(Ok(axum::body::Bytes::from_static(b"abc")))
+        .await
+        .unwrap();
+    let partial = server._dir.path().join("partial.bin");
+    for _ in 0..100 {
+        if std::fs::read(&partial).is_ok_and(|bytes| bytes == b"abc") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read(&partial).unwrap(), b"abc");
+    chunks
+        .send(Err(std::io::Error::other("network gone")))
+        .await
+        .unwrap();
+    let _ = upload.await;
+
+    let ServiceEvent::ReceiveFinished { report, .. } = wait_for(&mut server.events, |event| {
+        matches!(event, ServiceEvent::ReceiveFinished { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        report.failures(),
+        [("partial.bin".to_owned(), "upload aborted".to_owned())]
+    );
+    assert!(!partial.exists());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canceling_a_receive_keeps_finished_files_and_stops_the_one_being_written() {
     let (mut server, session) = run_trusted_session(vec![

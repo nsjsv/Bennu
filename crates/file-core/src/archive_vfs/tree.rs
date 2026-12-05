@@ -170,23 +170,20 @@ impl ArchiveMemberTree {
 
 /// 成员路径 → 规范化段序列。返回 `None` 表示该成员必须被拒绝。
 fn normalized_member_segments(raw_path: &str) -> Option<Vec<OsString>> {
-    let normalized = raw_path.replace('\\', "/");
-    if normalized.starts_with('/') {
+    if member_path_escapes(raw_path) {
         return None;
     }
-    let mut segments = Vec::new();
-    for segment in normalized.split('/') {
-        match segment {
-            "" | "." => continue,
-            ".." => return None,
-            other => segments.push(OsString::from(other)),
-        }
-    }
-    if segments.is_empty() {
-        None
-    } else {
-        Some(segments)
-    }
+    let segments = raw_path
+        .split(['/', '\\'])
+        .filter(|segment| !matches!(*segment, "" | "."))
+        .map(OsString::from)
+        .collect::<Vec<_>>();
+    (!segments.is_empty()).then_some(segments)
+}
+
+/// 成员路径是绝对路径或带 `..` 段：树里不收它，解压工具却会去掉前缀把它写进解压目录。
+pub(super) fn member_path_escapes(raw_path: &str) -> bool {
+    raw_path.starts_with(['/', '\\']) || raw_path.split(['/', '\\']).any(|segment| segment == "..")
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! 会话层的单元测试：写盘失败与中途断开（网络层测不出的路径）。
+//! 会话层的单元测试：写盘失败与中途断开。
 
 use super::*;
 
@@ -70,11 +70,11 @@ async fn a_file_that_cannot_reach_the_disk_fails_instead_of_reporting_success() 
     assert_eq!(report.failures(), expected);
 }
 
-/// 第一次上传中途断了：落盘路径已经登记，重传写回同一个文件，不会另起名字留下半成品。
+/// 上传中途断了：这个文件算失败、半截删掉；对方再发同一个文件不收（发送端断了不续传）。
 #[tokio::test]
-async fn an_interrupted_upload_is_retried_into_the_same_file() {
+async fn an_interrupted_upload_fails_the_file_and_a_resend_is_refused() {
     let directory = tempfile::tempdir().unwrap();
-    let (sessions, query, _events) =
+    let (sessions, query, mut events) =
         one_file_session(directory.path().to_path_buf(), "note.txt", 5).await;
     let broken_body = Body::from_stream(futures_util::stream::iter(vec![
         Ok(axum::body::Bytes::from_static(b"he")),
@@ -82,15 +82,18 @@ async fn an_interrupted_upload_is_retried_into_the_same_file() {
     ]));
 
     let (broken, _) = sessions.upload(OWNER, &query, broken_body).await;
-    let (retried, _) = sessions.upload(OWNER, &query, Body::from("hello")).await;
+    let (resent, _) = sessions.upload(OWNER, &query, Body::from("hello")).await;
 
     assert_eq!(broken, StatusCode::BAD_REQUEST);
-    assert_eq!(retried, StatusCode::OK);
+    assert_ne!(resent, StatusCode::OK);
+    let ServiceEvent::ReceiveFinished { report, .. } = events.recv().await.unwrap() else {
+        panic!("the session should finish with the failed file");
+    };
     assert_eq!(
-        std::fs::read(directory.path().join("note.txt")).unwrap(),
-        b"hello"
+        report.failures(),
+        [("note.txt".to_owned(), "upload aborted".to_owned())]
     );
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
 }
 
 #[tokio::test]

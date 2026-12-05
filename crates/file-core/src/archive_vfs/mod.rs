@@ -23,11 +23,29 @@ pub use extract::{
 /// 智能解压判定：包里只有一个顶层项（一个文件夹装着全部，或者就一个文件）时返回它的
 /// 显示名；多个顶层条目、空包返回 `None`。只有一个文件时也直接放，和常见的解压工具一样：
 /// 单个文件压成的 `log.gz` 解出来就该是 `log`，不该是 `log/log`。
+///
+/// 直接解在压缩包旁边，解压工具写出的每样东西都得落在这个顶层下面。两种成员做不到，有就返回
+/// `None`、解进新文件夹：绝对路径、带 `..` 的（工具去掉前缀写进压缩包所在的文件夹，树里却看不到）；
+/// 符号链接（可以指向压缩包旁边别的文件夹，解压工具认为没出界，会顺着它把后面的成员写进去）。
 pub(crate) fn single_root_entry(
     members: Vec<crate::archive_listing::StoredMember>,
 ) -> Option<std::ffi::OsString> {
-    let tree = tree::ArchiveMemberTree::build(crate::archive_listing::listing_entries(members));
-    tree.single_root_name().cloned()
+    if members
+        .iter()
+        .any(|member| member.kind == crate::FileKind::Symlink)
+    {
+        return None;
+    }
+    let entries = crate::archive_listing::listing_entries(members);
+    if entries
+        .iter()
+        .any(|entry| tree::member_path_escapes(&entry.path))
+    {
+        return None;
+    }
+    tree::ArchiveMemberTree::build(entries)
+        .single_root_name()
+        .cloned()
 }
 
 /// 把包内成员（或文件夹子树）物化为可直接打开/预览的临时文件，
@@ -361,6 +379,40 @@ mod tests {
             .map(|entry| entry.name().to_str().unwrap())
             .collect();
         assert_eq!(names, vec!["1.txt"]);
+    }
+
+    /// 直接解在压缩包旁边时，解压工具写出的东西都得在唯一顶层下面：越界路径、符号链接成员一出现就不算。
+    #[test]
+    fn members_that_could_land_outside_the_root_rule_out_a_single_root() {
+        let member = |path: &str, kind: FileKind| crate::archive_listing::StoredMember {
+            stored_path: path.as_bytes().to_vec(),
+            kind,
+            len: 0,
+            modified: None,
+        };
+        let root = || {
+            vec![
+                member("./", FileKind::Directory),
+                member("./photos/", FileKind::Directory),
+                member("./photos/a.jpg", FileKind::File),
+            ]
+        };
+        assert_eq!(
+            single_root_entry(root()),
+            Some(std::ffi::OsString::from("photos"))
+        );
+        for intruder in [
+            member("/.git/hooks/post-checkout", FileKind::File),
+            member("../.git/hooks/post-checkout", FileKind::File),
+            member("photos/../../escape", FileKind::File),
+            member("photos\\..\\..\\escape", FileKind::File),
+            member("photos/k", FileKind::Symlink),
+        ] {
+            let stored = String::from_utf8_lossy(&intruder.stored_path).into_owned();
+            let mut members = root();
+            members.push(intruder);
+            assert_eq!(single_root_entry(members), None, "{stored}");
+        }
     }
 
     #[tokio::test]

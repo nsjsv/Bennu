@@ -13,9 +13,13 @@ use super::transfer_metadata::apply_transfer_metadata;
 use super::transfer_object::{inspect_transfer_source, TransferSourceKind, TransferSourceObject};
 
 mod moving;
+mod nesting;
 mod placement;
+mod source_removal;
 use moving::move_item;
-use placement::{place, resolve_destination, Placement, SourceAfterPlacement};
+use nesting::ensure_directory_is_not_placed_inside_itself;
+use placement::{place, resolve_destination, Placement};
+use source_removal::SourceAfterPlacement;
 
 /// 一次复制的结果:`target` 为 `None` 表示冲突策略跳过了本次复制;
 /// `metadata_loss` 是内容已复制成功、但没能保留下来的元数据。
@@ -260,6 +264,7 @@ async fn copy_path_with_inspected_source(
         strategy_engine,
     } = transfer_options;
     controls.wait_until_running().await?;
+    ensure_directory_is_not_placed_inside_itself(from, to, &source_object.metadata).await?;
     let Some(destination) =
         resolve_destination(from, to, &source_object.metadata, conflict_strategy).await?
     else {
@@ -296,6 +301,7 @@ pub async fn move_path_with_options(
     } = transfer_options;
     controls.wait_until_running().await?;
     let source_object = inspect_transfer_source(from).await?;
+    ensure_directory_is_not_placed_inside_itself(from, to, &source_object.metadata).await?;
     let Some(destination) =
         resolve_destination(from, to, &source_object.metadata, conflict_strategy).await?
     else {

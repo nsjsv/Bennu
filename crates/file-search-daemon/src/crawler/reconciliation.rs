@@ -666,7 +666,7 @@ impl SearchIndexer {
         stats: &mut RebuildStats,
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
-        let FilesystemObservation::Complete(entry) = observe_path(directory)? else {
+        let FilesystemObservation::Complete(entry) = observe_path(directory) else {
             return Ok(());
         };
         if entry.kind() != SearchFileKind::Directory {
@@ -781,7 +781,7 @@ impl SearchIndexer {
                 scope: root.to_path_buf(),
             });
         }
-        match observe_path(path)? {
+        match observe_path(path) {
             FilesystemObservation::Complete(entry) => {
                 let policy_excluded = entry.metadata().dev() != root_device
                     || (path != root

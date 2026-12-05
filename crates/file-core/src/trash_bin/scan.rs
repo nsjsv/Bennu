@@ -146,18 +146,20 @@ fn check_cancellation(cancellation: &CancellationToken) -> Result<(), FileError>
     }
 }
 
+/// `files/` 里这一项的名字。`.`、`..` 不是一项：拼到 `files/` 后面指的是 `files/` 自己或整个回收站，
+/// 当成条目删掉就清空了回收站。
 fn trash_item_name(info_name: &OsStr) -> Option<OsString> {
     #[cfg(unix)]
     {
         let bytes = info_name.as_bytes();
         let stem = bytes.strip_suffix(b".trashinfo")?;
-        (!stem.is_empty()).then(|| OsString::from_vec(stem.to_vec()))
+        (!matches!(stem, b"" | b"." | b"..")).then(|| OsString::from_vec(stem.to_vec()))
     }
     #[cfg(not(unix))]
     {
         let name = info_name.to_string_lossy();
         name.strip_suffix(".trashinfo")
-            .filter(|stem| !stem.is_empty())
+            .filter(|stem| !matches!(*stem, "" | "." | ".."))
             .map(OsString::from)
     }
 }
@@ -256,6 +258,38 @@ mod tests {
                 && !entry.entry.is_hidden()
         }));
         assert_eq!(scan.skipped.len(), 1);
+    }
+
+    #[test]
+    fn info_files_naming_the_files_directory_or_the_trash_root_are_not_entries() {
+        let fixture = tempdir().unwrap();
+        let data_home = fixture.path().join("data");
+        let home_root = data_home.join("Trash");
+        create_location(&home_root);
+        fs::write(home_root.join("files/kept"), b"kept").unwrap();
+        for info_name in ["kept", ".", ".."] {
+            fs::write(
+                home_root.join(format!("info/{info_name}.trashinfo")),
+                format!(
+                    "[Trash Info]\nPath={}\nDeletionDate=2026-08-02T12:00:00\n",
+                    fixture.path().join("original").display()
+                ),
+            )
+            .unwrap();
+        }
+        let catalog =
+            discover_trash_locations_from_mountinfo(&data_home, effective_user_id(), b"").unwrap();
+
+        let scan =
+            scan_trash_with_catalog(ScanOptions::default(), CancellationToken::new(), catalog)
+                .unwrap();
+
+        let item_names = scan
+            .entries
+            .iter()
+            .map(|entry| entry.trash_path.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(item_names, [home_root.join("files/kept")]);
     }
 
     #[test]

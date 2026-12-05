@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,6 +49,8 @@ pub(crate) struct ReceiveState {
     favorites: watch::Receiver<Vec<Favorite>>,
     /// 不是收藏的设备的挂起确认：session_id → 决策回写端。
     pending: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// 界面上有收到的文字还没关（[`ReceiveState::takes_text_from`]）。
+    text_on_screen: AtomicBool,
     /// 放行之后的会话：发送方按握手证书指纹认。
     pub(crate) sessions: ReceiveSessions,
     devices: Arc<Mutex<crate::discovery::DeviceTable>>,
@@ -71,6 +74,7 @@ impl ReceiveState {
             pin_failures: Mutex::new(HashMap::new()),
             favorites,
             pending: Mutex::new(HashMap::new()),
+            text_on_screen: AtomicBool::new(false),
             sessions: ReceiveSessions::new(
                 receiver.download_dir,
                 SessionEvents::Service(events.clone()),
@@ -91,17 +95,39 @@ impl ReceiveState {
         sender.send(accept).is_ok()
     }
 
-    /// 不用确认就收：按接收确认档位；收藏按握手时的证书指纹比。
+    /// 不用确认就收：按接收确认档位。
     fn accepts_without_asking(&self, fingerprint: &str) -> bool {
         match self.accept {
             AcceptPolicy::AskEveryone => false,
-            AcceptPolicy::AcceptFavorites => self
-                .favorites
-                .borrow()
-                .iter()
-                .any(|favorite| favorite.fingerprint == fingerprint),
+            AcceptPolicy::AcceptFavorites => self.is_favorite(fingerprint),
             AcceptPolicy::AcceptEveryone => true,
         }
+    }
+
+    /// 收藏按握手时的证书指纹比。
+    fn is_favorite(&self, fingerprint: &str) -> bool {
+        self.favorites
+            .borrow()
+            .iter()
+            .any(|favorite| favorite.fingerprint == fingerprint)
+    }
+
+    /// 这段文字收不收。收到的文字还弹着没关时，别的设备再发的不收（同官方：一次只弹一个，
+    /// 别的回 409），局域网里谁都能不经确认发文字，不拦会被刷到内存爆掉；收藏设备的照旧收，
+    /// 排在后面弹。收下的同时记下「有一条弹着」。
+    fn takes_text_from(&self, fingerprint: &str) -> bool {
+        if self.is_favorite(fingerprint) {
+            self.text_on_screen.store(true, Ordering::Release);
+            return true;
+        }
+        self.text_on_screen
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    /// 界面上收到的文字都关掉了。
+    pub(crate) fn received_texts_closed(&self) {
+        self.text_on_screen.store(false, Ordering::Release);
     }
 
     /// 照官方 `pin.rs`：要 PIN 时每个 prepare-upload 都查（收藏也一样）。没带或不对
@@ -220,6 +246,9 @@ async fn prepare_upload(
     // 文字消息：内容就在请求里，回 204（不要文件内容）。不走接收确认：弹出来的就是
     // 内容本身，没什么要先决定的（同官方，Quick Save 也不管文字）。
     if let Some(text) = text_message(&request.files) {
+        if !state.takes_text_from(&request.info.fingerprint) {
+            return (StatusCode::CONFLICT, Json(None));
+        }
         let _ = state.events.send(ServiceEvent::MessageReceived {
             device: request.info,
             text,

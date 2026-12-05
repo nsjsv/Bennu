@@ -190,3 +190,22 @@ async fn a_receiver_that_wants_the_message_as_a_file_gets_its_content() {
 
     assert_eq!(*received.lock(), [b"hello".to_vec()]);
 }
+
+/// 收到的文字还弹着没关时：别的设备再发的回 409（同官方），收藏设备的照旧收下排着；
+/// 界面把收到的文字都关掉以后，又谁的都收。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn while_a_received_text_is_on_screen_only_favorites_get_through() {
+    let server = spawn(AcceptPolicy::AcceptFavorites, None).await;
+    let text = || vec![("0", message("hello", "text/plain"))];
+
+    assert_eq!(prepare(&server, text()).await, StatusCode::NO_CONTENT);
+    assert_eq!(prepare(&server, text()).await, StatusCode::CONFLICT);
+
+    server.favor(&server.sender.fingerprint);
+    assert_eq!(prepare(&server, text()).await, StatusCode::NO_CONTENT);
+    server.favorites.send_replace(Vec::new());
+    assert_eq!(prepare(&server, text()).await, StatusCode::CONFLICT);
+
+    server.state.received_texts_closed();
+    assert_eq!(prepare(&server, text()).await, StatusCode::NO_CONTENT);
+}

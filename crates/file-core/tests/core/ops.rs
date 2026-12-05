@@ -519,6 +519,85 @@ async fn copy_directory_rejects_target_inside_source() {
     assert!(!source.join("copied").exists());
 }
 
+/// 目标经符号链接写成字面上不在源里的样子，实际在源里面：复制、移动都要认出来，什么都不建。
+#[tokio::test]
+async fn a_directory_is_not_placed_inside_itself_through_a_symlink() {
+    let dir = tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir_all(project.join("sub")).unwrap();
+    fs::write(project.join("a.txt"), b"a").unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    let inside = link.join("sub/project");
+
+    let copied = copy_path_with_options(
+        &project,
+        &inside,
+        FileTransferOptions::running(tokio_util::sync::CancellationToken::new()),
+    )
+    .await
+    .unwrap_err();
+    let moved = move_path_with_options(
+        &project,
+        &inside,
+        FileTransferOptions::running(tokio_util::sync::CancellationToken::new()),
+    )
+    .await
+    .unwrap_err();
+
+    for error in [copied, moved] {
+        match error {
+            FileError::InvalidInput { path, message } => {
+                assert_eq!(path, inside);
+                assert_eq!(message, "cannot copy a directory into itself");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+    assert_eq!(
+        fs::read_dir(project.join("sub")).unwrap().count(),
+        0,
+        "nothing is created inside the source"
+    );
+    assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"a");
+}
+
+/// 源经符号链接写成字面上不在被替换的目录里，实际在：替换前就拒绝，旧目标和源都不动。
+#[tokio::test]
+async fn replace_rejects_a_target_containing_the_source_through_a_symlink() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("nest");
+    fs::create_dir_all(target.join("nest")).unwrap();
+    fs::write(target.join("nest/payload.txt"), b"payload").unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let source = link.join("nest");
+
+    let error = copy_path_with_options(
+        &source,
+        &target,
+        FileTransferOptions::running(tokio_util::sync::CancellationToken::new())
+            .with_conflict_strategy(TransferConflictStrategy::Replace),
+    )
+    .await
+    .unwrap_err();
+
+    match error {
+        FileError::InvalidInput { path, message } => {
+            assert_eq!(path, target);
+            assert_eq!(
+                message,
+                "cannot replace a target directory that contains the source path"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    assert_eq!(
+        fs::read(target.join("nest/payload.txt")).unwrap(),
+        b"payload"
+    );
+}
+
 #[tokio::test]
 async fn copy_operation_honors_pre_cancelled_token() {
     let dir = tempdir().unwrap();

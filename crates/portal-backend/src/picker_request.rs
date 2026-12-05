@@ -136,7 +136,11 @@ impl PickerRequestSpec {
                 }
             }
             PickerKind::SaveFile { default_name } => {
-                if let Some(name) = options.get("current_name").and_then(value_as_str) {
+                if let Some(name) = options
+                    .get("current_name")
+                    .and_then(value_as_str)
+                    .and_then(|name| suggested_file_name(&name))
+                {
                     *default_name = Some(name);
                 }
             }
@@ -216,11 +220,15 @@ fn value_as_string_list(value: &Value<'_>) -> Vec<String> {
 fn current_names_from_value(value: &Value<'_>) -> Vec<String> {
     value_as_string_list(value)
         .into_iter()
-        .filter_map(|name| {
-            let base = Path::new(&name).file_name()?.to_string_lossy().into_owned();
-            (!base.is_empty()).then_some(base)
-        })
+        .filter_map(|name| suggested_file_name(&name))
         .collect()
+}
+
+/// 调用方建议的文件名只取最后一段：协议说它是文件名，带上 `../` 就能让保存位置跑出界面上
+/// 显示的文件夹。用户自己在名字框里输的路径不经过这里，照样能用。
+fn suggested_file_name(name: &str) -> Option<String> {
+    let base = Path::new(name).file_name()?.to_string_lossy().into_owned();
+    (!base.is_empty()).then_some(base)
 }
 
 /// 路径型 option：协议给 `ay`，是以 `\0` 结尾的原始字节（GTK、ashpd 都带这个 `\0`），按字节转路径，

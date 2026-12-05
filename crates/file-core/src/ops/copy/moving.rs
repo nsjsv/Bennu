@@ -16,8 +16,9 @@ use super::super::transfer_object::{
 };
 use super::placement::{
     backup_path, move_error, place, rename_without_replacing, resolve_destination, Destination,
-    Placement, SourceAfterPlacement,
+    Placement,
 };
+use super::source_removal::SourceAfterPlacement;
 use super::{CopiedTarget, TransferConflictStrategy};
 
 pub(super) async fn move_item(

@@ -101,7 +101,9 @@ pub async fn load_original_image_preview(
     placeholder_handle: Option<iced_image::Handle>,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Result<OriginalImagePreview, String> {
+    // 三处都先看取消：取消和别的分支同时就绪时，取消了的加载不再往下解码、不报解码错误。
     let _permit = tokio::select! {
+        biased;
         _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
         permit = ORIGINAL_IMAGE_DECODE_SEMAPHORE.acquire() => permit
             .map_err(|_| "original image decoder is unavailable".to_owned())?,
@@ -110,6 +112,7 @@ pub async fn load_original_image_preview(
     let kind = match file_core::media_by_name(&path).image_kind() {
         Some(ImageKind::Vector) => {
             return tokio::select! {
+                biased;
                 _ = cancellation.cancelled() => Err(original_image_preview_cancelled(&path)),
                 preview = load_svg_preview(&path, bound) => preview,
             }
@@ -129,6 +132,7 @@ pub async fn load_original_image_preview(
         None => None,
     };
     let decoded = tokio::select! {
+        biased;
         _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
         decoded = DecoderPool::shared().decode_picture(&path, kind, bound) => decoded
             .map_err(|error| format!("could not decode original image {path:?}: {error}"))?,

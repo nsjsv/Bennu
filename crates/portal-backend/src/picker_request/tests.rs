@@ -100,6 +100,31 @@ fn save_file_default_name_parses() {
     );
 }
 
+/// 调用方建议的名字只当文件名用：带目录的只取最后一段，`..` 这种不是名字的不填。保存位置不会
+/// 跑出界面上显示的文件夹。
+#[test]
+fn a_suggested_save_name_cannot_leave_the_shown_folder() {
+    for (suggested, expected) in [
+        ("../.config/autostart/evil.desktop", Some("evil.desktop")),
+        ("/etc/passwd", Some("passwd")),
+        ("..", None),
+        ("/", None),
+    ] {
+        let spec = PickerRequestSpec::from_options(
+            PickerKind::SaveFile { default_name: None },
+            "",
+            &options(vec![("current_name", Value::Str(Str::from(suggested)))]),
+        );
+        assert_eq!(
+            spec.kind,
+            PickerKind::SaveFile {
+                default_name: expected.map(str::to_owned)
+            },
+            "{suggested}"
+        );
+    }
+}
+
 #[test]
 fn multiple_flag_ignored_for_save_file() {
     let spec = PickerRequestSpec::from_options(

@@ -148,6 +148,31 @@ async fn moving_into_a_merged_folder_leaves_what_was_skipped_behind() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_merging_move_keeps_everything_inside_a_skipped_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("project");
+    write(&source.join("docs/a.txt"), "a");
+    write(&source.join("docs/deep/b.txt"), "b");
+    write(&source.join("fresh.txt"), "fresh");
+    let target = temp.path().join("out/project");
+    // 目标里同名的 docs 是文件：文件夹对文件合并不了，整个 docs 跳过。
+    write(&target.join("docs"), "a file");
+
+    transfer(
+        AdministratorTransferKind::Move,
+        vec![with(&source, &target, TransferConflictStrategy::Merge)],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(read(&target.join("fresh.txt")), "fresh");
+    assert_eq!(read(&target.join("docs")), "a file");
+    assert_eq!(read(&source.join("docs/a.txt")), "a");
+    assert_eq!(read(&source.join("docs/deep/b.txt")), "b");
+    assert!(!source.join("fresh.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_move_on_one_disk_is_a_rename() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("folder");

@@ -98,13 +98,13 @@ pub(super) async fn run_administrator_transfer(
         )
         .await?;
         if kind == AdministratorTransferKind::Move {
-            // 合并时跳过的没搬过去，留在原处，装着它们的文件夹也留着。
+            // 合并时跳过的没搬过去，留在原处：跳过的文件夹连同里面的东西都留着，装着它们的文件夹也留着。
             let moved = tree
                 .iter()
                 .filter(|item| {
-                    !left_behind
-                        .iter()
-                        .any(|kept| kept.starts_with(&item.relative))
+                    !left_behind.iter().any(|kept| {
+                        kept.starts_with(&item.relative) || item.relative.starts_with(kept)
+                    })
                 })
                 .cloned()
                 .collect::<Vec<_>>();

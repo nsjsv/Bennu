@@ -95,7 +95,7 @@ impl LocalFilesystemBoundary {
     ) -> SearchResult<FilesystemObservation<Self>> {
         let metadata = match fs::symlink_metadata(root) {
             Ok(metadata) => metadata,
-            Err(source) => return classify_path_error(root, source),
+            Err(source) => return Ok(classify_path_error(root, source)),
         };
         if entry_kind(&metadata) != SearchFileKind::Directory {
             return Err(io_error(
@@ -127,7 +127,7 @@ impl LocalFilesystemBoundary {
         if relative_path.as_os_str().is_empty() {
             let metadata = match fs::symlink_metadata(path) {
                 Ok(metadata) => metadata,
-                Err(source) => return classify_path_error(path, source),
+                Err(source) => return Ok(classify_path_error(path, source)),
             };
             return Ok(FilesystemObservation::Complete(FilesystemEntry {
                 path: path.to_path_buf(),
@@ -148,7 +148,7 @@ impl LocalFilesystemBoundary {
 
             let metadata = match fs::symlink_metadata(&current_path) {
                 Ok(metadata) => metadata,
-                Err(source) => return classify_path_error(&current_path, source),
+                Err(source) => return Ok(classify_path_error(&current_path, source)),
             };
             let kind = entry_kind(&metadata);
             let is_target = index + 1 == component_count;
@@ -217,7 +217,7 @@ impl LocalFilesystemBoundary {
         ensure_not_cancelled(cancellation)?;
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
-            Err(source) => return classify_path_error(&self.root, source),
+            Err(source) => return Ok(classify_path_error(&self.root, source)),
         };
         Ok(FilesystemObservation::Complete(LocalTreeWalker::new(
             self.clone(),
@@ -265,7 +265,7 @@ impl LocalFilesystemBoundary {
 
         let entries = match fs::read_dir(directory) {
             Ok(entries) => entries,
-            Err(source) => return classify_path_error(directory, source),
+            Err(source) => return Ok(classify_path_error(directory, source)),
         };
         Ok(FilesystemObservation::Complete(LocalTreeWalker::new(
             self.clone(),
@@ -292,16 +292,15 @@ impl LocalFilesystemBoundary {
     }
 }
 
-pub fn observe_path(path: &Path) -> SearchResult<FilesystemObservation<FilesystemEntry>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(source) => return classify_path_error(path, source),
-    };
-    Ok(FilesystemObservation::Complete(FilesystemEntry {
-        path: path.to_path_buf(),
-        kind: entry_kind(&metadata),
-        metadata,
-    }))
+pub fn observe_path(path: &Path) -> FilesystemObservation<FilesystemEntry> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => FilesystemObservation::Complete(FilesystemEntry {
+            path: path.to_path_buf(),
+            kind: entry_kind(&metadata),
+            metadata,
+        }),
+        Err(source) => classify_path_error(path, source),
+    }
 }
 
 pub struct LocalTreeWalker {
@@ -378,7 +377,7 @@ impl LocalTreeWalker {
                 Err(source) => {
                     return Ok(Some(TraversalEvent::Observation(classify_path_error(
                         &path, source,
-                    )?)));
+                    ))));
                 }
             };
             let kind = entry_kind(&metadata);
@@ -411,7 +410,7 @@ impl LocalTreeWalker {
                         }));
                         return Ok(Some(TraversalEvent::Observation(classify_path_error(
                             &path, source,
-                        )?)));
+                        ))));
                     }
                 }
             } else if self.depth == TraversalDepth::Recursive && kind != SearchFileKind::File {
@@ -493,20 +492,15 @@ fn io_error(path: &Path, source: std::io::Error) -> SearchError {
     }
 }
 
-fn classify_path_error<T>(
-    scope: &Path,
-    source: std::io::Error,
-) -> SearchResult<FilesystemObservation<T>> {
+/// 一个路径读不了只关它自己：确认不在了才是 `Missing`，别的错误（没权限、路径太长、读盘出错……）
+/// 都是看不到，按 `Inaccessible` 保留已有的行。不让一个坏路径中止整次扫描。
+fn classify_path_error<T>(scope: &Path, source: std::io::Error) -> FilesystemObservation<T> {
+    let scope = scope.to_path_buf();
     match source.kind() {
-        std::io::ErrorKind::PermissionDenied => Ok(FilesystemObservation::Inaccessible {
-            scope: scope.to_path_buf(),
-        }),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
-            Ok(FilesystemObservation::Missing {
-                scope: scope.to_path_buf(),
-            })
+            FilesystemObservation::Missing { scope }
         }
-        _ => Err(io_error(scope, source)),
+        _ => FilesystemObservation::Inaccessible { scope },
     }
 }
 
@@ -534,8 +528,7 @@ mod tests {
         let observation = classify_path_error::<()>(
             scope,
             std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-        )
-        .unwrap();
+        );
 
         assert!(matches!(
             observation,
@@ -574,6 +567,46 @@ mod tests {
         assert!(!entries
             .iter()
             .any(|(path, _)| path.ends_with("outside.txt")));
+    }
+
+    /// 一条超过 PATH_MAX 的路径只让它自己看不到，整次扫描照样走完，别的文件照样收进来。
+    #[test]
+    fn a_path_too_long_to_read_is_inaccessible_and_the_walk_goes_on() {
+        let content = tempdir().unwrap();
+        fs::write(content.path().join("top.txt"), "top").unwrap();
+        // 先建短名字的 25 层，再从最深一层往上逐层改成 200 字节的名字：每次改名用到的路径都还短，
+        // 改完整条路径超过 4096 字节。
+        let depth = 25;
+        let short =
+            |level: usize| (0..=level).fold(content.path().join("deep"), |path, _| path.join("d"));
+        fs::create_dir_all(short(depth - 1)).unwrap();
+        for level in (0..depth).rev() {
+            let from = short(level);
+            fs::rename(&from, from.with_file_name("x".repeat(200))).unwrap();
+        }
+
+        let boundary =
+            LocalFilesystemBoundary::open(content.path(), &SearchExcludeRules::new(Vec::new()))
+                .unwrap();
+        let FilesystemObservation::Complete(mut walker) = boundary
+            .walk_root(TraversalDepth::Recursive, &CancellationToken::new())
+            .unwrap()
+        else {
+            panic!("temporary directory root must be observable");
+        };
+        let (mut entries, mut inaccessible) = (Vec::new(), 0);
+        while let Some(event) = walker.next_event().unwrap() {
+            match event {
+                super::TraversalEvent::Entry(entry) => entries.push(entry.path().to_path_buf()),
+                super::TraversalEvent::Observation(FilesystemObservation::Inaccessible {
+                    ..
+                }) => inaccessible += 1,
+                super::TraversalEvent::Observation(_) => {}
+            }
+        }
+
+        assert!(entries.contains(&content.path().join("top.txt")));
+        assert_eq!(inaccessible, 1);
     }
 
     #[test]

@@ -953,7 +953,7 @@ impl FileBrowser {
                 self.accept_startup_directory_validation(request, availability)
             }
             Message::TerminalEmulatorSelected(terminal_emulator) => {
-                self.terminal_emulator = terminal_emulator;
+                self.terminal_emulator = terminal_emulator.clone();
                 self.user_config.terminal_emulator = terminal_emulator;
                 self.persist_user_preferences_command()
             }
@@ -967,6 +967,10 @@ impl FileBrowser {
             Message::RestartRequested => self.restart_to_apply_settings(),
             Message::RestartNoticeDismissed => self.dismiss_restart_notice(),
             Message::InstalledFontsRead(fonts) => self.accept_installed_fonts(fonts),
+            Message::InstalledTerminalsRead(terminals) => {
+                self.installed_terminals = terminals;
+                Task::none()
+            }
             Message::FontSelected(role, family) => self.select_font(role, family),
             Message::TextSizeSelected(text_size) => self.select_text_size(text_size),
             Message::ViewDensityWheel(region, delta) => {

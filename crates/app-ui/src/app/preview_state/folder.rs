@@ -25,7 +25,7 @@ impl FileBrowser {
         let open = if kind == FileKind::Directory || archive_opens_as_folder(&path) {
             self.navigate_to(path, NavigationMode::RecordHistory)
         } else {
-            open_file_command(path, self.terminal_emulator)
+            open_file_command(path, self.terminal_emulator.clone())
         };
         Task::batch([close, open])
     }

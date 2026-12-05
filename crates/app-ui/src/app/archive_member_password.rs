@@ -188,7 +188,7 @@ impl FileBrowser {
                 crate::commands::open_archive_member_with_password_command(
                     path,
                     password,
-                    self.terminal_emulator,
+                    self.terminal_emulator.clone(),
                 )
             }
         }

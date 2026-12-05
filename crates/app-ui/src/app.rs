@@ -160,7 +160,7 @@ use std::time::Duration;
 
 use desktop_linux::{
     DesktopActivationEvent, DesktopActivationRuntime, NetworkConnectionId, StorageDeviceId,
-    TerminalEmulator,
+    TerminalChoice,
 };
 use file_core::ScanOptions;
 use iced::event;
@@ -431,6 +431,8 @@ pub(crate) struct FileBrowser {
     /// 「关于」里的诊断信息复制过了：那一行改为提示已复制，离开「关于」时清掉。
     pub(crate) troubleshooting_info_copied: bool,
     pub(crate) installed_fonts: font_settings::InstalledFontList,
+    /// 设置常规页每次显示时重读，装了新终端不用重启。
+    pub(crate) installed_terminals: Vec<desktop_linux::InstalledTerminal>,
     startup_rendering_environment: StartupRenderingEnvironment,
     pub(super) pending_renderer_restart_environment:
         Option<crate::startup_rendering::StartupRenderingEnvironment>,
@@ -441,7 +443,7 @@ pub(crate) struct FileBrowser {
     /// 所有栏宽 override 共享的参考内容宽度:override 值语义上是"参考宽度下的宽度",
     /// 读取时按 参考宽→当前内容宽 等比例换算。持久化/恢复/拖拽/模式切换都走同一换算。
     column_width_reference_content_width: f32,
-    pub(crate) terminal_emulator: TerminalEmulator,
+    pub(crate) terminal_emulator: TerminalChoice,
     pub(crate) terminal_panel: crate::terminal_panel::TerminalPanelState,
     pub(crate) selected_settings_category: SettingsCategory,
     pub(crate) context_menu_settings_page: ContextMenuSettingsPage,
@@ -852,6 +854,7 @@ impl FileBrowser {
             restart_notice_visible: false,
             troubleshooting_info_copied: false,
             installed_fonts: font_settings::InstalledFontList::default(),
+            installed_terminals: Vec::new(),
             startup_rendering_environment,
             pending_renderer_restart_environment: None,
             address_editing: None,
@@ -859,7 +862,7 @@ impl FileBrowser {
             next_address_editing_session_id: 1,
             column_width_overrides: HashMap::new(),
             column_width_reference_content_width: MAIN_WINDOW_INITIAL_WIDTH,
-            terminal_emulator: user_config.terminal_emulator,
+            terminal_emulator: user_config.terminal_emulator.clone(),
             terminal_panel: crate::terminal_panel::TerminalPanelState::new(),
             selected_settings_category: SettingsCategory::General,
             context_menu_settings_page: ContextMenuSettingsPage::FileEntry,

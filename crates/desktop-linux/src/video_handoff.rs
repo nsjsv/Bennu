@@ -13,8 +13,8 @@ use crate::desktop_file::DesktopFile;
 use crate::gio_runtime::run_on_gio_thread;
 use crate::open::{
     open_path_with_terminal_emulator, query_default_desktop_id, query_file_mime_type, OpenError,
-    TerminalEmulator,
 };
+use crate::terminal_emulators::TerminalChoice;
 
 const DESKTOP_ENTRY: &str = "Desktop Entry";
 
@@ -22,7 +22,7 @@ const DESKTOP_ENTRY: &str = "Desktop Entry";
 pub async fn open_video_from(
     path: impl AsRef<Path>,
     position: Duration,
-    terminal_emulator: TerminalEmulator,
+    terminal: &TerminalChoice,
 ) -> Result<(), OpenError> {
     let path = path.as_ref().to_path_buf();
     if let Some(launch) = timed_launch(&path, position).await {
@@ -31,7 +31,7 @@ pub async fn open_video_from(
             return Ok(());
         }
     }
-    open_path_with_terminal_emulator(path, terminal_emulator).await
+    open_path_with_terminal_emulator(path, terminal).await
 }
 
 /// 默认程序的启动命令改成从 `position` 开始。不是认得的播放器、要在终端里开的（照常打开时

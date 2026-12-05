@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use desktop_linux::TerminalEmulator;
+use desktop_linux::TerminalChoice;
 
 use super::startup;
 use super::{
@@ -103,7 +103,7 @@ pub(super) fn parse_toml_user_config(content: &str, default: UserConfig) -> User
     }
     config.network_connections = bennu_sidebar::parse_toml_network_connections(&document);
     if let Some(value) = toml_string(&document, TERMINAL_EMULATOR_KEY) {
-        if let Some(terminal_emulator) = TerminalEmulator::from_config_value(value) {
+        if let Some(terminal_emulator) = TerminalChoice::from_config_value(value) {
             config.terminal_emulator = terminal_emulator;
         }
     }

@@ -9,8 +9,8 @@ pub use display_renderer;
 mod file_access;
 pub mod file_clipboard;
 mod file_dnd_runtime;
-pub mod foreign_parent;
 mod file_manager_activation;
+pub mod foreign_parent;
 mod gio_runtime;
 mod gvfs_devices;
 mod gvfs_paths;
@@ -24,6 +24,7 @@ mod storage_changes;
 mod storage_device_visibility;
 pub mod storage_devices;
 mod system_appearance;
+mod terminal_emulators;
 mod video_handoff;
 pub mod wayland_dnd;
 pub mod x11_dnd;
@@ -37,8 +38,8 @@ pub use display_renderer::{
     detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,
 };
 pub use dropped_content::{
-    DropAcceptance,
-    web_link, web_link_desktop_entry, web_link_of_desktop_entry, DroppedContent, DroppedPayload,
+    web_link, web_link_desktop_entry, web_link_of_desktop_entry, DropAcceptance, DroppedContent,
+    DroppedPayload,
 };
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
 pub use file_access::{
@@ -58,13 +59,8 @@ pub use file_manager_activation::{
     DesktopActivationEvent, DesktopActivationRuntime, DesktopLaunchWindowPolicy, DesktopStartupId,
     FileManagerActivationClaim, FileManagerActivationError, LocalPropertyTargets,
     LocalRequestError, LocalWorkspaceRequest, LocalWorkspaceTab, PrimaryRequest,
-    StandardFileManagerServiceStatus,
-    FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH, FILE_MANAGER_ACTIVATION_BUS_NAME,
-    FILE_MANAGER_ACTIVATION_OBJECT_PATH,
-};
-pub use running_bennu::{
-    bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,
-    ShownFoldersReply,
+    StandardFileManagerServiceStatus, FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH,
+    FILE_MANAGER_ACTIVATION_BUS_NAME, FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
 pub use network_mounts::{
     connect_network_neighborhood, list_network_neighborhood, load_mounted_network_locations,
@@ -82,11 +78,15 @@ pub use network_secrets::{
 };
 pub use open::{
     open_path, open_path_with_terminal_emulator, open_terminal_at_directory, open_url, OpenError,
-    TerminalEmulator, UrlOpenError, TERMINAL_EMULATOR_OPTIONS,
+    UrlOpenError,
 };
 pub use open_with::{
     default_application_name, open_path_with_application, open_with_applications,
     OpenWithApplication, OpenWithApplicationList, OpenWithError, OpenWithLaunchMode,
+};
+pub use running_bennu::{
+    bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,
+    ShownFoldersReply,
 };
 pub use storage_changes::storage_changes;
 pub use storage_devices::{
@@ -97,6 +97,7 @@ pub use storage_devices::{
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
 pub use system_appearance::portal_prefers_dark_changes;
+pub use terminal_emulators::{installed_terminals, InstalledTerminal, TerminalChoice};
 pub use video_handoff::open_video_from;
 pub use wayland_dnd::{
     spawn_wayland_file_dnd, WaylandDndCommandError, WaylandDndController, WaylandDndDropOrigin,

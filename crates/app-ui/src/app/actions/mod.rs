@@ -110,7 +110,7 @@ impl FileBrowser {
             }
             ActionMessage::FolderReady(Ok(folder)) => self.open_directory_in_new_tab(folder),
             ActionMessage::FileOpenRequested(file) => {
-                crate::commands::open_file_command(file, self.terminal_emulator)
+                crate::commands::open_file_command(file, self.terminal_emulator.clone())
             }
             ActionMessage::Editor(message) => self.handle_editor_message(message),
             ActionMessage::FolderReady(Err(error)) => {

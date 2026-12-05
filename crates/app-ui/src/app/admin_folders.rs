@@ -80,7 +80,9 @@ impl FileBrowser {
                 }
             }
             AdminFolderMessage::CopiedForOpening(source, copied) => match copied {
-                Ok(copy) => crate::commands::open_file_command(copy, self.terminal_emulator),
+                Ok(copy) => {
+                    crate::commands::open_file_command(copy, self.terminal_emulator.clone())
+                }
                 Err(error) => {
                     self.show_global_error(tr!("Could not open %1: %2", source.display(), error));
                     Task::none()

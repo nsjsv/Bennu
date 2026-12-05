@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use desktop_linux::{DisplayRendererGpu, TerminalEmulator};
+use desktop_linux::{DisplayRendererGpu, TerminalChoice};
 use file_core::{SortDirection, SortField};
 
 use crate::model::{
@@ -59,7 +59,7 @@ pub(super) const CONFIG_FILE_NAME: &str = "config.toml";
 const MATUGEN_THEME_FILE_NAME: &str = "matugen.toml";
 const STATE_DATABASE_FILE_NAME: &str = "state.sqlite";
 
-pub(crate) const DEFAULT_TERMINAL_EMULATOR: TerminalEmulator = TerminalEmulator::Automatic;
+pub(crate) const DEFAULT_TERMINAL_EMULATOR: TerminalChoice = TerminalChoice::Automatic;
 pub(crate) const DEFAULT_RENDERING_GPU_PREFERENCE: RenderingGpuPreference =
     RenderingGpuPreference::DisplayGpu;
 
@@ -337,7 +337,7 @@ pub(crate) struct UserConfig {
     pub(crate) dock_shows_hovered_item: bool,
     pub(crate) sidebar_favorites: Option<Vec<SidebarFavoriteConfig>>,
     pub(crate) network_connections: Vec<SavedNetworkConnection>,
-    pub(crate) terminal_emulator: TerminalEmulator,
+    pub(crate) terminal_emulator: TerminalChoice,
     /// 内嵌终端 shell;空串 = 跟随系统登录 shell。
     pub(crate) terminal_shell: String,
     /// 界面字体家族;空串 = 跟随系统。启动时生效。

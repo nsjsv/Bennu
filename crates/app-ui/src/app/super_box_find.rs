@@ -120,7 +120,7 @@ impl FileBrowser {
                 self.reveal_in_columns(folder, selection)
             }
             (true, FoundInColumns::OpenFile, Some(file)) => {
-                crate::commands::open_file_command(file, self.terminal_emulator)
+                crate::commands::open_file_command(file, self.terminal_emulator.clone())
             }
             (_, _, selection) => {
                 let navigation = self.navigate_to(folder, NavigationMode::RecordHistory);

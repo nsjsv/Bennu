@@ -136,7 +136,7 @@ impl FileBrowser {
         self.app_config_seen = crate::config::AppConfig::from_user_config(&user_config);
         self.sidebar_width_when_shown = self.sidebar_width_for_window(user_config.sidebar_width);
         self.right_dock = crate::right_dock::RightDock::new(user_config.right_dock.clone());
-        self.terminal_emulator = user_config.terminal_emulator;
+        self.terminal_emulator = user_config.terminal_emulator.clone();
         self.rendering_gpu_preference = user_config.rendering_gpu_preference;
         self.options.include_hidden = user_config.show_hidden_files;
         self.options.sort_field = user_config.list_view_preferences.sort().field;

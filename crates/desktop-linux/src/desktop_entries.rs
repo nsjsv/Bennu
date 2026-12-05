@@ -44,20 +44,22 @@ pub(crate) fn desktop_entry_requires_terminal(desktop_entry: &str) -> bool {
 }
 
 fn desktop_entry_search_paths(desktop_id: &str) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
+    applications_directories()
+        .into_iter()
+        .map(|directory| directory.join(desktop_id))
+        .collect()
+}
 
-    if let Some(data_home) = xdg_data_home() {
-        paths.push(data_home.join("applications").join(desktop_id));
-    }
-
+/// 放 `.desktop` 的目录，先用户后系统：同一个 ID 先找到的算数。
+pub(crate) fn applications_directories() -> Vec<PathBuf> {
     let data_dirs = env::var_os("XDG_DATA_DIRS")
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| OsString::from(DEFAULT_XDG_DATA_DIRS));
-    paths.extend(
-        env::split_paths(&data_dirs).map(|data_dir| data_dir.join("applications").join(desktop_id)),
-    );
-
-    paths
+    xdg_data_home()
+        .into_iter()
+        .chain(env::split_paths(&data_dirs))
+        .map(|data_dir| data_dir.join("applications"))
+        .collect()
 }
 
 fn xdg_data_home() -> Option<PathBuf> {

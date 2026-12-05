@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use desktop_linux::{
-    open_path_with_application, open_path_with_terminal_emulator, open_terminal_at_directory,
-    open_url, open_video_from, open_with_applications, read_desktop_clipboard,
-    write_file_clipboard, FileClipboardSelection, OpenWithLaunchMode, TerminalEmulator,
+    installed_terminals, open_path_with_application, open_path_with_terminal_emulator,
+    open_terminal_at_directory, open_url, open_video_from, open_with_applications,
+    read_desktop_clipboard, write_file_clipboard, FileClipboardSelection, OpenWithLaunchMode,
+    TerminalChoice,
 };
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
@@ -209,10 +210,7 @@ pub(crate) fn open_about_repository_link_command() -> Task<Message> {
     )
 }
 
-pub(crate) fn open_file_command(
-    path: PathBuf,
-    terminal_emulator: TerminalEmulator,
-) -> Task<Message> {
+pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task<Message> {
     // 包内成员：先物化为临时文件再交给系统打开；虚拟路径本身
     // 对外部程序无意义。
     if file_core::archive_path_identity(&path) == file_core::ArchivePathIdentity::InsideArchive {
@@ -231,10 +229,9 @@ pub(crate) fn open_file_command(
                 .await
                 {
                     Ok(materialized) => {
-                        let outcome =
-                            open_path_with_terminal_emulator(materialized, terminal_emulator)
-                                .await
-                                .map_err(|error| error.to_string());
+                        let outcome = open_path_with_terminal_emulator(materialized, &terminal)
+                            .await
+                            .map_err(|error| error.to_string());
                         MemberOpenOutcome::Opened(outcome)
                     }
                     Err(file_core::FileError::ArchivePasswordRequired { .. }) => {
@@ -269,7 +266,7 @@ pub(crate) fn open_file_command(
             if let Some(url) = web_link_file(&path).await {
                 return open_url(&url).await.map_err(|error| error.to_string());
             }
-            open_path_with_terminal_emulator(path, terminal_emulator)
+            open_path_with_terminal_emulator(path, &terminal)
                 .await
                 .map_err(|error| error.to_string())
         },
@@ -281,12 +278,12 @@ pub(crate) fn open_file_command(
 pub(crate) fn open_video_from_command(
     path: PathBuf,
     position: Duration,
-    terminal_emulator: TerminalEmulator,
+    terminal: TerminalChoice,
 ) -> Task<Message> {
     let opened_path = path.clone();
     Task::perform(
         async move {
-            open_video_from(path, position, terminal_emulator)
+            open_video_from(path, position, &terminal)
                 .await
                 .map_err(|error| error.to_string())
         },
@@ -337,13 +334,17 @@ pub(crate) fn open_with_application_command(
     )
 }
 
-pub(crate) fn open_terminal_command(
-    directory: PathBuf,
-    terminal_emulator: TerminalEmulator,
-) -> Task<Message> {
+pub(crate) fn installed_terminals_command() -> Task<Message> {
+    Task::perform(
+        installed_terminals(bennu_localization::current_language().locale_tags()),
+        Message::InstalledTerminalsRead,
+    )
+}
+
+pub(crate) fn open_terminal_command(directory: PathBuf, terminal: TerminalChoice) -> Task<Message> {
     Task::perform(
         async move {
-            open_terminal_at_directory(directory, terminal_emulator)
+            open_terminal_at_directory(directory, &terminal)
                 .await
                 .map_err(|error| error.to_string())
         },

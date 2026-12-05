@@ -6,7 +6,7 @@ use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation,
-    OpenWithApplicationList, StorageDeviceId, StorageDeviceSnapshot, TerminalEmulator,
+    OpenWithApplicationList, StorageDeviceId, StorageDeviceSnapshot, TerminalChoice,
     WaylandDndFileDrop, WaylandDndWindowHandle, WaylandFileDragIcon, WaylandFileDragSourceEvent,
     WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
@@ -726,12 +726,13 @@ pub(crate) enum Message {
     ApplicationWindowClosed(window::Id),
     ApplicationWindowCloseCommandsFinished,
     ApplicationShutdownPersisted(Result<(), String>),
-    TerminalEmulatorSelected(TerminalEmulator),
+    TerminalEmulatorSelected(TerminalChoice),
     TerminalShellSelected(String),
     RenderingGpuPreferenceSelected(RenderingGpuPreference),
     RestartRequested,
     RestartNoticeDismissed,
     InstalledFontsRead(std::sync::Arc<bennu_theme::font_families::InstalledFonts>),
+    InstalledTerminalsRead(Vec<desktop_linux::InstalledTerminal>),
     FontSelected(crate::app::font_settings::FontRole, String),
     /// 设置里选了正文字号（像素）。
     TextSizeSelected(u16),

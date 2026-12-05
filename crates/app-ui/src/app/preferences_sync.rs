@@ -115,7 +115,7 @@ impl FileBrowser {
             self.startup_custom_directory_error = None;
         }
         if before.terminal_emulator != after.terminal_emulator {
-            self.terminal_emulator = after.terminal_emulator;
+            self.terminal_emulator = after.terminal_emulator.clone();
         }
         if before.visible_column_count != after.visible_column_count {
             self.forget_column_widths();

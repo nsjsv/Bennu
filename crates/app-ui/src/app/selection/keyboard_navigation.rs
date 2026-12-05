@@ -98,8 +98,10 @@ impl FileBrowser {
             }
             // 打开的正是在预览的视频：预览先停下，播放器从停下的地方接着放（太靠头尾的从头放）。
             Some(_) | None => match self.preview_engine.hand_video_to_player(&path) {
-                Some(position) => open_video_from_command(path, position, self.terminal_emulator),
-                None => open_file_command(path, self.terminal_emulator),
+                Some(position) => {
+                    open_video_from_command(path, position, self.terminal_emulator.clone())
+                }
+                None => open_file_command(path, self.terminal_emulator.clone()),
             },
         }
     }
@@ -109,7 +111,7 @@ impl FileBrowser {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
-        open_terminal_command(directory, self.terminal_emulator)
+        open_terminal_command(directory, self.terminal_emulator.clone())
     }
 
     pub(crate) fn open_column_for_directory(&mut self, path: PathBuf) -> Task<Message> {

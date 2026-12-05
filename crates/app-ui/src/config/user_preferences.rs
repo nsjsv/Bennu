@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use bennu_preview::preview_config::{StoredPreviewExtensionRules, StoredPreviewPreferences};
 use bennu_sidebar::{StoredNetworkConnection, StoredSidebarFavorite};
 use bennu_state::{PreferencesChange, StoreResult, StoredPath, UserSettingsStore};
-use desktop_linux::TerminalEmulator;
+use desktop_linux::TerminalChoice;
 
 use super::app_config::AppConfig;
 use super::convert_defaults::StoredConvertDefaults;
@@ -59,7 +59,7 @@ pub(crate) struct UserPreferences {
     pub(crate) dock_shows_hovered_item: bool,
     pub(crate) sidebar_favorites: Option<Vec<SidebarFavoriteConfig>>,
     pub(crate) network_connections: Vec<SavedNetworkConnection>,
-    pub(crate) terminal_emulator: TerminalEmulator,
+    pub(crate) terminal_emulator: TerminalChoice,
     pub(crate) terminal_shell: String,
     pub(crate) interface_font: String,
     pub(crate) monospace_font: String,
@@ -123,7 +123,7 @@ impl UserPreferences {
             dock_shows_hovered_item: config.dock_shows_hovered_item,
             sidebar_favorites: config.sidebar_favorites.clone(),
             network_connections: config.network_connections.clone(),
-            terminal_emulator: config.terminal_emulator,
+            terminal_emulator: config.terminal_emulator.clone(),
             terminal_shell: config.terminal_shell.clone(),
             interface_font: config.interface_font.clone(),
             monospace_font: config.monospace_font.clone(),
@@ -186,7 +186,7 @@ impl UserPreferences {
         config.dock_shows_hovered_item = self.dock_shows_hovered_item;
         config.sidebar_favorites = self.sidebar_favorites.clone();
         config.network_connections = self.network_connections.clone();
-        config.terminal_emulator = self.terminal_emulator;
+        config.terminal_emulator = self.terminal_emulator.clone();
         config.terminal_shell = self.terminal_shell.clone();
         config.interface_font = self.interface_font.clone();
         config.monospace_font = self.monospace_font.clone();
@@ -457,7 +457,7 @@ impl UserPreferences {
             ),
             terminal_emulator: unrecognized.value_or_default(
                 "terminal_emulator",
-                TerminalEmulator::from_config_value(&stored.terminal_emulator),
+                TerminalChoice::from_config_value(&stored.terminal_emulator),
                 default_preferences.terminal_emulator,
             ),
             terminal_shell: stored

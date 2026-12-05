@@ -1,4 +1,4 @@
-use desktop_linux::{open_path_with_terminal_emulator, TerminalEmulator};
+use desktop_linux::{open_path_with_terminal_emulator, TerminalChoice};
 use file_core::{inspect_archive, ArchivePassword, FileError};
 use iced::Task;
 use tokio_util::sync::CancellationToken;
@@ -48,7 +48,7 @@ pub(crate) enum MemberOpenOutcome {
 pub(crate) fn open_archive_member_with_password_command(
     path: std::path::PathBuf,
     password: ArchivePassword,
-    terminal_emulator: TerminalEmulator,
+    terminal: TerminalChoice,
 ) -> Task<Message> {
     Task::perform(
         async move {
@@ -60,7 +60,7 @@ pub(crate) fn open_archive_member_with_password_command(
             .await
             {
                 Ok(materialized) => {
-                    match open_path_with_terminal_emulator(materialized, terminal_emulator).await {
+                    match open_path_with_terminal_emulator(materialized, &terminal).await {
                         Ok(()) => ArchiveMemberOpenOutcome::Opened,
                         Err(error) => ArchiveMemberOpenOutcome::Failed(error.to_string()),
                     }

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use bennu_sidebar::StoredNetworkConnection;
 use bennu_state::UserSettingsStore;
 use desktop_linux::{
-    DisplayRendererGpu, NetworkConnection, NetworkConnectionId, NetworkProtocol, TerminalEmulator,
+    DisplayRendererGpu, NetworkConnection, NetworkConnectionId, NetworkProtocol, TerminalChoice,
 };
 use file_core::{SortDirection, SortField};
 
@@ -55,7 +55,10 @@ network_connections = [
     assert!(parsed.show_hidden_files);
     assert_eq!(parsed.language_setting, UiLanguageSetting::System);
     assert_eq!(parsed.sidebar_width, 260.5);
-    assert_eq!(parsed.terminal_emulator, TerminalEmulator::Ghostty);
+    assert_eq!(
+        parsed.terminal_emulator,
+        TerminalChoice::DesktopEntry("com.mitchellh.ghostty.desktop".to_owned())
+    );
     assert_eq!(
         parsed.rendering_gpu_preference,
         RenderingGpuPreference::HighPerformanceGpu
@@ -237,7 +240,8 @@ fn user_preferences_round_trip_through_sqlite() {
         .list_view_preferences
         .select_sort_column(ListColumnKind::Size);
     config.list_directory_size_display_mode = ListDirectorySizeDisplayMode::RecursiveTotalSize;
-    config.terminal_emulator = TerminalEmulator::Ghostty;
+    config.terminal_emulator =
+        TerminalChoice::DesktopEntry("com.system76.CosmicTerm.desktop".to_owned());
     config.network_list_thumbnail_downloads_enabled = true;
     config
         .preview_size_limits
@@ -317,7 +321,10 @@ fn user_preferences_round_trip_through_sqlite() {
         loaded.list_directory_size_display_mode,
         ListDirectorySizeDisplayMode::RecursiveTotalSize
     );
-    assert_eq!(loaded.terminal_emulator, TerminalEmulator::Ghostty);
+    assert_eq!(
+        loaded.terminal_emulator,
+        TerminalChoice::DesktopEntry("com.system76.CosmicTerm.desktop".to_owned())
+    );
     assert!(loaded.network_list_thumbnail_downloads_enabled);
     assert_eq!(loaded.preview_size_limits.sqlite_bytes, 8 * 1024 * 1024);
     assert_eq!(loaded.search_history.entries(), ["images", "report"]);

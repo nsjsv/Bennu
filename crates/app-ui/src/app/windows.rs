@@ -242,7 +242,7 @@ impl FileBrowser {
         ])
     }
 
-    /// 设置窗口正在显示的那一页（分类 + 二级页）要先读的数据：搜索服务状态、日志、装了的字体。
+    /// 设置窗口正在显示的那一页（分类 + 二级页）要先读的数据：搜索服务状态、日志、装了的字体和终端。
     /// 打开窗口、换分类、进二级页都走这里，“哪页要什么”只写在这一处。
     fn refresh_visible_settings_page(&mut self) -> Task<Message> {
         match (self.selected_settings_category, &self.settings_subpage) {
@@ -254,6 +254,7 @@ impl FileBrowser {
                 self.refresh_application_logs()
             }
             (SettingsCategory::Appearance, _) => self.read_installed_fonts(),
+            (SettingsCategory::General, _) => crate::commands::installed_terminals_command(),
             _ => Task::none(),
         }
     }

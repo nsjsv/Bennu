@@ -168,3 +168,33 @@ async fn progress_and_stderr_reach_the_caller() {
         "ERROR: Wrong password?"
     );
 }
+
+/// 7z 写完最后几段进度马上退出：进程已经退出时管道里可能还有没读的进度，要读到 stdout 关上，
+/// 最后的百分比不能丢；最后一段后面没有擦除符也算。
+#[tokio::test]
+async fn progress_written_as_the_process_exits_is_not_lost() {
+    let mut command = Command::new("sh");
+    // 进程本身立刻退出，最后的进度由还拿着 stdout 的子进程稍后写出：先认了退出就一定读不到。
+    command
+        .arg("-c")
+        .arg("(sleep 0.2; printf ' 40%% 1 - a\\b\\b\\b100%% 2 - b') & exit 0");
+    let mut controls = FileOperationControls::running(CancellationToken::new());
+    let mut seen = Vec::new();
+
+    let outcome = run_seven_zip_job(command, &mut controls, |progress| seen.push(progress)).await;
+
+    assert!(outcome.is_ok());
+    assert_eq!(
+        seen,
+        vec![
+            SevenZipProgress {
+                percent: 40,
+                completed_items: 1
+            },
+            SevenZipProgress {
+                percent: 100,
+                completed_items: 2
+            },
+        ]
+    );
+}

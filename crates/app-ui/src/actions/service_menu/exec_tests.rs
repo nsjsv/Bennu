@@ -23,7 +23,11 @@ fn launches(exec: &str, items: &[&str]) -> Vec<ShellLaunch> {
 
 /// 真的交给 `/bin/sh` 跑，返回它打印的东西：值有没有原样到达，只有 shell 说了算。
 fn run(launch: &ShellLaunch) -> String {
-    let output = Command::new("/bin/sh")
+    run_in("/bin/sh", launch)
+}
+
+fn run_in(shell: &str, launch: &ShellLaunch) -> String {
+    let output = Command::new(shell)
         .arg("-c")
         .arg(&launch.script)
         .arg("sh")
@@ -106,10 +110,10 @@ fn inside_quotes_the_value_becomes_part_of_that_string() {
         run_once("printf '[%s]' 'file=%f'", &item),
         "[file=/data/my clip.mp4]"
     );
-    assert_eq!(
-        run_once("printf '[%s]' $'file=%f'", &item),
-        "[file=/data/my clip.mp4]"
-    );
+    // `$'…'` 是作者自己写的，`/bin/sh` 不认它（dash 0.5.13 以前）时整段本来就坏，和展开无关；
+    // 用认它的 bash 跑。值后面的 `\t` 还得是制表符：值放进去之后接着按 `$'…'` 解析。
+    let launch = &launches("printf '[%s]' $'file=%f\\t'", &item)[0];
+    assert_eq!(run_in("bash", launch), "[file=/data/my clip.mp4\t]");
     assert_eq!(
         run_once(r#"printf '[%s]' "%F""#, &["/a/1", "/a/2"]),
         "[/a/1 /a/2]"

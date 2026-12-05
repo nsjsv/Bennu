@@ -57,7 +57,12 @@ impl Pipeline {
         let width_scale = bounds.width / image.width() as f32;
         let height_scale = bounds.height / image.height() as f32;
 
-        let transform = transform.pre_scale(width_scale, height_scale);
+        // Bennu 补丁：位置放进变换里。上游把位置换算成原图像素再截成整数交给 `draw_pixmap`，
+        // 放大显示的小图（原图垫着的缩略图）整张往左上偏出最多一个原图像素，也就是一两个
+        // 屏幕像素：缩略图从原图左边露出一条，预览淡入时露在罩子外面。
+        let transform = transform
+            .pre_translate(bounds.x, bounds.y)
+            .pre_scale(width_scale, height_scale);
 
         let quality = match filter_method {
             raster::FilterMethod::Linear => tiny_skia::FilterQuality::Bilinear,
@@ -65,8 +70,8 @@ impl Pipeline {
         };
 
         pixels.draw_pixmap(
-            (bounds.x / width_scale) as i32,
-            (bounds.y / height_scale) as i32,
+            0,
+            0,
             image,
             &tiny_skia::PixmapPaint {
                 quality,
@@ -158,3 +163,7 @@ struct Entry {
     height: u32,
     pixels: Vec<u32>,
 }
+
+#[cfg(test)]
+#[path = "raster_tests.rs"]
+mod tests;

@@ -73,7 +73,7 @@ DEB_DEPENDS=(
     libglib2.0-0t64
     libjpeg-turbo8
     libnotify-bin
-    libwayland-client0
+    "libwayland-client0 (>= 1.20)"
     libxkbcommon-x11-0
     libxkbcommon0
     wl-clipboard

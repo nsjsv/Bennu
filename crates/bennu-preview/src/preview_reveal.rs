@@ -252,7 +252,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for PreviewReveal<'_,
             viewport,
         );
         if veil > 0.0 {
-            let bounds = layout.bounds();
+            // 四边各多盖一个逻辑像素。内容的边落在半个物理像素上时，那一列内容只画了一部分，压在
+            // 同一位置的罩子也只盖一部分，两次叠起来盖不满；画层的裁剪框还按四舍五入对齐像素，
+            // 那一列可能整列不在罩子这一层里。多出的一圈落在同色的留白和标题栏上，窗口外框画在罩子之上。
+            let bounds = layout.bounds().expand(1.0);
             renderer.with_layer(bounds, |renderer| {
                 renderer.fill_quad(
                     renderer::Quad {
@@ -353,5 +356,84 @@ mod tests {
         reveal.observe(RevealPhase::Content, at(start, 40));
         assert_eq!(reveal.advance(at(start, 40)), None);
         assert_eq!(reveal.veil, 0.0);
+    }
+
+    /// 淡入刚开始（罩子几乎不透明）时画一帧，返回内容露得最多的像素和底色差多少（0–255）。
+    /// 内容是铺满的一片红图，左上角放在 `origin`。
+    fn most_visible_content(origin: iced::Point, scale_factor: f32) -> u8 {
+        use iced::advanced::image::Handle;
+        use iced::widget::image;
+        use iced::{Color, ContentFit, Font, Pixels};
+        use iced_renderer::fallback::Renderer as FallbackRenderer;
+
+        let window = Size::new(80.0, 12.0);
+        let red = Handle::from_rgba(4, 1, [255, 0, 0, 255].repeat(4));
+        let content = image(red)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(ContentFit::Fill);
+        let mut reveal = preview_reveal::<()>(RevealPhase::Content, content.into());
+        let mut tree = Tree::new(&reveal);
+        tree.state.downcast_mut::<RevealState>().veil = 0.999;
+        let mut renderer: iced::Renderer =
+            FallbackRenderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0)));
+        let limits = layout::Limits::new(Size::ZERO, Size::new(40.3, 5.0));
+        let node = reveal
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits)
+            .move_to(origin);
+        let theme = iced::Theme::Light;
+        renderer.reset(Rectangle::with_size(window));
+        reveal.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &theme,
+            &renderer::Style {
+                text_color: Color::BLACK,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &Rectangle::with_size(window),
+        );
+        let FallbackRenderer::Secondary(mut software) = renderer else {
+            unreachable!("built as the software renderer");
+        };
+        let physical = Size::new(
+            (window.width * scale_factor).ceil() as u32,
+            (window.height * scale_factor).ceil() as u32,
+        );
+        let mut pixels = vec![0_u8; (physical.width * physical.height * 4) as usize];
+        software.draw(
+            &mut tiny_skia::PixmapMut::from_bytes(&mut pixels, physical.width, physical.height)
+                .expect("frame size"),
+            &mut iced_tiny_skia::ClipMask::new(physical.width, physical.height).expect("mask"),
+            &iced_tiny_skia::graphics::Viewport::with_physical_size(physical, scale_factor),
+            &[Rectangle::with_size(window)],
+            ui_colors(&theme).background,
+        );
+        // 左上角离内容很远，是纯底色。
+        let background: [u8; 4] = pixels[..4].try_into().expect("one pixel");
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|pixel| pixel.iter().zip(background).map(|(&a, b)| a.abs_diff(b)))
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn at_the_start_of_the_fade_no_pixel_of_the_content_shows() {
+        // 内容的边落在半个物理像素上：抗锯齿只画了一部分的那一列也得盖住。
+        for (x, y, scale_factor) in [
+            (10.0, 3.0, 1.0),
+            (10.4, 2.3, 1.0),
+            (10.6, 2.7, 1.0),
+            (10.0, 3.0, 1.25),
+            (10.3, 2.5, 1.5),
+        ] {
+            let shown = most_visible_content(iced::Point::new(x, y), scale_factor);
+            assert!(shown <= 1, "at ({x}, {y}) scale {scale_factor}: {shown}");
+        }
     }
 }

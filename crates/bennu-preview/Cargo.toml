@@ -103,3 +103,6 @@ naga = { version = "27.0.3", features = ["wgsl-in"] }
 iced_runtime = "0.14"
 # 仅测试用：捕获日志事件，断言清理失败被记录。
 tracing-subscriber.workspace = true
+# 仅测试用：用软件渲染器离屏画部件、看像素（两者本来就在依赖里）。
+iced_tiny_skia = "0.14"
+tiny-skia = "0.11"

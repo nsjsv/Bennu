@@ -100,15 +100,27 @@ pub(crate) async fn run_seven_zip_job(
     let mut buffer = [0_u8; 4096];
     let mut stdout_open = true;
     let mut run_state_open = true;
+    let mut exit_status = None;
 
+    // 进程退出了还要把 stdout 读到头：7z 写完最后几段进度马上退出，退出和没读的进度同时就绪，
+    // 先认了退出就丢掉最后的百分比，进度停在前一格。
     let status = loop {
+        if let (Some(status), false) = (exit_status, stdout_open) {
+            break status;
+        }
         tokio::select! {
-            status = child.wait() => break status.map_err(SevenZipJobFailure::Spawn)?,
+            status = child.wait(), if exit_status.is_none() => {
+                exit_status = Some(status.map_err(SevenZipJobFailure::Spawn)?);
+            }
             read = stdout.read(&mut buffer), if stdout_open => match read {
-                Ok(0) | Err(_) => stdout_open = false,
+                Ok(0) | Err(_) => {
+                    stdout_open = false;
+                    progress_stream.finish(&mut on_progress);
+                }
                 Ok(read) => progress_stream.push(&buffer[..read], &mut on_progress),
             },
-            state = controls.run_state_changed(), if run_state_open => match state {
+            // 退出后 pid 已经回收，可能给了别的进程，不能再发暂停、继续。
+            state = controls.run_state_changed(), if run_state_open && exit_status.is_none() => match state {
                 Some(FileOperationRunState::Paused) => signal(pid, libc::SIGSTOP),
                 Some(FileOperationRunState::Running) => signal(pid, libc::SIGCONT),
                 Some(FileOperationRunState::ApplicationStopping) => {
@@ -118,6 +130,10 @@ pub(crate) async fn run_seven_zip_job(
                 None => run_state_open = false,
             },
             _ = cancel.cancelled() => {
+                // 已经跑完：不再等剩下的输出，按退出码收尾。
+                if let Some(status) = exit_status {
+                    break status;
+                }
                 // 被 SIGSTOP 停住的进程照样能被 SIGKILL 杀掉。
                 let _ = child.kill().await;
                 let error = controls.interruption().unwrap_or(FileError::Cancelled);
@@ -154,16 +170,19 @@ impl SevenZipProgressStream {
     fn push(&mut self, bytes: &[u8], on_progress: &mut impl FnMut(SevenZipProgress)) {
         for &byte in bytes {
             if matches!(byte, b'\x08' | b'\r' | b'\n') {
-                if let Some(progress) =
-                    parse_seven_zip_progress(&String::from_utf8_lossy(&self.pending))
-                {
-                    on_progress(progress);
-                }
-                self.pending.clear();
+                self.finish(on_progress);
             } else {
                 self.pending.push(byte);
             }
         }
+    }
+
+    /// 一段结束：遇到分隔符，或者输出读到头（最后一段后面可以没有分隔符）。
+    fn finish(&mut self, on_progress: &mut impl FnMut(SevenZipProgress)) {
+        if let Some(progress) = parse_seven_zip_progress(&String::from_utf8_lossy(&self.pending)) {
+            on_progress(progress);
+        }
+        self.pending.clear();
     }
 }
 

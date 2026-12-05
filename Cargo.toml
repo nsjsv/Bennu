@@ -159,6 +159,20 @@ panic = "abort"
 # 混色在线性空间，深色字边缘被冲淡，同一个字比桌面上少约三成墨（Noto Sans 13px 实测 117 对 162）；
 # 着色器把字形覆盖率换算成「在 sRGB 里混色」的深浅，浅色字照旧。软件渲染（tiny-skia）本来就在
 # sRGB 里混色，不受影响。着色器的校验测试在 bennu-theme 的 font_families_tests.rs。
+#
+# smithay-clipboard 一处补丁（src/state.rs 的 `remove_capability`）：键盘没了不释放剪贴板和主选区的
+# data device，跟着 seat 走。上游随键盘建、随键盘放；合成器可能已经给刚放掉的设备发了 data_offer，
+# libwayland 丢掉发给已释放对象的事件时不登记里面的新对象 id，合成器下一个新对象的 id 就被客户端当成
+# 非法，整个连接断掉、窗口消失（座位上没有常驻键盘时，蓝牙键盘休眠、KVM 切走、wtype 都会让键盘一出一没）。
+# 只 vendor 了 src，Cargo.toml 去掉了 example 目标和 dev-dependencies。
+#
+# wayland-backend（0.3.17）一处补丁（src/sys/client_impl/mod.rs 的 `send_request`）：销毁请求用
+# `wl_proxy_marshal_array_flags` + `WL_MARSHAL_FLAG_DESTROY`，发请求和销毁代理在 libwayland 的同一把
+# 锁里做完。上游（到 master）先发请求、再另外 `wl_proxy_destroy`，中间别的线程可能已把请求刷给合成器，
+# 合成器回收 id 又建了新对象，读事件的线程登记时 id 还被旧代理占着，报「not a valid new object id」、
+# 连接断掉。winit、剪贴板、拖放三处在不同线程上共用一个连接，换选区时 wl_data_offer 不停地建、销毁，
+# 撞得上。wayland-sys 补了这个函数的声明（libwayland 1.20 起有），常量 `WL_MARSHAL_FLAG_DESTROY`。
+# 两个都只 vendor 了 src 和 build.rs，Cargo.toml 去掉了 test 目标和 dev-dependencies。
 [patch.crates-io]
 cosmic-text = { path = "vendor/cosmic-text" }
 iced_graphics = { path = "vendor/iced_graphics" }
@@ -167,3 +181,6 @@ iced_wgpu = { path = "vendor/iced_wgpu" }
 iced_winit = { path = "vendor/iced_winit" }
 winit = { path = "vendor/winit" }
 cryoglyph = { path = "vendor/cryoglyph" }
+smithay-clipboard = { path = "vendor/smithay-clipboard" }
+wayland-backend = { path = "vendor/wayland-backend" }
+wayland-sys = { path = "vendor/wayland-sys" }

@@ -6,6 +6,7 @@ use bennu_theme::column_geometry::{
     ColumnEntryGeometry, COLUMN_ENTRY_ICON_SIZE, COLUMN_PADDING, COLUMN_THUMBNAIL_SIZE,
 };
 use bennu_theme::controls::full_name_bubble;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
 use bennu_theme::keyed_rows::keyed_rows;
 use bennu_theme::list_rows::{selected_row_style_for_run, SelectionRunPosition};
@@ -39,6 +40,7 @@ const MIN_VISIBLE_LANES: usize = 3;
 /// （÷ 可见栏数，最小 96；首帧探针未回时按估算基准）。
 pub(super) fn columns_body(
     session: &PickerSession,
+    icons: FileIconStyle,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     let lane_width = session.columns_lane_width();
@@ -61,7 +63,7 @@ pub(super) fn columns_body(
             );
         }
         if lane < lane_count {
-            rail = rail.push(lane_view(session, lane, lane_width, emit.clone()));
+            rail = rail.push(lane_view(session, icons, lane, lane_width, emit.clone()));
         } else {
             rail = rail.push(empty_lane(lane_width));
         }
@@ -90,6 +92,7 @@ fn empty_lane(lane_width: f32) -> Element<'static, SessionMessage> {
 /// 单栏：只排视口附近的条目（与主程序同一套行槽几何与余量），上下用占位撑出总高。
 fn lane_view(
     session: &PickerSession,
+    icons: FileIconStyle,
     lane: usize,
     lane_width: f32,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
@@ -119,7 +122,7 @@ fn lane_view(
                 highlighted(index + 1),
             )
         });
-        let row = lane_entry_row(session, lane, entry, run, emit.clone());
+        let row = lane_entry_row(session, icons, lane, entry, run, emit.clone());
         visible.push((
             index as u64,
             container(row).width(Length::Fill).padding(slot_gap).into(),
@@ -172,6 +175,7 @@ fn lane_view(
 /// 样式优先级与主程序一致：选中 > 悬停 > 已打开的子栏。
 fn lane_entry_row(
     session: &PickerSession,
+    icons: FileIconStyle,
     lane: usize,
     entry: &DirectoryEntry,
     selection_run: Option<SelectionRunPosition>,
@@ -226,7 +230,11 @@ fn lane_entry_row(
         super::entry_icon::entry_icon(
             session,
             entry,
-            tone,
+            super::entry_icon::IconLook {
+                style: icons,
+                tone,
+                open: open_child,
+            },
             opacity,
             COLUMN_THUMBNAIL_SIZE,
             COLUMN_ENTRY_ICON_SIZE

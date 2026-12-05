@@ -29,6 +29,7 @@ use crate::text_highlight::HighlightPalette;
 use crate::text_preview::TextPreviewDocument;
 use crate::text_preview_panel::docked_text_panel;
 use crate::text_view::TextViewSettings;
+use bennu_theme::file_icons::FileIconStyle;
 
 // 参数集合是共享预览状态到视图的完整投影，和窗口入口一样平铺
 #[allow(clippy::too_many_arguments)]
@@ -41,6 +42,7 @@ pub fn view_docked_preview<'a, Message>(
     audio_preview: Option<&'a AudioPreviewPlayback>,
     video_preview: Option<&'a VideoPreviewPlayback>,
     media_settings: MediaPlaybackSettings,
+    file_icons: FileIconStyle,
     operation_progress_animation_frame: u8,
     archive_scroll: ScrollRegionWiring<'static, Message>,
     document_scroll: ScrollRegionWiring<'static, Message>,
@@ -114,10 +116,20 @@ where
             entries,
             summary,
             viewport,
-        }) => archive_preview_panel(entries, summary, *viewport, size, archive_scroll).into(),
+        }) => archive_preview_panel(
+            entries,
+            summary,
+            *viewport,
+            size,
+            archive_scroll,
+            file_icons,
+        )
+        .into(),
         // 面板的目标不含文件夹（宿主的 `panel_preview_target`），不会走到这里。
         PreviewState::Ready(PreviewContent::Folder(_)) => Space::new().into(),
-        PreviewState::Ready(PreviewContent::FileFacts(facts)) => file_facts_panel(facts),
+        PreviewState::Ready(PreviewContent::FileFacts(facts)) => {
+            file_facts_panel(facts, file_icons)
+        }
         PreviewState::Ready(PreviewContent::ToolRequired { tool, .. }) => {
             tool_required_panel(*tool)
         }

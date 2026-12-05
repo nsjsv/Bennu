@@ -106,6 +106,8 @@ use crate::appearance::{
 };
 use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
+use crate::file_entry_view::DragEntryIcon;
+use bennu_preview::entry_icons::EntryIcon;
 use crate::floating_surface::{
     dismissable_blocking_floating_surface, floating_surface, modal_floating_surface,
     replaceable_context_menu_floating_surface, FloatingArea, FloatingContent, FloatingPlacement,
@@ -307,7 +309,10 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         // 接收确认是阻塞 Modal：优先于一切非 Modal 浮层，不与菜单/建议共存。
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
-            element: incoming_transfer_confirmation_panel(incoming),
+            element: incoming_transfer_confirmation_panel(
+                incoming,
+                browser.user_config().file_icon_style,
+            ),
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
@@ -336,7 +341,11 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
     } else if let Some(conflict) = &browser.transfer_conflict {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
-            element: transfer_conflict_panel(conflict, &browser.thumbnail_cache),
+            element: transfer_conflict_panel(
+                conflict,
+                &browser.thumbnail_cache,
+                browser.user_config().file_icon_style,
+            ),
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
@@ -1046,20 +1055,15 @@ fn drag_preview_fade(offset: iced::Vector) -> Option<f32> {
 }
 
 /// 单个条目:内容缩略图(没有则退回文件类型图标)+ 文件名,全部
-/// 裸露无背景,随淡出程度向背景色收敛。faded_themed_icon 收的是
-/// "向背景混色量"(1 = 消失),上面算出的 fade 是"可见度"
-/// (1 = 全浓),传参时做 1 - x 换算。
+/// 裸露无背景,随淡出程度变淡。彩色文件图标和缩略图按"可见度"
+/// (1 = 全浓)降不透明度;单色图标和坏链接的警告图标向背景混色,
+/// faded_themed_icon 收的是"向背景混色量"(1 = 消失),传参时做
+/// 1 - x 换算。
 fn drag_preview_entry_tile(
     browser: &FileBrowser,
     path: &std::path::Path,
     fade: f32,
 ) -> Element<'static, Message> {
-    let symbol = browser.file_drag_icon_symbol(path);
-    let tone = if symbol == IconSymbol::TriangleAlert {
-        IconTone::Warning
-    } else {
-        IconTone::Normal
-    };
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -1071,7 +1075,22 @@ fn drag_preview_entry_tile(
             .height(Length::Fixed(DRAG_PREVIEW_TILE_SIZE))
             .opacity(fade)
             .into(),
-        None => faded_themed_icon(symbol, tone, DRAG_PREVIEW_TILE_SIZE, 1.0 - fade).into(),
+        None => match browser.file_drag_icon(path) {
+            DragEntryIcon::Entry(EntryIcon::Colored(icon)) => {
+                icon.view(DRAG_PREVIEW_TILE_SIZE).opacity(fade).into()
+            }
+            DragEntryIcon::Entry(EntryIcon::Monochrome(symbol)) => {
+                faded_themed_icon(symbol, IconTone::Normal, DRAG_PREVIEW_TILE_SIZE, 1.0 - fade)
+                    .into()
+            }
+            DragEntryIcon::BrokenLink => faded_themed_icon(
+                IconSymbol::TriangleAlert,
+                IconTone::Warning,
+                DRAG_PREVIEW_TILE_SIZE,
+                1.0 - fade,
+            )
+            .into(),
+        },
     };
     row![
         leading,

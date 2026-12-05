@@ -16,8 +16,9 @@ use crate::model::{
     FilePropertiesPermissions, FilePropertiesPresentation, FilePropertiesSnapshot,
     FilePropertiesState, Message, ScrollbarRegion,
 };
-use bennu_preview::entry_icons::named_entry_icon_symbol;
+use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
 use bennu_preview::panel_text::readable_text;
+use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 
 use super::auxiliary_window_layout::auxiliary_detail_scroller;
@@ -28,7 +29,7 @@ use super::settings_group::{
     action_row, control_row, label_row, meter_row, muted_setting_text, notice_row, settings_card,
     settings_group, value_row, RowNote, SettingsRow, SETTINGS_GROUP_SPACING,
 };
-use super::{auxiliary_window_message, themed_icon, IconTone};
+use super::{auxiliary_window_message, icon_tone_style, themed_icon, IconTone};
 use folder_style_card::{folder_style_card, FolderStyleCard};
 use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
 use bennu_theme::controls::{icon_button, toggle_button_style, tooltip, tooltip_bubble};
@@ -40,10 +41,11 @@ const REFRESH_ICON_SIZE: f32 = 16.0;
 /// 一页从上到下看完：加载中、读不了、单选、多选都是同一个外壳，打开时布局不跳。
 pub(crate) fn view_properties_window<'a>(
     properties: Option<&'a FilePropertiesState>,
+    icons: FileIconStyle,
     shell: WindowShell<'a, Message>,
 ) -> Element<'a, Message> {
     let body = match properties {
-        Some(properties) => properties_body(properties),
+        Some(properties) => properties_body(properties, icons),
         None => auxiliary_window_message(tr!("No properties are available.")),
     };
     let header = HeaderBar::new()
@@ -70,22 +72,22 @@ fn refresh_button(properties: Option<&FilePropertiesState>) -> Element<'static, 
     .into()
 }
 
-fn properties_body(properties: &FilePropertiesState) -> Element<'_, Message> {
+fn properties_body(properties: &FilePropertiesState, icons: FileIconStyle) -> Element<'_, Message> {
     match &properties.load_state {
         FilePropertiesLoadState::Loading => properties_notice(settings_card(vec![label_row(
             tr!("Loading properties..."),
             Some(RowNote::Hint(properties_target_label(properties))),
         )])),
         FilePropertiesLoadState::LoadingAggregate(snapshot) => properties_page(
-            aggregate_information(snapshot).push(settings_card(vec![notice_row(RowNote::Hint(
+            aggregate_information(snapshot, icons).push(settings_card(vec![notice_row(RowNote::Hint(
                 tr!("Calculating..."),
             ))])),
         ),
         FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Single(snapshot)) => {
-            properties_page(single_information(properties, snapshot))
+            properties_page(single_information(properties, snapshot, icons))
         }
         FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Aggregate(snapshot)) => {
-            let mut page = aggregate_information(snapshot);
+            let mut page = aggregate_information(snapshot, icons);
             // 选中的里有文件夹：一起改样式（文件不受影响），没有「当前」可高亮。
             if snapshot.directory_count > 0 {
                 page = page.push(folder_style_card(FolderStyleCard {
@@ -132,12 +134,16 @@ fn properties_page(content: Column<'_, Message>) -> Element<'_, Message> {
 
 /// 大图标 + 名字 + 一行灰字。
 fn properties_heading(
-    icon: IconSymbol,
+    icon: EntryIcon,
     title: String,
     subtitle: String,
 ) -> Element<'static, Message> {
     row![
-        themed_icon(icon, IconTone::Normal, PROPERTIES_ICON_SIZE),
+        icon.view(
+            PROPERTIES_ICON_SIZE,
+            icon_tone_style(IconTone::Normal),
+            1.0
+        ),
         column![
             readable_text(title).size(TITLE_SIZE).font(BOLD),
             muted_setting_text(subtitle),
@@ -154,11 +160,12 @@ fn properties_heading(
 fn single_information<'a>(
     properties: &'a FilePropertiesState,
     snapshot: &'a FilePropertiesSnapshot,
+    icons: FileIconStyle,
 ) -> Column<'a, Message> {
     let kind = snapshot.details.kind();
     let mut page = column![
         properties_heading(
-            named_entry_icon_symbol(kind, snapshot.name.as_os_str()),
+            path_entry_icon(icons, kind, &snapshot.location.join(&snapshot.name)),
             display_name(&snapshot.name),
             heading_subtitle(snapshot),
         ),
@@ -334,7 +341,10 @@ fn times_card(snapshot: &FilePropertiesSnapshot) -> Element<'static, Message> {
 }
 
 /// 多选：标题是“N 项”，卡片里是各类各几个、在哪、总大小，时间只在大家都一样时有。
-fn aggregate_information(snapshot: &FilePropertiesAggregateSnapshot) -> Column<'_, Message> {
+fn aggregate_information(
+    snapshot: &FilePropertiesAggregateSnapshot,
+    icons: FileIconStyle,
+) -> Column<'_, Message> {
     let location = snapshot
         .common_parent
         .as_deref()
@@ -357,7 +367,10 @@ fn aggregate_information(snapshot: &FilePropertiesAggregateSnapshot) -> Column<'
     );
     column![
         properties_heading(
-            IconSymbol::File,
+            match icons {
+                FileIconStyle::Colored => EntryIcon::Colored(FileIcon::FILE),
+                FileIconStyle::Monochrome => EntryIcon::Monochrome(IconSymbol::File),
+            },
             item_count_label(snapshot.target_count),
             aggregate_type_label(snapshot),
         ),

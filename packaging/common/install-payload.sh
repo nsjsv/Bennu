@@ -40,6 +40,11 @@ install -Dm644 "${REPO_ROOT}/packaging/linux/bennu-search.service" \
     "${PAYLOAD_DIR}/usr/lib/systemd/user/bennu-search.service"
 install -Dm644 "${REPO_ROOT}/LICENSE" \
     "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE"
+# 内置图标的许可证：文件、文件夹图标（Material Icon Theme，MIT），界面图标和单色文件图标（Lucide，ISC）。
+install -Dm644 "${REPO_ROOT}/crates/bennu-theme/assets/icons/material/LICENSE.md" \
+    "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-material-icon-theme.md"
+install -Dm644 "${REPO_ROOT}/crates/bennu-theme/assets/icons/lucide/LICENSE.md" \
+    "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-lucide.md"
 install -Dm644 "${REPO_ROOT}/packaging/linux/bennu.desktop" \
     "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}.desktop"
 install -Dm644 "${REPO_ROOT}/packaging/linux/icons/hicolor/512x512/apps/bennu.png" \
@@ -66,6 +71,8 @@ test -x "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${DECODER_BINARY_NAME}"
 test -x "${PAYLOAD_DIR}/usr/lib/${APP_NAME}/${CONFINE_BINARY_NAME}"
 test -f "${PAYLOAD_DIR}/usr/lib/systemd/user/bennu-search.service"
 test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE"
+test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-material-icon-theme.md"
+test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-lucide.md"
 test -f "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}.desktop"
 test -f "${PAYLOAD_DIR}/usr/share/icons/hicolor/512x512/apps/${APP_NAME}.png"
 test -f "${PAYLOAD_DIR}/usr/share/${APP_NAME}/matugen/bennu-colors.toml"

@@ -25,6 +25,7 @@ pub mod control_pointer;
 pub mod controls;
 pub mod font_families;
 pub mod icon_grid_geometry;
+pub mod file_icons;
 pub mod icons;
 pub mod keyed_rows;
 pub mod list_rows;

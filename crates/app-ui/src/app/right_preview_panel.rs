@@ -168,6 +168,7 @@ impl FileBrowser {
             preview_engine.audio_preview.as_ref(),
             preview_engine.video_preview.as_ref(),
             preview_engine.media_settings,
+            self.user_config.file_icon_style,
             self.operation_progress_animation_frame,
             self.user_config.text_preview_view,
             bennu_preview::text_highlight::HighlightPalette::for_theme(

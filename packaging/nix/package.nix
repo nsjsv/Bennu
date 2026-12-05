@@ -135,7 +135,12 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "Multi-column file manager for Linux written in Rust";
     homepage = "https://github.com/nsjsv/Bennu";
-    license = lib.licenses.gpl3Plus;
+    # 内置图标：Material Icon Theme（MIT）、Lucide（ISC）。
+    license = with lib.licenses; [
+      gpl3Plus
+      mit
+      isc
+    ];
     mainProgram = "bennu";
     platforms = [ "x86_64-linux" ];
   };

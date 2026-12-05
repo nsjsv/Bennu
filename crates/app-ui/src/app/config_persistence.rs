@@ -35,6 +35,17 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
+    pub(super) fn select_file_icon_style(
+        &mut self,
+        style: bennu_theme::file_icons::FileIconStyle,
+    ) -> Task<Message> {
+        if self.user_config.file_icon_style == style {
+            return Task::none();
+        }
+        self.user_config.file_icon_style = style;
+        self.persist_user_preferences_command()
+    }
+
     /// 预览域设置（展开层数/后缀规则/大小上限）的变都以持久化或采纳别的进程的改动收尾，
     /// 这里是引擎配置快照的唯一刷新点，保证引擎读到落盘值。
     pub(super) fn refresh_preview_engine_config(&mut self) {
@@ -144,6 +155,29 @@ mod hand_pointer_tests {
 
         drop(browser.update(Message::HandPointerOnControlsToggled));
         assert_eq!(browser.user_config.control_pointer(), ControlPointer::Arrow);
+    }
+}
+
+#[cfg(test)]
+mod file_icon_style_tests {
+    use bennu_theme::file_icons::FileIconStyle;
+
+    use super::*;
+
+    #[test]
+    fn choosing_a_file_icon_style_saves_only_a_real_change() {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        assert_eq!(browser.user_config.file_icon_style, FileIconStyle::Colored);
+
+        drop(browser.update(Message::FileIconStyleSelected(FileIconStyle::Colored)));
+        assert!(!browser.user_preferences_save_in_flight);
+
+        drop(browser.update(Message::FileIconStyleSelected(FileIconStyle::Monochrome)));
+        assert_eq!(
+            browser.user_config.file_icon_style,
+            FileIconStyle::Monochrome
+        );
+        assert!(browser.user_preferences_save_in_flight);
     }
 }
 

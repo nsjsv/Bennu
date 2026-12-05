@@ -83,6 +83,7 @@ impl FileBrowser {
             background: colors.surface_bright,
             border: subtle_border_color(&theme),
             content: colors.on_surface,
+            dark: theme.extended_palette().is_dark,
         }
     }
 
@@ -105,7 +106,7 @@ impl FileBrowser {
                     .preview_entries
                     .iter()
                     .map(|entry| FileDragIconEntry {
-                        symbol: self.file_drag_icon_symbol(&entry.path),
+                        icon: self.file_drag_icon(&entry.path),
                         label: file_drag_display_name(&entry.path),
                         offset: entry.offset,
                         thumbnail_png_path: self.drag_preview_thumbnail_path(&entry.path),
@@ -117,7 +118,7 @@ impl FileBrowser {
             .first()
             .map(|path| {
                 vec![FileDragIconEntry {
-                    symbol: self.file_drag_icon_symbol(path),
+                    icon: self.file_drag_icon(path),
                     label: file_drag_display_name(path),
                     offset: iced::Vector::new(DRAG_ICON_CURSOR_GAP, DRAG_ICON_CURSOR_GAP),
                     thumbnail_png_path: self.drag_preview_thumbnail_path(path),

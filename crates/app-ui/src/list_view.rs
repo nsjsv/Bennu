@@ -225,6 +225,7 @@ pub(crate) fn list_browser_view<'a>(
                         stripe_index,
                     } => crate::transfer_placeholder_view::transfer_placeholder_list_row(
                         placeholder,
+                        browser.user_config().file_icon_style,
                         &geometry,
                         &visible_columns,
                         stripe_index,
@@ -814,6 +815,7 @@ fn list_placeholder_name_cell<'a>(
             browser,
             entry,
             FileEntryIconTone::Normal,
+            false,
             geometry.icon_density
         ),
         measured_middle_ellipsized_text(
@@ -869,7 +871,13 @@ fn list_name_cell<'a>(
         indent,
         toggle,
         crate::transfer_placeholder_view::entry_icon_with_transfer(
-            entry_thumbnail_or_icon(browser, entry, icon_tone, geometry.icon_density),
+            entry_thumbnail_or_icon(
+                browser,
+                entry,
+                icon_tone,
+                is_expanded_in_place(pane, entry),
+                geometry.icon_density,
+            ),
             transfer,
             geometry.icon_density.thumbnail_size(),
         ),
@@ -885,6 +893,15 @@ fn list_name_cell<'a>(
     .align_y(Alignment::Center)
     .width(list_column_width(width))
     .into()
+}
+
+/// 在原地展开着的文件夹（彩色图标画成打开的）。
+fn is_expanded_in_place(pane: BrowserPaneView<'_>, entry: &DirectoryEntry) -> bool {
+    entry.expands_as_directory()
+        && pane
+            .expanded_directories
+            .get(entry.path())
+            .is_some_and(|expanded| expanded.is_expanded)
 }
 
 fn list_directory_toggle<'a>(

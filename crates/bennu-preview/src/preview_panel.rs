@@ -40,6 +40,7 @@ use crate::text_preview::TextPreviewDocument;
 use crate::text_preview_panel::text_preview_panel;
 use crate::text_view::TextViewSettings;
 use crate::video_preview_panel::video_preview_panel;
+use bennu_theme::file_icons::FileIconStyle;
 
 /// 空格窗口（和文件选择对话框）的入口：无预览会话时显示空态提示。右侧停靠区的面板走
 /// [`crate::docked_preview_panel::view_docked_preview`]。
@@ -55,6 +56,7 @@ pub fn view_preview_window<'a, Message>(
     audio_analysis: Option<&'a AudioAnalysis>,
     video_preview: Option<&'a VideoPreviewPlayback>,
     media_settings: MediaPlaybackSettings,
+    file_icons: FileIconStyle,
     preview_bottom_controls_opacity: f32,
     operation_progress_animation_frame: u8,
     directory_scroll: ScrollRegionWiring<'static, Message>,
@@ -83,6 +85,7 @@ where
             audio_analysis,
             video_preview,
             media_settings,
+            file_icons,
             preview_bottom_controls_opacity,
             operation_progress_animation_frame,
             directory_scroll,
@@ -114,6 +117,7 @@ fn preview_panel<'a, Message>(
     audio_analysis: Option<&'a AudioAnalysis>,
     video_preview: Option<&'a VideoPreviewPlayback>,
     media_settings: MediaPlaybackSettings,
+    file_icons: FileIconStyle,
     preview_bottom_controls_opacity: f32,
     operation_progress_animation_frame: u8,
     directory_scroll: ScrollRegionWiring<'static, Message>,
@@ -151,7 +155,7 @@ where
             remote_preview_download_panel(download, operation_progress_animation_frame).into()
         }
         PreviewState::Ready(PreviewContent::Folder(folder)) => {
-            folder_preview_panel(folder, size, directory_scroll)
+            folder_preview_panel(folder, size, directory_scroll, file_icons)
         }
         PreviewState::Ready(PreviewContent::Text { path, .. }) => text_preview_panel(
             text_preview_document
@@ -166,7 +170,15 @@ where
             entries,
             summary,
             viewport,
-        }) => archive_preview_panel(entries, summary, *viewport, size, archive_scroll).into(),
+        }) => archive_preview_panel(
+            entries,
+            summary,
+            *viewport,
+            size,
+            archive_scroll,
+            file_icons,
+        )
+        .into(),
         PreviewState::Ready(PreviewContent::Sqlite(database)) => sqlite_preview_panel(
             database,
             sqlite_preview_state,
@@ -208,7 +220,9 @@ where
             media_settings,
             size,
         }),
-        PreviewState::Ready(PreviewContent::FileFacts(facts)) => file_facts_panel(facts),
+        PreviewState::Ready(PreviewContent::FileFacts(facts)) => {
+            file_facts_panel(facts, file_icons)
+        }
         PreviewState::Ready(PreviewContent::ToolRequired { tool, .. }) => {
             tool_required_panel(*tool)
         }

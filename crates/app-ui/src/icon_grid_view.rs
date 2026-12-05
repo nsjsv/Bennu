@@ -279,6 +279,7 @@ fn render_rows<'a>(
                     row = row.push(
                         crate::transfer_placeholder_view::transfer_placeholder_grid_cell(
                             placeholder,
+                            browser.user_config().file_icon_style,
                             icon_edge,
                         ),
                     );
@@ -429,6 +430,7 @@ fn icon_grid_entry<'a>(
                 browser,
                 entry,
                 icon_tone,
+                false,
                 FileEntryIconDensity::Grid(icon_edge),
             ))
             .width(Length::Fixed(icon_edge as f32))

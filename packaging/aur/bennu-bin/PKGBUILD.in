@@ -4,7 +4,7 @@ pkgrel=1
 pkgdesc='Bennu — Linux desktop file manager written in Rust and Iced'
 arch=('x86_64')
 url='https://github.com/nsjsv/Bennu'
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later' 'MIT' 'ISC')
 depends=(
     'acl'
     'alsa-lib'

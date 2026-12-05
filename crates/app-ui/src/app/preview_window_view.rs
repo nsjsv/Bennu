@@ -24,6 +24,7 @@ impl FileBrowser {
             preview_engine.audio_analysis.as_ref(),
             preview_engine.video_preview.as_ref(),
             preview_engine.media_settings,
+            self.user_config.file_icon_style,
             preview_bottom_controls_opacity,
             self.operation_progress_animation_frame,
             self.user_config.text_preview_view,

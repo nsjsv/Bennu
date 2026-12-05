@@ -9,6 +9,9 @@ use bennu_theme::hex_color;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::CAPTION_SIZE;
 
+use crate::file_entry_view::DragEntryIcon;
+use bennu_preview::entry_icons::EntryIcon;
+
 // Wayland 协议把拖拽图标位图的左上角钉在光标上;画布因此以光标为
 // 原点向右下展开。协议对 icon surface 没有硬性尺寸限制,512 是为
 // 容纳约 15 个列表行而取的裕量(与 desktop-linux 侧校验值保持一致)。
@@ -39,7 +42,7 @@ const SUMMARY_RADIUS: f32 = 9.0;
 /// 拖出软件的位图中的一个条目:裸露的缩略图/类型图标 + 文件名。
 #[derive(Debug, Clone)]
 pub(crate) struct FileDragIconEntry {
-    pub(crate) symbol: IconSymbol,
+    pub(crate) icon: DragEntryIcon,
     pub(crate) label: String,
     /// 相对按下点(提起瞬间的光标位置)的条目原点偏移。
     pub(crate) offset: iced::Vector,
@@ -55,6 +58,8 @@ pub(crate) struct FileDragPillPalette {
     pub(crate) background: iced::Color,
     pub(crate) border: iced::Color,
     pub(crate) content: iced::Color,
+    /// 深色主题：文件图标在浅色主题下有的要换浅色版（`FileIcon::for_dark_theme`）。
+    pub(crate) dark: bool,
 }
 
 /// 系统级拖拽图像必须一次性生成位图:按提起瞬间的相对位置摆开各
@@ -185,7 +190,8 @@ fn entry_group_svg(
 ) -> Result<String, String> {
     let content = hex_color(palette.content);
     let mut groups = String::new();
-    for (position, _, label_width, measured_width, fade, entry) in tiles {
+    for (index, (position, _, label_width, measured_width, fade, entry)) in tiles.iter().enumerate()
+    {
         let icon_x = position.x + TILE_ICON_LEFT;
         let icon_y = position.y + TILE_ICON_TOP;
         let label_x = position.x + PILL_LABEL_LEFT;
@@ -198,7 +204,7 @@ fn entry_group_svg(
 height=\"{TILE_SIZE}\" href=\"data:image/png;base64,{}\"/>",
                 base64_encode(&png)
             ),
-            _ => nested_icon_svg(entry.symbol, icon_x, icon_y, &content),
+            _ => nested_icon_svg(entry.icon, index, icon_x, icon_y, &palette),
         };
         groups.push_str(&format!(
             "<g opacity=\"{fade:.3}\">{leading}\
@@ -214,9 +220,6 @@ height=\"{canvas_height}\">{groups}</svg>"
     ))
 }
 
-/// 嵌入条目图标:沿用原 SVG 的 viewBox 与形状定义,只注入画布内
-/// 位置(图标源文件自带 24x24 尺寸)并把 currentColor 换成主题前景
-/// 色,实心/线框两种风格都兼容。
 /// 文件名按实测像素截断,保证不超出条目行预留宽度。前缀渲染宽度随
 /// 字符增加单调不减,超宽时对前缀长度二分;结果与旧的逐字符线性推进
 /// 完全一致(单测逐项比对锁定),测量渲染次数从 O(字符数) 降到
@@ -270,9 +273,45 @@ pub(crate) fn file_drag_display_name(path: &Path) -> String {
     crate::formatting::format_middle_ellipsized_text(name, 20)
 }
 
-fn nested_icon_svg(symbol: IconSymbol, x: f32, y: f32, content_hex: &str) -> String {
-    let raw = String::from_utf8_lossy(symbol.bytes()).replace("currentColor", content_hex);
-    raw.replacen("<svg ", &format!("<svg x=\"{x}\" y=\"{y}\" "), 1)
+/// 嵌入条目图标:沿用原 SVG 的 viewBox 与形状定义,注入画布内位置和
+/// 24x24 尺寸。彩色文件图标自带颜色,`id` 加上条目序号前缀(几个图标里
+/// 的渐变可能同名,`url(#…)` 会找到别的图标的那份);单色的实心图标和
+/// 警告图标把 currentColor 换成主题前景色。
+fn nested_icon_svg(
+    icon: DragEntryIcon,
+    index: usize,
+    x: f32,
+    y: f32,
+    palette: &FileDragPillPalette,
+) -> String {
+    match icon {
+        DragEntryIcon::Entry(EntryIcon::Colored(icon)) => {
+            // 主题的 SVG 只有 viewBox，没写尺寸。
+            let prefix = format!("d{index}-");
+            String::from_utf8_lossy(icon.for_dark_theme(palette.dark).svg_bytes())
+                .replace("id=\"", &format!("id=\"{prefix}"))
+                .replace("url(#", &format!("url(#{prefix}"))
+                .replace("href=\"#", &format!("href=\"#{prefix}"))
+                .replacen(
+                    "<svg ",
+                    &format!(
+                        "<svg x=\"{x}\" y=\"{y}\" width=\"{TILE_SIZE}\" height=\"{TILE_SIZE}\" "
+                    ),
+                    1,
+                )
+        }
+        DragEntryIcon::Entry(EntryIcon::Monochrome(symbol)) => {
+            nested_symbol_svg(symbol, x, y, palette)
+        }
+        DragEntryIcon::BrokenLink => nested_symbol_svg(IconSymbol::TriangleAlert, x, y, palette),
+    }
+}
+
+/// 界面图标（lucide 线条、实心文件/文件夹）的源文件自带 24x24 尺寸。
+fn nested_symbol_svg(symbol: IconSymbol, x: f32, y: f32, palette: &FileDragPillPalette) -> String {
+    String::from_utf8_lossy(symbol.bytes())
+        .replace("currentColor", &hex_color(palette.content))
+        .replacen("<svg ", &format!("<svg x=\"{x}\" y=\"{y}\" "), 1)
 }
 
 #[allow(clippy::disallowed_methods, reason = "自己生成的拖拽图标 SVG")]
@@ -410,6 +449,7 @@ fn escape_xml_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bennu_theme::file_icons::FileIcon;
     use iced::color;
 
     fn palette() -> FileDragPillPalette {
@@ -417,12 +457,16 @@ mod tests {
             background: color!(0xf8faf9),
             border: color!(0xd9ddd9),
             content: color!(0x1f2421),
+            dark: false,
         }
     }
 
-    fn entry(symbol: IconSymbol, label: &str, x: f32, y: f32) -> FileDragIconEntry {
+    const FOLDER: DragEntryIcon = DragEntryIcon::Entry(EntryIcon::Colored(FileIcon::FOLDER));
+    const FILE: DragEntryIcon = DragEntryIcon::Entry(EntryIcon::Colored(FileIcon::FILE));
+
+    fn entry(icon: DragEntryIcon, label: &str, x: f32, y: f32) -> FileDragIconEntry {
         FileDragIconEntry {
-            symbol,
+            icon,
             label: label.to_owned(),
             offset: iced::Vector::new(x, y),
             thumbnail_png_path: None,
@@ -520,16 +564,13 @@ fill=\"{content}\">{escaped}</text></svg>",
 
     #[test]
     fn canvas_covers_all_pills_and_stays_within_protocol_limit() {
-        let single = render_wayland_file_drag_icon(
-            &[entry(IconSymbol::FolderSolid, "a.txt", 6.0, 6.0)],
-            None,
-            palette(),
-        )
-        .unwrap();
+        let single =
+            render_wayland_file_drag_icon(&[entry(FOLDER, "a.txt", 6.0, 6.0)], None, palette())
+                .unwrap();
         let spread = render_wayland_file_drag_icon(
             &[
-                entry(IconSymbol::FolderSolid, "a.txt", 6.0, 6.0),
-                entry(IconSymbol::FileSolid, "a.txt", 80.0, 90.0),
+                entry(FOLDER, "a.txt", 6.0, 6.0),
+                entry(FILE, "a.txt", 80.0, 90.0),
             ],
             None,
             palette(),
@@ -546,12 +587,9 @@ fill=\"{content}\">{escaped}</text></svg>",
     #[test]
     fn negative_offsets_shift_into_canvas_without_clipping() {
         // 按住条目中心拖出时偏移为负:整体平移后胶囊必须仍然可见。
-        let icon = render_wayland_file_drag_icon(
-            &[entry(IconSymbol::FolderSolid, "a.txt", -30.0, -20.0)],
-            None,
-            palette(),
-        )
-        .unwrap();
+        let icon =
+            render_wayland_file_drag_icon(&[entry(FOLDER, "a.txt", -30.0, -20.0)], None, palette())
+                .unwrap();
         assert!(icon.width() > 1 && icon.height() > 1);
         assert!(icon
             .premultiplied_rgba()
@@ -561,16 +599,13 @@ fill=\"{content}\">{escaped}</text></svg>",
 
     #[test]
     fn distant_entries_fade_out_entirely() {
-        let near = render_wayland_file_drag_icon(
-            &[entry(IconSymbol::FolderSolid, "a.txt", 6.0, 6.0)],
-            None,
-            palette(),
-        )
-        .unwrap();
+        let near =
+            render_wayland_file_drag_icon(&[entry(FOLDER, "a.txt", 6.0, 6.0)], None, palette())
+                .unwrap();
         let with_distant = render_wayland_file_drag_icon(
             &[
-                entry(IconSymbol::FolderSolid, "a.txt", 6.0, 6.0),
-                entry(IconSymbol::FileSolid, "a.txt", 400.0, 400.0),
+                entry(FOLDER, "a.txt", 6.0, 6.0),
+                entry(FILE, "a.txt", 400.0, 400.0),
             ],
             None,
             palette(),
@@ -590,8 +625,8 @@ fill=\"{content}\">{escaped}</text></svg>",
     fn mixed_symbols_produce_distinct_bitmaps() {
         let file_first = render_wayland_file_drag_icon(
             &[
-                entry(IconSymbol::FileSolid, "a.txt", 6.0, 6.0),
-                entry(IconSymbol::FolderSolid, "a.txt", 6.0, 50.0),
+                entry(FILE, "a.txt", 6.0, 6.0),
+                entry(FOLDER, "a.txt", 6.0, 50.0),
             ],
             None,
             palette(),
@@ -599,8 +634,8 @@ fill=\"{content}\">{escaped}</text></svg>",
         .unwrap();
         let folder_first = render_wayland_file_drag_icon(
             &[
-                entry(IconSymbol::FolderSolid, "a.txt", 6.0, 6.0),
-                entry(IconSymbol::FileSolid, "a.txt", 6.0, 50.0),
+                entry(FOLDER, "a.txt", 6.0, 6.0),
+                entry(FILE, "a.txt", 6.0, 50.0),
             ],
             None,
             palette(),
@@ -614,15 +649,55 @@ fill=\"{content}\">{escaped}</text></svg>",
     }
 
     #[test]
+    fn nested_material_icons_get_their_own_ids() {
+        // folder-css 用 <use xlink:href="#a"> 引用自己 defs 里的形状。
+        let css = DragEntryIcon::Entry(EntryIcon::Colored(FileIcon::FOLDER_CSS));
+        let first = nested_icon_svg(css, 0, 0.0, 0.0, &palette());
+        let second = nested_icon_svg(css, 1, 0.0, 30.0, &palette());
+
+        assert!(first.contains("id=\"d0-a\"") && first.contains("href=\"#d0-a\""));
+        assert!(second.contains("id=\"d1-a\"") && second.contains("href=\"#d1-a\""));
+        assert!(!second.contains("\"#a\""));
+        assert!(first.starts_with(&format!(
+            "<svg x=\"0\" y=\"0\" width=\"{TILE_SIZE}\" height=\"{TILE_SIZE}\" "
+        )));
+        render_wayland_file_drag_icon(
+            &[entry(css, "css", 6.0, 6.0), entry(css, "css", 6.0, 50.0)],
+            None,
+            palette(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn monochrome_drag_icons_are_solid_shapes_in_the_text_color() {
+        let solid = DragEntryIcon::Entry(EntryIcon::Monochrome(IconSymbol::FolderSolid));
+        let nested = nested_icon_svg(solid, 0, 4.0, 8.0, &palette());
+
+        assert!(nested.starts_with("<svg x=\"4\" y=\"8\" "));
+        assert!(nested.contains(&hex_color(palette().content)));
+        assert!(!nested.contains("currentColor"));
+        render_wayland_file_drag_icon(
+            &[
+                entry(solid, "a", 6.0, 6.0),
+                entry(
+                    DragEntryIcon::Entry(EntryIcon::Monochrome(IconSymbol::FileSolid)),
+                    "b",
+                    6.0,
+                    50.0,
+                ),
+            ],
+            None,
+            palette(),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn oversized_group_collapses_into_summary_bitmap() {
         let mut entries = Vec::new();
         for index in 0..24 {
-            entries.push(entry(
-                IconSymbol::FolderSolid,
-                "a.txt",
-                0.0,
-                index as f32 * 24.0,
-            ));
+            entries.push(entry(FOLDER, "a.txt", 0.0, index as f32 * 24.0));
         }
         let collapsed =
             render_wayland_file_drag_icon(&entries, Some("3 folders, 9 files"), palette()).unwrap();
@@ -640,9 +715,9 @@ fill=\"{content}\">{escaped}</text></svg>",
         // 点及其以下的部分——整组平移到右下会把按住条目推离光标。
         let group = render_wayland_file_drag_icon(
             &[
-                entry(IconSymbol::FolderSolid, "a.txt", -6.0, -30.0),
-                entry(IconSymbol::FileSolid, "a.txt", -6.0, -6.0),
-                entry(IconSymbol::FolderSolid, "a.txt", -6.0, 18.0),
+                entry(FOLDER, "a.txt", -6.0, -30.0),
+                entry(FILE, "a.txt", -6.0, -6.0),
+                entry(FOLDER, "a.txt", -6.0, 18.0),
             ],
             Some("3 files"),
             palette(),

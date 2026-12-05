@@ -811,6 +811,7 @@ impl FileBrowser {
                 Task::none()
             }
             Message::ThemeModeSelected(theme_mode) => self.select_theme_mode(theme_mode),
+            Message::FileIconStyleSelected(style) => self.select_file_icon_style(style),
             Message::ColorSchemePresetSelected(color_scheme) => {
                 self.select_color_scheme_preset(color_scheme)
             }

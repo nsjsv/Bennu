@@ -246,3 +246,5 @@ Windows、macOS 和 X11 不保证可用。
 ## 致谢
 
 感谢 [LinuxDo](https://linux.do/) 社区的交流与反馈。
+
+文件和文件夹图标来自 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)（MIT 许可，见[许可证](crates/bennu-theme/assets/icons/material/LICENSE.md)）。界面图标，以及设置里可以换回的单色文件图标，来自 [Lucide](https://lucide.dev/)（ISC 许可，见[许可证](crates/bennu-theme/assets/icons/lucide/LICENSE.md)）。

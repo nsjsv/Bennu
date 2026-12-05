@@ -5,6 +5,7 @@ use iced::Element;
 use crate::app::FileBrowser;
 use crate::model::Message;
 use bennu_theme::controls::SegmentedChoice;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_theme::ThemeMode;
 
@@ -20,7 +21,11 @@ pub(super) fn appearance_settings_sections(browser: &FileBrowser) -> Vec<Element
         settings_group(
             tr!("Theme"),
             None,
-            vec![theme_mode_row(browser), color_scheme_row(browser)],
+            vec![
+                theme_mode_row(browser),
+                color_scheme_row(browser),
+                file_icon_style_row(browser),
+            ],
         ),
         font_settings_group(browser),
         settings_group(tr!("Window controls"), None, window_control_rows(browser)),
@@ -48,6 +53,21 @@ fn theme_mode_row(browser: &FileBrowser) -> SettingsRow<'static> {
         })
         .collect();
     choice_row(tr!("Mode"), None, choices)
+}
+
+/// 文件、文件夹图标：彩色的，或者原来跟文字同色的线条图标（不喜欢花哨的可以换回去）。
+fn file_icon_style_row(browser: &FileBrowser) -> SettingsRow<'static> {
+    let selected = browser.user_config().file_icon_style;
+    let choices = FileIconStyle::ALL
+        .into_iter()
+        .map(|style| SegmentedChoice {
+            label: style.label(),
+            selected: style == selected,
+            message: Some(Message::FileIconStyleSelected(style)),
+            tooltip: None,
+        })
+        .collect();
+    choice_row(tr!("File icons"), None, choices)
 }
 
 fn sidebar_style_row(browser: &FileBrowser) -> SettingsRow<'static> {

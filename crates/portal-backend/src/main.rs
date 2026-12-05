@@ -407,6 +407,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
             window_controls: bennu_theme::window_controls::WindowControlsConfig::default(),
             control_pointer: bennu_theme::control_pointer::ControlPointer::default(),
+            file_icon_style: bennu_theme::file_icons::FileIconStyle::default(),
         },
         system_mode: bennu_theme::AppearanceMode::Light,
         keyboard_modifiers: keyboard::Modifiers::default(),

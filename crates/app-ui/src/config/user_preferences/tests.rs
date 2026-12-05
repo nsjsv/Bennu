@@ -51,6 +51,46 @@ fn sidebar_style_round_trips_and_an_unknown_value_falls_back_to_embedded() {
 }
 
 #[test]
+fn file_icon_style_round_trips_and_old_records_get_the_colored_icons() {
+    let mut config = default_user_config();
+    assert_eq!(config.file_icon_style, FileIconStyle::Colored);
+    config.file_icon_style = FileIconStyle::Monochrome;
+    let stored = UserPreferences::from_user_config(&config).to_stored();
+    assert_eq!(stored.file_icon_style.as_deref(), Some("monochrome"));
+    let interpreted = UserPreferences::from_stored(stored, &default_user_config());
+    assert_eq!(
+        interpreted.preferences.file_icon_style,
+        FileIconStyle::Monochrome
+    );
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+
+    // 加这个设置之前存下的记录没有这一项：用彩色图标，不算读不懂。
+    let legacy = StoredUserPreferences::default();
+    assert_eq!(legacy.file_icon_style, None);
+    let interpreted = UserPreferences::from_stored(legacy, &default_user_config());
+    assert_eq!(
+        interpreted.preferences.file_icon_style,
+        FileIconStyle::Colored
+    );
+    assert!(!interpreted
+        .unrecognized
+        .into_keys()
+        .contains(&"file_icon_style"));
+
+    let mut stored = UserPreferences::from_user_config(&default_user_config()).to_stored();
+    stored.file_icon_style = Some("rainbow".to_owned());
+    let interpreted = UserPreferences::from_stored(stored, &default_user_config());
+    assert_eq!(
+        interpreted.preferences.file_icon_style,
+        FileIconStyle::Colored
+    );
+    assert_eq!(
+        interpreted.unrecognized.into_keys(),
+        vec!["file_icon_style"]
+    );
+}
+
+#[test]
 fn an_unknown_color_scheme_still_counts_as_unreadable() {
     let mut stored = UserPreferences::from_user_config(&default_user_config()).to_stored();
     stored.color_scheme = "sepia".to_owned();

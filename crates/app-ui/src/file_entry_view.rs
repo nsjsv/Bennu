@@ -18,7 +18,8 @@ use crate::progress_ring::progress_ring;
 use crate::thumbnail_cache::{
     COLUMN_THUMBNAIL_EDGE, COLUMN_THUMBNAIL_SIZE, LIST_THUMBNAIL_EDGE, LIST_THUMBNAIL_SIZE,
 };
-use bennu_preview::entry_icons::{file_entry_icon_symbol, file_kind_solid_symbol};
+use bennu_preview::entry_icons::{file_entry_icon, file_kind_solid_symbol, EntryIcon};
+use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::list_rows::SelectionRunPosition;
 use bennu_theme::ui_colors;
@@ -72,6 +73,15 @@ pub(crate) enum FileEntryVisualState {
     OpenChild,
     Selected,
     Dragged,
+}
+
+/// 拖拽预览里一个条目的图标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragEntryIcon {
+    /// 和列表里同一套图标；单色图标设置下是实心的文件、文件夹（`file_kind_solid_symbol`）。
+    Entry(EntryIcon),
+    /// 指向的东西不在了的符号链接：警告色的三角（界面图标）。
+    BrokenLink,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,14 +173,22 @@ impl FileBrowser {
         pending
     }
 
-    /// 拖拽预览图标:按源条目的文件类型取图标;损坏的符号链接显示警告。
-    pub(crate) fn file_drag_icon_symbol(&self, path: &Path) -> IconSymbol {
+    /// 拖拽预览图标:彩色图标和列表里同一个;单色图标用实心的文件、文件夹(中空线条图标叠放会
+    /// 互相穿透,实心形状靠遮挡产生层次);损坏的符号链接显示警告。
+    pub(crate) fn file_drag_icon(&self, path: &Path) -> DragEntryIcon {
+        let style = self.user_config().file_icon_style;
         match self.entry_for_path(path) {
-            Some(entry) if entry.kind() == FileKind::Symlink && entry.is_broken_symlink() => {
-                IconSymbol::TriangleAlert
-            }
-            Some(entry) => file_kind_solid_symbol(entry.kind()),
-            None => IconSymbol::FileSolid,
+            Some(entry) if is_broken_link(entry) => DragEntryIcon::BrokenLink,
+            Some(entry) => DragEntryIcon::Entry(match style {
+                FileIconStyle::Colored => file_entry_icon(style, entry),
+                FileIconStyle::Monochrome => {
+                    EntryIcon::Monochrome(file_kind_solid_symbol(entry.kind()))
+                }
+            }),
+            None => DragEntryIcon::Entry(match style {
+                FileIconStyle::Colored => EntryIcon::Colored(FileIcon::FILE),
+                FileIconStyle::Monochrome => EntryIcon::Monochrome(IconSymbol::FileSolid),
+            }),
         }
     }
 
@@ -241,10 +259,13 @@ fn entry_thumbnail_image(
         .opacity(modifier.opacity())
 }
 
+/// `tone`：单色图标的颜色（选中行上换色，彩色图标不用）；`open`：文件夹画成打开的样子（三栏里
+/// 展开着的那一格、列表里展开了的文件夹，只有彩色图标有打开版）。
 pub(crate) fn entry_thumbnail_or_icon<'a>(
     browser: &'a FileBrowser,
     entry: &DirectoryEntry,
     tone: FileEntryIconTone,
+    open: bool,
     density: FileEntryIconDensity,
 ) -> Element<'a, Message> {
     let modifier = browser.file_entry_content_modifier(entry.path());
@@ -268,7 +289,14 @@ pub(crate) fn entry_thumbnail_or_icon<'a>(
     } else {
         let icon_size = density.icon_size();
         centered_file_entry_icon_slot(
-            entry_icon(entry, tone, density, modifier.opacity()),
+            entry_icon(
+                browser.user_config().file_icon_style,
+                entry,
+                tone,
+                open,
+                density,
+                modifier.opacity(),
+            ),
             icon_size,
             thumbnail_size,
             modifier,
@@ -298,21 +326,6 @@ where
         .center_x(Length::Fixed(slot_size))
         .center_y(Length::Fixed(slot_size))
         .into()
-}
-
-pub(crate) fn file_entry_symbol_icon(
-    symbol: IconSymbol,
-    tone: FileEntryIconTone,
-    size: f32,
-    modifier: FileEntryContentModifier,
-) -> Element<'static, Message> {
-    decorate_file_entry_icon(
-        themed_icon(symbol, tone, size)
-            .opacity(modifier.opacity())
-            .into(),
-        size,
-        modifier,
-    )
 }
 
 fn decorate_file_entry_icon<'a, Renderer>(
@@ -393,32 +406,42 @@ pub(crate) fn themed_icon(
     symbol.view(size).style(icon_tone_style(tone))
 }
 
+/// 彩色图标自带颜色，选中行上也不染色（选中的底色是强调色调淡的，彩色图标看得清）；单色图标
+/// 按 `tone` 染色。
 fn entry_icon(
+    icons: FileIconStyle,
     entry: &DirectoryEntry,
     tone: FileEntryIconTone,
+    open: bool,
     density: FileEntryIconDensity,
     opacity: f32,
 ) -> Element<'static, Message> {
+    let size = density.icon_size();
     if let Some(style) = entry.folder_style().filter(|style| !style.is_default()) {
-        return bennu_preview::folder_looks::styled_folder_icon(
-            style,
-            icon_tone_style(tone),
-            density.icon_size(),
-            opacity,
-        );
+        return match icons {
+            FileIconStyle::Colored => {
+                bennu_preview::folder_looks::styled_entry_folder_icon(style, open, size, opacity)
+            }
+            FileIconStyle::Monochrome => bennu_preview::folder_looks::styled_folder_icon(
+                style,
+                icon_tone_style(tone),
+                size,
+                opacity,
+            ),
+        };
     }
-    let symbol = if entry.kind() == FileKind::Symlink && entry.is_broken_symlink() {
-        IconSymbol::TriangleAlert
-    } else {
-        file_entry_icon_symbol(entry)
-    };
-    let tone = match (symbol, tone) {
-        (IconSymbol::TriangleAlert, _) => FileEntryIconTone::Warning,
-        _ => tone,
-    };
-    themed_icon(symbol, tone, density.icon_size())
-        .opacity(opacity)
-        .into()
+    if is_broken_link(entry) {
+        return themed_icon(IconSymbol::TriangleAlert, FileEntryIconTone::Warning, size)
+            .opacity(opacity)
+            .into();
+    }
+    let icon = file_entry_icon(icons, entry);
+    let icon = if open { icon.opened() } else { icon };
+    icon.view(size, icon_tone_style(tone), opacity)
+}
+
+fn is_broken_link(entry: &DirectoryEntry) -> bool {
+    entry.kind() == FileKind::Symlink && entry.is_broken_symlink()
 }
 
 pub(crate) fn icon_tone_style(

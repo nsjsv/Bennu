@@ -246,3 +246,5 @@ This project is licensed under [GPL-3.0-or-later](LICENSE).
 ## Acknowledgements
 
 Thanks to the [LinuxDo](https://linux.do/) community for discussion and feedback.
+
+File and folder icons come from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT, see [its license](crates/bennu-theme/assets/icons/material/LICENSE.md)). Interface icons, and the monochrome file icons you can switch to in Settings, come from [Lucide](https://lucide.dev/) (ISC, see [its license](crates/bennu-theme/assets/icons/lucide/LICENSE.md)).

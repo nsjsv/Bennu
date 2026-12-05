@@ -1,7 +1,7 @@
 use iced::widget::{button, container, mouse_area, row, scrollable, Column, Space};
 use iced::{Alignment, Element, Length, Theme};
 
-use super::{themed_icon, IconTone, MENU_ICON_SIZE};
+use super::{icon_tone_style, IconTone, MENU_ICON_SIZE};
 use crate::app::folder_tree::{folder_tree_scroll_id, FolderTreeMessage};
 use crate::app::FileBrowser;
 use crate::appearance::icon_svg_style;
@@ -9,11 +9,14 @@ use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
 use crate::folder_tree::{Expander, FolderRow, FOLDER_ROW_HEIGHT};
 use crate::model::Message;
+use bennu_preview::entry_icons::path_entry_icon;
 use bennu_theme::controls::full_name_bubble;
-use bennu_theme::icons::{rotated_chevron_right_view, IconSymbol};
+use bennu_theme::file_icons::FileIconStyle;
+use bennu_theme::icons::rotated_chevron_right_view;
 use bennu_theme::measured_text::measured_middle_ellipsized_text_with_hint;
 use bennu_theme::styles::sidebar_item_button_style;
 use bennu_theme::typography::BODY_SIZE;
+use file_core::FileKind;
 
 const INDENT_PER_LEVEL: f32 = 14.0;
 const EXPANDER_WIDTH: f32 = 18.0;
@@ -39,6 +42,7 @@ pub(super) fn folder_tree_panel(browser: &FileBrowser) -> Element<'_, Message> {
     let current = browser.tab().current_directory();
     let drop_target = browser.folder_tree_drop_target();
     let pane = browser.active_pane_id();
+    let icons = browser.user_config().file_icon_style;
 
     let mut list = Column::new()
         .width(Length::Fill)
@@ -46,7 +50,7 @@ pub(super) fn folder_tree_panel(browser: &FileBrowser) -> Element<'_, Message> {
     for folder in &rows[first..last] {
         let selected = current == Some(folder.path);
         let drop_hovered = drop_target == Some(folder.path);
-        list = list.push(folder_row(folder, selected, drop_hovered, pane));
+        list = list.push(folder_row(folder, selected, drop_hovered, pane, icons));
     }
     list = list.push(Space::new().height(Length::Fixed(
         (rows.len() - last) as f32 * FOLDER_ROW_HEIGHT,
@@ -73,6 +77,7 @@ fn folder_row<'a>(
     selected: bool,
     drop_hovered: bool,
     pane: crate::model::BrowserPaneId,
+    icons: FileIconStyle,
 ) -> Element<'a, Message> {
     let path = folder.path.to_path_buf();
     let tone = if selected {
@@ -80,10 +85,15 @@ fn folder_row<'a>(
     } else {
         IconTone::Normal
     };
+    let icon = path_entry_icon(icons, FileKind::Directory, folder.path);
+    let icon = match folder.expander {
+        Expander::Expanded | Expander::Loading => icon.opened(),
+        Expander::Collapsed | Expander::Empty => icon,
+    };
     let content = row![
         Space::new().width(Length::Fixed(folder.depth as f32 * INDENT_PER_LEVEL)),
         expander(folder.expander, &path),
-        themed_icon(IconSymbol::Folder, tone, MENU_ICON_SIZE),
+        icon.view(MENU_ICON_SIZE, icon_tone_style(tone), 1.0),
         measured_middle_ellipsized_text_with_hint(
             folder.name.to_owned(),
             BODY_SIZE,

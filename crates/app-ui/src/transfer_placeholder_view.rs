@@ -11,9 +11,9 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use bennu_preview::entry_icons::named_entry_icon_symbol;
+use bennu_preview::entry_icons::named_entry_icon;
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::icons::IconSymbol;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::measured_text::{
     measured_middle_ellipsized_centered_text, measured_middle_ellipsized_text,
 };
@@ -23,11 +23,11 @@ use iced::{Alignment, Element, Length};
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
 use crate::appearance::list_row_style;
-use crate::file_entry_view::{file_entry_symbol_icon, FileEntryIconDensity, FileEntryIconTone};
+use crate::file_entry_view::{icon_tone_style, FileEntryIconDensity, FileEntryIconTone};
 use crate::list_view::ListGeometry;
 use crate::model::{
-    DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory, FileEntryContentModifier,
-    ListColumnConfig, ListColumnKind, Message,
+    DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory, ListColumnConfig,
+    ListColumnKind, Message,
 };
 use crate::progress_ring::progress_ring;
 use crate::transfer_placeholders::{
@@ -76,20 +76,21 @@ pub(crate) fn entry_icon_with_transfer<'a>(
 
 pub(crate) fn transfer_placeholder_icon(
     placeholder: &TransferPlaceholder,
+    icons: FileIconStyle,
     density: FileEntryIconDensity,
 ) -> Element<'static, Message> {
-    let symbol = if placeholder.is_directory {
-        IconSymbol::Folder
+    let kind = if placeholder.is_directory {
+        file_core::FileKind::Directory
     } else {
-        named_entry_icon_symbol(file_core::FileKind::File, OsStr::new(&placeholder.name))
+        file_core::FileKind::File
     };
+    let icon = named_entry_icon(icons, kind, OsStr::new(&placeholder.name));
     let icon_size = density.icon_size();
     let slot_size = density.thumbnail_size();
-    let icon_slot: Element<'static, Message> = container(file_entry_symbol_icon(
-        symbol,
-        FileEntryIconTone::Normal,
+    let icon_slot: Element<'static, Message> = container(icon.view(
         icon_size,
-        FileEntryContentModifier::None,
+        icon_tone_style(FileEntryIconTone::Normal),
+        1.0,
     ))
     .width(Length::Fixed(slot_size))
     .height(Length::Fixed(slot_size))
@@ -117,6 +118,7 @@ fn transfer_placeholder_name_text(
 /// 当前值:占位行参与交替,不再与下一真实行同相。
 pub(crate) fn transfer_placeholder_list_row(
     placeholder: &TransferPlaceholder,
+    icons: FileIconStyle,
     geometry: &ListGeometry,
     visible_columns: &[ListColumnConfig],
     stripe_index: usize,
@@ -132,7 +134,7 @@ pub(crate) fn transfer_placeholder_list_row(
         let cell: Element<'static, Message> = match column.kind {
             ListColumnKind::Name => row![
                 Space::new().width(Length::Fixed(geometry.toggle_width)),
-                transfer_placeholder_icon(placeholder, geometry.icon_density),
+                transfer_placeholder_icon(placeholder, icons, geometry.icon_density),
                 transfer_placeholder_name_text(placeholder, geometry.text_size),
             ]
             .spacing(geometry.row_spacing)
@@ -170,10 +172,11 @@ fn list_column_width(width: f32) -> Length {
 /// 多栏视图的占位行:图标+环+名字,末尾留出目录箭头槽位。
 pub(crate) fn transfer_placeholder_column_row(
     placeholder: &TransferPlaceholder,
+    icons: FileIconStyle,
     geometry: crate::three_column_view::ColumnGeometry,
 ) -> Element<'static, Message> {
     let content = row![
-        transfer_placeholder_icon(placeholder, geometry.icon_density),
+        transfer_placeholder_icon(placeholder, icons, geometry.icon_density),
         container(transfer_placeholder_name_text(
             placeholder,
             geometry.text_size
@@ -193,6 +196,7 @@ pub(crate) fn transfer_placeholder_column_row(
 /// 图标网格的占位格子:与条目瓦片同几何,静态无交互。
 pub(crate) fn transfer_placeholder_grid_cell(
     placeholder: &TransferPlaceholder,
+    icons: FileIconStyle,
     icon_edge: u32,
 ) -> Element<'static, Message> {
     use crate::icon_grid_geometry::{
@@ -209,7 +213,7 @@ pub(crate) fn transfer_placeholder_grid_cell(
     .width(Length::Fill);
     container(
         column![
-            transfer_placeholder_icon(placeholder, FileEntryIconDensity::Grid(icon_edge)),
+            transfer_placeholder_icon(placeholder, icons, FileEntryIconDensity::Grid(icon_edge)),
             label,
         ]
         .align_x(Alignment::Center)

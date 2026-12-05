@@ -2,6 +2,7 @@
 //! 缩略图占满槽、名字居中中间省略、选中 / 悬停样式。只排视口附近的格子行，行按序号保留控件状态。
 
 use bennu_theme::controls::full_name_bubble;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icon_grid_geometry::{
     grid_gap, icon_label_spacing, label_height, label_line_height, label_size, row_height,
     tile_padding_horizontal, tile_padding_vertical, tile_visual_height, tile_width,
@@ -26,6 +27,7 @@ use crate::picker_session::{
     PickerSession, SelectionGesture, SessionMessage, SessionScrollRegion, ICON_GRID_EDGE,
 };
 
+use super::entry_icon::IconLook;
 use super::smooth_scroll_for;
 
 /// 图标在图标槽里占的比例（主程序 `FileEntryIconDensity::Grid`）。
@@ -35,6 +37,7 @@ const DIMMED_OPACITY: f32 = 0.55;
 
 pub(super) fn icon_grid_body(
     session: &PickerSession,
+    icons: FileIconStyle,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     if session.rows().is_empty() {
@@ -58,7 +61,7 @@ pub(super) fn icon_grid_body(
             .align_y(Alignment::Start)
             .height(Length::Fixed(row_height(ICON_GRID_EDGE)));
         for row in &entries[first..last] {
-            tiles = tiles.push(tile(session, &row.entry, emit.clone()));
+            tiles = tiles.push(tile(session, icons, &row.entry, emit.clone()));
         }
         visible.push((grid_row as u64, tiles.into()));
     }
@@ -94,6 +97,7 @@ fn spacer(height: f32) -> Element<'static, SessionMessage> {
 
 fn tile(
     session: &PickerSession,
+    icons: FileIconStyle,
     entry: &DirectoryEntry,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
@@ -104,10 +108,14 @@ fn tile(
     } else {
         1.0
     };
-    let tone = if selected {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
+    let icon_look = IconLook {
+        style: icons,
+        tone: if selected {
+            IconTone::Selected
+        } else {
+            IconTone::Normal
+        },
+        open: false,
     };
     let name = entry.name().to_string_lossy().into_owned();
     let label = container(measured_middle_ellipsized_centered_text_with_hint(
@@ -136,7 +144,7 @@ fn tile(
         Column::new()
             .align_x(Alignment::Center)
             .spacing(icon_label_spacing(ICON_GRID_EDGE))
-            .push(tile_icon(session, entry, tone, opacity))
+            .push(tile_icon(session, entry, icon_look, opacity))
             .push(label),
     )
     .padding(iced::Padding {
@@ -174,12 +182,12 @@ fn tile(
 fn tile_icon(
     session: &PickerSession,
     entry: &DirectoryEntry,
-    tone: IconTone,
+    icon_look: IconLook,
     opacity: f32,
 ) -> Element<'static, SessionMessage> {
     let edge = ICON_GRID_EDGE as f32;
     let icon =
-        super::entry_icon::entry_icon(session, entry, tone, opacity, edge, edge * ICON_SCALE);
+        super::entry_icon::entry_icon(session, entry, icon_look, opacity, edge, edge * ICON_SCALE);
     let Some(dots) = bennu_preview::tag_looks::tag_dots(entry) else {
         return icon;
     };

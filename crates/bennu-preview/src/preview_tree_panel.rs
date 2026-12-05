@@ -9,12 +9,13 @@ use std::ops::Range;
 use iced::widget::{column, container, mouse_area, row, text, Column, Space};
 use iced::{Alignment, Element, Length};
 
-use crate::entry_icons::named_entry_icon_symbol;
+use crate::entry_icons::named_entry_icon;
 use crate::folder_preview::{
     FolderNode, FolderPreview, FolderPreviewMessage, FolderRow, FolderUsage,
 };
 use crate::media_keys::folder_keys;
-use bennu_theme::icons::{icon_tone_style, rotated_chevron_right_view, themed_icon, IconTone};
+use bennu_theme::file_icons::FileIconStyle;
+use bennu_theme::icons::{icon_tone_style, rotated_chevron_right_view, IconTone};
 use bennu_theme::measured_text::format_middle_ellipsized_text;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::{
@@ -51,6 +52,7 @@ pub(crate) fn folder_preview_panel<Message>(
     folder: &FolderPreview,
     size: PreviewSize,
     scroll: ScrollRegionWiring<'static, Message>,
+    icon_style: FileIconStyle,
 ) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
@@ -67,6 +69,7 @@ where
                 depth,
                 folder.selected() == Some(node.path.as_path()),
                 show_dates,
+                icon_style,
             ),
             FolderRow::Reading { depth } => status_row(depth, tr!("Reading…")),
             FolderRow::Failed { depth, error } => {
@@ -113,6 +116,7 @@ fn folder_entry_row<Message>(
     depth: usize,
     selected: bool,
     show_dates: bool,
+    icon_style: FileIconStyle,
 ) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
@@ -138,7 +142,7 @@ where
             .interaction(iced::mouse::Interaction::Pointer)
             .into()
     });
-    let content = tree_row_content(depth, toggle, node.kind, &node.name, details);
+    let content = tree_row_content(depth, toggle, icon_style, node.kind, &node.name, details);
     let mut row_container = container(content)
         .padding([3, 6])
         .width(Length::Fill)
@@ -166,6 +170,7 @@ pub(crate) fn archive_preview_panel<Message>(
     viewport: TreeViewport,
     size: PreviewSize,
     scroll: ScrollRegionWiring<'static, Message>,
+    icon_style: FileIconStyle,
 ) -> Column<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
@@ -190,7 +195,7 @@ where
                 TREE_DATE_WIDTH,
             ));
         }
-        archive_entry_row(entry, details)
+        archive_entry_row(entry, details, icon_style)
     });
     Column::new()
         .push(tree_scroller(listing, scroll))
@@ -328,6 +333,7 @@ fn preview_tree_entry_visible(entry: &PreviewTreeEntry, entries: &[PreviewTreeEn
 fn archive_entry_row<Message>(
     entry: &PreviewTreeEntry,
     details: Vec<Element<'static, Message>>,
+    icon_style: FileIconStyle,
 ) -> Element<'static, Message>
 where
     Message: 'static + Clone + From<PreviewMessage>,
@@ -338,6 +344,7 @@ where
     let row_container = container(tree_row_content(
         entry.depth,
         toggle,
+        icon_style,
         entry.kind,
         &entry.name,
         details,
@@ -362,6 +369,7 @@ where
 fn tree_row_content<Message: 'static>(
     depth: usize,
     toggle: Option<Element<'static, Message>>,
+    icon_style: FileIconStyle,
     kind: file_core::FileKind,
     name: &str,
     details: Vec<Element<'static, Message>>,
@@ -375,10 +383,10 @@ fn tree_row_content<Message: 'static>(
     let mut content = row![
         indent,
         toggle,
-        themed_icon(
-            named_entry_icon_symbol(kind, OsStr::new(name)),
-            IconTone::Normal,
+        named_entry_icon(icon_style, kind, OsStr::new(name)).view(
             PREVIEW_ICON_SIZE,
+            icon_tone_style(IconTone::Normal),
+            1.0
         ),
         readable_text(format_middle_ellipsized_text(
             name,

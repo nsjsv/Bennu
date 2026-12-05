@@ -8,6 +8,7 @@ use std::ops::Range;
 use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::full_name_bubble;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{rotated_chevron_right_view, IconTone};
 use bennu_theme::keyed_rows::keyed_rows;
 use bennu_theme::list_rows::{
@@ -40,6 +41,7 @@ use crate::picker_session::{
     ListColumn, PickerRow, PickerSession, SelectionGesture, SessionMessage, SessionScrollRegion,
 };
 
+use super::entry_icon::IconLook;
 use super::smooth_scroll_for;
 
 /// 当前模式下选不了的条目整行变淡（与主程序剪切中的条目同一个淡法）。
@@ -47,6 +49,7 @@ const DIMMED_OPACITY: f32 = 0.55;
 
 pub(super) fn list_body(
     session: &PickerSession,
+    icons: FileIconStyle,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     let window = session.list_row_window();
@@ -65,7 +68,7 @@ pub(super) fn list_body(
         });
         visible.push((
             index as u64,
-            list_row(session, index, row, run, emit.clone()),
+            list_row(session, icons, index, row, run, emit.clone()),
         ));
     }
     let mut content = Column::new()
@@ -205,6 +208,7 @@ fn column_gap() -> Element<'static, SessionMessage> {
 /// 一行：名称格（缩进、展开箭头、图标或缩略图、名字）+ 修改时间 + 大小 + 类型。
 fn list_row(
     session: &PickerSession,
+    icons: FileIconStyle,
     index: usize,
     row: &PickerRow,
     selection_run: Option<SelectionRunPosition>,
@@ -217,10 +221,14 @@ fn list_row(
     } else {
         1.0
     };
-    let tone = if selection_run.is_some() {
-        IconTone::Selected
-    } else {
-        IconTone::Normal
+    let icon_look = IconLook {
+        style: icons,
+        tone: if selection_run.is_some() {
+            IconTone::Selected
+        } else {
+            IconTone::Normal
+        },
+        open: row.expand_progress > 0.0,
     };
     let metadata = entry.metadata();
     let metadata_known =
@@ -237,7 +245,7 @@ fn list_row(
     } else {
         format_file_size(metadata.len)
     };
-    let mut cells = row![name_cell(session, row, tone, opacity, emit.clone())]
+    let mut cells = row![name_cell(session, row, icon_look, opacity, emit.clone())]
         .spacing(0)
         .align_y(Alignment::Center)
         .width(Length::Fill);
@@ -320,7 +328,7 @@ fn list_row(
 fn name_cell(
     session: &PickerSession,
     row: &PickerRow,
-    tone: IconTone,
+    icon_look: IconLook,
     opacity: f32,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
@@ -350,7 +358,7 @@ fn name_cell(
         super::entry_icon::entry_icon(
             session,
             entry,
-            tone,
+            icon_look,
             opacity,
             LIST_THUMBNAIL_SIZE,
             LIST_ICON_SIZE

@@ -47,6 +47,7 @@ pub(crate) fn preview_window_view(
         engine.audio_analysis.as_ref(),
         engine.video_preview.as_ref(),
         engine.media_settings,
+        daemon.look.file_icon_style,
         engine.preview_window_bottom_controls.opacity(),
         // 不定进度动画帧：portal 不移植远程下载管线，无生产者，恒 0。
         0,

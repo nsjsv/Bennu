@@ -148,6 +148,10 @@ pub(crate) struct StoredUserPreferences {
     /// 可点的控件上显示手形指针；None = 还没改过，用默认（关）。
     #[serde(default)]
     pub hand_pointer_on_controls: Option<bool>,
+    /// 文件、文件夹图标：`colored`（彩色）/ `monochrome`（跟文字同色的线条图标）；None = 旧版本
+    /// 数据，读取端用默认的彩色。
+    #[serde(default)]
+    pub file_icon_style: Option<String>,
     #[serde(default = "default_launch_window_policy")]
     pub launch_window_policy: String,
     /// 多栏视图栏宽的调整方式;缺省 = 每栏独立(旧数据行为)。
@@ -296,6 +300,7 @@ impl Default for StoredUserPreferences {
             theme_mode: default_theme_mode(),
             color_scheme: default_color_scheme(),
             hand_pointer_on_controls: None,
+            file_icon_style: None,
             launch_window_policy: default_launch_window_policy(),
             column_width_adjust_mode: default_column_width_adjust_mode(),
             context_menu_layouts: None,

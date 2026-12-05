@@ -17,8 +17,10 @@ use crate::super_box::{
     read_history, BoxMode, BoxRow, Exit, FindStatus, NewEntry, RunEnd, RunState, SuperBox, TabList,
 };
 use crate::terminal_panel::session::TerminalSession;
+use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{normal_button, text_field, text_field_style};
+use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::metrics::{CONTROL_LINE_HEIGHT, CONTROL_PADDING_Y, FIELD_PADDING_X};
 use bennu_theme::styles::{
@@ -59,6 +61,8 @@ struct RowContext<'a> {
     folder: Option<&'a Path>,
     /// 主窗口里选中了几项（命令模式说明它们会作为参数）。
     selected_items: usize,
+    /// 找到的文件、文件夹用哪种图标（设置里的「文件图标」）。
+    icons: FileIconStyle,
 }
 
 pub(super) fn super_box_panel<'a>(
@@ -69,6 +73,7 @@ pub(super) fn super_box_panel<'a>(
         home: &browser.home_dir,
         folder: browser.tab().current_directory(),
         selected_items: browser.tab().selected_paths.len(),
+        icons: browser.user_config().file_icon_style,
     };
     let mut content = Column::new().push(input_field(super_box)).spacing(6);
     if let Some(list) = super_box.tab_list() {
@@ -321,9 +326,26 @@ fn empty_hint(super_box: &SuperBox) -> String {
     }
 }
 
+/// 行首图标：命令用界面图标，找到的文件、文件夹用和列表里一样的文件图标。
+enum RowIcon {
+    Ui(IconSymbol),
+    Entry(FileIcon),
+}
+
+/// 找到的条目：彩色图标按名字、位置挑；单色时和原来一样，只分文件夹和文件。
+fn entry_row_icon(icons: FileIconStyle, kind: file_core::FileKind, path: &Path) -> RowIcon {
+    match path_entry_icon(icons, kind, path) {
+        EntryIcon::Colored(icon) => RowIcon::Entry(icon),
+        EntryIcon::Monochrome(_) => RowIcon::Ui(match kind {
+            file_core::FileKind::Directory => IconSymbol::Folder,
+            _ => IconSymbol::File,
+        }),
+    }
+}
+
 /// 一行的内容：图标、模式胶囊（混在一起的历史）、名字（命令用等宽字）、名字后面的灰字、最右边的灰字。
 struct RowParts {
-    icon: Option<IconSymbol>,
+    icon: Option<RowIcon>,
     chip: Option<BoxMode>,
     title: String,
     monospace: bool,
@@ -333,6 +355,10 @@ struct RowParts {
 
 impl RowParts {
     fn plain(icon: IconSymbol, title: String) -> Self {
+        Self::with_icon(RowIcon::Ui(icon), title)
+    }
+
+    fn with_icon(icon: RowIcon, title: String) -> Self {
         Self {
             icon: Some(icon),
             chip: None,
@@ -363,16 +389,19 @@ fn row_parts(super_box: &SuperBox, row: &BoxRow, context: &RowContext<'_>) -> Ro
         }
         BoxRow::Found(found_index) => {
             let hit = super_box.found(*found_index);
-            let icon = match hit.kind {
-                file_search::SearchFileKind::Directory => IconSymbol::Folder,
-                _ => IconSymbol::File,
+            let kind = match hit.kind {
+                file_search::SearchFileKind::Directory => file_core::FileKind::Directory,
+                file_search::SearchFileKind::File => file_core::FileKind::File,
+                file_search::SearchFileKind::Symlink => file_core::FileKind::Symlink,
+                file_search::SearchFileKind::Other => file_core::FileKind::Other,
             };
+            let icon = entry_row_icon(context.icons, kind, &hit.path);
             RowParts {
                 detail: hit
                     .path
                     .parent()
                     .map(|parent| short_path(parent, context.home)),
-                ..RowParts::plain(icon, hit.display_name.clone())
+                ..RowParts::with_icon(icon, hit.display_name.clone())
             }
         }
         BoxRow::Run(command) => {
@@ -448,9 +477,10 @@ fn row_parts(super_box: &SuperBox, row: &BoxRow, context: &RowContext<'_>) -> Ro
             IconSymbol::ArrowRight,
             tr!("Go to %1", short_path(path, context.home)),
         ),
-        BoxRow::JumpSuggestion(path) => {
-            RowParts::plain(IconSymbol::Folder, short_path(path, context.home))
-        }
+        BoxRow::JumpSuggestion(path) => RowParts::with_icon(
+            entry_row_icon(context.icons, file_core::FileKind::Directory, path),
+            short_path(path, context.home),
+        ),
         BoxRow::Create(NewEntry::File(name)) => {
             RowParts::plain(IconSymbol::Plus, tr!("New file “%1”", name))
         }
@@ -474,7 +504,8 @@ fn result_row<'a>(
     let parts = row_parts(super_box, row, context);
     let mut line = row![].spacing(8).align_y(Alignment::Center);
     line = match parts.icon {
-        Some(icon) => line.push(themed_icon(icon, IconTone::Normal, MENU_ICON_SIZE)),
+        Some(RowIcon::Ui(icon)) => line.push(themed_icon(icon, IconTone::Normal, MENU_ICON_SIZE)),
+        Some(RowIcon::Entry(icon)) => line.push(icon.view(MENU_ICON_SIZE)),
         None => line.push(Space::new().width(Length::Fixed(MENU_ICON_SIZE))),
     };
     let title = readable_text(parts.title);

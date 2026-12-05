@@ -8,6 +8,7 @@ use std::path::Path;
 
 use bennu_state::UserSettingsStore;
 use bennu_theme::control_pointer::ControlPointer;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{
     SidebarStyle, WindowControlKind, WindowControlPlacement, WindowControlSide,
     WindowControlsConfig,
@@ -26,15 +27,17 @@ pub(crate) struct StoredAppearance {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) control_pointer: ControlPointer,
+    pub(crate) file_icon_style: FileIconStyle,
 }
 
 /// 选择窗、预览窗画出来的样子：一次读设置得到的配色、侧栏样式、窗口按钮（放哪边、
-/// 藏哪个）和可点控件的指针形状，和主程序的窗口一样。
+/// 藏哪个）、可点控件的指针形状和文件图标（彩色还是单色），和主程序的窗口一样。
 pub(crate) struct PickerLook {
     pub(crate) theme: Theme,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) control_pointer: ControlPointer,
+    pub(crate) file_icon_style: FileIconStyle,
 }
 
 pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
@@ -51,12 +54,14 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: appearance.sidebar_style,
             window_controls: appearance.window_controls,
             control_pointer: appearance.control_pointer,
+            file_icon_style: appearance.file_icon_style,
         },
         None => PickerLook {
             theme,
             sidebar_style: SidebarStyle::default(),
             window_controls: WindowControlsConfig::default(),
             control_pointer: ControlPointer::default(),
+            file_icon_style: FileIconStyle::default(),
         },
     }
 }
@@ -94,6 +99,9 @@ struct AppearanceSettings {
     /// 主程序存的是 `Option<bool>`：没改过是 null，旧数据没有这个键。
     #[serde(default)]
     hand_pointer_on_controls: Option<bool>,
+    /// 主程序存的也是 `Option<String>`：没改过是 null，旧数据没有这个键。
+    #[serde(default)]
+    file_icon_style: Option<String>,
 }
 
 /// 主程序设置文档里一个窗口按钮的写法。
@@ -112,6 +120,7 @@ impl Default for AppearanceSettings {
             sidebar_style: default_sidebar_style(),
             window_controls: default_window_controls(),
             hand_pointer_on_controls: None,
+            file_icon_style: None,
         }
     }
 }
@@ -185,6 +194,12 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
         control_pointer: ControlPointer::from_hand_setting(
             stored.hand_pointer_on_controls.unwrap_or_default(),
         ),
+        // 读不懂的和没设过的一样用默认（彩色）：主程序那边会提示并改回默认。
+        file_icon_style: stored
+            .file_icon_style
+            .as_deref()
+            .and_then(FileIconStyle::from_config_value)
+            .unwrap_or_default(),
     })
 }
 
@@ -311,6 +326,7 @@ mod tests {
             sidebar_style: SidebarStyle::Embedded,
             window_controls: WindowControlsConfig::default(),
             control_pointer: ControlPointer::default(),
+            file_icon_style: FileIconStyle::default(),
         }
     }
 
@@ -398,6 +414,48 @@ mod tests {
         let appearance = read_stored_appearance(&database).expect("stored appearance");
         assert_eq!(appearance.sidebar_style, SidebarStyle::Embedded);
         assert_eq!(appearance.color_scheme, ColorSchemePreset::Nord);
+    }
+
+    #[test]
+    fn the_chooser_uses_the_file_icons_the_user_chose() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database = directory.path().join("state.sqlite");
+        UserSettingsStore::new(&database).expect("create store");
+        let icons_for = |payload: &str| {
+            rusqlite::Connection::open(&database)
+                .unwrap()
+                .execute(
+                    "INSERT OR REPLACE INTO user_preferences (preference_key, payload_json, updated_at_ms)
+                     VALUES (?1, ?2, 1)",
+                    [bennu_state::USER_PREFERENCES_KEY, payload],
+                )
+                .unwrap();
+            read_stored_appearance(&database)
+                .expect("stored appearance")
+                .file_icon_style
+        };
+
+        assert_eq!(
+            icons_for(r#"{"file_icon_style":"monochrome"}"#),
+            FileIconStyle::Monochrome
+        );
+        assert_eq!(
+            icons_for(r#"{"file_icon_style":"colored"}"#),
+            FileIconStyle::Colored
+        );
+        // 没改过（null）、旧数据（没有这个键）、认不出的值都用彩色。
+        assert_eq!(
+            icons_for(r#"{"file_icon_style":null}"#),
+            FileIconStyle::Colored
+        );
+        assert_eq!(
+            icons_for(r#"{"theme_mode":"dark"}"#),
+            FileIconStyle::Colored
+        );
+        assert_eq!(
+            icons_for(r#"{"file_icon_style":"neon"}"#),
+            FileIconStyle::Colored
+        );
     }
 
     #[test]

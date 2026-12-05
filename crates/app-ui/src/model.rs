@@ -687,6 +687,7 @@ pub(crate) enum Message {
     WindowControlMoveRequested(WindowControlKind, WindowControlMoveDirection),
     WindowControlsReset,
     SidebarStyleSelected(bennu_theme::window_controls::SidebarStyle),
+    FileIconStyleSelected(bennu_theme::file_icons::FileIconStyle),
     ApplicationLogsRefreshRequested,
     ApplicationLogsLoaded(
         ApplicationLogRequest,

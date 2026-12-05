@@ -41,6 +41,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Color scheme", "配色"),
     // Matugen 壁纸取色还没有生成配色文件。
     ("Not generated yet", "还没有生成"),
+    // 外观 → 主题：文件、文件夹图标用彩色的还是跟文字同色的线条图标。
+    ("File icons", "文件图标"),
+    ("Colored", "彩色"),
+    ("Monochrome", "单色"),
     ("Window controls", "窗口控制"),
     ("Left", "左侧"),
     ("Right", "右侧"),
@@ -255,6 +259,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Version %1", "版本 %1"),
     ("License", "许可证"),
     ("Bennu is free software released under the GNU General Public License, version 3 or later.", "Bennu 是自由软件，基于 GNU 通用公共许可证第三版或更高版本授权。"),
+    ("File and folder icons come from Material Icon Theme (MIT License). Interface icons and the monochrome file icons come from Lucide (ISC License).", "文件和文件夹图标来自 Material Icon Theme（MIT 许可证），界面图标和单色文件图标来自 Lucide（ISC 许可证）。"),
     ("GitHub repository", "GitHub 仓库"),
     ("Report issues or browse the source code in your browser.", "在浏览器中查看源代码或提交问题。"),
     ("Copy Troubleshooting Info", "复制诊断信息"),

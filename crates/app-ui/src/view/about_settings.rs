@@ -27,9 +27,15 @@ pub(super) fn about_settings_sections(browser: &FileBrowser) -> Vec<Element<'sta
         settings_group(
             tr!("License"),
             None,
-            vec![notice_row(RowNote::Hint(tr!(
-                "Bennu is free software released under the GNU General Public License, version 3 or later."
-            )))],
+            vec![
+                notice_row(RowNote::Hint(tr!(
+                    "Bennu is free software released under the GNU General Public License, version 3 or later."
+                ))),
+                // 内置图标的许可证随安装包装在 /usr/share/licenses/bennu/ 下。
+                notice_row(RowNote::Hint(tr!(
+                    "File and folder icons come from Material Icon Theme (MIT License). Interface icons and the monochrome file icons come from Lucide (ISC License)."
+                ))),
+            ],
         ),
         settings_card(vec![
             link_row(

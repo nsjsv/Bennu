@@ -276,6 +276,7 @@ fn directory_column<'a>(
                     MergedTransferItem::Placeholder(placeholder) => {
                         crate::transfer_placeholder_view::transfer_placeholder_column_row(
                             &placeholder,
+                            browser.user_config().file_icon_style,
                             geometry,
                         )
                     }
@@ -505,7 +506,13 @@ fn column_entry_row<'a>(
 
     let row_content = row![
         crate::transfer_placeholder_view::entry_icon_with_transfer(
-            entry_thumbnail_or_icon(browser, entry, icon_tone, geometry.icon_density),
+            entry_thumbnail_or_icon(
+                browser,
+                entry,
+                icon_tone,
+                active_child == Some(entry.path()),
+                geometry.icon_density,
+            ),
             transfer,
             geometry.icon_density.thumbnail_size(),
         ),

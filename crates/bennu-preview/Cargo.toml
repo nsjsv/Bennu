@@ -59,6 +59,8 @@ bennu-theme = { path = "../bennu-theme" }
 thumbnails = { path = "../thumbnails" }
 roxmltree = "0.20.0"
 blake3.workspace = true
+# dirs=列表里认出用户的家目录和 XDG 目录（下载、图片……），给它们配专门的文件夹图标。
+dirs.workspace = true
 sandboxed-decoding = { path = "../sandboxed-decoding" }
 # ffmpeg、poppler、LibreOffice 经受限启动器起（只读得到那一个文件）。
 tool-confinement = { path = "../tool-confinement" }

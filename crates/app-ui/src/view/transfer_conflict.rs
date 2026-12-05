@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -6,7 +5,7 @@ use iced::widget::{column, container, image, row, Space};
 use iced::{Alignment, Element, Length};
 
 use super::dialog::{self, Dialog};
-use super::{themed_icon, IconTone};
+use super::{icon_tone_style, IconTone};
 use crate::formatting::{format_file_size, format_middle_ellipsized_text, format_system_time};
 use crate::model::{
     Message, TransferConflictChoice, TransferConflictItem, TransferConflictMetadata,
@@ -15,11 +14,11 @@ use crate::model::{
 use crate::thumbnail_cache::{
     request_for_transfer_conflict_path, ThumbnailCache, TRANSFER_CONFLICT_THUMBNAIL_EDGE,
 };
-use bennu_preview::entry_icons::named_entry_icon_symbol;
+use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::check_box;
 use bennu_theme::controls::normal_button;
-use bennu_theme::icons::IconSymbol;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::{BOLD, HEADING_SIZE};
 
 const TRANSFER_CONFLICT_PANEL_WIDTH: f32 = 560.0;
@@ -31,6 +30,7 @@ const TRANSFER_CONFLICT_THUMBNAIL_SIZE: f32 = 48.0;
 pub(super) fn transfer_conflict_panel<'a>(
     state: &'a TransferConflictState,
     thumbnail_cache: &'a ThumbnailCache,
+    icons: FileIconStyle,
 ) -> Element<'a, Message> {
     let Some(conflict) = state.current_conflict() else {
         return Dialog::new(
@@ -46,12 +46,14 @@ pub(super) fn transfer_conflict_panel<'a>(
             &conflict.target_metadata,
             &conflict.target,
             thumbnail_cache,
+            icons,
         ),
         conflict_file_section(
             ConflictFileSectionKind::Incoming,
             &conflict.source_metadata,
             &conflict.source,
             thumbnail_cache,
+            icons,
         ),
         check_box(state.apply_to_all)
             .label(tr!("Apply this action to all files and folders"))
@@ -128,13 +130,14 @@ fn conflict_file_section<'a>(
     metadata: &TransferConflictMetadata,
     path: &Path,
     thumbnail_cache: &'a ThumbnailCache,
+    icons: FileIconStyle,
 ) -> Element<'a, Message> {
     column![
         readable_text(conflict_section_title(section_kind, metadata, path))
             .size(HEADING_SIZE)
             .font(BOLD),
         row![
-            conflict_thumbnail(metadata, path, thumbnail_cache),
+            conflict_thumbnail(metadata, path, thumbnail_cache, icons),
             column![
                 readable_text(conflict_size_label(metadata)),
                 readable_text(conflict_modified_label(metadata.modified)),
@@ -196,6 +199,7 @@ fn conflict_thumbnail(
     metadata: &TransferConflictMetadata,
     path: &Path,
     thumbnail_cache: &ThumbnailCache,
+    icons: FileIconStyle,
 ) -> Element<'static, Message> {
     if let Some(thumbnail) =
         request_for_transfer_conflict_path(path, metadata, TRANSFER_CONFLICT_THUMBNAIL_EDGE)
@@ -211,10 +215,10 @@ fn conflict_thumbnail(
         .into();
     }
 
-    container(themed_icon(
-        conflict_icon_symbol(metadata, path),
-        IconTone::Normal,
+    container(conflict_icon(icons, metadata, path).view(
         22.0,
+        icon_tone_style(IconTone::Normal),
+        1.0,
     ))
     .width(Length::Fixed(TRANSFER_CONFLICT_THUMBNAIL_SIZE))
     .height(Length::Fixed(TRANSFER_CONFLICT_THUMBNAIL_SIZE))
@@ -223,13 +227,15 @@ fn conflict_thumbnail(
     .into()
 }
 
-fn conflict_icon_symbol(metadata: &TransferConflictMetadata, path: &Path) -> IconSymbol {
-    if metadata.is_directory {
-        IconSymbol::Folder
+fn conflict_icon(
+    icons: FileIconStyle,
+    metadata: &TransferConflictMetadata,
+    path: &Path,
+) -> EntryIcon {
+    let kind = if metadata.is_directory {
+        file_core::FileKind::Directory
     } else {
-        named_entry_icon_symbol(
-            file_core::FileKind::File,
-            path.file_name().unwrap_or_else(|| OsStr::new("")),
-        )
-    }
+        file_core::FileKind::File
+    };
+    path_entry_icon(icons, kind, path)
 }

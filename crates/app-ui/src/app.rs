@@ -1212,7 +1212,11 @@ impl FileBrowser {
         match self.auxiliary_window(window) {
             Some(AuxiliaryWindow::Settings) => view_settings_window(self, window),
             Some(AuxiliaryWindow::Properties) => self.window_frame(window, |shell| {
-                view_properties_window(self.properties.as_ref(), shell)
+                view_properties_window(
+                    self.properties.as_ref(),
+                    self.user_config.file_icon_style,
+                    shell,
+                )
             }),
             Some(AuxiliaryWindow::Transfer) => self.single_window_view(
                 window,

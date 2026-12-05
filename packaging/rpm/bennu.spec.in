@@ -3,7 +3,7 @@ Version:        @SEMVER@
 Release:        1%{?dist}
 Summary:        Linux desktop file manager written in Rust and Iced
 
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND MIT AND ISC
 URL:            https://github.com/nsjsv/Bennu
 BuildArch:      x86_64
 
@@ -22,6 +22,8 @@ bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@PORTAL
 
 %files
 %license /usr/share/licenses/bennu/LICENSE
+%license /usr/share/licenses/bennu/LICENSE-material-icon-theme.md
+%license /usr/share/licenses/bennu/LICENSE-lucide.md
 %doc /usr/share/doc/bennu/matugen.md
 /usr/bin/bennu
 /usr/lib/bennu/bennu-searchd

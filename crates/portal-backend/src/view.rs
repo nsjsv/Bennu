@@ -23,6 +23,7 @@ use crate::picker_session::{
 use crate::{Message, PickerDaemon};
 use bennu_preview::window_shell::{split_window, HeaderBar, SplitPane};
 use bennu_theme::controls::check_box;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::controls::dropdown;
 use bennu_theme::controls::{normal_button, suggested_button};
 use bennu_theme::controls::{text_field, TextField};
@@ -106,7 +107,11 @@ pub(crate) fn picker_window_view<'a>(
 ) -> Element<'a, Message> {
     let to_window = move |message| Message::Session(window, message);
     let emit = |message| message;
-    let body = column![listing_body(session, emit), confirm_footer(session, emit)];
+    let icons = daemon.look.file_icon_style;
+    let body = column![
+        listing_body(session, icons, emit),
+        confirm_footer(session, emit)
+    ];
     let window_content = split_window(
         SplitPane {
             header: HeaderBar::new().title(session_window_title(session)),
@@ -151,11 +156,12 @@ fn readable_label(label: String) -> iced::widget::Text<'static, Theme> {
 /// 空文件夹的提示由各视图自己放（列表在表头下面）。与主程序同。
 fn listing_body(
     session: &PickerSession,
+    icons: FileIconStyle,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     // 「从手机接收」开着时占住文件区。
     let body = phone_receive::phone_receive_panel(session, emit.clone())
-        .unwrap_or_else(|| listing_content(session, emit));
+        .unwrap_or_else(|| listing_content(session, icons, emit));
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -174,6 +180,7 @@ fn listing_body(
 
 fn listing_content(
     session: &PickerSession,
+    icons: FileIconStyle,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     match session.listing() {
@@ -198,9 +205,9 @@ fn listing_content(
         .center(Length::Fill)
         .into(),
         DirectoryListing::Ready(_) => match session.view_mode() {
-            PickerViewMode::Icons => icon_grid::icon_grid_body(session, emit),
-            PickerViewMode::Columns => columns::columns_body(session, emit),
-            PickerViewMode::List => list::list_body(session, emit),
+            PickerViewMode::Icons => icon_grid::icon_grid_body(session, icons, emit),
+            PickerViewMode::Columns => columns::columns_body(session, icons, emit),
+            PickerViewMode::List => list::list_body(session, icons, emit),
         },
     }
 }

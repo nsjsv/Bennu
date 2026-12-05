@@ -2,7 +2,7 @@
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 侧边栏
-    ("Home", "主目录"),
+    ("Home", "Home"),
     ("Desktop", "桌面"),
     ("Documents", "文档"),
     ("Downloads", "下载"),
@@ -190,7 +190,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Create Symbolic Link", "创建符号链接"),
     ("Send to Phone", "发送到手机"),
     ("Empty Trash", "清空回收站"),
-    ("Open Containing Folder", "打开所在目录"),
+    ("Open Containing Folder", "打开所在文件夹"),
     ("Add to Favorites", "加入收藏夹"),
     ("Remove from Favorites", "从收藏夹移除"),
     ("File entry menu", "文件条目菜单"),

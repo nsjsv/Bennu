@@ -12,7 +12,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "Received %1 file(s), %2 failed.",
         "已接收 %1 个文件，%2 个失败。",
     ),
-    ("Choose receive directory", "选择接收目录"),
+    ("Choose receive directory", "选择接收文件夹"),
     (
         "Could not start receiving: port %1 is already in use. Turn off receiving or choose another port.",
         "接收没开起来：端口 %1 被占用。关掉接收，或换一个端口。",
@@ -24,7 +24,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Receiving stopped (port %1): %2", "接收已停止（端口 %1）：%2"),
     (
         "the selected location is not a local directory",
-        "所选位置不是本地目录",
+        "所选位置不是本地文件夹",
     ),
     ("the selected picture is not a local file", "选的图片不是本机文件"),
     (

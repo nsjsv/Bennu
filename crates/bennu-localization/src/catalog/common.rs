@@ -53,7 +53,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Name", "名称"),
     ("Size", "大小"),
     ("Kind", "类型"),
-    ("Directory", "目录"),
+    ("Directory", "文件夹"),
     ("Today", "今天"),
     ("Yesterday", "昨天"),
     ("1 item", "1 个项目"),

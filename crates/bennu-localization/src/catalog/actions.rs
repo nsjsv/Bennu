@@ -150,7 +150,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Dolphin Service Menus", "Dolphin 服务菜单"),
     (
         "Read from kio/servicemenus in the data folders, by the same rules as Dolphin. Ones turned off in Dolphin's settings are left out. They can have shortcuts too.",
-        "从各数据目录的 kio/servicemenus 读取，规则和 Dolphin 一样。在 Dolphin 设置里关掉的不列出。它们也能绑快捷键。",
+        "从各数据文件夹的 kio/servicemenus 读取，规则和 Dolphin 一样。在 Dolphin 设置里关掉的不列出。它们也能绑快捷键。",
     ),
     // 动作编辑器
     ("%1 Copy", "%1 副本"),

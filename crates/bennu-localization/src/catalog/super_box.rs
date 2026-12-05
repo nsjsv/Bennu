@@ -31,7 +31,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Super Box Opens In", "超级输入框默认模式"),
     ("Find a feature, action, setting or favorite", "找功能、动作、设置或收藏"),
-    ("Go to a path; ~ is your home folder", "输入路径，~ 是主目录"),
+    ("Go to a path; ~ is your home folder", "输入路径，~ 是 Home"),
     ("Name of the new file; end it with / for a folder", "新文件的名字；以 / 结尾是文件夹"),
     ("Nothing matches", "没有找到"),
     (

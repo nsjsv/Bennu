@@ -9,9 +9,9 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Loading preview...", "正在加载预览..."),
     (
         "Preview is only available for directories, archives, audio files, images, and text files",
-        "仅支持预览目录、归档、音频、图像和文本文件",
+        "仅支持预览文件夹、归档、音频、图像和文本文件",
     ),
-    ("Empty directory", "空目录"),
+    ("Empty directory", "空文件夹"),
     ("Empty archive", "空归档"),
     ("Could not load: %1", "无法加载：%1"),
     ("Pin", "固定"),
@@ -207,9 +207,9 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("LibreOffice output is not a PDF file", "LibreOffice 输出不是 PDF 文件"),
     ("LibreOffice produced an empty PDF", "LibreOffice 生成了空 PDF"),
     ("LibreOffice output escaped the preview workspace", "LibreOffice 输出逃离了预览工作区"),
-    ("LibreOffice output directory identity changed", "LibreOffice 输出目录身份已变化"),
+    ("LibreOffice output directory identity changed", "LibreOffice 输出文件夹身份已变化"),
     ("Could not inspect LibreOffice output: %1", "无法检查 LibreOffice 输出：%1"),
-    ("Could not inspect LibreOffice output directory: %1", "无法检查 LibreOffice 输出目录：%1"),
+    ("Could not inspect LibreOffice output directory: %1", "无法检查 LibreOffice 输出文件夹：%1"),
     (
         "Converted Office PDF is too large to preview (%1). Maximum preview size is %2.",
         "转换后的 Office PDF 过大（%1），最大预览大小为 %2",

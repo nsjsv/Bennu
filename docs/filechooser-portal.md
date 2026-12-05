@@ -22,7 +22,7 @@
 - `current_filter`：调用方传了 `filters` 时，响应携带 `(sa(us))` 形态的
   `current_filter`（确认时激活的规则）；未传则不带该键
 - 起始目录优先级：调用方 `current_folder` > 上次记忆（`~/.config/bennu/portal.toml`）
-  > 主目录
+  > Home
 
 ## 手动接管（安装后不会自动生效）
 

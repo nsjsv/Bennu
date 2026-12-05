@@ -65,7 +65,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("File name: %1", "文件名：%1"),
     ("Items: %1", "项目数：%1"),
     ("Original: %1", "原始位置：%1"),
-    ("Directory: %1", "目录：%1"),
+    ("Directory: %1", "文件夹：%1"),
     ("Status: %1", "状态：%1"),
     ("Progress: %1", "进度：%1"),
     ("Current file: %1 (%2)", "当前文件：%1（%2）"),

@@ -12,6 +12,7 @@ use iced::{Alignment, Background, Border, Color, Element, Font, Length, Theme};
 use crate::app::{super_box_input_id, FileBrowser, SuperBoxMessage};
 use crate::formatting::{format_middle_ellipsized_text, format_system_time};
 use crate::model::Message;
+use crate::search_result_text::home_relative_text;
 use crate::super_box::{
     read_history, BoxMode, BoxRow, Exit, FindStatus, NewEntry, RunEnd, RunState, SuperBox, TabList,
 };
@@ -594,12 +595,7 @@ fn output_text<'a>(
 
 /// 主目录下的路径写成 `~/…`，太长时从中间省略。
 fn short_path(path: &Path, home: &Path) -> String {
-    let shown = match path.strip_prefix(home) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    };
-    format_middle_ellipsized_text(&shown, PATH_MAX_CHARS)
+    format_middle_ellipsized_text(&home_relative_text(path, home), PATH_MAX_CHARS)
 }
 
 fn muted(text: String) -> Element<'static, Message> {

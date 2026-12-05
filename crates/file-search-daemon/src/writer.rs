@@ -100,8 +100,6 @@ enum WriteCommand {
     },
     /// 提交当前批。一件维护工作返回前调用，让批不跨工作，提交失败也算在这件工作头上。
     CommitPending(Sender<SearchResult<()>>),
-    /// 统计当前可查询条目，并继续复用 writer 持有的数据库连接。
-    Count(Sender<SearchResult<u64>>),
     /// Stop the writer after every previously queued command has been applied.
     /// Used when a stale daemon is retiring itself during a version handoff so
     /// the next daemon never races it for the writable SQLite connection.
@@ -119,6 +117,7 @@ pub struct IndexWriter {
     maintenance_cancelled: Arc<AtomicBool>,
     join: Mutex<Option<JoinHandle<()>>>,
     known_tags: watch::Receiver<KnownTags>,
+    visible_files: watch::Receiver<u64>,
 }
 
 /// 索引里出现过的全部标签名（见 `SearchDatabase::known_tags`）。
@@ -134,6 +133,7 @@ impl IndexWriter {
         let maintenance_cancelled = Arc::new(AtomicBool::new(false));
         let writer_maintenance_cancelled = Arc::clone(&maintenance_cancelled);
         let (known_tags_sender, known_tags) = watch::channel(read_known_tags(&database));
+        let (visible_files_sender, visible_files) = watch::channel(read_visible_files(&database));
         let join = thread::Builder::new()
             .name("file-search-writer".to_owned())
             .spawn(move || {
@@ -143,6 +143,7 @@ impl IndexWriter {
                     receiver,
                     writer_maintenance_cancelled,
                     known_tags_sender,
+                    visible_files_sender,
                 )
             })
             .expect("spawn search writer thread");
@@ -152,12 +153,18 @@ impl IndexWriter {
             maintenance_cancelled,
             join: Mutex::new(Some(join)),
             known_tags,
+            visible_files,
         }
     }
 
     /// 订阅已知标签：写库线程每次提交后重算，集合变了才通知。写库线程退出后 `changed` 报错。
     pub(crate) fn known_tags(&self) -> watch::Receiver<KnownTags> {
         self.known_tags.clone()
+    }
+
+    /// 订阅已提交的可查文件数：写库线程每次提交后重读，建索引的长工作中途也跟着涨。
+    pub(crate) fn visible_files(&self) -> watch::Receiver<u64> {
+        self.visible_files.clone()
     }
 
     /// Blocks until the dedicated writer has applied the file and returns that write's outcome.
@@ -363,15 +370,6 @@ impl IndexWriter {
         self.interrupt.interrupt();
     }
 
-    /// 返回当前可查询的索引条目数，并阻塞等待 writer 回复。
-    pub fn count(&self) -> SearchResult<u64> {
-        let (tx, rx) = mpsc::channel();
-        self.sender
-            .send(WriteCommand::Count(tx))
-            .map_err(|_| writer_gone())?;
-        rx.recv().map_err(|_| writer_gone())?
-    }
-
     /// 排空此前接收的写入、停止并等待 writer 线程。首次调用持有完整关闭所有权，
     /// 并发或后续调用会等待首次调用结束后直接成功。
     pub fn shutdown(&self) -> SearchResult<()> {
@@ -415,8 +413,9 @@ fn writer_loop(
     receiver: Receiver<WriteCommand>,
     maintenance_cancelled: Arc<AtomicBool>,
     known_tags: watch::Sender<KnownTags>,
+    visible_files: watch::Sender<u64>,
 ) {
-    let mut batch = WriteBatch::new(known_tags);
+    let mut batch = WriteBatch::new(known_tags, visible_files);
     loop {
         let command = match batch.deadline() {
             None => match receiver.recv() {
@@ -532,7 +531,7 @@ fn writer_loop(
                     cancelled,
                 );
                 // 移出索引范围的条目连同它们的标签一起没了。
-                batch.publish_known_tags(&database);
+                batch.publish_committed_state(&database);
                 let _ = reply.send(outcome);
             }
             WriteCommand::TakeDueContentRefreshes { now_ms, reply } => {
@@ -546,9 +545,6 @@ fn writer_loop(
             }
             WriteCommand::CommitPending(reply) => {
                 let _ = reply.send(logged_write(batch.commit(&database), cancelled));
-            }
-            WriteCommand::Count(reply) => {
-                let _ = reply.send(database.indexed_file_count());
             }
             WriteCommand::Shutdown(reply) => {
                 let _ = logged_write(batch.commit(&database), cancelled);
@@ -572,6 +568,7 @@ struct WriteBatch {
     /// 批不跨维护工作，所以拿到它的一定是写入这批数据的那件工作。
     undelivered_commit_failure: Option<SearchError>,
     known_tags: watch::Sender<KnownTags>,
+    visible_files: watch::Sender<u64>,
 }
 
 struct OpenWriteBatch {
@@ -580,16 +577,20 @@ struct OpenWriteBatch {
 }
 
 impl WriteBatch {
-    fn new(known_tags: watch::Sender<KnownTags>) -> Self {
+    fn new(known_tags: watch::Sender<KnownTags>, visible_files: watch::Sender<u64>) -> Self {
         Self {
             open: None,
             undelivered_commit_failure: None,
             known_tags,
+            visible_files,
         }
     }
 
     /// 提交过的改动可能加了、去了标签：重算一遍（只扫带标签的行），变了才通知订阅者。
-    fn publish_known_tags(&self, database: &SearchDatabase) {
+    /// 可见数只读一行，每次都换上新值，没人等它变化。
+    fn publish_committed_state(&self, database: &SearchDatabase) {
+        self.visible_files
+            .send_replace(read_visible_files(database));
         let tags = read_known_tags(database);
         self.known_tags.send_if_modified(|current| {
             let changed = **current != *tags;
@@ -668,7 +669,7 @@ impl WriteBatch {
             None => return self.take_undelivered_failure(),
         };
         if committed.is_ok() {
-            self.publish_known_tags(database);
+            self.publish_committed_state(database);
         }
         self.take_undelivered_failure().and(committed)
     }
@@ -724,6 +725,19 @@ fn read_known_tags(database: &SearchDatabase) -> KnownTags {
             Vec::new()
         })
         .into()
+}
+
+/// 读不出来时记一笔、当 0：这个数只给设置页显示，不能因此停掉写库线程。
+fn read_visible_files(database: &SearchDatabase) -> u64 {
+    database.indexed_file_count().unwrap_or_else(|error| {
+        tracing::warn!(
+            target: "file_search::writer",
+            event = "visible_file_count_failed",
+            detail = %bounded_search_log_detail(&error.to_string()),
+            "visible file count could not be read"
+        );
+        0
+    })
 }
 
 fn writer_gone() -> SearchError {

@@ -74,7 +74,7 @@ fn every_failed_write_reaches_its_own_caller() {
         .execute_batch("ALTER TABLE files_unavailable RENAME TO files")
         .unwrap();
     // 之前的写入失败已经交给了各自的调用方，后面的读写只拿自己的结果。
-    assert_eq!(writer.count().unwrap(), 0);
+    assert_eq!(committed_visible_files(&writer), 0);
     assert!(writer
         .directory_snapshot(dir.path().to_path_buf())
         .unwrap()
@@ -82,7 +82,7 @@ fn every_failed_write_reaches_its_own_caller() {
     writer
         .upsert(sample_file(&dir.path().join("third.txt"), 3))
         .unwrap();
-    assert_eq!(writer.count().unwrap(), 1);
+    assert_eq!(committed_visible_files(&writer), 1);
     writer.shutdown().unwrap();
 }
 
@@ -161,7 +161,7 @@ fn signatures_round_trip_through_the_writer() {
     );
     let stored_signature = stored.signature;
     assert_eq!(stored_signature.mtime_ns, Some(99));
-    assert_eq!(writer.count().unwrap(), 1);
+    assert_eq!(committed_visible_files(&writer), 1);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn local_delete_only_removes_its_target() {
     writer.delete_scope(gone).unwrap();
     writer.commit_pending().unwrap();
 
-    assert_eq!(writer.count().unwrap(), 1);
+    assert_eq!(committed_visible_files(&writer), 1);
     let reader = SearchDatabase::open_read_only(&db_path).unwrap();
     let batch = reader
         .search(&SearchQuery::global(1, "needle"), &QueryState::default())
@@ -309,7 +309,7 @@ fn oversized_file_command_is_rejected_before_writer_handoff() {
             ..
         })
     ));
-    assert_eq!(writer.count().unwrap(), 0);
+    assert_eq!(committed_visible_files(&writer), 0);
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn file_batch_commits_many_metadata_rows_with_one_handoff() {
 
     writer.apply_file_batch(mutations).unwrap();
 
-    assert_eq!(writer.count().unwrap(), 128);
+    assert_eq!(committed_visible_files(&writer), 128);
 }
 
 #[test]
@@ -354,7 +354,12 @@ fn file_batch_rejects_combined_payload_above_the_fixed_budget() {
             ..
         })
     ));
-    assert_eq!(writer.count().unwrap(), 0);
+    assert_eq!(committed_visible_files(&writer), 0);
+}
+
+fn committed_visible_files(writer: &IndexWriter) -> u64 {
+    writer.commit_pending().unwrap();
+    *writer.visible_files().borrow()
 }
 
 fn committed_names(database_path: &Path) -> Vec<String> {
@@ -392,10 +397,23 @@ fn an_open_batch_is_read_by_the_writer_but_not_by_other_connections() {
         .unwrap();
 
     // 维护工作的读命令走写库连接，必须看到自己还没提交的写入。
-    assert_eq!(writer.count().unwrap(), 1);
+    assert_eq!(
+        writer
+            .known_files_page(dir.path().to_path_buf(), None, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    // 对外的可见数和别的连接一样，只算提交过的。
     assert!(committed_names(&db_path).is_empty());
+    assert_eq!(*writer.visible_files().borrow(), 0);
     writer.commit_pending().unwrap();
     assert_eq!(committed_names(&db_path), ["note.txt"]);
+    assert_eq!(*writer.visible_files().borrow(), 1);
+    writer.shutdown().unwrap();
+
+    let reopened = IndexWriter::spawn(SearchDatabase::open(&db_path).unwrap());
+    assert_eq!(*reopened.visible_files().borrow(), 1);
 }
 
 #[test]
@@ -453,14 +471,17 @@ fn an_open_batch_commits_by_itself_once_it_is_old_enough() {
         .upsert(sample_file(&dir.path().join("note.txt"), 1))
         .unwrap();
 
+    // 建索引的长工作中途只有到龄提交：可见数要跟着它发布，不等工作结束。
+    let visible_files = writer.visible_files();
     let deadline = Instant::now() + WRITE_BATCH_MAX_AGE * 5;
-    while committed_names(&db_path).is_empty() {
+    while *visible_files.borrow() == 0 {
         assert!(
             Instant::now() < deadline,
             "the batch was never committed by age"
         );
         thread::sleep(Duration::from_millis(20));
     }
+    assert_eq!(committed_names(&db_path), ["note.txt"]);
 }
 
 #[test]
@@ -469,7 +490,10 @@ fn a_batch_commits_as_soon_as_it_holds_enough_changes() {
     let db_path = dir.path().join("search.sqlite");
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
-    let mut batch = WriteBatch::new(tokio::sync::watch::channel(KnownTags::from(Vec::new())).0);
+    let mut batch = WriteBatch::new(
+        tokio::sync::watch::channel(KnownTags::from(Vec::new())).0,
+        tokio::sync::watch::channel(0).0,
+    );
     let file =
         |index: u64| sample_file(&dir.path().join(format!("file-{index}.txt")), index as i64);
 
@@ -500,7 +524,10 @@ fn a_timed_commit_failure_reaches_the_next_write_exactly_once() {
     let db_path = dir.path().join("search.sqlite");
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
-    let mut batch = WriteBatch::new(tokio::sync::watch::channel(KnownTags::from(Vec::new())).0);
+    let mut batch = WriteBatch::new(
+        tokio::sync::watch::channel(KnownTags::from(Vec::new())).0,
+        tokio::sync::watch::channel(0).0,
+    );
     batch.undelivered_commit_failure = Some(SearchError::WorkerFailed("timed commit".to_owned()));
 
     let outcome = batch.write(&database, &maintenance_cancelled, |database| {

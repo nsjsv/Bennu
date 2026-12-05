@@ -28,6 +28,8 @@ mod font_settings;
 mod general_settings;
 mod incoming_message_panel;
 mod incoming_transfer_panel;
+mod index_settings;
+mod index_status_card;
 pub(crate) mod keyboard_status;
 mod link_receive;
 mod local_send_address_form;

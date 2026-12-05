@@ -11,8 +11,8 @@ use iced::{Alignment, Element, Length, Padding, Theme};
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::{
-    destructive_button_style, icon_button, on_escape, progress_bar, segmented_choice, switch,
-    text_field, Dropdown, SegmentedChoice,
+    icon_button, on_escape, progress_bar, segmented_choice, switch, text_field, Dropdown,
+    SegmentedChoice,
 };
 use bennu_theme::icons::{rotated_chevron_right_view, themed_icon, IconSymbol, IconTone};
 use bennu_theme::metrics::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y};
@@ -234,15 +234,6 @@ pub(in crate::view) fn action_row(
     message: Option<Message>,
 ) -> SettingsRow<'static> {
     styled_button_row(labels(title, note), message, card_row_button_style())
-}
-
-/// 二次确认态的危险操作：整行红底。
-pub(in crate::view) fn destructive_action_row(
-    title: String,
-    note: Option<RowNote>,
-    message: Option<Message>,
-) -> SettingsRow<'static> {
-    styled_button_row(labels(title, note), message, destructive_button_style)
 }
 
 /// 只有标题和附注的说明行（诊断结论、状态说明）。

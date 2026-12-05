@@ -165,7 +165,7 @@ fn run_index_maintenance(
     lifecycle_snapshot
         .lock()
         .expect("search daemon lifecycle mutex poisoned")
-        .begin_work();
+        .begin_work(Instant::now());
 
     let maintenance_outcome = runtime.block_on(async {
         let indexer = SearchIndexer::new(Arc::clone(&writer), config.clone());
@@ -220,21 +220,19 @@ fn run_index_maintenance(
                     .refresh_cooled_content_with_progress_cancelled(crawl_cancellation, on_progress)
                     .await?
             }
-            DaemonWorkRequest::Shutdown => {
-                return Ok::<_, SearchError>((Default::default(), 0, None))
-            }
+            DaemonWorkRequest::Shutdown => return Ok::<_, SearchError>((Default::default(), None)),
         };
-        let total = writer.count()?;
         // 这件工作可能新添或还清了补建欠账，闹钟按库里的最新状态重排。
         let now_ms = wall_clock_ms();
         let next_content_refresh = writer
             .next_content_refresh_due_ms(now_ms)?
             .map(|due_ms| content_refresh_instant(due_ms, now_ms));
-        Ok::<_, SearchError>((stats, total, next_content_refresh))
+        Ok::<_, SearchError>((stats, next_content_refresh))
     });
     release_allocator_idle_pages();
     match maintenance_outcome {
-        Ok((stats, total, next_content_refresh)) => {
+        Ok((stats, next_content_refresh)) => {
+            let total = *writer.visible_files().borrow();
             if finds_directories_without_events && stats.directory_snapshots_changed > 0 {
                 snapshot_restore.request();
             }
@@ -267,10 +265,6 @@ fn run_index_maintenance(
                     "index maintenance completed"
                 );
             }
-            lifecycle_snapshot
-                .lock()
-                .expect("search daemon lifecycle mutex poisoned")
-                .record_visible_count(total);
             WorkOutcome::Succeeded {
                 next_content_refresh,
             }

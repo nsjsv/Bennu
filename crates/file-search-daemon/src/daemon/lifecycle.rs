@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 use crate::crawler::IndexMaintenanceProgress;
 use crate::model::{
@@ -9,20 +11,18 @@ use crate::VersionedSearchPathPreferences;
 
 use super::watch_coverage::WatchCoverageHealth;
 
+/// 一件工作做了这么久才对外报 `Updating`：改一个文件、编译时一阵阵的小更新都在这之内做完，
+/// 报出去的话设置页每秒在"正在更新"和"已是最新"之间跳。
+pub(super) const UPDATING_REPORT_DELAY: Duration = Duration::from_secs(1);
+
 /// 当前正在做的那件维护工作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum MaintenanceActivity {
     Idle,
-    Checking {
-        checked_entries: u64,
-        changed_entries: u64,
-    },
-    Crawling {
-        scanned_entries: u64,
-        current_scope: PathBuf,
-    },
-    Applying {
-        pending_mutations: u64,
+    Working {
+        started_at: Instant,
+        /// 还没报过进度时是 `None`：不知道在哪个目录，就不报 `Updating`。
+        progress: Option<IndexMaintenanceProgress>,
     },
 }
 
@@ -38,10 +38,11 @@ pub(super) enum IndexCompleteness {
     },
 }
 
-/// 对外状态的唯一存储。每个字段只有一个写入方：活动、完整度、可见条目数由 worker 写；
+/// 对外状态的唯一存储。每个字段只有一个写入方：活动、完整度由 worker 写；
+/// 可见条目数由写库线程每次提交后发布，这里只订阅；
 /// 维护后端失败由启动维护处写；监视线程失败由它的所有者写；监听健康度由监听线程写；
 /// 搜索位置由所有者写，只有"正在应用 → 就绪"由 worker 在完整度变成 `Complete` 时写。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct DaemonLifecycleSnapshot {
     activity: MaintenanceActivity,
     completeness: IndexCompleteness,
@@ -49,14 +50,14 @@ pub(super) struct DaemonLifecycleSnapshot {
     root_monitor_failure: Option<String>,
     recovery_rebuild_message: Option<String>,
     watch_coverage_health: WatchCoverageHealth,
-    visible_indexed_files: u64,
+    visible_indexed_files: watch::Receiver<u64>,
     capabilities: Vec<ExtractorCapability>,
     path_configuration: SearchPathConfigurationStatus,
 }
 
 impl DaemonLifecycleSnapshot {
     pub(super) fn starting(
-        visible_indexed_files: u64,
+        visible_indexed_files: watch::Receiver<u64>,
         recovery_rebuild_message: Option<String>,
         path_configuration_phase: SearchPathConfigurationPhase,
     ) -> Self {
@@ -76,37 +77,20 @@ impl DaemonLifecycleSnapshot {
         }
     }
 
-    pub(super) fn begin_work(&mut self) {
-        self.activity = MaintenanceActivity::Checking {
-            checked_entries: 0,
-            changed_entries: 0,
+    pub(super) fn begin_work(&mut self, now: Instant) {
+        self.activity = MaintenanceActivity::Working {
+            started_at: now,
+            progress: None,
         };
     }
 
     pub(super) fn apply_progress(&mut self, progress: IndexMaintenanceProgress) {
-        self.activity = match progress {
-            IndexMaintenanceProgress::Checking {
-                checked_entries,
-                changed_entries,
-            } => MaintenanceActivity::Checking {
-                checked_entries,
-                changed_entries,
-            },
-            IndexMaintenanceProgress::Crawling {
-                scanned_entries,
-                current_scope,
-            } => MaintenanceActivity::Crawling {
-                scanned_entries,
-                current_scope,
-            },
-            IndexMaintenanceProgress::Applying { pending_mutations } => {
-                MaintenanceActivity::Applying { pending_mutations }
-            }
-        };
-    }
-
-    pub(super) fn record_visible_count(&mut self, visible_indexed_files: u64) {
-        self.visible_indexed_files = visible_indexed_files;
+        if let MaintenanceActivity::Working {
+            progress: current, ..
+        } = &mut self.activity
+        {
+            *current = Some(progress);
+        }
     }
 
     /// 一件工作做完（成功或失败）。
@@ -172,36 +156,30 @@ impl DaemonLifecycleSnapshot {
         &self.path_configuration.phase
     }
 
-    pub(super) fn to_index_status(&self) -> IndexStatus {
+    pub(super) fn to_index_status(&self, now: Instant) -> IndexStatus {
         let phase = match &self.activity {
-            MaintenanceActivity::Checking {
-                checked_entries,
-                changed_entries,
-            } => IndexPhase::Checking {
-                checked_entries: *checked_entries,
-                changed_entries: *changed_entries,
-            },
-            MaintenanceActivity::Crawling {
-                scanned_entries,
-                current_scope,
-            } => IndexPhase::Crawling {
-                scanned_entries: *scanned_entries,
-                current_scope: current_scope.clone(),
-            },
-            MaintenanceActivity::Applying { pending_mutations } => IndexPhase::Applying {
-                pending_mutations: *pending_mutations,
-            },
-            MaintenanceActivity::Idle => match &self.completeness {
-                IndexCompleteness::Unverified => IndexPhase::Starting,
-                IndexCompleteness::Complete => IndexPhase::Complete,
-                IndexCompleteness::Incomplete { message } => IndexPhase::Failed {
-                    message: message.clone(),
-                },
-            },
+            MaintenanceActivity::Working {
+                started_at,
+                progress: Some(progress),
+            } if now.saturating_duration_since(*started_at) >= UPDATING_REPORT_DELAY => {
+                IndexPhase::Updating {
+                    examined_entries: progress.examined_entries,
+                    current_directory: progress.current_directory.clone(),
+                }
+            }
+            MaintenanceActivity::Working { .. } | MaintenanceActivity::Idle => {
+                match &self.completeness {
+                    IndexCompleteness::Unverified => IndexPhase::Starting,
+                    IndexCompleteness::Complete => IndexPhase::Complete,
+                    IndexCompleteness::Incomplete { message } => IndexPhase::Failed {
+                        message: message.clone(),
+                    },
+                }
+            }
         };
         IndexStatus {
             phase,
-            visible_indexed_files: self.visible_indexed_files,
+            visible_indexed_files: *self.visible_indexed_files.borrow(),
             health: self.index_health(),
             capabilities: self.capabilities.clone(),
             path_configuration: self.path_configuration.clone(),

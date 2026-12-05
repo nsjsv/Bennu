@@ -397,6 +397,17 @@ impl SearchServiceState {
         true
     }
 
+    /// 最近确认的状态里正在发生的问题；连接问题由 `endpoint` 表达，不算在这里。
+    pub(crate) fn current_status_issue(&self) -> Option<SearchServiceDiagnosticKind> {
+        self.incidents
+            .iter()
+            .find(|incident| {
+                incident.state == SearchServiceIncidentState::Current
+                    && incident.kind.is_status_issue()
+            })
+            .map(|incident| incident.kind)
+    }
+
     pub(crate) fn toggle_incident_technical_detail(&mut self, kind: SearchServiceDiagnosticKind) {
         if let Some(incident) = self
             .incidents

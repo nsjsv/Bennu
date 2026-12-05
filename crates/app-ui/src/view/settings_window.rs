@@ -14,6 +14,7 @@ use super::auxiliary_window_layout::{
 use super::context_menu_settings::context_menu_settings_section;
 use super::file_view_settings::file_view_settings_sections;
 use super::general_settings::general_settings_sections;
+use super::index_settings::index_settings_sections;
 use super::preview_settings::preview_settings_sections;
 use super::search_settings::search_settings_sections;
 use super::settings_group::{custom_row, settings_card, settings_group, settings_page};
@@ -101,6 +102,7 @@ fn settings_category_detail(browser: &FileBrowser) -> Element<'_, Message> {
             settings_page(super::action_settings::action_settings_sections(browser))
         }
         (SettingsCategory::Search, _) => settings_page(search_settings_sections(browser)),
+        (SettingsCategory::Index, _) => settings_page(index_settings_sections(browser)),
         (SettingsCategory::Transfer, _) => settings_page(vec![
             settings_group(tr!("Receive"), None, transfer_receive_rows(browser)),
             favorite_devices_group(browser),

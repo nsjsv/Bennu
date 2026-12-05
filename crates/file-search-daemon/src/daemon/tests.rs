@@ -15,6 +15,7 @@ use crate::model::{
 use crate::query_state::QueryState;
 use crate::SearchIndexConfig;
 
+use super::lifecycle::UPDATING_REPORT_DELAY;
 use super::path_configuration::root_statuses_from_mount_observation;
 use super::root_mount::MOUNT_OBSERVATIONS;
 use super::watch_coverage::WatchCoverageHealth;
@@ -26,7 +27,8 @@ pub(super) fn search_path_file_beside(database_path: &Path) -> PathBuf {
 }
 
 fn idle_snapshot() -> DaemonLifecycleSnapshot {
-    DaemonLifecycleSnapshot::starting(41, None, SearchPathConfigurationPhase::Ready)
+    let (_, visible_files) = tokio::sync::watch::channel(41);
+    DaemonLifecycleSnapshot::starting(visible_files, None, SearchPathConfigurationPhase::Ready)
 }
 
 fn incomplete(message: &str) -> IndexCompleteness {
@@ -695,58 +697,60 @@ pub(super) fn wait_for_global_hit_count(database_path: &Path, terms: &str, expec
 }
 
 #[test]
-fn public_status_keeps_visible_count_independent_of_phase() {
-    let mut snapshot = idle_snapshot();
-    let mut observed = vec![snapshot.to_index_status()];
-    snapshot.begin_work();
-    for progress in [
-        IndexMaintenanceProgress::Checking {
-            checked_entries: 128,
-            changed_entries: 3,
-        },
-        IndexMaintenanceProgress::Crawling {
-            scanned_entries: 9,
-            current_scope: PathBuf::from("/tmp/root"),
-        },
-        IndexMaintenanceProgress::Applying {
-            pending_mutations: 4,
-        },
-    ] {
-        snapshot.apply_progress(progress);
-        observed.push(snapshot.to_index_status());
-    }
-    snapshot.finish_work(IndexCompleteness::Complete);
-    observed.push(snapshot.to_index_status());
-    snapshot.finish_work(incomplete("database unavailable"));
-    observed.push(snapshot.to_index_status());
-
+fn public_status_reports_only_lasting_work_and_the_latest_committed_count() {
+    let (visible_files_sender, visible_files) = tokio::sync::watch::channel(41);
+    let mut snapshot =
+        DaemonLifecycleSnapshot::starting(visible_files, None, SearchPathConfigurationPhase::Ready);
+    let started_at = Instant::now();
+    snapshot.begin_work(started_at);
+    snapshot.apply_progress(IndexMaintenanceProgress {
+        examined_entries: 128,
+        current_directory: PathBuf::from("/tmp/root/docs"),
+    });
+    // 不到一秒就做完的工作不报：改一个文件不让设置页闪一下。
     assert_eq!(
-        observed
-            .iter()
-            .map(|status| status.phase.clone())
-            .collect::<Vec<_>>(),
-        vec![
-            IndexPhase::Starting,
-            IndexPhase::Checking {
-                checked_entries: 128,
-                changed_entries: 3,
-            },
-            IndexPhase::Crawling {
-                scanned_entries: 9,
-                current_scope: PathBuf::from("/tmp/root"),
-            },
-            IndexPhase::Applying {
-                pending_mutations: 4,
-            },
-            IndexPhase::Complete,
-            IndexPhase::Failed {
-                message: "database unavailable".to_owned(),
-            },
-        ]
+        snapshot.to_index_status(started_at).phase,
+        IndexPhase::Starting
     );
-    assert!(observed
-        .iter()
-        .all(|status| status.visible_indexed_files == 41));
+
+    let lasting = started_at + UPDATING_REPORT_DELAY;
+    assert_eq!(
+        snapshot.to_index_status(lasting).phase,
+        IndexPhase::Updating {
+            examined_entries: 128,
+            current_directory: PathBuf::from("/tmp/root/docs"),
+        }
+    );
+    // 工作还没结束，写库线程已经提交了一批；看过的条目也只增不减地往上报。
+    visible_files_sender.send_replace(57);
+    snapshot.apply_progress(IndexMaintenanceProgress {
+        examined_entries: 256,
+        current_directory: PathBuf::from("/tmp/root/docs"),
+    });
+    let updating = snapshot.to_index_status(lasting);
+    assert_eq!(
+        updating.phase,
+        IndexPhase::Updating {
+            examined_entries: 256,
+            current_directory: PathBuf::from("/tmp/root/docs"),
+        }
+    );
+    assert_eq!(updating.visible_indexed_files, 57);
+
+    snapshot.finish_work(IndexCompleteness::Complete);
+    assert_eq!(
+        snapshot.to_index_status(lasting).phase,
+        IndexPhase::Complete
+    );
+    snapshot.finish_work(incomplete("database unavailable"));
+    let failed = snapshot.to_index_status(lasting);
+    assert_eq!(
+        failed.phase,
+        IndexPhase::Failed {
+            message: "database unavailable".to_owned(),
+        }
+    );
+    assert_eq!(failed.visible_indexed_files, 57);
 }
 
 #[test]
@@ -761,12 +765,12 @@ fn an_incomplete_index_stays_failed_through_later_successful_work() {
     );
     snapshot.begin_applying_path_configuration();
 
-    snapshot.begin_work();
+    snapshot.begin_work(Instant::now());
     snapshot.finish_work(incomplete("disk unavailable"));
     let failed = IndexPhase::Failed {
         message: "disk unavailable".to_owned(),
     };
-    assert_eq!(snapshot.to_index_status().phase, failed);
+    assert_eq!(snapshot.to_index_status(Instant::now()).phase, failed);
     // 全量检查失败不是搜索位置应用失败：保持"正在应用"，等重查。
     assert_eq!(
         snapshot.path_configuration_phase(),
@@ -774,18 +778,20 @@ fn an_incomplete_index_stays_failed_through_later_successful_work() {
     );
 
     // 队列推导出的完整度仍是不完整时，一次成功的小更新改不了它。
-    snapshot.begin_work();
-    snapshot.record_visible_count(42);
+    snapshot.begin_work(Instant::now());
     snapshot.finish_work(incomplete("disk unavailable"));
-    assert_eq!(snapshot.to_index_status().phase, failed);
+    assert_eq!(snapshot.to_index_status(Instant::now()).phase, failed);
     assert_eq!(
         snapshot.path_configuration_phase(),
         &SearchPathConfigurationPhase::Applying
     );
 
-    snapshot.begin_work();
+    snapshot.begin_work(Instant::now());
     snapshot.finish_work(IndexCompleteness::Complete);
-    assert_eq!(snapshot.to_index_status().phase, IndexPhase::Complete);
+    assert_eq!(
+        snapshot.to_index_status(Instant::now()).phase,
+        IndexPhase::Complete
+    );
     assert_eq!(
         snapshot.path_configuration_phase(),
         &SearchPathConfigurationPhase::Ready
@@ -796,11 +802,11 @@ fn an_incomplete_index_stays_failed_through_later_successful_work() {
 fn cancelled_work_leaves_the_last_known_completeness() {
     let mut snapshot = idle_snapshot();
     snapshot.finish_work(incomplete("disk unavailable"));
-    snapshot.begin_work();
+    snapshot.begin_work(Instant::now());
     snapshot.end_cancelled_work();
 
     assert_eq!(
-        snapshot.to_index_status().phase,
+        snapshot.to_index_status(Instant::now()).phase,
         IndexPhase::Failed {
             message: "disk unavailable".to_owned(),
         }
@@ -810,10 +816,11 @@ fn cancelled_work_leaves_the_last_known_completeness() {
 #[test]
 fn watch_degradation_does_not_replace_active_phase() {
     let mut snapshot = idle_snapshot();
-    snapshot.begin_work();
-    snapshot.apply_progress(IndexMaintenanceProgress::Checking {
-        checked_entries: 7,
-        changed_entries: 1,
+    let started_at = Instant::now();
+    snapshot.begin_work(started_at);
+    snapshot.apply_progress(IndexMaintenanceProgress {
+        examined_entries: 7,
+        current_directory: PathBuf::from("/tmp/root/docs"),
     });
     snapshot.update_watch_coverage(WatchCoverageHealth::Incomplete {
         gap_count: 1,
@@ -821,11 +828,11 @@ fn watch_degradation_does_not_replace_active_phase() {
     });
 
     assert_eq!(
-        snapshot.to_index_status(),
+        snapshot.to_index_status(started_at + UPDATING_REPORT_DELAY),
         IndexStatus {
-            phase: IndexPhase::Checking {
-                checked_entries: 7,
-                changed_entries: 1,
+            phase: IndexPhase::Updating {
+                examined_entries: 7,
+                current_directory: PathBuf::from("/tmp/root/docs"),
             },
             visible_indexed_files: 41,
             health: IndexHealth::Degraded {
@@ -843,7 +850,10 @@ fn hybrid_watch_budget_patrol_is_a_healthy_maintenance_mode() {
     snapshot.finish_work(IndexCompleteness::Complete);
     snapshot.update_watch_coverage(WatchCoverageHealth::HybridPatrol { root_count: 1 });
 
-    assert_eq!(snapshot.to_index_status().health, IndexHealth::Healthy);
+    assert_eq!(
+        snapshot.to_index_status(Instant::now()).health,
+        IndexHealth::Healthy
+    );
 }
 
 #[test]

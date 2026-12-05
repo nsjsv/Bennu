@@ -9,13 +9,14 @@ pub(crate) enum SettingsCategory {
     ContextMenu,
     Actions,
     Search,
+    Index,
     Transfer,
     Shortcuts,
     About,
 }
 
 impl SettingsCategory {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::General,
         Self::Appearance,
         Self::View,
@@ -23,6 +24,7 @@ impl SettingsCategory {
         Self::ContextMenu,
         Self::Actions,
         Self::Search,
+        Self::Index,
         Self::Transfer,
         Self::Shortcuts,
         Self::About,
@@ -37,6 +39,7 @@ impl SettingsCategory {
             Self::ContextMenu => tr!("Context menus"),
             Self::Actions => tr!("Actions"),
             Self::Search => tr!("Search"),
+            Self::Index => tr!("Index"),
             Self::Transfer => tr!("Transfer"),
             Self::Shortcuts => tr!("Shortcuts"),
             Self::About => tr!("About"),
@@ -52,6 +55,7 @@ impl SettingsCategory {
             Self::ContextMenu => IconSymbol::Menu,
             Self::Actions => IconSymbol::Play,
             Self::Search => IconSymbol::Search,
+            Self::Index => IconSymbol::Database,
             Self::Transfer => IconSymbol::Send,
             Self::Shortcuts => IconSymbol::Keyboard,
             Self::About => IconSymbol::Info,

@@ -418,8 +418,6 @@ pub(crate) struct FileBrowser {
     pub(crate) preview_extension_inputs: [String; 7],
     pub(crate) preview_extension_input_errors: [Option<String>; 7],
     pub(crate) preview_extension_expanded: [bool; 7],
-    /// 设置 → 搜索 → 索引状态的“详细状态”是否展开。
-    pub(crate) search_status_details_expanded: bool,
     pub(crate) preview_extension_reset_confirmation: Option<usize>,
     pub(crate) preview_directory_expand_levels_input: String,
     pub(crate) preview_directory_expand_levels_error: Option<String>,
@@ -838,7 +836,6 @@ impl FileBrowser {
             preview_extension_inputs: [const { String::new() }; 7],
             preview_extension_input_errors: [const { None }; 7],
             preview_extension_expanded: [false; 7],
-            search_status_details_expanded: false,
             preview_extension_reset_confirmation: None,
             preview_directory_expand_levels_input: user_config
                 .preview_directory_expand_levels
@@ -1030,7 +1027,7 @@ impl FileBrowser {
         }));
 
         if self.settings_window.is_some()
-            && self.selected_settings_category == crate::model::SettingsCategory::Search
+            && self.selected_settings_category == crate::model::SettingsCategory::Index
         {
             subscriptions.push(
                 time::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)

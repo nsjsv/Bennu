@@ -371,17 +371,14 @@ pub enum SearchRootAvailability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IndexPhase {
     Starting,
-    Checking {
-        checked_entries: u64,
-        changed_entries: u64,
-    },
-    Crawling {
-        scanned_entries: u64,
+    /// 一件维护工作做了超过一会儿（不到一秒的小更新不报，免得改一个文件设置页就闪一下）。
+    /// 核对、列目录、写库在一件工作里交替进行，对外只是一个阶段；`examined_entries` 是这件工作
+    /// 到现在看过的条目数，只增不减。流式扫描前没有可靠总量，所以没有百分比。
+    Updating {
+        examined_entries: u64,
+        /// 正在处理的目录。
         #[serde(with = "crate::path_encoding::serde_path")]
-        current_scope: PathBuf,
-    },
-    Applying {
-        pending_mutations: u64,
+        current_directory: PathBuf,
     },
     /// 空闲，且没有检查失败、等着重查的搜索位置。
     Complete,
@@ -443,7 +440,7 @@ pub enum SearchProviderFailure {
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {
@@ -508,6 +505,8 @@ pub enum SearchServiceEvent {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{
         normalize_extension_tokens, normalize_size_range, IndexHealth, IndexPhase, IndexStatus,
         IndexedQueryAvailability, SearchError, SearchMatchMode, SearchOrder, SearchQuery,
@@ -524,9 +523,9 @@ mod tests {
             },
             query_availability: IndexedQueryAvailability::Available,
             index_status: Some(IndexStatus {
-                phase: IndexPhase::Checking {
-                    checked_entries: 128,
-                    changed_entries: 3,
+                phase: IndexPhase::Updating {
+                    examined_entries: 128,
+                    current_directory: PathBuf::from("/home/user/Documents"),
                 },
                 visible_indexed_files: 64,
                 health: IndexHealth::Degraded {

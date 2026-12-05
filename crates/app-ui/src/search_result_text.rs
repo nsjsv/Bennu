@@ -18,8 +18,13 @@ pub(crate) fn location_text(path: &Path, home: &Path) -> String {
     let Some(parent) = path.parent() else {
         return String::new();
     };
+    home_relative_text(parent, home)
+}
+
+/// 家目录里的路径写成 `~/…`。
+pub(crate) fn home_relative_text(path: &Path, home: &Path) -> String {
     // 家目录拿不到时退成 `/`，那时每条路径都会被缩成 `~`，不缩。
-    match parent.strip_prefix(home) {
+    match path.strip_prefix(home) {
         Ok(inside_home) if home != Path::new("/") => {
             if inside_home.as_os_str().is_empty() {
                 "~".to_owned()
@@ -27,7 +32,7 @@ pub(crate) fn location_text(path: &Path, home: &Path) -> String {
                 format!("~/{}", inside_home.to_string_lossy())
             }
         }
-        _ => parent.to_string_lossy().into_owned(),
+        _ => path.to_string_lossy().into_owned(),
     }
 }
 

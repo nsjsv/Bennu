@@ -17,9 +17,9 @@ use crate::model::SearchFileKind;
 use crate::writer::{scan_file_mutation_bytes, MAX_WRITER_FILE_PAYLOAD_BYTES};
 
 use super::{
-    directory_listing_row, directory_signature, name_type_for, observed_file_signature,
-    report_checking_if_needed, report_crawling, report_crawling_if_needed,
-    IndexMaintenanceProgress, PendingClassificationBatch, RebuildStats, SearchIndexer,
+    containing_directory, directory_listing_row, directory_signature, name_type_for,
+    observed_file_signature, report_progress_if_due, IndexMaintenanceProgress,
+    PendingClassificationBatch, RebuildStats, SearchIndexer,
 };
 
 impl SearchIndexer {
@@ -50,10 +50,7 @@ impl SearchIndexer {
         cancellation: &CancellationToken,
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
-        on_progress(IndexMaintenanceProgress::Checking {
-            checked_entries: stats.checked,
-            changed_entries: stats.changed,
-        });
+        on_progress(stats.progress(scope));
 
         let mut after_directory = None;
         loop {
@@ -102,10 +99,9 @@ impl SearchIndexer {
                                     &snapshot.root_path,
                                     EntryObservationState::Observable,
                                     stats,
-                                    on_progress,
                                 )?;
                             }
-                            report_checking_if_needed(stats, on_progress);
+                            report_progress_if_due(stats, &snapshot.path, on_progress);
                             continue;
                         }
                         stats.changed += 1;
@@ -113,18 +109,18 @@ impl SearchIndexer {
                             .await?;
                     }
                     FilesystemObservation::Complete(_) => {
-                        self.delete_scope(&snapshot.path, true, stats, on_progress)?;
+                        self.delete_scope(&snapshot.path, true, stats)?;
                     }
                     FilesystemObservation::Inaccessible { scope } => {
-                        self.mark_scope_inaccessible(&scope, true, stats, on_progress)?;
+                        self.mark_scope_inaccessible(&scope, true, stats)?;
                     }
                     FilesystemObservation::Missing { scope }
                     | FilesystemObservation::PolicyExcluded { scope } => {
-                        self.delete_scope(&scope, true, stats, on_progress)?;
+                        self.delete_scope(&scope, true, stats)?;
                     }
                     FilesystemObservation::DelegatedToNestedRoot { .. } => {}
                 }
-                report_checking_if_needed(stats, on_progress);
+                report_progress_if_due(stats, &snapshot.path, on_progress);
             }
         }
 
@@ -156,13 +152,10 @@ impl SearchIndexer {
         cancellation: &CancellationToken,
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
-        on_progress(IndexMaintenanceProgress::Checking {
-            checked_entries: stats.checked,
-            changed_entries: stats.changed,
-        });
         ensure_not_cancelled(cancellation)?;
         let changed_paths = self.collapse_paths_by_owning_root(changed_paths);
         for changed_path in changed_paths {
+            report_progress_if_due(stats, containing_directory(&changed_path), on_progress);
             ensure_not_cancelled(cancellation)?;
             match self.observe_index_path(&changed_path)? {
                 FilesystemObservation::Complete(entry)
@@ -176,7 +169,7 @@ impl SearchIndexer {
                         self.reconcile_directory(&changed_path, stats, cancellation, on_progress)
                             .await?;
                     } else {
-                        self.delete_scope(&changed_path, false, stats, on_progress)?;
+                        self.delete_scope(&changed_path, false, stats)?;
                         self.cold_scan_scope(&changed_path, stats, cancellation, on_progress)
                             .await?;
                     }
@@ -187,28 +180,22 @@ impl SearchIndexer {
                         .directory_snapshot(changed_path.clone())?
                         .is_some()
                     {
-                        self.delete_scope(&changed_path, true, stats, on_progress)?;
+                        self.delete_scope(&changed_path, true, stats)?;
                     }
-                    self.index_observed_batch(
-                        vec![entry],
-                        &changed_path,
-                        stats,
-                        cancellation,
-                        on_progress,
-                    )
-                    .await?;
+                    self.index_observed_batch(vec![entry], stats, cancellation, on_progress)
+                        .await?;
                 }
                 FilesystemObservation::Complete(_) => {
-                    self.delete_scope(&changed_path, false, stats, on_progress)?;
+                    self.delete_scope(&changed_path, false, stats)?;
                 }
                 FilesystemObservation::Inaccessible { scope } => {
-                    self.mark_scope_inaccessible(&scope, false, stats, on_progress)?;
+                    self.mark_scope_inaccessible(&scope, false, stats)?;
                 }
                 FilesystemObservation::Missing { scope }
                 | FilesystemObservation::PolicyExcluded { scope } => {
                     let directory_changed =
                         self.writer.directory_snapshot(scope.clone())?.is_some();
-                    self.delete_scope(&scope, directory_changed, stats, on_progress)?;
+                    self.delete_scope(&scope, directory_changed, stats)?;
                 }
                 FilesystemObservation::DelegatedToNestedRoot { .. } => {}
             }
@@ -234,34 +221,28 @@ impl SearchIndexer {
                 {
                     stats.skipped += 1;
                 } else {
-                    self.index_observed_batch(
-                        vec![entry],
-                        &known_file.path,
-                        stats,
-                        cancellation,
-                        on_progress,
-                    )
-                    .await?;
+                    self.index_observed_batch(vec![entry], stats, cancellation, on_progress)
+                        .await?;
                 }
             }
             FilesystemObservation::Complete(entry) if entry.kind() == SearchFileKind::Directory => {
-                self.delete_scope(&known_file.path, false, stats, on_progress)?;
+                self.delete_scope(&known_file.path, false, stats)?;
                 self.cold_scan_scope(&known_file.path, stats, cancellation, on_progress)
                     .await?;
             }
             FilesystemObservation::Complete(_) => {
-                self.delete_scope(&known_file.path, false, stats, on_progress)?;
+                self.delete_scope(&known_file.path, false, stats)?;
             }
             FilesystemObservation::Inaccessible { scope } => {
-                self.mark_scope_inaccessible(&scope, false, stats, on_progress)?;
+                self.mark_scope_inaccessible(&scope, false, stats)?;
             }
             FilesystemObservation::Missing { scope }
             | FilesystemObservation::PolicyExcluded { scope } => {
-                self.delete_scope(&scope, false, stats, on_progress)?;
+                self.delete_scope(&scope, false, stats)?;
             }
             FilesystemObservation::DelegatedToNestedRoot { .. } => {}
         }
-        report_checking_if_needed(stats, on_progress);
+        report_progress_if_due(stats, containing_directory(&known_file.path), on_progress);
         Ok(())
     }
 
@@ -281,18 +262,16 @@ impl SearchIndexer {
                     .await
             }
             FilesystemObservation::Complete(entry) if entry.kind() == SearchFileKind::File => {
-                self.index_observed_batch(vec![entry], scope, stats, cancellation, on_progress)
+                self.index_observed_batch(vec![entry], stats, cancellation, on_progress)
                     .await
             }
-            FilesystemObservation::Complete(_) => {
-                self.delete_scope(scope, false, stats, on_progress)
-            }
+            FilesystemObservation::Complete(_) => self.delete_scope(scope, false, stats),
             FilesystemObservation::Inaccessible { scope } => {
-                self.mark_scope_inaccessible(&scope, true, stats, on_progress)
+                self.mark_scope_inaccessible(&scope, true, stats)
             }
             FilesystemObservation::Missing { scope }
             | FilesystemObservation::PolicyExcluded { scope } => {
-                self.delete_scope(&scope, true, stats, on_progress)
+                self.delete_scope(&scope, true, stats)
             }
             FilesystemObservation::DelegatedToNestedRoot { .. } => Ok(()),
         }
@@ -311,12 +290,12 @@ impl SearchIndexer {
             match boundary.walk_directory(scope, TraversalDepth::Recursive, cancellation)? {
                 FilesystemObservation::Complete(walker) => walker,
                 FilesystemObservation::Inaccessible { scope } => {
-                    self.mark_scope_inaccessible(&scope, true, stats, on_progress)?;
+                    self.mark_scope_inaccessible(&scope, true, stats)?;
                     return Ok(());
                 }
                 FilesystemObservation::Missing { scope }
                 | FilesystemObservation::PolicyExcluded { scope } => {
-                    self.delete_scope(&scope, true, stats, on_progress)?;
+                    self.delete_scope(&scope, true, stats)?;
                     return Ok(());
                 }
                 FilesystemObservation::DelegatedToNestedRoot { .. } => return Ok(()),
@@ -328,29 +307,27 @@ impl SearchIndexer {
             match event {
                 TraversalEvent::Entry(entry) if entry.kind() == SearchFileKind::File => {
                     pending_batch
-                        .push(self, entry, scope, stats, cancellation, on_progress)
+                        .push(self, entry, stats, cancellation, on_progress)
                         .await?;
                 }
                 TraversalEvent::Entry(_) => {}
                 TraversalEvent::Observation(FilesystemObservation::Complete(directory)) => {
                     self.index_observed_batch(
                         pending_batch.take_entries(),
-                        scope,
                         stats,
                         cancellation,
                         on_progress,
                     )
                     .await?;
                     stats.directories_enumerated += 1;
-                    self.reconcile_known_direct_children(&directory, stats, on_progress)?;
+                    self.reconcile_known_direct_children(&directory, stats)?;
                     self.persist_directory_snapshot(
                         &directory,
                         root,
                         EntryObservationState::Observable,
                         stats,
-                        on_progress,
                     )?;
-                    report_crawling(stats, scope, on_progress);
+                    on_progress(stats.progress(&directory));
                 }
                 TraversalEvent::Observation(FilesystemObservation::Inaccessible { scope }) => {
                     self.persist_directory_snapshot(
@@ -358,13 +335,12 @@ impl SearchIndexer {
                         root,
                         EntryObservationState::Inaccessible,
                         stats,
-                        on_progress,
                     )?;
-                    self.mark_scope_inaccessible(&scope, true, stats, on_progress)?;
+                    self.mark_scope_inaccessible(&scope, true, stats)?;
                 }
                 TraversalEvent::Observation(FilesystemObservation::Missing { scope })
                 | TraversalEvent::Observation(FilesystemObservation::PolicyExcluded { scope }) => {
-                    self.delete_scope(&scope, true, stats, on_progress)?;
+                    self.delete_scope(&scope, true, stats)?;
                 }
                 TraversalEvent::Observation(FilesystemObservation::DelegatedToNestedRoot {
                     ..
@@ -374,7 +350,6 @@ impl SearchIndexer {
 
         self.index_observed_batch(
             pending_batch.into_entries(),
-            scope,
             stats,
             cancellation,
             on_progress,
@@ -399,12 +374,12 @@ impl SearchIndexer {
         )? {
             FilesystemObservation::Complete(walker) => walker,
             FilesystemObservation::Inaccessible { scope } => {
-                self.mark_scope_inaccessible(&scope, true, stats, on_progress)?;
+                self.mark_scope_inaccessible(&scope, true, stats)?;
                 return Ok(());
             }
             FilesystemObservation::Missing { scope }
             | FilesystemObservation::PolicyExcluded { scope } => {
-                self.delete_scope(&scope, true, stats, on_progress)?;
+                self.delete_scope(&scope, true, stats)?;
                 return Ok(());
             }
             FilesystemObservation::DelegatedToNestedRoot { .. } => return Ok(()),
@@ -420,10 +395,10 @@ impl SearchIndexer {
                         .directory_snapshot(entry.path().to_path_buf())?
                         .is_some()
                     {
-                        self.delete_scope(entry.path(), true, stats, on_progress)?;
+                        self.delete_scope(entry.path(), true, stats)?;
                     }
                     pending_batch
-                        .push(self, entry, directory, stats, cancellation, on_progress)
+                        .push(self, entry, stats, cancellation, on_progress)
                         .await?;
                 }
                 TraversalEvent::Entry(entry) if entry.kind() == SearchFileKind::Directory => {
@@ -432,7 +407,7 @@ impl SearchIndexer {
                         .directory_snapshot(entry.path().to_path_buf())?
                         .is_none()
                     {
-                        self.delete_scope(entry.path(), false, stats, on_progress)?;
+                        self.delete_scope(entry.path(), false, stats)?;
                         self.crawl_directory_tree(
                             &boundary,
                             &root,
@@ -448,28 +423,26 @@ impl SearchIndexer {
                 TraversalEvent::Observation(FilesystemObservation::Complete(scope)) => {
                     self.index_observed_batch(
                         pending_batch.take_entries(),
-                        directory,
                         stats,
                         cancellation,
                         on_progress,
                     )
                     .await?;
                     stats.directories_enumerated += 1;
-                    self.reconcile_known_direct_children(&scope, stats, on_progress)?;
+                    self.reconcile_known_direct_children(&scope, stats)?;
                     self.persist_directory_snapshot(
                         &scope,
                         &root,
                         EntryObservationState::Observable,
                         stats,
-                        on_progress,
                     )?;
                 }
                 TraversalEvent::Observation(FilesystemObservation::Inaccessible { scope }) => {
-                    self.mark_scope_inaccessible(&scope, true, stats, on_progress)?;
+                    self.mark_scope_inaccessible(&scope, true, stats)?;
                 }
                 TraversalEvent::Observation(FilesystemObservation::Missing { scope })
                 | TraversalEvent::Observation(FilesystemObservation::PolicyExcluded { scope }) => {
-                    self.delete_scope(&scope, true, stats, on_progress)?;
+                    self.delete_scope(&scope, true, stats)?;
                 }
                 TraversalEvent::Observation(FilesystemObservation::DelegatedToNestedRoot {
                     ..
@@ -479,7 +452,6 @@ impl SearchIndexer {
 
         self.index_observed_batch(
             pending_batch.into_entries(),
-            directory,
             stats,
             cancellation,
             on_progress,
@@ -491,7 +463,6 @@ impl SearchIndexer {
         &self,
         directory: &Path,
         stats: &mut RebuildStats,
-        on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
         let mut after_path = None;
         loop {
@@ -512,7 +483,6 @@ impl SearchIndexer {
                             &child.path,
                             child.kind == SearchFileKind::Directory,
                             stats,
-                            on_progress,
                         )?;
                     }
                     FilesystemObservation::Inaccessible { scope } => {
@@ -520,17 +490,11 @@ impl SearchIndexer {
                             &scope,
                             child.kind == SearchFileKind::Directory,
                             stats,
-                            on_progress,
                         )?;
                     }
                     FilesystemObservation::Missing { scope }
                     | FilesystemObservation::PolicyExcluded { scope } => {
-                        self.delete_scope(
-                            &scope,
-                            child.kind == SearchFileKind::Directory,
-                            stats,
-                            on_progress,
-                        )?;
+                        self.delete_scope(&scope, child.kind == SearchFileKind::Directory, stats)?;
                     }
                     FilesystemObservation::DelegatedToNestedRoot { .. } => {}
                 }
@@ -542,7 +506,6 @@ impl SearchIndexer {
     pub(super) async fn index_observed_batch(
         &self,
         entries: Vec<FilesystemEntry>,
-        current_scope: &Path,
         stats: &mut RebuildStats,
         cancellation: &CancellationToken,
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
@@ -584,7 +547,7 @@ impl SearchIndexer {
                 })
             {
                 stats.skipped += 1;
-                report_crawling_if_needed(stats, current_scope, on_progress);
+                report_progress_if_due(stats, containing_directory(entry.path()), on_progress);
                 continue;
             }
 
@@ -624,34 +587,26 @@ impl SearchIndexer {
                 && pending_mutation_bytes.saturating_add(mutation_bytes)
                     > MAX_WRITER_FILE_PAYLOAD_BYTES
             {
-                self.apply_file_mutations(
-                    std::mem::take(&mut pending_mutations),
-                    stats,
-                    on_progress,
-                )?;
+                self.apply_file_mutations(std::mem::take(&mut pending_mutations), stats)?;
                 pending_mutation_bytes = 0;
             }
             pending_mutation_bytes = pending_mutation_bytes.saturating_add(mutation_bytes);
             pending_mutations.push(mutation);
             stats.changed += 1;
-            report_crawling_if_needed(stats, current_scope, on_progress);
+            report_progress_if_due(stats, containing_directory(entry.path()), on_progress);
         }
 
-        self.apply_file_mutations(pending_mutations, stats, on_progress)
+        self.apply_file_mutations(pending_mutations, stats)
     }
 
     fn apply_file_mutations(
         &self,
         mutations: Vec<ScanFileMutation>,
         stats: &mut RebuildStats,
-        on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
         if mutations.is_empty() {
             return Ok(());
         }
-        on_progress(IndexMaintenanceProgress::Applying {
-            pending_mutations: mutations.len() as u64,
-        });
         stats.database_mutations = stats
             .database_mutations
             .saturating_add(mutations.len() as u64);
@@ -664,7 +619,6 @@ impl SearchIndexer {
         root: &Path,
         observation_state: EntryObservationState,
         stats: &mut RebuildStats,
-        on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
         let FilesystemObservation::Complete(entry) = observe_path(directory) else {
             return Ok(());
@@ -695,9 +649,6 @@ impl SearchIndexer {
         if !snapshot_changed && !listing_row_due {
             return Ok(());
         }
-        on_progress(IndexMaintenanceProgress::Applying {
-            pending_mutations: 1,
-        });
         self.writer.upsert_directory(
             next_snapshot,
             listing_row_due.then(|| directory_listing_row(directory, entry.metadata())),
@@ -714,14 +665,10 @@ impl SearchIndexer {
         scope: &Path,
         directory_changed: bool,
         stats: &mut RebuildStats,
-        on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
         if !self.writer.mark_scope_inaccessible(scope.to_path_buf())? {
             return Ok(());
         }
-        on_progress(IndexMaintenanceProgress::Applying {
-            pending_mutations: 1,
-        });
         stats.changed += 1;
         stats.database_mutations += 1;
         if directory_changed {
@@ -735,11 +682,7 @@ impl SearchIndexer {
         scope: &Path,
         directory_changed: bool,
         stats: &mut RebuildStats,
-        on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
-        on_progress(IndexMaintenanceProgress::Applying {
-            pending_mutations: 1,
-        });
         self.writer.delete_scope(scope.to_path_buf())?;
         stats.changed += 1;
         stats.database_mutations += 1;

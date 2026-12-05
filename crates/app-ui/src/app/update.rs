@@ -912,10 +912,6 @@ impl FileBrowser {
             Message::PreviewExtensionInputCommitted(kind_index) => {
                 self.add_preview_extension(kind_index)
             }
-            Message::SearchStatusDetailsToggled => {
-                self.search_status_details_expanded = !self.search_status_details_expanded;
-                Task::none()
-            }
             Message::PreviewExtensionExpandToggled(kind_index) => {
                 self.preview_extension_expanded[kind_index] =
                     !self.preview_extension_expanded[kind_index];

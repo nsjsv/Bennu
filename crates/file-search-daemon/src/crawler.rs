@@ -27,7 +27,7 @@ use crate::writer::IndexWriter;
 #[path = "crawler/reconciliation.rs"]
 mod reconciliation;
 
-/// How many files to scan between progress callbacks during a rebuild.
+/// 两次进度回调之间看过的条目数。
 const PROGRESS_REPORT_INTERVAL: u64 = 128;
 const CLASSIFICATION_FIXED_BYTES_PER_ENTRY: usize = 96;
 
@@ -44,19 +44,27 @@ pub struct RebuildStats {
     pub directory_snapshots_changed: u64,
 }
 
+/// 一件维护工作走到哪了。核对、列目录、写库在一件工作里一个目录一个目录地交替，
+/// 分开报的话状态来回跳，所以只报看过多少和正在哪个目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndexMaintenanceProgress {
-    Checking {
-        checked_entries: u64,
-        changed_entries: u64,
-    },
-    Crawling {
-        scanned_entries: u64,
-        current_scope: PathBuf,
-    },
-    Applying {
-        pending_mutations: u64,
-    },
+pub struct IndexMaintenanceProgress {
+    /// 核对过的已知条目加上列目录看到的条目，只增不减。
+    pub examined_entries: u64,
+    /// 正在处理的目录；处理的是文件时报它所在的目录。
+    pub current_directory: PathBuf,
+}
+
+impl RebuildStats {
+    fn examined_entries(&self) -> u64 {
+        self.checked + self.scanned
+    }
+
+    fn progress(&self, current_directory: &Path) -> IndexMaintenanceProgress {
+        IndexMaintenanceProgress {
+            examined_entries: self.examined_entries(),
+            current_directory: current_directory.to_path_buf(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -694,7 +702,6 @@ impl PendingClassificationBatch {
         &mut self,
         indexer: &SearchIndexer,
         entry: FilesystemEntry,
-        current_scope: &Path,
         stats: &mut RebuildStats,
         cancellation: &CancellationToken,
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
@@ -710,13 +717,7 @@ impl PendingClassificationBatch {
                 > MAX_CLASSIFICATION_BATCH_BYTES;
         if batch_is_full {
             indexer
-                .index_observed_batch(
-                    self.take_entries(),
-                    current_scope,
-                    stats,
-                    cancellation,
-                    on_progress,
-                )
+                .index_observed_batch(self.take_entries(), stats, cancellation, on_progress)
                 .await?;
         }
         self.estimated_bytes = self.estimated_bytes.saturating_add(estimated_bytes);
@@ -744,37 +745,22 @@ fn directory_signature(metadata: &std::fs::Metadata) -> DirectorySignature {
     }
 }
 
-fn report_checking_if_needed(
+fn report_progress_if_due(
     stats: &RebuildStats,
+    current_directory: &Path,
     on_progress: &mut impl FnMut(IndexMaintenanceProgress),
 ) {
-    if stats.checked.is_multiple_of(PROGRESS_REPORT_INTERVAL) {
-        on_progress(IndexMaintenanceProgress::Checking {
-            checked_entries: stats.checked,
-            changed_entries: stats.changed,
-        });
+    if stats
+        .examined_entries()
+        .is_multiple_of(PROGRESS_REPORT_INTERVAL)
+    {
+        on_progress(stats.progress(current_directory));
     }
 }
 
-fn report_crawling_if_needed(
-    stats: &RebuildStats,
-    current_scope: &Path,
-    on_progress: &mut impl FnMut(IndexMaintenanceProgress),
-) {
-    if stats.scanned.is_multiple_of(PROGRESS_REPORT_INTERVAL) {
-        report_crawling(stats, current_scope, on_progress);
-    }
-}
-
-fn report_crawling(
-    stats: &RebuildStats,
-    current_scope: &Path,
-    on_progress: &mut impl FnMut(IndexMaintenanceProgress),
-) {
-    on_progress(IndexMaintenanceProgress::Crawling {
-        scanned_entries: stats.scanned,
-        current_scope: current_scope.to_path_buf(),
-    });
+/// 文件所在的目录：进度里显示索引走到哪个目录，不一个个报文件名。
+fn containing_directory(file: &Path) -> &Path {
+    file.parent().unwrap_or(file)
 }
 
 #[cfg(test)]

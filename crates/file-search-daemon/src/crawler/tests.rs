@@ -780,7 +780,8 @@ async fn a_cancelled_crawl_commits_what_it_wrote_before_returning() {
     let cancel_after_first_write = cancellation.clone();
     let error = indexer
         .rebuild_with_progress_cancelled(&cancellation, move |progress| {
-            if matches!(progress, super::IndexMaintenanceProgress::Applying { .. }) {
+            // 第一次报进度时根目录已经列完，里面的文件已经交给写库线程。
+            if progress.examined_entries > 0 {
                 cancel_after_first_write.cancel();
             }
         })

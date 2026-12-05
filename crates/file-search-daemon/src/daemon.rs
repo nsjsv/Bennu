@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::database::{SearchDatabase, SearchRootMount};
 use crate::error::{SearchError, SearchResult};
@@ -105,7 +106,7 @@ impl SearchDaemonCore {
             .lifecycle_snapshot
             .lock()
             .expect("search daemon lifecycle mutex poisoned")
-            .to_index_status()
+            .to_index_status(Instant::now())
     }
 
     pub fn current_path_preferences(&self) -> VersionedSearchPathPreferences {
@@ -237,11 +238,9 @@ impl DaemonState {
             home_directory.as_deref(),
             path_store.as_ref(),
         )?;
-        // 写库线程是后台优先级，发布 Ready 之前的路径不等它。
-        let known_count = managed_index_open.database.indexed_file_count()?;
         let writer = Arc::new(IndexWriter::spawn(managed_index_open.database));
         let mut lifecycle = DaemonLifecycleSnapshot::starting(
-            known_count,
+            writer.visible_files(),
             recovery_rebuild_message,
             path_configuration_phase,
         );

@@ -104,9 +104,9 @@ async fn non_utf8_scope_hit_and_phase_round_trip_through_protocol_frames() {
         phase: SearchServicePhase::Ready,
         query_availability: IndexedQueryAvailability::Available,
         index_status: Some(IndexStatus {
-            phase: IndexPhase::Crawling {
-                scanned_entries: 4,
-                current_scope: scope,
+            phase: IndexPhase::Updating {
+                examined_entries: 4,
+                current_directory: scope,
             },
             visible_indexed_files: 3,
             health: IndexHealth::Healthy,

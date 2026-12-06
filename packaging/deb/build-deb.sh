@@ -18,6 +18,9 @@ fi
 SEMVER="$1"
 # dpkg sorts "~" before anything, so 0.7.0~rc.1 comes before 0.7.0.
 DEB_VERSION="${SEMVER/-/\~}"
+# GitHub turns "~" in release asset names into ".", so the file is named
+# that way already and keeps the name SHA256SUMS lists.
+DEB_FILE_VERSION="${SEMVER/-/.}"
 
 APP_NAME=bennu
 DEB_ARCH=amd64
@@ -145,6 +148,6 @@ build_control_file "${deb_dir}/DEBIAN"
 
 mkdir -p "${dist_dir}"
 dpkg-deb --build --root-owner-group "${deb_dir}" \
-    "${dist_dir}/${APP_NAME}_${DEB_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"
+    "${dist_dir}/${APP_NAME}_${DEB_FILE_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"
 
-echo "built: ${dist_dir}/${APP_NAME}_${DEB_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"
+echo "built: ${dist_dir}/${APP_NAME}_${DEB_FILE_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"

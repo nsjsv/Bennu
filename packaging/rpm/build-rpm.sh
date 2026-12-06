@@ -94,7 +94,12 @@ rpmbuild --quiet -bb \
     "${spec_path}"
 
 rm -rf "${dist_dir}/rpm-buildroot"
-rpm_path="${dist_dir}/x86_64/${APP_NAME}-${RPM_VERSION}-1.*.rpm"
-test -n "$(compgen -G "${rpm_path}")"
+built_rpm="$(compgen -G "${dist_dir}/x86_64/${APP_NAME}-${RPM_VERSION}-1.*.rpm")"
+# GitHub turns "~" in release asset names into ".", so the file is renamed
+# that way here and keeps the name SHA256SUMS lists.
+rpm_file="${built_rpm//\~/.}"
+if [[ "${rpm_file}" != "${built_rpm}" ]]; then
+    mv "${built_rpm}" "${rpm_file}"
+fi
 
 echo "built: ${dist_dir}/x86_64/"

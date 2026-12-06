@@ -173,6 +173,13 @@ panic = "abort"
 # 连接断掉。winit、剪贴板、拖放三处在不同线程上共用一个连接，换选区时 wl_data_offer 不停地建、销毁，
 # 撞得上。wayland-sys 补了这个函数的声明（libwayland 1.20 起有），常量 `WL_MARSHAL_FLAG_DESTROY`。
 # 两个都只 vendor 了 src 和 build.rs，Cargo.toml 去掉了 test 目标和 dev-dependencies。
+#
+# wgpu-hal（27.0.4）一处补丁（src/gles/queue.rs 的 `ResolveAttachment`）：OpenGL 后端把多重采样解析成
+# 普通纹理时先关掉裁剪测试。glBlitFramebuffer 受裁剪限制，上游（到 trunk）不关，只有最后一个图形的裁剪框
+# 被解析；iced 再把整张解析结果叠到画面上，抗锯齿画布（复制进度环）滚动时在屏幕上留下一串旧帧的图形
+# （issue #5，老 Intel 核显没有 Vulkan、走 GL）。上游 gfx-rs/wgpu#10620。测试是 iced_wgpu 的
+# `every_mesh_shows_where_this_frame_draws_it_and_nowhere_else`，要显卡，默认不跑。
+# 只 vendor 了 src 和 build.rs，Cargo.toml 去掉了 example 目标和 dev-dependencies。
 [patch.crates-io]
 cosmic-text = { path = "vendor/cosmic-text" }
 iced_graphics = { path = "vendor/iced_graphics" }
@@ -184,3 +191,4 @@ cryoglyph = { path = "vendor/cryoglyph" }
 smithay-clipboard = { path = "vendor/smithay-clipboard" }
 wayland-backend = { path = "vendor/wayland-backend" }
 wayland-sys = { path = "vendor/wayland-sys" }
+wgpu-hal = { path = "vendor/wgpu-hal" }

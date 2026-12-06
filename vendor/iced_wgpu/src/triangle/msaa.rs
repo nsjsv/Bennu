@@ -369,3 +369,7 @@ impl State {
         render_pass.draw(0..6, 0..1);
     }
 }
+
+#[cfg(test)]
+#[path = "msaa_tests.rs"]
+mod tests;

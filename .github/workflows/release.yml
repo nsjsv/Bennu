@@ -33,6 +33,7 @@ jobs:
     name: Build tarball
     outputs:
       semver: ${{ steps.metadata.outputs.semver }}
+      prerelease: ${{ steps.metadata.outputs.prerelease }}
       sha256_x86_64: ${{ steps.package.outputs.sha256_x86_64 }}
     runs-on: ubuntu-latest
     container:
@@ -64,12 +65,18 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
 
-          if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release version must look like vX.Y.Z"
+          if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::Release version must look like vX.Y.Z or vX.Y.Z-rc.N"
             exit 1
           fi
 
           semver="${version#v}"
+          # vX.Y.Z-rc.N 是测试版：GitHub 上标成预发布，不推 AUR。
+          if [[ "${semver}" == *-rc.* ]]; then
+            prerelease=true
+          else
+            prerelease=false
+          fi
           # 与 deb/rpm 一致只写版本号，不带 tag 的 v 前缀。
           package_dir="${APP_NAME}-${semver}-${ARCH}"
           asset_name="${package_dir}.tar.xz"
@@ -77,6 +84,7 @@ jobs:
           {
             echo "version=${version}"
             echo "semver=${semver}"
+            echo "prerelease=${prerelease}"
             echo "package_dir=${package_dir}"
             echo "asset_name=${asset_name}"
           } >> "${GITHUB_OUTPUT}"
@@ -137,7 +145,8 @@ jobs:
   aur-release:
     name: Publish to AUR
     needs: tarball-release
-    if: github.event_name == 'push'
+    # 测试版不推：AUR 上的 bennu-bin 只跟正式版。
+    if: github.event_name == 'push' && needs.tarball-release.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -282,6 +291,7 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.tarball-release.outputs.prerelease }}
         run: |
           shopt -s nullglob
           cd dist
@@ -305,9 +315,15 @@ jobs:
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" "${assets[@]}" --clobber
           else
+            # 测试版标成预发布：不算「最新版本」，下载页和更新提示都还指向上一个正式版。
+            prerelease_flag=()
+            if [[ "${PRERELEASE}" == true ]]; then
+              prerelease_flag=(--prerelease)
+            fi
             gh release create \
               "${GITHUB_REF_NAME}" \
               "${assets[@]}" \
               --verify-tag \
-              --title "${GITHUB_REF_NAME}"
+              --title "${GITHUB_REF_NAME}" \
+              "${prerelease_flag[@]}"
           fi

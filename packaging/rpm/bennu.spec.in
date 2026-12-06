@@ -1,5 +1,5 @@
 Name:           bennu
-Version:        @SEMVER@
+Version:        @RPM_VERSION@
 Release:        1%{?dist}
 Summary:        Linux desktop file manager written in Rust and Iced
 

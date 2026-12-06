@@ -5,16 +5,19 @@
 # (noble is the oldest base shipping dav1d >= 1.3.0, required by
 # the AVIF decoder.)
 #
-# Usage: build-deb.sh <semver>   (run from anywhere; repo root is derived)
+# Usage: build-deb.sh <semver>   (x.y.z, or x.y.z-rc.N for a test build;
+#                                 run from anywhere; repo root is derived)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-if [[ $# -ne 1 ]] || ! [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "usage: $0 <x.y.z>" >&2
+if [[ $# -ne 1 ]] || ! [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+    echo "usage: $0 <x.y.z | x.y.z-rc.N>" >&2
     exit 1
 fi
 SEMVER="$1"
+# dpkg sorts "~" before anything, so 0.7.0~rc.1 comes before 0.7.0.
+DEB_VERSION="${SEMVER/-/\~}"
 
 APP_NAME=bennu
 DEB_ARCH=amd64
@@ -102,7 +105,7 @@ build_control_file() {
 
     cat > "${control_dir}/control" <<CONTROL
 Package: ${APP_NAME}
-Version: ${SEMVER}-${DEB_REVISION}
+Version: ${DEB_VERSION}-${DEB_REVISION}
 Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
@@ -128,7 +131,7 @@ CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p bennu-decoder
 
 dist_dir="${REPO_ROOT}/dist"
 payload_root="$(mktemp -d)"
-deb_dir="${payload_root}/${APP_NAME}_${SEMVER}-${DEB_REVISION}_${DEB_ARCH}"
+deb_dir="${payload_root}/${APP_NAME}_${DEB_VERSION}-${DEB_REVISION}_${DEB_ARCH}"
 mkdir -p "${deb_dir}/DEBIAN"
 
 bash "${REPO_ROOT}/packaging/common/install-payload.sh" \
@@ -142,6 +145,6 @@ build_control_file "${deb_dir}/DEBIAN"
 
 mkdir -p "${dist_dir}"
 dpkg-deb --build --root-owner-group "${deb_dir}" \
-    "${dist_dir}/${APP_NAME}_${SEMVER}-${DEB_REVISION}_${DEB_ARCH}.deb"
+    "${dist_dir}/${APP_NAME}_${DEB_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"
 
-echo "built: ${dist_dir}/${APP_NAME}_${SEMVER}-${DEB_REVISION}_${DEB_ARCH}.deb"
+echo "built: ${dist_dir}/${APP_NAME}_${DEB_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"

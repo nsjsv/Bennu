@@ -3,16 +3,20 @@
 # Library dependencies are generated automatically by rpmbuild from the
 # binary sonames; the spec only pins runtime commands and weak suggests.
 #
-# Usage: build-rpm.sh <semver>   (run from anywhere; repo root is derived)
+# Usage: build-rpm.sh <semver>   (x.y.z, or x.y.z-rc.N for a test build;
+#                                 run from anywhere; repo root is derived)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-if [[ $# -ne 1 ]] || ! [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "usage: $0 <x.y.z>" >&2
+if [[ $# -ne 1 ]] || ! [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+    echo "usage: $0 <x.y.z | x.y.z-rc.N>" >&2
     exit 1
 fi
 SEMVER="$1"
+# rpm sorts "~" before anything (and does not allow "-" in Version), so
+# 0.7.0~rc.1 comes before 0.7.0.
+RPM_VERSION="${SEMVER/-/\~}"
 
 APP_NAME=bennu
 
@@ -74,7 +78,7 @@ mkdir -p "${dist_dir}"
 
 spec_path="${dist_dir}/bennu.spec"
 sed \
-    -e "s|@SEMVER@|${SEMVER}|g" \
+    -e "s|@RPM_VERSION@|${RPM_VERSION}|g" \
     -e "s|@PAYLOAD_SCRIPT@|${REPO_ROOT}/packaging/common/install-payload.sh|g" \
     -e "s|@APP_BINARY@|${target_dir}/release/app-ui|g" \
     -e "s|@DAEMON_BINARY@|${target_dir}/release/bennu-searchd|g" \
@@ -90,7 +94,7 @@ rpmbuild --quiet -bb \
     "${spec_path}"
 
 rm -rf "${dist_dir}/rpm-buildroot"
-rpm_path="${dist_dir}/x86_64/${APP_NAME}-${SEMVER}-1.*.rpm"
+rpm_path="${dist_dir}/x86_64/${APP_NAME}-${RPM_VERSION}-1.*.rpm"
 test -n "$(compgen -G "${rpm_path}")"
 
 echo "built: ${dist_dir}/x86_64/"

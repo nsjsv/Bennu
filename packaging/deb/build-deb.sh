@@ -77,7 +77,6 @@ DEB_DEPENDS=(
     libdav1d7
     libfontconfig1
     libglib2.0-0t64
-    libjpeg-turbo8
     libnotify-bin
     "libwayland-client0 (>= 1.20)"
     libxkbcommon-x11-0
@@ -130,7 +129,8 @@ require_matching_cargo_version file-search-daemon
 target_dir="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p portal-backend -p bennu-confine
 # 解码进程单独构建：和主程序同一条命令会合并 image 的特性，主程序又链上 dav1d 等解码器。
-CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p bennu-decoder
+# libjpeg 静态链进去：Ubuntu 的是 libjpeg.so.8，Debian 的是 libjpeg.so.62，ABI 不兼容，Depends 里也就没有它。
+CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p bennu-decoder --features static-libjpeg
 
 dist_dir="${REPO_ROOT}/dist"
 payload_root="$(mktemp -d)"

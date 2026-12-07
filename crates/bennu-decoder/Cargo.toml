@@ -50,3 +50,6 @@ lockdown-trace = []
 # 红队用：锁死、打招呼以后不走正常的请求循环，改跑 `src/red_team.rs` 里的载荷（模拟坏文件已经在解码进程里拿到执行权）。
 # 发布构建不开。
 red-team = []
+# deb 用：把构建机的 libjpeg.a 静态链进来。同一个 deb 要装在 libjpeg 是 libjpeg.so.8 和 libjpeg.so.62 的两类
+# 发行版上，两个 ABI 不兼容，只能自带。其余包只给一个发行版，照旧链系统的 libjpeg，安全更新跟着发行版走。
+static-libjpeg = []

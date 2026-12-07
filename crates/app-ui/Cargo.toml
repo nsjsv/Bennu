@@ -57,3 +57,5 @@ file-operations = { path = "../file-operations", features = ["test-support"] }
 # 测试里直接写文件的标签属性；file-core 已经依赖它。
 xattr = "1.6.1"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
+# 仅测试用：离屏排工具栏控件（本来就在依赖里，iced 的软件渲染器）。
+iced_tiny_skia = "0.14"

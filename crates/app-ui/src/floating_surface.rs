@@ -5,6 +5,9 @@ use iced::{Element, Event, Length, Point, Rectangle, Size, Vector};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod stacked_overlays;
+use stacked_overlays::StackedOverlays;
+
 const FLOATING_SURFACE_MARGIN: f32 = 18.0;
 
 /// BesideParent 子面板与父浮层的横向间隙。
@@ -31,6 +34,10 @@ impl FloatingArea {
 /// 底部动作按钮永远可达,而不是被裁出窗外。iced 的 Shrink 布局会
 /// 钳在安全区上限内,面板装得下时外观与滚动行为都不变。跟指针走的
 /// 浮层(Free/AnchorBottomRight)不包:拖拽预览必须贴着光标自由出血。
+///
+/// 高度是 Fill 的面板（`Dialog::fill_height`：撑到安全区为止，内容在里面滚，按钮钉在底部）
+/// 也不包：它本来就不会比安全区高；套上滚动它就按「高度不定」排，排在前面的 Fill 内容把
+/// 剩下的高度吃光，底部按钮排成 0 高、点不着（2026-12-07 自定义工具栏面板的「完成」）。
 fn fallback_floating_scroll<'a, Message: Clone + 'a>(
     floating: FloatingContent<'a, Message>,
 ) -> FloatingContent<'a, Message> {
@@ -43,7 +50,14 @@ fn fallback_floating_scroll<'a, Message: Clone + 'a>(
             | FloatingPlacement::BottomLeft { .. }
             | FloatingPlacement::BottomRightInArea { .. }
     );
-    if !auto_positioned {
+    let fills_height = floating
+        .element
+        .as_widget()
+        .size_hint()
+        .height
+        .fill_factor()
+        != 0;
+    if !auto_positioned || fills_height {
         return floating;
     }
 
@@ -455,7 +469,7 @@ where
             })));
         }
 
-        (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
+        (!overlays.is_empty()).then(|| StackedOverlays::new(overlays).overlay())
     }
 }
 
@@ -644,9 +658,21 @@ where
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let bounds = layout.bounds();
-        self.floating
+        let interaction = self
+            .floating
             .as_widget()
-            .mouse_interaction(self.state, layout, cursor, &bounds, renderer)
+            .mouse_interaction(self.state, layout, cursor, &bounds, renderer);
+        // 吃掉指针的浮层也占着指针：它自己的空白处报一个普通箭头，iced 才把下面那层的指针
+        // 当作不在——不然下面的文件、按钮照样随悬停高亮、换手形光标，看着能点（2026-12-07
+        // 编辑工具栏时淡罩下面的文件还会高亮）。
+        if interaction == mouse::Interaction::None
+            && self.captures_pointer
+            && cursor.is_over(bounds)
+        {
+            mouse::Interaction::Idle
+        } else {
+            interaction
+        }
     }
 
     fn draw(

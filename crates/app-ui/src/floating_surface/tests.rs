@@ -3,6 +3,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TestMessage {
     Dismiss,
+    Done,
 }
 
 fn dismissal(policy: OutsideDismissalPolicy) -> OutsideClickDismissal<TestMessage> {
@@ -412,4 +413,109 @@ fn beside_parent_clamps_top_into_safe_area() {
             TOOLBAR_HEIGHT + FLOATING_SURFACE_MARGIN
         )
     );
+}
+
+/// 高度 Fill 的面板（内容在里面滚、按钮钉在底部）：内容再长，底部按钮也排得出来、点得着。
+/// 套上兜底滚动时内容先把高度吃光，按钮排成 0 高（2026-12-07 自定义工具栏面板的「完成」）。
+#[test]
+fn a_panel_that_fills_the_height_keeps_its_bottom_button() {
+    use iced::advanced::clipboard;
+    use iced::widget::{button, column, container, scrollable, Space};
+    use iced::{Font, Pixels};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    let panel: Element<'_, TestMessage> = container(column![
+        scrollable(Space::new().width(Length::Fill).height(2000.0)).height(Length::Fill),
+        button(Space::new().width(Length::Fill).height(30.0)).on_press(TestMessage::Done),
+    ])
+    .width(200.0)
+    .height(Length::Fill)
+    .max_height(300.0)
+    .into();
+    let surface = floating_surface(
+        Space::new().width(Length::Fill).height(Length::Fill),
+        vec![FloatingContent {
+            element: panel,
+            placement: FloatingPlacement::Center,
+            captures_pointer: true,
+        }],
+        window_area(),
+    );
+    let mut renderer =
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(13.0)));
+    let mut ui = UserInterface::build(surface, window_size(), Cache::default(), &mut renderer);
+    // 安全区 72..472、上下各留 18：面板 300 高竖着居中，按钮是最后 30。
+    let safe_top = TOOLBAR_HEIGHT + FLOATING_SURFACE_MARGIN;
+    let safe_height =
+        window_size().height - TOOLBAR_HEIGHT - BOTTOM_STRIP_HEIGHT - 2.0 * FLOATING_SURFACE_MARGIN;
+    let panel_bottom = safe_top + (safe_height - 300.0) / 2.0 + 300.0;
+    let at = Point::new(window_size().width / 2.0, panel_bottom - 15.0);
+    let cursor = mouse::Cursor::Available(at);
+    let mut messages = Vec::new();
+    let _ = ui.update(
+        &[
+            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+        cursor,
+        &mut renderer,
+        &mut clipboard::Null,
+        &mut messages,
+    );
+    assert_eq!(messages, [TestMessage::Done]);
+}
+
+/// 吃掉指针的浮层底下，下面那层既收不到按下，也不随悬停变样子、换光标：iced 按浮层报的
+/// 光标样式决定下面那层看不看得到指针（2026-12-07 编辑工具栏时淡罩下面的文件还会高亮）。
+#[test]
+fn a_layer_that_captures_the_pointer_hides_it_from_what_is_underneath() {
+    use iced::advanced::clipboard;
+    use iced::widget::{container, mouse_area, Space};
+    use iced::{Font, Pixels};
+    use iced_runtime::user_interface::{Cache, State, UserInterface};
+
+    fn underneath() -> iced::widget::MouseArea<'static, TestMessage> {
+        mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+            .on_press(TestMessage::Done)
+            .interaction(mouse::Interaction::Pointer)
+    }
+    let cover = |captures_pointer| FloatingContent {
+        element: container(Space::new())
+            .width(Length::Fixed(800.0))
+            .height(Length::Fixed(400.0))
+            .into(),
+        placement: FloatingPlacement::Free(Point::new(0.0, TOOLBAR_HEIGHT)),
+        captures_pointer,
+    };
+    let mut renderer =
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(13.0)));
+    let at = Point::new(400.0, 200.0);
+    let mut press = |captures_pointer| {
+        let surface = floating_surface(underneath(), vec![cover(captures_pointer)], window_area());
+        let mut ui = UserInterface::build(surface, window_size(), Cache::default(), &mut renderer);
+        let mut messages = Vec::new();
+        let (state, _) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        let State::Updated {
+            mouse_interaction, ..
+        } = state
+        else {
+            panic!("the interface was updated");
+        };
+        (mouse_interaction, messages)
+    };
+    assert_eq!(
+        press(false),
+        (mouse::Interaction::Pointer, vec![TestMessage::Done])
+    );
+    assert_eq!(press(true), (mouse::Interaction::Idle, vec![]));
 }

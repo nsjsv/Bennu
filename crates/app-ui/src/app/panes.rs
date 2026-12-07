@@ -44,8 +44,6 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) root_groups: &'a crate::root_groups::RootGroupsCache,
     pub(crate) icon_grid_viewport: IconGridViewport,
     pub(crate) view_mode: BrowserViewMode,
-    /// 视图按钮亮的是用户的选择；回收站选了分栏时实际按列表显示（`view_mode`）。
-    pub(crate) chosen_view_mode: BrowserViewMode,
     pub(crate) tabs: &'a [BrowserTab],
     pub(crate) active_tab_id: usize,
     pub(crate) tab_animations: Option<&'a HashMap<usize, TabAnimationState>>,
@@ -154,7 +152,7 @@ impl FileBrowser {
 
     /// 窗格区的窗口 y 起点：内容顶栏（工具栏）下方。
     pub(super) fn main_panes_area_top(&self) -> f32 {
-        crate::view::main_toolbar_height(self.main_content_width())
+        self.main_toolbar_height()
     }
 
     /// 内容栏宽度：侧栏右边整段（工具栏、窗格、预览面板、终端抽屉都在这一栏里）。
@@ -234,7 +232,6 @@ impl FileBrowser {
             root_groups: &tab.root_groups,
             icon_grid_viewport: self.icon_grid_viewport_for(pane_id, &tab.location),
             view_mode: tab.view_mode(),
-            chosen_view_mode: tab.chosen_view_mode(),
             tabs: &pane.tabs,
             active_tab_id: pane.active_tab_id,
             tab_animations: is_active.then_some(&self.tab_animations),

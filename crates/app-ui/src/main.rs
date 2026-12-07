@@ -82,6 +82,7 @@ mod terminal_panel;
 pub(crate) use bennu_preview::text_preview;
 mod three_column_view;
 mod thumbnail_cache;
+mod toolbar;
 mod transfer_placeholder_view;
 mod transfer_placeholders;
 mod view;

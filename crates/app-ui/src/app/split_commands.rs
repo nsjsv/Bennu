@@ -46,11 +46,7 @@ impl FileBrowser {
         &mut self,
         operation: fn(TransferSources) -> PendingOperation,
     ) -> Task<Message> {
-        let Some(destination) = self
-            .other_pane_id()
-            .and_then(|other| self.pane_by_id(other))
-            .and_then(|pane| landing_folder_of(&pane.tab().location))
-        else {
+        let Some(destination) = self.other_pane_landing() else {
             return Task::none();
         };
         let paths = self.selected_paths_for_operation();
@@ -65,7 +61,14 @@ impl FileBrowser {
             .unwrap_or_else(Task::none)
     }
 
-    fn other_pane_id(&self) -> Option<BrowserPaneId> {
+    /// 另一侧窗格显示着的、能往里放东西的文件夹；没分屏或另一侧不是文件夹时为 `None`。
+    pub(super) fn other_pane_landing(&self) -> Option<LandingFolder> {
+        self.other_pane_id()
+            .and_then(|other| self.pane_by_id(other))
+            .and_then(|pane| landing_folder_of(&pane.tab().location))
+    }
+
+    pub(super) fn other_pane_id(&self) -> Option<BrowserPaneId> {
         match self.pane_layout {
             BrowserPaneLayout::Single { .. } => None,
             BrowserPaneLayout::Split {

@@ -93,6 +93,8 @@ pub(crate) struct UserPreferences {
     pub(crate) hand_pointer_on_controls: bool,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) context_menus: ContextMenuPreferences,
+    pub(crate) toolbars: crate::toolbar::ToolbarLayout,
+    pub(crate) toolbar_icons: crate::toolbar::ToolbarIcons,
     pub(crate) transfer_download_dir: Option<PathBuf>,
     pub(crate) transfer_device_alias: Option<String>,
     pub(crate) transfer_favorite_devices: Vec<FavoriteTransferDevice>,
@@ -157,6 +159,8 @@ impl UserPreferences {
             hand_pointer_on_controls: config.hand_pointer_on_controls,
             file_icon_style: config.file_icon_style,
             context_menus: config.context_menus.clone(),
+            toolbars: config.toolbars.clone(),
+            toolbar_icons: config.toolbar_icons.clone(),
             transfer_download_dir: config.transfer_download_dir.clone(),
             transfer_device_alias: config.transfer_device_alias.clone(),
             transfer_favorite_devices: config.transfer_favorite_devices.clone(),
@@ -220,6 +224,8 @@ impl UserPreferences {
         config.hand_pointer_on_controls = self.hand_pointer_on_controls;
         config.file_icon_style = self.file_icon_style;
         config.context_menus = self.context_menus.clone();
+        config.toolbars = self.toolbars.clone();
+        config.toolbar_icons = self.toolbar_icons.clone();
         config.transfer_download_dir = self.transfer_download_dir.clone();
         config.transfer_device_alias = self.transfer_device_alias.clone();
         config.transfer_favorite_devices = self.transfer_favorite_devices.clone();
@@ -326,6 +332,7 @@ impl UserPreferences {
         stored.hand_pointer_on_controls = Some(self.hand_pointer_on_controls);
         stored.file_icon_style = Some(self.file_icon_style.config_value().to_owned());
         stored.context_menu_layouts = Some(stored_context_menu_layouts(&self.context_menus));
+        stored.toolbars = stored_toolbars(&self.toolbars, &self.toolbar_icons);
         stored.transfer_download_dir = self
             .transfer_download_dir
             .as_ref()
@@ -381,6 +388,8 @@ impl UserPreferences {
         );
         let context_menus =
             context_menu_preferences_from_stored(&stored, &default_preferences, &mut unrecognized);
+        let (toolbars, toolbar_icons) =
+            toolbars_from_stored(&stored, &default_preferences, &mut unrecognized);
         let columns_view_density = stored
             .columns_view_density
             .map(ViewDensityLevel::from_index)
@@ -564,6 +573,8 @@ impl UserPreferences {
                 ),
             },
             context_menus,
+            toolbars,
+            toolbar_icons,
             transfer_download_dir: stored
                 .transfer_download_dir
                 .as_ref()
@@ -776,7 +787,9 @@ fn stored_window_controls(
 mod context_menu_storage;
 use context_menu_storage::{context_menu_preferences_from_stored, stored_context_menu_layouts};
 mod shortcut_storage;
+mod toolbar_storage;
 use shortcut_storage::{shortcut_config_from_stored, stored_shortcut_overrides};
+use toolbar_storage::{stored_toolbars, toolbars_from_stored};
 mod right_dock_storage;
 use right_dock_storage::{
     info_panel_from_stored, info_panel_to_stored, right_dock_from_stored, right_dock_to_stored,

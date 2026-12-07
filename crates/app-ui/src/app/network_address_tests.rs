@@ -155,7 +155,11 @@ fn a_connected_computer_shows_its_shares_and_back_returns_to_the_folder() {
     assert_eq!(browser.tab().location, BrowserLocation::Network(nas));
 
     // 电脑的上一级是整个局域网。
-    drop(browser.update(Message::PaneUp(browser.active_pane_id())));
+    drop(browser.update(Message::Toolbar(
+        crate::app::toolbar::ToolbarMessage::Pressed(crate::shortcuts::ShortcutTarget::Builtin(
+            crate::shortcuts::ShortcutAction::NavigateUp,
+        )),
+    )));
     assert_eq!(
         browser.tab().location,
         BrowserLocation::Network(desktop_linux::NetworkNeighborhood::whole_network())

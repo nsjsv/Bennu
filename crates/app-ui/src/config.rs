@@ -44,7 +44,8 @@ mod unrecognized_settings;
 pub(crate) use stored_preferences::{
     StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts,
     StoredDockGroup, StoredFavoriteTransferDevice, StoredInfoPanel, StoredRightDock, StoredLastSearchScope, StoredListViewColumn,
-    StoredShortcutOverride, StoredUserPreferences, StoredWindowControlPlacement,
+    StoredShortcutOverride, StoredToolbarIcon, StoredToolbarIconSource, StoredToolbars,
+    StoredUserPreferences, StoredWindowControlPlacement,
     COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN, COLUMN_WIDTH_ADJUST_MODE_UNIFORM,
     LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING, LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
 };
@@ -386,6 +387,8 @@ pub(crate) struct UserConfig {
     pub(crate) launch_window_policy: LaunchWindowPolicy,
     pub(crate) column_width_adjust_mode: ColumnWidthAdjustMode,
     pub(crate) context_menus: ContextMenuPreferences,
+    pub(crate) toolbars: crate::toolbar::ToolbarLayout,
+    pub(crate) toolbar_icons: crate::toolbar::ToolbarIcons,
     /// 传输接收保存目录;None = 使用默认 ~/Downloads。
     pub(crate) transfer_download_dir: Option<PathBuf>,
     /// 本机对外设备显示名;None = 使用 hostname。
@@ -520,6 +523,8 @@ pub(crate) fn default_user_config() -> UserConfig {
         shortcuts: ShortcutConfig::default(),
         letter_mode: crate::shortcuts::LetterMode::TypeToJump,
         context_menus: crate::model::ContextMenuPreferences::defaults(),
+        toolbars: crate::toolbar::ToolbarLayout::default(),
+        toolbar_icons: crate::toolbar::ToolbarIcons::default(),
         transfer_download_dir: None,
         transfer_device_alias: None,
         transfer_favorite_devices: Vec::new(),
@@ -583,6 +588,8 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         shortcuts: ShortcutConfig::default(),
         letter_mode: crate::shortcuts::LetterMode::TypeToJump,
         context_menus: ContextMenuPreferences::defaults(),
+        toolbars: crate::toolbar::ToolbarLayout::default(),
+        toolbar_icons: crate::toolbar::ToolbarIcons::default(),
         launch_window_policy: DEFAULT_LAUNCH_WINDOW_POLICY,
         column_width_adjust_mode: DEFAULT_COLUMN_WIDTH_ADJUST_MODE,
         transfer_download_dir: None,

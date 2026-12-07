@@ -290,7 +290,11 @@ fn a_listing_for_an_earlier_visit_is_ignored() {
         path: PathBuf::from("/srv/locked"),
         generation: browser.pane().directory_load_generation,
     };
-    drop(browser.update(Message::PaneUp(browser.active_pane_id())));
+    drop(browser.update(Message::Toolbar(
+        crate::app::toolbar::ToolbarMessage::Pressed(crate::shortcuts::ShortcutTarget::Builtin(
+            crate::shortcuts::ShortcutAction::NavigateUp,
+        )),
+    )));
     drop(
         browser.update(Message::AdminFolder(AdminFolderMessage::Listed(
             stale,
@@ -320,7 +324,11 @@ fn folders_inside_stay_administrator_and_back_and_up_follow() {
         browser.tab().location,
         BrowserLocation::Administrator(PathBuf::from("/srv/locked"))
     );
-    drop(browser.update(Message::PaneUp(browser.active_pane_id())));
+    drop(browser.update(Message::Toolbar(
+        crate::app::toolbar::ToolbarMessage::Pressed(crate::shortcuts::ShortcutTarget::Builtin(
+            crate::shortcuts::ShortcutAction::NavigateUp,
+        )),
+    )));
     assert_eq!(
         browser.tab().location,
         BrowserLocation::Administrator(PathBuf::from("/srv"))

@@ -133,6 +133,10 @@ mod terminal_follow_tests;
 mod terminal_keys_tests;
 mod text_input_shortcuts;
 mod thumbnailing;
+pub(crate) mod toolbar;
+pub(crate) mod toolbar_editing;
+pub(crate) mod toolbar_file_drop;
+pub(crate) mod toolbar_icons;
 pub(crate) mod transfer;
 pub(crate) mod transfer_service;
 mod trash;
@@ -455,6 +459,13 @@ pub(crate) struct FileBrowser {
     pub(crate) settings_subpage: Option<SettingsSubpage>,
     pub(crate) search_service: SearchServiceState,
     pub(crate) search_history_interaction: crate::model::SearchHistoryInteraction,
+    /// 搜索框不在任何一条栏里时，Ctrl+F 把它临时叫到顶部末尾；失焦或 Esc 收回（有搜索结果时
+    /// 由搜索结果撑着，见 `top_toolbar`）。
+    pub(crate) summoned_search_box: bool,
+    /// 正在主窗口里摆工具栏（右键「自定义工具栏…」进入）。
+    pub(crate) toolbar_editing: Option<toolbar_editing::ToolbarEditing>,
+    /// 工具栏按钮换上的图片，读好以后按路径记着。
+    toolbar_pictures: toolbar_icons::ToolbarPictures,
     /// 搜索筛选栏上开着的下拉（一次只开一个）。
     pub(crate) search_filter_menu: Option<crate::model::SearchFilterMenu>,
     next_search_workspace_session_id: u64,
@@ -878,6 +889,9 @@ impl FileBrowser {
             settings_subpage: None,
             search_service,
             search_history_interaction: crate::model::SearchHistoryInteraction::default(),
+            summoned_search_box: false,
+            toolbar_editing: None,
+            toolbar_pictures: toolbar_icons::ToolbarPictures::new(),
             search_filter_menu: None,
             next_search_workspace_session_id: 1,
             focused_column_directory: None,
@@ -1134,6 +1148,7 @@ impl FileBrowser {
             || self.sidebar_bookmark_motion_is_active()
             || self.terminal_panel.is_animating()
             || self.device_refresh_is_spinning()
+            || self.toolbar_editing_animation_is_active()
         {
             subscriptions.push(
                 time::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)

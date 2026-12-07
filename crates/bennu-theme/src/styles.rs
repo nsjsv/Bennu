@@ -347,6 +347,16 @@ pub fn address_bar_style(theme: &Theme) -> container::Style {
     }
 }
 
+/// 底部条里的地址栏外框：和底部条里的搜索框同一个样子（`compact_text_field_style`）。
+pub fn compact_address_bar_style(theme: &Theme) -> container::Style {
+    let input_style = crate::controls::compact_text_field_style(theme, text_input::Status::Active);
+    container::Style {
+        background: Some(input_style.background),
+        border: input_style.border,
+        ..container::Style::default()
+    }
+}
+
 /// 地址栏编辑层、退出快照下面垫的一层不透明窗口底色：盖住下面的面包屑，再由上层的
 /// 半透明输入框底色叠出和外框、搜索框完全相同的颜色。
 ///
@@ -457,7 +467,11 @@ pub fn faded_text_input_style(
     status: text_input::Status,
     opacity: f32,
 ) -> text_input::Style {
-    let mut style = text_field_style(theme, status);
+    fade_text_input(text_field_style(theme, status), opacity)
+}
+
+/// 输入框的字、图标、选区随过渡淡入淡出，底和边框不变。
+pub fn fade_text_input(mut style: text_input::Style, opacity: f32) -> text_input::Style {
     style.icon = scale_color_alpha(style.icon, opacity);
     style.placeholder = scale_color_alpha(style.placeholder, opacity);
     style.value = scale_color_alpha(style.value, opacity);

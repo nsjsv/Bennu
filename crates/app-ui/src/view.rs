@@ -30,6 +30,7 @@ mod incoming_message_panel;
 mod incoming_transfer_panel;
 mod index_settings;
 mod index_status_card;
+mod input_look;
 pub(crate) mod keyboard_status;
 mod link_receive;
 mod local_send_address_form;
@@ -66,7 +67,10 @@ mod tab_bar;
 mod open_with;
 mod tag_editor;
 pub(crate) mod tab_motion;
-mod toolbar_controls;
+mod bottom_bar;
+mod toolbar;
+mod toolbar_icon_chooser;
+mod toolbar_palette;
 mod transfer_conflict;
 mod transfer_history;
 pub(crate) mod transfer_qr;
@@ -77,17 +81,21 @@ mod trash_warning;
 mod window_chrome;
 mod window_control_settings;
 
+pub(crate) use bottom_bar::{bottom_drawer, bottom_drawer_height};
 pub(crate) use sidebar_panel::{SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_SPACING};
+#[cfg(test)]
+pub(crate) use toolbar::layout_tests as toolbar_layout_tests;
 pub(crate) use window_chrome::{main_toolbar_height, window_shell};
 
 pub(crate) use address_bar::address_input_id;
 pub(crate) use info_panel_text::{info_panel_text, InfoPanelText};
+pub(crate) use local_send_tiles::device_icon;
 pub(crate) use local_send_window::{local_send_header, view_local_send_window};
 pub(crate) use pane_blank_area::pane_blank_area;
 pub(crate) use pane_waiting::pane_waiting;
 pub(crate) use preview_panel::{view_docked_preview, view_preview_window};
 pub(crate) use properties_window::view_properties_window;
-pub(crate) use search_panel::search_input_id;
+pub(crate) use search_panel::{search_box_width, search_input_id};
 pub(crate) use settings_window::view_settings_window;
 pub(crate) use super_box::super_box_output_columns;
 pub(crate) use transfer_window::view_transfer_window;
@@ -133,7 +141,6 @@ use bennu_theme::icons::IconSymbol;
 use self::network_connections::network_connection_editor_panel;
 // 图标色调词汇已下沉 bennu-theme（主程序与 portal 同源）；这里重导出
 // 保持 view 子模块 `use super::{…}` 调用点不变。
-use address_bar::address_bar;
 use advanced_new_folder::advanced_new_folder_panel;
 use archive_creation::archive_creation_panel;
 use archive_extraction::archive_extraction_panel;
@@ -157,17 +164,11 @@ use open_with::open_with_panel;
 use rendering_settings::restart_notice_panel;
 use right_dock::right_dock;
 use search_filter_bar::search_filter_bar;
-use search_panel::search_input_panel;
 use sidebar_panel::{sidebar_body, sidebar_settings_button};
 use tab_bar::tab_bar;
-use toolbar_controls::{
-    navigation_button_group, right_preview_panel_toggle_button, view_mode_button_group,
-};
+use toolbar::main_toolbar;
 use transfer_conflict::transfer_conflict_panel;
-use window_chrome::{pane_navigation_layout, PaneNavigationLayout};
 
-const TOOLBAR_ICON_SIZE: f32 = 16.0;
-const VIEW_MODE_ICON_SIZE: f32 = 16.0;
 const TAB_ICON_SIZE: f32 = 14.0;
 const TAB_CLOSE_ICON_SIZE: f32 = 12.0;
 const TAB_CLOSE_SLOT_WIDTH: f32 = 22.0;
@@ -242,13 +243,12 @@ pub(super) fn auxiliary_window_message(message: String) -> Element<'static, Mess
         .into()
 }
 
-/// 悬浮面板安全区:顶部让出工具栏行,底部让出终端抽屉(收起窄条或
-/// 展开面板)。面板限尺寸与定位都发生在这个区域里,窗口缩小时不再
-/// 压住工具栏与底部条的常驻按钮。
+/// 悬浮面板安全区:顶部让出工具栏,底部让出底部抽屉(底部条和展开的终端)。面板限尺寸与
+/// 定位都发生在这个区域里,窗口缩小时不再压住上下两条栏的按钮。
 fn floating_area(browser: &FileBrowser) -> FloatingArea {
     FloatingArea {
-        top: main_toolbar_height(browser.main_content_width()),
-        bottom: crate::terminal_panel::view::terminal_panel_area_height(browser),
+        top: browser.main_toolbar_height(),
+        bottom: bottom_drawer_height(browser),
     }
 }
 
@@ -265,23 +265,23 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
     }
     let content_body = iced::widget::column![
         pane_row.width(Length::Fill).height(Length::Fill),
-        crate::terminal_panel::view::terminal_panel_area(browser),
+        bottom_drawer(browser),
     ]
     .width(Length::Fill)
     .height(Length::Fill);
 
     let shell = window_shell(browser, browser.main_window_id());
-    let toolbar_height = main_toolbar_height(browser.main_content_width());
+    let top = browser.top_toolbar();
+    let toolbar_height = main_toolbar_height(top.rows.len());
     let content = if browser.sidebar_visible() {
         split_window(
+            // 侧栏顶栏只有设置齿轮，总是标准高：内容顶栏折两行时跟着变高，侧栏上面就空出一大块。
             SplitPane {
-                header: HeaderBar::new()
-                    .end(sidebar_settings_button())
-                    .height(toolbar_height),
+                header: HeaderBar::new().end(sidebar_settings_button()),
                 body: sidebar_body(browser),
             },
             SplitPane {
-                header: main_toolbar(browser).height(toolbar_height),
+                header: main_toolbar(browser, top).height(toolbar_height),
                 body: content_body.into(),
             },
             browser.sidebar_layout_width(),
@@ -290,7 +290,7 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
     } else {
         // 侧栏藏起来后，它顶栏上的设置按钮挪到主工具栏末尾，窗口按钮两侧都进主工具栏。
         single_window(
-            main_toolbar(browser)
+            main_toolbar(browser, top)
                 .end(sidebar_settings_button())
                 .height(toolbar_height),
             content_body,
@@ -462,24 +462,49 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
+    } else if let Some(editing) = &browser.toolbar_editing {
+        // 摆工具栏：文件区和侧栏盖一层吃掉指针的淡罩，中间是面板；上下两条栏露在外面，
+        // 照常接拖放。拖着的那一项最后放，盖在一切上面、不挡指针。
+        // 按住一项起（还没挪动、拖动还没起来时也算）淡罩和面板就不吃指针：吃掉的移动到不了
+        // 窗口根部，拖动起不来，起来了的也停在原地不跟着走。
+        let area = floating_area(browser);
+        let captures_pointer = editing.drag.is_none();
+        floating.push(FloatingContent {
+            element: toolbar_palette::toolbar_editing_scrim(
+                editing,
+                browser.main_window_width,
+                (browser.main_window_height - area.top - area.bottom).max(0.0),
+            ),
+            placement: FloatingPlacement::Free(Point::new(0.0, area.top)),
+            captures_pointer,
+        });
+        floating.push(FloatingContent {
+            element: toolbar_palette::toolbar_palette(browser, editing),
+            placement: FloatingPlacement::Center,
+            captures_pointer,
+        });
+        if let Some(drag) = editing.dragging() {
+            floating.push(FloatingContent {
+                element: toolbar_palette::drag_ghost(browser, drag),
+                placement: FloatingPlacement::Free(toolbar_palette::drag_ghost_origin(
+                    browser, drag,
+                )),
+                captures_pointer: false,
+            });
+        }
     } else if let Some(context_menu) = browser
         .context_menu
         .as_ref()
         .filter(|menu| !matches!(menu, crate::model::ContextMenuState::FileOperation(_)))
     {
         floating_input = BrowserFloatingInput::ContextMenuReplacement;
-        let panels = context_menu_panel(
-            context_menu,
-            browser.keyboard_modifiers,
-            browser.user_config(),
-            &browser.action_library,
-        );
+        let panels = context_menu_panel(context_menu, browser);
         // 主菜单只按自身尺寸做 At 钳制,子菜单展开收起永不挤动它;
         // 子菜单后 push,翻转重叠时绘制在主菜单之上且事件先达。
         let root_index = floating.len();
         floating.push(FloatingContent {
             element: panels.root,
-            placement: FloatingPlacement::At(context_menu.position()),
+            placement: context_menu.placement(),
             captures_pointer: true,
         });
         if let Some((submenu, top)) = panels.submenu {
@@ -609,15 +634,10 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
     if let Some(menu @ crate::model::ContextMenuState::FileOperation(_)) = &browser.context_menu {
         floating_input =
             floating_input.with_additional_panel(BrowserFloatingInput::ContextMenuReplacement);
-        let panels = context_menu_panel(
-            menu,
-            browser.keyboard_modifiers,
-            browser.user_config(),
-            &browser.action_library,
-        );
+        let panels = context_menu_panel(menu, browser);
         floating.push(FloatingContent {
             element: panels.root,
-            placement: FloatingPlacement::At(menu.position()),
+            placement: menu.placement(),
             captures_pointer: true,
         });
     }
@@ -646,8 +666,7 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         } else {
             FloatingPlacement::BottomLeft {
                 left: OPERATION_QUEUE_INDICATOR_RIGHT,
-                bottom: crate::terminal_panel::view::terminal_panel_area_height(browser)
-                    + OPERATION_QUEUE_INDICATOR_BOTTOM,
+                bottom: bottom_drawer_height(browser) + OPERATION_QUEUE_INDICATOR_BOTTOM,
             }
         };
         floating.push(FloatingContent {
@@ -762,17 +781,6 @@ fn split_resize_divider(axis: SplitAxis) -> Element<'static, Message> {
         .into()
 }
 
-/// 全窗工具栏顶栏:窗口控制居两端,导航/地址栏/搜索/视图切换/预览
-/// 开关取自活动窗格。集成导航布局时整条是窗口拖拽区;独立标题栏
-/// 布局时控制归标题栏,顶栏只承载工具栏本体。
-/// 内容顶栏就是工具栏：属于活动窗格。
-fn main_toolbar(browser: &FileBrowser) -> HeaderBar<'_, Message> {
-    match browser.pane_view(browser.active_pane_id()) {
-        Some(pane) => pane_navigation_header(browser, pane),
-        None => HeaderBar::new(),
-    }
-}
-
 fn pane_view(browser: &FileBrowser, pane_id: BrowserPaneId) -> Element<'_, Message> {
     let Some(pane) = browser.pane_view(pane_id) else {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
@@ -802,50 +810,6 @@ fn pane_view(browser: &FileBrowser, pane_id: BrowserPaneId) -> Element<'_, Messa
         .on_enter(Message::PaneCursorEntered(pane_id))
         .on_exit(Message::PaneCursorExited(pane_id))
         .into()
-}
-
-fn pane_navigation_header<'a>(
-    browser: &'a FileBrowser,
-    pane: BrowserPaneView<'a>,
-) -> HeaderBar<'a, Message> {
-    match pane_navigation_layout(browser.main_content_width()) {
-        PaneNavigationLayout::SingleRow => HeaderBar::new().center(
-            Row::new()
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .push(navigation_button_group(pane.id))
-                .push(address_bar(browser, pane))
-                .push(search_input_panel(browser))
-                .push(view_mode_button_group(pane))
-                .push(right_preview_panel_toggle_button(
-                    browser.right_dock.layout().is_visible(),
-                ))
-                .width(Length::Fill),
-        ),
-        // 两行各放一半：按钮和窗口按钮一行；地址栏和搜索框一行，从窗口按钮下面横穿过去，
-        // 窄内容栏里最需要宽度的就是它们。
-        PaneNavigationLayout::StackedRows => HeaderBar::new()
-            .center(
-                Row::new()
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .push(navigation_button_group(pane.id))
-                    .push(Space::new().width(Length::Fill))
-                    .push(view_mode_button_group(pane))
-                    .push(right_preview_panel_toggle_button(
-                        browser.right_dock.layout().is_visible(),
-                    ))
-                    .width(Length::Fill),
-            )
-            .below(
-                Row::new()
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .push(address_bar(browser, pane))
-                    .push(search_input_panel(browser))
-                    .width(Length::Fill),
-            ),
-    }
 }
 
 fn browser_content_view<'a>(

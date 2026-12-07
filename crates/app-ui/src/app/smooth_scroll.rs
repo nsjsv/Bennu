@@ -96,6 +96,7 @@ pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> iced::widget::Id {
         ScrollbarRegion::Settings => iced::widget::Id::new("settings"),
         ScrollbarRegion::Properties => iced::widget::Id::new("properties"),
         ScrollbarRegion::OpenWithApplications => iced::widget::Id::new("open-with-applications"),
+        ScrollbarRegion::ToolbarPalette => iced::widget::Id::new("toolbar-palette"),
         ScrollbarRegion::OperationQueue => iced::widget::Id::new("operation-queue"),
         ScrollbarRegion::BatchRenamePreview => iced::widget::Id::new("batch-rename-preview"),
         ScrollbarRegion::SearchHistory => iced::widget::Id::new("search-history"),

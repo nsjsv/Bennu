@@ -23,6 +23,13 @@ impl FileBrowser {
 
     /// Ctrl+F：光标放进搜索框并选中里面的字，接着打的就是新的搜索词。
     pub(super) fn focus_search_input(&mut self) -> Task<Message> {
+        if !self
+            .user_config
+            .toolbars
+            .contains(&crate::toolbar::ToolbarItem::SearchBox)
+        {
+            self.summoned_search_box = true;
+        }
         let input = crate::view::search_input_id();
         iced::widget::operation::focus(input.clone())
             .chain(iced::widget::operation::select_all(input))

@@ -129,6 +129,9 @@ impl FileBrowser {
                 .adopt_saved_connections(after.network_connections.clone());
             tasks.push(self.refresh_network_mount_states());
         }
+        if before.toolbar_icons != after.toolbar_icons {
+            tasks.push(self.read_toolbar_pictures());
+        }
         if before.sidebar_favorites != after.sidebar_favorites {
             tasks.push(sidebar_locations_command(
                 self.home_dir.clone(),

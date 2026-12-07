@@ -1,3 +1,5 @@
+use bennu_theme::icons::IconSymbol;
+
 use super::key_press::KeyPress;
 
 #[path = "action_table.rs"]
@@ -122,6 +124,8 @@ struct ActionSpec {
     /// 存储里的名字；改名要在 `overrides` 的旧数据迁移里留旧名。
     config_key: &'static str,
     label: fn() -> String,
+    /// 放在工具栏上、菜单里时的图标。
+    icon: IconSymbol,
     group: ShortcutGroup,
     scope: ShortcutScope,
     context: DeclaredContext,
@@ -158,6 +162,10 @@ impl ShortcutAction {
 
     pub(crate) fn label(self) -> String {
         (self.spec().label)()
+    }
+
+    pub(crate) fn icon(self) -> IconSymbol {
+        self.spec().icon
     }
 
     pub(crate) fn group(self) -> ShortcutGroup {

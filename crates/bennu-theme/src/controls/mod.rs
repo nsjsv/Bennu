@@ -30,8 +30,8 @@ pub use feedback::{
     tooltip_bubble_style,
 };
 pub use fields::{
-    dropdown, dropdown_menu_style, dropdown_style, inline_text_field, text_area, text_field,
-    text_field_style, TextArea, TextField,
+    compact_text_field_style, dropdown, dropdown_menu_style, dropdown_style, inline_text_field,
+    text_area, text_field, text_field_style, TextArea, TextField,
 };
 pub(crate) use hint::gated_tooltip;
 pub use hint::{tooltip, TOOLTIP_DELAY};

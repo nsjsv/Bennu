@@ -1,7 +1,6 @@
 use iced::widget::button;
 use iced::{Background, Border, Color, Theme};
 
-mod navigation_input;
 mod container {
     pub use iced::widget::container::*;
     pub type Appearance = Style;
@@ -9,7 +8,6 @@ mod container {
 mod icon_grid;
 
 pub(crate) use icon_grid::icon_grid_expansion_panel_style;
-pub(crate) use navigation_input::address_bar_style;
 // 顶栏/标题栏容器样式只被宿主辅助窗口 chrome 消费，留在这里；四枚
 // 窗口控制按钮样式（标准/浮动）已下沉 bennu-theme::window_chrome_styles
 // （预览浮动 chrome 迁移需要，随 bennu-preview 的 chrome 机件消费），
@@ -31,8 +29,8 @@ pub(crate) use bennu_theme::styles::{
     app_content_style, base_text_color, context_menu_highlighted_item_button_style,
     context_menu_item_button_style, context_menu_style, enhanced_horizontal_scrollbar_direction,
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, error_notification_style,
-    faded_button_style, faded_text_input_style, hovered_row_style, hovered_sidebar_item_style,
-    icon_svg_style, list_row_style, muted_icon_svg_style, muted_text_color, open_child_row_style,
+    faded_button_style, hovered_row_style, hovered_sidebar_item_style, icon_svg_style,
+    list_row_style, muted_icon_svg_style, muted_text_color, open_child_row_style,
     path_suggestion_item_style, path_suggestions_style, scale_color_alpha, selected_icon_svg_style,
     selected_path_suggestion_item_style, selected_sidebar_item_style,
     sidebar_bookmark_drop_slot_style, subtle_border_color, transparent_button_style,

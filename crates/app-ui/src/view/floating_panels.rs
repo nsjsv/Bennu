@@ -161,13 +161,14 @@ pub(super) struct ContextMenuPanels<'a> {
     pub(super) submenu: Option<(Element<'a, Message>, f32)>,
 }
 
-/// `actions` 是动作文件夹现在的内容：菜单上显示的键要按哪些动作在来算。
 pub(super) fn context_menu_panel<'a>(
     menu: &'a ContextMenuState,
-    keyboard_modifiers: iced::keyboard::Modifiers,
-    config: &'a crate::config::UserConfig,
-    actions: &crate::actions::ActionLibrary,
+    browser: &'a crate::app::FileBrowser,
 ) -> ContextMenuPanels<'a> {
+    let keyboard_modifiers = browser.keyboard_modifiers;
+    let config = browser.user_config();
+    // 动作文件夹现在的内容：菜单上显示的键要按哪些动作在来算。
+    let actions = &browser.action_library;
     let context_menus = &config.context_menus;
     let list_view_preferences = &config.list_view_preferences;
     match menu {
@@ -206,6 +207,14 @@ pub(super) fn context_menu_panel<'a>(
         },
         ContextMenuState::RightDock(menu) => ContextMenuPanels {
             root: right_dock_menu_panel(menu),
+            submenu: None,
+        },
+        ContextMenuState::ToolbarOverflow(menu) => ContextMenuPanels {
+            root: super::toolbar::toolbar_overflow_menu_panel(browser, menu),
+            submenu: None,
+        },
+        ContextMenuState::Toolbar(_) => ContextMenuPanels {
+            root: super::toolbar::toolbar_menu_panel(),
             submenu: None,
         },
         ContextMenuState::UnsavedNetworkLocation(menu) => ContextMenuPanels {

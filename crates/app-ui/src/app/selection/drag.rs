@@ -626,6 +626,7 @@ impl FileBrowser {
             },
             FileDropTarget::SidebarBookmarkSlot(_) => None,
             FileDropTarget::Terminal(_) => Some(tr!("Insert Paths")),
+            FileDropTarget::ToolbarButton(target) => Some(self.shortcut_target_label(target)),
         }
     }
 
@@ -713,7 +714,8 @@ pub(super) fn resolve_file_drag_target(
             | FileDropTarget::LocalSendDevice(_)
             | FileDropTarget::SidebarBookmarkSlot(_)
             | FileDropTarget::Tab(_)
-            | FileDropTarget::Terminal(_),
+            | FileDropTarget::Terminal(_)
+            | FileDropTarget::ToolbarButton(_),
         ) => target,
         None => fallback_directory.map(FileDropTarget::Directory),
     }

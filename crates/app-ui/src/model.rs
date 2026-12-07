@@ -242,6 +242,7 @@ pub(crate) enum ScrollbarRegion {
     Settings,
     Properties,
     OpenWithApplications,
+    ToolbarPalette,
     OperationQueue,
     BatchRenamePreview,
     SearchHistory,
@@ -405,7 +406,6 @@ pub(crate) enum Message {
     /// 侧栏收藏、路径栏上的文件夹读到的样式（没有样式的也在里面）。
     FolderStylesRead(Vec<(std::path::PathBuf, file_core::FolderStyle)>),
     GitStatus(crate::app::git_status::GitStatusMessage),
-    BrowserViewModeSelected(BrowserPaneId, BrowserViewMode),
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
     IconGridPanelPressed(BrowserPaneId, PathBuf),
     ListDirectoryToggled(BrowserPaneId, PathBuf),
@@ -465,6 +465,7 @@ pub(crate) enum Message {
     SmartFolderRemoved(String),
     SidebarResizeStarted,
     RightDock(crate::app::right_dock::RightDockMessage),
+    Toolbar(crate::app::toolbar::ToolbarMessage),
     /// 任务面板里点了「撤销」「撤回到这里」：按顺序撤这么多条。
     UndoFileOperations(usize),
     InfoPanel(crate::app::info_panel::InfoPanelMessage),
@@ -768,9 +769,6 @@ pub(crate) enum Message {
     TabFileDropExited(FileDragGestureId, TabFileDropTarget),
     TabFileDropReleased(FileDragGestureId, TabFileDropTarget),
     TabFileDropHoverElapsed(TabDropHover),
-    PaneBack(BrowserPaneId),
-    PaneForward(BrowserPaneId),
-    PaneUp(BrowserPaneId),
     NavigateTo(PathBuf),
     OpenPath(PathBuf),
     /// 右键「智能解压到当前文件夹」。
@@ -994,6 +992,46 @@ pub(crate) enum ContextMenuState {
     RightDock(RightDockMenuState),
     Terminal(TerminalMenuState),
     FileOperation(FileOperationMenuState),
+    ToolbarOverflow(ToolbarOverflowMenuState),
+    Toolbar(ToolbarMenuState),
+}
+
+/// 右键工具栏：只有「自定义工具栏…」。不在编辑时不给移除，免得误删（用户 2026-12-07）。
+#[derive(Debug, Clone)]
+pub(crate) struct ToolbarMenuState {
+    pub(crate) position: Point,
+}
+
+/// 工具栏「»」打开的菜单：这条栏那一刻收起的项。窗口一变大小就关（收起的项跟着变了）。
+#[derive(Debug, Clone)]
+pub(crate) struct ToolbarOverflowMenuState {
+    pub(crate) bar: crate::toolbar::ToolbarBar,
+    /// 布局里的下标。
+    pub(crate) items: Vec<usize>,
+    /// 「»」按钮在窗口里的位置：顶部的菜单在它下面展开，底部的在它上面。
+    pub(crate) anchor: iced::Rectangle,
+}
+
+/// 「»」和它的菜单之间的空。
+const TOOLBAR_OVERFLOW_MENU_GAP: f32 = 4.0;
+
+impl ToolbarOverflowMenuState {
+    fn placement(&self) -> crate::floating_surface::FloatingPlacement {
+        use crate::floating_surface::FloatingPlacement;
+        match self.bar {
+            crate::toolbar::ToolbarBar::Top => FloatingPlacement::At(Point::new(
+                self.anchor.x,
+                self.anchor.y + self.anchor.height + TOOLBAR_OVERFLOW_MENU_GAP,
+            )),
+            // 底部条下面没地方了：右下角贴着「»」右上方往上长。
+            crate::toolbar::ToolbarBar::Bottom => FloatingPlacement::AnchorBottomRight {
+                anchor: Point::new(
+                    self.anchor.x + self.anchor.width,
+                    self.anchor.y - TOOLBAR_OVERFLOW_MENU_GAP,
+                ),
+            },
+        }
+    }
 }
 
 /// 任务行的右键菜单。`opens_landing`、`retries` 是打开菜单那一刻这个任务能不能去看结果、能不能重试。
@@ -1036,8 +1074,10 @@ pub(crate) enum DockMenuPanelSection {
 }
 
 impl ContextMenuState {
-    pub(crate) fn position(&self) -> Point {
-        match self {
+    /// 菜单放在哪：右键菜单钉在按下的地方，工具栏「»」的菜单贴着「»」往栏外展开。
+    pub(crate) fn placement(&self) -> crate::floating_surface::FloatingPlacement {
+        use crate::floating_surface::FloatingPlacement;
+        let position = match self {
             Self::FileArea(menu) => menu.position,
             Self::Trash(menu) => menu.position,
             Self::ListColumns(menu) => menu.position,
@@ -1049,7 +1089,10 @@ impl ContextMenuState {
             Self::RightDock(menu) => menu.position,
             Self::Terminal(menu) => menu.position,
             Self::FileOperation(menu) => menu.position,
-        }
+            Self::Toolbar(menu) => menu.position,
+            Self::ToolbarOverflow(menu) => return menu.placement(),
+        };
+        FloatingPlacement::At(position)
     }
 
     pub(crate) fn paste_directory(&self) -> Option<&PathBuf> {
@@ -1063,7 +1106,9 @@ impl ContextMenuState {
             Self::SmartFolder(_)
             | Self::RightDock(_)
             | Self::Terminal(_)
-            | Self::FileOperation(_) => None,
+            | Self::FileOperation(_)
+            | Self::Toolbar(_)
+            | Self::ToolbarOverflow(_) => None,
         }
     }
 }

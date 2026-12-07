@@ -617,7 +617,7 @@ impl FileBrowser {
             .is_some_and(|animation| animation.is_closing())
     }
 
-    fn open_tab_count(&self) -> usize {
+    pub(in crate::app) fn open_tab_count(&self) -> usize {
         self.pane()
             .tabs
             .iter()

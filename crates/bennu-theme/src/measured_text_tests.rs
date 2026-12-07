@@ -425,3 +425,54 @@ fn formatted_middle_ellipsized_text_trims_long_text_from_middle() {
         "very-...name"
     );
 }
+
+/// 地址栏的一段按这套尺寸自己的行高量：留给字的高度正好是一行（地址栏高减上下的空），名字
+/// 放得下就整个显示。按字号推算的默认行高比它多半个像素，量出来一个字都放不下（2026-12-07
+/// 底部条里的地址栏只剩分隔箭头）。
+#[test]
+fn an_address_bar_segment_fits_its_name_in_its_own_line_height() {
+    use crate::address_bar::AddressBarMetrics;
+
+    for metrics in [AddressBarMetrics::STANDARD, AddressBarMetrics::COMPACT] {
+        assert_eq!(
+            metrics.line_height + 2.0 * metrics.padding_y,
+            metrics.height,
+            "the line and the padding fill the bar exactly"
+        );
+        let fit = |line_height| {
+            fit_middle_ellipsized_text::<iced::Renderer>(
+                "Documents",
+                &[],
+                200.0,
+                metrics.height - 2.0 * metrics.padding_y,
+                Pixels(metrics.text_size),
+                line_height,
+                Font::default(),
+                shaping_for_content("Documents"),
+                text::Wrapping::None,
+                MiddleEllipsisKind::GeneralText,
+            )
+        };
+        assert_eq!(
+            fit(text::LineHeight::Absolute(Pixels(metrics.line_height))),
+            "Documents"
+        );
+    }
+    let compact = AddressBarMetrics::COMPACT;
+    let default_line = fit_middle_ellipsized_text::<iced::Renderer>(
+        "Documents",
+        &[],
+        200.0,
+        compact.height - 2.0 * compact.padding_y,
+        Pixels(compact.text_size),
+        text::LineHeight::default(),
+        Font::default(),
+        shaping_for_content("Documents"),
+        text::Wrapping::None,
+        MiddleEllipsisKind::GeneralText,
+    );
+    assert_eq!(
+        default_line, "",
+        "why the line height has to be the bar's own"
+    );
+}

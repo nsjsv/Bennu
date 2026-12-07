@@ -781,7 +781,6 @@ mod tests {
             root_groups: Box::leak(Box::default()),
             icon_grid_viewport: crate::model::IconGridViewport::default(),
             view_mode: crate::model::BrowserViewMode::Columns,
-            chosen_view_mode: crate::model::BrowserViewMode::Columns,
             tabs: &[],
             active_tab_id: 0,
             tab_animations: None,

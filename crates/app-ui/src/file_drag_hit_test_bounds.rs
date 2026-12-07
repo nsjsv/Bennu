@@ -44,8 +44,9 @@ pub(crate) enum FileDragHitTestMarker {
     },
     /// 侧栏整个收藏区，收藏夹拖入的落点按它和里面的收藏行算。
     SidebarFavorites,
-    /// 侧栏 LocalSend 入口或它下面的收藏设备。
-    SidebarLocalSend {
+    /// 整块就是这一个落点，不按路径算：LocalSend 入口和收藏设备（侧栏、工具栏）、工具栏上
+    /// 能接文件的按钮。
+    FixedTarget {
         target: FileDropTarget,
     },
     /// 文件夹树面板里的一行。
@@ -128,7 +129,7 @@ struct FileDragHitTestBoundsOperation {
     administrator_directories: Vec<(PathBuf, Rectangle)>,
     sidebar_directories: Vec<SidebarFileDragTargetBounds>,
     sidebar_favorites: Option<Rectangle>,
-    local_send: Vec<(FileDropTarget, Rectangle)>,
+    fixed_targets: Vec<(FileDropTarget, Rectangle)>,
     folder_tree_directories: Vec<(PathBuf, Rectangle)>,
     terminals: Vec<(crate::terminal_panel::session::SessionId, Rectangle)>,
     /// 遍历中遇到的滚动可视区(surface 坐标),拖拽聚合判断用来区分
@@ -151,7 +152,7 @@ impl FileDragHitTestBoundsOperation {
             administrator_directories: Vec::new(),
             sidebar_directories: Vec::new(),
             sidebar_favorites: None,
-            local_send: Vec::new(),
+            fixed_targets: Vec::new(),
             folder_tree_directories: Vec::new(),
             terminals: Vec::new(),
             scrollable_viewports: Vec::new(),
@@ -189,7 +190,7 @@ impl FileDragHitTestBoundsOperation {
             administrator_directories: self.administrator_directories.clone(),
             sidebar_directories: self.sidebar_directories.clone(),
             sidebar_favorites: self.sidebar_favorites,
-            local_send: self.local_send.clone(),
+            fixed_targets: self.fixed_targets.clone(),
             folder_tree_directories: self.folder_tree_directories.clone(),
             terminals: self.terminals.clone(),
         }
@@ -299,8 +300,8 @@ impl widget::Operation<Message> for FileDragHitTestBoundsOperation {
             FileDragHitTestMarker::Terminal { session } => {
                 self.terminals.push((*session, bounds));
             }
-            FileDragHitTestMarker::SidebarLocalSend { target } => {
-                self.local_send.push((target.clone(), bounds));
+            FileDragHitTestMarker::FixedTarget { target } => {
+                self.fixed_targets.push((target.clone(), bounds));
             }
         }
     }

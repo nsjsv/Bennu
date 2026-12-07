@@ -1,6 +1,7 @@
 use iced::widget::{button, container, mouse_area, row, scrollable, Column};
 use iced::{Alignment, Element, Length};
 
+use super::input_look::InputLook;
 use super::{themed_icon, IconTone};
 use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
 use crate::app::FileBrowser;
@@ -12,36 +13,38 @@ use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{Message, ScrollbarRegion};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::anchored_popup::anchored_popup;
-use bennu_theme::controls::text_field;
 use bennu_theme::controls::{icon_button_style, tooltip};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::typography::CAPTION_SIZE;
 
 const SEARCH_INPUT_WIDTH: f32 = 140.0;
+const CLEAR_ICON_SIZE: f32 = 12.0;
 const SEARCHING_INPUT_WIDTH: f32 = 320.0;
 const SEARCH_HISTORY_PANEL_MAX_HEIGHT: f32 = 320.0;
 const SEARCH_HISTORY_KEYWORD_MAX_CHARS: usize = 28;
 
-/// 平时窄，搜索时变宽，长一点的词也看得全。
-fn search_input_width(browser: &FileBrowser) -> Length {
-    Length::Fixed(if browser.active_search().is_some() {
+/// 平时窄，搜索时变宽，长一点的词也看得全。工具栏排版之前要按它算一行放不放得下。
+pub(crate) fn search_box_width(browser: &FileBrowser) -> f32 {
+    if browser.active_search().is_some() {
         SEARCHING_INPUT_WIDTH
     } else {
         SEARCH_INPUT_WIDTH
-    })
+    }
 }
 
 pub(crate) fn search_input_id() -> iced::widget::Id {
     iced::widget::Id::from("search-input")
 }
 
-pub(super) fn search_input_panel(browser: &FileBrowser) -> Element<'_, Message> {
+/// `look` 跟着它所在的那条栏：顶部标准，底部条里紧凑。
+pub(super) fn search_input_panel(browser: &FileBrowser, look: InputLook) -> Element<'_, Message> {
     let input_value = browser
         .active_search()
         .map(|search| search.input.as_str())
         .unwrap_or_default();
-    let input = text_field(&tr!("Search"), input_value)
+    let input = look
+        .text_field(&tr!("Search"), input_value)
         .id(search_input_id())
         .on_input(Message::SearchInputChanged)
         .on_submit(Message::SearchSubmitted)
@@ -52,10 +55,15 @@ pub(super) fn search_input_panel(browser: &FileBrowser) -> Element<'_, Message> 
         row![
             input,
             tooltip(
-                button(themed_icon(IconSymbol::Close, IconTone::Normal, 12.0))
-                    .on_press(Message::SearchKeywordCleared)
-                    .padding([8, 8])
-                    .style(icon_button_style),
+                button(themed_icon(
+                    IconSymbol::Close,
+                    IconTone::Normal,
+                    CLEAR_ICON_SIZE
+                ))
+                .on_press(Message::SearchKeywordCleared)
+                // 比输入框矮一点，上下居中在它旁边。
+                .padding((look.metrics.height - CLEAR_ICON_SIZE) / 2.0 - 2.0)
+                .style(icon_button_style),
                 tooltip_label(tr!("Clear search text")),
                 iced::widget::tooltip::Position::Bottom,
             )
@@ -63,7 +71,8 @@ pub(super) fn search_input_panel(browser: &FileBrowser) -> Element<'_, Message> 
         .spacing(4)
         .align_y(Alignment::Center)
     };
-    let anchor = container(content.width(Length::Fill)).width(search_input_width(browser));
+    let anchor =
+        container(content.width(Length::Fill)).width(Length::Fixed(search_box_width(browser)));
     let popup = browser
         .search_history_interaction
         .popup_is_visible(&browser.user_config().search_history)
@@ -159,19 +168,13 @@ mod tests {
     fn the_search_box_widens_while_searching() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/tmp"));
-        assert_eq!(
-            search_input_width(&browser),
-            Length::Fixed(SEARCH_INPUT_WIDTH)
-        );
+        assert_eq!(search_box_width(&browser), SEARCH_INPUT_WIDTH);
         browser.tab_mut().location = BrowserLocation::Search(Box::new(SearchWorkspaceState::new(
             PathBuf::from("/tmp"),
             PathBuf::from("/home/user"),
             None,
             SearchWorkspaceSessionId(1),
         )));
-        assert_eq!(
-            search_input_width(&browser),
-            Length::Fixed(SEARCHING_INPUT_WIDTH)
-        );
+        assert_eq!(search_box_width(&browser), SEARCHING_INPUT_WIDTH);
     }
 }

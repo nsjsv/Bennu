@@ -50,7 +50,7 @@ pub(super) fn freeze_file_drop_hit_test_bounds(
             .collect(),
         sidebar_directories: measured.sidebar_directories,
         sidebar_favorites: measured.sidebar_favorites,
-        local_send: measured.local_send,
+        fixed_targets: measured.fixed_targets,
         folder_tree_directories: measured.folder_tree_directories,
         terminals: measured.terminals,
     }
@@ -70,7 +70,7 @@ pub(super) fn resolve_file_drop_target(
         return Some(FileDropTarget::Tab(tab.target.clone()));
     }
     if let Some((target, _)) = bounds
-        .local_send
+        .fixed_targets
         .iter()
         .find(|(_, area)| area.contains(position))
     {
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn sidebar_local_send_entry_resolves_to_local_send() {
         let bounds = FileDropHitTestBounds {
-            local_send: vec![(
+            fixed_targets: vec![(
                 FileDropTarget::LocalSend,
                 Rectangle::new(Point::new(0.0, 40.0), Size::new(180.0, 36.0)),
             )],
@@ -291,7 +291,7 @@ mod tests {
     fn sidebar_local_send_devices_resolve_to_the_device_under_the_pointer() {
         let row = |y: f32| Rectangle::new(Point::new(0.0, y), Size::new(180.0, 32.0));
         let bounds = FileDropHitTestBounds {
-            local_send: vec![
+            fixed_targets: vec![
                 (FileDropTarget::LocalSend, row(40.0)),
                 (
                     FileDropTarget::LocalSendDevice("PHONE".to_owned()),

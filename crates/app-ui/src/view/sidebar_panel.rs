@@ -677,7 +677,7 @@ fn sidebar_local_send_row<'a>(
     // 才吃掉松开事件，拖拽经过时不会。
     track_file_drag_hit_test_marker(
         mouse_area(item).on_release(Message::DragSelectionFinished),
-        FileDragHitTestMarker::SidebarLocalSend {
+        FileDragHitTestMarker::FixedTarget {
             target: drop_target,
         },
     )

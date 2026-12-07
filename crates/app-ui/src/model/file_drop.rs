@@ -60,6 +60,8 @@ pub(crate) enum FileDropTarget {
     Tab(TabFileDropTarget),
     /// 终端网格：往这个标签（会话号）打带引号的路径。不是复制也不是移动，按什么键都一样。
     Terminal(crate::terminal_panel::session::SessionId),
+    /// 工具栏上能接文件的按钮：当作选中这些文件再按它。按什么键都一样。
+    ToolbarButton(crate::shortcuts::ShortcutTarget),
 }
 
 #[derive(Debug, Clone, PartialEq)]

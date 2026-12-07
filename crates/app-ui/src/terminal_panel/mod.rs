@@ -50,6 +50,7 @@ pub(crate) const TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
 
 #[derive(Debug, Clone)]
 pub(crate) enum TerminalPanelMessage {
+    /// 底部条上的终端抽屉开关：显示 / 收起，shell 留着。
     ToggleRequested,
     PanelResizeDragStarted,
     TabAddRequested,
@@ -273,12 +274,9 @@ impl FileBrowser {
         if !self.terminal_panel.focused {
             return;
         }
-        let drawer_top = if self.terminal_panel.expanded {
-            self.main_window_height - self.terminal_panel.height()
-        } else {
-            self.main_window_height - view::BOTTOM_BAR_HEIGHT
-        };
-        if self.cursor_or_origin().y < drawer_top {
+        // 底部条在终端上面：点它也算点了终端以外。
+        let terminal_top = self.main_window_height - view::terminal_panel_height(self);
+        if self.cursor_or_origin().y < terminal_top {
             self.terminal_panel.focused = false;
             if let Some(active_tab) = self.terminal_panel.active_tab_mut() {
                 active_tab.session.emulator.clear_selection();

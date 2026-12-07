@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::StoredFavoriteTransferDevice;
+use crate::config::{StoredFavoriteTransferDevice, StoredToolbarIconSource};
 
 #[test]
 fn retired_color_schemes_are_read_as_their_successor_without_a_warning() {
@@ -566,4 +566,109 @@ fn an_info_panel_with_the_old_follow_hover_key_loads_cleanly() {
     assert!(interpreted.unrecognized.into_keys().is_empty());
     let saved = serde_json::to_string(&interpreted.preferences.to_stored()).unwrap();
     assert!(!saved.contains("follow_hover"));
+}
+
+#[test]
+fn toolbar_layout_is_stored_only_when_it_differs_from_the_default() {
+    let default = default_user_config();
+    assert_eq!(default.user_preferences().to_stored().toolbars, None);
+
+    let mut stored = default.user_preferences().to_stored();
+    stored.toolbars = Some(crate::config::StoredToolbars {
+        top: vec!["navigate_back".into(), "address_bar".into()],
+        bottom: vec!["toggle_terminal".into()],
+        top_second_row: Vec::new(),
+        bottom_second_row: Vec::new(),
+        icons: vec![
+            toolbar_icon(
+                "local_send_device:PHONE",
+                StoredToolbarIconSource::Symbol { name: "zap".into() },
+            ),
+            toolbar_icon(
+                "action:deploy",
+                StoredToolbarIconSource::Picture {
+                    path: bennu_state::StoredPath::from_path(std::path::Path::new("/p/cat.png")),
+                },
+            ),
+        ],
+    });
+    let interpreted = UserPreferences::from_stored(stored.clone(), &default);
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+    assert_eq!(
+        interpreted.preferences.to_stored().toolbars,
+        stored.toolbars
+    );
+}
+
+#[test]
+fn a_toolbar_item_this_version_does_not_know_is_dropped_and_reported() {
+    let default = default_user_config();
+    let mut stored = default.user_preferences().to_stored();
+    stored.toolbars = Some(crate::config::StoredToolbars {
+        top: vec!["address_bar".into(), "from-a-newer-version".into()],
+        bottom: Vec::new(),
+        top_second_row: Vec::new(),
+        bottom_second_row: Vec::new(),
+        icons: Vec::new(),
+    });
+
+    let interpreted = UserPreferences::from_stored(stored, &default);
+
+    assert_eq!(
+        interpreted
+            .preferences
+            .toolbars
+            .items(crate::toolbar::ToolbarBar::Top),
+        [crate::toolbar::ToolbarItem::AddressBar]
+    );
+    assert_eq!(interpreted.unrecognized.into_keys(), vec!["toolbars"]);
+}
+
+fn toolbar_icon(item: &str, icon: StoredToolbarIconSource) -> crate::config::StoredToolbarIcon {
+    crate::config::StoredToolbarIcon {
+        item: item.into(),
+        icon,
+    }
+}
+
+/// 认不出的图标名、给内置命令换的图标（只有动作、设备能换）丢掉并报告；认得的留下。
+#[test]
+fn a_toolbar_icon_this_version_does_not_know_is_dropped_and_reported() {
+    let default = default_user_config();
+    let mut stored = default.user_preferences().to_stored();
+    stored.toolbars = Some(crate::config::StoredToolbars {
+        top: vec!["address_bar".into()],
+        bottom: Vec::new(),
+        top_second_row: Vec::new(),
+        bottom_second_row: Vec::new(),
+        icons: vec![
+            toolbar_icon(
+                "local_send_device:PHONE",
+                StoredToolbarIconSource::Symbol {
+                    name: "from-a-newer-version".into(),
+                },
+            ),
+            toolbar_icon(
+                "delete",
+                StoredToolbarIconSource::Symbol { name: "zap".into() },
+            ),
+            toolbar_icon(
+                "action:deploy",
+                StoredToolbarIconSource::Symbol {
+                    name: "star".into(),
+                },
+            ),
+        ],
+    });
+
+    let interpreted = UserPreferences::from_stored(stored, &default);
+
+    let icons: Vec<String> = interpreted
+        .preferences
+        .toolbar_icons
+        .entries()
+        .map(|(item, _)| item.storage_name())
+        .collect();
+    assert_eq!(icons, ["action:deploy"]);
+    assert_eq!(interpreted.unrecognized.into_keys(), vec!["toolbars"]);
 }

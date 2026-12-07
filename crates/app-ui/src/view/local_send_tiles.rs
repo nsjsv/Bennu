@@ -421,7 +421,7 @@ fn star_button(symbol: IconSymbol, message: Option<TransferMessage>) -> Element<
 }
 
 /// 按设备类型取图标；不认识的类型按桌面电脑处理。
-pub(super) fn device_icon(device_type: Option<&str>) -> IconSymbol {
+pub(crate) fn device_icon(device_type: Option<&str>) -> IconSymbol {
     match device_type {
         Some("mobile") => IconSymbol::Smartphone,
         Some("headless" | "server") => IconSymbol::HardDrive,

@@ -26,6 +26,8 @@ pub(super) struct Dialog<'a> {
     title: String,
     subtitle: Option<String>,
     body: Element<'a, Message>,
+    /// 左下角的次要按钮（恢复默认、选择图片…），和右边那组分开。
+    leading_action: Option<Element<'a, Message>>,
     actions: Vec<Element<'a, Message>>,
     width: f32,
     /// 内容多的对话框（批量重命名）：撑到这么高为止，内容自己滚动，按钮钉在底部。
@@ -38,6 +40,7 @@ impl<'a> Dialog<'a> {
             title,
             subtitle: None,
             body: body.into(),
+            leading_action: None,
             actions: Vec::new(),
             width: DIALOG_WIDTH,
             max_height: None,
@@ -53,6 +56,12 @@ impl<'a> Dialog<'a> {
     /// 右下角的按钮，从左到右；主按钮放最后。
     pub(super) fn actions(mut self, actions: Vec<Element<'a, Message>>) -> Self {
         self.actions = actions;
+        self
+    }
+
+    /// 左下角一个和右边那组分开的按钮：不是这次要做的事，是另一件事（恢复默认、换个来源）。
+    pub(super) fn leading_action(mut self, action: impl Into<Element<'a, Message>>) -> Self {
+        self.leading_action = Some(action.into());
         self
     }
 
@@ -79,10 +88,14 @@ impl<'a> From<Dialog<'a>> for Element<'a, Message> {
         let mut content = column![heading, dialog.body]
             .spacing(SECTION_SPACING)
             .width(Length::Fill);
-        if !dialog.actions.is_empty() {
+        if dialog.leading_action.is_some() || !dialog.actions.is_empty() {
             content = content.push(
                 Row::with_children(
-                    std::iter::once(Space::new().width(Length::Fill).into()).chain(dialog.actions),
+                    dialog
+                        .leading_action
+                        .into_iter()
+                        .chain(std::iter::once(Space::new().width(Length::Fill).into()))
+                        .chain(dialog.actions),
                 )
                 .spacing(8)
                 .align_y(Alignment::Center),

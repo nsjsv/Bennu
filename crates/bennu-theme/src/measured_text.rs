@@ -22,6 +22,23 @@ where
     Element::new(MeasuredMiddleEllipsizedText::single_line(content, size))
 }
 
+/// 单行、行高定死的变体：放进高度定死的地方（地址栏的段）时，按这一行高量放不放得下，
+/// 不按字号推算的默认行高——紧凑地址栏里默认行高比留给字的高度多半个像素，量出来一个字都
+/// 放不下，段上就成了空白（2026-12-07）。
+pub fn measured_middle_ellipsized_line<'a, Message>(
+    content: impl Into<String>,
+    size: f32,
+    line_height_pixels: f32,
+) -> Element<'a, Message>
+where
+    Message: 'a,
+{
+    Element::new(
+        MeasuredMiddleEllipsizedText::single_line(content, size)
+            .line_height(text::LineHeight::Absolute(Pixels(line_height_pixels))),
+    )
+}
+
 /// 单行变体，被省略时鼠标停一会儿显示 `hint`（完整的名字）。
 pub fn measured_middle_ellipsized_text_with_hint<'a, Message>(
     content: impl Into<String>,

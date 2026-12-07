@@ -31,6 +31,8 @@ pub(crate) enum ActionSubject {
     Selection,
     /// 一个文件夹：在空白处右键时的当前文件夹。
     Folder(PathBuf),
+    /// 拖到动作按钮上的文件：路径和它是不是文件夹（松手时已在后台查过，都是真文件）。
+    Items(Vec<(PathBuf, bool)>),
 }
 
 #[derive(Debug, Clone)]
@@ -167,7 +169,16 @@ impl FileBrowser {
         let Some(subject) = self.keyboard_action_subject() else {
             return Task::none();
         };
-        if let Some(task) = self.start_if_applicable(action, &subject) {
+        self.run_action_or_hint(action, &subject)
+    }
+
+    /// 适用就开始运行；不适用在底栏说一声（快捷键、拖到动作按钮上都走这里）。
+    pub(super) fn run_action_or_hint(
+        &mut self,
+        action: &ActionId,
+        subject: &ActionSubject,
+    ) -> Task<Message> {
+        if let Some(task) = self.start_if_applicable(action, subject) {
             return task;
         }
         let Some(name) = self.action_library.name(action) else {
@@ -241,31 +252,37 @@ impl FileBrowser {
     /// 这一批的路径和它是不是文件夹；这里不能有动作时为 None。是不是文件夹看已经列出来的
     /// 条目，不读盘。
     fn action_items(&self, subject: &ActionSubject) -> Option<Vec<(PathBuf, bool)>> {
-        let tab = self.tab();
-        if tab.location == BrowserLocation::Trash {
-            return None;
-        }
-        if let Some(directory) = tab.current_directory() {
-            if file_core::archive_path_identity(directory)
-                != file_core::ArchivePathIdentity::RealFile
-            {
-                return None;
-            }
-        }
         let items = match subject {
-            ActionSubject::Folder(folder) => vec![(folder.clone(), true)],
-            ActionSubject::Selection => self
-                .selected_paths_for_operation()
-                .into_iter()
-                .map(|path| {
-                    let is_directory = self
-                        .entry_for_path(&path)
-                        .is_some_and(|entry| entry.kind() == file_core::FileKind::Directory);
-                    (path, is_directory)
-                })
-                .collect(),
+            // 拖来的文件和这个标签在看哪里无关：回收站、压缩包里的限制管的是这里列出来的东西。
+            ActionSubject::Items(items) => items.clone(),
+            ActionSubject::Folder(folder) => {
+                self.listing_can_have_actions().then_some(())?;
+                vec![(folder.clone(), true)]
+            }
+            ActionSubject::Selection => {
+                self.listing_can_have_actions().then_some(())?;
+                self.selected_paths_for_operation()
+                    .into_iter()
+                    .map(|path| {
+                        let is_directory = self
+                            .entry_for_path(&path)
+                            .is_some_and(|entry| entry.kind() == file_core::FileKind::Directory);
+                        (path, is_directory)
+                    })
+                    .collect()
+            }
         };
         (!items.is_empty()).then_some(items)
+    }
+
+    /// 这个标签列出来的东西能不能有动作：回收站里、压缩包里面没有（那里的东西是只读的）。
+    fn listing_can_have_actions(&self) -> bool {
+        let tab = self.tab();
+        tab.location != BrowserLocation::Trash
+            && tab.current_directory().is_none_or(|directory| {
+                file_core::archive_path_identity(directory)
+                    == file_core::ArchivePathIdentity::RealFile
+            })
     }
 }
 

@@ -274,6 +274,27 @@ pub fn text_field_style(theme: &Theme, status: text_input::Status) -> text_input
     }
 }
 
+/// 主窗口底部条里的输入框：没有边框，底色比标准输入框浓一点，沉在底部条里；聚焦时照样
+/// 描强调色。顶部的输入框在栏上要像个输入框，底部条是状态栏，描了边就扎眼（用户
+/// 2026-12-07：放在底部的要和顶部不一样）。
+pub fn compact_text_field_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let mut style = text_field_style(theme, status);
+    let background = match status {
+        text_input::Status::Active => 0.06,
+        text_input::Status::Hovered => 0.09,
+        text_input::Status::Focused { .. } => 0.05,
+        text_input::Status::Disabled => 0.03,
+    };
+    style.background = Background::Color(foreground_tint(theme, background));
+    if !matches!(status, text_input::Status::Focused { .. }) {
+        style.border = Border {
+            width: 0.0,
+            ..style.border
+        };
+    }
+    style
+}
+
 /// 输入框和只读文字里选中那段的底色：强调色淡淡一层。
 pub(super) fn selection_color(theme: &Theme) -> Color {
     Color {

@@ -831,6 +831,18 @@ impl FileBrowser {
         self.selected_paths_for_operation()
     }
 
+    /// `active_file_selection()` 非空，但不收集、不排序：工具栏每画一次都要问，
+    /// 成本不能随选中数增长（找到第一个还显示着的选中项就停）。
+    pub(super) fn has_active_file_selection(&self) -> bool {
+        let tab = self.tab();
+        tab.selected.is_some()
+            || self.display_order().is_some_and(|order| {
+                tab.selected_paths
+                    .iter()
+                    .any(|path| order.key(path).is_some())
+            })
+    }
+
     fn file_delete_action_for_selection(&self) -> FileDeleteAction {
         // 以管理员身份看着的文件夹里没有回收站。
         if self.tab_access() == desktop_linux::FileAccess::Administrator {

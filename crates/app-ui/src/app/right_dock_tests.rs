@@ -41,7 +41,7 @@ fn browser_with_inflated_stored_portions() -> FileBrowser {
 /// 栏那一列在窗口里实际占的高度：窗格区顶到终端抽屉上沿，视图里栏就是这一段。
 fn dock_column_height(browser: &FileBrowser) -> f32 {
     browser.main_window_height
-        - crate::terminal_panel::view::terminal_panel_area_height(browser)
+        - crate::view::bottom_drawer_height(browser)
         - browser.main_panes_area_top()
 }
 
@@ -198,8 +198,7 @@ fn the_frames_fill_the_dock_column_exactly_even_for_an_old_inflated_layout() {
     assert!((heights + dividers - dock_column_height(&browser)).abs() < 0.01);
     assert!(
         (frames_bottom(&frames)
-            - (browser.main_window_height
-                - crate::terminal_panel::view::terminal_panel_area_height(&browser)))
+            - (browser.main_window_height - crate::view::bottom_drawer_height(&browser)))
         .abs()
             < 0.01,
         "no group is pushed past the dock"
@@ -222,9 +221,8 @@ fn a_dock_too_short_for_every_minimum_splits_its_height_equally() {
     ] {
         browser.right_dock.open(panel);
     }
-    browser.main_window_height = browser.main_panes_area_top()
-        + crate::terminal_panel::view::terminal_panel_area_height(&browser)
-        + 300.0;
+    browser.main_window_height =
+        browser.main_panes_area_top() + crate::view::bottom_drawer_height(&browser) + 300.0;
     let frames = browser.right_dock_group_frames();
     assert_eq!(frames.len(), 5);
     let share = (300.0 - DIVIDER_HEIGHT * 4.0) / 5.0;

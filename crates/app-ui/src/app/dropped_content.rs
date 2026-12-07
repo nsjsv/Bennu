@@ -30,7 +30,7 @@ impl FileBrowser {
                 ));
                 return Task::none();
             }
-            // 回收站、LocalSend、终端、收藏夹不是存新文件的地方。
+            // 回收站、LocalSend、终端、收藏夹、工具栏按钮不是存新文件的地方。
             _ => return Task::none(),
         };
         Task::batch(

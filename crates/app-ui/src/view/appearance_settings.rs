@@ -12,7 +12,7 @@ use bennu_theme::ThemeMode;
 use super::color_scheme_picker::color_scheme_row;
 use super::font_settings::font_settings_group;
 use super::settings_group::{
-    choice_row, settings_card, settings_group, switch_row, RowNote, SettingsRow,
+    choice_row, navigation_row, settings_card, settings_group, switch_row, RowNote, SettingsRow,
 };
 use super::window_control_settings::window_control_rows;
 
@@ -30,6 +30,14 @@ pub(super) fn appearance_settings_sections(browser: &FileBrowser) -> Vec<Element
         font_settings_group(browser),
         settings_group(tr!("Window controls"), None, window_control_rows(browser)),
         settings_card(vec![
+            // 怎么摆在主窗口里直接拖着改，这里只是个入口。
+            navigation_row(
+                tr!("Toolbars"),
+                Some(RowNote::Hint(tr!(
+                    "Drag buttons onto the bars at the top and bottom of the main window"
+                ))),
+                Message::Toolbar(crate::app::toolbar::ToolbarMessage::CustomizeRequested),
+            ),
             sidebar_style_row(browser),
             switch_row(
                 tr!("Hand Pointer Over Clickable Items"),

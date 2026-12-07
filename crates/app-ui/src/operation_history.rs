@@ -228,6 +228,14 @@ impl FileOperationHistory {
             .collect()
     }
 
+    /// 这一方向还有没有能重放的记录（工具栏的撤销、重做按钮据此变灰）。
+    pub(crate) fn has_entries(&self, direction: HistoryDirection) -> bool {
+        match direction {
+            HistoryDirection::Undo => !self.undo_stack.is_empty(),
+            HistoryDirection::Redo => !self.redo_stack.is_empty(),
+        }
+    }
+
     pub(crate) fn is_replaying(&self, task_id: u64) -> bool {
         self.running_task_id() == Some(task_id)
     }

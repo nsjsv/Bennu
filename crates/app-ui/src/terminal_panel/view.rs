@@ -20,9 +20,6 @@ pub(crate) fn cell_width() -> f32 {
 }
 /// 单元格高度(像素)。
 pub(crate) const CELL_HEIGHT: f32 = FONT_SIZE * 1.4;
-/// 底部窄条高度(收起时)。
-pub(crate) const BOTTOM_BAR_HEIGHT: f32 = 28.0;
-const BOTTOM_BAR_ICON_SIZE: f32 = 15.0;
 /// 展开面板顶部的分隔线 + 拖拽热区总高度。
 const DRAG_HANDLE_HEIGHT: f32 = 6.0;
 /// 分隔线可见宽度。
@@ -65,10 +62,9 @@ pub(crate) fn canvas_height_for_panel(height: f32, tab_strip_visible: bool) -> f
     (height - DRAG_HANDLE_HEIGHT - tab_strip_height(tab_strip_visible)).max(CELL_HEIGHT)
 }
 
-/// 底部抽屉当前占据的高度:展开时拖拽手柄 + 标签条 + 终端画布,
-/// 收起时窄条。悬浮面板安全区的底部让位用它计算,与
-/// [`terminal_panel_area`] 的分支保持同一判断。
-pub(crate) fn terminal_panel_area_height(browser: &FileBrowser) -> f32 {
+/// 展开的终端占的高度（拖动线 + 标签条 + 画布）；收起时为 0。底部抽屉的高度由它和底部条
+/// 一起算（`view::bottom_drawer_height`），和 [`terminal_panel`] 的分支是同一个判断。
+pub(crate) fn terminal_panel_height(browser: &FileBrowser) -> f32 {
     if browser.terminal_panel.active_tab().is_some()
         && browser.terminal_panel.height() >= CELL_HEIGHT
     {
@@ -77,15 +73,12 @@ pub(crate) fn terminal_panel_area_height(browser: &FileBrowser) -> f32 {
             + tab_strip_height(tab_strip_visible)
             + canvas_height_for_panel(browser.terminal_panel.height(), tab_strip_visible)
     } else {
-        BOTTOM_BAR_HEIGHT
+        0.0
     }
 }
 
-/// 主窗口最底部区域:访达式抽屉。收起时是与内容同背景的窄条(仅顶部分隔线 +
-/// 右下角图标);展开时终端取代窄条,图标消失,顶部分隔线即拖拽手柄。
-/// 抽屉横贯窗宽,左段由上层贴满侧边的边栏卡片盖住;标签条与终端文字
-/// 自行让出边栏宽度,从卡片右缘开始,不依赖遮挡。
-pub(crate) fn terminal_panel_area(browser: &FileBrowser) -> Element<'_, Message> {
+/// 展开的终端：顶上一条拖动线，下面标签条和画布；收起时没有。它在底部抽屉里排在底部条下面。
+pub(crate) fn terminal_panel(browser: &FileBrowser) -> Option<Element<'_, Message>> {
     if let Some(active_tab) = browser.terminal_panel.active_tab() {
         if browser.terminal_panel.height() >= CELL_HEIGHT {
             let focused = browser.terminal_has_keyboard();
@@ -166,10 +159,10 @@ pub(crate) fn terminal_panel_area(browser: &FileBrowser) -> Element<'_, Message>
                     .padding([0.0, PANEL_HORIZONTAL_PADDING])
                     .style(content_background_style),
             );
-            return panel.into();
+            return Some(panel.into());
         }
     }
-    collapsed_strip(browser)
+    None
 }
 
 /// 终端标签条:标签(标题 + 未读圆点 + ×)等分整行宽度,最右端「+」新建按钮。
@@ -328,150 +321,6 @@ fn resize_handle() -> Element<'static, Message> {
         TerminalPanelMessage::PanelResizeDragStarted,
     ))
     .interaction(Interaction::ResizingVertically)
-    .into()
-}
-
-/// 收起态窄条(底部工具栏):顶部分隔线 + 左端窗格状态统计 + 右下角终端图标。
-fn collapsed_strip(browser: &FileBrowser) -> Element<'_, Message> {
-    let icon = button(
-        IconSymbol::Terminal
-            .view(BOTTOM_BAR_ICON_SIZE)
-            .width(Length::Fixed(BOTTOM_BAR_ICON_SIZE))
-            .height(Length::Fixed(BOTTOM_BAR_ICON_SIZE))
-            .style(crate::appearance::icon_svg_style()),
-    )
-    .on_press(Message::TerminalPanel(
-        TerminalPanelMessage::ToggleRequested,
-    ))
-    .padding(4.0)
-    .style(crate::appearance::transparent_button_style());
-    let mut content = row![pane_status_summary_strip(
-        browser.pane_status_strip_entries(),
-        browser.options.include_hidden,
-    )]
-    .spacing(18)
-    .align_y(Vertical::Center);
-    if let Some(status) =
-        crate::view::keyboard_status::keyboard_status_label(browser, SUMMARY_TEXT_SIZE)
-    {
-        content = content.push(status);
-    }
-    let content = content.push(space::Space::new().width(Length::Fill)).push(
-        icon.width(Length::Fixed(BOTTOM_BAR_HEIGHT - DIVIDER_LINE_HEIGHT))
-            .height(Length::Fixed(BOTTOM_BAR_HEIGHT - DIVIDER_LINE_HEIGHT)),
-    );
-    iced::widget::column![
-        container(space::Space::new())
-            .width(Length::Fill)
-            .height(Length::Fixed(DIVIDER_LINE_HEIGHT))
-            .style(divider_line_style),
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fixed(BOTTOM_BAR_HEIGHT - DIVIDER_LINE_HEIGHT))
-            // 左端统计与终端标签条、终端文字左对齐。
-            .padding(iced::Padding {
-                left: PANEL_HORIZONTAL_PADDING,
-                right: 6.0,
-                ..iced::Padding::default()
-            })
-            .align_y(Vertical::Center)
-            .style(content_background_style),
-    ]
-    .into()
-}
-
-/// 底部工具栏左端常显统计:每窗格 = 选中统计(📁 数量、📄 数量 · 选中大小)
-/// 加 " / 目录文件总大小";无选中只显总大小;大小未加载完显 "-"。
-/// 组尾为幽灵开关:当前目录隐藏条目数,点击切换"显示隐藏文件"。
-/// 多窗格并排,竖线分隔。
-const SUMMARY_ICON_SIZE: f32 = 13.0;
-const SUMMARY_TEXT_SIZE: f32 = CAPTION_SIZE;
-const GROUP_SPACING: f32 = 6.0;
-fn pane_status_summary_strip(
-    entries: Vec<crate::selection_summary::PaneStatusStripEntry>,
-    hidden_files_visible: bool,
-) -> Element<'static, Message> {
-    let mut strip = row![].spacing(18).align_y(Vertical::Center);
-    for (index, entry) in entries.into_iter().enumerate() {
-        if index > 0 {
-            strip = strip.push(
-                container(space::Space::new())
-                    .width(Length::Fixed(DIVIDER_LINE_HEIGHT))
-                    .height(Length::Fixed(14.0))
-                    .style(divider_line_style),
-            );
-        }
-        let mut group = row![].spacing(GROUP_SPACING).align_y(Vertical::Center);
-        if let Some(selection) = entry.selection {
-            if selection.directory_count > 0 {
-                group = group
-                    .push(
-                        IconSymbol::Folder
-                            .view(SUMMARY_ICON_SIZE)
-                            .style(crate::appearance::icon_svg_style()),
-                    )
-                    .push(text(selection.directory_count.to_string()).size(SUMMARY_TEXT_SIZE));
-            }
-            if selection.file_count > 0 {
-                group = group.push(
-                    IconSymbol::File
-                        .view(SUMMARY_ICON_SIZE)
-                        .style(crate::appearance::icon_svg_style()),
-                );
-            }
-        }
-        let total_text = entry
-            .visible_files_total_size_bytes
-            .map(crate::formatting::format_file_size)
-            .unwrap_or_else(|| "-".to_owned());
-        // 大小段呈"选中大小 / 总大小";无选中只显总大小。
-        let size_text = match entry.selection {
-            Some(selection) if selection.file_count > 0 => format!(
-                "{} · {} / {}",
-                selection.file_count,
-                crate::formatting::format_file_size(selection.file_total_bytes),
-                total_text
-            ),
-            Some(selection) => format!(
-                "{} / {}",
-                crate::formatting::format_file_size(selection.file_total_bytes),
-                total_text
-            ),
-            None => total_text,
-        };
-        group = group.push(text(size_text).size(SUMMARY_TEXT_SIZE));
-        if let Some(hidden_count) = entry.hidden_entry_count {
-            group = group.push(hidden_ghost_toggle(hidden_count, hidden_files_visible));
-        }
-        strip = strip.push(group);
-    }
-    strip.into()
-}
-
-/// 幽灵开关:幽灵图标 + 当前目录直属隐藏条目数(文件+文件夹)。
-/// 隐藏内容显示中时幽灵被打叉;点击发与设置页相同的全局开关消息。
-fn hidden_ghost_toggle(
-    hidden_count: usize,
-    hidden_files_visible: bool,
-) -> Element<'static, Message> {
-    let symbol = if hidden_files_visible {
-        IconSymbol::GhostX
-    } else {
-        IconSymbol::Ghost
-    };
-    button(
-        row![
-            symbol
-                .view(SUMMARY_ICON_SIZE)
-                .style(crate::appearance::icon_svg_style()),
-            text(hidden_count.to_string()).size(SUMMARY_TEXT_SIZE),
-        ]
-        .spacing(GROUP_SPACING)
-        .align_y(Vertical::Center),
-    )
-    .on_press(Message::ShowHiddenFilesToggled)
-    .padding(2.0)
-    .style(crate::appearance::transparent_button_style())
     .into()
 }
 

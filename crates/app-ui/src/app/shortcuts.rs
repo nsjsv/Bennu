@@ -146,6 +146,12 @@ impl FileBrowser {
     /// 跟着文字控件走的东西（搜索、地址栏编辑、改名、弹窗）照样收尾，但文件区的几层（收起
     /// 展开树、退 vim、清打字缓冲、清选择）不动，不然离开信息面板的值也会清掉文件选择。
     fn handle_escape_key(&mut self, status: event::Status) -> Task<Message> {
+        // 摆工具栏时 Esc 只管它（筛选框吃掉 Esc 也一样）；点空白处不算，那不是要结束编辑。
+        if self.focused_window == self.main_window {
+            if let Some(task) = self.escape_toolbar_editing() {
+                return task;
+            }
+        }
         match status {
             event::Status::Ignored => self.handle_escape_shortcut(),
             event::Status::Captured if self.auxiliary_window(self.focused_window).is_some() => {
@@ -261,6 +267,7 @@ impl FileBrowser {
     /// 框等它们关掉再回来。
     pub(crate) fn dialog_above_super_box_is_open(&self) -> bool {
         self.destructive_action_confirmation.is_some()
+            || self.toolbar_editing.is_some()
             || self.incoming_transfer.is_some()
             || !self.incoming_messages.is_empty()
             || self.file_drop_prompt.is_some()
@@ -424,6 +431,10 @@ impl FileBrowser {
     }
 
     fn dismiss_search_layers(&mut self) -> Option<Task<Message>> {
+        if self.summoned_search_box && self.active_search().is_none() {
+            self.summoned_search_box = false;
+            return Some(Task::none());
+        }
         if self
             .search_history_interaction
             .popup_is_visible(&self.user_config.search_history)

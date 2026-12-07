@@ -140,6 +140,10 @@ impl SearchHistoryInteraction {
         self.pointer_is_over_popup = false;
     }
 
+    pub(crate) fn input_is_focused(&self) -> bool {
+        self.input_is_focused
+    }
+
     pub(crate) fn popup_is_visible(&self, history: &SearchHistory) -> bool {
         !self.popup_is_dismissed
             && !history.entries().is_empty()

@@ -245,9 +245,6 @@ impl FileBrowser {
             }
             Message::GitStatus(message) => self.handle_git_status_message(message),
             Message::Tags(message) => self.handle_tag_message(message),
-            Message::BrowserViewModeSelected(pane_id, view_mode) => {
-                self.select_browser_view_mode(pane_id, view_mode)
-            }
             Message::IconGridDirectoryToggled(pane_id, anchor) => {
                 self.toggle_icon_grid_directory(pane_id, anchor)
             }
@@ -460,6 +457,7 @@ impl FileBrowser {
             Message::SmartFolderRemoved(query) => self.remove_smart_folder(&query),
             Message::SidebarResizeStarted => self.start_sidebar_resize_drag(),
             Message::RightDock(message) => self.handle_right_dock_message(message),
+            Message::Toolbar(message) => self.handle_toolbar_message(message),
             Message::InfoPanel(message) => self.handle_info_panel_message(message),
             Message::DockHover(message) => self.handle_dock_hover_message(message),
             Message::FolderTree(message) => self.handle_folder_tree_message(message),
@@ -586,10 +584,13 @@ impl FileBrowser {
             Message::ShortcutBindingReset(action) => self.reset_shortcut_keys(action),
             Message::WindowPointerReleased(status) => {
                 self.release_pointer();
-                match status {
+                // 拖工具栏项时松手落在哪个控件上（面板的瓦片、栏上的按钮）都算放下。
+                let toolbar_drop = self.finish_toolbar_drag();
+                let finished = match status {
                     iced::event::Status::Captured => self.finish_tab_drag_from_captured_release(),
                     iced::event::Status::Ignored => self.finish_pointer_drag_interactions(),
-                }
+                };
+                Task::batch([toolbar_drop, finished])
             }
             Message::DragSelectionFinished => self.finish_pointer_drag_interactions(),
             Message::GlobalErrorNotificationElapsed(generation) => {
@@ -691,6 +692,9 @@ impl FileBrowser {
             Message::SearchInputFocusChecked(request, focus) => {
                 self.search_history_interaction
                     .accept_input_focus_check(request, focus);
+                if !self.search_history_interaction.input_is_focused() {
+                    self.summoned_search_box = false;
+                }
                 Task::none()
             }
             Message::SearchHistoryPopupPointerEntered => {
@@ -1082,18 +1086,6 @@ impl FileBrowser {
             ]),
             Message::Back => Task::batch([self.commit_rename_if_active(), self.navigate_back()]),
             Message::Forward => {
-                Task::batch([self.commit_rename_if_active(), self.navigate_forward()])
-            }
-            Message::PaneUp(pane_id) => {
-                self.activate_pane(pane_id);
-                Task::batch([self.commit_rename_if_active(), self.navigate_up()])
-            }
-            Message::PaneBack(pane_id) => {
-                self.activate_pane(pane_id);
-                Task::batch([self.commit_rename_if_active(), self.navigate_back()])
-            }
-            Message::PaneForward(pane_id) => {
-                self.activate_pane(pane_id);
                 Task::batch([self.commit_rename_if_active(), self.navigate_forward()])
             }
             Message::AddressInputFocusChecked(pane_id, is_focused) => {

@@ -300,8 +300,7 @@ impl FileBrowser {
         let layout = self.right_dock.layout();
         let groups = layout.groups();
         let top = self.main_panes_area_top();
-        let bottom =
-            self.main_window_height - crate::terminal_panel::view::terminal_panel_area_height(self);
+        let bottom = self.main_window_height - crate::view::bottom_drawer_height(self);
         let dividers = DIVIDER_HEIGHT * groups.len().saturating_sub(1) as f32;
         let available = (bottom - top - dividers).max(0.0);
         let portions_and_headers: Vec<(u16, f32)> = groups

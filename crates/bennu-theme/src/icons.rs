@@ -102,6 +102,47 @@ pub enum IconSymbol {
     Palette,
     Keyboard,
     Menu,
+    TextCursorInput,
+    FileSearch,
+    SquareArrowOutUpRight,
+    ExternalLink,
+    FilePlus,
+    FolderInput,
+    ClipboardPaste,
+    CopyPlus,
+    ClipboardType,
+    FileX,
+    Undo,
+    Redo,
+    Ellipsis,
+    CheckCheck,
+    FlipHorizontal,
+    CopyCheck,
+    SquarePlus,
+    SquareX,
+    SquareArrowRight,
+    SquareArrowLeft,
+    ArrowLeftToLine,
+    ArrowRightToLine,
+    AppWindow,
+    SplitHorizontal,
+    ArrowLeftRight,
+    Files,
+    MoveRight,
+    Scan,
+    ScanEye,
+    BadgeInfo,
+    ListChecks,
+    FolderTree,
+    Zap,
+    SquareTerminal,
+    PanelLeft,
+    Command,
+    TextSearch,
+    ChevronsRight,
+    Sigma,
+    SeparatorVertical,
+    MoveHorizontal,
 }
 
 #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
@@ -225,6 +266,57 @@ impl IconSymbol {
             Self::Palette => include_bytes!("../assets/icons/lucide/palette.svg"),
             Self::Keyboard => include_bytes!("../assets/icons/lucide/keyboard.svg"),
             Self::Menu => include_bytes!("../assets/icons/lucide/menu.svg"),
+            Self::TextCursorInput => include_bytes!("../assets/icons/lucide/text-cursor-input.svg"),
+            Self::FileSearch => include_bytes!("../assets/icons/lucide/file-search.svg"),
+            Self::SquareArrowOutUpRight => {
+                include_bytes!("../assets/icons/lucide/square-arrow-out-up-right.svg")
+            }
+            Self::ExternalLink => include_bytes!("../assets/icons/lucide/external-link.svg"),
+            Self::FilePlus => include_bytes!("../assets/icons/lucide/file-plus.svg"),
+            Self::FolderInput => include_bytes!("../assets/icons/lucide/folder-input.svg"),
+            Self::ClipboardPaste => include_bytes!("../assets/icons/lucide/clipboard-paste.svg"),
+            Self::CopyPlus => include_bytes!("../assets/icons/lucide/copy-plus.svg"),
+            Self::ClipboardType => include_bytes!("../assets/icons/lucide/clipboard-type.svg"),
+            Self::FileX => include_bytes!("../assets/icons/lucide/file-x.svg"),
+            Self::Undo => include_bytes!("../assets/icons/lucide/undo-2.svg"),
+            Self::Redo => include_bytes!("../assets/icons/lucide/redo-2.svg"),
+            Self::Ellipsis => include_bytes!("../assets/icons/lucide/ellipsis.svg"),
+            Self::CheckCheck => include_bytes!("../assets/icons/lucide/check-check.svg"),
+            Self::FlipHorizontal => include_bytes!("../assets/icons/lucide/flip-horizontal-2.svg"),
+            Self::CopyCheck => include_bytes!("../assets/icons/lucide/copy-check.svg"),
+            Self::SquarePlus => include_bytes!("../assets/icons/lucide/square-plus.svg"),
+            Self::SquareX => include_bytes!("../assets/icons/lucide/square-x.svg"),
+            Self::SquareArrowRight => {
+                include_bytes!("../assets/icons/lucide/square-arrow-right.svg")
+            }
+            Self::SquareArrowLeft => include_bytes!("../assets/icons/lucide/square-arrow-left.svg"),
+            Self::ArrowLeftToLine => {
+                include_bytes!("../assets/icons/lucide/arrow-left-to-line.svg")
+            }
+            Self::ArrowRightToLine => ARROW_RIGHT_TO_LINE_ICON,
+            Self::AppWindow => include_bytes!("../assets/icons/lucide/app-window.svg"),
+            Self::SplitHorizontal => {
+                include_bytes!("../assets/icons/lucide/square-split-horizontal.svg")
+            }
+            Self::ArrowLeftRight => include_bytes!("../assets/icons/lucide/arrow-left-right.svg"),
+            Self::Files => include_bytes!("../assets/icons/lucide/files.svg"),
+            Self::MoveRight => include_bytes!("../assets/icons/lucide/move-right.svg"),
+            Self::Scan => include_bytes!("../assets/icons/lucide/scan.svg"),
+            Self::ScanEye => include_bytes!("../assets/icons/lucide/scan-eye.svg"),
+            Self::BadgeInfo => include_bytes!("../assets/icons/lucide/badge-info.svg"),
+            Self::ListChecks => include_bytes!("../assets/icons/lucide/list-checks.svg"),
+            Self::FolderTree => include_bytes!("../assets/icons/lucide/folder-tree.svg"),
+            Self::Zap => include_bytes!("../assets/icons/lucide/zap.svg"),
+            Self::SquareTerminal => include_bytes!("../assets/icons/lucide/square-terminal.svg"),
+            Self::PanelLeft => include_bytes!("../assets/icons/lucide/panel-left.svg"),
+            Self::Command => include_bytes!("../assets/icons/lucide/command.svg"),
+            Self::TextSearch => include_bytes!("../assets/icons/lucide/text-search.svg"),
+            Self::ChevronsRight => include_bytes!("../assets/icons/lucide/chevrons-right.svg"),
+            Self::Sigma => include_bytes!("../assets/icons/lucide/sigma.svg"),
+            Self::SeparatorVertical => {
+                include_bytes!("../assets/icons/lucide/separator-vertical.svg")
+            }
+            Self::MoveHorizontal => include_bytes!("../assets/icons/lucide/move-horizontal.svg"),
         }
     }
 }

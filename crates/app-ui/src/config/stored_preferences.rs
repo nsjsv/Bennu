@@ -42,6 +42,41 @@ pub(crate) struct StoredDockGroup {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StoredToolbars {
+    /// 只有一行时就是整条；有第二行时是第一行（旧版本读到的就是这一行）。
+    pub top: Vec<String>,
+    pub bottom: Vec<String>,
+    /// 第二行。后加的：没有这个键的旧数据读成空的，就是一行。
+    #[serde(default)]
+    pub top_second_row: Vec<String>,
+    #[serde(default)]
+    pub bottom_second_row: Vec<String>,
+    /// 动作、收藏设备换上的图标。后加的：没有这个键的旧数据读成空的。
+    #[serde(default)]
+    pub icons: Vec<StoredToolbarIcon>,
+}
+
+/// `item` 是项的存储名（和 `top` / `bottom` 里的一样）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StoredToolbarIcon {
+    pub item: String,
+    #[serde(flatten)]
+    pub icon: StoredToolbarIconSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum StoredToolbarIconSource {
+    /// 内置图标的存储名（`PICKABLE_SYMBOLS`）。
+    Symbol {
+        name: String,
+    },
+    Picture {
+        path: StoredPath,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct StoredUserPreferences {
     pub network_list_thumbnail_downloads_enabled: bool,
     /// 空格预览偏好（大小上限/后缀规则/目录展开层级）。serde flatten 保持
@@ -160,6 +195,10 @@ pub(crate) struct StoredUserPreferences {
     /// 各右键菜单的项顺序与可见性;None = 旧版本数据,读取端回退内置默认。
     #[serde(default)]
     pub context_menu_layouts: Option<StoredContextMenuLayouts>,
+    /// 上下两条工具栏摆的项（`ToolbarItem` 的存储名）；None = 跟着默认布局走，以后默认改了
+    /// 也跟上。
+    #[serde(default)]
+    pub toolbars: Option<StoredToolbars>,
     /// 传输接收保存目录;None = 未设置,读取端回退 ~/Downloads。
     #[serde(default)]
     pub transfer_download_dir: Option<StoredPath>,
@@ -304,6 +343,7 @@ impl Default for StoredUserPreferences {
             launch_window_policy: default_launch_window_policy(),
             column_width_adjust_mode: default_column_width_adjust_mode(),
             context_menu_layouts: None,
+            toolbars: None,
             transfer_download_dir: None,
             transfer_device_alias: None,
             transfer_trusted_devices: Vec::new(),

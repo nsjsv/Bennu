@@ -5,6 +5,8 @@ mod x11;
 mod column_tab_tests;
 #[cfg(test)]
 mod local_send_tests;
+#[cfg(test)]
+mod toolbar_button_tests;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -723,7 +725,7 @@ impl FileBrowser {
             return Task::none();
         };
         match (origin, target) {
-            // 有一头以管理员身份：经 GVfs 复制、移动；回收站、LocalSend 按路径读，读不了。
+            // 有一头以管理员身份：经 GVfs 复制、移动；回收站、LocalSend、工具栏按钮按路径读，读不了。
             (
                 FileDropOrigin::Internal(snapshot),
                 FileDropTarget::AdministratorDirectory(directory),
@@ -754,7 +756,8 @@ impl FileBrowser {
                 }),
                 FileDropTarget::Trash
                 | FileDropTarget::LocalSend
-                | FileDropTarget::LocalSendDevice(_),
+                | FileDropTarget::LocalSendDevice(_)
+                | FileDropTarget::ToolbarButton(_),
             ) => Task::none(),
             (FileDropOrigin::Internal(snapshot), FileDropTarget::Directory(directory)) => {
                 let Some(FileDropTarget::Directory(directory)) = safe_file_drop_target(
@@ -787,6 +790,13 @@ impl FileBrowser {
             }
             (FileDropOrigin::External, FileDropTarget::Terminal(session)) => {
                 self.type_dropped_paths_into_terminal(session, &paths)
+            }
+            // 拖到工具栏按钮上：当作选中这些文件再按它，不分复制还是移动。
+            (FileDropOrigin::Internal(snapshot), FileDropTarget::ToolbarButton(target)) => {
+                self.drop_files_on_toolbar_button(&target, snapshot.sources)
+            }
+            (FileDropOrigin::External, FileDropTarget::ToolbarButton(target)) => {
+                self.drop_files_on_toolbar_button(&target, paths)
             }
             (FileDropOrigin::Internal(snapshot), FileDropTarget::SidebarBookmarkSlot(slot)) => {
                 snapshot.bookmark_source.map_or_else(Task::none, |source| {

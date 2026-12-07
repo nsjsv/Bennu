@@ -6,7 +6,7 @@ use iced::{event, mouse, window, Rectangle, Size, Task};
 use super::auxiliary_window::AuxiliaryWindow;
 use super::FileBrowser;
 use crate::app::smooth_scroll::smooth_scroll_id;
-use crate::model::{Message, ScrollbarRegion, SettingsCategory, SettingsSubpage};
+use crate::model::{ContextMenuState, Message, ScrollbarRegion, SettingsCategory, SettingsSubpage};
 use crate::view::{address_input_id, rename_input_id};
 use bennu_preview::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 
@@ -764,8 +764,19 @@ impl FileBrowser {
     /// 主窗口按此刻的界面缩放排出来的大小（窗口根部 `report_window_layout_size` 记下的）：栏宽、
     /// 网格、分屏、命中都按它算。窗口的 Resized 事件不用来记大小，见那个模块的说明。
     pub(super) fn accept_main_window_layout_size(&mut self, size: iced::Size) -> Task<Message> {
-        self.main_window_width = size.width.max(1.0);
-        self.main_window_height = size.height.max(1.0);
+        let width = size.width.max(1.0);
+        let height = size.height.max(1.0);
+        // 「»」菜单列的是打开那一刻收起的项，窗口一变大小就不对了。
+        if (width, height) != (self.main_window_width, self.main_window_height)
+            && matches!(
+                self.context_menu,
+                Some(ContextMenuState::ToolbarOverflow(_))
+            )
+        {
+            self.context_menu = None;
+        }
+        self.main_window_width = width;
+        self.main_window_height = height;
         Task::batch([
             self.clamp_visible_pane_viewports(),
             self.request_breadcrumb_drop_target_bounds_measurement(),

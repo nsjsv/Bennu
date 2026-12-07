@@ -156,8 +156,8 @@ pub(crate) struct FileDragHitTestBounds {
     pub(crate) sidebar_directories: Vec<SidebarFileDragTargetBounds>,
     /// 侧栏收藏区整块（「收藏夹」标题和收藏行）。
     pub(crate) sidebar_favorites: Option<Rectangle>,
-    /// 侧栏 LocalSend 的几行（入口、下面的收藏设备）：落点 + 那一行。
-    pub(crate) local_send: Vec<(super::FileDropTarget, Rectangle)>,
+    /// 整块就是一个落点的地方（LocalSend 入口和收藏设备、工具栏按钮）：落点 + 那一块。
+    pub(crate) fixed_targets: Vec<(super::FileDropTarget, Rectangle)>,
     /// 文件夹树面板的行：文件夹 + 那一行。
     pub(crate) folder_tree_directories: Vec<(PathBuf, Rectangle)>,
     /// 终端网格：会话号 + 网格。
@@ -223,7 +223,7 @@ pub(crate) struct FileDropHitTestBounds {
     pub(crate) blocked_directories: Vec<FileDragBlockedDirectoryBounds>,
     pub(crate) sidebar_directories: Vec<SidebarFileDragTargetBounds>,
     pub(crate) sidebar_favorites: Option<Rectangle>,
-    pub(crate) local_send: Vec<(super::FileDropTarget, Rectangle)>,
+    pub(crate) fixed_targets: Vec<(super::FileDropTarget, Rectangle)>,
     pub(crate) folder_tree_directories: Vec<(PathBuf, Rectangle)>,
     pub(crate) terminals: Vec<(crate::terminal_panel::session::SessionId, Rectangle)>,
 }

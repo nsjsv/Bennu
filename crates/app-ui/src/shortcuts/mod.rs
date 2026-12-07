@@ -6,7 +6,6 @@ mod keymap;
 mod letter_layer;
 mod overrides;
 
-#[cfg(test)]
 pub(crate) use action::ShortcutGroup;
 pub(crate) use action::{DeclaredContext, ShortcutAction, ShortcutScope};
 pub(crate) use fixed_keys::{

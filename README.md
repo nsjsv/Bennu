@@ -64,7 +64,17 @@ paru -S bennu-bin
 
 ### Debian / Ubuntu
 
-Download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) (Ubuntu 24.04+, Debian 13+):
+Ubuntu 24.04+, Debian 13+. Add the apt repository once; after that `sudo apt upgrade` keeps Bennu up to date:
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/bennu.sources https://github.com/nsjsv/Bennu/releases/latest/download/bennu.sources
+sudo apt update && sudo apt install bennu
+```
+
+The repository is the latest release on GitHub, signed with the key embedded in `bennu.sources`
+(`ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`). To stop updates from it, delete that file.
+
+Or download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) and install it directly:
 
 ```bash
 sudo apt install ./bennu_*_amd64.deb

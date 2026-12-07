@@ -1,0 +1,14 @@
+Types: deb
+URIs: https://github.com/nsjsv/Bennu/releases/latest/download/
+Suites: ./
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mDMEaxYQHRYJKwYBBAHaRw8BAQdAoN9YcqWlWiNtvNadj2zhpWU4enUr/smQr84w
+ fNKIvGK0KkJlbm51IGFwdCByZXBvc2l0b3J5IDxidWdtb2phbmdAZ21haWwuY29t
+ PoiQBBMWCgA4FiEE7XUqjk5OB2M3kkT7OyabGNi6EU4FAmsWEB0CGwMFCwkIBwIG
+ FQoJCAsCBBYCAwECHgECF4AACgkQOyabGNi6EU59VAEAn2vy04vio7Yg22hAjjMo
+ JhyZwrXcNSnotou3weXErmAA/0nEFVeXmx6QcMEIZHtrzMx4bdqV8fR3dYuruA85
+ ErQE
+ =g1px
+ -----END PGP PUBLIC KEY BLOCK-----

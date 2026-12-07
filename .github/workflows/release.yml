@@ -280,12 +280,23 @@ jobs:
       - rpm-release
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
       - name: Download release assets
         uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: "*-release-assets"
           merge-multiple: true
+
+      - name: Build apt repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends apt-utils
+          packaging/deb/build-apt-repo.sh dist
 
       - name: Publish GitHub release
         env:
@@ -310,7 +321,8 @@ jobs:
           # 校验文件在合并后的资产目录里统一生成：只列裸文件名，用户把
           # 包和 SHA256SUMS 下载到同一目录即可 sha256sum -c。
           sha256sum "${packages[@]}" > SHA256SUMS
-          assets=("${packages[@]}" SHA256SUMS)
+          # Release 本身就是 apt 源（build-apt-repo.sh），三个源文件和包一次建好。
+          assets=("${packages[@]}" SHA256SUMS Packages InRelease bennu.sources)
 
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" "${assets[@]}" --clobber

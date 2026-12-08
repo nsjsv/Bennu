@@ -121,7 +121,7 @@ impl PickerSession {
 
     /// SaveFiles 的全部确认目标：目标目录 / 每个名字（名字列表是调用
     /// 方资产，永不改写）。回收站不是目录，没有目标。
-    fn batch_targets(&self, names: &[String]) -> Option<Vec<PathBuf>> {
+    fn batch_targets(&self, names: &[std::ffi::OsString]) -> Option<Vec<PathBuf>> {
         let directory = self.target_directory()?;
         Some(names.iter().map(|name| directory.join(name)).collect())
     }

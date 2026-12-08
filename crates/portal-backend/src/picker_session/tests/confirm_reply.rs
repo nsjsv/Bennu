@@ -84,7 +84,7 @@ fn unknown_choice_id_is_silently_ignored() {
 #[test]
 fn savefiles_confirm_requires_names_and_blocks_trash() {
     let (mut trash_session, mut receiver) = session(PickerKind::SaveFiles {
-        default_names: vec!["a.txt".to_string(), "b.txt".to_string()],
+        default_names: vec!["a.txt".into(), "b.txt".into()],
     });
     assert!(trash_session.can_confirm());
 
@@ -207,11 +207,7 @@ fn savefiles_confirm_returns_all_targets_and_conflict_gates_overwrite() {
     let base = tempfile::tempdir().unwrap();
     fs::write(base.path().join("b.txt"), "x").unwrap();
 
-    let names = vec![
-        "a.txt".to_string(),
-        "b.txt".to_string(),
-        "c.txt".to_string(),
-    ];
+    let names: Vec<std::ffi::OsString> = vec!["a.txt".into(), "b.txt".into(), "c.txt".into()];
     let mut request = spec(
         PickerKind::SaveFiles {
             default_names: names.clone(),

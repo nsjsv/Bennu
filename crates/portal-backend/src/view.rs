@@ -263,7 +263,11 @@ fn save_name_input(
             // 只读展示调用方文件名列表：无 on_input 即无回写路径（iced
             // 无 handler 即只读）；名字列表是调用方资产，用户不可改。
             // 宽 Fill 水平滚动应对长列表。
-            let names = default_names.join(", ");
+            let names = default_names
+                .iter()
+                .map(|name| name.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(", ");
             Some(text_field("", &names).width(Length::Fill))
         }
         PickerKind::OpenFile { .. } => None,

@@ -124,7 +124,7 @@ impl FileChooserInterface {
     }
 
     /// 批量保存：选目标目录，确认返回 `目录/每个名字` 的完整路径列表。
-    /// 文件名列表（current_names）只读展示，窗口复用目录浏览形态。
+    /// 文件名列表（`files`）只读展示，窗口复用目录浏览形态。
     async fn save_files(
         &self,
         handle: ObjectPath<'_>,

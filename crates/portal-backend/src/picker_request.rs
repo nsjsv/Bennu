@@ -3,6 +3,7 @@
 //! 请求失败。
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use zbus::zvariant::Value;
@@ -33,11 +34,11 @@ pub(crate) enum PickerKind {
     SaveFile {
         default_name: Option<String>,
     },
-    /// 批量保存：调用方经 `current_names`（as）传入文件名列表，用户只
-    /// 选目标目录。名字列表是调用方资产，本端永不修改；列表为空时
-    /// 确认按钮禁用（与 SaveFile 空输入一致）。
+    /// 批量保存：调用方经 `files`（`aay`，文件名的原始字节，不一定是 UTF-8）传入文件名列表，
+    /// 用户只选目标目录。名字列表是调用方资产，本端永不修改；列表为空时确认按钮禁用（与
+    /// SaveFile 空输入一致）。
     SaveFiles {
-        default_names: Vec<String>,
+        default_names: Vec<OsString>,
     },
 }
 
@@ -145,10 +146,8 @@ impl PickerRequestSpec {
                 }
             }
             PickerKind::SaveFiles { default_names } => {
-                for (key, value) in options {
-                    if key == "current_names" {
-                        *default_names = current_names_from_value(value);
-                    }
+                if let Some(value) = options.get("files") {
+                    *default_names = file_names_from_value(value);
                 }
             }
         }
@@ -202,25 +201,22 @@ fn value_as_bool(value: &Value<'_>) -> Option<bool> {
     }
 }
 
-/// `as` 型 option 取值：字符串数组。数组元素同样可能被 variant 包裹
-/// （av 陷阱），逐个解包后再取字符串；非数组容器按空处理。
-fn value_as_string_list(value: &Value<'_>) -> Vec<String> {
+/// SaveFiles 的 `files`（`aay`，每个以 `\0` 结尾）：逐条只取最后一段、丢掉空的（同
+/// [`suggested_file_name`]）。协议里这一项叫 `files`；原来读的是不存在的 `current_names`（as），
+/// 永远拿不到名字，一次保存多个文件时点保存没反应（2026-12-07）。按字节转，不要求 UTF-8。
+fn file_names_from_value(value: &Value<'_>) -> Vec<OsString> {
     let Value::Array(array) = unwrap_variant(value) else {
         return Vec::new();
     };
     array
         .iter()
-        .filter_map(|item| value_as_str(unwrap_variant(item)))
-        .collect()
-}
-
-/// SaveFiles 的 `current_names`（as，调用方文件名列表）：逐条归一为
-/// 非空 basename。协议约定传纯文件名；防御性丢弃空名与带路径分量的
-/// 条目（选目录不是 SaveFiles 的语义）。
-fn current_names_from_value(value: &Value<'_>) -> Vec<String> {
-    value_as_string_list(value)
-        .into_iter()
-        .filter_map(|name| suggested_file_name(&name))
+        .filter_map(value_as_os_string)
+        .filter_map(|name| {
+            Path::new(&name)
+                .file_name()
+                .filter(|base| !base.is_empty())
+                .map(OsString::from)
+        })
         .collect()
 }
 
@@ -231,12 +227,18 @@ fn suggested_file_name(name: &str) -> Option<String> {
     (!base.is_empty()).then_some(base)
 }
 
-/// 路径型 option：协议给 `ay`，是以 `\0` 结尾的原始字节（GTK、ashpd 都带这个 `\0`），按字节转路径，
-/// 不要求是 UTF-8；`s` 也接受。只认绝对路径，防止把杂项字符串误当目录。
+/// 路径型 option：只认绝对路径，防止把杂项字符串误当目录。
 fn value_as_path(value: &Value<'_>) -> Option<PathBuf> {
+    let path = PathBuf::from(value_as_os_string(value)?);
+    path.is_absolute().then_some(path)
+}
+
+/// 路径、文件名：协议给 `ay`，是以 `\0` 结尾的原始字节（GTK、ashpd 都带这个 `\0`），按字节转，
+/// 不要求是 UTF-8；`s` 也接受。
+fn value_as_os_string(value: &Value<'_>) -> Option<OsString> {
     use std::os::unix::ffi::OsStringExt;
-    let path = match unwrap_variant(value) {
-        Value::Str(text) => PathBuf::from(text.as_str()),
+    match unwrap_variant(value) {
+        Value::Str(text) => Some(OsString::from(text.as_str())),
         Value::Array(array) => {
             let mut bytes = array
                 .iter()
@@ -248,11 +250,10 @@ fn value_as_path(value: &Value<'_>) -> Option<PathBuf> {
             if bytes.last() == Some(&0) {
                 bytes.pop();
             }
-            PathBuf::from(std::ffi::OsString::from_vec(bytes))
+            Some(OsString::from_vec(bytes))
         }
-        _ => return None,
-    };
-    path.is_absolute().then_some(path)
+        _ => None,
+    }
 }
 
 /// 解析 `choices`（`a(ssa(ss)s)`）。畸形条目跳过（与 filters 同策略：

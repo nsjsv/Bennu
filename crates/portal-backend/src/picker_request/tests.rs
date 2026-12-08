@@ -318,40 +318,68 @@ fn choice_value(id: &str, label: &str, opts: Vec<(&str, &str)>, selected: &str) 
     )))
 }
 
+/// 协议给的文件名：`aay`，每个以 `\0` 结尾。
+fn file_names(names: &[&[u8]]) -> Value<'static> {
+    Value::Array(zbus::zvariant::Array::from(
+        names
+            .iter()
+            .map(|name| [*name, b"\0"].concat())
+            .collect::<Vec<Vec<u8>>>(),
+    ))
+}
+
+/// 一次保存多个文件：名字在 `files`（`aay`）里，按字节读、去掉结尾的 `\0`，不是 UTF-8 的名字
+/// 原样保留。原来读不存在的 `current_names`，拿不到名字，点保存没反应（2026-12-07）。
 #[test]
-fn current_names_parse_into_save_files_kind() {
+fn save_files_names_come_from_files_as_raw_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
     let spec = PickerRequestSpec::from_options(
         PickerKind::SaveFiles {
             default_names: Vec::new(),
         },
         "",
+        &options(vec![("files", file_names(&[b"a.txt", b"caf\xe9.txt"]))]),
+    );
+    let PickerKind::SaveFiles { default_names } = &spec.kind else {
+        panic!("kind changed: {:?}", spec.kind);
+    };
+    assert_eq!(
+        default_names
+            .iter()
+            .map(|name| name.as_bytes())
+            .collect::<Vec<_>>(),
+        [b"a.txt".as_slice(), b"caf\xe9.txt".as_slice()]
+    );
+}
+
+/// 名字只取最后一段，空的、不是名字的丢掉：带 `../` 的名字不能让保存位置跑出选的文件夹。
+#[test]
+fn save_files_keep_only_the_last_part_of_each_name() {
+    let spec = PickerRequestSpec::from_options(
+        PickerKind::SaveFiles {
+            default_names: vec!["stale".into()],
+        },
+        "",
         &options(vec![(
-            "current_names",
-            Value::Array(zbus::zvariant::Array::from(vec![
-                "a.txt".to_string(),
-                "b.txt".to_string(),
-            ])),
+            "files",
+            file_names(&[b"/tmp/a.txt", b"../escape.txt", b"", b".."]),
         )]),
     );
     assert_eq!(
         spec.kind,
         PickerKind::SaveFiles {
-            default_names: vec!["a.txt".to_string(), "b.txt".to_string()]
+            default_names: vec!["a.txt".into(), "escape.txt".into()]
         }
     );
-}
 
-#[test]
-fn current_names_empty_array_yields_empty_list() {
+    // 不是数组的值不算名字。
     let spec = PickerRequestSpec::from_options(
         PickerKind::SaveFiles {
-            default_names: vec!["stale".to_string()],
+            default_names: Vec::new(),
         },
         "",
-        &options(vec![(
-            "current_names",
-            Value::Array(zbus::zvariant::Array::from(Vec::<String>::new())),
-        )]),
+        &options(vec![("files", Value::Str(Str::from("a.txt")))]),
     );
     assert_eq!(
         spec.kind,
@@ -359,37 +387,6 @@ fn current_names_empty_array_yields_empty_list() {
             default_names: Vec::new()
         }
     );
-}
-
-#[test]
-fn current_names_rejects_non_array_and_keeps_basenames() {
-    // 非 as 容器拒绝（保持空列表）；带路径分量/空条目归一后丢弃。
-    let spec = PickerRequestSpec::from_options(
-        PickerKind::SaveFiles {
-            default_names: Vec::new(),
-        },
-        "",
-        &options(vec![
-            ("current_names", Value::Str(Str::from("not-an-array"))),
-            (
-                "current_names",
-                Value::Array(zbus::zvariant::Array::from(vec![
-                    "/tmp/a.txt".to_string(),
-                    String::new(),
-                ])),
-            ),
-        ]),
-    );
-    // HashMap 迭代顺序随机：两种取值可能，但归一结果都合法。
-    match &spec.kind {
-        PickerKind::SaveFiles { default_names } => {
-            assert!(
-                default_names.is_empty() || default_names == &["a.txt".to_string()],
-                "非预期归一结果：{default_names:?}"
-            );
-        }
-        other => panic!("kind 被 current_names 改写：{other:?}"),
-    }
 }
 
 #[test]

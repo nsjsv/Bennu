@@ -25,8 +25,12 @@ const EXISTING_ENDPOINT_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DaemonInvocation {
     Serve,
+    /// unit 的 `ExecCondition`：索引开着退出 0，关着退出 1（systemd 跳过这次启动，不算失败）。
+    CheckEnabled,
     ShutdownExisting,
-    CheckExisting { expected_main_pid: NonZeroU32 },
+    CheckExisting {
+        expected_main_pid: NonZeroU32,
+    },
 }
 
 impl DaemonInvocation {
@@ -34,6 +38,7 @@ impl DaemonInvocation {
         let mut arguments = arguments.into_iter();
         let invocation = match arguments.next() {
             None => Self::Serve,
+            Some(argument) if argument == "--check-enabled" => Self::CheckEnabled,
             Some(argument) if argument == "--shutdown-existing" => Self::ShutdownExisting,
             Some(argument) if argument == "--check-existing" => {
                 let expected_main_pid = arguments
@@ -97,15 +102,31 @@ fn limit_allocator_arenas() {
 fn limit_allocator_arenas() {}
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime_identity = SearchRuntimeIdentity::from_environment()?;
-    let socket_path = runtime_identity.socket_path();
+    let socket_path = || -> Result<PathBuf, Box<dyn std::error::Error>> {
+        Ok(SearchRuntimeIdentity::from_environment()?.socket_path())
+    };
     match DaemonInvocation::parse(std::env::args_os().skip(1))? {
-        DaemonInvocation::Serve => serve(socket_path).await,
-        DaemonInvocation::ShutdownExisting => shutdown_existing(&socket_path).await,
+        DaemonInvocation::CheckEnabled => exit_with_index_switch(),
+        DaemonInvocation::Serve => serve(socket_path()?).await,
+        DaemonInvocation::ShutdownExisting => shutdown_existing(&socket_path()?).await,
         DaemonInvocation::CheckExisting { expected_main_pid } => {
-            check_existing_with_timeout(&socket_path, expected_main_pid).await
+            check_existing_with_timeout(&socket_path()?, expected_main_pid).await
         }
     }
+}
+
+/// unit 的 `ExecCondition`。在身份、套接字之前判断，关着时什么都不碰；systemd 只把退出码 1–254 当
+/// 「跳过」，这里不走会出错的路（出错退出的 1 也会被当成关着）。
+fn exit_with_index_switch() -> ! {
+    let enabled = file_search::search_index_enabled_in(&file_core::app_dirs::app_config_file());
+    if !enabled {
+        tracing::info!(
+            target: "file_search::daemon",
+            event = "search_index_turned_off",
+            "the search index is turned off in Bennu's settings; not starting"
+        );
+    }
+    std::process::exit(if enabled { 0 } else { 1 });
 }
 
 async fn check_existing_with_timeout(
@@ -368,6 +389,14 @@ mod tests {
         assert_eq!(
             DaemonInvocation::parse([]).unwrap(),
             DaemonInvocation::Serve
+        );
+    }
+
+    #[test]
+    fn invocation_accepts_check_enabled() {
+        assert_eq!(
+            DaemonInvocation::parse([OsString::from("--check-enabled")]).unwrap(),
+            DaemonInvocation::CheckEnabled
         );
     }
 

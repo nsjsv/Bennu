@@ -13,7 +13,8 @@ use super::settings_recovery::{ResetSettings, SettingsRecovery, SettingsSource};
 use super::{default_user_config, RenderingGpuPreference, UserConfig};
 
 const RENDERING_BACKEND_KEY: &str = "rendering_backend";
-const SEARCH_INDEX_ENABLED_KEY: &str = "search_index_enabled";
+/// 服务启动前也读这一项（`file_search::search_index_enabled_in`），键名只在那边定义。
+const SEARCH_INDEX_ENABLED_KEY: &str = file_search::SEARCH_INDEX_ENABLED_KEY;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppConfig {

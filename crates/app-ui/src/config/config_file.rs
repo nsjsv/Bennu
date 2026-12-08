@@ -7,8 +7,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::CONFIG_FILE_NAME;
-
 pub(super) enum ConfigFileContent {
     Missing,
     Parsed {
@@ -22,7 +20,7 @@ pub(super) enum ConfigFileContent {
 }
 
 pub(super) fn config_file_path() -> PathBuf {
-    file_core::app_dirs::app_config_dir().join(CONFIG_FILE_NAME)
+    file_core::app_dirs::app_config_file()
 }
 
 pub(super) fn read_config_file(path: &Path) -> io::Result<ConfigFileContent> {

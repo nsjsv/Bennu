@@ -8,6 +8,9 @@ ConditionControlGroupController=cpu
 [Service]
 Type=notify
 SyslogIdentifier=bennu-search
+# 索引在 Bennu 的设置里关掉了就不起（退出 1 = 跳过，不算失败）：开了自启的人，下次登录也不会背着
+# 关掉的开关重新索引整个主目录。
+ExecCondition=/usr/lib/bennu/bennu-searchd --check-enabled
 ExecStartPre=/usr/lib/bennu/bennu-searchd --shutdown-existing
 ExecStart=/usr/lib/bennu/bennu-searchd
 

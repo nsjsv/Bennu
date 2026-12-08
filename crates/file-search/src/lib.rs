@@ -14,6 +14,7 @@ pub mod filter_semantics;
 pub mod find_query;
 mod hit_entry;
 mod index_files;
+mod index_switch;
 pub use file_core::mime;
 pub mod model;
 pub mod path_encoding;
@@ -33,6 +34,9 @@ pub use fallback::{
 };
 pub use index_files::{
     existing_search_index_files, remove_search_index, search_index_database_in, search_index_files,
+};
+pub use index_switch::{
+    search_index_enabled_in, SEARCH_INDEX_ENABLED_BY_DEFAULT, SEARCH_INDEX_ENABLED_KEY,
 };
 pub use model::{
     daemon_build_id, normalize_extension_tokens, normalize_size_range, ExtractorCapability,

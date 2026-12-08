@@ -14,11 +14,11 @@ impl FileBrowser {
             return Task::none();
         };
         self.user_config.search_index_enabled = true;
-        Task::batch([
-            self.persist_app_config_command(),
-            // 位置设置要问服务，等它起来再读。
-            ensure_search_service_command(start).chain(search_path_configuration_command()),
-        ])
+        // 先存开关再拉服务：服务的 unit 启动前看配置文件里的开关（`ExecCondition`），还写着关时
+        // 它跳过这次启动。位置设置要问服务，等它起来再读。
+        self.persist_app_config_command()
+            .chain(ensure_search_service_command(start))
+            .chain(search_path_configuration_command())
     }
 
     pub(super) fn cancel_search_index_turn_off(&mut self) -> Task<Message> {

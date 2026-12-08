@@ -51,6 +51,13 @@ pub fn app_config_dir() -> PathBuf {
     user_config_dir().join(DATA_DIR_NAME)
 }
 
+/// 主程序的配置文件。搜索服务启动前也读它（索引总开关）。
+pub fn app_config_file() -> PathBuf {
+    app_config_dir().join(APP_CONFIG_FILE_NAME)
+}
+
+pub const APP_CONFIG_FILE_NAME: &str = "config.toml";
+
 pub fn app_cache_dir() -> PathBuf {
     user_cache_dir().join(DATA_DIR_NAME)
 }

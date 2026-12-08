@@ -42,10 +42,10 @@ mod settings_recovery_tests;
 mod stored_preferences;
 mod unrecognized_settings;
 pub(crate) use stored_preferences::{
-    StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts,
-    StoredDockGroup, StoredFavoriteTransferDevice, StoredInfoPanel, StoredRightDock, StoredLastSearchScope, StoredListViewColumn,
-    StoredShortcutOverride, StoredToolbarIcon, StoredToolbarIconSource, StoredToolbars,
-    StoredUserPreferences, StoredWindowControlPlacement,
+    StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts, StoredDockGroup,
+    StoredFavoriteTransferDevice, StoredInfoPanel, StoredLastSearchScope, StoredListViewColumn,
+    StoredRightDock, StoredShortcutOverride, StoredToolbarIcon, StoredToolbarIconSource,
+    StoredToolbars, StoredUserPreferences, StoredWindowControlPlacement,
     COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN, COLUMN_WIDTH_ADJUST_MODE_UNIFORM,
     LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING, LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
 };
@@ -56,7 +56,7 @@ pub(crate) use user_config_loading::{
 mod user_preferences;
 pub(crate) use user_preferences::{save_user_preferences, stored_change, UserPreferences};
 
-pub(super) const CONFIG_FILE_NAME: &str = "config.toml";
+pub(super) const CONFIG_FILE_NAME: &str = file_core::app_dirs::APP_CONFIG_FILE_NAME;
 const MATUGEN_THEME_FILE_NAME: &str = "matugen.toml";
 const STATE_DATABASE_FILE_NAME: &str = "state.sqlite";
 
@@ -493,7 +493,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         monospace_font: String::new(),
         interface_text_size: bennu_theme::typography::DEFAULT_TEXT_SIZE,
         rendering_gpu_preference: DEFAULT_RENDERING_GPU_PREFERENCE,
-        search_index_enabled: true,
+        search_index_enabled: file_search::SEARCH_INDEX_ENABLED_BY_DEFAULT,
         search_history: SearchHistory::default(),
         super_box_history: Default::default(),
         super_box_mode: crate::super_box::BoxMode::Search,
@@ -560,7 +560,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         monospace_font: String::new(),
         interface_text_size: bennu_theme::typography::DEFAULT_TEXT_SIZE,
         rendering_gpu_preference: DEFAULT_RENDERING_GPU_PREFERENCE,
-        search_index_enabled: true,
+        search_index_enabled: file_search::SEARCH_INDEX_ENABLED_BY_DEFAULT,
         search_history: SearchHistory::default(),
         super_box_history: Default::default(),
         super_box_mode: crate::super_box::BoxMode::Search,

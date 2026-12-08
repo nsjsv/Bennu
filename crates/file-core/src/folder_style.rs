@@ -3,7 +3,10 @@
 //! ext4 一个文件的扩展属性一共只有约 4 KiB，存图片本身只能存很小的。
 
 use std::ffi::OsStr;
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -35,8 +38,18 @@ pub struct FolderCover {
 }
 
 impl FolderCover {
+    /// 阻塞。样式里的封面图在就用它，不在再看文件夹自己的 `.directory` 指的图：从别的文件管理器
+    /// 搬过来的文件夹不用重设，在这里另设的盖过它。
+    pub(crate) fn find(folder: &Path, style: &FolderStyle) -> Option<Self> {
+        style.cover.as_deref().and_then(Self::look_at).or_else(|| {
+            directory_file_icon(folder)
+                .as_deref()
+                .and_then(Self::look_at)
+        })
+    }
+
     /// 阻塞：一次 `stat`。不是普通文件（删了、移走了、换成了目录）就没有：显示默认图标。
-    pub(crate) fn look_at(path: &Path) -> Option<Self> {
+    fn look_at(path: &Path) -> Option<Self> {
         let metadata = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
         Some(Self {
             path: path.to_path_buf(),
@@ -146,6 +159,55 @@ impl FolderStyle {
         }
         style
     }
+}
+
+/// 别人手写的、文件管理器写的都只有几行；多出来的不读，免得一个大文件拖慢一屏。
+const DIRECTORY_FILE_READ_LIMIT: u64 = 64 * 1024;
+
+/// 文件夹里 `.directory`（Desktop Entry 格式）`[Desktop Entry]` 组 `Icon=` 指的图片：绝对路径照用，
+/// `./` 开头的相对这个文件夹。别的写法（裸名字、`../` 开头）是图标主题里的名字，文件夹图标是自带的
+/// 一套，不认。值不反转义：图片路径里难得有反斜杠，有就是找不到图、回到默认图标。阻塞：一次 `open`，
+/// 绝大多数文件夹没有这个文件。
+fn directory_file_icon(folder: &Path) -> Option<PathBuf> {
+    // 不阻塞地打开、只读普通文件：别人的文件夹里 `.directory` 可以是管道，照常打开会一直等有人写，
+    // 这一屏剩下的条目都读不到；也可以指向终端，不能让它成了本进程的控制终端。
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(folder.join(".directory"))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = Vec::new();
+    file.take(DIRECTORY_FILE_READ_LIMIT)
+        .read_to_end(&mut text)
+        .ok()?;
+    let icon = desktop_entry_icon(&text)?;
+    if icon.starts_with(b"/") {
+        Some(PathBuf::from(OsStr::from_bytes(icon)))
+    } else {
+        icon.strip_prefix(b"./")
+            .map(|relative| folder.join(OsStr::from_bytes(relative)))
+    }
+}
+
+fn desktop_entry_icon(text: &[u8]) -> Option<&[u8]> {
+    let mut in_desktop_entry = false;
+    for line in text.split(|byte| *byte == b'\n') {
+        let line = line.trim_ascii();
+        if line.starts_with(b"[") {
+            in_desktop_entry = line == b"[Desktop Entry]";
+            continue;
+        }
+        let Some(equals) = line.iter().position(|byte| *byte == b'=') else {
+            continue;
+        };
+        if in_desktop_entry && line[..equals].trim_ascii() == b"Icon" {
+            return Some(line[equals + 1..].trim_ascii());
+        }
+    }
+    None
 }
 
 pub fn read_folder_style(folder: &Path) -> Result<FolderStyle, AttributeAccessError> {

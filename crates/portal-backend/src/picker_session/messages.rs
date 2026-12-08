@@ -224,7 +224,7 @@ pub(crate) enum SessionMessage {
         viewport: ScrollbarViewport,
         motion: ScrollMotion,
     },
-    /// 这些条目的扩展属性读完了（读到了标签或文件夹样式才发）。
+    /// 这些条目的扩展属性读完了（读到了标签、文件夹样式或封面才发）。
     EntryAttributesRead {
         paths: Vec<PathBuf>,
     },

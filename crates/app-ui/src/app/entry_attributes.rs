@@ -1,6 +1,7 @@
 //! 给显示出来的条目读扩展属性：标签（文件名旁的圆点、列表的标签列），文件夹再读样式（颜色、小图标、
 //! 封面）。看得见哪些条目由缩略图调度那三处算（列表、图标、多栏，滚动、加载、展开、改窗口大小后都会
-//! 重算），交到这里记下；update 出口一次发出读取。每屏几十个条目，文件一次 `getxattr`、文件夹两次。
+//! 重算），交到这里记下；update 出口一次发出读取。每屏几十个条目，文件一次 `getxattr`、文件夹两次
+//! （没设封面再看一眼 `.directory`）。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -66,8 +67,8 @@ impl EntryAttributeReads {
 
 impl FileBrowser {
     /// `update` 出口：把不在滚动的位置上记下的条目一次读完。读到的写进条目自己的记录，指向它的
-    /// 句柄都看得到。大多数条目什么都没有，读完界面上什么都不变：只有读到标签或文件夹样式时才发消息
-    /// 让界面重画。
+    /// 句柄都看得到。大多数条目什么都没有，读完界面上什么都不变：只有读到标签、文件夹样式或封面时
+    /// 才发消息让界面重画。
     pub(super) fn start_entry_attribute_reads(&mut self) -> Task<Message> {
         let thumbnails = &self.thumbnail_cache;
         let entries = self
@@ -77,15 +78,9 @@ impl FileBrowser {
             return Task::none();
         }
         Task::future(async move {
-            tokio::task::spawn_blocking(move || {
-                file_core::read_entry_attributes(&entries);
-                entries.iter().any(|entry| {
-                    entry.tags().is_some_and(|tags| !tags.is_empty())
-                        || entry.folder_style().is_some_and(|style| !style.is_default())
-                })
-            })
-            .await
-            .unwrap_or(false)
+            tokio::task::spawn_blocking(move || file_core::read_entry_attributes(&entries))
+                .await
+                .unwrap_or(false)
         })
         .then(|found| {
             if found {

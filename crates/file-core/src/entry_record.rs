@@ -38,7 +38,7 @@ pub(crate) struct EntryAttributes {
     tags: Vec<Tag>,
     /// 只有文件夹有。
     folder_style: FolderStyle,
-    /// 样式里的封面图读样式时顺带看过：还在才有。
+    /// 读样式时顺带找过（样式里的，再是 `.directory` 里的）：图还在才有。
     folder_cover: Option<FolderCover>,
 }
 
@@ -204,21 +204,27 @@ impl EntryRecord {
         self.attributes.get()?.as_deref()?.folder_cover.as_ref()
     }
 
-    /// 没读过就读一次（文件读标签，文件夹再读样式、看一眼封面图）；别的线程正读着就等它。阻塞。
-    pub(crate) fn read_attributes(&self) {
-        self.attributes.get_or_init(|| {
-            let folder_style = if self.kind == FileKind::Directory {
-                crate::folder_style::read_folder_style(&self.path).unwrap_or_default()
-            } else {
-                FolderStyle::default()
-            };
-            EntryAttributes {
-                tags: crate::tags::read_tags(&self.path).unwrap_or_default(),
-                folder_cover: folder_style.cover.as_deref().and_then(FolderCover::look_at),
-                folder_style,
-            }
-            .boxed()
-        });
+    /// 没读过就读一次（文件读标签，文件夹再读样式、找封面图）；别的线程正读着就等它。阻塞。
+    /// 读到了什么（标签、样式、封面）为真：大多数条目什么都没有，读完界面不用重画。
+    pub(crate) fn read_attributes(&self) -> bool {
+        self.attributes
+            .get_or_init(|| {
+                let (folder_style, folder_cover) = if self.kind == FileKind::Directory {
+                    let style =
+                        crate::folder_style::read_folder_style(&self.path).unwrap_or_default();
+                    let cover = FolderCover::find(&self.path, &style);
+                    (style, cover)
+                } else {
+                    (FolderStyle::default(), None)
+                };
+                EntryAttributes {
+                    tags: crate::tags::read_tags(&self.path).unwrap_or_default(),
+                    folder_style,
+                    folder_cover,
+                }
+                .boxed()
+            })
+            .is_some()
     }
 
     pub(crate) fn path(&self) -> &Path {

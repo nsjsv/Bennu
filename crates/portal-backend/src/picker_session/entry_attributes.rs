@@ -38,14 +38,3 @@ impl EntryAttributeReads {
         }
     }
 }
-
-/// 阻塞：文件一次 `getxattr`、文件夹两次。读到标签或文件夹样式才值得重画。
-pub(crate) fn read_attributes(entries: &[DirectoryEntry]) -> bool {
-    file_core::read_entry_attributes(entries);
-    entries.iter().any(|entry| {
-        entry.tags().is_some_and(|tags| !tags.is_empty())
-            || entry
-                .folder_style()
-                .is_some_and(|style| !style.is_default())
-    })
-}

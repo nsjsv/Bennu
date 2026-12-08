@@ -263,7 +263,7 @@ mod entries {
 
     use super::*;
     use crate::directory_metadata::DiscoveredDirectoryEntry;
-    use crate::entry::{read_entry_attributes, FileKind};
+    use crate::entry::{read_entry_attributes, DirectoryEntry, FileKind};
 
     fn discovered(path: &Path) -> DiscoveredDirectoryEntry {
         DiscoveredDirectoryEntry::new(
@@ -330,6 +330,108 @@ mod entries {
         assert_eq!((cover.path.as_path(), cover.len), (picture.as_path(), 9));
         assert_eq!(folders[1].folder_cover(), None);
         assert_eq!(folders[1].folder_style().unwrap().cover.as_deref(), Some(picture.as_path()));
+    }
+
+    fn folder_with_directory_file(
+        parent: &Path,
+        name: &str,
+        directory_file: &str,
+    ) -> DirectoryEntry {
+        let path = parent.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join(".directory"), directory_file).unwrap();
+        fs::write(path.join("pic.png"), b"png bytes").unwrap();
+        discovered_folder(&path).display_entry()
+    }
+
+    /// `.directory` 里写的图片当封面：绝对路径、`./` 开头的相对路径；图标主题名、`../`、别的组里的
+    /// `Icon=`、图不在的都不算。只有这样的封面也算读到了东西（要重画、排缩略图）。
+    #[test]
+    fn a_directory_file_picture_is_the_cover_of_a_folder_without_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let elsewhere = directory.path().join("elsewhere.png");
+        fs::write(&elsewhere, b"png").unwrap();
+        let absolute = folder_with_directory_file(
+            directory.path(),
+            "absolute",
+            &format!("[Desktop Entry]\nIcon = {}\n", elsewhere.display()),
+        );
+        let relative = folder_with_directory_file(
+            directory.path(),
+            "relative",
+            "[Dolphin]\nViewMode=1\r\n\r\n[Desktop Entry]\r\nType=Directory\r\nIcon=./pic.png\r\n",
+        );
+        let not_pictures = [
+            ("themed", "[Desktop Entry]\nIcon=folder-music\n"),
+            ("parent", "[Desktop Entry]\nIcon=../absolute/pic.png\n"),
+            (
+                "other_group",
+                "[Settings]\nIcon=./pic.png\n[Desktop Entry]\nType=Directory\n",
+            ),
+            ("missing", "[Desktop Entry]\nIcon=./gone.png\n"),
+        ]
+        .map(|(name, text)| folder_with_directory_file(directory.path(), name, text));
+
+        assert!(read_entry_attributes(&[absolute.clone(), relative.clone()]));
+        assert!(!read_entry_attributes(&not_pictures));
+
+        assert_eq!(absolute.folder_cover().unwrap().path, elsewhere);
+        assert_eq!(
+            relative.folder_cover().unwrap().path,
+            relative.path().join("pic.png")
+        );
+        assert!(relative.folder_style().unwrap().is_default());
+        for folder in &not_pictures {
+            assert_eq!(folder.folder_cover(), None, "{}", folder.path().display());
+        }
+    }
+
+    /// 别人文件夹里的 `.directory` 是个管道：不能等它有人写，当没有。
+    #[test]
+    fn a_directory_file_that_is_a_pipe_is_not_waited_on() {
+        let directory = tempfile::tempdir().unwrap();
+        let fifo = directory.path().join(".directory");
+        let fifo = std::ffi::CString::new(fifo.into_os_string().into_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+        let folder = discovered_folder(directory.path()).display_entry();
+
+        assert!(!read_entry_attributes(std::slice::from_ref(&folder)));
+        assert_eq!(folder.folder_cover(), None);
+    }
+
+    /// 这里设的封面盖过 `.directory` 的；它的图没了才轮到 `.directory` 的。
+    #[test]
+    fn our_cover_wins_over_the_directory_file_while_its_picture_is_there() {
+        let directory = tempfile::tempdir().unwrap();
+        let ours = directory.path().join("ours.png");
+        fs::write(&ours, b"png").unwrap();
+        let mut value = b"cover\0".to_vec();
+        value.extend_from_slice(ours.as_os_str().as_encoded_bytes());
+        value.push(0);
+        let folders = ["kept", "lost"].map(|name| {
+            let folder = folder_with_directory_file(
+                directory.path(),
+                name,
+                "[Desktop Entry]\nIcon=./pic.png\n",
+            );
+            xattr::set(
+                folder.path(),
+                crate::folder_style::FOLDER_STYLE_ATTRIBUTE,
+                &value,
+            )
+            .unwrap();
+            folder
+        });
+
+        read_entry_attributes(&folders[..1]);
+        fs::remove_file(&ours).unwrap();
+        read_entry_attributes(&folders[1..]);
+
+        assert_eq!(folders[0].folder_cover().unwrap().path, ours);
+        assert_eq!(
+            folders[1].folder_cover().unwrap().path,
+            folders[1].path().join("pic.png")
+        );
     }
 
     /// 换上已知标签时，还没读过的文件夹不能被当成「没有样式」：整个留着，显示时再读。

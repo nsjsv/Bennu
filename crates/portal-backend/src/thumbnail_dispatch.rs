@@ -57,7 +57,7 @@ pub(crate) fn spawn_thumbnail_tasks(
         .collect()
 }
 
-/// 看得见的条目读扩展属性（阻塞读放到阻塞线程）；读到了标签或文件夹样式才回信重画。
+/// 看得见的条目读扩展属性（阻塞读放到阻塞线程）；读到了标签、文件夹样式或封面才回信重画。
 fn attribute_read_task(
     window_id: window::Id,
     entries: Vec<file_core::DirectoryEntry>,
@@ -71,11 +71,10 @@ fn attribute_read_task(
                 .iter()
                 .map(|entry| entry.path().to_path_buf())
                 .collect();
-            let found = tokio::task::spawn_blocking(move || {
-                crate::picker_session::entry_attributes::read_attributes(&entries)
-            })
-            .await
-            .unwrap_or(false);
+            let found =
+                tokio::task::spawn_blocking(move || file_core::read_entry_attributes(&entries))
+                    .await
+                    .unwrap_or(false);
             (found, paths)
         })
         .then(move |(found, paths)| {

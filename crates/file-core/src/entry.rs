@@ -388,10 +388,13 @@ impl fmt::Debug for DirectoryEntry {
     }
 }
 
-/// 给还没读过的条目读扩展属性（标签，文件夹再读样式），写进各自的记录（指向同一记录的句柄都看得到）。
-/// 阻塞：文件一次 `getxattr`、文件夹两次，调用方放到阻塞线程里。只该拿显示出来的条目来读。
-pub fn read_entry_attributes(entries: &[DirectoryEntry]) {
+/// 给还没读过的条目读扩展属性（标签，文件夹再读样式、找封面图），写进各自的记录（指向同一记录的
+/// 句柄都看得到）。阻塞：文件一次 `getxattr`，文件夹两次再加一次 `open`（没设封面时看
+/// `.directory`），调用方放到阻塞线程里。只该拿显示出来的条目来读。有一条读到了什么为真：值得重画。
+pub fn read_entry_attributes(entries: &[DirectoryEntry]) -> bool {
+    let mut found = false;
     for entry in entries {
-        entry.record.read_attributes();
+        found |= entry.record.read_attributes();
     }
+    found
 }

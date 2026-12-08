@@ -10,7 +10,7 @@ use desktop_linux::{
 use file_core::{entry_name_candidates, EntryNameKind, FileOperationControls};
 
 use super::administrator_transfer::{delete_tree, scan_tree};
-use super::send_file_operation_progress;
+use super::{send_file_operation_progress, ItemCountReporter};
 use crate::{
     new_directory_name, AdministratorChange, FileOperationCompletion, FileOperationEventSender,
     FileOperationOutcome, FileOperationProgressUpdate, RenameRejection,
@@ -48,6 +48,7 @@ pub(super) async fn run_administrator_change(
         AdministratorChange::Rename { path, new_name } => rename(path, new_name).await,
         AdministratorChange::Delete { paths } => {
             let total = paths.len();
+            let mut progress = ItemCountReporter::new(output, task_id);
             for (index, path) in paths.into_iter().enumerate() {
                 if let Err(error) = controls.wait_until_running().await {
                     return FileOperationCompletion::from_result(Err(error.to_string()));
@@ -59,15 +60,7 @@ pub(super) async fn run_administrator_change(
                 if let Err(error) = deleted {
                     return failed(error);
                 }
-                send_file_operation_progress(
-                    output,
-                    task_id,
-                    FileOperationProgressUpdate::IndeterminateItems {
-                        completed: index + 1,
-                        total,
-                    },
-                )
-                .await;
+                progress.finished(index + 1, total).await;
             }
             FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory)
         }

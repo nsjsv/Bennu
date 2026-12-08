@@ -10,10 +10,8 @@ use std::time::Duration;
 use file_core::{FileError, FileOperationControls, FileOperationRunState};
 use tokio::process::Command;
 
-use crate::{
-    CommandInvocation, FileOperationEvent, FileOperationEventSender, FileOperationOutcome,
-    FileOperationProgressUpdate,
-};
+use super::ItemCountReporter;
+use crate::{CommandInvocation, FileOperationEventSender, FileOperationOutcome};
 
 /// 失败说明里保留的输出末尾。
 const OUTPUT_TAIL_BYTES: usize = 4 * 1024;
@@ -29,19 +27,12 @@ pub(super) async fn run_queued_commands(
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
     let total = invocations.len();
+    let mut progress = ItemCountReporter::new(output, task_id);
     for (index, invocation) in invocations.iter().enumerate() {
         run_command(invocation, &mut controls)
             .await
             .map_err(|failure| failure.to_string())?;
-        let _ = output
-            .send(FileOperationEvent::Progressed {
-                task_id,
-                update: FileOperationProgressUpdate::IndeterminateItems {
-                    completed: index + 1,
-                    total,
-                },
-            })
-            .await;
+        progress.finished(index + 1, total).await;
     }
     Ok(FileOperationOutcome::NoHistory)
 }

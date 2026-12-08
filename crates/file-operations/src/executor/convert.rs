@@ -3,9 +3,8 @@ use std::path::Path;
 use bennu_localization::UiLanguage;
 use file_core::{convert_file_with_controls, ConversionRequest, FileError, FileOperationControls};
 
-use crate::{
-    FileOperationEvent, FileOperationEventSender, FileOperationOutcome, FileOperationProgressUpdate,
-};
+use super::ItemCountReporter;
+use crate::{FileOperationEventSender, FileOperationOutcome};
 
 pub(super) async fn run_queued_convert(
     requests: Vec<ConversionRequest>,
@@ -19,6 +18,7 @@ pub(super) async fn run_queued_convert(
         .map_err(|error| error.to_string())?;
 
     let total_items = requests.len();
+    let mut progress = ItemCountReporter::new(output, task_id);
     let mut failures = Vec::new();
     let mut outputs = Vec::new();
     for (index, request) in requests.into_iter().enumerate() {
@@ -33,7 +33,7 @@ pub(super) async fn run_queued_convert(
                 bennu_localization::current_language(),
             )),
         }
-        send_convert_progress(output, task_id, index + 1, total_items).await;
+        progress.finished(index + 1, total_items).await;
     }
 
     // 一个都没成功按失败处理;部分失败保持成功 + warning 清单。
@@ -61,20 +61,6 @@ fn source_display(path: &Path) -> String {
         .and_then(|name| name.to_str())
         .map(str::to_owned)
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
-async fn send_convert_progress(
-    output: &FileOperationEventSender,
-    task_id: u64,
-    completed: usize,
-    total: usize,
-) {
-    let _ = output
-        .send(FileOperationEvent::Progressed {
-            task_id,
-            update: FileOperationProgressUpdate::IndeterminateItems { completed, total },
-        })
-        .await;
 }
 
 #[cfg(test)]

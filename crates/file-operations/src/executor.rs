@@ -406,6 +406,7 @@ async fn run_queued_trash(
 ) -> FileOperationCompletion {
     let total = paths.len();
     let mut entries = Vec::new();
+    let mut progress = ItemCountReporter::new(output, task_id);
     let mut untrashable = Vec::new();
     for (index, path) in paths.into_iter().enumerate() {
         let trashed = match controls.wait_until_running().await {
@@ -435,15 +436,7 @@ async fn run_queued_trash(
                 }
             }
         }
-        send_file_operation_progress(
-            output,
-            task_id,
-            FileOperationProgressUpdate::IndeterminateItems {
-                completed: index + 1,
-                total,
-            },
-        )
-        .await;
+        progress.finished(index + 1, total).await;
     }
 
     FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
@@ -460,6 +453,7 @@ async fn run_queued_restore(
 ) -> Result<FileOperationOutcome, String> {
     let total = entries.len();
     let mut restored_paths = Vec::with_capacity(total);
+    let mut progress = ItemCountReporter::new(output, task_id);
     let batch = TrashVerificationBatch::new();
     for (index, entry) in entries.iter().cloned().enumerate() {
         controls
@@ -471,15 +465,7 @@ async fn run_queued_restore(
             .await
             .map_err(|error| error.to_string())?;
         restored_paths.push(restored_path);
-        send_file_operation_progress(
-            output,
-            task_id,
-            FileOperationProgressUpdate::IndeterminateItems {
-                completed: index + 1,
-                total,
-            },
-        )
-        .await;
+        progress.finished(index + 1, total).await;
     }
     Ok(FileOperationOutcome::Restore {
         entries,
@@ -495,6 +481,7 @@ async fn run_queued_delete_trash_entries(
 ) -> Result<FileOperationOutcome, String> {
     let total = entries.len();
     let batch = TrashVerificationBatch::new();
+    let mut progress = ItemCountReporter::new(output, task_id);
     for (index, entry) in entries.into_iter().enumerate() {
         controls
             .wait_until_running()
@@ -504,15 +491,7 @@ async fn run_queued_delete_trash_entries(
             .delete_entry(entry)
             .await
             .map_err(|error| error.to_string())?;
-        send_file_operation_progress(
-            output,
-            task_id,
-            FileOperationProgressUpdate::IndeterminateItems {
-                completed: index + 1,
-                total,
-            },
-        )
-        .await;
+        progress.finished(index + 1, total).await;
     }
     Ok(FileOperationOutcome::NoHistory)
 }
@@ -524,6 +503,7 @@ async fn run_queued_delete_permanently(
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
     let total = paths.len();
+    let mut progress = ItemCountReporter::new(output, task_id);
     for (index, path) in paths.into_iter().enumerate() {
         controls
             .wait_until_running()
@@ -532,15 +512,7 @@ async fn run_queued_delete_permanently(
         delete_path_permanently(path)
             .await
             .map_err(|error| error.to_string())?;
-        send_file_operation_progress(
-            output,
-            task_id,
-            FileOperationProgressUpdate::IndeterminateItems {
-                completed: index + 1,
-                total,
-            },
-        )
-        .await;
+        progress.finished(index + 1, total).await;
     }
     Ok(FileOperationOutcome::NoHistory)
 }
@@ -581,6 +553,8 @@ mod transfers;
 
 #[cfg(test)]
 mod archive_progress_tests;
+#[cfg(test)]
+mod item_count_tests;
 
-use progress_events::{send_archive_progress, send_file_operation_progress};
+use progress_events::{send_archive_progress, send_file_operation_progress, ItemCountReporter};
 use transfers::run_queued_transfers;

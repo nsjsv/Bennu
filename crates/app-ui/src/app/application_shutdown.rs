@@ -85,6 +85,8 @@ impl FileBrowser {
         self.cancel_work_for_application_shutdown();
         self.pending_user_preferences_save = None;
         self.pending_browser_session_save = false;
+        // 拖放线程借着主窗口的面和连接：先等它退完，再关主窗口。
+        self.wayland_dnd = None;
         let mut close_commands = Vec::new();
         let mut pending_window_ids = HashSet::new();
         // 每种辅助窗口都走自己的关闭收尾（如传输窗口取消二维码会话），不只丢掉 id。

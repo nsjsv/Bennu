@@ -22,7 +22,6 @@ pub use target_session::WaylandFileDropTargetSessionId;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::data_device_manager::{
@@ -47,7 +46,7 @@ use wayland_client::{Connection, Proxy, QueueHandle};
 
 use self::drag_icon::{WaylandDragIconSurface, INITIAL_DRAG_ICON_POOL_BYTES};
 use crate::file_clipboard::{FileClipboardPayloadError, URI_LIST_MIME};
-use crate::file_dnd_runtime::{file_dnd_runtime, FileDndRuntime};
+use crate::file_dnd_runtime::{spawn_file_dnd_thread, FileDndRuntime};
 
 const FILE_DRAG_SOURCE_MIME_TYPES: &[&str] = &[
     INTERNAL_FILE_DRAG_MIME,
@@ -179,22 +178,18 @@ pub fn spawn_wayland_file_dnd(
     acceptance: DropAcceptance,
     event_sender: UnboundedSender<WaylandDndEvent>,
 ) -> Result<FileDndRuntime, WaylandDndError> {
-    let (runtime, shutdown) = file_dnd_runtime();
-    thread::Builder::new()
-        .name("wayland-file-dnd".to_owned())
-        .spawn(move || {
-            if let Err(error) = run_wayland_file_dnd(
-                window_handle,
-                controller,
-                acceptance,
-                event_sender.clone(),
-                shutdown,
-            ) {
-                let _ = event_sender.send(WaylandDndEvent::RuntimeFailed(error.to_string()));
-            }
-        })
-        .map_err(|source| WaylandDndError::ThreadSpawn { source })?;
-    Ok(runtime)
+    spawn_file_dnd_thread("wayland-file-dnd", move |shutdown| {
+        if let Err(error) = run_wayland_file_dnd(
+            window_handle,
+            controller,
+            acceptance,
+            event_sender.clone(),
+            shutdown,
+        ) {
+            let _ = event_sender.send(WaylandDndEvent::RuntimeFailed(error.to_string()));
+        }
+    })
+    .map_err(|source| WaylandDndError::ThreadSpawn { source })
 }
 
 struct WaylandFileDnd {

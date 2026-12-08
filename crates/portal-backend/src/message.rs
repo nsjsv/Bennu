@@ -31,13 +31,10 @@ pub(crate) enum Message {
         window: window::Id,
         native: Option<desktop_linux::foreign_parent::NativeWindow>,
     },
-    /// 挂到调用方窗口下面了（或挂不上的原因）。
-    ParentAttached {
-        window: window::Id,
-        link: Result<Arc<desktop_linux::foreign_parent::ForeignParentLink>, String>,
-    },
     /// ffmpeg 编码器探测完了：发给每个选择窗（能转换的格式可能多了）。
     ConversionEncodersProbed(file_core::ConversionEncoderAvailability),
+    /// 窗口管理器要关选择窗（关闭快捷键、任务栏）：先放掉借着窗口的东西再关，见 `native_window`。
+    WindowCloseRequested(window::Id),
     WindowClosed(window::Id),
     KeyPressed {
         window: window::Id,

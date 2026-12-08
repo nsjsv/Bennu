@@ -145,10 +145,6 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
         Message::NativeWindowLoaded { window, native } => {
             native_window::native_window_loaded(daemon, window, native)
         }
-        Message::ParentAttached { window, link } => {
-            native_window::parent_attached(daemon, window, link);
-            Task::none()
-        }
         Message::ConversionEncodersProbed(encoders) => {
             let ready = daemon
                 .windows
@@ -163,6 +159,7 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             daemon.conversion_encoders = EncoderProbe::Ready(encoders);
             Task::batch(ready)
         }
+        Message::WindowCloseRequested(window_id) => native_window::close_window(daemon, window_id),
         Message::WindowClosed(window_id) => {
             // 先关会话（要记下窗口大小），再忘掉窗口框的簿记。
             close_picker_window(daemon, window_id);

@@ -58,7 +58,8 @@ pub(super) fn main_window_settings() -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(MAIN_WINDOW_INITIAL_WIDTH, MAIN_WINDOW_INITIAL_HEIGHT),
         decorations: false,
-        exit_on_close_request: true,
+        // 关闭请求交给退出流程：拖放线程借着这个窗口，要先停下它才能关，不能让 winit 直接关。
+        exit_on_close_request: false,
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = MAIN_WINDOW_APP_ID.to_owned();

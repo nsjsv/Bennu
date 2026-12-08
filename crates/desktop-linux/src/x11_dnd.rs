@@ -9,11 +9,10 @@ mod tests;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::thread;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::file_dnd_runtime::{file_dnd_runtime, FileDndRuntime};
+use crate::file_dnd_runtime::{spawn_file_dnd_thread, FileDndRuntime};
 pub use runtime::X11DndError;
 
 static NEXT_TARGET_SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -128,20 +127,16 @@ pub fn spawn_x11_file_dnd(
     acceptance: crate::DropAcceptance,
     event_sender: UnboundedSender<X11DndEvent>,
 ) -> Result<FileDndRuntime, X11DndError> {
-    let (runtime, shutdown) = file_dnd_runtime();
-    thread::Builder::new()
-        .name("x11-file-dnd".to_owned())
-        .spawn(move || {
-            if let Err(error) = runtime::run_x11_file_dnd(
-                window_handle,
-                controller,
-                acceptance,
-                event_sender.clone(),
-                shutdown,
-            ) {
-                let _ = event_sender.send(X11DndEvent::RuntimeFailed(error.to_string()));
-            }
-        })
-        .map_err(|source| X11DndError::ThreadSpawn { source })?;
-    Ok(runtime)
+    spawn_file_dnd_thread("x11-file-dnd", move |shutdown| {
+        if let Err(error) = runtime::run_x11_file_dnd(
+            window_handle,
+            controller,
+            acceptance,
+            event_sender.clone(),
+            shutdown,
+        ) {
+            let _ = event_sender.send(X11DndEvent::RuntimeFailed(error.to_string()));
+        }
+    })
+    .map_err(|source| X11DndError::ThreadSpawn { source })
 }

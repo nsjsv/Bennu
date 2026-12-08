@@ -32,6 +32,32 @@ fn pointer_moves_become_messages_only_while_something_follows_them() {
         PointerFollow::Still
     ));
 }
+/// 拖放线程借着选择窗：关窗管理器的关闭请求和顶栏的关闭按钮都先放掉它（等线程退完），关窗命令
+/// 在 update 返回后才执行。
+#[test]
+fn closing_a_chooser_window_lets_go_of_its_drag_and_drop_first() {
+    let mut daemon = test_daemon();
+    let requested = window::Id::unique();
+    let clicked = window::Id::unique();
+    for window in [requested, clicked] {
+        daemon
+            .natives
+            .insert(window, native_window::NativeWindowState::without_thread());
+    }
+
+    drop(update(
+        &mut daemon,
+        Message::WindowCloseRequested(requested),
+    ));
+    drop(window_frames::handle_window_control(
+        &mut daemon,
+        clicked,
+        bennu_theme::window_controls::WindowControlKind::Close,
+    ));
+
+    assert!(daemon.natives.is_empty());
+}
+
 use crate::subscriptions::active_media_streams;
 use crate::view::session_window_title;
 

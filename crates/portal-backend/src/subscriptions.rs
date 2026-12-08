@@ -22,6 +22,7 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
     let mut subscriptions = vec![
         Subscription::run(bridge_events),
         Subscription::run(system_mode_changes),
+        iced::window::close_requests().map(Message::WindowCloseRequested),
         iced::window::close_events().map(Message::WindowClosed),
         iced::event::listen_with(|event, status, window_id| match event {
             // 键盘事件无差别转发（Captured 也收）：补全面板的 ↑/↓/Tab
@@ -120,8 +121,6 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
             ));
         }
     }
-    // 别的程序拖文件进选择窗。
-    subscriptions.extend(crate::native_window::drop_subscriptions(daemon));
     let media = active_media_streams(&daemon.preview.engine);
     if media.audio_tick {
         subscriptions.push(audio_preview_tick_subscription().map(Message::Preview));

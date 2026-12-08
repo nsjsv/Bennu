@@ -243,8 +243,11 @@ fn a_stopped_drag_and_drop_worker_leaves_nothing_behind_that_still_gets_events()
     server.wait_for("the worker's pointer", |seen| seen.live("wl_pointer") == 1);
 
     drop(runtime);
-    // 线程退出时丢掉它那头的发送端；在这之前它没有可报的事。
-    assert!(worker_events.blocking_recv().is_none());
+    // 句柄 drop 完线程就退完了（它那头的发送端也丢了）：之后关窗不会撞上还在跑的线程。
+    assert!(matches!(
+        worker_events.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+    ));
     // 线程写进共用连接的请求由这头发出去；往返一次，服务端就都处理完了。
     queue.roundtrip(&mut window).unwrap();
 

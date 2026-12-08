@@ -3,10 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use desktop_linux::{
-    DesktopActivationRuntime, WaylandDndController, WaylandDndEvent, WaylandDndWindowHandle,
-    X11DndController, X11DndEvent, X11DndWindowHandle,
-};
+use desktop_linux::{DesktopActivationRuntime, X11DndController, X11DndEvent, X11DndWindowHandle};
 use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
 use iced::futures::SinkExt;
 use iced::Subscription;
@@ -373,19 +370,6 @@ fn network_neighborhood_stream(
         .chain(iced::futures::stream::pending())
 }
 
-pub(super) fn wayland_file_dnd_subscription(
-    window_handle: WaylandDndWindowHandle,
-    controller: Arc<WaylandDndController>,
-) -> Subscription<Message> {
-    Subscription::run_with(
-        WaylandDndSubscriptionState {
-            window_handle,
-            controller,
-        },
-        wayland_file_dnd_stream,
-    )
-}
-
 pub(super) fn x11_file_dnd_subscription(
     window_handle: X11DndWindowHandle,
     controller: Arc<X11DndController>,
@@ -498,71 +482,6 @@ fn matugen_colors_stream(path: &PathBuf) -> impl iced::futures::Stream<Item = Me
 }
 
 #[derive(Debug, Clone)]
-struct WaylandDndSubscriptionState {
-    window_handle: WaylandDndWindowHandle,
-    controller: Arc<WaylandDndController>,
-}
-
-impl PartialEq for WaylandDndSubscriptionState {
-    fn eq(&self, other: &Self) -> bool {
-        self.window_handle == other.window_handle && self.controller.id() == other.controller.id()
-    }
-}
-
-impl Eq for WaylandDndSubscriptionState {}
-
-impl std::hash::Hash for WaylandDndSubscriptionState {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.window_handle.hash(state);
-        self.controller.id().hash(state);
-    }
-}
-
-fn wayland_file_dnd_stream(
-    state: &WaylandDndSubscriptionState,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
-    let state = state.clone();
-    iced::stream::channel(16, async move |mut output| {
-        let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
-        // 句柄活到流结束：订阅撤掉时流被丢弃，句柄随之 drop，拖放线程退出。
-        let _runtime = match desktop_linux::spawn_wayland_file_dnd(
-            state.window_handle,
-            state.controller,
-            desktop_linux::DropAcceptance::FilesAndContent,
-            event_sender,
-        ) {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                let _ = output
-                    .send(Message::WaylandDndRuntimeFailed(error.to_string()))
-                    .await;
-                return;
-            }
-        };
-
-        while let Some(event) = event_receiver.recv().await {
-            let message = match event {
-                WaylandDndEvent::FilesDropped(drop) => Message::WaylandFilesDropped(drop),
-                WaylandDndEvent::FileDropFailed {
-                    target_session_id,
-                    details,
-                } => Message::WaylandFileDropFailed(target_session_id, details),
-                WaylandDndEvent::FileDragSource(event) => {
-                    Message::WaylandFileDragSourceEvent(event)
-                }
-                WaylandDndEvent::FileDropTarget(event) => {
-                    Message::WaylandFileDropTargetEvent(event)
-                }
-                WaylandDndEvent::RuntimeFailed(error) => Message::WaylandDndRuntimeFailed(error),
-            };
-            if output.send(message).await.is_err() {
-                break;
-            }
-        }
-    })
-}
-
-#[derive(Debug, Clone)]
 struct X11DndSubscriptionState {
     window_handle: X11DndWindowHandle,
     controller: Arc<X11DndController>,
@@ -590,7 +509,8 @@ fn x11_file_dnd_stream(
     iced::stream::channel(16, async move |mut output| {
         let runtime_id = state.controller.id();
         let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
-        // 同 Wayland：句柄随流 drop，拖放线程退出。
+        // 句柄随流 drop，拖放线程退出。线程用自己的 X 连接，不借窗口库的，所以跟着订阅走就行；
+        // Wayland 的借着窗口的连接，归窗口的主人拿着（见 `WaylandDndRuntime`）。
         let _runtime = match desktop_linux::spawn_x11_file_dnd(
             state.window_handle,
             state.controller,

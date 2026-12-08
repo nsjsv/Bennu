@@ -1,36 +1,41 @@
 //! 选择窗的原生窗口（Wayland 表面 / X11 窗口）：开窗后拿一次，交给拖放线程（别的程序把文件拖进来）和
 //! 调用方窗口的父子关系（xdg-foreign / `WM_TRANSIENT_FOR`）。窗口库不管这两件事，拿法与主程序拖放同。
-
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+//!
+//! 两样都借着窗口：Wayland 上用的是窗口库的连接和窗口的面，窗口一关就销毁了。所以都在这里办完或
+//! 由这里拿着，关窗先经过 [`close_window`] 把它们放掉（拖放线程等它退完），再关窗口。
 
 use desktop_linux::foreign_parent::{
     attach_to_foreign_parent, ForeignParent, ForeignParentLink, NativeWindow,
 };
 use desktop_linux::{
-    DropAcceptance, DroppedPayload, WaylandDndController, WaylandDndEvent, WaylandDndWindowHandle,
-    X11DndController, X11DndEvent, X11DndWindowHandle,
+    DropAcceptance, DroppedPayload, FileDndRuntime, WaylandDndController, WaylandDndEvent,
+    WaylandDndWindowHandle, X11DndController, X11DndEvent, X11DndWindowHandle,
 };
-use iced::futures::{SinkExt, Stream};
+use iced::futures::{Stream, StreamExt};
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use iced::{window, Subscription, Task};
+use iced::{window, Task};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::picker_session::paste::existing_items;
 use crate::picker_session::SessionMessage;
 use crate::{Message, PickerDaemon};
 
-/// 拖放线程要的控制器（拖出用；选择窗不往外拖，只是拖放线程离不开它）。
-#[derive(Clone)]
-enum DropController {
-    Wayland(Arc<WaylandDndController>),
-    X11(Arc<X11DndController>),
+pub(crate) struct NativeWindowState {
+    /// 收拖进来的文件（起不来时没有，照样能挂父窗口）。
+    _drops: Option<FileDndRuntime>,
+    /// 挂在调用方窗口下面的关系：拿着直到窗口关掉。
+    _parent: Option<ForeignParentLink>,
 }
 
-pub(crate) struct NativeWindowState {
-    native: NativeWindow,
-    drops: DropController,
-    /// 挂在调用方窗口下面的关系：拿着直到窗口关掉。
-    parent: Option<Arc<ForeignParentLink>>,
+impl NativeWindowState {
+    /// 不带线程的拖放句柄：测试只看关窗时它有没有先被放掉。
+    #[cfg(test)]
+    pub(crate) fn without_thread() -> Self {
+        Self {
+            _drops: Some(FileDndRuntime::without_thread()),
+            _parent: None,
+        }
+    }
 }
 
 /// 开窗以后拿原生窗口（窗口建好才拿得到）。
@@ -58,7 +63,8 @@ fn native_window(iced_window: &dyn iced::window::Window) -> Option<NativeWindow>
     }
 }
 
-/// 拿到了：开始收拖放；调用方给了父窗口就挂上去（阻塞的往返放到阻塞线程）。
+/// 拿到了：开始收拖放；调用方给了父窗口就挂上去。挂是一次和显示服务的往返，在这里同步做完：放到
+/// 别的线程去做，窗口可能在它做到一半时关掉，它就用上了已经销毁的面。
 pub(crate) fn native_window_loaded(
     daemon: &mut PickerDaemon,
     window: window::Id,
@@ -68,156 +74,93 @@ pub(crate) fn native_window_loaded(
     let Some(native) = native.filter(|_| daemon.windows.contains_key(&window)) else {
         return Task::none();
     };
-    let drops = match native {
-        NativeWindow::Wayland(_) => DropController::Wayland(WaylandDndController::new()),
-        NativeWindow::X11(_) => DropController::X11(X11DndController::new(1)),
+    let parent = parent.and_then(|parent| match attach_to_foreign_parent(native, &parent) {
+        Ok(link) => Some(link),
+        Err(error) => {
+            tracing::info!(%error, "选择窗没能挂到调用方窗口下面");
+            None
+        }
+    });
+    let (drops, dropped) = match receive_drops(window, native) {
+        Ok((drops, dropped)) => (Some(drops), dropped),
+        Err(error) => {
+            tracing::warn!(%error, "选择窗收不了拖进来的文件");
+            (None, Task::none())
+        }
     };
     daemon.natives.insert(
         window,
         NativeWindowState {
-            native,
-            drops,
-            parent: None,
+            _drops: drops,
+            _parent: parent,
         },
     );
-    let Some(parent) = parent else {
-        return Task::none();
-    };
-    Task::perform(
-        async move {
-            tokio::task::spawn_blocking(move || attach_to_foreign_parent(native, &parent))
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|attached| attached)
-                .map(Arc::new)
-        },
-        move |link| Message::ParentAttached { window, link },
-    )
+    dropped
 }
 
-/// 挂好了（或挂不上：照常当独立窗口，记一笔）。窗口已经关了就随手丢掉。
-pub(crate) fn parent_attached(
-    daemon: &mut PickerDaemon,
-    window: window::Id,
-    link: Result<Arc<ForeignParentLink>, String>,
-) {
-    match link {
-        Ok(link) => {
-            if let Some(state) = daemon.natives.get_mut(&window) {
-                state.parent = Some(link);
-            }
-        }
-        Err(error) => tracing::info!(%error, "选择窗没能挂到调用方窗口下面"),
-    }
-}
-
-/// 每个拿到原生窗口的选择窗一份拖放线程（只收文件）。
-pub(crate) fn drop_subscriptions(daemon: &PickerDaemon) -> Vec<Subscription<Message>> {
-    daemon
-        .natives
-        .iter()
-        .map(|(window, state)| {
-            Subscription::run_with(
-                DropWatch {
-                    window: *window,
-                    native: state.native,
-                    drops: state.drops.clone(),
-                },
-                dropped_files,
-            )
-        })
-        .collect()
-}
-
-struct DropWatch {
+/// 起这个窗口的拖放线程（只收文件），和把拖进来的文件交给选择窗的任务。线程退出时丢掉它那头的
+/// 发送端，任务随之结束。
+fn receive_drops(
     window: window::Id,
     native: NativeWindow,
-    drops: DropController,
+) -> Result<(FileDndRuntime, Task<Message>), String> {
+    let (drops, payloads) = match native {
+        NativeWindow::Wayland(handle) => {
+            let (events, received) = tokio::sync::mpsc::unbounded_channel();
+            let drops = desktop_linux::spawn_wayland_file_dnd(
+                handle,
+                WaylandDndController::new(),
+                DropAcceptance::FilesOnly,
+                events,
+            )
+            .map_err(|error| error.to_string())?;
+            let payloads = received_events(received).filter_map(|event| async move {
+                match event {
+                    WaylandDndEvent::FilesDropped(drop) => Some(drop.payload),
+                    _ => None,
+                }
+            });
+            (drops, payloads.boxed())
+        }
+        NativeWindow::X11(handle) => {
+            let (events, received) = tokio::sync::mpsc::unbounded_channel();
+            // 选择窗不往外拖，控制器只是拖放线程离不开它。
+            let drops = desktop_linux::spawn_x11_file_dnd(
+                handle,
+                X11DndController::new(1),
+                DropAcceptance::FilesOnly,
+                events,
+            )
+            .map_err(|error| error.to_string())?;
+            let payloads = received_events(received).filter_map(|event| async move {
+                match event {
+                    X11DndEvent::FilesDropped(drop) => Some(drop.payload),
+                    _ => None,
+                }
+            });
+            (drops, payloads.boxed())
+        }
+    };
+    let dropped = payloads.filter_map(move |payload| async move {
+        let DroppedPayload::Files(selection) = payload else {
+            return None;
+        };
+        let paths = selection.paths;
+        // 看一眼是文件夹还是文件（阻塞，放阻塞线程）。
+        let items = tokio::task::spawn_blocking(move || existing_items(paths))
+            .await
+            .unwrap_or_default();
+        (!items.is_empty())
+            .then(|| Message::Session(window, SessionMessage::ItemsDropped { items }))
+    });
+    Ok((drops, Task::stream(dropped)))
 }
 
-impl Hash for DropWatch {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.window.hash(state);
-        self.native.hash(state);
-        match &self.drops {
-            DropController::Wayland(controller) => controller.id().hash(state),
-            DropController::X11(controller) => controller.id().hash(state),
-        }
-    }
-}
-
-fn dropped_files(watch: &DropWatch) -> impl Stream<Item = Message> + 'static {
-    let window = watch.window;
-    let native = watch.native;
-    let drops = watch.drops.clone();
-    iced::stream::channel(8, async move |mut output| {
-        let (sender, mut payloads) = tokio::sync::mpsc::unbounded_channel::<DroppedPayload>();
-        // 线程句柄活到流结束：订阅撤掉（窗口关了）时一起停。
-        let runtime = match (native, drops) {
-            (NativeWindow::Wayland(handle), DropController::Wayland(controller)) => {
-                let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
-                let runtime = desktop_linux::spawn_wayland_file_dnd(
-                    handle,
-                    controller,
-                    DropAcceptance::FilesOnly,
-                    events,
-                )
-                .map_err(|error| error.to_string());
-                tokio::spawn(async move {
-                    while let Some(event) = received.recv().await {
-                        if let WaylandDndEvent::FilesDropped(drop) = event {
-                            let _ = sender.send(drop.payload);
-                        }
-                    }
-                });
-                runtime
-            }
-            (NativeWindow::X11(handle), DropController::X11(controller)) => {
-                let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
-                let runtime = desktop_linux::spawn_x11_file_dnd(
-                    handle,
-                    controller,
-                    DropAcceptance::FilesOnly,
-                    events,
-                )
-                .map_err(|error| error.to_string());
-                tokio::spawn(async move {
-                    while let Some(event) = received.recv().await {
-                        if let X11DndEvent::FilesDropped(drop) = event {
-                            let _ = sender.send(drop.payload);
-                        }
-                    }
-                });
-                runtime
-            }
-            _ => Err("the window and its drop controller disagree".to_owned()),
-        };
-        let _runtime = match runtime {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                tracing::warn!(%error, "选择窗收不了拖进来的文件");
-                iced::futures::future::pending::<()>().await;
-                return;
-            }
-        };
-        while let Some(payload) = payloads.recv().await {
-            let DroppedPayload::Files(selection) = payload else {
-                continue;
-            };
-            let paths = selection.paths;
-            // 看一眼是文件夹还是文件（阻塞，放阻塞线程）。
-            let items = tokio::task::spawn_blocking(move || existing_items(paths))
-                .await
-                .unwrap_or_default();
-            if items.is_empty() {
-                continue;
-            }
-            let dropped = Message::Session(window, SessionMessage::ItemsDropped { items });
-            if output.send(dropped).await.is_err() {
-                return;
-            }
-        }
-        iced::futures::future::pending::<()>().await;
+fn received_events<Event: Send + 'static>(
+    received: UnboundedReceiver<Event>,
+) -> impl Stream<Item = Event> + Send + 'static {
+    iced::futures::stream::unfold(received, |mut received| async move {
+        received.recv().await.map(|event| (event, received))
     })
 }
 
@@ -232,7 +175,13 @@ pub(crate) fn remember_parent(
     }
 }
 
-/// 窗口关了：拖放线程（订阅随之撤掉）、父子关系一起放掉。
+/// 关一个选择窗：先放掉借着它的拖放线程（等它退完）和父子关系，再关窗口。
+pub(crate) fn close_window(daemon: &mut PickerDaemon, window: window::Id) -> Task<Message> {
+    forget_native_window(daemon, window);
+    window::close(window)
+}
+
+/// 窗口关了（或正要关）：拖放线程、父子关系一起放掉。
 pub(crate) fn forget_native_window(daemon: &mut PickerDaemon, window: window::Id) {
     daemon.natives.remove(&window);
     daemon.pending_parents.remove(&window);

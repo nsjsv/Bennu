@@ -17,8 +17,8 @@ use crate::tasks::{
 };
 use crate::thumbnail_dispatch::spawn_thumbnail_tasks;
 use crate::{
-    address_focus_probe, conversion_task, phone_receive_task, sidebar_bridge, view, Message,
-    PickerDaemon,
+    address_focus_probe, conversion_task, native_window, phone_receive_task, sidebar_bridge, view,
+    Message, PickerDaemon,
 };
 
 /// 搜索框停笔多久才搜（与主程序同值）：连着打字时不每个字搜一次。
@@ -272,9 +272,9 @@ pub(crate) fn apply_session_message(
         ]),
         SessionEffect::Confirmed(paths) => {
             tracing::info!("选择完成：{} 个条目", paths.len());
-            window::close(window_id)
+            native_window::close_window(daemon, window_id)
         }
-        SessionEffect::Dismissed => window::close(window_id),
+        SessionEffect::Dismissed => native_window::close_window(daemon, window_id),
         SessionEffect::PrepareFiles(pending) => {
             let cancel = tokio_util::sync::CancellationToken::new();
             daemon.conversion_cancels.insert(window_id, cancel.clone());

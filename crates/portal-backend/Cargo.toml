@@ -59,6 +59,7 @@ url.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+desktop-linux = { path = "../desktop-linux", features = ["test-support"] }
 image.workspace = true
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 tempfile.workspace = true

@@ -208,10 +208,18 @@ fn every_application_window_disables_native_decorations() {
     assert!(!settings.decorations);
     assert!(!properties.decorations);
     assert!(!preview.decorations);
-    assert!(main.exit_on_close_request);
     assert!(settings.exit_on_close_request);
     assert!(properties.exit_on_close_request);
     assert!(preview.exit_on_close_request);
+}
+
+#[test]
+fn main_window_routes_close_request_through_shutdown() {
+    let main = main_window_settings();
+
+    assert!(!main.decorations);
+    // 拖放线程借着主窗口：关闭请求进退出流程，先停线程再关窗，不交给 winit。
+    assert!(!main.exit_on_close_request);
 }
 
 #[test]

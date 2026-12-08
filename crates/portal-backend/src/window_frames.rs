@@ -65,7 +65,7 @@ pub(crate) fn handle_window_control(
         WindowControlKind::Close if daemon.preview.is_preview_window(window) => {
             daemon.preview.close_focused_preview()
         }
-        WindowControlKind::Close => window::close(window),
+        WindowControlKind::Close => crate::native_window::close_window(daemon, window),
     }
 }
 

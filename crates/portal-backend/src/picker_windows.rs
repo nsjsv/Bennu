@@ -64,6 +64,8 @@ pub(crate) fn open_picker_window(
         resizable: true,
         // 选择窗自己画顶栏（与主程序同一套嵌入式外壳）。
         decorations: false,
+        // 关闭请求自己处理：拖放线程借着这个窗口，要先停下它才能关（见 native_window）。
+        exit_on_close_request: false,
         ..window::Settings::default()
     };
     // 独立 app-id 供 niri window-rule 悬浮匹配（docs/niri.md），与 app-ui

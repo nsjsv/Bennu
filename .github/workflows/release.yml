@@ -259,13 +259,37 @@ jobs:
           pattern: "*-release-assets"
           merge-multiple: true
 
-      - name: Build apt repository
+      # apt 源放在 GitHub Pages（nsjsv.github.io/Bennu/apt/{stable,preview}/），不放进 Release：
+      # 发布页只留三个包和 SHA256SUMS。建 Release 之前先签好、验过，签名密钥和用户手里的公钥
+      # 对不上时这一版就不发。stable 是最新正式版，preview 是最新的测试版或正式版。
+      - name: Build apt repositories
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.tarball-release.outputs.prerelease }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends apt-utils
-          packaging/deb/build-apt-repo.sh dist
+          shopt -s nullglob
+          this_deb=(dist/bennu_*_amd64.deb)
+          stable_deb=("${this_deb[@]}")
+          if [[ "${PRERELEASE}" == true ]]; then
+            # 测试版不动 stable：用最新正式版的 deb 重建它（不带版本号的 download 取的就是它）。
+            gh release download --pattern 'bennu_*_amd64.deb' --dir stable-deb
+            stable_deb=(stable-deb/bennu_*_amd64.deb)
+          fi
+          if ((${#this_deb[@]} != 1 || ${#stable_deb[@]} != 1)); then
+            echo "::error::Expected one .deb for each apt suite"
+            exit 1
+          fi
+          packaging/deb/build-apt-repo.sh stable "${stable_deb[0]}" site
+          packaging/deb/build-apt-repo.sh preview "${this_deb[0]}" site
+
+      - name: Upload apt site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
 
       - name: Publish GitHub release
         env:
@@ -290,8 +314,7 @@ jobs:
           # 校验文件在合并后的资产目录里统一生成：只列裸文件名，用户把
           # 包和 SHA256SUMS 下载到同一目录即可 sha256sum -c。
           sha256sum "${packages[@]}" > SHA256SUMS
-          # Release 本身就是 apt 源（build-apt-repo.sh），三个源文件和包一次建好。
-          assets=("${packages[@]}" SHA256SUMS Packages InRelease bennu.sources)
+          assets=("${packages[@]}" SHA256SUMS)
 
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" "${assets[@]}" --clobber
@@ -308,3 +331,20 @@ jobs:
               --title "${GITHUB_REF_NAME}" \
               "${prerelease_flag[@]}"
           fi
+
+  # Release 发出来以后才换 apt 源：用户 apt update 看到新版时 GitHub 上已经有这一版。部署失败时
+  # 源停在上一版（它自己带着 deb，照样能装），重跑这个 Job 就好。
+  deploy-apt-site:
+    name: Deploy apt repositories
+    needs: publish-release
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

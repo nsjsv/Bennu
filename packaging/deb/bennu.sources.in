@@ -1,5 +1,5 @@
 Types: deb
-URIs: https://github.com/nsjsv/Bennu/releases/latest/download/
+URIs: https://nsjsv.github.io/Bennu/apt/@SUITE@/
 Suites: ./
 Signed-By:
  -----BEGIN PGP PUBLIC KEY BLOCK-----

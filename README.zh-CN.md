@@ -69,11 +69,11 @@ paru -S bennu-bin
 兼容 Ubuntu 24.04+、Debian 13+。加一次 apt 源，以后 `sudo apt upgrade` 就会更新 Bennu：
 
 ```bash
-sudo wget -O /etc/apt/sources.list.d/bennu.sources https://github.com/nsjsv/Bennu/releases/latest/download/bennu.sources
+sudo wget -O /etc/apt/sources.list.d/bennu.sources https://nsjsv.github.io/Bennu/apt/stable/bennu.sources
 sudo apt update && sudo apt install bennu
 ```
 
-源就是 GitHub 上最新的正式版，用 `bennu.sources` 里嵌的密钥签名
+想先用上测试版，把第一条命令里的 `apt/stable/` 换成 `apt/preview/`，出了正式版它也会更新。两个源都用 `bennu.sources` 里嵌的密钥签名
 （`ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`）。不想再从它更新，删掉这个文件即可。
 
 也可以从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.deb` 直接安装：

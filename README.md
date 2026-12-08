@@ -69,12 +69,12 @@ To try release candidates before they become a release, install [bennu-preview-b
 Ubuntu 24.04+, Debian 13+. Add the apt repository once; after that `sudo apt upgrade` keeps Bennu up to date:
 
 ```bash
-sudo wget -O /etc/apt/sources.list.d/bennu.sources https://github.com/nsjsv/Bennu/releases/latest/download/bennu.sources
+sudo wget -O /etc/apt/sources.list.d/bennu.sources https://nsjsv.github.io/Bennu/apt/stable/bennu.sources
 sudo apt update && sudo apt install bennu
 ```
 
-The repository is the latest release on GitHub, signed with the key embedded in `bennu.sources`
-(`ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`). To stop updates from it, delete that file.
+To get release candidates as well, use `apt/preview/` instead of `apt/stable/` in the first command; it moves on to each release too. Both repositories are signed with the key embedded in `bennu.sources`
+(`ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`). To stop updates from them, delete that file.
 
 Or download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) and install it directly:
 

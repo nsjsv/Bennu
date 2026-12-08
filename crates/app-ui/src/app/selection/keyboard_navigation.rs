@@ -67,7 +67,7 @@ impl FileBrowser {
         }
         // 以管理员身份看着时，子文件夹也以管理员身份进；文件拷副本给别的程序。
         if self.tab().location.administrator_directory().is_some() {
-            return match self.entry_kind(&path) {
+            return match self.followed_entry_kind(&path) {
                 Some(FileKind::Directory) => {
                     self.open_as_administrator(path, NavigationMode::RecordHistory)
                 }
@@ -88,7 +88,7 @@ impl FileBrowser {
             return Task::none();
         }
 
-        match self.entry_kind(&path) {
+        match self.followed_entry_kind(&path) {
             // 压缩包视作目录：真实目录中的归档条目 kind 是 File，但
             // 双击/Enter 的动作是进入浏览；解压入口统一收在右键菜单。外壳（安装包、
             // 电子书……）照常交给默认程序，右键才进去看。
@@ -246,7 +246,7 @@ impl FileBrowser {
         path: PathBuf,
         pinned: bool,
     ) -> Task<Message> {
-        let kind = self.entry_kind(&path).unwrap_or(FileKind::Other);
+        let kind = self.followed_entry_kind(&path).unwrap_or(FileKind::Other);
         self.preview_engine.preview_shown_path = Some(path.clone());
         self.preview_engine.preview_window_pinned = pinned;
         self.open_preview_for_resolved_path(path, kind)
@@ -439,8 +439,6 @@ mod tests {
             archive.clone(),
             FileKind::File,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         )]
         .into();

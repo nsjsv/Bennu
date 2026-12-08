@@ -31,7 +31,7 @@ impl FileBrowser {
         let rules = &self.user_config.preview_extension_rules;
         let next = self.media_queue_order(&finished).and_then(|order| {
             next_media_after(&order, &finished, |path| {
-                self.entry_kind(path) == Some(FileKind::File)
+                self.followed_entry_kind(path) == Some(FileKind::File)
                     && classify_preview_path(path, rules) == Some(kind)
             })
         });
@@ -54,7 +54,7 @@ impl FileBrowser {
         };
         let rules = &self.user_config.preview_extension_rules;
         let is_image = |path: &Path| {
-            self.entry_kind(path) == Some(FileKind::File)
+            self.followed_entry_kind(path) == Some(FileKind::File)
                 && classify_preview_path(path, rules) == Some(PreviewPathKind::Image)
         };
         let neighbour = self.media_queue_order(&shown).and_then(|order| match step {

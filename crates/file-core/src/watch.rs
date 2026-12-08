@@ -360,7 +360,6 @@ fn observed_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
         name,
         kind,
         is_hidden,
-        file_type.is_symlink(),
         &metadata,
     ))
 }

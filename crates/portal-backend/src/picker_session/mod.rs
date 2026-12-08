@@ -703,7 +703,7 @@ impl PickerSession {
         (self.show_hidden || !entry.is_hidden())
             && (self
                 .active_filter
-                .entry_allowed(&entry.name().to_string_lossy(), entry.kind())
+                .entry_allowed(&entry.name().to_string_lossy(), entry.followed_kind())
                 || self.conversion_target_of_rejected(entry).is_some())
     }
 
@@ -748,10 +748,9 @@ impl PickerSession {
     /// `SessionEffect::ScanDirectory` 发出，结果由 `apply_scan` 按
     /// 路径回填。
     fn toggle_expansion(&mut self, path: &Path) -> SessionEffect {
-        let is_directory = self
-            .rows
-            .iter()
-            .any(|row| row.entry.path() == path && row.entry.kind() == FileKind::Directory);
+        let is_directory = self.rows.iter().any(|row| {
+            row.entry.path() == path && row.entry.followed_kind() == FileKind::Directory
+        });
         if !is_directory {
             return SessionEffect::None;
         }

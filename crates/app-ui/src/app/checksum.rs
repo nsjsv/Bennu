@@ -277,7 +277,7 @@ impl FileBrowser {
         let files: Vec<PathBuf> = self
             .selected_paths_for_operation()
             .into_iter()
-            .filter(|path| self.entry_kind(path) == Some(FileKind::File))
+            .filter(|path| self.followed_entry_kind(path) == Some(FileKind::File))
             .collect();
         if files.is_empty() {
             return Task::none();

@@ -73,7 +73,7 @@ impl FileBrowser {
     /// 面板都是空态，空格打开的独立窗口照常预览它们。
     fn panel_preview_target(&self) -> Option<(&Path, FileKind)> {
         let path = self.dock_item()?;
-        let kind = self.entry_kind(path).unwrap_or(FileKind::Other);
+        let kind = self.followed_entry_kind(path).unwrap_or(FileKind::Other);
         let previewable = kind != FileKind::Directory
             && file_core::archive_path_identity(path)
                 != file_core::ArchivePathIdentity::InsideArchive;
@@ -236,8 +236,6 @@ mod tests {
                 ..EntryMetadata::default()
             },
             false,
-            false,
-            false,
         )
     }
 
@@ -319,8 +317,6 @@ mod tests {
             FileKind::Directory,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         )]
         .into();
         browser.tab_mut().selected = Some(path.clone());
@@ -401,8 +397,6 @@ mod tests {
             FileKind::Directory,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         )]
         .into();
         browser.tab_mut().selected = Some(folder.clone());
@@ -432,8 +426,6 @@ mod tests {
                 folder.clone(),
                 FileKind::Directory,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             ),
             test_file_entry(&file),

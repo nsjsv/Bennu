@@ -11,8 +11,6 @@ fn entry(path: &str) -> DirectoryEntry {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 
@@ -107,8 +105,6 @@ fn sized(path: &str, kind: FileKind, len: u64) -> DirectoryEntry {
             len,
             ..EntryMetadata::default()
         },
-        false,
-        false,
         false,
     )
 }

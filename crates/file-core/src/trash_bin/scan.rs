@@ -8,7 +8,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::scan::{entry_from_metadata, is_hidden_name};
+use crate::directory_metadata::complete_entry_from_metadata;
+use crate::scan::is_hidden_name;
 use crate::{compare_entries, FileError, ScanOptions, ScanWarning};
 
 use super::catalog::{discover_trash_locations, trash_object_identity, TrashLocationCatalog};
@@ -106,14 +107,11 @@ pub(super) fn scan_trash_with_catalog(
                 }
             };
             let payload_identity = trash_object_identity(&payload_metadata);
-            let is_broken_symlink = payload_metadata.file_type().is_symlink()
-                && matches!(fs::metadata(&trash_path), Err(error) if error.kind() == io::ErrorKind::NotFound);
-            let entry = entry_from_metadata(
+            let entry = complete_entry_from_metadata(
                 trash_path.clone(),
                 display_name,
                 is_hidden,
                 &payload_metadata,
-                is_broken_symlink,
             );
             entries.push(TrashEntry {
                 trash_path,

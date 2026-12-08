@@ -58,8 +58,6 @@ fn entry_at(path: PathBuf) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 
@@ -338,8 +336,6 @@ fn prepare_reload(browser: &mut FileBrowser, _: usize) {
                         identity_names_availability: DirectoryMetadataAvailability::Pending,
                         ..EntryMetadata::default()
                     },
-                    false,
-                    false,
                     false,
                 ))
             })

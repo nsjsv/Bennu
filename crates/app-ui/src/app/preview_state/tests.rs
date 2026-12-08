@@ -24,8 +24,6 @@ fn browser_with_image(path: &Path) -> FileBrowser {
         FileKind::File,
         metadata,
         false,
-        false,
-        false,
     )]
     .into();
     browser
@@ -323,27 +321,13 @@ fn new_original_request_drops_previous_pending_request() {
 fn directory_entry_at(path: &Path) -> DirectoryEntry {
     let mut metadata = EntryMetadata::default();
     metadata.len = 1;
-    DirectoryEntry::new(
-        path.to_path_buf(),
-        FileKind::Directory,
-        metadata,
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path.to_path_buf(), FileKind::Directory, metadata, false)
 }
 
 fn file_entry_at(path: &Path) -> DirectoryEntry {
     let mut metadata = EntryMetadata::default();
     metadata.len = 1;
-    DirectoryEntry::new(
-        path.to_path_buf(),
-        FileKind::File,
-        metadata,
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path.to_path_buf(), FileKind::File, metadata, false)
 }
 
 fn directory_preview_content(root: &Path, names: &[(&str, FileKind)]) -> PreviewContent {

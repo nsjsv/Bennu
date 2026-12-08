@@ -26,8 +26,6 @@ fn results(location: PickerLocation, paths: &[PathBuf]) -> SessionMessage {
                 FileKind::File,
                 file_core::entry::EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
             .with_discovery_index(rank)
         })

@@ -377,7 +377,7 @@ fn directory_toggle(
     row: &PickerRow,
     emit: impl Fn(SessionMessage) -> SessionMessage,
 ) -> Element<'static, SessionMessage> {
-    if row.entry.kind() != FileKind::Directory {
+    if row.entry.followed_kind() != FileKind::Directory {
         return Space::new().width(Length::Fixed(LIST_TOGGLE_WIDTH)).into();
     }
     let icon = rotated_chevron_right_view(row.expand_progress * 90.0, LIST_TOGGLE_ICON_SIZE)

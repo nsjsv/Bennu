@@ -1,9 +1,8 @@
 use std::path::Path;
 
 use file_core::{DirectoryEntry, FileKind};
-use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{container, image, Stack, Svg};
-use iced::{Background, Border, Element, Length, Theme};
+use iced::{Element, Length, Theme};
 
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
@@ -18,18 +17,14 @@ use crate::progress_ring::progress_ring;
 use crate::thumbnail_cache::{
     COLUMN_THUMBNAIL_EDGE, COLUMN_THUMBNAIL_SIZE, LIST_THUMBNAIL_EDGE, LIST_THUMBNAIL_SIZE,
 };
-use bennu_preview::entry_icons::{file_entry_icon, file_kind_solid_symbol, EntryIcon};
+use bennu_preview::entry_icons::{file_entry_icon, file_kind_solid_symbol, link_badge, EntryIcon};
+use bennu_theme::entry_badges::{with_entry_badges, EntryBadge};
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::list_rows::SelectionRunPosition;
-use bennu_theme::ui_colors;
 
 use bennu_theme::column_geometry::COLUMN_ENTRY_ICON_SIZE;
 use bennu_theme::list_rows::LIST_ICON_SIZE as ENTRY_ICON_SIZE;
-const ENTRY_BADGE_AREA_RATIO: f32 = 0.42;
-const ENTRY_BADGE_ICON_RATIO: f32 = 0.66;
-const ENTRY_BADGE_MIN_SIZE: f32 = 10.0;
-const ENTRY_BADGE_MAX_SIZE: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FileEntryIconDensity {
@@ -178,11 +173,11 @@ impl FileBrowser {
     pub(crate) fn file_drag_icon(&self, path: &Path) -> DragEntryIcon {
         let style = self.user_config().file_icon_style;
         match self.entry_for_path(path) {
-            Some(entry) if is_broken_link(entry) => DragEntryIcon::BrokenLink,
+            Some(entry) if entry.is_broken_symlink() => DragEntryIcon::BrokenLink,
             Some(entry) => DragEntryIcon::Entry(match style {
                 FileIconStyle::Colored => file_entry_icon(style, entry),
                 FileIconStyle::Monochrome => {
-                    EntryIcon::Monochrome(file_kind_solid_symbol(entry.kind()))
+                    EntryIcon::Monochrome(file_kind_solid_symbol(entry.followed_kind()))
                 }
             }),
             None => DragEntryIcon::Entry(match style {
@@ -269,6 +264,9 @@ pub(crate) fn entry_thumbnail_or_icon<'a>(
     density: FileEntryIconDensity,
 ) -> Element<'a, Message> {
     let modifier = browser.file_entry_content_modifier(entry.path());
+    let badges = pending_operation_badge(modifier)
+        .into_iter()
+        .chain(link_badge(entry));
     let thumbnail_edge = density.thumbnail_edge();
     let thumbnail_size = density.thumbnail_size();
     // spring 候选目录条目:图标槽外圈显示自动打开进度环。
@@ -285,7 +283,7 @@ pub(crate) fn entry_thumbnail_or_icon<'a>(
         .width(Length::Fixed(thumbnail_size))
         .height(Length::Fixed(thumbnail_size))
         .into();
-        decorate_file_entry_icon(thumbnail, thumbnail_size, modifier)
+        with_entry_badges(thumbnail, thumbnail_size, badges)
     } else {
         let icon_size = density.icon_size();
         centered_file_entry_icon_slot(
@@ -299,7 +297,7 @@ pub(crate) fn entry_thumbnail_or_icon<'a>(
             ),
             icon_size,
             thumbnail_size,
-            modifier,
+            badges,
         )
     };
     match spring_progress {
@@ -311,91 +309,30 @@ pub(crate) fn entry_thumbnail_or_icon<'a>(
     }
 }
 
+/// 还没粘贴的剪切、复制在图标左下角标出来。
+fn pending_operation_badge(modifier: FileEntryContentModifier) -> Option<EntryBadge> {
+    match modifier {
+        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => None,
+        FileEntryContentModifier::Cut => Some(EntryBadge::Cut),
+        FileEntryContentModifier::Copied => Some(EntryBadge::Copied),
+    }
+}
+
 fn centered_file_entry_icon_slot<'a, Renderer>(
     content: Element<'a, Message, Theme, Renderer>,
     icon_area_size: f32,
     slot_size: f32,
-    modifier: FileEntryContentModifier,
+    badges: impl IntoIterator<Item = EntryBadge>,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Renderer: iced::advanced::Renderer + iced::advanced::svg::Renderer + 'a + 'static,
 {
-    container(decorate_file_entry_icon(content, icon_area_size, modifier))
+    container(with_entry_badges(content, icon_area_size, badges))
         .width(Length::Fixed(slot_size))
         .height(Length::Fixed(slot_size))
         .center_x(Length::Fixed(slot_size))
         .center_y(Length::Fixed(slot_size))
         .into()
-}
-
-fn decorate_file_entry_icon<'a, Renderer>(
-    content: Element<'a, Message, Theme, Renderer>,
-    icon_area_size: f32,
-    modifier: FileEntryContentModifier,
-) -> Element<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer + iced::advanced::svg::Renderer + 'a + 'static,
-{
-    let badge_symbol = match modifier {
-        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => return content,
-        FileEntryContentModifier::Cut => IconSymbol::Scissors,
-        FileEntryContentModifier::Copied => IconSymbol::Copy,
-    };
-    Stack::with_children([content, entry_badge_overlay(icon_area_size, badge_symbol)])
-        .width(Length::Fixed(icon_area_size))
-        .height(Length::Fixed(icon_area_size))
-        .into()
-}
-
-fn entry_badge_overlay<'a, Renderer>(
-    icon_area_size: f32,
-    badge_symbol: IconSymbol,
-) -> Element<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer + iced::advanced::svg::Renderer + 'a + 'static,
-{
-    let badge_size =
-        (icon_area_size * ENTRY_BADGE_AREA_RATIO).clamp(ENTRY_BADGE_MIN_SIZE, ENTRY_BADGE_MAX_SIZE);
-    let badge_icon_size = badge_size * ENTRY_BADGE_ICON_RATIO;
-    let badge = container(
-        badge_symbol
-            .view(badge_icon_size)
-            .style(entry_badge_icon_style),
-    )
-    .width(Length::Fixed(badge_size))
-    .height(Length::Fixed(badge_size))
-    .center_x(Length::Fixed(badge_size))
-    .center_y(Length::Fixed(badge_size))
-    .style(entry_badge_style);
-
-    container(badge)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(Horizontal::Left)
-        .align_y(Vertical::Bottom)
-        .into()
-}
-
-fn entry_badge_style(theme: &Theme) -> iced::widget::container::Style {
-    let colors = ui_colors(theme);
-    iced::widget::container::Style {
-        background: Some(Background::Color(colors.surface_bright)),
-        border: Border {
-            color: colors.outline,
-            width: 1.0,
-            radius: 3.0.into(),
-        },
-        ..iced::widget::container::Style::default()
-    }
-}
-
-fn entry_badge_icon_style(
-    theme: &Theme,
-    _status: iced::widget::svg::Status,
-) -> iced::widget::svg::Style {
-    iced::widget::svg::Style {
-        color: Some(ui_colors(theme).on_surface),
-    }
 }
 
 pub(crate) fn themed_icon(
@@ -417,7 +354,7 @@ fn entry_icon(
     opacity: f32,
 ) -> Element<'static, Message> {
     let size = density.icon_size();
-    if is_broken_link(entry) {
+    if entry.is_broken_symlink() {
         return themed_icon(IconSymbol::TriangleAlert, FileEntryIconTone::Warning, size)
             .opacity(opacity)
             .into();
@@ -431,10 +368,6 @@ fn entry_icon(
         size,
         opacity,
     )
-}
-
-fn is_broken_link(entry: &DirectoryEntry) -> bool {
-    entry.kind() == FileKind::Symlink && entry.is_broken_symlink()
 }
 
 pub(crate) fn icon_tone_style(
@@ -457,10 +390,12 @@ fn is_drag_source(pane: BrowserPaneView<'_>, path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bennu_theme::entry_badges::entry_badge_size;
+    use bennu_theme::ui_colors;
     use iced::advanced::{
         image as renderer_image, layout, mouse, renderer, svg as renderer_svg, widget::Tree, Layout,
     };
-    use iced::{Rectangle, Size, Transformation};
+    use iced::{Background, Rectangle, Size, Transformation};
 
     #[derive(Debug, Clone, Copy)]
     struct RecordedSvg {
@@ -581,7 +516,7 @@ mod tests {
             body,
             icon_size,
             slot_size,
-            FileEntryContentModifier::None,
+            pending_operation_badge(FileEntryContentModifier::None),
         );
 
         let (bounds, renderer) = draw_element(slotted, Size::new(slot_size, slot_size));
@@ -601,8 +536,11 @@ mod tests {
             .style(icon_svg_style())
             .opacity(FileEntryContentModifier::Cut.opacity())
             .into();
-        let decorated =
-            decorate_file_entry_icon(body, icon_area_size, FileEntryContentModifier::Cut);
+        let decorated = with_entry_badges(
+            body,
+            icon_area_size,
+            pending_operation_badge(FileEntryContentModifier::Cut),
+        );
 
         let (bounds, renderer) = draw_element(decorated, Size::new(icon_area_size, icon_area_size));
 
@@ -624,8 +562,7 @@ mod tests {
                 matches!(background, Background::Color(color) if *color == badge_backplate_color)
             })
             .expect("cut badge must draw an opaque contrast backplate");
-        let expected_badge_size = (icon_area_size * ENTRY_BADGE_AREA_RATIO)
-            .clamp(ENTRY_BADGE_MIN_SIZE, ENTRY_BADGE_MAX_SIZE);
+        let expected_badge_size = entry_badge_size(icon_area_size);
         assert_approximately_equal(badge_quad.bounds.x, bounds.x);
         assert_approximately_equal(
             badge_quad.bounds.y,
@@ -648,8 +585,11 @@ mod tests {
             .style(icon_svg_style())
             .opacity(FileEntryContentModifier::Copied.opacity())
             .into();
-        let decorated =
-            decorate_file_entry_icon(body, icon_area_size, FileEntryContentModifier::Copied);
+        let decorated = with_entry_badges(
+            body,
+            icon_area_size,
+            pending_operation_badge(FileEntryContentModifier::Copied),
+        );
 
         let (bounds, renderer) = draw_element(decorated, Size::new(icon_area_size, icon_area_size));
 
@@ -668,13 +608,54 @@ mod tests {
                 matches!(background, Background::Color(color) if *color == badge_backplate_color)
             })
             .expect("copied badge must draw an opaque contrast backplate");
-        let expected_badge_size = (icon_area_size * ENTRY_BADGE_AREA_RATIO)
-            .clamp(ENTRY_BADGE_MIN_SIZE, ENTRY_BADGE_MAX_SIZE);
+        let expected_badge_size = entry_badge_size(icon_area_size);
         assert_approximately_equal(badge_quad.bounds.x, bounds.x);
         assert_approximately_equal(
             badge_quad.bounds.y,
             bounds.y + bounds.height - expected_badge_size,
         );
+    }
+
+    /// 画的是链接指向的东西时右下角有链接角标；和剪切角标同时有时各在一角、互不遮挡。
+    #[test]
+    fn a_followed_link_has_a_lower_right_badge_beside_the_cut_badge() {
+        let icon_area_size = ENTRY_ICON_SIZE;
+        let link = DirectoryEntry::new(
+            std::path::PathBuf::from("/srv/photo.png"),
+            FileKind::Symlink,
+            file_core::EntryMetadata {
+                link_target: Some(file_core::LinkTarget::File),
+                ..file_core::EntryMetadata::default()
+            },
+            false,
+        );
+        let body: Element<'_, Message, Theme, RecordingRenderer> =
+            IconSymbol::File.view(icon_area_size).into();
+        let decorated = with_entry_badges(
+            body,
+            icon_area_size,
+            pending_operation_badge(FileEntryContentModifier::Cut)
+                .into_iter()
+                .chain(link_badge(&link)),
+        );
+
+        let (bounds, renderer) = draw_element(decorated, Size::new(icon_area_size, icon_area_size));
+
+        let badge_size = entry_badge_size(icon_area_size);
+        let backplate = ui_colors(&Theme::Light).surface_bright;
+        let plates = renderer
+            .quads
+            .iter()
+            .filter(|(_, background)| matches!(background, Background::Color(color) if *color == backplate))
+            .map(|(quad, _)| quad.bounds)
+            .collect::<Vec<_>>();
+        assert_eq!(plates.len(), 2);
+        assert_approximately_equal(plates[0].x, bounds.x);
+        assert_approximately_equal(plates[1].x, bounds.x + bounds.width - badge_size);
+        for plate in &plates {
+            assert_approximately_equal(plate.y, bounds.y + bounds.height - badge_size);
+        }
+        assert!(plates[0].x + plates[0].width <= plates[1].x);
     }
 
     #[test]

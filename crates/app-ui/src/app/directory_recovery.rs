@@ -598,7 +598,7 @@ mod tests {
     }
 
     fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
-        DirectoryEntry::new(path, kind, EntryMetadata::default(), false, false, false)
+        DirectoryEntry::new(path, kind, EntryMetadata::default(), false)
     }
 
     fn loading_expanded_directory(pane_id: BrowserPaneId, generation: u64) -> ExpandedDirectory {

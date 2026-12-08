@@ -118,7 +118,7 @@ impl PickerSession {
     /// 光标在文件夹行上时的行号。
     pub(crate) fn cursor_directory_row(&self) -> Option<usize> {
         let index = self.list_cursor()?;
-        (self.rows.get(index)?.entry.kind() == file_core::entry::FileKind::Directory)
+        (self.rows.get(index)?.entry.followed_kind() == file_core::entry::FileKind::Directory)
             .then_some(index)
     }
 }

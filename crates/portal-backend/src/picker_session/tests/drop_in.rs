@@ -11,8 +11,6 @@ fn listing_of(folder: &Path, names: &[(&str, FileKind)]) -> SessionMessage {
                 *kind,
                 file_core::entry::EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
         })
         .collect();

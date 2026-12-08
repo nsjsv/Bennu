@@ -16,8 +16,6 @@ fn file(path: &Path) -> DirectoryEntry {
         FileKind::File,
         file_core::entry::EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 

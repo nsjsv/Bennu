@@ -363,7 +363,7 @@ impl FileBrowser {
 
         let target_directory = archive_target_directory(&sources, current_directory);
         let single_source_kind = match sources.as_slice() {
-            [source] => self.entry_kind(source),
+            [source] => self.followed_entry_kind(source),
             _ => None,
         };
         self.context_menu = None;

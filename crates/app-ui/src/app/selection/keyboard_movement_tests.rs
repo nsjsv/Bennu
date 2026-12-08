@@ -31,8 +31,6 @@ fn entry(index: usize) -> DirectoryEntry {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 
@@ -111,8 +109,6 @@ fn list_keyboard_reveal_counts_status_and_animation_rows() {
         FileKind::Directory,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     );
     let sibling = entry(1);
     browser.tab_mut().entries = vec![directory.clone(), sibling.clone()].into();
@@ -139,8 +135,6 @@ fn list_keyboard_reveal_counts_status_and_animation_rows() {
         directory.path().join("child.txt"),
         FileKind::File,
         EntryMetadata::default(),
-        false,
-        false,
         false,
     );
     browser.tab_mut().expanded_directories.insert(
@@ -263,8 +257,6 @@ fn keyboard_parent_column_from_archive_inner_returns_to_archive_root() {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )]
     .into();
     browser.tab_mut().expanded_directories.insert(
@@ -274,8 +266,6 @@ fn keyboard_parent_column_from_archive_inner_returns_to_archive_root() {
                 inner.clone(),
                 FileKind::Directory,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             )],
             1.0,
@@ -384,8 +374,6 @@ fn column_extension_does_not_open_the_directories_it_passes() {
             FileKind::Directory,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
         entry(2),
     ]
@@ -471,8 +459,6 @@ fn named_entry(name: &str, kind: FileKind) -> DirectoryEntry {
         kind,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 
@@ -557,15 +543,11 @@ fn typing_in_columns_stays_in_the_current_column() {
                     FileKind::File,
                     EntryMetadata::default(),
                     false,
-                    false,
-                    false,
                 ),
                 DirectoryEntry::new(
                     projects.join("zulu"),
                     FileKind::File,
                     EntryMetadata::default(),
-                    false,
-                    false,
                     false,
                 ),
             ],

@@ -107,8 +107,7 @@ impl FileBrowser {
                 ResolvedEntryChange::Added(entry)
                 | ResolvedEntryChange::ContentChanged(entry)
                 | ResolvedEntryChange::Renamed { to: entry, .. } => {
-                    (entry.kind() == FileKind::File && !entry.is_symlink())
-                        .then(|| entry.path().to_path_buf())
+                    (entry.kind() == FileKind::File).then(|| entry.path().to_path_buf())
                 }
                 ResolvedEntryChange::Removed { .. } | ResolvedEntryChange::RescanRequired => None,
             });

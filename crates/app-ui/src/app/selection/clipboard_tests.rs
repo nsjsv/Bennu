@@ -35,8 +35,6 @@ fn test_entry_with_kind(path: &Path, kind: FileKind) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 

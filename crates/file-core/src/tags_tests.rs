@@ -254,7 +254,10 @@ fn failures_are_reported_per_file_with_their_reason() {
         &[TagEdit::Add(gray("a"))],
     );
 
-    assert_eq!(report.failed, vec![(missing, AttributeAccessError::Missing)]);
+    assert_eq!(
+        report.failed,
+        vec![(missing, AttributeAccessError::Missing)]
+    );
     assert_eq!(report.changed.len(), 1);
 }
 
@@ -271,7 +274,6 @@ mod entries {
             OsString::from(path.file_name().unwrap()),
             FileKind::File,
             false,
-            false,
         )
     }
 
@@ -280,7 +282,6 @@ mod entries {
             path.to_path_buf(),
             OsString::from(path.file_name().unwrap()),
             FileKind::Directory,
-            false,
             false,
         )
     }
@@ -294,7 +295,12 @@ mod entries {
         let file_path = directory.path().join("a.txt");
         fs::write(&file_path, b"x").unwrap();
         for path in [&folder_path, &file_path] {
-            xattr::set(path, crate::folder_style::FOLDER_STYLE_ATTRIBUTE, b"color\0blue\0").unwrap();
+            xattr::set(
+                path,
+                crate::folder_style::FOLDER_STYLE_ATTRIBUTE,
+                b"color\0blue\0",
+            )
+            .unwrap();
         }
         let folder = discovered_folder(&folder_path).display_entry();
         let file = discovered(&file_path).display_entry();
@@ -329,7 +335,10 @@ mod entries {
         let cover = folders[0].folder_cover().expect("picture was there");
         assert_eq!((cover.path.as_path(), cover.len), (picture.as_path(), 9));
         assert_eq!(folders[1].folder_cover(), None);
-        assert_eq!(folders[1].folder_style().unwrap().cover.as_deref(), Some(picture.as_path()));
+        assert_eq!(
+            folders[1].folder_style().unwrap().cover.as_deref(),
+            Some(picture.as_path())
+        );
     }
 
     fn folder_with_directory_file(
@@ -440,7 +449,12 @@ mod entries {
         let directory = tempfile::tempdir().unwrap();
         let folder_path = directory.path().join("work");
         fs::create_dir(&folder_path).unwrap();
-        xattr::set(&folder_path, crate::folder_style::FOLDER_STYLE_ATTRIBUTE, b"emblem\0code\0").unwrap();
+        xattr::set(
+            &folder_path,
+            crate::folder_style::FOLDER_STYLE_ATTRIBUTE,
+            b"emblem\0code\0",
+        )
+        .unwrap();
         let unread = discovered_folder(&folder_path).display_entry();
 
         let retagged = unread.with_tags(vec![gray("new")]);
@@ -462,7 +476,10 @@ mod entries {
     /// 10 万条的目录里每条都有这个格子：别让它把记录撑大一截。
     #[test]
     fn the_attributes_cell_costs_sixteen_bytes_per_entry() {
-        assert_eq!(std::mem::size_of::<crate::entry_record::AttributesCell>(), 16);
+        assert_eq!(
+            std::mem::size_of::<crate::entry_record::AttributesCell>(),
+            16
+        );
     }
 
     #[test]

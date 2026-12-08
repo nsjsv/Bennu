@@ -75,7 +75,7 @@ impl FileBrowser {
     pub(super) fn new_favorite_from_drag(&self, sources: &[PathBuf]) -> Option<PathBuf> {
         match sources {
             [source]
-                if self.entry_kind(source) == Some(FileKind::Directory)
+                if self.followed_entry_kind(source) == Some(FileKind::Directory)
                     && !self.sidebar_favorite_exists(source) =>
             {
                 Some(source.clone())

@@ -6,8 +6,6 @@ fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
         kind,
         file_core::EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 

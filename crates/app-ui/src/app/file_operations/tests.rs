@@ -775,23 +775,17 @@ fn successful_trash_focuses_next_entry_after_keyboard_selection() {
             file_core::FileKind::File,
             file_core::EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
         file_core::DirectoryEntry::new(
             deleted.clone(),
             file_core::FileKind::File,
             file_core::EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
         file_core::DirectoryEntry::new(
             next.clone(),
             file_core::FileKind::File,
             file_core::EntryMetadata::default(),
-            false,
-            false,
             false,
         ),
     ]
@@ -829,8 +823,6 @@ fn untrashable_items_stay_selected_and_ask_to_delete_permanently() {
                 path.clone(),
                 file_core::FileKind::File,
                 file_core::EntryMetadata::default(),
-                false,
-                false,
                 false,
             )
         })

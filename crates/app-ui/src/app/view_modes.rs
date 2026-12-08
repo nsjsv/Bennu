@@ -1069,14 +1069,7 @@ mod tests {
     }
 
     fn test_entry(path: PathBuf) -> DirectoryEntry {
-        DirectoryEntry::new(
-            path,
-            FileKind::File,
-            EntryMetadata::default(),
-            false,
-            false,
-            false,
-        )
+        DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
     }
 
     #[test]
@@ -1313,8 +1306,6 @@ mod tests {
             archive.clone(),
             FileKind::File,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         )]
         .into();

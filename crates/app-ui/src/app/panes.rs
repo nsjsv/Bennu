@@ -480,8 +480,6 @@ mod tests {
                 FileKind::File,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             ));
         let DirectoryContentAvailability::Available(entries) = browser
             .pane_view(pane_id)
@@ -507,8 +505,6 @@ mod tests {
             PathBuf::from("/first/a.txt"),
             FileKind::File,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         )]
         .into();

@@ -37,8 +37,6 @@ fn image_session(files: &[&str]) -> PickerSession {
                 FileKind::File,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
         })
         .collect();
@@ -325,23 +323,17 @@ fn non_image_rows_and_cache_dir_sources_are_not_enqueued() {
                     FileKind::File,
                     EntryMetadata::default(),
                     false,
-                    false,
-                    false,
                 ),
                 DirectoryEntry::new(
                     session.current_directory().unwrap().join("notes.txt"),
                     FileKind::File,
                     EntryMetadata::default(),
                     false,
-                    false,
-                    false,
                 ),
                 DirectoryEntry::new(
                     session.current_directory().unwrap().join("subdir"),
                     FileKind::Directory,
                     EntryMetadata::default(),
-                    false,
-                    false,
                     false,
                 ),
             ],

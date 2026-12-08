@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use bennu_theme::entry_badges::EntryBadge;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use file_core::{type_family_by_name, DirectoryEntry, FileKind, TypeFamily};
@@ -46,15 +47,17 @@ impl EntryIcon {
     }
 }
 
-/// 列表里的条目：类别第一次问起时算好记在条目里，滚动时不再查类型库。
+/// 列表里的条目：类别第一次问起时算好记在条目里，滚动时不再查类型库。链接画它指向的东西（按链接的
+/// 名字认类型、认特殊文件夹），还不知道指向什么的画链条。
 pub fn file_entry_icon(style: FileIconStyle, entry: &DirectoryEntry) -> EntryIcon {
+    let kind = entry.followed_kind();
     match style {
-        FileIconStyle::Colored => EntryIcon::Colored(match entry.kind() {
+        FileIconStyle::Colored => EntryIcon::Colored(match kind {
             FileKind::Directory => folder_icon(Some(entry.path()), entry.name()),
             kind => kind_icon(kind, entry.name(), || entry.type_family()),
         }),
         FileIconStyle::Monochrome => {
-            EntryIcon::Monochrome(kind_icon_symbol(entry.kind(), || entry.type_family()))
+            EntryIcon::Monochrome(kind_icon_symbol(kind, || entry.type_family()))
         }
     }
 }
@@ -91,6 +94,12 @@ pub fn favorite_icon(style: FileIconStyle, path: &Path, symbol: IconSymbol) -> E
         FileIconStyle::Colored => path_entry_icon(style, FileKind::Directory, path),
         FileIconStyle::Monochrome => EntryIcon::Monochrome(symbol),
     }
+}
+
+/// 图标、缩略图画的是链接指向的东西时，右下角加链接角标；坏链接、还不知道指向什么的链接画的是警告、
+/// 链条，本身就说明是链接，不加。
+pub fn link_badge(entry: &DirectoryEntry) -> Option<EntryBadge> {
+    (entry.followed_kind() != entry.kind()).then_some(EntryBadge::Link)
 }
 
 /// 拖拽堆叠用的单色实心图标:中空线条图标叠放会互相穿透,实心形状靠遮挡产生层次。
@@ -132,7 +141,7 @@ fn family_icon_symbol(family: TypeFamily) -> IconSymbol {
 fn kind_icon(kind: FileKind, name: &OsStr, family: impl FnOnce() -> TypeFamily) -> FileIcon {
     match kind {
         FileKind::Directory => folder_icon(None, name),
-        // 主题里的链条图标；坏掉的链接由调用方换成警告图标。
+        // 还不知道指向什么的链接：主题里的链条图标；坏掉的由调用方换成警告图标。
         FileKind::Symlink => FileIcon::URL,
         FileKind::Other => FileIcon::FILE,
         FileKind::File => file_icon(name, family),
@@ -225,6 +234,8 @@ fn user_folder_icon(path: &Path) -> Option<FileIcon> {
 
 #[cfg(test)]
 mod tests {
+    use file_core::LinkTarget;
+
     use super::*;
 
     fn named(kind: FileKind, name: &str) -> &'static str {
@@ -255,6 +266,60 @@ mod tests {
         assert_eq!(named(FileKind::Symlink, "main.rs"), "url");
         assert_eq!(named(FileKind::Other, "fifo"), "file");
         assert_eq!(named(FileKind::File, "unknown-blob"), "file");
+    }
+
+    /// 链接画它指向的东西，按链接的名字认；还不知道指向什么的、坏的是链条（坏的由调用方换成警告）。
+    #[test]
+    fn links_are_drawn_as_what_they_point_to() {
+        let link = |path: &str, link_target| {
+            DirectoryEntry::new(
+                PathBuf::from(path),
+                FileKind::Symlink,
+                file_core::EntryMetadata {
+                    link_target,
+                    ..file_core::EntryMetadata::default()
+                },
+                false,
+            )
+        };
+        let both = |entry: DirectoryEntry| {
+            (
+                colored(file_entry_icon(FileIconStyle::Colored, &entry)),
+                file_entry_icon(FileIconStyle::Monochrome, &entry),
+            )
+        };
+        assert_eq!(
+            both(link("/srv/src", Some(LinkTarget::Directory))),
+            ("folder-src", EntryIcon::Monochrome(IconSymbol::Folder))
+        );
+        assert_eq!(
+            both(link("/srv/main.rs", Some(LinkTarget::File))),
+            ("rust", EntryIcon::Monochrome(IconSymbol::FileCode))
+        );
+        assert_eq!(
+            both(link("/srv/fifo", Some(LinkTarget::Other))),
+            ("file", EntryIcon::Monochrome(IconSymbol::File))
+        );
+        for unknown in [None, Some(LinkTarget::Missing)] {
+            assert_eq!(
+                both(link("/srv/main.rs", unknown)),
+                ("url", EntryIcon::Monochrome(IconSymbol::Link))
+            );
+            assert_eq!(link_badge(&link("/srv/main.rs", unknown)), None);
+        }
+        for followed in [LinkTarget::Directory, LinkTarget::File, LinkTarget::Other] {
+            assert_eq!(
+                link_badge(&link("/srv/main.rs", Some(followed))),
+                Some(EntryBadge::Link)
+            );
+        }
+        let file = DirectoryEntry::new(
+            PathBuf::from("/srv/main.rs"),
+            FileKind::File,
+            file_core::EntryMetadata::default(),
+            false,
+        );
+        assert_eq!(link_badge(&file), None);
     }
 
     #[test]
@@ -297,7 +362,11 @@ mod tests {
     fn favorites_are_list_folders_or_their_own_line_icons() {
         let src = Path::new("/srv/project/src");
         assert_eq!(
-            colored(favorite_icon(FileIconStyle::Colored, src, IconSymbol::Bookmark)),
+            colored(favorite_icon(
+                FileIconStyle::Colored,
+                src,
+                IconSymbol::Bookmark
+            )),
             "folder-src"
         );
         assert_eq!(

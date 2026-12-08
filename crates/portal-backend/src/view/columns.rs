@@ -219,7 +219,8 @@ fn lane_entry_row(
         }
     })
     .width(Length::Fill);
-    let trailing: Element<'static, SessionMessage> = if entry.kind() == FileKind::Directory {
+    let trailing: Element<'static, SessionMessage> = if entry.followed_kind() == FileKind::Directory
+    {
         themed_icon(IconSymbol::ChevronRight, tone, geometry.chevron_icon_size).into()
     } else {
         Space::new()

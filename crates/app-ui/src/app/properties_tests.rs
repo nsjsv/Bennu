@@ -18,15 +18,11 @@ fn application_multi_selection_opens_the_shared_target_set_loader() {
             FileKind::File,
             file_core::EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
         file_core::DirectoryEntry::new(
             second.clone(),
             FileKind::File,
             file_core::EntryMetadata::default(),
-            false,
-            false,
             false,
         ),
     ]
@@ -35,7 +31,10 @@ fn application_multi_selection_opens_the_shared_target_set_loader() {
     browser
         .tab_mut()
         .selected_paths
-        .replace(std::collections::HashSet::from([first.clone(), second.clone()]));
+        .replace(std::collections::HashSet::from([
+            first.clone(),
+            second.clone(),
+        ]));
 
     let _command = browser.open_selected_file_properties();
 
@@ -469,7 +468,6 @@ fn discovered(path: &std::path::Path) -> file_core::DiscoveredDirectoryEntry {
         path.file_name().unwrap().to_os_string(),
         kind,
         false,
-        false,
         &metadata,
     )
 }
@@ -727,11 +725,22 @@ fn a_written_folder_style_shows_in_the_properties_and_failures_are_explained() {
         failed: Vec::new(),
     };
 
-    let _ = browser.accept_properties_folder_style(properties_request(path.clone(), 3), report.clone());
-    assert!(loaded_single_snapshot(&browser).folder_style.as_ref().unwrap().is_default());
+    let _ =
+        browser.accept_properties_folder_style(properties_request(path.clone(), 3), report.clone());
+    assert!(loaded_single_snapshot(&browser)
+        .folder_style
+        .as_ref()
+        .unwrap()
+        .is_default());
 
     let _ = browser.accept_properties_folder_style(properties_request(path.clone(), 4), report);
-    assert_eq!(loaded_single_snapshot(&browser).folder_style.as_ref().unwrap(), &blue);
+    assert_eq!(
+        loaded_single_snapshot(&browser)
+            .folder_style
+            .as_ref()
+            .unwrap(),
+        &blue
+    );
 
     let failed = file_core::FolderStyleChangeReport {
         changed: Vec::new(),
@@ -739,7 +748,12 @@ fn a_written_folder_style_shows_in_the_properties_and_failures_are_explained() {
     };
     let _ = browser.accept_properties_folder_style(properties_request(path, 4), failed);
     assert_eq!(
-        browser.properties.as_ref().unwrap().folder_style_failure.as_deref(),
+        browser
+            .properties
+            .as_ref()
+            .unwrap()
+            .folder_style_failure
+            .as_deref(),
         Some("This location can't store a folder style")
     );
 }

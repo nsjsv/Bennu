@@ -11,7 +11,7 @@ use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::entry_record::EntryRecord;
-use crate::{DirectoryEntry, FileError, FileKind, ScanWarning};
+use crate::{DirectoryEntry, FileError, FileKind, LinkTarget, ScanWarning};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryFilesystemMetadata {
@@ -25,7 +25,8 @@ pub struct DirectoryFilesystemMetadata {
     pub permissions_mode: Option<u32>,
     pub user_id: Option<u32>,
     pub group_id: Option<u32>,
-    pub is_broken_symlink: bool,
+    /// 是链接时跟过去看到的东西；不是链接、跟不过去（没权限、绕成圈）时没有。
+    pub link_target: Option<LinkTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,20 +131,13 @@ pub struct DiscoveredDirectoryEntry {
 }
 
 impl DiscoveredDirectoryEntry {
-    pub(crate) fn new(
-        path: PathBuf,
-        name: OsString,
-        kind: FileKind,
-        is_hidden: bool,
-        is_symlink: bool,
-    ) -> Self {
+    pub(crate) fn new(path: PathBuf, name: OsString, kind: FileKind, is_hidden: bool) -> Self {
         Self {
             inner: Arc::new(EntryRecord::new(
                 path,
                 name,
                 kind,
                 is_hidden,
-                is_symlink,
                 OnceCell::new(),
                 OnceCell::new(),
             )),
@@ -166,7 +160,6 @@ impl DiscoveredDirectoryEntry {
                 name,
                 FileKind::Other,
                 is_hidden,
-                false,
                 filesystem_metadata,
                 OnceCell::new(),
             )),
@@ -181,12 +174,11 @@ impl DiscoveredDirectoryEntry {
         name: OsString,
         kind: FileKind,
         is_hidden: bool,
-        is_symlink: bool,
         metadata: &std::fs::Metadata,
     ) -> Self {
         let filesystem_metadata = OnceCell::new();
         filesystem_metadata
-            .set(Ok(directory_filesystem_metadata(metadata, false)))
+            .set(Ok(filesystem_metadata_of(&path, metadata)))
             .expect("new filesystem metadata cell must be empty");
         Self {
             inner: Arc::new(EntryRecord::new(
@@ -194,7 +186,6 @@ impl DiscoveredDirectoryEntry {
                 name,
                 kind,
                 is_hidden,
-                is_symlink,
                 filesystem_metadata,
                 OnceCell::new(),
             )),
@@ -224,7 +215,7 @@ impl DiscoveredDirectoryEntry {
                 permissions_mode: None,
                 user_id: None,
                 group_id: None,
-                is_broken_symlink: false,
+                link_target: None,
             }))
             .expect("new filesystem metadata cell must be empty");
         let identity_names = OnceCell::new();
@@ -239,7 +230,6 @@ impl DiscoveredDirectoryEntry {
             name,
             kind,
             is_hidden,
-            false,
             filesystem_metadata,
             identity_names,
         );
@@ -279,10 +269,6 @@ impl DiscoveredDirectoryEntry {
 
     pub fn is_hidden(&self) -> bool {
         self.inner.is_hidden
-    }
-
-    pub fn is_symlink(&self) -> bool {
-        self.inner.is_symlink
     }
 
     pub fn filesystem_metadata(&self) -> DirectoryMetadataState<'_, DirectoryFilesystemMetadata> {
@@ -405,7 +391,7 @@ impl DirectoryMetadataResolver {
                                     break;
                                 }
                                 counters.filesystem_calls.fetch_add(1, Ordering::Relaxed);
-                                let read = read_filesystem_metadata(entry.path(), entry.is_symlink);
+                                let read = read_filesystem_metadata(entry.path());
                                 let warning = read
                                     .as_ref()
                                     .err()
@@ -582,20 +568,18 @@ pub(crate) fn complete_entry_from_metadata(
     name: OsString,
     is_hidden: bool,
     metadata: &std::fs::Metadata,
-    is_broken_symlink: bool,
 ) -> DirectoryEntry {
     let file_type = metadata.file_type();
-    let is_symlink = file_type.is_symlink();
     let kind = if file_type.is_dir() {
         FileKind::Directory
     } else if file_type.is_file() {
         FileKind::File
-    } else if is_symlink {
+    } else if file_type.is_symlink() {
         FileKind::Symlink
     } else {
         FileKind::Other
     };
-    let filesystem_metadata = directory_filesystem_metadata(metadata, is_broken_symlink);
+    let filesystem_metadata = filesystem_metadata_of(&path, metadata);
     let identity_names = DirectoryIdentityNames {
         owner_name: filesystem_metadata.user_id.map(user_name),
         group_name: filesystem_metadata.group_id.map(group_name),
@@ -605,29 +589,24 @@ pub(crate) fn complete_entry_from_metadata(
         name,
         kind,
         is_hidden,
-        is_symlink,
         OnceCell::new_with(Some(Ok(filesystem_metadata))),
         OnceCell::new_with(Some(Ok(identity_names))),
     )))
 }
 
-/// 一个条目的文件信息：链接本身的（不跟随），链接是不是断的另看一次。
-fn read_filesystem_metadata(
+/// 一个条目的文件信息（见 [`filesystem_metadata_of`]）。
+pub(crate) fn read_filesystem_metadata(
     path: &Path,
-    is_symlink: bool,
 ) -> std::io::Result<DirectoryFilesystemMetadata> {
     let metadata = std::fs::symlink_metadata(path)?;
-    let is_broken_symlink = is_symlink
-        && matches!(
-            std::fs::metadata(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        );
-    Ok(directory_filesystem_metadata(&metadata, is_broken_symlink))
+    Ok(filesystem_metadata_of(path, &metadata))
 }
 
-fn directory_filesystem_metadata(
+/// `metadata` 是 `path` 链接本身的（`lstat`，不跟随）；是链接就再跟过去 `stat` 一次，记下指向什么。
+/// 补信息、监视器、回收站、显示时补链接都经这里，几条路得到的一样；列目录不经这里（不碰链接目标）。
+fn filesystem_metadata_of(
+    path: &Path,
     metadata: &std::fs::Metadata,
-    is_broken_symlink: bool,
 ) -> DirectoryFilesystemMetadata {
     DirectoryFilesystemMetadata {
         len: metadata.len(),
@@ -639,7 +618,22 @@ fn directory_filesystem_metadata(
         permissions_mode: permissions_mode(metadata),
         user_id: user_id(metadata),
         group_id: group_id(metadata),
-        is_broken_symlink,
+        link_target: metadata
+            .file_type()
+            .is_symlink()
+            .then(|| link_target(path))
+            .flatten(),
+    }
+}
+
+fn link_target(path: &Path) -> Option<LinkTarget> {
+    match std::fs::metadata(path) {
+        Ok(target) if target.is_dir() => Some(LinkTarget::Directory),
+        Ok(target) if target.is_file() => Some(LinkTarget::File),
+        Ok(_) => Some(LinkTarget::Other),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(LinkTarget::Missing),
+        // 没权限、绕成圈：只知道它是个链接，不算坏（指向的东西可能还在）。
+        Err(_) => None,
     }
 }
 

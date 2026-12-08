@@ -15,14 +15,7 @@ use crate::model::{
 };
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        PathBuf::from(path),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
 /// /workspace：project（已展开，里面 main.rs）、a.txt、m.txt，图标视图。

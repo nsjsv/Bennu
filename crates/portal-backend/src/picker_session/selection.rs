@@ -84,9 +84,9 @@ impl PickerSession {
         match &self.kind {
             PickerKind::OpenFile {
                 directory: true, ..
-            } => entry.kind() == FileKind::Directory,
+            } => entry.followed_kind() == FileKind::Directory,
             PickerKind::OpenFile { .. } => {
-                entry.kind() != FileKind::Directory && !entry.is_broken_symlink()
+                entry.followed_kind() != FileKind::Directory && !entry.is_broken_symlink()
             }
             PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => true,
         }
@@ -94,7 +94,7 @@ impl PickerSession {
 
     /// 变淡显示：选不了、也进不去的条目（选文件夹时的文件，坏链接）。文件夹总能进入，不变淡。
     pub(crate) fn entry_dimmed(&self, entry: &DirectoryEntry) -> bool {
-        entry.kind() != FileKind::Directory && !self.entry_selectable(entry)
+        entry.followed_kind() != FileKind::Directory && !self.entry_selectable(entry)
     }
 
     /// 作用域里的条目，按显示顺序：列表与大图是全部行，多栏是焦点栏。
@@ -124,7 +124,9 @@ impl PickerSession {
             SelectionGesture::Replace | SelectionGesture::Toggle => Vec::new(),
         };
         self.keyboard_nav.place_cursor(path);
-        if matches!(self.kind, PickerKind::SaveFile { .. }) && entry.kind() == FileKind::File {
+        if matches!(self.kind, PickerKind::SaveFile { .. })
+            && entry.followed_kind() == FileKind::File
+        {
             self.name_input = entry.name().to_string_lossy().into_owned();
             self.overwrite_targets.clear();
         }
@@ -212,7 +214,7 @@ impl PickerSession {
         else {
             return SessionEffect::None;
         };
-        if entry.kind() == FileKind::Directory {
+        if entry.followed_kind() == FileKind::Directory {
             return self.begin_navigation(PickerLocation::Directory(path.to_path_buf()));
         }
         self.activate_file(&entry)

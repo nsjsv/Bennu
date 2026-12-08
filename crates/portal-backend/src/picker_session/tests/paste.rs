@@ -38,8 +38,6 @@ fn a_pasted_screenshot_is_saved_in_the_folder_and_selected() {
         FileKind::File,
         file_core::entry::EntryMetadata::default(),
         false,
-        false,
-        false,
     );
     session.update(SessionMessage::ScanReady(Box::new(DirectoryScanResult {
         location: PickerLocation::Directory(folder),

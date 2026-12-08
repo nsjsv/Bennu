@@ -13,11 +13,12 @@ use std::sync::OnceLock;
 use tokio::sync::OnceCell;
 
 use crate::directory_metadata::{
-    metadata_state, DirectoryFilesystemMetadata, DirectoryIdentityNames, DirectoryMetadataState,
-    DirectoryMetadataUnavailable,
+    metadata_state, read_filesystem_metadata, DirectoryFilesystemMetadata, DirectoryIdentityNames,
+    DirectoryMetadataState, DirectoryMetadataUnavailable,
 };
-use crate::media::MediaByName;
+use crate::entry::{followed_kind, LinkTarget};
 use crate::folder_style::{FolderCover, FolderStyle};
+use crate::media::MediaByName;
 use crate::tags::Tag;
 use crate::type_family::{name_types, NameTypes, TypeFamily};
 use crate::{DirectoryMetadataAvailability, EntryMetadata, FileKind};
@@ -64,7 +65,6 @@ pub(crate) struct EntryRecord {
     name: Option<Box<OsStr>>,
     pub(crate) kind: FileKind,
     pub(crate) is_hidden: bool,
-    pub(crate) is_symlink: bool,
     pub(crate) filesystem_metadata: FilesystemCell,
     pub(crate) identity_names: IdentityCell,
     /// 界面每帧都要问可见条目的类别（能不能出缩略图、画哪个图标），按名字查类型库要几微秒：
@@ -80,7 +80,6 @@ impl EntryRecord {
         name: OsString,
         kind: FileKind,
         is_hidden: bool,
-        is_symlink: bool,
         filesystem_metadata: FilesystemCell,
         identity_names: IdentityCell,
     ) -> Self {
@@ -90,7 +89,6 @@ impl EntryRecord {
             name,
             kind,
             is_hidden,
-            is_symlink,
             filesystem_metadata,
             identity_names,
             name_types: OnceLock::new(),
@@ -99,15 +97,13 @@ impl EntryRecord {
     }
 
     /// 由一份现成的文件信息建条目（搜索命中、占位条目等，不经扫描）：按各部分的状态填格子，
-    /// 还没有的留空。链接是否失效只在文件信息齐了时才有意义。
+    /// 还没有的留空。链接指向什么只在文件信息齐了时才有意义。
     pub(crate) fn from_metadata(
         path: PathBuf,
         name: OsString,
         kind: FileKind,
         metadata: EntryMetadata,
         is_hidden: bool,
-        is_symlink: bool,
-        is_broken_symlink: bool,
     ) -> Self {
         let filesystem_metadata = match metadata.filesystem_availability {
             DirectoryMetadataAvailability::Pending => OnceCell::new(),
@@ -122,7 +118,7 @@ impl EntryRecord {
                     permissions_mode: metadata.permissions_mode,
                     user_id: None,
                     group_id: None,
-                    is_broken_symlink,
+                    link_target: metadata.link_target,
                 })))
             }
             DirectoryMetadataAvailability::Unavailable => OnceCell::new_with(Some(Err(
@@ -146,7 +142,6 @@ impl EntryRecord {
             name,
             kind,
             is_hidden,
-            is_symlink,
             filesystem_metadata,
             identity_names,
         )
@@ -160,7 +155,6 @@ impl EntryRecord {
             name,
             self.kind,
             self.is_hidden,
-            self.is_symlink,
             self.filesystem_metadata.clone(),
             self.identity_names.clone(),
         );
@@ -169,12 +163,12 @@ impl EntryRecord {
     }
 
     /// 同一个条目换上已知的标签（刚写进去的、索引给的）。还没读过的文件夹样式不知道，就整个留着不读：
-    /// 显示时连标签一起再读一次，不能把样式当成没有。
+    /// 显示时连标签一起再读一次，不能把样式当成没有。没读过的链接可能指向文件夹，一样留着。
     pub(crate) fn with_tags(&self, tags: Vec<Tag>) -> Self {
         let mut tagged = self.renamed_to(self.path.clone(), self.name().to_os_string());
         let mut attributes = match self.attributes.get() {
             Some(attributes) => attributes.as_deref().cloned().unwrap_or_default(),
-            None if self.kind == FileKind::Directory => return tagged,
+            None if matches!(self.kind, FileKind::Directory | FileKind::Symlink) => return tagged,
             None => EntryAttributes::default(),
         };
         attributes.tags = tags;
@@ -204,12 +198,25 @@ impl EntryRecord {
         self.attributes.get()?.as_deref()?.folder_cover.as_ref()
     }
 
-    /// 没读过就读一次（文件读标签，文件夹再读样式、找封面图）；别的线程正读着就等它。阻塞。
-    /// 读到了什么（标签、样式、封面）为真：大多数条目什么都没有，读完界面不用重画。
+    /// 没读过就读一次（文件读标签，文件夹和指向文件夹的链接再读样式、找封面图）；别的线程正读着就等它。
+    /// 阻塞。链接的文件信息还没补就先补上（见 [`crate::read_entry_attributes`]）。读到了什么（标签、样式、
+    /// 封面）或补上了链接指向什么为真：大多数条目什么都没有，读完界面不用重画。
     pub(crate) fn read_attributes(&self) -> bool {
-        self.attributes
+        // 读失败不写：留给补信息的请求去读、去报警告。
+        let read_now = (self.kind == FileKind::Symlink && !self.filesystem_metadata.initialized())
+            .then(|| read_filesystem_metadata(&self.path).ok())
+            .flatten();
+        let link_target = read_now
+            .as_ref()
+            .map_or_else(|| self.link_target(), |metadata| metadata.link_target);
+        let is_folder = followed_kind(self.kind, link_target) == FileKind::Directory;
+        // 别的请求同时在补时写不进去，用它的；这次读到的照样拿来定读不读文件夹样式。
+        let link_followed =
+            read_now.is_some_and(|metadata| self.filesystem_metadata.set(Ok(metadata)).is_ok());
+        let found = self
+            .attributes
             .get_or_init(|| {
-                let (folder_style, folder_cover) = if self.kind == FileKind::Directory {
+                let (folder_style, folder_cover) = if is_folder {
                     let style =
                         crate::folder_style::read_folder_style(&self.path).unwrap_or_default();
                     let cover = FolderCover::find(&self.path, &style);
@@ -224,7 +231,8 @@ impl EntryRecord {
                 }
                 .boxed()
             })
-            .is_some()
+            .is_some();
+        link_followed || found
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -259,11 +267,15 @@ impl EntryRecord {
         *self.name_types.get_or_init(|| name_types(&self.path))
     }
 
-    pub(crate) fn is_broken_symlink(&self) -> bool {
-        matches!(
-            self.filesystem_metadata(),
-            DirectoryMetadataState::Complete(metadata) if metadata.is_broken_symlink
-        )
+    pub(crate) fn link_target(&self) -> Option<LinkTarget> {
+        match self.filesystem_metadata() {
+            DirectoryMetadataState::Complete(metadata) => metadata.link_target,
+            DirectoryMetadataState::Pending | DirectoryMetadataState::Unavailable(_) => None,
+        }
+    }
+
+    pub(crate) fn followed_kind(&self) -> FileKind {
+        followed_kind(self.kind, self.link_target())
     }
 
     /// 此刻的文件信息：还没补的部分标成 `Pending`，拿不到的标成 `Unavailable`。
@@ -280,6 +292,7 @@ impl EntryRecord {
                 metadata.changed = filesystem.changed;
                 metadata.readonly = filesystem.readonly;
                 metadata.permissions_mode = filesystem.permissions_mode;
+                metadata.link_target = filesystem.link_target;
             }
             DirectoryMetadataState::Unavailable(_) => {
                 metadata.filesystem_availability = DirectoryMetadataAvailability::Unavailable;

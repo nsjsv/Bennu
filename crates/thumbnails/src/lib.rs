@@ -16,8 +16,7 @@ mod purge;
 
 pub use cache_format::{file_uri, LARGEST_THUMBNAIL_EDGE};
 use cache_format::{
-    thumbnail_file_path, valid_thumbnail_dimensions, write_thumbnail,
-    ThumbnailBucket,
+    thumbnail_file_path, valid_thumbnail_dimensions, write_thumbnail, ThumbnailBucket,
 };
 pub use purge::keep_thumbnail_cache_trimmed;
 
@@ -83,8 +82,9 @@ impl ThumbnailRequest {
         self.cover_of.as_deref().unwrap_or(&self.source)
     }
 
-    /// 列出来的条目要哪张缩略图：图片、视频要它自己的；设了封面的文件夹要封面图的（读样式时看过图
-    /// 还在，带着它的版本）；别的没有。主程序和选择窗按同一条规则排缩略图。
+    /// 列出来的条目要哪张缩略图：图片、视频要它自己的（指向图片、视频的链接要目标的，按链接名认类型，
+    /// 版本用链接自己的：只用来认进程内的条目）；设了封面的文件夹要封面图的（读样式时看过图还在，带着
+    /// 它的版本）；别的没有。主程序和选择窗按同一条规则排缩略图。
     pub fn for_entry(entry: &file_core::DirectoryEntry, max_edge: u32) -> Option<Self> {
         if let Some(cover) = entry.folder_cover() {
             return is_supported_thumbnail_media(media_by_name(&cover.path)).then(|| Self {
@@ -99,7 +99,7 @@ impl ThumbnailRequest {
                 )
             });
         }
-        if entry.kind() != file_core::FileKind::File
+        if entry.followed_kind() != file_core::FileKind::File
             || !is_supported_thumbnail_media(entry.media_by_name())
         {
             return None;
@@ -142,7 +142,10 @@ impl CachedThumbnail {
     /// 留着解码好的像素，`Handle::from_path` 的编号只由路径算，换了内容也照画旧的。这里的编号由
     /// 路径和这一版源文件一起算：同一版（界面先用空的、再用补全的大小和修改时间来要）不重复解码，
     /// 换了一版就重读文件。
-    #[allow(clippy::disallowed_methods, reason = "只借它算编号；画的是自己写的缩略图缓存（可信，见解码沙箱规范）")]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只借它算编号；画的是自己写的缩略图缓存（可信，见解码沙箱规范）"
+    )]
     pub fn image_handle(&self) -> Handle {
         let mut identity = self.output.clone().into_os_string();
         identity.push(format!(
@@ -405,8 +408,12 @@ async fn generate_thumbnail(
     let uri = slot.uri.clone();
     // 压缩、写文件会阻塞，放到 blocking 线程池。
     tokio::task::spawn_blocking(move || {
-        write_thumbnail(&pixels, &output, &temporary, &uri, facts)
-            .map_err(|source| ThumbnailError::WriteThumbnail { path: output, source })
+        write_thumbnail(&pixels, &output, &temporary, &uri, facts).map_err(|source| {
+            ThumbnailError::WriteThumbnail {
+                path: output,
+                source,
+            }
+        })
     })
     .await
     .map_err(|source| ThumbnailError::Join(source.to_string()))??;
@@ -465,13 +472,17 @@ async fn video_thumbnail(source: &Path, edge: u32) -> Result<RgbaPixels, Thumbna
         .await
         .map_err(|source| ThumbnailError::Join(source.to_string()))??;
     drop(reservation);
-    pool.decode_picture(&scratch, RasterSource::Picture, DecodeBound::within(edge, edge))
-        .await
-        .map(|frame| frame.pixels)
-        .map_err(|source| ThumbnailError::ReadVideoFrame {
-            path: scratch.clone(),
-            source,
-        })
+    pool.decode_picture(
+        &scratch,
+        RasterSource::Picture,
+        DecodeBound::within(edge, edge),
+    )
+    .await
+    .map(|frame| frame.pixels)
+    .map_err(|source| ThumbnailError::ReadVideoFrame {
+        path: scratch.clone(),
+        source,
+    })
 }
 
 /// 读那个视频，只能写放成品的私有目录。
@@ -558,43 +569,45 @@ fn run_ffmpegthumbnailer(
     output: &Path,
     max_edge: u32,
 ) -> Result<(), ThumbnailError> {
-    let command_output = tool_confinement::std_command("ffmpegthumbnailer", &video_tool_access(source, output))
-        .arg("-i")
-        .arg(source)
-        .arg("-o")
-        .arg(output)
-        .arg("-s")
-        .arg(max_edge.to_string())
-        .arg("-t")
-        .arg("10%")
-        .output();
+    let command_output =
+        tool_confinement::std_command("ffmpegthumbnailer", &video_tool_access(source, output))
+            .arg("-i")
+            .arg(source)
+            .arg("-o")
+            .arg(output)
+            .arg("-s")
+            .arg(max_edge.to_string())
+            .arg("-t")
+            .arg("10%")
+            .output();
     handle_video_thumbnailer_output("ffmpegthumbnailer", source, command_output)
 }
 
 fn run_ffmpeg(source: &Path, output: &Path, max_edge: u32) -> Result<(), ThumbnailError> {
     let scale_filter = format!("scale={max_edge}:{max_edge}:force_original_aspect_ratio=decrease");
-    let command_output = tool_confinement::std_command("ffmpeg", &video_tool_access(source, output))
-        .arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error")
-        .arg("-y")
-        // 缩略图只要一帧，单线程解：多线程解码每个线程各留一套帧缓冲，实测常驻 103 MB → 79 MB。
-        // 不改成只解关键帧：关键帧隔得远的视频会取到片头（常是黑屏）。
-        .args(["-threads", "1"])
-        .arg("-ss")
-        .arg(VIDEO_THUMBNAIL_SEEK_TIME)
-        .arg("-i")
-        .arg(source)
-        .arg("-frames:v")
-        .arg("1")
-        .arg("-vf")
-        .arg(scale_filter)
-        .arg("-f")
-        .arg("image2")
-        .arg("-vcodec")
-        .arg("png")
-        .arg(output)
-        .output();
+    let command_output =
+        tool_confinement::std_command("ffmpeg", &video_tool_access(source, output))
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-y")
+            // 缩略图只要一帧，单线程解：多线程解码每个线程各留一套帧缓冲，实测常驻 103 MB → 79 MB。
+            // 不改成只解关键帧：关键帧隔得远的视频会取到片头（常是黑屏）。
+            .args(["-threads", "1"])
+            .arg("-ss")
+            .arg(VIDEO_THUMBNAIL_SEEK_TIME)
+            .arg("-i")
+            .arg(source)
+            .arg("-frames:v")
+            .arg("1")
+            .arg("-vf")
+            .arg(scale_filter)
+            .arg("-f")
+            .arg("image2")
+            .arg("-vcodec")
+            .arg("png")
+            .arg(output)
+            .output();
     handle_video_thumbnailer_output("ffmpeg", source, command_output)
 }
 

@@ -56,8 +56,6 @@ pub(crate) fn seeded_listing(session: &mut PickerSession, names: &[(&str, FileKi
                 kind,
                 file_core::entry::EntryMetadata::default(),
                 name.starts_with('.'),
-                false,
-                false,
             )
         })
         .collect();
@@ -327,8 +325,6 @@ fn double_click_directory_navigates() {
                 FileKind::Directory,
                 file_core::entry::EntryMetadata::default(),
                 false,
-                false,
-                false,
             )],
             ..Default::default()
         }),
@@ -416,8 +412,6 @@ fn scan_result(
                         kind,
                         file_core::entry::EntryMetadata::default(),
                         name.starts_with('.'),
-                        false,
-                        false,
                     )
                 })
                 .collect(),
@@ -702,8 +696,6 @@ fn a_file_opened_from_the_folder_preview_is_double_clicked_once_its_folder_is_li
                 file.clone(),
                 FileKind::File,
                 file_core::entry::EntryMetadata::default(),
-                false,
-                false,
                 false,
             )],
             ..Default::default()

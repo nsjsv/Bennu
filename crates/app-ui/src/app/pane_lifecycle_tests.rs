@@ -35,8 +35,6 @@ fn tab_with_selection(id: usize, directory: &str, selected_name: &str) -> Browse
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )]
     .into();
     tab.selected_paths.insert(selected.clone());

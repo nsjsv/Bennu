@@ -38,7 +38,6 @@ fn entry(path: &str, kind: FileKind) -> DiscoveredDirectoryEntry {
         Path::new(path).file_name().unwrap().to_owned(),
         kind,
         false,
-        false,
         &metadata,
     )
 }

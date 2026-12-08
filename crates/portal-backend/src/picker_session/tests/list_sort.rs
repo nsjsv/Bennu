@@ -17,8 +17,6 @@ fn entry(session: &PickerSession, name: &str, kind: FileKind, len: u64) -> Direc
             ..EntryMetadata::default()
         },
         name.starts_with('.'),
-        false,
-        false,
     )
 }
 

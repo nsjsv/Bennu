@@ -18,8 +18,6 @@ fn directory_entry(path: &str) -> DirectoryEntry {
         FileKind::Directory,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 

@@ -9,7 +9,7 @@ fn entry(path: &Path, kind: FileKind, len: u64) -> DirectoryEntry {
         len,
         ..EntryMetadata::default()
     };
-    DirectoryEntry::new(path.to_path_buf(), kind, metadata, false, false, false)
+    DirectoryEntry::new(path.to_path_buf(), kind, metadata, false)
 }
 
 fn file(path: &Path, len: u64) -> DirectoryEntry {

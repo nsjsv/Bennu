@@ -746,7 +746,7 @@ async fn scan_directory_marks_symlinks_and_broken_symlinks() {
         .unwrap();
 
     assert_eq!(link.kind(), FileKind::Symlink);
-    assert!(link.is_symlink());
+    assert_eq!(link.followed_kind(), FileKind::File);
     assert!(!link.is_broken_symlink());
     assert_eq!(broken.kind(), FileKind::Symlink);
     assert!(broken.is_broken_symlink());

@@ -70,7 +70,7 @@ impl FileBrowser {
     /// 同一套分类，免得菜单给出一个点了没反应的入口。
     pub(in crate::app) fn selection_has_convertible_file(&self) -> bool {
         self.selected_paths_for_operation().iter().any(|path| {
-            may_be_convertible(path) && self.entry_kind(path) != Some(FileKind::Directory)
+            may_be_convertible(path) && self.followed_entry_kind(path) != Some(FileKind::Directory)
         })
     }
 

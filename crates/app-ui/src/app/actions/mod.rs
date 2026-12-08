@@ -264,9 +264,9 @@ impl FileBrowser {
                 self.selected_paths_for_operation()
                     .into_iter()
                     .map(|path| {
-                        let is_directory = self
-                            .entry_for_path(&path)
-                            .is_some_and(|entry| entry.kind() == file_core::FileKind::Directory);
+                        let is_directory = self.entry_for_path(&path).is_some_and(|entry| {
+                            entry.followed_kind() == file_core::FileKind::Directory
+                        });
                         (path, is_directory)
                     })
                     .collect()

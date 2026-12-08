@@ -572,7 +572,7 @@ impl FileBrowser {
         self.rename_input_history.reset();
         self.rename_rejection = None;
         let kind = self
-            .entry_kind(&path)
+            .followed_entry_kind(&path)
             .map_or(EntryNameKind::File, EntryNameKind::from);
         let stem = rename_stem_graphemes(&self.rename_input, kind);
         self.renaming = Some(path);

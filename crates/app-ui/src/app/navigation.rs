@@ -1,4 +1,4 @@
-use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry, FileKind};
+use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry};
 use iced::Task;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -566,10 +566,6 @@ impl FileBrowser {
         })
     }
 
-    pub(super) fn entry_kind_recursive(&self, path: &Path) -> Option<FileKind> {
-        self.entry_for_path(path).map(|entry| entry.kind())
-    }
-
     fn capture_directory_loading_placeholder(&self) -> Option<DirectoryLoadingPlaceholder> {
         let tab = self.tab();
         if tab.view_mode() != BrowserViewMode::List || tab.entries.is_empty() {
@@ -720,7 +716,8 @@ mod ancestor_tests;
 #[cfg(test)]
 mod tests {
     use file_core::{
-        discover_directory_with_progress, DirectoryMetadataAvailability, EntryMetadata, ScanOptions,
+        discover_directory_with_progress, DirectoryMetadataAvailability, EntryMetadata, FileKind,
+        ScanOptions,
     };
 
     use super::*;
@@ -781,8 +778,6 @@ mod tests {
                     current_directory.join(format!("entry-{index:04}-{}", "界".repeat(64))),
                     FileKind::File,
                     EntryMetadata::default(),
-                    false,
-                    false,
                     false,
                 )
             })
@@ -864,8 +859,6 @@ mod tests {
             FileKind::Directory,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         );
         let tab = browser.tab_mut();
         tab.choose_view_mode(BrowserViewMode::List);
@@ -877,8 +870,6 @@ mod tests {
                 abandoned.join("f.txt"),
                 FileKind::File,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             ),
         ]

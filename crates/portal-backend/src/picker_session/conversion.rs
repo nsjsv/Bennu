@@ -76,7 +76,7 @@ enum SourceFamily {
 }
 
 fn source_family(entry: &DirectoryEntry) -> Option<SourceFamily> {
-    if entry.kind() != FileKind::File {
+    if entry.followed_kind() != FileKind::File {
         return None;
     }
     match entry.media_by_name() {
@@ -271,7 +271,7 @@ impl PickerSession {
     pub(crate) fn conversion_target(&self, entry: &DirectoryEntry) -> Option<ConversionTarget> {
         if self
             .active_filter
-            .entry_allowed(&entry.name().to_string_lossy(), entry.kind())
+            .entry_allowed(&entry.name().to_string_lossy(), entry.followed_kind())
         {
             return None;
         }
@@ -466,7 +466,7 @@ impl PickerSession {
 
 /// 照片：能带拍摄地点、能缩小的像素图（矢量图都不是）。
 fn photo_kind(entry: &DirectoryEntry) -> Option<RasterSource> {
-    match (entry.kind(), entry.media_by_name()) {
+    match (entry.followed_kind(), entry.media_by_name()) {
         (FileKind::File, MediaByName::Image(ImageKind::Raster(kind))) => Some(kind),
         _ => None,
     }

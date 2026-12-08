@@ -1,4 +1,7 @@
-#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "测试只解自己造的、自己产出的文件"
+)]
 use file_core::media_by_name;
 use image::ImageEncoder;
 use std::ffi::OsString;
@@ -194,7 +197,11 @@ async fn decoded_preview_pixels_are_stored_as_the_requested_size() {
     let request = thumbnail_request(&source, 1024);
     let facts = request.metadata;
     // 预览按 1200 宽解出来的像素。
-    let decoded = rgba(image::RgbaImage::from_pixel(1200, 900, image::Rgba([10, 20, 30, 255])));
+    let decoded = rgba(image::RgbaImage::from_pixel(
+        1200,
+        900,
+        image::Rgba([10, 20, 30, 255]),
+    ));
 
     store_decoded_thumbnail(&cache_dir, &request, facts, (2000, 1500), &decoded).unwrap();
     let stored = load_cached_thumbnail(&cache_dir, request.clone())
@@ -587,8 +594,6 @@ fn a_folder_with_a_cover_asks_for_the_cover_thumbnail() {
             file_core::FileKind::Directory,
             file_core::EntryMetadata::default(),
             false,
-            false,
-            false,
         )
     };
     let shown = folder(&folder_path);
@@ -613,8 +618,6 @@ fn videos_have_thumbnails_and_plain_folders_and_text_do_not() {
             kind,
             file_core::EntryMetadata::default(),
             false,
-            false,
-            false,
         )
     };
     assert!(
@@ -628,5 +631,52 @@ fn videos_have_thumbnails_and_plain_folders_and_text_do_not() {
     );
     assert!(
         ThumbnailRequest::for_entry(&entry("album", file_core::FileKind::Directory), 128).is_none()
+    );
+}
+
+/// 指向图片的链接出目标的缩略图（按链接的地址存，版本是目标的）；还不知道指向什么、坏了、指向文件夹
+/// 的链接没有。
+#[tokio::test]
+async fn a_link_to_a_picture_is_thumbnailed_from_its_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("photo.png");
+    image::RgbImage::new(300, 150).save(&target).unwrap();
+    let link = dir.path().join("shortcut.png");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let entry = |link_target: Option<file_core::LinkTarget>| {
+        file_core::DirectoryEntry::new(
+            link.clone(),
+            file_core::FileKind::Symlink,
+            file_core::EntryMetadata {
+                link_target,
+                ..file_core::EntryMetadata::default()
+            },
+            false,
+        )
+    };
+    for link_target in [
+        None,
+        Some(file_core::LinkTarget::Missing),
+        Some(file_core::LinkTarget::Directory),
+    ] {
+        assert_eq!(ThumbnailRequest::for_entry(&entry(link_target), 96), None);
+    }
+
+    let request = ThumbnailRequest::for_entry(&entry(Some(file_core::LinkTarget::File)), 96)
+        .expect("a link to a picture has a thumbnail");
+    let thumbnail = load_or_generate_thumbnail(dir.path().join("cache"), request)
+        .await
+        .unwrap();
+
+    assert_eq!((thumbnail.width, thumbnail.height), (128, 64));
+    let texts = png_texts(&thumbnail.output);
+    assert_eq!(text(&texts, "Thumb::URI"), Some(file_uri(&link).as_str()));
+    assert_eq!(
+        text(&texts, "Thumb::MTime"),
+        Some(
+            unix_seconds(&std::fs::metadata(&target).unwrap())
+                .to_string()
+                .as_str()
+        )
     );
 }

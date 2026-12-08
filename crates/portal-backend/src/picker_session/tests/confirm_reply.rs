@@ -271,8 +271,6 @@ fn confirmed_reply_carries_active_filter_rule() {
         FileKind::File,
         file_core::entry::EntryMetadata::default(),
         false,
-        false,
-        false,
     )];
     session.apply_scan(DirectoryScanResult {
         location: session.location().clone(),

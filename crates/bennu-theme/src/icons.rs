@@ -12,6 +12,8 @@ pub enum IconSymbol {
     ArrowLeft,
     ArrowRight,
     ArrowUp,
+    /// 链接角标：指着别处的东西。
+    ArrowUpRight,
     Bookmark,
     Check,
     FileSolid,
@@ -186,6 +188,7 @@ impl IconSymbol {
             Self::ArrowLeft => include_bytes!("../assets/icons/lucide/arrow-left.svg"),
             Self::ArrowRight => include_bytes!("../assets/icons/lucide/arrow-right.svg"),
             Self::ArrowUp => include_bytes!("../assets/icons/lucide/arrow-up.svg"),
+            Self::ArrowUpRight => include_bytes!("../assets/icons/lucide/arrow-up-right.svg"),
             Self::Bookmark => include_bytes!("../assets/icons/lucide/bookmark.svg"),
             Self::Check => include_bytes!("../assets/icons/lucide/check.svg"),
             Self::ChevronRight => CHEVRON_RIGHT_ICON,

@@ -5,18 +5,42 @@ use crate::folder_style::{FolderCover, FolderStyle};
 use crate::media::MediaByName;
 use crate::tags::Tag;
 use crate::type_family::TypeFamily;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+/// 条目自己是什么（列目录时就知道，不会变）：链接就是 `Symlink`，不管指向什么。排序、合计、复制删除
+/// 看这个；画图标、打开、预览看 [`DirectoryEntry::followed_kind`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
     Directory,
     File,
     Symlink,
     Other,
+}
+
+/// 符号链接跟过去看到的东西。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget {
+    Directory,
+    File,
+    /// 设备、管道、套接字。
+    Other,
+    /// 指向的东西不在了（坏链接）。
+    Missing,
+}
+
+/// 跟着链接看是什么：链接跟过去是文件夹、文件、其他的就是那个；不是链接、坏链接、还不知道指向什么的
+/// 是自己的种类。
+pub(crate) fn followed_kind(kind: FileKind, link_target: Option<LinkTarget>) -> FileKind {
+    match link_target {
+        Some(LinkTarget::Directory) => FileKind::Directory,
+        Some(LinkTarget::File) => FileKind::File,
+        Some(LinkTarget::Other) => FileKind::Other,
+        Some(LinkTarget::Missing) | None => kind,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,6 +64,8 @@ pub struct EntryMetadata {
     pub owner_name: Option<String>,
     pub group_name: Option<String>,
     pub permissions_mode: Option<u32>,
+    /// 是链接时跟过去看到的东西；不是链接、跟不过去（没权限、绕成圈）、来源不知道（搜索索引）时没有。
+    pub link_target: Option<LinkTarget>,
 }
 
 impl EntryMetadata {
@@ -76,20 +102,14 @@ mod tests {
         assert_eq!(metadata.owner_name, None);
         assert_eq!(metadata.group_name, None);
         assert_eq!(metadata.permissions_mode, None);
+        assert_eq!(metadata.link_target, None);
         assert!(!metadata.readonly);
     }
 
     #[test]
     fn expands_as_directory_covers_directories_and_supported_archives() {
         let entry = |path: &str, kind: FileKind| {
-            DirectoryEntry::new(
-                PathBuf::from(path),
-                kind,
-                EntryMetadata::default(),
-                false,
-                false,
-                false,
-            )
+            DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
         };
 
         assert!(entry("/workspace/notes", FileKind::Directory).expands_as_directory());
@@ -106,8 +126,6 @@ mod tests {
             PathBuf::from(path),
             FileKind::File,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         )
     }
@@ -152,43 +170,11 @@ pub struct DirectoryEntry {
 }
 
 impl DirectoryEntry {
-    pub fn new(
-        path: PathBuf,
-        kind: FileKind,
-        metadata: EntryMetadata,
-        is_hidden: bool,
-        is_symlink: bool,
-        is_broken_symlink: bool,
-    ) -> Self {
+    /// 链接跟过去看到什么经 `metadata.link_target` 带进来。
+    pub fn new(path: PathBuf, kind: FileKind, metadata: EntryMetadata, is_hidden: bool) -> Self {
         let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
-        Self::with_file_name(
-            path,
-            name,
-            kind,
-            metadata,
-            is_hidden,
-            is_symlink,
-            is_broken_symlink,
-        )
-    }
-
-    pub(crate) fn with_file_name(
-        path: PathBuf,
-        name: OsString,
-        kind: FileKind,
-        metadata: EntryMetadata,
-        is_hidden: bool,
-        is_symlink: bool,
-        is_broken_symlink: bool,
-    ) -> Self {
         Self::from_record(Arc::new(EntryRecord::from_metadata(
-            path,
-            name,
-            kind,
-            metadata,
-            is_hidden,
-            is_symlink,
-            is_broken_symlink,
+            path, name, kind, metadata, is_hidden,
         )))
     }
 
@@ -234,12 +220,19 @@ impl DirectoryEntry {
         self.record.is_hidden
     }
 
-    pub fn is_symlink(&self) -> bool {
-        self.record.is_symlink
+    pub fn is_broken_symlink(&self) -> bool {
+        self.link_target() == Some(LinkTarget::Missing)
     }
 
-    pub fn is_broken_symlink(&self) -> bool {
-        self.record.is_broken_symlink()
+    /// 链接跟过去看到的东西；不是链接、文件信息还没补、跟不过去时没有。显示出来的链接在
+    /// [`read_entry_attributes`] 那一趟里补上。
+    pub fn link_target(&self) -> Option<LinkTarget> {
+        self.record.link_target()
+    }
+
+    /// 跟着链接看是什么（见 [`FileKind`]）：画图标、出缩略图、打开、展开、预览按它。
+    pub fn followed_kind(&self) -> FileKind {
+        self.record.followed_kind()
     }
 
     /// 文件大小，不复制别的信息（排序、汇总每次比较都要读）；还没补或拿不到时是 0。
@@ -347,10 +340,10 @@ impl DirectoryEntry {
         }
     }
 
-    /// 条目能否在视图中就地展开:真实目录,或当文件夹用的压缩包(外壳不算,见
+    /// 条目能否在视图中就地展开:真实目录、指向目录的链接,或当文件夹用的压缩包(外壳不算,见
     /// `ArchiveKind`)。列表展开、图标网格 disclosure、视图切换迁移共用这一判定。
     pub fn expands_as_directory(&self) -> bool {
-        self.kind() == FileKind::Directory || archive_opens_as_folder(self.path())
+        self.followed_kind() == FileKind::Directory || archive_opens_as_folder(self.path())
     }
 }
 
@@ -363,8 +356,6 @@ impl PartialEq for DirectoryEntry {
                     && self.name() == other.name()
                     && self.kind() == other.kind()
                     && self.is_hidden() == other.is_hidden()
-                    && self.is_symlink() == other.is_symlink()
-                    && self.is_broken_symlink() == other.is_broken_symlink()
                     && self.metadata() == other.metadata()
                     && self.tags() == other.tags()))
     }
@@ -381,8 +372,6 @@ impl fmt::Debug for DirectoryEntry {
             .field("kind", &self.kind())
             .field("metadata", &self.metadata())
             .field("is_hidden", &self.is_hidden())
-            .field("is_symlink", &self.is_symlink())
-            .field("is_broken_symlink", &self.is_broken_symlink())
             .field("discovery_index", &self.discovery_index)
             .finish()
     }
@@ -390,7 +379,9 @@ impl fmt::Debug for DirectoryEntry {
 
 /// 给还没读过的条目读扩展属性（标签，文件夹再读样式、找封面图），写进各自的记录（指向同一记录的
 /// 句柄都看得到）。阻塞：文件一次 `getxattr`，文件夹两次再加一次 `open`（没设封面时看
-/// `.directory`），调用方放到阻塞线程里。只该拿显示出来的条目来读。有一条读到了什么为真：值得重画。
+/// `.directory`），调用方放到阻塞线程里。只该拿显示出来的条目来读。链接文件信息还没补的先补上（多一次
+/// `lstat`、一次 `stat`）：要知道指向什么才画得出图标、才知道读不读文件夹样式；列目录时不碰链接目标。
+/// 有一条读到了什么（或补上了链接指向什么）为真：值得重画。
 pub fn read_entry_attributes(entries: &[DirectoryEntry]) -> bool {
     let mut found = false;
     for entry in entries {
@@ -398,3 +389,7 @@ pub fn read_entry_attributes(entries: &[DirectoryEntry]) -> bool {
     }
     found
 }
+
+#[cfg(test)]
+#[path = "link_target_tests.rs"]
+mod link_target_tests;

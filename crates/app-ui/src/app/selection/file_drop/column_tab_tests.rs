@@ -11,14 +11,7 @@ use crate::model::{
 };
 
 fn file_entry(path: PathBuf) -> DirectoryEntry {
-    DirectoryEntry::new(
-        path,
-        FileKind::File,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
 }
 
 #[test]

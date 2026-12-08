@@ -146,7 +146,6 @@ fn discovered(path: &Path) -> DiscoveredDirectoryEntry {
         path.file_name().unwrap().to_os_string(),
         file_core::FileKind::Directory,
         true,
-        false,
         &metadata,
     )
 }

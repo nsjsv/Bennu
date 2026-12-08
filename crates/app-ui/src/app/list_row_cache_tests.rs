@@ -19,14 +19,7 @@ use crate::transfer_placeholder_view::{list_row_layout, ListRowLayout, ListTrans
 const ROW_HEIGHT: f32 = 40.0;
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        PathBuf::from(path),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
 fn expanded(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDirectory {

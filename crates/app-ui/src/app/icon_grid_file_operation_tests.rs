@@ -37,8 +37,6 @@ fn directory_entry(path: &str) -> DirectoryEntry {
         FileKind::Directory,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 
@@ -66,8 +64,6 @@ fn completed_root_rename_migrates_temporary_icon_grid_tree() {
                 root.join("report.txt"),
                 FileKind::File,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             )]
             .into(),
@@ -140,8 +136,6 @@ fn completed_root_rename_migrates_temporary_icon_grid_tree() {
                 renamed.join("report.txt"),
                 FileKind::File,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             )],
             skipped: Vec::new(),

@@ -1057,8 +1057,6 @@ mod tests {
             FileKind::File,
             metadata,
             false,
-            false,
-            false,
         )
     }
 
@@ -1094,8 +1092,6 @@ mod tests {
                     std::path::PathBuf::from(format!("/workspace/item-{index:02}")),
                     FileKind::File,
                     EntryMetadata::default(),
-                    false,
-                    false,
                     false,
                 )
             })

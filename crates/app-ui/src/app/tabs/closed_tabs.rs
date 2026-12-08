@@ -110,8 +110,6 @@ mod tests {
             FileKind::Directory,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         )]
         .into();
         browser

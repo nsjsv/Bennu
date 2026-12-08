@@ -350,8 +350,6 @@ fn file_entry(path: &str) -> file_core::DirectoryEntry {
         file_core::FileKind::File,
         file_core::EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 

@@ -24,8 +24,6 @@ fn scan_into(session: &mut crate::picker_session::PickerSession, directory: &Pat
                 FileKind::File,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
         })
         .collect();
@@ -231,4 +229,61 @@ fn files_are_dimmed_only_when_choosing_folders() {
     let rows = file_picker.rows();
     assert!(!file_picker.entry_dimmed(&rows[0].entry));
     assert!(!file_picker.entry_dimmed(&rows[1].entry));
+}
+
+/// 链接按指向的东西用：指向文件夹的双击进去（进链接自己的路径）、选文件夹时能选、选文件时不能当答案；
+/// 指向文件的选文件时能选；坏链接都不能选。
+#[test]
+fn links_are_entered_and_picked_as_what_they_point_to() {
+    let link = |session: &crate::picker_session::PickerSession, name: &str, target| {
+        DirectoryEntry::new(
+            session.current_directory().unwrap().join(name),
+            FileKind::Symlink,
+            EntryMetadata {
+                link_target: Some(target),
+                ..EntryMetadata::default()
+            },
+            false,
+        )
+    };
+    for directory in [false, true] {
+        let (mut session, _receiver) = session(PickerKind::OpenFile {
+            multiple: false,
+            directory,
+        });
+        let entries = vec![
+            link(&session, "linked", file_core::LinkTarget::Directory),
+            link(&session, "photo.png", file_core::LinkTarget::File),
+            link(&session, "broken", file_core::LinkTarget::Missing),
+        ];
+        let location = session.location().clone();
+        session.update(SessionMessage::ScanReady(Box::new(DirectoryScanResult {
+            location,
+            outcome: Ok(DirectoryScanOutcome {
+                entries: entries.clone(),
+                ..Default::default()
+            }),
+        })));
+
+        let selectable = entries
+            .iter()
+            .map(|entry| session.entry_selectable(entry))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            selectable,
+            [directory, !directory, false],
+            "directory: {directory}"
+        );
+
+        let row = session
+            .rows()
+            .iter()
+            .position(|row| row.entry.path() == entries[0].path())
+            .unwrap();
+        let effect = session.update(session.entry_double_click(row));
+        assert!(
+            matches!(&effect, crate::picker_session::SessionEffect::NavigateLocation(PickerLocation::Directory(target)) if target == entries[0].path()),
+            "directory: {directory}"
+        );
+    }
 }

@@ -15,8 +15,6 @@ fn entry(path: &str) -> DirectoryEntry {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 

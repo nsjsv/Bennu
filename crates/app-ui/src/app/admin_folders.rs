@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::{
     is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
-    FileKind, ScanOptions,
+    FileKind, LinkTarget, ScanOptions,
 };
 use iced::Task;
 
@@ -247,12 +247,17 @@ fn listed_entries(
     entries
 }
 
+/// 管理员服务给的种类是跟着链接看到的：链接和普通浏览一样记成 `Symlink`（排序按链接本身），
+/// 指向什么放进 `link_target`。
 fn directory_entry(directory: &Path, entry: AdminEntry) -> DirectoryEntry {
-    let kind = match entry.kind {
-        AdminEntryKind::Directory => FileKind::Directory,
-        AdminEntryKind::File => FileKind::File,
-        AdminEntryKind::BrokenSymlink => FileKind::Symlink,
-        AdminEntryKind::Other => FileKind::Other,
+    let (kind, link_target) = match (entry.is_symlink, entry.kind) {
+        (false, AdminEntryKind::Directory) => (FileKind::Directory, None),
+        (false, AdminEntryKind::File) => (FileKind::File, None),
+        (false, AdminEntryKind::BrokenSymlink | AdminEntryKind::Other) => (FileKind::Other, None),
+        (true, AdminEntryKind::Directory) => (FileKind::Symlink, Some(LinkTarget::Directory)),
+        (true, AdminEntryKind::File) => (FileKind::Symlink, Some(LinkTarget::File)),
+        (true, AdminEntryKind::Other) => (FileKind::Symlink, Some(LinkTarget::Other)),
+        (true, AdminEntryKind::BrokenSymlink) => (FileKind::Symlink, Some(LinkTarget::Missing)),
     };
     let metadata = EntryMetadata {
         filesystem_availability: DirectoryMetadataAvailability::Complete,
@@ -263,6 +268,7 @@ fn directory_entry(directory: &Path, entry: AdminEntry) -> DirectoryEntry {
         owner_name: entry.owner,
         group_name: entry.group,
         permissions_mode: entry.mode,
+        link_target,
         ..EntryMetadata::default()
     };
     DirectoryEntry::new(
@@ -270,8 +276,6 @@ fn directory_entry(directory: &Path, entry: AdminEntry) -> DirectoryEntry {
         kind,
         metadata,
         is_hidden_name(&entry.name),
-        entry.is_symlink,
-        entry.kind == AdminEntryKind::BrokenSymlink,
     )
 }
 

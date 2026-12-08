@@ -158,8 +158,6 @@ async fn an_added_file_changes_the_total_without_reading_the_directory_again() {
                 ..EntryMetadata::default()
             },
             false,
-            false,
-            false,
         ));
 
     assert_eq!(status(&mut browser).0, Some(108));

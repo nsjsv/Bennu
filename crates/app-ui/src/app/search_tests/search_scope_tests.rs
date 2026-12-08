@@ -27,15 +27,11 @@ fn columns_browser(root: &Path) -> (FileBrowser, PathBuf, PathBuf, PathBuf) {
             FileKind::File,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
         DirectoryEntry::new(
             project.clone(),
             FileKind::Directory,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         ),
     ]
@@ -47,8 +43,6 @@ fn columns_browser(root: &Path) -> (FileBrowser, PathBuf, PathBuf, PathBuf) {
                 child_file.clone(),
                 FileKind::File,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             )]
             .into(),

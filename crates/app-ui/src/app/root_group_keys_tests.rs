@@ -23,8 +23,6 @@ fn file_entry(name: &str) -> DirectoryEntry {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 

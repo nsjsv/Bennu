@@ -12,14 +12,7 @@ use crate::shortcuts::{FileContentKey, ShortcutAction};
 use file_operations::QueuedFileOperation;
 
 fn entry(path: &Path, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        path.to_path_buf(),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path.to_path_buf(), kind, EntryMetadata::default(), false)
 }
 
 /// /workspace 里一个文件、一个文件夹，选中文件。

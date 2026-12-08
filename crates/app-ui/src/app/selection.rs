@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use file_core::{archive_opens_as_folder, is_supported_archive_path, EntryNameKind, FileKind};
+use file_core::{
+    archive_opens_as_folder, is_supported_archive_path, DirectoryEntry, EntryNameKind, FileKind,
+};
 use iced::Task;
 
 use super::{FileBrowser, DOUBLE_CLICK_THRESHOLD};
@@ -44,10 +46,10 @@ mod selected_entries;
 #[cfg(test)]
 mod summary_tests;
 // spring_open 的 tick 间隔常量由 app.rs 的 subscription 引用。
+mod display_order;
 pub(super) mod spring_open;
 #[cfg(test)]
 mod tests;
-mod display_order;
 use display_order::RangeSource;
 #[cfg(test)]
 mod wayland_drop;
@@ -545,7 +547,7 @@ impl FileBrowser {
     }
 
     fn update_open_column_directory_for_entry(&mut self, path: &Path) {
-        let next_directory = match self.entry_kind(path) {
+        let next_directory = match self.followed_entry_kind(path) {
             Some(FileKind::Directory) => Some(path.to_path_buf()),
             _ => path.parent().map(Path::to_path_buf),
         };
@@ -638,20 +640,22 @@ impl FileBrowser {
             .find(|column_directory| column_directory == directory)
     }
 
-    pub(super) fn entry_kind(&self, path: &Path) -> Option<FileKind> {
-        self.entry_kind_recursive(path)
+    /// 条目当什么用（链接按它指向的东西，见 `DirectoryEntry::followed_kind`）：打开、预览、菜单、改名
+    /// 拆不拆扩展名都按它。没加载到的条目是 `None`。
+    pub(super) fn followed_entry_kind(&self, path: &Path) -> Option<FileKind> {
+        self.entry_for_path(path).map(DirectoryEntry::followed_kind)
     }
 
     /// 给副本、链接起首选名时的类型：目录不拆扩展名。没加载到的条目按文件处理。
     pub(super) fn entry_name_kind(&self, path: &Path) -> EntryNameKind {
-        self.entry_kind(path)
+        self.followed_entry_kind(path)
             .map_or(EntryNameKind::File, EntryNameKind::from)
     }
 
-    /// 条目是否按目录对待：真实目录，或当文件夹用的压缩包（外壳不算；多栏单击、
+    /// 条目是否按目录对待：真实目录、指向目录的链接，或当文件夹用的压缩包（外壳不算；多栏单击、
     /// 列表展开、键盘下钻共用这一判定）。
     pub(crate) fn entry_acts_as_directory(&self, path: &Path) -> bool {
-        self.entry_kind(path) == Some(FileKind::Directory) || archive_opens_as_folder(path)
+        self.followed_entry_kind(path) == Some(FileKind::Directory) || archive_opens_as_folder(path)
     }
 
     /// 选中集合中的压缩包条目（真实目录语义），供解压菜单批量消费。
@@ -678,12 +682,14 @@ impl FileBrowser {
     ) -> Option<PathBuf> {
         let pane = self.pane_view(pane_id)?;
         let entry_kind = match pane.view_mode {
-            BrowserViewMode::Icons if pane_id == self.active_pane_id() => self.entry_kind(path),
+            BrowserViewMode::Icons if pane_id == self.active_pane_id() => {
+                self.followed_entry_kind(path)
+            }
             BrowserViewMode::Icons => pane
                 .entries
                 .iter()
                 .find(|entry| entry.path() == path)
-                .map(|entry| entry.kind()),
+                .map(DirectoryEntry::followed_kind),
             BrowserViewMode::Columns | BrowserViewMode::List => pane
                 .entries
                 .iter()
@@ -693,7 +699,7 @@ impl FileBrowser {
                         .flat_map(|expanded| expanded.entries.iter()),
                 )
                 .find(|entry| entry.path() == path)
-                .map(|entry| entry.kind()),
+                .map(DirectoryEntry::followed_kind),
         };
 
         if entry_kind == Some(FileKind::Directory) {

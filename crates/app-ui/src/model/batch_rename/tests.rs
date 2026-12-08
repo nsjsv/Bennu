@@ -145,15 +145,11 @@ fn batch_rename_source_rejects_lossy_name_collisions_with_distinct_paths() {
         file_core::FileKind::File,
         file_core::EntryMetadata::default(),
         false,
-        false,
-        false,
     );
     let second_entry = DirectoryEntry::new(
         second_path.clone(),
         file_core::FileKind::File,
         file_core::EntryMetadata::default(),
-        false,
-        false,
         false,
     );
     assert_eq!(

@@ -148,8 +148,6 @@ mod tests {
             FileKind::File,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         )
     }
 

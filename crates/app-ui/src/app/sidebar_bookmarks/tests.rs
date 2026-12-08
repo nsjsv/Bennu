@@ -27,8 +27,6 @@ fn directory_entry(path: &Path) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 
@@ -206,7 +204,10 @@ fn pointer_moves_after_the_native_handoff_leave_the_drop_position_alone() {
     start_directory_file_drag(&mut browser, Path::new("/home/user/projects"));
     measure_drop_layout(&mut browser, measured_sidebar(&["/home/user/alpha"]));
     let bottom_edge = first_row_top() + SIDEBAR_LOCATION_ROW_HEIGHT - 2.0;
-    assert_eq!(hover_sidebar_at(&mut browser, bottom_edge), Some(insert_at(1)));
+    assert_eq!(
+        hover_sidebar_at(&mut browser, bottom_edge),
+        Some(insert_at(1))
+    );
 
     let session_id = desktop_linux::WaylandDndController::new()
         .start_file_drag(

@@ -61,7 +61,7 @@ impl FileBrowser {
             .selected
             .clone()
             .filter(|_| tab.selected_paths.len() <= 1)
-            .filter(|path| self.entry_kind(path) == Some(FileKind::Directory));
+            .filter(|path| self.followed_entry_kind(path) == Some(FileKind::Directory));
         let Some(folder) = selected_folder.or_else(|| tab.current_directory().map(PathBuf::from))
         else {
             return Task::none();

@@ -7,14 +7,7 @@ use crate::config;
 use crate::model::BrowserLocation;
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        PathBuf::from(path),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
 fn browser_with_entries(entries: Vec<DirectoryEntry>) -> FileBrowser {

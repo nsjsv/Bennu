@@ -11,7 +11,7 @@ use crate::model::{
 };
 
 fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(path, kind, EntryMetadata::default(), false, false, false)
+    DirectoryEntry::new(path, kind, EntryMetadata::default(), false)
 }
 
 fn loaded_directory(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {

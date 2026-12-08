@@ -129,8 +129,6 @@ fn renaming_checks_the_name_and_selects_the_renamed_entry_after_rereading() {
                 FileKind::File,
                 file_core::entry::EntryMetadata::default(),
                 false,
-                false,
-                false,
             )],
             ..Default::default()
         }),
@@ -153,8 +151,6 @@ fn the_trash_only_offers_copying_paths() {
                 PathBuf::from("/trash/files/x.txt"),
                 FileKind::File,
                 file_core::entry::EntryMetadata::default(),
-                false,
-                false,
                 false,
             )],
             ..Default::default()

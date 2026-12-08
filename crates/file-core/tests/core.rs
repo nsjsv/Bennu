@@ -30,8 +30,6 @@ fn entry(path: PathBuf, kind: FileKind, len: u64, is_hidden: bool) -> DirectoryE
             ..EntryMetadata::default()
         },
         is_hidden,
-        false,
-        false,
     )
 }
 

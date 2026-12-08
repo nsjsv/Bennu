@@ -7,7 +7,7 @@ use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, Fi
 use crate::model::{SearchFileKind, SearchHit};
 
 impl SearchHit {
-    /// 大小、时间、标签来自索引；属主、权限索引里没有，标为拿不到。
+    /// 大小、时间、标签来自索引；属主、权限、链接指向什么索引里没有，标为拿不到。
     pub fn directory_entry(&self) -> DirectoryEntry {
         let kind = match self.kind {
             SearchFileKind::Directory => FileKind::Directory,
@@ -32,8 +32,6 @@ impl SearchHit {
                 ..EntryMetadata::default()
             },
             is_hidden,
-            kind == FileKind::Symlink,
-            false,
         )
         .with_tags(self.tags.clone())
     }

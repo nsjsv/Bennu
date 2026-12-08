@@ -65,7 +65,7 @@ impl IconGridExpansionState {
                 return IconGridExpansionFollowAdvance::Waiting;
             };
             let Some((index, _)) = entries.iter().enumerate().find(|(_, entry)| {
-                entry.path() == *next_path && entry.kind() == FileKind::Directory
+                entry.path() == *next_path && entry.followed_kind() == FileKind::Directory
             }) else {
                 self.follow_plan = None;
                 return IconGridExpansionFollowAdvance::Invalid;

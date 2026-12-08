@@ -18,8 +18,6 @@ fn browser_with_selected_file() -> (FileBrowser, PathBuf) {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )]
     .into();
     browser.select_path(file.clone());

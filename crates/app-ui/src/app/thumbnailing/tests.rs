@@ -668,14 +668,7 @@ fn browser_with_inactive_pane_image(
 }
 
 fn directory_entry(path: PathBuf) -> DirectoryEntry {
-    DirectoryEntry::new(
-        path,
-        FileKind::Directory,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path, FileKind::Directory, EntryMetadata::default(), false)
 }
 
 fn image_entry(path: &str) -> DirectoryEntry {
@@ -688,8 +681,6 @@ fn image_entry(path: &str) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 
@@ -701,8 +692,6 @@ fn pending_image_entry(path: &str) -> DirectoryEntry {
             filesystem_availability: DirectoryMetadataAvailability::Pending,
             ..EntryMetadata::default()
         },
-        false,
-        false,
         false,
     )
 }

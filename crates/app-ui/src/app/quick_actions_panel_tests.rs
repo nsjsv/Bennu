@@ -93,14 +93,7 @@ fn the_panel_shows_what_the_right_click_menu_offers_for_the_selection() {
 }
 
 fn listed_entry(path: &Path, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        path.to_path_buf(),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path.to_path_buf(), kind, EntryMetadata::default(), false)
 }
 
 /// 转换对话框只收图片、视频、音频文件：选中里一个都没有就不给「转换格式」，

@@ -14,8 +14,6 @@ fn listing(names: &[&str]) -> DirectoryEntrySnapshot {
                 FileKind::File,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
         })
         .collect::<Vec<_>>()
@@ -152,8 +150,6 @@ fn file(name: &str) -> DirectoryEntry {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )
 }
 
@@ -204,8 +200,6 @@ fn forgetting_a_subtree_drops_only_what_is_under_it() {
                 Path::new("/d/sub").join(name),
                 FileKind::File,
                 EntryMetadata::default(),
-                false,
-                false,
                 false,
             )
         })

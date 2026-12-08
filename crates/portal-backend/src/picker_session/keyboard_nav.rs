@@ -188,7 +188,7 @@ impl PickerSession {
             return None;
         }
         let entry = self.cursor_entry()?;
-        if entry.kind() != FileKind::Directory {
+        if entry.followed_kind() != FileKind::Directory {
             return None;
         }
         let path = entry.path().to_path_buf();
@@ -216,7 +216,7 @@ impl PickerSession {
             };
         }
         let entry = self.cursor_entry()?;
-        (entry.kind() == FileKind::Directory).then(|| SessionMessage::EntryExpandToggled {
+        (entry.followed_kind() == FileKind::Directory).then(|| SessionMessage::EntryExpandToggled {
             path: entry.path().to_path_buf(),
         })
     }

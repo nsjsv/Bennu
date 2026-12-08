@@ -139,14 +139,7 @@ mod tests {
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     fn file_entry(path: PathBuf) -> DirectoryEntry {
-        DirectoryEntry::new(
-            path,
-            FileKind::File,
-            EntryMetadata::default(),
-            false,
-            false,
-            false,
-        )
+        DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
     }
 
     #[cfg(unix)]
@@ -167,7 +160,10 @@ mod tests {
             file_entry(second_path.clone()),
         ]
         .into();
-        browser.tab_mut().selected_paths.replace(HashSet::from([first_path.clone(), second_path.clone()]));
+        browser
+            .tab_mut()
+            .selected_paths
+            .replace(HashSet::from([first_path.clone(), second_path.clone()]));
 
         drop(browser.handle_batch_rename_message(BatchRenameMessage::OpenSelected));
 
@@ -193,7 +189,10 @@ mod tests {
             file_entry(second_path.clone()),
         ]
         .into();
-        browser.tab_mut().selected_paths.replace(HashSet::from([first_path.clone(), second_path.clone()]));
+        browser
+            .tab_mut()
+            .selected_paths
+            .replace(HashSet::from([first_path.clone(), second_path.clone()]));
 
         drop(browser.handle_batch_rename_message(BatchRenameMessage::OpenSelected));
         assert!(browser.batch_rename.is_some());

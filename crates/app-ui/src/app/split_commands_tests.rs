@@ -102,8 +102,6 @@ async fn shift_f5_and_shift_f6_copy_and_move_into_the_other_side() {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     )]
     .into();
     browser.select_path(report.clone());

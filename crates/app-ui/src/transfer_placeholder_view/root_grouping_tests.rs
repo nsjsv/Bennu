@@ -29,8 +29,6 @@ fn file_entry(path: &str, len: u64) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 
@@ -39,8 +37,6 @@ fn directory_entry(path: &str) -> DirectoryEntry {
         PathBuf::from(path),
         FileKind::Directory,
         EntryMetadata::default(),
-        false,
-        false,
         false,
     )
 }

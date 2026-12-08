@@ -15,14 +15,7 @@ use crate::model::{
 const ROOT_GENERATION: u64 = 7;
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        PathBuf::from(path),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
 fn expanded(

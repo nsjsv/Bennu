@@ -103,8 +103,6 @@ fn trash_navigation_scans_and_openfile_confirms_payload_path() {
         FileKind::File,
         EntryMetadata::default(),
         false,
-        false,
-        false,
     );
     session.apply_scan(DirectoryScanResult {
         location: PickerLocation::Trash,

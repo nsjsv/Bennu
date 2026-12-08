@@ -1,9 +1,11 @@
 //! 条目的图标槽（列表、大图、多栏共用，与主程序同一套规则）：有缩略图（图片、视频、文件夹封面）
 //! 就放缩略图占满槽；坏链接放警告图标；设了颜色、小图标的文件夹放上色的文件夹；其余放类型图标
-//! （按主程序设置，彩色图标不随选中染色，单色图标跟着选中换色）。
+//! （按主程序设置，彩色图标不随选中染色，单色图标跟着选中换色）。画的是链接指向的东西时右下角加
+//! 链接角标。
 
-use bennu_preview::entry_icons::file_entry_icon;
+use bennu_preview::entry_icons::{file_entry_icon, link_badge};
 use bennu_preview::folder_looks::entry_icon_with_style;
+use bennu_theme::entry_badges::with_entry_badges;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{icon_tone_style, themed_icon, IconSymbol, IconTone};
 use file_core::entry::DirectoryEntry;
@@ -31,11 +33,12 @@ pub(super) fn entry_icon(
     icon_size: f32,
 ) -> Element<'static, SessionMessage> {
     if let Some(cached) = session.entry_thumbnail(entry) {
-        return image(cached.image_handle())
+        let thumbnail = image(cached.image_handle())
             .width(Length::Fixed(slot))
             .height(Length::Fixed(slot))
             .opacity(opacity)
             .into();
+        return with_entry_badges(thumbnail, slot, link_badge(entry));
     }
     let icon: Element<'static, SessionMessage> = if entry.is_broken_symlink() {
         themed_icon(IconSymbol::TriangleAlert, IconTone::Warning, icon_size)
@@ -52,7 +55,7 @@ pub(super) fn entry_icon(
             opacity,
         )
     };
-    container(icon)
+    container(with_entry_badges(icon, icon_size, link_badge(entry)))
         .center_x(Length::Fixed(slot))
         .center_y(Length::Fixed(slot))
         .into()

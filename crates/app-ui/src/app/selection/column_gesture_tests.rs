@@ -19,8 +19,6 @@ fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 

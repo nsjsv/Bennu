@@ -48,12 +48,7 @@ fn added(entry_path: PathBuf) -> ResolvedEntryChange {
     };
     let is_hidden = name.to_string_lossy().starts_with('.');
     ResolvedEntryChange::Added(DiscoveredDirectoryEntry::with_complete_filesystem_metadata(
-        entry_path,
-        name,
-        kind,
-        is_hidden,
-        file_type.is_symlink(),
-        &metadata,
+        entry_path, name, kind, is_hidden, &metadata,
     ))
 }
 

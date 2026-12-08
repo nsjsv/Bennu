@@ -198,8 +198,6 @@ fn a_folder_already_known_to_be_locked_asks_without_leaving_the_columns() {
             FileKind::Directory,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         )]
         .into(),
     );
@@ -367,6 +365,10 @@ fn hidden_entries_follow_the_setting_and_broken_links_are_marked() {
             admin_entry(".bashrc", AdminEntryKind::File),
             admin_entry("dangling", AdminEntryKind::BrokenSymlink),
             admin_entry("a", AdminEntryKind::Directory),
+            AdminEntry {
+                is_symlink: true,
+                ..admin_entry("linked", AdminEntryKind::Directory)
+            },
         ],
         &ScanOptions::default(),
     );
@@ -374,13 +376,18 @@ fn hidden_entries_follow_the_setting_and_broken_links_are_marked() {
         .iter()
         .map(|entry| entry.path().to_path_buf())
         .collect::<Vec<_>>();
+    // 链接和普通浏览一样按链接本身排（在文件里），指向什么另记。
     assert_eq!(
         names,
-        ["/root/a", "/root/b.txt", "/root/dangling"].map(PathBuf::from)
+        ["/root/a", "/root/b.txt", "/root/dangling", "/root/linked"].map(PathBuf::from)
     );
     let dangling = &entries[2];
-    assert!(dangling.is_symlink() && dangling.is_broken_symlink());
+    assert_eq!(dangling.kind(), FileKind::Symlink);
+    assert!(dangling.is_broken_symlink());
     assert_eq!(dangling.metadata().owner_name.as_deref(), Some("root"));
+    let linked = &entries[3];
+    assert_eq!(linked.kind(), FileKind::Symlink);
+    assert_eq!(linked.followed_kind(), FileKind::Directory);
 }
 
 #[test]
@@ -398,8 +405,6 @@ fn only_folders_the_user_cannot_enter_offer_opening_as_administrator() {
             path.to_path_buf(),
             FileKind::Directory,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         )
     };

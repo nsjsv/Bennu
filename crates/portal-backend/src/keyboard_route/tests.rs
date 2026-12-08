@@ -36,8 +36,6 @@ fn seeded(session: &mut PickerSession, names: &[(&str, FileKind)]) {
                 kind,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
         })
         .collect();

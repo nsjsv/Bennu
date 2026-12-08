@@ -146,7 +146,7 @@ impl PickerSession {
         let Some(is_directory) = self
             .column_entries_iter(lane)
             .find(|entry| entry.path() == path)
-            .map(|entry| entry.kind() == FileKind::Directory)
+            .map(|entry| entry.followed_kind() == FileKind::Directory)
         else {
             return SessionEffect::None;
         };
@@ -174,7 +174,7 @@ impl PickerSession {
         else {
             return SessionEffect::None;
         };
-        if entry.kind() == FileKind::Directory {
+        if entry.followed_kind() == FileKind::Directory {
             return self.columns_open_child(lane, entry.path().to_path_buf());
         }
         self.focus_lane(lane);
@@ -268,8 +268,9 @@ impl PickerSession {
             .keyboard_nav
             .cursor()
             .and_then(|cursor| {
-                self.column_entries_iter(lane)
-                    .find(|entry| entry.path() == cursor && entry.kind() == FileKind::Directory)
+                self.column_entries_iter(lane).find(|entry| {
+                    entry.path() == cursor && entry.followed_kind() == FileKind::Directory
+                })
             })
             .map(|entry| entry.path().to_path_buf())
         else {

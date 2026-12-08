@@ -82,8 +82,6 @@ fn trash_entry(path: &Path) -> TrashEntry {
             FileKind::File,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
     )
 }
@@ -101,8 +99,6 @@ fn opening_trash_projects_the_cached_snapshot_without_a_loading_placeholder() {
             trash_path.clone(),
             FileKind::File,
             EntryMetadata::default(),
-            false,
-            false,
             false,
         ),
     );
@@ -162,8 +158,6 @@ fn completed_refresh_removes_unmounted_entries_and_selection_from_all_trash_pane
         trashed_path.clone(),
         FileKind::File,
         EntryMetadata::default(),
-        false,
-        false,
         false,
     );
     let trash_entry = TrashEntry::from_historical_entry(
@@ -257,8 +251,6 @@ fn completed_refresh_survives_initiating_tab_close_and_updates_other_trash_pane(
             FileKind::File,
             EntryMetadata::default(),
             false,
-            false,
-            false,
         ),
     );
     drop(browser.accept_trash_refresh_completion(
@@ -349,8 +341,6 @@ fn browser_in_trash_with_entry() -> (FileBrowser, PathBuf) {
         trashed.clone(),
         FileKind::File,
         EntryMetadata::default(),
-        false,
-        false,
         false,
     )]
     .into();

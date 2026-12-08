@@ -11,14 +11,7 @@ use file_core::{EntryMetadata, FileKind};
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn entry(path: impl Into<PathBuf>, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        path.into(),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(path.into(), kind, EntryMetadata::default(), false)
 }
 
 impl<'a> IconGridLayout<'a> {

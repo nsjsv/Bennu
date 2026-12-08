@@ -81,6 +81,7 @@ pub use directory_usage::{
 };
 pub use entry::{
     read_entry_attributes, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind,
+    LinkTarget,
 };
 pub use entry_naming::{
     entry_name_candidates, entry_name_with_suffix, entry_stem, validate_entry_name,

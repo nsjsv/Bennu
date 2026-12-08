@@ -15,14 +15,7 @@ use crate::model::{
 use crate::shortcuts::{MoveStep, SelectionMove};
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        PathBuf::from(path),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
 fn browser_with_entries(entries: Vec<DirectoryEntry>) -> FileBrowser {

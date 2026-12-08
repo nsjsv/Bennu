@@ -81,14 +81,7 @@ fn scan(session: &mut PickerSession, directory: &Path, names: &[(&str, FileKind)
     let entries = names
         .iter()
         .map(|&(name, kind)| {
-            DirectoryEntry::new(
-                directory.join(name),
-                kind,
-                EntryMetadata::default(),
-                false,
-                false,
-                false,
-            )
+            DirectoryEntry::new(directory.join(name), kind, EntryMetadata::default(), false)
         })
         .collect();
     session.update(SessionMessage::ScanReady(Box::new(DirectoryScanResult {

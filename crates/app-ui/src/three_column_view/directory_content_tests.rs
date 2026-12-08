@@ -8,7 +8,7 @@ use crate::model::BrowserLocation;
 use crate::model::{ExpandedDirectory, ExpandedDirectoryStatus};
 
 fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(path, kind, EntryMetadata::default(), false, false, false)
+    DirectoryEntry::new(path, kind, EntryMetadata::default(), false)
 }
 
 #[test]

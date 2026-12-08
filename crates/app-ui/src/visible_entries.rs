@@ -155,8 +155,6 @@ mod tests {
                 ..EntryMetadata::default()
             },
             false,
-            false,
-            false,
         )
     }
     #[test]

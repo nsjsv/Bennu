@@ -135,7 +135,7 @@ impl PickerSession {
         if let [only] = selected.as_slice() {
             let opens_child = self
                 .column_entries_iter(0)
-                .any(|entry| entry.path() == only && entry.kind() == FileKind::Directory);
+                .any(|entry| entry.path() == only && entry.followed_kind() == FileKind::Directory);
             if opens_child {
                 return self.columns_open_child(0, only.clone());
             }
@@ -335,8 +335,6 @@ mod tests {
                     kind,
                     EntryMetadata::default(),
                     false,
-                    false,
-                    false,
                 )
             })
             .collect();
@@ -410,8 +408,6 @@ mod tests {
                     session.current_directory().unwrap().join("branch/deep.txt"),
                     FileKind::File,
                     EntryMetadata::default(),
-                    false,
-                    false,
                     false,
                 )],
                 ..Default::default()

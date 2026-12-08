@@ -7,14 +7,7 @@ use super::*;
 use file_operations::{CompletedPathMigration, CompletedPathMigrations};
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
-    DirectoryEntry::new(
-        PathBuf::from(path),
-        kind,
-        EntryMetadata::default(),
-        false,
-        false,
-        false,
-    )
+    DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
 fn loaded(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {

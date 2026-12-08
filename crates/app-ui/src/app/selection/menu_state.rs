@@ -76,7 +76,7 @@ impl FileBrowser {
     }
 
     fn file_menu_target_kind(&self, path: &Path) -> FileMenuTargetKind {
-        if self.entry_kind(path) != Some(FileKind::Directory) {
+        if self.followed_entry_kind(path) != Some(FileKind::Directory) {
             FileMenuTargetKind::File
         } else if self.sidebar_favorite_exists(path) {
             FileMenuTargetKind::FavoriteFolder
@@ -99,7 +99,7 @@ impl FileBrowser {
     fn can_open_as_administrator(&self, path: &Path) -> bool {
         matches!(self.tab().location, BrowserLocation::Directory(_))
             && !self.current_directory_is_inside_archive()
-            && self.entry_kind(path) == Some(FileKind::Directory)
+            && self.followed_entry_kind(path) == Some(FileKind::Directory)
             && rustix::fs::access(
                 path,
                 rustix::fs::Access::READ_OK | rustix::fs::Access::EXEC_OK,

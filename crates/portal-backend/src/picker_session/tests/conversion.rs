@@ -45,8 +45,6 @@ fn picker_with_filter(
                 FileKind::File,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             )
         })
         .collect();

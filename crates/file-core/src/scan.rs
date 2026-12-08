@@ -179,13 +179,7 @@ pub async fn discover_directory_with_progress(
                 } else {
                     FileKind::Other
                 };
-                DiscoveredDirectoryEntry::new(
-                    entry_path,
-                    name,
-                    kind,
-                    is_hidden,
-                    file_type.is_symlink(),
-                )
+                DiscoveredDirectoryEntry::new(entry_path, name, kind, is_hidden)
             }
             Err(source) => {
                 let warning = ScanWarning {
@@ -321,22 +315,6 @@ fn emit_complete_scan_batches(
             skipped: pending_skipped,
         });
     }
-}
-
-pub(crate) fn entry_from_metadata(
-    path: PathBuf,
-    name: OsString,
-    is_hidden: bool,
-    metadata: &std::fs::Metadata,
-    is_broken_symlink: bool,
-) -> DirectoryEntry {
-    crate::directory_metadata::complete_entry_from_metadata(
-        path,
-        name,
-        is_hidden,
-        metadata,
-        is_broken_symlink,
-    )
 }
 
 #[cfg(unix)]

@@ -403,8 +403,6 @@ fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf)
                 FileKind::File,
                 EntryMetadata::default(),
                 false,
-                false,
-                false,
             )],
             ..Default::default()
         }),

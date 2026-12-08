@@ -341,7 +341,7 @@ pub(crate) fn preview_selection(session: &PickerSession) -> Option<PreviewSelect
     let sidebar = session.sidebar();
     Some(PreviewSelection {
         path: entry.path().to_path_buf(),
-        kind: entry.kind(),
+        kind: entry.followed_kind(),
         on_network: bennu_sidebar::path_is_on_network(
             entry.path(),
             &sidebar.connections,

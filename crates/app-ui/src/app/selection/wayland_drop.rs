@@ -182,8 +182,6 @@ fn test_entry(path: &Path) -> DirectoryEntry {
             ..EntryMetadata::default()
         },
         false,
-        false,
-        false,
     )
 }
 

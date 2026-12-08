@@ -58,6 +58,8 @@
 paru -S bennu-bin
 ```
 
+想先用上测试版，就改装 [bennu-preview-bin](https://aur.archlinux.org/packages/bennu-preview-bin)：每个测试版、正式版它都会更新；和 `bennu-bin` 装哪个 pacman 都会替换掉另一个。
+
 > 从旧包 `file-manager-bin` 迁移：直接安装 `bennu-bin`，pacman 会提示移除旧包；
 > 首次启动会自动把 `~/.local/share/file-manager` 与 `~/.config/file-manager`
 > 搬移到 `bennu/`，标签页、偏好与操作记录原样保留。

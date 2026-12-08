@@ -58,6 +58,8 @@ The recommended way is the prebuilt package [bennu-bin](https://aur.archlinux.or
 paru -S bennu-bin
 ```
 
+To try release candidates before they become a release, install [bennu-preview-bin](https://aur.archlinux.org/packages/bennu-preview-bin) instead; it moves on to each release as well, and pacman swaps it for `bennu-bin` (or back) when you install the other one.
+
 > Migrating from the old package `file-manager-bin`: just install `bennu-bin`; pacman will offer to remove the old package.
 > On first launch the app automatically moves `~/.local/share/file-manager` and `~/.config/file-manager`
 > into `bennu/` — tabs, preferences, and history are preserved as-is.

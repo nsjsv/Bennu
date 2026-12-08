@@ -71,7 +71,7 @@ jobs:
           fi
 
           semver="${version#v}"
-          # vX.Y.Z-rc.N 是测试版：GitHub 上标成预发布，不推 AUR。
+          # vX.Y.Z-rc.N 是测试版：GitHub 上标成预发布，AUR 只更新 bennu-preview-bin。
           if [[ "${semver}" == *-rc.* ]]; then
             prerelease=true
           else
@@ -145,8 +145,8 @@ jobs:
   aur-release:
     name: Publish to AUR
     needs: tarball-release
-    # 测试版不推：AUR 上的 bennu-bin 只跟正式版。
-    if: github.event_name == 'push' && needs.tarball-release.outputs.prerelease == 'false'
+    # 测试版、正式版都推：bennu-preview-bin 跟测试版（出了正式版也跟上），bennu-bin 只跟正式版。
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -157,21 +157,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Publish AUR package
+      - name: Publish AUR packages
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           AUR_KNOWN_HOSTS: ${{ secrets.AUR_KNOWN_HOSTS }}
           AUR_COMMIT_NAME: ${{ secrets.AUR_COMMIT_NAME }}
           AUR_COMMIT_EMAIL: ${{ secrets.AUR_COMMIT_EMAIL }}
-          PKGVER: ${{ needs.tarball-release.outputs.semver }}
+          SEMVER: ${{ needs.tarball-release.outputs.semver }}
+          PRERELEASE: ${{ needs.tarball-release.outputs.prerelease }}
           SHA256_X86_64: ${{ needs.tarball-release.outputs.sha256_x86_64 }}
         run: |
           if [[ -z "${AUR_SSH_PRIVATE_KEY}" ]]; then
-            echo "::error::AUR_SSH_PRIVATE_KEY secret is required to publish bennu-bin"
+            echo "::error::AUR_SSH_PRIVATE_KEY secret is required to publish the AUR packages"
             exit 1
           fi
           if [[ -z "${AUR_KNOWN_HOSTS}" ]]; then
-            echo "::error::AUR_KNOWN_HOSTS secret is required to publish bennu-bin"
+            echo "::error::AUR_KNOWN_HOSTS secret is required to publish the AUR packages"
             exit 1
           fi
           if [[ -z "${SHA256_X86_64}" ]]; then
@@ -185,43 +186,11 @@ jobs:
           chmod 600 "${ssh_key}"
           printf '%s\n' "${AUR_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
           chmod 644 "${HOME}/.ssh/known_hosts"
-
           export GIT_SSH_COMMAND="ssh -i ${ssh_key} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/known_hosts"
 
-          aur_workdir="$(mktemp -d)"
-          chmod 755 "${aur_workdir}"
-          aur_repo="${aur_workdir}/bennu-bin"
-          git clone "ssh://aur@aur.archlinux.org/bennu-bin.git" "${aur_repo}"
-
-          sed \
-            -e "s|@PKGVER@|${PKGVER}|g" \
-            -e "s|@SHA256_X86_64@|${SHA256_X86_64}|g" \
-            packaging/aur/bennu-bin/PKGBUILD.in > "${aur_repo}/PKGBUILD"
-
-          if grep -Eq '@PKGVER@|@SHA256_X86_64@' "${aur_repo}/PKGBUILD"; then
-            echo "::error::AUR PKGBUILD still contains template placeholders"
-            exit 1
-          fi
-
-          if ! id -u aurbuild >/dev/null 2>&1; then
-            useradd -m aurbuild
-          fi
-          srcinfo_dir="$(mktemp -d)"
-          chown aurbuild "${srcinfo_dir}"
-          install -Dm644 -o aurbuild "${aur_repo}/PKGBUILD" "${srcinfo_dir}/PKGBUILD"
-
-          srcinfo="$(runuser -u aurbuild -- bash -c 'cd "$1" && makepkg --printsrcinfo' bash "${srcinfo_dir}")"
-          printf '%s\n' "${srcinfo}" > "${aur_repo}/.SRCINFO"
-
-          git -C "${aur_repo}" config user.name "${AUR_COMMIT_NAME:-github-actions[bot]}"
-          git -C "${aur_repo}" config user.email "${AUR_COMMIT_EMAIL:-github-actions[bot]@users.noreply.github.com}"
-          git -C "${aur_repo}" add PKGBUILD .SRCINFO
-
-          if git -C "${aur_repo}" diff --cached --quiet; then
-            echo "AUR package is already up to date."
-          else
-            git -C "${aur_repo}" commit -m "Update to ${PKGVER}"
-            git -C "${aur_repo}" push
+          packaging/aur/publish-aur.sh bennu-preview-bin "${SEMVER}" "${SHA256_X86_64}"
+          if [[ "${PRERELEASE}" == "false" ]]; then
+            packaging/aur/publish-aur.sh bennu-bin "${SEMVER}" "${SHA256_X86_64}"
           fi
 
   deb-release:

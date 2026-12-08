@@ -94,7 +94,7 @@ sudo dnf install ./bennu-*.rpm
 
 ```nix
 # flake.nix
-inputs.bennu.url = "github:nsjsv/Bennu";
+inputs.bennu.url = "github:nsjsv/Bennu/stable";   # 也要测试版：github:nsjsv/Bennu/preview
 
 # configuration.nix（`inputs` 经 `specialArgs` 传进来）
 { pkgs, inputs, ... }:
@@ -105,12 +105,15 @@ in
   environment.systemPackages = [ bennu ];
   systemd.packages = [ bennu ];       # bennu-search.service、bennu-portal.service
   services.dbus.packages = [ bennu ];
+  # 直接下载编好的 Bennu，不在本机编译：
+  nix.settings.extra-substituters = [ "https://bennu.cachix.org" ];
+  nix.settings.extra-trusted-public-keys = [ "bennu.cachix.org-1:E+Sn0e5rPRSzreRVPQ+kCKXRFxL/0mxu3BiD6+FXXAg=" ];
   # 可选：把 Bennu 作为文件选择窗口（再在 portals.conf 里选它）：
   # xdg.portal.extraPortals = [ bennu ];
 }
 ```
 
-软件包从源码编译，第一次装要等一会儿。不安装先试试：`nix run github:nsjsv/Bennu`。
+`stable` 始终是最新正式版，`preview` 是最新的测试版或正式版。两个分支都是先在 bennu.cachix.org 放好编好的成品才挪过去，加了那两行 `nix.settings`，`nix flake update` 拿到新版本就是下载，不在本机编。不安装先试试：`nix run github:nsjsv/Bennu/stable`。
 
 其他发行版可以先查看 [Releases](https://github.com/nsjsv/Bennu/releases)。如果预编译包无法运行，请按下文从源码构建。
 

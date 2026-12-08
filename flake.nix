@@ -3,6 +3,13 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+  # CI 把 main 上每个提交编好的成品放在这里：`nix run`、`nix build` 会问要不要用它，用了就
+  # 直接下载，不在本机编。系统配置里用的话要在 nix.settings 里加同样两项（见 README）。
+  nixConfig = {
+    extra-substituters = [ "https://bennu.cachix.org" ];
+    extra-trusted-public-keys = [ "bennu.cachix.org-1:E+Sn0e5rPRSzreRVPQ+kCKXRFxL/0mxu3BiD6+FXXAg=" ];
+  };
+
   outputs =
     { self, nixpkgs }:
     let

@@ -1,17 +1,12 @@
 name: Nix
 
 on:
+  # 只在发版（正式版、测试版的标签）时编：编好的成品放进 Cachix（bennu.cachix.org），再把
+  # stable / preview 分支挪到这个版本。NixOS 用户跟这两个分支，更新时直接下载，不在自己电脑上
+  # 编半小时；平时往 main 推送不编（2026-12-07 用户：「不用每次推送都编一次」）。
   push:
-    branches:
-      - main
-    paths:
-      - flake.nix
-      - flake.lock
-      - packaging/nix/**
-      - packaging/common/**
-      - packaging/linux/**
-      - Cargo.lock
-      - .github/workflows/nix.yml
+    tags:
+      - "v*"
   pull_request:
     paths:
       - flake.nix
@@ -24,7 +19,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # 发版时要把 stable / preview 分支挪到这个版本。
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +29,8 @@ concurrency:
 jobs:
   build:
     name: Build the flake package
+    # 只在公开库跑：私有库的提交同步过去以后在那边编，私有库再编一遍只是重复，还占私有库的额度。
+    if: github.repository == 'nsjsv/Bennu'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -48,6 +46,13 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@v32
 
+      # 先从自己的缓存取已经编过的东西；上传在最后单独做，只传装好的软件本身。
+      - name: Use the binary cache
+        uses: cachix/cachix-action@v18
+        with:
+          name: bennu
+          skipPush: true
+
       - name: Build
         run: nix build -L .#bennu
 
@@ -60,3 +65,21 @@ jobs:
             test -e "result/$path" || { echo "missing $path" >&2; exit 1; }
           done
           result/bin/bennu --version
+
+      # 只传 result 运行时要的东西（官方缓存里已有的 Cachix 会跳过），不传编译用的源码和中间产物：
+      # 免费额度 5 GB，用户只下载运行时的部分。
+      - name: Upload to the binary cache
+        if: github.ref_type == 'tag'
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: cachix push bennu ./result
+
+      # 成品传完才挪分支：用户更新到的一定是缓存里已有的版本。preview 跟最新的测试版或正式版，
+      # stable 只跟正式版。只往前挪（不加 --force），重跑旧版本的构建会在这里失败，不会把分支拉回去。
+      - name: Point the stable and preview branches at this release
+        if: github.ref_type == 'tag'
+        run: |
+          git push origin "HEAD:refs/heads/preview"
+          if [[ "${GITHUB_REF_NAME}" != *-rc.* ]]; then
+            git push origin "HEAD:refs/heads/stable"
+          fi

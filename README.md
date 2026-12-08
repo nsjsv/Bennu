@@ -94,7 +94,7 @@ The repository is a flake. Add it to your system flake and register the package,
 
 ```nix
 # flake.nix
-inputs.bennu.url = "github:nsjsv/Bennu";
+inputs.bennu.url = "github:nsjsv/Bennu/stable";   # release candidates too: github:nsjsv/Bennu/preview
 
 # configuration.nix (with `inputs` passed through `specialArgs`)
 { pkgs, inputs, ... }:
@@ -105,12 +105,15 @@ in
   environment.systemPackages = [ bennu ];
   systemd.packages = [ bennu ];       # bennu-search.service, bennu-portal.service
   services.dbus.packages = [ bennu ];
+  # Download Bennu prebuilt instead of compiling it:
+  nix.settings.extra-substituters = [ "https://bennu.cachix.org" ];
+  nix.settings.extra-trusted-public-keys = [ "bennu.cachix.org-1:E+Sn0e5rPRSzreRVPQ+kCKXRFxL/0mxu3BiD6+FXXAg=" ];
   # Optional, to offer Bennu as the file chooser (then select it in portals.conf):
   # xdg.portal.extraPortals = [ bennu ];
 }
 ```
 
-The package is built from source, which takes a while the first time. To try Bennu without installing it: `nix run github:nsjsv/Bennu`.
+`stable` always points at the latest release and `preview` at the latest release candidate or release. Each of them is built and cached on bennu.cachix.org before the branch moves, so with the two `nix.settings` lines `nix flake update` brings the new version as a download instead of a long local build. To try Bennu without installing it: `nix run github:nsjsv/Bennu/stable`.
 
 For other distributions, check [Releases](https://github.com/nsjsv/Bennu/releases) first. If the prebuilt packages don't work for you, build from source below.
 

@@ -10,9 +10,9 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use desktop_linux::{
-    application_icon_file, applications_for_type, default_application, installed_terminals,
-    open_path, open_paths_with, other_applications, ApplicationIcon, ApplicationLaunch,
-    CommandHost, OpenError, TerminalChoice,
+    application_icon_file, applications_for_type, default_application, default_openings,
+    installed_terminals, open_path, open_paths_with, other_applications, ApplicationIcon,
+    ApplicationLaunch, CommandHost, DefaultOpening, OpenError, TerminalChoice,
 };
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -81,6 +81,9 @@ impl Fixture {
             (&system, "bennu-no-files.desktop", format!("Name=No Files\nExec={bin}/viewer\nMimeType=text/markdown;\n")),
             (&system, "bennu-editor.desktop", format!("Name=Editor\nIcon=bennu-editor.svg\nExec={bin}/editor %F\nMimeType=text/plain;\n")),
             (&system, "bennu-other.desktop", format!("Name=Other\nExec={bin}/viewer %U\n")),
+            // 一次收全部文件的、一次只收一个的（GIO 每个文件起一个进程）。
+            (&system, "bennu-gallery.desktop", format!("Name=Gallery\nNoDisplay=true\nExec={bin}/viewer %U\nMimeType=application/x-bennu-picture;\n")),
+            (&system, "bennu-single.desktop", format!("Name=Single\nNoDisplay=true\nExec={bin}/viewer %f\nMimeType=application/x-bennu-single;\n")),
             (&system, "bennu-console-app.desktop", format!("Name=Console App\nTerminal=true\nExec={bin}/console-app --flag %F\nMimeType=application/x-bennu-console;\n")),
             (&system, "bennu-term.desktop", format!("Name=Bennu Term\nName[zh_CN]=终端\nExec={bin}/term\nCategories=System;TerminalEmulator;\nX-TerminalArgExec=-x\n")),
             (&system, "bennu-hidden-term.desktop", format!("Name=Hidden\nHidden=true\nExec={bin}/term\nCategories=TerminalEmulator;\n")),
@@ -320,6 +323,50 @@ async fn a_chosen_program_gets_every_file_at_once() {
 
     let (arguments, _) = fixture.record_of("editor").await;
     assert_eq!(arguments, [text(&first), text(&second)]);
+}
+
+#[tokio::test]
+async fn files_are_grouped_by_their_default_program() {
+    let (fixture, _one_at_a_time) = fixture().await;
+    let file = |name: &str, mime_type: &str| (fixture.document(name), mime_type.to_owned());
+    let pictures = [
+        file("a.picture", "application/x-bennu-picture"),
+        file("b.picture", "application/x-bennu-picture"),
+    ];
+    let singles = [
+        file("a.single", "application/x-bennu-single"),
+        file("b.single", "application/x-bennu-single"),
+    ];
+    let unknown = file("c.bin", "application/x-bennu-nothing");
+
+    let openings = default_openings(vec![
+        pictures[0].clone(),
+        singles[0].clone(),
+        pictures[1].clone(),
+        unknown.clone(),
+        singles[1].clone(),
+    ])
+    .await
+    .unwrap();
+
+    let paths = |files: &[(PathBuf, String)]| files.iter().map(|(path, _)| path.clone()).collect();
+    assert_eq!(
+        openings.by_application,
+        [
+            DefaultOpening {
+                desktop_id: "bennu-gallery.desktop".to_owned(),
+                paths: paths(&pictures),
+                windows: 1,
+            },
+            DefaultOpening {
+                desktop_id: "bennu-single.desktop".to_owned(),
+                paths: paths(&singles),
+                windows: 2,
+            },
+        ]
+    );
+    assert_eq!(openings.without_default, [unknown.0]);
+    assert_eq!(openings.windows(), 3);
 }
 
 #[tokio::test]

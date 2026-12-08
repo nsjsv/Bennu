@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use desktop_linux::{ApplicationIcon, ApplicationLaunch, TerminalChoice};
+use desktop_linux::{ApplicationIcon, ApplicationLaunch, DefaultOpenings, TerminalChoice};
 use file_core::mime::MimeDatabase;
 use iced::futures::stream::{self, StreamExt};
 use iced::widget::image::Handle;
@@ -29,6 +29,25 @@ pub(crate) async fn open_with_default_program(
 ) -> Result<(), String> {
     let types = open_with_types(vec![path.clone()]).await?;
     desktop_linux::open_path(&path, &types.listed, terminal)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 一批文件按各自类型的默认程序分组。
+pub(crate) async fn plan_default_openings(paths: Vec<PathBuf>) -> Result<DefaultOpenings, String> {
+    let files = tokio::task::spawn_blocking(move || {
+        let types = MimeDatabase::system();
+        paths
+            .into_iter()
+            .map(|path| {
+                let mime_type = type_of(&path, &types);
+                (path, mime_type)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    desktop_linux::default_openings(files)
         .await
         .map_err(|error| error.to_string())
 }

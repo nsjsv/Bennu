@@ -1,8 +1,9 @@
 use iced::widget::{button, column, container, mouse_area, row, Button, Column, Row};
 use iced::{Alignment, Element, Length};
 
-use desktop_linux::FileClipboardOperation;
+use desktop_linux::{DefaultOpenings, FileClipboardOperation};
 
+use crate::app::toolbar::ToolbarMessage;
 use crate::appearance::{
     context_menu_item_button_style, context_menu_style, error_notification_style,
 };
@@ -27,7 +28,7 @@ use super::network_connections::network_connection_context_menu_panel;
 use super::option_controls::action_choice_row;
 use super::{themed_icon, IconTone, MENU_ICON_SIZE};
 use bennu_theme::controls::icon_button_style;
-use bennu_theme::controls::{destructive_button, normal_button};
+use bennu_theme::controls::{destructive_button, normal_button, suggested_button};
 
 const ERROR_NOTIFICATION_FLOAT_WIDTH: f32 = 560.0;
 const ERROR_NOTIFICATION_MAX_CHARS: usize = 96;
@@ -117,6 +118,27 @@ pub(super) fn destructive_action_confirmation_panel(
                 .into(),
         ])
         .into()
+}
+
+/// 拖到「打开」上的文件会开出很多窗口。
+pub(super) fn many_openings_panel(openings: &DefaultOpenings) -> Element<'_, Message> {
+    Dialog::new(
+        tr!("Open All Files?"),
+        readable_text(tr!(
+            "This will open %1 separate windows.",
+            openings.windows()
+        ))
+        .width(Length::Fill),
+    )
+    .actions(vec![
+        normal_button(readable_text(tr!("Cancel")))
+            .on_press(Message::Toolbar(ToolbarMessage::ManyOpeningsCanceled))
+            .into(),
+        suggested_button(readable_text(tr!("Open All")))
+            .on_press(Message::Toolbar(ToolbarMessage::ManyOpeningsConfirmed))
+            .into(),
+    ])
+    .into()
 }
 
 pub(super) fn file_drop_operation_panel(prompt: &FileDropPrompt) -> Element<'_, Message> {

@@ -286,6 +286,8 @@ pub(crate) struct FileBrowser {
     list_expansion_follow: Option<view_modes::ListExpansionFollowPlan>,
     pub(crate) context_menu: Option<ContextMenuState>,
     pub(crate) open_with: Option<OpenWithState>,
+    /// 拖到「打开」上的文件会开出很多窗口：等人确认再开。
+    pub(crate) many_openings: Option<desktop_linux::DefaultOpenings>,
     /// 超级输入框（Alt+Space）。可关闭的阻断浮层，同 `open_with`。
     pub(crate) super_box: Option<crate::super_box::SuperBox>,
     /// 框发出的命令和它们最后一次的结果；不跟着框关掉。
@@ -756,6 +758,7 @@ impl FileBrowser {
             list_expansion_follow: None,
             context_menu: None,
             open_with: None,
+            many_openings: None,
             super_box: None,
             super_box_commands: Default::default(),
             file_drop_prompt: None,

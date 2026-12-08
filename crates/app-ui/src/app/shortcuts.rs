@@ -285,6 +285,7 @@ impl FileBrowser {
             || self.advanced_new_folder.is_some()
             || self.network_connection_editor.is_some()
             || self.open_with.is_some()
+            || self.many_openings.is_some()
             || self.shortcut_help_open
     }
 

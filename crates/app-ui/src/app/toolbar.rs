@@ -59,6 +59,11 @@ pub(crate) enum ToolbarMessage {
         command: DroppedFilesCommand,
         items: Vec<(std::path::PathBuf, bool)>,
     },
+    /// 拖到「打开」上的文件按默认程序分好组了。
+    DroppedFilesPlanned(Result<desktop_linux::DefaultOpenings, String>),
+    /// 会开很多窗口的那次确认框：全部打开、取消。
+    ManyOpeningsConfirmed,
+    ManyOpeningsCanceled,
     Editing(ToolbarEditingMessage),
 }
 
@@ -121,6 +126,12 @@ impl FileBrowser {
             }
             ToolbarMessage::DroppedFilesInspected { command, items } => {
                 self.run_dropped_files_command(command, items)
+            }
+            ToolbarMessage::DroppedFilesPlanned(planned) => self.accept_planned_openings(planned),
+            ToolbarMessage::ManyOpeningsConfirmed => self.confirm_many_openings(),
+            ToolbarMessage::ManyOpeningsCanceled => {
+                self.many_openings = None;
+                Task::none()
             }
             ToolbarMessage::Editing(message) => self.handle_toolbar_editing_message(message),
         }

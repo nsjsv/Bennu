@@ -156,7 +156,7 @@ use checksum::checksum_panel;
 use convert::convert_panel;
 use floating_panels::{
     context_menu_panel, destructive_action_confirmation_panel, error_notification_panel,
-    file_drop_operation_panel,
+    file_drop_operation_panel, many_openings_panel,
 };
 use incoming_message_panel::incoming_message_panel;
 use incoming_transfer_panel::incoming_transfer_confirmation_panel;
@@ -323,6 +323,13 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
             element: incoming_message_panel(message, browser.incoming_messages.len() - 1),
+            placement: FloatingPlacement::Center,
+            captures_pointer: true,
+        });
+    } else if let Some(openings) = &browser.many_openings {
+        floating_input = BrowserFloatingInput::Modal;
+        floating.push(FloatingContent {
+            element: many_openings_panel(openings),
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });

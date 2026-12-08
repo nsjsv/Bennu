@@ -607,6 +607,10 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
+        if self.many_openings.take().is_some() {
+            return Some(Task::none());
+        }
+
         if self.transfer_conflict.is_some() {
             self.transfer_conflict = None;
             return Some(Task::none());

@@ -3,7 +3,7 @@
 //! 程序看到的一样。文件类型由调用方给：全程序只有一个判类型的地方，图标、属性和这里对得上。
 //! 都在 GIO 线程上做，跨线程只带名字和 desktop ID。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -147,6 +147,73 @@ pub async fn open_path(
         Program::Installed(app).start(&[path], &terminal)
     })
     .await?
+}
+
+/// 交给同一个默认程序的一组文件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultOpening {
+    pub desktop_id: String,
+    pub paths: Vec<PathBuf>,
+    /// 会开几个窗口：程序一次只收一个文件时 GIO 每个文件起一个进程。
+    pub windows: usize,
+}
+
+/// 一批文件按各自类型的默认程序分好的组：同一个程序的文件一次交给它（看图程序一个窗口里
+/// 翻全部图片，而不是一张图一个窗口）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DefaultOpenings {
+    pub by_application: Vec<DefaultOpening>,
+    /// 类型没有默认程序的。
+    pub without_default: Vec<PathBuf>,
+}
+
+impl DefaultOpenings {
+    pub fn windows(&self) -> usize {
+        self.by_application
+            .iter()
+            .map(|opening| opening.windows)
+            .sum()
+    }
+}
+
+/// `files` 是路径和它的类型。
+pub async fn default_openings(files: Vec<(PathBuf, String)>) -> Result<DefaultOpenings, OpenError> {
+    let openings = run_on_gio_thread(move |_| async move {
+        // 类型 → 默认程序和它是不是一个文件一个进程；同类型的文件只问一次。
+        let mut defaults = HashMap::<String, Option<(String, bool)>>::new();
+        let mut openings = DefaultOpenings::default();
+        for (path, mime_type) in files {
+            let default = defaults.entry(mime_type).or_insert_with_key(|mime_type| {
+                let app = gio::AppInfo::default_for_type(mime_type, false)?;
+                let one_per_file = app
+                    .commandline()
+                    .is_some_and(|exec| one_file_per_process(&exec.to_string_lossy()));
+                Some((app.id()?.into(), one_per_file))
+            });
+            let Some((desktop_id, one_per_file)) = default.clone() else {
+                openings.without_default.push(path);
+                continue;
+            };
+            match openings
+                .by_application
+                .iter_mut()
+                .find(|opening| opening.desktop_id == desktop_id)
+            {
+                Some(opening) => {
+                    opening.paths.push(path);
+                    opening.windows += usize::from(one_per_file);
+                }
+                None => openings.by_application.push(DefaultOpening {
+                    desktop_id,
+                    paths: vec![path],
+                    windows: 1,
+                }),
+            }
+        }
+        openings
+    })
+    .await?;
+    Ok(openings)
 }
 
 /// 用 `launch` 打开 `paths`。`default_for` 有值时先把它设为这种类型的默认程序（命令由 GIO 存成
@@ -294,16 +361,30 @@ fn command_program(
         .ok_or_else(|| invalid(format!("{program} was not found")))
 }
 
-/// `Exec` 里有没有接文件的字段码；`%%` 是字面的 `%`。
-fn takes_files(command_line: &str) -> bool {
+/// `Exec` 里接文件的字段码（`f` `F` `u` `U`）；`%%` 是字面的 `%`。
+fn file_field_codes(command_line: &str) -> impl Iterator<Item = char> + '_ {
     let mut characters = command_line.chars();
-    while let Some(character) = characters.next() {
-        // 每个 `%` 连着后面一个字是一个码：`%%f` 是字面的 `%` 加 `f`。
-        if character == '%' && matches!(characters.next(), Some('f' | 'F' | 'u' | 'U')) {
-            return true;
+    std::iter::from_fn(move || {
+        while let Some(character) = characters.next() {
+            // 每个 `%` 连着后面一个字是一个码：`%%f` 是字面的 `%` 加 `f`。
+            if character == '%' {
+                if let Some(code @ ('f' | 'F' | 'u' | 'U')) = characters.next() {
+                    return Some(code);
+                }
+            }
         }
-    }
-    false
+        None
+    })
+}
+
+fn takes_files(command_line: &str) -> bool {
+    file_field_codes(command_line).next().is_some()
+}
+
+/// 只有单数的文件字段码（`%f` `%u`）：GIO 每个文件起一个进程。
+fn one_file_per_process(exec: &str) -> bool {
+    let codes = file_field_codes(exec).collect::<Vec<_>>();
+    codes.iter().any(char::is_ascii_lowercase) && !codes.iter().any(char::is_ascii_uppercase)
 }
 
 /// 选的终端里运行命令的前缀（`Exec` 写法）；找不到能用的终端时报给 `application`。
@@ -438,3 +519,7 @@ pub(crate) fn application_name(app: &gio::AppInfo, languages: &[&str]) -> String
         })
         .unwrap_or_else(|| app.name().into())
 }
+
+#[cfg(test)]
+#[path = "applications_tests.rs"]
+mod tests;

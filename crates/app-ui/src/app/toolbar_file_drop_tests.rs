@@ -243,3 +243,71 @@ fn favorite_device(fingerprint: &str, alias: &str) -> crate::config::FavoriteTra
         added_at: String::new(),
     }
 }
+
+fn opening(desktop_id: &str, files: &[&str], windows: usize) -> desktop_linux::DefaultOpening {
+    desktop_linux::DefaultOpening {
+        desktop_id: desktop_id.to_owned(),
+        paths: files.iter().map(PathBuf::from).collect(),
+        windows,
+    }
+}
+
+fn planned(openings: &desktop_linux::DefaultOpenings) -> Message {
+    Message::Toolbar(ToolbarMessage::DroppedFilesPlanned(Ok(openings.clone())))
+}
+
+/// 拖到「打开」上：一个程序一次收下的一堆文件算一个窗口；会开出 5 个以上窗口时先问。
+#[test]
+fn dropped_files_that_would_open_many_windows_wait_for_a_yes() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut browser = browser_in(directory.path());
+    let pictures = opening("viewer.desktop", &["/p/1.png", "/p/2.png", "/p/3.png"], 1);
+    let few = desktop_linux::DefaultOpenings {
+        by_application: vec![
+            pictures.clone(),
+            opening("editor.desktop", &["/t/1", "/t/2", "/t/3", "/t/4"], 4),
+        ],
+        without_default: Vec::new(),
+    };
+    drop(browser.update(planned(&few)));
+    assert_eq!(
+        browser.many_openings, None,
+        "five windows open straight away"
+    );
+
+    let many = desktop_linux::DefaultOpenings {
+        by_application: vec![
+            pictures,
+            opening(
+                "editor.desktop",
+                &["/t/1", "/t/2", "/t/3", "/t/4", "/t/5"],
+                5,
+            ),
+        ],
+        without_default: Vec::new(),
+    };
+    drop(browser.update(planned(&many)));
+    assert_eq!(browser.many_openings.as_ref(), Some(&many));
+    assert!(browser.main_window_dialog_is_open());
+    browser.main_window_width = 1200.0;
+    browser.main_window_height = 700.0;
+    crate::view::toolbar_layout_tests::lay_out(&browser);
+    assert!(browser.dismiss_overlay_layer().is_some());
+    assert_eq!(browser.many_openings, None, "Esc opens nothing");
+
+    drop(browser.update(planned(&many)));
+    drop(browser.update(Message::Toolbar(ToolbarMessage::ManyOpeningsConfirmed)));
+    assert_eq!(browser.many_openings, None);
+}
+
+#[test]
+fn dropped_files_without_a_default_program_go_to_open_with() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut browser = browser_in(directory.path());
+    let openings = desktop_linux::DefaultOpenings {
+        by_application: Vec::new(),
+        without_default: vec![PathBuf::from("/d/a.bin"), PathBuf::from("/d/b.bin")],
+    };
+    drop(browser.update(planned(&openings)));
+    assert!(browser.open_with.is_some());
+}

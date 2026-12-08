@@ -33,9 +33,9 @@ pub use admin_files::{
     remove_admin_file_copies, AdminEntry, AdminEntryKind,
 };
 pub use applications::{
-    application_icon_file, applications_for_type, command_argument, default_application, open_path,
-    open_paths_with, other_applications, Application, ApplicationIcon, ApplicationLaunch,
-    CommandHost, TypeApplications,
+    application_icon_file, applications_for_type, command_argument, default_application,
+    default_openings, open_path, open_paths_with, other_applications, Application, ApplicationIcon,
+    ApplicationLaunch, CommandHost, DefaultOpening, DefaultOpenings, TypeApplications,
 };
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
 pub use display_renderer::{

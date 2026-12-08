@@ -215,6 +215,12 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Earlier", "更早"),
     // 确认框、拖放、打开方式
     ("Delete Permanently?", "要永久删除吗？"),
+    ("Open All Files?", "要打开全部文件吗？"),
+    (
+        "This will open %1 separate windows.",
+        "这会打开 %1 个窗口。",
+    ),
+    ("Open All", "全部打开"),
     (
         "Delete %1 from Trash permanently? This cannot be undone.",
         "要从回收站永久删除 %1 吗？此操作无法撤销。",

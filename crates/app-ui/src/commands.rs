@@ -50,6 +50,7 @@ mod open_with;
 pub(crate) use open_with::{
     application_icons_command, choose_program_command, open_with_default_program,
     open_with_launch_command, open_with_listing_command, other_applications_command,
+    plan_default_openings,
 };
 mod directory_loading;
 pub(crate) use directory_loading::{

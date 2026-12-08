@@ -3,19 +3,24 @@
 
 use std::path::PathBuf;
 
+use desktop_linux::{ApplicationLaunch, DefaultOpenings};
 use iced::Task;
 
 use super::actions::ActionSubject;
+use super::global_error::GlobalErrorSource;
 use super::toolbar::ToolbarMessage;
 use super::FileBrowser;
 use crate::actions::ActionId;
-use crate::commands::open_file_command;
+use crate::commands::{open_with_launch_command, plan_default_openings};
 use crate::model::{
     DestructiveActionConfirmation, FileDropTarget, Message, NavigationMode, PendingOperation,
     TransferSources,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::toolbar::ToolbarItem;
+
+/// 拖到「打开」上的文件一次最多静静开几个窗口，再多先问。
+const QUIET_WINDOW_LIMIT: usize = 5;
 
 /// 能接拖来的文件的按钮，各自对这些文件做什么。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +35,7 @@ pub(crate) enum DroppedFilesCommand {
     CopyPath,
     Properties,
     EditTags,
-    /// 一个文件夹就进去；文件交给默认程序。
+    /// 一个文件夹就进去；文件按默认程序分组交给它们。
     Open,
     /// 只收文件夹。
     AddToFavorites,
@@ -201,20 +206,68 @@ impl FileBrowser {
             .unwrap_or_else(Task::none)
     }
 
-    /// 只拖了一个文件夹就进去；文件逐个交给默认程序。夹在一堆文件里的文件夹不进：一次只能
-    /// 停在一个地方。
+    /// 只拖了一个文件夹就进去；文件按默认程序分组，同一个程序的一次交给它（一堆图片进同一个
+    /// 看图窗口）。夹在一堆文件里的文件夹不进：一次只能停在一个地方。
     fn open_dropped_items(&mut self, items: Vec<(PathBuf, bool)>) -> Task<Message> {
         if let [(directory, true)] = items.as_slice() {
             return self.navigate_to(directory.clone(), NavigationMode::RecordHistory);
         }
+        let files = items
+            .into_iter()
+            .filter(|(_, is_directory)| !is_directory)
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>();
+        if files.is_empty() {
+            return Task::none();
+        }
+        Task::perform(plan_default_openings(files), |planned| {
+            Message::Toolbar(ToolbarMessage::DroppedFilesPlanned(planned))
+        })
+    }
+
+    /// 窗口不多就开；会开出很多窗口时先问（拖错一堆文件不该一下铺满屏幕）。
+    pub(super) fn accept_planned_openings(
+        &mut self,
+        planned: Result<DefaultOpenings, String>,
+    ) -> Task<Message> {
+        match planned {
+            Ok(openings) if openings.windows() > QUIET_WINDOW_LIMIT => {
+                self.many_openings = Some(openings);
+                Task::none()
+            }
+            Ok(openings) => self.open_planned(openings),
+            Err(error) => {
+                self.show_global_error_from(GlobalErrorSource::Launch, error);
+                Task::none()
+            }
+        }
+    }
+
+    pub(super) fn confirm_many_openings(&mut self) -> Task<Message> {
+        self.many_openings
+            .take()
+            .map_or_else(Task::none, |openings| self.open_planned(openings))
+    }
+
+    /// 类型没有默认程序的文件一起进打开方式，和单个文件打开失败时一样让人挑程序。
+    fn open_planned(&mut self, openings: DefaultOpenings) -> Task<Message> {
         let terminal = self.terminal_emulator.clone();
-        Task::batch(
-            items
-                .into_iter()
-                .filter(|(_, is_directory)| !is_directory)
-                .map(|(path, _)| open_file_command(path, terminal.clone()))
-                .collect::<Vec<_>>(),
-        )
+        let mut tasks = openings
+            .by_application
+            .into_iter()
+            .map(|opening| {
+                open_with_launch_command(
+                    opening.paths,
+                    ApplicationLaunch::Installed(opening.desktop_id),
+                    None,
+                    terminal.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        if !openings.without_default.is_empty() {
+            tasks.push(self.show_open_with(openings.without_default, None));
+        }
+        Task::batch(tasks)
     }
 }
 

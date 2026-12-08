@@ -160,7 +160,7 @@ impl FileBrowser {
         self.show_open_with(vec![path], Some(fallback_error))
     }
 
-    fn show_open_with(
+    pub(super) fn show_open_with(
         &mut self,
         paths: Vec<PathBuf>,
         fallback_error: Option<String>,

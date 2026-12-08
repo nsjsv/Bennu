@@ -50,76 +50,40 @@
 
 ## 安装
 
+各发行版怎么装、怎么更新、怎么用测试版，装好以后的可选软件和卸载，见 **[安装文档](docs/install.zh-CN.md)**。下面是最常用的命令。
+
 ### Arch Linux（AUR）
 
-推荐直接安装预编译包 [bennu-bin](https://aur.archlinux.org/packages/bennu-bin)：
-
 ```bash
-paru -S bennu-bin
+paru -S bennu-bin          # 测试版：paru -S bennu-preview-bin
 ```
-
-想先用上测试版，就改装 [bennu-preview-bin](https://aur.archlinux.org/packages/bennu-preview-bin)：每个测试版、正式版它都会更新；和 `bennu-bin` 装哪个 pacman 都会替换掉另一个。
-
-> 从旧包 `file-manager-bin` 迁移：直接安装 `bennu-bin`，pacman 会提示移除旧包；
-> 首次启动会自动把 `~/.local/share/file-manager` 与 `~/.config/file-manager`
-> 搬移到 `bennu/`，标签页、偏好与操作记录原样保留。
 
 ### Debian / Ubuntu
 
-兼容 Ubuntu 24.04+、Debian 13+。加一次 apt 源，以后 `sudo apt upgrade` 就会更新 Bennu：
+Ubuntu 24.04+、Debian 13+。加一次 apt 源，以后 `sudo apt upgrade` 就会更新：
 
 ```bash
 sudo wget -O /etc/apt/sources.list.d/bennu.sources https://nsjsv.github.io/Bennu/apt/stable/bennu.sources
 sudo apt update && sudo apt install bennu
 ```
 
-想先用上测试版，把第一条命令里的 `apt/stable/` 换成 `apt/preview/`，出了正式版它也会更新。两个源都用 `bennu.sources` 里嵌的密钥签名
-（`ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`）。不想再从它更新，删掉这个文件即可。
+测试版把第一条命令里的 `apt/stable/` 换成 `apt/preview/`。2026-12-07 之前加过源的，重新运行一次第一条命令。
 
-也可以从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.deb` 直接安装：
+### NixOS
 
-```bash
-sudo apt install ./bennu_*_amd64.deb
-```
+仓库本身是一个 flake：`github:nsjsv/Bennu/stable`（测试版是 `preview`），编好的成品放在 bennu.cachix.org，不用在本机编译。系统配置的写法见 [安装文档](docs/install.zh-CN.md#nixos)。不安装先试试：`nix run github:nsjsv/Bennu/stable`。
 
-### Fedora / openSUSE
+### Fedora
 
-从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.rpm` 安装：
+从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.rpm`（测试版在标着 Pre-release 的版本里）：
 
 ```bash
 sudo dnf install ./bennu-*.rpm
 ```
 
-### NixOS
+其他发行版见 [安装文档](docs/install.zh-CN.md#其他发行版)，或按下文[从源码构建](#从源码构建)。
 
-仓库本身是一个 flake。把它加进系统的 flake，再注册软件包、它的用户服务和 D-Bus 唤起：
-
-```nix
-# flake.nix
-inputs.bennu.url = "github:nsjsv/Bennu/stable";   # 也要测试版：github:nsjsv/Bennu/preview
-
-# configuration.nix（`inputs` 经 `specialArgs` 传进来）
-{ pkgs, inputs, ... }:
-let
-  bennu = inputs.bennu.packages.${pkgs.stdenv.hostPlatform.system}.default;
-in
-{
-  environment.systemPackages = [ bennu ];
-  systemd.packages = [ bennu ];       # bennu-search.service、bennu-portal.service
-  services.dbus.packages = [ bennu ];
-  # 直接下载编好的 Bennu，不在本机编译：
-  nix.settings.extra-substituters = [ "https://bennu.cachix.org" ];
-  nix.settings.extra-trusted-public-keys = [ "bennu.cachix.org-1:E+Sn0e5rPRSzreRVPQ+kCKXRFxL/0mxu3BiD6+FXXAg=" ];
-  # 可选：把 Bennu 作为文件选择窗口（再在 portals.conf 里选它）：
-  # xdg.portal.extraPortals = [ bennu ];
-}
-```
-
-`stable` 始终是最新正式版，`preview` 是最新的测试版或正式版。两个分支都是先在 bennu.cachix.org 放好编好的成品才挪过去，加了那两行 `nix.settings`，`nix flake update` 拿到新版本就是下载，不在本机编。不安装先试试：`nix run github:nsjsv/Bennu/stable`。
-
-其他发行版可以先查看 [Releases](https://github.com/nsjsv/Bennu/releases)。如果预编译包无法运行，请按下文从源码构建。
-
-以上预编译包均不自动启用后台服务，PDF/Office、音频、视频、压缩包等预览依赖的可选软件（poppler、ffmpeg、7zip、gvfs 等）以弱依赖声明，需要时自行安装。
+预编译包不会自动启用后台服务，也不会自动安装预览 PDF、Office、音视频、压缩包要用的软件，需要时自行安装（见[可选软件](docs/install.zh-CN.md#可选软件)）。
 
 ### 启用索引搜索
 
@@ -169,6 +133,7 @@ bennu --version
 
 更多使用教程在 `docs/` 目录：
 
+- [安装](docs/install.zh-CN.md)：各发行版的正式版、测试版，更新、换渠道、可选软件和卸载
 - [Matugen 配色](docs/matugen.md)：从壁纸生成配色，所有窗口热更新
 - [Niri 悬浮窗口](docs/niri.md)：让文件选择器悬浮打开（应用自己的窗口已自动悬浮）
 - [自定义动作](docs/actions.md)：把转换、压缩、复制、移动、执行命令串成自己的右键菜单项，还能绑快捷键

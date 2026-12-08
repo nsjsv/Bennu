@@ -50,19 +50,13 @@ Also included: trash, batch rename, compression and extraction, image, audio and
 
 ## Installation
 
+How to install, update and get release candidates on each distribution, plus optional software and uninstalling, is in the **[installation guide](docs/install.md)**. The common commands:
+
 ### Arch Linux (AUR)
 
-The recommended way is the prebuilt package [bennu-bin](https://aur.archlinux.org/packages/bennu-bin):
-
 ```bash
-paru -S bennu-bin
+paru -S bennu-bin          # release candidates: paru -S bennu-preview-bin
 ```
-
-To try release candidates before they become a release, install [bennu-preview-bin](https://aur.archlinux.org/packages/bennu-preview-bin) instead; it moves on to each release as well, and pacman swaps it for `bennu-bin` (or back) when you install the other one.
-
-> Migrating from the old package `file-manager-bin`: just install `bennu-bin`; pacman will offer to remove the old package.
-> On first launch the app automatically moves `~/.local/share/file-manager` and `~/.config/file-manager`
-> into `bennu/` — tabs, preferences, and history are preserved as-is.
 
 ### Debian / Ubuntu
 
@@ -73,53 +67,23 @@ sudo wget -O /etc/apt/sources.list.d/bennu.sources https://nsjsv.github.io/Bennu
 sudo apt update && sudo apt install bennu
 ```
 
-To get release candidates as well, use `apt/preview/` instead of `apt/stable/` in the first command; it moves on to each release too. Both repositories are signed with the key embedded in `bennu.sources`
-(`ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`). To stop updates from them, delete that file.
+For release candidates, use `apt/preview/` instead of `apt/stable/` in the first command. If you added the repository before December 7, 2026, run the first command once more.
 
-Or download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) and install it directly:
+### NixOS
 
-```bash
-sudo apt install ./bennu_*_amd64.deb
-```
+The repository is a flake: `github:nsjsv/Bennu/stable` (release candidates: `preview`), built and cached on bennu.cachix.org so nothing compiles locally. See the [installation guide](docs/install.md#nixos) for the system configuration. To try it without installing: `nix run github:nsjsv/Bennu/stable`.
 
-### Fedora / openSUSE
+### Fedora
 
-Download the `.rpm` from [Releases](https://github.com/nsjsv/Bennu/releases):
+Download the `.rpm` from [Releases](https://github.com/nsjsv/Bennu/releases) (release candidates are the ones marked Pre-release):
 
 ```bash
 sudo dnf install ./bennu-*.rpm
 ```
 
-### NixOS
+For other distributions see the [installation guide](docs/install.md#other-distributions), or [build from source](#building-from-source) below.
 
-The repository is a flake. Add it to your system flake and register the package, its user services and its D-Bus activation:
-
-```nix
-# flake.nix
-inputs.bennu.url = "github:nsjsv/Bennu/stable";   # release candidates too: github:nsjsv/Bennu/preview
-
-# configuration.nix (with `inputs` passed through `specialArgs`)
-{ pkgs, inputs, ... }:
-let
-  bennu = inputs.bennu.packages.${pkgs.stdenv.hostPlatform.system}.default;
-in
-{
-  environment.systemPackages = [ bennu ];
-  systemd.packages = [ bennu ];       # bennu-search.service, bennu-portal.service
-  services.dbus.packages = [ bennu ];
-  # Download Bennu prebuilt instead of compiling it:
-  nix.settings.extra-substituters = [ "https://bennu.cachix.org" ];
-  nix.settings.extra-trusted-public-keys = [ "bennu.cachix.org-1:E+Sn0e5rPRSzreRVPQ+kCKXRFxL/0mxu3BiD6+FXXAg=" ];
-  # Optional, to offer Bennu as the file chooser (then select it in portals.conf):
-  # xdg.portal.extraPortals = [ bennu ];
-}
-```
-
-`stable` always points at the latest release and `preview` at the latest release candidate or release. Each of them is built and cached on bennu.cachix.org before the branch moves, so with the two `nix.settings` lines `nix flake update` brings the new version as a download instead of a long local build. To try Bennu without installing it: `nix run github:nsjsv/Bennu/stable`.
-
-For other distributions, check [Releases](https://github.com/nsjsv/Bennu/releases) first. If the prebuilt packages don't work for you, build from source below.
-
-The prebuilt packages above never enable the background service automatically, and the optional software needed for PDF/Office, audio, video, and archive previews (poppler, ffmpeg, 7zip, gvfs, etc.) is declared as weak dependencies — install it as needed.
+The prebuilt packages never enable the background services and do not pull in the software needed to preview PDF, Office, audio, video and archives; install it as needed (see [Optional software](docs/install.md#optional-software)).
 
 ### Enabling indexed search
 
@@ -169,6 +133,7 @@ bennu --version
 
 More tutorials live in `docs/`:
 
+- [Installation](docs/install.md): releases and release candidates on each distribution, updating, switching channels, optional software and uninstalling
 - [Matugen color scheme](docs/matugen.md): generate a palette from your wallpaper, hot-reloaded across all windows
 - [Niri floating windows](docs/niri.md): open the file chooser as a floating window (the app's own windows already float)
 - [Custom actions](docs/actions.md) (in Chinese): chain conversion, compression, copying, moving and commands into your own context menu entries with shortcuts

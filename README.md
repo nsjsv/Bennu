@@ -135,7 +135,6 @@ More tutorials live in `docs/`:
 
 - [Installation](docs/install.md): releases and release candidates on each distribution, updating, switching channels, optional software and uninstalling
 - [Matugen color scheme](docs/matugen.md): generate a palette from your wallpaper, hot-reloaded across all windows
-- [Niri floating windows](docs/niri.md): open the file chooser as a floating window (the app's own windows already float)
 - [Custom actions](docs/actions.md) (in Chinese): chain conversion, compression, copying, moving and commands into your own context menu entries with shortcuts
 - [Super box](docs/super-box.md) (in Chinese): Alt+Space finds features, actions and settings, goes to paths and makes new files from the keyboard
 - [File chooser](docs/filechooser-portal.md) (in Chinese): make the open / save dialogs of browsers, Flatpak apps and others use Bennu's window

@@ -68,7 +68,7 @@ pub(crate) fn open_picker_window(
         exit_on_close_request: false,
         ..window::Settings::default()
     };
-    // 独立 app-id 供 niri window-rule 悬浮匹配（docs/niri.md），与 app-ui
+    // 独立 app-id：用户能按它写窗口规则（调用方没给父窗口时选择窗不会自动悬浮），与 app-ui
     // 的 bennu-* 窗口家族保持同一命名约定。
     let mut settings = settings;
     settings.platform_specific.application_id = "bennu-filechooser".to_owned();

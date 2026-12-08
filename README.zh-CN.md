@@ -135,7 +135,6 @@ bennu --version
 
 - [安装](docs/install.zh-CN.md)：各发行版的正式版、测试版，更新、换渠道、可选软件和卸载
 - [Matugen 配色](docs/matugen.md)：从壁纸生成配色，所有窗口热更新
-- [Niri 悬浮窗口](docs/niri.md)：让文件选择器悬浮打开（应用自己的窗口已自动悬浮）
 - [自定义动作](docs/actions.md)：把转换、压缩、复制、移动、执行命令串成自己的右键菜单项，还能绑快捷键
 - [超级输入框](docs/super-box.md)：Alt+Space 打开，键盘找功能、动作、设置，跳转路径、新建文件
 - [文件选择框](docs/filechooser-portal.md)：让浏览器、Flatpak 应用等弹出的“打开 / 另存为”用 Bennu 的窗口

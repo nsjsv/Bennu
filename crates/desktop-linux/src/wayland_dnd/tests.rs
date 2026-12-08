@@ -1,5 +1,6 @@
 use super::payload::{drop_origin_for_mime, negotiated_drop_action, start_drop_reading};
 use super::*;
+use crate::dropped_content::DropStep;
 use crate::file_clipboard::{FileClipboardOperation, GNOME_COPIED_FILES_MIME};
 
 /// 只给一种格式时读到的结果（本进程正拖着东西）。

@@ -178,7 +178,11 @@ impl ProxyLifecycle {
         if let Some(proxy_window) = self.proxy_window.take() {
             let _ = conn.destroy_window(proxy_window);
         }
-        let _ = conn.flush();
+        // 等服务器处理完再让线程关连接：服务器看到连接断了，还没读的请求就丢了，主窗口上会留着
+        // 指向已删代理窗口的属性，别的程序再往这儿拖就没人接。
+        if let Ok(cookie) = conn.get_input_focus() {
+            let _ = cookie.reply();
+        }
     }
 }
 

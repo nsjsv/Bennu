@@ -127,8 +127,9 @@ fn typing_searches_every_group_and_offers_the_text_as_a_command_last() {
     );
 }
 
+/// 回车只打开搜到的程序；搜不到时不把搜的词当命令跑，命令要点那一行（B-019）。
 #[test]
-fn enter_opens_the_first_program_and_falls_back_to_the_command() {
+fn enter_opens_the_first_program_and_never_runs_the_query_as_a_command() {
     let mut state = listed_state();
     state.change_query("reader".to_owned());
     assert_eq!(
@@ -142,15 +143,20 @@ fn enter_opens_the_first_program_and_falls_back_to_the_command() {
     state.change_query("  mytool --fast  ".to_owned());
     state.accept_others(Vec::new());
     state.select_command_host(CommandHost::Terminal);
+    assert_eq!(state.first_launch(), None);
+    // 「运行命令」那一行还在，点它才跑。
+    assert!(state
+        .rows()
+        .contains(&OpenWithRow::Command("mytool --fast")));
     assert_eq!(
-        state.first_launch(),
-        Some((
+        state.command_launch(),
+        (
             ApplicationLaunch::Command {
                 command_line: "mytool --fast".to_owned(),
                 host: CommandHost::Terminal,
             },
             None
-        ))
+        )
     );
 }
 

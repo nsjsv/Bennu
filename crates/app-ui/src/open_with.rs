@@ -1,5 +1,5 @@
 //! 「打开方式」对话框的状态：要打开的文件、按类型列出的程序、全部程序、输入框（搜程序，也可以
-//! 当命令）和两个勾选。列哪些行由 `rows` 一处决定，视图和回车都按它。程序图标解好后放在这里，
+//! 当命令，点「运行命令」那一行才跑）和两个勾选。列哪些行由 `rows` 一处决定，视图和回车都按它。程序图标解好后放在这里，
 //! 对话框关掉就丢。
 
 use std::collections::{HashMap, HashSet};
@@ -281,13 +281,14 @@ impl OpenWithState {
         rows
     }
 
-    /// 回车：列表里第一个程序；一个都没有时是命令。
+    /// 回车：列表里第一个程序。没有对得上的程序时不做事：命令要点「运行命令」那一行才跑——按回车
+    /// 是想打开搜到的程序，搜不到时把搜的词当命令对选中的文件跑，不是用户看得见的意图（2026-12-07
+    /// B-019，原来是退到命令）。
     pub(crate) fn first_launch(&self) -> Option<(ApplicationLaunch, Option<String>)> {
         self.rows().into_iter().find_map(|row| match row {
             OpenWithRow::Application(application) => {
                 Some(self.application_launch(&application.desktop_id))
             }
-            OpenWithRow::Command(_) => Some(self.command_launch()),
             _ => None,
         })
     }

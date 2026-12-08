@@ -76,9 +76,11 @@ jobs:
 
       # 成品传完才挪分支：用户更新到的一定是缓存里已有的版本。preview 跟最新的测试版或正式版，
       # stable 只跟正式版。只往前挪（不加 --force），重跑旧版本的构建会在这里失败，不会把分支拉回去。
+      # checkout 只取了最新一个提交：不补全历史，git 认不出分支现在的位置是这个版本的祖先，一律拒绝。
       - name: Point the stable and preview branches at this release
         if: github.ref_type == 'tag'
         run: |
+          git fetch --quiet --unshallow origin
           git push origin "HEAD:refs/heads/preview"
           if [[ "${GITHUB_REF_NAME}" != *-rc.* ]]; then
             git push origin "HEAD:refs/heads/stable"

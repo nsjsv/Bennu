@@ -558,6 +558,52 @@ async fn a_terminal_that_changed_its_desktop_id_still_runs_programs() {
     );
 }
 
+/// 命令没写文件字段码：选的文件一次全交给一个进程，在终端里跑也只开一个终端（B-020）。
+#[tokio::test]
+async fn a_command_gets_every_file_at_once_even_in_a_terminal() {
+    let (fixture, _one_at_a_time) = fixture().await;
+    let first = fixture.document("first of two.md");
+    let second = fixture.document("second of two.md");
+
+    open_paths_with(
+        vec![first.clone(), second.clone()],
+        ApplicationLaunch::Command {
+            command_line: format!("{} --both", fixture.program("viewer")),
+            host: CommandHost::Direct,
+        },
+        None,
+        &TerminalChoice::Automatic,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.record_of("viewer").await.0,
+        ["--both".to_owned(), text(&first), text(&second)]
+    );
+
+    open_paths_with(
+        vec![first.clone(), second.clone()],
+        ApplicationLaunch::Command {
+            command_line: format!("{} --both-in-terminal", fixture.program("viewer")),
+            host: CommandHost::Terminal,
+        },
+        None,
+        &TerminalChoice::DesktopEntry("bennu-term.desktop".to_owned()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.record_of("term").await.0,
+        [
+            "-x".to_owned(),
+            fixture.program("viewer"),
+            "--both-in-terminal".to_owned(),
+            text(&first),
+            text(&second),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn program_icons_are_found_in_the_chosen_theme_then_hicolor() {
     let (fixture, _one_at_a_time) = fixture().await;

@@ -12,6 +12,7 @@ use gio::prelude::*;
 use gio_unix::prelude::*;
 use gio_unix::DesktopAppInfo;
 
+use crate::command_line::split_command_line;
 use crate::desktop_file::DesktopFile;
 use crate::gio_runtime::run_on_gio_thread;
 use crate::open::OpenError;
@@ -254,20 +255,55 @@ fn installed(desktop_id: &str) -> Result<DesktopAppInfo, OpenError> {
     })
 }
 
+/// 用户输入的命令做成的程序（`Exec` 写法，不经 shell）。没写文件字段码（`%f` `%F` `%u` `%U`）时
+/// 文件一次全加在最后（`%F`），写了就照它写的。不用 GIO 的 `create_from_commandline`：它不管写没写
+/// 都再补一个 `%f`，没写时选几个文件就起几个进程、在终端里跑就开几个终端窗口（2026-12-07 B-020），
+/// 写了 `%f` 时又变成一个进程拿两个文件。
 fn command_program(
     command_line: &str,
     flags: gio::AppInfoCreateFlags,
 ) -> Result<DesktopAppInfo, OpenError> {
-    let app =
-        gio::AppInfo::create_from_commandline(command_line, None, flags).map_err(|error| {
-            OpenError::InvalidCommand {
-                command_line: command_line.to_owned(),
-                reason: error.message().to_owned(),
-            }
-        })?;
-    Ok(app
-        .downcast::<DesktopAppInfo>()
-        .expect("on Unix GIO builds command-line programs as desktop programs"))
+    let invalid = |reason: String| OpenError::InvalidCommand {
+        command_line: command_line.to_owned(),
+        reason,
+    };
+    let arguments = split_command_line(command_line).map_err(|error| invalid(error.to_string()))?;
+    let program = arguments
+        .first()
+        .ok_or_else(|| invalid("the command is empty".to_owned()))?;
+    let exec = if takes_files(command_line) {
+        command_line.to_owned()
+    } else {
+        format!("{command_line} %F")
+    };
+    let key_file = glib::KeyFile::new();
+    key_file.set_string(DESKTOP_ENTRY, "Type", "Application");
+    // 和 GIO 给命令起的名字一样取程序的文件名：设成默认后打开方式里显示的就是它。
+    let name = Path::new(program).file_name().map_or_else(
+        || program.clone(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    key_file.set_string(DESKTOP_ENTRY, "Name", &name);
+    key_file.set_string(DESKTOP_ENTRY, "Exec", &exec);
+    key_file.set_boolean(DESKTOP_ENTRY, "NoDisplay", true);
+    if flags.contains(gio::AppInfoCreateFlags::NEEDS_TERMINAL) {
+        key_file.set_boolean(DESKTOP_ENTRY, "Terminal", true);
+    }
+    // GLib 认不出 `Exec` 的程序（不在 PATH 里、没有执行权限）时不给建程序。
+    DesktopAppInfo::from_keyfile(&key_file)
+        .ok_or_else(|| invalid(format!("{program} was not found")))
+}
+
+/// `Exec` 里有没有接文件的字段码；`%%` 是字面的 `%`。
+fn takes_files(command_line: &str) -> bool {
+    let mut characters = command_line.chars();
+    while let Some(character) = characters.next() {
+        // 每个 `%` 连着后面一个字是一个码：`%%f` 是字面的 `%` 加 `f`。
+        if character == '%' && matches!(characters.next(), Some('f' | 'F' | 'u' | 'U')) {
+            return true;
+        }
+    }
+    false
 }
 
 /// 选的终端里运行命令的前缀（`Exec` 写法）；找不到能用的终端时报给 `application`。

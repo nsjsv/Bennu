@@ -59,6 +59,8 @@ impl From<&file_core::EntryMetadata> for ThumbnailSourceMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThumbnailRequest {
     pub source: PathBuf,
+    /// 这张图是哪个文件夹的封面；普通文件的缩略图画在它自己身上，没有。
+    pub cover_of: Option<PathBuf>,
     /// 界面看到的源文件状态，只用来认进程内的条目（变了就换新键重新取）；
     /// 磁盘缓存的命中和写入以生成时当场读到的为准。
     pub metadata: ThumbnailSourceMetadata,
@@ -69,17 +71,25 @@ impl ThumbnailRequest {
     pub fn new(source: impl AsRef<Path>, metadata: ThumbnailSourceMetadata, max_edge: u32) -> Self {
         Self {
             source: source.as_ref().to_path_buf(),
+            cover_of: None,
             metadata,
             max_edge,
         }
+    }
+
+    /// 画在哪个条目上。结果回来时凭它找回要这张图的条目、看它还要不要这一版：封面图多半不在哪个
+    /// 列表里，按源文件找不到。
+    pub fn shown_for(&self) -> &Path {
+        self.cover_of.as_deref().unwrap_or(&self.source)
     }
 
     /// 列出来的条目要哪张缩略图：图片、视频要它自己的；设了封面的文件夹要封面图的（读样式时看过图
     /// 还在，带着它的版本）；别的没有。主程序和选择窗按同一条规则排缩略图。
     pub fn for_entry(entry: &file_core::DirectoryEntry, max_edge: u32) -> Option<Self> {
         if let Some(cover) = entry.folder_cover() {
-            return is_supported_thumbnail_media(media_by_name(&cover.path)).then(|| {
-                Self::new(
+            return is_supported_thumbnail_media(media_by_name(&cover.path)).then(|| Self {
+                cover_of: Some(entry.path().to_path_buf()),
+                ..Self::new(
                     &cover.path,
                     ThumbnailSourceMetadata {
                         len: cover.len,

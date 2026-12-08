@@ -174,7 +174,7 @@ impl FileBrowser {
                         continue;
                     }
                     // 诊断埋点：插入的 key 与当前条目 key 不同 = 视图将永远查不到这份结果。
-                    if let Some(entry) = self.entry_for_path(&thumbnail.source) {
+                    if let Some(entry) = self.entry_for_path(outcome.work.request.shown_for()) {
                         if let Some(current_request) =
                             ThumbnailRequest::for_entry(entry, outcome.work.request.max_edge)
                         {
@@ -631,7 +631,7 @@ impl FileBrowser {
     }
 
     fn is_current_thumbnail_request(&self, request: &ThumbnailRequest) -> bool {
-        self.entry_for_path(&request.source)
+        self.entry_for_path(request.shown_for())
             .is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
             || self
                 .panes
@@ -647,7 +647,7 @@ impl FileBrowser {
     /// 初始扫描的 Pending → demand 填充、增量应用预填真实值），用当前条目的
     /// key 重新入队。否则该条目在 hover/滚动重新调度前一直显示占位图标。
     fn requeue_drifted_thumbnail_request(&mut self, work: &ThumbnailWork) {
-        let Some(entry) = self.entry_for_path(&work.request.source) else {
+        let Some(entry) = self.entry_for_path(work.request.shown_for()) else {
             return;
         };
         let Some(request) = ThumbnailRequest::for_entry(entry, work.request.max_edge) else {
@@ -721,7 +721,7 @@ fn thumbnail_request_matches_pane(pane: &BrowserPane, request: &ThumbnailRequest
         BrowserViewMode::Icons => tab
             .entries
             .iter()
-            .find(|entry| entry.path() == request.source),
+            .find(|entry| entry.path() == request.shown_for()),
         BrowserViewMode::Columns | BrowserViewMode::List => tab
             .entries
             .iter()
@@ -730,7 +730,7 @@ fn thumbnail_request_matches_pane(pane: &BrowserPane, request: &ThumbnailRequest
                     .values()
                     .flat_map(|expanded| expanded.entries.iter()),
             )
-            .find(|entry| entry.path() == request.source),
+            .find(|entry| entry.path() == request.shown_for()),
     };
     entry.is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
 }

@@ -597,6 +597,42 @@ fn thumbnail_result_for_removed_entry_is_not_requeued() {
     assert!(browser.thumbnail_cache.take_next_batch().is_empty());
 }
 
+/// 封面图多半不在哪个列表里（在文件夹自己里面，或者别的目录）：结果按画它的那个文件夹认，
+/// 文件夹还列着就要，不在了就不要。
+#[test]
+fn a_cover_result_is_matched_against_the_folder_it_is_shown_on() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("album");
+    let cover = root.path().join("pictures/cover.png");
+    std::fs::create_dir_all(cover.parent().unwrap()).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&cover, b"png").unwrap();
+    let report = file_core::change_folder_styles(
+        std::slice::from_ref(&folder),
+        &file_core::FolderStyleEdit::Cover(Some(cover.clone())),
+    );
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let folder_entry = directory_entry(folder);
+    file_core::read_entry_attributes(std::slice::from_ref(&folder_entry));
+    let request =
+        ThumbnailRequest::for_entry(&folder_entry, LIST_THUMBNAIL_EDGE).expect("cover request");
+    assert_eq!(request.source, cover);
+    let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
+    browser.tab_mut().location = BrowserLocation::Directory(root.path().to_path_buf());
+    browser.tab_mut().entries = vec![folder_entry].into();
+
+    for view_mode in [BrowserViewMode::List, BrowserViewMode::Icons] {
+        browser.tab_mut().choose_view_mode(view_mode);
+        assert!(
+            browser.is_current_thumbnail_request(&request),
+            "{view_mode:?}"
+        );
+    }
+
+    browser.tab_mut().entries = Vec::new().into();
+    assert!(!browser.is_current_thumbnail_request(&request));
+}
+
 fn browser_with_inactive_image_pane() -> (FileBrowser, BrowserPaneId, PathBuf, DirectoryEntry) {
     browser_with_inactive_pane_image("/inactive/photo.png")
 }

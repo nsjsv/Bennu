@@ -74,3 +74,7 @@ impl FileBrowser {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "window_chrome_tests.rs"]
+mod tests;

@@ -278,7 +278,7 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
             // 侧栏顶栏只有设置齿轮，总是标准高：内容顶栏折两行时跟着变高，侧栏上面就空出一大块。
             SplitPane {
                 header: HeaderBar::new().end(sidebar_settings_button()),
-                body: sidebar_body(browser),
+                body: sidebar_body(browser, &shell),
             },
             SplitPane {
                 header: main_toolbar(browser, top).height(toolbar_height),

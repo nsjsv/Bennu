@@ -1,4 +1,4 @@
-use iced::widget::{button, container, mouse_area, row, scrollable, stack, Column, Space};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, Column, Space};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
@@ -17,6 +17,7 @@ use crate::sidebar_devices::SidebarDeviceEntry;
 use bennu_preview::entry_icons::favorite_icon;
 use bennu_preview::folder_looks::entry_icon_with_style;
 use bennu_preview::panel_text::readable_text;
+use bennu_preview::window_shell::{window_handle, WindowShell};
 use bennu_sidebar::SidebarLocationKind;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
@@ -69,8 +70,11 @@ pub(crate) fn sidebar_settings_button() -> Element<'static, Message> {
     .into()
 }
 
-/// 侧栏顶栏下面的部分：可滚动的位置列表，右边缘是拖宽手柄。
-pub(crate) fn sidebar_body(browser: &FileBrowser) -> Element<'_, Message> {
+/// 侧栏顶栏下面的部分：可滚动的位置列表，下面剩下的空白拖窗口，右边缘是拖宽手柄。
+pub(crate) fn sidebar_body<'a>(
+    browser: &'a FileBrowser,
+    shell: &WindowShell<'a, Message>,
+) -> Element<'a, Message> {
     let mut sidebar = Column::new().spacing(SIDEBAR_ROW_SPACING).padding(Padding {
         top: SIDEBAR_LIST_PADDING_TOP,
         right: SIDEBAR_LIST_PADDING_X,
@@ -108,13 +112,14 @@ pub(crate) fn sidebar_body(browser: &FileBrowser) -> Element<'_, Message> {
     let sidebar_scroller = scrollable(smooth.capture(sidebar))
         .id(smooth_scroll_id(&scrollbar_region))
         .direction(enhanced_vertical_scrollbar_direction())
-        .style(enhanced_scrollbar_style)
-        .height(Length::Fill);
+        .style(enhanced_scrollbar_style);
     let sidebar_scroller = smooth.drive(enhanced_scrollbar(
         sidebar_scroller,
         ScrollbarAxis::Vertical,
     ));
-    let sidebar_content_panel = container(sidebar_scroller)
+    // 列表只占自己的高（长到要滚时占满），剩下的空白才拖窗口：行不接按下，把手垫在列表
+    // 下面会抢走行的点击。
+    let sidebar_content_panel = container(column![sidebar_scroller, window_handle(shell)])
         .width(Length::Fill)
         .height(Length::Fill);
 

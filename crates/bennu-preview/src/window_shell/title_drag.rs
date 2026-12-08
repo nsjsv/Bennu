@@ -1,6 +1,7 @@
 //! 顶栏空白处的拖动面：按下发拖动消息，第二次快速按下发最大化切换消息。
 //!
-//! 它垫在顶栏最底层，上面的按钮、标题自己处理事件；落到这里的按下就是空白处。
+//! 它垫在顶栏最底层，上面的按钮、标题自己处理事件；落到这里的按下就是空白处。侧栏列表
+//! 下面剩下的空白也是它（[`super::window_handle`]）。
 //! 每次按下只发一条消息：iced 的 `mouse_area` 在双击时会先发 `on_press` 再发
 //! `on_double_click`，拖动和最大化会同时触发。
 
@@ -8,7 +9,7 @@ use iced::advanced::{layout, mouse, renderer, widget, Clipboard, Layout, Shell, 
 use iced::{touch, Element, Event, Length, Point, Rectangle, Size};
 
 pub(super) fn title_drag_surface<'a, Message: Clone + 'a>(
-    height: f32,
+    height: Length,
     drag: Message,
     double_click: Message,
 ) -> Element<'a, Message> {
@@ -20,7 +21,7 @@ pub(super) fn title_drag_surface<'a, Message: Clone + 'a>(
 }
 
 struct TitleDragSurface<Message> {
-    height: f32,
+    height: Length,
     drag: Message,
     double_click: Message,
 }
@@ -54,7 +55,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for TitleDragS
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fixed(self.height))
+        Size::new(Length::Fill, self.height)
     }
 
     fn layout(
@@ -63,7 +64,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for TitleDragS
         _renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        layout::Node::new(limits.resolve(Length::Fill, Length::Fixed(self.height), Size::ZERO))
+        layout::Node::new(limits.resolve(Length::Fill, self.height, Size::ZERO))
     }
 
     fn update(

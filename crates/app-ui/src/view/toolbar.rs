@@ -63,7 +63,10 @@ pub(super) fn main_toolbar(browser: &FileBrowser, top: TopToolbar) -> HeaderBar<
         return HeaderBar::new();
     };
     let below: Vec<Element<'_, Message>> = strips.collect();
-    let header = HeaderBar::new().center(first);
+    let mut header = HeaderBar::new().center(first);
+    if browser.toolbar_editing.is_some() {
+        header = header.arranging();
+    }
     if below.is_empty() {
         header
     } else {

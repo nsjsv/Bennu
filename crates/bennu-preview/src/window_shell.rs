@@ -6,6 +6,7 @@
 //! 最右那条顶栏的最后面。调用方不自己拼按钮。窗口管理（按钮、拖动、缩放的消息）
 //! 属于宿主进程，经 [`WindowShell`] 注入。
 
+mod hold_drag;
 mod title_drag;
 mod window_corners;
 
@@ -60,6 +61,8 @@ pub struct HeaderBar<'a, Message> {
     /// 折成两行时的第二行：在窗口按钮下面，横跨整条顶栏。
     below: Option<Element<'a, Message>>,
     height: f32,
+    /// 控件正被摆放（编辑工具栏）：按住控件是拖起那一项，长按不拖窗口。
+    arranging: bool,
 }
 
 impl<'a, Message> HeaderBar<'a, Message> {
@@ -71,6 +74,7 @@ impl<'a, Message> HeaderBar<'a, Message> {
             end: Vec::new(),
             below: None,
             height: HEADER_BAR_HEIGHT,
+            arranging: false,
         }
     }
 
@@ -104,6 +108,12 @@ impl<'a, Message> HeaderBar<'a, Message> {
     /// 主窗口窄时工具栏折成两行，顶栏跟着变高。
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
+        self
+    }
+
+    /// 顶栏上的控件正被摆放（编辑工具栏）。
+    pub fn arranging(mut self) -> Self {
+        self.arranging = true;
         self
     }
 }
@@ -147,6 +157,18 @@ pub fn open_child_window(
     let (window, open) = window::open(settings);
     iced_winit::wayland::set_parent(window, owner);
     (window, open)
+}
+
+/// 窗口内容里剩下的空白当拖窗口的把手（侧栏列表下面）：和顶栏空白处一样，按下拖、快速第二下
+/// 最大化。它占满剩下的地方；只放在不接按下的空白里，不能垫在列表下面（行不接按下，会被它抢走）。
+pub fn window_handle<'a, Message: Clone + 'a>(
+    shell: &WindowShell<'a, Message>,
+) -> Element<'a, Message> {
+    title_drag::title_drag_surface(
+        Length::Fill,
+        shell.title_drag.clone(),
+        shell.title_double_click.clone(),
+    )
 }
 
 pub fn single_window<'a, Message>(
@@ -366,6 +388,7 @@ where
         end,
         below,
         height,
+        arranging,
     } = header;
     let (leading_controls, trailing_controls) = edges.controls_sides();
     let band = HEADER_BAR_HEIGHT.min(height);
@@ -428,9 +451,10 @@ where
             .into(),
     };
 
-    // 拖动面垫在最底下：左右区和标题不捕获的空白处才会开始拖动窗口。
+    // 拖动面垫在最底下：左右区和标题不捕获的空白处按下就拖窗口；控件上要长按再拖。
+    let items = hold_drag::hold_to_drag(items, (!arranging).then(|| shell.title_drag.clone()));
     let drag_surface = title_drag::title_drag_surface(
-        height,
+        Length::Fixed(height),
         shell.title_drag.clone(),
         shell.title_double_click.clone(),
     );
@@ -602,9 +626,9 @@ mod tests {
             .height(HEADER_BAR_HEIGHT * 2.0);
 
         let header = header_bar(header, HeaderEdges::Trailing, &shell);
-        // 叠层：拖动面在下，按钮在上。
+        // 叠层：拖动面在下，按钮（套着长按拖动）在上。
         let layers = header.as_widget().children();
-        let rows = &layers.last().unwrap().children;
+        let rows = &layers.last().unwrap().children[0].children;
         // 第一行是工具栏第一行 + 右边的窗口按钮；第二行只有它自己的两项，旁边没有按钮。
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].children.len(), 2);

@@ -24,7 +24,7 @@ impl FileBrowser {
         let rendering_environment_status = startup_environment.rendering_environment_status;
         let settings_recoveries = startup_environment.settings_recoveries;
 
-        self.apply_loaded_user_config(startup_environment.user_config);
+        let start_search_service = self.apply_loaded_user_config(startup_environment.user_config);
         self.home_dir = home.clone();
         self.pending_renderer_restart_environment = rendering_environment_status
             .restart_required
@@ -62,6 +62,7 @@ impl FileBrowser {
 
         Task::batch([
             startup_command,
+            start_search_service,
             sidebar_locations_command(home, configured_favorites),
             sidebar_devices_command(),
             self.refresh_network_mount_states(),
@@ -130,7 +131,7 @@ impl FileBrowser {
         Task::none()
     }
 
-    fn apply_loaded_user_config(&mut self, mut user_config: UserConfig) {
+    fn apply_loaded_user_config(&mut self, mut user_config: UserConfig) -> Task<Message> {
         user_config.save_view_state = user_config.startup_location_policy.saves_view_state();
         // 刚从库里、配置文件里读到（或启动修复刚写下）的就是它们现在的内容。
         self.user_preferences_seen = user_config.user_preferences();
@@ -161,6 +162,9 @@ impl FileBrowser {
             crate::network_connections::NetworkConnectionState::from_saved_connections(
                 user_config.network_connections.clone(),
             );
+        let (search_service, start_search_service) =
+            Self::search_service_as_configured(&user_config);
+        self.search_service = search_service;
         self.user_config = user_config;
         self.apply_media_preferences_to_preview();
         self.refresh_current_language();
@@ -171,6 +175,7 @@ impl FileBrowser {
         self.transfer_pin_input = self.user_config.transfer_receive_pin.clone();
         // 常驻 LocalSend 服务随启动环境就绪后启动（此处用户配置已加载）。
         self.start_or_restart_local_send_service();
+        start_search_service
     }
 }
 

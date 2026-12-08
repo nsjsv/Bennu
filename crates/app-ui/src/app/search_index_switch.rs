@@ -6,9 +6,23 @@ use super::FileBrowser;
 use crate::commands::{
     ensure_search_service_command, search_path_configuration_command, turn_off_search_index_command,
 };
-use crate::model::Message;
+use crate::config::UserConfig;
+use crate::model::{Message, SearchServiceState};
 
 impl FileBrowser {
+    /// 开关的运行状态只从配置来：造浏览器时一次，启动读完配置文件后再一次，之后只由开关改。
+    /// 开着就拉服务、问状态。
+    pub(super) fn search_service_as_configured(
+        config: &UserConfig,
+    ) -> (SearchServiceState, Task<Message>) {
+        if !config.search_index_enabled {
+            return (SearchServiceState::turned_off(), Task::none());
+        }
+        let mut service = SearchServiceState::new();
+        let request = service.begin_initial_status_request();
+        (service, ensure_search_service_command(request))
+    }
+
     pub(super) fn press_search_index_switch(&mut self) -> Task<Message> {
         let Some(start) = self.search_service.press_power_switch() else {
             return Task::none();

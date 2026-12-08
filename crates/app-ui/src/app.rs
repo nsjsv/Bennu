@@ -207,8 +207,7 @@ use crate::app::windows::{
 };
 use crate::command_line::ApplicationLaunchRequest;
 use crate::commands::{
-    ensure_search_service_command, startup_environment_command, wayland_dnd_window_handle_command,
-    x11_dnd_window_handle_command,
+    startup_environment_command, wayland_dnd_window_handle_command, x11_dnd_window_handle_command,
 };
 use crate::config;
 use crate::config::UiLanguage;
@@ -702,13 +701,8 @@ impl FileBrowser {
         let placeholder_dir = PathBuf::from("/");
         let options = ScanOptions::default();
         let initial_view_mode = user_config.browser_view_mode;
-        let (search_service, initial_search_service_request) = if user_config.search_index_enabled {
-            let mut search_service = SearchServiceState::new();
-            let request = search_service.begin_initial_status_request();
-            (search_service, Some(request))
-        } else {
-            (SearchServiceState::turned_off(), None)
-        };
+        let (search_service, start_search_service) =
+            Self::search_service_as_configured(&user_config);
         let mut initial_tab = BrowserTab::directory(0, placeholder_dir.clone());
         initial_tab.choose_view_mode(initial_view_mode);
         initial_tab.directory_order_phase = DirectoryOrderPhase::Ready {
@@ -977,9 +971,7 @@ impl FileBrowser {
             browser,
             Task::batch([
                 startup_environment_command(startup_rendering_environment),
-                initial_search_service_request
-                    .map(ensure_search_service_command)
-                    .unwrap_or_else(Task::none),
+                start_search_service,
                 thumbnail_cache_trimming,
             ]),
         )

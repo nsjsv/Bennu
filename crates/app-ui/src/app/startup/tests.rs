@@ -115,6 +115,27 @@ fn loaded_transfer_port_fills_the_settings_input() {
 }
 
 #[test]
+fn the_index_switch_follows_the_config_file_read_at_startup() {
+    for enabled in [false, true] {
+        let mut user_config = config::default_user_config();
+        user_config.search_index_enabled = enabled;
+        let (mut browser, _) = FileBrowser::new(config::ui_thread_startup_config());
+        assert!(
+            browser.search_service.is_off(),
+            "nothing reaches the search service before the config file is read"
+        );
+
+        drop(browser.accept_startup_environment(startup_environment(
+            PathBuf::from("/home/user"),
+            user_config,
+            PathBuf::from("/tmp/state.sqlite"),
+        )));
+
+        assert_eq!(browser.search_service.is_off(), !enabled);
+    }
+}
+
+#[test]
 fn imported_sidebar_locations_become_configured_preferences() {
     let mut user_config = config::default_user_config();
     user_config.sidebar_favorites = None;

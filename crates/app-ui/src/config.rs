@@ -560,7 +560,8 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         monospace_font: String::new(),
         interface_text_size: bennu_theme::typography::DEFAULT_TEXT_SIZE,
         rendering_gpu_preference: DEFAULT_RENDERING_GPU_PREFERENCE,
-        search_index_enabled: file_search::SEARCH_INDEX_ENABLED_BY_DEFAULT,
+        // 读到配置文件之前不碰搜索服务：这里写开，关了索引的人每次启动都会先去拉服务。
+        search_index_enabled: false,
         search_history: SearchHistory::default(),
         super_box_history: Default::default(),
         super_box_mode: crate::super_box::BoxMode::Search,

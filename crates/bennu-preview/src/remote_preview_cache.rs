@@ -98,9 +98,7 @@ pub async fn cache_remote_preview_file(
     // metadata_loss;修改时间没能恢复仍然作为错误返回。
     let moved_into_place =
         match copy_path_with_options(&request.source_path, &downloaded, transfer_options).await {
-            Ok(CopiedTarget { .. }) => fs::rename(&downloaded, &cache_path)
-                .await
-                .map_err(|error| format!("could not store remote preview file: {error}")),
+            Ok(CopiedTarget { .. }) => store_downloaded(&downloaded, &cache_path).await,
             Err(error) => Err(format!("could not download remote preview file: {error}")),
         };
     let _ = fs::remove_dir_all(&incoming).await;
@@ -116,6 +114,24 @@ pub async fn cache_remote_preview_file(
         .await,
     );
     Ok(cache_path)
+}
+
+/// 下好的文件挪到位，先把它的修改时间记成下载完的这一刻：缓存项多旧（30 分钟过期、超预算先删最旧的）
+/// 都按缓存文件的修改时间算，复制却保留了源文件的。按源文件的算，改过超过 30 分钟的文件刚下完就算
+/// 过期，每次预览都重新下载（2026-12-07）。挪到位之前改，免得别的清理在中间把它当过期删掉。源文件
+/// 换了版本靠缓存键里的大小和修改时间认，不靠这个。
+async fn store_downloaded(downloaded: &Path, cache_path: &Path) -> Result<(), String> {
+    let file = fs::File::open(downloaded)
+        .await
+        .map_err(|error| format!("could not open downloaded preview file: {error}"))?;
+    // 只改时间，只读打开就行（复制保留了源文件的权限，可能是只读的）。
+    file.into_std()
+        .await
+        .set_modified(SystemTime::now())
+        .map_err(|error| format!("could not date downloaded preview file: {error}"))?;
+    fs::rename(downloaded, cache_path)
+        .await
+        .map_err(|error| format!("could not store remote preview file: {error}"))
 }
 
 /// 清理只为控制缓存占用，失败不影响这次预览；但要留下记录，否则缓存会悄悄越积越多。
@@ -268,7 +284,8 @@ async fn enforce_remote_preview_cache_budget_with_limit(
     if total_bytes <= max_total_bytes {
         return Ok(());
     }
-    // 超预算按 modified 最旧优先删除，等价 LRU：刚下载的文件 modified 最新，必被保留。
+    // 超预算按 modified 最旧优先删除：缓存项的 modified 是下载完的时刻（`store_downloaded`），刚下载的
+    // 最新，必被保留。
     // 某个删不掉就接着删下一个，尽量回到预算内，最后报第一个失败。
     files.sort_by_key(|(_, _, modified)| *modified);
     let mut first_failure = None;
@@ -389,6 +406,37 @@ mod tests {
 
         let mut left = tokio::fs::read_dir(&cache_dir).await.expect("cache dir");
         assert!(left.next_entry().await.expect("read cache dir").is_none());
+    }
+
+    /// 源文件很久以前改过：刚下好的缓存项照样从下载完算年龄，第二次预览直接用它，不重新下载。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_changed_long_ago_is_downloaded_once() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp_dir = tempdir().expect("temp dir");
+        let source = temp_dir.path().join("old.txt");
+        let cache_dir = temp_dir.path().join("cache");
+        std::fs::write(&source, b"old remote").expect("write source");
+        let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .and_then(|file| file.set_modified(two_hours_ago))
+            .expect("age the source");
+
+        let before = SystemTime::now() - Duration::from_secs(1);
+        let cached = cache_once(&source, &cache_dir).await;
+        let first = std::fs::metadata(&cached).expect("cached file");
+        assert!(first.modified().expect("modified") >= before);
+
+        let reused = cache_once(&source, &cache_dir).await;
+        assert_eq!(reused, cached);
+        assert_eq!(
+            std::fs::metadata(&reused).expect("cached file").ino(),
+            first.ino(),
+            "the second preview downloaded it again"
+        );
     }
 
     async fn cache_once(source: &Path, cache_dir: &Path) -> PathBuf {

@@ -1,5 +1,9 @@
+use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use smithay_client_toolkit::data_device_manager::WritePipe;
+use smithay_client_toolkit::reexports::calloop::{LoopHandle, PostAction};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 
 use super::{
@@ -10,7 +14,8 @@ use crate::dropped_content::{DropAcceptance, DropReading};
 use crate::file_clipboard::serialize_file_uri_list;
 
 pub(super) struct DragPayload {
-    uri_list: String,
+    /// 接收方每要一次就写一份；写是分段等可写的，各份共用这一个。
+    uri_list: Arc<str>,
 }
 
 impl DragPayload {
@@ -18,22 +23,57 @@ impl DragPayload {
         let uri_list = serialize_file_uri_list(paths);
         Self {
             uri_list: if uri_list.is_empty() {
-                String::new()
+                Arc::from("")
             } else {
-                format!("{}\r\n", uri_list.replace('\n', "\r\n"))
+                format!("{}\r\n", uri_list.replace('\n', "\r\n")).into()
             },
         }
     }
 
-    pub(super) fn for_mime(&self, mime: &str) -> Option<&str> {
+    pub(super) fn for_mime(&self, mime: &str) -> Option<Arc<str>> {
         match mime {
             INTERNAL_FILE_DRAG_MIME
             | URI_LIST_MIME
             | "text/plain;charset=utf-8"
             | "UTF8_STRING"
-            | "text/plain" => Some(&self.uri_list),
+            | "text/plain" => Some(self.uri_list.clone()),
             _ => None,
         }
+    }
+}
+
+/// 把拖出去的内容写给接收方：管道设成不阻塞，可写时写一段，写完关掉。一口气写完会卡住线程：拖到
+/// 自己窗口里时读的那头也在这个线程的事件循环里，内容超过管道容量就永远写不完；线程卡住了，关窗
+/// 时等它退出也跟着卡住。
+pub(super) fn send_when_writable<State>(
+    loop_handle: &LoopHandle<'static, State>,
+    pipe: WritePipe,
+    payload: Arc<str>,
+) {
+    if let Err(error) = rustix::io::ioctl_fionbio(&pipe, true) {
+        tracing::debug!(%error, "could not make the Wayland drag payload pipe non-blocking");
+        return;
+    }
+    let mut written = 0;
+    let registered = loop_handle.insert_source(pipe, move |_, file, _| {
+        // 只往里写，不换掉也不关这个文件：它归事件源管，写完由事件源关。
+        let file = unsafe { file.get_mut() };
+        while written < payload.len() {
+            match file.write(&payload.as_bytes()[written..]) {
+                Ok(0) => break,
+                Ok(count) => written += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return PostAction::Continue;
+                }
+                // 接收方关了管道：这次它不要了。
+                Err(_) => break,
+            }
+        }
+        PostAction::Remove
+    });
+    if let Err(error) = registered {
+        tracing::debug!(%error, "could not wait to write the Wayland drag payload");
     }
 }
 

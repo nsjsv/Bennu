@@ -28,8 +28,11 @@ fn drag_payload_is_operation_neutral_and_uses_uri_list_line_endings() {
     let payload = DragPayload::new(&paths);
 
     let expected = "file:///tmp/a%20b\r\nfile:///tmp/c\r\n";
-    assert_eq!(payload.for_mime(INTERNAL_FILE_DRAG_MIME), Some(expected));
-    assert_eq!(payload.for_mime(URI_LIST_MIME), Some(expected));
+    assert_eq!(
+        payload.for_mime(INTERNAL_FILE_DRAG_MIME).as_deref(),
+        Some(expected)
+    );
+    assert_eq!(payload.for_mime(URI_LIST_MIME).as_deref(), Some(expected));
     assert_eq!(payload.for_mime(GNOME_COPIED_FILES_MIME), None);
     assert!(!FILE_DRAG_SOURCE_MIME_TYPES.contains(&GNOME_COPIED_FILES_MIME));
     assert!(start_drop_reading(
@@ -248,4 +251,35 @@ fn files_only_targets_refuse_content() {
         reading.accept(&first, b"https://example.com/a.png\r\n", ""),
         DropStep::Finished(Err(_))
     ));
+}
+
+#[test]
+fn a_payload_bigger_than_the_pipe_is_written_while_the_same_thread_reads_it() {
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+
+    use smithay_client_toolkit::data_device_manager::WritePipe;
+
+    use super::payload::send_when_writable;
+
+    // 拖到自己窗口里：读的那头和写的那头在同一个线程的事件循环里，写不能等读。
+    let payload: Arc<str> = "file:///tmp/a\r\n".repeat(64 * 1024).into();
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut event_loop = EventLoop::<()>::try_new().unwrap();
+    send_when_writable(
+        &event_loop.handle(),
+        WritePipe::from(OwnedFd::from(writer)),
+        payload.clone(),
+    );
+
+    let mut received = Vec::new();
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        event_loop.dispatch(Duration::ZERO, &mut ()).unwrap();
+        match reader.read(&mut chunk).unwrap() {
+            0 => break,
+            count => received.extend_from_slice(&chunk[..count]),
+        }
+    }
+    assert_eq!(received, payload.as_bytes());
 }

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 display-renderer = { path = "../display-renderer" }
 futures-util = { version = "0.3", default-features = false }
+rustix.workspace = true
 smithay-client-toolkit = { version = "=0.19.2", default-features = false, features = ["calloop"] }
 thiserror.workspace = true
 tokio.workspace = true

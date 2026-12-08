@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use smithay_client_toolkit::data_device_manager::{
     data_device::DataDeviceHandler, data_offer::DataOfferHandler, data_source::DataSourceHandler,
     WritePipe,
@@ -22,7 +20,9 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, QueueHandle};
 
-use super::payload::{drop_origin_for_mime, negotiated_drop_action, start_drop_reading};
+use super::payload::{
+    drop_origin_for_mime, negotiated_drop_action, send_when_writable, start_drop_reading,
+};
 use super::{
     ActiveDropTarget, WaylandFileDnd, WaylandFileDragSourceEvent, WaylandFileDropTargetEvent,
     WaylandFileDropTargetSessionId,
@@ -268,7 +268,7 @@ impl DataSourceHandler for WaylandFileDnd {
         _qh: &QueueHandle<Self>,
         source: &WlDataSource,
         mime: String,
-        mut write_pipe: WritePipe,
+        write_pipe: WritePipe,
     ) {
         let known_source = self
             .drag_sources
@@ -280,7 +280,7 @@ impl DataSourceHandler for WaylandFileDnd {
 
         if let Some(payload) = drag_session.payload.for_mime(&mime) {
             tracing::debug!(mime, "Wayland drag target requested payload");
-            let _ = write_pipe.write_all(payload.as_bytes());
+            send_when_writable(&self.loop_handle, write_pipe, payload);
         }
     }
 

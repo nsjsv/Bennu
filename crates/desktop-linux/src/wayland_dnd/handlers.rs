@@ -1,18 +1,14 @@
 use std::io::Write;
 
-use smithay_client_toolkit::compositor::CompositorHandler;
 use smithay_client_toolkit::data_device_manager::{
     data_device::DataDeviceHandler, data_offer::DataOfferHandler, data_source::DataSourceHandler,
     WritePipe,
 };
-use smithay_client_toolkit::delegate_compositor;
 use smithay_client_toolkit::delegate_data_device;
-use smithay_client_toolkit::delegate_output;
 use smithay_client_toolkit::delegate_pointer;
 use smithay_client_toolkit::delegate_registry;
 use smithay_client_toolkit::delegate_seat;
 use smithay_client_toolkit::delegate_shm;
-use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::registry_handlers;
 use smithay_client_toolkit::seat::{
@@ -21,8 +17,8 @@ use smithay_client_toolkit::seat::{
 };
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use wayland_client::protocol::{
-    wl_data_device::WlDataDevice, wl_data_device_manager::DndAction, wl_data_source::WlDataSource,
-    wl_output, wl_pointer::WlPointer, wl_seat::WlSeat, wl_surface,
+    wl_compositor::WlCompositor, wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
+    wl_data_source::WlDataSource, wl_pointer::WlPointer, wl_seat::WlSeat, wl_surface,
 };
 use wayland_client::{Connection, QueueHandle};
 
@@ -71,22 +67,13 @@ impl SeatHandler for WaylandFileDnd {
             .iter_mut()
             .find(|seat_object| seat_object.seat == seat)
         {
-            if let Some(pointer) = seat_object.pointer.take() {
-                pointer.release();
-            }
+            seat_object.release_pointer();
         }
     }
 
     fn remove_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, seat: WlSeat) {
-        self.seat_objects.retain_mut(|seat_object| {
-            if seat_object.seat != seat {
-                return true;
-            }
-            if let Some(pointer) = seat_object.pointer.take() {
-                pointer.release();
-            }
-            false
-        });
+        self.seat_objects
+            .retain(|seat_object| seat_object.seat != seat);
     }
 }
 
@@ -341,83 +328,6 @@ impl DataSourceHandler for WaylandFileDnd {
     }
 }
 
-impl CompositorHandler for WaylandFileDnd {
-    fn scale_factor_changed(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
-        _new_factor: i32,
-    ) {
-    }
-
-    fn transform_changed(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
-        _new_transform: wl_output::Transform,
-    ) {
-    }
-
-    fn frame(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
-        _time: u32,
-    ) {
-    }
-
-    fn surface_enter(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
-        _output: &wl_output::WlOutput,
-    ) {
-    }
-
-    fn surface_leave(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
-        _output: &wl_output::WlOutput,
-    ) {
-    }
-}
-
-impl OutputHandler for WaylandFileDnd {
-    fn output_state(&mut self) -> &mut OutputState {
-        &mut self.output_state
-    }
-
-    fn new_output(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _output: wl_output::WlOutput,
-    ) {
-    }
-
-    fn update_output(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _output: wl_output::WlOutput,
-    ) {
-    }
-
-    fn output_destroyed(
-        &mut self,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-        _output: wl_output::WlOutput,
-    ) {
-    }
-}
-
 impl ShmHandler for WaylandFileDnd {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm_state
@@ -429,11 +339,12 @@ impl ProvidesRegistryState for WaylandFileDnd {
         &mut self.registry_state
     }
 
-    registry_handlers![OutputState, smithay_client_toolkit::seat::SeatState];
+    registry_handlers![smithay_client_toolkit::seat::SeatState];
 }
 
-delegate_compositor!(WaylandFileDnd);
-delegate_output!(WaylandFileDnd);
+wayland_client::delegate_noop!(WaylandFileDnd: WlCompositor);
+// 拖动图标面：进出屏幕、缩放这些事件都用不着。
+wayland_client::delegate_noop!(WaylandFileDnd: ignore wl_surface::WlSurface);
 delegate_shm!(WaylandFileDnd);
 delegate_seat!(WaylandFileDnd);
 delegate_pointer!(WaylandFileDnd);

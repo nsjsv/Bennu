@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod connection_tests;
 mod drag_icon;
 mod handlers;
 mod payload;
@@ -25,11 +27,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use smithay_client_toolkit::compositor::CompositorState;
 use smithay_client_toolkit::data_device_manager::{
     data_device::DataDevice, data_offer::DragOffer, data_source::DragSource, DataDeviceManagerState,
 };
-use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle, PostAction};
@@ -42,8 +42,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use wayland_client::backend::{Backend, ObjectId};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{
-    wl_data_device::WlDataDevice, wl_data_device_manager::DndAction, wl_pointer::WlPointer,
-    wl_seat::WlSeat, wl_surface,
+    wl_compositor::WlCompositor, wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
+    wl_pointer::WlPointer, wl_seat::WlSeat, wl_surface,
 };
 use wayland_client::{Connection, Proxy, QueueHandle};
 
@@ -202,8 +202,7 @@ pub fn spawn_wayland_file_dnd(
 struct WaylandFileDnd {
     registry_state: RegistryState,
     seat_state: SeatState,
-    output_state: OutputState,
-    compositor_state: CompositorState,
+    compositor: WlCompositor,
     shm_state: Shm,
     data_device_state: DataDeviceManagerState,
     drag_icon_pool: SlotPool,
@@ -223,6 +222,25 @@ struct SeatObject {
     seat: WlSeat,
     pointer: Option<WlPointer>,
     data_device: DataDevice,
+}
+
+impl SeatObject {
+    fn release_pointer(&mut self) {
+        if let Some(pointer) = self.pointer.take().filter(|pointer| pointer.version() >= 3) {
+            pointer.release();
+        }
+    }
+}
+
+/// seat 没了、线程退出时把指针和 seat 交还给服务端：连接是和窗口共用的，丢掉代理只在本进程这头
+/// 销毁，服务端的对象还在、事件照发（指针每动一下都多发一份）。数据设备 sctk 在 drop 时自己交还。
+impl Drop for SeatObject {
+    fn drop(&mut self) {
+        self.release_pointer();
+        if self.seat.version() >= 5 {
+            self.seat.release();
+        }
+    }
 }
 
 struct DragSession {
@@ -287,9 +305,11 @@ fn run_wayland_file_dnd(
 
     let data_device_state = DataDeviceManagerState::bind(&globals, &qh)
         .map_err(|error| setup_error("data-device-manager", format!("{error:?}")))?;
-    let compositor_state = CompositorState::bind(&globals, &qh)
+    // 不用 sctk 的合成器状态：它的面要求线程也绑屏幕。线程用不着屏幕，绑了在它退出后还留在
+    // 服务端，窗口进屏幕时会被当成空对象发给窗口。
+    let compositor: WlCompositor = globals
+        .bind(&qh, 1..=6, ())
         .map_err(|error| setup_error("compositor", format!("{error:?}")))?;
-    let output_state = OutputState::new(&globals, &qh);
     let shm_state = Shm::bind(&globals, &qh)
         .map_err(|error| setup_error("shared-memory", format!("{error:?}")))?;
     let drag_icon_pool = SlotPool::new(INITIAL_DRAG_ICON_POOL_BYTES, &shm_state)
@@ -297,8 +317,7 @@ fn run_wayland_file_dnd(
     let mut dnd = WaylandFileDnd {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
-        output_state,
-        compositor_state,
+        compositor,
         shm_state,
         data_device_state,
         drag_icon_pool,
@@ -503,7 +522,7 @@ impl WaylandFileDnd {
         };
 
         let icon_surface = match WaylandDragIconSurface::create(
-            &self.compositor_state,
+            &self.compositor,
             &mut self.drag_icon_pool,
             qh,
             &request.icon,

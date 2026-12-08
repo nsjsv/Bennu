@@ -1,7 +1,6 @@
-use smithay_client_toolkit::compositor::{CompositorState, Surface};
 use smithay_client_toolkit::shm::slot::{ActivateSlotError, Buffer, CreateBufferError, SlotPool};
 use thiserror::Error;
-use wayland_client::protocol::wl_shm;
+use wayland_client::protocol::{wl_compositor::WlCompositor, wl_shm, wl_surface::WlSurface};
 use wayland_client::QueueHandle;
 
 use super::{WaylandFileDnd, WaylandFileDragIcon};
@@ -9,13 +8,13 @@ use super::{WaylandFileDnd, WaylandFileDragIcon};
 pub(super) const INITIAL_DRAG_ICON_POOL_BYTES: usize = 64 * 64 * 4;
 
 pub(super) struct WaylandDragIconSurface {
-    surface: Surface,
+    surface: WlSurface,
     _buffer: Buffer,
 }
 
 impl WaylandDragIconSurface {
     pub(super) fn create(
-        compositor_state: &CompositorState,
+        compositor: &WlCompositor,
         pool: &mut SlotPool,
         qh: &QueueHandle<WaylandFileDnd>,
         icon: &WaylandFileDragIcon,
@@ -23,16 +22,16 @@ impl WaylandDragIconSurface {
         let width = icon.width() as i32;
         let height = icon.height() as i32;
         let stride = width * 4;
-        let surface = Surface::from(compositor_state.create_surface(qh));
+        let surface = compositor.create_surface(qh, ());
         let (buffer, canvas) = pool
             .create_buffer(width, height, stride, wl_shm::Format::Argb8888)
             .map_err(|source| WaylandDragIconSurfaceError::CreateBuffer { source })?;
         write_argb8888_pixels(icon.premultiplied_rgba(), canvas);
         buffer
-            .attach_to(surface.wl_surface())
+            .attach_to(&surface)
             .map_err(|source| WaylandDragIconSurfaceError::AttachBuffer { source })?;
-        surface.wl_surface().damage_buffer(0, 0, width, height);
-        surface.wl_surface().commit();
+        surface.damage_buffer(0, 0, width, height);
+        surface.commit();
 
         Ok(Self {
             surface,
@@ -40,8 +39,14 @@ impl WaylandDragIconSurface {
         })
     }
 
-    pub(super) fn wl_surface(&self) -> &wayland_client::protocol::wl_surface::WlSurface {
-        self.surface.wl_surface()
+    pub(super) fn wl_surface(&self) -> &WlSurface {
+        &self.surface
+    }
+}
+
+impl Drop for WaylandDragIconSurface {
+    fn drop(&mut self) {
+        self.surface.destroy();
     }
 }
 

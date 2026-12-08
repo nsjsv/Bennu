@@ -31,3 +31,5 @@ wl-clipboard-rs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# 仅测试用：进程内起一个 Wayland 服务端，看拖放线程在连接上留下了哪些对象。
+wayland-server = "0.31"

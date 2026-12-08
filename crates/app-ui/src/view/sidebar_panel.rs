@@ -1,19 +1,16 @@
-use iced::widget::{button, container, mouse_area, row, scrollable, stack, Column, Row, Space};
+use iced::widget::{button, container, mouse_area, row, scrollable, stack, Column, Space};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
-use crate::app::transfer::TransferMessage;
 use crate::app::FileBrowser;
 use crate::appearance::{
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, hovered_sidebar_item_style,
     selected_sidebar_item_style, sidebar_bookmark_drop_slot_style,
 };
-use crate::config::FavoriteTransferDevice;
 use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
 use crate::model::{
-    BrowserLocation, FileDropTarget, Message, ScrollbarRegion, SidebarBookmarkDropSlot,
-    SidebarLocation,
+    BrowserLocation, Message, ScrollbarRegion, SidebarBookmarkDropSlot, SidebarLocation,
 };
 use crate::network_connections::{NetworkConnectionMessage, SidebarNetworkConnectionEntry};
 use crate::sidebar_devices::SidebarDeviceEntry;
@@ -26,10 +23,11 @@ use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::sidebar_item_button_style;
 use iced::alignment::Vertical;
 
-use super::local_send_tiles::device_icon;
 use super::{icon_tone_style, tab_motion, themed_icon, IconTone, MENU_ICON_SIZE};
 use bennu_theme::controls::{icon_button, icon_button_style};
+use local_send::{sidebar_local_send_device_item, sidebar_local_send_item};
 
+mod local_send;
 /// 位置行图标。侧边栏数据 crate 不依赖图标词汇，映射由两个宿主的视图各持一份
 /// （portal 侧栏同一张表）：没有同时能看到两种类型的共享 crate，为一张 8 行的表不值得再建一个。
 mod smart_folders;
@@ -615,72 +613,6 @@ fn sidebar_trash_item(browser: &FileBrowser) -> Element<'_, Message> {
         .on_release(Message::DragSelectionFinished)
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
-}
-
-/// LocalSend 入口：点开窗口；拖上来的文件进待发列表。
-fn sidebar_local_send_item(browser: &FileBrowser) -> Element<'_, Message> {
-    sidebar_local_send_row(
-        browser,
-        sidebar_label(IconSymbol::Send, &tr!("LocalSend"), IconTone::Normal),
-        SIDEBAR_ROW_PADDING_X,
-        FileDropTarget::LocalSend,
-    )
-}
-
-/// LocalSend 下面一台收藏的设备：点开窗口；文件拖上来松手直接发给它。不显示在不在线：
-/// 松手时的发送本身就是检测。
-fn sidebar_local_send_device_item<'a>(
-    browser: &'a FileBrowser,
-    favorite: &'a FavoriteTransferDevice,
-) -> Element<'a, Message> {
-    sidebar_local_send_row(
-        browser,
-        sidebar_label(
-            device_icon(favorite.device_type.as_deref()),
-            &favorite.alias,
-            IconTone::Normal,
-        ),
-        // 图标和“LocalSend”几个字对齐，看得出是它下面的。
-        SIDEBAR_ROW_PADDING_X + MENU_ICON_SIZE + SIDEBAR_LABEL_SPACING,
-        FileDropTarget::LocalSendDevice(favorite.fingerprint.clone()),
-    )
-}
-
-/// LocalSend 的侧栏行：点开窗口，文件拖到上面时和指针悬停一样高亮。它们不是路径，悬停用
-/// 按钮自身的状态出样式，不往按路径记的 `hovered_sidebar` 里塞假路径。
-fn sidebar_local_send_row<'a>(
-    browser: &FileBrowser,
-    label: Row<'static, Message>,
-    indent: f32,
-    drop_target: FileDropTarget,
-) -> Element<'a, Message> {
-    let drop_hovered = browser
-        .file_drop_session
-        .as_ref()
-        .is_some_and(|session| session.hovered_target.as_ref() == Some(&drop_target));
-    let item = button(
-        container(label)
-            .height(Length::Fill)
-            .align_y(Vertical::Center),
-    )
-    .on_press(Message::Transfer(TransferMessage::LocalSendWindowRequested))
-    .padding(Padding {
-        top: 0.0,
-        right: SIDEBAR_ROW_PADDING_X,
-        bottom: 0.0,
-        left: indent,
-    })
-    .height(Length::Fixed(SIDEBAR_ROW_HEIGHT))
-    .width(Length::Fill)
-    .style(sidebar_row_button_style(drop_hovered));
-    // 应用内拖拽在这里松手时要结束拖拽（同其他侧栏行）；按钮只在自己被按下时
-    // 才吃掉松开事件，拖拽经过时不会。
-    track_file_drag_hit_test_marker(
-        mouse_area(item).on_release(Message::DragSelectionFinished),
-        FileDragHitTestMarker::FixedTarget {
-            target: drop_target,
-        },
-    )
 }
 
 /// 不是路径的侧栏行（LocalSend、智能文件夹）：悬停、按下用按钮自身的状态高亮，文件拖到上面时

@@ -94,7 +94,9 @@ pub use storage_devices::{
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
 pub use system_appearance::{icon_theme_name, portal_prefers_dark_changes};
-pub use terminal_emulators::{installed_terminals, InstalledTerminal, TerminalChoice};
+pub use terminal_emulators::{
+    installed_terminals, resolve_terminal_id, InstalledTerminal, TerminalChoice,
+};
 pub use video_handoff::open_video_from;
 pub use wayland_dnd::{
     spawn_wayland_file_dnd, WaylandDndCommandError, WaylandDndController, WaylandDndDropOrigin,

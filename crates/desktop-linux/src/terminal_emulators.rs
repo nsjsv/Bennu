@@ -33,12 +33,10 @@ const EXEC_ARGUMENT_KEYS: [&str; 4] = [
 ];
 const DIRECTORY_ARGUMENT_KEYS: [&str; 2] = ["X-TerminalArgDir", "TerminalArgDir"];
 /// 带着终端分类、却不是一开就有窗口的终端：下拉式的、只用来打开文件的、后台服务、要服务先起来的客户端。
-const NOT_STANDALONE_TERMINALS: [&str; 4] = [
-    "org.kde.yakuake.desktop",
-    "kitty-open.desktop",
-    "foot-server.desktop",
-    "footclient.desktop",
-];
+/// 按程序名（[`app_name`]）比：foot 1.18 及以前叫 `org.codeberg.dnkl.foot-server.desktop`，之后叫
+/// `foot-server.desktop`，两种都有人在用；只写一种时另一种被当成终端，「自动」会挑中后台服务，
+/// 开终端不出窗口也不报错（2026-12-07 B-017）。
+const NOT_STANDALONE_TERMINALS: [&str; 4] = ["yakuake", "kitty-open", "foot-server", "footclient"];
 /// 这些终端的 `.desktop` 没声明运行命令的参数，又不吃 `-e`。
 const UNDECLARED_EXEC_ARGUMENTS: [(&str, &str); 11] = [
     ("com.raggesilver.BlackBox.desktop", "-c"),
@@ -153,8 +151,52 @@ pub(crate) fn terminal_launcher_now(choice: &TerminalChoice) -> Option<TerminalL
             )
         }
         TerminalChoice::DesktopEntry(desktop_id) => DesktopAppInfo::new(desktop_id)
-            .and_then(|app| standalone_terminal_launcher(desktop_id, &app)),
+            .and_then(|app| standalone_terminal_launcher(desktop_id, &app))
+            .or_else(|| {
+                // 选的终端改了 desktop ID：用装着的同一个程序，设置里存的还是旧 ID。
+                let terminals = standalone_terminals()
+                    .into_iter()
+                    .map(|(_, terminal)| terminal)
+                    .collect::<Vec<_>>();
+                let installed = resolve_terminal_id(
+                    desktop_id,
+                    terminals
+                        .iter()
+                        .map(|terminal| terminal.desktop_id.as_str()),
+                )?
+                .to_owned();
+                terminals
+                    .into_iter()
+                    .find(|terminal| terminal.desktop_id == installed)
+                    .map(|terminal| terminal.launcher)
+            }),
     }
+}
+
+/// 设置里存的终端 `desktop_id` 是装着的哪一个：一模一样的那个，没有就是同一个程序换了 ID 的那个
+/// （反向域名 ↔ 短名，例如 foot 1.19 把 `org.codeberg.dnkl.foot.desktop` 改成 `foot.desktop`）。
+/// 起终端和设置页的选中项都按它认，两处不会对不上。
+pub fn resolve_terminal_id<'a>(
+    desktop_id: &str,
+    installed: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let installed = installed.into_iter().collect::<Vec<_>>();
+    installed
+        .iter()
+        .find(|candidate| **candidate == desktop_id)
+        .or_else(|| {
+            installed
+                .iter()
+                .find(|candidate| app_name(candidate) == app_name(desktop_id))
+        })
+        .copied()
+}
+
+/// desktop ID 里认程序的那一段：去掉 `.desktop`，反向域名取最后一段（`org.codeberg.dnkl.foot` →
+/// `foot`）。同一个程序换名字时变的是前面的域名，这一段不变。
+fn app_name(desktop_id: &str) -> &str {
+    let stem = desktop_id.strip_suffix(".desktop").unwrap_or(desktop_id);
+    stem.rsplit_once('.').map_or(stem, |(_, name)| name)
 }
 
 fn automatic_launcher(
@@ -218,7 +260,7 @@ fn standalone_terminal_launcher(
         categories
             .split(';')
             .any(|category| category == TERMINAL_CATEGORY)
-    }) && !NOT_STANDALONE_TERMINALS.contains(&desktop_id);
+    }) && !NOT_STANDALONE_TERMINALS.contains(&app_name(desktop_id));
     if !is_standalone_terminal {
         return None;
     }

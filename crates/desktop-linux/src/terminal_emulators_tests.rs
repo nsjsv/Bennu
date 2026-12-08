@@ -153,3 +153,66 @@ fn terminal_choice_config_values_round_trip_and_old_command_names_keep_their_ter
     }
     assert_eq!(TerminalChoice::from_config_value("missing-terminal"), None);
 }
+
+/// foot 的后台服务和要服务先起来的客户端两种命名都不算终端：1.18 及以前是反向域名的 ID，之后是
+/// 短名。只认短名时「自动」会挑中 `org.codeberg.dnkl.foot-server.desktop`（排在
+/// `org.codeberg.dnkl.foot.desktop` 前面），开终端不出窗口也不报错（B-017）。
+#[test]
+fn foot_server_and_client_are_not_terminals_under_either_name() {
+    let key_file = glib::KeyFile::new();
+    key_file
+        .load_from_data(
+            &format!(
+                "[Desktop Entry]\nType=Application\n{}",
+                terminal_entry("sh", "")
+            ),
+            glib::KeyFileFlags::NONE,
+        )
+        .unwrap();
+    let app = DesktopAppInfo::from_keyfile(&key_file).unwrap();
+    for desktop_id in [
+        "foot-server.desktop",
+        "org.codeberg.dnkl.foot-server.desktop",
+        "footclient.desktop",
+        "org.codeberg.dnkl.footclient.desktop",
+        "org.kde.yakuake.desktop",
+    ] {
+        assert!(
+            standalone_terminal_launcher(desktop_id, &app).is_none(),
+            "{desktop_id}"
+        );
+    }
+    for desktop_id in ["foot.desktop", "org.codeberg.dnkl.foot.desktop"] {
+        assert!(
+            standalone_terminal_launcher(desktop_id, &app).is_some(),
+            "{desktop_id}"
+        );
+    }
+}
+
+/// 设置里存的是改名前的 ID：用装着的同一个程序；一模一样的 ID 装着时先用它（B-017）。
+#[test]
+fn a_chosen_terminal_that_changed_its_desktop_id_is_still_found() {
+    let installed = ["kitty.desktop", "org.codeberg.dnkl.foot.desktop"];
+    assert_eq!(
+        resolve_terminal_id("foot.desktop", installed),
+        Some("org.codeberg.dnkl.foot.desktop")
+    );
+    assert_eq!(
+        resolve_terminal_id("org.codeberg.dnkl.foot.desktop", ["foot.desktop"]),
+        Some("foot.desktop")
+    );
+    assert_eq!(
+        resolve_terminal_id(
+            "foot.desktop",
+            ["foot.desktop", "org.codeberg.dnkl.foot.desktop"]
+        ),
+        Some("foot.desktop")
+    );
+    // 从旧版存的命令名 `foot` 转来的也一样。
+    assert_eq!(
+        TerminalChoice::from_config_value("foot"),
+        Some(TerminalChoice::DesktopEntry("foot.desktop".to_owned()))
+    );
+    assert_eq!(resolve_terminal_id("foot.desktop", ["kitty.desktop"]), None);
+}

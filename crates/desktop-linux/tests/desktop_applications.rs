@@ -90,6 +90,9 @@ impl Fixture {
             (&system, "bennu-overridden-term.desktop", format!("Name=Overridden\nExec={bin}/term\nCategories=TerminalEmulator;\n")),
             (&user, "bennu-overridden-term.desktop", format!("Name=Overridden\nHidden=true\nExec={bin}/term\nCategories=TerminalEmulator;\n")),
             (&user, "bennu-user-term.desktop", format!("Name=User Term\nExec={bin}/user-term --new\nCategories=TerminalEmulator;\n")),
+            // 改了 desktop ID 的终端（设置里存的是旧的 `renamed-term.desktop`），和反向域名命名的后台服务。
+            (&system, "org.bennu.renamed-term.desktop", format!("Name=Renamed Term\nExec={bin}/term --renamed\nCategories=TerminalEmulator;\nX-TerminalArgExec=-x\n")),
+            (&system, "org.codeberg.dnkl.foot-server.desktop", format!("Name=Foot Server\nExec={bin}/term --server\nCategories=System;TerminalEmulator;\n")),
         ];
         // 类型到程序的对应 GIO 从 mimeinfo.cache 读（装程序时 update-desktop-database 写的）。
         let mut declared_types = BTreeMap::<String, Vec<&str>>::new();
@@ -519,7 +522,39 @@ async fn installed_terminals_are_the_standalone_shown_ones() {
             .iter()
             .map(|terminal| terminal.desktop_id.as_str())
             .collect::<Vec<_>>(),
-        ["bennu-term.desktop", "bennu-user-term.desktop"]
+        [
+            "bennu-term.desktop",
+            "org.bennu.renamed-term.desktop",
+            "bennu-user-term.desktop",
+        ]
+    );
+}
+
+/// 设置里存的终端改了 desktop ID：用装着的同一个程序起，不报找不到（B-017）。
+#[tokio::test]
+async fn a_terminal_that_changed_its_desktop_id_still_runs_programs() {
+    let (fixture, _one_at_a_time) = fixture().await;
+    let document = fixture.document("renamed.txt");
+
+    open_paths_with(
+        vec![document.clone()],
+        ApplicationLaunch::Installed("bennu-console-app.desktop".to_owned()),
+        None,
+        &TerminalChoice::DesktopEntry("renamed-term.desktop".to_owned()),
+    )
+    .await
+    .unwrap();
+
+    let (arguments, _) = fixture.record_of("term").await;
+    assert_eq!(
+        arguments,
+        [
+            "--renamed".to_owned(),
+            "-x".to_owned(),
+            fixture.program("console-app"),
+            "--flag".to_owned(),
+            text(&document),
+        ]
     );
 }
 

@@ -197,10 +197,25 @@ fn terminal_emulator_row(
         choice: TerminalChoice::DesktopEntry(terminal.desktop_id.clone()),
         label: terminal.name.clone(),
     }));
-    // 选中的终端卸载了、或列表还没读完，也要能显示选中态。
+    // 存的终端改了 desktop ID（反向域名 ↔ 短名）时选中装着的同一个程序，和起终端时认的是同一个。
+    // 卸载了、或列表还没读完，也要能显示选中态。
+    let installed_id = match selected {
+        TerminalChoice::Automatic => None,
+        TerminalChoice::DesktopEntry(desktop_id) => desktop_linux::resolve_terminal_id(
+            desktop_id,
+            installed
+                .iter()
+                .map(|terminal| terminal.desktop_id.as_str()),
+        ),
+    };
     let selected = options
         .iter()
-        .find(|option| &option.choice == selected)
+        .find(|option| match (&option.choice, installed_id) {
+            (TerminalChoice::DesktopEntry(desktop_id), Some(installed_id)) => {
+                desktop_id == installed_id
+            }
+            (choice, _) => choice == selected,
+        })
         .cloned()
         .unwrap_or_else(|| TerminalEmulatorPickOption {
             choice: selected.clone(),

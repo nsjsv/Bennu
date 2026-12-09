@@ -103,9 +103,12 @@ fn main() {
             .collect();
         match private_dirs::enter(&readable, &invocation.writes) {
             Ok(hidden) => files::TmpAccess::Private(hidden),
-            Err(error) => {
+            Err(private_dirs::PrivateDirsError::NamespacesRefused(error)) => {
                 eprintln!("bennu-confine: no private /tmp ({error}); only sockets may be created in /tmp");
                 files::TmpAccess::SocketsOnly
+            }
+            Err(private_dirs::PrivateDirsError::Setup(error)) => {
+                fail(126, &format!("could not set up the private /tmp: {error}"))
             }
         }
     } else {

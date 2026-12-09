@@ -218,6 +218,36 @@ fn a_private_tmp_hides_the_real_one_and_keeps_the_given_paths() {
     assert_denied(&confined(&flags, &["write", document.to_str().unwrap()]));
 }
 
+/// 发行版的 /tmp、运行目录是带 nosuid、nodev（有的还有 noexec）的 tmpfs，这些标志进了工具的用户命名空间就被内核
+/// 锁住。在这样的 /tmp 下私有 /tmp 照样建得起来（往 /tmp 写得进），交给它读的文档读得到、改不了。
+#[test]
+fn a_private_tmp_works_over_a_nosuid_nodev_noexec_tmp() {
+    let under_locked_tmp = |probe: &[&str]| {
+        Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(
+                "mount -t tmpfs -o nosuid,nodev,noexec tmpfs /tmp \
+                 && echo document > /tmp/report.docx && exec \"$@\"",
+            )
+            .args([
+                "sh",
+                LAUNCHER,
+                "--private-dirs",
+                "--read",
+                "/tmp/report.docx",
+            ])
+            .arg("--")
+            .arg(PROBE)
+            .args(probe)
+            .output()
+            .unwrap()
+    };
+
+    assert_allowed(&under_locked_tmp(&["write", "/tmp/scratch"]));
+    assert_allowed(&under_locked_tmp(&["read", "/tmp/report.docx"]));
+    assert_denied(&under_locked_tmp(&["write", "/tmp/report.docx"]));
+}
+
 /// 能建 unix socket 的工具（LibreOffice）连不上会话里的 socket（gpg-agent、ssh-agent、D-Bus 都在运行目录里）：
 /// 内核的 landlock 管不了按路径连 socket，靠的是它看到的运行目录是空的。
 #[test]

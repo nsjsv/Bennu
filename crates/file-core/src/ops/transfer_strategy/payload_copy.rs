@@ -1,10 +1,10 @@
-//! 普通文件 payload 的策略化搬运：克隆 → 内核快拷 → 用户态循环的阶梯执行。
+//! 普通文件 payload 的策略化搬运：克隆 → 内核快拷 → 内核 sendfile → 用户态循环的阶梯执行。
 
 use std::io::{self, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use rustix::fs::{copy_file_range, fadvise, ioctl_ficlone, Advice};
+use rustix::fs::{copy_file_range, fadvise, ioctl_ficlone, sendfile, Advice};
 use rustix::io::Errno;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -13,8 +13,8 @@ use super::{PayloadCopyStrategy, TransferStrategyEngine};
 use crate::ops::copy::{CopyProgress, FileOperationControls, ProgressSender};
 use crate::FileError;
 
-/// `copy_file_range` 单块搬运量：8 MiB 在进度粒度与系统调用次数之间折中。
-const KERNEL_RANGE_CHUNK_SIZE: usize = 8 * 1024 * 1024;
+/// 内核搬运（`copy_file_range`、`sendfile`）单块搬运量：8 MiB 在进度粒度与系统调用次数之间折中。
+const KERNEL_CHUNK_SIZE: usize = 8 * 1024 * 1024;
 /// 用户态循环缓冲：顺序大文件所需系统调用次数比旧 1 MiB 实现少 4 倍。
 const USER_LOOP_BUFFER_SIZE: usize = 4 * 1024 * 1024;
 
@@ -92,6 +92,18 @@ pub async fn copy_regular_file_payload(
                 )
                 .await
             }
+            PayloadCopyStrategy::KernelSend => {
+                try_kernel_send(
+                    source,
+                    target,
+                    &source_file,
+                    &target_file,
+                    controls,
+                    progress,
+                    bytes_total,
+                )
+                .await
+            }
             PayloadCopyStrategy::UserLoop => {
                 try_user_loop(UserLoopCopy {
                     source,
@@ -118,6 +130,9 @@ pub async fn copy_regular_file_payload(
                     }
                     PayloadCopyStrategy::KernelRange => {
                         engine.record_kernel_range_unsupported(source_device, target_device)
+                    }
+                    PayloadCopyStrategy::KernelSend => {
+                        engine.record_kernel_send_unsupported(source_device, target_device)
                     }
                     // 用户态循环不依赖任何设备能力，没有可降级的层级。
                     PayloadCopyStrategy::UserLoop => unreachable!(),
@@ -242,7 +257,7 @@ async fn try_kernel_range(
             Some(&mut source_offset),
             target_file,
             Some(&mut target_offset),
-            KERNEL_RANGE_CHUNK_SIZE,
+            KERNEL_CHUNK_SIZE,
         ) {
             Ok(0) => break,
             Ok(moved) => {
@@ -267,6 +282,58 @@ async fn try_kernel_range(
     }
     Ok(PayloadCopyOutcome {
         strategy: PayloadCopyStrategy::KernelRange,
+        bytes: bytes_done,
+    })
+}
+
+/// 跨文件系统时的内核搬运：源按显式偏移读，目标从它自己的读写位置（新建的空文件，从 0 开始）往后写；
+/// 降级重试前 `reset_target_for_retry` 把位置拨回 0。
+async fn try_kernel_send(
+    source: &Path,
+    target: &Path,
+    source_file: &File,
+    target_file: &File,
+    controls: &mut FileOperationControls,
+    progress: Option<&ProgressSender>,
+    bytes_total: u64,
+) -> Result<PayloadCopyOutcome, StrategyFailure> {
+    let mut source_offset = 0u64;
+    let mut bytes_done = 0u64;
+    let mut first_chunk = true;
+    loop {
+        controls
+            .wait_until_running()
+            .await
+            .map_err(control_failure)?;
+        match sendfile(
+            target_file,
+            source_file,
+            Some(&mut source_offset),
+            KERNEL_CHUNK_SIZE,
+        ) {
+            Ok(0) => break,
+            Ok(moved) => {
+                bytes_done += moved as u64;
+                first_chunk = false;
+                if let Some(progress) = progress {
+                    let _ = progress.send(CopyProgress {
+                        from: source.to_path_buf(),
+                        to: target.to_path_buf(),
+                        bytes_done,
+                        bytes_total,
+                    });
+                }
+            }
+            Err(error) if first_chunk && is_unsupported_device_error(error) => {
+                return Err(StrategyFailure::UnsupportedDevice {
+                    from: PayloadCopyStrategy::KernelSend,
+                });
+            }
+            Err(error) => return Err(StrategyFailure::Io(error.into())),
+        }
+    }
+    Ok(PayloadCopyOutcome {
+        strategy: PayloadCopyStrategy::KernelSend,
         bytes: bytes_done,
     })
 }
@@ -344,8 +411,11 @@ async fn reset_target_for_retry(target_file: &mut File) -> Result<(), io::Error>
 /// 因此同样安全；错误一律忽略，这是纯优化提示。
 fn advise_dont_need(source_file: &File, target_file: &File, strategy: PayloadCopyStrategy) {
     let _ = fadvise(source_file, 0, None, Advice::DontNeed);
-    // 目标端仅 UserLoop 走过完整脏页路径;DONTNEED 不会释放脏页,安全。
-    if strategy == PayloadCopyStrategy::UserLoop {
+    // 目标端只有 sendfile 和 UserLoop 经页缓存写入;DONTNEED 不会释放脏页,安全。
+    if matches!(
+        strategy,
+        PayloadCopyStrategy::KernelSend | PayloadCopyStrategy::UserLoop
+    ) {
         let _ = fadvise(target_file, 0, None, Advice::DontNeed);
     }
 }

@@ -34,8 +34,9 @@ async fn main() {
         .map(|name| match name.as_str() {
             "clone" => PayloadCopyStrategy::KernelClone,
             "range" => PayloadCopyStrategy::KernelRange,
+            "send" => PayloadCopyStrategy::KernelSend,
             "user" => PayloadCopyStrategy::UserLoop,
-            other => panic!("未知策略 {other},可选 auto|clone|range|user"),
+            other => panic!("未知策略 {other},可选 auto|clone|range|send|user"),
         });
 
     let bytes_total = std::fs::metadata(&source).expect("读源文件").len();

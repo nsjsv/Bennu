@@ -1,7 +1,7 @@
 //! 传输策略引擎：按 (源设备, 目标设备) 探测并缓存普通文件 payload 的搬运方式，
 //! 并按目标设备能力推导并行度。
 //!
-//! 策略阶梯为 FICLONE 克隆 → copy_file_range → 用户态循环；阶梯只在真实搬运
+//! 策略阶梯为 FICLONE 克隆 → copy_file_range → sendfile → 用户态循环；阶梯只在真实搬运
 //! 遇到"文件系统不支持"类错误时单调降级，降级结果在任务生命周期内缓存，
 //! 后续文件直接命中，不再重复尝试已确认不支持的快路径。
 
@@ -24,6 +24,9 @@ pub enum PayloadCopyStrategy {
     KernelClone,
     /// `copy_file_range` 分块循环；同文件系统上多数实现内部仍会走克隆。
     KernelRange,
+    /// `sendfile` 分块循环：跨文件系统时 `copy_file_range` 报 EXDEV（5.19 起内核不再替不同的文件系统
+    /// 转成 splice），sendfile 照样在内核里搬，不经过用户态的缓冲和线程池往返。
+    KernelSend,
     /// 大缓冲用户态读-写循环，不依赖任何内核快路径的兜底。
     UserLoop,
 }
@@ -34,7 +37,8 @@ impl PayloadCopyStrategy {
         match self {
             Self::KernelClone => 0,
             Self::KernelRange => 1,
-            Self::UserLoop => 2,
+            Self::KernelSend => 2,
+            Self::UserLoop => 3,
         }
     }
 
@@ -42,6 +46,7 @@ impl PayloadCopyStrategy {
         match position {
             0 => Self::KernelClone,
             1 => Self::KernelRange,
+            2 => Self::KernelSend,
             _ => Self::UserLoop,
         }
     }
@@ -97,6 +102,14 @@ impl TransferStrategyEngine {
     }
 
     pub fn record_kernel_range_unsupported(&self, source_device: u64, target_device: u64) {
+        self.downgrade_to(
+            source_device,
+            target_device,
+            PayloadCopyStrategy::KernelSend,
+        );
+    }
+
+    pub fn record_kernel_send_unsupported(&self, source_device: u64, target_device: u64) {
         self.downgrade_to(source_device, target_device, PayloadCopyStrategy::UserLoop);
     }
 

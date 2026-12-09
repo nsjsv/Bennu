@@ -38,6 +38,9 @@ fn ladder_downgrades_monotonically_and_never_upgrades() {
     assert_eq!(engine.strategy(7, 7), PayloadCopyStrategy::KernelRange);
 
     engine.record_kernel_range_unsupported(7, 7);
+    assert_eq!(engine.strategy(7, 7), PayloadCopyStrategy::KernelSend);
+
+    engine.record_kernel_send_unsupported(7, 7);
     assert_eq!(engine.strategy(7, 7), PayloadCopyStrategy::UserLoop);
 
     engine.record_kernel_clone_unsupported(7, 7);
@@ -133,6 +136,36 @@ async fn forced_user_loop_copies_and_second_file_hits_cached_strategy() {
     }
 }
 
+/// 跨文件系统时内核快拷报 EXDEV，降到 sendfile：比一块大的文件也整个搬过去，目标从头写起。
+#[tokio::test]
+async fn a_file_larger_than_one_chunk_is_copied_whole_by_sendfile() {
+    let directory = tempfile::tempdir().unwrap();
+    let source_path = directory.path().join("source.bin");
+    let content = write_random_file(&source_path, 17 * 1024 * 1024 + 123).await;
+    let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
+    let engine = TransferStrategyEngine::probe(source_device, directory.path());
+    engine.record_kernel_clone_unsupported(source_device, source_device);
+    engine.record_kernel_range_unsupported(source_device, source_device);
+    let mut controls = running_controls();
+
+    let target_path = directory.path().join("target.bin");
+    let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
+        source: &source_path,
+        target: &target_path,
+        source_device,
+        bytes_total: content.len() as u64,
+        engine: &engine,
+        controls: &mut controls,
+        progress: None,
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.strategy, PayloadCopyStrategy::KernelSend);
+    assert_eq!(outcome.bytes, content.len() as u64);
+    assert_eq!(std::fs::read(&target_path).unwrap(), content);
+}
+
 #[tokio::test]
 async fn unsupported_ladder_falls_back_to_user_loop_and_still_copies() {
     let directory = tempfile::tempdir().unwrap();
@@ -144,6 +177,7 @@ async fn unsupported_ladder_falls_back_to_user_loop_and_still_copies() {
     // 用户态循环并完成搬运,而不是报错。
     engine.record_kernel_clone_unsupported(source_device, source_device);
     engine.record_kernel_range_unsupported(source_device, source_device);
+    engine.record_kernel_send_unsupported(source_device, source_device);
     let mut controls = running_controls();
 
     let target_path = directory.path().join("target.bin");
@@ -216,9 +250,11 @@ async fn every_strategy_reports_one_start_and_one_completion_per_file() {
     for (size, strategy) in [
         (0, None),
         (0, Some(PayloadCopyStrategy::KernelRange)),
+        (0, Some(PayloadCopyStrategy::KernelSend)),
         (0, Some(PayloadCopyStrategy::UserLoop)),
         (3 * 1024 * 1024, None),
         (3 * 1024 * 1024, Some(PayloadCopyStrategy::KernelRange)),
+        (3 * 1024 * 1024, Some(PayloadCopyStrategy::KernelSend)),
         (3 * 1024 * 1024, Some(PayloadCopyStrategy::UserLoop)),
     ] {
         let source_path = directory.path().join(format!("source-{size}-{strategy:?}"));

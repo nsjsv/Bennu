@@ -246,7 +246,7 @@ fn small_ready_thumbnail_upgrades_when_preview_thumbnail_arrives() {
     // 预览档位缩略图已并行生成并派发;模拟生成完成返回:
     // 展示升级到更大尺寸帧,原图并行加载不受影响。
     let desired_request = preview_request(&image_entry, 320, 240);
-    browser.accept_thumbnail_batch(vec![ready_preview_outcome(desired_request, 512, 384)]);
+    browser.accept_thumbnail(ready_preview_outcome(desired_request, 512, 384));
 
     assert!(matches!(
         &browser.preview_engine.preview,
@@ -289,7 +289,7 @@ fn cold_cache_starts_original_and_display_upgrades_from_cached_thumbnail() {
     assert!(command.units() > 0);
 
     let request = preview_request(&image_entry, 320, 240);
-    browser.accept_thumbnail_batch(vec![ready_preview_outcome(request, 320, 240)]);
+    browser.accept_thumbnail(ready_preview_outcome(request, 320, 240));
 
     assert!(matches!(
         &browser.preview_engine.preview,
@@ -326,7 +326,7 @@ fn failed_preview_thumbnail_keeps_window_open_while_original_loads() {
 
     assert!(browser.preview_engine.preview_window.is_some());
 
-    let command = browser.accept_thumbnail_batch(vec![failed_preview_outcome(request)]);
+    let command = browser.accept_thumbnail(failed_preview_outcome(request));
 
     assert!(matches!(
         &browser.preview_engine.preview,
@@ -363,7 +363,7 @@ fn stale_preview_thumbnail_key_cannot_consume_current_request() {
         }),
     ));
 
-    drop(browser.accept_thumbnail_batch(vec![ready_preview_outcome(stale_request, 400, 300)]));
+    drop(browser.accept_thumbnail(ready_preview_outcome(stale_request, 400, 300)));
 
     assert!(matches!(
         &browser.preview_engine.preview,
@@ -371,7 +371,7 @@ fn stale_preview_thumbnail_key_cannot_consume_current_request() {
     ));
     assert!(browser.preview_engine.preview_window.is_some());
 
-    browser.accept_thumbnail_batch(vec![ready_preview_outcome(expected_request, 320, 240)]);
+    browser.accept_thumbnail(ready_preview_outcome(expected_request, 320, 240));
 
     assert!(matches!(
         &browser.preview_engine.preview,
@@ -408,8 +408,7 @@ fn expected_thumbnail_for_removed_entry_falls_back_to_original_result_window() {
     ));
     browser.tab_mut().entries = Vec::new().into();
 
-    let fallback_command =
-        browser.accept_thumbnail_batch(vec![ready_preview_outcome(request, 320, 240)]);
+    let fallback_command = browser.accept_thumbnail(ready_preview_outcome(request, 320, 240));
 
     assert!(matches!(
         &browser.preview_engine.preview,
@@ -474,7 +473,7 @@ fn late_smaller_preview_thumbnail_does_not_replace_larger_thumbnail() {
     let smaller_request =
         ThumbnailRequest::for_entry(&image_entry, 512).expect("smaller preview thumbnail request");
 
-    drop(browser.accept_thumbnail_batch(vec![ready_preview_outcome(smaller_request, 512, 384)]));
+    drop(browser.accept_thumbnail(ready_preview_outcome(smaller_request, 512, 384)));
 
     assert!(matches!(
         browser.preview_engine.preview,
@@ -503,7 +502,7 @@ fn late_thumbnail_result_does_not_replace_original_preview() {
     )));
     let request = ThumbnailRequest::for_entry(&image_entry, 512).expect("image request");
 
-    drop(browser.accept_thumbnail_batch(vec![ready_preview_outcome(request, 512, 384)]));
+    drop(browser.accept_thumbnail(ready_preview_outcome(request, 512, 384)));
 
     assert!(matches!(
         browser.preview_engine.preview,

@@ -401,7 +401,7 @@ pub(crate) enum Message {
     FileOperationRetryRequested(u64),
     FileOperationClearRequested(u64),
     FileOperationClearFinishedRequested,
-    ThumbnailBatchLoaded(Vec<ThumbnailLoadOutcome>),
+    ThumbnailLoaded(ThumbnailLoadOutcome),
     Tags(crate::app::tags::TagMessage),
     /// 刚读完的一批显示着的条目里有带标签、文件夹样式的（已写进条目里）：界面要重画。
     EntryAttributesFound,

@@ -6,7 +6,7 @@ use iced::Task;
 use thumbnails::ThumbnailRequest;
 
 use super::{FileBrowser, PaneIconGridViewport};
-use crate::commands::thumbnail_batch_command;
+use crate::commands::thumbnail_commands;
 use crate::model::{
     sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode,
     IconGridViewport, LocationKey, Message, ScrollbarRegion,
@@ -143,94 +143,91 @@ impl FileBrowser {
         self.pump_thumbnail_queue()
     }
 
-    pub(super) fn accept_thumbnail_batch(
-        &mut self,
-        outcomes: Vec<ThumbnailLoadOutcome>,
-    ) -> Task<Message> {
-        let mut commands = Vec::new();
-        for outcome in outcomes {
-            let key = outcome.work.key();
-            self.thumbnail_cache.finish(&key);
+    /// 一张缩略图有结果了：腾出它占的那一路，马上开始排着的下一张。每张各自回来，不等同一批里的别的：
+    /// 一张 8000×8000 的大图要解一秒多，原来一批（四路）都等它，另外三路做完小图就闲着（2026-12-09
+    /// 对比测试：3000 个混合文件的图标视图，CPU 只用到一核多一点）。
+    pub(super) fn accept_thumbnail(&mut self, outcome: ThumbnailLoadOutcome) -> Task<Message> {
+        let command = self.settle_thumbnail_outcome(outcome);
+        self.schedule_interaction_thumbnails();
+        Task::batch([command, self.pump_thumbnail_queue()])
+    }
 
-            match outcome.result {
-                ThumbnailLoadResult::Ready(thumbnail) => {
-                    tracing::debug!(
-                        target: "app_ui::thumbnail",
-                        source = ?thumbnail.source,
-                        purpose = ?outcome.work.purpose,
-                        width = thumbnail.width,
-                        height = thumbnail.height,
-                        cache_hit = thumbnail.cache_hit,
-                        key_prefix = %thumbnail.key.as_str().get(..12).unwrap_or(""),
-                        "thumbnail batch item loaded"
-                    );
-                    let is_current_request =
-                        self.is_current_thumbnail_request(&outcome.work.request);
-                    if !is_current_request {
-                        self.requeue_drifted_thumbnail_request(&outcome.work);
-                        if outcome.work.purpose == ThumbnailPurpose::Preview {
-                            self.accept_preview_thumbnail_unavailable(&outcome.work.request);
-                        }
-                        continue;
-                    }
-                    // 诊断埋点：插入的 key 与当前条目 key 不同 = 视图将永远查不到这份结果。
-                    if let Some(entry) = self.entry_for_path(outcome.work.request.shown_for()) {
-                        if let Some(current_request) =
-                            ThumbnailRequest::for_entry(entry, outcome.work.request.max_edge)
-                        {
-                            let inserted = thumbnail.key.as_str();
-                            let current = current_request.key();
-                            if inserted != current.as_str() {
-                                tracing::warn!(
-                                    target: "app_ui::thumbnail",
-                                    source = ?thumbnail.source,
-                                    inserted_prefix = %inserted.get(..12).unwrap_or(""),
-                                    current_prefix = %current.as_str().get(..12).unwrap_or(""),
-                                    "inserted thumbnail key mismatches current entry key"
-                                );
-                            }
-                        }
-                    }
-                    let ready = self
-                        .thumbnail_cache
-                        .insert_ready(thumbnail, outcome.work.request.max_edge);
-                    if outcome.work.purpose == ThumbnailPurpose::Preview {
-                        commands.push(
-                            self.accept_preview_thumbnail_ready(&outcome.work.request, ready),
-                        );
-                    }
-                }
-                ThumbnailLoadResult::CacheMiss => {
-                    tracing::debug!(
-                        target: "app_ui::thumbnail",
-                        source = ?outcome.work.request.source,
-                        purpose = ?outcome.work.purpose,
-                        "cached thumbnail missed"
-                    );
+    fn settle_thumbnail_outcome(&mut self, outcome: ThumbnailLoadOutcome) -> Task<Message> {
+        let key = outcome.work.key();
+        self.thumbnail_cache.finish(&key);
+
+        match outcome.result {
+            ThumbnailLoadResult::Ready(thumbnail) => {
+                tracing::debug!(
+                    target: "app_ui::thumbnail",
+                    source = ?thumbnail.source,
+                    purpose = ?outcome.work.purpose,
+                    width = thumbnail.width,
+                    height = thumbnail.height,
+                    cache_hit = thumbnail.cache_hit,
+                    key_prefix = %thumbnail.key.as_str().get(..12).unwrap_or(""),
+                    "thumbnail loaded"
+                );
+                let is_current_request = self.is_current_thumbnail_request(&outcome.work.request);
+                if !is_current_request {
+                    self.requeue_drifted_thumbnail_request(&outcome.work);
                     if outcome.work.purpose == ThumbnailPurpose::Preview {
                         self.accept_preview_thumbnail_unavailable(&outcome.work.request);
                     }
+                    return Task::none();
                 }
-                ThumbnailLoadResult::Failed(error) => {
-                    let log_error = sanitized_application_log_detail(&error);
-                    tracing::debug!(
-                        target: "app_ui::thumbnail",
-                        source = ?outcome.work.request.source,
-                        purpose = ?outcome.work.purpose,
-                        error = %log_error,
-                        "thumbnail batch item failed"
-                    );
-                    self.thumbnail_cache.mark_failure(key);
-                    if outcome.work.purpose == ThumbnailPurpose::Preview {
-                        self.accept_preview_thumbnail_unavailable(&outcome.work.request);
+                // 诊断埋点：插入的 key 与当前条目 key 不同 = 视图将永远查不到这份结果。
+                if let Some(entry) = self.entry_for_path(outcome.work.request.shown_for()) {
+                    if let Some(current_request) =
+                        ThumbnailRequest::for_entry(entry, outcome.work.request.max_edge)
+                    {
+                        let inserted = thumbnail.key.as_str();
+                        let current = current_request.key();
+                        if inserted != current.as_str() {
+                            tracing::warn!(
+                                target: "app_ui::thumbnail",
+                                source = ?thumbnail.source,
+                                inserted_prefix = %inserted.get(..12).unwrap_or(""),
+                                current_prefix = %current.as_str().get(..12).unwrap_or(""),
+                                "inserted thumbnail key mismatches current entry key"
+                            );
+                        }
                     }
+                }
+                let ready = self
+                    .thumbnail_cache
+                    .insert_ready(thumbnail, outcome.work.request.max_edge);
+                if outcome.work.purpose == ThumbnailPurpose::Preview {
+                    return self.accept_preview_thumbnail_ready(&outcome.work.request, ready);
+                }
+            }
+            ThumbnailLoadResult::CacheMiss => {
+                tracing::debug!(
+                    target: "app_ui::thumbnail",
+                    source = ?outcome.work.request.source,
+                    purpose = ?outcome.work.purpose,
+                    "cached thumbnail missed"
+                );
+                if outcome.work.purpose == ThumbnailPurpose::Preview {
+                    self.accept_preview_thumbnail_unavailable(&outcome.work.request);
+                }
+            }
+            ThumbnailLoadResult::Failed(error) => {
+                let log_error = sanitized_application_log_detail(&error);
+                tracing::debug!(
+                    target: "app_ui::thumbnail",
+                    source = ?outcome.work.request.source,
+                    purpose = ?outcome.work.purpose,
+                    error = %log_error,
+                    "thumbnail failed"
+                );
+                self.thumbnail_cache.mark_failure(key);
+                if outcome.work.purpose == ThumbnailPurpose::Preview {
+                    self.accept_preview_thumbnail_unavailable(&outcome.work.request);
                 }
             }
         }
-
-        self.schedule_interaction_thumbnails();
-        commands.push(self.pump_thumbnail_queue());
-        Task::batch(commands)
+        Task::none()
     }
 
     pub(super) fn pump_thumbnail_queue(&mut self) -> Task<Message> {
@@ -243,7 +240,7 @@ impl FileBrowser {
             count = works.len(),
             "thumbnail batch scheduled"
         );
-        thumbnail_batch_command(self.thumbnail_cache.cache_dir().to_path_buf(), works)
+        thumbnail_commands(self.thumbnail_cache.cache_dir().to_path_buf(), works)
     }
 
     fn schedule_interaction_thumbnails(&mut self) {

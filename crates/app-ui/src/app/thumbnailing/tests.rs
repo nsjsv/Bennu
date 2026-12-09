@@ -444,10 +444,10 @@ fn cache_only_thumbnail_miss_does_not_block_later_generation() {
         .pop()
         .expect("cache-only work");
 
-    drop(browser.accept_thumbnail_batch(vec![ThumbnailLoadOutcome {
+    drop(browser.accept_thumbnail(ThumbnailLoadOutcome {
         work,
         result: ThumbnailLoadResult::CacheMiss,
-    }]));
+    }));
     browser.thumbnail_cache.enqueue_request(
         request,
         ThumbnailPurpose::List,
@@ -718,4 +718,87 @@ fn mount_network_root(browser: &mut FileBrowser, mount_path: &str) {
         id,
         NetworkMountState::Mounted(PathBuf::from(mount_path)),
     )]);
+}
+
+/// 一张做完就腾出它那一路、马上开始排着的下一张，同时在做的别的不用等：一张大图解一秒多时，另外几路
+/// 照样一张接一张做小图。
+#[test]
+fn a_finished_thumbnail_frees_its_slot_while_the_others_are_still_running() {
+    let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
+    let requests: Vec<ThumbnailRequest> = (0..20)
+        .map(|index| {
+            ThumbnailRequest::for_entry(
+                &image_entry(&format!("/workspace/{index}.png")),
+                LIST_THUMBNAIL_EDGE,
+            )
+            .unwrap()
+        })
+        .collect();
+    for request in &requests {
+        browser.thumbnail_cache.enqueue_request(
+            request.clone(),
+            ThumbnailPurpose::List,
+            ThumbnailPriority::Visible,
+        );
+    }
+    let mut running = browser.thumbnail_cache.take_next_batch();
+    let slots = running.len();
+    assert!(slots >= 2);
+    let finished = running.remove(0);
+
+    drop(browser.accept_thumbnail(ThumbnailLoadOutcome {
+        work: finished.clone(),
+        result: ThumbnailLoadResult::Failed("slow neighbours".to_owned()),
+    }));
+
+    assert!(!browser.thumbnail_cache.is_in_flight(&finished.key()));
+    for still_running in &running {
+        assert!(browser.thumbnail_cache.is_in_flight(&still_running.key()));
+    }
+    let started = requests
+        .iter()
+        .filter(|request| browser.thumbnail_cache.is_in_flight(&request.key()))
+        .count();
+    assert_eq!(
+        started, slots,
+        "the freed slot is taken by the next queued thumbnail"
+    );
+}
+
+/// 每张各自回来：一批几张就是几条消息，每条一张。
+#[tokio::test]
+async fn each_thumbnail_comes_back_as_its_own_message() {
+    use iced::futures::StreamExt;
+    let cache = tempfile::tempdir().unwrap();
+    let works: Vec<ThumbnailWork> = (0..3)
+        .map(|index| ThumbnailWork {
+            request: ThumbnailRequest::for_entry(
+                &image_entry(&format!("/workspace/missing-{index}.png")),
+                LIST_THUMBNAIL_EDGE,
+            )
+            .unwrap(),
+            purpose: ThumbnailPurpose::List,
+            priority: ThumbnailPriority::Visible,
+            load_policy: ThumbnailLoadPolicy::CacheOnly,
+            scope: None,
+        })
+        .collect();
+
+    let stream = iced_runtime::task::into_stream(crate::commands::thumbnail_commands(
+        cache.path().to_path_buf(),
+        works,
+    ))
+    .expect("thumbnail tasks run");
+    let messages: Vec<_> = stream.collect().await;
+
+    let sources: HashSet<PathBuf> = messages
+        .into_iter()
+        .map(|message| match message {
+            iced_runtime::Action::Output(Message::ThumbnailLoaded(outcome)) => {
+                outcome.work.request.source
+            }
+            _ => panic!("only thumbnail results come back"),
+        })
+        .collect();
+    assert_eq!(sources.len(), 3);
 }

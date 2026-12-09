@@ -238,7 +238,7 @@ impl FileBrowser {
                 self.close_task_panel_once_empty();
                 Task::none()
             }
-            Message::ThumbnailBatchLoaded(outcomes) => self.accept_thumbnail_batch(outcomes),
+            Message::ThumbnailLoaded(outcome) => self.accept_thumbnail(outcome),
             // 读到了封面的文件夹要排上缩略图（排的时候按条目算请求，这时才算得出封面的）。
             Message::EntryAttributesFound => self.schedule_thumbnail_refresh(),
             Message::FolderStylesRead(read) => {

@@ -193,14 +193,14 @@ pub(crate) fn path_suggestions_command(request: AddressSuggestionRequest) -> Tas
     )
 }
 
-pub(crate) fn thumbnail_batch_command(
-    cache_dir: PathBuf,
-    works: Vec<ThumbnailWork>,
-) -> Task<Message> {
-    Task::perform(
-        load_thumbnail_batch(cache_dir, works),
-        Message::ThumbnailBatchLoaded,
-    )
+/// 每张缩略图一个任务，做完一张回来一张（见 `FileBrowser::accept_thumbnail`）。
+pub(crate) fn thumbnail_commands(cache_dir: PathBuf, works: Vec<ThumbnailWork>) -> Task<Message> {
+    Task::batch(works.into_iter().map(|work| {
+        Task::perform(
+            load_thumbnail(cache_dir.clone(), work),
+            Message::ThumbnailLoaded,
+        )
+    }))
 }
 
 /// 关于页的开源仓库链接；点击后交给系统默认浏览器。
@@ -629,56 +629,23 @@ async fn persist_column_width_overrides(
     .map_err(|error| error.to_string())
 }
 
-async fn load_thumbnail_batch(
-    cache_dir: PathBuf,
-    works: Vec<ThumbnailWork>,
-) -> Vec<ThumbnailLoadOutcome> {
-    let mut handles = Vec::with_capacity(works.len());
-    for work in works {
-        let task_cache_dir = cache_dir.clone();
-        let fallback_work = work.clone();
-        let handle = tokio::spawn(async move {
-            let outcome = match work.load_policy {
-                ThumbnailLoadPolicy::LoadOrGenerate => {
-                    match thumbnails::load_or_generate_thumbnail(
-                        task_cache_dir,
-                        work.request.clone(),
-                    )
-                    .await
-                    {
-                        Ok(thumbnail) => ThumbnailLoadResult::Ready(thumbnail),
-                        Err(error) => ThumbnailLoadResult::Failed(error.to_string()),
-                    }
-                }
-                ThumbnailLoadPolicy::CacheOnly => {
-                    match thumbnails::load_cached_thumbnail(task_cache_dir, work.request.clone())
-                        .await
-                    {
-                        Ok(Some(thumbnail)) => ThumbnailLoadResult::Ready(thumbnail),
-                        Ok(None) => ThumbnailLoadResult::CacheMiss,
-                        Err(error) => ThumbnailLoadResult::Failed(error.to_string()),
-                    }
-                }
-            };
-            ThumbnailLoadOutcome {
-                work,
-                result: outcome,
+async fn load_thumbnail(cache_dir: PathBuf, work: ThumbnailWork) -> ThumbnailLoadOutcome {
+    let result = match work.load_policy {
+        ThumbnailLoadPolicy::LoadOrGenerate => {
+            match thumbnails::load_or_generate_thumbnail(cache_dir, work.request.clone()).await {
+                Ok(thumbnail) => ThumbnailLoadResult::Ready(thumbnail),
+                Err(error) => ThumbnailLoadResult::Failed(error.to_string()),
             }
-        });
-        handles.push((fallback_work, handle));
-    }
-
-    let mut outcomes = Vec::with_capacity(handles.len());
-    for (fallback_work, handle) in handles {
-        match handle.await {
-            Ok(outcome) => outcomes.push(outcome),
-            Err(error) => outcomes.push(ThumbnailLoadOutcome {
-                work: fallback_work,
-                result: ThumbnailLoadResult::Failed(format!("thumbnail task failed: {error}")),
-            }),
         }
-    }
-    outcomes
+        ThumbnailLoadPolicy::CacheOnly => {
+            match thumbnails::load_cached_thumbnail(cache_dir, work.request.clone()).await {
+                Ok(Some(thumbnail)) => ThumbnailLoadResult::Ready(thumbnail),
+                Ok(None) => ThumbnailLoadResult::CacheMiss,
+                Err(error) => ThumbnailLoadResult::Failed(error.to_string()),
+            }
+        }
+    };
+    ThumbnailLoadOutcome { work, result }
 }
 
 async fn load_sidebar_locations(

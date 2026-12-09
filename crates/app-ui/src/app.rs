@@ -557,6 +557,8 @@ pub(crate) struct FileBrowser {
     next_icon_grid_expansion_session_id: u64,
     next_list_expansion_follow_session_id: u64,
     application_theme: ApplicationTheme,
+    /// 窗口图标是按哪种深浅给的。
+    window_icon_appearance: AppearanceMode,
     application_shutdown_phase: ApplicationShutdownPhase,
 }
 
@@ -641,8 +643,10 @@ impl FileBrowser {
         initial_desktop_activation: Option<DesktopActivationEvent>,
         startup_rendering_environment: StartupRenderingEnvironment,
     ) -> (Self, Task<Message>) {
-        let (main_window, open_main_window) = window::open(main_window_settings());
         let user_config = config::ui_thread_startup_config();
+        let (main_window, open_main_window) = window::open(main_window_settings(
+            crate::app_icon::window_icon(Self::startup_appearance(&user_config)),
+        ));
         let (browser, initial_tasks) = Self::new_with_main_window(
             user_config,
             main_window,
@@ -690,6 +694,11 @@ impl FileBrowser {
         )
     }
 
+    /// 启动时界面的深浅：系统深浅还没读到，和界面一样按浅色起步。
+    fn startup_appearance(user_config: &config::UserConfig) -> AppearanceMode {
+        ApplicationTheme::new(AppearanceMode::Light).effective_mode(user_config.theme_mode)
+    }
+
     fn new_with_main_window(
         user_config: config::UserConfig,
         main_window: window::Id,
@@ -698,6 +707,7 @@ impl FileBrowser {
         startup_rendering_environment: StartupRenderingEnvironment,
     ) -> (Self, Task<Message>) {
         startup_trace::mark_once("file_browser_new_started");
+        let window_icon_appearance = Self::startup_appearance(&user_config);
         let placeholder_dir = PathBuf::from("/");
         let options = ScanOptions::default();
         let initial_view_mode = user_config.browser_view_mode;
@@ -730,7 +740,9 @@ impl FileBrowser {
             preview_engine: bennu_preview::engine::PreviewEngine::new(
                 preview_engine_config,
                 default_preview_size(PreviewWindowProfile::Regular),
-                windows::preview_window_identity(),
+                windows::preview_window_identity(crate::app_icon::window_icon(
+                    window_icon_appearance,
+                )),
             ),
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
@@ -952,6 +964,7 @@ impl FileBrowser {
             next_list_expansion_follow_session_id: 1,
             // 读到系统设置之前按浅色。
             application_theme: ApplicationTheme::new(AppearanceMode::Light),
+            window_icon_appearance,
             application_shutdown_phase: ApplicationShutdownPhase::Running,
         };
         // 全屏视频的控件亮着时，指针移动只由窗口根部的记录器记下时刻，引擎到点时读。

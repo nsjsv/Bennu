@@ -1,12 +1,15 @@
-//! 应用窗口图标：嵌入深浅两套品牌图标，启动时按存储的主题偏好选择一套。
+//! 应用窗口图标：嵌入深浅两套品牌图标。用哪套由程序按界面的深浅定（`FileBrowser::sync_window_icons`）。
+//!
+//! 不为了图标去同步问门户系统是深是浅：问一次要连会话总线，门户还没起来时白等满 25 ms，就卡在
+//! 启动出窗口的路上（2026-12-09 对比测试里每次都是），还留下一个常驻 4 线程的异步运行时；
+//! Wayland 本来就不用程序给的窗口图标。
 
 use std::sync::LazyLock;
 
 use iced::widget::image::Handle;
 use iced::window;
 
-use crate::config::{default_state_database_path, read_user_preferences_without_repair};
-use bennu_theme::ThemeMode;
+use bennu_theme::AppearanceMode;
 
 const DARK_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon-dark.png");
 const LIGHT_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon-light.png");
@@ -15,25 +18,15 @@ const LIGHT_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon-light.png");
 const DISPLAY_ICON_PNG: &[u8] =
     include_bytes!("../../../packaging/linux/icons/hicolor/512x512/apps/bennu.png");
 
-/// 启动期窗口图标。与 stored_launch_window_policy 一样独立于完整配置加载路径：
-/// 在主实例声明 D-Bus 名之前调用，任何读取或解码失败都回退到无图标，绝不阻塞窗口创建。
-pub(crate) fn startup_window_icon() -> Option<window::Icon> {
-    static ICON: LazyLock<Option<window::Icon>> =
-        LazyLock::new(|| decode_window_icon(preferred_icon_png()));
-    ICON.clone()
-}
-
-fn preferred_icon_png() -> &'static [u8] {
-    icon_png_for_mode(stored_theme_mode())
-}
-
-fn icon_png_for_mode(theme_mode: ThemeMode) -> &'static [u8] {
-    match theme_mode {
-        ThemeMode::Light => LIGHT_ICON_PNG,
-        ThemeMode::Dark => DARK_ICON_PNG,
-        // automatic 表示跟随系统深浅。dark_light 的门户查询依赖 Tokio reactor 上下文，
-        // 同步线程（启动极早期、测试）没有 reactor，此时回退浅色，绝不让图标选择 panic。
-        ThemeMode::Automatic => automatic_mode_png(),
+/// 界面是这种深浅时的窗口图标；解不出来就没有图标，不挡窗口创建。
+pub(crate) fn window_icon(appearance: AppearanceMode) -> Option<window::Icon> {
+    static DARK: LazyLock<Option<window::Icon>> =
+        LazyLock::new(|| decode_window_icon(DARK_ICON_PNG));
+    static LIGHT: LazyLock<Option<window::Icon>> =
+        LazyLock::new(|| decode_window_icon(LIGHT_ICON_PNG));
+    match appearance {
+        AppearanceMode::Dark => DARK.clone(),
+        AppearanceMode::Light => LIGHT.clone(),
     }
 }
 
@@ -63,26 +56,6 @@ fn downscaled_display_icon() -> Handle {
     Handle::from_rgba(side, side, pixels)
 }
 
-fn automatic_mode_png() -> &'static [u8] {
-    if tokio::runtime::Handle::try_current().is_err() {
-        return LIGHT_ICON_PNG;
-    }
-    match dark_light::detect() {
-        Ok(dark_light::Mode::Dark) => DARK_ICON_PNG,
-        Ok(dark_light::Mode::Light) | Ok(dark_light::Mode::Unspecified) | Err(_) => LIGHT_ICON_PNG,
-    }
-}
-
-fn stored_theme_mode() -> ThemeMode {
-    match read_user_preferences_without_repair(&default_state_database_path()) {
-        Ok(preferences) => preferences.theme_mode,
-        Err(error) => {
-            tracing::warn!(%error, "settings could not be read; window icon follows the system");
-            ThemeMode::Automatic
-        }
-    }
-}
-
 #[allow(clippy::disallowed_methods, reason = "程序自带的图标 PNG")]
 fn decode_window_icon(png: &[u8]) -> Option<window::Icon> {
     let decoded = image::load_from_memory(png).ok()?.to_rgba8();
@@ -110,17 +83,8 @@ mod tests {
             let decoded = image::load_from_memory(png).expect("embedded icon must decode");
             assert_eq!((decoded.width(), decoded.height()), (128, 128));
         }
-    }
-
-    #[test]
-    fn explicit_theme_modes_select_matching_embedded_variant() {
-        assert_eq!(icon_png_for_mode(ThemeMode::Light), LIGHT_ICON_PNG);
-        assert_eq!(icon_png_for_mode(ThemeMode::Dark), DARK_ICON_PNG);
-    }
-
-    #[test]
-    fn automatic_mode_without_reactor_falls_back_to_light() {
-        // 同步测试线程没有 Tokio reactor，automatic 必须优雅回退而不是 panic。
-        assert_eq!(automatic_mode_png(), LIGHT_ICON_PNG);
+        for appearance in [AppearanceMode::Dark, AppearanceMode::Light] {
+            assert!(window_icon(appearance).is_some());
+        }
     }
 }

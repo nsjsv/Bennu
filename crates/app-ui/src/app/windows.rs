@@ -45,16 +45,16 @@ const MAIN_WINDOW_APP_ID: &str = "bennu";
 const SETTINGS_WINDOW_APP_ID: &str = "bennu-settings";
 const PROPERTIES_WINDOW_APP_ID: &str = "bennu-properties";
 const TRANSFER_WINDOW_APP_ID: &str = "bennu-transfer";
-/// 预览窗口的宿主身份：app id 与启动图标是 app-ui 进程属性，开窗
-/// Settings 由引擎按此身份构造。
-pub(crate) fn preview_window_identity() -> PreviewWindowIdentity {
+/// 预览窗口的宿主身份：app id 与窗口图标是 app-ui 进程属性，开窗
+/// Settings 由引擎按此身份构造；图标随界面深浅换（`sync_window_icons`）。
+pub(crate) fn preview_window_identity(icon: Option<window::Icon>) -> PreviewWindowIdentity {
     PreviewWindowIdentity {
         app_id: "bennu-preview".to_owned(),
-        icon: crate::app_icon::startup_window_icon(),
+        icon,
     }
 }
 
-pub(super) fn main_window_settings() -> window::Settings {
+pub(super) fn main_window_settings(icon: Option<window::Icon>) -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(MAIN_WINDOW_INITIAL_WIDTH, MAIN_WINDOW_INITIAL_HEIGHT),
         decorations: false,
@@ -63,11 +63,11 @@ pub(super) fn main_window_settings() -> window::Settings {
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = MAIN_WINDOW_APP_ID.to_owned();
-    settings.icon = crate::app_icon::startup_window_icon();
+    settings.icon = icon;
     settings
 }
 
-fn settings_window_settings() -> window::Settings {
+fn settings_window_settings(icon: Option<window::Icon>) -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(
             DEFAULT_SETTINGS_WIDTH,
@@ -82,11 +82,11 @@ fn settings_window_settings() -> window::Settings {
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = SETTINGS_WINDOW_APP_ID.to_owned();
-    settings.icon = crate::app_icon::startup_window_icon();
+    settings.icon = icon;
     settings
 }
 
-fn properties_window_settings() -> window::Settings {
+fn properties_window_settings(icon: Option<window::Icon>) -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(
             DEFAULT_PROPERTIES_WIDTH,
@@ -101,11 +101,11 @@ fn properties_window_settings() -> window::Settings {
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = PROPERTIES_WINDOW_APP_ID.to_owned();
-    settings.icon = crate::app_icon::startup_window_icon();
+    settings.icon = icon;
     settings
 }
 
-fn transfer_window_settings() -> window::Settings {
+fn transfer_window_settings(icon: Option<window::Icon>) -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(
             DEFAULT_TRANSFER_WIDTH,
@@ -121,7 +121,7 @@ fn transfer_window_settings() -> window::Settings {
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = TRANSFER_WINDOW_APP_ID.to_owned();
-    settings.icon = crate::app_icon::startup_window_icon();
+    settings.icon = icon;
     settings
 }
 
@@ -305,13 +305,43 @@ impl FileBrowser {
         )
     }
 
+    /// 现在开窗用的图标。
+    pub(super) fn window_icon(&self) -> Option<window::Icon> {
+        crate::app_icon::window_icon(self.window_icon_appearance)
+    }
+
+    /// 窗口图标跟着界面的深浅走（系统深浅、设置里改的都算）：update 出口比一次，变了才给每个窗口换，
+    /// 预览引擎以后开的窗口也换。
+    pub(super) fn sync_window_icons(&mut self) -> Task<Message> {
+        let appearance = self
+            .application_theme
+            .effective_mode(self.user_config.theme_mode);
+        if self.window_icon_appearance == appearance {
+            return Task::none();
+        }
+        self.window_icon_appearance = appearance;
+        let Some(icon) = crate::app_icon::window_icon(appearance) else {
+            return Task::none();
+        };
+        self.preview_engine.window_identity.icon = Some(icon.clone());
+        let windows = std::iter::once(self.main_window).chain(
+            self.open_auxiliary_windows()
+                .into_iter()
+                .map(|(_, window)| window),
+        );
+        Task::batch(windows.map(|window| window::set_icon(window, icon.clone())))
+    }
+
     pub(super) fn ensure_settings_window(&mut self) -> Task<Message> {
         if let Some(window) = self.settings_window {
             self.focused_window = window;
             return window::gain_focus(window);
         }
 
-        let (window, command) = open_child_window(self.main_window, settings_window_settings());
+        let (window, command) = open_child_window(
+            self.main_window,
+            settings_window_settings(self.window_icon()),
+        );
         self.settings_window = Some(window);
         self.focused_window = window;
         command.discard()
@@ -335,7 +365,10 @@ impl FileBrowser {
             return window::gain_focus(window);
         }
 
-        let (window, command) = open_child_window(self.main_window, properties_window_settings());
+        let (window, command) = open_child_window(
+            self.main_window,
+            properties_window_settings(self.window_icon()),
+        );
         self.properties_window = Some(window);
         self.focused_window = window;
         command.discard()
@@ -372,7 +405,10 @@ impl FileBrowser {
             return window::gain_focus(window);
         }
 
-        let (window, command) = open_child_window(self.main_window, transfer_window_settings());
+        let (window, command) = open_child_window(
+            self.main_window,
+            transfer_window_settings(self.window_icon()),
+        );
         self.transfer_window = Some(window);
         self.focused_window = window;
         command.discard()

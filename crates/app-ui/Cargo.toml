@@ -14,7 +14,6 @@ bennu-subprocess = { path = "../bennu-subprocess" }
 bennu-theme = { path = "../bennu-theme" }
 blake3.workspace = true
 chrono.workspace = true
-dark-light = "2.0.0"
 desktop-linux = { path = "../desktop-linux" }
 fend-core = "1.5"
 file-core = { path = "../file-core" }

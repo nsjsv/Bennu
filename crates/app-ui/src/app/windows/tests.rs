@@ -195,13 +195,13 @@ async fn shutdown_actions(
 
 #[test]
 fn every_application_window_disables_native_decorations() {
-    let main = main_window_settings();
-    let settings = settings_window_settings();
-    let properties = properties_window_settings();
+    let main = main_window_settings(None);
+    let settings = settings_window_settings(None);
+    let properties = properties_window_settings(None);
     let preview = preview_window_settings(
         PreviewWindowProfile::Regular,
         default_preview_size(PreviewWindowProfile::Regular),
-        &preview_window_identity(),
+        &preview_window_identity(None),
     );
 
     assert!(!main.decorations);
@@ -215,7 +215,7 @@ fn every_application_window_disables_native_decorations() {
 
 #[test]
 fn main_window_routes_close_request_through_shutdown() {
-    let main = main_window_settings();
+    let main = main_window_settings(None);
 
     assert!(!main.decorations);
     // 拖放线程借着主窗口：关闭请求进退出流程，先停线程再关窗，不交给 winit。
@@ -224,7 +224,7 @@ fn main_window_routes_close_request_through_shutdown() {
 
 #[test]
 fn transfer_window_routes_close_request_through_state_machine() {
-    let transfer = transfer_window_settings();
+    let transfer = transfer_window_settings(None);
 
     assert!(!transfer.decorations);
     // 关窗要同时收尾二维码服务：close request 必须进状态机，不交给 winit。
@@ -234,13 +234,13 @@ fn transfer_window_routes_close_request_through_state_machine() {
 
 #[test]
 fn every_window_adds_its_header_bar_on_top_of_the_content_size() {
-    let settings = settings_window_settings();
+    let settings = settings_window_settings(None);
     assert!(!settings.decorations);
     assert_close(
         settings.size.height,
         DEFAULT_SETTINGS_HEIGHT + HEADER_BAR_HEIGHT,
     );
-    let properties = properties_window_settings();
+    let properties = properties_window_settings(None);
     assert!(!properties.decorations);
     assert_close(
         properties.size.height,
@@ -252,7 +252,7 @@ fn every_window_adds_its_header_bar_on_top_of_the_content_size() {
     let preview = preview_window_settings(
         PreviewWindowProfile::Regular,
         content_size,
-        &preview_window_identity(),
+        &preview_window_identity(None),
     );
     assert!(!preview.decorations);
     assert_close(preview.size.width, content_size.width);
@@ -1415,4 +1415,22 @@ fn escape_returns_from_settings_subpage_before_closing_settings_window() {
 
     drop(browser.handle_focused_window_escape_pressed());
     assert_eq!(browser.settings_window, None);
+}
+
+/// 窗口图标跟着界面的深浅走：启动时按浅色（系统深浅还没读到），系统换了深浅跟着换，预览以后开的
+/// 窗口也换；设置里选了固定的深浅就不再跟系统。
+#[test]
+fn window_icons_follow_the_appearance_of_the_interface() {
+    use bennu_theme::{AppearanceMode, ThemeMode};
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
+    assert!(browser.window_icon().is_some());
+
+    drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
+    assert_eq!(browser.window_icon_appearance, AppearanceMode::Dark);
+    assert!(browser.preview_engine.window_identity.icon.is_some());
+
+    browser.user_config.theme_mode = ThemeMode::Light;
+    drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
+    assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
 }

@@ -74,7 +74,10 @@ impl FileBrowser {
             self.focused_window = window;
             return window::gain_focus(window);
         }
-        let (window, command) = open_child_window(self.main_window, local_send_window_settings());
+        let (window, command) = open_child_window(
+            self.main_window,
+            local_send_window_settings(self.window_icon()),
+        );
         self.local_send_window = Some(window);
         self.focused_window = window;
         command.discard()
@@ -186,7 +189,7 @@ impl FileBrowser {
     }
 }
 
-fn local_send_window_settings() -> window::Settings {
+fn local_send_window_settings(icon: Option<window::Icon>) -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(DEFAULT_WIDTH, DEFAULT_HEIGHT + HEADER_BAR_HEIGHT),
         min_size: Some(Size::new(MIN_WIDTH, MIN_HEIGHT + HEADER_BAR_HEIGHT)),
@@ -196,7 +199,7 @@ fn local_send_window_settings() -> window::Settings {
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = LOCAL_SEND_WINDOW_APP_ID.to_owned();
-    settings.icon = crate::app_icon::startup_window_icon();
+    settings.icon = icon;
     settings
 }
 

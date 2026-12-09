@@ -13,9 +13,9 @@ use crate::commands::{
     create_clipboard_file_command, read_desktop_clipboard_command, write_file_clipboard_command,
 };
 use crate::model::{
-    BrowserLocation, BrowserViewMode, ContextMenuState, DestructiveActionConfirmation,
-    FileDropPrompt, LandingFolder, Message, PendingOperation, TransferConflictMode,
-    TransferSources,
+    BrowserLocation, BrowserViewMode, ClipboardBatch, ContextMenuState,
+    DestructiveActionConfirmation, FileDropPrompt, LandingFolder, Message, PendingOperation,
+    TransferConflictMode, TransferSources,
 };
 use desktop_linux::FileAccess;
 use file_operations::{
@@ -33,10 +33,12 @@ impl FileBrowser {
             return Task::none();
         }
         let access = self.tab_access();
-        self.pending_operation = Some(PendingOperation::Copy(TransferSources {
-            paths: paths.clone(),
-            access,
-        }));
+        self.clipboard_batch = Some(ClipboardBatch::new(PendingOperation::Copy(
+            TransferSources {
+                paths: paths.clone(),
+                access,
+            },
+        )));
         write_file_clipboard_command(FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             paths,
@@ -54,10 +56,12 @@ impl FileBrowser {
             return Task::none();
         }
         let access = self.tab_access();
-        self.pending_operation = Some(PendingOperation::Move(TransferSources {
-            paths: paths.clone(),
-            access,
-        }));
+        self.clipboard_batch = Some(ClipboardBatch::new(PendingOperation::Move(
+            TransferSources {
+                paths: paths.clone(),
+                access,
+            },
+        )));
         write_file_clipboard_command(FileClipboardSelection::new(
             FileClipboardOperation::Move,
             paths,
@@ -372,7 +376,11 @@ impl FileBrowser {
         let Some(paste_target) = paste_target else {
             return Task::none();
         };
-        read_desktop_clipboard_command(paste_target, self.pending_operation.clone())
+        let batch = self
+            .clipboard_batch
+            .as_ref()
+            .map(|batch| batch.operation().clone());
+        read_desktop_clipboard_command(paste_target, batch)
     }
 
     pub(in crate::app) fn accept_file_clipboard_write(
@@ -549,7 +557,7 @@ impl FileBrowser {
             return Task::none();
         };
         if consumes_cut {
-            self.pending_operation = None;
+            self.clipboard_batch = None;
         }
         landing
     }

@@ -10,8 +10,8 @@ use crate::app::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, DestructiveActionConfirmation, FileDragStationaryAction, FileDropTarget,
-    FileEntryContentModifier, LandingFolder, PendingOperation,
+    BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation, FileDragStationaryAction,
+    FileDropTarget, FileEntryContentModifier, LandingFolder, PendingOperation,
 };
 use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -122,7 +122,8 @@ fn entry_hover_uses_current_level_for_paste_and_directory_for_drop() {
 #[test]
 fn cut_visual_modifier_requires_exact_move_source_membership() {
     let source = PathBuf::from("/workspace/report.txt");
-    let move_operation = PendingOperation::Move(own_sources(vec![source.clone()]));
+    let move_operation =
+        ClipboardBatch::new(PendingOperation::Move(own_sources(vec![source.clone()])));
 
     assert_eq!(
         move_operation.content_modifier_for_path(&source),
@@ -136,14 +137,14 @@ fn cut_visual_modifier_requires_exact_move_source_membership() {
         move_operation.content_modifier_for_path(Path::new("/archive/report.txt")),
         FileEntryContentModifier::None
     );
+    let copy_operation =
+        ClipboardBatch::new(PendingOperation::Copy(own_sources(vec![source.clone()])));
     assert_eq!(
-        PendingOperation::Copy(own_sources(vec![source.clone()]))
-            .content_modifier_for_path(&source),
+        copy_operation.content_modifier_for_path(&source),
         FileEntryContentModifier::Copied
     );
     assert_eq!(
-        PendingOperation::Copy(own_sources(vec![source.clone()]))
-            .content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
+        copy_operation.content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
         FileEntryContentModifier::None
     );
 }
@@ -199,7 +200,7 @@ fn move_paste_consumes_cut_visual_membership() {
         LandingFolder::own(PathBuf::from("/destination")),
         PendingOperation::Move(own_sources(vec![source.clone()])),
     ));
-    assert!(browser.pending_operation.is_none());
+    assert!(browser.clipboard_batch.is_none());
     assert_eq!(
         browser.file_entry_content_modifier(&source),
         FileEntryContentModifier::None

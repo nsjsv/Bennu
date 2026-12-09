@@ -7,7 +7,7 @@ use super::*;
 use crate::app::global_error::{recorded_global_error_count, reset_recorded_global_errors};
 use crate::config;
 use crate::model::{
-    BrowserViewMode, DirectoryLoadFailure, DirectoryOrderPhase, ExpandedDirectory,
+    BrowserViewMode, ClipboardBatch, DirectoryLoadFailure, DirectoryOrderPhase, ExpandedDirectory,
     ExpandedDirectoryStatus, FileMenuPlace, HistoryEntry, LandingFolder, PendingOperation,
     ReadFailureReason, TransferConflictMode, TransferSources,
 };
@@ -455,7 +455,7 @@ fn copying_inside_an_administrator_folder_remembers_how_to_read_the_files() {
     drop(browser.copy_selected());
 
     assert!(matches!(
-        &browser.pending_operation,
+        browser.clipboard_batch.as_ref().map(ClipboardBatch::operation),
         Some(PendingOperation::Copy(TransferSources { paths, access: FileAccess::Administrator }))
             if paths == &vec![PathBuf::from("/srv/locked/secret.txt")]
     ));

@@ -121,11 +121,11 @@ async fn shift_f5_and_shift_f6_copy_and_move_into_the_other_side() {
     press(&mut browser, f(3), Modifiers::CTRL);
     browser.select_path(report.clone());
     // 之前剪切的东西不受“移动到另一侧”影响。
-    browser.pending_operation = Some(crate::model::PendingOperation::Move(
-        crate::model::TransferSources {
+    browser.clipboard_batch = Some(crate::model::ClipboardBatch::new(
+        crate::model::PendingOperation::Move(crate::model::TransferSources {
             paths: vec![PathBuf::from("/elsewhere/cut.txt")],
             access: desktop_linux::FileAccess::Own,
-        },
+        }),
     ));
 
     let expected = vec![right.path().join("report.txt")];
@@ -137,7 +137,7 @@ async fn shift_f5_and_shift_f6_copy_and_move_into_the_other_side() {
         checked_transfers(browser.invoke_routed_file_content_key(move_key.clone())).await,
         Some((crate::model::TransferConflictMode::Move, expected))
     );
-    assert!(browser.pending_operation.is_some());
+    assert!(browser.clipboard_batch.is_some());
 }
 
 /// 显不显示隐藏文件、怎么排序是两侧共用的规则：在哪一侧改，两侧都按新规则重读。

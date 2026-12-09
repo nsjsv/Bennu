@@ -359,7 +359,7 @@ fn file_area_trace(browser: &FileBrowser) -> (Option<PathBuf>, usize, usize, boo
         browser.tab().selected.clone(),
         browser.tab().selected_paths.len(),
         browser.operation_queue.tasks().len(),
-        browser.pending_operation.is_some(),
+        browser.clipboard_batch.is_some(),
         browser.destructive_action_confirmation.is_some(),
     )
 }

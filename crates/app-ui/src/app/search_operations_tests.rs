@@ -12,9 +12,9 @@ use tempfile::tempdir;
 use super::FileBrowser;
 use crate::config;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, ContextMenuState, DestructiveActionConfirmation,
-    FileAreaMenuItem, FileEntryMenuEntry, FileMenuPlace, HistoryEntry, IndexedSearchOutcome,
-    ListColumnKind, PendingOperation,
+    BrowserLocation, BrowserViewMode, ClipboardBatch, ContextMenuState,
+    DestructiveActionConfirmation, FileAreaMenuItem, FileEntryMenuEntry, FileMenuPlace,
+    HistoryEntry, IndexedSearchOutcome, ListColumnKind, PendingOperation,
 };
 use crate::shortcuts::ShortcutAction;
 use file_operations::QueuedFileOperation;
@@ -99,16 +99,16 @@ fn copy_and_cut_take_the_selected_results() {
     let expected = selected_in_result_order(&fixture);
     drop(fixture.browser.copy_selected());
     assert!(matches!(
-        fixture.browser.pending_operation,
-        Some(PendingOperation::Copy(ref sources)) if sources.paths == expected
+        fixture.browser.clipboard_batch.as_ref().map(ClipboardBatch::operation),
+        Some(PendingOperation::Copy(sources)) if sources.paths == expected
     ));
 
     let mut fixture = searched_folder();
     let expected = selected_in_result_order(&fixture);
     drop(fixture.browser.move_selected());
     assert!(matches!(
-        fixture.browser.pending_operation,
-        Some(PendingOperation::Move(ref sources)) if sources.paths == expected
+        fixture.browser.clipboard_batch.as_ref().map(ClipboardBatch::operation),
+        Some(PendingOperation::Move(sources)) if sources.paths == expected
     ));
 }
 

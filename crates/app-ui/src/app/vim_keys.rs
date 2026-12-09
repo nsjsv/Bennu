@@ -182,8 +182,8 @@ mod tests {
         keys(&mut browser, "j");
         keys(&mut browser, "y");
         assert!(matches!(
-            browser.pending_operation,
-            Some(crate::model::PendingOperation::Copy(ref sources)) if sources.paths == vec![PathBuf::from("/workspace/alpha")]
+            browser.clipboard_batch.as_ref().map(crate::model::ClipboardBatch::operation),
+            Some(crate::model::PendingOperation::Copy(sources)) if sources.paths == vec![PathBuf::from("/workspace/alpha")]
         ));
         keys(&mut browser, "d");
         assert_eq!(browser.operation_queue.tasks().len(), 1);

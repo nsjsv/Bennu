@@ -3,6 +3,7 @@
 [![AUR](https://img.shields.io/aur/version/bennu-bin)](https://aur.archlinux.org/packages/bennu-bin)
 [![License](https://img.shields.io/github/license/nsjsv/Bennu)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-群聊-26A5E4?logo=telegram&logoColor=white)](https://t.me/bennu_chat)
+[![爱发电](https://img.shields.io/badge/爱发电-支持作者-946CE6)](https://afdian.com/a/bennu)
 
 [English](README.md) | 简体中文
 
@@ -217,6 +218,10 @@ Windows、macOS 和 X11 不保证可用。
 ```
 
 只用 AI 做少量解释、资料查询或辅助排查时，不需要添加该标识。
+
+## 支持项目
+
+Bennu 免费开源。如果它帮到了你，可以在[爱发电](https://afdian.com/a/bennu)支持一下。
 
 ## 许可证
 

@@ -3,6 +3,7 @@
 [![AUR](https://img.shields.io/aur/version/bennu-bin)](https://aur.archlinux.org/packages/bennu-bin)
 [![License](https://img.shields.io/github/license/nsjsv/Bennu)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-Group-26A5E4?logo=telegram&logoColor=white)](https://t.me/bennu_chat)
+[![Afdian](https://img.shields.io/badge/Afdian-Sponsor-946CE6)](https://afdian.com/a/bennu)
 
 English | [简体中文](README.zh-CN.md)
 
@@ -217,6 +218,10 @@ If the code in your PR is primarily AI-generated, or heavily modified with AI as
 ```
 
 When AI was used only for minor wording, research, or troubleshooting help, no tag is needed.
+
+## Support
+
+Bennu is free and open source. If it helps you, you can support it on [Afdian](https://afdian.com/a/bennu).
 
 ## License
 

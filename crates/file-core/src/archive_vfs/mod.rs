@@ -133,6 +133,29 @@ pub fn archive_path_identity(path: &Path) -> ArchivePathIdentity {
     }
 }
 
+/// 判断一批路径在不在压缩包里（`ArchivePathIdentity::InsideArchive`），同一个上级目录只判断一次。
+/// 在不在只看上级：上级在包里、或上级就是包本身，它就在包里。逐个判断时每个路径都要把前缀链从根
+/// stat 一遍，粘贴、拖动一万个同目录的文件就是四万次 stat，在界面线程上卡一下（2026-12-09 实测
+/// 167 ms）；按上级记住以后只 stat 一条前缀链。
+#[derive(Debug, Default)]
+pub struct ArchiveMembership {
+    parents: std::collections::HashMap<PathBuf, bool>,
+}
+
+impl ArchiveMembership {
+    pub fn is_inside(&mut self, path: &Path) -> bool {
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if let Some(&inside) = self.parents.get(parent) {
+            return inside;
+        }
+        let inside = resolve_archive_virtual_path(parent).is_some();
+        self.parents.insert(parent.to_path_buf(), inside);
+        inside
+    }
+}
+
 /// 会话恢复用：把包内/包根路径归一到最外层归档所在的真实目录。
 /// 非虚拟路径返回 `None`（无需归一）。
 pub fn real_directory_outside_archive(path: &Path) -> Option<PathBuf> {
@@ -215,6 +238,35 @@ mod tests {
             archive_path_identity(&archive),
             ArchivePathIdentity::BrowsingRoot
         );
+    }
+
+    /// 按上级记住的结论和逐个判断的一样：包本身、包里的、包里嵌套包里的、包旁边的、不存在的。
+    #[test]
+    fn membership_by_parent_agrees_with_the_identity_of_each_path() {
+        let workspace = tempfile::tempdir().unwrap();
+        let archive = workspace.path().join("docs.tar");
+        write_sample_archive(&archive);
+        std::fs::write(workspace.path().join("plain.txt"), b"x").unwrap();
+        let paths = [
+            workspace.path().to_path_buf(),
+            workspace.path().join("plain.txt"),
+            archive.clone(),
+            archive.join("photos"),
+            archive.join("photos/1.txt"),
+            archive.join("photos/inner.zip"),
+            archive.join("photos/inner.zip/a.txt"),
+            workspace.path().join("missing/deeper.txt"),
+            PathBuf::from("/"),
+        ];
+        let mut membership = ArchiveMembership::default();
+        for path in paths.iter().chain(&paths) {
+            assert_eq!(
+                membership.is_inside(path),
+                archive_path_identity(path) == ArchivePathIdentity::InsideArchive,
+                "{}",
+                path.display()
+            );
+        }
     }
 
     #[test]

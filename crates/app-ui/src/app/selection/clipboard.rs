@@ -700,9 +700,10 @@ pub(in crate::app) fn gather_sources_in_directory(
 /// 归档文件本身(BrowsingRoot)作为源就是磁盘上的文件，复制/移动的是包本体，
 /// 不是包里的内容。拖拽落地(drag.rs)复用同一拆分，不在拖拽侧复刻判定。
 pub(super) fn split_archive_member_sources(sources: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    sources.into_iter().partition(|source| {
-        file_core::archive_path_identity(source) == file_core::ArchivePathIdentity::InsideArchive
-    })
+    let mut membership = file_core::ArchiveMembership::default();
+    sources
+        .into_iter()
+        .partition(|source| membership.is_inside(source))
 }
 
 /// 粘贴移动的目标计算:与拖拽落地共用同一空操作不变量(源等于落点、

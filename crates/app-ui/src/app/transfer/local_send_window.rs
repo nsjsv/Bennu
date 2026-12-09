@@ -120,9 +120,10 @@ impl FileBrowser {
 
     /// 拖进来的路径里能发的：压缩包里的虚拟路径发不了，跳过并提示一次。
     pub(super) fn sendable_paths(&mut self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
-        let (sendable, inside_archive): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
-            file_core::archive_path_identity(path) != file_core::ArchivePathIdentity::InsideArchive
-        });
+        let mut membership = file_core::ArchiveMembership::default();
+        let (inside_archive, sendable): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| membership.is_inside(path));
         if !inside_archive.is_empty() {
             self.show_global_error(tr!(
                 "Files inside an archive cannot be sent directly. Extract them first."

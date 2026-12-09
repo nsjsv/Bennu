@@ -189,9 +189,8 @@ impl FileBrowser {
         // 包内成员是应用内虚拟路径,外部应用拿到的只是一串不存在的
         // 文件名,拖出去必然失败。不把虚拟路径交给外部:返回
         // Unavailable 让调用方回退应用内拖拽,窗口内松手仍走提取管线。
-        if paths.iter().any(|path| {
-            file_core::archive_path_identity(path) == file_core::ArchivePathIdentity::InsideArchive
-        }) {
+        let mut membership = file_core::ArchiveMembership::default();
+        if paths.iter().any(|path| membership.is_inside(path)) {
             tracing::debug!(
                 path_count = paths.len(),
                 "Wayland file drag skipped because a source is inside an archive"

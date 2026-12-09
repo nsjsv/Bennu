@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, ToSql};
 
 use crate::error::{SearchError, SearchResult};
 use crate::model::SearchFileKind;
@@ -396,63 +396,53 @@ impl SearchDatabase {
         Ok(files_changed > 0 || directories_changed > 0)
     }
 
-    pub(crate) fn delete_scope(&self, scope: &Path) -> SearchResult<()> {
+    /// `nested_roots` 是 `scope` 下面别的搜索位置：那几棵子树归它们自己管，这里不删。
+    pub(crate) fn delete_scope(&self, scope: &Path, nested_roots: &[PathBuf]) -> SearchResult<()> {
         let transaction = WriteSavepoint::begin(&self.connection)?;
-        let scope_range = recursive_storage_range(scope);
-        transaction.execute(
-            "DELETE FROM file_search_snippets
-             WHERE file_rowid IN (
-                SELECT rowid FROM files
-                WHERE path = ?1 OR (path >= ?2 AND path < ?3)
-             )",
-            params![
-                &scope_range.exact_path,
-                &scope_range.descendant_lower,
-                &scope_range.descendant_upper,
-            ],
-        )?;
-        transaction.execute(
-            "DELETE FROM file_search_fts
-             WHERE rowid IN (
-                SELECT rowid FROM files
-                WHERE path = ?1 OR (path >= ?2 AND path < ?3)
-             )",
-            params![
-                &scope_range.exact_path,
-                &scope_range.descendant_lower,
-                &scope_range.descendant_upper,
-            ],
-        )?;
-        transaction.execute(
-            "DELETE FROM file_stage_state
-             WHERE path IN (
-                SELECT path FROM files
-                WHERE path = ?1 OR (path >= ?2 AND path < ?3)
-             )",
-            params![
-                &scope_range.exact_path,
-                &scope_range.descendant_lower,
-                &scope_range.descendant_upper,
-            ],
-        )?;
-        transaction.execute(
-            "DELETE FROM files
-             WHERE path = ?1 OR (path >= ?2 AND path < ?3)",
-            params![
-                &scope_range.exact_path,
-                &scope_range.descendant_lower,
-                &scope_range.descendant_upper,
-            ],
-        )?;
-        transaction.execute(
-            "DELETE FROM directory_snapshots
-             WHERE path = ?1 OR (path >= ?2 AND path < ?3)",
-            params![
-                &scope_range.exact_path,
-                &scope_range.descendant_lower,
-                &scope_range.descendant_upper,
-            ],
-        )?;
+        let ranges = std::iter::once(scope)
+            .chain(nested_roots.iter().map(PathBuf::as_path))
+            .map(recursive_storage_range)
+            .collect::<Vec<_>>();
+        // ?1–?3 是 `scope`，之后每三个一组是一个嵌套的位置。
+        let kept = (1..ranges.len())
+            .map(|index| {
+                let first = index * 3 + 1;
+                format!(
+                    " AND NOT (path = ?{first} OR (path >= ?{} AND path < ?{}))",
+                    first + 1,
+                    first + 2
+                )
+            })
+            .collect::<String>();
+        let deleted = format!("(path = ?1 OR (path >= ?2 AND path < ?3)){kept}");
+        let parameters = ranges
+            .iter()
+            .flat_map(|range| {
+                [
+                    &range.exact_path as &dyn ToSql,
+                    &range.descendant_lower,
+                    &range.descendant_upper,
+                ]
+            })
+            .collect::<Vec<_>>();
+        for statement in [
+            format!(
+                "DELETE FROM file_search_snippets
+                 WHERE file_rowid IN (SELECT rowid FROM files WHERE {deleted})"
+            ),
+            format!(
+                "DELETE FROM file_search_fts
+                 WHERE rowid IN (SELECT rowid FROM files WHERE {deleted})"
+            ),
+            format!(
+                "DELETE FROM file_stage_state
+                 WHERE path IN (SELECT path FROM files WHERE {deleted})"
+            ),
+            format!("DELETE FROM files WHERE {deleted}"),
+            format!("DELETE FROM directory_snapshots WHERE {deleted}"),
+        ] {
+            transaction.execute(&statement, parameters.as_slice())?;
+        }
         transaction.release()?;
         Ok(())
     }

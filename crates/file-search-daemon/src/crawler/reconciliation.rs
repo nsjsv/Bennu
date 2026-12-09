@@ -683,13 +683,25 @@ impl SearchIndexer {
         directory_changed: bool,
         stats: &mut RebuildStats,
     ) -> SearchResult<()> {
-        self.writer.delete_scope(scope.to_path_buf())?;
+        self.delete_owned_scope(scope)?;
         stats.changed += 1;
         stats.database_mutations += 1;
         if directory_changed {
             stats.directory_snapshots_changed += 1;
         }
         Ok(())
+    }
+
+    /// 被跳过的目录（隐藏、.nomedia）里可以有用户另加的搜索位置：外层删这棵子树时只删自己的行。
+    fn delete_owned_scope(&self, scope: &Path) -> SearchResult<()> {
+        let nested_roots = self
+            .config
+            .roots
+            .iter()
+            .filter(|root| root.starts_with(scope) && root.as_path() != scope)
+            .cloned()
+            .collect();
+        self.writer.delete_scope(scope.to_path_buf(), nested_roots)
     }
 
     fn observe_index_path(
@@ -778,7 +790,7 @@ impl SearchIndexer {
             }
             FilesystemObservation::Missing { scope }
             | FilesystemObservation::PolicyExcluded { scope } => {
-                self.writer.delete_scope(scope)?;
+                self.delete_owned_scope(&scope)?;
                 Ok(None)
             }
             FilesystemObservation::DelegatedToNestedRoot { .. } => Ok(None),

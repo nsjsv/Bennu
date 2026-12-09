@@ -15,6 +15,8 @@ pub mod find_query;
 mod hit_entry;
 mod index_files;
 mod index_switch;
+#[cfg(test)]
+mod index_coverage_tests;
 pub use file_core::mime;
 pub mod model;
 pub mod path_encoding;

@@ -110,7 +110,7 @@ fn the_visible_file_count_follows_every_kind_of_write() {
         .unwrap();
     assert_eq!(visible_files(&database), 2);
 
-    database.delete_scope(Path::new("/p/b")).unwrap();
+    database.delete_scope(Path::new("/p/b"), &[]).unwrap();
     assert_eq!(visible_files(&database), 0);
 }
 

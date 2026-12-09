@@ -91,7 +91,7 @@ fn non_utf8_paths_with_the_same_lossy_text_keep_independent_identity() {
         vec![second_path.clone()]
     );
 
-    database.delete_scope(&first_root).unwrap();
+    database.delete_scope(&first_root, &[]).unwrap();
 
     assert!(database.entry_stage_state(&first_path).unwrap().is_none());
     assert!(database.entry_stage_state(&second_path).unwrap().is_some());
@@ -209,4 +209,37 @@ fn recursive_non_utf8_scope_uses_raw_component_boundaries() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([direct_child, nested_directory])
     );
+}
+
+/// 删一棵子树时留下里面别的搜索位置：位置本身、它下面的都留；名字只是以它开头的兄弟（排序夹在
+/// 它和它的子路径之间）照删。
+#[test]
+fn deleting_a_scope_keeps_the_rows_of_roots_nested_inside_it() {
+    let database = SearchDatabase::in_memory().unwrap();
+    let scope = PathBuf::from("/home/me/.local");
+    let nested_root = scope.join("share/app");
+    let paths = [
+        scope.join("stale.txt"),
+        scope.join("share/app-backup/note.txt"),
+        scope.join("share/app.txt"),
+        nested_root.clone(),
+        nested_root.join("note.txt"),
+        nested_root.join("deep/note.txt"),
+    ];
+    for path in &paths {
+        database
+            .upsert_file(&indexed_file(path.clone(), "needle"))
+            .unwrap();
+    }
+
+    database
+        .delete_scope(&scope, std::slice::from_ref(&nested_root))
+        .unwrap();
+
+    let kept = paths
+        .iter()
+        .filter(|path| database.entry_stage_state(path).unwrap().is_some())
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(kept, paths[3..]);
 }

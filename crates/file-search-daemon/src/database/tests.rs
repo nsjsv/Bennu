@@ -462,7 +462,7 @@ fn fulltext_replacement_and_scope_delete_keep_snippets_aligned() {
     );
 
     database
-        .delete_scope(Path::new("/tmp/replaced.txt"))
+        .delete_scope(Path::new("/tmp/replaced.txt"), &[])
         .unwrap();
     for table in ["files", "file_search_fts", "file_search_snippets"] {
         assert_eq!(
@@ -1756,7 +1756,7 @@ fn directory_snapshots_page_stably_and_local_delete_cleans_all_rows() {
     assert_eq!(second_page.len(), 1);
 
     database
-        .delete_scope(Path::new("/tmp/root/removed"))
+        .delete_scope(Path::new("/tmp/root/removed"), &[])
         .unwrap();
 
     assert!(database
@@ -1826,7 +1826,9 @@ fn policy_exclusion_deletes_a_previously_inaccessible_scope() {
     database
         .mark_scope_inaccessible(Path::new("/tmp/private"))
         .unwrap();
-    database.delete_scope(Path::new("/tmp/private")).unwrap();
+    database
+        .delete_scope(Path::new("/tmp/private"), &[])
+        .unwrap();
 
     let retained_file_rows: i64 = database
         .connection

@@ -267,6 +267,42 @@ async fn nested_root_has_one_owner_across_cold_and_warm_rebuilds() {
     assert_eq!(batch.hits[0].display_name, "owned.txt");
 }
 
+/// 用户把隐藏目录里的文件夹加成搜索位置：外层的位置跳过隐藏目录时，不能连带删掉里面那个位置的索引。
+#[tokio::test]
+async fn a_root_inside_a_skipped_directory_keeps_its_rows() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let nested_root = content.path().join(".local/share/nested-root");
+    fs::create_dir_all(&nested_root).unwrap();
+    fs::write(nested_root.join("owned.txt"), "nested needle").unwrap();
+
+    let writer = writer_in(&db_dir);
+    let config = SearchIndexConfig {
+        roots: vec![nested_root.clone(), content.path().to_path_buf()],
+        ..config_for(content.path())
+    };
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config);
+    let database_path = db_dir.path().join("search.sqlite");
+    let owned_hits = || {
+        SearchDatabase::open_read_only(&database_path)
+            .unwrap()
+            .search(&SearchQuery::global(1, "needle"), &QueryState::default())
+            .unwrap()
+            .hits
+            .len()
+    };
+
+    indexer.rebuild().await.unwrap();
+    assert_eq!(owned_hits(), 1);
+    indexer.rebuild().await.unwrap();
+    assert_eq!(owned_hits(), 1);
+    indexer
+        .rebuild_paths(vec![content.path().join(".local")])
+        .await
+        .unwrap();
+    assert_eq!(owned_hits(), 1);
+}
+
 #[tokio::test]
 async fn warm_check_reclassifies_unchanged_files_when_mime_semantics_changed() {
     let content = tempdir().unwrap();

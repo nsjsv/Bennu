@@ -80,6 +80,7 @@ enum WriteCommand {
     },
     DeleteScope {
         scope: PathBuf,
+        nested_roots: Vec<PathBuf>,
         reply: Sender<SearchResult<()>>,
     },
     ApplyPathConfigurationTransition {
@@ -310,10 +311,19 @@ impl IndexWriter {
         outcome.recv().map_err(|_| writer_gone())?
     }
 
-    pub(crate) fn delete_scope(&self, scope: PathBuf) -> SearchResult<()> {
+    /// `nested_roots` 见 `SearchDatabase::delete_scope`。
+    pub(crate) fn delete_scope(
+        &self,
+        scope: PathBuf,
+        nested_roots: Vec<PathBuf>,
+    ) -> SearchResult<()> {
         let (reply, outcome) = mpsc::channel();
         self.sender
-            .send(WriteCommand::DeleteScope { scope, reply })
+            .send(WriteCommand::DeleteScope {
+                scope,
+                nested_roots,
+                reply,
+            })
             .map_err(|_| writer_gone())?;
         outcome.recv().map_err(|_| writer_gone())?
     }
@@ -503,9 +513,13 @@ fn writer_loop(
                 });
                 let _ = reply.send(outcome);
             }
-            WriteCommand::DeleteScope { scope, reply } => {
+            WriteCommand::DeleteScope {
+                scope,
+                nested_roots,
+                reply,
+            } => {
                 let outcome = batch.write(&database, cancelled, |database| {
-                    database.delete_scope(&scope)
+                    database.delete_scope(&scope, &nested_roots)
                 });
                 let _ = reply.send(outcome);
             }

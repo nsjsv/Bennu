@@ -68,7 +68,9 @@ fn every_failed_write_reaches_its_own_caller() {
     assert!(writer
         .upsert(sample_file(&dir.path().join("first.txt"), 1))
         .is_err());
-    assert!(writer.delete_scope(dir.path().join("second.txt")).is_err());
+    assert!(writer
+        .delete_scope(dir.path().join("second.txt"), Vec::new())
+        .is_err());
 
     schema_connection
         .execute_batch("ALTER TABLE files_unavailable RENAME TO files")
@@ -215,7 +217,7 @@ fn local_delete_only_removes_its_target() {
     writer.upsert(sample_file(&kept, 1)).unwrap();
     writer.upsert(sample_file(&gone, 2)).unwrap();
 
-    writer.delete_scope(gone).unwrap();
+    writer.delete_scope(gone, Vec::new()).unwrap();
     writer.commit_pending().unwrap();
 
     assert_eq!(committed_visible_files(&writer), 1);

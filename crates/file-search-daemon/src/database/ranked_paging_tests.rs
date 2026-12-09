@@ -66,7 +66,7 @@ fn ranked_pages_stay_on_the_first_page_snapshot_while_the_index_changes() {
         .map(|index| PathBuf::from(format!("/tmp/note-{index}.txt")))
         .find(|path| !seen.contains(path))
         .unwrap();
-    database.delete_scope(&unseen).unwrap();
+    database.delete_scope(&unseen, &[]).unwrap();
 
     while let Some(next_cursor) = cursor {
         query.query_id += 1;
@@ -175,7 +175,7 @@ fn deleted_hits_at_the_end_leave_an_empty_final_page() {
     for index in 0..3 {
         let path = PathBuf::from(format!("/tmp/note-{index}.txt"));
         if path != shown {
-            database.delete_scope(Path::new(&path)).unwrap();
+            database.delete_scope(Path::new(&path), &[]).unwrap();
         }
     }
 

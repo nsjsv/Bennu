@@ -1,18 +1,14 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::EventKind;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 
 use crate::directory_metadata::DiscoveredDirectoryEntry;
 use crate::scan::{is_hidden_name, ScanOptions};
 use crate::FileError;
-
-/// 单窗口聚合后允许的最大条目变更数：超过就整目录重读（RescanRequired）。界面把一批变化合进列表时
-/// 每个新条目二分一次找位置，1024 个在 10 万项的目录里约 1 ms；再多（每秒几千个文件涌进来）重读
-/// 一次比逐个二分省。原来是 64：那时每批都整表重排，往大目录里复制一批文件就一直在重读。
-const ENTRY_CHANGE_RESCAN_THRESHOLD: usize = 1024;
 
 /// watcher 产出的一条条目级变更。新增/改名目标/内容变化的条目都在
 /// resolve 阶段完成 stat（携带完整显示元数据），应用方无需再做 IO。
@@ -61,11 +57,13 @@ pub struct DirectoryWatcher {
     events: mpsc::UnboundedReceiver<DirectoryEntryChanges>,
 }
 
-/// 变化从哪来：inotify，或者它建不起来时的目录轮询（同 KDirWatch 退回 stat）。
+mod hub;
+
+/// 变化从哪来：inotify（全进程共用一个，见 `hub`），或者它建不起来时的目录轮询（同 KDirWatch 退回 stat）。
 enum WatchSource {
-    /// 只为持有：丢掉就停止监听。
+    /// 只为持有：丢掉就不再收。
     Notify {
-        _watcher: RecommendedWatcher,
+        _registration: hub::Registration,
     },
     Polling(tokio::task::JoinHandle<()>),
 }
@@ -92,25 +90,7 @@ pub fn watch_directory(
     path: impl AsRef<Path>,
     debounce: Duration,
 ) -> Result<DirectoryWatcher, FileError> {
-    watch_directory_with(path.as_ref(), debounce, start_notify_watcher)
-}
-
-fn start_notify_watcher(
-    path: &Path,
-    raw_tx: mpsc::UnboundedSender<Vec<RawEntryChange>>,
-) -> notify::Result<RecommendedWatcher> {
-    let watched = path.to_path_buf();
-    let mut watcher =
-        notify::recommended_watcher(move |result: notify::Result<notify::Event>| match result {
-            Ok(event) => {
-                let _ = raw_tx.send(raw_entry_changes(&watched, &event));
-            }
-            Err(_) => {
-                let _ = raw_tx.send(vec![RawEntryChange::Rescan]);
-            }
-        })?;
-    watcher.watch(path, RecursiveMode::NonRecursive)?;
-    Ok(watcher)
+    watch_directory_with(path.as_ref(), debounce, hub::subscribe)
 }
 
 fn watch_directory_with(
@@ -119,14 +99,16 @@ fn watch_directory_with(
     start_notify: impl FnOnce(
         &Path,
         mpsc::UnboundedSender<Vec<RawEntryChange>>,
-    ) -> notify::Result<RecommendedWatcher>,
+    ) -> notify::Result<hub::Registration>,
 ) -> Result<DirectoryWatcher, FileError> {
     let path = path.to_path_buf();
     let (raw_tx, raw_rx) = mpsc::unbounded_channel();
     let (change_tx, change_rx) = mpsc::unbounded_channel();
 
     let source = match start_notify(&path, raw_tx.clone()) {
-        Ok(watcher) => WatchSource::Notify { _watcher: watcher },
+        Ok(registration) => WatchSource::Notify {
+            _registration: registration,
+        },
         Err(notify_error) => {
             let stamp = std::fs::symlink_metadata(&path)
                 .map(|metadata| directory_stamp(&metadata))
@@ -203,7 +185,7 @@ async fn poll_directory(
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum RawEntryChange {
     Added(PathBuf),
     Removed(PathBuf),
@@ -242,12 +224,16 @@ fn raw_entry_changes(watched: &Path, event: &notify::Event) -> Vec<RawEntryChang
             .first()
             .map(|path| vec![RawEntryChange::Added(path.clone())])
             .unwrap_or_default(),
+        // 从一个目录挪到另一个目录：对两边各是一次拿走、一次放进。
         EventKind::Modify(notify::event::ModifyKind::Name(notify::event::RenameMode::Both)) => {
-            match (paths.first(), paths.get(1)) {
+            let listed = |path: &&PathBuf| path.parent() == Some(watched);
+            match (paths.first().filter(listed), paths.get(1).filter(listed)) {
                 (Some(from), Some(to)) => {
                     vec![RawEntryChange::Renamed(from.clone(), to.clone())]
                 }
-                _ => Vec::new(),
+                (Some(from), None) => vec![RawEntryChange::Removed(from.clone())],
+                (None, Some(to)) => vec![RawEntryChange::Added(to.clone())],
+                (None, None) => Vec::new(),
             }
         }
         EventKind::Modify(_) => paths
@@ -270,13 +256,15 @@ async fn debounce_events(
             raw.extend(next);
         }
 
-        let folded = fold_raw_changes(raw);
-        let changes = if folded.len() > ENTRY_CHANGE_RESCAN_THRESHOLD
-            || folded.contains(&RawEntryChange::Rescan)
-        {
+        // 一窗变化再多也逐项报：每个变了的路径看一次磁盘，开销只和变了多少有关。整目录重读要把没变的
+        // 也全看一遍，往大目录里一直写文件时（复制一批进来）每一窗都重读，越写越慢。只有内核说事件
+        // 丢了、监听的目录本身变了、轮询发现变了，才要整个重读。
+        let changes = if raw.contains(&RawEntryChange::Rescan) {
             vec![ResolvedEntryChange::RescanRequired]
         } else {
-            resolve_raw_changes(folded).await
+            tokio::task::spawn_blocking(move || resolve_touched(touched_paths(raw)))
+                .await
+                .unwrap_or_default()
         };
 
         let _ = change_tx.send(DirectoryEntryChanges {
@@ -286,59 +274,103 @@ async fn debounce_events(
     }
 }
 
-// 仅折叠确定性的模式（创建后立刻删除）；其余依赖应用方的幂等
-// （重复删除/内容更新找不到条目时为 no-op），避免有状态折叠引入顺序 bug。
-fn fold_raw_changes(raw: Vec<RawEntryChange>) -> Vec<RawEntryChange> {
-    let mut folded: Vec<RawEntryChange> = Vec::with_capacity(raw.len());
-    for change in raw {
-        let cancels_pending_add = matches!(&change, RawEntryChange::Removed(path)
-            if matches!(folded.last(), Some(RawEntryChange::Added(added)) if added == path));
-        if cancels_pending_add {
-            folded.pop();
-            continue;
-        }
-        folded.push(change);
-    }
-    folded
+/// 一个窗口里一个路径的经过。同一个文件在一窗里常有好几件事：复制先建 `名字.part`、写、改权限、
+/// 改时间，再改成正式名（改名又拆成移走、移来、改名三条）；按路径合成一件，每个路径只看一次磁盘。
+struct Touched {
+    path: PathBuf,
+    /// 这一窗里它的第一件事是出现（新建、改名改成它）：窗口开始时它不在，最后也不在就什么都不报。
+    appeared_first: bool,
+    /// 这一窗里出现过：报新增而不是内容变了（文件夹树据此看要不要重列）。
+    arrived: bool,
+    /// 改名改成它时的原名；原名是这一窗里才出现的（临时文件改成正式名）就不算改名。
+    renamed_from: Option<PathBuf>,
 }
 
-async fn resolve_raw_changes(folded: Vec<RawEntryChange>) -> Vec<ResolvedEntryChange> {
-    let mut resolved = Vec::with_capacity(folded.len());
-    for change in folded {
+/// 按路径合并原始事件，保留每个路径第一次出现的先后。
+fn touched_paths(raw: Vec<RawEntryChange>) -> Vec<Touched> {
+    let mut touched: Vec<Touched> = Vec::new();
+    let mut positions: HashMap<PathBuf, usize> = HashMap::new();
+    let mut touch = |path: PathBuf, appearing: bool| -> usize {
+        *positions.entry(path.clone()).or_insert_with(|| {
+            touched.push(Touched {
+                path,
+                appeared_first: appearing,
+                arrived: false,
+                renamed_from: None,
+            });
+            touched.len() - 1
+        })
+    };
+    let mut arrivals = Vec::new();
+    for change in raw {
         match change {
-            RawEntryChange::Rescan => resolved.push(ResolvedEntryChange::RescanRequired),
-            RawEntryChange::Added(path) => {
-                if let Some(entry) = discovered_entry_at(&path).await {
-                    resolved.push(ResolvedEntryChange::Added(entry));
-                }
-                // stat 失败说明条目已消失；后续 Removed/RescanRequired 会纠正。
+            RawEntryChange::Added(path) => arrivals.push((touch(path, true), None)),
+            RawEntryChange::ContentChanged(path) | RawEntryChange::Removed(path) => {
+                touch(path, false);
             }
-            RawEntryChange::Removed(path) => resolved.push(ResolvedEntryChange::Removed { path }),
-            RawEntryChange::Renamed(from, to) => match discovered_entry_at(&to).await {
-                Some(entry) => resolved.push(ResolvedEntryChange::Renamed { from, to: entry }),
-                // 目标已不可见（改名后又被删）：按源删除处理，语义等价。
-                None => resolved.push(ResolvedEntryChange::Removed { path: from }),
-            },
-            RawEntryChange::ContentChanged(path) => {
-                if let Some(entry) = discovered_entry_at(&path).await {
-                    resolved.push(ResolvedEntryChange::ContentChanged(entry));
-                }
+            RawEntryChange::Renamed(from, to) => {
+                let from_position = touch(from.clone(), false);
+                arrivals.push((touch(to, true), Some((from_position, from))));
             }
+            RawEntryChange::Rescan => {}
+        }
+    }
+    for (position, renamed) in arrivals {
+        touched[position].arrived = true;
+        if let Some((from_position, from)) = renamed {
+            if !touched[from_position].appeared_first {
+                touched[position].renamed_from = Some(from);
+            }
+        }
+    }
+    touched
+}
+
+/// 每个路径看一次磁盘（stat，顺带读标签），整窗在线程池里一趟做完。还在的报新增、改名或内容变了，
+/// 不在了的报删除；这一窗里才出现又没了的（临时文件）不报。改名的原名又有了同名的新东西时不当改名，
+/// 两头各报各的。
+fn resolve_touched(touched: Vec<Touched>) -> Vec<ResolvedEntryChange> {
+    let found: Vec<Option<DiscoveredDirectoryEntry>> = touched
+        .iter()
+        .map(|touched| {
+            let entry = observed_entry_at(&touched.path)?;
+            entry.read_attributes();
+            Some(entry)
+        })
+        .collect();
+    let present: HashSet<&Path> = touched
+        .iter()
+        .zip(&found)
+        .filter(|(_, entry)| entry.is_some())
+        .map(|(touched, _)| touched.path.as_path())
+        .collect();
+    let renamed_away: HashSet<&Path> = touched
+        .iter()
+        .zip(&found)
+        .filter(|(_, entry)| entry.is_some())
+        .filter_map(|(touched, _)| touched.renamed_from.as_deref())
+        .filter(|from| !present.contains(from))
+        .collect();
+    let mut resolved = Vec::with_capacity(touched.len());
+    for (touched, entry) in touched.iter().zip(found) {
+        match entry {
+            Some(entry) => resolved.push(match &touched.renamed_from {
+                Some(from) if renamed_away.contains(from.as_path()) => {
+                    ResolvedEntryChange::Renamed {
+                        from: from.clone(),
+                        to: entry,
+                    }
+                }
+                _ if touched.arrived => ResolvedEntryChange::Added(entry),
+                _ => ResolvedEntryChange::ContentChanged(entry),
+            }),
+            None if touched.appeared_first || renamed_away.contains(touched.path.as_path()) => {}
+            None => resolved.push(ResolvedEntryChange::Removed {
+                path: touched.path.clone(),
+            }),
         }
     }
     resolved
-}
-
-async fn discovered_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
-    let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let entry = observed_entry_at(&path)?;
-        entry.read_attributes();
-        Some(entry)
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 fn observed_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
@@ -373,11 +405,23 @@ mod tests {
 
     use super::*;
 
+    /// 监视器对一个改过的路径报来的条目。
+    fn resolved_entry(path: &Path) -> DiscoveredDirectoryEntry {
+        match resolve_touched(touched_paths(vec![RawEntryChange::ContentChanged(
+            path.to_path_buf(),
+        )]))
+        .pop()
+        {
+            Some(ResolvedEntryChange::ContentChanged(entry)) => entry,
+            other => panic!("{}: {other:?}", path.display()),
+        }
+    }
+
     /// 模拟 inotify 名额用完。
     fn unavailable_notify(
         _: &Path,
         _: mpsc::UnboundedSender<Vec<RawEntryChange>>,
-    ) -> notify::Result<RecommendedWatcher> {
+    ) -> notify::Result<hub::Registration> {
         Err(notify::Error::generic("inotify watch limit reached"))
     }
 
@@ -476,8 +520,8 @@ mod tests {
         let visible = directory.path().join("notes.txt");
         std::fs::write(&hidden, b"h").unwrap();
         std::fs::write(&visible, b"v").unwrap();
-        let hidden_entry = discovered_entry_at(&hidden).await.unwrap();
-        let visible_entry = discovered_entry_at(&visible).await.unwrap();
+        let hidden_entry = resolved_entry(&hidden);
+        let visible_entry = resolved_entry(&visible);
         let excluded = ScanOptions::default();
         let included = ScanOptions {
             include_hidden: true,
@@ -516,8 +560,8 @@ mod tests {
         let other = directory.path().join(".cache");
         std::fs::create_dir(&revealed).unwrap();
         std::fs::create_dir(&other).unwrap();
-        let revealed_entry = discovered_entry_at(&revealed).await.unwrap();
-        let other_entry = discovered_entry_at(&other).await.unwrap();
+        let revealed_entry = resolved_entry(&revealed);
+        let other_entry = resolved_entry(&other);
         let options = ScanOptions {
             revealed_path: Some(revealed.join("fish")),
             ..ScanOptions::default()
@@ -588,7 +632,7 @@ mod tests {
         std::fs::write(&path, b"x").unwrap();
         xattr::set(&path, crate::tags::TAGS_ATTRIBUTE, b"work").unwrap();
 
-        let entry = discovered_entry_at(&path).await.unwrap().display_entry();
+        let entry = resolved_entry(&path).display_entry();
 
         let tags = entry.tags().expect("tags read together with stat");
         assert_eq!(

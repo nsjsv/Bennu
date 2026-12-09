@@ -84,24 +84,167 @@ async fn directory_watcher_folds_create_then_delete_to_nothing() {
     // 删除事件可以保留：应用方对不存在的条目幂等跳过。
 }
 
+/// 往目录里一下子涌进几千个文件（复制一批进来）：逐项报，每个路径一窗里只报一次，不改成整目录
+/// 重读——重读要把没变的也全看一遍，一直写的时候每一窗都重读，越写越慢。
 #[tokio::test]
-async fn directory_watcher_degrades_large_batches_to_rescan() {
+async fn a_burst_of_new_files_is_reported_entry_by_entry() {
     let dir = tempdir().unwrap();
-    // 一个防抖窗口里要放下超过门槛（1024）的变化：窗口放长些，写得慢的盘也能一窗写完。
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(800)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(400)).unwrap();
 
-    for index in 0..1100 {
+    for index in 0..3000 {
         fs::write(dir.path().join(format!("bulk-{index}")), b"x").unwrap();
     }
 
-    let change = tokio::time::timeout(std::time::Duration::from_secs(4), watcher.recv())
+    let mut reported = std::collections::HashSet::new();
+    while reported.len() < 3000 {
+        let window = tokio::time::timeout(std::time::Duration::from_secs(5), watcher.recv())
+            .await
+            .expect("every new file is reported")
+            .unwrap();
+        let mut in_window = std::collections::HashSet::new();
+        for change in window.changes {
+            let path = match change {
+                ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
+                    entry.path().to_path_buf()
+                }
+                other => panic!("only new files were written, got {other:?}"),
+            };
+            assert!(
+                in_window.insert(path.clone()),
+                "{} twice in one window",
+                path.display()
+            );
+            reported.insert(path);
+        }
+    }
+}
+
+/// 复制先写 `名字.part`、写完补权限再改成正式名：一窗里只报正式名新增这一项，临时名的新建、
+/// 写、改名都不报。
+#[tokio::test]
+async fn a_file_written_under_a_temporary_name_arrives_as_one_new_entry() {
+    let dir = tempdir().unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200)).unwrap();
+
+    let part = dir.path().join("photo.jpg.part");
+    let done = dir.path().join("photo.jpg");
+    fs::write(&part, b"data").unwrap();
+    let mut permissions = fs::metadata(&part).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&part, permissions).unwrap();
+    fs::rename(&part, &done).unwrap();
+
+    let window = tokio::time::timeout(std::time::Duration::from_secs(2), watcher.recv())
         .await
         .unwrap()
         .unwrap();
+    assert!(
+        matches!(
+            window.changes.as_slice(),
+            [ResolvedEntryChange::Added(entry)] if entry.path() == done
+        ),
+        "{:?}",
+        window.changes
+    );
+}
 
-    assert_eq!(change.changes.len(), 1);
-    assert!(matches!(
-        change.changes[0],
-        ResolvedEntryChange::RescanRequired
-    ));
+/// 一个文件一窗里被写了很多次：只报一次内容变了。
+#[tokio::test]
+async fn many_writes_to_one_file_in_a_window_are_reported_once() {
+    use std::io::Write;
+    let dir = tempdir().unwrap();
+    let log = dir.path().join("app.log");
+    fs::write(&log, b"").unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200)).unwrap();
+
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    for line in 0..50 {
+        writeln!(file, "line {line}").unwrap();
+    }
+
+    let window = tokio::time::timeout(std::time::Duration::from_secs(2), watcher.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            window.changes.as_slice(),
+            [ResolvedEntryChange::ContentChanged(entry)] if entry.path() == log
+        ),
+        "{:?}",
+        window.changes
+    );
+}
+
+/// 监听再多目录也只有一个 inotify 线程：每个目录一个线程、一个实例时，开几个窗口就把用户的 inotify
+/// 实例（默认 128 个）用完。
+#[tokio::test]
+async fn many_watched_folders_share_one_inotify_thread() {
+    let dir = tempdir().unwrap();
+    let mut watchers = Vec::new();
+    for index in 0..6 {
+        let folder = dir.path().join(format!("folder-{index}"));
+        fs::create_dir(&folder).unwrap();
+        watchers.push(watch_directory(&folder, std::time::Duration::from_millis(40)).unwrap());
+    }
+
+    let inotify_threads = fs::read_dir("/proc/self/task")
+        .unwrap()
+        .filter_map(|task| fs::read_to_string(task.unwrap().path().join("comm")).ok())
+        .filter(|name| name.starts_with("notify-rs inoti"))
+        .count();
+    assert_eq!(inotify_threads, 1);
+}
+
+/// 同一个目录两处在听：一处不听了，另一处照样收到。
+#[tokio::test]
+async fn a_folder_watched_twice_keeps_reporting_after_one_watcher_stops() {
+    let dir = tempdir().unwrap();
+    let first = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
+    let mut second = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
+    drop(first);
+
+    fs::write(dir.path().join("new.txt"), b"x").unwrap();
+
+    let change = tokio::time::timeout(std::time::Duration::from_secs(2), second.recv())
+        .await
+        .expect("the remaining watcher still hears the folder")
+        .unwrap();
+    assert!(change
+        .changes
+        .iter()
+        .any(|change| matches!(change, ResolvedEntryChange::Added(entry) if entry.path() == dir.path().join("new.txt"))));
+}
+
+/// 从一个在听的目录挪到另一个在听的目录：这边是拿走，那边是放进，不会把别的目录的条目放进来。
+#[tokio::test]
+async fn moving_between_watched_folders_removes_here_and_adds_there() {
+    let dir = tempdir().unwrap();
+    let (here, there) = (dir.path().join("here"), dir.path().join("there"));
+    fs::create_dir(&here).unwrap();
+    fs::create_dir(&there).unwrap();
+    fs::write(here.join("moved.txt"), b"x").unwrap();
+    let mut from = watch_directory(&here, std::time::Duration::from_millis(40)).unwrap();
+    let mut to = watch_directory(&there, std::time::Duration::from_millis(40)).unwrap();
+
+    fs::rename(here.join("moved.txt"), there.join("moved.txt")).unwrap();
+
+    let left = tokio::time::timeout(std::time::Duration::from_secs(2), from.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(left.changes.as_slice(), [ResolvedEntryChange::Removed { path }] if *path == here.join("moved.txt")),
+        "{:?}",
+        left.changes
+    );
+    let arrived = tokio::time::timeout(std::time::Duration::from_secs(2), to.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(arrived.changes.as_slice(), [ResolvedEntryChange::Added(entry)] if entry.path() == there.join("moved.txt")),
+        "{:?}",
+        arrived.changes
+    );
 }

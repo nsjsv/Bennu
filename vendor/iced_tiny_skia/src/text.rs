@@ -192,8 +192,6 @@ fn draw(
 ) {
     let position = position * transformation;
 
-    let mut swash = cosmic_text::SwashCache::new();
-
     for run in buffer.layout_runs() {
         for glyph in run.glyphs {
             let physical_glyph = glyph.physical(
@@ -205,7 +203,6 @@ fn draw(
                 physical_glyph.cache_key,
                 glyph.color_opt.map(from_color).unwrap_or(color),
                 font_system,
-                &mut swash,
             ) {
                 let pixmap = tiny_skia::PixmapRef::from_bytes(
                     buffer,
@@ -244,14 +241,21 @@ fn from_color(color: cosmic_text::Color) -> Color {
     Color::from_rgba8(r, g, b, a as f32 / 255.0)
 }
 
-#[derive(Debug, Clone, Default)]
+/// 光栅化过的字形，按字形和颜色记。
+#[derive(Debug)]
 struct GlyphCache {
+    /// 没有像素的字形（空格这类 0 尺寸的、swash 给不出图像的）也记成 `None`：不记的话每一帧、
+    /// 每一行里的每个空格都要重新光栅化一遍（2026-12-09 软件渲染下滚动列表，三分之一的 CPU
+    /// 花在给空格重跑字体的 hinting 程序上）。
     entries: FxHashMap<
         (cosmic_text::CacheKey, [u8; 3]),
-        (Vec<u32>, cosmic_text::Placement),
+        Option<(Vec<u32>, cosmic_text::Placement)>,
     >,
     recently_used: FxHashSet<(cosmic_text::CacheKey, [u8; 3])>,
     trim_count: usize,
+    /// swash 的光栅化状态（含每个字体、字号的 hinting 实例）一直留着：每次新建都要把字体的
+    /// hinting 程序从头跑一遍，比光栅化一个字形本身贵得多。
+    swash: cosmic_text::SwashCache,
 }
 
 impl GlyphCache {
@@ -259,7 +263,12 @@ impl GlyphCache {
     const CAPACITY_LIMIT: usize = 16 * 1024;
 
     fn new() -> Self {
-        GlyphCache::default()
+        GlyphCache {
+            entries: FxHashMap::default(),
+            recently_used: FxHashSet::default(),
+            trim_count: 0,
+            swash: cosmic_text::SwashCache::new(),
+        }
     }
 
     fn allocate(
@@ -267,77 +276,22 @@ impl GlyphCache {
         cache_key: cosmic_text::CacheKey,
         color: Color,
         font_system: &mut cosmic_text::FontSystem,
-        swash: &mut cosmic_text::SwashCache,
     ) -> Option<(&[u8], cosmic_text::Placement)> {
         let [r, g, b, _a] = color.into_rgba8();
         let key = (cache_key, [r, g, b]);
 
         if let hash_map::Entry::Vacant(entry) = self.entries.entry(key) {
-            // TODO: Outline support
-            let image = swash.get_image_uncached(font_system, cache_key)?;
-
-            let glyph_size = image.placement.width as usize
-                * image.placement.height as usize;
-
-            if glyph_size == 0 {
-                return None;
-            }
-
-            let mut buffer = vec![0u32; glyph_size];
-
-            match image.content {
-                cosmic_text::SwashContent::Mask => {
-                    let mut i = 0;
-
-                    // TODO: Blend alpha
-
-                    for _y in 0..image.placement.height {
-                        for _x in 0..image.placement.width {
-                            buffer[i] = bytemuck::cast(
-                                tiny_skia::ColorU8::from_rgba(
-                                    b,
-                                    g,
-                                    r,
-                                    image.data[i],
-                                )
-                                .premultiply(),
-                            );
-
-                            i += 1;
-                        }
-                    }
-                }
-                cosmic_text::SwashContent::Color => {
-                    let mut i = 0;
-
-                    for _y in 0..image.placement.height {
-                        for _x in 0..image.placement.width {
-                            // TODO: Blend alpha
-                            buffer[i >> 2] = bytemuck::cast(
-                                tiny_skia::ColorU8::from_rgba(
-                                    image.data[i + 2],
-                                    image.data[i + 1],
-                                    image.data[i],
-                                    image.data[i + 3],
-                                )
-                                .premultiply(),
-                            );
-
-                            i += 4;
-                        }
-                    }
-                }
-                cosmic_text::SwashContent::SubpixelMask => {
-                    // TODO
-                }
-            }
-
-            let _ = entry.insert((buffer, image.placement));
+            let _ = entry.insert(rasterize(
+                &mut self.swash,
+                font_system,
+                cache_key,
+                [r, g, b],
+            ));
         }
 
         let _ = self.recently_used.insert(key);
 
-        self.entries.get(&key).map(|(buffer, placement)| {
+        self.entries.get(&key)?.as_ref().map(|(buffer, placement)| {
             (bytemuck::cast_slice(buffer.as_slice()), *placement)
         })
     }
@@ -358,5 +312,119 @@ impl GlyphCache {
         } else {
             self.trim_count += 1;
         }
+    }
+}
+
+/// 把一个字形光栅化成预乘过的 BGRA 像素；没有像素可画时是 `None`。
+fn rasterize(
+    swash: &mut cosmic_text::SwashCache,
+    font_system: &mut cosmic_text::FontSystem,
+    cache_key: cosmic_text::CacheKey,
+    [r, g, b]: [u8; 3],
+) -> Option<(Vec<u32>, cosmic_text::Placement)> {
+    // TODO: Outline support
+    let image = swash.get_image_uncached(font_system, cache_key)?;
+
+    let glyph_size =
+        image.placement.width as usize * image.placement.height as usize;
+
+    if glyph_size == 0 {
+        return None;
+    }
+
+    let mut buffer = vec![0u32; glyph_size];
+
+    match image.content {
+        cosmic_text::SwashContent::Mask => {
+            let mut i = 0;
+
+            // TODO: Blend alpha
+
+            for _y in 0..image.placement.height {
+                for _x in 0..image.placement.width {
+                    buffer[i] = bytemuck::cast(
+                        tiny_skia::ColorU8::from_rgba(b, g, r, image.data[i])
+                            .premultiply(),
+                    );
+
+                    i += 1;
+                }
+            }
+        }
+        cosmic_text::SwashContent::Color => {
+            let mut i = 0;
+
+            for _y in 0..image.placement.height {
+                for _x in 0..image.placement.width {
+                    // TODO: Blend alpha
+                    buffer[i >> 2] = bytemuck::cast(
+                        tiny_skia::ColorU8::from_rgba(
+                            image.data[i + 2],
+                            image.data[i + 1],
+                            image.data[i],
+                            image.data[i + 3],
+                        )
+                        .premultiply(),
+                    );
+
+                    i += 4;
+                }
+            }
+        }
+        cosmic_text::SwashContent::SubpixelMask => {
+            // TODO
+        }
+    }
+
+    Some((buffer, image.placement))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 画过的每个字形都留在缓存里，连空格这种没有像素的也记着「不用画」：漏记的字形每一帧都要
+    /// 重新光栅化、重跑字体的 hinting 程序。
+    #[test]
+    fn every_drawn_glyph_is_remembered_including_ones_without_pixels() {
+        let mut fonts = font_system().write().expect("Write font system");
+        let fonts = fonts.raw();
+        let mut buffer = cosmic_text::Buffer::new(
+            fonts,
+            cosmic_text::Metrics::new(16.0, 20.0),
+        );
+        buffer.set_text(
+            fonts,
+            "a b",
+            &cosmic_text::Attrs::new()
+                .family(cosmic_text::Family::Name("Fira Sans")),
+            cosmic_text::Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(fonts, false);
+        let mut pixels = tiny_skia::Pixmap::new(64, 32).expect("Create pixmap");
+        let mut cache = GlyphCache::new();
+
+        draw(
+            fonts,
+            &mut cache,
+            &buffer,
+            Point::ORIGIN,
+            Color::BLACK,
+            &mut pixels.as_mut(),
+            None,
+            Transformation::IDENTITY,
+        );
+
+        let drawn: Vec<_> = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .map(|glyph| (glyph.physical((0.0, 0.0), 1.0).cache_key, [0, 0, 0]))
+            .collect();
+        assert_eq!(drawn.len(), 3);
+        for key in &drawn {
+            assert!(cache.entries.contains_key(key), "{key:?} was not remembered");
+        }
+        assert_eq!(cache.entries.values().filter(|entry| entry.is_none()).count(), 1);
     }
 }

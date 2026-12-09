@@ -10,6 +10,11 @@
 //!    应用处理输入时手里的位置就是准的（键盘走订阅，比控件的消息晚一轮到）；
 //! 4. 停下来了：位置一段时间没变。
 //!
+//! 只有处理事件时挪的位置才算在动（滚轮、触控板、拖滚动条、惯性都是在事件里挪的）；事件之间变了的
+//! 位置是跳过去的（应用 `scroll_to` 揭示选中项、进出文件夹换了内容、内容变短夹回范围），当作新起点，
+//! 马上报告「停下」。原来跳过去也要等停稳，每次进出文件夹缩略图、文件夹大小都晚 150 ms 才开始，
+//! 还多画一帧（2026-12-09 对比测试）。
+//!
 //! 每次报告都说明此刻在动还是停下了（`ScrollMotion`）。报告过「在动」之后一定还会报告一次「停下」：
 //! 应用按它决定什么时候开始做费时的事（缩略图），滚动中一闪而过的格子不做。
 
@@ -87,6 +92,11 @@ enum Observation {
 }
 
 impl ReportState {
+    /// 处理事件前看到的位置：和上次看到的不一样就是在事件之间跳过去的，从这儿算起，不算在动。
+    fn arrive(&mut self, offset: Vector) {
+        self.seen = Some(offset);
+    }
+
     fn observe(
         &mut self,
         id: Option<widget::Id>,
@@ -207,6 +217,9 @@ where
             state, children, ..
         } = tree;
         let content = self.content.as_widget_mut();
+        if let Some((_, position)) = read_first(content, &mut children[0], layout, renderer) {
+            state.downcast_mut::<ReportState>().arrive(position.offset);
+        }
         // 里面的消息先收在这儿：要报告时位置排在它们前面。
         let mut published = Vec::new();
         let mut inner = Shell::new(&mut published);

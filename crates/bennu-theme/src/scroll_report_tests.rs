@@ -4,6 +4,8 @@ use iced::advanced::widget::operation::scrollable::{scroll_to, AbsoluteOffset};
 use iced::keyboard::{key, Key, Location, Modifiers};
 use iced::widget::{mouse_area, scrollable, Column, Space};
 use iced::Point;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::*;
 
@@ -23,6 +25,106 @@ struct Harness {
     tree: Tree,
     node: layout::Node,
     cursor: mouse::Cursor,
+    next_move: Rc<Cell<Option<f32>>>,
+}
+
+/// 在下一次重画时才把滚动区挪到给的位置：和惯性、触控板滑行一样，是处理事件时挪的（算在动）。
+struct MovesOnRedraw {
+    content: Element<'static, Note, iced::Theme, ()>,
+    next_move: Rc<Cell<Option<f32>>>,
+}
+
+impl Widget<Note, iced::Theme, ()> for MovesOnRedraw {
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &(), limits: &layout::Limits) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &(),
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &(),
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Note>,
+        viewport: &Rectangle,
+    ) {
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+            if let Some(y) = self.next_move.take() {
+                let mut step = scroll_to::<()>(
+                    widget::Id::new("list"),
+                    AbsoluteOffset {
+                        x: None,
+                        y: Some(y),
+                    },
+                );
+                self.content.as_widget_mut().operate(
+                    &mut tree.children[0],
+                    layout,
+                    renderer,
+                    &mut step,
+                );
+            }
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut (),
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
 }
 
 impl Harness {
@@ -33,14 +135,18 @@ impl Harness {
                 .on_enter(Note::Entered(index))
                 .into()
         }));
-        let mut element = report_scroll(
-            scrollable(rows).id(widget::Id::new("list")).height(ROW),
-            quiet,
-            |position, motion| match motion {
-                ScrollMotion::Moving => Note::At(position.offset.y),
-                ScrollMotion::Resting => Note::Rest(position.offset.y),
-            },
-        );
+        let next_move = Rc::new(Cell::new(None));
+        let mover = Element::new(MovesOnRedraw {
+            content: scrollable(rows)
+                .id(widget::Id::new("list"))
+                .height(ROW)
+                .into(),
+            next_move: Rc::clone(&next_move),
+        });
+        let mut element = report_scroll(mover, quiet, |position, motion| match motion {
+            ScrollMotion::Moving => Note::At(position.offset.y),
+            ScrollMotion::Resting => Note::Rest(position.offset.y),
+        });
         let mut tree = Tree::new(&element);
         let node = element.as_widget_mut().layout(
             &mut tree,
@@ -57,7 +163,13 @@ impl Harness {
             tree,
             node,
             cursor,
+            next_move,
         }
+    }
+
+    /// 下一帧里滚到 `y`（在动）。
+    fn move_on_next_frame(&mut self, y: f32) {
+        self.next_move.set(Some(y));
     }
 
     fn send(&mut self, event: Event) -> (Vec<Note>, window::RedrawRequest) {
@@ -81,7 +193,8 @@ impl Harness {
         self.send(Event::Window(window::Event::RedrawRequested(at)))
     }
 
-    fn scroll_to(&mut self, y: f32) {
+    /// 应用在两次事件之间跳到 `y`（`scroll_to`）。
+    fn jump_to(&mut self, y: f32) {
         let mut jump = scroll_to::<()>(
             widget::Id::new("list"),
             AbsoluteOffset {
@@ -130,14 +243,14 @@ fn moving_within_the_quiet_range_is_reported_once_it_settles() {
     let mut harness = Harness::new(0.0..1_000.0, false);
     let start = Instant::now();
     harness.frame(start);
-    harness.scroll_to(40.0);
+    harness.move_on_next_frame(40.0);
     let (notes, redraw) = harness.frame(start + Duration::from_millis(16));
     assert!(notes.is_empty());
     assert_eq!(
         redraw,
         window::RedrawRequest::At(start + Duration::from_millis(16) + SETTLE)
     );
-    harness.scroll_to(80.0);
+    harness.move_on_next_frame(80.0);
     let moved = start + Duration::from_millis(32);
     assert!(harness.frame(moved).0.is_empty());
     assert!(harness.frame(moved + SETTLE / 2).0.is_empty());
@@ -150,12 +263,12 @@ fn leaving_the_quiet_range_is_reported_at_once() {
     let mut harness = Harness::new(0.0..50.0, false);
     let start = Instant::now();
     harness.frame(start);
-    harness.scroll_to(30.0);
+    harness.move_on_next_frame(30.0);
     assert!(harness
         .frame(start + Duration::from_millis(16))
         .0
         .is_empty());
-    harness.scroll_to(80.0);
+    harness.move_on_next_frame(80.0);
     assert_eq!(
         harness.frame(start + Duration::from_millis(32)).0,
         vec![Note::At(80.0)]
@@ -171,7 +284,7 @@ fn a_message_from_inside_comes_after_the_current_position() {
         harness.frame(start).0,
         vec![Note::Rest(0.0), Note::Entered(0)]
     );
-    harness.scroll_to(ROW);
+    harness.move_on_next_frame(ROW);
     assert_eq!(
         harness.frame(start + Duration::from_millis(16)).0,
         vec![Note::At(ROW), Note::Entered(1)]
@@ -184,7 +297,7 @@ fn a_key_press_brings_the_position_up_to_date() {
     let mut harness = Harness::new(0.0..1_000.0, false);
     let start = Instant::now();
     harness.frame(start);
-    harness.scroll_to(30.0);
+    harness.move_on_next_frame(30.0);
     assert!(harness
         .frame(start + Duration::from_millis(16))
         .0
@@ -199,7 +312,7 @@ fn an_empty_quiet_range_reports_every_change() {
     let start = Instant::now();
     harness.frame(start);
     for (frame, y) in [(1, 3.0), (2, 7.0), (3, 12.0)] {
-        harness.scroll_to(y);
+        harness.move_on_next_frame(y);
         assert_eq!(
             harness.frame(start + Duration::from_millis(16 * frame)).0,
             vec![Note::At(y)]
@@ -213,16 +326,32 @@ fn a_moving_report_is_always_followed_by_a_resting_one() {
     let mut harness = Harness::new(0.0..50.0, false);
     let start = Instant::now();
     harness.frame(start);
-    harness.scroll_to(80.0);
+    harness.move_on_next_frame(80.0);
     let moved = start + Duration::from_millis(16);
     assert_eq!(
         harness.frame(moved),
-        (vec![Note::At(80.0)], window::RedrawRequest::At(moved + SETTLE))
+        (
+            vec![Note::At(80.0)],
+            window::RedrawRequest::At(moved + SETTLE)
+        )
     );
     assert!(harness.frame(moved + SETTLE / 2).0.is_empty());
     assert_eq!(harness.frame(moved + SETTLE).0, vec![Note::Rest(80.0)]);
     assert_eq!(
         harness.frame(moved + SETTLE * 2),
         (Vec::new(), window::RedrawRequest::Wait)
+    );
+}
+
+/// 应用在两次事件之间跳过去的（揭示选中项、进出文件夹）不是在滚：马上报告停下，不等。
+#[test]
+fn a_jump_between_events_is_reported_as_resting_at_once() {
+    let mut harness = Harness::new(0.0..1_000.0, false);
+    let start = Instant::now();
+    harness.frame(start);
+    harness.jump_to(500.0);
+    assert_eq!(
+        harness.frame(start + Duration::from_millis(16)),
+        (vec![Note::Rest(500.0)], window::RedrawRequest::Wait)
     );
 }

@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -254,6 +254,17 @@ impl SearchSocketService for SearchServiceRuntime {
         if let Some(core) = query_core {
             core.observe_changed_paths(paths);
         }
+    }
+
+    fn indexes_directory(&self, directory: &Path) -> bool {
+        let query_core = self
+            .state
+            .lock()
+            .expect("search service state mutex poisoned")
+            .query_core
+            .clone();
+        // 索引还没打开时，查询本身会报不可用、客户端照样去遍历；这里不抢着回答。
+        query_core.is_none_or(|core| core.indexes_directory(directory))
     }
 
     fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {

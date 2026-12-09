@@ -116,3 +116,21 @@ fn phrases_are_quoted_for_fts() {
     assert_eq!(fts_phrase("a b"), "\"a b\"");
     assert_eq!(fts_phrase("a\"b"), "\"a\"\"b\"");
 }
+
+/// 纯 ASCII 的快路和完整的 Unicode 规范化结果一样：每个 ASCII 字符、常见文件名都对得上。
+#[test]
+fn ascii_names_normalize_the_same_as_through_unicode_normalization() {
+    let every_character: String = (0u8..=0x7f).map(char::from).collect();
+    for text in [
+        every_character.as_str(),
+        "Report-2024_FINAL (Copy).PDF",
+        "needle",
+        "",
+    ] {
+        assert_eq!(
+            normalize_search_text(text),
+            normalize_unicode_text(text),
+            "{text:?}"
+        );
+    }
+}

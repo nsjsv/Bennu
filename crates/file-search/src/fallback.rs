@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use tokio_util::sync::CancellationToken;
 
 use crate::config::SearchExcludeRules;
@@ -13,24 +15,17 @@ use crate::model::{
 };
 use crate::text_matching::{normalize_search_text, SearchTerms};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DirectoryFallbackLimits {
-    pub max_inspected_entries: usize,
-}
+/// 攒着的命中最多等这么久就交出去：命中稀疏时不等攒满一批，扫一棵大树时结果边扫边出。
+const BATCH_WAIT: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DirectoryFallbackCompletion {
-    TraversalComplete { inspected_entries: usize },
-    EntryBudgetReached { inspected_entries: usize },
-}
-
+/// 当场遍历目录树找名字对得上的条目，按批交出去，整棵扫完才停（或被取消）：和用户在别的文件管理器里
+/// 递归搜一样，结果是全的。命中总数由调用方的结果窗口兜住，内存不随树的大小涨。
 pub fn search_directory_fallback(
     query: &SearchQuery,
     rules: &SearchExcludeRules,
-    limits: DirectoryFallbackLimits,
     cancellation: &CancellationToken,
     mut emit_batch: impl FnMut(Vec<SearchHit>),
-) -> SearchResult<DirectoryFallbackCompletion> {
+) -> SearchResult<()> {
     let SearchScope::Directory(root) = &query.scope else {
         return Err(SearchError::InvalidQuery(
             "directory fallback requires a directory scope".to_owned(),
@@ -106,34 +101,29 @@ pub fn search_directory_fallback(
     let filters = query.filters.resolve(&types);
     let batch_size = query.limit.clamp(1, 200);
     let mut batch = Vec::with_capacity(batch_size);
-    let mut inspected_entries = 0;
+    let mut emitted_at = Instant::now();
+    let name_matches = |name: &str| match &name_regex {
+        // 正则自行处理大小写折叠，匹配原名。
+        Some(name_regex) => name_regex.is_match(name),
+        None => terms.all_in_name(&normalize_search_text(name)),
+    };
 
     loop {
         ensure_not_cancelled(cancellation)?;
-        if inspected_entries == limits.max_inspected_entries {
-            if !batch.is_empty() {
-                emit_batch(batch);
-                ensure_not_cancelled(cancellation)?;
-            }
-            return Ok(DirectoryFallbackCompletion::EntryBudgetReached { inspected_entries });
-        }
-        let Some(event) = walker.next_event()? else {
+        // 名字对不上的文件不看磁盘；目录照样交出来，往下走，名字在下面比。
+        let Some(event) =
+            walker.next_event_keeping(|name| name_matches(&name.to_string_lossy()))?
+        else {
             break;
         };
         let TraversalEvent::Entry(entry) = event else {
             continue;
         };
-        inspected_entries += 1;
         let name = display_name(entry.path());
-        let search_name = normalize_search_text(&name);
-        let name_matches = match &name_regex {
-            // 正则自行处理大小写折叠，匹配原名。
-            Some(name_regex) => name_regex.is_match(&name),
-            None => terms.all_in_name(&search_name),
-        };
-        if !name_matches {
+        if !name_matches(&name) {
             continue;
         }
+        let search_name = normalize_search_text(&name);
 
         let metadata = entry.metadata();
         let modified_ms = file_time_ms(metadata.modified().ok());
@@ -183,12 +173,13 @@ pub fn search_directory_fallback(
             tags,
         });
 
-        if batch.len() == batch_size {
+        if batch.len() == batch_size || emitted_at.elapsed() >= BATCH_WAIT {
             ensure_not_cancelled(cancellation)?;
             emit_batch(std::mem::replace(
                 &mut batch,
                 Vec::with_capacity(batch_size),
             ));
+            emitted_at = Instant::now();
             ensure_not_cancelled(cancellation)?;
         }
     }
@@ -198,7 +189,7 @@ pub fn search_directory_fallback(
         emit_batch(batch);
         ensure_not_cancelled(cancellation)?;
     }
-    Ok(DirectoryFallbackCompletion::TraversalComplete { inspected_entries })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -217,13 +208,7 @@ mod tests {
         SearchMatchMode, SearchQuery, SearchScope, SearchTextScope, SizeRange, TimeRange,
     };
 
-    use super::{search_directory_fallback, DirectoryFallbackCompletion, DirectoryFallbackLimits};
-
-    fn complete_traversal_limits() -> DirectoryFallbackLimits {
-        DirectoryFallbackLimits {
-            max_inspected_entries: usize::MAX,
-        }
-    }
+    use super::search_directory_fallback;
 
     fn directory_query(root: PathBuf, terms: &str) -> SearchQuery {
         SearchQuery {
@@ -265,7 +250,6 @@ mod tests {
             search_directory_fallback(
                 query,
                 &SearchExcludeRules::new(Vec::new()),
-                complete_traversal_limits(),
                 &CancellationToken::new(),
                 |batch| hits.extend(batch),
             )
@@ -314,7 +298,6 @@ mod tests {
         search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| batches.push(batch),
         )
@@ -345,7 +328,6 @@ mod tests {
         search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| batches.push(batch),
         )
@@ -373,7 +355,6 @@ mod tests {
         search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| batch_lengths.push(batch.len()),
         )
@@ -394,7 +375,6 @@ mod tests {
         search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| batches.push(batch),
         )
@@ -416,7 +396,6 @@ mod tests {
         let error = search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |_| {},
         )
@@ -435,19 +414,14 @@ mod tests {
         query.limit = 100;
         let mut batch_lengths = Vec::new();
 
-        let completion = search_directory_fallback(
+        search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| batch_lengths.push(batch.len()),
         )
         .unwrap();
 
-        assert!(matches!(
-            completion,
-            DirectoryFallbackCompletion::TraversalComplete { .. }
-        ));
         assert_eq!(batch_lengths, vec![100, 100, 50]);
     }
 
@@ -482,7 +456,6 @@ mod tests {
         search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| hits.extend(batch),
         )
@@ -538,7 +511,6 @@ mod tests {
             search_directory_fallback(
                 &query,
                 &SearchExcludeRules::new(Vec::new()),
-                complete_traversal_limits(),
                 &CancellationToken::new(),
                 |batch| hits.extend(batch),
             )
@@ -569,7 +541,6 @@ mod tests {
             search_directory_fallback(
                 &query,
                 &SearchExcludeRules::new(Vec::new()),
-                complete_traversal_limits(),
                 &CancellationToken::new(),
                 |batch| batches.push(batch),
             )
@@ -619,7 +590,6 @@ mod tests {
         search_directory_fallback(
             query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |batch| names.extend(batch.into_iter().map(|hit| hit.display_name)),
         )
@@ -668,55 +638,6 @@ mod tests {
     }
 
     #[test]
-    fn entry_budget_keeps_found_hits_and_has_a_distinct_completion() {
-        let content = tempdir().unwrap();
-        for index in 0..3 {
-            fs::write(content.path().join(format!("entry-{index}.txt")), "entry").unwrap();
-        }
-        let query = directory_query(content.path().to_path_buf(), "");
-        let rules = SearchExcludeRules::new(Vec::new());
-        let mut hits = Vec::new();
-
-        let completion = search_directory_fallback(
-            &query,
-            &rules,
-            DirectoryFallbackLimits {
-                max_inspected_entries: 2,
-            },
-            &CancellationToken::new(),
-            |batch| hits.extend(batch),
-        )
-        .unwrap();
-
-        assert_eq!(hits.len(), 2);
-        assert_eq!(
-            completion,
-            DirectoryFallbackCompletion::EntryBudgetReached {
-                inspected_entries: 2,
-            }
-        );
-
-        let mut complete_hits = Vec::new();
-        let complete = search_directory_fallback(
-            &query,
-            &rules,
-            DirectoryFallbackLimits {
-                max_inspected_entries: 4,
-            },
-            &CancellationToken::new(),
-            |batch| complete_hits.extend(batch),
-        )
-        .unwrap();
-        assert_eq!(complete_hits.len(), 3);
-        assert_eq!(
-            complete,
-            DirectoryFallbackCompletion::TraversalComplete {
-                inspected_entries: 3,
-            }
-        );
-    }
-
-    #[test]
     fn cancellation_before_and_after_the_first_batch_stops_traversal() {
         let content = tempdir().unwrap();
         for index in 0..4 {
@@ -729,29 +650,17 @@ mod tests {
         let pre_cancelled = CancellationToken::new();
         pre_cancelled.cancel();
         assert!(matches!(
-            search_directory_fallback(
-                &query,
-                &rules,
-                complete_traversal_limits(),
-                &pre_cancelled,
-                |_| {}
-            ),
+            search_directory_fallback(&query, &rules, &pre_cancelled, |_| {}),
             Err(SearchError::Cancelled)
         ));
 
         let cancellation = CancellationToken::new();
         let cancellation_from_batch = cancellation.clone();
         let mut batches = 0;
-        let error = search_directory_fallback(
-            &query,
-            &rules,
-            complete_traversal_limits(),
-            &cancellation,
-            |_| {
-                batches += 1;
-                cancellation_from_batch.cancel();
-            },
-        )
+        let error = search_directory_fallback(&query, &rules, &cancellation, |_| {
+            batches += 1;
+            cancellation_from_batch.cancel();
+        })
         .unwrap_err();
 
         assert!(matches!(error, SearchError::Cancelled));
@@ -766,7 +675,6 @@ mod tests {
             search_directory_fallback(
                 &SearchQuery::global(1, "name"),
                 &rules,
-                complete_traversal_limits(),
                 &cancellation,
                 |_| {}
             ),
@@ -777,13 +685,7 @@ mod tests {
         let mut query = directory_query(content.path().to_path_buf(), "name");
         query.cursor = Some(SearchCursor::Offset { offset: 1 });
         assert!(matches!(
-            search_directory_fallback(
-                &query,
-                &rules,
-                complete_traversal_limits(),
-                &cancellation,
-                |_| {}
-            ),
+            search_directory_fallback(&query, &rules, &cancellation, |_| {}),
             Err(SearchError::InvalidQuery(_))
         ));
     }
@@ -797,7 +699,6 @@ mod tests {
         let error = search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
-            complete_traversal_limits(),
             &CancellationToken::new(),
             |_| {},
         )

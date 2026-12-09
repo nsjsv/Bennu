@@ -14,6 +14,15 @@ pub const NAME_INDEX_GRAM_CHARACTERS: usize = 3;
 /// 全角字母与半角一致、"ß" 与 "ss" 一致、"Ärger" 与 "arger" 一致；最后重新组合，
 /// 韩文音节与日文浊音仍是一个字。结果幂等。
 pub fn normalize_search_text(text: &str) -> String {
+    // 纯 ASCII 规范化前后一样、变音符号也没有，只差大小写：不走下面几趟 Unicode 规范化和分配。
+    // 当场扫描一棵树时每个文件名都过这里。
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    normalize_unicode_text(text)
+}
+
+fn normalize_unicode_text(text: &str) -> String {
     let decomposed = DecomposingNormalizerBorrowed::new_nfkd().normalize(text);
     let folded = UniCase::new(decomposed.as_ref()).to_folded_case();
     let unaccented = folded

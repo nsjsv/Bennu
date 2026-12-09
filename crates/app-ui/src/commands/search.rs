@@ -1,6 +1,6 @@
 use file_search::{
     default_socket_path, search_directory_fallback, search_via_socket_with_cancellation,
-    DirectoryFallbackLimits, SearchError, SearchExcludeRules, SearchProviderFailure, SearchQuery,
+    SearchError, SearchExcludeRules, SearchProviderFailure, SearchQuery,
 };
 use iced::futures::SinkExt;
 use iced::Task;
@@ -12,7 +12,6 @@ use crate::model::{
 
 const DIRECTORY_FALLBACK_STREAM_CAPACITY: usize = 8;
 const DIRECTORY_FALLBACK_WORKER_CAPACITY: usize = 4;
-pub(crate) const DIRECTORY_FALLBACK_ENTRY_BUDGET: usize = 50_000;
 
 pub(crate) fn search_command(
     request: IndexedSearchRequest,
@@ -63,19 +62,11 @@ pub(crate) fn directory_fallback_search_command(
                 tokio::sync::mpsc::channel(DIRECTORY_FALLBACK_WORKER_CAPACITY);
             let worker_cancellation = cancellation.clone();
             let fallback_worker = tokio::task::spawn_blocking(move || {
-                search_directory_fallback(
-                    &query,
-                    &rules,
-                    DirectoryFallbackLimits {
-                        max_inspected_entries: DIRECTORY_FALLBACK_ENTRY_BUDGET,
-                    },
-                    &worker_cancellation,
-                    |hits| {
-                        if batch_sender.blocking_send(hits).is_err() {
-                            worker_cancellation.cancel();
-                        }
-                    },
-                )
+                search_directory_fallback(&query, &rules, &worker_cancellation, |hits| {
+                    if batch_sender.blocking_send(hits).is_err() {
+                        worker_cancellation.cancel();
+                    }
+                })
             });
 
             while let Some(hits) = batch_receiver.recv().await {
@@ -92,7 +83,7 @@ pub(crate) fn directory_fallback_search_command(
             drop(batch_receiver);
 
             let completion = match fallback_worker.await {
-                Ok(Ok(completion)) => DirectoryFallbackOutcome::Completed(completion),
+                Ok(Ok(())) => DirectoryFallbackOutcome::Completed,
                 Ok(Err(SearchError::Cancelled)) => DirectoryFallbackOutcome::Cancelled,
                 Ok(Err(error)) => DirectoryFallbackOutcome::Failed(error.to_string()),
                 Err(error) => DirectoryFallbackOutcome::Failed(format!(
@@ -137,6 +128,7 @@ fn indexed_outcome_from_error(error: SearchError) -> IndexedSearchOutcome {
             }
             SearchProviderFailure::Fatal { message } => IndexedSearchOutcome::Fatal(message),
             SearchProviderFailure::SnapshotExpired => IndexedSearchOutcome::SnapshotExpired,
+            SearchProviderFailure::ScopeNotIndexed => IndexedSearchOutcome::ScopeNotIndexed,
         },
         SearchError::InvalidQuery(message) => IndexedSearchOutcome::InvalidQuery(message),
         error => IndexedSearchOutcome::Fatal(error.to_string()),

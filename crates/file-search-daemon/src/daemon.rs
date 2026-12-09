@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -139,6 +139,16 @@ impl SearchDaemonCore {
 
     pub fn open_query_reader(&self) -> SearchResult<SearchDatabase> {
         SearchDatabase::open_read_only(&self.state.database_path)
+    }
+
+    /// 按爬虫正在用的那份配置答：根、排除、没挂上的根都在里面，和索引里实际有什么一致。
+    pub fn indexes_directory(&self, directory: &Path) -> bool {
+        self.state
+            .path_configuration
+            .lock()
+            .expect("search path configuration mutex poisoned")
+            .effective_config
+            .indexes_directory(directory)
     }
 
     pub(crate) fn known_tags(&self) -> tokio::sync::watch::Receiver<KnownTags> {

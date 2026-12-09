@@ -437,10 +437,14 @@ pub enum SearchProviderFailure {
     /// 定格的结果顺序已被释放（或服务重启过），这次搜索要从头重新查。
     #[error("search result snapshot expired")]
     SnapshotExpired,
+    /// 目录范围不在索引里（索引根外、被排除、所在的根没挂上）：索引对它一无所知，查了也只会是空的，
+    /// 调用方应当改去当场遍历这个目录。和 `Unavailable` 分开：服务本身好好的，不是故障。
+    #[error("search scope is outside the indexed locations")]
+    ScopeNotIndexed,
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {

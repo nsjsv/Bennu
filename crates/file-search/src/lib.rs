@@ -29,9 +29,7 @@ pub use config::{
     SearchPathPreferences, VersionedSearchPathPreferences,
 };
 pub use error::{SearchError, SearchResult};
-pub use fallback::{
-    search_directory_fallback, DirectoryFallbackCompletion, DirectoryFallbackLimits,
-};
+pub use fallback::search_directory_fallback;
 pub use index_files::{
     existing_search_index_files, remove_search_index, search_index_database_in, search_index_files,
 };

@@ -170,6 +170,8 @@ pub(crate) enum IndexedSearchOutcome {
     Cancelled,
     TransportUnavailable(String),
     ProviderUnavailable(String),
+    /// 目录范围不在索引里：服务没坏，这个目录要当场遍历。
+    ScopeNotIndexed,
     InvalidQuery(String),
     Fatal(String),
     /// 服务里定格的排序结果已释放或服务重启过，这次搜索只能从头再来。
@@ -178,7 +180,7 @@ pub(crate) enum IndexedSearchOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DirectoryFallbackOutcome {
-    Completed(file_search::DirectoryFallbackCompletion),
+    Completed,
     Cancelled,
     Failed(String),
 }
@@ -193,7 +195,6 @@ pub(crate) enum SearchProvider {
 pub(crate) enum SearchResultCompletion {
     Complete,
     MoreAvailable,
-    Partial { inspected_entries: usize },
 }
 
 /// 一次查询的身份：哪个标签的哪次搜索（会话号）、第几次发起（代号）。异步回信凭它找回
@@ -719,16 +720,9 @@ impl SearchWorkspaceState {
         self.run.cancellation = None;
         self.window.is_loading = false;
         match outcome {
-            DirectoryFallbackOutcome::Completed(completion) => {
+            DirectoryFallbackOutcome::Completed => {
                 self.window.failure = None;
-                self.window.completion = Some(match completion {
-                    file_search::DirectoryFallbackCompletion::TraversalComplete { .. } => {
-                        SearchResultCompletion::Complete
-                    }
-                    file_search::DirectoryFallbackCompletion::EntryBudgetReached {
-                        inspected_entries,
-                    } => SearchResultCompletion::Partial { inspected_entries },
-                });
+                self.window.completion = Some(SearchResultCompletion::Complete);
             }
             DirectoryFallbackOutcome::Cancelled => {
                 self.window.failure = None;

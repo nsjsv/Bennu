@@ -342,3 +342,30 @@ fn opening_search_from_home_exposes_home_and_global_scopes() {
         SearchScope::Directory(ref root) if root == &home
     ));
 }
+
+/// 服务好好的、只是起点不在索引里：和服务不可用一样当场遍历，但不显示失败。
+#[test]
+fn folder_outside_the_index_is_scanned_instead_of_showing_no_results() {
+    let mut browser = browser_for_search_tests(PathBuf::from("/mnt/disk"));
+    stabilize_search_input(&mut browser, "report");
+    let request = pending_indexed_request(&browser);
+
+    drop(browser.accept_search_results(request, IndexedSearchOutcome::ScopeNotIndexed));
+    assert!(browser.active_search().unwrap().window.failure.is_none());
+    start_default_directory_fallback(&mut browser, request.run, "This folder is not indexed");
+    drop(browser.accept_directory_search_batch(
+        request.run,
+        vec![search_hit(
+            PathBuf::from("/mnt/disk/report.txt"),
+            SearchFileKind::File,
+        )],
+    ));
+
+    let workspace = browser.active_search().unwrap();
+    assert_eq!(
+        workspace.run.provider,
+        Some(SearchProvider::DirectoryFallback)
+    );
+    assert!(workspace.window.failure.is_none());
+    assert_eq!(browser.tab().entries.len(), 1);
+}

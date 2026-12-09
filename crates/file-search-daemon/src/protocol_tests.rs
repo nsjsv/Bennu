@@ -12,8 +12,9 @@ use crate::error::SearchError;
 use crate::extractor::ExtractionStatus;
 use crate::model::{
     IndexHealth, IndexPhase, IndexStatus, IndexedQueryAvailability, MimePattern,
-    SearchEntryTypeRule, SearchFileKind, SearchProviderFailure, SearchQuery, SearchServiceEvent,
-    SearchServicePhase, SearchServiceRequest, SearchServiceStatus, PROTOCOL_VERSION,
+    SearchEntryTypeRule, SearchFileKind, SearchProviderFailure, SearchQuery, SearchScope,
+    SearchServiceEvent, SearchServicePhase, SearchServiceRequest, SearchServiceStatus,
+    PROTOCOL_VERSION,
 };
 
 use super::{
@@ -608,6 +609,66 @@ async fn search_client_preserves_query_id_and_unavailable_failure() {
             failure: SearchProviderFailure::Unavailable { .. }
         }
     ));
+    server.abort();
+    let _ = server.await;
+}
+
+/// 只索引 /indexed 的服务；记下有没有去开库。
+struct ScopedSearchService {
+    opened_reader: Mutex<bool>,
+}
+
+impl SearchSocketService for ScopedSearchService {
+    fn status(&self) -> SearchServiceStatus {
+        SearchServiceStatus {
+            phase: SearchServicePhase::Ready,
+            query_availability: IndexedQueryAvailability::Available,
+            index_status: Some(complete_index_status(0)),
+        }
+    }
+
+    fn indexes_directory(&self, directory: &std::path::Path) -> bool {
+        directory.starts_with("/indexed")
+    }
+
+    fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {
+        *self.opened_reader.lock().unwrap() = true;
+        SearchDatabase::in_memory().map_err(|error| SearchProviderFailure::Fatal {
+            message: error.to_string(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn directory_outside_the_index_is_answered_as_not_indexed_without_reading_the_index() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let socket_path = temp_dir.path().join("search.sock");
+    let service = Arc::new(ScopedSearchService {
+        opened_reader: Mutex::new(false),
+    });
+    let server = tokio::spawn(serve_bound_search_socket(
+        BoundSearchSocket::bind(socket_path.clone()).unwrap(),
+        Arc::clone(&service) as Arc<dyn SearchSocketService>,
+        missing_recently_used_file(),
+        || async { Ok(()) },
+    ));
+    let mut outside = SearchQuery::global(31, "needle");
+    outside.scope = SearchScope::Directory("/mnt/disk".into());
+
+    let error = search_via_socket(&socket_path, outside).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        SearchError::SearchFailed {
+            query_id: 31,
+            failure: SearchProviderFailure::ScopeNotIndexed
+        }
+    ));
+    assert!(!*service.opened_reader.lock().unwrap());
+    let mut inside = SearchQuery::global(32, "needle");
+    inside.scope = SearchScope::Directory("/indexed/work".into());
+    search_via_socket(&socket_path, inside).await.unwrap();
+    assert!(*service.opened_reader.lock().unwrap());
     server.abort();
     let _ = server.await;
 }

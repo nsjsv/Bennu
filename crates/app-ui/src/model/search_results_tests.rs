@@ -184,7 +184,7 @@ fn later_pages_append_once_in_service_order() {
 }
 
 #[test]
-fn fallback_keeps_partial_results_when_the_scan_budget_runs_out() {
+fn fallback_keeps_every_hit_beyond_the_window_when_the_scan_completes() {
     let mut tab = search_tab();
     let _ = tab.begin_search_query(query(1, "rare")).unwrap();
     tab.location
@@ -193,21 +193,12 @@ fn fallback_keeps_partial_results_when_the_scan_budget_runs_out() {
         .begin_directory_fallback();
     let run = search(&tab).run_id();
     tab.accept_fallback_hits(run, (0..=SEARCH_RESULT_WINDOW).map(hit).collect());
-    tab.finish_fallback_search(
-        run,
-        DirectoryFallbackOutcome::Completed(
-            file_search::DirectoryFallbackCompletion::EntryBudgetReached {
-                inspected_entries: 50_000,
-            },
-        ),
-    );
+    tab.finish_fallback_search(run, DirectoryFallbackOutcome::Completed);
 
     assert_eq!(tab.entries.len(), SEARCH_RESULT_WINDOW + 1);
     assert_eq!(
         search(&tab).window.completion,
-        Some(SearchResultCompletion::Partial {
-            inspected_entries: 50_000,
-        })
+        Some(SearchResultCompletion::Complete)
     );
 }
 

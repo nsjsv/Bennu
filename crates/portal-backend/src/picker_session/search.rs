@@ -11,9 +11,8 @@ use file_search::find_query::read_find_query;
 use file_search::text_highlight::{content_match_ranges, name_match_ranges};
 use file_search::text_matching::SearchTerms;
 use file_search::{
-    search_directory_fallback, DirectoryFallbackLimits, SearchError, SearchExcludeRules,
-    SearchFilters, SearchHit, SearchMatchMode, SearchOrder, SearchProviderFailure, SearchQuery,
-    SearchScope, SearchTextScope,
+    search_directory_fallback, SearchError, SearchExcludeRules, SearchFilters, SearchHit,
+    SearchMatchMode, SearchOrder, SearchProviderFailure, SearchQuery, SearchScope, SearchTextScope,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -24,8 +23,6 @@ use super::{ListSort, PickerLocation, PickerSession, SessionEffect};
 /// 一次最多列这么多：索引服务一次查询给的上限，多要它整个拒绝。选择窗不翻页，要找的东西多半在前面
 /// （按相关度排）。
 const SEARCH_RESULT_LIMIT: usize = file_search::model::MAX_QUERY_RESULTS;
-/// 没有索引服务时目录遍历最多看这么多条目（与主程序同值）。
-const DIRECTORY_FALLBACK_ENTRY_BUDGET: usize = 50_000;
 
 /// 搜索框和搜索结果的状态。
 #[derive(Debug, Default)]
@@ -261,13 +258,15 @@ fn search_query(spec: SearchSpec) -> Result<Option<SearchQuery>, String> {
     }))
 }
 
-/// 索引服务用不了（换目录遍历），还是这次搜索本身不成（关键词不对、被取消）。
+/// 索引答不了（服务用不了、目录不在索引里：换目录遍历），还是这次搜索本身不成（关键词不对、被取消）。
 fn index_unavailable(error: &SearchError) -> bool {
     match error {
         SearchError::Cancelled | SearchError::InvalidQuery(_) => false,
         SearchError::SearchFailed { failure, .. } => matches!(
             failure,
-            SearchProviderFailure::Unavailable { .. } | SearchProviderFailure::SnapshotExpired
+            SearchProviderFailure::Unavailable { .. }
+                | SearchProviderFailure::SnapshotExpired
+                | SearchProviderFailure::ScopeNotIndexed
         ),
         _ => true,
     }
@@ -290,20 +289,12 @@ async fn directory_walk(
                 })
                 .unwrap_or_else(|| SearchExcludeRules::new(Vec::new()));
         let mut hits = Vec::new();
-        search_directory_fallback(
-            &query,
-            &rules,
-            DirectoryFallbackLimits {
-                max_inspected_entries: DIRECTORY_FALLBACK_ENTRY_BUDGET,
-            },
-            &walk,
-            |batch| {
-                hits.extend(batch);
-                if hits.len() >= SEARCH_RESULT_LIMIT {
-                    walk.cancel();
-                }
-            },
-        )
+        search_directory_fallback(&query, &rules, &walk, |batch| {
+            hits.extend(batch);
+            if hits.len() >= SEARCH_RESULT_LIMIT {
+                walk.cancel();
+            }
+        })
         .map(|_| hits.clone())
         .or_else(|error| match error {
             // 够数了自己停的：已经找到的照样交出去。
@@ -349,6 +340,26 @@ mod tests {
             None
         );
         assert!(search_query(SearchSpec::SmartFolder("时间:明年 会议".to_owned())).is_err());
+    }
+
+    /// 服务连不上、报不可用、或说这个目录不在索引里，都改去遍历目录；关键词不对、被取消不换。
+    #[test]
+    fn folders_the_index_cannot_answer_are_walked_instead() {
+        let failed = |failure| SearchError::SearchFailed {
+            query_id: 1,
+            failure,
+        };
+        let unavailable = SearchProviderFailure::Unavailable {
+            message: "index is starting".to_owned(),
+        };
+        let invalid = SearchProviderFailure::InvalidQuery {
+            message: "bad".to_owned(),
+        };
+        let not_indexed = SearchProviderFailure::ScopeNotIndexed;
+        assert!(index_unavailable(&failed(not_indexed)));
+        assert!(index_unavailable(&failed(unavailable)));
+        assert!(!index_unavailable(&failed(invalid)));
+        assert!(!index_unavailable(&SearchError::Cancelled));
     }
 
     /// 名字里、摘要里搜到的字都标出来（与主程序同一套规则）；空摘要当没有。

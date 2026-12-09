@@ -607,7 +607,7 @@ fn unavailable_after_indexed_batch_does_not_mix_providers() {
 }
 
 #[test]
-fn fallback_budget_and_overflow_have_distinct_truthful_states() {
+fn fallback_completion_and_overflow_have_distinct_truthful_states() {
     let mut browser = browser_for_search_tests(PathBuf::from("/workspace"));
     stabilize_search_input(&mut browser, "partial");
     let request = pending_indexed_request(&browser);
@@ -624,19 +624,10 @@ fn fallback_budget_and_overflow_have_distinct_truthful_states() {
             SearchFileKind::File,
         )],
     ));
-    drop(browser.accept_directory_search_finished(
-        run,
-        DirectoryFallbackOutcome::Completed(
-            file_search::DirectoryFallbackCompletion::EntryBudgetReached {
-                inspected_entries: 50_000,
-            },
-        ),
-    ));
+    drop(browser.accept_directory_search_finished(run, DirectoryFallbackOutcome::Completed));
     assert_eq!(
         browser.active_search().unwrap().window.completion,
-        Some(SearchResultCompletion::Partial {
-            inspected_entries: 50_000,
-        })
+        Some(SearchResultCompletion::Complete)
     );
 
     stabilize_search_input(&mut browser, "overflow");

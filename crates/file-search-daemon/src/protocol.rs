@@ -257,6 +257,12 @@ pub trait SearchSocketService: Send + Sync + 'static {
 
     fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure>;
 
+    /// 目录范围的查询能不能由索引回答（见 `SearchIndexConfig::indexes_directory`）。答不了的回
+    /// `ScopeNotIndexed`，客户端改去当场遍历。没有搜索位置配置的服务（测试替身）库里有什么都算数。
+    fn indexes_directory(&self, _directory: &Path) -> bool {
+        true
+    }
+
     /// 已知标签的订阅；索引还没打开时没有，客户端过一会儿重连。
     fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<KnownTags>> {
         None

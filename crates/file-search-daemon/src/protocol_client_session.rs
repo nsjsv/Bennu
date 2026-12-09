@@ -1,5 +1,5 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::io::AsyncReadExt;
@@ -11,7 +11,7 @@ use crate::database::SearchDatabase;
 use crate::error::{SearchError, SearchResult};
 use crate::model::{
     daemon_build_id, SearchPathConfigurationStatus, SearchProviderFailure, SearchQuery,
-    SearchResultBatch, SearchServiceEvent, SearchServiceRequest, PROTOCOL_VERSION,
+    SearchResultBatch, SearchScope, SearchServiceEvent, SearchServiceRequest, PROTOCOL_VERSION,
 };
 use crate::query_state::QueryState;
 use crate::writer::KnownTags;
@@ -144,6 +144,19 @@ pub(super) async fn handle_client(
                     )
                     .await?;
                     continue;
+                }
+                if let SearchScope::Directory(directory) = &query.scope {
+                    if !backend_indexes_directory(&backend, directory) {
+                        write_service_event(
+                            &mut stream,
+                            &SearchServiceEvent::SearchFailed {
+                                query_id,
+                                failure: SearchProviderFailure::ScopeNotIndexed,
+                            },
+                        )
+                        .await?;
+                        continue;
+                    }
                 }
 
                 let mut active_query = spawn_client_query(
@@ -322,6 +335,14 @@ impl TagWatch {
                 }
             }
         }
+    }
+}
+
+/// 只读库的后端没有搜索位置配置，库里有什么都算数。
+fn backend_indexes_directory(backend: &SearchServiceBackend, directory: &Path) -> bool {
+    match backend {
+        SearchServiceBackend::DirectDatabase { .. } => true,
+        SearchServiceBackend::Runtime(service) => service.indexes_directory(directory),
     }
 }
 

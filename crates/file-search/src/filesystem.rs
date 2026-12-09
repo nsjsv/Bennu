@@ -334,6 +334,16 @@ impl LocalTreeWalker {
     }
 
     pub fn next_event(&mut self) -> SearchResult<Option<TraversalEvent>> {
+        self.next_event_keeping(|_| true)
+    }
+
+    /// 和 `next_event` 一样，只是名字通不过 `keeps_file` 的非目录条目直接跳过、不看磁盘：读目录时内核
+    /// 已经给了类型（d_type），按名字找时一棵树里绝大多数文件到这一步就够了，不用每个都 stat。
+    /// 目录照旧都交出来（要往下走）。
+    pub fn next_event_keeping(
+        &mut self,
+        mut keeps_file: impl FnMut(&OsStr) -> bool,
+    ) -> SearchResult<Option<TraversalEvent>> {
         if let Some(pending_event) = self.pending_event.take() {
             return Ok(Some(pending_event));
         }
@@ -370,6 +380,11 @@ impl LocalTreeWalker {
                 }
             };
 
+            if entry.file_type().is_ok_and(|file_type| !file_type.is_dir())
+                && !keeps_file(&entry.file_name())
+            {
+                continue;
+            }
             ensure_not_cancelled(&self.cancellation)?;
             let path = entry.path();
             let metadata = match fs::symlink_metadata(&path) {
@@ -535,6 +550,45 @@ mod tests {
             FilesystemObservation::Inaccessible { scope: observed_scope }
                 if observed_scope == scope
         ));
+    }
+
+    /// 按名字找：名字通不过的文件不交出来（也不看磁盘），目录都交出来、往下走，下面名字对上的照样交。
+    #[test]
+    fn walking_by_name_skips_other_files_but_still_enters_every_folder() {
+        let content = tempdir().unwrap();
+        fs::create_dir(content.path().join("folder")).unwrap();
+        fs::write(content.path().join("folder/needle.txt"), "x").unwrap();
+        fs::write(content.path().join("folder/other.txt"), "x").unwrap();
+        fs::write(content.path().join("top.txt"), "x").unwrap();
+
+        let boundary =
+            LocalFilesystemBoundary::open(content.path(), &SearchExcludeRules::new(Vec::new()))
+                .unwrap();
+        let FilesystemObservation::Complete(mut walker) = boundary
+            .walk_root(TraversalDepth::Recursive, &CancellationToken::new())
+            .unwrap()
+        else {
+            panic!("temporary directory root must be observable");
+        };
+        let mut entries = Vec::new();
+        while let Some(event) = walker
+            .next_event_keeping(|name| name.to_string_lossy().contains("needle"))
+            .unwrap()
+        {
+            if let super::TraversalEvent::Entry(entry) = event {
+                assert!(entry.metadata().len() > 0 || entry.kind() == SearchFileKind::Directory);
+                entries.push(entry.path().to_path_buf());
+            }
+        }
+        entries.sort();
+
+        assert_eq!(
+            entries,
+            [
+                content.path().join("folder"),
+                content.path().join("folder/needle.txt")
+            ]
+        );
     }
 
     #[test]

@@ -165,6 +165,7 @@ pub(super) fn found_or_why(
             "The search service is not running; start it on the Search settings page"
         )),
         IndexedSearchOutcome::SnapshotExpired => Err(tr!("The index changed; type again")),
+        IndexedSearchOutcome::ScopeNotIndexed => Err(tr!("This folder is not indexed")),
         IndexedSearchOutcome::InvalidQuery(reason) | IndexedSearchOutcome::Fatal(reason) => {
             Err(reason)
         }

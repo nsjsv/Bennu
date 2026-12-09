@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use file_search::{search_directory_fallback, DirectoryFallbackLimits};
+use file_search::search_directory_fallback;
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
@@ -102,9 +102,6 @@ fn fallback_names(query: &SearchQuery) -> BTreeSet<String> {
     search_directory_fallback(
         query,
         &SearchExcludeRules::new(Vec::new()),
-        DirectoryFallbackLimits {
-            max_inspected_entries: usize::MAX,
-        },
         &CancellationToken::new(),
         |batch| names.extend(batch.into_iter().map(|hit| hit.display_name)),
     )

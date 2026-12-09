@@ -559,6 +559,11 @@ impl FileBrowser {
                 }
                 tab.accept_search_failure(request, message);
             }
+            // 服务好好的，只是这个目录不在索引里：当场遍历它，不算服务故障。
+            IndexedSearchOutcome::ScopeNotIndexed => {
+                return self
+                    .switch_to_directory_fallback(session_id, tr!("This folder is not indexed"));
+            }
             IndexedSearchOutcome::InvalidQuery(message) | IndexedSearchOutcome::Fatal(message) => {
                 tab.accept_search_failure(request, message);
             }

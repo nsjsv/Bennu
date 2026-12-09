@@ -140,14 +140,6 @@ fn search_notices(search: &SearchWorkspaceState, loaded_results: usize) -> Vec<S
         }
     }
     if !search.window.is_loading {
-        if let Some(SearchResultCompletion::Partial { inspected_entries }) =
-            search.window.completion
-        {
-            notices.push(tr!(
-                "Partial results after inspecting %1 entries",
-                inspected_entries
-            ));
-        }
         if search.window.truncated {
             notices.push(tr!(
                 "Result limit reached (%1); the oldest results were dropped. Narrow the search to see more.",

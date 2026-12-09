@@ -190,12 +190,11 @@ async fn register(
 ) -> impl IntoResponse {
     if device.fingerprint.to_ascii_uppercase() == peer.fingerprint {
         device.fingerprint = peer.fingerprint;
-        let changed =
-            state
-                .devices
-                .lock()
-                .await
-                .upsert(device, peer.address.ip(), std::time::Instant::now());
+        let changed = state.devices.lock().await.upsert(
+            device,
+            peer.address.ip(),
+            tokio::time::Instant::now(),
+        );
         if let Some(device) = changed {
             let _ = state.events.send(ServiceEvent::DeviceSeen(device));
         }

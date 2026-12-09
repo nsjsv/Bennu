@@ -247,7 +247,7 @@ mod tests {
         table.upsert(
             listed,
             "192.168.1.9".parse().unwrap(),
-            std::time::Instant::now(),
+            tokio::time::Instant::now(),
         );
         let favorite = |text: &str| Favorite {
             fingerprint: "F".into(),

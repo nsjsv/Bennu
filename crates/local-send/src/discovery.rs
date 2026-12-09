@@ -11,15 +11,19 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use futures_util::future::BoxFuture;
+use futures_util::stream::{BoxStream, StreamExt};
 use tokio::net::UdpSocket;
 use tokio::sync::{broadcast, watch, Mutex};
+use tokio::time::Instant;
 
 use crate::device::{Announce, DeviceInfo};
 use crate::error::LocalSendError;
 use crate::{Favorite, FindDeviceError, ServiceEvent};
 
+mod address_changes;
 mod sweep;
 
 /// LocalSend v2 固定组播地址。
@@ -27,8 +31,6 @@ pub(crate) const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 
 /// 设备表老化阈值（N5：~30s 未刷新剔除）。
 pub(crate) const DEVICE_LIFETIME: Duration = Duration::from_secs(30);
-/// announce 周期（N5：~5s）。
-pub(crate) const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(5);
 /// 听到广播后连对方的超时：局域网单跳请求，超过即退化 UDP。
 const ANNOUNCE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// 用户按地址找设备时的超时：人在等，但对方可能在别的网段或隧道另一头。
@@ -133,12 +135,21 @@ impl DeviceTable {
         self.entries.remove(fingerprint).map(|entry| entry.device)
     }
 
+    /// 最早到期的设备什么时候到期；表空时没有。和 `prune` 用同一个到期时刻：老化任务
+    /// 睡到这一刻醒来时，这台一定剔得掉。
+    pub(crate) fn next_expiry(&self, lifetime: Duration) -> Option<Instant> {
+        self.entries
+            .values()
+            .map(|entry| entry.last_seen + lifetime)
+            .min()
+    }
+
     /// 剔除超时设备，返回被剔除设备（需发 `DeviceLost`）。
     pub(crate) fn prune(&mut self, now: Instant, lifetime: Duration) -> Vec<DeviceInfo> {
         let expired: Vec<String> = self
             .entries
             .iter()
-            .filter(|(_, entry)| now.duration_since(entry.last_seen) > lifetime)
+            .filter(|(_, entry)| entry.last_seen + lifetime <= now)
             .map(|(fingerprint, _)| fingerprint.clone())
             .collect();
         expired
@@ -195,12 +206,13 @@ pub(crate) fn sort_lan_candidates(candidates: &mut [(String, Ipv4Addr)]) {
 /// 枚举局域网候选（接口名, IPv4）：默认路由可能被 TUN/VPN 虚拟网卡接管，
 /// 不能按默认路由取 IP，必须过滤虚拟接口与保留网段。
 pub(crate) fn lan_candidates() -> Result<Vec<(String, Ipv4Addr)>, LocalSendError> {
-    let interfaces = local_ip_address::list_afinet_netifas()
+    let interfaces = getifaddrs::getifaddrs()
         .map_err(|error| LocalSendError::NoLocalInterface(error.to_string()))?;
     let mut candidates: Vec<(String, Ipv4Addr)> = interfaces
-        .into_iter()
-        .filter_map(|(name, ip)| match ip {
-            IpAddr::V4(v4) if is_lan_candidate(&name, v4) => Some((name, v4)),
+        .filter_map(|interface| match interface.address.ip_addr() {
+            Some(IpAddr::V4(v4)) if is_lan_candidate(&interface.name, v4) => {
+                Some((interface.name, v4))
+            }
             _ => None,
         })
         .collect();
@@ -232,23 +244,6 @@ impl Presence {
             // 单次发送失败（如临时的接口变化）只影响这一次，下一次照发。
             tracing::debug!(event = "localsend_announce_failed", "announce round failed");
         }
-    }
-
-    /// announce 循环：只在露面时运行。
-    fn spawn_announcer(&self, port: u16, mut shutdown: watch::Receiver<bool>) {
-        let Presence::Visible(own_device) = self else {
-            return;
-        };
-        let presence = Presence::Visible(own_device.clone());
-        tokio::spawn(async move {
-            loop {
-                presence.announce(port).await;
-                tokio::select! {
-                    _ = tokio::time::sleep(ANNOUNCE_INTERVAL) => {}
-                    _ = shutdown.changed() => return,
-                }
-            }
-        });
     }
 
     /// 连不上 `announce:true` 的来源时改用 UDP 回 `announce:false`（协议允许）；
@@ -307,37 +302,47 @@ pub(crate) struct Discovery {
     pub(crate) favorites: watch::Receiver<Vec<Favorite>>,
 }
 
-/// 驱动全部发现任务：announce 循环（露面时）、组播监听、主动找设备（有人看设备列表
-/// 时）与设备老化；收到 shutdown 后全部退出。
+/// 驱动全部发现任务：在网络上打招呼（启动时和地址变了时）、组播监听、主动找设备（有人
+/// 看设备列表时）与设备老化；收到 shutdown 后全部退出。没人看设备列表、网络也没变时，
+/// 这些任务都在等，不定时醒。
 pub(crate) fn spawn(
     discovery: Arc<Discovery>,
     refresh_requests: tokio::sync::mpsc::UnboundedReceiver<tokio::sync::oneshot::Sender<()>>,
     watchers: watch::Receiver<usize>,
     shutdown: watch::Receiver<bool>,
 ) {
-    discovery
-        .presence
-        .spawn_announcer(discovery.port, shutdown.clone());
-
-    // 老化：周期剔除 30s 未刷新的设备并广播 DeviceLost。
-    let aging = Arc::clone(&discovery);
-    let mut aging_shutdown = shutdown.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = tokio::time::sleep(ANNOUNCE_INTERVAL) => {}
-                _ = aging_shutdown.changed() => return,
-            }
-            let removed = aging
-                .devices
-                .lock()
-                .await
-                .prune(Instant::now(), DEVICE_LIFETIME);
-            for device in removed {
-                let _ = aging.events.send(ServiceEvent::DeviceLost(device));
-            }
+    // 听不到组播只影响「发现别人」：本机 announce 走每个接口单独的发送套接字，不受影响；
+    // 打开设备列表时按地址找设备兜底，用户也无可操作的事，所以只记警告日志、不上报界面。
+    let listener = match bind_multicast_listener(discovery.port) {
+        Ok(socket) => Some(Arc::new(socket)),
+        Err(error) => {
+            tracing::warn!(event = "localsend_udp_bind_failed", %error, port = discovery.port, "udp bind failed, relying on http sweep");
+            None
         }
+    };
+
+    let changes = address_changes::address_changes().unwrap_or_else(|error| {
+        tracing::warn!(event = "localsend_address_watch_failed", %error, "cannot follow address changes, greeting the network once");
+        futures_util::stream::empty().boxed()
     });
+    let greeter = Arc::clone(&discovery);
+    let joined = listener.clone();
+    tokio::spawn(greet_on_address_changes(
+        changes,
+        shutdown.clone(),
+        move || {
+            let discovery = Arc::clone(&greeter);
+            let joined = joined.clone();
+            Box::pin(async move {
+                if let Some(socket) = &joined {
+                    join_multicast_group(socket);
+                }
+                discovery.presence.announce(discovery.port).await;
+            })
+        },
+    ));
+
+    tokio::spawn(expire_devices(Arc::clone(&discovery), shutdown.clone()));
 
     tokio::spawn(sweep::run_device_search(
         Arc::clone(&discovery),
@@ -347,12 +352,83 @@ pub(crate) fn spawn(
     ));
 
     // 组播监听：登记对端 announce，按露面方式决定是否回应。
-    let listener = tokio::spawn(run_listener(discovery, shutdown.clone()));
+    let Some(socket) = listener else {
+        return;
+    };
+    let listener = tokio::spawn(run_listener(discovery, socket, shutdown.clone()));
     let mut listener_shutdown = shutdown;
     tokio::spawn(async move {
         let _ = listener_shutdown.changed().await;
         listener.abort();
     });
+}
+
+/// 在网络上打招呼：启动时一次，之后只在本机地址变了时再来一次，不定时。别人打开设备
+/// 列表、点刷新时会先 announce，本机听到就回应，所以不用一直 announce；地址变了要补
+/// 一次，新接口上才听得到别人、别人才知道本机换了地址。
+async fn greet_on_address_changes(
+    mut changes: BoxStream<'static, ()>,
+    mut shutdown: watch::Receiver<bool>,
+    mut greet: impl FnMut() -> BoxFuture<'static, ()>,
+) {
+    loop {
+        greet().await;
+        tokio::select! {
+            changed = changes.next() => {
+                if changed.is_none() {
+                    return;
+                }
+            }
+            _ = shutdown.changed() => return,
+        }
+    }
+}
+
+/// 逐候选接口加入组播组：默认路由可能被 TUN/VPN 虚拟网卡接管，UNSPECIFIED 会让内核
+/// 选错出口导致收不到手机的 announce。已经加过的接口内核回「地址已在用」，跳过。
+fn join_multicast_group(socket: &UdpSocket) {
+    for (_, ip) in lan_candidates().unwrap_or_default() {
+        match socket.join_multicast_v4(MULTICAST_GROUP, ip) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
+            Err(error) => {
+                tracing::debug!(event = "localsend_multicast_join_failed", %ip, %error, "join on interface failed");
+            }
+        }
+    }
+}
+
+/// 老化：睡到表里最早的设备到期，剔除后再算下一台；表空时只等服务事件（新设备进表会发
+/// `DeviceSeen`），不定时醒。设备刷新不发事件，到点醒来按实际最后见到的时刻判断。
+async fn expire_devices(discovery: Arc<Discovery>, mut shutdown: watch::Receiver<bool>) {
+    let mut events = discovery.events.subscribe();
+    loop {
+        let next_expiry = discovery.devices.lock().await.next_expiry(DEVICE_LIFETIME);
+        let expired = async {
+            match next_expiry {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = expired => {
+                let removed = discovery
+                    .devices
+                    .lock()
+                    .await
+                    .prune(Instant::now(), DEVICE_LIFETIME);
+                for device in removed {
+                    let _ = discovery.events.send(ServiceEvent::DeviceLost(device));
+                }
+            }
+            received = events.recv() => {
+                if matches!(received, Err(broadcast::error::RecvError::Closed)) {
+                    return;
+                }
+            }
+            _ = shutdown.changed() => return,
+        }
+    }
 }
 
 /// 组播监听套接字。同机的官方 LocalSend（1.18 起同样设置复用）也监听这个端口：
@@ -370,36 +446,13 @@ fn bind_multicast_listener(port: u16) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(socket.into())
 }
 
-/// 听不到组播只影响"发现别人"：本机 announce 走每个接口单独的发送套接字，不受影响；
-/// 打开设备列表时按地址找设备兜底，用户也无可操作的事，所以只记警告日志、不上报界面。
-async fn run_listener(discovery: Arc<Discovery>, shutdown: watch::Receiver<bool>) {
-    let socket = match bind_multicast_listener(discovery.port) {
-        Ok(socket) => socket,
-        Err(error) => {
-            tracing::warn!(event = "localsend_udp_bind_failed", %error, port = discovery.port, "udp bind failed, relying on http sweep");
-            return;
-        }
-    };
-    // 逐候选接口加入组播组：默认路由可能被 TUN/VPN 虚拟网卡接管，
-    // UNSPECIFIED 会让内核选错出口导致收不到手机的 announce。
-    let mut joined = false;
-    for (_, ip) in lan_candidates().unwrap_or_default() {
-        match socket.join_multicast_v4(MULTICAST_GROUP, ip) {
-            Ok(()) => joined = true,
-            Err(error) => {
-                tracing::debug!(event = "localsend_multicast_join_failed", %ip, %error, "join on interface failed");
-            }
-        }
-    }
-    if !joined {
-        tracing::warn!(
-            event = "localsend_multicast_join_failed",
-            "join multicast failed, relying on http sweep"
-        );
-        return;
-    }
-
-    let socket = Arc::new(socket);
+/// 组播组在打招呼时加入（`join_multicast_group`）：启动时一个局域网接口都没有也照样
+/// 听着，连上网再加。
+async fn run_listener(
+    discovery: Arc<Discovery>,
+    socket: Arc<UdpSocket>,
+    shutdown: watch::Receiver<bool>,
+) {
     let mut buffer = [0u8; 4096];
     let mut shutdown = shutdown;
     loop {

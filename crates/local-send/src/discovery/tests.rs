@@ -353,3 +353,81 @@ fn device_table_prunes_only_expired_entries() {
         .upsert(device("x"), "10.0.0.4".parse().unwrap(), now)
         .is_some());
 }
+
+#[test]
+fn device_table_names_the_moment_its_next_device_expires() {
+    let mut table = DeviceTable::new("OWN".into());
+    assert_eq!(table.next_expiry(DEVICE_LIFETIME), None);
+    let now = Instant::now();
+    table.upsert(
+        device("later"),
+        "10.0.0.2".parse().unwrap(),
+        now + Duration::from_secs(5),
+    );
+    table.upsert(device("sooner"), "10.0.0.3".parse().unwrap(), now);
+    let next = table.next_expiry(DEVICE_LIFETIME).unwrap();
+    assert_eq!(next, now + DEVICE_LIFETIME);
+    // 老化任务睡到这一刻醒来，这一台必须剔得掉，不然它会马上再醒、空转。
+    let removed = table.prune(next, DEVICE_LIFETIME);
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].fingerprint, "sooner");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_leaves_the_list_when_its_lifetime_ends() {
+    let discovery = Arc::new(discovery(0, Presence::Hidden));
+    let mut events = discovery.events.subscribe();
+    let (_shutdown, shutdown_rx) = watch::channel(false);
+    tokio::spawn(expire_devices(Arc::clone(&discovery), shutdown_rx));
+    // 表空的时候老化任务只等新设备。
+    tokio::time::sleep(Duration::from_secs(100)).await;
+
+    record_device(
+        &discovery.devices,
+        &discovery.events,
+        device("PEER"),
+        "10.0.0.2".parse().unwrap(),
+    )
+    .await;
+    let seen_at = Instant::now();
+    assert!(matches!(
+        events.recv().await,
+        Ok(ServiceEvent::DeviceSeen(_))
+    ));
+
+    let lost = events.recv().await;
+    assert!(matches!(&lost, Ok(ServiceEvent::DeviceLost(device)) if device.fingerprint == "PEER"));
+    let lived = seen_at.elapsed();
+    assert!(
+        lived >= DEVICE_LIFETIME && lived < DEVICE_LIFETIME + Duration::from_secs(1),
+        "dropped after {lived:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_network_is_greeted_at_start_and_after_each_address_change_only() {
+    let (change, changes) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let changes = futures_util::stream::unfold(changes, |mut changes| async move {
+        changes.recv().await.map(|()| ((), changes))
+    })
+    .boxed();
+    let (_shutdown, shutdown_rx) = watch::channel(false);
+    let greetings = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let log = Arc::clone(&greetings);
+    let start = Instant::now();
+    tokio::spawn(greet_on_address_changes(changes, shutdown_rx, move || {
+        log.lock().push(start.elapsed().as_secs());
+        Box::pin(async {})
+    }));
+
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    change.send(()).unwrap();
+    tokio::time::sleep(Duration::from_secs(600)).await;
+
+    assert_eq!(*greetings.lock(), [0, 600]);
+}
+
+#[tokio::test]
+async fn the_kernel_accepts_the_address_change_subscription() {
+    let _changes = address_changes::address_changes().expect("subscribe to address changes");
+}

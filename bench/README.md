@@ -1,0 +1,59 @@
+# File manager benchmark
+
+Scripts behind [docs/benchmark.md](../docs/benchmark.md). Every file manager runs in the same Arch Linux
+container, inside a headless sway session, with the same input and the same test files. Each measurement
+starts a fresh container, so settings, caches and D-Bus services never carry over from one run to the next.
+
+## Requirements
+
+- Linux with Docker (rootless is not tested) and a btrfs or XFS home directory for the test files
+  (`cp --reflink` keeps them small; other file systems work but use about 15 GB).
+- For the `nvidia` condition: the NVIDIA driver on the host and its `nvidia-utils` package in pacman's cache
+  (Arch). The container gets the same user-space driver version as the host kernel module.
+
+## Running
+
+```sh
+bench/run.sh build                                     # images bennu-bench:base and bennu-bench:nvidia
+bench/run.sh corpus                                    # test files, once (mounted read-only afterwards)
+bench/matrix.sh amd                                    # or nvidia, software; resumes where it stopped
+```
+
+`BENCH_MIRRORS` picks the Arch mirrors for the build (space-separated; the default is the Arch Linux Archive
+snapshot named in the `Containerfile`); `BENCH_CORPUS` and `BENCH_RESULTS` move the test files and results
+(default `~/.cache/bennu-bench/`); `BENCH_CPUS` changes the CPU set (default `4-7`, four physical cores on
+the machine the published numbers come from).
+
+Keep everything else off those cores and their SMT siblings while measuring: a browser tab or a game on the
+same cores changed copy times by a factor of two. The containers run in their own `bench.slice`, so the rest
+of the system can be moved aside for the duration (here CPUs 4–7 and their siblings 12–15 stay free):
+
+```sh
+for slice in system.slice user.slice init.scope; do sudo systemctl set-property --runtime $slice AllowedCPUs=0-3,8-11; done
+# afterwards
+for slice in system.slice user.slice init.scope; do sudo systemctl set-property --runtime $slice AllowedCPUs=; done
+```
+
+## Conditions
+
+| Condition | Devices given to the container | Compositor renders with |
+|---|---|---|
+| `amd` | the AMD render node | GLES2 on the GPU |
+| `nvidia` | the NVIDIA render node and `/dev/nvidia*` | GLES2 on the GPU |
+| `software` | none | pixman |
+
+Programs pick their own rendering path on what they are given; no rendering variables are set for them.
+
+## What is measured
+
+See the "Method" section of the report. In short: start-up (`scenarios/startup.sh`), opening 100 000 files,
+memory over a browse–scroll–preview session (`memory.sh`), scrolling (`scroll.sh`), thumbnails
+(`thumbnails.sh`), idle (`idle.sh`), entering and leaving folders (`switch.sh`), copying small files
+(`copy.sh`) and searching by name (`search.sh`). `apps/<program>.sh` holds what differs between programs:
+how to start it, how to switch views, which keys open the preview, location bar and search, and which
+background services count towards its memory. CPU time is read from two cgroups instead of adding up
+per-process times: one holds everything the program starts, the other the D-Bus buses and every service
+they start (`lib/proctree.py`). Per-process times lose processes that exit while being measured.
+
+Input goes through `lib/input.py`, a virtual keyboard and pointer that stay connected for the whole session
+(like a real keyboard and mouse) and only reach the compositor inside the container.

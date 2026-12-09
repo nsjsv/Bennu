@@ -1,0 +1,70 @@
+# 对比测试的运行环境：各家文件管理器、headless sway、Mesa。两个目标：
+# - base：只有 Mesa，相当于一台 AMD 显卡或没有显卡的机器（核显、软件两种条件用它）；
+# - nvidia：在 base 上加 NVIDIA 的用户态驱动（独显条件用它）。不放进 base：装了它，GTK、EGL 在没有
+#   NVIDIA 卡的条件下也会把它的库加载进来，内存和启动时间都多算。
+# 建镜像：bench/run.sh build（它会把主机上同版本的 nvidia-utils 包放进构建目录）。
+FROM archlinux:latest AS base
+
+# Arch 是滚动发行版，要复现同一套版本只能钉日期：默认用 Arch Linux Archive 那天的快照；
+# 连不上存档源时换成普通镜像（可以给几个，空格隔开，一个卡住 pacman 会换下一个），
+# 实际装进去的版本记在镜像里的 /bench/packages.txt（源外的三家在 releases.txt）。
+ARG MIRRORS=https://archive.archlinux.org/repos/2026/12/08
+RUN for mirror in ${MIRRORS}; do echo "Server = ${mirror}/\$repo/os/\$arch"; done > /etc/pacman.d/mirrorlist \
+    && pacman -Syu --noconfirm
+
+# 会话和测量工具；字体、图标主题是各工具包默认会用到的那几套。
+RUN pacman -S --noconfirm --needed \
+        sway grim foot dbus python python-pywayland wlr-protocols procps-ng \
+        mesa vulkan-radeon vulkan-swrast vulkan-icd-loader \
+        noto-fonts noto-fonts-cjk adwaita-icon-theme breeze-icons hicolor-icon-theme \
+        imagemagick ffmpeg 7zip zip git fd ripgrep
+
+# 各家文件管理器，连同一般桌面上和它们一起装的缩略图、预览、索引组件。
+RUN pacman -S --noconfirm --needed \
+        dolphin kio-extras ffmpegthumbs kdegraphics-thumbnailers baloo kimageformats qt6-imageformats \
+        nautilus sushi localsearch tinysparql gvfs glycin \
+        thunar tumbler nemo caja pcmanfm-qt cosmic-files yazi ranger \
+        ffmpegthumbnailer poppler poppler-glib libgsf webp-pixbuf-loader libheif libjxl \
+        gtk4 libadwaita
+
+# 不在 Arch 源里的三家用各自的官方发布包，核对校验和。
+ARG BENNU_VERSION=0.6.2-rc.4
+ARG STRATA_VERSION=1.3.1
+ARG STRATA_SHA256=6a8a07a7a9d3293ce3e2c300d4a93666007847e00cad17aab51eee0b88c8a7c3
+ARG FLUX_VERSION=0.8.0
+ARG FLUX_SHA256=b6c15e5e9c03d90fb72742fe158344b389ef0a8e8d9ebadc096d2b2f06d02e1e
+RUN pacman -S --noconfirm --needed acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon \
+        wayland wl-clipboard xdg-utils \
+    && cd /tmp \
+    && curl -fsSLO "https://github.com/nsjsv/Bennu/releases/download/v${BENNU_VERSION}/bennu-${BENNU_VERSION}-x86_64.tar.xz" \
+    && curl -fsSLO "https://github.com/nsjsv/Bennu/releases/download/v${BENNU_VERSION}/SHA256SUMS" \
+    && grep " bennu-${BENNU_VERSION}-x86_64.tar.xz\$" SHA256SUMS | sha256sum -c - \
+    && tar -xJf "bennu-${BENNU_VERSION}-x86_64.tar.xz" \
+    && cp -a "bennu-${BENNU_VERSION}-x86_64/usr/." /usr/ \
+    && curl -fsSLO "https://github.com/lgse/strata/releases/download/v${STRATA_VERSION}/strata-${STRATA_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+    && echo "${STRATA_SHA256}  strata-${STRATA_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c - \
+    && tar -xzf "strata-${STRATA_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+    && install -Dm755 "strata-${STRATA_VERSION}-x86_64-unknown-linux-gnu/strata" /usr/local/bin/strata \
+    && curl -fsSLO "https://github.com/killown/flux/releases/download/v${FLUX_VERSION}/flux-v${FLUX_VERSION}-x86_64.tar.gz" \
+    && echo "${FLUX_SHA256}  flux-v${FLUX_VERSION}-x86_64.tar.gz" | sha256sum -c - \
+    && tar -xzf "flux-v${FLUX_VERSION}-x86_64.tar.gz" \
+    && install -Dm755 "flux-v${FLUX_VERSION}-x86_64/flux-fm" /usr/local/bin/flux-fm \
+    && rm -rf /tmp/*
+
+# Dolphin 拒绝以 root 运行；uid 和主机用户一致，挂进来的结果目录不用改属主。
+ARG BENCH_UID=1000
+RUN useradd -m -u "${BENCH_UID}" bench && fc-cache -s \
+    && mkdir -p /bench && pacman -Q > /bench/packages.txt \
+    && printf 'bennu %s\nstrata %s\nflux %s\n' "${BENNU_VERSION}" "${STRATA_VERSION}" "${FLUX_VERSION}" > /bench/releases.txt
+
+ENV LANG=C.UTF-8
+USER bench
+WORKDIR /home/bench
+
+FROM base AS nvidia
+# NVIDIA 的用户态库必须和主机内核模块同一个版本，所以用主机缓存里的那个包，不从源里取。
+USER root
+COPY nvidia-utils-*.pkg.tar.zst /tmp/
+RUN pacman -U --noconfirm --needed /tmp/nvidia-utils-*.pkg.tar.zst && rm /tmp/nvidia-utils-*.pkg.tar.zst \
+    && pacman -Q > /bench/packages.txt
+USER bench

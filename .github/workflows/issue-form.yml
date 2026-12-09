@@ -1,0 +1,111 @@
+name: Issue form
+
+# 网页上新建 issue 只能选表单，但命令行、API 发的不经过表单（2026-12-09 #18、#19 就是）。没按表单填的
+# 打上标签、留一句话；改好了去掉标签和那句话；挂着标签满 2 天的关掉。仓库成员发的不查。
+on:
+  issues:
+    types: [opened, edited, reopened]
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const LABEL = 'needs template';
+            const MARK = '<!-- issue-form-check -->';
+            const DAYS = 2;
+            // 和 .github/ISSUE_TEMPLATE 里两张表单必填项的 label 一字不差：表单交上来的正文就是「### label」加内容。
+            const DIAGNOSTICS = '诊断信息 / Troubleshooting info';
+            const FORMS = [
+              [DIAGNOSTICS, '安装方式 / How you installed Bennu', '怎么触发 / Steps to reproduce',
+               '多久出现一次 / How often', '期望的结果 / What you expected', '实际的结果 / What happened instead'],
+              ['想做成什么 / What you want to get done', '现在怎么凑合 / How you do it now'],
+            ];
+            const NOTE = `${MARK}
+            请按模板填写：编辑这个 issue，或者用「问题报告」「功能建议」重新开一个。改好后标签自动去掉，${DAYS} 天没改自动关闭。
+            Please follow the issue template: edit this issue, or open a new one with "Bug report" or "Feature request". The label goes away once it does; otherwise the issue closes in ${DAYS} days.`;
+            const repo = context.repo;
+
+            function followsForm(body) {
+              const sections = new Map();
+              let heading = null;
+              for (const line of (body ?? '').split(/\r?\n/)) {
+                const match = /^###\s+(.+?)\s*$/.exec(line);
+                if (match) {
+                  heading = match[1];
+                  sections.set(heading, '');
+                } else if (heading !== null) {
+                  sections.set(heading, sections.get(heading) + line + '\n');
+                }
+              }
+              const filled = (label) => {
+                const text = (sections.get(label) ?? '').trim();
+                return text !== '' && text !== '_No response_';
+              };
+              // 诊断信息是从「设置 → 关于」复制的，至少有个版本号；没有就是没真装过、跑过。
+              const diagnosticsHaveVersion = /\d+\.\d+/.test(sections.get(DIAGNOSTICS) ?? '');
+              return FORMS.some((labels) =>
+                labels.every(filled) && (!labels.includes(DIAGNOSTICS) || diagnosticsHaveVersion));
+            }
+
+            async function ensureLabel() {
+              try {
+                await github.rest.issues.getLabel({ ...repo, name: LABEL });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                await github.rest.issues.createLabel({ ...repo, name: LABEL, color: 'd4c5f9' });
+              }
+            }
+
+            if (context.eventName === 'issues') {
+              const issue = context.payload.issue;
+              if (issue.state !== 'open'
+                || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(issue.author_association)) {
+                return;
+              }
+              const labelled = issue.labels.some((label) => label.name === LABEL);
+              const issue_number = issue.number;
+              if (followsForm(issue.body)) {
+                if (!labelled) return;
+                await github.rest.issues.removeLabel({ ...repo, issue_number, name: LABEL });
+                const comments = await github.paginate(github.rest.issues.listComments, { ...repo, issue_number });
+                for (const comment of comments) {
+                  if (comment.user?.type === 'Bot' && comment.body?.startsWith(MARK)) {
+                    await github.rest.issues.deleteComment({ ...repo, comment_id: comment.id });
+                  }
+                }
+                return;
+              }
+              if (labelled) return;
+              // 维护者手动摘过标签的就是认了，之后再编辑也不重新挂。
+              const events = await github.paginate(github.rest.issues.listEvents, { ...repo, issue_number });
+              if (events.some((event) => event.event === 'unlabeled' && event.label?.name === LABEL
+                && !event.actor?.login?.endsWith('[bot]'))) {
+                return;
+              }
+              await ensureLabel();
+              await github.rest.issues.addLabels({ ...repo, issue_number, labels: [LABEL] });
+              await github.rest.issues.createComment({ ...repo, issue_number, body: NOTE });
+              return;
+            }
+
+            const waiting = await github.paginate(github.rest.issues.listForRepo, { ...repo, state: 'open', labels: LABEL });
+            for (const issue of waiting) {
+              if (issue.pull_request) continue;
+              const events = await github.paginate(github.rest.issues.listEvents, { ...repo, issue_number: issue.number });
+              const labelledAt = events
+                .filter((event) => event.event === 'labeled' && event.label?.name === LABEL)
+                .at(-1)?.created_at;
+              if (labelledAt && Date.now() - Date.parse(labelledAt) > DAYS * 24 * 60 * 60 * 1000) {
+                await github.rest.issues.update({
+                  ...repo, issue_number: issue.number, state: 'closed', state_reason: 'not_planned',
+                });
+              }
+            }

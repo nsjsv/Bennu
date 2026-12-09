@@ -235,8 +235,8 @@ pub(crate) enum SessionMessage {
         /// `Ok(None)`：只读缓存的预览档位请求没命中。
         outcome: Result<Option<CachedThumbnail>, ThumbnailLoadFailed>,
     },
-    /// 侧边栏数据回填（窗口打开时一次性读取）。
-    SidebarDataLoaded(Box<super::sidebar::PickerSidebarData>),
+    /// 侧边栏一个来源的数据回来了（窗口打开时各来源分开读）。
+    SidebarPartLoaded(Box<super::sidebar::SidebarPart>),
     /// 点击位置/收藏行：导航到对应目录。
     SidebarLocationPressed {
         path: std::path::PathBuf,

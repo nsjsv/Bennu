@@ -7,7 +7,10 @@
 
 use iced::{window, Task};
 
-use crate::picker_session::{load_sidebar_data, PickerSession, SessionMessage};
+use crate::picker_session::{
+    load_bennu_folders, load_devices, load_folder_styles, load_network_states, load_sidebar_places,
+    load_tags, PickerSession, SessionMessage, SidebarPart,
+};
 use crate::{Message, PickerDaemon};
 
 /// 侧栏拖宽起点：指针增量即宽度增量。
@@ -17,12 +20,26 @@ pub(crate) struct SidebarResizeDrag {
     width_start: f32,
 }
 
-/// 侧边栏数据一次性加载：与每窗重解析主题同模式（打开时读一次，
-/// 打开期间主程序改收藏/连接不影响已开窗口）。
+/// 侧边栏数据打开时读一次（打开期间主程序改收藏/连接不影响已开窗口），各来源分开回填。
+/// 收藏的样式、保存的连接挂没挂上要先知道有哪些收藏和连接，跟在位置后面；挂载状态必须在位置
+/// 之后落下，位置一到就换成新的连接条目。
 pub(crate) fn sidebar_data_task(window_id: window::Id) -> Task<Message> {
-    Task::perform(load_sidebar_data(), move |data| {
-        Message::Session(window_id, SessionMessage::SidebarDataLoaded(Box::new(data)))
-    })
+    let loaded = move |part: SidebarPart| {
+        Message::Session(window_id, SessionMessage::SidebarPartLoaded(Box::new(part)))
+    };
+    let places = Task::perform(load_sidebar_places(), std::convert::identity).then(move |places| {
+        let needs_places = Task::batch([
+            Task::perform(load_folder_styles(places.favorites()), loaded),
+            Task::perform(load_network_states(places.saved_connections()), loaded),
+        ]);
+        Task::done(loaded(SidebarPart::Places(places))).chain(needs_places)
+    });
+    Task::batch([
+        places,
+        Task::perform(load_devices(), loaded),
+        Task::perform(load_tags(), loaded),
+        Task::perform(load_bennu_folders(), loaded),
+    ])
 }
 
 /// 设备挂载 / 解锁：回信携带结果（打开的路径、要密码、错误）。

@@ -54,7 +54,10 @@ pub(crate) use columns::{COLUMNS_SCALE, MIN_LANE_WIDTH};
 pub(crate) use scan::{scan_location, DirectoryListing, DirectoryScanResult};
 use scrollbar::ScrollbarViewport;
 pub(crate) use scrollbar::SessionScrollRegion;
-pub(crate) use sidebar::{load_sidebar_data, PickerSidebarState, SidebarEntryId};
+pub(crate) use sidebar::{
+    load_bennu_folders, load_devices, load_folder_styles, load_network_states, load_sidebar_places,
+    load_tags, PickerSidebarState, SidebarEntryId, SidebarPart,
+};
 
 pub(crate) use address_editing::PathSuggestionDirection;
 use columns::ColumnsState;
@@ -571,7 +574,7 @@ impl PickerSession {
                 self.accept_thumbnail_ready(request, outcome);
                 SessionEffect::None
             }
-            SessionMessage::SidebarDataLoaded(data) => self.accept_sidebar_data(*data),
+            SessionMessage::SidebarPartLoaded(part) => self.accept_sidebar_part(*part),
             SessionMessage::SidebarLocationPressed { path } => self.sidebar_location_pressed(path),
             SessionMessage::SidebarTrashPressed => self.sidebar_trash_pressed(),
             SessionMessage::SidebarSmartFolderPressed { query } => {

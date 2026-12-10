@@ -78,6 +78,7 @@ pub(crate) struct UserPreferences {
     pub(crate) startup_location_policy: StartupLocationPolicy,
     pub(crate) launch_window_policy: LaunchWindowPolicy,
     pub(crate) column_width_adjust_mode: ColumnWidthAdjustMode,
+    pub(crate) blank_double_click: super::BlankDoubleClick,
     pub(crate) startup_custom_directory: PathBuf,
     pub(crate) save_view_state: bool,
     pub(crate) shortcuts: ShortcutConfig,
@@ -144,6 +145,7 @@ impl UserPreferences {
             startup_location_policy: config.startup_location_policy,
             launch_window_policy: config.launch_window_policy,
             column_width_adjust_mode: config.column_width_adjust_mode,
+            blank_double_click: config.blank_double_click.clone(),
             startup_custom_directory: config.startup_custom_directory.clone(),
             save_view_state: config.startup_location_policy.saves_view_state(),
             shortcuts: config.shortcuts.clone(),
@@ -209,6 +211,7 @@ impl UserPreferences {
         config.startup_location_policy = self.startup_location_policy;
         config.launch_window_policy = self.launch_window_policy;
         config.column_width_adjust_mode = self.column_width_adjust_mode;
+        config.blank_double_click = self.blank_double_click.clone();
         config.startup_custom_directory = self.startup_custom_directory.clone();
         config.save_view_state = self.startup_location_policy.saves_view_state();
         config.shortcuts = self.shortcuts.clone();
@@ -311,6 +314,7 @@ impl UserPreferences {
         stored.startup_location = self.startup_location_policy.config_value().to_owned();
         stored.launch_window_policy = self.launch_window_policy.config_value().to_owned();
         stored.column_width_adjust_mode = self.column_width_adjust_mode.config_value().to_owned();
+        stored.blank_double_click = Some(self.blank_double_click.config_value());
         stored.startup_custom_directory = StoredPath::from_path(&self.startup_custom_directory);
         stored.save_view_state = self.startup_location_policy.saves_view_state();
         stored.shortcut_overrides = Some(stored_shortcut_overrides(&self.shortcuts));
@@ -519,6 +523,15 @@ impl UserPreferences {
                 ColumnWidthAdjustMode::from_config_value(&stored.column_width_adjust_mode),
                 default_preferences.column_width_adjust_mode,
             ),
+            // None = 旧版本数据，用默认值。
+            blank_double_click: match stored.blank_double_click.as_deref() {
+                None => default_preferences.blank_double_click.clone(),
+                Some(value) => unrecognized.value_or_default(
+                    "blank_double_click",
+                    super::BlankDoubleClick::from_config_value(value),
+                    default_preferences.blank_double_click.clone(),
+                ),
+            },
             startup_custom_directory: stored.startup_custom_directory.to_path_buf(),
             save_view_state: startup_location_policy.saves_view_state(),
             shortcuts,

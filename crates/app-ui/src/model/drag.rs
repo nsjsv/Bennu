@@ -281,8 +281,29 @@ pub(crate) enum FileDragPhase {
     Dragging,
 }
 
+/// 上一次没按 Ctrl/Shift 的左键按下：同一处、阈值内再按一下就是双击。
 #[derive(Debug, Clone)]
-pub(crate) struct LastActivationClick {
-    pub(crate) path: PathBuf,
+pub(crate) struct LastPointerPress {
+    pub(crate) spot: PressSpot,
     pub(crate) at: Instant,
+}
+
+/// 按在哪：条目按路径认；空白处没有东西可比，按位置认。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PressSpot {
+    Entry(PathBuf),
+    Blank(Point),
+}
+
+/// 按下的是哪一块空白；几块空白单击的意思不一样（多栏的栏空白、补位栏各有各的单击）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BlankArea {
+    /// 列表、图标视图的空白，多栏里栏外的空白。
+    Pane,
+    /// 多栏里一个目录栏的空白。
+    Column(PathBuf),
+    /// 多栏右边补位、没有目录的空栏。
+    ColumnPlaceholder,
+    /// 图标视图里展开的子文件夹面板的空白。
+    IconGridPanel(PathBuf),
 }

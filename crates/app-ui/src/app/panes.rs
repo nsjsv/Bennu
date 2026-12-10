@@ -424,7 +424,7 @@ impl FileBrowser {
         self.selection_marquee = None;
         self.column_resize_drag = None;
         self.pending_keyboard_column_focus = None;
-        self.last_activation_click = None;
+        self.last_pointer_press = None;
         self.follow_terminal_panel_directory();
     }
 

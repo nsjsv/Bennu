@@ -640,7 +640,7 @@ impl FileBrowser {
         self.hovered_sidebar = None;
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
-        self.last_activation_click = None;
+        self.last_pointer_press = None;
         self.column_return_targets.clear();
         self.pending_keyboard_column_focus = None;
         self.pending_selection_reveal = None;
@@ -659,7 +659,7 @@ impl FileBrowser {
         self.hovered_entry = None;
         self.hovered_sidebar = None;
         self.cursor_paste_directory = None;
-        self.last_activation_click = None;
+        self.last_pointer_press = None;
         self.pending_keyboard_column_focus = None;
         self.preview_engine.clear_preview();
         self.context_menu = None;

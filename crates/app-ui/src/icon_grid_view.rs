@@ -30,7 +30,9 @@ use crate::icon_grid_layout::{
     ICON_GRID_STATUS_HEIGHT,
 };
 use crate::input_blocking_space::input_blocking_space;
-use crate::model::{IconGridExpansionAnchor, IconGridViewport, Message, ScrollbarRegion};
+use crate::model::{
+    BlankArea, IconGridExpansionAnchor, IconGridViewport, Message, ScrollbarRegion,
+};
 use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::inline_text_field;
@@ -386,7 +388,10 @@ fn render_band<'a>(
         mouse_area(animated)
             .on_enter(Message::DropTargetHovered(pane.id, directory.clone()))
             .on_exit(Message::DropTargetHoverCleared(pane.id, directory.clone()))
-            .on_press(Message::IconGridPanelPressed(pane.id, directory.clone()))
+            .on_press(Message::BlankPressed(
+                pane.id,
+                BlankArea::IconGridPanel(directory.clone()),
+            ))
             .on_release(Message::DropTargetReleased(pane.id, directory.clone()))
             .on_right_press(Message::BlankAreaRightClicked(pane.id, directory.clone())),
         FileDragHitTestMarker::DirectoryTarget {

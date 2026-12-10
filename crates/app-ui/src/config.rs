@@ -21,6 +21,8 @@ pub(crate) use renderer_probe_cache::{
     clear_renderer_probe_cache, load_renderer_probe_cache, save_renderer_probe_cache,
     RendererProbeCacheRecord,
 };
+mod blank_double_click;
+pub(crate) use blank_double_click::BlankDoubleClick;
 pub(crate) mod column_width_adjust_mode;
 pub(crate) use column_width_adjust_mode::{
     ColumnWidthAdjustMode, DEFAULT_COLUMN_WIDTH_ADJUST_MODE,
@@ -386,6 +388,7 @@ pub(crate) struct UserConfig {
     pub(crate) letter_mode: crate::shortcuts::LetterMode,
     pub(crate) launch_window_policy: LaunchWindowPolicy,
     pub(crate) column_width_adjust_mode: ColumnWidthAdjustMode,
+    pub(crate) blank_double_click: BlankDoubleClick,
     pub(crate) context_menus: ContextMenuPreferences,
     pub(crate) toolbars: crate::toolbar::ToolbarLayout,
     pub(crate) toolbar_icons: crate::toolbar::ToolbarIcons,
@@ -520,6 +523,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         save_view_state: false,
         launch_window_policy: DEFAULT_LAUNCH_WINDOW_POLICY,
         column_width_adjust_mode: DEFAULT_COLUMN_WIDTH_ADJUST_MODE,
+        blank_double_click: BlankDoubleClick::DEFAULT,
         shortcuts: ShortcutConfig::default(),
         letter_mode: crate::shortcuts::LetterMode::TypeToJump,
         context_menus: crate::model::ContextMenuPreferences::defaults(),
@@ -593,6 +597,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         toolbar_icons: crate::toolbar::ToolbarIcons::default(),
         launch_window_policy: DEFAULT_LAUNCH_WINDOW_POLICY,
         column_width_adjust_mode: DEFAULT_COLUMN_WIDTH_ADJUST_MODE,
+        blank_double_click: BlankDoubleClick::DEFAULT,
         transfer_download_dir: None,
         transfer_device_alias: None,
         transfer_favorite_devices: Vec::new(),

@@ -102,7 +102,7 @@ fn shift_range_click_does_not_seed_activation_double_click() {
     browser.keyboard_modifiers = keyboard::Modifiers::SHIFT;
     drop(browser.handle_column_entry_clicked(second.clone()));
 
-    assert!(browser.last_activation_click.is_none());
+    assert!(browser.last_pointer_press.is_none());
     assert_eq!(
         browser.tab().selected_paths,
         HashSet::from([first.clone(), second.clone()])
@@ -253,7 +253,7 @@ fn control_selection_click_does_not_seed_activation_double_click() {
     browser.keyboard_modifiers = keyboard::Modifiers::CTRL;
     drop(browser.handle_column_entry_clicked(second.clone()));
 
-    assert!(browser.last_activation_click.is_none());
+    assert!(browser.last_pointer_press.is_none());
     assert_eq!(
         browser.tab().selected_paths,
         HashSet::from([first, second.clone()])
@@ -277,7 +277,7 @@ fn plain_double_click_still_activates_directory() {
 
     assert_eq!(browser.tab().current_directory().unwrap(), directory);
     assert!(matches!(browser.file_drag, None));
-    assert!(browser.last_activation_click.is_none());
+    assert!(browser.last_pointer_press.is_none());
     assert_eq!(
         browser.tab().back_stack,
         vec![HistoryEntry::Directory(PathBuf::from("/workspace"))]

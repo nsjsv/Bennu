@@ -252,9 +252,6 @@ impl FileBrowser {
             Message::IconGridDirectoryToggled(pane_id, anchor) => {
                 self.toggle_icon_grid_directory(pane_id, anchor)
             }
-            Message::IconGridPanelPressed(pane_id, directory) => {
-                self.press_icon_grid_panel(pane_id, directory)
-            }
             Message::ListDirectoryToggled(pane_id, path) => {
                 self.toggle_list_directory(pane_id, path)
             }
@@ -301,20 +298,6 @@ impl FileBrowser {
                     return Task::none();
                 }
                 self.handle_column_entry_clicked(path)
-            }
-            Message::ColumnBlankClicked(pane_id, path) => {
-                self.activate_pane(pane_id);
-                if self.pane_drag.is_some() || self.ctrl_shift_pane_drag_shortcut_is_pressed() {
-                    return Task::none();
-                }
-                self.start_column_blank_selection_marquee(path)
-            }
-            Message::ColumnPlaceholderPressed(pane_id) => {
-                self.activate_pane(pane_id);
-                if self.pane_drag.is_some() || self.ctrl_shift_pane_drag_shortcut_is_pressed() {
-                    return Task::none();
-                }
-                self.handle_column_placeholder_pressed()
             }
             Message::EntryReleased(pane_id, path) => {
                 let releasing_file_drag = self.file_drag.is_some();
@@ -420,13 +403,7 @@ impl FileBrowser {
                     self.request_breadcrumb_drop_target_bounds_measurement(),
                 ])
             }
-            Message::BlankAreaPressed(pane_id) => {
-                self.activate_pane(pane_id);
-                if self.pane_drag.is_some() || self.ctrl_shift_pane_drag_shortcut_is_pressed() {
-                    return Task::none();
-                }
-                self.start_selection_marquee()
-            }
+            Message::BlankPressed(pane_id, area) => self.press_blank(pane_id, area),
             Message::ColumnBlankRightClicked(pane_id, directory) => {
                 self.activate_pane(pane_id);
                 self.handle_column_blank_right_clicked(directory)
@@ -937,6 +914,13 @@ impl FileBrowser {
             Message::VisibleColumnCountSelected(count) => self.select_visible_column_count(count),
             Message::ColumnWidthAdjustModeSelected(mode) => {
                 self.select_column_width_adjust_mode(mode)
+            }
+            Message::BlankDoubleClickSelected(choice) => {
+                if self.user_config.blank_double_click == choice {
+                    return Task::none();
+                }
+                self.user_config.blank_double_click = choice;
+                self.persist_user_preferences_command()
             }
             Message::StartupLocationPolicySelected(policy) => {
                 self.select_startup_location_policy(policy)

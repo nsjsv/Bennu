@@ -237,6 +237,8 @@ use ::file_operations::FileOperationQueue;
 use bennu_preview::preview_window_chrome::preview_pin_button;
 use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
 const DOUBLE_CLICK_THRESHOLD: Duration = Duration::from_millis(500);
+/// 空白处没有条目可比，两下要落在差不多同一点才算双击；5 是常见桌面工具包默认的双击距离。
+const DOUBLE_CLICK_DISTANCE: f32 = 5.0;
 const POINTER_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
 const PREVIEW_TREE_ANIMATION_INTERVAL: Duration = bennu_theme::animation::FRAME_INTERVAL_60HZ;
 const OPERATION_PROGRESS_ANIMATION_INTERVAL: Duration = Duration::from_millis(80);
@@ -526,7 +528,7 @@ pub(crate) struct FileBrowser {
     column_resize_drag: Option<ColumnResizeDrag>,
     list_column_resize_drag: Option<crate::app::list_view_settings::ListColumnResizeDrag>,
     list_column_reorder_drag: Option<crate::app::list_view_settings::ListColumnReorderDrag>,
-    last_activation_click: Option<crate::model::LastActivationClick>,
+    last_pointer_press: Option<crate::model::LastPointerPress>,
     pub(crate) operation_queue: FileOperationQueue,
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
     pub(crate) state_database: Option<bennu_state::StateDatabase>,
@@ -948,7 +950,7 @@ impl FileBrowser {
             column_resize_drag: None,
             list_column_resize_drag: None,
             list_column_reorder_drag: None,
-            last_activation_click: None,
+            last_pointer_press: None,
             operation_queue: FileOperationQueue::new(),
             state_database: None,
             operation_progress_animation_frame: 0,

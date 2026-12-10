@@ -98,10 +98,7 @@ impl FileBrowser {
         match message {
             ToolbarMessage::Pressed(target) => {
                 self.context_menu = None;
-                match target {
-                    ShortcutTarget::Builtin(action) => self.invoke_shortcut(action),
-                    ShortcutTarget::Action(id) => self.invoke_action_from_keyboard(&id),
-                }
+                self.invoke_shortcut_target(target)
             }
             ToolbarMessage::OverflowOpened { bar, items, anchor } => {
                 self.context_menu = Some(ContextMenuState::ToolbarOverflow(

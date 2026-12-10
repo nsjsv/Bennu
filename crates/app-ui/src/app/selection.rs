@@ -1,22 +1,23 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use file_core::{
     archive_opens_as_folder, is_supported_archive_path, DirectoryEntry, EntryNameKind, FileKind,
 };
 use iced::Task;
 
-use super::{FileBrowser, DOUBLE_CLICK_THRESHOLD};
+use super::FileBrowser;
 
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserViewMode, ContextMenuState, FileContextMenuExpansion,
     FileContextMenuState, FileDeleteAction, FileDragSpringSource, FileDragStationaryAction,
-    FileDropTarget, LastActivationClick, Message,
+    FileDropTarget, Message, PressSpot,
 };
 
 #[cfg(test)]
 mod activation_tests;
+#[cfg(test)]
+mod blank_double_click_tests;
 mod clipboard;
 // 高级新建文件夹复用同一收纳谓词，与「用选中项新建文件夹」同语义。
 pub(in crate::app) use clipboard::gather_sources_in_directory;
@@ -36,6 +37,7 @@ mod keyboard_movement;
 pub(in crate::app) use keyboard_movement::letter_input_deadline;
 mod keyboard_navigation;
 mod marquee;
+mod pointer_press;
 pub(in crate::app) use marquee::MarqueeApplied;
 mod menu_state;
 mod range_selection;
@@ -125,17 +127,7 @@ impl FileBrowser {
         let was_selected = self.is_path_selected(&path);
         let rename_command = self.commit_rename_if_active();
 
-        let now = Instant::now();
-        let has_selection_modifier =
-            self.keyboard_modifiers.control() || self.keyboard_modifiers.shift();
-        let is_double_click = !has_selection_modifier
-            && self
-                .last_activation_click
-                .as_ref()
-                .is_some_and(|last_activation_click| {
-                    last_activation_click.path == path
-                        && now.duration_since(last_activation_click.at) <= DOUBLE_CLICK_THRESHOLD
-                });
+        let is_double_click = self.press_completes_double_click(PressSpot::Entry(path.clone()));
         let mut drag_start_command = Task::none();
 
         if self.keyboard_modifiers.shift() {
@@ -168,15 +160,6 @@ impl FileBrowser {
             drag_start_command =
                 self.start_file_drag(path.clone(), stationary_action, column_directories_snapshot);
         }
-
-        self.last_activation_click = if has_selection_modifier {
-            None
-        } else {
-            Some(LastActivationClick {
-                path: path.clone(),
-                at: now,
-            })
-        };
 
         let action_command = if is_double_click {
             self.drag_selection_anchor = None;

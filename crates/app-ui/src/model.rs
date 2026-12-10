@@ -222,13 +222,13 @@ mod x11_dnd;
 pub(crate) use x11_dnd::X11DndMessage;
 mod drag;
 pub(crate) use drag::{
-    BreadcrumbDropTargetBounds, DirectoryFileDragTargetBounds, FileDragBlockedDirectoryBounds,
-    FileDragDropIntent, FileDragHitTestBounds, FileDragNativeDndState, FileDragPhase,
-    FileDragPreviewEntry, FileDragSpringHover, FileDragSpringSource, FileDragState,
-    FileDragStationaryAction, FileDropEntryTargetBounds, FileDropHitTestBounds,
-    LastActivationClick, PaneDragPointerPress, PaneDragState, PaneDropTarget,
-    SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarFileDragTargetBounds, TabDragMode,
-    TabDragState, TabSplitTarget,
+    BlankArea, BreadcrumbDropTargetBounds, DirectoryFileDragTargetBounds,
+    FileDragBlockedDirectoryBounds, FileDragDropIntent, FileDragHitTestBounds,
+    FileDragNativeDndState, FileDragPhase, FileDragPreviewEntry, FileDragSpringHover,
+    FileDragSpringSource, FileDragState, FileDragStationaryAction, FileDropEntryTargetBounds,
+    FileDropHitTestBounds, LastPointerPress, PaneDragPointerPress, PaneDragState, PaneDropTarget,
+    PressSpot, SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarFileDragTargetBounds,
+    TabDragMode, TabDragState, TabSplitTarget,
 };
 pub(crate) use drag::{DraggedPaths, FileDragSources};
 
@@ -412,7 +412,6 @@ pub(crate) enum Message {
     FolderStylesRead(Vec<(std::path::PathBuf, file_core::FolderStyle)>),
     GitStatus(crate::app::git_status::GitStatusMessage),
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
-    IconGridPanelPressed(BrowserPaneId, PathBuf),
     ListDirectoryToggled(BrowserPaneId, PathBuf),
     FlatEntryClicked(BrowserPaneId, PathBuf),
     ListHeaderRightClicked(BrowserPaneId),
@@ -434,9 +433,7 @@ pub(crate) enum Message {
         Result<ListDirectorySummary, String>,
     ),
     ColumnEntryClicked(BrowserPaneId, PathBuf),
-    ColumnBlankClicked(BrowserPaneId, PathBuf),
     ColumnBlankRightClicked(BrowserPaneId, PathBuf),
-    ColumnPlaceholderPressed(BrowserPaneId),
     EntryReleased(BrowserPaneId, PathBuf),
     EntryRightClicked(BrowserPaneId, PathBuf),
     EntryHovered(BrowserPaneId, PathBuf),
@@ -448,7 +445,7 @@ pub(crate) enum Message {
     DropTargetHovered(BrowserPaneId, PathBuf),
     DropTargetHoverCleared(BrowserPaneId, PathBuf),
     DropTargetReleased(BrowserPaneId, PathBuf),
-    BlankAreaPressed(BrowserPaneId),
+    BlankPressed(BrowserPaneId, BlankArea),
     BlankAreaRightClicked(BrowserPaneId, PathBuf),
     TrashBlankAreaRightClicked(BrowserPaneId),
     SidebarHovered(PathBuf),
@@ -707,6 +704,7 @@ pub(crate) enum Message {
     HandPointerOnControlsToggled,
     VisibleColumnCountSelected(usize),
     ColumnWidthAdjustModeSelected(crate::config::ColumnWidthAdjustMode),
+    BlankDoubleClickSelected(crate::config::BlankDoubleClick),
     NetworkListThumbnailDownloadsToggled,
     SearchContentIndexingToggled,
     PreviewSizeLimitInputChanged(usize, String),

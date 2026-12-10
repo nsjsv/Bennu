@@ -311,19 +311,6 @@ impl FileBrowser {
         self.schedule_thumbnail_refresh()
     }
 
-    pub(super) fn press_icon_grid_panel(
-        &mut self,
-        pane_id: BrowserPaneId,
-        directory: PathBuf,
-    ) -> Task<Message> {
-        self.activate_pane(pane_id);
-        if self.pane_drag.is_some() || self.ctrl_shift_pane_drag_shortcut_is_pressed() {
-            return Task::none();
-        }
-        self.cancel_expansion_follow_plans();
-        self.start_icon_grid_panel_selection_marquee(directory)
-    }
-
     pub(super) fn prepare_icon_grid_entry_interaction(&mut self, path: &Path) -> Task<Message> {
         if self.tab().view_mode() != BrowserViewMode::Icons {
             return Task::none();

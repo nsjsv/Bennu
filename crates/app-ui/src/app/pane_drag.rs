@@ -635,7 +635,10 @@ mod tests {
             Some(PathBuf::from("/workspace/left/src"));
         browser.cursor_position.set(Some(Point::new(10.0, 50.0)));
 
-        drop(browser.update(Message::ColumnPlaceholderPressed(BrowserPaneId::PRIMARY)));
+        drop(browser.update(Message::BlankPressed(
+            BrowserPaneId::PRIMARY,
+            crate::model::BlankArea::ColumnPlaceholder,
+        )));
         drop(browser.update(Message::CursorMoved {
             window: browser.main_window,
             position: Point::new(190.0, 50.0),

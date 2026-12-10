@@ -314,6 +314,14 @@ impl FileBrowser {
             || !self.file_browser_content_shortcuts_enabled()
     }
 
+    /// 按工具栏按钮、双击空白处：内置命令照它的快捷键执行，动作照动作的快捷键执行。
+    pub(super) fn invoke_shortcut_target(&mut self, target: ShortcutTarget) -> Task<Message> {
+        match target {
+            ShortcutTarget::Builtin(action) => self.invoke_shortcut(action),
+            ShortcutTarget::Action(id) => self.invoke_action_from_keyboard(&id),
+        }
+    }
+
     pub(crate) fn invoke_shortcut(&mut self, action: ShortcutAction) -> Task<Message> {
         match action {
             ShortcutAction::OpenSelected => self.activate_selected_path(),

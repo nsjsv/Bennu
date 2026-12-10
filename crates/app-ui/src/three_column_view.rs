@@ -23,7 +23,8 @@ use crate::file_entry_view::{
 use crate::formatting::empty_location;
 use crate::input_blocking_space::input_blocking_space;
 use crate::model::{
-    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, Message, ScrollbarRegion,
+    BlankArea, BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, Message,
+    ScrollbarRegion,
 };
 use crate::transfer_placeholders::{MergedTransferItem, MergedTransferItems};
 use crate::view::{column_browser_scroll_id, pane_blank_area, rename_field, rename_input_id};
@@ -339,7 +340,10 @@ fn directory_column<'a>(
         mouse_area(column)
             .on_enter(Message::DropTargetHovered(pane.id, directory.clone()))
             .on_exit(Message::DropTargetHoverCleared(pane.id, directory.clone()))
-            .on_press(Message::ColumnBlankClicked(pane.id, directory.clone()))
+            .on_press(Message::BlankPressed(
+                pane.id,
+                BlankArea::Column(directory.clone()),
+            ))
             .on_release(Message::DropTargetReleased(pane.id, directory.clone()))
             .on_right_press(Message::ColumnBlankRightClicked(pane.id, directory.clone())),
         FileDragHitTestMarker::DirectoryTarget {
@@ -361,7 +365,7 @@ fn empty_column(
                 .height(Length::Fill)
                 .style(column_panel_style),
         )
-        .on_press(Message::ColumnPlaceholderPressed(pane_id))
+        .on_press(Message::BlankPressed(pane_id, BlankArea::ColumnPlaceholder))
         .on_release(Message::DropTargetReleased(
             pane_id,
             fallback_directory.clone(),

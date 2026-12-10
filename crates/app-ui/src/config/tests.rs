@@ -887,6 +887,36 @@ fn media_preview_volume_roundtrips_as_a_percentage() {
 }
 
 #[test]
+fn blank_double_click_is_stored_and_unknown_values_are_reported() {
+    let default = default_user_config();
+    assert_eq!(default.blank_double_click, BlankDoubleClick::DEFAULT);
+    let mut config = default.clone();
+    config.blank_double_click = BlankDoubleClick::Run(ShortcutAction::SelectAll.into());
+    let mut stored = config.user_preferences().to_stored();
+    let restored = UserPreferences::from_stored(stored.clone(), &default).preferences;
+    assert_eq!(restored.blank_double_click, config.blank_double_click);
+
+    stored.blank_double_click = None;
+    let interpreted = UserPreferences::from_stored(stored.clone(), &default);
+    assert_eq!(
+        interpreted.preferences.blank_double_click,
+        BlankDoubleClick::DEFAULT
+    );
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+
+    stored.blank_double_click = Some("delete".to_owned());
+    let interpreted = UserPreferences::from_stored(stored, &default);
+    assert_eq!(
+        interpreted.preferences.blank_double_click,
+        BlankDoubleClick::DEFAULT
+    );
+    assert_eq!(
+        interpreted.unrecognized.into_keys(),
+        vec!["blank_double_click"]
+    );
+}
+
+#[test]
 fn audio_end_action_roundtrips_and_unknown_values_fall_back() {
     use bennu_preview::preview_config::MediaEndAction;
     let default = default_user_config();

@@ -20,7 +20,6 @@ use crate::appearance::{
 use crate::breadcrumb_drop_target_bounds::{
     track_breadcrumb_drop_target, track_breadcrumb_viewport,
 };
-use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{
     breadcrumb_segments, displayed_address_directory, BreadcrumbSegment, BreadcrumbSegmentKind,
     BrowserLocation, BrowserPaneId, FileDropTarget, Message, ScrollbarRegion, SearchDirectoryScope,
@@ -30,9 +29,10 @@ use crate::view::{icon_tone_style, themed_icon, IconTone};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::anchored_popup::anchored_popup;
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::measured_text::measured_middle_ellipsized_line;
-
-const PATH_SUGGESTION_MAX_CHARS: usize = 72;
+use bennu_theme::measured_text::{
+    measured_middle_ellipsized_line, measured_middle_ellipsized_text,
+};
+use bennu_theme::typography::BODY_SIZE;
 
 pub(crate) fn address_input_id(pane_id: BrowserPaneId) -> iced::widget::Id {
     iced::widget::Id::from(format!("address-input-{}", pane_id.key()))
@@ -474,11 +474,9 @@ fn path_suggestion_row(
     path: &Path,
     is_selected: bool,
 ) -> Element<'_, Message> {
-    let label = path.to_string_lossy();
-    let label = format_middle_ellipsized_text(label.as_ref(), PATH_SUGGESTION_MAX_CHARS);
-    let item = container(readable_text(label).width(Length::Fill))
-        .padding([5, 8])
-        .width(Length::Fill);
+    // 一行，按下拉实际的宽度从中间省略（路径两头都要紧）；按字数截的窄了会折成两行。
+    let label = measured_middle_ellipsized_text(path.to_string_lossy().into_owned(), BODY_SIZE);
+    let item = container(label).padding([5, 8]).width(Length::Fill);
     let item = if is_selected {
         item.style(selected_path_suggestion_item_style)
     } else {

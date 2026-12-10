@@ -8,9 +8,6 @@ const TAB_BAR_HIDE_DURATION: Duration = Duration::from_millis(140);
 const TAB_INTRO_DURATION: Duration = Duration::from_millis(180);
 const TAB_CLOSE_DURATION: Duration = Duration::from_millis(150);
 const TAB_REORDER_DURATION: Duration = Duration::from_millis(160);
-pub(super) const TAB_REORDER_HORIZONTAL_PADDING: f32 = 36.0;
-pub(super) const TAB_REORDER_SPACING: f32 = 6.0;
-pub(super) const TAB_REORDER_MIN_SLOT_WIDTH: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum TabBarReveal {

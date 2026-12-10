@@ -78,7 +78,7 @@ impl FileBrowser {
         }
     }
 
-    fn open_tab_ids(&self) -> Vec<usize> {
+    pub(super) fn open_tab_ids(&self) -> Vec<usize> {
         self.pane()
             .tabs
             .iter()

@@ -503,6 +503,12 @@ pub(crate) struct FileBrowser {
     cursor_over_browser_content_pane: Option<BrowserPaneId>,
     hovered_pane_id: Option<BrowserPaneId>,
     hovered_list_header_column: Option<(BrowserPaneId, ListColumnKind)>,
+    /// 指针压着的标签。
+    hovered_tab: Option<(BrowserPaneId, usize)>,
+    /// 标签条上滚轮还没攒够切一页的那部分（触控板一次滑动发很多小事件）。
+    tab_wheel_travel: f32,
+    /// 各窗格标签条的滚动（窗格关了就去掉）。
+    tab_strips: HashMap<BrowserPaneId, tabs::TabStripState>,
     /// 光标最后进入的分组索引栏:栏是事件屏障(除滚轮),滚动补偿重算
     /// 必须知道"光标正压在栏上",否则会把栏下层的行误判成 hover。
     /// 栏不可见时由重算路径自愈清除,不逐个卸载点排查。
@@ -927,6 +933,9 @@ impl FileBrowser {
             cursor_over_browser_content_pane: None,
             hovered_pane_id: None,
             hovered_list_header_column: None,
+            hovered_tab: None,
+            tab_wheel_travel: 0.0,
+            tab_strips: HashMap::new(),
             hovered_grouping_rail_pane: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,

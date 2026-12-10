@@ -6,9 +6,10 @@ use iced::{Element, Length, Theme};
 use super::grid::terminal_grid;
 use super::session::SessionId;
 use super::{FileBrowser, TerminalPanelMessage, PANEL_HORIZONTAL_PADDING};
-use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;
+use bennu_theme::controls::full_name_bubble;
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::measured_text::measured_middle_ellipsized_label_with_hint;
 use bennu_theme::typography::CAPTION_SIZE;
 
 /// 终端字号。
@@ -38,7 +39,6 @@ const TAB_UNREAD_DOT_SIZE: f32 = 5.0;
 /// 未读圆点占位宽(含间距);恒定占位保证标题不因圆点出现而横跳。
 const TAB_UNREAD_DOT_SLOT_WIDTH: f32 = TAB_UNREAD_DOT_SIZE + 3.0;
 /// 标签标题最大字符数。
-const TAB_LABEL_MAX_CHARS: usize = 20;
 /// 标签条「+」按钮的图标与按钮尺寸。
 const TAB_ADD_ICON_SIZE: f32 = 13.0;
 pub(crate) const TAB_ADD_BUTTON_SIZE: f32 = 20.0;
@@ -201,9 +201,12 @@ fn terminal_tab_button<'a>(
         .unwrap_or_else(|| directory.to_string_lossy().into_owned());
     let label = row![
         space::Space::new().width(Length::Fixed(TAB_CLOSE_SLOT_WIDTH)),
-        container(
-            text(format_middle_ellipsized_text(&title, TAB_LABEL_MAX_CHARS)).size(CAPTION_SIZE)
-        )
+        // 一行，按标签实际的宽度从中间省略：按字数截的标题窄了会折成几行被切掉。
+        container(measured_middle_ellipsized_label_with_hint(
+            title.clone(),
+            CAPTION_SIZE,
+            full_name_bubble(title)
+        ))
         .center_x(Length::Fill),
         unread_dot_slot(has_unread_output),
         button(

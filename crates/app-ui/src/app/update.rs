@@ -53,6 +53,7 @@ impl FileBrowser {
         // 分组键对不上了（换了分组方式、补到了文件信息、过了零点）就交给后台重算。
         let root_groups_command = self.compute_stale_root_groups();
         let window_icon_command = self.sync_window_icons();
+        let tab_strip_command = self.reveal_active_tabs();
         Task::batch([
             command,
             right_preview_panel_command,
@@ -64,6 +65,7 @@ impl FileBrowser {
             directory_totals_command,
             root_groups_command,
             window_icon_command,
+            tab_strip_command,
         ])
     }
 
@@ -1058,7 +1060,14 @@ impl FileBrowser {
                 self.activate_pane(pane_id);
                 self.close_tab(tab_id)
             }
-            Message::TabDragEntered(pane_id, tab_id) => self.reorder_dragged_tab(pane_id, tab_id),
+            Message::TabPointerEntered(pane_id, tab_id) => {
+                self.tab_pointer_entered(pane_id, tab_id)
+            }
+            Message::TabPointerLeft(pane_id, tab_id) => self.tab_pointer_left(pane_id, tab_id),
+            Message::TabStripWheeled(pane_id, delta) => self.switch_tab_by_wheel(pane_id, delta),
+            Message::TabStripScrolled(pane_id, scroll) => {
+                self.accept_tab_strip_scroll(pane_id, scroll)
+            }
             Message::TabDragFinished => self.finish_tab_drag_from_captured_release(),
             Message::TabFileDropEntered(id, tab) => self.accept_tab_file_drop_entered(id, tab),
             Message::TabFileDropExited(id, tab) => self.accept_tab_file_drop_exited(id, tab),

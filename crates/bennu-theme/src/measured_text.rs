@@ -51,6 +51,20 @@ where
     tooltip::with_hint(MeasuredEllipsizedText::single_line(content, size), hint)
 }
 
+/// 宽度跟着字走的单行（标签页标题这类要和图标一起居中的）：放不下从中间省略，被省略时
+/// 鼠标停一会儿显示 `hint`。宽度会变的地方不按字数截：字数截得再短，窄了照样折成几行被切掉
+/// （窗格标签窄了只剩图标，2026-12-10 用户报）。
+pub fn measured_middle_ellipsized_label_with_hint<'a, Message>(
+    content: impl Into<String>,
+    size: f32,
+    hint: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message>
+where
+    Message: 'a,
+{
+    tooltip::with_hint(MeasuredEllipsizedText::new(content).size(size), hint)
+}
+
 /// 列表里时间、大小、类型这类值：单行，放不下从末尾省略（开头的日期、数字留着），被省略时
 /// 鼠标停一会儿显示 `hint`。
 pub fn measured_end_ellipsized_text_with_hint<'a, Message>(

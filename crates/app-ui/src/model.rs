@@ -69,6 +69,8 @@ pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
 };
 mod path_migration;
+mod tab_strip;
+pub(crate) use tab_strip::TabStripScroll;
 mod split_layout;
 pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_PORTION_TOTAL};
 mod trash;
@@ -234,6 +236,7 @@ pub(crate) use drag::{DraggedPaths, FileDragSources};
 pub(crate) enum ScrollbarRegion {
     Sidebar,
     AddressBar(BrowserPaneId),
+    TabStrip(BrowserPaneId),
     PaneList(BrowserPaneId),
     PaneIcons(BrowserPaneId),
     ColumnBrowser(BrowserPaneId),
@@ -765,7 +768,13 @@ pub(crate) enum Message {
     OpenTrashInNewTab(BrowserPaneId),
     TabPressed(BrowserPaneId, usize),
     TabCloseRequested(BrowserPaneId, usize),
-    TabDragEntered(BrowserPaneId, usize),
+    /// 指针进了标签：拖着标签时换位置，平时记下悬停（没选中的标签悬停才出 ×）。
+    TabPointerEntered(BrowserPaneId, usize),
+    TabPointerLeft(BrowserPaneId, usize),
+    /// 在标签条上竖着滚滚轮：切到左边 / 右边的标签页（横着滑是滚动标签条）。
+    TabStripWheeled(BrowserPaneId, iced::mouse::ScrollDelta),
+    /// 标签条滚动区报上来的位置（标签放不下、能滚的时候）。
+    TabStripScrolled(BrowserPaneId, TabStripScroll),
     TabDragFinished,
     TabFileDropEntered(FileDragGestureId, TabFileDropTarget),
     TabFileDropExited(FileDragGestureId, TabFileDropTarget),

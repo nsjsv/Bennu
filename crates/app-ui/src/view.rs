@@ -135,8 +135,9 @@ use crate::operation_queue_view::{
 use crate::selection_marquee::selection_marquee_layer;
 use crate::three_column_view::column_browser_view;
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::{full_name_bubble, tooltip};
+use bennu_theme::controls::full_name_bubble;
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::measured_text::measured_middle_ellipsized_label_with_hint;
 
 use self::network_connections::network_connection_editor_panel;
 // 图标色调词汇已下沉 bennu-theme（主程序与 portal 同源）；这里重导出
@@ -151,7 +152,7 @@ use space_shortage::space_shortage_panel;
 use batch_rename::batch_rename_panel;
 use bennu_preview::window_shell::{single_window, split_window, HeaderBar, SplitPane};
 pub(super) use bennu_theme::icons::{icon_tone_style, themed_icon, IconTone};
-use bennu_theme::typography::CAPTION_SIZE;
+use bennu_theme::typography::{BODY_SIZE, CAPTION_SIZE};
 use checksum::checksum_panel;
 use convert::convert_panel;
 use floating_panels::{
@@ -173,10 +174,15 @@ const TAB_ICON_SIZE: f32 = 14.0;
 const TAB_CLOSE_ICON_SIZE: f32 = 12.0;
 const TAB_CLOSE_SLOT_WIDTH: f32 = 22.0;
 const TAB_BAR_EXPANDED_HEIGHT: f32 = 34.0;
+/// 标签条左右的内边距、标签之间的间距、一个标签最窄多宽：视图按它排，拖动换位时的让位动画、
+/// 切过去后把标签露出来也按它算。
+pub(crate) const TAB_STRIP_PADDING_X: f32 = 18.0;
+pub(crate) const TAB_SPACING: f32 = 6.0;
+/// 再窄，选中的标签（还要放 ×）里名字就只剩几个字了；放不下时按它排、标签条左右滚动。
+pub(crate) const TAB_MIN_WIDTH: f32 = 140.0;
 const TAB_FILL_PORTION: u16 = 1000;
 const TAB_DRAG_PREVIEW_WIDTH: f32 = 220.0;
 pub(super) const MENU_ICON_SIZE: f32 = 16.0;
-const TAB_LABEL_MAX_CHARS: usize = 24;
 const ERROR_NOTIFICATION_CONTENT_OFFSET_X: f32 = 18.0;
 const ERROR_NOTIFICATION_FLOAT_Y: f32 = 18.0;
 const NOTIFICATION_STACK_SPACING: f32 = 10.0;
@@ -1146,19 +1152,13 @@ fn directory_title_content<'a>(directory: &Path) -> Row<'a, Message> {
     title_row(IconSymbol::Folder, tab_title_text(directory))
 }
 
-/// 标题太长时中间省略到 `TAB_LABEL_MAX_CHARS` 个字，鼠标停一会儿显示全文。
+/// 标题一行，按标签实际的宽度从中间省略，被省略时鼠标停一会儿显示全文。
 fn title_row<'a>(symbol: IconSymbol, title: String) -> Row<'a, Message> {
-    let shown = format_middle_ellipsized_text(&title, TAB_LABEL_MAX_CHARS);
-    let label: Element<'a, Message> = if shown == title {
-        readable_text(shown).into()
-    } else {
-        tooltip(
-            readable_text(shown),
-            full_name_bubble(title),
-            iced::widget::tooltip::Position::Bottom,
-        )
-        .into()
-    };
+    let label = measured_middle_ellipsized_label_with_hint(
+        title.clone(),
+        BODY_SIZE,
+        full_name_bubble(title),
+    );
     row![themed_icon(symbol, IconTone::Normal, TAB_ICON_SIZE), label]
         .spacing(6)
         .align_y(Alignment::Center)

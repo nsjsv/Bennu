@@ -9,14 +9,16 @@ use crate::model::{
     BrowserTab, BrowserViewMode, FileDragPhase, Message, NavigationMode, SearchWorkspaceSessionId,
     SplitAxis, SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
 };
+use crate::view::{TAB_MIN_WIDTH, TAB_SPACING, TAB_STRIP_PADDING_X};
 
 mod animation;
 pub(crate) use animation::{TabAnimationState, TabBarReveal};
-use animation::{TAB_REORDER_HORIZONTAL_PADDING, TAB_REORDER_MIN_SLOT_WIDTH, TAB_REORDER_SPACING};
 mod closed_tabs;
 mod folder_middle_click_split;
 mod keyboard_tabs;
 pub(super) use keyboard_tabs::TabDirection;
+mod strip;
+pub(in crate::app) use strip::TabStripState;
 #[cfg(test)]
 mod view_mode_follow_tests;
 #[cfg(test)]
@@ -649,10 +651,9 @@ impl FileBrowser {
 
     fn tab_reorder_slot_width(&self) -> f32 {
         let tab_count = self.pane().tabs.len().max(1) as f32;
-        let available_width = self.pane_content_width()
-            - TAB_REORDER_HORIZONTAL_PADDING
-            - TAB_REORDER_SPACING * (tab_count - 1.0);
-        (available_width / tab_count).max(TAB_REORDER_MIN_SLOT_WIDTH)
+        let available_width =
+            self.pane_content_width() - 2.0 * TAB_STRIP_PADDING_X - TAB_SPACING * (tab_count - 1.0);
+        (available_width / tab_count).max(TAB_MIN_WIDTH)
     }
 }
 

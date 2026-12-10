@@ -79,6 +79,9 @@ pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> iced::widget::Id {
         ScrollbarRegion::AddressBar(pane_id) => {
             iced::widget::Id::from(format!("address-bar-{}", pane_id.key()))
         }
+        ScrollbarRegion::TabStrip(pane_id) => {
+            iced::widget::Id::from(format!("tab-strip-{}", pane_id.key()))
+        }
         ScrollbarRegion::PaneList(pane_id) => {
             iced::widget::Id::from(format!("pane-list-{}", pane_id.key()))
         }
@@ -113,7 +116,10 @@ pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> iced::widget::Id {
 fn smooth_scroll_axis(region: &ScrollbarRegion) -> SmoothScrollAxis {
     match region {
         ScrollbarRegion::AddressBar(_) => SmoothScrollAxis::HorizontalFromPrimaryWheel,
-        ScrollbarRegion::ColumnBrowser(_) => SmoothScrollAxis::Horizontal,
+        // 标签条：Shift+滚轮、触控板横滑滚动它；竖着滚滚轮不认领，留给标签条切标签页。
+        ScrollbarRegion::ColumnBrowser(_) | ScrollbarRegion::TabStrip(_) => {
+            SmoothScrollAxis::Horizontal
+        }
         // 多栏单列是竖向滚动区：shift 横滚的目标是外层整排列排
         // (ColumnBrowser)，本区在 shift 下不认领滚轮，让事件冒泡。
         ScrollbarRegion::Column { .. } => SmoothScrollAxis::VerticalIgnoringShift,
@@ -203,15 +209,21 @@ mod tests {
         wheel_delta_for_axis(smooth_scroll_axis(region), shift_pressed, delta)
     }
 
+    /// 标签条也是：竖着滚的滚轮不认领，留给标签条切标签页。
     #[test]
     fn horizontal_region_ignores_unshifted_vertical_wheel() {
-        let delta = wheel_delta_for_region(
-            &ScrollbarRegion::ColumnBrowser(BrowserPaneId::PRIMARY),
-            false,
-            mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
-        );
+        for region in [
+            ScrollbarRegion::ColumnBrowser(BrowserPaneId::PRIMARY),
+            ScrollbarRegion::TabStrip(BrowserPaneId::PRIMARY),
+        ] {
+            let delta = wheel_delta_for_region(
+                &region,
+                false,
+                mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            );
 
-        assert_eq!(delta, None);
+            assert_eq!(delta, None);
+        }
     }
 
     #[test]

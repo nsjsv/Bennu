@@ -1,8 +1,8 @@
 use super::{
-    displayed_content_is_ellipsized, fit_middle_ellipsized_by, fit_middle_ellipsized_text,
+    displayed_content_is_ellipsized, fit_ellipsized_by, fit_ellipsized_text,
     format_middle_ellipsized_text, measured_text_fits, middle_ellipsized_candidate,
-    middle_ellipsized_filename_candidate, shaping_for_content, MeasuredMiddleEllipsizedText,
-    MeasuredMiddleEllipsizedTextState, MeasuredTextLayoutKey, MiddleEllipsisKind, ELLIPSIS_MARKER,
+    middle_ellipsized_filename_candidate, shaping_for_content, EllipsisKind,
+    MeasuredEllipsizedText, MeasuredEllipsizedTextState, MeasuredTextLayoutKey, ELLIPSIS_MARKER,
 };
 use iced::advanced::text::{self, Paragraph as _};
 use iced::advanced::{image, layout, mouse, renderer, widget::Tree, Layout};
@@ -97,7 +97,7 @@ impl text::Renderer for RecordingRenderer {
 }
 
 fn recorded_widget_draw(align_x: text::Alignment) -> (Rectangle, Size, Point) {
-    let widget = MeasuredMiddleEllipsizedText::new("short.txt")
+    let widget = MeasuredEllipsizedText::new("short.txt")
         .size(ICON_GRID_LABEL_SIZE)
         .line_height(text::LineHeight::Absolute(Pixels(
             ICON_GRID_LABEL_LINE_HEIGHT_PX,
@@ -128,7 +128,7 @@ fn recorded_widget_draw(align_x: text::Alignment) -> (Rectangle, Size, Point) {
     );
     let paragraph = &tree
         .state
-        .downcast_ref::<MeasuredMiddleEllipsizedTextState<
+        .downcast_ref::<MeasuredEllipsizedTextState<
             <RecordingRenderer as text::Renderer>::Paragraph,
             <RecordingRenderer as text::Renderer>::Font,
         >>()
@@ -194,7 +194,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     );
 
@@ -207,7 +207,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     ));
     assert!(!key.matches(
@@ -219,7 +219,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     ));
     assert!(!key.matches(
@@ -231,7 +231,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     ));
     assert!(!key.matches(
@@ -243,7 +243,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Basic,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     ));
     assert!(!key.matches(
@@ -255,7 +255,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::None,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     ));
     assert!(!key.matches(
@@ -267,7 +267,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Left,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[],
     ));
     assert!(!key.matches(
@@ -279,7 +279,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::GeneralText,
+        EllipsisKind::GeneralText,
         &[],
     ));
     assert!(!key.matches(
@@ -291,7 +291,7 @@ fn layout_key_invalidates_changed_measurement_inputs() {
         text::Shaping::Advanced,
         text::Wrapping::WordOrGlyph,
         text::Alignment::Center,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
         &[0..3],
     ));
 }
@@ -321,7 +321,7 @@ fn filename_candidate_preserves_the_complete_extension() {
 fn fixed_three_line_fit_keeps_the_longest_measured_candidate() {
     let content = "abcdefghijklmnop.rs";
     let three_line_capacity = 13;
-    let displayed = fit_middle_ellipsized_by(content, MiddleEllipsisKind::FileName, |candidate| {
+    let displayed = fit_ellipsized_by(content, EllipsisKind::FileName, |candidate| {
         candidate.chars().count() <= three_line_capacity
     });
 
@@ -336,7 +336,7 @@ fn long_cjk_content_avoids_shaping_full_filename_candidates() {
     let content = "界".repeat(10_000);
     let mut measurement_count = 0;
     let mut largest_candidate_chars = 0;
-    let displayed = fit_middle_ellipsized_by(&content, MiddleEllipsisKind::FileName, |candidate| {
+    let displayed = fit_ellipsized_by(&content, EllipsisKind::FileName, |candidate| {
         measurement_count += 1;
         largest_candidate_chars = largest_candidate_chars.max(candidate.chars().count());
         candidate.chars().count() <= 20
@@ -353,7 +353,7 @@ fn fixed_three_line_fit_keeps_content_that_renderer_reports_as_fitting() {
     let content = "three-line-name.rs";
 
     assert_eq!(
-        fit_middle_ellipsized_by(content, MiddleEllipsisKind::GeneralText, |candidate| {
+        fit_ellipsized_by(content, EllipsisKind::GeneralText, |candidate| {
             candidate == content
         }),
         content
@@ -383,7 +383,7 @@ fn wrapped_fit_uses_renderer_measurement_to_stay_within_three_lines() {
         wrapping,
     ));
 
-    let displayed = fit_middle_ellipsized_text::<iced::Renderer>(
+    let displayed = fit_ellipsized_text::<iced::Renderer>(
         content,
         &[],
         width,
@@ -393,7 +393,7 @@ fn wrapped_fit_uses_renderer_measurement_to_stay_within_three_lines() {
         font,
         shaping,
         wrapping,
-        MiddleEllipsisKind::FileName,
+        EllipsisKind::FileName,
     );
 
     assert!(displayed.starts_with('v'));
@@ -440,7 +440,7 @@ fn an_address_bar_segment_fits_its_name_in_its_own_line_height() {
             "the line and the padding fill the bar exactly"
         );
         let fit = |line_height| {
-            fit_middle_ellipsized_text::<iced::Renderer>(
+            fit_ellipsized_text::<iced::Renderer>(
                 "Documents",
                 &[],
                 200.0,
@@ -450,7 +450,7 @@ fn an_address_bar_segment_fits_its_name_in_its_own_line_height() {
                 Font::default(),
                 shaping_for_content("Documents"),
                 text::Wrapping::None,
-                MiddleEllipsisKind::GeneralText,
+                EllipsisKind::GeneralText,
             )
         };
         assert_eq!(
@@ -459,7 +459,7 @@ fn an_address_bar_segment_fits_its_name_in_its_own_line_height() {
         );
     }
     let compact = AddressBarMetrics::COMPACT;
-    let default_line = fit_middle_ellipsized_text::<iced::Renderer>(
+    let default_line = fit_ellipsized_text::<iced::Renderer>(
         "Documents",
         &[],
         200.0,
@@ -469,10 +469,28 @@ fn an_address_bar_segment_fits_its_name_in_its_own_line_height() {
         Font::default(),
         shaping_for_content("Documents"),
         text::Wrapping::None,
-        MiddleEllipsisKind::GeneralText,
+        EllipsisKind::GeneralText,
     );
     assert_eq!(
         default_line, "",
         "why the line height has to be the bar's own"
+    );
+}
+
+#[test]
+fn values_keep_their_start_and_lose_their_end() {
+    let fits_twelve_chars = |candidate: &str| candidate.chars().count() <= 12;
+
+    assert_eq!(
+        fit_ellipsized_by(
+            "2026-12-10 04:32:08",
+            EllipsisKind::Value,
+            fits_twelve_chars
+        ),
+        "2026-12-1..."
+    );
+    assert_eq!(
+        fit_ellipsized_by("282.5 KiB", EllipsisKind::Value, fits_twelve_chars),
+        "282.5 KiB"
     );
 }

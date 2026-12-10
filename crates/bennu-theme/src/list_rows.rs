@@ -41,11 +41,8 @@ pub const LIST_TOGGLE_ICON_SIZE: f32 = 14.0;
 pub const LIST_HEADER_CELL_HEIGHT: f32 = 24.0;
 pub const LIST_HEADER_HEIGHT: f32 = LIST_HEADER_CELL_HEIGHT + LIST_HEADER_PADDING[0] as f32 * 2.0;
 pub const LIST_COLUMN_GAP_WIDTH: f32 = 5.0;
-
-/// 列宽按比例分：每列的宽度是它占的份数，整行随窗口伸缩。
-pub fn list_column_width(width: f32) -> iced::Length {
-    iced::Length::FillPortion(width.round().clamp(1.0, u16::MAX as f32) as u16)
-}
+/// 表头格里标题以外占的宽：左右各 6 的内边距、标题和排序箭头之间 4、箭头本身。
+pub const LIST_HEADER_LABEL_CHROME: f32 = 6.0 * 2.0 + 4.0 + LIST_HEADER_SORT_ICON_SIZE;
 
 /// 选中行在一段连续选中里的位置：首尾行圆角，中间行直角，连起来是一整块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

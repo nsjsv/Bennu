@@ -6,6 +6,7 @@
 use std::ffi::OsStr;
 use std::ops::Range;
 
+use iced::widget::text::Wrapping;
 use iced::widget::{column, container, mouse_area, row, text, Column, Space};
 use iced::{Alignment, Element, Length};
 
@@ -14,9 +15,12 @@ use crate::folder_preview::{
     FolderNode, FolderPreview, FolderPreviewMessage, FolderRow, FolderUsage,
 };
 use crate::media_keys::folder_keys;
+use bennu_theme::controls::full_name_bubble;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{icon_tone_style, rotated_chevron_right_view, IconTone};
-use bennu_theme::measured_text::format_middle_ellipsized_text;
+use bennu_theme::measured_text::{
+    measured_middle_ellipsized_text, measured_middle_ellipsized_text_with_hint,
+};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::{
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, selected_row_style,
@@ -29,10 +33,9 @@ use crate::preview_message::PreviewMessage;
 use crate::scroll_wiring::ScrollRegionWiring;
 use bennu_localization::tr;
 use bennu_theme::styles::muted_text_color;
-use bennu_theme::typography::CAPTION_SIZE;
+use bennu_theme::typography::{BODY_SIZE, CAPTION_SIZE};
 
 const PREVIEW_ICON_SIZE: f32 = 16.0;
-const PREVIEW_ENTRY_NAME_MAX_CHARS: usize = 48;
 const PREVIEW_TREE_INDENT_WIDTH: f32 = 18.0;
 const PREVIEW_TREE_TOGGLE_WIDTH: f32 = 16.0;
 const PREVIEW_TREE_TOGGLE_ROTATION_DEGREES: f32 = 90.0;
@@ -263,6 +266,7 @@ fn visible_row_range(total: usize, viewport: TreeViewport) -> Range<usize> {
 fn detail_text<Message: 'static>(content: String, width: f32) -> Element<'static, Message> {
     text(content)
         .size(CAPTION_SIZE)
+        .wrapping(Wrapping::None)
         .width(Length::Fixed(width))
         .align_x(iced::alignment::Horizontal::Right)
         .style(|theme| text::Style {
@@ -388,11 +392,12 @@ fn tree_row_content<Message: 'static>(
             icon_tone_style(IconTone::Normal),
             1.0
         ),
-        readable_text(format_middle_ellipsized_text(
-            name,
-            PREVIEW_ENTRY_NAME_MAX_CHARS
-        ))
-        .width(Length::Fill),
+        // 一行，按实际宽度从中间省略（不按字数截：按字数截的名字会在连字符处折成两行）。
+        measured_middle_ellipsized_text_with_hint(
+            name.to_owned(),
+            BODY_SIZE,
+            full_name_bubble(name.to_owned())
+        ),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -425,17 +430,14 @@ fn status_row<Message: 'static>(depth: usize, message: String) -> Element<'stati
     container(
         row![
             indent,
-            text(format_middle_ellipsized_text(
-                &message,
-                PREVIEW_ENTRY_NAME_MAX_CHARS
-            ))
-            .size(CAPTION_SIZE)
-            .style(|theme| text::Style {
-                color: Some(muted_text_color(theme)),
-            }),
+            measured_middle_ellipsized_text(message, CAPTION_SIZE),
         ]
         .align_y(Alignment::Center),
     )
+    .style(|theme| container::Style {
+        text_color: Some(muted_text_color(theme)),
+        ..container::Style::default()
+    })
     .padding([3, 6])
     .width(Length::Fill)
     .height(Length::Fixed(TREE_ROW_HEIGHT))

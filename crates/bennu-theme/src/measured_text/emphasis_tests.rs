@@ -2,7 +2,7 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 use super::displayed_emphasis;
-use crate::measured_text::MiddleEllipsisKind;
+use crate::measured_text::EllipsisKind;
 
 #[test]
 fn whole_text_keeps_ranges() {
@@ -10,7 +10,7 @@ fn whole_text_keeps_ranges() {
         displayed_emphasis(
             "report.txt",
             "report.txt",
-            MiddleEllipsisKind::GeneralText,
+            EllipsisKind::GeneralText,
             &[0..3]
         ),
         vec![0..3]
@@ -26,7 +26,7 @@ fn ranges_follow_the_kept_head_and_tail() {
         displayed_emphasis(
             content,
             displayed,
-            MiddleEllipsisKind::GeneralText,
+            EllipsisKind::GeneralText,
             &[1..3, 13..15]
         ),
         vec![1..3, 8..10]
@@ -36,25 +36,16 @@ fn ranges_follow_the_kept_head_and_tail() {
 #[test]
 fn range_inside_the_elided_middle_disappears() {
     let content = "abcdefghijklmnop";
-    assert!(displayed_emphasis(
-        content,
-        "abcd...mnop",
-        MiddleEllipsisKind::GeneralText,
-        &[6..9]
-    )
-    .is_empty());
+    assert!(
+        displayed_emphasis(content, "abcd...mnop", EllipsisKind::GeneralText, &[6..9]).is_empty()
+    );
 }
 
 #[test]
 fn range_across_the_cut_keeps_both_visible_parts() {
     let content = "abcdefghijklmnop";
     assert_eq!(
-        displayed_emphasis(
-            content,
-            "abcd...mnop",
-            MiddleEllipsisKind::GeneralText,
-            &[2..14]
-        ),
+        displayed_emphasis(content, "abcd...mnop", EllipsisKind::GeneralText, &[2..14]),
         vec![2..4, 7..9]
     );
 }
@@ -66,12 +57,7 @@ fn multibyte_text_maps_by_bytes() {
     let displayed = "项目...名称";
     let emphasized = [content.find("名").unwrap()..content.len()];
     assert_eq!(
-        displayed_emphasis(
-            content,
-            displayed,
-            MiddleEllipsisKind::GeneralText,
-            &emphasized
-        ),
+        displayed_emphasis(content, displayed, EllipsisKind::GeneralText, &emphasized),
         vec!["项目...".len()..displayed.len()]
     );
 }
@@ -80,16 +66,11 @@ fn multibyte_text_maps_by_bytes() {
 fn file_name_cut_keeps_the_extension_in_the_tail() {
     // 5 个可见字符时文件名省略至少留下整个“.txt”：头 1 尾 4。
     let content = "very-long-report-name.txt";
-    let candidate = MiddleEllipsisKind::FileName.candidate(content, 5);
+    let candidate = EllipsisKind::FileName.candidate(content, 5);
     assert_eq!(candidate, "v....txt");
     let emphasized = [content.len() - 3..content.len()];
     assert_eq!(
-        displayed_emphasis(
-            content,
-            &candidate,
-            MiddleEllipsisKind::FileName,
-            &emphasized
-        ),
+        displayed_emphasis(content, &candidate, EllipsisKind::FileName, &emphasized),
         vec![candidate.len() - 3..candidate.len()]
     );
 }

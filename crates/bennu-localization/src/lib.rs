@@ -9,7 +9,7 @@ mod message;
 
 pub use file_size::{
     format_file_size, format_file_size_compact, format_file_size_exact, parse_file_size,
-    FileSizeInputError, BYTES_PER_KIB,
+    FileSizeInputError, BYTES_PER_KIB, WIDEST_FILE_SIZE,
 };
 pub use message::MessageId;
 

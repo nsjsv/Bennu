@@ -1,14 +1,14 @@
 use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, SortDirection};
-use iced::widget::{container, mouse_area, row, scrollable, Column, Row, Space, Stack};
+use iced::widget::{container, mouse_area, row, scrollable, Column, Space, Stack};
 use iced::{Alignment, Element, Length};
 
 use crate::app::panes::{BrowserPaneView, DirectoryContentAvailability};
 use crate::app::smooth_scroll::{smooth_scroll, smooth_scroll_id};
 use crate::app::FileBrowser;
 use crate::appearance::{
-    enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, icon_svg_style,
-    list_header_cell_style, list_header_reorder_indicator_style, list_header_style,
-    list_panel_style, list_row_style, ListHeaderCellVisualState,
+    enhanced_scrollbar_style, icon_svg_style, list_header_cell_style,
+    list_header_reorder_indicator_style, list_header_style, list_panel_style, list_row_style,
+    ListHeaderCellVisualState,
 };
 use crate::column_entry_bounds::track_column_entry_bounds;
 use crate::config::ViewDensityLevel;
@@ -25,25 +25,29 @@ use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::full_name_bubble;
 use bennu_theme::controls::inline_text_field;
+use bennu_theme::horizontal_overflow::{overflow_content, overflow_viewport, HorizontalOverflow};
 use bennu_theme::icons::rotated_chevron_right_view;
 use bennu_theme::keyed_rows::keyed_rows;
 use bennu_theme::measured_text::{
-    measured_middle_ellipsized_text, measured_middle_ellipsized_text_with_hint,
+    measured_end_ellipsized_text_with_hint, measured_middle_ellipsized_text,
+    measured_middle_ellipsized_text_with_hint,
 };
 use bennu_theme::scroll_report::report_scroll;
-use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
+use bennu_theme::scrollbar::enhanced_scrollbar_both;
+use bennu_theme::styles::enhanced_both_scrollbar_direction;
 use bennu_theme::virtual_range::{both_quiet, covered_offsets};
 
 use bennu_theme::list_rows::{
-    list_column_width, LIST_CONTENT_PADDING, LIST_HEADER_SORT_ICON_SIZE, LIST_HEADER_TEXT_SIZE,
-    LIST_ROW_TEXT_SIZE,
+    LIST_CONTENT_PADDING, LIST_HEADER_SORT_ICON_SIZE, LIST_HEADER_TEXT_SIZE, LIST_ROW_TEXT_SIZE,
 };
 pub(crate) use bennu_theme::list_rows::{LIST_OVERSCAN_ROWS, LIST_ROW_HEIGHT};
 /// 分组标题行的 chrome 高度:与表头总高同族(24 单元 + 8 内边距),
 /// 属面板 chrome 不随密度缩放;行流构建与渲染共用本常量保证同口径。
 pub(crate) const LIST_GROUP_HEADER_HEIGHT: f32 = 32.0;
 
+mod columns;
 mod search_rows;
+pub(crate) use columns::VisibleListColumns;
 pub(crate) use search_rows::list_snippet_line_height;
 
 /// 列表条目几何在 100% 基础上按当前档位比例缩放；
@@ -109,8 +113,9 @@ pub(crate) fn list_browser_view<'a>(
     pane: BrowserPaneView<'a>,
 ) -> Element<'a, Message> {
     let geometry = ListGeometry::for_level(browser.user_config().list_view_density);
+    let columns = VisibleListColumns::of_pane(browser, pane, &geometry);
     let mut rows = Column::new().spacing(0).width(Length::Fill);
-    rows = rows.push(list_header(browser, pane));
+    rows = rows.push(list_header(browser, pane, &columns));
 
     // 分组索引栏数据与行流同源派生;Pending 阶段(加载占位)无组头。
     let mut rail_entries = Vec::new();
@@ -123,13 +128,11 @@ pub(crate) fn list_browser_view<'a>(
     ) {
         if let Some(placeholder) = pane.directory_loading_placeholder {
             rows = rows.push(vertical_spacer(placeholder.before_height));
-            // 列配置每次渲染收集一次，避免每行每帧重复分配 Vec。
-            let visible_columns = list_visible_columns(browser, pane);
             for placeholder_entry in &placeholder.entries {
                 rows = rows.push(list_placeholder_entry_row(
                     browser,
                     &geometry,
-                    &visible_columns,
+                    &columns,
                     placeholder_entry,
                 ));
                 if placeholder_entry.trailing_status_height > f32::EPSILON {
@@ -177,8 +180,6 @@ pub(crate) fn list_browser_view<'a>(
             }
             rows = rows.push(vertical_spacer(range.before_height));
 
-            // 列配置每次渲染收集一次，避免每行每帧重复分配 Vec。
-            let visible_columns = list_visible_columns(browser, pane);
             // 行按在整个列表里的序号对应控件状态：窗口挪动时留下的行不重排文字（见 `keyed_rows`）。
             let mut visible_rows = Vec::with_capacity(range.end.saturating_sub(range.start));
             for row_index in range.start..range.end {
@@ -195,7 +196,7 @@ pub(crate) fn list_browser_view<'a>(
                         browser,
                         pane,
                         &geometry,
-                        &visible_columns,
+                        &columns,
                         visible.entry,
                         transfer,
                         visible.depth,
@@ -227,7 +228,7 @@ pub(crate) fn list_browser_view<'a>(
                         placeholder,
                         browser.user_config().file_icon_style,
                         &geometry,
-                        &visible_columns,
+                        &columns,
                         stripe_index,
                     ),
                     crate::transfer_placeholder_view::ListTransferRow::GroupHeader {
@@ -262,21 +263,23 @@ pub(crate) fn list_browser_view<'a>(
     };
     let scrollbar_region = ScrollbarRegion::PaneList(pane.id);
     let smooth = smooth_scroll(&scrollbar_region);
-    let list_scroll = scrollable(smooth.capture(rows))
+    // 窗格窄于各列最小宽度时内容比视口宽，横向滚动。
+    let overflow = HorizontalOverflow::new(columns.sizing());
+    let list_scroll = scrollable(smooth.capture(overflow_content(overflow.clone(), rows)))
         .id(smooth_scroll_id(&scrollbar_region))
-        .direction(enhanced_vertical_scrollbar_direction())
+        .direction(enhanced_both_scrollbar_direction())
         .style(enhanced_scrollbar_style)
         .width(Length::Fill)
         .height(Length::Fill);
     let list_scroll = report_scroll(
-        smooth.drive(enhanced_scrollbar(list_scroll, ScrollbarAxis::Vertical)),
+        smooth.drive(enhanced_scrollbar_both(list_scroll)),
         quiet,
         move |position, motion| {
             Message::ListScrolled(pane.id, position.offset.y, position.bounds, motion)
         },
     );
 
-    let pane_surface: Element<'a, Message> = container(list_scroll)
+    let pane_surface: Element<'a, Message> = container(overflow_viewport(overflow, list_scroll))
         .padding(LIST_CONTENT_PADDING)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -318,24 +321,17 @@ fn vertical_spacer(height: f32) -> Element<'static, Message> {
     Space::new().height(Length::Fixed(height.max(0.0))).into()
 }
 
-fn list_header<'a>(browser: &'a FileBrowser, pane: BrowserPaneView<'a>) -> Element<'a, Message> {
+fn list_header<'a>(
+    browser: &'a FileBrowser,
+    pane: BrowserPaneView<'a>,
+    columns: &VisibleListColumns,
+) -> Element<'a, Message> {
     let pane_id = pane.id;
-    let visible_columns = list_visible_columns(browser, pane);
     let hovered_column = browser.hovered_list_header_column(pane_id);
     let dragged_column = browser.list_column_being_reordered();
     let drop_target = browser.list_column_reorder_insertion_target();
     let sort = browser.user_config().list_view_preferences.sort();
-    let mut header = Row::new()
-        .spacing(0)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-    for (index, column) in visible_columns.iter().enumerate() {
-        if let Some(previous) = index
-            .checked_sub(1)
-            .and_then(|previous| visible_columns.get(previous))
-        {
-            header = header.push(list_column_resize_divider(pane_id, previous.kind));
-        }
+    let header = columns.row_with_separators(|column| {
         // 搜索结果的顺序属于这次搜索，不读文件夹的排序。
         let sort_direction = match pane.location.search() {
             Some(search) => search.column_sort_direction(column.kind),
@@ -354,11 +350,11 @@ fn list_header<'a>(browser: &'a FileBrowser, pane: BrowserPaneView<'a>) -> Eleme
         } else {
             ListHeaderCellVisualState::Idle
         };
-        header = header.push(header_cell(pane_id, column, sort_direction, visual_state));
-    }
-    if let Some(last_column) = visible_columns.last() {
-        header = header.push(list_column_resize_divider(pane_id, last_column.kind));
-    }
+        (
+            header_cell(pane_id, column, sort_direction, visual_state),
+            list_column_resize_divider(pane_id, column.kind),
+        )
+    });
 
     mouse_area(
         container(header)
@@ -378,19 +374,17 @@ fn header_cell(
 ) -> Element<'static, Message> {
     let content: Element<'static, Message> = if let Some(direction) = sort_direction {
         row![
-            readable_text(column.kind.label()).size(LIST_HEADER_TEXT_SIZE),
+            header_label(column.kind),
             list_sort_direction_indicator(direction),
         ]
         .spacing(4)
         .align_y(Alignment::Center)
         .into()
     } else {
-        readable_text(column.kind.label())
-            .size(LIST_HEADER_TEXT_SIZE)
-            .into()
+        header_label(column.kind)
     };
     let mut layers = Stack::new()
-        .width(list_column_width(column.width))
+        .width(Length::Fill)
         .height(Length::Fixed(LIST_HEADER_CELL_HEIGHT));
     layers = layers.push(
         container(content)
@@ -408,7 +402,7 @@ fn header_cell(
     mouse_area(
         container(layers)
             .center_y(Length::Fixed(LIST_HEADER_CELL_HEIGHT))
-            .width(list_column_width(column.width))
+            .width(Length::Fill)
             .height(Length::Fixed(LIST_HEADER_CELL_HEIGHT)),
     )
     .on_press(Message::ListColumnReorderStarted(pane_id, column.kind))
@@ -417,6 +411,14 @@ fn header_cell(
     .on_release(Message::DragSelectionFinished)
     .interaction(iced::mouse::Interaction::Pointer)
     .into()
+}
+
+/// 列的最小宽度里算了标题宽（连排序箭头），标题总放得下；不折行。
+fn header_label(kind: ListColumnKind) -> Element<'static, Message> {
+    readable_text(kind.label())
+        .size(LIST_HEADER_TEXT_SIZE)
+        .wrapping(iced::widget::text::Wrapping::None)
+        .into()
 }
 
 fn list_sort_direction_indicator(direction: SortDirection) -> Element<'static, Message> {
@@ -520,7 +522,7 @@ fn list_entry_row<'a>(
     browser: &'a FileBrowser,
     pane: BrowserPaneView<'a>,
     geometry: &ListGeometry,
-    visible_columns: &[ListColumnConfig],
+    columns: &VisibleListColumns,
     entry: &DirectoryEntry,
     transfer: Option<&crate::transfer_placeholders::TransferPlaceholder>,
     depth: usize,
@@ -533,14 +535,7 @@ fn list_entry_row<'a>(
     let modifier = browser.file_entry_content_modifier(entry.path());
     let icon_tone = visual_state.icon_tone();
     let row_content = container(list_entry_cells(
-        browser,
-        pane,
-        geometry,
-        visible_columns,
-        entry,
-        transfer,
-        depth,
-        icon_tone,
+        browser, pane, geometry, columns, entry, transfer, depth, icon_tone,
     ))
     .width(Length::Fill)
     .height(Length::Fixed(geometry.row_height))
@@ -613,18 +608,14 @@ fn list_entry_row<'a>(
 fn list_placeholder_entry_row<'a>(
     browser: &'a FileBrowser,
     geometry: &ListGeometry,
-    visible_columns: &[ListColumnConfig],
+    columns: &VisibleListColumns,
     placeholder: &'a DirectoryLoadingPlaceholderEntry,
 ) -> Element<'a, Message> {
     let entry = &placeholder.entry;
     let modifier = browser.file_entry_content_modifier(entry.path());
-    let row_content = container(list_placeholder_entry_cells(
-        browser,
-        geometry,
-        entry,
-        placeholder.depth,
-        visible_columns,
-    ))
+    let row_content = container(columns.row(|column| {
+        list_placeholder_entry_cell(browser, geometry, entry, placeholder.depth, column)
+    }))
     .width(Length::Fill)
     .style(FileEntryVisualState::Normal.content_style(modifier));
 
@@ -647,59 +638,19 @@ fn list_entry_cells<'a>(
     browser: &'a FileBrowser,
     pane: BrowserPaneView<'a>,
     geometry: &ListGeometry,
-    visible_columns: &[ListColumnConfig],
+    columns: &VisibleListColumns,
     entry: &DirectoryEntry,
     transfer: Option<&crate::transfer_placeholders::TransferPlaceholder>,
     depth: usize,
     icon_tone: FileEntryIconTone,
-) -> Row<'a, Message> {
+) -> Element<'a, Message> {
     // 元数据解析每行一次，避免随列数重复查找。
     let metadata = entry.metadata();
-    let mut row_content = Row::new()
-        .spacing(0)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-    for (index, column) in visible_columns.iter().enumerate() {
-        if index > 0 {
-            row_content = row_content.push(list_column_gap());
-        }
-        row_content = row_content.push(list_entry_cell(
+    columns.row(|column| {
+        list_entry_cell(
             browser, pane, geometry, entry, transfer, depth, icon_tone, &metadata, column,
-        ));
-    }
-    row_content.push(list_column_gap())
-}
-
-fn list_visible_columns(browser: &FileBrowser, pane: BrowserPaneView<'_>) -> Vec<ListColumnConfig> {
-    browser
-        .user_config()
-        .list_view_preferences
-        .visible_columns()
-        .filter(|column| column.kind.applies_at(pane.location))
-        .cloned()
-        .collect()
-}
-
-fn list_placeholder_entry_cells<'a>(
-    browser: &'a FileBrowser,
-    geometry: &ListGeometry,
-    entry: &DirectoryEntry,
-    depth: usize,
-    visible_columns: &[ListColumnConfig],
-) -> Row<'a, Message> {
-    let mut row_content = Row::new()
-        .spacing(0)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-    for (index, column) in visible_columns.iter().enumerate() {
-        if index > 0 {
-            row_content = row_content.push(list_column_gap());
-        }
-        row_content = row_content.push(list_placeholder_entry_cell(
-            browser, geometry, entry, depth, column,
-        ));
-    }
-    row_content.push(list_column_gap())
+        )
+    })
 }
 
 fn list_entry_cell<'a>(
@@ -714,39 +665,24 @@ fn list_entry_cell<'a>(
     column: &ListColumnConfig,
 ) -> Element<'a, Message> {
     match column.kind {
-        ListColumnKind::Name => list_name_cell(
-            browser,
-            pane,
-            geometry,
-            entry,
-            transfer,
-            depth,
-            icon_tone,
-            column.width,
-        ),
-        ListColumnKind::Location => {
-            search_rows::location_cell(entry, &browser.home_dir, geometry, column.width)
+        ListColumnKind::Name => {
+            list_name_cell(browser, pane, geometry, entry, transfer, depth, icon_tone)
         }
-        ListColumnKind::Modified => text_cell(modified_text(&metadata), geometry, column.width),
-        ListColumnKind::Size => text_cell(
-            browser.list_directory_size_text(entry, &metadata),
-            geometry,
-            column.width,
-        ),
-        ListColumnKind::Kind => text_cell(
-            bennu_preview::formatting::entry_kind_label(entry),
-            geometry,
-            column.width,
-        ),
-        ListColumnKind::Owner => text_cell(owner_text(&metadata), geometry, column.width),
-        ListColumnKind::Group => text_cell(group_text(&metadata), geometry, column.width),
-        ListColumnKind::Permissions => {
-            text_cell(permissions_text(&metadata), geometry, column.width)
+        ListColumnKind::Location => search_rows::location_cell(entry, &browser.home_dir, geometry),
+        ListColumnKind::Modified => text_cell(modified_text(metadata), geometry),
+        ListColumnKind::Size => {
+            text_cell(browser.list_directory_size_text(entry, metadata), geometry)
         }
-        ListColumnKind::Accessed => text_cell(accessed_text(&metadata), geometry, column.width),
-        ListColumnKind::Created => text_cell(created_text(&metadata), geometry, column.width),
-        ListColumnKind::Changed => text_cell(changed_text(metadata), geometry, column.width),
-        ListColumnKind::Tags => text_cell(tags_text(entry), geometry, column.width),
+        ListColumnKind::Kind => {
+            text_cell(bennu_preview::formatting::entry_kind_label(entry), geometry)
+        }
+        ListColumnKind::Owner => text_cell(owner_text(metadata), geometry),
+        ListColumnKind::Group => text_cell(group_text(metadata), geometry),
+        ListColumnKind::Permissions => text_cell(permissions_text(metadata), geometry),
+        ListColumnKind::Accessed => text_cell(accessed_text(metadata), geometry),
+        ListColumnKind::Created => text_cell(created_text(metadata), geometry),
+        ListColumnKind::Changed => text_cell(changed_text(metadata), geometry),
+        ListColumnKind::Tags => text_cell(tags_text(entry), geometry),
     }
 }
 
@@ -758,47 +694,24 @@ fn list_placeholder_entry_cell<'a>(
     column: &ListColumnConfig,
 ) -> Element<'a, Message> {
     match column.kind {
-        ListColumnKind::Name => {
-            list_placeholder_name_cell(browser, geometry, entry, depth, column.width)
-        }
-        ListColumnKind::Location => {
-            search_rows::location_cell(entry, &browser.home_dir, geometry, column.width)
-        }
-        ListColumnKind::Modified => {
-            text_cell(modified_text(&entry.metadata()), geometry, column.width)
-        }
+        ListColumnKind::Name => list_placeholder_name_cell(browser, geometry, entry, depth),
+        ListColumnKind::Location => search_rows::location_cell(entry, &browser.home_dir, geometry),
+        ListColumnKind::Modified => text_cell(modified_text(&entry.metadata()), geometry),
         ListColumnKind::Size => text_cell(
             browser.list_directory_size_text(entry, &entry.metadata()),
             geometry,
-            column.width,
         ),
-        ListColumnKind::Kind => text_cell(
-            bennu_preview::formatting::entry_kind_label(entry),
-            geometry,
-            column.width,
-        ),
-        ListColumnKind::Owner => text_cell(owner_text(&entry.metadata()), geometry, column.width),
-        ListColumnKind::Group => text_cell(group_text(&entry.metadata()), geometry, column.width),
-        ListColumnKind::Permissions => {
-            text_cell(permissions_text(&entry.metadata()), geometry, column.width)
+        ListColumnKind::Kind => {
+            text_cell(bennu_preview::formatting::entry_kind_label(entry), geometry)
         }
-        ListColumnKind::Accessed => {
-            text_cell(accessed_text(&entry.metadata()), geometry, column.width)
-        }
-        ListColumnKind::Created => {
-            text_cell(created_text(&entry.metadata()), geometry, column.width)
-        }
-        ListColumnKind::Changed => {
-            text_cell(changed_text(&entry.metadata()), geometry, column.width)
-        }
-        ListColumnKind::Tags => text_cell(String::new(), geometry, column.width),
+        ListColumnKind::Owner => text_cell(owner_text(&entry.metadata()), geometry),
+        ListColumnKind::Group => text_cell(group_text(&entry.metadata()), geometry),
+        ListColumnKind::Permissions => text_cell(permissions_text(&entry.metadata()), geometry),
+        ListColumnKind::Accessed => text_cell(accessed_text(&entry.metadata()), geometry),
+        ListColumnKind::Created => text_cell(created_text(&entry.metadata()), geometry),
+        ListColumnKind::Changed => text_cell(changed_text(&entry.metadata()), geometry),
+        ListColumnKind::Tags => text_cell(String::new(), geometry),
     }
-}
-
-fn list_column_gap() -> Element<'static, Message> {
-    Space::new()
-        .width(Length::Fixed(LIST_COLUMN_RESIZE_DIVIDER_WIDTH))
-        .into()
 }
 
 fn list_placeholder_name_cell<'a>(
@@ -806,7 +719,6 @@ fn list_placeholder_name_cell<'a>(
     geometry: &ListGeometry,
     entry: &DirectoryEntry,
     depth: usize,
-    width: f32,
 ) -> Element<'a, Message> {
     row![
         Space::new().width(Length::Fixed(depth as f32 * geometry.indent_width)),
@@ -825,7 +737,7 @@ fn list_placeholder_name_cell<'a>(
     ]
     .spacing(geometry.row_spacing)
     .align_y(Alignment::Center)
-    .width(list_column_width(width))
+    .width(Length::Fill)
     .into()
 }
 
@@ -837,7 +749,6 @@ fn list_name_cell<'a>(
     transfer: Option<&crate::transfer_placeholders::TransferPlaceholder>,
     depth: usize,
     icon_tone: FileEntryIconTone,
-    width: f32,
 ) -> Element<'a, Message> {
     let modifier = browser.file_entry_content_modifier(entry.path());
     let indent = Space::new().width(Length::Fixed(depth as f32 * geometry.indent_width));
@@ -891,7 +802,7 @@ fn list_name_cell<'a>(
     .push(crate::tags::tag_dots(entry))
     .spacing(geometry.row_spacing)
     .align_y(Alignment::Center)
-    .width(list_column_width(width))
+    .width(Length::Fill)
     .into()
 }
 
@@ -942,11 +853,9 @@ fn tags_text(entry: &DirectoryEntry) -> String {
         .map_or_else(String::new, crate::tags::tag_names_text)
 }
 
-fn text_cell(text: String, geometry: &ListGeometry, width: f32) -> Element<'static, Message> {
-    container(readable_text(text).size(geometry.text_size))
-        .width(list_column_width(width))
-        .clip(true)
-        .into()
+/// 一行字，放不下从末尾省略（开头的日期、数字留着），停一会儿看全文。
+fn text_cell(text: String, geometry: &ListGeometry) -> Element<'static, Message> {
+    measured_end_ellipsized_text_with_hint(text.clone(), geometry.text_size, full_name_bubble(text))
 }
 
 fn modified_text(metadata: &EntryMetadata) -> String {
@@ -975,6 +884,9 @@ fn group_text(metadata: &EntryMetadata) -> String {
         .clone()
         .unwrap_or_else(|| "-".to_owned())
 }
+
+/// [`permissions_text`] 写出来最宽的样子，给权限列量下限。
+const WIDEST_PERMISSIONS: &str = "rwxrwxrwx (0000)";
 
 fn permissions_text(metadata: &EntryMetadata) -> String {
     if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
@@ -1030,12 +942,6 @@ mod tests {
     use crate::config::{ICON_GRID_SIZE_STEP, MAX_ICON_GRID_SIZE, MIN_ICON_GRID_SIZE};
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
     use std::path::PathBuf;
-
-    #[test]
-    fn list_column_width_uses_proportional_layout_weight() {
-        assert_eq!(list_column_width(160.0), Length::FillPortion(160));
-        assert_eq!(list_column_width(0.0), Length::FillPortion(1));
-    }
 
     #[test]
     fn list_header_spacing_balances_vertical_whitespace() {

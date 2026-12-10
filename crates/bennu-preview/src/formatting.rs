@@ -36,6 +36,9 @@ pub fn format_system_time(time: SystemTime) -> String {
     format_time_in(time, &Local)
 }
 
+/// [`format_time_in`] 写出来的样子，给列表的时间列量下限。
+pub const WIDEST_TIME: &str = "0000-00-00 00:00:00";
+
 pub fn format_time_in<Zone: TimeZone>(time: SystemTime, zone: &Zone) -> String
 where
     Zone::Offset: Display,
@@ -55,5 +58,22 @@ pub fn invalid_entry_name_label(reason: InvalidEntryName) -> String {
         }
         InvalidEntryName::ContainsSlash => tr!("Contains \"/\""),
         InvalidEntryName::ContainsNul => tr!("Contains NUL"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_widest_time_has_the_shape_of_a_written_time() {
+        let written = format_time_in(SystemTime::UNIX_EPOCH, &Utc);
+
+        assert_eq!(written, "1970-01-01 00:00:00");
+        assert!(written
+            .chars()
+            .zip(WIDEST_TIME.chars())
+            .all(|(written, widest)| written.is_ascii_digit() == widest.is_ascii_digit()));
+        assert_eq!(written.len(), WIDEST_TIME.len());
     }
 }

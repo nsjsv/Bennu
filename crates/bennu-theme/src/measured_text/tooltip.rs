@@ -5,13 +5,10 @@ use iced::advanced::{text, widget};
 use iced::widget::tooltip;
 use iced::Element;
 
-use super::{
-    displayed_content_is_ellipsized, MeasuredMiddleEllipsizedText,
-    MeasuredMiddleEllipsizedTextState,
-};
+use super::{displayed_content_is_ellipsized, MeasuredEllipsizedText, MeasuredEllipsizedTextState};
 
 pub(super) fn with_hint<'a, Message: 'a>(
-    text: MeasuredMiddleEllipsizedText,
+    text: MeasuredEllipsizedText,
     hint: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let content = text.content.clone();
@@ -22,12 +19,10 @@ pub(super) fn with_hint<'a, Message: 'a>(
         tooltip::Position::Bottom,
         content,
         move |text_tree: &widget::Tree| {
-            let state = text_tree
-                .state
-                .downcast_ref::<MeasuredMiddleEllipsizedTextState<
-                    <iced::Renderer as text::Renderer>::Paragraph,
-                    <iced::Renderer as text::Renderer>::Font,
-                >>();
+            let state = text_tree.state.downcast_ref::<MeasuredEllipsizedTextState<
+                <iced::Renderer as text::Renderer>::Paragraph,
+                <iced::Renderer as text::Renderer>::Font,
+            >>();
             displayed_content_is_ellipsized(&full_text, &state.displayed_content)
         },
     )

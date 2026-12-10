@@ -8,14 +8,14 @@ use iced::advanced::text::{self, Span};
 use iced::font::Weight;
 use iced::Font;
 
-use super::{MiddleEllipsisKind, ELLIPSIS_MARKER};
+use super::{EllipsisKind, ELLIPSIS_MARKER};
 
 /// 原文里的加粗区间换算到显示文字上。`displayed` 必须是同一 `kind` 给 `content` 产出的
 /// 候选：整段、空，或头 + 省略号 + 尾。
 pub(super) fn displayed_emphasis(
     content: &str,
     displayed: &str,
-    kind: MiddleEllipsisKind,
+    kind: EllipsisKind,
     emphasized: &[Range<usize>],
 ) -> Vec<Range<usize>> {
     if emphasized.is_empty() || displayed.is_empty() {

@@ -24,10 +24,9 @@ use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
 use crate::appearance::list_row_style;
 use crate::file_entry_view::{icon_tone_style, FileEntryIconDensity, FileEntryIconTone};
-use crate::list_view::ListGeometry;
+use crate::list_view::{ListGeometry, VisibleListColumns};
 use crate::model::{
-    DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory, ListColumnConfig,
-    ListColumnKind, Message,
+    DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory, ListColumnKind, Message,
 };
 use crate::progress_ring::progress_ring;
 use crate::transfer_placeholders::{
@@ -120,35 +119,23 @@ pub(crate) fn transfer_placeholder_list_row(
     placeholder: &TransferPlaceholder,
     icons: FileIconStyle,
     geometry: &ListGeometry,
-    visible_columns: &[ListColumnConfig],
+    columns: &VisibleListColumns,
     stripe_index: usize,
 ) -> Element<'static, Message> {
-    let mut cells = row![]
-        .spacing(0)
+    let cells = columns.row(|column| match column.kind {
+        ListColumnKind::Name => row![
+            Space::new().width(Length::Fixed(geometry.toggle_width)),
+            transfer_placeholder_icon(placeholder, icons, geometry.icon_density),
+            transfer_placeholder_name_text(placeholder, geometry.text_size),
+        ]
+        .spacing(geometry.row_spacing)
         .align_y(Alignment::Center)
-        .width(Length::Fill);
-    for (index, column) in visible_columns.iter().enumerate() {
-        if index > 0 {
-            cells = cells.push(list_column_gap());
-        }
-        let cell: Element<'static, Message> = match column.kind {
-            ListColumnKind::Name => row![
-                Space::new().width(Length::Fixed(geometry.toggle_width)),
-                transfer_placeholder_icon(placeholder, icons, geometry.icon_density),
-                transfer_placeholder_name_text(placeholder, geometry.text_size),
-            ]
-            .spacing(geometry.row_spacing)
-            .align_y(Alignment::Center)
-            .width(list_column_width(column.width))
+        .width(Length::Fill)
+        .into(),
+        _ => readable_text("-".to_owned())
+            .size(geometry.text_size)
             .into(),
-            _ => container(readable_text("-".to_owned()).size(geometry.text_size))
-                .width(list_column_width(column.width))
-                .clip(true)
-                .into(),
-        };
-        cells = cells.push(cell);
-    }
-    cells = cells.push(list_column_gap());
+    });
 
     container(cells)
         .padding(geometry.row_padding)
@@ -157,16 +144,6 @@ pub(crate) fn transfer_placeholder_list_row(
         .width(Length::Fill)
         .style(list_row_style(0, stripe_index))
         .into()
-}
-
-fn list_column_gap() -> Element<'static, Message> {
-    Space::new()
-        .width(Length::Fixed(crate::list_view::LIST_COLUMN_GAP_WIDTH))
-        .into()
-}
-
-fn list_column_width(width: f32) -> Length {
-    Length::FillPortion(width.round().clamp(1.0, u16::MAX as f32) as u16)
 }
 
 /// 多栏视图的占位行:图标+环+名字,末尾留出目录箭头槽位。

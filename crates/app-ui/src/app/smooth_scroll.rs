@@ -119,7 +119,9 @@ fn smooth_scroll_axis(region: &ScrollbarRegion) -> SmoothScrollAxis {
         ScrollbarRegion::Column { .. } => SmoothScrollAxis::VerticalIgnoringShift,
         // 分页文档（放大后超宽）、SQLite 数据网格和文本查看器两个方向都能滚：用竖向轴会
         // 丢掉触控板、小红点的横向分量。文本查看器自己推进滚轮，这里只表明它是两向区。
-        ScrollbarRegion::PreviewDocument
+        // 列表窄于各列最小宽度时横向滚动。
+        ScrollbarRegion::PaneList(_)
+        | ScrollbarRegion::PreviewDocument
         | ScrollbarRegion::PreviewSqliteData
         | ScrollbarRegion::TextPreview => SmoothScrollAxis::Both,
         _ => SmoothScrollAxis::Vertical,
@@ -235,8 +237,9 @@ mod tests {
     /// 两向区（放大后超宽的分页文档、SQLite 数据网格）保留触控板、小红点的横向分量；斜着划
     /// 两个方向一起动，纯横划也由它们认领（否则落回 iced 自带的滚动，没有惯性）。
     #[test]
-    fn two_way_preview_regions_keep_the_sideways_part_of_a_touchpad_swipe() {
+    fn two_way_regions_keep_the_sideways_part_of_a_touchpad_swipe() {
         for region in [
+            ScrollbarRegion::PaneList(BrowserPaneId::PRIMARY),
             ScrollbarRegion::PreviewDocument,
             ScrollbarRegion::PreviewSqliteData,
         ] {
@@ -287,7 +290,6 @@ mod tests {
     #[test]
     fn vertical_regions_still_drop_the_sideways_part() {
         for region in [
-            ScrollbarRegion::PaneList(BrowserPaneId::PRIMARY),
             ScrollbarRegion::PreviewDirectory,
             ScrollbarRegion::PreviewArchive,
             ScrollbarRegion::MarkdownPreview,

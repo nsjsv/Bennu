@@ -4,15 +4,21 @@
 //! 保留控件状态（`keyed_rows`）。
 
 use std::ops::Range;
+use std::rc::Rc;
 
-use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
+use bennu_localization::WIDEST_FILE_SIZE;
+use bennu_preview::formatting::{
+    entry_kind_label, format_file_size, format_system_time, WIDEST_TIME,
+};
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::full_name_bubble;
 use bennu_theme::file_icons::FileIconStyle;
+use bennu_theme::horizontal_overflow::{overflow_content, overflow_viewport, HorizontalOverflow};
 use bennu_theme::icons::{rotated_chevron_right_view, IconTone};
 use bennu_theme::keyed_rows::keyed_rows;
+use bennu_theme::list_columns::{ColumnSizing, ListColumnSizing, ListColumns};
 use bennu_theme::list_rows::{
-    list_column_width, list_header_cell_style, list_header_style, selected_row_style_for_run,
+    list_header_cell_style, list_header_style, selected_row_style_for_run,
     ListHeaderCellVisualState, SelectionRunPosition, LIST_COLUMN_GAP_WIDTH, LIST_CONTENT_PADDING,
     LIST_HEADER_CELL_HEIGHT, LIST_HEADER_PADDING, LIST_HEADER_SORT_ICON_SIZE,
     LIST_HEADER_TEXT_SIZE, LIST_ICON_SIZE, LIST_INDENT_WIDTH, LIST_ROW_HEIGHT, LIST_ROW_PADDING,
@@ -20,19 +26,20 @@ use bennu_theme::list_rows::{
     LIST_THUMBNAIL_SIZE, LIST_TOGGLE_ICON_SIZE, LIST_TOGGLE_WIDTH,
 };
 use bennu_theme::measured_text::{
-    measured_middle_ellipsized_emphasized_text_with_hint, measured_middle_ellipsized_text_with_hint,
+    measured_end_ellipsized_text_with_hint, measured_middle_ellipsized_emphasized_text_with_hint,
+    measured_middle_ellipsized_text_with_hint,
 };
 use bennu_theme::scroll_report::report_scroll;
-use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
+use bennu_theme::scrollbar::enhanced_scrollbar_both;
 use bennu_theme::styles::{
-    base_text_color, enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction,
+    base_text_color, enhanced_both_scrollbar_direction, enhanced_scrollbar_style,
     hovered_row_style, list_row_style, selected_row_style,
 };
 use bennu_theme::typography::{emphasized_spans, CAPTION_SIZE};
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, container, mouse_area, rich_text, row, scrollable, Column, Row, Space};
+use iced::widget::{button, container, mouse_area, rich_text, row, scrollable, Column, Space};
 use iced::{Alignment, Color, Element, Length, Theme};
 
 use crate::picker_session::marquee::AreaPoint;
@@ -54,6 +61,7 @@ pub(super) fn list_body(
 ) -> Element<'static, SessionMessage> {
     let window = session.list_row_window();
     let rows = session.rows();
+    let sizing = column_sizing(session.list_columns());
     let highlighted = |index: usize| {
         rows.get(index)
             .is_some_and(|row| session.entry_highlighted(row.entry.path()))
@@ -68,12 +76,12 @@ pub(super) fn list_body(
         });
         visible.push((
             index as u64,
-            list_row(session, icons, index, row, run, emit.clone()),
+            list_row(session, &sizing, icons, index, row, run, emit.clone()),
         ));
     }
     let mut content = Column::new()
         .width(Length::Fill)
-        .push(list_header(session, emit));
+        .push(list_header(session, &sizing, emit));
     content = if rows.is_empty() {
         // 空文件夹：表头照常在，下面一行说明（主程序同）。
         content.push(
@@ -90,22 +98,24 @@ pub(super) fn list_body(
 
     let region = SessionScrollRegion::List;
     let smooth = smooth_scroll_for(region);
-    let scroller = scrollable(smooth.capture(content))
+    // 窄于各列最小宽度时内容比视口宽，横向滚动。
+    let overflow = HorizontalOverflow::new(sizing);
+    let scroller = scrollable(smooth.capture(overflow_content(overflow.clone(), content)))
         .id(scroll_id(session.request_path(), region))
         .width(Length::Fill)
         .height(Length::Fill)
-        .direction(enhanced_vertical_scrollbar_direction())
+        .direction(enhanced_both_scrollbar_direction())
         .style(enhanced_scrollbar_style);
     let reported = super::with_marquee(
         session,
         region,
         report_scroll(
-            smooth.drive(enhanced_scrollbar(scroller, ScrollbarAxis::Vertical)),
+            smooth.drive(enhanced_scrollbar_both(scroller)),
             session.list_scroll_quiet(&window),
             scrollbar_report(region),
         ),
     );
-    container(reported)
+    container(overflow_viewport(overflow, reported))
         .padding(LIST_CONTENT_PADDING)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -120,28 +130,69 @@ fn vertical_spacer(height: f32) -> Element<'static, SessionMessage> {
     Space::new().height(Length::Fixed(height.max(0.0))).into()
 }
 
+/// 和主程序列表同一套分宽：名称、位置窄了先让，时间、大小守住放得下最宽的值，类型守住表头。
+fn column_sizing(columns: [ListColumn; 4]) -> Rc<ListColumnSizing> {
+    ListColumnSizing::new(
+        columns
+            .into_iter()
+            .map(|column| {
+                let (weight, header) = (column.width(), column.label());
+                match column {
+                    // 名字前面：缩进（顶层为 0，但行里照样隔一个间距）、展开箭头、缩略图槽，各隔一个间距。
+                    ListColumn::Name => ColumnSizing::name(
+                        weight,
+                        header,
+                        LIST_TOGGLE_WIDTH + LIST_THUMBNAIL_SIZE + LIST_ROW_SPACING as f32 * 3.0,
+                        LIST_ROW_TEXT_SIZE,
+                    ),
+                    ListColumn::Location => {
+                        ColumnSizing::name(weight, header, 0.0, LIST_ROW_TEXT_SIZE)
+                    }
+                    ListColumn::Modified => ColumnSizing::detail(
+                        weight,
+                        header,
+                        [WIDEST_TIME.to_owned()],
+                        LIST_ROW_TEXT_SIZE,
+                    ),
+                    ListColumn::Size => ColumnSizing::detail(
+                        weight,
+                        header,
+                        [WIDEST_FILE_SIZE.to_owned()],
+                        LIST_ROW_TEXT_SIZE,
+                    ),
+                    ListColumn::Kind => {
+                        ColumnSizing::detail(weight, header, [], LIST_ROW_TEXT_SIZE)
+                    }
+                }
+            })
+            .collect(),
+        // 表头和行左右的内边距（两者一样）。
+        f32::from(LIST_ROW_PADDING[1]) * 2.0,
+    )
+}
+
 fn list_header(
     session: &PickerSession,
+    sizing: &Rc<ListColumnSizing>,
     emit: impl Fn(SessionMessage) -> SessionMessage + Clone + 'static,
 ) -> Element<'static, SessionMessage> {
     let sort = session.active_sort();
-    let mut header = Row::new()
-        .spacing(0)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-    for (index, column) in session.list_columns().into_iter().enumerate() {
-        if index > 0 {
-            header = header.push(column_gap());
-        }
-        header = header.push(header_cell(
-            column,
-            sort.and_then(|sort| sort.direction_of(column)),
-            column
-                .sort_field()
-                .map(|_| emit(SessionMessage::SortColumnClicked { column })),
-        ));
-    }
-    container(header.push(column_gap()))
+    let header = session.list_columns().into_iter().fold(
+        ListColumns::new(sizing.clone()),
+        |header, column| {
+            header.push(
+                header_cell(
+                    column,
+                    sort.and_then(|sort| sort.direction_of(column)),
+                    column
+                        .sort_field()
+                        .map(|_| emit(SessionMessage::SortColumnClicked { column })),
+                ),
+                column_gap(),
+            )
+        },
+    );
+    container(header)
         .padding(LIST_HEADER_PADDING)
         .width(Length::Fill)
         .style(list_header_style)
@@ -154,13 +205,17 @@ fn header_cell(
     sort_direction: Option<SortDirection>,
     on_press: Option<SessionMessage>,
 ) -> Element<'static, SessionMessage> {
-    let label = readable_text(column.label()).size(LIST_HEADER_TEXT_SIZE);
+    // 列的最小宽度里算了标题宽（连排序箭头），标题总放得下；不折行。
+    let label: Element<'static, SessionMessage> = readable_text(column.label())
+        .size(LIST_HEADER_TEXT_SIZE)
+        .wrapping(Wrapping::None)
+        .into();
     let content: Element<'static, SessionMessage> = match sort_direction {
         Some(direction) => row![label, sort_direction_indicator(direction)]
             .spacing(4)
             .align_y(Alignment::Center)
             .into(),
-        None => label.into(),
+        None => label,
     };
     button(
         container(content)
@@ -170,7 +225,7 @@ fn header_cell(
             .clip(true),
     )
     .padding(0)
-    .width(list_column_width(column.width()))
+    .width(Length::Fill)
     .height(Length::Fixed(LIST_HEADER_CELL_HEIGHT))
     .style(|theme: &Theme, status| {
         let state = match status {
@@ -208,6 +263,7 @@ fn column_gap() -> Element<'static, SessionMessage> {
 /// 一行：名称格（缩进、展开箭头、图标或缩略图、名字）+ 修改时间 + 大小 + 类型。
 fn list_row(
     session: &PickerSession,
+    sizing: &Rc<ListColumnSizing>,
     icons: FileIconStyle,
     index: usize,
     row: &PickerRow,
@@ -245,21 +301,20 @@ fn list_row(
     } else {
         format_file_size(metadata.len)
     };
-    let mut cells = row![name_cell(session, row, icon_look, opacity, emit.clone())]
-        .spacing(0)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-    for column in session.list_columns().into_iter().skip(1) {
-        let cell = match column {
-            ListColumn::Location => location_cell(session, entry),
-            ListColumn::Modified => text_cell(modified.clone(), column),
-            ListColumn::Size => text_cell(size.clone(), column),
-            ListColumn::Kind => text_cell(entry_kind_label(entry), column),
-            ListColumn::Name => continue,
-        };
-        cells = cells.push(column_gap()).push(cell);
-    }
-    let cells = container(cells.push(column_gap()))
+    let cells = session.list_columns().into_iter().fold(
+        ListColumns::new(sizing.clone()),
+        |cells, column| {
+            let cell = match column {
+                ListColumn::Name => name_cell(session, row, icon_look, opacity, emit.clone()),
+                ListColumn::Location => location_cell(session, entry),
+                ListColumn::Modified => text_cell(modified.clone()),
+                ListColumn::Size => text_cell(size.clone()),
+                ListColumn::Kind => text_cell(entry_kind_label(entry)),
+            };
+            cells.push(cell, column_gap())
+        },
+    );
+    let cells = container(cells)
         .width(Length::Fill)
         .height(Length::Fixed(LIST_ROW_HEIGHT))
         .center_y(Length::Fixed(LIST_ROW_HEIGHT));
@@ -368,7 +423,7 @@ fn name_cell(
     .push(bennu_preview::tag_looks::tag_dots(entry))
     .spacing(LIST_ROW_SPACING)
     .align_y(Alignment::Center)
-    .width(list_column_width(ListColumn::Name.width()))
+    .width(Length::Fill)
     .into()
 }
 
@@ -405,14 +460,11 @@ fn location_cell(
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => folder.display().to_string(),
     };
-    container(measured_middle_ellipsized_text_with_hint(
+    measured_middle_ellipsized_text_with_hint(
         shown.clone(),
         LIST_ROW_TEXT_SIZE,
         full_name_bubble(shown),
-    ))
-    .width(list_column_width(ListColumn::Location.width()))
-    .clip(true)
-    .into()
+    )
 }
 
 /// 名字下面的正文摘要：从名字文字的起点开始，铺到行尾，超出部分裁掉；比名字淡一些。
@@ -443,9 +495,7 @@ fn snippet_line(
     .into()
 }
 
-fn text_cell(text: String, column: ListColumn) -> Element<'static, SessionMessage> {
-    container(readable_text(text).size(LIST_ROW_TEXT_SIZE))
-        .width(list_column_width(column.width()))
-        .clip(true)
-        .into()
+/// 一行字，放不下从末尾省略（开头的日期、数字留着），停一会儿看全文。
+fn text_cell(text: String) -> Element<'static, SessionMessage> {
+    measured_end_ellipsized_text_with_hint(text.clone(), LIST_ROW_TEXT_SIZE, full_name_bubble(text))
 }

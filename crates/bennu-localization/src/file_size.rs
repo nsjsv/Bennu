@@ -9,6 +9,9 @@ const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
 /// 宽度受限处的单字母缩写，下标与 `UNITS` 一一对应。
 const COMPACT_UNITS: [&str; 7] = ["B", "K", "M", "G", "T", "P", "E"];
 
+/// [`format_file_size`] 写出来最宽的样子（四位整数、一位小数、最宽的单位），给列表的大小列量下限。
+pub const WIDEST_FILE_SIZE: &str = "0000.0 MiB";
+
 /// 全应用唯一的文件大小写法：一位小数（"14.3 MiB"）；不到 1 KiB 写字节数（"123 B"）。
 pub fn format_file_size(bytes: u64) -> String {
     format_size_with_units(bytes, UNITS, " ")

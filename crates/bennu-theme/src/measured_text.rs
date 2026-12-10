@@ -19,7 +19,7 @@ pub fn measured_middle_ellipsized_text<'a, Message>(
 where
     Message: 'a,
 {
-    Element::new(MeasuredMiddleEllipsizedText::single_line(content, size))
+    Element::new(MeasuredEllipsizedText::single_line(content, size))
 }
 
 /// 单行、行高定死的变体：放进高度定死的地方（地址栏的段）时，按这一行高量放不放得下，
@@ -34,7 +34,7 @@ where
     Message: 'a,
 {
     Element::new(
-        MeasuredMiddleEllipsizedText::single_line(content, size)
+        MeasuredEllipsizedText::single_line(content, size)
             .line_height(text::LineHeight::Absolute(Pixels(line_height_pixels))),
     )
 }
@@ -48,10 +48,20 @@ pub fn measured_middle_ellipsized_text_with_hint<'a, Message>(
 where
     Message: 'a,
 {
-    tooltip::with_hint(
-        MeasuredMiddleEllipsizedText::single_line(content, size),
-        hint,
-    )
+    tooltip::with_hint(MeasuredEllipsizedText::single_line(content, size), hint)
+}
+
+/// 列表里时间、大小、类型这类值：单行，放不下从末尾省略（开头的日期、数字留着），被省略时
+/// 鼠标停一会儿显示 `hint`。
+pub fn measured_end_ellipsized_text_with_hint<'a, Message>(
+    content: impl Into<String>,
+    size: f32,
+    hint: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message>
+where
+    Message: 'a,
+{
+    tooltip::with_hint(MeasuredEllipsizedText::value(content, size), hint)
 }
 
 /// 有加粗片段的单行变体：`emphasized` 是原文里的字节区间（按顺序、不重叠、落在字符边界上），
@@ -65,7 +75,7 @@ pub fn measured_middle_ellipsized_emphasized_text_with_hint<'a, Message>(
 where
     Message: 'a,
 {
-    let mut text = MeasuredMiddleEllipsizedText::single_line(content, size);
+    let mut text = MeasuredEllipsizedText::single_line(content, size);
     text.emphasized = emphasized;
     tooltip::with_hint(text, hint)
 }
@@ -79,7 +89,7 @@ pub fn measured_middle_ellipsized_centered_text<'a, Message>(
 where
     Message: 'a,
 {
-    Element::new(MeasuredMiddleEllipsizedText::centered(
+    Element::new(MeasuredEllipsizedText::centered(
         content,
         size,
         line_height_pixels,
@@ -97,7 +107,7 @@ where
     Message: 'a,
 {
     tooltip::with_hint(
-        MeasuredMiddleEllipsizedText::centered(content, size, line_height_pixels),
+        MeasuredEllipsizedText::centered(content, size, line_height_pixels),
         hint,
     )
 }
@@ -112,19 +122,23 @@ pub fn measured_middle_ellipsized_centered_emphasized_text<'a, Message>(
 where
     Message: 'a,
 {
-    let mut text = MeasuredMiddleEllipsizedText::centered(content, size, line_height_pixels);
+    let mut text = MeasuredEllipsizedText::centered(content, size, line_height_pixels);
     text.emphasized = emphasized;
     Element::new(text)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MiddleEllipsisKind {
+enum EllipsisKind {
+    /// 从中间省略，头尾各留一半。
     GeneralText,
+    /// 从中间省略，尾巴里至少留整个扩展名。
     FileName,
+    /// 时间、大小、类型这类值：开头最要紧（日期、数字），从末尾省略。
+    Value,
 }
 
 #[derive(Debug, Clone)]
-struct MeasuredMiddleEllipsizedText {
+struct MeasuredEllipsizedText {
     content: String,
     size: Pixels,
     width: Length,
@@ -132,17 +146,23 @@ struct MeasuredMiddleEllipsizedText {
     line_height: text::LineHeight,
     wrapping: text::Wrapping,
     align_x: text::Alignment,
-    ellipsis_kind: MiddleEllipsisKind,
+    ellipsis_kind: EllipsisKind,
     emphasized: Vec<Range<usize>>,
 }
 
-impl MeasuredMiddleEllipsizedText {
+impl MeasuredEllipsizedText {
     fn new(content: impl Into<String>) -> Self {
-        Self::with_ellipsis_kind(content, MiddleEllipsisKind::GeneralText)
+        Self::with_ellipsis_kind(content, EllipsisKind::GeneralText)
     }
 
     fn file_name(content: impl Into<String>) -> Self {
-        Self::with_ellipsis_kind(content, MiddleEllipsisKind::FileName)
+        Self::with_ellipsis_kind(content, EllipsisKind::FileName)
+    }
+
+    fn value(content: impl Into<String>, size: f32) -> Self {
+        Self::with_ellipsis_kind(content, EllipsisKind::Value)
+            .size(size)
+            .width(Length::Fill)
     }
 
     /// 占满一行宽的单行字。
@@ -161,7 +181,7 @@ impl MeasuredMiddleEllipsizedText {
             .height(Length::Fill)
     }
 
-    fn with_ellipsis_kind(content: impl Into<String>, ellipsis_kind: MiddleEllipsisKind) -> Self {
+    fn with_ellipsis_kind(content: impl Into<String>, ellipsis_kind: EllipsisKind) -> Self {
         Self {
             content: content.into(),
             size: Pixels(16.0),
@@ -216,7 +236,7 @@ struct MeasuredTextLayoutKey<Font> {
     shaping: text::Shaping,
     wrapping: text::Wrapping,
     align_x: text::Alignment,
-    ellipsis_kind: MiddleEllipsisKind,
+    ellipsis_kind: EllipsisKind,
     emphasized: Vec<Range<usize>>,
 }
 
@@ -232,7 +252,7 @@ impl<Font: PartialEq> MeasuredTextLayoutKey<Font> {
         shaping: text::Shaping,
         wrapping: text::Wrapping,
         align_x: text::Alignment,
-        ellipsis_kind: MiddleEllipsisKind,
+        ellipsis_kind: EllipsisKind,
         emphasized: &[Range<usize>],
     ) -> Self {
         Self {
@@ -260,7 +280,7 @@ impl<Font: PartialEq> MeasuredTextLayoutKey<Font> {
         shaping: text::Shaping,
         wrapping: text::Wrapping,
         align_x: text::Alignment,
-        ellipsis_kind: MiddleEllipsisKind,
+        ellipsis_kind: EllipsisKind,
         emphasized: &[Range<usize>],
     ) -> bool {
         // 先比廉价标量字段，最后才比较整段字符串：尺寸未变时零字符串比较开销。
@@ -277,13 +297,13 @@ impl<Font: PartialEq> MeasuredTextLayoutKey<Font> {
     }
 }
 
-struct MeasuredMiddleEllipsizedTextState<Paragraph, Font> {
+struct MeasuredEllipsizedTextState<Paragraph, Font> {
     paragraph: Paragraph,
     displayed_content: String,
     layout_key: Option<MeasuredTextLayoutKey<Font>>,
 }
 
-impl<Paragraph: Default, Font> Default for MeasuredMiddleEllipsizedTextState<Paragraph, Font> {
+impl<Paragraph: Default, Font> Default for MeasuredEllipsizedTextState<Paragraph, Font> {
     fn default() -> Self {
         Self {
             paragraph: Paragraph::default(),
@@ -297,18 +317,16 @@ fn displayed_content_is_ellipsized(content: &str, displayed_content: &str) -> bo
     displayed_content != content
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for MeasuredMiddleEllipsizedText
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for MeasuredEllipsizedText
 where
     Renderer: text::Renderer<Font = Font>,
 {
     fn tag(&self) -> widget::tree::Tag {
-        widget::tree::Tag::of::<
-            MeasuredMiddleEllipsizedTextState<Renderer::Paragraph, Renderer::Font>,
-        >()
+        widget::tree::Tag::of::<MeasuredEllipsizedTextState<Renderer::Paragraph, Renderer::Font>>()
     }
 
     fn state(&self) -> widget::tree::State {
-        widget::tree::State::new(MeasuredMiddleEllipsizedTextState::<
+        widget::tree::State::new(MeasuredEllipsizedTextState::<
             Renderer::Paragraph,
             Renderer::Font,
         >::default())
@@ -329,8 +347,7 @@ where
     ) -> layout::Node {
         let text_state = tree
             .state
-            .downcast_mut::<MeasuredMiddleEllipsizedTextState<Renderer::Paragraph, Renderer::Font>>(
-            );
+            .downcast_mut::<MeasuredEllipsizedTextState<Renderer::Paragraph, Renderer::Font>>();
 
         layout::sized(limits, self.width, self.height, |limits| {
             let bounds = limits.max();
@@ -354,7 +371,7 @@ where
             });
 
             if !layout_key_matches {
-                let displayed_content = fit_middle_ellipsized_text::<Renderer>(
+                let displayed_content = fit_ellipsized_text::<Renderer>(
                     &self.content,
                     &self.emphasized,
                     bounds.width,
@@ -417,8 +434,7 @@ where
     ) {
         let text_state = tree
             .state
-            .downcast_ref::<MeasuredMiddleEllipsizedTextState<Renderer::Paragraph, Renderer::Font>>(
-            );
+            .downcast_ref::<MeasuredEllipsizedTextState<Renderer::Paragraph, Renderer::Font>>();
         let bounds = layout.bounds();
 
         renderer.fill_paragraph(
@@ -442,7 +458,7 @@ where
 
 // 参数集合即 iced 文本测量的完整输入，与 MeasuredTextLayoutKey 字段一一对应
 #[allow(clippy::too_many_arguments)]
-fn fit_middle_ellipsized_text<Renderer>(
+fn fit_ellipsized_text<Renderer>(
     content: &str,
     emphasized: &[Range<usize>],
     available_width: f32,
@@ -452,7 +468,7 @@ fn fit_middle_ellipsized_text<Renderer>(
     font: Font,
     shaping: text::Shaping,
     wrapping: text::Wrapping,
-    ellipsis_kind: MiddleEllipsisKind,
+    ellipsis_kind: EllipsisKind,
 ) -> String
 where
     Renderer: text::Renderer<Font = Font>,
@@ -461,7 +477,7 @@ where
         return String::new();
     }
 
-    fit_middle_ellipsized_by(content, ellipsis_kind, |candidate| {
+    fit_ellipsized_by(content, ellipsis_kind, |candidate| {
         measured_text_fits::<Renderer>(
             candidate,
             &emphasis::displayed_emphasis(content, candidate, ellipsis_kind, emphasized),
@@ -476,9 +492,9 @@ where
     })
 }
 
-fn fit_middle_ellipsized_by(
+fn fit_ellipsized_by(
     content: &str,
-    ellipsis_kind: MiddleEllipsisKind,
+    ellipsis_kind: EllipsisKind,
     mut fits: impl FnMut(&str) -> bool,
 ) -> String {
     if content.is_empty() {
@@ -616,14 +632,14 @@ fn shaping_for_content(content: &str) -> text::Shaping {
     }
 }
 
-/// 中间省略后原文留下的部分（字节）：头是 `..head_end`，尾是 `tail_start..`。
+/// 省略后原文留下的部分（字节）：头是 `..head_end`，尾是 `tail_start..`（从末尾省略时尾巴为空）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MiddleCut {
+struct EllipsisCut {
     head_end: usize,
     tail_start: usize,
 }
 
-impl MiddleEllipsisKind {
+impl EllipsisKind {
     fn candidate(self, content: &str, visible_chars: usize) -> String {
         if visible_chars >= content.chars().count() {
             return content.to_owned();
@@ -639,18 +655,19 @@ impl MiddleEllipsisKind {
     }
 
     /// 只留 `visible_chars` 个字符时保留的头尾；`visible_chars` 小于原文字符数。文件名
-    /// 至少把整个扩展名留在尾巴里。
-    fn cut(self, content: &str, visible_chars: usize) -> MiddleCut {
-        let minimum_suffix_chars = match self {
-            Self::GeneralText => 0,
-            Self::FileName => content
-                .rsplit_once('.')
-                .filter(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
-                .map_or(0, |(_, extension)| extension.chars().count() + 1),
-        };
-        let end_chars = (visible_chars / 2)
-            .max(minimum_suffix_chars)
-            .min(visible_chars.saturating_sub(1));
+    /// 至少把整个扩展名留在尾巴里，值不留尾巴。
+    fn cut(self, content: &str, visible_chars: usize) -> EllipsisCut {
+        let end_chars = match self {
+            Self::GeneralText => visible_chars / 2,
+            Self::FileName => (visible_chars / 2).max(
+                content
+                    .rsplit_once('.')
+                    .filter(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
+                    .map_or(0, |(_, extension)| extension.chars().count() + 1),
+            ),
+            Self::Value => 0,
+        }
+        .min(visible_chars.saturating_sub(1));
         let start_chars = visible_chars - end_chars;
         let byte_at_char = |index: usize| {
             content
@@ -658,7 +675,7 @@ impl MiddleEllipsisKind {
                 .nth(index)
                 .map_or(content.len(), |(byte, _)| byte)
         };
-        MiddleCut {
+        EllipsisCut {
             head_end: byte_at_char(start_chars),
             tail_start: byte_at_char(content.chars().count() - end_chars),
         }
@@ -667,22 +684,22 @@ impl MiddleEllipsisKind {
 
 #[cfg(test)]
 fn middle_ellipsized_candidate(content: &str, visible_chars: usize) -> String {
-    MiddleEllipsisKind::GeneralText.candidate(content, visible_chars)
+    EllipsisKind::GeneralText.candidate(content, visible_chars)
 }
 
 #[cfg(test)]
 fn middle_ellipsized_filename_candidate(content: &str, visible_chars: usize) -> String {
-    MiddleEllipsisKind::FileName.candidate(content, visible_chars)
+    EllipsisKind::FileName.candidate(content, visible_chars)
 }
 
-impl<'a, Message, Theme, Renderer> From<MeasuredMiddleEllipsizedText>
+impl<'a, Message, Theme, Renderer> From<MeasuredEllipsizedText>
     for Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
     Theme: 'a,
     Renderer: text::Renderer<Font = Font> + 'a,
 {
-    fn from(text: MeasuredMiddleEllipsizedText) -> Self {
+    fn from(text: MeasuredEllipsizedText) -> Self {
         Element::new(text)
     }
 }

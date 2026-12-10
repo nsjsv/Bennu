@@ -32,9 +32,11 @@ pub(crate) enum SessionScrollRegion {
 /// 滚动条，主滚轮（竖向滚动）换算为横向增量，与主软件地址栏同语义。
 pub(crate) fn scroll_axis(region: SessionScrollRegion) -> SmoothScrollAxis {
     match region {
-        SessionScrollRegion::List
-        | SessionScrollRegion::Sidebar
-        | SessionScrollRegion::ColumnsLane(_) => SmoothScrollAxis::Vertical,
+        // 列表窄于各列最小宽度时横向滚动。
+        SessionScrollRegion::List => SmoothScrollAxis::Both,
+        SessionScrollRegion::Sidebar | SessionScrollRegion::ColumnsLane(_) => {
+            SmoothScrollAxis::Vertical
+        }
         SessionScrollRegion::Breadcrumb | SessionScrollRegion::ColumnsRail => {
             SmoothScrollAxis::HorizontalFromPrimaryWheel
         }

@@ -21,6 +21,14 @@ fn file_sizes_are_written_the_kde_way() {
 }
 
 #[test]
+fn the_widest_file_size_is_as_long_as_the_longest_written_size() {
+    let longest = format_file_size(1023 * MIB + 9 * MIB / 10);
+
+    assert_eq!(longest, "1023.9 MiB");
+    assert_eq!(longest.chars().count(), WIDEST_FILE_SIZE.chars().count());
+}
+
+#[test]
 fn every_spelling_of_a_unit_counts_in_1024s() {
     for spelling in ["2M", "2MB", "2MiB", "2 mb", "2 mib", "2 Mi", " 2m "] {
         assert_eq!(parse_file_size(spelling), Ok(2 * MIB), "{spelling:?}");

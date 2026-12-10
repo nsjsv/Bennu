@@ -7,7 +7,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{container, rich_text, row, Space};
 use iced::{Element, Length};
 
-use super::{list_column_width, ListGeometry};
+use super::ListGeometry;
 use crate::app::panes::BrowserPaneView;
 use crate::config::ViewDensityLevel;
 use crate::file_entry_view::FileEntryVisualState;
@@ -96,15 +96,8 @@ pub(super) fn location_cell<'a>(
     entry: &DirectoryEntry,
     home: &Path,
     geometry: &ListGeometry,
-    width: f32,
 ) -> Element<'a, Message> {
-    container(measured_middle_ellipsized_text(
-        location_text(entry.path(), home),
-        geometry.text_size,
-    ))
-    .width(list_column_width(width))
-    .clip(true)
-    .into()
+    measured_middle_ellipsized_text(location_text(entry.path(), home), geometry.text_size)
 }
 
 #[cfg(test)]

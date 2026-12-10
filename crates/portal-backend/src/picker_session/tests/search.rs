@@ -175,8 +175,47 @@ fn a_content_match_shows_its_snippet_under_the_name_in_a_taller_row() {
     assert_eq!(session.list_row_height(0), LIST_ROW_HEIGHT);
 }
 
-/// 侧栏点开的标签、智能文件夹：整个索引里找，地址栏没有文件夹，搜索框是空的；在里面打字从家目录
-/// 新搜一次（后退还回得去），Esc 回到点它之前在的地方。
+/// 侧栏标签树：有下层的收着，箭头展开、收起；下层的一行点开是它这一支、哪种颜色都算。
+#[test]
+fn sidebar_tags_fold_and_a_row_opens_its_whole_branch() {
+    let (mut session, _receiver) = session(PickerKind::OpenFile {
+        multiple: false,
+        directory: false,
+    });
+    let tag = |name: &str, color| file_core::Tag {
+        name: file_core::TagName::parse(name).unwrap(),
+        color,
+    };
+    session.accept_sidebar_part(crate::picker_session::SidebarPart::Tags(vec![
+        tag("工作", file_core::TagColor::Red),
+        tag("工作/发票", file_core::TagColor::Blue),
+    ]));
+    let rows = |session: &PickerSession| {
+        bennu_sidebar::tag_tree_rows(
+            &session.sidebar().tags,
+            None,
+            &session.sidebar().unfolded_tags,
+        )
+    };
+
+    assert_eq!(rows(&session).len(), 1);
+    let key = rows(&session)[0].key.clone();
+    session.update(SessionMessage::SidebarTagFoldToggled { key: key.clone() });
+    let unfolded = rows(&session);
+    assert_eq!(unfolded.len(), 2);
+    assert_eq!(
+        crate::picker_session::sidebar_searches::tag_row_filter(&unfolded[1]),
+        file_search::TagFilter {
+            name: "工作/发票".to_owned(),
+            color: None,
+        }
+    );
+    session.update(SessionMessage::SidebarTagFoldToggled { key });
+    assert_eq!(rows(&session).len(), 1);
+}
+
+/// 侧栏点开的标签（这一支，哪种颜色都算）、智能文件夹：整个索引里找，地址栏没有文件夹，搜索框是空的；
+/// 在里面打字从家目录新搜一次（后退还回得去），Esc 回到点它之前在的地方。
 #[test]
 fn a_sidebar_tag_searches_everywhere_and_esc_goes_back_to_where_it_was_opened() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
@@ -184,16 +223,13 @@ fn a_sidebar_tag_searches_everywhere_and_esc_goes_back_to_where_it_was_opened() 
         directory: false,
     });
     let folder = session.current_directory().unwrap().to_path_buf();
-    let tag = file_core::Tag {
-        name: file_core::TagName::parse("工作").unwrap(),
-        color: file_core::TagColor::Red,
-    };
-    let tagged = PickerLocation::Search(SearchSpec::Tag(file_search::TagFilter {
+    let filter = file_search::TagFilter {
         name: "工作".to_owned(),
-        color: Some(file_core::TagColor::Red),
-    }));
+        color: None,
+    };
+    let tagged = PickerLocation::Search(SearchSpec::Tag(filter.clone()));
 
-    let effect = session.update(SessionMessage::SidebarTagPressed { tag });
+    let effect = session.update(SessionMessage::SidebarTagPressed { filter });
     assert!(matches!(&effect, SessionEffect::NavigateLocation(location) if *location == tagged));
     assert_eq!(session.search_input(), "");
     assert_eq!(session.breadcrumb_directory(), None);

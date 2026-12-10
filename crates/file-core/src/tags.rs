@@ -2,6 +2,8 @@
 //! 属性的约定，别的程序按它写的标签这里也认；改名、移动、复制时属性跟着文件走。
 //! 标签是「名字 + 颜色」：红「工作」和蓝「工作」是两个标签。那个约定没有颜色，颜色按文件另存在
 //! `user.bennu.tag_colors`，别的程序看到的名字不变。一个文件上同一个名字只有一种颜色。
+//! 名字里的 `/` 是层级：「工作/发票」在「工作」下面。存的还是完整名字，按 `/` 分层的程序读得懂，
+//! 不懂的看到的也只是一个名字。
 //! 界面、搜索索引里的标签都是从这里读出来的副本，改标签只写文件。
 
 use std::collections::HashMap;
@@ -19,7 +21,8 @@ pub const TAG_COLORS_ATTRIBUTE: &str = "user.bennu.tag_colors";
 /// 一个标签名最多这么多字节：ext4 一个文件所有扩展属性合起来只有一个块（通常 4 KiB）。
 const MAX_TAG_NAME_BYTES: usize = 255;
 
-/// 合法的标签名：去掉首尾空白、非空、不含逗号（分隔符）和控制字符。
+/// 合法的标签名：每一层去掉首尾空白、空层去掉（「 工作 / 发票/」就是「工作/发票」），非空、不含逗号
+/// （分隔符）和控制字符。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct TagName(Box<str>);
@@ -117,7 +120,12 @@ pub enum TagNameError {
 
 impl TagName {
     pub fn parse(input: &str) -> Result<Self, TagNameError> {
-        let name = input.trim();
+        let name = input
+            .split(TAG_LEVEL_SEPARATOR)
+            .map(str::trim)
+            .filter(|level| !level.is_empty())
+            .collect::<Vec<_>>()
+            .join(TAG_LEVEL_SEPARATOR);
         if name.is_empty() {
             return Err(TagNameError::Empty);
         }
@@ -130,7 +138,7 @@ impl TagName {
         if name.len() > MAX_TAG_NAME_BYTES {
             return Err(TagNameError::TooLong);
         }
-        Ok(Self(name.into()))
+        Ok(Self(name.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -145,6 +153,25 @@ impl TagName {
 /// 比较、去重、筛选用的写法：别的程序写的「Work」和我们的「work」是同一个标签。
 pub fn tag_key(name: &str) -> String {
     name.to_lowercase()
+}
+
+const TAG_LEVEL_SEPARATOR: &str = "/";
+
+/// 一个名字从最上层起的每一层：到这一层为止的完整名字（这一支），和这一层自己的名字。「a/b」是
+/// `("a", "a")`、`("a/b", "b")`。名字是规范化过的，没有空层。
+pub fn tag_levels(name: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut start = 0;
+    name.split(TAG_LEVEL_SEPARATOR).map(move |level| {
+        let end = start + level.len();
+        start = end + TAG_LEVEL_SEPARATOR.len();
+        (&name[..end], level)
+    })
+}
+
+/// 名字在这一支里：就是它，或在它下面的某一层。按整层比，「工作室」不在「工作」里。
+pub fn tag_in_scope(name: &str, scope: &str) -> bool {
+    name.strip_prefix(scope)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(TAG_LEVEL_SEPARATOR))
 }
 
 /// 属性值读成的样子：认得的标签，加上认不得、写回时必须原样带上的项（别的程序写的控制字符、
@@ -213,7 +240,10 @@ fn parse_colors(bytes: &[u8]) -> HashMap<String, TagColor> {
         .split(|byte| *byte == b'\n')
         .filter_map(|line| {
             let (name, color) = std::str::from_utf8(line).ok()?.split_once('\t')?;
-            Some((tag_key(name.trim()), TagColor::parse(color.trim())?))
+            Some((
+                TagName::parse(name).ok()?.key(),
+                TagColor::parse(color.trim())?,
+            ))
         })
         .collect()
 }

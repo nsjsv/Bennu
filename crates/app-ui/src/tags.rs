@@ -4,7 +4,9 @@
 use file_core::{Tag, TagColor};
 
 /// 颜色、圆点的画法和选择窗共用（`bennu_preview::tag_looks`）。
-pub(crate) use bennu_preview::tag_looks::{tag_dot, tag_dots, TagColorLook, TAG_DOT_SIZE};
+pub(crate) use bennu_preview::tag_looks::{
+    tag_color_cluster, tag_dot, tag_dots, TagColorLook, TAG_DOT_SIZE,
+};
 
 /// 新建的标签轮流取的颜色；灰色是没记颜色的（别的程序写的）。
 const ROTATION: [TagColor; 6] = [

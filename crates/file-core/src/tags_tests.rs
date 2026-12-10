@@ -62,6 +62,36 @@ fn tag_names_are_trimmed_and_reject_separators_and_control_characters() {
 }
 
 #[test]
+fn every_level_is_trimmed_and_blank_levels_are_dropped() {
+    assert_eq!(tag(" 工作 / 发票 ").as_str(), "工作/发票");
+    assert_eq!(tag("/工作//发票/").as_str(), "工作/发票");
+    assert_eq!(TagName::parse(" / / "), Err(TagNameError::Empty));
+}
+
+#[test]
+fn a_name_is_in_its_own_branch_and_every_branch_above_it() {
+    assert_eq!(
+        tag_levels("工作/发票/2026").collect::<Vec<_>>(),
+        [
+            ("工作", "工作"),
+            ("工作/发票", "发票"),
+            ("工作/发票/2026", "2026")
+        ]
+    );
+    assert_eq!(tag_levels("工作").collect::<Vec<_>>(), [("工作", "工作")]);
+    assert!(tag_in_scope("工作", "工作"));
+    assert!(tag_in_scope("工作/发票", "工作"));
+    assert!(!tag_in_scope("工作室", "工作"));
+    assert!(!tag_in_scope("工作", "工作/发票"));
+}
+
+#[test]
+fn colors_follow_names_written_with_spaces_around_levels() {
+    let (_directory, path) = file_with(b"a / b", Some("a / b\tred"));
+    assert_eq!(read_tags(&path).unwrap(), [colored("a/b", TagColor::Red)]);
+}
+
+#[test]
 fn values_written_by_other_programs_are_split_trimmed_and_deduplicated() {
     let value = TagsValue::parse(b" Work, home,,work ,");
     let read = value.tags.iter().map(TagName::as_str).collect::<Vec<_>>();

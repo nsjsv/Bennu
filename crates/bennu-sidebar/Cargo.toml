@@ -11,6 +11,8 @@ license.workspace = true
 bennu-localization = { path = "../bennu-localization" }
 desktop-linux = { path = "../desktop-linux" }
 dirs.workspace = true
+# 标签树按 file-core 对标签名的分层读法排。
+file-core = { path = "../file-core" }
 serde = { version = "1.0.228", features = ["derive"] }
 # 收藏的路径用 bennu-state 的 StoredPath 保存（非 UTF-8 路径字节不丢）。
 bennu-state = { path = "../bennu-state" }

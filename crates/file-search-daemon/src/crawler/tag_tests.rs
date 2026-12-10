@@ -330,3 +330,37 @@ async fn tags_indexed_without_colors_are_read_again_once() {
     assert_eq!(hits[0].tags[0].color, TagColor::Blue);
     assert_eq!(indexer.rebuild().await.unwrap().database_mutations, 0);
 }
+
+/// schema 19 的 `tag_keys` 只记标签自己：升级后带标签的行重读一次，按上层找得到下层，不重读正文。
+#[tokio::test]
+async fn tags_indexed_before_levels_are_read_again_once() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let file = content.path().join("invoice.txt");
+    fs::write(&file, "paid needle").unwrap();
+    tag(&file, "工作/发票");
+    {
+        let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+        indexer.rebuild().await.unwrap();
+        indexer.writer().shutdown().unwrap();
+    }
+    let database_path = db_dir.path().join("search.sqlite");
+    Connection::open(&database_path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE files SET tag_keys = char(31) || '工作/发票' || char(30) || 'gray' || char(31)
+                WHERE tags <> '';
+             PRAGMA user_version = 19;",
+        )
+        .unwrap();
+
+    let writer = Arc::new(crate::writer::IndexWriter::spawn(
+        SearchDatabase::open(&database_path).unwrap(),
+    ));
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    let upgraded = indexer.rebuild().await.unwrap();
+
+    assert_eq!(upgraded.content_reads, 0);
+    assert_eq!(search(&db_dir, &tagged("needle", &["工作"])).len(), 1);
+    assert_eq!(indexer.rebuild().await.unwrap().database_mutations, 0);
+}

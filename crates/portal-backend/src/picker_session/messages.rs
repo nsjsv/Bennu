@@ -247,8 +247,13 @@ pub(crate) enum SessionMessage {
     SidebarSmartFolderPressed {
         query: String,
     },
+    /// 标签行：带着这一支标签的。
     SidebarTagPressed {
-        tag: file_core::Tag,
+        filter: file_search::TagFilter,
+    },
+    /// 标签行右边的箭头：展开或收起它的下层（`TagTreeRow::key`）。
+    SidebarTagFoldToggled {
+        key: String,
     },
     SidebarDevicePressed {
         id: desktop_linux::StorageDeviceId,

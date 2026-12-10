@@ -580,7 +580,8 @@ impl PickerSession {
             SessionMessage::SidebarSmartFolderPressed { query } => {
                 self.sidebar_smart_folder_pressed(query)
             }
-            SessionMessage::SidebarTagPressed { tag } => self.sidebar_tag_pressed(&tag),
+            SessionMessage::SidebarTagPressed { filter } => self.sidebar_tag_pressed(filter),
+            SessionMessage::SidebarTagFoldToggled { key } => self.sidebar_tag_fold_toggled(key),
             SessionMessage::SidebarDevicePressed { id } => self.sidebar_device_pressed(id),
             SessionMessage::SidebarConnectionPressed { id } => self.sidebar_connection_pressed(id),
             SessionMessage::SidebarDeviceActionFinished { id, outcome } => {

@@ -12,7 +12,7 @@ use crate::app::actions::{ActionMessage, ActionSubject};
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
-use crate::app::tags::{MenuTags, TagMessage, TagPresence, MENU_TAG_LIMIT};
+use crate::app::tags::{MenuTags, TagMessage, TagPresence};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuExpansion,
@@ -399,8 +399,8 @@ fn item_row(
     })
 }
 
-/// 「标签」：子菜单列出标签，选中的都有的打勾、部分有的打横杠，点一下全加或全去；末尾
-/// 「编辑标签…」。先列选中项已有的，再按名字补已知的，最多 `MENU_TAG_LIMIT` 个。
+/// 「标签」：子菜单列出标签（`MenuTags::listed`），选中的都有的打勾、部分有的打横杠，点一下全加
+/// 或全去；末尾「编辑标签…」。
 fn tags_row(tags: &MenuTags) -> MenuRow {
     let expansion = FileContextMenuExpansion::Tags;
     let editor = Message::Tags(TagMessage::EditorRequested(tags.targets.clone()));
@@ -413,36 +413,28 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
         dot: None,
         kind: MenuRowKind::Action(editor.clone()),
     };
-    let mut members = match &tags.read {
+    let mut members = match tags.shown() {
         None => vec![note(tr!("Reading tags..."))],
-        Some(read) if read.none_can_hold_tags() => {
+        Some(shown) if shown.none_can_hold_tags() => {
             vec![note(tr!("This location can't store tags"))]
         }
-        Some(read) => {
-            let own = read.tags();
-            let others = tags
-                .known
-                .iter()
-                .filter(|known| read.presence(known) == TagPresence::None);
-            own.chain(others)
-                .take(MENU_TAG_LIMIT)
-                .map(|tag| MenuRow {
-                    icon: None,
-                    label: tag.name.as_str().to_owned(),
-                    section: MenuSection::Properties,
-                    shortcut: None,
-                    mark: match read.presence(tag) {
-                        TagPresence::All => RowMark::Checked,
-                        TagPresence::Some => RowMark::Mixed,
-                        TagPresence::None => RowMark::None,
-                    },
-                    dot: Some(tag.color),
-                    kind: MenuRowKind::Action(Message::Tags(TagMessage::MenuTagToggled(
-                        tag.clone(),
-                    ))),
-                })
-                .collect()
-        }
+        Some(shown) => tags
+            .listed()
+            .iter()
+            .map(|tag| MenuRow {
+                icon: None,
+                label: tag.name.as_str().to_owned(),
+                section: MenuSection::Properties,
+                shortcut: None,
+                mark: match shown.presence(tag) {
+                    TagPresence::All => RowMark::Checked,
+                    TagPresence::Some => RowMark::Mixed,
+                    TagPresence::None => RowMark::None,
+                },
+                dot: Some(tag.color),
+                kind: MenuRowKind::Action(Message::Tags(TagMessage::MenuTagToggled(tag.clone()))),
+            })
+            .collect(),
     };
     members.push(MenuRow {
         icon: Some(IconSymbol::Pencil),

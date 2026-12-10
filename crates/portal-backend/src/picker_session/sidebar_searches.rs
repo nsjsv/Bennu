@@ -1,8 +1,10 @@
 //! 侧栏的「智能文件夹」和「标签」两组，与主程序同：智能文件夹是主程序存下的搜索写法，标签是搜索服务
-//! 索引到的全部标签；点开就是整个索引里的那一次搜索。一个都没有（或服务没运行）时不显示那一组。
+//! 索引到的全部标签，按名字分层排成树（`bennu_sidebar::tag_tree_rows`）；点开就是整个索引里的那一次
+//! 搜索，点上层连下层一起找。一个都没有（或服务没运行）时不显示那一组。
 
 use std::time::Duration;
 
+use bennu_sidebar::TagTreeRow;
 use file_core::Tag;
 use file_search::TagFilter;
 
@@ -17,17 +19,25 @@ impl PickerSession {
         self.begin_navigation(PickerLocation::Search(SearchSpec::SmartFolder(query)))
     }
 
-    pub(super) fn sidebar_tag_pressed(&mut self, tag: &Tag) -> SessionEffect {
-        self.begin_navigation(PickerLocation::Search(tag_search(tag)))
+    pub(super) fn sidebar_tag_pressed(&mut self, filter: TagFilter) -> SessionEffect {
+        self.begin_navigation(PickerLocation::Search(SearchSpec::Tag(filter)))
+    }
+
+    pub(super) fn sidebar_tag_fold_toggled(&mut self, key: String) -> SessionEffect {
+        let unfolded = &mut self.sidebar.unfolded_tags;
+        if !unfolded.remove(&key) {
+            unfolded.insert(key);
+        }
+        SessionEffect::None
     }
 }
 
-/// 侧栏一个标签行点开的搜索：名字和颜色都要对上（同名不同色各是一行）。
-pub(crate) fn tag_search(tag: &Tag) -> SearchSpec {
-    SearchSpec::Tag(TagFilter {
-        name: tag.name.as_str().to_owned(),
-        color: Some(tag.color),
-    })
+/// 侧栏一个标签行点开找什么：这一支，哪种颜色都算（同名不同色合成一行，这里没有颜色排）。
+pub(crate) fn tag_row_filter(row: &TagTreeRow) -> TagFilter {
+    TagFilter {
+        name: row.scope.clone(),
+        color: None,
+    }
 }
 
 /// 搜索服务索引到的全部标签；服务没运行、没回话时是空的。窗口打开时读一次，不跟着变。

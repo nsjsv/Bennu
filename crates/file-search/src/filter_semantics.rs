@@ -5,7 +5,7 @@
 //! 类型条件要按类型库解释（别名、“某类型及其子类”），所以先 `resolve` 成具体的类型名，
 //! 判断和 SQL 都只看解释好的结果。
 
-use file_core::{tag_key, Tag, TagColor};
+use file_core::{tag_in_scope, tag_levels, Tag, TagColor, TagName};
 use rusqlite::types::Value;
 
 use crate::mime::MimeDatabase;
@@ -32,20 +32,31 @@ pub struct ResolvedFilters<'a> {
     kinds: Vec<SearchFileKind>,
     mime_types: Vec<String>,
     mime_prefixes: Vec<&'a str>,
-    /// 名字的比较写法和颜色；颜色为空 = 哪种颜色都算。
+    /// 要在哪一支里（名字的比较写法）和颜色；颜色为空 = 哪种颜色都算。
     required_tags: Vec<(String, Option<TagColor>)>,
 }
 
-/// `files.tag_keys` 列的写法：每个标签是「比较写法 `\x1e` 颜色」，前后各一个 `\x1f`，筛选按整段找：
-/// 「工作」不会命中「工作室」；只给名字时找到 `\x1e` 为止，哪种颜色都算。名字里没有控制字符，
-/// 两个分隔符不会混。没有标签时为空串。
+/// `files.tag_keys` 列的写法：每个标签和它的每一层上层各一段「比较写法 `\x1e` 颜色」（上层带的是这个
+/// 标签的颜色），前后各一个 `\x1f`。筛选「在这一支里」就是按整段找这一支的名字：「工作/发票」红记成
+/// `工作␞red`、`工作/发票␞red`，找「工作」命中它，「工作室」不会；只给名字时找到 `\x1e` 为止，哪种
+/// 颜色都算。名字里没有控制字符，两个分隔符不会混。没有标签时为空串。
 pub fn tag_keys_storage_value(tags: &[Tag]) -> String {
-    if tags.is_empty() {
+    let mut bodies = Vec::new();
+    for tag in tags {
+        let key = tag.name.key();
+        for (scope, _) in tag_levels(&key) {
+            let body = tag_key_needle_body(scope, Some(tag.color));
+            if !bodies.contains(&body) {
+                bodies.push(body);
+            }
+        }
+    }
+    if bodies.is_empty() {
         return String::new();
     }
     let mut value = String::from(TAG_KEY_SEPARATOR);
-    for tag in tags {
-        value.push_str(&tag_key_needle_body(&tag.name.key(), Some(tag.color)));
+    for body in bodies {
+        value.push_str(&body);
         value.push(TAG_KEY_SEPARATOR);
     }
     value
@@ -69,10 +80,16 @@ impl SearchFilters {
             kinds: Vec::new(),
             mime_types: Vec::new(),
             mime_prefixes: Vec::new(),
+            // 和文件上的名字同样规范化（「工作 / 发票」就是「工作/发票」）；不合法的名字没有标签叫它，
+            // 原样留着什么都不中。
             required_tags: self
                 .required_tags
                 .iter()
-                .map(|filter| (tag_key(filter.name.trim()), filter.color))
+                .map(|filter| {
+                    let scope = TagName::parse(&filter.name)
+                        .map_or_else(|_| filter.name.clone(), |name| name.key());
+                    (scope, filter.color)
+                })
                 .collect(),
         };
         resolved.required_tags.sort();
@@ -119,10 +136,11 @@ impl ResolvedFilters<'_> {
             && self.tags_match(entry.tags)
     }
 
+    /// 每个要求的标签都有一个落在它这一支里、颜色也对上的（颜色对整支一样要求）。
     fn tags_match(&self, tags: &[Tag]) -> bool {
-        self.required_tags.iter().all(|(key, color)| {
+        self.required_tags.iter().all(|(scope, color)| {
             tags.iter().any(|tag| {
-                tag.name.key() == *key && color.is_none_or(|color| tag.color == color)
+                tag_in_scope(&tag.name.key(), scope) && color.is_none_or(|color| tag.color == color)
             })
         })
     }

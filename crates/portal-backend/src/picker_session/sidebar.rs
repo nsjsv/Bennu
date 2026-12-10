@@ -6,7 +6,7 @@
 //! 打开期间主程序改收藏/连接不影响已开窗口。宽度当次窗口有效，
 //! 默认 180、clamp 140–360（bennu-sidebar 共享常量），不持久化。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use file_core::{FolderStyle, Tag};
@@ -34,7 +34,8 @@ pub(crate) enum SidebarEntryId {
     Device(desktop_linux::StorageDeviceId),
     Connection(desktop_linux::NetworkConnectionId),
     SmartFolder(String),
-    Tag(Tag),
+    /// 标签树的一行（`TagTreeRow::key`）。
+    Tag(String),
     PhoneReceive,
 }
 
@@ -61,6 +62,8 @@ pub(crate) struct PickerSidebarState {
     pub(crate) smart_folders: Vec<String>,
     /// 搜索服务索引到的全部标签。
     pub(crate) tags: Vec<Tag>,
+    /// 标签树里展开着的行（`TagTreeRow::key`）；有下层的默认收着，不记下来。
+    pub(crate) unfolded_tags: BTreeSet<String>,
     /// 开着的 Bennu 主窗口里看得见的文件夹（正在用的窗格在前）。
     pub(crate) bennu_folders: Vec<PathBuf>,
 }
@@ -81,6 +84,7 @@ impl Default for PickerSidebarState {
             folder_styles: HashMap::new(),
             smart_folders: Vec::new(),
             tags: Vec::new(),
+            unfolded_tags: BTreeSet::new(),
             bennu_folders: Vec::new(),
         }
     }

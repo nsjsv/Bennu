@@ -5,12 +5,15 @@
 use bennu_localization::tr;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
-    SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
+    tag_tree_rows, SidebarDeviceEntry, SidebarLocation, SidebarLocationKind,
+    SidebarNetworkConnectionEntry, TagFold, TagTreeRow,
 };
 use bennu_preview::entry_icons::{favorite_icon, EntryIcon};
 use bennu_preview::folder_looks::entry_icon_with_style;
+use bennu_preview::tag_looks::tag_color_cluster;
+use bennu_theme::controls::icon_button_style;
 use bennu_theme::file_icons::FileIconStyle;
-use bennu_theme::icons::{icon_tone_style, IconSymbol, IconTone};
+use bennu_theme::icons::{icon_tone_style, themed_icon, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::sidebar_rows::{
     ellipsized_with_full_text, sidebar_icon_label, sidebar_label, sidebar_section_label,
@@ -24,15 +27,14 @@ use bennu_theme::styles::{
     hovered_sidebar_item_style, selected_sidebar_item_style,
 };
 use desktop_linux::{MountedNetworkLocation, NetworkMountState};
-use file_core::Tag;
 use iced::alignment::Vertical;
-use iced::widget::{container, mouse_area, row, scrollable, Column, Space};
-use iced::{Element, Length, Padding, Theme};
+use iced::widget::{button, container, mouse_area, row, scrollable, Column, Space};
+use iced::{Element, Length, Padding, Radians, Rotation, Theme};
 use std::path::Path;
 
 use crate::picker_session::phone_receive::PhoneReceiveMessage;
 use crate::picker_session::scrollbar::scroll_id;
-use crate::picker_session::sidebar_searches::tag_search;
+use crate::picker_session::sidebar_searches::tag_row_filter;
 use crate::picker_session::{
     PickerSession, SearchSpec, SessionMessage, SessionScrollRegion, SidebarEntryId,
 };
@@ -198,24 +200,51 @@ fn smart_folder_item(session: &PickerSession, query: &str) -> Element<'static, S
 }
 
 /// 标签一行：彩色圆点加名字，同名不同色各占一行，与主程序同。
-fn tag_item(session: &PickerSession, tag: &Tag) -> Element<'static, SessionMessage> {
-    let id = SidebarEntryId::Tag(tag.clone());
-    let selected = *session.location() == PickerLocation::Search(tag_search(tag));
-    let label = row![
-        container(bennu_preview::tag_looks::tag_dot(tag.color))
-            .center_x(Length::Fixed(SIDEBAR_ICON_SIZE)),
-        ellipsized_with_full_text(
-            tag.name.as_str().to_owned(),
+/// 标签树的一行，画法与主程序同：按层缩进，同名不同色的圆点交叠成一簇，有下层的右边一个箭头。
+fn tag_item(session: &PickerSession, tree_row: &TagTreeRow) -> Element<'static, SessionMessage> {
+    let id = SidebarEntryId::Tag(tree_row.key.clone());
+    let filter = tag_row_filter(tree_row);
+    let selected = *session.location() == PickerLocation::Search(SearchSpec::Tag(filter.clone()));
+    let mut label = row![
+        container(tag_color_cluster(&tree_row.colors)).center_x(Length::Fixed(SIDEBAR_ICON_SIZE)),
+        container(ellipsized_with_full_text(
+            tree_row.label.clone(),
             bennu_theme::typography::BODY_SIZE
-        ),
+        ))
+        .width(Length::Fill),
     ]
     .spacing(SIDEBAR_LABEL_SPACING)
-    .align_y(iced::Alignment::Center);
+    .align_y(iced::Alignment::Center)
+    .padding(
+        Padding::ZERO.left(tree_row.depth as f32 * (SIDEBAR_ICON_SIZE + SIDEBAR_LABEL_SPACING)),
+    );
+    if tree_row.fold != TagFold::Leaf {
+        let turn = if tree_row.fold == TagFold::Unfolded {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        label = label.push(
+            button(
+                themed_icon(
+                    IconSymbol::ChevronRight,
+                    IconTone::Normal,
+                    SIDEBAR_ICON_SIZE,
+                )
+                .rotation(Rotation::Floating(Radians(turn))),
+            )
+            .on_press(SessionMessage::SidebarTagFoldToggled {
+                key: tree_row.key.clone(),
+            })
+            .padding([2, 5])
+            .style(icon_button_style),
+        );
+    }
     sidebar_item(
         label,
         selected,
         session.sidebar().hovered.as_ref() == Some(&id),
-        SessionMessage::SidebarTagPressed { tag: tag.clone() },
+        SessionMessage::SidebarTagPressed { filter },
         id,
     )
 }
@@ -381,8 +410,8 @@ pub(super) fn sidebar_panel(
 
     if !sidebar.tags.is_empty() {
         content = content.push(sidebar_section_label(tr!("Tags")));
-        for tag in &sidebar.tags {
-            content = content.push(tag_item(session, tag));
+        for tree_row in tag_tree_rows(&sidebar.tags, None, &sidebar.unfolded_tags) {
+            content = content.push(tag_item(session, &tree_row));
         }
     }
 

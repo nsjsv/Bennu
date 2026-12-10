@@ -359,6 +359,66 @@ pub(crate) fn filter_cases() -> Vec<FilterCase> {
                 true,
             )
         },
+        FilterCase {
+            tags: &["工作/发票/2026"],
+            ..case(
+                "a tag is found under every level above it",
+                required_tags(&["工作", "工作/发票"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
+        FilterCase {
+            tags: &["工作"],
+            ..case(
+                "a level above does not carry the levels below it",
+                required_tags(&["工作/发票"]),
+                "a",
+                SearchFileKind::File,
+                false,
+            )
+        },
+        FilterCase {
+            tags: &["工作室/发票"],
+            ..case(
+                "levels are matched whole, not as part of a longer name",
+                required_tags(&["工作"]),
+                "a",
+                SearchFileKind::File,
+                false,
+            )
+        },
+        FilterCase {
+            tags: &["工作:red", "工作/发票:blue"],
+            ..case(
+                "a color applies to the whole branch",
+                required_tags(&["工作/发票:red"]),
+                "a",
+                SearchFileKind::File,
+                false,
+            )
+        },
+        FilterCase {
+            tags: &["工作/发票:blue"],
+            ..case(
+                "a color on a level above finds the tags below in that color",
+                required_tags(&["工作:blue"]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
+        FilterCase {
+            tags: &["工作/发票:blue"],
+            ..case(
+                "a filter written with spaces around levels is the same branch",
+                required_tags(&[" 工作 / 发票 "]),
+                "a",
+                SearchFileKind::File,
+                true,
+            )
+        },
     ]
 }
 

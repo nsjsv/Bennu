@@ -113,13 +113,16 @@ impl SearchDatabase {
             self.add_tag_columns()?;
         }
         if current < 17 {
-            self.reread_tagged_rows()?;
+            self.reread_tagged_rows(17)?;
         }
         if current < 18 {
             self.add_visible_file_count()?;
         }
         if current < 19 {
             self.drop_boot_scoped_identities()?;
+        }
+        if current < 20 {
+            self.reread_tagged_rows(20)?;
         }
         Ok(())
     }
@@ -154,12 +157,14 @@ impl SearchDatabase {
         Ok(())
     }
 
-    /// schema 17：标签带上了颜色（文件上另存在 `user.bennu.tag_colors`）。带标签的行标成还没读过，
-    /// 走 schema 16 那条路：启动核对只补读这些文件、文件夹的标签，不重读正文；没标签的行不动。
-    fn reread_tagged_rows(&self) -> SearchResult<()> {
+    /// 存下的标签要重新读的升级。带标签的行标成还没读过，走 schema 16 那条路：启动核对只补读这些
+    /// 文件、文件夹的标签，不重读正文；没标签的行不动。
+    /// - schema 17：标签带上了颜色（文件上另存在 `user.bennu.tag_colors`）。
+    /// - schema 20：名字里的 `/` 是层级，名字按层规范化，`tag_keys` 还记上每一层上层。
+    fn reread_tagged_rows(&self, version: i64) -> SearchResult<()> {
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute_batch("UPDATE files SET tags = NULL, tag_keys = '' WHERE tags <> '';")?;
-        transaction.pragma_update(None, "user_version", 17)?;
+        transaction.pragma_update(None, "user_version", version)?;
         transaction.commit()?;
         Ok(())
     }

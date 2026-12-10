@@ -11,6 +11,7 @@ pub mod entries;
 pub mod locations;
 pub mod saved_connections;
 pub mod stored;
+pub mod tag_tree;
 
 pub use config::{
     parse_toml_network_connections, parse_toml_sidebar_favorites, SidebarConfig,
@@ -33,6 +34,7 @@ pub use stored::{
     network_connections_from_stored, sidebar_favorites_from_stored, StoredNetworkConnection,
     StoredSidebarFavorite,
 };
+pub use tag_tree::{tag_tree_rows, TagFold, TagTreeRow};
 
 /// 侧边栏宽度契约：主程序持久化宽度与 portal 每窗独立宽度共用同一组
 /// 默认值与夹取范围，两进程拖宽手感一致。

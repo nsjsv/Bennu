@@ -62,7 +62,7 @@ async fn browser_listing(directory: &Path) -> FileBrowser {
 fn editor_over(files: Vec<Vec<Tag>>, known: Vec<Tag>) -> TagEditorState {
     let mut editor =
         TagEditorState::new(files.iter().map(|_| PathBuf::from("/x")).collect(), known);
-    editor.original = Some(TargetTags {
+    editor.edited.accept_read(TargetTags {
         files,
         unavailable: 0,
     });
@@ -122,7 +122,7 @@ fn the_editor_previews_what_the_files_will_have_and_suggests_known_tags() {
         vec![vec![red_work.clone()], vec![red_work.clone(), gray("发票")]],
         vec![red_work.clone(), tag("工作室", TagColor::Red), gray("旅行")],
     );
-    editor.edits.push(TagEdit::Remove(red_work.clone()));
+    editor.edited.push(TagEdit::Remove(red_work.clone()));
     editor.add(gray("发票"));
     editor.add(tag("新", TagColor::Blue));
     editor.input = "工".to_owned();
@@ -140,7 +140,7 @@ fn the_editor_previews_what_the_files_will_have_and_suggests_known_tags() {
     );
     // 加了又去掉的新标签不留下。
     editor
-        .edits
+        .edited
         .push(TagEdit::Remove(tag("新", TagColor::Blue)));
     assert_eq!(rows(&editor), [(gray("发票"), TagPresence::All)]);
 }
@@ -191,12 +191,22 @@ fn tag_members(browser: &FileBrowser) -> Vec<MenuRow> {
         .to_vec()
 }
 
-/// 右键菜单里：部分有的标签是横杠，点一下两个都加上，写进文件自己的属性。
+fn marks(members: &[MenuRow]) -> Vec<(String, RowMark)> {
+    members
+        .iter()
+        .filter(|row| row.dot.is_some())
+        .map(|row| (row.label.clone(), row.mark))
+        .collect()
+}
+
+/// 右键菜单里：部分有的标签是横杠，点一下两个都加上，写进文件自己的属性。菜单不关，勾马上跟着变、
+/// 行不挪位置，接着点别的标签也写进去；同一个再点一次就都去掉。
 #[tokio::test]
 async fn the_menu_marks_partial_tags_and_a_click_tags_every_selected_item() {
     let (directory, first, second) = two_files();
     let root = first.parent().unwrap().to_path_buf();
     let mut browser = browser_listing(&root).await;
+    browser.known_tags = vec![gray("发票")];
     browser.tab_mut().selected_paths.insert(first.clone());
     browser.tab_mut().selected_paths.insert(second.clone());
     let pane = browser.active_pane_id();
@@ -205,18 +215,58 @@ async fn the_menu_marks_partial_tags_and_a_click_tags_every_selected_item() {
     drive(&mut browser, opened).await;
 
     let members = tag_members(&browser);
-    let work = members
-        .iter()
-        .find(|row| row.label == "工作")
-        .expect("the selection's tag is listed");
-    assert_eq!(work.mark, RowMark::Mixed);
+    assert_eq!(
+        marks(&members),
+        [
+            ("工作".to_owned(), RowMark::Mixed),
+            ("发票".to_owned(), RowMark::None)
+        ]
+    );
     assert!(members.last().unwrap().label.contains("Edit Tags"));
 
-    let toggled = browser.update(work.press_message());
-    drive(&mut browser, toggled).await;
+    let toggled = browser.update(members[0].press_message());
+    let invoice = browser.update(members[1].press_message());
+    drive(&mut browser, Task::batch([toggled, invoice])).await;
 
-    assert_eq!(tags_on(&first), [gray("工作")]);
-    assert_eq!(tags_on(&second), [gray("工作")]);
+    assert_eq!(
+        marks(&tag_members(&browser)),
+        [
+            ("工作".to_owned(), RowMark::Checked),
+            ("发票".to_owned(), RowMark::Checked)
+        ],
+        "the menu stays open and shows what was written"
+    );
+    assert_eq!(tags_on(&first), [gray("工作"), gray("发票")]);
+    assert_eq!(tags_on(&second), [gray("工作"), gray("发票")]);
+
+    let removed = browser.update(members[0].press_message());
+    drive(&mut browser, removed).await;
+    assert_eq!(tags_on(&first), [gray("发票")]);
+    assert_eq!(tags_on(&second), [gray("发票")]);
+    drop(directory);
+}
+
+/// 写到一半又来一批：等前一批写完再写，后一批读到的是前一批写完的样子，谁也不冲掉谁。
+#[tokio::test]
+async fn tag_writes_wait_for_the_one_before() {
+    let (directory, first, _) = two_files();
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+
+    let started = browser
+        .tag_writes
+        .write(vec![first.clone()], vec![TagEdit::Add(gray("发票"))]);
+    let queued = browser
+        .tag_writes
+        .write(vec![first.clone()], vec![TagEdit::Add(gray("合同"))]);
+    assert_eq!(
+        browser.tag_writes.waiting.len(),
+        1,
+        "the second batch waits"
+    );
+    drive(&mut browser, Task::batch([started, queued])).await;
+
+    assert_eq!(names_on(&first), ["工作", "发票", "合同"]);
+    assert!(!browser.tag_writes.writing);
     drop(directory);
 }
 
@@ -230,14 +280,11 @@ async fn the_editor_writes_new_tags_with_their_colors() {
         first.clone()
     ])));
     drive(&mut browser, opened).await;
-    assert!(browser.tag_editor.as_ref().unwrap().original.is_some());
+    assert!(browser.tag_editor.as_ref().unwrap().shown().is_some());
 
     drop(browser.update(Message::Tags(TagMessage::EditorTagAdded(
         " 发票 ".to_owned(),
     ))));
-    drop(browser.update(Message::Tags(TagMessage::EditorTagAdded("a,b".to_owned()))));
-    let editor = browser.tag_editor.as_ref().unwrap();
-    assert!(editor.input_error.is_some(), "a comma is refused");
 
     let confirmed = browser.update(Message::Tags(TagMessage::EditorConfirmed));
     drive(&mut browser, confirmed).await;
@@ -257,8 +304,9 @@ async fn done_adds_the_tag_still_in_the_input() {
     ])));
     drive(&mut browser, opened).await;
 
+    let too_long = "长".repeat(100);
     drop(browser.update(Message::Tags(TagMessage::EditorInputChanged(
-        "a,b".to_owned(),
+        too_long.clone(),
     ))));
     drop(browser.update(Message::Tags(TagMessage::EditorConfirmed)));
     let editor = browser
@@ -266,7 +314,7 @@ async fn done_adds_the_tag_still_in_the_input() {
         .as_ref()
         .expect("a bad name keeps the dialog open");
     assert!(editor.input_error.is_some());
-    assert_eq!(editor.input, "a,b");
+    assert_eq!(editor.input, too_long);
 
     drop(browser.update(Message::Tags(TagMessage::EditorInputChanged(
         "发票".to_owned(),
@@ -277,6 +325,44 @@ async fn done_adds_the_tag_still_in_the_input() {
     assert!(browser.tag_editor.is_none());
     assert_eq!(names_on(&second), ["发票"]);
     drop(directory);
+}
+
+/// 打逗号（中英文都算）就把逗号前的加成标签，框里只留后面的；空段跳过；一段不行就停住报错，
+/// 框里的字原样留着。
+#[test]
+fn commas_in_the_input_add_each_name_before_them() {
+    let mut editor = editor_over(vec![Vec::new()], Vec::new());
+    let names = |editor: &TagEditorState| {
+        rows(editor)
+            .into_iter()
+            .map(|(tag, _)| tag.name.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    editor.type_input("工作，, 发票,合".to_owned());
+    assert_eq!(names(&editor), ["发票", "工作"]);
+    assert_eq!(editor.input, "合");
+    assert!(editor.input_error.is_none());
+
+    let bad = format!("{},同", "长".repeat(100));
+    editor.type_input(bad.clone());
+    assert!(editor.input_error.is_some());
+    assert_eq!(editor.input, bad);
+    assert_eq!(names(&editor), ["发票", "工作"]);
+}
+
+/// 补全也看每一层：打「发」提示「工作/发票」。
+#[test]
+fn suggestions_match_any_level_of_a_name() {
+    let known = vec![gray("工作/发票"), gray("发布"), gray("旅行")];
+    let mut editor = editor_over(vec![Vec::new()], known);
+    editor.type_input("发".to_owned());
+    let suggested = editor
+        .suggestions()
+        .into_iter()
+        .map(|tag| tag.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(suggested, ["工作/发票", "发布"]);
 }
 
 #[tokio::test]
@@ -296,6 +382,14 @@ async fn a_change_that_fails_says_why_per_reason() {
     assert!(shown.contains("no longer exists"), "{shown}");
 }
 
+fn any_color(name: &str) -> file_search::TagFilter {
+    file_search::TagFilter {
+        name: name.to_owned(),
+        color: None,
+    }
+}
+
+/// 侧栏一行按名字合成：点了是这一支、哪种颜色都算，没有搜索词也马上搜。
 #[test]
 fn known_tags_feed_the_sidebar_and_a_sidebar_tag_opens_its_search() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
@@ -304,16 +398,14 @@ fn known_tags_feed_the_sidebar_and_a_sidebar_tag_opens_its_search() {
     let known = vec![tag("工作", TagColor::Red), tag("工作", TagColor::Blue)];
     drop(browser.update(Message::Tags(TagMessage::KnownTagsChanged(known.clone()))));
     assert_eq!(browser.known_tags, known);
+    let list = browser.sidebar_tags.list(&browser.known_tags);
+    assert_eq!(list.rows.len(), 1, "one name in two colors is one row");
 
-    drop(browser.update(Message::Tags(TagMessage::SidebarTagOpened(
-        known[1].clone(),
-    ))));
-    let blue_work = [file_search::TagFilter {
-        name: "工作".to_owned(),
-        color: Some(TagColor::Blue),
-    }];
+    let filter = list.filter(&list.rows[0]);
+    drop(browser.update(Message::Tags(TagMessage::SidebarTagOpened(filter))));
+    let work = [any_color("工作")];
     let search = browser.active_search().expect("the search page is open");
-    assert_eq!(search.filters.required_tags, blue_work);
+    assert_eq!(search.filters.required_tags, work);
     assert!(search.input.is_empty());
     let query = search
         .run
@@ -321,7 +413,64 @@ fn known_tags_feed_the_sidebar_and_a_sidebar_tag_opens_its_search() {
         .as_ref()
         .expect("the tag alone is searched, not left waiting for words");
     assert_eq!(query.terms, "");
-    assert_eq!(query.filters.required_tags, blue_work);
+    assert_eq!(query.filters.required_tags, work);
+}
+
+/// Ctrl+点把标签加进当前搜索，再 Ctrl+点去掉；不按 Ctrl 换成只按这一个找。
+#[test]
+fn ctrl_clicking_a_sidebar_tag_adds_it_to_the_search_and_takes_it_out_again() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory(std::env::temp_dir());
+    let required = |browser: &FileBrowser| {
+        browser
+            .active_search()
+            .map(|search| search.filters.required_tags.clone())
+    };
+    let open = |browser: &mut FileBrowser, name: &str| {
+        drop(browser.update(Message::Tags(TagMessage::SidebarTagOpened(any_color(name)))));
+    };
+
+    browser.keyboard_modifiers = iced::keyboard::Modifiers::CTRL;
+    open(&mut browser, "工作");
+    assert_eq!(
+        required(&browser),
+        Some(vec![any_color("工作")]),
+        "outside a search Ctrl+click opens one"
+    );
+    open(&mut browser, "发票");
+    assert_eq!(
+        required(&browser),
+        Some(vec![any_color("工作"), any_color("发票")])
+    );
+    open(&mut browser, "工作");
+    assert_eq!(required(&browser), Some(vec![any_color("发票")]));
+
+    browser.keyboard_modifiers = iced::keyboard::Modifiers::default();
+    open(&mut browser, "旅行");
+    assert_eq!(required(&browser), Some(vec![any_color("旅行")]));
+}
+
+/// 有下层的行默认收着；点箭头展开，再点收起。
+#[test]
+fn sidebar_tags_with_levels_below_fold_and_unfold() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    browser.known_tags = vec![gray("工作"), tag("工作/发票", TagColor::Blue)];
+    let labels = |browser: &FileBrowser| {
+        browser
+            .sidebar_tags
+            .list(&browser.known_tags)
+            .rows
+            .into_iter()
+            .map(|row| row.label)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(labels(&browser), ["工作"]);
+    let toggle = TagMessage::SidebarTagFoldToggled("工作".to_owned());
+    drop(browser.update(Message::Tags(toggle.clone())));
+    assert_eq!(labels(&browser), ["工作", "发票"]);
+    drop(browser.update(Message::Tags(toggle)));
+    assert_eq!(labels(&browser), ["工作"]);
 }
 
 #[test]
@@ -406,8 +555,8 @@ async fn tags_are_read_once_the_view_stops_scrolling() {
     drop(directory);
 }
 
-/// 侧栏那排颜色：收着时列出全部；展开时只有用到的颜色（按固定顺序），挑一个只列它的标签，
-/// 同名别的颜色的不算；挑中的颜色已经没有标签就当没挑。
+/// 侧栏那排颜色：收着时列出全部；展开时只有用到的颜色（按固定顺序），挑一个只列它的标签，点开
+/// 也只找这个颜色；挑中的颜色已经没有标签就当没挑。
 #[test]
 fn the_sidebar_color_row_lists_used_colors_and_narrows_the_tags() {
     let known = [
@@ -416,36 +565,59 @@ fn the_sidebar_color_row_lists_used_colors_and_narrows_the_tags() {
         tag("工作", TagColor::Blue),
         gray("旅行"),
     ];
-    let listed = |list: &SidebarTagList<'_>| {
-        list.tags
+    let listed = |colors: SidebarTagColors| {
+        let list = SidebarTags {
+            colors,
+            ..SidebarTags::default()
+        }
+        .list(&known);
+        let rows = list
+            .rows
             .iter()
-            .map(|tag| (*tag).clone())
-            .collect::<Vec<_>>()
+            .map(|row| (row.label.clone(), row.colors.clone()))
+            .collect::<Vec<_>>();
+        let filters = list
+            .rows
+            .iter()
+            .map(|row| list.filter(row).color)
+            .collect::<Vec<_>>();
+        (list.color_row, rows, filters)
     };
+    let all = vec![
+        ("发票".to_owned(), vec![TagColor::Blue]),
+        ("工作".to_owned(), vec![TagColor::Red, TagColor::Blue]),
+        ("旅行".to_owned(), vec![TagColor::Gray]),
+    ];
 
-    let folded = SidebarTagColors::Folded.list(&known);
-    assert!(folded.color_row.is_none());
-    assert_eq!(listed(&folded), known);
+    let (color_row, rows, filters) = listed(SidebarTagColors::Folded);
+    assert!(color_row.is_none());
+    assert_eq!(rows, all);
+    assert_eq!(filters, [None, None, None]);
 
-    let shown = SidebarTagColors::Shown { only: None }.list(&known);
+    let (color_row, rows, _) = listed(SidebarTagColors::Shown { only: None });
     assert_eq!(
-        shown.color_row,
+        color_row,
         Some((vec![TagColor::Red, TagColor::Blue, TagColor::Gray], None))
     );
-    assert_eq!(listed(&shown), known);
+    assert_eq!(rows, all);
 
-    let blue = SidebarTagColors::Shown {
+    let (_, rows, filters) = listed(SidebarTagColors::Shown {
         only: Some(TagColor::Blue),
-    }
-    .list(&known);
-    assert_eq!(listed(&blue), [known[0].clone(), known[2].clone()]);
+    });
+    assert_eq!(
+        rows,
+        [
+            ("发票".to_owned(), vec![TagColor::Blue]),
+            ("工作".to_owned(), vec![TagColor::Blue]),
+        ]
+    );
+    assert_eq!(filters, [Some(TagColor::Blue), Some(TagColor::Blue)]);
 
-    let unused = SidebarTagColors::Shown {
+    let (color_row, rows, _) = listed(SidebarTagColors::Shown {
         only: Some(TagColor::Green),
-    }
-    .list(&known);
-    assert_eq!(unused.color_row.as_ref().unwrap().1, None);
-    assert_eq!(listed(&unused), known);
+    });
+    assert_eq!(color_row.unwrap().1, None);
+    assert_eq!(rows, all);
 }
 
 /// 点已挑中的颜色回到全部；收起那排颜色就不再挑，再展开是全部。
@@ -454,7 +626,7 @@ fn folding_the_color_row_forgets_the_picked_color() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     let send = |browser: &mut FileBrowser, message: TagMessage| {
         drop(browser.update(Message::Tags(message)));
-        browser.sidebar_tag_colors
+        browser.sidebar_tags.colors
     };
 
     assert_eq!(

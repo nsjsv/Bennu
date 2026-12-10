@@ -64,7 +64,7 @@ impl ToolAccess {
 
     /// 给它自己的空 /tmp 和运行目录（真正的看不到：别的程序的临时文件，会话里 gpg-agent、ssh-agent、D-Bus 的
     /// socket）：写死往 /tmp 里建东西、又要 unix socket 的工具（LibreOffice 的单实例管道）。系统不让建用户命名空间时，
-    /// 退一步只许它在真正的 /tmp 里建 socket，读写不了别的。
+    /// 退一步只许它在真正的 /tmp 里建 socket、删东西，读、建别的不行。
     pub fn with_private_dirs(mut self) -> Self {
         self.private_dirs = true;
         self

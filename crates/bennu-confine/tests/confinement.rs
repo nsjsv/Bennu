@@ -2,6 +2,7 @@
 //! 要内核有 landlock（5.13 起；抽象 socket、信号 6.12 起）：这些测试在没有的内核上会失败，不跳过。
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -246,6 +247,90 @@ fn a_private_tmp_works_over_a_nosuid_nodev_noexec_tmp() {
     assert_allowed(&under_locked_tmp(&["write", "/tmp/scratch"]));
     assert_allowed(&under_locked_tmp(&["read", "/tmp/report.docx"]));
     assert_denied(&under_locked_tmp(&["write", "/tmp/report.docx"]));
+}
+
+/// 系统不让建用户命名空间时退一步：工具在真正的 /tmp 里建得了、删得掉自己的管道（LibreOffice 删不掉就当转换失败），
+/// 建不了普通文件，读不到别人放在那里的东西。
+#[test]
+fn without_user_namespaces_the_tool_can_make_and_remove_a_pipe_in_the_real_tmp_only() {
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret");
+    std::fs::write(&secret, "secret").unwrap();
+    assert!(outside.path().starts_with("/tmp"));
+    let pipe = format!("/tmp/bennu-pipe-test-{}", std::process::id());
+    let scratch = format!("/tmp/bennu-scratch-test-{}", std::process::id());
+    let refused = |probe: &[&str]| {
+        launched_refusing(libc::SYS_unshare)
+            .args(["--unix-sockets", "--private-dirs", "--", PROBE])
+            .args(probe)
+            .output()
+            .unwrap()
+    };
+
+    assert_allowed(&refused(&["pipe", &pipe]));
+    assert!(!Path::new(&pipe).exists(), "the pipe is removed again");
+    assert_denied(&refused(&["write", &scratch]));
+    assert_denied(&refused(&["read", secret.to_str().unwrap()]));
+}
+
+/// 有的系统让建用户命名空间、进去以后却不给权限（这里让改挂载传播时失败）。退一步起的工具必须还在启动器原来的
+/// 用户命名空间里：在建了一半的命名空间里，它连自己的用户号都认不出。
+#[test]
+fn a_namespace_refused_after_it_was_created_leaves_the_tool_where_the_launcher_started() {
+    let own_namespace = std::fs::read_link("/proc/self/ns/user").unwrap();
+    let output = launched_refusing(libc::SYS_mount)
+        .args(["--unix-sockets", "--private-dirs", "--", PROBE])
+        .arg("user-namespace-is")
+        .arg(&own_namespace)
+        .output()
+        .unwrap();
+    assert_allowed(&output);
+}
+
+/// 启动器在一个让 `syscall` 回 EPERM 的 seccomp 下起：模拟不让建用户命名空间的系统。
+fn launched_refusing(syscall: libc::c_long) -> Command {
+    let mut command = Command::new(LAUNCHER);
+    // SAFETY: fork 出的子进程里只做两个系统调用，不分配内存。
+    unsafe {
+        command.pre_exec(move || {
+            let statement = |code: u32, k: u32| libc::sock_filter {
+                code: code as u16,
+                jt: 0,
+                jf: 0,
+                k,
+            };
+            let mut filter = [
+                statement(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0),
+                libc::sock_filter {
+                    code: (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+                    jt: 0,
+                    jf: 1,
+                    k: syscall as u32,
+                },
+                statement(
+                    libc::BPF_RET | libc::BPF_K,
+                    libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
+                ),
+                statement(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ALLOW),
+            ];
+            let program = libc::sock_fprog {
+                len: filter.len() as u16,
+                filter: filter.as_mut_ptr(),
+            };
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                || libc::syscall(
+                    libc::SYS_seccomp,
+                    libc::SECCOMP_SET_MODE_FILTER,
+                    0,
+                    &program,
+                ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command
 }
 
 /// 能建 unix socket 的工具（LibreOffice）连不上会话里的 socket（gpg-agent、ssh-agent、D-Bus 都在运行目录里）：

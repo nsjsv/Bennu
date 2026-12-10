@@ -145,6 +145,13 @@ bash "${REPO_ROOT}/packaging/common/install-payload.sh" \
     "${target_dir}/release/bennu-decoder" \
     "${target_dir}/release/bennu-confine"
 build_control_file "${deb_dir}/DEBIAN"
+# Ubuntu 只让有 AppArmor 配置的程序建用户命名空间，启动器给 LibreOffice 私有 /tmp 要用。配置里的路径就是
+# install-payload.sh 装启动器的地方。
+install -Dm644 "${REPO_ROOT}/packaging/deb/bennu-confine.apparmor" \
+    "${deb_dir}/etc/apparmor.d/bennu-confine"
+echo /etc/apparmor.d/bennu-confine > "${deb_dir}/DEBIAN/conffiles"
+install -m755 "${REPO_ROOT}/packaging/deb/postinst" "${REPO_ROOT}/packaging/deb/postrm" \
+    "${deb_dir}/DEBIAN/"
 
 mkdir -p "${dist_dir}"
 dpkg-deb --build --root-owner-group "${deb_dir}" \

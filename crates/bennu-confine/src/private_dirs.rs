@@ -15,9 +15,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub(crate) enum PrivateDirsError {
-    /// 系统不让建用户命名空间（有的发行版限制）：看到的文件系统还没动，调用方退一步。
+    /// 系统不让建用户命名空间（在试探的子进程里失败）：启动器自己什么都没动，调用方退一步。
     NamespacesRefused(io::Error),
-    /// 命名空间建好以后出的错：/tmp、运行目录可能已经换了一半，在这样的视图里不能起工具。
+    /// 启动器自己进命名空间以后出的错：身份、/tmp、运行目录可能已经换了一半，在这样的视图里不能起工具。
     Setup(io::Error),
 }
 
@@ -49,13 +49,42 @@ pub(crate) fn enter(
         .filter_map(|(path, binding)| Some((fs::canonicalize(path).ok()?, binding)))
         .filter(|(path, _)| hidden.iter().any(|directory| path.starts_with(directory)))
         .collect();
-    enter_namespaces(uid, gid).map_err(PrivateDirsError::NamespacesRefused)?;
+    namespaces_allowed(uid, gid).map_err(PrivateDirsError::NamespacesRefused)?;
+    enter_namespaces(uid, gid).map_err(PrivateDirsError::Setup)?;
     replace_directories(&hidden, kept).map_err(PrivateDirsError::Setup)?;
     Ok(hidden)
 }
 
-/// 有的发行版不让建（`unshare` 失败），有的建得了却不给权限（写映射或改传播时失败）：这几步都还没动看到的
-/// 文件系统。
+/// 先在一个马上退出的子进程里走一遍 `enter_namespaces`。有的系统 `unshare` 直接失败；有的让建，进去以后却什么
+/// 权限都不给（写映射时失败），这时进程已经在一个没映射的用户命名空间里、退不回来，在里面起的工具连自己的用户号
+/// 都认不出。在子进程里试，失败时启动器自己还是原样。只有 LibreOffice 走这里，多一次小进程 fork 不显眼。
+fn namespaces_allowed(uid: libc::uid_t, gid: libc::gid_t) -> io::Result<()> {
+    // SAFETY: 启动器是单线程的；子进程只走 `enter_namespaces` 就 `_exit`，不回到调用方。
+    match unsafe { libc::fork() } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => {
+            let code = match enter_namespaces(uid, gid) {
+                Ok(()) => 0,
+                Err(error) => error.raw_os_error().unwrap_or(libc::EINVAL),
+            };
+            // SAFETY: 不跑析构、不刷标准输出的缓冲：那是父进程的，不能写两遍。
+            unsafe { libc::_exit(code) }
+        }
+        child => {
+            let mut status = 0;
+            // SAFETY: `child` 是刚 fork 出来、还没被等过的子进程。
+            if unsafe { libc::waitpid(child, &mut status, 0) } != child {
+                return Err(io::Error::last_os_error());
+            }
+            match (libc::WIFEXITED(status), libc::WEXITSTATUS(status)) {
+                (true, 0) => Ok(()),
+                (true, code) => Err(io::Error::from_raw_os_error(code)),
+                (false, _) => Err(io::Error::other("the namespace probe was killed")),
+            }
+        }
+    }
+}
+
 fn enter_namespaces(uid: libc::uid_t, gid: libc::gid_t) -> io::Result<()> {
     // SAFETY: 单线程的启动器里调；只影响这个进程（和之后 exec 成的工具）。
     if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {

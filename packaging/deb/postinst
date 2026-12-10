@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+# Load the launcher's AppArmor profile now rather than at the next boot.
+# A profile that fails to load must not fail the install: the launcher then
+# shares the real /tmp with LibreOffice, and apparmor_parser has printed why.
+if [ "$1" = configure ] && aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -r -T -W /etc/apparmor.d/bennu-confine || true
+fi

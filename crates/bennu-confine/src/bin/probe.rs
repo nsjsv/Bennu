@@ -43,6 +43,16 @@ fn main() {
             )
         }),
         "user-namespace" => check(unsafe { libc::unshare(libc::CLONE_NEWUSER) }),
+        "user-namespace-is" => std::fs::read_link("/proc/self/ns/user").and_then(|namespace| {
+            if namespace.as_os_str() == argument(1).as_str() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(format!("in {}", namespace.display())))
+            }
+        }),
+        // LibreOffice 的单实例管道：建一个 socket，退出时删掉。
+        "pipe" => std::os::unix::net::UnixListener::bind(argument(1))
+            .and_then(|_listener| std::fs::remove_file(argument(1))),
         "inherited-fd" => {
             let fd: RawFd = argument(1).parse().unwrap_or(-1);
             check(unsafe { libc::fcntl(fd, libc::F_GETFD) })
@@ -84,7 +94,7 @@ fn main() {
             std::fs::write(&inside, b"x").and_then(|()| std::fs::rename(&inside, argument(2)))
         }
         _ => {
-            eprintln!("usage: bennu-confine-probe <read|write|tcp|udp|unix|abstract|signal|ptrace|io-uring|keyring|user-namespace|inherited-fd|reopen-for-write|terminal-injection|mount|perf-event|symlink-out|hardlink-out|rename-out> [arg]...");
+            eprintln!("usage: bennu-confine-probe <read|write|tcp|udp|unix|abstract|signal|ptrace|io-uring|keyring|user-namespace|user-namespace-is|pipe|inherited-fd|reopen-for-write|terminal-injection|mount|perf-event|symlink-out|hardlink-out|rename-out> [arg]...");
             std::process::exit(2);
         }
     };

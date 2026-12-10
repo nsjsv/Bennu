@@ -1,0 +1,12 @@
+# Lets Bennu's tool launcher create a user namespace, which it uses to give
+# LibreOffice an empty /tmp of its own while converting documents for
+# preview. Systems that only allow user namespaces to programs with a profile
+# would otherwise make the launcher share the real /tmp with LibreOffice.
+# The launcher restricts itself (landlock, seccomp) before starting the tool,
+# so nothing else is mediated here.
+
+abi <abi/4.0>,
+
+profile bennu-confine /usr/lib/bennu/bennu-confine flags=(unconfined) {
+  userns,
+}

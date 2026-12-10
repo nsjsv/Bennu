@@ -52,8 +52,9 @@ pub(crate) enum TmpAccess {
     None,
     /// /tmp、运行目录换成了它自己的空内存盘（`private_dirs`，这里是换掉的目录）：读写都行。
     Private(Vec<PathBuf>),
-    /// 进不了私有 /tmp 时退一步：真正的 /tmp 里只许建 socket。
-    SocketsOnly,
+    /// 进不了私有 /tmp 时退一步：真正的 /tmp 里只许建 socket、删东西（LibreOffice 退出时删自己的单实例管道，删不掉
+    /// 就当转换失败；landlock 的删除权不分文件类型，粘滞位挡住别人的文件）。读、建普通文件和目录照样不行。
+    SocketsInRealTmp,
 }
 
 pub(crate) fn restrict(invocation: &Invocation, tmp: TmpAccess) -> Result<(), RulesetError> {
@@ -84,9 +85,10 @@ pub(crate) fn restrict(invocation: &Invocation, tmp: TmpAccess) -> Result<(), Ru
         TmpAccess::Private(hidden) => {
             ruleset.add_rules(path_beneath_rules(hidden, read_write & !AccessFs::Execute))?
         }
-        TmpAccess::SocketsOnly => {
-            ruleset.add_rules(path_beneath_rules(["/tmp"], AccessFs::MakeSock))?
-        }
+        TmpAccess::SocketsInRealTmp => ruleset.add_rules(path_beneath_rules(
+            ["/tmp"],
+            AccessFs::MakeSock | AccessFs::RemoveFile,
+        ))?,
     };
     if invocation.gpu {
         ruleset = ruleset

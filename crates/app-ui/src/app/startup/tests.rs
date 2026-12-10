@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::app::FileBrowser;
+use crate::command_line::{ApplicationLaunchRequest, ExplicitWorkspace};
 use crate::commands::classify_startup_session;
 use crate::config::{self, StartupLocationPolicy};
 use crate::model::BrowserLocation;
@@ -17,7 +18,10 @@ use crate::network_connections::SavedNetworkConnection;
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use bennu_state::StateDatabase;
 use bennu_theme::{ColorSchemePreset, ThemeMode};
-use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
+use desktop_linux::{
+    LocalWorkspaceRequest, NetworkConnection, NetworkConnectionId, NetworkMountState,
+    NetworkProtocol,
+};
 use tempfile::TempDir;
 
 fn startup_environment(
@@ -571,6 +575,116 @@ fn previous_session_falls_back_home_when_operation_store_fails() {
     assert!(browser
         .current_error()
         .is_some_and(|error| error.contains("Failed to restore saved view state")));
+}
+
+fn started_browser(
+    launch_request: ApplicationLaunchRequest,
+    policy: StartupLocationPolicy,
+    root: &TempDir,
+) -> FileBrowser {
+    let mut user_config = config::default_user_config();
+    user_config.startup_location_policy = policy;
+    user_config.startup_custom_directory = root.path().join("custom");
+    let (mut browser, _) =
+        FileBrowser::new_with_launch_request(config::ui_thread_startup_config(), launch_request);
+    assert!(!browser.accepts_desktop_requests());
+    drop(browser.accept_startup_environment(startup_environment(
+        root.path().join("home"),
+        user_config,
+        root.path().join("state.sqlite"),
+    )));
+    browser
+}
+
+#[test]
+fn desktop_requests_wait_until_the_startup_location_is_shown() {
+    let temp_dir = tempfile::tempdir().expect("create temp dir");
+    let home = create_directory(&temp_dir, "home");
+    let custom = create_directory(&temp_dir, "custom");
+    let configured = || ApplicationLaunchRequest::ConfiguredStartup;
+
+    let browser = started_browser(configured(), StartupLocationPolicy::Home, &temp_dir);
+    assert!(browser.accepts_desktop_requests());
+
+    let explicit =
+        ApplicationLaunchRequest::ExplicitWorkspace(ExplicitWorkspace::from_desktop_workspace(
+            LocalWorkspaceRequest::from_cli_paths(vec![custom]).expect("classify workspace"),
+        ));
+    let browser = started_browser(explicit, StartupLocationPolicy::PreviousSession, &temp_dir);
+    assert!(browser.accepts_desktop_requests());
+
+    let mut browser = started_browser(
+        configured(),
+        StartupLocationPolicy::CustomDirectory,
+        &temp_dir,
+    );
+    assert!(!browser.accepts_desktop_requests());
+    let classified = classify_startup_session(
+        browser.startup_session_plan_request(&home),
+        SavedBrowserSession::Missing,
+    );
+    drop(browser.accept_startup_plan(classified));
+    assert!(browser.accepts_desktop_requests());
+
+    let mut browser = started_browser(
+        configured(),
+        StartupLocationPolicy::PreviousSession,
+        &temp_dir,
+    );
+    assert!(!browser.accepts_desktop_requests());
+    drop(browser.accept_state_database(Ok(loaded_store(
+        &temp_dir,
+        Some(classify_previous_session(
+            home.clone(),
+            SavedBrowserSession::Missing,
+        )),
+    ))));
+    assert!(browser.accepts_desktop_requests());
+
+    let mut browser = started_browser(
+        configured(),
+        StartupLocationPolicy::PreviousSession,
+        &temp_dir,
+    );
+    drop(browser.accept_state_database(Err("state database is unavailable".to_owned())));
+    assert!(browser.accepts_desktop_requests());
+}
+
+#[test]
+fn startup_location_follows_the_settings_read_at_launch() {
+    let temp_dir = tempfile::tempdir().expect("create temp dir");
+    let home = create_directory(&temp_dir, "home");
+    let previous = create_directory(&temp_dir, "previous");
+    let snapshot = BrowserSessionSnapshot {
+        panes: vec![BrowserPaneSession {
+            id: BrowserPaneId::PRIMARY,
+            tabs: vec![tab_session(0, previous.clone(), BrowserViewMode::List)],
+            active_tab_id: 0,
+            column_browser_viewport: ColumnBrowserViewport::default(),
+            column_viewports: HashMap::new(),
+            list_viewport: None,
+        }],
+        layout: BrowserPaneLayout::Single {
+            active: BrowserPaneId::PRIMARY,
+        },
+    };
+    let mut browser = started_browser(
+        ApplicationLaunchRequest::ConfiguredStartup,
+        StartupLocationPolicy::PreviousSession,
+        &temp_dir,
+    );
+
+    drop(browser.select_startup_location_policy(StartupLocationPolicy::Home));
+    drop(browser.accept_state_database(Ok(loaded_store(
+        &temp_dir,
+        Some(classify_previous_session(
+            home,
+            SavedBrowserSession::Restorable(snapshot),
+        )),
+    ))));
+
+    assert_eq!(browser.tab().current_directory().unwrap(), previous);
+    assert!(browser.accepts_desktop_requests());
 }
 
 #[test]

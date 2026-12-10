@@ -8,9 +8,20 @@ use crate::commands::{
 use crate::config::UserConfig;
 use crate::model::{
     LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment, StartupSessionPlan,
+    StartupSessionPlanRequest, StartupSessionSource,
 };
 use crate::startup_trace;
 use bennu_sidebar::{home_sidebar_location, sidebar_favorite_configs};
+
+/// 启动时窗口里摆什么。摆上就替换整个窗格集合，所以只摆一次，按启动那一刻的设置摆。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StartupLocation {
+    /// 设置还没读到。
+    Unresolved,
+    /// 在后台查设置里的启动位置：自定义目录在不在、上次的标签还剩哪些。
+    Awaiting(StartupSessionPlanRequest),
+    Shown,
+}
 
 impl FileBrowser {
     pub(super) fn accept_startup_environment(
@@ -32,31 +43,32 @@ impl FileBrowser {
         self.restart_notice_visible = self.pending_renderer_restart_environment.is_some();
         let configured_favorites = self.user_config.sidebar_favorites.clone();
         self.sidebar_locations = vec![home_sidebar_location(&home)];
-        let configured_startup_request = self.configured_startup_session_plan_request(&home);
         let explicit_startup_session = self
             .application_launch_request
             .explicit_browser_session(self.tab().chosen_view_mode());
         let startup_command = if let Some(session) = explicit_startup_session {
             self.apply_startup_session_plan(StartupSessionPlan::Session(session), &home)
         } else {
-            let startup_request = configured_startup_request
-                .as_ref()
-                .expect("configured startup has a startup session request");
-            match &startup_request.source {
-                crate::model::StartupSessionSource::Home => self.apply_startup_session_plan(
+            let startup_request = self.startup_session_plan_request(&home);
+            match startup_request.source {
+                StartupSessionSource::Home => self.apply_startup_session_plan(
                     StartupSessionPlan::Directory {
                         directory: home.clone(),
                         error: None,
                     },
                     &home,
                 ),
-                crate::model::StartupSessionSource::CustomDirectory(_) => {
-                    startup_session_plan_command(startup_request.clone())
+                StartupSessionSource::CustomDirectory(_) => {
+                    self.startup_location = StartupLocation::Awaiting(startup_request.clone());
+                    startup_session_plan_command(startup_request)
                 }
-                crate::model::StartupSessionSource::PreviousSession => Task::none(),
+                StartupSessionSource::PreviousSession => {
+                    self.startup_location = StartupLocation::Awaiting(startup_request);
+                    Task::none()
+                }
             }
         };
-        let state_database_startup_request = self.previous_session_plan_request(&home);
+        let state_database_startup_request = self.awaited_previous_session().cloned();
         // 放在启动目录处理之后：那里同步弹出的提示不会顶掉设置提示。
         self.accept_settings_recoveries(settings_recoveries);
 
@@ -121,7 +133,7 @@ impl FileBrowser {
             }
             Err(error) => {
                 self.show_global_error(tr!("Failed to open the state database: %1", error));
-                if self.previous_session_plan_request(&self.home_dir).is_some() {
+                if self.awaited_previous_session().is_some() {
                     let home_dir = self.home_dir.clone();
                     return self
                         .fallback_startup_directory_after_session_store_error(&home_dir, error);

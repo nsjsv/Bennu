@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use desktop_linux::{DesktopActivationEvent, LocalWorkspaceRequest};
 use iced::{window, Task};
 
+use super::startup::StartupLocation;
 use super::FileBrowser;
 use crate::model::{BrowserTab, FilePropertiesTargetSet, Message};
 
@@ -29,6 +30,12 @@ enum DesktopTabPlacement {
 }
 
 impl FileBrowser {
+    /// 启动位置摆上之前，请求留在激活通道里按到达顺序排队：先合并进窗口的标签会被随后摆上的
+    /// 启动位置整个换掉（没带路径启动、路径随后经总线送到时就是这样）。
+    pub(super) fn accepts_desktop_requests(&self) -> bool {
+        self.startup_location == StartupLocation::Shown
+    }
+
     pub(super) fn accept_desktop_activation(
         &mut self,
         event: DesktopActivationEvent,

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use iced::Task;
 
 use super::global_error::GlobalErrorSource;
+use super::startup::StartupLocation;
 use super::FileBrowser;
 use crate::commands::load_directory_command;
 use crate::model::{
@@ -33,36 +34,23 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn configured_startup_session_plan_request(
-        &self,
-        home: &Path,
-    ) -> Option<StartupSessionPlanRequest> {
-        if !matches!(
-            self.application_launch_request,
-            crate::command_line::ApplicationLaunchRequest::ConfiguredStartup
-        ) {
-            return None;
+    /// 等状态库读出来的上次的标签。
+    pub(super) fn awaited_previous_session(&self) -> Option<&StartupSessionPlanRequest> {
+        match &self.startup_location {
+            StartupLocation::Awaiting(request)
+                if request.source == StartupSessionSource::PreviousSession =>
+            {
+                Some(request)
+            }
+            _ => None,
         }
-        Some(self.startup_session_plan_request(home))
-    }
-
-    pub(super) fn previous_session_plan_request(
-        &self,
-        home: &Path,
-    ) -> Option<StartupSessionPlanRequest> {
-        self.configured_startup_session_plan_request(home)
-            .filter(|request| matches!(request.source, StartupSessionSource::PreviousSession))
     }
 
     pub(super) fn accept_startup_plan(
         &mut self,
         classified: ClassifiedStartupSession,
     ) -> Task<Message> {
-        let Some(current_request) = self.configured_startup_session_plan_request(&self.home_dir)
-        else {
-            return Task::none();
-        };
-        if classified.request != current_request {
+        if self.startup_location != StartupLocation::Awaiting(classified.request) {
             return Task::none();
         }
         let home = self.home_dir.clone();
@@ -74,6 +62,7 @@ impl FileBrowser {
         plan: StartupSessionPlan,
         home: &Path,
     ) -> Task<Message> {
+        self.startup_location = StartupLocation::Shown;
         match plan {
             StartupSessionPlan::Directory { directory, error } => {
                 self.apply_single_startup_directory(directory, error)
@@ -87,12 +76,15 @@ impl FileBrowser {
         home: &Path,
         error: String,
     ) -> Task<Message> {
-        self.apply_single_startup_directory(
-            home.to_path_buf(),
-            Some(tr!(
-                "Failed to restore saved view state: %1; opening the home directory.",
-                error
-            )),
+        self.apply_startup_session_plan(
+            StartupSessionPlan::Directory {
+                directory: home.to_path_buf(),
+                error: Some(tr!(
+                    "Failed to restore saved view state: %1; opening the home directory.",
+                    error
+                )),
+            },
+            home,
         )
     }
 

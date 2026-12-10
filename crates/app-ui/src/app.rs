@@ -419,6 +419,7 @@ pub(crate) struct FileBrowser {
     breadcrumb_drop_target_measurement_generation: u64,
     pub(crate) options: ScanOptions,
     application_launch_request: ApplicationLaunchRequest,
+    startup_location: startup::StartupLocation,
     user_config: config::UserConfig,
     pub(crate) preview_size_limit_inputs: [String; config::PreviewSizeLimitKind::ALL.len()],
     pub(crate) preview_size_limit_errors: [Option<String>; config::PreviewSizeLimitKind::ALL.len()],
@@ -858,6 +859,7 @@ impl FileBrowser {
             breadcrumb_drop_target_measurement_generation: 0,
             options: options.clone(),
             application_launch_request,
+            startup_location: startup::StartupLocation::Unresolved,
             user_config: user_config.clone(),
             preview_size_limit_inputs: config::preview_size_limit_inputs(
                 &user_config.preview_size_limits,
@@ -1039,7 +1041,9 @@ impl FileBrowser {
         ));
         subscriptions.push(system_mode_subscription());
         if let Some(runtime) = &self.file_manager_activation {
-            subscriptions.push(desktop_activation_subscription(Arc::clone(runtime)));
+            if self.accepts_desktop_requests() {
+                subscriptions.push(desktop_activation_subscription(Arc::clone(runtime)));
+            }
         }
         if let Some(runtime) = &self.x11_dnd {
             subscriptions.push(x11_file_dnd_subscription(

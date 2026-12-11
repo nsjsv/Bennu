@@ -43,7 +43,7 @@ async fn a_copied_tree_leaves_no_part_files() {
 async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("source.txt");
-    let part = directory.path().join("file.txt.part");
+    let part = directory.path().join(".file.txt.part");
     let taken = directory.path().join("file.txt");
     std::fs::write(&part, b"new").unwrap();
     std::fs::write(&taken, b"theirs").unwrap();
@@ -114,16 +114,16 @@ async fn a_failed_write_names_the_target_not_its_part_file() {
     assert!(!error.to_string().contains(".part"), "{error}");
 }
 
-/// 替换牵涉目录时整棵新内容先放在 `名字.part`：里面出错报到正式位置。
+/// 替换牵涉目录时整棵新内容先放在 `.名字.part`：里面出错报到正式位置。
 #[test]
 fn errors_inside_a_staged_tree_name_the_final_place() {
-    let staged = Path::new("/target/photos.part");
+    let staged = Path::new("/target/.photos.part");
     let final_path = Path::new("/target/photos");
 
     let copy = reported_at_final_name(
         copy_error(
             Path::new("/source/photos/day1/a.jpg"),
-            Path::new("/target/photos.part/day1/a.jpg"),
+            Path::new("/target/.photos.part/day1/a.jpg"),
             io::Error::other("disk full"),
         ),
         staged,
@@ -194,7 +194,7 @@ async fn a_canceled_copy_keeps_its_part_file() {
     )
     .await;
     canceler.await.unwrap();
-    let part = directory.path().join("copy.bin.part");
+    let part = directory.path().join(".copy.bin.part");
     match written {
         Ok((written_part, _)) => assert_eq!(written_part, part),
         Err(error) => assert!(matches!(error, FileError::Cancelled), "{error:?}"),
@@ -262,7 +262,7 @@ async fn a_failed_replacement_leaves_the_old_target_alone() {
 
     assert!(copied.is_err());
     assert_eq!(names(&target), ["old"]);
-    assert!(directory.path().join("target.part").is_dir());
+    assert!(directory.path().join(".target.part").is_dir());
 }
 
 #[tokio::test]
@@ -423,7 +423,7 @@ async fn a_replacing_move_that_fails_before_the_swap_keeps_the_whole_source() {
     assert!(source.join("sub/locked").is_dir());
     assert_eq!(names(&target), ["old"]);
     assert_eq!(
-        std::fs::read(elsewhere.path().join("folder.part/a")).unwrap(),
+        std::fs::read(elsewhere.path().join(".folder.part/a")).unwrap(),
         b"new a",
         "what was already placed stays in the part folder"
     );
@@ -471,7 +471,10 @@ async fn children_placed_side_by_side_finish_the_tree() {
     std::fs::set_permissions(source.join("b/3"), std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(failed.is_err());
     for name in names(&again) {
-        if let Some(index) = name.strip_suffix(".part") {
+        if let Some(index) = name
+            .strip_prefix('.')
+            .and_then(|name| name.strip_suffix(".part"))
+        {
             assert_eq!(index, "3");
             continue;
         }
@@ -487,7 +490,7 @@ async fn a_leftover_part_file_is_left_alone() {
     let source = directory.path().join("file.txt");
     std::fs::write(&source, b"new").unwrap();
     let target = directory.path().join("copy.txt");
-    std::fs::write(directory.path().join("copy.txt.part"), b"half").unwrap();
+    std::fs::write(directory.path().join(".copy.txt.part"), b"half").unwrap();
 
     copy_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
         .await
@@ -495,11 +498,11 @@ async fn a_leftover_part_file_is_left_alone() {
 
     assert_eq!(std::fs::read(&target).unwrap(), b"new");
     assert_eq!(
-        std::fs::read(directory.path().join("copy.txt.part")).unwrap(),
+        std::fs::read(directory.path().join(".copy.txt.part")).unwrap(),
         b"half"
     );
     assert_eq!(
         names(directory.path()),
-        ["copy.txt", "copy.txt.part", "file.txt"]
+        [".copy.txt.part", "copy.txt", "file.txt"]
     );
 }

@@ -1,8 +1,8 @@
 //! 把一项（普通文件、目录、符号链接）放到目标。
 //!
-//! 普通文件先写「名字.part」，写完、元数据补好再改成正式名；目录直接建，再逐项放子项；
+//! 普通文件先写「.名字.part」，写完、元数据补好再改成正式名；目录直接建，再逐项放子项；
 //! 链接直接建。失败、取消、程序中途退出时已经写下的都留着：没写完的文件就是那个 `.part`，
-//! 用户一眼看得出，不替用户删任何东西。
+//! 显示隐藏文件时用户认得出，不替用户删任何东西。
 //! 复制与跨盘移动共用这一套：移动在每项放好、核对源没被改过之后删掉源。
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -519,14 +519,14 @@ async fn create_directory(
     }
 }
 
-/// 写到 `名字.part`（被占用时取下一个可用的 `.part` 名），返回 `.part` 的路径和没能保留的元数据。
+/// 写到 `.名字.part`（被占用时取下一个可用的 `.part` 名），返回 `.part` 的路径和没能保留的元数据。
 async fn write_part(
     from: &Path,
     to: &Path,
     source_object: &TransferSourceObject,
     placement: &mut Placement<'_>,
 ) -> Result<(PathBuf, BTreeSet<MetadataKind>), FileError> {
-    // 先直接新建「名字.part」，被占用了才去找下一个空名：先查再建要多走一趟线程池，还挡不住
+    // 先直接新建「.名字.part」，被占用了才去找下一个空名：先查再建要多走一趟线程池，还挡不住
     // 查完之后才出现的同名文件。
     let mut part = part_path(to);
     loop {
@@ -614,9 +614,11 @@ pub(super) async fn rename_without_replacing(
         .unwrap_or_else(|error| Err(NoReplaceRenameError::Failed(io::Error::other(error))))
 }
 
-/// 「名字.part」：没写完的文件在目标里的样子。
+/// 「.名字.part」：没写完的文件在目标里的样子。点开头平时看不见（进度由界面的占位行显示）；
+/// 显示隐藏文件时仍认得出是哪个文件、没写完。
 fn part_path(to: &Path) -> PathBuf {
-    let mut name = to.file_name().map(OsString::from).unwrap_or_default();
+    let mut name = OsString::from(".");
+    name.push(to.file_name().unwrap_or_default());
     name.push(".part");
     to.with_file_name(name)
 }

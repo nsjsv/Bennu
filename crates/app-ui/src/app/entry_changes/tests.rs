@@ -225,6 +225,36 @@ async fn hidden_additions_are_ignored_when_hidden_files_are_excluded() {
     assert_eq!(entry_paths(&browser), vec!["a.txt"]);
 }
 
+/// 复制先写看不见的 `.名字.part`，写完改成正式名：改名之后正式名出现在列表里。
+#[tokio::test]
+async fn a_hidden_part_file_renamed_to_its_name_appears() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join("a.txt"), b"a").unwrap();
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
+    let listing =
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
+    browser.tab_mut().listing_source = Some(listing.source);
+    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
+    browser.set_entries(listing.display_entries.into());
+
+    let part = workspace.path().join(".b.txt.part");
+    let done = workspace.path().join("b.txt");
+    std::fs::write(&done, b"b").unwrap();
+    let ResolvedEntryChange::Added(entry) = added(done) else {
+        unreachable!("an existing file resolves as added");
+    };
+    let renamed = ResolvedEntryChange::Renamed {
+        from: part,
+        to: entry,
+    };
+    assert!(browser
+        .apply_entry_changes(workspace.path(), &[renamed])
+        .is_some());
+
+    assert_eq!(entry_paths(&browser), vec!["a.txt", "b.txt"]);
+}
+
 #[tokio::test]
 async fn hidden_changes_apply_incrementally_when_hidden_files_are_shown() {
     let workspace = tempfile::tempdir().unwrap();

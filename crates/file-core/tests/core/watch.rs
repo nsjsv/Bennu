@@ -119,14 +119,14 @@ async fn a_burst_of_new_files_is_reported_entry_by_entry() {
     }
 }
 
-/// 复制先写 `名字.part`、写完补权限再改成正式名：一窗里只报正式名新增这一项，临时名的新建、
+/// 复制先写 `.名字.part`、写完补权限再改成正式名：一窗里只报正式名新增这一项，临时名的新建、
 /// 写、改名都不报。
 #[tokio::test]
 async fn a_file_written_under_a_temporary_name_arrives_as_one_new_entry() {
     let dir = tempdir().unwrap();
     let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200)).unwrap();
 
-    let part = dir.path().join("photo.jpg.part");
+    let part = dir.path().join(".photo.jpg.part");
     let done = dir.path().join("photo.jpg");
     fs::write(&part, b"data").unwrap();
     let mut permissions = fs::metadata(&part).unwrap().permissions();

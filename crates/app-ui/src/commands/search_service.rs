@@ -32,6 +32,13 @@ pub(crate) fn search_path_configuration_command() -> Task<Message> {
     )
 }
 
+pub(crate) fn busiest_directories_command() -> Task<Message> {
+    Task::perform(
+        read_busiest_directories(),
+        Message::BusiestDirectoriesLoaded,
+    )
+}
+
 pub(crate) fn configure_search_paths_command(request: SearchPathConfigureRequest) -> Task<Message> {
     Task::perform(
         configure_search_paths(request.expected_revision, request.preferences),
@@ -73,6 +80,13 @@ async fn read_search_path_configuration() -> Result<
     file_search::path_configuration_via_socket(&runtime_identity.socket_path())
         .await
         .map_err(path_configuration_diagnostic)
+}
+
+async fn read_busiest_directories() -> Result<file_search::BusiestDirectories, String> {
+    let runtime_identity = configured_runtime_identity()?;
+    file_search::busiest_directories_via_socket(&runtime_identity.socket_path())
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn configure_search_paths(

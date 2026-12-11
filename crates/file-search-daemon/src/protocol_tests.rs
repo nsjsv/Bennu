@@ -953,3 +953,53 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
     server.abort();
     let _ = server.await;
 }
+
+struct BusyFolderService;
+
+fn non_utf8_busy_folder() -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(b"/home/me/\xffcache".to_vec()).into()
+}
+
+impl SearchSocketService for BusyFolderService {
+    fn status(&self) -> SearchServiceStatus {
+        UnavailableSearchService.status()
+    }
+
+    fn open_query_reader(&self) -> Result<SearchDatabase, SearchProviderFailure> {
+        UnavailableSearchService.open_query_reader()
+    }
+
+    fn busiest_directories(&self) -> file_search::BusiestDirectories {
+        file_search::BusiestDirectories {
+            since_unix_seconds: 1_765_000_000,
+            directories: vec![file_search::BusyDirectory {
+                path: non_utf8_busy_folder(),
+                changes: 42,
+            }],
+        }
+    }
+}
+
+/// 变化最多的文件夹原样到客户端，不是 UTF-8 的路径也不丢字节。
+#[tokio::test]
+async fn busiest_directories_reach_the_client_with_raw_paths() {
+    let temporary_directory = tempfile::tempdir().unwrap();
+    let socket_path = temporary_directory.path().join("search.sock");
+    let bound_socket = BoundSearchSocket::bind(socket_path.clone()).unwrap();
+    let server = tokio::spawn(serve_bound_search_socket(
+        bound_socket,
+        Arc::new(BusyFolderService),
+        missing_recently_used_file(),
+        || async { Ok(()) },
+    ));
+
+    let busiest = file_search::busiest_directories_via_socket(&socket_path)
+        .await
+        .unwrap();
+
+    assert_eq!(busiest, BusyFolderService.busiest_directories());
+    assert_eq!(busiest.directories[0].path, non_utf8_busy_folder());
+    server.abort();
+    let _ = server.await;
+}

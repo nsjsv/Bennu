@@ -1,4 +1,5 @@
-//! 设置「索引」页：总开关、状态卡片、出过的问题、索引哪些位置、排除哪些位置、索引不索引文件内容。
+//! 设置「索引」页：总开关、状态卡片、出过的问题、索引哪些位置、排除哪些位置、变化最多的文件夹、
+//! 索引不索引文件内容。
 //! 关着索引时只有总开关。
 
 use file_search::config::MAX_EXTRACT_BYTES;
@@ -49,6 +50,7 @@ pub(super) fn index_settings_sections(browser: &FileBrowser) -> Vec<Element<'_, 
             None,
             excluded_location_rows(browser),
         ),
+        busiest_folders_group(browser),
         settings_group(
             tr!("Content indexing"),
             None,
@@ -171,6 +173,49 @@ fn excluded_location_rows(browser: &FileBrowser) -> Vec<SettingsRow<'_>> {
         rows.push(notice);
     }
     rows
+}
+
+/// 服务这次启动以来文件变化交给索引处理最多的文件夹，帮用户看出哪些一直在写的值得排除。
+fn busiest_folders_group(browser: &FileBrowser) -> Element<'_, Message> {
+    let (description, rows) = match &browser.search_service.busiest_directories {
+        None => (None, vec![status_notice(tr!("Loading busiest folders..."))]),
+        Some(Err(detail)) => (
+            None,
+            vec![status_notice(tr!(
+                "Could not read the busiest folders: %1",
+                detail
+            ))],
+        ),
+        Some(Ok(busiest)) => {
+            let since =
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(busiest.since_unix_seconds);
+            let path_settings = &browser.search_service.path_settings;
+            let mut rows = busiest
+                .directories
+                .iter()
+                .filter(|busy| path_settings.offers_busy_folder(&busy.path))
+                .map(busy_folder_row)
+                .collect::<Vec<_>>();
+            if rows.is_empty() {
+                rows.push(status_notice(tr!("No changes yet")));
+            }
+            let description = tr!(
+                "Changes the index handled since %1. Excluding folders you never search saves this work.",
+                crate::formatting::format_system_time(since)
+            );
+            (Some(description), rows)
+        }
+    };
+    settings_group(tr!("Busiest folders"), description, rows)
+}
+
+fn busy_folder_row(busy: &file_search::BusyDirectory) -> SettingsRow<'_> {
+    control_row(
+        format_middle_ellipsized_text(&busy.path.to_string_lossy(), 72),
+        Some(RowNote::Hint(tr!("%1 changes", busy.changes))),
+        normal_button(readable_text(tr!("Exclude")))
+            .on_press(Message::BusyFolderExcluded(busy.path.clone())),
+    )
 }
 
 fn path_picker_failure_notice(

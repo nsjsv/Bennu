@@ -252,6 +252,7 @@ impl FileBrowser {
             (SettingsCategory::Index, _) => Task::batch([
                 self.refresh_search_service_status(),
                 self.refresh_search_path_configuration(),
+                self.refresh_busiest_directories(),
             ]),
             (SettingsCategory::About, Some(SettingsSubpage::Logs)) => {
                 self.refresh_application_logs()

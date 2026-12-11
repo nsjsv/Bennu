@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{SearchError, SearchResult};
 use crate::model::{
-    SearchPathConfigurationStatus, SearchQuery, SearchResultBatch, SearchServiceEvent,
-    SearchServiceRequest, SearchServiceStatus,
+    BusiestDirectories, SearchPathConfigurationStatus, SearchQuery, SearchResultBatch,
+    SearchServiceEvent, SearchServiceRequest, SearchServiceStatus,
 };
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
 
@@ -97,6 +97,20 @@ pub async fn status_via_socket(socket_path: &Path) -> SearchResult<SearchService
     loop {
         if let SearchServiceEvent::Status(status) = read_service_event(&mut stream).await? {
             return Ok(status);
+        }
+    }
+}
+
+pub async fn busiest_directories_via_socket(
+    socket_path: &Path,
+) -> SearchResult<BusiestDirectories> {
+    let mut stream = UnixStream::connect(socket_path).await?;
+    write_service_request(&mut stream, &SearchServiceRequest::BusiestDirectories).await?;
+    loop {
+        if let SearchServiceEvent::BusiestDirectories(busiest) =
+            read_service_event(&mut stream).await?
+        {
+            return Ok(busiest);
         }
     }
 }

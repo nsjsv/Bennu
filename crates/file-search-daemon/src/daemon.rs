@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use crate::database::{SearchDatabase, SearchRootMount};
 use crate::error::{SearchError, SearchResult};
 use crate::logging::bounded_search_log_detail;
 use crate::managed_search_index::ManagedSearchIndex;
-use crate::model::{IndexStatus, SearchPathConfigurationPhase};
+use crate::model::{BusiestDirectories, IndexStatus, SearchPathConfigurationPhase};
 use crate::search_path_store::SearchPathStore;
 use crate::writer::{IndexWriter, KnownTags};
 use crate::{
@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod bounded_paths;
+mod busy_directories;
 mod inotify_watch;
 mod lifecycle;
 mod maintenance;
@@ -30,6 +31,7 @@ mod work_queue;
 
 #[cfg(test)]
 use self::bounded_paths::BoundedPathSet;
+use self::busy_directories::BusyDirectories;
 use self::lifecycle::DaemonLifecycleSnapshot;
 #[cfg(test)]
 use self::lifecycle::IndexCompleteness;
@@ -46,6 +48,9 @@ use self::work_queue::{
     DIRTY_ROOT_RETRY_BASE, DIRTY_ROOT_RETRY_MAX,
 };
 use self::work_queue::{DaemonWorkQueue, DaemonWorkRequest};
+
+/// 索引页列出变化最多的前几个文件夹。
+const BUSIEST_DIRECTORIES_SHOWN: usize = 10;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 enum DaemonRuntimePhase {
@@ -151,6 +156,14 @@ impl SearchDaemonCore {
             .indexes_directory(directory)
     }
 
+    pub(crate) fn busiest_directories(&self) -> BusiestDirectories {
+        self.state
+            .busy_directories
+            .lock()
+            .expect("search busy directories mutex poisoned")
+            .busiest(BUSIEST_DIRECTORIES_SHOWN)
+    }
+
     pub(crate) fn known_tags(&self) -> tokio::sync::watch::Receiver<KnownTags> {
         self.state.writer.known_tags()
     }
@@ -206,6 +219,8 @@ struct DaemonState {
     path_configuration: Mutex<PathConfigurationRuntime>,
     writer: Arc<IndexWriter>,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
+    /// 跨维护重启留着：换搜索位置不清零，服务重启才从头算。
+    busy_directories: Arc<Mutex<BusyDirectories>>,
     runtime_state: Mutex<DaemonRuntimeState>,
     operation_serialization: Mutex<()>,
 }
@@ -268,6 +283,7 @@ impl DaemonState {
             path_configuration: Mutex::new(path_configuration),
             writer,
             lifecycle_snapshot: Arc::new(Mutex::new(lifecycle)),
+            busy_directories: Arc::new(Mutex::new(BusyDirectories::new(SystemTime::now()))),
             runtime_state: Mutex::new(DaemonRuntimeState::default()),
             operation_serialization: Mutex::new(()),
         })
@@ -601,6 +617,7 @@ impl DaemonState {
             newly_included_frontiers,
             self.database_path.clone(),
             Arc::clone(&self.lifecycle_snapshot),
+            Arc::clone(&self.busy_directories),
         ) {
             Ok((maintenance, watch_failure)) => {
                 {

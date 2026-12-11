@@ -645,6 +645,9 @@ pub(crate) enum Message {
     SearchPathDirectoryChooserPressed(SearchPathEntryKind),
     SearchPathDirectoryChosen(SearchPathEntryKind, Result<Option<PathBuf>, String>),
     SearchPathEntryRemoved(SearchPathEntryKind, PathBuf),
+    BusiestDirectoriesLoaded(Result<file_search::BusiestDirectories, String>),
+    /// 索引页「变化最多的文件夹」里点了排除。
+    BusyFolderExcluded(PathBuf),
     SearchPathConfigurationRetryPressed,
     SearchServiceRestartRequested,
     SearchServiceForceRestartPressed,

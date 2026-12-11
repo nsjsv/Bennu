@@ -12,6 +12,7 @@ use crate::logging::bounded_search_log_detail;
 use crate::writer::IndexWriter;
 use crate::{SearchIndexConfig, SearchIndexer};
 
+use super::busy_directories::BusyDirectories;
 use super::lifecycle::DaemonLifecycleSnapshot;
 use super::memory::release_allocator_idle_pages;
 use super::watch_ingress::{
@@ -47,6 +48,7 @@ pub(super) fn spawn_active_maintenance(
     newly_included_frontiers: Vec<PathBuf>,
     database_path: PathBuf,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
+    busy_directories: Arc<Mutex<BusyDirectories>>,
 ) -> SearchResult<(ActiveMaintenance, Option<SearchError>)> {
     // 全量检查在任何线程取工作之前就排好；否则监听线程最先投进来的修补路径会抢在它前面。
     let work_queue = Arc::new(DaemonWorkQueue::starting_with_full_check(
@@ -65,8 +67,13 @@ pub(super) fn spawn_active_maintenance(
     )?;
     let (watch_ingress, watch_failure) =
         match DaemonWatchIngressBootstrap::establish(config, database_path, ingress_channel)
-            .and_then(|bootstrap| bootstrap.spawn(Arc::clone(&work_queue), lifecycle_snapshot))
-        {
+            .and_then(|bootstrap| {
+                bootstrap.spawn(
+                    Arc::clone(&work_queue),
+                    lifecycle_snapshot,
+                    busy_directories,
+                )
+            }) {
             Ok(watch_ingress) => (Some(watch_ingress), None),
             Err(error) => (None, Some(error)),
         };

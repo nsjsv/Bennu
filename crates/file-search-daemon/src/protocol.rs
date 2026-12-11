@@ -17,8 +17,9 @@ use tokio::task::JoinSet;
 use crate::database::SearchDatabase;
 use crate::error::{SearchError, SearchResult};
 use crate::model::{
-    IndexStatus, IndexedQueryAvailability, SearchPathConfigurationStatus, SearchProviderFailure,
-    SearchQuery, SearchServicePhase, SearchServiceRequest, SearchServiceStatus,
+    BusiestDirectories, IndexStatus, IndexedQueryAvailability, SearchPathConfigurationStatus,
+    SearchProviderFailure, SearchQuery, SearchServicePhase, SearchServiceRequest,
+    SearchServiceStatus,
 };
 use crate::query_state::QueryState;
 use crate::recent_files::RecentFiles;
@@ -271,6 +272,12 @@ pub trait SearchSocketService: Send + Sync + 'static {
     /// 客户端刚改了这些路径：不等监听的静默和退避，马上排进维护（见
     /// `SearchServiceRequest::PathsChanged`）。维护没在跑时不用管，下次启动的全量检查会看到。
     fn observe_changed_paths(&self, _paths: Vec<PathBuf>) {}
+
+    /// 服务这次启动以来变化最多的文件夹（见 `SearchServiceRequest::BusiestDirectories`）。
+    /// 没有维护核心时（索引还没打开、测试替身）什么都没记。
+    fn busiest_directories(&self) -> BusiestDirectories {
+        nothing_counted_yet()
+    }
 
     fn path_configuration(
         &self,
@@ -579,6 +586,16 @@ async fn read_service_request_before(
     match tokio::time::timeout(idle_timeout, read_service_request(reader)).await {
         Ok(request) => request.map(Some),
         Err(_) => Ok(None),
+    }
+}
+
+/// 还没开始记：从现在算起，一个都没有。
+pub(crate) fn nothing_counted_yet() -> BusiestDirectories {
+    BusiestDirectories {
+        since_unix_seconds: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs()),
+        directories: Vec::new(),
     }
 }
 

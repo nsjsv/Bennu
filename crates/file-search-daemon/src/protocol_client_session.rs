@@ -10,17 +10,18 @@ use tokio::task::JoinHandle;
 use crate::database::SearchDatabase;
 use crate::error::{SearchError, SearchResult};
 use crate::model::{
-    daemon_build_id, SearchPathConfigurationStatus, SearchProviderFailure, SearchQuery,
-    SearchResultBatch, SearchScope, SearchServiceEvent, SearchServiceRequest, PROTOCOL_VERSION,
+    daemon_build_id, BusiestDirectories, SearchPathConfigurationStatus, SearchProviderFailure,
+    SearchQuery, SearchResultBatch, SearchScope, SearchServiceEvent, SearchServiceRequest,
+    PROTOCOL_VERSION,
 };
 use crate::query_state::QueryState;
 use crate::writer::KnownTags;
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
 
 use super::{
-    read_service_request, read_service_request_before, search_provider_failure_from_error,
-    service_status, validate_wire_query, wait_for_signal, write_service_event,
-    SearchServiceBackend, CLIENT_IDLE_TIMEOUT,
+    nothing_counted_yet, read_service_request, read_service_request_before,
+    search_provider_failure_from_error, service_status, validate_wire_query, wait_for_signal,
+    write_service_event, SearchServiceBackend, CLIENT_IDLE_TIMEOUT,
 };
 
 struct ActiveClientQuery {
@@ -198,6 +199,15 @@ pub(super) async fn handle_client(
                                 SearchServiceRequest::PathsChanged { paths } => {
                                     backend_observe_changed_paths(&backend, paths);
                                 }
+                                SearchServiceRequest::BusiestDirectories => {
+                                    write_service_event(
+                                        &mut stream,
+                                        &SearchServiceEvent::BusiestDirectories(
+                                            backend_busiest_directories(&backend),
+                                        ),
+                                    )
+                                    .await?;
+                                }
                                 SearchServiceRequest::Status => {
                                     write_service_event(
                                         &mut stream,
@@ -279,6 +289,13 @@ pub(super) async fn handle_client(
             SearchServiceRequest::PathsChanged { paths } => {
                 backend_observe_changed_paths(&backend, paths);
             }
+            SearchServiceRequest::BusiestDirectories => {
+                write_service_event(
+                    &mut stream,
+                    &SearchServiceEvent::BusiestDirectories(backend_busiest_directories(&backend)),
+                )
+                .await?;
+            }
             SearchServiceRequest::Version => {
                 write_service_event(
                     &mut stream,
@@ -351,6 +368,13 @@ fn backend_observe_changed_paths(backend: &SearchServiceBackend, paths: Vec<Path
     match backend {
         SearchServiceBackend::DirectDatabase { .. } => {}
         SearchServiceBackend::Runtime(service) => service.observe_changed_paths(paths),
+    }
+}
+
+fn backend_busiest_directories(backend: &SearchServiceBackend) -> BusiestDirectories {
+    match backend {
+        SearchServiceBackend::DirectDatabase { .. } => nothing_counted_yet(),
+        SearchServiceBackend::Runtime(service) => service.busiest_directories(),
     }
 }
 

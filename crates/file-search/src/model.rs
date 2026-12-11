@@ -444,7 +444,7 @@ pub enum SearchProviderFailure {
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {
@@ -477,6 +477,8 @@ pub enum SearchServiceRequest {
         #[serde(with = "crate::path_encoding::serde_path_vec")]
         paths: Vec<PathBuf>,
     },
+    /// 服务这次启动以来，文件变化交给索引处理最多的几个文件夹。回 `BusiestDirectories`。
+    BusiestDirectories,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -505,6 +507,22 @@ pub enum SearchServiceEvent {
     },
     /// 索引里出现过的全部标签名，按名字排好；同一个标签不同大小写只留一种写法（按字节最小的）。
     KnownTags(Vec<Tag>),
+    BusiestDirectories(BusiestDirectories),
+}
+
+/// 变化最多的文件夹：从 `since_unix_seconds`（服务启动）起，每个文件夹里交给索引维护的变化次数，
+/// 多的在前。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusiestDirectories {
+    pub since_unix_seconds: u64,
+    pub directories: Vec<BusyDirectory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusyDirectory {
+    #[serde(with = "crate::path_encoding::serde_path")]
+    pub path: PathBuf,
+    pub changes: u64,
 }
 
 #[cfg(test)]

@@ -8,10 +8,10 @@ use crate::daemon::SearchDaemonCore;
 use crate::error::{SearchError, SearchResult};
 use crate::logging::bounded_search_log_detail;
 use crate::model::{
-    IndexedQueryAvailability, SearchPathConfigurationStatus, SearchProviderFailure,
-    SearchServicePhase, SearchServiceStatus,
+    BusiestDirectories, IndexedQueryAvailability, SearchPathConfigurationStatus,
+    SearchProviderFailure, SearchServicePhase, SearchServiceStatus,
 };
-use crate::protocol::SearchSocketService;
+use crate::protocol::{nothing_counted_yet, SearchSocketService};
 use crate::writer::KnownTags;
 use crate::{
     SearchDatabase, SearchIndexConfig, SearchPathPreferences, VersionedSearchPathPreferences,
@@ -242,6 +242,16 @@ impl SearchSocketService for SearchServiceRuntime {
             .lock()
             .expect("search service state mutex poisoned");
         state.query_core.as_ref().map(|core| core.known_tags())
+    }
+
+    fn busiest_directories(&self) -> BusiestDirectories {
+        let query_core = self
+            .state
+            .lock()
+            .expect("search service state mutex poisoned")
+            .query_core
+            .clone();
+        query_core.map_or_else(nothing_counted_yet, |core| core.busiest_directories())
     }
 
     fn observe_changed_paths(&self, paths: Vec<PathBuf>) {

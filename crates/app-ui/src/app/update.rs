@@ -754,6 +754,8 @@ impl FileBrowser {
                 self.update_search_path_input(kind, value)
             }
             Message::SearchPathInputCommitted(kind) => self.commit_search_path_input(kind),
+            Message::BusiestDirectoriesLoaded(outcome) => self.accept_busiest_directories(outcome),
+            Message::BusyFolderExcluded(path) => self.exclude_busy_folder(path),
             Message::SearchPathDirectoryChooserPressed(kind) => {
                 self.open_search_path_directory_chooser(kind)
             }

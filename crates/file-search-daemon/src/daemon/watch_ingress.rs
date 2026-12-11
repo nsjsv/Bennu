@@ -12,6 +12,7 @@ use crate::error::{SearchError, SearchResult};
 use crate::SearchIndexConfig;
 
 use super::bounded_paths::estimated_path_bytes;
+use super::busy_directories::BusyDirectories;
 use super::inotify_watch::WatchEvent;
 use super::memory::release_allocator_idle_pages;
 use super::pending_watch_paths::{PathChange, PendingWatchPaths};
@@ -245,6 +246,7 @@ impl DaemonWatchIngressBootstrap {
         self,
         work_queue: Arc<DaemonWorkQueue>,
         lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
+        busy_directories: Arc<Mutex<BusyDirectories>>,
     ) -> SearchResult<DaemonWatchIngress> {
         let (stop_sender, stop_receiver) = mpsc::channel();
         let Self {
@@ -266,6 +268,7 @@ impl DaemonWatchIngressBootstrap {
                     stop_receiver,
                     work_queue,
                     lifecycle_snapshot,
+                    busy_directories,
                 }
                 .run()
             })
@@ -298,6 +301,7 @@ struct WatchIngressLoop {
     stop_receiver: Receiver<()>,
     work_queue: Arc<DaemonWorkQueue>,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
+    busy_directories: Arc<Mutex<BusyDirectories>>,
 }
 
 impl WatchIngressLoop {
@@ -311,10 +315,12 @@ impl WatchIngressLoop {
             stop_receiver,
             work_queue,
             lifecycle_snapshot,
+            busy_directories,
         } = self;
         if publish_watch_coverage_refresh(
             &work_queue,
             &lifecycle_snapshot,
+            &busy_directories,
             Vec::new(),
             initial_refresh,
         )
@@ -347,6 +353,7 @@ impl WatchIngressLoop {
                         if publish_watch_coverage_refresh(
                             &work_queue,
                             &lifecycle_snapshot,
+                            &busy_directories,
                             Vec::new(),
                             refresh,
                         )
@@ -427,6 +434,7 @@ impl WatchIngressLoop {
                     if publish_watch_coverage_refresh(
                         &work_queue,
                         &lifecycle_snapshot,
+                        &busy_directories,
                         flushed,
                         refresh,
                     )
@@ -458,6 +466,7 @@ impl WatchIngressLoop {
                 if publish_watch_coverage_refresh(
                     &work_queue,
                     &lifecycle_snapshot,
+                    &busy_directories,
                     due_paths,
                     refresh,
                 )
@@ -471,6 +480,7 @@ impl WatchIngressLoop {
                 if publish_watch_coverage_refresh(
                     &work_queue,
                     &lifecycle_snapshot,
+                    &busy_directories,
                     Vec::new(),
                     coverage.retry_gaps(),
                 )
@@ -505,12 +515,21 @@ fn handle_watch_failure(
         .update_watch_coverage(coverage.health());
 }
 
+/// 监听到的变化交给维护的唯一出口（到期的、装不下提前交的都经过这里）：变化次数在这里按文件夹
+/// 记；补监听的 `repair_paths` 不是变化，不记。
 fn publish_watch_coverage_refresh(
     work_queue: &DaemonWorkQueue,
     lifecycle_snapshot: &Mutex<DaemonLifecycleSnapshot>,
+    busy_directories: &Mutex<BusyDirectories>,
     changed_paths: Vec<PathBuf>,
     refresh: WatchCoverageRefresh,
 ) -> SearchResult<()> {
+    if !changed_paths.is_empty() {
+        busy_directories
+            .lock()
+            .expect("search busy directories mutex poisoned")
+            .record(&changed_paths);
+    }
     let mut local_paths = changed_paths;
     local_paths.extend(refresh.repair_paths);
     if !local_paths.is_empty() {

@@ -4,7 +4,7 @@ use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::{
-    configure_search_paths_command, search_path_configuration_command,
+    busiest_directories_command, configure_search_paths_command, search_path_configuration_command,
     search_path_directory_chooser_command,
 };
 use crate::model::{
@@ -68,7 +68,12 @@ impl FileBrowser {
                     self.update_search_path_configuration_status(status);
                 }
                 let next_configuration = configure_search_path_request(request);
-                Task::batch([next_configuration, self.restart_active_search()])
+                // 排除了一个文件夹之后它不该再在「变化最多」里：重读一次（界面先按草稿藏起来）。
+                Task::batch([
+                    next_configuration,
+                    self.restart_active_search(),
+                    busiest_directories_command(),
+                ])
             }
             Err(diagnostic) => {
                 self.search_service
@@ -148,6 +153,27 @@ impl FileBrowser {
                 Task::none()
             }
         }
+    }
+
+    pub(super) fn refresh_busiest_directories(&self) -> Task<Message> {
+        busiest_directories_command()
+    }
+
+    pub(super) fn accept_busiest_directories(
+        &mut self,
+        outcome: Result<file_search::BusiestDirectories, String>,
+    ) -> Task<Message> {
+        self.search_service.busiest_directories = Some(outcome);
+        Task::none()
+    }
+
+    /// 「变化最多的文件夹」里点了排除：同手动加一个排除位置；不碰正在输入的框。
+    pub(super) fn exclude_busy_folder(&mut self, path: PathBuf) -> Task<Message> {
+        let mut preferences = self.search_service.path_settings.draft.clone();
+        if !preferences.exclusions.contains(&path) {
+            preferences.exclusions.push(path);
+        }
+        self.queue_search_path_preferences(preferences)
     }
 
     pub(super) fn remove_search_path(
@@ -287,5 +313,31 @@ mod tests {
             settings.draft.custom_roots,
             Vec::<std::path::PathBuf>::new()
         );
+    }
+
+    /// 「变化最多的文件夹」里点排除：加进排除位置、发配置；它和它下面的马上不再列出；
+    /// 正在输入的排除路径不动。
+    #[test]
+    fn excluding_a_busy_folder_adds_it_and_hides_it_at_once() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser
+            .search_service
+            .path_settings
+            .accept_snapshot(VersionedSearchPathPreferences {
+                revision: 4,
+                preferences: SearchPathPreferences::default(),
+            });
+        browser.search_service.path_settings.exclusion_input = "/home/me/half".to_owned();
+        let busy = std::path::PathBuf::from("/home/me/build");
+
+        assert!(browser.exclude_busy_folder(busy.clone()).units() > 0);
+
+        let settings = &browser.search_service.path_settings;
+        assert!(settings.apply_in_flight);
+        assert_eq!(settings.draft.exclusions, [busy.clone()]);
+        assert_eq!(settings.exclusion_input, "/home/me/half");
+        assert!(!settings.offers_busy_folder(&busy));
+        assert!(!settings.offers_busy_folder(&busy.join("obj")));
+        assert!(settings.offers_busy_folder(std::path::Path::new("/home/me/build-cache")));
     }
 }

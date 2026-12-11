@@ -169,6 +169,16 @@ pub(crate) struct SearchPathSettingsState {
 }
 
 impl SearchPathSettingsState {
+    /// 「变化最多的文件夹」里还值得列出来让人排除的：草稿里已经排除的（和它们下面的）不算，
+    /// 点了排除马上消失，不等服务应用完。
+    pub(crate) fn offers_busy_folder(&self, path: &std::path::Path) -> bool {
+        !self
+            .draft
+            .exclusions
+            .iter()
+            .any(|excluded| path.starts_with(excluded))
+    }
+
     fn new() -> Self {
         Self {
             confirmed: None,
@@ -297,6 +307,8 @@ pub(crate) struct SearchServiceState {
     pub(crate) recovery: SearchServiceRecoveryState,
     pub(crate) incidents: Vec<SearchServiceIncident>,
     pub(crate) path_settings: SearchPathSettingsState,
+    /// 索引页「变化最多的文件夹」：没读过是 None，读不了是说明。
+    pub(crate) busiest_directories: Option<Result<file_search::BusiestDirectories, String>>,
     pending_status_request: Option<SearchServiceStatusRequest>,
     next_status_generation: u64,
     consecutive_temporary_failures: u8,
@@ -312,6 +324,7 @@ impl SearchServiceState {
             recovery: SearchServiceRecoveryState::Idle,
             incidents: Vec::new(),
             path_settings: SearchPathSettingsState::new(),
+            busiest_directories: None,
             pending_status_request: None,
             next_status_generation: 0,
             consecutive_temporary_failures: 0,

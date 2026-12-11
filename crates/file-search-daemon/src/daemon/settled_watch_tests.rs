@@ -132,3 +132,52 @@ fn a_directory_tree_created_at_once_is_watched_all_the_way_down() {
     wait_for_global_hit_count(&database_path, "second-file", 1);
     core.shutdown().unwrap();
 }
+
+/// 监听到的变化交给维护时按所在文件夹记数；客户端自己报的改动不算（那是用户在 Bennu 里做的）。
+#[test]
+fn busiest_directories_count_watched_changes_by_folder() {
+    let directory = tempdir().unwrap();
+    let home = directory.path().join("home");
+    let busy = home.join("build");
+    let quiet = home.join("notes");
+    fs::create_dir_all(&busy).unwrap();
+    fs::create_dir_all(&quiet).unwrap();
+    fs::write(home.join("startup-note.txt"), "startup").unwrap();
+    let database_path = directory.path().join("search.sqlite");
+    let core = SearchDaemonCore::new(
+        database_path.clone(),
+        search_path_file_beside(&database_path),
+        SearchIndexConfig {
+            roots: vec![home.clone()],
+            ..SearchIndexConfig::default()
+        },
+    )
+    .unwrap();
+    core.start_index_maintenance().unwrap();
+    wait_for_global_hit_count(&database_path, "startup-note", 1);
+    // 新库里爬虫刚发现的文件夹稍后才按快照补上监听；之前的变化由补监听的核对收进来，不算监听到的变化。
+    thread::sleep(Duration::from_millis(500));
+
+    for index in 0..4 {
+        fs::write(busy.join(format!("object-{index}.o")), "o").unwrap();
+    }
+    fs::write(quiet.join("todo.txt"), "todo").unwrap();
+    core.observe_changed_paths(vec![quiet.join("tagged.txt")]);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let busiest = loop {
+        let busiest = core.busiest_directories();
+        let counted: u64 = busiest.directories.iter().map(|entry| entry.changes).sum();
+        if counted >= 5 || Instant::now() >= deadline {
+            break busiest;
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let counts = busiest
+        .directories
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.changes))
+        .collect::<Vec<_>>();
+    assert_eq!(counts, [(busy, 4), (quiet, 1)]);
+    core.shutdown().unwrap();
+}

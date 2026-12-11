@@ -275,7 +275,7 @@ pub(crate) struct FileBrowser {
     pub(crate) entry_metadata_revision: u64,
     main_window: window::Id,
     maximized_windows: HashSet<window::Id>,
-    wayland_dnd: Option<wayland_dnd::WaylandDndRuntime>,
+    wayland_dnd: Option<desktop_linux::WaylandWindowDnd>,
     x11_dnd: Option<x11_dnd::X11DndRuntime>,
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     focused_window: window::Id,

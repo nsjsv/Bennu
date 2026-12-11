@@ -1,16 +1,16 @@
-use desktop_linux::WaylandDndWindowHandle;
+use desktop_linux::WaylandWindowHandle;
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use iced::{window, Task};
 
 use crate::model::Message;
 
 pub(crate) fn wayland_dnd_window_handle_command(window_id: window::Id) -> Task<Message> {
-    window::run(window_id, wayland_dnd_window_handle).map(Message::WaylandDndWindowHandleLoaded)
+    window::run(window_id, wayland_dnd_window_handle).map(Message::WaylandWindowHandleLoaded)
 }
 
 fn wayland_dnd_window_handle(
     iced_window: &dyn window::Window,
-) -> Result<Option<WaylandDndWindowHandle>, String> {
+) -> Result<Option<WaylandWindowHandle>, String> {
     let display_handle = iced_window
         .display_handle()
         .map_err(|error| format!("could not read display handle: {error}"))?
@@ -22,7 +22,7 @@ fn wayland_dnd_window_handle(
 
     match (display_handle, window_handle) {
         (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) => {
-            Ok(Some(WaylandDndWindowHandle::new(
+            Ok(Some(WaylandWindowHandle::new(
                 display.display.as_ptr() as usize,
                 window.surface.as_ptr() as usize,
             )))

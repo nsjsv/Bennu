@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use desktop_linux::WaylandDndWindowHandle;
+use desktop_linux::WaylandWindowDnd;
 use file_core::{DirectoryEntry, DirectoryScan, EntryMetadata, FileKind};
 use iced::{keyboard, window, Point};
 
@@ -139,7 +139,7 @@ fn shift_range_click_does_not_seed_activation_double_click() {
 fn activation_hands_drag_to_native_wayland_session_immediately() {
     let source = PathBuf::from("/workspace/report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    drop(browser.accept_wayland_dnd_handle(Ok(Some(WaylandDndWindowHandle::new(1, 2)))));
+    browser.wayland_dnd = Some(WaylandWindowDnd::without_worker());
 
     drop(browser.handle_column_entry_clicked(source));
     drop(browser.update_file_drag(Point::new(2.0, 0.0)));
@@ -161,7 +161,7 @@ fn activation_hands_drag_to_native_wayland_session_immediately() {
 fn outside_cursor_move_hands_drag_to_native() {
     let source = PathBuf::from("/workspace/report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    drop(browser.accept_wayland_dnd_handle(Ok(Some(WaylandDndWindowHandle::new(1, 2)))));
+    browser.wayland_dnd = Some(WaylandWindowDnd::without_worker());
 
     drop(browser.handle_column_entry_clicked(source));
     drop(browser.update_file_drag(Point::new(10.0, 12.0)));
@@ -183,7 +183,7 @@ fn outside_cursor_move_hands_drag_to_native() {
 fn fling_past_window_edge_hands_drag_to_native_in_one_move() {
     let source = PathBuf::from("/workspace/report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    drop(browser.accept_wayland_dnd_handle(Ok(Some(WaylandDndWindowHandle::new(1, 2)))));
+    browser.wayland_dnd = Some(WaylandWindowDnd::without_worker());
 
     drop(browser.handle_column_entry_clicked(source));
     // 一步从按压点甩出窗口:激活与交接必须同时发生。
@@ -204,7 +204,7 @@ fn fling_past_window_edge_hands_drag_to_native_in_one_move() {
 fn iced_release_does_not_consume_requested_wayland_source() {
     let source = PathBuf::from("/workspace/report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    drop(browser.accept_wayland_dnd_handle(Ok(Some(WaylandDndWindowHandle::new(1, 2)))));
+    browser.wayland_dnd = Some(WaylandWindowDnd::without_worker());
 
     drop(browser.handle_column_entry_clicked(source));
     drop(browser.update_file_drag(Point::new(10.0, 0.0)));
@@ -229,7 +229,7 @@ fn iced_release_does_not_consume_requested_wayland_source() {
 fn auxiliary_window_cursor_move_does_not_request_wayland_dnd() {
     let source = PathBuf::from("/workspace/report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    drop(browser.accept_wayland_dnd_handle(Ok(Some(WaylandDndWindowHandle::new(1, 2)))));
+    browser.wayland_dnd = Some(WaylandWindowDnd::without_worker());
 
     drop(browser.handle_column_entry_clicked(source));
     drop(browser.update(Message::CursorMoved {

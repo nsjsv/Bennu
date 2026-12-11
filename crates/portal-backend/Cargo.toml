@@ -44,6 +44,8 @@ iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "wgpu",
 ] }
+# Wayland 上 iced 的文字剪贴板借自己的数据设备（vendor 补丁 `clipboard::use_system_clipboard`）。
+iced_winit = { version = "0.14", default-features = false }
 display-renderer = { path = "../display-renderer" }
 thumbnails = { path = "../thumbnails" }
 gio = "=0.22.8"

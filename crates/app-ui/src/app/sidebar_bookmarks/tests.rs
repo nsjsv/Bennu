@@ -209,7 +209,7 @@ fn pointer_moves_after_the_native_handoff_leave_the_drop_position_alone() {
         Some(insert_at(1))
     );
 
-    let session_id = desktop_linux::WaylandDndController::new()
+    let session_id = desktop_linux::WaylandWindowDnd::without_worker()
         .start_file_drag(
             vec![PathBuf::from("/home/user/projects")],
             desktop_linux::WaylandFileDragIcon::new(1, 1, vec![0, 0, 0, 255]).expect("test icon"),

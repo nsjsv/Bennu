@@ -213,7 +213,6 @@ pub(crate) enum ChecksumMessage {
     RetryPressed,
     ExpectedValueChanged(String),
     HashCopyRequested(ChecksumAlgorithm),
-    HashCopied(Result<(), String>),
     ChecksumFileLoadPressed,
     ChecksumFileLoaded(ChecksumFileLoad),
 }
@@ -257,11 +256,6 @@ impl FileBrowser {
                 Task::none()
             }
             ChecksumMessage::HashCopyRequested(algorithm) => self.copy_checksum_digest(algorithm),
-            ChecksumMessage::HashCopied(Ok(())) => Task::none(),
-            ChecksumMessage::HashCopied(Err(error)) => {
-                self.show_global_error(error);
-                Task::none()
-            }
             ChecksumMessage::ChecksumFileLoadPressed => checksum_file_pick_command(),
             ChecksumMessage::ChecksumFileLoaded(load) => {
                 self.accept_checksum_file_load(load);
@@ -363,7 +357,8 @@ impl FileBrowser {
         };
         let digest = digests.digest(algorithm).to_owned();
         state.last_copied = Some(algorithm);
-        write_desktop_clipboard_text_command(digest)
+        self.write_clipboard_text(digest);
+        Task::none()
     }
 
     fn accept_checksum_file_load(&mut self, load: ChecksumFileLoad) {
@@ -425,17 +420,6 @@ fn checksum_compute_command(
             }))
             .await;
     }))
-}
-
-fn write_desktop_clipboard_text_command(text: String) -> Task<Message> {
-    Task::perform(
-        desktop_linux::write_desktop_clipboard_text(text),
-        |result| {
-            Message::Checksum(ChecksumMessage::HashCopied(
-                result.map_err(|error| error.to_string()),
-            ))
-        },
-    )
 }
 
 fn checksum_file_pick_command() -> Task<Message> {

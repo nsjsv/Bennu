@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use desktop_linux::write_desktop_clipboard_text;
 use file_core::entry_name_with_suffix;
 use iced::Task;
 
@@ -20,14 +19,11 @@ impl FileBrowser {
     }
 
     /// 动作里的"复制路径"也用这一条。
-    pub(in crate::app) fn copy_paths_text(&self, paths: &[PathBuf]) -> Task<Message> {
-        if paths.is_empty() {
-            return Task::none();
+    pub(in crate::app) fn copy_paths_text(&mut self, paths: &[PathBuf]) -> Task<Message> {
+        if !paths.is_empty() {
+            self.write_clipboard_text(copied_paths_text(paths));
         }
-        let text = copied_paths_text(paths);
-        Task::perform(write_desktop_clipboard_text(text), |write_outcome| {
-            Message::PathTextCopied(write_outcome.map_err(|error| error.to_string()))
-        })
+        Task::none()
     }
 
     /// 「创建符号链接」:链接建在各自源父目录,名字按共享命名规则起名,

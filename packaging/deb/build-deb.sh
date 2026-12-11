@@ -81,7 +81,6 @@ DEB_DEPENDS=(
     "libwayland-client0 (>= 1.20)"
     libxkbcommon-x11-0
     libxkbcommon0
-    wl-clipboard
     xdg-utils
 )
 

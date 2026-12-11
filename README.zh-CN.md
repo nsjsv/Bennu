@@ -146,7 +146,7 @@ bennu --version
 
 ```bash
 sudo pacman -S --needed base-devel git rust cargo pkgconf \
-  acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland wl-clipboard xdg-utils
+  acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland xdg-utils
 ```
 
 克隆仓库，构建并运行：

@@ -231,7 +231,7 @@ mod tests {
         // 应用内拖拽与原生拖放共用同一套边缘自动滚。
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-        let session_id = desktop_linux::WaylandDndController::new()
+        let session_id = desktop_linux::WaylandWindowDnd::without_worker()
             .start_file_drag(
                 vec![std::path::PathBuf::from("/tmp/a.txt")],
                 desktop_linux::WaylandFileDragIcon::new(1, 1, vec![0, 0, 0, 255])

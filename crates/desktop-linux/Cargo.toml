@@ -28,13 +28,12 @@ wayland-client = { version = "0.31.14", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 x11rb = "0.13.2"
 zbus.workspace = true
-wl-clipboard-rs.workspace = true
 
 [features]
-# 给别的 crate 的测试用：不带线程的拖放句柄。
+# 给别的 crate 的测试用：不带线程的拖放、剪贴板句柄。
 test-support = []
 
 [dev-dependencies]
 tempfile.workspace = true
-# 仅测试用：进程内起一个 Wayland 服务端，看拖放线程在连接上留下了哪些对象。
+# 仅测试用：进程内起一个 Wayland 服务端，看数据设备线程在连接上建了、发了、留下了什么。
 wayland-server = "0.31"

@@ -22,6 +22,7 @@ mod session_dispatch;
 mod sidebar_bridge;
 mod sidebar_settings;
 mod subscriptions;
+mod system_clipboard;
 mod tasks;
 mod theme;
 mod thumbnail_dispatch;
@@ -377,6 +378,7 @@ fn main() {
     bennu_theme::font_families::adopt_font_families(&fonts.interface_font, &fonts.monospace_font);
     bennu_preview::svg_fonts::share_interface_fonts();
     let interface_scale = fonts.interface_scale();
+    system_clipboard::use_wayland_data_device();
     let result = iced::daemon(boot, update, view_picker)
         .title(daemon_title)
         .settings(iced::Settings {

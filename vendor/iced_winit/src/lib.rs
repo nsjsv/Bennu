@@ -710,7 +710,7 @@ async fn run_instance<P>(
                     }),
                 ));
 
-                if clipboard.window_id().is_none() {
+                if clipboard.is_unconnected() {
                     clipboard = Clipboard::connect(window.raw.clone());
                 }
 

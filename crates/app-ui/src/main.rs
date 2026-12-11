@@ -73,6 +73,7 @@ mod startup_probe_cache;
 mod startup_rendering;
 mod startup_trace;
 mod super_box;
+mod system_clipboard;
 mod tags;
 mod terminal_detach;
 mod terminal_panel;

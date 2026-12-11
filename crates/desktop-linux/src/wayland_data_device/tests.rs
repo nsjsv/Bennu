@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use super::handle::Command;
 use super::payload::{drop_origin_for_mime, negotiated_drop_action, start_drop_reading};
 use super::*;
 use crate::dropped_content::DropStep;
@@ -5,7 +8,7 @@ use crate::file_clipboard::{FileClipboardOperation, GNOME_COPIED_FILES_MIME};
 
 /// 只给一种格式时读到的结果（本进程正拖着东西）。
 fn read_only(mime: &str, data: &[u8]) -> DroppedPayload {
-    let own_drag = WaylandDndController::new()
+    let own_drag = WaylandWindowDnd::without_worker()
         .start_file_drag(vec![PathBuf::from("/tmp/source")], test_drag_icon())
         .ok();
     let (mut reading, first) = start_drop_reading(
@@ -27,7 +30,7 @@ fn drag_payload_is_operation_neutral_and_uses_uri_list_line_endings() {
 
     let payload = DragPayload::new(&paths);
 
-    let expected = "file:///tmp/a%20b\r\nfile:///tmp/c\r\n";
+    let expected = &b"file:///tmp/a%20b\r\nfile:///tmp/c\r\n"[..];
     assert_eq!(
         payload.for_mime(INTERNAL_FILE_DRAG_MIME).as_deref(),
         Some(expected)
@@ -81,8 +84,8 @@ fn internal_mime_negotiates_move_while_external_mimes_negotiate_copy() {
 
 #[test]
 fn internal_drag_payload_requires_and_preserves_source_session() {
-    let controller = WaylandDndController::new();
-    let session_id = controller
+    let window = WaylandWindowDnd::without_worker();
+    let session_id = window
         .start_file_drag(vec![PathBuf::from("/tmp/source")], test_drag_icon())
         .unwrap();
     let DroppedPayload::Files(selection) =
@@ -108,35 +111,36 @@ fn test_drag_icon() -> WaylandFileDragIcon {
 }
 
 #[test]
-fn controller_sends_identified_file_drag_command_to_worker_receiver() {
-    let controller = WaylandDndController::new();
+fn window_sends_identified_file_drag_command_to_the_worker() {
+    let window = WaylandWindowDnd::without_worker();
     let path = PathBuf::from("/tmp/source");
 
-    let session_id = controller
+    let session_id = window
         .start_file_drag(vec![path.clone()], test_drag_icon())
         .unwrap();
 
-    let command_receiver = controller.take_command_receiver().unwrap();
-    let command = command_receiver.try_recv().unwrap();
-    match command {
-        WaylandDndCommand::StartFileDrag {
-            session_id: received_session_id,
-            paths,
-            icon,
-        } => {
-            assert_eq!(received_session_id, session_id);
-            assert_eq!(paths, vec![path]);
-            assert_eq!(icon.width(), 1);
-            assert_eq!(icon.height(), 1);
-            assert_eq!(icon.premultiplied_rgba(), &[10, 20, 30, 255]);
-        }
-    }
+    let command = window.data_device().parked_commands().try_recv().unwrap();
+    let Command::StartFileDrag {
+        window: received_window,
+        session_id: received_session_id,
+        paths,
+        icon,
+    } = command
+    else {
+        panic!("a file drag command");
+    };
+    assert_eq!(received_window, window.key());
+    assert_eq!(received_session_id, session_id);
+    assert_eq!(paths, vec![path]);
+    assert_eq!(icon.width(), 1);
+    assert_eq!(icon.height(), 1);
+    assert_eq!(icon.premultiplied_rgba(), &[10, 20, 30, 255]);
 }
 
 #[test]
 fn target_events_preserve_offer_session_identity_for_internal_and_external_origins() {
-    let controller = WaylandDndController::new();
-    let source_session_id = controller
+    let window = WaylandWindowDnd::without_worker();
+    let source_session_id = window
         .start_file_drag(vec![PathBuf::from("/tmp/source")], test_drag_icon())
         .unwrap();
 
@@ -175,13 +179,13 @@ fn target_session_ids_are_distinct_from_each_other() {
 }
 
 #[test]
-fn controller_allocates_unique_file_drag_session_ids() {
-    let controller = WaylandDndController::new();
+fn windows_get_unique_file_drag_session_ids() {
+    let window = WaylandWindowDnd::without_worker();
 
-    let first = controller
+    let first = window
         .start_file_drag(vec![PathBuf::from("/tmp/first")], test_drag_icon())
         .unwrap();
-    let second = controller
+    let second = window
         .start_file_drag(vec![PathBuf::from("/tmp/second")], test_drag_icon())
         .unwrap();
 
@@ -189,10 +193,10 @@ fn controller_allocates_unique_file_drag_session_ids() {
 }
 
 #[test]
-fn controller_rejects_empty_file_drag_sources() {
-    let controller = WaylandDndController::new();
+fn a_file_drag_without_paths_is_refused() {
+    let window = WaylandWindowDnd::without_worker();
 
-    let error = controller
+    let error = window
         .start_file_drag(Vec::new(), test_drag_icon())
         .unwrap_err();
 
@@ -263,7 +267,7 @@ fn a_payload_bigger_than_the_pipe_is_written_while_the_same_thread_reads_it() {
     use super::payload::send_when_writable;
 
     // 拖到自己窗口里：读的那头和写的那头在同一个线程的事件循环里，写不能等读。
-    let payload: Arc<str> = "file:///tmp/a\r\n".repeat(64 * 1024).into();
+    let payload: Arc<[u8]> = "file:///tmp/a\r\n".repeat(64 * 1024).into_bytes().into();
     let (mut reader, writer) = std::io::pipe().unwrap();
     let mut event_loop = EventLoop::<()>::try_new().unwrap();
     send_when_writable(
@@ -281,5 +285,5 @@ fn a_payload_bigger_than_the_pipe_is_written_while_the_same_thread_reads_it() {
             count => received.extend_from_slice(&chunk[..count]),
         }
     }
-    assert_eq!(received, payload.as_bytes());
+    assert_eq!(received, &payload[..]);
 }

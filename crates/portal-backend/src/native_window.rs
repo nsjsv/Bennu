@@ -1,15 +1,17 @@
-//! 选择窗的原生窗口（Wayland 表面 / X11 窗口）：开窗后拿一次，交给拖放线程（别的程序把文件拖进来）和
-//! 调用方窗口的父子关系（xdg-foreign / `WM_TRANSIENT_FOR`）。窗口库不管这两件事，拿法与主程序拖放同。
+//! 选择窗的原生窗口（Wayland 表面 / X11 窗口）：开窗后拿一次，交给拖放（别的程序把文件拖进来；Wayland
+//! 上挂到进程的数据设备上，剪贴板也经它）和调用方窗口的父子关系（xdg-foreign / `WM_TRANSIENT_FOR`）。
+//! 窗口库不管这两件事，拿法与主程序拖放同。
 //!
 //! 两样都借着窗口：Wayland 上用的是窗口库的连接和窗口的面，窗口一关就销毁了。所以都在这里办完或
-//! 由这里拿着，关窗先经过 [`close_window`] 把它们放掉（拖放线程等它退完），再关窗口。
+//! 由这里拿着，关窗先经过 [`close_window`] 把它们放掉（从数据设备上摘下、X11 的拖放线程等它退完），
+//! 再关窗口。
 
 use desktop_linux::foreign_parent::{
     attach_to_foreign_parent, ForeignParent, ForeignParentLink, NativeWindow,
 };
 use desktop_linux::{
-    DropAcceptance, DroppedPayload, FileDndRuntime, WaylandDndController, WaylandDndEvent,
-    WaylandDndWindowHandle, X11DndController, X11DndEvent, X11DndWindowHandle,
+    DropAcceptance, DroppedPayload, FileDndRuntime, WaylandDataDevice, WaylandDndEvent,
+    WaylandWindowDnd, WaylandWindowHandle, X11DndController, X11DndEvent, X11DndWindowHandle,
 };
 use iced::futures::{Stream, StreamExt};
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
@@ -22,9 +24,15 @@ use crate::{Message, PickerDaemon};
 
 pub(crate) struct NativeWindowState {
     /// 收拖进来的文件（起不来时没有，照样能挂父窗口）。
-    _drops: Option<FileDndRuntime>,
+    drops: Option<WindowDrops>,
     /// 挂在调用方窗口下面的关系：拿着直到窗口关掉。
     _parent: Option<ForeignParentLink>,
+}
+
+/// 窗口收拖放的那一头：Wayland 上挂在进程的数据设备上，X11 上一个窗口一条线程。
+enum WindowDrops {
+    Wayland(WaylandWindowDnd),
+    X11 { _thread: FileDndRuntime },
 }
 
 impl NativeWindowState {
@@ -32,8 +40,18 @@ impl NativeWindowState {
     #[cfg(test)]
     pub(crate) fn without_thread() -> Self {
         Self {
-            _drops: Some(FileDndRuntime::without_thread()),
+            drops: Some(WindowDrops::X11 {
+                _thread: FileDndRuntime::without_thread(),
+            }),
             _parent: None,
+        }
+    }
+
+    /// 桌面剪贴板（Wayland 上窗口挂上了数据设备才有）。
+    pub(crate) fn clipboard(&self) -> Option<WaylandDataDevice> {
+        match &self.drops {
+            Some(WindowDrops::Wayland(window)) => Some(window.data_device().clone()),
+            Some(WindowDrops::X11 { .. }) | None => None,
         }
     }
 }
@@ -49,7 +67,7 @@ fn native_window(iced_window: &dyn iced::window::Window) -> Option<NativeWindow>
     let surface = iced_window.window_handle().ok()?.as_raw();
     match (display, surface) {
         (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(surface)) => {
-            Some(NativeWindow::Wayland(WaylandDndWindowHandle::new(
+            Some(NativeWindow::Wayland(WaylandWindowHandle::new(
                 display.display.as_ptr() as usize,
                 surface.surface.as_ptr() as usize,
             )))
@@ -91,36 +109,34 @@ pub(crate) fn native_window_loaded(
     daemon.natives.insert(
         window,
         NativeWindowState {
-            _drops: drops,
+            drops,
             _parent: parent,
         },
     );
     dropped
 }
 
-/// 起这个窗口的拖放线程（只收文件），和把拖进来的文件交给选择窗的任务。线程退出时丢掉它那头的
-/// 发送端，任务随之结束。
+/// 让这个窗口收拖进来的文件（只收文件），和把拖进来的文件交给选择窗的任务。窗口摘下、线程退出时
+/// 丢掉那头的发送端，任务随之结束。
 fn receive_drops(
     window: window::Id,
     native: NativeWindow,
-) -> Result<(FileDndRuntime, Task<Message>), String> {
+) -> Result<(WindowDrops, Task<Message>), String> {
     let (drops, payloads) = match native {
         NativeWindow::Wayland(handle) => {
             let (events, received) = tokio::sync::mpsc::unbounded_channel();
-            let drops = desktop_linux::spawn_wayland_file_dnd(
-                handle,
-                WaylandDndController::new(),
-                DropAcceptance::FilesOnly,
-                events,
-            )
-            .map_err(|error| error.to_string())?;
+            let drops = WaylandDataDevice::connect(handle.display_ptr)
+                .and_then(|device| {
+                    device.attach_window(handle.surface_ptr, DropAcceptance::FilesOnly, events)
+                })
+                .map_err(|error| error.to_string())?;
             let payloads = received_events(received).filter_map(|event| async move {
                 match event {
                     WaylandDndEvent::FilesDropped(drop) => Some(drop.payload),
                     _ => None,
                 }
             });
-            (drops, payloads.boxed())
+            (WindowDrops::Wayland(drops), payloads.boxed())
         }
         NativeWindow::X11(handle) => {
             let (events, received) = tokio::sync::mpsc::unbounded_channel();
@@ -138,7 +154,7 @@ fn receive_drops(
                     _ => None,
                 }
             });
-            (drops, payloads.boxed())
+            (WindowDrops::X11 { _thread: drops }, payloads.boxed())
         }
     };
     let dropped = payloads.filter_map(move |payload| async move {

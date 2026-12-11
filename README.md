@@ -146,7 +146,7 @@ Arch Linux is used as the example below. First install the Rust toolchain, build
 
 ```bash
 sudo pacman -S --needed base-devel git rust cargo pkgconf \
-  acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland wl-clipboard xdg-utils
+  acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland xdg-utils
 ```
 
 Clone the repository, build, and run:

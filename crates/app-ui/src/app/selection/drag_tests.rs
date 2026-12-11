@@ -436,7 +436,7 @@ fn expanded_subdirectory_source_can_move_back_to_tab_root() {
 #[test]
 fn activation_hands_file_drag_to_native_wayland_session() {
     let (mut browser, _) = crate::app::FileBrowser::new(crate::config::default_user_config());
-    browser.wayland_dnd = Some(crate::app::wayland_dnd::WaylandDndRuntime::without_worker());
+    browser.wayland_dnd = Some(desktop_linux::WaylandWindowDnd::without_worker());
     let source = PathBuf::from("/workspace/report.txt");
     browser.tab_mut().selected = Some(source.clone());
     browser

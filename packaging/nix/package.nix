@@ -22,7 +22,6 @@
   fontconfig,
   libnotify,
   libsecret,
-  wl-clipboard,
   xdg-utils,
 }:
 
@@ -46,7 +45,6 @@ let
     glib
     libnotify
     libsecret
-    wl-clipboard
     xdg-utils
   ];
 in

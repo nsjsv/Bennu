@@ -25,7 +25,7 @@ pub mod storage_devices;
 mod system_appearance;
 mod terminal_emulators;
 mod video_handoff;
-pub mod wayland_dnd;
+pub mod wayland_data_device;
 pub mod x11_dnd;
 
 pub use admin_files::{
@@ -52,11 +52,10 @@ pub use file_access::{
     FileAccessError,
 };
 pub use file_clipboard::{
-    parse_file_uri_list, parse_gnome_copied_files, read_desktop_clipboard, read_file_clipboard,
-    serialize_file_uri_list, serialize_gnome_copied_files, write_desktop_clipboard_text,
-    write_file_clipboard, ClipboardImage, DesktopClipboardContent, FileClipboardError,
-    FileClipboardOperation, FileClipboardPayloadError, FileClipboardSelection,
-    GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
+    parse_file_uri_list, parse_gnome_copied_files, read_desktop_clipboard, serialize_file_uri_list,
+    serialize_gnome_copied_files, write_desktop_clipboard_text, write_file_clipboard,
+    ClipboardImage, DesktopClipboardContent, FileClipboardError, FileClipboardOperation,
+    FileClipboardPayloadError, FileClipboardSelection, GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
 };
 pub use file_dnd_runtime::FileDndRuntime;
 pub use file_manager_activation::{
@@ -98,12 +97,12 @@ pub use terminal_emulators::{
     installed_terminals, resolve_terminal_id, InstalledTerminal, TerminalChoice,
 };
 pub use video_handoff::open_video_from;
-pub use wayland_dnd::{
-    spawn_wayland_file_dnd, WaylandDndCommandError, WaylandDndController, WaylandDndDropOrigin,
-    WaylandDndDropPosition, WaylandDndError, WaylandDndEvent, WaylandDndFileDrop,
-    WaylandDndWindowHandle, WaylandFileDragIcon, WaylandFileDragIconError,
+pub use wayland_data_device::{
+    SelectionContent, SelectionTarget, WaylandDataDevice, WaylandDataDeviceError,
+    WaylandDndCommandError, WaylandDndDropOrigin, WaylandDndDropPosition, WaylandDndError,
+    WaylandDndEvent, WaylandDndFileDrop, WaylandFileDragIcon, WaylandFileDragIconError,
     WaylandFileDragSessionId, WaylandFileDragSourceEvent, WaylandFileDropTargetEvent,
-    WaylandFileDropTargetSessionId,
+    WaylandFileDropTargetSessionId, WaylandWindowDnd, WaylandWindowHandle,
 };
 pub use x11_dnd::{
     spawn_x11_file_dnd, X11DndController, X11DndDropPosition, X11DndEvent, X11DndFileDrop,

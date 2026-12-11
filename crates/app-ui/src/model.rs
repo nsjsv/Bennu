@@ -6,9 +6,9 @@ use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
-    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop, WaylandDndWindowHandle,
-    WaylandFileDragIcon, WaylandFileDragSourceEvent, WaylandFileDropTargetEvent,
-    WaylandFileDropTargetSessionId,
+    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop, WaylandFileDragIcon,
+    WaylandFileDragSourceEvent, WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
+    WaylandWindowHandle,
 };
 use file_core::{
     DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
@@ -818,10 +818,8 @@ pub(crate) enum Message {
     NewFolderFromSelection,
     CopyPathSelected,
     CreateSymlinkSelected,
-    PathTextCopied(Result<(), String>),
     MoveSelected,
     PastePending,
-    FileClipboardWriteFinished(Result<(), String>),
     DesktopClipboardReadFinished {
         paste_target: LandingFolder,
         fallback_operation: Option<PendingOperation>,
@@ -830,7 +828,7 @@ pub(crate) enum Message {
     ClipboardFileCreated(Result<PathBuf, String>),
     DesktopActivationReceived(DesktopActivationEvent),
     DesktopActivationRuntimeFailed(String),
-    WaylandDndWindowHandleLoaded(Result<Option<WaylandDndWindowHandle>, String>),
+    WaylandWindowHandleLoaded(Result<Option<WaylandWindowHandle>, String>),
     WaylandFilesDropped(WaylandDndFileDrop),
     WaylandFileDropFailed(WaylandFileDropTargetSessionId, String),
     WaylandFileDragSourceEvent(WaylandFileDragSourceEvent),

@@ -42,6 +42,7 @@ pub(crate) fn run(
     );
     bennu_preview::svg_fonts::share_interface_fonts();
     startup_trace::mark("system_fonts_adopted");
+    crate::system_clipboard::use_wayland_data_device();
     iced::daemon(
         move || {
             FileBrowser::boot(
@@ -510,7 +511,7 @@ fn x11_file_dnd_stream(
         let runtime_id = state.controller.id();
         let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
         // 句柄随流 drop，拖放线程退出。线程用自己的 X 连接，不借窗口库的，所以跟着订阅走就行；
-        // Wayland 的借着窗口的连接，归窗口的主人拿着（见 `WaylandDndRuntime`）。
+        // Wayland 的借着窗口库的连接和窗口的面，归窗口的主人拿着（见 `WaylandWindowDnd`）。
         let _runtime = match desktop_linux::spawn_x11_file_dnd(
             state.window_handle,
             state.controller,

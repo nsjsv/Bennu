@@ -55,6 +55,8 @@ pub(crate) fn run_renderer_probe_process() -> iced::Result {
         };
     std::env::set_var(WGPU_BACKEND_ENV, wgpu_backend);
 
+    // 探针窗口不读写剪贴板：不建剪贴板设备，也省一条线程。
+    iced_winit::clipboard::use_system_clipboard(|_| None);
     iced::daemon(move || probe_boot(backend), probe_update, probe_view)
         .style(|_, _| theme::Style {
             background_color: PROBE_BACKGROUND,

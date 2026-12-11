@@ -5,7 +5,7 @@ use std::time::Duration;
 use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use desktop_linux::{
     installed_terminals, open_terminal_at_directory, open_url, read_desktop_clipboard,
-    write_file_clipboard, FileClipboardSelection, TerminalChoice,
+    FileClipboardError, TerminalChoice, WaylandDataDevice,
 };
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
@@ -343,18 +343,9 @@ pub(crate) fn open_new_window_command(directory: PathBuf) -> Task<Message> {
     )
 }
 
-pub(crate) fn write_file_clipboard_command(selection: FileClipboardSelection) -> Task<Message> {
-    Task::perform(
-        async move {
-            write_file_clipboard(selection)
-                .await
-                .map_err(|error| error.to_string())
-        },
-        Message::FileClipboardWriteFinished,
-    )
-}
-
+/// `clipboard` 是 `None` 时（X11、主窗口还没挂上数据设备）读不了，粘贴退回本程序记着的那一批。
 pub(crate) fn read_desktop_clipboard_command(
+    clipboard: Option<WaylandDataDevice>,
     paste_target: LandingFolder,
     fallback_operation: Option<PendingOperation>,
 ) -> Task<Message> {
@@ -362,14 +353,13 @@ pub(crate) fn read_desktop_clipboard_command(
     let issued_fallback = fallback_operation.clone();
     Task::perform(
         async move {
-            read_desktop_clipboard()
-                .await
-                .map_err(|error| error.to_string())
+            let clipboard = clipboard.ok_or(FileClipboardError::Unavailable)?;
+            read_desktop_clipboard(&clipboard).await
         },
         move |content| Message::DesktopClipboardReadFinished {
             paste_target: issued_target.clone(),
             fallback_operation: issued_fallback.clone(),
-            content,
+            content: content.map_err(|error| error.to_string()),
         },
     )
 }

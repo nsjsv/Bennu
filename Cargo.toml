@@ -68,7 +68,6 @@ tracing-journald = "0.3"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt"] }
 url = "2.5"
 zbus = { version = "5.15", features = ["tokio"] }
-wl-clipboard-rs = "0.9.3"
 
 # 自己代码的完整调试信息约占 debug 版 app-ui 的三分之二，每次链接都整份重写到盘上；
 # 只留行号后崩溃栈和 backtrace 仍有文件名和行号，要用调试器看局部变量时临时加 `--config 'profile.dev.debug=true'`。
@@ -140,6 +139,12 @@ panic = "abort"
 # 实现 `Primitive::repeats` 跟上一帧比（擦角图元每帧都有，不比就永远不能跳过没变的帧），
 # `Renderer::has_transparent_surface` 告诉部件表面带不带 alpha（不带时擦掉的角是黑的）。
 #
+# 剪贴板：一个 Wayland 客户端在一个 seat 上只该有一个 `wl_data_device`（有的合成器每个客户端只留一个，
+# 后建的顶掉先建的；聚焦以后才建的收不到当前剪贴板）。iced 的文字剪贴板（window_clipboard →
+# smithay-clipboard）自己建一个，拖放、多格式剪贴板又要一个，在那样的合成器上必坏一个（issue #28）。iced_winit
+# 补丁（src/clipboard.rs 的 `use_system_clipboard`，src/lib.rs 两处判断）：程序装上自己的剪贴板后，
+# Wayland 窗口建好、第一次提交之前连它，整个进程一份、不跟窗口换；X11 和没装时照旧。上游不会收。
+#
 # 诊断信息：iced 只在开 sysinfo 特性时回答 `system::information()`（要枚举所有进程，依赖也重）。
 # iced_winit 补丁没开 sysinfo 也回答，只填实际在用的渲染器两项；iced_wgpu 的显卡名后面带上驱动和版本。
 #
@@ -160,17 +165,11 @@ panic = "abort"
 # 着色器把字形覆盖率换算成「在 sRGB 里混色」的深浅，浅色字照旧。软件渲染（tiny-skia）本来就在
 # sRGB 里混色，不受影响。着色器的校验测试在 bennu-theme 的 font_families_tests.rs。
 #
-# smithay-clipboard 一处补丁（src/state.rs 的 `remove_capability`）：键盘没了不释放剪贴板和主选区的
-# data device，跟着 seat 走。上游随键盘建、随键盘放；合成器可能已经给刚放掉的设备发了 data_offer，
-# libwayland 丢掉发给已释放对象的事件时不登记里面的新对象 id，合成器下一个新对象的 id 就被客户端当成
-# 非法，整个连接断掉、窗口消失（座位上没有常驻键盘时，蓝牙键盘休眠、KVM 切走、wtype 都会让键盘一出一没）。
-# 只 vendor 了 src，Cargo.toml 去掉了 example 目标和 dev-dependencies。
-#
 # wayland-backend（0.3.17）一处补丁（src/sys/client_impl/mod.rs 的 `send_request`）：销毁请求用
 # `wl_proxy_marshal_array_flags` + `WL_MARSHAL_FLAG_DESTROY`，发请求和销毁代理在 libwayland 的同一把
 # 锁里做完。上游（到 master）先发请求、再另外 `wl_proxy_destroy`，中间别的线程可能已把请求刷给合成器，
 # 合成器回收 id 又建了新对象，读事件的线程登记时 id 还被旧代理占着，报「not a valid new object id」、
-# 连接断掉。winit、剪贴板、拖放三处在不同线程上共用一个连接，换选区时 wl_data_offer 不停地建、销毁，
+# 连接断掉。winit 和数据设备线程在不同线程上共用一个连接，换选区时 wl_data_offer 不停地建、销毁，
 # 撞得上。wayland-sys 补了这个函数的声明（libwayland 1.20 起有），常量 `WL_MARSHAL_FLAG_DESTROY`。
 # 两个都只 vendor 了 src 和 build.rs，Cargo.toml 去掉了 test 目标和 dev-dependencies。
 #
@@ -188,7 +187,6 @@ iced_wgpu = { path = "vendor/iced_wgpu" }
 iced_winit = { path = "vendor/iced_winit" }
 winit = { path = "vendor/winit" }
 cryoglyph = { path = "vendor/cryoglyph" }
-smithay-clipboard = { path = "vendor/smithay-clipboard" }
 wayland-backend = { path = "vendor/wayland-backend" }
 wayland-sys = { path = "vendor/wayland-sys" }
 wgpu-hal = { path = "vendor/wgpu-hal" }

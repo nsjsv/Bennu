@@ -1133,18 +1133,8 @@ impl FileBrowser {
             Message::NewFolderFromSelection => self.new_folder_from_selection(),
             Message::CopyPathSelected => self.copy_selected_path_text(),
             Message::CreateSymlinkSelected => self.create_symlinks_for_selection(),
-            Message::PathTextCopied(result) => {
-                match result {
-                    Ok(()) => self.retract_global_error(GlobalErrorSource::ClipboardWrite),
-                    Err(error) => {
-                        self.show_global_error_from(GlobalErrorSource::ClipboardWrite, error)
-                    }
-                };
-                Task::none()
-            }
             Message::MoveSelected => self.move_selected(),
             Message::PastePending => self.paste_pending(),
-            Message::FileClipboardWriteFinished(result) => self.accept_file_clipboard_write(result),
             Message::DesktopClipboardReadFinished {
                 paste_target,
                 fallback_operation,
@@ -1155,7 +1145,7 @@ impl FileBrowser {
             Message::DesktopActivationRuntimeFailed(error) => {
                 self.accept_desktop_activation_runtime_failure(error)
             }
-            Message::WaylandDndWindowHandleLoaded(handle) => self.accept_wayland_dnd_handle(handle),
+            Message::WaylandWindowHandleLoaded(handle) => self.accept_wayland_dnd_handle(handle),
             Message::WaylandFilesDropped(drop) => self.accept_wayland_file_drop(drop),
             Message::WaylandFileDropFailed(target_session_id, details) => {
                 self.accept_wayland_drop_failure(target_session_id, details)

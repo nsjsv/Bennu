@@ -24,6 +24,8 @@ bennu-state = { path = "../bennu-state" }
 iced.workspace = true
 # 诊断信息问渲染器用 `system::information()`；iced 只在开 sysinfo 时转出它，本来就在依赖图里。
 iced_runtime = "0.14"
+# Wayland 上 iced 的文字剪贴板借自己的数据设备（vendor 补丁 `clipboard::use_system_clipboard`）。
+iced_winit = { version = "0.14", default-features = false }
 image.workspace = true
 libc = "0.2"
 lexopt.workspace = true

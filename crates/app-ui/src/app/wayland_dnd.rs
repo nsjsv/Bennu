@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use desktop_linux::{
-    DropAcceptance, FileDndRuntime, WaylandDndController, WaylandDndEvent, WaylandDndWindowHandle,
-    WaylandFileDragIcon, WaylandFileDragSessionId,
+    DropAcceptance, WaylandDataDevice, WaylandDndEvent, WaylandFileDragIcon,
+    WaylandFileDragSessionId, WaylandWindowDnd, WaylandWindowHandle,
 };
 use iced::widget::image;
 use iced::Task;
@@ -19,25 +18,6 @@ use bennu_theme::ui_colors;
 
 /// 拖出位图中光标与单胶囊回退内容之间的缝隙。
 const DRAG_ICON_CURSOR_GAP: f32 = 6.0;
-
-/// 主窗口的拖放线程。线程借着主窗口的面和窗口库的连接，所以由窗口的主人（这里）拿着，不挂在
-/// 订阅上：订阅什么时候撤掉由 iced 决定，晚于关窗；关主窗口之前先放掉它，等线程退完（见
-/// `FileDndRuntime`）。
-pub(super) struct WaylandDndRuntime {
-    pub(super) controller: Arc<WaylandDndController>,
-    _worker: FileDndRuntime,
-}
-
-impl WaylandDndRuntime {
-    /// 不带线程：测试只看拖动有没有交给控制器。
-    #[cfg(test)]
-    pub(in crate::app) fn without_worker() -> Self {
-        Self {
-            controller: WaylandDndController::new(),
-            _worker: FileDndRuntime::without_thread(),
-        }
-    }
-}
 
 fn wayland_dnd_message(event: WaylandDndEvent) -> Message {
     match event {
@@ -75,7 +55,7 @@ async fn render_wayland_drag_icon_offline(
 impl FileBrowser {
     pub(in crate::app) fn accept_wayland_dnd_handle(
         &mut self,
-        handle: Result<Option<WaylandDndWindowHandle>, String>,
+        handle: Result<Option<WaylandWindowHandle>, String>,
     ) -> Task<Message> {
         match handle {
             Ok(Some(handle)) => {
@@ -94,27 +74,32 @@ impl FileBrowser {
         }
     }
 
-    fn start_wayland_dnd(&mut self, window_handle: WaylandDndWindowHandle) -> Task<Message> {
-        let controller = WaylandDndController::new();
+    /// 把主窗口挂到这个进程的数据设备上：拖进拖出、桌面剪贴板都经它。挂着的句柄由窗口的主人（这里）
+    /// 拿着，不挂在订阅上：订阅什么时候撤掉由 iced 决定，晚于关窗；关主窗口之前先放掉它（见
+    /// `WaylandWindowDnd`）。
+    fn start_wayland_dnd(&mut self, window_handle: WaylandWindowHandle) -> Task<Message> {
         let (events, received) = tokio::sync::mpsc::unbounded_channel();
-        let worker = match desktop_linux::spawn_wayland_file_dnd(
-            window_handle,
-            controller.clone(),
-            DropAcceptance::FilesAndContent,
-            events,
-        ) {
-            Ok(worker) => worker,
-            Err(error) => return self.accept_wayland_dnd_runtime_failure(error.to_string()),
-        };
-        self.wayland_dnd = Some(WaylandDndRuntime {
-            controller,
-            _worker: worker,
+        let attached = WaylandDataDevice::connect(window_handle.display_ptr).and_then(|device| {
+            device.attach_window(
+                window_handle.surface_ptr,
+                DropAcceptance::FilesAndContent,
+                events,
+            )
         });
-        // 线程退出时丢掉它那头的发送端，这条任务随之结束。
+        match attached {
+            Ok(window) => self.wayland_dnd = Some(window),
+            Err(error) => return self.accept_wayland_dnd_runtime_failure(error.to_string()),
+        }
+        // 摘下窗口时数据设备丢掉它那头的发送端，这条任务随之结束。
         let events = iced::futures::stream::unfold(received, |mut received| async move {
             received.recv().await.map(|event| (event, received))
         });
         Task::run(events, wayland_dnd_message)
+    }
+
+    /// 桌面剪贴板：主窗口挂上数据设备以后才有（X11 上没有）。
+    pub(in crate::app) fn desktop_clipboard(&self) -> Option<&WaylandDataDevice> {
+        self.wayland_dnd.as_ref().map(WaylandWindowDnd::data_device)
     }
 
     /// 拖拽图标配色:与窗口内 drag_preview_panel 同源取自当前主题。
@@ -171,14 +156,6 @@ impl FileBrowser {
             .unwrap_or_default()
     }
 
-    /// 取走当前手势预渲染就绪的拖出位图;未就绪(极速甩动)或无手势
-    /// 时返回 None,由调用方回退现场生成。
-    fn take_wayland_drag_icon(&mut self) -> Option<WaylandFileDragIcon> {
-        self.file_drag
-            .as_mut()
-            .and_then(|drag| drag.wayland_drag_icon.take())
-    }
-
     pub(crate) fn request_wayland_file_drag(
         &mut self,
         paths: Vec<PathBuf>,
@@ -202,20 +179,21 @@ impl FileBrowser {
         if self.tab().location.administrator_directory().is_some() {
             return WaylandFileDragRequest::Unavailable;
         }
-        let Some(runtime) = &self.wayland_dnd else {
+        let Some(window) = &self.wayland_dnd else {
             tracing::debug!(
                 path_count = paths.len(),
                 "Wayland file drag skipped because no handle is available"
             );
             return WaylandFileDragRequest::Unavailable;
         };
-        // Arc 先取走:生成位图需要 &mut self(消费就绪位图),不能与
-        // runtime 借用共存。
-        let controller = runtime.controller.clone();
         let path_count = paths.len();
         // 按下后预渲染的位图就绪则直接消费,激活帧零生成;未就绪(极
-        // 速甩动)回退现场同步生成,输入仍取自当前快照,行为不回归。
-        let icon = match self.take_wayland_drag_icon() {
+        // 速甩动)或无手势时回退现场同步生成,输入仍取自当前快照,行为不回归。
+        let prepared_icon = self
+            .file_drag
+            .as_mut()
+            .and_then(|drag| drag.wayland_drag_icon.take());
+        let icon = match prepared_icon {
             Some(icon) => icon,
             None => {
                 let entries = self.file_drag_icon_entries(&paths);
@@ -237,7 +215,7 @@ impl FileBrowser {
             }
         };
 
-        match controller.start_file_drag(paths, icon) {
+        match window.start_file_drag(paths, icon) {
             Ok(session_id) => {
                 tracing::debug!(%session_id, path_count, "Wayland file drag request sent");
                 WaylandFileDragRequest::Requested(session_id)
@@ -320,7 +298,7 @@ mod tests {
 
     fn browser_with_wayland_runtime() -> FileBrowser {
         let (mut browser, _) = crate::app::FileBrowser::new(crate::config::default_user_config());
-        browser.wayland_dnd = Some(WaylandDndRuntime::without_worker());
+        browser.wayland_dnd = Some(WaylandWindowDnd::without_worker());
         browser
     }
 

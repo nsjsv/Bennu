@@ -3,7 +3,7 @@ use thiserror::Error;
 use wayland_client::protocol::{wl_compositor::WlCompositor, wl_shm, wl_surface::WlSurface};
 use wayland_client::QueueHandle;
 
-use super::{WaylandFileDnd, WaylandFileDragIcon};
+use super::{DataDeviceWorker, WaylandFileDragIcon};
 
 pub(super) const INITIAL_DRAG_ICON_POOL_BYTES: usize = 64 * 64 * 4;
 
@@ -16,7 +16,7 @@ impl WaylandDragIconSurface {
     pub(super) fn create(
         compositor: &WlCompositor,
         pool: &mut SlotPool,
-        qh: &QueueHandle<WaylandFileDnd>,
+        qh: &QueueHandle<DataDeviceWorker>,
         icon: &WaylandFileDragIcon,
     ) -> Result<Self, WaylandDragIconSurfaceError> {
         let width = icon.width() as i32;

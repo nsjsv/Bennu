@@ -3,12 +3,12 @@ use std::thread::{self, JoinHandle};
 
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel, Sender};
 
-/// 拖放线程（Wayland、X11）的所有权句柄：drop 时叫线程退出，等它退完才返回。
+/// 拖放线程（X11）和 Wayland 数据设备线程的所有权句柄：drop 时叫线程退出，等它退完才返回。
 ///
-/// Wayland 的线程借用窗口的连接和窗口的面，这两样归窗口库管：窗口关掉之前先 drop 句柄，线程退完
-/// 再关，线程就碰不到已经销毁的面或连接（只叫它退、不等，关窗时偶尔段错误）。线程平时阻塞在事件
-/// 循环里，关闭本身是一个能叫醒它的事件；它不做会被别人卡住的事（拖出去的内容也是可写时才写），
-/// 所以等它不会把调用方卡住。
+/// Wayland 的线程借用窗口库的连接，它退完之前连接不能断（只叫它退、不等，关窗时偶尔段错误）；
+/// 窗口的面在窗口关掉之前就先摘下（见 `WaylandWindowDnd`）。线程平时阻塞在事件循环里，关闭本身是
+/// 一个能叫醒它的事件；它不做会被别人卡住的事（拖出去的内容也是可写时才写），所以等它不会把调用方
+/// 卡住。
 #[derive(Debug)]
 pub struct FileDndRuntime {
     shutdown: Sender<()>,

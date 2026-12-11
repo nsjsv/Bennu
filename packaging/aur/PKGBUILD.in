@@ -19,7 +19,6 @@ depends=(
     'libnotify'
     'libxkbcommon'
     'wayland'
-    'wl-clipboard'
     'xdg-utils'
 )
 optdepends=(

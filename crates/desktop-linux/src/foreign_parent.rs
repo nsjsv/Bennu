@@ -13,7 +13,7 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::{WaylandDndWindowHandle, X11DndWindowHandle};
+use crate::{WaylandWindowHandle, X11DndWindowHandle};
 
 /// 门户给的父窗口：`wayland:<导出的句柄>`、`x11:<十六进制 XID>`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +43,7 @@ impl ForeignParent {
 /// 我们窗口的原生对象（从窗口库的句柄拿到的）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NativeWindow {
-    Wayland(WaylandDndWindowHandle),
+    Wayland(WaylandWindowHandle),
     X11(X11DndWindowHandle),
 }
 
@@ -91,7 +91,7 @@ impl Drop for WaylandImport {
 struct ImportEvents;
 
 unsafe fn import_wayland_parent(
-    window: WaylandDndWindowHandle,
+    window: WaylandWindowHandle,
     exported: &str,
 ) -> Result<WaylandImport, String> {
     let backend = unsafe { Backend::from_foreign_display(window.display_ptr as *mut _) };

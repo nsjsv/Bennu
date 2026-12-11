@@ -29,6 +29,9 @@ impl FileBrowser {
                 Message::ApplicationShutdownPersisted(outcome) => {
                     self.accept_application_shutdown_persisted(outcome)
                 }
+                Message::DesktopActivationReceived(event) => {
+                    self.accept_desktop_activation_in_background(event)
+                }
                 _ => Task::none(),
             };
         }

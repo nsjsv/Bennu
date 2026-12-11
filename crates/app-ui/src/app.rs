@@ -655,9 +655,10 @@ impl FileBrowser {
         startup_rendering_environment: StartupRenderingEnvironment,
     ) -> (Self, Task<Message>) {
         let user_config = config::ui_thread_startup_config();
-        let (main_window, open_main_window) = window::open(main_window_settings(
+        let (main_window, open_main_window) = Self::open_main_window(
             crate::app_icon::window_icon(Self::startup_appearance(&user_config)),
-        ));
+            initial_desktop_activation,
+        );
         let (browser, initial_tasks) = Self::new_with_main_window(
             user_config,
             main_window,
@@ -665,23 +666,30 @@ impl FileBrowser {
             file_manager_activation,
             startup_rendering_environment,
         );
+        (browser, Task::batch([open_main_window, initial_tasks]))
+    }
 
-        // 启动时带来的激活（`--box`、打开属性）等主窗口建好再处理：弹出的框要给输入框焦点，窗口
-        // 还没有时找不到它。屏幕也等主窗口建好再量（量的是最近打开的窗口所在的屏幕）。
-        let open_main_window = open_main_window.then(move |window_id| {
+    /// 开主窗口（启动时、后台做任务时又被叫出来）。跟着来的激活（`--box`、打开属性）等窗口建好
+    /// 再处理：弹出的框要给输入框焦点，窗口还没有时找不到它。屏幕也等窗口建好再量（量的是最近
+    /// 打开的窗口所在的屏幕）。
+    fn open_main_window(
+        icon: Option<window::Icon>,
+        activation: Option<DesktopActivationEvent>,
+    ) -> (window::Id, Task<Message>) {
+        let (main_window, open) = window::open(main_window_settings(icon));
+        let open = open.then(move |window_id| {
             Task::batch([
                 measure_preview_display_command().map(Message::Preview),
                 wayland_dnd_window_handle_command(window_id),
                 x11_dnd_window_handle_command(window_id),
-                initial_desktop_activation
+                activation
                     .clone()
                     .map(Message::DesktopActivationReceived)
                     .map(Task::done)
                     .unwrap_or_else(Task::none),
             ])
         });
-
-        (browser, Task::batch([open_main_window, initial_tasks]))
+        (main_window, open)
     }
 
     #[cfg(test)]
@@ -1010,12 +1018,20 @@ impl FileBrowser {
         self.window_title(window)
     }
 
+    fn desktop_activation_subscription(&self) -> Option<Subscription<Message>> {
+        let runtime = self.file_manager_activation.as_ref()?;
+        self.accepts_desktop_requests()
+            .then(|| desktop_activation_subscription(Arc::clone(runtime)))
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         if !self.application_shutdown_phase.is_running() {
             if self.application_shutdown_phase.is_draining() {
                 // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
                 // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
-                let subscriptions = vec![event::listen_with(global_event_message)];
+                // 激活订阅要留着：接收端只能取一次，扔了就再也收不到后台时的再次启动。
+                let mut subscriptions = vec![event::listen_with(global_event_message)];
+                subscriptions.extend(self.desktop_activation_subscription());
                 return Subscription::batch(subscriptions);
             }
             return Subscription::none();
@@ -1051,11 +1067,7 @@ impl FileBrowser {
             config::matugen_theme_file_path(),
         ));
         subscriptions.push(system_mode_subscription());
-        if let Some(runtime) = &self.file_manager_activation {
-            if self.accepts_desktop_requests() {
-                subscriptions.push(desktop_activation_subscription(Arc::clone(runtime)));
-            }
-        }
+        subscriptions.extend(self.desktop_activation_subscription());
         if let Some(runtime) = &self.x11_dnd {
             subscriptions.push(x11_file_dnd_subscription(
                 runtime.window_handle,

@@ -11,6 +11,7 @@ use crate::commands::commit_application_shutdown_command;
 use crate::config;
 use crate::model::{snapshot_to_stored, Message};
 use crate::startup_trace;
+use desktop_linux::DesktopActivationEvent;
 use file_operations::FileOperationCompletion;
 
 enum ShutdownWindowFact {
@@ -79,6 +80,10 @@ impl FileBrowser {
         // 还没做完的任务（复制、移动……）在后台做完再退出，窗口照关：用户关窗口是不想看了，
         // 不是想丢掉做了一半的复制。每个做完照常发桌面通知。
         let waiting_for_operation_ids = self.operation_queue.active_task_ids();
+        // 暂停着的接着做：窗口关了就没人能点继续，留着只会让进程永远等下去。
+        for &task_id in &waiting_for_operation_ids {
+            self.operation_queue.resume(task_id);
+        }
         startup_trace::record_application_shutdown_plan(waiting_for_operation_ids.len());
         startup_trace::mark("shutdown_state_captured");
 
@@ -225,6 +230,40 @@ impl FileBrowser {
         notification.chain(self.start_application_shutdown_persistence())
     }
 
+    /// 后台做任务时又有人要窗口（再次启动、文件管理器总线请求、`--box`）：在这个进程里重开主窗口，
+    /// 回到平常的运行状态，标签、窗格照关之前的样子，窗口建好之后照常处理这条请求。
+    /// 已经开始最后保存时不管：马上就退出了。
+    pub(super) fn accept_desktop_activation_in_background(
+        &mut self,
+        event: DesktopActivationEvent,
+    ) -> Task<Message> {
+        let ApplicationShutdownPhase::Draining(drain) = &self.application_shutdown_phase else {
+            return Task::none();
+        };
+        if drain.persistence_started {
+            return Task::none();
+        }
+        match event {
+            DesktopActivationEvent::HideMainWindow => Task::none(),
+            DesktopActivationEvent::ShownFoldersRequested(reply) => {
+                reply.send(Vec::new());
+                Task::none()
+            }
+            event => self.reopen_main_window(event),
+        }
+    }
+
+    /// 关窗口时攒下的最后保存丢掉：再关一次时重新取。关闭时取消了目录加载，看得见的窗格重读。
+    fn reopen_main_window(&mut self, activation: DesktopActivationEvent) -> Task<Message> {
+        self.application_shutdown_phase = ApplicationShutdownPhase::Running;
+        let (main_window, open_main_window) =
+            Self::open_main_window(self.window_icon(), Some(activation));
+        self.main_window = main_window;
+        self.focused_window = main_window;
+        self.preview_engine.owner_window = Some(main_window);
+        Task::batch([open_main_window, self.reload_visible_panes()])
+    }
+
     /// 窗口关了以后任务问「空间不够」：没有人能回答了，这个任务还一个字节都没写，取消它。
     pub(super) fn accept_application_shutdown_space_shortage(
         &mut self,
@@ -308,3 +347,6 @@ impl FileBrowser {
         self.preview_engine.pending_preview_resize = None;
     }
 }
+
+#[cfg(test)]
+mod tests;

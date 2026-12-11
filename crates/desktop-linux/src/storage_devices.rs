@@ -376,11 +376,7 @@ async fn storage_device_from_row(
     };
     // 解锁了就按里面的文件系统判（GVfs 对明文设备的判法）；锁着按加密分区自己。
     let shown_block = content_block.as_ref().unwrap_or(&block);
-    let configuration = if mount_points.is_empty() {
-        udisks_configuration(shown_block).await
-    } else {
-        UdisksConfiguration::default()
-    };
+    let configuration = udisks_configuration(shown_block).await;
     let facts = UdisksVisibilityFacts {
         hint_ignore: block.hint_ignore().await.unwrap_or(false)
             || shown_block.hint_ignore().await.unwrap_or(false),
@@ -474,7 +470,6 @@ async fn storage_device_from_row(
 }
 
 /// `Block.Configuration` 里和可见性有关的部分：fstab 行和 crypttab 的 `x-gvfs-show` / `x-gvfs-hide`。
-/// 只在卷没挂载时才决定可见性，和 GVfs `should_include_volume_check_configuration()` 一样。
 #[derive(Default)]
 struct UdisksConfiguration {
     fstab_entries: Vec<UdisksFstabEntry>,

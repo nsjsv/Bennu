@@ -52,7 +52,8 @@ fn current_uid() -> Option<u32> {
 /// UDisks-side counterpart of GVfs' `should_include_volume()` (issue #1):
 /// mounted devices only surface when a mount point sits in a user-visible
 /// location, so snap loops under `/snap/...` and mounts under `/mnt`, `/srv`
-/// or a separate `/home` never leak into the sidebar.
+/// or a separate `/home` stay out of the sidebar unless their fstab row asks
+/// for them with `x-gvfs-show` (issue #29).
 pub(super) fn udisks_device_is_visible(
     facts: &UdisksVisibilityFacts,
     user: &DesktopUserContext,
@@ -82,10 +83,14 @@ pub(super) fn udisks_device_is_visible(
             .iter()
             .all(|entry| fstab_entry_is_visible(entry, user))
     } else {
-        facts
-            .mount_points
-            .iter()
-            .any(|path| mount_point_is_user_visible(path, user))
+        // An fstab row's options only speak for the place it mounts the
+        // volume at; a manual mount elsewhere is judged by its path alone.
+        facts.mount_points.iter().any(|path| {
+            match facts.fstab_entries.iter().find(|entry| entry.dir == *path) {
+                Some(entry) => fstab_entry_is_visible(entry, user),
+                None => mount_point_is_user_visible(path, user),
+            }
+        })
     }
 }
 
@@ -223,6 +228,13 @@ mod tests {
             fstab_entries,
             crypttab_visibility: None,
             loop_setup_by_uid: None,
+        }
+    }
+
+    fn fstab_entry(dir: &str, visibility_override: Option<bool>) -> UdisksFstabEntry {
+        UdisksFstabEntry {
+            dir: PathBuf::from(dir),
+            visibility_override,
         }
     }
 
@@ -367,21 +379,59 @@ mod tests {
 
     #[test]
     fn unmounted_volume_with_system_fstab_entry_is_hidden() {
-        let entry = |dir: &str, visibility_override: Option<bool>| UdisksFstabEntry {
-            dir: PathBuf::from(dir),
-            visibility_override,
-        };
-        let hidden = unmounted_facts(vec![entry("/boot", None)]);
-        let hidden_in_mnt = unmounted_facts(vec![entry("/mnt/backup-disk", None)]);
-        let shown = unmounted_facts(vec![entry("/media/backup-disk", None)]);
-        let forced_show = unmounted_facts(vec![entry("/var/backups", Some(true))]);
-        let forced_hide = unmounted_facts(vec![entry("/media/usb0", Some(false))]);
+        let hidden = unmounted_facts(vec![fstab_entry("/boot", None)]);
+        let hidden_in_mnt = unmounted_facts(vec![fstab_entry("/mnt/backup-disk", None)]);
+        let shown = unmounted_facts(vec![fstab_entry("/media/backup-disk", None)]);
+        let forced_show = unmounted_facts(vec![fstab_entry("/var/backups", Some(true))]);
+        let forced_hide = unmounted_facts(vec![fstab_entry("/media/usb0", Some(false))]);
 
         assert!(!udisks_device_is_visible(&hidden, &user()));
         assert!(!udisks_device_is_visible(&hidden_in_mnt, &user()));
         assert!(udisks_device_is_visible(&shown, &user()));
         assert!(udisks_device_is_visible(&forced_show, &user()));
         assert!(!udisks_device_is_visible(&forced_hide, &user()));
+    }
+
+    #[test]
+    fn fstab_options_judge_a_place_the_same_mounted_or_not() {
+        for (dir, visibility_override, expected) in [
+            ("/mnt/06E4A61CE4A60DCD", Some(true), true),
+            ("/mnt/06E4A61CE4A60DCD", None, false),
+            ("/media/usb0", Some(false), false),
+            ("/media/usb0", None, true),
+        ] {
+            let listed = unmounted_facts(vec![fstab_entry(dir, visibility_override)]);
+            let mounted = UdisksVisibilityFacts {
+                fstab_entries: vec![fstab_entry(dir, visibility_override)],
+                ..mounted_facts(&[dir], None)
+            };
+
+            assert_eq!(
+                udisks_device_is_visible(&listed, &user()),
+                expected,
+                "listed at {dir} with {visibility_override:?}"
+            );
+            assert_eq!(
+                udisks_device_is_visible(&mounted, &user()),
+                expected,
+                "mounted at {dir} with {visibility_override:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fstab_options_do_not_follow_a_volume_mounted_elsewhere() {
+        let shown_in_fstab = UdisksVisibilityFacts {
+            fstab_entries: vec![fstab_entry("/mnt/data", Some(true))],
+            ..mounted_facts(&["/srv/data"], None)
+        };
+        let hidden_in_fstab = UdisksVisibilityFacts {
+            fstab_entries: vec![fstab_entry("/mnt/data", Some(false))],
+            ..mounted_facts(&["/run/media/yuanming/data"], None)
+        };
+
+        assert!(!udisks_device_is_visible(&shown_in_fstab, &user()));
+        assert!(udisks_device_is_visible(&hidden_in_fstab, &user()));
     }
 
     #[test]

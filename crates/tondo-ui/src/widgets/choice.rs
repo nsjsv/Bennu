@@ -1,0 +1,434 @@
+//! 两种状态的控件：开关、勾选框、单选、标签。点一下把新状态交给应用，应用改了以后样子平滑
+//! 过渡过去；应用不改，控件也不动（显示的永远是应用里的值）。
+
+use std::rc::Rc;
+
+use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
+
+use super::press::{quantize, Pressable, GLIDE};
+use crate::units::{Constraints, Extent, Frame, Length};
+use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+
+/// 光晕、焦点圈画出范围多远（逻辑像素）。
+const HALO_REACH: f32 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Switch,
+    Checkbox,
+    Radio,
+    /// 标签，`hue` 是前面小圆点的色相，没有就不画点。
+    Chip {
+        hue: Option<f32>,
+    },
+}
+
+impl Kind {
+    fn motion(self) -> SpringParams {
+        match self {
+            Kind::Switch | Kind::Radio => GLIDE,
+            Kind::Checkbox | Kind::Chip { .. } => SpringParams::FADE,
+        }
+    }
+}
+
+/// 换状态时对应用做的事，参数是新状态。
+type ToggleAction<S> = Rc<dyn Fn(&mut S, bool)>;
+
+pub struct Choice<S: 'static> {
+    label: String,
+    on: bool,
+    kind: Kind,
+    action: Option<ToggleAction<S>>,
+    frame: Frame,
+    shaped: Option<(f32, TextLine)>,
+    pressable: Pressable,
+    /// 0 是关、1 是开，开关圆钮的位置、勾画出来的进度都按它。
+    motion: Spring,
+    /// 上次画的 `motion`，取整过。
+    painted_motion: i32,
+}
+
+fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<S> {
+    let start = f64::from(u8::from(on));
+    Choice {
+        label: label.into(),
+        on,
+        kind,
+        action: None,
+        frame: Frame::default(),
+        shaped: None,
+        pressable: Pressable::new(),
+        motion: Spring::new(start, kind.motion()),
+        painted_motion: quantize(start),
+    }
+}
+
+/// 开关：左边文字，右边滑动的圆钮。
+pub fn switch<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
+    choice(label, on, Kind::Switch)
+}
+
+/// 勾选框：左边方框，打勾时勾从左往右画出来。
+pub fn checkbox<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
+    choice(label, on, Kind::Checkbox)
+}
+
+/// 单选：一组里只有一个选中，点了只会选中、不会取消。
+pub fn radio<S: 'static>(label: impl Into<String>, selected: bool) -> Choice<S> {
+    choice(label, selected, Kind::Radio)
+}
+
+/// 标签：圆角块，选中时换成强调色的淡底。
+pub fn chip<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
+    choice(label, on, Kind::Chip { hue: None })
+}
+
+impl<S: 'static> Choice<S> {
+    /// 换状态时做什么，参数是新状态。不给就是不能点。
+    pub fn on_toggle(mut self, action: impl Fn(&mut S, bool) + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+        self
+    }
+
+    /// 被选中时做什么（单选用）。
+    pub fn on_select(self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_toggle(move |app, _| action(app))
+    }
+
+    /// 标签前面小圆点的色相（OKLCH 的角度）。
+    pub fn hue(mut self, hue: f32) -> Self {
+        if let Kind::Chip { .. } = self.kind {
+            self.kind = Kind::Chip { hue: Some(hue) };
+        }
+        self
+    }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.frame.width = width.into();
+        self
+    }
+
+    fn t(&self) -> f32 {
+        self.painted_motion as f32 / 4096.0
+    }
+
+    fn label_y(&self, bounds: Rect, line: &TextLine) -> i32 {
+        bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32
+    }
+
+    fn paint_switch(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        if let Some((_, line)) = &self.shaped {
+            line.draw(
+                painter,
+                cx.text,
+                bounds.x,
+                self.label_y(bounds, line),
+                palette.text,
+            );
+        }
+        let (width, height) = (cx.px(44.0).round() as i32, cx.px(24.0).round() as i32);
+        let track = Rect::new(
+            bounds.right() - width,
+            bounds.y + (bounds.height - height) / 2,
+            width,
+            height,
+        );
+        let on = self.t().clamp(0.0, 1.0);
+        painter.fill_rounded_rect(
+            track,
+            height as f32 / 2.0,
+            palette.high.mix(palette.accent, on),
+        );
+        let knob = cx.px(18.0).round() / 2.0;
+        let inset = (height as f32 - 2.0 * knob) / 2.0;
+        let travel = width as f32 - 2.0 * (knob + inset);
+        let center = (
+            track.x as f32 + inset + knob + travel * self.t(),
+            track.y as f32 + height as f32 / 2.0,
+        );
+        let hover = self.pressable.hover_amount();
+        if hover > 0.0 {
+            painter.fill_circle(
+                center,
+                knob + cx.px(7.0).round(),
+                palette.state_layer(0.07 * hover),
+            );
+        }
+        let grow = self.pressable.press_amount() * cx.px(1.5).round();
+        painter.fill_circle(center, knob + grow, palette.knob.mix(palette.on_accent, on));
+    }
+
+    fn paint_checkbox(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let size = cx.px(20.0).round() as i32;
+        let edge = Rect::new(bounds.x, bounds.y + (bounds.height - size) / 2, size, size);
+        let center = (
+            edge.x as f32 + size as f32 / 2.0,
+            edge.y as f32 + size as f32 / 2.0,
+        );
+        let hover = self.pressable.hover_amount();
+        if hover > 0.0 {
+            painter.fill_circle(
+                center,
+                cx.px(17.0).round(),
+                palette.state_layer(0.07 * hover),
+            );
+        }
+        let on = self.t().clamp(0.0, 1.0);
+        let radius = cx.px(cx.theme.radius.checkbox);
+        if on < 1.0 {
+            painter.stroke_rounded_rect(
+                edge,
+                radius,
+                cx.px(1.8).round(),
+                palette.outline.with_alpha(1.0 - on),
+            );
+        }
+        if on > 0.0 {
+            painter.fill_rounded_rect(edge, radius, palette.accent.with_alpha((on * 2.0).min(1.0)));
+            // 勾从左往右「画」出来：只画到进度对应的长度。
+            let unit = size as f32 / 20.0;
+            let points = [(4.8, 10.4), (8.4, 14.0), (15.2, 6.6)]
+                .map(|(x, y)| (edge.x as f32 + x * unit, edge.y as f32 + y * unit));
+            painter.draw_polyline(
+                &partial_polyline(&points, on),
+                2.2 * unit,
+                palette.on_accent,
+            );
+        }
+        if let Some((_, line)) = &self.shaped {
+            let x = edge.right() + cx.px(12.0).round() as i32;
+            line.draw(
+                painter,
+                cx.text,
+                x,
+                self.label_y(bounds, line),
+                palette.text,
+            );
+        }
+    }
+
+    fn paint_radio(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let size = cx.px(20.0).round();
+        let center = (
+            bounds.x as f32 + size / 2.0,
+            bounds.y as f32 + bounds.height as f32 / 2.0,
+        );
+        let hover = self.pressable.hover_amount();
+        if hover > 0.0 {
+            painter.fill_circle(
+                center,
+                cx.px(17.0).round(),
+                palette.state_layer(0.07 * hover),
+            );
+        }
+        let on = self.t().clamp(0.0, 1.0);
+        let width = cx.px(1.8).round();
+        painter.stroke_circle(
+            center,
+            size / 2.0 - width / 2.0,
+            width,
+            palette.outline.mix(palette.accent, on),
+        );
+        if self.t() > 0.0 {
+            painter.fill_circle(center, cx.px(5.0).round() * self.t(), palette.accent);
+        }
+        if let Some((_, line)) = &self.shaped {
+            let x = bounds.x + size as i32 + cx.px(12.0).round() as i32;
+            line.draw(
+                painter,
+                cx.text,
+                x,
+                self.label_y(bounds, line),
+                palette.text,
+            );
+        }
+    }
+
+    fn paint_chip(&self, painter: &mut Painter, cx: &mut PaintCx<'_>, hue: Option<f32>) {
+        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let radius = cx.px(cx.theme.radius.inner);
+        let scale = self.pressable.scale();
+        let fill = palette
+            .high
+            .mix(palette.accent_soft, self.t().clamp(0.0, 1.0));
+        painter.fill_rounded_rect_scaled(bounds, radius, scale, fill);
+        let layer = 0.06 * self.pressable.hover_amount() + 0.06 * self.pressable.press_amount();
+        if layer > 0.0 {
+            painter.fill_rounded_rect_scaled(bounds, radius, scale, palette.state_layer(layer));
+        }
+        let mut x = bounds.x + cx.px(14.0).round() as i32;
+        if let Some(hue) = hue {
+            let dot = (
+                bounds.x as f32 + cx.px(16.0).round(),
+                bounds.y as f32 + bounds.height as f32 / 2.0,
+            );
+            painter.fill_circle(dot, cx.px(4.0).round(), palette.tag(hue));
+            x = bounds.x + cx.px(28.0).round() as i32;
+        }
+        if let Some((_, line)) = &self.shaped {
+            let color = if self.on {
+                palette.on_accent_soft
+            } else {
+                palette.text
+            };
+            line.draw(painter, cx.text, x, self.label_y(bounds, line), color);
+        }
+    }
+}
+
+impl<S: 'static> Widget<S> for Choice<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Choice<S> = newer(newer_widget);
+        let mut change =
+            Change::layout_if(&(self.kind, self.frame), &(incoming.kind, incoming.frame));
+        if self.label != incoming.label {
+            self.shaped = None;
+            change |= Change::LAYOUT | Change::PAINT;
+        }
+        if self.kind != incoming.kind {
+            self.motion.retune(incoming.kind.motion());
+            change |= Change::PAINT;
+        }
+        if self.on != incoming.on {
+            self.motion.set_target(f64::from(u8::from(incoming.on)));
+            change |= Change::ANIMATE;
+        }
+        if self.action.is_some() != incoming.action.is_some() {
+            change |= Change::PAINT;
+        }
+        self.label = incoming.label;
+        self.on = incoming.on;
+        self.kind = incoming.kind;
+        self.action = incoming.action;
+        self.frame = incoming.frame;
+        change
+    }
+
+    fn frame(&self) -> Frame {
+        self.frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let weight = match self.kind {
+            Kind::Chip { .. } => FontWeight::Medium,
+            _ => FontWeight::Regular,
+        };
+        let size = cx.theme().body * cx.scale();
+        if self
+            .shaped
+            .as_ref()
+            .is_none_or(|(shaped_at, _)| *shaped_at != size)
+        {
+            self.shaped = Some((size, cx.text().line(&self.label, size, weight)));
+        }
+        let label = self
+            .shaped
+            .as_ref()
+            .map_or(0.0, |(_, line)| line.width().ceil());
+        let (extra, height) = match self.kind {
+            Kind::Switch => (16.0 + 44.0, 40.0),
+            Kind::Checkbox | Kind::Radio => (32.0, 34.0),
+            Kind::Chip { hue: Some(_) } => (42.0, 32.0),
+            Kind::Chip { hue: None } => (28.0, 32.0),
+        };
+        let content = Extent::new(label + cx.px(extra), cx.px(height));
+        constraints.fit(self.frame, content, cx.scale())
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        match self.kind {
+            Kind::Switch => self.paint_switch(painter, cx),
+            Kind::Checkbox => self.paint_checkbox(painter, cx),
+            Kind::Radio => self.paint_radio(painter, cx),
+            Kind::Chip { hue } => self.paint_chip(painter, cx, hue),
+        }
+    }
+
+    fn reach(&self) -> f32 {
+        match self.kind {
+            Kind::Chip { .. } => 0.0,
+            _ => HALO_REACH,
+        }
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let Some(action) = self.action.clone() else {
+            return Status::Ignored;
+        };
+        match event {
+            Event::PointerPressed {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                self.pressable.press();
+                cx.capture_pointer();
+                Status::Handled
+            }
+            Event::PointerReleased {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                if self.pressable.release() && cx.bounds().contains(*x, *y) {
+                    let next = self.kind == Kind::Radio || !self.on;
+                    if next != self.on {
+                        cx.update(|app| action(app, next));
+                    }
+                }
+                Status::Handled
+            }
+            Event::Hovered(inside) => {
+                self.pressable.hover(*inside);
+                Status::Ignored
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let pressed = self.pressable.animate(seconds);
+        self.motion.step(seconds);
+        let motion = quantize(self.motion.value());
+        let change = pressed.change | Change::paint_if(&self.painted_motion, &motion);
+        self.painted_motion = motion;
+        Animation {
+            change,
+            running: pressed.running || !self.motion.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+}
+
+crate::into_element!(generic Choice);
+
+/// 折线从头起长度占比 `progress` 的那一段。
+fn partial_polyline(points: &[(f32, f32)], progress: f32) -> Vec<(f32, f32)> {
+    let lengths: Vec<f32> = points
+        .windows(2)
+        .map(|pair| ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt())
+        .collect();
+    let mut remaining = lengths.iter().sum::<f32>() * progress.clamp(0.0, 1.0);
+    let mut partial = vec![points[0]];
+    for (pair, length) in points.windows(2).zip(lengths) {
+        if remaining >= length {
+            partial.push(pair[1]);
+            remaining -= length;
+            continue;
+        }
+        let share = if length > 0.0 {
+            remaining / length
+        } else {
+            0.0
+        };
+        partial.push((
+            pair[0].0 + (pair[1].0 - pair[0].0) * share,
+            pair[0].1 + (pair[1].1 - pair[0].1) * share,
+        ));
+        break;
+    }
+    partial
+}

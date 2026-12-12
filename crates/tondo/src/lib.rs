@@ -1,0 +1,34 @@
+//! Tondo：只做 CPU 光栅化、按区域重画的界面框架核心。
+//!
+//! 这一层不碰任何系统接口；窗口、输入、输入法、把画面交给系统都在平台 crate 里，
+//! 平台 crate 只通过 [`Application`] 和应用打交道。
+
+mod app;
+mod blur;
+mod canvas;
+mod color;
+mod corner;
+mod damage;
+pub mod fonts;
+mod frame;
+mod geometry;
+mod line_edit;
+mod shadow;
+mod spring;
+mod strokes;
+mod text;
+
+pub use app::{
+    Application, Backdrop, FrameContext, ImeInput, InputEvent, Key, KeyInput, Modifiers,
+    PointerButton, PointerShape, ScrollDelta, Size, WindowRequests,
+};
+pub use blur::blur_reach;
+pub use canvas::{Canvas, Painter};
+pub use color::Color;
+pub use damage::Damage;
+pub use frame::{Frame, FrameGeometry, FrameStyle};
+pub use geometry::Rect;
+pub use line_edit::{DisplayedText, LineEdit, Preedit};
+pub use shadow::shadow_bounds;
+pub use spring::{Inertia, Spring, SpringParams};
+pub use text::{FontWeight, TextLine, TextSystem};

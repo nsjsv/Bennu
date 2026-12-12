@@ -1,0 +1,71 @@
+//! `lazy`：依赖没变，这一块连描述都不重新生成，整棵子树原样留着。
+
+use std::rc::Rc;
+
+use crate::element::Element;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{newer, Change, Children, LayoutCx, Widget};
+
+type Build<S> = Rc<dyn Fn(&S) -> Element<S>>;
+
+pub struct Lazy<S: 'static, D: PartialEq + 'static> {
+    deps: D,
+    build: Build<S>,
+    /// 依赖变了（或刚建出来），要重新生成子树。
+    stale: bool,
+    /// 子树最外层要多大：父控件排版时问的是这个节点，答案在子树上。
+    child_frame: Frame,
+}
+
+/// 只在 `deps` 变了时才调 `build` 生成这一块；没变就连描述都不生成，子树原样留着。
+/// 顶栏、侧栏这种大部分时候不变的整块包一层，状态改了以后 view 的成本只和变了的部分有关。
+pub fn lazy<S: 'static, D: PartialEq + 'static>(
+    deps: D,
+    build: impl Fn(&S) -> Element<S> + 'static,
+) -> Lazy<S, D> {
+    Lazy {
+        deps,
+        build: Rc::new(build),
+        stale: true,
+        child_frame: Frame::default(),
+    }
+}
+
+impl<S: 'static, D: PartialEq + 'static> Widget<S> for Lazy<S, D> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Lazy<S, D> = newer(newer_widget);
+        self.stale = self.deps != incoming.deps;
+        self.deps = incoming.deps;
+        self.build = incoming.build;
+        Change::NONE
+    }
+
+    fn children(&mut self, app: &S) -> Children<S> {
+        if !self.stale {
+            return Children::Keep;
+        }
+        self.stale = false;
+        let element = (self.build)(app);
+        self.child_frame = element.widget.frame();
+        Children::New(vec![element])
+    }
+
+    fn frame(&self) -> Frame {
+        self.child_frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let Some(child) = cx.children().first().copied() else {
+            return Extent::ZERO;
+        };
+        let size = cx.measure(child, constraints);
+        cx.place(child, 0.0, 0.0);
+        size
+    }
+}
+
+impl<S: 'static, D: PartialEq + 'static> From<Lazy<S, D>> for Element<S> {
+    fn from(lazy: Lazy<S, D>) -> Self {
+        Element::new(lazy)
+    }
+}

@@ -1,0 +1,375 @@
+//! 线条图标：在 24×24 的格子上画，按图标框缩放，任何大小、缩放下都清楚。还有单独的图标和
+//! 图标按钮。
+
+use std::rc::Rc;
+
+use tondo::{Color, Painter, PointerButton, Rect};
+
+use super::press::Pressable;
+use crate::theme::Tone;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Home,
+    Desktop,
+    Document,
+    Download,
+    Image,
+    Music,
+    Video,
+    Trash,
+    Drive,
+    Usb,
+    Widgets,
+    Plus,
+    Close,
+    ChevronDown,
+    More,
+    Search,
+    Check,
+    Theme,
+}
+
+/// 线宽（格子单位）。
+const STROKE: f32 = 1.85;
+
+struct Pen<'a, 'b> {
+    painter: &'a mut Painter<'b>,
+    origin: (f32, f32),
+    unit: f32,
+    color: Color,
+}
+
+impl Pen<'_, '_> {
+    fn point(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        (self.origin.0 + x * self.unit, self.origin.1 + y * self.unit)
+    }
+
+    fn line(&mut self, points: &[(f32, f32)]) {
+        let points: Vec<(f32, f32)> = points.iter().map(|&point| self.point(point)).collect();
+        self.painter
+            .draw_polyline(&points, STROKE * self.unit, self.color);
+    }
+
+    /// 圆角矩形的轮廓，圆角用几段折线逼近（图标这么小看不出来）。
+    fn rounded(&mut self, x: f32, y: f32, width: f32, height: f32, radius: f32) {
+        let mut points = Vec::with_capacity(24);
+        let corners = [
+            (x + width - radius, y + radius, -90.0_f32),
+            (x + width - radius, y + height - radius, 0.0),
+            (x + radius, y + height - radius, 90.0),
+            (x + radius, y + radius, 180.0),
+        ];
+        for (center_x, center_y, start) in corners {
+            for step in 0..=4 {
+                let angle = (start + step as f32 * 22.5).to_radians();
+                points.push((
+                    center_x + radius * angle.cos(),
+                    center_y + radius * angle.sin(),
+                ));
+            }
+        }
+        points.push(points[0]);
+        self.line(&points);
+    }
+
+    fn circle(&mut self, center: (f32, f32), radius: f32) {
+        let center = self.point(center);
+        self.painter
+            .stroke_circle(center, radius * self.unit, STROKE * self.unit, self.color);
+    }
+
+    fn dot(&mut self, center: (f32, f32), radius: f32) {
+        let center = self.point(center);
+        self.painter
+            .fill_circle(center, radius * self.unit, self.color);
+    }
+}
+
+/// 在 `frame` 里画一个图标（按短边缩放）。
+pub(crate) fn draw_icon(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
+    let unit = frame.width.min(frame.height) as f32 / 24.0;
+    let mut pen = Pen {
+        painter,
+        origin: (frame.x as f32, frame.y as f32),
+        unit,
+        color,
+    };
+    match icon {
+        Icon::Home => {
+            pen.line(&[(3.0, 10.5), (12.0, 3.5), (21.0, 10.5)]);
+            pen.line(&[(5.5, 9.0), (5.5, 20.0), (18.5, 20.0), (18.5, 9.0)]);
+            pen.line(&[(10.0, 20.0), (10.0, 14.5), (14.0, 14.5), (14.0, 20.0)]);
+        }
+        Icon::Desktop => {
+            pen.rounded(3.0, 4.0, 18.0, 12.0, 2.5);
+            pen.line(&[(12.0, 16.0), (12.0, 20.0)]);
+            pen.line(&[(8.0, 20.0), (16.0, 20.0)]);
+        }
+        Icon::Document => {
+            pen.line(&[
+                (14.0, 3.0),
+                (6.0, 3.0),
+                (6.0, 21.0),
+                (19.0, 21.0),
+                (19.0, 8.0),
+                (14.0, 3.0),
+            ]);
+            pen.line(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
+            pen.line(&[(9.0, 13.0), (16.0, 13.0)]);
+            pen.line(&[(9.0, 17.0), (14.0, 17.0)]);
+        }
+        Icon::Download => {
+            pen.line(&[(12.0, 3.5), (12.0, 15.0)]);
+            pen.line(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]);
+            pen.line(&[(5.0, 20.0), (19.0, 20.0)]);
+        }
+        Icon::Image => {
+            pen.rounded(3.0, 4.0, 18.0, 16.0, 2.5);
+            pen.line(&[
+                (3.5, 17.0),
+                (8.5, 12.0),
+                (13.0, 16.0),
+                (15.5, 13.5),
+                (20.5, 18.0),
+            ]);
+            pen.circle((15.5, 8.8), 1.6);
+        }
+        Icon::Music => {
+            pen.circle((7.5, 17.5), 2.5);
+            pen.circle((16.5, 15.5), 2.5);
+            pen.line(&[(10.0, 17.5), (10.0, 5.5), (19.0, 3.5), (19.0, 15.5)]);
+        }
+        Icon::Video => {
+            pen.rounded(2.5, 6.0, 14.0, 12.0, 2.5);
+            pen.line(&[(16.5, 10.5), (21.5, 7.5), (21.5, 16.5), (16.5, 13.5)]);
+        }
+        Icon::Trash => {
+            pen.line(&[(3.5, 6.5), (20.5, 6.5)]);
+            pen.line(&[(9.0, 6.5), (9.0, 4.0), (15.0, 4.0), (15.0, 6.5)]);
+            pen.line(&[(5.5, 6.5), (6.5, 20.5), (17.5, 20.5), (18.5, 6.5)]);
+            pen.line(&[(10.0, 10.5), (10.0, 16.5)]);
+            pen.line(&[(14.0, 10.5), (14.0, 16.5)]);
+        }
+        Icon::Drive => {
+            pen.rounded(2.5, 7.0, 19.0, 10.0, 3.0);
+            pen.dot((17.0, 12.0), 1.25);
+            pen.line(&[(6.0, 12.0), (11.0, 12.0)]);
+        }
+        Icon::Usb => {
+            pen.rounded(8.0, 3.0, 8.0, 6.0, 1.5);
+            pen.rounded(6.0, 9.0, 12.0, 12.0, 3.0);
+        }
+        Icon::Widgets => {
+            pen.rounded(3.5, 3.5, 7.5, 7.5, 2.0);
+            pen.rounded(13.0, 3.5, 7.5, 7.5, 2.0);
+            pen.rounded(3.5, 13.0, 7.5, 7.5, 2.0);
+            pen.circle((16.75, 16.75), 3.75);
+        }
+        Icon::Plus => {
+            pen.line(&[(12.0, 5.0), (12.0, 19.0)]);
+            pen.line(&[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Close => {
+            pen.line(&[(6.5, 6.5), (17.5, 17.5)]);
+            pen.line(&[(17.5, 6.5), (6.5, 17.5)]);
+        }
+        Icon::ChevronDown => pen.line(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)]),
+        Icon::More => {
+            for x in [6.0, 12.0, 18.0] {
+                pen.dot((x, 12.0), 1.7);
+            }
+        }
+        Icon::Search => {
+            pen.circle((10.5, 10.5), 6.5);
+            pen.line(&[(15.5, 15.5), (20.5, 20.5)]);
+        }
+        Icon::Check => pen.line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 7.0)]),
+        Icon::Theme => {
+            pen.circle((12.0, 12.0), 8.0);
+            let center = pen.point((12.0, 12.0));
+            let radius = 8.0 * unit;
+            let left_half =
+                Rect::from_edges(frame.x, frame.y, center.0.round() as i32, frame.bottom());
+            pen.painter
+                .clipped(left_half)
+                .fill_circle(center, radius, color);
+        }
+    }
+}
+
+/// 一个图标。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconView {
+    icon: Icon,
+    /// 边长（逻辑像素）。
+    size: f32,
+    tone: Tone,
+}
+
+pub fn icon(icon: Icon) -> IconView {
+    IconView {
+        icon,
+        size: 20.0,
+        tone: Tone::Text,
+    }
+}
+
+impl IconView {
+    pub fn size(mut self, logical: f32) -> Self {
+        self.size = logical;
+        self
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
+    }
+}
+
+impl<S: 'static> Widget<S> for IconView {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: IconView = newer(newer_widget);
+        let change =
+            Change::layout_if(&self.size, &incoming.size) | Change::paint_if(self, &incoming);
+        *self = incoming;
+        change
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let side = cx.px(self.size).round();
+        constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let side = cx.px(self.size).round() as i32;
+        let bounds = cx.bounds;
+        let frame = Rect::new(
+            bounds.x + (bounds.width - side) / 2,
+            bounds.y + (bounds.height - side) / 2,
+            side,
+            side,
+        );
+        draw_icon(painter, self.icon, frame, cx.theme.palette.tone(self.tone));
+    }
+}
+
+crate::into_element!(IconView);
+
+type Action<S> = Rc<dyn Fn(&mut S)>;
+
+/// 只有图标的方形按钮：平时没有底，悬停、按下时浮出一层淡底。
+pub struct IconButton<S: 'static> {
+    icon: Icon,
+    /// 关窗口这种不可挽回的：悬停时浮出警示色。
+    destructive: bool,
+    on_press: Option<Action<S>>,
+    pressable: Pressable,
+}
+
+pub fn icon_button<S: 'static>(icon: Icon) -> IconButton<S> {
+    IconButton {
+        icon,
+        destructive: false,
+        on_press: None,
+        pressable: Pressable::new(),
+    }
+}
+
+impl<S: 'static> IconButton<S> {
+    pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_press = Some(Rc::new(action));
+        self
+    }
+
+    /// 悬停时浮出警示色（关窗口、删除）。
+    pub fn danger(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+}
+
+impl<S: 'static> Widget<S> for IconButton<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: IconButton<S> = newer(newer_widget);
+        let enabled = |button: &IconButton<S>| button.on_press.is_some();
+        let looks = |button: &IconButton<S>| (button.icon, button.destructive, enabled(button));
+        let change = Change::paint_if(&looks(self), &looks(&incoming));
+        self.icon = incoming.icon;
+        self.destructive = incoming.destructive;
+        self.on_press = incoming.on_press;
+        change
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let side = cx.theme().control_height * cx.scale();
+        constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let hover = self.pressable.hover_amount();
+        let radius = cx.px(cx.theme.radius.control);
+        let layer = match self.destructive {
+            true => palette
+                .danger_soft
+                .with_alpha(hover.max(self.pressable.press_amount())),
+            false => palette.state_layer(0.08 * hover + 0.08 * self.pressable.press_amount()),
+        };
+        if layer.a > 0.0 {
+            painter.fill_rounded_rect_scaled(bounds, radius, self.pressable.scale(), layer);
+        }
+        let side = cx.px(20.0).round() as i32;
+        let frame = Rect::new(
+            bounds.x + (bounds.width - side) / 2,
+            bounds.y + (bounds.height - side) / 2,
+            side,
+            side,
+        );
+        let color = match (self.on_press.is_some(), self.destructive) {
+            (false, _) => palette.faint,
+            (true, true) => palette.text.mix(palette.danger, hover),
+            (true, false) => palette.text,
+        };
+        draw_icon(painter, self.icon, frame, color);
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let Some(action) = self.on_press.clone() else {
+            return Status::Ignored;
+        };
+        match event {
+            Event::PointerPressed {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                self.pressable.press();
+                cx.capture_pointer();
+                Status::Handled
+            }
+            Event::PointerReleased {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                if self.pressable.release() && cx.bounds().contains(*x, *y) {
+                    cx.update(|app| action(app));
+                }
+                Status::Handled
+            }
+            Event::Hovered(inside) => {
+                self.pressable.hover(*inside);
+                Status::Ignored
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.pressable.animate(seconds)
+    }
+}
+
+crate::into_element!(generic IconButton);

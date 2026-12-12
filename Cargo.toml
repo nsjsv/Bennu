@@ -20,6 +20,9 @@ members = [
     "crates/tool-confinement",
     "crates/thumbnails",
     "crates/local-send",
+    "crates/tondo",
+    "crates/tondo-wayland",
+    "crates/tondo-ui",
 ]
 resolver = "2"
 
@@ -79,6 +82,14 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Tondo 逐像素地画，不优化的话测试里一帧要上百毫秒（逐帧核对的测试要跑几分钟）；只给这两个
+# crate 开，依赖库照旧。
+[profile.dev.package.tondo]
+opt-level = 2
+
+[profile.dev.package.tondo-ui]
+opt-level = 2
+
 # 本地上手试功能用（`cargo build --profile fast -p app-ui`，产物在 target/fast）：依赖库全速优化、
 # 只在第一次编；自己的代码轻优化、增量编译、不做 LTO，改一处几十秒出包。测性能、发版用 release。
 # 从 dev 派生而不是 release：构建脚本对 release 一族套链接顺序表，每次链接多花半分多钟。
@@ -90,6 +101,13 @@ debug-assertions = false
 overflow-checks = false
 
 [profile.fast.package."*"]
+opt-level = 3
+
+# Tondo 逐像素地画（CPU 光栅化），轻优化下慢好几倍；用的人上手试时要看得出真实的快慢。
+[profile.fast.package.tondo]
+opt-level = 3
+
+[profile.fast.package.tondo-ui]
 opt-level = 3
 
 [profile.release]

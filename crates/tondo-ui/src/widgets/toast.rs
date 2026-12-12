@@ -1,0 +1,238 @@
+//! 通知：窗口底部浮出一句话，可以带一个操作（撤销），停几秒自己收起。
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, TextLine};
+
+use super::press::{quantize, GLIDE};
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{
+    newer, Animation, Change, Event, EventCx, Layer, LayoutCx, PaintCx, Status, Widget,
+};
+
+/// 显出来以后停多久。
+const LINGER: Duration = Duration::from_secs(3);
+const HEIGHT: f32 = 44.0;
+const PADDING: f32 = 16.0;
+/// 话和操作之间隔多远。
+const ACTION_GAP: f32 = 20.0;
+/// 从下面升上来多远。
+const RISE: f32 = 18.0;
+const SHADOW_SIGMA: f32 = 10.0;
+const SHADOW_OFFSET: f32 = 3.0;
+
+type Action<S> = Rc<dyn Fn(&mut S)>;
+
+pub struct Toast<S: 'static> {
+    message: String,
+    action: Option<(String, Action<S>)>,
+    on_timeout: Option<Action<S>>,
+    visible: bool,
+    shaped: Option<(f32, TextLine, Option<TextLine>)>,
+    shown: Spring,
+    painted: i32,
+    /// 这次显出来以后已经定了收起的时间。
+    timed: bool,
+}
+
+/// 窗口底部的通知。`visible` 变成真时升上来，停 3 秒后调 `on_timeout`（应用在里面把它设回
+/// 假，它就落下去）。放在描述里哪儿都行，不占父控件的地方。
+pub fn toast<S: 'static>(message: impl Into<String>, visible: bool) -> Toast<S> {
+    let shown = f64::from(u8::from(visible));
+    Toast {
+        message: message.into(),
+        action: None,
+        on_timeout: None,
+        visible,
+        shaped: None,
+        shown: Spring::new(shown, GLIDE),
+        painted: quantize(shown),
+        timed: false,
+    }
+}
+
+impl<S: 'static> Toast<S> {
+    /// 右边的操作（「撤销」），点了做什么。
+    pub fn action(mut self, label: impl Into<String>, action: impl Fn(&mut S) + 'static) -> Self {
+        self.action = Some((label.into(), Rc::new(action)));
+        self
+    }
+
+    /// 停够了时做什么：一般是把显示它的状态设回假。
+    pub fn on_timeout(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_timeout = Some(Rc::new(action));
+        self
+    }
+
+    /// 完全落下去了：不占地方，指针穿过去。
+    fn hidden(&self) -> bool {
+        !self.visible && self.painted <= 0
+    }
+
+    /// 操作那几个字在哪（物理像素）。
+    fn action_rect(&self, bounds: Rect, scale: f32) -> Option<Rect> {
+        let (_, _, Some(action)) = self.shaped.as_ref()? else {
+            return None;
+        };
+        let padding = (PADDING * scale).round() as i32;
+        let width = action.width().ceil() as i32 + 2 * padding;
+        Some(Rect::new(
+            bounds.right() - width,
+            bounds.y,
+            width,
+            bounds.height,
+        ))
+    }
+}
+
+impl<S: 'static> Widget<S> for Toast<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Toast<S> = newer(newer_widget);
+        let label = |toast: &Toast<S>| toast.action.as_ref().map(|(label, _)| label.clone());
+        let mut change = Change::NONE;
+        if self.message != incoming.message || label(self) != label(&incoming) {
+            self.shaped = None;
+            change |= Change::LAYOUT | Change::PAINT;
+        }
+        if self.visible != incoming.visible {
+            self.shown.set_target(f64::from(u8::from(incoming.visible)));
+            self.timed = false;
+            // 从完全落下去到升起来，尺寸从零变回来。
+            change |= Change::ANIMATE | Change::LAYOUT;
+        }
+        self.message = incoming.message;
+        self.action = incoming.action;
+        self.on_timeout = incoming.on_timeout;
+        self.visible = incoming.visible;
+        change
+    }
+
+    fn layer(&self) -> Option<Layer> {
+        Some(Layer::Notice)
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        if self.hidden() {
+            return Extent::ZERO;
+        }
+        let size = cx.theme().body * cx.scale();
+        if self
+            .shaped
+            .as_ref()
+            .is_none_or(|(shaped_at, _, _)| *shaped_at != size)
+        {
+            let text = cx.text();
+            let message = text.line(&self.message, size, FontWeight::Regular);
+            let action = self
+                .action
+                .as_ref()
+                .map(|(label, _)| text.line(label, size, FontWeight::Semibold));
+            self.shaped = Some((size, message, action));
+        }
+        let (_, message, action) = self.shaped.as_ref().expect("刚排好");
+        let action_width = action
+            .as_ref()
+            .map_or(0.0, |action| action.width().ceil() + cx.px(ACTION_GAP));
+        let width = message.width().ceil() + action_width + cx.px(2.0 * PADDING);
+        constraints.fit(
+            Frame::default(),
+            Extent::new(width, cx.px(HEIGHT)),
+            cx.scale(),
+        )
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let Some((_, message, action)) = &self.shaped else {
+            return;
+        };
+        let shown = self.painted as f32 / 4096.0;
+        let alpha = shown.clamp(0.0, 1.0);
+        if alpha <= 0.0 {
+            return;
+        }
+        let palette = &cx.theme.palette;
+        let rect = cx
+            .bounds
+            .translate(0, ((1.0 - shown) * cx.px(RISE)).round() as i32);
+        let radius = cx.px(cx.theme.radius.popover);
+        let shadow = palette.shadow.with_alpha(palette.shadow.a * alpha);
+        painter.draw_shadow(
+            rect.translate(0, cx.px(SHADOW_OFFSET).round() as i32),
+            radius,
+            cx.px(SHADOW_SIGMA),
+            shadow,
+        );
+        painter.fill_rounded_rect(rect, radius, palette.inverse.with_alpha(alpha));
+        let padding = cx.px(PADDING).round() as i32;
+        let y = rect.y + ((rect.height as f32 - message.height()) / 2.0).round() as i32;
+        message.draw(
+            painter,
+            cx.text,
+            rect.x + padding,
+            y,
+            palette.on_inverse.with_alpha(alpha),
+        );
+        if let Some(action) = action {
+            let x = rect.right() - padding - action.width().ceil() as i32;
+            action.draw(
+                painter,
+                cx.text,
+                x,
+                y,
+                palette.inverse_accent.with_alpha(alpha),
+            );
+        }
+    }
+
+    fn reach(&self) -> f32 {
+        RISE + 3.0 * SHADOW_SIGMA + SHADOW_OFFSET + 1.0
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        match *event {
+            Event::Wake if self.visible => {
+                if let Some(timeout) = self.on_timeout.clone() {
+                    cx.update(|app| timeout(app));
+                }
+                Status::Handled
+            }
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                let hit = self
+                    .action_rect(cx.bounds(), cx.scale())
+                    .is_some_and(|rect| rect.contains(x, y));
+                if let (true, Some((_, action))) = (hit, self.action.clone()) {
+                    cx.update(|app| action(app));
+                }
+                Status::Handled
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.shown.step(seconds);
+        let shown = quantize(self.shown.value());
+        let was_hidden = self.hidden();
+        let mut change = Change::paint_if(&self.painted, &shown);
+        self.painted = shown;
+        if self.hidden() != was_hidden {
+            change |= Change::LAYOUT;
+        }
+        let settled = self.shown.is_settled();
+        // 升稳了才开始计时：停留的 3 秒从看得清那一刻算。
+        let wake = (settled && self.visible && !self.timed).then_some(LINGER);
+        self.timed |= wake.is_some();
+        Animation {
+            change,
+            running: !settled,
+            wake,
+        }
+    }
+}
+
+crate::into_element!(generic Toast);

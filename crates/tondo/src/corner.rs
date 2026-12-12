@@ -1,0 +1,205 @@
+//! 圆角的形状：连续曲率的圆角。
+//!
+//! 圆弧接直边，接缝处的弯曲程度从 0 一下跳到 1/半径，眼睛看得出那里「折」了一下。这里的角用
+//! 超椭圆 |x/a|ⁿ + |y/a|ⁿ = 1（n > 2 时在接缝处弯曲程度为 0），弯曲从直边上慢慢加上去。
+//! a、n 按「对角线上往里凹的深度和半径 r 的圆角相同」来取，看上去和同样半径的圆角一样大，
+//! 只是更顺；形状放不下（胶囊、开关这类两头是半圆的）时 a 收到半边长，n 跟着回到 2，就是正圆。
+
+use crate::Rect;
+
+/// 曲线从离角多少倍半径处开始弯。再短接缝又看得出来，再长直边显得被削短了。
+const SMOOTHING: f32 = 1.6;
+
+/// 半径 r 的圆角，对角线上离外角的距离是 r·(1 − 1/√2)（每个方向上）。
+const CIRCLE_DIAGONAL_INSET: f32 = 1.0 - std::f32::consts::FRAC_1_SQRT_2;
+
+/// 一种角的覆盖率表（见 [`RoundedShape::corner_mask`]）。
+pub(crate) struct CornerMask {
+    pub(crate) size: i32,
+    pub(crate) coverage: Box<[u8]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RoundedShape {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    /// 角从离外角多远开始弯。
+    extent: f32,
+    exponent: f32,
+}
+
+impl RoundedShape {
+    /// `rect` 四边各收进 `inset`、圆角半径 `radius` 的形状。
+    pub(crate) fn new(rect: Rect, radius: f32, inset: f32) -> Self {
+        Self::from_edges(
+            rect.x as f32 + inset,
+            rect.y as f32 + inset,
+            rect.right() as f32 - inset,
+            rect.bottom() as f32 - inset,
+            radius,
+        )
+    }
+
+    /// `rect` 绕中心缩放 `scale` 倍（半径一起缩）。边缘落在小数像素上。
+    pub(crate) fn scaled(rect: Rect, radius: f32, scale: f32) -> Self {
+        let center_x = rect.x as f32 + rect.width as f32 / 2.0;
+        let center_y = rect.y as f32 + rect.height as f32 / 2.0;
+        let half_width = rect.width as f32 / 2.0 * scale;
+        let half_height = rect.height as f32 / 2.0 * scale;
+        Self::from_edges(
+            center_x - half_width,
+            center_y - half_height,
+            center_x + half_width,
+            center_y + half_height,
+            radius * scale,
+        )
+    }
+
+    fn from_edges(left: f32, top: f32, right: f32, bottom: f32, radius: f32) -> Self {
+        let half = ((right - left) / 2.0).min((bottom - top) / 2.0).max(0.0);
+        let radius = radius.clamp(0.0, half);
+        let extent = (radius * SMOOTHING).min(half);
+        let exponent = if radius <= 0.0 || extent <= radius {
+            2.0
+        } else {
+            // a·(1 − 2^(−1/n)) = r·(1 − 1/√2)，解出 n。
+            -1.0 / (1.0 - CIRCLE_DIAGONAL_INSET * radius / extent).log2()
+        };
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+            extent,
+            exponent,
+        }
+    }
+
+    /// 同一种角（弯曲范围、指数都一样）在哪个整像素对齐的矩形上覆盖率都一样。
+    pub(crate) fn corner_key(&self) -> (u32, u32) {
+        (self.extent.to_bits(), self.exponent.to_bits())
+    }
+
+    /// 这种角的覆盖率表：左上角 `size`×`size` 那一块，按行存；另外三个角是它的镜像。
+    pub(crate) fn corner_mask(&self) -> CornerMask {
+        let size = self.extent.ceil() as i32;
+        // 足够大，别的角碰不到左上角那一块。
+        let span = (2 * size + 2) as f32;
+        let reference = RoundedShape {
+            left: 0.0,
+            top: 0.0,
+            right: span,
+            bottom: span,
+            ..*self
+        };
+        let coverage = (0..size)
+            .flat_map(|y| (0..size).map(move |x| (x, y)))
+            .map(|(x, y)| (reference.coverage(x, y) * 255.0 + 0.5) as u8)
+            .collect();
+        CornerMask { size, coverage }
+    }
+
+    /// 盖住形状的整像素范围。
+    pub(crate) fn pixel_bounds(&self) -> Rect {
+        Rect::from_edges(
+            self.left.floor() as i32,
+            self.top.floor() as i32,
+            self.right.ceil() as i32,
+            self.bottom.ceil() as i32,
+        )
+    }
+
+    /// 第 `y` 行里，覆盖率只取决于这一行（不在角里、离左右边都超过半个像素）的像素范围
+    /// `[start, end)`，以及这些像素的覆盖率。
+    pub(crate) fn row_interior(&self, y: i32) -> (i32, i32, f32) {
+        let center_y = y as f32 + 0.5;
+        let corner_row = center_y < self.top + self.extent || center_y > self.bottom - self.extent;
+        let (inner_left, inner_right) = if corner_row {
+            (
+                (self.left + self.extent).max(self.left + 0.5),
+                (self.right - self.extent).min(self.right - 0.5),
+            )
+        } else {
+            (self.left + 0.5, self.right - 0.5)
+        };
+        let start = (inner_left - 0.5).ceil() as i32;
+        let end = ((inner_right - 0.5).floor() as i32 + 1).max(start);
+        let vertical = (self.top - center_y).max(center_y - self.bottom);
+        (start, end, (0.5 - vertical).clamp(0.0, 1.0))
+    }
+
+    /// 像素 `(x, y)` 被形状盖住多少（0..=1），按像素中心到边界的距离算。
+    pub(crate) fn coverage(&self, x: i32, y: i32) -> f32 {
+        if self.right <= self.left || self.bottom <= self.top {
+            return 0.0;
+        }
+        let center_x = x as f32 + 0.5;
+        let center_y = y as f32 + 0.5;
+        let dx = (self.left + self.extent - center_x)
+            .max(center_x - (self.right - self.extent))
+            .max(0.0);
+        let dy = (self.top + self.extent - center_y)
+            .max(center_y - (self.bottom - self.extent))
+            .max(0.0);
+        let outside = if dx > 0.0 && dy > 0.0 {
+            self.corner_distance(dx, dy)
+        } else {
+            let horizontal = (self.left - center_x).max(center_x - self.right);
+            let vertical = (self.top - center_y).max(center_y - self.bottom);
+            horizontal.max(vertical)
+        };
+        (0.5 - outside).clamp(0.0, 1.0)
+    }
+
+    /// 角里一点（离角心 `dx`、`dy`，都大于 0）到角的边界的有向距离，近似到像素。
+    fn corner_distance(&self, dx: f32, dy: f32) -> f32 {
+        let n = self.exponent;
+        if n == 2.0 {
+            return (dx * dx + dy * dy).sqrt() - self.extent;
+        }
+        let norm = (dx.powf(n) + dy.powf(n)).powf(1.0 / n);
+        // 范数的梯度长度：把「范数差」换算成像素距离，抗锯齿的过渡带才处处一样宽。
+        let gradient =
+            (dx.powf(2.0 * n - 2.0) + dy.powf(2.0 * n - 2.0)).sqrt() / norm.powf(n - 1.0);
+        (norm - self.extent) / gradient
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RoundedShape, CIRCLE_DIAGONAL_INSET};
+    use crate::Rect;
+
+    #[test]
+    fn capsules_keep_true_semicircles() {
+        let pill = RoundedShape::new(Rect::new(0, 0, 120, 40), 20.0, 0.0);
+        assert_eq!(pill.exponent, 2.0);
+        assert_eq!(pill.extent, 20.0);
+    }
+
+    #[test]
+    fn smooth_corner_dips_as_deep_as_a_circular_one() {
+        let card = RoundedShape::new(Rect::new(0, 0, 400, 300), 20.0, 0.0);
+        assert!(card.exponent > 2.0);
+        let dip = card.extent * (1.0 - 2f32.powf(-1.0 / card.exponent));
+        assert!((dip - 20.0 * CIRCLE_DIAGONAL_INSET).abs() < 1e-3, "{dip}");
+    }
+
+    #[test]
+    fn corner_meets_the_straight_edge_without_a_step() {
+        // 刚进入角区的那一列，覆盖率和直边上一样；沿着边往角走，覆盖率不会突然变。
+        let card = RoundedShape::new(Rect::new(0, 0, 400, 300), 24.0, 0.0);
+        let mut previous = card.coverage(0, 150);
+        for y in (0..150).rev() {
+            let coverage = card.coverage(0, y);
+            assert!(
+                previous - coverage < 0.35,
+                "y = {y}：{previous} → {coverage}"
+            );
+            previous = coverage;
+        }
+        assert_eq!(card.coverage(0, 0), 0.0);
+    }
+}

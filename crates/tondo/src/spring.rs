@@ -1,0 +1,205 @@
+/// 弹簧的软硬。控件不自己调参数，只从这几档里选，整个界面的动作才是一个手感。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpringParams {
+    /// 越大跟得越紧。
+    pub stiffness: f64,
+    /// 1 = 刚好不回弹；小于 1 会冲过头一点再回来。
+    pub damping_ratio: f64,
+    /// 离目标和速度都小于它（按值的单位）就算停下，直接落到目标上，不再要新帧。
+    pub rest: f64,
+}
+
+impl SpringParams {
+    /// 选中块、高亮块的移动：平滑到位，不冲过头（冲过头再弹回来显得活泼，不稳重），
+    /// 约 0.15 秒走到九成。
+    pub const MOTION: SpringParams = SpringParams {
+        stiffness: 600.0,
+        damping_ratio: 1.0,
+        rest: 0.25,
+    };
+    /// 滚动：不回弹，否则内容会抖。
+    pub const SCROLL: SpringParams = SpringParams {
+        stiffness: 300.0,
+        damping_ratio: 1.0,
+        rest: 0.25,
+    };
+    /// 透明度、颜色的淡入淡出，值在 0..=1。
+    pub const FADE: SpringParams = SpringParams {
+        stiffness: 260.0,
+        damping_ratio: 1.0,
+        rest: 0.002,
+    };
+}
+
+/// 一个跟着目标走的值。换目标时接着当前速度走，所以动画中途被打断也不会跳。
+#[derive(Clone, Copy, Debug)]
+pub struct Spring {
+    value: f64,
+    velocity: f64,
+    target: f64,
+    params: SpringParams,
+}
+
+/// 积分步长上限。帧间隔可能很长（高刷屏以外、刚从空闲醒来），一步跨太大弹簧会发散。
+const MAX_STEP: f64 = 1.0 / 240.0;
+/// 一帧最多推进这么久：窗口被挡住好几秒后回来，动画直接接着走，不追赶。
+const MAX_FRAME: f64 = 1.0 / 20.0;
+
+impl Spring {
+    pub fn new(value: f64, params: SpringParams) -> Self {
+        Self {
+            value,
+            velocity: 0.0,
+            target: value,
+            params,
+        }
+    }
+
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+
+    pub fn target(&self) -> f64 {
+        self.target
+    }
+
+    pub fn velocity(&self) -> f64 {
+        self.velocity
+    }
+
+    pub fn is_settled(&self) -> bool {
+        self.value == self.target && self.velocity == 0.0
+    }
+
+    pub fn set_target(&mut self, target: f64) {
+        self.target = target;
+    }
+
+    /// 换一档软硬，当前的值、速度、目标都不变：拖着走时跟得紧，松手后换回带弹性的那档落位。
+    pub fn retune(&mut self, params: SpringParams) {
+        self.params = params;
+    }
+
+    /// 给它加一个速度，像被推了一下：按下这种要马上有反应的动作，不必从静止慢慢加速起步。
+    pub fn push(&mut self, velocity: f64) {
+        self.velocity += velocity;
+    }
+
+    /// 直接落到某个值，不要动画（触控板拖着走、窗口尺寸变了）。
+    pub fn jump_to(&mut self, value: f64) {
+        self.value = value;
+        self.target = value;
+        self.velocity = 0.0;
+    }
+
+    pub fn step(&mut self, seconds: f64) {
+        if self.is_settled() {
+            return;
+        }
+        let damping = 2.0 * self.params.damping_ratio * self.params.stiffness.sqrt();
+        let mut remaining = seconds.clamp(0.0, MAX_FRAME);
+        while remaining > 0.0 {
+            let step = remaining.min(MAX_STEP);
+            let acceleration =
+                -self.params.stiffness * (self.value - self.target) - damping * self.velocity;
+            self.velocity += acceleration * step;
+            self.value += self.velocity * step;
+            remaining -= step;
+        }
+        let rest = self.params.rest;
+        if (self.value - self.target).abs() < rest && self.velocity.abs() < rest * 10.0 {
+            self.jump_to(self.target);
+        }
+    }
+}
+
+/// 松手后按惯性滑行，速度按指数衰减。
+#[derive(Clone, Copy, Debug)]
+pub struct Inertia {
+    velocity: f64,
+}
+
+impl Inertia {
+    /// 速度衰减到 1/e 的时间。
+    const TIME_CONSTANT: f64 = 0.33;
+    /// 每秒低于这么多单位就停。
+    const STOP_SPEED: f64 = 15.0;
+
+    pub fn new(velocity: f64) -> Option<Self> {
+        (velocity.abs() >= Self::STOP_SPEED).then_some(Self { velocity })
+    }
+
+    /// 推进 `seconds`，返回这段时间走过的距离；停下以后返回 `None`。
+    pub fn step(&mut self, seconds: f64) -> Option<f64> {
+        let seconds = seconds.clamp(0.0, MAX_FRAME);
+        let decay = (-seconds / Self::TIME_CONSTANT).exp();
+        // 指数衰减在这段时间里的精确积分。
+        let distance = self.velocity * Self::TIME_CONSTANT * (1.0 - decay);
+        self.velocity *= decay;
+        (self.velocity.abs() >= Self::STOP_SPEED).then_some(distance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Inertia, Spring, SpringParams};
+
+    fn run(spring: &mut Spring, seconds: f64) {
+        let frames = (seconds * 60.0) as usize;
+        for _ in 0..frames {
+            spring.step(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn spring_settles_exactly_on_target() {
+        let mut spring = Spring::new(0.0, SpringParams::MOTION);
+        spring.set_target(200.0);
+        run(&mut spring, 1.5);
+        assert!(spring.is_settled());
+        assert_eq!(spring.value(), 200.0);
+    }
+
+    #[test]
+    fn no_preset_overshoots() {
+        for params in [
+            SpringParams::MOTION,
+            SpringParams::SCROLL,
+            SpringParams::FADE,
+        ] {
+            let mut spring = Spring::new(0.0, params);
+            spring.set_target(100.0);
+            let mut peak: f64 = 0.0;
+            for _ in 0..120 {
+                spring.step(1.0 / 60.0);
+                peak = peak.max(spring.value());
+            }
+            assert!(peak <= 100.0, "{params:?} 冲过头到 {peak}");
+        }
+    }
+
+    #[test]
+    fn retargeting_keeps_velocity() {
+        let mut spring = Spring::new(0.0, SpringParams::MOTION);
+        spring.set_target(100.0);
+        run(&mut spring, 0.1);
+        let velocity = spring.velocity();
+        spring.set_target(-100.0);
+        assert_eq!(spring.velocity(), velocity, "换目标不应清掉速度");
+    }
+
+    #[test]
+    fn inertia_travels_a_bounded_distance_and_stops() {
+        let mut inertia = Inertia::new(3000.0).unwrap();
+        let mut travelled = 0.0;
+        let mut frames = 0;
+        while let Some(distance) = inertia.step(1.0 / 60.0) {
+            travelled += distance;
+            frames += 1;
+            assert!(frames < 600, "应该在几秒内停下");
+        }
+        // 总距离趋近 v·τ = 990。
+        assert!((900.0..1000.0).contains(&travelled), "{travelled}");
+        assert!(Inertia::new(5.0).is_none(), "太慢不滑");
+    }
+}

@@ -1,0 +1,122 @@
+//! 能点的一行（文件、设置项）：指针移上去浮出一层淡底，按下就做事。
+
+use std::rc::Rc;
+
+use tondo::{Painter, PointerButton, Spring, SpringParams};
+
+use crate::element::Element;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+};
+
+type Action<S> = Rc<dyn Fn(&mut S)>;
+
+pub struct Item<S: 'static> {
+    /// 新描述带来的内容，交给树以后就空了。
+    content: Option<Element<S>>,
+    content_frame: Frame,
+    on_press: Option<Action<S>>,
+    hover: Spring,
+    painted: u8,
+}
+
+/// 把 `content` 变成能点的一行。按下（不等松开）就调 `on_press`：选文件要跟手。
+pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
+    Item {
+        content: Some(content.into()),
+        content_frame: Frame::default(),
+        on_press: None,
+        hover: Spring::new(0.0, SpringParams::FADE),
+        painted: 0,
+    }
+}
+
+impl<S: 'static> Item<S> {
+    pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_press = Some(Rc::new(action));
+        self
+    }
+}
+
+impl<S: 'static> Widget<S> for Item<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Item<S> = newer(newer_widget);
+        self.content = incoming.content;
+        self.on_press = incoming.on_press;
+        Change::NONE
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let content = self.content.take().expect("每份新描述都带着内容");
+        self.content_frame = content.widget.frame();
+        Children::New(vec![content])
+    }
+
+    fn frame(&self) -> Frame {
+        self.content_frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let content = cx.children()[0];
+        // 撑满给的下限：列表给每行的是定死的尺寸，淡底要铺满整行。
+        let size = cx.measure(content, constraints);
+        let size = Extent::new(
+            size.width.max(constraints.min.width),
+            size.height.max(constraints.min.height),
+        );
+        cx.place(content, 0.0, 0.0);
+        size
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        if self.painted == 0 {
+            return;
+        }
+        let palette = &cx.theme.palette;
+        let inset = cx.px(1.0).round() as i32;
+        let mut rect = cx.bounds;
+        rect.y += inset;
+        rect.height -= 2 * inset;
+        let alpha = f32::from(self.painted) / 255.0;
+        painter.fill_rounded_rect(
+            rect,
+            cx.px(cx.theme.radius.row),
+            palette.state_layer(0.07 * alpha),
+        );
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let Some(action) = self.on_press.clone() else {
+            return Status::Ignored;
+        };
+        match *event {
+            Event::PointerPressed {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                cx.update(|app| action(app));
+                Status::Handled
+            }
+            Event::Hovered(inside) => {
+                self.hover.set_target(f64::from(u8::from(inside)));
+                Status::Ignored
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.hover.step(seconds);
+        let painted = (self.hover.value().clamp(0.0, 1.0) * 255.0).round() as u8;
+        let change = Change::paint_if(&self.painted, &painted);
+        self.painted = painted;
+        Animation {
+            change,
+            running: !self.hover.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+}
+
+crate::into_element!(generic Item);

@@ -1,0 +1,15 @@
+[package]
+name = "tondo"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# 许可证还没定（任务 12-11-tondo），定之前跟着工作区。
+license.workspace = true
+description = "Tondo 界面框架的核心：画布、只重画变化区域、文字、动画，不碰系统接口"
+
+[dependencies]
+cosmic-text = "0.15"
+tracing.workspace = true
+unicode-segmentation = "1.13"
+# 与排版库用的同一个版本：字体回退按它的文字系统类型划分。
+unicode-script = "0.5"

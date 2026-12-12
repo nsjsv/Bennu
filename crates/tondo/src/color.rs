@@ -1,0 +1,133 @@
+/// sRGB 颜色，非预乘透明度，分量 0..=1。画布内部存预乘值，只在落到像素时换算一次。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Color {
+    pub const TRANSPARENT: Color = Color::rgba(0.0, 0.0, 0.0, 0.0);
+
+    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// `0xRRGGBB`，不透明。
+    pub const fn hex(rgb: u32) -> Self {
+        Self::rgba(
+            ((rgb >> 16) & 0xff) as f32 / 255.0,
+            ((rgb >> 8) & 0xff) as f32 / 255.0,
+            (rgb & 0xff) as f32 / 255.0,
+            1.0,
+        )
+    }
+
+    /// 按 OKLCH 取色：`lightness` 0..=1，`chroma` 约 0..=0.37，`hue` 角度。这个空间里明度
+    /// 是按人眼感受均匀的，同一明度的不同色相看起来一样亮，配色按明度分档才对得齐。
+    /// 超出 sRGB 能显示的范围时保持明度和色相、降低彩度。
+    pub fn oklch(lightness: f32, chroma: f32, hue: f32) -> Self {
+        let in_gamut = |chroma: f32| {
+            let linear = oklab_to_linear_srgb(lightness, chroma, hue);
+            linear
+                .iter()
+                .all(|channel| (-1e-4..=1.0 + 1e-4).contains(channel))
+        };
+        let mut chroma = chroma.max(0.0);
+        if !in_gamut(chroma) {
+            let (mut low, mut high) = (0.0, chroma);
+            for _ in 0..16 {
+                let middle = (low + high) / 2.0;
+                if in_gamut(middle) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            chroma = low;
+        }
+        let [r, g, b] = oklab_to_linear_srgb(lightness, chroma, hue).map(linear_to_srgb);
+        Self::rgba(r, g, b, 1.0)
+    }
+
+    pub const fn with_alpha(self, a: f32) -> Self {
+        Self::rgba(self.r, self.g, self.b, a)
+    }
+
+    /// 按 `t` 从 `self` 过渡到 `other`（0 = self，1 = other）。
+    pub fn mix(self, other: Color, t: f32) -> Color {
+        let t = t.clamp(0.0, 1.0);
+        Color::rgba(
+            self.r + (other.r - self.r) * t,
+            self.g + (other.g - self.g) * t,
+            self.b + (other.b - self.b) * t,
+            self.a + (other.a - self.a) * t,
+        )
+    }
+
+    /// 把 `overlay` 按它自己的透明度盖在不透明的 `self` 上，得到不透明色。
+    pub fn over(self, overlay: Color) -> Color {
+        self.mix(overlay.with_alpha(1.0), overlay.a)
+    }
+
+    /// 预乘后的 8 位 RGBA，透明度再乘上 `coverage`（抗锯齿覆盖率）。
+    pub(crate) fn premultiplied(self, coverage: f32) -> [u8; 4] {
+        let alpha = (self.a * coverage).clamp(0.0, 1.0);
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * alpha * 255.0 + 0.5) as u8;
+        [
+            channel(self.r),
+            channel(self.g),
+            channel(self.b),
+            (alpha * 255.0 + 0.5) as u8,
+        ]
+    }
+}
+
+fn oklab_to_linear_srgb(lightness: f32, chroma: f32, hue: f32) -> [f32; 3] {
+    let (sin, cos) = hue.to_radians().sin_cos();
+    let (a, b) = (chroma * cos, chroma * sin);
+    let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    [
+        4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
+        -1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s,
+        -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
+    ]
+}
+
+fn linear_to_srgb(channel: f32) -> f32 {
+    let channel = channel.clamp(0.0, 1.0);
+    if channel <= 0.003_130_8 {
+        channel * 12.92
+    } else {
+        1.055 * channel.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Color;
+
+    #[test]
+    fn oklch_greys_and_white_land_on_the_right_srgb_values() {
+        let white = Color::oklch(1.0, 0.0, 0.0);
+        assert!(
+            (white.r - 1.0).abs() < 1e-3
+                && (white.g - 1.0).abs() < 1e-3
+                && (white.b - 1.0).abs() < 1e-3
+        );
+        let grey = Color::oklch(0.5, 0.0, 0.0);
+        assert!((grey.r - grey.g).abs() < 1e-3 && (grey.g - grey.b).abs() < 1e-3);
+    }
+
+    #[test]
+    fn out_of_gamut_chroma_is_reduced_not_clipped_per_channel() {
+        let vivid = Color::oklch(0.6, 0.5, 260.0);
+        for channel in [vivid.r, vivid.g, vivid.b] {
+            assert!((0.0..=1.0).contains(&channel));
+        }
+        assert!(vivid.b > vivid.r, "色相还应是蓝的");
+    }
+}

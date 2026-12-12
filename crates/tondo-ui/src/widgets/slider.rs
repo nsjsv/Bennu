@@ -1,0 +1,295 @@
+//! 滑块和进度条。
+
+use std::ops::RangeInclusive;
+use std::rc::Rc;
+
+use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
+
+use super::press::{quantize, Pressable, SLIDE};
+use crate::units::{fill, Constraints, Extent, Frame, Length};
+use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+
+/// 圆钮半径（逻辑像素）。轨道两头各让出一个半径，圆钮到头时不出界。
+const KNOB_RADIUS: f32 = 9.0;
+/// 悬停、按下时圆钮外面那圈光晕的半径。
+const HALO_RADIUS: f32 = 16.0;
+const SLIDER_HEIGHT: f32 = 24.0;
+const PROGRESS_HEIGHT: f32 = 6.0;
+
+type ChangeAction<S> = Rc<dyn Fn(&mut S, f64)>;
+
+pub struct Slider<S: 'static> {
+    range: RangeInclusive<f64>,
+    value: f64,
+    action: Option<ChangeAction<S>>,
+    frame: Frame,
+    pressable: Pressable,
+    /// 圆钮在轨道上的位置，0..=1。
+    position: Spring,
+    painted_position: i32,
+    dragging: bool,
+}
+
+/// 在 `range` 里拖着选一个值。默认横向占满。
+pub fn slider<S: 'static>(range: RangeInclusive<f64>, value: f64) -> Slider<S> {
+    let position = fraction(&range, value);
+    Slider {
+        range,
+        value,
+        action: None,
+        frame: Frame {
+            width: fill(),
+            height: Length::Hug,
+        },
+        pressable: Pressable::new(),
+        position: Spring::new(position, SLIDE),
+        painted_position: quantize(position),
+        dragging: false,
+    }
+}
+
+/// `value` 在 `range` 里走到了几成。
+fn fraction(range: &RangeInclusive<f64>, value: f64) -> f64 {
+    let span = range.end() - range.start();
+    if span > 0.0 {
+        ((value - range.start()) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+impl<S: 'static> Slider<S> {
+    /// 值变了做什么（拖动时一路调）。
+    pub fn on_change(mut self, action: impl Fn(&mut S, f64) + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+        self
+    }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.frame.width = width.into();
+        self
+    }
+
+    /// 轨道（物理像素）：两头各让出圆钮半径。
+    fn track(&self, bounds: Rect, scale: f32) -> Rect {
+        let knob = (KNOB_RADIUS * scale).round() as i32;
+        let half = (2.0 * scale).round() as i32;
+        let center = bounds.y + bounds.height / 2;
+        Rect::from_edges(
+            bounds.x + knob,
+            center - half,
+            bounds.right() - knob,
+            center + half,
+        )
+    }
+
+    /// 指针在 `x` 时对应的位置（0..=1）。
+    fn position_at(&self, x: f64, bounds: Rect, scale: f32) -> f64 {
+        let track = self.track(bounds, scale);
+        ((x - f64::from(track.x)) / f64::from(track.width.max(1))).clamp(0.0, 1.0)
+    }
+
+    fn value_at(&self, position: f64) -> f64 {
+        self.range.start() + (self.range.end() - self.range.start()) * position
+    }
+}
+
+impl<S: 'static> Widget<S> for Slider<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Slider<S> = newer(newer_widget);
+        let mut change = Change::layout_if(&self.frame, &incoming.frame);
+        // 拖动时圆钮跟着指针，应用改回来的值和指针一致，不用再滑。
+        let target = fraction(&incoming.range, incoming.value);
+        if !self.dragging && self.position.target() != target {
+            self.position.set_target(target);
+            change |= Change::ANIMATE;
+        }
+        if self.action.is_some() != incoming.action.is_some() {
+            change |= Change::PAINT;
+        }
+        self.range = incoming.range;
+        self.value = incoming.value;
+        self.action = incoming.action;
+        self.frame = incoming.frame;
+        change
+    }
+
+    fn frame(&self) -> Frame {
+        self.frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let content = Extent::new(cx.px(160.0), cx.px(SLIDER_HEIGHT));
+        constraints.fit(self.frame, content, cx.scale())
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let palette = &cx.theme.palette;
+        let track = self.track(cx.bounds, cx.scale);
+        let radius = track.height as f32 / 2.0;
+        painter.fill_rounded_rect(track, radius, palette.high);
+        let t = (self.painted_position as f32 / 4096.0).clamp(0.0, 1.0);
+        let knob_x = track.x as f32 + track.width as f32 * t;
+        let filled = Rect::from_edges(track.x, track.y, knob_x.round() as i32, track.bottom());
+        painter.fill_rounded_rect(filled, radius, palette.accent);
+        let center = (knob_x, track.y as f32 + track.height as f32 / 2.0);
+        let press = self.pressable.press_amount();
+        let halo = self.pressable.hover_amount().max(press);
+        if halo > 0.0 {
+            painter.fill_circle(
+                center,
+                cx.px(HALO_RADIUS).round(),
+                palette.accent.with_alpha(0.16 * halo),
+            );
+        }
+        painter.fill_circle(center, cx.px(KNOB_RADIUS).round(), palette.accent);
+        painter.fill_circle(center, cx.px(3.5) * (1.0 - press * 0.4), palette.on_accent);
+    }
+
+    /// 圆钮到两头时光晕超出左右边的量；上下超出的比这少（控件比圆钮高）。
+    fn reach(&self) -> f32 {
+        HALO_RADIUS - KNOB_RADIUS
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let Some(action) = self.action.clone() else {
+            return Status::Ignored;
+        };
+        let report = |slider: &mut Self, cx: &mut EventCx<'_, S>, position: f64| {
+            let value = slider.value_at(position);
+            if value != slider.value {
+                cx.update(|app| action(app, value));
+            }
+        };
+        match *event {
+            Event::PointerPressed {
+                x,
+                button: PointerButton::Primary,
+                ..
+            } => {
+                // 点在别处：圆钮滑过去；之后拖动紧跟指针。
+                let position = self.position_at(x, cx.bounds(), cx.scale());
+                self.dragging = true;
+                self.pressable.press();
+                self.position.set_target(position);
+                report(self, cx, position);
+                cx.capture_pointer();
+                Status::Handled
+            }
+            Event::PointerMoved { x, .. } if self.dragging => {
+                let position = self.position_at(x, cx.bounds(), cx.scale());
+                self.position.jump_to(position);
+                report(self, cx, position);
+                Status::Handled
+            }
+            Event::PointerReleased {
+                button: PointerButton::Primary,
+                ..
+            } if self.dragging => {
+                self.dragging = false;
+                self.pressable.release();
+                Status::Handled
+            }
+            Event::Hovered(inside) => {
+                self.pressable.hover(inside);
+                Status::Ignored
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let pressed = self.pressable.animate(seconds);
+        self.position.step(seconds);
+        let position = quantize(self.position.value());
+        let change = pressed.change | Change::paint_if(&self.painted_position, &position);
+        self.painted_position = position;
+        Animation {
+            change,
+            running: pressed.running || !self.position.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+}
+
+crate::into_element!(generic Slider);
+
+/// 进度条：值变了平滑走过去。
+pub struct Progress {
+    fraction: f64,
+    frame: Frame,
+    shown: Spring,
+    painted: i32,
+}
+
+/// `fraction` 是 0..=1 的进度。默认横向占满。
+pub fn progress(fraction: f64) -> Progress {
+    let fraction = fraction.clamp(0.0, 1.0);
+    Progress {
+        fraction,
+        frame: Frame {
+            width: fill(),
+            height: Length::Hug,
+        },
+        shown: Spring::new(fraction, SpringParams::FADE),
+        painted: quantize(fraction),
+    }
+}
+
+impl Progress {
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.frame.width = width.into();
+        self
+    }
+}
+
+impl<S: 'static> Widget<S> for Progress {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Progress = newer(newer_widget);
+        let mut change = Change::layout_if(&self.frame, &incoming.frame);
+        if self.fraction != incoming.fraction {
+            self.shown.set_target(incoming.fraction);
+            change |= Change::ANIMATE;
+        }
+        self.fraction = incoming.fraction;
+        self.frame = incoming.frame;
+        change
+    }
+
+    fn frame(&self) -> Frame {
+        self.frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let content = Extent::new(cx.px(160.0), cx.px(PROGRESS_HEIGHT));
+        constraints.fit(self.frame, content, cx.scale())
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let palette = &cx.theme.palette;
+        let track = cx.bounds;
+        let radius = track.height as f32 / 2.0;
+        painter.fill_rounded_rect(track, radius, palette.high);
+        let width =
+            (track.width as f32 * (self.painted as f32 / 4096.0).clamp(0.0, 1.0)).round() as i32;
+        if width > 0 {
+            // 刚开始那一点也画成完整的胶囊，不画成被切掉一半的圆。
+            let filled = Rect::new(track.x, track.y, width.max(track.height), track.height);
+            painter.fill_rounded_rect(filled, radius, palette.accent);
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.shown.step(seconds);
+        let shown = quantize(self.shown.value());
+        let change = Change::paint_if(&self.painted, &shown);
+        self.painted = shown;
+        Animation {
+            change,
+            running: !self.shown.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+}
+
+crate::into_element!(Progress);

@@ -1,0 +1,291 @@
+//! 开关、勾选、单选、标签、分段、滑块、进度：点、拖以后应用状态对，动画停得下来，每一帧都和整窗
+//! 重画一样（见 [`super::harness`]）。
+
+use tondo::{Application, Color, InputEvent, PointerButton};
+
+use super::harness::Harness;
+use crate::{
+    checkbox, chip, column, progress, radio, row, segmented, slider, switch, App, Element,
+};
+
+#[derive(Default)]
+struct Prefs {
+    hidden: bool,
+    images: bool,
+    sort: usize,
+    work: bool,
+    view: usize,
+    size: f64,
+    copied: f64,
+}
+
+impl App for Prefs {
+    fn view(&self) -> Element<Self> {
+        column![
+            switch("显示隐藏文件", self.hidden).on_toggle(|app: &mut Prefs, on| app.hidden = on),
+            checkbox("图片", self.images).on_toggle(|app: &mut Prefs, on| app.images = on),
+            row![
+                radio("名称", self.sort == 0).on_select(|app: &mut Prefs| app.sort = 0),
+                radio("大小", self.sort == 1).on_select(|app: &mut Prefs| app.sort = 1),
+            ]
+            .gap(16.0),
+            chip("工作", self.work)
+                .hue(255.0)
+                .on_toggle(|app: &mut Prefs, on| app.work = on),
+            segmented(["列表", "图标", "分栏"], self.view)
+                .on_select(|app: &mut Prefs, index| app.view = index),
+            slider(32.0..=256.0, self.size).on_change(|app: &mut Prefs, value| app.size = value),
+            progress(self.copied),
+        ]
+        .gap(8.0)
+        .padding(16)
+        .into()
+    }
+}
+
+const WIDTH: u32 = 420;
+const HEIGHT: u32 = 420;
+
+fn press_drag_release(harness: &mut Harness<Prefs>, from: (f64, f64), to: (f64, f64)) {
+    harness.send(InputEvent::PointerMoved {
+        x: from.0,
+        y: from.1,
+    });
+    harness.send(InputEvent::PointerPressed {
+        x: from.0,
+        y: from.1,
+        button: PointerButton::Primary,
+    });
+    harness.frames(3);
+    for step in 1..=8 {
+        let t = f64::from(step) / 8.0;
+        let (x, y) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        harness.send(InputEvent::PointerMoved { x, y });
+        harness.frame();
+    }
+    harness.send(InputEvent::PointerReleased {
+        x: to.0,
+        y: to.1,
+        button: PointerButton::Primary,
+    });
+}
+
+/// 某个控件的中心（按从上往下第几个找）。
+fn center_of(harness: &Harness<Prefs>, index: usize) -> (f64, f64) {
+    let tree = &harness.runtime.tree;
+    let root = tree.hit(1.0, 1.0)[0];
+    let bounds = tree.bounds(tree.children(root)[index]);
+    (
+        f64::from(bounds.x) + f64::from(bounds.width) / 2.0,
+        f64::from(bounds.y) + f64::from(bounds.height) / 2.0,
+    )
+}
+
+/// 不透明颜色落到画布上的样子。
+fn opaque(color: Color) -> [u8; 4] {
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    [byte(color.r), byte(color.g), byte(color.b), 255]
+}
+
+/// 开关轨道上圆钮不在的那一头的颜色：开着看左头，关着看右头。
+fn switch_track(harness: &Harness<Prefs>, on: bool) -> [u8; 4] {
+    let tree = &harness.runtime.tree;
+    let root = tree.hit(1.0, 1.0)[0];
+    let bounds = tree.bounds(tree.children(root)[0]);
+    let x = if on {
+        bounds.right() - 44 + 6
+    } else {
+        bounds.right() - 6
+    };
+    harness.pixel(x, bounds.y + bounds.height / 2)
+}
+
+#[test]
+fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
+    let mut harness = Harness::new(
+        Prefs {
+            size: 96.0,
+            ..Prefs::default()
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    for index in [0, 1, 3] {
+        let (x, y) = center_of(&harness, index);
+        harness.click(x, y);
+        harness.settle();
+    }
+    let app = harness.runtime.app();
+    assert!(app.hidden && app.images && app.work);
+    let palette = harness.runtime.shared.theme.palette;
+    assert_eq!(
+        switch_track(&harness, true),
+        opaque(palette.accent),
+        "开了以后轨道是强调色"
+    );
+    // 第二个单选在那一行的右半边。
+    let (x, y) = center_of(&harness, 2);
+    harness.click(x + 40.0, y);
+    harness.settle();
+    assert_eq!(harness.runtime.app().sort, 1);
+    // 再点开关关掉：圆钮滑回去，最后停住不再要帧。
+    let (x, y) = center_of(&harness, 0);
+    harness.click(x, y);
+    harness.settle();
+    assert!(!harness.runtime.app().hidden);
+    assert!(!harness.runtime.wants_frame());
+    assert_eq!(
+        switch_track(&harness, false),
+        opaque(palette.high),
+        "关了以后轨道回到底色"
+    );
+}
+
+#[test]
+fn controls_follow_state_changed_elsewhere() {
+    let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness.runtime.app.hidden = true;
+    harness.runtime.view_stale = true;
+    harness.settle();
+    let palette = harness.runtime.shared.theme.palette;
+    assert_eq!(
+        switch_track(&harness, true),
+        opaque(palette.accent),
+        "别处改了状态，开关也要滑过去"
+    );
+}
+
+#[test]
+fn dragging_the_segment_knob_selects_where_it_is_released() {
+    let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let (x, y) = center_of(&harness, 4);
+    let tree = &harness.runtime.tree;
+    let root = tree.hit(1.0, 1.0)[0];
+    let bounds = tree.bounds(tree.children(root)[4]);
+    let segment = f64::from(bounds.width) / 3.0;
+    let first = f64::from(bounds.x) + segment / 2.0;
+    press_drag_release(&mut harness, (first, y), (first + 2.0 * segment, y));
+    harness.settle();
+    assert_eq!(harness.runtime.app().view, 2);
+    // 拖到一半松手：按离得最近的那段选。
+    press_drag_release(
+        &mut harness,
+        (first + 2.0 * segment, y),
+        (x - segment * 0.3, y),
+    );
+    harness.settle();
+    assert_eq!(harness.runtime.app().view, 1);
+}
+
+#[test]
+fn dragging_the_slider_reports_values_along_the_way() {
+    let mut harness = Harness::new(
+        Prefs {
+            size: 96.0,
+            ..Prefs::default()
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    let (_, y) = center_of(&harness, 5);
+    press_drag_release(&mut harness, (40.0, y), (f64::from(WIDTH), y));
+    harness.settle();
+    assert_eq!(harness.runtime.app().size, 256.0);
+    press_drag_release(&mut harness, (f64::from(WIDTH) - 30.0, y), (0.0, y));
+    harness.settle();
+    assert_eq!(harness.runtime.app().size, 32.0);
+}
+
+#[test]
+fn progress_glides_to_new_values_and_stops() {
+    let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness.runtime.app.copied = 0.6;
+    harness.runtime.view_stale = true;
+    assert!(harness.runtime.wants_frame());
+    harness.settle();
+    assert!(!harness.runtime.wants_frame());
+}
+
+#[derive(Default)]
+struct Rename {
+    name: String,
+    submitted: bool,
+}
+
+impl App for Rename {
+    fn view(&self) -> Element<Self> {
+        column![crate::text_input(self.name.as_str())
+            .placeholder("新建文件夹")
+            .invalid(self.name.contains('/'))
+            // 不收空格：显示的永远是应用里的值，打了空格也不出现。
+            .on_change(|app: &mut Rename, text| {
+                if !text.contains(' ') {
+                    app.name = text;
+                }
+            })
+            .on_submit(|app: &mut Rename| app.submitted = true)]
+        .padding(16)
+        .into()
+    }
+}
+
+fn typed(text: &str) -> InputEvent {
+    InputEvent::Key(tondo::KeyInput {
+        key: tondo::Key::Other,
+        text: Some(text.into()),
+        modifiers: tondo::Modifiers::default(),
+    })
+}
+
+fn key(key: tondo::Key) -> InputEvent {
+    InputEvent::Key(tondo::KeyInput {
+        key,
+        text: None,
+        modifiers: tondo::Modifiers::default(),
+    })
+}
+
+#[test]
+fn typing_and_the_input_method_edit_the_app_value() {
+    let mut harness = Harness::new(Rename::default(), WIDTH, 120);
+    harness.settle();
+    assert!(harness.runtime.text_cursor().is_none(), "没焦点不报光标");
+    harness.click(100.0, 36.0);
+    harness.settle();
+    for text in ["a", "b", " ", "c"] {
+        harness.send(typed(text));
+        harness.frame();
+    }
+    assert_eq!(harness.runtime.app().name, "abc");
+    harness.send(InputEvent::Ime(tondo::ImeInput::Preedit(Some(
+        tondo::Preedit {
+            text: "wen".into(),
+            cursor: None,
+        },
+    ))));
+    harness.frame();
+    assert_eq!(harness.runtime.app().name, "abc", "正在拼的字不算值");
+    harness.send(InputEvent::Ime(tondo::ImeInput::Preedit(None)));
+    harness.send(InputEvent::Ime(tondo::ImeInput::Commit("文件".into())));
+    harness.frame();
+    assert_eq!(harness.runtime.app().name, "abc文件");
+    let caret = harness.runtime.text_cursor().expect("有焦点报光标");
+    assert!(caret.x > 40 && caret.height > 10, "{caret:?}");
+    harness.send(key(tondo::Key::Backspace));
+    harness.send(key(tondo::Key::Home));
+    harness.send(typed("/"));
+    harness.send(key(tondo::Key::Enter));
+    harness.settle();
+    assert_eq!(harness.runtime.app().name, "/abc文");
+    assert!(harness.runtime.app().submitted);
+    // 点在最左边：光标放到开头。
+    harness.click(31.0, 36.0);
+    harness.send(typed("x"));
+    harness.settle();
+    assert_eq!(harness.runtime.app().name, "x/abc文");
+}

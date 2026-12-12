@@ -674,6 +674,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "tondo",
  "tracing",
  "unicode-script",
  "url",

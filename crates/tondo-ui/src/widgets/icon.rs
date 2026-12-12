@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use tondo::{Color, Painter, PointerButton, Rect};
 
-use super::press::Pressable;
+use super::press::{Pressable, PRESS_REACH};
 use crate::theme::Tone;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
@@ -26,6 +26,7 @@ pub enum Icon {
     Plus,
     Close,
     ChevronDown,
+    ChevronRight,
     More,
     Search,
     Check,
@@ -88,8 +89,15 @@ impl Pen<'_, '_> {
     }
 }
 
-/// 在 `frame` 里画一个图标（按短边缩放）。
+/// 在 `frame` 里画一个图标（按短边缩放）。同一种图标、同样大小只算一次线条，之后只换颜色。
 pub(crate) fn draw_icon(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
+    let key = (icon as u64) << 40 | (frame.width as u64) << 20 | frame.height as u64;
+    painter.draw_cached(key, frame, color, |scratch, local| {
+        draw_strokes(scratch, icon, local, Color::hex(0xffffff))
+    });
+}
+
+fn draw_strokes(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
     let unit = frame.width.min(frame.height) as f32 / 24.0;
     let mut pen = Pen {
         painter,
@@ -177,6 +185,7 @@ pub(crate) fn draw_icon(painter: &mut Painter, icon: Icon, frame: Rect, color: C
             pen.line(&[(17.5, 6.5), (6.5, 17.5)]);
         }
         Icon::ChevronDown => pen.line(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)]),
+        Icon::ChevronRight => pen.line(&[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
         Icon::More => {
             for x in [6.0, 12.0, 18.0] {
                 pen.dot((x, 12.0), 1.7);
@@ -303,6 +312,10 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         change
     }
 
+    fn reach(&self) -> f32 {
+        PRESS_REACH
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let side = cx.theme().control_height * cx.scale();
         constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
@@ -319,7 +332,8 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             false => palette.state_layer(0.08 * hover + 0.08 * self.pressable.press_amount()),
         };
         if layer.a > 0.0 {
-            painter.fill_rounded_rect_scaled(bounds, radius, self.pressable.scale(), layer);
+            let scale = self.pressable.scale(bounds, cx.scale);
+            painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), layer);
         }
         let side = cx.px(20.0).round() as i32;
         let frame = Rect::new(

@@ -1,13 +1,14 @@
 //! 滚动区和列表共用的滚动：滚轮平滑滚、触控板跟手加松手惯性、拖滚动条，以及滚动条滑块。
+//! 一个方向一份，横竖都能滚的（详细列表）各一份。
 
 use std::time::Instant;
 
-use tondo::{Inertia, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams};
+use tondo::{Axis, Inertia, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams};
 
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
-/// 右边留给滚动条的一条有多宽（逻辑像素）。内容不伸进去，滑块不盖字。
+/// 留给滚动条的一条有多宽（逻辑像素，竖着滚的在右边，横着滚的在下边）。内容不伸进去，滑块不盖字。
 pub(crate) const GUTTER: f32 = 14.0;
 /// 滑槽上下各缩进多少，滑块不贴着滚动区的边。
 const TRACK_INSET: f32 = 4.0;
@@ -18,8 +19,9 @@ const THUMB_MIN_LENGTH: f32 = 36.0;
 /// 触控板两次滑动隔得比这久，就不算同一次滑动，速度从头算。
 const VELOCITY_RESET_SECONDS: f64 = 0.1;
 
-/// 滚动的状态。偏移按逻辑像素记：缩放变了，看到的还是同一块内容。
+/// 一个方向上滚动的状态。偏移按逻辑像素记：缩放变了，看到的还是同一块内容。
 pub(crate) struct Scroller {
+    axis: Axis,
     offset: Spring,
     inertia: Option<Inertia>,
     touch_velocity: f64,
@@ -31,13 +33,16 @@ pub(crate) struct Scroller {
     content: f64,
     viewport: f64,
     scale: f32,
+    /// 上次排版给滚动条的那一条（物理像素，相对控件左上角）。
+    gutter: Rect,
     /// 上次排版用的偏移（物理像素，取整）和滑块的样子：动画只在它们变了时才要重排。
     placed: (i64, u8),
 }
 
 impl Scroller {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(axis: Axis) -> Self {
         Self {
+            axis,
             offset: Spring::new(0.0, SpringParams::SCROLL),
             inertia: None,
             touch_velocity: 0.0,
@@ -47,6 +52,7 @@ impl Scroller {
             content: 0.0,
             viewport: 0.0,
             scale: 1.0,
+            gutter: Rect::default(),
             placed: (0, 0),
         }
     }
@@ -80,45 +86,66 @@ impl Scroller {
         self.placed.0
     }
 
+    /// 沿着滚的方向，`rect` 从哪儿起、多长。
+    fn span(&self, rect: Rect) -> (i32, i32) {
+        match self.axis {
+            Axis::Vertical => (rect.y, rect.height),
+            Axis::Horizontal => (rect.x, rect.width),
+        }
+    }
+
+    fn along(&self, x: f64, y: f64) -> f64 {
+        match self.axis {
+            Axis::Vertical => y,
+            Axis::Horizontal => x,
+        }
+    }
+
     /// 滑块在控件里的位置（物理像素，相对控件左上角）；内容放得下就没有滑块。
-    fn thumb(&self, size: Extent) -> Option<Rect> {
+    fn thumb(&self) -> Option<Rect> {
         let max = self.max_offset();
-        if max <= 0.0 {
+        if max <= 0.0 || self.gutter.is_empty() {
             return None;
         }
         let px = |logical: f32| (logical * self.scale).round() as i32;
-        let gutter = px(GUTTER);
-        let (width, height) = (size.width.round() as i32, size.height.round() as i32);
-        let track = Rect::from_edges(
-            width - gutter,
-            px(TRACK_INSET),
-            width,
-            height - px(TRACK_INSET),
-        );
+        // 滑槽沿着滚的方向两头各缩进一点，滑块横过来在这一条正中。
+        let (start, length) = self.span(self.gutter);
+        let track = (start + px(TRACK_INSET), length - 2 * px(TRACK_INSET));
         let share = self.viewport / self.content;
-        let length = ((f64::from(track.height) * share).round() as i32)
+        let thumb_length = ((f64::from(track.1) * share).round() as i32)
             .max(px(THUMB_MIN_LENGTH))
-            .min(track.height);
+            .min(track.1);
         let progress = (self.placed.0 as f64 / (max * f64::from(self.scale))).clamp(0.0, 1.0);
-        let y = track.y + (f64::from(track.height - length) * progress).round() as i32;
+        let at = track.0 + (f64::from(track.1 - thumb_length) * progress).round() as i32;
         let thickness = px(THUMB_WIDTH)
             + (THUMB_GROWTH * self.scale * f32::from(self.placed.1) / 255.0).round() as i32;
-        Some(Rect::new(
-            track.x + (track.width - thickness) / 2,
-            y,
-            thickness,
-            length,
-        ))
+        let gutter = self.gutter;
+        Some(match self.axis {
+            Axis::Vertical => Rect::new(
+                gutter.x + (gutter.width - thickness) / 2,
+                at,
+                thickness,
+                thumb_length,
+            ),
+            Axis::Horizontal => Rect::new(
+                at,
+                gutter.y + (gutter.height - thickness) / 2,
+                thumb_length,
+                thickness,
+            ),
+        })
     }
 
-    /// 排版时调：把滑块（`thumb`，最后一个子控件）的样子更新好、摆到位。
+    /// 排版时调：滚动条放在 `gutter` 这一条里（物理像素，相对控件左上角），把滑块（`thumb`）的
+    /// 样子更新好、摆到位。
     pub(crate) fn place_thumb<S: 'static>(
-        &self,
+        &mut self,
         cx: &mut LayoutCx<'_, S>,
         thumb: crate::tree::NodeId,
-        size: Extent,
+        gutter: Rect,
     ) {
-        let rect = self.thumb(size).unwrap_or_default();
+        self.gutter = gutter;
+        let rect = self.thumb().unwrap_or_default();
         cx.update_child(
             thumb,
             Thumb {
@@ -139,6 +166,23 @@ impl Scroller {
             hover: self.placed.1,
         }
         .into()
+    }
+
+    /// 拉框拉到边上时自动滚：直接挪 `distance`（逻辑像素），夹在内容范围里。
+    pub(crate) fn shift(&mut self, distance: f64) {
+        self.inertia = None;
+        let next = (self.offset.value() + distance).clamp(0.0, self.max_offset());
+        self.offset.jump_to(next);
+    }
+
+    /// 看得见的长度（逻辑像素，上次排版量的）：翻页翻这么多。
+    pub(crate) fn viewport(&self) -> f64 {
+        self.viewport
+    }
+
+    /// 现在内容往上挪了多少（物理像素，取整）：和下次排版摆子控件用的一样。
+    pub(crate) fn pixel_offset(&self) -> i64 {
+        self.look().0
     }
 
     /// 让内容里 `top..bottom`（逻辑像素）露出来：离得近滑过去，隔了两屏以上直接跳（一路滑过去
@@ -166,17 +210,12 @@ impl Scroller {
         far
     }
 
-    /// 处理滚轮、触控板、拖滚动条。`step` 是滚轮一格滚多远（逻辑像素）。
+    /// 处理这个方向的滚轮、触控板，拖滚动条。`step` 是滚轮一格滚多远（逻辑像素）。
     pub(crate) fn event<S>(&mut self, event: &Event, cx: &mut EventCx<'_, S>, step: f64) -> Status {
         let bounds = cx.bounds();
-        let gutter = Rect::from_edges(
-            bounds.right() - (GUTTER * self.scale).round() as i32,
-            bounds.y,
-            bounds.right(),
-            bounds.bottom(),
-        );
+        let gutter = self.gutter.translate(bounds.x, bounds.y);
         let status = match *event {
-            Event::Scroll { delta, .. } if self.max_offset() > 0.0 => {
+            Event::Scroll { axis, delta, .. } if axis == self.axis && self.max_offset() > 0.0 => {
                 self.scroll(delta, step, cx.now());
                 Status::Handled
             }
@@ -185,23 +224,24 @@ impl Scroller {
                 y,
                 button: PointerButton::Primary,
             } if gutter.contains(x, y) && self.max_offset() > 0.0 => {
-                let size = Extent::new(bounds.width as f32, bounds.height as f32);
                 let thumb = self
-                    .thumb(size)
+                    .thumb()
                     .expect("内容放不下就有滑块")
                     .translate(bounds.x, bounds.y);
-                let inside = (f64::from(thumb.y)..f64::from(thumb.bottom())).contains(&y);
+                let (start, length) = self.span(thumb);
+                let at = self.along(x, y);
+                let inside = (f64::from(start)..f64::from(start + length)).contains(&at);
                 self.grab = Some(if inside {
-                    y - f64::from(thumb.y)
+                    at - f64::from(start)
                 } else {
-                    f64::from(thumb.height) / 2.0
+                    f64::from(length) / 2.0
                 });
-                self.drag(y, bounds);
+                self.drag(at, bounds);
                 cx.capture_pointer();
                 Status::Handled
             }
-            Event::PointerMoved { y, .. } if self.grab.is_some() => {
-                self.drag(y, bounds);
+            Event::PointerMoved { x, y } if self.grab.is_some() => {
+                self.drag(self.along(x, y), bounds);
                 Status::Handled
             }
             Event::PointerMoved { x, y } => {
@@ -259,18 +299,18 @@ impl Scroller {
         }
     }
 
-    /// 拖滑块：指针在滑槽里的位置换成偏移。
-    fn drag(&mut self, y: f64, bounds: Rect) {
+    /// 拖滑块：指针在滑槽里的位置（沿着滚的方向，窗口坐标）换成偏移。
+    fn drag(&mut self, at: f64, bounds: Rect) {
         let Some(grab) = self.grab else {
             return;
         };
-        let size = Extent::new(bounds.width as f32, bounds.height as f32);
-        let Some(thumb) = self.thumb(size) else {
+        let Some(thumb) = self.thumb() else {
             return;
         };
+        let (start, length) = self.span(self.gutter.translate(bounds.x, bounds.y));
         let inset = f64::from((TRACK_INSET * self.scale).round());
-        let travel = (f64::from(bounds.height) - 2.0 * inset - f64::from(thumb.height)).max(1.0);
-        let progress = ((y - grab - f64::from(bounds.y) - inset) / travel).clamp(0.0, 1.0);
+        let travel = (f64::from(length) - 2.0 * inset - f64::from(self.span(thumb).1)).max(1.0);
+        let progress = ((at - grab - f64::from(start) - inset) / travel).clamp(0.0, 1.0);
         self.inertia = None;
         self.offset.jump_to(progress * self.max_offset());
     }

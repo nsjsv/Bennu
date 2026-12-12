@@ -144,6 +144,13 @@ impl Constraints {
         )
     }
 
+    /// 子控件能用的空间：自己的长度定死了（固定）的方向按自己的大小，按内容、占满的方向照旧按上限；
+    /// 下限不往下传。只按上限给的话，固定宽的一列里占满的子控件会按父控件的宽撑出这一列。
+    pub fn inside(&self, frame: Frame, scale: f32) -> Constraints {
+        let most = self.fit(frame, self.max, scale);
+        Constraints::new(most.width, most.height)
+    }
+
     /// 四边各缩进一些，给子控件用；下限不往下传，子控件多小都行。
     pub fn shrink(&self, horizontal: f32, vertical: f32) -> Constraints {
         Constraints::new(
@@ -153,12 +160,7 @@ impl Constraints {
     }
 }
 
-/// 横还是竖。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Axis {
-    Horizontal,
-    Vertical,
-}
+pub use tondo::Axis;
 
 /// 在交叉方向（横排里的上下、竖排里的左右）上怎么对齐。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

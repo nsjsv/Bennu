@@ -9,6 +9,10 @@ description = "Tondo 界面框架的核心：画布、只重画变化区域、�
 
 [dependencies]
 cosmic-text = "0.15"
+# 图片缩放：按面积卷积缩小（不糊、不闪），带 SIMD；只编 RGBA8 一种。选它的理由见任务 12-12-tondo-widgets-more。
+fast_image_resize = { version = "6.2", features = ["only_u8x4"] }
+# SVG 图标按显示尺寸画成图片。
+resvg.workspace = true
 tracing.workspace = true
 unicode-segmentation = "1.13"
 # 与排版库用的同一个版本：字体回退按它的文字系统类型划分。

@@ -1,0 +1,158 @@
+//! 对话框：开着时焦点挪进框里、Tab 只在框里转、Esc 和回车、点背后落不到底下、快捷键不响，关了焦点
+//! 回到原处、框里的东西拿掉。每一帧照样核对两条不变量（见 [`super::harness`]）。
+
+use tondo::{InputEvent, Key, KeyInput, Modifiers};
+
+use super::harness::Harness;
+use crate::{button, column, dialog, row, text, text_input, App, Element};
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 360;
+/// 背后的输入框、「删除…」按钮在哪。
+const OUTSIDE: (f64, f64) = (100.0, 24.0);
+const BEHIND: (f64, f64) = (30.0, 70.0);
+
+#[derive(Default)]
+struct Files {
+    deleting: bool,
+    outside: String,
+    note: String,
+    other: String,
+    /// 背后那个按钮按了几次、快捷键响了几次。
+    pressed: u32,
+    shortcuts: u32,
+    dismissed: u32,
+    confirmed: u32,
+}
+
+impl App for Files {
+    fn view(&self) -> Element<Self> {
+        let confirm = column![
+            text("把「报告.pdf」移到回收站？"),
+            text_input(self.note.as_str()).on_change(|app: &mut Files, text| app.note = text),
+            text_input(self.other.as_str()).on_change(|app: &mut Files, text| app.other = text),
+            row![
+                button("取消").on_press(|app: &mut Files| app.deleting = false),
+                button("删除").on_press(|app: &mut Files| {
+                    app.confirmed += 1;
+                    app.deleting = false;
+                }),
+            ]
+            .gap(8.0),
+        ]
+        .gap(12.0);
+        column![
+            text_input(self.outside.as_str()).on_change(|app: &mut Files, text| app.outside = text),
+            // 按钮不拿焦点：点它开对话框时焦点还在背后的输入框上。
+            button("删除…").on_press(|app: &mut Files| {
+                app.pressed += 1;
+                app.deleting = true;
+            }),
+            dialog(self.deleting, confirm)
+                .on_dismiss(|app: &mut Files| {
+                    app.dismissed += 1;
+                    app.deleting = false;
+                })
+                .on_confirm(|app: &mut Files| {
+                    app.confirmed += 1;
+                    app.deleting = false;
+                }),
+        ]
+        .gap(8.0)
+        .padding(12)
+        .into()
+    }
+
+    /// 只数响了几次，不接住：Tab 照样换焦点。
+    fn shortcut(&mut self, _key: &KeyInput) -> bool {
+        self.shortcuts += 1;
+        false
+    }
+}
+
+fn files() -> Harness<Files> {
+    let mut harness = Harness::new(Files::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness
+}
+
+fn press(harness: &mut Harness<Files>, key: Key, text: Option<&str>) {
+    harness.send(InputEvent::Key(KeyInput {
+        key,
+        text: text.map(str::to_owned),
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
+}
+
+fn typed(harness: &mut Harness<Files>, letter: &str) {
+    press(harness, Key::Other, Some(letter));
+}
+
+fn click(harness: &mut Harness<Files>, (x, y): (f64, f64)) {
+    harness.click(x, y);
+    harness.settle();
+}
+
+#[test]
+fn focus_moves_in_tab_stays_inside_and_escape_brings_it_back() {
+    let mut harness = files();
+    click(&mut harness, OUTSIDE);
+    typed(&mut harness, "a");
+    click(&mut harness, BEHIND);
+    assert!(harness.runtime.app().deleting);
+    typed(&mut harness, "x");
+    assert_eq!(
+        harness.runtime.app().note,
+        "x",
+        "开了焦点在框里第一个输入框"
+    );
+    press(&mut harness, Key::Tab, None);
+    typed(&mut harness, "y");
+    press(&mut harness, Key::Tab, None);
+    typed(&mut harness, "z");
+    let app = harness.runtime.app();
+    assert_eq!(
+        (app.note.as_str(), app.other.as_str(), app.outside.as_str()),
+        ("xz", "y", "a"),
+        "Tab 只在框里的两个输入框间转"
+    );
+    // 输入框拿着焦点也是按一下 Esc 就关。
+    press(&mut harness, Key::Escape, None);
+    assert!(!harness.runtime.app().deleting);
+    assert_eq!(harness.runtime.app().dismissed, 1);
+    typed(&mut harness, "b");
+    assert_eq!(
+        harness.runtime.app().outside,
+        "ab",
+        "关了焦点回到原来的输入框"
+    );
+}
+
+#[test]
+fn the_backdrop_swallows_pointers_and_shortcuts_and_enter_confirms() {
+    let mut harness = files();
+    click(&mut harness, BEHIND);
+    assert_eq!(harness.runtime.app().pressed, 1);
+    let shortcuts = harness.runtime.app().shortcuts;
+    click(&mut harness, BEHIND);
+    assert_eq!(harness.runtime.app().pressed, 1, "点背后落不到底下");
+    assert!(harness.runtime.app().deleting, "点背后不关");
+    // 输入框不收的键（功能键）落到对话框外面也不响。
+    press(&mut harness, Key::Other, None);
+    assert_eq!(
+        harness.runtime.app().shortcuts,
+        shortcuts,
+        "开着时快捷键不响"
+    );
+    press(&mut harness, Key::Enter, None);
+    assert_eq!(harness.runtime.app().confirmed, 1);
+    assert!(!harness.runtime.app().deleting);
+    // 关了：框里的输入框拿掉了，Tab 只在背后那一个上；背后的按钮又点得到了。
+    press(&mut harness, Key::Tab, None);
+    typed(&mut harness, "c");
+    assert_eq!(harness.runtime.app().outside, "c");
+    assert_eq!(harness.runtime.app().note, "");
+    click(&mut harness, BEHIND);
+    assert_eq!(harness.runtime.app().pressed, 2);
+}

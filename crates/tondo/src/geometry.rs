@@ -102,6 +102,13 @@ impl Rect {
     }
 }
 
+/// 横还是竖。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
 #[cfg(test)]
 mod tests {
     use super::Rect;

@@ -1,0 +1,548 @@
+//! 选中和悬停的底色：都是会动的果冻块，垫在条目底下。
+//!
+//! - 悬停：整个列表只有一块淡色的，指针换了条目就滑过去；从外面进来在那一格淡入，出去原地淡出。
+//! - 选中：看得见的每一段选中一块（列表里连着、同一组的几行是一段，网格里一格一段）。只选一个时
+//!   换选中整块滑过去；Shift 连选时那一段伸缩；Ctrl 点加上的从原来焦点那块分出来滑过去；去掉的
+//!   淡出。全选、拉框这种一下变一大片的就地出现，不从别处飞过来。滚进来的、滚出去的不算变化。
+//!
+//! 各块是一个零大小的托底（[`Backdrop`]）的子控件：托底不占地方、指针点不到（点中先看父控件的
+//! 范围），滚动时也不用重画，只有动了的那几块重画。
+
+use std::ops::Range;
+
+use tondo::{Painter, Rect, Spring, SpringParams};
+
+use super::List;
+use crate::element::{hash_key, Element};
+use crate::selection::Selection;
+use crate::tree::NodeId;
+use crate::units::{Constraints, Extent};
+use crate::widget::{newer, Change, Children, LayoutCx, PaintCx, Widget};
+use crate::widgets::jelly::{JellySpan, BOUNCE};
+
+/// 选中、悬停的底色画多浓（悬停按主题的状态层）。
+const HOVER_LAYER: f32 = 0.07;
+/// Ctrl 点加上的那块从原来那块里分出来：舌头伸出原来那块多远、多粗（行或列，整格是 1）；飞的那
+/// 一滴多长、多粗；到了撑开时最多鼓到几倍粗；原来那块被拽的那一头甩出去多快（行或列每秒）。
+const REACH: f64 = 0.85;
+const TONGUE: f64 = 0.55;
+const DROP_LENGTH: f64 = 0.6;
+const DROP_GIRTH: f64 = 0.38;
+const BULGE: f64 = 1.04;
+const TUG: f64 = 18.0;
+
+/// 从别的块分出来的那块这一趟，三段，每段都是弹簧（中途又换了选中，这一趟作废，直接朝新的地方去）：
+/// 1. 拽：从原来那块里朝目标伸出一条细一点的舌头，后头还埋在原来那块里；原来那块被拽的那一头也
+///    鼓出去再弹回来；
+/// 2. 飞：舌头掐断成一滴（矮一截、窄成四成），慢一点滑到目标那一格，看得清；
+/// 3. 填：到了撑开，填满那一格，冲过头一点再落回。
+struct Trip {
+    /// 最后要占的上下边、左右边（按行高、按列）。
+    rows: (f64, f64),
+    columns: (f64, f64),
+    /// 沿哪根轴走（竖着走是真），往大的那边走（往下、往右是真），舌头伸到哪。
+    vertical: bool,
+    forward: bool,
+    reach: f64,
+    stage: Stage,
+    /// 横过来的粗细是整格的几成。
+    girth: Spring,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Pull,
+    Fly,
+    Fill,
+}
+
+/// 一块底色：要占的条目，上下边（按行高算）、左右边（第几列），淡入淡出。
+struct Block {
+    key: u64,
+    items: Range<usize>,
+    rows: JellySpan,
+    columns: JellySpan,
+    shown: Spring,
+    /// 从别的块分出来、还在路上。
+    trip: Option<Trip>,
+}
+
+impl Block {
+    fn look(&self, unit: (f64, f64)) -> (Rect, u8) {
+        let (mut top, mut bottom) = self.rows.edges();
+        let (mut left, mut right) = self.columns.edges();
+        if let Some(trip) = &self.trip {
+            // 横过来那个方向绕中心缩放：竖着走的变窄、横着走的变矮。
+            let girth = trip.girth.value().clamp(0.0, BULGE);
+            if trip.vertical {
+                let (center, half) = ((left + right) / 2.0, (right - left) / 2.0 * girth);
+                (left, right) = (center - half, center + half);
+            } else {
+                let (center, half) = ((top + bottom) / 2.0, (bottom - top) / 2.0 * girth);
+                (top, bottom) = (center - half, center + half);
+            }
+        }
+        let pixel = |value: f64, unit: f64| (value * unit).round() as i32;
+        let rect = Rect::from_edges(
+            pixel(left, unit.0),
+            pixel(top, unit.1),
+            pixel(right, unit.0),
+            pixel(bottom, unit.1),
+        );
+        let alpha = (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
+        (rect, alpha)
+    }
+
+    /// 要去的地方：在路上的按这一趟最后要占的算。
+    fn aimed(&self) -> ((f64, f64), (f64, f64)) {
+        match &self.trip {
+            Some(trip) => (trip.rows, trip.columns),
+            None => (self.rows.target(), self.columns.target()),
+        }
+    }
+
+    fn step(&mut self, seconds: f64) {
+        self.rows.step(seconds);
+        self.columns.step(seconds);
+        self.shown.step(seconds);
+        if let Some(trip) = &mut self.trip {
+            trip.girth.step(seconds);
+        }
+        self.advance_trip();
+    }
+
+    /// 这一段走得差不多了就换下一段。
+    fn advance_trip(&mut self) {
+        let Some(trip) = &mut self.trip else {
+            return;
+        };
+        let (along, across) = match trip.vertical {
+            true => (&mut self.rows, &mut self.columns),
+            false => (&mut self.columns, &mut self.rows),
+        };
+        let (along_end, across_end) = match trip.vertical {
+            true => (trip.rows, trip.columns),
+            false => (trip.columns, trip.rows),
+        };
+        let middle = |(start, end): (f64, f64)| (start + end) / 2.0;
+        match trip.stage {
+            Stage::Pull => {
+                let (start, end) = along.edges();
+                let lead = if trip.forward { end } else { start };
+                if (trip.reach - lead).abs() < 0.3 * REACH {
+                    trip.stage = Stage::Fly;
+                    let center = middle(along_end);
+                    along.drift_to(center - DROP_LENGTH / 2.0, center + DROP_LENGTH / 2.0);
+                    across.drift_to(across_end.0, across_end.1);
+                    trip.girth.set_target(DROP_GIRTH);
+                }
+            }
+            Stage::Fly => {
+                let near = (middle(along.edges()) - middle(along_end)).abs() < 0.2
+                    && (middle(across.edges()) - middle(across_end)).abs() < 0.2;
+                if near {
+                    trip.stage = Stage::Fill;
+                    along.move_to(along_end.0, along_end.1);
+                    trip.girth.retune(BOUNCE);
+                    trip.girth.set_target(1.0);
+                }
+            }
+            Stage::Fill => {
+                if along.is_settled() && across.is_settled() && trip.girth.is_settled() {
+                    self.trip = None;
+                }
+            }
+        }
+    }
+
+    fn is_settled(&self) -> bool {
+        self.rows.is_settled()
+            && self.columns.is_settled()
+            && self.shown.is_settled()
+            && self.trip.is_none()
+    }
+}
+
+/// 列表上的各块底色。
+pub(super) struct Glows {
+    blocks: Vec<Block>,
+    /// 淡出中的选中块（选中里去掉了）：淡完就丢。
+    leaving: Vec<Block>,
+    hover: Block,
+    /// 指针在哪个条目上。
+    hovered: Option<usize>,
+    next_key: u64,
+    /// 选中变了还没对上；Ctrl 点加上一个时，从哪个条目那块分出来。
+    changed: Option<Option<usize>>,
+    /// 离得远直接跳过去（跳到很远处的焦点）。
+    teleport: bool,
+    /// 上次排版摆的样子：动画走到新的样子才重排。
+    placed: Vec<(u64, Rect, u8, bool)>,
+}
+
+impl Glows {
+    pub(super) fn new() -> Self {
+        Self {
+            blocks: Vec::new(),
+            leaving: Vec::new(),
+            hover: Block {
+                key: 0,
+                items: 0..0,
+                rows: JellySpan::new(0.0, 1.0),
+                columns: JellySpan::new(0.0, 1.0),
+                shown: Spring::new(0.0, SpringParams::FADE),
+                trip: None,
+            },
+            hovered: None,
+            next_key: 1,
+            changed: None,
+            teleport: false,
+            placed: Vec::new(),
+        }
+    }
+
+    /// 选中从 `old` 换成 `new`：下次排版时对上各块。只多了一个、焦点在它上面的（Ctrl 点加上）
+    /// 从原来焦点那块分出来。
+    pub(super) fn selection_changed(&mut self, old: &Selection, new: &Selection, teleport: bool) {
+        let added_one = new.len() == old.len() + 1
+            && new
+                .cursor()
+                .is_some_and(|cursor| !old.contains(cursor) && new.contains(cursor));
+        let source = old.cursor().filter(|_| added_one);
+        self.changed = Some(source);
+        self.teleport |= teleport;
+    }
+
+    pub(super) fn step(&mut self, seconds: f64) {
+        for block in self.blocks.iter_mut().chain(&mut self.leaving) {
+            block.step(seconds);
+        }
+        self.leaving.retain(|block| !block.shown.is_settled());
+        self.hover.step(seconds);
+    }
+
+    pub(super) fn is_settled(&self) -> bool {
+        self.blocks.iter().all(Block::is_settled)
+            && self.leaving.is_empty()
+            && self.hover.is_settled()
+    }
+
+    /// 现在各块的样子：（key、内容里的范围、浓淡、是不是悬停那块）。
+    fn looks(&self, unit: (f64, f64)) -> Vec<(u64, Rect, u8, bool)> {
+        self.blocks
+            .iter()
+            .chain(&self.leaving)
+            .map(|block| {
+                let (rect, alpha) = block.look(unit);
+                (block.key, rect, alpha, false)
+            })
+            .chain(std::iter::once({
+                let (rect, alpha) = self.hover.look(unit);
+                (self.hover.key, rect, alpha, true)
+            }))
+            .collect()
+    }
+
+    /// 动画推到了新的样子（要重排）。
+    pub(super) fn moved(&self, unit: (f64, f64)) -> bool {
+        self.looks(unit) != self.placed
+    }
+
+    /// 托底的描述，各块按上次排版摆的样子。
+    pub(super) fn backdrop<S: 'static>(&self) -> Element<S> {
+        Element::new(Backdrop {
+            glows: self.placed.clone(),
+        })
+    }
+}
+
+impl<S: 'static> List<S> {
+    /// 第 `items` 这一段（同一行或连着的几行）底色该在的地方：上下边（按行高算）、左右边（第几列）。
+    fn glow_target(&self, items: &Range<usize>) -> ((f64, f64), (f64, f64)) {
+        let row = f64::from(self.row_height);
+        let (top, _, column) = self.lines.place(items.start);
+        let (last, _, _) = self.lines.place(items.end - 1);
+        let column = column as f64;
+        ((top / row, last / row + 1.0), (column, column + 1.0))
+    }
+
+    /// 看得见的选中分成的各段：列表里连着、同一组的几行一段，网格里一格一段。
+    fn selected_runs(&self) -> Vec<Range<usize>> {
+        let visible = &self.items;
+        let grid = self.cell_width.is_some();
+        let mut runs = Vec::new();
+        for range in self.selection.ranges() {
+            let (start, end) = (range.start.max(visible.start), range.end.min(visible.end));
+            let mut at = start;
+            while at < end {
+                let mut stop = at + 1;
+                while !grid && stop < end && self.lines.same_group(at, stop) {
+                    stop += 1;
+                }
+                runs.push(at..stop);
+                at = stop;
+            }
+        }
+        runs
+    }
+
+    /// 选中的各块对上现在看得见的各段：和原来重叠的那块伸缩过去；选中变了时，原来只有一块没对上、
+    /// 现在也只多出一段的整块滑过去，Ctrl 点加上的从焦点那块分出来，其余的就地出现；没对上的旧块
+    /// 选中变了就淡出，滚出去的直接丢。选中没变时（滚动、重排）要去的地方没变就不动它，正在滑的
+    /// 接着滑；变了（列数、分组变了）直接放过去。
+    pub(super) fn sync_glows(&mut self) {
+        let changed = self.glows.changed.take();
+        let teleport = std::mem::take(&mut self.glows.teleport);
+        let runs = self.selected_runs();
+        let mut old = std::mem::take(&mut self.glows.blocks);
+        let mut blocks = Vec::with_capacity(runs.len());
+        let mut fresh = Vec::new();
+        for run in runs {
+            let overlapping = old
+                .iter()
+                .position(|block| block.items.start < run.end && run.start < block.items.end);
+            match overlapping {
+                Some(index) => blocks.push((old.swap_remove(index), run)),
+                None => fresh.push(run),
+            }
+        }
+        if changed.is_some() && old.len() == 1 && fresh.len() == 1 {
+            let block = old.pop().expect("刚看过有一块");
+            blocks.push((block, fresh.pop().expect("刚看过有一段")));
+        }
+        let source = changed
+            .flatten()
+            .and_then(|source| {
+                blocks
+                    .iter()
+                    .find(|(block, _)| block.items.contains(&source))
+            })
+            .map(|(block, _)| (block.key, block.rows.edges(), block.columns.edges()));
+        let unit = self.glow_unit();
+        let mut synced: Vec<Block> = blocks
+            .into_iter()
+            .map(|(mut block, run)| {
+                let ((top, bottom), (left, right)) = self.glow_target(&run);
+                if block.aimed() != ((top, bottom), (left, right)) {
+                    block.trip = None;
+                    block.rows.set_own_length((bottom - top).max(1.0));
+                    if teleport || changed.is_none() {
+                        block.rows.jump_to(top, bottom);
+                        block.columns.jump_to(left, right);
+                    } else {
+                        block.rows.move_to(top, bottom);
+                        block.columns.move_to(left, right);
+                    }
+                }
+                block.items = run;
+                block
+            })
+            .collect();
+        for run in fresh {
+            let ((top, bottom), (left, right)) = self.glow_target(&run);
+            let key = self.glows.next_key;
+            self.glows.next_key += 1;
+            let mut block = Block {
+                key,
+                items: run.clone(),
+                rows: JellySpan::new(top, bottom),
+                columns: JellySpan::new(left, right),
+                shown: Spring::new(1.0, SpringParams::FADE),
+                trip: None,
+            };
+            block.rows.set_own_length((bottom - top).max(1.0));
+            // Ctrl 点加上的那一格：从原来那块那里拽出来、掐断、飞过去、撑开（见 [`Trip`]）。
+            if let (Some((origin, rows, columns)), false) = (source, teleport) {
+                let (across, down) = (left - columns.0, top - rows.0);
+                let vertical = down.abs() * unit.1 >= across.abs() * unit.0;
+                let forward = if vertical { down > 0.0 } else { across > 0.0 };
+                // 舌头：后头埋在原来那块里，前头伸出原来那块朝目标那一头。
+                let from = if vertical { rows } else { columns };
+                let edge = if forward { from.1 } else { from.0 };
+                let (reach, root) = match forward {
+                    true => (edge + REACH, edge - 0.5),
+                    false => (edge - REACH, edge + 0.5),
+                };
+                let tongue = (root.min(reach), root.max(reach));
+                block.rows.jump_to(rows.0, rows.1);
+                block.columns.jump_to(columns.0, columns.1);
+                match vertical {
+                    true => block.rows.drift_to(tongue.0, tongue.1),
+                    false => block.columns.drift_to(tongue.0, tongue.1),
+                }
+                let mut girth = Spring::new(1.0, SpringParams::FADE);
+                girth.set_target(TONGUE);
+                block.trip = Some(Trip {
+                    rows: (top, bottom),
+                    columns: (left, right),
+                    vertical,
+                    forward,
+                    reach,
+                    stage: Stage::Pull,
+                    girth,
+                });
+                if let Some(origin) = synced.iter_mut().find(|block| block.key == origin) {
+                    match vertical {
+                        true => origin.rows.tug(forward, TUG),
+                        false => origin.columns.tug(forward, TUG),
+                    }
+                }
+            }
+            synced.push(block);
+        }
+        if changed.is_some() && !teleport {
+            for mut block in old {
+                block.shown.retune(SpringParams::FADE_OUT);
+                block.shown.set_target(0.0);
+                self.glows.leaving.push(block);
+            }
+        }
+        self.glows.blocks = synced;
+    }
+
+    /// 指针在第 `item` 个条目上（`None` 是不在条目上）：悬停那块滑过去；从外面进来的就在那里淡入。
+    pub(super) fn hover_over(&mut self, item: Option<usize>) {
+        let item = item.filter(|item| *item < self.count && self.band.is_none());
+        if item == self.glows.hovered {
+            return;
+        }
+        self.glows.hovered = item;
+        let hover = &mut self.glows.hover;
+        let Some(item) = item else {
+            hover.shown.set_target(0.0);
+            return;
+        };
+        let ((top, bottom), (left, right)) = self.glow_target(&(item..item + 1));
+        let hover = &mut self.glows.hover;
+        if hover.shown.value() < 0.05 {
+            hover.rows.jump_to(top, bottom);
+            hover.columns.jump_to(left, right);
+        } else {
+            hover.rows.move_to(top, bottom);
+            hover.columns.move_to(left, right);
+        }
+        hover.items = item..item + 1;
+        hover.shown.set_target(1.0);
+    }
+
+    /// 内容里 `(x, y)`（物理像素）那一格是第几个条目：整格都算（悬停用；点中只算排了东西的那块）。
+    pub(super) fn item_under(&self, (x, y): (f64, f64)) -> Option<usize> {
+        let scale = f64::from(self.scroller.scale());
+        let (x, y) = (x, y / scale);
+        if x < 0.0 || y < 0.0 || y >= self.lines.height() || self.cell_pixels <= 0.0 {
+            return None;
+        }
+        let line = self.lines.lines_between(y, y + 1e-3).start;
+        let items = self.lines.line_items(line);
+        let column = (x / self.cell_pixels).floor() as usize;
+        (column < self.lines.columns())
+            .then(|| items.start + column)
+            .filter(|item| items.contains(item))
+    }
+
+    /// 排版时把各块摆到托底上，托底放在内容的原点（`origin`，见 [`List::to_content`]）。
+    pub(super) fn place_glows(
+        &mut self,
+        cx: &mut LayoutCx<'_, S>,
+        backdrop: NodeId,
+        origin: (f64, f64),
+    ) {
+        self.glows.placed = self.glows.looks(self.glow_unit());
+        let node = cx.update_child(backdrop, self.glows.backdrop());
+        cx.measure(node, Constraints::tight(0.0, 0.0));
+        cx.place(node, origin.0 as f32, origin.1 as f32);
+    }
+
+    /// 一列多宽、一行多高（物理像素）：底色的位置按它们换算。
+    pub(super) fn glow_unit(&self) -> (f64, f64) {
+        (
+            self.cell_pixels,
+            f64::from(self.row_height * self.scroller.scale()),
+        )
+    }
+}
+
+/// 托底：零大小、放在内容的原点上（随内容滚），各块底色是它的子控件。
+pub(super) struct Backdrop {
+    /// 各块：key、相对内容原点的范围（物理像素）、浓淡、是不是悬停那块。
+    glows: Vec<(u64, Rect, u8, bool)>,
+}
+
+impl<S: 'static> Widget<S> for Backdrop {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Backdrop = newer(newer_widget);
+        let change = Change::layout_if(&self.glows, &incoming.glows);
+        self.glows = incoming.glows;
+        change
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        Children::New(
+            self.glows
+                .iter()
+                .map(|(key, _, alpha, hover)| {
+                    let mut element = Element::new(Glow {
+                        alpha: *alpha,
+                        hover: *hover,
+                    });
+                    element.key = Some(hash_key(&("glow", key)));
+                    element
+                })
+                .collect(),
+        )
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, _constraints: Constraints) -> Extent {
+        for (child, (_, rect, _, _)) in cx.children().into_iter().zip(&self.glows) {
+            cx.measure(
+                child,
+                Constraints::tight(rect.width.max(0) as f32, rect.height.max(0) as f32),
+            );
+            cx.place(child, rect.x as f32, rect.y as f32);
+        }
+        Extent::ZERO
+    }
+}
+
+crate::into_element!(Backdrop);
+
+/// 一块底色：选中是强调色的淡底，悬停是主题的状态层；上下各缩进一个像素，挨着的两块中间有缝。
+#[derive(PartialEq)]
+pub(crate) struct Glow {
+    alpha: u8,
+    hover: bool,
+}
+
+impl<S: 'static> Widget<S> for Glow {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Glow = newer(newer_widget);
+        let change = Change::paint_if(self, &incoming);
+        *self = incoming;
+        change
+    }
+
+    fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        constraints.min
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        if self.alpha == 0 {
+            return;
+        }
+        let palette = &cx.theme.palette;
+        let inset = cx.px(1.0).round() as i32;
+        let mut rect = cx.bounds;
+        rect.y += inset;
+        rect.height -= 2 * inset;
+        let alpha = f32::from(self.alpha) / 255.0;
+        let color = match self.hover {
+            true => palette.state_layer(HOVER_LAYER * alpha),
+            false => palette
+                .accent_soft
+                .with_alpha(palette.accent_soft.a * alpha),
+        };
+        painter.fill_rounded_rect(rect, cx.px(cx.theme.radius.row), color);
+    }
+}
+
+crate::into_element!(Glow);

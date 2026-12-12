@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, Spring, SpringParams};
+use tondo::{Painter, PointerButton, Spring, SpringParams, Transfer};
 
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
@@ -11,12 +11,19 @@ use crate::widget::{
 };
 
 type Action<S> = Rc<dyn Fn(&mut S)>;
+type Payload<S> = Rc<dyn Fn(&S) -> Transfer>;
+
+/// 按下以后挪出这么远（逻辑像素）才算开始拖，手抖一下不算。
+const DRAG_THRESHOLD: f64 = 6.0;
 
 pub struct Item<S: 'static> {
     /// 新描述带来的内容，交给树以后就空了。
     content: Option<Element<S>>,
     content_frame: Frame,
     on_press: Option<Action<S>>,
+    payload: Option<Payload<S>>,
+    /// 按下的位置：挪远了就拖出去。
+    pressed_at: Option<(f64, f64)>,
     hover: Spring,
     painted: u8,
 }
@@ -27,6 +34,8 @@ pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
         content: Some(content.into()),
         content_frame: Frame::default(),
         on_press: None,
+        payload: None,
+        pressed_at: None,
         hover: Spring::new(0.0, SpringParams::FADE),
         painted: 0,
     }
@@ -37,6 +46,12 @@ impl<S: 'static> Item<S> {
         self.on_press = Some(Rc::new(action));
         self
     }
+
+    /// 能拖出去：按住挪开时拖 `payload` 给的东西（文件、文字）。
+    pub fn drag(mut self, payload: impl Fn(&S) -> Transfer + 'static) -> Self {
+        self.payload = Some(Rc::new(payload));
+        self
+    }
 }
 
 impl<S: 'static> Widget<S> for Item<S> {
@@ -44,6 +59,7 @@ impl<S: 'static> Widget<S> for Item<S> {
         let incoming: Item<S> = newer(newer_widget);
         self.content = incoming.content;
         self.on_press = incoming.on_press;
+        self.payload = incoming.payload;
         Change::NONE
     }
 
@@ -92,10 +108,32 @@ impl<S: 'static> Widget<S> for Item<S> {
         };
         match *event {
             Event::PointerPressed {
+                x,
+                y,
                 button: PointerButton::Primary,
-                ..
             } => {
                 cx.update(|app| action(app));
+                if self.payload.is_some() {
+                    self.pressed_at = Some((x, y));
+                    cx.capture_pointer();
+                }
+                Status::Handled
+            }
+            Event::PointerMoved { x, y } => {
+                let (Some((from_x, from_y)), Some(payload)) =
+                    (self.pressed_at, self.payload.clone())
+                else {
+                    return Status::Ignored;
+                };
+                let reach = DRAG_THRESHOLD * f64::from(cx.scale());
+                if (x - from_x).abs() > reach || (y - from_y).abs() > reach {
+                    self.pressed_at = None;
+                    cx.start_drag(payload(cx.app()));
+                }
+                Status::Handled
+            }
+            Event::PointerReleased { .. } if self.pressed_at.is_some() => {
+                self.pressed_at = None;
                 Status::Handled
             }
             Event::Hovered(inside) => {

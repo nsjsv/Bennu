@@ -1,0 +1,308 @@
+//! 图片：预乘透明度的 RGBA。应用解好码交进来，框架按显示尺寸缩、画，带不带圆角都行。SVG 解析
+//! 一次留着，按显示尺寸画成图片。
+
+use std::fmt;
+use std::rc::Rc;
+
+use fast_image_resize::images::{Image as ResizeTarget, ImageRef};
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg;
+
+use crate::canvas::blend_at;
+use crate::corner::RoundedShape;
+use crate::{Painter, Rect};
+
+/// 一张图片。克隆只多一个引用；两张图「一样」指的是同一份像素（换图时控件靠它认出来要重缩）。
+#[derive(Clone)]
+pub struct Image {
+    pixels: Rc<Pixels>,
+}
+
+struct Pixels {
+    width: u32,
+    height: u32,
+    /// 预乘透明度的 RGBA，一行接一行。
+    data: Box<[u8]>,
+    /// 每个像素都不透明（照片）：画的时候整行拷，不用逐个看要不要混色。
+    opaque: bool,
+}
+
+/// 交进来的像素和说的尺寸对不上。
+#[derive(Debug, PartialEq, Eq)]
+pub struct WrongPixelCount {
+    pub expected: usize,
+    pub got: usize,
+}
+
+impl fmt::Display for WrongPixelCount {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "图片要 {} 个字节，给了 {}",
+            self.expected, self.got
+        )
+    }
+}
+
+impl std::error::Error for WrongPixelCount {}
+
+impl Image {
+    /// 解码器给的直通透明度 RGBA：预乘一次存起来，之后画、缩都不用再换算。
+    pub fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Result<Self, WrongPixelCount> {
+        check_length(width, height, rgba.len())?;
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            let alpha = u32::from(pixel[3]);
+            if alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+                }
+            }
+        }
+        Ok(Self::premultiplied(width, height, rgba))
+    }
+
+    /// 已经预乘过的 RGBA。
+    pub fn from_premultiplied(
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<Self, WrongPixelCount> {
+        check_length(width, height, rgba.len())?;
+        Ok(Self::premultiplied(width, height, rgba))
+    }
+
+    fn premultiplied(width: u32, height: u32, data: Vec<u8>) -> Self {
+        let opaque = data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
+        Self {
+            pixels: Rc::new(Pixels {
+                width,
+                height,
+                data: data.into_boxed_slice(),
+                opaque,
+            }),
+        }
+    }
+
+    pub fn width(&self) -> u32 {
+        self.pixels.width
+    }
+
+    /// 这份像素的身份（地址）：拿来当缓存的键。只在这张图还活着时有意义。
+    pub fn identity(&self) -> usize {
+        Rc::as_ptr(&self.pixels) as usize
+    }
+
+    pub fn height(&self) -> u32 {
+        self.pixels.height
+    }
+
+    /// 缩放到 `width × height`（物理像素）。缩小按面积卷积，不糊、不闪；空图、零尺寸返回空图。
+    pub fn scaled(&self, width: u32, height: u32) -> Image {
+        if (width, height) == (self.width(), self.height()) {
+            return self.clone();
+        }
+        let empty =
+            || Self::premultiplied(width, height, vec![0; width as usize * height as usize * 4]);
+        if width == 0 || height == 0 || self.width() == 0 || self.height() == 0 {
+            return empty();
+        }
+        let Ok(source) = ImageRef::new(
+            self.width(),
+            self.height(),
+            &self.pixels.data,
+            PixelType::U8x4,
+        ) else {
+            return empty();
+        };
+        let mut target = ResizeTarget::new(width, height, PixelType::U8x4);
+        // 缩小按 Lanczos 取面积平均（不糊、不闪）；放大用 Catmull-Rom，一样清楚、滤波窗口小一半。
+        let filter = if width < self.width() {
+            FilterType::Lanczos3
+        } else {
+            FilterType::CatmullRom
+        };
+        // 像素已经预乘过：不让它再乘、除一次透明度。
+        let options = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(filter))
+            .use_alpha(false);
+        match Resizer::new().resize(&source, &mut target, &options) {
+            Ok(()) => Self::premultiplied(width, height, target.into_vec()),
+            Err(_) => empty(),
+        }
+    }
+}
+
+impl PartialEq for Image {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.pixels, &other.pixels)
+    }
+}
+
+impl fmt::Debug for Image {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Image({}×{})", self.width(), self.height())
+    }
+}
+
+fn check_length(width: u32, height: u32, got: usize) -> Result<(), WrongPixelCount> {
+    let expected = width as usize * height as usize * 4;
+    if got == expected {
+        Ok(())
+    } else {
+        Err(WrongPixelCount { expected, got })
+    }
+}
+
+/// 解析好的 SVG（图标）。克隆只多一个引用。
+#[derive(Clone)]
+pub struct Svg {
+    tree: Rc<usvg::Tree>,
+}
+
+impl Svg {
+    /// 解析程序自带的 SVG（图标、自己生成的图）。不可信的文件（用户的、网上来的）不要交给它：
+    /// 由应用在受限的解码进程里画成像素，用 [`Image`] 交进来。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只收程序自带的 SVG，见上面的说明；调用处各自写明来源"
+    )]
+    pub fn parse(data: &[u8]) -> Result<Self, usvg::Error> {
+        let tree = usvg::Tree::from_data(data, &usvg::Options::default())?;
+        Ok(Self {
+            tree: Rc::new(tree),
+        })
+    }
+
+    /// 这棵 SVG 的身份（地址），同 [`Image::identity`]。
+    pub fn identity(&self) -> usize {
+        Rc::as_ptr(&self.tree) as usize
+    }
+
+    /// 自己说的大小（宽、高）。
+    pub fn size(&self) -> (f32, f32) {
+        let size = self.tree.size();
+        (size.width(), size.height())
+    }
+
+    /// 等比缩放画进 `width × height` 的图片里，居中，留出的地方透明。
+    pub fn render(&self, width: u32, height: u32) -> Image {
+        let Some(mut pixmap) = Pixmap::new(width.max(1), height.max(1)) else {
+            return Image::premultiplied(0, 0, Vec::new());
+        };
+        let (own_width, own_height) = self.size();
+        let scale = (width as f32 / own_width).min(height as f32 / own_height);
+        let offset = (
+            (width as f32 - own_width * scale) / 2.0,
+            (height as f32 - own_height * scale) / 2.0,
+        );
+        let transform = Transform::from_scale(scale, scale).post_translate(offset.0, offset.1);
+        resvg::render(&self.tree, transform, &mut pixmap.as_mut());
+        Image::premultiplied(pixmap.width(), pixmap.height(), pixmap.take())
+    }
+}
+
+impl PartialEq for Svg {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.tree, &other.tree)
+    }
+}
+
+impl fmt::Debug for Svg {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (width, height) = self.size();
+        write!(formatter, "Svg({width}×{height})")
+    }
+}
+
+impl Painter<'_> {
+    /// 把 `image` 的左上角放在 `origin`，只露出 `frame` 里的部分，`frame` 带 `radius` 的圆角
+    /// （铺满裁掉两边的缩略图，圆角跟着露出来的那块走）。不透明的像素直接拷，半透明的混色。
+    pub fn draw_image(&mut self, image: &Image, origin: (i32, i32), frame: Rect, radius: f32) {
+        let placed = Rect::new(
+            origin.0,
+            origin.1,
+            image.width() as i32,
+            image.height() as i32,
+        );
+        let area = placed.intersect(frame).intersect(self.clip());
+        if area.is_empty() {
+            return;
+        }
+        let (pixels, width) = (&mut *self.pixels, self.width);
+        let mask = self
+            .caches
+            .corners
+            .mask_for(&RoundedShape::new(frame, radius, 0.0));
+        let (size, coverage) = (mask.size, &mask.coverage);
+        let rows =
+            (frame.y + size).min(frame.bottom())..(frame.bottom() - size).max(frame.y + size);
+        let source = &image.pixels.data;
+        let stride = image.width() as usize * 4;
+        for y in area.y..area.bottom() {
+            // 角那几行：角上的像素按覆盖率淡掉，其余照常。
+            let corner_row = (!rows.contains(&y) && radius > 0.0).then(|| {
+                let row = if y < rows.start {
+                    y - frame.y
+                } else {
+                    frame.bottom() - 1 - y
+                };
+                &coverage[(row * size) as usize..((row + 1) * size) as usize]
+            });
+            let line = &source[(y - origin.1) as usize * stride..][..stride];
+            // 角上的那几列逐个按覆盖率淡掉；中间那段不透明的图整段拷，半透明的逐个混色。
+            let (middle_from, middle_to) = match corner_row {
+                Some(_) => (
+                    (frame.x + size).clamp(area.x, area.right()),
+                    (frame.right() - size).clamp(area.x, area.right()),
+                ),
+                None => (area.x, area.right()),
+            };
+            let middle_to = middle_to.max(middle_from);
+            if image.pixels.opaque {
+                let from = (middle_from - origin.0) as usize * 4;
+                let to = (y as usize * width as usize + middle_from as usize) * 4;
+                let length = (middle_to - middle_from) as usize * 4;
+                pixels[to..to + length].copy_from_slice(&line[from..from + length]);
+            }
+            let per_pixel = if image.pixels.opaque {
+                0..0
+            } else {
+                middle_from..middle_to
+            };
+            for x in (area.x..middle_from)
+                .chain(per_pixel)
+                .chain(middle_to..area.right())
+            {
+                let at = (x - origin.0) as usize * 4;
+                let mut pixel: [u8; 4] = line[at..at + 4].try_into().expect("一个像素四个字节");
+                if let Some(corner) = corner_row {
+                    let column = if x < frame.x + size {
+                        Some(x - frame.x)
+                    } else if x >= frame.right() - size {
+                        Some(frame.right() - 1 - x)
+                    } else {
+                        None
+                    };
+                    if let Some(column) = column {
+                        let cover = u32::from(corner[column as usize]);
+                        pixel =
+                            pixel.map(|channel| ((u32::from(channel) * cover + 127) / 255) as u8);
+                    }
+                }
+                match pixel[3] {
+                    0 => {}
+                    255 => {
+                        let index = (y as usize * width as usize + x as usize) * 4;
+                        pixels[index..index + 4].copy_from_slice(&pixel);
+                    }
+                    _ => blend_at(pixels, width, x, y, pixel),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "image_tests.rs"]
+mod tests;

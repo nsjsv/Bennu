@@ -1,0 +1,108 @@
+//! 分成两块、中间一条能拖的缝：拖着报前一块多大、夹在最小最大里，窗口窄了先保两边的最小，光标。
+//! 每一帧照样核对两条不变量（见 [`super::harness`]）。
+
+use tondo::{Application, Axis, InputEvent, PointerButton, PointerShape};
+
+use super::harness::Harness;
+use crate::{container, fill, space, split, App, Element, Tone};
+
+const HEIGHT: u32 = 200;
+const GAP: f64 = 12.0;
+
+struct Panes {
+    axis: Axis,
+    at: f32,
+    reports: Vec<f32>,
+}
+
+fn pane(tone: Tone) -> Element<Panes> {
+    container(space(0, 0))
+        .background(tone)
+        .width(fill())
+        .height(fill())
+        .into()
+}
+
+impl App for Panes {
+    fn view(&self) -> Element<Self> {
+        split(self.axis, pane(Tone::Card), pane(Tone::Raised))
+            .at(self.at)
+            .gap(GAP as f32)
+            .min(100.0, 120.0)
+            .max(250.0)
+            .on_resize(|app: &mut Panes, at| {
+                app.at = at;
+                app.reports.push(at);
+            })
+            .into()
+    }
+}
+
+fn panes(axis: Axis, width: u32) -> Harness<Panes> {
+    let mut harness = Harness::new(
+        Panes {
+            axis,
+            at: 200.0,
+            reports: Vec::new(),
+        },
+        width,
+        HEIGHT,
+    );
+    harness.settle();
+    harness
+}
+
+fn drag_to(harness: &mut Harness<Panes>, x: f64) {
+    harness.send(InputEvent::PointerMoved { x, y: 100.0 });
+    harness.settle();
+}
+
+#[test]
+fn dragging_the_gap_reports_the_size_kept_between_the_limits() {
+    let mut harness = panes(Axis::Horizontal, 500);
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 200);
+    // 缝在 200..212。
+    harness.send(InputEvent::PointerMoved { x: 206.0, y: 100.0 });
+    assert_eq!(harness.runtime.pointer_shape(), PointerShape::ColumnResize);
+    harness.send(InputEvent::PointerPressed {
+        x: 206.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    drag_to(&mut harness, 236.0);
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 230, "跟着指针");
+    assert_eq!(harness.bounds_at(300.0, 10.0).x, 242, "后一块从缝后面起");
+    drag_to(&mut harness, 400.0);
+    drag_to(&mut harness, 420.0);
+    drag_to(&mut harness, 10.0);
+    harness.send(InputEvent::PointerReleased {
+        x: 10.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    assert_eq!(
+        harness.runtime.app().reports,
+        [230.0, 250.0, 100.0],
+        "最大 250、最小 100；夹住以后再拖不报"
+    );
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 100);
+}
+
+#[test]
+fn a_narrow_window_keeps_the_end_minimum_first() {
+    // 300 宽：后一块至少 120、缝 12，前一块最多 168。
+    let harness = panes(Axis::Horizontal, 300);
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 168);
+    assert_eq!(harness.bounds_at(290.0, 10.0).width, 120);
+}
+
+#[test]
+fn a_vertical_split_stacks_the_panes_with_an_up_down_cursor() {
+    let mut harness = panes(Axis::Vertical, 300);
+    // 200 高：前一块最多 200 - 12 - 120 = 68，最小 100 先保前一块。
+    assert_eq!(harness.bounds_at(10.0, 10.0).height, 100);
+    assert_eq!(harness.bounds_at(10.0, 150.0).y, 112);
+    harness.send(InputEvent::PointerMoved { x: 150.0, y: 106.0 });
+    assert_eq!(harness.runtime.pointer_shape(), PointerShape::RowResize);
+}

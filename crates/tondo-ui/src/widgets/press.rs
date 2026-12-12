@@ -1,37 +1,37 @@
 //! 能按的控件共用的：悬停、按下的弹簧，以及几档统一的动作。
 
-use tondo::{Spring, SpringParams};
+use std::time::{Duration, Instant};
+
+use tondo::{Rect, Spring, SpringParams};
 
 use crate::widget::{Animation, Change};
 
-/// 0..=1 的移动（开关圆钮、单选圆点、分段的选中块）：平滑到位，不冲过头。
+/// 0..=1 的过渡（开关变色、通知收起）：平滑到位，不冲过头。要弹一下的（打勾、点选、通知升起、
+/// 动来动去的圆钮和选中块）走 [`super::jelly`]。
 pub(crate) const GLIDE: SpringParams = SpringParams {
     rest: 0.001,
     ..SpringParams::MOTION
 };
-/// 拖着分段控件的选中块走：紧跟指针，不回弹，只抹掉指针事件之间的小跳动。
-pub(crate) const FOLLOW: SpringParams = SpringParams {
-    stiffness: 1600.0,
-    damping_ratio: 1.0,
-    rest: 0.001,
-};
-/// 滑块点到别处时值滑过去：跟手、不回弹。
-pub(crate) const SLIDE: SpringParams = SpringParams {
-    stiffness: 420.0,
-    damping_ratio: 1.0,
-    rest: 0.0005,
-};
 
-/// 按下、松开：按下要快，松开平滑回去，不回弹。
+/// 按下：要快，不回弹。
 const PRESS: SpringParams = SpringParams {
     stiffness: 2500.0,
     damping_ratio: 1.0,
     rest: 0.001,
 };
+/// 松开：像果冻一样弹开，冲过原大约按下深度的四分之一，再缩回去一点停住。
+const RELEASE: SpringParams = SpringParams {
+    stiffness: 750.0,
+    damping_ratio: 0.4,
+    rest: 0.001,
+};
 /// 按下那一刻给的初速度（每秒按下深度）：60Hz 下两帧就按下去大半。
 const PRESS_KICK: f64 = 16.0;
-/// 按到底时缩到原来的多少。
-const PRESSED_SCALE: f32 = 0.955;
+/// 按到底时整体缩到原来的多少；弹开时冲过原大约 1.5%。
+const PRESSED_SCALE: f32 = 0.94;
+/// 弹开冲过原大时最多大出去多少（逻辑像素）。用 [`Pressable::scale`] 画的控件要把它算进 `reach`：
+/// 控件只能画在自己的范围加 `reach` 里，大出去的部分会被裁平、圆角缺一块。
+pub(crate) const PRESS_REACH: f32 = 4.0;
 /// 松手时按下动画至少要走到这么深才弹回：点得再快也看得到按下去了。
 const VISIBLE_PRESS: f64 = 0.7;
 /// 按下、悬停的弹簧，以及画的时候用的那份取整后的样子。
@@ -59,6 +59,7 @@ impl Pressable {
 
     pub(crate) fn press(&mut self) {
         self.release_pending = false;
+        self.press.retune(PRESS);
         self.press.set_target(1.0);
         self.press.push(PRESS_KICK);
     }
@@ -69,11 +70,16 @@ impl Pressable {
             return false;
         }
         if self.press.value() >= VISIBLE_PRESS {
-            self.press.set_target(0.0);
+            self.spring_back();
         } else {
             self.release_pending = true;
         }
         true
+    }
+
+    fn spring_back(&mut self) {
+        self.press.retune(RELEASE);
+        self.press.set_target(0.0);
     }
 
     pub(crate) fn animate(&mut self, seconds: f64) -> Animation {
@@ -81,7 +87,7 @@ impl Pressable {
         self.press.step(seconds);
         if self.release_pending && self.press.value() >= VISIBLE_PRESS {
             self.release_pending = false;
-            self.press.set_target(0.0);
+            self.spring_back();
         }
         let look = (
             (self.hover.value().clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -104,13 +110,78 @@ impl Pressable {
         (self.look.1 as f32 / 4096.0).clamp(0.0, 1.0)
     }
 
-    /// 绕中心缩放的倍数。
-    pub(crate) fn scale(&self) -> f32 {
-        1.0 - (1.0 - PRESSED_SCALE) * self.look.1 as f32 / 4096.0
+    /// 画在 `bounds` 上（`px` 是每逻辑像素几个物理像素）时绕中心缩放的倍数：按下整体缩小，松手弹开、
+    /// 冲过原大一点再落回。冲过原大的部分封顶在 [`PRESS_REACH`] 以内：一整行宽的按钮按比例冲过头会
+    /// 大出去一大截。
+    pub(crate) fn scale(&self, bounds: Rect, px: f32) -> f32 {
+        let depth = self.look.1 as f32 / 4096.0;
+        let room = 2.0 * PRESS_REACH * px / bounds.width.max(bounds.height).max(1) as f32;
+        (1.0 - (1.0 - PRESSED_SCALE) * depth).min(1.0 + room)
     }
 }
 
 /// 0..=1 附近的动画值落到 1/4096：画面上分得出的精度，变了才重画。
 pub(crate) fn quantize(value: f64) -> i32 {
     (value * 4096.0).round() as i32
+}
+
+/// 两下之间隔得比这短、离得比这近（物理像素）才算连着点。
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+const MULTI_CLICK_DISTANCE: f64 = 6.0;
+
+/// 连着点了几下（双击选词、三击选一行）：离上一下够近、够快就算连着，数到三再从一开始。
+#[derive(Default)]
+pub(crate) struct Clicks {
+    last: Option<(Instant, f64, f64)>,
+    count: u8,
+}
+
+impl Clicks {
+    pub(crate) fn press(&mut self, now: Instant, x: f64, y: f64) -> u8 {
+        let chained = self.last.is_some_and(|(at, last_x, last_y)| {
+            now.saturating_duration_since(at) <= MULTI_CLICK
+                && (x - last_x).abs() <= MULTI_CLICK_DISTANCE
+                && (y - last_y).abs() <= MULTI_CLICK_DISTANCE
+        });
+        self.count = if chained { self.count % 3 + 1 } else { 1 };
+        self.last = Some((now, x, y));
+        self.count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_pops_back_past_full_size_within_its_reach_and_settles_exactly() {
+        let small = Rect::new(0, 0, 100, 32);
+        let wide = Rect::new(0, 0, 2000, 32);
+        let mut pressable = Pressable::new();
+        pressable.press();
+        for _ in 0..20 {
+            pressable.animate(1.0 / 120.0);
+        }
+        let pressed = pressable.scale(small, 1.0);
+        assert!(pressed < 0.95, "按下去整体缩小：{pressed}");
+        assert!(pressable.release());
+        let (mut biggest, mut smaller_again, mut widest): (f32, f32, f32) = (0.0, 1.0, 0.0);
+        for _ in 0..240 {
+            pressable.animate(1.0 / 120.0);
+            let scale = pressable.scale(small, 1.0);
+            biggest = biggest.max(scale);
+            if biggest > 1.01 {
+                smaller_again = smaller_again.min(scale);
+            }
+            widest = widest.max(pressable.scale(wide, 1.0));
+        }
+        assert!(biggest > 1.01 && biggest < 1.02, "弹开冲过原大：{biggest}");
+        assert!(smaller_again < 0.998, "再缩回去一点：{smaller_again}");
+        assert!(
+            (widest - 1.0) * 2000.0 / 2.0 <= PRESS_REACH + 0.01,
+            "长条的冲过头不出自己的 reach：{widest}"
+        );
+        assert_eq!(pressable.scale(small, 1.0), 1.0);
+        assert!(!pressable.animate(1.0 / 120.0).running);
+    }
 }

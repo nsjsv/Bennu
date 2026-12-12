@@ -1,0 +1,237 @@
+//! 按区域重画：从哪个节点画起、画哪些节点。窗口和每块弹出面各画各的。
+
+use tondo::{Canvas, Color, DragImage, FontWeight, Image, Painter, Rect};
+
+use super::{NodeId, Surface, Tree};
+use crate::widget::{Overflow, PaintCx, Shared};
+
+/// 拖着走的图最宽多少（逻辑像素）：一整行太宽，只取左边一段（图标和名字在那里）。
+const DRAG_WIDTH: f32 = 320.0;
+const DRAG_SHADOW_SIGMA: f32 = 10.0;
+const DRAG_SHADOW_OFFSET: f32 = 4.0;
+/// 拖好几个时卡片右上角标个数的那个小圆块：高、字号、字两边留多少（逻辑像素）。
+const COUNT_HEIGHT: f32 = 20.0;
+const COUNT_TEXT: f32 = 11.5;
+const COUNT_PADDING: f32 = 6.0;
+
+impl<S: 'static> Tree<S> {
+    /// 重画画笔裁剪范围这一块。滚动区画自己时把整个范围清掉，压在它底下的窗口底、卡片白画：
+    /// 这块碰到滚动区的部分从滚动区画起（再画按顺序盖在它上面的），其余部分照常从根画起。
+    pub fn paint(&self, painter: &mut Painter, shared: &mut Shared) {
+        let region = painter.clip();
+        // 读底下像素的控件（毛玻璃）要求要读的一圈在同一次里画好：碰到它的区域不拆开。
+        let reader_inside = self.readers.iter().any(|id| {
+            self.contains(*id)
+                && self.surface(*id) == Surface::Window
+                && self.node(*id).extent.intersects(region)
+        });
+        if reader_inside {
+            return self.paint_everything(painter, shared);
+        }
+        self.paint_split(region, painter, shared);
+    }
+
+    fn paint_split(&self, region: Rect, painter: &mut Painter, shared: &mut Shared) {
+        let covered = self
+            .scrolls
+            .iter()
+            .filter(|id| self.contains(**id) && self.surface(**id) == Surface::Window)
+            .map(|id| {
+                (
+                    *id,
+                    self.node(*id)
+                        .bounds
+                        .intersect(self.node(*id).clip)
+                        .intersect(region),
+                )
+            })
+            .filter(|(_, part)| !part.is_empty())
+            .max_by_key(|(_, part)| part.area());
+        let Some((scroll, part)) = covered else {
+            return self.paint_everything(&mut painter.clipped(region), shared);
+        };
+        {
+            let mut inside = painter.clipped(part);
+            self.paint_from(scroll, &mut inside, shared);
+            self.paint_floats(&mut inside, shared);
+        }
+        for rest in subtract(region, part) {
+            self.paint_split(rest, painter, shared);
+        }
+    }
+
+    /// 不挑起点，清成窗口底色以后从根画起：测试拿它当标准答案，核对省掉的那些是不是真能省。
+    pub fn paint_everything(&self, painter: &mut Painter, shared: &mut Shared) {
+        let clip = painter.clip();
+        painter.clear(clip, shared.window);
+        if let Some(root) = self.root {
+            self.paint_node(root, painter, shared);
+        }
+        self.paint_floats(painter, shared);
+    }
+
+    /// 窗口上的浮层（提示、通知）：菜单在自己的面上画。
+    fn paint_floats(&self, painter: &mut Painter, shared: &mut Shared) {
+        for float in &self.floating {
+            if self.contains(*float) && self.surface(*float) == Surface::Window {
+                self.paint_node(*float, painter, shared);
+            }
+        }
+    }
+
+    /// 画弹出面 `float` 上画笔裁剪范围这一块：清成透明（影子那一圈透出底下），再按它自己的缩放画
+    /// 菜单。
+    pub fn paint_popup(&self, float: NodeId, painter: &mut Painter, shared: &mut Shared) {
+        let clip = painter.clip();
+        painter.clear(clip, Color::TRANSPARENT);
+        if self.stored(float) {
+            let window_scale = shared.scale;
+            shared.scale = self.surface_scale(Surface::Popup(float));
+            self.paint_node(float, painter, shared);
+            shared.scale = window_scale;
+        }
+    }
+
+    /// 拖出去时跟着指针走的图：节点照它此刻在窗口上的样子，放在一张浮起来的卡片上（圆角、影子）。
+    /// `pointer` 是拖起来的地方（窗口坐标），图上对着指针的也是那一点。
+    pub fn drag_image(
+        &self,
+        id: NodeId,
+        pointer: (f64, f64),
+        count: usize,
+        shared: &mut Shared,
+    ) -> Option<DragImage> {
+        let node = self.node(id);
+        let visible = node.bounds.intersect(node.clip);
+        let scale = shared.scale;
+        let width = visible.width.min((DRAG_WIDTH * scale).round() as i32);
+        let card = Rect::new(visible.x, visible.y, width, visible.height);
+        if card.is_empty() {
+            return None;
+        }
+        // 节点按窗口坐标画：画在一张窗口大的画布上（只有卡片那几行真用到内存），再裁下来。
+        let mut scratch = Canvas::new(self.window.width as u32, self.window.height as u32);
+        self.paint_node(id, &mut scratch.painter(card), shared);
+        let content =
+            Image::from_premultiplied(card.width as u32, card.height as u32, scratch.region(card))
+                .ok()?;
+        let margin = ((3.0 * DRAG_SHADOW_SIGMA + DRAG_SHADOW_OFFSET) * scale).ceil() as i32;
+        let mut canvas = Canvas::new(
+            (card.width + 2 * margin) as u32,
+            (card.height + 2 * margin) as u32,
+        );
+        let placed = Rect::new(margin, margin, card.width, card.height);
+        let palette = &shared.theme.palette;
+        let radius = shared.theme.radius.control * scale;
+        {
+            let mut painter = canvas.painter(canvas.bounds());
+            painter.draw_shadow(
+                placed,
+                (DRAG_SHADOW_OFFSET * scale).round() as i32,
+                radius,
+                DRAG_SHADOW_SIGMA * scale,
+                palette.shadow,
+            );
+            painter.fill_rounded_rect(placed, radius, palette.popover);
+            painter.draw_image(&content, (margin, margin), placed, radius);
+            if count > 1 {
+                // 卡片只画了按住的那一个：拖的是好几个，右上角标出来，落在四周留给影子的那圈里。
+                let line =
+                    shared
+                        .text
+                        .line(&count.to_string(), COUNT_TEXT * scale, FontWeight::Semibold);
+                let height = (COUNT_HEIGHT * scale).round() as i32;
+                let width = (line.width() + 2.0 * COUNT_PADDING * scale)
+                    .round()
+                    .max(height as f32) as i32;
+                let badge = Rect::new(
+                    placed.right() - width / 2,
+                    placed.y - height / 2,
+                    width,
+                    height,
+                );
+                painter.fill_rounded_rect(badge, height as f32 / 2.0, palette.accent);
+                line.draw(
+                    &mut painter,
+                    &mut shared.text,
+                    badge.x + ((width as f32 - line.width()) / 2.0).round() as i32,
+                    badge.y + ((height as f32 - line.height()) / 2.0).round() as i32,
+                    palette.on_accent,
+                );
+            }
+        }
+        let grip = (
+            margin + ((pointer.0 - f64::from(card.x)) as i32).clamp(0, card.width),
+            margin + ((pointer.1 - f64::from(card.y)) as i32).clamp(0, card.height),
+        );
+        Some(DragImage { canvas, grip })
+    }
+
+    /// 从 `cover` 画起：它自己和子孙，再画每一层祖先里排在它后面的（盖在它上面的）。
+    fn paint_from(&self, cover: NodeId, painter: &mut Painter, shared: &mut Shared) {
+        self.paint_node(cover, painter, shared);
+        let mut child = cover;
+        while let Some(parent) = self.parent(child) {
+            let siblings = &self.node(parent).children;
+            let after = siblings
+                .iter()
+                .position(|sibling| *sibling == child)
+                .map_or(siblings.len(), |index| index + 1);
+            for sibling in &siblings[after..] {
+                if self.layer(*sibling).is_none() {
+                    self.paint_node(*sibling, painter, shared);
+                }
+            }
+            child = parent;
+        }
+    }
+
+    fn paint_node(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
+        let node = self.node(id);
+        if !node.extent.intersects(painter.clip()) {
+            return;
+        }
+        let widget = self.widget(id);
+        let area = self.paint_area(id, shared.scale);
+        if area.intersects(painter.clip()) {
+            let mut own = painter.clipped(area);
+            let mut cx = PaintCx {
+                text: &mut shared.text,
+                theme: &shared.theme,
+                scale: shared.scale,
+                window: shared.window,
+                bounds: node.bounds,
+            };
+            widget.paint(&mut own, &mut cx);
+        }
+        let in_place = node
+            .children
+            .iter()
+            .filter(|child| self.layer(**child).is_none());
+        match widget.overflow() {
+            Overflow::Visible => {
+                for child in in_place {
+                    self.paint_node(*child, painter, shared);
+                }
+            }
+            Overflow::Clip | Overflow::Scroll => {
+                let mut inside = painter.clipped(node.bounds);
+                for child in in_place {
+                    self.paint_node(*child, &mut inside, shared);
+                }
+            }
+        }
+    }
+}
+
+/// `region` 去掉里面的 `part` 以后剩下的几块（上、下、左、右，最多四块）。
+fn subtract(region: Rect, part: Rect) -> impl Iterator<Item = Rect> {
+    [
+        Rect::from_edges(region.x, region.y, region.right(), part.y),
+        Rect::from_edges(region.x, part.bottom(), region.right(), region.bottom()),
+        Rect::from_edges(region.x, part.y, part.x, part.bottom()),
+        Rect::from_edges(part.right(), part.y, region.right(), part.bottom()),
+    ]
+    .into_iter()
+    .filter(|rest| !rest.is_empty())
+}

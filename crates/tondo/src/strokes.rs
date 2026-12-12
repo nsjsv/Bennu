@@ -53,6 +53,59 @@ impl Painter<'_> {
         );
     }
 
+    /// 一段圆弧，`width` 宽的线沿着半径 `radius` 的圆走，两头是圆的：从 `start`（弧度，0 朝右，
+    /// 屏幕上 y 朝下，所以正的是顺时针）转过 `sweep`。环形进度、转圈用。
+    pub fn stroke_arc(
+        &mut self,
+        center: (f32, f32),
+        radius: f32,
+        width: f32,
+        (start, sweep): (f32, f32),
+        color: Color,
+    ) {
+        use std::f32::consts::TAU;
+        if sweep >= TAU {
+            return self.stroke_circle(center, radius, width, color);
+        }
+        if sweep <= 0.0 || width <= 0.0 || color.a <= 0.0 {
+            return;
+        }
+        let half = width / 2.0;
+        let outer = radius + half;
+        let ends = [start, start + sweep].map(|angle| {
+            (
+                center.0 + radius * angle.cos(),
+                center.1 + radius * angle.sin(),
+            )
+        });
+        let bounds = Rect::from_edges(
+            (center.0 - outer - 1.0).floor() as i32,
+            (center.1 - outer - 1.0).floor() as i32,
+            (center.0 + outer + 1.0).ceil() as i32,
+            (center.1 + outer + 1.0).ceil() as i32,
+        );
+        let area = bounds.intersect(self.clip());
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let (dx, dy) = (px - center.0, py - center.1);
+                let along = (dy.atan2(dx) - start).rem_euclid(TAU);
+                // 落在弧的角度里的离圆多远；外面的离最近的那一头多远（两头的圆帽）。
+                let distance = if along <= sweep {
+                    ((dx * dx + dy * dy).sqrt() - radius).abs()
+                } else {
+                    ends.iter()
+                        .map(|end| ((px - end.0).powi(2) + (py - end.1).powi(2)).sqrt())
+                        .fold(f32::MAX, f32::min)
+                };
+                let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
+                if coverage > 0.0 {
+                    self.blend_pixel(x, y, color.premultiplied(coverage));
+                }
+            }
+        }
+    }
+
     fn circle(&mut self, center: (f32, f32), outer: f32, inner: Option<f32>, color: Color) {
         if outer <= 0.0 || color.a <= 0.0 {
             return;
@@ -100,6 +153,30 @@ mod tests {
 
     fn alpha(canvas: &Canvas, x: u32, y: u32) -> u8 {
         canvas.pixels()[((y * canvas.width() + x) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn an_arc_covers_only_its_sweep_with_round_ends() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let mut canvas = Canvas::new(60, 60);
+        // 从正上方顺时针转到正右方：右上那四分之一。
+        canvas.painter(canvas.bounds()).stroke_arc(
+            (30.0, 30.0),
+            20.0,
+            4.0,
+            (-FRAC_PI_2, FRAC_PI_2),
+            Color::hex(0xffffff),
+        );
+        let on_arc = (
+            30.0 + 20.0 * (PI / 4.0).cos(),
+            30.0 - 20.0 * (PI / 4.0).sin(),
+        );
+        assert_eq!(alpha(&canvas, on_arc.0 as u32, on_arc.1 as u32), 255);
+        assert_eq!(alpha(&canvas, 15, 45), 0, "左下不画");
+        assert_eq!(alpha(&canvas, 50, 45), 0, "右下不画");
+        // 正上方那一头是圆帽：往左超出一点（半个线宽以内）还有，再远没有。
+        assert!(alpha(&canvas, 28, 10) > 0);
+        assert_eq!(alpha(&canvas, 24, 10), 0);
     }
 
     #[test]

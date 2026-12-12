@@ -1,6 +1,6 @@
 //! 滚动区：内容比看得见的地方长时上下滚。
 
-use tondo::Painter;
+use tondo::{Axis, Painter, Rect};
 
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
@@ -31,7 +31,7 @@ pub fn scroll<S: 'static>(content: impl Into<Element<S>>) -> Scroll<S> {
             width: fill(),
             height: fill(),
         },
-        scroller: Scroller::new(),
+        scroller: Scroller::new(Axis::Vertical),
     }
 }
 
@@ -95,7 +95,9 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             scale,
         );
         cx.place(content, 0.0, -(offset as f32));
-        self.scroller.place_thumb(cx, thumb, own);
+        let (width, height) = (own.width.round() as i32, own.height.round() as i32);
+        let gutter = Rect::from_edges(width - gutter.round() as i32, 0, width, height);
+        self.scroller.place_thumb(cx, thumb, gutter);
         own
     }
 

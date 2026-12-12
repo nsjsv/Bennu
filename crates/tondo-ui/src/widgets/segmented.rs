@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
-use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, TextLine};
+use tondo::{FontWeight, Painter, PointerButton, Rect, TextLine};
 
-use super::press::{quantize, Pressable, FOLLOW, GLIDE};
+use super::jelly::JellySpan;
+use super::press::Pressable;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
@@ -24,9 +25,9 @@ pub struct Segmented<S: 'static> {
     frame: Frame,
     shaped: Option<(f32, Vec<TextLine>)>,
     pressable: Pressable,
-    /// 选中块在第几段（小数：拖动、滑动中途）。
-    knob: Spring,
-    painted_knob: i32,
+    /// 选中块的左右两头在第几段（小数：拖动、滑动中途；走的时候拉长）。
+    knob: JellySpan,
+    painted_knob: (i32, i32),
     /// 正在拖：按下的地方离选中块中心几段。
     grab: Option<f64>,
 }
@@ -37,6 +38,7 @@ pub fn segmented<S: 'static, L: Into<String>>(
     selected: usize,
 ) -> Segmented<S> {
     let options: Vec<String> = options.into_iter().map(Into::into).collect();
+    let knob = JellySpan::new(selected as f64, selected as f64 + 1.0);
     Segmented {
         options,
         selected,
@@ -44,8 +46,8 @@ pub fn segmented<S: 'static, L: Into<String>>(
         frame: Frame::default(),
         shaped: None,
         pressable: Pressable::new(),
-        knob: Spring::new(selected as f64, GLIDE),
-        painted_knob: quantize(selected as f64),
+        painted_knob: knob.look(),
+        knob,
         grab: None,
     }
 }
@@ -66,6 +68,12 @@ impl<S: 'static> Segmented<S> {
         self.options.len().saturating_sub(1) as f64
     }
 
+    /// 选中块现在在第几段（小数，按它两头的中间算）。
+    fn knob_position(&self) -> f64 {
+        let (start, end) = self.knob.edges();
+        (start + end) / 2.0 - 0.5
+    }
+
     /// 指针在 `x` 时选中块中心对着第几段（小数）。
     fn position(&self, x: f64, bounds: Rect) -> f64 {
         let count = self.options.len().max(1) as f64;
@@ -83,8 +91,9 @@ impl<S: 'static> Widget<S> for Segmented<S> {
             change |= Change::LAYOUT | Change::PAINT;
         }
         // 显示的永远是应用里的值：松手后应用没改，选中块滑回原来那段。
-        if self.grab.is_none() && self.knob.target() != incoming.selected as f64 {
-            self.knob.set_target(incoming.selected as f64);
+        let selected = incoming.selected as f64;
+        if self.grab.is_none() && self.knob.target().0 != selected {
+            self.knob.move_to(selected, selected + 1.0);
             change |= Change::ANIMATE;
         }
         self.options = incoming.options;
@@ -130,23 +139,50 @@ impl<S: 'static> Widget<S> for Segmented<S> {
         let count = self.options.len().max(1) as f32;
         let segment = bounds.width as f32 / count;
         let inset = cx.px(KNOB_INSET).round() as i32;
-        let t = self.painted_knob as f32 / 4096.0;
-        let knob_x = bounds.x as f32 + segment * t;
-        let knob = Rect::new(
-            knob_x.round() as i32 + inset,
-            bounds.y + inset,
-            segment.round() as i32 - 2 * inset,
-            bounds.height - 2 * inset,
+        // 冲到头上就挤在那里，不伸出轨道。
+        let (from, to) = (
+            (self.painted_knob.0 as f32 / 4096.0).max(0.0),
+            (self.painted_knob.1 as f32 / 4096.0).min(count),
         );
-        let knob_radius = cx.px(cx.theme.radius.inner);
+        let t = (from + to) / 2.0 - 0.5;
+        // 两头不一起走：走的时候拉长，到了晃一下；按下时绕中心缩小，松手弹开。
+        let (left, right) = (
+            bounds.x as f32 + segment * from + inset as f32,
+            bounds.x as f32 + segment * to - inset as f32,
+        );
+        let (top, bottom) = ((bounds.y + inset) as f32, (bounds.bottom() - inset) as f32);
+        let knob = Rect::from_edges(
+            left.round() as i32,
+            top as i32,
+            right.round() as i32,
+            bottom as i32,
+        );
+        let scale = self.pressable.scale(knob, cx.scale);
+        let (middle_x, middle_y) = ((left + right) / 2.0, (top + bottom) / 2.0);
+        let (half_width, half_height) =
+            ((right - left) / 2.0 * scale, (bottom - top) / 2.0 * scale);
+        let edges = [
+            middle_x - half_width,
+            middle_y - half_height,
+            middle_x + half_width,
+            middle_y + half_height,
+        ];
+        let knob_radius = cx.px(cx.theme.radius.inner) * scale;
+        // 影子跟着按下缩小的块：影子只画在块外面，按原大画的话块缩小后中间空出一道缝，影子成了一圈框。
         let shadow = palette.shadow.with_alpha(palette.shadow.a * 0.6);
         painter.draw_shadow(
-            knob.translate(0, cx.px(1.0).round() as i32),
+            Rect::from_edges(
+                edges[0].round() as i32,
+                edges[1].round() as i32,
+                edges[2].round() as i32,
+                edges[3].round() as i32,
+            ),
+            cx.px(1.0).round() as i32,
             knob_radius,
             cx.px(3.0).round(),
             shadow,
         );
-        painter.fill_rounded_rect_scaled(knob, knob_radius, self.pressable.scale(), palette.knob);
+        painter.fill_rounded_edges(edges, knob_radius, palette.knob);
         let Some((_, lines)) = &self.shaped else {
             return;
         };
@@ -181,7 +217,7 @@ impl<S: 'static> Widget<S> for Segmented<S> {
             } => {
                 // 按在选中块上就原地抓住；按在别的段，选中块先滑到指针下面。
                 let pointer = self.position(x, cx.bounds());
-                let knob = self.knob.value();
+                let knob = self.knob_position();
                 let grab = if (pointer - knob).abs() <= 0.5 {
                     pointer - knob
                 } else {
@@ -189,16 +225,15 @@ impl<S: 'static> Widget<S> for Segmented<S> {
                 };
                 self.grab = Some(grab);
                 self.pressable.press();
-                self.knob.retune(FOLLOW);
-                self.knob
-                    .set_target((pointer - grab).clamp(0.0, self.last()));
+                let target = (pointer - grab).clamp(0.0, self.last());
+                self.knob.follow(target, target + 1.0);
                 cx.capture_pointer();
                 Status::Handled
             }
             Event::PointerMoved { x, .. } => match self.grab {
                 Some(grab) => {
                     let target = (self.position(x, cx.bounds()) - grab).clamp(0.0, self.last());
-                    self.knob.set_target(target);
+                    self.knob.follow(target, target + 1.0);
                     Status::Handled
                 }
                 None => Status::Ignored,
@@ -210,9 +245,8 @@ impl<S: 'static> Widget<S> for Segmented<S> {
                 // 选中块停在哪段就选哪段（拖出控件外也按最近的那段）。
                 self.grab = None;
                 self.pressable.release();
-                let chosen = self.knob.target().round();
-                self.knob.retune(GLIDE);
-                self.knob.set_target(chosen);
+                let chosen = self.knob.target().0.round();
+                self.knob.move_to(chosen, chosen + 1.0);
                 if chosen as usize != self.selected {
                     cx.update(|app| action(app, chosen as usize));
                 }
@@ -225,7 +259,7 @@ impl<S: 'static> Widget<S> for Segmented<S> {
     fn animate(&mut self, seconds: f64) -> Animation {
         let pressed = self.pressable.animate(seconds);
         self.knob.step(seconds);
-        let knob = quantize(self.knob.value());
+        let knob = self.knob.look();
         let change = pressed.change | Change::paint_if(&self.painted_knob, &knob);
         self.painted_knob = knob;
         Animation {

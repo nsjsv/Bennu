@@ -10,7 +10,7 @@ pub struct SpringParams {
 }
 
 impl SpringParams {
-    /// 选中块、高亮块的移动：平滑到位，不冲过头（冲过头再弹回来显得活泼，不稳重），
+    /// 平滑到位的移动和过渡（单选圆点、开关变色、通知升起）：不冲过头，
     /// 约 0.15 秒走到九成。
     pub const MOTION: SpringParams = SpringParams {
         stiffness: 600.0,
@@ -26,6 +26,12 @@ impl SpringParams {
     /// 透明度、颜色的淡入淡出，值在 0..=1。
     pub const FADE: SpringParams = SpringParams {
         stiffness: 260.0,
+        damping_ratio: 1.0,
+        rest: 0.002,
+    };
+    /// 收起、消失的淡出，值在 0..=1：比出现快一倍多（约 0.1 秒淡到两成），要走的东西不拦着人。
+    pub const FADE_OUT: SpringParams = SpringParams {
+        stiffness: 900.0,
         damping_ratio: 1.0,
         rest: 0.002,
     };
@@ -166,6 +172,7 @@ mod tests {
             SpringParams::MOTION,
             SpringParams::SCROLL,
             SpringParams::FADE,
+            SpringParams::FADE_OUT,
         ] {
             let mut spring = Spring::new(0.0, params);
             spring.set_target(100.0);

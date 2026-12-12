@@ -1,14 +1,16 @@
-//! 排完以后：每个节点在窗口里的范围、浮层摆在哪、滚动能不能直接挪像素、这一帧要重画哪里。
+//! 排完以后：每个节点在哪个面上、在面上的范围，浮层、弹出面摆在哪，滚动能不能直接挪像素，
+//! 每个面这一帧要重画哪里。
 
 use tondo::{Damage, Rect};
 
-use super::{NodeId, Tree};
+use super::{NodeId, PopupPlacement, Surface, Tree};
 use crate::units::{Constraints, Extent};
-use crate::widget::{Layer, Overflow, Shared};
+use crate::widget::{Anchor, Layer, Overflow, Shared};
 
 /// 一块整体平移的像素：先挪，再画要重画的。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Blit {
+    pub surface: Surface,
     pub area: Rect,
     /// 往下挪多少（物理像素，负数往上）。
     pub dy: i32,
@@ -44,41 +46,117 @@ impl<S: 'static> Tree<S> {
             constraints.max.width.round() as i32,
             constraints.max.height.round() as i32,
         );
+        self.window_scale = shared.scale;
         self.layout_node(root, constraints, shared, app);
         self.place(root, 0.0, 0.0);
         self.floating.clear();
+        let previous = std::mem::take(&mut self.popups);
         self.readers.clear();
-        self.update_bounds(root, (0.0, 0.0), self.window, 0, shared.scale);
+        self.scrolls.clear();
+        self.update_bounds(
+            root,
+            (0.0, 0.0),
+            self.window,
+            0,
+            shared.scale,
+            Surface::Window,
+        );
         // 浮层最后摆：它们挂着的控件已经摆好了，又画在所有东西上面（挪像素的规矩按画的顺序）。
+        // 子菜单在摆它的菜单时才加进来，所以总在它的菜单后面。
         let mut next = 0;
         while next < self.floating.len() {
             let float = self.floating[next];
             next += 1;
-            let origin = self.float_origin(float, shared.scale);
-            self.update_bounds(float, origin, self.window, 0, shared.scale);
+            match self.layer(float) {
+                Some(Layer::Menu(anchor)) => {
+                    let placement = self.place_popup(float, anchor);
+                    let origin = (placement.body.x as f32, placement.body.y as f32);
+                    let (width, height) =
+                        (placement.size.width as i32, placement.size.height as i32);
+                    let surface = Surface::Popup(float);
+                    self.popups.push(placement);
+                    self.update_bounds(
+                        float,
+                        origin,
+                        Rect::new(0, 0, width, height),
+                        0,
+                        placement.scale,
+                        surface,
+                    );
+                }
+                _ => {
+                    let origin = self.float_origin(float, shared.scale);
+                    self.update_bounds(
+                        float,
+                        origin,
+                        self.window,
+                        0,
+                        shared.scale,
+                        Surface::Window,
+                    );
+                }
+            }
+        }
+        self.keep_closing_popups(previous);
+        self.resume_in_sight();
+    }
+
+    /// 弹出面：锚点在挂着它的控件所在的面上（按那个面的缩放）；面四周留出影子的一圈，整块按
+    /// 整数个逻辑像素取（按自己的缩放），缓冲区和合成器摆的大小严丝合缝，不发虚。
+    fn place_popup(&self, float: NodeId, anchor: Anchor) -> PopupPlacement {
+        let owner = self.parent(float).expect("菜单挂在控件上");
+        let owner_bounds = self.bounds(owner);
+        let owner_scale = self.surface_scale(self.surface(owner));
+        let scale = self.node(float).popup_scale.unwrap_or(owner_scale);
+        let anchor_rect = match anchor.area {
+            None => owner_bounds,
+            Some((x, y, width, height)) => {
+                let px = |logical: f32| (logical * owner_scale).round() as i32;
+                Rect::new(
+                    owner_bounds.x + px(x),
+                    owner_bounds.y + px(y),
+                    px(width).max(1),
+                    px(height).max(1),
+                )
+            }
+        };
+        let margin = (self.widget(float).reach() * scale).ceil() as i32;
+        let size = self.node(float).size;
+        let body_size = (size.width.round() as i32, size.height.round() as i32);
+        let whole = |body: i32| {
+            let logical = ((body + 2 * margin) as f32 / scale).ceil();
+            (logical * scale).round() as u32
+        };
+        PopupPlacement {
+            float,
+            parent: self.surface(owner),
+            anchor: anchor_rect,
+            side: anchor.side,
+            size: tondo::Size {
+                width: whole(body_size.0),
+                height: whole(body_size.1),
+            },
+            body: Rect::new(margin, margin, body_size.0, body_size.1),
+            scale,
         }
     }
 
-    /// 浮层摆在哪（物理像素）：贴着父控件，或者在窗口底部；不出窗口。
+    /// 窗口上的浮层摆在哪（物理像素）：提示贴着父控件，通知在窗口底部；不出窗口。
     fn float_origin(&self, id: NodeId, scale: f32) -> (f32, f32) {
         let size = self.node(id).size;
         let anchor = self
             .parent(id)
             .map_or(self.window, |parent| self.bounds(parent));
         let window = self.window;
-        let layer = self.layer(id).expect("只摆浮层");
-        let gap = scale
-            * match layer {
-                Layer::Menu => 6.0,
-                Layer::Tip => 8.0,
-                Layer::Notice => 24.0,
-            };
-        let (x, y) = match layer {
-            Layer::Menu | Layer::Tip => {
-                let x = match layer {
-                    Layer::Menu => anchor.x as f32,
-                    _ => anchor.x as f32 + (anchor.width as f32 - size.width) / 2.0,
-                };
+        let (x, y) = match self.layer(id).expect("只摆浮层") {
+            Layer::Dialog { .. } => (window.x as f32, window.y as f32),
+            Layer::Notice => (
+                window.x as f32 + (window.width as f32 - size.width) / 2.0,
+                window.bottom() as f32 - 24.0 * scale - size.height,
+            ),
+            _ => {
+                let gap = 8.0 * scale;
+                let x = anchor.x as f32 + (anchor.width as f32 - size.width) / 2.0;
                 let below = anchor.bottom() as f32 + gap;
                 let above = anchor.y as f32 - gap - size.height;
                 let fits_below = below + size.height <= window.bottom() as f32;
@@ -91,10 +169,6 @@ impl<S: 'static> Tree<S> {
                     },
                 )
             }
-            Layer::Notice => (
-                window.x as f32 + (window.width as f32 - size.width) / 2.0,
-                window.bottom() as f32 - gap - size.height,
-            ),
         };
         let right = (window.right() as f32 - size.width).max(window.x as f32);
         (x.clamp(window.x as f32, right), y)
@@ -109,6 +183,7 @@ impl<S: 'static> Tree<S> {
         clip: Rect,
         shift: i32,
         scale: f32,
+        surface: Surface,
     ) {
         let node = self.node(id);
         let bounds = snap(origin, node.size);
@@ -116,29 +191,38 @@ impl<S: 'static> Tree<S> {
             && !node.dirty
             && node.painted.is_some()
             && bounds == node.bounds.translate(0, shift);
-        let changed = bounds != node.bounds || clip != node.clip;
+        let changed = bounds != node.bounds || clip != node.clip || surface != node.surface;
         let node = self.node_mut(id);
         node.bounds = bounds;
         node.clip = clip;
+        node.surface = surface;
         if moved_along {
             // 原来露着的部分跟着像素挪到了新位置，新露出来的部分在露出的那一条里重画。
             let area = self.paint_area(id, scale);
             self.node_mut(id).painted = Some(area);
-        } else if shift != 0 || changed || self.under_blit(id) {
+        } else if changed || self.under_blit(id) {
+            // 没跟着挪、范围也没变的，只有像素被挪走了才要重画：钉住不滚的表头不在挪的那块里。
             self.mark_dirty(id);
         }
         if self.widget(id).backdrop(bounds, scale).is_some() {
             self.readers.push(id);
         }
         let overflow = self.widget(id).overflow();
+        if overflow == Overflow::Scroll {
+            self.scrolls.push(id);
+        }
         let inner_clip = match overflow {
             Overflow::Visible => clip,
             Overflow::Clip | Overflow::Scroll => clip.intersect(bounds),
         };
+        let scrolling_clip = match overflow {
+            Overflow::Scroll => inner_clip.intersect(self.widget(id).scroll_area(bounds)),
+            Overflow::Visible | Overflow::Clip => inner_clip,
+        };
         let inner_shift = if shift != 0 {
             shift
         } else if overflow == Overflow::Scroll && !self.node(id).dirty {
-            self.plan_blit(id, origin, inner_clip)
+            self.plan_blit(id, origin, scrolling_clip, surface)
         } else {
             0
         };
@@ -150,12 +234,17 @@ impl<S: 'static> Tree<S> {
                 continue;
             }
             let offset = self.node(child).origin;
+            let clip = match self.widget(child).pinned() {
+                true => inner_clip,
+                false => scrolling_clip,
+            };
             self.update_bounds(
                 child,
                 (origin.0 + offset.0, origin.1 + offset.1),
-                inner_clip,
+                clip,
                 inner_shift,
                 scale,
+                surface,
             );
             extent = extent.union(self.node(child).extent);
         }
@@ -165,7 +254,7 @@ impl<S: 'static> Tree<S> {
     /// 滚动区里的子控件一起上下挪了多少：按画过、挪了位置的子控件里最多的那个挪法算，能挪像素
     /// 就记下。没按这个量挪的子控件（滑过去的选中块、滚动条）在 [`Self::update_bounds`] 里被标记
     /// 重画，所以挑哪个都对，挑最多的那个重画得最少。
-    fn plan_blit(&mut self, id: NodeId, origin: (f32, f32), area: Rect) -> i32 {
+    fn plan_blit(&mut self, id: NodeId, origin: (f32, f32), area: Rect, surface: Surface) -> i32 {
         let mut moves: Vec<i32> = self
             .node(id)
             .children
@@ -188,7 +277,7 @@ impl<S: 'static> Tree<S> {
             .map(|run| run[0]);
         match most {
             Some(dy) if dy.abs() < area.height => {
-                self.blits.push(Blit { area, dy });
+                self.blits.push(Blit { surface, area, dy });
                 dy
             }
             _ => 0,
@@ -197,15 +286,23 @@ impl<S: 'static> Tree<S> {
 
     /// 画在挪了的像素上面的节点（按画的顺序在滚动区后面）：它的像素被一起挪走了。
     fn under_blit(&self, id: NodeId) -> bool {
-        self.node(id)
-            .painted
-            .is_some_and(|painted| self.blits.iter().any(|blit| blit.area.intersects(painted)))
+        let node = self.node(id);
+        node.painted.is_some_and(|painted| {
+            self.blits
+                .iter()
+                .any(|blit| blit.surface == node.surface && blit.area.intersects(painted))
+        })
     }
 
-    /// 这一帧画布上要做的：先挪像素，再重画变了的节点上次和这次画的范围、删掉的节点画过的
-    /// 范围、挪完露出来的那一条。记下这次画的范围，下一次比较用。
-    pub fn take_damage(&mut self, scale: f32) -> Repaint {
-        let blits = std::mem::take(&mut self.blits);
+    /// `surface` 面这一帧要做的：先挪像素，再重画变了的节点上次和这次画的范围、删掉的节点画过的
+    /// 范围、挪完露出来的那一条。记下这次画的范围，下一次比较用。别的面的留着等它们画。
+    pub fn take_damage(&mut self, surface: Surface) -> Repaint {
+        let scale = self.surface_scale(surface);
+        self.forget_gone_surfaces();
+        let (blits, others): (Vec<Blit>, Vec<Blit>) = std::mem::take(&mut self.blits)
+            .into_iter()
+            .partition(|blit| blit.surface == surface);
+        self.blits = others;
         let mut regions = Damage::default();
         // 挪像素以前画上去的：原地要重画，被挪到滚动区里别处的那一份也要。
         let stale = |regions: &mut Damage, rect: Rect| {
@@ -218,13 +315,18 @@ impl<S: 'static> Tree<S> {
                 );
             }
         };
-        for rect in std::mem::take(&mut self.removed) {
+        let (removed, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.removed)
+            .into_iter()
+            .partition(|(on, _)| *on == surface);
+        self.removed = others;
+        for (_, rect) in removed {
             stale(&mut regions, rect);
         }
-        for id in std::mem::take(&mut self.dirty) {
-            if !self.contains(id) {
-                continue;
-            }
+        let (dirty, others): (Vec<NodeId>, Vec<NodeId>) = std::mem::take(&mut self.dirty)
+            .into_iter()
+            .partition(|id| self.surface(*id) == surface);
+        self.dirty = others;
+        for id in dirty {
             let area = self.paint_area(id, scale);
             let node = self.node_mut(id);
             node.dirty = false;
@@ -236,7 +338,11 @@ impl<S: 'static> Tree<S> {
         for blit in &blits {
             regions.add(blit.exposed());
         }
-        for id in self.readers.iter().filter(|id| self.contains(**id)) {
+        for id in self
+            .readers
+            .iter()
+            .filter(|id| self.contains(**id) && self.surface(**id) == surface)
+        {
             let node = self.node(*id);
             if let Some((trigger, region)) = self.widget(*id).backdrop(node.bounds, scale) {
                 regions.absorb(trigger, region.intersect(node.clip));
@@ -245,22 +351,58 @@ impl<S: 'static> Tree<S> {
         Repaint { blits, regions }
     }
 
-    /// 整窗重画：所有节点都按这次的范围记下。
-    pub fn mark_all_painted(&mut self, scale: f32) {
-        self.dirty.clear();
-        self.removed.clear();
-        self.blits.clear();
+    /// 删掉的节点、收起的弹出面上还记着的要重画的丢掉：它们的面已经没了，不会再来取。
+    fn forget_gone_surfaces(&mut self) {
+        let alive = |tree: &Self, surface: Surface| match surface {
+            Surface::Window => true,
+            Surface::Popup(float) => tree
+                .popups
+                .iter()
+                .any(|popup| popup.float == float && tree.stored(float)),
+        };
+        let dirty = std::mem::take(&mut self.dirty);
+        self.dirty = dirty
+            .into_iter()
+            .filter(|id| self.stored(*id) && alive(self, self.surface(*id)))
+            .collect();
+        let removed = std::mem::take(&mut self.removed);
+        self.removed = removed
+            .into_iter()
+            .filter(|(surface, _)| alive(self, *surface))
+            .collect();
+        let blits = std::mem::take(&mut self.blits);
+        self.blits = blits
+            .into_iter()
+            .filter(|blit| alive(self, blit.surface))
+            .collect();
+    }
+
+    /// `surface` 整面重画：上面的节点都按这次的范围记下，要重画的都清掉。
+    pub fn mark_painted(&mut self, surface: Surface) {
+        let scale = self.surface_scale(surface);
+        self.forget_gone_surfaces();
+        self.removed.retain(|(on, _)| *on != surface);
+        self.blits.retain(|blit| blit.surface != surface);
+        let dirty = std::mem::take(&mut self.dirty);
+        self.dirty = dirty
+            .into_iter()
+            .filter(|id| self.surface(*id) != surface)
+            .collect();
         for index in 0..self.nodes.len() {
-            if self.nodes[index].is_some() {
-                let id = NodeId {
-                    index: index as u32,
-                    generation: self.generations[index],
-                };
-                let area = self.paint_area(id, scale);
-                let node = self.node_mut(id);
-                node.painted = Some(area);
-                node.dirty = false;
+            let Some(node) = &self.nodes[index] else {
+                continue;
+            };
+            if node.surface != surface {
+                continue;
             }
+            let id = NodeId {
+                index: index as u32,
+                generation: self.generations[index],
+            };
+            let area = self.paint_area(id, scale);
+            let node = self.node_mut(id);
+            node.painted = Some(area);
+            node.dirty = false;
         }
     }
 

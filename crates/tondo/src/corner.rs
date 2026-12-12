@@ -42,22 +42,33 @@ impl RoundedShape {
         )
     }
 
-    /// `rect` 绕中心缩放 `scale` 倍（半径一起缩）。边缘落在小数像素上。
-    pub(crate) fn scaled(rect: Rect, radius: f32, scale: f32) -> Self {
+    /// `rect` 绕中心横向、纵向各缩放 `scale` 倍（半径按小的那个缩）。边缘落在小数像素上。
+    pub(crate) fn scaled(rect: Rect, radius: f32, (scale_x, scale_y): (f32, f32)) -> Self {
         let center_x = rect.x as f32 + rect.width as f32 / 2.0;
         let center_y = rect.y as f32 + rect.height as f32 / 2.0;
-        let half_width = rect.width as f32 / 2.0 * scale;
-        let half_height = rect.height as f32 / 2.0 * scale;
+        let half_width = rect.width as f32 / 2.0 * scale_x;
+        let half_height = rect.height as f32 / 2.0 * scale_y;
         Self::from_edges(
             center_x - half_width,
             center_y - half_height,
             center_x + half_width,
             center_y + half_height,
-            radius * scale,
+            radius * scale_x.min(scale_y),
         )
     }
 
-    fn from_edges(left: f32, top: f32, right: f32, bottom: f32, radius: f32) -> Self {
+    /// 四边各往里收 `by`、圆角半径换成 `radius` 的形状（描边的内框）。
+    pub(crate) fn inset(&self, by: f32, radius: f32) -> Self {
+        Self::from_edges(
+            self.left + by,
+            self.top + by,
+            self.right - by,
+            self.bottom - by,
+            radius,
+        )
+    }
+
+    pub(crate) fn from_edges(left: f32, top: f32, right: f32, bottom: f32, radius: f32) -> Self {
         let half = ((right - left) / 2.0).min((bottom - top) / 2.0).max(0.0);
         let radius = radius.clamp(0.0, half);
         let extent = (radius * SMOOTHING).min(half);

@@ -120,7 +120,8 @@ fn linear<S: 'static>(
     let scale = cx.scale();
     let padding = scaled(props.padding, scale);
     let (pad_main, pad_cross) = along(axis, padding.horizontal(), padding.vertical());
-    let (max_main, max_cross) = along(axis, constraints.max.width, constraints.max.height);
+    let room = constraints.inside(props.frame, scale).max;
+    let (max_main, max_cross) = along(axis, room.width, room.height);
     let room_main = (max_main - pad_main).max(0.0);
     let room_cross = (max_cross - pad_cross).max(0.0);
     let children = cx.children();
@@ -186,7 +187,9 @@ fn overlay<S: 'static>(
 ) -> Extent {
     let scale = cx.scale();
     let padding = scaled(props.padding, scale);
-    let inner = constraints.shrink(padding.horizontal(), padding.vertical());
+    let inner = constraints
+        .inside(props.frame, scale)
+        .shrink(padding.horizontal(), padding.vertical());
     let children = cx.children();
     let sizes: Vec<Extent> = children
         .iter()
@@ -377,7 +380,9 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
         let padding = scaled(self.props.padding, scale);
-        let inner = constraints.shrink(padding.horizontal(), padding.vertical());
+        let inner = constraints
+            .inside(self.props.frame, scale)
+            .shrink(padding.horizontal(), padding.vertical());
         let child = cx.children().first().copied();
         let content = child.map_or(Extent::ZERO, |child| cx.measure(child, inner));
         let padded = Extent::new(
@@ -412,7 +417,8 @@ impl<S: 'static> Widget<S> for ContainerWidget {
         if let Some(sigma) = self.props.shadow {
             let offset = cx.px(sigma * SHADOW_DROP).round() as i32;
             painter.draw_shadow(
-                cx.bounds.translate(0, offset),
+                cx.bounds,
+                offset,
                 radius,
                 cx.px(sigma),
                 cx.theme.palette.shadow,

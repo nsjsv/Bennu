@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
 
-use super::press::{quantize, Pressable, SLIDE};
+use super::jelly::{squeezed, JellySpan};
+use super::press::{quantize, Pressable};
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
@@ -24,9 +25,9 @@ pub struct Slider<S: 'static> {
     action: Option<ChangeAction<S>>,
     frame: Frame,
     pressable: Pressable,
-    /// 圆钮在轨道上的位置，0..=1。
-    position: Spring,
-    painted_position: i32,
+    /// 圆钮左右两头在轨道上的位置，0..=1：滑过去、拖着走时拉长，停下晃一下。
+    position: JellySpan,
+    painted_position: (i32, i32),
     dragging: bool,
 }
 
@@ -42,8 +43,8 @@ pub fn slider<S: 'static>(range: RangeInclusive<f64>, value: f64) -> Slider<S> {
             height: Length::Hug,
         },
         pressable: Pressable::new(),
-        position: Spring::new(position, SLIDE),
-        painted_position: quantize(position),
+        position: JellySpan::new(position, position),
+        painted_position: (quantize(position), quantize(position)),
         dragging: false,
     }
 }
@@ -100,8 +101,8 @@ impl<S: 'static> Widget<S> for Slider<S> {
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
         // 拖动时圆钮跟着指针，应用改回来的值和指针一致，不用再滑。
         let target = fraction(&incoming.range, incoming.value);
-        if !self.dragging && self.position.target() != target {
-            self.position.set_target(target);
+        if !self.dragging && self.position.target().0 != target {
+            self.position.move_to(target, target);
             change |= Change::ANIMATE;
         }
         if self.action.is_some() != incoming.action.is_some() {
@@ -120,7 +121,12 @@ impl<S: 'static> Widget<S> for Slider<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let content = Extent::new(cx.px(160.0), cx.px(SLIDER_HEIGHT));
-        constraints.fit(self.frame, content, cx.scale())
+        let extent = constraints.fit(self.frame, content, cx.scale());
+        // 位置按整条轨道算，圆钮只占一小段：晃多少要按圆钮自己的长度。
+        let knob = 2.0 * (KNOB_RADIUS * cx.scale()).round();
+        self.position
+            .set_own_length(f64::from(knob / (extent.width - knob).max(1.0)));
+        extent
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -128,22 +134,42 @@ impl<S: 'static> Widget<S> for Slider<S> {
         let track = self.track(cx.bounds, cx.scale);
         let radius = track.height as f32 / 2.0;
         painter.fill_rounded_rect(track, radius, palette.high);
-        let t = (self.painted_position as f32 / 4096.0).clamp(0.0, 1.0);
-        let knob_x = track.x as f32 + track.width as f32 * t;
+        // 圆钮两头不一起走：拉成胶囊、变扁一点，到了被挤短、鼓起来；冲到轨道头上就挤在那里，不出界。
+        let at = |painted: i32| {
+            track.x as f32 + track.width as f32 * (painted as f32 / 4096.0).clamp(0.0, 1.0)
+        };
+        let (from, to) = (at(self.painted_position.0), at(self.painted_position.1));
+        let knob_x = (from + to) / 2.0;
         let filled = Rect::from_edges(track.x, track.y, knob_x.round() as i32, track.bottom());
         painter.fill_rounded_rect(filled, radius, palette.accent);
-        let center = (knob_x, track.y as f32 + track.height as f32 / 2.0);
+        let middle = track.y as f32 + track.height as f32 / 2.0;
+        let knob = cx.px(KNOB_RADIUS).round();
+        let half = squeezed(2.0 * knob, to - from + 2.0 * knob) / 2.0;
+        let capsule = |reach: f32| {
+            let grow = reach - knob;
+            [
+                from - knob - grow,
+                middle - half - grow,
+                to + knob + grow,
+                middle + half + grow,
+            ]
+        };
         let press = self.pressable.press_amount();
         let halo = self.pressable.hover_amount().max(press);
         if halo > 0.0 {
-            painter.fill_circle(
-                center,
-                cx.px(HALO_RADIUS).round(),
+            let reach = cx.px(HALO_RADIUS).round();
+            painter.fill_rounded_edges(
+                capsule(reach),
+                half + reach - knob,
                 palette.accent.with_alpha(0.16 * halo),
             );
         }
-        painter.fill_circle(center, cx.px(KNOB_RADIUS).round(), palette.accent);
-        painter.fill_circle(center, cx.px(3.5) * (1.0 - press * 0.4), palette.on_accent);
+        painter.fill_rounded_edges(capsule(knob), half, palette.accent);
+        painter.fill_circle(
+            (knob_x, middle),
+            cx.px(3.5) * (1.0 - press * 0.4),
+            palette.on_accent,
+        );
     }
 
     /// 圆钮到两头时光晕超出左右边的量；上下超出的比这少（控件比圆钮高）。
@@ -171,14 +197,14 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 let position = self.position_at(x, cx.bounds(), cx.scale());
                 self.dragging = true;
                 self.pressable.press();
-                self.position.set_target(position);
+                self.position.move_to(position, position);
                 report(self, cx, position);
                 cx.capture_pointer();
                 Status::Handled
             }
             Event::PointerMoved { x, .. } if self.dragging => {
                 let position = self.position_at(x, cx.bounds(), cx.scale());
-                self.position.jump_to(position);
+                self.position.follow(position, position);
                 report(self, cx, position);
                 Status::Handled
             }
@@ -201,7 +227,7 @@ impl<S: 'static> Widget<S> for Slider<S> {
     fn animate(&mut self, seconds: f64) -> Animation {
         let pressed = self.pressable.animate(seconds);
         self.position.step(seconds);
-        let position = quantize(self.position.value());
+        let position = self.position.look();
         let change = pressed.change | Change::paint_if(&self.painted_position, &position);
         self.painted_position = position;
         Animation {

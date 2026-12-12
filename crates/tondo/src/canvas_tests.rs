@@ -1,0 +1,367 @@
+//! 画布的绘制、混色。
+
+use super::{div255, Canvas};
+use crate::{Color, Rect};
+
+fn pixel(canvas: &Canvas, x: u32, y: u32) -> [u8; 4] {
+    let index = ((y * canvas.width() + x) * 4) as usize;
+    canvas.pixels()[index..index + 4].try_into().unwrap()
+}
+
+#[test]
+fn blending_two_channels_at_once_matches_one_at_a_time() {
+    for keep in 0..=255u32 {
+        for value in 0..=255u32 {
+            let pixel = u32::from_le_bytes([
+                value as u8,
+                (255 - value) as u8,
+                (value / 2) as u8,
+                (value | 1) as u8,
+            ]);
+            let expected = u32::from_le_bytes(
+                pixel
+                    .to_le_bytes()
+                    .map(|channel| div255(u32::from(channel) * keep) as u8),
+            );
+            assert_eq!(
+                super::scale_channels(pixel, keep),
+                expected,
+                "keep {keep} value {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cached_pattern_recolors_like_drawing_it_directly() {
+    let frame = Rect::new(10, 10, 24, 24);
+    let draw = |painter: &mut crate::Painter, frame: Rect, color: Color| {
+        painter.fill_circle((frame.x as f32 + 12.0, frame.y as f32 + 12.0), 9.5, color);
+    };
+    for color in [Color::hex(0x3366cc), Color::rgba(0.9, 0.2, 0.1, 0.6)] {
+        let mut direct = Canvas::new(48, 48);
+        draw(&mut direct.painter(direct.bounds()), frame, color);
+        let mut cached = Canvas::new(48, 48);
+        let bounds = cached.bounds();
+        cached
+            .painter(bounds)
+            .draw_cached(7, frame, color, |painter, local| {
+                draw(painter, local, Color::hex(0xffffff))
+            });
+        for (got, wanted) in cached.pixels().iter().zip(direct.pixels()) {
+            assert!(got.abs_diff(*wanted) <= 1, "{got} 对 {wanted}");
+        }
+    }
+}
+
+#[test]
+fn div255_matches_rounded_division() {
+    for value in 0..=255 * 255 {
+        assert_eq!(div255(value), (value + 127) / 255, "{value}");
+    }
+}
+
+#[test]
+fn painting_never_leaves_the_clip() {
+    let mut canvas = Canvas::new(40, 40);
+    let clip = Rect::new(10, 10, 10, 10);
+    let mut painter = canvas.painter(clip);
+    painter.fill_rect(Rect::new(0, 0, 40, 40), Color::hex(0xffffff));
+    painter.fill_rounded_rect(Rect::new(0, 0, 40, 40), 12.0, Color::hex(0xff0000));
+    painter.draw_mask(5, 5, (30, 30), &[255; 900], Color::hex(0x00ff00));
+    for y in 0..40 {
+        for x in 0..40 {
+            let inside = clip.contains(f64::from(x) + 0.5, f64::from(y) + 0.5);
+            assert_eq!(pixel(&canvas, x, y) != [0; 4], inside, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn rounded_rect_corners_are_partially_covered_and_edges_solid() {
+    let mut canvas = Canvas::new(40, 40);
+    let shape = Rect::new(0, 0, 40, 40);
+    canvas
+        .painter(shape)
+        .fill_rounded_rect(shape, 10.0, Color::hex(0xffffff));
+    assert_eq!(pixel(&canvas, 0, 0)[3], 0, "角外");
+    assert_eq!(pixel(&canvas, 20, 0)[3], 255, "上边中间");
+    assert_eq!(pixel(&canvas, 0, 20)[3], 255, "左边中间");
+    let partial = (0..20).any(|y| (1..255).contains(&pixel(&canvas, 0, y)[3]));
+    assert!(partial, "角的边上应有部分覆盖的像素");
+}
+
+/// 查表画的和逐个像素算的覆盖率一样：大小卡片、奇数宽高、胶囊、半露在裁剪框外的都是。
+#[test]
+fn corner_masks_match_per_pixel_coverage() {
+    let cases = [
+        (Rect::new(3, 2, 60, 30), 10.0, Rect::new(0, 0, 70, 40)),
+        (Rect::new(1, 1, 41, 35), 12.0, Rect::new(0, 0, 70, 40)),
+        (Rect::new(2, 3, 64, 36), 18.0, Rect::new(0, 0, 70, 40)),
+        (Rect::new(5, 4, 33, 21), 4.0, Rect::new(10, 8, 20, 30)),
+    ];
+    for (rect, radius, clip) in cases {
+        let mut canvas = Canvas::new(70, 40);
+        canvas
+            .painter(clip)
+            .fill_rounded_rect(rect, radius, Color::hex(0xffffff));
+        let shape = crate::corner::RoundedShape::new(rect, radius, 0.0);
+        for y in 0..40 {
+            for x in 0..70 {
+                let inside = clip.contains(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let expected = if inside {
+                    (shape.coverage(x, y) * 255.0 + 0.5) as u8
+                } else {
+                    0
+                };
+                assert_eq!(
+                    pixel(&canvas, x as u32, y as u32)[3],
+                    expected,
+                    "{rect:?} r{radius}，({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+/// 描边整段算的部分和逐个像素算「外框减内框」一样。
+#[test]
+fn stroke_spans_match_per_pixel_coverage() {
+    for (rect, radius, width) in [
+        (Rect::new(3, 2, 60, 30), 10.0, 1.0),
+        (Rect::new(5, 4, 50, 33), 14.0, 2.0),
+        (Rect::new(2, 2, 40, 20), 3.0, 1.5),
+    ] {
+        let mut canvas = Canvas::new(70, 40);
+        canvas.painter(Rect::new(0, 0, 70, 40)).stroke_rounded_rect(
+            rect,
+            radius,
+            width,
+            Color::hex(0xffffff),
+        );
+        let outer = crate::corner::RoundedShape::new(rect, radius, 0.0);
+        let inner = crate::corner::RoundedShape::new(rect, (radius - width).max(0.0), width);
+        for y in 0..40 {
+            for x in 0..70 {
+                let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
+                let expected = Color::hex(0xffffff).premultiplied(coverage)[3];
+                assert_eq!(
+                    pixel(&canvas, x as u32, y as u32)[3],
+                    expected,
+                    "{rect:?}，({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+/// 缩放的描边（按下的勾选框）：缩放 1 和不缩放画得一样；缩放时整段算的和逐个像素算的一样。
+#[test]
+fn scaled_strokes_match_per_pixel_coverage() {
+    let rect = Rect::new(5, 4, 50, 30);
+    let white = Color::hex(0xffffff);
+    let stroke = |scale: Option<f32>| {
+        let mut canvas = Canvas::new(70, 40);
+        {
+            let mut painter = canvas.painter(Rect::new(0, 0, 70, 40));
+            match scale {
+                Some(scale) => painter.stroke_rounded_rect_scaled(rect, 8.0, scale, 1.8, white),
+                None => painter.stroke_rounded_rect(rect, 8.0, 1.8, white),
+            }
+        }
+        canvas
+    };
+    assert_eq!(stroke(Some(1.0)).pixels(), stroke(None).pixels());
+    for scale in [0.93, 1.013] {
+        let canvas = stroke(Some(scale));
+        let outer = crate::corner::RoundedShape::scaled(rect, 8.0, (scale, scale));
+        let inner = outer.inset(1.8, 8.0 * scale - 1.8);
+        for y in 0..40 {
+            for x in 0..70 {
+                let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
+                assert_eq!(
+                    pixel(&canvas, x as u32, y as u32)[3],
+                    white.premultiplied(coverage)[3],
+                    "缩放 {scale}，({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+/// 整段填的中间和逐个像素算的结果必须一样，整数边缘、小数边缘都是。
+#[test]
+fn interior_spans_match_per_pixel_coverage() {
+    for scale in [(1.0, 1.0), (0.973, 0.973), (0.951, 0.93), (1.012, 0.968)] {
+        let rect = Rect::new(3, 2, 60, 30);
+        let mut fast = Canvas::new(70, 40);
+        fast.painter(Rect::new(0, 0, 70, 40))
+            .fill_rounded_rect_scaled(rect, 10.0, scale, Color::hex(0xffffff));
+        let shape = crate::corner::RoundedShape::scaled(rect, 10.0, scale);
+        for y in 0..40 {
+            for x in 0..70 {
+                let expected = (shape.coverage(x, y) * 255.0 + 0.5) as u8;
+                assert_eq!(
+                    pixel(&fast, x as u32, y as u32)[3],
+                    expected,
+                    "缩放 {scale:?}，({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shifting_rows_moves_content_and_keeps_outside_untouched() {
+    let mut canvas = Canvas::new(4, 6);
+    for y in 0..6 {
+        let shade = Color::rgba(y as f32 / 10.0, 0.0, 0.0, 1.0);
+        canvas
+            .painter(canvas_bounds())
+            .fill_rect(Rect::new(0, y, 4, 1), shade);
+    }
+    let before: Vec<[u8; 4]> = (0..6).map(|y| pixel(&canvas, 1, y)).collect();
+    canvas.shift_rows(Rect::new(1, 1, 2, 4), -1);
+    // 区域内往上挪一行：第 1、2、3 行变成原来的第 2、3、4 行。
+    for y in 1..4 {
+        assert_eq!(pixel(&canvas, 1, y), before[y as usize + 1]);
+    }
+    assert_eq!(pixel(&canvas, 0, 1), before[1], "区域外不动");
+    assert_eq!(pixel(&canvas, 1, 5), before[5], "区域外不动");
+
+    fn canvas_bounds() -> Rect {
+        Rect::new(0, 0, 4, 6)
+    }
+}
+
+mod corner_cost {
+    use crate::Canvas;
+    use crate::{Color, Rect};
+    use std::time::Instant;
+
+    /// 量圆角矩形画一个要多久（连续曲率的角最贵的就是角上那些像素）。
+    #[test]
+    #[ignore = "量时间用：cargo test --profile fast -p tondo rounded_rect_cost -- --ignored --nocapture"]
+    fn rounded_rect_cost() {
+        let mut canvas = Canvas::new(800, 600);
+        let color = Color::hex(0x336699).with_alpha(0.9);
+        for (label, rect, radius, count) in [
+            ("卡片 400×300 r22", Rect::new(50, 50, 400, 300), 22.0, 4000),
+            ("按钮 120×36 r12", Rect::new(50, 50, 120, 36), 12.0, 40000),
+            ("按下缩放 120×36", Rect::new(50, 50, 120, 36), 12.0, 40000),
+        ] {
+            let mut painter = canvas.painter(Rect::new(0, 0, 800, 600));
+            let started = Instant::now();
+            for index in 0..count {
+                if label.starts_with("按下") {
+                    let scale = 0.955 + (index % 10) as f32 * 0.004;
+                    painter.fill_rounded_rect_scaled(rect, radius, (scale, scale), color);
+                } else {
+                    painter.fill_rounded_rect(rect, radius, color);
+                }
+            }
+            let each = started.elapsed().as_secs_f64() * 1e6 / count as f64;
+            println!("{label:<18} 每个 {each:7.2} µs");
+        }
+        // 毛玻璃那块每帧要做的几样（玻璃 426×112，底图 710×200）。
+        let mut canvas = Canvas::new(800, 300);
+        let glass = Rect::new(150, 60, 426, 112);
+        let timed = |label: &str,
+                     count: u32,
+                     mut work: Box<dyn FnMut(&mut Canvas)>,
+                     canvas: &mut Canvas| {
+            let started = Instant::now();
+            for _ in 0..count {
+                work(canvas);
+            }
+            println!(
+                "{label:<18} 每次 {:7.2} µs",
+                started.elapsed().as_secs_f64() * 1e6 / f64::from(count)
+            );
+        };
+        timed(
+            "模糊 σ14",
+            200,
+            Box::new(move |canvas| {
+                canvas
+                    .painter(Rect::new(0, 0, 800, 300))
+                    .blur_behind(glass, 18.0, 14.0)
+            }),
+            &mut canvas,
+        );
+        timed(
+            "描边 1px",
+            200,
+            Box::new(move |canvas| {
+                canvas
+                    .painter(Rect::new(0, 0, 800, 300))
+                    .stroke_rounded_rect(glass, 18.0, 1.0, Color::hex(0xffffff).with_alpha(0.3))
+            }),
+            &mut canvas,
+        );
+        timed(
+            "圆 r60",
+            200,
+            Box::new(|canvas| {
+                canvas.painter(Rect::new(0, 0, 800, 300)).fill_circle(
+                    (300.0, 150.0),
+                    60.0,
+                    Color::hex(0xff8800),
+                )
+            }),
+            &mut canvas,
+        );
+        // 窗口外框：改大小时每帧重建一次（阴影那一圈），整面合成一次。
+        let started = Instant::now();
+        let geometry = crate::FrameGeometry {
+            margin: 28,
+            radius: 14.0,
+            sigma: 10.0,
+            offset: 3,
+            border: 1.0,
+        };
+        let frame = crate::Frame::new(
+            crate::Size {
+                width: 2560,
+                height: 1440,
+            },
+            geometry,
+        );
+        println!(
+            "外框重建 2560×1440   每次 {:7.2} µs",
+            started.elapsed().as_secs_f64() * 1e6
+        );
+        let content = Canvas::new(2560, 1440);
+        let size = frame.surface_size();
+        let mut target = vec![0u8; (size.width * size.height * 4) as usize];
+        let started = Instant::now();
+        frame.compose_margins(
+            Rect::new(0, 0, size.width as i32, size.height as i32),
+            &mut target,
+            Color::rgba(0.0, 0.0, 0.0, 0.5),
+        );
+        frame.compose(
+            &content,
+            content.bounds(),
+            &mut target,
+            Color::rgba(1.0, 1.0, 1.0, 0.1),
+            Color::rgba(0.0, 0.0, 0.0, 0.5),
+        );
+        println!(
+            "外框整面合成          每次 {:7.2} µs",
+            started.elapsed().as_secs_f64() * 1e6
+        );
+        timed(
+            "半透明盖色",
+            200,
+            Box::new(move |canvas| {
+                canvas.painter(Rect::new(0, 0, 800, 300)).fill_rounded_rect(
+                    glass,
+                    18.0,
+                    Color::hex(0x202020).with_alpha(0.45),
+                )
+            }),
+            &mut canvas,
+        );
+    }
+}

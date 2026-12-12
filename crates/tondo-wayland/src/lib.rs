@@ -2,10 +2,12 @@
 
 mod decoration;
 mod input;
+mod popups;
 mod present;
 mod regions;
 mod scale;
 mod text_input;
+mod transfer;
 mod window;
 
 use smithay_client_toolkit::reexports::calloop;

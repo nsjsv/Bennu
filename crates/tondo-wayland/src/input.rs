@@ -7,7 +7,7 @@ use smithay_client_toolkit::seat::pointer::{
     BTN_MIDDLE, BTN_RIGHT,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
-use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta};
+use tondo::{Axis, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta};
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_pointer::{AxisSource, WlPointer};
 use wayland_client::protocol::wl_seat::WlSeat;
@@ -35,6 +35,7 @@ impl SeatHandler for WindowState {
         // 只会报能力。
         if capability == Capability::Keyboard {
             self.text_input.add_seat(&seat, queue);
+            self.transfers.add_seat(&seat, queue);
         }
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             let keyboard = self.seats.get_keyboard_with_repeat(
@@ -92,11 +93,12 @@ impl KeyboardHandler for WindowState {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         surface: &WlSurface,
-        _: u32,
+        serial: u32,
         _: &[u32],
         _: &[Keysym],
     ) {
         if surface == self.surface() {
+            self.transfers.serial = serial;
             self.dispatch_input(InputEvent::KeyboardFocus(true));
             self.after_input();
         }
@@ -111,6 +113,8 @@ impl KeyboardHandler for WindowState {
         _: u32,
     ) {
         if surface == self.surface() {
+            // 没有键盘焦点就不知道按着什么，当都松开了；回来时合成器会再报一遍。
+            self.set_modifiers(Modifiers::default());
             self.dispatch_input(InputEvent::KeyboardFocus(false));
             self.after_input();
         }
@@ -121,9 +125,10 @@ impl KeyboardHandler for WindowState {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
+        self.transfers.serial = serial;
         self.key_pressed(event);
     }
 
@@ -146,20 +151,37 @@ impl KeyboardHandler for WindowState {
         modifiers: XkbModifiers,
         _: u32,
     ) {
-        self.modifiers = Modifiers {
+        self.set_modifiers(Modifiers {
             ctrl: modifiers.ctrl,
             shift: modifiers.shift,
             alt: modifiers.alt,
             logo: modifiers.logo,
-        };
+        });
+        self.after_input();
     }
 }
 
 impl WindowState {
+    fn set_modifiers(&mut self, modifiers: Modifiers) {
+        if self.modifiers != modifiers {
+            self.modifiers = modifiers;
+            self.dispatch_input(InputEvent::Modifiers(modifiers));
+        }
+    }
+
     pub(crate) fn key_pressed(&mut self, event: KeyEvent) {
+        // 按着 Ctrl 时键盘库把字母换成控制字符（Ctrl+C 是 0x03）：快捷键要的是那个字母，
+        // 从键符取回来。
         let text = event
             .utf8
-            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
+            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+            .or_else(|| {
+                event
+                    .keysym
+                    .key_char()
+                    .filter(|letter| !letter.is_control())
+                    .map(String::from)
+            });
         self.dispatch_input(InputEvent::Key(KeyInput {
             key: key_from_keysym(event.keysym),
             text,
@@ -179,13 +201,36 @@ impl PointerHandler for WindowState {
     ) {
         let factor = self.scaling.factor();
         for event in events {
-            if &event.surface != self.surface() {
+            let popup = self.popups.id_of(&event.surface);
+            if popup.is_none() && &event.surface != self.surface() {
                 continue;
             }
             if let PointerEventKind::Press { serial, .. } = event.kind {
                 if let Some(data) = pointer.data::<PointerData>() {
                     self.last_press = Some((data.seat().clone(), serial));
                 }
+                self.transfers.serial = serial;
+            }
+            if let PointerEventKind::Enter { .. } = event.kind {
+                // 指针换了面：之后的坐标按这个面算。新的进入要重新设一次指针形状。
+                self.shown_cursor = None;
+                self.dispatch_input(InputEvent::PointerSurface(popup));
+            }
+            // 弹出面上没有外框，坐标直接是面上的。
+            if popup.is_some() {
+                let inputs = match event.kind {
+                    PointerEventKind::Leave { .. } => [Some(InputEvent::PointerLeft), None],
+                    ref kind => content_input(
+                        kind,
+                        event.position.0 * factor,
+                        event.position.1 * factor,
+                        factor,
+                    ),
+                };
+                for input in inputs.into_iter().flatten() {
+                    self.dispatch_input(input);
+                }
+                continue;
             }
             if let PointerEventKind::Leave { .. } = event.kind {
                 self.frame_edge = None;
@@ -193,10 +238,6 @@ impl PointerHandler for WindowState {
                     self.dispatch_input(InputEvent::PointerLeft);
                 }
                 continue;
-            }
-            if let PointerEventKind::Enter { .. } = event.kind {
-                // 新的进入要重新设一次指针形状，旧的设置跟着上一次进入作废。
-                self.shown_cursor = None;
             }
             // 在内容里按下以后一直到松开，指针拖到外框上、窗口外也算内容的（拖滑块、选字）。
             let zone = if self.content_grab {
@@ -229,7 +270,10 @@ impl PointerHandler for WindowState {
                         PointerEventKind::Release { .. } => self.content_grab = false,
                         _ => {}
                     }
-                    if let Some(input) = content_input(&event.kind, x, y, factor) {
+                    for input in content_input(&event.kind, x, y, factor)
+                        .into_iter()
+                        .flatten()
+                    {
                         self.dispatch_input(input);
                     }
                 }
@@ -239,44 +283,56 @@ impl PointerHandler for WindowState {
     }
 }
 
-/// 内容里的指针事件换成应用的输入（坐标已经是内容的物理像素）。
-fn content_input(kind: &PointerEventKind, x: f64, y: f64, factor: f64) -> Option<InputEvent> {
-    match *kind {
+/// 内容里的指针事件换成应用的输入（坐标已经是内容的物理像素）。触控板斜着滑时一下有横竖两个。
+fn content_input(kind: &PointerEventKind, x: f64, y: f64, factor: f64) -> [Option<InputEvent>; 2] {
+    let one = match *kind {
         PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-            Some(InputEvent::PointerMoved { x, y })
+            InputEvent::PointerMoved { x, y }
         }
-        PointerEventKind::Leave { .. } => Some(InputEvent::PointerLeft),
-        PointerEventKind::Press { button, .. } => Some(InputEvent::PointerPressed {
+        PointerEventKind::Leave { .. } => InputEvent::PointerLeft,
+        PointerEventKind::Press { button, .. } => InputEvent::PointerPressed {
             x,
             y,
             button: button_from_code(button),
-        }),
-        PointerEventKind::Release { button, .. } => Some(InputEvent::PointerReleased {
+        },
+        PointerEventKind::Release { button, .. } => InputEvent::PointerReleased {
             x,
             y,
             button: button_from_code(button),
-        }),
+        },
         PointerEventKind::Axis {
-            vertical, source, ..
-        } => scroll_delta(vertical, source, factor).map(|delta| InputEvent::Scroll { x, y, delta }),
-    }
+            horizontal,
+            vertical,
+            source,
+            ..
+        } => {
+            let scroll = |axis, along| {
+                scroll_delta(along, source, factor).map(|delta| InputEvent::Scroll {
+                    x,
+                    y,
+                    axis,
+                    delta,
+                })
+            };
+            return [
+                scroll(Axis::Vertical, vertical),
+                scroll(Axis::Horizontal, horizontal),
+            ];
+        }
+    };
+    [Some(one), None]
 }
 
-fn scroll_delta(
-    vertical: AxisScroll,
-    source: Option<AxisSource>,
-    factor: f64,
-) -> Option<ScrollDelta> {
+fn scroll_delta(along: AxisScroll, source: Option<AxisSource>, factor: f64) -> Option<ScrollDelta> {
     let continuous = matches!(source, Some(AxisSource::Finger | AxisSource::Continuous));
     if continuous {
-        if vertical.stop {
+        if along.stop {
             return Some(ScrollDelta::Released);
         }
-        return (vertical.absolute != 0.0)
-            .then_some(ScrollDelta::Pixels(vertical.absolute * factor));
+        return (along.absolute != 0.0).then_some(ScrollDelta::Pixels(along.absolute * factor));
     }
     // 滚轮按格算：各合成器一格报的像素数不一样（10、15 都有），格数是一致的。
-    (vertical.discrete != 0).then_some(ScrollDelta::Steps(f64::from(vertical.discrete)))
+    (along.discrete != 0).then_some(ScrollDelta::Steps(f64::from(along.discrete)))
 }
 
 fn button_from_code(code: u32) -> PointerButton {

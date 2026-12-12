@@ -73,7 +73,7 @@ fn press_drag_release(harness: &mut Harness<Prefs>, from: (f64, f64), to: (f64, 
 /// 某个控件的中心（按从上往下第几个找）。
 fn center_of(harness: &Harness<Prefs>, index: usize) -> (f64, f64) {
     let tree = &harness.runtime.tree;
-    let root = tree.hit(1.0, 1.0)[0];
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[index]);
     (
         f64::from(bounds.x) + f64::from(bounds.width) / 2.0,
@@ -90,7 +90,7 @@ fn opaque(color: Color) -> [u8; 4] {
 /// 开关轨道上圆钮不在的那一头的颜色：开着看左头，关着看右头。
 fn switch_track(harness: &Harness<Prefs>, on: bool) -> [u8; 4] {
     let tree = &harness.runtime.tree;
-    let root = tree.hit(1.0, 1.0)[0];
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[0]);
     let x = if on {
         bounds.right() - 44 + 6
@@ -163,7 +163,7 @@ fn dragging_the_segment_knob_selects_where_it_is_released() {
     harness.settle();
     let (x, y) = center_of(&harness, 4);
     let tree = &harness.runtime.tree;
-    let root = tree.hit(1.0, 1.0)[0];
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[4]);
     let segment = f64::from(bounds.width) / 3.0;
     let first = f64::from(bounds.x) + segment / 2.0;
@@ -178,6 +178,47 @@ fn dragging_the_segment_knob_selects_where_it_is_released() {
     );
     harness.settle();
     assert_eq!(harness.runtime.app().view, 1);
+}
+
+#[test]
+fn a_pressed_segment_knob_takes_its_shadow_along_when_it_shrinks() {
+    let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let tree = &harness.runtime.tree;
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
+    let bounds = tree.bounds(tree.children(root)[4]);
+    let (x, y) = (
+        f64::from(bounds.x + bounds.width / 6),
+        f64::from(bounds.y + bounds.height / 2),
+    );
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.send(InputEvent::PointerPressed {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    harness.frames(20);
+    // 选中块原大时的左边（离轨道边 3 像素）：按下缩小以后离块两个像素，影子得跟着块走、贴在这里；
+    // 影子还按原大画的话，这里是一道没影子的缝，影子成了离开块的一圈框。
+    let track = opaque(harness.runtime.shared.theme.palette.high);
+    let shown = harness.pixel(bounds.x + 3, y as i32);
+    let shade = |pixel: [u8; 4]| {
+        pixel[..3]
+            .iter()
+            .map(|&value| i32::from(value))
+            .sum::<i32>()
+    };
+    assert!(
+        shade(track) - shade(shown) >= 4,
+        "缩小的块旁边该有影子：{shown:?}，轨道 {track:?}"
+    );
+    harness.send(InputEvent::PointerReleased {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    assert!(!harness.runtime.wants_frame());
 }
 
 #[test]

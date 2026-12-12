@@ -59,11 +59,7 @@ impl Frame {
             (geometry.radius - geometry.border).max(0.0),
             geometry.border,
         );
-        let field = ShadowField::new(
-            content.translate(0, geometry.offset),
-            geometry.radius,
-            geometry.sigma,
-        );
+        let field = ShadowField::new(content, geometry.offset, geometry.radius, geometry.sigma);
         // 内容中间（离边超过圆角那么远）一定被内容盖住，用不着阴影。
         let keep_out = content.inset(geometry.radius.ceil() as i32 * 2 + 1);
         Self {
@@ -225,12 +221,13 @@ impl ShadowRing {
             Rect::from_edges(right, top, width, bottom),
         ];
         for region in regions {
-            field.for_each(region, |x, y, value| {
-                if let Some(index) = ring.index(x, y) {
-                    let alpha = (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                    match index {
-                        Slot::Row(index) => ring.rows[index] = alpha,
-                        Slot::Side(index) => ring.sides[index] = alpha,
+            field.for_each(region, |start, y, run, value| {
+                let alpha = (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                for x in start..start + run {
+                    match ring.index(x, y) {
+                        Some(Slot::Row(index)) => ring.rows[index] = alpha,
+                        Some(Slot::Side(index)) => ring.sides[index] = alpha,
+                        None => {}
                     }
                 }
             });

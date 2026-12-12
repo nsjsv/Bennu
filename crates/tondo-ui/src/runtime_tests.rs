@@ -88,6 +88,37 @@ fn fill_children_split_the_leftover_by_weight() {
     assert_eq!(second.width, 193);
 }
 
+/// 定了宽的一列、一块，里面占满的子控件按它的宽来，不按外面给的上限撑出去。
+struct FixedWidths;
+
+impl App for FixedWidths {
+    fn view(&self) -> Element<Self> {
+        column![
+            column![space(fill(), 10)].padding(10).width(120),
+            container(space(fill(), 10)).padding(10).width(120),
+            row![space(10, fill())].padding(10).height(40),
+        ]
+        .into()
+    }
+}
+
+#[test]
+fn fill_children_stay_inside_a_parent_with_a_fixed_width() {
+    let mut harness = Harness::new(FixedWidths, 340, 100);
+    harness.settle();
+    assert_eq!(
+        harness.bounds_at(15.0, 15.0).width,
+        100,
+        "一列：120 减两边 10"
+    );
+    assert_eq!(harness.bounds_at(15.0, 45.0).width, 100, "一块：同上");
+    assert_eq!(
+        harness.bounds_at(15.0, 75.0).height,
+        20,
+        "定了高的一行：40 减上下 10"
+    );
+}
+
 #[test]
 fn releasing_on_a_button_pressed_elsewhere_does_not_click_it() {
     let mut harness = Harness::new(Counter { count: 0 }, 400, 260);

@@ -5,12 +5,15 @@ use std::rc::Rc;
 
 use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
 
-use super::press::{quantize, Pressable, GLIDE};
+use super::jelly::{squeezed, JellySpan, BOUNCE};
+use super::press::{quantize, Pressable, GLIDE, PRESS_REACH};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
 /// 光晕、焦点圈画出范围多远（逻辑像素）。
 const HALO_REACH: f32 = 10.0;
+/// 打勾时勾选框的底块从多小长出来：从 1 减去这么多开始，冲过头约这么多的一成。
+const CHECK_POP: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -26,8 +29,10 @@ enum Kind {
 impl Kind {
     fn motion(self) -> SpringParams {
         match self {
-            Kind::Switch | Kind::Radio => GLIDE,
-            Kind::Checkbox | Kind::Chip { .. } => SpringParams::FADE,
+            // 开关的圆钮自己有果冻似的两头，颜色平滑过去就好。
+            Kind::Switch => GLIDE,
+            Kind::Checkbox | Kind::Radio => BOUNCE,
+            Kind::Chip { .. } => SpringParams::FADE,
         }
     }
 }
@@ -47,6 +52,9 @@ pub struct Choice<S: 'static> {
     motion: Spring,
     /// 上次画的 `motion`，取整过。
     painted_motion: i32,
+    /// 开关圆钮的左右两头（按 `motion` 的单位，圆钮直径和走的距离差不多长）：滑的时候拉长，到了晃一下。
+    knob: JellySpan,
+    painted_knob: (i32, i32),
 }
 
 fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<S> {
@@ -61,6 +69,8 @@ fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<
         pressable: Pressable::new(),
         motion: Spring::new(start, kind.motion()),
         painted_motion: quantize(start),
+        knob: JellySpan::new(start, start),
+        painted_knob: (quantize(start), quantize(start)),
     }
 }
 
@@ -144,20 +154,38 @@ impl<S: 'static> Choice<S> {
         let knob = cx.px(18.0).round() / 2.0;
         let inset = (height as f32 - 2.0 * knob) / 2.0;
         let travel = width as f32 - 2.0 * (knob + inset);
-        let center = (
-            track.x as f32 + inset + knob + travel * self.t(),
-            track.y as f32 + height as f32 / 2.0,
+        // 圆钮滑的时候两头不一起走：拉成胶囊、变扁一点，到了被挤短、鼓起来；冲到头上就挤在那里，不出界。
+        let (from, to) = (
+            (self.painted_knob.0 as f32 / 4096.0).max(0.0),
+            (self.painted_knob.1 as f32 / 4096.0).min(1.0),
         );
+        let left = track.x as f32 + inset + travel * from;
+        let right = track.x as f32 + inset + 2.0 * knob + travel * to;
+        let half = squeezed(2.0 * knob, right - left) / 2.0;
+        let middle = track.y as f32 + height as f32 / 2.0;
+        let capsule = |grow: f32| {
+            [
+                left - grow,
+                middle - half - grow,
+                right + grow,
+                middle + half + grow,
+            ]
+        };
         let hover = self.pressable.hover_amount();
         if hover > 0.0 {
-            painter.fill_circle(
-                center,
-                knob + cx.px(7.0).round(),
+            let halo = cx.px(7.0).round();
+            painter.fill_rounded_edges(
+                capsule(halo),
+                half + halo,
                 palette.state_layer(0.07 * hover),
             );
         }
         let grow = self.pressable.press_amount() * cx.px(1.5).round();
-        painter.fill_circle(center, knob + grow, palette.knob.mix(palette.on_accent, on));
+        painter.fill_rounded_edges(
+            capsule(grow),
+            half + grow,
+            palette.knob.mix(palette.on_accent, on),
+        );
     }
 
     fn paint_checkbox(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -178,20 +206,29 @@ impl<S: 'static> Choice<S> {
         }
         let on = self.t().clamp(0.0, 1.0);
         let radius = cx.px(cx.theme.radius.checkbox);
+        // 按下整个方框缩小、松手弹开；打勾时底块从小弹出来，跟着 `t` 冲过一点再落回。
+        let press = self.pressable.scale(edge, cx.scale);
         if on < 1.0 {
-            painter.stroke_rounded_rect(
+            painter.stroke_rounded_rect_scaled(
                 edge,
                 radius,
+                press,
                 cx.px(1.8).round(),
                 palette.outline.with_alpha(1.0 - on),
             );
         }
         if on > 0.0 {
-            painter.fill_rounded_rect(edge, radius, palette.accent.with_alpha((on * 2.0).min(1.0)));
-            // 勾从左往右「画」出来：只画到进度对应的长度。
-            let unit = size as f32 / 20.0;
+            let grow = press * (1.0 - CHECK_POP * (1.0 - self.t()));
+            painter.fill_rounded_rect_scaled(
+                edge,
+                radius,
+                (grow, grow),
+                palette.accent.with_alpha((on * 2.0).min(1.0)),
+            );
+            // 勾从左往右「画」出来：只画到进度对应的长度；跟着底块一起缩放，不出框。
+            let unit = size as f32 / 20.0 * grow;
             let points = [(4.8, 10.4), (8.4, 14.0), (15.2, 6.6)]
-                .map(|(x, y)| (edge.x as f32 + x * unit, edge.y as f32 + y * unit));
+                .map(|(x, y)| (center.0 + (x - 10.0) * unit, center.1 + (y - 10.0) * unit));
             painter.draw_polyline(
                 &partial_polyline(&points, on),
                 2.2 * unit,
@@ -227,14 +264,26 @@ impl<S: 'static> Choice<S> {
         }
         let on = self.t().clamp(0.0, 1.0);
         let width = cx.px(1.8).round();
+        // 按下整个圈缩小、松手弹开；圆点跟着 `t` 长出来，冲大一点再落回。
+        let ring = Rect::new(
+            bounds.x,
+            (center.1 - size / 2.0).round() as i32,
+            size as i32,
+            size as i32,
+        );
+        let press = self.pressable.scale(ring, cx.scale);
         painter.stroke_circle(
             center,
-            size / 2.0 - width / 2.0,
+            (size / 2.0 - width / 2.0) * press,
             width,
             palette.outline.mix(palette.accent, on),
         );
         if self.t() > 0.0 {
-            painter.fill_circle(center, cx.px(5.0).round() * self.t(), palette.accent);
+            painter.fill_circle(
+                center,
+                cx.px(5.0).round() * self.t() * press,
+                palette.accent,
+            );
         }
         if let Some((_, line)) = &self.shaped {
             let x = bounds.x + size as i32 + cx.px(12.0).round() as i32;
@@ -251,7 +300,8 @@ impl<S: 'static> Choice<S> {
     fn paint_chip(&self, painter: &mut Painter, cx: &mut PaintCx<'_>, hue: Option<f32>) {
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
         let radius = cx.px(cx.theme.radius.inner);
-        let scale = self.pressable.scale();
+        let scale = self.pressable.scale(bounds, cx.scale);
+        let scale = (scale, scale);
         let fill = palette
             .high
             .mix(palette.accent_soft, self.t().clamp(0.0, 1.0));
@@ -294,7 +344,14 @@ impl<S: 'static> Widget<S> for Choice<S> {
             change |= Change::PAINT;
         }
         if self.on != incoming.on {
-            self.motion.set_target(f64::from(u8::from(incoming.on)));
+            let target = f64::from(u8::from(incoming.on));
+            self.motion.set_target(target);
+            // 只有开关有圆钮要滑；别的不动它，免得白推动画、白重画。
+            if incoming.kind == Kind::Switch {
+                self.knob.move_to(target, target);
+            } else {
+                self.knob.jump_to(target, target);
+            }
             change |= Change::ANIMATE;
         }
         if self.action.is_some() != incoming.action.is_some() {
@@ -350,7 +407,7 @@ impl<S: 'static> Widget<S> for Choice<S> {
 
     fn reach(&self) -> f32 {
         match self.kind {
-            Kind::Chip { .. } => 0.0,
+            Kind::Chip { .. } => PRESS_REACH,
             _ => HALO_REACH,
         }
     }
@@ -392,12 +449,14 @@ impl<S: 'static> Widget<S> for Choice<S> {
     fn animate(&mut self, seconds: f64) -> Animation {
         let pressed = self.pressable.animate(seconds);
         self.motion.step(seconds);
-        let motion = quantize(self.motion.value());
-        let change = pressed.change | Change::paint_if(&self.painted_motion, &motion);
-        self.painted_motion = motion;
+        self.knob.step(seconds);
+        let look = (quantize(self.motion.value()), self.knob.look());
+        let change =
+            pressed.change | Change::paint_if(&(self.painted_motion, self.painted_knob), &look);
+        (self.painted_motion, self.painted_knob) = look;
         Animation {
             change,
-            running: pressed.running || !self.motion.is_settled(),
+            running: pressed.running || !self.motion.is_settled() || !self.knob.is_settled(),
             ..Animation::IDLE
         }
     }

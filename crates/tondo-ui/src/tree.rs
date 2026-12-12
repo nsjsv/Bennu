@@ -1,11 +1,11 @@
 //! 保留的控件树：节点放在一块连续的存储里，用编号互相引用。框架记「谁变了、谁在动、谁有
 //! 焦点、谁被按住」都只是一串编号，不用为了找它们遍历整棵树。
 
-use tondo::{Painter, Rect};
+use tondo::Rect;
 
 use crate::element::{Element, Key};
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{Change, Children, Layer, LayoutCx, Overflow, PaintCx, Shared, Slot, Widget};
+use crate::widget::{Anchor, Change, Children, Layer, LayoutCx, Shared, Slot, Widget};
 
 /// 节点的编号：位置加代数。节点删掉后位置会给新节点用，代数跟着加一，
 /// 旧编号（悬停、焦点、按住还记着的）就认不出新节点，不会指错。
@@ -13,6 +13,45 @@ use crate::widget::{Change, Children, Layer, LayoutCx, Overflow, PaintCx, Shared
 pub struct NodeId {
     index: u32,
     generation: u32,
+}
+
+impl NodeId {
+    /// 换成一个数交给平台（弹出面的编号），能原样换回来。
+    pub fn to_bits(self) -> u64 {
+        u64::from(self.generation) << 32 | u64::from(self.index)
+    }
+
+    pub fn from_bits(bits: u64) -> Self {
+        Self {
+            index: bits as u32,
+            generation: (bits >> 32) as u32,
+        }
+    }
+}
+
+/// 节点画在哪个面上：窗口，或者某个菜单自己一块弹出的面（以那个菜单的浮层节点认）。每个面有
+/// 自己的坐标、自己的画布、自己的变化区域。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Surface {
+    Window,
+    Popup(NodeId),
+}
+
+/// 一块弹出面摆在哪：排版时按锚点定，交给平台去建。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopupPlacement {
+    pub float: NodeId,
+    /// 锚点在哪个面上。
+    pub parent: Surface,
+    /// 锚点（父面的物理像素）。
+    pub anchor: Rect,
+    pub side: tondo::PopupSide,
+    /// 整块面多大（物理像素，含影子那一圈，按整数个逻辑像素取）。
+    pub size: tondo::Size,
+    /// 菜单本身在面上的那一块。
+    pub body: Rect,
+    /// 按多大的缩放画（`size`、`body` 按它算，`anchor` 按父面的）。
+    pub scale: f32,
 }
 
 struct Node<S: 'static> {
@@ -24,8 +63,9 @@ struct Node<S: 'static> {
     /// 离父控件左上角多远（物理像素，小数）。
     origin: (f32, f32),
     size: Extent,
-    /// 在窗口里的范围，对齐到整像素。
+    /// 在所在的面上的范围，对齐到整像素。
     bounds: Rect,
+    surface: Surface,
     /// 祖先裁出来的可见范围：画不到外面，重画区域也不用超出它。
     clip: Rect,
     /// 上次在什么约束下排出多大：约束一样、没标记要重排，就直接用。
@@ -39,6 +79,12 @@ struct Node<S: 'static> {
     /// 已经记在要重画的里面了，不重复记。
     dirty: bool,
     animating: bool,
+    /// 在收起中的菜单里（菜单自己和它开着的子菜单）：不算在树里，只是还画着。
+    closing: bool,
+    /// 弹出的菜单：合成器把菜单本身摆在了父面上的哪里（左上角），摆好以前不知道。
+    popup_origin: Option<(i32, i32)>,
+    /// 弹出的菜单：合成器说它在缩放和父面不同的屏上，按这个缩放排、画。没说就和父面一样。
+    popup_scale: Option<f32>,
 }
 
 pub struct Tree<S: 'static> {
@@ -49,18 +95,28 @@ pub struct Tree<S: 'static> {
     /// 要重画的节点。
     dirty: Vec<NodeId>,
     animating: Vec<NodeId>,
+    /// 一直在动、现在看不见的（[`Animation::ambient`]）：排版后露出来了再接着推。
+    out_of_sight: Vec<NodeId>,
     /// 删掉的节点上次画的范围：那里要用底下的东西重画。
-    removed: Vec<Rect>,
+    removed: Vec<(Surface, Rect)>,
     /// 这一帧排版定下的平移。
     blits: Vec<Blit>,
     /// 窗口的范围（物理像素）：浮层按它摆、裁。
     window: Rect,
-    /// 浮层，按画的顺序（在所有普通控件之后画，后面的在上面）。
+    /// 窗口的缩放。
+    window_scale: f32,
+    /// 浮层，按画的顺序（在所有普通控件之后画，后面的在上面；子菜单在它的菜单后面）。
     floating: Vec<NodeId>,
+    /// 开着的弹出面，父面在子面前面。
+    popups: Vec<PopupPlacement>,
     /// 读底下像素的节点（毛玻璃）。
     readers: Vec<NodeId>,
+    /// 滚动区：画自己时把整个范围清掉，压在底下的不用画。
+    scrolls: Vec<NodeId>,
     /// 控件要焦点、交焦点的请求，按先后。
     focus_requests: Vec<(NodeId, bool)>,
+    /// 收起中的菜单（整块的那个节点）。
+    closing: Vec<NodeId>,
 }
 
 impl<S: 'static> Default for Tree<S> {
@@ -72,32 +128,44 @@ impl<S: 'static> Default for Tree<S> {
             root: None,
             dirty: Vec::new(),
             animating: Vec::new(),
+            out_of_sight: Vec::new(),
             removed: Vec::new(),
             blits: Vec::new(),
             window: Rect::default(),
+            window_scale: 1.0,
             floating: Vec::new(),
+            popups: Vec::new(),
             readers: Vec::new(),
+            scrolls: Vec::new(),
             focus_requests: Vec::new(),
+            closing: Vec::new(),
         }
     }
 }
 
 impl<S: 'static> Tree<S> {
     fn node(&self, id: NodeId) -> &Node<S> {
-        debug_assert!(self.contains(id), "编号指向活着的节点");
+        debug_assert!(self.stored(id), "编号指向活着的节点");
         self.nodes[id.index as usize]
             .as_ref()
             .expect("编号指向活着的节点")
     }
 
     fn node_mut(&mut self, id: NodeId) -> &mut Node<S> {
-        debug_assert!(self.contains(id), "编号指向活着的节点");
+        debug_assert!(self.stored(id), "编号指向活着的节点");
         self.nodes[id.index as usize]
             .as_mut()
             .expect("编号指向活着的节点")
     }
 
+    /// 节点在树里。收起中的菜单不算：它们只是还画着，不收事件、不排版，记着它们的（悬停、
+    /// 焦点、定时）都当它们没了。
     pub fn contains(&self, id: NodeId) -> bool {
+        self.stored(id) && !self.node(id).closing
+    }
+
+    /// 节点还在存储里（收起中的也算）：画、记重画区域按它。
+    fn stored(&self, id: NodeId) -> bool {
         self.nodes
             .get(id.index as usize)
             .is_some_and(Option::is_some)
@@ -131,6 +199,10 @@ impl<S: 'static> Tree<S> {
         self.widget(id).layer()
     }
 
+    pub fn surface(&self, id: NodeId) -> Surface {
+        self.node(id).surface
+    }
+
     /// 从根到某个节点的那一串。
     pub fn path_to(&self, id: NodeId) -> Vec<NodeId> {
         let mut path = vec![id];
@@ -141,15 +213,6 @@ impl<S: 'static> Tree<S> {
         }
         path.reverse();
         path
-    }
-
-    /// 最上面那个开着的菜单。
-    pub fn open_menu(&self) -> Option<NodeId> {
-        self.floating
-            .iter()
-            .rev()
-            .copied()
-            .find(|id| self.contains(*id) && self.layer(*id) == Some(Layer::Menu))
     }
 
     /// 取出控件交给它自己处理（它可能要通过上下文改树），处理完用 [`Self::put_widget`] 放回。
@@ -237,7 +300,7 @@ impl<S: 'static> Tree<S> {
         let animating = std::mem::take(&mut self.animating);
         let mut wakes = Vec::new();
         for id in animating {
-            if !self.contains(id) {
+            if !self.stored(id) {
                 continue;
             }
             let step = self
@@ -247,16 +310,43 @@ impl<S: 'static> Tree<S> {
                 .expect("控件在")
                 .animate(seconds);
             self.apply(id, step.change);
-            if step.running {
-                self.animating.push(id);
-            } else {
-                self.node_mut(id).animating = false;
-            }
             if let Some(delay) = step.wake {
                 wakes.push((id, delay));
             }
+            if step.running && step.ambient && !self.in_sight(id) {
+                self.node_mut(id).animating = false;
+                self.out_of_sight.push(id);
+            } else if step.running {
+                self.animating.push(id);
+            } else {
+                self.node_mut(id).animating = false;
+                if self.closing.contains(&id) {
+                    self.finish_closing(id);
+                }
+            }
         }
         wakes
+    }
+
+    /// 画得出来：范围和可见范围有重叠。
+    fn in_sight(&self, id: NodeId) -> bool {
+        let node = self.node(id);
+        !node.bounds.intersect(node.clip).is_empty()
+    }
+
+    /// 排完以后，一直在动、刚露出来的接着推。
+    pub(crate) fn resume_in_sight(&mut self) {
+        let waiting = std::mem::take(&mut self.out_of_sight);
+        for id in waiting {
+            if !self.stored(id) {
+                continue;
+            }
+            if self.in_sight(id) {
+                self.start_animating(id);
+            } else {
+                self.out_of_sight.push(id);
+            }
+        }
     }
 
     /// 用新描述更新整棵树。
@@ -310,6 +400,7 @@ impl<S: 'static> Tree<S> {
             origin: (0.0, 0.0),
             size: Extent::ZERO,
             bounds: Rect::default(),
+            surface: Surface::Window,
             clip: Rect::default(),
             extent: Rect::default(),
             measured: None,
@@ -317,6 +408,9 @@ impl<S: 'static> Tree<S> {
             painted: None,
             dirty: false,
             animating: false,
+            closing: false,
+            popup_origin: None,
+            popup_scale: None,
         };
         let index = match self.free.pop() {
             Some(slot) => {
@@ -334,6 +428,8 @@ impl<S: 'static> Tree<S> {
             generation: self.generations[index as usize],
         };
         self.mark_dirty(id);
+        // 新建的控件推一步动画：出现时有过渡的（菜单淡入）从这里开始，别的推一步就停。
+        self.start_animating(id);
         if let Some(parent) = parent {
             self.mark_layout(parent);
         }
@@ -353,18 +449,35 @@ impl<S: 'static> Tree<S> {
         id
     }
 
+    /// 从树里拿掉一棵子树。里面弹出的菜单先留着淡出（见 [`Self::begin_closing`]）。
     fn remove_subtree(&mut self, id: NodeId) {
+        if matches!(self.layer(id), Some(Layer::Menu(_))) {
+            return self.begin_closing(id);
+        }
+        let node = self.free_node(id);
+        for child in node.children {
+            self.remove_subtree(child);
+        }
+    }
+
+    fn drop_subtree(&mut self, id: NodeId) {
+        let node = self.free_node(id);
+        for child in node.children {
+            self.drop_subtree(child);
+        }
+    }
+
+    /// 节点从存储里拿走（编号作废），它上次画的地方记下要重画。
+    fn free_node(&mut self, id: NodeId) -> Node<S> {
         let node = self.nodes[id.index as usize]
             .take()
             .expect("编号指向活着的节点");
         self.generations[id.index as usize] += 1;
         if let Some(painted) = node.painted {
-            self.removed.push(painted);
-        }
-        for child in node.children {
-            self.remove_subtree(child);
+            self.removed.push((node.surface, painted));
         }
         self.free.push(id.index);
+        node
     }
 
     /// 子控件换成这几个：有 key 的按 key 对上原来的，没 key 的按在没 key 的兄弟里的位置。
@@ -400,12 +513,20 @@ impl<S: 'static> Tree<S> {
         self.node_mut(parent).children = children;
     }
 
-    /// 排版中途给子控件换上新描述（滚动条按滚动位置换样子）。只能换成同一种控件：换了种类
-    /// 节点会换掉，父控件手里的编号就不对了。
-    pub fn update(&mut self, id: NodeId, element: Element<S>, app: &S) {
+    /// 排版中途给子控件换上新描述，和重新生成描述时一样对上新旧：同一种控件、同一个 key 就留着
+    /// 原来的节点只动变了的；换了种类或 key 就是新的一个（原来的删掉、换掉父控件里的那一项）。
+    /// 返回现在的节点。
+    pub fn update(&mut self, id: NodeId, element: Element<S>, app: &S) -> NodeId {
         let parent = self.parent(id);
-        let same = self.reconcile(Some(id), element, parent, app);
-        debug_assert_eq!(same, id, "只能换成同一种控件");
+        let now = self.reconcile(Some(id), element, parent, app);
+        if let (true, Some(parent)) = (now != id, parent) {
+            for child in &mut self.node_mut(parent).children {
+                if *child == id {
+                    *child = now;
+                }
+            }
+        }
+        now
     }
 
     /// 排版中途换掉子控件（列表滚到新的几行）：留下的原样留着，没留下的删掉，新的建出来。
@@ -466,9 +587,23 @@ impl<S: 'static> Tree<S> {
             let Some(layer) = self.layer(child) else {
                 continue;
             };
-            let window = Extent::new(self.window.width as f32, self.window.height as f32);
-            let min_width = if layer == Layer::Menu {
-                size.width.min(window.width)
+            // 弹出的菜单按它自己的缩放排（合成器说它在另一块屏上时），长度都换成它的。
+            let owner_scale = shared.scale;
+            let scale = match layer {
+                Layer::Menu(_) => self.node(child).popup_scale.unwrap_or(owner_scale),
+                _ => owner_scale,
+            };
+            let to_window = scale / self.window_scale;
+            let window = Extent::new(
+                self.window.width as f32 * to_window,
+                self.window.height as f32 * to_window,
+            );
+            let below_whole = Anchor {
+                area: None,
+                side: tondo::PopupSide::Below,
+            };
+            let min_width = if layer == Layer::Menu(below_whole) {
+                (size.width * scale / owner_scale).min(window.width)
             } else {
                 0.0
             };
@@ -476,7 +611,9 @@ impl<S: 'static> Tree<S> {
                 min: Extent::new(min_width, 0.0),
                 max: window,
             };
+            shared.scale = scale;
             self.layout_node(child, float, shared, app);
+            shared.scale = owner_scale;
         }
         let node = self.node_mut(id);
         node.needs_layout = false;
@@ -489,122 +626,31 @@ impl<S: 'static> Tree<S> {
         self.node_mut(id).origin = (x, y);
     }
 
-    /// 按树的顺序画所有和画笔裁剪范围相交的节点。
-    /// 重画画笔裁剪范围这一块：先清成窗口底色，按树的顺序画所有和它相交的节点，最后画浮层。
-    /// 整块都在一个滚动区里时（列表里一行变了），滚动区自己会把整块清掉，底下的窗口底、卡片
-    /// 不用再画，直接从滚动区画起，再画按顺序盖在它上面的。
-    pub fn paint(&self, painter: &mut Painter, shared: &mut Shared) {
-        let Some(root) = self.root else {
-            return;
-        };
-        match self.scroll_covering(root, painter.clip()) {
-            Some(cover) => {
-                self.paint_from(cover, painter, shared);
-                self.paint_floats(painter, shared);
+    /// `surface` 面上从根到最深的、范围里有这一点的那一串节点。窗口上的浮层在最上面，先找，提示
+    /// 让指针穿过去；弹出面上的那一串从挂着菜单的控件一路接上来，事件照样往上交。
+    pub fn hit(&self, surface: Surface, x: f64, y: f64) -> Vec<NodeId> {
+        if let Surface::Popup(float) = surface {
+            if !self.contains(float) {
+                return Vec::new();
             }
-            None => self.paint_everything(painter, shared),
-        }
-    }
-
-    /// 不挑起点，清成窗口底色以后从根画起：测试拿它当标准答案，核对省掉的那些是不是真能省。
-    pub fn paint_everything(&self, painter: &mut Painter, shared: &mut Shared) {
-        let clip = painter.clip();
-        painter.clear(clip, shared.window);
-        if let Some(root) = self.root {
-            self.paint_node(root, painter, shared);
-        }
-        self.paint_floats(painter, shared);
-    }
-
-    fn paint_floats(&self, painter: &mut Painter, shared: &mut Shared) {
-        for float in &self.floating {
-            if self.contains(*float) {
-                self.paint_node(*float, painter, shared);
-            }
-        }
-    }
-
-    /// 盖住整个 `clip` 的最深的滚动区：沿着范围盖住 `clip` 的子控件往下找（同层先找上面的）。
-    fn scroll_covering(&self, root: NodeId, clip: Rect) -> Option<NodeId> {
-        let mut found = None;
-        let mut current = root;
-        loop {
-            let node = self.node(current);
-            if self.widget(current).overflow() == Overflow::Scroll
-                && node.bounds.intersect(node.clip).contains_rect(clip)
-            {
-                found = Some(current);
-            }
-            let next = node.children.iter().rev().copied().find(|child| {
-                self.layer(*child).is_none() && self.node(*child).bounds.contains_rect(clip)
-            });
-            match next {
-                Some(child) => current = child,
-                None => return found,
-            }
-        }
-    }
-
-    /// 从 `cover` 画起：它自己和子孙，再画每一层祖先里排在它后面的（盖在它上面的）。
-    fn paint_from(&self, cover: NodeId, painter: &mut Painter, shared: &mut Shared) {
-        self.paint_node(cover, painter, shared);
-        let mut child = cover;
-        while let Some(parent) = self.parent(child) {
-            let siblings = &self.node(parent).children;
-            let after = siblings
-                .iter()
-                .position(|sibling| *sibling == child)
-                .map_or(siblings.len(), |index| index + 1);
-            for sibling in &siblings[after..] {
-                if self.layer(*sibling).is_none() {
-                    self.paint_node(*sibling, painter, shared);
-                }
-            }
-            child = parent;
-        }
-    }
-
-    fn paint_node(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
-        let node = self.node(id);
-        if !node.extent.intersects(painter.clip()) {
-            return;
-        }
-        let widget = self.widget(id);
-        let area = self.paint_area(id, shared.scale);
-        if area.intersects(painter.clip()) {
-            let mut own = painter.clipped(area);
-            let mut cx = PaintCx {
-                text: &mut shared.text,
-                theme: &shared.theme,
-                scale: shared.scale,
-                window: shared.window,
-                bounds: node.bounds,
+            let mut path = self
+                .parent(float)
+                .map(|parent| self.path_to(parent))
+                .unwrap_or_default();
+            return if self.hit_node(float, x, y, &mut path) {
+                path
+            } else {
+                Vec::new()
             };
-            widget.paint(&mut own, &mut cx);
         }
-        let in_place = node
-            .children
-            .iter()
-            .filter(|child| self.layer(**child).is_none());
-        match widget.overflow() {
-            Overflow::Visible => {
-                for child in in_place {
-                    self.paint_node(*child, painter, shared);
-                }
-            }
-            Overflow::Clip | Overflow::Scroll => {
-                let mut inside = painter.clipped(node.bounds);
-                for child in in_place {
-                    self.paint_node(*child, &mut inside, shared);
-                }
-            }
-        }
-    }
-
-    /// 从根到最深的、范围里有这一点的那一串节点。浮层在最上面，先找；提示让指针穿过去。
-    pub fn hit(&self, x: f64, y: f64) -> Vec<NodeId> {
         for float in self.floating.iter().rev() {
-            if !self.contains(*float) || self.layer(*float) == Some(Layer::Tip) {
+            if !self.contains(*float)
+                || self.surface(*float) != Surface::Window
+                || matches!(
+                    self.layer(*float),
+                    Some(Layer::Tip | Layer::Dialog { modal: false })
+                )
+            {
                 continue;
             }
             let mut path = self
@@ -636,9 +682,35 @@ impl<S: 'static> Tree<S> {
         true
     }
 
-    /// 按树的顺序列出能拿焦点的节点（Tab 换焦点用）。
+    /// 按树的顺序列出能拿焦点的节点（Tab 换焦点用）；对话框开着时只列它里面的。
     pub fn focusable(&self) -> Vec<NodeId> {
-        self.collect(|widget| widget.focusable())
+        let mut found = Vec::new();
+        if let Some(scope) = self.open_dialog().or(self.root) {
+            self.collect_into(
+                scope,
+                &|widget: &dyn Widget<S>| widget.focusable(),
+                &mut found,
+            );
+        }
+        found
+    }
+
+    /// 开着的对话框（好几个时取描述里最后那个，它画在最上面）。
+    pub fn open_dialog(&self) -> Option<NodeId> {
+        self.collect(|widget| widget.layer() == Some(Layer::Dialog { modal: true }))
+            .pop()
+    }
+
+    /// `id` 在 `ancestor` 里面（或者就是它）。
+    pub fn is_within(&self, id: NodeId, ancestor: NodeId) -> bool {
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if node == ancestor {
+                return true;
+            }
+            current = self.parent(node);
+        }
+        false
     }
 
     /// 按树的顺序列出控件满足条件的节点。
@@ -667,5 +739,11 @@ impl<S: 'static> Tree<S> {
 
 #[path = "tree_bounds.rs"]
 mod bounds;
+
+#[path = "tree_paint.rs"]
+mod paint;
+
+#[path = "tree_popups.rs"]
+mod popups;
 
 use bounds::Blit;

@@ -12,23 +12,28 @@ mod damage;
 pub mod fonts;
 mod frame;
 mod geometry;
-mod line_edit;
+mod image;
+mod paragraph;
 mod shadow;
 mod spring;
 mod strokes;
 mod text;
+mod text_edit;
 
 pub use app::{
-    Application, Backdrop, FrameContext, ImeInput, InputEvent, Key, KeyInput, Modifiers,
-    PointerButton, PointerShape, ScrollDelta, Size, WindowRequests,
+    Application, Backdrop, Drag, DragImage, FrameContext, ImeInput, InputEvent, Key, KeyInput,
+    Modifiers, PointerButton, PointerShape, Popup, PopupSide, ScrollDelta, Size, Transfer,
+    TransferKinds, WindowRequests,
 };
 pub use blur::blur_reach;
 pub use canvas::{Canvas, Painter};
 pub use color::Color;
 pub use damage::Damage;
 pub use frame::{Frame, FrameGeometry, FrameStyle};
-pub use geometry::Rect;
-pub use line_edit::{DisplayedText, LineEdit, Preedit};
+pub use geometry::{Axis, Rect};
+pub use image::{Image, Svg, WrongPixelCount};
+pub use paragraph::{Caret, Paragraph};
 pub use shadow::shadow_bounds;
 pub use spring::{Inertia, Spring, SpringParams};
 pub use text::{FontWeight, TextLine, TextSystem};
+pub use text_edit::{DisplayedText, Preedit, TextEdit};

@@ -1,3 +1,4 @@
+use tondo::InputEvent;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, QueueHandle};
@@ -22,6 +23,8 @@ pub(crate) struct Scaling {
 }
 
 struct FractionalScaling {
+    manager: WpFractionalScaleManagerV1,
+    viewporter: WpViewporter,
     viewport: WpViewport,
     _scale: WpFractionalScaleV1,
     preferred: u32,
@@ -42,6 +45,8 @@ impl Scaling {
             .map(|(viewporter, manager)| FractionalScaling {
                 viewport: viewporter.get_viewport(surface, queue, ()),
                 _scale: manager.get_fractional_scale(surface, queue, ()),
+                manager,
+                viewporter,
                 preferred: FRACTIONAL_DENOMINATOR as u32,
             });
         Self {
@@ -77,6 +82,28 @@ impl Scaling {
         (f64::from(logical) * self.factor()).round() as u32
     }
 
+    /// 窗口以外的面（菜单、拖着走的图）按窗口的缩放画：分数缩放时给它一个视口，缩回 `logical`
+    /// 那么大；否则按整数倍。返回的视口要和那块面活得一样久。
+    pub(crate) fn scale_like_window(
+        &self,
+        surface: &WlSurface,
+        queue: &QueueHandle<WindowState>,
+        logical: (u32, u32),
+    ) -> Option<WpViewport> {
+        match &self.fractional {
+            Some(fractional) => {
+                let viewport = fractional.viewporter.get_viewport(surface, queue, ());
+                surface.set_buffer_scale(1);
+                viewport.set_destination(logical.0 as i32, logical.1 as i32);
+                Some(viewport)
+            }
+            None => {
+                surface.set_buffer_scale(self.integer);
+                None
+            }
+        }
+    }
+
     /// 告诉合成器表面的逻辑尺寸（含外框）怎么对上缓冲区。
     pub(crate) fn apply_to(&self, surface: &WlSurface, logical: (u32, u32)) {
         match &self.fractional {
@@ -87,6 +114,37 @@ impl Scaling {
                     .set_destination(logical.0 as i32, logical.1 as i32);
             }
             None => surface.set_buffer_scale(self.integer),
+        }
+    }
+}
+
+impl Scaling {
+    /// 让合成器告诉弹出面 `id` 该按多大缩放画（菜单弹到缩放不同的屏上），以
+    /// [`InputEvent::PopupScaled`] 交给应用。没有分数缩放时没有：弹出面跟着窗口。
+    pub(crate) fn watch_popup_scale(
+        &self,
+        surface: &WlSurface,
+        queue: &QueueHandle<WindowState>,
+        id: u64,
+    ) -> Option<WpFractionalScaleV1> {
+        let fractional = self.fractional.as_ref()?;
+        Some(fractional.manager.get_fractional_scale(surface, queue, id))
+    }
+}
+
+impl Dispatch<WpFractionalScaleV1, u64> for WindowState {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        id: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            let scale = f64::from(scale) / FRACTIONAL_DENOMINATOR;
+            state.dispatch_input(InputEvent::PopupScaled { id: *id, scale });
+            state.after_input();
         }
     }
 }

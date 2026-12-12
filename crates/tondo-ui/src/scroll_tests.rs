@@ -42,10 +42,10 @@ impl App for Files {
     }
 }
 
-/// 列表里生成了多少行（子控件减去选中块和滑块）。
+/// 列表里生成了多少行（子控件减去选中块和滑块；没在拉框）。
 fn materialized_rows(harness: &Harness<Files>) -> usize {
     let tree = &harness.runtime.tree;
-    let root = tree.hit(1.0, 1.0)[0];
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let list = tree.children(root)[0];
     tree.children(list).len() - 2
 }
@@ -297,7 +297,12 @@ fn hovered_rows_that_scroll_away_are_forgotten() {
     assert!(hovered.iter().all(|id| harness.runtime.tree.contains(*id)));
     assert_eq!(
         hovered.last().copied(),
-        harness.runtime.tree.hit(60.0, 20.0).last().copied()
+        harness
+            .runtime
+            .tree
+            .hit(crate::tree::Surface::Window, 60.0, 20.0)
+            .last()
+            .copied()
     );
 }
 

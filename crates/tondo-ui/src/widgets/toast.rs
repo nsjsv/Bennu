@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, TextLine};
 
+use super::jelly::BOUNCE;
 use super::press::{quantize, GLIDE};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
@@ -96,6 +97,9 @@ impl<S: 'static> Widget<S> for Toast<S> {
             change |= Change::LAYOUT | Change::PAINT;
         }
         if self.visible != incoming.visible {
+            // 升上来冲过一点再落回；收起时平滑落下去，冲过头也看不见（已经透明了），白白多画几帧。
+            self.shown
+                .retune(if incoming.visible { BOUNCE } else { GLIDE });
             self.shown.set_target(f64::from(u8::from(incoming.visible)));
             self.timed = false;
             // 从完全落下去到升起来，尺寸从零变回来。
@@ -158,7 +162,8 @@ impl<S: 'static> Widget<S> for Toast<S> {
         let radius = cx.px(cx.theme.radius.popover);
         let shadow = palette.shadow.with_alpha(palette.shadow.a * alpha);
         painter.draw_shadow(
-            rect.translate(0, cx.px(SHADOW_OFFSET).round() as i32),
+            rect,
+            cx.px(SHADOW_OFFSET).round() as i32,
             radius,
             cx.px(SHADOW_SIGMA),
             shadow,
@@ -231,6 +236,7 @@ impl<S: 'static> Widget<S> for Toast<S> {
             change,
             running: !settled,
             wake,
+            ..Animation::IDLE
         }
     }
 }

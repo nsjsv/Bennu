@@ -1,0 +1,259 @@
+//! 对话框（删除确认、重名冲突、属性）：盖在窗口上的一层，背后整窗压暗，中间一张卡片弹出来。开着
+//! 时点、按键都只到框里：指针落不到背后，Tab 只在框里转，Esc 调 `on_dismiss`，回车调 `on_confirm`；
+//! 关了焦点回到原来那里（这些由框架按 [`Layer::Dialog`] 管）。框里的字、按钮、输入框由应用拼。
+//!
+//! 压暗是一下子的，不淡入：CPU 画的，淡入的每一帧都得把整个窗口重画一遍。卡片从小一点弹出来
+//! （和菜单一样的 [`JellyPop`]），框里的东西不缩放，跟着卡片露出来（卡片裁住它们）。
+
+use std::rc::Rc;
+
+use tondo::{Key, Painter};
+
+use super::jelly::{pop_scale, JellyPop};
+use crate::element::Element;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{
+    newer, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow, PaintCx, Status,
+    Widget,
+};
+
+/// 卡片默认多宽、里面留多少边、离窗口边至少多远（逻辑像素）。
+const WIDTH: f32 = 400.0;
+const PADDING: f32 = 24.0;
+const MARGIN: f32 = 24.0;
+const SHADOW_SIGMA: f32 = 16.0;
+const SHADOW_OFFSET: f32 = 6.0;
+
+type Action<S> = Rc<dyn Fn(&mut S)>;
+
+pub struct Dialog<S: 'static> {
+    open: bool,
+    width: f32,
+    /// 新描述带来的内容，交给树以后就空了。
+    content: Option<Element<S>>,
+    on_dismiss: Option<Action<S>>,
+    on_confirm: Option<Action<S>>,
+    pop: JellyPop,
+    painted: (i32, i32),
+    /// 关上、缩完了：不占地方、不画，里面的东西拿掉（里面的输入框不再能 Tab 到）。
+    hidden: bool,
+}
+
+/// `open` 为真时盖在窗口上的对话框，`content` 是卡片里的东西。和 [`crate::toast`] 一样一直放在
+/// 描述里（哪儿都行，不占父控件的地方），开关由 `open` 管：关的时候还要缩回去。
+pub fn dialog<S: 'static>(open: bool, content: impl Into<Element<S>>) -> Dialog<S> {
+    let mut pop = JellyPop::hidden();
+    if open {
+        pop.grow();
+    }
+    Dialog {
+        open,
+        width: WIDTH,
+        content: Some(content.into()),
+        on_dismiss: None,
+        on_confirm: None,
+        painted: pop.look(),
+        pop,
+        hidden: !open,
+    }
+}
+
+impl<S: 'static> Dialog<S> {
+    /// 卡片多宽（逻辑像素），窗口窄了跟着窄。
+    pub fn width(mut self, logical: f32) -> Self {
+        self.width = logical;
+        self
+    }
+
+    /// 按 Esc 时做什么：一般是关掉（把 `open` 设回假）。点背后不关，免得误点丢了填的东西。
+    pub fn on_dismiss(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_dismiss = Some(Rc::new(action));
+        self
+    }
+
+    /// 按回车时做什么：默认那个按钮（删除确认里的「删除」）做的事。
+    pub fn on_confirm(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_confirm = Some(Rc::new(action));
+        self
+    }
+
+    fn sheet(&self, content: Option<Element<S>>) -> Element<S> {
+        Element::new(Sheet {
+            content,
+            width: self.width,
+            pop: self.painted,
+        })
+    }
+}
+
+impl<S: 'static> Widget<S> for Dialog<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Dialog<S> = newer(newer_widget);
+        let mut change = Change::layout_if(&self.width, &incoming.width);
+        if incoming.open != self.open {
+            if incoming.open {
+                self.pop.grow();
+                self.hidden = false;
+            } else {
+                self.pop.shrink();
+            }
+            change |= Change::ANIMATE | Change::LAYOUT;
+        }
+        self.open = incoming.open;
+        self.width = incoming.width;
+        self.content = incoming.content;
+        self.on_dismiss = incoming.on_dismiss;
+        self.on_confirm = incoming.on_confirm;
+        change
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let content = self.content.take();
+        if self.hidden {
+            return Children::New(Vec::new());
+        }
+        Children::New(vec![self.sheet(content)])
+    }
+
+    fn frame(&self) -> Frame {
+        Frame::default()
+    }
+
+    fn layer(&self) -> Option<Layer> {
+        Some(Layer::Dialog { modal: self.open })
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        if self.hidden {
+            if !cx.children().is_empty() {
+                cx.set_children(Vec::new());
+            }
+            return Extent::ZERO;
+        }
+        let window = constraints.max;
+        let sheet = cx.update_child(cx.children()[0], self.sheet(None));
+        let size = cx.measure(sheet, Constraints::new(window.width, window.height));
+        cx.place(
+            sheet,
+            ((window.width - size.width) / 2.0).round(),
+            ((window.height - size.height) / 2.0).round(),
+        );
+        window
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        painter.fill_rect(cx.bounds, cx.theme.palette.scrim);
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if !self.open {
+            return Status::Ignored;
+        }
+        let action = match event {
+            Event::Key(input) if input.key == Key::Escape => self.on_dismiss.clone(),
+            Event::Key(input) if input.key == Key::Enter => self.on_confirm.clone(),
+            Event::Key(_) => return Status::Ignored,
+            // 框里的东西没接的指针、滚轮到此为止，落不到背后。
+            _ => return Status::Handled,
+        };
+        if let Some(action) = action {
+            cx.update(|app| action(app));
+        }
+        Status::Handled
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.pop.step(seconds);
+        let look = self.pop.look();
+        let mut change = Change::layout_if(&self.painted, &look);
+        self.painted = look;
+        let settled = self.pop.is_settled();
+        if settled && !self.open && !self.hidden {
+            self.hidden = true;
+            change |= Change::LAYOUT | Change::PAINT;
+        }
+        Animation {
+            change,
+            running: !settled,
+            ..Animation::IDLE
+        }
+    }
+}
+
+crate::into_element!(generic Dialog);
+
+/// 卡片：按弹出的倍数从正中长大，里面的东西照原大排在正中、被卡片裁住。
+struct Sheet<S: 'static> {
+    /// 头一份描述带着内容；排版时换样子的那几份不带，内容留着。
+    content: Option<Element<S>>,
+    width: f32,
+    pop: (i32, i32),
+}
+
+impl<S: 'static> Widget<S> for Sheet<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Sheet<S> = newer(newer_widget);
+        let change = Change::layout_if(&(self.width, self.pop), &(incoming.width, incoming.pop));
+        self.width = incoming.width;
+        self.pop = incoming.pop;
+        self.content = incoming.content;
+        change
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        match self.content.take() {
+            Some(content) => Children::New(vec![content]),
+            None => Children::Keep,
+        }
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let padding = cx.px(PADDING).round();
+        let margin = cx.px(MARGIN);
+        let width = cx
+            .px(self.width)
+            .min(constraints.max.width - 2.0 * margin)
+            .max(0.0);
+        let room = Constraints {
+            min: Extent::new((width - 2.0 * padding).max(0.0), 0.0),
+            max: Extent::new(
+                (width - 2.0 * padding).max(0.0),
+                (constraints.max.height - 2.0 * margin - 2.0 * padding).max(0.0),
+            ),
+        };
+        let content = cx.children()[0];
+        let measured = cx.measure(content, room);
+        let full = Extent::new(width, measured.height + 2.0 * padding);
+        let (pop_x, pop_y) = pop_scale(self.pop);
+        let own = Extent::new((full.width * pop_x).round(), (full.height * pop_y).round());
+        cx.place(
+            content,
+            padding + ((own.width - full.width) / 2.0).round(),
+            padding + ((own.height - full.height) / 2.0).round(),
+        );
+        own
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let palette = &cx.theme.palette;
+        let radius = cx.px(cx.theme.radius.card);
+        painter.draw_shadow(
+            cx.bounds,
+            cx.px(SHADOW_OFFSET).round() as i32,
+            radius,
+            cx.px(SHADOW_SIGMA),
+            palette.shadow,
+        );
+        painter.fill_rounded_rect(cx.bounds, radius, palette.popover);
+    }
+
+    fn reach(&self) -> f32 {
+        3.0 * SHADOW_SIGMA + SHADOW_OFFSET + 1.0
+    }
+
+    fn overflow(&self) -> Overflow {
+        Overflow::Clip
+    }
+}
+
+crate::into_element!(generic Sheet);

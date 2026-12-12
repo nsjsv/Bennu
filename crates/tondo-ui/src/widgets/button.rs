@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use tondo::{Color, FontWeight, Painter, PointerButton, TextLine};
 
-use super::press::Pressable;
+use super::press::{Pressable, PRESS_REACH};
 
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
@@ -92,6 +92,10 @@ impl<S: 'static> Widget<S> for Button<S> {
         change
     }
 
+    fn reach(&self) -> f32 {
+        PRESS_REACH
+    }
+
     fn frame(&self) -> Frame {
         self.frame
     }
@@ -131,7 +135,8 @@ impl<S: 'static> Widget<S> for Button<S> {
         };
         let rect = cx.bounds;
         let radius = cx.px(cx.theme.radius.control);
-        let scale = self.pressable.scale();
+        let scale = self.pressable.scale(rect, cx.scale);
+        let scale = (scale, scale);
         painter.fill_rounded_rect_scaled(rect, radius, scale, fill);
         let amount = 0.10 * self.pressable.hover_amount() + 0.10 * self.pressable.press_amount();
         if amount > 0.0 && layer.a > 0.0 {

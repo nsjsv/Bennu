@@ -31,10 +31,12 @@ use wayland_client::{Connection, QueueHandle};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use crate::decoration::{resize_cursor, Decoration, Zone, RESIZE_REACH};
+use crate::popups::Popups;
 use crate::present::{Decorated, PresentError, Presenter};
 use crate::regions::{SurfaceGeometry, SurfaceRegions};
 use crate::scale::Scaling;
 use crate::text_input::TextInput;
+use crate::transfer::Transfers;
 use crate::RunError;
 
 /// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
@@ -70,7 +72,7 @@ pub fn run(app: Box<dyn Application>, title: &str, app_id: &str) -> Result<(), R
         presenter: Presenter::new(&shm)?,
         shm,
         compositor,
-        _xdg_shell: xdg_shell,
+        xdg_shell,
         window,
         app,
         canvas: Canvas::new(1, 1),
@@ -94,6 +96,8 @@ pub fn run(app: Box<dyn Application>, title: &str, app_id: &str) -> Result<(), R
         modifiers: Modifiers::default(),
         last_press: None,
         text_input: TextInput::bind(&globals, &queue),
+        transfers: Transfers::bind(&globals, &queue),
+        popups: Popups::default(),
         loop_handle: event_loop.handle(),
         connection,
         queue,
@@ -111,9 +115,9 @@ pub(crate) struct WindowState {
     outputs: OutputState,
     pub(crate) shm: Shm,
     pub(crate) compositor: CompositorState,
-    _xdg_shell: XdgShell,
+    pub(crate) xdg_shell: XdgShell,
     window: Window,
-    app: Box<dyn Application>,
+    pub(crate) app: Box<dyn Application>,
     canvas: Canvas,
     presenter: Presenter,
     pub(crate) scaling: Scaling,
@@ -146,10 +150,12 @@ pub(crate) struct WindowState {
     /// 最近一次按下的座位和序号：让窗口管理器拖窗口时要用。
     pub(crate) last_press: Option<(WlSeat, u32)>,
     pub(crate) text_input: TextInput,
+    pub(crate) transfers: Transfers,
+    pub(crate) popups: Popups,
     pub(crate) loop_handle: LoopHandle<'static, WindowState>,
     connection: Connection,
     /// 帧回调要挂在被分发的那个队列上，否则永远等不到。
-    queue: QueueHandle<WindowState>,
+    pub(crate) queue: QueueHandle<WindowState>,
     exit: bool,
 }
 
@@ -158,8 +164,21 @@ impl WindowState {
         self.window.wl_surface()
     }
 
-    /// 把一个输入交给应用，执行它要窗口做的事。一批输入都交完后再调用 [`Self::after_input`]。
-    pub(crate) fn dispatch_input(&mut self, event: InputEvent) {
+    pub(crate) fn window_xdg_surface(
+        &self,
+    ) -> &wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface {
+        self.window.xdg_surface()
+    }
+
+    /// 不管应用说要不要帧，下一次有机会就画（定时到了、弹出面刚配置好）。
+    pub(crate) fn force_redraw(&mut self) {
+        self.woken = true;
+        self.request_redraw();
+    }
+
+    /// 把一个输入交给应用，执行它要窗口做的事，再把它要的交回去（拖放时要看能不能放）。一批输入都
+    /// 交完后再调用 [`Self::after_input`]。
+    pub(crate) fn dispatch_input(&mut self, event: InputEvent) -> WindowRequests {
         let mut requests = WindowRequests::default();
         self.app.input(event, &mut requests);
         if requests.close {
@@ -170,6 +189,8 @@ impl WindowState {
                 self.window.move_(seat, *serial);
             }
         }
+        self.transfer_requests(&mut requests);
+        requests
     }
 
     pub(crate) fn after_input(&mut self) {
@@ -195,8 +216,7 @@ impl WindowState {
             .loop_handle
             .insert_source(Timer::from_deadline(at), |_, _, state| {
                 state.wakeup = None;
-                state.woken = true;
-                state.request_redraw();
+                state.force_redraw();
                 state.sync_wakeup();
                 TimeoutAction::Drop
             });
@@ -230,6 +250,8 @@ impl WindowState {
                 PointerShape::Default => CursorIcon::Default,
                 PointerShape::Text => CursorIcon::Text,
                 PointerShape::Pointer => CursorIcon::Pointer,
+                PointerShape::ColumnResize => CursorIcon::ColResize,
+                PointerShape::RowResize => CursorIcon::RowResize,
             },
         };
         if self.shown_cursor == Some(icon) {
@@ -304,6 +326,8 @@ impl WindowState {
         style
     }
 
+    /// 画一帧：先窗口、再每块弹出面，都交上去以后一起提交。一帧只挂一个帧回调：每个面各挂一个的话，
+    /// 同一次刷新里回来好几个，每个都会再画一遍（一次刷新画好几帧，白费）。
     fn draw(&mut self) {
         self.woken = false;
         let started = Instant::now();
@@ -313,13 +337,33 @@ impl WindowState {
             previous_frame: self.previous_frame,
         };
         self.app.paint(frame, &mut self.canvas, &mut damage);
+        self.sync_popups();
+        let window = self.present_window(&damage);
+        let popups = self.present_popups();
+        match window.as_ref().or(popups.first()) {
+            Some(surface) => {
+                surface.frame(&self.queue, surface.clone());
+                self.frame_pending = true;
+            }
+            // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好）：等不到帧回调，隔一会儿再试。
+            None if self.app.wants_frame() => self.arm_retry(),
+            None => {}
+        }
+        for surface in window.iter().chain(&popups) {
+            surface.commit();
+        }
+        if window.is_some() {
+            self.previous_frame = started.elapsed();
+        }
+        self.sync_text_input();
+        self.sync_wakeup();
+    }
+
+    /// 窗口变了的区域交给合成器（还没提交）。没变、交不出去时返回 `None`。
+    fn present_window(&mut self, damage: &Damage) -> Option<WlSurface> {
         let style = self.refresh_frame();
         if damage.is_empty() && !self.presenter.has_unsent() {
-            if self.app.wants_frame() {
-                self.arm_retry();
-            }
-            self.sync_wakeup();
-            return;
+            return None;
         }
         let surface = self.window.wl_surface().clone();
         let wanted = self.app.backdrop();
@@ -349,19 +393,15 @@ impl WindowState {
         });
         match self
             .presenter
-            .present(&self.canvas, &damage, &surface, decorated)
+            .present(&self.canvas, damage, &surface, decorated)
         {
-            Ok(()) => {
-                surface.frame(&self.queue, surface.clone());
-                surface.commit();
-                self.frame_pending = true;
-                self.previous_frame = started.elapsed();
+            Ok(()) => Some(surface),
+            Err(PresentError::AllBuffersBusy) => None,
+            Err(PresentError::Shm(message)) => {
+                eprintln!("交画面给合成器失败：{message}");
+                None
             }
-            Err(PresentError::AllBuffersBusy) => self.arm_retry(),
-            Err(PresentError::Shm(message)) => eprintln!("交画面给合成器失败：{message}"),
         }
-        self.sync_text_input();
-        self.sync_wakeup();
     }
 
     fn arm_retry(&mut self) {
@@ -372,7 +412,10 @@ impl WindowState {
         let timer = Timer::from_duration(RETRY_DELAY);
         let inserted = self.loop_handle.insert_source(timer, |_, _, state| {
             state.retry_armed = false;
-            state.draw();
+            // 等着的这段时间里别的面交了画面、挂了帧回调：等它回来再画，不在两次刷新之间多画一帧。
+            if !state.frame_pending {
+                state.draw();
+            }
             TimeoutAction::Drop
         });
         if inserted.is_err() {

@@ -4,8 +4,8 @@ use std::any::Any;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    Color, ImeInput, KeyInput, Painter, PointerButton, PointerShape, Rect, ScrollDelta, TextSystem,
-    WindowRequests,
+    Axis, Color, Drag, ImeInput, KeyInput, Modifiers, Painter, PointerButton, PointerShape, Rect,
+    ScrollDelta, TextSystem, Transfer, TransferKinds, WindowRequests,
 };
 
 use crate::element::Element;
@@ -128,6 +128,9 @@ pub struct Animation {
     pub running: bool,
     /// 停下了，但过这么久要一个 [`Event::Wake`]（通知停留几秒后自己收起）。
     pub wake: Option<Duration>,
+    /// 一直在动、不会自己停（转圈）：看不见时（滚出去了、被裁掉了）框架不推它、不为它要帧，
+    /// 露出来再接着推。
+    pub ambient: bool,
 }
 
 impl Animation {
@@ -135,6 +138,7 @@ impl Animation {
         change: Change::NONE,
         running: false,
         wake: None,
+        ambient: false,
     };
 }
 
@@ -169,9 +173,11 @@ pub enum Event {
         y: f64,
         button: PointerButton,
     },
+    /// 滚了一个方向。按着 Shift 转滚轮是横着滚（框架已经换好了）。
     Scroll {
         x: f64,
         y: f64,
+        axis: Axis,
         delta: ScrollDelta,
     },
     Key(KeyInput),
@@ -184,18 +190,46 @@ pub enum Event {
     Wake,
     /// 自己开着的菜单该收起来了：在菜单外面按了指针，或者按了 Esc。
     Dismiss,
+    /// 自己要的剪贴板里的东西到了（[`EventCx::paste`]）。
+    Pasted(Transfer),
+    /// 别的程序拖着东西停在这里：能放就 [`EventCx::accept_drop`] 并用掉这个事件。
+    DragOver {
+        x: f64,
+        y: f64,
+        offered: TransferKinds,
+    },
+    /// 拖着的东西离开了（之前接过它的控件收到）。
+    DragLeft,
+    /// 放下了。
+    Drop {
+        x: f64,
+        y: f64,
+        transfer: Transfer,
+    },
 }
 
 /// 浮在所有控件上面的一层。浮层不占父控件的地方，位置由框架按父控件和窗口定，不会被祖先裁掉。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layer {
-    /// 贴着父控件下面弹出（下面放不下翻到上面），至少和父控件一样宽。开着时在它外面按指针
-    /// 只会让它收起，不会点到底下的东西。
-    Menu,
+    /// 菜单：自己一块弹出的面，能超出窗口，贴着锚点弹。开着时在所有菜单外面按指针只会让它们
+    /// 收起，不会点到底下的东西。
+    Menu(Anchor),
     /// 贴着父控件下面居中的提示，指针穿过它。
     Tip,
     /// 窗口底部居中的通知。
     Notice,
+    /// 盖住整个窗口的对话框。`modal`（开着）时点、按键都只到它里面，Tab 只在里面转，背后的快捷键
+    /// 不响；关的时候还在缩回去，指针已经穿过它落到背后。
+    Dialog { modal: bool },
+}
+
+/// 菜单贴着哪儿弹。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    /// 父控件里的这一块（逻辑像素，相对父控件左上角：x、y、宽、高）；`None` 是整个父控件，这时
+    /// 往下弹的菜单至少和父控件一样宽（下拉框）。
+    pub area: Option<(f32, f32, f32, f32)>,
+    pub side: tondo::PopupSide,
 }
 
 /// 子控件从哪来。
@@ -268,6 +302,18 @@ pub trait Widget<S: 'static>: AsAny {
         Overflow::Visible
     }
 
+    /// [`Overflow::Scroll`] 的控件里跟着滚的那一块（物理像素，`bounds` 是自己的范围）：滚动时
+    /// 框架只挪这一块的像素，跟着滚的子控件也裁到这里面。钉在上面不滚的列头不在里面，滚的时候
+    /// 不用重画，滚上去的行也不会画到它底下。
+    fn scroll_area(&self, bounds: Rect) -> Rect {
+        bounds
+    }
+
+    /// 钉在滚动区上不跟着滚的子控件（列头）：不裁到 [`Widget::scroll_area`] 里。
+    fn pinned(&self) -> bool {
+        false
+    }
+
     /// 画自己时读底下已经画好的像素（毛玻璃）：返回读像素的那块和要读到多远（物理像素）。
     /// 碰到那块的重画，框架会把要读的整个范围并进同一次重画：分开先后画的话，后画的那块会
     /// 读到已经盖上玻璃的旧像素。
@@ -293,6 +339,10 @@ pub trait Widget<S: 'static>: AsAny {
         Animation::IDLE
     }
 
+    /// 所在的菜单要收起了（它自己是菜单，或在收起的菜单里）：开始收起的动画。框架把整块菜单留在
+    /// 原来的面上画，[`Widget::animate`] 说停了再拿掉；这期间不收事件、不排版。
+    fn animate_out(&mut self) {}
+
     fn pointer_shape(&self) -> PointerShape {
         PointerShape::Default
     }
@@ -310,6 +360,7 @@ pub struct Shared {
     pub scale: f32,
     /// 窗口底清成的颜色（透明窗口带透明度）。
     pub window: Color,
+    pub(crate) pictures: crate::widgets::picture::ScaledPictures,
 }
 
 /// 排版时控件拿到的：量子控件、摆子控件、取字体和主题。
@@ -352,14 +403,26 @@ impl<S: 'static> LayoutCx<'_, S> {
             .collect()
     }
 
-    /// 浮层子控件（菜单、提示）：要换样子时用 [`Self::update_child`]。
-    pub fn floats(&self) -> Vec<NodeId> {
-        self.tree
+    /// 挂着的浮层（菜单、提示）换成 `float`：开着、换了（换了种类、key 是新的一个）、收起（`None`）。
+    /// 只挂一个；自己排的子控件原样留着。
+    pub fn set_float(&mut self, float: Option<Element<S>>) {
+        let existing = self
+            .tree
             .children(self.node)
             .iter()
             .copied()
-            .filter(|child| self.tree.widget(*child).layer().is_some())
-            .collect()
+            .find(|child| self.tree.widget(*child).layer().is_some());
+        match (float, existing) {
+            (Some(float), Some(child)) => {
+                self.update_child(child, float);
+            }
+            (float, existing) if float.is_some() || existing.is_some() => {
+                let mut slots: Vec<Slot<S>> = self.children().into_iter().map(Slot::Keep).collect();
+                slots.extend(float.map(Slot::New));
+                self.set_children(slots);
+            }
+            _ => {}
+        }
     }
 
     pub fn frame_of(&self, child: NodeId) -> Frame {
@@ -377,14 +440,21 @@ impl<S: 'static> LayoutCx<'_, S> {
         self.tree.place(child, x, y);
     }
 
-    /// 给子控件换上新描述（同一种控件），像重新生成描述时一样只动变了的。
-    pub fn update_child(&mut self, child: NodeId, element: Element<S>) {
-        self.tree.update(child, element, self.app);
+    /// 给子控件换上新描述，像重新生成描述时一样对上新旧：同一种、同一个 key 只动变了的，否则换成
+    /// 新的一个。返回现在的子控件。
+    pub fn update_child(&mut self, child: NodeId, element: Element<S>) -> NodeId {
+        self.tree.update(child, element, self.app)
     }
 
     /// 自己管子控件的（列表滚动）：子控件换成这一串，没留下的删掉。
     pub fn set_children(&mut self, slots: Vec<Slot<S>>) {
         self.tree.set_children(self.node, slots, self.app);
+    }
+
+    /// 排版时才定下、要动起来的（按排出来的位置对上的果冻块、滚过去以后换了条目的悬停块）：
+    /// 从下一帧起推 [`Widget::animate`]。推动画在排版之前，排版里才开始的动画不说就没人推。
+    pub fn animate(&mut self) {
+        self.tree.start_animating(self.node);
     }
 }
 
@@ -411,6 +481,7 @@ pub struct EventCx<'a, S: 'static> {
     pub(crate) tree: &'a Tree<S>,
     pub(crate) node: NodeId,
     pub(crate) scale: f32,
+    pub(crate) modifiers: Modifiers,
     pub(crate) now: Instant,
     pub(crate) outcome: Outcome,
 }
@@ -422,10 +493,23 @@ pub(crate) struct Outcome {
     pub(crate) change: Change,
     pub(crate) capture: bool,
     pub(crate) wake: Option<Instant>,
+    pub(crate) close_menus: bool,
     pub(crate) window: WindowRequests,
+    /// 拖出去时跟着指针的图照哪个节点做；没有就是处理事件的这个控件。
+    pub(crate) drag_look: Option<NodeId>,
 }
 
 impl<S: 'static> EventCx<'_, S> {
+    /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
+    pub fn modifiers(&self) -> Modifiers {
+        self.modifiers
+    }
+
+    /// 看应用状态（不改）：拖出去时取要拖的东西。
+    pub fn app(&self) -> &S {
+        self.app
+    }
+
     /// 改应用状态；改完框架会重新生成描述。
     pub fn update(&mut self, change: impl FnOnce(&mut S)) {
         change(self.app);
@@ -457,6 +541,41 @@ impl<S: 'static> EventCx<'_, S> {
         self.outcome.wake = Some(self.now + delay);
     }
 
+    /// 放进剪贴板（复制、剪切）。
+    pub fn copy(&mut self, transfer: Transfer) {
+        self.outcome.window.copy = Some(transfer);
+    }
+
+    /// 读剪贴板里 `wanted` 这几种里的一种；读到了给我一个 [`Event::Pasted`]。
+    pub fn paste(&mut self, wanted: TransferKinds) {
+        self.outcome.window.paste = Some(wanted);
+    }
+
+    /// 把这些东西拖出去。只在按下指针以后的移动事件里有用。跟着指针走的图框架照这个控件此刻的
+    /// 样子做。
+    pub fn start_drag(&mut self, transfer: Transfer) {
+        self.outcome.window.drag = Some(Drag {
+            transfer,
+            image: None,
+        });
+    }
+
+    /// 同 [`Self::start_drag`]，跟着指针的图照 `look`（自己的子孙：列表里按住的那一格）做。
+    pub(crate) fn start_drag_showing(&mut self, look: NodeId, transfer: Transfer) {
+        self.start_drag(transfer);
+        self.outcome.drag_look = Some(look);
+    }
+
+    /// 处理 [`Event::DragOver`] 时：拖着的东西能放在这里，放下时要 `wanted` 这几种里的一种。
+    pub fn accept_drop(&mut self, wanted: TransferKinds) {
+        self.outcome.window.accept_drop = Some(wanted);
+    }
+
+    /// 收起所有开着的菜单（点了菜单里的一项以后）。
+    pub fn close_menus(&mut self) {
+        self.outcome.close_menus = true;
+    }
+
     /// 关窗口（自己画的关闭按钮）。
     pub fn close_window(&mut self) {
         self.outcome.window.close = true;
@@ -471,12 +590,10 @@ impl<S: 'static> EventCx<'_, S> {
         self.tree.bounds(self.node)
     }
 
-    /// 第 `index` 个子控件（含浮层）的范围：菜单开着时下拉框靠它认出点在哪一项。
-    pub fn child_bounds(&self, index: usize) -> Option<Rect> {
-        self.tree
-            .children(self.node)
-            .get(index)
-            .map(|child| self.tree.bounds(*child))
+    /// 自己开着的弹出菜单在自己所在的面上占的那块（合成器摆好以后才知道，放不下时它会翻到另一边）：
+    /// 菜单靠它看指针是不是在往子菜单那边走。
+    pub fn popup_area(&self) -> Option<Rect> {
+        self.tree.popup_area(self.node)
     }
 
     pub fn scale(&self) -> f32 {

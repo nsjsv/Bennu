@@ -4,17 +4,19 @@ use std::time::Duration;
 
 use tondo::{FontWeight, Painter, Spring, SpringParams, TextLine};
 
+use super::jelly::{pop_scale, JellyPop};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, PaintCx, Slot, Status,
-    Widget,
+    newer, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, PaintCx, Status, Widget,
 };
 
 /// 指针停多久才出提示。
 const DELAY: Duration = Duration::from_millis(500);
 /// 提示里字离四边多远（逻辑像素）。
 const PADDING: (f32, f32) = (10.0, 5.0);
+/// 弹出时冲过头最多大出去多少（逻辑像素），提示画出自己范围的这一圈：一句长提示冲过头也不被切。
+const POP_ROOM: f32 = 5.0;
 
 pub struct Tooltip<S: 'static> {
     /// 新描述带来的被说明的控件，交给树以后就空了。
@@ -25,6 +27,9 @@ pub struct Tooltip<S: 'static> {
     hovered: bool,
     shown: Spring,
     painted: u8,
+    /// 宽、高从小一点弹到原大，冲过头晃一下再落回。
+    pop: JellyPop,
+    painted_pop: (i32, i32),
 }
 
 /// 给 `content` 加一句悬停提示。
@@ -36,6 +41,8 @@ pub fn tooltip<S: 'static>(content: impl Into<Element<S>>, text: impl Into<Strin
         hovered: false,
         shown: Spring::new(0.0, SpringParams::FADE),
         painted: 0,
+        pop: JellyPop::hidden(),
+        painted_pop: JellyPop::hidden().look(),
     }
 }
 
@@ -44,6 +51,7 @@ impl<S: 'static> Tooltip<S> {
         Element::new(Bubble {
             text: self.text.clone(),
             shown: self.painted,
+            pop: self.painted_pop,
             shaped: None,
         })
     }
@@ -76,12 +84,7 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
         let content = cx.children()[0];
         let size = cx.measure(content, constraints);
         cx.place(content, 0.0, 0.0);
-        match (self.painted > 0, cx.floats().first().copied()) {
-            (true, Some(bubble)) => cx.update_child(bubble, self.bubble()),
-            (true, None) => cx.set_children(vec![Slot::Keep(content), Slot::New(self.bubble())]),
-            (false, Some(_)) => cx.set_children(vec![Slot::Keep(content)]),
-            (false, None) => {}
-        }
+        cx.set_float((self.painted > 0).then(|| self.bubble()));
         size
     }
 
@@ -93,9 +96,17 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
                     cx.wake_after(DELAY);
                 } else {
                     self.shown.set_target(0.0);
+                    self.pop.shrink();
                 }
             }
-            Event::Wake if self.hovered => self.shown.set_target(1.0),
+            Event::Wake if self.hovered => {
+                // 藏着时从小一点弹出来；还没淡完又回来就接着现在的样子长回去。
+                if self.painted == 0 {
+                    self.pop = JellyPop::hidden();
+                }
+                self.pop.grow();
+                self.shown.set_target(1.0);
+            }
             _ => {}
         }
         Status::Ignored
@@ -103,13 +114,17 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.shown.step(seconds);
-        let shown = (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.pop.step(seconds);
+        let look = (
+            (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8,
+            self.pop.look(),
+        );
         // 提示的样子在排版时交给它。
-        let change = Change::layout_if(&self.painted, &shown);
-        self.painted = shown;
+        let change = Change::layout_if(&(self.painted, self.painted_pop), &look);
+        (self.painted, self.painted_pop) = look;
         Animation {
             change,
-            running: !self.shown.is_settled(),
+            running: !self.shown.is_settled() || !self.pop.is_settled(),
             ..Animation::IDLE
         }
     }
@@ -121,24 +136,31 @@ crate::into_element!(generic Tooltip);
 struct Bubble {
     text: String,
     shown: u8,
+    /// 绕中心横向、纵向缩放多少（×4096）。
+    pop: (i32, i32),
     shaped: Option<(f32, TextLine)>,
 }
 
 impl<S: 'static> Widget<S> for Bubble {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Bubble = newer(newer_widget);
-        let mut change = Change::paint_if(&self.shown, &incoming.shown);
+        let mut change = Change::paint_if(&(self.shown, self.pop), &(incoming.shown, incoming.pop));
         if self.text != incoming.text {
             self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
         self.text = incoming.text;
         self.shown = incoming.shown;
+        self.pop = incoming.pop;
         change
     }
 
     fn layer(&self) -> Option<Layer> {
         Some(Layer::Tip)
+    }
+
+    fn reach(&self) -> f32 {
+        POP_ROOM
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -164,9 +186,15 @@ impl<S: 'static> Widget<S> for Bubble {
         };
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
         let alpha = f32::from(self.shown) / 255.0;
-        painter.fill_rounded_rect(
+        // 绕中心弹出来；冲过头最多大出去提示自己画出去的那一圈。
+        let room = 2.0 * cx.px(POP_ROOM);
+        let (pop_x, pop_y) = pop_scale(self.pop);
+        let pop_x = pop_x.min(1.0 + room / bounds.width.max(1) as f32);
+        let pop_y = pop_y.min(1.0 + room / bounds.height.max(1) as f32);
+        painter.fill_rounded_rect_scaled(
             bounds,
             cx.px(cx.theme.radius.tip),
+            (pop_x, pop_y),
             palette.inverse.with_alpha(alpha * 0.96),
         );
         let x = bounds.x + cx.px(PADDING.0).round() as i32;

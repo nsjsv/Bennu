@@ -1,0 +1,100 @@
+//! 拿着焦点的列表、网格的键盘：方向键挪焦点并只选它，Shift 从连选起点连过去，Ctrl 只挪焦点不改选中，
+//! Ctrl+空格切换焦点那个，Ctrl+A 全选，Home/End、翻页，回车打开。网格里左右走一格、上下走一行；树里
+//! 左右展开、收起（[`super::outline`]）；列表的左右、字母键不管，留给应用（上一级、打字跳转、vim
+//! 字母层）。
+
+use tondo::{Key, KeyInput};
+
+use super::List;
+use crate::selection::Selection;
+use crate::widget::{EventCx, Status};
+
+impl<S: 'static> List<S> {
+    pub(super) fn key_pressed(&mut self, input: &KeyInput, cx: &mut EventCx<'_, S>) -> Status {
+        let modifiers = input.modifiers;
+        let control_letter = modifiers.ctrl.then_some(input.text.as_deref()).flatten();
+        let current = &self.selection;
+        let cursor = current.cursor();
+        let plain = !modifiers.ctrl && !modifiers.shift;
+        let next = match (input.key, control_letter) {
+            (Key::Left | Key::Right, None) if plain && self.outline.is_some() => {
+                return self.fold_key(input.key, cx);
+            }
+            (_, Some("a")) => current.all(self.count),
+            (Key::Other, Some(" ")) => match cursor {
+                Some(cursor) => current.toggled(cursor),
+                None => return Status::Ignored,
+            },
+            (Key::Enter, _) => {
+                let (Some(cursor), Some(activate)) = (cursor, self.on_activate.clone()) else {
+                    return Status::Ignored;
+                };
+                cx.update(|app| activate(app, cursor));
+                return Status::Handled;
+            }
+            (key, _) => {
+                let Some(target) = self.step(key, cursor) else {
+                    return Status::Ignored;
+                };
+                match (modifiers.ctrl, modifiers.shift) {
+                    (_, true) => {
+                        let span =
+                            Selection::span(current.anchor().or(cursor).unwrap_or(target), target);
+                        if modifiers.ctrl {
+                            current.union(&span)
+                        } else {
+                            span
+                        }
+                    }
+                    (true, false) => current.with_cursor(target),
+                    (false, false) => Selection::only(target),
+                }
+            }
+        };
+        self.select(cx, next);
+        Status::Handled
+    }
+
+    /// 从 `cursor` 按 `key` 走到第几个；这个键不挪焦点（或者没条目）是 `None`。还没有焦点时
+    /// 方向键落在第一个。上下、翻页按行走（[`super::lines`]：分组时跨组还在同一列）。
+    fn step(&self, key: Key, cursor: Option<usize>) -> Option<usize> {
+        let last = self.count.checked_sub(1)?;
+        let grid = self.cell_width.is_some();
+        let Some(at) = cursor else {
+            return matches!(
+                key,
+                Key::Up
+                    | Key::Down
+                    | Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+                    | Key::PageUp
+                    | Key::PageDown
+            )
+            .then_some(if key == Key::End { last } else { 0 });
+        };
+        let lines = &self.lines;
+        let target = match key {
+            Key::Up => lines.step_line(at, false).unwrap_or(at),
+            Key::Down => lines.step_line(at, true).unwrap_or(at),
+            Key::Left if grid => at.saturating_sub(1),
+            Key::Right if grid => (at + 1).min(last),
+            Key::Home => 0,
+            Key::End => last,
+            Key::PageUp | Key::PageDown => {
+                // 翻一屏：落到一屏以外那一行的同一列。
+                let (top, _, column) = lines.place(at);
+                let page = self.scroller.viewport();
+                let y = if key == Key::PageUp {
+                    top - page
+                } else {
+                    top + page
+                };
+                lines.item_near(y, column, self.count).unwrap_or(at)
+            }
+            _ => return None,
+        };
+        Some(target)
+    }
+}

@@ -6,6 +6,7 @@
 
 mod element;
 mod runtime;
+mod selection;
 mod theme;
 mod tree;
 mod units;
@@ -13,19 +14,26 @@ mod widget;
 mod widgets {
     pub mod button;
     pub mod choice;
+    pub mod dialog;
     pub mod icon;
     pub mod item;
+    mod jelly;
     pub mod layout;
     pub mod lazy;
     pub mod list;
+    pub mod menu;
     pub mod nav;
+    pub mod picture;
     mod press;
+    pub mod ring;
     pub mod scroll;
     mod scroller;
     pub mod segmented;
     pub mod select;
     pub mod slider;
+    pub mod split;
     pub mod text;
+    pub mod text_block;
     pub mod text_input;
     pub mod toast;
     pub mod tooltip;
@@ -34,29 +42,39 @@ mod widgets {
 
 pub use element::{Element, Key};
 pub use runtime::Runtime;
+pub use selection::Selection;
 pub use theme::{Palette, Radii, Theme, Tint, Tone};
+pub use tondo::PopupSide;
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
-    newer, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow, PaintCx, Shared,
-    Slot, Status, Widget,
+    newer, Anchor, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow, PaintCx,
+    Shared, Slot, Status, Widget,
 };
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice};
+pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::layout::{
     column, container, layers, masonry, row, space, wrap, Container, Flow, Masonry, Space, Stack,
 };
 pub use widgets::lazy::{lazy, Lazy};
-pub use widgets::list::{list, List};
+pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
+pub use widgets::menu::{context_menu, menu_item, separator, ContextMenu, MenuItem};
 pub use widgets::nav::{nav, Nav};
+pub use widgets::picture::{image, svg, Fit, Picture};
+
+pub use tondo::{Image, Svg};
+pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};
 pub use widgets::segmented::{segmented, Segmented};
 pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
-pub use widgets::text::{text, Text};
-pub use widgets::text_input::{text_input, TextInput};
+pub use widgets::split::{split, Split};
+pub use widgets::text::{rich_text, span, text, Span, Text};
+pub use widgets::text_block::{paragraph, TextBlock};
+pub use widgets::text_input::{text_area, text_input, TextInput};
 pub use widgets::toast::{toast, Toast};
 pub use widgets::tooltip::{tooltip, Tooltip};
 pub use widgets::window::{drag_window, DragWindow};

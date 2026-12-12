@@ -44,7 +44,7 @@ const HEIGHT: u32 = 360;
 
 fn bounds_of(harness: &Harness<Toolbar>, index: usize) -> tondo::Rect {
     let tree = &harness.runtime.tree;
-    let root = tree.hit(1.0, 1.0)[0];
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     tree.bounds(tree.children(root)[index])
 }
 
@@ -63,23 +63,25 @@ fn picking_from_the_menu_selects_and_closes_it() {
     let (x, y) = center(field);
     harness.click(x, y);
     harness.settle();
-    let menu = harness.runtime.tree.open_menu().expect("点了以后菜单开着");
-    let menu_bounds = harness.runtime.tree.bounds(menu);
-    assert!(
-        menu_bounds.y >= field.bottom(),
-        "菜单在框下面：{menu_bounds:?}"
+    // 菜单是自己一块弹出的面：贴着框往下弹，至少和框一样宽。
+    let popups = harness.runtime.popups();
+    let [menu] = popups.as_slice() else {
+        panic!("开着一块菜单：{popups:?}");
+    };
+    assert_eq!(
+        (menu.parent, menu.anchor, menu.side),
+        (None, field, tondo::PopupSide::Below)
     );
-    assert!(menu_bounds.width >= field.width, "菜单至少和框一样宽");
-    // 菜单盖着下面的按钮：点第三项不该点到按钮。
-    let third = f64::from(menu_bounds.y) + (6.0 + 36.0 * 2.5);
-    harness.click(x, third);
+    assert!(menu.body.width >= field.width);
+    // 指针到菜单的面上点第三项。
+    let third = f64::from(menu.body.y) + 6.0 + 34.0 * 2.5;
+    let item_x = f64::from(menu.body.x) + 40.0;
+    harness.point_at(Some(menu.id), item_x, third);
+    harness.click(item_x, third);
     harness.settle();
     assert_eq!(harness.runtime.app().sort, 2);
     assert_eq!(harness.runtime.app().clicks, 0);
-    assert!(
-        harness.runtime.tree.open_menu().is_none(),
-        "选完收起，收完拿掉"
-    );
+    assert!(harness.runtime.popups().is_empty(), "选完收起");
     assert!(!harness.runtime.wants_frame());
 }
 
@@ -90,14 +92,13 @@ fn pressing_outside_or_escape_only_closes_the_menu() {
     let (x, y) = center(bounds_of(&harness, 0));
     harness.click(x, y);
     harness.settle();
-    let menu = harness
-        .runtime
-        .tree
-        .bounds(harness.runtime.tree.open_menu().expect("开着"));
-    let outside = (f64::from(menu.right()) + 20.0, f64::from(HEIGHT) - 10.0);
-    harness.click(outside.0, outside.1);
+    assert!(harness.runtime.tree.open_menu().is_some());
+    // 在窗口上按一下（正好按在「复制」上）只是收起菜单，不点到按钮。
+    let (copy_x, copy_y) = center(bounds_of(&harness, 1));
+    harness.click(copy_x, copy_y);
     harness.settle();
     assert!(harness.runtime.tree.open_menu().is_none());
+    assert_eq!(harness.runtime.app().clicks, 0);
     harness.click(x, y);
     harness.settle();
     harness.send(InputEvent::Key(KeyInput {
@@ -143,7 +144,7 @@ fn a_tooltip_waits_half_a_second_and_leaves_with_the_pointer() {
 /// 提示控件下面挂着几个浮层。
 fn bubbles(harness: &Harness<Toolbar>) -> usize {
     let tree = &harness.runtime.tree;
-    let root = tree.hit(1.0, 1.0)[0];
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let wrapper = tree.children(root)[2];
     tree.children(wrapper).len() - 1
 }
@@ -152,10 +153,12 @@ fn bubbles(harness: &Harness<Toolbar>) -> usize {
 fn a_notice_rises_lingers_and_offers_its_action() {
     let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
     harness.settle();
-    let toast_id = harness
-        .runtime
-        .tree
-        .children(harness.runtime.tree.hit(1.0, 1.0)[0])[3];
+    let toast_id = harness.runtime.tree.children(
+        harness
+            .runtime
+            .tree
+            .hit(crate::tree::Surface::Window, 1.0, 1.0)[0],
+    )[3];
     assert!(
         harness.runtime.tree.bounds(toast_id).is_empty(),
         "藏着时不占地方、点不到"

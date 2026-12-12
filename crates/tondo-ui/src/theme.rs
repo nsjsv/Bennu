@@ -55,6 +55,8 @@ pub struct Palette {
     /// 下拉菜单这种浮在上面的面板。
     pub popover: Color,
     pub shadow: Color,
+    /// 对话框开着时盖住整个窗口的那层：背后看得出是什么，又明显退到后面。
+    pub scrim: Color,
     /// 提示框、通知这种「反着来」的小块。
     pub inverse: Color,
     pub on_inverse: Color,
@@ -149,6 +151,7 @@ impl Palette {
             knob: mix(self.knob, other.knob),
             popover: mix(self.popover, other.popover),
             shadow: mix(self.shadow, other.shadow),
+            scrim: mix(self.scrim, other.scrim),
             inverse: mix(self.inverse, other.inverse),
             on_inverse: mix(self.on_inverse, other.on_inverse),
             inverse_accent: mix(self.inverse_accent, other.inverse_accent),
@@ -272,6 +275,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     knob: neutral(0.42, 0.005),
     popover: neutral(0.28, 0.005),
     shadow: Color::rgba(0.0, 0.0, 0.0, 0.40),
+    scrim: Color::rgba(0.0, 0.0, 0.0, 0.45),
     inverse: neutral(0.90, 0.004),
     on_inverse: neutral(0.22, 0.005),
     inverse_accent: neutral(0.48, 0.09),
@@ -310,6 +314,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     knob: neutral(1.0, 0.0),
     popover: neutral(1.0, 0.0),
     shadow: Color::oklch(0.25, 0.01, ACCENT_HUE).with_alpha(0.10),
+    scrim: Color::oklch(0.20, 0.01, ACCENT_HUE).with_alpha(0.28),
     inverse: neutral(0.28, 0.005),
     on_inverse: neutral(0.96, 0.002),
     inverse_accent: neutral(0.80, 0.06),

@@ -1,0 +1,176 @@
+//! 列表、网格怎么选（规矩照 Bennu，它和 Dolphin 一样）：点只选它；Ctrl 点切换它；Shift 点从连选起点
+//! 连到它，Ctrl+Shift 点把这段加上；按在已经选中的一个上先不动（好拖走好几个），松开时没拖才只选它；
+//! 按在空白处清空，拖开就拉框（[`super::marquee`]）；右键先选上点到的，再交给外面的右键菜单。
+
+use std::rc::Rc;
+
+use tondo::{PointerButton, Transfer};
+
+use super::marquee::Marquee;
+use super::List;
+use crate::selection::Selection;
+use crate::widget::{Event, EventCx, Status};
+
+/// 按下以后挪出这么远（逻辑像素）才算开始拖，手抖一下不算。
+const DRAG_THRESHOLD: f64 = 6.0;
+
+pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
+pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;
+pub(super) type DragPayload<S> = Rc<dyn Fn(&S, &Selection) -> Transfer>;
+
+/// 按下以后、松开之前这一下在干什么。
+pub(super) enum Gesture {
+    /// 按在第 `index` 个上，按在 `at`：挪远了把选中的拖走。`narrow`：它原来就在选中的几个里、
+    /// 没按 Ctrl/Shift，松开时没拖就只选它。
+    Item {
+        index: usize,
+        at: (f64, f64),
+        narrow: bool,
+    },
+    /// 按在空白处，按在 `at`；`base` 是拉框时要留下的（按着 Ctrl 或 Shift 时原来选的）。
+    Blank { at: (f64, f64), base: Selection },
+    /// 在拉框。
+    Marquee(Marquee),
+}
+
+impl<S: 'static> List<S> {
+    /// 选择相关的指针事件；不能选的列表（没给 `on_select`）都不管。
+    pub(super) fn select_event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if self.on_select.is_none() {
+            return Status::Ignored;
+        }
+        match *event {
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                self.press(x, y, cx);
+                Status::Handled
+            }
+            // 右键菜单按选中的东西出：先把点到的选上，菜单本身交给外面包着的右键菜单。
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Secondary,
+            } => {
+                match self.hit(cx, x, y) {
+                    Some(index) if !self.selection.contains(index) => {
+                        self.select(cx, Selection::only(index));
+                    }
+                    Some(_) => {}
+                    None => self.select(cx, Selection::default()),
+                }
+                Status::Ignored
+            }
+            Event::PointerMoved { x, y } if self.gesture.is_some() => {
+                self.pointer_moved(x, y, cx);
+                Status::Handled
+            }
+            Event::PointerReleased {
+                button: PointerButton::Primary,
+                ..
+            } if self.gesture.is_some() => {
+                match self.gesture.take() {
+                    Some(Gesture::Item {
+                        index,
+                        narrow: true,
+                        ..
+                    }) => self.select(cx, Selection::only(index)),
+                    Some(Gesture::Marquee(_)) => self.end_marquee(cx),
+                    _ => {}
+                }
+                Status::Handled
+            }
+            Event::Key(ref input) => self.key_pressed(input, cx),
+            Event::Wake => {
+                if let Some(Gesture::Marquee(mut marquee)) = self.gesture.take() {
+                    self.scroll_marquee(&mut marquee, cx);
+                    self.gesture = Some(Gesture::Marquee(marquee));
+                }
+                Status::Handled
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn press(&mut self, x: f64, y: f64, cx: &mut EventCx<'_, S>) {
+        cx.capture_pointer();
+        cx.request_focus();
+        let clicks = self.clicks.press(cx.now(), x, y);
+        let modifiers = cx.modifiers();
+        let Some(index) = self.hit(cx, x, y) else {
+            let base = if modifiers.ctrl || modifiers.shift {
+                self.selection.clone()
+            } else {
+                self.select(cx, Selection::default());
+                Selection::default()
+            };
+            self.gesture = Some(Gesture::Blank { at: (x, y), base });
+            return;
+        };
+        let current = &self.selection;
+        let narrow = !modifiers.ctrl && !modifiers.shift && current.contains(index);
+        let next = if modifiers.shift {
+            let span = Selection::span(current.anchor().unwrap_or(index), index);
+            if modifiers.ctrl {
+                current.union(&span)
+            } else {
+                span
+            }
+        } else if modifiers.ctrl {
+            current.toggled(index)
+        } else if narrow {
+            current.focused_on(index)
+        } else {
+            Selection::only(index)
+        };
+        self.select(cx, next);
+        self.gesture = Some(Gesture::Item {
+            index,
+            at: (x, y),
+            narrow: narrow && self.selection.len() > 1,
+        });
+        if let (2, Some(activate)) = (clicks, self.on_activate.clone()) {
+            cx.update(|app| activate(app, index));
+        }
+    }
+
+    fn pointer_moved(&mut self, x: f64, y: f64, cx: &mut EventCx<'_, S>) {
+        let reach = DRAG_THRESHOLD * f64::from(cx.scale());
+        let moved_away = |at: (f64, f64)| (x - at.0).abs() > reach || (y - at.1).abs() > reach;
+        let index = match self.gesture.take() {
+            Some(Gesture::Marquee(mut marquee)) => {
+                self.drag_marquee(&mut marquee, cx, (x, y));
+                self.gesture = Some(Gesture::Marquee(marquee));
+                return;
+            }
+            Some(Gesture::Blank { at, base }) if moved_away(at) => {
+                let mut marquee = self.start_marquee(cx, at, base);
+                self.drag_marquee(&mut marquee, cx, (x, y));
+                self.gesture = Some(Gesture::Marquee(marquee));
+                return;
+            }
+            Some(Gesture::Item { index, at, .. }) if moved_away(at) => index,
+            gesture => {
+                self.gesture = gesture;
+                return;
+            }
+        };
+        // 挪开了：这一下不再是点，松开时也不收窄选中。
+        let (Some(payload), Some(cell)) = (self.payload.clone(), self.cell_node(cx, index)) else {
+            return;
+        };
+        let transfer = payload(cx.app(), &self.selection);
+        cx.start_drag_showing(cell, transfer);
+    }
+
+    /// 交给应用新的选中；和现在的一样就不打扰它。列表自己不改，等应用在下一份描述里带回来。
+    pub(super) fn select(&self, cx: &mut EventCx<'_, S>, next: Selection) {
+        if next == self.selection {
+            return;
+        }
+        let on_select = self.on_select.clone().expect("能选的列表才走到这里");
+        cx.update(|app| on_select(app, next));
+    }
+}

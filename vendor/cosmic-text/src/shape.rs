@@ -673,8 +673,16 @@ impl ShapeWord {
         let span_rtl = level.is_rtl();
 
         // Fast path optimization: For simple ASCII words, skip expensive grapheme iteration
-        let is_simple_ascii =
-            word.is_ascii() && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
+        // Bennu 补丁：词里换了字体（粗细、字族、斜体）的不走这条，否则整个词按词头那段的字体排，
+        // 「report」里只把「port」加粗的做不到。没分段的字不受影响。
+        let first = attrs_list.get_span(word_range.start);
+        let one_font = attrs_list.spans_iter().all(|(range, attrs)| {
+            let inside = range.start < word_range.end && range.end > word_range.start;
+            !inside || first.compatible(&attrs.as_attrs())
+        });
+        let is_simple_ascii = one_font
+            && word.is_ascii()
+            && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
 
         if is_simple_ascii && !word.is_empty() {
             let _attrs = attrs_list.defaults();

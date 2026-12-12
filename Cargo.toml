@@ -166,7 +166,7 @@ panic = "abort"
 # 诊断信息：iced 只在开 sysinfo 特性时回答 `system::information()`（要枚举所有进程，依赖也重）。
 # iced_winit 补丁没开 sysinfo 也回答，只填实际在用的渲染器两项；iced_wgpu 的显卡名后面带上驱动和版本。
 #
-# cosmic-text 四处补丁：按名字找字体家族时取字重最接近的一款（src/font/fallback/mod.rs；
+# cosmic-text 五处补丁：按名字找字体家族时取字重最接近的一款（src/font/fallback/mod.rs；
 # 上游只认字重正好相等的，只有 500 字重的文泉驿正黑永远选不上，中文界面回退到日文宋体）；
 # 字形横向落在整像素上（src/layout.rs；上游按 1/4 像素分档，同一个字母光栅化成几种点阵，
 # 等宽代码里的「s」有的清楚有的糊）；系统字体列表从 fontconfig 的缓存读（src/font/
@@ -175,7 +175,11 @@ panic = "abort"
 # 系统 locale，字体的 locl 不生效，只装思源黑体全家族时汉字是日文写法）。iced_graphics 的
 # `text::svg_font_database` 让 iced_wgpu、iced_tiny_skia 画 SVG 时复制这份列表（上游第一次
 # 画 SVG 时又把每个字体文件解析一遍）。clippy.toml 禁了 `load_system_fonts`。测试在
-# bennu-theme 的 font_families_tests.rs、font_list_tests.rs。
+# bennu-theme 的 font_families_tests.rs、font_list_tests.rs。分段排的字里，一个纯 ASCII 的词中间换了
+# 字体（粗细、字族、斜体）时不走整词一种字体的快路（src/shape.rs 的 `is_simple_ascii`；上游整词按
+# 词头那段的字体排，搜索结果里「report」只把「port」加粗做不到），测试是 tondo 的
+# `each_span_is_painted_in_its_own_color_where_it_sits`。cosmic-text 的 PR 模板要声明不含 AI 生成的
+# 内容，不提上游。
 # 只 vendor 了 src，Cargo.toml 去掉了 vendor 里跑不了的 test/bench 目标。
 #
 # cryoglyph 一处补丁（src/shader.wgsl 的 `blended_coverage`）：显卡渲染时画布是 sRGB 格式，

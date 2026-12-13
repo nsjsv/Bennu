@@ -5,7 +5,7 @@
 use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Popup, PopupSide};
 
 use super::harness::Harness;
-use crate::{context_menu, menu_item, separator, text, App, Element};
+use crate::{context_menu, menu_item, separator, text, App, Element, WindowId, MAIN_WINDOW};
 
 #[derive(Default)]
 struct Desk {
@@ -14,7 +14,7 @@ struct Desk {
 }
 
 impl App for Desk {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let items = |_: &Desk| {
             vec![
                 menu_item("打开").on_press(|app: &mut Desk| app.opened += 1),
@@ -74,7 +74,7 @@ fn a_right_click_opens_a_menu_at_the_pointer_and_an_item_closes_it() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
     harness.settle();
     right_click(&mut harness, 120.0, 80.0);
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     let [menu] = popups.as_slice() else {
         panic!("开着一块菜单：{popups:?}");
     };
@@ -96,13 +96,13 @@ fn a_right_click_opens_a_menu_at_the_pointer_and_an_item_closes_it() {
     harness.point_at(Some(menu.id), x, y);
     harness.click(x, y);
     harness.settle();
-    assert_eq!(harness.runtime.popups().len(), 1);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1);
     let (x, y) = row_center(menu, 34.0 * 0.5);
     harness.click(x, y);
     harness.settle();
     assert_eq!(harness.runtime.app().opened, 1);
-    assert!(harness.runtime.popups().is_empty());
-    assert!(!harness.runtime.wants_frame());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -110,13 +110,13 @@ fn hovering_a_row_with_a_submenu_opens_it_beside_the_row() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
     harness.settle();
     right_click(&mut harness, 60.0, 60.0);
-    let menu = harness.runtime.popups()[0].clone();
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
     // 第四行「排序」在两行、一道分隔线下面。
     let sort_row = 34.0 * 2.0 + 9.0 + 17.0;
     let (x, y) = row_center(&menu, sort_row);
     harness.point_at(Some(menu.id), x, y);
     harness.settle();
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     let [_, submenu] = popups.as_slice() else {
         panic!("开着菜单和子菜单：{popups:?}");
     };
@@ -135,7 +135,7 @@ fn hovering_a_row_with_a_submenu_opens_it_beside_the_row() {
     harness.click(x, y);
     harness.settle();
     assert_eq!(harness.runtime.app().sorted_by, Some("大小"));
-    assert!(harness.runtime.popups().is_empty());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
 }
 
 #[test]
@@ -147,16 +147,24 @@ fn the_keyboard_walks_menus_and_escape_closes_them_one_by_one() {
     key(&mut harness, Key::Down);
     key(&mut harness, Key::Down);
     key(&mut harness, Key::Right);
-    assert_eq!(harness.runtime.popups().len(), 2);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 2);
     key(&mut harness, Key::Left);
-    assert_eq!(harness.runtime.popups().len(), 1, "左：退回上一层");
+    assert_eq!(
+        harness.runtime.popups(MAIN_WINDOW).len(),
+        1,
+        "左：退回上一层"
+    );
     key(&mut harness, Key::Right);
     key(&mut harness, Key::Escape);
-    assert_eq!(harness.runtime.popups().len(), 1, "Esc 一次收一层");
+    assert_eq!(
+        harness.runtime.popups(MAIN_WINDOW).len(),
+        1,
+        "Esc 一次收一层"
+    );
     key(&mut harness, Key::Right);
     key(&mut harness, Key::Enter);
     assert_eq!(harness.runtime.app().sorted_by, Some("名称"));
-    assert!(harness.runtime.popups().is_empty());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
 }
 
 #[test]
@@ -164,18 +172,18 @@ fn the_compositor_closing_a_menu_closes_them_all() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
     harness.settle();
     right_click(&mut harness, 60.0, 60.0);
-    let id = harness.runtime.popups()[0].id;
+    let id = harness.runtime.popups(MAIN_WINDOW)[0].id;
     harness.send(InputEvent::PopupClosed(id));
     harness.settle();
-    assert!(harness.runtime.popups().is_empty());
-    assert!(!harness.runtime.wants_frame());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+    assert!(!harness.wants_frame());
 }
 
 #[derive(Default)]
 struct Shelf;
 
 impl App for Shelf {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let items = |_: &Shelf| {
             vec![
                 menu_item("新建").submenu(vec![menu_item("文件夹").on_press(|_: &mut Shelf| {})]),
@@ -204,7 +212,7 @@ fn open_shelf_menu(harness: &mut Harness<Shelf>, x: f64, y: f64) -> Popup {
         button: PointerButton::Secondary,
     });
     harness.settle();
-    harness.runtime.popups()[0].clone()
+    harness.runtime.popups(MAIN_WINDOW)[0].clone()
 }
 
 fn hover(harness: &mut Harness<Shelf>, menu: &Popup, top: f64) {
@@ -222,11 +230,11 @@ fn another_row_opens_a_new_submenu_that_fades_in_again() {
     let menu = open_shelf_menu(&mut harness, 60.0, 60.0);
     hover(&mut harness, &menu, 17.0);
     harness.settle();
-    let first = harness.runtime.popups()[1].clone();
+    let first = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     // 顺着菜单往下移（不是往子菜单走）：马上换。换了一行就是新的一块：新的编号，从透明开始淡入。
     hover(&mut harness, &menu, 34.0 * 2.0 + 17.0);
     harness.frame();
-    let second = harness.runtime.popups()[1].clone();
+    let second = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     assert_ne!(first.id, second.id);
     let middle = (
         second.body.x + second.body.width / 2,
@@ -247,24 +255,24 @@ fn leaving_the_menus_or_resting_on_a_grey_row_closes_the_submenu() {
     let menu = open_shelf_menu(&mut harness, 60.0, 60.0);
     hover(&mut harness, &menu, 17.0);
     harness.settle();
-    assert_eq!(harness.runtime.popups().len(), 2);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 2);
     // 移到灰的那一行上：子菜单收起，菜单本身还开着。
     hover(&mut harness, &menu, 34.0 + 17.0);
     harness.settle();
-    assert_eq!(harness.runtime.popups().len(), 1);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1);
     // 再开，然后指针走到菜单外面（回到窗口上）：也收起。
     hover(&mut harness, &menu, 17.0);
     harness.settle();
-    assert_eq!(harness.runtime.popups().len(), 2);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 2);
     harness.point_at(None, f64::from(WIDTH) - 5.0, f64::from(HEIGHT) - 5.0);
     harness.wait_for_wakeup();
     harness.settle();
     assert_eq!(
-        harness.runtime.popups().len(),
+        harness.runtime.popups(MAIN_WINDOW).len(),
         1,
         "子菜单收起，菜单还在等点外面"
     );
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -274,18 +282,18 @@ fn moving_into_the_submenu_keeps_it_open() {
     let menu = open_shelf_menu(&mut harness, 60.0, 60.0);
     hover(&mut harness, &menu, 17.0);
     harness.settle();
-    let submenu = harness.runtime.popups()[1].clone();
+    let submenu = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     harness.point_at(
         Some(submenu.id),
         f64::from(submenu.body.x) + 30.0,
         f64::from(submenu.body.y) + 20.0,
     );
     // 换面时先报了一下离开：停够了也不收，指针已经回来了。
-    if harness.runtime.next_wakeup().is_some() {
+    if harness.runtime.next_wakeup(MAIN_WINDOW).is_some() {
         harness.wait_for_wakeup();
     }
     harness.settle();
-    assert_eq!(harness.runtime.popups().len(), 2);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 2);
 }
 
 #[test]
@@ -306,7 +314,7 @@ fn right_clicking_somewhere_else_opens_a_new_menu() {
         button: PointerButton::Secondary,
     });
     harness.settle();
-    assert!(harness.runtime.popups().is_empty());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
     let second = open_shelf_menu(&mut harness, 200.0, 120.0);
     assert_ne!(second.id, first.id);
     assert_eq!(second.anchor, tondo::Rect::new(200, 120, 1, 1));
@@ -326,15 +334,15 @@ fn a_closing_menu_fades_out_and_takes_no_clicks() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
     harness.settle();
     right_click(&mut harness, 60.0, 60.0);
-    let menu = harness.runtime.popups()[0].clone();
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
     let (x, y) = row_center(&menu, 17.0);
     harness.point_at(Some(menu.id), x, y);
     harness.click(x, y);
     harness.frame();
     // 点完一项：菜单不算开着了，面还在、整块不收指针，一帧比一帧淡。
     assert_eq!(harness.runtime.app().opened, 1);
-    assert!(harness.runtime.tree.open_menu().is_none());
-    let popups = harness.runtime.popups();
+    assert!(harness.tree().open_menu().is_none());
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     let [closing] = popups.as_slice() else {
         panic!("还在淡出：{popups:?}");
     };
@@ -347,8 +355,8 @@ fn a_closing_menu_fades_out_and_takes_no_clicks() {
     assert_eq!(harness.runtime.app().opened, 1, "淡出中点不到");
     assert!(middle_alpha(&harness, closing) < first);
     harness.settle();
-    assert!(harness.runtime.popups().is_empty());
-    assert!(!harness.runtime.wants_frame());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -358,23 +366,26 @@ fn a_menu_opening_while_another_fades_out_takes_its_place_at_once() {
     let menu = open_shelf_menu(&mut harness, 60.0, 60.0);
     hover(&mut harness, &menu, 17.0);
     harness.settle();
-    let fading = harness.runtime.popups()[1].clone();
+    let fading = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     // 移到灰的那一行上：子菜单开始淡出，还叠在菜单上面。
     hover(&mut harness, &menu, 34.0 + 17.0);
     harness.frame();
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     assert_eq!(popups.len(), 2);
     assert!(popups[1].closing && popups[1].id == fading.id);
     // 移到「排序」：新的子菜单马上开，淡出中的那块先收掉（每一帧都核对弹出面排成一串）。
     hover(&mut harness, &menu, 34.0 * 2.0 + 17.0);
     harness.frame();
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     let [_, opened] = popups.as_slice() else {
         panic!("菜单和新的子菜单：{popups:?}");
     };
     assert!(opened.id != fading.id && !opened.closing);
     harness.settle();
-    assert_eq!(middle_alpha(&harness, &harness.runtime.popups()[1]), 255);
+    assert_eq!(
+        middle_alpha(&harness, &harness.runtime.popups(MAIN_WINDOW)[1]),
+        255
+    );
 }
 
 #[test]
@@ -384,7 +395,7 @@ fn heading_for_the_submenu_across_another_row_keeps_it_until_the_pointer_rests()
     let menu = open_shelf_menu(&mut harness, 60.0, 60.0);
     hover(&mut harness, &menu, 30.0);
     harness.settle();
-    let submenu = harness.runtime.popups()[1].clone();
+    let submenu = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     // 从「新建」靠下的地方斜着往右下的子菜单走，路过灰的那一行：子菜单留着。
     let (x, y) = (
         f64::from(menu.body.x) + 150.0,
@@ -392,12 +403,12 @@ fn heading_for_the_submenu_across_another_row_keeps_it_until_the_pointer_rests()
     );
     harness.point_at(Some(menu.id), x, y);
     harness.frame();
-    assert_eq!(harness.runtime.popups()[1].id, submenu.id);
-    assert!(!harness.runtime.popups()[1].closing);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW)[1].id, submenu.id);
+    assert!(!harness.runtime.popups(MAIN_WINDOW)[1].closing);
     // 停在灰的那一行上不动：停够了收起。
     harness.wait_for_wakeup();
     harness.settle();
-    assert_eq!(harness.runtime.popups().len(), 1);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1);
 }
 
 #[test]
@@ -407,16 +418,16 @@ fn moving_along_the_menu_switches_the_submenu_at_once() {
     let menu = open_shelf_menu(&mut harness, 60.0, 60.0);
     hover(&mut harness, &menu, 17.0);
     harness.settle();
-    let first = harness.runtime.popups()[1].clone();
+    let first = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     // 从「新建」往下移到灰的那一行：不是往子菜单走，不等。
     hover(&mut harness, &menu, 34.0 + 17.0);
     harness.frame();
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     assert!(popups.len() == 1 || popups[1].closing, "{popups:?}");
     // 再往下到「排序」：马上开它的子菜单。
     hover(&mut harness, &menu, 34.0 * 2.0 + 17.0);
     harness.frame();
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     assert!(popups[1].id != first.id && !popups[1].closing);
 }
 
@@ -425,14 +436,14 @@ fn a_menu_on_a_screen_with_another_scale_is_laid_out_and_hit_at_that_scale() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
     harness.settle();
     right_click(&mut harness, 60.0, 60.0);
-    let before = harness.runtime.popups()[0].clone();
+    let before = harness.runtime.popups(MAIN_WINDOW)[0].clone();
     // 合成器说菜单在 2 倍屏上：同一块面（编号、锚点不变），缓冲区大一倍，每帧照样核对。
     harness.send(InputEvent::PopupScaled {
         id: before.id,
         scale: 2.0,
     });
     harness.settle();
-    let menu = harness.runtime.popups()[0].clone();
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
     assert_eq!(
         (menu.id, menu.anchor, menu.scale),
         (before.id, before.anchor, 2.0)
@@ -449,7 +460,7 @@ fn a_menu_on_a_screen_with_another_scale_is_laid_out_and_hit_at_that_scale() {
     let (x, y) = at(34.0 * 2.0 + 9.0 + 17.0);
     harness.point_at(Some(menu.id), x, y);
     harness.settle();
-    let submenu = harness.runtime.popups()[1].clone();
+    let submenu = harness.runtime.popups(MAIN_WINDOW)[1].clone();
     assert_eq!(submenu.scale, 2.0);
     assert_eq!(submenu.anchor.height, 2 * 34);
     // 按 2 倍的坐标指「打开」：按 2 倍画的高亮落在这一行上，下一行没有。
@@ -475,7 +486,7 @@ fn a_menu_pops_out_of_its_corner_and_lands_at_full_size() {
         button: PointerButton::Secondary,
     });
     harness.frame();
-    let menu = harness.runtime.popups()[0].clone();
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
     // 中间那一行上菜单的右边在哪：不透明度不到这一行最大值一半的地方（影子比菜单淡得多）。
     let middle_row = |harness: &Harness<Desk>| -> Vec<u16> {
         let y = menu.body.y + menu.body.height / 2;

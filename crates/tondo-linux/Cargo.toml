@@ -1,0 +1,29 @@
+[package]
+name = "tondo-linux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# 许可证还没定（任务 12-11-tondo），定之前跟着工作区。
+license.workspace = true
+description = "Tondo 的 Linux 平台层（Wayland、X11）：窗口、输入、输入法、剪贴板和拖放、读屏、把画面交给系统"
+
+[dependencies]
+# 读屏软件：AccessKit 的 Linux 适配器（AT-SPI）。默认的 async-io 自己开一个后台线程跑 D-Bus，不要求应用用
+# 哪种异步运行时；搬进 Bennu 时换成它的 tokio 特性，和 Bennu 的 zbus 共用 tokio。
+accesskit_unix = "0.24"
+# 事件循环：Wayland 那边经 SCTK 用的同一个版本，X11 直接用（X11 连接的文件描述符、定时、叫醒）。
+calloop = "0.13"
+# X11 的共享内存画面（MIT-SHM）要一块 memfd。
+rustix = { version = "1", features = ["fs", "mm"] }
+tondo = { path = "../tondo" }
+# 和 desktop-linux 同一个版本：剪贴板、拖放以后直接共用那边的数据设备。
+smithay-client-toolkit = { version = "=0.19.2", default-features = false, features = ["calloop", "xkbcommon"] }
+thiserror.workspace = true
+wayland-client = "0.31.14"
+# text-input-v3 在 unstable 里，fractional-scale 在 staging 里。
+wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+# X11 后端：协议用 x11rb（经 libxcb：xkbcommon 的 X11 部分要拿 libxcb 的连接）；键盘布局用 xkbcommon
+# 的 X11 部分（和 Wayland 那边同一个库）；输入法走 XIM（fcitx5、ibus 都支持）。
+x11rb = { version = "0.14", features = ["allow-unsafe-code", "cursor", "randr", "resource_manager", "shape", "shm", "xkb"] }
+xkbcommon = { version = "0.7", features = ["x11"] }
+xim = { version = "0.6", features = ["x11rb-client", "x11rb-xcb"] }

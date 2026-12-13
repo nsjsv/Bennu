@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use tondo::accesskit::{Action, Node, Role};
 use tondo::{FontWeight, Painter, PointerButton, PopupSide, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
@@ -10,7 +11,8 @@ use super::press::{Pressable, PRESS_REACH};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
+    Pressed, Status, Widget,
 };
 
 const FIELD_HEIGHT: f32 = 40.0;
@@ -82,6 +84,19 @@ impl<S: 'static> Select<S> {
 }
 
 impl<S: 'static> Widget<S> for Select<S> {
+    /// 选项在点开的菜单里（那是菜单自己的几块）。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::ComboBox);
+        if let Some(chosen) = self.options.get(self.selected) {
+            node.set_value(chosen.as_str());
+        }
+        node.set_expanded(self.open);
+        match self.action {
+            Some(_) => node.add_action(Action::Click),
+            None => node.set_disabled(),
+        }
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Select<S> = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
@@ -184,6 +199,11 @@ impl<S: 'static> Widget<S> for Select<S> {
             Event::Hovered(inside) => {
                 self.pressable.hover(inside);
                 Status::Ignored
+            }
+            Event::Activate(Pressed::Itself) => {
+                self.open = !self.open;
+                cx.invalidate(Change::LAYOUT);
+                Status::Handled
             }
             Event::Dismiss => {
                 self.open = false;

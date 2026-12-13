@@ -21,7 +21,7 @@ members = [
     "crates/thumbnails",
     "crates/local-send",
     "crates/tondo",
-    "crates/tondo-wayland",
+    "crates/tondo-linux",
     "crates/tondo-ui",
 ]
 resolver = "2"

@@ -7,14 +7,15 @@
 
 use std::rc::Rc;
 
+use tondo::accesskit::{Node, Role};
 use tondo::{Key, Painter};
 
 use super::jelly::{pop_scale, JellyPop};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow, PaintCx, Status,
-    Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow,
+    PaintCx, Status, Widget,
 };
 
 /// 卡片默认多宽、里面留多少边、离窗口边至少多远（逻辑像素）。
@@ -87,6 +88,15 @@ impl<S: 'static> Dialog<S> {
 }
 
 impl<S: 'static> Widget<S> for Dialog<S> {
+    /// 收起来（还在淡出）的不念：里面的按钮已经按不到了。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        if !self.open {
+            return None;
+        }
+        let mut node = Node::new(Role::Dialog);
+        node.set_modal();
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Dialog<S> = newer(newer_widget);
         let mut change = Change::layout_if(&self.width, &incoming.width);

@@ -1,6 +1,8 @@
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{CreatePoolError, Shm};
 use tondo::{Backdrop, Canvas, Color, Damage, Frame, Rect};
+
+use crate::pixels::{copy_region, swap_red_and_blue};
 use wayland_client::protocol::{wl_shm, wl_surface::WlSurface};
 
 /// 合成器同时压着三个缓冲区还没还时，这一帧先不交。
@@ -199,26 +201,6 @@ impl Decorated<'_> {
                 self.border,
                 self.shadow,
             );
-        }
-    }
-}
-
-fn copy_region(canvas: &Canvas, region: Rect, target: &mut [u8]) {
-    let stride = canvas.width() as usize * 4;
-    let region = region.intersect(canvas.bounds());
-    for y in region.y..region.bottom() {
-        let start = y as usize * stride + region.x as usize * 4;
-        let end = start + region.width as usize * 4;
-        target[start..end].copy_from_slice(&canvas.pixels()[start..end]);
-    }
-}
-
-fn swap_red_and_blue(target: &mut [u8], width: usize, region: Rect) {
-    for y in region.y..region.bottom() {
-        let start = (y as usize * width + region.x as usize) * 4;
-        let end = start + region.width as usize * 4;
-        for pixel in target[start..end].as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
         }
     }
 }

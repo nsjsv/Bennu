@@ -6,7 +6,10 @@ use std::time::Duration;
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer, TransferKinds};
 
 use super::harness::Harness;
-use crate::{column, paragraph, text_area, text_input, App, Element, TextBlock, TextInput};
+use crate::{
+    column, paragraph, text_area, text_input, App, Element, TextBlock, TextInput, WindowId,
+    MAIN_WINDOW,
+};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 260;
@@ -19,7 +22,7 @@ struct Notes {
 }
 
 impl App for Notes {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![
             paragraph(TEXT),
             text_input(self.title.as_str()).on_change(|app: &mut Notes, text| app.title = text),
@@ -67,7 +70,7 @@ fn typed(harness: &mut Harness<Notes>, text: &str) {
 
 /// 段落控件里选中的字。
 fn paragraph_selection(harness: &Harness<Notes>) -> String {
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let id = tree.collect(|widget| widget.as_any().is::<TextBlock>())[0];
     let block = tree
         .widget(id)
@@ -81,7 +84,7 @@ fn paragraph_selection(harness: &Harness<Notes>) -> String {
 fn a_paragraph_selects_by_dragging_and_by_double_and_triple_clicks() {
     let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
     harness.settle();
-    let block = harness.runtime.bounds_of::<TextBlock>()[0];
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
     let (left, top) = (f64::from(block.x), f64::from(block.y) + 8.0);
     // 从第一个字拖到第五个字后面附近。
     harness.send(InputEvent::PointerMoved {
@@ -137,7 +140,7 @@ fn a_paragraph_selects_by_dragging_and_by_double_and_triple_clicks() {
 fn a_text_area_breaks_lines_moves_vertically_and_replaces_selections() {
     let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
     harness.settle();
-    let area = harness.runtime.bounds_of::<TextInput<Notes>>()[1];
+    let area = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[1];
     press(&mut harness, f64::from(area.x + 20), f64::from(area.y + 20));
     harness.settle();
     for text in ["one", "\n", "two", "\n", "three"] {
@@ -149,7 +152,7 @@ fn a_text_area_breaks_lines_moves_vertically_and_replaces_selections() {
         harness.frame();
     }
     assert_eq!(harness.runtime.app().note, "one\ntwo\nthree");
-    let grown = harness.runtime.bounds_of::<TextInput<Notes>>()[1];
+    let grown = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[1];
     assert!(grown.height >= area.height, "至少三行高，内容多了跟着长");
     // 光标在 three 末尾：往上一行停在 two 末尾附近，按住 Shift 再往上选到 one 那一行。
     key(&mut harness, Key::Up, false);
@@ -181,7 +184,7 @@ fn a_single_line_input_selects_by_dragging_and_double_click() {
         HEIGHT,
     );
     harness.settle();
-    let input = harness.runtime.bounds_of::<TextInput<Notes>>()[0];
+    let input = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[0];
     let y = f64::from(input.y + input.height / 2);
     press(&mut harness, f64::from(input.x + 70), y);
     press(&mut harness, f64::from(input.x + 70), y);
@@ -214,7 +217,7 @@ fn copy_cut_and_paste_go_through_the_clipboard() {
         HEIGHT,
     );
     harness.settle();
-    let input = harness.runtime.bounds_of::<TextInput<Notes>>()[0];
+    let input = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[0];
     let y = f64::from(input.y + input.height / 2);
     press(&mut harness, f64::from(input.x + 70), y);
     press(&mut harness, f64::from(input.x + 70), y);
@@ -240,7 +243,7 @@ fn copy_cut_and_paste_go_through_the_clipboard() {
         "单行里换行换成空格"
     );
     // 段落里全选、复制。
-    let block = harness.runtime.bounds_of::<TextBlock>()[0];
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
     press(&mut harness, f64::from(block.x + 4), f64::from(block.y + 8));
     control(&mut harness, "a");
     assert_eq!(
@@ -260,7 +263,7 @@ fn text_dragged_in_drops_where_the_pointer_is() {
         HEIGHT,
     );
     harness.settle();
-    let block = harness.runtime.bounds_of::<TextBlock>()[0];
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
     let offered = TransferKinds {
         text: true,
         ..TransferKinds::default()
@@ -271,7 +274,7 @@ fn text_dragged_in_drops_where_the_pointer_is() {
         offered,
     });
     assert!(over_block.accept_drop.is_none(), "段落不收拖进来的字");
-    let input = harness.runtime.bounds_of::<TextInput<Notes>>()[0];
+    let input = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[0];
     let (x, y) = (
         f64::from(input.right() - 5),
         f64::from(input.y + input.height / 2),
@@ -292,7 +295,7 @@ struct Shelf {
 }
 
 impl App for Shelf {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let rows = (0..3).map(|index| {
             crate::item(crate::text(format!("文件 {index}")).width(crate::fill()))
                 .on_press(move |app: &mut Shelf| app.picked = index)
@@ -307,7 +310,7 @@ impl App for Shelf {
 fn an_item_starts_a_drag_only_after_the_pointer_moves_away() {
     let mut harness = Harness::new(Shelf { picked: 0 }, WIDTH, HEIGHT);
     harness.settle();
-    let row = harness.runtime.bounds_of::<crate::Item<Shelf>>()[1];
+    let row = harness.runtime.bounds_of::<crate::Item<Shelf>>(MAIN_WINDOW)[1];
     let (x, y) = (f64::from(row.x + 20), f64::from(row.y + row.height / 2));
     harness.send(InputEvent::PointerMoved { x, y });
     harness.send(InputEvent::PointerPressed {
@@ -370,7 +373,7 @@ struct Marked {
 }
 
 impl App for Marked {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let tone = if self.accent {
             crate::Tone::Accent
         } else {
@@ -385,7 +388,7 @@ impl App for Marked {
         .into()
     }
 
-    fn shortcut(&mut self, _key: &KeyInput) -> bool {
+    fn shortcut(&mut self, _window: WindowId, _key: &KeyInput) -> bool {
         self.accent = !self.accent;
         true
     }

@@ -2,21 +2,23 @@
 //! 一次留着，按显示尺寸画成图片。
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use fast_image_resize::images::{Image as ResizeTarget, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
 
-use crate::canvas::blend_at;
-use crate::corner::RoundedShape;
+use crate::corner::{CornerMask, RoundedShape};
+use crate::raster::Raster;
+use crate::scene::Command;
 use crate::{Painter, Rect};
 
 /// 一张图片。克隆只多一个引用；两张图「一样」指的是同一份像素（换图时控件靠它认出来要重缩）。
+/// 能交给别的线程：缩略图在后台解码、预乘好整张交回界面，界面线程不碰像素。
 #[derive(Clone)]
 pub struct Image {
-    pixels: Rc<Pixels>,
+    pixels: Arc<Pixels>,
 }
 
 struct Pixels {
@@ -75,7 +77,7 @@ impl Image {
     fn premultiplied(width: u32, height: u32, data: Vec<u8>) -> Self {
         let opaque = data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
         Self {
-            pixels: Rc::new(Pixels {
+            pixels: Arc::new(Pixels {
                 width,
                 height,
                 data: data.into_boxed_slice(),
@@ -90,7 +92,7 @@ impl Image {
 
     /// 这份像素的身份（地址）：拿来当缓存的键。只在这张图还活着时有意义。
     pub fn identity(&self) -> usize {
-        Rc::as_ptr(&self.pixels) as usize
+        Arc::as_ptr(&self.pixels) as usize
     }
 
     pub fn height(&self) -> u32 {
@@ -135,7 +137,7 @@ impl Image {
 
 impl PartialEq for Image {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.pixels, &other.pixels)
+        Arc::ptr_eq(&self.pixels, &other.pixels)
     }
 }
 
@@ -154,10 +156,10 @@ fn check_length(width: u32, height: u32, got: usize) -> Result<(), WrongPixelCou
     }
 }
 
-/// 解析好的 SVG（图标）。克隆只多一个引用。
+/// 解析好的 SVG（图标）。克隆只多一个引用；和 [`Image`] 一样能在后台解析好交回来。
 #[derive(Clone)]
 pub struct Svg {
-    tree: Rc<usvg::Tree>,
+    tree: Arc<usvg::Tree>,
 }
 
 impl Svg {
@@ -170,13 +172,13 @@ impl Svg {
     pub fn parse(data: &[u8]) -> Result<Self, usvg::Error> {
         let tree = usvg::Tree::from_data(data, &usvg::Options::default())?;
         Ok(Self {
-            tree: Rc::new(tree),
+            tree: Arc::new(tree),
         })
     }
 
     /// 这棵 SVG 的身份（地址），同 [`Image::identity`]。
     pub fn identity(&self) -> usize {
-        Rc::as_ptr(&self.tree) as usize
+        Arc::as_ptr(&self.tree) as usize
     }
 
     /// 自己说的大小（宽、高）。
@@ -204,7 +206,7 @@ impl Svg {
 
 impl PartialEq for Svg {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.tree, &other.tree)
+        Arc::ptr_eq(&self.tree, &other.tree)
     }
 }
 
@@ -225,45 +227,80 @@ impl Painter<'_> {
             image.width() as i32,
             image.height() as i32,
         );
-        let area = placed.intersect(frame).intersect(self.clip());
+        let shown = placed.intersect(frame);
+        if !shown.intersects(self.clip()) {
+            return;
+        }
+        let corners = (radius > 0.0).then(|| {
+            self.caches
+                .corners
+                .mask_for(&RoundedShape::new(frame, radius, 0.0))
+        });
+        self.record(
+            shown,
+            Command::Image {
+                image: image.clone(),
+                origin,
+                frame,
+                corners,
+            },
+        );
+    }
+}
+
+impl Raster<'_> {
+    /// 见 [`Painter::draw_image`]；`corners` 是 `frame` 的圆角的覆盖率表，没有圆角时没有。
+    pub(crate) fn draw_image(
+        &mut self,
+        image: &Image,
+        origin: (i32, i32),
+        frame: Rect,
+        corners: Option<&CornerMask>,
+    ) {
+        let placed = Rect::new(
+            origin.0,
+            origin.1,
+            image.width() as i32,
+            image.height() as i32,
+        );
+        let area = placed.intersect(frame).intersect(self.clip);
         if area.is_empty() {
             return;
         }
-        let (pixels, width) = (&mut *self.pixels, self.width);
-        let mask = self
-            .caches
-            .corners
-            .mask_for(&RoundedShape::new(frame, radius, 0.0));
-        let (size, coverage) = (mask.size, &mask.coverage);
+        let size = corners.map_or(0, |mask| mask.size);
         let rows =
             (frame.y + size).min(frame.bottom())..(frame.bottom() - size).max(frame.y + size);
         let source = &image.pixels.data;
         let stride = image.width() as usize * 4;
         for y in area.y..area.bottom() {
             // 角那几行：角上的像素按覆盖率淡掉，其余照常。
-            let corner_row = (!rows.contains(&y) && radius > 0.0).then(|| {
+            let corner_row = corners.filter(|_| !rows.contains(&y)).map(|mask| {
                 let row = if y < rows.start {
                     y - frame.y
                 } else {
                     frame.bottom() - 1 - y
                 };
-                &coverage[(row * size) as usize..((row + 1) * size) as usize]
+                (
+                    &mask.coverage[(row * size) as usize..((row + 1) * size) as usize],
+                    mask.solid_from[row as usize],
+                )
             });
             let line = &source[(y - origin.1) as usize * stride..][..stride];
-            // 角上的那几列逐个按覆盖率淡掉；中间那段不透明的图整段拷，半透明的逐个混色。
+            // 角上没盖满的那几列逐个按覆盖率淡掉；中间那段（含角里已经盖满的列）不透明的图整段拷，
+            // 半透明的逐个混色。
             let (middle_from, middle_to) = match corner_row {
-                Some(_) => (
-                    (frame.x + size).clamp(area.x, area.right()),
-                    (frame.right() - size).clamp(area.x, area.right()),
+                Some((_, solid_from)) => (
+                    (frame.x + solid_from).clamp(area.x, area.right()),
+                    (frame.right() - solid_from).clamp(area.x, area.right()),
                 ),
                 None => (area.x, area.right()),
             };
             let middle_to = middle_to.max(middle_from);
             if image.pixels.opaque {
                 let from = (middle_from - origin.0) as usize * 4;
-                let to = (y as usize * width as usize + middle_from as usize) * 4;
                 let length = (middle_to - middle_from) as usize * 4;
-                pixels[to..to + length].copy_from_slice(&line[from..from + length]);
+                self.span_mut(y, middle_from, middle_to)
+                    .copy_from_slice(&line[from..from + length]);
             }
             let per_pixel = if image.pixels.opaque {
                 0..0
@@ -276,7 +313,7 @@ impl Painter<'_> {
             {
                 let at = (x - origin.0) as usize * 4;
                 let mut pixel: [u8; 4] = line[at..at + 4].try_into().expect("一个像素四个字节");
-                if let Some(corner) = corner_row {
+                if let Some((corner, _)) = corner_row {
                     let column = if x < frame.x + size {
                         Some(x - frame.x)
                     } else if x >= frame.right() - size {
@@ -292,11 +329,8 @@ impl Painter<'_> {
                 }
                 match pixel[3] {
                     0 => {}
-                    255 => {
-                        let index = (y as usize * width as usize + x as usize) * 4;
-                        pixels[index..index + 4].copy_from_slice(&pixel);
-                    }
-                    _ => blend_at(pixels, width, x, y, pixel),
+                    255 => self.span_mut(y, x, x + 1).copy_from_slice(&pixel),
+                    _ => self.blend_pixel(x, y, pixel),
                 }
             }
         }

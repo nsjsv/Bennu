@@ -6,7 +6,9 @@ use std::time::Duration;
 use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{button, column, icon_button, select, toast, tooltip, App, Element, Icon};
+use crate::{
+    button, column, icon_button, select, toast, tooltip, App, Element, Icon, WindowId, MAIN_WINDOW,
+};
 
 #[derive(Default)]
 struct Toolbar {
@@ -17,7 +19,7 @@ struct Toolbar {
 }
 
 impl App for Toolbar {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![
             select(["名称", "大小", "修改时间", "类型"], self.sort)
                 .on_select(|app: &mut Toolbar, index| app.sort = index),
@@ -28,6 +30,10 @@ impl App for Toolbar {
             tooltip(
                 icon_button(Icon::Plus).on_press(|_: &mut Toolbar| {}),
                 "新建"
+            ),
+            tooltip(
+                icon_button(Icon::Trash).on_press(|_: &mut Toolbar| {}),
+                "删除"
             ),
             toast("已复制 3 个文件", self.notice)
                 .action("撤销", |app: &mut Toolbar| app.undone = true)
@@ -43,7 +49,7 @@ const WIDTH: u32 = 400;
 const HEIGHT: u32 = 360;
 
 fn bounds_of(harness: &Harness<Toolbar>, index: usize) -> tondo::Rect {
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     tree.bounds(tree.children(root)[index])
 }
@@ -64,7 +70,7 @@ fn picking_from_the_menu_selects_and_closes_it() {
     harness.click(x, y);
     harness.settle();
     // 菜单是自己一块弹出的面：贴着框往下弹，至少和框一样宽。
-    let popups = harness.runtime.popups();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
     let [menu] = popups.as_slice() else {
         panic!("开着一块菜单：{popups:?}");
     };
@@ -81,8 +87,8 @@ fn picking_from_the_menu_selects_and_closes_it() {
     harness.settle();
     assert_eq!(harness.runtime.app().sort, 2);
     assert_eq!(harness.runtime.app().clicks, 0);
-    assert!(harness.runtime.popups().is_empty(), "选完收起");
-    assert!(!harness.runtime.wants_frame());
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty(), "选完收起");
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -92,12 +98,12 @@ fn pressing_outside_or_escape_only_closes_the_menu() {
     let (x, y) = center(bounds_of(&harness, 0));
     harness.click(x, y);
     harness.settle();
-    assert!(harness.runtime.tree.open_menu().is_some());
+    assert!(harness.tree().open_menu().is_some());
     // 在窗口上按一下（正好按在「复制」上）只是收起菜单，不点到按钮。
     let (copy_x, copy_y) = center(bounds_of(&harness, 1));
     harness.click(copy_x, copy_y);
     harness.settle();
-    assert!(harness.runtime.tree.open_menu().is_none());
+    assert!(harness.tree().open_menu().is_none());
     assert_eq!(harness.runtime.app().clicks, 0);
     harness.click(x, y);
     harness.settle();
@@ -107,7 +113,7 @@ fn pressing_outside_or_escape_only_closes_the_menu() {
         modifiers: Modifiers::default(),
     }));
     harness.settle();
-    assert!(harness.runtime.tree.open_menu().is_none());
+    assert!(harness.tree().open_menu().is_none());
     assert_eq!(harness.runtime.app().clicks, 0);
 }
 
@@ -117,17 +123,20 @@ fn a_tooltip_waits_half_a_second_and_leaves_with_the_pointer() {
     harness.settle();
     let (x, y) = center(bounds_of(&harness, 2));
     harness.send(InputEvent::PointerMoved { x, y });
-    let wake = harness.runtime.next_wakeup().expect("等着出提示");
+    let wake = harness
+        .runtime
+        .next_wakeup(MAIN_WINDOW)
+        .expect("等着出提示");
     assert!(
         wake >= harness.now + Duration::from_millis(500),
         "不是马上出"
     );
     // 按钮的悬停淡入那几帧里，到点之前不出。
-    while harness.runtime.wants_frame() && harness.now < wake {
+    while harness.wants_frame() && harness.now < wake {
         harness.frame();
         assert_eq!(bubbles(&harness), 0);
     }
-    if harness.runtime.next_wakeup().is_some() {
+    if harness.runtime.next_wakeup(MAIN_WINDOW).is_some() {
         harness.wait_for_wakeup();
     }
     harness.settle();
@@ -138,35 +147,72 @@ fn a_tooltip_waits_half_a_second_and_leaves_with_the_pointer() {
     });
     harness.settle();
     assert_eq!(bubbles(&harness), 0, "淡出完拿掉");
-    assert!(harness.runtime.next_wakeup().is_none());
+    assert!(harness.runtime.next_wakeup(MAIN_WINDOW).is_none());
 }
 
 /// 提示控件下面挂着几个浮层。
 fn bubbles(harness: &Harness<Toolbar>) -> usize {
-    let tree = &harness.runtime.tree;
+    bubbles_of(harness, 2)
+}
+
+/// 第 `index` 个子控件（一个提示）下面挂着几个浮层。
+fn bubbles_of(harness: &Harness<Toolbar>, index: usize) -> usize {
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
-    let wrapper = tree.children(root)[2];
+    let wrapper = tree.children(root)[index];
     tree.children(wrapper).len() - 1
+}
+
+#[test]
+fn once_a_tooltip_is_up_the_next_one_shows_almost_at_once() {
+    let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let (first, second) = (
+        center(bounds_of(&harness, 2)),
+        center(bounds_of(&harness, 3)),
+    );
+    let hover = |harness: &mut Harness<Toolbar>, (x, y): (f64, f64)| {
+        harness.send(InputEvent::PointerMoved { x, y });
+        harness
+            .runtime
+            .next_wakeup(MAIN_WINDOW)
+            .expect("等着出提示")
+            - harness.now
+    };
+    assert!(hover(&mut harness, first) >= Duration::from_millis(500));
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(bubbles_of(&harness, 2), 1);
+    // 亮着时换到下一个：几乎马上出。
+    assert!(hover(&mut harness, second) <= Duration::from_millis(60));
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!((bubbles_of(&harness, 2), bubbles_of(&harness, 3)), (0, 1));
+    // 都离开，过了半秒多再来：又得等半秒。
+    harness.send(InputEvent::PointerMoved {
+        x: 5.0,
+        y: f64::from(HEIGHT) - 5.0,
+    });
+    harness.settle();
+    harness.now += Duration::from_millis(600);
+    assert!(hover(&mut harness, first) >= Duration::from_millis(500));
 }
 
 #[test]
 fn a_notice_rises_lingers_and_offers_its_action() {
     let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
     harness.settle();
-    let toast_id = harness.runtime.tree.children(
-        harness
-            .runtime
-            .tree
-            .hit(crate::tree::Surface::Window, 1.0, 1.0)[0],
-    )[3];
+    let toast_id = harness
+        .tree()
+        .children(harness.tree().hit(crate::tree::Surface::Window, 1.0, 1.0)[0])[4];
     assert!(
-        harness.runtime.tree.bounds(toast_id).is_empty(),
+        harness.tree().bounds(toast_id).is_empty(),
         "藏着时不占地方、点不到"
     );
     let (x, y) = center(bounds_of(&harness, 1));
     harness.click(x, y);
     harness.settle();
-    let notice = harness.runtime.tree.bounds(toast_id);
+    let notice = harness.tree().bounds(toast_id);
     assert!(
         notice.bottom() < HEIGHT as i32 && notice.bottom() > HEIGHT as i32 - 40,
         "贴着窗口底：{notice:?}"
@@ -176,11 +222,14 @@ fn a_notice_rises_lingers_and_offers_its_action() {
     harness.settle();
     assert!(harness.runtime.app().undone);
     // 停 3 秒自己收起。
-    let wake = harness.runtime.next_wakeup().expect("定了收起的时间");
+    let wake = harness
+        .runtime
+        .next_wakeup(MAIN_WINDOW)
+        .expect("定了收起的时间");
     assert!(wake > harness.now && wake <= harness.now + Duration::from_secs(3));
     harness.wait_for_wakeup();
     harness.settle();
     assert!(!harness.runtime.app().notice);
-    assert!(harness.runtime.tree.bounds(toast_id).is_empty());
-    assert!(!harness.runtime.wants_frame() && harness.runtime.next_wakeup().is_none());
+    assert!(harness.tree().bounds(toast_id).is_empty());
+    assert!(!harness.wants_frame() && harness.runtime.next_wakeup(MAIN_WINDOW).is_none());
 }

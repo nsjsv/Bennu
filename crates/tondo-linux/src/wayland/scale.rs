@@ -1,4 +1,4 @@
-use tondo::InputEvent;
+use tondo::{InputEvent, WindowId};
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, QueueHandle};
@@ -9,12 +9,36 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1:
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
-use crate::window::WindowState;
+use super::window::Client;
 
 /// 分数缩放的单位：协议里 1.25 倍报作 150。
 const FRACTIONAL_DENOMINATOR: f64 = 120.0;
 
-/// 窗口的逻辑尺寸和缩放。合成器支持分数缩放时按真实像素画、再由视口缩回逻辑尺寸，1.25 倍
+/// 合成器给的缩放接口（视口、分数缩放），整个程序绑一次，各窗口的面都用它们建自己的对象。
+pub(crate) struct ScaleManagers {
+    fractional: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
+}
+
+impl ScaleManagers {
+    pub(crate) fn bind(globals: &GlobalList, queue: &QueueHandle<Client>) -> Self {
+        let viewporter = globals.bind::<WpViewporter, _, _>(queue, 1..=1, ()).ok();
+        let manager = globals
+            .bind::<WpFractionalScaleManagerV1, _, _>(queue, 1..=1, ())
+            .ok();
+        Self {
+            fractional: viewporter.zip(manager),
+        }
+    }
+}
+
+/// 分数缩放对象报的是哪个面的：窗口的，还是窗口里哪块弹出面的。
+#[derive(Clone, Copy)]
+pub(crate) enum ScaleOf {
+    Window(WindowId),
+    Popup(WindowId, u64),
+}
+
+/// 一个窗口的逻辑尺寸和缩放。合成器支持分数缩放时按真实像素画、再由视口缩回逻辑尺寸，1.25 倍
 /// 屏上的字和线才不会先按 2 倍画再被合成器缩小而发虚；不支持时退回整数倍。
 pub(crate) struct Scaling {
     logical: (u32, u32),
@@ -23,34 +47,43 @@ pub(crate) struct Scaling {
 }
 
 struct FractionalScaling {
-    manager: WpFractionalScaleManagerV1,
     viewporter: WpViewporter,
+    manager: WpFractionalScaleManagerV1,
     viewport: WpViewport,
-    _scale: WpFractionalScaleV1,
+    scale: WpFractionalScaleV1,
     preferred: u32,
 }
 
+impl Drop for FractionalScaling {
+    /// 窗口收掉时它的视口、缩放对象一起收：开关很多次窗口也不留下对象。
+    fn drop(&mut self) {
+        self.viewport.destroy();
+        self.scale.destroy();
+    }
+}
+
 impl Scaling {
-    pub(crate) fn bind(
-        globals: &GlobalList,
-        queue: &QueueHandle<WindowState>,
+    /// 窗口 `window` 的面，一开始按 `logical` 那么大。
+    pub(crate) fn new(
+        managers: &ScaleManagers,
+        queue: &QueueHandle<Client>,
         surface: &WlSurface,
+        window: WindowId,
+        logical: (u32, u32),
     ) -> Self {
-        let viewporter = globals.bind::<WpViewporter, _, _>(queue, 1..=1, ()).ok();
-        let manager = globals
-            .bind::<WpFractionalScaleManagerV1, _, _>(queue, 1..=1, ())
-            .ok();
-        let fractional = viewporter
-            .zip(manager)
-            .map(|(viewporter, manager)| FractionalScaling {
-                viewport: viewporter.get_viewport(surface, queue, ()),
-                _scale: manager.get_fractional_scale(surface, queue, ()),
-                manager,
-                viewporter,
-                preferred: FRACTIONAL_DENOMINATOR as u32,
-            });
+        let fractional =
+            managers
+                .fractional
+                .as_ref()
+                .map(|(viewporter, manager)| FractionalScaling {
+                    viewport: viewporter.get_viewport(surface, queue, ()),
+                    scale: manager.get_fractional_scale(surface, queue, ScaleOf::Window(window)),
+                    viewporter: viewporter.clone(),
+                    manager: manager.clone(),
+                    preferred: FRACTIONAL_DENOMINATOR as u32,
+                });
         Self {
-            logical: (1180, 760),
+            logical,
             integer: 1,
             fractional,
         }
@@ -77,6 +110,17 @@ impl Scaling {
         self.integer = factor.max(1);
     }
 
+    /// 合成器说了该按多大的分数缩放画（120 分之几）。返回变没变。
+    fn set_preferred(&mut self, scale: u32) -> bool {
+        match &mut self.fractional {
+            Some(fractional) if fractional.preferred != scale => {
+                fractional.preferred = scale;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// 逻辑长度换成物理像素（四舍五入：分数缩放下缓冲区要按「逻辑尺寸 × 缩放」取整）。
     pub(crate) fn to_physical(&self, logical: u32) -> u32 {
         (f64::from(logical) * self.factor()).round() as u32
@@ -87,7 +131,7 @@ impl Scaling {
     pub(crate) fn scale_like_window(
         &self,
         surface: &WlSurface,
-        queue: &QueueHandle<WindowState>,
+        queue: &QueueHandle<Client>,
         logical: (u32, u32),
     ) -> Option<WpViewport> {
         match &self.fractional {
@@ -116,59 +160,56 @@ impl Scaling {
             None => surface.set_buffer_scale(self.integer),
         }
     }
-}
 
-impl Scaling {
-    /// 让合成器告诉弹出面 `id` 该按多大缩放画（菜单弹到缩放不同的屏上），以
+    /// 让合成器告诉窗口 `window` 的弹出面 `id` 该按多大缩放画（菜单弹到缩放不同的屏上），以
     /// [`InputEvent::PopupScaled`] 交给应用。没有分数缩放时没有：弹出面跟着窗口。
     pub(crate) fn watch_popup_scale(
         &self,
         surface: &WlSurface,
-        queue: &QueueHandle<WindowState>,
+        queue: &QueueHandle<Client>,
+        window: WindowId,
         id: u64,
     ) -> Option<WpFractionalScaleV1> {
         let fractional = self.fractional.as_ref()?;
-        Some(fractional.manager.get_fractional_scale(surface, queue, id))
+        Some(
+            fractional
+                .manager
+                .get_fractional_scale(surface, queue, ScaleOf::Popup(window, id)),
+        )
     }
 }
 
-impl Dispatch<WpFractionalScaleV1, u64> for WindowState {
+impl Dispatch<WpFractionalScaleV1, ScaleOf> for Client {
     fn event(
-        state: &mut Self,
+        client: &mut Self,
         _: &WpFractionalScaleV1,
         event: wp_fractional_scale_v1::Event,
-        id: &u64,
+        of: &ScaleOf,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
-            let scale = f64::from(scale) / FRACTIONAL_DENOMINATOR;
-            state.dispatch_input(InputEvent::PopupScaled { id: *id, scale });
-            state.after_input();
-        }
-    }
-}
-
-impl Dispatch<WpFractionalScaleV1, ()> for WindowState {
-    fn event(
-        state: &mut Self,
-        _: &WpFractionalScaleV1,
-        event: wp_fractional_scale_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
-            if let Some(fractional) = &mut state.scaling.fractional {
-                if fractional.preferred != scale {
-                    fractional.preferred = scale;
-                    state.resized();
+        let wp_fractional_scale_v1::Event::PreferredScale { scale } = event else {
+            return;
+        };
+        match *of {
+            ScaleOf::Window(window) => {
+                let Some(index) = client.index_of(window) else {
+                    return;
+                };
+                if client.windows[index].scaling.set_preferred(scale) {
+                    client.resized(index);
+                    client.after_event();
                 }
+            }
+            ScaleOf::Popup(window, id) => {
+                let scale = f64::from(scale) / FRACTIONAL_DENOMINATOR;
+                client.dispatch_input(window, InputEvent::PopupScaled { id, scale });
+                client.after_event();
             }
         }
     }
 }
 
-wayland_client::delegate_noop!(WindowState: ignore WpViewporter);
-wayland_client::delegate_noop!(WindowState: ignore WpViewport);
-wayland_client::delegate_noop!(WindowState: ignore WpFractionalScaleManagerV1);
+wayland_client::delegate_noop!(Client: ignore WpViewporter);
+wayland_client::delegate_noop!(Client: ignore WpViewport);
+wayland_client::delegate_noop!(Client: ignore WpFractionalScaleManagerV1);

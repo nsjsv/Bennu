@@ -11,7 +11,7 @@ use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::delegate_xdg_popup;
 use smithay_client_toolkit::shell::xdg::popup::{Popup as XdgPopup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::XdgPositioner;
-use tondo::{Backdrop, Canvas, Damage, InputEvent, Popup, PopupSide};
+use tondo::{Backdrop, Canvas, Damage, InputEvent, Popup, PopupSide, WindowId};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
@@ -20,10 +20,10 @@ use wayland_protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
 };
 
-use crate::present::{PresentError, Presenter};
-use crate::window::WindowState;
+use super::present::{PresentError, Presenter};
+use super::window::Client;
 
-/// 开着的弹出面。
+/// 一个窗口开着的弹出面。
 #[derive(Default)]
 pub(crate) struct Popups {
     /// 建出来的，按建的先后（父面在前）。
@@ -74,11 +74,14 @@ impl Popups {
     }
 }
 
-impl WindowState {
-    /// 照应用现在报的弹出面建、收。排版在 [`tondo::Application::paint`] 里，所以在它之后调。
-    pub(crate) fn sync_popups(&mut self) {
-        let wanted = self.app.popups();
-        let popups = &mut self.popups;
+impl Client {
+    /// 照应用现在报的窗口 `index` 的弹出面建、收。排版在 [`tondo::Application::paint`] 里，所以在它
+    /// 之后调。
+    pub(crate) fn sync_popups(&mut self, index: usize) {
+        let window = self.windows[index].id;
+        let wanted = self.app.popups(window);
+        let factor = self.windows[index].scaling.factor();
+        let popups = &mut self.windows[index].popups;
         popups
             .dismissed
             .retain(|id| wanted.iter().any(|popup| popup.id == *id));
@@ -86,7 +89,7 @@ impl WindowState {
             .into_iter()
             .filter(|popup| !popups.dismissed.contains(&popup.id))
             .collect();
-        let placements = placements(&wanted, self.scaling.factor());
+        let placements = placements(&wanted, factor);
         let same = popups
             .open
             .iter()
@@ -109,29 +112,36 @@ impl WindowState {
             open.spec = spec.clone();
         }
         for (spec, placement) in wanted[same..].iter().zip(&placements[same..]) {
-            if let Some(open) = self.create_popup(spec, *placement) {
-                self.popups.open.push(open);
+            if let Some(open) = self.create_popup(index, spec, *placement) {
+                self.windows[index].popups.open.push(open);
             }
         }
     }
 
     /// 父面（`None` 是窗口）的缩放，和它的窗口几何在它自己面上的左上角：弹出面的锚点、位置按
     /// 父面的窗口几何算，窗口是内容（外框以内），弹出面是菜单本身那一块。
-    fn parent_frame(&self, parent: Option<u64>) -> Option<(f64, (i32, i32))> {
+    fn parent_frame(&self, index: usize, parent: Option<u64>) -> Option<(f64, (i32, i32))> {
+        let top = &self.windows[index];
         match parent {
-            None => Some((self.scaling.factor(), (0, 0))),
+            None => Some((top.scaling.factor(), (0, 0))),
             Some(id) => {
-                let parent = self.popups.open.iter().find(|open| open.spec.id == id)?;
+                let parent = top.popups.open.iter().find(|open| open.spec.id == id)?;
                 Some((parent.spec.scale, (parent.spec.body.x, parent.spec.body.y)))
             }
         }
     }
 
-    fn create_popup(&mut self, spec: &Popup, placement: Placement) -> Option<PopupSurface> {
+    fn create_popup(
+        &self,
+        index: usize,
+        spec: &Popup,
+        placement: Placement,
+    ) -> Option<PopupSurface> {
+        let top = &self.windows[index];
         let parent = match spec.parent {
-            None => self.window_xdg_surface().clone(),
+            None => top.xdg_surface().clone(),
             Some(id) => {
-                let parent = self.popups.open.iter().find(|open| open.spec.id == id)?;
+                let parent = top.popups.open.iter().find(|open| open.spec.id == id)?;
                 parent.popup.xdg_surface().clone()
             }
         };
@@ -176,12 +186,12 @@ impl WindowState {
                 .set_input_region(Some(region.wl_region()));
         }
         let size = (placement.size.0 as u32, placement.size.1 as u32);
-        let viewport = self
+        let viewport = top
             .scaling
             .scale_like_window(popup.wl_surface(), &self.queue, size);
-        let scale_watch = self
-            .scaling
-            .watch_popup_scale(popup.wl_surface(), &self.queue, spec.id);
+        let scale_watch =
+            top.scaling
+                .watch_popup_scale(popup.wl_surface(), &self.queue, top.id, spec.id);
         // 抓住输入要在第一次提交以前；用刚才打开菜单的那一下（按下、按键）的序号。
         if let Some(seat) = self.seats.seats().next() {
             popup.xdg_popup().grab(&seat, self.transfers.serial);
@@ -199,14 +209,16 @@ impl WindowState {
         })
     }
 
-    /// 画配置好的弹出面，变了的交给合成器（还没提交），返回交了的面。
-    pub(crate) fn present_popups(&mut self) -> Vec<WlSurface> {
+    /// 画窗口 `index` 配置好的弹出面，变了的交给合成器（还没提交），返回交了的面。
+    pub(crate) fn present_popups(&mut self, index: usize) -> Vec<WlSurface> {
         let mut presented = Vec::new();
         let formats = self.shm.formats().to_vec();
-        for open in self.popups.open.iter_mut().filter(|open| open.configured) {
+        let top = &mut self.windows[index];
+        let window = top.id;
+        for open in top.popups.open.iter_mut().filter(|open| open.configured) {
             let mut damage = Damage::default();
             self.app
-                .paint_popup(open.spec.id, &mut open.canvas, &mut damage);
+                .paint_popup(window, open.spec.id, &mut open.canvas, &mut damage);
             if damage.is_empty() && !open.presenter.has_unsent() {
                 continue;
             }
@@ -225,11 +237,15 @@ impl WindowState {
         presented
     }
 
-    fn popup_index(&self, popup: &XdgPopup) -> Option<usize> {
-        self.popups
-            .open
-            .iter()
-            .position(|open| open.popup.wl_surface() == popup.wl_surface())
+    /// 这块弹出面是哪个窗口的第几块。
+    fn find_popup(&self, popup: &XdgPopup) -> Option<(usize, usize, WindowId)> {
+        self.windows.iter().enumerate().find_map(|(index, top)| {
+            top.popups
+                .open
+                .iter()
+                .position(|open| open.popup.wl_surface() == popup.wl_surface())
+                .map(|position| (index, position, top.id))
+        })
     }
 }
 
@@ -280,7 +296,7 @@ fn placements(wanted: &[Popup], window_scale: f64) -> Vec<Placement> {
         .collect()
 }
 
-impl PopupHandler for WindowState {
+impl PopupHandler for Client {
     fn configure(
         &mut self,
         _: &Connection,
@@ -288,38 +304,43 @@ impl PopupHandler for WindowState {
         popup: &XdgPopup,
         configure: PopupConfigure,
     ) {
-        let Some(index) = self.popup_index(popup) else {
+        let Some((index, position, window)) = self.find_popup(popup) else {
             return;
         };
-        let open = &mut self.popups.open[index];
+        let open = &mut self.windows[index].popups.open[position];
         open.configured = true;
         let spec = open.spec.clone();
-        let Some((parent_scale, origin)) = self.parent_frame(spec.parent) else {
+        let Some((parent_scale, origin)) = self.parent_frame(index, spec.parent) else {
             return;
         };
         let physical = |value: i32| (f64::from(value) * parent_scale).round() as i32;
-        self.dispatch_input(InputEvent::PopupPlaced {
-            id: spec.id,
-            x: origin.0 + physical(configure.position.0),
-            y: origin.1 + physical(configure.position.1),
-        });
+        self.dispatch_input(
+            window,
+            InputEvent::PopupPlaced {
+                id: spec.id,
+                x: origin.0 + physical(configure.position.0),
+                y: origin.1 + physical(configure.position.1),
+            },
+        );
         // 新的一块要整面画：不等应用说要不要帧。
-        self.force_redraw();
+        self.windows[index].woken = true;
+        self.after_event();
     }
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &XdgPopup) {
-        let Some(index) = self.popup_index(popup) else {
+        let Some((index, position, window)) = self.find_popup(popup) else {
             return;
         };
-        let id = self.popups.open[index].spec.id;
+        let popups = &mut self.windows[index].popups;
+        let id = popups.open[position].spec.id;
         // 合成器收掉一块，它上面的子菜单也一起没了。
-        for open in &self.popups.open[index..] {
-            self.popups.dismissed.push(open.spec.id);
+        for open in &popups.open[position..] {
+            popups.dismissed.push(open.spec.id);
         }
-        self.popups.close_from(index);
-        self.dispatch_input(InputEvent::PopupClosed(id));
-        self.after_input();
+        popups.close_from(position);
+        self.dispatch_input(window, InputEvent::PopupClosed(id));
+        self.after_event();
     }
 }
 
-delegate_xdg_popup!(WindowState);
+delegate_xdg_popup!(Client);

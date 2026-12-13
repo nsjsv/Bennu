@@ -72,6 +72,22 @@ impl Rect {
         )
     }
 
+    /// 去掉和 `other` 重叠的部分剩下的，互不重叠的至多四块：上、下两整条，中间左、右两段。
+    pub fn minus(&self, other: Rect) -> impl Iterator<Item = Rect> {
+        let cut = self.intersect(other);
+        let pieces = if cut.is_empty() {
+            [*self, Rect::default(), Rect::default(), Rect::default()]
+        } else {
+            [
+                Rect::from_edges(self.x, self.y, self.right(), cut.y),
+                Rect::from_edges(self.x, cut.bottom(), self.right(), self.bottom()),
+                Rect::from_edges(self.x, cut.y, cut.x, cut.bottom()),
+                Rect::from_edges(cut.right(), cut.y, self.right(), cut.bottom()),
+            ]
+        };
+        pieces.into_iter().filter(|piece| !piece.is_empty())
+    }
+
     pub fn contains_rect(&self, other: Rect) -> bool {
         other.is_empty()
             || (other.x >= self.x

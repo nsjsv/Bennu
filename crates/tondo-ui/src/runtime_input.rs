@@ -1,0 +1,162 @@
+//! 平台交给一个窗口的输入：指针、滚轮、按键、输入法、剪贴板、拖放、弹出面的消息，翻成控件的事件
+//! 交下去。
+
+use std::time::Instant;
+
+use tondo::{Axis, InputEvent, Key, ScrollDelta};
+
+use super::{Common, Pane};
+use crate::tree::{NodeId, Surface};
+use crate::widget::{Event, Status};
+use crate::App;
+
+impl<A: App> Pane<A> {
+    pub(super) fn input(&mut self, common: &mut Common<A>, event: InputEvent, now: Instant) {
+        // 修饰键是座位上的，不管这个窗口还在不在都记下。
+        if let InputEvent::Modifiers(modifiers) = event {
+            common.modifiers = modifiers;
+            return;
+        }
+        if !self.listed {
+            return;
+        }
+        match event {
+            InputEvent::PointerMoved { x, y } => {
+                self.pointer = Some((x, y));
+                let event = Event::PointerMoved { x, y };
+                // 按住拖动时悬停不换：拖出按钮、拖滚动条时，按住的那个一直亮着。
+                match self.captured {
+                    Some(id) => {
+                        self.send(common, id, &event, now);
+                    }
+                    None => {
+                        let path = self.hit(x, y);
+                        self.update_hover(common, path.clone(), now);
+                        self.bubble(common, &path, &event, now);
+                    }
+                }
+            }
+            InputEvent::PointerLeft => {
+                self.pointer = None;
+                self.update_hover(common, Vec::new(), now);
+            }
+            // 菜单开着时在窗口上按一下（菜单的面都在窗口外面另算）只是把菜单收起来。
+            InputEvent::PointerPressed { .. }
+                if self.pointer_surface == Surface::Window && self.close_menus(common, now) => {}
+            InputEvent::PointerPressed { x, y, button } => {
+                let path = self.hit(x, y);
+                self.bubble(common, &path, &Event::PointerPressed { x, y, button }, now);
+            }
+            InputEvent::PointerReleased { x, y, button } => {
+                let event = Event::PointerReleased { x, y, button };
+                match self.captured.take() {
+                    Some(id) => {
+                        self.send(common, id, &event, now);
+                        let path = self.hit(x, y);
+                        self.update_hover(common, path, now);
+                    }
+                    None => {
+                        let path = self.hit(x, y);
+                        self.bubble(common, &path, &event, now);
+                    }
+                }
+            }
+            InputEvent::Scroll { x, y, axis, delta } => {
+                // 只有竖着滚的滚轮的鼠标，按着 Shift 转是横着滚。触控板本来就能横着滑，不换。
+                let axis = match (axis, delta) {
+                    (Axis::Vertical, ScrollDelta::Steps(_)) if common.modifiers.shift => {
+                        Axis::Horizontal
+                    }
+                    _ => axis,
+                };
+                let path = self.hit(x, y);
+                self.bubble(common, &path, &Event::Scroll { x, y, axis, delta }, now);
+            }
+            InputEvent::Key(input)
+                if input.key == Key::Escape && self.close_top_menu(common, now) => {}
+            // 对话框开着时 Esc 直接给它（关掉）：框里的输入框拿着焦点时也是按一下就关。
+            InputEvent::Key(input)
+                if input.key == Key::Escape && self.tree.open_dialog().is_some() =>
+            {
+                let dialog = self.tree.open_dialog().expect("刚看过开着");
+                self.send(common, dialog, &Event::Key(input), now);
+            }
+            InputEvent::Key(input) => {
+                // 菜单开着时键盘归最里层的菜单（上下选、回车点、左右进出子菜单）；对话框开着时归框里
+                // 拿着焦点的，没有就归对话框（Esc、回车），背后的快捷键不响。
+                let dialog = self.tree.open_dialog();
+                let target = self.tree.open_menu().or(match dialog {
+                    Some(dialog) => self
+                        .focused
+                        .filter(|id| self.tree.is_within(*id, dialog))
+                        .or(Some(dialog)),
+                    None => self.focused,
+                });
+                let path = target.map(|id| self.tree.path_to(id)).unwrap_or_default();
+                if self.bubble(common, &path, &Event::Key(input.clone()), now) == Status::Handled {
+                    return;
+                }
+                if dialog.is_none() && common.app.shortcut(self.id, &input) {
+                    common.view_stale = true;
+                } else if input.key == Key::Tab {
+                    self.cycle_focus(common, input.modifiers.shift, now);
+                }
+            }
+            InputEvent::Ime(input) => {
+                if let Some(id) = self.focused {
+                    self.send(common, id, &Event::Ime(input), now);
+                }
+            }
+            InputEvent::Modifiers(_) | InputEvent::KeyboardFocus(_) => {}
+            InputEvent::CloseRequested => self.close(common),
+            InputEvent::Pasted(transfer) => {
+                let target = self
+                    .paste_target
+                    .take()
+                    .filter(|id| self.tree.contains(*id))
+                    .or(self.focused);
+                if let Some(id) = target {
+                    self.send(common, id, &Event::Pasted(transfer), now);
+                }
+            }
+            InputEvent::DragEntered { x, y, offered } => {
+                self.drag_over(common, (x, y), offered, now)
+            }
+            InputEvent::DragMoved { x, y } => {
+                let offered = self
+                    .dragging_in
+                    .map(|(offered, _)| offered)
+                    .unwrap_or_default();
+                self.drag_over(common, (x, y), offered, now);
+            }
+            InputEvent::DragLeft => {
+                if let Some((_, Some(taker))) = self.dragging_in.take() {
+                    if self.tree.contains(taker) {
+                        self.send(common, taker, &Event::DragLeft, now);
+                    }
+                }
+            }
+            InputEvent::Dropped { x, y, transfer } => {
+                self.dragging_in = None;
+                let path = self.tree.hit(Surface::Window, x, y);
+                self.bubble(common, &path, &Event::Drop { x, y, transfer }, now);
+            }
+            // 没了、收起中的弹出面也照样记着：指针在它上面时什么都点不到，不能当成在窗口上。
+            InputEvent::PointerSurface(popup) => {
+                self.pointer_surface = popup
+                    .map(NodeId::from_bits)
+                    .map_or(Surface::Window, Surface::Popup);
+            }
+            InputEvent::PopupClosed(_) => {
+                self.close_menus(common, now);
+            }
+            InputEvent::PopupPlaced { id, x, y } => {
+                self.tree.set_popup_origin(NodeId::from_bits(id), (x, y));
+            }
+            InputEvent::PopupScaled { id, scale } => {
+                self.tree
+                    .set_popup_scale(NodeId::from_bits(id), scale as f32);
+            }
+        }
+    }
+}

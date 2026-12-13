@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use tondo::accesskit::{Action, Node, Role};
 use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
 
 use super::icon::{draw_icon, Icon};
@@ -12,7 +13,8 @@ use crate::element::Element;
 use crate::theme::Tone;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
+    Status, Widget,
 };
 
 /// 尺寸（逻辑像素）。
@@ -168,6 +170,9 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
 }
 
 impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        Some(Node::new(Role::ListBox))
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Nav<S, T> = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
@@ -361,6 +366,15 @@ struct NavItem<S: 'static> {
 }
 
 impl<S: 'static> Widget<S> for NavItem<S> {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::ListBoxOption);
+        node.set_label(self.label.as_str());
+        node.set_selected(self.selected);
+        if self.choose.is_some() {
+            node.add_action(Action::Click);
+        }
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: NavItem<S> = newer(newer_widget);
         let mut change = Change::paint_if(
@@ -427,7 +441,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             Event::PointerPressed {
                 button: PointerButton::Primary,
                 ..
-            } => {
+            }
+            | Event::Activate(Pressed::Itself) => {
                 if let (Some(choose), false) = (self.choose.clone(), self.selected) {
                     cx.update(|app| choose(app));
                 }

@@ -4,8 +4,8 @@ use std::any::Any;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    Axis, Color, Drag, ImeInput, KeyInput, Modifiers, Painter, PointerButton, PointerShape, Rect,
-    ScrollDelta, TextSystem, Transfer, TransferKinds, WindowRequests,
+    accesskit, Axis, Color, Drag, ImeInput, KeyInput, Modifiers, Painter, PointerButton,
+    PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds, WindowRequests,
 };
 
 use crate::element::Element;
@@ -21,6 +21,8 @@ pub struct Change {
     repaint: bool,
     relayout: bool,
     animate: bool,
+    /// 读屏软件看得见的变了，样子之外没别的变（菜单里键盘停的那一项）。
+    access: bool,
     /// 要键盘焦点（真）或者交出焦点（假）。
     focus: Option<bool>,
 }
@@ -30,6 +32,7 @@ impl Change {
         repaint: false,
         relayout: false,
         animate: false,
+        access: false,
         focus: None,
     };
     /// 自己画出来的样子变了。
@@ -45,6 +48,11 @@ impl Change {
     /// 动画要推（开关的值变了，圆钮滑过去）。事件、悬停、焦点之后框架总会推一下，不用说。
     pub const ANIMATE: Change = Change {
         animate: true,
+        ..Change::NONE
+    };
+    /// 读屏软件看得见的变了，而排版、重新描述都不会经过（只重画的高亮挪了一项）：下次给读屏软件新树。
+    pub const ACCESS: Change = Change {
+        access: true,
         ..Change::NONE
     };
     /// 要键盘焦点（描述里说这个输入框该有焦点）。
@@ -91,6 +99,10 @@ impl Change {
     pub(crate) fn focus(self) -> Option<bool> {
         self.focus
     }
+
+    pub(crate) fn changes_access(self) -> bool {
+        self.access
+    }
 }
 
 impl std::ops::BitOr for Change {
@@ -101,6 +113,7 @@ impl std::ops::BitOr for Change {
             repaint: self.repaint || other.repaint,
             relayout: self.relayout || other.relayout,
             animate: self.animate || other.animate,
+            access: self.access || other.access,
             focus: other.focus.or(self.focus),
         }
     }
@@ -206,6 +219,18 @@ pub enum Event {
         y: f64,
         transfer: Transfer,
     },
+    /// 读屏软件要「按一下」。
+    Activate(Pressed),
+}
+
+/// 读屏软件「按一下」按的是哪。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Itself,
+    /// 第几个子控件那一支，那边没人接（列表照它选中那一项）。
+    Child(usize),
+    /// 自己画的第几块（[`Widget::accessible_parts`]：菜单的一项、分段按钮的一段）。
+    Part(usize),
 }
 
 /// 浮在所有控件上面的一层。浮层不占父控件的地方，位置由框架按父控件和窗口定，不会被祖先裁掉。
@@ -334,6 +359,12 @@ pub trait Widget<S: 'static>: AsAny {
         false
     }
 
+    /// 描述里说一出现就该有键盘焦点（`.focused(true)`）：新建这个控件时框架替它要。已经在树上的
+    /// 换描述时自己在 [`Widget::merge`] 里给 [`Change::FOCUS`]。
+    fn wants_focus(&self) -> bool {
+        false
+    }
+
     /// 推进动画 `seconds` 秒。
     fn animate(&mut self, _seconds: f64) -> Animation {
         Animation::IDLE
@@ -351,6 +382,89 @@ pub trait Widget<S: 'static>: AsAny {
     fn text_cursor(&self, _bounds: Rect) -> Option<Rect> {
         None
     }
+
+    /// 读屏软件看到的这个控件（AccessKit 的节点）：角色、名字、值、状态、能做的事。纯排版的（行、
+    /// 列、间距、滚动）不出现，返回 `None`，子控件挂到上一层。位置、子节点框架来填。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
+        None
+    }
+
+    /// 自己画的、读屏软件要一块块念的（菜单的各项、分段按钮的各段），各一个节点，挂在
+    /// [`Widget::accessibility`] 那个节点下面，位置自己填（和 [`AccessCx::bounds`] 同一套坐标）。
+    fn accessible_parts(&self, _cx: &AccessCx<'_, S>) -> Vec<accesskit::Node> {
+        Vec::new()
+    }
+
+    /// 给下面第一个读得出的控件起的名字：悬停提示的字（图标按钮自己没有字，读屏软件念它）。
+    fn accessible_name(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// 描述给读屏软件时控件拿到的。
+pub struct AccessCx<'a, S: 'static> {
+    pub(crate) tree: &'a Tree<S>,
+    pub(crate) node: NodeId,
+}
+
+impl<S: 'static> AccessCx<'_, S> {
+    /// 第 `index` 个子控件在读屏软件那边的编号（列表用它指出光标在哪一项）。
+    pub fn child(&self, index: usize) -> accesskit::NodeId {
+        access_id(self.tree.children(self.node)[index])
+    }
+
+    /// 自己画的第 `index` 块的编号（菜单用它指出键盘停在哪一项）。
+    pub fn part(&self, index: usize) -> accesskit::NodeId {
+        part_id(self.node, index)
+    }
+
+    /// 这个控件在它所在的面上的范围（物理像素）。
+    pub fn bounds(&self) -> Rect {
+        self.tree.bounds(self.node)
+    }
+
+    /// 它所在的面的缩放（菜单的面可以和窗口不一样）。
+    pub fn scale(&self) -> f32 {
+        self.tree.surface_scale(self.tree.surface(self.node))
+    }
+}
+
+/// 换成读屏软件那边的矩形。
+pub(crate) fn access_rect(rect: Rect) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: f64::from(rect.x),
+        y0: f64::from(rect.y),
+        x1: f64::from(rect.right()),
+        y1: f64::from(rect.bottom()),
+    }
+}
+
+/// 读屏软件那边的编号最高一位：是控件自己画的一块（[`part_id`]），不是控件。
+const PART: u64 = 1 << 63;
+
+/// 节点在读屏软件那边的编号：就是节点编号（删了的节点不会被新节点顶替，代数不同），最高一位留给
+/// [`part_id`]。代数用到第 2³¹ 代的那一格认不回来，读屏软件对它做的事不做。
+pub(crate) fn access_id(id: NodeId) -> accesskit::NodeId {
+    accesskit::NodeId(id.to_bits() & !PART)
+}
+
+/// 节点自己画的第 `part` 块的编号：标记 1 位、第几块 7 位、节点的位置 24 位、代数 32 位。位置、块数
+/// 超不过（控件树里不会有一千多万个节点，菜单不会有一百多项）。
+fn part_id(id: NodeId, part: usize) -> accesskit::NodeId {
+    let bits = id.to_bits();
+    let (generation, index) = (bits >> 32, bits & 0xff_ffff);
+    accesskit::NodeId(PART | ((part as u64 & 0x7f) << 56) | (index << 32) | generation)
+}
+
+/// 读屏软件给的编号是哪个节点、它自己画的第几块。
+pub(crate) fn access_target(id: accesskit::NodeId) -> (NodeId, Option<usize>) {
+    let bits = id.0;
+    if bits & PART == 0 {
+        return (NodeId::from_bits(bits), None);
+    }
+    let (generation, index) = (bits & 0xffff_ffff, (bits >> 32) & 0xff_ffff);
+    let part = ((bits >> 56) & 0x7f) as usize;
+    (NodeId::from_bits((generation << 32) | index), Some(part))
 }
 
 /// 排版、绘制都要用到的东西：字体、主题、缩放。
@@ -440,6 +554,11 @@ impl<S: 'static> LayoutCx<'_, S> {
         self.tree.place(child, x, y);
     }
 
+    /// 子控件（连同它的子孙）整块画多浓：1 照常，0 不画，中间的整块淡下去（淡入淡出）。
+    pub fn fade(&mut self, child: NodeId, opacity: f32) {
+        self.tree.fade(child, opacity);
+    }
+
     /// 给子控件换上新描述，像重新生成描述时一样对上新旧：同一种、同一个 key 只动变了的，否则换成
     /// 新的一个。返回现在的子控件。
     pub fn update_child(&mut self, child: NodeId, element: Element<S>) -> NodeId {
@@ -483,6 +602,8 @@ pub struct EventCx<'a, S: 'static> {
     pub(crate) scale: f32,
     pub(crate) modifiers: Modifiers,
     pub(crate) now: Instant,
+    /// 悬停提示在不在挨个看（见 [`crate::widgets::tooltip::Tips`]）。
+    pub(crate) tips_awake: bool,
     pub(crate) outcome: Outcome,
 }
 
@@ -494,12 +615,26 @@ pub(crate) struct Outcome {
     pub(crate) capture: bool,
     pub(crate) wake: Option<Instant>,
     pub(crate) close_menus: bool,
+    /// 要关这个窗口（[`EventCx::close_window`]）。
+    pub(crate) close_window: bool,
     pub(crate) window: WindowRequests,
     /// 拖出去时跟着指针的图照哪个节点做；没有就是处理事件的这个控件。
     pub(crate) drag_look: Option<NodeId>,
+    /// 悬停提示出来了（`true`）、收起了。
+    pub(crate) tip: Option<bool>,
 }
 
 impl<S: 'static> EventCx<'_, S> {
+    /// 有提示亮着或刚收起不久：指针换到这里，提示不用再等半秒。
+    pub(crate) fn tips_awake(&self) -> bool {
+        self.tips_awake
+    }
+
+    /// 这个控件的悬停提示出来了（`true`）、收起了。
+    pub(crate) fn tip_shown(&mut self, shown: bool) {
+        self.outcome.tip = Some(shown);
+    }
+
     /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers
@@ -576,9 +711,9 @@ impl<S: 'static> EventCx<'_, S> {
         self.outcome.close_menus = true;
     }
 
-    /// 关窗口（自己画的关闭按钮）。
+    /// 关这个控件所在的窗口（自己画的关闭按钮）：和窗口管理器的关闭一样交给 [`crate::App::close`]。
     pub fn close_window(&mut self) {
-        self.outcome.window.close = true;
+        self.outcome.close_window = true;
     }
 
     /// 按住标题栏拖窗口：交给窗口管理器拖。只在按下指针的事件里有用。

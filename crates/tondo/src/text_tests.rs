@@ -19,6 +19,17 @@ fn tints(canvas: &Canvas, from: i32, to: i32) -> (bool, bool) {
     (red, blue)
 }
 
+/// `x` 从 `from` 到 `to` 这几列里通道 `channel` 加起来有多少：同样的字，笔画越粗越多。
+fn ink(canvas: &Canvas, from: i32, to: i32, channel: usize) -> u32 {
+    let mut sum = 0;
+    for y in 0..HEIGHT as usize {
+        for x in from.max(0) as usize..(to as usize).min(WIDTH as usize) {
+            sum += u32::from(canvas.pixels()[(y * WIDTH as usize + x) * 4 + channel]);
+        }
+    }
+    sum
+}
+
 #[test]
 fn each_span_is_painted_in_its_own_color_where_it_sits() {
     let mut text = TextSystem::new();
@@ -26,8 +37,6 @@ fn each_span_is_painted_in_its_own_color_where_it_sits() {
         &[("MMMM", FontWeight::Regular), ("MMMM", FontWeight::Bold)],
         24.0,
     );
-    let plain = text.line("MMMMMMMM", 24.0, FontWeight::Regular);
-    assert!(line.width() > plain.width(), "后一段是粗的，更宽");
     let mut canvas = Canvas::new(WIDTH, HEIGHT);
     let colors = [Color::hex(0xff0000), Color::hex(0x0000ff)];
     line.draw_spans(
@@ -43,6 +52,15 @@ fn each_span_is_painted_in_its_own_color_where_it_sits() {
         tints(&canvas, split + 1, WIDTH as i32),
         (false, true),
         "后一段蓝"
+    );
+    // 粗体不一定更宽（有的字体粗细两款字宽一样），笔画一定更粗。
+    let (regular, bold) = (
+        ink(&canvas, 0, split, 0),
+        ink(&canvas, split, WIDTH as i32, 2),
+    );
+    assert!(
+        bold > regular * 11 / 10,
+        "后一段是粗的：{bold} 对 {regular}"
     );
 }
 

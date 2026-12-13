@@ -68,3 +68,20 @@ fn an_svg_renders_at_the_requested_size() {
     let center = &image.pixels.data[(16 * 32 + 16) * 4..][..4];
     assert_eq!(center, [255, 0, 0, 255]);
 }
+
+#[test]
+#[allow(clippy::disallowed_methods, reason = "测试自己写的 SVG")]
+fn images_decoded_on_another_thread_can_be_handed_back_whole() {
+    let image = std::thread::spawn(|| Image::from_rgba(1, 1, vec![200, 100, 0, 128]))
+        .join()
+        .expect("后台线程跑完")
+        .expect("尺寸对");
+    assert_eq!(&*image.pixels.data, &[100, 50, 0, 128]);
+    let icon = std::thread::spawn(|| {
+        Svg::parse(br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#)
+    })
+    .join()
+    .expect("后台线程跑完")
+    .expect("自己写的 SVG");
+    assert_eq!(icon.size(), (4.0, 4.0));
+}

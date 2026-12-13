@@ -1,11 +1,12 @@
 //! 列表自己的几个子控件：包着应用内容的格子（只画焦点的细边）、拉着的框。点在哪一格、怎么选由
 //! 列表管，它们只管样子；选中、悬停的底色在 [`super::glow`]。
 
+use tondo::accesskit::{Action, Node, Role};
 use tondo::Painter;
 
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Change, Children, LayoutCx, PaintCx, Widget};
+use crate::widget::{newer, AccessCx, Change, Children, LayoutCx, PaintCx, Widget};
 
 /// 内容在格子里怎么放。点在内容上才算点在条目上，没盖住的地方是空白，能从那里拉框。
 #[derive(Clone, Copy, PartialEq)]
@@ -24,18 +25,33 @@ pub(crate) struct Mark {
     pub(crate) focus_ring: bool,
 }
 
+/// 读屏软件念的：第几项（从 0 数）、一共几项、选没选中。不影响画。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Entry {
+    pub(crate) index: usize,
+    pub(crate) count: usize,
+    pub(crate) selected: bool,
+}
+
 pub(crate) struct Cell<S: 'static> {
     /// 新描述带来的内容，交给树以后就空了。
     content: Option<Element<S>>,
     fit: Fit,
     mark: Mark,
+    entry: Entry,
 }
 
-pub(crate) fn cell<S: 'static>(content: Element<S>, fit: Fit, mark: Mark) -> Element<S> {
+pub(crate) fn cell<S: 'static>(
+    content: Element<S>,
+    fit: Fit,
+    mark: Mark,
+    entry: Entry,
+) -> Element<S> {
     Element::new(Cell {
         content: Some(content),
         fit,
         mark,
+        entry,
     })
 }
 
@@ -47,7 +63,18 @@ impl<S: 'static> Widget<S> for Cell<S> {
         self.content = incoming.content;
         self.fit = incoming.fit;
         self.mark = incoming.mark;
+        self.entry = incoming.entry;
         change
+    }
+
+    /// 名字是格子里的字（文件名、大小、时间），框架从内容里取。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::ListBoxOption);
+        node.set_position_in_set(self.entry.index + 1);
+        node.set_size_of_set(self.entry.count);
+        node.set_selected(self.entry.selected);
+        node.add_action(Action::Click);
+        Some(node)
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {

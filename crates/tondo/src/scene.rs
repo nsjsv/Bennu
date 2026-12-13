@@ -1,0 +1,322 @@
+//! 记下来的一次重画：控件按先后记下要画什么（[`crate::Painter`]），画完再一起落到像素上。
+//!
+//! 整窗重画时像素是大头（2560×1440 一层填色单线程就要 1 毫秒多），记下来以后一个线程画不完的把
+//! 要画的那块横着切成几条，几个线程一起画：每条从头到尾把记下的每一步只画在自己那几行里，和一个
+//! 线程按这几行裁着画一模一样（按区域重画本来就要求裁着画和整块画结果相同）。要读已经画好的像素的那一步
+//! （背后模糊）是分界：前面的都画完它才做，它做完后面的才接着画。
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use cosmic_text::SwashContent;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+
+use crate::corner::{CornerMask, RoundedShape};
+use crate::glyph::Glyph;
+use crate::raster::Raster;
+use crate::shadow::ShadowField;
+use crate::{Color, Image, Rect};
+
+/// 一个线程最多画这么久，再久就叫别的线程来帮着画剩下的条。一个线程画得完的不叫：叫醒的线程干完还要
+/// 空转一会儿才睡，多叫醒一个每帧就多花零点几毫秒 CPU（每次都叫醒 8 个时，换排序、展开收起每帧的 CPU
+/// 是一个线程画的两倍上下）。按像素多少估不准：同样大的一块，确认框带着大阴影、压暗整窗，比换深浅贵
+/// 两三倍，所以照这一帧已经画完的几条量出来估。试过 1.5 毫秒：CPU 少一成上下，列表↔网格最慢一帧到
+/// 4 毫秒边上；1 毫秒时 3.6。
+const SHARE: Duration = Duration::from_micros(1000);
+/// 切多细（像素）：先画的几条拿来估全部要多久，也让叫来帮忙的有条可拿。
+const BAND_PIXELS: i64 = 64 * 1024;
+const MAX_BANDS: i64 = 48;
+/// 连调用的线程在内，画的线程最多这么多：再多内存带宽先满了（2560×1440 整窗填色、混色、再填色，
+/// 1 个线程 1.1 毫秒、4 个 0.30、8 个 0.23、16 个 0.27）。
+const MAX_THREADS: usize = 8;
+
+/// 记下的一步：画什么，只准画在 `clip` 里。
+pub(crate) struct Step {
+    pub(crate) clip: Rect,
+    pub(crate) command: Command,
+}
+
+pub(crate) enum Command {
+    /// 直接换成这个颜色，不混色。
+    Clear {
+        rect: Rect,
+        color: Color,
+    },
+    FillRect {
+        rect: Rect,
+        color: Color,
+    },
+    /// 整像素对齐的圆角矩形，角查 `mask`。
+    RoundedRect {
+        rect: Rect,
+        mask: Arc<CornerMask>,
+        color: Color,
+    },
+    /// 边落在小数像素上的圆角矩形。
+    Shape {
+        shape: RoundedShape,
+        color: Color,
+    },
+    /// 外框减内框的一圈边。
+    Stroke {
+        outer: RoundedShape,
+        inner: RoundedShape,
+        color: Color,
+    },
+    /// 按 `frame` 那么大的覆盖率蒙版盖一块颜色（存起来的图标）。
+    Mask {
+        frame: Rect,
+        mask: Arc<[u8]>,
+        color: Color,
+    },
+    /// 一个字形，`origin` 是它在基线上的起点：灰度的按 `color` 盖，彩色的（表情）照原色画。
+    Glyph {
+        origin: (i32, i32),
+        glyph: Arc<Glyph>,
+        color: Color,
+    },
+    Image {
+        image: Image,
+        origin: (i32, i32),
+        frame: Rect,
+        corners: Option<Arc<CornerMask>>,
+    },
+    Shadow {
+        field: Box<ShadowField>,
+        /// 浓度每一档（1/255）的预乘颜色，记的时候算一次，几条共用。
+        levels: Arc<[[u8; 4]; 256]>,
+    },
+    Polyline {
+        points: Box<[(f32, f32)]>,
+        width: f32,
+        color: Color,
+    },
+    Circle {
+        center: (f32, f32),
+        outer: f32,
+        inner: Option<f32>,
+        color: Color,
+    },
+    Arc {
+        center: (f32, f32),
+        radius: f32,
+        width: f32,
+        angles: (f32, f32),
+        color: Color,
+    },
+    /// 背后模糊：读已经画好的像素，前后的步骤以它为界分开画。
+    Blur {
+        rect: Rect,
+        corner: f32,
+        sigma: f32,
+    },
+    /// 整块按 `opacity` 淡下去的一组（[`crate::Painter::faded`]），只画在 `area` 里。
+    Group {
+        area: Rect,
+        opacity: f32,
+        steps: Vec<Step>,
+    },
+}
+
+impl Step {
+    pub(crate) fn paint(&self, raster: &mut Raster) {
+        raster.restrict(self.clip);
+        if raster.clip.is_empty() {
+            return;
+        }
+        match &self.command {
+            Command::Clear { rect, color } => raster.clear(*rect, *color),
+            Command::FillRect { rect, color } => raster.fill_rect(*rect, *color),
+            Command::RoundedRect { rect, mask, color } => {
+                raster.fill_rounded_rect(*rect, mask, *color);
+            }
+            Command::Shape { shape, color } => raster.fill_shape(shape, *color),
+            Command::Stroke {
+                outer,
+                inner,
+                color,
+            } => raster.stroke_shape(outer, inner, *color),
+            Command::Mask { frame, mask, color } => raster.draw_mask(*frame, mask, *color),
+            Command::Glyph {
+                origin,
+                glyph,
+                color,
+            } => {
+                let Some(image) = glyph.image() else {
+                    return;
+                };
+                let frame = Rect::new(
+                    origin.0 + image.placement.left,
+                    origin.1 - image.placement.top,
+                    image.placement.width as i32,
+                    image.placement.height as i32,
+                );
+                match image.content {
+                    SwashContent::Mask => raster.draw_mask(frame, &image.data, *color),
+                    SwashContent::Color => raster.draw_rgba(frame, &image.data),
+                    // 只按灰度光栅化，不会出现分色蒙版。
+                    SwashContent::SubpixelMask => {}
+                }
+            }
+            Command::Image {
+                image,
+                origin,
+                frame,
+                corners,
+            } => raster.draw_image(image, *origin, *frame, corners.as_deref()),
+            Command::Shadow { field, levels } => raster.draw_shadow(field, levels),
+            Command::Polyline {
+                points,
+                width,
+                color,
+            } => raster.draw_polyline(points, *width, *color),
+            Command::Circle {
+                center,
+                outer,
+                inner,
+                color,
+            } => raster.circle(*center, *outer, *inner, *color),
+            Command::Arc {
+                center,
+                radius,
+                width,
+                angles,
+                color,
+            } => raster.stroke_arc(*center, *radius, *width, *angles, *color),
+            Command::Group {
+                area,
+                opacity,
+                steps,
+            } => raster.draw_group(*area, *opacity, steps),
+            // 最外面一层的模糊在分界处单独做，到不了这里；淡入淡出的组里的模糊读不到组外面画好的东西，
+            // 不画（只在淡的那一会儿看不出毛玻璃）。
+            Command::Blur { .. } => {}
+        }
+    }
+}
+
+/// 把 `steps` 画进整块画布的像素（`width` 宽）里的 `regions`（互不重叠的几块，每一步只画在它自己那块里）。
+/// `blur` 是模糊用的两块缓冲区。
+pub(crate) fn rasterize(
+    steps: &[Step],
+    pixels: &mut [u8],
+    width: i32,
+    regions: &[Rect],
+    blur: &mut (Vec<u8>, Vec<u8>),
+) {
+    let span = regions
+        .iter()
+        .fold(Rect::default(), |span, region| span.union(*region));
+    let area = regions.iter().map(Rect::area).sum();
+    let mut rest = steps;
+    loop {
+        let barrier = rest
+            .iter()
+            .position(|step| matches!(step.command, Command::Blur { .. }));
+        let (before, after) = rest.split_at(barrier.unwrap_or(rest.len()));
+        paint_rows(before, pixels, width, span, area);
+        let Some((step, after)) = after.split_first() else {
+            return;
+        };
+        if let Command::Blur {
+            rect,
+            corner,
+            sigma,
+        } = step.command
+        {
+            crate::blur::blur_behind(pixels, width, step.clip, (rect, corner, sigma), blur);
+        }
+        rest = after;
+    }
+}
+
+/// 画 `span` 那几行（几块要画的区域合起来的外框，一共 `area` 个像素）：一帧里几块的活一起算要不要叫别的
+/// 线程帮忙（分开一块块算，每块都觉得自己一个线程画得完，加起来就超了）。条按行切，每一步只画在自己的
+/// 裁剪框里，几块之间空着的行什么都不画。
+fn paint_rows(steps: &[Step], pixels: &mut [u8], width: i32, region: Rect, area: i64) {
+    if steps.is_empty() || region.is_empty() {
+        return;
+    }
+    let bands = band_count(area);
+    let pool = pool().filter(|_| bands > 1);
+    let Some(pool) = pool else {
+        let mut raster = Raster::new(pixels, width, (0, 0), region);
+        for step in steps {
+            step.paint(&mut raster);
+        }
+        return;
+    };
+    let band_height = (region.height as usize).div_ceil(bands);
+    let bands = (region.height as usize).div_ceil(band_height);
+    let stride = width as usize * 4;
+    let rows = &mut pixels[region.y as usize * stride..region.bottom() as usize * stride];
+    let queue = Mutex::new(rows.chunks_mut(band_height * stride).enumerate());
+    // 画完了几条、一共画了多久（各个线程加起来）。
+    let painted = AtomicUsize::new(0);
+    let work = AtomicU64::new(0);
+    // 拿条时才锁，画的时候不锁。
+    let take = || queue.lock().expect("拿条时不会出错").next();
+    let paint = |(index, band): (usize, &mut [u8])| {
+        let started = Instant::now();
+        let top = region.y + (index * band_height) as i32;
+        let band_rows = Rect::new(region.x, top, region.width, band_height as i32);
+        let mut raster = Raster::new(band, width, (0, top), region.intersect(band_rows));
+        for step in steps {
+            step.paint(&mut raster);
+        }
+        work.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        painted.fetch_add(1, Ordering::Relaxed);
+    };
+    let help = || {
+        while let Some(band) = take() {
+            paint(band);
+        }
+    };
+    let most = pool.current_num_threads() + 1;
+    pool.in_place_scope(|scope| {
+        let mut threads = 1;
+        while let Some(band) = take() {
+            paint(band);
+            // 照已经画完的几条估一个线程画完全部要多久，每个线程最多画 `SHARE`，差几个叫几个。
+            let done = painted.load(Ordering::Relaxed).max(1) as u64;
+            let alone = work.load(Ordering::Relaxed) / done * bands as u64;
+            let wanted = (alone.div_ceil(SHARE.as_nanos() as u64) as usize).min(most);
+            while threads < wanted {
+                scope.spawn(|_| help());
+                threads += 1;
+            }
+        }
+    });
+}
+
+/// 一共要画 `area` 个像素时切成几条：少的一条，在调用的线程上直接画。
+fn band_count(area: i64) -> usize {
+    (area / BAND_PIXELS).clamp(1, MAX_BANDS) as usize
+}
+
+/// 帮着画的几个线程（调用的线程自己也画），整个程序共用，第一次用到时才建。建不起来（系统不让开
+/// 线程）就都在调用的线程上画，只是慢些。
+pub(crate) fn pool() -> Option<&'static ThreadPool> {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let helpers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(MAX_THREADS)
+            - 1;
+        if helpers == 0 {
+            return None;
+        }
+        ThreadPoolBuilder::new()
+            .num_threads(helpers)
+            .thread_name(|index| format!("tondo-paint-{index}"))
+            .build()
+            .inspect_err(|error| tracing::warn!(%error, "paint threads could not start; painting on one thread"))
+            .ok()
+    })
+    .as_ref()
+}
+
+#[cfg(test)]
+#[path = "scene_tests.rs"]
+mod tests;

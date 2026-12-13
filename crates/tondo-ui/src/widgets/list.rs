@@ -6,28 +6,28 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
 
-use tondo::{FontWeight, Painter, Rect, Transfer};
+use tondo::{accesskit, Painter, Rect, Transfer};
 
 pub use columns::{Column, SortOrder};
 pub use outline::{Branch, Fold};
 
 use super::press::Clicks;
 use super::scroller::{Scroller, GUTTER};
-use crate::element::{hash_key, Element, Key};
+use crate::element::{Element, Key};
 use crate::selection::Selection;
 use crate::theme::Tone;
 use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Slot, Status,
-    Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx,
+    Pressed, Status, Widget,
 };
-use crate::widgets::text::{rich_text, span};
-use cell::{cell, Fit, Mark};
-use columns::{detail_row, natural_width};
+use cell::{Fit, Mark};
+use columns::natural_width;
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use lines::Lines;
+use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, DragPayload, Gesture, SelectAction};
 
@@ -45,6 +45,10 @@ mod keys;
 mod lines;
 #[path = "list_marquee.rs"]
 mod marquee;
+#[path = "list_motion.rs"]
+mod motion;
+#[path = "list_nodes.rs"]
+mod nodes;
 #[path = "list_outline.rs"]
 mod outline;
 #[path = "list_select.rs"]
@@ -58,7 +62,6 @@ const TITLE_BOTTOM: f32 = 8.0;
 const TITLE_INSET: f32 = 12.0;
 
 type RowBuilder<S> = Rc<dyn Fn(&S, usize) -> Element<S>>;
-type RowKey<S> = Rc<dyn Fn(&S, usize) -> Key>;
 
 /// 条目怎么生成：列表、网格一个条目一块内容；详细列表一个条目一行、每列一格，还有列头和横着滚。
 enum Rows<S: 'static> {
@@ -79,7 +82,10 @@ pub struct List<S: 'static> {
     rows: Rows<S>,
     /// 条目是压平的树：每行前面的缩进、小箭头。
     outline: Option<Outline<S>>,
-    key: Option<RowKey<S>>,
+    /// 条目的顺序（[`List::order`]）；没给就按第几个认条目。
+    order: Option<Order>,
+    /// 条目换位置的动画（[`motion`]）。
+    motion: Motion,
     background: Option<Tone>,
     frame: Frame,
     scroller: Scroller,
@@ -104,13 +110,16 @@ pub struct List<S: 'static> {
     glows: Glows,
     /// 指针在哪（物理像素，相对列表左上角）：内容在不动的指针底下滚过去时，悬停那块跟着换条目。
     pointer: Option<(f64, f64)>,
+    /// 描述里说该不该有键盘焦点；现在有没有。
+    wants_focus: Option<bool>,
+    has_focus: bool,
     /// 上次排版的格宽（物理像素）。
     cell_pixels: f64,
 }
 
 /// `count` 行、每行 `row_height` 逻辑像素高的列表，第 `index` 行由 `row` 生成。只生成看得见的
-/// 那几行。行默认按位置认；条目会插入、删除、换顺序的，用 `.key(…)` 按条目认，悬停和动画才跟着
-/// 条目走。底色的规矩和 [`crate::scroll`] 一样。
+/// 那几行。行默认按位置认；条目会插入、删除、换顺序的，用 `.order(…)` 按条目认，换了顺序条目滑到
+/// 新位置。底色的规矩和 [`crate::scroll`] 一样。
 pub fn list<S: 'static>(
     count: usize,
     row_height: f32,
@@ -156,7 +165,8 @@ fn collection<S: 'static>(
         lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0),
         rows,
         outline: None,
-        key: None,
+        order: None,
+        motion: Motion::default(),
         background: None,
         frame: Frame {
             width: fill(),
@@ -176,14 +186,23 @@ fn collection<S: 'static>(
         clicks: Clicks::default(),
         glows: Glows::new(),
         pointer: None,
+        wants_focus: None,
+        has_focus: false,
         cell_pixels: 0.0,
     }
 }
 
 impl<S: 'static> List<S> {
-    /// 第 `index` 行是哪个条目。
-    pub fn key<K: Hash>(mut self, key: impl Fn(&S, usize) -> K + 'static) -> Self {
-        self.key = Some(Rc::new(move |app, index| hash_key(&key(app, index))));
+    /// 条目的顺序（会换顺序、插入、删除的列表）：`key_of` 第几个是哪个条目，`position_of` 某个条目排第几。
+    /// 两个都只看描述时那份顺序（应用把顺序和它的反查表放进 `Rc` 捕获进来，排序时建一次），不看应用状态：
+    /// 换了顺序，框架拿旧描述的问原来、新描述的问现在，看得见的条目滑到新位置，滚进来的从它原来那一边
+    /// 进来，滚出去的往它新位置那一边出去。
+    pub fn order<K: Hash + 'static>(
+        mut self,
+        key_of: impl Fn(usize) -> K + 'static,
+        position_of: impl Fn(&K) -> Option<usize> + 'static,
+    ) -> Self {
+        self.order = Some(Order::new(key_of, position_of));
         self
     }
 
@@ -197,6 +216,13 @@ impl<S: 'static> List<S> {
     /// 不给就是不能选，点击照常交给行里的内容。
     pub fn on_select(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
         self.on_select = Some(Rc::new(action));
+        self
+    }
+
+    /// 该不该有键盘焦点：文件视图是页面的主体，搜索框没占着时焦点就在它上面，方向键、翻页都归它
+    /// （它知道自己多高，一页翻多少行它自己算）。
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.wants_focus = Some(focused);
         self
     }
 
@@ -290,32 +316,6 @@ impl<S: 'static> List<S> {
         self
     }
 
-    /// 第 `index` 个条目，包在格子里：选了多个时格子自己画选中的底色。
-    fn row(&self, app: &S, index: usize) -> Element<S> {
-        let twig = |content| match &self.outline {
-            Some(outline) => outline.twig(app, index, content),
-            None => content,
-        };
-        let content = match &self.rows {
-            Rows::Items(build) => twig(build(app, index)),
-            Rows::Table(table) => {
-                let cells = (0..table.columns.len())
-                    .map(|column| match column {
-                        0 => twig((table.cell)(app, index, column)),
-                        _ => (table.cell)(app, index, column),
-                    })
-                    .collect();
-                detail_row(table.columns.clone(), cells)
-            }
-        };
-        let mut element = cell(content, self.fit(), self.mark(index));
-        element.key = Some(match &self.key {
-            Some(key) => key(app, index),
-            None => index as Key,
-        });
-        element
-    }
-
     fn fit(&self) -> Fit {
         match self.cell_width {
             Some(_) => Fit::Center,
@@ -360,76 +360,6 @@ impl<S: 'static> List<S> {
             y - f64::from(bounds.y + self.pinned) + self.scroller.pixel_offset() as f64,
         )
     }
-
-    /// 条目和框后面钉着不跟着滚的子控件有几个：滑块；详细列表还有列头、横着的滑块。
-    fn tail(&self) -> usize {
-        match self.rows {
-            Rows::Table(_) => 3,
-            Rows::Items(_) => 1,
-        }
-    }
-
-    /// 第 `group` 组的组名：组名淡一点，后面跟着几个，更淡。
-    fn title(&self, group: usize) -> Element<S> {
-        let (title, count) = &self.groups[group];
-        let mut element: Element<S> = rich_text([
-            span(title.as_str()).tone(Tone::Muted),
-            span(format!("  {count}")).tone(Tone::Faint),
-        ])
-        .size(12.5)
-        .weight(FontWeight::Semibold)
-        .into();
-        // 和条目的 key（下标或应用给的）、框的各条分开。
-        element.key = Some(hash_key(&("group", group)));
-        element
-    }
-
-    /// 生成的条目换成 `range` 这些：还在的留着，滚出去的删掉，滚进来的新建。
-    /// 组名、拉的框的各条同理，按组、按行换。
-    fn materialize(
-        &mut self,
-        cx: &mut LayoutCx<'_, S>,
-        range: Range<usize>,
-        titles: Range<usize>,
-        strips: Range<usize>,
-    ) {
-        let children = cx.children();
-        let (pill, tail) = (children[0], &children[children.len() - self.tail()..]);
-        let old_titles = 1 + self.items.len();
-        let old_strips = old_titles + self.titles.len();
-        let slots: Vec<Slot<S>> = [Slot::Keep(pill)]
-            .into_iter()
-            .chain(
-                range
-                    .clone()
-                    .map(|index| match self.items.contains(&index) {
-                        true => Slot::Keep(children[1 + index - self.items.start]),
-                        false => Slot::New(self.row(cx.app(), index)),
-                    }),
-            )
-            .chain(
-                titles
-                    .clone()
-                    .map(|group| match self.titles.contains(&group) {
-                        true => Slot::Keep(children[old_titles + group - self.titles.start]),
-                        false => Slot::New(self.title(group)),
-                    }),
-            )
-            .chain(
-                strips
-                    .clone()
-                    .map(|line| match self.strips.contains(&line) {
-                        true => Slot::Keep(children[old_strips + line - self.strips.start]),
-                        false => Slot::New(self.strip(line)),
-                    }),
-            )
-            .chain(tail.iter().map(|node| Slot::Keep(*node)))
-            .collect();
-        cx.set_children(slots);
-        self.items = range;
-        self.titles = titles;
-        self.strips = strips;
-    }
 }
 
 impl<S: 'static> Widget<S> for List<S> {
@@ -444,18 +374,33 @@ impl<S: 'static> Widget<S> for List<S> {
         );
         let mut change = Change::layout_if(&sizing, &incoming_sizing)
             | Change::paint_if(&self.background, &incoming.background);
+        // 描述里换了显示方式：条目从原来的地方走过去（只是宽度变了不算，见 [`motion`]）。
+        let style = (
+            self.cell_width,
+            self.row_height,
+            &self.groups,
+            self.table().is_some(),
+        );
+        let incoming_style = (
+            incoming.cell_width,
+            incoming.row_height,
+            &incoming.groups,
+            incoming.table().is_some(),
+        );
+        if style != incoming_style {
+            self.motion.restyle();
+        }
         if self.selection != incoming.selection {
             // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。
-            let jumped = match incoming.selection.cursor() {
-                Some(cursor) if Some(cursor) != self.selection.cursor() && cursor < self.count => {
+            if let Some(cursor) = incoming.selection.cursor() {
+                if Some(cursor) != self.selection.cursor() && cursor < self.count {
                     let (top, _, _) = self.lines.place(cursor);
                     self.scroller
-                        .reveal(top, top + f64::from(incoming.row_height))
+                        .reveal(top, top + f64::from(incoming.row_height));
                 }
-                _ => false,
-            };
+            }
             self.glows
-                .selection_changed(&self.selection, &incoming.selection, jumped);
+                .selection_changed(&self.selection, &incoming.selection);
             self.selection = incoming.selection;
             change |= Change::ANIMATE | Change::LAYOUT;
         }
@@ -468,12 +413,18 @@ impl<S: 'static> Widget<S> for List<S> {
                 *rows = incoming;
             }
         }
+        match incoming.wants_focus {
+            Some(true) if !self.has_focus => change |= Change::FOCUS,
+            Some(false) if self.has_focus => change |= Change::BLUR,
+            _ => {}
+        }
+        self.wants_focus = incoming.wants_focus;
         self.outline = incoming.outline;
         self.groups = incoming.groups;
         self.count = incoming.count;
         self.row_height = incoming.row_height;
         self.cell_width = incoming.cell_width;
-        self.key = incoming.key;
+        self.order = incoming.order;
         self.background = incoming.background;
         self.frame = incoming.frame;
         self.on_select = incoming.on_select;
@@ -495,6 +446,16 @@ impl<S: 'static> Widget<S> for List<S> {
             self.strips = 0..0;
         }
         children.extend(self.strips.clone().map(|line| self.strip(line)));
+        // 换了顺序、看得见的位置上没有了的条目先留着往外走（同一个键对上原来的节点）。
+        self.motion.leaving = self
+            .motion
+            .leavers(&self.items, self.order.as_ref(), self.count);
+        children.extend(
+            self.motion
+                .leaving
+                .iter()
+                .map(|(_, index)| self.row(app, *index)),
+        );
         if let Some(table) = self.table() {
             children.push(table.header(self.background));
         }
@@ -537,6 +498,24 @@ impl<S: 'static> Widget<S> for List<S> {
             f64::from(title_height),
         );
         let cell = f64::from(width) / columns as f64;
+        let mut next = Arrangement {
+            order: self.order.clone(),
+            lines: self.lines.clone(),
+            count: self.count,
+            cell,
+            row,
+            unit: f64::from(scale),
+            view: (0.0, 0.0),
+        };
+        let rearrangement = self.motion.rearranged(&next, &self.items);
+        // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。
+        if rearrangement == Rearrangement::Restyled {
+            if let Some((index, from_top)) = self.motion.anchor(self.selection.cursor(), &next) {
+                let top = next.rect(index).y;
+                self.scroller
+                    .hold((f64::from(top) - from_top) / f64::from(scale));
+            }
+        }
         let content = self.lines.height();
         let natural = Extent::new(
             constraints.max.width,
@@ -570,23 +549,46 @@ impl<S: 'static> Widget<S> for List<S> {
         let range = self.lines.items_in(&lines);
         let titles = self.lines.titles_in(&lines);
         let strips = self.band_rows(lines);
-        if range != self.items || titles != self.titles || strips != self.strips {
-            self.materialize(cx, range, titles, strips);
+        let arrived = self
+            .motion
+            .leaving
+            .iter()
+            .any(|(key, _)| !self.motion.in_flight(*key));
+        if range != self.items
+            || titles != self.titles
+            || strips != self.strips
+            || rearrangement != Rearrangement::Unchanged
+            || arrived
+        {
+            let children = cx.children();
+            let leaving = match rearrangement {
+                Rearrangement::Unchanged => self.still_leaving(&children),
+                _ => self.leaving_after_rearrange(&children, &range),
+            };
+            self.materialize(cx, range, titles, strips, leaving);
         }
+        next.view = (offset, offset + f64::from(visible));
         let children = cx.children();
-        let item_constraints = Constraints::tight(cell as f32, row as f32);
         let titles_at = 1 + self.items.len();
         let strips = titles_at + self.titles.len();
         let tail = children.len() - self.tail();
-        for (index, child) in self.items.clone().zip(&children[1..titles_at]) {
-            let (top, _, column) = self.lines.place(index);
-            cx.measure(*child, item_constraints);
-            cx.place(
-                *child,
-                (column as f64 * cell + origin.0) as f32,
-                (top * unit + origin.1) as f32,
-            );
+        let leavers_at = tail - self.motion.leaving.len();
+        if rearrangement != Rearrangement::Unchanged {
+            let drawn: Vec<(Key, usize)> = self
+                .items
+                .clone()
+                .map(|index| (key_at(self.order.as_ref(), index), index))
+                .chain(self.motion.leaving.iter().copied())
+                .collect();
+            self.motion.start(&next, &drawn);
         }
+        self.place_items(
+            cx,
+            &children[1..titles_at],
+            &children[leavers_at..tail],
+            &next,
+            origin,
+        );
         let inset = (TITLE_INSET * scale).round();
         for (group, child) in self.titles.clone().zip(&children[titles_at..strips]) {
             let room = (width - 2.0 * inset).max(0.0);
@@ -599,7 +601,8 @@ impl<S: 'static> Widget<S> for List<S> {
             );
         }
         self.cell_pixels = cell;
-        self.sync_glows();
+        self.sync_glows(rearrangement);
+        self.ride_glows();
         // 内容在不动的指针底下滚过去了：悬停那块换到现在指针下面的条目。
         if let Some((x, y)) = self.pointer {
             let under = (y >= f64::from(pinned))
@@ -611,7 +614,7 @@ impl<S: 'static> Widget<S> for List<S> {
         if !self.glows.is_settled() {
             cx.animate();
         }
-        self.place_strips(cx, &children[strips..tail], origin);
+        self.place_strips(cx, &children[strips..leavers_at], origin);
         let (right, bottom) = (own.width.round() as i32, own.height.round() as i32);
         let gutter = gutter as i32;
         match &mut self.rows {
@@ -653,11 +656,46 @@ impl<S: 'static> Widget<S> for List<S> {
         )
     }
 
+    fn wants_focus(&self) -> bool {
+        self.wants_focus == Some(true)
+    }
+
     fn focusable(&self) -> bool {
         self.on_select.is_some()
     }
 
+    /// 一项一个节点（格子，[`Entry`]）；有焦点时读屏软件的焦点在光标那一项上。
+    fn accessibility(&self, cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
+        let mut node = accesskit::Node::new(accesskit::Role::ListBox);
+        node.set_size_of_set(self.count);
+        if self.on_select.is_some() {
+            node.set_multiselectable();
+        }
+        if let Some(cursor) = self
+            .selection
+            .cursor()
+            .filter(|cursor| self.items.contains(cursor))
+        {
+            node.set_active_descendant(cx.child(1 + cursor - self.items.start));
+        }
+        Some(node)
+    }
+
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        // 读屏软件按了一项（第几个子控件是哪一项见 [`List::items`]）：只选它。
+        if let Event::Activate(Pressed::Child(child)) = *event {
+            let item = child
+                .checked_sub(1)
+                .filter(|offset| *offset < self.items.len())
+                .map(|offset| self.items.start + offset);
+            return match (item, &self.on_select) {
+                (Some(item), Some(_)) => {
+                    self.select(cx, Selection::only(item));
+                    Status::Handled
+                }
+                _ => Status::Ignored,
+            };
+        }
         // 悬停那块跟着指针：先记下指针，不拦着别的处理。
         match *event {
             Event::PointerMoved { x, y } => {
@@ -673,6 +711,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 self.pointer = None;
                 self.hover_over(None);
             }
+            Event::Focused(focused) => self.has_focus = focused,
             _ => {}
         }
         let step = ROWS_PER_STEP * f64::from(self.row_height);
@@ -695,11 +734,13 @@ impl<S: 'static> Widget<S> for List<S> {
             scrolled.running |= across.running;
         }
         self.glows.step(seconds);
-        // 底色在排版时摆：走到了新的样子才要重排。
-        let moved = self.glows.moved(self.glow_unit());
+        let travelling = !self.motion.is_settled();
+        self.motion.step(seconds);
+        // 底色、换位置的条目都在排版时摆：走到了新的样子才要重排。
+        let moved = self.glows.moved(self.glow_unit()) || travelling;
         Animation {
             change: scrolled.change | if moved { Change::LAYOUT } else { Change::NONE },
-            running: scrolled.running || !self.glows.is_settled(),
+            running: scrolled.running || !self.glows.is_settled() || !self.motion.is_settled(),
             ..Animation::IDLE
         }
     }

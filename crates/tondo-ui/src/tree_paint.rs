@@ -36,6 +36,12 @@ impl<S: 'static> Tree<S> {
             .scrolls
             .iter()
             .filter(|id| self.contains(**id) && self.surface(**id) == Surface::Window)
+            // 从滚动区画起就不画它底下的祖先了：它或祖先淡着的话底下会透出来，不能这样省。
+            .filter(|id| {
+                self.path_to(**id)
+                    .iter()
+                    .all(|node| self.node(*node).opacity >= 1.0)
+            })
             .map(|id| {
                 (
                     *id,
@@ -55,7 +61,7 @@ impl<S: 'static> Tree<S> {
             self.paint_from(scroll, &mut inside, shared);
             self.paint_floats(&mut inside, shared);
         }
-        for rest in subtract(region, part) {
+        for rest in region.minus(part) {
             self.paint_split(rest, painter, shared);
         }
     }
@@ -188,9 +194,20 @@ impl<S: 'static> Tree<S> {
 
     fn paint_node(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
         let node = self.node(id);
-        if !node.extent.intersects(painter.clip()) {
+        if !node.extent.intersects(painter.clip()) || node.opacity <= 0.0 {
             return;
         }
+        if node.opacity < 1.0 {
+            return painter.faded(node.extent, node.opacity, |faded| {
+                self.paint_whole(id, faded, shared);
+            });
+        }
+        self.paint_whole(id, painter, shared);
+    }
+
+    /// 节点自己和子孙，不管它淡没淡。
+    fn paint_whole(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
+        let node = self.node(id);
         let widget = self.widget(id);
         let area = self.paint_area(id, shared.scale);
         if area.intersects(painter.clip()) {
@@ -222,16 +239,4 @@ impl<S: 'static> Tree<S> {
             }
         }
     }
-}
-
-/// `region` 去掉里面的 `part` 以后剩下的几块（上、下、左、右，最多四块）。
-fn subtract(region: Rect, part: Rect) -> impl Iterator<Item = Rect> {
-    [
-        Rect::from_edges(region.x, region.y, region.right(), part.y),
-        Rect::from_edges(region.x, part.bottom(), region.right(), region.bottom()),
-        Rect::from_edges(region.x, part.y, part.x, part.bottom()),
-        Rect::from_edges(part.right(), part.y, region.right(), part.bottom()),
-    ]
-    .into_iter()
-    .filter(|rest| !rest.is_empty())
 }

@@ -1,0 +1,301 @@
+//! 一个窗口：xdg 窗口、画布、交画面、缩放、外框、窗口底的几块区域、帧回调、定时、弹出面。
+
+use std::time::{Duration, Instant};
+
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay_client_toolkit::reexports::calloop::RegistrationToken;
+use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowDecorations};
+use smithay_client_toolkit::shell::xdg::XdgSurface;
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::CreatePoolError;
+use tondo::{Backdrop, Canvas, Color, Damage, FrameContext, FrameStyle, Size, WindowId};
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
+
+use super::decoration::{Decoration, Zone, RESIZE_REACH};
+use super::popups::Popups;
+use super::present::{Decorated, PresentError, Presenter};
+use super::regions::{SurfaceGeometry, SurfaceRegions};
+use super::scale::Scaling;
+use super::window::Client;
+
+/// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
+/// 变化）时，隔这么久再试：没交东西就等不到合成器的帧回调。
+const RETRY_DELAY: Duration = Duration::from_millis(8);
+
+/// 字段的先后就是收的先后：弹出面、缩放和区域这些挂在窗口的面上的对象先收，窗口（和它的面）最后。
+pub(crate) struct Toplevel {
+    pub(crate) id: WindowId,
+    /// 读屏软件的适配器；读屏软件连着、要过树以后 `access_active`。
+    pub(crate) access: accesskit_unix::Adapter,
+    pub(crate) access_active: bool,
+    pub(crate) popups: Popups,
+    pub(crate) scaling: Scaling,
+    regions: SurfaceRegions,
+    presenter: Presenter,
+    spec: tondo::Window,
+    canvas: Canvas,
+    decoration: Decoration,
+    /// 外框的物理宽度（内容离表面左上角多远）；不画外框时是 0。
+    pub(crate) margin: i32,
+    /// 上一帧外框用的边框色、阴影色：变了要整面重拷。
+    frame_colors: Option<(Color, Color)>,
+    pub(crate) configured: bool,
+    /// 交了一帧、合成器的帧回调还没来：这时不画，免得一个显示周期里画好几遍。
+    pub(crate) frame_pending: bool,
+    retry: Option<RegistrationToken>,
+    /// 按应用要求定好的唤醒时刻。
+    pub(crate) wakeup: Option<(Instant, RegistrationToken)>,
+    /// 定时器到点了、弹出面刚配置好：下一次有机会就画一帧，不管应用说要不要。
+    pub(crate) woken: bool,
+    previous_frame: Duration,
+    /// 指针在内容里（不在外框上）：离开内容时要告诉应用一次。
+    pub(crate) pointer_in_content: bool,
+    /// 在内容里按下、还没松开。
+    pub(crate) content_grab: bool,
+    /// 指针在外框的哪条边上（显示改大小的箭头、按下就拖这条边）。
+    pub(crate) frame_edge: Option<ResizeEdge>,
+    pub(crate) window: Window,
+}
+
+impl Toplevel {
+    pub(crate) fn create(client: &Client, spec: tondo::Window) -> Result<Self, CreatePoolError> {
+        let queue = &client.queue;
+        let surface = client.compositor.create_surface(queue);
+        let scaling = Scaling::new(&client.scales, queue, &surface, spec.id, spec.size);
+        let regions = SurfaceRegions::new(client.effects.as_ref(), queue, &surface);
+        let window =
+            client
+                .xdg_shell
+                .create_window(surface, WindowDecorations::RequestClient, queue);
+        window.set_title(spec.title.as_str());
+        window.set_app_id(client.app_id.as_str());
+        window.set_min_size(Some(spec.min_size));
+        window.commit();
+        Ok(Self {
+            id: spec.id,
+            access: crate::access::adapter(spec.id, client.access_events.clone()),
+            access_active: false,
+            popups: Popups::default(),
+            scaling,
+            regions,
+            presenter: Presenter::new(&client.shm)?,
+            spec,
+            canvas: Canvas::new(1, 1),
+            decoration: Decoration::new(),
+            margin: 0,
+            frame_colors: None,
+            configured: false,
+            frame_pending: false,
+            retry: None,
+            wakeup: None,
+            woken: false,
+            previous_frame: Duration::ZERO,
+            pointer_in_content: false,
+            content_grab: false,
+            frame_edge: None,
+            window,
+        })
+    }
+
+    /// 应用改了标题、最小尺寸、窗口底。
+    pub(crate) fn update(&mut self, spec: tondo::Window) {
+        if spec.title != self.spec.title {
+            self.window.set_title(spec.title.as_str());
+        }
+        if spec.min_size != self.spec.min_size {
+            self.window.set_min_size(Some(spec.min_size));
+        }
+        self.spec = spec;
+    }
+
+    /// 合成器配置了窗口：大小、最大化平铺（不画外框）、有没有焦点。
+    pub(crate) fn configure(&mut self, configure: &WindowConfigure) {
+        let (width, height) = self.scaling.logical_size();
+        let width = configure.new_size.0.map_or(width, |value| value.get());
+        let height = configure.new_size.1.map_or(height, |value| value.get());
+        self.scaling.set_logical_size((width, height));
+        self.decoration.configure(configure);
+        self.configured = true;
+    }
+
+    /// 收窗口时要从事件循环里拿掉的定时器。
+    pub(crate) fn timers(&self) -> impl Iterator<Item = RegistrationToken> + '_ {
+        self.wakeup
+            .map(|(_, token)| token)
+            .into_iter()
+            .chain(self.retry)
+    }
+
+    pub(crate) fn surface(&self) -> &WlSurface {
+        self.window.wl_surface()
+    }
+
+    pub(crate) fn xdg_surface(
+        &self,
+    ) -> &wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface {
+        self.window.xdg_surface()
+    }
+
+    /// 指针（表面上的逻辑坐标）落在内容里还是外框上。
+    pub(crate) fn zone(&self, position: (f64, f64)) -> Zone {
+        self.decoration.zone(
+            position,
+            self.scaling.logical_size(),
+            self.scaling.factor(),
+            self.margin,
+        )
+    }
+}
+
+impl Client {
+    /// 尺寸、缩放或外框变了。不等帧回调马上画：合成器在等新尺寸的画面。
+    ///
+    /// 表面 = 内容 + 四周的外框。分数缩放下缓冲区按「表面逻辑尺寸 × 缩放」取整，外框按自己的
+    /// 逻辑宽度取整，剩下的给内容：三者凑得严丝合缝，合成器不必再缩放一次（会发虚）。
+    pub(crate) fn resized(&mut self, index: usize) {
+        let top = &mut self.windows[index];
+        let margin = top.decoration.margin();
+        let (width, height) = top.scaling.logical_size();
+        let surface = (width + 2 * margin, height + 2 * margin);
+        top.margin = top.scaling.to_physical(margin) as i32;
+        let content = Size {
+            width: top.scaling.to_physical(surface.0) - 2 * top.margin as u32,
+            height: top.scaling.to_physical(surface.1) - 2 * top.margin as u32,
+        };
+        top.canvas.resize(content.width, content.height);
+        top.scaling.apply_to(top.window.wl_surface(), surface);
+        top.window
+            .set_window_geometry(margin, margin, width, height);
+        let (id, factor, configured) = (top.id, top.scaling.factor(), top.configured);
+        self.app.configure(id, content, factor);
+        if configured {
+            self.draw(index);
+        }
+    }
+
+    /// 按住外框的一条边：交给合成器拖着改大小。
+    pub(crate) fn begin_resize(&self, index: usize, edge: ResizeEdge) {
+        if let Some((seat, serial)) = &self.last_press {
+            self.windows[index].window.resize(seat, *serial, edge);
+        }
+    }
+
+    /// 画一帧：先窗口、再每块弹出面，都交上去以后一起提交。一帧只挂一个帧回调：每个面各挂一个的话，
+    /// 同一次刷新里回来好几个，每个都会再画一遍（一次刷新画好几帧，白费）。
+    pub(crate) fn draw(&mut self, index: usize) {
+        let top = &mut self.windows[index];
+        top.woken = false;
+        let started = Instant::now();
+        let mut damage = Damage::default();
+        let frame = FrameContext {
+            now: started,
+            previous_frame: top.previous_frame,
+        };
+        self.app.paint(top.id, frame, &mut top.canvas, &mut damage);
+        self.sync_popups(index);
+        let window = self.present_window(index, &damage);
+        let popups = self.present_popups(index);
+        let top = &mut self.windows[index];
+        match window.as_ref().or(popups.first()) {
+            Some(surface) => {
+                surface.frame(&self.queue, surface.clone());
+                top.frame_pending = true;
+            }
+            // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好）：等不到帧回调，隔一会儿再试。
+            None if self.app.wants_frame(top.id) => self.arm_retry(index),
+            None => {}
+        }
+        for surface in window.iter().chain(&popups) {
+            surface.commit();
+        }
+        if window.is_some() {
+            self.windows[index].previous_frame = started.elapsed();
+        }
+    }
+
+    /// 按应用当前的外框样子建好窗口 `index` 的外框、定好颜色；外框换了就让交画面整面重拷。
+    fn refresh_frame(&mut self, index: usize) -> FrameStyle {
+        let style = self.app.frame_style();
+        let top = &mut self.windows[index];
+        let content = Size {
+            width: top.canvas.width(),
+            height: top.canvas.height(),
+        };
+        let rebuilt = top
+            .decoration
+            .rebuild(content, top.margin, top.scaling.factor(), &style);
+        let colors = top.decoration.colors(&style);
+        if rebuilt || top.frame_colors != Some(colors) {
+            top.frame_colors = Some(colors);
+            top.presenter.invalidate();
+        }
+        style
+    }
+
+    /// 窗口变了的区域交给合成器（还没提交）。没变、交不出去时返回 `None`。
+    fn present_window(&mut self, index: usize, damage: &Damage) -> Option<WlSurface> {
+        let style = self.refresh_frame(index);
+        let top = &mut self.windows[index];
+        if damage.is_empty() && !top.presenter.has_unsent() {
+            return None;
+        }
+        let surface = top.window.wl_surface().clone();
+        let wanted = top.spec.backdrop;
+        let geometry = SurfaceGeometry {
+            margin: top.decoration.margin(),
+            content: top.scaling.logical_size(),
+            corner: top.decoration.corner(&style),
+            input_reach: RESIZE_REACH,
+        };
+        top.regions
+            .apply(wanted, geometry, &surface, &self.compositor);
+        // 有外框时表面上有透明的阴影和圆角，不管应用的窗口底是什么都要带透明通道的格式。
+        let pixels = if top.decoration.frame().is_some() {
+            Backdrop::Translucent
+        } else {
+            wanted
+        };
+        top.presenter
+            .prepare(pixels, self.shm.formats(), top.canvas.bounds());
+        let (border, shadow) = top
+            .frame_colors
+            .unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT));
+        let decorated = top.decoration.frame().map(|frame| Decorated {
+            frame,
+            border,
+            shadow,
+        });
+        match top
+            .presenter
+            .present(&top.canvas, damage, &surface, decorated)
+        {
+            Ok(()) => Some(surface),
+            Err(PresentError::AllBuffersBusy) => None,
+            Err(PresentError::Shm(message)) => {
+                eprintln!("交画面给合成器失败：{message}");
+                None
+            }
+        }
+    }
+
+    fn arm_retry(&mut self, index: usize) {
+        let top = &mut self.windows[index];
+        if top.retry.is_some() {
+            return;
+        }
+        let window = top.id;
+        let inserted = self.loop_handle.insert_source(
+            Timer::from_duration(RETRY_DELAY),
+            move |_, _, client| {
+                if let Some(index) = client.index_of(window) {
+                    client.windows[index].retry = None;
+                }
+                // 等着的这段时间里交了画面、挂了帧回调的，等它回来再画，不在两次刷新之间多画一帧。
+                client.after_event();
+                TimeoutAction::Drop
+            },
+        );
+        self.windows[index].retry = inserted.ok();
+    }
+}

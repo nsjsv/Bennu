@@ -6,9 +6,13 @@
 //! （对话框这种）时角连成一片查不了表，这时一行里隔几个像素算一次、中间按直线补
 //! （[`SmoothRows`]），上下对称的两行只算一次。
 
-use std::rc::Rc;
+use std::sync::Arc;
+
+use rayon::prelude::*;
 
 use crate::corner::RoundedShape;
+use crate::raster::Raster;
+use crate::scene::Command;
 use crate::{Color, Painter, Rect};
 
 /// 高斯核在 3σ 以外的贡献可以忽略。
@@ -22,19 +26,35 @@ impl Painter<'_> {
             return;
         }
         let mut field = ShadowField::new(caster, drop, radius, sigma);
+        let reach = field.bounds();
+        if !reach.intersects(self.clip()) {
+            return;
+        }
         if field.corners_stand_alone() {
             field.corners = Some(self.caches.shadow_corner(field.profile.corner, sigma));
         }
-        let area = field.bounds().intersect(self.clip());
         // 浓度落到 1/255 一档，每档的预乘颜色先算好：大阴影一圈几十万个像素，不用每个都换算。
         let levels: [[u8; 4]; 256] =
             std::array::from_fn(|level| color.premultiplied(level as f32 / 255.0));
+        self.record(
+            reach,
+            Command::Shadow {
+                field: Box::new(field),
+                levels: Arc::new(levels),
+            },
+        );
+    }
+}
+
+impl Raster<'_> {
+    pub(crate) fn draw_shadow(&mut self, field: &ShadowField, levels: &[[u8; 4]; 256]) {
+        let area = field.bounds().intersect(self.clip);
         field.for_each(area, |x, y, run, value| {
             let level = (value * 255.0 + 0.5) as usize;
             match (level, run) {
                 (0, _) => {}
                 (_, 1) => self.blend_pixel(x, y, levels[level.min(255)]),
-                _ => self.blend_span(y, x, x + run, levels[level.min(255)]),
+                _ => self.fill_span(y, x, x + run, levels[level.min(255)]),
             }
         });
     }
@@ -51,7 +71,7 @@ pub(crate) struct ShadowField {
     caster: RoundedShape,
     profile: ShadowProfile,
     /// 四个角共用的浓度表（形状够大时才有）。
-    corners: Option<Rc<CornerShade>>,
+    corners: Option<Arc<CornerShade>>,
 }
 
 impl ShadowField {
@@ -222,12 +242,15 @@ impl CornerShade {
             corner,
             sigma,
         };
-        let values = (0..size * size)
-            .map(|index| {
-                let (tx, ty) = (low + index % size, low + index / size);
-                profile.value(far + tx as f32 - 0.5, far + ty as f32 - 0.5)
-            })
-            .collect();
+        let value_at = |index: i32| {
+            let (tx, ty) = (low + index % size, low + index / size);
+            profile.value(far + tx as f32 - 0.5, far + ty as f32 - 0.5)
+        };
+        // 窗口卡片那么大的阴影一张表四万多格、要两毫秒，正赶在第一帧：分给画的那几个线程算。
+        let values = match crate::scene::pool() {
+            Some(pool) => pool.install(|| (0..size * size).into_par_iter().map(value_at).collect()),
+            None => (0..size * size).map(value_at).collect(),
+        };
         Self { low, size, values }
     }
 
@@ -337,7 +360,7 @@ mod tests {
         let mut field = ShadowField::new(caster, 4, 16.0, 14.0);
         assert!(field.corners_stand_alone());
         let direct: Vec<(i32, i32, f32)> = collect(&field);
-        field.corners = Some(Rc::new(CornerShade::new(16.0, 14.0)));
+        field.corners = Some(Arc::new(CornerShade::new(16.0, 14.0)));
         for ((x, y, table), (_, _, exact)) in collect(&field).into_iter().zip(direct) {
             assert!(
                 (table - exact).abs() < 0.5 / 255.0,

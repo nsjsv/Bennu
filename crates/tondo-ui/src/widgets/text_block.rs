@@ -2,12 +2,13 @@
 
 use std::ops::Range;
 
+use tondo::accesskit::{Node, Role};
 use tondo::{FontWeight, Key, Painter, Paragraph, PointerButton, PointerShape};
 
 use super::press::Clicks;
 use crate::theme::Tone;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{newer, AccessCx, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
 pub struct TextBlock {
     content: String,
@@ -76,6 +77,11 @@ impl TextBlock {
 }
 
 impl<S: 'static> Widget<S> for TextBlock {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::Label);
+        node.set_label(self.content.as_str());
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: TextBlock = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame)

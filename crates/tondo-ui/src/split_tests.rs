@@ -4,7 +4,7 @@
 use tondo::{Application, Axis, InputEvent, PointerButton, PointerShape};
 
 use super::harness::Harness;
-use crate::{container, fill, space, split, App, Element, Tone};
+use crate::{container, fill, space, split, App, Element, Tone, WindowId, MAIN_WINDOW};
 
 const HEIGHT: u32 = 200;
 const GAP: f64 = 12.0;
@@ -24,7 +24,7 @@ fn pane(tone: Tone) -> Element<Panes> {
 }
 
 impl App for Panes {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         split(self.axis, pane(Tone::Card), pane(Tone::Raised))
             .at(self.at)
             .gap(GAP as f32)
@@ -63,7 +63,10 @@ fn dragging_the_gap_reports_the_size_kept_between_the_limits() {
     assert_eq!(harness.bounds_at(10.0, 10.0).width, 200);
     // 缝在 200..212。
     harness.send(InputEvent::PointerMoved { x: 206.0, y: 100.0 });
-    assert_eq!(harness.runtime.pointer_shape(), PointerShape::ColumnResize);
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        PointerShape::ColumnResize
+    );
     harness.send(InputEvent::PointerPressed {
         x: 206.0,
         y: 100.0,
@@ -104,5 +107,8 @@ fn a_vertical_split_stacks_the_panes_with_an_up_down_cursor() {
     assert_eq!(harness.bounds_at(10.0, 10.0).height, 100);
     assert_eq!(harness.bounds_at(10.0, 150.0).y, 112);
     harness.send(InputEvent::PointerMoved { x: 150.0, y: 106.0 });
-    assert_eq!(harness.runtime.pointer_shape(), PointerShape::RowResize);
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        PointerShape::RowResize
+    );
 }

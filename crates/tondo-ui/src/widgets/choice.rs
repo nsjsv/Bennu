@@ -3,12 +3,14 @@
 
 use std::rc::Rc;
 
-use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
+use tondo::{accesskit, FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
 
 use super::jelly::{squeezed, JellySpan, BOUNCE};
 use super::press::{quantize, Pressable, GLIDE, PRESS_REACH};
 use crate::units::{Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
+};
 
 /// 光晕、焦点圈画出范围多远（逻辑像素）。
 const HALO_REACH: f32 = 10.0;
@@ -95,6 +97,14 @@ pub fn chip<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
 }
 
 impl<S: 'static> Choice<S> {
+    /// 点了（指针、读屏软件）：开关、复选框翻过来，单选的选上（已经选上的不再报）。
+    fn flip(&self, cx: &mut EventCx<'_, S>, action: &ToggleAction<S>) {
+        let next = self.kind == Kind::Radio || !self.on;
+        if next != self.on {
+            cx.update(|app| action(app, next));
+        }
+    }
+
     /// 换状态时做什么，参数是新状态。不给就是不能点。
     pub fn on_toggle(mut self, action: impl Fn(&mut S, bool) + 'static) -> Self {
         self.action = Some(Rc::new(action));
@@ -412,6 +422,25 @@ impl<S: 'static> Widget<S> for Choice<S> {
         }
     }
 
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
+        let role = match self.kind {
+            Kind::Switch => accesskit::Role::Switch,
+            Kind::Radio => accesskit::Role::RadioButton,
+            Kind::Checkbox | Kind::Chip { .. } => accesskit::Role::CheckBox,
+        };
+        let mut node = accesskit::Node::new(role);
+        node.set_label(self.label.as_str());
+        node.set_toggled(match self.on {
+            true => accesskit::Toggled::True,
+            false => accesskit::Toggled::False,
+        });
+        match self.action {
+            Some(_) => node.add_action(accesskit::Action::Click),
+            None => node.set_disabled(),
+        }
+        Some(node)
+    }
+
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         let Some(action) = self.action.clone() else {
             return Status::Ignored;
@@ -431,11 +460,12 @@ impl<S: 'static> Widget<S> for Choice<S> {
                 button: PointerButton::Primary,
             } => {
                 if self.pressable.release() && cx.bounds().contains(*x, *y) {
-                    let next = self.kind == Kind::Radio || !self.on;
-                    if next != self.on {
-                        cx.update(|app| action(app, next));
-                    }
+                    self.flip(cx, &action);
                 }
+                Status::Handled
+            }
+            Event::Activate(Pressed::Itself) => {
+                self.flip(cx, &action);
                 Status::Handled
             }
             Event::Hovered(inside) => {

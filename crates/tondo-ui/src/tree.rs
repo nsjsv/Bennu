@@ -78,6 +78,8 @@ struct Node<S: 'static> {
     extent: Rect,
     /// 已经记在要重画的里面了，不重复记。
     dirty: bool,
+    /// 它和子孙整块画多浓（淡入淡出）：1 照常，0 不画。
+    opacity: f32,
     animating: bool,
     /// 在收起中的菜单里（菜单自己和它开着的子菜单）：不算在树里，只是还画着。
     closing: bool,
@@ -115,6 +117,8 @@ pub struct Tree<S: 'static> {
     scrolls: Vec<NodeId>,
     /// 控件要焦点、交焦点的请求，按先后。
     focus_requests: Vec<(NodeId, bool)>,
+    /// 有控件说读屏软件看得见的变了（[`Change::ACCESS`]），还没给读屏软件新树。
+    access_changed: bool,
     /// 收起中的菜单（整块的那个节点）。
     closing: Vec<NodeId>,
 }
@@ -138,6 +142,7 @@ impl<S: 'static> Default for Tree<S> {
             readers: Vec::new(),
             scrolls: Vec::new(),
             focus_requests: Vec::new(),
+            access_changed: false,
             closing: Vec::new(),
         }
     }
@@ -238,6 +243,12 @@ impl<S: 'static> Tree<S> {
         if let Some(wanted) = change.focus() {
             self.focus_requests.push((id, wanted));
         }
+        self.access_changed |= change.changes_access();
+    }
+
+    /// 有控件说过读屏软件看得见的变了（说过就清掉）。
+    pub(crate) fn take_access_changed(&mut self) -> bool {
+        std::mem::take(&mut self.access_changed)
     }
 
     pub fn take_focus_requests(&mut self) -> Vec<(NodeId, bool)> {
@@ -407,6 +418,7 @@ impl<S: 'static> Tree<S> {
             needs_layout: true,
             painted: None,
             dirty: false,
+            opacity: 1.0,
             animating: false,
             closing: false,
             popup_origin: None,
@@ -430,6 +442,9 @@ impl<S: 'static> Tree<S> {
         self.mark_dirty(id);
         // 新建的控件推一步动画：出现时有过渡的（菜单淡入）从这里开始，别的推一步就停。
         self.start_animating(id);
+        if self.widget(id).wants_focus() {
+            self.focus_requests.push((id, true));
+        }
         if let Some(parent) = parent {
             self.mark_layout(parent);
         }
@@ -626,6 +641,24 @@ impl<S: 'static> Tree<S> {
         self.node_mut(id).origin = (x, y);
     }
 
+    #[cfg(test)]
+    pub(crate) fn opacity(&self, id: NodeId) -> f32 {
+        self.node(id).opacity
+    }
+
+    /// 节点和子孙整块画多浓。变了的话它们的像素都变了，整棵子树重画。
+    pub fn fade(&mut self, id: NodeId, opacity: f32) {
+        if self.node(id).opacity == opacity {
+            return;
+        }
+        self.node_mut(id).opacity = opacity;
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            self.mark_dirty(next);
+            pending.extend_from_slice(&self.node(next).children);
+        }
+    }
+
     /// `surface` 面上从根到最深的、范围里有这一点的那一串节点。窗口上的浮层在最上面，先找，提示
     /// 让指针穿过去；弹出面上的那一串从挂着菜单的控件一路接上来，事件照样往上交。
     pub fn hit(&self, surface: Surface, x: f64, y: f64) -> Vec<NodeId> {
@@ -737,6 +770,8 @@ impl<S: 'static> Tree<S> {
     }
 }
 
+#[path = "tree_access.rs"]
+mod access;
 #[path = "tree_bounds.rs"]
 mod bounds;
 

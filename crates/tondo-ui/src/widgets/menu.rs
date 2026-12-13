@@ -5,6 +5,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use tondo::accesskit::{self, Node, Role, Toggled};
 use tondo::{
     FontWeight, Key, Painter, PointerButton, PopupSide, Rect, Spring, SpringParams, TextLine,
 };
@@ -14,8 +15,8 @@ use super::jelly::{pop_scale, JellyPop};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Anchor, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, PaintCx, Status,
-    Widget,
+    access_rect, newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, Layer,
+    LayoutCx, PaintCx, Pressed, Status, Widget,
 };
 
 /// 尺寸（逻辑像素）。
@@ -308,12 +309,54 @@ impl<S: 'static> MenuPanel<S> {
     fn highlight(&mut self, index: Option<usize>, cx: &mut EventCx<'_, S>) {
         if self.active != index {
             self.active = index;
-            cx.invalidate(Change::PAINT);
+            cx.invalidate(Change::PAINT | Change::ACCESS);
         }
     }
 }
 
 impl<S: 'static> Widget<S> for MenuPanel<S> {
+    fn accessibility(&self, cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::Menu);
+        if let Some(active) = self.active {
+            node.set_active_descendant(cx.part(active));
+        }
+        Some(node)
+    }
+
+    /// 一行一块：分隔线也占一块（第几块就是第几行）。
+    fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
+        let bounds = cx.bounds();
+        self.items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                if item.separator {
+                    return Node::new(Role::Splitter);
+                }
+                let mut node = match item.checked {
+                    true => {
+                        let mut node = Node::new(Role::MenuItemCheckBox);
+                        node.set_toggled(Toggled::True);
+                        node
+                    }
+                    false => Node::new(Role::MenuItem),
+                };
+                node.set_label(item.label.as_str());
+                if !item.submenu.is_empty() {
+                    node.set_expanded(self.open == Some(index));
+                }
+                match item.enabled() {
+                    true => node.add_action(accesskit::Action::Click),
+                    false => node.set_disabled(),
+                }
+                let row = self
+                    .row(index, bounds.width, cx.scale())
+                    .translate(bounds.x, bounds.y);
+                node.set_bounds(access_rect(row));
+                node
+            })
+            .collect()
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: MenuPanel<S> = newer(newer_widget);
         let looks =
@@ -489,6 +532,12 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         let (bounds, scale) = (cx.bounds(), cx.scale());
         match event {
+            Event::Activate(Pressed::Part(index)) => {
+                if self.items.get(*index).is_some_and(MenuItem::enabled) {
+                    self.activate(*index, true, cx);
+                }
+                Status::Handled
+            }
             Event::PointerMoved { x, y } => {
                 // 灰的行、分隔线、上下的空白上都不高亮；有子菜单的才去开它的子菜单。
                 let row = self

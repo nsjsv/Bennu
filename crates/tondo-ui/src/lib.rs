@@ -5,6 +5,7 @@
 //! 状态变了重新生成描述、和上次比较，只动变了的控件；哪里要重画也是框架自己算。
 
 mod element;
+mod handle;
 mod runtime;
 mod selection;
 mod theme;
@@ -41,15 +42,17 @@ mod widgets {
 }
 
 pub use element::{Element, Key};
-pub use runtime::Runtime;
+pub use handle::Handle;
+pub use runtime::{FrameStats, Runtime};
 pub use selection::Selection;
 pub use theme::{Palette, Radii, Theme, Tint, Tone};
-pub use tondo::PopupSide;
+pub use tondo::accesskit;
+pub use tondo::{PopupSide, Window, WindowId, MAIN_WINDOW};
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
-    newer, Anchor, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow, PaintCx,
-    Shared, Slot, Status, Widget,
+    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, Layer, LayoutCx,
+    Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice};
@@ -81,29 +84,34 @@ pub use widgets::window::{drag_window, DragWindow};
 
 use std::time::Instant;
 
-use tondo::{Backdrop, KeyInput};
+use tondo::KeyInput;
 
 /// 一个应用。
 pub trait App: Sized + 'static {
-    /// 界面现在长什么样。状态改了框架会再调它，所以它只描述、不改状态。
-    fn view(&self) -> Element<Self>;
+    /// 现在开着哪些窗口（[`Window`]：编号、标题、大小、窗口底）。开关窗口就是改状态，这里报的跟着变；
+    /// 一个都不报了程序退出。默认一个 [`MAIN_WINDOW`]。
+    fn windows(&self) -> Vec<Window> {
+        vec![Window::new(MAIN_WINDOW, "")]
+    }
+
+    /// 窗口 `window` 里现在长什么样。状态改了框架会再调它（每个窗口都调：别的窗口可能也看这份状态），
+    /// 所以它只描述、不改状态。几个窗口共用一份状态，回调里要分窗口的就把编号捕获进去。
+    fn view(&self, window: WindowId) -> Element<Self>;
 
     fn theme(&self) -> Theme {
         Theme::default()
     }
 
-    fn backdrop(&self) -> Backdrop {
-        Backdrop::Opaque
+    /// 要关窗口 `window`：窗口管理器的关闭（标题栏的叉、快捷键），或者自己画的关闭按钮
+    /// （[`EventCx::close_window`]）。有几个窗口的程序把它从状态里去掉（[`App::windows`] 不再报它）、
+    /// 返回真；要拦着不关（还没存）也返回真。默认返回假：退出整个程序。
+    fn close(&mut self, _window: WindowId) -> bool {
+        false
     }
 
-    /// 还要不要开着：返回假时框架关窗口（自己画的关闭按钮里把状态设成假）。
-    fn keep_open(&self) -> bool {
-        true
-    }
-
-    /// 没有控件用掉的按键（快捷键、列表里上下选）。返回用掉没有；用掉了框架重新生成描述，
-    /// 没用掉的 Tab 换焦点。
-    fn shortcut(&mut self, _key: &KeyInput) -> bool {
+    /// 窗口 `window` 里没有控件用掉的按键（快捷键、列表里上下选）。返回用掉没有；用掉了框架重新
+    /// 生成描述，没用掉的 Tab 换焦点。
+    fn shortcut(&mut self, _window: WindowId, _key: &KeyInput) -> bool {
         false
     }
 
@@ -115,6 +123,17 @@ pub trait App: Sized + 'static {
 
     /// 把随时间变的状态推进到 `now`（按帧的时间）。
     fn tick(&mut self, _now: Instant) {}
+
+    /// 框架开始跑时调一次，给一个能带到别的线程去的句柄：存进状态里，后台活干完了用它把结果交回界面
+    /// （[`Handle::update`]）。
+    fn started(&mut self, _handle: Handle<Self>) {}
+
+    /// 窗口 `window` 画帧的统计：接连画的一阵停下了报一次，画得久的一阵里每半秒也报一次（刷新率、
+    /// 平均、1% low、最慢一帧花了多久）。要显示的（演示程序的状态栏）存下来、返回真，框架重新描述；
+    /// 只为把它显示出来多画的那一阵不再报。
+    fn frame_stats(&mut self, _window: WindowId, _stats: FrameStats) -> bool {
+        false
+    }
 }
 
 /// 竖着排一组控件：`column![text("标题"), button("确定")]`。

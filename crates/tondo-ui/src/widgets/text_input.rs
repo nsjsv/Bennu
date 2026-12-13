@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use tondo::accesskit::{Action, Node, Role};
 use tondo::{
     FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, PointerShape, Rect, Spring,
     SpringParams, TextEdit, Transfer, TransferKinds,
@@ -11,7 +12,9 @@ use tondo::{
 use super::icon::{draw_icon, Icon};
 use super::press::Clicks;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+};
 
 const HEIGHT: f32 = 40.0;
 /// 字离左右边多远（逻辑像素）；多行时离上下边多远。
@@ -307,6 +310,18 @@ impl<S: 'static> TextInput<S> {
 }
 
 impl<S: 'static> Widget<S> for TextInput<S> {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(match self.lines {
+            Lines::Single => Role::TextInput,
+            Lines::Multi { .. } => Role::MultilineTextInput,
+        });
+        node.set_value(self.value.as_str());
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.as_str());
+        }
+        node.add_action(Action::Focus);
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: TextInput<S> = newer(newer_widget);
         let mut change =
@@ -607,6 +622,10 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn wants_focus(&self) -> bool {
+        self.wants_focus == Some(true)
     }
 
     fn focusable(&self) -> bool {

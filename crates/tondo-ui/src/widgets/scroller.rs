@@ -175,6 +175,12 @@ impl Scroller {
         self.offset.jump_to(next);
     }
 
+    /// 换显示方式时让某一项留在原来的高度：偏移直接设到 `offset`（逻辑像素），排版时夹进内容范围。
+    pub(crate) fn hold(&mut self, offset: f64) {
+        self.inertia = None;
+        self.offset.jump_to(offset.max(0.0));
+    }
+
     /// 看得见的长度（逻辑像素，上次排版量的）：翻页翻这么多。
     pub(crate) fn viewport(&self) -> f64 {
         self.viewport
@@ -185,9 +191,9 @@ impl Scroller {
         self.look().0
     }
 
-    /// 让内容里 `top..bottom`（逻辑像素）露出来：离得近滑过去，隔了两屏以上直接跳（一路滑过去
-    /// 只会糊成一片）。返回跳了没有。
-    pub(crate) fn reveal(&mut self, top: f64, bottom: f64) -> bool {
+    /// 让内容里 `top..bottom`（逻辑像素）露出来：滑过去。隔了两屏以上先跳到离它一屏的地方，再滑最后这一屏
+    /// （一路滑过去只会糊成一片，直接跳过去又看不出是往哪边走的）。
+    pub(crate) fn reveal(&mut self, top: f64, bottom: f64) {
         let current = self.offset.target();
         let wanted = if top < current {
             top
@@ -198,16 +204,15 @@ impl Scroller {
         }
         .clamp(0.0, self.max_offset());
         if wanted == current {
-            return false;
+            return;
         }
         self.inertia = None;
-        let far = (wanted - self.offset.value()).abs() > 2.0 * self.viewport;
-        if far {
-            self.offset.jump_to(wanted);
-        } else {
-            self.offset.set_target(wanted);
+        let distance = wanted - self.offset.value();
+        if distance.abs() > 2.0 * self.viewport {
+            self.offset
+                .jump_to(wanted - distance.signum() * self.viewport);
         }
-        far
+        self.offset.set_target(wanted);
     }
 
     /// 处理这个方向的滚轮、触控板，拖滚动条。`step` 是滚轮一格滚多远（逻辑像素）。

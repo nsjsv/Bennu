@@ -17,6 +17,9 @@ const CIRCLE_DIAGONAL_INSET: f32 = 1.0 - std::f32::consts::FRAC_1_SQRT_2;
 pub(crate) struct CornerMask {
     pub(crate) size: i32,
     pub(crate) coverage: Box<[u8]>,
+    /// 每行从第几列起覆盖率一直是满的：角里只有这之前的几个像素要逐个按覆盖率混，后面并进中间那段整段
+    /// 填（大圆角的角能占整块的大半，逐个算慢好几倍）。
+    pub(crate) solid_from: Box<[i32]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,11 +108,22 @@ impl RoundedShape {
             bottom: span,
             ..*self
         };
-        let coverage = (0..size)
+        let coverage: Box<[u8]> = (0..size)
             .flat_map(|y| (0..size).map(move |x| (x, y)))
             .map(|(x, y)| (reference.coverage(x, y) * 255.0 + 0.5) as u8)
             .collect();
-        CornerMask { size, coverage }
+        let solid_from = coverage
+            .chunks(size.max(1) as usize)
+            .map(|row| {
+                let partial = row.iter().rposition(|cover| *cover < 255);
+                partial.map_or(0, |last| last as i32 + 1)
+            })
+            .collect();
+        CornerMask {
+            size,
+            coverage,
+            solid_from,
+        }
     }
 
     /// 盖住形状的整像素范围。

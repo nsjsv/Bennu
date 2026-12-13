@@ -7,7 +7,7 @@ use tondo::{Painter, Spring, SpringParams};
 
 use super::press::quantize;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, LayoutCx, PaintCx, Widget};
+use crate::widget::{newer, AccessCx, Animation, Change, LayoutCx, PaintCx, Widget};
 
 /// 默认多大（逻辑像素），线宽占直径的几分之一。
 const SIZE: f32 = 20.0;
@@ -66,6 +66,9 @@ impl ProgressRing {
 }
 
 impl<S: 'static> Widget<S> for ProgressRing {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<tondo::accesskit::Node> {
+        Some(super::slider::progress_node(self.fraction))
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: ProgressRing = newer(newer_widget);
         let mut change = Change::layout_if(&self.size, &incoming.size);

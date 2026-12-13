@@ -2,11 +2,11 @@
 //! 那块分出来滑过去，去掉的淡出，Shift 连选那一段伸长，内容在不动的指针底下滚过去时悬停那块
 //! 跟着换。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{Application, InputEvent, Modifiers, PointerButton, Rect};
+use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect};
 
 use super::harness::Harness;
 use crate::widgets::list::glow::Glow;
-use crate::{list, text, App, Element, Selection};
+use crate::{list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -18,7 +18,7 @@ struct Rows {
 }
 
 impl App for Rows {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         list(60, ROW as f32, |_: &Rows, index| {
             text(format!("第 {index} 行")).into()
         })
@@ -40,7 +40,7 @@ fn middle(row: usize) -> f64 {
 
 /// 各块底色的范围：选中的在前，悬停那块总在最后。
 fn glows(harness: &Harness<Rows>) -> Vec<Rect> {
-    harness.runtime.bounds_of::<Glow>()
+    harness.runtime.bounds_of::<Glow>(MAIN_WINDOW)
 }
 
 fn hover(harness: &Harness<Rows>) -> Rect {
@@ -96,7 +96,7 @@ fn the_hover_block_slides_between_rows_and_appears_in_place_from_outside() {
     harness.send(InputEvent::PointerLeft);
     harness.settle();
     assert_eq!(hover(&harness).y, (ROW * 6.0) as i32);
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -174,7 +174,7 @@ struct Side {
 }
 
 impl App for Side {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let entries = (0..6).map(|index| (format!("第 {index} 项"), crate::Icon::Home, index));
         crate::nav(self.place)
             .section("位置", entries)
@@ -187,8 +187,11 @@ impl App for Side {
 fn the_sidebar_hover_slides_between_items_too() {
     let mut harness = Harness::new(Side { place: 0 }, 260, 340);
     harness.settle();
-    let hover =
-        |harness: &Harness<Side>| harness.runtime.bounds_of::<crate::widgets::nav::NavHover>()[0];
+    let hover = |harness: &Harness<Side>| {
+        harness
+            .runtime
+            .bounds_of::<crate::widgets::nav::NavHover>(MAIN_WINDOW)[0]
+    };
     // 第一项的上边：顶上空 4、小标题 30；每项 40 高、隔 2。
     let item = |index: usize| 34.0 + 42.0 * index as f64;
     harness.send(InputEvent::PointerMoved {
@@ -210,4 +213,136 @@ fn the_sidebar_hover_slides_between_items_too() {
     );
     harness.settle();
     assert_eq!(hover(&harness).y, item(5) as i32);
+}
+
+/// 窗口里 `y` 处那一行点一下（滚过以后行号对不上 [`middle`]）。
+fn click_at(harness: &mut Harness<Rows>, y: f64, ctrl: bool) {
+    harness.send(InputEvent::Modifiers(Modifiers {
+        ctrl,
+        ..Modifiers::default()
+    }));
+    harness.send(InputEvent::PointerMoved { x: 100.0, y });
+    for event in [
+        InputEvent::PointerPressed {
+            x: 100.0,
+            y,
+            button: PointerButton::Primary,
+        },
+        InputEvent::PointerReleased {
+            x: 100.0,
+            y,
+            button: PointerButton::Primary,
+        },
+    ] {
+        harness.send(event);
+    }
+    harness.send(InputEvent::Modifiers(Modifiers::default()));
+    harness.send(InputEvent::PointerLeft);
+}
+
+/// 一帧帧画到停，记下第 `index` 块选中的上边。
+fn tops_until_settled(harness: &mut Harness<Rows>, index: usize) -> Vec<i32> {
+    let mut tops = Vec::new();
+    while harness.wants_frame() && tops.len() < 120 {
+        harness.frame();
+        tops.push(glows(harness)[index].y);
+    }
+    tops
+}
+
+#[test]
+fn a_selection_scrolled_out_of_sight_still_slides_in_from_its_side() {
+    let mut harness = rows();
+    click(&mut harness, 1, false, false);
+    harness.send(InputEvent::PointerLeft);
+    harness.settle();
+    harness.wheel(100.0, 150.0, 6.0);
+    harness.settle();
+    assert_eq!(glows(&harness).len(), 1, "滚出去的那块不在了，只剩悬停那块");
+    // 原来选中的第 1 行在上面看不见的地方：新的那块从上边外面滑进来，不是原地冒出来。
+    click_at(&mut harness, 150.0, false);
+    let tops = tops_until_settled(&mut harness, 0);
+    let landed = *tops.last().expect("滑了几帧");
+    assert!(tops[0] < landed - ROW as i32, "从上面滑下来：{tops:?}");
+    assert!(
+        tops[0] < 0 || tops.iter().any(|top| *top < 0),
+        "从上边外面进来：{tops:?}"
+    );
+    assert!(
+        tops.windows(2).take(4).all(|pair| pair[0] <= pair[1]),
+        "一路往下：{tops:?}"
+    );
+    assert_eq!(glows(&harness).len(), 2, "一块选中、一块悬停");
+}
+
+#[test]
+fn a_ctrl_click_whose_source_scrolled_away_flies_in_from_that_side() {
+    let mut harness = rows();
+    click(&mut harness, 1, false, false);
+    harness.send(InputEvent::PointerLeft);
+    harness.settle();
+    harness.wheel(100.0, 150.0, 6.0);
+    harness.settle();
+    click_at(&mut harness, 150.0, true);
+    let tops = tops_until_settled(&mut harness, 0);
+    let landed = *tops.last().expect("飞了几帧");
+    assert!(tops[0] < landed - ROW as i32, "从上面飞下来：{tops:?}");
+}
+
+fn press(harness: &mut Harness<Rows>, key: Key, text: Option<&str>, ctrl: bool) {
+    harness.send(InputEvent::Key(KeyInput {
+        key,
+        text: text.map(str::to_owned),
+        modifiers: Modifiers {
+            ctrl,
+            ..Modifiers::default()
+        },
+    }));
+}
+
+#[test]
+fn blocks_that_appear_because_the_selection_changed_fade_in() {
+    let mut harness = rows();
+    // 点一下拿焦点，再 Ctrl 点掉：什么都没选。
+    click(&mut harness, 2, false, false);
+    click(&mut harness, 2, true, false);
+    harness.send(InputEvent::PointerLeft);
+    harness.settle();
+    let blank = harness.pixel(330, middle(4) as i32);
+    // 全选：看得见的那一大块就地淡入，不是一下就在。
+    press(&mut harness, Key::Other, Some("a"), true);
+    harness.frame();
+    let early = harness.pixel(330, middle(4) as i32);
+    harness.settle();
+    let full = harness.pixel(330, middle(4) as i32);
+    assert_ne!(blank, full, "全选了");
+    let distance = |a: [u8; 4], b: [u8; 4]| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (i32::from(*a) - i32::from(b)).abs())
+            .sum::<i32>()
+    };
+    assert!(
+        distance(early, blank) < distance(full, blank),
+        "第一帧还淡：{blank:?} {early:?} {full:?}"
+    );
+}
+
+#[test]
+fn jumping_far_slides_the_last_screen_and_the_highlight_follows_from_the_edge() {
+    let mut harness = rows();
+    click(&mut harness, 1, false, false);
+    harness.send(InputEvent::PointerLeft);
+    harness.settle();
+    // End：隔了好几屏，先跳到离最后一屏的地方再滑；选中那块从上边外面滑进来，好几帧才到。
+    press(&mut harness, Key::End, None, false);
+    let tops = tops_until_settled(&mut harness, 0);
+    let landed = *tops.last().expect("滑了几帧");
+    assert!(tops.len() > 5, "滑了好几帧：{tops:?}");
+    assert!(tops[0] < landed, "从上面来：{tops:?}");
+    assert_eq!(
+        landed,
+        HEIGHT as i32 - ROW as i32,
+        "停在最后一行（贴着底边）"
+    );
 }

@@ -1,6 +1,7 @@
 //! 画布的绘制、混色。
 
-use super::{div255, Canvas};
+use super::Canvas;
+use crate::raster::{div255, scale_channels};
 use crate::{Color, Rect};
 
 fn pixel(canvas: &Canvas, x: u32, y: u32) -> [u8; 4] {
@@ -24,7 +25,7 @@ fn blending_two_channels_at_once_matches_one_at_a_time() {
                     .map(|channel| div255(u32::from(channel) * keep) as u8),
             );
             assert_eq!(
-                super::scale_channels(pixel, keep),
+                scale_channels(pixel, keep),
                 expected,
                 "keep {keep} value {value}"
             );
@@ -65,10 +66,19 @@ fn div255_matches_rounded_division() {
 fn painting_never_leaves_the_clip() {
     let mut canvas = Canvas::new(40, 40);
     let clip = Rect::new(10, 10, 10, 10);
-    let mut painter = canvas.painter(clip);
-    painter.fill_rect(Rect::new(0, 0, 40, 40), Color::hex(0xffffff));
-    painter.fill_rounded_rect(Rect::new(0, 0, 40, 40), 12.0, Color::hex(0xff0000));
-    painter.draw_mask(5, 5, (30, 30), &[255; 900], Color::hex(0x00ff00));
+    {
+        let mut painter = canvas.painter(clip);
+        painter.fill_rect(Rect::new(0, 0, 40, 40), Color::hex(0xffffff));
+        painter.fill_rounded_rect(Rect::new(0, 0, 40, 40), 12.0, Color::hex(0xff0000));
+        painter.draw_cached(
+            1,
+            Rect::new(5, 5, 30, 30),
+            Color::hex(0x00ff00),
+            |inner, local| {
+                inner.fill_rect(local, Color::hex(0xffffff));
+            },
+        );
+    }
     for y in 0..40 {
         for x in 0..40 {
             let inside = clip.contains(f64::from(x) + 0.5, f64::from(y) + 0.5);
@@ -250,9 +260,9 @@ mod corner_cost {
             ("按钮 120×36 r12", Rect::new(50, 50, 120, 36), 12.0, 40000),
             ("按下缩放 120×36", Rect::new(50, 50, 120, 36), 12.0, 40000),
         ] {
-            let mut painter = canvas.painter(Rect::new(0, 0, 800, 600));
             let started = Instant::now();
             for index in 0..count {
+                let mut painter = canvas.painter(Rect::new(0, 0, 800, 600));
                 if label.starts_with("按下") {
                     let scale = 0.955 + (index % 10) as f32 * 0.004;
                     painter.fill_rounded_rect_scaled(rect, radius, (scale, scale), color);

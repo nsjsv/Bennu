@@ -4,6 +4,7 @@
 //! 画布里是预乘透明度的 RGBA，直接对预乘值模糊就是对的。
 
 use crate::corner::RoundedShape;
+use crate::scene::Command;
 use crate::{Painter, Rect};
 
 /// 三次盒式模糊合起来逼近标准差 σ 的高斯。
@@ -37,66 +38,78 @@ impl Painter<'_> {
     /// 不动。要读 `rect` 外面 [`blur_reach`] 那么宽一圈的像素：调用方要保证那一圈和它在同一次
     /// 重画里已经画好（见 [`crate::Damage::absorb`]），读到裁剪框外的部分按边上的像素延伸。
     pub fn blur_behind(&mut self, rect: Rect, corner: f32, sigma: f32) {
-        let write = rect.intersect(self.clip());
-        if write.is_empty() || sigma < 0.5 {
-            return;
+        if sigma >= 0.5 {
+            self.record(
+                rect,
+                Command::Blur {
+                    rect,
+                    corner,
+                    sigma,
+                },
+            );
         }
-        let plan = Plan::new(sigma);
-        let source = rect.inset(-plan.reach).intersect(self.clip());
-        let factor = plan.factor;
-        let (width, height) = (
-            (source.width as usize).div_ceil(factor),
-            (source.height as usize).div_ceil(factor),
-        );
-        let canvas_width = self.width as usize;
-        let (front, back) = &mut self.caches.blur;
-        front.resize(width * height * 4, 0);
-        back.resize(width * height * 4, 0);
-        downsample(
-            self.pixels,
-            canvas_width,
-            source,
-            factor,
-            front,
-            width,
-            height,
-        );
-        for radius in plan.radii {
-            box_pass(front, back, (width, height), radius, Direction::Horizontal);
-            std::mem::swap(front, back);
-        }
-        for radius in plan.radii {
-            box_pass(front, back, (width, height), radius, Direction::Vertical);
-            std::mem::swap(front, back);
-        }
-        let shape = RoundedShape::new(rect, corner, 0.0);
-        let columns: Vec<Tap> = (write.x..write.right())
-            .map(|x| Tap::new(x - source.x, factor, width))
-            .collect();
-        for y in write.y..write.bottom() {
-            let row = Tap::new(y - source.y, factor, height);
-            let (start, end, interior) = shape.row_interior(y);
-            for (column, x) in columns.iter().zip(write.x..write.right()) {
-                let coverage = if (start..end).contains(&x) {
-                    interior
-                } else {
-                    shape.coverage(x, y)
-                };
-                if coverage <= 0.0 {
-                    continue;
-                }
-                let soft = sample(front, width, column, &row);
-                let target = (y as usize * canvas_width + x as usize) * 4;
-                let pixel = &mut self.pixels[target..target + 4];
-                if coverage >= 1.0 {
-                    pixel.copy_from_slice(&soft);
-                } else {
-                    let weight = (coverage * 256.0) as u32;
-                    for (out, value) in pixel.iter_mut().zip(soft) {
-                        *out =
-                            ((u32::from(*out) * (256 - weight) + u32::from(value) * weight + 128)
-                                >> 8) as u8;
-                    }
+    }
+}
+
+/// 见 [`Painter::blur_behind`]：在整块画布（`canvas_width` 宽）上、只改 `clip` 里的像素。
+/// `buffers` 是来回倒的两块缓冲区。
+pub(crate) fn blur_behind(
+    pixels: &mut [u8],
+    canvas_width: i32,
+    clip: Rect,
+    (rect, corner, sigma): (Rect, f32, f32),
+    buffers: &mut (Vec<u8>, Vec<u8>),
+) {
+    let write = rect.intersect(clip);
+    if write.is_empty() {
+        return;
+    }
+    let plan = Plan::new(sigma);
+    let source = rect.inset(-plan.reach).intersect(clip);
+    let factor = plan.factor;
+    let (width, height) = (
+        (source.width as usize).div_ceil(factor),
+        (source.height as usize).div_ceil(factor),
+    );
+    let canvas_width = canvas_width as usize;
+    let (front, back) = buffers;
+    front.resize(width * height * 4, 0);
+    back.resize(width * height * 4, 0);
+    downsample(pixels, canvas_width, source, factor, front, width, height);
+    for radius in plan.radii {
+        box_pass(front, back, (width, height), radius, Direction::Horizontal);
+        std::mem::swap(front, back);
+    }
+    for radius in plan.radii {
+        box_pass(front, back, (width, height), radius, Direction::Vertical);
+        std::mem::swap(front, back);
+    }
+    let shape = RoundedShape::new(rect, corner, 0.0);
+    let columns: Vec<Tap> = (write.x..write.right())
+        .map(|x| Tap::new(x - source.x, factor, width))
+        .collect();
+    for y in write.y..write.bottom() {
+        let row = Tap::new(y - source.y, factor, height);
+        let (start, end, interior) = shape.row_interior(y);
+        for (column, x) in columns.iter().zip(write.x..write.right()) {
+            let coverage = if (start..end).contains(&x) {
+                interior
+            } else {
+                shape.coverage(x, y)
+            };
+            if coverage <= 0.0 {
+                continue;
+            }
+            let soft = sample(front, width, column, &row);
+            let target = (y as usize * canvas_width + x as usize) * 4;
+            let pixel = &mut pixels[target..target + 4];
+            if coverage >= 1.0 {
+                pixel.copy_from_slice(&soft);
+            } else {
+                let weight = (coverage * 256.0) as u32;
+                for (out, value) in pixel.iter_mut().zip(soft) {
+                    *out = ((u32::from(*out) * (256 - weight) + u32::from(value) * weight + 128)
+                        >> 8) as u8;
                 }
             }
         }
@@ -293,9 +306,11 @@ mod tests {
     #[test]
     fn blur_softens_edges_inside_the_shape_only() {
         let mut canvas = Canvas::new(120, 60);
-        let mut painter = canvas.painter(Rect::new(0, 0, 120, 60));
-        painter.fill_rect(Rect::new(0, 0, 60, 60), Color::hex(0x000000));
-        painter.fill_rect(Rect::new(60, 0, 60, 60), Color::hex(0xffffff));
+        {
+            let mut painter = canvas.painter(Rect::new(0, 0, 120, 60));
+            painter.fill_rect(Rect::new(0, 0, 60, 60), Color::hex(0x000000));
+            painter.fill_rect(Rect::new(60, 0, 60, 60), Color::hex(0xffffff));
+        }
         let before = canvas.pixels().to_vec();
         let glass = Rect::new(20, 10, 80, 40);
         canvas

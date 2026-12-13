@@ -3,12 +3,14 @@
 
 use std::rc::Rc;
 
-use tondo::{Color, Painter, PointerButton, Rect};
+use tondo::{accesskit, Color, Painter, PointerButton, Rect};
 
 use super::press::{Pressable, PRESS_REACH};
 use crate::theme::Tone;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -31,6 +33,12 @@ pub enum Icon {
     Search,
     Check,
     Theme,
+    /// 设置：三根滑杆。
+    Settings,
+    /// 用网格显示：四个方块。
+    Grid,
+    /// 用列表显示：三行。
+    Rows,
 }
 
 /// 线宽（格子单位）。
@@ -196,6 +204,24 @@ fn draw_strokes(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
             pen.line(&[(15.5, 15.5), (20.5, 20.5)]);
         }
         Icon::Check => pen.line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 7.0)]),
+        Icon::Settings => {
+            for (y, knob) in [(6.5, 15.0), (12.0, 8.5), (17.5, 13.5)] {
+                pen.line(&[(4.0, y), (20.0, y)]);
+                pen.dot((knob, y), 2.6);
+            }
+        }
+        Icon::Grid => {
+            for (x, y) in [(4.5, 4.5), (13.5, 4.5), (4.5, 13.5), (13.5, 13.5)] {
+                let (right, bottom) = (x + 6.0, y + 6.0);
+                pen.line(&[(x, y), (right, y), (right, bottom), (x, bottom), (x, y)]);
+            }
+        }
+        Icon::Rows => {
+            for y in [6.5, 12.0, 17.5] {
+                pen.dot((5.5, y), 1.6);
+                pen.line(&[(9.5, y), (19.5, y)]);
+            }
+        }
         Icon::Theme => {
             pen.circle((12.0, 12.0), 8.0);
             let center = pen.point((12.0, 12.0));
@@ -373,6 +399,10 @@ impl<S: 'static> Widget<S> for IconButton<S> {
                 }
                 Status::Handled
             }
+            Event::Activate(Pressed::Itself) => {
+                cx.update(|app| action(app));
+                Status::Handled
+            }
             Event::Hovered(inside) => {
                 self.pressable.hover(*inside);
                 Status::Ignored
@@ -383,6 +413,16 @@ impl<S: 'static> Widget<S> for IconButton<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    /// 图标没有字：名字由外面包着的悬停提示给（[`Widget::accessible_name`]）。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
+        let mut node = accesskit::Node::new(accesskit::Role::Button);
+        match self.on_press {
+            Some(_) => node.add_action(accesskit::Action::Click),
+            None => node.set_disabled(),
+        }
+        Some(node)
     }
 }
 

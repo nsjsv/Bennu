@@ -6,7 +6,7 @@ use std::cell::Cell;
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{list, text, App, Branch, Element, Fold, Selection};
+use crate::{list, text, App, Branch, Element, Fold, Selection, WindowId};
 
 const WIDTH: u32 = 300;
 const HEIGHT: u32 = 200;
@@ -47,7 +47,7 @@ impl Folders {
 }
 
 impl App for Folders {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         list(self.rows.len(), ROW as f32, |app: &Folders, index| {
             app.built.set(app.built.get() + 1);
             text(app.rows[index].2.clone()).into()

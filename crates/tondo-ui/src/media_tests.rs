@@ -4,7 +4,7 @@
 use tondo::{Application, Image, InputEvent, PointerButton, Size, Svg};
 
 use super::harness::Harness;
-use crate::{column, grid, image, svg, text, App, Element, Fit, Selection};
+use crate::{column, grid, image, svg, text, App, Element, Fit, Selection, WindowId, MAIN_WINDOW};
 
 /// 几张颜色不同的「缩略图」，按序号轮着用（同一张图同一份像素，换行不重缩）。
 fn thumbnails() -> Vec<Image> {
@@ -25,7 +25,7 @@ struct Album {
 }
 
 impl App for Album {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         grid(100_000, (96.0, 112.0), |app: &Album, index| {
             let picture = image(app.pictures[index % app.pictures.len()].clone())
                 .fit(Fit::Cover)
@@ -45,7 +45,7 @@ impl App for Album {
 
 /// 网格里生成了几格（子控件减去选中块和滑块；没在拉框）。
 fn cells(harness: &Harness<Album>) -> usize {
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let grid = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     tree.children(grid).len() - 2
 }
@@ -64,6 +64,7 @@ fn a_grid_builds_only_the_visible_cells_and_follows_the_width() {
     // (400 - 14) / 96 → 4 列，300 / 112 → 3 行露着。
     assert_eq!(cells(&harness), 12);
     harness.runtime.configure(
+        MAIN_WINDOW,
         Size {
             width: 600,
             height: 300,
@@ -94,7 +95,7 @@ fn scrolling_a_grid_moves_pixels_and_selection_lands_on_the_cell() {
     // 点第二行第三格。
     let cell = harness
         .runtime
-        .bounds_of::<crate::widgets::list::cell::Cell<Album>>()[4 + 2];
+        .bounds_of::<crate::widgets::list::cell::Cell<Album>>(MAIN_WINDOW)[4 + 2];
     harness.send(InputEvent::PointerMoved {
         x: f64::from(cell.x + 20),
         y: f64::from(cell.y + 20),
@@ -114,7 +115,7 @@ fn scrolling_a_grid_moves_pixels_and_selection_lands_on_the_cell() {
     assert_eq!(selected % 4, 2, "第三列");
     let pill = harness
         .runtime
-        .bounds_of::<crate::widgets::list::glow::Glow>()[0];
+        .bounds_of::<crate::widgets::list::glow::Glow>(MAIN_WINDOW)[0];
     assert_eq!(
         (pill.x, pill.width),
         (cell.x, cell.width),
@@ -127,7 +128,7 @@ struct Icons {
 }
 
 impl App for Icons {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![svg(self.icon.clone()).width(40).height(40)]
             .padding(10)
             .into()

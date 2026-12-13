@@ -3,13 +3,15 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use tondo::accesskit::{self, Live, Node, Role};
 use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, TextLine};
 
 use super::jelly::BOUNCE;
 use super::press::{quantize, GLIDE};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Event, EventCx, Layer, LayoutCx, PaintCx, Status, Widget,
+    access_rect, newer, AccessCx, Animation, Change, Event, EventCx, Layer, LayoutCx, PaintCx,
+    Pressed, Status, Widget,
 };
 
 /// 显出来以后停多久。
@@ -88,6 +90,29 @@ impl<S: 'static> Toast<S> {
 }
 
 impl<S: 'static> Widget<S> for Toast<S> {
+    /// 冒出来时读屏软件马上念（不打断正在念的）；带的按钮（撤销）是自己画的一块。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        if !self.visible {
+            return None;
+        }
+        let mut node = Node::new(Role::Status);
+        node.set_live(Live::Polite);
+        node.set_label(self.message.as_str());
+        Some(node)
+    }
+
+    fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
+        let Some((label, _)) = self.action.as_ref().filter(|_| self.visible) else {
+            return Vec::new();
+        };
+        let mut button = Node::new(Role::Button);
+        button.set_label(label.as_str());
+        button.add_action(accesskit::Action::Click);
+        if let Some(area) = self.action_rect(cx.bounds(), cx.scale()) {
+            button.set_bounds(access_rect(area));
+        }
+        vec![button]
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Toast<S> = newer(newer_widget);
         let label = |toast: &Toast<S>| toast.action.as_ref().map(|(label, _)| label.clone());
@@ -196,6 +221,12 @@ impl<S: 'static> Widget<S> for Toast<S> {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         match *event {
+            Event::Activate(Pressed::Part(0)) => {
+                if let Some((_, action)) = self.action.clone() {
+                    cx.update(|app| action(app));
+                }
+                Status::Handled
+            }
             Event::Wake if self.visible => {
                 if let Some(timeout) = self.on_timeout.clone() {
                     cx.update(|app| timeout(app));

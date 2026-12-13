@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::{Axis, Canvas, Damage, FrameStyle, Preedit, Rect};
@@ -127,6 +128,9 @@ pub enum InputEvent {
     Modifiers(Modifiers),
     Ime(ImeInput),
     KeyboardFocus(bool),
+    /// 窗口管理器要关这个窗口（标题栏的叉、快捷键）：关不关由应用定，关了就不再在
+    /// [`Application::windows`] 里报它。
+    CloseRequested,
     /// 应用要的剪贴板里的东西（[`WindowRequests::paste`]）到了。
     Pasted(Transfer),
     /// 别的程序拖着东西进了窗口、在窗口里挪：应用在 [`WindowRequests::accept_drop`] 里说这里
@@ -236,7 +240,8 @@ pub struct DragImage {
 pub struct WindowRequests {
     /// 按住标题栏拖窗口：交给窗口管理器拖。
     pub begin_move: bool,
-    pub close: bool,
+    /// 退出整个程序（不是关哪个窗口：关窗口是应用不再报它）。
+    pub quit: bool,
     /// 放进剪贴板（复制、剪切）。
     pub copy: Option<Transfer>,
     /// 读剪贴板（粘贴），要哪几种；读到了以 [`InputEvent::Pasted`] 交回来。
@@ -255,50 +260,131 @@ pub struct FrameContext {
     pub previous_frame: Duration,
 }
 
-/// 平台和应用之间的全部接口。平台把系统事件翻译成 [`InputEvent`]，在该画的时候调用
-/// [`Application::paint`]，再把应用报告变了的区域交给系统。
-pub trait Application {
-    /// 窗口尺寸或缩放变了。之后的第一帧要整帧重画。
-    fn configure(&mut self, size: Size, scale: f64);
+/// 别的线程叫醒平台的办法：平台开始跑时给应用一个，应用的后台活干完了调它，平台醒来调
+/// [`Application::woken`]。调几次都行，连着的几次平台只醒一次；只是写一下，不阻塞。
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
-    fn input(&mut self, event: InputEvent, requests: &mut WindowRequests);
+/// 窗口的编号，应用定：同一个编号就是同一个窗口。
+pub type WindowId = u64;
+
+/// 只有一个窗口的程序那个窗口的编号。
+pub const MAIN_WINDOW: WindowId = 0;
+
+/// 应用要开着的一个窗口：平台照着建、收、改标题。尺寸是逻辑像素。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    pub id: WindowId,
+    pub title: String,
+    /// 一开始多大（窗口管理器另有安排时听它的）。
+    pub size: (u32, u32),
+    /// 最小多大。
+    pub min_size: (u32, u32),
+    /// 窗口底下是什么样。不是 [`Backdrop::Opaque`] 时，画布里的透明度会原样交给合成器，应用要用
+    /// [`crate::Painter::clear`] 画窗口底。
+    pub backdrop: Backdrop,
+}
+
+impl Window {
+    pub fn new(id: WindowId, title: impl Into<String>) -> Self {
+        Self {
+            id,
+            title: title.into(),
+            size: (1180, 760),
+            min_size: (640, 420),
+            backdrop: Backdrop::Opaque,
+        }
+    }
+
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    pub fn min_size(mut self, width: u32, height: u32) -> Self {
+        self.min_size = (width, height);
+        self
+    }
+
+    pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
+}
+
+/// 平台和应用之间的全部接口。平台把系统事件翻译成 [`InputEvent`]，交给它落在的那个窗口，在该画的时候
+/// 调用 [`Application::paint`]，再把应用报告变了的区域交给系统。
+///
+/// 平台每次交完输入、画完一帧、被叫醒以后调一次 [`Application::windows`]，照着建、收窗口；各窗口的方法
+/// 只拿它报过、还没收的编号来调。
+pub trait Application {
+    /// 现在该开着哪些窗口。平台建新的、收不报的、改了的标题跟着改；一个都不报了平台退出。
+    fn windows(&mut self) -> Vec<Window>;
+
+    /// 窗口尺寸或缩放变了。之后的第一帧要整帧重画。
+    fn configure(&mut self, window: WindowId, size: Size, scale: f64);
+
+    /// 平台开始跑时给一次：别的线程用它叫醒平台（见 [`Waker`]）。
+    fn set_waker(&mut self, _waker: Waker) {}
+
+    /// 别的线程叫醒了平台：应用把交来的事做完。
+    fn woken(&mut self) {}
+
+    fn input(&mut self, window: WindowId, event: InputEvent, requests: &mut WindowRequests);
 
     /// 有动画在走、或者有改动还没画出来。为假时平台一帧都不画，空闲时不醒。
-    fn wants_frame(&self) -> bool;
+    fn wants_frame(&self, window: WindowId) -> bool;
 
     /// 推进动画，把变了的区域画进 `canvas`，并把画面上变了的每一块记进 `damage`。
-    fn paint(&mut self, frame: FrameContext, canvas: &mut Canvas, damage: &mut Damage);
+    fn paint(
+        &mut self,
+        window: WindowId,
+        frame: FrameContext,
+        canvas: &mut Canvas,
+        damage: &mut Damage,
+    );
 
     /// 聚焦的输入框里光标的位置（物理像素），输入法候选框贴着它放；没有聚焦的输入框时为 `None`，
     /// 平台据此关掉输入法。
-    fn text_cursor(&self) -> Option<Rect>;
+    fn text_cursor(&self, window: WindowId) -> Option<Rect>;
 
-    fn pointer_shape(&self) -> PointerShape;
+    fn pointer_shape(&self, window: WindowId) -> PointerShape;
 
     /// 没有输入、没有动画时，最早要在什么时候醒来画（悬停提示该出来、通知该消失）。
     /// 到点时平台画一帧，不管 [`Application::wants_frame`]；应用在 [`Application::paint`]
     /// 里按 [`FrameContext::now`] 处理到点的事。
-    fn next_wakeup(&self) -> Option<Instant>;
-
-    /// 窗口底下是什么样。不是 [`Backdrop::Opaque`] 时，画布里的透明度会原样交给合成器，
-    /// 应用要用 [`crate::Painter::clear`] 画窗口底。
-    fn backdrop(&self) -> Backdrop {
-        Backdrop::Opaque
-    }
+    fn next_wakeup(&self, window: WindowId) -> Option<Instant>;
 
     /// 窗口外框（程序自己画阴影、边框、圆角时）的颜色和圆角，跟着应用的配色走。
     fn frame_style(&self) -> FrameStyle {
         FrameStyle::default()
     }
 
-    /// 现在开着的弹出面排成一串：每块的父面是前一块（抓着输入的弹出面只能这样叠，也只能从最上面
-    /// 一块收）。平台照着建、收；排版、动画都在 [`Application::paint`] 里，之后再逐个
+    /// 窗口 `window` 现在开着的弹出面排成一串：每块的父面是前一块（抓着输入的弹出面只能这样叠，
+    /// 也只能从最上面一块收）。平台照着建、收；排版、动画都在 [`Application::paint`] 里，之后再逐个
     /// [`Application::paint_popup`]。
-    fn popups(&self) -> Vec<Popup> {
+    fn popups(&self, _window: WindowId) -> Vec<Popup> {
         Vec::new()
     }
 
-    /// 把弹出面 `id` 变了的区域画进它自己的画布（[`Popup::size`] 那么大）。画布是新的（刚建、换了
-    /// 大小）时应用要整面画：应用按尺寸认得出。
-    fn paint_popup(&mut self, _id: u64, _canvas: &mut Canvas, _damage: &mut Damage) {}
+    /// 窗口 `window` 给读屏软件的整棵树。读屏软件连上时平台要一次，之后用
+    /// [`Application::accessibility_update`] 跟上。
+    fn accessibility_tree(&mut self, window: WindowId) -> accesskit::TreeUpdate;
+
+    /// 上次给了树以后窗口 `window` 里读屏软件看得见的（控件、文字、焦点、选中）变了的话，给新的树；
+    /// 没变是 `None`。只在读屏软件连着时问：没连时一点不多做。
+    fn accessibility_update(&mut self, window: WindowId) -> Option<accesskit::TreeUpdate>;
+
+    /// 读屏软件要窗口 `window` 里做的事（按按钮、选中、聚焦）。
+    fn accessibility_action(&mut self, window: WindowId, request: accesskit::ActionRequest);
+
+    /// 把窗口 `window` 的弹出面 `id` 变了的区域画进它自己的画布（[`Popup::size`] 那么大）。画布是新的
+    /// （刚建、换了大小）时应用要整面画：应用按尺寸认得出。
+    fn paint_popup(
+        &mut self,
+        _window: WindowId,
+        _id: u64,
+        _canvas: &mut Canvas,
+        _damage: &mut Damage,
+    ) {
+    }
 }

@@ -1,6 +1,7 @@
-//! 悬停提示：指针在控件上停半秒，下面浮出一句说明。
+//! 悬停提示：指针在控件上停半秒，下面浮出一句说明。已经有提示亮着（或刚收起不到半秒）时，指针
+//! 换到别的控件上，它的提示几乎马上出：一排按钮挨个看说明，不用每个都等半秒。
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tondo::{FontWeight, Painter, Spring, SpringParams, TextLine};
 
@@ -11,8 +12,41 @@ use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, PaintCx, Status, Widget,
 };
 
-/// 指针停多久才出提示。
+/// 指针停多久才出提示；在挨个看的时候（见 [`Tips`]）只等这么一下，划过去的不出；收起以后
+/// 这么久之内还算在挨个看。
 const DELAY: Duration = Duration::from_millis(500);
+const BROWSE_DELAY: Duration = Duration::from_millis(60);
+const BROWSE_LINGER: Duration = Duration::from_millis(500);
+
+/// 整个窗口的提示在不在「挨个看」：有提示亮着，或者刚收起不久。各个提示控件互相看不见，由框架
+/// 记着。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Tips {
+    #[default]
+    Asleep,
+    Showing,
+    /// 收起了，到这个时刻之前还算在挨个看。
+    Lingering(Instant),
+}
+
+impl Tips {
+    pub(crate) fn awake(self, now: Instant) -> bool {
+        match self {
+            Tips::Asleep => false,
+            Tips::Showing => true,
+            Tips::Lingering(until) => now < until,
+        }
+    }
+
+    /// 有个提示出来了（`true`）或收起了。
+    pub(crate) fn shown(self, shown: bool, now: Instant) -> Tips {
+        match (shown, self) {
+            (true, _) => Tips::Showing,
+            (false, Tips::Showing) => Tips::Lingering(now + BROWSE_LINGER),
+            (false, other) => other,
+        }
+    }
+}
 /// 提示里字离四边多远（逻辑像素）。
 const PADDING: (f32, f32) = (10.0, 5.0);
 /// 弹出时冲过头最多大出去多少（逻辑像素），提示画出自己范围的这一圈：一句长提示冲过头也不被切。
@@ -58,6 +92,9 @@ impl<S: 'static> Tooltip<S> {
 }
 
 impl<S: 'static> Widget<S> for Tooltip<S> {
+    fn accessible_name(&self) -> Option<&str> {
+        Some(self.text.as_str())
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Tooltip<S> = newer(newer_widget);
         let change = Change::layout_if(&self.text, &incoming.text);
@@ -93,8 +130,11 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
             Event::Hovered(inside) => {
                 self.hovered = inside;
                 if inside {
-                    cx.wake_after(DELAY);
+                    cx.wake_after(if cx.tips_awake() { BROWSE_DELAY } else { DELAY });
                 } else {
+                    if self.shown.target() > 0.0 {
+                        cx.tip_shown(false);
+                    }
                     self.shown.set_target(0.0);
                     self.pop.shrink();
                 }
@@ -106,6 +146,7 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
                 }
                 self.pop.grow();
                 self.shown.set_target(1.0);
+                cx.tip_shown(true);
             }
             _ => {}
         }

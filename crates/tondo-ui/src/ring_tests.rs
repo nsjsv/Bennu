@@ -1,10 +1,10 @@
 //! 环形进度：有进度时滑到新的进度停住；转圈只在看得见时要帧。每一帧照样核对两条不变量（见
 //! [`super::harness`]）。
 
-use tondo::{Application, KeyInput};
+use tondo::KeyInput;
 
 use super::harness::Harness;
-use crate::{column, progress_ring, scroll, space, App, Element};
+use crate::{column, progress_ring, scroll, space, App, Element, WindowId};
 
 const WIDTH: u32 = 200;
 const HEIGHT: u32 = 200;
@@ -17,14 +17,14 @@ struct Copying {
 }
 
 impl App for Copying {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         // 下面垫一大段，滚下去圆环就滚出去了。
         scroll(column![progress_ring(self.fraction).size(SIZE), space(0, 2000)].padding(PADDING))
             .into()
     }
 
     /// 任何键：进度换成一半。
-    fn shortcut(&mut self, _key: &KeyInput) -> bool {
+    fn shortcut(&mut self, _window: WindowId, _key: &KeyInput) -> bool {
         self.fraction = Some(0.5);
         true
     }
@@ -55,7 +55,7 @@ fn a_ring_glides_to_new_progress_and_rests() {
         modifiers: tondo::Modifiers::default(),
     }));
     harness.frames(2);
-    assert!(harness.runtime.wants_frame(), "滑过去要几帧");
+    assert!(harness.wants_frame(), "滑过去要几帧");
     harness.settle();
     let (right, left) = sides(&harness);
     assert_ne!(right, empty_right, "走到一半：右边这半圈画上了");
@@ -66,15 +66,15 @@ fn a_ring_glides_to_new_progress_and_rests() {
 fn a_spinner_only_asks_for_frames_while_it_can_be_seen() {
     let mut harness = copying(None);
     harness.frames(10);
-    assert!(harness.runtime.wants_frame(), "看得见时一直转");
+    assert!(harness.wants_frame(), "看得见时一直转");
     assert!(!harness.repainted().rects().is_empty());
     // 滚下去：圆环滚出去了，不再要帧。
     harness.wheel(100.0, 100.0, 5.0);
     harness.settle();
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
     // 滚回来接着转。
     harness.wheel(100.0, 100.0, -5.0);
     harness.frames(60);
-    assert!(harness.runtime.wants_frame());
+    assert!(harness.wants_frame());
     assert!(!harness.repainted().rects().is_empty(), "露出来又转起来");
 }

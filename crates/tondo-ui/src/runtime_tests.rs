@@ -1,16 +1,16 @@
 //! 排版、点击、自动算重画区域（每一帧的核对在 [`super::harness`] 里）。
 
-use tondo::Application;
-
 use super::harness::Harness;
-use crate::{button, column, container, fill, row, share, space, text, App, Element, Tone};
+use crate::{
+    button, column, container, fill, row, share, space, text, App, Element, Tone, WindowId,
+};
 
 struct Counter {
     count: u32,
 }
 
 impl App for Counter {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![
             text(format!("点了 {} 次", self.count)).size(20.0),
             row![
@@ -50,14 +50,14 @@ fn clicking_buttons_updates_the_view_and_repaints_cleanly() {
     harness.click(f64::from(clear.x) + 10.0, y);
     harness.settle();
     assert_eq!(harness.runtime.app().count, 0);
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
 fn a_state_change_that_keeps_the_view_repaints_nothing() {
     let mut harness = Harness::new(Counter { count: 5 }, 400, 260);
     harness.settle();
-    harness.runtime.view_stale = true;
+    harness.change(|_| {});
     let damage = harness.frame();
     assert!(
         damage.is_empty(),
@@ -69,7 +69,7 @@ fn a_state_change_that_keeps_the_view_repaints_nothing() {
 struct Weights;
 
 impl App for Weights {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         row![space(fill(), 10), space(share(2.0), 10), space(30, 10)]
             .gap(10.0)
             .width(fill())
@@ -92,7 +92,7 @@ fn fill_children_split_the_leftover_by_weight() {
 struct FixedWidths;
 
 impl App for FixedWidths {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![
             column![space(fill(), 10)].padding(10).width(120),
             container(space(fill(), 10)).padding(10).width(120),
@@ -147,7 +147,7 @@ struct Shadowed {
 }
 
 impl App for Shadowed {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         // 卡片的影子画到它那一行下面；下面的字变了，重画那块时影子也得画上。
         column![
             row![container(text("卡片"))
@@ -232,7 +232,7 @@ struct Glassy {
 }
 
 impl App for Glassy {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         // 按钮压在玻璃的一角上：按下时只重画按钮那块，玻璃读的那一圈得一起重画。
         crate::layers![
             Element::new(Frosted),
@@ -252,4 +252,109 @@ fn widgets_reading_the_backdrop_get_their_whole_reach_repainted() {
     harness.click(45.0, 45.0);
     harness.settle();
     assert_eq!(harness.runtime.app().presses, 1);
+}
+
+/// 状态栏显示画帧的统计；按任意键开、关一个转圈（一直在画的一阵）。
+#[derive(Default)]
+struct Meter {
+    clicks: u32,
+    spinning: bool,
+    reports: Vec<crate::FrameStats>,
+}
+
+impl App for Meter {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let spinner: Element<Self> = match self.spinning {
+            true => crate::progress_ring(None).into(),
+            false => space(0, 0).into(),
+        };
+        let frames = self.reports.last().map_or(0, |stats| stats.frames);
+        column![
+            button("点我").on_press(|app: &mut Meter| app.clicks += 1),
+            spinner,
+            text(format!("上一阵 {frames} 帧")),
+        ]
+        .gap(8.0)
+        .padding(16)
+        .into()
+    }
+
+    fn shortcut(&mut self, _window: WindowId, _key: &tondo::KeyInput) -> bool {
+        self.spinning = !self.spinning;
+        true
+    }
+
+    fn frame_stats(&mut self, _window: WindowId, stats: crate::FrameStats) -> bool {
+        assert!(stats.slowest > std::time::Duration::ZERO);
+        self.reports.push(stats);
+        true
+    }
+}
+
+fn toggle_spinner(harness: &mut Harness<Meter>) {
+    harness.send(tondo::InputEvent::Key(tondo::KeyInput {
+        key: tondo::Key::Other,
+        text: Some("s".into()),
+        modifiers: tondo::Modifiers::default(),
+    }));
+}
+
+#[test]
+fn frame_stats_are_reported_once_per_burst_and_showing_them_does_not_echo() {
+    let mut harness = Harness::new(Meter::default(), 300, 200);
+    harness.settle();
+    assert_eq!(
+        harness.runtime.app().reports.len(),
+        1,
+        "头一阵画完报一次，显示它的那一帧不报"
+    );
+    assert!(!harness.wants_frame(), "报完闲下来");
+    harness.click(60.0, 30.0);
+    harness.settle();
+    let app = harness.runtime.app();
+    let finished: Vec<_> = app.reports.iter().filter(|stats| !stats.ongoing).collect();
+    assert_eq!(
+        (app.clicks, finished.len()),
+        (1, 2),
+        "点一下（按钮压下弹回那一阵）画完再报一次；画了半秒多的话中途还报过"
+    );
+    let stats = *finished[1];
+    assert!(stats.frames > 1);
+    let rate = stats.average.expect("好几帧就有帧率");
+    assert!((rate - 60.0).abs() < 0.5, "测试里一帧隔 1/60 秒：{rate}");
+}
+
+#[test]
+fn a_long_burst_reports_every_half_second_and_a_hitch_drags_the_one_percent_low() {
+    let mut harness = Harness::new(Meter::default(), 300, 200);
+    harness.settle();
+    toggle_spinner(&mut harness);
+    harness.frames(45);
+    let live = *harness
+        .runtime
+        .app()
+        .reports
+        .last()
+        .expect("转着的时候报过");
+    assert!(live.ongoing, "还在画");
+    let near_sixty = |rate: Option<f64>| (rate.expect("有帧率") - 60.0).abs() < 0.5;
+    assert!(near_sixty(live.rate) && near_sixty(live.average) && near_sixty(live.low));
+    // 卡一下：两帧之间隔了 1/60 秒再加 50 毫秒。
+    harness.now += std::time::Duration::from_millis(50);
+    harness.frames(40);
+    let after = *harness.runtime.app().reports.last().expect("又报过");
+    let low = after.low.expect("有 1% low");
+    assert!((low - 15.0).abs() < 0.5, "最慢的那一下隔 1/15 秒：{low}");
+    assert!(after.average.expect("有平均") < 59.0);
+    toggle_spinner(&mut harness);
+    harness.settle();
+    assert!(
+        !harness
+            .runtime
+            .app()
+            .reports
+            .last()
+            .expect("停下报一次")
+            .ongoing
+    );
 }

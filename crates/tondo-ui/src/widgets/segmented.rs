@@ -2,12 +2,16 @@
 
 use std::rc::Rc;
 
+use tondo::accesskit::{Action, Node, Role, Toggled};
 use tondo::{FontWeight, Painter, PointerButton, Rect, TextLine};
 
 use super::jelly::JellySpan;
 use super::press::Pressable;
 use crate::units::{Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    access_rect, newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed,
+    Status, Widget,
+};
 
 /// 每段字左右各留多少（逻辑像素）。
 const SEGMENT_PADDING: f32 = 16.0;
@@ -83,6 +87,39 @@ impl<S: 'static> Segmented<S> {
 }
 
 impl<S: 'static> Widget<S> for Segmented<S> {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        Some(Node::new(Role::RadioGroup))
+    }
+
+    /// 一段一个单选按钮，各占一样宽。
+    fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
+        let bounds = cx.bounds();
+        let count = self.options.len().max(1) as i32;
+        self.options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| {
+                let mut node = Node::new(Role::RadioButton);
+                node.set_label(option.as_str());
+                node.set_toggled(match index == self.selected {
+                    true => Toggled::True,
+                    false => Toggled::False,
+                });
+                let left = bounds.x + bounds.width * index as i32 / count;
+                let right = bounds.x + bounds.width * (index as i32 + 1) / count;
+                node.set_bounds(access_rect(Rect::new(
+                    left,
+                    bounds.y,
+                    right - left,
+                    bounds.height,
+                )));
+                if self.action.is_some() {
+                    node.add_action(Action::Click);
+                }
+                node
+            })
+            .collect()
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Segmented<S> = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
@@ -209,6 +246,12 @@ impl<S: 'static> Widget<S> for Segmented<S> {
         let Some(action) = self.action.clone() else {
             return Status::Ignored;
         };
+        if let Event::Activate(Pressed::Part(index)) = *event {
+            if index != self.selected && index < self.options.len() {
+                cx.update(|app| action(app, index));
+            }
+            return Status::Handled;
+        }
         match *event {
             Event::PointerPressed {
                 x,

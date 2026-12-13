@@ -3,7 +3,8 @@
 //! - 悬停：整个列表只有一块淡色的，指针换了条目就滑过去；从外面进来在那一格淡入，出去原地淡出。
 //! - 选中：看得见的每一段选中一块（列表里连着、同一组的几行是一段，网格里一格一段）。只选一个时
 //!   换选中整块滑过去；Shift 连选时那一段伸缩；Ctrl 点加上的从原来焦点那块分出来滑过去；去掉的
-//!   淡出。全选、拉框这种一下变一大片的就地出现，不从别处飞过来。滚进来的、滚出去的不算变化。
+//!   淡出。全选、拉框这种一下变一大片的就地淡入，不从别处飞过来。滚进来的、滚出去的不算变化。
+//!   原来那块滚出去了（不在看得见的条目里）或者离得很远，照样滑：从看得见的那几行外面、它在的那一边进来。
 //!
 //! 各块是一个零大小的托底（[`Backdrop`]）的子控件：托底不占地方、指针点不到（点中先看父控件的
 //! 范围），滚动时也不用重画，只有动了的那几块重画。
@@ -12,6 +13,7 @@ use std::ops::Range;
 
 use tondo::{Painter, Rect, Spring, SpringParams};
 
+use super::motion::Rearrangement;
 use super::List;
 use crate::element::{hash_key, Element};
 use crate::selection::Selection;
@@ -65,6 +67,8 @@ struct Block {
     shown: Spring,
     /// 从别的块分出来、还在路上。
     trip: Option<Trip>,
+    /// 排列变了、选中没变：贴着它的条目走（[`List::ride_glows`]），条目到了才停。
+    riding: bool,
 }
 
 impl Block {
@@ -155,6 +159,16 @@ impl Block {
         }
     }
 
+    /// 一列多宽、一行多高从 `from` 换成了 `to`（物理像素，列表↔网格）：现在的位置按新的单位重算，屏幕上
+    /// 还在原地，再从这里走到新的样子。
+    fn rescale(&mut self, from: (f64, f64), to: (f64, f64)) {
+        let (top, bottom) = self.rows.edges();
+        let (left, right) = self.columns.edges();
+        let (across, down) = (from.0 / to.0, from.1 / to.1);
+        self.rows.jump_to(top * down, bottom * down);
+        self.columns.jump_to(left * across, right * across);
+    }
+
     fn is_settled(&self) -> bool {
         self.rows.is_settled()
             && self.columns.is_settled()
@@ -174,10 +188,12 @@ pub(super) struct Glows {
     next_key: u64,
     /// 选中变了还没对上；Ctrl 点加上一个时，从哪个条目那块分出来。
     changed: Option<Option<usize>>,
-    /// 离得远直接跳过去（跳到很远处的焦点）。
-    teleport: bool,
+    /// 原来的选中是整整一段、现在一个都不选了：换选中时块从它那里滑过来（它滚出去了也知道从哪边来）。
+    moved_from: Option<Range<usize>>,
     /// 上次排版摆的样子：动画走到新的样子才重排。
     placed: Vec<(u64, Rect, u8, bool)>,
+    /// 各块的位置是按多宽一列、多高一行记的（物理像素）。
+    unit: Option<(f64, f64)>,
 }
 
 impl Glows {
@@ -192,25 +208,37 @@ impl Glows {
                 columns: JellySpan::new(0.0, 1.0),
                 shown: Spring::new(0.0, SpringParams::FADE),
                 trip: None,
+                riding: false,
             },
             hovered: None,
             next_key: 1,
             changed: None,
-            teleport: false,
+            moved_from: None,
             placed: Vec::new(),
+            unit: None,
         }
     }
 
     /// 选中从 `old` 换成 `new`：下次排版时对上各块。只多了一个、焦点在它上面的（Ctrl 点加上）
     /// 从原来焦点那块分出来。
-    pub(super) fn selection_changed(&mut self, old: &Selection, new: &Selection, teleport: bool) {
+    pub(super) fn selection_changed(&mut self, old: &Selection, new: &Selection) {
         let added_one = new.len() == old.len() + 1
             && new
                 .cursor()
                 .is_some_and(|cursor| !old.contains(cursor) && new.contains(cursor));
         let source = old.cursor().filter(|_| added_one);
         self.changed = Some(source);
-        self.teleport |= teleport;
+        self.moved_from = match old.ranges() {
+            [range]
+                if new
+                    .ranges()
+                    .iter()
+                    .all(|kept| kept.end <= range.start || kept.start >= range.end) =>
+            {
+                Some(range.clone())
+            }
+            _ => None,
+        };
     }
 
     pub(super) fn step(&mut self, seconds: f64) {
@@ -266,6 +294,59 @@ impl<S: 'static> List<S> {
         ((top / row, last / row + 1.0), (column, column + 1.0))
     }
 
+    /// `items` 这一段画出来是不是一块（列表里同一组的几行，网格里一格）。
+    fn one_run(&self, items: &Range<usize>) -> bool {
+        match self.cell_width {
+            Some(_) => items.len() == 1,
+            None => items.end <= self.count && self.lines.same_group(items.start, items.end - 1),
+        }
+    }
+
+    /// 不在看得见的条目里的 `items` 那一块从哪滑进来：它真在的地方远的话一路滑过来拖着很长一条，所以从
+    /// 看得见的那几行外面紧挨着、它在的那一边进来。
+    fn entering_place(&self, items: &Range<usize>) -> ((f64, f64), (f64, f64)) {
+        let ((top, bottom), columns) = self.glow_target(items);
+        let first = self
+            .glow_target(&(self.items.start..self.items.start + 1))
+            .0
+             .0;
+        let last = self.glow_target(&(self.items.end - 1..self.items.end)).0 .1;
+        let height = bottom - top;
+        let top = top.clamp(first - height, last);
+        ((top, top + height), columns)
+    }
+
+    /// 要滑的块离看得见的那几行很远（按键跳了好几屏，或者滚出去了）：先挪到它那一边外面紧挨着，再滑。
+    fn brought_near(&self, mut block: Block) -> Block {
+        let (top, bottom) = block.rows.edges();
+        let first = self
+            .glow_target(&(self.items.start..self.items.start + 1))
+            .0
+             .0;
+        let last = self.glow_target(&(self.items.end - 1..self.items.end)).0 .1;
+        if bottom <= first || top >= last {
+            let height = bottom - top;
+            let top = top.clamp(first - height, last);
+            block.rows.jump_to(top, top + height);
+        }
+        block
+    }
+
+    fn entering_block(&mut self, items: Range<usize>) -> Block {
+        let ((top, bottom), (left, right)) = self.entering_place(&items);
+        let key = self.glows.next_key;
+        self.glows.next_key += 1;
+        Block {
+            key,
+            items,
+            rows: JellySpan::new(top, bottom),
+            columns: JellySpan::new(left, right),
+            shown: Spring::new(1.0, SpringParams::FADE),
+            trip: None,
+            riding: false,
+        }
+    }
+
     /// 看得见的选中分成的各段：列表里连着、同一组的几行一段，网格里一格一段。
     fn selected_runs(&self) -> Vec<Range<usize>> {
         let visible = &self.items;
@@ -290,9 +371,21 @@ impl<S: 'static> List<S> {
     /// 现在也只多出一段的整块滑过去，Ctrl 点加上的从焦点那块分出来，其余的就地出现；没对上的旧块
     /// 选中变了就淡出，滚出去的直接丢。选中没变时（滚动、重排）要去的地方没变就不动它，正在滑的
     /// 接着滑；变了（列数、分组变了）直接放过去。
-    pub(super) fn sync_glows(&mut self) {
+    pub(super) fn sync_glows(&mut self, rearrangement: Rearrangement) {
+        let unit = self.glow_unit();
+        let usable = unit.0 > 0.0 && unit.1 > 0.0;
+        if let Some(was) = self.glows.unit.filter(|was| usable && *was != unit) {
+            let glows = &mut self.glows;
+            for block in glows.blocks.iter_mut().chain(&mut glows.leaving) {
+                block.rescale(was, unit);
+            }
+            glows.hover.rescale(was, unit);
+        }
+        if usable {
+            self.glows.unit = Some(unit);
+        }
         let changed = self.glows.changed.take();
-        let teleport = std::mem::take(&mut self.glows.teleport);
+        let moved_from = self.glows.moved_from.take();
         let runs = self.selected_runs();
         let mut old = std::mem::take(&mut self.glows.blocks);
         let mut blocks = Vec::with_capacity(runs.len());
@@ -306,27 +399,51 @@ impl<S: 'static> List<S> {
                 None => fresh.push(run),
             }
         }
-        if changed.is_some() && old.len() == 1 && fresh.len() == 1 {
-            let block = old.pop().expect("刚看过有一块");
-            blocks.push((block, fresh.pop().expect("刚看过有一段")));
+        if changed.is_some() && fresh.len() == 1 {
+            // 原来那块看得见就是它；滚出去了从看得见的那几行外面进来。
+            let moving = match old.len() {
+                1 => old.pop().map(|block| self.brought_near(block)),
+                0 => moved_from
+                    .filter(|range| self.one_run(range))
+                    .map(|range| self.entering_block(range)),
+                _ => None,
+            };
+            if let Some(block) = moving {
+                blocks.push((block, fresh.pop().expect("刚看过有一段")));
+            }
         }
         let source = changed
             .flatten()
-            .and_then(|source| {
-                blocks
+            .filter(|source| *source < self.count)
+            .map(|source| {
+                match blocks
                     .iter()
                     .find(|(block, _)| block.items.contains(&source))
-            })
-            .map(|(block, _)| (block.key, block.rows.edges(), block.columns.edges()));
+                {
+                    Some((block, _)) => {
+                        (Some(block.key), block.rows.edges(), block.columns.edges())
+                    }
+                    None => {
+                        let (rows, columns) = self.entering_place(&(source..source + 1));
+                        (None, rows, columns)
+                    }
+                }
+            });
         let unit = self.glow_unit();
         let mut synced: Vec<Block> = blocks
             .into_iter()
             .map(|(mut block, run)| {
                 let ((top, bottom), (left, right)) = self.glow_target(&run);
-                if block.aimed() != ((top, bottom), (left, right)) {
+                // 选中没变、换了排列：条目一路滑（见 [`super::motion`]），底色贴着它们走。
+                if changed.is_none() && rearrangement != Rearrangement::Unchanged {
+                    block.trip = None;
+                    block.riding = true;
+                }
+                if !block.riding && block.aimed() != ((top, bottom), (left, right)) {
                     block.trip = None;
                     block.rows.set_own_length((bottom - top).max(1.0));
-                    if teleport || changed.is_none() {
+                    // 选中没变（滚动、改宽度）：直接在那；选中变了的滑过去。
+                    if changed.is_none() {
                         block.rows.jump_to(top, bottom);
                         block.columns.jump_to(left, right);
                     } else {
@@ -347,12 +464,17 @@ impl<S: 'static> List<S> {
                 items: run.clone(),
                 rows: JellySpan::new(top, bottom),
                 columns: JellySpan::new(left, right),
-                shown: Spring::new(1.0, SpringParams::FADE),
+                // 选中变了才出现的（全选、拉框）淡入；滚进来的本来就在。
+                shown: Spring::new(f64::from(u8::from(changed.is_none())), SpringParams::FADE),
                 trip: None,
+                riding: false,
             };
+            block.shown.set_target(1.0);
             block.rows.set_own_length((bottom - top).max(1.0));
             // Ctrl 点加上的那一格：从原来那块那里拽出来、掐断、飞过去、撑开（见 [`Trip`]）。
-            if let (Some((origin, rows, columns)), false) = (source, teleport) {
+            if let Some((origin, rows, columns)) = source {
+                // 从原来那块分出来的一出来就看得见。
+                block.shown.jump_to(1.0);
                 let (across, down) = (left - columns.0, top - rows.0);
                 let vertical = down.abs() * unit.1 >= across.abs() * unit.0;
                 let forward = if vertical { down > 0.0 } else { across > 0.0 };
@@ -381,7 +503,9 @@ impl<S: 'static> List<S> {
                     stage: Stage::Pull,
                     girth,
                 });
-                if let Some(origin) = synced.iter_mut().find(|block| block.key == origin) {
+                if let Some(origin) =
+                    origin.and_then(|key| synced.iter_mut().find(|block| block.key == key))
+                {
                     match vertical {
                         true => origin.rows.tug(forward, TUG),
                         false => origin.columns.tug(forward, TUG),
@@ -390,7 +514,7 @@ impl<S: 'static> List<S> {
             }
             synced.push(block);
         }
-        if changed.is_some() && !teleport {
+        if changed.is_some() {
             for mut block in old {
                 block.shown.retune(SpringParams::FADE_OUT);
                 block.shown.set_target(0.0);
@@ -451,6 +575,38 @@ impl<S: 'static> List<S> {
         let node = cx.update_child(backdrop, self.glows.backdrop());
         cx.measure(node, Constraints::tight(0.0, 0.0));
         cx.place(node, origin.0 as f32, origin.1 as f32);
+    }
+
+    /// 贴着条目走的底色（[`Block::riding`]）：画在它那几个条目这一帧画的地方，浓淡也跟着；条目都到了就停在
+    /// 该在的地方。要在摆完条目以后调用。
+    pub(super) fn ride_glows(&mut self) {
+        let unit = self.glow_unit();
+        for index in 0..self.glows.blocks.len() {
+            if !self.glows.blocks[index].riding {
+                continue;
+            }
+            let items = self.glows.blocks[index].items.clone();
+            let over = self.motion.drawn_over(&items);
+            let ((top, bottom), (left, right)) = self.glow_target(&items);
+            let block = &mut self.glows.blocks[index];
+            match over {
+                Some((rect, shown, true)) => {
+                    let rows = |value: i32| f64::from(value) / unit.1;
+                    let columns = |value: i32| f64::from(value) / unit.0;
+                    block.rows.jump_to(rows(rect.y), rows(rect.bottom()));
+                    block
+                        .columns
+                        .jump_to(columns(rect.x), columns(rect.right()));
+                    block.shown.jump_to(f64::from(shown));
+                }
+                _ => {
+                    block.riding = false;
+                    block.rows.jump_to(top, bottom);
+                    block.columns.jump_to(left, right);
+                    block.shown.set_target(1.0);
+                }
+            }
+        }
     }
 
     /// 一列多宽、一行多高（物理像素）：底色的位置按它们换算。

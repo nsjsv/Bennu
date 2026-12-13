@@ -1,5 +1,7 @@
 //! 线条和圆：线条图标、对勾、滑块的圆钮。都按像素中心到形状的距离算覆盖率。
 
+use crate::raster::Raster;
+use crate::scene::Command;
 use crate::{Color, Painter, Rect};
 
 impl Painter<'_> {
@@ -9,34 +11,14 @@ impl Painter<'_> {
         if points.len() < 2 || width <= 0.0 || color.a <= 0.0 {
             return;
         }
-        let half = width / 2.0;
-        let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for &(x, y) in points {
-            left = left.min(x);
-            top = top.min(y);
-            right = right.max(x);
-            bottom = bottom.max(y);
-        }
-        let bounds = Rect::from_edges(
-            (left - half - 1.0).floor() as i32,
-            (top - half - 1.0).floor() as i32,
-            (right + half + 1.0).ceil() as i32,
-            (bottom + half + 1.0).ceil() as i32,
+        self.record(
+            polyline_bounds(points, width),
+            Command::Polyline {
+                points: points.into(),
+                width,
+                color,
+            },
         );
-        let area = bounds.intersect(self.clip());
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let point = (x as f32 + 0.5, y as f32 + 0.5);
-                let distance = points
-                    .windows(2)
-                    .map(|segment| distance_to_segment(point, segment[0], segment[1]))
-                    .fold(f32::MAX, f32::min);
-                let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
-                if coverage > 0.0 {
-                    self.blend_pixel(x, y, color.premultiplied(coverage));
-                }
-            }
-        }
     }
 
     pub fn fill_circle(&mut self, center: (f32, f32), radius: f32, color: Color) {
@@ -63,34 +45,81 @@ impl Painter<'_> {
         (start, sweep): (f32, f32),
         color: Color,
     ) {
-        use std::f32::consts::TAU;
-        if sweep >= TAU {
+        if sweep >= std::f32::consts::TAU {
             return self.stroke_circle(center, radius, width, color);
         }
         if sweep <= 0.0 || width <= 0.0 || color.a <= 0.0 {
             return;
         }
+        self.record(
+            circle_bounds(center, radius + width / 2.0),
+            Command::Arc {
+                center,
+                radius,
+                width,
+                angles: (start, sweep),
+                color,
+            },
+        );
+    }
+
+    fn circle(&mut self, center: (f32, f32), outer: f32, inner: Option<f32>, color: Color) {
+        if outer <= 0.0 || color.a <= 0.0 {
+            return;
+        }
+        self.record(
+            circle_bounds(center, outer),
+            Command::Circle {
+                center,
+                outer,
+                inner,
+                color,
+            },
+        );
+    }
+}
+
+impl Raster<'_> {
+    pub(crate) fn draw_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
         let half = width / 2.0;
-        let outer = radius + half;
+        let area = polyline_bounds(points, width).intersect(self.clip);
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let point = (x as f32 + 0.5, y as f32 + 0.5);
+                let distance = points
+                    .windows(2)
+                    .map(|segment| distance_to_segment(point, segment[0], segment[1]))
+                    .fold(f32::MAX, f32::min);
+                let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
+                if coverage > 0.0 {
+                    self.blend_pixel(x, y, color.premultiplied(coverage));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn stroke_arc(
+        &mut self,
+        center: (f32, f32),
+        radius: f32,
+        width: f32,
+        (start, sweep): (f32, f32),
+        color: Color,
+    ) {
+        use std::f32::consts::TAU;
+        let half = width / 2.0;
         let ends = [start, start + sweep].map(|angle| {
             (
                 center.0 + radius * angle.cos(),
                 center.1 + radius * angle.sin(),
             )
         });
-        let bounds = Rect::from_edges(
-            (center.0 - outer - 1.0).floor() as i32,
-            (center.1 - outer - 1.0).floor() as i32,
-            (center.0 + outer + 1.0).ceil() as i32,
-            (center.1 + outer + 1.0).ceil() as i32,
-        );
-        let area = bounds.intersect(self.clip());
+        let area = circle_bounds(center, radius + half).intersect(self.clip);
         for y in area.y..area.bottom() {
             for x in area.x..area.right() {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let (dx, dy) = (px - center.0, py - center.1);
                 let along = (dy.atan2(dx) - start).rem_euclid(TAU);
-                // 落在弧的角度里的离圆多远；外面的离最近的那一头多远（两头的圆帽）。
                 let distance = if along <= sweep {
                     ((dx * dx + dy * dy).sqrt() - radius).abs()
                 } else {
@@ -106,17 +135,15 @@ impl Painter<'_> {
         }
     }
 
-    fn circle(&mut self, center: (f32, f32), outer: f32, inner: Option<f32>, color: Color) {
-        if outer <= 0.0 || color.a <= 0.0 {
-            return;
-        }
-        let bounds = Rect::from_edges(
-            (center.0 - outer - 1.0).floor() as i32,
-            (center.1 - outer - 1.0).floor() as i32,
-            (center.0 + outer + 1.0).ceil() as i32,
-            (center.1 + outer + 1.0).ceil() as i32,
-        );
-        let area = bounds.intersect(self.clip());
+    /// 半径 `outer` 的圆盘，有 `inner` 时挖掉里面那么大的一块（圆环）。
+    pub(crate) fn circle(
+        &mut self,
+        center: (f32, f32),
+        outer: f32,
+        inner: Option<f32>,
+        color: Color,
+    ) {
+        let area = circle_bounds(center, outer).intersect(self.clip);
         for y in area.y..area.bottom() {
             for x in area.x..area.right() {
                 let dx = x as f32 + 0.5 - center.0;
@@ -132,6 +159,34 @@ impl Painter<'_> {
             }
         }
     }
+}
+
+/// 折线（`width` 宽、两头圆）会碰到的整像素范围。
+fn polyline_bounds(points: &[(f32, f32)], width: f32) -> Rect {
+    let half = width / 2.0;
+    let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x);
+        bottom = bottom.max(y);
+    }
+    Rect::from_edges(
+        (left - half - 1.0).floor() as i32,
+        (top - half - 1.0).floor() as i32,
+        (right + half + 1.0).ceil() as i32,
+        (bottom + half + 1.0).ceil() as i32,
+    )
+}
+
+/// 半径 `outer` 的圆会碰到的整像素范围。
+fn circle_bounds(center: (f32, f32), outer: f32) -> Rect {
+    Rect::from_edges(
+        (center.0 - outer - 1.0).floor() as i32,
+        (center.1 - outer - 1.0).floor() as i32,
+        (center.0 + outer + 1.0).ceil() as i32,
+        (center.1 + outer + 1.0).ceil() as i32,
+    )
 }
 
 fn distance_to_segment(point: (f32, f32), start: (f32, f32), end: (f32, f32)) -> f32 {

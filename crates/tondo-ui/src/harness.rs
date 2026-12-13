@@ -2,44 +2,115 @@
 //! 1. 一帧里变了的像素全都落在报给合成器的区域里；
 //! 2. 按区域画出来的画面，和此刻整窗从头画的一模一样。
 //!
-//! 弹出面还要排成一串（见 [`check_stacking`]）。
+//! 弹出面还要排成一串（见 [`check_stacking`]）。几个窗口时像平台那样照 [`Application::windows`]
+//! 建、收各窗口的画布，每帧每个窗口都画、都核对；输入交给 [`Harness::target`] 那个窗口。
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use tondo::{
     Application, Axis, Canvas, Damage, FrameContext, InputEvent, PointerButton, Rect, ScrollDelta,
-    Size, WindowRequests,
+    Size, WindowId, WindowRequests, MAIN_WINDOW,
 };
 
 use super::Runtime;
+use crate::tree::Tree;
 use crate::App;
 
 const SETTLE_FRAMES: usize = 240;
 
 pub(super) struct Harness<A: App> {
     pub(super) runtime: Runtime<A>,
+    /// 开着的窗口各自的画布。
+    surfaces: Vec<WindowSurface>,
+    /// 输入交给哪个窗口（指针、键盘在哪个窗口上）。
+    pub(super) target: WindowId,
+    pub(super) now: Instant,
+    frames: usize,
+}
+
+struct WindowSurface {
+    id: WindowId,
     canvas: Canvas,
     /// 每块弹出面自己的画布。
     popups: HashMap<u64, Canvas>,
     /// 指针在哪个面上：`None` 是窗口。
     pointer_surface: Option<u64>,
-    pub(super) now: Instant,
-    frames: usize,
 }
 
 impl<A: App> Harness<A> {
+    /// 一开始就开着的窗口都是 `width × height`，后来开的按应用说的大小。
     pub(super) fn new(app: A, width: u32, height: u32) -> Self {
-        let mut runtime = Runtime::new(app);
-        runtime.configure(Size { width, height }, 1.0);
-        Self {
-            runtime,
+        let mut harness = Self {
+            runtime: Runtime::new(app),
+            surfaces: Vec::new(),
+            target: MAIN_WINDOW,
+            now: Instant::now(),
+            frames: 0,
+        };
+        for window in harness.runtime.windows() {
+            harness.open(window.id, width, height);
+        }
+        harness
+    }
+
+    fn open(&mut self, id: WindowId, width: u32, height: u32) {
+        self.runtime.configure(id, Size { width, height }, 1.0);
+        self.surfaces.push(WindowSurface {
+            id,
             canvas: Canvas::new(width, height),
             popups: HashMap::new(),
             pointer_surface: None,
-            now: Instant::now(),
-            frames: 0,
+        });
+    }
+
+    /// 像平台那样照应用报的窗口建、收画布。
+    fn sync_windows(&mut self) {
+        let windows = self.runtime.windows();
+        self.surfaces
+            .retain(|surface| windows.iter().any(|window| window.id == surface.id));
+        for window in windows {
+            if !self.surfaces.iter().any(|surface| surface.id == window.id) {
+                self.open(window.id, window.size.0, window.size.1);
+            }
         }
+    }
+
+    /// 开着的窗口，按开的先后。
+    pub(super) fn windows(&self) -> Vec<WindowId> {
+        self.surfaces.iter().map(|surface| surface.id).collect()
+    }
+
+    fn surface(&self) -> &WindowSurface {
+        self.surfaces
+            .iter()
+            .find(|surface| surface.id == self.target)
+            .expect("输入交给的窗口开着")
+    }
+
+    fn surface_mut(&mut self) -> &mut WindowSurface {
+        let target = self.target;
+        self.surfaces
+            .iter_mut()
+            .find(|surface| surface.id == target)
+            .expect("输入交给的窗口开着")
+    }
+
+    /// 输入交给的那个窗口的控件树。
+    pub(super) fn tree(&self) -> &Tree<A> {
+        &self.runtime.pane(self.target).tree
+    }
+
+    /// 在框架外面改了应用状态（像后台线程交回来那样）：之后要重新描述。
+    pub(super) fn change(&mut self, change: impl FnOnce(&mut A)) {
+        change(&mut self.runtime.common.app);
+        self.runtime.common.view_stale = true;
+    }
+
+    /// 像平台被别的线程叫醒那样，让应用把交回来的改动做完。
+    pub(super) fn woken(&mut self) {
+        self.runtime.woken();
+        self.sync_windows();
     }
 
     pub(super) fn send(&mut self, event: InputEvent) {
@@ -50,15 +121,16 @@ impl<A: App> Harness<A> {
     pub(super) fn request(&mut self, event: InputEvent) -> WindowRequests {
         self.runtime.test_clock = Some(self.now);
         let mut requests = WindowRequests::default();
-        self.runtime.input(event, &mut requests);
+        self.runtime.input(self.target, event, &mut requests);
+        self.sync_windows();
         requests
     }
 
     /// 指针移到 `surface` 面（`None` 是窗口）上的 `(x, y)`。像合成器那样：换了面先报离开原来的，
     /// 再报进了哪个面。
     pub(super) fn point_at(&mut self, surface: Option<u64>, x: f64, y: f64) {
-        if surface != self.pointer_surface {
-            self.pointer_surface = surface;
+        if surface != self.surface().pointer_surface {
+            self.surface_mut().pointer_surface = surface;
             self.send(InputEvent::PointerLeft);
             self.send(InputEvent::PointerSurface(surface));
         }
@@ -79,56 +151,82 @@ impl<A: App> Harness<A> {
         });
     }
 
+    /// 有窗口要画就画，直到都不要了。
     pub(super) fn settle(&mut self) {
         for _ in 0..SETTLE_FRAMES {
-            if !self.runtime.wants_frame() {
+            if !self.wants_frame() {
                 return;
             }
             self.frame();
         }
         let runtime = &self.runtime;
+        let pane = runtime.pane(self.target);
         panic!(
             "{SETTLE_FRAMES} 帧以后还在要帧：描述过期 {}，整窗重画 {}，要重排 {}，有变化 {}，在动 {}",
-            runtime.view_stale,
-            runtime.full_repaint,
-            runtime.tree.needs_layout(),
-            runtime.tree.has_damage(),
-            runtime.tree.is_animating()
+            runtime.common.view_stale,
+            pane.full_repaint,
+            pane.tree.needs_layout(),
+            pane.tree.has_damage(),
+            pane.tree.is_animating()
         );
     }
 
-    /// 画一帧：窗口，再画每块弹出面（像平台那样：新的、换了大小的弹出面给一块新画布）。窗口和
-    /// 每块弹出面都核对两条不变量。返回窗口报的变化区域。
+    /// 有哪个窗口还要画。
+    pub(super) fn wants_frame(&self) -> bool {
+        self.surfaces
+            .iter()
+            .any(|surface| self.runtime.wants_frame(surface.id))
+    }
+
+    /// 画一帧：每个窗口，再画它的每块弹出面（像平台那样：新的、换了大小的弹出面给一块新画布）。
+    /// 窗口和每块弹出面都核对两条不变量。返回输入交给的那个窗口报的变化区域。
     pub(super) fn frame(&mut self) -> Damage {
-        let before = self.canvas.pixels().to_vec();
-        let mut damage = Damage::default();
         let frame = FrameContext {
             now: self.now,
             previous_frame: Duration::ZERO,
         };
-        self.runtime.paint(frame, &mut self.canvas, &mut damage);
         self.now += Duration::from_micros(16_667);
         self.frames += 1;
-        let mut reference = Canvas::new(self.canvas.width(), self.canvas.height());
-        self.runtime.paint_all(&mut reference);
+        let mut target_damage = Damage::default();
+        let mut surfaces = std::mem::take(&mut self.surfaces);
+        for surface in &mut surfaces {
+            let damage = self.paint_window(surface, frame);
+            if surface.id == self.target {
+                target_damage = damage;
+            }
+        }
+        self.surfaces = surfaces;
+        self.sync_windows();
+        target_damage
+    }
+
+    fn paint_window(&mut self, surface: &mut WindowSurface, frame: FrameContext) -> Damage {
+        let window = surface.id;
+        let before = surface.canvas.pixels().to_vec();
+        let mut damage = Damage::default();
+        self.runtime
+            .paint(window, frame, &mut surface.canvas, &mut damage);
+        let mut reference = Canvas::new(surface.canvas.width(), surface.canvas.height());
+        self.runtime.paint_all(window, &mut reference);
         check(
             self.frames,
             "窗口",
             &before,
-            &self.canvas,
+            &surface.canvas,
             &damage,
             &reference,
         );
-        let popups = self.runtime.popups();
+        let popups = self.runtime.popups(window);
         check_stacking(self.frames, &popups);
-        self.popups
+        surface
+            .popups
             .retain(|id, _| popups.iter().any(|popup| popup.id == *id));
         for popup in popups {
-            if !self.popups.contains_key(&popup.id) {
-                self.place(&popup);
+            if !surface.popups.contains_key(&popup.id) {
+                self.place(window, &popup);
             }
             let size = popup.size;
-            let canvas = self
+            let canvas = surface
                 .popups
                 .entry(popup.id)
                 .or_insert_with(|| Canvas::new(size.width, size.height));
@@ -138,9 +236,10 @@ impl<A: App> Harness<A> {
             let before = canvas.pixels().to_vec();
             let mut popup_damage = Damage::default();
             self.runtime
-                .paint_popup(popup.id, canvas, &mut popup_damage);
+                .paint_popup(window, popup.id, canvas, &mut popup_damage);
             let mut reference = Canvas::new(size.width, size.height);
-            self.runtime.paint_all_popup(popup.id, &mut reference);
+            self.runtime
+                .paint_all_popup(window, popup.id, &mut reference);
             check(
                 self.frames,
                 "弹出面",
@@ -154,22 +253,26 @@ impl<A: App> Harness<A> {
     }
 
     /// 像四周都放得下的合成器那样摆新的弹出面：往下弹的贴着锚点底边，往旁边弹的贴着锚点右边。
-    fn place(&mut self, popup: &tondo::Popup) {
+    fn place(&mut self, window: WindowId, popup: &tondo::Popup) {
         let anchor = popup.anchor;
         let (x, y) = match popup.side {
             tondo::PopupSide::Below => (anchor.x, anchor.bottom()),
             tondo::PopupSide::Beside => (anchor.right(), anchor.y),
         };
-        self.send(InputEvent::PopupPlaced {
-            id: popup.id,
-            x: x + popup.offset.0,
-            y: y + popup.offset.1,
-        });
+        self.runtime.input(
+            window,
+            InputEvent::PopupPlaced {
+                id: popup.id,
+                x: x + popup.offset.0,
+                y: y + popup.offset.1,
+            },
+            &mut WindowRequests::default(),
+        );
     }
 
     /// 弹出面上的一个像素。
     pub(super) fn popup_pixel(&self, id: u64, x: i32, y: i32) -> [u8; 4] {
-        let canvas = &self.popups[&id];
+        let canvas = &self.surface().popups[&id];
         let index = (y as usize * canvas.width() as usize + x as usize) * 4;
         canvas.pixels()[index..index + 4]
             .try_into()
@@ -178,8 +281,9 @@ impl<A: App> Harness<A> {
 
     /// 窗口里某一点下面最深的那个节点的范围。
     pub(super) fn bounds_at(&self, x: f64, y: f64) -> Rect {
-        let path = self.runtime.tree.hit(crate::tree::Surface::Window, x, y);
-        self.runtime.tree.bounds(*path.last().expect("点在窗口里"))
+        let tree = self.tree();
+        let path = tree.hit(crate::tree::Surface::Window, x, y);
+        tree.bounds(*path.last().expect("点在窗口里"))
     }
 }
 
@@ -192,14 +296,19 @@ impl<A: App> Harness<A> {
 
     /// 像平台那样等到应用要的时间再画一帧（中间不画）。
     pub(super) fn wait_for_wakeup(&mut self) {
-        let at = self.runtime.next_wakeup().expect("有定时");
+        let at = self
+            .surfaces
+            .iter()
+            .filter_map(|surface| self.runtime.next_wakeup(surface.id))
+            .min()
+            .expect("有定时");
         self.now = self.now.max(at);
         self.frame();
     }
 
     /// 窗口改了大小：画布跟着换（之后第一帧整窗重画）。
     pub(super) fn resize(&mut self, width: u32, height: u32) {
-        self.canvas = Canvas::new(width, height);
+        self.surface_mut().canvas = Canvas::new(width, height);
     }
 
     pub(super) fn wheel(&mut self, x: f64, y: f64, steps: f64) {
@@ -213,15 +322,16 @@ impl<A: App> Harness<A> {
 
     /// 画布上某个像素（预乘的 RGBA）。
     pub(super) fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
-        let index = (y as usize * self.canvas.width() as usize + x as usize) * 4;
-        self.canvas.pixels()[index..index + 4]
+        let canvas = &self.surface().canvas;
+        let index = (y as usize * canvas.width() as usize + x as usize) * 4;
+        canvas.pixels()[index..index + 4]
             .try_into()
             .expect("四个字节")
     }
 
     /// 上一帧真正重画了的区域（不含挪像素的那块）。
     pub(super) fn repainted(&self) -> &Damage {
-        &self.runtime.repainted
+        &self.runtime.pane(self.target).repainted
     }
 }
 

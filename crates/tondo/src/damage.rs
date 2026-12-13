@@ -4,8 +4,9 @@ use crate::Rect;
 /// 开销；少了则相距很远的两小块被并成一个大框（比如列表顶部和状态栏同时变）。
 const MAX_RECTS: usize = 8;
 
-/// 一帧里变了的区域。超过上限时把「并起来多出的面积最少」的两块并掉，而不是直接并成一个
-/// 外框：滚动时露出的一条和远处一两行的变化并成外框，等于整块重画。
+/// 一帧里变了的区域：互不重叠的几个矩形（每块逐个重画，重叠的地方会画两遍；整窗挪动的条目
+/// 新旧位置一叠，叠出来的面积能比整个窗口还大）。超过上限时把「并起来多出的面积最少」的两块
+/// 并掉，而不是直接并成一个外框：滚动时露出的一条和远处一两行的变化并成外框，等于整块重画。
 #[derive(Clone, Debug, Default)]
 pub struct Damage {
     rects: Vec<Rect>,
@@ -13,18 +14,30 @@ pub struct Damage {
 
 impl Damage {
     pub fn add(&mut self, rect: Rect) {
-        if rect.is_empty()
-            || self
-                .rects
-                .iter()
-                .any(|existing| existing.contains_rect(rect))
-        {
+        if rect.is_empty() {
             return;
         }
         self.rects.retain(|existing| !rect.contains_rect(*existing));
-        self.rects.push(rect);
+        self.add_uncovered(rect, 0);
         while self.rects.len() > MAX_RECTS {
             self.merge_cheapest_pair();
+        }
+    }
+
+    /// 记下 `rect` 里 `rects[from..]` 都没盖住的那几块。同一次减出来的几块互不重叠，后记的
+    /// 那块再拿它们比一遍也不会少什么。
+    fn add_uncovered(&mut self, rect: Rect, from: usize) {
+        let overlapping = self.rects[from..]
+            .iter()
+            .position(|existing| existing.intersects(rect));
+        match overlapping {
+            None => self.rects.push(rect),
+            Some(offset) => {
+                let existing = self.rects[from + offset];
+                for piece in rect.minus(existing) {
+                    self.add_uncovered(piece, from + offset + 1);
+                }
+            }
         }
     }
 
@@ -88,9 +101,12 @@ impl Damage {
             }
         }
         let second = self.rects.swap_remove(best.1);
-        let merged = self.rects[best.0].union(second);
-        self.rects.swap_remove(best.0);
-        self.add(merged);
+        let mut merged = self.rects.swap_remove(best.0).union(second);
+        // 外框会碰到别的块：一起并进来，并完的各块照样互不重叠，块数一定变少。
+        while let Some(index) = self.rects.iter().position(|rect| rect.intersects(merged)) {
+            merged = merged.union(self.rects.swap_remove(index));
+        }
+        self.rects.push(merged);
     }
 }
 
@@ -129,6 +145,39 @@ mod tests {
         untouched.add(Rect::new(0, 0, 10, 10));
         untouched.absorb(glass, backdrop);
         assert_eq!(untouched.rects(), &[Rect::new(0, 0, 10, 10)]);
+    }
+
+    #[test]
+    fn no_pixel_is_repainted_twice_and_none_is_missed() {
+        // 挪动的条目新旧位置交叠着记进来，超过上限时还要并。
+        let mut seed = 7_u32;
+        let mut next = |limit: i32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as i32 % limit
+        };
+        let mut damage = Damage::default();
+        let mut added = Vec::new();
+        for _ in 0..40 {
+            let rect = Rect::new(next(90), next(90), next(40) + 1, next(40) + 1);
+            damage.add(rect);
+            added.push(rect);
+            for (index, first) in damage.rects().iter().enumerate() {
+                for second in &damage.rects()[index + 1..] {
+                    assert!(!first.intersects(*second), "{first:?} 和 {second:?} 重叠");
+                }
+            }
+            for rect in &added {
+                for (x, y) in (rect.x..rect.right())
+                    .flat_map(|x| (rect.y..rect.bottom()).map(move |y| (x, y)))
+                {
+                    let pixel = Rect::new(x, y, 1, 1);
+                    assert!(
+                        damage.rects().iter().any(|part| part.contains_rect(pixel)),
+                        "({x}, {y}) 漏了"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -7,17 +7,18 @@ use smithay_client_toolkit::seat::pointer::{
     BTN_MIDDLE, BTN_RIGHT,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
-use tondo::{Axis, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta};
+use tondo::{Axis, InputEvent, Modifiers, PointerButton, ScrollDelta, WindowId};
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_pointer::{AxisSource, WlPointer};
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle};
 
-use crate::decoration::Zone;
-use crate::window::WindowState;
+use super::decoration::Zone;
+use super::window::Client;
+use crate::keys::key_input;
 
-impl SeatHandler for WindowState {
+impl SeatHandler for Client {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seats
     }
@@ -43,23 +44,21 @@ impl SeatHandler for WindowState {
                 &seat,
                 None,
                 self.loop_handle.clone(),
-                Box::new(|state: &mut WindowState, _: &WlKeyboard, event: KeyEvent| {
-                    state.key_pressed(event);
+                Box::new(|client: &mut Client, _: &WlKeyboard, event: KeyEvent| {
+                    client.key_pressed(event);
                 }),
             );
             self.keyboard = keyboard.ok();
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             let cursor_surface = self.compositor.create_surface(queue);
-            let pointer = self
-                .seats
-                .get_pointer_with_theme::<WindowState, SurfaceData>(
-                    queue,
-                    &seat,
-                    self.shm.wl_shm(),
-                    cursor_surface,
-                    ThemeSpec::default(),
-                );
+            let pointer = self.seats.get_pointer_with_theme::<Client, SurfaceData>(
+                queue,
+                &seat,
+                self.shm.wl_shm(),
+                cursor_surface,
+                ThemeSpec::default(),
+            );
             self.pointer = pointer.ok();
         }
     }
@@ -86,7 +85,9 @@ impl SeatHandler for WindowState {
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
 }
 
-impl KeyboardHandler for WindowState {
+impl KeyboardHandler for Client {
+    /// 键盘到了某个窗口或它的弹出面上（菜单抓着输入时在菜单上）：按键交给那个窗口。只有到了窗口本身
+    /// 才算它有了焦点。
     fn enter(
         &mut self,
         _: &Connection,
@@ -97,11 +98,17 @@ impl KeyboardHandler for WindowState {
         _: &[u32],
         _: &[Keysym],
     ) {
-        if surface == self.surface() {
-            self.transfers.serial = serial;
-            self.dispatch_input(InputEvent::KeyboardFocus(true));
-            self.after_input();
+        let Some((index, popup)) = self.locate(surface) else {
+            return;
+        };
+        let window = self.windows[index].id;
+        self.transfers.serial = serial;
+        self.keyboard_window = Some(window);
+        if popup.is_none() {
+            self.windows[index].access.update_window_focus_state(true);
+            self.dispatch_input(window, InputEvent::KeyboardFocus(true));
         }
+        self.after_event();
     }
 
     fn leave(
@@ -112,12 +119,18 @@ impl KeyboardHandler for WindowState {
         surface: &WlSurface,
         _: u32,
     ) {
-        if surface == self.surface() {
+        let Some((index, popup)) = self.locate(surface) else {
+            return;
+        };
+        let window = self.windows[index].id;
+        self.keyboard_window = self.keyboard_window.filter(|id| *id != window);
+        if popup.is_none() {
+            self.windows[index].access.update_window_focus_state(false);
             // 没有键盘焦点就不知道按着什么，当都松开了；回来时合成器会再报一遍。
-            self.set_modifiers(Modifiers::default());
-            self.dispatch_input(InputEvent::KeyboardFocus(false));
-            self.after_input();
+            self.set_modifiers(window, Modifiers::default());
+            self.dispatch_input(window, InputEvent::KeyboardFocus(false));
         }
+        self.after_event();
     }
 
     fn press_key(
@@ -151,47 +164,98 @@ impl KeyboardHandler for WindowState {
         modifiers: XkbModifiers,
         _: u32,
     ) {
-        self.set_modifiers(Modifiers {
-            ctrl: modifiers.ctrl,
-            shift: modifiers.shift,
-            alt: modifiers.alt,
-            logo: modifiers.logo,
-        });
-        self.after_input();
+        let Some(window) = self.keyboard_window else {
+            return;
+        };
+        self.set_modifiers(
+            window,
+            Modifiers {
+                ctrl: modifiers.ctrl,
+                shift: modifiers.shift,
+                alt: modifiers.alt,
+                logo: modifiers.logo,
+            },
+        );
+        self.after_event();
     }
 }
 
-impl WindowState {
-    fn set_modifiers(&mut self, modifiers: Modifiers) {
+impl Client {
+    /// 修饰键在座位上只有一套，经键盘所在的窗口交给应用。
+    fn set_modifiers(&mut self, window: WindowId, modifiers: Modifiers) {
         if self.modifiers != modifiers {
             self.modifiers = modifiers;
-            self.dispatch_input(InputEvent::Modifiers(modifiers));
+            self.dispatch_input(window, InputEvent::Modifiers(modifiers));
         }
     }
 
     pub(crate) fn key_pressed(&mut self, event: KeyEvent) {
-        // 按着 Ctrl 时键盘库把字母换成控制字符（Ctrl+C 是 0x03）：快捷键要的是那个字母，
-        // 从键符取回来。
-        let text = event
-            .utf8
-            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
-            .or_else(|| {
-                event
-                    .keysym
-                    .key_char()
-                    .filter(|letter| !letter.is_control())
-                    .map(String::from)
-            });
-        self.dispatch_input(InputEvent::Key(KeyInput {
-            key: key_from_keysym(event.keysym),
-            text,
-            modifiers: self.modifiers,
-        }));
-        self.after_input();
+        let Some(window) = self.keyboard_window else {
+            return;
+        };
+        self.dispatch_input(
+            window,
+            InputEvent::Key(key_input(event.keysym, event.utf8, self.modifiers)),
+        );
+        self.after_event();
+    }
+
+    /// 窗口 `index` 的面上的一个指针事件（弹出面上的另算）：外框上的拖着改大小，内容里的交给应用。
+    fn window_pointer(&mut self, index: usize, event: &PointerEvent) {
+        let window = self.windows[index].id;
+        if let PointerEventKind::Leave { .. } = event.kind {
+            self.windows[index].frame_edge = None;
+            if std::mem::take(&mut self.windows[index].pointer_in_content) {
+                self.dispatch_input(window, InputEvent::PointerLeft);
+            }
+            return;
+        }
+        let top = &self.windows[index];
+        let factor = top.scaling.factor();
+        // 在内容里按下以后一直到松开，指针拖到外框上、窗口外也算内容的（拖滑块、选字）。
+        let zone = if top.content_grab {
+            let margin = f64::from(top.margin);
+            Zone::Content {
+                x: event.position.0 * factor - margin,
+                y: event.position.1 * factor - margin,
+            }
+        } else {
+            top.zone(event.position)
+        };
+        match zone {
+            Zone::Edge(edge) => {
+                self.windows[index].frame_edge = Some(edge);
+                if std::mem::take(&mut self.windows[index].pointer_in_content) {
+                    self.dispatch_input(window, InputEvent::PointerLeft);
+                }
+                if let PointerEventKind::Press {
+                    button: BTN_LEFT, ..
+                } = event.kind
+                {
+                    self.begin_resize(index, edge);
+                }
+            }
+            Zone::Content { x, y } => {
+                let top = &mut self.windows[index];
+                top.frame_edge = None;
+                top.pointer_in_content = true;
+                match event.kind {
+                    PointerEventKind::Press { .. } => top.content_grab = true,
+                    PointerEventKind::Release { .. } => top.content_grab = false,
+                    _ => {}
+                }
+                for input in content_input(&event.kind, x, y, factor)
+                    .into_iter()
+                    .flatten()
+                {
+                    self.dispatch_input(window, input);
+                }
+            }
+        }
     }
 }
 
-impl PointerHandler for WindowState {
+impl PointerHandler for Client {
     fn pointer_frame(
         &mut self,
         _: &Connection,
@@ -199,87 +263,47 @@ impl PointerHandler for WindowState {
         pointer: &WlPointer,
         events: &[PointerEvent],
     ) {
-        let factor = self.scaling.factor();
         for event in events {
-            let popup = self.popups.id_of(&event.surface);
-            if popup.is_none() && &event.surface != self.surface() {
+            let Some((index, popup)) = self.locate(&event.surface) else {
                 continue;
-            }
+            };
+            let window = self.windows[index].id;
             if let PointerEventKind::Press { serial, .. } = event.kind {
                 if let Some(data) = pointer.data::<PointerData>() {
                     self.last_press = Some((data.seat().clone(), serial));
                 }
                 self.transfers.serial = serial;
             }
-            if let PointerEventKind::Enter { .. } = event.kind {
+            match event.kind {
                 // 指针换了面：之后的坐标按这个面算。新的进入要重新设一次指针形状。
-                self.shown_cursor = None;
-                self.dispatch_input(InputEvent::PointerSurface(popup));
-            }
-            // 弹出面上没有外框，坐标直接是面上的。
-            if popup.is_some() {
-                let inputs = match event.kind {
-                    PointerEventKind::Leave { .. } => [Some(InputEvent::PointerLeft), None],
-                    ref kind => content_input(
-                        kind,
-                        event.position.0 * factor,
-                        event.position.1 * factor,
-                        factor,
-                    ),
-                };
-                for input in inputs.into_iter().flatten() {
-                    self.dispatch_input(input);
+                PointerEventKind::Enter { .. } => {
+                    self.pointer_window = Some(window);
+                    self.shown_cursor = None;
+                    self.dispatch_input(window, InputEvent::PointerSurface(popup));
                 }
+                PointerEventKind::Leave { .. } => self.pointer_window = None,
+                _ => {}
+            }
+            let Some(_) = popup else {
+                self.window_pointer(index, event);
                 continue;
-            }
-            if let PointerEventKind::Leave { .. } = event.kind {
-                self.frame_edge = None;
-                if std::mem::take(&mut self.pointer_in_content) {
-                    self.dispatch_input(InputEvent::PointerLeft);
-                }
-                continue;
-            }
-            // 在内容里按下以后一直到松开，指针拖到外框上、窗口外也算内容的（拖滑块、选字）。
-            let zone = if self.content_grab {
-                let margin = f64::from(self.margin);
-                Zone::Content {
-                    x: event.position.0 * factor - margin,
-                    y: event.position.1 * factor - margin,
-                }
-            } else {
-                self.zone(event.position)
             };
-            match zone {
-                Zone::Edge(edge) => {
-                    self.frame_edge = Some(edge);
-                    if std::mem::take(&mut self.pointer_in_content) {
-                        self.dispatch_input(InputEvent::PointerLeft);
-                    }
-                    if let PointerEventKind::Press {
-                        button: BTN_LEFT, ..
-                    } = event.kind
-                    {
-                        self.begin_resize(edge);
-                    }
-                }
-                Zone::Content { x, y } => {
-                    self.frame_edge = None;
-                    self.pointer_in_content = true;
-                    match event.kind {
-                        PointerEventKind::Press { .. } => self.content_grab = true,
-                        PointerEventKind::Release { .. } => self.content_grab = false,
-                        _ => {}
-                    }
-                    for input in content_input(&event.kind, x, y, factor)
-                        .into_iter()
-                        .flatten()
-                    {
-                        self.dispatch_input(input);
-                    }
-                }
+            // 弹出面上没有外框，坐标直接是面上的。
+            let factor = self.windows[index].scaling.factor();
+            let inputs = match event.kind {
+                PointerEventKind::Leave { .. } => [Some(InputEvent::PointerLeft), None],
+                ref kind => content_input(
+                    kind,
+                    event.position.0 * factor,
+                    event.position.1 * factor,
+                    factor,
+                ),
+            };
+            for input in inputs.into_iter().flatten() {
+                self.dispatch_input(window, input);
             }
         }
-        self.after_input();
+        self.after_event();
     }
 }
 
@@ -341,24 +365,5 @@ fn button_from_code(code: u32) -> PointerButton {
         BTN_RIGHT => PointerButton::Secondary,
         BTN_MIDDLE => PointerButton::Middle,
         _ => PointerButton::Other,
-    }
-}
-
-fn key_from_keysym(keysym: Keysym) -> Key {
-    match keysym {
-        Keysym::Up | Keysym::KP_Up => Key::Up,
-        Keysym::Down | Keysym::KP_Down => Key::Down,
-        Keysym::Left | Keysym::KP_Left => Key::Left,
-        Keysym::Right | Keysym::KP_Right => Key::Right,
-        Keysym::Home | Keysym::KP_Home => Key::Home,
-        Keysym::End | Keysym::KP_End => Key::End,
-        Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
-        Keysym::Page_Down | Keysym::KP_Page_Down => Key::PageDown,
-        Keysym::BackSpace => Key::Backspace,
-        Keysym::Delete | Keysym::KP_Delete => Key::Delete,
-        Keysym::Return | Keysym::KP_Enter => Key::Enter,
-        Keysym::Escape => Key::Escape,
-        Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
-        _ => Key::Other,
     }
 }

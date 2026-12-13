@@ -3,12 +3,15 @@
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
+use tondo::accesskit::{Node, Role};
 use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
 
 use super::jelly::{squeezed, JellySpan};
 use super::press::{quantize, Pressable};
 use crate::units::{fill, Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+};
 
 /// 圆钮半径（逻辑像素）。轨道两头各让出一个半径，圆钮到头时不出界。
 const KNOB_RADIUS: f32 = 9.0;
@@ -96,6 +99,13 @@ impl<S: 'static> Slider<S> {
 }
 
 impl<S: 'static> Widget<S> for Slider<S> {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::Slider);
+        node.set_numeric_value(self.value);
+        node.set_min_numeric_value(*self.range.start());
+        node.set_max_numeric_value(*self.range.end());
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Slider<S> = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
@@ -270,6 +280,9 @@ impl Progress {
 }
 
 impl<S: 'static> Widget<S> for Progress {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        Some(progress_node(Some(self.fraction)))
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Progress = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
@@ -319,3 +332,14 @@ impl<S: 'static> Widget<S> for Progress {
 }
 
 crate::into_element!(Progress);
+
+/// 进度条、环形进度给读屏软件的：百分之几；不知道进度（转圈）的不带数。
+pub(crate) fn progress_node(fraction: Option<f64>) -> Node {
+    let mut node = Node::new(Role::ProgressIndicator);
+    if let Some(fraction) = fraction {
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(100.0);
+        node.set_numeric_value((fraction * 100.0).round());
+    }
+    node
+}

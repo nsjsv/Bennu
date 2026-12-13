@@ -6,7 +6,9 @@ use tondo::{
 };
 
 use super::harness::Harness;
-use crate::{details, text, Align, App, Column, Element, Selection, SortOrder};
+use crate::{
+    details, text, Align, App, Column, Element, Selection, SortOrder, WindowId, MAIN_WINDOW,
+};
 
 const WIDTH: u32 = 420;
 const HEIGHT: u32 = 300;
@@ -25,7 +27,7 @@ struct Sheet {
 }
 
 impl App for Sheet {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let columns = ["名称", "大小", "时间"]
             .iter()
             .zip(&self.widths)
@@ -191,7 +193,10 @@ fn dragging_a_divider_moves_that_edge_with_the_pointer_and_stops_at_the_minimum(
     let mut harness = sheet([150.0, 80.0, 120.0]);
     // 大小、时间两列的交界在 286。
     harness.send(InputEvent::PointerMoved { x: 286.0, y: 16.0 });
-    assert_eq!(harness.runtime.pointer_shape(), PointerShape::ColumnResize);
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        PointerShape::ColumnResize
+    );
     harness.send(InputEvent::PointerPressed {
         x: 286.0,
         y: 16.0,
@@ -207,7 +212,7 @@ fn dragging_a_divider_moves_that_edge_with_the_pointer_and_stops_at_the_minimum(
     assert_eq!(title_at(&harness, 330.0).x, 324, "交界跟着指针到了 316");
     assert_eq!(cell_at(&harness, 330.0, 0).x, 324, "行跟着列头");
     assert_eq!(
-        harness.runtime.pointer_shape(),
+        harness.runtime.pointer_shape(MAIN_WINDOW),
         PointerShape::ColumnResize,
         "拖的时候光标不变"
     );

@@ -2,12 +2,14 @@
 
 use std::rc::Rc;
 
-use tondo::{Color, FontWeight, Painter, PointerButton, TextLine};
+use tondo::{accesskit, Color, FontWeight, Painter, PointerButton, TextLine};
 
 use super::press::{Pressable, PRESS_REACH};
 
 use crate::units::{Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
+};
 
 /// 文字离左右边多远（逻辑像素）。
 const PADDING: f32 = 18.0;
@@ -149,6 +151,16 @@ impl<S: 'static> Widget<S> for Button<S> {
         }
     }
 
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
+        let mut node = accesskit::Node::new(accesskit::Role::Button);
+        node.set_label(self.label.as_str());
+        match self.on_press {
+            Some(_) => node.add_action(accesskit::Action::Click),
+            None => node.set_disabled(),
+        }
+        Some(node)
+    }
+
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         let Some(action) = self.on_press.clone() else {
             return Status::Ignored;
@@ -170,6 +182,10 @@ impl<S: 'static> Widget<S> for Button<S> {
                 if self.pressable.release() && cx.bounds().contains(*x, *y) {
                     cx.update(|app| action(app));
                 }
+                Status::Handled
+            }
+            Event::Activate(Pressed::Itself) => {
+                cx.update(|app| action(app));
                 Status::Handled
             }
             Event::Hovered(inside) => {

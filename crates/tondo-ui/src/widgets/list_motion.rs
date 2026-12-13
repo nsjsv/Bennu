@@ -1,0 +1,447 @@
+//! 条目换位置会动：换排序、展开收起、列表↔网格以后，换之前、之后都看得见的条目从原来画的地方一路滑到新的
+//! 地方（位置、大小一起插值），同时出发同时到（错开出发试过，显得慢）。另一头在看得见的地方外面的（进来的、出去的）没法一路走过去（可能在一万行外），先朝自己要去
+//! 的地方走一段、淡出，再在新位置从自己来的方向走一段、淡入，要走得越远这一段越长（列表里最多三行）。中途又
+//! 变了，从现在画的地方、现在的浓淡接着走。
+//!
+//! 每次排版记下这一次的摆法（顺序、各行在哪、格多宽行多高、看得见哪一段）和每个条目画在哪；下次排版和
+//! 新的比，排列变了才动：描述里换了显示方式（列表↔网格、行高、分组），或者看得见的位置上换了条目。只是
+//! 滚动、改了宽度（拖侧栏、拖列宽、窗口变大）、后面多了条目（读目录读到一半）都不算：那些跟着就变，动起来
+//! 反而拖着。
+//!
+//! 原来、现在排第几只按看得见的条目问（[`Order`]）：进来的问旧顺序它原来排第几（从哪边来），出去的问
+//! 新顺序它现在排第几（往哪边去）。
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::ops::Range;
+use std::rc::Rc;
+
+use tondo::{Rect, Spring, SpringParams};
+
+use super::lines::Lines;
+use super::List;
+use crate::element::{hash_key, Key};
+use crate::tree::NodeId;
+use crate::units::Constraints;
+use crate::widget::LayoutCx;
+
+/// 换位置走多快：所有条目同时到，略冲过头一点再落回（约 0.35 秒走完）。
+const REARRANGE: SpringParams = SpringParams {
+    stiffness: 220.0,
+    damping_ratio: 0.86,
+    rest: 0.001,
+};
+/// 进出的条目淡出、淡入时朝目标走要走的这么多，最多 `FARTHEST`（逻辑像素，列表里三行），最少 `NEAREST`；
+/// 网格的格子高，也按像素算，不按格数。各走各的，相邻两行越挨越近：要走的按到边上算，相邻两个差一行，走的
+/// 差四分之一行。
+const SHARE: f64 = 0.25;
+const FARTHEST: f64 = 84.0;
+const NEAREST: f64 = 16.0;
+/// 淡出在这一趟的前一半（按弹簧的进度，前一半走得快），淡入在后一半。
+const HALFWAY: f64 = 0.5;
+
+/// 这次排版排列怎么变了。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rearrangement {
+    /// 只是滚动、改了宽度、后面多了条目：跟着就变，不动。
+    Unchanged,
+    /// 换了顺序、插了删了。
+    Reordered,
+    /// 换了显示方式（列表↔网格、行高、分组）：光标那一项留在原来的高度。
+    Restyled,
+}
+
+/// 条目的顺序（[`super::List::order`]）：第几个是哪个条目、某个条目排第几，都只看描述时那份顺序（应用
+/// 捕获进来的），不看应用状态：旧描述里的还能回答原来的顺序。
+#[derive(Clone)]
+pub(super) struct Order {
+    key: Rc<dyn Fn(usize) -> Key>,
+    identity: Rc<dyn Fn(usize) -> Box<dyn Any>>,
+    position: PositionOf,
+}
+
+/// 某个条目（应用的键，类型擦掉了）排第几。
+type PositionOf = Rc<dyn Fn(&dyn Any) -> Option<usize>>;
+
+impl Order {
+    pub(super) fn new<K: Hash + 'static>(
+        key_of: impl Fn(usize) -> K + 'static,
+        position_of: impl Fn(&K) -> Option<usize> + 'static,
+    ) -> Self {
+        let key_of = Rc::new(key_of);
+        let hashed = Rc::clone(&key_of);
+        Self {
+            key: Rc::new(move |index| hash_key(&hashed(index))),
+            identity: Rc::new(move |index| Box::new(key_of(index)) as Box<dyn Any>),
+            position: Rc::new(move |key| key.downcast_ref::<K>().and_then(&position_of)),
+        }
+    }
+
+    pub(super) fn key(&self, index: usize) -> Key {
+        (self.key)(index)
+    }
+
+    /// 这份顺序里第 `index` 个条目在 `other` 那份里排第几（那里没有了是 `None`）。
+    fn position_in(&self, index: usize, other: &Order) -> Option<usize> {
+        (other.position)(&*(self.identity)(index))
+    }
+}
+
+/// 第 `index` 个条目的键：给了顺序按顺序，没给按第几个。
+pub(super) fn key_at(order: Option<&Order>, index: usize) -> Key {
+    order.map_or(index as Key, |order| order.key(index))
+}
+
+/// `index` 在 `from` 那份顺序里的条目在 `to` 那份里排第几：都没给顺序的按第几个认。
+fn moved_to(index: usize, from: Option<&Order>, to: Option<&Order>) -> Option<usize> {
+    match (from, to) {
+        (Some(from), Some(to)) => from.position_in(index, to),
+        (None, None) => Some(index),
+        _ => None,
+    }
+}
+
+/// 一种摆法：顺序、各行在哪、格多宽行多高（物理像素）、看得见内容里的哪一段。
+#[derive(Clone)]
+pub(super) struct Arrangement {
+    pub(super) order: Option<Order>,
+    pub(super) lines: Lines,
+    pub(super) count: usize,
+    pub(super) cell: f64,
+    pub(super) row: f64,
+    pub(super) unit: f64,
+    pub(super) view: (f64, f64),
+}
+
+impl Arrangement {
+    /// 第 `index` 个条目在内容里的矩形（物理像素）。
+    pub(super) fn rect(&self, index: usize) -> Rect {
+        let (top, _, column) = self.lines.place(index);
+        let (left, top) = (column as f64 * self.cell, top * self.unit);
+        Rect::from_edges(
+            left.round() as i32,
+            top.round() as i32,
+            (left + self.cell).round() as i32,
+            (top + self.row).round() as i32,
+        )
+    }
+}
+
+impl Arrangement {
+    /// 内容里的 `rect` 在看得见的那一段里的位置（左上角，物理像素）。
+    fn on_screen(&self, rect: Rect) -> (f64, f64) {
+        (f64::from(rect.x), f64::from(rect.y) - self.view.0)
+    }
+}
+
+/// 一个条目这一趟怎么走。
+enum Path {
+    /// 从 `from`（画成 `shown` 那么浓）滑到该在的地方，浓度回到满的。
+    Slide { from: Rect, shown: f32 },
+    /// 前一半从 `from`（画成多浓）走 `drift` 那一段、淡出，原来没画的没有这一段；后一半从该在的地方
+    /// 往回 `drift` 那么远的地方走过来、淡入，往外走的（`arrives` 是假）没有这一段。
+    Fade {
+        from: Option<(Rect, f32)>,
+        drift: (i32, i32),
+        arrives: bool,
+    },
+}
+
+struct Trip {
+    path: Path,
+    progress: Spring,
+}
+
+/// 条目换位置的动画。
+#[derive(Default)]
+pub(super) struct Motion {
+    /// 上次排版画在哪：（键、在那时的顺序里排第几、内容里的矩形、多浓），看得见的和往外走的都有。
+    placed: Vec<(Key, usize, Rect, f32)>,
+    trips: HashMap<Key, Trip>,
+    /// 往外走的：键、在现在的顺序里排第几（按它生成、按它摆）。按子控件的先后，走完丢掉。
+    pub(super) leaving: Vec<(Key, usize)>,
+    /// 上次排版的摆法。
+    shown: Option<Arrangement>,
+    /// 描述里换了显示方式，下次排版条目从原来的地方走过去。
+    restyled: bool,
+}
+
+impl Motion {
+    pub(super) fn is_settled(&self) -> bool {
+        self.trips.is_empty()
+    }
+
+    pub(super) fn step(&mut self, seconds: f64) {
+        for trip in self.trips.values_mut() {
+            trip.progress.step(seconds);
+        }
+        self.trips.retain(|_, trip| !trip.progress.is_settled());
+    }
+
+    /// `items` 这些位置上的条目这一帧画在哪（合起来的范围）、最浓的多浓、还有没有在路上的；一个都没画的
+    /// 没有。
+    pub(super) fn drawn_over(&self, items: &Range<usize>) -> Option<(Rect, f32, bool)> {
+        self.placed
+            .iter()
+            .filter(|(_, index, ..)| items.contains(index))
+            .map(|(key, _, rect, shown)| (*rect, *shown, self.in_flight(*key)))
+            .reduce(|(area, most, moving), (rect, shown, travelling)| {
+                (area.union(rect), most.max(shown), moving || travelling)
+            })
+    }
+
+    /// 重新描述了（应用状态变了）：上次画了、现在看得见的位置上没有了、在新顺序里还在别处的条目往外走。
+    /// `visible` 是看得见的那些位置，`order` 是新的顺序，一共 `count` 个。
+    pub(super) fn leavers(
+        &self,
+        visible: &Range<usize>,
+        order: Option<&Order>,
+        count: usize,
+    ) -> Vec<(Key, usize)> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let staying: Vec<Key> = visible.clone().map(|index| key_at(order, index)).collect();
+        self.placed
+            .iter()
+            .filter(|(key, ..)| !staying.contains(key))
+            .filter_map(|(key, index, ..)| {
+                let now = moved_to(*index, shown.order.as_ref(), order)?;
+                (now < count && !visible.contains(&now)).then_some((*key, now))
+            })
+            .collect()
+    }
+
+    /// 描述里换了显示方式（列表↔网格、行高、分组）。
+    pub(super) fn restyle(&mut self) {
+        self.restyled = true;
+    }
+
+    /// 排列怎么变了：描述里换了显示方式，或者看得见的、原来就有的位置上换了条目。
+    pub(super) fn rearranged(&self, next: &Arrangement, visible: &Range<usize>) -> Rearrangement {
+        let Some(shown) = &self.shown else {
+            return Rearrangement::Unchanged;
+        };
+        if self.restyled {
+            return Rearrangement::Restyled;
+        }
+        let same_order = match (&shown.order, &next.order) {
+            (Some(old), Some(new)) => Rc::ptr_eq(&old.key, &new.key),
+            (None, None) => true,
+            _ => false,
+        };
+        let moved = !same_order
+            && visible
+                .clone()
+                .take_while(|index| *index < shown.count)
+                .any(|index| {
+                    key_at(shown.order.as_ref(), index) != key_at(next.order.as_ref(), index)
+                });
+        match moved {
+            true => Rearrangement::Reordered,
+            false => Rearrangement::Unchanged,
+        }
+    }
+
+    /// 上次画了这个条目。
+    pub(super) fn was_drawn(&self, key: Key) -> bool {
+        self.placed.iter().any(|(placed, ..)| *placed == key)
+    }
+
+    /// 换了显示方式时留在原来高度的那一项：`cursor`（看得见的话）或画得最靠上的那一项；给出它现在排第几、
+    /// 原来离看得见的那一段顶上多远（物理像素）。
+    pub(super) fn anchor(&self, cursor: Option<usize>, next: &Arrangement) -> Option<(usize, f64)> {
+        let shown = self.shown.as_ref()?;
+        let drawn = |key: Key| self.placed.iter().find(|(placed, ..)| *placed == key);
+        let (_, index, rect, _) = cursor
+            .and_then(|cursor| drawn(key_at(shown.order.as_ref(), cursor)))
+            .filter(|(_, _, rect, _)| f64::from(rect.y) >= shown.view.0)
+            .or_else(|| {
+                self.placed
+                    .iter()
+                    .filter(|(_, _, rect, _)| f64::from(rect.y) >= shown.view.0)
+                    .min_by_key(|(_, _, rect, _)| rect.y)
+            })?;
+        let now = moved_to(*index, shown.order.as_ref(), next.order.as_ref())?;
+        Some((now, f64::from(rect.y) - shown.view.0))
+    }
+
+    /// 排列变了：每个要画的条目（`drawn`：键、现在排第几）怎么从原来画的地方到该在的地方。
+    pub(super) fn start(&mut self, next: &Arrangement, drawn: &[(Key, usize)]) {
+        self.restyled = false;
+        let Some(shown) = self.shown.take() else {
+            return;
+        };
+        // 从屏幕上的 `from`（旧的摆法里）到 `to`（新的里）淡出淡入时走的那一段。在看得见的那一段外面的
+        // 按到边上算：倒序时去一万行外的和去下一屏的都是走到底边，越靠上的走得越多。
+        let screen = (shown.view.1 - shown.view.0, next.view.1 - next.view.0);
+        let toward = |from: (f64, f64), to: (f64, f64)| {
+            let (from_y, to_y) = (
+                from.1.clamp(-next.row, screen.0),
+                to.1.clamp(-next.row, screen.1),
+            );
+            let (dx, dy) = (to.0 - from.0, to_y - from_y);
+            let distance = dx.hypot(dy);
+            if distance < 1.0 {
+                return (0, 0);
+            }
+            let along = (distance * SHARE).clamp(NEAREST * next.unit, FARTHEST * next.unit);
+            let part = |delta: f64| (delta / distance * along).round() as i32;
+            (part(dx), part(dy))
+        };
+        for (key, index) in drawn {
+            let target = next.rect(*index);
+            let leaving = self.leaving.iter().any(|(leaver, _)| leaver == key);
+            let before = self
+                .placed
+                .iter()
+                .find(|(placed, ..)| placed == key)
+                .map(|(_, _, rect, shown)| (*rect, *shown));
+            let path = match before {
+                // 原地不动的不用走（换了顺序但还在原来那一行）。
+                Some((from, faded)) if !leaving && from == target && faded >= 1.0 => {
+                    self.trips.remove(key);
+                    continue;
+                }
+                Some((from, faded)) if !leaving => Path::Slide { from, shown: faded },
+                Some((from, faded)) => Path::Fade {
+                    from: Some((from, faded)),
+                    drift: toward(shown.on_screen(from), next.on_screen(target)),
+                    arrives: false,
+                },
+                // 原来没画：问旧顺序它原来排第几，从那一边来；问不到的（新插进来的）原地淡入。
+                None => {
+                    let before = moved_to(*index, next.order.as_ref(), shown.order.as_ref())
+                        .filter(|before| *before < shown.count);
+                    Path::Fade {
+                        from: None,
+                        drift: before.map_or((0, 0), |before| {
+                            toward(shown.on_screen(shown.rect(before)), next.on_screen(target))
+                        }),
+                        arrives: true,
+                    }
+                }
+            };
+            let mut progress = Spring::new(0.0, REARRANGE);
+            progress.set_target(1.0);
+            self.trips.insert(*key, Trip { path, progress });
+        }
+        self.shown = Some(shown);
+    }
+
+    /// 键为 `key` 的条目这一帧画在哪、画多浓：`target` 是它该在的地方。
+    pub(super) fn now(&self, key: Key, target: Rect) -> (Rect, f32) {
+        let Some(trip) = self.trips.get(&key) else {
+            return (target, 1.0);
+        };
+        let progress = trip.progress.value();
+        let shifted = |rect: Rect, (x, y): (i32, i32), part: f64| {
+            let by = |delta: i32| (f64::from(delta) * part).round() as i32;
+            rect.translate(by(x), by(y))
+        };
+        match trip.path {
+            Path::Slide { from, shown } => {
+                let mix = |from: i32, to: i32| {
+                    (f64::from(from) + (f64::from(to) - f64::from(from)) * progress).round() as i32
+                };
+                let rect = Rect::from_edges(
+                    mix(from.x, target.x),
+                    mix(from.y, target.y),
+                    mix(from.right(), target.right()),
+                    mix(from.bottom(), target.bottom()),
+                );
+                (
+                    rect,
+                    shown + (1.0 - shown) * progress.clamp(0.0, 1.0) as f32,
+                )
+            }
+            Path::Fade { from, drift, .. } if progress < HALFWAY => {
+                let out = progress / HALFWAY;
+                match from {
+                    Some((from, shown)) => (shifted(from, drift, out), shown * (1.0 - out as f32)),
+                    None => (target, 0.0),
+                }
+            }
+            Path::Fade {
+                drift,
+                arrives: true,
+                ..
+            } => {
+                let into = (progress - HALFWAY) / (1.0 - HALFWAY);
+                let back = (-drift.0, -drift.1);
+                (shifted(target, back, 1.0 - into), into.min(1.0) as f32)
+            }
+            Path::Fade { from, drift, .. } => (
+                from.map_or(target, |(from, _)| shifted(from, drift, 1.0)),
+                0.0,
+            ),
+        }
+    }
+
+    pub(super) fn in_flight(&self, key: Key) -> bool {
+        self.trips.contains_key(&key)
+    }
+}
+
+impl<S: 'static> List<S> {
+    /// 摆看得见的条目（`items`）和往外走的（`leavers`）：在路上的按这一趟走到哪摆，别的照常；记下这一次的
+    /// 摆法、每个条目画在哪。
+    pub(super) fn place_items(
+        &mut self,
+        cx: &mut LayoutCx<'_, S>,
+        items: &[NodeId],
+        leavers: &[NodeId],
+        next: &Arrangement,
+        origin: (f64, f64),
+    ) {
+        let motion = &self.motion;
+        let mut placed = Vec::with_capacity(items.len() + leavers.len());
+        let put = |cx: &mut LayoutCx<'_, S>, child: NodeId, rect: Rect| {
+            cx.measure(
+                child,
+                Constraints::tight(rect.width as f32, rect.height as f32),
+            );
+            cx.place(
+                child,
+                (f64::from(rect.x) + origin.0) as f32,
+                (f64::from(rect.y) + origin.1) as f32,
+            );
+        };
+        for (index, child) in self.items.clone().zip(items) {
+            let key = key_at(self.order.as_ref(), index);
+            let target = next.rect(index);
+            if motion.in_flight(key) {
+                let (rect, shown) = motion.now(key, target);
+                put(cx, *child, rect);
+                cx.fade(*child, shown);
+                placed.push((key, index, rect, shown));
+                continue;
+            }
+            // 不在路上的照原来那样按小数摆（网格的格宽不是整数）。
+            let (top, _, column) = self.lines.place(index);
+            cx.measure(
+                *child,
+                Constraints::tight(next.cell as f32, next.row as f32),
+            );
+            cx.place(
+                *child,
+                (column as f64 * next.cell + origin.0) as f32,
+                (top * next.unit + origin.1) as f32,
+            );
+            cx.fade(*child, 1.0);
+            placed.push((key, index, target, 1.0));
+        }
+        for ((key, index), child) in motion.leaving.iter().zip(leavers) {
+            let (rect, shown) = motion.now(*key, next.rect(*index));
+            put(cx, *child, rect);
+            cx.fade(*child, shown);
+            placed.push((*key, *index, rect, shown));
+        }
+        self.motion.shown = Some(next.clone());
+        self.motion.placed = placed;
+        if !self.motion.is_settled() {
+            cx.animate();
+        }
+    }
+}

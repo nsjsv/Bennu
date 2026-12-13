@@ -6,7 +6,7 @@ use std::cell::Cell;
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton};
 
 use super::harness::Harness;
-use crate::{grid, text, App, Element, Selection};
+use crate::{grid, text, App, Element, Selection, WindowId};
 
 /// 330 宽减去滚动条 14：一行放 3 格（各 105 宽、100 高），组名那一行 40 高。
 const WIDTH: u32 = 330;
@@ -19,7 +19,7 @@ struct Shelves {
 }
 
 impl App for Shelves {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let count = self.groups.iter().map(|(_, count)| count).sum();
         grid(count, (100.0, 100.0), |app: &Shelves, index| {
             app.built.set(app.built.get() + 1);
@@ -147,12 +147,13 @@ fn many_groups_still_build_only_what_shows() {
         HEIGHT,
     );
     harness.settle();
-    // 按 End 一下跳到最后（隔得远直接跳，不一路滑过去）。
+    // 按 End 一下跳到最后（隔得远先跳到离它一屏的地方，再滑最后这一屏，不一路滑过去）。
     click(&mut harness, cell(0, 40.0));
     harness.runtime.app().built.set(0);
     press(&mut harness, Key::End);
     assert_eq!(selected(&harness), [99_999]);
-    // 选中变了先把原来看得见的那几格重新描述一遍，跳过去以后再生成看得见的：两屏（各 5 行）以内。
+    // 选中变了先把原来看得见的那几格重新描述一遍，跳到离最后一屏的地方、再滑过最后这一屏：三屏（各 5 行）
+    // 以内，和跳多远无关。
     let built = harness.runtime.app().built.get();
-    assert!(built > 0 && built <= 2 * 3 * 5, "生成了 {built} 格");
+    assert!(built > 0 && built <= 3 * 3 * 5, "生成了 {built} 格");
 }

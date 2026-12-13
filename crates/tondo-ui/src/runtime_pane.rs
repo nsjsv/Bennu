@@ -1,0 +1,385 @@
+//! 一个窗口里的事：把事件交给控件、执行它们要的，悬停、定时、拖进来的东西，推动画、排版、按变化
+//! 区域画。
+
+use std::time::Instant;
+
+use tondo::{accesskit, Canvas, Damage, PointerShape, Rect, Size, Window, WindowRequests};
+
+use super::{Common, Frames, Pane, FIRST_FRAME_SECONDS};
+use crate::tree::{NodeId, Surface, Tree};
+use crate::units::Constraints;
+use crate::widget::{access_target, Event, EventCx, Outcome, Pressed, Status};
+use crate::widgets::tooltip::Tips;
+use crate::{App, Theme};
+
+impl<A: App> Pane<A> {
+    pub(super) fn new(window: &Window, theme: &Theme) -> Self {
+        Self {
+            id: window.id,
+            listed: true,
+            title: window.title.clone(),
+            backdrop: window.backdrop,
+            window_color: super::window_color(window.backdrop, theme),
+            tree: Tree::default(),
+            size: Size::default(),
+            scale: 1.0,
+            full_repaint: true,
+            pointer_surface: Surface::Window,
+            pointer: None,
+            painted_popups: Vec::new(),
+            hovered: Vec::new(),
+            captured: None,
+            focused: None,
+            focus_before_dialog: None,
+            tips: Tips::default(),
+            frames: Frames::default(),
+            paste_target: None,
+            dragging_in: None,
+            timers: Vec::new(),
+            requests: WindowRequests::default(),
+            last_tick: None,
+            access_stale: true,
+            #[cfg(test)]
+            repainted: Damage::default(),
+        }
+    }
+
+    pub(super) fn configure(&mut self, size: Size, scale: f32) {
+        if size == self.size && scale == self.scale {
+            return;
+        }
+        self.scale = scale;
+        self.size = size;
+        self.tree.invalidate_layout();
+        self.full_repaint = true;
+    }
+
+    /// 重新生成描述、对上新旧。已经不在树上的悬停、按住、焦点丢掉。
+    pub(super) fn rebuild(&mut self, common: &mut Common<A>, now: Instant) {
+        if !self.listed {
+            return;
+        }
+        let element = common.app.view(self.id);
+        self.tree.reconcile_root(element, &common.app);
+        self.access_stale = true;
+        self.forget_removed();
+        self.settle_focus(common, now);
+        self.trap_focus(common, now);
+    }
+
+    /// 节点会在重新生成描述和排版（列表滚走的行、收起的菜单）时删掉：悬停、按住、焦点、定时
+    /// 里记着的删掉的节点一并丢掉。
+    fn forget_removed(&mut self) {
+        let tree = &self.tree;
+        self.hovered.retain(|id| tree.contains(*id));
+        self.captured = self.captured.filter(|id| tree.contains(*id));
+        self.focused = self.focused.filter(|id| tree.contains(*id));
+        self.timers.retain(|(id, _)| tree.contains(*id));
+    }
+
+    /// 要关这个窗口：交给应用；应用没接（只有一个窗口的程序）就退出程序。
+    pub(super) fn close(&mut self, common: &mut Common<A>) {
+        common.view_stale = true;
+        if !common.app.close(self.id) {
+            self.requests.quit = true;
+        }
+    }
+
+    /// 把一个事件交给某个节点的控件，执行它要的事（改应用、抓指针、要焦点、重画、定时）。
+    pub(super) fn send(
+        &mut self,
+        common: &mut Common<A>,
+        id: NodeId,
+        event: &Event,
+        now: Instant,
+    ) -> Status {
+        let mut widget = self.tree.take_widget(id);
+        let mut cx = EventCx {
+            app: &mut common.app,
+            tree: &self.tree,
+            node: id,
+            scale: self.tree.surface_scale(self.tree.surface(id)),
+            modifiers: common.modifiers,
+            now,
+            tips_awake: self.tips.awake(now),
+            outcome: Outcome::default(),
+        };
+        let status = widget.event(event, &mut cx);
+        let mut outcome = cx.outcome;
+        if let Some(shown) = outcome.tip {
+            self.tips = self.tips.shown(shown, now);
+        }
+        self.tree.put_widget(id, widget);
+        self.tree.apply(id, outcome.change);
+        self.tree.start_animating(id);
+        common.view_stale |= outcome.app_changed;
+        if outcome.capture {
+            self.captured = Some(id);
+        }
+        self.settle_focus(common, now);
+        if let Some(at) = outcome.wake {
+            self.timers.retain(|(timer, _)| *timer != id);
+            self.timers.push((id, at));
+        }
+        if outcome.window.paste.is_some() {
+            self.paste_target = Some(id);
+        }
+        if outcome.close_menus {
+            self.close_menus(common, now);
+        }
+        if outcome.close_window {
+            self.close(common);
+        }
+        // 拖出去以后指针归拖放管，松开不会再交回来：按住的这一下就此结束。
+        if let Some(drag) = &mut outcome.window.drag {
+            self.captured = None;
+            let look = outcome.drag_look.unwrap_or(id);
+            let count = match &drag.transfer {
+                tondo::Transfer::Files(files) => files.len(),
+                _ => 1,
+            };
+            drag.image = self.pointer.and_then(|pointer| {
+                self.tree
+                    .drag_image(look, pointer, count, &mut common.shared)
+            });
+        }
+        let requests = &mut self.requests;
+        requests.begin_move |= outcome.window.begin_move;
+        requests.paste = outcome.window.paste.or(requests.paste);
+        requests.accept_drop = outcome.window.accept_drop.or(requests.accept_drop);
+        requests.copy = outcome.window.copy.or(requests.copy.take());
+        requests.drag = outcome.window.drag.or(requests.drag.take());
+        status
+    }
+
+    /// 从 `path` 最深的节点往上交，直到有控件用掉它。
+    pub(super) fn bubble(
+        &mut self,
+        common: &mut Common<A>,
+        path: &[NodeId],
+        event: &Event,
+        now: Instant,
+    ) -> Status {
+        for id in path.iter().rev() {
+            if self.send(common, *id, event, now) == Status::Handled {
+                return Status::Handled;
+            }
+        }
+        Status::Ignored
+    }
+
+    /// 拖着的东西停在 `(x, y)`：沿着指针下面那一串往上问谁能放；换了接着的控件，原来那个收到
+    /// 离开。
+    pub(super) fn drag_over(
+        &mut self,
+        common: &mut Common<A>,
+        (x, y): (f64, f64),
+        offered: tondo::TransferKinds,
+        now: Instant,
+    ) {
+        let path = self.tree.hit(Surface::Window, x, y);
+        let event = Event::DragOver { x, y, offered };
+        let mut taker = None;
+        for id in path.iter().rev() {
+            if self.send(common, *id, &event, now) == Status::Handled {
+                taker = Some(*id);
+                break;
+            }
+        }
+        if let Some((_, Some(previous))) =
+            self.dragging_in.filter(|(_, previous)| *previous != taker)
+        {
+            if self.tree.contains(previous) {
+                self.send(common, previous, &Event::DragLeft, now);
+            }
+        }
+        self.dragging_in = Some((offered, taker));
+    }
+
+    /// 到点的定时交给各自的控件。
+    pub(super) fn fire_timers(&mut self, common: &mut Common<A>, now: Instant) {
+        let (due, waiting): (Vec<_>, Vec<_>) = self.timers.iter().partition(|(_, at)| *at <= now);
+        self.timers = waiting;
+        for (id, _) in due {
+            if self.tree.contains(id) {
+                self.send(common, id, &Event::Wake, now);
+            }
+        }
+    }
+
+    /// 指针下面那一串（按指针现在所在的面）。
+    pub(super) fn hit(&self, x: f64, y: f64) -> Vec<NodeId> {
+        self.tree.hit(self.pointer_surface, x, y)
+    }
+
+    pub(super) fn update_hover(&mut self, common: &mut Common<A>, path: Vec<NodeId>, now: Instant) {
+        let left: Vec<NodeId> = self
+            .hovered
+            .iter()
+            .copied()
+            .filter(|id| !path.contains(id))
+            .collect();
+        let entered: Vec<NodeId> = path
+            .iter()
+            .copied()
+            .filter(|id| !self.hovered.contains(id))
+            .collect();
+        self.hovered = path;
+        for id in left {
+            self.send(common, id, &Event::Hovered(false), now);
+        }
+        for id in entered {
+            self.send(common, id, &Event::Hovered(true), now);
+        }
+    }
+
+    /// 推动画到 `now`；停下来要定时的（悬停提示该出来）记下来。
+    pub(super) fn animate(&mut self, now: Instant) {
+        let seconds = self.last_tick.map_or(FIRST_FRAME_SECONDS, |last| {
+            now.saturating_duration_since(last).as_secs_f64()
+        });
+        for (id, delay) in self.tree.animate(seconds) {
+            self.timers.retain(|(timer, _)| *timer != id);
+            self.timers.push((id, now + delay));
+        }
+        self.last_tick = self.tree.is_animating().then_some(now);
+    }
+
+    /// 排版（要的话），再按变化区域画窗口。弹出面由平台另外逐个画。
+    pub(super) fn paint(
+        &mut self,
+        common: &mut Common<A>,
+        now: Instant,
+        canvas: &mut Canvas,
+        damage: &mut Damage,
+    ) {
+        if self.tree.needs_layout() {
+            let constraints = Constraints::tight(self.size.width as f32, self.size.height as f32);
+            self.tree
+                .layout_root(constraints, &mut common.shared, &common.app);
+            self.forget_removed();
+            self.access_stale = true;
+            // 内容在不动的指针底下挪了（滚动、展开），悬停跟着换到现在指针下面的那个。
+            if let (Some((x, y)), None) = (self.pointer, self.captured) {
+                let path = self.hit(x, y);
+                if path != self.hovered {
+                    self.update_hover(common, path, now);
+                }
+            }
+        }
+        // 还没交给平台画过的弹出面：攒着的变化没用，第一次总是整面画。
+        let fresh: Vec<NodeId> = self
+            .tree
+            .popups()
+            .iter()
+            .map(|popup| popup.float)
+            .filter(|float| {
+                !self
+                    .painted_popups
+                    .iter()
+                    .any(|(painted, _)| painted == float)
+            })
+            .collect();
+        for float in fresh {
+            self.tree.mark_painted(Surface::Popup(float));
+        }
+        let tree = &self.tree;
+        self.painted_popups
+            .retain(|(float, _)| tree.popups().iter().any(|popup| popup.float == *float));
+        if self.full_repaint {
+            self.full_repaint = false;
+            self.painted_popups.clear();
+            self.tree.mark_painted(Surface::Window);
+            let bounds = canvas.bounds();
+            self.tree
+                .paint(&mut canvas.painter(bounds), &mut common.shared);
+            damage.add(bounds);
+            #[cfg(test)]
+            {
+                self.repainted = damage.clone();
+            }
+            return;
+        }
+        let repaint = self.tree.take_damage(Surface::Window);
+        for blit in &repaint.blits {
+            canvas.shift_rows(blit.area, blit.dy);
+            damage.add(blit.area);
+        }
+        let mut painting = canvas.painting();
+        for region in repaint.regions.rects() {
+            self.tree
+                .paint(&mut painting.region(*region), &mut common.shared);
+        }
+        drop(painting);
+        damage.extend(&repaint.regions);
+        #[cfg(test)]
+        {
+            self.repainted = repaint.regions;
+        }
+    }
+
+    /// 这个窗口自己还有要画的（全局的：描述过期、换主题、应用在走时间，由 [`super::Runtime`] 另看）。
+    pub(super) fn wants_frame(&self) -> bool {
+        self.full_repaint
+            || self.tree.needs_layout()
+            || self.tree.has_damage()
+            || self.tree.is_animating()
+    }
+
+    pub(super) fn text_cursor(&self) -> Option<Rect> {
+        let id = self.focused?;
+        self.tree.widget(id).text_cursor(self.tree.bounds(id))
+    }
+
+    pub(super) fn pointer_shape(&self) -> PointerShape {
+        self.hovered
+            .iter()
+            .rev()
+            .map(|id| self.tree.widget(*id).pointer_shape())
+            .find(|shape| *shape != PointerShape::Default)
+            .unwrap_or(PointerShape::Default)
+    }
+
+    /// 读屏软件要做的事：「按一下」交给那个控件，它不接就往上交（上面的知道是它第几个子控件那一支）；
+    /// 「聚焦」给能拿焦点的。读屏软件手里的编号可能是已经删掉的节点，认不出就不做。
+    pub(super) fn accessibility_action(
+        &mut self,
+        common: &mut Common<A>,
+        request: &accesskit::ActionRequest,
+        now: Instant,
+    ) {
+        let (target, part) = access_target(request.target_node);
+        if !self.listed || !self.tree.contains(target) {
+            return;
+        }
+        match request.action {
+            accesskit::Action::Click => {
+                let path = self.tree.path_to(target);
+                let mut pressed = part.map_or(Pressed::Itself, Pressed::Part);
+                for depth in (0..path.len()).rev() {
+                    let id = path[depth];
+                    if self.send(common, id, &Event::Activate(pressed), now) == Status::Handled {
+                        break;
+                    }
+                    let Some(parent) = depth.checked_sub(1) else {
+                        break;
+                    };
+                    let index = self
+                        .tree
+                        .children(path[parent])
+                        .iter()
+                        .position(|sibling| *sibling == id);
+                    pressed = Pressed::Child(index.expect("路径上的节点是上一个的子节点"));
+                }
+            }
+            accesskit::Action::Focus if self.tree.widget(target).focusable() => {
+                self.set_focus(common, Some(target), now);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn next_wakeup(&self) -> Option<Instant> {
+        self.timers.iter().map(|(_, at)| *at).min()
+    }
+}

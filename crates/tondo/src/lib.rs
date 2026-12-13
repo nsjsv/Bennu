@@ -12,21 +12,25 @@ mod damage;
 pub mod fonts;
 mod frame;
 mod geometry;
+mod glyph;
 mod image;
 mod paragraph;
+mod raster;
+mod scene;
 mod shadow;
 mod spring;
 mod strokes;
 mod text;
 mod text_edit;
 
+pub use accesskit;
 pub use app::{
     Application, Backdrop, Drag, DragImage, FrameContext, ImeInput, InputEvent, Key, KeyInput,
     Modifiers, PointerButton, PointerShape, Popup, PopupSide, ScrollDelta, Size, Transfer,
-    TransferKinds, WindowRequests,
+    TransferKinds, Waker, Window, WindowId, WindowRequests, MAIN_WINDOW,
 };
 pub use blur::blur_reach;
-pub use canvas::{Canvas, Painter};
+pub use canvas::{Canvas, Painter, Painting};
 pub use color::Color;
 pub use damage::Damage;
 pub use frame::{Frame, FrameGeometry, FrameStyle};

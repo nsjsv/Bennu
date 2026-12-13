@@ -4,7 +4,7 @@
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{button, column, dialog, row, text, text_input, App, Element};
+use crate::{button, column, dialog, row, text, text_input, App, Element, WindowId};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
@@ -26,7 +26,7 @@ struct Files {
 }
 
 impl App for Files {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let confirm = column![
             text("把「报告.pdf」移到回收站？"),
             text_input(self.note.as_str()).on_change(|app: &mut Files, text| app.note = text),
@@ -64,7 +64,7 @@ impl App for Files {
     }
 
     /// 只数响了几次，不接住：Tab 照样换焦点。
-    fn shortcut(&mut self, _key: &KeyInput) -> bool {
+    fn shortcut(&mut self, _window: WindowId, _key: &KeyInput) -> bool {
         self.shortcuts += 1;
         false
     }
@@ -155,4 +155,66 @@ fn the_backdrop_swallows_pointers_and_shortcuts_and_enter_confirms() {
     assert_eq!(harness.runtime.app().note, "");
     click(&mut harness, BEHIND);
     assert_eq!(harness.runtime.app().pressed, 2);
+}
+
+/// 页面主体是一个说「该有焦点」的列表，上面能弹确认框。
+#[derive(Default)]
+struct Pager {
+    selection: crate::Selection,
+    confirming: bool,
+}
+
+impl App for Pager {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![
+            crate::list(200, 20.0, |_: &Pager, index| {
+                text(format!("第 {index} 行")).into()
+            })
+            .selection(self.selection.clone())
+            .on_select(|app: &mut Pager, selection| app.selection = selection)
+            .focused(true),
+            dialog(self.confirming, text("确定？"))
+                .on_dismiss(|app: &mut Pager| app.confirming = false),
+        ]
+        .into()
+    }
+
+    fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
+        // 列表不管字母：`d` 落到这里，开确认框。
+        let open = key.text.as_deref() == Some("d");
+        self.confirming |= open;
+        open
+    }
+}
+
+#[test]
+fn a_list_that_wants_focus_pages_by_its_own_height_and_yields_to_a_dialog() {
+    // 300 高、每行 20：一页 15 行。
+    let mut harness = Harness::new(Pager::default(), 300, 300);
+    harness.settle();
+    let cursor = |harness: &Harness<Pager>| harness.runtime.app().selection.cursor();
+    press_in(&mut harness, Key::Down, None);
+    assert_eq!(
+        cursor(&harness),
+        Some(0),
+        "没点过也拿着焦点：方向键落在第一行"
+    );
+    press_in(&mut harness, Key::PageDown, None);
+    assert_eq!(cursor(&harness), Some(15), "一页按自己看得见的高度翻");
+    press_in(&mut harness, Key::Other, Some("d"));
+    assert!(harness.runtime.app().confirming);
+    press_in(&mut harness, Key::Down, None);
+    assert_eq!(cursor(&harness), Some(15), "确认框开着：列表要焦点也不给");
+    press_in(&mut harness, Key::Escape, None);
+    press_in(&mut harness, Key::Down, None);
+    assert_eq!(cursor(&harness), Some(16), "关了焦点回到列表");
+}
+
+fn press_in(harness: &mut Harness<Pager>, key: Key, text: Option<&str>) {
+    harness.send(InputEvent::Key(KeyInput {
+        key,
+        text: text.map(str::to_owned),
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
 }

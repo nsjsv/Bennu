@@ -1,0 +1,443 @@
+//! 弹出面（菜单）：每块一个不归窗口管理器管的窗口（override-redirect），自己按屏幕摆：往下弹的放不下翻到
+//! 上面，往旁边弹的放不下翻到左边，再往里挪到屏幕里。
+//!
+//! - 照应用报的建、收，报的样子（锚点、大小）变了就是新的一块。
+//! - 开着菜单时抓住指针和键盘：别的程序那里按一下收起菜单，按键归菜单。
+//! - 有混合器时整块面（带阴影那圈）都建出来，透明的地方透出后面；没有混合器时只建菜单本身那一块，阴影
+//!   画出来会是黑的。
+
+use tondo::{Canvas, Damage, InputEvent, Popup, PopupSide, Rect};
+use x11rb::connection::Connection;
+use x11rb::errors::ReplyOrIdError;
+use x11rb::protocol::xproto::{
+    AtomEnum, ButtonPressEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask,
+    Gcontext, GrabMode, PropMode, Window as XWindow, WindowClass,
+};
+use x11rb::wrapper::ConnectionExt as _;
+use x11rb::xcb_ffi::XCBConnection;
+
+use super::client::Client;
+use super::present::Image;
+
+/// 弹出面要收的事件。
+fn events() -> EventMask {
+    EventMask::EXPOSURE
+        | EventMask::BUTTON_PRESS
+        | EventMask::BUTTON_RELEASE
+        | EventMask::POINTER_MOTION
+        | EventMask::ENTER_WINDOW
+        | EventMask::LEAVE_WINDOW
+        | EventMask::KEY_PRESS
+        | EventMask::KEY_RELEASE
+}
+
+/// 一个窗口开着的弹出面。
+#[derive(Default)]
+pub(crate) struct Popups {
+    /// 建出来的，按建的先后（父面在前）。
+    open: Vec<PopupWindow>,
+    /// 收起来了（在外面按了）、应用还在报的。
+    dismissed: Vec<u64>,
+    /// 抓着指针和键盘。
+    grabbed: bool,
+}
+
+struct PopupWindow {
+    spec: Popup,
+    xid: XWindow,
+    gc: Gcontext,
+    canvas: Canvas,
+    image: Image,
+    /// 面上哪一点对着 X 窗口的左上角：整块面建出来时是 (0, 0)，只建菜单那块时是菜单在面上的位置。
+    origin: (i32, i32),
+    /// 面的左上角在屏幕上的哪（子菜单按它摆）。
+    screen: (i32, i32),
+    /// X 窗口在屏幕上占的那块。
+    area: Rect,
+    exposed: bool,
+}
+
+impl PopupWindow {
+    /// 应用报的这一块是不是还是建出来的那一块（缩放在 X11 下跟着窗口，不算）。
+    fn same_as(&self, spec: &Popup) -> bool {
+        let old = &self.spec;
+        (
+            old.id, old.parent, old.side, old.anchor, old.offset, old.size, old.body,
+        ) == (
+            spec.id,
+            spec.parent,
+            spec.side,
+            spec.anchor,
+            spec.offset,
+            spec.size,
+            spec.body,
+        )
+    }
+}
+
+impl Popups {
+    pub(crate) fn id_of(&self, xid: XWindow) -> Option<u64> {
+        self.open
+            .iter()
+            .find(|open| open.xid == xid)
+            .map(|open| open.spec.id)
+    }
+
+    /// 弹出面 `id` 上哪一点对着它的 X 窗口的左上角。
+    pub(crate) fn origin(&self, id: u64) -> Option<(i32, i32)> {
+        self.open
+            .iter()
+            .find(|open| open.spec.id == id)
+            .map(|open| open.origin)
+    }
+
+    pub(crate) fn expose(&mut self, id: u64) {
+        if let Some(open) = self.open.iter_mut().find(|open| open.spec.id == id) {
+            open.exposed = true;
+        }
+    }
+
+    pub(crate) fn windows(&self) -> impl Iterator<Item = XWindow> + '_ {
+        self.open.iter().map(|open| open.xid)
+    }
+
+    /// 收掉 `index` 和它后面的（后面的可能是它的子菜单），从后往前。
+    fn close_from(&mut self, conn: &XCBConnection, index: usize) {
+        while self.open.len() > index {
+            let open = self.open.pop().expect("刚看过还有");
+            open.image.destroy(conn);
+            let _ = conn.free_gc(open.gc);
+            let _ = conn.destroy_window(open.xid);
+        }
+    }
+
+    pub(crate) fn destroy(mut self, conn: &XCBConnection) {
+        self.close_from(conn, 0);
+    }
+}
+
+impl Client {
+    /// 照应用现在报的窗口 `index` 的弹出面建、收（排版在画里，所以在画之后调），开着时抓住指针和键盘。
+    pub(crate) fn sync_popups(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
+        let window = self.windows[index].id;
+        let wanted = self.app.popups(window);
+        let popups = &mut self.windows[index].popups;
+        popups
+            .dismissed
+            .retain(|id| wanted.iter().any(|popup| popup.id == *id));
+        let wanted: Vec<Popup> = wanted
+            .into_iter()
+            .filter(|popup| !popups.dismissed.contains(&popup.id))
+            .collect();
+        let same = popups
+            .open
+            .iter()
+            .zip(&wanted)
+            .take_while(|(open, spec)| open.same_as(spec))
+            .count();
+        popups.close_from(&self.conn, same);
+        for (open, spec) in popups.open.iter_mut().zip(&wanted) {
+            open.spec = spec.clone();
+        }
+        for spec in &wanted[same..] {
+            let open = self.create_popup(index, spec)?;
+            self.windows[index].popups.open.push(open);
+        }
+        self.sync_grab(index)
+    }
+
+    /// 有弹出面就抓住指针和键盘（我们自己的窗口照样收到它们上面的事件），都收了放开。
+    fn sync_grab(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
+        let popups = &mut self.windows[index].popups;
+        match (popups.open.first(), popups.grabbed) {
+            (Some(first), false) => {
+                let mask = EventMask::BUTTON_PRESS
+                    | EventMask::BUTTON_RELEASE
+                    | EventMask::POINTER_MOTION
+                    | EventMask::ENTER_WINDOW
+                    | EventMask::LEAVE_WINDOW;
+                let time = self.last_time;
+                drop(self.conn.grab_pointer(
+                    true,
+                    first.xid,
+                    mask,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                    x11rb::NONE,
+                    x11rb::NONE,
+                    time,
+                )?);
+                drop(self.conn.grab_keyboard(
+                    true,
+                    first.xid,
+                    time,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )?);
+                popups.grabbed = true;
+            }
+            (None, true) => {
+                self.conn.ungrab_pointer(x11rb::CURRENT_TIME)?;
+                self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
+                popups.grabbed = false;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 父面（`None` 是窗口内容）的左上角在屏幕上的哪。
+    fn parent_on_screen(
+        &self,
+        index: usize,
+        parent: Option<u64>,
+    ) -> Result<(i32, i32), ReplyOrIdError> {
+        let top = &self.windows[index];
+        if let Some(parent) =
+            parent.and_then(|id| top.popups.open.iter().find(|open| open.spec.id == id))
+        {
+            return Ok(parent.screen);
+        }
+        let reply = self
+            .conn
+            .translate_coordinates(top.xid, self.root, 0, 0)?
+            .reply()?;
+        Ok((i32::from(reply.dst_x), i32::from(reply.dst_y)))
+    }
+
+    fn create_popup(&mut self, index: usize, spec: &Popup) -> Result<PopupWindow, ReplyOrIdError> {
+        let parent = self.parent_on_screen(index, spec.parent)?;
+        let root = &self.conn.setup().roots[self.screen];
+        let screen = Rect::new(
+            0,
+            0,
+            i32::from(root.width_in_pixels),
+            i32::from(root.height_in_pixels),
+        );
+        let anchor = spec.anchor.translate(parent.0, parent.1);
+        let body = place(spec, anchor, screen);
+        let surface_origin = (body.0 - spec.body.x, body.1 - spec.body.y);
+        let composited = self.composited();
+        let (position, size, origin) = match composited {
+            true => (surface_origin, (spec.size.width, spec.size.height), (0, 0)),
+            false => (
+                body,
+                (spec.body.width as u32, spec.body.height as u32),
+                (spec.body.x, spec.body.y),
+            ),
+        };
+        let conn = &*self.conn;
+        let xid = conn.generate_id()?;
+        conn.create_window(
+            self.visual.depth,
+            xid,
+            self.root,
+            position.0 as i16,
+            position.1 as i16,
+            size.0.max(1) as u16,
+            size.1.max(1) as u16,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            self.visual.id,
+            &CreateWindowAux::new()
+                .background_pixmap(x11rb::NONE)
+                .border_pixel(0)
+                .colormap(self.visual.colormap)
+                .override_redirect(1)
+                .save_under(1)
+                .event_mask(events()),
+        )?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            xid,
+            self.atoms._NET_WM_WINDOW_TYPE,
+            AtomEnum::ATOM,
+            &[self.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU],
+        )?;
+        let gc = conn.generate_id()?;
+        conn.create_gc(gc, xid, &CreateGCAux::new().graphics_exposures(0))?;
+        conn.map_window(xid)?;
+        let window = self.windows[index].id;
+        self.dispatch_input(
+            window,
+            InputEvent::PopupPlaced {
+                id: spec.id,
+                x: body.0 - parent.0,
+                y: body.1 - parent.1,
+            },
+        );
+        let mut canvas = Canvas::new(1, 1);
+        canvas.resize(spec.size.width, spec.size.height);
+        Ok(PopupWindow {
+            spec: spec.clone(),
+            xid,
+            gc,
+            canvas,
+            image: Image::new(self.visual.depth),
+            origin,
+            screen: surface_origin,
+            area: Rect::new(position.0, position.1, size.0 as i32, size.1 as i32),
+            exposed: true,
+        })
+    }
+
+    /// 屏幕上有混合器在跑（窗口能透明）。
+    fn composited(&self) -> bool {
+        let name = format!("_NET_WM_CM_S{}", self.screen);
+        self.conn
+            .intern_atom(false, name.as_bytes())
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .and_then(|atom| self.conn.get_selection_owner(atom.atom).ok())
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|owner| owner.owner != x11rb::NONE)
+    }
+
+    /// 画窗口 `index` 的弹出面。返回要不要等服务器回信。
+    pub(crate) fn present_popups(&mut self, index: usize) -> Result<bool, ReplyOrIdError> {
+        let top = &mut self.windows[index];
+        let window = top.id;
+        let mut waits = false;
+        for open in &mut top.popups.open {
+            let (width, height) = (open.spec.size.width, open.spec.size.height);
+            if (open.canvas.width(), open.canvas.height()) != (width, height) {
+                open.canvas.resize(width, height);
+                open.exposed = true;
+            }
+            let mut damage = Damage::default();
+            self.app
+                .paint_popup(window, open.spec.id, &mut open.canvas, &mut damage);
+            if std::mem::take(&mut open.exposed) {
+                damage.add(open.canvas.bounds());
+            }
+            waits |= open.image.present(
+                &self.conn,
+                self.shared_memory,
+                open.xid,
+                open.gc,
+                &open.canvas,
+                &damage,
+                open.origin,
+            )?;
+        }
+        Ok(waits)
+    }
+
+    /// 抓着指针时在我们所有窗口外面按了（按的事件交给抓着的那块弹出面，位置在它外面）：收起所有菜单。
+    pub(crate) fn pressed_outside(&mut self, event: &ButtonPressEvent) -> bool {
+        let Some(index) = self
+            .windows
+            .iter()
+            .position(|top| top.popups.grabbed && top.popups.id_of(event.event).is_some())
+        else {
+            return false;
+        };
+        let top = &self.windows[index];
+        let (x, y) = (f64::from(event.root_x) + 0.5, f64::from(event.root_y) + 0.5);
+        let inside = top.popups.open.iter().any(|open| open.area.contains(x, y));
+        if inside || self.locate_on_screen(event.root_x, event.root_y) {
+            return false;
+        }
+        let window = top.id;
+        let first = top.popups.open[0].spec.id;
+        let popups = &mut self.windows[index].popups;
+        let ids: Vec<u64> = popups.open.iter().map(|open| open.spec.id).collect();
+        popups.dismissed.extend(ids);
+        popups.close_from(&self.conn, 0);
+        let _ = self.sync_grab(index);
+        self.dispatch_input(window, InputEvent::PopupClosed(first));
+        true
+    }
+
+    /// 屏幕上这一点在不在我们的哪个窗口里（指针抓着时，在自己的窗口上按的照样交给那个窗口）。
+    fn locate_on_screen(&self, x: i16, y: i16) -> bool {
+        self.windows.iter().any(|top| {
+            let Ok(reply) = self
+                .conn
+                .translate_coordinates(self.root, top.xid, x, y)
+                .map_err(drop)
+                .and_then(|cookie| cookie.reply().map_err(drop))
+            else {
+                return false;
+            };
+            let (width, height) = top.size();
+            (0..width as i32).contains(&i32::from(reply.dst_x))
+                && (0..height as i32).contains(&i32::from(reply.dst_y))
+        })
+    }
+}
+
+/// 菜单本身（`spec.body`）的左上角放在屏幕上的哪：贴着锚点（屏幕坐标）放，放不下翻过去，再挪进屏幕。
+fn place(spec: &Popup, anchor: Rect, screen: Rect) -> (i32, i32) {
+    let (width, height) = (spec.body.width, spec.body.height);
+    let slide = |value: i32, length: i32, low: i32, high: i32| value.min(high - length).max(low);
+    match spec.side {
+        PopupSide::Below => {
+            let below = anchor.bottom() + spec.offset.1;
+            let y = match below + height > screen.bottom() {
+                true => anchor.y - spec.offset.1 - height,
+                false => below,
+            };
+            let x = slide(anchor.x + spec.offset.0, width, screen.x, screen.right());
+            (x, slide(y, height, screen.y, screen.bottom()))
+        }
+        PopupSide::Beside => {
+            let beside = anchor.right() + spec.offset.0;
+            let x = match beside + width > screen.right() {
+                true => anchor.x - spec.offset.0 - width,
+                false => beside,
+            };
+            let y = slide(anchor.y + spec.offset.1, height, screen.y, screen.bottom());
+            (slide(x, width, screen.x, screen.right()), y)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tondo::Size;
+
+    fn menu(side: PopupSide, anchor: Rect) -> Popup {
+        Popup {
+            id: 1,
+            parent: None,
+            anchor,
+            side,
+            offset: (0, 6),
+            size: Size {
+                width: 220,
+                height: 320,
+            },
+            body: Rect::new(10, 10, 200, 300),
+            scale: 1.0,
+            closing: false,
+        }
+    }
+
+    const SCREEN: Rect = Rect::new(0, 0, 1920, 1080);
+
+    #[test]
+    fn a_menu_drops_below_its_anchor_and_flips_above_when_there_is_no_room() {
+        let below = menu(PopupSide::Below, Rect::new(100, 100, 80, 30));
+        assert_eq!(place(&below, below.anchor, SCREEN), (100, 136));
+        let near_bottom = menu(PopupSide::Below, Rect::new(100, 900, 80, 30));
+        assert_eq!(place(&near_bottom, near_bottom.anchor, SCREEN), (100, 594));
+        let near_right = menu(PopupSide::Below, Rect::new(1850, 100, 60, 30));
+        assert_eq!(
+            place(&near_right, near_right.anchor, SCREEN).0,
+            1720,
+            "往里挪"
+        );
+    }
+
+    #[test]
+    fn a_submenu_opens_to_the_right_and_flips_left_at_the_edge() {
+        let mut beside = menu(PopupSide::Beside, Rect::new(400, 200, 200, 32));
+        beside.offset = (0, -6);
+        assert_eq!(place(&beside, beside.anchor, SCREEN), (600, 194));
+        let mut at_edge = menu(PopupSide::Beside, Rect::new(1700, 200, 200, 32));
+        at_edge.offset = (0, -6);
+        assert_eq!(place(&at_edge, at_edge.anchor, SCREEN).0, 1500);
+    }
+}

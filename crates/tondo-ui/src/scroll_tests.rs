@@ -9,7 +9,7 @@ use tondo::Application;
 use super::harness::Harness;
 use crate::{
     button, column, container, fill, layers, lazy, list, scroll, text, Align, App, ButtonStyle,
-    Element, Tone,
+    Element, Tone, WindowId, MAIN_WINDOW,
 };
 
 const ROWS: usize = 100_000;
@@ -21,7 +21,7 @@ struct Files {
 }
 
 impl App for Files {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let rows = list(ROWS, 28.0, |app: &Files, index| {
             let style = if index == app.selected {
                 ButtonStyle::Primary
@@ -44,7 +44,7 @@ impl App for Files {
 
 /// 列表里生成了多少行（子控件减去选中块和滑块；没在拉框）。
 fn materialized_rows(harness: &Harness<Files>) -> usize {
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let list = tree.children(root)[0];
     tree.children(list).len() - 2
@@ -66,7 +66,7 @@ fn scrolling_moves_pixels_and_repaints_only_what_it_must() {
     for _ in 0..6 {
         harness.wheel(100.0, 100.0, 1.0);
         for _ in 0..30 {
-            if !harness.runtime.wants_frame() {
+            if !harness.wants_frame() {
                 break;
             }
             let damage = harness.frame();
@@ -105,7 +105,7 @@ fn rows_scrolled_into_view_respond_to_clicks() {
     harness.click(40.0, 14.0);
     harness.settle();
     assert_eq!(harness.runtime.app().selected, 30);
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -143,7 +143,7 @@ struct Feed {
 }
 
 impl App for Feed {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let posts = (0..40).map(|index| {
             let label = if index == 0 {
                 format!("赞 {}", self.likes)
@@ -187,7 +187,7 @@ struct Sections {
 }
 
 impl App for Sections {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         let builds = Rc::clone(&self.header_builds);
         let header = lazy(self.title, move |app: &Sections| {
             builds.set(builds.get() + 1);
@@ -217,8 +217,7 @@ fn lazy_skips_rebuilding_when_its_dependencies_stay_the_same() {
     harness.settle();
     assert_eq!(harness.runtime.app().count, 1);
     assert_eq!(builds.get(), 1, "标题没变，不该重新生成");
-    harness.runtime.app.title = "新标题";
-    harness.runtime.view_stale = true;
+    harness.change(|app| app.title = "新标题");
     harness.settle();
     assert_eq!(builds.get(), 2);
 }
@@ -231,6 +230,7 @@ fn list_frame_costs() {
 
     let mut harness = Harness::new(Files { selected: 0 }, 2560, 1440);
     harness.runtime.configure(
+        MAIN_WINDOW,
         tondo::Size {
             width: 2560,
             height: 1440,
@@ -243,6 +243,7 @@ fn list_frame_costs() {
         let mut damage = tondo::Damage::default();
         let start = Instant::now();
         harness.runtime.paint(
+            MAIN_WINDOW,
             tondo::FrameContext {
                 now,
                 previous_frame: std::time::Duration::ZERO,
@@ -257,7 +258,7 @@ fn list_frame_costs() {
     let mut scrolls = Vec::new();
     for _ in 0..20 {
         harness.wheel(400.0, 400.0, 1.0);
-        while harness.runtime.wants_frame() {
+        while harness.wants_frame() {
             scrolls.push(frame(&mut harness));
         }
     }
@@ -266,7 +267,7 @@ fn list_frame_costs() {
     for row in 0..20 {
         harness.click(200.0, 28.0 * 2.0 * row as f64 + 20.0);
         clicks.push(frame(&mut harness));
-        while harness.runtime.wants_frame() {
+        while harness.wants_frame() {
             frame(&mut harness);
         }
     }
@@ -293,13 +294,12 @@ fn hovered_rows_that_scroll_away_are_forgotten() {
         harness.frames(2);
     }
     harness.settle();
-    let hovered = harness.runtime.hovered.clone();
-    assert!(hovered.iter().all(|id| harness.runtime.tree.contains(*id)));
+    let hovered = harness.runtime.pane(MAIN_WINDOW).hovered.clone();
+    assert!(hovered.iter().all(|id| harness.tree().contains(*id)));
     assert_eq!(
         hovered.last().copied(),
         harness
-            .runtime
-            .tree
+            .tree()
             .hit(crate::tree::Surface::Window, 60.0, 20.0)
             .last()
             .copied()

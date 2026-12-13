@@ -1,0 +1,324 @@
+//! 真正改像素的那一层：画布上连续的几整行（整块或分给一个线程的一条），每一步只碰这几行和这一步
+//! 自己的裁剪框的交。各种形状的逐像素算法都在这里（和别的模块里的 `impl Raster`）。
+
+use std::cell::Cell;
+
+use crate::corner::{CornerMask, RoundedShape};
+use crate::scene::Step;
+use crate::{Color, Rect};
+
+thread_local! {
+    /// 淡入淡出的一组先画进去的透明底，每个画的线程留一块接着用（最大是一条的宽乘 32 行）。
+    static GROUP_BUFFER: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
+pub(crate) struct Raster<'a> {
+    /// 一行 `stride` 个像素，第一个像素在画布上的 `origin`。
+    pixels: &'a mut [u8],
+    stride: i32,
+    origin: (i32, i32),
+    /// 这些像素占的范围（再和整次重画的区域交过）。
+    rows: Rect,
+    /// 当前这一步能画的地方：`rows` 和这一步的裁剪框的交。
+    pub(crate) clip: Rect,
+}
+
+impl<'a> Raster<'a> {
+    pub(crate) fn new(pixels: &'a mut [u8], stride: i32, origin: (i32, i32), rows: Rect) -> Self {
+        Self {
+            pixels,
+            stride,
+            origin,
+            rows,
+            clip: rows,
+        }
+    }
+
+    /// 换到下一步：只能画在 `clip` 和这几行的交里。
+    pub(crate) fn restrict(&mut self, clip: Rect) {
+        self.clip = self.rows.intersect(clip);
+    }
+
+    fn index(&self, x: i32, y: i32) -> usize {
+        let (left, top) = self.origin;
+        ((y - top) as usize * self.stride as usize + (x - left) as usize) * 4
+    }
+
+    /// 一组（`steps`）先画进一块透明的底，再整块按 `opacity` 混上来：组里叠着的东西（格子的底和
+    /// 上面的字）不会互相透出来。
+    pub(crate) fn draw_group(&mut self, area: Rect, opacity: f32, steps: &[Step]) {
+        let area = area.intersect(self.clip);
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        if area.is_empty() || alpha == 0 {
+            return;
+        }
+        // 组里套组的拿到的是空的，自己另分配。
+        let mut buffer = GROUP_BUFFER.take();
+        buffer.clear();
+        buffer.resize(area.area() as usize * 4, 0);
+        let mut inner = Raster::new(&mut buffer, area.width, (area.x, area.y), area);
+        for step in steps {
+            step.paint(&mut inner);
+        }
+        let row_bytes = area.width as usize * 4;
+        for (row, y) in buffer.chunks_exact(row_bytes).zip(area.y..area.bottom()) {
+            let span = self.span_mut(y, area.x, area.right());
+            for (target, source) in span
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(row.as_chunks::<4>().0)
+            {
+                let source = u32::from_le_bytes(*source);
+                if source != 0 {
+                    blend(target, scale_channels(source, alpha).to_le_bytes());
+                }
+            }
+        }
+        GROUP_BUFFER.set(buffer);
+    }
+
+    /// 第 `y` 行 `[start, end)` 那段像素。
+    pub(crate) fn span_mut(&mut self, y: i32, start: i32, end: i32) -> &mut [u8] {
+        let from = self.index(start, y);
+        &mut self.pixels[from..from + (end - start) as usize * 4]
+    }
+
+    pub(crate) fn blend_pixel(&mut self, x: i32, y: i32, source: [u8; 4]) {
+        let index = self.index(x, y);
+        blend(&mut self.pixels[index..index + 4], source);
+    }
+
+    /// 一行里 `[start, end)` 盖上同一个预乘颜色。
+    pub(crate) fn fill_span(&mut self, y: i32, start: i32, end: i32, source: [u8; 4]) {
+        if start >= end {
+            return;
+        }
+        let span = self.span_mut(y, start, end);
+        if source[3] == 255 {
+            for pixel in span.as_chunks_mut::<4>().0 {
+                *pixel = source;
+            }
+        } else {
+            for pixel in span.as_chunks_mut::<4>().0 {
+                blend(pixel, source);
+            }
+        }
+    }
+
+    pub(crate) fn clear(&mut self, rect: Rect, color: Color) {
+        let area = rect.intersect(self.clip);
+        if area.is_empty() {
+            return;
+        }
+        let source = color.premultiplied(1.0);
+        for y in area.y..area.bottom() {
+            for pixel in self
+                .span_mut(y, area.x, area.right())
+                .as_chunks_mut::<4>()
+                .0
+            {
+                *pixel = source;
+            }
+        }
+    }
+
+    pub(crate) fn fill_rect(&mut self, rect: Rect, color: Color) {
+        let area = rect.intersect(self.clip);
+        let source = color.premultiplied(1.0);
+        for y in area.y..area.bottom() {
+            self.fill_span(y, area.x, area.right(), source);
+        }
+    }
+
+    /// 整像素对齐的圆角矩形，四个角查 `mask`（这种角的覆盖率表），其余整段填。
+    pub(crate) fn fill_rounded_rect(&mut self, rect: Rect, mask: &CornerMask, color: Color) {
+        let area = rect.intersect(self.clip);
+        if area.is_empty() {
+            return;
+        }
+        let size = mask.size;
+        let solid = color.premultiplied(1.0);
+        let scaled = |coverage: u8| {
+            solid.map(|channel| div255(u32::from(channel) * u32::from(coverage)) as u8)
+        };
+        // 角那几行、几列的范围；奇数宽高时左右（上下）的角会共用中间一列（一行），只画一次。
+        let top_end = (rect.y + size).min(rect.bottom());
+        let bottom_start = (rect.bottom() - size).max(top_end);
+        let left_end = (rect.x + size).min(rect.right());
+        let right_start = (rect.right() - size).max(left_end);
+        for y in area.y..area.bottom() {
+            let mask_row = if y < top_end {
+                y - rect.y
+            } else if y >= bottom_start {
+                rect.bottom() - 1 - y
+            } else {
+                self.fill_span(y, area.x, area.right(), solid);
+                continue;
+            };
+            let row = &mask.coverage[(mask_row * size) as usize..((mask_row + 1) * size) as usize];
+            // 角里覆盖率满了的那几列并进中间整段填，只有边上那几个逐个混。
+            let solid_from = mask.solid_from[mask_row as usize];
+            let left_end = (rect.x + solid_from).min(left_end);
+            let right_start = (rect.right() - solid_from).max(right_start);
+            for x in area.x..left_end.min(area.right()) {
+                let coverage = row[(x - rect.x) as usize];
+                if coverage > 0 {
+                    self.blend_pixel(x, y, scaled(coverage));
+                }
+            }
+            self.fill_span(
+                y,
+                left_end.max(area.x),
+                right_start.min(area.right()),
+                solid,
+            );
+            for x in right_start.max(area.x)..area.right() {
+                let coverage = row[(rect.right() - 1 - x) as usize];
+                if coverage > 0 {
+                    self.blend_pixel(x, y, scaled(coverage));
+                }
+            }
+        }
+    }
+
+    /// 边缘不在整像素上的形状（缩放中）：每行中间覆盖率只取决于这一行的那段整段填，两头和角上
+    /// 的像素逐个算。查不了表：小数位置一变覆盖率就变。
+    pub(crate) fn fill_shape(&mut self, shape: &RoundedShape, color: Color) {
+        let area = shape.pixel_bounds().intersect(self.clip);
+        let solid = color.premultiplied(1.0);
+        for y in area.y..area.bottom() {
+            let (start, end, coverage) = shape.row_interior(y);
+            let start = start.clamp(area.x, area.right());
+            let end = end.clamp(start, area.right());
+            self.blend_shape_pixels(y, area.x, start, color, shape);
+            if coverage >= 1.0 {
+                self.fill_span(y, start, end, solid);
+            } else if coverage > 0.0 {
+                self.fill_span(y, start, end, color.premultiplied(coverage));
+            }
+            self.blend_shape_pixels(y, end, area.right(), color, shape);
+        }
+    }
+
+    /// 外框覆盖率减去内框覆盖率。每行里内框整段盖满（或外框整段盖满、内框没盖到）的那段覆盖率
+    /// 一样，整段算；只有两头和角上的像素逐个算。
+    pub(crate) fn stroke_shape(
+        &mut self,
+        outer: &RoundedShape,
+        inner: &RoundedShape,
+        color: Color,
+    ) {
+        let area = outer.pixel_bounds().intersect(self.clip);
+        for y in area.y..area.bottom() {
+            let (outer_start, outer_end, outer_row) = outer.row_interior(y);
+            let (inner_start, inner_end, inner_row) = inner.row_interior(y);
+            // 内框的中段落在外框的中段里面时，这一段的覆盖率只取决于这一行。
+            let (start, end) = if inner_end > inner_start {
+                (inner_start.max(outer_start), inner_end.min(outer_end))
+            } else {
+                (outer_start, outer_end)
+            };
+            let start = start.clamp(area.x, area.right());
+            let end = end.clamp(start, area.right());
+            let middle = outer_row
+                * (1.0
+                    - if inner_end > inner_start {
+                        inner_row
+                    } else {
+                        0.0
+                    });
+            for x in (area.x..start).chain(end..area.right()) {
+                let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
+                if coverage > 0.0 {
+                    self.blend_pixel(x, y, color.premultiplied(coverage));
+                }
+            }
+            if middle > 0.0 {
+                self.fill_span(y, start, end, color.premultiplied(middle));
+            }
+        }
+    }
+
+    /// 按 8 位覆盖率蒙版（`target` 那么大，一行接一行）画一块颜色。
+    pub(crate) fn draw_mask(&mut self, target: Rect, mask: &[u8], color: Color) {
+        let area = target.intersect(self.clip);
+        let [r, g, b, a] = color.premultiplied(1.0).map(u32::from);
+        for y in area.y..area.bottom() {
+            let mask_row = (y - target.y) as usize * target.width as usize;
+            for x in area.x..area.right() {
+                let coverage = u32::from(mask[mask_row + (x - target.x) as usize]);
+                if coverage == 0 {
+                    continue;
+                }
+                let scale = |channel: u32| div255(channel * coverage) as u8;
+                self.blend_pixel(x, y, [scale(r), scale(g), scale(b), scale(a)]);
+            }
+        }
+    }
+
+    /// 非预乘的 RGBA 位图（彩色表情字形），`target` 那么大。
+    pub(crate) fn draw_rgba(&mut self, target: Rect, rgba: &[u8]) {
+        let area = target.intersect(self.clip);
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let index =
+                    ((y - target.y) as usize * target.width as usize + (x - target.x) as usize) * 4;
+                let alpha = u32::from(rgba[index + 3]);
+                if alpha == 0 {
+                    continue;
+                }
+                let premultiply = |channel: u8| div255(u32::from(channel) * alpha) as u8;
+                self.blend_pixel(
+                    x,
+                    y,
+                    [
+                        premultiply(rgba[index]),
+                        premultiply(rgba[index + 1]),
+                        premultiply(rgba[index + 2]),
+                        alpha as u8,
+                    ],
+                );
+            }
+        }
+    }
+
+    fn blend_shape_pixels(
+        &mut self,
+        y: i32,
+        start: i32,
+        end: i32,
+        color: Color,
+        shape: &RoundedShape,
+    ) {
+        for x in start..end {
+            let coverage = shape.coverage(x, y);
+            if coverage > 0.0 {
+                self.blend_pixel(x, y, color.premultiplied(coverage));
+            }
+        }
+    }
+}
+
+fn blend(destination: &mut [u8], source: [u8; 4]) {
+    let keep = 255 - u32::from(source[3]);
+    let below = u32::from_le_bytes(destination.try_into().expect("一个像素四个字节"));
+    let blended = u32::from_le_bytes(source) + scale_channels(below, keep);
+    destination.copy_from_slice(&blended.to_le_bytes());
+}
+
+/// 四个通道各乘 `keep / 255`（四舍五入，和 [`div255`] 逐个算的结果一样）。两个通道一组塞进一个
+/// u32 一起乘：每组 16 位放得下 255 × 255 + 128，半透明的大块（悬停的淡底）快好几倍。
+pub(crate) fn scale_channels(pixel: u32, keep: u32) -> u32 {
+    let low = (pixel & 0x00ff_00ff) * keep + 0x0080_0080;
+    let low = ((low + ((low >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff;
+    let high = ((pixel >> 8) & 0x00ff_00ff) * keep + 0x0080_0080;
+    let high = (high + ((high >> 8) & 0x00ff_00ff)) & 0xff00_ff00;
+    low | high
+}
+
+/// `value / 255` 四舍五入，不做除法。
+pub(crate) fn div255(value: u32) -> u32 {
+    let value = value + 128;
+    (value + (value >> 8)) >> 8
+}

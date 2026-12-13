@@ -1,0 +1,435 @@
+//! 和合成器的连接，应用的窗口们。全局的（座位、剪贴板、输入法、事件循环）在 [`Client`] 里，每个窗口一个
+//! [`Toplevel`]。应用报哪些窗口就开哪些（[`Application::windows`]）：每处理完合成器的一件事、一个定时、
+//! 一次叫醒，都照应用现在报的建、收窗口，再看各窗口要不要画。
+
+use std::sync::Arc;
+
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
+use smithay_client_toolkit::reexports::calloop::ping::make_ping;
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle};
+use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::pointer::{CursorIcon, ThemedPointer};
+use smithay_client_toolkit::seat::SeatState;
+use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
+use smithay_client_toolkit::shell::xdg::XdgShell;
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{
+    delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+};
+use tondo::{Application, InputEvent, Modifiers, PointerShape, Rect, WindowId, WindowRequests};
+use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::wl_keyboard::WlKeyboard;
+use wayland_client::protocol::wl_output::{Transform, WlOutput};
+use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{Connection, QueueHandle};
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
+
+use super::decoration::resize_cursor;
+use super::regions::bind_effects;
+use super::scale::ScaleManagers;
+use super::text_input::TextInput;
+use super::toplevel::Toplevel;
+use super::transfer::Transfers;
+use crate::access::AccessEvent;
+use crate::RunError;
+
+/// 跑应用，直到它一个窗口都不报了（或者要退出）。空闲时阻塞在 Wayland 连接上，不定时醒。
+pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
+    let connection = Connection::connect_to_env()?;
+    let (globals, event_queue) = registry_queue_init::<Client>(&connection)?;
+    let queue = event_queue.handle();
+    let mut event_loop = EventLoop::<Client>::try_new()?;
+    WaylandSource::new(connection.clone(), event_queue)
+        .insert(event_loop.handle())
+        .map_err(|error| error.error)?;
+    // 读屏软件的适配器在后台线程上收到的交回这里。
+    let (access_events, access_channel) = channel::channel();
+    event_loop
+        .handle()
+        .insert_source(access_channel, |event, (), client| {
+            if let channel::Event::Msg(event) = event {
+                client.access_event(event);
+            }
+        })
+        .map_err(|error| error.error)?;
+
+    let mut client = Client {
+        registry: RegistryState::new(&globals),
+        seats: SeatState::new(&globals, &queue),
+        outputs: OutputState::new(&globals, &queue),
+        compositor: CompositorState::bind(&globals, &queue)?,
+        xdg_shell: XdgShell::bind(&globals, &queue)?,
+        shm: Shm::bind(&globals, &queue)?,
+        scales: ScaleManagers::bind(&globals, &queue),
+        effects: bind_effects(&globals, &queue),
+        app,
+        app_id: app_id.to_owned(),
+        windows: Vec::new(),
+        pointer: None,
+        shown_cursor: None,
+        pointer_window: None,
+        keyboard: None,
+        keyboard_window: None,
+        modifiers: Modifiers::default(),
+        last_press: None,
+        text_input: TextInput::bind(&globals, &queue),
+        transfers: Transfers::bind(&globals, &queue),
+        access_events,
+        loop_handle: event_loop.handle(),
+        connection,
+        queue,
+        failure: None,
+        exit: false,
+    };
+    // 别的线程叫醒：eventfd 只是写一下，几次叫醒在事件循环里合成一次。
+    let (ping, woken) = make_ping().map_err(calloop::Error::from)?;
+    event_loop
+        .handle()
+        .insert_source(woken, |(), &mut (), client| {
+            client.app.woken();
+            client.after_event();
+        })
+        .map_err(|error| error.error)?;
+    client.app.set_waker(Arc::new(move || ping.ping()));
+    client.sync_windows();
+    while !client.exit {
+        event_loop.dispatch(None, &mut client)?;
+    }
+    client.failure.map_or(Ok(()), Err)
+}
+
+pub(crate) struct Client {
+    registry: RegistryState,
+    pub(crate) seats: SeatState,
+    outputs: OutputState,
+    pub(crate) shm: Shm,
+    pub(crate) compositor: CompositorState,
+    pub(crate) xdg_shell: XdgShell,
+    pub(crate) scales: ScaleManagers,
+    pub(crate) effects: Option<ExtBackgroundEffectManagerV1>,
+    pub(crate) app: Box<dyn Application>,
+    pub(crate) app_id: String,
+    /// 开着的窗口，按建的先后。
+    pub(crate) windows: Vec<Toplevel>,
+    pub(crate) pointer: Option<ThemedPointer>,
+    /// 已经让合成器显示的指针形状；`None` 表示要重新设。
+    pub(crate) shown_cursor: Option<CursorIcon>,
+    /// 指针在哪个窗口（或它的弹出面）上。
+    pub(crate) pointer_window: Option<WindowId>,
+    pub(crate) keyboard: Option<WlKeyboard>,
+    /// 键盘焦点在哪个窗口（或它的弹出面）上：按键交给它。
+    pub(crate) keyboard_window: Option<WindowId>,
+    pub(crate) modifiers: Modifiers,
+    /// 最近一次按下的座位和序号：让窗口管理器拖窗口、改大小时要用。
+    pub(crate) last_press: Option<(WlSeat, u32)>,
+    pub(crate) text_input: TextInput,
+    pub(crate) transfers: Transfers,
+    /// 新窗口的读屏适配器往这里交事件。
+    pub(crate) access_events: Sender<AccessEvent>,
+    pub(crate) loop_handle: LoopHandle<'static, Client>,
+    pub(crate) connection: Connection,
+    /// 帧回调要挂在被分发的那个队列上，否则永远等不到。
+    pub(crate) queue: QueueHandle<Client>,
+    /// 建不出窗口（共享内存不够）：退出，[`run`] 把它交回去。
+    failure: Option<RunError>,
+    exit: bool,
+}
+
+impl Client {
+    pub(crate) fn index_of(&self, window: WindowId) -> Option<usize> {
+        self.windows.iter().position(|top| top.id == window)
+    }
+
+    /// 表面是哪个窗口的：窗口本身，或者它的一块弹出面（第二个是弹出面的编号）。
+    pub(crate) fn locate(&self, surface: &WlSurface) -> Option<(usize, Option<u64>)> {
+        self.windows.iter().enumerate().find_map(|(index, top)| {
+            if top.surface() == surface {
+                return Some((index, None));
+            }
+            top.popups.id_of(surface).map(|popup| (index, Some(popup)))
+        })
+    }
+
+    /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底跟着改；一个都不报了就退出。
+    pub(crate) fn sync_windows(&mut self) {
+        let wanted = self.app.windows();
+        if wanted.is_empty() {
+            self.exit = true;
+        }
+        let mut index = 0;
+        while index < self.windows.len() {
+            if wanted
+                .iter()
+                .any(|window| window.id == self.windows[index].id)
+            {
+                index += 1;
+                continue;
+            }
+            let closed = self.windows.remove(index);
+            for token in closed.timers() {
+                self.loop_handle.remove(token);
+            }
+            self.pointer_window = self.pointer_window.filter(|id| *id != closed.id);
+            self.keyboard_window = self.keyboard_window.filter(|id| *id != closed.id);
+        }
+        for spec in wanted {
+            match self.windows.iter_mut().find(|top| top.id == spec.id) {
+                Some(top) => top.update(spec),
+                None => match Toplevel::create(self, spec) {
+                    Ok(top) => self.windows.push(top),
+                    Err(error) => {
+                        self.failure = Some(error.into());
+                        self.exit = true;
+                    }
+                },
+            }
+        }
+    }
+
+    /// 把一个输入交给窗口 `window`，执行它要窗口做的事，再把它要的交回去（拖放时要看能不能放）。
+    /// 已经收掉的窗口（合成器、定时、管道里还排着给它的事）不交。一批输入都交完后再调用
+    /// [`Self::after_event`]。
+    pub(crate) fn dispatch_input(&mut self, window: WindowId, event: InputEvent) -> WindowRequests {
+        let mut requests = WindowRequests::default();
+        let Some(index) = self.index_of(window) else {
+            return requests;
+        };
+        self.app.input(window, event, &mut requests);
+        if requests.quit {
+            self.exit = true;
+        }
+        if requests.begin_move {
+            if let Some((seat, serial)) = &self.last_press {
+                self.windows[index].window.move_(seat, *serial);
+            }
+        }
+        self.transfer_requests(window, &mut requests);
+        requests
+    }
+
+    /// 合成器的一件事、一个定时、一次叫醒处理完：照应用报的建、收窗口，输入法、指针形状跟上，
+    /// 各窗口要画的画、定时跟上（应用状态是共用的，一个窗口里的输入可能让别的窗口也要画）。
+    pub(crate) fn after_event(&mut self) {
+        self.sync_windows();
+        self.sync_text_input();
+        self.refresh_pointer_shape();
+        // 一个窗口画的时候可能重新描述了所有窗口：已经看过的窗口也许又要画了，从头再看（每个窗口这一次
+        // 最多画一帧：没交出去的帧由重试定时接着画，不在这里打转）。
+        let mut drawn = vec![false; self.windows.len()];
+        while let Some(index) =
+            (0..self.windows.len()).find(|&index| !drawn[index] && self.wants_redraw(index))
+        {
+            drawn[index] = true;
+            self.draw(index);
+        }
+        for index in 0..self.windows.len() {
+            self.sync_wakeup(index);
+        }
+        self.sync_accessibility();
+    }
+
+    /// 配置好了、没在等帧回调，应用要画（或者定时到了、弹出面刚配置好，不管应用说要不要）。
+    fn wants_redraw(&self, index: usize) -> bool {
+        let top = &self.windows[index];
+        top.configured && !top.frame_pending && (top.woken || self.app.wants_frame(top.id))
+    }
+
+    /// 让事件循环在窗口 `index` 要求的时刻醒来；时刻变了就换掉原来的定时器。
+    pub(crate) fn sync_wakeup(&mut self, index: usize) {
+        let top = &mut self.windows[index];
+        let wanted = self.app.next_wakeup(top.id);
+        if top.wakeup.as_ref().map(|(at, _)| *at) == wanted {
+            return;
+        }
+        if let Some((_, token)) = top.wakeup.take() {
+            self.loop_handle.remove(token);
+        }
+        let Some(at) = wanted else {
+            return;
+        };
+        let window = top.id;
+        let inserted =
+            self.loop_handle
+                .insert_source(Timer::from_deadline(at), move |_, _, client| {
+                    if let Some(index) = client.index_of(window) {
+                        client.windows[index].wakeup = None;
+                        client.windows[index].woken = true;
+                    }
+                    client.after_event();
+                    TimeoutAction::Drop
+                });
+        if let Ok(token) = inserted {
+            self.windows[index].wakeup = Some((at, token));
+        }
+    }
+
+    /// 输入法跟着它进了的那个窗口：那里聚焦的输入框里的光标（换成表面上的逻辑像素）。
+    pub(crate) fn sync_text_input(&mut self) {
+        let cursor = self.text_input.window().and_then(|window| {
+            let top = &self.windows[self.index_of(window)?];
+            let rect = self.app.text_cursor(window)?;
+            let factor = top.scaling.factor();
+            let margin = top.margin;
+            let to_logical = |value: i32| (f64::from(value) / factor).round() as i32;
+            Some(Rect::new(
+                to_logical(rect.x + margin),
+                to_logical(rect.y + margin),
+                to_logical(rect.width).max(1),
+                to_logical(rect.height).max(1),
+            ))
+        });
+        self.text_input.sync(cursor);
+    }
+
+    /// 指针所在窗口要的形状；在外框上时是改大小的箭头。
+    pub(crate) fn refresh_pointer_shape(&mut self) {
+        let Some(pointer) = &self.pointer else {
+            return;
+        };
+        let Some(top) = self
+            .pointer_window
+            .and_then(|window| self.windows.iter().find(|top| top.id == window))
+        else {
+            return;
+        };
+        let icon = match top.frame_edge {
+            Some(edge) => resize_cursor(edge),
+            None => match self.app.pointer_shape(top.id) {
+                PointerShape::Default => CursorIcon::Default,
+                PointerShape::Text => CursorIcon::Text,
+                PointerShape::Pointer => CursorIcon::Pointer,
+                PointerShape::ColumnResize => CursorIcon::ColResize,
+                PointerShape::RowResize => CursorIcon::RowResize,
+            },
+        };
+        if self.shown_cursor == Some(icon) {
+            return;
+        }
+        if pointer.set_cursor(&self.connection, icon).is_ok() {
+            self.shown_cursor = Some(icon);
+        }
+    }
+}
+
+impl CompositorHandler for Client {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &WlSurface,
+        factor: i32,
+    ) {
+        if let Some((index, None)) = self.locate(surface) {
+            self.windows[index].scaling.set_integer(factor);
+            self.resized(index);
+            self.after_event();
+        }
+    }
+
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: Transform,
+    ) {
+    }
+
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
+        if let Some((index, _)) = self.locate(surface) {
+            self.windows[index].frame_pending = false;
+        }
+        self.after_event();
+    }
+
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &WlOutput,
+    ) {
+    }
+}
+
+impl WindowHandler for Client {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window) {
+        let Some(id) = self
+            .windows
+            .iter()
+            .find(|top| top.window == *window)
+            .map(|top| top.id)
+        else {
+            return;
+        };
+        self.dispatch_input(id, InputEvent::CloseRequested);
+        self.after_event();
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        window: &Window,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        let Some(index) = self.windows.iter().position(|top| top.window == *window) else {
+            return;
+        };
+        self.windows[index].configure(&configure);
+        self.resized(index);
+        self.after_event();
+    }
+}
+
+impl OutputHandler for Client {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.outputs
+    }
+
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
+
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
+
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
+}
+
+impl ShmHandler for Client {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl ProvidesRegistryState for Client {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+
+    registry_handlers![OutputState, SeatState];
+}
+
+delegate_compositor!(Client);
+delegate_output!(Client);
+delegate_shm!(Client);
+delegate_seat!(Client);
+delegate_keyboard!(Client);
+delegate_pointer!(Client);
+delegate_xdg_shell!(Client);
+delegate_xdg_window!(Client);
+delegate_registry!(Client);

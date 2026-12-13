@@ -11,7 +11,7 @@ use wayland_protocols::ext::background_effect::v1::client::ext_background_effect
 };
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 
-use crate::window::WindowState;
+use super::window::Client;
 
 /// 表面上内容在哪（逻辑像素）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,23 +25,35 @@ pub(crate) struct SurfaceGeometry {
     pub(crate) input_reach: u32,
 }
 
+/// 合成器的模糊接口（ext-background-effect），整个程序绑一次。
+pub(crate) fn bind_effects(
+    globals: &GlobalList,
+    queue: &QueueHandle<Client>,
+) -> Option<ExtBackgroundEffectManagerV1> {
+    globals.bind(queue, 1..=1, ()).ok()
+}
+
 pub(crate) struct SurfaceRegions {
     effect: Option<ExtBackgroundEffectSurfaceV1>,
     applied: Option<(Backdrop, SurfaceGeometry)>,
 }
 
+impl Drop for SurfaceRegions {
+    fn drop(&mut self) {
+        if let Some(effect) = &self.effect {
+            effect.destroy();
+        }
+    }
+}
+
 impl SurfaceRegions {
-    pub(crate) fn bind(
-        globals: &GlobalList,
-        queue: &QueueHandle<WindowState>,
+    pub(crate) fn new(
+        effects: Option<&ExtBackgroundEffectManagerV1>,
+        queue: &QueueHandle<Client>,
         surface: &WlSurface,
     ) -> Self {
-        let effect = globals
-            .bind::<ExtBackgroundEffectManagerV1, _, _>(queue, 1..=1, ())
-            .ok()
-            .map(|manager| manager.get_background_effect(surface, queue, ()));
         Self {
-            effect,
+            effect: effects.map(|manager| manager.get_background_effect(surface, queue, ())),
             applied: None,
         }
     }
@@ -91,7 +103,7 @@ impl SurfaceRegions {
     }
 }
 
-impl Dispatch<ExtBackgroundEffectManagerV1, ()> for WindowState {
+impl Dispatch<ExtBackgroundEffectManagerV1, ()> for Client {
     fn event(
         _: &mut Self,
         _: &ExtBackgroundEffectManagerV1,
@@ -104,4 +116,4 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for WindowState {
     }
 }
 
-wayland_client::delegate_noop!(WindowState: ignore ExtBackgroundEffectSurfaceV1);
+wayland_client::delegate_noop!(Client: ignore ExtBackgroundEffectSurfaceV1);

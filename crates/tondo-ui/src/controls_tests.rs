@@ -6,6 +6,7 @@ use tondo::{Application, Color, InputEvent, PointerButton};
 use super::harness::Harness;
 use crate::{
     checkbox, chip, column, progress, radio, row, segmented, slider, switch, App, Element,
+    WindowId, MAIN_WINDOW,
 };
 
 #[derive(Default)]
@@ -20,7 +21,7 @@ struct Prefs {
 }
 
 impl App for Prefs {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![
             switch("显示隐藏文件", self.hidden).on_toggle(|app: &mut Prefs, on| app.hidden = on),
             checkbox("图片", self.images).on_toggle(|app: &mut Prefs, on| app.images = on),
@@ -72,7 +73,7 @@ fn press_drag_release(harness: &mut Harness<Prefs>, from: (f64, f64), to: (f64, 
 
 /// 某个控件的中心（按从上往下第几个找）。
 fn center_of(harness: &Harness<Prefs>, index: usize) -> (f64, f64) {
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[index]);
     (
@@ -89,7 +90,7 @@ fn opaque(color: Color) -> [u8; 4] {
 
 /// 开关轨道上圆钮不在的那一头的颜色：开着看左头，关着看右头。
 fn switch_track(harness: &Harness<Prefs>, on: bool) -> [u8; 4] {
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[0]);
     let x = if on {
@@ -118,7 +119,7 @@ fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
     }
     let app = harness.runtime.app();
     assert!(app.hidden && app.images && app.work);
-    let palette = harness.runtime.shared.theme.palette;
+    let palette = harness.runtime.common.shared.theme.palette;
     assert_eq!(
         switch_track(&harness, true),
         opaque(palette.accent),
@@ -134,7 +135,7 @@ fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
     harness.click(x, y);
     harness.settle();
     assert!(!harness.runtime.app().hidden);
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
     assert_eq!(
         switch_track(&harness, false),
         opaque(palette.high),
@@ -146,10 +147,9 @@ fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
 fn controls_follow_state_changed_elsewhere() {
     let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
     harness.settle();
-    harness.runtime.app.hidden = true;
-    harness.runtime.view_stale = true;
+    harness.change(|app| app.hidden = true);
     harness.settle();
-    let palette = harness.runtime.shared.theme.palette;
+    let palette = harness.runtime.common.shared.theme.palette;
     assert_eq!(
         switch_track(&harness, true),
         opaque(palette.accent),
@@ -162,7 +162,7 @@ fn dragging_the_segment_knob_selects_where_it_is_released() {
     let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
     harness.settle();
     let (x, y) = center_of(&harness, 4);
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[4]);
     let segment = f64::from(bounds.width) / 3.0;
@@ -184,7 +184,7 @@ fn dragging_the_segment_knob_selects_where_it_is_released() {
 fn a_pressed_segment_knob_takes_its_shadow_along_when_it_shrinks() {
     let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
     harness.settle();
-    let tree = &harness.runtime.tree;
+    let tree = &harness.tree();
     let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
     let bounds = tree.bounds(tree.children(root)[4]);
     let (x, y) = (
@@ -200,7 +200,7 @@ fn a_pressed_segment_knob_takes_its_shadow_along_when_it_shrinks() {
     harness.frames(20);
     // 选中块原大时的左边（离轨道边 3 像素）：按下缩小以后离块两个像素，影子得跟着块走、贴在这里；
     // 影子还按原大画的话，这里是一道没影子的缝，影子成了离开块的一圈框。
-    let track = opaque(harness.runtime.shared.theme.palette.high);
+    let track = opaque(harness.runtime.common.shared.theme.palette.high);
     let shown = harness.pixel(bounds.x + 3, y as i32);
     let shade = |pixel: [u8; 4]| {
         pixel[..3]
@@ -218,7 +218,7 @@ fn a_pressed_segment_knob_takes_its_shadow_along_when_it_shrinks() {
         button: PointerButton::Primary,
     });
     harness.settle();
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
 }
 
 #[test]
@@ -245,11 +245,10 @@ fn dragging_the_slider_reports_values_along_the_way() {
 fn progress_glides_to_new_values_and_stops() {
     let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
     harness.settle();
-    harness.runtime.app.copied = 0.6;
-    harness.runtime.view_stale = true;
-    assert!(harness.runtime.wants_frame());
+    harness.change(|app| app.copied = 0.6);
+    assert!(harness.wants_frame());
     harness.settle();
-    assert!(!harness.runtime.wants_frame());
+    assert!(!harness.wants_frame());
 }
 
 #[derive(Default)]
@@ -259,7 +258,7 @@ struct Rename {
 }
 
 impl App for Rename {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         column![crate::text_input(self.name.as_str())
             .placeholder("新建文件夹")
             .invalid(self.name.contains('/'))
@@ -295,7 +294,10 @@ fn key(key: tondo::Key) -> InputEvent {
 fn typing_and_the_input_method_edit_the_app_value() {
     let mut harness = Harness::new(Rename::default(), WIDTH, 120);
     harness.settle();
-    assert!(harness.runtime.text_cursor().is_none(), "没焦点不报光标");
+    assert!(
+        harness.runtime.text_cursor(MAIN_WINDOW).is_none(),
+        "没焦点不报光标"
+    );
     harness.click(100.0, 36.0);
     harness.settle();
     for text in ["a", "b", " ", "c"] {
@@ -315,7 +317,10 @@ fn typing_and_the_input_method_edit_the_app_value() {
     harness.send(InputEvent::Ime(tondo::ImeInput::Commit("文件".into())));
     harness.frame();
     assert_eq!(harness.runtime.app().name, "abc文件");
-    let caret = harness.runtime.text_cursor().expect("有焦点报光标");
+    let caret = harness
+        .runtime
+        .text_cursor(MAIN_WINDOW)
+        .expect("有焦点报光标");
     assert!(caret.x > 40 && caret.height > 10, "{caret:?}");
     harness.send(key(tondo::Key::Backspace));
     harness.send(key(tondo::Key::Home));

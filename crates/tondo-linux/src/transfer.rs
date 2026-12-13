@@ -1,0 +1,145 @@
+//! 剪贴板、拖放里交换的东西（[`Transfer`]）按 MIME 怎么写成字节、读回来，对方给了好几种时挑哪种。
+//! Wayland、X11 两边一样。
+
+use tondo::{Transfer, TransferKinds};
+
+/// 文字的几种叫法，按我们给出、想要的先后。
+pub(crate) const TEXT_MIMES: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+    "TEXT",
+    "STRING",
+];
+pub(crate) const FILES_MIME: &str = "text/uri-list";
+/// 图片有好几种格式时先挑它：截图、浏览器复制的图都给。
+pub(crate) const PNG_MIME: &str = "image/png";
+
+/// 一份东西按某种叫法写成的字节。
+pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
+    match (transfer, mime) {
+        (Transfer::Files(files), FILES_MIME) => files
+            .iter()
+            .map(|file| format!("{file}\r\n"))
+            .collect::<String>()
+            .into_bytes(),
+        (Transfer::Files(files), _) => files.join("\n").into_bytes(),
+        (Transfer::Text(text), _) => text.clone().into_bytes(),
+        (Transfer::Image { bytes, .. }, _) => bytes.clone(),
+    }
+}
+
+pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
+    match transfer {
+        Transfer::Text(_) => TEXT_MIMES.map(str::to_owned).to_vec(),
+        Transfer::Files(_) => std::iter::once(FILES_MIME)
+            .chain(TEXT_MIMES)
+            .map(str::to_owned)
+            .collect(),
+        Transfer::Image { mime, .. } => vec![mime.clone()],
+    }
+}
+
+/// 对方给的东西里挑一种读：要的里面按文件、图片、文字的先后挑；图片先挑 PNG。
+pub(crate) fn pick(offered: &[String], wanted: TransferKinds) -> Option<String> {
+    let has = |mime: &str| offered.iter().any(|offer| offer == mime);
+    if wanted.files && has(FILES_MIME) {
+        return Some(FILES_MIME.to_owned());
+    }
+    if wanted.image {
+        let image = if has(PNG_MIME) {
+            Some(PNG_MIME)
+        } else {
+            offered
+                .iter()
+                .map(String::as_str)
+                .find(|mime| is_image(mime))
+        };
+        if let Some(image) = image {
+            return Some(image.to_owned());
+        }
+    }
+    TEXT_MIMES
+        .into_iter()
+        .filter(|_| wanted.text)
+        .find(|mime| has(mime))
+        .map(str::to_owned)
+}
+
+pub(crate) fn is_image(mime: &str) -> bool {
+    mime.starts_with("image/")
+}
+
+pub(crate) fn offered(mimes: &[String]) -> TransferKinds {
+    TransferKinds {
+        text: mimes.iter().any(|mime| TEXT_MIMES.contains(&mime.as_str())),
+        files: mimes.iter().any(|mime| mime == FILES_MIME),
+        image: mimes.iter().any(|mime| is_image(mime)),
+    }
+}
+
+pub(crate) fn decode(bytes: Vec<u8>, mime: &str) -> Transfer {
+    if is_image(mime) {
+        return Transfer::Image {
+            mime: mime.to_owned(),
+            bytes,
+        };
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if mime == FILES_MIME {
+        // uri-list：一行一个，`#` 开头的是注释。
+        let files = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect();
+        Transfer::Files(files)
+    } else {
+        Transfer::Text(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(mimes: &[&str]) -> Vec<String> {
+        mimes.iter().map(|mime| (*mime).to_owned()).collect()
+    }
+
+    const TEXT: TransferKinds = TransferKinds {
+        text: true,
+        files: false,
+        image: false,
+    };
+    const ANYTHING: TransferKinds = TransferKinds {
+        text: true,
+        files: true,
+        image: true,
+    };
+
+    #[test]
+    fn the_receiver_gets_the_first_kind_it_wants_in_files_image_text_order() {
+        let copied_image = offer(&["text/html", "image/jpeg", "image/png", "UTF8_STRING"]);
+        assert_eq!(pick(&copied_image, ANYTHING).as_deref(), Some("image/png"));
+        assert_eq!(pick(&copied_image, TEXT).as_deref(), Some("UTF8_STRING"));
+        let jpeg_only = offer(&["image/jpeg"]);
+        assert_eq!(pick(&jpeg_only, ANYTHING).as_deref(), Some("image/jpeg"));
+        assert_eq!(pick(&jpeg_only, TEXT), None);
+        let files = offer(&["text/plain", FILES_MIME, "image/png"]);
+        assert_eq!(pick(&files, ANYTHING).as_deref(), Some(FILES_MIME));
+    }
+
+    #[test]
+    fn images_pass_through_unchanged() {
+        let image = Transfer::Image {
+            mime: "image/png".into(),
+            bytes: vec![0x89, b'P', b'N', b'G'],
+        };
+        assert_eq!(mimes(&image), ["image/png"]);
+        assert_eq!(decode(encode(&image, "image/png"), "image/png"), image);
+        let kinds = offered(&offer(&["image/webp", "text/plain"]));
+        assert!(kinds.image && kinds.text && !kinds.files);
+    }
+}

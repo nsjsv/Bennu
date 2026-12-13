@@ -1,0 +1,220 @@
+//! 分给几个线程一条条画的，和一个线程整块画的一模一样。
+
+use super::band_count;
+use crate::{Canvas, Color, FontWeight, Image, Painter, Rect, TextSystem};
+
+/// 一整窗那么大：切成几条，画不完时几个线程一起画。
+const SIZE: (u32, u32) = (2560, 1440);
+
+/// 什么都有一点：整窗的底、各种圆角、大小阴影（角能查表的和不能的）、描边、线、圆、弧、图标、
+/// 带圆角的图、字。不少东西跨在两条的分界上。
+fn scene(painter: &mut Painter, text: &mut TextSystem, image: &Image) {
+    let bounds = Rect::new(0, 0, SIZE.0 as i32, SIZE.1 as i32);
+    painter.clear(bounds, Color::hex(0x202428));
+    painter.draw_shadow(
+        Rect::new(40, 30, 560, 360),
+        8,
+        28.0,
+        24.0,
+        Color::rgba(0.0, 0.0, 0.0, 0.4),
+    );
+    painter.fill_rounded_rect(Rect::new(40, 30, 560, 360), 28.0, Color::hex(0xf4f1ea));
+    painter.draw_shadow(
+        Rect::new(300, 50, 120, 70),
+        4,
+        16.0,
+        14.0,
+        Color::rgba(0.1, 0.0, 0.2, 0.5),
+    );
+    painter.fill_rounded_rect(Rect::new(300, 50, 120, 70), 16.0, Color::hex(0x6b5bd6));
+    painter.fill_rounded_rect_scaled(
+        Rect::new(70, 60, 180, 90),
+        20.0,
+        (0.93, 0.97),
+        Color::hex(0x2a9d8f).with_alpha(0.7),
+    );
+    painter.fill_rounded_edges(
+        [80.3, 170.6, 260.2, 225.4],
+        12.0,
+        Color::hex(0xe76f51).with_alpha(0.8),
+    );
+    painter.stroke_rounded_rect(
+        Rect::new(450, 150, 120, 80),
+        14.0,
+        2.5,
+        Color::hex(0x264653),
+    );
+    painter.stroke_rounded_rect_scaled(
+        Rect::new(450, 250, 120, 80),
+        14.0,
+        0.95,
+        1.5,
+        Color::hex(0x264653),
+    );
+    painter.draw_polyline(
+        &[(60.0, 260.0), (120.0, 330.0), (240.0, 240.0)],
+        3.0,
+        Color::hex(0x1d3557),
+    );
+    painter.fill_circle((330.0, 200.0), 40.0, Color::hex(0xffb703).with_alpha(0.9));
+    painter.stroke_circle((330.0, 300.0), 30.0, 4.0, Color::hex(0x219ebc));
+    painter.stroke_arc((400.0, 300.0), 26.0, 5.0, (0.3, 4.0), Color::hex(0xfb8500));
+    painter.draw_cached(
+        9,
+        Rect::new(500, 60, 48, 48),
+        Color::hex(0x8338ec),
+        |inner, local| {
+            inner.fill_circle((24.0, 24.0), 18.0, Color::hex(0xffffff));
+            inner.fill_rect(
+                Rect::new(local.x + 4, local.y + 22, 40, 4),
+                Color::hex(0xffffff),
+            );
+        },
+    );
+    painter.draw_image(image, (90, 300), Rect::new(90, 300, 90, 64), 12.0);
+    let line = text.line("一行字 Tondo 分条画 0123", 30.0, FontWeight::Semibold);
+    line.draw(painter, text, 60, 120, Color::hex(0x111111));
+    // 淡下去的一组，跨好几条；组里还套着一组。
+    painter.faded(Rect::new(380, 240, 240, 150), 0.45, |inner| {
+        inner.fill_rounded_rect(Rect::new(390, 250, 220, 130), 18.0, Color::hex(0x3a86ff));
+        line.draw(inner, text, 400, 300, Color::hex(0xffffff));
+        inner.faded(Rect::new(500, 260, 100, 100), 0.6, |deeper| {
+            deeper.fill_circle((550.0, 310.0), 40.0, Color::hex(0xff006e));
+        });
+    });
+    let mut clipped = painter.clipped(Rect::new(200, 0, 120, SIZE.1 as i32));
+    clipped.fill_rect(
+        Rect::new(0, 150, SIZE.0 as i32, 40),
+        Color::rgba(1.0, 1.0, 1.0, 0.35),
+    );
+}
+
+#[test]
+fn painting_in_bands_matches_painting_on_one_thread() {
+    let bounds = Rect::new(0, 0, SIZE.0 as i32, SIZE.1 as i32);
+    assert!(band_count(bounds.area()) > 1, "整块要大到切成几条画");
+    let mut text = TextSystem::new();
+    let image = Image::from_rgba(
+        120,
+        80,
+        (0..120 * 80)
+            .flat_map(|index| [(index % 251) as u8, (index / 97) as u8, 160, 255])
+            .collect(),
+    )
+    .expect("尺寸对");
+    let mut whole = Canvas::new(SIZE.0, SIZE.1);
+    scene(&mut whole.painter(bounds), &mut text, &image);
+    // 一小块一小块画：每块都小到在调用的线程上直接画。
+    let mut tiled = Canvas::new(SIZE.0, SIZE.1);
+    let tile: i32 = 250;
+    assert_eq!(band_count(i64::from(tile * tile)), 1);
+    for y in (0..SIZE.1 as i32).step_by(tile as usize) {
+        for x in (0..SIZE.0 as i32).step_by(tile as usize) {
+            let region = Rect::new(x, y, tile, tile);
+            scene(&mut tiled.painter(region), &mut text, &image);
+        }
+    }
+    let width = SIZE.0 as usize;
+    for (index, (got, wanted)) in whole
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(tiled.pixels().as_chunks::<4>().0)
+        .enumerate()
+    {
+        assert_eq!(got, wanted, "({}, {})", index % width, index / width);
+    }
+}
+
+/// 背后模糊要读前面画好的：整块一起画时，它前面的都画完了才模糊，模糊完后面的才画上去，
+/// 和分三次画（前面的、模糊、后面的）一样。
+#[test]
+fn a_blur_waits_for_everything_painted_before_it() {
+    let glass = Rect::new(150, 100, 340, 200);
+    let before = |painter: &mut Painter| {
+        painter.fill_rect(Rect::new(0, 0, 320, SIZE.1 as i32), Color::hex(0x000000));
+        painter.fill_rect(Rect::new(320, 0, 320, SIZE.1 as i32), Color::hex(0xffffff));
+        painter.fill_circle((320.0, 200.0), 90.0, Color::hex(0xff3300));
+    };
+    let after = |painter: &mut Painter| {
+        painter.stroke_rounded_rect(glass, 18.0, 1.0, Color::hex(0x00ff00));
+    };
+    let bounds = Rect::new(0, 0, SIZE.0 as i32, SIZE.1 as i32);
+    let mut together = Canvas::new(SIZE.0, SIZE.1);
+    {
+        let mut painter = together.painter(bounds);
+        before(&mut painter);
+        painter.blur_behind(glass, 18.0, 14.0);
+        after(&mut painter);
+    }
+    let mut apart = Canvas::new(SIZE.0, SIZE.1);
+    before(&mut apart.painter(bounds));
+    apart.painter(bounds).blur_behind(glass, 18.0, 14.0);
+    after(&mut apart.painter(bounds));
+    assert!(together.pixels() == apart.pixels());
+    let middle = &together.pixels()[(200 * SIZE.0 as usize + 230) * 4..][..4];
+    assert!(
+        middle[0] > 20 && middle[0] < 250,
+        "模糊过的边界是混出来的颜色：{middle:?}"
+    );
+}
+
+/// 淡下去的一组整块混上去：组里后画的盖住先画的，叠着的地方透出来的只有底，没有组里先画的那个。
+#[test]
+fn a_faded_group_blends_as_one_layer() {
+    let area = Rect::new(0, 0, 40, 20);
+    let mut grouped = Canvas::new(40, 20);
+    {
+        let mut painter = grouped.painter(area);
+        painter.fill_rect(area, Color::hex(0xffffff));
+        painter.faded(area, 0.5, |inner| {
+            inner.fill_rect(Rect::new(0, 0, 30, 20), Color::hex(0xff0000));
+            inner.fill_rect(Rect::new(10, 0, 30, 20), Color::hex(0x0000ff));
+        });
+    }
+    let mut direct = Canvas::new(40, 20);
+    {
+        let mut painter = direct.painter(area);
+        painter.fill_rect(area, Color::hex(0xffffff));
+        painter.fill_rect(Rect::new(0, 0, 10, 20), Color::rgba(1.0, 0.0, 0.0, 0.5));
+        painter.fill_rect(Rect::new(10, 0, 30, 20), Color::rgba(0.0, 0.0, 1.0, 0.5));
+    }
+    for (got, wanted) in grouped.pixels().iter().zip(direct.pixels()) {
+        assert!(got.abs_diff(*wanted) <= 1, "{got} 对 {wanted}");
+    }
+}
+
+/// 一帧里不挨着的几块（有的在同样几行上、左右挨着）用一个 [`Canvas::painting`] 一起画，和一块块分开画
+/// 一模一样，几块外面一个像素都不动。
+#[test]
+fn several_regions_painted_together_match_painting_them_one_by_one() {
+    let mut text = TextSystem::new();
+    let image = Image::from_rgba(120, 80, [90, 140, 200, 255].repeat(120 * 80)).expect("尺寸对");
+    let regions = [
+        Rect::new(0, 0, 330, 210),
+        Rect::new(330, 0, 310, 120),
+        Rect::new(40, 260, 560, 90),
+        Rect::new(500, 300, 140, 120),
+    ];
+    let area: i64 = regions.iter().map(Rect::area).sum();
+    assert!(band_count(area) > 1, "几块加起来要大到切成几条画");
+    let mut together = Canvas::new(SIZE.0, SIZE.1);
+    {
+        let mut painting = together.painting();
+        for region in regions {
+            scene(&mut painting.region(region), &mut text, &image);
+        }
+    }
+    let mut apart = Canvas::new(SIZE.0, SIZE.1);
+    for region in regions {
+        scene(&mut apart.painter(region), &mut text, &image);
+    }
+    assert!(together.pixels() == apart.pixels());
+    let outside = (SIZE.0 as usize * 230 + 620) * 4;
+    assert_eq!(
+        &together.pixels()[outside..outside + 4],
+        &[0; 4],
+        "几块外面不动"
+    );
+}

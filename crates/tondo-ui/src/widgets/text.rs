@@ -1,10 +1,11 @@
 //! 一行字，也可以分几段各自的颜色、粗细（搜索结果里标出匹配的字）。
 
+use tondo::accesskit::{Node, Role};
 use tondo::{Color, FontWeight, Painter, TextLine};
 
 use crate::theme::Tone;
 use crate::units::{Align, Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
+use crate::widget::{newer, AccessCx, Change, LayoutCx, PaintCx, Widget};
 
 #[derive(Clone, Debug, PartialEq)]
 struct TextProps {
@@ -137,6 +138,11 @@ impl Text {
 }
 
 impl<S: 'static> Widget<S> for Text {
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::Label);
+        node.set_label(self.props.content.as_str());
+        Some(node)
+    }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Text = newer(newer_widget);
         let old = &self.props;

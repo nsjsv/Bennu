@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight,
-};
+use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Weight};
 
-use crate::{Color, Painter};
+use crate::glyph::Glyph;
+use crate::scene::Command;
+use crate::{Color, Painter, Rect};
 
 /// 排一段字用哪种排法。纯 ASCII 的（日期、大小、英文名）用简单的：不找回退字体、不做复杂的字形
 /// 替换，快好几倍，界面字体都有这些字；别的（中文、带音调的字母、表情）要完整排，否则成方框、
@@ -43,7 +44,8 @@ impl FontWeight {
 /// 字体库、排版和字形光栅化缓存。一个窗口一份，所有文字共用。
 pub struct TextSystem {
     pub(crate) fonts: FontSystem,
-    rasterizer: SwashCache,
+    /// 用到过的字形（见 [`crate::glyph`]）；找不到字体的是 `None`。
+    glyphs: HashMap<CacheKey, Option<Arc<Glyph>>>,
     ellipses: HashMap<(u32, FontWeight), Rc<TextLine>>,
 }
 
@@ -59,9 +61,20 @@ impl TextSystem {
         let (fonts, _) = crate::fonts::adopt_system_fonts(FontSystem::new(), "", "");
         Self {
             fonts,
-            rasterizer: SwashCache::new(),
+            glyphs: HashMap::new(),
             ellipses: HashMap::new(),
         }
+    }
+
+    fn glyph(&mut self, key: CacheKey) -> Option<Arc<Glyph>> {
+        let Self { fonts, glyphs, .. } = self;
+        glyphs
+            .entry(key)
+            .or_insert_with(|| {
+                let font = fonts.get_font(key.font_id, key.font_weight);
+                font.map(|font| Arc::new(Glyph::new(key, font)))
+            })
+            .clone()
     }
 
     pub(crate) fn attrs(weight: FontWeight) -> Attrs<'static> {
@@ -267,22 +280,26 @@ pub(crate) fn draw_runs(
             }
             drawn_until = glyph.x + glyph.w;
             let physical = glyph.physical((origin.0 as f32, origin.1 as f32), 1.0);
-            let Some(image) = text
-                .rasterizer
-                .get_image(&mut text.fonts, physical.cache_key)
-            else {
+            let Some(cached) = text.glyph(physical.cache_key) else {
                 continue;
             };
-            let x = physical.x + image.placement.left;
-            let y = physical.y + baseline - image.placement.top;
-            let size = (image.placement.width, image.placement.height);
+            // 字形还没光栅化，不知道多大：按一行的高度、左右各放一个字号的宽度估它会画到哪。
+            let pad = run.line_height.ceil() as i32;
+            let reach = Rect::from_edges(
+                physical.x - pad,
+                top.floor() as i32 - pad,
+                physical.x + glyph.w.ceil() as i32 + pad,
+                (top + run.line_height).ceil() as i32 + pad,
+            );
             let color = colors[glyph.metadata.min(colors.len() - 1)];
-            match image.content {
-                SwashContent::Mask => painter.draw_mask(x, y, size, &image.data, color),
-                SwashContent::Color => painter.draw_rgba(x, y, size, &image.data),
-                // 只按灰度光栅化，不会出现分色蒙版。
-                SwashContent::SubpixelMask => {}
-            }
+            painter.record(
+                reach,
+                Command::Glyph {
+                    origin: (physical.x, physical.y + baseline),
+                    glyph: cached,
+                    color,
+                },
+            );
         }
     }
     drawn_until

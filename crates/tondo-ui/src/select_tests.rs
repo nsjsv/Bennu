@@ -1,10 +1,10 @@
 //! 列表、网格怎么选：点、Ctrl 点、Shift 点、按在已选中的上松开、空白处、双击、右键、拖走。每一帧
 //! 照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer};
+use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer};
 
 use super::harness::Harness;
-use crate::{list, text, App, Element, Selection};
+use crate::{list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -18,7 +18,7 @@ struct Folder {
 }
 
 impl App for Folder {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         list(self.count, ROW as f32, |_: &Folder, index| {
             text(format!("文件 {index}")).into()
         })
@@ -215,7 +215,7 @@ fn dragging_a_selected_row_takes_every_selected_file_and_shows_the_pressed_row()
     );
     let image = drag.image.expect("有跟着指针的图");
     // 卡片（四周留 34 像素给影子，最宽 320）右上角标着个数：那一块是强调色。
-    let accent = harness.runtime.shared.theme.palette.accent;
+    let accent = harness.runtime.common.shared.theme.palette.accent;
     let (x, y) = (34 + 320 - 8, 34);
     let index = (y * image.canvas.width() as usize + x) * 4;
     let badge = &image.canvas.pixels()[index..index + 4];
@@ -239,7 +239,7 @@ struct Shelf {
 }
 
 impl App for Shelf {
-    fn view(&self) -> Element<Self> {
+    fn view(&self, _window: WindowId) -> Element<Self> {
         crate::grid(10_000, (100.0, 100.0), |_: &Shelf, index| {
             text(format!("{index}")).width(80).height(80).into()
         })
@@ -278,14 +278,15 @@ fn band(harness: &mut Harness<Shelf>, from: (f64, f64), to: (f64, f64), release:
         });
         harness.frame();
     }
+    // 按着停在边上是一直在自动滚的（新框上的底色一格格淡入），松开了才会停。
     if release {
         harness.send(InputEvent::PointerReleased {
             x: to.0,
             y: to.1,
             button: PointerButton::Primary,
         });
+        harness.settle();
     }
-    harness.settle();
 }
 
 #[test]
@@ -298,10 +299,10 @@ fn a_band_from_blank_space_selects_only_the_cells_it_touches() {
         [0, 3],
         "第二列的内容从 133 起，框没碰到"
     );
-    assert!(!harness.runtime.wants_frame(), "松开以后停住");
+    assert!(!harness.wants_frame(), "松开以后停住");
     let strips = harness
         .runtime
-        .bounds_of::<crate::widgets::list::cell::Strip>();
+        .bounds_of::<crate::widgets::list::cell::Strip>(MAIN_WINDOW);
     assert!(strips.is_empty(), "框收掉了：{strips:?}");
     // 按着 Ctrl 再拉一个：加在原来的上面。
     harness.send(InputEvent::Modifiers(Modifiers {
@@ -343,7 +344,7 @@ fn a_band_dragged_to_the_bottom_edge_scrolls_and_keeps_growing() {
         button: PointerButton::Primary,
     });
     harness.settle();
-    assert!(!harness.runtime.wants_frame(), "松开就不滚了");
+    assert!(!harness.wants_frame(), "松开就不滚了");
     // 松开那一下离上一帧又过了一帧的时间，可能又滚了一点：松开时的留着，之后不再变。
     let released = shelf_selected(&harness);
     assert!(grown.iter().all(|index| released.contains(index)));

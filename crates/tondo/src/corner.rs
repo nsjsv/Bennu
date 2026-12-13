@@ -91,6 +91,18 @@ impl RoundedShape {
         }
     }
 
+    /// 给别的画法看的样子。
+    pub(crate) fn view(&self) -> crate::Shape {
+        crate::Shape {
+            left: self.left,
+            top: self.top,
+            right: self.right,
+            bottom: self.bottom,
+            extent: self.extent,
+            exponent: self.exponent,
+        }
+    }
+
     /// 同一种角（弯曲范围、指数都一样）在哪个整像素对齐的矩形上覆盖率都一样。
     pub(crate) fn corner_key(&self) -> (u32, u32) {
         (self.extent.to_bits(), self.exponent.to_bits())

@@ -40,6 +40,7 @@ impl Painter<'_> {
             reach,
             Command::Shadow {
                 field: Box::new(field),
+                color,
                 levels: Arc::new(levels),
             },
         );
@@ -93,6 +94,16 @@ impl ShadowField {
                 sigma,
             },
         }
+    }
+
+    /// 给别的画法看的：错开以后的形状、它的角半径、σ、投影子的形状。
+    pub(crate) fn params(&self) -> (Rect, f32, f32, &RoundedShape) {
+        (
+            self.shape,
+            self.profile.corner,
+            self.profile.sigma,
+            &self.caster,
+        )
     }
 
     /// 形状够大，每个角都够不着对面的边：角上的浓度只看离最近两条边多远，能查表。

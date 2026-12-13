@@ -32,6 +32,7 @@ use super::ime::Ime;
 use super::input::{Cursors, Keyboard};
 use super::window::X11Window;
 use crate::access::AccessEvent;
+use crate::gpu::Gpu;
 use crate::RunError;
 
 /// 没量到刷新率时按这个。
@@ -109,6 +110,7 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         last_time: x11rb::CURRENT_TIME,
         last_press: (0, 0),
         access_events,
+        gpu: Gpu::new(),
         loop_handle: event_loop.handle(),
         failure: None,
         exit: false,
@@ -169,6 +171,8 @@ pub(crate) struct Client {
     /// 最近一次按下时指针在屏幕上的位置：让窗口管理器拖窗口时要。
     pub(crate) last_press: (i16, i16),
     pub(crate) access_events: Sender<AccessEvent>,
+    /// 用显卡画时的显卡、现在该用什么画。
+    pub(crate) gpu: Gpu,
     pub(crate) loop_handle: LoopHandle<'static, Client>,
     /// 建不出窗口、连接断了：退出，[`run`] 把它交回去。
     failure: Option<RunError>,

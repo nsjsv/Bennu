@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use tondo::{Canvas, Damage, Size};
+use tondo::{Damage, PaintTarget};
 
 use super::{Common, Pane, MENU_GAP};
 use crate::tree::{NodeId, Surface};
@@ -66,7 +66,7 @@ impl<A: App> Pane<A> {
         &mut self,
         common: &mut Common<A>,
         id: u64,
-        canvas: &mut Canvas,
+        canvas: &mut dyn PaintTarget,
         damage: &mut Damage,
     ) {
         let float = NodeId::from_bits(id);
@@ -74,17 +74,19 @@ impl<A: App> Pane<A> {
             return;
         }
         let surface = Surface::Popup(float);
-        let size = Size {
-            width: canvas.width(),
-            height: canvas.height(),
-        };
-        if !self.painted_popups.contains(&(float, size)) {
-            self.painted_popups.retain(|(painted, _)| *painted != float);
-            self.painted_popups.push((float, size));
+        let bounds = canvas.bounds();
+        let unpainted = !self.painted_popups.contains(&float);
+        if unpainted {
+            self.painted_popups.push(float);
+        }
+        // 没画过的、画布是新的（刚建、换了大小或缩放、换了画法）整面画，攒着的变化没用。
+        if unpainted || canvas.fresh() {
             self.tree.mark_painted(surface);
-            let bounds = canvas.bounds();
-            self.tree
-                .paint_popup(float, &mut canvas.painter(bounds), &mut common.shared);
+            self.tree.paint_popup(
+                float,
+                &mut canvas.painting().region(bounds),
+                &mut common.shared,
+            );
             damage.add(bounds);
             return;
         }

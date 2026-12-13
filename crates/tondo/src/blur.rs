@@ -13,15 +13,18 @@ const BOX_PASSES: usize = 3;
 /// 要处理的像素只剩四分之一。
 const DOWNSAMPLE_FROM_SIGMA: f32 = 3.0;
 
-/// 一次模糊怎么做：缩小几倍、缩小后每次盒式模糊的半径、要读到原图外面多远。
-struct Plan {
-    factor: usize,
-    radii: [usize; BOX_PASSES],
-    reach: i32,
+/// 一次模糊怎么做：把圆角矩形外面 `reach` 一圈以内（裁剪框以内）的像素按 `factor`×`factor` 取平均缩小
+/// （出界的块只平均界内的），横着、竖着各做三次盒式模糊（半径 `radii`，出界按边上的算），再按双线性放大
+/// 回来、按圆角的覆盖率盖回去。每一步都按 8 位整数取整，别的画法照做就一模一样。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlurPlan {
+    pub factor: usize,
+    pub radii: [usize; BOX_PASSES],
+    pub reach: i32,
 }
 
-impl Plan {
-    fn new(sigma: f32) -> Self {
+impl BlurPlan {
+    pub(crate) fn new(sigma: f32) -> Self {
         let factor = if sigma >= DOWNSAMPLE_FROM_SIGMA { 2 } else { 1 };
         let radii = box_radii(sigma / factor as f32);
         let reach = radii.iter().sum::<usize>() as i32 * factor as i32;
@@ -64,7 +67,7 @@ pub(crate) fn blur_behind(
     if write.is_empty() {
         return;
     }
-    let plan = Plan::new(sigma);
+    let plan = BlurPlan::new(sigma);
     let source = rect.inset(-plan.reach).intersect(clip);
     let factor = plan.factor;
     let (width, height) = (
@@ -121,7 +124,7 @@ pub fn blur_reach(sigma: f32) -> i32 {
     if sigma < 0.5 {
         0
     } else {
-        Plan::new(sigma).reach
+        BlurPlan::new(sigma).reach
     }
 }
 

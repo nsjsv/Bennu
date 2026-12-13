@@ -5,7 +5,7 @@
 
 use crate::corner::RoundedShape;
 use crate::shadow::ShadowField;
-use crate::{Canvas, Color, Rect, Size};
+use crate::{Canvas, Color, Rect, Shape, Size};
 
 /// 外框的颜色和圆角，由应用按自己的配色给（逻辑像素）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +42,8 @@ pub struct Frame {
     content: Rect,
     outer: RoundedShape,
     inner: RoundedShape,
+    /// 阴影：错开以后的形状、它的角半径、σ（见 [`Frame::shadow`]）。
+    shadow: (Rect, f32, f32),
     ring: ShadowRing,
 }
 
@@ -62,11 +64,13 @@ impl Frame {
         let field = ShadowField::new(content, geometry.offset, geometry.radius, geometry.sigma);
         // 内容中间（离边超过圆角那么远）一定被内容盖住，用不着阴影。
         let keep_out = content.inset(geometry.radius.ceil() as i32 * 2 + 1);
+        let (shape, corner, sigma, _) = field.params();
         Self {
             surface,
             content,
             outer,
             inner,
+            shadow: (shape, corner, sigma),
             ring: ShadowRing::new(surface, keep_out, &field),
         }
     }
@@ -78,6 +82,16 @@ impl Frame {
     /// 内容在整个表面里的位置。
     pub fn content(&self) -> Rect {
         self.content
+    }
+
+    /// 给别的画法照着画的（表面坐标）：内容的外形（圆角外面切掉）和边框的内沿（两者之间描边框）。
+    pub fn outline(&self) -> (Shape, Shape) {
+        (self.outer.view(), self.inner.view())
+    }
+
+    /// 给别的画法照着画的：阴影是圆角矩形（表面坐标、角半径）做 σ 的高斯模糊，浓度按 1/255 一档取整。
+    pub fn shadow(&self) -> (Rect, f32, f32) {
+        self.shadow
     }
 
     /// 把画布上 `rect`（画布坐标）那块放进整个表面的像素 `target`（预乘 RGBA，一行

@@ -105,6 +105,30 @@ fn a_right_click_opens_a_menu_at_the_pointer_and_an_item_closes_it() {
     assert!(!harness.wants_frame());
 }
 
+/// 换了画法（尺寸、缩放都没变）时窗口和开着的菜单都整面重画：每帧都核对画布和整面重画的一样。
+#[test]
+fn new_canvases_of_the_same_size_are_painted_whole() {
+    let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
+    harness.settle();
+    right_click(&mut harness, 120.0, 80.0);
+    let [menu] = harness
+        .runtime
+        .popups(MAIN_WINDOW)
+        .try_into()
+        .expect("开着一块菜单");
+    harness.replace_canvases();
+    let damage = harness.frame();
+    assert_eq!(
+        damage.rects(),
+        [tondo::Rect::new(0, 0, WIDTH as i32, HEIGHT as i32)]
+    );
+    let middle = (
+        menu.body.x + menu.body.width / 2,
+        menu.body.y + menu.body.height / 2,
+    );
+    assert_eq!(harness.popup_pixel(menu.id, middle.0, middle.1)[3], 255);
+}
+
 #[test]
 fn hovering_a_row_with_a_submenu_opens_it_beside_the_row() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);

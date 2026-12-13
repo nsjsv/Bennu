@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
-use tondo::{Backdrop, Canvas, Damage, FrameContext, InputEvent, PointerShape, Size, WindowId};
+use tondo::{Backdrop, Damage, FrameContext, InputEvent, PointerShape, Size, WindowId};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::properties::WmSizeHints;
@@ -15,8 +15,8 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
+use super::output::{Drawable, Output, Sent};
 use super::popups::Popups;
-use super::present::Image;
 
 /// 窗口要收的事件。
 fn events() -> EventMask {
@@ -44,8 +44,7 @@ pub(crate) struct X11Window {
     pub(crate) xid: XWindow,
     gc: Gcontext,
     spec: tondo::Window,
-    canvas: Canvas,
-    image: Image,
+    pub(crate) output: Output,
     pub(crate) popups: Popups,
     /// 映射了：之前画了也看不见。
     pub(crate) mapped: bool,
@@ -79,13 +78,14 @@ impl X11Window {
     }
 
     pub(crate) fn size(&self) -> (u32, u32) {
-        (self.canvas.width(), self.canvas.height())
+        let bounds = self.output.bounds();
+        (bounds.width as u32, bounds.height as u32)
     }
 
-    /// 收掉：弹出面、共享内存、X 窗口。
+    /// 收掉：弹出面、共享内存或者显卡的面、X 窗口。
     pub(crate) fn destroy(self, conn: &XCBConnection) {
         self.popups.destroy(conn);
-        self.image.destroy(conn);
+        self.output.destroy(conn);
         let _ = conn.free_gc(self.gc);
         let _ = conn.destroy_window(self.xid);
     }
@@ -164,16 +164,15 @@ impl Client {
         self.app
             .configure(spec.id, Size { width, height }, self.scale);
         self.ime.create_context(spec.id, xid);
-        let mut canvas = Canvas::new(1, 1);
-        canvas.resize(width, height);
+        let mut output = Output::image(self.visual.depth);
+        output.resize(width, height);
         self.windows.push(X11Window {
             id: spec.id,
             xid,
             gc,
             access: crate::access::adapter(spec.id, self.access_events.clone()),
             spec,
-            canvas,
-            image: Image::new(self.visual.depth),
+            output,
             popups: Popups::default(),
             mapped: false,
             exposed: true,
@@ -238,7 +237,7 @@ impl Client {
         let size = (u32::from(event.width), u32::from(event.height));
         let top = &mut self.windows[index];
         if size != top.size() {
-            top.canvas.resize(size.0, size.1);
+            top.output.resize(size.0, size.1);
             top.exposed = true;
             top.woken = true;
             self.app.configure(
@@ -289,6 +288,7 @@ impl Client {
 
     /// 画一帧：先窗口、再每块弹出面。
     pub(crate) fn draw(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
+        self.sync_rendering(index)?;
         let top = &mut self.windows[index];
         top.woken = false;
         let started = Instant::now();
@@ -297,21 +297,24 @@ impl Client {
             now: started,
             previous_frame: top.previous_frame,
         };
-        self.app.paint(top.id, frame, &mut top.canvas, &mut damage);
+        self.app
+            .paint(top.id, frame, top.output.canvas(), &mut damage);
         if std::mem::take(&mut top.exposed) {
-            damage.add(top.canvas.bounds());
+            damage.add(top.output.bounds());
         }
         self.sync_popups(index)?;
         let top = &mut self.windows[index];
-        let waits = top.image.present(
-            &self.conn,
-            self.shared_memory,
-            top.xid,
-            top.gc,
-            &top.canvas,
-            &damage,
-            (0, 0),
-        )?;
+        let drawable = Drawable {
+            xid: top.xid,
+            gc: top.gc,
+            size: top.size(),
+            origin: (0, 0),
+            translucent: top.spec.backdrop != Backdrop::Opaque,
+        };
+        let sent = top
+            .output
+            .present(&self.conn, self.shared_memory, &drawable, &damage)?;
+        let waits = self.sent(index, sent);
         let popups_wait = self.present_popups(index)?;
         self.sync_blur(index)?;
         let top = &mut self.windows[index];
@@ -321,6 +324,55 @@ impl Client {
             top.previous_frame = started.elapsed();
         }
         Ok(())
+    }
+
+    /// 交了以后：要不要等服务器回信。没交出去的下一帧再交；显卡交不了的以后都用 CPU 画。
+    pub(crate) fn sent(&mut self, index: usize, sent: Sent) -> bool {
+        match sent {
+            Sent::Done => false,
+            Sent::Waiting => true,
+            Sent::Again => {
+                self.windows[index].woken = true;
+                false
+            }
+            Sent::Broken(why) => {
+                self.gpu.give_up(why);
+                self.windows[index].woken = true;
+                false
+            }
+        }
+    }
+
+    /// 应用要的画法和窗口现在用的不一样（开关了 GPU、显卡用不了了）：窗口和它的弹出面都换上新的画布，
+    /// 应用看到新画布会整面画。
+    fn sync_rendering(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
+        let wanted = self.gpu.wanted(&*self.app);
+        let top = &self.windows[index];
+        if top.output.uses(wanted.as_ref()) {
+            return Ok(());
+        }
+        let (xid, size) = (top.xid, top.size());
+        let mut output = self.output_for(wanted, xid);
+        output.resize(size.0, size.1);
+        let old = std::mem::replace(&mut self.windows[index].output, output);
+        old.destroy(&self.conn);
+        self.switch_popups(index);
+        Ok(())
+    }
+
+    /// 在 X 窗口 `xid` 上用 `wanted`（`None` 是 CPU）画的画布。显卡交不了画面时退回 CPU。
+    pub(crate) fn output_for(
+        &mut self,
+        wanted: Option<std::sync::Arc<tondo_gpu::GpuContext>>,
+        xid: XWindow,
+    ) -> Output {
+        if let Some(context) = wanted {
+            match Output::gpu(context, &self.conn, self.screen, xid) {
+                Ok(output) => return output,
+                Err(error) => self.gpu.give_up(error),
+            }
+        }
+        Output::image(self.visual.depth)
     }
 
     /// 服务器拷完了某个窗口或弹出面的那一帧。

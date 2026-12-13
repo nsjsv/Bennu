@@ -11,7 +11,7 @@ use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::delegate_xdg_popup;
 use smithay_client_toolkit::shell::xdg::popup::{Popup as XdgPopup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::XdgPositioner;
-use tondo::{Backdrop, Canvas, Damage, InputEvent, Popup, PopupSide, WindowId};
+use tondo::{Backdrop, Damage, InputEvent, Popup, PopupSide, WindowId};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
@@ -20,7 +20,7 @@ use wayland_protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
 };
 
-use super::present::{PresentError, Presenter};
+use super::output::{Output, Presented};
 use super::window::Client;
 
 /// 一个窗口开着的弹出面。
@@ -36,12 +36,12 @@ struct PopupSurface {
     spec: Popup,
     /// 建它时交给合成器的样子。
     placement: Placement,
+    /// 画布和交画面的：显卡的面挂在下面的面上，要先收。
+    output: Output,
     popup: XdgPopup,
     viewport: Option<WpViewport>,
     /// 合成器说它该按多大缩放画。
     scale_watch: Option<WpFractionalScaleV1>,
-    presenter: Presenter,
-    canvas: Canvas,
     configured: bool,
 }
 
@@ -107,7 +107,7 @@ impl Client {
             }
             // 换了缩放：合成器看到的逻辑大小没变，只是按新的缩放重画。
             if spec.size != open.spec.size {
-                open.canvas.resize(spec.size.width, spec.size.height);
+                open.output.resize(spec.size.width, spec.size.height);
             }
             open.spec = spec.clone();
         }
@@ -132,7 +132,7 @@ impl Client {
     }
 
     fn create_popup(
-        &self,
+        &mut self,
         index: usize,
         spec: &Popup,
         placement: Placement,
@@ -197,42 +197,58 @@ impl Client {
             popup.xdg_popup().grab(&seat, self.transfers.serial);
         }
         popup.wl_surface().commit();
+        // 和窗口用同一种画法。
+        let wanted = self.windows[index].output.context().cloned();
+        let mut output = self.output_for(wanted, popup.wl_surface())?;
+        output.resize(spec.size.width, spec.size.height);
         Some(PopupSurface {
             spec: spec.clone(),
             placement,
+            output,
             popup,
             viewport,
             scale_watch,
-            presenter: Presenter::new(&self.shm).ok()?,
-            canvas: Canvas::new(spec.size.width, spec.size.height),
             configured: false,
         })
     }
 
-    /// 画窗口 `index` 配置好的弹出面，变了的交给合成器（还没提交），返回交了的面。
-    pub(crate) fn present_popups(&mut self, index: usize) -> Vec<WlSurface> {
+    /// 窗口 `index` 换了画法：开着的弹出面跟着换上新的画布（应用看到新画布会整面画）。
+    pub(crate) fn switch_popups(&mut self, index: usize) {
+        let wanted = self.windows[index].output.context().cloned();
+        for position in 0..self.windows[index].popups.open.len() {
+            let open = &self.windows[index].popups.open[position];
+            let (surface, size) = (open.popup.wl_surface().clone(), open.spec.size);
+            if let Some(mut output) = self.output_for(wanted.clone(), &surface) {
+                output.resize(size.width, size.height);
+                self.windows[index].popups.open[position].output = output;
+            }
+        }
+    }
+
+    /// 画窗口 `index` 配置好的弹出面，变了的交给合成器（还没提交），返回交了的。
+    pub(crate) fn present_popups(&mut self, index: usize) -> Vec<Presented> {
         let mut presented = Vec::new();
+        let mut broken = None;
         let formats = self.shm.formats().to_vec();
         let top = &mut self.windows[index];
         let window = top.id;
         for open in top.popups.open.iter_mut().filter(|open| open.configured) {
             let mut damage = Damage::default();
             self.app
-                .paint_popup(window, open.spec.id, &mut open.canvas, &mut damage);
-            if damage.is_empty() && !open.presenter.has_unsent() {
+                .paint_popup(window, open.spec.id, open.output.canvas(), &mut damage);
+            if damage.is_empty() && !open.output.has_unsent() {
                 continue;
             }
             let surface = open.popup.wl_surface().clone();
-            open.presenter
-                .prepare(Backdrop::Translucent, &formats, open.canvas.bounds());
-            match open
-                .presenter
-                .present(&open.canvas, &damage, &surface, None)
-            {
-                Ok(()) => presented.push(surface),
-                Err(PresentError::AllBuffersBusy) => {}
-                Err(PresentError::Shm(message)) => eprintln!("交菜单的画面给合成器失败：{message}"),
+            // 菜单四周画影子的那一圈是透明的。
+            let pixels = (Backdrop::Translucent, formats.as_slice());
+            match open.output.present(&damage, &surface, pixels, None) {
+                Ok(frame) => presented.extend(frame),
+                Err(error) => broken = Some(error),
             }
+        }
+        if let Some(broken) = broken {
+            self.gpu_broke(index, broken);
         }
         presented
     }

@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use tondo::{
     accesskit, Application, Backdrop, Canvas, Color, Damage, FrameContext, FrameStyle, InputEvent,
-    Modifiers, PointerShape, Rect, Size, Spring, SpringParams, TextSystem, Window, WindowId,
-    WindowRequests,
+    Modifiers, PaintTarget, PointerShape, Rect, Size, Spring, SpringParams, TextSystem, Window,
+    WindowId, WindowRequests,
 };
 
 use crate::tree::{NodeId, Surface, Tree};
@@ -71,8 +71,8 @@ struct Pane<A: App> {
     /// 指针在哪个面上、在哪：内容在指针底下滚过去时，悬停要跟着换。
     pointer_surface: Surface,
     pointer: Option<(f64, f64)>,
-    /// 画过的弹出面和画它时的大小：没画过、换了大小的要整面画。
-    painted_popups: Vec<(NodeId, Size)>,
+    /// 画过的弹出面：没画过的要整面画（画布是新的也要，见 [`tondo::PaintTarget::fresh`]）。
+    painted_popups: Vec<NodeId>,
     /// 指针下面从根到最深的那一串节点。
     hovered: Vec<NodeId>,
     captured: Option<NodeId>,
@@ -276,7 +276,7 @@ impl<A: App> Runtime<A> {
         &mut self,
         window: WindowId,
         frame: FrameContext,
-        canvas: &mut Canvas,
+        canvas: &mut dyn PaintTarget,
         damage: &mut Damage,
     ) {
         let (common, pane) = self.enter(window);
@@ -348,7 +348,7 @@ impl<A: App> Application for Runtime<A> {
         &mut self,
         window: WindowId,
         frame: FrameContext,
-        canvas: &mut Canvas,
+        canvas: &mut dyn PaintTarget,
         damage: &mut Damage,
     ) {
         let started = Instant::now();
@@ -372,7 +372,13 @@ impl<A: App> Application for Runtime<A> {
         self.pane(window).popup_list()
     }
 
-    fn paint_popup(&mut self, window: WindowId, id: u64, canvas: &mut Canvas, damage: &mut Damage) {
+    fn paint_popup(
+        &mut self,
+        window: WindowId,
+        id: u64,
+        canvas: &mut dyn PaintTarget,
+        damage: &mut Damage,
+    ) {
         let (common, pane) = self.enter(window);
         pane.paint_popup_surface(common, id, canvas, damage);
     }
@@ -398,6 +404,10 @@ impl<A: App> Application for Runtime<A> {
         }
         let (common, pane) = self.enter(window);
         pane.accessibility_action(common, &request, now);
+    }
+
+    fn rendering(&self) -> tondo::Rendering {
+        self.common.app.rendering()
     }
 
     /// 窗口的边和阴影跟着主题走，换主题时和画面一起渐变。

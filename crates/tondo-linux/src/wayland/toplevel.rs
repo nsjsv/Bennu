@@ -8,13 +8,14 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::CreatePoolError;
-use tondo::{Backdrop, Canvas, Color, Damage, FrameContext, FrameStyle, Size, WindowId};
+use tondo::{Backdrop, Color, Damage, FrameContext, FrameStyle, Size, WindowId};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use super::decoration::{Decoration, Zone, RESIZE_REACH};
+use super::output::{Broken, Output, Presented};
 use super::popups::Popups;
-use super::present::{Decorated, PresentError, Presenter};
+use super::present::Decorated;
 use super::regions::{SurfaceGeometry, SurfaceRegions};
 use super::scale::Scaling;
 use super::window::Client;
@@ -32,9 +33,9 @@ pub(crate) struct Toplevel {
     pub(crate) popups: Popups,
     pub(crate) scaling: Scaling,
     regions: SurfaceRegions,
-    presenter: Presenter,
+    /// 画布和交画面的：要在窗口（它的面）之前收。
+    pub(crate) output: Output,
     spec: tondo::Window,
-    canvas: Canvas,
     decoration: Decoration,
     /// 外框的物理宽度（内容离表面左上角多远）；不画外框时是 0。
     pub(crate) margin: i32,
@@ -79,9 +80,8 @@ impl Toplevel {
             popups: Popups::default(),
             scaling,
             regions,
-            presenter: Presenter::new(&client.shm)?,
+            output: Output::shm(&client.shm, (1, 1))?,
             spec,
-            canvas: Canvas::new(1, 1),
             decoration: Decoration::new(),
             margin: 0,
             frame_colors: None,
@@ -163,7 +163,7 @@ impl Client {
             width: top.scaling.to_physical(surface.0) - 2 * top.margin as u32,
             height: top.scaling.to_physical(surface.1) - 2 * top.margin as u32,
         };
-        top.canvas.resize(content.width, content.height);
+        top.output.resize(content.width, content.height);
         top.scaling.apply_to(top.window.wl_surface(), surface);
         top.window
             .set_window_geometry(margin, margin, width, height);
@@ -184,6 +184,7 @@ impl Client {
     /// 画一帧：先窗口、再每块弹出面，都交上去以后一起提交。一帧只挂一个帧回调：每个面各挂一个的话，
     /// 同一次刷新里回来好几个，每个都会再画一遍（一次刷新画好几帧，白费）。
     pub(crate) fn draw(&mut self, index: usize) {
+        self.sync_rendering(index);
         let top = &mut self.windows[index];
         top.woken = false;
         let started = Instant::now();
@@ -192,35 +193,79 @@ impl Client {
             now: started,
             previous_frame: top.previous_frame,
         };
-        self.app.paint(top.id, frame, &mut top.canvas, &mut damage);
+        self.app
+            .paint(top.id, frame, top.output.canvas(), &mut damage);
         self.sync_popups(index);
         let window = self.present_window(index, &damage);
         let popups = self.present_popups(index);
         let top = &mut self.windows[index];
+        let window_presented = window.is_some();
         match window.as_ref().or(popups.first()) {
-            Some(surface) => {
+            Some(presented) => {
+                let surface = presented.surface();
                 surface.frame(&self.queue, surface.clone());
                 top.frame_pending = true;
             }
-            // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好）：等不到帧回调，隔一会儿再试。
-            None if self.app.wants_frame(top.id) => self.arm_retry(index),
+            // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好、显卡刚退回 CPU）：等不到帧回调，
+            // 隔一会儿再试。
+            None if top.woken || self.app.wants_frame(top.id) => self.arm_retry(index),
             None => {}
         }
-        for surface in window.iter().chain(&popups) {
-            surface.commit();
+        for presented in window.into_iter().chain(popups) {
+            presented.finish();
         }
-        if window.is_some() {
+        if window_presented {
             self.windows[index].previous_frame = started.elapsed();
         }
+    }
+
+    /// 应用要的画法和窗口现在用的不一样（开关了 GPU、显卡用不了了）：窗口和它的弹出面都换上新的画布，
+    /// 应用看到新画布会整面画。
+    fn sync_rendering(&mut self, index: usize) {
+        let wanted = self.gpu.wanted(&*self.app);
+        if self.windows[index].output.uses(wanted.as_ref()) {
+            return;
+        }
+        let surface = self.windows[index].surface().clone();
+        let Some(output) = self.output_for(wanted, &surface) else {
+            return;
+        };
+        let top = &mut self.windows[index];
+        let bounds = top.output.bounds();
+        top.output = output;
+        top.output.resize(bounds.width as u32, bounds.height as u32);
+        self.switch_popups(index);
+    }
+
+    /// 在 `surface` 上用 `wanted`（`None` 是 CPU）画的画布。显卡交不了画面时退回 CPU。
+    pub(crate) fn output_for(
+        &mut self,
+        wanted: Option<std::sync::Arc<tondo_gpu::GpuContext>>,
+        surface: &WlSurface,
+    ) -> Option<Output> {
+        if let Some(context) = wanted {
+            match Output::gpu(context, &self.connection, surface, (1, 1)) {
+                Ok(output) => return Some(output),
+                Err(error) => self.gpu.give_up(error),
+            }
+        }
+        Output::shm(&self.shm, (1, 1)).ok()
+    }
+
+    /// 显卡交不了画面了：以后都用 CPU 画，马上按 CPU 重画一帧。
+    pub(crate) fn gpu_broke(&mut self, index: usize, Broken(why): Broken) {
+        self.gpu.give_up(why);
+        self.windows[index].woken = true;
     }
 
     /// 按应用当前的外框样子建好窗口 `index` 的外框、定好颜色；外框换了就让交画面整面重拷。
     fn refresh_frame(&mut self, index: usize) -> FrameStyle {
         let style = self.app.frame_style();
         let top = &mut self.windows[index];
+        let bounds = top.output.bounds();
         let content = Size {
-            width: top.canvas.width(),
-            height: top.canvas.height(),
+            width: bounds.width as u32,
+            height: bounds.height as u32,
         };
         let rebuilt = top
             .decoration
@@ -228,16 +273,16 @@ impl Client {
         let colors = top.decoration.colors(&style);
         if rebuilt || top.frame_colors != Some(colors) {
             top.frame_colors = Some(colors);
-            top.presenter.invalidate();
+            top.output.invalidate();
         }
         style
     }
 
     /// 窗口变了的区域交给合成器（还没提交）。没变、交不出去时返回 `None`。
-    fn present_window(&mut self, index: usize, damage: &Damage) -> Option<WlSurface> {
+    fn present_window(&mut self, index: usize, damage: &Damage) -> Option<Presented> {
         let style = self.refresh_frame(index);
         let top = &mut self.windows[index];
-        if damage.is_empty() && !top.presenter.has_unsent() {
+        if damage.is_empty() && !top.output.has_unsent() {
             return None;
         }
         let surface = top.window.wl_surface().clone();
@@ -256,8 +301,6 @@ impl Client {
         } else {
             wanted
         };
-        top.presenter
-            .prepare(pixels, self.shm.formats(), top.canvas.bounds());
         let (border, shadow) = top
             .frame_colors
             .unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT));
@@ -266,14 +309,14 @@ impl Client {
             border,
             shadow,
         });
+        let formats = self.shm.formats();
         match top
-            .presenter
-            .present(&top.canvas, damage, &surface, decorated)
+            .output
+            .present(damage, &surface, (pixels, formats), decorated)
         {
-            Ok(()) => Some(surface),
-            Err(PresentError::AllBuffersBusy) => None,
-            Err(PresentError::Shm(message)) => {
-                eprintln!("交画面给合成器失败：{message}");
+            Ok(presented) => presented,
+            Err(broken) => {
+                self.gpu_broke(index, broken);
                 None
             }
         }

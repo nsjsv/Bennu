@@ -1,0 +1,554 @@
+//! 把一份记录画到画布上：按记下的先后排成一帧的活（[`Frame`]），连着同一种画法、同一张纹理的并成一批；
+//! 写进缓冲区、一次交上去。几个窗口的画布共用一个（管线、图集、图片纹理都只有一份）。
+
+use bytemuck::Pod;
+use tondo::{Color, MaskKey, Primitive, Rect, Step};
+
+use crate::atlas::Atlas;
+use crate::blur::BlurPipeline;
+use crate::canvas::CanvasTextures;
+use crate::frame::{Frame, Pass, Sheet, Work};
+use crate::images::Images;
+use crate::layers::{place_groups, shown, Layers, Placed};
+use crate::present::PresentPipelines;
+use crate::shapes::{ShapeInstance, ShapePipelines};
+use crate::sprites::{SpriteInstance, SpritePipeline};
+
+/// 刚开始时图集的边长：单色的一张 1 MB，够一屏的字和图标；彩色字形少见，先给小的，不够再翻倍。
+const SIDES: [u32; 2] = [1024, 256];
+
+/// 画到哪：画布本身（能做背景模糊），或者第 `depth` 层深的组的那一层（和画布一样的坐标）。
+enum Target<'a> {
+    Canvas(&'a CanvasTextures),
+    Layer {
+        depth: usize,
+        view: wgpu::TextureView,
+        viewport: [f32; 4],
+    },
+}
+
+impl Target<'_> {
+    fn view(&self) -> &wgpu::TextureView {
+        match self {
+            Self::Canvas(canvas) => &canvas.view,
+            Self::Layer { view, .. } => view,
+        }
+    }
+
+    /// 套在几层组里（画布是 0）。
+    fn depth(&self) -> usize {
+        match self {
+            Self::Canvas(_) => 0,
+            Self::Layer { depth, .. } => *depth,
+        }
+    }
+
+    fn viewport(&self) -> [f32; 4] {
+        match self {
+            Self::Canvas(canvas) => {
+                let size = canvas.texture.size();
+                [size.width as f32, size.height as f32, 0.0, 0.0]
+            }
+            Self::Layer { viewport, .. } => *viewport,
+        }
+    }
+}
+
+pub(crate) struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    shapes: ShapePipelines,
+    sprites: SpritePipeline,
+    blur: BlurPipeline,
+    buffers: Buffers,
+    atlases: [Atlas; 2],
+    images: Images,
+    layers: Layers,
+    presents: PresentPipelines,
+}
+
+impl Renderer {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let shapes = ShapePipelines::new(device, crate::canvas::FORMAT);
+        let sprites = SpritePipeline::new(device, crate::canvas::FORMAT, &shapes.viewport);
+        let atlas = |sheet: Sheet, format| {
+            Atlas::new(device, &sprites.texture, format, SIDES[sheet as usize])
+        };
+        let atlases = [
+            atlas(Sheet::Masks, wgpu::TextureFormat::R8Unorm),
+            atlas(Sheet::Colors, wgpu::TextureFormat::Rgba8Unorm),
+        ];
+        Self {
+            buffers: Buffers::new(device, &shapes),
+            device: device.clone(),
+            queue: queue.clone(),
+            blur: BlurPipeline::new(device),
+            shapes,
+            sprites,
+            atlases,
+            images: Images::default(),
+            layers: Layers::default(),
+            presents: PresentPipelines::default(),
+        }
+    }
+
+    /// 把画布 `canvas` 按 `look`（外框）画到窗口的面上（`target`，`format` 格式）。
+    pub(crate) fn present(
+        &mut self,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        canvas: &wgpu::TextureView,
+        look: &wgpu::Buffer,
+    ) {
+        let (device, queue) = (&self.device, &self.queue);
+        self.presents
+            .draw(device, queue, target, format, (canvas, look));
+    }
+
+    /// 按先后把 `steps` 画到画布上，每一步只画在它自己的裁剪框里。
+    pub(crate) fn render(&mut self, steps: &[Step], canvas: &CanvasTextures) {
+        self.images.sweep();
+        self.layers.reset();
+        tondo::rasterize_glyphs(steps);
+        let size = canvas.texture.size();
+        let bounds = Rect::new(0, 0, size.width as i32, size.height as i32);
+        let mut frame = Frame::default();
+        let target = Target::Canvas(canvas);
+        frame.begin(canvas.view.clone(), target.viewport());
+        self.paint(&mut frame, steps, &target, bounds, canvas);
+        frame.end();
+        self.submit(&mut frame);
+    }
+
+    /// 把 `steps` 排进 `frame` 正在画的那一段（画到 `target` 上），只画在 `bound` 里。`canvas` 是这一帧的
+    /// 画布：组的那一层、背景模糊要用它旁边的中转纹理。
+    fn paint(
+        &mut self,
+        frame: &mut Frame,
+        steps: &[Step],
+        target: &Target,
+        bound: Rect,
+        canvas: &CanvasTextures,
+    ) {
+        let size = canvas.texture.size();
+        let placed = place_groups(steps, bound, (size.width, size.height));
+        let mut next = placed.iter();
+        // 现在这一批组画好的那一层：第几批、贴回去时用的号（`frame.layers` 里的）。
+        let mut layer: Option<(usize, usize)> = None;
+        for (index, step) in steps.iter().enumerate() {
+            let clip = step.clip().intersect(bound);
+            match step.primitive() {
+                Some(Primitive::Clear { rect, color }) => {
+                    frame.shape(Pass::Clear, ShapeInstance::fill(rect, clip, color));
+                }
+                Some(Primitive::Fill { rect, color }) => {
+                    frame.shape(Pass::Blend, ShapeInstance::fill(rect, clip, color));
+                }
+                Some(Primitive::Shape { shape, color }) => {
+                    frame.shape(Pass::Blend, ShapeInstance::shape(&shape, clip, color));
+                }
+                Some(Primitive::Stroke {
+                    outer,
+                    inner,
+                    color,
+                }) => {
+                    let instance = ShapeInstance::stroke(&outer, &inner, clip, color);
+                    frame.shape(Pass::Blend, instance);
+                }
+                Some(Primitive::Mask {
+                    frame: at,
+                    coverage,
+                    key,
+                    color,
+                }) => {
+                    if let Some(sprite) = SpriteInstance::mask(at, clip, color) {
+                        self.place(frame, Sheet::Masks, key, at, coverage, sprite);
+                    }
+                }
+                Some(Primitive::Rgba {
+                    frame: at,
+                    pixels,
+                    key,
+                }) => {
+                    if let Some(sprite) = SpriteInstance::color_glyph(at, clip) {
+                        self.place(frame, Sheet::Colors, key, at, pixels, sprite);
+                    }
+                }
+                Some(Primitive::Image {
+                    image,
+                    origin,
+                    frame: shown,
+                    rounded,
+                }) => {
+                    let size = (image.width(), image.height());
+                    let Some(sprite) = SpriteInstance::image(origin, size, shown, rounded, clip)
+                    else {
+                        continue;
+                    };
+                    let layout = &self.sprites.texture;
+                    if let Some((home, at)) =
+                        self.images.upload(&self.device, &self.queue, layout, image)
+                    {
+                        frame.sprite(Pass::Image(home), sprite.at(at));
+                    }
+                }
+                Some(Primitive::Shadow {
+                    shape,
+                    corner,
+                    sigma,
+                    caster,
+                    color,
+                }) => {
+                    let instance =
+                        ShapeInstance::shadow(shape, corner, sigma, &caster, clip, color);
+                    frame.shape(Pass::Blend, instance);
+                }
+                Some(Primitive::Polyline {
+                    points,
+                    width,
+                    color,
+                }) => {
+                    let first = frame.points.len();
+                    let instance = ShapeInstance::polyline(first, points, width, clip, color);
+                    if instance.is_some() {
+                        frame.points.extend(points.iter().map(|&(x, y)| [x, y]));
+                    }
+                    frame.shape(Pass::Blend, instance);
+                }
+                Some(Primitive::Circle {
+                    center,
+                    outer,
+                    inner,
+                    color,
+                }) => {
+                    let instance = ShapeInstance::circle(center, outer, inner, clip, color);
+                    frame.shape(Pass::Blend, instance);
+                }
+                Some(Primitive::Arc {
+                    center,
+                    radius,
+                    width,
+                    angles,
+                    color,
+                }) => {
+                    let instance = ShapeInstance::arc(center, radius, width, angles, clip, color);
+                    frame.shape(Pass::Blend, instance);
+                }
+                Some(Primitive::Group { .. }) => {
+                    let Some((area, alpha, _)) = shown(step, bound) else {
+                        continue;
+                    };
+                    let place = next.next().expect("露得出来的组都分了块");
+                    debug_assert_eq!(place.index, index);
+                    // 一批的第一个组：这一批先都画进那一层。
+                    if layer.is_none_or(|(round, _)| round != place.round) {
+                        let round: Vec<&Placed> =
+                            placed.iter().filter(|it| it.round == place.round).collect();
+                        let depth = target.depth() + 1;
+                        let drawn = self.paint_round(frame, (steps, &round), depth, bound, canvas);
+                        layer = Some((place.round, drawn));
+                    }
+                    let (_, drawn) = layer.expect("上面画好了这一批");
+                    let sprite = SpriteInstance::layer(area, place.at, alpha);
+                    frame.sprite(Pass::Layer(drawn), sprite);
+                }
+                Some(Primitive::Blur { rect, shape, plan }) => {
+                    // 组里的读不到组外面画好的，不画（和 CPU 路一样）。
+                    let Target::Canvas(_) = target else {
+                        continue;
+                    };
+                    let blurs = &mut frame.blurs;
+                    let planned = (rect, shape, plan);
+                    if let Some(work) = self.blur.plan(&self.device, blurs, canvas, planned, clip) {
+                        frame.end();
+                        frame.work.push(Work::Blur(Box::new(work)));
+                        frame.begin(target.view().clone(), target.viewport());
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// 把一批组（`steps` 里的这几个）画进第 `depth` 层深的那一层各自那块（一个渲染遍），返回贴回去时用的号
+    /// （[`Pass::Layer`]）。正在画的那一段先停下，画完接着画。
+    fn paint_round(
+        &mut self,
+        frame: &mut Frame,
+        (steps, round): (&[Step], &[&Placed]),
+        depth: usize,
+        bound: Rect,
+        canvas: &CanvasTextures,
+    ) -> usize {
+        let resume = frame.suspend();
+        let outer = frame.offset;
+        let layer = self
+            .layers
+            .layer(&self.device, &self.sprites.texture, depth, canvas);
+        frame.begin(layer.view.clone(), layer.viewport);
+        let target = Target::Layer {
+            depth,
+            view: layer.view.clone(),
+            viewport: layer.viewport,
+        };
+        for place in round {
+            let (area, _, inner) = shown(&steps[place.index], bound).expect("分批时露得出来");
+            frame.offset = [(place.at.0 - area.x) as f32, (place.at.1 - area.y) as f32];
+            // 层里上一批留下的不管是什么，先清成透明。
+            let clear = ShapeInstance::fill(area, area, Color::TRANSPARENT);
+            frame.shape(Pass::Clear, clear);
+            self.paint(frame, inner, &target, area, canvas);
+        }
+        frame.offset = outer;
+        frame.end();
+        if let Some((view, viewport)) = resume {
+            frame.begin(view, viewport);
+        }
+        frame.layer(layer.group)
+    }
+
+    /// 把 `sprite`（`key` 那块蒙版贴在 `at`）排进去，蒙版在 `sheet` 里没有的这时传。图集满了先把排好的
+    /// 交上去（它们用着图集里现在的内容），再腾地方；比显卡允许的最大纹理还大的放不下，不画。
+    fn place(
+        &mut self,
+        frame: &mut Frame,
+        sheet: Sheet,
+        key: MaskKey,
+        at: Rect,
+        data: &[u8],
+        sprite: SpriteInstance,
+    ) {
+        let size = (at.width as u32, at.height as u32);
+        let mut placed = self.atlases[sheet as usize].place(&self.queue, key, size, data);
+        let max = self.device.limits().max_texture_dimension_2d;
+        if placed.is_none() {
+            self.submit(frame);
+            let atlas = &mut self.atlases[sheet as usize];
+            atlas.make_room(&self.device, &self.sprites.texture, max);
+            placed = atlas.place(&self.queue, key, size, data);
+        }
+        match placed {
+            Some(place) => frame.sprite(Pass::Atlas(sheet), sprite.at(place)),
+            None => tracing::warn!(?size, max, "mask is larger than the GPU allows; not drawn"),
+        }
+    }
+
+    /// 把排好的写进缓冲区、录成命令、交上去；正在排的那一段交完接着排。
+    fn submit(&mut self, frame: &mut Frame) {
+        let resume = frame.suspend();
+        if !frame.work.is_empty() {
+            self.encode(frame);
+        }
+        frame.clear();
+        if let Some((target, viewport)) = resume {
+            frame.begin(target, viewport);
+        }
+    }
+
+    fn encode(&mut self, frame: &Frame) {
+        let viewports: Vec<[f32; 4]> = frame
+            .work
+            .iter()
+            .filter_map(|work| match work {
+                Work::Draw(draw) => Some(draw.viewport),
+                Work::Blur(_) => None,
+            })
+            .collect();
+        let buffers = &mut self.buffers;
+        buffers.write(&self.device, &self.queue, &self.shapes, frame, &viewports);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut slot = 0;
+        for work in &frame.work {
+            let draw = match work {
+                Work::Draw(draw) => draw,
+                Work::Blur(blur) => {
+                    self.blur.encode(blur, &mut encoder, &buffers.blurs);
+                    continue;
+                }
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("tondo repaint"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &draw.target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            let offset = slot * buffers.viewport_stride;
+            pass.set_bind_group(0, &buffers.viewport_group, &[offset]);
+            slot += 1;
+            for batch in &draw.batches {
+                // 两种管线第 1 组绑的东西不一样（折线的点、要贴的纹理），换批时跟着换。
+                let (pipeline, group, instances) = match batch.pass {
+                    Pass::Clear => (&self.shapes.replace, &buffers.points_group, &buffers.shapes),
+                    Pass::Blend => (&self.shapes.blend, &buffers.points_group, &buffers.shapes),
+                    Pass::Atlas(sheet) => (
+                        &self.sprites.pipeline,
+                        &self.atlases[sheet as usize].group,
+                        &buffers.sprites,
+                    ),
+                    Pass::Image(home) => (
+                        &self.sprites.pipeline,
+                        self.images.group(home),
+                        &buffers.sprites,
+                    ),
+                    Pass::Layer(index) => (
+                        &self.sprites.pipeline,
+                        &frame.layers[index],
+                        &buffers.sprites,
+                    ),
+                };
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, group, &[]);
+                pass.set_vertex_buffer(0, instances.slice(..));
+                pass.draw(0..4, batch.instances.clone());
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+}
+
+/// 一帧的实例、折线的点、各段的视口写在这几个缓冲区里，放不下时换大的。
+struct Buffers {
+    shapes: wgpu::Buffer,
+    sprites: wgpu::Buffer,
+    blurs: wgpu::Buffer,
+    points: wgpu::Buffer,
+    points_group: wgpu::BindGroup,
+    /// 每段一个视口，按 `viewport_stride`（显卡要的对齐）隔开，画哪段时把偏移给绑定组。
+    viewports: wgpu::Buffer,
+    viewport_group: wgpu::BindGroup,
+    viewport_stride: u32,
+}
+
+impl Buffers {
+    fn new(device: &wgpu::Device, shapes: &ShapePipelines) -> Self {
+        let viewport_stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
+        let (points, points_group) = storage(device, &shapes.points, 256);
+        let (viewports, viewport_group) =
+            uniform(device, &shapes.viewport, viewport_stride as usize * 4);
+        Self {
+            shapes: vertices(device, 64 * size_of::<ShapeInstance>()),
+            sprites: vertices(device, 256 * size_of::<SpriteInstance>()),
+            blurs: vertices(device, 256),
+            points,
+            points_group,
+            viewports,
+            viewport_group,
+            viewport_stride,
+        }
+    }
+
+    fn write(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shapes: &ShapePipelines,
+        frame: &Frame,
+        viewports: &[[f32; 4]],
+    ) {
+        write_vertices(device, queue, &mut self.shapes, &frame.shapes);
+        write_vertices(device, queue, &mut self.sprites, &frame.sprites);
+        write_vertices(device, queue, &mut self.blurs, &frame.blurs);
+        let points: &[u8] = bytemuck::cast_slice(&frame.points);
+        if self.points.size() < points.len() as u64 {
+            let size = points.len().next_power_of_two();
+            (self.points, self.points_group) = storage(device, &shapes.points, size);
+        }
+        if !points.is_empty() {
+            queue.write_buffer(&self.points, 0, points);
+        }
+        let stride = self.viewport_stride as usize;
+        let mut bytes = vec![0u8; viewports.len() * stride];
+        for (slot, viewport) in bytes.chunks_mut(stride).zip(viewports) {
+            slot[..16].copy_from_slice(bytemuck::cast_slice(viewport));
+        }
+        if self.viewports.size() < bytes.len() as u64 {
+            let size = bytes.len().next_power_of_two();
+            (self.viewports, self.viewport_group) = uniform(device, &shapes.viewport, size);
+        }
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.viewports, 0, &bytes);
+        }
+    }
+}
+
+/// 把实例写进 `buffer`，放不下时换一个够大的（往上取到 2 的幂，少换几回）。
+fn write_vertices<T: Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &mut wgpu::Buffer,
+    instances: &[T],
+) {
+    let bytes: &[u8] = bytemuck::cast_slice(instances);
+    if bytes.is_empty() {
+        return;
+    }
+    if buffer.size() < bytes.len() as u64 {
+        *buffer = vertices(device, bytes.len().next_power_of_two());
+    }
+    queue.write_buffer(buffer, 0, bytes);
+}
+
+fn vertices(device: &wgpu::Device, bytes: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("tondo instances"),
+        size: bytes as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// 放折线的点的缓冲区（`bytes` 那么大），和绑它的组。
+fn storage(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    bytes: usize,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    bound_buffer(device, layout, bytes, wgpu::BufferUsages::STORAGE, None)
+}
+
+/// 放各段视口的缓冲区，绑定组每次只看一段（16 字节）。
+fn uniform(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    bytes: usize,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let window = std::num::NonZeroU64::new(16);
+    bound_buffer(device, layout, bytes, wgpu::BufferUsages::UNIFORM, window)
+}
+
+fn bound_buffer(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    bytes: usize,
+    usage: wgpu::BufferUsages,
+    window: Option<std::num::NonZeroU64>,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("tondo frame data"),
+        size: bytes as u64,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tondo frame data"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &buffer,
+                offset: 0,
+                size: window,
+            }),
+        }],
+    });
+    (buffer, group)
+}

@@ -271,6 +271,16 @@ impl<A: App> Harness<A> {
     }
 
     /// 弹出面上的一个像素。
+    /// 像平台换了画法那样：窗口和每块弹出面都换成一样大的空画布。
+    pub(super) fn replace_canvases(&mut self) {
+        for surface in &mut self.surfaces {
+            surface.canvas = Canvas::new(surface.canvas.width(), surface.canvas.height());
+            for canvas in surface.popups.values_mut() {
+                *canvas = Canvas::new(canvas.width(), canvas.height());
+            }
+        }
+    }
+
     pub(super) fn popup_pixel(&self, id: u64, x: i32, y: i32) -> [u8; 4] {
         let canvas = &self.surface().popups[&id];
         let index = (y as usize * canvas.width() as usize + x as usize) * 4;

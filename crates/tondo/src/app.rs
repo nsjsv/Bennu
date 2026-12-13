@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::{Axis, Canvas, Damage, FrameStyle, Preedit, Rect};
+use crate::{Axis, Canvas, Damage, FrameStyle, PaintTarget, Preedit, Rect};
 
 /// 物理像素下的尺寸。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -222,6 +222,17 @@ pub enum Backdrop {
     Blurred,
 }
 
+/// 用什么画。环境变量 `TONDO_RENDERER=gpu|cpu` 盖过应用说的（排查用）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rendering {
+    /// CPU 画，只重画变了的块：省电、不唤醒显卡、占用小。
+    #[default]
+    Cpu,
+    /// 显卡画（用强的那块，有独显就是独显）：4K 以上的大窗口、CPU 弱显卡强的机器上快。显卡用不了时
+    /// 退回 CPU。
+    Gpu,
+}
+
 /// 拖出去的东西。
 pub struct Drag {
     pub transfer: Transfer,
@@ -334,12 +345,12 @@ pub trait Application {
     /// 有动画在走、或者有改动还没画出来。为假时平台一帧都不画，空闲时不醒。
     fn wants_frame(&self, window: WindowId) -> bool;
 
-    /// 推进动画，把变了的区域画进 `canvas`，并把画面上变了的每一块记进 `damage`。
+    /// 推进动画，把变了的区域画进 `canvas`（CPU 的画布或者显卡上的），并把画面上变了的每一块记进 `damage`。
     fn paint(
         &mut self,
         window: WindowId,
         frame: FrameContext,
-        canvas: &mut Canvas,
+        canvas: &mut dyn PaintTarget,
         damage: &mut Damage,
     );
 
@@ -353,6 +364,11 @@ pub trait Application {
     /// 到点时平台画一帧，不管 [`Application::wants_frame`]；应用在 [`Application::paint`]
     /// 里按 [`FrameContext::now`] 处理到点的事。
     fn next_wakeup(&self, window: WindowId) -> Option<Instant>;
+
+    /// 现在要用什么画。平台每次画之前看一眼，变了就给窗口、弹出面都换上新的画布（[`PaintTarget::fresh`]）。
+    fn rendering(&self) -> Rendering {
+        Rendering::Cpu
+    }
 
     /// 窗口外框（程序自己画阴影、边框、圆角时）的颜色和圆角，跟着应用的配色走。
     fn frame_style(&self) -> FrameStyle {
@@ -383,7 +399,7 @@ pub trait Application {
         &mut self,
         _window: WindowId,
         _id: u64,
-        _canvas: &mut Canvas,
+        _canvas: &mut dyn PaintTarget,
         _damage: &mut Damage,
     ) {
     }

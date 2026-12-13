@@ -31,8 +31,8 @@ const MAX_BANDS: i64 = 48;
 /// 1 个线程 1.1 毫秒、4 个 0.30、8 个 0.23、16 个 0.27）。
 const MAX_THREADS: usize = 8;
 
-/// 记下的一步：画什么，只准画在 `clip` 里。
-pub(crate) struct Step {
+/// 记下的一步：画什么，只准画在 `clip` 里。别的画法（显卡）按 [`Step::primitive`] 看它。
+pub struct Step {
     pub(crate) clip: Rect,
     pub(crate) command: Command,
 }
@@ -47,9 +47,10 @@ pub(crate) enum Command {
         rect: Rect,
         color: Color,
     },
-    /// 整像素对齐的圆角矩形，角查 `mask`。
+    /// 整像素对齐的圆角矩形（`shape`），角查 `mask`。
     RoundedRect {
         rect: Rect,
+        shape: RoundedShape,
         mask: Arc<CornerMask>,
         color: Color,
     },
@@ -64,9 +65,10 @@ pub(crate) enum Command {
         inner: RoundedShape,
         color: Color,
     },
-    /// 按 `frame` 那么大的覆盖率蒙版盖一块颜色（存起来的图标）。
+    /// 按 `frame` 那么大的覆盖率蒙版盖一块颜色（存起来的图标，`key` 是存它的键）。
     Mask {
         frame: Rect,
+        key: u64,
         mask: Arc<[u8]>,
         color: Color,
     },
@@ -76,14 +78,16 @@ pub(crate) enum Command {
         glyph: Arc<Glyph>,
         color: Color,
     },
+    /// 带圆角的图片：`shape` 是 `frame` 带上圆角，`corners` 是它的角的覆盖率表。
     Image {
         image: Image,
         origin: (i32, i32),
         frame: Rect,
-        corners: Option<Arc<CornerMask>>,
+        rounded: Option<(RoundedShape, Arc<CornerMask>)>,
     },
     Shadow {
         field: Box<ShadowField>,
+        color: Color,
         /// 浓度每一档（1/255）的预乘颜色，记的时候算一次，几条共用。
         levels: Arc<[[u8; 4]; 256]>,
     },
@@ -120,6 +124,11 @@ pub(crate) enum Command {
 }
 
 impl Step {
+    /// 只准画在这里面。
+    pub fn clip(&self) -> Rect {
+        self.clip
+    }
+
     pub(crate) fn paint(&self, raster: &mut Raster) {
         raster.restrict(self.clip);
         if raster.clip.is_empty() {
@@ -128,16 +137,18 @@ impl Step {
         match &self.command {
             Command::Clear { rect, color } => raster.clear(*rect, *color),
             Command::FillRect { rect, color } => raster.fill_rect(*rect, *color),
-            Command::RoundedRect { rect, mask, color } => {
-                raster.fill_rounded_rect(*rect, mask, *color);
-            }
+            Command::RoundedRect {
+                rect, mask, color, ..
+            } => raster.fill_rounded_rect(*rect, mask, *color),
             Command::Shape { shape, color } => raster.fill_shape(shape, *color),
             Command::Stroke {
                 outer,
                 inner,
                 color,
             } => raster.stroke_shape(outer, inner, *color),
-            Command::Mask { frame, mask, color } => raster.draw_mask(*frame, mask, *color),
+            Command::Mask {
+                frame, mask, color, ..
+            } => raster.draw_mask(*frame, mask, *color),
             Command::Glyph {
                 origin,
                 glyph,
@@ -163,9 +174,12 @@ impl Step {
                 image,
                 origin,
                 frame,
-                corners,
-            } => raster.draw_image(image, *origin, *frame, corners.as_deref()),
-            Command::Shadow { field, levels } => raster.draw_shadow(field, levels),
+                rounded,
+            } => {
+                let corners = rounded.as_ref().map(|(_, corners)| &**corners);
+                raster.draw_image(image, *origin, *frame, corners);
+            }
+            Command::Shadow { field, levels, .. } => raster.draw_shadow(field, levels),
             Command::Polyline {
                 points,
                 width,

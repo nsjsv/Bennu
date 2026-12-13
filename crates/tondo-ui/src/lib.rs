@@ -47,7 +47,7 @@ pub use runtime::{FrameStats, Runtime};
 pub use selection::Selection;
 pub use theme::{Palette, Radii, Theme, Tint, Tone};
 pub use tondo::accesskit;
-pub use tondo::{PopupSide, Window, WindowId, MAIN_WINDOW};
+pub use tondo::{PopupSide, Rendering, Window, WindowId, MAIN_WINDOW};
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
@@ -100,6 +100,11 @@ pub trait App: Sized + 'static {
 
     fn theme(&self) -> Theme {
         Theme::default()
+    }
+
+    /// 用什么画（设置里的「显卡加速」）：变了框架给所有窗口换上新的画布、整面重画。默认 CPU。
+    fn rendering(&self) -> Rendering {
+        Rendering::Cpu
     }
 
     /// 要关窗口 `window`：窗口管理器的关闭（标题栏的叉、快捷键），或者自己画的关闭按钮

@@ -29,6 +29,19 @@ impl Glyph {
         }
     }
 
+    /// 哪个字形（哪个字体的哪个字、多大、落在像素的哪个小数位置），拿来做缓存的键。
+    pub(crate) fn id(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.key.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// 已经光栅化过了。
+    pub(crate) fn is_rasterized(&self) -> bool {
+        self.image.get().is_some()
+    }
+
     /// 光栅化好的字形，第一次问时才做；没有轮廓、位图的字形（空格）没有。
     pub(crate) fn image(&self) -> Option<&SwashImage> {
         self.image

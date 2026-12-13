@@ -37,6 +37,7 @@ use super::text_input::TextInput;
 use super::toplevel::Toplevel;
 use super::transfer::Transfers;
 use crate::access::AccessEvent;
+use crate::gpu::Gpu;
 use crate::RunError;
 
 /// 跑应用，直到它一个窗口都不报了（或者要退出）。空闲时阻塞在 Wayland 连接上，不定时醒。
@@ -81,6 +82,7 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
         text_input: TextInput::bind(&globals, &queue),
         transfers: Transfers::bind(&globals, &queue),
         access_events,
+        gpu: Gpu::new(),
         loop_handle: event_loop.handle(),
         connection,
         queue,
@@ -132,6 +134,8 @@ pub(crate) struct Client {
     pub(crate) transfers: Transfers,
     /// 新窗口的读屏适配器往这里交事件。
     pub(crate) access_events: Sender<AccessEvent>,
+    /// 用显卡画时的显卡、现在该用什么画。
+    pub(crate) gpu: Gpu,
     pub(crate) loop_handle: LoopHandle<'static, Client>,
     pub(crate) connection: Connection,
     /// 帧回调要挂在被分发的那个队列上，否则永远等不到。

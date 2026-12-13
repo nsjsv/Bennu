@@ -1,0 +1,459 @@
+//! 显卡画的和 CPU 画的逐像素比：同一份记录，差别只在抗锯齿边上一两档。
+
+use std::sync::Arc;
+
+use tondo::{
+    Canvas, Color, FontWeight, Frame, FrameGeometry, Image, PaintTarget, Painter, Rect, Size,
+    TextSystem,
+};
+
+use crate::present::Look;
+use crate::{GpuCanvas, GpuContext, Placement};
+
+const SIZE: (u32, u32) = (320, 200);
+
+/// 测试用的显卡：要省电的那块（不为跑测试唤醒独显）；没有能用的显卡时这些测试跳过。
+fn context() -> Option<Arc<GpuContext>> {
+    match GpuContext::new(wgpu::PowerPreference::LowPower) {
+        Ok(context) => Some(context),
+        Err(error) => {
+            eprintln!("没有能用的显卡，跳过：{error}");
+            None
+        }
+    }
+}
+
+/// 在两块画布上各画一遍，返回（CPU 的像素，显卡的像素）。
+fn both(
+    context: Arc<GpuContext>,
+    mut draw: impl FnMut(&mut dyn PaintTarget),
+) -> (Vec<u8>, Vec<u8>) {
+    let mut cpu = Canvas::new(SIZE.0, SIZE.1);
+    draw(&mut cpu);
+    let mut gpu = GpuCanvas::new(context, SIZE.0, SIZE.1);
+    draw(&mut gpu);
+    (cpu.pixels().to_vec(), gpu.read_pixels())
+}
+
+/// 每个通道差不超过 `tolerance`；不一样的打出头几个。
+fn assert_close(cpu: &[u8], gpu: &[u8], tolerance: u8) {
+    assert_close_sized(cpu, gpu, SIZE.0, tolerance);
+}
+
+fn assert_close_sized(cpu: &[u8], gpu: &[u8], width: u32, tolerance: u8) {
+    assert_eq!(cpu.len(), gpu.len());
+    let width = width as usize;
+    let bad: Vec<String> = cpu
+        .chunks(4)
+        .zip(gpu.chunks(4))
+        .enumerate()
+        .filter(|(_, (a, b))| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > tolerance))
+        .take(8)
+        .map(|(index, (a, b))| {
+            format!(
+                "({}, {}) CPU {a:?} 显卡 {b:?}",
+                index % width,
+                index / width
+            )
+        })
+        .collect();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+fn whole(target: &mut dyn PaintTarget, paint: impl FnOnce(&mut Painter)) {
+    let bounds = target.bounds();
+    let mut painting = target.painting();
+    paint(&mut painting.region(bounds));
+}
+
+#[test]
+fn fills_rounded_shapes_and_strokes_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x1e2226));
+            painter.fill_rect(Rect::new(10, 10, 120, 60), Color::hex(0x3a86ff));
+            painter.fill_rect(Rect::new(60, 40, 120, 60), Color::rgba(1.0, 0.4, 0.1, 0.55));
+            painter.fill_rounded_rect(Rect::new(200, 12, 100, 70), 18.0, Color::hex(0xf4f1ea));
+            painter.fill_rounded_rect(Rect::new(20, 110, 61, 37), 30.0, Color::hex(0x2a9d8f));
+            painter.fill_rounded_rect_scaled(
+                Rect::new(100, 110, 90, 50),
+                14.0,
+                (0.93, 0.97),
+                Color::rgba(0.9, 0.3, 0.5, 0.8),
+            );
+            painter.fill_rounded_edges([210.3, 100.6, 300.2, 150.4], 12.0, Color::hex(0xffb703));
+            painter.stroke_rounded_rect(
+                Rect::new(205, 160, 90, 30),
+                10.0,
+                1.5,
+                Color::hex(0xffffff),
+            );
+            painter.stroke_rounded_rect_scaled(
+                Rect::new(110, 165, 70, 28),
+                8.0,
+                0.95,
+                2.0,
+                Color::rgba(0.2, 0.8, 0.4, 0.7),
+            );
+            // 裁剪框只露出一半的圆角块。
+            painter
+                .clipped(Rect::new(0, 150, 60, 50))
+                .fill_rounded_rect(Rect::new(30, 160, 60, 40), 16.0, Color::hex(0xe76f51));
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+#[test]
+fn shifting_rows_and_repainting_a_strip_matches_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x101418));
+            for row in 0..10 {
+                let color = Color::rgba(0.2 + row as f32 * 0.07, 0.5, 0.8, 1.0);
+                painter.fill_rounded_rect(Rect::new(10, 10 + row * 18, 200, 14), 6.0, color);
+            }
+        });
+        // 往上滚 30 像素：挪像素，新露出的那条重画。
+        target.shift_rows(Rect::new(0, 0, 320, 200), -30);
+        let strip = Rect::new(0, 170, 320, 30);
+        let mut painting = target.painting();
+        let mut painter = painting.region(strip);
+        painter.clear(strip, Color::hex(0x101418));
+        painter.fill_rounded_rect(Rect::new(10, 172, 200, 14), 6.0, Color::hex(0xffffff));
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+/// 渐变的图；`alpha` 不是 255 时半透明。
+fn gradient(width: u32, height: u32, alpha: u8) -> Image {
+    let rgba = (0..width * height)
+        .flat_map(|index| {
+            let (x, y) = (index % width, index / width);
+            [
+                (x * 255 / width) as u8,
+                (y * 255 / height) as u8,
+                140,
+                alpha,
+            ]
+        })
+        .collect();
+    Image::from_rgba(width, height, rgba).expect("尺寸对")
+}
+
+#[test]
+fn text_icons_and_images_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let mut text = TextSystem::new();
+    let line = text.line("Tondo 显卡 画字 Ag", 15.0, FontWeight::Regular);
+    let bold = text.line("文件管理器", 22.0, FontWeight::Bold);
+    let photo = gradient(90, 60, 255);
+    let glass = gradient(50, 50, 120);
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x1e2226));
+            line.draw(painter, &mut text, 8, 6, Color::hex(0xf4f1ea));
+            bold.draw(painter, &mut text, 8, 28, Color::rgba(0.4, 0.8, 1.0, 0.8));
+            // 同一个图标画两回（第二回从图集里取），一回换个颜色。
+            for (x, color) in [(10, Color::hex(0xffb703)), (40, Color::hex(0x8ecae6))] {
+                painter.draw_cached(7, Rect::new(x, 64, 24, 24), color, |icon, frame| {
+                    icon.fill_rounded_rect(frame, 6.0, Color::hex(0xffffff));
+                });
+            }
+            painter.draw_image(&photo, (90, 60), Rect::new(90, 60, 90, 60), 0.0);
+            painter.draw_image(&photo, (200, 60), Rect::new(200, 60, 90, 60), 14.0);
+            // 只露出一部分、半透明叠在上面。
+            painter.draw_image(&photo, (20, 110), Rect::new(40, 120, 50, 40), 8.0);
+            painter.draw_image(&glass, (120, 100), Rect::new(120, 100, 50, 50), 0.0);
+            painter.clipped(Rect::new(0, 170, 160, 30)).draw_image(
+                &photo,
+                (100, 150),
+                Rect::new(100, 150, 90, 60),
+                10.0,
+            );
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+/// 一帧要的图标比图集放得下的多：图集半路换大的，前面已经贴上的不受影响。
+#[test]
+fn icons_overflowing_the_atlas_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x101418));
+            for key in 0..40u64 {
+                let at = (key as i32 * 7) % 120;
+                let color = Color::rgba(0.2 + key as f32 / 60.0, 0.5, 0.9 - key as f32 / 60.0, 1.0);
+                let frame = Rect::new(at, at / 2, 200, 190);
+                // 实心的：40 层半透明的边叠在一起，两边各自每层取整的差会攒到 3 档。
+                painter.draw_cached(key, frame, color, |icon, frame| {
+                    icon.fill_rounded_rect(frame, 20.0 + key as f32, Color::hex(0xffffff));
+                });
+            }
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+#[test]
+fn shadows_lines_circles_and_arcs_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0xeceff1));
+            // 大卡片（角查表）、对话框那样的小卡片宽阴影（角连成一片）；卡片半透明，露出没跳过的那圈。
+            let card = Rect::new(20, 20, 130, 90);
+            painter.draw_shadow(card, 4, 12.0, 6.0, Color::rgba(0.0, 0.0, 0.0, 0.35));
+            painter.fill_rounded_rect(card, 12.0, Color::rgba(1.0, 1.0, 1.0, 0.7));
+            let dialog = Rect::new(200, 40, 60, 40);
+            painter.draw_shadow(dialog, 8, 10.0, 18.0, Color::rgba(0.1, 0.1, 0.3, 0.5));
+            painter.fill_rounded_rect(dialog, 10.0, Color::hex(0xffffff));
+            painter.draw_polyline(
+                &[(30.0, 150.0), (40.5, 161.0), (62.0, 136.0)],
+                3.0,
+                Color::rgba(0.1, 0.6, 0.3, 0.8),
+            );
+            painter.draw_polyline(&[(80.0, 140.0), (120.0, 175.0)], 1.25, Color::hex(0x333333));
+            painter.fill_circle((160.5, 155.0), 14.0, Color::hex(0x3a86ff));
+            painter.stroke_circle((210.0, 155.0), 16.0, 2.5, Color::rgba(0.9, 0.2, 0.2, 0.9));
+            painter.stroke_arc(
+                (270.0, 155.0),
+                18.0,
+                4.0,
+                (-std::f32::consts::FRAC_PI_2, 4.0),
+                Color::hex(0x6a4c93),
+            );
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+/// 淡入淡出的组（叠在一起的不互相透、组里套组、几个组分块画进一层），和背景模糊（大的缩小一半做、小的不缩、
+/// 只模糊裁剪框里的、圆角上混一半），前后都接着画。
+#[test]
+fn faded_groups_and_backdrop_blur_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let mut text = TextSystem::new();
+    let line = text.line("淡出的条目 Fade", 14.0, FontWeight::Regular);
+    let photo = gradient(80, 50, 255);
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x20242a));
+            painter.fill_rect(Rect::new(0, 0, 160, 100), Color::hex(0xf4a261));
+            painter.fill_circle((200.0, 60.0), 40.0, Color::hex(0x2a9d8f));
+            for (row, opacity) in [(0, 0.35_f32), (1, 0.7), (2, 0.5)] {
+                let item = Rect::new(10, 110 + row * 28, 180, 24);
+                painter.faded(item, opacity, |inside| {
+                    inside.fill_rounded_rect(item, 6.0, Color::hex(0x3a86ff));
+                    line.draw(
+                        inside,
+                        &mut text,
+                        item.x + 8,
+                        item.y + 3,
+                        Color::hex(0xffffff),
+                    );
+                    // 组里套组：只露出组里的那一块。
+                    inside.faded(Rect::new(150, item.y, 60, 24), 0.5, |nested| {
+                        nested.fill_rect(Rect::new(140, item.y + 4, 80, 16), Color::hex(0xffb703));
+                    });
+                });
+            }
+            painter.faded(Rect::new(220, 120, 90, 70), 0.6, |inside| {
+                inside.draw_image(&photo, (225, 125), Rect::new(225, 125, 80, 50), 10.0);
+                // 组里的模糊不画。
+                inside.blur_behind(Rect::new(230, 130, 40, 30), 6.0, 5.0);
+            });
+            // 和前面的组重叠：在层上另占一块。
+            painter.faded(Rect::new(150, 100, 100, 60), 0.5, |inside| {
+                inside.fill_rounded_rect(Rect::new(150, 100, 100, 60), 12.0, Color::hex(0x8338ec));
+            });
+            painter.blur_behind(Rect::new(120, 30, 120, 60), 14.0, 9.0);
+            painter.faded(Rect::new(130, 40, 60, 30), 0.8, |inside| {
+                inside.fill_rect(Rect::new(130, 40, 60, 30), Color::hex(0x06d6a0));
+            });
+            painter.blur_behind(Rect::new(20, 60, 50, 30), 8.0, 2.0);
+            painter.clipped(Rect::new(0, 0, 160, 200)).blur_behind(
+                Rect::new(130, 120, 60, 60),
+                12.0,
+                6.0,
+            );
+            painter.stroke_rounded_rect(
+                Rect::new(120, 30, 120, 60),
+                14.0,
+                1.0,
+                Color::hex(0xffffff),
+            );
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+/// 交画面时画的窗口外框（内容外面的阴影、圆角外切掉露出阴影、边框）和 CPU 路合成的一样；没有外框时原样
+/// （面比画布小时从画布上对应的那块拷）。
+#[test]
+fn the_window_frame_matches_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let content = Size {
+        width: 200,
+        height: 120,
+    };
+    let geometry = FrameGeometry {
+        margin: 24,
+        radius: 14.0,
+        sigma: 10.0,
+        offset: 4,
+        border: 1.0,
+    };
+    let frame = Frame::new(content, geometry);
+    let (border, shadow) = (
+        Color::rgba(0.0, 0.0, 0.0, 0.2),
+        Color::rgba(0.0, 0.0, 0.0, 0.4),
+    );
+    let paint = |target: &mut dyn PaintTarget| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 200, 120), Color::hex(0xf4f1ea));
+            painter.fill_rect(Rect::new(0, 0, 200, 30), Color::hex(0x3a86ff));
+        });
+    };
+    let mut cpu = Canvas::new(content.width, content.height);
+    paint(&mut cpu);
+    let surface = frame.surface_size();
+    let mut expected = vec![0; surface.width as usize * surface.height as usize * 4];
+    let whole_surface = Rect::new(0, 0, surface.width as i32, surface.height as i32);
+    frame.compose_margins(whole_surface, &mut expected, shadow);
+    frame.compose(&cpu, cpu.bounds(), &mut expected, border, shadow);
+
+    let mut gpu = GpuCanvas::new(Arc::clone(&context), content.width, content.height);
+    paint(&mut gpu);
+    let presented = |look: Look, (width, height): (u32, u32)| {
+        let target = context.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: size_of::<Look>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        context
+            .queue
+            .write_buffer(&buffer, 0, bytemuck::bytes_of(&look));
+        let view = target.create_view(&Default::default());
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut renderer = context.renderer.lock().unwrap();
+        renderer.present(&view, format, &gpu.textures().view, &buffer);
+        drop(renderer);
+        crate::canvas::read_texture(&context, &target)
+    };
+    let look = Look::new(Placement::Framed {
+        frame: &frame,
+        border,
+        shadow,
+    });
+    let framed = presented(look, (surface.width, surface.height));
+    assert_close_sized(&expected, &framed, surface.width, 2);
+    let plain = presented(Look::new(Placement::Plain { origin: (0, 0) }), (200, 120));
+    assert_close_sized(cpu.pixels(), &plain, content.width, 0);
+    // 面只盖画布右下的一块（没有混合器时只交菜单本身）。
+    let corner = presented(Look::new(Placement::Plain { origin: (50, 30) }), (150, 90));
+    assert_close_sized(&cpu.region(Rect::new(50, 30, 150, 90)), &corner, 150, 0);
+}
+
+/// 一层放不下的组等前面那批贴完再画进去（下一批）；背景模糊往中转纹理里拷过底下的像素，模糊后面的组另起一批
+/// （不然会画进还没贴回去的那块里）。
+#[test]
+fn groups_refilling_the_layer_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x20242a));
+            painter.fill_circle((160.0, 100.0), 80.0, Color::hex(0x2a9d8f));
+            let small = Rect::new(0, 0, 40, 20);
+            painter.faded(small, 0.7, |inside| {
+                inside.fill_rect(small, Color::hex(0xffffff))
+            });
+            painter.blur_behind(Rect::new(120, 30, 120, 60), 10.0, 6.0);
+            // 和模糊前那个小组同一批的话，会分到紧挨着它的那块，盖到模糊拷过像素的地方。
+            let after = Rect::new(60, 60, 160, 80);
+            painter.faded(after, 0.6, |inside| {
+                inside.fill_rounded_rect(after, 16.0, Color::hex(0x8338ec));
+            });
+            // 每个都差不多和画布一样大：一层只放得下一个。
+            for (shift, color) in [(0, 0xe76f51), (12, 0xf4a261), (24, 0xe9c46a)] {
+                let area = Rect::new(4 + shift, 4 + shift, 280, 160);
+                painter.faded(area, 0.5, |inside| {
+                    inside.fill_rounded_rect(area, 20.0, Color::hex(color));
+                    inside.fill_rect(area.inset(30), Color::hex(0x264653));
+                });
+            }
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+/// 小图分块放进共用的页、大图自己一张；图片没了腾出的那块给后来的图用（地址被新图重用时也认得出不是同一张）。
+#[test]
+fn images_coming_and_going_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let big = gradient(640, 400, 255);
+    let (cpu, gpu) = both(context, |target| {
+        let first = gradient(60, 40, 255);
+        let second = gradient(70, 50, 200);
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x101418));
+            painter.draw_image(&first, (10, 10), Rect::new(10, 10, 60, 40), 0.0);
+            painter.draw_image(&second, (80, 10), Rect::new(80, 10, 70, 50), 8.0);
+            painter.draw_image(&big, (-100, -50), Rect::new(0, 100, 320, 100), 12.0);
+        });
+        drop(first);
+        // 下一帧只重画上面那条：换一张新的小图。
+        let third = Image::from_rgba(
+            60,
+            40,
+            (0..60 * 40)
+                .flat_map(|index| [200, (index % 256) as u8, 40, 255])
+                .collect(),
+        )
+        .expect("尺寸对");
+        let strip = Rect::new(0, 0, 320, 100);
+        let mut painting = target.painting();
+        let mut painter = painting.region(strip);
+        painter.clear(strip, Color::hex(0x101418));
+        painter.draw_image(&third, (10, 10), Rect::new(10, 10, 60, 40), 0.0);
+        painter.draw_image(&second, (80, 10), Rect::new(80, 10, 70, 50), 8.0);
+    });
+    assert_close(&cpu, &gpu, 2);
+}

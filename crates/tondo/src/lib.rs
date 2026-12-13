@@ -14,7 +14,9 @@ mod frame;
 mod geometry;
 mod glyph;
 mod image;
+mod painting;
 mod paragraph;
+mod primitive;
 mod raster;
 mod scene;
 mod shadow;
@@ -26,17 +28,20 @@ mod text_edit;
 pub use accesskit;
 pub use app::{
     Application, Backdrop, Drag, DragImage, FrameContext, ImeInput, InputEvent, Key, KeyInput,
-    Modifiers, PointerButton, PointerShape, Popup, PopupSide, ScrollDelta, Size, Transfer,
-    TransferKinds, Waker, Window, WindowId, WindowRequests, MAIN_WINDOW,
+    Modifiers, PointerButton, PointerShape, Popup, PopupSide, Rendering, ScrollDelta, Size,
+    Transfer, TransferKinds, Waker, Window, WindowId, WindowRequests, MAIN_WINDOW,
 };
-pub use blur::blur_reach;
-pub use canvas::{Canvas, Painter, Painting};
+pub use blur::{blur_reach, BlurPlan};
+pub use canvas::Canvas;
 pub use color::Color;
 pub use damage::Damage;
 pub use frame::{Frame, FrameGeometry, FrameStyle};
 pub use geometry::{Axis, Rect};
-pub use image::{Image, Svg, WrongPixelCount};
+pub use image::{Image, ImageWatch, Svg, WrongPixelCount};
+pub use painting::{PaintTarget, Painter, Painting, Rasterizer, Recorder};
 pub use paragraph::{Caret, Paragraph};
+pub use primitive::{rasterize_glyphs, MaskKey, Primitive, Shape};
+pub use scene::Step;
 pub use shadow::shadow_bounds;
 pub use spring::{Inertia, Spring, SpringParams};
 pub use text::{FontWeight, TextLine, TextSystem};

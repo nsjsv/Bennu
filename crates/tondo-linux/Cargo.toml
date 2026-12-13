@@ -16,9 +16,14 @@ calloop = "0.13"
 # X11 的共享内存画面（MIT-SHM）要一块 memfd。
 rustix = { version = "1", features = ["fs", "mm"] }
 tondo = { path = "../tondo" }
+# 应用开了显卡画时用（[`tondo::Rendering::Gpu`]）；不开时不建实例、不碰任何显卡库。
+tondo-gpu = { path = "../tondo-gpu" }
 # 和 desktop-linux 同一个版本：剪贴板、拖放以后直接共用那边的数据设备。
 smithay-client-toolkit = { version = "=0.19.2", default-features = false, features = ["calloop", "xkbcommon"] }
 thiserror.workspace = true
+# 显卡往 Wayland 的面上交画面（Vulkan）要 libwayland 自己的连接：走系统的 libwayland（运行时才加载），
+# 不走纯 Rust 的那份。
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-client = "0.31.14"
 # text-input-v3 在 unstable 里，fractional-scale 在 staging 里。
 wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }

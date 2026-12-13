@@ -2,6 +2,7 @@
 //! [`tondo::Application`]。
 
 mod access;
+mod gpu;
 mod keys;
 mod pixels;
 mod transfer;

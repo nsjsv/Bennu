@@ -21,6 +21,7 @@ members = [
     "crates/thumbnails",
     "crates/local-send",
     "crates/tondo",
+    "crates/tondo-gpu",
     "crates/tondo-linux",
     "crates/tondo-ui",
 ]

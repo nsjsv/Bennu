@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use tondo::{accesskit, Canvas, Damage, PointerShape, Rect, Size, Window, WindowRequests};
+use tondo::{accesskit, Damage, PaintTarget, PointerShape, Rect, Size, Window, WindowRequests};
 
 use super::{Common, Frames, Pane, FIRST_FRAME_SECONDS};
 use crate::tree::{NodeId, Surface, Tree};
@@ -250,7 +250,7 @@ impl<A: App> Pane<A> {
         &mut self,
         common: &mut Common<A>,
         now: Instant,
-        canvas: &mut Canvas,
+        canvas: &mut dyn PaintTarget,
         damage: &mut Damage,
     ) {
         if self.tree.needs_layout() {
@@ -273,26 +273,22 @@ impl<A: App> Pane<A> {
             .popups()
             .iter()
             .map(|popup| popup.float)
-            .filter(|float| {
-                !self
-                    .painted_popups
-                    .iter()
-                    .any(|(painted, _)| painted == float)
-            })
+            .filter(|float| !self.painted_popups.contains(float))
             .collect();
         for float in fresh {
             self.tree.mark_painted(Surface::Popup(float));
         }
         let tree = &self.tree;
         self.painted_popups
-            .retain(|(float, _)| tree.popups().iter().any(|popup| popup.float == *float));
-        if self.full_repaint {
+            .retain(|float| tree.popups().iter().any(|popup| popup.float == *float));
+        // 画布是新的（换了画法）时也整面画：尺寸、缩放都没变，应用不会知道。
+        if self.full_repaint || canvas.fresh() {
             self.full_repaint = false;
             self.painted_popups.clear();
             self.tree.mark_painted(Surface::Window);
             let bounds = canvas.bounds();
             self.tree
-                .paint(&mut canvas.painter(bounds), &mut common.shared);
+                .paint(&mut canvas.painting().region(bounds), &mut common.shared);
             damage.add(bounds);
             #[cfg(test)]
             {

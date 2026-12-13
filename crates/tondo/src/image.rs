@@ -2,7 +2,7 @@
 //! 一次留着，按显示尺寸画成图片。
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use fast_image_resize::images::{Image as ResizeTarget, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
@@ -28,6 +28,23 @@ struct Pixels {
     data: Box<[u8]>,
     /// 每个像素都不透明（照片）：画的时候整行拷，不用逐个看要不要混色。
     opaque: bool,
+}
+
+/// [`Image::watch`] 给的：不留着像素，只认得出是不是还是那一份。
+pub struct ImageWatch(Weak<Pixels>);
+
+impl ImageWatch {
+    /// `image` 还是盯着的那一份像素（盯着的没了的话不是）。
+    pub fn sees(&self, image: &Image) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|pixels| Arc::ptr_eq(&pixels, &image.pixels))
+    }
+
+    /// 盯着的像素还在。
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
 }
 
 /// 交进来的像素和说的尺寸对不上。
@@ -97,6 +114,17 @@ impl Image {
 
     pub fn height(&self) -> u32 {
         self.pixels.height
+    }
+
+    /// 预乘的 RGBA 像素，一行接一行（别的画法上传成纹理用）。
+    pub fn premultiplied_pixels(&self) -> &[u8] {
+        &self.pixels.data
+    }
+
+    /// 盯着这份像素：按 [`Image::identity`] 缓存它的（显卡上的纹理）拿这个认出像素已经没了——地址会被
+    /// 新的图重用，只看地址会拿旧纹理画新图。
+    pub fn watch(&self) -> ImageWatch {
+        ImageWatch(Arc::downgrade(&self.pixels))
     }
 
     /// 缩放到 `width × height`（物理像素）。缩小按面积卷积，不糊、不闪；空图、零尺寸返回空图。
@@ -231,10 +259,9 @@ impl Painter<'_> {
         if !shown.intersects(self.clip()) {
             return;
         }
-        let corners = (radius > 0.0).then(|| {
-            self.caches
-                .corners
-                .mask_for(&RoundedShape::new(frame, radius, 0.0))
+        let rounded = (radius > 0.0).then(|| {
+            let shape = RoundedShape::new(frame, radius, 0.0);
+            (shape, self.caches.corners.mask_for(&shape))
         });
         self.record(
             shown,
@@ -242,7 +269,7 @@ impl Painter<'_> {
                 image: image.clone(),
                 origin,
                 frame,
-                corners,
+                rounded,
             },
         );
     }

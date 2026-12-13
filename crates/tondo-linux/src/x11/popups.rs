@@ -6,7 +6,7 @@
 //! - 有混合器时整块面（带阴影那圈）都建出来，透明的地方透出后面；没有混合器时只建菜单本身那一块，阴影
 //!   画出来会是黑的。
 
-use tondo::{Canvas, Damage, InputEvent, Popup, PopupSide, Rect};
+use tondo::{Damage, InputEvent, Popup, PopupSide, Rect};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xproto::{
@@ -17,7 +17,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
-use super::present::Image;
+use super::output::{Drawable, Output};
 
 /// 弹出面要收的事件。
 fn events() -> EventMask {
@@ -46,8 +46,7 @@ struct PopupWindow {
     spec: Popup,
     xid: XWindow,
     gc: Gcontext,
-    canvas: Canvas,
-    image: Image,
+    output: Output,
     /// 面上哪一点对着 X 窗口的左上角：整块面建出来时是 (0, 0)，只建菜单那块时是菜单在面上的位置。
     origin: (i32, i32),
     /// 面的左上角在屏幕上的哪（子菜单按它摆）。
@@ -105,7 +104,7 @@ impl Popups {
     fn close_from(&mut self, conn: &XCBConnection, index: usize) {
         while self.open.len() > index {
             let open = self.open.pop().expect("刚看过还有");
-            open.image.destroy(conn);
+            open.output.destroy(conn);
             let _ = conn.free_gc(open.gc);
             let _ = conn.destroy_window(open.xid);
         }
@@ -266,14 +265,15 @@ impl Client {
                 y: body.1 - parent.1,
             },
         );
-        let mut canvas = Canvas::new(1, 1);
-        canvas.resize(spec.size.width, spec.size.height);
+        // 和窗口用同一种画法。
+        let wanted = self.windows[index].output.context().cloned();
+        let mut output = self.output_for(wanted, xid);
+        output.resize(spec.size.width, spec.size.height);
         Ok(PopupWindow {
             spec: spec.clone(),
             xid,
             gc,
-            canvas,
-            image: Image::new(self.visual.depth),
+            output,
             origin,
             screen: surface_origin,
             area: Rect::new(position.0, position.1, size.0 as i32, size.1 as i32),
@@ -297,30 +297,52 @@ impl Client {
     pub(crate) fn present_popups(&mut self, index: usize) -> Result<bool, ReplyOrIdError> {
         let top = &mut self.windows[index];
         let window = top.id;
-        let mut waits = false;
+        let mut sent = Vec::new();
         for open in &mut top.popups.open {
             let (width, height) = (open.spec.size.width, open.spec.size.height);
-            if (open.canvas.width(), open.canvas.height()) != (width, height) {
-                open.canvas.resize(width, height);
+            let bounds = open.output.bounds();
+            if (bounds.width as u32, bounds.height as u32) != (width, height) {
+                open.output.resize(width, height);
                 open.exposed = true;
             }
             let mut damage = Damage::default();
             self.app
-                .paint_popup(window, open.spec.id, &mut open.canvas, &mut damage);
+                .paint_popup(window, open.spec.id, open.output.canvas(), &mut damage);
             if std::mem::take(&mut open.exposed) {
-                damage.add(open.canvas.bounds());
+                damage.add(open.output.bounds());
             }
-            waits |= open.image.present(
-                &self.conn,
-                self.shared_memory,
-                open.xid,
-                open.gc,
-                &open.canvas,
-                &damage,
-                open.origin,
-            )?;
+            let drawable = Drawable {
+                xid: open.xid,
+                gc: open.gc,
+                size: (open.area.width as u32, open.area.height as u32),
+                origin: open.origin,
+                // 四周画影子的那一圈是透明的。
+                translucent: true,
+            };
+            sent.push(
+                open.output
+                    .present(&self.conn, self.shared_memory, &drawable, &damage)?,
+            );
+        }
+        let mut waits = false;
+        for sent in sent {
+            waits |= self.sent(index, sent);
         }
         Ok(waits)
+    }
+
+    /// 窗口 `index` 换了画法：开着的弹出面跟着换上新的画布（应用看到新画布会整面画）。
+    pub(crate) fn switch_popups(&mut self, index: usize) {
+        let wanted = self.windows[index].output.context().cloned();
+        for position in 0..self.windows[index].popups.open.len() {
+            let open = &self.windows[index].popups.open[position];
+            let (xid, size) = (open.xid, open.spec.size);
+            let mut output = self.output_for(wanted.clone(), xid);
+            output.resize(size.width, size.height);
+            let open = &mut self.windows[index].popups.open[position];
+            std::mem::replace(&mut open.output, output).destroy(&self.conn);
+            open.exposed = true;
+        }
     }
 
     /// 抓着指针时在我们所有窗口外面按了（按的事件交给抓着的那块弹出面，位置在它外面）：收起所有菜单。

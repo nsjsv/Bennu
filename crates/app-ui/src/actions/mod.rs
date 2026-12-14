@@ -24,8 +24,7 @@ pub(crate) use convert_format::{ConvertFormat, CONVERT_FORMATS};
 pub(crate) use definition::ActionWatch;
 pub(crate) use definition::{ActionDefinition, ActionId, ActionStep, TrashScope};
 pub(crate) use library::{
-    action_folder, ensure_action_folder, ActionFileProblem, ActionLibrary, ActionSources,
-    ApplicableActions,
+    action_folder, ensure_action_folder, ActionLibrary, ActionSources, ApplicableActions,
 };
 pub(crate) use notice::{ActionNotice, NoticeValues};
 pub(crate) use service_menu::ServiceMenuAction;

@@ -138,6 +138,11 @@ async fn a_settings_page_opens_the_settings_window_there() {
     let directory = tempfile::tempdir().unwrap();
     let mut browser = browser_in(directory.path());
     type_and_run(&mut browser, "shortcuts").await;
+    // 先量主窗口所在的屏幕、读记住的大小，都有了才开。
+    drop(browser.update(Message::SettingsWindowPlaced {
+        screen: None,
+        remembered: Vec::new(),
+    }));
     assert!(browser.settings_window.is_some());
     assert_eq!(
         browser.selected_settings_category,

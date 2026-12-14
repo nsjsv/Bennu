@@ -99,6 +99,26 @@ impl KeyPress {
         })
     }
 
+    /// 设置窗口里按的键。打字的键按打出的字认（和 [`Self::from_iced`] 一样按布局）。
+    pub(crate) fn from_tondo(input: &tondo::KeyInput) -> Option<Self> {
+        if input.modifiers.logo {
+            return None;
+        }
+        let key = match input.key {
+            tondo::Key::Other => match input.text.as_deref()? {
+                " " => ShortcutKey::Named(NamedKey::Space),
+                text => ShortcutKey::Character(bindable_character(text)?),
+            },
+            named => ShortcutKey::Named(NamedKey::from_tondo(named)?),
+        };
+        Some(Self {
+            control: input.modifiers.ctrl,
+            alt: input.modifiers.alt,
+            shift: input.modifiers.shift,
+            key,
+        })
+    }
+
     /// 配置写法 `Ctrl+Shift+N`。旧版本写的 `Primary`（Ctrl 或 Cmd）在 Linux 上就是 Ctrl。
     pub(crate) fn from_config_value(value: &str) -> Option<Self> {
         let mut parts = value.split('+').map(str::trim);
@@ -238,6 +258,31 @@ const NAMED_KEY_NAMES: [(NamedKey, &str); 18] = [
 ];
 
 impl NamedKey {
+    fn from_tondo(key: tondo::Key) -> Option<Self> {
+        Some(match key {
+            tondo::Key::Enter => Self::Enter,
+            tondo::Key::Escape => Self::Escape,
+            tondo::Key::Tab => Self::Tab,
+            tondo::Key::Backspace => Self::Backspace,
+            tondo::Key::Delete => Self::Delete,
+            tondo::Key::Home => Self::Home,
+            tondo::Key::End => Self::End,
+            tondo::Key::PageUp => Self::PageUp,
+            tondo::Key::PageDown => Self::PageDown,
+            tondo::Key::Left => Self::ArrowLeft,
+            tondo::Key::Right => Self::ArrowRight,
+            tondo::Key::Up => Self::ArrowUp,
+            tondo::Key::Down => Self::ArrowDown,
+            tondo::Key::Copy => Self::Copy,
+            tondo::Key::Paste => Self::Paste,
+            tondo::Key::Cut => Self::Cut,
+            tondo::Key::Menu => Self::ContextMenu,
+            // 和主窗口认的一样只到 F12。
+            tondo::Key::Function(number @ 1..=12) => Self::Function(number),
+            tondo::Key::Function(_) | tondo::Key::Modifier | tondo::Key::Other => return None,
+        })
+    }
+
     fn from_iced(named: key::Named) -> Option<Self> {
         Some(match named {
             key::Named::Enter => Self::Enter,
@@ -395,6 +440,50 @@ mod tests {
         assert_eq!(
             pressed("`", keyboard::Modifiers::CTRL),
             Some(KeyPress::ctrl('`'))
+        );
+    }
+
+    #[test]
+    fn settings_window_keys_read_the_same_as_main_window_keys() {
+        let input = |key, text: Option<&str>, modifiers| tondo::KeyInput {
+            key,
+            text: text.map(str::to_owned),
+            modifiers,
+        };
+        let ctrl = tondo::Modifiers {
+            ctrl: true,
+            ..tondo::Modifiers::default()
+        };
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Other, Some("t"), ctrl)),
+            Some(KeyPress::ctrl('T'))
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Other, Some(" "), ctrl)),
+            Some(KeyPress {
+                control: true,
+                ..KeyPress::named(NamedKey::Space)
+            })
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Function(2), None, Default::default())),
+            Some(KeyPress::named(NamedKey::Function(2)))
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Menu, None, Default::default())),
+            Some(KeyPress::named(NamedKey::ContextMenu))
+        );
+        let logo = tondo::Modifiers {
+            logo: true,
+            ..tondo::Modifiers::default()
+        };
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Other, Some("t"), logo)),
+            None
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Modifier, None, ctrl)),
+            None
         );
     }
 

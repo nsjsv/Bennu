@@ -80,6 +80,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Show Hidden Files", "显示隐藏文件"),
     ("Show Recursive Folder Size In List View", "在列表视图中显示文件夹递归大小"),
     ("Context menus", "右键菜单"),
+    ("Menu", "菜单"),
     ("Network", "网络"),
     ("Remote List Thumbnails", "远程位置列表缩略图"),
     ("When enabled, images and videos on remote locations may use more data.", "启用后，远程位置中的图片和视频可能会使用更多流量。"),

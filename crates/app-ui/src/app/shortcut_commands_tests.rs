@@ -102,9 +102,9 @@ fn tab_keys_open_cycle_jump_and_move_tabs() {
 #[test]
 fn application_keys_do_nothing_while_another_window_has_focus() {
     let mut browser = browser_in_workspace();
-    let settings = iced::window::Id::unique();
-    browser.settings_window = Some(settings);
-    browser.focused_window = settings;
+    let properties = iced::window::Id::unique();
+    browser.properties_window = Some(properties);
+    browser.focused_window = properties;
 
     press(&mut browser, character("t"), Modifiers::CTRL);
     press(&mut browser, character("2"), Modifiers::ALT);

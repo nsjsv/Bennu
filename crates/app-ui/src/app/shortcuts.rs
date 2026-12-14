@@ -31,10 +31,6 @@ impl FileBrowser {
         modifiers: keyboard::Modifiers,
         status: event::Status,
     ) -> Task<Message> {
-        if self.shortcut_capture.is_some() {
-            return self.capture_shortcut_key(&key, modifiers);
-        }
-
         if let Some(task) = self.video_fullscreen_key(&key) {
             return task;
         }
@@ -298,20 +294,16 @@ impl FileBrowser {
     pub(super) fn file_browser_content_shortcuts_enabled(&self) -> bool {
         !self.main_window_dialog_is_open()
             && self.context_menu.is_none()
-            && self.settings_window != Some(self.focused_window)
             && self.properties_window != Some(self.focused_window)
             && self.preview_engine.preview_window != Some(self.focused_window)
             && self.renaming.is_none()
-            && self.shortcut_capture.is_none()
             && !self.operation_queue.is_panel_open()
     }
 
-    /// 键盘正被某个输入会话占用(地址栏编辑、快捷键捕获、各类模态面板);
+    /// 键盘正被某个输入会话占用(地址栏编辑、各类模态面板);
     /// 终端面板据此让出键盘。
     pub(crate) fn keyboard_input_session_is_active(&self) -> bool {
-        self.address_editing.is_some()
-            || self.shortcut_capture.is_some()
-            || !self.file_browser_content_shortcuts_enabled()
+        self.address_editing.is_some() || !self.file_browser_content_shortcuts_enabled()
     }
 
     /// 按工具栏按钮、双击空白处：内置命令照它的快捷键执行，动作照动作的快捷键执行。
@@ -474,28 +466,12 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 录键：单独按下的修饰键是组合键的开头，不算；Esc 是固定键，按它就是取消。
-    fn capture_shortcut_key(
-        &mut self,
-        key: &keyboard::Key,
-        modifiers: keyboard::Modifiers,
-    ) -> Task<Message> {
+    /// 设置窗口录到的键（`None` 是不能绑的键）。单按的修饰键、取消用的 Esc 那边已经挑掉了。
+    pub(super) fn record_shortcut_key(&mut self, press: Option<KeyPress>) -> Task<Message> {
         let Some(capture) = self.shortcut_capture.clone() else {
             return Task::none();
         };
-        match key.as_ref() {
-            keyboard::Key::Named(key::Named::Escape) => return self.cancel_shortcut_capture(),
-            keyboard::Key::Named(
-                key::Named::Control
-                | key::Named::Shift
-                | key::Named::Alt
-                | key::Named::AltGraph
-                | key::Named::Super
-                | key::Named::Meta,
-            ) => return Task::none(),
-            _ => {}
-        }
-        let captured = KeyPress::from_iced(key, modifiers)
+        let captured = press
             .ok_or(CaptureRejection::Unsupported)
             .and_then(|press| {
                 self.keymap()
@@ -674,15 +650,15 @@ mod tests {
     #[test]
     fn escape_taken_by_a_text_field_leaves_auxiliary_windows_open() {
         let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let settings_window = iced::window::Id::unique();
-        browser.settings_window = Some(settings_window);
-        browser.focused_window = settings_window;
+        let properties_window = iced::window::Id::unique();
+        browser.properties_window = Some(properties_window);
+        browser.focused_window = properties_window;
 
         escape(&mut browser, event::Status::Captured);
-        assert_eq!(browser.settings_window, Some(settings_window));
+        assert_eq!(browser.properties_window, Some(properties_window));
 
         escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.settings_window, None);
+        assert_eq!(browser.properties_window, None);
     }
 
     /// 文字控件吃掉的 Esc 只是离开控件，不能顺带动文件区；没人吃的 Esc 才清选择。

@@ -11,7 +11,6 @@ use crate::model::Message;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AuxiliaryWindow {
-    Settings,
     Properties,
     Preview,
     Transfer,
@@ -20,8 +19,7 @@ pub(crate) enum AuxiliaryWindow {
 
 impl AuxiliaryWindow {
     /// 按 id 反查与退出时逐个关闭都靠它；新增种类必须加进来。
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Settings,
+    pub(crate) const ALL: [Self; 4] = [
         Self::Properties,
         Self::Preview,
         Self::Transfer,
@@ -33,7 +31,6 @@ impl FileBrowser {
     /// 各种类的窗口 id 存在哪：唯一一处读这些字段。
     fn auxiliary_window_id(&self, kind: AuxiliaryWindow) -> Option<window::Id> {
         match kind {
-            AuxiliaryWindow::Settings => self.settings_window,
             AuxiliaryWindow::Properties => self.properties_window,
             AuxiliaryWindow::Preview => self.preview_engine.preview_window,
             AuxiliaryWindow::Transfer => self.transfer_window,
@@ -58,7 +55,6 @@ impl FileBrowser {
     /// 按种类关闭：各自的收尾（二维码会话、属性加载、预览内容……）都在 close_* 里。
     pub(super) fn close_auxiliary_window_of(&mut self, kind: AuxiliaryWindow) -> Task<Message> {
         match kind {
-            AuxiliaryWindow::Settings => self.close_settings_window(),
             AuxiliaryWindow::Properties => self.close_properties_window(),
             AuxiliaryWindow::Preview => self.close_preview_window(),
             AuxiliaryWindow::Transfer => self.close_transfer_window(),
@@ -80,7 +76,6 @@ mod tests {
             .collect::<Vec<_>>();
         for (kind, id) in &opened {
             let slot = match kind {
-                AuxiliaryWindow::Settings => &mut browser.settings_window,
                 AuxiliaryWindow::Properties => &mut browser.properties_window,
                 AuxiliaryWindow::Preview => &mut browser.preview_engine.preview_window,
                 AuxiliaryWindow::Transfer => &mut browser.transfer_window,

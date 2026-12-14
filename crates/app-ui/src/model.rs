@@ -174,10 +174,9 @@ pub(crate) use bennu_theme::window_controls::{
 };
 pub(crate) use context_menu_items::{FileAreaMenuItem, TrashMenuItem};
 pub(crate) use context_menu_layout::{
-    ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsDragState,
-    ContextMenuSettingsPage, ContextMenuSettingsPageStep, ContextMenuSettingsRow,
-    FileEntryMenuEntry, SelectionMenuAvailability, CONTEXT_MENU_SETTINGS_PAGES,
-    CONTEXT_MENU_SETTINGS_ROW_PITCH,
+    ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsPage,
+    ContextMenuSettingsRow, FileEntryMenuEntry, SelectionMenuAvailability,
+    CONTEXT_MENU_SETTINGS_PAGES,
 };
 mod application_logs;
 pub(crate) use application_logs::{
@@ -244,7 +243,6 @@ pub(crate) enum ScrollbarRegion {
         pane_id: BrowserPaneId,
         directory: PathBuf,
     },
-    Settings,
     Properties,
     OpenWithApplications,
     ToolbarPalette,
@@ -512,6 +510,8 @@ pub(crate) enum Message {
     SuperBoxFoundInColumnsSelected(crate::super_box::FoundInColumns),
     ShortcutCaptureStarted(crate::shortcuts::ShortcutTarget, CaptureSlot),
     ShortcutCaptureCanceled,
+    /// 设置窗口录到的键；`None` 是不能绑的键。
+    ShortcutKeyRecorded(Option<crate::shortcuts::KeyPress>),
     ShortcutCapturedKeyRemoved,
     ShortcutBindingReset(crate::shortcuts::ShortcutTarget),
     DragSelectionFinished,
@@ -671,20 +671,35 @@ pub(crate) enum Message {
     ObservedDirectoryChanges(file_core::DirectoryEntryChanges),
     SettingsOpened,
     SettingsCategorySelected(SettingsCategory),
+    /// 设置窗口（Tondo）被关掉了：窗口管理器的关闭、它自己的关闭按钮。
+    SettingsWindowClosed,
+    /// 要开设置窗口时量到的：主窗口所在屏幕多大（主窗口的逻辑像素，已含界面字号的放大；量不到是 `None`），
+    /// 设置窗口在各块屏幕上记住的大小。
+    SettingsWindowPlaced {
+        screen: Option<iced::Size>,
+        remembered: Vec<bennu_state::StoredWindowSize>,
+    },
+    /// 用户拖了设置窗口的大小（放大前的逻辑像素）：关的时候记下来。
+    SettingsWindowResized((u32, u32)),
+    SettingsWindowSizeSaved(Result<(), String>),
+    /// 设置窗口里按了 Esc。
+    SettingsWindowEscape,
     SettingsSubpageOpened(SettingsSubpage),
     SettingsSubpageClosed,
     AboutRepositoryLinkPressed,
     TroubleshootingInfoCopyRequested,
     TroubleshootingInfoGathered(String),
     AboutRepositoryLinkOpened(Result<(), String>),
-    ContextMenuSettingsPageShifted(ContextMenuSettingsPageStep),
+    ContextMenuSettingsPageSelected(ContextMenuSettingsPage),
     ContextMenuSettingsItemToggled {
         page: ContextMenuSettingsPage,
         index: usize,
     },
-    ContextMenuSettingsDragStarted {
+    /// 设置里把第 `from` 行拖到了第 `to` 个位置。
+    ContextMenuSettingsItemMoved {
         page: ContextMenuSettingsPage,
-        index: usize,
+        from: usize,
+        to: usize,
     },
     ContextMenuSettingsResetRequested(ContextMenuSettingsPage),
     ContextMenuSettingsResetConfirmed(ContextMenuSettingsPage),

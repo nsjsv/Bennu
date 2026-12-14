@@ -67,6 +67,7 @@ mod runtime_logging;
 mod search_result_text;
 mod selection_marquee;
 mod selection_summary;
+mod settings_window;
 mod shortcuts;
 mod sidebar_devices;
 mod startup_probe_cache;

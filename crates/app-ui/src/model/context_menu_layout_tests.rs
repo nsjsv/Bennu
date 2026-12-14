@@ -495,18 +495,6 @@ fn reorder_settings_row_moves_and_clamps() {
 }
 
 #[test]
-fn settings_page_steps_wrap_around() {
-    assert_eq!(
-        ContextMenuSettingsPage::FileEntry.stepped(ContextMenuSettingsPageStep::Previous),
-        ContextMenuSettingsPage::NetworkConnection
-    );
-    assert_eq!(
-        ContextMenuSettingsPage::NetworkConnection.stepped(ContextMenuSettingsPageStep::Next),
-        ContextMenuSettingsPage::FileEntry
-    );
-}
-
-#[test]
 fn config_values_round_trip() {
     let mut preferences = ContextMenuPreferences::defaults();
     preferences.trash.toggle(0);

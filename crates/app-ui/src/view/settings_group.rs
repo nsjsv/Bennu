@@ -1,4 +1,4 @@
-//! 分组卡片：设置页和借用它的弹窗共用。
+//! 分组卡片：弹窗（属性、转换、传输）里的设置分组。
 //!
 //! 卡片统一负责行的内边距、分隔线和悬停底色；行只能由 [`rows`] 里的骨架做出来
 //! （[`SettingsRow`] 的字段是私有的）。以前卡片收任意 Element、各页自己加内边距，
@@ -8,23 +8,20 @@ mod beside_or_below;
 mod rows;
 
 pub(super) use rows::{
-    action_row, choice_row, control_row, copy_row, counting_value_row, custom_row, dropdown_row,
-    entry_row, expander_row, expander_rows, field_row, label_row, link_row, meter_row,
-    navigation_row, notice_row, path_entry_row, switch_row, value_row, wide_control_row, EntryRow,
-    VALUE_CONTROL_MAX_WIDTH,
+    action_row, control_row, counting_value_row, custom_row, expander_rows, label_row, meter_row,
+    notice_row, value_row, wide_control_row,
 };
 
 use iced::widget::{button, column, container, Column, Space};
 use iced::{Background, Border, Color, Element, Length, Theme};
 
 use crate::appearance::{base_text_color, muted_text_color, subtle_border_color};
-use crate::model::{Message, ScrollbarRegion};
+use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
-use bennu_theme::metrics::{CARD_INSET, CARD_RADIUS, PAGE_MAX_WIDTH, ROW_PADDING_X, ROW_RADIUS};
+use bennu_theme::metrics::{CARD_INSET, CARD_RADIUS, ROW_PADDING_X, ROW_RADIUS};
 use bennu_theme::typography::{BOLD, CAPTION_SIZE};
 use bennu_theme::ui_colors;
 
-use super::auxiliary_window_layout::auxiliary_detail_scroller;
 use super::option_controls::hover_background_color;
 
 /// 组与组之间的距离（紧凑密度定稿值，见 ui-style-preferences）。
@@ -38,18 +35,6 @@ pub(super) struct SettingsRow<'a>(Element<'a, Message>);
 pub(super) enum RowNote {
     Hint(String),
     Error(String),
-}
-
-/// 一个设置分类页：内容最宽 [`PAGE_MAX_WIDTH`] 并居中，可滚动。
-pub(super) fn settings_page<'a>(sections: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let sections = Column::with_children(sections)
-        .spacing(SETTINGS_GROUP_SPACING)
-        .width(Length::Fill)
-        .max_width(PAGE_MAX_WIDTH);
-    auxiliary_detail_scroller(
-        column![container(sections).center_x(Length::Fill)],
-        ScrollbarRegion::Settings,
-    )
 }
 
 pub(super) fn settings_group<'a>(

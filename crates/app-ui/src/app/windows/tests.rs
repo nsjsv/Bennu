@@ -196,7 +196,6 @@ async fn shutdown_actions(
 #[test]
 fn every_application_window_disables_native_decorations() {
     let main = main_window_settings(None);
-    let settings = settings_window_settings(None);
     let properties = properties_window_settings(None);
     let preview = preview_window_settings(
         PreviewWindowProfile::Regular,
@@ -205,10 +204,8 @@ fn every_application_window_disables_native_decorations() {
     );
 
     assert!(!main.decorations);
-    assert!(!settings.decorations);
     assert!(!properties.decorations);
     assert!(!preview.decorations);
-    assert!(settings.exit_on_close_request);
     assert!(properties.exit_on_close_request);
     assert!(preview.exit_on_close_request);
 }
@@ -234,12 +231,6 @@ fn transfer_window_routes_close_request_through_state_machine() {
 
 #[test]
 fn every_window_adds_its_header_bar_on_top_of_the_content_size() {
-    let settings = settings_window_settings(None);
-    assert!(!settings.decorations);
-    assert_close(
-        settings.size.height,
-        DEFAULT_SETTINGS_HEIGHT + HEADER_BAR_HEIGHT,
-    );
     let properties = properties_window_settings(None);
     assert!(!properties.decorations);
     assert_close(
@@ -633,18 +624,22 @@ fn image_preview_content_area_matches_the_image_size() {
 #[test]
 fn maximized_observation_is_isolated_and_removed_when_window_closes() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
+    let properties_window = window::Id::unique();
+    browser.properties_window = Some(properties_window);
 
-    drop(browser.accept_window_maximized_observation(settings_window, WindowFrameState::Maximized));
-    assert!(browser.maximized_windows.contains(&settings_window));
+    drop(
+        browser.accept_window_maximized_observation(properties_window, WindowFrameState::Maximized),
+    );
+    assert!(browser.maximized_windows.contains(&properties_window));
     assert!(!browser.maximized_windows.contains(&browser.main_window));
 
-    drop(browser.close_settings_window());
-    assert!(!browser.maximized_windows.contains(&settings_window));
+    drop(browser.close_properties_window());
+    assert!(!browser.maximized_windows.contains(&properties_window));
 
-    drop(browser.accept_window_maximized_observation(settings_window, WindowFrameState::Maximized));
-    assert!(!browser.maximized_windows.contains(&settings_window));
+    drop(
+        browser.accept_window_maximized_observation(properties_window, WindowFrameState::Maximized),
+    );
+    assert!(!browser.maximized_windows.contains(&properties_window));
 }
 
 #[tokio::test]
@@ -731,11 +726,9 @@ async fn maximized_window_does_not_start_edge_resize() {
 #[tokio::test]
 async fn idle_shutdown_closes_every_window_and_exits_after_one_outcome() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
     let properties_window = window::Id::unique();
     let preview_window = window::Id::unique();
     let transfer_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
     browser.properties_window = Some(properties_window);
     browser.preview_engine.preview_window = Some(preview_window);
     browser.transfer_window = Some(transfer_window);
@@ -755,7 +748,6 @@ async fn idle_shutdown_closes_every_window_and_exits_after_one_outcome() {
         closed,
         std::collections::HashSet::from([
             browser.main_window,
-            settings_window,
             properties_window,
             preview_window,
             transfer_window,
@@ -763,12 +755,7 @@ async fn idle_shutdown_closes_every_window_and_exits_after_one_outcome() {
     );
     assert!(!shutdown.contains(&ShutdownAction::PersistenceFinished));
     assert!(!shutdown.contains(&ShutdownAction::Exit));
-    for window in [
-        settings_window,
-        properties_window,
-        preview_window,
-        transfer_window,
-    ] {
+    for window in [properties_window, preview_window, transfer_window] {
         assert!(shutdown_actions(&mut browser, |browser| browser
             .update(Message::ApplicationWindowClosed(window)))
         .await
@@ -1110,12 +1097,12 @@ async fn only_tab_key_rechecks_search_input_focus() {
 #[test]
 fn closing_focused_auxiliary_window_clears_system_focus() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
-    browser.focused_window = settings_window;
-    browser.system_focused_window = Some(settings_window);
+    let properties_window = window::Id::unique();
+    browser.properties_window = Some(properties_window);
+    browser.focused_window = properties_window;
+    browser.system_focused_window = Some(properties_window);
 
-    drop(browser.close_settings_window());
+    drop(browser.close_properties_window());
 
     assert_eq!(browser.system_focused_window, None);
     assert_eq!(browser.focused_window, browser.main_window);
@@ -1376,7 +1363,7 @@ fn selecting_settings_category_clears_open_subpage() {
 #[test]
 fn logs_load_when_their_subpage_opens_not_when_about_opens() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.settings_window = Some(window::Id::unique());
+    browser.settings_window = Some(SettingsWindow::detached());
 
     drop(browser.select_settings_category(SettingsCategory::About));
     assert!(!browser.application_logs.is_loading());
@@ -1388,8 +1375,7 @@ fn logs_load_when_their_subpage_opens_not_when_about_opens() {
 #[test]
 fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
+    browser.settings_window = Some(SettingsWindow::detached());
     browser.selected_settings_category = SettingsCategory::About;
     drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
@@ -1397,24 +1383,22 @@ fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
 
     assert!(browser.settings_subpage.is_none());
     assert_eq!(browser.selected_settings_category, SettingsCategory::About);
-    assert_eq!(browser.settings_window, Some(settings_window));
+    assert!(browser.settings_window.is_some());
 }
 
 #[test]
 fn escape_returns_from_settings_subpage_before_closing_settings_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
-    browser.focused_window = settings_window;
+    browser.settings_window = Some(SettingsWindow::detached());
     browser.selected_settings_category = SettingsCategory::About;
     drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
-    drop(browser.handle_focused_window_escape_pressed());
+    drop(browser.update(Message::SettingsWindowEscape));
     assert!(browser.settings_subpage.is_none());
-    assert_eq!(browser.settings_window, Some(settings_window));
+    assert!(browser.settings_window.is_some());
 
-    drop(browser.handle_focused_window_escape_pressed());
-    assert_eq!(browser.settings_window, None);
+    drop(browser.update(Message::SettingsWindowEscape));
+    assert!(browser.settings_window.is_none());
 }
 
 /// 窗口图标跟着界面的深浅走：启动时按浅色（系统深浅还没读到），系统换了深浅跟着换，预览以后开的

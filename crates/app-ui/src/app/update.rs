@@ -57,6 +57,7 @@ impl FileBrowser {
         let root_groups_command = self.compute_stale_root_groups();
         let window_icon_command = self.sync_window_icons();
         let tab_strip_command = self.reveal_active_tabs();
+        self.sync_settings_window();
         Task::batch([
             command,
             right_preview_panel_command,
@@ -564,6 +565,7 @@ impl FileBrowser {
                 self.start_shortcut_capture(action, slot)
             }
             Message::ShortcutCaptureCanceled => self.cancel_shortcut_capture(),
+            Message::ShortcutKeyRecorded(press) => self.record_shortcut_key(press),
             Message::ShortcutCapturedKeyRemoved => self.remove_captured_shortcut_key(),
             Message::ShortcutBindingReset(action) => self.reset_shortcut_keys(action),
             Message::WindowPointerReleased(status) => {
@@ -817,7 +819,24 @@ impl FileBrowser {
             }
             Message::ObservedDirectoryChanges(change) => self.reload_observed_directory(change),
             Message::SettingsOpened => self.open_settings(),
+            Message::SettingsWindowPlaced { screen, remembered } => {
+                self.open_settings_window(screen, &remembered)
+            }
+            Message::SettingsWindowResized(size) => {
+                if let Some(window) = &mut self.settings_window {
+                    window.resized(size);
+                }
+                Task::none()
+            }
+            Message::SettingsWindowSizeSaved(result) => {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "could not remember the settings window size");
+                }
+                Task::none()
+            }
             Message::SettingsCategorySelected(category) => self.select_settings_category(category),
+            Message::SettingsWindowClosed => self.close_settings_window(),
+            Message::SettingsWindowEscape => self.settings_escape_pressed(),
             Message::SettingsSubpageOpened(subpage) => self.select_settings_subpage(subpage),
             Message::SettingsSubpageClosed => self.close_settings_subpage(),
             Message::AboutRepositoryLinkPressed => {
@@ -835,14 +854,14 @@ impl FileBrowser {
                 self.show_global_error_from(GlobalErrorSource::Launch, error);
                 Task::none()
             }
-            Message::ContextMenuSettingsPageShifted(step) => {
-                self.shift_context_menu_settings_page(step)
+            Message::ContextMenuSettingsPageSelected(page) => {
+                self.select_context_menu_settings_page(page)
             }
             Message::ContextMenuSettingsItemToggled { page, index } => {
                 self.toggle_context_menu_settings_item(page, index)
             }
-            Message::ContextMenuSettingsDragStarted { page, index } => {
-                self.start_context_menu_settings_drag(page, index)
+            Message::ContextMenuSettingsItemMoved { page, from, to } => {
+                self.move_context_menu_settings_item(page, from, to)
             }
             Message::ContextMenuSettingsResetRequested(page) => {
                 self.request_context_menu_settings_reset(page)

@@ -154,7 +154,8 @@ panic = "abort"
 # configure，有的合成器回它时就按有没有父窗口定悬浮、给多大，之后再设就按平铺的尺寸开了。只 vendor 了
 # src 和 build.rs，Cargo.toml 去掉了 example/test 目标。iced_winit 的 `wayland` 模块
 # （src/wayland.rs）记着 iced 窗口 id 和 wl_surface：子窗口建窗时把父窗口的 wl_surface 交给
-# winit；四角擦透明的那一帧 `set_opaque_region` 报「整窗减四角」。iced_wgpu 的自定义图元可以
+# winit；四角擦透明的那一帧 `set_opaque_region` 报「整窗减四角」；`export_toplevel` 经 xdg-foreign 导出
+# 窗口，给同一个进程里另开 Wayland 连接的 Tondo 设置窗口导入、当父窗口。iced_wgpu 的自定义图元可以
 # 实现 `Primitive::repeats` 跟上一帧比（擦角图元每帧都有，不比就永远不能跳过没变的帧），
 # `Renderer::has_transparent_surface` 告诉部件表面带不带 alpha（不带时擦掉的角是黑的）。
 #

@@ -215,14 +215,14 @@ use crate::model::ConvertState;
 use crate::model::{
     AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BreadcrumbDropTargetBounds,
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
-    ContextMenuSettingsDragState, ContextMenuSettingsPage, ContextMenuState, CreatedEntryAfter,
-    DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDragSpringHover,
-    FileDragState, FileDropPrompt, FileDropSessionState, FilePropertiesState,
-    IconGridExpansionState, IconGridViewport, ListColumnKind, Message, PaneAddressBarTransition,
-    PaneAddressEditingSession, PaneDragPointerPress, PaneDragState, PreviewState,
-    PreviewWindowProfile, SearchServiceState, SelectionMarquee, SettingsCategory, SettingsSubpage,
-    SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarLocation,
-    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
+    ContextMenuSettingsPage, ContextMenuState, CreatedEntryAfter, DestructiveActionConfirmation,
+    DirectoryOrderPhase, FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt,
+    FileDropSessionState, FilePropertiesState, IconGridExpansionState, IconGridViewport,
+    ListColumnKind, Message, PaneAddressBarTransition, PaneAddressEditingSession,
+    PaneDragPointerPress, PaneDragState, PreviewState, PreviewWindowProfile, SearchServiceState,
+    SelectionMarquee, SettingsCategory, SettingsSubpage, SidebarBookmarkDragState,
+    SidebarBookmarkDropSlot, SidebarLocation, StartupDirectoryValidationRequest, TabDragState,
+    TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -232,7 +232,7 @@ use crate::sidebar_devices::SidebarDeviceState;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
-use crate::view::{view_browser, view_properties_window, view_settings_window, window_shell};
+use crate::view::{view_browser, view_properties_window, window_shell};
 use ::file_operations::FileOperationQueue;
 use bennu_preview::preview_window_chrome::preview_pin_button;
 use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
@@ -345,7 +345,10 @@ pub(crate) struct FileBrowser {
     pub(crate) clipboard_batch: Option<ClipboardBatch>,
     pub(crate) transfer_conflict: Option<TransferConflictState>,
     pub(crate) destructive_action_confirmation: Option<DestructiveActionConfirmation>,
-    settings_window: Option<window::Id>,
+    /// 设置窗口（Tondo 画，自己一个界面线程）；丢掉就关。
+    settings_window: Option<crate::settings_window::SettingsWindow>,
+    /// 设置窗口开过几次：每次一份新的消息通道，订阅按它认。
+    settings_window_generation: u64,
     properties_window: Option<window::Id>,
     pub(crate) properties: Option<FilePropertiesState>,
     properties_load_generation: u64,
@@ -458,7 +461,6 @@ pub(crate) struct FileBrowser {
     pub(crate) selected_settings_category: SettingsCategory,
     pub(crate) context_menu_settings_page: ContextMenuSettingsPage,
     pub(crate) context_menu_reset_confirmation: Option<ContextMenuSettingsPage>,
-    pub(crate) context_menu_settings_drag: Option<ContextMenuSettingsDragState>,
     /// 设置页文件条目预览中悬停展开的组锚点;None = 无展开。
     pub(crate) context_menu_preview_expansion: Option<FileAreaMenuItem>,
     pub(crate) settings_subpage: Option<SettingsSubpage>,
@@ -825,6 +827,7 @@ impl FileBrowser {
             transfer_conflict: None,
             destructive_action_confirmation: None,
             settings_window: None,
+            settings_window_generation: 0,
             properties_window: None,
             properties: None,
             properties_load_generation: 0,
@@ -913,7 +916,6 @@ impl FileBrowser {
             selected_settings_category: SettingsCategory::General,
             context_menu_settings_page: ContextMenuSettingsPage::FileEntry,
             context_menu_reset_confirmation: None,
-            context_menu_settings_drag: None,
             context_menu_preview_expansion: None,
             settings_subpage: None,
             search_service,
@@ -1038,6 +1040,11 @@ impl FileBrowser {
         }
 
         let mut subscriptions = vec![event::listen_with(global_event_message)];
+        subscriptions.extend(
+            self.settings_window
+                .as_ref()
+                .map(|window| window.subscription()),
+        );
         // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
         if let Some(runtime) = &self.transfer_runtime {
             subscriptions.push(transfer_service::local_send_event_subscription(
@@ -1229,6 +1236,11 @@ impl FileBrowser {
             .active(self.user_config.theme_mode, self.user_config.color_scheme)
     }
 
+    /// 现在是深色（跟随系统时按系统）：Tondo 画的窗口跟着它。
+    pub(crate) fn is_dark(&self) -> bool {
+        self.theme(self.main_window).extended_palette().is_dark
+    }
+
     fn window_frame<'a>(
         &'a self,
         window: window::Id,
@@ -1270,7 +1282,6 @@ impl FileBrowser {
 
     fn window_content(&self, window: window::Id) -> Element<'_, Message> {
         match self.auxiliary_window(window) {
-            Some(AuxiliaryWindow::Settings) => view_settings_window(self, window),
             Some(AuxiliaryWindow::Properties) => self.window_frame(window, |shell| {
                 view_properties_window(
                     self.properties.as_ref(),

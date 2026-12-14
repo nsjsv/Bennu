@@ -53,6 +53,7 @@ wayland = [
     "winit/wayland-csd-adwaita",
     "window_clipboard/wayland",
     "dep:wayland-client",
+    "dep:wayland-protocols",
 ]
 x11 = [
     "winit/x11",
@@ -110,6 +111,12 @@ features = [
 [target.'cfg(target_os = "linux")'.dependencies.wayland-client]
 version = "0.31"
 features = ["system"]
+optional = true
+
+# Bennu 补丁：导出窗口给别的连接当父窗口（xdg-foreign，见 `src/wayland.rs`）。和 Tondo 用的是同一份。
+[target.'cfg(target_os = "linux")'.dependencies.wayland-protocols]
+version = "0.32"
+features = ["client", "unstable"]
 optional = true
 
 [target.'cfg(target_os = "linux")'.dependencies.mundy]

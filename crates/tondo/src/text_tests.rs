@@ -97,3 +97,26 @@ fn a_single_span_draws_exactly_like_a_plain_line() {
         );
     }
 }
+
+/// 汉字一个个往后排，不会两个叠在一起：排字库的缓存曾把一段字形号（思源黑体里的「背」「胃」）当成附加符号、
+/// 宽度清零。系统里没有这款字体时退到别的字体，照样该一个个往后排。
+#[test]
+fn ideographs_never_lose_their_width() {
+    let mut text = TextSystem::new();
+    let sample = "窗口透明（背后模糊）胃肯脊";
+    let line = text.line(sample, 17.0, FontWeight::Regular);
+    let glyphs: Vec<_> = line
+        .buffer
+        .layout_runs()
+        .flat_map(|run| run.glyphs.iter())
+        .collect();
+    assert_eq!(glyphs.len(), sample.chars().count());
+    for pair in glyphs.windows(2) {
+        assert!(
+            pair[1].x > pair[0].x,
+            "「{}」和「{}」叠在一起",
+            &sample[pair[0].start..pair[0].end],
+            &sample[pair[1].start..pair[1].end]
+        );
+    }
+}

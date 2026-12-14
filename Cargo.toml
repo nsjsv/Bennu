@@ -188,6 +188,13 @@ panic = "abort"
 # 着色器把字形覆盖率换算成「在 sRGB 里混色」的深浅，浅色字照旧。软件渲染（tiny-skia）本来就在
 # sRGB 里混色，不受影响。着色器的校验测试在 bennu-theme 的 font_families_tests.rs。
 #
+# harfrust（0.3.2，cosmic-text 0.15 排字用的）一处补丁（src/hb/cache.rs 的 `get`）：16 位的缓存判断
+# 空格子时和 u32::MAX 比，空格子（u16::MAX）被当成命中，字形号 32640–32767 的字形在格子还空着时拿到
+# 「全是标志」的字形属性，当成附加符号、宽度清零（思源黑体 / Noto Sans CJK 里的「背」「胃」和后一个字
+# 叠在一起）。上游 harfbuzz/harfrust#289 修了，0.4.0 起有；cosmic-text 换到 harfrust 0.4 以上时删掉。
+# 测试是 tondo 的 `ideographs_never_lose_their_width`。只 vendor 了 src，Cargo.toml 去掉了 example 目标
+# 和 dev-dependencies。
+#
 # wayland-backend（0.3.17）一处补丁（src/sys/client_impl/mod.rs 的 `send_request`）：销毁请求用
 # `wl_proxy_marshal_array_flags` + `WL_MARSHAL_FLAG_DESTROY`，发请求和销毁代理在 libwayland 的同一把
 # 锁里做完。上游（到 master）先发请求、再另外 `wl_proxy_destroy`，中间别的线程可能已把请求刷给合成器，
@@ -204,6 +211,7 @@ panic = "abort"
 # 只 vendor 了 src 和 build.rs，Cargo.toml 去掉了 example 目标和 dev-dependencies。
 [patch.crates-io]
 cosmic-text = { path = "vendor/cosmic-text" }
+harfrust = { path = "vendor/harfrust" }
 iced_graphics = { path = "vendor/iced_graphics" }
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 iced_wgpu = { path = "vendor/iced_wgpu" }

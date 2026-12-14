@@ -170,6 +170,7 @@ impl Step {
                 outer,
                 inner,
                 color,
+                ..
             } => Primitive::Stroke {
                 outer: outer.view(),
                 inner: inner.view(),

@@ -59,11 +59,13 @@ pub(crate) enum Command {
         shape: RoundedShape,
         color: Color,
     },
-    /// 外框减内框的一圈边。
+    /// 外框减内框的一圈边。整像素对齐、整像素宽的带上两框的角的覆盖率表（`masks`），按表画，不逐个像素
+    /// 算曲线：大圆角的卡片描一圈细线，逐个算的话角里几千个像素各算两遍曲线。
     Stroke {
         outer: RoundedShape,
         inner: RoundedShape,
         color: Color,
+        masks: Option<Box<RingMasks>>,
     },
     /// 按 `frame` 那么大的覆盖率蒙版盖一块颜色（存起来的图标，`key` 是存它的键）。
     Mask {
@@ -123,6 +125,12 @@ pub(crate) enum Command {
     },
 }
 
+/// 一圈边的外框、内框（整像素对齐的矩形）和各自的角的覆盖率表。
+pub(crate) struct RingMasks {
+    pub(crate) outer: (Rect, Arc<CornerMask>),
+    pub(crate) inner: (Rect, Arc<CornerMask>),
+}
+
 impl Step {
     /// 只准画在这里面。
     pub fn clip(&self) -> Rect {
@@ -145,7 +153,11 @@ impl Step {
                 outer,
                 inner,
                 color,
-            } => raster.stroke_shape(outer, inner, *color),
+                masks,
+            } => match masks {
+                Some(masks) => raster.stroke_ring(masks, *color),
+                None => raster.stroke_shape(outer, inner, *color),
+            },
             Command::Mask {
                 frame, mask, color, ..
             } => raster.draw_mask(*frame, mask, *color),

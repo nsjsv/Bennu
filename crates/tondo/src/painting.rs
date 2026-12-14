@@ -6,7 +6,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use crate::corner::{CornerMask, RoundedShape};
-use crate::scene::{Command, Step};
+use crate::scene::{Command, RingMasks, Step};
 use crate::shadow::CornerShade;
 use crate::{Canvas, Color, Rect};
 
@@ -280,7 +280,17 @@ impl Painter<'_> {
     pub fn stroke_rounded_rect(&mut self, rect: Rect, radius: f32, width: f32, color: Color) {
         let outer = RoundedShape::new(rect, radius, 0.0);
         let inner = outer.inset(width, (radius - width).max(0.0));
-        self.stroke_shape(outer, inner, color);
+        // 整像素宽的边内框也落在整像素上，两框的角都能查表。
+        let masks = (width >= 1.0 && width.fract() == 0.0).then(|| {
+            Box::new(RingMasks {
+                outer: (rect, self.caches.corners.mask_for(&outer)),
+                inner: (
+                    rect.inset(width as i32),
+                    self.caches.corners.mask_for(&inner),
+                ),
+            })
+        });
+        self.stroke_shape(outer, inner, color, masks);
     }
 
     /// 绕中心缩放 `scale` 倍的圆角矩形的一圈边（按下的勾选框），边宽不变。边缘落在小数像素上，
@@ -293,12 +303,23 @@ impl Painter<'_> {
         width: f32,
         color: Color,
     ) {
+        // 没在缩放（按钮静止时）就是整像素对齐的，走查表的那条路。
+        if scale == 1.0 {
+            self.stroke_rounded_rect(rect, radius, width, color);
+            return;
+        }
         let outer = RoundedShape::scaled(rect, radius, (scale, scale));
         let inner = outer.inset(width, (radius * scale - width).max(0.0));
-        self.stroke_shape(outer, inner, color);
+        self.stroke_shape(outer, inner, color, None);
     }
 
-    fn stroke_shape(&mut self, outer: RoundedShape, inner: RoundedShape, color: Color) {
+    fn stroke_shape(
+        &mut self,
+        outer: RoundedShape,
+        inner: RoundedShape,
+        color: Color,
+        masks: Option<Box<RingMasks>>,
+    ) {
         if color.a > 0.0 {
             self.record(
                 outer.pixel_bounds(),
@@ -306,6 +327,7 @@ impl Painter<'_> {
                     outer,
                     inner,
                     color,
+                    masks,
                 },
             );
         }

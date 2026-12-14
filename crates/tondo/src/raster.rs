@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use crate::corner::{CornerMask, RoundedShape};
-use crate::scene::Step;
+use crate::scene::{RingMasks, Step};
 use crate::{Color, Rect};
 
 thread_local! {
@@ -240,6 +240,64 @@ impl<'a> Raster<'a> {
         }
     }
 
+    /// 整像素对齐、整像素宽的一圈边：外框盖住的减去内框盖住的，两框的角都查表。每行只碰内框外面那两段
+    /// （内框在这一行是角时连同它的角那一段），中间外框、内框都盖满，不碰。
+    pub(crate) fn stroke_ring(&mut self, masks: &RingMasks, color: Color) {
+        let (outer, outer_mask) = (masks.outer.0, &*masks.outer.1);
+        let (inner, inner_mask) = (masks.inner.0, &*masks.inner.1);
+        let area = outer.intersect(self.clip);
+        if area.is_empty() {
+            return;
+        }
+        let solid = color.premultiplied(1.0);
+        let scaled = |coverage: u8| {
+            solid.map(|channel| div255(u32::from(channel) * u32::from(coverage)) as u8)
+        };
+        for y in area.y..area.bottom() {
+            let inner_row = y >= inner.y && y < inner.bottom();
+            // 内框没到这一行：整行就是外框的一行。
+            let (left_end, right_start) = if inner_row {
+                let reach = |rect: Rect, mask: &CornerMask| match row_corner(rect, mask, y) {
+                    true => mask.size,
+                    false => 0,
+                };
+                let left =
+                    (inner.x + reach(inner, inner_mask)).max(outer.x + reach(outer, outer_mask));
+                let right = (inner.right() - reach(inner, inner_mask))
+                    .min(outer.right() - reach(outer, outer_mask));
+                (left, right.max(left))
+            } else {
+                let reach = match row_corner(outer, outer_mask, y) {
+                    true => outer_mask.size,
+                    false => 0,
+                };
+                let left = outer.x + reach;
+                (left, (outer.right() - reach).max(left))
+            };
+            let pixels =
+                (area.x..left_end.min(area.right())).chain(right_start.max(area.x)..area.right());
+            for x in pixels {
+                let cover = mask_coverage(outer, outer_mask, x, y);
+                let hole = match inner_row {
+                    true => mask_coverage(inner, inner_mask, x, y),
+                    false => 0,
+                };
+                let coverage = cover.saturating_sub(hole);
+                if coverage > 0 {
+                    self.blend_pixel(x, y, scaled(coverage));
+                }
+            }
+            if !inner_row {
+                self.fill_span(
+                    y,
+                    left_end.max(area.x),
+                    right_start.min(area.right()),
+                    solid,
+                );
+            }
+        }
+    }
+
     /// 按 8 位覆盖率蒙版（`target` 那么大，一行接一行）画一块颜色。
     pub(crate) fn draw_mask(&mut self, target: Rect, mask: &[u8], color: Color) {
         let area = target.intersect(self.clip);
@@ -321,4 +379,24 @@ pub(crate) fn scale_channels(pixel: u32, keep: u32) -> u32 {
 pub(crate) fn div255(value: u32) -> u32 {
     let value = value + 128;
     (value + (value >> 8)) >> 8
+}
+
+/// 第 `y` 行落在 `rect` 的上、下两排角里。
+fn row_corner(rect: Rect, mask: &CornerMask, y: i32) -> bool {
+    (y - rect.y).min(rect.bottom() - 1 - y) < mask.size
+}
+
+/// 整像素对齐的圆角矩形 `rect` 在 `(x, y)` 的覆盖率（0..=255）：角里按离它最近的那个角查表（另外三个角是
+/// 左上角的镜像），别处在里面就是满的。
+fn mask_coverage(rect: Rect, mask: &CornerMask, x: i32, y: i32) -> u8 {
+    if x < rect.x || x >= rect.right() || y < rect.y || y >= rect.bottom() {
+        return 0;
+    }
+    let column = (x - rect.x).min(rect.right() - 1 - x);
+    let row = (y - rect.y).min(rect.bottom() - 1 - y);
+    if column < mask.size && row < mask.size {
+        mask.coverage[(row * mask.size + column) as usize]
+    } else {
+        255
+    }
 }

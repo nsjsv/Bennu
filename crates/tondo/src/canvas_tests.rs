@@ -129,13 +129,16 @@ fn corner_masks_match_per_pixel_coverage() {
     }
 }
 
-/// 描边整段算的部分和逐个像素算「外框减内框」一样。
+/// 描边整段算的部分、整像素宽的查表画的，都和逐个像素算「外框减内框」一样：大圆角、胶囊、比圆角还窄的也是。
 #[test]
 fn stroke_spans_match_per_pixel_coverage() {
     for (rect, radius, width) in [
         (Rect::new(3, 2, 60, 30), 10.0, 1.0),
         (Rect::new(5, 4, 50, 33), 14.0, 2.0),
         (Rect::new(2, 2, 40, 20), 3.0, 1.5),
+        (Rect::new(2, 2, 66, 36), 32.0, 1.0),
+        (Rect::new(10, 5, 30, 12), 6.0, 1.0),
+        (Rect::new(20, 10, 9, 25), 8.0, 1.0),
     ] {
         let mut canvas = Canvas::new(70, 40);
         canvas.painter(Rect::new(0, 0, 70, 40)).stroke_rounded_rect(

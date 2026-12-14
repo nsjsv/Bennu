@@ -40,6 +40,7 @@ mod widgets {
     pub mod text;
     pub mod text_block;
     pub mod text_input;
+    mod thumb;
     pub mod toast;
     pub mod tooltip;
     pub mod window;

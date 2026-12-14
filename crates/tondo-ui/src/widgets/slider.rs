@@ -8,6 +8,7 @@ use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
 
 use super::jelly::{squeezed, JellySpan};
 use super::press::{quantize, Pressable};
+use super::thumb;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -174,12 +175,10 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 palette.accent.with_alpha(0.16 * halo),
             );
         }
-        painter.fill_rounded_edges(capsule(knob), half, palette.accent);
-        painter.fill_circle(
-            (knob_x, middle),
-            cx.px(3.5) * (1.0 - press * 0.4),
-            palette.on_accent,
-        );
+        // 圆钮是近白的一颗、底下垫影子，像能捏住的东西；强调色只留给走过的那段轨道和光晕。
+        let thumb = capsule(knob);
+        thumb::shadow(painter, thumb, half, cx.scale, palette);
+        painter.fill_rounded_edges(thumb, half, palette.thumb);
     }
 
     /// 圆钮到两头时光晕超出左右边的量；上下超出的比这少（控件比圆钮高）。

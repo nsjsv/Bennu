@@ -50,8 +50,10 @@ pub struct Palette {
     pub on_accent_soft: Color,
     pub danger: Color,
     pub danger_soft: Color,
-    /// 分段控件里选中的那块、开关关着时的圆钮：比底下那层亮。
+    /// 分段控件里选中的那块：比底下那层亮。
     pub knob: Color,
+    /// 开关、滑块的圆钮：深浅两套都近白，底下垫一点影子，像一颗实在的钮。
+    pub thumb: Color,
     /// 下拉菜单这种浮在上面的面板。
     pub popover: Color,
     pub shadow: Color,
@@ -149,6 +151,7 @@ impl Palette {
             danger: mix(self.danger, other.danger),
             danger_soft: mix(self.danger_soft, other.danger_soft),
             knob: mix(self.knob, other.knob),
+            thumb: mix(self.thumb, other.thumb),
             popover: mix(self.popover, other.popover),
             shadow: mix(self.shadow, other.shadow),
             scrim: mix(self.scrim, other.scrim),
@@ -273,6 +276,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     danger: danger(0.70, 0.11),
     danger_soft: danger(0.32, 0.045),
     knob: neutral(0.42, 0.005),
+    thumb: neutral(0.97, 0.003),
     popover: neutral(0.28, 0.005),
     shadow: Color::rgba(0.0, 0.0, 0.0, 0.40),
     scrim: Color::rgba(0.0, 0.0, 0.0, 0.45),
@@ -312,6 +316,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     danger: danger(0.56, 0.14),
     danger_soft: danger(0.94, 0.025),
     knob: neutral(1.0, 0.0),
+    thumb: neutral(1.0, 0.0),
     popover: neutral(1.0, 0.0),
     shadow: Color::oklch(0.25, 0.01, ACCENT_HUE).with_alpha(0.10),
     scrim: Color::oklch(0.20, 0.01, ACCENT_HUE).with_alpha(0.28),

@@ -7,6 +7,7 @@ use tondo::{accesskit, FontWeight, Painter, PointerButton, Rect, Spring, SpringP
 
 use super::jelly::{squeezed, JellySpan, BOUNCE};
 use super::press::{quantize, Pressable, GLIDE, PRESS_REACH};
+use super::thumb;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
@@ -191,11 +192,10 @@ impl<S: 'static> Choice<S> {
             );
         }
         let grow = self.pressable.press_amount() * cx.px(1.5).round();
-        painter.fill_rounded_edges(
-            capsule(grow),
-            half + grow,
-            palette.knob.mix(palette.on_accent, on),
-        );
+        // 开关的钮开着关着都是近白的一颗：关着时落在灰底上，开着时落在强调色上。
+        let thumb = capsule(grow);
+        thumb::shadow(painter, thumb, half + grow, cx.scale, palette);
+        painter.fill_rounded_edges(thumb, half + grow, palette.thumb);
     }
 
     fn paint_checkbox(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

@@ -55,6 +55,14 @@ pub enum Key {
     Tab,
     /// F1、F2……（F2 改名、F11 全屏）。
     Function(u8),
+    /// 菜单键（空格键右边那个，开右键菜单）。
+    Menu,
+    /// 有些键盘上单独的复制、剪切、粘贴键。
+    Copy,
+    Cut,
+    Paste,
+    /// 单按一下 Ctrl、Shift、Alt、Super 这些：组合键的开头，录快捷键时不算一个键。
+    Modifier,
     Other,
 }
 
@@ -297,6 +305,8 @@ pub struct DragImage {
 pub struct WindowState {
     pub maximized: bool,
     pub fullscreen: bool,
+    /// 平铺着：大小由窗口管理器的布局定，不是用户拖出来的（X11 上不知道，总是假）。
+    pub tiled: bool,
     /// 是现在用着的窗口：不是的时候自己画的标题栏画淡一点。
     pub active: bool,
     /// 窗口管理器做得了哪些（有的平铺的合成器没有最小化）：做不了的按钮不显示。
@@ -313,6 +323,7 @@ impl Default for WindowState {
         Self {
             maximized: false,
             fullscreen: false,
+            tiled: false,
             active: true,
             can_maximize: true,
             can_minimize: true,

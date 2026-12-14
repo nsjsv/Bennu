@@ -80,6 +80,8 @@ struct Node<S: 'static> {
     dirty: bool,
     /// 它和子孙整块画多浓（淡入淡出）：1 照常，0 不画。
     opacity: f32,
+    /// 在兄弟们上面画（拖着的那一行），点也先点到它。
+    lifted: bool,
     animating: bool,
     /// 在收起中的菜单里（菜单自己和它开着的子菜单）：不算在树里，只是还画着。
     closing: bool,
@@ -421,6 +423,7 @@ impl<S: 'static> Tree<S> {
             painted: None,
             dirty: false,
             opacity: 1.0,
+            lifted: false,
             animating: false,
             closing: false,
             popup_origin: None,
@@ -709,8 +712,8 @@ impl<S: 'static> Tree<S> {
             return false;
         }
         path.push(id);
-        for child in node.children.iter().rev() {
-            if self.layer(*child).is_none() && self.hit_node(*child, x, y, path) {
+        for child in self.paint_order(id).rev() {
+            if self.hit_node(child, x, y, path) {
                 break;
             }
         }

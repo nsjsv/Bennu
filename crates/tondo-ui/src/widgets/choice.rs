@@ -408,12 +408,17 @@ impl<S: 'static> Widget<S> for Choice<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        match self.kind {
+        // 点不了的（没给动作）整个淡下去：还看得出开着关着，又一眼看出改不了。
+        let opacity = match self.action {
+            Some(_) => 1.0,
+            None => 0.4,
+        };
+        painter.faded(cx.bounds, opacity, |painter| match self.kind {
             Kind::Switch => self.paint_switch(painter, cx),
             Kind::Checkbox => self.paint_checkbox(painter, cx),
             Kind::Radio => self.paint_radio(painter, cx),
             Kind::Chip { hue } => self.paint_chip(painter, cx, hue),
-        }
+        });
     }
 
     fn reach(&self) -> f32 {

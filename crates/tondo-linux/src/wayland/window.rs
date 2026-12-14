@@ -225,6 +225,7 @@ impl Client {
             self.pointer_window = self.pointer_window.filter(|id| *id != closed.id);
             self.keyboard_window = self.keyboard_window.filter(|id| *id != closed.id);
         }
+        let mut created = Vec::new();
         for spec in wanted {
             match self.windows.iter_mut().find(|top| top.id == spec.id) {
                 Some(top) => top.update(spec),
@@ -234,6 +235,7 @@ impl Client {
                         if let Some(token) = self.startup_token.take() {
                             self.activate(top.surface(), Some(token));
                         }
+                        created.push(top.id);
                         self.windows.push(top);
                     }
                     Err(error) => {
@@ -248,6 +250,11 @@ impl Client {
             self.sync_icon(index);
             self.sync_activation(index);
             self.sync_keep_awake(index);
+        }
+        // 新窗口这时才第一次提交：合成器按这次提交时的样子（有没有父窗口）定它悬浮还是平铺、给多大，
+        // 挂父窗口要在这之前。
+        for top in self.windows.iter().filter(|top| created.contains(&top.id)) {
+            top.surface().commit();
         }
     }
 

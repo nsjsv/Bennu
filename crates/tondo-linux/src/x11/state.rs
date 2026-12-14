@@ -43,6 +43,7 @@ impl Client {
             maximized: has(atoms._NET_WM_STATE_MAXIMIZED_VERT)
                 && has(atoms._NET_WM_STATE_MAXIMIZED_HORZ),
             fullscreen: has(atoms._NET_WM_STATE_FULLSCREEN),
+            tiled: false,
             active: self.keyboard_window == Some(window),
             can_maximize: can(atoms._NET_WM_ACTION_MAXIMIZE_VERT)
                 && can(atoms._NET_WM_ACTION_MAXIMIZE_HORZ),

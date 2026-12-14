@@ -127,3 +127,76 @@ fn with_reduced_motion_a_press_settles_at_once() {
         "少动画时一两帧就停：{at_once}，平时 {animated}"
     );
 }
+
+/// 应用自己的「界面字号」：整体放大几倍。
+struct Zoomed {
+    zoom: f32,
+}
+
+impl App for Zoomed {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![button("按钮").on_press(|_: &mut Zoomed| {})].into()
+    }
+
+    fn windows(&self) -> Vec<tondo::Window> {
+        let mut window = tondo::Window::new(MAIN_WINDOW, "放大");
+        window.size = (400, 300);
+        window.min_size = (200, 100);
+        vec![window]
+    }
+
+    fn zoom(&self) -> f32 {
+        self.zoom
+    }
+}
+
+#[test]
+fn the_app_zoom_enlarges_controls_and_the_window_it_asks_for() {
+    let mut harness = Harness::new(Zoomed { zoom: 1.0 }, 800, 600);
+    harness.settle();
+    let before = harness.runtime.bounds_of::<Button<Zoomed>>(MAIN_WINDOW)[0];
+    harness.change(|app| app.zoom = 1.5);
+    harness.settle();
+    let after = harness.runtime.bounds_of::<Button<Zoomed>>(MAIN_WINDOW)[0];
+    assert_eq!(after.height, (before.height as f32 * 1.5).round() as i32);
+    let window = &harness.runtime.windows()[0];
+    // 窗口按放大后的逻辑像素向平台要；屏幕的缩放还是平台自己的。
+    assert_eq!((window.size, window.min_size), ((600, 450), (300, 150)));
+}
+
+/// 记着窗口管理器给的大小。
+#[derive(Default)]
+struct Sized {
+    sizes: Vec<(u32, u32)>,
+}
+
+impl App for Sized {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        space(0, 0).into()
+    }
+
+    fn zoom(&self) -> f32 {
+        2.0
+    }
+
+    fn resized(&mut self, _window: WindowId, size: (u32, u32)) {
+        self.sizes.push(size);
+    }
+}
+
+#[test]
+fn a_new_window_size_reaches_the_app_in_the_units_it_asked_in() {
+    let mut harness = Harness::new(Sized::default(), 800, 600);
+    harness.settle();
+    let runtime = &mut harness.runtime;
+    let size = tondo::Size {
+        width: 2500,
+        height: 1500,
+    };
+    // 屏幕缩放 1.25、应用放大 2：物理 2500×1500 是放大前的 1000×600。
+    runtime.configure(MAIN_WINDOW, size, 1.25);
+    assert_eq!(runtime.app().sizes.last(), Some(&(1000, 600)));
+    let reports = runtime.app().sizes.len();
+    runtime.configure(MAIN_WINDOW, size, 1.25);
+    assert_eq!(runtime.app().sizes.len(), reports, "没变不报");
+}

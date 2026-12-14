@@ -36,6 +36,29 @@ fn shrinking_averages_instead_of_picking_pixels() {
 }
 
 #[test]
+fn scaling_keeps_colors_within_their_alpha_at_hard_edges() {
+    // 白色不透明的块，旁边是透明：缩小、放大的滤波在边上会冲过头。
+    let side = 40;
+    let mut rgba = Vec::new();
+    for _ in 0..side {
+        for x in 0..side {
+            let alpha = if x < side / 2 { 255 } else { 0 };
+            rgba.extend_from_slice(&[255, 255, 255, alpha]);
+        }
+    }
+    let image = Image::from_rgba(side, side, rgba).expect("尺寸对");
+    for (width, height) in [(13, 13), (97, 97)] {
+        let scaled = image.scaled(width, height);
+        for pixel in scaled.pixels.data.as_chunks::<4>().0 {
+            assert!(
+                pixel[..3].iter().all(|channel| *channel <= pixel[3]),
+                "{width}×{height}：预乘的颜色比透明度大 {pixel:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_rounded_frame_hides_the_corners_and_copies_the_middle() {
     let image = Image::from_rgba(40, 40, [30, 60, 90, 255].repeat(1600)).expect("尺寸对");
     let mut canvas = Canvas::new(60, 60);

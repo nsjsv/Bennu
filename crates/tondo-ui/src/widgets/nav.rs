@@ -23,6 +23,8 @@ const CAPTION_HEIGHT: f32 = 30.0;
 const ROW_HEIGHT: f32 = 40.0;
 const ROW_GAP: f32 = 2.0;
 const GROUP_GAP: f32 = 10.0;
+/// 没有小标题的组上面多空这么多：组和组只靠留白分开（设置窗口的分类栏），比有小标题时空得少。
+const QUIET_GAP: f32 = 12.0;
 const INSET: f32 = 16.0;
 const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 12.0;
@@ -77,6 +79,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
 }
 
 impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
+    /// 一组项，`caption` 是上面的小标题；空的不画小标题，只和上一组隔开一点。
     pub fn section<L: Into<String>>(
         mut self,
         caption: impl Into<String>,
@@ -111,9 +114,13 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     fn tops(&self) -> (Vec<f32>, Vec<f32>, f32) {
         let (mut captions, mut rows) = (Vec::new(), Vec::new());
         let mut y = TOP;
-        for section in &self.sections {
+        for (index, section) in self.sections.iter().enumerate() {
             captions.push(y);
-            y += CAPTION_HEIGHT;
+            y += match (section.caption.is_empty(), index) {
+                (false, _) => CAPTION_HEIGHT,
+                (true, 0) => 0.0,
+                (true, _) => QUIET_GAP,
+            };
             for _ in &section.entries {
                 rows.push(y);
                 y += ROW_HEIGHT + ROW_GAP;
@@ -207,7 +214,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         children.extend(self.entries().map(|(label, icon, value)| {
             Element::new(NavItem {
                 label: label.clone(),
-                icon: *icon,
+                icon: icon.clone(),
                 selected: *value == self.selected,
                 choose: self.action.clone().map(|action| {
                     let value = value.clone();
@@ -378,8 +385,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: NavItem<S> = newer(newer_widget);
         let mut change = Change::paint_if(
-            &(self.icon, self.selected),
-            &(incoming.icon, incoming.selected),
+            &(&self.icon, self.selected),
+            &(&incoming.icon, incoming.selected),
         );
         if self.label != incoming.label {
             self.shaped = None;
@@ -411,7 +418,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         );
         draw_icon(
             painter,
-            self.icon,
+            &self.icon,
             frame,
             if self.selected {
                 palette.accent

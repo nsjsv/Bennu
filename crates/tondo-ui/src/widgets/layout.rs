@@ -472,6 +472,43 @@ impl<S: 'static> Widget<S> for Space {
 
 crate::into_element!(Space);
 
+/// 分隔线的浓淡：和菜单里的分隔线一样淡，只把两样东西分开，不抢字的眼。
+const RULE_ALPHA: f32 = 0.5;
+
+/// 一条横的细线，占满给的宽。厚度取整到屏幕像素（放大 1.25 倍的屏上也是整一个像素）：按逻辑像素
+/// 算会落在两个像素之间，画出来是一条糊的灰带。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rule;
+
+pub fn rule() -> Rule {
+    Rule
+}
+
+impl<S: 'static> Widget<S> for Rule {
+    fn merge(&mut self, _newer_widget: Box<dyn Widget<S>>) -> Change {
+        Change::NONE
+    }
+
+    fn frame(&self) -> Frame {
+        Frame {
+            width: Length::Fill(1.0),
+            height: Length::Hug,
+        }
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let scale = cx.scale();
+        let line = Extent::new(0.0, scale.round().max(1.0));
+        constraints.fit(Widget::<S>::frame(self), line, scale)
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        painter.fill_rect(cx.bounds, cx.theme.palette.outline.with_alpha(RULE_ALPHA));
+    }
+}
+
+crate::into_element!(Rule);
+
 /// 从左往右排，一行放不下折到下一行。
 pub struct Flow<S: 'static> {
     props: FlowProps,

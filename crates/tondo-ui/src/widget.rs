@@ -595,6 +595,12 @@ impl<S: 'static> LayoutCx<'_, S> {
         self.tree.fade(child, opacity);
     }
 
+    /// 子控件抬起来，画在别的子控件上面（拖着换位置的那一行从别的行上面滑过去）；`false` 放回描述里
+    /// 的顺序。
+    pub fn lift(&mut self, child: NodeId, lifted: bool) {
+        self.tree.lift(child, lifted);
+    }
+
     /// 给子控件换上新描述，像重新生成描述时一样对上新旧：同一种、同一个 key 只动变了的，否则换成
     /// 新的一个。返回现在的子控件。
     pub fn update_child(&mut self, child: NodeId, element: Element<S>) -> NodeId {

@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use tondo::{PointerButton, PopupSide};
 
-use super::menu::{menu_item, menu_panel, separator};
+use super::menu::menu_panel;
+use super::menu_item::{menu_item, separator};
 use crate::element::Element;
 use crate::widget::{Anchor, Change, Event, EventCx, LayoutCx};
 use crate::Labels;

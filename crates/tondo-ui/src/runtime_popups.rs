@@ -32,8 +32,9 @@ impl<A: App> Pane<A> {
         !roots.is_empty()
     }
 
-    /// 现在开着的弹出面，交给平台的样子（[`tondo::Application::popups`]）。
-    pub(super) fn popup_list(&self) -> Vec<tondo::Popup> {
+    /// 现在开着的弹出面，交给平台的样子（[`tondo::Application::popups`]）。平台的缩放是屏幕的，不含应用的
+    /// 放大 `zoom`。
+    pub(super) fn popup_list(&self, zoom: f32) -> Vec<tondo::Popup> {
         self.tree
             .popups()
             .iter()
@@ -54,7 +55,7 @@ impl<A: App> Pane<A> {
                     },
                     size: popup.size,
                     body: popup.body,
-                    scale: f64::from(popup.scale),
+                    scale: f64::from(popup.scale / zoom),
                     closing: !self.tree.contains(popup.float),
                 }
             })

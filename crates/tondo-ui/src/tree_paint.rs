@@ -177,17 +177,41 @@ impl<S: 'static> Tree<S> {
         self.paint_node(cover, painter, shared);
         let mut child = cover;
         while let Some(parent) = self.parent(child) {
-            let siblings = &self.node(parent).children;
-            let after = siblings
-                .iter()
-                .position(|sibling| *sibling == child)
-                .map_or(siblings.len(), |index| index + 1);
-            for sibling in &siblings[after..] {
-                if self.layer(*sibling).is_none() {
-                    self.paint_node(*sibling, painter, shared);
-                }
+            for sibling in self
+                .paint_order(parent)
+                .skip_while(|sibling| *sibling != child)
+                .skip(1)
+            {
+                self.paint_node(sibling, painter, shared);
             }
             child = parent;
+        }
+    }
+
+    /// 摆在原地的子控件（不含浮层）按画的顺序：描述里的顺序，抬起来的挪到最后、盖在别的上面。
+    pub(super) fn paint_order(
+        &self,
+        parent: NodeId,
+    ) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        let children = &self.node(parent).children;
+        let in_place = move |lifted: bool| {
+            children.iter().copied().filter(move |child| {
+                self.layer(*child).is_none() && self.node(*child).lifted == lifted
+            })
+        };
+        in_place(false).chain(in_place(true))
+    }
+
+    /// 让节点在兄弟们上面画（拖着的那一行），或者放回原来的顺序。它压着的兄弟换了上下，它那块重画。
+    pub fn lift(&mut self, id: NodeId, lifted: bool) {
+        if self.node(id).lifted == lifted {
+            return;
+        }
+        self.node_mut(id).lifted = lifted;
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            self.mark_dirty(next);
+            pending.extend_from_slice(&self.node(next).children);
         }
     }
 
@@ -220,20 +244,16 @@ impl<S: 'static> Tree<S> {
             };
             widget.paint(&mut own, &mut cx);
         }
-        let in_place = node
-            .children
-            .iter()
-            .filter(|child| self.layer(**child).is_none());
         match widget.overflow() {
             Overflow::Visible => {
-                for child in in_place {
-                    self.paint_node(*child, painter, shared);
+                for child in self.paint_order(id) {
+                    self.paint_node(child, painter, shared);
                 }
             }
             Overflow::Clip | Overflow::Scroll => {
                 let mut inside = painter.clipped(node.bounds);
-                for child in in_place {
-                    self.paint_node(*child, &mut inside, shared);
+                for child in self.paint_order(id) {
+                    self.paint_node(child, &mut inside, shared);
                 }
             }
         }

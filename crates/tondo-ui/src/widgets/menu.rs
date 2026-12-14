@@ -1,8 +1,8 @@
 //! 菜单：右键菜单、下拉框的菜单、子菜单。每个菜单是自己一块弹出的面，能超出窗口。指针移上去
 //! 高亮，有子菜单的一行移上去就打开；已经开着别的子菜单时，指针正往子菜单那边走就先不换（斜着
 //! 划过去不被路过的行抢走），不是往那边走就马上换；键盘上下选、回车点、右键进子菜单、左键退出来。
+//! 行比能占的高度多时在菜单里滚；滚轮只滚菜单，不交给后面的窗口。
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::accesskit::{self, Node, Role, Toggled};
@@ -12,6 +12,8 @@ use tondo::{
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::{pop_scale, JellyPop};
+use super::menu_item::{Action, MenuItem};
+use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
@@ -36,113 +38,10 @@ const SHADOW_OFFSET: f32 = 4.0;
 const POP_ROOM: f32 = 16.0;
 /// 指针往开着的子菜单走、路过别的行时，在那一行上停这么久才换过去。
 const SWITCH_DELAY: Duration = Duration::from_millis(180);
-
-/// 点了以后做的事。
-enum Action<S> {
-    /// 改应用状态。
-    App(Rc<dyn Fn(&mut S)>),
-    /// 交回开这个菜单的控件（[`Event::Command`]）：控件自己带的菜单（输入框、能选的字的复制、全选），要做的事
-    /// 在控件里，不在应用状态里。
-    Owner(u32),
-}
-
-// 派生的要 `S: Clone`，应用状态不必能克隆。
-impl<S> Clone for Action<S> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::App(action) => Self::App(Rc::clone(action)),
-            Self::Owner(command) => Self::Owner(*command),
-        }
-    }
-}
-
-/// 菜单里的一项。
-pub struct MenuItem<S: 'static> {
-    label: String,
-    icon: Option<Icon>,
-    checked: bool,
-    action: Option<Action<S>>,
-    submenu: Vec<MenuItem<S>>,
-    separator: bool,
-}
-
-impl<S: 'static> Clone for MenuItem<S> {
-    fn clone(&self) -> Self {
-        Self {
-            label: self.label.clone(),
-            icon: self.icon,
-            checked: self.checked,
-            action: self.action.clone(),
-            submenu: self.submenu.clone(),
-            separator: self.separator,
-        }
-    }
-}
-
-/// 一项：`menu_item("打开").on_press(|app| …)`。不给 `on_press`、也没有子菜单的是灰的、点不了。
-pub fn menu_item<S: 'static>(label: impl Into<String>) -> MenuItem<S> {
-    MenuItem {
-        label: label.into(),
-        icon: None,
-        checked: false,
-        action: None,
-        submenu: Vec::new(),
-        separator: false,
-    }
-}
-
-/// 一道分隔线。
-pub fn separator<S: 'static>() -> MenuItem<S> {
-    MenuItem {
-        separator: true,
-        ..menu_item("")
-    }
-}
-
-impl<S: 'static> MenuItem<S> {
-    pub fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    /// 右边打一个勾（下拉框里选中的那项、开着的选项）。
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
-        self
-    }
-
-    pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
-        self.action = Some(Action::App(Rc::new(action)));
-        self
-    }
-
-    /// 点了交回开菜单的控件：它收到 [`Event::Command`]`(command)`。
-    pub(crate) fn command(mut self, command: u32) -> Self {
-        self.action = Some(Action::Owner(command));
-        self
-    }
-
-    pub fn submenu(mut self, items: Vec<MenuItem<S>>) -> Self {
-        self.submenu = items;
-        self
-    }
-
-    fn enabled(&self) -> bool {
-        !self.separator && (self.action.is_some() || !self.submenu.is_empty())
-    }
-
-    /// 画出来的样子（比较变没变用）。
-    fn look(&self) -> (String, Option<Icon>, bool, bool, bool, bool) {
-        (
-            self.label.clone(),
-            self.icon,
-            self.checked,
-            self.separator,
-            self.enabled(),
-            !self.submenu.is_empty(),
-        )
-    }
-}
+/// 下拉框的选项列表最高多高（逻辑像素）：项多时不铺满窗口，多的在里面滚，露出半行看得出还有。
+const OPTIONS_TALLEST: f32 = 400.0;
+/// 滚轮一格滚三行。
+const WHEEL_STEP: f64 = 3.0 * ITEM_HEIGHT as f64;
 
 /// 一块菜单（挂在打开它的控件下面）。
 pub(crate) struct MenuPanel<S: 'static> {
@@ -169,6 +68,18 @@ pub(crate) struct MenuPanel<S: 'static> {
     pop: JellyPop,
     painted_pop: (i32, i32),
     painted_active: Option<usize>,
+    /// 行比能占的高度多时上下滚（滚轮、触控板、拖滑块、键盘选到看不见的行）。
+    scroller: Scroller,
+    /// 最高多高（逻辑像素）；窗口更矮时到窗口那么高。
+    tallest: f32,
+    /// 上次排版的结果：行往上挪了多少（物理像素）、整块多大、右边有没有滚动条。行在哪、指针下是哪行都按它。
+    shift: i32,
+    size: (i32, i32),
+    scrolls: bool,
+    /// 指针在菜单上的位置（物理像素，相对菜单左上角）：滚的时候行从指针下面滑过，高亮跟着换。
+    local_pointer: Option<(f64, f64)>,
+    /// 还没排过：头一次排时把打勾的那项滚到中间（下拉框打开时看得见选着的）。
+    fresh: bool,
 }
 
 /// 新开的一块菜单。`first_active` 是键盘打开的：先高亮第一行能点的。
@@ -180,11 +91,26 @@ pub(crate) fn menu_panel<S: 'static>(
     let active = first_active
         .then(|| items.iter().position(MenuItem::enabled))
         .flatten();
+    Element::new(panel(items, anchor, active, f32::INFINITY))
+}
+
+/// 下拉框的选项：最高 [`OPTIONS_TALLEST`]；打开时高亮选着的那项，键盘从它往上下选。
+pub(crate) fn options_panel<S: 'static>(items: Vec<MenuItem<S>>, anchor: Anchor) -> Element<S> {
+    let active = items.iter().position(|item| item.checked);
+    Element::new(panel(items, anchor, active, OPTIONS_TALLEST))
+}
+
+fn panel<S: 'static>(
+    items: Vec<MenuItem<S>>,
+    anchor: Anchor,
+    active: Option<usize>,
+    tallest: f32,
+) -> MenuPanel<S> {
     let mut shown = Spring::new(0.0, SpringParams::FADE);
     shown.set_target(1.0);
     let mut pop = JellyPop::hidden();
     pop.grow();
-    Element::new(MenuPanel {
+    MenuPanel {
         items,
         anchor,
         active,
@@ -200,7 +126,14 @@ pub(crate) fn menu_panel<S: 'static>(
         painted_pop: pop.look(),
         pop,
         painted_active: active,
-    })
+        scroller: Scroller::new(tondo::Axis::Vertical),
+        tallest,
+        shift: 0,
+        size: (0, 0),
+        scrolls: false,
+        local_pointer: None,
+        fresh: true,
+    }
 }
 
 impl<S: 'static> MenuPanel<S> {
@@ -212,33 +145,46 @@ impl<S: 'static> MenuPanel<S> {
         }
     }
 
-    /// 第 `index` 行在菜单里的范围（物理像素，相对菜单左上角）。
+    /// 第 `index` 行在所有行里从多高开始（逻辑像素，不算上面的内边距、不算滚）。
+    fn row_top(&self, index: usize) -> f32 {
+        self.items[..index].iter().map(Self::row_height).sum()
+    }
+
+    /// 第 `index` 行在菜单里的范围（物理像素，相对菜单左上角，滚过的算上）。有滚动条时行让出它那一条。
     fn row(&self, index: usize, width: i32, scale: f32) -> Rect {
         let px = |logical: f32| (logical * scale).round() as i32;
-        let top: f32 = PADDING
-            + self.items[..index]
-                .iter()
-                .map(Self::row_height)
-                .sum::<f32>();
+        let top = PADDING + self.row_top(index);
         let padding = px(PADDING);
+        let right = if self.scrolls { px(GUTTER) } else { padding };
         Rect::new(
             padding,
-            px(top),
-            width - 2 * padding,
+            px(top) - self.shift,
+            width - padding - right,
             px(top + Self::row_height(&self.items[index])) - px(top),
         )
     }
 
-    fn row_at(&self, bounds: Rect, x: f64, y: f64, scale: f32) -> Option<usize> {
-        if !bounds.contains(x, y) {
+    /// 上下内边距之间、露出行的那一块（物理像素，相对菜单左上角）。
+    fn viewport(&self, scale: f32) -> Rect {
+        let padding = (PADDING * scale).round() as i32;
+        Rect::from_edges(0, padding, self.size.0, self.size.1 - padding)
+    }
+
+    /// 菜单上 `local`（物理像素，相对菜单左上角）那里是哪一行：滚出去、被内边距盖住的行点不到。
+    fn row_under(&self, (x, y): (f64, f64), scale: f32) -> Option<usize> {
+        if !self.viewport(scale).contains(x, y) {
             return None;
         }
-        (0..self.items.len()).find(|index| {
-            let row = self
-                .row(*index, bounds.width, scale)
-                .translate(bounds.x, bounds.y);
-            row.contains(x, y)
-        })
+        (0..self.items.len()).find(|index| self.row(*index, self.size.0, scale).contains(x, y))
+    }
+
+    /// 键盘选到的那一行滑到看得见。
+    fn reveal(&mut self, index: Option<usize>) {
+        if let Some(index) = index {
+            let top = f64::from(self.row_top(index));
+            let height = f64::from(Self::row_height(&self.items[index]));
+            self.scroller.reveal(top, top + height);
+        }
     }
 
     /// 下一行、上一行能点的（转圈）。
@@ -259,11 +205,8 @@ impl<S: 'static> MenuPanel<S> {
     fn submenu_of(&self, index: usize, keyboard: bool) -> Element<S> {
         let item = &self.items[index];
         let height = Self::row_height(item);
-        let top: f32 = PADDING
-            + self.items[..index]
-                .iter()
-                .map(Self::row_height)
-                .sum::<f32>();
+        let scrolled = self.shift as f32 / self.scroller.scale();
+        let top = PADDING + self.row_top(index) - scrolled;
         let anchor = Anchor {
             area: Some((0.0, top, self.width, height)),
             side: PopupSide::Beside,
@@ -387,7 +330,8 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         let incoming: MenuPanel<S> = newer(newer_widget);
         let looks =
             |panel: &MenuPanel<S>| panel.items.iter().map(MenuItem::look).collect::<Vec<_>>();
-        let mut change = Change::layout_if(&self.anchor, &incoming.anchor);
+        let mut change = Change::layout_if(&self.anchor, &incoming.anchor)
+            | Change::layout_if(&self.tallest, &incoming.tallest);
         if looks(self) != looks(&incoming) {
             self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
@@ -398,6 +342,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         }
         self.items = incoming.items;
         self.anchor = incoming.anchor;
+        self.tallest = incoming.tallest;
         change
     }
 
@@ -434,10 +379,45 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         let widest = lines.iter().map(TextLine::width).fold(0.0, f32::max).ceil();
         let icons = self.items.iter().any(|item| item.icon.is_some());
         let leading = TEXT_INSET + if icons { ICON + ICON_GAP } else { 0.0 };
-        let width = (widest + cx.px(2.0 * PADDING + leading + TRAILING)).max(cx.px(MIN_WIDTH));
-        let height: f32 = 2.0 * PADDING + self.items.iter().map(Self::row_height).sum::<f32>();
+        let rows = self.row_top(self.items.len());
+        let height = (2.0 * PADDING + rows)
+            .min(self.tallest)
+            .min(constraints.max.height / scale);
+        // 放不下时右边让出滚动条那一条，字的地方不变。
+        self.scrolls = height < 2.0 * PADDING + rows;
+        let gutter = if self.scrolls { GUTTER - PADDING } else { 0.0 };
+        let width =
+            (widest + cx.px(2.0 * PADDING + leading + TRAILING + gutter)).max(cx.px(MIN_WIDTH));
         let own = constraints.fit(Frame::default(), Extent::new(width, cx.px(height)), scale);
         self.width = own.width / scale;
+        self.size = (own.width.round() as i32, own.height.round() as i32);
+        let viewport = f64::from(own.height / scale - 2.0 * PADDING);
+        if std::mem::take(&mut self.fresh) {
+            if let Some(index) = self.items.iter().position(|item| item.checked) {
+                let middle = self.row_top(index) + Self::row_height(&self.items[index]) / 2.0;
+                self.scroller.hold(f64::from(middle) - viewport / 2.0);
+            }
+        }
+        let shift = self.scroller.arrange(f64::from(rows), viewport, scale) as i32;
+        // 滚动条在右边让出来的那一条里；放得下时这一条是空的，没有滑块。
+        let bar = match self.scrolls {
+            true => cx.px(GUTTER).round() as i32,
+            false => 0,
+        };
+        let visible = self.viewport(scale);
+        let bar = Rect::from_edges(self.size.0 - bar, visible.y, self.size.0, visible.bottom());
+        self.scroller.set_gutter(bar);
+        // 滚轮滚的时候行从指针下面滑过：高亮换成现在指针下面那一行。
+        if shift != self.shift {
+            self.shift = shift;
+            if let Some(local) = self.local_pointer {
+                let under = self
+                    .row_under(local, scale)
+                    .filter(|index| self.items[*index].enabled());
+                self.active = under;
+                self.painted_active = under;
+            }
+        }
         // 子菜单换成现在开着的那一行的（开着、换了一行、收了）。
         let submenu = self.open.map(|index| self.submenu_of(index, self.keyboard));
         cx.set_float(submenu);
@@ -491,11 +471,22 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         };
         let icons = self.items.iter().any(|item| item.icon.is_some());
         let px = |logical: f32| (logical * cx.scale).round() as i32;
+        // 滚到一半的行在上下内边距那里切齐；滚出去的不画（几百个字体的列表也只画露出来的十来行）。
+        let visible = place(self.viewport(cx.scale).translate(bounds.x, bounds.y));
+        if let Some((thumb, color)) = self.scroller.drawn_thumb(palette) {
+            let thumb = place(thumb.translate(bounds.x, bounds.y));
+            let color = color.with_alpha(color.a * alpha);
+            painter.fill_rounded_rect(thumb, thumb.width as f32 / 2.0, color);
+        }
+        let painter = &mut painter.clipped(visible);
         for (index, (item, line)) in self.items.iter().zip(lines).enumerate() {
             let row = place(
                 self.row(index, bounds.width, cx.scale)
                     .translate(bounds.x, bounds.y),
             );
+            if row.bottom() <= visible.y || row.y >= visible.bottom() {
+                continue;
+            }
             if item.separator {
                 let y = row.y + row.height / 2;
                 painter.fill_rect(
@@ -519,7 +510,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             let mut x = row.x + px(TEXT_INSET);
             let icon = px(ICON);
             let icon_frame = |x: i32| Rect::new(x, row.y + (row.height - icon) / 2, icon, icon);
-            if let Some(glyph) = item.icon {
+            if let Some(glyph) = &item.icon {
                 draw_icon(
                     painter,
                     glyph,
@@ -536,14 +527,14 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             if !item.submenu.is_empty() {
                 draw_icon(
                     painter,
-                    Icon::ChevronRight,
+                    &Icon::ChevronRight,
                     trailing,
                     palette.muted.with_alpha(alpha),
                 );
             } else if item.checked {
                 draw_icon(
                     painter,
-                    Icon::Check,
+                    &Icon::Check,
                     trailing,
                     palette.accent.with_alpha(alpha),
                 );
@@ -557,6 +548,15 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         let (bounds, scale) = (cx.bounds(), cx.scale());
+        let local = |x: f64, y: f64| (x - f64::from(bounds.x), y - f64::from(bounds.y));
+        // 滚动条上的按、拖先给滚动。滚轮滚了：开着的子菜单锚着的那一行挪走了，收起。
+        if self.scroller.event(event, cx, WHEEL_STEP) == Status::Handled {
+            if let Event::Scroll { .. } = event {
+                self.open_submenu(None, false, cx);
+            }
+            cx.invalidate(Change::PAINT);
+            return Status::Handled;
+        }
         match event {
             Event::Activate(Pressed::Part(index)) => {
                 if self.items.get(*index).is_some_and(MenuItem::enabled) {
@@ -566,8 +566,9 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             }
             Event::PointerMoved { x, y } => {
                 // 灰的行、分隔线、上下的空白上都不高亮；有子菜单的才去开它的子菜单。
+                self.local_pointer = Some(local(*x, *y));
                 let row = self
-                    .row_at(bounds, *x, *y, scale)
+                    .row_under(local(*x, *y), scale)
                     .filter(|index| self.items[*index].enabled());
                 self.highlight(row, cx);
                 let target = row.filter(|index| !self.items[*index].submenu.is_empty());
@@ -591,6 +592,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     self.pending = None;
                 } else {
                     self.pointer = None;
+                    self.local_pointer = None;
                     self.highlight(self.open, cx);
                     if self.open.is_some() {
                         self.defer(None, cx);
@@ -604,7 +606,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 button: PointerButton::Primary,
             } => {
                 if let Some(index) = self
-                    .row_at(bounds, *x, *y, scale)
+                    .row_under(local(*x, *y), scale)
                     .filter(|index| self.items[*index].enabled())
                 {
                     self.activate(index, false, cx);
@@ -612,10 +614,13 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 Status::Handled
             }
             Event::PointerPressed { .. } | Event::PointerReleased { .. } => Status::Handled,
+            // 菜单是自己一块面，盖在窗口上：滚不动（放得下）也不往后交，后面的内容不跟着滚。
+            Event::Scroll { .. } => Status::Handled,
             Event::Key(input) => match input.key {
                 Key::Down | Key::Up => {
                     let next = self.step(input.key == Key::Down);
                     self.highlight(next, cx);
+                    self.reveal(next);
                     Status::Handled
                 }
                 Key::Enter => {
@@ -654,11 +659,16 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         let shown = (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
         let look = (shown, self.pop.look(), self.active);
         let painted = (self.painted_shown, self.painted_pop, self.painted_active);
-        let change = Change::paint_if(&painted, &look);
+        let mut change = Change::paint_if(&painted, &look);
         (self.painted_shown, self.painted_pop, self.painted_active) = look;
+        // 行是自己画的：滚到新的位置要重排（记下挪了多少）、重画。
+        let scrolled = self.scroller.animate(seconds);
+        if scrolled.change.relayouts() {
+            change |= Change::LAYOUT | Change::PAINT;
+        }
         Animation {
             change,
-            running: !self.shown.is_settled() || !self.pop.is_settled(),
+            running: !self.shown.is_settled() || !self.pop.is_settled() || scrolled.running,
             ..Animation::IDLE
         }
     }
@@ -679,101 +689,3 @@ fn in_triangle(point: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f64)) -
     let sides = [side(a, b), side(b, c), side(c, a)];
     !(sides.iter().any(|side| *side < 0.0) && sides.iter().any(|side| *side > 0.0))
 }
-
-type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
-
-/// 右键菜单：在 `content` 上按右键，在指针那里弹出 `items` 给的菜单。
-pub struct ContextMenu<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
-    items: Items<S>,
-    /// 开着：按下的位置（逻辑像素，相对自己左上角）。
-    open_at: Option<(f32, f32)>,
-    /// 第几次打开：在别处再点右键是新的一块菜单（新的面、重新淡入），不是把原来那块挪过去。
-    opened: u32,
-}
-
-/// `items` 在打开时才调：列表里每一行都挂一个右键菜单，没打开的不必每次都生成一遍菜单。
-pub fn context_menu<S: 'static>(
-    content: impl Into<Element<S>>,
-    items: impl Fn(&S) -> Vec<MenuItem<S>> + 'static,
-) -> ContextMenu<S> {
-    ContextMenu {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
-        items: Rc::new(items),
-        open_at: None,
-        opened: 0,
-    }
-}
-
-impl<S: 'static> ContextMenu<S> {
-    fn panel(&self, app: &S) -> Option<Element<S>> {
-        let (x, y) = self.open_at?;
-        let anchor = Anchor {
-            area: Some((x, y, 0.0, 0.0)),
-            side: PopupSide::Below,
-        };
-        Some(menu_panel((self.items)(app), anchor, false).key(self.opened))
-    }
-}
-
-impl<S: 'static> Widget<S> for ContextMenu<S> {
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: ContextMenu<S> = newer(newer_widget);
-        self.content = incoming.content;
-        self.items = incoming.items;
-        Change::NONE
-    }
-
-    fn children(&mut self, app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(
-            [Some(content), self.panel(app)]
-                .into_iter()
-                .flatten()
-                .collect(),
-        )
-    }
-
-    fn frame(&self) -> Frame {
-        self.content_frame
-    }
-
-    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let content = cx.children()[0];
-        let size = cx.measure(content, constraints);
-        cx.place(content, 0.0, 0.0);
-        let panel = self.panel(cx.app());
-        cx.set_float(panel);
-        size
-    }
-
-    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
-        match *event {
-            Event::PointerPressed {
-                x,
-                y,
-                button: PointerButton::Secondary,
-            } => {
-                let (bounds, scale) = (cx.bounds(), cx.scale());
-                self.opened += 1;
-                self.open_at = Some((
-                    (x - f64::from(bounds.x)) as f32 / scale,
-                    (y - f64::from(bounds.y)) as f32 / scale,
-                ));
-                cx.invalidate(Change::LAYOUT);
-                Status::Handled
-            }
-            Event::Dismiss => {
-                self.open_at = None;
-                cx.invalidate(Change::LAYOUT);
-                Status::Handled
-            }
-            _ => Status::Ignored,
-        }
-    }
-}
-
-crate::into_element!(generic ContextMenu);

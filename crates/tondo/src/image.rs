@@ -147,7 +147,18 @@ impl Image {
             .resize_alg(ResizeAlg::Convolution(filter))
             .use_alpha(false);
         match Resizer::new().resize(&source, &mut target, &options) {
-            Ok(()) => Self::premultiplied(width, height, target.into_vec()),
+            Ok(()) => {
+                let mut pixels = target.into_vec();
+                // 这两种滤波有负的瓣：透明边上颜色会冲过透明度（预乘的颜色不能比透明度大），混色时一个
+                // 通道就溢到下一个里去了。压回透明度以内。
+                for pixel in pixels.as_chunks_mut::<4>().0 {
+                    let alpha = pixel[3];
+                    for channel in &mut pixel[..3] {
+                        *channel = (*channel).min(alpha);
+                    }
+                }
+                Self::premultiplied(width, height, pixels)
+            }
             Err(_) => empty(),
         }
     }
@@ -233,6 +244,8 @@ impl PartialEq for Svg {
         Arc::ptr_eq(&self.tree, &other.tree)
     }
 }
+
+impl Eq for Svg {}
 
 impl fmt::Debug for Svg {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

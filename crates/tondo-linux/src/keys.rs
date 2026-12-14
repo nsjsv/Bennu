@@ -40,6 +40,11 @@ fn key_from_keysym(keysym: Keysym) -> Key {
         _ if (Keysym::F1..=Keysym::F35).contains(&keysym) => {
             Key::Function((keysym.raw() - Keysym::F1.raw() + 1) as u8)
         }
+        Keysym::Menu => Key::Menu,
+        Keysym::XF86_Copy => Key::Copy,
+        Keysym::XF86_Cut => Key::Cut,
+        Keysym::XF86_Paste => Key::Paste,
+        _ if keysym.is_modifier_key() => Key::Modifier,
         _ => Key::Other,
     }
 }
@@ -56,5 +61,20 @@ mod tests {
         assert_eq!(key_from_keysym(Keysym::F11), Key::Function(11));
         assert_eq!(key_from_keysym(Keysym::F35), Key::Function(35));
         assert_eq!(key_from_keysym(Keysym::Print), Key::Other);
+    }
+
+    #[test]
+    fn modifiers_pressed_alone_are_told_apart_from_unnamed_keys() {
+        for modifier in [
+            Keysym::Control_L,
+            Keysym::Shift_R,
+            Keysym::Alt_L,
+            Keysym::Super_L,
+            Keysym::ISO_Level3_Shift,
+        ] {
+            assert_eq!(key_from_keysym(modifier), Key::Modifier);
+        }
+        assert_eq!(key_from_keysym(Keysym::Menu), Key::Menu);
+        assert_eq!(key_from_keysym(Keysym::XF86_Paste), Key::Paste);
     }
 }

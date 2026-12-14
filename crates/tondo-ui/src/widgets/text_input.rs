@@ -361,8 +361,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             change |= Change::LAYOUT | Change::PAINT;
         }
         change |= Change::paint_if(
-            &(self.invalid, self.icon),
-            &(incoming.invalid, incoming.icon),
+            &(self.invalid, &self.icon),
+            &(incoming.invalid, &incoming.icon),
         );
         match incoming.wants_focus {
             Some(true) if !self.has_focus => change |= Change::FOCUS,
@@ -477,7 +477,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             radius,
             palette.high.over(palette.state_layer(0.03 * hover)),
         );
-        if let Some(icon) = self.icon {
+        if let Some(icon) = &self.icon {
             let side = cx.px(ICON).round() as i32;
             let top = match self.lines {
                 Lines::Single => bounds.y + (bounds.height - side) / 2,

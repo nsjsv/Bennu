@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, Painter, PointerButton, Rect};
+use tondo::{accesskit, Color, Painter, PointerButton, Rect, Svg};
 
 use super::press::{Pressable, PRESS_REACH};
 use crate::theme::Tone;
@@ -12,7 +12,7 @@ use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Icon {
     Home,
     Desktop,
@@ -45,6 +45,9 @@ pub enum Icon {
     Maximize,
     /// 标题栏的还原（已经最大化了）：叠着的两个方框。
     Restore,
+    /// 应用自己的单色图标（程序自带的 SVG，比如整套线条图标）：只用它的透明度，按图标的颜色上色，和上面
+    /// 这些画的一样跟着主题、悬停、禁用变色。
+    Svg(Svg),
 }
 
 /// 线宽（格子单位）。
@@ -104,14 +107,22 @@ impl Pen<'_, '_> {
 }
 
 /// 在 `frame` 里画一个图标（按短边缩放）。同一种图标、同样大小只算一次线条，之后只换颜色。
-pub(crate) fn draw_icon(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
-    let key = (icon as u64) << 40 | (frame.width as u64) << 20 | frame.height as u64;
-    painter.draw_cached(key, frame, color, |scratch, local| {
-        draw_strokes(scratch, icon, local, Color::hex(0xffffff))
+pub(crate) fn draw_icon(painter: &mut Painter, icon: &Icon, frame: Rect, color: Color) {
+    let size = (frame.width, frame.height);
+    let key = match icon {
+        Icon::Svg(svg) => crate::element::hash_key(&(svg.identity(), size)),
+        drawn => crate::element::hash_key(&(std::mem::discriminant(drawn), size)),
+    };
+    painter.draw_cached(key, frame, color, |scratch, local| match icon {
+        Icon::Svg(svg) => {
+            let image = svg.render(local.width as u32, local.height as u32);
+            scratch.draw_image(&image, (local.x, local.y), local, 0.0);
+        }
+        drawn => draw_strokes(scratch, drawn, local, Color::hex(0xffffff)),
     });
 }
 
-fn draw_strokes(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
+fn draw_strokes(painter: &mut Painter, icon: &Icon, frame: Rect, color: Color) {
     let unit = frame.width.min(frame.height) as f32 / 24.0;
     let mut pen = Pen {
         painter,
@@ -120,6 +131,8 @@ fn draw_strokes(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
         color,
     };
     match icon {
+        // 应用的 SVG 图标在 `draw_icon` 里按图画，不走线条。
+        Icon::Svg(_) => {}
         Icon::Home => {
             pen.line(&[(3.0, 10.5), (12.0, 3.5), (21.0, 10.5)]);
             pen.line(&[(5.5, 9.0), (5.5, 20.0), (18.5, 20.0), (18.5, 9.0)]);
@@ -255,7 +268,7 @@ fn draw_strokes(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
 }
 
 /// 一个图标。
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IconView {
     icon: Icon,
     /// 边长（逻辑像素）。
@@ -306,7 +319,7 @@ impl<S: 'static> Widget<S> for IconView {
             side,
             side,
         );
-        draw_icon(painter, self.icon, frame, cx.theme.palette.tone(self.tone));
+        draw_icon(painter, &self.icon, frame, cx.theme.palette.tone(self.tone));
     }
 }
 
@@ -386,7 +399,8 @@ impl<S: 'static> Widget<S> for IconButton<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: IconButton<S> = newer(newer_widget);
         let enabled = |button: &IconButton<S>| button.on_press.is_some();
-        let looks = |button: &IconButton<S>| (button.icon, button.destructive, enabled(button));
+        let looks =
+            |button: &IconButton<S>| (button.icon.clone(), button.destructive, enabled(button));
         let change = Change::paint_if(&looks(self), &looks(&incoming));
         self.icon = incoming.icon;
         self.destructive = incoming.destructive;
@@ -429,7 +443,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             (true, true) => palette.text.mix(palette.danger, hover),
             (true, false) => palette.text,
         };
-        draw_icon(painter, self.icon, frame, color);
+        draw_icon(painter, &self.icon, frame, color);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

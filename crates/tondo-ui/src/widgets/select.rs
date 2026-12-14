@@ -6,7 +6,8 @@ use tondo::accesskit::{Action, Node, Role};
 use tondo::{FontWeight, Painter, PointerButton, PopupSide, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
-use super::menu::{menu_item, menu_panel};
+use super::menu::options_panel;
+use super::menu_item::menu_item;
 use super::press::{Pressable, PRESS_REACH};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame, Length};
@@ -61,7 +62,7 @@ impl<S: 'static> Select<S> {
         self
     }
 
-    /// 开着时的菜单：每个选项一行，选中的打勾，至少和框一样宽。
+    /// 开着时的菜单：每个选项一行，选中的打勾，至少和框一样宽；项多时在菜单里滚。
     fn menu(&self) -> Option<Element<S>> {
         let action = self.action.clone().filter(|_| self.open)?;
         let items = self
@@ -79,7 +80,7 @@ impl<S: 'static> Select<S> {
             area: None,
             side: PopupSide::Below,
         };
-        Some(menu_panel(items, anchor, false))
+        Some(options_panel(items, anchor))
     }
 }
 
@@ -169,7 +170,7 @@ impl<S: 'static> Widget<S> for Select<S> {
         let icon = cx.px(CHEVRON).round() as i32;
         let x = bounds.right() - cx.px(12.0).round() as i32 - icon;
         let frame = Rect::new(x, bounds.y + (bounds.height - icon) / 2, icon, icon);
-        draw_icon(painter, Icon::ChevronDown, frame, palette.muted);
+        draw_icon(painter, &Icon::ChevronDown, frame, palette.muted);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

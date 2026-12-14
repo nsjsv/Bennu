@@ -90,7 +90,7 @@ impl Toplevel {
         if spec.fullscreen {
             window.set_fullscreen(None);
         }
-        window.commit();
+        // 第一次提交由建窗的地方在挂好父窗口以后做（`Client::sync_windows`）。
         Ok(Self {
             id: spec.id,
             access: crate::access::adapter(spec.id, client.access_events.clone()),
@@ -154,6 +154,7 @@ impl Toplevel {
         let state = WindowState {
             maximized: configure.is_maximized(),
             fullscreen: configure.is_fullscreen(),
+            tiled,
             active: configure.is_activated(),
             can_maximize: can(WindowManagerCapabilities::MAXIMIZE),
             can_minimize: can(WindowManagerCapabilities::MINIMIZE),

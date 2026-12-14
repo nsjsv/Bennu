@@ -55,6 +55,9 @@ struct Common<A: App> {
     modifiers: Modifiers,
     /// 系统的双击间隔（[`crate::EventCx::double_click`]）。
     double_click: Duration,
+    /// 应用要的整体放大（[`App::zoom`]）：排版、画都按屏幕缩放乘上它；和平台来往（窗口大小、弹出面的缩放）
+    /// 时在这里乘、除，里面一律是物理像素。
+    zoom: f32,
 }
 
 /// 一个窗口：控件树和只属于它的悬停、按住、焦点、弹出面、定时、画帧统计。
@@ -110,6 +113,7 @@ struct Pane<A: App> {
 impl<A: App> Runtime<A> {
     pub fn new(mut app: A) -> Self {
         let theme = app.theme();
+        let zoom = app.zoom();
         let labels = Rc::new(app.labels());
         let handle = Handle::new();
         app.started(handle.clone());
@@ -128,6 +132,7 @@ impl<A: App> Runtime<A> {
                 view_stale: true,
                 modifiers: Modifiers::default(),
                 double_click: SystemSettings::default().double_click,
+                zoom,
             },
             panes: Vec::new(),
             theme_from: theme,
@@ -204,7 +209,7 @@ impl<A: App> Runtime<A> {
             .iter_mut()
             .find(|pane| pane.id == window)
             .expect("平台只拿报过、还没收的窗口来调");
-        self.common.shared.scale = pane.scale;
+        self.common.shared.scale = pane.scale * self.common.zoom;
         self.common.shared.window = pane.window_color;
         (&mut self.common, pane)
     }
@@ -231,6 +236,14 @@ impl<A: App> Runtime<A> {
         let labels = self.common.app.labels();
         if *self.common.shared.labels != labels {
             self.common.shared.labels = Rc::new(labels);
+        }
+        let zoom = self.common.app.zoom();
+        if zoom != self.common.zoom {
+            self.common.zoom = zoom;
+            for pane in &mut self.panes {
+                pane.tree.invalidate_layout();
+                pane.full_repaint = true;
+            }
         }
         let theme = self.common.app.theme();
         if theme != self.theme_target {
@@ -318,8 +331,23 @@ impl<A: App> Runtime<A> {
 }
 
 impl<A: App> Application for Runtime<A> {
+    /// 应用报的窗口；大小是放大前的逻辑像素，交给平台时乘上放大。
     fn windows(&mut self) -> Vec<Window> {
+        let zoom = self.common.zoom;
+        let zoomed = |(width, height): (u32, u32)| {
+            (
+                (width as f32 * zoom).round() as u32,
+                (height as f32 * zoom).round() as u32,
+            )
+        };
         self.sync_panes()
+            .into_iter()
+            .map(|mut window| {
+                window.size = zoomed(window.size);
+                window.min_size = zoomed(window.min_size);
+                window
+            })
+            .collect()
     }
 
     fn set_waker(&mut self, waker: tondo::Waker) {
@@ -369,8 +397,17 @@ impl<A: App> Application for Runtime<A> {
     }
 
     fn configure(&mut self, window: WindowId, size: Size, scale: f64) {
-        let (_, pane) = self.enter(window);
+        let (common, pane) = self.enter(window);
+        let changed = (size, scale as f32) != (pane.size, pane.scale);
         pane.configure(size, scale as f32);
+        if changed && scale > 0.0 {
+            let unit = scale as f32 * common.zoom;
+            let logical = |physical: u32| (physical as f32 / unit).round() as u32;
+            common
+                .app
+                .resized(window, (logical(size.width), logical(size.height)));
+            common.view_stale = true;
+        }
     }
 
     fn input(&mut self, window: WindowId, event: InputEvent, requests: &mut WindowRequests) {
@@ -418,7 +455,7 @@ impl<A: App> Application for Runtime<A> {
     }
 
     fn popups(&self, window: WindowId) -> Vec<tondo::Popup> {
-        self.pane(window).popup_list()
+        self.pane(window).popup_list(self.common.zoom)
     }
 
     fn paint_popup(
@@ -463,7 +500,7 @@ impl<A: App> Application for Runtime<A> {
     fn frame_style(&self) -> FrameStyle {
         let theme = &self.common.shared.theme;
         FrameStyle {
-            radius: theme.radius.window,
+            radius: theme.radius.window * self.common.zoom,
             border: theme.palette.frame_border,
             shadow: theme.palette.frame_shadow,
         }
@@ -525,6 +562,10 @@ mod text_tests;
 #[cfg(test)]
 #[path = "menu_tests.rs"]
 mod menu_tests;
+
+#[cfg(test)]
+#[path = "options_tests.rs"]
+mod options_tests;
 
 #[cfg(test)]
 #[path = "select_tests.rs"]
@@ -593,3 +634,7 @@ mod settings_tests;
 #[cfg(test)]
 #[path = "edit_menu_tests.rs"]
 mod edit_menu_tests;
+
+#[cfg(test)]
+#[path = "reorder_tests.rs"]
+mod reorder_tests;

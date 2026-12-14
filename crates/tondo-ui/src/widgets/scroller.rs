@@ -3,8 +3,11 @@
 
 use std::time::Instant;
 
-use tondo::{Axis, Inertia, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams};
+use tondo::{
+    Axis, Color, Inertia, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams,
+};
 
+use crate::theme::Palette;
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
@@ -144,7 +147,7 @@ impl Scroller {
         thumb: crate::tree::NodeId,
         gutter: Rect,
     ) {
-        self.gutter = gutter;
+        self.set_gutter(gutter);
         let rect = self.thumb().unwrap_or_default();
         cx.update_child(
             thumb,
@@ -158,6 +161,18 @@ impl Scroller {
             Constraints::tight(rect.width as f32, rect.height as f32),
         );
         cx.place(thumb, rect.x as f32, rect.y as f32);
+    }
+
+    /// 滚动条放在 `gutter` 这一条里（物理像素，相对控件左上角）。自己画滑块的（菜单的行是自己画的，没有子控件）
+    /// 排版时直接调它，画的时候用 [`Self::drawn_thumb`]。
+    pub(crate) fn set_gutter(&mut self, gutter: Rect) {
+        self.gutter = gutter;
+    }
+
+    /// 自己画滑块的：滑块在哪（物理像素，相对控件左上角）、什么颜色；内容放得下就没有。
+    pub(crate) fn drawn_thumb(&self, palette: &Palette) -> Option<(Rect, Color)> {
+        self.thumb()
+            .map(|rect| (rect, thumb_color(palette, self.placed.1)))
     }
 
     /// 刚生成的滑块描述，样子和现在的一样（重新生成描述时用）。
@@ -365,12 +380,14 @@ impl<S: 'static> Widget<S> for Thumb {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let palette = &cx.theme.palette;
-        let color = palette
-            .outline
-            .mix(palette.muted, f32::from(self.hover) / 255.0);
+        let color = thumb_color(&cx.theme.palette, self.hover);
         painter.fill_rounded_rect(cx.bounds, cx.bounds.width as f32 / 2.0, color);
     }
 }
 
 crate::into_element!(Thumb);
+
+/// 滑块的颜色：指针移到滚动条上时（`hover` 到 255）深一点。
+fn thumb_color(palette: &Palette, hover: u8) -> Color {
+    palette.outline.mix(palette.muted, f32::from(hover) / 255.0)
+}

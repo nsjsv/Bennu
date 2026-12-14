@@ -73,6 +73,10 @@ impl<A: App> Pane<A> {
                     }
                 }
             }
+            // 菜单开着时在窗口上滚也不动后面的内容：菜单停在原地，后面滚走了就和它对不上了。和按一下一样，
+            // 菜单上的滚轮归菜单（菜单的面另算）。
+            InputEvent::Scroll { .. }
+                if self.pointer_surface == Surface::Window && self.tree.open_menu().is_some() => {}
             InputEvent::Scroll { x, y, axis, delta } => {
                 // 只有竖着滚的滚轮的鼠标，按着 Shift 转是横着滚。触控板本来就能横着滑，不换。
                 let axis = match (axis, delta) {
@@ -172,9 +176,10 @@ impl<A: App> Pane<A> {
             InputEvent::PopupPlaced { id, x, y } => {
                 self.tree.set_popup_origin(NodeId::from_bits(id), (x, y));
             }
+            // 合成器说的是屏幕的缩放，乘上应用的放大才是排、画用的。
             InputEvent::PopupScaled { id, scale } => {
                 self.tree
-                    .set_popup_scale(NodeId::from_bits(id), scale as f32);
+                    .set_popup_scale(NodeId::from_bits(id), scale as f32 * common.zoom);
             }
         }
     }

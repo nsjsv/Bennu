@@ -17,23 +17,27 @@ mod widget;
 mod widgets {
     pub mod button;
     pub mod choice;
+    pub mod context_menu;
     pub mod dialog;
     mod edit_menu;
     pub mod icon;
     pub mod item;
     mod jelly;
+    pub mod key_capture;
     pub mod layout;
     pub mod lazy;
     pub mod list;
     pub mod menu;
+    pub mod menu_item;
     pub mod morph;
     pub mod nav;
     pub mod picture;
     pub mod pointer;
     mod press;
+    pub mod reorder;
     pub mod ring;
     pub mod scroll;
-    mod scroller;
+    pub(crate) mod scroller;
     pub mod segmented;
     pub mod select;
     pub mod slider;
@@ -66,23 +70,29 @@ pub use widget::{
 };
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice};
+pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
+pub use widgets::key_capture::{key_capture, KeyCapture};
 pub use widgets::layout::{
-    column, container, layers, masonry, row, space, wrap, Container, Flow, Masonry, Space, Stack,
+    column, container, layers, masonry, row, rule, space, wrap, Container, Flow, Masonry, Rule,
+    Space, Stack,
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
-pub use widgets::menu::{context_menu, menu_item, separator, ContextMenu, MenuItem};
+pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, Nav};
 pub use widgets::picture::{image, svg, Fit, Picture};
 
 pub use tondo::{Image, Svg};
 pub use widgets::pointer::{with_pointer, WithPointer};
+pub use widgets::reorder::{reorder, Reorder, ReorderElement};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};
+/// 滚动区右边留给滚动条的那一条多宽（逻辑像素）：里面的东西要和外面的左右对称时扣掉它。
+pub const SCROLL_GUTTER: f32 = widgets::scroller::GUTTER;
 pub use widgets::segmented::{segmented, Segmented};
 pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
@@ -112,6 +122,12 @@ pub trait App: Sized + 'static {
 
     fn theme(&self) -> Theme {
         Theme::default()
+    }
+
+    /// 界面整体放大几倍（应用自己的「界面字号」设置）：字、图标、间距一起放大，窗口的大小（[`Window`] 里写的是
+    /// 不放大时的）也跟着放大。变了所有窗口重排、整面重画。默认 1。
+    fn zoom(&self) -> f32 {
+        1.0
     }
 
     /// 用什么画（设置里的「显卡加速」）：变了框架给所有窗口换上新的画布、整面重画。默认 CPU。
@@ -178,6 +194,11 @@ pub trait App: Sized + 'static {
     /// 系统设置读到了、变了。少动画、字体缩放、双击间隔框架自己照办；深浅、强调色、高对比由应用照它换配色
     /// （[`App::theme`]），框架接着重新描述。没有设置门户时不调。
     fn system_settings(&mut self, _settings: SystemSettings) {}
+
+    /// 窗口 `window` 的大小变了（放大前的逻辑像素，和 [`Window`] 里写的同一种单位）：窗口管理器给的、用户拖的。
+    /// 要记住窗口大小的存下来；是不是用户拖的看 [`App::window_state`]（平铺、最大化时是布局定的），它在大小
+    /// 之前到。框架接着重新描述。
+    fn resized(&mut self, _window: WindowId, _size: (u32, u32)) {}
 
     /// 窗口管理器改了窗口 `window` 的状态（最大化、全屏、是不是现在用着的、能做什么）。自己画标题栏的
     /// 存下来，照它换「最大化 / 还原」、不显示做不了的按钮、没在用时画淡一点；框架接着重新描述。

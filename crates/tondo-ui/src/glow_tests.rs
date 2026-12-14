@@ -168,53 +168,6 @@ fn shift_stretches_the_same_block_and_scrolling_moves_the_hover() {
     assert_eq!(harness.runtime.app().selection.len(), 4);
 }
 
-/// 侧栏：六项。
-struct Side {
-    place: usize,
-}
-
-impl App for Side {
-    fn view(&self, _window: WindowId) -> Element<Self> {
-        let entries = (0..6).map(|index| (format!("第 {index} 项"), crate::Icon::Home, index));
-        crate::nav(self.place)
-            .section("位置", entries)
-            .on_select(|app: &mut Side, place| app.place = place)
-            .into()
-    }
-}
-
-#[test]
-fn the_sidebar_hover_slides_between_items_too() {
-    let mut harness = Harness::new(Side { place: 0 }, 260, 340);
-    harness.settle();
-    let hover = |harness: &Harness<Side>| {
-        harness
-            .runtime
-            .bounds_of::<crate::widgets::nav::NavHover>(MAIN_WINDOW)[0]
-    };
-    // 第一项的上边：顶上空 4、小标题 30；每项 40 高、隔 2。
-    let item = |index: usize| 34.0 + 42.0 * index as f64;
-    harness.send(InputEvent::PointerMoved {
-        x: 100.0,
-        y: item(1) + 20.0,
-    });
-    harness.frame();
-    assert_eq!(hover(&harness).y, item(1) as i32, "从外面进来就地出现");
-    harness.settle();
-    harness.send(InputEvent::PointerMoved {
-        x: 100.0,
-        y: item(5) + 20.0,
-    });
-    harness.frames(3);
-    let sliding = hover(&harness).y;
-    assert!(
-        sliding > item(1) as i32 && sliding < item(5) as i32,
-        "滑到半路：{sliding}"
-    );
-    harness.settle();
-    assert_eq!(hover(&harness).y, item(5) as i32);
-}
-
 /// 窗口里 `y` 处那一行点一下（滚过以后行号对不上 [`middle`]）。
 fn click_at(harness: &mut Harness<Rows>, y: f64, ctrl: bool) {
     harness.send(InputEvent::Modifiers(Modifiers {

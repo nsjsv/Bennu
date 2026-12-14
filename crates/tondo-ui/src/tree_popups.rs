@@ -4,6 +4,8 @@
 use tondo::Rect;
 
 use super::{NodeId, PopupPlacement, Surface, Tree};
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::widget::Layer;
 
 impl<S: 'static> Tree<S> {
@@ -12,9 +14,38 @@ impl<S: 'static> Tree<S> {
     }
 
     pub fn set_popup_origin(&mut self, float: NodeId, origin: (i32, i32)) {
-        if self.stored(float) {
+        if self.stored(float) && self.node(float).popup_origin != Some(origin) {
             self.node_mut(float).popup_origin = Some(origin);
+            // 菜单知道了自己摆在哪：重排一次，它的高光才能从开它的控件那里分出来（见 [`Self::opener_spot`]）。
+            if self.contains(float) {
+                self.mark_layout(float);
+            }
         }
+    }
+
+    /// 合成器已经摆好了弹出面 `float`。
+    pub(crate) fn popup_placed(&self, float: NodeId) -> bool {
+        self.node(float).popup_origin.is_some()
+    }
+
+    /// 开弹出面 `float` 的控件被悬停底包着的样子，换到弹出面自己的坐标里（菜单的高光从它分出来、回到它那里）。
+    /// 还没摆好、开它的控件不要悬停底、两块面的缩放不一样（在两块屏上）时没有。
+    pub(crate) fn opener_spot(&self, float: NodeId, theme: &Theme) -> Option<Spot> {
+        let owner = self.parent(float)?;
+        let (x, y) = self.node(float).popup_origin?;
+        let scale = self.surface_scale(self.surface(owner));
+        if scale != self.surface_scale(Surface::Popup(float)) {
+            return None;
+        }
+        let spot = self
+            .widget(owner)
+            .hover_spot(self.bounds(owner), scale, theme)?;
+        // 合成器说的位置是菜单本身那一块（四周画影子的那一圈不算）的左上角。
+        let body = self.bounds(float);
+        Some(Spot {
+            rect: spot.rect.translate(body.x - x, body.y - y),
+            ..spot
+        })
     }
 
     /// 节点开着的弹出菜单，合成器摆好以后在节点所在的面上占的那块（按节点所在的面的缩放）。

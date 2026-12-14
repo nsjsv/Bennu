@@ -7,6 +7,8 @@ use tondo::{FontWeight, Painter, PointerButton, Rect, TextLine};
 
 use super::jelly::JellySpan;
 use super::press::Pressable;
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     access_rect, newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed,
@@ -240,6 +242,12 @@ impl<S: 'static> Widget<S> for Segmented<S> {
 
     fn reach(&self) -> f32 {
         SHADOW_REACH
+    }
+
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.action
+            .as_ref()
+            .map(|_| Spot::wrapping(bounds, theme.radius.control * scale, scale))
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

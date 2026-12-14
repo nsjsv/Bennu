@@ -295,6 +295,14 @@ impl Painter<'_> {
         self.stroke_shape(outer, inner, color, masks);
     }
 
+    /// 边落在小数像素上的圆角矩形往里 `width` 宽的一圈（会动的、包着控件的那一圈）：`edges` 是左、上、右、下。
+    pub fn stroke_rounded_edges(&mut self, edges: [f32; 4], radius: f32, width: f32, color: Color) {
+        let [left, top, right, bottom] = edges;
+        let outer = RoundedShape::from_edges(left, top, right, bottom, radius);
+        let inner = outer.inset(width, (radius - width).max(0.0));
+        self.stroke_shape(outer, inner, color, None);
+    }
+
     /// 绕中心缩放 `scale` 倍的圆角矩形的一圈边（按下的勾选框），边宽不变。边缘落在小数像素上，
     /// 缩放是连续的。
     pub fn stroke_rounded_rect_scaled(

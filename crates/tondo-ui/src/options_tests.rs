@@ -127,3 +127,64 @@ fn choosing_with_keys_past_the_last_shown_option_scrolls_it_into_view() {
     harness.settle();
     assert_eq!(pick(&mut harness, &menu, height - PADDING - ROW / 2.0), 59);
 }
+
+/// 菜单里的高光从开它的下拉框那里分出来：下拉框开着菜单时一直被窗口的悬停底包着；打开时高光从它那里进到
+/// 菜单、落在选着的那一项上；指到别的选项滑过去；离开选项回到下拉框那里。
+#[test]
+fn the_menu_highlight_splits_off_the_ringed_dropdown() {
+    let mut harness = form();
+    let field = harness.runtime.bounds_of::<Select<Form>>(MAIN_WINDOW)[0];
+    let ring = field.inset(-7);
+    let (x, y) = (
+        f64::from(field.x + field.width / 2),
+        f64::from(field.y + field.height / 2),
+    );
+    harness.point_at(None, x, y);
+    harness.settle();
+    assert_eq!(harness.runtime.glow_rects(MAIN_WINDOW)[1], Some(ring));
+    harness.click(x, y);
+    // 菜单摆好以后高光才从下拉框那里出来，一路往下落到选着的那一项：中间那几行（这一列的中间）被它扫过。
+    let mut entered = false;
+    for _ in 0..60 {
+        harness.frame();
+        let popups = harness.runtime.popups(MAIN_WINDOW);
+        let Some(menu) = popups.first() else {
+            continue;
+        };
+        let middle = menu.body.x + menu.body.width / 2;
+        let side = menu.body.right() - 30;
+        let center = f64::from(menu.body.y) + f64::from(menu.body.height) / 2.0;
+        entered |= (2..=4).any(|above| {
+            let y = (center - f64::from(above) * ROW) as i32;
+            harness.popup_pixel(menu.id, middle, y) != harness.popup_pixel(menu.id, side, y)
+        });
+    }
+    assert!(entered, "从上面下拉框那里进来");
+    harness.settle();
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
+    let middle = menu.body.x + menu.body.width / 2;
+    let row = |offset: f64| {
+        (f64::from(menu.body.y) + f64::from(menu.body.height) / 2.0 + offset * ROW) as i32
+    };
+    let plain = harness.popup_pixel(menu.id, middle, row(-3.0));
+    let lit = |harness: &Harness<Form>, offset: f64| {
+        harness.popup_pixel(menu.id, middle, row(offset)) != plain
+    };
+    assert!(lit(&harness, 0.0), "落在选着的那一项上");
+    // 指进菜单：下拉框还包着，高光滑到指着的那一项，选着的那一项不再亮。
+    harness.point_at(Some(menu.id), f64::from(middle), f64::from(row(3.0)));
+    let mut swept = false;
+    for _ in 0..30 {
+        harness.frame();
+        swept |= lit(&harness, 1.0) || lit(&harness, 2.0);
+    }
+    harness.settle();
+    assert!(swept, "滑过中间那两行");
+    assert!(lit(&harness, 3.0) && !lit(&harness, 0.0));
+    assert_eq!(harness.runtime.glow_rects(MAIN_WINDOW)[1], Some(ring));
+    // 指针移出选项：高光回到下拉框那里，菜单里不亮了，下拉框还包着。
+    harness.point_at(None, 390.0, 590.0);
+    harness.settle();
+    assert!(!lit(&harness, 3.0) && !lit(&harness, 0.0));
+    assert_eq!(harness.runtime.glow_rects(MAIN_WINDOW)[1], Some(ring));
+}

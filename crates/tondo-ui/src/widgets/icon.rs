@@ -6,7 +6,8 @@ use std::rc::Rc;
 use tondo::{accesskit, Color, Painter, PointerButton, Rect, Svg};
 
 use super::press::{Pressable, PRESS_REACH};
-use crate::theme::Tone;
+use crate::glow::Spot;
+use crate::theme::{Theme, Tone};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
@@ -359,7 +360,7 @@ impl<S> Press<S> {
     }
 }
 
-/// 只有图标的方形按钮：平时没有底，悬停、按下时浮出一层淡底。
+/// 只有图标的方形按钮：平时没有底，悬停时垫上悬停底（窗口那一块，浮层里自己画），按下时浮出一层淡底。
 pub struct IconButton<S: 'static> {
     icon: Icon,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
@@ -417,15 +418,22 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
     }
 
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.on_press
+            .as_ref()
+            .map(|_| Spot::filling(bounds, theme.radius.control, scale))
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
         let hover = self.pressable.hover_amount();
+        // 窗口那一块悬停底垫着时不再自己画悬停的底，按下的那一层照画。
+        let hover_layer = if cx.glow_covers_hover() { 0.0 } else { hover };
+        let press = self.pressable.press_amount();
         let radius = cx.px(cx.theme.radius.control);
         let layer = match self.destructive {
-            true => palette
-                .danger_soft
-                .with_alpha(hover.max(self.pressable.press_amount())),
-            false => palette.state_layer(0.08 * hover + 0.08 * self.pressable.press_amount()),
+            true => palette.danger_soft.with_alpha(hover_layer.max(press)),
+            false => palette.state_layer(0.08 * hover_layer + 0.08 * press),
         };
         if layer.a > 0.0 {
             let scale = self.pressable.scale(bounds, cx.scale);

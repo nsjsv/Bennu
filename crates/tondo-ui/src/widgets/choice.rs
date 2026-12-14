@@ -8,6 +8,8 @@ use tondo::{accesskit, FontWeight, Painter, PointerButton, Rect, Spring, SpringP
 use super::jelly::{squeezed, JellySpan, BOUNCE};
 use super::press::{quantize, Pressable, GLIDE, PRESS_REACH};
 use super::thumb;
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
@@ -15,6 +17,8 @@ use crate::widget::{
 
 /// 光晕、焦点圈画出范围多远（逻辑像素）。
 const HALO_REACH: f32 = 10.0;
+/// 勾选框、单选悬停时围着框的那个圆多大（半径，逻辑像素）。
+const HALO: f32 = 17.0;
 /// 打勾时勾选框的底块从多小长出来：从 1 减去这么多开始，冲过头约这么多的一成。
 const CHECK_POP: f32 = 0.4;
 
@@ -134,6 +138,28 @@ impl<S: 'static> Choice<S> {
         self.painted_motion as f32 / 4096.0
     }
 
+    /// 勾选框、单选那个框（圈）的中心：悬停底是围着它的一个圆。
+    fn mark_center(&self, bounds: Rect, scale: f32) -> (f32, f32) {
+        let size = (20.0 * scale).round();
+        let top = match self.kind {
+            Kind::Checkbox => (bounds.y + (bounds.height - size as i32) / 2) as f32,
+            _ => bounds.y as f32 + (bounds.height as f32 - size) / 2.0,
+        };
+        (bounds.x as f32 + size / 2.0, top + size / 2.0)
+    }
+
+    /// 勾选框、单选悬停时围着框的淡底；窗口那一块悬停底垫着时不画。
+    fn paint_halo(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
+        let hover = self.pressable.hover_amount();
+        if hover > 0.0 && !cx.glow_covers_hover() {
+            painter.fill_circle(
+                self.mark_center(cx.bounds, cx.scale),
+                cx.px(HALO).round(),
+                cx.theme.palette.state_layer(0.07 * hover),
+            );
+        }
+    }
+
     fn label_y(&self, bounds: Rect, line: &TextLine) -> i32 {
         bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32
     }
@@ -149,19 +175,24 @@ impl<S: 'static> Choice<S> {
                 palette.text,
             );
         }
-        let (width, height) = (cx.px(44.0).round() as i32, cx.px(24.0).round() as i32);
-        let track = Rect::new(
-            bounds.right() - width,
-            bounds.y + (bounds.height - height) / 2,
-            width,
-            height,
-        );
+        let track = switch_track(bounds, cx.scale);
+        let height = track.height;
+        let width = track.width;
         let on = self.t().clamp(0.0, 1.0);
         painter.fill_rounded_rect(
             track,
             height as f32 / 2.0,
             palette.high.mix(palette.accent, on),
         );
+        // 浮层里没有窗口的悬停底包着：悬停时轨道自己亮一点。
+        let hover = self.pressable.hover_amount();
+        if hover > 0.0 && !cx.glow_covers_hover() {
+            painter.fill_rounded_rect(
+                track,
+                height as f32 / 2.0,
+                palette.state_layer(0.06 * hover),
+            );
+        }
         let knob = cx.px(18.0).round() / 2.0;
         let inset = (height as f32 - 2.0 * knob) / 2.0;
         let travel = width as f32 - 2.0 * (knob + inset);
@@ -182,15 +213,6 @@ impl<S: 'static> Choice<S> {
                 middle + half + grow,
             ]
         };
-        let hover = self.pressable.hover_amount();
-        if hover > 0.0 {
-            let halo = cx.px(7.0).round();
-            painter.fill_rounded_edges(
-                capsule(halo),
-                half + halo,
-                palette.state_layer(0.07 * hover),
-            );
-        }
         let grow = self.pressable.press_amount() * cx.px(1.5).round();
         // 开关的钮开着关着都是近白的一颗：关着时落在灰底上，开着时落在强调色上。
         let thumb = capsule(grow);
@@ -207,14 +229,7 @@ impl<S: 'static> Choice<S> {
             edge.x as f32 + size as f32 / 2.0,
             edge.y as f32 + size as f32 / 2.0,
         );
-        let hover = self.pressable.hover_amount();
-        if hover > 0.0 {
-            painter.fill_circle(
-                center,
-                cx.px(17.0).round(),
-                palette.state_layer(0.07 * hover),
-            );
-        }
+        self.paint_halo(painter, cx);
         let on = self.t().clamp(0.0, 1.0);
         let radius = cx.px(cx.theme.radius.checkbox);
         // 按下整个方框缩小、松手弹开；打勾时底块从小弹出来，跟着 `t` 冲过一点再落回。
@@ -265,14 +280,7 @@ impl<S: 'static> Choice<S> {
             bounds.x as f32 + size / 2.0,
             bounds.y as f32 + bounds.height as f32 / 2.0,
         );
-        let hover = self.pressable.hover_amount();
-        if hover > 0.0 {
-            painter.fill_circle(
-                center,
-                cx.px(17.0).round(),
-                palette.state_layer(0.07 * hover),
-            );
-        }
+        self.paint_halo(painter, cx);
         let on = self.t().clamp(0.0, 1.0);
         let width = cx.px(1.8).round();
         // 按下整个圈缩小、松手弹开；圆点跟着 `t` 长出来，冲大一点再落回。
@@ -317,7 +325,11 @@ impl<S: 'static> Choice<S> {
             .high
             .mix(palette.accent_soft, self.t().clamp(0.0, 1.0));
         painter.fill_rounded_rect_scaled(bounds, radius, scale, fill);
-        let layer = 0.06 * self.pressable.hover_amount() + 0.06 * self.pressable.press_amount();
+        let hover = match cx.glow_covers_hover() {
+            true => 0.0,
+            false => self.pressable.hover_amount(),
+        };
+        let layer = 0.06 * hover + 0.06 * self.pressable.press_amount();
         if layer > 0.0 {
             painter.fill_rounded_rect_scaled(bounds, radius, scale, palette.state_layer(layer));
         }
@@ -405,6 +417,34 @@ impl<S: 'static> Widget<S> for Choice<S> {
         };
         let content = Extent::new(label + cx.px(extra), cx.px(height));
         constraints.fit(self.frame, content, cx.scale())
+    }
+
+    /// 开关、标签被窗口的悬停底包着；勾选框、单选是围着框的一个圆。
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.action.as_ref()?;
+        match self.kind {
+            Kind::Switch => {
+                let track = switch_track(bounds, scale);
+                return Some(Spot::wrapping(track, track.height as f32 / 2.0, scale));
+            }
+            Kind::Chip { .. } => {
+                return Some(Spot::wrapping(bounds, theme.radius.inner * scale, scale));
+            }
+            Kind::Checkbox | Kind::Radio => {}
+        }
+        let (x, y) = self.mark_center(bounds, scale);
+        let radius = (HALO * scale).round();
+        let edge = |value: f32| value.round() as i32;
+        Some(Spot {
+            rect: Rect::from_edges(
+                edge(x - radius),
+                edge(y - radius),
+                edge(x + radius),
+                edge(y + radius),
+            ),
+            radius,
+            ring: None,
+        })
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -499,6 +539,17 @@ impl<S: 'static> Widget<S> for Choice<S> {
 }
 
 crate::into_element!(generic Choice);
+
+/// 开关的轨道：贴着右边、竖着居中。
+fn switch_track(bounds: Rect, scale: f32) -> Rect {
+    let (width, height) = ((44.0 * scale).round() as i32, (24.0 * scale).round() as i32);
+    Rect::new(
+        bounds.right() - width,
+        bounds.y + (bounds.height - height) / 2,
+        width,
+        height,
+    )
+}
 
 /// 折线从头起长度占比 `progress` 的那一段。
 fn partial_polyline(points: &[(f32, f32)], progress: f32) -> Vec<(f32, f32)> {

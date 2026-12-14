@@ -2,9 +2,11 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, FontWeight, Painter, PointerButton, TextLine};
+use tondo::{accesskit, Color, FontWeight, Painter, PointerButton, Rect, TextLine};
 
 use super::press::{Pressable, PRESS_REACH};
+use crate::glow::Spot;
+use crate::theme::Theme;
 
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -121,6 +123,15 @@ impl<S: 'static> Widget<S> for Button<S> {
         constraints.fit(self.frame, content, scale)
     }
 
+    /// 没底色的按钮悬停时垫满窗口的悬停底，有底色的被它包着。
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.on_press.as_ref()?;
+        Some(match self.style {
+            ButtonStyle::Plain => Spot::filling(bounds, theme.radius.control, scale),
+            _ => Spot::wrapping(bounds, theme.radius.control * scale, scale),
+        })
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let palette = &cx.theme.palette;
         let enabled = self.on_press.is_some();
@@ -140,7 +151,11 @@ impl<S: 'static> Widget<S> for Button<S> {
         let scale = self.pressable.scale(rect, cx.scale);
         let scale = (scale, scale);
         painter.fill_rounded_rect_scaled(rect, radius, scale, fill);
-        let amount = 0.10 * self.pressable.hover_amount() + 0.10 * self.pressable.press_amount();
+        let hover = match cx.glow_covers_hover() {
+            true => 0.0,
+            false => self.pressable.hover_amount(),
+        };
+        let amount = 0.10 * hover + 0.10 * self.pressable.press_amount();
         if amount > 0.0 && layer.a > 0.0 {
             painter.fill_rounded_rect_scaled(rect, radius, scale, layer.with_alpha(amount));
         }

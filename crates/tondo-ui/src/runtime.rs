@@ -105,6 +105,10 @@ struct Pane<A: App> {
     last_tick: Option<Instant>,
     /// 上次给读屏软件树以后，读屏软件看得见的可能变了（重新描述、排版、换焦点）。
     access_stale: bool,
+    /// 窗口里唯一的那一块悬停底，它的家（侧栏选中的那一项），上一帧画成的样子。
+    glow: crate::glow::Glow<NodeId>,
+    glow_home: Option<NodeId>,
+    painted_glow: Option<crate::glow::Look>,
     /// 上一帧真正重画了的区域，测试拿它确认滚动时挪了像素、没整块重画。
     #[cfg(test)]
     repainted: Damage,
@@ -128,6 +132,7 @@ impl<A: App> Runtime<A> {
                     labels,
                     window: theme.palette.window,
                     pictures: Default::default(),
+                    underglow: crate::widget::Underglow::Absent,
                 },
                 view_stale: true,
                 modifiers: Modifiers::default(),
@@ -521,6 +526,8 @@ fn window_color(backdrop: Backdrop, theme: &Theme) -> Color {
 mod focus;
 #[path = "runtime_frames.rs"]
 mod frames;
+#[path = "runtime_glow.rs"]
+mod glow;
 #[path = "runtime_input.rs"]
 mod input;
 #[path = "runtime_pane.rs"]
@@ -598,6 +605,10 @@ mod group_tests;
 #[cfg(test)]
 #[path = "glow_tests.rs"]
 mod glow_tests;
+
+#[cfg(test)]
+#[path = "underglow_tests.rs"]
+mod underglow_tests;
 
 #[cfg(test)]
 #[path = "handle_tests.rs"]

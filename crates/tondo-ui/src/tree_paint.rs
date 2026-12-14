@@ -3,7 +3,7 @@
 use tondo::{Canvas, Color, DragImage, FontWeight, Painter, Rect};
 
 use super::{NodeId, Surface, Tree};
-use crate::widget::{Overflow, PaintCx, Shared};
+use crate::widget::{Overflow, PaintCx, Shared, Underglow};
 
 /// 拖着走的图最宽多少（逻辑像素）：一整行太宽，只取左边一段（图标和名字在那里）。
 const DRAG_WIDTH: f32 = 320.0;
@@ -70,19 +70,25 @@ impl<S: 'static> Tree<S> {
     pub fn paint_everything(&self, painter: &mut Painter, shared: &mut Shared) {
         let clip = painter.clip();
         painter.clear(clip, shared.window);
+        // 窗口底也是一层底：悬停底飞过没有自己底色的地方（侧栏）时画在这上面。
+        if let Underglow::Window(Some(look)) = shared.underglow {
+            look.paint(painter, self.window, &shared.theme, 1.0);
+        }
         if let Some(root) = self.root {
             self.paint_node(root, painter, shared);
         }
         self.paint_floats(painter, shared);
     }
 
-    /// 窗口上的浮层（提示、通知）：菜单在自己的面上画。
+    /// 窗口上的浮层（提示、通知）：菜单在自己的面上画。浮在悬停底上面，里面的控件自己画悬停底。
     fn paint_floats(&self, painter: &mut Painter, shared: &mut Shared) {
-        for float in &self.floating {
-            if self.contains(*float) && self.surface(*float) == Surface::Window {
-                self.paint_node(*float, painter, shared);
+        shared.without_glow(|shared| {
+            for float in &self.floating {
+                if self.contains(*float) && self.surface(*float) == Surface::Window {
+                    self.paint_node(*float, painter, shared);
+                }
             }
-        }
+        });
     }
 
     /// 画弹出面 `float` 上画笔裁剪范围这一块：清成透明（影子那一圈透出底下），再按它自己的缩放画
@@ -93,7 +99,7 @@ impl<S: 'static> Tree<S> {
         if self.stored(float) {
             let window_scale = shared.scale;
             shared.scale = self.surface_scale(Surface::Popup(float));
-            self.paint_node(float, painter, shared);
+            shared.without_glow(|shared| self.paint_node(float, painter, shared));
             shared.scale = window_scale;
         }
     }
@@ -117,7 +123,7 @@ impl<S: 'static> Tree<S> {
         }
         // 节点按窗口坐标画：画在一张窗口大的画布上（只有卡片那几行真用到内存），再裁下来。
         let mut scratch = Canvas::new(self.window.width as u32, self.window.height as u32);
-        self.paint_node(id, &mut scratch.painter(card), shared);
+        shared.without_glow(|shared| self.paint_node(id, &mut scratch.painter(card), shared));
         let content = scratch.image(card);
         let margin = ((3.0 * DRAG_SHADOW_SIGMA + DRAG_SHADOW_OFFSET) * scale).ceil() as i32;
         let mut canvas = Canvas::new(
@@ -170,6 +176,42 @@ impl<S: 'static> Tree<S> {
             margin + ((pointer.1 - f64::from(card.y)) as i32).clamp(0, card.height),
         );
         Some(DragImage { canvas, grip })
+    }
+
+    /// 窗口多大（物理像素）。
+    pub(crate) fn window_rect(&self) -> Rect {
+        self.window
+    }
+
+    /// 节点露出来的那块（祖先裁剪、滚动区的范围）：窗口的悬停底到了它底下只画在这里面。
+    pub(crate) fn clip(&self, id: NodeId) -> Rect {
+        self.node(id).clip
+    }
+
+    /// 在浮层（提示、对话框、菜单）里：悬停底不归窗口那一块管。
+    pub(crate) fn in_float(&self, id: NodeId) -> bool {
+        let mut current = Some(id);
+        while let Some(at) = current {
+            if self.layer(at).is_some() {
+                return true;
+            }
+            current = self.parent(at);
+        }
+        false
+    }
+
+    /// `surface` 面上这一块下一帧要重画（窗口的悬停底走过的地方）。
+    pub(crate) fn repaint_area(&mut self, surface: Surface, area: Rect) {
+        if !area.is_empty() {
+            self.removed.push((surface, area));
+        }
+    }
+
+    /// 这一帧 `surface` 面上要挪的像素碰到 `area`：画在那里、不跟着内容走的（悬停底）要重画。
+    pub(crate) fn shifts_pixels_in(&self, surface: Surface, area: Rect) -> bool {
+        self.blits
+            .iter()
+            .any(|blit| blit.surface == surface && blit.area.intersects(area))
     }
 
     /// 从 `cover` 画起：它自己和子孙，再画每一层祖先里排在它后面的（盖在它上面的）。
@@ -241,6 +283,7 @@ impl<S: 'static> Tree<S> {
                 scale: shared.scale,
                 window: shared.window,
                 bounds: node.bounds,
+                underglow: shared.underglow,
             };
             widget.paint(&mut own, &mut cx);
         }

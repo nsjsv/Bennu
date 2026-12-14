@@ -133,6 +133,8 @@ fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
     // 再点开关关掉：圆钮滑回去，最后停住不再要帧。
     let (x, y) = center_of(&harness, 0);
     harness.click(x, y);
+    // 指针移开：悬停时轨道自己亮一点。
+    harness.send(InputEvent::PointerLeft);
     harness.settle();
     assert!(!harness.runtime.app().hidden);
     assert!(!harness.wants_frame());

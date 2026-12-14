@@ -15,6 +15,7 @@ use super::jelly::{pop_scale, JellyPop};
 use super::menu_item::{Action, MenuItem};
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
+use crate::glow::{Glow, Look, Parking, Spot};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     access_rect, newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, Layer,
@@ -38,6 +39,8 @@ const SHADOW_OFFSET: f32 = 4.0;
 const POP_ROOM: f32 = 16.0;
 /// 指针往开着的子菜单走、路过别的行时，在那一行上停这么久才换过去。
 const SWITCH_DELAY: Duration = Duration::from_millis(180);
+/// 菜单的高光里「开菜单的控件」的编号：不和哪一行撞上。
+const OPENER: usize = usize::MAX;
 /// 下拉框的选项列表最高多高（逻辑像素）：项多时不铺满窗口，多的在里面滚，露出半行看得出还有。
 const OPTIONS_TALLEST: f32 = 400.0;
 /// 滚轮一格滚三行。
@@ -67,7 +70,17 @@ pub(crate) struct MenuPanel<S: 'static> {
     /// 从锚点那个角弹出来的宽、高：从小一点弹到原大，冲过头晃一下再落回。
     pop: JellyPop,
     painted_pop: (i32, i32),
-    painted_active: Option<usize>,
+    /// 高亮：和窗口的悬停底是同一套（[`crate::glow`]，2026-12-14 用户：「高光应该和主体使用一个。倒是可以从
+    /// 圈选的当前项分裂出来」「我想的是从圈选的项分裂」）。开菜单的控件（下拉框、输入框）开着菜单时一直被窗口
+    /// 的悬停底包着，菜单里的高光从它那里分出来、回到它那里；开它的控件没有悬停底（右键菜单）时在原地淡入。
+    glow: Glow<usize>,
+    /// 开菜单的控件被包着的样子（菜单自己的坐标，在菜单外面）：高光停的地方，编号是 [`OPENER`]。
+    opener: Option<Spot>,
+    /// 合成器摆好了这块菜单：这之前不知道开它的控件在哪，高光先不出来。
+    placed: bool,
+    painted_glow: Option<Look>,
+    /// 行的圆角（物理像素，上次排版的）。
+    row_radius: f32,
     /// 行比能占的高度多时上下滚（滚轮、触控板、拖滑块、键盘选到看不见的行）。
     scroller: Scroller,
     /// 最高多高（逻辑像素）；窗口更矮时到窗口那么高。
@@ -125,7 +138,11 @@ fn panel<S: 'static>(
         painted_shown: 0,
         painted_pop: pop.look(),
         pop,
-        painted_active: active,
+        glow: Glow::new(),
+        opener: None,
+        placed: false,
+        painted_glow: None,
+        row_radius: 0.0,
         scroller: Scroller::new(tondo::Axis::Vertical),
         tallest,
         shift: 0,
@@ -278,8 +295,36 @@ impl<S: 'static> MenuPanel<S> {
     fn highlight(&mut self, index: Option<usize>, cx: &mut EventCx<'_, S>) {
         if self.active != index {
             self.active = index;
+            self.aim_glow(cx.scale());
             cx.invalidate(Change::PAINT | Change::ACCESS);
         }
+    }
+
+    /// 告诉高亮现在指着哪一行（指针下面的、键盘选到的）、开菜单的控件和各行在哪（菜单左上角起的物理像素，
+    /// 滚过的算上）。合成器摆好菜单以前不知道开它的控件在哪，先不动。
+    fn aim_glow(&mut self, scale: f32) {
+        if !self.placed {
+            return;
+        }
+        let (width, radius, visible) = (self.size.0, self.row_radius, self.viewport(scale));
+        let mut glow = std::mem::replace(&mut self.glow, Glow::new());
+        let place = |index: usize| {
+            if index == OPENER {
+                return self.opener.map(|spot| (spot, visible));
+            }
+            self.items.get(index)?.enabled().then(|| {
+                let spot = Spot {
+                    rect: self.row(index, width, scale),
+                    radius,
+                    ring: None,
+                };
+                (spot, visible)
+            })
+        };
+        let pointed = self.active.map(|index| (index, Parking::Elsewhere));
+        let opener = self.opener.map(|_| OPENER);
+        glow.aim(pointed, opener, &place, visible, scale);
+        self.glow = glow;
     }
 }
 
@@ -414,10 +459,16 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 let under = self
                     .row_under(local, scale)
                     .filter(|index| self.items[*index].enabled());
-                self.active = under;
-                self.painted_active = under;
+                if self.active != under {
+                    self.active = under;
+                    cx.animate();
+                }
             }
         }
+        self.row_radius = cx.px(cx.theme().radius.inner);
+        self.placed = cx.popup_placed();
+        self.opener = cx.opener_spot();
+        self.aim_glow(scale);
         // 子菜单换成现在开着的那一行的（开着、换了一行、收了）。
         let submenu = self.open.map(|index| self.submenu_of(index, self.keyboard));
         cx.set_float(submenu);
@@ -479,6 +530,13 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             painter.fill_rounded_rect(thumb, thumb.width as f32 / 2.0, color);
         }
         let painter = &mut painter.clipped(visible);
+        if let Some(look) = self.painted_glow {
+            // 高亮按菜单左上角排的：挪到面上，跟着弹出时的缩放。停在开菜单的控件那里的那一块在菜单外面，窗口自己画。
+            let (left, top) = (bounds.x as f32, bounds.y as f32);
+            look.without_park()
+                .placed(|x| left + x * pop_x, |y| top + y * pop_y)
+                .paint(painter, visible, cx.theme, alpha);
+        }
         for (index, (item, line)) in self.items.iter().zip(lines).enumerate() {
             let row = place(
                 self.row(index, bounds.width, cx.scale)
@@ -494,13 +552,6 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     palette.outline.with_alpha(0.5 * alpha),
                 );
                 continue;
-            }
-            if self.painted_active == Some(index) {
-                painter.fill_rounded_rect(
-                    row,
-                    cx.px(cx.theme.radius.inner),
-                    palette.state_layer(0.08 * alpha),
-                );
             }
             let ink = if item.enabled() {
                 palette.text
@@ -656,11 +707,12 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     fn animate(&mut self, seconds: f64) -> Animation {
         self.shown.step(seconds);
         self.pop.step(seconds);
+        self.glow.step(seconds);
         let shown = (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
-        let look = (shown, self.pop.look(), self.active);
-        let painted = (self.painted_shown, self.painted_pop, self.painted_active);
+        let look = (shown, self.pop.look(), self.glow.look());
+        let painted = (self.painted_shown, self.painted_pop, self.painted_glow);
         let mut change = Change::paint_if(&painted, &look);
-        (self.painted_shown, self.painted_pop, self.painted_active) = look;
+        (self.painted_shown, self.painted_pop, self.painted_glow) = look;
         // 行是自己画的：滚到新的位置要重排（记下挪了多少）、重画。
         let scrolled = self.scroller.animate(seconds);
         if scrolled.change.relayouts() {
@@ -668,7 +720,10 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         }
         Animation {
             change,
-            running: !self.shown.is_settled() || !self.pop.is_settled() || scrolled.running,
+            running: !self.shown.is_settled()
+                || !self.pop.is_settled()
+                || self.glow.is_running()
+                || scrolled.running,
             ..Animation::IDLE
         }
     }

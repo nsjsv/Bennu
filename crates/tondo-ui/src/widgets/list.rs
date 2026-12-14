@@ -645,6 +645,7 @@ impl<S: 'static> Widget<S> for List<S> {
             .background
             .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
         painter.clear(cx.bounds, color);
+        cx.paint_glow(painter);
     }
 
     fn overflow(&self) -> Overflow {

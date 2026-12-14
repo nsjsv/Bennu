@@ -101,7 +101,7 @@ pub struct Tree<S: 'static> {
     animating: Vec<NodeId>,
     /// 一直在动、现在看不见的（[`Animation::ambient`]）：排版后露出来了再接着推。
     out_of_sight: Vec<NodeId>,
-    /// 删掉的节点上次画的范围：那里要用底下的东西重画。
+    /// 删掉的节点上次画的范围、窗口的悬停底走过的地方：那里要用底下的东西重画。
     removed: Vec<(Surface, Rect)>,
     /// 这一帧排版定下的平移。
     blits: Vec<Blit>,

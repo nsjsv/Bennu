@@ -43,6 +43,9 @@ impl<A: App> Pane<A> {
             requests: WindowRequests::default(),
             last_tick: None,
             access_stale: true,
+            glow: crate::glow::Glow::new(),
+            glow_home: None,
+            painted_glow: None,
             #[cfg(test)]
             repainted: Damage::default(),
         }
@@ -66,6 +69,7 @@ impl<A: App> Pane<A> {
         let element = common.app.view(self.id);
         self.tree.reconcile_root(element, &common.app);
         self.access_stale = true;
+        self.find_glow_home();
         self.forget_removed();
         self.settle_focus(common, now);
         self.trap_focus(common, now);
@@ -261,7 +265,8 @@ impl<A: App> Pane<A> {
             self.timers.retain(|(timer, _)| *timer != id);
             self.timers.push((id, now + delay));
         }
-        self.last_tick = self.tree.is_animating().then_some(now);
+        self.glow.step(seconds);
+        self.last_tick = (self.tree.is_animating() || self.glow.is_running()).then_some(now);
     }
 
     /// 排版（要的话），再按变化区域画窗口。弹出面由平台另外逐个画。
@@ -286,6 +291,7 @@ impl<A: App> Pane<A> {
                 }
             }
         }
+        self.place_glow(common);
         // 还没交给平台画过的弹出面：攒着的变化没用，第一次总是整面画。
         let fresh: Vec<NodeId> = self
             .tree
@@ -339,6 +345,7 @@ impl<A: App> Pane<A> {
             || self.tree.needs_layout()
             || self.tree.has_damage()
             || self.tree.is_animating()
+            || self.glow.is_running()
     }
 
     pub(super) fn text_cursor(&self) -> Option<Rect> {

@@ -1,16 +1,18 @@
-//! 导航列表（侧栏）：分组的小标题和带图标的项，选中块在项之间滑过去，悬停的淡底跟着指针在项
-//! 之间滑。小标题、每一项、选中块、悬停块都是子控件：动的时候只重画动了的那几块。
+//! 导航列表（侧栏）：分组的小标题和带图标的项，选中块在项之间滑过去。小标题、每一项、选中块都是
+//! 子控件：动的时候只重画动了的那几块。悬停底是窗口的（[`crate::glow`]）：侧栏那一块在项之间滑，停在
+//! 指针最后经过的那一项上。
 
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
+use tondo::{FontWeight, Painter, PointerButton, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::JellySpan;
 use super::text::text;
 use crate::element::Element;
-use crate::theme::Tone;
+use crate::glow::{Parking, Spot};
+use crate::theme::{Theme, Tone};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
@@ -50,11 +52,6 @@ pub struct Nav<S: 'static, T: 'static> {
     pill_placed: bool,
     /// 上次排版时的缩放：动画按它换算选中块走到哪个像素。
     scale: f32,
-    /// 悬停的淡底：上下边（按行高算）、浓淡，指针在第几项上；上次排版摆的样子。
-    hover: JellySpan,
-    hover_shown: Spring,
-    hovered: Option<usize>,
-    placed_hover: (i32, i32, u8),
 }
 
 /// 侧栏：`nav(self.place).section("位置", [("主目录", Icon::Home, Place::Home)])`。
@@ -71,10 +68,6 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         placed_pill: (0, 0),
         pill_placed: false,
         scale: 1.0,
-        hover: JellySpan::new(0.0, 1.0),
-        hover_shown: Spring::new(0.0, SpringParams::FADE),
-        hovered: None,
-        placed_hover: (0, 0, 0),
     }
 }
 
@@ -137,37 +130,6 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         ((top * row).round() as i32, (bottom * row).round() as i32)
     }
 
-    /// 悬停块现在的上下边（物理像素）和浓淡。
-    fn hover_look(&self) -> (i32, i32, u8) {
-        let row = f64::from(ROW_HEIGHT * self.scale);
-        let (top, bottom) = self.hover.edges();
-        let shown = (self.hover_shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
-        (
-            (top * row).round() as i32,
-            (bottom * row).round() as i32,
-            shown,
-        )
-    }
-
-    /// 指针在第 `index` 项上（`None` 是不在项上）：悬停块滑过去；从外面进来的就在那里淡入。
-    fn hover_over(&mut self, index: Option<usize>) {
-        if index == self.hovered {
-            return;
-        }
-        self.hovered = index;
-        let Some(top) = index.map(|index| self.tops().1[index]) else {
-            self.hover_shown.set_target(0.0);
-            return;
-        };
-        let top = f64::from(top / ROW_HEIGHT);
-        if self.hover_shown.value() < 0.05 {
-            self.hover.jump_to(top, top + 1.0);
-        } else {
-            self.hover.move_to(top, top + 1.0);
-        }
-        self.hover_shown.set_target(1.0);
-    }
-
     fn selected_top(&self) -> Option<f32> {
         let index = self
             .entries()
@@ -197,12 +159,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let mut children = vec![
-            Element::new(NavPill),
-            Element::new(NavHover {
-                shown: self.placed_hover.2,
-            }),
-        ];
+        let mut children = vec![Element::new(NavPill)];
         children.extend(self.sections.iter().map(|section| {
             Element::from(
                 text(section.caption.as_str())
@@ -236,7 +193,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         let (caption_tops, row_tops, height) = self.tops();
         let own = constraints.fit(self.frame, Extent::new(cx.px(212.0), height * scale), scale);
         let children = cx.children();
-        let (pill, hover, rest) = (children[0], children[1], &children[2..]);
+        let (pill, rest) = (children[0], &children[1..]);
         let (captions, items) = rest.split_at(self.sections.len());
         for (caption, top) in captions.iter().zip(&caption_tops) {
             let size = cx.measure(*caption, Constraints::new(own.width, cx.px(CAPTION_HEIGHT)));
@@ -264,44 +221,16 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         };
         cx.measure(pill, pill_size);
         cx.place(pill, 0.0, top as f32);
-        self.placed_hover = self.hover_look();
-        let (top, bottom, shown) = self.placed_hover;
-        let hover = cx.update_child(hover, Element::new(NavHover { shown }));
-        cx.measure(hover, Constraints::tight(own.width, (bottom - top) as f32));
-        cx.place(hover, 0.0, top as f32);
         own
-    }
-
-    /// 悬停块跟着指针：落在哪一项上（小标题、项之间的空隙不算）。
-    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
-        match *event {
-            Event::PointerMoved { y, .. } => {
-                let local = ((y - f64::from(cx.bounds().y)) / f64::from(cx.scale())) as f32;
-                let index = self
-                    .tops()
-                    .1
-                    .iter()
-                    .position(|top| (*top..top + ROW_HEIGHT).contains(&local));
-                self.hover_over(index);
-            }
-            Event::Hovered(false) => self.hover_over(None),
-            _ => {}
-        }
-        Status::Ignored
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pill.step(seconds);
-        self.hover.step(seconds);
-        self.hover_shown.step(seconds);
-        // 选中块、悬停块在排版时摆：走到了新的像素（浓淡）才要重排。
-        let moved =
-            (self.pill_pixels(), self.hover_look()) != (self.placed_pill, self.placed_hover);
+        // 选中块在排版时摆：走到了新的像素才要重排。
+        let moved = self.pill_pixels() != self.placed_pill;
         Animation {
             change: if moved { Change::LAYOUT } else { Change::NONE },
-            running: !self.pill.is_settled()
-                || !self.hover.is_settled()
-                || !self.hover_shown.is_settled(),
+            running: !self.pill.is_settled(),
             ..Animation::IDLE
         }
     }
@@ -334,36 +263,7 @@ impl<S: 'static> Widget<S> for NavPill {
     }
 }
 
-/// 悬停的淡底：跟着指针在项之间滑，位置、浓淡由导航定。
-pub(crate) struct NavHover {
-    shown: u8,
-}
-
-impl<S: 'static> Widget<S> for NavHover {
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: NavHover = newer(newer_widget);
-        let change = Change::paint_if(&self.shown, &incoming.shown);
-        self.shown = incoming.shown;
-        change
-    }
-
-    fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        constraints.min
-    }
-
-    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        if self.shown == 0 {
-            return;
-        }
-        let layer = cx
-            .theme
-            .palette
-            .state_layer(0.07 * f32::from(self.shown) / 255.0);
-        painter.fill_rounded_rect(cx.bounds, cx.px(cx.theme.radius.control), layer);
-    }
-}
-
-/// 导航里的一项：图标加名字，选中时换强调色（底色是导航垫在底下的选中块、悬停块）。
+/// 导航里的一项：图标加名字，选中时换强调色（底色是导航垫在底下的选中块、窗口那一块悬停底）。
 struct NavItem<S: 'static> {
     label: String,
     icon: Icon,
@@ -397,6 +297,20 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         self.selected = incoming.selected;
         self.choose = incoming.choose;
         change
+    }
+
+    /// 能选的项悬停时垫满整项。
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.choose
+            .as_ref()
+            .map(|_| Spot::filling(bounds, theme.radius.control, scale))
+    }
+
+    fn glow_parking(&self) -> Parking {
+        match self.selected {
+            true => Parking::Chosen,
+            false => Parking::Sidebar,
+        }
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

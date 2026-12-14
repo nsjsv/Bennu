@@ -6,6 +6,7 @@
 
 mod element;
 mod event_cx;
+mod glow;
 mod handle;
 mod labels;
 mod runtime;
@@ -22,7 +23,7 @@ mod widgets {
     mod edit_menu;
     pub mod icon;
     pub mod item;
-    mod jelly;
+    pub(crate) mod jelly;
     pub mod key_capture;
     pub mod layout;
     pub mod lazy;
@@ -52,6 +53,7 @@ mod widgets {
 }
 
 pub use element::{Element, Key};
+pub use glow::{Parking, Spot};
 pub use handle::Handle;
 pub use labels::Labels;
 pub use runtime::{FrameStats, Runtime};

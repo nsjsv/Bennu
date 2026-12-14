@@ -12,6 +12,8 @@ use tondo::{
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::icon::{draw_icon, Icon};
 use super::press::Clicks;
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -471,7 +473,11 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 ring_color.with_alpha(ring_alpha),
             );
         }
-        let hover = f32::from(self.painted.0) / 255.0;
+        // 窗口的悬停底包着它时自己不再变亮。
+        let hover = match cx.glow_covers_hover() {
+            true => 0.0,
+            false => f32::from(self.painted.0) / 255.0,
+        };
         painter.fill_rounded_rect(
             bounds,
             radius,
@@ -532,6 +538,12 @@ impl<S: 'static> Widget<S> for TextInput<S> {
 
     fn reach(&self) -> f32 {
         RING
+    }
+
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.on_change
+            .as_ref()
+            .map(|_| Spot::wrapping(bounds, theme.radius.control * scale, scale))
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

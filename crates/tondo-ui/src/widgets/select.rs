@@ -10,6 +10,8 @@ use super::menu::options_panel;
 use super::menu_item::menu_item;
 use super::press::{Pressable, PRESS_REACH};
 use crate::element::Element;
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
@@ -120,6 +122,12 @@ impl<S: 'static> Widget<S> for Select<S> {
         PRESS_REACH
     }
 
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.action
+            .as_ref()
+            .map(|_| Spot::wrapping(bounds, theme.radius.control * scale, scale))
+    }
+
     fn frame(&self) -> Frame {
         self.frame
     }
@@ -153,7 +161,12 @@ impl<S: 'static> Widget<S> for Select<S> {
         let half = 1.0 - (1.0 - self.pressable.scale(bounds, cx.scale)) * 0.5;
         let scale = (half, half);
         painter.fill_rounded_rect_scaled(bounds, radius, scale, palette.high);
-        let layer = 0.05 * self.pressable.hover_amount() + 0.05 * self.pressable.press_amount();
+        // 窗口的悬停底包着它时自己不再变亮，按下的那一层照画。
+        let hover = match cx.glow_covers_hover() {
+            true => 0.0,
+            false => self.pressable.hover_amount(),
+        };
+        let layer = 0.05 * hover + 0.05 * self.pressable.press_amount();
         if layer > 0.0 {
             painter.fill_rounded_rect_scaled(bounds, radius, scale, palette.state_layer(layer));
         }

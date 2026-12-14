@@ -13,6 +13,7 @@ pub use crate::event_cx::EventCx;
 pub(crate) use crate::event_cx::Outcome;
 
 use crate::element::{Element, Key};
+use crate::glow::{Look, Parking, Spot};
 use crate::theme::Theme;
 use crate::tree::{NodeId, Tree};
 use crate::units::{Constraints, Extent, Frame};
@@ -355,6 +356,18 @@ pub trait Widget<S: 'static>: AsAny {
         None
     }
 
+    /// 指针在它上面时，窗口那一块悬停底垫成什么样（[`crate::glow`]）。`None` 是不要悬停底（灰的、
+    /// 自己有底色的）。`bounds` 是自己的范围（物理像素）。
+    fn hover_spot(&self, _bounds: Rect, _scale: f32, _theme: &Theme) -> Option<Spot> {
+        None
+    }
+
+    /// 是不是侧栏的项（[`crate::glow`]）：侧栏那一块悬停底在这些项之间滑、停在指针最后经过的那一项上，
+    /// 还没经过时停在选中的那一项上。样子按 [`Widget::hover_spot`]。
+    fn glow_parking(&self) -> Parking {
+        Parking::Elsewhere
+    }
+
     /// 是不是浮层，浮在哪一层。
     fn layer(&self) -> Option<Layer> {
         None
@@ -494,6 +507,27 @@ pub struct Shared {
     /// 窗口底清成的颜色（透明窗口带透明度）。
     pub window: Color,
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
+    /// 正在画的地方归不归窗口那一块悬停底管，它这一帧什么样。
+    pub(crate) underglow: Underglow,
+}
+
+/// 画的时候窗口那一块悬停底（[`crate::glow`]）在不在。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Underglow {
+    /// 浮层、弹出面、拖着走的图：不归它管，控件自己画悬停底。
+    Absent,
+    /// 窗口里：悬停底归它管；`None` 是这一帧不画（在家、淡没了）。
+    Window(Option<Look>),
+}
+
+impl Shared {
+    /// 画浮层、拖着走的图这些不归悬停底管的：画的时候先拿开它。
+    pub(crate) fn without_glow<R>(&mut self, paint: impl FnOnce(&mut Self) -> R) -> R {
+        let underglow = std::mem::replace(&mut self.underglow, Underglow::Absent);
+        let painted = paint(self);
+        self.underglow = underglow;
+        painted
+    }
 }
 
 /// 排版时控件拿到的：量子控件、摆子控件、取字体和主题。
@@ -612,6 +646,16 @@ impl<S: 'static> LayoutCx<'_, S> {
         self.tree.set_children(self.node, slots, self.app);
     }
 
+    /// 弹出面（菜单）用：合成器摆好它了没有。
+    pub(crate) fn popup_placed(&self) -> bool {
+        self.tree.popup_placed(self.node)
+    }
+
+    /// 弹出面（菜单）用：开它的控件被悬停底包着的样子，在菜单自己的坐标里（[`Tree::opener_spot`]）。
+    pub(crate) fn opener_spot(&self) -> Option<Spot> {
+        self.tree.opener_spot(self.node, &self.shared.theme)
+    }
+
     /// 排版时才定下、要动起来的（按排出来的位置对上的果冻块、滚过去以后换了条目的悬停块）：
     /// 从下一帧起推 [`Widget::animate`]。推动画在排版之前，排版里才开始的动画不说就没人推。
     pub fn animate(&mut self) {
@@ -628,10 +672,24 @@ pub struct PaintCx<'a> {
     pub window: Color,
     /// 这个控件的范围（物理像素，已对齐到整像素）。
     pub bounds: Rect,
+    pub(crate) underglow: Underglow,
 }
 
 impl PaintCx<'_> {
     pub fn px(&self, logical: f32) -> f32 {
         logical * self.scale
+    }
+
+    /// 悬停底归窗口那一块管（[`crate::glow`]）：给了 [`Widget::hover_spot`] 的控件不画自己的悬停底。
+    /// 浮层、弹出面里的照旧自己画。
+    pub fn glow_covers_hover(&self) -> bool {
+        matches!(self.underglow, Underglow::Window(_))
+    }
+
+    /// 带底色的控件画完自己的底接着调：窗口那一块悬停底画在这上面、内容底下。
+    pub fn paint_glow(&self, painter: &mut Painter) {
+        if let Underglow::Window(Some(look)) = self.underglow {
+            look.paint(painter, self.bounds, self.theme, 1.0);
+        }
     }
 }

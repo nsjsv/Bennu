@@ -1,10 +1,12 @@
-//! 能点的一行（文件、设置项）：指针移上去浮出一层淡底，按下就做事。
+//! 能点的一行（文件、设置项）：指针移上去垫上悬停底（窗口那一块，浮层里自己画一层淡底），按下就做事。
 
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, Spring, SpringParams, Transfer};
+use tondo::{Painter, PointerButton, Rect, Spring, SpringParams, Transfer};
 
 use crate::element::Element;
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -85,20 +87,21 @@ impl<S: 'static> Widget<S> for Item<S> {
         size
     }
 
+    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
+        self.on_press
+            .as_ref()
+            .map(|_| Spot::filling(hover_area(bounds, scale), theme.radius.row, scale))
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        if self.painted == 0 {
+        if self.painted == 0 || cx.glow_covers_hover() {
             return;
         }
-        let palette = &cx.theme.palette;
-        let inset = cx.px(1.0).round() as i32;
-        let mut rect = cx.bounds;
-        rect.y += inset;
-        rect.height -= 2 * inset;
         let alpha = f32::from(self.painted) / 255.0;
         painter.fill_rounded_rect(
-            rect,
+            hover_area(cx.bounds, cx.scale),
             cx.px(cx.theme.radius.row),
-            palette.state_layer(0.07 * alpha),
+            cx.theme.palette.state_layer(0.07 * alpha),
         );
     }
 
@@ -158,3 +161,14 @@ impl<S: 'static> Widget<S> for Item<S> {
 }
 
 crate::into_element!(generic Item);
+
+/// 悬停底上下各缩进一像素：一行挨一行时两块底不连成一片。
+fn hover_area(bounds: Rect, scale: f32) -> Rect {
+    let inset = scale.round() as i32;
+    Rect::new(
+        bounds.x,
+        bounds.y + inset,
+        bounds.width,
+        bounds.height - 2 * inset,
+    )
+}

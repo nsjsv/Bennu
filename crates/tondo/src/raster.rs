@@ -21,6 +21,9 @@ pub(crate) struct Raster<'a> {
     rows: Rect,
     /// 当前这一步能画的地方：`rows` 和这一步的裁剪框的交。
     pub(crate) clip: Rect,
+    /// 混上去之前先按它（0..=255）淡下去，255 是不淡：淡下去的一组里和谁都不叠的那一步直接画在这里，和先
+    /// 画进一层透明的底、再整块按它混上来一个像素都不差（透明的底上画一步得到的就是它本来要混的颜色）。
+    fade: u32,
 }
 
 impl<'a> Raster<'a> {
@@ -31,6 +34,7 @@ impl<'a> Raster<'a> {
             origin,
             rows,
             clip: rows,
+            fade: 255,
         }
     }
 
@@ -44,14 +48,42 @@ impl<'a> Raster<'a> {
         ((y - top) as usize * self.stride as usize + (x - left) as usize) * 4
     }
 
-    /// 一组（`steps`）先画进一块透明的底，再整块按 `opacity` 混上来：组里叠着的东西（格子的底和
-    /// 上面的字）不会互相透出来。
+    /// 一组（`steps`）按 `opacity` 淡下去混上来，组里叠着的东西（格子的底和上面的字）不会互相透出来。
+    ///
+    /// 只有画到的地方叠在一起的几步要先画进一块透明的底、再整块混上来；和谁都不叠的一步直接画，混之前
+    /// 按浓度淡下去（[`Self::fade`]），一个像素都不差。整组一块底的话，底多大就要清多大、混多大：列表里
+    /// 一行的字和图标稀稀拉拉，大半是空的（8K 下一行一百多万像素），列表↔网格时几十行一起淡出。
     pub(crate) fn draw_group(&mut self, area: Rect, opacity: f32, steps: &[Step]) {
-        let area = area.intersect(self.clip);
+        let shown = area.intersect(self.clip);
         let alpha = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-        if area.is_empty() || alpha == 0 {
+        if shown.is_empty() || alpha == 0 {
             return;
         }
+        let bounds: Vec<Rect> = steps
+            .iter()
+            .map(|step| step.drawn_bounds().intersect(shown))
+            .collect();
+        let mut pieces = overlapping(&bounds);
+        pieces.sort_unstable();
+        for piece in pieces.chunk_by(|a, b| a.0 == b.0) {
+            match piece {
+                [(_, only)] if steps[*only].fades_in_place() => {
+                    self.fade = alpha;
+                    steps[*only].paint(self);
+                    self.fade = 255;
+                }
+                _ => {
+                    let reach = piece.iter().fold(Rect::default(), |reach, (_, index)| {
+                        reach.union(bounds[*index])
+                    });
+                    self.layer(reach, alpha, piece.iter().map(|(_, index)| &steps[*index]));
+                }
+            }
+        }
+    }
+
+    /// `steps` 先画进 `area` 那么大一块透明的底，再整块按 `alpha`（0..=255）混上来。
+    fn layer<'s>(&mut self, area: Rect, alpha: u32, steps: impl Iterator<Item = &'s Step>) {
         // 组里套组的拿到的是空的，自己另分配。
         let mut buffer = GROUP_BUFFER.take();
         buffer.clear();
@@ -85,8 +117,22 @@ impl<'a> Raster<'a> {
     }
 
     pub(crate) fn blend_pixel(&mut self, x: i32, y: i32, source: [u8; 4]) {
+        let source = self.faded(source);
         let index = self.index(x, y);
         blend(&mut self.pixels[index..index + 4], source);
+    }
+
+    /// 不透明的直接拷过去（不用混）只在不淡的时候行。
+    pub(crate) fn copies_opaque(&self) -> bool {
+        self.fade == 255
+    }
+
+    /// 预乘过的颜色按 [`Self::fade`] 淡下去。
+    fn faded(&self, source: [u8; 4]) -> [u8; 4] {
+        match self.fade {
+            255 => source,
+            fade => scale_channels(u32::from_le_bytes(source), fade).to_le_bytes(),
+        }
     }
 
     /// 一行里 `[start, end)` 盖上同一个预乘颜色。
@@ -94,6 +140,7 @@ impl<'a> Raster<'a> {
         if start >= end {
             return;
         }
+        let source = self.faded(source);
         let span = self.span_mut(y, start, end);
         if source[3] == 255 {
             for pixel in span.as_chunks_mut::<4>().0 {
@@ -399,4 +446,38 @@ fn mask_coverage(rect: Rect, mask: &CornerMask, x: i32, y: i32) -> u8 {
     } else {
         255
     }
+}
+
+/// 画到的范围（`bounds`，空的不算）互相叠着的连成一块：给出（这块的代号、第几步），同一块的代号相同。
+/// 按左边排好扫过去，每一步只和前面扫过、右边还伸到它这里的比：一行字一个挨一个，比的次数跟着叠的多少
+/// 走，不是步数的平方。
+fn overlapping(bounds: &[Rect]) -> Vec<(usize, usize)> {
+    let mut parent: Vec<usize> = (0..bounds.len()).collect();
+    fn root(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+    let mut order: Vec<usize> = (0..bounds.len())
+        .filter(|index| !bounds[*index].is_empty())
+        .collect();
+    order.sort_unstable_by_key(|index| bounds[*index].x);
+    let mut open: Vec<usize> = Vec::new();
+    for &index in &order {
+        let rect = bounds[index];
+        open.retain(|other| bounds[*other].right() > rect.x);
+        for &other in &open {
+            if bounds[other].intersects(rect) {
+                let (a, b) = (root(&mut parent, index), root(&mut parent, other));
+                parent[a] = b;
+            }
+        }
+        open.push(index);
+    }
+    order
+        .into_iter()
+        .map(|index| (root(&mut parent, index), index))
+        .collect()
 }

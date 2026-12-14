@@ -319,17 +319,14 @@ impl Raster<'_> {
                 None => (area.x, area.right()),
             };
             let middle_to = middle_to.max(middle_from);
-            if image.pixels.opaque {
+            let copy = image.pixels.opaque && self.copies_opaque();
+            if copy {
                 let from = (middle_from - origin.0) as usize * 4;
                 let length = (middle_to - middle_from) as usize * 4;
                 self.span_mut(y, middle_from, middle_to)
                     .copy_from_slice(&line[from..from + length]);
             }
-            let per_pixel = if image.pixels.opaque {
-                0..0
-            } else {
-                middle_from..middle_to
-            };
+            let per_pixel = if copy { 0..0 } else { middle_from..middle_to };
             for x in (area.x..middle_from)
                 .chain(per_pixel)
                 .chain(middle_to..area.right())
@@ -352,7 +349,9 @@ impl Raster<'_> {
                 }
                 match pixel[3] {
                     0 => {}
-                    255 => self.span_mut(y, x, x + 1).copy_from_slice(&pixel),
+                    255 if self.copies_opaque() => {
+                        self.span_mut(y, x, x + 1).copy_from_slice(&pixel)
+                    }
                     _ => self.blend_pixel(x, y, pixel),
                 }
             }

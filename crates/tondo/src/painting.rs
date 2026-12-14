@@ -211,9 +211,11 @@ impl Painter<'_> {
 
     /// 记下一步；碰不到裁剪框的（`reach` 是它会画到的范围）不记。
     pub(crate) fn record(&mut self, reach: Rect, command: Command) {
-        if reach.intersects(self.clip) {
+        let reach = reach.intersect(self.clip);
+        if !reach.is_empty() {
             self.steps.push(Step {
                 clip: self.clip,
+                reach,
                 command,
             });
         }

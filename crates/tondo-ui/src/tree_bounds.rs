@@ -251,32 +251,38 @@ impl<S: 'static> Tree<S> {
         self.node_mut(id).extent = extent;
     }
 
-    /// 滚动区里的子控件一起上下挪了多少：按画过、挪了位置的子控件里最多的那个挪法算，能挪像素
-    /// 就记下。没按这个量挪的子控件（滑过去的选中块、滚动条）在 [`Self::update_bounds`] 里被标记
-    /// 重画，所以挑哪个都对，挑最多的那个重画得最少。
+    /// 滚动区里的子控件一起上下挪了多少：按画过的子控件里画出来的像素最多的那个挪法算，能挪像素就记下。
+    /// 没按这个量挪的子控件（滑过去的选中块、滚动条、没动的）在 [`Self::update_bounds`] 里被标记重画，所以
+    /// 挑哪个都对，挑最多的那个重画得最少。
+    ///
+    /// 画出来的像素过半这么挪才挪（滚动、展开时下面那一串）：换排序、列表↔网格时条目各走各的，展开靠底下
+    /// 那一项时大半没动，挪一整块像素省不下什么，别的反而都要重画（8K 下列表那块挪一次 5 毫秒多）。
     fn plan_blit(&mut self, id: NodeId, origin: (f32, f32), area: Rect, surface: Surface) -> i32 {
-        let mut moves: Vec<i32> = self
-            .node(id)
-            .children
-            .iter()
-            .filter_map(|child| {
-                let child = self.node(*child);
-                child.painted?;
-                let bounds = snap(
-                    (origin.0 + child.origin.0, origin.1 + child.origin.1),
-                    child.size,
-                );
-                let dy = bounds.y - child.bounds.y;
-                (dy != 0 && bounds == child.bounds.translate(0, dy)).then_some(dy)
-            })
-            .collect();
+        let mut seen_total = 0;
+        let mut moves: Vec<(i32, i64)> = Vec::new();
+        for child in &self.node(id).children {
+            let child = self.node(*child);
+            let Some(painted) = child.painted else {
+                continue;
+            };
+            let bounds = snap(
+                (origin.0 + child.origin.0, origin.1 + child.origin.1),
+                child.size,
+            );
+            let seen = painted.intersect(area).area();
+            seen_total += seen;
+            let dy = bounds.y - child.bounds.y;
+            if dy != 0 && bounds == child.bounds.translate(0, dy) {
+                moves.push((dy, seen));
+            }
+        }
         moves.sort_unstable();
         let most = moves
-            .chunk_by(|a, b| a == b)
-            .max_by_key(|run| run.len())
-            .map(|run| run[0]);
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|run| (run[0].0, run.iter().map(|(_, seen)| seen).sum::<i64>()))
+            .max_by_key(|(_, together)| *together);
         match most {
-            Some(dy) if dy.abs() < area.height => {
+            Some((dy, together)) if dy.abs() < area.height && 2 * together > seen_total => {
                 self.blits.push(Blit { surface, area, dy });
                 dy
             }

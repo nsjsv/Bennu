@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cosmic_text::SwashContent;
+use cosmic_text::{SwashContent, SwashImage};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::corner::{CornerMask, RoundedShape};
@@ -34,6 +34,9 @@ const MAX_THREADS: usize = 8;
 /// 记下的一步：画什么，只准画在 `clip` 里。别的画法（显卡）按 [`Step::primitive`] 看它。
 pub struct Step {
     pub(crate) clip: Rect,
+    /// 会画到的范围（记的时候估的，已经裁到 `clip` 里）：只会比实际画到的大，字形还没光栅化，按一行的高度
+    /// 往外放了一圈。
+    pub(crate) reach: Rect,
     pub(crate) command: Command,
 }
 
@@ -137,6 +140,23 @@ impl Step {
         self.clip
     }
 
+    /// 画到的地方真正有多大：字形这时已经光栅化了，按它实际的大小；别的就是记的时候算的。
+    pub(crate) fn drawn_bounds(&self) -> Rect {
+        match &self.command {
+            Command::Glyph { origin, glyph, .. } => glyph
+                .image()
+                .map_or(Rect::default(), |image| glyph_frame(*origin, image))
+                .intersect(self.clip),
+            _ => self.reach,
+        }
+    }
+
+    /// 淡下去的一组里这一步能不能直接画在底下的像素上（[`Raster::fade`]）：直接换色的不和底下混，
+    /// 套着的一组自己要先画进一层，都得先画进组的那一层。
+    pub(crate) fn fades_in_place(&self) -> bool {
+        !matches!(self.command, Command::Clear { .. } | Command::Group { .. })
+    }
+
     pub(crate) fn paint(&self, raster: &mut Raster) {
         raster.restrict(self.clip);
         if raster.clip.is_empty() {
@@ -169,12 +189,7 @@ impl Step {
                 let Some(image) = glyph.image() else {
                     return;
                 };
-                let frame = Rect::new(
-                    origin.0 + image.placement.left,
-                    origin.1 - image.placement.top,
-                    image.placement.width as i32,
-                    image.placement.height as i32,
-                );
+                let frame = glyph_frame(*origin, image);
                 match image.content {
                     SwashContent::Mask => raster.draw_mask(frame, &image.data, *color),
                     SwashContent::Color => raster.draw_rgba(frame, &image.data),
@@ -220,6 +235,16 @@ impl Step {
             Command::Blur { .. } => {}
         }
     }
+}
+
+/// 字形光栅化出来的那块在画布上的位置：`origin` 是它在基线上的起点。
+fn glyph_frame(origin: (i32, i32), image: &SwashImage) -> Rect {
+    Rect::new(
+        origin.0 + image.placement.left,
+        origin.1 - image.placement.top,
+        image.placement.width as i32,
+        image.placement.height as i32,
+    )
 }
 
 /// 把 `steps` 画进整块画布的像素（`width` 宽）里的 `regions`（互不重叠的几块，每一步只画在它自己那块里）。

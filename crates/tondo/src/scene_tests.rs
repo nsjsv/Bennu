@@ -1,6 +1,7 @@
 //! 分给几个线程一条条画的，和一个线程整块画的一模一样。
 
 use super::band_count;
+use crate::raster::scale_channels;
 use crate::{Canvas, Color, FontWeight, Image, Painter, Rect, TextSystem};
 
 /// 一整窗那么大：切成几条，画不完时几个线程一起画。
@@ -217,4 +218,57 @@ fn several_regions_painted_together_match_painting_them_one_by_one() {
         &[0; 4],
         "几块外面不动"
     );
+}
+
+/// 淡下去的一组拆开画（叠着的几步一层、和谁都不叠的直接淡着画）：和整组先画进一层再按浓度混上来一个
+/// 像素都不差。组里有一行字、两块叠着的圆角（文件夹）、单独的方块、圆、线、阴影、图片。
+#[test]
+fn a_faded_group_painted_in_pieces_matches_one_layer() {
+    const OPACITY: f32 = 0.4;
+    let (width, height) = (360, 80);
+    let area = Rect::new(0, 0, width as i32, height as i32);
+    let mut text = TextSystem::new();
+    let line = text.line("文件夹 Folder 0123", 15.0, FontWeight::Medium);
+    let image = Image::from_rgba(12, 10, [200, 120, 40, 255].repeat(12 * 10)).expect("尺寸对");
+    let content = |painter: &mut Painter, text: &mut TextSystem| {
+        painter.fill_rounded_rect(Rect::new(8, 20, 14, 8), 2.0, Color::hex(0xd9a441));
+        painter.fill_rounded_rect(Rect::new(8, 24, 30, 22), 4.0, Color::hex(0xe8b54f));
+        line.draw(painter, text, 48, 26, Color::hex(0xf0f0f0));
+        painter.fill_rect(Rect::new(250, 30, 20, 20), Color::hex(0x3a86ff));
+        painter.fill_circle((300.0, 40.0), 9.0, Color::hex(0xff006e));
+        painter.draw_polyline(&[(320.0, 20.0), (340.0, 60.0)], 2.0, Color::hex(0x8ecae6));
+        painter.draw_shadow(
+            Rect::new(200, 30, 30, 20),
+            2,
+            6.0,
+            4.0,
+            Color::hex(0x000000),
+        );
+        painter.draw_image(&image, (150, 50), Rect::new(150, 50, 12, 10), 0.0);
+    };
+    let background = Color::hex(0x2b2f36);
+    let mut pieces = Canvas::new(width, height);
+    {
+        let mut painter = pieces.painter(area);
+        painter.fill_rect(area, background);
+        painter.faded(area, OPACITY, |inner| content(inner, &mut text));
+    }
+    // 整组一层：先画在透明底上，再一个像素一个像素按浓度淡下去、混上去。
+    let mut layer = Canvas::new(width, height);
+    content(&mut layer.painter(area), &mut text);
+    let mut wanted = Canvas::new(width, height);
+    wanted.painter(area).fill_rect(area, background);
+    let alpha = (OPACITY * 255.0 + 0.5) as u32;
+    let mut expected = wanted.pixels().to_vec();
+    for (target, source) in expected
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(layer.pixels().as_chunks::<4>().0)
+    {
+        let source = scale_channels(u32::from_le_bytes(*source), alpha);
+        let keep = 255 - (source >> 24);
+        *target = (source + scale_channels(u32::from_le_bytes(*target), keep)).to_le_bytes();
+    }
+    assert!(pieces.pixels() == expected.as_slice());
 }

@@ -26,6 +26,7 @@ mod widgets {
     pub mod lazy;
     pub mod list;
     pub mod menu;
+    pub mod morph;
     pub mod nav;
     pub mod picture;
     pub mod pointer;
@@ -74,6 +75,7 @@ pub use widgets::layout::{
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
 pub use widgets::menu::{context_menu, menu_item, separator, ContextMenu, MenuItem};
+pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, Nav};
 pub use widgets::picture::{image, svg, Fit, Picture};
 

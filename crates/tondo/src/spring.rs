@@ -25,6 +25,13 @@ impl SpringParams {
         damping_ratio: 1.0,
         rest: 0.25,
     };
+    /// 换位置、换样子（换排序、列表↔网格时的条目，跟着飞的图标）：同一趟的都同时到，略冲过头一点再
+    /// 落回，约 0.35 秒走完。值在 0..=1，是走了几成。
+    pub const REARRANGE: SpringParams = SpringParams {
+        stiffness: 220.0,
+        damping_ratio: 0.86,
+        rest: 0.001,
+    };
     /// 透明度、颜色的淡入淡出，值在 0..=1。
     pub const FADE: SpringParams = SpringParams {
         stiffness: 260.0,

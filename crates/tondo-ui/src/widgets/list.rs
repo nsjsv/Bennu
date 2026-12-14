@@ -506,6 +506,7 @@ impl<S: 'static> Widget<S> for List<S> {
             row,
             unit: f64::from(scale),
             view: (0.0, 0.0),
+            top: f64::from(pinned),
         };
         let rearrangement = self.motion.rearranged(&next, &self.items);
         // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。
@@ -582,6 +583,8 @@ impl<S: 'static> Widget<S> for List<S> {
                 .collect();
             self.motion.start(&next, &drawn);
         }
+        // 换了显示方式：条目里标了 `morph` 的从原来的样子变过来。
+        cx.restyling(rearrangement == Rearrangement::Restyled);
         self.place_items(
             cx,
             &children[1..titles_at],
@@ -589,6 +592,7 @@ impl<S: 'static> Widget<S> for List<S> {
             &next,
             origin,
         );
+        cx.restyling(false);
         let inset = (TITLE_INSET * scale).round();
         for (group, child) in self.titles.clone().zip(&children[titles_at..strips]) {
             let room = (width - 2.0 * inset).max(0.0);

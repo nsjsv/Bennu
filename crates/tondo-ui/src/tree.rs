@@ -121,6 +121,7 @@ pub struct Tree<S: 'static> {
     access_changed: bool,
     /// 收起中的菜单（整块的那个节点）。
     closing: Vec<NodeId>,
+    morphs: bounds::Morphs,
 }
 
 impl<S: 'static> Default for Tree<S> {
@@ -144,6 +145,7 @@ impl<S: 'static> Default for Tree<S> {
             focus_requests: Vec::new(),
             access_changed: false,
             closing: Vec::new(),
+            morphs: bounds::Morphs::default(),
         }
     }
 }

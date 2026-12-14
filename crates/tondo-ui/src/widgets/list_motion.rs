@@ -1,7 +1,11 @@
 //! 条目换位置会动：换排序、展开收起、列表↔网格以后，换之前、之后都看得见的条目从原来画的地方一路滑到新的
-//! 地方（位置、大小一起插值），同时出发同时到（错开出发试过，显得慢）。另一头在看得见的地方外面的（进来的、出去的）没法一路走过去（可能在一万行外），先朝自己要去
-//! 的地方走一段、淡出，再在新位置从自己来的方向走一段、淡入，要走得越远这一段越长（列表里最多三行）。中途又
-//! 变了，从现在画的地方、现在的浓淡接着走。
+//! 地方，同时出发同时到（错开出发试过，显得慢）。另一头在看得见的地方外面的（进来的、出去的）没法一路走
+//! 过去（可能在一万行外），先朝自己要去的地方走一段、淡出，再在新位置从自己来的方向走一段、淡入，要走得
+//! 越远这一段越长（列表里最多三行）。中途又变了，从现在画的地方、现在的浓淡接着走。
+//!
+//! 条目占的那一格（选中的底色贴着它）位置、大小一起变；里面的内容一出发就按新的大小排，只走位置：列表↔
+//! 网格时一行和一格差得多，内容跟着大小插值会挤变形（一行的几列挤进窄格、格子压成一行高），看着不像同一个
+//! 东西挪了地方。内容里两种样子都有的（图标、名字）用 [`crate::morph`] 标上，自己一路变大小。
 //!
 //! 每次排版记下这一次的摆法（顺序、各行在哪、格多宽行多高、看得见哪一段）和每个条目画在哪；下次排版和
 //! 新的比，排列变了才动：描述里换了显示方式（列表↔网格、行高、分组），或者看得见的位置上换了条目。只是
@@ -26,12 +30,6 @@ use crate::tree::NodeId;
 use crate::units::Constraints;
 use crate::widget::LayoutCx;
 
-/// 换位置走多快：所有条目同时到，略冲过头一点再落回（约 0.35 秒走完）。
-const REARRANGE: SpringParams = SpringParams {
-    stiffness: 220.0,
-    damping_ratio: 0.86,
-    rest: 0.001,
-};
 /// 进出的条目淡出、淡入时朝目标走要走的这么多，最多 `FARTHEST`（逻辑像素，列表里三行），最少 `NEAREST`；
 /// 网格的格子高，也按像素算，不按格数。各走各的，相邻两行越挨越近：要走的按到边上算，相邻两个差一行，走的
 /// 差四分之一行。
@@ -112,6 +110,8 @@ pub(super) struct Arrangement {
     pub(super) row: f64,
     pub(super) unit: f64,
     pub(super) view: (f64, f64),
+    /// 看得见的那一段在列表里从多高开始（物理像素）：上面钉着列头时是列头的高。
+    pub(super) top: f64,
 }
 
 impl Arrangement {
@@ -135,14 +135,19 @@ impl Arrangement {
     }
 }
 
+/// `rect` 的左上角：进出的条目一路只走位置。
+fn corner(rect: Rect) -> (i32, i32) {
+    (rect.x, rect.y)
+}
+
 /// 一个条目这一趟怎么走。
 enum Path {
-    /// 从 `from`（画成 `shown` 那么浓）滑到该在的地方，浓度回到满的。
+    /// 占的那一格从 `from`（画成 `shown` 那么浓）滑到、变到该在的地方，浓度回到满的。
     Slide { from: Rect, shown: f32 },
-    /// 前一半从 `from`（画成多浓）走 `drift` 那一段、淡出，原来没画的没有这一段；后一半从该在的地方
-    /// 往回 `drift` 那么远的地方走过来、淡入，往外走的（`arrives` 是假）没有这一段。
+    /// 前一半左上角从 `from`（画成多浓）走 `drift` 那一段、淡出，原来没画的没有这一段；后一半从该在的
+    /// 地方往回 `drift` 那么远的地方走过来、淡入，往外走的（`arrives` 是假）没有这一段。
     Fade {
-        from: Option<(Rect, f32)>,
+        from: Option<((i32, i32), f32)>,
         drift: (i32, i32),
         arrives: bool,
     },
@@ -290,6 +295,9 @@ impl Motion {
             let part = |delta: f64| (delta / distance * along).round() as i32;
             (part(dx), part(dy))
         };
+        // 原来画的地方换成新的摆法里的坐标：列头出来、收起（列表↔网格），为了留住光标那一项滚动位置挪了，
+        // 条目都从屏幕上原来的地方出发，不先跳一下。
+        let shift = ((shown.top - shown.view.0) - (next.top - next.view.0)).round() as i32;
         for (key, index) in drawn {
             let target = next.rect(*index);
             let leaving = self.leaving.iter().any(|(leaver, _)| leaver == key);
@@ -297,7 +305,7 @@ impl Motion {
                 .placed
                 .iter()
                 .find(|(placed, ..)| placed == key)
-                .map(|(_, _, rect, shown)| (*rect, *shown));
+                .map(|(_, _, rect, shown)| (rect.translate(0, shift), *shown));
             let path = match before {
                 // 原地不动的不用走（换了顺序但还在原来那一行）。
                 Some((from, faded)) if !leaving && from == target && faded >= 1.0 => {
@@ -306,8 +314,8 @@ impl Motion {
                 }
                 Some((from, faded)) if !leaving => Path::Slide { from, shown: faded },
                 Some((from, faded)) => Path::Fade {
-                    from: Some((from, faded)),
-                    drift: toward(shown.on_screen(from), next.on_screen(target)),
+                    from: Some((corner(from), faded)),
+                    drift: toward(next.on_screen(from), next.on_screen(target)),
                     arrives: false,
                 },
                 // 原来没画：问旧顺序它原来排第几，从那一边来；问不到的（新插进来的）原地淡入。
@@ -323,19 +331,21 @@ impl Motion {
                     }
                 }
             };
-            let mut progress = Spring::new(0.0, REARRANGE);
+            let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
             progress.set_target(1.0);
             self.trips.insert(*key, Trip { path, progress });
         }
         self.shown = Some(shown);
     }
 
-    /// 键为 `key` 的条目这一帧画在哪、画多浓：`target` 是它该在的地方。
+    /// 键为 `key` 的条目这一帧占哪一格、画多浓：`target` 是它该在的地方。里面的内容按 `target` 的大小
+    /// 排，摆在这一格的左上角。
     pub(super) fn now(&self, key: Key, target: Rect) -> (Rect, f32) {
         let Some(trip) = self.trips.get(&key) else {
             return (target, 1.0);
         };
         let progress = trip.progress.value();
+        let at = |(x, y): (i32, i32)| Rect::new(x, y, target.width, target.height);
         let shifted = |rect: Rect, (x, y): (i32, i32), part: f64| {
             let by = |delta: i32| (f64::from(delta) * part).round() as i32;
             rect.translate(by(x), by(y))
@@ -345,21 +355,22 @@ impl Motion {
                 let mix = |from: i32, to: i32| {
                     (f64::from(from) + (f64::from(to) - f64::from(from)) * progress).round() as i32
                 };
-                let rect = Rect::from_edges(
-                    mix(from.x, target.x),
-                    mix(from.y, target.y),
-                    mix(from.right(), target.right()),
-                    mix(from.bottom(), target.bottom()),
-                );
                 (
-                    rect,
+                    Rect::from_edges(
+                        mix(from.x, target.x),
+                        mix(from.y, target.y),
+                        mix(from.right(), target.right()),
+                        mix(from.bottom(), target.bottom()),
+                    ),
                     shown + (1.0 - shown) * progress.clamp(0.0, 1.0) as f32,
                 )
             }
             Path::Fade { from, drift, .. } if progress < HALFWAY => {
                 let out = progress / HALFWAY;
                 match from {
-                    Some((from, shown)) => (shifted(from, drift, out), shown * (1.0 - out as f32)),
+                    Some((from, shown)) => {
+                        (shifted(at(from), drift, out), shown * (1.0 - out as f32))
+                    }
                     None => (target, 0.0),
                 }
             }
@@ -373,7 +384,7 @@ impl Motion {
                 (shifted(target, back, 1.0 - into), into.min(1.0) as f32)
             }
             Path::Fade { from, drift, .. } => (
-                from.map_or(target, |(from, _)| shifted(from, drift, 1.0)),
+                from.map_or(target, |(from, _)| shifted(at(from), drift, 1.0)),
                 0.0,
             ),
         }
@@ -397,15 +408,16 @@ impl<S: 'static> List<S> {
     ) {
         let motion = &self.motion;
         let mut placed = Vec::with_capacity(items.len() + leavers.len());
-        let put = |cx: &mut LayoutCx<'_, S>, child: NodeId, rect: Rect| {
+        // 内容按该在的地方的大小排，摆在这一格的左上角。
+        let put = |cx: &mut LayoutCx<'_, S>, child: NodeId, slot: Rect, target: Rect| {
             cx.measure(
                 child,
-                Constraints::tight(rect.width as f32, rect.height as f32),
+                Constraints::tight(target.width as f32, target.height as f32),
             );
             cx.place(
                 child,
-                (f64::from(rect.x) + origin.0) as f32,
-                (f64::from(rect.y) + origin.1) as f32,
+                (f64::from(slot.x) + origin.0) as f32,
+                (f64::from(slot.y) + origin.1) as f32,
             );
         };
         for (index, child) in self.items.clone().zip(items) {
@@ -413,7 +425,7 @@ impl<S: 'static> List<S> {
             let target = next.rect(index);
             if motion.in_flight(key) {
                 let (rect, shown) = motion.now(key, target);
-                put(cx, *child, rect);
+                put(cx, *child, rect, target);
                 cx.fade(*child, shown);
                 placed.push((key, index, rect, shown));
                 continue;
@@ -433,8 +445,9 @@ impl<S: 'static> List<S> {
             placed.push((key, index, target, 1.0));
         }
         for ((key, index), child) in motion.leaving.iter().zip(leavers) {
-            let (rect, shown) = motion.now(*key, next.rect(*index));
-            put(cx, *child, rect);
+            let target = next.rect(*index);
+            let (rect, shown) = motion.now(*key, target);
+            put(cx, *child, rect, target);
             cx.fade(*child, shown);
             placed.push((*key, *index, rect, shown));
         }

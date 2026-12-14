@@ -1,9 +1,12 @@
 //! 排完以后：每个节点在哪个面上、在面上的范围，浮层、弹出面摆在哪，滚动能不能直接挪像素，
 //! 每个面这一帧要重画哪里。
 
+use std::collections::HashMap;
+
 use tondo::{Damage, Rect};
 
 use super::{NodeId, PopupPlacement, Surface, Tree};
+use crate::element::Key;
 use crate::units::{Constraints, Extent};
 use crate::widget::{Anchor, Layer, Overflow, Shared};
 
@@ -28,6 +31,16 @@ impl Blit {
     }
 }
 
+/// [`crate::morph`] 每次排版画在哪（窗口里的物理像素），按标签记：只留上一次和这一次的，上一次没画的
+/// （滚出去了、早删了）新出现时就地出现，不从很久以前的地方飞过来。
+#[derive(Default)]
+pub(super) struct Morphs {
+    before: HashMap<Key, Rect>,
+    now: HashMap<Key, Rect>,
+    /// 正在排换了样子的子控件（[`crate::widget::LayoutCx::restyling`]）：只有这时排的才飞。
+    restyling: bool,
+}
+
 /// 这一帧画布上要做的：先挪这几块像素，再重画这些区域。
 pub struct Repaint {
     pub blits: Vec<Blit>,
@@ -47,6 +60,9 @@ impl<S: 'static> Tree<S> {
             constraints.max.height.round() as i32,
         );
         self.window_scale = shared.scale;
+        let morphs = &mut self.morphs;
+        std::mem::swap(&mut morphs.before, &mut morphs.now);
+        morphs.now.clear();
         self.layout_node(root, constraints, shared, app);
         self.place(root, 0.0, 0.0);
         self.floating.clear();
@@ -226,6 +242,8 @@ impl<S: 'static> Tree<S> {
         } else {
             0
         };
+        let morph = self.widget(id).morph(bounds);
+        let (dx, dy) = morph.map_or((0, 0), |(_, shift)| shift);
         let mut extent = self.paint_area(id, scale);
         for index in 0..self.node(id).children.len() {
             let child = self.node(id).children[index];
@@ -234,6 +252,7 @@ impl<S: 'static> Tree<S> {
                 continue;
             }
             let offset = self.node(child).origin;
+            let offset = (offset.0 + dx as f32, offset.1 + dy as f32);
             let clip = match self.widget(child).pinned() {
                 true => inner_clip,
                 false => scrolling_clip,
@@ -249,6 +268,22 @@ impl<S: 'static> Tree<S> {
             extent = extent.union(self.node(child).extent);
         }
         self.node_mut(id).extent = extent;
+        if let (Some((tag, _)), Some(content)) = (morph, self.node(id).children.first()) {
+            let drawn = self.node(*content).bounds;
+            self.morphs.now.insert(tag, drawn);
+        }
+    }
+
+    /// 正在排换了样子的子控件时，标签是 `tag` 的 [`crate::morph`] 上一次排版画在哪。
+    pub(crate) fn morphed_from(&self, tag: Key) -> Option<Rect> {
+        self.morphs
+            .restyling
+            .then(|| self.morphs.before.get(&tag).copied())
+            .flatten()
+    }
+
+    pub(crate) fn set_restyling(&mut self, restyling: bool) {
+        self.morphs.restyling = restyling;
     }
 
     /// 滚动区里的子控件一起上下挪了多少：按画过的子控件里画出来的像素最多的那个挪法算，能挪像素就记下。

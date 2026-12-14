@@ -575,6 +575,10 @@ mod access_tests;
 mod motion_tests;
 
 #[cfg(test)]
+#[path = "morph_tests.rs"]
+mod morph_tests;
+
+#[cfg(test)]
 #[path = "title_bar_tests.rs"]
 mod title_bar_tests;
 

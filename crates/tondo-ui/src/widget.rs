@@ -12,7 +12,7 @@ use tondo::{
 pub use crate::event_cx::EventCx;
 pub(crate) use crate::event_cx::Outcome;
 
-use crate::element::Element;
+use crate::element::{Element, Key};
 use crate::theme::Theme;
 use crate::tree::{NodeId, Tree};
 use crate::units::{Constraints, Extent, Frame};
@@ -360,6 +360,12 @@ pub trait Widget<S: 'static>: AsAny {
         None
     }
 
+    /// 换了样子还是同一个东西（[`crate::morph`]）：它的标签，和子控件这一帧从排好的地方挪多少（物理
+    /// 像素，`bounds` 是自己的范围）。框架按标签记下它每次画在哪，下一次新出现的同一个标签从那里来。
+    fn morph(&self, _bounds: Rect) -> Option<(Key, (i32, i32))> {
+        None
+    }
+
     fn event(&mut self, _event: &Event, _cx: &mut EventCx<'_, S>) -> Status {
         Status::Ignored
     }
@@ -570,6 +576,18 @@ impl<S: 'static> LayoutCx<'_, S> {
     /// 把子控件放在离自己左上角 `(x, y)` 的地方（物理像素）。
     pub fn place(&mut self, child: NodeId, x: f32, y: f32) {
         self.tree.place(child, x, y);
+    }
+
+    /// 正在排换了样子的子控件（[`LayoutCx::restyling`]）时，标签是 `tag` 的 [`crate::morph`] 上一次排版
+    /// 画在哪（窗口里的物理像素）；那时不在的、不是在换样子的没有。
+    pub fn morphed_from(&self, tag: Key) -> Option<Rect> {
+        self.tree.morphed_from(tag)
+    }
+
+    /// 自己管的子控件换了样子（列表↔网格）：`true` 到 `false` 之间排的 [`crate::morph`] 从上次画的地方
+    /// 飞过来。别的时候（滚动、换排序、拖宽）一直在的跟着就变，不飞。
+    pub fn restyling(&mut self, restyling: bool) {
+        self.tree.set_restyling(restyling);
     }
 
     /// 子控件（连同它的子孙）整块画多浓：1 照常，0 不画，中间的整块淡下去（淡入淡出）。

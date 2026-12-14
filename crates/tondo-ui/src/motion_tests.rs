@@ -278,24 +278,46 @@ fn a_change_midway_carries_on_from_where_the_items_are() {
 }
 
 #[test]
-fn a_list_turning_into_a_grid_moves_each_item_from_its_row_to_its_cell() {
+fn switching_between_list_and_grid_moves_items_without_stretching_them() {
     let mut harness = shelf();
     let row = cells(&harness)[1];
     harness.change(|app| app.grid = true);
-    // 第二个条目：从第二行（整行宽）走到第一行第二格（窄、高），宽高一路变。
+    // 第二个条目：从第二行走到第一行第二格。一出发就是格子的大小，只有位置在变：大小跟着插值会把内容挤变形。
     let seen = track(&mut harness, |cells| cells[1]);
     let landed = *seen.last().expect("走了几帧");
+    assert!(landed.x > row.x && landed.y < row.y, "{row:?} → {landed:?}");
     assert!(
-        landed.width < row.width && landed.height > row.height,
-        "{row:?} → {landed:?}"
+        seen.iter()
+            .all(|rect| (rect.width, rect.height) == (landed.width, landed.height)),
+        "一路都是格子的大小：{seen:?}"
     );
     assert!(
         seen.iter()
-            .any(|rect| rect.width < row.width && rect.width > landed.width),
-        "宽度一路变：{seen:?}"
+            .any(|rect| rect.x > row.x && rect.x < landed.x && rect.y > landed.y),
+        "走到半路：{seen:?}"
     );
     assert_eq!(cells(&harness)[0].y, 0, "最上面那一项留在原来的高度");
-    assert!(!harness.wants_frame());
+    // 换回列表：留下的、往外走的，一出发都是一行的大小。各走各的，不整块挪像素（只有几个碰巧挪得一样，
+    // 挪了别的照样要重画）。
+    harness.change(|app| app.grid = false);
+    let mut frames = 0;
+    while harness.wants_frame() && frames < 120 {
+        let damage = harness.frame();
+        frames += 1;
+        for cell in cells(&harness) {
+            assert_eq!(
+                (cell.width, cell.height),
+                (row.width, row.height),
+                "第 {frames} 帧"
+            );
+        }
+        assert_eq!(
+            damage.rects(),
+            harness.repainted().rects(),
+            "第 {frames} 帧挪了像素"
+        );
+    }
+    assert!(frames > 8, "走了好几帧");
 }
 
 /// 能展开的一串：展开时子项插在后面。
@@ -394,8 +416,8 @@ fn resizing_and_items_arriving_at_the_end_change_in_place() {
     assert_eq!(cells(&harness), first, "改了宽度不算换位置");
 }
 
-/// 换了排列时选中的底色贴着它的条目走：条目一路滑，底色每一帧都正好在条目画的地方（换成网格时
-/// 行高、列宽变了也不先跳走）。
+/// 换了排列时选中的底色贴着它的条目走：条目一路滑，底色每一帧都从条目的左上角盖起（换成网格时行高、
+/// 列宽变了也不先跳走），大小从一行一路变到一格，到了正好盖住条目。
 #[test]
 fn a_highlight_rides_with_its_item() {
     let mut harness = shelf();
@@ -405,18 +427,25 @@ fn a_highlight_rides_with_its_item() {
     let before = cells(&harness)[9];
     harness.change(|app| app.grid = true);
     let mut moved = 0;
+    let mut widths = Vec::new();
     while harness.wants_frame() && moved < 120 {
         harness.frame();
         let (item, glow) = (cells(&harness)[9], glow(&harness));
         let close = |a: i32, b: i32| (a - b).abs() <= 1;
         assert!(
-            close(item.x, glow.x)
-                && close(item.y, glow.y)
-                && close(item.right(), glow.right())
-                && close(item.bottom(), glow.bottom()),
+            close(item.x, glow.x) && close(item.y, glow.y),
             "条目 {item:?}，底色 {glow:?}"
         );
+        widths.push(glow.width);
         moved += usize::from(item != before);
     }
     assert!(moved > 8, "条目走了好几帧");
+    let landed = cells(&harness)[9];
+    assert_eq!(glow(&harness), landed, "到了正好盖住条目");
+    assert!(
+        widths
+            .iter()
+            .any(|width| *width < before.width && *width > landed.width),
+        "大小一路变：{widths:?}"
+    );
 }

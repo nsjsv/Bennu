@@ -264,3 +264,24 @@ fn closing_the_only_window_of_a_single_window_app_quits() {
     harness.settle();
     assert!(harness.request(InputEvent::CloseRequested).quit);
 }
+
+struct Glass;
+
+impl App for Glass {
+    fn windows(&self) -> Vec<Window> {
+        vec![Window::new(MAIN_WINDOW, "").backdrop(tondo::Backdrop::Blurred)]
+    }
+
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![text("透明")].into()
+    }
+}
+
+/// 透明的窗口底在画布上是半透明的（CPU 画的那一路）。
+#[test]
+fn a_translucent_window_leaves_its_background_see_through() {
+    let mut harness = Harness::new(Glass, WIDTH, HEIGHT);
+    harness.settle();
+    let [.., alpha] = harness.pixel(WIDTH as i32 - 5, HEIGHT as i32 - 5);
+    assert!(alpha < 255, "窗口底不透明：{alpha}");
+}

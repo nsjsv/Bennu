@@ -282,11 +282,7 @@ impl<A: App> Harness<A> {
     }
 
     pub(super) fn popup_pixel(&self, id: u64, x: i32, y: i32) -> [u8; 4] {
-        let canvas = &self.surface().popups[&id];
-        let index = (y as usize * canvas.width() as usize + x as usize) * 4;
-        canvas.pixels()[index..index + 4]
-            .try_into()
-            .expect("四个字节")
+        self.surface().popups[&id].rgba_at(x as u32, y as u32)
     }
 
     /// 窗口里某一点下面最深的那个节点的范围。
@@ -332,11 +328,7 @@ impl<A: App> Harness<A> {
 
     /// 画布上某个像素（预乘的 RGBA）。
     pub(super) fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
-        let canvas = &self.surface().canvas;
-        let index = (y as usize * canvas.width() as usize + x as usize) * 4;
-        canvas.pixels()[index..index + 4]
-            .try_into()
-            .expect("四个字节")
+        self.surface().canvas.rgba_at(x as u32, y as u32)
     }
 
     /// 上一帧真正重画了的区域（不含挪像素的那块）。

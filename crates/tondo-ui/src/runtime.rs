@@ -5,12 +5,13 @@
 //! 主题是共用的（[`Common`]）。状态一改所有窗口一起重新描述：别的窗口可能也看这份状态，没变的窗口
 //! 对上新旧以后没有变化区域，不画。
 
-use std::time::Instant;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use tondo::{
     accesskit, Application, Backdrop, Canvas, Color, Damage, FrameContext, FrameStyle, InputEvent,
-    Modifiers, PaintTarget, PointerShape, Rect, Size, Spring, SpringParams, TextSystem, Window,
-    WindowId, WindowRequests,
+    Modifiers, PaintTarget, PointerShape, Rect, Size, Spring, SpringParams, SystemSettings,
+    TextSystem, Tray, TrayEvent, Window, WindowId, WindowRequests, WindowState,
 };
 
 use crate::tree::{NodeId, Surface, Tree};
@@ -52,6 +53,8 @@ struct Common<A: App> {
     view_stale: bool,
     /// 现在按着的 Ctrl、Shift 这些（[`crate::EventCx::modifiers`]）：座位上只有一套，哪个窗口都一样。
     modifiers: Modifiers,
+    /// 系统的双击间隔（[`crate::EventCx::double_click`]）。
+    double_click: Duration,
 }
 
 /// 一个窗口：控件树和只属于它的悬停、按住、焦点、弹出面、定时、画帧统计。
@@ -83,8 +86,12 @@ struct Pane<A: App> {
     tips: Tips,
     /// 这一阵画帧的统计（[`App::frame_stats`]）。
     frames: Frames,
+    /// 窗口管理器给的状态（[`App::window_state`]）。
+    window_state: WindowState,
     /// 要过剪贴板的控件：读到了交给它。
     paste_target: Option<NodeId>,
+    /// 这一下按下有控件说不动焦点（[`crate::EventCx::keep_focus`]）。
+    press_keeps_focus: bool,
     /// 拖进来的东西里有哪几种，现在接着它的控件。
     dragging_in: Option<(tondo::TransferKinds, Option<NodeId>)>,
     /// 控件定的时间，每个控件一个（[`crate::EventCx::wake_after`]）。
@@ -103,6 +110,7 @@ struct Pane<A: App> {
 impl<A: App> Runtime<A> {
     pub fn new(mut app: A) -> Self {
         let theme = app.theme();
+        let labels = Rc::new(app.labels());
         let handle = Handle::new();
         app.started(handle.clone());
         let mut runtime = Self {
@@ -112,11 +120,14 @@ impl<A: App> Runtime<A> {
                     text: TextSystem::new(),
                     theme,
                     scale: 1.0,
+                    text_scale: 1.0,
+                    labels,
                     window: theme.palette.window,
                     pictures: Default::default(),
                 },
                 view_stale: true,
                 modifiers: Modifiers::default(),
+                double_click: SystemSettings::default().double_click,
             },
             panes: Vec::new(),
             theme_from: theme,
@@ -217,6 +228,10 @@ impl<A: App> Runtime<A> {
     /// 等平台同步时收掉。
     fn rebuild(&mut self, now: Instant) {
         self.common.view_stale = false;
+        let labels = self.common.app.labels();
+        if *self.common.shared.labels != labels {
+            self.common.shared.labels = Rc::new(labels);
+        }
         let theme = self.common.app.theme();
         if theme != self.theme_target {
             self.theme_from = self.common.shared.theme;
@@ -309,6 +324,40 @@ impl<A: App> Application for Runtime<A> {
 
     fn set_waker(&mut self, waker: tondo::Waker) {
         self.handle.set_waker(waker);
+    }
+
+    /// 少动画：这个线程上的弹簧从此直接到位；字体缩放变了所有窗口重排、整面重画；应用照它换配色。
+    fn system_settings(&mut self, settings: SystemSettings) {
+        tondo::set_reduced_motion(settings.reduced_motion);
+        let common = &mut self.common;
+        common.double_click = settings.double_click;
+        if settings.text_scale != common.shared.text_scale {
+            common.shared.text_scale = settings.text_scale;
+            for pane in &mut self.panes {
+                pane.tree.invalidate_layout();
+                pane.full_repaint = true;
+            }
+        }
+        common.app.system_settings(settings);
+        common.view_stale = true;
+    }
+
+    fn tray(&self) -> Option<Tray> {
+        self.common.app.tray()
+    }
+
+    fn tray_event(&mut self, event: TrayEvent) {
+        self.common.app.tray_event(event);
+        self.common.view_stale = true;
+    }
+
+    fn launches(&self) -> Vec<u64> {
+        self.common.app.launches()
+    }
+
+    fn launch_token(&mut self, id: u64, token: Option<String>) {
+        self.common.app.launch_token(id, token);
+        self.common.view_stale = true;
     }
 
     fn woken(&mut self) {
@@ -524,3 +573,19 @@ mod access_tests;
 #[cfg(test)]
 #[path = "motion_tests.rs"]
 mod motion_tests;
+
+#[cfg(test)]
+#[path = "title_bar_tests.rs"]
+mod title_bar_tests;
+
+#[cfg(test)]
+#[path = "pointer_tests.rs"]
+mod pointer_tests;
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod settings_tests;
+
+#[cfg(test)]
+#[path = "edit_menu_tests.rs"]
+mod edit_menu_tests;

@@ -1,7 +1,8 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::{Axis, Canvas, Damage, FrameStyle, PaintTarget, Preedit, Rect};
+use crate::{Axis, Canvas, Color, Damage, FrameStyle, Image, PaintTarget, Preedit, Rect};
 
 /// 物理像素下的尺寸。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,6 +53,8 @@ pub enum Key {
     Enter,
     Escape,
     Tab,
+    /// F1、F2……（F2 改名、F11 全屏）。
+    Function(u8),
     Other,
 }
 
@@ -128,10 +131,12 @@ pub enum InputEvent {
     Modifiers(Modifiers),
     Ime(ImeInput),
     KeyboardFocus(bool),
+    /// 窗口管理器改了窗口的状态（最大化、全屏、是不是现在用着的、能做什么）。建好窗口后先来一次。
+    WindowState(WindowState),
     /// 窗口管理器要关这个窗口（标题栏的叉、快捷键）：关不关由应用定，关了就不再在
     /// [`Application::windows`] 里报它。
     CloseRequested,
-    /// 应用要的剪贴板里的东西（[`WindowRequests::paste`]）到了。
+    /// 应用要的剪贴板、主选区里的东西（[`WindowRequests::paste`]、[`WindowRequests::paste_primary`]）到了。
     Pasted(Transfer),
     /// 别的程序拖着东西进了窗口、在窗口里挪：应用在 [`WindowRequests::accept_drop`] 里说这里
     /// 能不能放。
@@ -201,15 +206,56 @@ pub struct Popup {
     pub closing: bool,
 }
 
+/// 指针的样子：CSS 的那一整套，光标主题、合成器（cursor-shape-v1）都按这套名字找。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerShape {
     Default,
-    Text,
+    /// 能点（链接、按钮）。
     Pointer,
+    Text,
+    VerticalText,
+    /// 有右键菜单。
+    ContextMenu,
+    Help,
+    /// 忙，但还能点（后台在读目录）。
+    Progress,
+    /// 忙，点不了。
+    Wait,
+    /// 选表格的格子。
+    Cell,
+    Crosshair,
+    /// 拖放时放下去是：建链接、复制、移动、放不了。
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    /// 这里不能做（禁用的控件上拖）。
+    NotAllowed,
+    /// 能抓着拖（平移放大了的图片）、抓着在拖。
+    Grab,
+    Grabbing,
+    /// 往哪个方向都能滚（中键自动滚动）。
+    AllScroll,
     /// 左右拖着改宽（列宽、左右分开的两块）。
     ColumnResize,
     /// 上下拖着改高（上下分开的两块）。
     RowResize,
+    /// 拖一条边、一个角改大小（只能往外拖的那种）。
+    ResizeNorth,
+    ResizeEast,
+    ResizeSouth,
+    ResizeWest,
+    ResizeNorthEast,
+    ResizeNorthWest,
+    ResizeSouthEast,
+    ResizeSouthWest,
+    /// 两头都能拖。
+    ResizeEastWest,
+    ResizeNorthSouth,
+    ResizeNorthEastSouthWest,
+    ResizeNorthWestSouthEast,
+    ZoomIn,
+    ZoomOut,
 }
 
 /// 窗口底下是什么样：不透明，还是透出后面的桌面（再请合成器把后面模糊掉）。
@@ -246,17 +292,67 @@ pub struct DragImage {
     pub grip: (i32, i32),
 }
 
+/// 窗口管理器给窗口的状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowState {
+    pub maximized: bool,
+    pub fullscreen: bool,
+    /// 是现在用着的窗口：不是的时候自己画的标题栏画淡一点。
+    pub active: bool,
+    /// 窗口管理器做得了哪些（有的平铺的合成器没有最小化）：做不了的按钮不显示。
+    pub can_maximize: bool,
+    pub can_minimize: bool,
+    pub can_fullscreen: bool,
+    /// 右键标题栏能弹出窗口管理器的窗口菜单。
+    pub has_menu: bool,
+}
+
+impl Default for WindowState {
+    /// 窗口管理器说之前：没最大化、用着，能做的都当能做。
+    fn default() -> Self {
+        Self {
+            maximized: false,
+            fullscreen: false,
+            active: true,
+            can_maximize: true,
+            can_minimize: true,
+            can_fullscreen: true,
+            has_menu: true,
+        }
+    }
+}
+
+/// 要窗口管理器对窗口做的事。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WindowAction {
+    /// 按住标题栏拖窗口：交给窗口管理器拖。只在按着指针时有用。
+    Move,
+    Maximize,
+    Unmaximize,
+    Minimize,
+    /// 窗口管理器的窗口菜单（右键标题栏），在窗口里这一点（物理像素）弹出。只在按下指针的事件里有用。
+    ShowMenu {
+        x: f64,
+        y: f64,
+    },
+}
+
 /// 应用处理输入时要窗口去做的事。
 #[derive(Default)]
 pub struct WindowRequests {
-    /// 按住标题栏拖窗口：交给窗口管理器拖。
-    pub begin_move: bool,
+    /// 要窗口管理器做的（拖、最大化、最小化、全屏、窗口菜单）。
+    pub window: Option<WindowAction>,
     /// 退出整个程序（不是关哪个窗口：关窗口是应用不再报它）。
     pub quit: bool,
     /// 放进剪贴板（复制、剪切）。
     pub copy: Option<Transfer>,
+    /// 选好的字（拖着选完松开、Shift 加方向键、全选）：放进主选区，别处按中键就粘贴它。拖着选的半路不给：
+    /// 每挪一下都换一次的话，每次都要经合成器、X 服务器一趟。不选了也留着，别处选了新的才换。
+    pub primary: Option<String>,
     /// 读剪贴板（粘贴），要哪几种；读到了以 [`InputEvent::Pasted`] 交回来。
     pub paste: Option<TransferKinds>,
+    /// 读主选区（中键粘贴），读到了同样以 [`InputEvent::Pasted`] 交回来。
+    pub paste_primary: Option<TransferKinds>,
     /// 把这些东西拖出去：只在按下指针以后的移动事件里有用。
     pub drag: Option<Drag>,
     /// 处理 [`InputEvent::DragEntered`]、[`InputEvent::DragMoved`] 时：拖着的东西停在这里能放，
@@ -269,6 +365,78 @@ pub struct FrameContext {
     pub now: Instant,
     /// 上一帧从开始画到交给系统花的时间。
     pub previous_frame: Duration,
+}
+
+/// 托盘里的图标（状态栏、通知区里那个）：应用报着就显示，不报就收掉（[`Application::tray`]）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tray {
+    /// 图标主题里的名字（装好的程序自己的图标）。
+    pub icon_name: String,
+    /// 主题里找不到 `icon_name` 时画的（没装的程序）。
+    pub icon: Option<Image>,
+    pub title: String,
+    /// 指针停在上面时的说明。
+    pub tooltip: String,
+    /// 要人注意（有新消息）：托盘可能让它闪一下、换个样子。
+    pub attention: bool,
+    /// 右键弹出的菜单。
+    pub menu: Vec<TrayItem>,
+}
+
+/// 托盘菜单里的一项。
+#[derive(Clone, Debug, PartialEq)]
+pub enum TrayItem {
+    /// 点了交回 [`TrayEvent::Menu`]`(id)`。
+    Action {
+        id: u32,
+        label: String,
+        enabled: bool,
+    },
+    /// 带勾的一项，点了交回 [`TrayEvent::Menu`]`(id)`，勾不勾由应用接着报。
+    Check {
+        id: u32,
+        label: String,
+        checked: bool,
+    },
+    Separator,
+}
+
+/// 托盘那边发生的事。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayEvent {
+    /// 点了图标（多数托盘是左键）：一般是开、关主窗口。
+    Activated,
+    /// 点了菜单里编号是这个的一项。
+    Menu(u32),
+}
+
+/// 系统设置里和界面有关的（桌面的设置门户给的，变了马上再给）。没说的是默认值。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SystemSettings {
+    /// 系统偏好深色（`Some(true)`）、浅色，还是没说（`None`）。
+    pub dark: Option<bool>,
+    /// 系统的强调色。
+    pub accent: Option<Color>,
+    pub high_contrast: bool,
+    /// 少动画：框架的弹簧直接到位，应用自己的动效也该省掉。
+    pub reduced_motion: bool,
+    /// 字放大多少倍（「大字体」「字体缩放」）：框架排字时乘上。
+    pub text_scale: f32,
+    /// 两下隔多久以内算连着点（双击、三击）。
+    pub double_click: Duration,
+}
+
+impl Default for SystemSettings {
+    fn default() -> Self {
+        Self {
+            dark: None,
+            accent: None,
+            high_contrast: false,
+            reduced_motion: false,
+            text_scale: 1.0,
+            double_click: Duration::from_millis(400),
+        }
+    }
 }
 
 /// 别的线程叫醒平台的办法：平台开始跑时给应用一个，应用的后台活干完了调它，平台醒来调
@@ -293,6 +461,60 @@ pub struct Window {
     /// 窗口底下是什么样。不是 [`Backdrop::Opaque`] 时，画布里的透明度会原样交给合成器，应用要用
     /// [`crate::Painter::clear`] 画窗口底。
     pub backdrop: Backdrop,
+    /// 挂在哪个窗口下面：窗口管理器把它放在父窗口上面、跟着父窗口，任务栏里不单列。
+    pub parent: Option<Parent>,
+    /// 模态（确认、文件选择这类要先处理完的）：开着时父窗口（[`Parent::Window`] 的话连同它上面的各层父窗口）
+    /// 不收指针、按键，在父窗口上点一下把这个窗口提到前面；窗口管理器把它当父窗口的对话框。父窗口是别的程序的
+    /// 时只告诉窗口管理器，挡不了别的程序的输入。
+    pub modal: bool,
+    /// 全屏。跟着应用的状态走（看视频按的全屏键、内容换了退出）：这里变了平台才让窗口管理器改；用户在
+    /// 窗口管理器那边改的，从 [`InputEvent::WindowState`] 知道。
+    pub fullscreen: bool,
+    /// 最近一次要把窗口提到前面（再开一次程序时）：换成新的一次平台就提一次。程序自己启动时的令牌平台
+    /// 自己用在第一个窗口上，不用放这里。
+    pub activation: Option<Activation>,
+    /// 开着不让屏幕变黑、不待机（看视频时），说明为什么：系统可能把它列出来给人看（「正在播放视频」）。Wayland 上
+    /// 只在窗口看得见时管用。
+    pub keep_awake: Option<String>,
+    /// 窗口的图标（任务栏、切换窗口时）。装好的程序合成器按程序名（app id）从 .desktop 里找，用不着给；没装的
+    /// 程序、X11 上给这个（不是正方形的居中放进正方形里）。
+    pub icon: Option<Image>,
+}
+
+/// 一次「把窗口提到前面、给它焦点」。每要提一次就建一个新的：平台认得出是新的一次，同一个只提一次。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activation {
+    serial: u64,
+    token: Option<String>,
+}
+
+impl Activation {
+    /// `token` 是启动这一次的那边给的令牌：Wayland 的 `XDG_ACTIVATION_TOKEN`、X11 的 `DESKTOP_STARTUP_ID`
+    /// （D-Bus 激活时在 platform-data 的 `activation-token`、`desktop-startup-id` 里）。窗口管理器凭它放行；
+    /// 没有的话多半只让任务栏里的它闪一下（防抢焦点）。
+    pub fn new(token: Option<String>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
+            token: token.filter(|token| !token.is_empty()),
+        }
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+}
+
+/// 父窗口。父窗口没开着、在别的显示协议上（Wayland 会话里给了 X 窗口号）时当独立窗口。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Parent {
+    /// 这个程序自己的另一个窗口（设置、预览跟着主窗口）。
+    Window(WindowId),
+    /// 别的程序在 Wayland 上导出的窗口句柄（xdg-foreign v2）：文件选择门户请求里 `parent_window` 的
+    /// `wayland:` 后面那段。
+    Wayland(String),
+    /// 别的程序的 X 窗口号：`parent_window` 的 `x11:` 后面那段。
+    X11(u32),
 }
 
 impl Window {
@@ -303,7 +525,43 @@ impl Window {
             size: (1180, 760),
             min_size: (640, 420),
             backdrop: Backdrop::Opaque,
+            parent: None,
+            modal: false,
+            fullscreen: false,
+            activation: None,
+            keep_awake: None,
+            icon: None,
         }
+    }
+
+    pub fn keep_awake(mut self, reason: impl Into<String>) -> Self {
+        self.keep_awake = Some(reason.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: Image) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn activation(mut self, activation: Activation) -> Self {
+        self.activation = Some(activation);
+        self
+    }
+
+    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
+        self
+    }
+
+    pub fn parent(mut self, parent: Parent) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
+    pub fn modal(mut self) -> Self {
+        self.modal = true;
+        self
     }
 
     pub fn size(mut self, width: u32, height: u32) -> Self {
@@ -328,7 +586,8 @@ impl Window {
 /// 平台每次交完输入、画完一帧、被叫醒以后调一次 [`Application::windows`]，照着建、收窗口；各窗口的方法
 /// 只拿它报过、还没收的编号来调。
 pub trait Application {
-    /// 现在该开着哪些窗口。平台建新的、收不报的、改了的标题跟着改；一个都不报了平台退出。
+    /// 现在该开着哪些窗口。平台建新的、收不报的、改了的标题跟着改；一个都不报、也没有托盘图标
+    /// （[`Application::tray`]）了平台退出。
     fn windows(&mut self) -> Vec<Window>;
 
     /// 窗口尺寸或缩放变了。之后的第一帧要整帧重画。
@@ -339,6 +598,30 @@ pub trait Application {
 
     /// 别的线程叫醒了平台：应用把交来的事做完。
     fn woken(&mut self) {}
+
+    /// 托盘里要不要有图标、什么样：平台每处理完一件事看一眼，变了才告诉托盘。
+    fn tray(&self) -> Option<Tray> {
+        None
+    }
+
+    /// 托盘那边点了图标、点了菜单里的一项。
+    fn tray_event(&mut self, _event: TrayEvent) {}
+
+    /// 要开的别的程序（「打开方式」、用默认程序打开），各一个编号：平台每处理完一件事看一眼，新的编号向窗口
+    /// 管理器要一个激活令牌（带着最近一次输入，凭它认出是用户要开的），到了交给 [`Application::launch_token`]。
+    /// 交了以后应用不再报这个编号。
+    fn launches(&self) -> Vec<u64> {
+        Vec::new()
+    }
+
+    /// 编号 `id` 的令牌到了：开程序时放进它的环境变量 `XDG_ACTIVATION_TOKEN` 和 `DESKTOP_STARTUP_ID`（D-Bus
+    /// 激活的放进 platform-data 的 `activation-token`、`desktop-startup-id`），新程序的窗口凭它拿到焦点、提到
+    /// 前面。要不到（合成器不支持）是 `None`，照样开。
+    fn launch_token(&mut self, _id: u64, _token: Option<String>) {}
+
+    /// 系统设置读到了、变了（深浅、强调色、少动画、字体缩放、双击间隔）。读不到（没有设置门户）就不调，
+    /// 一直是 [`SystemSettings::default`]。
+    fn system_settings(&mut self, _settings: SystemSettings) {}
 
     fn input(&mut self, window: WindowId, event: InputEvent, requests: &mut WindowRequests);
 
@@ -402,5 +685,20 @@ pub trait Application {
         _canvas: &mut dyn PaintTarget,
         _damage: &mut Damage,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Activation;
+
+    #[test]
+    fn each_activation_is_a_new_one_and_empty_tokens_are_none() {
+        let first = Activation::new(Some("token".into()));
+        let again = Activation::new(Some("token".into()));
+        assert_ne!(first, again, "同一个令牌再要一次也是新的一次");
+        assert_eq!(first.clone(), first);
+        assert_eq!(Activation::new(Some(String::new())).token(), None);
+        assert_eq!(first.token(), Some("token"));
     }
 }

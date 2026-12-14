@@ -1,5 +1,5 @@
-//! 图片：预乘透明度的 RGBA。应用解好码交进来，框架按显示尺寸缩、画，带不带圆角都行。SVG 解析
-//! 一次留着，按显示尺寸画成图片。
+//! 图片：预乘透明度，字节顺序和画布一样（见 [`crate::Canvas`]），画的时候整行拷、不用换算。应用解好码
+//! 交进来，框架按显示尺寸缩、画，带不带圆角都行。SVG 解析一次留着，按显示尺寸画成图片。
 
 use std::fmt;
 use std::sync::{Arc, Weak};
@@ -24,7 +24,7 @@ pub struct Image {
 struct Pixels {
     width: u32,
     height: u32,
-    /// 预乘透明度的 RGBA，一行接一行。
+    /// 预乘透明度，一行接一行，字节顺序和画布一样。
     data: Box<[u8]>,
     /// 每个像素都不透明（照片）：画的时候整行拷，不用逐个看要不要混色。
     opaque: bool,
@@ -67,31 +67,21 @@ impl fmt::Display for WrongPixelCount {
 impl std::error::Error for WrongPixelCount {}
 
 impl Image {
-    /// 解码器给的直通透明度 RGBA：预乘一次存起来，之后画、缩都不用再换算。
+    /// 解码器给的直通透明度 RGBA：预乘、换成画布的字节顺序一次存起来（同一遍里做），之后画、缩都不用
+    /// 再换算。
     pub fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Result<Self, WrongPixelCount> {
         check_length(width, height, rgba.len())?;
         for pixel in rgba.as_chunks_mut::<4>().0 {
             let alpha = u32::from(pixel[3]);
-            if alpha < 255 {
-                for channel in &mut pixel[..3] {
-                    *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
-                }
-            }
+            let premultiply = |channel: u8| ((u32::from(channel) * alpha + 127) / 255) as u8;
+            let [r, g, b, _] = *pixel;
+            *pixel = [premultiply(b), premultiply(g), premultiply(r), pixel[3]];
         }
         Ok(Self::premultiplied(width, height, rgba))
     }
 
-    /// 已经预乘过的 RGBA。
-    pub fn from_premultiplied(
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
-    ) -> Result<Self, WrongPixelCount> {
-        check_length(width, height, rgba.len())?;
-        Ok(Self::premultiplied(width, height, rgba))
-    }
-
-    fn premultiplied(width: u32, height: u32, data: Vec<u8>) -> Self {
+    /// `data` 已经预乘、是画布的字节顺序。
+    pub(crate) fn premultiplied(width: u32, height: u32, data: Vec<u8>) -> Self {
         let opaque = data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
         Self {
             pixels: Arc::new(Pixels {
@@ -116,7 +106,7 @@ impl Image {
         self.pixels.height
     }
 
-    /// 预乘的 RGBA 像素，一行接一行（别的画法上传成纹理用）。
+    /// 预乘的像素，一行接一行，字节顺序和画布一样（别的画法上传成纹理用）。
     pub fn premultiplied_pixels(&self) -> &[u8] {
         &self.pixels.data
     }
@@ -228,7 +218,13 @@ impl Svg {
         );
         let transform = Transform::from_scale(scale, scale).post_translate(offset.0, offset.1);
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
-        Image::premultiplied(pixmap.width(), pixmap.height(), pixmap.take())
+        // 画出来是预乘的 RGBA，换成画布的顺序。
+        let (width, height) = (pixmap.width(), pixmap.height());
+        let mut pixels = pixmap.take();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        Image::premultiplied(width, height, pixels)
     }
 }
 

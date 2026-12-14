@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 /// 弹簧的软硬。控件不自己调参数，只从这几档里选，整个界面的动作才是一个手感。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringParams {
@@ -44,6 +46,17 @@ pub struct Spring {
     velocity: f64,
     target: f64,
     params: SpringParams,
+}
+
+thread_local! {
+    /// 这个线程上的弹簧不动画、直接到位（系统设置里的「少动画」）。按线程记：界面在自己的线程上推弹簧，
+    /// 同一个进程里别的界面（测试）不受影响。
+    static REDUCED_MOTION: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 这个线程（界面线程）上的弹簧从此直接到位、不动画（`true`），或者照常动画。
+pub fn set_reduced_motion(reduced: bool) {
+    REDUCED_MOTION.with(|cell| cell.set(reduced));
 }
 
 /// 积分步长上限。帧间隔可能很长（高刷屏以外、刚从空闲醒来），一步跨太大弹簧会发散。
@@ -102,6 +115,10 @@ impl Spring {
         if self.is_settled() {
             return;
         }
+        if REDUCED_MOTION.with(Cell::get) {
+            self.jump_to(self.target);
+            return;
+        }
         let damping = 2.0 * self.params.damping_ratio * self.params.stiffness.sqrt();
         let mut remaining = seconds.clamp(0.0, MAX_FRAME);
         while remaining > 0.0 {
@@ -148,7 +165,7 @@ impl Inertia {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inertia, Spring, SpringParams};
+    use super::{set_reduced_motion, Inertia, Spring, SpringParams};
 
     fn run(spring: &mut Spring, seconds: f64) {
         let frames = (seconds * 60.0) as usize;
@@ -193,6 +210,26 @@ mod tests {
         let velocity = spring.velocity();
         spring.set_target(-100.0);
         assert_eq!(spring.velocity(), velocity, "换目标不应清掉速度");
+    }
+
+    #[test]
+    fn with_reduced_motion_springs_land_in_one_step_on_this_thread_only() {
+        set_reduced_motion(true);
+        let mut spring = Spring::new(0.0, SpringParams::MOTION);
+        spring.set_target(100.0);
+        spring.step(1.0 / 60.0);
+        assert!(spring.is_settled() && spring.value() == 100.0);
+        let elsewhere = std::thread::spawn(|| {
+            let mut spring = Spring::new(0.0, SpringParams::MOTION);
+            spring.set_target(100.0);
+            spring.step(1.0 / 60.0);
+            spring.value()
+        });
+        assert!(elsewhere.join().unwrap() < 100.0, "别的线程照常动画");
+        set_reduced_motion(false);
+        spring.set_target(0.0);
+        spring.step(1.0 / 60.0);
+        assert!(spring.value() > 0.0, "关了以后照常动画");
     }
 
     #[test]

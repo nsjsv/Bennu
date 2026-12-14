@@ -1,10 +1,10 @@
 //! 能按的控件共用的：悬停、按下的弹簧，以及几档统一的动作。
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use tondo::{Rect, Spring, SpringParams};
 
-use crate::widget::{Animation, Change};
+use crate::widget::{Animation, Change, EventCx};
 
 /// 0..=1 的过渡（开关变色、通知收起）：平滑到位，不冲过头。要弹一下的（打勾、点选、通知升起、
 /// 动来动去的圆钮和选中块）走 [`super::jelly`]。
@@ -125,8 +125,7 @@ pub(crate) fn quantize(value: f64) -> i32 {
     (value * 4096.0).round() as i32
 }
 
-/// 两下之间隔得比这短、离得比这近（物理像素）才算连着点。
-const MULTI_CLICK: Duration = Duration::from_millis(400);
+/// 两下之间离得比这近（物理像素）才算连着点；隔多久照系统设置（[`EventCx::double_click`]）。
 const MULTI_CLICK_DISTANCE: f64 = 6.0;
 
 /// 连着点了几下（双击选词、三击选一行）：离上一下够近、够快就算连着，数到三再从一开始。
@@ -137,9 +136,10 @@ pub(crate) struct Clicks {
 }
 
 impl Clicks {
-    pub(crate) fn press(&mut self, now: Instant, x: f64, y: f64) -> u8 {
+    pub(crate) fn press<S>(&mut self, cx: &EventCx<'_, S>, x: f64, y: f64) -> u8 {
+        let now = cx.now();
         let chained = self.last.is_some_and(|(at, last_x, last_y)| {
-            now.saturating_duration_since(at) <= MULTI_CLICK
+            now.saturating_duration_since(at) <= cx.double_click()
                 && (x - last_x).abs() <= MULTI_CLICK_DISTANCE
                 && (y - last_y).abs() <= MULTI_CLICK_DISTANCE
         });

@@ -97,7 +97,7 @@ impl<S: 'static> List<S> {
     fn press(&mut self, x: f64, y: f64, cx: &mut EventCx<'_, S>) {
         cx.capture_pointer();
         cx.request_focus();
-        let clicks = self.clicks.press(cx.now(), x, y);
+        let clicks = self.clicks.press(cx, x, y);
         let modifiers = cx.modifiers();
         let Some(index) = self.hit(cx, x, y) else {
             let base = if modifiers.ctrl || modifiers.shift {

@@ -205,7 +205,7 @@ impl<S: 'static> Widget<S> for Bubble {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.theme().caption * cx.scale();
+        let size = cx.font_px(cx.theme().caption);
         if self
             .shaped
             .as_ref()

@@ -1,8 +1,10 @@
 use crate::painting::{PaintTarget, Painting, Rasterizer, Recorder};
 use crate::scene::{self, Step};
-use crate::Rect;
+use crate::{Image, Rect};
 
-/// 整个窗口的像素，预乘透明度的 RGBA，一行接一行。
+/// 整个窗口的像素，预乘透明度，一行接一行。一个像素四个字节：B、G、R、A，就是小端机器上的 32 位
+/// ARGB：Wayland 合成器都得收这种共享内存格式，X 的真彩色窗口也是这个顺序，交出去原样拷，不用逐像素
+/// 换红蓝，软件合成的合成器也不用换算（RGBA 顺序的要它慢好几倍的通用路径）。
 ///
 /// 画布自己留一份完整画面，平台只把每帧变了的区域拷给系统的缓冲区：这样不管系统手里压着
 /// 几个缓冲区、各自旧到哪一帧，都只拷差的那些块，不用整帧重画（按缓冲区年龄补画的写法要
@@ -73,7 +75,22 @@ impl Canvas {
         &self.pixels.data
     }
 
-    /// `area`（在画布里）的像素，一行接一行：预乘的 RGBA。
+    /// `(x, y)` 那一点：预乘的 R、G、B、A（不用知道画布里的字节顺序）。
+    pub fn rgba_at(&self, x: u32, y: u32) -> [u8; 4] {
+        let index = (y as usize * self.width() as usize + x as usize) * 4;
+        let [b, g, r, a] = self.pixels.data[index..index + 4]
+            .try_into()
+            .expect("四个字节");
+        [r, g, b, a]
+    }
+
+    /// `area`（在画布里）那块裁成一张图片。
+    pub fn image(&self, area: Rect) -> Image {
+        let area = area.intersect(self.bounds());
+        Image::premultiplied(area.width as u32, area.height as u32, self.region(area))
+    }
+
+    /// `area`（在画布里）的像素，一行接一行，和 [`Self::pixels`] 一样的字节顺序。
     pub fn region(&self, area: Rect) -> Vec<u8> {
         let area = area.intersect(self.bounds());
         let stride = self.width() as usize * 4;

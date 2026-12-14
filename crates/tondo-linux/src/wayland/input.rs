@@ -14,8 +14,8 @@ use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle};
 
-use super::decoration::Zone;
 use super::window::Client;
+use crate::decoration::Zone;
 use crate::keys::key_input;
 
 impl SeatHandler for Client {

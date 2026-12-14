@@ -153,7 +153,7 @@ fn a_blur_waits_for_everything_painted_before_it() {
     apart.painter(bounds).blur_behind(glass, 18.0, 14.0);
     after(&mut apart.painter(bounds));
     assert!(together.pixels() == apart.pixels());
-    let middle = &together.pixels()[(200 * SIZE.0 as usize + 230) * 4..][..4];
+    let middle = together.rgba_at(230, 200);
     assert!(
         middle[0] > 20 && middle[0] < 250,
         "模糊过的边界是混出来的颜色：{middle:?}"

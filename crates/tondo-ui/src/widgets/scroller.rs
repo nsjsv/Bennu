@@ -243,6 +243,7 @@ impl Scroller {
                 });
                 self.drag(at, bounds);
                 cx.capture_pointer();
+                cx.keep_focus();
                 Status::Handled
             }
             Event::PointerMoved { x, y } if self.grab.is_some() => {

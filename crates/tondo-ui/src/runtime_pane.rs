@@ -3,7 +3,9 @@
 
 use std::time::Instant;
 
-use tondo::{accesskit, Damage, PaintTarget, PointerShape, Rect, Size, Window, WindowRequests};
+use tondo::{
+    accesskit, Damage, PaintTarget, PointerShape, Rect, Size, Window, WindowRequests, WindowState,
+};
 
 use super::{Common, Frames, Pane, FIRST_FRAME_SECONDS};
 use crate::tree::{NodeId, Surface, Tree};
@@ -33,7 +35,9 @@ impl<A: App> Pane<A> {
             focus_before_dialog: None,
             tips: Tips::default(),
             frames: Frames::default(),
+            window_state: WindowState::default(),
             paste_target: None,
+            press_keeps_focus: false,
             dragging_in: None,
             timers: Vec::new(),
             requests: WindowRequests::default(),
@@ -100,6 +104,8 @@ impl<A: App> Pane<A> {
             node: id,
             scale: self.tree.surface_scale(self.tree.surface(id)),
             modifiers: common.modifiers,
+            double_click: common.double_click,
+            window_state: self.window_state,
             now,
             tips_awake: self.tips.awake(now),
             outcome: Outcome::default(),
@@ -116,13 +122,24 @@ impl<A: App> Pane<A> {
         if outcome.capture {
             self.captured = Some(id);
         }
+        self.press_keeps_focus |= outcome.keep_focus;
         self.settle_focus(common, now);
         if let Some(at) = outcome.wake {
             self.timers.retain(|(timer, _)| *timer != id);
             self.timers.push((id, at));
         }
-        if outcome.window.paste.is_some() {
+        if outcome.window.paste.is_some() || outcome.window.paste_primary.is_some() {
             self.paste_target = Some(id);
+        }
+        // 菜单挂在开它的控件下面（浮层）：往上交给第一个接的，菜单收起之前交。
+        if let Some(command) = outcome.owner_command {
+            let mut owner = self.tree.parent(id);
+            while let Some(at) = owner {
+                if self.send(common, at, &Event::Command(command), now) == Status::Handled {
+                    break;
+                }
+                owner = self.tree.parent(at);
+            }
         }
         if outcome.close_menus {
             self.close_menus(common, now);
@@ -144,8 +161,10 @@ impl<A: App> Pane<A> {
             });
         }
         let requests = &mut self.requests;
-        requests.begin_move |= outcome.window.begin_move;
+        requests.window = outcome.window.window.or(requests.window);
         requests.paste = outcome.window.paste.or(requests.paste);
+        requests.paste_primary = outcome.window.paste_primary.or(requests.paste_primary);
+        requests.primary = outcome.window.primary.or(requests.primary.take());
         requests.accept_drop = outcome.window.accept_drop.or(requests.accept_drop);
         requests.copy = outcome.window.copy.or(requests.copy.take());
         requests.drag = outcome.window.drag.or(requests.drag.take());

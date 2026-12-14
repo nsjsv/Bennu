@@ -27,9 +27,10 @@ mod text_edit;
 
 pub use accesskit;
 pub use app::{
-    Application, Backdrop, Drag, DragImage, FrameContext, ImeInput, InputEvent, Key, KeyInput,
-    Modifiers, PointerButton, PointerShape, Popup, PopupSide, Rendering, ScrollDelta, Size,
-    Transfer, TransferKinds, Waker, Window, WindowId, WindowRequests, MAIN_WINDOW,
+    Activation, Application, Backdrop, Drag, DragImage, FrameContext, ImeInput, InputEvent, Key,
+    KeyInput, Modifiers, Parent, PointerButton, PointerShape, Popup, PopupSide, Rendering,
+    ScrollDelta, Size, SystemSettings, Transfer, TransferKinds, Tray, TrayEvent, TrayItem, Waker,
+    Window, WindowAction, WindowId, WindowRequests, WindowState, MAIN_WINDOW,
 };
 pub use blur::{blur_reach, BlurPlan};
 pub use canvas::Canvas;
@@ -43,6 +44,6 @@ pub use paragraph::{Caret, Paragraph};
 pub use primitive::{rasterize_glyphs, MaskKey, Primitive, Shape};
 pub use scene::Step;
 pub use shadow::shadow_bounds;
-pub use spring::{Inertia, Spring, SpringParams};
+pub use spring::{set_reduced_motion, Inertia, Spring, SpringParams};
 pub use text::{FontWeight, TextLine, TextSystem};
 pub use text_edit::{DisplayedText, Preedit, TextEdit};

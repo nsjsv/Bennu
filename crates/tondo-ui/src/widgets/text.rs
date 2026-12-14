@@ -175,7 +175,7 @@ impl<S: 'static> Widget<S> for Text {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = self.props.size.unwrap_or(cx.theme().body) * cx.scale();
+        let size = cx.font_px(self.props.size.unwrap_or(cx.theme().body));
         if self
             .shaped
             .as_ref()

@@ -4,11 +4,6 @@ use super::Canvas;
 use crate::raster::{div255, scale_channels};
 use crate::{Color, Rect};
 
-fn pixel(canvas: &Canvas, x: u32, y: u32) -> [u8; 4] {
-    let index = ((y * canvas.width() + x) * 4) as usize;
-    canvas.pixels()[index..index + 4].try_into().unwrap()
-}
-
 #[test]
 fn blending_two_channels_at_once_matches_one_at_a_time() {
     for keep in 0..=255u32 {
@@ -82,7 +77,7 @@ fn painting_never_leaves_the_clip() {
     for y in 0..40 {
         for x in 0..40 {
             let inside = clip.contains(f64::from(x) + 0.5, f64::from(y) + 0.5);
-            assert_eq!(pixel(&canvas, x, y) != [0; 4], inside, "({x}, {y})");
+            assert_eq!(canvas.rgba_at(x, y) != [0; 4], inside, "({x}, {y})");
         }
     }
 }
@@ -94,10 +89,10 @@ fn rounded_rect_corners_are_partially_covered_and_edges_solid() {
     canvas
         .painter(shape)
         .fill_rounded_rect(shape, 10.0, Color::hex(0xffffff));
-    assert_eq!(pixel(&canvas, 0, 0)[3], 0, "角外");
-    assert_eq!(pixel(&canvas, 20, 0)[3], 255, "上边中间");
-    assert_eq!(pixel(&canvas, 0, 20)[3], 255, "左边中间");
-    let partial = (0..20).any(|y| (1..255).contains(&pixel(&canvas, 0, y)[3]));
+    assert_eq!(canvas.rgba_at(0, 0)[3], 0, "角外");
+    assert_eq!(canvas.rgba_at(20, 0)[3], 255, "上边中间");
+    assert_eq!(canvas.rgba_at(0, 20)[3], 255, "左边中间");
+    let partial = (0..20).any(|y| (1..255).contains(&canvas.rgba_at(0, y)[3]));
     assert!(partial, "角的边上应有部分覆盖的像素");
 }
 
@@ -125,7 +120,7 @@ fn corner_masks_match_per_pixel_coverage() {
                     0
                 };
                 assert_eq!(
-                    pixel(&canvas, x as u32, y as u32)[3],
+                    canvas.rgba_at(x as u32, y as u32)[3],
                     expected,
                     "{rect:?} r{radius}，({x}, {y})"
                 );
@@ -156,7 +151,7 @@ fn stroke_spans_match_per_pixel_coverage() {
                 let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
                 let expected = Color::hex(0xffffff).premultiplied(coverage)[3];
                 assert_eq!(
-                    pixel(&canvas, x as u32, y as u32)[3],
+                    canvas.rgba_at(x as u32, y as u32)[3],
                     expected,
                     "{rect:?}，({x}, {y})"
                 );
@@ -190,7 +185,7 @@ fn scaled_strokes_match_per_pixel_coverage() {
             for x in 0..70 {
                 let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
                 assert_eq!(
-                    pixel(&canvas, x as u32, y as u32)[3],
+                    canvas.rgba_at(x as u32, y as u32)[3],
                     white.premultiplied(coverage)[3],
                     "缩放 {scale}，({x}, {y})"
                 );
@@ -212,7 +207,7 @@ fn interior_spans_match_per_pixel_coverage() {
             for x in 0..70 {
                 let expected = (shape.coverage(x, y) * 255.0 + 0.5) as u8;
                 assert_eq!(
-                    pixel(&fast, x as u32, y as u32)[3],
+                    fast.rgba_at(x as u32, y as u32)[3],
                     expected,
                     "缩放 {scale:?}，({x}, {y})"
                 );
@@ -230,14 +225,14 @@ fn shifting_rows_moves_content_and_keeps_outside_untouched() {
             .painter(canvas_bounds())
             .fill_rect(Rect::new(0, y, 4, 1), shade);
     }
-    let before: Vec<[u8; 4]> = (0..6).map(|y| pixel(&canvas, 1, y)).collect();
+    let before: Vec<[u8; 4]> = (0..6).map(|y| canvas.rgba_at(1, y)).collect();
     canvas.shift_rows(Rect::new(1, 1, 2, 4), -1);
     // 区域内往上挪一行：第 1、2、3 行变成原来的第 2、3、4 行。
     for y in 1..4 {
-        assert_eq!(pixel(&canvas, 1, y), before[y as usize + 1]);
+        assert_eq!(canvas.rgba_at(1, y), before[y as usize + 1]);
     }
-    assert_eq!(pixel(&canvas, 0, 1), before[1], "区域外不动");
-    assert_eq!(pixel(&canvas, 1, 5), before[5], "区域外不动");
+    assert_eq!(canvas.rgba_at(0, 1), before[1], "区域外不动");
+    assert_eq!(canvas.rgba_at(1, 5), before[5], "区域外不动");
 
     fn canvas_bounds() -> Rect {
         Rect::new(0, 0, 4, 6)

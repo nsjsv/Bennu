@@ -94,7 +94,7 @@ impl Frame {
         self.shadow
     }
 
-    /// 把画布上 `rect`（画布坐标）那块放进整个表面的像素 `target`（预乘 RGBA，一行
+    /// 把画布上 `rect`（画布坐标）那块放进整个表面的像素 `target`（和画布一样的字节顺序，一行
     /// `surface_size().width` 个像素）。
     pub fn compose(
         &self,
@@ -315,9 +315,11 @@ mod tests {
         target
     }
 
+    /// 表面上 `(x, y)` 那一点：R、G、B、A。
     fn pixel(target: &[u8], width: u32, x: i32, y: i32) -> [u8; 4] {
         let index = ((y as u32 * width + x as u32) * 4) as usize;
-        target[index..index + 4].try_into().unwrap()
+        let [b, g, r, a] = target[index..index + 4].try_into().unwrap();
+        [r, g, b, a]
     }
 
     #[test]

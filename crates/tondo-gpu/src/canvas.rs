@@ -4,8 +4,9 @@ use tondo::{PaintTarget, Painting, Rasterizer, Recorder, Rect, Step};
 
 use crate::GpuContext;
 
-/// 画布像素的格式：和 CPU 画布一样的预乘 RGBA、按 sRGB 的数值混（不在线性空间混），两边画出来一样。
-pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// 画布像素的格式：和 CPU 画布（[`tondo::Canvas`]）一样的字节顺序、预乘、按 sRGB 的数值混（不在线性空间
+/// 混），两边画出来一样。
+pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 /// 显卡上的画布：一张常驻纹理，和 CPU 的 [`tondo::Canvas`] 一个意思，只重画变了的几块，别的留着。
 pub struct GpuCanvas {
@@ -62,7 +63,7 @@ impl GpuCanvas {
         &self.pixels.textures
     }
 
-    /// 画布的像素读回来：预乘的 RGBA，一行接一行（和 [`tondo::Canvas::pixels`] 一样排）。要等显卡画完，
+    /// 画布的像素读回来：预乘的，一行接一行（和 [`tondo::Canvas::pixels`] 一样排）。要等显卡画完，
     /// 只给测试、截图用。
     pub fn read_pixels(&self) -> Vec<u8> {
         read_texture(&self.pixels.context, &self.pixels.textures.texture)

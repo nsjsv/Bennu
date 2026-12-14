@@ -1,4 +1,4 @@
-//! 剪贴板和拖放：每个座位一个数据设备，剪贴板、拖进来、拖出去都经它。
+//! 剪贴板和拖放：每个座位一个数据设备，剪贴板、拖进来、拖出去都经它（主选区另一个设备，见 `primary`）。
 //!
 //! - 一个程序在一个座位上只建一个数据设备：有的合成器每个程序只留一个，后建的顶掉先建的。键盘一
 //!   出现就建，赶在窗口拿到焦点之前，合成器才会把当前的剪贴板发过来。
@@ -19,8 +19,7 @@ use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, ReadPi
 use smithay_client_toolkit::delegate_data_device;
 use smithay_client_toolkit::reexports::calloop::PostAction;
 use tondo::{
-    Backdrop, Damage, Drag, DragImage, InputEvent, Transfer, TransferKinds, WindowId,
-    WindowRequests,
+    Damage, Drag, DragImage, InputEvent, Transfer, TransferKinds, WindowId, WindowRequests,
 };
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
@@ -32,6 +31,7 @@ use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use super::present::Presenter;
+use super::primary::Primary;
 use super::window::Client;
 use crate::transfer::{decode, encode, mimes, offered, pick};
 
@@ -69,6 +69,8 @@ pub(crate) struct Transfers {
     drop_wanted: Option<TransferKinds>,
     /// 最近一次输入的序号。
     pub(crate) serial: u32,
+    /// 主选区（选好的字，中键粘贴）。
+    pub(crate) primary: Primary,
 }
 
 impl Transfers {
@@ -81,6 +83,7 @@ impl Transfers {
             drop_window: None,
             drop_wanted: None,
             serial: 0,
+            primary: Primary::bind(globals, queue),
         }
     }
 
@@ -89,6 +92,7 @@ impl Transfers {
         if let (Some(manager), None) = (&self.manager, &self.device) {
             self.device = Some(manager.get_data_device(queue, seat));
         }
+        self.primary.add_seat(seat, queue);
     }
 }
 
@@ -98,8 +102,14 @@ impl Client {
         if let Some(transfer) = requests.copy.take() {
             self.copy(transfer);
         }
+        if let Some(text) = requests.primary.take() {
+            self.select_primary(text);
+        }
         if let Some(wanted) = requests.paste {
             self.paste(window, wanted);
+        }
+        if let Some(wanted) = requests.paste_primary {
+            self.paste_primary(window, wanted);
         }
         if let Some(drag) = requests.drag.take() {
             self.drag_out(window, drag);
@@ -202,8 +212,6 @@ impl Client {
         let surface = icon.surface.wl_surface();
         let mut damage = Damage::default();
         damage.add(bounds);
-        icon.presenter
-            .prepare(Backdrop::Translucent, self.shm.formats(), bounds);
         if icon
             .presenter
             .present(&image.canvas, &damage, surface, None)
@@ -219,7 +227,7 @@ impl Client {
     }
 
     /// 管道可读时读一段，读完（对方关掉）把内容换成输入交给窗口 `window`。
-    fn read_pipe(
+    pub(super) fn read_pipe(
         &mut self,
         pipe: ReadPipe,
         window: WindowId,
@@ -248,7 +256,7 @@ impl Client {
     }
 
     /// 管道可写时写一段，写完关掉。
-    fn write_pipe(&mut self, pipe: WritePipe, bytes: Vec<u8>) {
+    pub(super) fn write_pipe(&mut self, pipe: WritePipe, bytes: Vec<u8>) {
         let mut written = 0;
         let _ = self.loop_handle.insert_source(pipe, move |_, file, _| {
             let end = (written + PIPE_CHUNK).min(bytes.len());
@@ -263,7 +271,7 @@ impl Client {
     }
 
     /// 平台自己生出的输入（粘贴、放下的内容读完了）交给窗口 `window`。
-    fn deliver(&mut self, window: WindowId, event: InputEvent) {
+    pub(super) fn deliver(&mut self, window: WindowId, event: InputEvent) {
         self.dispatch_input(window, event);
         self.after_event();
     }

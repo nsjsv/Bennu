@@ -13,7 +13,8 @@ use tondo_gpu::{GpuCanvas, GpuContext, GpuError, GpuSurface, Placement, Rendered
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy};
 
-use super::present::{Decorated, PresentError, Presenter};
+use super::present::{PresentError, Presenter};
+use crate::decoration::Decorated;
 
 // 一个窗口（弹出面）一个，两种差几百字节无所谓。
 #[allow(clippy::large_enum_variant)]
@@ -151,12 +152,11 @@ impl Output {
         &mut self,
         damage: &Damage,
         surface: &WlSurface,
-        (pixels, formats): (Backdrop, &[wayland_client::protocol::wl_shm::Format]),
+        pixels: Backdrop,
         decorated: Option<Decorated>,
     ) -> Result<Option<Presented>, Broken> {
         match self {
             Self::Shm { canvas, presenter } => {
-                presenter.prepare(pixels, formats, canvas.bounds());
                 match presenter.present(canvas, damage, surface, decorated) {
                     Ok(()) => Ok(Some(Presented::Attached(surface.clone()))),
                     Err(PresentError::AllBuffersBusy) => Ok(None),

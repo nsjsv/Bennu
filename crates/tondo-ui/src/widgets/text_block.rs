@@ -1,14 +1,18 @@
-//! 多行的一段字（预览里的正文、说明）：按宽度折行，能拖着选、双击选词、三击选一行、Ctrl+A 全选。
+//! 多行的一段字（预览里的正文、属性页里的值）：按宽度折行，能拖着选、双击选词、三击选一行、Ctrl+A 全选、
+//! Ctrl+C 复制，右键有复制、全选。选好的进主选区（别处中键粘贴）。
 
 use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
 use tondo::{FontWeight, Key, Painter, Paragraph, PointerButton, PointerShape};
 
+use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::press::Clicks;
 use crate::theme::Tone;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
-use crate::widget::{newer, AccessCx, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::widget::{
+    newer, AccessCx, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+};
 
 pub struct TextBlock {
     content: String,
@@ -23,9 +27,11 @@ pub struct TextBlock {
     clicks: Clicks,
     dragging: bool,
     has_focus: bool,
+    menu: EditMenu,
 }
 
-/// 一段能选的多行字。默认横向占满，按宽度折行。
+/// 一段能选的多行字。默认横向占满，按宽度折行；`.width(Length::Hug)` 按内容宽（属性页里一行的值），太长
+/// 照样在能占的宽度里折行。
 pub fn paragraph(content: impl Into<String>) -> TextBlock {
     TextBlock {
         content: content.into(),
@@ -40,6 +46,7 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         clicks: Clicks::default(),
         dragging: false,
         has_focus: false,
+        menu: EditMenu::default(),
     }
 }
 
@@ -70,6 +77,18 @@ impl TextBlock {
         self.selected().map_or("", |range| &self.content[range])
     }
 
+    fn copy<S>(&self, cx: &mut EventCx<'_, S>) {
+        if self.selected().is_some() {
+            cx.copy(tondo::Transfer::Text(self.selected_text().to_owned()));
+        }
+    }
+
+    fn select_all<S>(&mut self, cx: &mut EventCx<'_, S>) {
+        self.selection = Some((0, self.content.len()));
+        cx.select_primary(&self.content);
+        cx.invalidate(Change::PAINT);
+    }
+
     fn hit(&self, bounds: tondo::Rect, x: f64, y: f64) -> Option<usize> {
         let (_, _, paragraph) = self.shaped.as_ref()?;
         Some(paragraph.hit(x as f32 - bounds.x as f32, y as f32 - bounds.y as f32))
@@ -98,16 +117,24 @@ impl<S: 'static> Widget<S> for TextBlock {
         change
     }
 
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let menu = self
+            .menu
+            .panel(Editing::ReadOnly, self.selected().is_some());
+        Children::New(menu.into_iter().collect())
+    }
+
     fn frame(&self) -> Frame {
         self.frame
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        self.menu.sync_labels(cx);
         let scale = cx.scale();
         let width = constraints
             .fit(self.frame, Extent::new(constraints.max.width, 0.0), scale)
             .width;
-        let size = self.size.unwrap_or(cx.theme().body) * scale;
+        let size = cx.font_px(self.size.unwrap_or(cx.theme().body));
         let stale = self
             .shaped
             .as_ref()
@@ -119,11 +146,16 @@ impl<S: 'static> Widget<S> for TextBlock {
             self.shaped = Some((size, width, paragraph));
         }
         let (_, _, paragraph) = self.shaped.as_ref().expect("刚排好");
-        constraints.fit(
-            self.frame,
-            Extent::new(width, paragraph.height().ceil()),
-            scale,
-        )
+        let natural = match self.frame.width {
+            Length::Hug => paragraph.width().ceil(),
+            _ => width,
+        };
+        let height = paragraph.height().ceil();
+        cx.set_float(
+            self.menu
+                .panel(Editing::ReadOnly, self.selected().is_some()),
+        );
+        constraints.fit(self.frame, Extent::new(natural, height), scale)
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -145,6 +177,18 @@ impl<S: 'static> Widget<S> for TextBlock {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if self.menu.open_on(event, cx) {
+            cx.request_focus();
+            return Status::Handled;
+        }
+        if self.menu.close_on(event, cx) {
+            return Status::Handled;
+        }
+        match EditCommand::of(event) {
+            Some(EditCommand::Copy) => self.copy(cx),
+            Some(EditCommand::SelectAll) => self.select_all(cx),
+            _ => {}
+        }
         match event {
             Event::PointerPressed {
                 x,
@@ -156,7 +200,7 @@ impl<S: 'static> Widget<S> for TextBlock {
                     return Status::Handled;
                 };
                 let (_, _, paragraph) = self.shaped.as_ref().expect("能点到就排过");
-                let range = match self.clicks.press(cx.now(), *x, *y) {
+                let range = match self.clicks.press(cx, *x, *y) {
                     1 => byte..byte,
                     2 => paragraph.word_at(byte),
                     _ => paragraph.line_at(byte),
@@ -178,20 +222,23 @@ impl<S: 'static> Widget<S> for TextBlock {
             }
             Event::PointerReleased { .. } if self.dragging => {
                 self.dragging = false;
+                cx.select_primary(self.selected_text());
                 Status::Handled
             }
             Event::Key(input) if input.modifiers.ctrl && input.text.as_deref() == Some("a") => {
-                self.selection = Some((0, self.content.len()));
-                cx.invalidate(Change::PAINT);
+                self.select_all(cx);
                 Status::Handled
             }
             Event::Key(input) if super::text_input::clipboard_key(input) == Some('c') => {
-                if self.selected().is_some() {
-                    cx.copy(tondo::Transfer::Text(self.selected_text().to_owned()));
-                }
+                self.copy(cx);
                 Status::Handled
             }
+            Event::Command(_) => Status::Handled,
             Event::Key(input) if input.key == Key::Escape => {
+                cx.release_focus();
+                Status::Handled
+            }
+            Event::PressedElsewhere => {
                 cx.release_focus();
                 Status::Handled
             }

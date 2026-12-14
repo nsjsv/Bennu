@@ -3,17 +3,11 @@
 use super::{Image, Svg, WrongPixelCount};
 use crate::{Canvas, Rect};
 
-fn pixel(canvas: &Canvas, x: u32, y: u32) -> [u8; 4] {
-    let index = ((y * canvas.width() + x) * 4) as usize;
-    canvas.pixels()[index..index + 4]
-        .try_into()
-        .expect("四个字节")
-}
-
 #[test]
 fn straight_alpha_is_premultiplied_once_and_sizes_are_checked() {
     let image = Image::from_rgba(1, 1, vec![200, 100, 0, 128]).expect("尺寸对");
-    assert_eq!(&*image.pixels.data, &[100, 50, 0, 128]);
+    // 存成画布的字节顺序：B、G、R、A。
+    assert_eq!(&*image.pixels.data, &[0, 50, 100, 128]);
     assert_eq!(
         Image::from_rgba(2, 2, vec![0; 4]),
         Err(WrongPixelCount {
@@ -34,9 +28,7 @@ fn shrinking_averages_instead_of_picking_pixels() {
             [value, value, value, 255]
         })
         .collect();
-    let image = Image::from_premultiplied(size, size, data)
-        .expect("尺寸对")
-        .scaled(8, 8);
+    let image = Image::premultiplied(size, size, data).scaled(8, 8);
     for pixel in image.pixels.data.as_chunks::<4>().0 {
         assert!((110..=145).contains(&pixel[0]), "{pixel:?}");
         assert_eq!(pixel[3], 255);
@@ -52,9 +44,9 @@ fn a_rounded_frame_hides_the_corners_and_copies_the_middle() {
     canvas
         .painter(bounds)
         .draw_image(&image, (10, 10), frame, 10.0);
-    assert_eq!(pixel(&canvas, 30, 30), [30, 60, 90, 255], "中间原样拷");
-    assert_eq!(pixel(&canvas, 10, 10), [0, 0, 0, 0], "角上透明");
-    assert_eq!(pixel(&canvas, 5, 30), [0, 0, 0, 0], "框外不画");
+    assert_eq!(canvas.rgba_at(30, 30), [30, 60, 90, 255], "中间原样拷");
+    assert_eq!(canvas.rgba_at(10, 10), [0, 0, 0, 0], "角上透明");
+    assert_eq!(canvas.rgba_at(5, 30), [0, 0, 0, 0], "框外不画");
 }
 
 #[test]
@@ -66,7 +58,7 @@ fn an_svg_renders_at_the_requested_size() {
     let image = svg.render(32, 32);
     assert_eq!((image.width(), image.height()), (32, 32));
     let center = &image.pixels.data[(16 * 32 + 16) * 4..][..4];
-    assert_eq!(center, [255, 0, 0, 255]);
+    assert_eq!(center, [0, 0, 255, 255], "红色，画布的字节顺序");
 }
 
 #[test]
@@ -76,7 +68,7 @@ fn images_decoded_on_another_thread_can_be_handed_back_whole() {
         .join()
         .expect("后台线程跑完")
         .expect("尺寸对");
-    assert_eq!(&*image.pixels.data, &[100, 50, 0, 128]);
+    assert_eq!(&*image.pixels.data, &[0, 50, 100, 128]);
     let icon = std::thread::spawn(|| {
         Svg::parse(br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#)
     })

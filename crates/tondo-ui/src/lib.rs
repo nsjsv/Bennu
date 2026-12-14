@@ -5,7 +5,9 @@
 //! 状态变了重新生成描述、和上次比较，只动变了的控件；哪里要重画也是框架自己算。
 
 mod element;
+mod event_cx;
 mod handle;
+mod labels;
 mod runtime;
 mod selection;
 mod theme;
@@ -16,6 +18,7 @@ mod widgets {
     pub mod button;
     pub mod choice;
     pub mod dialog;
+    mod edit_menu;
     pub mod icon;
     pub mod item;
     mod jelly;
@@ -25,6 +28,7 @@ mod widgets {
     pub mod menu;
     pub mod nav;
     pub mod picture;
+    pub mod pointer;
     mod press;
     pub mod ring;
     pub mod scroll;
@@ -43,11 +47,15 @@ mod widgets {
 
 pub use element::{Element, Key};
 pub use handle::Handle;
+pub use labels::Labels;
 pub use runtime::{FrameStats, Runtime};
 pub use selection::Selection;
 pub use theme::{Palette, Radii, Theme, Tint, Tone};
 pub use tondo::accesskit;
-pub use tondo::{PopupSide, Rendering, Window, WindowId, MAIN_WINDOW};
+pub use tondo::{
+    Activation, Parent, PointerShape, PopupSide, Rendering, SystemSettings, Tray, TrayEvent,
+    TrayItem, Window, WindowId, WindowState, MAIN_WINDOW,
+};
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
@@ -69,6 +77,7 @@ pub use widgets::nav::{nav, Nav};
 pub use widgets::picture::{image, svg, Fit, Picture};
 
 pub use tondo::{Image, Svg};
+pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};
 pub use widgets::segmented::{segmented, Segmented};
@@ -80,7 +89,7 @@ pub use widgets::text_block::{paragraph, TextBlock};
 pub use widgets::text_input::{text_area, text_input, TextInput};
 pub use widgets::toast::{toast, Toast};
 pub use widgets::tooltip::{tooltip, Tooltip};
-pub use widgets::window::{drag_window, DragWindow};
+pub use widgets::window::{drag_window, window_button, DragWindow, WindowButton};
 
 use std::time::Instant;
 
@@ -89,7 +98,7 @@ use tondo::KeyInput;
 /// 一个应用。
 pub trait App: Sized + 'static {
     /// 现在开着哪些窗口（[`Window`]：编号、标题、大小、窗口底）。开关窗口就是改状态，这里报的跟着变；
-    /// 一个都不报了程序退出。默认一个 [`MAIN_WINDOW`]。
+    /// 一个都不报、也没有托盘图标（[`App::tray`]）了程序退出。默认一个 [`MAIN_WINDOW`]。
     fn windows(&self) -> Vec<Window> {
         vec![Window::new(MAIN_WINDOW, "")]
     }
@@ -139,6 +148,37 @@ pub trait App: Sized + 'static {
     fn frame_stats(&mut self, _window: WindowId, _stats: FrameStats) -> bool {
         false
     }
+
+    /// 托盘里要不要有图标、什么样（[`Tray`]）：开关就是改状态，这里报的跟着变。默认没有。
+    fn tray(&self) -> Option<Tray> {
+        None
+    }
+
+    /// 托盘那边点了图标、点了菜单里的一项；框架接着重新描述。
+    fn tray_event(&mut self, _event: TrayEvent) {}
+
+    /// 要开的别的程序（「打开方式」、用默认程序打开），各一个编号：开程序就是把它记进状态，这里报着。框架向
+    /// 窗口管理器要激活令牌，到了交给 [`App::launch_token`]，应用这时才真的开、不再报它。
+    fn launches(&self) -> Vec<u64> {
+        Vec::new()
+    }
+
+    /// 编号 `id` 的令牌到了（要不到是 `None`，照样开）：放进新程序的环境变量 `XDG_ACTIVATION_TOKEN` 和
+    /// `DESKTOP_STARTUP_ID`，它的窗口凭它拿到焦点。框架接着重新描述。
+    fn launch_token(&mut self, _id: u64, _token: Option<String>) {}
+
+    /// 框架自己画的字（输入框、能选的字的右键菜单），按界面语言给。默认英文。
+    fn labels(&self) -> Labels {
+        Labels::default()
+    }
+
+    /// 系统设置读到了、变了。少动画、字体缩放、双击间隔框架自己照办；深浅、强调色、高对比由应用照它换配色
+    /// （[`App::theme`]），框架接着重新描述。没有设置门户时不调。
+    fn system_settings(&mut self, _settings: SystemSettings) {}
+
+    /// 窗口管理器改了窗口 `window` 的状态（最大化、全屏、是不是现在用着的、能做什么）。自己画标题栏的
+    /// 存下来，照它换「最大化 / 还原」、不显示做不了的按钮、没在用时画淡一点；框架接着重新描述。
+    fn window_state(&mut self, _window: WindowId, _state: WindowState) {}
 }
 
 /// 竖着排一组控件：`column![text("标题"), button("确定")]`。

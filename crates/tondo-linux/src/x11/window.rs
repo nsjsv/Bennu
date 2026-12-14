@@ -1,12 +1,15 @@
-//! 一个窗口：X 窗口、画布、交画面、帧的节拍、定时、弹出面、读屏适配器。外框由窗口管理器画。
+//! 一个窗口：X 窗口、画布、交画面、帧的节拍、定时、弹出面、读屏适配器。外框自己画（见 `frame`）：X 窗口比
+//! 内容大一圈，画布只有内容那么大。
 
 use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
-use tondo::{Backdrop, Damage, FrameContext, InputEvent, PointerShape, Size, WindowId};
+use tondo::{
+    Activation, Backdrop, Damage, FrameContext, InputEvent, Parent, PointerShape, Size, WindowId,
+    WindowState,
+};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
-use x11rb::properties::WmSizeHints;
 use x11rb::protocol::xproto::{
     AtomEnum, ClientMessageEvent, ConfigureNotifyEvent, ConnectionExt as _, CreateGCAux,
     CreateWindowAux, EventMask, Gcontext, Gravity, PropMode, Window as XWindow, WindowClass,
@@ -15,8 +18,10 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
-use super::output::{Drawable, Output, Sent};
+use super::frame::WindowFrame;
+use super::output::{Drawable, Framed, Output, Sent};
 use super::popups::Popups;
+use crate::parent::{modal_blockers, own_parent};
 
 /// 窗口要收的事件。
 fn events() -> EventMask {
@@ -36,20 +41,17 @@ fn events() -> EventMask {
 /// XDND 协议的版本：别的程序拖东西进来时看窗口上的这个。
 const XDND_VERSION: u32 = 5;
 
-/// 窗口管理器拖窗口的方向里「挪」那一个（`_NET_WM_MOVERESIZE`）。
-const MOVE: u32 = 8;
-
 pub(crate) struct X11Window {
     pub(crate) id: WindowId,
     pub(crate) xid: XWindow,
     gc: Gcontext,
-    spec: tondo::Window,
+    pub(crate) spec: tondo::Window,
     pub(crate) output: Output,
     pub(crate) popups: Popups,
     /// 映射了：之前画了也看不见。
     pub(crate) mapped: bool,
-    /// 露出来了（服务器不替窗口留画面）：下一帧整窗交。
-    exposed: bool,
+    /// 露出来了（服务器不替窗口留画面）、外框宽度变了：下一帧整窗交。
+    pub(crate) exposed: bool,
     /// 交了一帧、服务器还没拷完：这时不画。
     pub(crate) frame_pending: bool,
     /// 最早什么时候画下一帧（上一帧开始画加一次刷新）。
@@ -65,8 +67,18 @@ pub(crate) struct X11Window {
     pub(crate) access_active: bool,
     /// 已经给这个窗口设的指针形状。
     pub(crate) shown_cursor: Option<PointerShape>,
-    /// 已经请窗口管理器模糊后面没有。
-    blurred: bool,
+    /// 设在 `WM_TRANSIENT_FOR` 上的父窗口。
+    transient_for: Option<XWindow>,
+    /// 被哪个模态窗口挡着：这时指针、按键不交给应用，按下时把那个窗口提到前面。
+    pub(crate) blocked_by: Option<WindowId>,
+    /// 上次告诉应用的窗口状态。
+    pub(crate) state: Option<WindowState>,
+    /// 做过的最近一次「提到前面」。
+    pub(crate) activated: Option<Activation>,
+    /// 拿着的「别黑屏」（经 D-Bus），收掉就撤销。
+    pub(crate) awake: Option<crate::inhibit::BusInhibit>,
+    /// 自己画的外框。
+    pub(crate) frame: WindowFrame,
 }
 
 impl X11Window {
@@ -77,6 +89,7 @@ impl X11Window {
             .chain(self.frame_timer)
     }
 
+    /// 内容（画布）多大，物理像素；X 窗口还要加上两边的外框。
     pub(crate) fn size(&self) -> (u32, u32) {
         let bounds = self.output.bounds();
         (bounds.width as u32, bounds.height as u32)
@@ -92,23 +105,27 @@ impl X11Window {
 }
 
 impl Client {
-    fn physical(&self, logical: (u32, u32)) -> (u32, u32) {
+    pub(crate) fn physical(&self, logical: (u32, u32)) -> (u32, u32) {
         let scale = |value: u32| ((f64::from(value) * self.scale).round() as u32).max(1);
         (scale(logical.0), scale(logical.1))
     }
 
-    pub(crate) fn create_window(&mut self, spec: tondo::Window) -> Result<(), ReplyOrIdError> {
+    /// 建窗口，还不映射：父窗口设好了再映射（[`Self::map_window`]），窗口管理器映射时按它摆位置。
+    pub(crate) fn create_window(&mut self, spec: tondo::Window) -> Result<XWindow, ReplyOrIdError> {
+        let mut frame = self.new_frame(spec.fullscreen);
         let conn = &*self.conn;
         let xid = conn.generate_id()?;
         let (width, height) = self.physical(spec.size);
+        let outer = |content: u32| content + 2 * frame.margin as u32;
+        frame.outer = (outer(width), outer(height));
         conn.create_window(
             self.visual.depth,
             xid,
             self.root,
             0,
             0,
-            width as u16,
-            height as u16,
+            frame.outer.0 as u16,
+            frame.outer.1 as u16,
             0,
             WindowClass::INPUT_OUTPUT,
             self.visual.id,
@@ -127,12 +144,16 @@ impl Client {
             AtomEnum::ATOM,
             &[atoms.WM_DELETE_WINDOW],
         )?;
+        let kind = match spec.modal {
+            true => atoms._NET_WM_WINDOW_TYPE_DIALOG,
+            false => atoms._NET_WM_WINDOW_TYPE_NORMAL,
+        };
         conn.change_property32(
             PropMode::REPLACE,
             xid,
             atoms._NET_WM_WINDOW_TYPE,
             AtomEnum::ATOM,
-            &[atoms._NET_WM_WINDOW_TYPE_NORMAL],
+            &[kind],
         )?;
         conn.change_property32(
             PropMode::REPLACE,
@@ -157,10 +178,27 @@ impl Client {
             class.as_bytes(),
         )?;
         self.set_title(xid, &spec.title)?;
-        self.set_min_size(xid, spec.min_size)?;
+        self.set_icon(xid, spec.icon.as_ref())?;
+        self.hide_window_manager_frame(xid)?;
+        // 映射以前直接写属性，窗口管理器映射时照它（映射以后要发消息，见 `change_wm_state`）。
+        let states: Vec<_> = [
+            (spec.fullscreen, self.atoms._NET_WM_STATE_FULLSCREEN),
+            (spec.modal, self.atoms._NET_WM_STATE_MODAL),
+        ]
+        .into_iter()
+        .filter_map(|(wanted, state)| wanted.then_some(state))
+        .collect();
+        if !states.is_empty() {
+            conn.change_property32(
+                PropMode::REPLACE,
+                xid,
+                self.atoms._NET_WM_STATE,
+                AtomEnum::ATOM,
+                &states,
+            )?;
+        }
         let gc = conn.generate_id()?;
         conn.create_gc(gc, xid, &CreateGCAux::new().graphics_exposures(0))?;
-        conn.map_window(xid)?;
         self.app
             .configure(spec.id, Size { width, height }, self.scale);
         self.ime.create_context(spec.id, xid);
@@ -184,27 +222,113 @@ impl Client {
             previous_frame: Duration::ZERO,
             access_active: false,
             shown_cursor: None,
-            blurred: false,
+            transient_for: None,
+            blocked_by: None,
+            state: None,
+            activated: None,
+            awake: None,
+            frame,
         });
+        // 映射以前说好外框多宽：窗口管理器摆位置时按内容算。
+        self.announce_frame(self.windows.len() - 1)?;
+        Ok(xid)
+    }
+
+    pub(crate) fn map_window(&self, xid: XWindow) -> Result<(), ReplyOrIdError> {
+        self.conn.map_window(xid)?;
         Ok(())
     }
 
-    /// 应用改了标题、最小尺寸、窗口底。
+    /// 各窗口照应用报的设 `WM_TRANSIENT_FOR`：窗口管理器把它当父窗口的对话框，放在上面、跟着走。父窗口
+    /// 没开着、句柄是 Wayland 的时候删掉。建完、收完窗口以后调：父窗口可能排在后面才建，收了的父窗口
+    /// 也要从孩子身上摘掉。
+    pub(crate) fn sync_parents(&mut self) -> Result<(), ReplyOrIdError> {
+        for index in 0..self.windows.len() {
+            let windows = &self.windows;
+            let wanted = match &windows[index].spec.parent {
+                Some(Parent::Window(_)) => own_parent(windows.len(), |at| &windows[at].spec, index)
+                    .map(|parent| windows[parent].xid),
+                Some(Parent::X11(xid)) => Some(*xid),
+                Some(Parent::Wayland(_)) | None => None,
+            };
+            let top = &windows[index];
+            if top.transient_for == wanted {
+                continue;
+            }
+            match wanted {
+                Some(parent) => self.conn.change_property32(
+                    PropMode::REPLACE,
+                    top.xid,
+                    AtomEnum::WM_TRANSIENT_FOR,
+                    AtomEnum::WINDOW,
+                    &[parent],
+                )?,
+                None => self
+                    .conn
+                    .delete_property(top.xid, AtomEnum::WM_TRANSIENT_FOR.into())?,
+            };
+            self.windows[index].transient_for = wanted;
+        }
+        self.sync_blockers();
+        Ok(())
+    }
+
+    /// 各窗口被谁挡着跟上（[`tondo::Window::modal`]）；刚被挡住、指针还在上面的当指针离开了（悬停的不再亮着）。
+    fn sync_blockers(&mut self) {
+        let windows = &self.windows;
+        let blockers = modal_blockers(windows.len(), |at| &windows[at].spec);
+        for (index, blocker) in blockers.into_iter().enumerate() {
+            let blocked_by = blocker.map(|modal| self.windows[modal].id);
+            let top = &mut self.windows[index];
+            let newly = blocked_by.is_some() && top.blocked_by.is_none();
+            top.blocked_by = blocked_by;
+            if newly && self.pointer_window == Some(top.id) {
+                let window = top.id;
+                self.dispatch_input(window, InputEvent::PointerLeft);
+            }
+        }
+    }
+
+    /// 窗口 `index` 被模态窗口挡着时，这件事交不交给应用；不交的按下把挡着的那个提到前面。
+    pub(crate) fn let_through(&self, index: usize, event: &InputEvent) -> bool {
+        let Some(modal) = self.windows[index].blocked_by else {
+            return true;
+        };
+        if crate::parent::reaches_blocked_window(event) {
+            return true;
+        }
+        if let (InputEvent::PointerPressed { .. }, Some(modal)) = (event, self.index_of(modal)) {
+            self.request_activation(modal, self.last_time);
+        }
+        false
+    }
+
+    /// 应用改了标题、最小尺寸、窗口底（父窗口在 [`Self::sync_parents`] 里跟上）。
     pub(crate) fn update_window(
         &mut self,
         index: usize,
         spec: tondo::Window,
     ) -> Result<(), ReplyOrIdError> {
         let (xid, old) = (self.windows[index].xid, &self.windows[index].spec);
-        let (title, min_size) = (spec.title != old.title, spec.min_size != old.min_size);
+        let title = spec.title != old.title;
+        let fullscreen = (spec.fullscreen != old.fullscreen).then_some(spec.fullscreen);
+        let modal = (spec.modal != old.modal).then_some(spec.modal);
+        if spec.icon != old.icon {
+            self.set_icon(xid, spec.icon.as_ref())?;
+        }
         if title {
             self.set_title(xid, &spec.title)?;
         }
-        if min_size {
-            self.set_min_size(xid, spec.min_size)?;
+        if let Some(fullscreen) = fullscreen {
+            let state = self.atoms._NET_WM_STATE_FULLSCREEN;
+            self.change_wm_state(index, state, fullscreen);
+        }
+        if let Some(modal) = modal {
+            self.change_wm_state(index, self.atoms._NET_WM_STATE_MODAL, modal);
         }
         self.windows[index].spec = spec;
-        Ok(())
+        // 最小尺寸、窗口底（不透明、模糊的区域）变了的话说一声。
+        self.announce_frame(index)
     }
 
     fn set_title(&self, xid: XWindow, title: &str) -> Result<(), ReplyOrIdError> {
@@ -221,11 +345,19 @@ impl Client {
         Ok(())
     }
 
-    fn set_min_size(&self, xid: XWindow, logical: (u32, u32)) -> Result<(), ReplyOrIdError> {
-        let (width, height) = self.physical(logical);
-        let mut hints = WmSizeHints::new();
-        hints.min_size = Some((width as i32, height as i32));
-        hints.set_normal_hints(&*self.conn, xid)?.check()?;
+    /// 任务栏、切换窗口时的图标（`_NET_WM_ICON`，几种大小），没给的删掉（窗口管理器按程序名找）。
+    fn set_icon(&self, xid: XWindow, icon: Option<&tondo::Image>) -> Result<(), ReplyOrIdError> {
+        let property = self.atoms._NET_WM_ICON;
+        match icon {
+            Some(icon) => self.conn.change_property32(
+                PropMode::REPLACE,
+                xid,
+                property,
+                AtomEnum::CARDINAL,
+                &crate::icon::x11_icon(icon),
+            )?,
+            None => self.conn.delete_property(xid, property)?,
+        };
         Ok(())
     }
 
@@ -234,22 +366,10 @@ impl Client {
         let Some((index, None)) = self.locate(event.window) else {
             return;
         };
-        let size = (u32::from(event.width), u32::from(event.height));
-        let top = &mut self.windows[index];
-        if size != top.size() {
-            top.output.resize(size.0, size.1);
-            top.exposed = true;
-            top.woken = true;
-            self.app.configure(
-                top.id,
-                Size {
-                    width: size.0,
-                    height: size.1,
-                },
-                self.scale,
-            );
+        self.windows[index].frame.outer = (u32::from(event.width), u32::from(event.height));
+        if let Err(error) = self.fit_content(index) {
+            self.fail(error.into());
         }
-        self.window_moved(index);
     }
 
     pub(crate) fn mapped(&mut self, xid: XWindow) {
@@ -257,6 +377,7 @@ impl Client {
             let top = &mut self.windows[index];
             top.mapped = true;
             top.woken = true;
+            self.refresh_window_state(xid);
         }
     }
 
@@ -276,7 +397,7 @@ impl Client {
         }
     }
 
-    /// 缩放变了：窗口大小（物理像素）不变，按新缩放重排重画。
+    /// 缩放变了：窗口大小（物理像素）不变，外框宽度跟着缩放变，按新缩放重排重画。
     pub(crate) fn rescaled(&mut self, index: usize) {
         let top = &mut self.windows[index];
         let (width, height) = top.size();
@@ -284,6 +405,9 @@ impl Client {
         top.woken = true;
         self.app
             .configure(top.id, Size { width, height }, self.scale);
+        if let Err(error) = self.fit_content(index) {
+            self.fail(error.into());
+        }
     }
 
     /// 画一帧：先窗口、再每块弹出面。
@@ -301,22 +425,34 @@ impl Client {
             .paint(top.id, frame, top.output.canvas(), &mut damage);
         if std::mem::take(&mut top.exposed) {
             damage.add(top.output.bounds());
+            top.frame.invalidate();
         }
         self.sync_popups(index)?;
+        let style = self.app.frame_style();
         let top = &mut self.windows[index];
+        let bounds = top.output.bounds();
+        let content = Size {
+            width: bounds.width as u32,
+            height: bounds.height as u32,
+        };
+        let regions = top.frame.refresh(&style, content, self.scale, &damage);
+        let framed = top
+            .frame
+            .decorated()
+            .map(|decorated| Framed { decorated, regions });
+        // 有外框时窗口上有透明的阴影和圆角，不管应用的窗口底是什么都要按透明度混。
         let drawable = Drawable {
             xid: top.xid,
             gc: top.gc,
-            size: top.size(),
+            size: top.frame.outer,
             origin: (0, 0),
-            translucent: top.spec.backdrop != Backdrop::Opaque,
+            translucent: framed.is_some() || top.spec.backdrop != Backdrop::Opaque,
         };
-        let sent = top
-            .output
-            .present(&self.conn, self.shared_memory, &drawable, &damage)?;
+        let sent =
+            top.output
+                .present(&self.conn, self.shared_memory, &drawable, &damage, framed)?;
         let waits = self.sent(index, sent);
         let popups_wait = self.present_popups(index)?;
-        self.sync_blur(index)?;
         let top = &mut self.windows[index];
         top.frame_pending = waits || popups_wait;
         top.next_frame = started + self.frame_interval;
@@ -380,46 +516,6 @@ impl Client {
         if let Some((index, _)) = self.locate(drawable) {
             self.windows[index].frame_pending = false;
         }
-    }
-
-    /// 应用要「窗口底模糊」时请窗口管理器模糊后面（支持的窗口管理器认这个属性，空的就是整个窗口）。
-    fn sync_blur(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
-        let top = &mut self.windows[index];
-        let wanted = top.spec.backdrop == Backdrop::Blurred;
-        if wanted == top.blurred {
-            return Ok(());
-        }
-        top.blurred = wanted;
-        let property = self.atoms._KDE_NET_WM_BLUR_BEHIND_REGION;
-        match wanted {
-            true => self.conn.change_property32(
-                PropMode::REPLACE,
-                top.xid,
-                property,
-                AtomEnum::CARDINAL,
-                &[],
-            )?,
-            false => self.conn.delete_property(top.xid, property)?,
-        };
-        Ok(())
-    }
-
-    /// 按住标题栏拖窗口：放开刚才按下时的隐式抓取，交给窗口管理器拖。
-    pub(crate) fn begin_move(&mut self, index: usize) {
-        let (x, y) = self.last_press;
-        let message = ClientMessageEvent::new(
-            32,
-            self.windows[index].xid,
-            self.atoms._NET_WM_MOVERESIZE,
-            [x as u32, y as u32, MOVE, 1, 1],
-        );
-        let _ = self.conn.ungrab_pointer(x11rb::CURRENT_TIME);
-        let _ = self.conn.send_event(
-            false,
-            self.root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            message,
-        );
     }
 
     /// 窗口管理器要关窗口、别的程序拖着东西进来了。

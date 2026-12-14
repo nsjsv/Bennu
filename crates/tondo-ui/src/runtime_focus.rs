@@ -10,14 +10,15 @@ use crate::App;
 
 impl<A: App> Pane<A> {
     /// 对话框开着时焦点只在框里：刚开时挪进去（第一个能拿焦点的，没有就谁也不给），记下原来在哪；
-    /// 关了还回去（原来的还在的话）。
+    /// 关了还回去（原来的还在的话）。开着时框里的交出了焦点（在框里空白处按了一下）就谁也不给，不再拉回第一个。
     pub(super) fn trap_focus(&mut self, common: &mut Common<A>, now: Instant) {
         match self.tree.open_dialog() {
             Some(dialog) => {
-                let inside = self
-                    .focused
-                    .is_some_and(|id| self.tree.is_within(id, dialog));
-                if !inside {
+                let stray = match self.focused {
+                    Some(id) => !self.tree.is_within(id, dialog),
+                    None => self.focus_before_dialog.is_none(),
+                };
+                if stray {
                     self.focus_before_dialog.get_or_insert(self.focused);
                     let first = self.tree.focusable().first().copied();
                     self.set_focus(common, first, now);

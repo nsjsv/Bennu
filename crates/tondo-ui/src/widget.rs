@@ -1,12 +1,16 @@
-//! 控件接口，以及排版、绘制、事件时控件拿到的上下文。
+//! 控件接口，以及排版、绘制时控件拿到的上下文（处理事件时的在 `event_cx`）。
 
 use std::any::Any;
-use std::time::{Duration, Instant};
+use std::rc::Rc;
+use std::time::Duration;
 
 use tondo::{
-    accesskit, Axis, Color, Drag, ImeInput, KeyInput, Modifiers, Painter, PointerButton,
-    PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds, WindowRequests,
+    accesskit, Axis, Color, ImeInput, KeyInput, Painter, PointerButton, PointerShape, Rect,
+    ScrollDelta, TextSystem, Transfer, TransferKinds,
 };
+
+pub use crate::event_cx::EventCx;
+pub(crate) use crate::event_cx::Outcome;
 
 use crate::element::Element;
 use crate::theme::Theme;
@@ -199,6 +203,9 @@ pub enum Event {
     Hovered(bool),
     /// 键盘焦点来了、走了。
     Focused(bool),
+    /// 拿着焦点时，指针在窗口别处按下了（没按在自己身上，焦点也没被别的控件要走）。输入框、能选的字借此交出焦点
+    /// （打完字点别处就不再往框里打）；列表不理，点工具栏的按钮以后方向键照样选。
+    PressedElsewhere,
     /// [`EventCx::wake_after`] 或 [`Animation::wake`] 定的时间到了。
     Wake,
     /// 自己开着的菜单该收起来了：在菜单外面按了指针，或者按了 Esc。
@@ -221,6 +228,8 @@ pub enum Event {
     },
     /// 读屏软件要「按一下」。
     Activate(Pressed),
+    /// 自己开的菜单里点了一项（控件自己带的菜单：输入框、能选的字的复制、全选）。
+    Command(u32),
 }
 
 /// 读屏软件「按一下」按的是哪。
@@ -472,6 +481,10 @@ pub struct Shared {
     pub text: TextSystem,
     pub theme: Theme,
     pub scale: f32,
+    /// 系统的字体缩放（[`tondo::SystemSettings::text_scale`]）：排字时乘上。
+    pub text_scale: f32,
+    /// 应用给的框架用字（[`crate::App::labels`]）。
+    pub labels: Rc<crate::Labels>,
     /// 窗口底清成的颜色（透明窗口带透明度）。
     pub window: Color,
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
@@ -505,6 +518,11 @@ impl<S: 'static> LayoutCx<'_, S> {
     /// 逻辑像素换成物理像素。
     pub fn px(&self, logical: f32) -> f32 {
         logical * self.shared.scale
+    }
+
+    /// 字号（逻辑像素）换成排字用的物理像素：再乘上系统的字体缩放。
+    pub fn font_px(&self, logical: f32) -> f32 {
+        logical * self.shared.scale * self.shared.text_scale
     }
 
     /// 要排的子控件（不含浮层：浮层框架自己排）。
@@ -591,152 +609,5 @@ pub struct PaintCx<'a> {
 impl PaintCx<'_> {
     pub fn px(&self, logical: f32) -> f32 {
         logical * self.scale
-    }
-}
-
-/// 处理事件时控件拿到的：改应用状态、要求重画、抓住指针、要焦点、定时、对窗口的请求。
-pub struct EventCx<'a, S: 'static> {
-    pub(crate) app: &'a mut S,
-    pub(crate) tree: &'a Tree<S>,
-    pub(crate) node: NodeId,
-    pub(crate) scale: f32,
-    pub(crate) modifiers: Modifiers,
-    pub(crate) now: Instant,
-    /// 悬停提示在不在挨个看（见 [`crate::widgets::tooltip::Tips`]）。
-    pub(crate) tips_awake: bool,
-    pub(crate) outcome: Outcome,
-}
-
-/// 控件处理完一个事件以后要框架做的事。
-#[derive(Default)]
-pub(crate) struct Outcome {
-    pub(crate) app_changed: bool,
-    pub(crate) change: Change,
-    pub(crate) capture: bool,
-    pub(crate) wake: Option<Instant>,
-    pub(crate) close_menus: bool,
-    /// 要关这个窗口（[`EventCx::close_window`]）。
-    pub(crate) close_window: bool,
-    pub(crate) window: WindowRequests,
-    /// 拖出去时跟着指针的图照哪个节点做；没有就是处理事件的这个控件。
-    pub(crate) drag_look: Option<NodeId>,
-    /// 悬停提示出来了（`true`）、收起了。
-    pub(crate) tip: Option<bool>,
-}
-
-impl<S: 'static> EventCx<'_, S> {
-    /// 有提示亮着或刚收起不久：指针换到这里，提示不用再等半秒。
-    pub(crate) fn tips_awake(&self) -> bool {
-        self.tips_awake
-    }
-
-    /// 这个控件的悬停提示出来了（`true`）、收起了。
-    pub(crate) fn tip_shown(&mut self, shown: bool) {
-        self.outcome.tip = Some(shown);
-    }
-
-    /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
-    pub fn modifiers(&self) -> Modifiers {
-        self.modifiers
-    }
-
-    /// 看应用状态（不改）：拖出去时取要拖的东西。
-    pub fn app(&self) -> &S {
-        self.app
-    }
-
-    /// 改应用状态；改完框架会重新生成描述。
-    pub fn update(&mut self, change: impl FnOnce(&mut S)) {
-        change(self.app);
-        self.outcome.app_changed = true;
-    }
-
-    /// 控件自己的样子变了（状态在控件里，不在应用里）。
-    pub fn invalidate(&mut self, change: Change) {
-        self.outcome.change |= change;
-    }
-
-    /// 按下以后一直到松开，指针事件都给我。
-    pub fn capture_pointer(&mut self) {
-        self.outcome.capture = true;
-    }
-
-    pub fn request_focus(&mut self) {
-        self.outcome.change |= Change::FOCUS;
-    }
-
-    /// 有焦点的话交出去（输入框里按 Esc）。
-    pub fn release_focus(&mut self) {
-        self.outcome.change |= Change::BLUR;
-    }
-
-    /// 过 `delay` 以后给我一个 [`Event::Wake`]（悬停提示等半秒再出来）。每个控件只记一个，
-    /// 再定一次就换成新的时间。到点之前窗口照样空闲，不为它画帧。
-    pub fn wake_after(&mut self, delay: Duration) {
-        self.outcome.wake = Some(self.now + delay);
-    }
-
-    /// 放进剪贴板（复制、剪切）。
-    pub fn copy(&mut self, transfer: Transfer) {
-        self.outcome.window.copy = Some(transfer);
-    }
-
-    /// 读剪贴板里 `wanted` 这几种里的一种；读到了给我一个 [`Event::Pasted`]。
-    pub fn paste(&mut self, wanted: TransferKinds) {
-        self.outcome.window.paste = Some(wanted);
-    }
-
-    /// 把这些东西拖出去。只在按下指针以后的移动事件里有用。跟着指针走的图框架照这个控件此刻的
-    /// 样子做。
-    pub fn start_drag(&mut self, transfer: Transfer) {
-        self.outcome.window.drag = Some(Drag {
-            transfer,
-            image: None,
-        });
-    }
-
-    /// 同 [`Self::start_drag`]，跟着指针的图照 `look`（自己的子孙：列表里按住的那一格）做。
-    pub(crate) fn start_drag_showing(&mut self, look: NodeId, transfer: Transfer) {
-        self.start_drag(transfer);
-        self.outcome.drag_look = Some(look);
-    }
-
-    /// 处理 [`Event::DragOver`] 时：拖着的东西能放在这里，放下时要 `wanted` 这几种里的一种。
-    pub fn accept_drop(&mut self, wanted: TransferKinds) {
-        self.outcome.window.accept_drop = Some(wanted);
-    }
-
-    /// 收起所有开着的菜单（点了菜单里的一项以后）。
-    pub fn close_menus(&mut self) {
-        self.outcome.close_menus = true;
-    }
-
-    /// 关这个控件所在的窗口（自己画的关闭按钮）：和窗口管理器的关闭一样交给 [`crate::App::close`]。
-    pub fn close_window(&mut self) {
-        self.outcome.close_window = true;
-    }
-
-    /// 按住标题栏拖窗口：交给窗口管理器拖。只在按下指针的事件里有用。
-    pub fn begin_window_move(&mut self) {
-        self.outcome.window.begin_move = true;
-    }
-
-    pub fn bounds(&self) -> Rect {
-        self.tree.bounds(self.node)
-    }
-
-    /// 自己开着的弹出菜单在自己所在的面上占的那块（合成器摆好以后才知道，放不下时它会翻到另一边）：
-    /// 菜单靠它看指针是不是在往子菜单那边走。
-    pub fn popup_area(&self) -> Option<Rect> {
-        self.tree.popup_area(self.node)
-    }
-
-    pub fn scale(&self) -> f32 {
-        self.scale
-    }
-
-    /// 事件到的时间（触控板滑动按它算速度）。
-    pub fn now(&self) -> Instant {
-        self.now
     }
 }

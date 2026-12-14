@@ -2,10 +2,20 @@
 //! [`tondo::Application`]。
 
 mod access;
+mod bus;
+mod cursor;
+mod decoration;
 mod gpu;
+mod icon;
+mod inhibit;
 mod keys;
+mod launch;
+mod parent;
 mod pixels;
+mod settings;
 mod transfer;
+mod tray;
+mod tray_menu;
 mod wayland;
 mod x11;
 
@@ -14,8 +24,8 @@ use tondo::Application;
 use wayland_client::globals::{BindError, GlobalError};
 use wayland_client::ConnectError;
 
-/// 跑应用，直到它一个窗口都不报了（或者要退出）。Wayland 会话里走 Wayland（经 XWayland 的 X11 窗口
-/// 没有分数缩放，字发虚），不然走 X11。
+/// 跑应用，直到它窗口一个都不报、也没有托盘图标了（或者要退出）。Wayland 会话里走 Wayland（经 XWayland 的
+/// X11 窗口没有分数缩放，字发虚），不然走 X11。
 pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
     match std::env::var_os("WAYLAND_DISPLAY") {
         Some(_) => wayland::run(app, app_id),

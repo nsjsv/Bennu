@@ -145,7 +145,7 @@ impl<S: 'static> Widget<S> for Toast<S> {
         if self.hidden() {
             return Extent::ZERO;
         }
-        let size = cx.theme().body * cx.scale();
+        let size = cx.font_px(cx.theme().body);
         if self
             .shaped
             .as_ref()

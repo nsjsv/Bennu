@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use smithay_client_toolkit::activation::ActivationState;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
@@ -21,7 +22,7 @@ use smithay_client_toolkit::{
     delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry,
     delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
-use tondo::{Application, InputEvent, Modifiers, PointerShape, Rect, WindowId, WindowRequests};
+use tondo::{Application, InputEvent, Modifiers, Rect, WindowId, WindowRequests};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
@@ -29,18 +30,28 @@ use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, QueueHandle};
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
+use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
+use wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1;
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_importer_v2::ZxdgImporterV2;
 
-use super::decoration::resize_cursor;
+use super::activation::{bind_activation, startup_token};
+use super::awake::bind_idle_inhibit;
+use super::icon::{bind_icons, Icons};
+use super::parent::{bind_dialogs, bind_importer};
 use super::regions::bind_effects;
 use super::scale::ScaleManagers;
 use super::text_input::TextInput;
 use super::toplevel::Toplevel;
 use super::transfer::Transfers;
 use crate::access::AccessEvent;
+use crate::bus::Bus;
+use crate::cursor::cursor_icon;
 use crate::gpu::Gpu;
+use crate::launch::Launches;
+use crate::tray::TrayService;
 use crate::RunError;
 
-/// 跑应用，直到它一个窗口都不报了（或者要退出）。空闲时阻塞在 Wayland 连接上，不定时醒。
+/// 跑应用，直到它窗口一个都不报、也没有托盘图标了（或者要退出）。空闲时阻塞在 Wayland 连接上，不定时醒。
 pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
     let connection = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<Client>(&connection)?;
@@ -60,7 +71,13 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
         })
         .map_err(|error| error.error)?;
 
+    let bus = crate::bus::start(&event_loop.handle(), |client: &mut Client, message| {
+        message.deliver(&mut *client.app);
+        client.after_event();
+    })?;
     let mut client = Client {
+        bus,
+        tray: None,
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &queue),
         outputs: OutputState::new(&globals, &queue),
@@ -69,6 +86,13 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
         shm: Shm::bind(&globals, &queue)?,
         scales: ScaleManagers::bind(&globals, &queue),
         effects: bind_effects(&globals, &queue),
+        importer: bind_importer(&globals, &queue),
+        dialogs: bind_dialogs(&globals, &queue),
+        activation: bind_activation(&globals, &queue),
+        icons: bind_icons(&globals, &queue),
+        idle_inhibit: bind_idle_inhibit(&globals, &queue),
+        startup_token: startup_token(),
+        launches: Launches::default(),
         app,
         app_id: app_id.to_owned(),
         windows: Vec::new(),
@@ -107,6 +131,10 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
 }
 
 pub(crate) struct Client {
+    /// 会话总线上的事（系统设置、托盘、不让屏幕变黑）。
+    pub(crate) bus: Bus,
+    /// 托盘里的图标（应用报着时）。
+    tray: Option<TrayService>,
     registry: RegistryState,
     pub(crate) seats: SeatState,
     outputs: OutputState,
@@ -115,6 +143,20 @@ pub(crate) struct Client {
     pub(crate) xdg_shell: XdgShell,
     pub(crate) scales: ScaleManagers,
     pub(crate) effects: Option<ExtBackgroundEffectManagerV1>,
+    /// 导入别的程序导出的窗口（挂到它下面）；合成器不支持时没有。
+    pub(crate) importer: Option<ZxdgImporterV2>,
+    /// 告诉合成器哪些窗口是模态对话框；合成器不支持时没有（父窗口的输入照样自己挡）。
+    pub(crate) dialogs: Option<XdgWmDialogV1>,
+    /// 把窗口提到前面；合成器不支持时没有。
+    pub(crate) activation: Option<ActivationState>,
+    /// 给窗口设图标；合成器不支持时没有。
+    pub(crate) icons: Option<Icons>,
+    /// 不让屏幕变黑；合成器不支持时经 D-Bus。
+    pub(crate) idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
+    /// 程序自己启动时的令牌，还没用在第一个窗口上。
+    startup_token: Option<String>,
+    /// 应用要开的别的程序，要过令牌的。
+    pub(crate) launches: Launches,
     pub(crate) app: Box<dyn Application>,
     pub(crate) app_id: String,
     /// 开着的窗口，按建的先后。
@@ -160,10 +202,11 @@ impl Client {
         })
     }
 
-    /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底跟着改；一个都不报了就退出。
+    /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底、父窗口跟着改；窗口一个都不报、也没有托盘图标了就退出。
     pub(crate) fn sync_windows(&mut self) {
         let wanted = self.app.windows();
-        if wanted.is_empty() {
+        // 只剩托盘图标的（在后台跑着的）不退出。
+        if wanted.is_empty() && self.app.tray().is_none() {
             self.exit = true;
         }
         let mut index = 0;
@@ -186,13 +229,25 @@ impl Client {
             match self.windows.iter_mut().find(|top| top.id == spec.id) {
                 Some(top) => top.update(spec),
                 None => match Toplevel::create(self, spec) {
-                    Ok(top) => self.windows.push(top),
+                    Ok(top) => {
+                        // 启动时的令牌给第一个窗口：合成器凭它给焦点、结束启动时转圈的光标。
+                        if let Some(token) = self.startup_token.take() {
+                            self.activate(top.surface(), Some(token));
+                        }
+                        self.windows.push(top);
+                    }
                     Err(error) => {
                         self.failure = Some(error.into());
                         self.exit = true;
                     }
                 },
             }
+        }
+        self.sync_parents();
+        for index in 0..self.windows.len() {
+            self.sync_icon(index);
+            self.sync_activation(index);
+            self.sync_keep_awake(index);
         }
     }
 
@@ -204,14 +259,15 @@ impl Client {
         let Some(index) = self.index_of(window) else {
             return requests;
         };
+        if !self.let_through(index, &event) {
+            return requests;
+        }
         self.app.input(window, event, &mut requests);
         if requests.quit {
             self.exit = true;
         }
-        if requests.begin_move {
-            if let Some((seat, serial)) = &self.last_press {
-                self.windows[index].window.move_(seat, *serial);
-            }
+        if let Some(action) = requests.window {
+            self.window_action(index, action);
         }
         self.transfer_requests(window, &mut requests);
         requests
@@ -221,6 +277,8 @@ impl Client {
     /// 各窗口要画的画、定时跟上（应用状态是共用的，一个窗口里的输入可能让别的窗口也要画）。
     pub(crate) fn after_event(&mut self) {
         self.sync_windows();
+        crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
+        self.sync_launches();
         self.sync_text_input();
         self.refresh_pointer_shape();
         // 一个窗口画的时候可能重新描述了所有窗口：已经看过的窗口也许又要画了，从头再看（每个窗口这一次
@@ -303,14 +361,8 @@ impl Client {
             return;
         };
         let icon = match top.frame_edge {
-            Some(edge) => resize_cursor(edge),
-            None => match self.app.pointer_shape(top.id) {
-                PointerShape::Default => CursorIcon::Default,
-                PointerShape::Text => CursorIcon::Text,
-                PointerShape::Pointer => CursorIcon::Pointer,
-                PointerShape::ColumnResize => CursorIcon::ColResize,
-                PointerShape::RowResize => CursorIcon::RowResize,
-            },
+            Some(edge) => cursor_icon(edge.pointer_shape()),
+            None => cursor_icon(self.app.pointer_shape(top.id)),
         };
         if self.shown_cursor == Some(icon) {
             return;
@@ -396,7 +448,10 @@ impl WindowHandler for Client {
         let Some(index) = self.windows.iter().position(|top| top.window == *window) else {
             return;
         };
-        self.windows[index].configure(&configure);
+        if let Some(state) = self.windows[index].configure(&configure) {
+            let id = self.windows[index].id;
+            self.dispatch_input(id, InputEvent::WindowState(state));
+        }
         self.resized(index);
         self.after_event();
     }

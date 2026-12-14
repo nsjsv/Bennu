@@ -43,7 +43,6 @@ impl App for Files {
         .gap(12.0);
         column![
             text_input(self.outside.as_str()).on_change(|app: &mut Files, text| app.outside = text),
-            // 按钮不拿焦点：点它开对话框时焦点还在背后的输入框上。
             button("删除…").on_press(|app: &mut Files| {
                 app.pressed += 1;
                 app.deleting = true;
@@ -99,8 +98,9 @@ fn focus_moves_in_tab_stays_inside_and_escape_brings_it_back() {
     let mut harness = files();
     click(&mut harness, OUTSIDE);
     typed(&mut harness, "a");
-    click(&mut harness, BEHIND);
-    assert!(harness.runtime.app().deleting);
+    // 快捷键、后台的事开的（点按钮开是按在输入框外面，焦点先交出去了）。
+    harness.change(|app| app.deleting = true);
+    harness.settle();
     typed(&mut harness, "x");
     assert_eq!(
         harness.runtime.app().note,
@@ -116,6 +116,22 @@ fn focus_moves_in_tab_stays_inside_and_escape_brings_it_back() {
         (app.note.as_str(), app.other.as_str(), app.outside.as_str()),
         ("xz", "y", "a"),
         "Tab 只在框里的两个输入框间转"
+    );
+    // 框里空白处（卡片上边那行字）按一下：输入框交出焦点，不再被拉回第一个。
+    let card = harness.runtime.bounds_of::<crate::Text>(crate::MAIN_WINDOW)[0];
+    click(
+        &mut harness,
+        (f64::from(card.x) + 4.0, f64::from(card.y + card.height / 2)),
+    );
+    // 应用状态变了、描述换了一遍也不拉回去。
+    harness.change(|_| {});
+    harness.settle();
+    typed(&mut harness, "w");
+    let app = harness.runtime.app();
+    assert_eq!(
+        (app.note.as_str(), app.other.as_str()),
+        ("xz", "y"),
+        "交出去了"
     );
     // 输入框拿着焦点也是按一下 Esc 就关。
     press(&mut harness, Key::Escape, None);

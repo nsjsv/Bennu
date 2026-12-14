@@ -229,7 +229,6 @@ impl Client {
     pub(crate) fn present_popups(&mut self, index: usize) -> Vec<Presented> {
         let mut presented = Vec::new();
         let mut broken = None;
-        let formats = self.shm.formats().to_vec();
         let top = &mut self.windows[index];
         let window = top.id;
         for open in top.popups.open.iter_mut().filter(|open| open.configured) {
@@ -241,8 +240,10 @@ impl Client {
             }
             let surface = open.popup.wl_surface().clone();
             // 菜单四周画影子的那一圈是透明的。
-            let pixels = (Backdrop::Translucent, formats.as_slice());
-            match open.output.present(&damage, &surface, pixels, None) {
+            match open
+                .output
+                .present(&damage, &surface, Backdrop::Translucent, None)
+            {
                 Ok(frame) => presented.extend(frame),
                 Err(error) => broken = Some(error),
             }

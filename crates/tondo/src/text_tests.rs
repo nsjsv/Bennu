@@ -5,26 +5,26 @@ use crate::{Canvas, Color, FontWeight, Rect, TextSystem};
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 40;
 
-/// `x` 从 `from` 到 `to` 这几列里，有没有偏红、偏蓝的像素（预乘 RGBA）。
+/// `x` 从 `from` 到 `to` 这几列里，有没有偏红、偏蓝的像素。
 fn tints(canvas: &Canvas, from: i32, to: i32) -> (bool, bool) {
     let (mut red, mut blue) = (false, false);
-    for y in 0..HEIGHT as usize {
-        for x in from.max(0) as usize..(to as usize).min(WIDTH as usize) {
-            let at = (y * WIDTH as usize + x) * 4;
-            let pixel = &canvas.pixels()[at..at + 4];
-            red |= pixel[0] > 60 && pixel[2] < 20;
-            blue |= pixel[2] > 60 && pixel[0] < 20;
+    for y in 0..HEIGHT {
+        for x in from.max(0) as u32..(to as u32).min(WIDTH) {
+            let [r, _, b, _] = canvas.rgba_at(x, y);
+            red |= r > 60 && b < 20;
+            blue |= b > 60 && r < 20;
         }
     }
     (red, blue)
 }
 
-/// `x` 从 `from` 到 `to` 这几列里通道 `channel` 加起来有多少：同样的字，笔画越粗越多。
+/// `x` 从 `from` 到 `to` 这几列里通道 `channel`（R、G、B、A 的第几个）加起来有多少：同样的字，笔画
+/// 越粗越多。
 fn ink(canvas: &Canvas, from: i32, to: i32, channel: usize) -> u32 {
     let mut sum = 0;
-    for y in 0..HEIGHT as usize {
-        for x in from.max(0) as usize..(to as usize).min(WIDTH as usize) {
-            sum += u32::from(canvas.pixels()[(y * WIDTH as usize + x) * 4 + channel]);
+    for y in 0..HEIGHT {
+        for x in from.max(0) as u32..(to as u32).min(WIDTH) {
+            sum += u32::from(canvas.rgba_at(x, y)[channel]);
         }
     }
     sum

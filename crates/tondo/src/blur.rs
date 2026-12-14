@@ -1,7 +1,7 @@
 //! 背后模糊（毛玻璃）：把一块圆角矩形底下已经画好的内容做高斯模糊。
 //!
 //! 用三次盒式模糊逼近高斯：每次用滑动窗口求和，计算量只和面积有关，模糊半径再大也一样快。
-//! 画布里是预乘透明度的 RGBA，直接对预乘值模糊就是对的。
+//! 画布里是预乘透明度的像素，直接对预乘值模糊就是对的。
 
 use crate::corner::RoundedShape;
 use crate::scene::Command;
@@ -282,11 +282,6 @@ mod tests {
     use super::{blur_reach, box_radii};
     use crate::{Canvas, Color, Rect};
 
-    fn pixel(canvas: &Canvas, x: u32, y: u32) -> [u8; 4] {
-        let index = ((y * canvas.width() + x) * 4) as usize;
-        canvas.pixels()[index..index + 4].try_into().unwrap()
-    }
-
     #[test]
     fn box_radii_add_up_to_the_wanted_spread() {
         for sigma in [1.0f32, 4.0, 10.0, 24.0] {
@@ -319,10 +314,10 @@ mod tests {
         canvas
             .painter(Rect::new(0, 0, 120, 60))
             .blur_behind(glass, 12.0, 6.0);
-        let middle = pixel(&canvas, 60, 30)[0];
+        let middle = canvas.rgba_at(60, 30)[0];
         assert!((90..170).contains(&middle), "分界处应是灰的：{middle}");
-        assert!(pixel(&canvas, 25, 30)[0] < 10, "离分界远的还是黑的");
-        assert!(pixel(&canvas, 95, 30)[0] > 245, "离分界远的还是白的");
+        assert!(canvas.rgba_at(25, 30)[0] < 10, "离分界远的还是黑的");
+        assert!(canvas.rgba_at(95, 30)[0] > 245, "离分界远的还是白的");
         // 玻璃外面、圆角外面都不动。
         for (x, y) in [(10, 30), (110, 30), (20, 10), (99, 49), (60, 5)] {
             let index = ((y * 120 + x) * 4) as usize;

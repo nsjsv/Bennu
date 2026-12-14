@@ -63,7 +63,12 @@ impl Client {
             return;
         };
         let (width, height) = top.size();
-        let (x, y) = (f64::from(origin.dst_x), f64::from(origin.dst_y));
+        // 读屏软件要的是内容的位置，内容在外框里面。
+        let margin = f64::from(top.frame.margin);
+        let (x, y) = (
+            f64::from(origin.dst_x) + margin,
+            f64::from(origin.dst_y) + margin,
+        );
         let bounds = Rect {
             x0: x,
             y0: y,

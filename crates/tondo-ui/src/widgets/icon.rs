@@ -39,6 +39,12 @@ pub enum Icon {
     Grid,
     /// 用列表显示：三行。
     Rows,
+    /// 标题栏的最小化：一横。
+    Minimize,
+    /// 标题栏的最大化：一个方框。
+    Maximize,
+    /// 标题栏的还原（已经最大化了）：叠着的两个方框。
+    Restore,
 }
 
 /// 线宽（格子单位）。
@@ -192,6 +198,19 @@ fn draw_strokes(painter: &mut Painter, icon: Icon, frame: Rect, color: Color) {
             pen.line(&[(6.5, 6.5), (17.5, 17.5)]);
             pen.line(&[(17.5, 6.5), (6.5, 17.5)]);
         }
+        Icon::Minimize => pen.line(&[(6.5, 12.0), (17.5, 12.0)]),
+        Icon::Maximize => pen.rounded(6.5, 6.5, 11.0, 11.0, 1.5),
+        Icon::Restore => {
+            pen.rounded(5.5, 8.5, 10.0, 10.0, 1.5);
+            pen.line(&[
+                (8.5, 8.5),
+                (8.5, 7.0),
+                (10.0, 5.5),
+                (17.0, 5.5),
+                (18.5, 7.0),
+            ]);
+            pen.line(&[(18.5, 7.0), (18.5, 14.0), (17.0, 15.5), (15.5, 15.5)]);
+        }
         Icon::ChevronDown => pen.line(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)]),
         Icon::ChevronRight => pen.line(&[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
         Icon::More => {
@@ -293,14 +312,46 @@ impl<S: 'static> Widget<S> for IconView {
 
 crate::into_element!(IconView);
 
-type Action<S> = Rc<dyn Fn(&mut S)>;
+/// 点了以后做的事。
+pub(crate) enum Press<S> {
+    /// 改应用状态。
+    App(Rc<dyn Fn(&mut S)>),
+    /// 标题栏的按钮：按窗口管理器给的状态最小化、最大化或还原。
+    Minimize,
+    ToggleMaximized,
+    /// 关这个按钮所在的窗口：和窗口管理器的关闭一样交给 [`crate::App::close`]。
+    CloseWindow,
+}
+
+// 派生的要 `S: Clone`，应用状态不必能克隆。
+impl<S> Clone for Press<S> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::App(action) => Self::App(Rc::clone(action)),
+            Self::Minimize => Self::Minimize,
+            Self::ToggleMaximized => Self::ToggleMaximized,
+            Self::CloseWindow => Self::CloseWindow,
+        }
+    }
+}
+
+impl<S> Press<S> {
+    fn run(&self, cx: &mut EventCx<'_, S>) {
+        match self {
+            Self::App(action) => cx.update(|app| action(app)),
+            Self::Minimize => cx.minimize_window(),
+            Self::ToggleMaximized => cx.toggle_maximized(),
+            Self::CloseWindow => cx.close_window(),
+        }
+    }
+}
 
 /// 只有图标的方形按钮：平时没有底，悬停、按下时浮出一层淡底。
 pub struct IconButton<S: 'static> {
     icon: Icon,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
     destructive: bool,
-    on_press: Option<Action<S>>,
+    on_press: Option<Press<S>>,
     pressable: Pressable,
 }
 
@@ -315,7 +366,12 @@ pub fn icon_button<S: 'static>(icon: Icon) -> IconButton<S> {
 
 impl<S: 'static> IconButton<S> {
     pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
-        self.on_press = Some(Rc::new(action));
+        self.on_press = Some(Press::App(Rc::new(action)));
+        self
+    }
+
+    pub(crate) fn pressing(mut self, press: Press<S>) -> Self {
+        self.on_press = Some(press);
         self
     }
 
@@ -377,7 +433,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
-        let Some(action) = self.on_press.clone() else {
+        let Some(press) = self.on_press.clone() else {
             return Status::Ignored;
         };
         match event {
@@ -395,12 +451,12 @@ impl<S: 'static> Widget<S> for IconButton<S> {
                 button: PointerButton::Primary,
             } => {
                 if self.pressable.release() && cx.bounds().contains(*x, *y) {
-                    cx.update(|app| action(app));
+                    press.run(cx);
                 }
                 Status::Handled
             }
             Event::Activate(Pressed::Itself) => {
-                cx.update(|app| action(app));
+                press.run(cx);
                 Status::Handled
             }
             Event::Hovered(inside) => {

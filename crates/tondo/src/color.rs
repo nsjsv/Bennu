@@ -71,14 +71,14 @@ impl Color {
         self.mix(overlay.with_alpha(1.0), overlay.a)
     }
 
-    /// 预乘后的 8 位 RGBA，透明度再乘上 `coverage`（抗锯齿覆盖率）。
+    /// 预乘后的一个像素（字节顺序见 [`crate::Canvas`]），透明度再乘上 `coverage`（抗锯齿覆盖率）。
     pub(crate) fn premultiplied(self, coverage: f32) -> [u8; 4] {
         let alpha = (self.a * coverage).clamp(0.0, 1.0);
         let channel = |value: f32| (value.clamp(0.0, 1.0) * alpha * 255.0 + 0.5) as u8;
         [
-            channel(self.r),
-            channel(self.g),
             channel(self.b),
+            channel(self.g),
+            channel(self.r),
             (alpha * 255.0 + 0.5) as u8,
         ]
     }

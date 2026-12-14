@@ -13,6 +13,7 @@ use x11rb::protocol::xproto::{Gcontext, Window as XWindow};
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::present::Image;
+use crate::decoration::Decorated;
 
 // 一个窗口（弹出面）一个，两种差几百字节无所谓。
 #[allow(clippy::large_enum_variant)]
@@ -37,6 +38,12 @@ pub(crate) struct Drawable {
     pub(crate) origin: (i32, i32),
     /// 窗口里有透明的地方（菜单的阴影、半透明的窗口底），要混合器按透明度混。
     pub(crate) translucent: bool,
+}
+
+/// 带外框交：外框和这一帧要重交的区域（窗口坐标）。
+pub(crate) struct Framed<'a> {
+    pub(crate) decorated: Decorated<'a>,
+    pub(crate) regions: Vec<Rect>,
 }
 
 /// 交了以后的样子。
@@ -119,25 +126,23 @@ impl Output {
         }
     }
 
-    /// 把画布上变了的（`damage`）交到 `drawable` 上。显卡那种每次整面交，什么都没变时不交。
+    /// 把画布上变了的（`damage`）交到 `drawable` 上；带外框的（`framed`）放进外框里交。显卡那种每次整面交，
+    /// 什么都没变时不交。
     pub(crate) fn present(
         &mut self,
         conn: &XCBConnection,
         shared: bool,
         drawable: &Drawable,
         damage: &Damage,
+        framed: Option<Framed>,
     ) -> Result<Sent, ReplyOrIdError> {
         match self {
             Self::Image { canvas, image } => {
-                let waits = image.present(
-                    conn,
-                    shared,
-                    drawable.xid,
-                    drawable.gc,
-                    canvas,
-                    damage,
-                    drawable.origin,
-                )?;
+                let target = (drawable.xid, drawable.gc);
+                let waits = match &framed {
+                    Some(framed) => image.present_framed(conn, shared, target, canvas, framed)?,
+                    None => image.present(conn, shared, target, canvas, damage, drawable.origin)?,
+                };
                 Ok(if waits { Sent::Waiting } else { Sent::Done })
             }
             Self::Gpu(gpu) => {
@@ -147,11 +152,21 @@ impl Output {
                     stale,
                     ..
                 } = gpu;
-                if damage.is_empty() && !*stale {
+                let frame_changed = framed
+                    .as_ref()
+                    .is_some_and(|framed| !framed.regions.is_empty());
+                if damage.is_empty() && !frame_changed && !*stale {
                     return Ok(Sent::Done);
                 }
-                let placement = Placement::Plain {
-                    origin: drawable.origin,
+                let placement = match &framed {
+                    Some(Framed { decorated, .. }) => Placement::Framed {
+                        frame: decorated.frame,
+                        border: decorated.border,
+                        shadow: decorated.shadow,
+                    },
+                    None => Placement::Plain {
+                        origin: drawable.origin,
+                    },
                 };
                 let size = drawable.size;
                 Ok(

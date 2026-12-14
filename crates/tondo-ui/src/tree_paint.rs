@@ -1,6 +1,6 @@
 //! 按区域重画：从哪个节点画起、画哪些节点。窗口和每块弹出面各画各的。
 
-use tondo::{Canvas, Color, DragImage, FontWeight, Image, Painter, Rect};
+use tondo::{Canvas, Color, DragImage, FontWeight, Painter, Rect};
 
 use super::{NodeId, Surface, Tree};
 use crate::widget::{Overflow, PaintCx, Shared};
@@ -118,9 +118,7 @@ impl<S: 'static> Tree<S> {
         // 节点按窗口坐标画：画在一张窗口大的画布上（只有卡片那几行真用到内存），再裁下来。
         let mut scratch = Canvas::new(self.window.width as u32, self.window.height as u32);
         self.paint_node(id, &mut scratch.painter(card), shared);
-        let content =
-            Image::from_premultiplied(card.width as u32, card.height as u32, scratch.region(card))
-                .ok()?;
+        let content = scratch.image(card);
         let margin = ((3.0 * DRAG_SHADOW_SIGMA + DRAG_SHADOW_OFFSET) * scale).ceil() as i32;
         let mut canvas = Canvas::new(
             (card.width + 2 * margin) as u32,
@@ -142,10 +140,11 @@ impl<S: 'static> Tree<S> {
             painter.draw_image(&content, (margin, margin), placed, radius);
             if count > 1 {
                 // 卡片只画了按住的那一个：拖的是好几个，右上角标出来，落在四周留给影子的那圈里。
-                let line =
-                    shared
-                        .text
-                        .line(&count.to_string(), COUNT_TEXT * scale, FontWeight::Semibold);
+                let line = shared.text.line(
+                    &count.to_string(),
+                    COUNT_TEXT * scale * shared.text_scale,
+                    FontWeight::Semibold,
+                );
                 let height = (COUNT_HEIGHT * scale).round() as i32;
                 let width = (line.width() + 2.0 * COUNT_PADDING * scale)
                     .round()

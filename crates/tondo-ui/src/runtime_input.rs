@@ -45,7 +45,19 @@ impl<A: App> Pane<A> {
                 if self.pointer_surface == Surface::Window && self.close_menus(common, now) => {}
             InputEvent::PointerPressed { x, y, button } => {
                 let path = self.hit(x, y);
+                let focused = self.focused;
+                self.press_keeps_focus = false;
                 self.bubble(common, &path, &Event::PointerPressed { x, y, button }, now);
+                // 菜单（弹出面）上按的不算别处：点输入框自己的右键菜单，焦点留在框里。
+                let elsewhere = focused.filter(|id| {
+                    self.pointer_surface == Surface::Window
+                        && !self.press_keeps_focus
+                        && self.focused == Some(*id)
+                        && !path.contains(id)
+                });
+                if let Some(id) = elsewhere {
+                    self.send(common, id, &Event::PressedElsewhere, now);
+                }
             }
             InputEvent::PointerReleased { x, y, button } => {
                 let event = Event::PointerReleased { x, y, button };
@@ -108,6 +120,13 @@ impl<A: App> Pane<A> {
                 }
             }
             InputEvent::Modifiers(_) | InputEvent::KeyboardFocus(_) => {}
+            InputEvent::WindowState(state) => {
+                if state != self.window_state {
+                    self.window_state = state;
+                    common.app.window_state(self.id, state);
+                    common.view_stale = true;
+                }
+            }
             InputEvent::CloseRequested => self.close(common),
             InputEvent::Pasted(transfer) => {
                 let target = self

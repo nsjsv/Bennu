@@ -138,7 +138,12 @@ impl Client {
         else {
             return;
         };
-        let (x, y) = (f64::from(point.dst_x), f64::from(point.dst_y));
+        // 换成内容的坐标：内容在外框里面。
+        let margin = f64::from(self.windows[index].frame.margin);
+        let (x, y) = (
+            f64::from(point.dst_x) - margin,
+            f64::from(point.dst_y) - margin,
+        );
         let Some(incoming) = &mut self.dnd.incoming else {
             return;
         };
@@ -285,8 +290,7 @@ impl Client {
         icon.image.present(
             conn,
             self.shared_memory,
-            xid,
-            gc,
+            (xid, gc),
             &image.canvas,
             &damage,
             (0, 0),

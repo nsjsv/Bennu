@@ -36,6 +36,25 @@ fn key_from_keysym(keysym: Keysym) -> Key {
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::Escape => Key::Escape,
         Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+        // F1 到 F35 的键符是连着的。
+        _ if (Keysym::F1..=Keysym::F35).contains(&keysym) => {
+            Key::Function((keysym.raw() - Keysym::F1.raw() + 1) as u8)
+        }
         _ => Key::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_from_keysym;
+    use tondo::Key;
+    use xkbcommon::xkb::Keysym;
+
+    #[test]
+    fn function_keys_keep_their_number() {
+        assert_eq!(key_from_keysym(Keysym::F1), Key::Function(1));
+        assert_eq!(key_from_keysym(Keysym::F11), Key::Function(11));
+        assert_eq!(key_from_keysym(Keysym::F35), Key::Function(35));
+        assert_eq!(key_from_keysym(Keysym::Print), Key::Other);
     }
 }

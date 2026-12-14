@@ -307,7 +307,11 @@ impl Client {
         let Some(rect) = self.app.text_cursor(window) else {
             return;
         };
-        let spot = (rect.x as i16, rect.bottom() as i16);
+        // 光标按内容算，候选框按 X 窗口算：加上外框。
+        let margin = self
+            .index_of(window)
+            .map_or(0, |index| self.windows[index].frame.margin);
+        let spot = ((rect.x + margin) as i16, (rect.bottom() + margin) as i16);
         let (Some((method, id)), Some(client)) = (self.ime.context(window), &mut self.ime.client)
         else {
             return;

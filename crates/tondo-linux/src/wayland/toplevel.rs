@@ -4,21 +4,26 @@ use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::reexports::calloop::RegistrationToken;
+use smithay_client_toolkit::reexports::csd_frame::WindowManagerCapabilities;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowDecorations};
 use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::CreatePoolError;
-use tondo::{Backdrop, Color, Damage, FrameContext, FrameStyle, Size, WindowId};
+use tondo::{
+    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, Size, WindowAction, WindowId,
+    WindowState,
+};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
-use super::decoration::{Decoration, Zone, RESIZE_REACH};
+use super::awake::KeepAwake;
 use super::output::{Broken, Output, Presented};
+use super::parent::ParentLink;
 use super::popups::Popups;
-use super::present::Decorated;
 use super::regions::{SurfaceGeometry, SurfaceRegions};
 use super::scale::Scaling;
 use super::window::Client;
+use crate::decoration::{Decorated, Decoration, Edge, Look, Zone, RESIZE_REACH};
 
 /// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
 /// 变化）时，隔这么久再试：没交东西就等不到合成器的帧回调。
@@ -35,7 +40,7 @@ pub(crate) struct Toplevel {
     regions: SurfaceRegions,
     /// 画布和交画面的：要在窗口（它的面）之前收。
     pub(crate) output: Output,
-    spec: tondo::Window,
+    pub(crate) spec: tondo::Window,
     decoration: Decoration,
     /// 外框的物理宽度（内容离表面左上角多远）；不画外框时是 0。
     pub(crate) margin: i32,
@@ -54,8 +59,18 @@ pub(crate) struct Toplevel {
     pub(crate) pointer_in_content: bool,
     /// 在内容里按下、还没松开。
     pub(crate) content_grab: bool,
+    /// 上次告诉应用的窗口状态。
+    state: Option<WindowState>,
+    /// 做过的最近一次「提到前面」。
+    pub(crate) activated: Option<Activation>,
+    /// 设上的图标。
+    pub(crate) icon_set: Option<tondo::Image>,
+    /// 拿着的「别黑屏」：要在表面之前收。
+    pub(crate) awake: Option<KeepAwake>,
     /// 指针在外框的哪条边上（显示改大小的箭头、按下就拖这条边）。
-    pub(crate) frame_edge: Option<ResizeEdge>,
+    pub(crate) frame_edge: Option<Edge>,
+    /// 挂着的父窗口：导入的别的程序的窗口要在窗口之前销毁。
+    pub(crate) parent: ParentLink,
     pub(crate) window: Window,
 }
 
@@ -72,6 +87,9 @@ impl Toplevel {
         window.set_title(spec.title.as_str());
         window.set_app_id(client.app_id.as_str());
         window.set_min_size(Some(spec.min_size));
+        if spec.fullscreen {
+            window.set_fullscreen(None);
+        }
         window.commit();
         Ok(Self {
             id: spec.id,
@@ -82,7 +100,7 @@ impl Toplevel {
             regions,
             output: Output::shm(&client.shm, (1, 1))?,
             spec,
-            decoration: Decoration::new(),
+            decoration: Decoration::new(Look::Shadowed),
             margin: 0,
             frame_colors: None,
             configured: false,
@@ -93,12 +111,17 @@ impl Toplevel {
             previous_frame: Duration::ZERO,
             pointer_in_content: false,
             content_grab: false,
+            state: None,
+            activated: None,
+            icon_set: None,
+            awake: None,
             frame_edge: None,
+            parent: ParentLink::default(),
             window,
         })
     }
 
-    /// 应用改了标题、最小尺寸、窗口底。
+    /// 应用改了标题、最小尺寸、窗口底、全屏（父窗口在 [`Client::sync_parents`] 里跟上）。
     pub(crate) fn update(&mut self, spec: tondo::Window) {
         if spec.title != self.spec.title {
             self.window.set_title(spec.title.as_str());
@@ -106,17 +129,38 @@ impl Toplevel {
         if spec.min_size != self.spec.min_size {
             self.window.set_min_size(Some(spec.min_size));
         }
+        match (spec.fullscreen, self.spec.fullscreen) {
+            (true, false) => self.window.set_fullscreen(None),
+            (false, true) => self.window.unset_fullscreen(),
+            _ => {}
+        }
         self.spec = spec;
     }
 
-    /// 合成器配置了窗口：大小、最大化平铺（不画外框）、有没有焦点。
-    pub(crate) fn configure(&mut self, configure: &WindowConfigure) {
+    /// 合成器配置了窗口：大小、最大化平铺（不画外框）、有没有焦点。窗口状态变了的话返回新的，要告诉应用。
+    pub(crate) fn configure(&mut self, configure: &WindowConfigure) -> Option<WindowState> {
         let (width, height) = self.scaling.logical_size();
         let width = configure.new_size.0.map_or(width, |value| value.get());
         let height = configure.new_size.1.map_or(height, |value| value.get());
         self.scaling.set_logical_size((width, height));
-        self.decoration.configure(configure);
+        let tiled = configure.is_tiled_left()
+            || configure.is_tiled_right()
+            || configure.is_tiled_top()
+            || configure.is_tiled_bottom();
+        let bare = configure.is_maximized() || configure.is_fullscreen() || tiled;
+        self.decoration.configure(bare, configure.is_activated());
         self.configured = true;
+        let can = |capability| configure.capabilities.contains(capability);
+        let state = WindowState {
+            maximized: configure.is_maximized(),
+            fullscreen: configure.is_fullscreen(),
+            active: configure.is_activated(),
+            can_maximize: can(WindowManagerCapabilities::MAXIMIZE),
+            can_minimize: can(WindowManagerCapabilities::MINIMIZE),
+            can_fullscreen: can(WindowManagerCapabilities::FULLSCREEN),
+            has_menu: can(WindowManagerCapabilities::WINDOW_MENU),
+        };
+        (self.state.replace(state) != Some(state)).then_some(state)
     }
 
     /// 收窗口时要从事件循环里拿掉的定时器。
@@ -174,8 +218,42 @@ impl Client {
         }
     }
 
+    /// 应用要合成器对窗口 `index` 做的。拖窗口、弹窗口菜单要最近一次按下的序号。
+    pub(crate) fn window_action(&self, index: usize, action: WindowAction) {
+        let top = &self.windows[index];
+        let window = &top.window;
+        match action {
+            WindowAction::Move => {
+                if let Some((seat, serial)) = &self.last_press {
+                    window.move_(seat, *serial);
+                }
+            }
+            WindowAction::Maximize => window.set_maximized(),
+            WindowAction::Unmaximize => window.unset_maximized(),
+            WindowAction::Minimize => window.set_minimized(),
+            WindowAction::ShowMenu { x, y } => {
+                if let Some((seat, serial)) = &self.last_press {
+                    // 窗口里的物理像素换成表面上的逻辑像素（内容外面还有一圈外框）。
+                    let factor = top.scaling.factor();
+                    let surface = |value: f64| ((value + f64::from(top.margin)) / factor).round();
+                    window.show_window_menu(seat, *serial, (surface(x) as i32, surface(y) as i32));
+                }
+            }
+        }
+    }
+
     /// 按住外框的一条边：交给合成器拖着改大小。
-    pub(crate) fn begin_resize(&self, index: usize, edge: ResizeEdge) {
+    pub(crate) fn begin_resize(&self, index: usize, edge: Edge) {
+        let edge = match edge {
+            Edge::Top => ResizeEdge::Top,
+            Edge::Bottom => ResizeEdge::Bottom,
+            Edge::Left => ResizeEdge::Left,
+            Edge::Right => ResizeEdge::Right,
+            Edge::TopLeft => ResizeEdge::TopLeft,
+            Edge::TopRight => ResizeEdge::TopRight,
+            Edge::BottomLeft => ResizeEdge::BottomLeft,
+            Edge::BottomRight => ResizeEdge::BottomRight,
+        };
         if let Some((seat, serial)) = &self.last_press {
             self.windows[index].window.resize(seat, *serial, edge);
         }
@@ -309,11 +387,7 @@ impl Client {
             border,
             shadow,
         });
-        let formats = self.shm.formats();
-        match top
-            .output
-            .present(damage, &surface, (pixels, formats), decorated)
-        {
+        match top.output.present(damage, &surface, pixels, decorated) {
             Ok(presented) => presented,
             Err(broken) => {
                 self.gpu_broke(index, broken);

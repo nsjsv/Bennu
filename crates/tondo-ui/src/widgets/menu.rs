@@ -37,7 +37,24 @@ const POP_ROOM: f32 = 16.0;
 /// 指针往开着的子菜单走、路过别的行时，在那一行上停这么久才换过去。
 const SWITCH_DELAY: Duration = Duration::from_millis(180);
 
-type Action<S> = Rc<dyn Fn(&mut S)>;
+/// 点了以后做的事。
+enum Action<S> {
+    /// 改应用状态。
+    App(Rc<dyn Fn(&mut S)>),
+    /// 交回开这个菜单的控件（[`Event::Command`]）：控件自己带的菜单（输入框、能选的字的复制、全选），要做的事
+    /// 在控件里，不在应用状态里。
+    Owner(u32),
+}
+
+// 派生的要 `S: Clone`，应用状态不必能克隆。
+impl<S> Clone for Action<S> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::App(action) => Self::App(Rc::clone(action)),
+            Self::Owner(command) => Self::Owner(*command),
+        }
+    }
+}
 
 /// 菜单里的一项。
 pub struct MenuItem<S: 'static> {
@@ -95,7 +112,13 @@ impl<S: 'static> MenuItem<S> {
     }
 
     pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
-        self.action = Some(Rc::new(action));
+        self.action = Some(Action::App(Rc::new(action)));
+        self
+    }
+
+    /// 点了交回开菜单的控件：它收到 [`Event::Command`]`(command)`。
+    pub(crate) fn command(mut self, command: u32) -> Self {
+        self.action = Some(Action::Owner(command));
         self
     }
 
@@ -301,7 +324,10 @@ impl<S: 'static> MenuPanel<S> {
         if !item.submenu.is_empty() {
             self.open_submenu(Some(index), keyboard, cx);
         } else if let Some(action) = item.action.clone() {
-            cx.update(|app| action(app));
+            match action {
+                Action::App(action) => cx.update(|app| action(app)),
+                Action::Owner(command) => cx.command_owner(command),
+            }
             cx.close_menus();
         }
     }
@@ -390,7 +416,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
-        let size = cx.theme().body * scale;
+        let size = cx.font_px(cx.theme().body);
         if self
             .shaped
             .as_ref()

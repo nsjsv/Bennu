@@ -30,9 +30,13 @@ use super::clipboard::Clipboard;
 use super::dnd::Dnd;
 use super::ime::Ime;
 use super::input::{Cursors, Keyboard};
+use super::state::startup_id;
 use super::window::X11Window;
 use crate::access::AccessEvent;
+use crate::bus::Bus;
 use crate::gpu::Gpu;
+use crate::launch::Launches;
+use crate::tray::TrayService;
 use crate::RunError;
 
 /// 没量到刷新率时按这个。
@@ -87,7 +91,13 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
             }
         })
         .map_err(|error| error.error)?;
+    let bus = crate::bus::start(&event_loop.handle(), |client: &mut Client, message| {
+        message.deliver(&mut *client.app);
+        client.after_event();
+    })?;
     let mut client = Client {
+        bus,
+        tray: None,
         keyboard: Keyboard::new(&conn)?,
         cursors: Cursors::new(&conn, screen, &resources)?,
         ime: Ime::new(&conn, screen),
@@ -109,6 +119,10 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         pointer_window: None,
         last_time: x11rb::CURRENT_TIME,
         last_press: (0, 0),
+        wm_shows_menu: false,
+        wm_knows_frames: false,
+        startup_id: startup_id(),
+        launches: Launches::default(),
         access_events,
         gpu: Gpu::new(),
         loop_handle: event_loop.handle(),
@@ -126,6 +140,11 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         .map_err(|error| error.error)?;
     client.app.set_waker(Arc::new(move || ping.ping()));
     client.watch_root()?;
+    let supported = client
+        .atom_list(root, client.atoms._NET_SUPPORTED)
+        .unwrap_or_default();
+    client.wm_shows_menu = supported.contains(&client.atoms._GTK_SHOW_WINDOW_MENU);
+    client.wm_knows_frames = supported.contains(&client.atoms._GTK_FRAME_EXTENTS);
     client.sync_windows();
     client.after_event();
     while !client.exit {
@@ -142,6 +161,10 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
 }
 
 pub(crate) struct Client {
+    /// 会话总线上的事（系统设置、托盘、不让屏幕变黑）。
+    pub(crate) bus: Bus,
+    /// 托盘里的图标（应用报着时）。
+    tray: Option<TrayService>,
     pub(crate) conn: Rc<XCBConnection>,
     pub(crate) screen: usize,
     pub(crate) root: XWindow,
@@ -168,8 +191,16 @@ pub(crate) struct Client {
     pub(crate) dnd: Dnd,
     /// 最近一次用户输入的时刻：占剪贴板、抓指针都要拿它。
     pub(crate) last_time: Timestamp,
-    /// 最近一次按下时指针在屏幕上的位置：让窗口管理器拖窗口时要。
+    /// 最近一次按下时指针在屏幕上的位置：让窗口管理器拖窗口、弹窗口菜单时要。
     pub(crate) last_press: (i16, i16),
+    /// 窗口管理器认 `_GTK_SHOW_WINDOW_MENU`（右键自己画的标题栏弹出它的窗口菜单）。
+    pub(crate) wm_shows_menu: bool,
+    /// 窗口管理器认 `_GTK_FRAME_EXTENTS`（阴影那一圈不算窗口）：不认的不画阴影。
+    pub(crate) wm_knows_frames: bool,
+    /// 程序自己启动时的启动通知编号，还没用在第一个窗口上。
+    startup_id: Option<String>,
+    /// 应用要开的别的程序，给过令牌的。
+    pub(crate) launches: Launches,
     pub(crate) access_events: Sender<AccessEvent>,
     /// 用显卡画时的显卡、现在该用什么画。
     pub(crate) gpu: Gpu,
@@ -204,10 +235,11 @@ impl Client {
         Ok(())
     }
 
-    /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底跟着改；一个都不报了就退出。
+    /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底跟着改；窗口一个都不报、也没有托盘图标了就退出。
     pub(crate) fn sync_windows(&mut self) {
         let wanted = self.app.windows();
-        if wanted.is_empty() {
+        // 只剩托盘图标的（在后台跑着的）不退出。
+        if wanted.is_empty() && self.app.tray().is_none() {
             self.exit = true;
         }
         let mut index = 0;
@@ -228,14 +260,39 @@ impl Client {
             self.keyboard_window = self.keyboard_window.filter(|id| *id != closed.id);
             closed.destroy(&self.conn);
         }
+        let mut created = Vec::new();
         for spec in wanted {
             let result = match self.windows.iter().position(|top| top.id == spec.id) {
                 Some(index) => self.update_window(index, spec),
-                None => self.create_window(spec),
+                None => self.create_window(spec).map(|xid| created.push(xid)),
             };
             if let Err(error) = result {
                 self.fail(error.into());
             }
+        }
+        // 启动时的编号给第一个新建的窗口：映射前记在窗口上（窗口管理器按它给焦点），映射后告诉启动反馈停下。
+        let startup = match created.first() {
+            Some(xid) => self.startup_id.take().map(|id| (*xid, id)),
+            None => None,
+        };
+        let result = (|| {
+            self.sync_parents()?;
+            if let Some((xid, id)) = &startup {
+                self.set_startup_id(*xid, id)?;
+            }
+            for xid in &created {
+                self.map_window(*xid)?;
+            }
+            if let Some((xid, id)) = &startup {
+                self.finish_startup(*xid, id);
+            }
+            for index in 0..self.windows.len() {
+                self.sync_keep_awake(index);
+            }
+            (0..self.windows.len()).try_for_each(|index| self.sync_activation(index))
+        })();
+        if let Err(error) = result {
+            self.fail(error.into());
         }
     }
 
@@ -251,18 +308,27 @@ impl Client {
         let Some(index) = self.index_of(window) else {
             return requests;
         };
+        if !self.let_through(index, &event) {
+            return requests;
+        }
         self.app.input(window, event, &mut requests);
         if requests.quit {
             self.exit = true;
         }
-        if requests.begin_move {
-            self.begin_move(index);
+        if let Some(action) = requests.window {
+            self.window_action(index, action);
         }
         if let Some(transfer) = requests.copy.take() {
             self.copy(transfer);
         }
+        if let Some(text) = requests.primary.take() {
+            self.select_primary(text);
+        }
         if let Some(wanted) = requests.paste {
             self.paste(window, wanted);
+        }
+        if let Some(wanted) = requests.paste_primary {
+            self.paste_primary(window, wanted);
         }
         if let Some(drag) = requests.drag.take() {
             self.drag_out(window, drag);
@@ -274,6 +340,8 @@ impl Client {
     /// 画（到了下一次刷新的话）、定时跟上，读屏软件连着的给新树。
     pub(crate) fn after_event(&mut self) {
         self.sync_windows();
+        crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
+        self.sync_launches();
         self.sync_text_input();
         self.refresh_pointer_shape();
         let now = Instant::now();
@@ -409,8 +477,13 @@ impl Client {
         }
     }
 
-    /// 根窗口的 `RESOURCE_MANAGER` 变了（改了缩放）：各窗口按新缩放重排重画。
+    /// 窗口管理器改了窗口的状态：告诉应用。根窗口的 `RESOURCE_MANAGER` 变了（改了缩放、光标主题和大小）：
+    /// 各窗口按新缩放重排重画，光标按新主题重新找。
     fn property_changed(&mut self, event: x11rb::protocol::xproto::PropertyNotifyEvent) {
+        if [self.atoms._NET_WM_STATE, self.atoms._NET_WM_ALLOWED_ACTIONS].contains(&event.atom) {
+            self.refresh_window_state(event.window);
+            return;
+        }
         if event.window != self.root || event.atom != self.atoms.RESOURCE_MANAGER {
             self.clipboard_property(event);
             return;
@@ -418,6 +491,12 @@ impl Client {
         let Ok(resources) = resource_manager::new_from_default(&*self.conn) else {
             return;
         };
+        if let Ok(cursors) = Cursors::new(&self.conn, self.screen, &resources) {
+            std::mem::replace(&mut self.cursors, cursors).free(&self.conn);
+            for top in &mut self.windows {
+                top.shown_cursor = None;
+            }
+        }
         let scale = scale_of(&resources);
         if scale != self.scale {
             self.scale = scale;

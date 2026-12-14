@@ -393,7 +393,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = 13.0 * cx.scale();
+        let size = cx.font_px(13.0);
         if self.shaped.as_ref().is_none_or(|(at, _)| *at != size) {
             self.shaped = Some((size, cx.text().line(&self.label, size, FontWeight::Medium)));
         }

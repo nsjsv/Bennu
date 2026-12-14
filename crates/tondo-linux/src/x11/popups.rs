@@ -197,11 +197,16 @@ impl Client {
         {
             return Ok(parent.screen);
         }
+        // 弹出面的锚点按内容算，内容在外框里面。
+        let margin = top.frame.margin;
         let reply = self
             .conn
             .translate_coordinates(top.xid, self.root, 0, 0)?
             .reply()?;
-        Ok((i32::from(reply.dst_x), i32::from(reply.dst_y)))
+        Ok((
+            i32::from(reply.dst_x) + margin,
+            i32::from(reply.dst_y) + margin,
+        ))
     }
 
     fn create_popup(&mut self, index: usize, spec: &Popup) -> Result<PopupWindow, ReplyOrIdError> {
@@ -282,7 +287,7 @@ impl Client {
     }
 
     /// 屏幕上有混合器在跑（窗口能透明）。
-    fn composited(&self) -> bool {
+    pub(crate) fn composited(&self) -> bool {
         let name = format!("_NET_WM_CM_S{}", self.screen);
         self.conn
             .intern_atom(false, name.as_bytes())
@@ -319,10 +324,13 @@ impl Client {
                 // 四周画影子的那一圈是透明的。
                 translucent: true,
             };
-            sent.push(
-                open.output
-                    .present(&self.conn, self.shared_memory, &drawable, &damage)?,
-            );
+            sent.push(open.output.present(
+                &self.conn,
+                self.shared_memory,
+                &drawable,
+                &damage,
+                None,
+            )?);
         }
         let mut waits = false;
         for sent in sent {

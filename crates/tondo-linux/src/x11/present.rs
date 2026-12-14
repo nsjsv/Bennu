@@ -13,7 +13,8 @@ use x11rb::protocol::shm::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{ConnectionExt as _, Drawable, Gcontext, ImageFormat};
 use x11rb::xcb_ffi::XCBConnection;
 
-use crate::pixels::{copy_region, swap_red_and_blue};
+use super::output::Framed;
+use crate::pixels::copy_region;
 
 /// 一个窗口（或弹出面）的画面：服务器那边的一块共享内存，或者自己留的一份。都和画布一样大、按 X
 /// 的字节顺序（BGRA）。
@@ -75,15 +76,13 @@ impl Image {
         }
     }
 
-    /// 画布上 `damage` 那几块拷到窗口 `drawable` 上的同一位置。`origin` 是画布上哪一点对着窗口左上角
+    /// 画布上 `damage` 那几块拷到窗口 `target` 上的同一位置。`origin` 是画布上哪一点对着窗口左上角
     /// （弹出面没有混合器时只建菜单本身那一块，阴影那圈不交）。返回要不要等服务器回信。
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn present(
         &mut self,
         conn: &XCBConnection,
         shared: bool,
-        drawable: Drawable,
-        gc: Gcontext,
+        target: (Drawable, Gcontext),
         canvas: &Canvas,
         damage: &Damage,
         origin: (i32, i32),
@@ -102,9 +101,47 @@ impl Image {
         let bytes = self.bytes();
         for rect in &rects {
             copy_region(canvas, *rect, bytes);
-            swap_red_and_blue(bytes, width as usize, *rect);
         }
-        let depth = self.depth;
+        self.send(conn, target, &rects, origin)
+    }
+
+    /// 带外框交：这一块和窗口一样大，`framed` 里要重交的区域（窗口坐标）把内容放进外框里合成好再交。
+    pub(crate) fn present_framed(
+        &mut self,
+        conn: &XCBConnection,
+        shared: bool,
+        target: (Drawable, Gcontext),
+        canvas: &Canvas,
+        framed: &Framed,
+    ) -> Result<bool, ReplyOrIdError> {
+        let size = framed.decorated.frame.surface_size();
+        self.fit(conn, shared, size.width, size.height)?;
+        let bounds = Rect::new(0, 0, size.width as i32, size.height as i32);
+        let rects: Vec<Rect> = framed
+            .regions
+            .iter()
+            .map(|rect| rect.intersect(bounds))
+            .filter(|rect| !rect.is_empty())
+            .collect();
+        if rects.is_empty() {
+            return Ok(false);
+        }
+        let bytes = self.bytes();
+        for rect in &rects {
+            framed.decorated.compose(canvas, *rect, bytes);
+        }
+        self.send(conn, target, &rects, (0, 0))
+    }
+
+    /// 这一块上 `rects` 那几块（这一块的坐标）交到 `target` 上，`origin` 是这一块上哪一点对着窗口左上角。
+    fn send(
+        &self,
+        conn: &XCBConnection,
+        (drawable, gc): (Drawable, Gcontext),
+        rects: &[Rect],
+        origin: (i32, i32),
+    ) -> Result<bool, ReplyOrIdError> {
+        let (width, height, depth) = (self.width, self.height, self.depth);
         match &self.pixels {
             Pixels::Shared { segment, .. } => {
                 for (index, rect) in rects.iter().enumerate() {
@@ -129,7 +166,7 @@ impl Image {
                 Ok(true)
             }
             Pixels::Own(bytes) => {
-                put_rows(conn, drawable, gc, bytes, width, depth, &rects, origin)?;
+                put_rows(conn, drawable, gc, bytes, width, depth, rects, origin)?;
                 Ok(false)
             }
         }

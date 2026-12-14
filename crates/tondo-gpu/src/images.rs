@@ -86,7 +86,7 @@ impl Images {
                 )
             }
             false => {
-                let texture = rgba_texture(device, (width.max(1), height.max(1)));
+                let texture = image_texture(device, (width.max(1), height.max(1)));
                 let view = texture.create_view(&Default::default());
                 self.own.insert(identity, bind(device, layout, &view));
                 (Home::Own(identity), (0, 0), None, texture)
@@ -186,7 +186,7 @@ impl Images {
                 return (index, allocation);
             }
         }
-        let texture = rgba_texture(device, (PAGE, PAGE));
+        let texture = image_texture(device, (PAGE, PAGE));
         let view = texture.create_view(&Default::default());
         let mut page = Page {
             group: bind(device, layout, &view),
@@ -206,7 +206,8 @@ impl Images {
     }
 }
 
-fn rgba_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+/// 放图片的纹理：和 [`tondo::Image`] 的像素一样的字节顺序，原样传上去。
+fn image_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("tondo image"),
         size: wgpu::Extent3d {
@@ -217,7 +218,7 @@ fn rgba_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Tex
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: wgpu::TextureFormat::Bgra8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })

@@ -1,8 +1,8 @@
-//! 剪贴板和拖放的数据（X 的选区）：复制是占住 `CLIPBOARD`，别人要时按要的格式写进对方窗口的属性；粘贴、
-//! 放下是先问对方有哪些格式（`TARGETS`），挑一种再要。大的分批（INCR）：一次只放一段，对方读完删了属性再
-//! 放下一段。
+//! 剪贴板、主选区和拖放的数据（X 的选区）：复制是占住 `CLIPBOARD`、选好字是占住 `PRIMARY`，别人要时按要的
+//! 格式写进对方窗口的属性；粘贴（中键粘贴读 `PRIMARY`）、放下是先问对方有哪些格式（`TARGETS`），挑一种再要。
+//! 大的分批（INCR）：一次只放一段，对方读完删了属性再放下一段。
 //!
-//! 剪贴板是自己放的（还没被别人占走）就直接给自己放的内容，不经服务器绕一圈。
+//! 剪贴板、主选区是自己放的（还没被别人占走）就直接给自己放的内容，不经服务器绕一圈。
 
 use std::collections::HashMap;
 
@@ -28,6 +28,8 @@ pub(crate) struct Clipboard {
     window: XWindow,
     /// 自己放进剪贴板的（还没被别人占走）。
     copied: Option<Transfer>,
+    /// 自己放进主选区的（还没被别人占走）。
+    selected: Option<Transfer>,
     /// 正在读的。
     reads: Vec<Read>,
     /// 正在分批发给别人的。
@@ -94,6 +96,7 @@ impl Clipboard {
         Ok(Self {
             window,
             copied: None,
+            selected: None,
             reads: Vec::new(),
             sends: Vec::new(),
             atoms: HashMap::new(),
@@ -145,9 +148,43 @@ impl Client {
         );
     }
 
+    /// 选好的字放进主选区：还占着的话只换内容，不再经服务器（Shift 加方向键每按一下都选好一次）。
+    pub(crate) fn select_primary(&mut self, text: String) {
+        let owned = self.clipboard.selected.is_some();
+        self.clipboard.selected = Some(Transfer::Text(text));
+        if !owned {
+            let _ = self.conn.set_selection_owner(
+                self.clipboard.window,
+                AtomEnum::PRIMARY.into(),
+                self.last_time,
+            );
+        }
+    }
+
     /// 读剪贴板，读到了交给要的那个窗口。
     pub(crate) fn paste(&mut self, window: WindowId, wanted: TransferKinds) {
-        if let Some(own) = &self.clipboard.copied {
+        let (selection, property) = (self.atoms.CLIPBOARD, self.atoms.TONDO_TRANSFER);
+        self.paste_from(selection, property, window, wanted);
+    }
+
+    /// 读主选区（中键粘贴），读到了交给要的那个窗口。
+    pub(crate) fn paste_primary(&mut self, window: WindowId, wanted: TransferKinds) {
+        let property = self.atoms.TONDO_PRIMARY;
+        self.paste_from(AtomEnum::PRIMARY.into(), property, window, wanted);
+    }
+
+    fn paste_from(
+        &mut self,
+        selection: Atom,
+        property: Atom,
+        window: WindowId,
+        wanted: TransferKinds,
+    ) {
+        let own = match selection == self.atoms.CLIPBOARD {
+            true => &self.clipboard.copied,
+            false => &self.clipboard.selected,
+        };
+        if let Some(own) = own {
             let Some(mime) = pick(&mimes(own), wanted) else {
                 return;
             };
@@ -158,7 +195,6 @@ impl Client {
             });
             return;
         }
-        let (selection, property) = (self.atoms.CLIPBOARD, self.atoms.TONDO_TRANSFER);
         self.start_read(selection, property, Purpose::Paste { window, wanted });
     }
 
@@ -331,10 +367,13 @@ impl Client {
         }
     }
 
-    /// 别人占了剪贴板：自己放的作废。
+    /// 别人占了剪贴板、主选区：自己放的作废。
     pub(crate) fn selection_lost(&mut self, event: SelectionClearEvent) {
         if event.selection == self.atoms.CLIPBOARD {
             self.clipboard.copied = None;
+        }
+        if event.selection == u32::from(AtomEnum::PRIMARY) {
+            self.clipboard.selected = None;
         }
     }
 
@@ -371,6 +410,9 @@ impl Client {
     ) -> Result<bool, ReplyOrIdError> {
         let offered = match event.selection {
             selection if selection == self.atoms.CLIPBOARD => self.clipboard.copied.clone(),
+            selection if selection == u32::from(AtomEnum::PRIMARY) => {
+                self.clipboard.selected.clone()
+            }
             selection if selection == self.atoms.XdndSelection => self.dnd.dragged(),
             _ => None,
         };

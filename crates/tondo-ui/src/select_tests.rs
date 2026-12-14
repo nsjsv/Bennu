@@ -216,9 +216,7 @@ fn dragging_a_selected_row_takes_every_selected_file_and_shows_the_pressed_row()
     let image = drag.image.expect("有跟着指针的图");
     // 卡片（四周留 34 像素给影子，最宽 320）右上角标着个数：那一块是强调色。
     let accent = harness.runtime.common.shared.theme.palette.accent;
-    let (x, y) = (34 + 320 - 8, 34);
-    let index = (y * image.canvas.width() as usize + x) * 4;
-    let badge = &image.canvas.pixels()[index..index + 4];
+    let badge = image.canvas.rgba_at(34 + 320 - 8, 34);
     let byte = |value: f32| (value * 255.0).round() as u8;
     assert_eq!(
         badge,

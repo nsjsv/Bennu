@@ -966,6 +966,7 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b99da2f8558ca23c71f4fd15dc57c906239752dd27ff3c00a1d56b685b7cbfec"
 dependencies = [
+ "async-task",
  "bitflags 2.11.1",
  "log",
  "polling",
@@ -6291,7 +6292,9 @@ name = "tondo-linux"
 version = "0.6.2-rc.6"
 dependencies = [
  "accesskit_unix",
+ "async-channel",
  "calloop 0.13.0",
+ "futures-lite",
  "rustix 1.1.4",
  "smithay-client-toolkit 0.19.2",
  "thiserror 1.0.69",
@@ -6303,6 +6306,7 @@ dependencies = [
  "x11rb 0.14.0",
  "xim",
  "xkbcommon",
+ "zbus",
 ]
 
 [[package]]

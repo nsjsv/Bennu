@@ -11,8 +11,12 @@ description = "Tondo 的 Linux 平台层（Wayland、X11）：窗口、输入、
 # 读屏软件：AccessKit 的 Linux 适配器（AT-SPI）。默认的 async-io 自己开一个后台线程跑 D-Bus，不要求应用用
 # 哪种异步运行时；搬进 Bennu 时换成它的 tokio 特性，和 Bennu 的 zbus 共用 tokio。
 accesskit_unix = "0.24"
-# 事件循环：Wayland 那边经 SCTK 用的同一个版本，X11 直接用（X11 连接的文件描述符、定时、叫醒）。
-calloop = "0.13"
+# 托盘图标收掉时叫停事件循环上的 D-Bus 那几件事（zbus 本来就用它）。
+async-channel = "2"
+# 事件循环：Wayland 那边经 SCTK 用的同一个版本，X11 直接用（X11 连接的文件描述符、定时、叫醒）。异步执行器在
+# 事件循环上跑系统设置门户的 D-Bus，不另开线程。
+calloop = { version = "0.13", features = ["executor"] }
+futures-lite = "2"
 # X11 的共享内存画面（MIT-SHM）要一块 memfd。
 rustix = { version = "1", features = ["fs", "mm"] }
 tondo = { path = "../tondo" }
@@ -27,6 +31,8 @@ wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-client = "0.31.14"
 # text-input-v3 在 unstable 里，fractional-scale 在 staging 里。
 wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+# 系统设置门户（深浅、强调色、少动画、字体缩放、双击间隔）：和读屏适配器同一个 D-Bus 库、同一套 async-io。
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 # X11 后端：协议用 x11rb（经 libxcb：xkbcommon 的 X11 部分要拿 libxcb 的连接）；键盘布局用 xkbcommon
 # 的 X11 部分（和 Wayland 那边同一个库）；输入法走 XIM（fcitx5、ibus 都支持）。
 x11rb = { version = "0.14", features = ["allow-unsafe-code", "cursor", "randr", "resource_manager", "shape", "shm", "xkb"] }

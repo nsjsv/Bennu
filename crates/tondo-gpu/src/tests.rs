@@ -354,7 +354,7 @@ fn the_window_frame_matches_the_cpu() {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Bgra8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -368,7 +368,7 @@ fn the_window_frame_matches_the_cpu() {
             .queue
             .write_buffer(&buffer, 0, bytemuck::bytes_of(&look));
         let view = target.create_view(&Default::default());
-        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let format = wgpu::TextureFormat::Bgra8Unorm;
         let mut renderer = context.renderer.lock().unwrap();
         renderer.present(&view, format, &gpu.textures().view, &buffer);
         drop(renderer);

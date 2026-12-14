@@ -12,6 +12,7 @@ use x11rb::xcb_ffi::XCBConnection;
 use xkbcommon::xkb as xkbc;
 
 use super::client::Client;
+use crate::cursor::cursor_icon;
 use crate::keys::key_input;
 
 /// 布局和按着的修饰键：xkbcommon 从服务器读，换了键盘、换了布局重读。
@@ -94,19 +95,21 @@ impl Cursors {
         })
     }
 
+    /// 换了主题：找过的都还给服务器。
+    pub(crate) fn free(self, conn: &XCBConnection) {
+        for (_, cursor) in self.loaded {
+            let _ = conn.free_cursor(cursor);
+        }
+    }
+
     /// 主题里按现在的名字找，老主题只有老名字。
     fn get(&mut self, conn: &XCBConnection, shape: PointerShape) -> Option<Cursor> {
         if let Some((_, cursor)) = self.loaded.iter().find(|(loaded, _)| *loaded == shape) {
             return Some(*cursor);
         }
-        let names: &[&str] = match shape {
-            PointerShape::Default => &["default", "left_ptr"],
-            PointerShape::Text => &["text", "xterm"],
-            PointerShape::Pointer => &["pointer", "hand2"],
-            PointerShape::ColumnResize => &["col-resize", "sb_h_double_arrow"],
-            PointerShape::RowResize => &["row-resize", "sb_v_double_arrow"],
-        };
-        let cursor = names.iter().find_map(|name| {
+        let icon = cursor_icon(shape);
+        let mut names = std::iter::once(icon.name()).chain(icon.alt_names().iter().copied());
+        let cursor = names.find_map(|name| {
             self.handle
                 .load_cursor(conn, name)
                 .ok()
@@ -197,17 +200,26 @@ impl Client {
         }
         self.ime_focus(window, focused);
         self.dispatch_input(window, InputEvent::KeyboardFocus(focused));
+        self.refresh_window_state(xid);
     }
 
-    /// 指针坐标换成面上的：窗口的就是窗口的，弹出面只建了菜单那块时加上它在面上的位置。
-    fn surface_point(&self, index: usize, popup: Option<u64>, x: i16, y: i16) -> (f64, f64) {
-        let offset = popup
-            .and_then(|popup| self.windows[index].popups.origin(popup))
-            .unwrap_or((0, 0));
-        (
+    /// 指针坐标换成面上的：窗口的换成内容的（落在外框上的是 `None`，见 [`Self::content_point`]），弹出面只建
+    /// 了菜单那块时加上它在面上的位置。
+    fn surface_point(
+        &mut self,
+        index: usize,
+        popup: Option<u64>,
+        x: i16,
+        y: i16,
+    ) -> Option<(f64, f64)> {
+        let Some(popup) = popup else {
+            return self.content_point(index, x, y);
+        };
+        let offset = self.windows[index].popups.origin(popup).unwrap_or((0, 0));
+        Some((
             f64::from(i32::from(x) + offset.0),
             f64::from(i32::from(y) + offset.1),
-        )
+        ))
     }
 
     pub(crate) fn button(&mut self, event: ButtonPressEvent, pressed: bool) {
@@ -226,7 +238,16 @@ impl Client {
             return;
         };
         let window = self.windows[index].id;
-        let (x, y) = self.surface_point(index, popup, event.event_x, event.event_y);
+        let Some((x, y)) = self.surface_point(index, popup, event.event_x, event.event_y) else {
+            // 外框上按左键：拖着改大小。
+            if let (true, 1, Some(edge)) = (pressed, event.detail, self.windows[index].frame.edge) {
+                self.begin_resize(index, edge);
+            }
+            return;
+        };
+        if popup.is_none() && !(4..=7).contains(&event.detail) {
+            self.windows[index].frame.content_grab = pressed;
+        }
         let input = match event.detail {
             4..=7 if !pressed => return,
             4 | 5 => InputEvent::Scroll {
@@ -265,8 +286,9 @@ impl Client {
             return;
         };
         let window = self.windows[index].id;
-        let (x, y) = self.surface_point(index, popup, event.event_x, event.event_y);
-        self.dispatch_input(window, InputEvent::PointerMoved { x, y });
+        if let Some((x, y)) = self.surface_point(index, popup, event.event_x, event.event_y) {
+            self.dispatch_input(window, InputEvent::PointerMoved { x, y });
+        }
     }
 
     /// 指针进了窗口或弹出面：之后的坐标按这个面算。抓住指针、放开引起的不算。
@@ -280,9 +302,10 @@ impl Client {
         let window = self.windows[index].id;
         self.pointer_window = Some(window);
         self.windows[index].shown_cursor = None;
-        let (x, y) = self.surface_point(index, popup, event.event_x, event.event_y);
         self.dispatch_input(window, InputEvent::PointerSurface(popup));
-        self.dispatch_input(window, InputEvent::PointerMoved { x, y });
+        if let Some((x, y)) = self.surface_point(index, popup, event.event_x, event.event_y) {
+            self.dispatch_input(window, InputEvent::PointerMoved { x, y });
+        }
     }
 
     pub(crate) fn pointer_left(&mut self, event: EnterNotifyEvent) {
@@ -292,17 +315,24 @@ impl Client {
         let Some((index, _)) = self.locate(event.event) else {
             return;
         };
-        let window = self.windows[index].id;
+        let top = &mut self.windows[index];
+        let window = top.id;
+        top.frame.edge = None;
+        top.frame.pointer_in_content = false;
         self.pointer_window = None;
         self.dispatch_input(window, InputEvent::PointerLeft);
     }
 
-    /// 指针所在窗口要的形状（弹出面上也是那个窗口的）。
+    /// 指针所在窗口要的形状（弹出面上也是那个窗口的）；在外框上时是改大小的箭头。
     pub(crate) fn refresh_pointer_shape(&mut self) {
         let Some(index) = self.pointer_window.and_then(|window| self.index_of(window)) else {
             return;
         };
-        let shape = self.app.pointer_shape(self.windows[index].id);
+        let top = &self.windows[index];
+        let shape = match top.frame.edge {
+            Some(edge) => edge.pointer_shape(),
+            None => self.app.pointer_shape(top.id),
+        };
         if self.windows[index].shown_cursor == Some(shape) {
             return;
         }

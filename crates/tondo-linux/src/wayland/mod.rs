@@ -1,11 +1,15 @@
 //! Wayland 后端。
 
 mod access;
-mod decoration;
+mod activation;
+mod awake;
+mod icon;
 mod input;
 mod output;
+mod parent;
 mod popups;
 mod present;
+mod primary;
 mod regions;
 mod scale;
 mod text_input;

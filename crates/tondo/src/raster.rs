@@ -243,7 +243,7 @@ impl<'a> Raster<'a> {
     /// 按 8 位覆盖率蒙版（`target` 那么大，一行接一行）画一块颜色。
     pub(crate) fn draw_mask(&mut self, target: Rect, mask: &[u8], color: Color) {
         let area = target.intersect(self.clip);
-        let [r, g, b, a] = color.premultiplied(1.0).map(u32::from);
+        let solid = color.premultiplied(1.0);
         for y in area.y..area.bottom() {
             let mask_row = (y - target.y) as usize * target.width as usize;
             for x in area.x..area.right() {
@@ -251,13 +251,13 @@ impl<'a> Raster<'a> {
                 if coverage == 0 {
                     continue;
                 }
-                let scale = |channel: u32| div255(channel * coverage) as u8;
-                self.blend_pixel(x, y, [scale(r), scale(g), scale(b), scale(a)]);
+                let scale = |channel: u8| div255(u32::from(channel) * coverage) as u8;
+                self.blend_pixel(x, y, solid.map(scale));
             }
         }
     }
 
-    /// 非预乘的 RGBA 位图（彩色表情字形），`target` 那么大。
+    /// 非预乘的 RGBA 位图（彩色表情字形），`target` 那么大：预乘、换成画布的字节顺序再混。
     pub(crate) fn draw_rgba(&mut self, target: Rect, rgba: &[u8]) {
         let area = target.intersect(self.clip);
         for y in area.y..area.bottom() {
@@ -273,9 +273,9 @@ impl<'a> Raster<'a> {
                     x,
                     y,
                     [
-                        premultiply(rgba[index]),
-                        premultiply(rgba[index + 1]),
                         premultiply(rgba[index + 2]),
+                        premultiply(rgba[index + 1]),
+                        premultiply(rgba[index]),
                         alpha as u8,
                     ],
                 );

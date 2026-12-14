@@ -143,7 +143,7 @@ impl<S: 'static> Tree<S> {
                 let line = shared.text.line(
                     &count.to_string(),
                     COUNT_TEXT * scale * shared.text_scale,
-                    FontWeight::Semibold,
+                    FontWeight::Medium,
                 );
                 let height = (COUNT_HEIGHT * scale).round() as i32;
                 let width = (line.width() + 2.0 * COUNT_PADDING * scale)

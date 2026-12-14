@@ -156,7 +156,7 @@ impl<S: 'static> Widget<S> for Toast<S> {
             let action = self
                 .action
                 .as_ref()
-                .map(|(label, _)| text.line(label, size, FontWeight::Semibold));
+                .map(|(label, _)| text.line(label, size, FontWeight::Medium));
             self.shaped = Some((size, message, action));
         }
         let (_, message, action) = self.shaped.as_ref().expect("刚排好");
@@ -196,22 +196,12 @@ impl<S: 'static> Widget<S> for Toast<S> {
         painter.fill_rounded_rect(rect, radius, palette.inverse.with_alpha(alpha));
         let padding = cx.px(PADDING).round() as i32;
         let y = rect.y + ((rect.height as f32 - message.height()) / 2.0).round() as i32;
-        message.draw(
-            painter,
-            cx.text,
-            rect.x + padding,
-            y,
-            palette.on_inverse.with_alpha(alpha),
-        );
+        let ink = palette.on_inverse.with_alpha(alpha);
+        message.draw(painter, cx.text, rect.x + padding, y, ink);
         if let Some(action) = action {
+            // 「撤销」和正文同一个墨色，靠加粗、靠右认出来：界面不带颜色。
             let x = rect.right() - padding - action.width().ceil() as i32;
-            action.draw(
-                painter,
-                cx.text,
-                x,
-                y,
-                palette.inverse_accent.with_alpha(alpha),
-            );
+            action.draw(painter, cx.text, x, y, ink);
         }
     }
 

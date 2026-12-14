@@ -1,14 +1,16 @@
 //! 主题：颜色角色、圆角档位、字号。控件只从这里取，不写死数字。
 //!
-//! 默认是 B 风格偏中性：层次靠几档明度，不靠线；灰几乎不带颜色，强调色是低彩度的灰蓝，
-//! 只用在选中、焦点、主要操作上。颜色都在 OKLCH 里按明度分档算出来，深浅两套对得齐。
+//! 默认是一张连续的纸：窗口底（侧栏）和内容区只差一档明度，不靠线、不靠浮起的卡片分层；灰几乎不带颜色，
+//! 略偏冷。界面本身只用黑白灰：选中是亮一档的灰，强调色是墨色（深色主题里近白、浅色里近黑），开着的开关、
+//! 勾选、主按钮、焦点都用它。颜色留给内容（文件夹、文件类型、标签、照片）。
+//! 颜色都在 OKLCH 里按明度分档算出来，深浅两套对得齐。
 
 use std::sync::LazyLock;
 
 use tondo::Color;
 
-/// 强调色的色相（OKLCH 角度）。灰也带一点点这个色相，整套颜色才是一家人。
-const ACCENT_HUE: f32 = 255.0;
+/// 灰带的那一点点色相（OKLCH 角度）：略偏冷的灰。
+const ACCENT_HUE: f32 = 265.0;
 const DANGER_HUE: f32 = 25.0;
 
 /// 颜色角色。
@@ -62,8 +64,6 @@ pub struct Palette {
     /// 提示框、通知这种「反着来」的小块。
     pub inverse: Color,
     pub on_inverse: Color,
-    /// 反色底上的强调色（通知里的「撤销」）。
-    pub inverse_accent: Color,
     /// 自己画的窗口边框和窗口阴影。
     pub frame_border: Color,
     pub frame_shadow: Color,
@@ -157,7 +157,6 @@ impl Palette {
             scrim: mix(self.scrim, other.scrim),
             inverse: mix(self.inverse, other.inverse),
             on_inverse: mix(self.on_inverse, other.on_inverse),
-            inverse_accent: mix(self.inverse_accent, other.inverse_accent),
             frame_border: mix(self.frame_border, other.frame_border),
             frame_shadow: mix(self.frame_shadow, other.frame_shadow),
             tag: self.tag.mix(other.tag, t),
@@ -261,28 +260,27 @@ fn danger(lightness: f32, chroma: f32) -> Color {
 }
 
 static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
-    window: neutral(0.17, 0.004),
-    card: neutral(0.212, 0.004),
-    raised: neutral(0.25, 0.005),
-    high: neutral(0.295, 0.005),
-    outline: neutral(0.44, 0.006),
-    text: neutral(0.93, 0.003),
-    muted: neutral(0.70, 0.006),
-    faint: neutral(0.50, 0.005),
-    accent: neutral(0.72, 0.075),
-    on_accent: neutral(0.20, 0.02),
-    accent_soft: neutral(0.32, 0.032),
-    on_accent_soft: neutral(0.94, 0.012),
+    window: neutral(0.204, 0.004),
+    card: neutral(0.231, 0.005),
+    raised: neutral(0.255, 0.006),
+    high: neutral(0.285, 0.007),
+    outline: neutral(0.40, 0.008),
+    text: neutral(0.928, 0.003),
+    muted: neutral(0.66, 0.009),
+    faint: neutral(0.50, 0.007),
+    accent: neutral(0.90, 0.004),
+    on_accent: neutral(0.22, 0.006),
+    accent_soft: neutral(0.305, 0.008),
+    on_accent_soft: neutral(0.96, 0.003),
     danger: danger(0.70, 0.11),
     danger_soft: danger(0.32, 0.045),
-    knob: neutral(0.42, 0.005),
+    knob: neutral(0.34, 0.006),
     thumb: neutral(0.97, 0.003),
-    popover: neutral(0.28, 0.005),
+    popover: neutral(0.26, 0.006),
     shadow: Color::rgba(0.0, 0.0, 0.0, 0.40),
     scrim: Color::rgba(0.0, 0.0, 0.0, 0.45),
     inverse: neutral(0.90, 0.004),
     on_inverse: neutral(0.22, 0.005),
-    inverse_accent: neutral(0.48, 0.09),
     // 深色窗口的边是很淡的白线，阴影浓一些；浅色的边是很淡的黑线，阴影淡一些。
     frame_border: Color::rgba(1.0, 1.0, 1.0, 0.10),
     frame_shadow: Color::rgba(0.0, 0.0, 0.0, 0.55),
@@ -301,18 +299,18 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
 });
 
 static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
-    window: neutral(0.958, 0.003),
+    window: neutral(0.967, 0.002),
     card: neutral(1.0, 0.0),
-    raised: neutral(0.968, 0.003),
-    high: neutral(0.93, 0.004),
-    outline: neutral(0.80, 0.005),
-    text: neutral(0.24, 0.005),
-    muted: neutral(0.52, 0.008),
-    faint: neutral(0.72, 0.005),
-    accent: neutral(0.52, 0.09),
-    on_accent: neutral(0.99, 0.005),
-    accent_soft: neutral(0.925, 0.018),
-    on_accent_soft: neutral(0.28, 0.04),
+    raised: neutral(0.975, 0.002),
+    high: neutral(0.946, 0.003),
+    outline: neutral(0.82, 0.005),
+    text: neutral(0.235, 0.006),
+    muted: neutral(0.538, 0.01),
+    faint: neutral(0.72, 0.006),
+    accent: neutral(0.25, 0.006),
+    on_accent: neutral(0.99, 0.003),
+    accent_soft: neutral(0.925, 0.005),
+    on_accent_soft: neutral(0.18, 0.006),
     danger: danger(0.56, 0.14),
     danger_soft: danger(0.94, 0.025),
     knob: neutral(1.0, 0.0),
@@ -322,7 +320,6 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     scrim: Color::oklch(0.20, 0.01, ACCENT_HUE).with_alpha(0.28),
     inverse: neutral(0.28, 0.005),
     on_inverse: neutral(0.96, 0.002),
-    inverse_accent: neutral(0.80, 0.06),
     frame_border: Color::rgba(0.0, 0.0, 0.0, 0.13),
     frame_shadow: Color::rgba(0.0, 0.0, 0.0, 0.28),
     tag: Tint {

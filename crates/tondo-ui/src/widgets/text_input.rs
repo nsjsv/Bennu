@@ -475,7 +475,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         painter.fill_rounded_rect(
             bounds,
             radius,
-            palette.card.over(palette.state_layer(0.03 * hover)),
+            palette.high.over(palette.state_layer(0.03 * hover)),
         );
         if let Some(icon) = self.icon {
             let side = cx.px(ICON).round() as i32;

@@ -195,7 +195,8 @@ impl<S: 'static> Choice<S> {
         // 开关的钮开着关着都是近白的一颗：关着时落在灰底上，开着时落在强调色上。
         let thumb = capsule(grow);
         thumb::shadow(painter, thumb, half + grow, cx.scale, palette);
-        painter.fill_rounded_edges(thumb, half + grow, palette.thumb);
+        // 开着时钮和强调色的底反着来：底浅（深色主题）钮就深，底深钮就浅。
+        painter.fill_rounded_edges(thumb, half + grow, palette.thumb.mix(palette.on_accent, on));
     }
 
     fn paint_checkbox(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

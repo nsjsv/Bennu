@@ -200,7 +200,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             Element::from(
                 text(section.caption.as_str())
                     .size(12.0)
-                    .weight(FontWeight::Semibold)
+                    .weight(FontWeight::Medium)
                     .tone(Tone::Muted),
             )
         }));

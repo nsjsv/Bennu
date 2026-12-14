@@ -63,7 +63,7 @@ impl<S: 'static> List<S> {
             span(format!("  {count}")).tone(Tone::Faint),
         ])
         .size(12.5)
-        .weight(FontWeight::Semibold)
+        .weight(FontWeight::Medium)
         .into();
         // 和条目的 key（下标或应用给的）、框的各条分开。
         element.key = Some(hash_key(&("group", group)));

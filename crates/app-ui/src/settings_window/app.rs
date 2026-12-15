@@ -6,12 +6,12 @@ use bennu_theme::icons::IconSymbol;
 use tokio::sync::mpsc;
 use tondo::{Backdrop, Key, KeyInput, Parent, WindowState};
 use tondo_ui::{
-    container, drag_window, icon_button, nav, row, scroll, space, text, window_button, Activation,
-    Align, App, Edges, Element, Handle, Icon, TextSize, Theme, Tone, Window, WindowButton,
-    WindowId, MAIN_WINDOW,
+    container, drag_window, icon_button, nav, row, scroll, space, split_button, text,
+    window_button, Activation, Align, App, Edges, Element, Handle, Icon, TextSize, Theme, Tone,
+    Window, WindowButton, WindowId, MAIN_WINDOW,
 };
 
-use super::page::field_line;
+use super::page::{field_line, FIELD_GAP};
 use super::snapshot::Page;
 use super::{Link, SettingsSnapshot};
 use crate::model::{Message, SearchPathEntryKind, SettingsCategory};
@@ -235,8 +235,8 @@ impl SettingsApp {
         }
     }
 
-    /// 改了要回车才生效的框（端口、设备名）：改过没交时后面多一个 ✓，点它和回车一样。`trailing` 是
-    /// 跟在后面的按钮（选目录、删掉）。
+    /// 改了要回车才生效的框（端口、设备名）：改过没交时后面多一个「确定」，点它和回车一样；它像果冻一样从框的
+    /// 尾巴上扯下来，交了被框吞回去。`trailing` 是跟在后面的按钮（选目录、删掉）。
     pub(super) fn entry(
         &self,
         field: tondo_ui::TextInput<Self>,
@@ -244,16 +244,14 @@ impl SettingsApp {
         submit: Message,
         trailing: Vec<Element<Self>>,
     ) -> Element<Self> {
-        let mut parts = Vec::new();
-        if dirty {
-            parts.push(
-                icon_button(self.symbol(IconSymbol::Check))
-                    .on_press(move |app: &mut SettingsApp| app.send(submit.clone()))
-                    .into(),
-            );
-        }
-        parts.extend(trailing);
-        field_line(field.into(), parts)
+        let confirm = split_button(tr!("OK"), dirty)
+            .on_press(move |app: &mut SettingsApp| app.send(submit.clone()))
+            .gap(FIELD_GAP);
+        // 确定按钮带着自己前面的间距一起扯出来、吞回去：框边跟着让，不先跳一下。
+        let field = row(vec![field.into(), confirm.into()])
+            .align(Align::Center)
+            .width(tondo_ui::fill());
+        field_line(field.into(), trailing)
     }
 
     fn rail(&self) -> Element<Self> {

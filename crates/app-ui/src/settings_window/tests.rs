@@ -358,6 +358,25 @@ fn typing_in_a_field_keeps_the_draft_and_reports_each_change() {
 }
 
 #[test]
+fn a_field_changed_but_not_entered_has_a_confirm_button_beside_it() {
+    let mut browser = browser_on(SettingsCategory::Transfer);
+    browser.transfer_port_input = "53317".to_owned();
+    let mut clean = Opened::of(&browser);
+    browser.transfer_port_input = "53318".to_owned();
+    let mut changed = Opened::of(&browser);
+    // 没改的连收起来的「确定」都不在（Tab、读屏软件落不到它上面）；改过的框给它让出地方。
+    assert_eq!(
+        changed.spots(Role::Button).len(),
+        clean.spots(Role::Button).len() + 1
+    );
+    let (wide, narrow) = (
+        clean.spots(Role::TextInput)[0],
+        changed.spots(Role::TextInput)[0],
+    );
+    assert!(narrow.0 < wide.0, "{wide:?} {narrow:?}");
+}
+
+#[test]
 fn only_a_size_the_user_dragged_is_reported() {
     let mut window = Opened::of(&browser_on(SettingsCategory::About));
     let size = |width, height| Size { width, height };

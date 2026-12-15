@@ -213,12 +213,15 @@ pub(super) fn label_row(title: String, note: Option<Note>) -> Item {
         .into()
 }
 
+/// 输入框和后面的小东西（✓、选目录的按钮）隔开多远。
+pub(super) const FIELD_GAP: f32 = 6.0;
+
 /// 输入框后面的一串小东西（单位、✓、选目录的按钮），和框对齐成一行。
 pub(super) fn field_line(field: Item, trailing: Vec<Item>) -> Item {
     let mut parts = vec![field];
     parts.extend(trailing);
     row(parts)
-        .gap(6.0)
+        .gap(FIELD_GAP)
         .align(Align::Center)
         .width(tondo_ui::fill())
         .into()

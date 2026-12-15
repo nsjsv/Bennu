@@ -6272,6 +6272,7 @@ dependencies = [
  "rayon",
  "resvg",
  "swash",
+ "sys-locale",
  "tracing",
  "unicode-script",
  "unicode-segmentation",

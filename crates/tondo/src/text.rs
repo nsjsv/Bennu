@@ -41,9 +41,9 @@ impl FontWeight {
     }
 }
 
-/// 字体库、排版和字形光栅化缓存。一个窗口一份，所有文字共用。
+/// 字体库、排版和字形光栅化缓存。一个运行时一份，所有窗口、所有文字共用。
 pub struct TextSystem {
-    pub(crate) fonts: FontSystem,
+    fonts: Fonts,
     /// 用到过的字形（见 [`crate::glyph`]）；找不到字体的是 `None`。
     glyphs: HashMap<CacheKey, Option<Arc<Glyph>>>,
     ellipses: HashMap<(u32, FontWeight), Rc<TextLine>>,
@@ -56,14 +56,17 @@ impl Default for TextSystem {
 }
 
 impl TextSystem {
-    /// 字体跟随系统，汉字等按界面语言回退到黑体（见 [`crate::fonts`]）。
+    /// 字体跟随系统，汉字等按界面语言回退到黑体（见 [`crate::fonts`]）。字体在另一个线程上读，头一次排字时才等它。
     pub fn new() -> Self {
-        let (fonts, _) = crate::fonts::adopt_system_fonts(FontSystem::new(), "", "");
         Self {
-            fonts,
+            fonts: Fonts::load(),
             glyphs: HashMap::new(),
             ellipses: HashMap::new(),
         }
+    }
+
+    pub(crate) fn fonts(&mut self) -> &mut FontSystem {
+        self.fonts.get()
     }
 
     fn glyph(&mut self, key: CacheKey) -> Option<Arc<Glyph>> {
@@ -71,7 +74,7 @@ impl TextSystem {
         glyphs
             .entry(key)
             .or_insert_with(|| {
-                let font = fonts.get_font(key.font_id, key.font_weight);
+                let font = fonts.get().get_font(key.font_id, key.font_weight);
                 font.map(|font| Arc::new(Glyph::new(key, font)))
             })
             .clone()
@@ -89,9 +92,10 @@ impl TextSystem {
         let attrs = Attrs::new()
             .family(Family::SansSerif)
             .weight(weight.to_cosmic());
-        let mut buffer = Buffer::new(&mut self.fonts, metrics);
-        buffer.set_text(&mut self.fonts, text, &attrs, shaping_for(text), None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        let fonts = self.fonts();
+        let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_text(fonts, text, &attrs, shaping_for(text), None);
+        buffer.shape_until_scroll(fonts, false);
         let width = buffer
             .layout_runs()
             .map(|run| run.line_w)
@@ -118,13 +122,14 @@ impl TextSystem {
         } else {
             Shaping::Advanced
         };
-        let mut buffer = Buffer::new(&mut self.fonts, metrics);
+        let fonts = self.fonts();
+        let mut buffer = Buffer::new(fonts, metrics);
         let attrs = spans
             .iter()
             .enumerate()
             .map(|(index, (text, weight))| (*text, Self::attrs(*weight).metadata(index)));
-        buffer.set_rich_text(&mut self.fonts, attrs, &Self::attrs(weight), shaping, None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        buffer.set_rich_text(fonts, attrs, &Self::attrs(weight), shaping, None);
+        buffer.shape_until_scroll(fonts, false);
         let width = buffer
             .layout_runs()
             .map(|run| run.line_w)
@@ -146,6 +151,36 @@ impl TextSystem {
         self.ellipses
             .insert((size.to_bits(), weight), Rc::clone(&line));
         line
+    }
+}
+
+/// 字体库。读系统字体要 30 毫秒上下（排版库起 `fc-list` 列字体，再问 fontconfig 挑哪款），在另一个线程上读，
+/// 和平台连显示服务器、开窗口同时进行。
+struct Fonts {
+    loading: Option<std::thread::JoinHandle<FontSystem>>,
+    ready: std::cell::OnceCell<FontSystem>,
+}
+
+impl Fonts {
+    fn load() -> Self {
+        let loading = std::thread::Builder::new()
+            .name("tondo-fonts".into())
+            .spawn(crate::fonts::system_font_system)
+            .inspect_err(|error| tracing::warn!(%error, "reading fonts on this thread instead"))
+            .ok();
+        let ready = std::cell::OnceCell::new();
+        if loading.is_none() {
+            let _ = ready.set(crate::fonts::system_font_system());
+        }
+        Self { loading, ready }
+    }
+
+    fn get(&mut self) -> &mut FontSystem {
+        if let Some(loading) = self.loading.take() {
+            let fonts = loading.join().expect("读字体的线程不会出错退出");
+            let _ = self.ready.set(fonts);
+        }
+        self.ready.get_mut().expect("读好了才走到这里")
     }
 }
 

@@ -4,6 +4,7 @@
 //! 找个有这个字的字体」那一步也不许落到它们上面。
 
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use cosmic_text::{fontdb, Fallback, FontSystem, PlatformFallback};
@@ -31,39 +32,25 @@ pub fn adopt_system_fonts(
     monospace: &str,
 ) -> (FontSystem, CjkFallback) {
     let region = HanRegion::of_locale(font_system.locale());
-    // 三个查询并行跑，启动只等最慢的那个。拉丁字母的字体按英文问：中文环境下 fontconfig 给
-    // sans-serif 的是中文字体（没配置过时常是韩文版 Noto CJK），西文也会用它；汉字另走回退。
-    let family = |pattern| spawn_fontconfig(&["-f", "%{family[0]}", pattern]);
-    let sans = family("sans-serif:lang=en");
-    let mono = family("monospace:lang=en");
     let language = region.fontconfig_language();
-    let candidates = spawn_fontconfig(&[
-        "-s",
-        "-f",
-        "%{family[0]}\u{1f}%{lang}\u{1e}",
-        &format!("sans-serif:lang={language}"),
-    ]);
-    let sans = sans
-        .and_then(finish_fontconfig_query)
-        .and_then(|stdout| parse_fontconfig_family(&stdout));
-    let mono = mono
-        .and_then(finish_fontconfig_query)
-        .and_then(|stdout| parse_fontconfig_family(&stdout));
-    let candidates = candidates
-        .and_then(finish_fontconfig_query)
-        .map(|stdout| Candidates::parse(&stdout))
-        .unwrap_or_default();
-
+    let answers = ask_fontconfig(language);
     let (locale, mut database) = font_system.into_locale_and_db();
-    let system =
-        |family: Option<String>| family.map(|family| regional_variant(&database, &family, region));
-    let sans = chosen_or_system(&database, interface, system(sans));
-    let mono = chosen_or_system(&database, monospace, system(mono));
-    let han = candidates.sans_supporting(language);
-    let fallback = CjkFallback::new(region, &han, |family, region| {
-        regional_variant(&database, family, region)
-    })
-    .forbidding(&candidates.not_sans_cjk());
+    let system = |family: &Option<String>| {
+        family
+            .as_deref()
+            .map(|family| regional_variant(&database, family, region))
+    };
+    let sans = chosen_or_system(&database, interface, system(&answers.sans));
+    let mono = chosen_or_system(&database, monospace, system(&answers.mono));
+    // 回退和 fontconfig 的回答一样一个进程一份：列表要做成 `'static`，每次建都漏一份。
+    static FALLBACK: OnceLock<CjkFallback> = OnceLock::new();
+    let fallback = *FALLBACK.get_or_init(|| {
+        let han = answers.candidates.sans_supporting(language);
+        CjkFallback::new(region, &han, |family, region| {
+            regional_variant(&database, family, region)
+        })
+        .forbidding(&answers.candidates.not_sans_cjk())
+    });
     if let Some(family) = sans {
         database.set_sans_serif_family(family);
     }
@@ -74,6 +61,22 @@ pub fn adopt_system_fonts(
         FontSystem::new_with_locale_and_db_and_fallback(locale, database, fallback),
         fallback,
     )
+}
+
+/// 先在另一个线程上问着 fontconfig：排版库读字体列表（`FontSystem::new` 起 `fc-list`）的同时问，比读完再问快十几
+/// 毫秒。之后的 [`adopt_system_fonts`] 直接用答案，还没问完就等它。问的语言和排版库一样按系统语言定。
+pub fn ask_fontconfig_ahead() {
+    let locale = sys_locale::get_locale().unwrap_or_default();
+    let language = HanRegion::of_locale(&locale).fontconfig_language();
+    let _ = std::thread::Builder::new()
+        .name("tondo-fontconfig".into())
+        .spawn(move || ask_fontconfig(language));
+}
+
+/// 跟随系统的字体库（[`crate::TextSystem`] 用）。
+pub(crate) fn system_font_system() -> FontSystem {
+    ask_fontconfig_ahead();
+    adopt_system_fonts(FontSystem::new(), "", "").0
 }
 
 /// 宋体、明体、楷体、仿宋一类的家族；明说是黑体（带 Sans）的不算。
@@ -322,6 +325,48 @@ impl Candidates {
         }
         families
     }
+}
+
+/// fontconfig 对这台机器的回答：拉丁字母用的无衬线、等宽家族（按英文问），和按界面语言排好的无衬线候选。
+#[derive(Default)]
+struct Answers {
+    sans: Option<String>,
+    mono: Option<String>,
+    candidates: Candidates,
+}
+
+/// 问 fontconfig。一个进程只问一次：主程序的界面库和每个 Tondo 运行时（设置窗口每开一次一个）都要，配置一样、
+/// 答案一样；`language` 来自系统语言，进程里不变。三个查询并行跑，只等最慢的那个。
+///
+/// 不在进程里调 libfontconfig：问是快一点（三个 `fc-match` 合计 CPU 约 30 毫秒，进程里约 15），可它读进来的配置和
+/// 字体缓存一直留在进程里，常驻内存多 4 MB 多（2026-12-14 量的，900 款字体）。
+fn ask_fontconfig(language: &str) -> &'static Answers {
+    static ANSWERS: OnceLock<Answers> = OnceLock::new();
+    ANSWERS.get_or_init(|| {
+        // 拉丁字母的字体按英文问：中文环境下 fontconfig 给 sans-serif 的是中文字体（没配置过时常是韩文版
+        // Noto CJK），西文也会用它；汉字另走回退。
+        let family = |pattern| spawn_fontconfig(&["-f", "%{family[0]}", pattern]);
+        let sans = family("sans-serif:lang=en");
+        let mono = family("monospace:lang=en");
+        let candidates = spawn_fontconfig(&[
+            "-s",
+            "-f",
+            "%{family[0]}\u{1f}%{lang}\u{1e}",
+            &format!("sans-serif:lang={language}"),
+        ]);
+        Answers {
+            sans: sans
+                .and_then(finish_fontconfig_query)
+                .and_then(|stdout| parse_fontconfig_family(&stdout)),
+            mono: mono
+                .and_then(finish_fontconfig_query)
+                .and_then(|stdout| parse_fontconfig_family(&stdout)),
+            candidates: candidates
+                .and_then(finish_fontconfig_query)
+                .map(|stdout| Candidates::parse(&stdout))
+                .unwrap_or_default(),
+        }
+    })
 }
 
 fn spawn_fontconfig(args: &[&str]) -> Option<Child> {

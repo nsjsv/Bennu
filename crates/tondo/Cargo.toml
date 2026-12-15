@@ -19,6 +19,8 @@ rayon = "1.12"
 resvg.workspace = true
 # 字形在画的线程上光栅化（见 glyph 模块）；和排版库用的同一个版本。
 swash = { version = "0.2", default-features = false, features = ["render", "scale"] }
+# 先按系统语言问 fontconfig（和排版库读字体列表并行）；和排版库用的同一个版本。
+sys-locale = "0.3"
 tracing.workspace = true
 unicode-segmentation = "1.13"
 # 与排版库用的同一个版本：字体回退按它的文字系统类型划分。

@@ -17,6 +17,7 @@ static INTERFACE_FALLBACK: OnceLock<(CjkFallback, String)> = OnceLock::new();
 /// 的是 iced 全局字体库里的家族别名，所以所有 `Font::DEFAULT`、`..Font::DEFAULT` 构造的粗体、
 /// `Font::MONOSPACE` 调用点都跟着变。
 pub fn adopt_font_families(interface: &str, monospace: &str) {
+    tondo::fonts::ask_fontconfig_ahead();
     let mut font_system = font_system();
     let raw = font_system.raw();
     let current = std::mem::replace(

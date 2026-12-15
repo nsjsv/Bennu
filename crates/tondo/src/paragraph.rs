@@ -39,17 +39,18 @@ impl TextSystem {
         width: Option<f32>,
     ) -> Paragraph {
         let metrics = Metrics::new(size, (size * LINE_HEIGHT).ceil());
-        let mut buffer = Buffer::new(&mut self.fonts, metrics);
-        buffer.set_wrap(&mut self.fonts, Wrap::WordOrGlyph);
-        buffer.set_size(&mut self.fonts, width.map(|width| width.max(1.0)), None);
+        let fonts = self.fonts();
+        let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_wrap(fonts, Wrap::WordOrGlyph);
+        buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
         buffer.set_text(
-            &mut self.fonts,
+            fonts,
             text,
             &TextSystem::attrs(weight),
             shaping_for(text),
             None,
         );
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        buffer.shape_until_scroll(fonts, false);
         let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
         for run in buffer.layout_runs() {
             widest = widest.max(run.line_w);

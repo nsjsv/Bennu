@@ -120,9 +120,18 @@ impl RoundedShape {
             bottom: span,
             ..*self
         };
+        // 和画的时候一样按行：碰不到的、盖满的两段直接定，只有跨着曲线的像素逐个算（大圆角的表有上万个像素）。
+        let level = |coverage: f32| (coverage * 255.0 + 0.5) as u8;
         let coverage: Box<[u8]> = (0..size)
-            .flat_map(|y| (0..size).map(move |x| (x, y)))
-            .map(|(x, y)| (reference.coverage(x, y) * 255.0 + 0.5) as u8)
+            .flat_map(|y| {
+                let reach = reference.row_reach(y).map_or(size, |(start, _)| start);
+                let (solid, _, row) = reference.row_interior(y);
+                (0..size).map(move |x| match x {
+                    x if x < reach => 0,
+                    x if x >= solid => level(row),
+                    x => level(reference.coverage(x, y)),
+                })
+            })
             .collect();
         let solid_from = coverage
             .chunks(size.max(1) as usize)
@@ -148,23 +157,84 @@ impl RoundedShape {
         )
     }
 
-    /// 第 `y` 行里，覆盖率只取决于这一行（不在角里、离左右边都超过半个像素）的像素范围
-    /// `[start, end)`，以及这些像素的覆盖率。
+    /// 第 `y` 行里，覆盖率只取决于这一行（离左右边都超过半个像素，在角里的落在角的曲线里面半个像素以上）的像素范围
+    /// `[start, end)`，以及这些像素的覆盖率。角里的那段按这一行和曲线的交点算，不逐个像素算：大圆角的角上
+    /// 大半是盖满的。
     pub(crate) fn row_interior(&self, y: i32) -> (i32, i32, f32) {
         let center_y = y as f32 + 0.5;
-        let corner_row = center_y < self.top + self.extent || center_y > self.bottom - self.extent;
-        let (inner_left, inner_right) = if corner_row {
-            (
-                (self.left + self.extent).max(self.left + 0.5),
-                (self.right - self.extent).min(self.right - 0.5),
-            )
-        } else {
-            (self.left + 0.5, self.right - 0.5)
+        // 在角里的行：盖满的部分到曲线里面半个像素为止（那里范数离边至少半个像素，覆盖率是 1）。
+        let reach = self
+            .corner_depth(center_y)
+            .map(|dy| self.corner_reach(dy, self.extent - 0.5).unwrap_or(0.0));
+        let (inner_left, inner_right) = match reach {
+            Some(reach) => (
+                (self.left + self.extent - reach).max(self.left + 0.5),
+                (self.right - self.extent + reach).min(self.right - 0.5),
+            ),
+            None => (self.left + 0.5, self.right - 0.5),
         };
         let start = (inner_left - 0.5).ceil() as i32;
         let end = ((inner_right - 0.5).floor() as i32 + 1).max(start);
         let vertical = (self.top - center_y).max(center_y - self.bottom);
         (start, end, (0.5 - vertical).clamp(0.0, 1.0))
+    }
+
+    /// 第 `y` 行里两个角中间的那段（不进角里）和它的覆盖率。阴影跳过投影子盖住的部分只跳这段：显卡那路的着色器
+    /// （`under_caster`）照同一条线跳，两路画出来一样；半透明的投影子底下露出没跳过的那一圈。
+    pub(crate) fn row_between_corners(&self, y: i32) -> (i32, i32, f32) {
+        let center_y = y as f32 + 0.5;
+        let (inner_left, inner_right) = match self.corner_depth(center_y) {
+            Some(_) => (
+                (self.left + self.extent).max(self.left + 0.5),
+                (self.right - self.extent).min(self.right - 0.5),
+            ),
+            None => (self.left + 0.5, self.right - 0.5),
+        };
+        let start = (inner_left - 0.5).ceil() as i32;
+        let end = ((inner_right - 0.5).floor() as i32 + 1).max(start);
+        let vertical = (self.top - center_y).max(center_y - self.bottom);
+        (start, end, (0.5 - vertical).clamp(0.0, 1.0))
+    }
+
+    /// 中心在 `center_y` 的这一行在角里时离角心竖着多远（大于 0）；不在角里是 `None`。
+    fn corner_depth(&self, center_y: f32) -> Option<f32> {
+        let dy = (self.top + self.extent - center_y).max(center_y - (self.bottom - self.extent));
+        (dy > 0.0).then_some(dy)
+    }
+
+    /// 角里离角心竖着 `dy` 的这一行上，范数等于 `level` 的点横着离角心多远；这一行碰不到那条线是 `None`。
+    fn corner_reach(&self, dy: f32, level: f32) -> Option<f32> {
+        if level <= 0.0 || dy >= level {
+            return None;
+        }
+        let n = self.exponent;
+        Some(match n == 2.0 {
+            true => (level * level - dy * dy).sqrt(),
+            false => (level.powf(n) - dy.powf(n)).powf(1.0 / n),
+        })
+    }
+
+    /// 第 `y` 行里覆盖率可能不是 0 的像素范围 `[start, end)`：外面的像素中心离边至少半个像素（角里离曲线外面半个
+    /// 像素以上，范数比角大半个像素：覆盖率是 0）。这一行碰不到形状是 `None`。
+    pub(crate) fn row_reach(&self, y: i32) -> Option<(i32, i32)> {
+        let center_y = y as f32 + 0.5;
+        let empty = self.right <= self.left || self.bottom <= self.top;
+        let outside = center_y <= self.top - 0.5 || center_y >= self.bottom + 0.5;
+        if empty || outside {
+            return None;
+        }
+        let (mut left, mut right) = (self.left - 0.5, self.right + 0.5);
+        if let Some(reach) = self
+            .corner_depth(center_y)
+            .and_then(|dy| self.corner_reach(dy, self.extent + 0.5))
+        {
+            left = left.max(self.left + self.extent - reach - 0.5);
+            right = right.min(self.right - self.extent + reach + 0.5);
+        }
+        Some((
+            left.floor() as i32,
+            (right.ceil() as i32).max(left.floor() as i32),
+        ))
     }
 
     /// 像素 `(x, y)` 被形状盖住多少（0..=1），按像素中心到边界的距离算。

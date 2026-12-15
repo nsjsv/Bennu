@@ -163,6 +163,37 @@ fn stroke_spans_match_per_pixel_coverage() {
     }
 }
 
+/// 边在小数像素上的宽一圈（悬停底从垫满掏空成一圈、飞着的那几帧）：外框盖满、内框碰不到的那两段和中间的洞整段
+/// 算，和逐个像素算「外框减内框」一样；一圈比圆角还宽、洞只剩一条缝、洞没了的也是。
+#[test]
+fn thick_fractional_rings_match_per_pixel_coverage() {
+    for (edges, radius, width) in [
+        ([3.3, 2.6, 63.4, 35.7], 12.0, 9.5),
+        ([4.75, 3.25, 60.5, 30.0], 16.0, 13.25),
+        ([2.5, 2.5, 66.5, 37.5], 6.0, 17.4),
+        ([10.2, 5.9, 40.1, 20.3], 3.0, 7.2),
+    ] {
+        let mut canvas = Canvas::new(70, 40);
+        canvas
+            .painter(Rect::new(0, 0, 70, 40))
+            .stroke_rounded_edges(edges, radius, width, Color::hex(0xffffff));
+        let [left, top, right, bottom] = edges;
+        let outer = crate::corner::RoundedShape::from_edges(left, top, right, bottom, radius);
+        let inner = outer.inset(width, (radius - width).max(0.0));
+        for y in 0..40 {
+            for x in 0..70 {
+                let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
+                let expected = Color::hex(0xffffff).premultiplied(coverage)[3];
+                assert_eq!(
+                    canvas.rgba_at(x as u32, y as u32)[3],
+                    expected,
+                    "{edges:?} r{radius} w{width}，({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
 /// 缩放的描边（按下的勾选框）：缩放 1 和不缩放画得一样；缩放时整段算的和逐个像素算的一样。
 #[test]
 fn scaled_strokes_match_per_pixel_coverage() {
@@ -197,22 +228,26 @@ fn scaled_strokes_match_per_pixel_coverage() {
     }
 }
 
-/// 整段填的中间和逐个像素算的结果必须一样，整数边缘、小数边缘都是。
+/// 整段填的中间（角里按这一行和曲线的交点算到哪）和逐个像素算的结果必须一样，整数边缘、小数边缘都是；小圆角、
+/// 大圆角、胶囊、圆也是。
 #[test]
 fn interior_spans_match_per_pixel_coverage() {
-    for scale in [(1.0, 1.0), (0.973, 0.973), (0.951, 0.93), (1.012, 0.968)] {
+    let cases = [(1.0, 1.0), (0.973, 0.973), (0.951, 0.93), (1.012, 0.968)]
+        .into_iter()
+        .flat_map(|scale| [3.0, 10.0, 14.0, 15.0].map(|radius| (scale, radius)));
+    for (scale, radius) in cases {
         let rect = Rect::new(3, 2, 60, 30);
         let mut fast = Canvas::new(70, 40);
         fast.painter(Rect::new(0, 0, 70, 40))
-            .fill_rounded_rect_scaled(rect, 10.0, scale, Color::hex(0xffffff));
-        let shape = crate::corner::RoundedShape::scaled(rect, 10.0, scale);
+            .fill_rounded_rect_scaled(rect, radius, scale, Color::hex(0xffffff));
+        let shape = crate::corner::RoundedShape::scaled(rect, radius, scale);
         for y in 0..40 {
             for x in 0..70 {
                 let expected = (shape.coverage(x, y) * 255.0 + 0.5) as u8;
                 assert_eq!(
                     fast.rgba_at(x as u32, y as u32)[3],
                     expected,
-                    "缩放 {scale:?}，({x}, {y})"
+                    "缩放 {scale:?} r{radius}，({x}, {y})"
                 );
             }
         }

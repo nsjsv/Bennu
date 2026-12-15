@@ -235,21 +235,27 @@ impl<'a> Raster<'a> {
         let area = shape.pixel_bounds().intersect(self.clip);
         let solid = color.premultiplied(1.0);
         for y in area.y..area.bottom() {
+            let Some((reach_start, reach_end)) = shape.row_reach(y) else {
+                continue;
+            };
+            let reach_start = reach_start.clamp(area.x, area.right());
+            let reach_end = reach_end.clamp(reach_start, area.right());
             let (start, end, coverage) = shape.row_interior(y);
-            let start = start.clamp(area.x, area.right());
-            let end = end.clamp(start, area.right());
-            self.blend_shape_pixels(y, area.x, start, color, shape);
+            let start = start.clamp(reach_start, reach_end);
+            let end = end.clamp(start, reach_end);
+            self.blend_shape_pixels(y, reach_start, start, color, shape);
             if coverage >= 1.0 {
                 self.fill_span(y, start, end, solid);
             } else if coverage > 0.0 {
                 self.fill_span(y, start, end, color.premultiplied(coverage));
             }
-            self.blend_shape_pixels(y, end, area.right(), color, shape);
+            self.blend_shape_pixels(y, end, reach_end, color, shape);
         }
     }
 
-    /// 外框覆盖率减去内框覆盖率。每行里内框整段盖满（或外框整段盖满、内框没盖到）的那段覆盖率
-    /// 一样，整段算；只有两头和角上的像素逐个算。
+    /// 外框覆盖率减去内框覆盖率。每行分几段：外框整段盖满、内框碰不到的两段（宽的一圈边的主体）和内框整段盖着的
+    /// 中间（洞）覆盖率只取决于这一行，整段算；只有外框、内框的边和角上的像素逐个算。一圈很宽时（悬停底从垫满
+    /// 掏空成一圈那几帧）逐个算的只是边，不是整条边宽。
     pub(crate) fn stroke_shape(
         &mut self,
         outer: &RoundedShape,
@@ -257,33 +263,64 @@ impl<'a> Raster<'a> {
         color: Color,
     ) {
         let area = outer.pixel_bounds().intersect(self.clip);
+        let clamp = |x: i32| x.clamp(area.x, area.right());
         for y in area.y..area.bottom() {
-            let (outer_start, outer_end, outer_row) = outer.row_interior(y);
-            let (inner_start, inner_end, inner_row) = inner.row_interior(y);
-            // 内框的中段落在外框的中段里面时，这一段的覆盖率只取决于这一行。
-            let (start, end) = if inner_end > inner_start {
-                (inner_start.max(outer_start), inner_end.min(outer_end))
-            } else {
-                (outer_start, outer_end)
+            let Some((reach_start, reach_end)) = outer.row_reach(y) else {
+                continue;
             };
-            let start = start.clamp(area.x, area.right());
-            let end = end.clamp(start, area.right());
-            let middle = outer_row
-                * (1.0
-                    - if inner_end > inner_start {
-                        inner_row
-                    } else {
-                        0.0
-                    });
-            for x in (area.x..start).chain(end..area.right()) {
-                let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
-                if coverage > 0.0 {
-                    self.blend_pixel(x, y, color.premultiplied(coverage));
+            let reach_start = clamp(reach_start);
+            let reach_end = clamp(reach_end).max(reach_start);
+            let (outer_start, outer_end, outer_row) = outer.row_interior(y);
+            let outer_start = outer_start.clamp(reach_start, reach_end);
+            let outer_end = outer_end.clamp(outer_start, reach_end);
+            let within = |x: i32, from: i32| x.clamp(from, outer_end);
+            // 从左到右的断点：外框中段起点、内框碰到这一行的起点、洞（内框整段盖着）的起点和终点、内框碰到的终点、
+            // 外框中段终点。内框碰不到这一行时外框中段整段一样。
+            let (solid_end, hole_start, hole_end, tail_start, inner_row) = match inner.row_reach(y)
+            {
+                Some((reach_start, reach_end)) => {
+                    let solid_end = within(reach_start, outer_start);
+                    let (start, end, inner_row) = inner.row_interior(y);
+                    let (hole_start, hole_end, inner_row) = match end > start {
+                        true => {
+                            let start = within(start, solid_end);
+                            (start, within(end, start), inner_row)
+                        }
+                        false => {
+                            let reach = within(reach_end, solid_end);
+                            (reach, reach, 0.0)
+                        }
+                    };
+                    (
+                        solid_end,
+                        hole_start,
+                        hole_end,
+                        within(reach_end, hole_end),
+                        inner_row,
+                    )
                 }
-            }
-            if middle > 0.0 {
-                self.fill_span(y, start, end, color.premultiplied(middle));
-            }
+                None => (outer_end, outer_end, outer_end, outer_end, 0.0),
+            };
+            let each = |raster: &mut Self, from: i32, to: i32| {
+                for x in from..to {
+                    let coverage = outer.coverage(x, y) * (1.0 - inner.coverage(x, y));
+                    if coverage > 0.0 {
+                        raster.blend_pixel(x, y, color.premultiplied(coverage));
+                    }
+                }
+            };
+            let span = |raster: &mut Self, from: i32, to: i32, coverage: f32| {
+                if coverage > 0.0 && to > from {
+                    raster.fill_span(y, from, to, color.premultiplied(coverage));
+                }
+            };
+            each(self, reach_start, outer_start);
+            span(self, outer_start, solid_end, outer_row);
+            each(self, solid_end, hole_start);
+            span(self, hole_start, hole_end, outer_row * (1.0 - inner_row));
+            each(self, hole_end, tail_start);
+            span(self, tail_start, outer_end, outer_row);
+            each(self, outer_end, reach_end);
         }
     }
 

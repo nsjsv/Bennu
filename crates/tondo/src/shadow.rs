@@ -129,7 +129,7 @@ impl ShadowField {
         for y in area.y..area.bottom() {
             let local_y = y as f32 + 0.5 - self.center.1;
             // 投影的形状整个盖住的那段跳过，只走两头：大卡片的阴影只算露在外面的一圈。
-            let (skip_from, skip_to) = match self.caster.row_interior(y) {
+            let (skip_from, skip_to) = match self.caster.row_between_corners(y) {
                 (start, end, coverage) if coverage >= 1.0 => (start, end),
                 _ => (area.right(), area.right()),
             };

@@ -263,8 +263,13 @@ impl Painter<'_> {
         self.fill_shape(RoundedShape::scaled(rect, radius, scale), color);
     }
 
-    /// 边落在小数像素上的圆角矩形（拉长、压扁了的圆钮和选中块）：`edges` 是左、上、右、下。
+    /// 边落在小数像素上的圆角矩形（拉长、压扁了的圆钮和选中块）：`edges` 是左、上、右、下。停在整像素上时（动画
+    /// 走完了）和 [`Self::fill_rounded_rect`] 一样查表，不逐像素算。
     pub fn fill_rounded_edges(&mut self, edges: [f32; 4], radius: f32, color: Color) {
+        if let Some(rect) = whole_pixels(edges) {
+            self.fill_rounded_rect(rect, radius, color);
+            return;
+        }
         let [left, top, right, bottom] = edges;
         self.fill_shape(
             RoundedShape::from_edges(left, top, right, bottom, radius),
@@ -297,6 +302,10 @@ impl Painter<'_> {
 
     /// 边落在小数像素上的圆角矩形往里 `width` 宽的一圈（会动的、包着控件的那一圈）：`edges` 是左、上、右、下。
     pub fn stroke_rounded_edges(&mut self, edges: [f32; 4], radius: f32, width: f32, color: Color) {
+        if let Some(rect) = whole_pixels(edges) {
+            self.stroke_rounded_rect(rect, radius, width, color);
+            return;
+        }
         let [left, top, right, bottom] = edges;
         let outer = RoundedShape::from_edges(left, top, right, bottom, radius);
         let inner = outer.inset(width, (radius - width).max(0.0));
@@ -386,4 +395,15 @@ impl Painter<'_> {
             },
         );
     }
+}
+
+/// 左、上、右、下四条边都落在整像素上（差不到千分之一像素）时，就是这个矩形。
+fn whole_pixels(edges: [f32; 4]) -> Option<Rect> {
+    let rounded = edges.map(f32::round);
+    let whole = edges
+        .iter()
+        .zip(rounded)
+        .all(|(edge, round)| (edge - round).abs() < 1.0e-3);
+    let [left, top, right, bottom] = rounded.map(|edge| edge as i32);
+    whole.then(|| Rect::from_edges(left, top, right, bottom))
 }

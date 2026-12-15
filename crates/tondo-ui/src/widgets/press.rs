@@ -19,14 +19,13 @@ const PRESS: SpringParams = SpringParams {
     damping_ratio: 1.0,
     rest: 0.001,
 };
-/// 松开：像果冻一样弹开，冲过原大约按下深度的四分之一，再缩回去一点停住。
-const RELEASE: SpringParams = SpringParams {
+/// 松开：像果冻一样弹开，冲过原大约按下深度的四分之一，再缩回去一点停住（阻尼比是
+/// `SpringParams::overshooting(750.0, 0.25, _)` 算出来的，测试里核对）。
+pub(crate) const RELEASE: SpringParams = SpringParams {
     stiffness: 750.0,
-    damping_ratio: 0.4,
+    damping_ratio: 0.5438,
     rest: 0.001,
 };
-/// 按下那一刻给的初速度（每秒按下深度）：60Hz 下两帧就按下去大半。
-const PRESS_KICK: f64 = 16.0;
 /// 按到底时整体缩到原来的多少；弹开时冲过原大约 1.5%。
 const PRESSED_SCALE: f32 = 0.94;
 /// 弹开冲过原大时最多大出去多少（逻辑像素）。用 [`Pressable::scale`] 画的控件要把它算进 `reach`：
@@ -82,7 +81,6 @@ impl Pressable {
         self.release_pending = false;
         self.press.retune(PRESS);
         self.press.set_target(1.0);
-        self.press.push(PRESS_KICK);
     }
 
     /// 松开。返回之前按着没有：在别处按下、拖过来松手的不算点了这个控件。
@@ -244,7 +242,8 @@ mod tests {
             widest = widest.max(pressable.scale(wide, 1.0));
         }
         assert!(biggest > 1.01 && biggest < 1.02, "弹开冲过原大：{biggest}");
-        assert!(smaller_again < 0.998, "再缩回去一点：{smaller_again}");
+        // 全速弹开、冲过头的量不变时阻尼大一些，回缩只有冲过头的约一半。
+        assert!(smaller_again < 0.999, "再缩回去一点：{smaller_again}");
         assert!(
             (widest - 1.0) * 2000.0 / 2.0 <= PRESS_REACH + 0.01,
             "长条的冲过头不出自己的 reach：{widest}"

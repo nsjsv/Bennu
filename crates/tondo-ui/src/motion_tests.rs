@@ -165,6 +165,13 @@ fn reversing_moves_each_item_its_own_way_and_fades_the_screens_one_after_the_oth
         first[0],
         final_row[0]
     );
+    // 淡入先满，位置再走完：越走越慢的最后那一段只挪位置，不再每帧把淡着的条目整块重画。
+    assert!(
+        frames
+            .iter()
+            .any(|cells| cells[0].1 == 1.0 && cells[0].0.y != 0),
+        "淡满了还在往上走"
+    );
     let settled = frame_cells(&harness);
     assert_eq!(settled.len(), visible, "淡出完的丢掉");
     assert_eq!(

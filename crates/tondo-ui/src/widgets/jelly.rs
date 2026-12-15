@@ -3,8 +3,6 @@
 //! 把它挤短，再弹回原长停住。弹出的东西宽和高各一个弹簧，从小一点弹到原大，冲过头、两个方向错开着
 //! 晃一下再落回。
 
-use std::f64::consts::PI;
-
 use tondo::{Spring, SpringParams};
 
 use super::press::quantize;
@@ -14,7 +12,7 @@ const REST: f64 = 0.0005;
 /// 领头那一头：跟得紧。
 const LEAD_STIFFNESS: f64 = 900.0;
 /// 后头那一头：软，走的时候落在后面把东西拉长，到了冲过领头的、把东西挤短。
-const TRAIL_STIFFNESS: f64 = 380.0;
+const TRAIL_STIFFNESS: f64 = 230.0;
 /// 领头那一头冲过头多少：走得比自己短时是走的距离的这么多，走得远时最多是自己长度的这么多。
 /// 只按距离算的话，跳十行就冲过两行，像甩出去了。
 const LEAD_OVERSHOOT: f64 = 0.12;
@@ -28,33 +26,35 @@ const DRAG_LEAD: SpringParams = SpringParams {
     damping_ratio: 1.0,
     rest: REST,
 };
-/// 拖着走时后头那一头：拖得快拉得长，停下来追上、晃一下。
+// 下面几档的阻尼比是 `SpringParams::overshooting` 按冲过头多少算出来的（写成常量免得每次用都算），
+// `presets_overshoot_as_much_as_they_say` 核对。
+/// 拖着走时后头那一头：拖得快拉得长，停下来追上、晃一下（冲过头 3%）。
 const DRAG_TRAIL: SpringParams = SpringParams {
     stiffness: 650.0,
-    damping_ratio: 0.75,
+    damping_ratio: 0.8445,
     rest: REST,
 };
-/// 到位时冲过头约一成再落回（打勾、点选的圆点、通知升起），约 0.4 秒停稳。
+/// 到位时冲过头约一成（12.5%）再落回（打勾、点选的圆点、通知升起），约 0.3 秒停稳。
 pub(crate) const BOUNCE: SpringParams = SpringParams {
     stiffness: 500.0,
-    damping_ratio: 0.55,
+    damping_ratio: 0.683,
     rest: 0.001,
 };
-/// 弹出时宽度的弹簧：冲过头约 2%。
+/// 弹出时宽度的弹簧：冲过头 16%，从 0.88 弹到原大时大出约 2%。
 const POP_WIDTH: SpringParams = SpringParams {
     stiffness: 600.0,
-    damping_ratio: 0.5,
+    damping_ratio: 0.6391,
     rest: REST,
 };
-/// 弹出时高度的弹簧：比宽度慢一点、软一点，两个方向错开着晃，才像果冻。
+/// 弹出时高度的弹簧：比宽度慢一点、软一点（冲过头 20%），两个方向错开着晃，才像果冻。
 const POP_HEIGHT: SpringParams = SpringParams {
-    stiffness: 450.0,
-    damping_ratio: 0.46,
+    stiffness: 390.0,
+    damping_ratio: 0.5941,
     rest: REST,
 };
 /// 慢慢滑时领头、后头的硬度：大约三分之一秒走完。
 const DRIFT_LEAD_STIFFNESS: f64 = 300.0;
-const DRIFT_TRAIL_STIFFNESS: f64 = 170.0;
+const DRIFT_TRAIL_STIFFNESS: f64 = 120.0;
 /// 弹出的东西从这么大开始。
 const POP_FROM: f64 = 0.88;
 /// 收起时缩回到多大。
@@ -106,8 +106,8 @@ impl JellySpan {
         self.aim(
             start,
             end,
-            overshooting(LEAD_STIFFNESS, LEAD_OVERSHOOT * near),
-            overshooting(TRAIL_STIFFNESS, TRAIL_OVERSHOOT * near),
+            SpringParams::overshooting(LEAD_STIFFNESS, LEAD_OVERSHOOT * near, REST),
+            SpringParams::overshooting(TRAIL_STIFFNESS, TRAIL_OVERSHOOT * near, REST),
         );
     }
 
@@ -117,8 +117,8 @@ impl JellySpan {
         self.aim(
             start,
             end,
-            overshooting(DRIFT_LEAD_STIFFNESS, LEAD_OVERSHOOT),
-            overshooting(DRIFT_TRAIL_STIFFNESS, TRAIL_OVERSHOOT),
+            SpringParams::overshooting(DRIFT_LEAD_STIFFNESS, LEAD_OVERSHOOT, REST),
+            SpringParams::overshooting(DRIFT_TRAIL_STIFFNESS, TRAIL_OVERSHOOT, REST),
         );
     }
 
@@ -186,16 +186,6 @@ impl JellySpan {
     pub(crate) fn look(&self) -> (i32, i32) {
         let (start, end) = self.edges();
         (quantize(start), quantize(end))
-    }
-}
-
-/// 冲过头 `overshoot`（走的距离的几成）的弹簧：阻尼比由欠阻尼弹簧冲过头的公式反推。
-fn overshooting(stiffness: f64, overshoot: f64) -> SpringParams {
-    let log = overshoot.ln();
-    SpringParams {
-        stiffness,
-        damping_ratio: -log / (PI * PI + log * log).sqrt(),
-        rest: REST,
     }
 }
 
@@ -333,6 +323,25 @@ mod tests {
         assert!(squeezed(18.0, 15.0) > 18.0);
         assert_eq!(squeezed(18.0, 1000.0), 18.0 * 0.75);
         assert_eq!(squeezed(18.0, 1.0), 18.0 * 1.2);
+    }
+
+    #[test]
+    fn presets_overshoot_as_much_as_they_say() {
+        use crate::widgets::press::RELEASE;
+        for (params, overshoot) in [
+            (DRAG_TRAIL, 0.03),
+            (BOUNCE, 0.125),
+            (POP_WIDTH, 0.16),
+            (POP_HEIGHT, 0.2),
+            (RELEASE, 0.25),
+        ] {
+            let solved = SpringParams::overshooting(params.stiffness, overshoot, params.rest);
+            assert!(
+                (params.damping_ratio - solved.damping_ratio).abs() < 1e-3,
+                "{params:?} 应是 {}",
+                solved.damping_ratio
+            );
+        }
     }
 
     #[test]

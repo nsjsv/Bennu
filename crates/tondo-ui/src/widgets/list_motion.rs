@@ -38,6 +38,9 @@ const FARTHEST: f64 = 84.0;
 const NEAREST: f64 = 16.0;
 /// 淡出在这一趟的前一半（按弹簧的进度，前一半走得快），淡入在后一半。
 const HALFWAY: f64 = 0.5;
+/// 淡入走到这么多就满了，位置接着走完：弹簧越走越慢，最后一成拖得最长，那段里淡的那一点看不出，却每帧都
+/// 要把淡着的条目整块重画（展开文件夹时 4K 一帧多画 5 百万像素，2026-12-15 量）。
+const FADED: f64 = 0.9;
 
 /// 这次排版排列怎么变了。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,7 +365,7 @@ impl Motion {
                         mix(from.right(), target.right()),
                         mix(from.bottom(), target.bottom()),
                     ),
-                    shown + (1.0 - shown) * progress.clamp(0.0, 1.0) as f32,
+                    shown + (1.0 - shown) * (progress / FADED).clamp(0.0, 1.0) as f32,
                 )
             }
             Path::Fade { from, drift, .. } if progress < HALFWAY => {
@@ -381,7 +384,8 @@ impl Motion {
             } => {
                 let into = (progress - HALFWAY) / (1.0 - HALFWAY);
                 let back = (-drift.0, -drift.1);
-                (shifted(target, back, 1.0 - into), into.min(1.0) as f32)
+                let shown = (progress - HALFWAY) / (FADED - HALFWAY);
+                (shifted(target, back, 1.0 - into), shown.min(1.0) as f32)
             }
             Path::Fade { from, drift, .. } => (
                 from.map_or(target, |(from, _)| shifted(at(from), drift, 1.0)),

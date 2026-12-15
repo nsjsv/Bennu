@@ -456,7 +456,8 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         self.row_radius = cx.px(cx.theme().radius.inner);
         self.placed = cx.popup_placed();
         self.opener = cx.opener_spot();
-        if let Some((x, y)) = self.launch.filter(|_| self.placed) {
+        let launched = self.launch.filter(|_| self.placed);
+        if let Some((x, y)) = launched {
             self.launch = None;
             let radius = cx.px(LAUNCH_DOT / 2.0).round() as i32;
             let dot = Rect::new(
@@ -475,6 +476,10 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             }
         }
         self.aim_glow(scale);
+        // 刚出门这一帧就画在出发的地方：等推了一帧动画再记的话，一起步走出的那三成先没了。
+        if launched.is_some() {
+            self.painted_glow = self.glow.look();
+        }
         // 子菜单换成现在开着的那一行的（开着、换了一行、收了）。
         let submenu = self.open.map(|index| self.submenu_of(index, self.keyboard));
         cx.set_float(submenu);

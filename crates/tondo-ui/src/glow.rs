@@ -376,7 +376,8 @@ impl<K: Copy + PartialEq> Glow<K> {
     }
 
     /// 还合着时从 `spot` 出门，不从停的地方（下拉框的菜单：从按下的地方出来，看得出是从哪儿点开的）。下一次
-    /// [`Self::aim`] 照常朝要去的地方走。
+    /// [`Self::aim`] 照常朝要去的地方走。一出门就是整块的浓淡，和从侧栏那一块分出来的一样：淡入的话一起步就
+    /// 走出三成（弹簧全速起步），还没看清就离开了出发的地方。
     pub(crate) fn depart_from(&mut self, spot: Spot, scale: f32) {
         if self.stage != Stage::Home {
             return;
@@ -387,6 +388,7 @@ impl<K: Copy + PartialEq> Glow<K> {
         self.y.jump_to(y.0, y.1);
         self.radius.jump_to(f64::from(spot.radius) / self.unit);
         self.fill.jump_to(1.0);
+        self.shown.jump_to(1.0);
         self.stage = Stage::Settle;
     }
 

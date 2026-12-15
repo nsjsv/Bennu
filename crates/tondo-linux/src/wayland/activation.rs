@@ -82,7 +82,7 @@ impl Client {
             None => activation.request_token_with_data::<Client, _>(
                 &self.queue,
                 TokenRequest {
-                    data: self.request_data(
+                    data: self.activation_request(
                         Some(self.app_id.clone()),
                         self.keyboard_surface().or_else(|| Some(surface.clone())),
                     ),
@@ -103,7 +103,7 @@ impl Client {
             activation.request_token_with_data::<Client, _>(
                 &self.queue,
                 TokenRequest {
-                    data: self.request_data(None, self.keyboard_surface()),
+                    data: self.activation_request(None, self.keyboard_surface()),
                     purpose: TokenPurpose::Launch(id),
                 },
             );
@@ -115,7 +115,11 @@ impl Client {
         Some(self.windows[index].surface().clone())
     }
 
-    fn request_data(&self, app_id: Option<String>, surface: Option<WlSurface>) -> RequestData {
+    fn activation_request(
+        &self,
+        app_id: Option<String>,
+        surface: Option<WlSurface>,
+    ) -> RequestData {
         RequestData {
             app_id,
             seat_and_serial: self

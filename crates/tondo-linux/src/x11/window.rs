@@ -528,11 +528,11 @@ impl Client {
             return;
         };
         let window = self.windows[index].id;
-        let data = event.data.as_data32();
-        if event.type_ == self.atoms.WM_PROTOCOLS && data[0] == self.atoms.WM_DELETE_WINDOW {
+        let words = event.data.as_data32();
+        if event.type_ == self.atoms.WM_PROTOCOLS && words[0] == self.atoms.WM_DELETE_WINDOW {
             self.dispatch_input(window, InputEvent::CloseRequested);
         } else {
-            self.drag_message(window, event.type_, data);
+            self.drag_message(window, event.type_, words);
         }
     }
 }

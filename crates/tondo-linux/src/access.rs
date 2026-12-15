@@ -18,11 +18,11 @@ pub(crate) enum AccessEvent {
 
 /// 窗口 `window` 的适配器。
 pub(crate) fn adapter(window: WindowId, events: Sender<AccessEvent>) -> accesskit_unix::Adapter {
-    let handler = || Relay {
+    let relay = || Relay {
         window,
         events: events.clone(),
     };
-    accesskit_unix::Adapter::new(handler(), handler(), handler())
+    accesskit_unix::Adapter::new(relay(), relay(), relay())
 }
 
 /// 把适配器在后台线程上收到的转给事件循环。

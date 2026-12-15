@@ -262,11 +262,11 @@ impl Client {
         }
         let mut created = Vec::new();
         for spec in wanted {
-            let result = match self.windows.iter().position(|top| top.id == spec.id) {
+            let synced = match self.windows.iter().position(|top| top.id == spec.id) {
                 Some(index) => self.update_window(index, spec),
                 None => self.create_window(spec).map(|xid| created.push(xid)),
             };
-            if let Err(error) = result {
+            if let Err(error) = synced {
                 self.fail(error.into());
             }
         }
@@ -275,7 +275,7 @@ impl Client {
             Some(xid) => self.startup_id.take().map(|id| (*xid, id)),
             None => None,
         };
-        let result = (|| {
+        let shown = (|| {
             self.sync_parents()?;
             if let Some((xid, id)) = &startup {
                 self.set_startup_id(*xid, id)?;
@@ -291,7 +291,7 @@ impl Client {
             }
             (0..self.windows.len()).try_for_each(|index| self.sync_activation(index))
         })();
-        if let Err(error) = result {
+        if let Err(error) = shown {
             self.fail(error.into());
         }
     }

@@ -82,10 +82,10 @@ mod tests {
     fn x11_gets_the_common_sizes_as_straight_argb() {
         let image = Image::from_rgba(64, 64, [0, 0, 255, 128].repeat(64 * 64)).unwrap();
         assert_eq!(sizes(&image), [16, 32, 64]);
-        let data = x11_icon(&image);
-        assert_eq!(&data[..2], [16, 16]);
-        assert_eq!(data[2], 0x8000_00ff, "半透明的蓝，不预乘");
-        assert_eq!(data.len(), 3 * 2 + 16 * 16 + 32 * 32 + 64 * 64);
+        let property = x11_icon(&image);
+        assert_eq!(&property[..2], [16, 16]);
+        assert_eq!(property[2], 0x8000_00ff, "半透明的蓝，不预乘");
+        assert_eq!(property.len(), 3 * 2 + 16 * 16 + 32 * 32 + 64 * 64);
         let tiny = Image::from_rgba(8, 8, vec![0; 8 * 8 * 4]).unwrap();
         assert_eq!(sizes(&tiny), [8], "比最小一档还小就用原图那么大");
     }

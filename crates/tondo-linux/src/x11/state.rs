@@ -96,7 +96,7 @@ impl Client {
         let atoms = &self.atoms;
         let (x, y) = self.last_press;
         let (x, y) = (x as u32, y as u32);
-        let (kind, data) = match action {
+        let (kind, message) = match action {
             WindowAction::Move => (atoms._NET_WM_MOVERESIZE, [x, y, MOVE, 1, FROM_APPLICATION]),
             WindowAction::Maximize | WindowAction::Unmaximize => {
                 let change = match action {
@@ -119,7 +119,7 @@ impl Client {
         if matches!(action, WindowAction::Move | WindowAction::ShowMenu { .. }) {
             let _ = self.conn.ungrab_pointer(x11rb::CURRENT_TIME);
         }
-        self.send_to_window_manager(index, kind, data);
+        self.send_to_window_manager(index, kind, message);
     }
 
     /// 按住外框的一条边：交给窗口管理器拖着改大小，从最近一次按下的地方开始。先放开按下时的隐式抓取。
@@ -141,12 +141,12 @@ impl Client {
         self.send_to_window_manager(index, self.atoms._NET_WM_MOVERESIZE, message);
     }
 
-    fn send_to_window_manager(&self, index: usize, kind: Atom, data: [u32; 5]) {
+    fn send_to_window_manager(&self, index: usize, kind: Atom, message: [u32; 5]) {
         let _ = self.conn.send_event(
             false,
             self.root,
             EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            ClientMessageEvent::new(32, self.windows[index].xid, kind, data),
+            ClientMessageEvent::new(32, self.windows[index].xid, kind, message),
         );
     }
 }

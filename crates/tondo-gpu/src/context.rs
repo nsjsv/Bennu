@@ -62,8 +62,8 @@ impl GpuContext {
                 ..Default::default()
             }))
             .map_err(GpuError::Device)?;
-        let info = adapter.get_info();
-        tracing::info!(name = %info.name, driver = %info.driver, "tondo paints on the GPU");
+        let card = adapter.get_info();
+        tracing::info!(name = %card.name, driver = %card.driver, "tondo paints on the GPU");
         // 出错默认直接让程序崩掉；这里记下来、让调用方退回 CPU 画，程序照常用。
         let lost = Arc::new(AtomicBool::new(false));
         let on_error = Arc::clone(&lost);

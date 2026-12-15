@@ -1,13 +1,13 @@
 //! 输入框：单行（`text_input`）和多行（`text_area`）。打字、输入法、选中（拖、Shift 加方向键、Shift 加点、
 //! 双击选词、三击全选或选一行，接着拖按词、按行扩，选好的进主选区）、中键粘贴主选区、撤销重做、按词挪删；
-//! 显示的永远是应用里的值。
+//! 显示的永远是应用里的值。光标、选中、横着滚、长高怎么动见 `text_input_motion.rs`。
 
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
 use tondo::{
-    FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, PointerShape, Rect, Spring,
-    SpringParams, TextEdit, TransferKinds,
+    DisplayedText, FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, PointerShape,
+    Rect, TextEdit, TextSystem, TransferKinds,
 };
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
@@ -19,6 +19,7 @@ use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
+use motion::{CaretBox, Motion};
 
 const HEIGHT: f32 = 40.0;
 /// 字离左右边多远（逻辑像素）；多行时离上下边多远。
@@ -26,6 +27,8 @@ const PADDING: f32 = 14.0;
 const PADDING_Y: f32 = 10.0;
 const RING: f32 = 2.0;
 const CARET: f32 = 2.0;
+/// 回车交了时框上盖一层强调色，最亮时多浓。
+const FLASH: f32 = 0.3;
 const ICON: f32 = 18.0;
 const ICON_GAP: f32 = 10.0;
 /// 粘贴、拖进来时收文字和文件（文件按路径插进去），不收图片。
@@ -70,9 +73,9 @@ pub struct TextInput<S: 'static> {
     dragging: bool,
     /// 连着按上下键时想停在的横坐标：经过短的行再回到长的行，还在原来那一列。
     column: Option<f32>,
-    hover: Spring,
-    focus: Spring,
-    painted: (u8, u8),
+    motion: Motion,
+    /// 上次排版定下的高（对齐到整像素之前）：单行的字按它竖着居中。
+    height: f32,
     /// 右键的剪切、复制、粘贴、全选。
     menu: EditMenu,
 }
@@ -89,28 +92,37 @@ struct Shaped {
     cursor: usize,
     preedit: Option<std::ops::Range<usize>>,
     selection: Option<std::ops::Range<usize>>,
-    /// 单行太长时往左挪多少，光标总在看得见的地方。
-    scroll: f32,
-    /// 放字那一块多宽、光标多宽（物理像素）：只挪了光标时按它们重算 `scroll`。
+    /// 放字那一块多宽、光标多宽（物理像素）：单行太长时按它们算往左挪多少，光标总在看得见的地方。
     room: f32,
     caret_width: f32,
 }
 
 impl Shaped {
-    /// 光标、选中、拼写换成 `shown` 里的；单行时让光标留在看得见的地方。
-    fn follow(&mut self, shown: tondo::DisplayedText, single: bool) {
+    /// 字换成 `shown` 这段，字号、折行宽照旧；交回原来排好的那段（打字的动画要从它出发）。
+    fn reshape(&mut self, text: &mut TextSystem, shown: &str) -> Paragraph {
+        let fresh = text.paragraph(shown, self.size, FontWeight::Regular, self.wrap);
+        self.empty = shown.is_empty();
+        std::mem::replace(&mut self.text, fresh)
+    }
+
+    /// 光标、选中、拼写换成 `shown` 里的。
+    fn follow(&mut self, shown: DisplayedText) {
         self.cursor = shown.cursor;
         self.preedit = shown.preedit;
         self.selection = shown.selection;
-        let caret = self.text.caret(self.cursor).x;
-        if single {
-            // 光标跑到右边外面就往左挪到刚好露出来，跑到左边外面就挪到刚好在最左。
-            self.scroll = self
-                .scroll
-                .max(caret - self.room + self.caret_width)
-                .min(caret)
-                .max(0.0)
-                .round();
+    }
+
+    /// 整个框该多高：单行固定，多行装得下所有行、至少 `rows` 行。
+    fn height(&self, lines: Lines) -> f32 {
+        match lines {
+            Lines::Single => HEIGHT * self.scale,
+            Lines::Multi { rows } => {
+                let content = self
+                    .text
+                    .height()
+                    .max(rows as f32 * self.text.line_height());
+                content + 2.0 * PADDING_Y * self.scale
+            }
         }
     }
 }
@@ -129,6 +141,7 @@ fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
     let mut edit = TextEdit::default();
     edit.set_text(value.clone());
     TextInput {
+        motion: Motion::new(value.is_empty()),
         value,
         placeholder: String::new(),
         invalid: false,
@@ -149,9 +162,7 @@ fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
         stretch: Stretch::default(),
         dragging: false,
         column: None,
-        hover: Spring::new(0.0, SpringParams::FADE),
-        focus: Spring::new(0.0, SpringParams::FADE),
-        painted: (0, 0),
+        height: 0.0,
         menu: EditMenu::default(),
     }
 }
@@ -180,6 +191,7 @@ impl<S: 'static> TextInput<S> {
     /// 值不对（名字里有不能用的字）：框一直用警示色圈着。
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self.motion.invalid_from_start(invalid);
         self
     }
 
@@ -215,38 +227,57 @@ impl<S: 'static> TextInput<S> {
     /// 放字的那一块（物理像素）。
     fn inner(&self, bounds: Rect, scale: f32) -> Rect {
         let px = |logical: f32| (logical * scale).round() as i32;
-        let left = if self.icon.is_some() {
-            px(PADDING + ICON + ICON_GAP)
-        } else {
-            px(PADDING)
-        };
         let vertical = match self.lines {
             Lines::Single => 0,
             Lines::Multi { .. } => px(PADDING_Y),
         };
         Rect::from_edges(
-            bounds.x + left,
+            bounds.x + self.text_left(scale),
             bounds.y + vertical,
             bounds.right() - px(PADDING),
             bounds.bottom() - vertical,
         )
     }
 
-    /// 字的左上角：单行竖着居中、横着挪过；多行从放字那一块的左上角开始。
-    fn text_origin(&self, inner: Rect, shaped: &Shaped) -> (i32, i32) {
-        match self.lines {
-            Lines::Single => {
-                let top = ((inner.height as f32 - shaped.text.line_height()) / 2.0).round() as i32;
-                (inner.x - shaped.scroll as i32, inner.y + top)
-            }
-            Lines::Multi { .. } => (inner.x, inner.y),
+    /// 字离框的左边多远（物理像素）：有图标时让过图标。
+    fn text_left(&self, scale: f32) -> i32 {
+        let logical = match self.icon {
+            Some(_) => PADDING + ICON + ICON_GAP,
+            None => PADDING,
+        };
+        (logical * scale).round() as i32
+    }
+
+    /// 字的左上角离框的左上角多远（单行还没往左挪）：单行按排版给的高竖着居中，多行从上边的留白下面开始。
+    /// 只看排版，不看框被摆在哪：框落在小数像素上、对齐到整像素时高差一点，字也不跟着挪，只重画光标那一小块时
+    /// 才算得准。
+    fn text_offset(&self, shaped: &Shaped) -> (i32, i32) {
+        let top = match self.lines {
+            Lines::Single => ((self.height - shaped.text.line_height()) / 2.0).round() as i32,
+            Lines::Multi { .. } => (PADDING_Y * shaped.scale).round() as i32,
+        };
+        (self.text_left(shaped.scale), top)
+    }
+
+    /// 单行往左挪了 `scroll` 时字的左上角（窗口里，物理像素）；多行不横着挪。
+    fn text_origin(&self, bounds: Rect, shaped: &Shaped, scroll: f32) -> (i32, i32) {
+        let (left, top) = self.text_offset(shaped);
+        (bounds.x + left - scroll.round() as i32, bounds.y + top)
+    }
+
+    /// 光标那一道竖线按什么画：字的左上角离框多远，多宽多高。
+    fn caret_box(&self, shaped: &Shaped) -> CaretBox {
+        CaretBox {
+            origin: self.text_offset(shaped),
+            width: (CARET * shaped.scale).round().max(1.0),
+            height: shaped.text.caret(shaped.cursor).height.round(),
         }
     }
 
-    /// 窗口里 `(x, y)` 对着显示内容的第几个字节。
+    /// 窗口里 `(x, y)` 对着显示内容的第几个字节（按正画着的位置，横着滚到一半也对得上）。
     fn hit(&self, bounds: Rect, x: f64, y: f64) -> Option<usize> {
         let shaped = self.shaped.as_ref()?;
-        let (left, top) = self.text_origin(self.inner(bounds, shaped.scale), shaped);
+        let (left, top) = self.text_origin(bounds, shaped, self.motion.scroll());
         Some(
             shaped
                 .text
@@ -272,20 +303,20 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         let incoming: TextInput<S> = newer(newer_widget);
         let mut change =
             Change::layout_if(&(self.frame, self.lines), &(incoming.frame, incoming.lines));
-        // 应用里的值和框里的不一样（应用在别处改了，或者没接受刚打的字）：照应用的来。
+        // 应用里的值和框里的不一样（应用在别处改了，或者没接受刚打的字）：照应用的来，排版时重排。排好的那份
+        // 留到那时，这之间输入法问光标在哪还答得上（答屏幕上的那个）。
         if incoming.value != self.edit.text() {
             self.edit.set_text(incoming.value.clone());
-            self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
         if self.placeholder != incoming.placeholder {
-            self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
-        change |= Change::paint_if(
-            &(self.invalid, &self.icon),
-            &(incoming.invalid, &incoming.icon),
-        );
+        change |= Change::paint_if(&self.icon, &incoming.icon);
+        if self.invalid != incoming.invalid {
+            self.motion.set_invalid(incoming.invalid);
+            change |= Change::ANIMATE;
+        }
         match incoming.wants_focus {
             Some(true) if !self.has_focus => change |= Change::FOCUS,
             Some(false) if self.has_focus => change |= Change::BLUR,
@@ -331,16 +362,17 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             Lines::Single => None,
             Lines::Multi { .. } => Some(room),
         };
-        let stale = self
-            .shaped
-            .as_ref()
-            .is_none_or(|shaped| shaped.size != size || shaped.wrap != wrap);
+        let shown = self.edit.displayed();
+        let stale = self.shaped.as_ref().is_none_or(|shaped| {
+            (shaped.size, shaped.wrap) != (size, wrap)
+                || shaped.text.text() != shown.text
+                || shaped.placeholder.text() != self.placeholder
+        });
         if stale {
-            let shown = self.edit.displayed();
             let text = cx.text();
             let paragraph = text.paragraph(&shown.text, size, FontWeight::Regular, wrap);
             let placeholder = text.paragraph(&self.placeholder, size, FontWeight::Regular, wrap);
-            let mut shaped = Shaped {
+            self.shaped = Some(Shaped {
                 size,
                 scale,
                 wrap,
@@ -350,40 +382,32 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 cursor: 0,
                 preedit: None,
                 selection: None,
-                scroll: 0.0,
                 room,
                 caret_width: cx.px(CARET),
-            };
-            shaped.follow(shown, self.lines == Lines::Single);
-            self.shaped = Some(shaped);
+            });
+            self.motion.retyped();
+            self.retarget(shown);
+            cx.animate();
         }
-        let shaped = self.shaped.as_ref().expect("刚排好");
-        let height = match self.lines {
-            Lines::Single => cx.px(HEIGHT),
-            Lines::Multi { rows } => {
-                let content = shaped
-                    .text
-                    .height()
-                    .max(rows as f32 * shaped.text.line_height());
-                content + 2.0 * cx.px(PADDING_Y)
-            }
-        };
-        constraints.fit(self.frame, Extent::new(width, height), scale)
+        // 单行变宽变窄时字不用重排，只是露得出的一截变了：照新的宽度重定往左挪多少。
+        if let Some(shaped) = self.shaped.as_mut().filter(|shaped| shaped.room != room) {
+            shaped.room = room;
+            self.retarget(self.edit.displayed());
+        }
+        let extent = constraints.fit(self.frame, Extent::new(width, self.motion.height()), scale);
+        self.height = extent.height;
+        extent
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let Some(shaped) = &self.shaped else {
             return;
         };
-        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let (bounds, palette, motion) = (cx.bounds, &cx.theme.palette, &self.motion);
         let radius = cx.px(cx.theme.radius.control);
-        let focus = f32::from(self.painted.1) / 255.0;
-        let ring_color = if self.invalid {
-            palette.danger
-        } else {
-            palette.accent
-        };
-        let ring_alpha = if self.invalid { 1.0 } else { focus };
+        // 焦点圈和警示圈是同一圈：标着警示时没焦点也在、是警示色，两样都淡入淡出。
+        let ring_color = palette.accent.mix(palette.danger, motion.invalid());
+        let ring_alpha = 1.0 - (1.0 - motion.focus()) * (1.0 - motion.invalid());
         if ring_alpha > 0.0 {
             let ring = cx.px(RING).round();
             painter.stroke_rounded_rect(
@@ -396,13 +420,17 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         // 窗口的悬停底包着它时自己不再变亮。
         let hover = match cx.glow_covers_hover() {
             true => 0.0,
-            false => f32::from(self.painted.0) / 255.0,
+            false => motion.hover(),
         };
         painter.fill_rounded_rect(
             bounds,
             radius,
             palette.high.over(palette.state_layer(0.03 * hover)),
         );
+        let flash = motion.flash_alpha();
+        if flash > 0.0 {
+            painter.fill_rounded_rect(bounds, radius, palette.accent.with_alpha(FLASH * flash));
+        }
         if let Some(icon) = &self.icon {
             let side = cx.px(ICON).round() as i32;
             let top = match self.lines {
@@ -424,18 +452,30 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             inner.right() + cx.px(CARET).round() as i32,
             inner.bottom(),
         ));
-        let (x, y) = self.text_origin(inner, shaped);
-        if shaped.empty {
+        let (x, y) = self.text_origin(bounds, shaped, motion.scroll());
+        let placeholder = motion.placeholder();
+        if placeholder > 0.0 {
+            let color = palette.faint.with_alpha(palette.faint.a * placeholder);
             shaped
                 .placeholder
-                .draw(&mut inside, cx.text, (inner.x, y), palette.faint);
-        } else {
-            if let Some(range) = shaped.selection.clone().filter(|_| self.has_focus) {
-                for span in shaped.text.spans(range) {
-                    inside.fill_rect(span.translate(x, y), palette.selection);
+                .draw(&mut inside, cx.text, (inner.x, y), color);
+        }
+        if !shaped.empty {
+            // 选中的底色只在有焦点时画，跟着焦点淡入淡出。
+            if let Some(range) = shaped.selection.clone() {
+                let color = palette
+                    .selection
+                    .with_alpha(palette.selection.a * motion.focus());
+                let (x, y) = (x as f32, y as f32);
+                for [left, top, right, bottom] in motion.selection_rows(&shaped.text.spans(range)) {
+                    inside.fill_rounded_edges(
+                        [x + left, y + top, x + right, y + bottom],
+                        0.0,
+                        color,
+                    );
                 }
             }
-            shaped.text.draw(&mut inside, cx.text, (x, y), palette.text);
+            motion.draw_text(&shaped.text, &mut inside, cx.text, (x, y), palette.text);
         }
         if let Some(range) = shaped.preedit.clone() {
             // 正在拼的字下面一道细线，和已经上屏的分开。
@@ -449,10 +489,16 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 );
             }
         }
-        if focus > 0.5 && shaped.selection.is_none() {
-            if let Some(caret) = self.caret(bounds) {
-                inside.fill_rect(caret, ring_color.with_alpha(focus));
-            }
+        let caret_alpha = motion.caret_alpha();
+        if caret_alpha > 0.0 && shaped.selection.is_none() {
+            // 滑着的光标落在小数像素上，边上抗锯齿；两头圆的。
+            let [left, top, right, bottom] = motion.caret_edges(self.caret_box(shaped));
+            let (x, y) = (bounds.x as f32, bounds.y as f32);
+            inside.fill_rounded_edges(
+                [x + left, y + top, x + right, y + bottom],
+                (right - left) / 2.0,
+                ring_color.with_alpha(caret_alpha),
+            );
         }
     }
 
@@ -556,6 +602,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                         Status::Handled
                     }
                     (Lines::Single, Some(submit)) => {
+                        self.motion.flash();
                         cx.update(|app| submit(app));
                         Status::Handled
                     }
@@ -610,12 +657,16 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 Status::Handled
             }
             Event::Hovered(inside) => {
-                self.hover.set_target(f64::from(u8::from(*inside)));
+                self.motion.set_hover(*inside);
                 Status::Ignored
+            }
+            Event::Wake if self.has_focus => {
+                self.motion.breathe();
+                Status::Handled
             }
             Event::Focused(focused) => {
                 self.has_focus = *focused;
-                self.focus.set_target(f64::from(u8::from(*focused)));
+                self.motion.set_focus(*focused, cx.caret_blink());
                 // 选中的底色只在有焦点时画。
                 cx.invalidate(Change::PAINT);
                 if let (Some(action), true) =
@@ -639,17 +690,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        self.hover.step(seconds);
-        self.focus.step(seconds);
-        let byte = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let look = (byte(self.hover.value()), byte(self.focus.value()));
-        let change = Change::paint_if(&self.painted, &look);
-        self.painted = look;
-        Animation {
-            change,
-            running: !self.hover.is_settled() || !self.focus.is_settled(),
-            ..Animation::IDLE
-        }
+        let caret = self.shaped.as_ref().map(|shaped| self.caret_box(shaped));
+        self.motion.step(seconds, caret)
     }
 
     fn pointer_shape(&self) -> PointerShape {
@@ -662,17 +704,17 @@ impl<S: 'static> Widget<S> for TextInput<S> {
 }
 
 impl<S: 'static> TextInput<S> {
-    /// 光标那一道竖线（物理像素）。
+    /// 光标最后停的那一道竖线（物理像素）：输入法的候选框贴着它，不跟着光标滑。
     fn caret(&self, bounds: Rect) -> Option<Rect> {
         let shaped = self.shaped.as_ref()?;
-        let (x, y) = self.text_origin(self.inner(bounds, shaped.scale), shaped);
+        let (x, y) = self.text_origin(bounds, shaped, self.motion.scroll_target());
         let caret = shaped.text.caret(shaped.cursor);
-        let width = (CARET * shaped.scale).round().max(1.0) as i32;
+        let size = self.caret_box(shaped);
         Some(Rect::new(
             x + caret.x.round() as i32,
             y + caret.top.round() as i32,
-            width,
-            caret.height.round() as i32,
+            size.width as i32,
+            size.height as i32,
         ))
     }
 }
@@ -692,3 +734,17 @@ pub(crate) fn clipboard_key(input: &KeyInput) -> Option<char> {
 
 #[path = "text_input_edit.rs"]
 mod edit;
+#[path = "text_input_motion.rs"]
+mod motion;
+#[path = "text_input_typing.rs"]
+mod typing;
+
+#[cfg(test)]
+pub(crate) use {motion::Probe, typing::TypingProbe};
+
+#[cfg(test)]
+impl<S: 'static> TextInput<S> {
+    pub(crate) fn probe(&self) -> Probe {
+        self.motion.probe()
+    }
+}

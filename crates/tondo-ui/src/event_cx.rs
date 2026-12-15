@@ -3,7 +3,8 @@
 use std::time::{Duration, Instant};
 
 use tondo::{
-    Drag, Modifiers, Rect, Transfer, TransferKinds, WindowAction, WindowRequests, WindowState,
+    CaretBlink, Drag, Modifiers, Rect, TextSystem, Transfer, TransferKinds, WindowAction,
+    WindowRequests, WindowState,
 };
 
 use crate::tree::{NodeId, Tree};
@@ -12,11 +13,13 @@ use crate::widget::Change;
 /// 处理事件时控件拿到的：改应用状态、要求重画、抓住指针、要焦点、定时、对窗口的请求。
 pub struct EventCx<'a, S: 'static> {
     pub(crate) app: &'a mut S,
+    pub(crate) text: &'a mut TextSystem,
     pub(crate) tree: &'a Tree<S>,
     pub(crate) node: NodeId,
     pub(crate) scale: f32,
     pub(crate) modifiers: Modifiers,
     pub(crate) double_click: Duration,
+    pub(crate) caret_blink: CaretBlink,
     pub(crate) window_state: WindowState,
     pub(crate) now: Instant,
     /// 悬停提示在不在挨个看（见 [`crate::widgets::tooltip::Tips`]）。
@@ -169,6 +172,16 @@ impl<S: 'static> EventCx<'_, S> {
     /// 系统设置里两下隔多久以内算连着点（双击、三击）。
     pub fn double_click(&self) -> Duration {
         self.double_click
+    }
+
+    /// 排字：改了字的控件当场重排，不留到下一帧（输入法随时会问光标在哪）。
+    pub fn text(&mut self) -> &mut TextSystem {
+        self.text
+    }
+
+    /// 系统设置里输入框的光标怎么闪。
+    pub fn caret_blink(&self) -> CaretBlink {
+        self.caret_blink
     }
 
     /// 窗口管理器给这个窗口的状态（最大化、全屏、能做什么）。

@@ -109,11 +109,13 @@ impl<A: App> Pane<A> {
         let mut widget = self.tree.take_widget(id);
         let mut cx = EventCx {
             app: &mut common.app,
+            text: &mut common.shared.text,
             tree: &self.tree,
             node: id,
             scale: self.tree.surface_scale(self.tree.surface(id)),
             modifiers: common.modifiers,
             double_click: common.double_click,
+            caret_blink: common.caret_blink,
             window_state: self.window_state,
             now,
             tips_awake: self.tips.awake(now),

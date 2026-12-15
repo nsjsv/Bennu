@@ -27,10 +27,10 @@ mod text_edit;
 
 pub use accesskit;
 pub use app::{
-    Activation, Application, Backdrop, Drag, DragImage, FrameContext, ImeInput, InputEvent, Key,
-    KeyInput, Modifiers, Parent, PointerButton, PointerShape, Popup, PopupSide, Rendering,
-    ScrollDelta, Size, SystemSettings, Transfer, TransferKinds, Tray, TrayEvent, TrayItem, Waker,
-    Window, WindowAction, WindowId, WindowRequests, WindowState, MAIN_WINDOW,
+    Activation, Application, Backdrop, CaretBlink, Drag, DragImage, FrameContext, ImeInput,
+    InputEvent, Key, KeyInput, Modifiers, Parent, PointerButton, PointerShape, Popup, PopupSide,
+    Rendering, ScrollDelta, Size, SystemSettings, Transfer, TransferKinds, Tray, TrayEvent,
+    TrayItem, Waker, Window, WindowAction, WindowId, WindowRequests, WindowState, MAIN_WINDOW,
 };
 pub use blur::{blur_reach, BlurPlan};
 pub use canvas::Canvas;
@@ -40,7 +40,7 @@ pub use frame::{Frame, FrameGeometry, FrameStyle};
 pub use geometry::{Axis, Rect};
 pub use image::{Image, ImageWatch, Svg, WrongPixelCount};
 pub use painting::{PaintTarget, Painter, Painting, Rasterizer, Recorder};
-pub use paragraph::{Caret, Paragraph};
+pub use paragraph::{Caret, GlyphLook, GlyphPlace, Glyphs, Paragraph};
 pub use primitive::{rasterize_glyphs, MaskKey, Primitive, Shape};
 pub use scene::Step;
 pub use shadow::shadow_bounds;

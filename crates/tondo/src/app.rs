@@ -435,6 +435,27 @@ pub struct SystemSettings {
     pub text_scale: f32,
     /// 两下隔多久以内算连着点（双击、三击）。
     pub double_click: Duration,
+    pub caret_blink: CaretBlink,
+}
+
+/// 输入框里的光标怎么闪（系统设置，有人嫌闪得晃眼会关掉）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaretBlink {
+    pub enabled: bool,
+    /// 一轮（亮、灭各一次）多久。
+    pub cycle: Duration,
+    /// 一直没动静时闪这么久就停在亮着，不再为它画。
+    pub timeout: Duration,
+}
+
+impl Default for CaretBlink {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cycle: Duration::from_millis(1200),
+            timeout: Duration::from_secs(10),
+        }
+    }
 }
 
 impl Default for SystemSettings {
@@ -446,6 +467,7 @@ impl Default for SystemSettings {
             reduced_motion: false,
             text_scale: 1.0,
             double_click: Duration::from_millis(400),
+            caret_blink: CaretBlink::default(),
         }
     }
 }

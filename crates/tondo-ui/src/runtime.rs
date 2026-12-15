@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    accesskit, Application, Backdrop, Canvas, Color, Damage, FrameContext, FrameStyle, InputEvent,
-    Modifiers, PaintTarget, PointerShape, Rect, Size, Spring, SpringParams, SystemSettings,
-    TextSystem, Tray, TrayEvent, Window, WindowId, WindowRequests, WindowState,
+    accesskit, Application, Backdrop, Canvas, CaretBlink, Color, Damage, FrameContext, FrameStyle,
+    InputEvent, Modifiers, PaintTarget, PointerShape, Rect, Size, Spring, SpringParams,
+    SystemSettings, TextSystem, Tray, TrayEvent, Window, WindowId, WindowRequests, WindowState,
 };
 
 use crate::tree::{NodeId, Surface, Tree};
@@ -55,6 +55,8 @@ struct Common<A: App> {
     modifiers: Modifiers,
     /// 系统的双击间隔（[`crate::EventCx::double_click`]）。
     double_click: Duration,
+    /// 系统里光标怎么闪（[`crate::EventCx::caret_blink`]）。
+    caret_blink: CaretBlink,
     /// 应用要的整体放大（[`App::zoom`]）：排版、画都按屏幕缩放乘上它；和平台来往（窗口大小、弹出面的缩放）
     /// 时在这里乘、除，里面一律是物理像素。
     zoom: f32,
@@ -145,6 +147,7 @@ impl<A: App> Runtime<A> {
                 view_stale: true,
                 modifiers: Modifiers::default(),
                 double_click: SystemSettings::default().double_click,
+                caret_blink: CaretBlink::default(),
                 zoom,
                 system_reduced_motion: false,
             },
@@ -386,6 +389,7 @@ impl<A: App> Application for Runtime<A> {
         self.apply_motion();
         let common = &mut self.common;
         common.double_click = settings.double_click;
+        common.caret_blink = settings.caret_blink;
         if settings.text_scale != common.shared.text_scale {
             common.shared.text_scale = settings.text_scale;
             for pane in &mut self.panes {
@@ -595,6 +599,10 @@ mod media_tests;
 #[cfg(test)]
 #[path = "text_tests.rs"]
 mod text_tests;
+
+#[cfg(test)]
+#[path = "text_motion_tests.rs"]
+mod text_motion_tests;
 
 #[cfg(test)]
 #[path = "menu_tests.rs"]

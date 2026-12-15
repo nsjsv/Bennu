@@ -142,6 +142,9 @@ pub enum Status {
 pub struct Animation {
     /// 推了这一帧以后看得出的变化。
     pub change: Change,
+    /// 看得出变了的只有自己里面这一小块（相对自己左上角，物理像素）：只重画它，不整个重画（输入框里闪、滑的
+    /// 光标）。`change` 里要整个重画时用不着它。
+    pub repaint: Option<Rect>,
     /// 还没停，下一帧还要推。
     pub running: bool,
     /// 停下了，但过这么久要一个 [`Event::Wake`]（通知停留几秒后自己收起）。
@@ -154,6 +157,7 @@ pub struct Animation {
 impl Animation {
     pub const IDLE: Animation = Animation {
         change: Change::NONE,
+        repaint: None,
         running: false,
         wake: None,
         ambient: false,

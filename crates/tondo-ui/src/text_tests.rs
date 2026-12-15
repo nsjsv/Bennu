@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer, TransferKinds};
+use tondo::{
+    Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer, TransferKinds,
+};
 
 use super::harness::Harness;
 use crate::{
@@ -192,6 +194,42 @@ fn a_single_line_input_selects_by_dragging_and_double_click() {
     typed(&mut harness, "there");
     harness.settle();
     assert_eq!(harness.runtime.app().title, "hello there");
+}
+
+/// 打字、删字以后到下一帧之前，输入法问光标在哪都答得上，位置跟着字走：答「没有」平台就当没有输入框、关了
+/// 输入法，输入法关的时候替按住的键补一个松开，长按删除只删一个字（2026-12-15 在 niri + fcitx5 上抓到的）。
+#[test]
+fn the_input_method_finds_the_caret_after_every_key_before_any_frame() {
+    let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let input = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[0];
+    press(
+        &mut harness,
+        f64::from(input.x + 20),
+        f64::from(input.y + input.height / 2),
+    );
+    harness.settle();
+    let caret = |harness: &Harness<Notes>| {
+        harness
+            .runtime
+            .text_cursor(MAIN_WINDOW)
+            .expect("有焦点的输入框一直有光标")
+    };
+    let mut last = caret(&harness);
+    for _ in 0..3 {
+        typed(&mut harness, "w");
+        let now = caret(&harness);
+        assert!(now.x > last.x, "打了字光标往右：{last:?} → {now:?}");
+        last = now;
+    }
+    for _ in 0..3 {
+        key(&mut harness, Key::Backspace, false);
+        let now = caret(&harness);
+        assert!(now.x < last.x, "删了字光标往左：{last:?} → {now:?}");
+        last = now;
+    }
+    harness.settle();
+    assert_eq!(harness.runtime.app().title, "");
 }
 
 /// 双击以后不松手接着拖：按词扩，按下时那个词一直选着；往前拖时它的末尾不动。按着 Shift 单击：从原来选中的

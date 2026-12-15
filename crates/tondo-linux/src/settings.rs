@@ -1,5 +1,5 @@
 //! 系统设置（桌面的设置门户 `org.freedesktop.portal.Settings`）：深浅、强调色、高对比、少动画在标准的外观命名
-//! 空间里；字体缩放、双击间隔各家桌面放在自己的命名空间（门户把各家桌面自己的设置转过来）。
+//! 空间里；字体缩放、双击间隔、光标闪烁各家桌面放在自己的命名空间（门户把各家桌面自己的设置转过来）。
 //! 读一次、订阅变化，读到、变了都交回事件循环（D-Bus 怎么在事件循环上跑见 [`crate::bus`]）；连不上门户（没有会话
 //! 总线、桌面没实现）就一直用默认值，不重连。
 //!
@@ -20,9 +20,9 @@ const SERVICE: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const INTERFACE: &str = "org.freedesktop.portal.Settings";
 const APPEARANCE: &str = "org.freedesktop.appearance";
-/// 字体缩放在这里（gsettings 的桌面界面设置）。
+/// 字体缩放、光标闪烁在这里（gsettings 的桌面界面设置）。
 const DESKTOP_INTERFACE: &str = "org.gnome.desktop.interface";
-/// 双击间隔在这两处：gsettings 的鼠标设置，另一家桌面全局配置文件里的一组。
+/// 双击间隔在这两处：gsettings 的鼠标设置，另一家桌面全局配置文件里的一组（光标闪烁也在这一组）。
 const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
 const GLOBALS: &str = "org.kde.kdeglobals.KDE";
 const NAMESPACES: [&str; 4] = [APPEARANCE, DESKTOP_INTERFACE, MOUSE, GLOBALS];
@@ -109,7 +109,45 @@ fn apply(settings: &mut SystemSettings, namespace: &str, key: &str, value: &Valu
                 settings.double_click = Duration::from_millis(milliseconds.clamp(100, 2000));
             }
         }
+        (DESKTOP_INTERFACE, "cursor-blink") => {
+            if let Some(enabled) = flag(value) {
+                settings.caret_blink.enabled = enabled;
+            }
+        }
+        (DESKTOP_INTERFACE, "cursor-blink-time") => {
+            if let Some(milliseconds) = number(value) {
+                settings.caret_blink.cycle = Duration::from_millis(milliseconds.clamp(100, 2500));
+            }
+        }
+        (DESKTOP_INTERFACE, "cursor-blink-timeout") => {
+            if let Some(seconds) = number(value) {
+                settings.caret_blink.timeout = Duration::from_secs(seconds.clamp(1, 3600));
+            }
+        }
+        // 这一家只有一轮多久，0 是不闪。
+        (GLOBALS, "CursorBlinkRate") => {
+            if let Some(milliseconds) = number(value) {
+                settings.caret_blink.enabled = milliseconds > 0;
+                if milliseconds > 0 {
+                    settings.caret_blink.cycle =
+                        Duration::from_millis(milliseconds.clamp(100, 2500));
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+/// 开关设置：gsettings 给布尔，配置文件转过来的是字符串。
+fn flag(value: &Value) -> Option<bool> {
+    let value = match value {
+        Value::Value(inner) => inner,
+        other => other,
+    };
+    match value {
+        Value::Bool(enabled) => Some(*enabled),
+        Value::Str(text) => text.trim().parse().ok(),
+        _ => None,
     }
 }
 
@@ -130,6 +168,7 @@ fn number(value: &Value) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tondo::CaretBlink;
 
     fn applied(entries: &[(&str, &str, Value)]) -> SystemSettings {
         let mut settings = SystemSettings::default();
@@ -148,12 +187,35 @@ mod tests {
             (APPEARANCE, "reduced-motion", Value::U32(1)),
             (DESKTOP_INTERFACE, "text-scaling-factor", Value::F64(1.25)),
             (MOUSE, "double-click", Value::I32(250)),
+            (DESKTOP_INTERFACE, "cursor-blink-time", Value::I32(800)),
+            (DESKTOP_INTERFACE, "cursor-blink-timeout", Value::I32(5)),
         ]);
         assert_eq!(settings.dark, Some(true));
         assert_eq!(settings.accent, Some(Color::rgba(0.2, 0.4, 0.8, 1.0)));
         assert!(settings.high_contrast && settings.reduced_motion);
         assert_eq!(settings.text_scale, 1.25);
         assert_eq!(settings.double_click, Duration::from_millis(250));
+        assert_eq!(
+            settings.caret_blink,
+            CaretBlink {
+                enabled: true,
+                cycle: Duration::from_millis(800),
+                timeout: Duration::from_secs(5),
+            }
+        );
+    }
+
+    #[test]
+    fn either_desktop_can_turn_the_caret_blink_off() {
+        let off = applied(&[(DESKTOP_INTERFACE, "cursor-blink", Value::Bool(false))]);
+        assert!(!off.caret_blink.enabled);
+        let off = applied(&[(GLOBALS, "CursorBlinkRate", Value::Str("0".into()))]);
+        assert!(!off.caret_blink.enabled);
+        let faster = applied(&[(GLOBALS, "CursorBlinkRate", Value::Str("600".into()))]);
+        assert_eq!(
+            (faster.caret_blink.enabled, faster.caret_blink.cycle),
+            (true, Duration::from_millis(600))
+        );
     }
 
     #[test]

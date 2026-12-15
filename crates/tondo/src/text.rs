@@ -304,40 +304,76 @@ pub(crate) fn draw_runs(
     let clip = painter.clip();
     let mut drawn_until = 0.0;
     for run in buffer.layout_runs() {
-        let top = origin.1 as f32 + run.line_top;
-        if top + run.line_height < clip.y as f32 || top > clip.bottom() as f32 {
+        let line = LineBox::of(&run);
+        if !line.meets(clip, origin.1) {
             continue;
         }
-        let baseline = run.line_y.round() as i32;
         for glyph in run.glyphs {
             if glyph.x + glyph.w > limit {
                 return drawn_until;
             }
             drawn_until = glyph.x + glyph.w;
-            let physical = glyph.physical((origin.0 as f32, origin.1 as f32), 1.0);
-            let Some(cached) = text.glyph(physical.cache_key) else {
-                continue;
-            };
-            // 字形还没光栅化，不知道多大：按一行的高度、左右各放一个字号的宽度估它会画到哪。
-            let pad = run.line_height.ceil() as i32;
-            let reach = Rect::from_edges(
-                physical.x - pad,
-                top.floor() as i32 - pad,
-                physical.x + glyph.w.ceil() as i32 + pad,
-                (top + run.line_height).ceil() as i32 + pad,
-            );
             let color = colors[glyph.metadata.min(colors.len() - 1)];
-            painter.record(
-                reach,
-                Command::Glyph {
-                    origin: (physical.x, physical.y + baseline),
-                    glyph: cached,
-                    color,
-                },
-            );
+            record_glyph(painter, text, glyph, line, origin, color);
         }
     }
     drawn_until
+}
+
+/// 字形所在那一行（相对整段字的左上角）：上沿、基线、行高。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineBox {
+    pub(crate) top: f32,
+    baseline: f32,
+    pub(crate) height: f32,
+}
+
+impl LineBox {
+    pub(crate) fn of(run: &cosmic_text::LayoutRun<'_>) -> LineBox {
+        LineBox {
+            top: run.line_top,
+            baseline: run.line_y,
+            height: run.line_height,
+        }
+    }
+
+    /// 段落左上角在 `top` 时这一行和 `clip` 上下有没有交叠：没有的整行不用记。
+    pub(crate) fn meets(&self, clip: Rect, top: i32) -> bool {
+        let top = top as f32 + self.top;
+        top + self.height >= clip.y as f32 && top <= clip.bottom() as f32
+    }
+}
+
+/// 记一个字形，段落的左上角在 `origin`。
+pub(crate) fn record_glyph(
+    painter: &mut Painter,
+    text: &mut TextSystem,
+    glyph: &cosmic_text::LayoutGlyph,
+    line: LineBox,
+    origin: (i32, i32),
+    color: Color,
+) {
+    let physical = glyph.physical((origin.0 as f32, origin.1 as f32), 1.0);
+    let Some(cached) = text.glyph(physical.cache_key) else {
+        return;
+    };
+    // 字形还没光栅化，不知道多大：按一行的高度、左右各放一个字号的宽度估它会画到哪。
+    let top = origin.1 as f32 + line.top;
+    let pad = line.height.ceil() as i32;
+    let reach = Rect::from_edges(
+        physical.x - pad,
+        top.floor() as i32 - pad,
+        physical.x + glyph.w.ceil() as i32 + pad,
+        (top + line.height).ceil() as i32 + pad,
+    );
+    painter.record(
+        reach,
+        Command::Glyph {
+            origin: (physical.x, physical.y + line.baseline.round() as i32),
+            glyph: cached,
+            color,
+        },
+    );
 }
 
 #[cfg(test)]

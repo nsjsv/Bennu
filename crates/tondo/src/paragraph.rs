@@ -3,10 +3,12 @@
 
 use std::ops::Range;
 
-use cosmic_text::{Buffer, Cursor, LayoutRun, Metrics, Wrap};
+use cosmic_text::{Buffer, Cursor, LayoutGlyph, LayoutRun, Metrics, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::{draw_runs, shaping_for, FontWeight, TextSystem, LINE_HEIGHT};
+use crate::text::{
+    draw_runs, record_glyph, shaping_for, FontWeight, LineBox, TextSystem, LINE_HEIGHT,
+};
 use crate::{Color, Painter, Rect};
 
 /// 排好、折好行的一段字。宽度变了要重新排（[`TextSystem::paragraph`]）。
@@ -18,6 +20,29 @@ pub struct Paragraph {
     width: f32,
     height: f32,
     line_height: f32,
+}
+
+/// 段落里几个字排好的样子（字形、在段落里的位置）另存的一份：段落换掉以后还能照原样画（删掉的字往下掉着淡出）。
+#[derive(Clone)]
+pub struct Glyphs {
+    glyphs: Vec<(usize, LayoutGlyph, LineBox)>,
+}
+
+/// 一个字在段落里占的地方（物理像素，相对段落左上角）：`byte` 是它在整段字里从哪个字节开始。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphPlace {
+    pub byte: usize,
+    pub x: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// 一个字这一帧怎么画：离排好的地方挪多少（整像素，字形本来就画在整像素上）、多浓。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphLook {
+    pub offset: (i32, i32),
+    pub alpha: f32,
 }
 
 /// 光标那一道竖线在段落里的位置（物理像素，相对段落左上角）。
@@ -107,6 +132,78 @@ impl Paragraph {
         color: Color,
     ) {
         draw_runs(&self.buffer, painter, text, origin, &[color], f32::INFINITY);
+    }
+
+    /// 和 [`Self::draw`] 一样画，`moving` 里那几个字节开头的字按 `look` 挪一挪、淡一淡（打字时新字淡入、
+    /// 后面的字滑过去）。只问这几个字：长段落里别的行照样按可见范围跳过。
+    pub fn draw_with(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        origin: (i32, i32),
+        color: Color,
+        moving: Range<usize>,
+        mut look: impl FnMut(usize) -> GlyphLook,
+    ) {
+        let clip = painter.clip();
+        for run in self.buffer.layout_runs() {
+            let (line, start) = (LineBox::of(&run), self.starts[run.line_i]);
+            // 挪着的字可能从看不见的行挪进来：有它们的行不跳过。
+            let moves = run
+                .glyphs
+                .iter()
+                .any(|glyph| moving.contains(&(start + glyph.start)));
+            if !moves && !line.meets(clip, origin.1) {
+                continue;
+            }
+            for glyph in run.glyphs {
+                let byte = start + glyph.start;
+                let GlyphLook { offset, alpha } = match moving.contains(&byte) {
+                    true => look(byte),
+                    false => GlyphLook {
+                        offset: (0, 0),
+                        alpha: 1.0,
+                    },
+                };
+                if alpha > 0.0 {
+                    let at = (origin.0 + offset.0, origin.1 + offset.1);
+                    record_glyph(
+                        painter,
+                        text,
+                        glyph,
+                        line,
+                        at,
+                        color.with_alpha(color.a * alpha),
+                    );
+                }
+            }
+        }
+    }
+
+    /// 从 `keep` 的那些字节开头的字照现在排的样子另存一份。
+    pub fn glyphs(&self, keep: impl Fn(usize) -> bool) -> Glyphs {
+        let glyphs = self
+            .placed()
+            .filter(|(byte, ..)| keep(*byte))
+            .map(|(byte, glyph, line)| (byte, glyph.clone(), line))
+            .collect();
+        Glyphs { glyphs }
+    }
+
+    /// 每个字占的地方，按排出来的先后（从右往左排的字不按字节的先后）。
+    pub fn places(&self) -> Vec<GlyphPlace> {
+        self.placed()
+            .map(|(byte, glyph, line)| place(byte, glyph, line))
+            .collect()
+    }
+
+    fn placed(&self) -> impl Iterator<Item = (usize, &LayoutGlyph, LineBox)> {
+        self.buffer.layout_runs().flat_map(move |run| {
+            let (line, start) = (LineBox::of(&run), self.starts[run.line_i]);
+            run.glyphs
+                .iter()
+                .map(move |glyph| (start + glyph.start, glyph, line))
+        })
     }
 
     /// `range` 那几段字在每个排出来的行上占的地方（物理像素，相对段落左上角）：铺选中的底色、
@@ -206,6 +303,42 @@ impl Paragraph {
             .get(line + 1)
             .map_or(self.text.len(), |next| next - 1);
         self.starts[line]..end
+    }
+}
+
+fn place(byte: usize, glyph: &LayoutGlyph, line: LineBox) -> GlyphPlace {
+    GlyphPlace {
+        byte,
+        x: glyph.x,
+        top: line.top,
+        width: glyph.w,
+        height: line.height,
+    }
+}
+
+impl Glyphs {
+    pub fn is_empty(&self) -> bool {
+        self.glyphs.is_empty()
+    }
+
+    /// 存下来时每个字占的地方。
+    pub fn places(&self) -> impl Iterator<Item = GlyphPlace> + '_ {
+        self.glyphs
+            .iter()
+            .map(|(byte, glyph, line)| place(*byte, glyph, *line))
+    }
+
+    /// 照存下来时的位置画，原来段落的左上角在 `origin`。
+    pub fn draw(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        origin: (i32, i32),
+        color: Color,
+    ) {
+        for (_, glyph, line) in &self.glyphs {
+            record_glyph(painter, text, glyph, *line, origin, color);
+        }
     }
 }
 

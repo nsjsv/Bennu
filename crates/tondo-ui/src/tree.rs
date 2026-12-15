@@ -325,6 +325,13 @@ impl<S: 'static> Tree<S> {
                 .expect("控件在")
                 .animate(seconds);
             self.apply(id, step.change);
+            if let Some(area) = step.repaint {
+                let node = self.node(id);
+                let area = area
+                    .translate(node.bounds.x, node.bounds.y)
+                    .intersect(node.clip);
+                self.repaint_area(node.surface, area);
+            }
             if let Some(delay) = step.wake {
                 wakes.push((id, delay));
             }

@@ -21,7 +21,8 @@ use crate::widget::{
 };
 use motion::{CaretBox, Motion};
 
-const HEIGHT: f32 = 40.0;
+/// 单行框多高（逻辑像素）。确定按钮从框尾巴上扯下来时，连着的那块也这么高（[`super::split_button`]）。
+pub(crate) const HEIGHT: f32 = 40.0;
 /// 字离左右边多远（逻辑像素）；多行时离上下边多远。
 const PADDING: f32 = 14.0;
 const PADDING_Y: f32 = 10.0;

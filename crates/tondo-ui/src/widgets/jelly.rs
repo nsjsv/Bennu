@@ -210,6 +210,15 @@ impl JellyPop {
         }
     }
 
+    /// 被拉成宽 `width`、高 `height` 倍时松了手：接着调 [`Self::grow`] 弹回原大，两个方向错开着晃（从输入框尾巴上
+    /// 扯下来的确定按钮）。都是 1 就是停在原大。
+    pub(crate) fn released(width: f64, height: f64) -> Self {
+        Self {
+            width: Spring::new(width, POP_WIDTH),
+            height: Spring::new(height, POP_HEIGHT),
+        }
+    }
+
     /// 弹到原大；还没缩完又要出来的接着现在的样子长回去。
     pub(crate) fn grow(&mut self) {
         self.width.retune(POP_WIDTH);

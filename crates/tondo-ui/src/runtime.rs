@@ -605,6 +605,14 @@ mod text_tests;
 mod text_motion_tests;
 
 #[cfg(test)]
+#[path = "reveal_tests.rs"]
+mod reveal_tests;
+
+#[cfg(test)]
+#[path = "split_button_tests.rs"]
+mod split_button_tests;
+
+#[cfg(test)]
 #[path = "menu_tests.rs"]
 mod menu_tests;
 

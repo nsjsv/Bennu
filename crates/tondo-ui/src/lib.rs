@@ -36,6 +36,7 @@ mod widgets {
     pub mod pointer;
     mod press;
     pub mod reorder;
+    pub mod reveal;
     pub mod ring;
     pub mod scroll;
     pub(crate) mod scroller;
@@ -43,6 +44,7 @@ mod widgets {
     pub mod select;
     pub mod slider;
     pub mod split;
+    pub mod split_button;
     pub mod text;
     pub mod text_block;
     pub mod text_input;
@@ -92,6 +94,7 @@ pub use widgets::picture::{image, svg, Fit, Picture};
 pub use tondo::{Image, Svg};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
+pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};
 /// 滚动区右边留给滚动条的那一条多宽（逻辑像素）：里面的东西要和外面的左右对称时扣掉它。
@@ -100,6 +103,7 @@ pub use widgets::segmented::{segmented, Segmented};
 pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
+pub use widgets::split_button::{split_button, SplitButton};
 pub use widgets::text::{rich_text, span, text, Span, Text};
 pub use widgets::text_block::{paragraph, TextBlock};
 pub use widgets::text_input::{text_area, text_input, TextInput};

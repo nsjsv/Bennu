@@ -255,6 +255,44 @@ fn widgets_reading_the_backdrop_get_their_whole_reach_repainted() {
     assert_eq!(harness.runtime.app().presses, 1);
 }
 
+/// 两块叠着的色块，`swapped` 换谁在上面，谁都不挪。
+struct Stacked {
+    swapped: bool,
+}
+
+impl App for Stacked {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let block = |tone: Tone, x: f32| -> Element<Self> {
+            Element::from(
+                container(space(80, 40))
+                    .background(tone)
+                    .padding(crate::Edges {
+                        left: x,
+                        ..crate::Edges::ZERO
+                    }),
+            )
+            .key(x as u32)
+        };
+        let (lower, upper) = (block(Tone::Accent, 0.0), block(Tone::Card, 40.0));
+        let blocks = match self.swapped {
+            false => vec![lower, upper],
+            true => vec![upper, lower],
+        };
+        crate::layers(blocks).padding(20).into()
+    }
+}
+
+#[test]
+fn siblings_swapping_which_is_on_top_get_repainted_where_they_overlap() {
+    // 排序时在路上的条目叠着、半路又换回来：谁也没挪，叠着的那块换了颜色，也得重画（harness 每帧核对）。
+    let mut harness = Harness::new(Stacked { swapped: false }, 200, 100);
+    harness.settle();
+    harness.change(|app| app.swapped = true);
+    harness.settle();
+    harness.change(|app| app.swapped = false);
+    harness.settle();
+}
+
 /// 状态栏显示画帧的统计；按任意键开、关一个转圈（一直在画的一阵）。
 #[derive(Default)]
 struct Meter {

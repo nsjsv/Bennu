@@ -249,6 +249,30 @@ impl<S: 'static> Tree<S> {
             return;
         }
         self.node_mut(id).lifted = lifted;
+        self.repaint_subtree(id);
+    }
+
+    /// 子控件从 `old` 换成 `new`：留下来的换了先后，叠着的地方换了谁在上面，不挪也得重画。在留下来的里排的
+    /// 位置变了的整个重画：换了上下的两个里至少有一个位置变了，叠着的那块在它里面。
+    pub(super) fn restack(&mut self, old: &[NodeId], new: &[NodeId]) {
+        if old == new {
+            return;
+        }
+        let kept = |ids: &[NodeId], others: &[NodeId]| -> Vec<NodeId> {
+            ids.iter()
+                .copied()
+                .filter(|id| others.contains(id))
+                .collect()
+        };
+        for (was, now) in kept(old, new).into_iter().zip(kept(new, old)) {
+            if was != now {
+                self.repaint_subtree(now);
+            }
+        }
+    }
+
+    /// 节点和子孙画的地方都重画：子孙可以画出节点外面。
+    fn repaint_subtree(&mut self, id: NodeId) {
         let mut pending = vec![id];
         while let Some(next) = pending.pop() {
             self.mark_dirty(next);

@@ -174,6 +174,7 @@ impl<S: 'static> Tree<S> {
         }
         if children != old {
             self.mark_layout(parent);
+            self.restack(&old, &children);
         }
         self.node_mut(parent).children = children;
     }
@@ -204,18 +205,19 @@ impl<S: 'static> Tree<S> {
                 Slot::New(_) => None,
             })
             .collect();
-        for id in old {
-            if !kept.contains(&id) {
-                self.remove_subtree(id);
+        for id in &old {
+            if !kept.contains(id) {
+                self.remove_subtree(*id);
             }
         }
-        let children = slots
+        let children: Vec<NodeId> = slots
             .into_iter()
             .map(|slot| match slot {
                 Slot::Keep(id) => id,
                 Slot::New(element) => self.create(element, Some(parent), app),
             })
             .collect();
+        self.restack(&old, &children);
         self.node_mut(parent).children = children;
     }
 }

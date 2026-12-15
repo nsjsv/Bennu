@@ -120,3 +120,66 @@ fn ideographs_never_lose_their_width() {
         );
     }
 }
+
+/// 回退的最后一步（界面字体、各文字的回退、常用回退都没有的字挨个字体找）只加载有缺的字的字体，找到的记下来；
+/// 哪款都没有的字也不把字体都加载一遍（vendor cosmic-text 的补丁：原来每款都整个加载、留着）。
+#[test]
+fn the_last_fallback_loads_only_faces_with_the_missing_char() {
+    use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
+
+    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
+    const ICONS: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/Iced-Icons.ttf");
+    let mut db = fontdb::Database::new();
+    // 一堆没有这个字的字体排在前面，有它的排在最后。
+    for _ in 0..20 {
+        db.load_font_data(LATIN.to_vec());
+    }
+    db.load_font_data(ICONS.to_vec());
+    db.set_sans_serif_family("Fira Sans");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut faces_of = |text: &str| {
+        let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+        buffer.set_text(&mut fonts, text, &Attrs::new(), Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut fonts, false);
+        let ids: Vec<_> = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_id))
+            .collect();
+        let names: Vec<String> = ids
+            .iter()
+            .filter_map(|id| fonts.db().face(*id))
+            .map(|face| face.families[0].0.clone())
+            .collect();
+        (names, fonts.loaded_font_count())
+    };
+    let (names, loaded) = faces_of("a\u{e800}b");
+    assert_eq!(names, ["Fira Sans", "Iced-Icons", "Fira Sans"]);
+    assert_eq!(loaded, 2, "只加载了界面字体和有这个字的那款");
+    let (_, loaded) = faces_of("\u{e801}\u{f8ff}");
+    assert_eq!(
+        loaded, 2,
+        "记下的直接用；哪款都没有的字也不把别的字体加载进来"
+    );
+}
+
+/// 界面字体没装、各回退也没有时，头一款照样随便挑一款没禁掉的（不能因为还不知道缺什么就一款都不给）。
+#[test]
+fn without_the_interface_font_the_first_installed_face_is_used() {
+    use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
+
+    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
+    let mut db = fontdb::Database::new();
+    db.load_font_data(LATIN.to_vec());
+    db.set_sans_serif_family("Not Installed Sans");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+    buffer.set_text(&mut fonts, "abc", &Attrs::new(), Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+    let glyphs = buffer
+        .layout_runs()
+        .map(|run| run.glyphs.len())
+        .sum::<usize>();
+    assert_eq!(glyphs, 3);
+}

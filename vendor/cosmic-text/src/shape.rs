@@ -332,6 +332,12 @@ fn shape_run(
 
     //TODO: improve performance!
     while !missing.is_empty() {
+        // Bennu 补丁：告诉回退还缺哪些字，最后一步挨个字体找时只加载有这些字的（见 `FontFallbackIter`）。
+        font_iter.set_missing(
+            missing
+                .iter()
+                .filter_map(|start| line.get(*start..).and_then(|rest| rest.chars().next())),
+        );
         let Some(font) = font_iter.next() else {
             break;
         };

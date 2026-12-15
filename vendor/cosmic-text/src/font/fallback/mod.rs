@@ -194,6 +194,11 @@ pub struct FontFallbackIter<'a> {
     other_i: usize,
     end: bool,
     ideal_weight: fontdb::Weight,
+    /// Bennu 补丁：上一款字体排完还缺的字（每个缺字形的字形簇的头一个字），排字的地方要下一款之前给
+    /// （`set_missing`）；最后一步挨个字体找时只找有这些字的。
+    missing: Vec<char>,
+    /// 最后一步已经交出去的字体：同一个词里不再交第二次。
+    tried: Vec<fontdb::ID>,
 }
 
 impl<'a> FontFallbackIter<'a> {
@@ -221,7 +226,15 @@ impl<'a> FontFallbackIter<'a> {
             other_i: 0,
             end: false,
             ideal_weight,
+            missing: Vec::new(),
+            tried: Vec::new(),
         }
+    }
+
+    /// Bennu 补丁：上一款字体排完还缺这些字。
+    pub fn set_missing(&mut self, missing: impl IntoIterator<Item = char>) {
+        self.missing.clear();
+        self.missing.extend(missing);
     }
 
     pub fn check_missing(&self, word: &str) {
@@ -453,21 +466,74 @@ impl<'a> FontFallbackIter<'a> {
             log::debug!("failed to find family '{common_family}'");
         }
 
-        //TODO: do we need to do this?
-        //TODO: do not evaluate fonts more than once!
+        // Bennu 补丁：前面几步都没有的字挨个字体找。上游把每款字体整个加载起来再试着排：800 款字体的机器上第一次
+        // 遇到一个数学字母要 9–60 毫秒，常驻内存多 11 MB（加载过的都留着），之后每个带它的词还要拿几百款字体排一遍。
+        // 这里先查字体的字符表（只读那一小块），有缺的字才加载；找到的记在字体系统里，下次直接用，哪款都没有的也
+        // 记下、不再找。
         let forbidden_families = fallbacks.forbidden_fallback();
-        while self.other_i < self.font_match_keys.len() {
-            let id = self.font_match_keys[self.other_i].id;
-            self.other_i += 1;
-            if forbidden_families
-                .iter()
-                .all(|family_name| !self.face_contains_family(id, family_name))
-            {
-                if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
-                    return Some(font);
+        // 头一款（还没排过，不知道缺什么：界面字体没装、各回退也没有）：照上游，随便哪款没禁掉的都行。
+        if self.missing.is_empty() {
+            while self.other_i < self.font_match_keys.len() {
+                let id = self.font_match_keys[self.other_i].id;
+                self.other_i += 1;
+                let forbidden = forbidden_families
+                    .iter()
+                    .any(|family_name| self.face_contains_family(id, family_name));
+                if !forbidden && !self.tried.contains(&id) {
+                    self.tried.push(id);
+                    if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                        return Some(font);
+                    }
                 }
             }
+            self.end = true;
+            return None;
         }
+        let missing = mem::take(&mut self.missing);
+        let mut wanted = Vec::new();
+        for c in &missing {
+            match self.font_system.rare_char_faces.get(c).copied() {
+                Some(Some(id)) if !self.tried.contains(&id) => {
+                    self.tried.push(id);
+                    if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                        self.missing = missing;
+                        return Some(font);
+                    }
+                }
+                Some(_) => {}
+                None => wanted.push(*c),
+            }
+        }
+        while !wanted.is_empty() && self.other_i < self.font_match_keys.len() {
+            let id = self.font_match_keys[self.other_i].id;
+            self.other_i += 1;
+            if self.tried.contains(&id)
+                || forbidden_families
+                    .iter()
+                    .any(|family_name| self.face_contains_family(id, family_name))
+            {
+                continue;
+            }
+            let covered = self.font_system.chars_in_face(id, &wanted);
+            if covered.is_empty() {
+                continue;
+            }
+            for c in &covered {
+                self.font_system.rare_char_faces.insert(*c, Some(id));
+            }
+            wanted.retain(|c| !covered.contains(c));
+            self.tried.push(id);
+            if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                self.missing = missing;
+                return Some(font);
+            }
+        }
+        if self.other_i >= self.font_match_keys.len() {
+            for c in wanted {
+                self.font_system.rare_char_faces.insert(c, None);
+            }
+        }
+        self.missing = missing;
 
         self.end = true;
         None
@@ -483,3 +549,4 @@ impl Iterator for FontFallbackIter<'_> {
         item
     }
 }
+

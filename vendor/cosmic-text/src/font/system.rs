@@ -106,6 +106,10 @@ pub struct FontSystem {
     /// Cache for font matches.
     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
+    /// Bennu 补丁：前面几步回退都没有、挨个字体找到的字在哪款字体里；哪款都没有的是 `None`（见
+    /// `FontFallbackIter` 的最后一步）。
+    pub(crate) rare_char_faces: HashMap<char, Option<fontdb::ID>>,
+
     /// Scratch buffer for shaping and laying out.
     pub(crate) shape_buffer: ShapeBuffer,
 
@@ -218,6 +222,7 @@ impl FontSystem {
             font_cache: HashMap::default(),
             font_matches_cache: HashMap::default(),
             font_codepoint_support_info_cache: HashMap::default(),
+            rare_char_faces: HashMap::default(),
             monospace_fallbacks_buffer: BTreeSet::default(),
             #[cfg(feature = "shape-run-cache")]
             shape_run_cache: crate::ShapeRunCache::default(),
@@ -273,6 +278,31 @@ impl FontSystem {
                 }
             })
             .clone()
+    }
+
+    /// Bennu 补丁：`chars` 里哪些在这款字体的字符表里。只读字符表那一小块，不加载字体（`get_font` 要建排字
+    /// 用的整套数据，一直留着）。
+    pub(crate) fn chars_in_face(&self, id: fontdb::ID, chars: &[char]) -> Vec<char> {
+        use skrifa::MetadataProvider as _;
+        self.db
+            .with_face_data(id, |font_data, face_index| {
+                let Ok(face) = skrifa::FontRef::from_index(font_data, face_index) else {
+                    return Vec::new();
+                };
+                let charmap = face.charmap();
+                chars
+                    .iter()
+                    .copied()
+                    .filter(|c| charmap.map(*c).is_some())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Bennu 补丁：加载过多少款字体（测试看回退没有把用不上的字体加载进来）。
+    #[doc(hidden)]
+    pub fn loaded_font_count(&self) -> usize {
+        self.font_cache.len()
     }
 
     pub fn is_monospace(&self, id: fontdb::ID) -> bool {

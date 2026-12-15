@@ -411,3 +411,37 @@ fn typing_and_the_input_method_edit_the_app_value() {
     harness.settle();
     assert_eq!(harness.runtime.app().name, "x/abc文");
 }
+
+/// 滑块悬停时整条被窗口的悬停底包着，圆钮自己不亮光晕（2026-12-14 用户：「拖动条没有鼠标悬浮高亮。是有的，
+/// 但是不是我要的」）；按住拖的时候光晕照样亮。
+#[test]
+fn the_slider_is_ringed_by_the_window_hover_and_its_halo_waits_for_a_press() {
+    let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let bar = harness
+        .runtime
+        .bounds_of::<crate::Slider<Prefs>>(MAIN_WINDOW)[0];
+    let middle = bar.y + bar.height / 2;
+    // 值在下限，圆钮在最左头：圆钮正上方、控件里面、光晕里面的一点。
+    let knob = (bar.x + 9, middle);
+    let halo = (knob.0, middle - 11);
+    let plain = harness.pixel(halo.0, halo.1);
+    harness.send(InputEvent::PointerMoved {
+        x: f64::from(knob.0),
+        y: f64::from(knob.1),
+    });
+    harness.settle();
+    assert_eq!(
+        harness.runtime.glow_rects(MAIN_WINDOW)[1],
+        Some(bar.inset(-7))
+    );
+    assert_eq!(harness.runtime.glow_ring(MAIN_WINDOW), Some(4.0));
+    assert_eq!(harness.pixel(halo.0, halo.1), plain, "悬停时圆钮不亮光晕");
+    harness.send(InputEvent::PointerPressed {
+        x: f64::from(knob.0),
+        y: f64::from(knob.1),
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    assert_ne!(harness.pixel(halo.0, halo.1), plain, "按住时亮");
+}

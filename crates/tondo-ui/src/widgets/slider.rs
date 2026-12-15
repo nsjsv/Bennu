@@ -9,6 +9,8 @@ use tondo::{Key, Painter, PointerButton, Rect, Spring, SpringParams};
 use super::jelly::{squeezed, JellySpan};
 use super::press::{quantize, Pressable};
 use super::thumb;
+use crate::glow::Spot;
+use crate::theme::Theme;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -169,8 +171,12 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 middle + half + grow,
             ]
         };
+        // 悬停时被窗口的悬停底包着，光晕只在按住拖的时候亮；浮层里没有窗口的悬停底，悬停也亮。
         let press = self.pressable.press_amount();
-        let halo = self.pressable.hover_amount().max(press);
+        let halo = match cx.glow_covers_hover() {
+            true => press,
+            false => self.pressable.hover_amount().max(press),
+        };
         if halo > 0.0 {
             let reach = cx.px(HALO_RADIUS).round();
             painter.fill_rounded_edges(
@@ -188,6 +194,12 @@ impl<S: 'static> Widget<S> for Slider<S> {
     /// 圆钮到两头时光晕超出左右边的量；上下超出的比这少（控件比圆钮高）。
     fn reach(&self) -> f32 {
         HALO_RADIUS - KNOB_RADIUS
+    }
+
+    /// 整条被窗口的悬停底包着：圆钮、轨道两头都是圆的，包着它的一圈也是胶囊。
+    fn hover_spot(&self, bounds: Rect, scale: f32, _theme: &Theme) -> Option<Spot> {
+        self.action.as_ref()?;
+        Some(Spot::wrapping(bounds, bounds.height as f32 / 2.0, scale))
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

@@ -1,6 +1,7 @@
 //! 选中和悬停的底色：都是会动的果冻块，垫在条目底下。
 //!
-//! - 悬停：整个列表只有一块淡色的，指针换了条目就滑过去；从外面进来在那一格淡入，出去原地淡出。
+//! - 悬停：整个列表只有一块淡色的，指针换了条目就滑过去；从外面进来在那一格淡入，出去原地淡出。内容在不动的
+//!   指针底下滚过去时直接到指针下面那一格。
 //! - 选中：看得见的每一段选中一块（列表里连着、同一组的几行是一段，网格里一格一段）。只选一个时
 //!   换选中整块滑过去；Shift 连选时那一段伸缩；Ctrl 点加上的从原来焦点那块分出来滑过去；去掉的
 //!   淡出。全选、拉框这种一下变一大片的就地淡入，不从别处飞过来。滚进来的、滚出去的不算变化。
@@ -524,19 +525,11 @@ impl<S: 'static> List<S> {
         self.glows.blocks = synced;
     }
 
-    /// 指针在第 `item` 个条目上（`None` 是不在条目上）：悬停那块滑过去；从外面进来的就在那里淡入。
+    /// 指针挪到第 `item` 个条目上（`None` 是不在条目上）：悬停那块滑过去；从外面进来的就在那里淡入。
     pub(super) fn hover_over(&mut self, item: Option<usize>) {
-        let item = item.filter(|item| *item < self.count && self.band.is_none());
-        if item == self.glows.hovered {
-            return;
-        }
-        self.glows.hovered = item;
-        let hover = &mut self.glows.hover;
-        let Some(item) = item else {
-            hover.shown.set_target(0.0);
+        let Some(((top, bottom), (left, right))) = self.rehover(item) else {
             return;
         };
-        let ((top, bottom), (left, right)) = self.glow_target(&(item..item + 1));
         let hover = &mut self.glows.hover;
         if hover.shown.value() < 0.05 {
             hover.rows.jump_to(top, bottom);
@@ -545,8 +538,34 @@ impl<S: 'static> List<S> {
             hover.rows.move_to(top, bottom);
             hover.columns.move_to(left, right);
         }
+    }
+
+    /// 内容在不动的指针底下滚过去，指针下面换成了第 `item` 个：悬停那块直接到那里。滑过去的话一路落在指针
+    /// 后面，被内容带走一大截再追回来（2026-12-14 用户：「滚动画面高亮会错位」）。
+    pub(super) fn hover_lands_on(&mut self, item: Option<usize>) {
+        if let Some(((top, bottom), (left, right))) = self.rehover(item) {
+            let hover = &mut self.glows.hover;
+            hover.rows.jump_to(top, bottom);
+            hover.columns.jump_to(left, right);
+        }
+    }
+
+    /// 悬停换到第 `item` 个条目上，不在条目上的淡出：换了一个的话给出悬停那块要去的地方（行、列）。
+    fn rehover(&mut self, item: Option<usize>) -> Option<((f64, f64), (f64, f64))> {
+        let item = item.filter(|item| *item < self.count && self.band.is_none());
+        if item == self.glows.hovered {
+            return None;
+        }
+        self.glows.hovered = item;
+        let Some(item) = item else {
+            self.glows.hover.shown.set_target(0.0);
+            return None;
+        };
+        let target = self.glow_target(&(item..item + 1));
+        let hover = &mut self.glows.hover;
         hover.items = item..item + 1;
         hover.shown.set_target(1.0);
+        Some(target)
     }
 
     /// 内容里 `(x, y)`（物理像素）那一格是第几个条目：整格都算（悬停用；点中只算排了东西的那块）。

@@ -612,7 +612,7 @@ impl<S: 'static> Widget<S> for List<S> {
             let under = (y >= f64::from(pinned))
                 .then(|| self.item_under((x - origin.0, y - origin.1)))
                 .flatten();
-            self.hover_over(under);
+            self.hover_lands_on(under);
         }
         self.place_glows(cx, children[0], origin);
         if !self.glows.is_settled() {

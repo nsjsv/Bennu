@@ -295,6 +295,7 @@ impl<A: App> Pane<A> {
                 let path = self.hit(x, y);
                 if path != self.hovered {
                     self.update_hover(common, path, now);
+                    self.glow.content_moved();
                 }
             }
         }

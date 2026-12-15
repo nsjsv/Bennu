@@ -91,6 +91,12 @@ impl JellySpan {
         self.end.jump_to(end);
     }
 
+    /// 跟着的东西两头各挪了 `start`、`end`（滚了、变了大小）：两头连同目标一起挪，路上的接着走。
+    pub(crate) fn shift(&mut self, start: f64, end: f64) {
+        self.start.shift(start);
+        self.end.shift(end);
+    }
+
     /// 走到 `start..end`：往前走（往大的那边）时 `end` 领头，往回走时 `start` 领头。
     pub(crate) fn move_to(&mut self, start: f64, end: f64) {
         let distance = (start - self.start.value())

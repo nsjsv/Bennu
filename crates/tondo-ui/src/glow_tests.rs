@@ -5,6 +5,7 @@
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect};
 
 use super::harness::Harness;
+use crate::widgets::list::cell::Cell;
 use crate::widgets::list::glow::Glow;
 use crate::{list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
 
@@ -298,4 +299,34 @@ fn jumping_far_slides_the_last_screen_and_the_highlight_follows_from_the_edge() 
         HEIGHT as i32 - ROW as i32,
         "停在最后一行（贴着底边）"
     );
+}
+
+/// 指针不动、滚轮滚过好几行：每一帧悬停那块都在指针下面那一行上，不被内容带走一大截再追回来（2026-12-14 用户：
+/// 「鼠标放在一个地方，控件被框选后，滚动画面高亮会错位」）。
+#[test]
+fn the_hover_stays_under_a_still_pointer_while_the_list_scrolls() {
+    let mut harness = rows();
+    let y = middle(4);
+    harness.send(InputEvent::PointerMoved { x: 100.0, y });
+    harness.settle();
+    harness.wheel(100.0, y, 3.0);
+    let mut tops = Vec::new();
+    while harness.wants_frame() && tops.len() < 240 {
+        harness.frame();
+        let cell = harness
+            .runtime
+            .bounds_of::<Cell<Rows>>(MAIN_WINDOW)
+            .into_iter()
+            .find(|cell| cell.contains(100.0, y))
+            .expect("指针下面有一行");
+        let block = hover(&harness);
+        assert_eq!(
+            (block.y, block.bottom()),
+            (cell.y, cell.bottom()),
+            "第 {} 帧",
+            tops.len()
+        );
+        tops.push(cell.y);
+    }
+    assert!(tops.len() > 5, "滚了好几帧");
 }

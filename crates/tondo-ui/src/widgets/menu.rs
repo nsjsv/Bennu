@@ -448,6 +448,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     .filter(|index| self.items[*index].enabled());
                 if self.active != under {
                     self.active = under;
+                    self.glow.content_moved();
                     cx.animate();
                 }
             }

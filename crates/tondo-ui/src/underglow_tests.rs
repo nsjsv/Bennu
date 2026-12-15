@@ -3,7 +3,7 @@
 //! 控件被它包着。每一帧照样核对按区域画的和整窗重画的一样（见 [`super::harness`]），悬停底走过、滚动区挪
 //! 像素时都不留残影。
 
-use tondo::Rect;
+use tondo::{Axis, InputEvent, Rect, ScrollDelta};
 
 use super::harness::Harness;
 use crate::{
@@ -84,14 +84,32 @@ fn side_item(index: usize) -> Rect {
 }
 
 /// 右边那一列里指针 `(x, y)` 下面那一行垫悬停底的样子：整行上下各缩进一像素。
-fn row_spot(harness: &Harness<Desk>, (x, y): (f64, f64)) -> Rect {
+fn row_spot(harness: &Harness<Desk>, pointer: (f64, f64)) -> Rect {
+    row_under(harness, pointer).expect("指针下面有一行")
+}
+
+/// 同上，指针在行之间的缝上是 `None`。
+fn row_under(harness: &Harness<Desk>, (x, y): (f64, f64)) -> Option<Rect> {
     let row = harness
         .runtime
         .bounds_of::<Item<Desk>>(MAIN_WINDOW)
         .into_iter()
-        .find(|row| row.contains(x, y))
-        .expect("指针下面有一行");
+        .find(|row| row.contains(x, y))?;
+    Some(spot_of(row))
+}
+
+fn spot_of(row: Rect) -> Rect {
     Rect::new(row.x, row.y + 1, row.width, row.height - 2)
+}
+
+/// 触控板在 `pointer` 那里往下拖 `pixels`：页面跟手一下挪这么多，不滑。
+fn drag_page(harness: &mut Harness<Desk>, pointer: (f64, f64), pixels: f64) {
+    harness.send(InputEvent::Scroll {
+        x: pointer.0,
+        y: pointer.1,
+        axis: Axis::Vertical,
+        delta: ScrollDelta::Pixels(pixels),
+    });
 }
 
 fn center(rect: Rect) -> (f64, f64) {
@@ -229,16 +247,83 @@ fn neighbouring_rows_hand_it_over_by_sliding() {
     );
 }
 
+/// 指针不动、滚轮滚过好几行：每一帧都垫在指针下面那一行上，换了一行直接到，不在后面追着滑、垫在两行中间
+/// （2026-12-14 用户：「鼠标放在一个地方，控件被框选后，滚动画面高亮会错位」）。
 #[test]
 fn it_stays_on_the_row_under_the_pointer_while_the_page_scrolls() {
     let mut harness = desk(true);
-    let pointer = (420.0, 150.0);
+    let pointer = (420.0, 200.0);
     harness.point_at(None, pointer.0, pointer.1);
     frames_until_still(&mut harness);
     assert_eq!(roam(&harness), Some(row_spot(&harness, pointer)));
-    harness.wheel(pointer.0, pointer.1, 1.0);
+    harness.wheel(pointer.0, pointer.1, 3.0);
+    let mut rows = Vec::new();
+    while harness.wants_frame() && rows.len() < 240 {
+        harness.frame();
+        let Some(row) = row_under(&harness, pointer) else {
+            continue;
+        };
+        assert_eq!(roam(&harness), Some(row), "第 {} 帧", rows.len());
+        if rows.last() != Some(&row.y) {
+            rows.push(row.y);
+        }
+    }
+    assert!(rows.len() > 3, "滚过了好几行：{rows:?}");
+}
+
+/// 从一行滑到下一行的路上页面滚了：连路上的一起挪，相对那一行和不滚时走得一样，不追着它。
+#[test]
+fn a_scroll_mid_slide_carries_the_slide_along() {
+    let slide = |scrolled: bool| {
+        let mut harness = desk(true);
+        let rows = harness.runtime.bounds_of::<Item<Desk>>(MAIN_WINDOW);
+        let (from, to) = (rows[3], rows[4]);
+        harness.point_at(None, 420.0, center(from).1);
+        frames_until_still(&mut harness);
+        // 指在下一行靠上的地方：页面往上挪 12 像素以后还在这一行上。
+        let pointer = (420.0, f64::from(to.y + 8));
+        harness.point_at(None, pointer.0, pointer.1);
+        harness.frames(3);
+        if scrolled {
+            drag_page(&mut harness, pointer, 12.0);
+        }
+        let mut seen = Vec::new();
+        while harness.wants_frame() && seen.len() < 240 {
+            harness.frame();
+            let row = harness.runtime.bounds_of::<Item<Desk>>(MAIN_WINDOW)[4];
+            let roam = roam(&harness).expect("在外面");
+            seen.push((roam.y - row.y, roam.bottom() - row.y));
+        }
+        let row = harness.runtime.bounds_of::<Item<Desk>>(MAIN_WINDOW)[4];
+        assert_eq!(roam(&harness), Some(spot_of(row)));
+        seen
+    };
+    let (still, scrolled) = (slide(false), slide(true));
+    assert!(
+        still
+            .iter()
+            .zip(&scrolled)
+            .all(|(a, b)| (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1),
+        "不滚：{still:?}\n滚了：{scrolled:?}"
+    );
+}
+
+/// 垫着的那一行一帧挪了一大截（触控板一下拖了 30 像素）：那一帧就整块在新的位置上。只画在它四周那一圈里
+/// 按这一帧它在哪算，不落后一帧把挪过去的那块裁掉。
+#[test]
+fn a_big_jump_of_the_page_carries_it_whole_in_the_same_frame() {
+    let mut harness = desk(true);
+    let row = harness.runtime.bounds_of::<Item<Desk>>(MAIN_WINDOW)[4];
+    let pointer = (420.0, f64::from(row.y + 4));
+    harness.point_at(None, pointer.0, pointer.1);
     frames_until_still(&mut harness);
-    assert_eq!(roam(&harness), Some(row_spot(&harness, pointer)));
+    let before = roam(&harness).expect("垫着那一行");
+    drag_page(&mut harness, pointer, 30.0);
+    harness.frame();
+    let after = roam(&harness).expect("还垫着那一行");
+    assert_eq!(after, before.translate(0, -30));
+    let clip = harness.runtime.glow_clip(MAIN_WINDOW).expect("在外面");
+    assert!(clip.contains_rect(after), "{after:?} 被裁在 {clip:?} 外面");
 }
 
 #[test]

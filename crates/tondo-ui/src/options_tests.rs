@@ -111,6 +111,41 @@ fn the_wheel_scrolls_the_menu_and_never_the_page_behind() {
     assert_eq!(page_top(&harness), before);
 }
 
+/// 指针停在菜单里不动、滚轮滚过好几行：每一帧高光都在指针下面那一行上，不追着滑（2026-12-14 用户：「滚动画面
+/// 高亮会错位」）。
+#[test]
+fn the_menu_highlight_stays_under_a_still_pointer_while_it_scrolls() {
+    let mut harness = form();
+    let menu = open(&mut harness, 0);
+    let middle = f64::from(menu.body.height) / 2.0;
+    let (x, y) = (
+        f64::from(menu.body.x) + 40.0,
+        f64::from(menu.body.y) + middle,
+    );
+    harness.point_at(Some(menu.id), x, y);
+    harness.settle();
+    let still = harness
+        .runtime
+        .menu_glow_rect(MAIN_WINDOW)
+        .expect("指着一行");
+    assert!(still.contains(40.0, middle), "{still:?}");
+    harness.wheel(x, y, 2.0);
+    let mut frames = 0;
+    while harness.wants_frame() && frames < 240 {
+        harness.frame();
+        frames += 1;
+        let lit = harness
+            .runtime
+            .menu_glow_rect(MAIN_WINDOW)
+            .expect("指着一行");
+        assert!(
+            lit.contains(40.0, middle) && lit.height == still.height,
+            "第 {frames} 帧：{lit:?}"
+        );
+    }
+    assert!(frames > 5, "滚了好几帧");
+}
+
 #[test]
 fn choosing_with_keys_past_the_last_shown_option_scrolls_it_into_view() {
     let mut harness = form();

@@ -111,6 +111,12 @@ impl Spring {
         self.velocity += velocity;
     }
 
+    /// 值和目标一起挪 `distance`，速度不变：跟着的东西整个挪了（滚动），动到一半的接着动，不重新起步。
+    pub fn shift(&mut self, distance: f64) {
+        self.value += distance;
+        self.target += distance;
+    }
+
     /// 直接落到某个值，不要动画（触控板拖着走、窗口尺寸变了）。
     pub fn jump_to(&mut self, value: f64) {
         self.value = value;

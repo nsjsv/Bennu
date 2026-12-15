@@ -7,6 +7,10 @@
 //!   远的先伸出一截再整块滑过去，路上一直是一整块、边走边变成那个控件的大小（缩成一小滴飞的话它太淡，
 //!   用户说「高亮每次移动的时候中间都会空一下」）；指针走了停一小会儿（划过行之间的缝不算走）再滑回去合上。
 //!
+//! 两块都贴着它们垫着的控件：控件跟着内容滚了，连同路上的动画一起挪，不在后面追。指针不动、内容滚过去换了
+//! 指针下面的控件时，直接到新的那个上面，不滑（2026-12-14 用户：「鼠标放在一个地方，控件被框选后，滚动画面
+//! 高亮会错位」）。
+//!
 //! 控件自己不画悬停底，只说悬停时底垫成什么样（[`crate::Widget::hover_spot`]）：没底色的（整行、图标按钮、
 //! 文字按钮）垫满自己，自己有底色的（下拉框、开关、输入框、按钮）被它包着、四周大出一圈，勾选框是围着框的圆。
 //! 侧栏的项说自己是侧栏那一块停的地方（[`crate::Widget::glow_parking`]）。没有侧栏的窗口里只有跑出去的那一块，
@@ -227,8 +231,9 @@ struct Park<K> {
     x: JellySpan,
     y: JellySpan,
     radius: f64,
-    /// 停在（正滑向）哪一项。
+    /// 停在（正滑向）哪一项，那一项在哪（物理像素）。
     at: K,
+    rect: Rect,
     clip: Rect,
 }
 
@@ -259,13 +264,15 @@ pub(crate) struct Glow<K> {
     stage: Stage,
     /// 垫在哪个控件底下（或正往它去）；`None` 是在回去的路上或已经合上了。
     target: Option<K>,
-    goal: Option<Spot>,
+    /// 正去的那个控件（回去的路上是侧栏那一块停的那一项）和它上一帧的样子：同一个挪了，连路上的一起挪。
+    goal: Option<(K, Spot)>,
     /// 整块已经缩进了目标四周那一圈里（到了）：这以后只画在目标露出来的那块里。换目标时清掉。
     fitted: bool,
+    /// 这一帧指针下面换了一个，是内容在不动的指针底下挪过来的（滚动、展开），不是指针挪过去的。
+    carried: bool,
     /// 指针离开以后还要等多久才回去（秒）。
     lingering: Option<f64>,
-    /// 只画在这里面：到了以后是目标露出来的那块（滚到卡片标题底下的半行不画到标题上），路上是整个窗口。
-    clip: Rect,
+    /// 到了以后只画在目标露出来的那块里（滚到卡片标题底下的半行不画到标题上），路上画在整个窗口里。
     goal_clip: Rect,
     window: Rect,
     /// 一个单位是多少物理像素。
@@ -289,8 +296,8 @@ impl<K: Copy + PartialEq> Glow<K> {
             target: None,
             goal: None,
             fitted: false,
+            carried: false,
             lingering: None,
-            clip: Rect::default(),
             goal_clip: Rect::default(),
             window: Rect::default(),
             unit: f64::from(UNIT),
@@ -320,19 +327,29 @@ impl<K: Copy + PartialEq> Glow<K> {
                 self.fill.jump_to(1.0);
             }
         }
+        // 正去的地方挪了：垫着的控件跟着内容滚了（指针走了、等着回去时也跟着），回去的路上侧栏那一块换了一项。
+        let going = match self.target {
+            Some(id) => place(id).map(|(spot, clip)| {
+                self.goal_clip = clip;
+                (id, spot)
+            }),
+            None if self.stage != Stage::Home => self.home(),
+            None => None,
+        };
+        if let Some((id, spot)) = going {
+            self.follow(id, spot);
+        }
         let elsewhere = hovered
             .filter(|(_, parking)| *parking == Parking::Elsewhere)
             .and_then(|(id, _)| place(id).map(|(spot, clip)| (id, spot, clip)));
         match elsewhere {
             Some((id, spot, clip)) => {
                 self.lingering = None;
-                self.goal_clip = clip;
-                if self.target == Some(id) {
-                    self.follow(spot);
-                } else {
+                if self.target != Some(id) {
                     self.target = Some(id);
+                    self.goal_clip = clip;
                     self.fitted = false;
-                    self.head_to(spot);
+                    self.head_to(id, spot);
                 }
             }
             // 指针回到侧栏的项上：马上回去，不等。
@@ -340,14 +357,15 @@ impl<K: Copy + PartialEq> Glow<K> {
             None if self.target.is_some() && self.lingering.is_none() => {
                 self.lingering = Some(LINGER);
             }
-            // 回去的路上侧栏那一块又挪了（指针在侧栏里换了一项）：朝它现在要去的地方。
-            None if self.target.is_none() && self.stage != Stage::Home => {
-                if let Some(home) = self.home() {
-                    self.follow(home);
-                }
-            }
             None => {}
         }
+        self.carried = false;
+        self.note_fitted();
+    }
+
+    /// 内容在不动的指针底下挪了、指针下面换了一个（滚动、展开）：下一次 [`Self::aim`] 直接到它那里，不滑过去。
+    pub(crate) fn content_moved(&mut self) {
+        self.carried = true;
     }
 
     /// 指针挪了一下：正等着回去的话从头等。
@@ -393,6 +411,7 @@ impl<K: Copy + PartialEq> Glow<K> {
                 y: JellySpan::new(y.0, y.1),
                 radius,
                 at,
+                rect: spot.rect,
                 clip,
             };
             park.x.set_own_length(x.1 - x.0);
@@ -402,11 +421,14 @@ impl<K: Copy + PartialEq> Glow<K> {
         };
         park.clip = clip;
         park.radius = radius;
-        if (park.x.target(), park.y.target()) == (x, y) {
-            return;
-        }
-        if park.at == at && park.x.is_settled() && park.y.is_settled() {
-            // 同一项挪了（侧栏滚了）：一起走，不晃。
+        let was = std::mem::replace(&mut park.rect, spot.rect);
+        if park.at == at {
+            // 同一项挪了（侧栏滚了）：连路上的一起挪，不追着它滑。
+            let (was_x, was_y) = units(was, unit);
+            park.x.shift(x.0 - was_x.0, x.1 - was_x.1);
+            park.y.shift(y.0 - was_y.0, y.1 - was_y.1);
+        } else if self.carried {
+            // 侧栏在不动的指针底下滚过去、指针下面换了一项：直接到。
             park.x.jump_to(x.0, x.1);
             park.y.jump_to(y.0, y.1);
         } else {
@@ -416,63 +438,68 @@ impl<K: Copy + PartialEq> Glow<K> {
         park.at = at;
     }
 
-    /// 侧栏那一块要停的地方：跑出去的那一块回去时朝这里。
-    fn home(&self) -> Option<Spot> {
+    /// 侧栏那一块停的那一项和它的样子：跑出去的那一块回去时朝这里。
+    fn home(&self) -> Option<(K, Spot)> {
         let park = self.park.as_ref()?;
-        let (x, y) = (park.x.target(), park.y.target());
-        let px = |value: f64| (value * self.unit).round() as i32;
-        Some(Spot {
-            rect: Rect::from_edges(px(x.0), px(y.0), px(x.1), px(y.1)),
+        let spot = Spot {
+            rect: park.rect,
             radius: (park.radius * self.unit) as f32,
             ring: None,
-        })
+        };
+        Some((park.at, spot))
     }
 
-    /// 同一个控件挪了地方（滚动、重排）：到了的跟着一起走，不晃；还在路上的朝它的新位置去。
-    /// 同一个控件换了圆角、包着它的那一圈（换了主题的圆角档）：照新样子变过去。
-    fn follow(&mut self, spot: Spot) {
-        let moved = self.goal.is_none_or(|goal| goal.rect != spot.rect);
-        let changed = self.goal != Some(spot);
-        self.goal = Some(spot);
-        if !changed || self.stage != Stage::Settle {
+    /// 正去的那个控件这一帧在 `spot`。同一个挪了、变了大小（滚动、重排）：连路上的一起挪，不追着它滑（追的话
+    /// 滚的时候一路落在它后面）；换了圆角、包着它的那一圈（换了主题的圆角档）的照新样子变过去。换了一个的
+    /// 滑过去。
+    fn follow(&mut self, id: K, spot: Spot) {
+        let before = self.goal.replace((id, spot));
+        if self.stage != Stage::Settle {
             return;
         }
-        if moved && self.x.is_settled() && self.y.is_settled() {
-            let (x, y) = units(spot.rect, self.unit);
-            self.x.jump_to(x.0, x.1);
-            self.y.jump_to(y.0, y.1);
+        let Some((_, old)) = before.filter(|(was, _)| *was == id) else {
+            return self.settle(spot);
+        };
+        let ((old_x, old_y), (x, y)) = (units(old.rect, self.unit), units(spot.rect, self.unit));
+        self.x.shift(x.0 - old_x.0, x.1 - old_x.1);
+        self.y.shift(y.0 - old_y.0, y.1 - old_y.1);
+        if (old.radius, old.ring) != (spot.radius, spot.ring) {
+            self.settle(spot);
         }
-        self.settle(spot);
     }
 
     /// 换了要去的地方：滑过去；从侧栏那一块出门去远处时先伸出一截。
-    fn head_to(&mut self, spot: Spot) {
-        self.goal = Some(spot);
+    fn head_to(&mut self, id: K, spot: Spot) {
+        self.goal = Some((id, spot));
         // 从侧栏那一块分出来的一出门就是整块的浓淡；没有侧栏的才淡入。
         match self.park {
             Some(_) => self.shown.jump_to(1.0),
             None => self.shown.set_target(1.0),
         }
-        if self.park.is_none() && self.stage == Stage::Home {
-            // 没有侧栏：在那里淡入。
-            let (x, y) = units(spot.rect, self.unit);
-            self.x.jump_to(x.0, x.1);
-            self.y.jump_to(y.0, y.1);
-            self.radius.jump_to(f64::from(spot.radius) / self.unit);
-            self.fill.jump_to(f64::from(u8::from(spot.ring.is_none())));
-            if let Some(ring) = spot.ring {
-                self.ring_width = f64::from(ring) / self.unit;
-            }
-            self.stage = Stage::Settle;
-            return;
-        }
         let here = (self.x.edges(), self.y.edges());
         let there = units(spot.rect, self.unit);
-        if self.stage == Stage::Home && !near(here, there) {
-            self.pull_toward(there);
-        } else {
-            self.settle(spot);
+        match self.stage {
+            // 没有侧栏：在那里淡入。
+            Stage::Home if self.park.is_none() => self.land(spot),
+            Stage::Home if !near(here, there) => self.pull_toward(there),
+            // 已经在外面，内容在不动的指针底下滚过去、指针下面换了一个：直接到。滑过去的话一路落在指针后面，
+            // 垫在两个控件中间（2026-12-14 用户选的）。
+            Stage::Pull | Stage::Settle if self.carried => self.land(spot),
+            _ => self.settle(spot),
         }
+    }
+
+    /// 直接落在 `spot` 上，不走过去。
+    fn land(&mut self, spot: Spot) {
+        let (x, y) = units(spot.rect, self.unit);
+        self.x.jump_to(x.0, x.1);
+        self.y.jump_to(y.0, y.1);
+        self.radius.jump_to(f64::from(spot.radius) / self.unit);
+        self.fill.jump_to(f64::from(u8::from(spot.ring.is_none())));
+        if let Some(ring) = spot.ring {
+            self.ring_width = f64::from(ring) / self.unit;
+        }
+        self.stage = Stage::Settle;
     }
 
     /// 回去合上：滑回侧栏那一块；没有侧栏的原地淡出。
@@ -480,13 +507,11 @@ impl<K: Copy + PartialEq> Glow<K> {
         self.target = None;
         self.fitted = false;
         self.lingering = None;
-        let Some(home) = self.home() else {
-            self.goal = None;
-            self.shown.set_target(0.0);
-            return;
-        };
-        self.goal = Some(home);
-        self.settle(home);
+        self.goal = self.home();
+        match self.goal {
+            Some((_, home)) => self.settle(home),
+            None => self.shown.set_target(0.0),
+        }
     }
 
     fn settle(&mut self, spot: Spot) {
@@ -560,7 +585,7 @@ impl<K: Copy + PartialEq> Glow<K> {
         };
         match self.stage {
             Stage::Pull if reached(self, CLOSE_ENOUGH) => {
-                if let Some(goal) = self.goal {
+                if let Some((_, goal)) = self.goal {
                     self.settle(goal);
                 }
             }
@@ -569,29 +594,40 @@ impl<K: Copy + PartialEq> Glow<K> {
             }
             _ => {}
         }
-        // 整块缩进了目标四周一点点里以后才只画在目标露出来的那块、四周那一圈里：路上就裁的话，滑过来的那一段
-        // 一下没了；还比目标大一圈的时候裁，到的那一帧大半块一下没了（2026-12-14 用户：「前一秒还是完整的，后一帧
-        // 就被遮住了好多」）。到了以后冲过头的那一点不伸到滚动条、窗口边上。
-        let margin = (OVERSHOOT_ROOM * self.unit).round() as i32;
-        self.clip = match (self.stage, self.goal) {
-            (Stage::Settle, Some(goal)) if self.target.is_some() => {
-                let room = goal.rect.inset(-margin);
-                let px = |value: f64| (value * self.unit).round() as i32;
-                let (x, y) = (self.x.edges(), self.y.edges());
-                let drawn = Rect::from_edges(
-                    px(x.0.min(x.1)),
-                    px(y.0.min(y.1)),
-                    px(x.0.max(x.1)),
-                    px(y.0.max(y.1)),
-                );
-                self.fitted |= room.contains_rect(drawn);
-                match self.fitted {
-                    true => self.goal_clip.intersect(room),
-                    false => self.window,
-                }
-            }
-            _ => self.window,
+        self.note_fitted();
+    }
+
+    /// 整块缩进了目标四周一点点里以后才只画在目标露出来的那块、四周那一圈里：路上就裁的话，滑过来的那一段
+    /// 一下没了；还比目标大一圈的时候裁，到的那一帧大半块一下没了（2026-12-14 用户：「前一秒还是完整的，后一帧
+    /// 就被遮住了好多」）。走了一步、目标挪了以后都要看。
+    fn note_fitted(&mut self) {
+        let Some(room) = self.room() else {
+            return;
         };
+        let px = |value: f64| (value * self.unit).round() as i32;
+        let (x, y) = (self.x.edges(), self.y.edges());
+        let drawn = Rect::from_edges(
+            px(x.0.min(x.1)),
+            px(y.0.min(y.1)),
+            px(x.0.max(x.1)),
+            px(y.0.max(y.1)),
+        );
+        self.fitted |= room.contains_rect(drawn);
+    }
+
+    /// 垫着一个控件时到了以后能画到哪：它四周留出冲过头的那一点，不伸到滚动条、窗口边上。
+    fn room(&self) -> Option<Rect> {
+        let (_, goal) = self.goal?;
+        let margin = (OVERSHOOT_ROOM * self.unit).round() as i32;
+        (self.stage == Stage::Settle && self.target.is_some()).then(|| goal.rect.inset(-margin))
+    }
+
+    /// 只画在这里面：到了以后是目标露出来的那块，路上是整个窗口。按目标这一帧在哪算，滚动时不落后一帧。
+    fn clip(&self) -> Rect {
+        match self.room() {
+            Some(room) if self.fitted => self.goal_clip.intersect(room),
+            _ => self.window,
+        }
     }
 
     fn roam_is_still(&self) -> bool {
@@ -640,7 +676,7 @@ impl<K: Copy + PartialEq> Glow<K> {
                 self.radius.value(),
                 self.ring(),
                 unit,
-                self.clip,
+                self.clip(),
             )
         });
         (park.is_some() || roam.is_some()).then(|| Look {

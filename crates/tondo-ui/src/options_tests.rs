@@ -188,3 +188,98 @@ fn the_menu_highlight_splits_off_the_ringed_dropdown() {
     assert!(!lit(&harness, 3.0) && !lit(&harness, 0.0));
     assert_eq!(harness.runtime.glow_rects(MAIN_WINDOW)[1], Some(ring));
 }
+
+/// 选项多时直接打字跳到以它开头的那一项，回车选它；跳到看不见的地方滚过去。
+#[test]
+fn typing_jumps_to_the_option_that_starts_with_it() {
+    let mut harness = form();
+    open(&mut harness, 0);
+    let typed = |harness: &mut Harness<Form>, text: &str| {
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Other,
+            text: Some(text.into()),
+            modifiers: Modifiers::default(),
+        }));
+        harness.settle();
+    };
+    // 「选项 1」开头的从高亮的「选项 45」往后找，下一个是「选项 1」（转回头）；接着打「2」是「选项 12」。
+    for text in ["选", "项", " ", "1", "2"] {
+        typed(&mut harness, text);
+    }
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Enter,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
+    assert_eq!(harness.runtime.app().long, 12);
+}
+
+/// 点在下拉框右边开菜单：高光从按下的地方（右边）出来往下飞，不是从整个框那里一起下来（2026-12-14 用户：「我希望
+/// 可以从鼠标点击的位置飞出，我看目前是固定位置飞出」）。
+#[test]
+fn the_menu_highlight_comes_out_where_the_dropdown_was_clicked() {
+    let mut harness = form();
+    let field = harness.runtime.bounds_of::<Select<Form>>(MAIN_WINDOW)[0];
+    let (x, y) = (
+        f64::from(field.right() - 16),
+        f64::from(field.y + field.height / 2),
+    );
+    harness.point_at(None, x, y);
+    harness.settle();
+    harness.click(x, y);
+    // 菜单摆好以后高光头一回出现的那一帧：在按下的那一边（菜单的右边），不在整个框的正中。
+    let mut first = None;
+    for _ in 0..60 {
+        harness.frame();
+        let popups = harness.runtime.popups(MAIN_WINDOW);
+        let (Some(menu), Some(glow)) =
+            (popups.first(), harness.runtime.menu_glow_rect(MAIN_WINDOW))
+        else {
+            continue;
+        };
+        first = Some((menu.anchor, glow));
+        break;
+    }
+    // 高光按菜单本身的左上角算，菜单的左边贴着框的左边。
+    let (anchor, glow) = first.expect("菜单里有高光");
+    let clicked = x as i32 - anchor.x;
+    let middle = field.x + field.width / 2 - anchor.x;
+    let center = glow.x + glow.width / 2;
+    assert!(
+        (center - clicked).abs() < (center - middle).abs(),
+        "从按下的地方 {clicked} 出来，不是框的正中 {middle}：{glow:?}"
+    );
+    assert!(
+        glow.y < 0,
+        "从上面的框那里出来，不是凭空出现在菜单里：{glow:?}"
+    );
+}
+
+/// 菜单里也一样：指针在不能点的地方（左边的空白）上挪着时高亮停在原来那一项上等，停下才回到下拉框那里。
+#[test]
+fn the_menu_highlight_waits_while_the_pointer_crosses_blank_space() {
+    let mut harness = form();
+    let menu = open(&mut harness, 0);
+    let y = f64::from(menu.body.y) + f64::from(menu.body.height) / 2.0;
+    harness.point_at(Some(menu.id), f64::from(menu.body.x) + 40.0, y);
+    harness.settle();
+    let lit = harness.runtime.menu_glow_rect(MAIN_WINDOW);
+    assert!(lit.is_some(), "高亮在指着的那一项上");
+    for step in 0..12 {
+        let x = f64::from(menu.body.x) + 2.0;
+        harness.point_at(Some(menu.id), x, y + f64::from(step % 6) * 10.0);
+        harness.frames(3);
+        assert_eq!(
+            harness.runtime.menu_glow_rect(MAIN_WINDOW),
+            lit,
+            "挪着的时候停在那一项上等"
+        );
+    }
+    harness.settle();
+    assert_ne!(
+        harness.runtime.menu_glow_rect(MAIN_WINDOW),
+        lit,
+        "停下以后回去"
+    );
+}

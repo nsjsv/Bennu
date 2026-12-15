@@ -6,10 +6,9 @@ use std::path::Path;
 
 use bennu_theme::icons::IconSymbol;
 use file_search::{IndexPhase, SearchServicePhase};
-use tondo::FontWeight;
 use tondo_ui::{
-    button, column, container, icon, paragraph, progress_ring, row, text, Align, Edges, Element,
-    Tone,
+    button, column, container, icon, paragraph, progress_ring, row, text, Align, Corner, Edges,
+    Element, TextSize, Tone,
 };
 
 use super::app::SettingsApp;
@@ -22,11 +21,10 @@ use crate::model::{
 };
 use crate::search_result_text::home_relative_text;
 
-/// 圆环的直径、线宽，里面图标、已索引数的字号（逻辑像素）。
+/// 圆环的直径、线宽，里面图标的大小（逻辑像素）。
 const RING_SIZE: f32 = 36.0;
 const RING_STROKE: f32 = 3.0;
 const RING_ICON_SIZE: f32 = 18.0;
-const COUNT_SIZE: f32 = 24.0;
 /// 正在索引的目录只占一行：太长从中间省略，这一块的高度不随目录变。按字数算，中文字宽一倍，
 /// 所以取设置页最窄时也放得下的长度。
 const DIRECTORY_MAX_CHARS: usize = 48;
@@ -104,9 +102,7 @@ impl StatusCard {
             Some(indexed_files) => {
                 words.push(
                     row![
-                        text(format_count(indexed_files))
-                            .size(COUNT_SIZE)
-                            .weight(FontWeight::Medium),
+                        text(format_count(indexed_files)).size(TextSize::Display),
                         text(tr!("files indexed")).tone(Tone::Muted),
                     ]
                     .gap(8.0)
@@ -119,7 +115,7 @@ impl StatusCard {
                 };
                 words.push(
                     paragraph(summary)
-                        .size(12.5)
+                        .size(TextSize::Caption)
                         .tone(tone)
                         .width(tondo_ui::fill())
                         .into(),
@@ -130,7 +126,7 @@ impl StatusCard {
         if let (StatusIndicator::Attention, Some(recommendation)) = (indicator, &line.detail) {
             words.push(
                 paragraph(recommendation.clone())
-                    .size(12.5)
+                    .size(TextSize::Caption)
                     .tone(Tone::Muted)
                     .width(tondo_ui::fill())
                     .into(),
@@ -151,7 +147,9 @@ impl StatusCard {
                     icon(app.symbol(IconSymbol::FolderOpen))
                         .size(14.0)
                         .tone(Tone::Muted),
-                    text(directory.clone()).size(12.5).tone(Tone::Muted),
+                    text(directory.clone())
+                        .size(TextSize::Caption)
+                        .tone(Tone::Muted),
                 ]
                 .gap(8.0)
                 .align(Align::Center)
@@ -215,7 +213,7 @@ fn status_ring(app: &SettingsApp, indicator: StatusIndicator) -> Element<Setting
         .align_x(Align::Center)
         .align_y(Align::Center)
         .border(tone, RING_STROKE)
-        .radius(RING_SIZE / 2.0)
+        .corner(Corner::Round)
         .width(RING_SIZE)
         .height(RING_SIZE)
         .into()
@@ -275,26 +273,30 @@ impl Issue {
             app.send(Message::SearchServiceIncidentDetailsToggled(kind));
         });
         let mut parts: Vec<Element<SettingsApp>> = vec![
-            text(self.title.clone()).size(14.0).into(),
+            text(self.title.clone()).into(),
             paragraph(self.recommendation.clone())
-                .size(12.5)
+                .size(TextSize::Caption)
                 .tone(Tone::Muted)
                 .width(tondo_ui::fill())
                 .into(),
             text(self.metadata.clone())
-                .size(12.0)
+                .size(TextSize::Caption)
                 .tone(Tone::Muted)
                 .into(),
         ];
         let mut actions: Vec<Element<SettingsApp>> = vec![toggle.into()];
         if let Some(detail) = &self.detail {
             parts.push(
-                container(paragraph(detail.clone()).size(12.0).width(tondo_ui::fill()))
-                    .padding(Edges::all(10.0))
-                    .background(Tone::High)
-                    .radius(8.0)
-                    .width(tondo_ui::fill())
-                    .into(),
+                container(
+                    paragraph(detail.clone())
+                        .size(TextSize::Caption)
+                        .width(tondo_ui::fill()),
+                )
+                .padding(Edges::all(10.0))
+                .background(Tone::High)
+                .corner(Corner::Row)
+                .width(tondo_ui::fill())
+                .into(),
             );
             actions.push(
                 button(tr!("Copy technical details"))

@@ -1,17 +1,18 @@
-//! 输入框：单行（`text_input`）和多行（`text_area`）。打字、输入法、选中（拖、Shift 加方向键、
-//! 双击选词、三击全选或选一行，选好的进主选区）、中键粘贴主选区；显示的永远是应用里的值。
+//! 输入框：单行（`text_input`）和多行（`text_area`）。打字、输入法、选中（拖、Shift 加方向键、Shift 加点、
+//! 双击选词、三击全选或选一行，接着拖按词、按行扩，选好的进主选区）、中键粘贴主选区、撤销重做、按词挪删；
+//! 显示的永远是应用里的值。
 
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
 use tondo::{
     FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, PointerShape, Rect, Spring,
-    SpringParams, TextEdit, Transfer, TransferKinds,
+    SpringParams, TextEdit, TransferKinds,
 };
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::icon::{draw_icon, Icon};
-use super::press::Clicks;
+use super::press::{Clicks, Stretch};
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
@@ -64,6 +65,8 @@ pub struct TextInput<S: 'static> {
     edit: TextEdit,
     shaped: Option<Shaped>,
     clicks: Clicks,
+    /// 按下时选的（双击的词、三击的行）：拖着从它往外扩。
+    stretch: Stretch,
     dragging: bool,
     /// 连着按上下键时想停在的横坐标：经过短的行再回到长的行，还在原来那一列。
     column: Option<f32>,
@@ -143,6 +146,7 @@ fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
         edit,
         shaped: None,
         clicks: Clicks::default(),
+        stretch: Stretch::default(),
         dragging: false,
         column: None,
         hover: Spring::new(0.0, SpringParams::FADE),
@@ -249,90 +253,6 @@ impl<S: 'static> TextInput<S> {
                 .hit(x as f32 - left as f32, y as f32 - top as f32),
         )
     }
-
-    /// 编辑完：字变了重排、交给应用；只挪了光标、改了选中就不用重排，照旧能按位置找字。
-    /// 剪切、复制、粘贴（读到了交回来，见 [`Event::Pasted`]）、全选：快捷键和右键菜单都走这里。
-    fn edit_command(&mut self, command: EditCommand, cx: &mut EventCx<'_, S>) {
-        match command {
-            EditCommand::Cut | EditCommand::Copy if self.edit.selection().is_some() => {
-                cx.copy(Transfer::Text(self.edit.selected_text().to_owned()));
-                if command == EditCommand::Cut {
-                    self.edit.insert("");
-                    self.edited(cx);
-                }
-            }
-            EditCommand::Cut | EditCommand::Copy => {}
-            EditCommand::Paste => cx.paste(TAKES),
-            EditCommand::SelectAll => {
-                self.edit.select_all();
-                cx.select_primary(self.edit.selected_text());
-                self.edited(cx);
-            }
-        }
-    }
-
-    fn edited(&mut self, cx: &mut EventCx<'_, S>) {
-        let shown = self.edit.displayed();
-        let single = self.lines == Lines::Single;
-        match &mut self.shaped {
-            Some(shaped) if shaped.text.text() == shown.text => {
-                shaped.follow(shown, single);
-                cx.invalidate(Change::PAINT);
-            }
-            _ => {
-                self.shaped = None;
-                cx.invalidate(Change::LAYOUT | Change::PAINT);
-            }
-        }
-        if self.edit.text() != self.value {
-            if let Some(action) = self.on_change.clone() {
-                let text = self.edit.text().to_owned();
-                cx.update(|app| action(app, text));
-            }
-        }
-    }
-
-    /// 粘贴、拖进来的东西插到光标处：文件按路径一个一行；单行里的换行换成空格。
-    fn insert_transfer(&mut self, transfer: &Transfer) {
-        let text = match transfer {
-            Transfer::Text(text) => text.clone(),
-            Transfer::Files(files) => files.join("\n"),
-            // 粘贴、接住时只要文字和文件（`TAKES`），平台不会交图片过来。
-            Transfer::Image { .. } => return,
-        };
-        let text = match self.lines {
-            Lines::Single => text.replace(['\r', '\n'], " "),
-            Lines::Multi { .. } => text,
-        };
-        self.edit.insert(&text);
-    }
-
-    /// 多行里的上下键、Home、End：按排出来的行挪。返回用掉没有。
-    fn move_by_line(&mut self, key: Key, extend: bool) -> bool {
-        let (Lines::Multi { .. }, Some(shaped)) = (self.lines, &self.shaped) else {
-            return false;
-        };
-        let cursor = self.edit.cursor();
-        let caret = shaped.text.caret(cursor);
-        let middle = caret.top + caret.height / 2.0;
-        let target = match key {
-            Key::Up | Key::Down => {
-                let column = *self.column.get_or_insert(caret.x);
-                shaped
-                    .text
-                    .vertical(cursor, if key == Key::Up { -1 } else { 1 }, column)
-            }
-            Key::Home => shaped.text.hit(0.0, middle),
-            Key::End => shaped.text.hit(f32::MAX, middle),
-            _ => return false,
-        };
-        if extend {
-            self.edit.extend_to(target);
-        } else {
-            self.edit.place_cursor(target);
-        }
-        true
-    }
 }
 
 impl<S: 'static> Widget<S> for TextInput<S> {
@@ -406,7 +326,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             .fit(self.frame, Extent::new(cx.px(200.0), 0.0), scale)
             .width;
         let room = self.inner(Rect::new(0, 0, width as i32, 0), scale).width as f32;
-        let size = cx.font_px(cx.theme().body);
+        let size = cx.font_px(cx.theme().text.body);
         let wrap = match self.lines {
             Lines::Single => None,
             Lines::Multi { .. } => Some(room),
@@ -512,7 +432,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         } else {
             if let Some(range) = shaped.selection.clone().filter(|_| self.has_focus) {
                 for span in shaped.text.spans(range) {
-                    inside.fill_rect(span.translate(x, y), palette.accent_soft);
+                    inside.fill_rect(span.translate(x, y), palette.selection);
                 }
             }
             shaped.text.draw(&mut inside, cx.text, (x, y), palette.text);
@@ -568,14 +488,22 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 // 正在拼字时不挪光标，免得拼了一半的字跑到别处。
                 if let (Some(byte), None) = (self.hit(cx.bounds(), *x, *y), self.edit.preedit()) {
                     let shaped = self.shaped.as_ref().expect("能点到就排过");
-                    match self.clicks.press(cx, *x, *y) {
-                        1 => self.edit.place_cursor(byte),
-                        2 => self.edit.select(shaped.text.word_at(byte)),
-                        _ => match self.lines {
-                            Lines::Single => self.edit.select_all(),
-                            Lines::Multi { .. } => self.edit.select(shaped.text.line_at(byte)),
-                        },
-                    }
+                    let clicks = self.clicks.press(cx, *x, *y);
+                    // 按着 Shift 单击：从选中的那头（没选中是光标）扩到这里。单行里三击是全选。
+                    self.stretch = match (cx.modifiers().shift, clicks, self.lines) {
+                        (true, 1, _) => Stretch::press(1, self.edit.anchor(), &shaped.text),
+                        (_, 3.., Lines::Single) => Stretch::press(1, 0, &shaped.text),
+                        _ => Stretch::press(clicks, byte, &shaped.text),
+                    };
+                    let (anchor, cursor) = match (clicks, self.lines) {
+                        (1, _) => self.stretch.to(byte, &shaped.text),
+                        (3.., Lines::Single) => (0, self.edit.text().len()),
+                        _ => {
+                            let range = self.stretch.origin();
+                            (range.start, range.end)
+                        }
+                    };
+                    self.edit.select_between(anchor, cursor);
                     self.dragging = true;
                     self.column = None;
                     cx.capture_pointer();
@@ -584,8 +512,9 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 Status::Handled
             }
             Event::PointerMoved { x, y } if self.dragging => {
-                if let Some(byte) = self.hit(cx.bounds(), *x, *y) {
-                    self.edit.extend_to(byte);
+                if let (Some(byte), Some(shaped)) = (self.hit(cx.bounds(), *x, *y), &self.shaped) {
+                    let (anchor, cursor) = self.stretch.to(byte, &shaped.text);
+                    self.edit.select_between(anchor, cursor);
                     self.edited(cx);
                 }
                 Status::Handled
@@ -664,8 +593,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 if !matches!(input.key, Key::Up | Key::Down) {
                     self.column = None;
                 }
-                let used =
-                    self.move_by_line(input.key, input.modifiers.shift) || self.edit.key(input);
+                let used = self.move_by_line(input) || self.edit.key(input);
                 if !used {
                     return Status::Ignored;
                 }
@@ -761,3 +689,6 @@ pub(crate) fn clipboard_key(input: &KeyInput) -> Option<char> {
         .to_ascii_lowercase();
     (input.modifiers.ctrl && matches!(letter, 'c' | 'x' | 'v')).then_some(letter)
 }
+
+#[path = "text_input_edit.rs"]
+mod edit;

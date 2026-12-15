@@ -34,9 +34,11 @@ const PRESSED_SCALE: f32 = 0.94;
 pub(crate) const PRESS_REACH: f32 = 4.0;
 /// 松手时按下动画至少要走到这么深才弹回：点得再快也看得到按下去了。
 const VISIBLE_PRESS: f64 = 0.7;
-/// 按下、悬停的弹簧，以及画的时候用的那份取整后的样子。
+/// 按下、悬停的弹簧，以及画的时候用的那份取整后的样子。键盘焦点显着时和悬停一样亮（浮层里的控件靠它显焦点）。
 pub(crate) struct Pressable {
     hover: Spring,
+    hovered: bool,
+    focus_shown: bool,
     press: Spring,
     release_pending: bool,
     /// 上次画的样子：悬停 0..=255、按下深度 ×4096。画的时候只用它。
@@ -47,6 +49,8 @@ impl Pressable {
     pub(crate) fn new() -> Self {
         Self {
             hover: Spring::new(0.0, SpringParams::FADE),
+            hovered: false,
+            focus_shown: false,
             press: Spring::new(0.0, PRESS),
             release_pending: false,
             look: (0, 0),
@@ -54,7 +58,24 @@ impl Pressable {
     }
 
     pub(crate) fn hover(&mut self, inside: bool) {
-        self.hover.set_target(f64::from(u8::from(inside)));
+        self.hovered = inside;
+        self.light_up();
+    }
+
+    pub(crate) fn show_focus(&mut self, shown: bool) {
+        self.focus_shown = shown;
+        self.light_up();
+    }
+
+    fn light_up(&mut self) {
+        let lit = self.hovered || self.focus_shown;
+        self.hover.set_target(f64::from(u8::from(lit)));
+    }
+
+    /// 键盘、读屏软件按了一下：按下去再弹回来，和点一下一样看得见。
+    pub(crate) fn tap(&mut self) {
+        self.press();
+        self.release();
     }
 
     pub(crate) fn press(&mut self) {
@@ -146,6 +167,53 @@ impl Clicks {
         self.count = if chained { self.count % 3 + 1 } else { 1 };
         self.last = Some((now, x, y));
         self.count
+    }
+}
+
+/// 按下以后拖着选：单击是一个字一个字地扩，双击按词、三击按行扩，按下时选的那个词、那一行一直选着（往前拖时
+/// 它的末尾是不动的那头，往后拖时开头是）。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Stretch {
+    origin: std::ops::Range<usize>,
+    unit: Unit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Unit {
+    #[default]
+    Grapheme,
+    Word,
+    Line,
+}
+
+impl Stretch {
+    /// 连着点了 `clicks` 下（[`Clicks::press`]），按在 `byte`：先选中的那一段。
+    pub(crate) fn press(clicks: u8, byte: usize, paragraph: &tondo::Paragraph) -> Self {
+        let (unit, origin) = match clicks {
+            1 => (Unit::Grapheme, byte..byte),
+            2 => (Unit::Word, paragraph.word_at(byte)),
+            _ => (Unit::Line, paragraph.line_at(byte)),
+        };
+        Self { origin, unit }
+    }
+
+    /// 先选中的那一段。
+    pub(crate) fn origin(&self) -> std::ops::Range<usize> {
+        self.origin.clone()
+    }
+
+    /// 拖到 `byte`：选中的两头（不动的那头，光标那头）。
+    pub(crate) fn to(&self, byte: usize, paragraph: &tondo::Paragraph) -> (usize, usize) {
+        let reached = match self.unit {
+            Unit::Grapheme => byte..byte,
+            Unit::Word => paragraph.word_at(byte),
+            Unit::Line => paragraph.line_at(byte),
+        };
+        if reached.start < self.origin.start {
+            (self.origin.end, reached.start)
+        } else {
+            (self.origin.start, reached.end.max(self.origin.end))
+        }
     }
 }
 

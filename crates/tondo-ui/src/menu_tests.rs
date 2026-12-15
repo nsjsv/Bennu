@@ -191,6 +191,30 @@ fn the_keyboard_walks_menus_and_escape_closes_them_one_by_one() {
     assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
 }
 
+/// End 到最后一项、Home 到头一项（跳过灰的），空格和回车一样按下高亮的那一项。
+#[test]
+fn home_end_and_space_work_in_a_menu() {
+    let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
+    harness.settle();
+    right_click(&mut harness, 60.0, 60.0);
+    key(&mut harness, Key::End);
+    key(&mut harness, Key::Right);
+    key(&mut harness, Key::End);
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Other,
+        text: Some(" ".into()),
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
+    assert_eq!(harness.runtime.app().sorted_by, Some("大小"));
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+    right_click(&mut harness, 60.0, 60.0);
+    key(&mut harness, Key::End);
+    key(&mut harness, Key::Home);
+    key(&mut harness, Key::Enter);
+    assert_eq!(harness.runtime.app().opened, 1, "Home 回到头一项「打开」");
+}
+
 #[test]
 fn the_compositor_closing_a_menu_closes_them_all() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);

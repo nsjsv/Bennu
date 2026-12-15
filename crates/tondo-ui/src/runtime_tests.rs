@@ -2,7 +2,8 @@
 
 use super::harness::Harness;
 use crate::{
-    button, column, container, fill, row, share, space, text, App, Element, Tone, WindowId,
+    button, column, container, fill, row, share, space, text, App, Corner, Element, TextSize, Tone,
+    WindowId,
 };
 
 struct Counter {
@@ -12,7 +13,7 @@ struct Counter {
 impl App for Counter {
     fn view(&self, _window: WindowId) -> Element<Self> {
         column![
-            text(format!("点了 {} 次", self.count)).size(20.0),
+            text(format!("点了 {} 次", self.count)).size(TextSize::Headline),
             row![
                 button("加一")
                     .primary()
@@ -23,7 +24,7 @@ impl App for Counter {
             container(text("卡片"))
                 .padding(12)
                 .background(Tone::Card)
-                .radius(16.0)
+                .corner(Corner::Card)
                 .width(fill()),
         ]
         .gap(12.0)
@@ -153,7 +154,7 @@ impl App for Shadowed {
             row![container(text("卡片"))
                 .padding(12)
                 .background(Tone::Card)
-                .radius(12.0)
+                .corner(Corner::Popover)
                 .shadow(14.0)]
             .padding(16),
             text(format!("第 {} 次", self.count)),

@@ -2,14 +2,16 @@
 
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, Rect, Spring, SpringParams, Transfer};
+use tondo::{accesskit, Painter, PointerButton, Rect, Transfer};
 
+use super::press::Pressable;
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
+    Status, Widget,
 };
 
 type Action<S> = Rc<dyn Fn(&mut S)>;
@@ -26,8 +28,8 @@ pub struct Item<S: 'static> {
     payload: Option<Payload<S>>,
     /// 按下的位置：挪远了就拖出去。
     pressed_at: Option<(f64, f64)>,
-    hover: Spring,
-    painted: u8,
+    /// 指针在上面、键盘焦点显着时的淡底（浮层里自己画）；整行不缩放，按下那一半不用。
+    pressable: Pressable,
 }
 
 /// 把 `content` 变成能点的一行。按下（不等松开）就调 `on_press`：选文件要跟手。
@@ -38,8 +40,7 @@ pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
         on_press: None,
         payload: None,
         pressed_at: None,
-        hover: Spring::new(0.0, SpringParams::FADE),
-        painted: 0,
+        pressable: Pressable::new(),
     }
 }
 
@@ -94,10 +95,10 @@ impl<S: 'static> Widget<S> for Item<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        if self.painted == 0 || cx.glow_covers_hover() {
+        let alpha = self.pressable.hover_amount();
+        if alpha == 0.0 || cx.glow_covers_hover() {
             return;
         }
-        let alpha = f32::from(self.painted) / 255.0;
         painter.fill_rounded_rect(
             hover_area(cx.bounds, cx.scale),
             cx.px(cx.theme.radius.row),
@@ -139,24 +140,36 @@ impl<S: 'static> Widget<S> for Item<S> {
                 self.pressed_at = None;
                 Status::Handled
             }
+            Event::Activate(Pressed::Itself) => {
+                cx.update(|app| action(app));
+                Status::Handled
+            }
             Event::Hovered(inside) => {
-                self.hover.set_target(f64::from(u8::from(inside)));
+                self.pressable.hover(inside);
+                Status::Ignored
+            }
+            Event::ShowFocus(shown) => {
+                self.pressable.show_focus(shown);
                 Status::Ignored
             }
             _ => Status::Ignored,
         }
     }
 
+    fn focusable(&self) -> bool {
+        self.on_press.is_some()
+    }
+
+    /// 能点的读屏软件看到的是一个按钮，名字是里面的字（框架把下面读得出的挂在它下面）；不能点的只是一行字。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
+        self.on_press.as_ref()?;
+        let mut node = accesskit::Node::new(accesskit::Role::Button);
+        node.add_action(accesskit::Action::Click);
+        Some(node)
+    }
+
     fn animate(&mut self, seconds: f64) -> Animation {
-        self.hover.step(seconds);
-        let painted = (self.hover.value().clamp(0.0, 1.0) * 255.0).round() as u8;
-        let change = Change::paint_if(&self.painted, &painted);
-        self.painted = painted;
-        Animation {
-            change,
-            running: !self.hover.is_settled(),
-            ..Animation::IDLE
-        }
+        self.pressable.animate(seconds)
     }
 }
 

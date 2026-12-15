@@ -7,7 +7,7 @@ use tondo::{Axis, Painter, PointerButton, PointerShape, Spring, SpringParams};
 
 use super::columns::{widths, Column, SortOrder, CELL_PADDING, MIN_COLUMN_WIDTH};
 use crate::element::Element;
-use crate::theme::Tone;
+use crate::theme::{TextSize, Tone};
 use crate::units::{Align, Constraints, Extent};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -20,9 +20,8 @@ pub(super) type CellBuilder<S> = Rc<dyn Fn(&S, usize, usize) -> Element<S>>;
 pub(super) type SortAction<S> = Rc<dyn Fn(&mut S, usize)>;
 pub(super) type ResizeAction<S> = Rc<dyn Fn(&mut S, &[f32])>;
 
-/// 表头多高、标题字多大（逻辑像素）：标题比行里的字小一号，不抢内容。
+/// 表头多高（逻辑像素）。标题用说明那一档的字：比行里的字小一号，不抢内容。
 pub(crate) const HEADER_HEIGHT: f32 = 32.0;
-const TITLE_SIZE: f32 = 12.5;
 /// 标题悬停时的淡底上下各缩进多少（逻辑像素）。
 const TITLE_INSET: f32 = 3.0;
 /// 排序箭头多宽、箭头尖离两头多高（逻辑像素），离标题多远。
@@ -199,7 +198,7 @@ fn title<S: 'static>(
     } else {
         Tone::Muted
     };
-    let label = text(spec.title.clone()).size(TITLE_SIZE).tone(tone);
+    let label = text(spec.title.clone()).size(TextSize::Caption).tone(tone);
     let tip = tip_of(sorted.unwrap_or(SortOrder::Ascending));
     Element::new(Title {
         column,

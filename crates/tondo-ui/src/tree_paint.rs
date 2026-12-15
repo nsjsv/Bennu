@@ -9,9 +9,8 @@ use crate::widget::{Overflow, PaintCx, Shared, Underglow};
 const DRAG_WIDTH: f32 = 320.0;
 const DRAG_SHADOW_SIGMA: f32 = 10.0;
 const DRAG_SHADOW_OFFSET: f32 = 4.0;
-/// 拖好几个时卡片右上角标个数的那个小圆块：高、字号、字两边留多少（逻辑像素）。
+/// 拖好几个时卡片右上角标个数的那个小圆块：高、字两边留多少（逻辑像素）。字是说明那一档。
 const COUNT_HEIGHT: f32 = 20.0;
-const COUNT_TEXT: f32 = 11.5;
 const COUNT_PADDING: f32 = 6.0;
 
 impl<S: 'static> Tree<S> {
@@ -148,7 +147,7 @@ impl<S: 'static> Tree<S> {
                 // 卡片只画了按住的那一个：拖的是好几个，右上角标出来，落在四周留给影子的那圈里。
                 let line = shared.text.line(
                     &count.to_string(),
-                    COUNT_TEXT * scale * shared.text_scale,
+                    shared.theme.text.caption * scale * shared.text_scale,
                     FontWeight::Medium,
                 );
                 let height = (COUNT_HEIGHT * scale).round() as i32;

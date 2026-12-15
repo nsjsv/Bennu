@@ -6,14 +6,13 @@
 use std::time::Duration;
 
 use tondo::accesskit::{self, Node, Role, Toggled};
-use tondo::{
-    FontWeight, Key, Painter, PointerButton, PopupSide, Rect, Spring, SpringParams, TextLine,
-};
+use tondo::{FontWeight, Key, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::{pop_scale, JellyPop};
 use super::menu_item::{Action, MenuItem};
 use super::scroller::{Scroller, GUTTER};
+use super::type_ahead::TypeAhead;
 use crate::element::Element;
 use crate::glow::{Glow, Look, Parking, Spot};
 use crate::units::{Constraints, Extent, Frame};
@@ -43,6 +42,8 @@ const SWITCH_DELAY: Duration = Duration::from_millis(180);
 const OPENER: usize = usize::MAX;
 /// 下拉框的选项列表最高多高（逻辑像素）：项多时不铺满窗口，多的在里面滚，露出半行看得出还有。
 const OPTIONS_TALLEST: f32 = 400.0;
+/// 下拉框点开时高光从按下的地方出来：一开始是这么大的一个圆点（直径，逻辑像素）。
+const LAUNCH_DOT: f32 = 16.0;
 /// 滚轮一格滚三行。
 const WHEEL_STEP: f64 = 3.0 * ITEM_HEIGHT as f64;
 
@@ -93,6 +94,10 @@ pub(crate) struct MenuPanel<S: 'static> {
     local_pointer: Option<(f64, f64)>,
     /// 还没排过：头一次排时把打勾的那项滚到中间（下拉框打开时看得见选着的）。
     fresh: bool,
+    /// 直接打字跳到以它开头的那一项。
+    type_ahead: TypeAhead,
+    /// 按开菜单的地方（开它的控件所在的面上的物理像素）：高光头一回从这里出来，用过就清掉。
+    launch: Option<(f64, f64)>,
 }
 
 /// 新开的一块菜单。`first_active` 是键盘打开的：先高亮第一行能点的。
@@ -107,10 +112,17 @@ pub(crate) fn menu_panel<S: 'static>(
     Element::new(panel(items, anchor, active, f32::INFINITY))
 }
 
-/// 下拉框的选项：最高 [`OPTIONS_TALLEST`]；打开时高亮选着的那项，键盘从它往上下选。
-pub(crate) fn options_panel<S: 'static>(items: Vec<MenuItem<S>>, anchor: Anchor) -> Element<S> {
+/// 下拉框的选项：最高 [`OPTIONS_TALLEST`]；打开时高亮选着的那项，键盘从它往上下选。指针点开的（`launch` 是按下的
+/// 地方）高光从那里出来、飞到选着的那项上，键盘开的从下拉框那里出来。
+pub(crate) fn options_panel<S: 'static>(
+    items: Vec<MenuItem<S>>,
+    anchor: Anchor,
+    launch: Option<(f64, f64)>,
+) -> Element<S> {
     let active = items.iter().position(|item| item.checked);
-    Element::new(panel(items, anchor, active, OPTIONS_TALLEST))
+    let mut panel = panel(items, anchor, active, OPTIONS_TALLEST);
+    panel.launch = launch;
+    Element::new(panel)
 }
 
 fn panel<S: 'static>(
@@ -150,6 +162,8 @@ fn panel<S: 'static>(
         scrolls: false,
         local_pointer: None,
         fresh: true,
+        type_ahead: TypeAhead::default(),
+        launch: None,
     }
 }
 
@@ -219,65 +233,6 @@ impl<S: 'static> MenuPanel<S> {
             .find(|index| self.items[*index].enabled())
     }
 
-    fn submenu_of(&self, index: usize, keyboard: bool) -> Element<S> {
-        let item = &self.items[index];
-        let height = Self::row_height(item);
-        let scrolled = self.shift as f32 / self.scroller.scale();
-        let top = PADDING + self.row_top(index) - scrolled;
-        let anchor = Anchor {
-            area: Some((0.0, top, self.width, height)),
-            side: PopupSide::Beside,
-        };
-        // 按行认：换了一行就是新的一块菜单（新的面、重新淡入），不是把原来那块改成另一行的。
-        menu_panel(item.submenu.clone(), anchor, keyboard).key(index)
-    }
-
-    /// 指针移到 `to`，下面是 `target`（有子菜单的那一行，或者 `None`）：和开着的一样就不动；
-    /// 正往开着的子菜单走就先不换，指针停下来才换；别的情况马上换。
-    fn aim(&mut self, to: (f64, f64), target: Option<usize>, cx: &mut EventCx<'_, S>) {
-        let heading = self.heading_to_submenu(to, cx.popup_area(), cx.bounds());
-        self.pointer = Some(to);
-        if target == self.open {
-            self.pending = None;
-        } else if heading {
-            // 每动一下都重新等：一直在往那边走就一直不换。
-            self.defer(target, cx);
-        } else {
-            self.open_submenu(target, false, cx);
-        }
-    }
-
-    /// 停一下再换成 `target`：到点前指针回来了就作罢。
-    fn defer(&mut self, target: Option<usize>, cx: &mut EventCx<'_, S>) {
-        self.pending = Some(target);
-        cx.wake_after(SWITCH_DELAY);
-    }
-
-    /// 指针从上次的位置移到 `to`，是在往开着的子菜单走：`to` 落在上次的位置和子菜单近边两个角
-    /// 围成的三角形里。子菜单 `area` 在右边就看它的左边，被翻到左边了就看它的右边。
-    fn heading_to_submenu(&self, to: (f64, f64), area: Option<Rect>, bounds: Rect) -> bool {
-        let (Some(from), Some(area)) = (self.pointer, area) else {
-            return false;
-        };
-        let edge = if area.x >= bounds.x + bounds.width / 2 {
-            area.x
-        } else {
-            area.right()
-        };
-        let corner = |y: i32| (f64::from(edge), f64::from(y));
-        in_triangle(to, from, corner(area.y), corner(area.bottom()))
-    }
-
-    fn open_submenu(&mut self, index: Option<usize>, keyboard: bool, cx: &mut EventCx<'_, S>) {
-        self.pending = None;
-        let index = index.filter(|index| !self.items[*index].submenu.is_empty());
-        if self.open != index {
-            self.open = index;
-            self.keyboard = keyboard;
-            cx.invalidate(Change::LAYOUT);
-        }
-    }
-
     /// 点了第 `index` 行：有子菜单就打开，能点的做完收起所有菜单。
     fn activate(&mut self, index: usize, keyboard: bool, cx: &mut EventCx<'_, S>) {
         let item = &self.items[index];
@@ -290,6 +245,30 @@ impl<S: 'static> MenuPanel<S> {
             }
             cx.close_menus();
         }
+    }
+
+    /// 按键打出了字（没按着 Ctrl、Alt）：交给直接打字找，找到就高亮、滚到看得见。返回是不是当成了打字。
+    fn typed_search(&mut self, input: &tondo::KeyInput, cx: &mut EventCx<'_, S>) -> bool {
+        let Some(text) = input.text.as_deref() else {
+            return false;
+        };
+        let modified = input.modifiers.ctrl || input.modifiers.alt;
+        let control = text.chars().any(char::is_control);
+        let starts_with_space = text == " " && !self.type_ahead.typing(cx.now());
+        if modified || control || starts_with_space {
+            return false;
+        }
+        let labels: Vec<Option<&str>> = self
+            .items
+            .iter()
+            .map(|item| item.enabled().then_some(item.label.as_str()))
+            .collect();
+        let found = self.type_ahead.find(text, cx.now(), self.active, &labels);
+        if found.is_some() {
+            self.highlight(found, cx);
+            self.reveal(found);
+        }
+        true
     }
 
     fn highlight(&mut self, index: Option<usize>, cx: &mut EventCx<'_, S>) {
@@ -325,6 +304,14 @@ impl<S: 'static> MenuPanel<S> {
         let opener = self.opener.map(|_| OPENER);
         glow.aim(pointed, opener, &place, visible, scale);
         self.glow = glow;
+    }
+}
+
+#[cfg(test)]
+impl<S: 'static> MenuPanel<S> {
+    /// 菜单里的高光这一帧画在哪（菜单自己的坐标，取整到像素）：跑出去的那一块。
+    pub(crate) fn glow_rect(&self) -> Option<Rect> {
+        self.painted_glow.and_then(|look| look.rects()[1])
     }
 }
 
@@ -406,7 +393,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
-        let size = cx.font_px(cx.theme().body);
+        let size = cx.font_px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()
@@ -468,6 +455,24 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         self.row_radius = cx.px(cx.theme().radius.inner);
         self.placed = cx.popup_placed();
         self.opener = cx.opener_spot();
+        if let Some((x, y)) = self.launch.filter(|_| self.placed) {
+            self.launch = None;
+            let radius = cx.px(LAUNCH_DOT / 2.0).round() as i32;
+            let dot = Rect::new(
+                x.round() as i32 - radius,
+                y.round() as i32 - radius,
+                2 * radius,
+                2 * radius,
+            );
+            if let Some(rect) = cx.menu_local(dot) {
+                let spot = Spot {
+                    rect,
+                    radius: radius as f32,
+                    ring: None,
+                };
+                self.glow.depart_from(spot, scale);
+            }
+        }
         self.aim_glow(scale);
         // 子菜单换成现在开着的那一行的（开着、换了一行、收了）。
         let submenu = self.open.map(|index| self.submenu_of(index, self.keyboard));
@@ -622,6 +627,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     .row_under(local(*x, *y), scale)
                     .filter(|index| self.items[*index].enabled());
                 self.highlight(row, cx);
+                self.glow.pointer_moved();
                 let target = row.filter(|index| !self.items[*index].submenu.is_empty());
                 self.aim((*x, *y), target, cx);
                 Status::Handled
@@ -674,10 +680,15 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     self.reveal(next);
                     Status::Handled
                 }
-                Key::Enter => {
-                    if let Some(index) = self.active {
-                        self.activate(index, true, cx);
-                    }
+                // Home、End 到头一项、最后一项（跳过灰掉的）。
+                Key::Home | Key::End => {
+                    let enabled = |index: &usize| self.items[*index].enabled();
+                    let next = match input.key {
+                        Key::Home => (0..self.items.len()).find(enabled),
+                        _ => (0..self.items.len()).rev().find(enabled),
+                    };
+                    self.highlight(next, cx);
+                    self.reveal(next);
                     Status::Handled
                 }
                 Key::Right => {
@@ -692,6 +703,15 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 // 在子菜单里按左：子菜单不管，交给打开它的菜单收起它。
                 Key::Left if self.open.is_some() => {
                     self.open_submenu(None, false, cx);
+                    Status::Handled
+                }
+                // 打字跳到以它开头的那一项；正在打着时空格也算字（「Noto Sans」）。
+                _ if self.typed_search(input, cx) => Status::Handled,
+                // 空格和回车一样按下高亮的那一项。
+                _ if input.key == Key::Enter || input.text.as_deref() == Some(" ") => {
+                    if let Some(index) = self.active {
+                        self.activate(index, true, cx);
+                    }
                     Status::Handled
                 }
                 _ => Status::Ignored,
@@ -736,11 +756,5 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     }
 }
 
-/// `point` 在三角形 `a b c` 里（边上也算）。
-fn in_triangle(point: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
-    let side = |from: (f64, f64), to: (f64, f64)| {
-        (to.0 - from.0) * (point.1 - from.1) - (to.1 - from.1) * (point.0 - from.0)
-    };
-    let sides = [side(a, b), side(b, c), side(c, a)];
-    !(sides.iter().any(|side| *side < 0.0) && sides.iter().any(|side| *side > 0.0))
-}
+#[path = "menu_submenu.rs"]
+mod submenu;

@@ -109,13 +109,16 @@ fn focus_moves_in_tab_stays_inside_and_escape_brings_it_back() {
     );
     press(&mut harness, Key::Tab, None);
     typed(&mut harness, "y");
-    press(&mut harness, Key::Tab, None);
+    // 再往后是「取消」「删除」两个按钮，然后转回第一个输入框。
+    for _ in 0..3 {
+        press(&mut harness, Key::Tab, None);
+    }
     typed(&mut harness, "z");
     let app = harness.runtime.app();
     assert_eq!(
         (app.note.as_str(), app.other.as_str(), app.outside.as_str()),
         ("xz", "y", "a"),
-        "Tab 只在框里的两个输入框间转"
+        "Tab 只在框里转：两个输入框、两个按钮"
     );
     // 框里空白处（卡片上边那行字）按一下：输入框交出焦点，不再被拉回第一个。
     let card = harness.runtime.bounds_of::<crate::Text>(crate::MAIN_WINDOW)[0];

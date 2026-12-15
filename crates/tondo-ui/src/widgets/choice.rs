@@ -17,8 +17,11 @@ use crate::widget::{
 
 /// 光晕、焦点圈画出范围多远（逻辑像素）。
 const HALO_REACH: f32 = 10.0;
-/// 勾选框、单选悬停时围着框的那个圆多大（半径，逻辑像素）。
+/// 单选悬停时围着圈的那个圆多大（半径，逻辑像素）。
 const HALO: f32 = 17.0;
+/// 勾选框 20 宽，悬停底是围着它、四边各宽出这么多的圆角方块（逻辑像素），和框同心：圆的话框的四个角离圆边只剩
+/// 三个像素，看着快戳出去（2026-12-14 用户：「直角都快从高亮里戳出去了」）。
+const CHECKBOX_HALO: f32 = 7.0;
 /// 打勾时勾选框的底块从多小长出来：从 1 减去这么多开始，冲过头约这么多的一成。
 const CHECK_POP: f32 = 0.4;
 
@@ -96,7 +99,7 @@ pub fn radio<S: 'static>(label: impl Into<String>, selected: bool) -> Choice<S> 
     choice(label, selected, Kind::Radio)
 }
 
-/// 标签：圆角块，选中时换成强调色的淡底。
+/// 标签：圆角块，选中时换成强调色的实底。
 pub fn chip<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
     choice(label, on, Kind::Chip { hue: None })
 }
@@ -138,25 +141,30 @@ impl<S: 'static> Choice<S> {
         self.painted_motion as f32 / 4096.0
     }
 
-    /// 勾选框、单选那个框（圈）的中心：悬停底是围着它的一个圆。
-    fn mark_center(&self, bounds: Rect, scale: f32) -> (f32, f32) {
+    /// 单选那个圈的中心：悬停底是围着它的一个圆。
+    fn radio_center(&self, bounds: Rect, scale: f32) -> (f32, f32) {
         let size = (20.0 * scale).round();
-        let top = match self.kind {
-            Kind::Checkbox => (bounds.y + (bounds.height - size as i32) / 2) as f32,
-            _ => bounds.y as f32 + (bounds.height as f32 - size) / 2.0,
-        };
+        let top = bounds.y as f32 + (bounds.height as f32 - size) / 2.0;
         (bounds.x as f32 + size / 2.0, top + size / 2.0)
     }
 
     /// 勾选框、单选悬停时围着框的淡底；窗口那一块悬停底垫着时不画。
     fn paint_halo(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
         let hover = self.pressable.hover_amount();
-        if hover > 0.0 && !cx.glow_covers_hover() {
-            painter.fill_circle(
-                self.mark_center(cx.bounds, cx.scale),
+        if hover <= 0.0 || cx.glow_covers_hover() {
+            return;
+        }
+        let color = cx.theme.palette.state_layer(0.07 * hover);
+        match self.kind {
+            Kind::Checkbox => {
+                let halo = checkbox_halo(cx.bounds, cx.scale, cx.theme.radius.checkbox);
+                painter.fill_rounded_rect(halo.rect, halo.radius, color);
+            }
+            _ => painter.fill_circle(
+                self.radio_center(cx.bounds, cx.scale),
                 cx.px(HALO).round(),
-                cx.theme.palette.state_layer(0.07 * hover),
-            );
+                color,
+            ),
         }
     }
 
@@ -321,9 +329,13 @@ impl<S: 'static> Choice<S> {
         let radius = cx.px(cx.theme.radius.inner);
         let scale = self.pressable.scale(bounds, cx.scale);
         let scale = (scale, scale);
-        let fill = palette
-            .high
-            .mix(palette.accent_soft, self.t().clamp(0.0, 1.0));
+        // 选中的换成强调色的实底、字反过来（和勾上的勾选框、打开的开关一样）：强调色的淡底和没选的灰底只差一点
+        // 亮度，分不出来（2026-12-14 用户：「标签的选中和没选的颜色根本分辨不出来」）。
+        let on = self.t().clamp(0.0, 1.0);
+        let (fill, ink) = (
+            palette.high.mix(palette.accent, on),
+            palette.text.mix(palette.on_accent, on),
+        );
         painter.fill_rounded_rect_scaled(bounds, radius, scale, fill);
         let hover = match cx.glow_covers_hover() {
             true => 0.0,
@@ -331,7 +343,7 @@ impl<S: 'static> Choice<S> {
         };
         let layer = 0.06 * hover + 0.06 * self.pressable.press_amount();
         if layer > 0.0 {
-            painter.fill_rounded_rect_scaled(bounds, radius, scale, palette.state_layer(layer));
+            painter.fill_rounded_rect_scaled(bounds, radius, scale, ink.with_alpha(layer));
         }
         let mut x = bounds.x + cx.px(14.0).round() as i32;
         if let Some(hue) = hue {
@@ -343,12 +355,7 @@ impl<S: 'static> Choice<S> {
             x = bounds.x + cx.px(28.0).round() as i32;
         }
         if let Some((_, line)) = &self.shaped {
-            let color = if self.on {
-                palette.on_accent_soft
-            } else {
-                palette.text
-            };
-            line.draw(painter, cx.text, x, self.label_y(bounds, line), color);
+            line.draw(painter, cx.text, x, self.label_y(bounds, line), ink);
         }
     }
 }
@@ -397,7 +404,7 @@ impl<S: 'static> Widget<S> for Choice<S> {
             Kind::Chip { .. } => FontWeight::Medium,
             _ => FontWeight::Regular,
         };
-        let size = cx.font_px(cx.theme().body);
+        let size = cx.font_px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()
@@ -432,7 +439,10 @@ impl<S: 'static> Widget<S> for Choice<S> {
             }
             Kind::Checkbox | Kind::Radio => {}
         }
-        let (x, y) = self.mark_center(bounds, scale);
+        if self.kind == Kind::Checkbox {
+            return Some(checkbox_halo(bounds, scale, theme.radius.checkbox));
+        }
+        let (x, y) = self.radio_center(bounds, scale);
         let radius = (HALO * scale).round();
         let edge = |value: f32| value.round() as i32;
         Some(Spot {
@@ -511,6 +521,7 @@ impl<S: 'static> Widget<S> for Choice<S> {
                 Status::Handled
             }
             Event::Activate(Pressed::Itself) => {
+                self.pressable.tap();
                 self.flip(cx, &action);
                 Status::Handled
             }
@@ -518,8 +529,16 @@ impl<S: 'static> Widget<S> for Choice<S> {
                 self.pressable.hover(*inside);
                 Status::Ignored
             }
+            Event::ShowFocus(shown) => {
+                self.pressable.show_focus(*shown);
+                Status::Ignored
+            }
             _ => Status::Ignored,
         }
+    }
+
+    fn focusable(&self) -> bool {
+        self.action.is_some()
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
@@ -539,6 +558,20 @@ impl<S: 'static> Widget<S> for Choice<S> {
 }
 
 crate::into_element!(generic Choice);
+
+/// 勾选框（20 宽，贴着左边、竖着居中）外面的悬停底：四边各宽出 [`CHECKBOX_HALO`]，圆角和框同心（框是直角的
+/// 时候它也是直角）。
+fn checkbox_halo(bounds: Rect, scale: f32, radius: f32) -> Spot {
+    let size = (20.0 * scale).round() as i32;
+    let frame = Rect::new(bounds.x, bounds.y + (bounds.height - size) / 2, size, size);
+    let pad = (CHECKBOX_HALO * scale).round();
+    let radius = radius * scale;
+    Spot {
+        rect: frame.inset(-(pad as i32)),
+        radius: if radius > 0.0 { radius + pad } else { 0.0 },
+        ring: None,
+    }
+}
 
 /// 开关的轨道：贴着右边、竖着居中。
 fn switch_track(bounds: Rect, scale: f32) -> Rect {

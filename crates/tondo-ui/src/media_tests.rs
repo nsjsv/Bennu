@@ -4,7 +4,10 @@
 use tondo::{Application, Image, InputEvent, PointerButton, Size, Svg};
 
 use super::harness::Harness;
-use crate::{column, grid, image, svg, text, App, Element, Fit, Selection, WindowId, MAIN_WINDOW};
+use crate::{
+    column, grid, image, svg, text, App, Corner, Element, Fit, Selection, TextSize, WindowId,
+    MAIN_WINDOW,
+};
 
 /// 几张颜色不同的「缩略图」，按序号轮着用（同一张图同一份像素，换行不重缩）。
 fn thumbnails() -> Vec<Image> {
@@ -29,10 +32,10 @@ impl App for Album {
         grid(100_000, (96.0, 112.0), |app: &Album, index| {
             let picture = image(app.pictures[index % app.pictures.len()].clone())
                 .fit(Fit::Cover)
-                .radius(8.0)
+                .corner(Corner::Row)
                 .width(80)
                 .height(72);
-            let cell = column![picture, text(format!("{index}")).size(12.0)]
+            let cell = column![picture, text(format!("{index}")).size(TextSize::Caption)]
                 .gap(6.0)
                 .padding(8);
             cell.into()

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role, Toggled};
-use tondo::{FontWeight, Painter, PointerButton, Rect, TextLine};
+use tondo::{FontWeight, Key, Painter, PointerButton, Rect, TextLine};
 
 use super::jelly::JellySpan;
 use super::press::Pressable;
@@ -147,7 +147,7 @@ impl<S: 'static> Widget<S> for Segmented<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().body);
+        let size = cx.font_px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()
@@ -260,6 +260,21 @@ impl<S: 'static> Widget<S> for Segmented<S> {
             }
             return Status::Handled;
         }
+        // 键盘：左右换到旁边那段，Home、End 到头。到头了再按不动，也不往上交（不翻到另一头去）。
+        if let Event::Key(input) = event {
+            let last = self.options.len().saturating_sub(1);
+            let chosen = match input.key {
+                Key::Left => self.selected.saturating_sub(1),
+                Key::Right => (self.selected + 1).min(last),
+                Key::Home => 0,
+                Key::End => last,
+                _ => return Status::Ignored,
+            };
+            if chosen != self.selected {
+                cx.update(|app| action(app, chosen));
+            }
+            return Status::Handled;
+        }
         match *event {
             Event::PointerPressed {
                 x,
@@ -305,6 +320,10 @@ impl<S: 'static> Widget<S> for Segmented<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn focusable(&self) -> bool {
+        self.action.is_some()
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

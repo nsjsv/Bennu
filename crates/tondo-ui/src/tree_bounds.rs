@@ -48,6 +48,20 @@ pub struct Repaint {
 }
 
 impl<S: 'static> Tree<S> {
+    /// 键盘把焦点挪到了 `id` 上：它连同四周 `margin`（物理像素）这一块，由近到远交给祖先，滚的控件滚到看得见。
+    pub(crate) fn reveal(&mut self, id: NodeId, margin: f32) {
+        let area = self.bounds(id).inset(-(margin.round() as i32));
+        let mut current = self.parent(id);
+        while let Some(ancestor) = current {
+            let bounds = self.bounds(ancestor);
+            let mut widget = self.take_widget(ancestor);
+            let change = widget.reveal(area, bounds);
+            self.put_widget(ancestor, widget);
+            self.apply(ancestor, change);
+            current = self.parent(ancestor);
+        }
+    }
+
     /// 从根排一遍（没变的子树用缓存），再算出每个节点在窗口里的范围；范围变了的要重画。
     pub fn layout_root(&mut self, constraints: Constraints, shared: &mut Shared, app: &S) {
         let Some(root) = self.root else {

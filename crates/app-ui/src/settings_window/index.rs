@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use bennu_theme::icons::IconSymbol;
 use file_search::config::MAX_EXTRACT_BYTES;
 use file_search::{SearchPathConfigurationPhase, SearchRootAvailability};
-use tondo::FontWeight;
 use tondo_ui::{
-    button, column, dialog, icon_button, paragraph, row, space, switch, text, Element, Tone,
+    button, column, dialog, icon_button, paragraph, row, space, switch, text, Element, TextSize,
+    Tone,
 };
 
 use super::app::{InputField, SettingsApp};
@@ -174,8 +174,7 @@ pub(super) fn turn_off_dialog(open: bool) -> Element<SettingsApp> {
     let confirm = |app: &mut SettingsApp| app.send(Message::SearchIndexTurnOffConfirmed);
     let content = column![
         text(tr!("Turn Off Indexing?"))
-            .size(17.0)
-            .weight(FontWeight::Medium),
+            .size(TextSize::Title),
         paragraph(tr!(
             "The background index service stops and won't start again, and the index built so far is deleted.\n\nWhile indexing is off:\n• Search only looks in the current folder and its subfolders\n• The Super Box, smart folders and “All indexed locations” find nothing\n• The sidebar no longer lists tags, and opening a tag finds no files\n\nTurning it back on builds the index from scratch."
         ))

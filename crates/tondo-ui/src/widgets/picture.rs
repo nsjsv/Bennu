@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use tondo::{Image, Painter, Svg};
 
+use crate::theme::Corner;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
 
@@ -77,7 +78,7 @@ pub struct Picture {
     source: Source,
     fit: Fit,
     /// 圆角（逻辑像素）。
-    radius: f32,
+    corner: Corner,
     frame: Frame,
     /// 按现在的大小缩好的图，和它左上角离控件左上角多远（物理像素，铺满时是负的）。
     shown: Option<(Image, (i32, i32))>,
@@ -97,7 +98,7 @@ fn picture(source: Source) -> Picture {
     Picture {
         source,
         fit: Fit::default(),
-        radius: 0.0,
+        corner: Corner::Square,
         frame: Frame::default(),
         shown: None,
     }
@@ -109,8 +110,8 @@ impl Picture {
         self
     }
 
-    pub fn radius(mut self, logical: f32) -> Self {
-        self.radius = logical;
+    pub fn corner(mut self, corner: Corner) -> Self {
+        self.corner = corner;
         self
     }
 
@@ -129,14 +130,14 @@ impl<S: 'static> Widget<S> for Picture {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Picture = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame)
-            | Change::paint_if(&self.radius, &incoming.radius);
+            | Change::paint_if(&self.corner, &incoming.corner);
         if self.source != incoming.source || self.fit != incoming.fit {
             self.shown = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
         self.source = incoming.source;
         self.fit = incoming.fit;
-        self.radius = incoming.radius;
+        self.corner = incoming.corner;
         self.frame = incoming.frame;
         change
     }
@@ -187,7 +188,10 @@ impl<S: 'static> Widget<S> for Picture {
                 image.height() as i32,
             )
             .intersect(bounds);
-            painter.draw_image(image, origin, shown, cx.px(self.radius));
+            let radius = cx
+                .corner(self.corner)
+                .min(shown.width.min(shown.height) as f32 / 2.0);
+            painter.draw_image(image, origin, shown, radius);
         }
     }
 }

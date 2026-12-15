@@ -11,6 +11,7 @@ use crate::{
 
 #[derive(Default)]
 struct Prefs {
+    light: bool,
     hidden: bool,
     images: bool,
     sort: usize,
@@ -21,6 +22,13 @@ struct Prefs {
 }
 
 impl App for Prefs {
+    fn theme(&self) -> crate::Theme {
+        match self.light {
+            true => crate::Theme::light(),
+            false => crate::Theme::dark(),
+        }
+    }
+
     fn view(&self, _window: WindowId) -> Element<Self> {
         column![
             switch("显示隐藏文件", self.hidden).on_toggle(|app: &mut Prefs, on| app.hidden = on),
@@ -143,6 +151,72 @@ fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
         opaque(palette.high),
         "关了以后轨道回到底色"
     );
+}
+
+/// 勾选框悬停时垫的底和方框同心：四个角外面也垫着一圈，不是一个圆让框角快戳出去（2026-12-14 用户：「直角都快
+/// 从高亮里戳出去了」）。
+#[test]
+fn the_checkbox_hover_wraps_its_corners_too() {
+    let mut harness = Harness::new(Prefs::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let tree = &harness.tree();
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
+    let bounds = tree.bounds(tree.children(root)[1]);
+    let (left, top) = (bounds.x, bounds.y + (bounds.height - 20) / 2);
+    // 方框四个角往外斜着各三个像素：圆的话这里已经在圆外面了。
+    let corners = [
+        (left - 3, top - 3),
+        (left + 22, top - 3),
+        (left - 3, top + 22),
+        (left + 22, top + 22),
+    ];
+    let before = corners.map(|(x, y)| harness.pixel(x, y));
+    let (x, y) = center_of(&harness, 1);
+    harness.point_at(None, x, y);
+    harness.settle();
+    let after = corners.map(|(x, y)| harness.pixel(x, y));
+    for (corner, (before, after)) in corners.iter().zip(before.iter().zip(after)) {
+        assert_ne!(*before, after, "角外 {corner:?} 也垫着");
+    }
+}
+
+/// 画布上的一个像素当成颜色。
+fn pixel_color([r, g, b, _]: [u8; 4]) -> Color {
+    let channel = |value: u8| f32::from(value) / 255.0;
+    Color::rgba(channel(r), channel(g), channel(b), 1.0)
+}
+
+/// 选中和没选的标签一眼分得出：深浅两套里底色的对比度都到界面控件的下限 3:1（2026-12-14 用户：「标签的选中和没选
+/// 的颜色根本分辨不出来」）。
+#[test]
+fn a_chosen_chip_stands_out_from_an_unchosen_one() {
+    for light in [false, true] {
+        let mut harness = Harness::new(
+            Prefs {
+                light,
+                ..Prefs::default()
+            },
+            WIDTH,
+            HEIGHT,
+        );
+        harness.settle();
+        let tree = &harness.tree();
+        let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
+        let chip = tree.bounds(tree.children(root)[3]);
+        // 右边内边距里：不碰字和色点。
+        let (x, y) = (chip.right() - 4, chip.y + chip.height / 2);
+        let off = harness.pixel(x, y);
+        harness.click(f64::from(x), f64::from(y));
+        harness.send(InputEvent::PointerLeft);
+        harness.settle();
+        assert!(harness.runtime.app().work);
+        let on = harness.pixel(x, y);
+        let contrast = crate::theme::contrast(pixel_color(on), pixel_color(off));
+        assert!(
+            contrast >= 3.0,
+            "浅色 {light}：选中 {on:?}、没选 {off:?} 对比度只有 {contrast:.2}"
+        );
+    }
 }
 
 #[test]

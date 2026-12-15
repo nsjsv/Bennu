@@ -21,7 +21,13 @@ impl<A: App> Pane<A> {
             return;
         }
         match event {
+            InputEvent::Key(_) => self.keys_drive(),
+            InputEvent::PointerPressed { .. } => self.pointer_drives(common, now),
+            _ => {}
+        }
+        match event {
             InputEvent::PointerMoved { x, y } => {
+                let moved = self.pointer != Some((x, y));
                 self.pointer = Some((x, y));
                 let event = Event::PointerMoved { x, y };
                 // 按住拖动时悬停不换：拖出按钮、拖滚动条时，按住的那个一直亮着。
@@ -31,7 +37,15 @@ impl<A: App> Pane<A> {
                     }
                     None => {
                         let path = self.hit(x, y);
+                        // 指针真挪到了别的控件上才收回悬停底：内容在不动的指针底下滚过去（键盘挪焦点滚的）不算。
+                        if moved && path.last() != self.hovered.last() {
+                            self.pointer_drives(common, now);
+                        }
                         self.update_hover(common, path.clone(), now);
+                        // 指针还在窗口上挪：悬停底正等着回去的话从头等，划过控件之间的空白时不回去又出来。
+                        if moved && self.pointer_on_window() {
+                            self.glow.pointer_moved();
+                        }
                         self.bubble(common, &path, &event, now);
                     }
                 }
@@ -109,7 +123,7 @@ impl<A: App> Pane<A> {
                     None => self.focused,
                 });
                 let path = target.map(|id| self.tree.path_to(id)).unwrap_or_default();
-                if self.bubble(common, &path, &Event::Key(input.clone()), now) == Status::Handled {
+                if self.key_along(common, &path, &input, now) == Status::Handled {
                     return;
                 }
                 if dialog.is_none() && common.app.shortcut(self.id, &input) {

@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
+use tondo::{Key, Painter, PointerButton, Rect, Spring, SpringParams};
 
 use super::jelly::{squeezed, JellySpan};
 use super::press::{quantize, Pressable};
@@ -20,6 +20,10 @@ const KNOB_RADIUS: f32 = 9.0;
 const HALO_RADIUS: f32 = 16.0;
 const SLIDER_HEIGHT: f32 = 24.0;
 const PROGRESS_HEIGHT: f32 = 6.0;
+
+/// 方向键一下、翻页键一下走全程的几分之一。
+const KEY_STEP: f64 = 1.0 / 20.0;
+const PAGE_STEP: f64 = 1.0 / 5.0;
 
 type ChangeAction<S> = Rc<dyn Fn(&mut S, f64)>;
 
@@ -229,8 +233,35 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 self.pressable.hover(inside);
                 Status::Ignored
             }
-            _ => Status::Ignored,
+            Event::ShowFocus(shown) => {
+                self.pressable.show_focus(shown);
+                Status::Ignored
+            }
+            _ => match event {
+                // 键盘：左下减、右上加，翻页键走一大步，Home、End 到头；圆钮滑过去。
+                Event::Key(input) => {
+                    let current = fraction(&self.range, self.value);
+                    let position = match input.key {
+                        Key::Left | Key::Down => current - KEY_STEP,
+                        Key::Right | Key::Up => current + KEY_STEP,
+                        Key::PageDown => current - PAGE_STEP,
+                        Key::PageUp => current + PAGE_STEP,
+                        Key::Home => 0.0,
+                        Key::End => 1.0,
+                        _ => return Status::Ignored,
+                    }
+                    .clamp(0.0, 1.0);
+                    self.position.move_to(position, position);
+                    report(self, cx, position);
+                    Status::Handled
+                }
+                _ => Status::Ignored,
+            },
         }
+    }
+
+    fn focusable(&self) -> bool {
+        self.action.is_some()
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

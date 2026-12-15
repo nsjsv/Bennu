@@ -49,6 +49,7 @@ mod widgets {
     mod thumb;
     pub mod toast;
     pub mod tooltip;
+    mod type_ahead;
     pub mod window;
 }
 
@@ -58,7 +59,7 @@ pub use handle::Handle;
 pub use labels::Labels;
 pub use runtime::{FrameStats, Runtime};
 pub use selection::Selection;
-pub use theme::{Palette, Radii, Theme, Tint, Tone};
+pub use theme::{Corner, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
 pub use tondo::accesskit;
 pub use tondo::{
     Activation, Parent, PointerShape, PopupSide, Rendering, SystemSettings, Tray, TrayEvent,
@@ -130,6 +131,12 @@ pub trait App: Sized + 'static {
     /// 不放大时的）也跟着放大。变了所有窗口重排、整面重画。默认 1。
     fn zoom(&self) -> f32 {
         1.0
+    }
+
+    /// 应用自己的「动画」设置：返回假时所有动画直接到位，不弹、不滑、不淡（不喜欢动画的用户）。系统设置里开着
+    /// 「少动画」时不管这里都直接到位。默认真。
+    fn animations(&self) -> bool {
+        true
     }
 
     /// 用什么画（设置里的「显卡加速」）：变了框架给所有窗口换上新的画布、整面重画。默认 CPU。
@@ -245,7 +252,7 @@ pub mod prelude {
         button, checkbox, chip, column, container, drag_window, fill, icon, icon_button, item,
         layers, lazy, list, masonry, nav, progress, radio, row, scroll, segmented, select, share,
         slider, space, switch, text, text_input, toast, tooltip, wrap, Align, App, ButtonStyle,
-        Edges, Element, Icon, Length, Theme, Tone,
+        Corner, Edges, Element, Icon, Length, TextSize, Theme, Tone,
     };
     pub use tondo::FontWeight;
 }

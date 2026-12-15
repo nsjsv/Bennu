@@ -6,7 +6,7 @@ use std::rc::Rc;
 use tondo::FontWeight;
 use tondo_ui::{
     column, container, icon, item, row, rule, segmented, select, space, text, Align, Edges,
-    Element, Icon, Tone,
+    Element, Icon, TextSize, Tone,
 };
 
 use super::app::{SettingsApp, SHEET_INSET};
@@ -19,8 +19,6 @@ const ROW_INSET: f32 = 12.0;
 const ROW_HEIGHT: f32 = 44.0;
 /// 右边控件那一栏多宽：下拉框、输入框占满它，左边都对齐；开关、分段这些贴着右边。
 const CONTROL_WIDTH: f32 = 260.0;
-/// 说明的字号。
-const NOTE_SIZE: f32 = 12.5;
 
 pub(super) type Item = Element<SettingsApp>;
 
@@ -39,7 +37,7 @@ impl Note {
         };
         // 说明长了折行，不截掉。
         tondo_ui::paragraph(words.clone())
-            .size(NOTE_SIZE)
+            .size(TextSize::Caption)
             .tone(tone)
             .width(tondo_ui::fill())
             .into()
@@ -94,7 +92,7 @@ pub(super) fn entry(rows: Vec<Item>) -> Item {
 fn heading(title: String) -> Item {
     inset(
         text(title)
-            .size(13.0)
+            .size(TextSize::Caption)
             .weight(FontWeight::Medium)
             .tone(Tone::Muted),
     )
@@ -126,7 +124,7 @@ fn described(words: String) -> Item {
 
 /// 名字和说明那一列。
 fn label(title: String, note: Option<Note>) -> Item {
-    let mut label = vec![text(title).size(14.0).into()];
+    let mut label = vec![text(title).into()];
     label.extend(note.as_ref().map(Note::view));
     column(label).gap(3.0).width(tondo_ui::fill()).into()
 }

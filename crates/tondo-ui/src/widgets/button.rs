@@ -105,7 +105,7 @@ impl<S: 'static> Widget<S> for Button<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().body);
+        let size = cx.font_px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()
@@ -200,6 +200,7 @@ impl<S: 'static> Widget<S> for Button<S> {
                 Status::Handled
             }
             Event::Activate(Pressed::Itself) => {
+                self.pressable.tap();
                 cx.update(|app| action(app));
                 Status::Handled
             }
@@ -208,12 +209,20 @@ impl<S: 'static> Widget<S> for Button<S> {
                 self.pressable.hover(*inside);
                 Status::Ignored
             }
+            Event::ShowFocus(shown) => {
+                self.pressable.show_focus(*shown);
+                Status::Ignored
+            }
             _ => Status::Ignored,
         }
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    fn focusable(&self) -> bool {
+        self.on_press.is_some()
     }
 }
 

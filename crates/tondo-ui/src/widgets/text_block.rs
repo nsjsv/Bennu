@@ -1,14 +1,15 @@
 //! 多行的一段字（预览里的正文、属性页里的值）：按宽度折行，能拖着选、双击选词、三击选一行、Ctrl+A 全选、
-//! Ctrl+C 复制，右键有复制、全选。选好的进主选区（别处中键粘贴）。
+//! Ctrl+C 复制，右键有复制、全选。选好的进主选区（别处中键粘贴）。点了才拿焦点，不在 Tab 的路上：设置里每行
+//! 的说明都是它，一段段停过去 Tab 就走不到控件了。
 
 use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{FontWeight, Key, Painter, Paragraph, PointerButton, PointerShape};
+use tondo::{Key, Painter, Paragraph, PointerButton, PointerShape};
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
-use super::press::Clicks;
-use crate::theme::Tone;
+use super::press::{Clicks, Stretch};
+use crate::theme::{TextSize, Tone};
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -16,8 +17,7 @@ use crate::widget::{
 
 pub struct TextBlock {
     content: String,
-    /// 字号（逻辑像素）；`None` 用主题的正文字号。
-    size: Option<f32>,
+    size: TextSize,
     tone: Tone,
     frame: Frame,
     /// 排好的字，和排它时的物理字号、折行宽度。
@@ -25,6 +25,8 @@ pub struct TextBlock {
     /// 选中那一段的两头：拖的起点和现在的位置。
     selection: Option<(usize, usize)>,
     clicks: Clicks,
+    /// 按下时选的（双击的词、三击的行）：拖着从它往外扩。
+    stretch: Stretch,
     dragging: bool,
     has_focus: bool,
     menu: EditMenu,
@@ -35,7 +37,7 @@ pub struct TextBlock {
 pub fn paragraph(content: impl Into<String>) -> TextBlock {
     TextBlock {
         content: content.into(),
-        size: None,
+        size: TextSize::Body,
         tone: Tone::Text,
         frame: Frame {
             width: fill(),
@@ -44,6 +46,7 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         shaped: None,
         selection: None,
         clicks: Clicks::default(),
+        stretch: Stretch::default(),
         dragging: false,
         has_focus: false,
         menu: EditMenu::default(),
@@ -51,8 +54,8 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
 }
 
 impl TextBlock {
-    pub fn size(mut self, logical: f32) -> Self {
-        self.size = Some(logical);
+    pub fn size(mut self, size: TextSize) -> Self {
+        self.size = size;
         self
     }
 
@@ -134,7 +137,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         let width = constraints
             .fit(self.frame, Extent::new(constraints.max.width, 0.0), scale)
             .width;
-        let size = cx.font_px(self.size.unwrap_or(cx.theme().body));
+        let size = cx.font_px(cx.theme().text.of(self.size));
         let stale = self
             .shaped
             .as_ref()
@@ -142,7 +145,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         if stale {
             let paragraph =
                 cx.text()
-                    .paragraph(&self.content, size, FontWeight::Regular, Some(width));
+                    .paragraph(&self.content, size, self.size.weight(), Some(width));
             self.shaped = Some((size, width, paragraph));
         }
         let (_, _, paragraph) = self.shaped.as_ref().expect("刚排好");
@@ -165,7 +168,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
         if let Some(range) = self.selected().filter(|_| self.has_focus) {
             for span in paragraph.spans(range) {
-                painter.fill_rect(span.translate(bounds.x, bounds.y), palette.accent_soft);
+                painter.fill_rect(span.translate(bounds.x, bounds.y), palette.selection);
             }
         }
         paragraph.draw(
@@ -200,22 +203,28 @@ impl<S: 'static> Widget<S> for TextBlock {
                     return Status::Handled;
                 };
                 let (_, _, paragraph) = self.shaped.as_ref().expect("能点到就排过");
-                let range = match self.clicks.press(cx, *x, *y) {
-                    1 => byte..byte,
-                    2 => paragraph.word_at(byte),
-                    _ => paragraph.line_at(byte),
+                let clicks = self.clicks.press(cx, *x, *y);
+                // 按着 Shift 单击：从原来选中的那头扩到这里。
+                let anchor = self.selection.map(|(anchor, _)| anchor);
+                self.stretch = match (cx.modifiers().shift, anchor, clicks) {
+                    (true, Some(anchor), 1) => Stretch::press(1, anchor, paragraph),
+                    _ => Stretch::press(clicks, byte, paragraph),
                 };
-                self.selection = Some((range.start, range.end));
+                let range = self.stretch.origin();
+                self.selection = Some(match clicks {
+                    1 => self.stretch.to(byte, paragraph),
+                    _ => (range.start, range.end),
+                });
                 self.dragging = true;
                 cx.capture_pointer();
                 cx.invalidate(Change::PAINT);
                 Status::Handled
             }
             Event::PointerMoved { x, y } if self.dragging => {
-                if let (Some(byte), Some((anchor, _))) =
-                    (self.hit(cx.bounds(), *x, *y), self.selection)
+                if let (Some(byte), Some((_, _, paragraph))) =
+                    (self.hit(cx.bounds(), *x, *y), &self.shaped)
                 {
-                    self.selection = Some((anchor, byte));
+                    self.selection = Some(self.stretch.to(byte, paragraph));
                     cx.invalidate(Change::PAINT);
                 }
                 Status::Handled
@@ -249,10 +258,6 @@ impl<S: 'static> Widget<S> for TextBlock {
             }
             _ => Status::Ignored,
         }
-    }
-
-    fn focusable(&self) -> bool {
-        true
     }
 
     fn pointer_shape(&self) -> PointerShape {

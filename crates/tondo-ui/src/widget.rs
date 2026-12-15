@@ -14,7 +14,7 @@ pub(crate) use crate::event_cx::Outcome;
 
 use crate::element::{Element, Key};
 use crate::glow::{Look, Parking, Spot};
-use crate::theme::Theme;
+use crate::theme::{Corner, Theme};
 use crate::tree::{NodeId, Tree};
 use crate::units::{Constraints, Extent, Frame};
 
@@ -204,6 +204,10 @@ pub enum Event {
     Hovered(bool),
     /// 键盘焦点来了、走了。
     Focused(bool),
+    /// 焦点的样子显出来（用键盘挪到了这里）、藏起来（指针按下、挪到了别的控件上）。和悬停一样，拿着焦点的控件
+    /// 和它的祖先都收到（包着图标按钮的提示也出来）。窗口里由那一块悬停底显（[`crate::glow`]），浮层里的控件
+    /// 自己显：照悬停那样画。
+    ShowFocus(bool),
     /// 拿着焦点时，指针在窗口别处按下了（没按在自己身上，焦点也没被别的控件要走）。输入框、能选的字借此交出焦点
     /// （打完字点别处就不再往框里打）；列表不理，点工具栏的按钮以后方向键照样选。
     PressedElsewhere,
@@ -383,8 +387,16 @@ pub trait Widget<S: 'static>: AsAny {
         Status::Ignored
     }
 
+    /// 能用 Tab 挪到、拿键盘焦点。拿着焦点、焦点显出来时按空格、回车，先交 [`Event::Key`]，没用掉再交
+    /// [`Event::Activate`]（和读屏软件按一下一样）。
     fn focusable(&self) -> bool {
         false
+    }
+
+    /// 子孙里 `area` 这一块（物理像素，窗口坐标）要露出来（键盘把焦点挪到了它上面）：滚的控件滚到看得见它。
+    /// `bounds` 是自己的范围。
+    fn reveal(&mut self, _area: Rect, _bounds: Rect) -> Change {
+        Change::NONE
     }
 
     /// 描述里说一出现就该有键盘焦点（`.focused(true)`）：新建这个控件时框架替它要。已经在树上的
@@ -656,6 +668,11 @@ impl<S: 'static> LayoutCx<'_, S> {
         self.tree.opener_spot(self.node, &self.shared.theme)
     }
 
+    /// 弹出面（菜单）用：开它的控件所在的面上的一块换到菜单自己的坐标里（[`Tree::menu_local`]）。
+    pub(crate) fn menu_local(&self, rect: Rect) -> Option<Rect> {
+        self.tree.menu_local(self.node, rect)
+    }
+
     /// 排版时才定下、要动起来的（按排出来的位置对上的果冻块、滚过去以后换了条目的悬停块）：
     /// 从下一帧起推 [`Widget::animate`]。推动画在排版之前，排版里才开始的动画不说就没人推。
     pub fn animate(&mut self) {
@@ -684,6 +701,12 @@ impl PaintCx<'_> {
     /// 浮层、弹出面里的照旧自己画。
     pub fn glow_covers_hover(&self) -> bool {
         matches!(self.underglow, Underglow::Window(_))
+    }
+
+    /// `corner` 这一档画在自己的范围上是多大（物理像素）：[`Corner::Round`] 是短边的一半。
+    pub fn corner(&self, corner: Corner) -> f32 {
+        let half = self.bounds.width.min(self.bounds.height) as f32 / 2.0;
+        self.px(self.theme.radius.of(corner)).min(half)
     }
 
     /// 带底色的控件画完自己的底接着调：窗口那一块悬停底画在这上面、内容底下。

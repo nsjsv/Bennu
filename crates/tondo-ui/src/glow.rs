@@ -32,8 +32,9 @@ const LAYER: f32 = 0.07;
 /// 颜色太像，包裹起来看起来像是按钮放大了」）。
 const WRAP: f32 = 7.0;
 const GAP: f32 = 3.0;
-/// 指针离开这么久（秒）才回去：从一行移到下一行要划过中间的缝。
-const LINGER: f64 = 0.12;
+/// 指针停在不要悬停底的地方这么久（秒）才回去。还在挪就一直等（[`Glow::pointer_moved`]）：从一个控件挪到远处
+/// 另一个，路上划过空白不回去又出来（2026-12-14 用户：「不然鼠标移动的时候悬浮总是飞回去又回来了」）。
+const LINGER: f64 = 0.2;
 /// 从侧栏那一块伸出来的那一截：伸出去多远、多粗（按那一块的高算）。
 const REACH: f64 = 0.8;
 const TONGUE: f64 = 0.55;
@@ -73,12 +74,12 @@ impl Spot {
     }
 
     /// 隔开一道、包着 `bounds` 的一圈（自己有底色的：下拉框、开关、输入框、按钮）。`radius` 是控件自己的
-    /// 圆角（物理像素）。
+    /// 圆角（物理像素）：一圈的外沿和它同心，直角的控件（圆角收没了）外面也是直角。
     pub fn wrapping(bounds: Rect, radius: f32, scale: f32) -> Self {
         let wrap = (WRAP * scale).round();
         Self {
             rect: bounds.inset(-(wrap as i32)),
-            radius: radius + wrap,
+            radius: if radius > 0.0 { radius + wrap } else { 0.0 },
             ring: Some(wrap - (GAP * scale).round()),
         }
     }
@@ -203,6 +204,12 @@ impl Look {
         self.roam.and_then(|shape| shape.ring)
     }
 
+    /// 跑出去的那一块只画在哪里面（测试看它到的时候裁不裁）。
+    #[cfg(test)]
+    pub(crate) fn roam_clip(&self) -> Option<Rect> {
+        self.roam.map(|shape| shape.clip)
+    }
+
     /// 两块各自取整到像素（测试看它们走到哪了）。
     #[cfg(test)]
     pub(crate) fn rects(&self) -> [Option<Rect>; 2] {
@@ -253,6 +260,8 @@ pub(crate) struct Glow<K> {
     /// 垫在哪个控件底下（或正往它去）；`None` 是在回去的路上或已经合上了。
     target: Option<K>,
     goal: Option<Spot>,
+    /// 整块已经缩进了目标四周那一圈里（到了）：这以后只画在目标露出来的那块里。换目标时清掉。
+    fitted: bool,
     /// 指针离开以后还要等多久才回去（秒）。
     lingering: Option<f64>,
     /// 只画在这里面：到了以后是目标露出来的那块（滚到卡片标题底下的半行不画到标题上），路上是整个窗口。
@@ -279,6 +288,7 @@ impl<K: Copy + PartialEq> Glow<K> {
             stage: Stage::Home,
             target: None,
             goal: None,
+            fitted: false,
             lingering: None,
             clip: Rect::default(),
             goal_clip: Rect::default(),
@@ -321,6 +331,7 @@ impl<K: Copy + PartialEq> Glow<K> {
                     self.follow(spot);
                 } else {
                     self.target = Some(id);
+                    self.fitted = false;
                     self.head_to(spot);
                 }
             }
@@ -337,6 +348,28 @@ impl<K: Copy + PartialEq> Glow<K> {
             }
             None => {}
         }
+    }
+
+    /// 指针挪了一下：正等着回去的话从头等。
+    pub(crate) fn pointer_moved(&mut self) {
+        if self.lingering.is_some() {
+            self.lingering = Some(LINGER);
+        }
+    }
+
+    /// 还合着时从 `spot` 出门，不从停的地方（下拉框的菜单：从按下的地方出来，看得出是从哪儿点开的）。下一次
+    /// [`Self::aim`] 照常朝要去的地方走。
+    pub(crate) fn depart_from(&mut self, spot: Spot, scale: f32) {
+        if self.stage != Stage::Home {
+            return;
+        }
+        self.unit = f64::from(UNIT * scale);
+        let (x, y) = units(spot.rect, self.unit);
+        self.x.jump_to(x.0, x.1);
+        self.y.jump_to(y.0, y.1);
+        self.radius.jump_to(f64::from(spot.radius) / self.unit);
+        self.fill.jump_to(1.0);
+        self.stage = Stage::Settle;
     }
 
     /// 侧栏那一块：指针在侧栏的项上就滑过去；停的那一项挪了（侧栏滚了）跟着走；那一项没了（侧栏换了）
@@ -396,21 +429,20 @@ impl<K: Copy + PartialEq> Glow<K> {
     }
 
     /// 同一个控件挪了地方（滚动、重排）：到了的跟着一起走，不晃；还在路上的朝它的新位置去。
+    /// 同一个控件换了圆角、包着它的那一圈（换了主题的圆角档）：照新样子变过去。
     fn follow(&mut self, spot: Spot) {
         let moved = self.goal.is_none_or(|goal| goal.rect != spot.rect);
+        let changed = self.goal != Some(spot);
         self.goal = Some(spot);
-        if !moved {
+        if !changed || self.stage != Stage::Settle {
             return;
         }
-        let (x, y) = units(spot.rect, self.unit);
-        match self.stage {
-            Stage::Settle if self.x.is_settled() && self.y.is_settled() => {
-                self.x.jump_to(x.0, x.1);
-                self.y.jump_to(y.0, y.1);
-            }
-            Stage::Settle => self.settle(spot),
-            _ => {}
+        if moved && self.x.is_settled() && self.y.is_settled() {
+            let (x, y) = units(spot.rect, self.unit);
+            self.x.jump_to(x.0, x.1);
+            self.y.jump_to(y.0, y.1);
         }
+        self.settle(spot);
     }
 
     /// 换了要去的地方：滑过去；从侧栏那一块出门去远处时先伸出一截。
@@ -446,6 +478,7 @@ impl<K: Copy + PartialEq> Glow<K> {
     /// 回去合上：滑回侧栏那一块；没有侧栏的原地淡出。
     fn go_home(&mut self) {
         self.target = None;
+        self.fitted = false;
         self.lingering = None;
         let Some(home) = self.home() else {
             self.goal = None;
@@ -536,14 +569,23 @@ impl<K: Copy + PartialEq> Glow<K> {
             }
             _ => {}
         }
-        // 中心到了目标上才只画在目标露出来的那块、目标四周一点点里：路上就裁的话，滑过来的那一段一下没了；
-        // 到了以后冲过头的那一点不伸到滚动条、窗口边上。
-        let (x, y) = (middle(self.x.edges()), middle(self.y.edges()));
+        // 整块缩进了目标四周一点点里以后才只画在目标露出来的那块、四周那一圈里：路上就裁的话，滑过来的那一段
+        // 一下没了；还比目标大一圈的时候裁，到的那一帧大半块一下没了（2026-12-14 用户：「前一秒还是完整的，后一帧
+        // 就被遮住了好多」）。到了以后冲过头的那一点不伸到滚动条、窗口边上。
         let margin = (OVERSHOOT_ROOM * self.unit).round() as i32;
         self.clip = match (self.stage, self.goal) {
             (Stage::Settle, Some(goal)) if self.target.is_some() => {
                 let room = goal.rect.inset(-margin);
-                match room.contains(x * self.unit, y * self.unit) {
+                let px = |value: f64| (value * self.unit).round() as i32;
+                let (x, y) = (self.x.edges(), self.y.edges());
+                let drawn = Rect::from_edges(
+                    px(x.0.min(x.1)),
+                    px(y.0.min(y.1)),
+                    px(x.0.max(x.1)),
+                    px(y.0.max(y.1)),
+                );
+                self.fitted |= room.contains_rect(drawn);
+                match self.fitted {
                     true => self.goal_clip.intersect(room),
                     false => self.window,
                 }
@@ -631,7 +673,8 @@ fn shape((x, y): Span2, radius: f64, ring: f64, unit: f64, clip: Rect) -> Shape 
         px(y.0.max(y.1)),
     ];
     let shortest = (edges[2] - edges[0]).min(edges[3] - edges[1]).max(0.0);
-    let ring = px(ring.max(0.0));
+    // 一圈的宽落在整像素上：边停稳以后描边能查角上的覆盖率表，不逐像素算；一像素一档地变宽变窄看不出跳。
+    let ring = ((ring.max(0.0) * unit) as f32).round();
     Shape {
         edges,
         radius: px(radius.max(0.0)).min(shortest / 2.0),

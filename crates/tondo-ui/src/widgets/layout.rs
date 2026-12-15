@@ -3,7 +3,7 @@
 use tondo::Painter;
 
 use crate::element::Element;
-use crate::theme::Tone;
+use crate::theme::{Corner, Tone};
 use crate::units::{Align, Axis, Constraints, Edges, Extent, Frame, Length};
 use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
 
@@ -245,8 +245,7 @@ fn constraints_along(axis: Axis, main: f32, cross: f32) -> Constraints {
 struct ContainerProps {
     padding: Edges,
     background: Option<Tone>,
-    /// 圆角（逻辑像素）。
-    radius: f32,
+    corner: Corner,
     border: Option<(Tone, f32)>,
     /// 底下的影子有多散（逻辑像素的 σ）。
     shadow: Option<f32>,
@@ -266,7 +265,7 @@ pub fn container<S: 'static>(child: impl Into<Element<S>>) -> Container<S> {
         props: ContainerProps {
             padding: Edges::ZERO,
             background: None,
-            radius: 0.0,
+            corner: Corner::Square,
             border: None,
             shadow: None,
             align_x: Align::Start,
@@ -288,8 +287,8 @@ impl<S: 'static> Container<S> {
         self
     }
 
-    pub fn radius(mut self, logical: f32) -> Self {
-        self.props.radius = logical;
+    pub fn corner(mut self, corner: Corner) -> Self {
+        self.props.corner = corner;
         self
     }
 
@@ -360,10 +359,10 @@ impl<S: 'static> Widget<S> for ContainerWidget {
             incoming.props.align_y,
             incoming.props.frame,
         );
-        let looks = (props.background, props.radius, props.border, props.shadow);
+        let looks = (props.background, props.corner, props.border, props.shadow);
         let incoming_looks = (
             incoming.props.background,
-            incoming.props.radius,
+            incoming.props.corner,
             incoming.props.border,
             incoming.props.shadow,
         );
@@ -413,7 +412,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let radius = cx.px(self.props.radius);
+        let radius = cx.corner(self.props.corner);
         if let Some(sigma) = self.props.shadow {
             let offset = cx.px(sigma * SHADOW_DROP).round() as i32;
             painter.draw_shadow(

@@ -652,7 +652,6 @@ impl SaveBar {
             false => Tone::Muted,
         };
         let mut parts: Vec<Element<SettingsApp>> = vec![paragraph(self.status.clone())
-            .size(13.0)
             .tone(tone)
             .width(tondo_ui::fill())
             .into()];

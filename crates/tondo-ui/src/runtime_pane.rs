@@ -32,6 +32,9 @@ impl<A: App> Pane<A> {
             hovered: Vec::new(),
             captured: None,
             focused: None,
+            focus_shown: false,
+            driver: super::focus::Driver::Pointer,
+            reveal_pending: false,
             focus_before_dialog: None,
             tips: Tips::default(),
             frames: Frames::default(),
@@ -67,10 +70,12 @@ impl<A: App> Pane<A> {
             return;
         }
         let element = common.app.view(self.id);
+        let shown = self.shown_path();
         self.tree.reconcile_root(element, &common.app);
         self.access_stale = true;
         self.find_glow_home();
         self.forget_removed();
+        self.reshow(common, shown, now);
         self.settle_focus(common, now);
         self.trap_focus(common, now);
     }
@@ -279,9 +284,11 @@ impl<A: App> Pane<A> {
     ) {
         if self.tree.needs_layout() {
             let constraints = Constraints::tight(self.size.width as f32, self.size.height as f32);
+            let shown = self.shown_path();
             self.tree
                 .layout_root(constraints, &mut common.shared, &common.app);
             self.forget_removed();
+            self.reshow(common, shown, now);
             self.access_stale = true;
             // 内容在不动的指针底下挪了（滚动、展开），悬停跟着换到现在指针下面的那个。
             if let (Some((x, y)), None) = (self.pointer, self.captured) {
@@ -291,6 +298,7 @@ impl<A: App> Pane<A> {
                 }
             }
         }
+        self.reveal_shown_focus();
         self.place_glow(common);
         // 还没交给平台画过的弹出面：攒着的变化没用，第一次总是整面画。
         let fresh: Vec<NodeId> = self
@@ -346,6 +354,7 @@ impl<A: App> Pane<A> {
             || self.tree.has_damage()
             || self.tree.is_animating()
             || self.glow.is_running()
+            || self.reveal_pending
     }
 
     pub(super) fn text_cursor(&self) -> Option<Rect> {

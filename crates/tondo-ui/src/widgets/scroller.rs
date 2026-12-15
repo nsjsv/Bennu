@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use tondo::{
-    Axis, Color, Inertia, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams,
+    Axis, Color, Inertia, Key, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams,
 };
 
 use crate::theme::Palette;
@@ -19,6 +19,8 @@ const THUMB_WIDTH: f32 = 6.0;
 /// 指针移到滚动条那一条上时滑块加宽多少，好拖。
 const THUMB_GROWTH: f32 = 4.0;
 const THUMB_MIN_LENGTH: f32 = 36.0;
+/// 翻一页翻看得见的长度的这么多：留一截上一屏的，读着接得上。
+const PAGE_SHARE: f64 = 0.9;
 /// 触控板两次滑动隔得比这久，就不算同一次滑动，速度从头算。
 const VELOCITY_RESET_SECONDS: f64 = 0.1;
 
@@ -228,6 +230,22 @@ impl Scroller {
                 .jump_to(wanted - distance.signum() * self.viewport);
         }
         self.offset.set_target(wanted);
+    }
+
+    /// 翻页键翻一屏（留一点上一屏的，接得上），Home、End 到头。返回是不是这几个键。
+    pub(crate) fn page(&mut self, key: Key) -> bool {
+        let page = self.viewport * PAGE_SHARE;
+        let target = self.offset.target();
+        let wanted = match key {
+            Key::PageUp => target - page,
+            Key::PageDown => target + page,
+            Key::Home => 0.0,
+            Key::End => self.max_offset(),
+            _ => return false,
+        };
+        self.inertia = None;
+        self.offset.set_target(wanted.clamp(0.0, self.max_offset()));
+        true
     }
 
     /// 处理这个方向的滚轮、触控板，拖滚动条。`step` 是滚轮一格滚多远（逻辑像素）。

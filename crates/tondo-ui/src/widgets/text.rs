@@ -3,7 +3,7 @@
 use tondo::accesskit::{Node, Role};
 use tondo::{Color, FontWeight, Painter, TextLine};
 
-use crate::theme::Tone;
+use crate::theme::{TextSize, Tone};
 use crate::units::{Align, Constraints, Extent, Frame, Length};
 use crate::widget::{newer, AccessCx, Change, LayoutCx, PaintCx, Widget};
 
@@ -12,9 +12,9 @@ struct TextProps {
     content: String,
     /// 分段（[`rich_text`]）：各段到第几个字节、什么颜色粗细；空的是整行一样（不多一次分配）。
     spans: Vec<SpanStyle>,
-    /// 字号（逻辑像素）；`None` 用主题的正文字号。
-    size: Option<f32>,
-    weight: FontWeight,
+    size: TextSize,
+    /// 不设是这一档默认的粗细（[`TextSize::weight`]）。
+    weight: Option<FontWeight>,
     tone: Tone,
     /// 在颜色角色上再乘的不透明度（选中行里淡一点的说明字）。
     opacity: f32,
@@ -69,8 +69,8 @@ pub fn text(content: impl Into<String>) -> Text {
         props: TextProps {
             content: content.into(),
             spans: Vec::new(),
-            size: None,
-            weight: FontWeight::Regular,
+            size: TextSize::Body,
+            weight: None,
             tone: Tone::Text,
             opacity: 1.0,
             align: Align::Start,
@@ -99,14 +99,20 @@ pub fn rich_text(spans: impl IntoIterator<Item = Span>) -> Text {
     line
 }
 
+impl TextProps {
+    fn weight(&self) -> FontWeight {
+        self.weight.unwrap_or(self.size.weight())
+    }
+}
+
 impl Text {
-    pub fn size(mut self, logical: f32) -> Self {
-        self.props.size = Some(logical);
+    pub fn size(mut self, size: TextSize) -> Self {
+        self.props.size = size;
         self
     }
 
     pub fn weight(mut self, weight: FontWeight) -> Self {
-        self.props.weight = weight;
+        self.props.weight = Some(weight);
         self
     }
 
@@ -157,7 +163,7 @@ impl<S: 'static> Widget<S> for Text {
         };
         let reshape = old.content != new.content
             || old.size != new.size
-            || old.weight != new.weight
+            || old.weight() != new.weight()
             || (!new.spans.is_empty() && cuts(old) != cuts(new));
         let mut change = Change::paint_if(old, new);
         if reshape || old.frame != new.frame {
@@ -175,7 +181,7 @@ impl<S: 'static> Widget<S> for Text {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(self.props.size.unwrap_or(cx.theme().body));
+        let size = cx.font_px(cx.theme().text.of(self.props.size));
         if self
             .shaped
             .as_ref()
@@ -183,7 +189,7 @@ impl<S: 'static> Widget<S> for Text {
         {
             let props = &self.props;
             let line = if props.spans.is_empty() {
-                cx.text().line(&props.content, size, props.weight)
+                cx.text().line(&props.content, size, props.weight())
             } else {
                 let mut start = 0;
                 let parts: Vec<(&str, FontWeight)> = props
@@ -192,7 +198,7 @@ impl<S: 'static> Widget<S> for Text {
                     .map(|span| {
                         let part = &props.content[start..span.end];
                         start = span.end;
-                        (part, span.weight.unwrap_or(props.weight))
+                        (part, span.weight.unwrap_or(props.weight()))
                     })
                     .collect();
                 cx.text().rich_line(&parts, size)

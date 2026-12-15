@@ -9,7 +9,7 @@ use tondo::Application;
 use super::harness::Harness;
 use crate::{
     button, column, container, fill, layers, lazy, list, scroll, text, Align, App, ButtonStyle,
-    Element, Tone, WindowId, MAIN_WINDOW,
+    Corner, Element, TextSize, Tone, WindowId, MAIN_WINDOW,
 };
 
 const ROWS: usize = 100_000;
@@ -37,7 +37,7 @@ impl App for Files {
         let badge = container(text("浮层"))
             .padding(8)
             .background(Tone::Raised)
-            .radius(8.0);
+            .corner(Corner::Row);
         layers![rows, badge].align(Align::End).into()
     }
 }
@@ -191,7 +191,7 @@ impl App for Sections {
         let builds = Rc::clone(&self.header_builds);
         let header = lazy(self.title, move |app: &Sections| {
             builds.set(builds.get() + 1);
-            text(app.title).size(18.0).into()
+            text(app.title).size(TextSize::Title).into()
         });
         column![
             header,

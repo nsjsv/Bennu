@@ -7,7 +7,7 @@
 
 use std::sync::LazyLock;
 
-use tondo::Color;
+use tondo::{Color, FontWeight};
 
 /// 灰带的那一点点色相（OKLCH 角度）：略偏冷的灰。
 const ACCENT_HUE: f32 = 265.0;
@@ -52,6 +52,9 @@ pub struct Palette {
     pub on_accent_soft: Color,
     pub danger: Color,
     pub danger_soft: Color,
+    /// 选中的字底下垫的那层：强调色半透明，垫在输入框、卡片、窗口哪种底上都看得出，字照样看得清。
+    /// `accent_soft` 和输入框的底只差一点亮度，选中了像没选。
+    pub selection: Color,
     /// 分段控件里选中的那块：比底下那层亮。
     pub knob: Color,
     /// 开关、滑块的圆钮：深浅两套都近白，底下垫一点影子，像一颗实在的钮。
@@ -150,6 +153,7 @@ impl Palette {
             on_accent_soft: mix(self.on_accent_soft, other.on_accent_soft),
             danger: mix(self.danger, other.danger),
             danger_soft: mix(self.danger_soft, other.danger_soft),
+            selection: mix(self.selection, other.selection),
             knob: mix(self.knob, other.knob),
             thumb: mix(self.thumb, other.thumb),
             popover: mix(self.popover, other.popover),
@@ -200,14 +204,131 @@ impl Default for Radii {
     }
 }
 
+/// 圆角的档。容器、图片只按档取，不写死数字：用户把圆角收小、去掉时一起变（[`Radii::scaled`]）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Corner {
+    /// 直角。
+    #[default]
+    Square,
+    Window,
+    Card,
+    Panel,
+    Popover,
+    Control,
+    Inner,
+    Row,
+    Tip,
+    Checkbox,
+    /// 短边的一半（圆点、胶囊）：是圆的就一直是圆的，不跟着收小。
+    Round,
+}
+
+impl Radii {
+    /// 每一档乘 `roundness`：1 照常，0 全是直角（不喜欢圆角的用户）。圆钮、单选这些本来就是圆的不在其中。
+    pub fn scaled(self, roundness: f32) -> Radii {
+        let scale = |radius: f32| radius * roundness.max(0.0);
+        Radii {
+            window: scale(self.window),
+            card: scale(self.card),
+            panel: scale(self.panel),
+            popover: scale(self.popover),
+            control: scale(self.control),
+            inner: scale(self.inner),
+            row: scale(self.row),
+            tip: scale(self.tip),
+            checkbox: scale(self.checkbox),
+        }
+    }
+
+    /// `corner` 这一档多大（逻辑像素）。[`Corner::Round`] 是无穷大：画的时候夹到短边的一半
+    /// （[`crate::PaintCx::corner`]）。
+    pub fn of(&self, corner: Corner) -> f32 {
+        match corner {
+            Corner::Square => 0.0,
+            Corner::Window => self.window,
+            Corner::Card => self.card,
+            Corner::Panel => self.panel,
+            Corner::Popover => self.popover,
+            Corner::Control => self.control,
+            Corner::Inner => self.inner,
+            Corner::Row => self.row,
+            Corner::Tip => self.tip,
+            Corner::Checkbox => self.checkbox,
+            Corner::Round => f32::INFINITY,
+        }
+    }
+}
+
+/// 字号的档。字和控件只按档取，不写死数字。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextSize {
+    /// 说明、提示、个数、列头。
+    Caption,
+    /// 正文、控件里的字。
+    #[default]
+    Body,
+    /// 一组的小标题、侧栏顶上的名字。
+    Heading,
+    /// 对话框的标题。
+    Title,
+    /// 一页的标题。
+    Headline,
+    /// 一页里最大的那行（主窗口当前位置、关于页的程序名）。
+    Display,
+}
+
+impl TextSize {
+    /// 这一档默认的粗细：标题一类中等，正文、说明常规。只用这两种：很多中文字体没有更粗的字重。
+    pub fn weight(self) -> FontWeight {
+        match self {
+            TextSize::Caption | TextSize::Body => FontWeight::Regular,
+            _ => FontWeight::Medium,
+        }
+    }
+}
+
+/// 各档字号（逻辑像素）。相邻两档差约 1.125 倍：差得太少（比如 12.5 对 13.5）看不出是两档，只像没对齐。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextSizes {
+    pub caption: f32,
+    pub body: f32,
+    pub heading: f32,
+    pub title: f32,
+    pub headline: f32,
+    pub display: f32,
+}
+
+impl Default for TextSizes {
+    fn default() -> Self {
+        Self {
+            caption: 12.0,
+            body: 13.5,
+            heading: 15.0,
+            title: 17.0,
+            headline: 20.0,
+            display: 22.0,
+        }
+    }
+}
+
+impl TextSizes {
+    pub fn of(&self, size: TextSize) -> f32 {
+        match size {
+            TextSize::Caption => self.caption,
+            TextSize::Body => self.body,
+            TextSize::Heading => self.heading,
+            TextSize::Title => self.title,
+            TextSize::Headline => self.headline,
+            TextSize::Display => self.display,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub palette: Palette,
     pub radius: Radii,
-    /// 正文字号（逻辑像素）。
-    pub body: f32,
-    /// 说明文字。
-    pub caption: f32,
+    pub text: TextSizes,
     /// 按钮、输入框的高度。
     pub control_height: f32,
 }
@@ -244,8 +365,7 @@ impl Theme {
         Self {
             palette,
             radius: Radii::default(),
-            body: 13.5,
-            caption: 12.5,
+            text: TextSizes::default(),
             control_height: 36.0,
         }
     }
@@ -274,6 +394,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     on_accent_soft: neutral(0.96, 0.003),
     danger: danger(0.70, 0.11),
     danger_soft: danger(0.32, 0.045),
+    selection: neutral(0.90, 0.004).with_alpha(0.30),
     knob: neutral(0.34, 0.006),
     thumb: neutral(0.97, 0.003),
     popover: neutral(0.26, 0.006),
@@ -313,6 +434,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     on_accent_soft: neutral(0.18, 0.006),
     danger: danger(0.56, 0.14),
     danger_soft: danger(0.94, 0.025),
+    selection: neutral(0.25, 0.006).with_alpha(0.30),
     knob: neutral(1.0, 0.0),
     thumb: neutral(1.0, 0.0),
     popover: neutral(1.0, 0.0),
@@ -335,3 +457,36 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
         chroma: 0.075,
     },
 });
+
+/// 两种不透明颜色的对比度：相对亮度大的加 0.05 比小的加 0.05（无障碍标准的算法）。
+#[cfg(test)]
+pub(crate) fn contrast(one: Color, other: Color) -> f32 {
+    let luminance = |color: Color| {
+        let linear = |value: f32| match value <= 0.04045 {
+            true => value / 12.92,
+            false => ((value + 0.055) / 1.055).powf(2.4),
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    let (one, other) = (luminance(one), luminance(other));
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 选中的字在深浅两套、哪种底上都看得出选中了（原来垫的强调色淡底和输入框的底对比度只有 1.07），字照样看得清。
+    #[test]
+    fn selected_text_stands_out_on_every_surface() {
+        for (name, palette) in [("深色", *DARK), ("浅色", *LIGHT)] {
+            for back in [palette.window, palette.card, palette.raised, palette.high] {
+                let selected = back.over(palette.selection);
+                let shown = contrast(selected, back);
+                let read = contrast(palette.text, selected);
+                assert!(shown >= 1.8, "{name}：选中的和底只差 {shown:.2}");
+                assert!(read >= 4.5, "{name}：选中的字对比度 {read:.2}");
+            }
+        }
+    }
+}

@@ -233,3 +233,29 @@ fn a_notice_rises_lingers_and_offers_its_action() {
     assert!(harness.tree().bounds(toast_id).is_empty());
     assert!(!harness.wants_frame() && harness.runtime.next_wakeup(MAIN_WINDOW).is_none());
 }
+
+/// 用 Tab 挪到图标按钮上，焦点显出来：提示照样过半秒出来（图标没有字，用键盘的人也要看得到说明）；挪走收起。
+#[test]
+fn a_tooltip_also_shows_for_the_keyboard_focus() {
+    let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let tab = InputEvent::Key(tondo::KeyInput {
+        key: tondo::Key::Tab,
+        text: None,
+        modifiers: tondo::Modifiers::default(),
+    });
+    // 下拉框、按钮，第三下到「新建」。
+    for _ in 0..3 {
+        harness.send(tab.clone());
+        harness.settle();
+    }
+    if harness.runtime.next_wakeup(MAIN_WINDOW).is_some() {
+        harness.wait_for_wakeup();
+    }
+    harness.settle();
+    assert_eq!(bubbles(&harness), 1);
+    harness.send(tab);
+    harness.settle();
+    assert_eq!(bubbles(&harness), 0, "焦点挪到「删除」上，「新建」的收起");
+    assert_eq!(bubbles_of(&harness, 3), 1, "挨个看着，「删除」的接着就出来");
+}

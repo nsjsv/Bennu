@@ -7,8 +7,8 @@ use tokio::sync::mpsc;
 use tondo::{Backdrop, Key, KeyInput, Parent, WindowState};
 use tondo_ui::{
     container, drag_window, icon_button, nav, row, scroll, space, text, window_button, Activation,
-    Align, App, Edges, Element, Handle, Icon, Theme, Tone, Window, WindowButton, WindowId,
-    MAIN_WINDOW,
+    Align, App, Edges, Element, Handle, Icon, TextSize, Theme, Tone, Window, WindowButton,
+    WindowId, MAIN_WINDOW,
 };
 
 use super::page::field_line;
@@ -277,18 +277,14 @@ impl SettingsApp {
             .width(tondo_ui::fill());
         // 分类栏就是模糊的窗口底，顶上是窗口的名字；项离窗口边留一点，选中的那块不贴边。
         let title = drag_window(
-            container(
-                text(tr!("Settings"))
-                    .size(15.0)
-                    .weight(tondo::FontWeight::Medium),
-            )
-            .padding(Edges {
-                left: RAIL_INSET + 16.0,
-                ..Edges::ZERO
-            })
-            .align_y(Align::Center)
-            .width(tondo_ui::fill())
-            .height(HEADER_HEIGHT),
+            container(text(tr!("Settings")).size(TextSize::Heading))
+                .padding(Edges {
+                    left: RAIL_INSET + 16.0,
+                    ..Edges::ZERO
+                })
+                .align_y(Align::Center)
+                .width(tondo_ui::fill())
+                .height(HEADER_HEIGHT),
         );
         tondo_ui::column![
             title,
@@ -307,7 +303,7 @@ impl SettingsApp {
 
     /// 内容那张纸：顶上一条是分类名（二级页是返回和它的名字）、关闭按钮，拖它挪窗口；下面是这一页。
     fn sheet(&self, body: Element<Self>) -> Element<Self> {
-        let title = |words: String| text(words).size(20.0).weight(tondo::FontWeight::Medium);
+        let title = |words: String| text(words).size(TextSize::Headline);
         let heading: Element<Self> = match &self.snapshot.subpage {
             Some(name) => row![
                 icon_button(self.symbol(IconSymbol::ArrowLeft)).on_press(

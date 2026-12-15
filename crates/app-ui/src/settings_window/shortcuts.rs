@@ -4,8 +4,8 @@
 use bennu_theme::icons::IconSymbol;
 use tondo::{Key, KeyInput};
 use tondo_ui::{
-    button, container, icon_button, key_capture, row, space, text, tooltip, Align, Edges, Element,
-    Tone,
+    button, container, icon_button, key_capture, row, space, text, tooltip, Align, Corner, Edges,
+    Element, Tone,
 };
 
 use super::app::SettingsApp;
@@ -232,7 +232,7 @@ fn recorder() -> Element<SettingsApp> {
             })
             .align_y(Align::Center)
             .border(Tone::Accent, 1.5)
-            .radius(10.0)
+            .corner(Corner::Control)
             .height(36.0),
     )
     .on_key(record)

@@ -12,7 +12,7 @@ pub struct Preedit {
 }
 
 /// 输入框（单行、多行）里的文字、光标和选中的一段。光标按字素（用户眼里的一个字）移动和删除，
-/// 不会把一个带声调的字母、一个表情拆成两半。
+/// 不会把一个带声调的字母、一个表情拆成两半；按住 Ctrl 按词挪、按词删。能撤销、重做。
 #[derive(Clone, Debug, Default)]
 pub struct TextEdit {
     text: String,
@@ -21,6 +21,35 @@ pub struct TextEdit {
     /// 选中那一段的另一头（拖、按住 Shift 挪时不动的那头）；和光标一样时就是没选中。
     anchor: Option<usize>,
     preedit: Option<Preedit>,
+    history: History,
+}
+
+/// 撤销、重做：每一步记下改之前的样子。连着打的一个词、连着按的删除并成一步（打一句话撤销时一个词一个词退，
+/// 不是一个字一个字退）。
+#[derive(Clone, Debug, Default)]
+struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// 上一次改的是哪一种、改完光标在哪：接着同一种、光标没挪过才并进上一步。
+    last: Option<(Edit, usize)>,
+}
+
+/// 记得的步数：再多的最早的丢掉（多行的框每步记一份全文）。
+const HISTORY_STEPS: usize = 100;
+
+#[derive(Clone, Debug)]
+struct Snapshot {
+    text: String,
+    cursor: usize,
+    anchor: Option<usize>,
+}
+
+/// 一次改动是哪一种：打字、删字连着的能并成一步，别的（粘贴、剪切、输入法上屏）各自一步。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edit {
+    Typing,
+    Deleting,
+    Other,
 }
 
 /// 输入框里实际显示的内容：已有文字中间插着拼写。
@@ -58,30 +87,45 @@ impl TextEdit {
         self.preedit.as_ref()
     }
 
-    /// 整个换掉（应用改了输入框里的值）：光标放到末尾，正在拼的、选中的丢掉。
+    /// 整个换掉（应用改了输入框里的值）：光标放到末尾，正在拼的、选中的、撤销的历史都丢掉（撤销回去的是应用
+    /// 不认的样子）。
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
         self.cursor = self.text.len();
         self.anchor = None;
         self.preedit = None;
+        self.history = History::default();
     }
 
     /// 光标放到 `byte` 那里（点在字中间时落到这个字的开头），不选中。
     pub fn place_cursor(&mut self, byte: usize) {
         self.anchor = None;
         self.cursor = self.snap(byte);
+        self.history.last = None;
     }
 
     /// 光标挪到 `byte`，原来的位置留作选中的另一头（拖着选、按住 Shift 挪）。
     pub fn extend_to(&mut self, byte: usize) {
         self.anchor = Some(self.anchor.unwrap_or(self.cursor));
         self.cursor = self.snap(byte);
+        self.history.last = None;
     }
 
     /// 选中 `range`，光标在后头。
     pub fn select(&mut self, range: std::ops::Range<usize>) {
-        self.anchor = Some(self.snap(range.start));
-        self.cursor = self.snap(range.end);
+        self.select_between(range.start, range.end);
+    }
+
+    /// 选中 `anchor` 到 `cursor` 这一段，光标在 `cursor`（往前拖着选时光标在前头）。
+    pub fn select_between(&mut self, anchor: usize, cursor: usize) {
+        self.anchor = Some(self.snap(anchor));
+        self.cursor = self.snap(cursor);
+        self.history.last = None;
+    }
+
+    /// 选中那一段不动的那头；没选中是光标（按着 Shift 点时从它扩）。
+    pub fn anchor(&self) -> usize {
+        self.anchor.unwrap_or(self.cursor)
     }
 
     pub fn select_all(&mut self) {
@@ -102,39 +146,58 @@ impl TextEdit {
             .unwrap_or(0)
     }
 
-    /// 编辑键和打出的字。按住 Shift 挪光标是选；Ctrl+A 全选。返回用掉没有：Tab、Esc、回车
-    /// 这些留给别人。
+    /// 编辑键和打出的字。按住 Shift 挪光标是选；按住 Ctrl 左右按词挪、退格和 Delete 按词删；Ctrl+A 全选，
+    /// Ctrl+Z 撤销，Ctrl+Shift+Z、Ctrl+Y 重做。返回用掉没有：Tab、Esc、回车这些留给别人。
     pub fn key(&mut self, input: &KeyInput) -> bool {
         let modifiers = input.modifiers;
+        let by_word = modifiers.ctrl;
         let target = match input.key {
             Key::Backspace => {
-                return self.erase(|edit| edit.previous_boundary().map(|start| start..edit.cursor))
+                return self.erase(|edit| {
+                    let start = match by_word {
+                        true => edit.previous_word_start(),
+                        false => edit.previous_boundary()?,
+                    };
+                    (start < edit.cursor).then_some(start..edit.cursor)
+                })
             }
             Key::Delete => {
-                return self.erase(|edit| edit.next_boundary().map(|end| edit.cursor..end))
+                return self.erase(|edit| {
+                    let end = match by_word {
+                        true => edit.next_word_end(),
+                        false => edit.next_boundary()?,
+                    };
+                    (end > edit.cursor).then_some(edit.cursor..end)
+                })
             }
             // 选中时不按 Shift 往左右挪：光标落到选中那段的这一头，不再多挪一个字。
             Key::Left => match self.selection().filter(|_| !modifiers.shift) {
                 Some(range) => range.start,
+                None if by_word => self.previous_word_start(),
                 None => self.previous_boundary().unwrap_or(self.cursor),
             },
             Key::Right => match self.selection().filter(|_| !modifiers.shift) {
                 Some(range) => range.end,
+                None if by_word => self.next_word_end(),
                 None => self.next_boundary().unwrap_or(self.cursor),
             },
             Key::Home => 0,
             Key::End => self.text.len(),
-            _ if modifiers.ctrl && input.text.as_deref() == Some("a") => {
-                self.select_all();
-                return true;
+            _ if modifiers.ctrl => {
+                return match input.text.as_deref().map(str::to_lowercase).as_deref() {
+                    Some("a") => {
+                        self.select_all();
+                        true
+                    }
+                    Some("z") if modifiers.shift => self.redo(),
+                    Some("z") => self.undo(),
+                    Some("y") => self.redo(),
+                    _ => false,
+                };
             }
-            _ => match input
-                .text
-                .as_deref()
-                .filter(|_| !modifiers.ctrl && !modifiers.alt)
-            {
+            _ => match input.text.as_deref().filter(|_| !modifiers.alt) {
                 Some(typed) => {
-                    self.insert(typed);
+                    self.change(Edit::Typing, |edit| edit.replace_selection(typed));
                     return true;
                 }
                 None => return false,
@@ -148,14 +211,75 @@ impl TextEdit {
         true
     }
 
-    /// 删掉选中的一段；没选中就删 `around` 给的那一段（光标前、后一个字）。
+    /// 删掉选中的一段；没选中就删 `around` 给的那一段（光标前、后一个字或一个词）。
     fn erase(&mut self, around: impl FnOnce(&Self) -> Option<std::ops::Range<usize>>) -> bool {
         if let Some(range) = self.selection().or_else(|| around(self)) {
-            self.text.replace_range(range.clone(), "");
-            self.cursor = range.start;
+            self.change(Edit::Deleting, |edit| {
+                edit.text.replace_range(range.clone(), "");
+                edit.cursor = range.start;
+                edit.anchor = None;
+            });
         }
         self.anchor = None;
         true
+    }
+
+    /// 改一下文字，先给撤销记下改之前的样子：和上一步同一种、光标还在上一步改完的地方就并进上一步。打字时
+    /// 打了空格、换行另起一步：撤销一个词一个词退。
+    fn change(&mut self, kind: Edit, apply: impl FnOnce(&mut Self)) {
+        let word_break =
+            kind == Edit::Typing && self.text[..self.cursor].ends_with(char::is_whitespace);
+        let continues =
+            kind != Edit::Other && !word_break && self.history.last == Some((kind, self.cursor));
+        // 并进上一步的不用另记一份全文：连着打字时每个字不多拷一遍。
+        let before = (!continues).then(|| self.snapshot());
+        apply(self);
+        if let Some(before) = before {
+            if before.text == self.text {
+                return;
+            }
+            self.history.undo.push(before);
+            if self.history.undo.len() > HISTORY_STEPS {
+                self.history.undo.remove(0);
+            }
+        }
+        self.history.redo.clear();
+        self.history.last = Some((kind, self.cursor));
+    }
+
+    /// 撤销上一步。返回用掉没有（没得撤的也算用掉：Ctrl+Z 不往外交）。
+    fn undo(&mut self) -> bool {
+        if let Some(snapshot) = self.history.undo.pop() {
+            let current = self.snapshot();
+            self.history.redo.push(current);
+            self.restore(snapshot);
+        }
+        true
+    }
+
+    fn redo(&mut self) -> bool {
+        if let Some(snapshot) = self.history.redo.pop() {
+            let current = self.snapshot();
+            self.history.undo.push(current);
+            self.restore(snapshot);
+        }
+        true
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+            anchor: self.anchor,
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.text = snapshot.text;
+        self.cursor = snapshot.cursor;
+        self.anchor = snapshot.anchor;
+        self.preedit = None;
+        self.history.last = None;
     }
 
     /// 输入法的一次更新。
@@ -167,8 +291,12 @@ impl TextEdit {
         }
     }
 
-    /// 在光标处插入（选中了一段就换掉它）。
+    /// 在光标处插入（选中了一段就换掉它）：粘贴、拖进来、剪切（插入空的）、换行，各自一步撤销。
     pub fn insert(&mut self, inserted: &str) {
+        self.change(Edit::Other, |edit| edit.replace_selection(inserted));
+    }
+
+    fn replace_selection(&mut self, inserted: &str) {
         if let Some(range) = self.selection() {
             self.text.replace_range(range.clone(), "");
             self.cursor = range.start;
@@ -181,12 +309,8 @@ impl TextEdit {
     /// 开始拼字时选中的那段先删掉：拼出来的字换掉它。
     pub fn set_preedit(&mut self, preedit: Option<Preedit>) {
         let preedit = preedit.filter(|preedit| !preedit.text.is_empty());
-        if preedit.is_some() {
-            if let Some(range) = self.selection() {
-                self.text.replace_range(range.clone(), "");
-                self.cursor = range.start;
-            }
-            self.anchor = None;
+        if preedit.is_some() && self.selection().is_some() {
+            self.change(Edit::Other, |edit| edit.replace_selection(""));
         }
         self.preedit = preedit;
     }
@@ -202,9 +326,11 @@ impl TextEdit {
         while !self.text.is_char_boundary(end) {
             end += 1;
         }
-        self.text.replace_range(start..end, "");
-        self.cursor = start;
-        self.anchor = None;
+        self.change(Edit::Other, |edit| {
+            edit.text.replace_range(start..end, "");
+            edit.cursor = start;
+            edit.anchor = None;
+        });
     }
 
     pub fn displayed(&self) -> DisplayedText {
@@ -246,114 +372,27 @@ impl TextEdit {
             .next()
             .map(|grapheme| self.cursor + grapheme.len())
     }
+
+    /// 光标前面那个词的开头（跳过中间的空格、标点）；前面没有词是 0。词按 Unicode 的分词规则：汉字一个字一个词。
+    fn previous_word_start(&self) -> usize {
+        self.text
+            .unicode_word_indices()
+            .map(|(start, _)| start)
+            .take_while(|start| *start < self.cursor)
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// 光标后面那个词的末尾；后面没有词是全文末尾。
+    fn next_word_end(&self) -> usize {
+        self.text
+            .unicode_word_indices()
+            .map(|(start, word)| start + word.len())
+            .find(|end| *end > self.cursor)
+            .unwrap_or(self.text.len())
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Preedit, TextEdit};
-    use crate::{Key, KeyInput, Modifiers};
-
-    fn press(edit: &mut TextEdit, key: Key) {
-        edit.key(&KeyInput {
-            key,
-            text: None,
-            modifiers: Modifiers::default(),
-        });
-    }
-
-    fn shift(edit: &mut TextEdit, key: Key) {
-        edit.key(&KeyInput {
-            key,
-            text: None,
-            modifiers: Modifiers {
-                shift: true,
-                ..Modifiers::default()
-            },
-        });
-    }
-
-    #[test]
-    fn cursor_moves_and_deletes_whole_graphemes() {
-        let mut edit = TextEdit::default();
-        // 「é」用组合字符写成两个码点，「👍🏽」是两个码点的表情。
-        edit.insert("ae\u{301}👍🏽中");
-        press(&mut edit, Key::Left);
-        press(&mut edit, Key::Left);
-        press(&mut edit, Key::Backspace);
-        assert_eq!(edit.text(), "a👍🏽中");
-        press(&mut edit, Key::Delete);
-        assert_eq!(edit.text(), "a中");
-    }
-
-    #[test]
-    fn preedit_shows_at_the_cursor_without_changing_text() {
-        let mut edit = TextEdit::default();
-        edit.insert("文件");
-        press(&mut edit, Key::Left);
-        edit.set_preedit(Some(Preedit {
-            text: "guan".into(),
-            cursor: Some((2, 2)),
-        }));
-        let shown = edit.displayed();
-        assert_eq!(shown.text, "文guan件");
-        assert_eq!(shown.preedit, Some(3..7));
-        assert_eq!(shown.cursor, 5);
-        assert_eq!(edit.text(), "文件");
-        // 输入法把整段拼写标出来时，光标在这段的末尾。
-        edit.set_preedit(Some(Preedit {
-            text: "wen jian".into(),
-            cursor: Some((0, 8)),
-        }));
-        assert_eq!(edit.displayed().cursor, 3 + 8);
-    }
-
-    #[test]
-    fn placing_the_cursor_never_splits_a_grapheme() {
-        let mut edit = TextEdit::default();
-        edit.insert("ae\u{301}b");
-        // 字节 2 在「é」的组合符中间：落到「é」的开头。
-        edit.place_cursor(2);
-        edit.insert("x");
-        assert_eq!(edit.text(), "axe\u{301}b");
-        edit.set_text("新的");
-        edit.place_cursor(100);
-        edit.insert("!");
-        assert_eq!(edit.text(), "新的!");
-    }
-
-    #[test]
-    fn shift_selects_and_typing_replaces_the_selection() {
-        let mut edit = TextEdit::default();
-        edit.insert("文件夹名");
-        shift(&mut edit, Key::Left);
-        shift(&mut edit, Key::Left);
-        assert_eq!(edit.selected_text(), "夹名");
-        edit.insert("名称");
-        assert_eq!(edit.text(), "文件名称");
-        edit.select_all();
-        press(&mut edit, Key::Left);
-        assert_eq!(
-            (edit.cursor(), edit.selection()),
-            (0, None),
-            "不按 Shift 往左：落到选中那段的开头"
-        );
-        edit.select(3..6);
-        press(&mut edit, Key::Backspace);
-        assert_eq!(edit.text(), "文名称");
-        edit.select(0..3);
-        edit.set_preedit(Some(Preedit {
-            text: "wen".into(),
-            cursor: None,
-        }));
-        assert_eq!(edit.text(), "名称", "开始拼字时选中的被换掉");
-    }
-
-    #[test]
-    fn delete_surrounding_never_splits_a_character() {
-        let mut edit = TextEdit::default();
-        edit.insert("中文");
-        // 光标前 4 字节落在「中」的中间：收到「中」的开头。
-        edit.delete_surrounding(4, 0);
-        assert_eq!(edit.text(), "");
-    }
-}
+#[path = "text_edit_tests.rs"]
+mod tests;

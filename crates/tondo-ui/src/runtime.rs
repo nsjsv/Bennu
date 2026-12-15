@@ -58,6 +58,8 @@ struct Common<A: App> {
     /// 应用要的整体放大（[`App::zoom`]）：排版、画都按屏幕缩放乘上它；和平台来往（窗口大小、弹出面的缩放）
     /// 时在这里乘、除，里面一律是物理像素。
     zoom: f32,
+    /// 系统设置里开着「少动画」。
+    system_reduced_motion: bool,
 }
 
 /// 一个窗口：控件树和只属于它的悬停、按住、焦点、弹出面、定时、画帧统计。
@@ -83,6 +85,12 @@ struct Pane<A: App> {
     hovered: Vec<NodeId>,
     captured: Option<NodeId>,
     focused: Option<NodeId>,
+    /// 焦点的样子显着（[`crate::widget::Event::ShowFocus`]）：用键盘挪的焦点，之后指针还没按下、没挪到别的控件上。
+    focus_shown: bool,
+    /// 最近是谁在操作：按键以后控件要的焦点显出来（方向键在侧栏里换项、快捷键叫输入框拿焦点），指针以后不显。
+    driver: focus::Driver,
+    /// 焦点显出来、挪了，等排完版滚到看得见。
+    reveal_pending: bool,
     /// 对话框开着时把焦点挪进去之前它在哪：关了还回去。
     focus_before_dialog: Option<Option<NodeId>>,
     /// 悬停提示在不在挨个看。
@@ -138,6 +146,7 @@ impl<A: App> Runtime<A> {
                 modifiers: Modifiers::default(),
                 double_click: SystemSettings::default().double_click,
                 zoom,
+                system_reduced_motion: false,
             },
             panes: Vec::new(),
             theme_from: theme,
@@ -238,6 +247,7 @@ impl<A: App> Runtime<A> {
     /// 等平台同步时收掉。
     fn rebuild(&mut self, now: Instant) {
         self.common.view_stale = false;
+        self.apply_motion();
         let labels = self.common.app.labels();
         if *self.common.shared.labels != labels {
             self.common.shared.labels = Rc::new(labels);
@@ -275,18 +285,29 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    /// 主题（过渡中按走到的那一步）和各窗口的底色定下来；变了的窗口整窗重画。
+    /// 系统要少动画、应用关了动画：这个线程上的弹簧直接到位。
+    fn apply_motion(&self) {
+        let common = &self.common;
+        tondo::set_reduced_motion(common.system_reduced_motion || !common.app.animations());
+    }
+
+    /// 主题（过渡中按走到的那一步）和各窗口的底色定下来；变了的窗口整窗重画，字号、控件高换了的重排。
     fn refresh_colors(&mut self) {
         let theme = self
             .theme_from
             .mix(&self.theme_target, self.theme_mix.value() as f32);
-        let changed = theme != self.common.shared.theme;
+        let old = self.common.shared.theme;
+        let changed = theme != old;
+        let resized = (theme.text, theme.control_height) != (old.text, old.control_height);
         self.common.shared.theme = theme;
         for pane in &mut self.panes {
             let color = window_color(pane.backdrop, &theme);
             if changed || color != pane.window_color {
                 pane.window_color = color;
                 pane.full_repaint = true;
+            }
+            if resized {
+                pane.tree.invalidate_layout();
             }
         }
     }
@@ -361,7 +382,8 @@ impl<A: App> Application for Runtime<A> {
 
     /// 少动画：这个线程上的弹簧从此直接到位；字体缩放变了所有窗口重排、整面重画；应用照它换配色。
     fn system_settings(&mut self, settings: SystemSettings) {
-        tondo::set_reduced_motion(settings.reduced_motion);
+        self.common.system_reduced_motion = settings.reduced_motion;
+        self.apply_motion();
         let common = &mut self.common;
         common.double_click = settings.double_click;
         if settings.text_scale != common.shared.text_scale {
@@ -549,6 +571,14 @@ mod tests;
 #[cfg(test)]
 #[path = "scroll_tests.rs"]
 mod scroll_tests;
+
+#[cfg(test)]
+#[path = "keyboard_tests.rs"]
+mod keyboard_tests;
+
+#[cfg(test)]
+#[path = "looks_tests.rs"]
+mod looks_tests;
 
 #[cfg(test)]
 #[path = "controls_tests.rs"]

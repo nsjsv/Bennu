@@ -194,6 +194,110 @@ fn a_single_line_input_selects_by_dragging_and_double_click() {
     assert_eq!(harness.runtime.app().title, "hello there");
 }
 
+/// 双击以后不松手接着拖：按词扩，按下时那个词一直选着；往前拖时它的末尾不动。按着 Shift 单击：从原来选中的
+/// 那头扩到点的地方。段落和输入框一样。
+#[test]
+fn a_double_click_drag_grows_by_words_and_shift_click_extends() {
+    let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
+    let (left, top) = (f64::from(block.x), f64::from(block.y) + 8.0);
+    // 在「draws」上双击，第二下不松手往右拖到「pixel」里。
+    press(&mut harness, left + 60.0, top);
+    harness.send(InputEvent::PointerPressed {
+        x: left + 60.0,
+        y: top,
+        button: PointerButton::Primary,
+    });
+    harness.frames(2);
+    harness.send(InputEvent::PointerMoved {
+        x: left + 140.0,
+        y: top,
+    });
+    harness.frames(2);
+    assert_eq!(paragraph_selection(&harness), "draws every pixel");
+    // 往回拖过按下的那个词：从「Tondo」的开头到「draws」的末尾。
+    harness.send(InputEvent::PointerMoved {
+        x: left + 2.0,
+        y: top,
+    });
+    harness.send(InputEvent::PointerReleased {
+        x: left + 2.0,
+        y: top,
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    assert_eq!(paragraph_selection(&harness), "Tondo draws");
+    // 输入框：光标放在开头，按着 Shift 点在中间，选中前半截。
+    harness.now += Duration::from_secs(1);
+    let input = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[0];
+    let y = f64::from(input.y + input.height / 2);
+    press(&mut harness, f64::from(input.x + 12), y);
+    harness.settle();
+    typed(&mut harness, "hello world");
+    key(&mut harness, Key::Home, false);
+    harness.settle();
+    harness.send(InputEvent::Modifiers(Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    }));
+    harness.now += Duration::from_secs(1);
+    press(&mut harness, f64::from(input.x + 70), y);
+    harness.send(InputEvent::Modifiers(Modifiers::default()));
+    harness.settle();
+    typed(&mut harness, "X");
+    harness.settle();
+    let title = harness.runtime.app().title.clone();
+    assert!(
+        title.starts_with('X')
+            && "hello world".ends_with(&title[1..])
+            && title.len() < "Xhello world".len(),
+        "从开头到点的地方被换掉：{title:?}"
+    );
+}
+
+/// 输入框里 Ctrl+Z 撤销、Ctrl+Shift+Z 重做，改回去的交给应用；多行的 Ctrl+End 到全文末尾（不是这一行的末尾）。
+#[test]
+fn undo_in_an_input_reaches_the_app_and_ctrl_end_goes_to_the_very_end() {
+    let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let area = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[1];
+    press(&mut harness, f64::from(area.x + 20), f64::from(area.y + 20));
+    harness.settle();
+    typed(&mut harness, "one");
+    key(&mut harness, Key::Enter, false);
+    typed(&mut harness, "two");
+    harness.settle();
+    let ctrl = |shift| Modifiers {
+        ctrl: true,
+        shift,
+        ..Modifiers::default()
+    };
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Other,
+        text: Some("z".into()),
+        modifiers: ctrl(false),
+    }));
+    harness.settle();
+    assert_eq!(harness.runtime.app().note, "one\n");
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Other,
+        text: Some("Z".into()),
+        modifiers: ctrl(true),
+    }));
+    harness.settle();
+    assert_eq!(harness.runtime.app().note, "one\ntwo");
+    key(&mut harness, Key::Up, false);
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::End,
+        text: None,
+        modifiers: ctrl(false),
+    }));
+    typed(&mut harness, "!");
+    harness.settle();
+    assert_eq!(harness.runtime.app().note, "one\ntwo!");
+}
+
 fn control(harness: &mut Harness<Notes>, letter: &str) -> tondo::WindowRequests {
     let modifiers = Modifiers {
         ctrl: true,

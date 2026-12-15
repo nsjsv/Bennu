@@ -1,8 +1,7 @@
 //! 「关于」：程序图标、名字、版本，许可证，仓库链接、日志、复制排错信息；日志是它下面的二级页。
 
 use bennu_theme::icons::IconSymbol;
-use tondo::FontWeight;
-use tondo_ui::{column, container, paragraph, text, Align, Edges, Element, Tone};
+use tondo_ui::{column, container, paragraph, text, Align, Edges, Element, TextSize, Tone};
 
 use super::app::SettingsApp;
 use super::page::{group, inset, link, notice, page, Choices, Note};
@@ -29,9 +28,9 @@ impl AboutPage {
     pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
         let identity = column![
             app.app_icon(crate::app_icon::DISPLAY_ICON_SIZE),
-            text(APP_DISPLAY_NAME).size(22.0).weight(FontWeight::Medium),
+            text(APP_DISPLAY_NAME).size(TextSize::Display),
             text(tr!("Version %1", env!("CARGO_PKG_VERSION")))
-                .size(12.5)
+                .size(TextSize::Caption)
                 .tone(Tone::Muted),
         ]
         .gap(6.0)
@@ -147,10 +146,10 @@ impl LogsPage {
         rows.extend(self.entries.iter().map(|(metadata, message)| {
             inset(
                 column![
-                    text(metadata.clone()).size(12.0).tone(Tone::Muted),
-                    paragraph(message.clone())
-                        .size(13.0)
-                        .width(tondo_ui::fill()),
+                    text(metadata.clone())
+                        .size(TextSize::Caption)
+                        .tone(Tone::Muted),
+                    paragraph(message.clone()).width(tondo_ui::fill()),
                 ]
                 .gap(3.0)
                 .padding(Edges {

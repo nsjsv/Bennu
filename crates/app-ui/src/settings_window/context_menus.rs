@@ -3,8 +3,8 @@
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, checkbox, column, container, icon, icon_button, reorder, row, text, Align, Edges,
-    Element, Tone,
+    button, checkbox, column, container, icon, icon_button, reorder, row, text, Align, Corner,
+    Edges, Element, Tone,
 };
 
 use super::app::SettingsApp;
@@ -210,7 +210,7 @@ fn panel(content: Element<SettingsApp>) -> Element<SettingsApp> {
         .padding(Edges::all(6.0))
         .background(Tone::Popover)
         .border(Tone::Outline, 1.0)
-        .radius(14.0)
+        .corner(Corner::Popover)
         .width(MENU_WIDTH)
         .into()
 }

@@ -10,7 +10,7 @@ use super::columns::detail_row;
 use super::motion::key_at;
 use super::{List, Rows};
 use crate::element::{hash_key, Element, Key};
-use crate::theme::Tone;
+use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
 use crate::widget::{LayoutCx, Slot};
 use crate::widgets::text::{rich_text, span};
@@ -62,7 +62,7 @@ impl<S: 'static> List<S> {
             span(title.as_str()).tone(Tone::Muted),
             span(format!("  {count}")).tone(Tone::Faint),
         ])
-        .size(12.5)
+        .size(TextSize::Caption)
         .weight(FontWeight::Medium)
         .into();
         // 和条目的 key（下标或应用给的）、框的各条分开。

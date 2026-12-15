@@ -32,20 +32,25 @@ impl<S: 'static> Tree<S> {
     /// 还没摆好、开它的控件不要悬停底、两块面的缩放不一样（在两块屏上）时没有。
     pub(crate) fn opener_spot(&self, float: NodeId, theme: &Theme) -> Option<Spot> {
         let owner = self.parent(float)?;
-        let (x, y) = self.node(float).popup_origin?;
         let scale = self.surface_scale(self.surface(owner));
-        if scale != self.surface_scale(Surface::Popup(float)) {
-            return None;
-        }
         let spot = self
             .widget(owner)
             .hover_spot(self.bounds(owner), scale, theme)?;
-        // 合成器说的位置是菜单本身那一块（四周画影子的那一圈不算）的左上角。
-        let body = self.bounds(float);
         Some(Spot {
-            rect: spot.rect.translate(body.x - x, body.y - y),
+            rect: self.menu_local(float, spot.rect)?,
             ..spot
         })
+    }
+
+    /// 开弹出面 `float` 的控件所在的面上的一块，换到菜单本身那一块（四周画影子的那一圈不算）左上角起的坐标里：
+    /// 合成器说的位置就是这个角。还没摆好、两块面的缩放不一样（在两块屏上）时没有。
+    pub(crate) fn menu_local(&self, float: NodeId, rect: Rect) -> Option<Rect> {
+        let owner = self.parent(float)?;
+        let (x, y) = self.node(float).popup_origin?;
+        if self.surface_scale(self.surface(owner)) != self.surface_scale(Surface::Popup(float)) {
+            return None;
+        }
+        Some(rect.translate(-x, -y))
     }
 
     /// 节点开着的弹出菜单，合成器摆好以后在节点所在的面上占的那块（按节点所在的面的缩放）。

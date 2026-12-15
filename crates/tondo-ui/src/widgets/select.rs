@@ -33,7 +33,14 @@ pub struct Select<S: 'static> {
     /// 框里显示的那一项，排好的字。
     shaped: Option<(f32, TextLine)>,
     pressable: Pressable,
-    open: bool,
+    open: Option<Opened>,
+}
+
+/// 菜单开着，怎么开的：指针按开的记着在哪按的（菜单的高光从那里出来），键盘开的从框那里出来。
+#[derive(Clone, Copy, Debug)]
+enum Opened {
+    At(f64, f64),
+    ByKeys,
 }
 
 /// `select(["名称", "大小", "修改时间"], 0)`：点开菜单选一项。
@@ -48,7 +55,7 @@ pub fn select<S: 'static, L: Into<String>>(
         frame: Frame::default(),
         shaped: None,
         pressable: Pressable::new(),
-        open: false,
+        open: None,
     }
 }
 
@@ -66,7 +73,8 @@ impl<S: 'static> Select<S> {
 
     /// 开着时的菜单：每个选项一行，选中的打勾，至少和框一样宽；项多时在菜单里滚。
     fn menu(&self) -> Option<Element<S>> {
-        let action = self.action.clone().filter(|_| self.open)?;
+        let opened = self.open?;
+        let action = self.action.clone()?;
         let items = self
             .options
             .iter()
@@ -82,7 +90,11 @@ impl<S: 'static> Select<S> {
             area: None,
             side: PopupSide::Below,
         };
-        Some(options_panel(items, anchor))
+        let launch = match opened {
+            Opened::At(x, y) => Some((x, y)),
+            Opened::ByKeys => None,
+        };
+        Some(options_panel(items, anchor, launch))
     }
 }
 
@@ -93,7 +105,7 @@ impl<S: 'static> Widget<S> for Select<S> {
         if let Some(chosen) = self.options.get(self.selected) {
             node.set_value(chosen.as_str());
         }
-        node.set_expanded(self.open);
+        node.set_expanded(self.open.is_some());
         match self.action {
             Some(_) => node.add_action(Action::Click),
             None => node.set_disabled(),
@@ -133,7 +145,7 @@ impl<S: 'static> Widget<S> for Select<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().body);
+        let size = cx.font_px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()
@@ -205,7 +217,10 @@ impl<S: 'static> Widget<S> for Select<S> {
                 button: PointerButton::Primary,
             } => {
                 if self.pressable.release() && cx.bounds().contains(x, y) {
-                    self.open = !self.open;
+                    self.open = match self.open {
+                        Some(_) => None,
+                        None => Some(Opened::At(x, y)),
+                    };
                     cx.invalidate(Change::LAYOUT);
                 }
                 Status::Handled
@@ -214,13 +229,21 @@ impl<S: 'static> Widget<S> for Select<S> {
                 self.pressable.hover(inside);
                 Status::Ignored
             }
+            Event::ShowFocus(shown) => {
+                self.pressable.show_focus(shown);
+                Status::Ignored
+            }
             Event::Activate(Pressed::Itself) => {
-                self.open = !self.open;
+                self.pressable.tap();
+                self.open = match self.open {
+                    Some(_) => None,
+                    None => Some(Opened::ByKeys),
+                };
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }
             Event::Dismiss => {
-                self.open = false;
+                self.open = None;
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }
@@ -230,6 +253,10 @@ impl<S: 'static> Widget<S> for Select<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    fn focusable(&self) -> bool {
+        self.action.is_some()
     }
 }
 

@@ -114,7 +114,25 @@ impl<S: 'static> Widget<S> for Scroll<S> {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        // 里面拿着焦点的控件没用掉的翻页键、Home、End：翻一屏、到头。
+        if let Event::Key(input) = event {
+            let modified = input.modifiers.ctrl || input.modifiers.alt || input.modifiers.shift;
+            if modified || !self.scroller.page(input.key) {
+                return Status::Ignored;
+            }
+            cx.invalidate(Change::ANIMATE);
+            return Status::Handled;
+        }
         self.scroller.event(event, cx, WHEEL_STEP)
+    }
+
+    fn reveal(&mut self, area: Rect, bounds: Rect) -> Change {
+        let scale = f64::from(self.scroller.scale());
+        let offset = self.scroller.pixel_offset() as f64;
+        let top = (f64::from(area.y - bounds.y) + offset) / scale;
+        let bottom = (f64::from(area.bottom() - bounds.y) + offset) / scale;
+        self.scroller.reveal(top, bottom);
+        Change::ANIMATE
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

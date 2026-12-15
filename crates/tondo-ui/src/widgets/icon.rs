@@ -478,11 +478,16 @@ impl<S: 'static> Widget<S> for IconButton<S> {
                 Status::Handled
             }
             Event::Activate(Pressed::Itself) => {
+                self.pressable.tap();
                 press.run(cx);
                 Status::Handled
             }
             Event::Hovered(inside) => {
                 self.pressable.hover(*inside);
+                Status::Ignored
+            }
+            Event::ShowFocus(shown) => {
+                self.pressable.show_focus(*shown);
                 Status::Ignored
             }
             _ => Status::Ignored,
@@ -491,6 +496,11 @@ impl<S: 'static> Widget<S> for IconButton<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    /// 标题栏的窗口按钮不拿焦点：Tab 不在它们上面停，关窗口有快捷键。
+    fn focusable(&self) -> bool {
+        matches!(self.on_press, Some(Press::App(_)))
     }
 
     /// 图标没有字：名字由外面包着的悬停提示给（[`Widget::accessible_name`]）。

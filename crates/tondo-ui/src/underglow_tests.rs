@@ -280,3 +280,74 @@ fn without_a_sidebar_it_fades_in_and_out_where_it_is() {
     );
     assert_eq!(seen.last(), Some(&[None, None]));
 }
+
+/// 从侧栏飞到远处一个自己有底色的控件（下拉框）：到的时候不一下裁掉大半块。整块缩进目标四周那一圈里以后才只画在
+/// 那一圈里（之后冲过头的才裁），还比目标大的那几帧照整个窗口画（2026-12-14 用户：「前一秒还是完整的，后一帧就被
+/// 遮住了好多」）。
+#[test]
+fn arriving_at_a_far_control_is_not_cut_short() {
+    let mut harness = desk(true);
+    harness.point_at(None, 100.0, center(side_item(2)).1);
+    frames_until_still(&mut harness);
+    let field = harness.runtime.bounds_of::<Select<Desk>>(MAIN_WINDOW)[0];
+    harness.point_at(None, center(field).0, center(field).1);
+    let window = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+    let mut clipped_before = false;
+    let mut frames = 0;
+    while harness.wants_frame() && frames < 240 {
+        harness.frame();
+        frames += 1;
+        let (Some(roam), Some(clip)) = (
+            harness.runtime.glow_rects(MAIN_WINDOW)[1],
+            harness.runtime.glow_clip(MAIN_WINDOW),
+        ) else {
+            continue;
+        };
+        let clipped = clip != window;
+        // 开始裁的那一帧整块已经缩到目标四周那一圈里（包着下拉框的那一圈外面 7、冲过头的余地 10）：裁掉的只有
+        // 冲过头的那一点和露不出来的地方（侧栏上），不是大半块。
+        let room = field.inset(-(7 + 10));
+        if clipped && !clipped_before {
+            assert!(
+                room.contains_rect(roam),
+                "开始裁的那一帧整块已经缩进来了：{roam:?} 不在 {room:?} 里"
+            );
+        }
+        clipped_before = clipped;
+    }
+    assert!(clipped_before, "到了以后只画在目标四周那一圈里");
+}
+
+/// 指针从一个控件挪出去、在空白上一直挪着：悬停底停在那个控件上等，挪到下一个控件时直接从这里滑过去，不先飞回侧栏
+/// 再出来；指针停在空白上才回去（2026-12-14 用户：「不然鼠标移动的时候悬浮总是飞回去又回来了」）。
+#[test]
+fn it_waits_while_the_pointer_crosses_blank_space() {
+    let mut harness = desk(true);
+    let toggle = harness
+        .runtime
+        .bounds_of::<crate::Choice<Desk>>(MAIN_WINDOW)[0];
+    let field = harness.runtime.bounds_of::<Select<Desk>>(MAIN_WINDOW)[0];
+    harness.point_at(None, center(toggle).0, center(toggle).1);
+    frames_until_still(&mut harness);
+    let ring = roam(&harness).expect("包着开关");
+    // 在开关右边的空白上来回挪 0.6 秒（每 50 毫秒挪一下），比停下以后等的久得多。
+    let y = center(toggle).1;
+    for step in 0..12 {
+        let x = f64::from(toggle.right() + 20 + 15 * (step % 6));
+        harness.point_at(None, x, y);
+        harness.frames(3);
+        assert_eq!(roam(&harness), Some(ring), "挪着的时候停在开关上等");
+    }
+    // 挪到下拉框上：从开关那里滑过去，路上不回侧栏。
+    harness.point_at(None, center(field).0, center(field).1);
+    let seen = frames_until_still(&mut harness);
+    assert!(
+        seen.iter().all(|[_, roam]| roam.is_some()),
+        "一直在外面：{seen:?}"
+    );
+    assert_eq!(roam(&harness), Some(field.inset(-7)));
+    // 停在空白上：等一下就回去。
+    harness.point_at(None, f64::from(field.right() + 40), center(field).1);
+    let back = frames_until_still(&mut harness);
+    assert_eq!(back.last(), Some(&[Some(side_item(0)), None]), "{back:?}");
+}

@@ -59,6 +59,7 @@ pub struct Tooltip<S: 'static> {
     content_frame: Frame,
     text: String,
     hovered: bool,
+    focus_shown: bool,
     shown: Spring,
     painted: u8,
     /// 宽、高从小一点弹到原大，冲过头晃一下再落回。
@@ -73,6 +74,7 @@ pub fn tooltip<S: 'static>(content: impl Into<Element<S>>, text: impl Into<Strin
         content_frame: Frame::default(),
         text: text.into(),
         hovered: false,
+        focus_shown: false,
         shown: Spring::new(0.0, SpringParams::FADE),
         painted: 0,
         pop: JellyPop::hidden(),
@@ -81,6 +83,23 @@ pub fn tooltip<S: 'static>(content: impl Into<Element<S>>, text: impl Into<Strin
 }
 
 impl<S: 'static> Tooltip<S> {
+    /// 指针在不在上面、焦点显没显在里面换了：有一样就过一会儿出提示，两样都没了收起。
+    fn want(&mut self, hovered: bool, focus_shown: bool, cx: &mut EventCx<'_, S>) {
+        let was = self.hovered || self.focus_shown;
+        (self.hovered, self.focus_shown) = (hovered, focus_shown);
+        match (was, hovered || focus_shown) {
+            (false, true) => cx.wake_after(if cx.tips_awake() { BROWSE_DELAY } else { DELAY }),
+            (true, false) => {
+                if self.shown.target() > 0.0 {
+                    cx.tip_shown(false);
+                }
+                self.shown.set_target(0.0);
+                self.pop.shrink();
+            }
+            _ => {}
+        }
+    }
+
     fn bubble(&self) -> Element<S> {
         Element::new(Bubble {
             text: self.text.clone(),
@@ -127,19 +146,10 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         match *event {
-            Event::Hovered(inside) => {
-                self.hovered = inside;
-                if inside {
-                    cx.wake_after(if cx.tips_awake() { BROWSE_DELAY } else { DELAY });
-                } else {
-                    if self.shown.target() > 0.0 {
-                        cx.tip_shown(false);
-                    }
-                    self.shown.set_target(0.0);
-                    self.pop.shrink();
-                }
-            }
-            Event::Wake if self.hovered => {
+            // 指针停在上面、键盘焦点显在里面的控件上（图标按钮没有字，用键盘的人也要看得到说明）都出提示。
+            Event::Hovered(inside) => self.want(inside, self.focus_shown, cx),
+            Event::ShowFocus(shown) => self.want(self.hovered, shown, cx),
+            Event::Wake if self.hovered || self.focus_shown => {
                 // 藏着时从小一点弹出来；还没淡完又回来就接着现在的样子长回去。
                 if self.painted == 0 {
                     self.pop = JellyPop::hidden();
@@ -205,7 +215,7 @@ impl<S: 'static> Widget<S> for Bubble {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().caption);
+        let size = cx.font_px(cx.theme().text.caption);
         if self
             .shaped
             .as_ref()

@@ -5,7 +5,10 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
-use tondo_ui::{button, column, icon_button, item, row, switch, text, wrap, Align, Element, Tone};
+use tondo_ui::{
+    button, column, icon_button, item, row, switch, text, wrap, Align, Corner, Element, TextSize,
+    Tone,
+};
 
 use super::app::SettingsApp;
 use super::page::{group, inset, page, setting, Choices, Note};
@@ -152,7 +155,7 @@ impl AppearancePage {
                         self.mode.segmented(Message::ThemeModeSelected),
                     ),
                     // 卡片的内边距和行的缩进一样：缩略图和上下的字对齐，选中的底和悬停的底一样宽。
-                    column![inset(text(tr!("Color scheme")).size(14.0)), schemes]
+                    column![inset(text(tr!("Color scheme"))), schemes]
                         .gap(12.0)
                         .padding(tondo_ui::Edges {
                             top: 12.0,
@@ -227,14 +230,19 @@ impl AppearancePage {
 /// 一套配色：缩略图和名字，点了换上。
 fn scheme_card(app: &SettingsApp, scheme: &SchemeCard) -> Element<SettingsApp> {
     let mut name = vec![text(scheme.name.clone())
-        .size(12.5)
+        .size(TextSize::Caption)
         .tone(match scheme.selected {
             true => Tone::Text,
             false => Tone::Muted,
         })
         .into()];
     if let Some(note) = &scheme.note {
-        name.push(text(note.clone()).size(11.5).tone(Tone::Faint).into());
+        name.push(
+            text(note.clone())
+                .size(TextSize::Caption)
+                .tone(Tone::Faint)
+                .into(),
+        );
     }
     let preset = scheme.preset;
     // 选中的那一套垫一块亮一档的灰，和分类栏的选中一样。
@@ -247,7 +255,7 @@ fn scheme_card(app: &SettingsApp, scheme: &SchemeCard) -> Element<SettingsApp> {
         .align(Align::Center),
     )
     .padding(12)
-    .radius(14.0);
+    .corner(Corner::Panel);
     let card = match scheme.selected {
         true => card.background(Tone::High),
         false => card,

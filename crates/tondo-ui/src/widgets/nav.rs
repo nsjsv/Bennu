@@ -5,14 +5,14 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{FontWeight, Painter, PointerButton, Rect, TextLine};
+use tondo::{FontWeight, Key, Painter, PointerButton, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::JellySpan;
 use super::text::text;
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
-use crate::theme::{Theme, Tone};
+use crate::theme::{TextSize, Theme, Tone};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
@@ -52,6 +52,8 @@ pub struct Nav<S: 'static, T: 'static> {
     pill_placed: bool,
     /// 上次排版时的缩放：动画按它换算选中块走到哪个像素。
     scale: f32,
+    /// 拿着焦点时按方向键换了项：新选中的那项接过焦点（Tab 只停在选中的那项上，上下键在项之间走）。
+    keys_moved: bool,
 }
 
 /// 侧栏：`nav(self.place).section("位置", [("主目录", Icon::Home, Place::Home)])`。
@@ -68,6 +70,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         placed_pill: (0, 0),
         pill_placed: false,
         scale: 1.0,
+        keys_moved: false,
     }
 }
 
@@ -163,16 +166,18 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         children.extend(self.sections.iter().map(|section| {
             Element::from(
                 text(section.caption.as_str())
-                    .size(12.0)
+                    .size(TextSize::Caption)
                     .weight(FontWeight::Medium)
                     .tone(Tone::Muted),
             )
         }));
+        let keys_moved = std::mem::take(&mut self.keys_moved);
         children.extend(self.entries().map(|(label, icon, value)| {
             Element::new(NavItem {
                 label: label.clone(),
                 icon: icon.clone(),
                 selected: *value == self.selected,
+                takes_focus: keys_moved && *value == self.selected,
                 choose: self.action.clone().map(|action| {
                     let value = value.clone();
                     Rc::new(move |app: &mut S| action(app, value.clone())) as ChooseAction<S>
@@ -224,6 +229,30 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         own
     }
 
+    /// 选中的那项拿着焦点时：上下键选上一项、下一项，Home、End 选头尾。到头了不动，也不往上交（不滚页面）。
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let (Event::Key(input), Some(action)) = (event, self.action.clone()) else {
+            return Status::Ignored;
+        };
+        let values: Vec<T> = self.entries().map(|(_, _, value)| value.clone()).collect();
+        let Some(current) = values.iter().position(|value| *value == self.selected) else {
+            return Status::Ignored;
+        };
+        let next = match input.key {
+            Key::Up => current.saturating_sub(1),
+            Key::Down => (current + 1).min(values.len() - 1),
+            Key::Home => 0,
+            Key::End => values.len() - 1,
+            _ => return Status::Ignored,
+        };
+        if next != current {
+            self.keys_moved = true;
+            let value = values[next].clone();
+            cx.update(|app| action(app, value));
+        }
+        Status::Handled
+    }
+
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pill.step(seconds);
         // 选中块在排版时摆：走到了新的像素才要重排。
@@ -268,6 +297,8 @@ struct NavItem<S: 'static> {
     label: String,
     icon: Icon,
     selected: bool,
+    /// 方向键选到了这一项：接过焦点。
+    takes_focus: bool,
     choose: Option<ChooseAction<S>>,
     shaped: Option<(f32, TextLine)>,
 }
@@ -292,11 +323,19 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
+        if incoming.takes_focus {
+            change |= Change::FOCUS;
+        }
         self.label = incoming.label;
         self.icon = incoming.icon;
         self.selected = incoming.selected;
         self.choose = incoming.choose;
         change
+    }
+
+    /// Tab 只停在选中的那一项上：一组只占一个位置，项和项之间用上下键走。
+    fn focusable(&self) -> bool {
+        self.selected && self.choose.is_some()
     }
 
     /// 能选的项悬停时垫满整项。
@@ -314,7 +353,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(13.0);
+        let size = cx.font_px(cx.theme().text.body);
         if self.shaped.as_ref().is_none_or(|(at, _)| *at != size) {
             self.shaped = Some((size, cx.text().line(&self.label, size, FontWeight::Medium)));
         }

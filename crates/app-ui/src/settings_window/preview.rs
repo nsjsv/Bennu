@@ -1,8 +1,8 @@
 //! 「预览」：哪些后缀按什么预览、预览多大的文件、文件夹预览展开几层、远程位置要不要缩略图。
 
 use tondo_ui::{
-    button, column, container, icon, item, row, space, switch, text, wrap, Align, Edges, Element,
-    Icon, Tone,
+    button, column, container, icon, item, row, space, switch, text, wrap, Align, Corner, Edges,
+    Element, Icon, TextSize, Tone,
 };
 
 use super::app::{InputField, SettingsApp};
@@ -252,7 +252,7 @@ fn extension_chip(index: usize, extension: &str) -> Element<SettingsApp> {
     let removed = extension.to_owned();
     container(
         row![
-            text(extension.to_owned()).size(12.5),
+            text(extension.to_owned()).size(TextSize::Caption),
             item(icon(Icon::Close).size(12.0).tone(Tone::Muted)).on_press(
                 move |app: &mut SettingsApp| {
                     app.send(Message::PreviewExtensionRemoved(index, removed.clone()));
@@ -269,7 +269,7 @@ fn extension_chip(index: usize, extension: &str) -> Element<SettingsApp> {
         bottom: 4.0,
     })
     .background(Tone::High)
-    .radius(8.0)
+    .corner(Corner::Inner)
     .into()
 }
 
@@ -293,7 +293,7 @@ fn limit_row(
         )
         .invalid(matches!(limit.note, Some(Note::Error(_))));
     let trailing = unit
-        .map(|unit| text(unit).size(12.5).tone(Tone::Muted).into())
+        .map(|unit| text(unit).size(TextSize::Caption).tone(Tone::Muted).into())
         .into_iter()
         .collect();
     setting(

@@ -47,7 +47,7 @@ impl App for Files {
                 app.pressed += 1;
                 app.deleting = true;
             }),
-            dialog(self.deleting, confirm)
+            dialog(self.deleting.then(|| confirm.into()))
                 .on_dismiss(|app: &mut Files| {
                     app.dismissed += 1;
                     app.deleting = false;
@@ -192,7 +192,7 @@ impl App for Pager {
             .selection(self.selection.clone())
             .on_select(|app: &mut Pager, selection| app.selection = selection)
             .focused(true),
-            dialog(self.confirming, text("确定？"))
+            dialog(self.confirming.then(|| text("确定？").into()))
                 .on_dismiss(|app: &mut Pager| app.confirming = false),
         ]
         .into()
@@ -236,4 +236,56 @@ fn press_in(harness: &mut Harness<Pager>, key: Key, text: Option<&str>) {
         modifiers: Modifiers::default(),
     }));
     harness.settle();
+}
+
+/// 问的是哪一个由应用记着；关上时它已经清掉了。
+#[derive(Default)]
+struct Asking {
+    file: Option<String>,
+}
+
+impl App for Asking {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let question = self
+            .file
+            .as_ref()
+            .map(|file| text(format!("删掉「{file}」？")).into());
+        column![dialog(question).on_dismiss(|app: &mut Asking| app.file = None)].into()
+    }
+}
+
+#[test]
+fn a_closing_dialog_keeps_saying_what_it_asked_until_it_is_gone() {
+    let mut harness = Harness::new(
+        Asking {
+            file: Some("报告.pdf".into()),
+        },
+        300,
+        200,
+    );
+    harness.settle();
+    press_in_asking(&mut harness, Key::Escape);
+    assert_eq!(harness.runtime.app().file, None);
+    harness.frames(2);
+    assert_eq!(
+        harness
+            .runtime
+            .bounds_of::<crate::Text>(crate::MAIN_WINDOW)
+            .len(),
+        1,
+        "缩着的卡片里还是原来那句"
+    );
+    harness.settle();
+    assert!(harness
+        .runtime
+        .bounds_of::<crate::Text>(crate::MAIN_WINDOW)
+        .is_empty());
+}
+
+fn press_in_asking(harness: &mut Harness<Asking>, key: Key) {
+    harness.send(InputEvent::Key(KeyInput {
+        key,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
 }

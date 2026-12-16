@@ -81,13 +81,27 @@ impl<A: App> Pane<A> {
     }
 
     /// 节点会在重新生成描述和排版（列表滚走的行、收起的菜单）时删掉：悬停、按住、焦点、定时
-    /// 里记着的删掉的节点一并丢掉。
+    /// 里记着的删掉的节点一并丢掉。按住的落进了退场中的子树（还画着、不能再碰）也丢掉。
     fn forget_removed(&mut self) {
         let tree = &self.tree;
         self.hovered.retain(|id| tree.contains(*id));
-        self.captured = self.captured.filter(|id| tree.contains(*id));
+        self.captured = self
+            .captured
+            .filter(|id| tree.contains(*id) && !tree.is_inert(*id));
         self.focused = self.focused.filter(|id| tree.contains(*id));
         self.timers.retain(|(id, _)| tree.contains(*id));
+    }
+
+    /// 拿着焦点的控件进了退场中的子树（收起的编辑区里正打着字的框）：焦点交出来，它照常收到失去焦点，
+    /// 不再闪光标。悬停由排完版重新找指针下面的那一次交出（找的时候跳过退场中的）。
+    fn release_inert_focus(&mut self, common: &mut Common<A>, now: Instant) {
+        let tree = &self.tree;
+        if self
+            .focused
+            .is_some_and(|id| tree.contains(id) && tree.is_inert(id))
+        {
+            self.set_focus(common, None, now);
+        }
     }
 
     /// 要关这个窗口：交给应用；应用没接（只有一个窗口的程序）就退出程序。
@@ -289,7 +303,10 @@ impl<A: App> Pane<A> {
             let shown = self.shown_path();
             self.tree
                 .layout_root(constraints, &mut common.shared, &common.app);
+            self.release_inert_focus(common, now);
             self.forget_removed();
+            // 排版时才建出来的控件（换页时的新页、列表滚到的行）要的焦点这就给，不等下一次重新描述。
+            self.settle_focus(common, now);
             self.reshow(common, shown, now);
             self.access_stale = true;
             // 内容在不动的指针底下挪了（滚动、展开），悬停跟着换到现在指针下面的那个。

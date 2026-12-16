@@ -1,10 +1,10 @@
-//! 拖着换顺序的一列、录键的那一块。拖：拖开才算、报从第几挪到第几、拖着的那行在上面、行里的开关照常点；
-//! 录键：一出现就拿焦点、Tab 回车也交给应用、点别处还在录。每一帧照样核对两条不变量（见 [`super::harness`]）。
+//! 拖着换顺序的一列：拖开才算、报从第几挪到第几、拖着的那行在上面、行里的开关照常点。每一帧照样核对两条不变量
+//! （见 [`super::harness`]）。
 
-use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton};
+use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
-use crate::{container, fill, key_capture, reorder, switch, text, App, Element, WindowId};
+use crate::{container, fill, reorder, switch, text, App, Element, WindowId};
 
 /// 行高、行间隔（逻辑像素，测试窗口缩放是 1）。
 const ROW: f64 = 30.0;
@@ -14,6 +14,7 @@ struct Rows {
     names: Vec<&'static str>,
     moves: Vec<(usize, usize)>,
     toggled: usize,
+    divided: bool,
 }
 
 impl App for Rows {
@@ -33,14 +34,17 @@ impl App for Rows {
                 container(row).height(ROW as f32).width(fill()).into()
             })
             .collect();
-        reorder(rows)
-            .gap(GAP as f32)
-            .on_move(|app: &mut Rows, from, to| {
-                let name = app.names.remove(from);
-                app.names.insert(to, name);
-                app.moves.push((from, to));
-            })
-            .into()
+        let list = reorder(rows).gap(GAP as f32);
+        let list = match self.divided {
+            true => list.divided(0.0),
+            false => list,
+        };
+        list.on_move(|app: &mut Rows, from, to| {
+            let name = app.names.remove(from);
+            app.names.insert(to, name);
+            app.moves.push((from, to));
+        })
+        .into()
     }
 }
 
@@ -50,6 +54,7 @@ fn rows(names: &[&'static str]) -> Harness<Rows> {
             names: names.to_vec(),
             moves: Vec::new(),
             toggled: 0,
+            divided: false,
         },
         300,
         300,
@@ -173,59 +178,37 @@ fn controls_in_a_row_take_their_own_presses() {
     assert!(harness.runtime.app().moves.is_empty());
 }
 
-struct Recorder {
-    recording: bool,
-    keys: Vec<Key>,
-}
-
-impl App for Recorder {
-    fn view(&self, _window: WindowId) -> Element<Self> {
-        let mut children = vec![Element::from(
-            crate::button("取消").on_press(|app: &mut Recorder| app.recording = false),
-        )];
-        if self.recording {
-            children.push(
-                key_capture(text("请按键…"))
-                    .on_key(|app: &mut Recorder, input| app.keys.push(input.key))
-                    .into(),
-            );
-        }
-        crate::column(children).into()
-    }
-}
-
-fn key(harness: &mut Harness<Recorder>, key: Key) {
-    harness.send(InputEvent::Key(KeyInput {
-        key,
-        text: None,
-        modifiers: Modifiers::default(),
-    }));
-    harness.settle();
-}
-
 #[test]
-fn a_key_capture_takes_every_key_until_it_goes_away() {
-    let mut harness = Harness::new(
-        Recorder {
-            recording: true,
-            keys: Vec::new(),
-        },
-        300,
-        200,
-    );
+fn dividers_sit_between_neighbouring_rows_and_follow_them() {
+    let mut harness = rows(&["一", "二", "三"]);
+    harness.change(|app| app.divided = true);
     harness.settle();
-    key(&mut harness, Key::Tab);
-    key(&mut harness, Key::Enter);
-    key(&mut harness, Key::Modifier);
+    let background = harness.pixel(280, 2);
+    let gap_middle = |index: usize| (middle(index) + ROW / 2.0 + GAP / 2.0) as i32 - 1;
+    for index in 0..2 {
+        let line = (gap_middle(index) - 1..=gap_middle(index) + 1)
+            .any(|y| harness.pixel(280, y) != background);
+        assert!(line, "第 {index}、{} 行中间有线", index + 1);
+    }
     assert_eq!(
-        harness.runtime.app().keys,
-        vec![Key::Tab, Key::Enter, Key::Modifier]
+        harness.pixel(280, gap_middle(2)),
+        background,
+        "最后一行下面没有线"
     );
-    // 点「取消」：按下那一刻还在录，按钮照常点到。
-    let cancel = harness.bounds_at(5.0, 5.0);
-    harness.click(f64::from(cancel.x + 5), f64::from(cancel.y + 5));
-    harness.settle();
-    assert!(!harness.runtime.app().recording);
-    key(&mut harness, Key::Enter);
-    assert_eq!(harness.runtime.app().keys.len(), 3, "不录了就不再收键");
+    // 拖着走的每一帧照样过两条不变量（线跟着挪，挪开的地方没留下旧线）；放下以后线还在行与行中间。
+    press(&mut harness, middle(0));
+    for step in 1..=8 {
+        harness.send(InputEvent::PointerMoved {
+            x: 100.0,
+            y: middle(0) + f64::from(step) * 10.0,
+        });
+        harness.frames(1);
+    }
+    release(&mut harness, middle(0) + 80.0);
+    assert_eq!(harness.runtime.app().names, vec!["二", "三", "一"]);
+    for index in 0..2 {
+        let line = (gap_middle(index) - 1..=gap_middle(index) + 1)
+            .any(|y| harness.pixel(280, y) != background);
+        assert!(line, "放下以后第 {index}、{} 行中间有线", index + 1);
+    }
 }

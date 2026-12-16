@@ -21,6 +21,7 @@ mod widgets {
     pub mod context_menu;
     pub mod dialog;
     mod edit_menu;
+    pub mod flow;
     pub mod icon;
     pub mod item;
     pub(crate) mod jelly;
@@ -32,6 +33,8 @@ mod widgets {
     pub mod menu_item;
     pub mod morph;
     pub mod nav;
+    pub mod option_card;
+    pub mod pages;
     pub mod picture;
     pub mod pointer;
     mod press;
@@ -46,6 +49,7 @@ mod widgets {
     pub mod slider;
     pub mod split;
     pub mod split_button;
+    pub mod tag;
     pub mod text;
     pub mod text_block;
     pub mod text_input;
@@ -53,6 +57,7 @@ mod widgets {
     pub mod toast;
     pub mod tooltip;
     mod type_ahead;
+    pub mod unfold;
     pub mod window;
 }
 
@@ -78,18 +83,20 @@ pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice};
 pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::dialog::{dialog, Dialog};
+pub use widgets::flow::{wrap, Flow};
 pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};
 pub use widgets::layout::{
-    column, container, layers, masonry, row, rule, space, wrap, Container, Flow, Masonry, Rule,
-    Space, Stack,
+    column, container, layers, masonry, row, rule, space, Container, Masonry, Rule, Space, Stack,
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
 pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, Nav};
+pub use widgets::option_card::{option_card, OptionCard};
+pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 
 pub use tondo::{Image, Svg};
@@ -106,11 +113,13 @@ pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
 pub use widgets::split_button::{split_button, SplitButton};
+pub use widgets::tag::{tag, Tag};
 pub use widgets::text::{rich_text, span, text, Span, Text};
 pub use widgets::text_block::{paragraph, TextBlock};
 pub use widgets::text_input::{text_area, text_input, TextInput};
 pub use widgets::toast::{toast, Toast};
 pub use widgets::tooltip::{tooltip, Tooltip};
+pub use widgets::unfold::{unfold, Unfold};
 pub use widgets::window::{drag_window, window_button, DragWindow, WindowButton};
 
 use std::time::Instant;

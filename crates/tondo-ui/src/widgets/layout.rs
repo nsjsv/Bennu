@@ -489,7 +489,7 @@ impl<S: 'static> Widget<S> for Space {
 crate::into_element!(Space);
 
 /// 分隔线的浓淡：和菜单里的分隔线一样淡，只把两样东西分开，不抢字的眼。
-const RULE_ALPHA: f32 = 0.5;
+pub(super) const RULE_ALPHA: f32 = 0.5;
 
 /// 一条横的细线，占满给的宽。厚度取整到屏幕像素（放大 1.25 倍的屏上也是整一个像素）：按逻辑像素
 /// 算会落在两个像素之间，画出来是一条糊的灰带。
@@ -524,99 +524,6 @@ impl<S: 'static> Widget<S> for Rule {
 }
 
 crate::into_element!(Rule);
-
-/// 从左往右排，一行放不下折到下一行。
-pub struct Flow<S: 'static> {
-    props: FlowProps,
-    children: Vec<Element<S>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct FlowProps {
-    gap: f32,
-    line_gap: f32,
-    frame: Frame,
-}
-
-/// 从左往右排，放不下折行：一排按钮、一堆标签。
-pub fn wrap<S: 'static>(children: Vec<Element<S>>) -> Flow<S> {
-    Flow {
-        props: FlowProps {
-            gap: 0.0,
-            line_gap: 0.0,
-            frame: Frame {
-                width: crate::units::fill(),
-                height: Length::Hug,
-            },
-        },
-        children,
-    }
-}
-
-impl<S: 'static> Flow<S> {
-    /// 左右隔多远；行与行之间默认也隔这么远。
-    pub fn gap(mut self, logical: f32) -> Self {
-        self.props.gap = logical;
-        self.props.line_gap = logical;
-        self
-    }
-
-    pub fn line_gap(mut self, logical: f32) -> Self {
-        self.props.line_gap = logical;
-        self
-    }
-}
-
-impl<S: 'static> From<Flow<S>> for Element<S> {
-    fn from(flow: Flow<S>) -> Self {
-        Element::with_children(FlowWidget { props: flow.props }, flow.children)
-    }
-}
-
-struct FlowWidget {
-    props: FlowProps,
-}
-
-impl<S: 'static> Widget<S> for FlowWidget {
-    /// 只摆子控件，自己不画。
-    fn paints(&self) -> bool {
-        false
-    }
-
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: FlowWidget = newer(newer_widget);
-        let change = Change::layout_if(&self.props, &incoming.props);
-        self.props = incoming.props;
-        change
-    }
-
-    fn frame(&self) -> Frame {
-        self.props.frame
-    }
-
-    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let (gap, line_gap) = (cx.px(self.props.gap), cx.px(self.props.line_gap));
-        let room = constraints.max.width;
-        let (mut x, mut y, mut line_height, mut widest) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
-        for child in cx.children() {
-            let size = cx.measure(child, Constraints::new(room, constraints.max.height));
-            if x > 0.0 && x + size.width > room {
-                x = 0.0;
-                y += line_height + line_gap;
-                line_height = 0.0;
-            }
-            cx.place(child, x, y);
-            widest = widest.max(x + size.width);
-            x += size.width + gap;
-            line_height = line_height.max(size.height);
-        }
-        constraints.fit(
-            self.props.frame,
-            Extent::new(widest, y + line_height),
-            cx.scale(),
-        )
-    }
-}
 
 /// 瀑布流：按宽度分几列，每块依次放进当前最矮的那一列。
 pub struct Masonry<S: 'static> {

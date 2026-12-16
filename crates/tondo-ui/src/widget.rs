@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::{
-    accesskit, Axis, Color, ImeInput, KeyInput, Painter, PointerButton, PointerShape, Rect,
-    ScrollDelta, TextSystem, Transfer, TransferKinds,
+    accesskit, Axis, Color, ImeInput, KeyInput, Modifiers, Painter, PointerButton, PointerShape,
+    Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
 };
 
 pub use crate::event_cx::EventCx;
@@ -203,6 +203,8 @@ pub enum Event {
         delta: ScrollDelta,
     },
     Key(KeyInput),
+    /// 按着的修饰键变了（按下、松开 Ctrl 这些），只交给拿着焦点的控件。
+    Modifiers(Modifiers),
     Ime(ImeInput),
     /// 指针进来、出去了（按住拖动时不换）。
     Hovered(bool),
@@ -656,6 +658,12 @@ impl<S: 'static> LayoutCx<'_, S> {
     /// 的顺序。
     pub fn lift(&mut self, child: NodeId, lifted: bool) {
         self.tree.lift(child, lifted);
+    }
+
+    /// 子控件（连同子孙）在退场：照常排、画，但点不到、Tab 不到、读屏不念，拿着的焦点交出来。应用已经
+    /// 不再描述它（收起的内容、换走的页），里面的回调是旧的。`false` 回到能用（半路又展开了）。
+    pub fn inert(&mut self, child: NodeId, inert: bool) {
+        self.tree.set_inert(child, inert);
     }
 
     /// 给子控件换上新描述，像重新生成描述时一样对上新旧：同一种、同一个 key 只动变了的，否则换成

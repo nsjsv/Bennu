@@ -72,7 +72,7 @@ impl<S: 'static> Tree<S> {
         text: &mut String,
     ) {
         let bounds = self.bounds(id);
-        if bounds.is_empty() {
+        if bounds.is_empty() || self.node(id).inert {
             return;
         }
         let widget: &dyn Widget<S> = self.widget(id);

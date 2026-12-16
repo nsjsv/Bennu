@@ -23,7 +23,9 @@ impl App for Entry {
                 .width(fill())
                 .on_change(|app: &mut Entry, text| app.draft = text)
                 .into(),
-            reveal(self.draft != self.saved, save).gap(6.0).into(),
+            reveal((self.draft != self.saved).then(|| save.into()))
+                .gap(6.0)
+                .into(),
         ])
         .width(240.0)]
         .padding(12)

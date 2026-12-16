@@ -699,3 +699,23 @@ mod reorder_tests;
 #[cfg(test)]
 #[path = "reorder_bar_tests.rs"]
 mod reorder_bar_tests;
+
+#[cfg(test)]
+#[path = "unfold_tests.rs"]
+mod unfold_tests;
+
+#[cfg(test)]
+#[path = "pages_tests.rs"]
+mod pages_tests;
+
+#[cfg(test)]
+#[path = "key_capture_tests.rs"]
+mod key_capture_tests;
+
+#[cfg(test)]
+#[path = "tag_tests.rs"]
+mod tag_tests;
+
+#[cfg(test)]
+#[path = "option_card_tests.rs"]
+mod option_card_tests;

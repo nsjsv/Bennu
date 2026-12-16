@@ -75,7 +75,7 @@ impl App for Panel {
             .width(200.0);
         column![
             row![side, scroll(column(rows).gap(4.0).padding(8))],
-            dialog(self.asking, confirm)
+            dialog(self.asking.then(|| confirm.into()))
                 .on_dismiss(|app: &mut Panel| app.asking = false)
                 .on_confirm(|app: &mut Panel| {
                     app.confirmed += 1;

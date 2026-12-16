@@ -40,9 +40,11 @@ pub struct Dialog<S: 'static> {
     hidden: bool,
 }
 
-/// `open` 为真时盖在窗口上的对话框，`content` 是卡片里的东西。和 [`crate::toast`] 一样一直放在
-/// 描述里（哪儿都行，不占父控件的地方），开关由 `open` 管：关的时候还要缩回去。
-pub fn dialog<S: 'static>(open: bool, content: impl Into<Element<S>>) -> Dialog<S> {
+/// 有 `content`（卡片里的东西）时盖在窗口上的对话框，`None` 时关上。和 [`crate::toast`] 一样一直放在
+/// 描述里（哪儿都行，不占父控件的地方）：关的时候还要缩回去，这时应用已经不再描述框里的东西（确认的是哪一个
+/// 已经清掉了），卡片里留着原来那棵照原样缩掉。
+pub fn dialog<S: 'static>(content: Option<Element<S>>) -> Dialog<S> {
+    let open = content.is_some();
     let mut pop = JellyPop::hidden();
     if open {
         pop.grow();
@@ -50,7 +52,7 @@ pub fn dialog<S: 'static>(open: bool, content: impl Into<Element<S>>) -> Dialog<
     Dialog {
         open,
         width: WIDTH,
-        content: Some(content.into()),
+        content,
         on_dismiss: None,
         on_confirm: None,
         painted: pop.look(),

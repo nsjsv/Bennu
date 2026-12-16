@@ -82,6 +82,9 @@ struct Node<S: 'static> {
     opacity: f32,
     /// 在兄弟们上面画（拖着的那一行），点也先点到它。
     lifted: bool,
+    /// 正在退场（收起的内容、换走的页）：照常排、画，但点不到、Tab 不到、读屏不念。里面的回调是退场前的，
+    /// 点了会发过时的消息。整棵子树一起设（[`Tree::set_inert`]）。
+    inert: bool,
     animating: bool,
     /// 在收起中的菜单里（菜单自己和它开着的子菜单）：不算在树里，只是还画着。
     closing: bool,
@@ -448,6 +451,24 @@ impl<S: 'static> Tree<S> {
         self.node(id).opacity
     }
 
+    /// 节点和子孙在退场：点不到、Tab 不到、读屏不念（见 `Node::inert`）。
+    pub fn set_inert(&mut self, id: NodeId, inert: bool) {
+        if self.node(id).inert == inert {
+            return;
+        }
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            self.node_mut(next).inert = inert;
+            pending.extend_from_slice(&self.node(next).children);
+        }
+        self.access_changed = true;
+    }
+
+    /// 在退场的子树里（[`Self::set_inert`]）：悬停、按住、焦点都不该落在它上面。
+    pub fn is_inert(&self, id: NodeId) -> bool {
+        self.node(id).inert
+    }
+
     /// 节点和子孙整块画多浓。变了的话它们的像素都变了，整棵子树重画。
     pub fn fade(&mut self, id: NodeId, opacity: f32) {
         if self.node(id).opacity == opacity {
@@ -505,7 +526,7 @@ impl<S: 'static> Tree<S> {
 
     fn hit_node(&self, id: NodeId, x: f64, y: f64, path: &mut Vec<NodeId>) -> bool {
         let node = self.node(id);
-        if !node.bounds.contains(x, y) {
+        if node.inert || !node.bounds.contains(x, y) {
             return false;
         }
         path.push(id);
@@ -517,7 +538,7 @@ impl<S: 'static> Tree<S> {
         true
     }
 
-    /// 按树的顺序列出能拿焦点的节点（Tab 换焦点用）；对话框开着时只列它里面的。
+    /// 按树的顺序列出能拿焦点的节点（Tab 换焦点用）；对话框开着时只列它里面的。退场中的不列。
     pub fn focusable(&self) -> Vec<NodeId> {
         let mut found = Vec::new();
         if let Some(scope) = self.open_dialog().or(self.root) {
@@ -527,13 +548,15 @@ impl<S: 'static> Tree<S> {
                 &mut found,
             );
         }
+        found.retain(|id| !self.node(*id).inert);
         found
     }
 
-    /// 开着的对话框（好几个时取描述里最后那个，它画在最上面）。
+    /// 开着的对话框（好几个时取描述里最后那个，它画在最上面）。退场中的不算。
     pub fn open_dialog(&self) -> Option<NodeId> {
         self.collect(|widget| widget.layer() == Some(Layer::Dialog { modal: true }))
-            .pop()
+            .into_iter()
+            .rfind(|id| !self.node(*id).inert)
     }
 
     /// `id` 在 `ancestor` 里面（或者就是它）。

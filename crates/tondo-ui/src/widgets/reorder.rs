@@ -4,8 +4,9 @@
 
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, Spring, SpringParams};
+use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
 
+use super::layout::RULE_ALPHA;
 use crate::element::Element;
 use crate::theme::Corner;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
@@ -21,6 +22,8 @@ type MoveAction<S> = Rc<dyn Fn(&mut S, usize, usize)>;
 
 pub struct Reorder<S: 'static> {
     gap: f32,
+    /// 相邻两行中间画细线时两头缩进多少（逻辑像素）；`None` 不画。
+    divider: Option<f32>,
     frame: Frame,
     on_move: Option<MoveAction<S>>,
     grab: Option<Grab>,
@@ -52,6 +55,7 @@ pub fn reorder<S: 'static>(rows: Vec<Element<S>>) -> ReorderElement<S> {
     ReorderElement {
         widget: Reorder {
             gap: 0.0,
+            divider: None,
             frame: Frame {
                 width: fill(),
                 height: Length::Hug,
@@ -83,6 +87,13 @@ impl<S: 'static> ReorderElement<S> {
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.widget.frame.width = width.into();
+        self
+    }
+
+    /// 相邻两行中间画一条和 [`crate::rule`] 一样的细线，两头缩进 `inset`（逻辑像素）。线按这一帧各行画在哪算，
+    /// 让位时跟着走；拖着的那行浮在卡片上，自己不带线。行里不要再自己画线：拖起来时线会跟着那行走。
+    pub fn divided(mut self, inset: f32) -> Self {
+        self.widget.divider = Some(inset);
         self
     }
 
@@ -170,8 +181,10 @@ impl<S: 'static> Reorder<S> {
 impl<S: 'static> Widget<S> for Reorder<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Reorder<S> = newer(newer_widget);
-        let change = Change::layout_if(&(self.gap, self.frame), &(incoming.gap, incoming.frame));
+        let change = Change::layout_if(&(self.gap, self.frame), &(incoming.gap, incoming.frame))
+            | Change::paint_if(&self.divider, &incoming.divider);
         self.gap = incoming.gap;
+        self.divider = incoming.divider;
         self.frame = incoming.frame;
         self.on_move = incoming.on_move;
         // 行可能多了少了：按新的一份重排。
@@ -291,7 +304,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                     grab.dragging = true;
                 }
                 if grab.dragging {
-                    cx.invalidate(Change::LAYOUT);
+                    cx.invalidate(Change::LAYOUT | self.lines_move());
                 }
                 Status::Handled
             }
@@ -315,7 +328,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                     let action = Rc::clone(self.on_move.as_ref().expect("开头看过有"));
                     cx.update(|app| action(app, grab.row, target));
                 }
-                cx.invalidate(Change::LAYOUT);
+                cx.invalidate(Change::LAYOUT | self.lines_move());
                 Status::Handled
             }
             _ => Status::Ignored,
@@ -337,12 +350,57 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                 .collect(),
             (self.lift.value() * 255.0).round() as i32,
         );
-        let change = Change::layout_if(&self.painted, &painted);
+        let mut change = Change::layout_if(&self.painted, &painted);
+        if change.relayouts() {
+            change |= self.lines_move();
+        }
         self.painted = painted;
         Animation {
             change,
             running,
             ..Animation::IDLE
+        }
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let Some(inset) = self.divider else {
+            return;
+        };
+        let mut drawn: Vec<(f32, f32)> = self
+            .slots
+            .iter()
+            .zip(&self.shifts)
+            .enumerate()
+            .filter(|(index, _)| self.carried != Some(*index))
+            .map(|(_, ((top, height), shift))| {
+                let top = top + shift.value() as f32;
+                (top, top + height)
+            })
+            .collect();
+        drawn.sort_by(|one, other| one.0.total_cmp(&other.0));
+        let (inset, thickness) = (cx.px(inset).round() as i32, cx.scale.round().max(1.0));
+        let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA);
+        for pair in drawn.windows(2) {
+            let middle = (pair[0].1 + pair[1].0 - thickness) / 2.0;
+            painter.fill_rect(
+                Rect::new(
+                    cx.bounds.x + inset,
+                    cx.bounds.y + middle.round() as i32,
+                    cx.bounds.width - 2 * inset,
+                    thickness as i32,
+                ),
+                color,
+            );
+        }
+    }
+}
+
+impl<S: 'static> Reorder<S> {
+    /// 各行挪了：线画在行与行中间，跟着挪，整块重画（挪开的行不一定盖得住原来那条线）。
+    fn lines_move(&self) -> Change {
+        match self.divider {
+            Some(_) => Change::PAINT,
+            None => Change::NONE,
         }
     }
 }

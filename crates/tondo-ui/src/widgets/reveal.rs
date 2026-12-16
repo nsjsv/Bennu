@@ -1,6 +1,9 @@
-//! 跟在旁边、时有时无的东西（输入框改过没交时后面的 ✓）：出现时它占的地方连同前面的间距从零撑开，旁边占满的控件
-//! 跟着让开，它贴着让开的那道边一起滑进来、冲过头一点再弹回（和打勾一样 Q 弹），走到一半就不透明了；收起时平平地
-//! 滑出去，后一半才淡掉。收好了就从树里拿掉：Tab、读屏软件不会落到看不见的东西上。只横着撑开。
+//! 跟在旁边、时有时无的东西（输入框改过没交时后面的 ✓、展开的子菜单那一块）：出现时它占的地方连同前面的间距从零
+//! 撑开，旁边占满的控件跟着让开，它贴着让开的那道边一起滑进来、冲过头一点再弹回（和打勾一样 Q 弹），走到一半就不
+//! 透明了；收起时平平地滑出去，后一半才淡掉。只横着撑开；竖着的见 [`super::unfold`]。
+//!
+//! 收起时应用已经不再描述它，这里留着原来那棵子树照原样滑出去，期间点不到、Tab 不到（[`LayoutCx::inert`]）；收好了
+//! 就从树里拿掉，读屏软件不会落到看不见的东西上。
 //!
 //! 原来它待在最后的位置不动、被让开的边扫出来，一下撑开一大截、0.2 秒就完，用户说「动画很生硬」（2026-12-15）。
 
@@ -34,11 +37,12 @@ struct Look {
     alpha: u8,
 }
 
-/// `shown` 时把 `content` 横着撑开露出来，不然收起来。刚出现时（窗口打开时就改过没交）直接是 `shown` 的样子。
-pub fn reveal<S: 'static>(shown: bool, content: impl Into<Element<S>>) -> Reveal<S> {
+/// 有 `content` 时横着撑开露出来，`None` 时收起来。刚出现时（窗口打开时就改过没交）直接是那个样子。
+pub fn reveal<S: 'static>(content: Option<Element<S>>) -> Reveal<S> {
+    let shown = content.is_some();
     Reveal {
         shown,
-        content: Some(content.into()),
+        content,
         gap: 0.0,
         open: Spring::new(f64::from(u8::from(shown)), GLIDE),
         span: (0.0, 0.0),
@@ -71,6 +75,11 @@ impl<S: 'static> Reveal<S> {
 }
 
 impl<S: 'static> Widget<S> for Reveal<S> {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Reveal<S> = newer(newer_widget);
         let mut change = Change::layout_if(&self.gap, &incoming.gap);
@@ -89,11 +98,10 @@ impl<S: 'static> Widget<S> for Reveal<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        Children::New(match self.present() {
-            true => vec![content],
-            false => Vec::new(),
-        })
+        match self.content.take() {
+            Some(content) => Children::New(vec![content]),
+            None => Children::Keep,
+        }
     }
 
     fn overflow(&self) -> Overflow {
@@ -125,6 +133,7 @@ impl<S: 'static> Widget<S> for Reveal<S> {
         let content = children[0];
         cx.place(content, self.painted.offset as f32, 0.0);
         cx.fade(content, f32::from(self.painted.alpha) / 255.0);
+        cx.inert(content, !self.shown);
         Extent::new(self.painted.width as f32, natural.height)
     }
 

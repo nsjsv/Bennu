@@ -69,6 +69,7 @@ impl<S: 'static> Tree<S> {
             dirty: false,
             opacity: 1.0,
             lifted: false,
+            inert: false,
             animating: false,
             closing: false,
             popup_origin: None,

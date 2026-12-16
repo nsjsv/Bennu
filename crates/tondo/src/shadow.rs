@@ -4,19 +4,30 @@
 //! 离四个角足够远的地方，阴影只和到那条边的距离有关，按行、按列各算一次复用，
 //! 逐像素的完整计算只落在四个角附近。形状比阴影大时四个角查一张共用的表；形状小、阴影宽
 //! （对话框这种）时角连成一片查不了表，这时一行里隔几个像素算一次、中间按直线补
-//! （[`SmoothRows`]），上下对称的两行只算一次。
+//! （[`SmoothRows`]），上下对称的两行只算一次；同一个阴影再画时 CPU 画布把算好的整块存起来查
+//! （[`ShadowShades`]）。
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 
 use crate::corner::RoundedShape;
 use crate::raster::Raster;
-use crate::scene::Command;
+use crate::scene::{Command, Step};
 use crate::{Color, Painter, Rect};
 
 /// 高斯核在 3σ 以外的贡献可以忽略。
 const REACH_IN_SIGMAS: f32 = 3.0;
+/// 存起来的整块阴影一次分给一个线程算多少行。
+const SHADE_BAND_ROWS: usize = 16;
+/// 存起来的整块阴影一共最多占这么多字节，再存就清空重来；一块比这还大的不存，每次照算。
+const MAX_SHADE_BYTES: usize = 4 << 20;
+/// 记着见过的阴影样子超过这么多种就清空重来（大小每帧在变的阴影，每帧一种）。
+const MAX_SEEN_SHADES: usize = 1024;
+
+/// 一个阴影的样子：形状多宽多高、圆角、σ、往下错开多少。和画在哪无关。
+type ShadeKey = (i32, i32, u32, u32, i32);
 
 impl Painter<'_> {
     /// 画 `caster` 往下错开 `drop` 像素的阴影。`caster` 里面会被调用方随后画的不透明形状盖住，
@@ -73,6 +84,10 @@ pub(crate) struct ShadowField {
     profile: ShadowProfile,
     /// 四个角共用的浓度表（形状够大时才有）。
     corners: Option<Arc<CornerShade>>,
+    /// 阴影的样子（[`ShadowShades`] 按它存）。
+    key: ShadeKey,
+    /// 算好存起来的整块浓度：形状不够大、角上查不了表，CPU 画布画之前挂上的（[`ShadowShades::prepare`]）。
+    shade: OnceLock<Arc<ShadowShade>>,
 }
 
 impl ShadowField {
@@ -88,6 +103,14 @@ impl ShadowField {
             corner_zone: corner + sigma * REACH_IN_SIGMAS,
             caster: RoundedShape::new(caster, radius, 0.0),
             corners: None,
+            key: (
+                caster.width,
+                caster.height,
+                radius.to_bits(),
+                sigma.to_bits(),
+                drop,
+            ),
+            shade: OnceLock::new(),
             profile: ShadowProfile {
                 half,
                 corner,
@@ -120,6 +143,9 @@ impl ShadowField {
     /// 对 `area` 里每段要算的像素调用 `visit(x, y, 个数, 浓度)`：从 `(x, y)` 起往右这么多个像素
     /// 浓度相同（直边外面的整段一次给出），其余一个一个给。形状里面会被盖住的那段跳过。
     pub(crate) fn for_each(&self, area: Rect, mut visit: impl FnMut(i32, i32, i32, f32)) {
+        if let Some(shade) = self.shade.get() {
+            return shade.for_each(self.bounds(), area, visit);
+        }
         let mut column_values = vec![f32::NAN; area.width.max(0) as usize];
         let mut smooth = SmoothRows::new(self);
         // 离左右两边都超过角的范围的那段：浓度只看这一行。
@@ -227,6 +253,116 @@ impl SmoothRows {
         }
         let t = within as f32 / self.stride as f32;
         start + (sample(index + 1) - start) * t
+    }
+}
+
+/// CPU 画布存着的整块阴影（[`ShadowShade`]），按阴影的样子。同一个样子第二次画时才算整块存起来：拖着的卡片、
+/// 滑着的圆钮、淡入淡出的菜单每帧在别处重画同一个阴影，查表不再逐点积分（一块 32 像素见方的卡片拖着走，每帧
+/// 从 0.9 毫秒降到 0.2 毫秒）；大小每帧在变的（打开时放大的对话框）每次都是新样子，照原来只算要重画的那块，
+/// 不白算整块。显卡画布自己算阴影，不经过这里。
+#[derive(Default)]
+pub(crate) struct ShadowShades {
+    shades: HashMap<ShadeKey, Arc<ShadowShade>>,
+    bytes: usize,
+    seen: HashSet<ShadeKey>,
+}
+
+impl ShadowShades {
+    /// 画 `steps` 之前，给里面（连同淡入淡出的组里）角上查不了表的阴影挂上存着的整块。
+    pub(crate) fn prepare(&mut self, steps: &[Step]) {
+        for step in steps {
+            match &step.command {
+                Command::Shadow { field, .. } if field.corners.is_none() => self.attach(field),
+                Command::Group { steps, .. } => self.prepare(steps),
+                _ => {}
+            }
+        }
+    }
+
+    fn attach(&mut self, field: &ShadowField) {
+        let shade = match self.shades.get(&field.key) {
+            Some(shade) => Arc::clone(shade),
+            None => {
+                let bytes = ShadowShade::bytes_for(field.bounds());
+                if bytes > MAX_SHADE_BYTES {
+                    return;
+                }
+                if self.seen.len() >= MAX_SEEN_SHADES {
+                    self.seen.clear();
+                }
+                if self.seen.insert(field.key) {
+                    return;
+                }
+                if self.bytes + bytes > MAX_SHADE_BYTES {
+                    self.shades.clear();
+                    self.bytes = 0;
+                }
+                let shade = Arc::new(ShadowShade::new(field));
+                self.bytes += bytes;
+                self.shades.insert(field.key, Arc::clone(&shade));
+                shade
+            }
+        };
+        // 同一份步骤只准备一次，挂过的不会再挂。
+        let _ = field.shade.set(shade);
+    }
+}
+
+/// 角上查不了表的阴影整块的浓度，每个像素一档（0..=255），从阴影范围的左上角起一行行排。只和阴影的样子
+/// 有关、和画在哪无关。
+pub(crate) struct ShadowShade {
+    width: i32,
+    levels: Box<[u8]>,
+}
+
+impl ShadowShade {
+    /// 逐点算一遍（分给画的那几个线程）。按阴影自己的范围算的，和直接画时同一个像素一模一样。
+    pub(crate) fn new(field: &ShadowField) -> Self {
+        let bounds = field.bounds();
+        let width = bounds.width.max(0);
+        let mut levels = vec![0; Self::bytes_for(bounds)].into_boxed_slice();
+        let fill_band = |(band, levels): (usize, &mut [u8])| {
+            let top = bounds.y + (band * SHADE_BAND_ROWS) as i32;
+            let rows = levels.len() as i32 / width;
+            field.for_each(Rect::new(bounds.x, top, width, rows), |x, y, run, value| {
+                let start = ((y - top) * width + x - bounds.x) as usize;
+                levels[start..start + run as usize].fill((value * 255.0 + 0.5) as u8);
+            });
+        };
+        let band = (SHADE_BAND_ROWS * width as usize).max(1);
+        match crate::scene::pool() {
+            Some(pool) => {
+                pool.install(|| levels.par_chunks_mut(band).enumerate().for_each(fill_band));
+            }
+            None => levels.chunks_mut(band).enumerate().for_each(fill_band),
+        }
+        Self { width, levels }
+    }
+
+    /// 范围是 `bounds` 的阴影存起来占多少字节。
+    fn bytes_for(bounds: Rect) -> usize {
+        (bounds.width.max(0) * bounds.height.max(0)) as usize
+    }
+
+    /// 和 [`ShadowField::for_each`] 一样给出 `area` 里的浓度：浓度一样的一段一次给出，0 的跳过。
+    fn for_each(&self, bounds: Rect, area: Rect, mut visit: impl FnMut(i32, i32, i32, f32)) {
+        let area = area.intersect(bounds);
+        for y in area.y..area.bottom() {
+            let start = ((y - bounds.y) * self.width) as usize;
+            let row = &self.levels[start..start + self.width as usize];
+            let level = |x: i32| row[(x - bounds.x) as usize];
+            let mut x = area.x;
+            while x < area.right() {
+                let run = (x + 1..area.right())
+                    .find(|next| level(*next) != level(x))
+                    .unwrap_or(area.right())
+                    - x;
+                if level(x) > 0 {
+                    visit(x, y, run, f32::from(level(x)) / 255.0);
+                }
+                x += run;
+            }
+        }
     }
 }
 
@@ -406,6 +542,63 @@ mod tests {
                 assert_eq!(whole[&(x, y)], value, "({x}, {y})");
             }
         });
+    }
+
+    #[test]
+    fn a_stored_shade_gives_what_integrating_gives_wherever_it_is_drawn() {
+        // 拖着的小卡片那样：形状小、阴影宽，查不了角上的表，整块存起来。
+        let field = ShadowField::new(Rect::new(200, 200, 64, 64), 3, 9.0, 16.0);
+        assert!(!field.corners_stand_alone());
+        let integrated = levels(&field, field.bounds());
+        let moved = ShadowField::new(Rect::new(517, 41, 64, 64), 3, 9.0, 16.0);
+        let _ = moved.shade.set(Arc::new(ShadowShade::new(&field)));
+        let stored = levels(&moved, moved.bounds());
+        let shifted: std::collections::HashMap<(i32, i32), u8> = integrated
+            .iter()
+            .map(|((x, y), level)| ((x + 317, y - 159), *level))
+            .collect();
+        assert!(!stored.is_empty());
+        assert_eq!(stored, shifted, "挪到别处查表和在原处逐点算一样");
+        // 只重画一小块时给的和整块里那几个像素一样。
+        let part = Rect::new(500, 30, 40, 50);
+        let partial = levels(&moved, part);
+        assert!(!partial.is_empty());
+        for ((x, y), level) in &partial {
+            assert!(part.contains(f64::from(*x), f64::from(*y)));
+            assert_eq!(stored[&(*x, *y)], *level, "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn a_shadow_is_stored_only_once_it_is_drawn_a_second_time() {
+        let mut shades = ShadowShades::default();
+        let shadow =
+            |x: i32, width: i32| ShadowField::new(Rect::new(x, 10, width, 64), 3, 9.0, 16.0);
+        let first = shadow(10, 64);
+        shades.attach(&first);
+        assert!(first.shade.get().is_none(), "头一回照算，只算要重画的那块");
+        let again = shadow(300, 64);
+        shades.attach(&again);
+        assert!(
+            again.shade.get().is_some(),
+            "同一个样子挪到别处再画，查存着的"
+        );
+        // 每帧大小在变的（打开时放大的对话框）：每次都是新样子，不存。
+        let wider = shadow(300, 66);
+        shades.attach(&wider);
+        assert!(wider.shade.get().is_none());
+    }
+
+    /// `area` 里每个画了的像素的浓度档（0 的不算）。
+    fn levels(field: &ShadowField, area: Rect) -> std::collections::HashMap<(i32, i32), u8> {
+        let mut levels = std::collections::HashMap::new();
+        field.for_each(area, |x, y, run, value| {
+            let level = (value * 255.0 + 0.5) as u8;
+            if level > 0 {
+                levels.extend((x..x + run).map(|x| ((x, y), level)));
+            }
+        });
+        levels
     }
 
     /// 四个角附近每个像素的浓度。

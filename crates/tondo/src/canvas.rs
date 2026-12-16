@@ -1,5 +1,6 @@
 use crate::painting::{PaintTarget, Painting, Rasterizer, Recorder};
 use crate::scene::{self, Step};
+use crate::shadow::ShadowShades;
 use crate::{Image, Rect};
 
 /// 整个窗口的像素，预乘透明度，一行接一行。一个像素四个字节：B、G、R、A，就是小端机器上的 32 位
@@ -23,10 +24,13 @@ struct Pixels {
     data: Vec<u8>,
     /// 模糊用的两块来回倒的缓冲区。
     blur: (Vec<u8>, Vec<u8>),
+    /// 再画时查的整块阴影，跨帧留着。
+    shades: ShadowShades,
 }
 
 impl Rasterizer for Pixels {
     fn rasterize(&mut self, steps: &[Step], regions: &[Rect]) {
+        self.shades.prepare(steps);
         scene::rasterize(
             steps,
             &mut self.data,
@@ -45,6 +49,7 @@ impl Canvas {
                 height,
                 data: vec![0; width as usize * height as usize * 4],
                 blur: Default::default(),
+                shades: ShadowShades::default(),
             },
             recorder: Recorder::default(),
             fresh: true,

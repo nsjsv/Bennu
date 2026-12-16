@@ -32,6 +32,11 @@ pub fn lazy<S: 'static, D: PartialEq + 'static>(
 }
 
 impl<S: 'static, D: PartialEq + 'static> Widget<S> for Lazy<S, D> {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Lazy<S, D> = newer(newer_widget);
         self.stale = self.deps != incoming.deps;

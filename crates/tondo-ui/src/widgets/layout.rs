@@ -91,6 +91,11 @@ struct StackWidget {
 }
 
 impl<S: 'static> Widget<S> for StackWidget {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: StackWidget = newer(newer_widget);
         let change = Change::layout_if(&self.props, &incoming.props);
@@ -349,6 +354,12 @@ struct ContainerWidget {
 const SHADOW_DROP: f32 = 0.3;
 
 impl<S: 'static> Widget<S> for ContainerWidget {
+    /// 有底色、边、影子才画。
+    fn paints(&self) -> bool {
+        let props = &self.props;
+        props.background.is_some() || props.border.is_some() || props.shadow.is_some()
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: ContainerWidget = newer(newer_widget);
         let props = &self.props;
@@ -454,6 +465,11 @@ pub fn space(width: impl Into<Length>, height: impl Into<Length>) -> Space {
 }
 
 impl<S: 'static> Widget<S> for Space {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Space = newer(newer_widget);
         let change = Change::layout_if(self, &incoming);
@@ -562,6 +578,11 @@ struct FlowWidget {
 }
 
 impl<S: 'static> Widget<S> for FlowWidget {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: FlowWidget = newer(newer_widget);
         let change = Change::layout_if(&self.props, &incoming.props);
@@ -655,6 +676,11 @@ struct MasonryWidget {
 }
 
 impl<S: 'static> Widget<S> for MasonryWidget {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: MasonryWidget = newer(newer_widget);
         let change = Change::layout_if(&self.props, &incoming.props);

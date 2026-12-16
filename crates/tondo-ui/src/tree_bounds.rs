@@ -230,9 +230,14 @@ impl<S: 'static> Tree<S> {
             // 原来露着的部分跟着像素挪到了新位置，新露出来的部分在露出的那一条里重画。
             let area = self.paint_area(id, scale);
             self.node_mut(id).painted = Some(area);
-        } else if changed || self.under_blit(id) {
+        } else if (changed || self.under_blit(id)) && self.widget(id).paints() {
             // 没跟着挪、范围也没变的，只有像素被挪走了才要重画：钉住不滚的表头不在挪的那块里。
             self.mark_dirty(id);
+        } else if changed {
+            // 自己不画的（只摆子控件）：挪了、变了大小也不用整块重画，挪了的子控件自己会重画。记下现在的范围，
+            // 之后拿掉它时按这个范围补画底下。
+            let area = self.paint_area(id, scale);
+            self.node_mut(id).painted = Some(area);
         }
         if self.widget(id).backdrop(bounds, scale).is_some() {
             self.readers.push(id);

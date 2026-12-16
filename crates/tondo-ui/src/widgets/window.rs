@@ -31,6 +31,11 @@ pub fn drag_window<S: 'static>(content: impl Into<Element<S>>) -> DragWindow<S> 
 }
 
 impl<S: 'static> Widget<S> for DragWindow<S> {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: DragWindow<S> = newer(newer_widget);
         self.content = incoming.content;

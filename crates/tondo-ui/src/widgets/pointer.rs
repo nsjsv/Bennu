@@ -26,6 +26,11 @@ pub fn with_pointer<S: 'static>(
 }
 
 impl<S: 'static> Widget<S> for WithPointer<S> {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     // 指针的样子平台每处理完一件事都重新问，变了不用重画。
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: WithPointer<S> = newer(newer_widget);

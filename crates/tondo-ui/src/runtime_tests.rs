@@ -397,3 +397,34 @@ fn a_long_burst_reports_every_half_second_and_a_hitch_drags_the_one_percent_low(
             .ongoing
     );
 }
+
+/// 上面一长串不动的行、中间一块会变高、下面几行；里面这一列按内容高，跟着变高。
+struct Growing {
+    tall: bool,
+}
+
+impl App for Growing {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let mut rows: Vec<Element<Self>> = (0..12)
+            .map(|row| text(format!("上面 {row}")).into())
+            .collect();
+        rows.push(space(fill(), if self.tall { 60 } else { 10 }).into());
+        rows.extend((0..3).map(|row| text(format!("下面 {row}")).into()));
+        column![column(rows).gap(4.0)].padding(10).into()
+    }
+}
+
+/// 只摆子控件的列变高了不整块重画：上面没动的行不重画，只重画挪了的下面几行（`Widget::paints`）。
+#[test]
+fn a_growing_column_repaints_what_moved_and_not_the_rows_above() {
+    let mut harness = Harness::new(Growing { tall: false }, 300, 400);
+    harness.settle();
+    let above = harness.runtime.bounds_of::<crate::Text>(crate::MAIN_WINDOW)[11];
+    harness.change(|app| app.tall = true);
+    harness.frame();
+    let repainted = harness.repainted().bounds();
+    assert!(
+        !repainted.is_empty() && repainted.y >= above.bottom(),
+        "上面不动的行不重画：{repainted:?}"
+    );
+}

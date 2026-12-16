@@ -49,6 +49,11 @@ fn toward(from: f32, to: f32, progress: f32) -> f32 {
 }
 
 impl<S: 'static> Widget<S> for Morph<S> {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Morph<S> = newer(newer_widget);
         self.tag = incoming.tag;

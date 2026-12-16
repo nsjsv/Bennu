@@ -108,34 +108,39 @@ impl GeneralPage {
             RenderingGpuPreference::DisplayGpu => RenderingGpuPreference::HighPerformanceGpu,
             RenderingGpuPreference::HighPerformanceGpu => RenderingGpuPreference::DisplayGpu,
         };
-        page(vec![
-            group(None, startup),
-            group(
-                Some(tr!("Terminal")),
-                vec![
-                    setting(
-                        tr!("Terminal"),
-                        None,
-                        self.terminal.dropdown(Message::TerminalEmulatorSelected),
-                    ),
-                    setting(
-                        tr!("Shell"),
-                        None,
-                        self.shell.dropdown(Message::TerminalShellSelected),
-                    ),
-                ],
-            ),
-            group(
-                None,
-                vec![setting(
-                    tr!("Discrete GPU"),
+        page(
+            app,
+            vec![
+                group(None, startup),
+                group(
+                    Some(tr!("Terminal")),
+                    vec![
+                        setting(
+                            tr!("Terminal"),
+                            None,
+                            self.terminal.dropdown(Message::TerminalEmulatorSelected),
+                        ),
+                        setting(
+                            tr!("Shell"),
+                            None,
+                            self.shell.dropdown(Message::TerminalShellSelected),
+                        ),
+                    ],
+                ),
+                group(
                     None,
-                    switch(String::new(), discrete).on_toggle(move |app: &mut SettingsApp, _| {
-                        app.send(Message::RenderingGpuPreferenceSelected(other_gpu));
-                    }),
-                )],
-            ),
-        ])
+                    vec![setting(
+                        tr!("Discrete GPU"),
+                        None,
+                        switch(String::new(), discrete).on_toggle(
+                            move |app: &mut SettingsApp, _| {
+                                app.send(Message::RenderingGpuPreferenceSelected(other_gpu));
+                            },
+                        ),
+                    )],
+                ),
+            ],
+        )
     }
 }
 

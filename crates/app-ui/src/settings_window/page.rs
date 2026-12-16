@@ -44,9 +44,9 @@ impl Note {
     }
 }
 
-/// 一页（标题在纸顶上那一条里）：一组组往下排，长了能滚。字离纸的左右两边一样远（扣掉行的缩进、
-/// 右边滚动条那一条）。
-pub(super) fn page(groups: Vec<Item>) -> Item {
+/// 一页：顶上浮着分类名那一条（[`SettingsApp::header`]），下面一组组往下排，长了能滚、从那一条的毛玻璃底下
+/// 过。字离纸的左右两边一样远（扣掉行的缩进、右边滚动条那一条）。
+pub(super) fn page(app: &SettingsApp, groups: Vec<Item>) -> Item {
     tondo_ui::scroll(
         column(groups)
             .gap(GROUP_GAP)
@@ -58,6 +58,7 @@ pub(super) fn page(groups: Vec<Item>) -> Item {
             })
             .width(tondo_ui::fill()),
     )
+    .header(app.header())
     .background(Tone::Card)
     .height(tondo_ui::fill())
     .into()

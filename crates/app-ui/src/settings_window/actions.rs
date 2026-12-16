@@ -187,7 +187,7 @@ impl ActionsPage {
                 },
             )],
         ));
-        page(groups)
+        page(app, groups)
     }
 }
 

@@ -178,10 +178,10 @@ impl TransferPage {
             None,
             app.entry(input, saved != draft, submit, Vec::new()),
         ));
-        page(vec![
-            group(Some(tr!("Receive")), rows),
-            self.favorites_group(app),
-        ])
+        page(
+            app,
+            vec![group(Some(tr!("Receive")), rows), self.favorites_group(app)],
+        )
     }
 
     fn accept_everyone(&self) -> bool {

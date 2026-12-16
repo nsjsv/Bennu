@@ -39,7 +39,7 @@ impl SearchPage {
         }
     }
 
-    pub(super) fn view(&self) -> Element<SettingsApp> {
+    pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
         let hint = match &self.key {
             Some(key) => tr!(
                 "%1 opens the super box; Shift+Tab switches the mode while it is open.",
@@ -47,23 +47,26 @@ impl SearchPage {
             ),
             None => tr!("Shift+Tab switches the mode while the super box is open."),
         };
-        page(vec![group(
-            Some(tr!("Super Box")),
-            vec![
-                setting(
-                    tr!("Super Box Opens In"),
-                    Some(Note::Hint(hint)),
-                    self.mode.dropdown(Message::SuperBoxDefaultModeSelected),
-                ),
-                setting(
-                    tr!("Opening a Found File in Columns View"),
-                    Some(Note::Hint(tr!(
-                        "Other views always open its folder and select it."
-                    ))),
-                    self.found_in_columns
-                        .dropdown(Message::SuperBoxFoundInColumnsSelected),
-                ),
-            ],
-        )])
+        page(
+            app,
+            vec![group(
+                Some(tr!("Super Box")),
+                vec![
+                    setting(
+                        tr!("Super Box Opens In"),
+                        Some(Note::Hint(hint)),
+                        self.mode.dropdown(Message::SuperBoxDefaultModeSelected),
+                    ),
+                    setting(
+                        tr!("Opening a Found File in Columns View"),
+                        Some(Note::Hint(tr!(
+                            "Other views always open its folder and select it."
+                        ))),
+                        self.found_in_columns
+                            .dropdown(Message::SuperBoxFoundInColumnsSelected),
+                    ),
+                ],
+            )],
+        )
     }
 }

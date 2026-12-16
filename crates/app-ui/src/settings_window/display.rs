@@ -46,56 +46,61 @@ impl DisplayPage {
         }
     }
 
-    pub(super) fn view(&self) -> Element<SettingsApp> {
-        page(vec![
-            group(
-                Some(tr!("File display")),
-                vec![
-                    setting(
-                        tr!("Show Hidden Files"),
-                        None,
-                        switch(String::new(), self.hidden).on_toggle(|app: &mut SettingsApp, _| {
-                            app.send(Message::ShowHiddenFilesToggled);
-                        }),
-                    ),
-                    setting(
-                        tr!("Show Recursive Folder Size In List View"),
-                        None,
-                        switch(String::new(), self.recursive_size).on_toggle(
-                            |app: &mut SettingsApp, _| {
-                                app.send(Message::ListDirectorySizeDisplayModeToggled);
-                            },
+    pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
+        page(
+            app,
+            vec![
+                group(
+                    Some(tr!("File display")),
+                    vec![
+                        setting(
+                            tr!("Show Hidden Files"),
+                            None,
+                            switch(String::new(), self.hidden).on_toggle(
+                                |app: &mut SettingsApp, _| {
+                                    app.send(Message::ShowHiddenFilesToggled);
+                                },
+                            ),
                         ),
-                    ),
-                ],
-            ),
-            group(
-                Some(tr!("Columns view")),
-                vec![
-                    setting(
-                        tr!("Column width"),
+                        setting(
+                            tr!("Show Recursive Folder Size In List View"),
+                            None,
+                            switch(String::new(), self.recursive_size).on_toggle(
+                                |app: &mut SettingsApp, _| {
+                                    app.send(Message::ListDirectorySizeDisplayModeToggled);
+                                },
+                            ),
+                        ),
+                    ],
+                ),
+                group(
+                    Some(tr!("Columns view")),
+                    vec![
+                        setting(
+                            tr!("Column width"),
+                            None,
+                            self.column_width
+                                .dropdown(Message::ColumnWidthAdjustModeSelected),
+                        ),
+                        setting(
+                            tr!("Visible columns"),
+                            None,
+                            self.visible_columns
+                                .dropdown(Message::VisibleColumnCountSelected),
+                        ),
+                    ],
+                ),
+                group(
+                    Some(tr!("Mouse")),
+                    vec![setting(
+                        tr!("Double-click on blank area"),
                         None,
-                        self.column_width
-                            .dropdown(Message::ColumnWidthAdjustModeSelected),
-                    ),
-                    setting(
-                        tr!("Visible columns"),
-                        None,
-                        self.visible_columns
-                            .dropdown(Message::VisibleColumnCountSelected),
-                    ),
-                ],
-            ),
-            group(
-                Some(tr!("Mouse")),
-                vec![setting(
-                    tr!("Double-click on blank area"),
-                    None,
-                    self.blank_double_click
-                        .dropdown(Message::BlankDoubleClickSelected),
-                )],
-            ),
-        ])
+                        self.blank_double_click
+                            .dropdown(Message::BlankDoubleClickSelected),
+                    )],
+                ),
+            ],
+        )
     }
 }
 

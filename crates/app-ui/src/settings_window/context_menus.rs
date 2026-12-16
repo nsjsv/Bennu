@@ -120,18 +120,21 @@ impl ContextMenusPage {
                 menu,
             )));
         });
-        page(vec![
-            group(
-                None,
-                vec![setting(
-                    tr!("Menu"),
+        page(
+            app,
+            vec![
+                group(
                     None,
-                    self.menus
-                        .dropdown(Message::ContextMenuSettingsPageSelected),
-                )],
-            ),
-            inset(column![panels, reset].gap(16.0)),
-        ])
+                    vec![setting(
+                        tr!("Menu"),
+                        None,
+                        self.menus
+                            .dropdown(Message::ContextMenuSettingsPageSelected),
+                    )],
+                ),
+                inset(column![panels, reset].gap(16.0)),
+            ],
+        )
     }
 
     /// 菜单里的一项，照菜单里的样子：（拖的把手）图标或勾选框、名字，组的 ›，最右边眼睛。藏起来的整行淡下去。

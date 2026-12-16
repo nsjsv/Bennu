@@ -130,24 +130,27 @@ impl PreviewPage {
             Message::PreviewDirectoryExpandLevelsInputCommitted,
             Some(tr!("levels")),
         ));
-        page(vec![
-            group(Some(tr!("File types")), types),
-            group(Some(tr!("Size limits")), limits),
-            group(
-                Some(tr!("Network")),
-                vec![setting(
-                    tr!("Remote List Thumbnails"),
-                    Some(Note::Hint(tr!(
+        page(
+            app,
+            vec![
+                group(Some(tr!("File types")), types),
+                group(Some(tr!("Size limits")), limits),
+                group(
+                    Some(tr!("Network")),
+                    vec![setting(
+                        tr!("Remote List Thumbnails"),
+                        Some(Note::Hint(tr!(
                         "When enabled, images and videos on remote locations may use more data."
                     ))),
-                    switch(String::new(), self.remote_thumbnails).on_toggle(
-                        |app: &mut SettingsApp, _| {
-                            app.send(Message::NetworkListThumbnailDownloadsToggled);
-                        },
-                    ),
-                )],
-            ),
-        ])
+                        switch(String::new(), self.remote_thumbnails).on_toggle(
+                            |app: &mut SettingsApp, _| {
+                                app.send(Message::NetworkListThumbnailDownloadsToggled);
+                            },
+                        ),
+                    )],
+                ),
+            ],
+        )
     }
 }
 

@@ -42,7 +42,7 @@ impl AboutPage {
                 "Version, system and how the window is drawn, for bug reports. No file names or paths."
             ),
         };
-        page(vec![
+        page(app, vec![
             container(identity)
                 .padding(Edges {
                     top: 8.0,
@@ -140,7 +140,7 @@ impl LogsPage {
         }
     }
 
-    pub(super) fn view(&self) -> Element<SettingsApp> {
+    pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
         let mut rows: Vec<Element<SettingsApp>> =
             self.notices.iter().cloned().map(notice).collect();
         rows.extend(self.entries.iter().map(|(metadata, message)| {
@@ -160,17 +160,20 @@ impl LogsPage {
                 .width(tondo_ui::fill()),
             )
         }));
-        page(vec![
-            group(
-                None,
-                vec![super::page::setting(
-                    tr!("Display level"),
+        page(
+            app,
+            vec![
+                group(
                     None,
-                    self.threshold
-                        .segmented(Message::ApplicationLogThresholdSelected),
-                )],
-            ),
-            group(None, rows),
-        ])
+                    vec![super::page::setting(
+                        tr!("Display level"),
+                        None,
+                        self.threshold
+                            .segmented(Message::ApplicationLogThresholdSelected),
+                    )],
+                ),
+                group(None, rows),
+            ],
+        )
     }
 }

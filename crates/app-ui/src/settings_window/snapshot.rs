@@ -125,17 +125,17 @@ impl Page {
         match self {
             Page::General(page) => page.view(app),
             Page::Appearance(page) => page.view(app),
-            Page::Display(page) => page.view(),
+            Page::Display(page) => page.view(app),
             Page::Preview(page) => page.view(app),
             Page::ContextMenus(page) => page.view(app),
             Page::Shortcuts(page) => page.view(app),
             Page::Actions(page) => page.view(app),
             Page::ActionEditor(page) => page.view(app),
-            Page::Search(page) => page.view(),
+            Page::Search(page) => page.view(app),
             Page::Index(page) => page.view(app),
             Page::Transfer(page) => page.view(app),
             Page::About(page) => page.view(app),
-            Page::Logs(page) => page.view(),
+            Page::Logs(page) => page.view(app),
         }
     }
 

@@ -311,9 +311,10 @@ impl SettingsApp {
         .into()
     }
 
-    /// 内容那张纸：顶上一条是分类名（二级页是返回和它的名字）、关闭按钮（「窗口控制」里放右边时），拖它
-    /// 挪窗口；下面是这一页。进、出二级页时名字和这一页一起滑（[`pages`]），切分类直接换。
-    fn sheet(&self, body: Element<Self>) -> Element<Self> {
+    /// 内容那张纸顶上浮着的一条：分类名（二级页是返回和它的名字）、关闭按钮（「窗口控制」里放右边时），拖它挪
+    /// 窗口。每页的滚动区自己带着它（[`super::page::page`]），内容从它的毛玻璃底下滚过去，进、出二级页时连同这一页
+    /// 一起滑。
+    pub(super) fn header(&self) -> Element<Self> {
         let title = |words: String| text(words).size(TextSize::Headline);
         let heading: Element<Self> = match &self.snapshot.subpage {
             Some(name) => row![
@@ -337,32 +338,26 @@ impl SettingsApp {
             WindowControlSide::Right => (Some(window_button(WindowButton::Close)), CLOSE_INSET),
             WindowControlSide::Left => (None, SHEET_INSET),
         };
-        // 名字连同它的留白一起滑，和这一页用同一个 key：一起换、一起滑。垫着纸的底色：滑进来的盖住要走的，两个
-        // 名字不叠在一起。
-        let depth = usize::from(self.snapshot.subpage.is_some());
-        let page_key = std::mem::discriminant(&self.snapshot.page);
-        let heading = container(heading)
-            .padding(Edges {
-                left,
-                ..Edges::ZERO
-            })
-            .background(Tone::Card)
-            .align_y(Align::Center)
-            .width(tondo_ui::fill())
-            .height(HEADER_HEIGHT);
-        let mut bar = vec![pages(depth, Element::from(heading).key(page_key)).into()];
+        let mut bar = vec![heading, space(tondo_ui::fill(), 0).into()];
         bar.extend(close.map(Element::from));
-        let header = drag_window(
+        drag_window(
             tondo_ui::row(bar)
                 .align(Align::Center)
                 .padding(Edges {
+                    left,
                     right,
                     ..Edges::ZERO
                 })
                 .width(tondo_ui::fill())
                 .height(HEADER_HEIGHT),
-        );
-        container(tondo_ui::column![header, pages(depth, body)])
+        )
+        .into()
+    }
+
+    /// 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（[`pages`]），切分类直接换。
+    fn sheet(&self, body: Element<Self>) -> Element<Self> {
+        let depth = usize::from(self.snapshot.subpage.is_some());
+        container(pages(depth, body))
             .background(Tone::Card)
             .width(tondo_ui::fill())
             .height(tondo_ui::fill())

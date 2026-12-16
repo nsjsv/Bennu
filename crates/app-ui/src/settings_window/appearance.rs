@@ -222,84 +222,89 @@ impl AppearancePage {
         .max_columns(SCHEMES_PER_LINE)
         .gap(10.0);
         let hand_pointer = self.hand_pointer;
-        page(vec![
-            group(
-                Some(tr!("Theme")),
-                vec![
-                    setting(
-                        tr!("Mode"),
-                        None,
-                        self.mode.segmented(Message::ThemeModeSelected),
-                    ),
-                    column![inset(text(tr!("Color scheme"))), schemes]
-                        .gap(12.0)
-                        .padding(tondo_ui::Edges {
-                            top: 12.0,
-                            bottom: 12.0,
-                            ..tondo_ui::Edges::ZERO
-                        })
-                        .into(),
-                    setting(
-                        tr!("File icons"),
-                        None,
-                        self.icons.segmented(Message::FileIconStyleSelected),
-                    ),
-                ],
-            ),
-            group(
-                Some(tr!("Fonts")),
-                vec![
-                    setting(
-                        tr!("Interface font"),
-                        None,
-                        self.interface_font
-                            .dropdown(|family| Message::FontSelected(FontRole::Interface, family)),
-                    ),
-                    setting(
-                        tr!("Monospace font"),
-                        Some(Note::Hint(tr!("Code previews and the terminal"))),
-                        self.monospace_font
-                            .dropdown(|family| Message::FontSelected(FontRole::Monospace, family)),
-                    ),
-                    setting(
-                        tr!("Text size"),
-                        Some(Note::Hint(tr!("Icons and spacing scale with the text"))),
-                        self.text_size.dropdown(Message::TextSizeSelected),
-                    ),
-                ],
-            ),
-            group(Some(tr!("Window controls")), self.title_bar.view()),
-            group(
-                None,
-                vec![
-                    setting(
-                        tr!("Toolbars"),
-                        Some(Note::Hint(tr!(
+        page(
+            app,
+            vec![
+                group(
+                    Some(tr!("Theme")),
+                    vec![
+                        setting(
+                            tr!("Mode"),
+                            None,
+                            self.mode.segmented(Message::ThemeModeSelected),
+                        ),
+                        column![inset(text(tr!("Color scheme"))), schemes]
+                            .gap(12.0)
+                            .padding(tondo_ui::Edges {
+                                top: 12.0,
+                                bottom: 12.0,
+                                ..tondo_ui::Edges::ZERO
+                            })
+                            .into(),
+                        setting(
+                            tr!("File icons"),
+                            None,
+                            self.icons.segmented(Message::FileIconStyleSelected),
+                        ),
+                    ],
+                ),
+                group(
+                    Some(tr!("Fonts")),
+                    vec![
+                        setting(
+                            tr!("Interface font"),
+                            None,
+                            self.interface_font.dropdown(|family| {
+                                Message::FontSelected(FontRole::Interface, family)
+                            }),
+                        ),
+                        setting(
+                            tr!("Monospace font"),
+                            Some(Note::Hint(tr!("Code previews and the terminal"))),
+                            self.monospace_font.dropdown(|family| {
+                                Message::FontSelected(FontRole::Monospace, family)
+                            }),
+                        ),
+                        setting(
+                            tr!("Text size"),
+                            Some(Note::Hint(tr!("Icons and spacing scale with the text"))),
+                            self.text_size.dropdown(Message::TextSizeSelected),
+                        ),
+                    ],
+                ),
+                group(Some(tr!("Window controls")), self.title_bar.view()),
+                group(
+                    None,
+                    vec![
+                        setting(
+                            tr!("Toolbars"),
+                            Some(Note::Hint(tr!(
                             "Drag buttons onto the bars at the top and bottom of the main window"
                         ))),
-                        button(tr!("Customize Toolbars")).on_press(|app: &mut SettingsApp| {
-                            app.send(Message::Toolbar(
-                                crate::app::toolbar::ToolbarMessage::CustomizeRequested,
-                            ));
-                        }),
-                    ),
-                    setting(
-                        tr!("Sidebar"),
-                        None,
-                        self.sidebar.segmented(Message::SidebarStyleSelected),
-                    ),
-                    setting(
-                        tr!("Hand Pointer Over Clickable Items"),
-                        Some(Note::Hint(tr!("When off, only links show the hand"))),
-                        switch(String::new(), hand_pointer).on_toggle(
-                            |app: &mut SettingsApp, _| {
-                                app.send(Message::HandPointerOnControlsToggled);
-                            },
+                            button(tr!("Customize Toolbars")).on_press(|app: &mut SettingsApp| {
+                                app.send(Message::Toolbar(
+                                    crate::app::toolbar::ToolbarMessage::CustomizeRequested,
+                                ));
+                            }),
                         ),
-                    ),
-                ],
-            ),
-        ])
+                        setting(
+                            tr!("Sidebar"),
+                            None,
+                            self.sidebar.segmented(Message::SidebarStyleSelected),
+                        ),
+                        setting(
+                            tr!("Hand Pointer Over Clickable Items"),
+                            Some(Note::Hint(tr!("When off, only links show the hand"))),
+                            switch(String::new(), hand_pointer).on_toggle(
+                                |app: &mut SettingsApp, _| {
+                                    app.send(Message::HandPointerOnControlsToggled);
+                                },
+                            ),
+                        ),
+                    ],
+                ),
+            ],
+        )
     }
 }
 

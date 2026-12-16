@@ -170,7 +170,7 @@ impl EditorPage {
         if let Some((path, unsaved)) = &self.saved_file {
             groups.push(file_group(app, path, *unsaved));
         }
-        column![page(groups), self.bar.view()]
+        column![page(app, groups), self.bar.view()]
             .height(tondo_ui::fill())
             .into()
     }

@@ -90,7 +90,7 @@ impl ShortcutsPage {
                 _ => group(Some(label.clone()), entries),
             });
         }
-        page(groups)
+        page(app, groups)
     }
 }
 

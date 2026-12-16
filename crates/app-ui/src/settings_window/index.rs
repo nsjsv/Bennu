@@ -119,7 +119,7 @@ impl IndexPage {
             }),
         );
         let Some(details) = &self.details else {
-            return page(vec![group(None, vec![switch_row])]);
+            return page(app, vec![group(None, vec![switch_row])]);
         };
         let mut groups = vec![group(
             None,
@@ -158,7 +158,7 @@ impl IndexPage {
             ),
         };
         groups.push(group(Some(tr!("Content indexing")), vec![contents]));
-        page(groups)
+        page(app, groups)
     }
 }
 

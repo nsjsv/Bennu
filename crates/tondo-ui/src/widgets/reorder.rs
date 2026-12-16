@@ -7,11 +7,12 @@ use std::rc::Rc;
 use tondo::{Painter, PointerButton, Spring, SpringParams};
 
 use crate::element::Element;
+use crate::theme::Corner;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
 /// 按下以后挪出这么远（逻辑像素）才算拖，手抖一下不算。
-const DRAG_THRESHOLD: f64 = 4.0;
+pub(super) const DRAG_THRESHOLD: f64 = 4.0;
 /// 拖着的那一行底下浮起来的卡片：影子多软、往下多少（逻辑像素）。
 const LIFT_SHADOW_SIGMA: f32 = 8.0;
 const LIFT_SHADOW_OFFSET: f32 = 3.0;
@@ -95,7 +96,9 @@ impl<S: 'static> ReorderElement<S> {
 impl<S: 'static> From<ReorderElement<S>> for Element<S> {
     fn from(element: ReorderElement<S>) -> Self {
         // 第一个子控件是拖着时垫在那行底下的卡片：和那行一起抬起来，画在别的行上面、那行下面。
-        let mut children = vec![Element::new(LiftCard)];
+        let mut children = vec![Element::new(LiftCard {
+            corner: Corner::Control,
+        })];
         children.extend(element.rows);
         Element::with_children(element.widget, children)
     }
@@ -347,7 +350,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
 /// 拖着的东西该落在哪：几个空位（放进去时它画在哪）里离它现在画的地方最近的那个，一样近取前面的。拖过一半就
 /// 让位，拖到头就排到头上。按中线有没有过别的中线算的话，拖到头时它出不了这一列，中线正好压在头上那个的中线上，
 /// 过不去，换不到头上（2026-12-15 用户：「拖动到最边上不会让位置」）。
-fn nearest<T>(slots: impl IntoIterator<Item = (T, f32)>, drawn: f32) -> T {
+pub(super) fn nearest<T>(slots: impl IntoIterator<Item = (T, f32)>, drawn: f32) -> T {
     slots
         .into_iter()
         .min_by(|(_, one), (_, other)| (one - drawn).abs().total_cmp(&(other - drawn).abs()))
@@ -355,12 +358,17 @@ fn nearest<T>(slots: impl IntoIterator<Item = (T, f32)>, drawn: f32) -> T {
         .expect("至少有它原来的那个空位")
 }
 
-/// 拖着的那行底下的卡片：浮层的底色和一圈软影子。
-struct LiftCard;
+/// 拖着的那行底下的卡片：浮层的底色和一圈软影子，圆角和垫着的东西一样。
+pub(super) struct LiftCard {
+    pub(super) corner: Corner,
+}
 
 impl<S: 'static> Widget<S> for LiftCard {
-    fn merge(&mut self, _newer: Box<dyn Widget<S>>) -> Change {
-        Change::NONE
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: LiftCard = newer(newer_widget);
+        let change = Change::paint_if(&self.corner, &incoming.corner);
+        self.corner = incoming.corner;
+        change
     }
 
     fn reach(&self) -> f32 {
@@ -373,7 +381,7 @@ impl<S: 'static> Widget<S> for LiftCard {
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let palette = &cx.theme.palette;
-        let radius = cx.px(cx.theme.radius.control);
+        let radius = cx.corner(self.corner);
         painter.draw_shadow(
             cx.bounds,
             cx.px(LIFT_SHADOW_OFFSET).round() as i32,

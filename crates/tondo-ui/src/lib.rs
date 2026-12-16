@@ -36,6 +36,7 @@ mod widgets {
     pub mod pointer;
     mod press;
     pub mod reorder;
+    pub mod reorder_bar;
     pub mod reveal;
     pub mod ring;
     pub mod scroll;
@@ -94,6 +95,7 @@ pub use widgets::picture::{image, svg, Fit, Picture};
 pub use tondo::{Image, Svg};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
+pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
 pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};

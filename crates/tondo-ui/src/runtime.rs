@@ -577,6 +577,10 @@ mod tests;
 mod scroll_tests;
 
 #[cfg(test)]
+#[path = "header_tests.rs"]
+mod header_tests;
+
+#[cfg(test)]
 #[path = "keyboard_tests.rs"]
 mod keyboard_tests;
 

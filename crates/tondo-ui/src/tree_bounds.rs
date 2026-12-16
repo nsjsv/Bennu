@@ -51,14 +51,17 @@ impl<S: 'static> Tree<S> {
     /// 键盘把焦点挪到了 `id` 上：它连同四周 `margin`（物理像素）这一块，由近到远交给祖先，滚的控件滚到看得见。
     pub(crate) fn reveal(&mut self, id: NodeId, margin: f32) {
         let area = self.bounds(id).inset(-(margin.round() as i32));
-        let mut current = self.parent(id);
-        while let Some(ancestor) = current {
-            let bounds = self.bounds(ancestor);
-            let mut widget = self.take_widget(ancestor);
-            let change = widget.reveal(area, bounds);
-            self.put_widget(ancestor, widget);
-            self.apply(ancestor, change);
-            current = self.parent(ancestor);
+        let mut child = id;
+        while let Some(ancestor) = self.parent(child) {
+            // 钉住不滚的（顶栏、表头、滚动条）一直看得见：它所在的滚动区不为它滚。
+            if !self.widget(child).pinned() {
+                let bounds = self.bounds(ancestor);
+                let mut widget = self.take_widget(ancestor);
+                let change = widget.reveal(area, bounds);
+                self.put_widget(ancestor, widget);
+                self.apply(ancestor, change);
+            }
+            child = ancestor;
         }
     }
 

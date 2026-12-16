@@ -2,6 +2,7 @@
 
 use tondo::{Axis, Painter, Rect};
 
+use super::glass::glass;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
 use crate::theme::Tone;
@@ -14,11 +15,14 @@ use crate::widget::{
 const WHEEL_STEP: f64 = 60.0;
 
 pub struct Scroll<S: 'static> {
-    /// 新描述带来的内容，交给树以后就空了。
+    /// 新描述带来的内容、顶栏，交给树以后就空了。
     content: Option<Element<S>>,
+    header: Option<Element<S>>,
     background: Option<Tone>,
     frame: Frame,
     scroller: Scroller,
+    /// 顶栏多高（物理像素，上次排版量的；没有顶栏是 0）：看得清的、滚动条、翻页都从它下面算起。
+    top: i32,
 }
 
 /// 内容比看得见的地方长时上下滚。默认占满给它的地方。底色默认是窗口底，放在卡片上时用
@@ -26,18 +30,27 @@ pub struct Scroll<S: 'static> {
 pub fn scroll<S: 'static>(content: impl Into<Element<S>>) -> Scroll<S> {
     Scroll {
         content: Some(content.into()),
+        header: None,
         background: None,
         frame: Frame {
             width: fill(),
             height: fill(),
         },
         scroller: Scroller::new(Axis::Vertical),
+        top: 0,
     }
 }
 
 impl<S: 'static> Scroll<S> {
     pub fn background(mut self, tone: Tone) -> Self {
         self.background = Some(tone);
+        self
+    }
+
+    /// 钉在顶上的一条（标题、返回、关闭）：内容一开始排在它下面，往下滚时从它底下滚过去，隔着它看得见糊开的
+    /// 内容（毛玻璃，盖的是滚动区的底色）。滚动条、翻页、把控件滚出来都只算它下面那段。
+    pub fn header(mut self, header: impl Into<Element<S>>) -> Self {
+        self.header = Some(header.into());
         self
     }
 
@@ -58,6 +71,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         let change = Change::layout_if(&self.frame, &incoming.frame)
             | Change::paint_if(&self.background, &incoming.background);
         self.content = incoming.content;
+        self.header = incoming.header;
         self.background = incoming.background;
         self.frame = incoming.frame;
         change
@@ -65,7 +79,15 @@ impl<S: 'static> Widget<S> for Scroll<S> {
 
     fn children(&mut self, _app: &S) -> Children<S> {
         let content = self.content.take().expect("每份新描述都带着内容");
-        Children::New(vec![content, self.scroller.thumb_element()])
+        // 顶栏放最前（Tab、读屏先到它），排版时抬起来画在内容上面。
+        let mut children: Vec<Element<S>> = self
+            .header
+            .take()
+            .map(|header| glass(self.background, header))
+            .into_iter()
+            .collect();
+        children.extend([content, self.scroller.thumb_element()]);
+        Children::New(children)
     }
 
     fn frame(&self) -> Frame {
@@ -74,8 +96,11 @@ impl<S: 'static> Widget<S> for Scroll<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
-        let children = cx.children();
-        let (content, thumb) = (children[0], children[1]);
+        let (header, content, thumb) = match cx.children()[..] {
+            [header, content, thumb] => (Some(header), content, thumb),
+            [content, thumb] => (None, content, thumb),
+            _ => unreachable!("滚动区的子控件是内容、滚动条，有顶栏时还有它"),
+        };
         let gutter = GUTTER * scale;
         let room = (constraints.max.width - gutter).max(0.0);
         // 横向和看得见的一样宽，竖向多长都行。
@@ -84,19 +109,31 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             max: Extent::new(room, f32::INFINITY),
         };
         let measured = cx.measure(content, content_constraints);
-        let own = constraints.fit(
-            self.frame,
-            Extent::new(measured.width + gutter, measured.height),
-            scale,
-        );
+        let natural = |top: f32| Extent::new(measured.width + gutter, measured.height + top);
+        // 顶栏横着占满（滚动条那一条上面也是它），多高按它自己的。
+        let width = constraints.fit(self.frame, natural(0.0), scale).width;
+        let top = header.map_or(0.0, |header| {
+            let size = cx.measure(
+                header,
+                Constraints {
+                    min: Extent::new(width, 0.0),
+                    max: Extent::new(width, constraints.max.height),
+                },
+            );
+            cx.place(header, 0.0, 0.0);
+            cx.lift(header, true);
+            size.height.round()
+        });
+        let own = constraints.fit(self.frame, natural(top), scale);
         let offset = self.scroller.arrange(
             f64::from(measured.height / scale),
-            f64::from(own.height / scale),
+            f64::from((own.height - top).max(0.0) / scale),
             scale,
         );
-        cx.place(content, 0.0, -(offset as f32));
+        cx.place(content, 0.0, top - offset as f32);
         let (width, height) = (own.width.round() as i32, own.height.round() as i32);
-        let gutter = Rect::from_edges(width - gutter.round() as i32, 0, width, height);
+        self.top = top as i32;
+        let gutter = Rect::from_edges(width - gutter.round() as i32, self.top, width, height);
         self.scroller.place_thumb(cx, thumb, gutter);
         own
     }
@@ -106,7 +143,15 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             .background
             .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
         painter.clear(cx.bounds, color);
-        cx.paint_glow(painter);
+        // 顶栏那几行的悬停底由顶栏的玻璃画在玻璃上面，画在这里会被糊开、盖住。
+        let bounds = cx.bounds;
+        let below = Rect::from_edges(
+            bounds.x,
+            bounds.y + self.top,
+            bounds.right(),
+            bounds.bottom(),
+        );
+        cx.paint_glow(&mut painter.clipped(below));
     }
 
     fn overflow(&self) -> Overflow {
@@ -115,6 +160,16 @@ impl<S: 'static> Widget<S> for Scroll<S> {
 
     fn scroll_area(&self, bounds: Rect) -> Rect {
         self.scroller.beside_gutter(bounds, bounds)
+    }
+
+    fn scroll_view(&self, bounds: Rect) -> Rect {
+        let area = self.scroll_area(bounds);
+        Rect::from_edges(
+            area.x,
+            area.y.max(bounds.y + self.top),
+            area.right(),
+            area.bottom(),
+        )
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -133,8 +188,9 @@ impl<S: 'static> Widget<S> for Scroll<S> {
     fn reveal(&mut self, area: Rect, bounds: Rect) -> Change {
         let scale = f64::from(self.scroller.scale());
         let offset = self.scroller.pixel_offset() as f64;
-        let top = (f64::from(area.y - bounds.y) + offset) / scale;
-        let bottom = (f64::from(area.bottom() - bounds.y) + offset) / scale;
+        let start = bounds.y + self.top;
+        let top = (f64::from(area.y - start) + offset) / scale;
+        let bottom = (f64::from(area.bottom() - start) + offset) / scale;
         self.scroller.reveal(top, bottom);
         Change::ANIMATE
     }

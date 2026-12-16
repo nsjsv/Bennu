@@ -22,6 +22,7 @@ mod widgets {
     pub mod dialog;
     mod edit_menu;
     pub mod flow;
+    mod glass;
     pub mod icon;
     pub mod item;
     pub(crate) mod jelly;

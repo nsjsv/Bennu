@@ -199,9 +199,18 @@ impl<S: 'static> Tree<S> {
         self.window
     }
 
-    /// 节点露出来的那块（祖先裁剪、滚动区的范围）：窗口的悬停底到了它底下只画在这里面。
+    /// 节点露出来的那块（祖先裁剪、滚动区的范围，滚动区顶栏底下的不算）：窗口的悬停底到了它底下只画在这里面。
     pub(crate) fn clip(&self, id: NodeId) -> Rect {
-        self.node(id).clip
+        let mut clip = self.node(id).clip;
+        let mut child = id;
+        while let Some(parent) = self.parent(child) {
+            let scrolls = self.widget(parent).overflow() == Overflow::Scroll;
+            if scrolls && !self.widget(child).pinned() {
+                clip = clip.intersect(self.widget(parent).scroll_view(self.node(parent).bounds));
+            }
+            child = parent;
+        }
+        clip
     }
 
     /// 在浮层（提示、对话框、菜单）里：悬停底不归窗口那一块管。

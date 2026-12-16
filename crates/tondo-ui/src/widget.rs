@@ -361,6 +361,12 @@ pub trait Widget<S: 'static>: AsAny {
         bounds
     }
 
+    /// [`Overflow::Scroll`] 的控件里看得清跟着滚的子控件的那块（物理像素）：[`Widget::scroll_area`] 去掉压在上面的
+    /// 顶栏（内容从它的毛玻璃底下滚过去）。窗口的悬停底垫在跟着滚的控件上时只画在这里面。
+    fn scroll_view(&self, bounds: Rect) -> Rect {
+        self.scroll_area(bounds)
+    }
+
     /// 钉在滚动区上不跟着滚的子控件（列头）：不裁到 [`Widget::scroll_area`] 里。
     fn pinned(&self) -> bool {
         false

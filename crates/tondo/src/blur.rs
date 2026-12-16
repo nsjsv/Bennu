@@ -4,14 +4,17 @@
 //! 画布里是预乘透明度的像素，直接对预乘值模糊就是对的。
 
 use crate::corner::RoundedShape;
-use crate::scene::Command;
-use crate::{Painter, Rect};
+use crate::raster::scale_channels;
+use crate::scene::{share_bands, Command, BAND_PIXELS};
+use crate::{Color, Painter, Rect};
 
 /// 三次盒式模糊合起来逼近标准差 σ 的高斯。
 const BOX_PASSES: usize = 3;
-/// 模糊到这个程度以上，先把底下那块缩小一半再模糊、模糊完放大回来：糊成这样看不出缩过，
-/// 要处理的像素只剩四分之一。
+/// 模糊到这个程度以上，先把底下那块缩小再模糊、模糊完放大回来：至少缩一半，缩到剩下的模糊约
+/// `SMALL_SIGMA` 个小像素。糊成这样看不出缩过；整块只读一遍、写一遍，中间几趟只在小图上做。原来一律只缩
+/// 一半，滚过毛玻璃顶栏底下时 2560×1440 上模糊一次 5 毫秒，一半花在小图的几趟上。
 const DOWNSAMPLE_FROM_SIGMA: f32 = 3.0;
+const SMALL_SIGMA: f32 = 2.0;
 
 /// 一次模糊怎么做：把圆角矩形外面 `reach` 一圈以内（裁剪框以内）的像素按 `factor`×`factor` 取平均缩小
 /// （出界的块只平均界内的），横着、竖着各做三次盒式模糊（半径 `radii`，出界按边上的算），再按双线性放大
@@ -25,7 +28,11 @@ pub struct BlurPlan {
 
 impl BlurPlan {
     pub(crate) fn new(sigma: f32) -> Self {
-        let factor = if sigma >= DOWNSAMPLE_FROM_SIGMA { 2 } else { 1 };
+        let factor = if sigma >= DOWNSAMPLE_FROM_SIGMA {
+            ((sigma / SMALL_SIGMA) as usize).max(2)
+        } else {
+            1
+        };
         let radii = box_radii(sigma / factor as f32);
         let reach = radii.iter().sum::<usize>() as i32 * factor as i32;
         Self {
@@ -36,38 +43,64 @@ impl BlurPlan {
     }
 }
 
-impl Painter<'_> {
-    /// 把圆角矩形 `rect`（角半径 `corner`）底下已经画好的内容按标准差 `sigma` 像素模糊，圆角外面
-    /// 不动。要读 `rect` 外面 [`blur_reach`] 那么宽一圈的像素：调用方要保证那一圈和它在同一次
-    /// 重画里已经画好（见 [`crate::Damage::absorb`]），读到裁剪框外的部分按边上的像素延伸。
-    pub fn blur_behind(&mut self, rect: Rect, corner: f32, sigma: f32) {
-        if sigma >= 0.5 {
-            self.record(
-                rect,
-                Command::Blur {
-                    rect,
-                    corner,
-                    sigma,
-                },
-            );
+/// 一块毛玻璃：底下已经画好的内容按标准差 `sigma` 像素糊开，再盖一层 `tint`。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frost {
+    pub sigma: f32,
+    pub tint: Color,
+}
+
+impl Frost {
+    /// 只糊开，不盖颜色。
+    pub fn new(sigma: f32) -> Self {
+        Self {
+            sigma,
+            tint: Color::TRANSPARENT,
         }
+    }
+
+    pub fn tint(self, tint: Color) -> Self {
+        Self { tint, ..self }
     }
 }
 
+impl Painter<'_> {
+    /// 在圆角矩形 `rect`（角半径 `corner`）上盖一块毛玻璃 `frost`，圆角外面不动。要读 `rect` 外面 [`blur_reach`]
+    /// 那么宽一圈的像素：调用方要保证那一圈和它在同一次重画里已经画好（见 [`crate::Damage::absorb`]），读到裁剪框
+    /// 外的部分按边上的像素延伸。
+    pub fn blur_behind(&mut self, rect: Rect, corner: f32, frost: Frost) {
+        self.record(
+            rect,
+            Command::Blur {
+                rect,
+                corner,
+                frost,
+            },
+        );
+    }
+}
+
+/// 模糊用的缓冲区，跨帧留着：缩小的图来回倒的两块，放大回去时横着放大好的那几行小图。
+#[derive(Default)]
+pub(crate) struct BlurBuffers {
+    front: Vec<u8>,
+    back: Vec<u8>,
+    wide: Vec<u16>,
+}
+
 /// 见 [`Painter::blur_behind`]：在整块画布（`canvas_width` 宽）上、只改 `clip` 里的像素。
-/// `buffers` 是来回倒的两块缓冲区。
 pub(crate) fn blur_behind(
     pixels: &mut [u8],
     canvas_width: i32,
     clip: Rect,
-    (rect, corner, sigma): (Rect, f32, f32),
-    buffers: &mut (Vec<u8>, Vec<u8>),
+    (rect, corner, frost): (Rect, f32, Frost),
+    buffers: &mut BlurBuffers,
 ) {
     let write = rect.intersect(clip);
     if write.is_empty() {
         return;
     }
-    let plan = BlurPlan::new(sigma);
+    let plan = BlurPlan::new(frost.sigma);
     let source = rect.inset(-plan.reach).intersect(clip);
     let factor = plan.factor;
     let (width, height) = (
@@ -75,10 +108,10 @@ pub(crate) fn blur_behind(
         (source.height as usize).div_ceil(factor),
     );
     let canvas_width = canvas_width as usize;
-    let (front, back) = buffers;
+    let BlurBuffers { front, back, wide } = buffers;
     front.resize(width * height * 4, 0);
     back.resize(width * height * 4, 0);
-    downsample(pixels, canvas_width, source, factor, front, width, height);
+    downsample(pixels, canvas_width, source, factor, front, width);
     for radius in plan.radii {
         box_pass(front, back, (width, height), radius, Direction::Horizontal);
         std::mem::swap(front, back);
@@ -87,36 +120,115 @@ pub(crate) fn blur_behind(
         box_pass(front, back, (width, height), radius, Direction::Vertical);
         std::mem::swap(front, back);
     }
+    // 玻璃的颜色盖在模糊好的小图上：盖颜色和双线性插值都是按通道的线性运算，先盖后放大一样，小图上盖只要几千个点。
+    let tint = frost.tint.premultiplied(1.0);
+    let (tint, keep) = (u32::from_le_bytes(tint), 255 - u32::from(tint[3]));
+    for pixel in front.as_chunks_mut::<4>().0 {
+        *pixel = (tint + scale_channels(u32::from_le_bytes(*pixel), keep)).to_le_bytes();
+    }
+    let small = Small {
+        pixels: front,
+        width,
+        height,
+        factor,
+        origin: (source.x, source.y),
+    };
     let shape = RoundedShape::new(rect, corner, 0.0);
+    upsample(pixels, canvas_width, write, &shape, &small, wide);
+}
+
+/// 模糊好的小图：`width`×`height`，一格是画布上 `factor`×`factor` 那么大，左上角对着画布上的 `origin`。
+struct Small<'a> {
+    pixels: &'a [u8],
+    width: usize,
+    height: usize,
+    factor: usize,
+    origin: (i32, i32),
+}
+
+/// 把小图双线性放大回画布上的 `write`，按圆角 `shape` 的覆盖率盖上去。先把用得到的那几行小图横着放大到
+/// `write` 那么宽（不取整，存进 `wide`），每个点再竖着在两行之间插、取整：和四个点一起插出来的一模一样，每个点
+/// 只取两个数。大的时候按行分给画画的几个线程（[`crate::scene::share_bands`]）。
+fn upsample(
+    pixels: &mut [u8],
+    canvas_width: usize,
+    write: Rect,
+    shape: &RoundedShape,
+    small: &Small,
+    wide: &mut Vec<u16>,
+) {
     let columns: Vec<Tap> = (write.x..write.right())
-        .map(|x| Tap::new(x - source.x, factor, width))
+        .map(|x| Tap::new(x - small.origin.0, small.factor, small.width))
         .collect();
-    for y in write.y..write.bottom() {
-        let row = Tap::new(y - source.y, factor, height);
-        let (start, end, interior) = shape.row_interior(y);
-        for (column, x) in columns.iter().zip(write.x..write.right()) {
-            let coverage = if (start..end).contains(&x) {
-                interior
-            } else {
-                shape.coverage(x, y)
-            };
-            if coverage <= 0.0 {
-                continue;
-            }
-            let soft = sample(front, width, column, &row);
-            let target = (y as usize * canvas_width + x as usize) * 4;
-            let pixel = &mut pixels[target..target + 4];
-            if coverage >= 1.0 {
-                pixel.copy_from_slice(&soft);
-            } else {
-                let weight = (coverage * 256.0) as u32;
-                for (out, value) in pixel.iter_mut().zip(soft) {
-                    *out = ((u32::from(*out) * (256 - weight) + u32::from(value) * weight + 128)
-                        >> 8) as u8;
-                }
+    let row_at = |y: i32| Tap::new(y - small.origin.1, small.factor, small.height);
+    let first = row_at(write.y).near;
+    let last = row_at(write.bottom() - 1).far;
+    let span = columns.len() * 4;
+    wide.resize((last + 1 - first) * span, 0);
+    for (row, out) in (first..=last).zip(wide.chunks_exact_mut(span)) {
+        let line = &small.pixels[row * small.width * 4..][..small.width * 4];
+        for (column, out) in columns.iter().zip(out.as_chunks_mut::<4>().0) {
+            let (left, right) = (&line[column.near * 4..][..4], &line[column.far * 4..][..4]);
+            // 最大 255 × 256，放得进 16 位。
+            for channel in 0..4 {
+                out[channel] = (u32::from(left[channel]) * (256 - column.weight)
+                    + u32::from(right[channel]) * column.weight)
+                    as u16;
             }
         }
     }
+    let wide: &[u16] = wide;
+    let stride = canvas_width * 4;
+    let band_rows = (BAND_PIXELS as usize / write.width as usize).max(1);
+    let rows = &mut pixels[write.y as usize * stride..write.bottom() as usize * stride];
+    share_bands(rows, band_rows * stride, |band, rows| {
+        let top = write.y as usize + band * band_rows;
+        for (offset, line) in rows.chunks_exact_mut(stride).enumerate() {
+            let y = (top + offset) as i32;
+            let row = row_at(y);
+            let upper = &wide[(row.near - first) * span..][..span];
+            let lower = &wide[(row.far - first) * span..][..span];
+            let (below, above) = (row.weight, 256 - row.weight);
+            let soft = |top: u16, bottom: u16| {
+                ((u32::from(top) * above + u32::from(bottom) * below + (1 << 15)) >> 16) as u8
+            };
+            let (start, end, interior) = shape.row_interior(y);
+            // 盖满的那段（几乎所有像素）直接写，两头和角上按覆盖率混。
+            let solid = match interior >= 1.0 {
+                true => start.clamp(write.x, write.right())..end.clamp(write.x, write.right()),
+                false => write.x..write.x,
+            };
+            let skip = (solid.start - write.x) as usize * 4;
+            let values = &mut line[solid.start as usize * 4..solid.end as usize * 4];
+            let count = values.len();
+            let pairs = upper[skip..skip + count]
+                .iter()
+                .zip(&lower[skip..skip + count]);
+            for (value, (top, bottom)) in values.iter_mut().zip(pairs) {
+                *value = soft(*top, *bottom);
+            }
+            for x in (write.x..solid.start).chain(solid.end..write.right()) {
+                let coverage = match (start..end).contains(&x) {
+                    true => interior,
+                    false => shape.coverage(x, y),
+                };
+                if coverage <= 0.0 {
+                    continue;
+                }
+                let weight = (coverage.min(1.0) * 256.0) as u32;
+                let at = (x - write.x) as usize * 4;
+                for (channel, value) in line[x as usize * 4..][..4].iter_mut().enumerate() {
+                    let over = soft(upper[at + channel], lower[at + channel]);
+                    *value = blend(*value, over, weight);
+                }
+            }
+        }
+    });
+}
+
+/// `under` 上按 `weight`（0..=256）混上 `over`（一个通道）。
+fn blend(under: u8, over: u8, weight: u32) -> u8 {
+    ((u32::from(under) * (256 - weight) + u32::from(over) * weight + 128) >> 8) as u8
 }
 
 /// 模糊会读到 `rect` 外面多远：重画区域要把这一圈一起包进来。
@@ -128,7 +240,8 @@ pub fn blur_reach(sigma: f32) -> i32 {
     }
 }
 
-/// 把画布上 `source` 那块按 `factor`×`factor` 取平均缩小进 `target`（出界的块只平均界内的像素）。
+/// 把画布上 `source` 那块按 `factor`×`factor` 取平均缩小进 `target`（出界的块只平均界内的像素）。按行读：
+/// 一行里挨着的像素加进各自那一格，读画布是连着的。大的时候按行分给画画的几个线程。
 fn downsample(
     pixels: &[u8],
     canvas_width: usize,
@@ -136,36 +249,35 @@ fn downsample(
     factor: usize,
     target: &mut [u8],
     width: usize,
-    height: usize,
 ) {
-    for small_y in 0..height {
-        for small_x in 0..width {
-            let mut sum = [0u32; 4];
-            let mut count = 0;
-            for dy in 0..factor {
-                let y = small_y * factor + dy;
-                if y >= source.height as usize {
-                    break;
-                }
-                for dx in 0..factor {
-                    let x = small_x * factor + dx;
-                    if x >= source.width as usize {
-                        break;
+    let (source_width, source_height) = (source.width as usize, source.height as usize);
+    let band_rows = (BAND_PIXELS as usize / (source_width * factor)).max(1);
+    share_bands(target, band_rows * width * 4, |band, out| {
+        let mut sums = vec![[0u32; 4]; width];
+        for (offset, out) in out.chunks_exact_mut(width * 4).enumerate() {
+            let small_y = band * band_rows + offset;
+            sums.fill([0; 4]);
+            let rows = small_y * factor..((small_y + 1) * factor).min(source_height);
+            let row_count = rows.len();
+            for y in rows {
+                let start = ((source.y as usize + y) * canvas_width + source.x as usize) * 4;
+                let line = &pixels[start..start + source_width * 4];
+                for (sum, block) in sums.iter_mut().zip(line.chunks(factor * 4)) {
+                    for pixel in block.as_chunks::<4>().0 {
+                        for channel in 0..4 {
+                            sum[channel] += u32::from(pixel[channel]);
+                        }
                     }
-                    let index =
-                        ((source.y as usize + y) * canvas_width + source.x as usize + x) * 4;
-                    for channel in 0..4 {
-                        sum[channel] += u32::from(pixels[index + channel]);
-                    }
-                    count += 1;
                 }
             }
-            let out = (small_y * width + small_x) * 4;
-            for channel in 0..4 {
-                target[out + channel] = ((sum[channel] + count / 2) / count) as u8;
+            for (small_x, (sum, out)) in sums.iter().zip(out.as_chunks_mut::<4>().0).enumerate() {
+                let count = (factor.min(source_width - small_x * factor) * row_count) as u32;
+                for channel in 0..4 {
+                    out[channel] = ((sum[channel] + count / 2) / count) as u8;
+                }
             }
         }
-    }
+    });
 }
 
 /// 双线性插值在一个方向上的两个取样点和后一个点的权重（0..=256）：按行、按列各算一次复用。
@@ -188,21 +300,6 @@ impl Tap {
             weight: ((position - floor) * 256.0).round() as u32,
         }
     }
-}
-
-fn sample(blurred: &[u8], width: usize, column: &Tap, row: &Tap) -> [u8; 4] {
-    let at = |x: usize, y: usize| (y * width + x) * 4;
-    let (top_left, top_right) = (at(column.near, row.near), at(column.far, row.near));
-    let (bottom_left, bottom_right) = (at(column.near, row.far), at(column.far, row.far));
-    let (wx, wy) = (column.weight, row.weight);
-    std::array::from_fn(|channel| {
-        let mix = |left: usize, right: usize| {
-            u32::from(blurred[left + channel]) * (256 - wx)
-                + u32::from(blurred[right + channel]) * wx
-        };
-        let value = mix(top_left, top_right) * (256 - wy) + mix(bottom_left, bottom_right) * wy;
-        ((value + (1 << 15)) >> 16) as u8
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -279,8 +376,98 @@ fn box_pass(
 
 #[cfg(test)]
 mod tests {
-    use super::{blur_reach, box_radii};
+    use super::{
+        blur_behind, blur_reach, box_pass, box_radii, downsample, BlurPlan, Direction, Frost, Tap,
+    };
+    use crate::corner::RoundedShape;
+    use crate::raster::scale_channels;
     use crate::{Canvas, Color, Rect};
+
+    /// 小图上四个点一起插：显卡那路的着色器就是这么算的。
+    fn four_taps(small: &[u8], width: usize, column: &Tap, row: &Tap) -> [u8; 4] {
+        let at = |x: usize, y: usize| (y * width + x) * 4;
+        let (wx, wy) = (column.weight, row.weight);
+        std::array::from_fn(|channel| {
+            let mix = |left: usize, right: usize| {
+                u32::from(small[left + channel]) * (256 - wx)
+                    + u32::from(small[right + channel]) * wx
+            };
+            let top = mix(at(column.near, row.near), at(column.far, row.near));
+            let bottom = mix(at(column.near, row.far), at(column.far, row.far));
+            ((top * (256 - wy) + bottom * wy + (1 << 15)) >> 16) as u8
+        })
+    }
+
+    #[test]
+    fn widening_rows_first_lands_on_the_same_bytes_as_four_taps_also_in_bands() {
+        // 够高，放大回去分成好几条给几个线程；圆角的两头按覆盖率混。
+        let (canvas_width, canvas_height) = (300usize, 700usize);
+        let mut pixels: Vec<u8> = (0..canvas_width * canvas_height * 4)
+            .map(|index| (index * 7919 % 251) as u8)
+            .collect();
+        let before = pixels.clone();
+        let clip = Rect::new(0, 0, canvas_width as i32, canvas_height as i32);
+        let (rect, corner) = (Rect::new(10, 12, 280, 660), 14.0);
+        let frost = Frost::new(9.0).tint(Color::hex(0x3a86ff).with_alpha(0.6));
+        let mut buffers = super::BlurBuffers::default();
+        blur_behind(
+            &mut pixels,
+            canvas_width as i32,
+            clip,
+            (rect, corner, frost),
+            &mut buffers,
+        );
+
+        let plan = BlurPlan::new(frost.sigma);
+        assert!(plan.factor > 2, "缩得不止一半：{plan:?}");
+        let source = rect.inset(-plan.reach).intersect(clip);
+        let width = (source.width as usize).div_ceil(plan.factor);
+        let height = (source.height as usize).div_ceil(plan.factor);
+        let mut front = vec![0; width * height * 4];
+        let mut back = front.clone();
+        downsample(
+            &before,
+            canvas_width,
+            source,
+            plan.factor,
+            &mut front,
+            width,
+        );
+        for direction in [Direction::Horizontal, Direction::Vertical] {
+            for radius in plan.radii {
+                box_pass(&front, &mut back, (width, height), radius, direction);
+                std::mem::swap(&mut front, &mut back);
+            }
+        }
+        // 和画布上填一块颜色一样的混法把颜色盖在模糊好的小图上。
+        let tint = frost.tint.premultiplied(1.0);
+        let keep = 255 - u32::from(tint[3]);
+        for pixel in front.as_chunks_mut::<4>().0 {
+            *pixel = (u32::from_le_bytes(tint) + scale_channels(u32::from_le_bytes(*pixel), keep))
+                .to_le_bytes();
+        }
+        let shape = RoundedShape::new(rect, corner, 0.0);
+        for y in 0..canvas_height as i32 {
+            for x in 0..canvas_width as i32 {
+                let index = (y as usize * canvas_width + x as usize) * 4;
+                let coverage = shape.coverage(x, y).min(1.0);
+                let wanted: [u8; 4] = if coverage <= 0.0 {
+                    before[index..index + 4].try_into().unwrap()
+                } else {
+                    let column = Tap::new(x - source.x, plan.factor, width);
+                    let row = Tap::new(y - source.y, plan.factor, height);
+                    let tinted = four_taps(&front, width, &column, &row);
+                    let weight = (coverage * 256.0) as u32;
+                    std::array::from_fn(|channel| {
+                        let under = u32::from(before[index + channel]);
+                        ((under * (256 - weight) + u32::from(tinted[channel]) * weight + 128) >> 8)
+                            as u8
+                    })
+                };
+                assert_eq!(pixels[index..index + 4], wanted, "({x}, {y})");
+            }
+        }
+    }
 
     #[test]
     fn box_radii_add_up_to_the_wanted_spread() {
@@ -313,7 +500,7 @@ mod tests {
         let glass = Rect::new(20, 10, 80, 40);
         canvas
             .painter(Rect::new(0, 0, 120, 60))
-            .blur_behind(glass, 12.0, 6.0);
+            .blur_behind(glass, 12.0, super::Frost::new(6.0));
         let middle = canvas.rgba_at(60, 30)[0];
         assert!((90..170).contains(&middle), "分界处应是灰的：{middle}");
         assert!(canvas.rgba_at(25, 30)[0] < 10, "离分界远的还是黑的");

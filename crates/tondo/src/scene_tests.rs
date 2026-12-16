@@ -2,7 +2,7 @@
 
 use super::band_count;
 use crate::raster::scale_channels;
-use crate::{Canvas, Color, FontWeight, Image, Painter, Rect, TextSystem};
+use crate::{Canvas, Color, FontWeight, Frost, Image, Painter, Rect, TextSystem};
 
 /// 一整窗那么大：切成几条，画不完时几个线程一起画。
 const SIZE: (u32, u32) = (2560, 1440);
@@ -146,12 +146,14 @@ fn a_blur_waits_for_everything_painted_before_it() {
     {
         let mut painter = together.painter(bounds);
         before(&mut painter);
-        painter.blur_behind(glass, 18.0, 14.0);
+        painter.blur_behind(glass, 18.0, Frost::new(14.0));
         after(&mut painter);
     }
     let mut apart = Canvas::new(SIZE.0, SIZE.1);
     before(&mut apart.painter(bounds));
-    apart.painter(bounds).blur_behind(glass, 18.0, 14.0);
+    apart
+        .painter(bounds)
+        .blur_behind(glass, 18.0, Frost::new(14.0));
     after(&mut apart.painter(bounds));
     assert!(together.pixels() == apart.pixels());
     let middle = together.rgba_at(230, 200);

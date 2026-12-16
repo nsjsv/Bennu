@@ -22,8 +22,8 @@ struct Pixels {
     width: u32,
     height: u32,
     data: Vec<u8>,
-    /// 模糊用的两块来回倒的缓冲区。
-    blur: (Vec<u8>, Vec<u8>),
+    /// 模糊用的缓冲区。
+    blur: crate::blur::BlurBuffers,
     /// 再画时查的整块阴影，跨帧留着。
     shades: ShadowShades,
 }

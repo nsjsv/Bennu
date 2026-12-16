@@ -25,7 +25,7 @@ use crate::{Color, Image, Rect};
 /// 4 毫秒边上；1 毫秒时 3.6。
 const SHARE: Duration = Duration::from_micros(1000);
 /// 切多细（像素）：先画的几条拿来估全部要多久，也让叫来帮忙的有条可拿。
-const BAND_PIXELS: i64 = 64 * 1024;
+pub(crate) const BAND_PIXELS: i64 = 64 * 1024;
 const MAX_BANDS: i64 = 48;
 /// 连调用的线程在内，画的线程最多这么多：再多内存带宽先满了（2560×1440 整窗填色、混色、再填色，
 /// 1 个线程 1.1 毫秒、4 个 0.30、8 个 0.23、16 个 0.27）。
@@ -118,7 +118,7 @@ pub(crate) enum Command {
     Blur {
         rect: Rect,
         corner: f32,
-        sigma: f32,
+        frost: crate::blur::Frost,
     },
     /// 整块按 `opacity` 淡下去的一组（[`crate::Painter::faded`]），只画在 `area` 里。
     Group {
@@ -248,13 +248,13 @@ fn glyph_frame(origin: (i32, i32), image: &SwashImage) -> Rect {
 }
 
 /// 把 `steps` 画进整块画布的像素（`width` 宽）里的 `regions`（互不重叠的几块，每一步只画在它自己那块里）。
-/// `blur` 是模糊用的两块缓冲区。
+/// `blur` 是模糊用的缓冲区。
 pub(crate) fn rasterize(
     steps: &[Step],
     pixels: &mut [u8],
     width: i32,
     regions: &[Rect],
-    blur: &mut (Vec<u8>, Vec<u8>),
+    blur: &mut crate::blur::BlurBuffers,
 ) {
     let span = regions
         .iter()
@@ -273,10 +273,10 @@ pub(crate) fn rasterize(
         if let Command::Blur {
             rect,
             corner,
-            sigma,
+            frost,
         } = step.command
         {
-            crate::blur::blur_behind(pixels, width, step.clip, (rect, corner, sigma), blur);
+            crate::blur::blur_behind(pixels, width, step.clip, (rect, corner, frost), blur);
         }
         rest = after;
     }
@@ -289,47 +289,51 @@ fn paint_rows(steps: &[Step], pixels: &mut [u8], width: i32, region: Rect, area:
     if steps.is_empty() || region.is_empty() {
         return;
     }
-    let bands = band_count(area);
-    let pool = pool().filter(|_| bands > 1);
-    let Some(pool) = pool else {
-        let mut raster = Raster::new(pixels, width, (0, 0), region);
-        for step in steps {
-            step.paint(&mut raster);
-        }
-        return;
-    };
-    let band_height = (region.height as usize).div_ceil(bands);
-    let bands = (region.height as usize).div_ceil(band_height);
+    let band_height = (region.height as usize).div_ceil(band_count(area));
     let stride = width as usize * 4;
     let rows = &mut pixels[region.y as usize * stride..region.bottom() as usize * stride];
-    let queue = Mutex::new(rows.chunks_mut(band_height * stride).enumerate());
-    // 画完了几条、一共画了多久（各个线程加起来）。
-    let painted = AtomicUsize::new(0);
-    let work = AtomicU64::new(0);
-    // 拿条时才锁，画的时候不锁。
-    let take = || queue.lock().expect("拿条时不会出错").next();
-    let paint = |(index, band): (usize, &mut [u8])| {
-        let started = Instant::now();
+    share_bands(rows, band_height * stride, |index, band| {
         let top = region.y + (index * band_height) as i32;
         let band_rows = Rect::new(region.x, top, region.width, band_height as i32);
         let mut raster = Raster::new(band, width, (0, top), region.intersect(band_rows));
         for step in steps {
             step.paint(&mut raster);
         }
+    });
+}
+
+/// 把 `rows` 每 `band` 个字节切一条交给 `paint(第几条, 那一条)`：调用的线程先画，照已经画完的几条估一个线程画完
+/// 全部要多久，每个线程最多画 [`SHARE`]，差几个叫几个。
+pub(crate) fn share_bands(rows: &mut [u8], band: usize, paint: impl Fn(usize, &mut [u8]) + Sync) {
+    let bands = rows.len().div_ceil(band.max(1));
+    let Some(pool) = pool().filter(|_| bands > 1) else {
+        for (index, chunk) in rows.chunks_mut(band.max(1)).enumerate() {
+            paint(index, chunk);
+        }
+        return;
+    };
+    let queue = Mutex::new(rows.chunks_mut(band).enumerate());
+    // 画完了几条、一共画了多久（各个线程加起来）。
+    let painted = AtomicUsize::new(0);
+    let work = AtomicU64::new(0);
+    // 拿条时才锁，画的时候不锁。
+    let take = || queue.lock().expect("拿条时不会出错").next();
+    let run = |(index, chunk): (usize, &mut [u8])| {
+        let started = Instant::now();
+        paint(index, chunk);
         work.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         painted.fetch_add(1, Ordering::Relaxed);
     };
     let help = || {
-        while let Some(band) = take() {
-            paint(band);
+        while let Some(chunk) = take() {
+            run(chunk);
         }
     };
     let most = pool.current_num_threads() + 1;
     pool.in_place_scope(|scope| {
         let mut threads = 1;
-        while let Some(band) = take() {
-            paint(band);
-            // 照已经画完的几条估一个线程画完全部要多久，每个线程最多画 `SHARE`，差几个叫几个。
+        while let Some(chunk) = take() {
+            run(chunk);
             let done = painted.load(Ordering::Relaxed).max(1) as u64;
             let alone = work.load(Ordering::Relaxed) / done * bands as u64;
             let wanted = (alone.div_ceil(SHARE.as_nanos() as u64) as usize).min(most);

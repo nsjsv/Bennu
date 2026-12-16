@@ -398,16 +398,17 @@ impl<S: 'static> Tree<S> {
         for blit in &blits {
             regions.add(blit.exposed());
         }
-        for id in self
+        let backdrops: Vec<(Rect, Rect)> = self
             .readers
             .iter()
             .filter(|id| self.contains(**id) && self.surface(**id) == surface)
-        {
-            let node = self.node(*id);
-            if let Some((trigger, region)) = self.widget(*id).backdrop(node.bounds, scale) {
-                regions.absorb(trigger, region.intersect(node.clip));
-            }
-        }
+            .filter_map(|id| {
+                let node = self.node(*id);
+                let (glass, region) = self.widget(*id).backdrop(node.bounds, scale)?;
+                Some((glass, region.intersect(node.clip)))
+            })
+            .collect();
+        regions.absorb(&backdrops);
         Repaint { blits, regions }
     }
 

@@ -279,7 +279,7 @@ fn shifting_rows_moves_content_and_keeps_outside_untouched() {
 
 mod corner_cost {
     use crate::Canvas;
-    use crate::{Color, Rect};
+    use crate::{Color, Frost, Rect};
     use std::time::Instant;
 
     /// 量圆角矩形画一个要多久（连续曲率的角最贵的就是角上那些像素）。
@@ -328,7 +328,7 @@ mod corner_cost {
             Box::new(move |canvas| {
                 canvas
                     .painter(Rect::new(0, 0, 800, 300))
-                    .blur_behind(glass, 18.0, 14.0)
+                    .blur_behind(glass, 18.0, Frost::new(14.0))
             }),
             &mut canvas,
         );

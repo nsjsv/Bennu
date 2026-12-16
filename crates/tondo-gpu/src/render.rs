@@ -252,14 +252,22 @@ impl Renderer {
                     let sprite = SpriteInstance::layer(area, place.at, alpha);
                     frame.sprite(Pass::Layer(drawn), sprite);
                 }
-                Some(Primitive::Blur { rect, shape, plan }) => {
+                Some(Primitive::Blur {
+                    rect,
+                    shape,
+                    plan,
+                    tint,
+                }) => {
                     // 组里的读不到组外面画好的，不画（和 CPU 路一样）。
                     let Target::Canvas(_) = target else {
                         continue;
                     };
                     let blurs = &mut frame.blurs;
                     let planned = (rect, shape, plan);
-                    if let Some(work) = self.blur.plan(&self.device, blurs, canvas, planned, clip) {
+                    if let Some(work) =
+                        self.blur
+                            .plan(&self.device, blurs, canvas, planned, tint, clip)
+                    {
                         frame.end();
                         frame.work.push(Work::Blur(Box::new(work)));
                         frame.begin(target.view().clone(), target.viewport());

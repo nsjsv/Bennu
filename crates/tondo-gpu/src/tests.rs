@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use tondo::{
-    Canvas, Color, FontWeight, Frame, FrameGeometry, Image, PaintTarget, Painter, Rect, Size,
-    TextSystem,
+    Canvas, Color, FontWeight, Frame, FrameGeometry, Frost, Image, PaintTarget, Painter, Rect,
+    Size, TextSystem,
 };
 
 use crate::present::Look;
@@ -242,8 +242,8 @@ fn shadows_lines_circles_and_arcs_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
-/// 淡入淡出的组（叠在一起的不互相透、组里套组、几个组分块画进一层），和背景模糊（大的缩小一半做、小的不缩、
-/// 只模糊裁剪框里的、圆角上混一半），前后都接着画。
+/// 淡入淡出的组（叠在一起的不互相透、组里套组、几个组分块画进一层），和背景模糊（大的缩小了做、小的不缩、
+/// 只模糊裁剪框里的、圆角上混一半、盖一层颜色），前后都接着画。
 #[test]
 fn faded_groups_and_backdrop_blur_match_the_cpu() {
     let Some(context) = context() else {
@@ -277,21 +277,26 @@ fn faded_groups_and_backdrop_blur_match_the_cpu() {
             painter.faded(Rect::new(220, 120, 90, 70), 0.6, |inside| {
                 inside.draw_image(&photo, (225, 125), Rect::new(225, 125, 80, 50), 10.0);
                 // 组里的模糊不画。
-                inside.blur_behind(Rect::new(230, 130, 40, 30), 6.0, 5.0);
+                inside.blur_behind(Rect::new(230, 130, 40, 30), 6.0, Frost::new(5.0));
             });
             // 和前面的组重叠：在层上另占一块。
             painter.faded(Rect::new(150, 100, 100, 60), 0.5, |inside| {
                 inside.fill_rounded_rect(Rect::new(150, 100, 100, 60), 12.0, Color::hex(0x8338ec));
             });
-            painter.blur_behind(Rect::new(120, 30, 120, 60), 14.0, 9.0);
+            // 盖一层颜色（浮在内容上的顶栏）。
+            painter.blur_behind(
+                Rect::new(120, 30, 120, 60),
+                14.0,
+                Frost::new(9.0).tint(Color::hex(0xf8f8f6).with_alpha(0.5)),
+            );
             painter.faded(Rect::new(130, 40, 60, 30), 0.8, |inside| {
                 inside.fill_rect(Rect::new(130, 40, 60, 30), Color::hex(0x06d6a0));
             });
-            painter.blur_behind(Rect::new(20, 60, 50, 30), 8.0, 2.0);
+            painter.blur_behind(Rect::new(20, 60, 50, 30), 8.0, Frost::new(2.0));
             painter.clipped(Rect::new(0, 0, 160, 200)).blur_behind(
                 Rect::new(130, 120, 60, 60),
                 12.0,
-                6.0,
+                Frost::new(6.0),
             );
             painter.stroke_rounded_rect(
                 Rect::new(120, 30, 120, 60),
@@ -403,7 +408,7 @@ fn groups_refilling_the_layer_match_the_cpu() {
             painter.faded(small, 0.7, |inside| {
                 inside.fill_rect(small, Color::hex(0xffffff))
             });
-            painter.blur_behind(Rect::new(120, 30, 120, 60), 10.0, 6.0);
+            painter.blur_behind(Rect::new(120, 30, 120, 60), 10.0, Frost::new(6.0));
             // 和模糊前那个小组同一批的话，会分到紧挨着它的那块，盖到模糊拷过像素的地方。
             let after = Rect::new(60, 60, 160, 80);
             painter.faded(after, 0.6, |inside| {

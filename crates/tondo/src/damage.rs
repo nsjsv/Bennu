@@ -47,27 +47,39 @@ impl Damage {
         }
     }
 
-    /// 只要有区域碰到 `trigger`，就把碰到 `region` 的区域连同 `region` 合成一块。背后模糊要读
-    /// 玻璃（`trigger`）外面一圈（`region`）的像素，那一圈必须和玻璃在同一次重画里先画好；分在
-    /// 两块里先后画的话，后画的那块会读到已经盖上玻璃的像素。要在这一帧所有区域都记完以后调用。
-    pub fn absorb(&mut self, trigger: Rect, region: Rect) {
-        if !self.rects.iter().any(|rect| rect.intersects(trigger)) {
-            return;
-        }
-        let mut merged = region;
-        loop {
-            let before = merged;
-            for rect in &self.rects {
-                if rect.intersects(merged) {
-                    merged = merged.union(*rect);
-                }
+    /// 读底下像素的控件（背后模糊）：`backdrops` 是各块玻璃和它要读的一圈。有区域碰到玻璃，它要读的那一圈就整块
+    /// 记成一个矩形：那一圈必须和玻璃在同一次重画里先画好，分在两块里先后画的话，后画的那块会读到已经盖上玻璃的
+    /// 像素。碰到这一圈的别的区域只切掉圈里那部分，圈外的照旧各画各的：并成外框的话，挨着玻璃的一条长长的滚动条
+    /// 连着整页都得重画。几圈叠着的并成一块；整块重画的一圈盖到别的玻璃，那块玻璃也要重画，它的一圈也整块记。
+    /// 要在这一帧所有区域都记完以后调用。
+    pub fn absorb(&mut self, backdrops: &[(Rect, Rect)]) {
+        let mut wholes: Vec<Rect> = Vec::new();
+        while let Some((_, region)) = backdrops.iter().find(|(glass, region)| {
+            !wholes.iter().any(|whole| whole.contains_rect(*region))
+                && self
+                    .rects
+                    .iter()
+                    .chain(&wholes)
+                    .any(|rect| rect.intersects(*glass))
+        }) {
+            let mut merged = *region;
+            while let Some(index) = wholes.iter().position(|whole| whole.intersects(merged)) {
+                merged = merged.union(wholes.swap_remove(index));
             }
-            if merged == before {
-                break;
-            }
+            wholes.push(merged);
         }
-        self.rects.retain(|rect| !rect.intersects(merged));
-        self.add(merged);
+        for whole in &wholes {
+            let rects = std::mem::take(&mut self.rects);
+            self.rects = rects
+                .into_iter()
+                .flat_map(|rect| rect.minus(*whole))
+                .filter(|piece| !piece.is_empty())
+                .collect();
+        }
+        self.rects.extend(wholes);
+        while self.rects.len() > MAX_RECTS {
+            self.merge_cheapest_pair();
+        }
     }
 
     pub fn rects(&self) -> &[Rect] {
@@ -124,14 +136,14 @@ mod tests {
     }
 
     #[test]
-    fn absorbing_pulls_everything_around_the_glass_into_one_rect() {
+    fn the_ring_around_a_touched_glass_is_repainted_in_one_piece() {
         let glass = Rect::new(100, 100, 50, 30);
         let backdrop = glass.inset(-20);
         let mut damage = Damage::default();
         damage.add(Rect::new(140, 110, 40, 10));
         damage.add(Rect::new(60, 90, 30, 30));
         damage.add(Rect::new(400, 400, 10, 10));
-        damage.absorb(glass, backdrop);
+        damage.absorb(&[(glass, backdrop)]);
         let containing: Vec<&Rect> = damage
             .rects()
             .iter()
@@ -143,8 +155,40 @@ mod tests {
 
         let mut untouched = Damage::default();
         untouched.add(Rect::new(0, 0, 10, 10));
-        untouched.absorb(glass, backdrop);
+        untouched.absorb(&[(glass, backdrop)]);
         assert_eq!(untouched.rects(), &[Rect::new(0, 0, 10, 10)]);
+    }
+
+    #[test]
+    fn a_long_strip_reaching_into_the_ring_keeps_its_part_outside_apart() {
+        // 顶栏的玻璃读它下面一圈，右边滚动条的滑块那一长条刚好伸进这一圈：只切掉伸进去的那一截，不并成整页的外框。
+        let glass = Rect::new(0, 0, 300, 40);
+        let ring = Rect::new(0, 0, 300, 60);
+        let mut damage = Damage::default();
+        damage.add(Rect::new(0, 0, 300, 40));
+        damage.add(Rect::new(290, 50, 10, 400));
+        damage.absorb(&[(glass, ring)]);
+        assert!(damage.rects().contains(&ring), "{:?}", damage.rects());
+        assert!(damage.rects().contains(&Rect::new(290, 60, 10, 390)));
+        let area: i64 = damage.rects().iter().map(|rect| rect.area()).sum();
+        assert_eq!(area, ring.area() + 10 * 390);
+    }
+
+    #[test]
+    fn rings_that_overlap_or_reach_another_glass_become_one() {
+        // 两页的顶栏挨着（换页滑的时候）：只有左边那块被碰到，它的一圈盖到右边那块玻璃，右边那块也要重画。
+        let (left, right) = (Rect::new(0, 0, 50, 20), Rect::new(60, 0, 50, 20));
+        let (left_ring, right_ring) = (Rect::new(0, 0, 70, 40), Rect::new(40, 0, 90, 40));
+        let mut damage = Damage::default();
+        damage.add(Rect::new(5, 5, 10, 10));
+        damage.add(Rect::new(400, 400, 10, 10));
+        damage.absorb(&[(right, right_ring), (left, left_ring)]);
+        assert!(
+            damage.rects().contains(&left_ring.union(right_ring)),
+            "{:?}",
+            damage.rects()
+        );
+        assert_eq!(damage.rects().len(), 2);
     }
 
     #[test]

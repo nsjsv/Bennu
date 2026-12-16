@@ -18,19 +18,36 @@ impl<S: 'static> Tree<S> {
     /// 这块碰到滚动区的部分从滚动区画起（再画按顺序盖在它上面的），其余部分照常从根画起。
     pub fn paint(&self, painter: &mut Painter, shared: &mut Shared) {
         let region = painter.clip();
-        // 读底下像素的控件（毛玻璃）要求要读的一圈在同一次里画好：碰到它的区域不拆开。
-        let reader_inside = self.readers.iter().any(|id| {
-            self.contains(*id)
-                && self.surface(*id) == Surface::Window
-                && self.node(*id).extent.intersects(region)
-        });
-        if reader_inside {
-            return self.paint_everything(painter, shared);
-        }
-        self.paint_split(region, painter, shared);
+        let backdrops = self.backdrops(region, shared.scale);
+        self.paint_split(region, &backdrops, painter, shared);
     }
 
-    fn paint_split(&self, region: Rect, painter: &mut Painter, shared: &mut Shared) {
+    /// 在 `region` 里画的读底下像素的控件（毛玻璃）各要读哪块：要在同一次里先画好（[`crate::Widget::backdrop`]）。
+    fn backdrops(&self, region: Rect, scale: f32) -> Vec<Rect> {
+        self.readers
+            .iter()
+            .filter(|id| self.contains(**id) && self.surface(**id) == Surface::Window)
+            .filter_map(|id| {
+                let node = self.node(*id);
+                let (glass, read) = self.widget(*id).backdrop(node.bounds, scale)?;
+                glass.intersects(region).then(|| read.intersect(node.clip))
+            })
+            .collect()
+    }
+
+    fn paint_split(
+        &self,
+        region: Rect,
+        backdrops: &[Rect],
+        painter: &mut Painter,
+        shared: &mut Shared,
+    ) {
+        // 分开画的每一块里，玻璃要读的要么整块都在、要么一点不碰：切开了先画的那块会读到后画的那块的旧像素。
+        let whole = |piece: Rect| {
+            backdrops
+                .iter()
+                .all(|read| !read.intersects(piece) || piece.contains_rect(*read))
+        };
         let covered = self
             .scrolls
             .iter()
@@ -50,7 +67,7 @@ impl<S: 'static> Tree<S> {
                         .intersect(region),
                 )
             })
-            .filter(|(_, part)| !part.is_empty())
+            .filter(|(_, part)| !part.is_empty() && whole(*part) && region.minus(*part).all(whole))
             .max_by_key(|(_, part)| part.area());
         let Some((scroll, part)) = covered else {
             return self.paint_everything(&mut painter.clipped(region), shared);
@@ -61,7 +78,7 @@ impl<S: 'static> Tree<S> {
             self.paint_floats(&mut inside, shared);
         }
         for rest in region.minus(part) {
-            self.paint_split(rest, painter, shared);
+            self.paint_split(rest, backdrops, painter, shared);
         }
     }
 

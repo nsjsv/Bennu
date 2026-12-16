@@ -32,7 +32,7 @@ pub use app::{
     Rendering, ScrollDelta, Size, SystemSettings, Transfer, TransferKinds, Tray, TrayEvent,
     TrayItem, Waker, Window, WindowAction, WindowId, WindowRequests, WindowState, MAIN_WINDOW,
 };
-pub use blur::{blur_reach, BlurPlan};
+pub use blur::{blur_reach, BlurPlan, Frost};
 pub use canvas::Canvas;
 pub use color::Color;
 pub use damage::Damage;

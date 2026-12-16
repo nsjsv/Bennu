@@ -216,7 +216,7 @@ impl crate::Widget<Glassy> for Frosted {
                 color,
             );
         }
-        painter.blur_behind(Self::glass(bounds), 8.0, 6.0);
+        painter.blur_behind(Self::glass(bounds), 8.0, tondo::Frost::new(6.0));
     }
 
     fn backdrop(&self, bounds: tondo::Rect, _scale: f32) -> Option<(tondo::Rect, tondo::Rect)> {

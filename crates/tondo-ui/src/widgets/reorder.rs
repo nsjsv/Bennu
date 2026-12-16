@@ -109,17 +109,22 @@ impl<S: 'static> Reorder<S> {
         ((grab.at - grab.from) as f32).clamp(-top, bottom - top - height)
     }
 
-    /// 拖着的那行现在该落在第几个位置：它的中线过了哪几行的中线。
+    /// 拖着的那行现在该落在第几个位置：放到第几个时它的顶离现在画的地方最近（[`nearest`]）。
     fn target(&self, grab: &Grab) -> usize {
-        let (top, height) = self.slots[grab.row];
-        let middle = top + self.dragged_offset(grab) + height / 2.0;
-        let above = self
+        let drawn = self.slots[grab.row].0 + self.dragged_offset(grab);
+        // 放到第 n 个时它的顶：前面 n 行（不算它自己）连同间隔摞起来多高。
+        let mut top = 0.0;
+        let mut slots = vec![(0, top)];
+        let rest = self
             .slots
             .iter()
             .enumerate()
-            .filter(|(index, (top, height))| *index != grab.row && top + height / 2.0 < middle)
-            .count();
-        above
+            .filter(|(index, _)| *index != grab.row);
+        for (position, (_, (_, height))) in rest.enumerate() {
+            top += height + self.gap_px;
+            slots.push((position + 1, top));
+        }
+        nearest(slots, drawn)
     }
 
     /// 拖着第 `row` 行、它要落在 `target` 时，第 `index` 行该让开多远。
@@ -207,23 +212,24 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                 self.shifts[index].set_target(f64::from(distance));
             }
         }
+        // 卡片垫在拖着的那行底下，放下以后跟着它落到新位置、淡掉。
+        self.lift
+            .set_target(f64::from(u8::from(dragging.is_some())));
+        if dragging.is_none() && self.lift.is_settled() {
+            self.carried = None;
+        }
+        // 卡片垫着谁谁就浮在上面，到卡片淡完：先放下的话卡片盖在它上面，指针也按到卡片上。
         for (index, row) in rows.iter().enumerate() {
             let offset = match dragging {
                 Some(grab) if grab.row == index => self.dragged_offset(&grab),
                 _ => self.shifts[index].value() as f32,
             };
             cx.place(*row, 0.0, self.slots[index].0 + offset);
-            cx.lift(*row, dragging.is_some_and(|grab| grab.row == index));
+            cx.lift(*row, self.carried == Some(index));
         }
-        // 卡片垫在拖着的那行底下，放下以后跟着它落到新位置、淡掉。
-        self.lift
-            .set_target(f64::from(u8::from(dragging.is_some())));
         // 让位、落位、卡片浮起是排版时才定下的，要说一声才有人推。
         if !self.lift.is_settled() || self.shifts.iter().any(|shift| !shift.is_settled()) {
             cx.animate();
-        }
-        if dragging.is_none() && self.lift.is_settled() {
-            self.carried = None;
         }
         match self.carried {
             Some(index) => {
@@ -336,6 +342,17 @@ impl<S: 'static> Widget<S> for Reorder<S> {
             ..Animation::IDLE
         }
     }
+}
+
+/// 拖着的东西该落在哪：几个空位（放进去时它画在哪）里离它现在画的地方最近的那个，一样近取前面的。拖过一半就
+/// 让位，拖到头就排到头上。按中线有没有过别的中线算的话，拖到头时它出不了这一列，中线正好压在头上那个的中线上，
+/// 过不去，换不到头上（2026-12-15 用户：「拖动到最边上不会让位置」）。
+fn nearest<T>(slots: impl IntoIterator<Item = (T, f32)>, drawn: f32) -> T {
+    slots
+        .into_iter()
+        .min_by(|(_, one), (_, other)| (one - drawn).abs().total_cmp(&(other - drawn).abs()))
+        .map(|(slot, _)| slot)
+        .expect("至少有它原来的那个空位")
 }
 
 /// 拖着的那行底下的卡片：浮层的底色和一圈软影子。

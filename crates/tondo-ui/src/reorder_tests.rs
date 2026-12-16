@@ -111,6 +111,44 @@ fn dragging_a_row_past_others_reports_the_move_and_lands_in_place() {
 }
 
 #[test]
+fn the_dropped_row_stays_above_its_card_until_the_card_has_faded() {
+    let mut harness = rows(&["一", "二", "三", "四"]);
+    press(&mut harness, middle(0));
+    drag(&mut harness, middle(2) + 4.0);
+    harness.send(InputEvent::PointerReleased {
+        x: 100.0,
+        y: middle(2) + 4.0,
+        button: PointerButton::Primary,
+    });
+    // 卡片垫在它底下淡掉：一路上指针按到的都是行（行本身或里面的字），不是卡片。
+    while harness.wants_frame() {
+        harness.frames(1);
+        let tree = harness.tree();
+        // 根就是这一列，它的第一个子控件是卡片。
+        let card = tree.children(tree.hit(crate::tree::Surface::Window, 0.0, 0.0)[0])[0];
+        for y in 0..4 * (ROW + GAP) as i32 {
+            let path = tree.hit(crate::tree::Surface::Window, 100.0, f64::from(y));
+            assert!(!path.contains(&card), "y = {y} 按到了卡片");
+        }
+    }
+}
+
+#[test]
+fn dragging_a_row_to_the_bottom_makes_it_the_last() {
+    // 拖到头：它出不了这一列，中线最多压在最后一行的中线上；照样排到最后（2026-12-15 用户：「拖动到最边上不会让
+    // 位置」）。
+    let mut harness = rows(&["一", "二", "三", "四"]);
+    press(&mut harness, middle(0));
+    drag(&mut harness, middle(3) + 40.0);
+    release(&mut harness, middle(3) + 40.0);
+    assert_eq!(harness.runtime.app().moves, vec![(0, 3)]);
+    press(&mut harness, middle(3));
+    drag(&mut harness, 0.0);
+    release(&mut harness, 0.0);
+    assert_eq!(harness.runtime.app().moves, vec![(0, 3), (3, 0)]);
+}
+
+#[test]
 fn a_press_that_does_not_move_is_not_a_drag() {
     let mut harness = rows(&["一", "二", "三"]);
     press(&mut harness, middle(1));

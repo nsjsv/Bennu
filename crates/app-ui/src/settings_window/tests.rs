@@ -485,7 +485,7 @@ fn the_size_is_remembered_per_screen_and_only_after_a_drag() {
     let elsewhere = Some((3840.0 / zoom, 2160.0 / zoom));
     assert_eq!(
         super::opening_size(zoom, elsewhere, &[laptop]).1,
-        (900, 680),
+        (744, 640),
         "别的屏幕上没记过：默认大小"
     );
 
@@ -503,6 +503,38 @@ fn the_size_is_remembered_per_screen_and_only_after_a_drag() {
             ..laptop
         })
     );
+}
+
+/// 配色卡片铺满整行：两头和上下各行的悬停底对齐，左右空得一样（差不过一个像素）；默认大小和拖宽了都是一排
+/// 四张，窄到放不下才少排几张。各种缩放下都这样。
+#[test]
+fn color_schemes_span_the_rows_evenly_at_any_width() {
+    let (default_width, height) = super::app::initial_size(None, None);
+    for (width, per_line) in [(default_width, 4), (1000, 4), (640, 3)] {
+        for scale in [1.0, 1.25, 1.5, 2.0, 1.25 * 14.0 / 13.0] {
+            let mut window = Opened::of(&browser_on(SettingsCategory::Appearance));
+            let physical = |logical: u32| (f64::from(logical) * scale).round() as u32;
+            window.runtime.configure(
+                MAIN_WINDOW,
+                Size {
+                    width: physical(width),
+                    height: physical(height),
+                },
+                scale,
+            );
+            window.settle();
+            let cards = window
+                .runtime
+                .bounds_of::<tondo_ui::Item<SettingsApp>>(MAIN_WINDOW);
+            let line: Vec<_> = cards.iter().filter(|card| card.y == cards[0].y).collect();
+            let rule = window.runtime.bounds_of::<tondo_ui::Rule>(MAIN_WINDOW)[0];
+            let (first, last) = (line[0], line[line.len() - 1]);
+            let (left, right) = (rule.x - first.x, last.right() - rule.right());
+            let at = format!("{width} 宽、放大 {scale}：{line:?} {rule:?}");
+            assert_eq!(line.len(), per_line, "{at}");
+            assert!(left > 0 && (left - right).abs() <= 1, "{at}");
+        }
+    }
 }
 
 /// 预乘过的颜色盖在一块从蓝到橙的底上（像合成器模糊后的桌面），存成图片。

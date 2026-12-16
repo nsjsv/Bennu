@@ -5,7 +5,7 @@ use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
 use tondo_ui::{
-    button, column, container, icon, item, reorder_bar, row, switch, text, wrap, Align, BarEnd,
+    button, column, container, icon, item, masonry, reorder_bar, row, switch, text, Align, BarEnd,
     BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
 };
 
@@ -18,6 +18,10 @@ use crate::model::{Message, WindowControlKind, WindowControlSide, WindowControls
 
 /// 配色缩略图多大（逻辑像素）：一个迷你窗口。
 const THUMBNAIL: (f32, f32) = (96.0, 64.0);
+/// 配色卡片的内边距，和行的缩进一样：缩略图和上下的字对齐，选中的底和悬停的底一样宽。
+const CARD_PADDING: f32 = 12.0;
+/// 配色一排最多几张：八套正好两排。
+const SCHEMES_PER_LINE: usize = 4;
 /// 标题栏预览上的窗口按钮和主窗口的一样（逻辑像素）：24 的圆、12 的图标。挨着的两个隔 12，比主窗口宽 4：悬停时
 /// 那一圈外沿离圆 7，隔 8 就贴着旁边的圆了。预览条和主窗口顶栏一样高，两头的圆离边一样远。
 const CONTROL: f32 = 24.0;
@@ -171,7 +175,7 @@ impl AppearancePage {
                 thumbnail: thumbnail_svg(&browser.color_scheme_roles(preset)),
                 selected: preset == config.color_scheme,
                 note: (preset == ColorSchemePreset::Matugen && !browser.matugen_colors_available())
-                    .then(|| tr!("Not generated yet")),
+                    .then(|| tr!("Not generated")),
             })
             .collect();
         Self {
@@ -207,14 +211,16 @@ impl AppearancePage {
     }
 
     pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
-        let schemes = wrap(
+        // 几列平分整行：卡片两头和上下各行的悬停底对齐，窗口多宽左右都空得一样。
+        let schemes = masonry(
             self.schemes
                 .iter()
                 .map(|scheme| scheme_card(app, scheme))
                 .collect(),
         )
-        .gap(10.0)
-        .line_gap(12.0);
+        .min_column(THUMBNAIL.0 + 2.0 * CARD_PADDING)
+        .max_columns(SCHEMES_PER_LINE)
+        .gap(10.0);
         let hand_pointer = self.hand_pointer;
         page(vec![
             group(
@@ -225,7 +231,6 @@ impl AppearancePage {
                         None,
                         self.mode.segmented(Message::ThemeModeSelected),
                     ),
-                    // 卡片的内边距和行的缩进一样：缩略图和上下的字对齐，选中的底和悬停的底一样宽。
                     column![inset(text(tr!("Color scheme"))), schemes]
                         .gap(12.0)
                         .padding(tondo_ui::Edges {
@@ -325,7 +330,8 @@ fn scheme_card(app: &SettingsApp, scheme: &SchemeCard) -> Element<SettingsApp> {
         .gap(8.0)
         .align(Align::Center),
     )
-    .padding(12)
+    .padding(CARD_PADDING)
+    .align_x(Align::Center)
     .corner(Corner::Panel);
     let card = match scheme.selected {
         true => card.background(Tone::High),

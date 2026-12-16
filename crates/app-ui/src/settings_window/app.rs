@@ -17,11 +17,13 @@ use super::{Link, SettingsSnapshot};
 use crate::model::{Message, SearchPathEntryKind, SettingsCategory, WindowControlSide};
 
 /// 没记过大小时开多大、最小多大（放大前的逻辑像素，跟着界面字号放大）：按内容定，分类栏整列放得下、
-/// 不用滚。不按屏幕的几成算：高分辨率的屏幕靠缩放和界面字号放大，用户拖过的大小记下来。
-const DEFAULT_SIZE: (u32, u32) = (900, 680);
+/// 不用滚；宽到配色刚好排四列（卡片不比缩略图宽出多少），多留两像素，各种缩放取整后也不掉成三列。
+/// 不按屏幕的几成算：高分辨率的屏幕靠缩放和界面字号放大，用户拖过的大小记下来。
+const DEFAULT_SIZE: (u32, u32) = (744, 640);
 const MIN_SIZE: (u32, u32) = (640, 440);
-/// 分类栏多宽、项离窗口边多远，顶上那一条（标题、关闭按钮，拖它挪窗口）多高（逻辑像素）。
-const RAIL_WIDTH: f32 = 232.0;
+/// 分类栏多宽、项离窗口边多远，顶上那一条（标题、关闭按钮，拖它挪窗口）多高（逻辑像素）。宽度刚好
+/// 放下最长的一项（英文的「Context menus」用等宽字体时），再宽中文时右边空得太多。
+const RAIL_WIDTH: f32 = 184.0;
 const RAIL_INSET: f32 = 10.0;
 const HEADER_HEIGHT: f32 = 56.0;
 /// 关闭按钮离窗口边多远（左右一样）。
@@ -489,8 +491,8 @@ mod tests {
             "不小于最小的"
         );
         assert_eq!(
-            initial_size(Some((800.0, 600.0)), None),
-            (800, 600),
+            initial_size(Some((700.0, 600.0)), None),
+            (700, 600),
             "不比屏幕大"
         );
         assert_eq!(initial_size(None, Some((1000, 720))), (1000, 720));

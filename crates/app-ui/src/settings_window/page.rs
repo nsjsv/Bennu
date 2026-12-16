@@ -30,7 +30,7 @@ pub(crate) enum Note {
 }
 
 impl Note {
-    fn view(&self) -> Item {
+    pub(super) fn view(&self) -> Item {
         let (words, tone) = match self {
             Note::Hint(words) => (words, Tone::Muted),
             Note::Error(words) => (words, Tone::Danger),

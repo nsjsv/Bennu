@@ -46,8 +46,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Colored", "彩色"),
     ("Monochrome", "单色"),
     ("Window controls", "窗口控制"),
-    ("Left", "左侧"),
-    ("Right", "右侧"),
+    (
+        "Drag a button to reorder it, or past the middle to move it to the other side",
+        "拖着按钮换顺序，拖过中间换到另一边",
+    ),
     // 外观 → 窗口控制：侧栏样式。
     ("Sidebar", "侧栏"),
     ("Embedded", "嵌入"),

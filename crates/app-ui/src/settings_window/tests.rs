@@ -18,7 +18,10 @@ use crate::actions::editor::{ActionEditor, ActionTemplate};
 use crate::actions::RunValues;
 use crate::app::transfer::TransferMessage;
 use crate::app::FileBrowser;
-use crate::model::{ContextMenuSettingsPage, Message, SettingsCategory, SettingsSubpage};
+use crate::model::{
+    ContextMenuSettingsPage, Message, SettingsCategory, SettingsSubpage, WindowControlKind,
+    WindowControlSide,
+};
 use crate::shortcuts::{CaptureSlot, KeyPress, ShortcutAction, ShortcutCaptureState};
 use bennu_state::StoredWindowSize;
 
@@ -332,6 +335,72 @@ fn dragging_a_menu_item_moves_it_at_once_and_tells_the_main_window() {
     );
     // 不等主窗口交回新快照，第三个位置上已经是它。
     assert_eq!(window.words("Open").1.round(), below.1.round());
+}
+
+#[test]
+fn dragging_a_window_button_past_the_middle_sends_it_to_the_other_side() {
+    let mut window = Opened::of(&browser_on(SettingsCategory::Appearance));
+    let bar = |window: &Opened| {
+        window
+            .runtime
+            .bounds_of::<tondo_ui::ReorderBar<SettingsApp>>(MAIN_WINDOW)[0]
+    };
+    // 标题栏预览在页的下半截：滚到它露出来。
+    while bar(&window).y + bar(&window).height > HEIGHT as i32 - 40 {
+        window.send(InputEvent::Scroll {
+            x: f64::from(WIDTH) / 2.0,
+            y: f64::from(HEIGHT) / 2.0,
+            axis: tondo::Axis::Vertical,
+            delta: tondo::ScrollDelta::Steps(1.0),
+        });
+    }
+    let shown = bar(&window);
+    let middle = f64::from(shown.y) + f64::from(shown.height) / 2.0;
+    // 关闭是右头最后一个（24 宽的圆）：拖到左半边。
+    let close = (f64::from(shown.x + shown.width) - 12.0, middle);
+    let target = (f64::from(shown.x) + 40.0, middle);
+    window.press(close);
+    window.send(InputEvent::PointerMoved {
+        x: (close.0 + target.0) / 2.0,
+        y: middle,
+    });
+    window.send(InputEvent::PointerMoved {
+        x: target.0,
+        y: middle,
+    });
+    window.release(target);
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::WindowControlPlaced {
+                kind: WindowControlKind::Close,
+                side: WindowControlSide::Left,
+                before: None,
+            }]
+        ),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn with_close_on_the_left_the_settings_window_closes_from_its_top_left_corner() {
+    let corner = (30.0, 28.0);
+    let mut window = Opened::of(&browser_on(SettingsCategory::About));
+    window.click(corner);
+    assert!(window.sent().is_empty(), "关闭在右边时左上角是窗口的名字");
+    let mut config = crate::config::default_user_config();
+    config
+        .window_controls
+        .place(WindowControlKind::Close, WindowControlSide::Left, None);
+    let (browser, _) = FileBrowser::new(config);
+    let mut window = Opened::of(&browser);
+    window.click(corner);
+    let sent = window.sent();
+    assert!(
+        matches!(sent.as_slice(), [Message::SettingsWindowClosed]),
+        "{sent:?}"
+    );
 }
 
 #[test]

@@ -14,7 +14,7 @@ use tondo_ui::{
 use super::page::{field_line, FIELD_GAP};
 use super::snapshot::Page;
 use super::{Link, SettingsSnapshot};
-use crate::model::{Message, SearchPathEntryKind, SettingsCategory};
+use crate::model::{Message, SearchPathEntryKind, SettingsCategory, WindowControlSide};
 
 /// 没记过大小时开多大、最小多大（放大前的逻辑像素，跟着界面字号放大）：按内容定，分类栏整列放得下、
 /// 不用滚。不按屏幕的几成算：高分辨率的屏幕靠缩放和界面字号放大，用户拖过的大小记下来。
@@ -24,6 +24,8 @@ const MIN_SIZE: (u32, u32) = (640, 440);
 const RAIL_WIDTH: f32 = 232.0;
 const RAIL_INSET: f32 = 10.0;
 const HEADER_HEIGHT: f32 = 56.0;
+/// 关闭按钮离窗口边多远（左右一样）。
+const CLOSE_INSET: f32 = 12.0;
 /// 内容离纸边多远：和页里的组对齐。
 pub(super) const SHEET_INSET: f32 = 36.0;
 
@@ -273,14 +275,24 @@ impl SettingsApp {
                 app.send(Message::SettingsCategorySelected(category));
             })
             .width(tondo_ui::fill());
-        // 分类栏就是模糊的窗口底，顶上是窗口的名字；项离窗口边留一点，选中的那块不贴边。
-        let title = drag_window(
-            container(text(tr!("Settings")).size(TextSize::Heading))
+        // 分类栏就是模糊的窗口底，顶上是窗口的名字；项离窗口边留一点，选中的那块不贴边。关闭放在左边时
+        // 在这里（窗口的左上角），名字跟在它后面。
+        let name = text(tr!("Settings")).size(TextSize::Heading);
+        let title = match self.snapshot.close_side {
+            WindowControlSide::Left => row![window_button(WindowButton::Close), name]
+                .gap(4.0)
                 .padding(Edges {
-                    left: RAIL_INSET + 16.0,
+                    left: CLOSE_INSET,
                     ..Edges::ZERO
-                })
-                .align_y(Align::Center)
+                }),
+            WindowControlSide::Right => row![name].padding(Edges {
+                left: RAIL_INSET + 16.0,
+                ..Edges::ZERO
+            }),
+        };
+        let title = drag_window(
+            title
+                .align(Align::Center)
                 .width(tondo_ui::fill())
                 .height(HEADER_HEIGHT),
         );
@@ -299,7 +311,8 @@ impl SettingsApp {
         .into()
     }
 
-    /// 内容那张纸：顶上一条是分类名（二级页是返回和它的名字）、关闭按钮，拖它挪窗口；下面是这一页。
+    /// 内容那张纸：顶上一条是分类名（二级页是返回和它的名字）、关闭按钮（「窗口控制」里放右边时），拖它
+    /// 挪窗口；下面是这一页。
     fn sheet(&self, body: Element<Self>) -> Element<Self> {
         let title = |words: String| text(words).size(TextSize::Headline);
         let heading: Element<Self> = match &self.snapshot.subpage {
@@ -315,25 +328,27 @@ impl SettingsApp {
             .into(),
             None => title(self.snapshot.category.label()).into(),
         };
-        // 二级页的返回按钮放在页边留白里，名字差不多还和页里的字对齐。
+        // 二级页的返回按钮放在页边留白里，名字差不多还和页里的字对齐。关闭放在左边时在分类栏顶上。
         let left = match self.snapshot.subpage {
             Some(_) => 4.0,
             None => SHEET_INSET,
         };
+        let (close, right) = match self.snapshot.close_side {
+            WindowControlSide::Right => (Some(window_button(WindowButton::Close)), CLOSE_INSET),
+            WindowControlSide::Left => (None, SHEET_INSET),
+        };
+        let mut bar = vec![heading, space(tondo_ui::fill(), 0).into()];
+        bar.extend(close.map(Element::from));
         let header = drag_window(
-            row![
-                heading,
-                space(tondo_ui::fill(), 0),
-                window_button(WindowButton::Close)
-            ]
-            .align(Align::Center)
-            .padding(Edges {
-                left,
-                right: 12.0,
-                ..Edges::ZERO
-            })
-            .width(tondo_ui::fill())
-            .height(HEADER_HEIGHT),
+            tondo_ui::row(bar)
+                .align(Align::Center)
+                .padding(Edges {
+                    left,
+                    right,
+                    ..Edges::ZERO
+                })
+                .width(tondo_ui::fill())
+                .height(HEADER_HEIGHT),
         );
         container(tondo_ui::column![header, body])
             .background(Tone::Card)

@@ -1,23 +1,30 @@
 //! 「外观」：深浅、配色、文件图标、字体、窗口按钮、工具栏、侧栏、指针。
 
 use bennu_theme::file_icons::FileIconStyle;
-use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
 use tondo_ui::{
-    button, column, icon_button, item, row, switch, text, wrap, Align, Corner, Element, TextSize,
-    Tone,
+    button, column, container, icon, item, reorder_bar, row, switch, text, wrap, Align, BarEnd,
+    BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::app::SettingsApp;
 use super::page::{group, inset, page, setting, Choices, Note};
+use super::snapshot::Page;
 use crate::app::font_settings::{FontRole, InstalledFontList};
 use crate::app::FileBrowser;
-use crate::model::{Message, WindowControlKind, WindowControlMoveDirection, WindowControlSide};
+use crate::model::{Message, WindowControlKind, WindowControlSide, WindowControlsConfig};
 
 /// 配色缩略图多大（逻辑像素）：一个迷你窗口。
 const THUMBNAIL: (f32, f32) = (96.0, 64.0);
+/// 标题栏预览上的窗口按钮和主窗口的一样（逻辑像素）：24 的圆、12 的图标。挨着的两个隔 12，比主窗口宽 4：悬停时
+/// 那一圈外沿离圆 7，隔 8 就贴着旁边的圆了。预览条和主窗口顶栏一样高，两头的圆离边一样远。
+const CONTROL: f32 = 24.0;
+const CONTROL_ICON: f32 = 12.0;
+const CONTROL_GAP: f32 = 12.0;
+const TITLE_BAR_HEIGHT: f32 = 48.0;
+const TITLE_BAR_INSET: f32 = 8.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearancePage {
@@ -27,7 +34,7 @@ pub(crate) struct AppearancePage {
     interface_font: Choices<String>,
     monospace_font: Choices<String>,
     text_size: Choices<u16>,
-    controls: Vec<ControlRow>,
+    title_bar: TitleBar,
     sidebar: Choices<SidebarStyle>,
     hand_pointer: bool,
 }
@@ -43,14 +50,114 @@ pub(crate) struct SchemeCard {
     note: Option<String>,
 }
 
-/// 一个窗口按钮：放哪边、显不显示（关闭一直显示）、在同一边里能不能往前后挪。
+/// 标题栏预览：两边看得见的窗口按钮（都从左往右），最小化、最大化开没开，是不是改过。
 #[derive(Clone, Debug, PartialEq)]
-struct ControlRow {
-    kind: WindowControlKind,
-    side: Choices<WindowControlSide>,
-    visible: Option<bool>,
-    earlier: bool,
-    later: bool,
+struct TitleBar {
+    left: Vec<WindowControlKind>,
+    right: Vec<WindowControlKind>,
+    minimize: bool,
+    maximize: bool,
+    customized: bool,
+}
+
+impl TitleBar {
+    fn of(config: &WindowControlsConfig) -> Self {
+        let shown = |side| {
+            config
+                .placements_on(side)
+                .filter(|placement| placement.visibility().is_visible())
+                .map(|placement| placement.kind())
+                .collect()
+        };
+        let visible = |kind| config.placement(kind).visibility().is_visible();
+        Self {
+            left: shown(WindowControlSide::Left),
+            right: shown(WindowControlSide::Right),
+            minimize: visible(WindowControlKind::Minimize),
+            maximize: visible(WindowControlKind::MaximizeRestore),
+            customized: *config != WindowControlsConfig::default(),
+        }
+    }
+
+    fn side(&mut self, end: BarEnd) -> (&mut Vec<WindowControlKind>, WindowControlSide) {
+        match end {
+            BarEnd::Start => (&mut self.left, WindowControlSide::Left),
+            BarEnd::End => (&mut self.right, WindowControlSide::Right),
+        }
+    }
+
+    /// 预览上拖完：自己这份先挪好（松手的那一帧就是新顺序），返回告诉主窗口放到哪的消息。排在落点后面那个
+    /// 看得见的按钮前面；藏着的不在预览里，留在原处。
+    fn moved(&mut self, from: BarSlot, to: BarSlot) -> Message {
+        let kind = self.side(from.end).0.remove(from.index);
+        let (shown, side) = self.side(to.end);
+        let before = shown.get(to.index).copied();
+        shown.insert(to.index, kind);
+        Message::WindowControlPlaced { kind, side, before }
+    }
+
+    /// 一条标题栏预览（拖着换顺序、换边）和它下面的说明、恢复默认，再是最小化、最大化两个开关。
+    fn view(&self) -> Vec<Element<SettingsApp>> {
+        let bar = reorder_bar(
+            self.left.iter().map(|kind| window_control(*kind)).collect(),
+            self.right
+                .iter()
+                .map(|kind| window_control(*kind))
+                .collect(),
+        )
+        .gap(CONTROL_GAP)
+        .corner(Corner::Round)
+        .on_move(|app: &mut SettingsApp, from, to| {
+            let mut placed = None;
+            app.adjust(|page| {
+                if let Page::Appearance(page) = page {
+                    placed = Some(page.title_bar.moved(from, to));
+                }
+            });
+            if let Some(message) = placed {
+                app.send(message);
+            }
+        });
+        let preview = container(bar)
+            .padding(Edges::symmetric(
+                (TITLE_BAR_HEIGHT - CONTROL) / 2.0,
+                TITLE_BAR_INSET,
+            ))
+            .background(Tone::Window)
+            .corner(Corner::Window)
+            .width(tondo_ui::fill());
+        let mut reset = button(tr!("Restore defaults"));
+        if self.customized {
+            reset = reset.on_press(|app: &mut SettingsApp| app.send(Message::WindowControlsReset));
+        }
+        let explained = row![
+            Note::Hint(tr!(
+                "Drag a button to reorder it, or past the middle to move it to the other side"
+            ))
+            .view(),
+            reset
+        ]
+        .gap(16.0)
+        .align(Align::Center);
+        let shown = |kind: WindowControlKind, visible: bool| {
+            setting(
+                kind.label(),
+                None,
+                switch(String::new(), visible).on_toggle(move |app: &mut SettingsApp, _| {
+                    app.send(Message::WindowControlVisibilityToggled(kind));
+                }),
+            )
+        };
+        vec![
+            inset(column![preview, explained].gap(12.0).padding(Edges {
+                top: 12.0,
+                bottom: 12.0,
+                ..Edges::ZERO
+            })),
+            shown(WindowControlKind::Minimize, self.minimize),
+            shown(WindowControlKind::MaximizeRestore, self.maximize),
+        ]
+    }
 }
 
 impl AppearancePage {
@@ -67,31 +174,6 @@ impl AppearancePage {
                     .then(|| tr!("Not generated yet")),
             })
             .collect();
-        let mut controls = Vec::new();
-        for side in WindowControlSide::ALL {
-            let placements: Vec<_> = config.window_controls.placements_on(side).collect();
-            let last = placements.len().saturating_sub(1);
-            controls.extend(
-                placements
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, placement)| {
-                        let kind = placement.kind();
-                        ControlRow {
-                            kind,
-                            side: Choices::new(
-                                WindowControlSide::ALL,
-                                |side| side.label(),
-                                &placement.side(),
-                            ),
-                            visible: (kind != WindowControlKind::Close)
-                                .then(|| placement.visibility().is_visible()),
-                            earlier: index > 0,
-                            later: index < last,
-                        }
-                    }),
-            );
-        }
         Self {
             mode: Choices::new(ThemeMode::ALL, |mode| mode.label(), &config.theme_mode),
             schemes,
@@ -110,7 +192,7 @@ impl AppearancePage {
                 },
                 &config.interface_text_size,
             ),
-            controls,
+            title_bar: TitleBar::of(&config.window_controls),
             sidebar: Choices::new(
                 SidebarStyle::ALL,
                 |style| style.label(),
@@ -133,17 +215,6 @@ impl AppearancePage {
         )
         .gap(10.0)
         .line_gap(12.0);
-        let mut controls: Vec<Element<SettingsApp>> = self
-            .controls
-            .iter()
-            .map(|control| control_row(app, control))
-            .collect();
-        controls.push(setting(
-            String::new(),
-            None,
-            button(tr!("Restore defaults"))
-                .on_press(|app: &mut SettingsApp| app.send(Message::WindowControlsReset)),
-        ));
         let hand_pointer = self.hand_pointer;
         page(vec![
             group(
@@ -192,7 +263,7 @@ impl AppearancePage {
                     ),
                 ],
             ),
-            group(Some(tr!("Window controls")), controls),
+            group(Some(tr!("Window controls")), self.title_bar.view()),
             group(
                 None,
                 vec![
@@ -267,49 +338,21 @@ fn scheme_card(app: &SettingsApp, scheme: &SchemeCard) -> Element<SettingsApp> {
         .into()
 }
 
-/// 一个窗口按钮一行：名字，右边前后挪的两个箭头、显示开关、放哪边。同一边的头尾那个箭头点不了。
-fn control_row(app: &SettingsApp, control: &ControlRow) -> Element<SettingsApp> {
-    let kind = control.kind;
-    let arrow = |symbol: IconSymbol, direction: WindowControlMoveDirection, enabled: bool| {
-        let button = icon_button(app.symbol(symbol));
-        let button = match enabled {
-            true => button.on_press(move |app: &mut SettingsApp| {
-                app.send(Message::WindowControlMoveRequested(kind, direction));
-            }),
-            false => button,
-        };
-        Element::from(button)
+/// 预览上的一个窗口按钮，样子和主窗口的一样：淡底的小圆、线条图标。按种类给 key，换了顺序跟着它滑。
+fn window_control(kind: WindowControlKind) -> Element<SettingsApp> {
+    let symbol = match kind {
+        WindowControlKind::Minimize => Icon::Minimize,
+        WindowControlKind::MaximizeRestore => Icon::Maximize,
+        WindowControlKind::Close => Icon::Close,
     };
-    let mut parts: Vec<Element<SettingsApp>> = vec![
-        arrow(
-            IconSymbol::ArrowUp,
-            WindowControlMoveDirection::Up,
-            control.earlier,
-        ),
-        arrow(
-            IconSymbol::ArrowDown,
-            WindowControlMoveDirection::Down,
-            control.later,
-        ),
-    ];
-    // 关闭按钮总在：画一个开着、点不了的开关，和上面几行对齐。
-    parts.push(
-        match control.visible {
-            Some(visible) => {
-                switch(String::new(), visible).on_toggle(move |app: &mut SettingsApp, _| {
-                    app.send(Message::WindowControlVisibilityToggled(kind));
-                })
-            }
-            None => switch(String::new(), true),
-        }
-        .into(),
-    );
-    parts.push(
-        control
-            .side
-            .segmented(move |side| Message::WindowControlSideSelected(kind, side)),
-    );
-    setting(kind.label(), None, row(parts).gap(8.0).align(Align::Center))
+    let dot = container(icon(symbol).size(CONTROL_ICON))
+        .align_x(Align::Center)
+        .align_y(Align::Center)
+        .width(CONTROL)
+        .height(CONTROL)
+        .background(Tone::AccentSoft)
+        .corner(Corner::Round);
+    Element::from(dot).key(kind.config_value())
 }
 
 /// 字体：系统默认，加上装了的（等宽只列等宽的）。
@@ -388,11 +431,77 @@ mod tests {
         }
     }
 
+    /// 拖完发给主窗口的「放到哪」。
+    fn placed(
+        message: Message,
+    ) -> (
+        WindowControlKind,
+        WindowControlSide,
+        Option<WindowControlKind>,
+    ) {
+        match message {
+            Message::WindowControlPlaced { kind, side, before } => (kind, side, before),
+            other => panic!("拖完只发放到哪，发了 {other:?}"),
+        }
+    }
+
     #[test]
-    fn default_rows_use_two_toggles_and_an_always_visible_close_control() {
-        let (browser, _) = FileBrowser::new(config::default_user_config());
-        let page = AppearancePage::of(&browser);
-        let visible: Vec<Option<bool>> = page.controls.iter().map(|row| row.visible).collect();
-        assert_eq!(visible, [Some(true), Some(true), None]);
+    fn dragging_a_button_tells_the_main_window_where_it_lands_among_the_shown_ones() {
+        let mut config = WindowControlsConfig::default();
+        config.set_visibility(
+            WindowControlKind::Minimize,
+            crate::model::WindowControlVisibility::Hidden,
+        );
+        let mut bar = TitleBar::of(&config);
+        assert_eq!(
+            bar.right,
+            [WindowControlKind::MaximizeRestore, WindowControlKind::Close],
+            "藏着的最小化不在预览里"
+        );
+        // 关闭拖到最大化前面：排在落点后面那个看得见的（最大化）前面。
+        let slot = |end, index| BarSlot { end, index };
+        assert_eq!(
+            placed(bar.moved(slot(BarEnd::End, 1), slot(BarEnd::End, 0))),
+            (
+                WindowControlKind::Close,
+                WindowControlSide::Right,
+                Some(WindowControlKind::MaximizeRestore)
+            )
+        );
+        // 再拖过中间到左边：左边空着，排最后。
+        assert_eq!(
+            placed(bar.moved(slot(BarEnd::End, 0), slot(BarEnd::Start, 0))),
+            (WindowControlKind::Close, WindowControlSide::Left, None)
+        );
+        assert_eq!(bar.left, [WindowControlKind::Close]);
+        assert_eq!(bar.right, [WindowControlKind::MaximizeRestore]);
+    }
+
+    #[test]
+    fn what_the_preview_sends_lands_the_config_where_the_preview_shows_it() {
+        let mut config = WindowControlsConfig::default();
+        let mut bar = TitleBar::of(&config);
+        let slot = |end, index| BarSlot { end, index };
+        for (from, to) in [
+            (slot(BarEnd::End, 2), slot(BarEnd::Start, 0)),
+            (slot(BarEnd::End, 1), slot(BarEnd::Start, 0)),
+            (slot(BarEnd::End, 0), slot(BarEnd::Start, 1)),
+        ] {
+            let (kind, side, before) = placed(bar.moved(from, to));
+            assert!(config.place(kind, side, before));
+            let shown = TitleBar::of(&config);
+            assert_eq!(
+                (shown.left, shown.right),
+                (bar.left.clone(), bar.right.clone())
+            );
+        }
+        assert_eq!(
+            bar.left,
+            [
+                WindowControlKind::MaximizeRestore,
+                WindowControlKind::Minimize,
+                WindowControlKind::Close,
+            ]
+        );
     }
 }

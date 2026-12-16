@@ -75,14 +75,6 @@ impl SidebarStyle {
     }
 }
 
-/// One-slot reorder inside a side's row sequence, driven by the row's
-/// up/down arrow buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowControlMoveDirection {
-    Up,
-    Down,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowControlSide {
     Left,
@@ -91,13 +83,6 @@ pub enum WindowControlSide {
 
 impl WindowControlSide {
     pub const ALL: [Self; 2] = [Self::Left, Self::Right];
-
-    pub fn label(self) -> String {
-        match self {
-            Self::Left => tr!("Left"),
-            Self::Right => tr!("Right"),
-        }
-    }
 
     pub fn config_value(self) -> &'static str {
         match self {
@@ -251,49 +236,40 @@ impl WindowControlsConfig {
         true
     }
 
-    pub fn move_to_side(&mut self, kind: WindowControlKind, side: WindowControlSide) -> bool {
-        let index = self
-            .placements
-            .iter()
-            .position(|placement| placement.kind == kind)
-            .expect("normalized window controls contain every kind");
-        if self.placements[index].side == side {
-            return false;
-        }
-        let mut placement = self.placements.remove(index);
-        placement.side = side;
-        self.placements.push(placement);
-        true
-    }
-
-    // Both sides share one placements Vec, so a side-local neighbour is the
-    // nearest same-side entry scanned in the move direction, not the
-    // Vec-adjacent slot. Swapping the two entries leaves every other slot
-    // untouched, so "swapped" is exactly "order changed" and drives
-    // persistence.
-    pub fn move_within_side(
+    /// 把 `kind` 放到 `side`，排在这一边的 `before` 前面；`None` 排在这一边最后。两边各自的顺序真变了才返回
+    /// true（只有这时才要存）。
+    pub fn place(
         &mut self,
         kind: WindowControlKind,
-        direction: WindowControlMoveDirection,
+        side: WindowControlSide,
+        before: Option<WindowControlKind>,
     ) -> bool {
+        let arranged = |config: &Self| {
+            WindowControlSide::ALL.map(|side| {
+                config
+                    .placements_on(side)
+                    .map(WindowControlPlacement::kind)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let previous = arranged(self);
         let index = self
             .placements
             .iter()
             .position(|placement| placement.kind == kind)
             .expect("normalized window controls contain every kind");
-        let side = self.placements[index].side;
-        let neighbour = match direction {
-            WindowControlMoveDirection::Up => (0..index)
-                .rev()
-                .find(|candidate| self.placements[*candidate].side == side),
-            WindowControlMoveDirection::Down => (index + 1..self.placements.len())
-                .find(|candidate| self.placements[*candidate].side == side),
-        };
-        let Some(neighbour) = neighbour else {
-            return false;
-        };
-        self.placements.swap(index, neighbour);
-        true
+        let mut placement = self.placements.remove(index);
+        placement.side = side;
+        // 两边共用一个数组，一边里的先后就是数组里的先后：排在 `before` 前面就插在它前面，排最后就放数组末尾。
+        let at = before
+            .and_then(|before| {
+                self.placements
+                    .iter()
+                    .position(|each| each.kind == before && each.side == side)
+            })
+            .unwrap_or(self.placements.len());
+        self.placements.insert(at, placement);
+        arranged(self) != previous
     }
 
     pub fn reset(&mut self) -> bool {
@@ -398,11 +374,15 @@ mod tests {
     }
 
     #[test]
-    fn moving_to_side_appends_to_target_side() {
+    fn placing_on_the_other_side_without_a_neighbour_puts_it_last_there() {
         let mut config = WindowControlsConfig::default();
 
-        assert!(config.move_to_side(WindowControlKind::MaximizeRestore, WindowControlSide::Left));
-        assert!(config.move_to_side(WindowControlKind::Minimize, WindowControlSide::Left));
+        assert!(config.place(
+            WindowControlKind::MaximizeRestore,
+            WindowControlSide::Left,
+            None
+        ));
+        assert!(config.place(WindowControlKind::Minimize, WindowControlSide::Left, None));
 
         assert_eq!(
             kinds_on(&config, WindowControlSide::Left),
@@ -418,63 +398,43 @@ mod tests {
     }
 
     #[test]
-    fn move_down_swaps_with_next_same_side_control() {
+    fn placing_before_a_control_puts_it_right_in_front_of_it() {
         let mut config = WindowControlsConfig::default();
 
-        assert!(config.move_within_side(
-            WindowControlKind::Minimize,
-            WindowControlMoveDirection::Down
+        assert!(config.place(
+            WindowControlKind::Close,
+            WindowControlSide::Right,
+            Some(WindowControlKind::Minimize)
         ));
-
         assert_eq!(
             kinds_on(&config, WindowControlSide::Right),
             vec![
-                WindowControlKind::MaximizeRestore,
-                WindowControlKind::Minimize,
                 WindowControlKind::Close,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_up_swaps_with_previous_same_side_control() {
-        let mut config = WindowControlsConfig::default();
-
-        assert!(config.move_within_side(WindowControlKind::Close, WindowControlMoveDirection::Up));
-
-        assert_eq!(
-            kinds_on(&config, WindowControlSide::Right),
-            vec![
                 WindowControlKind::Minimize,
-                WindowControlKind::Close,
                 WindowControlKind::MaximizeRestore,
             ]
         );
-    }
 
-    #[test]
-    fn move_past_side_boundary_reports_false() {
-        let mut config = WindowControlsConfig::default();
-
-        // The side's first row has no up neighbour and the last row no down
-        // neighbour: the arrows are not rendered, so the model must refuse
-        // too, otherwise a hidden click path could still mutate state.
-        assert!(
-            !config.move_within_side(WindowControlKind::Minimize, WindowControlMoveDirection::Up)
-        );
-        assert!(
-            !config.move_within_side(WindowControlKind::Close, WindowControlMoveDirection::Down)
+        // 换到另一边、插在那边一个的前面。
+        assert!(config.place(WindowControlKind::Close, WindowControlSide::Left, None));
+        assert!(config.place(
+            WindowControlKind::MaximizeRestore,
+            WindowControlSide::Left,
+            Some(WindowControlKind::Close)
+        ));
+        assert_eq!(
+            kinds_on(&config, WindowControlSide::Left),
+            vec![WindowControlKind::MaximizeRestore, WindowControlKind::Close]
         );
         assert_eq!(
             kinds_on(&config, WindowControlSide::Right),
-            WindowControlKind::ALL
+            vec![WindowControlKind::Minimize]
         );
     }
 
     #[test]
-    fn move_within_side_skips_foreign_side_entries() {
-        // Pin the exact interleaved Vec [Close(L), Min(R), Max(R)]; plain
-        // move_to_side appends to the Vec tail and cannot reach this order.
+    fn placing_where_it_already_is_reports_false() {
+        // 两边交错着存的 [Close(L), Min(R), Max(R)]：Close 放到左边最后，数组里挪到了末尾，两边的先后都没变。
         let mut config = WindowControlsConfig::from_partial_placements(vec![
             WindowControlPlacement::new(
                 WindowControlKind::Close,
@@ -493,65 +453,38 @@ mod tests {
             ),
         ]);
 
-        // Ahead of Minimize the Vec holds only the foreign-side Close: the
-        // nearest same-side scan must skip it and refuse, never swap across
-        // sides.
-        assert!(
-            !config.move_within_side(WindowControlKind::Minimize, WindowControlMoveDirection::Up)
-        );
-
-        assert!(config.move_within_side(
+        assert!(!config.place(WindowControlKind::Close, WindowControlSide::Left, None));
+        assert!(!config.place(
             WindowControlKind::Minimize,
-            WindowControlMoveDirection::Down
+            WindowControlSide::Right,
+            Some(WindowControlKind::MaximizeRestore)
         ));
-
-        // The swap happens between the two right-side entries; the left-side
-        // Close keeps its Vec slot and order.
         assert_eq!(
-            config
-                .placements()
-                .iter()
-                .copied()
-                .map(WindowControlPlacement::kind)
-                .collect::<Vec<_>>(),
+            kinds_on(&config, WindowControlSide::Right),
             vec![
-                WindowControlKind::Close,
-                WindowControlKind::MaximizeRestore,
                 WindowControlKind::Minimize,
+                WindowControlKind::MaximizeRestore,
             ]
-        );
-        assert_eq!(
-            kinds_on(&config, WindowControlSide::Left),
-            vec![WindowControlKind::Close]
         );
     }
 
     #[test]
-    fn move_within_side_leaves_other_side_untouched() {
+    fn a_hidden_control_keeps_its_place_while_others_move_around_it() {
         let mut config = WindowControlsConfig::default();
-        assert!(config.move_to_side(WindowControlKind::Close, WindowControlSide::Left));
-        // The shared Vec is now [Min(R), Max(R), Close(L)]: MaximizeRestore's
-        // only Vec entry behind it is the left-side Close, so the down move
-        // must be refused instead of crossing sides.
-        assert!(!config.move_within_side(
-            WindowControlKind::MaximizeRestore,
-            WindowControlMoveDirection::Down
-        ));
+        assert!(config.set_visibility(WindowControlKind::Minimize, WindowControlVisibility::Hidden));
 
-        assert!(config.move_within_side(
-            WindowControlKind::MaximizeRestore,
-            WindowControlMoveDirection::Up
+        // 预览里看得见的只有最大化、关闭：关闭拖到最大化前面，藏着的最小化还在最前面。
+        assert!(config.place(
+            WindowControlKind::Close,
+            WindowControlSide::Right,
+            Some(WindowControlKind::MaximizeRestore)
         ));
-
-        assert_eq!(
-            kinds_on(&config, WindowControlSide::Left),
-            vec![WindowControlKind::Close]
-        );
         assert_eq!(
             kinds_on(&config, WindowControlSide::Right),
             vec![
-                WindowControlKind::MaximizeRestore,
                 WindowControlKind::Minimize,
+                WindowControlKind::Close,
+                WindowControlKind::MaximizeRestore,
             ]
         );
     }

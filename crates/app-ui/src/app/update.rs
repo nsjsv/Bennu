@@ -872,11 +872,8 @@ impl FileBrowser {
             Message::WindowControlVisibilityToggled(kind) => {
                 self.toggle_window_control_visibility(kind)
             }
-            Message::WindowControlSideSelected(kind, side) => {
-                self.select_window_control_side(kind, side)
-            }
-            Message::WindowControlMoveRequested(kind, direction) => {
-                self.move_window_control_within_side(kind, direction)
+            Message::WindowControlPlaced { kind, side, before } => {
+                self.place_window_control(kind, side, before)
             }
             Message::WindowControlsReset => self.reset_window_controls(),
             Message::SidebarStyleSelected(style) => self.select_sidebar_style(style),

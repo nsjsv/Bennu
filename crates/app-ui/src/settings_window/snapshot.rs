@@ -18,7 +18,7 @@ use super::search::SearchPage;
 use super::shortcuts::ShortcutsPage;
 use super::transfer::TransferPage;
 use crate::app::FileBrowser;
-use crate::model::{SettingsCategory, SettingsSubpage};
+use crate::model::{SettingsCategory, SettingsSubpage, WindowControlKind, WindowControlSide};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SettingsSnapshot {
@@ -26,6 +26,8 @@ pub(crate) struct SettingsSnapshot {
     pub(super) dark: bool,
     /// 跟着「界面字号」整体放大几倍，和主窗口一样。
     pub(super) zoom: f32,
+    /// 关闭按钮放哪边：设置窗口顶上的关闭跟着「窗口控制」放。
+    pub(super) close_side: WindowControlSide,
     pub(super) category: SettingsCategory,
     /// 开着二级页（日志、编辑一个动作）时它的名字：顶上一条换成返回和它。
     pub(super) subpage: Option<String>,
@@ -56,6 +58,7 @@ impl SettingsSnapshot {
         Self {
             dark: false,
             zoom: 1.0,
+            close_side: WindowControlSide::Right,
             category: SettingsCategory::About,
             subpage: None,
             page: Page::About(AboutPage::default()),
@@ -84,6 +87,11 @@ impl SettingsSnapshot {
         Self {
             dark: browser.is_dark(),
             zoom: browser.interface_scale(),
+            close_side: browser
+                .user_config()
+                .window_controls
+                .placement(WindowControlKind::Close)
+                .side(),
             category,
             subpage,
             page,

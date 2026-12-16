@@ -169,8 +169,8 @@ mod context_menu_layout;
 #[cfg(test)]
 mod context_menu_layout_tests;
 pub(crate) use bennu_theme::window_controls::{
-    WindowControlKind, WindowControlMoveDirection, WindowControlPlacement, WindowControlSide,
-    WindowControlVisibility, WindowControlsConfig, WindowFrameState,
+    WindowControlKind, WindowControlPlacement, WindowControlSide, WindowControlVisibility,
+    WindowControlsConfig, WindowFrameState,
 };
 pub(crate) use context_menu_items::{FileAreaMenuItem, TrashMenuItem};
 pub(crate) use context_menu_layout::{
@@ -706,8 +706,12 @@ pub(crate) enum Message {
     ThemeModeSelected(ThemeMode),
     ColorSchemePresetSelected(ColorSchemePreset),
     WindowControlVisibilityToggled(WindowControlKind),
-    WindowControlSideSelected(WindowControlKind, WindowControlSide),
-    WindowControlMoveRequested(WindowControlKind, WindowControlMoveDirection),
+    /// 设置里的标题栏预览上拖完一个按钮：放到 `side`，排在 `before` 前面（`None` 排在这一边最后）。
+    WindowControlPlaced {
+        kind: WindowControlKind,
+        side: WindowControlSide,
+        before: Option<WindowControlKind>,
+    },
     WindowControlsReset,
     SidebarStyleSelected(bennu_theme::window_controls::SidebarStyle),
     FileIconStyleSelected(bennu_theme::file_icons::FileIconStyle),

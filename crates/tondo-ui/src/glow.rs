@@ -1,8 +1,9 @@
 //! 窗口里的悬停底（2026-12-14 用户：「全程只能有两个鼠标悬浮背景。就是侧边栏有一个，鼠标悬浮到别的地方就从
 //! 这里分裂过去。鼠标离开后回去」；又说「不是点击高光。是鼠标悬浮的。鼠标放在一个多选栏或者开关就用被鼠标
 //! 悬浮高光包裹住」）。整个窗口最多两块：
-//! - 侧栏那一块（`park`）：指针在侧栏的项上时跟着滑；指针走了停在它最后经过的那一项上，一直看得见；还没进过
-//!   侧栏时停在选中的那一项上（垫在选中块底下，看不见）。
+//! - 侧栏那一块（`park`）：指针在侧栏的项上时跟着滑；指针去了侧栏外面要悬停底的控件上、或者停在空白上一会儿，
+//!   滑回选中的那一项（垫在选中块底下）。原来停在指针最后经过的那一项上，2026-12-16 用户：「鼠标悬浮的背景放在
+//!   一个地方移走后不动了。应该回到点击的那个栏」。
 //! - 跑出去的那一块（`roam`）：指针到了侧栏外面要悬停底的控件上，从侧栏那一块分出来——挨着的拉长着滑过去，
 //!   远的先伸出一截再整块滑过去，路上一直是一整块、边走边变成那个控件的大小（缩成一小滴飞的话它太淡，
 //!   用户说「高亮每次移动的时候中间都会空一下」）；指针走了停一小会儿（划过行之间的缝不算走）再滑回去合上。
@@ -36,8 +37,9 @@ const LAYER: f32 = 0.07;
 /// 颜色太像，包裹起来看起来像是按钮放大了」）。
 const WRAP: f32 = 7.0;
 const GAP: f32 = 3.0;
-/// 指针停在不要悬停底的地方这么久（秒）才回去。还在挪就一直等（[`Glow::pointer_moved`]）：从一个控件挪到远处
-/// 另一个，路上划过空白不回去又出来（2026-12-14 用户：「不然鼠标移动的时候悬浮总是飞回去又回来了」）。
+/// 指针停在不要悬停底的地方这么久（秒）才回去（跑出去的那一块合回侧栏、侧栏那一块回到选中的那一项）。还在挪
+/// 就一直等（[`Glow::pointer_moved`]）：从一个控件挪到远处另一个、从侧栏一项挪到另一项，路上划过空白不回去又
+/// 出来（2026-12-14 用户：「不然鼠标移动的时候悬浮总是飞回去又回来了」）。
 const LINGER: f64 = 0.2;
 /// 从侧栏那一块伸出来的那一截：伸出去多远、多粗（按那一块的高算）。
 const REACH: f64 = 0.8;
@@ -250,6 +252,9 @@ enum Stage {
 /// `K` 认得出是哪个控件：窗口里是节点，菜单里是第几行。
 pub(crate) struct Glow<K> {
     park: Option<Park<K>>,
+    /// 指针在侧栏上正经过的那一项：侧栏那一块停在这里。指针去了侧栏外面要悬停底的控件上、在空白上停够了，清掉，
+    /// 侧栏那一块回到选中的那一项。
+    passing: Option<K>,
     /// 跑出去的那一块：两个方向的边、圆角（单位），浓淡，走到哪一段。
     x: JellySpan,
     y: JellySpan,
@@ -286,6 +291,7 @@ impl<K: Copy + PartialEq> Glow<K> {
     pub(crate) fn new() -> Self {
         Self {
             park: None,
+            passing: None,
             x: JellySpan::new(0.0, 0.0),
             y: JellySpan::new(0.0, 0.0),
             radius: Spring::new(0.0, SHAPE),
@@ -316,7 +322,12 @@ impl<K: Copy + PartialEq> Glow<K> {
         self.unit = f64::from(UNIT * scale);
         self.window = window;
         let sidebar = hovered.filter(|(_, parking)| *parking != Parking::Elsewhere);
-        self.aim_park(sidebar.map(|(id, _)| id), chosen, place);
+        match hovered {
+            Some((id, Parking::Sidebar | Parking::Chosen)) => self.passing = Some(id),
+            Some((_, Parking::Elsewhere)) => self.passing = None,
+            None => {}
+        }
+        self.aim_park(self.passing, chosen, place);
         if self.stage == Stage::Home {
             // 合着的时候贴着侧栏那一块，出门时从它现在在的地方出。
             if let Some(park) = &self.park {
@@ -353,8 +364,13 @@ impl<K: Copy + PartialEq> Glow<K> {
                 }
             }
             // 指针回到侧栏的项上：马上回去，不等。
-            None if sidebar.is_some() && self.target.is_some() => self.go_home(),
-            None if self.target.is_some() && self.lingering.is_none() => {
+            None if sidebar.is_some() => match self.target {
+                Some(_) => self.go_home(),
+                None => self.lingering = None,
+            },
+            None if (self.target.is_some() || self.passing.is_some())
+                && self.lingering.is_none() =>
+            {
                 self.lingering = Some(LINGER);
             }
             None => {}
@@ -392,14 +408,11 @@ impl<K: Copy + PartialEq> Glow<K> {
         self.stage = Stage::Settle;
     }
 
-    /// 侧栏那一块：指针在侧栏的项上就滑过去；停的那一项挪了（侧栏滚了）跟着走；那一项没了（侧栏换了）
-    /// 回到选中的那一项；还没有时停在选中的那一项上。
-    fn aim_park(&mut self, hovered: Option<K>, chosen: Option<K>, place: Place<'_, K>) {
+    /// 侧栏那一块：停在指针正经过的那一项上，没有（或者那一项没了）停在选中的那一项上；停的那一项挪了（侧栏
+    /// 滚了）跟着走。
+    fn aim_park(&mut self, passing: Option<K>, chosen: Option<K>, place: Place<'_, K>) {
         let unit = self.unit;
-        let at = hovered
-            .or(self.park.as_ref().map(|park| park.at))
-            .filter(|id| place(*id).is_some())
-            .or(chosen);
+        let at = passing.filter(|id| place(*id).is_some()).or(chosen);
         let Some((at, (spot, clip))) = at.and_then(|id| place(id).map(|placed| (id, placed)))
         else {
             self.park = None;
@@ -566,7 +579,11 @@ impl<K: Copy + PartialEq> Glow<K> {
             let left = left - seconds;
             self.lingering = (left > 0.0).then_some(left);
             if self.lingering.is_none() {
-                self.go_home();
+                // 侧栏那一块下一次 `aim` 回到选中的那一项（同一帧里，排完版就是）。
+                self.passing = None;
+                if self.target.is_some() {
+                    self.go_home();
+                }
             }
         }
         if let Some(park) = &mut self.park {

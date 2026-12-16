@@ -1,4 +1,4 @@
-//! 窗口的悬停底（[`crate::glow`]）：侧栏那一块跟着指针在项之间滑、停在最后经过的那一项上；指针到了侧栏外面，
+//! 窗口的悬停底（[`crate::glow`]）：侧栏那一块跟着指针在项之间滑，指针走了回到选中的那一项；指针到了侧栏外面，
 //! 从它分出一块——挨着的滑过去，远的伸出一截再整块滑过去、路上一直是实心的；指针走了停一下再回去合上。自己有底色的
 //! 控件被它包着。每一帧照样核对按区域画的和整窗重画的一样（见 [`super::harness`]），悬停底走过、滚动区挪
 //! 像素时都不留残影。
@@ -138,7 +138,7 @@ fn solid_all_the_way(seen: &[Rect]) -> bool {
 }
 
 #[test]
-fn the_sidebar_block_follows_the_pointer_and_stays_on_the_last_item() {
+fn the_sidebar_block_follows_the_pointer_and_goes_back_to_the_chosen_item() {
     let mut harness = desk(true);
     assert_eq!(
         park(&harness),
@@ -159,17 +159,70 @@ fn the_sidebar_block_follows_the_pointer_and_stays_on_the_last_item() {
         "滑过去：{seen:?}"
     );
     assert_eq!(park(&harness), Some(side_item(3)));
-    // 指针走了：停在最后经过的那一项上，一直看得见。
+    // 指针走到侧栏底下的空白上：停一会儿，滑回选中的那一项（2026-12-16 用户：「应该回到点击的那个栏」）。
+    harness.point_at(None, 100.0, 400.0);
+    let back = frames_until_still(&mut harness);
+    assert!(
+        back.iter()
+            .filter_map(|[park, _]| *park)
+            .any(|rect| rect.y > side_item(0).y && rect.y < side_item(3).y),
+        "滑回去：{back:?}"
+    );
+    assert_eq!(park(&harness), Some(side_item(0)));
+    assert_eq!(roam(&harness), None);
+    // 点了另一项：那一项是选中的，指针走了回到它那里。
+    harness.click(100.0, center(side_item(4)).1);
     harness.point_at(None, 100.0, 400.0);
     frames_until_still(&mut harness);
-    assert_eq!(park(&harness), Some(side_item(3)));
-    assert_eq!(roam(&harness), None);
+    assert_eq!(park(&harness), Some(side_item(4)));
+}
+
+/// 指针从侧栏一项挪到另一项，路上划过两项之间的缝：不先回选中的那一项再出来。
+#[test]
+fn crossing_the_gap_between_sidebar_items_does_not_send_it_home() {
+    let mut harness = desk(true);
+    harness.point_at(None, 100.0, center(side_item(3)).1);
+    frames_until_still(&mut harness);
+    harness.point_at(None, 100.0, f64::from(side_item(3).bottom()) + 1.0);
+    harness.frames(5);
+    harness.point_at(None, 100.0, center(side_item(4)).1);
+    let seen = frames_until_still(&mut harness);
+    assert!(
+        seen.iter()
+            .filter_map(|[park, _]| *park)
+            .all(|rect| rect.y >= side_item(3).y),
+        "没往选中的那一项去：{seen:?}"
+    );
+    assert_eq!(park(&harness), Some(side_item(4)));
+}
+
+/// 从没选中的一项出门到右边：跑出去的那一块从指针离开的那一项分出来，侧栏那一块回到选中的那一项；指针走了，
+/// 跑出去的那一块也回到选中的那一项合上。
+#[test]
+fn leaving_from_another_item_splits_off_there_and_both_end_on_the_chosen_one() {
+    let mut harness = desk(true);
+    harness.point_at(None, 100.0, center(side_item(3)).1);
+    frames_until_still(&mut harness);
+    let pointer = (420.0, 330.0);
+    let target = row_spot(&harness, pointer);
+    harness.point_at(None, pointer.0, pointer.1);
+    let out = frames_until_still(&mut harness);
+    let first = out
+        .first()
+        .and_then(|[_, roam]| *roam)
+        .expect("一出门就看得见");
+    assert!(first.intersects(side_item(3)), "从第 3 项分出来：{out:?}");
+    assert_eq!(out.last(), Some(&[Some(side_item(0)), Some(target)]));
+    harness.point_at(None, 420.0, 1000.0);
+    let back = frames_until_still(&mut harness);
+    assert_eq!(back.last(), Some(&[Some(side_item(0)), None]));
 }
 
 #[test]
 fn a_far_row_splits_off_the_sidebar_block_and_it_slides_back() {
     let mut harness = desk(true);
-    harness.point_at(None, 100.0, center(side_item(2)).1);
+    // 指针在选中的那一项上：侧栏那一块出门以后不动。
+    harness.click(100.0, center(side_item(2)).1);
     frames_until_still(&mut harness);
     let home = side_item(2);
     let pointer = (420.0, 330.0);

@@ -113,6 +113,10 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         Overflow::Scroll
     }
 
+    fn scroll_area(&self, bounds: Rect) -> Rect {
+        self.scroller.beside_gutter(bounds, bounds)
+    }
+
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         // 里面拿着焦点的控件没用掉的翻页键、Home、End：翻一屏、到头。
         if let Event::Key(input) = event {

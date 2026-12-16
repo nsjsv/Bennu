@@ -653,12 +653,17 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn scroll_area(&self, bounds: Rect) -> Rect {
-        Rect::from_edges(
+        let area = Rect::from_edges(
             bounds.x,
             bounds.y + self.pinned,
             bounds.right(),
             bounds.bottom(),
-        )
+        );
+        let area = self.scroller.beside_gutter(area, bounds);
+        match &self.rows {
+            Rows::Table(table) => table.across.beside_gutter(area, bounds),
+            Rows::Items(_) => area,
+        }
     }
 
     fn wants_focus(&self) -> bool {

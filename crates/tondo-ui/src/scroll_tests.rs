@@ -322,3 +322,135 @@ fn rows_repainted_under_an_overlay_keep_the_overlay_on_top() {
     });
     harness.settle();
 }
+
+/// 滚动条那一条上的滑块（右边 14 宽的那一条里）。
+fn thumb(harness: &Harness<Feed>) -> tondo::Rect {
+    harness
+        .runtime
+        .bounds_of::<crate::widgets::scroller::Thumb>(MAIN_WINDOW)[0]
+}
+
+fn feed() -> Harness<Feed> {
+    let mut harness = Harness::new(Feed { likes: 0 }, WIDTH, HEIGHT);
+    harness.settle();
+    harness
+}
+
+/// 指针在滚动条那一条上：右边 14 宽的那一条正中。
+const ON_RAIL: (f64, f64) = (WIDTH as f64 - 7.0, 150.0);
+
+#[test]
+fn the_scrollbar_brings_the_hover_glow_as_a_trough_and_its_thumb_swells() {
+    let mut harness = feed();
+    let thin = thumb(&harness).width;
+    assert_eq!(thin, 6);
+    harness.send(tondo::InputEvent::PointerMoved {
+        x: ON_RAIL.0,
+        y: ON_RAIL.1,
+    });
+    let mut widths = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        widths.push(thumb(&harness).width);
+    }
+    assert_eq!(thumb(&harness).width, 10, "变粗好拖：{widths:?}");
+    assert!(
+        widths.iter().any(|width| *width > thin && *width < 10),
+        "一路变粗，不是一下跳过去：{widths:?}"
+    );
+    // 窗口那一块悬停底飞过来，铺成滚动条那一条里的一条滑槽：横着各让一像素，两头各缩两像素。
+    let trough = harness.runtime.glow_rects(MAIN_WINDOW)[1].expect("悬停底到了滚动条上");
+    assert_eq!(
+        trough,
+        tondo::Rect::new(WIDTH as i32 - 13, 2, 12, HEIGHT as i32 - 4)
+    );
+    // 指针走了：滑块变回细的。
+    harness.send(tondo::InputEvent::PointerMoved { x: 100.0, y: 150.0 });
+    harness.settle();
+    assert_eq!(thumb(&harness).width, thin);
+}
+
+#[test]
+fn a_list_scrolled_under_its_hovered_scrollbar_moves_pixels_but_not_the_trough() {
+    let mut harness = Harness::new(Files { selected: 0 }, WIDTH, HEIGHT);
+    harness.settle();
+    harness.send(tondo::InputEvent::PointerMoved {
+        x: ON_RAIL.0,
+        y: ON_RAIL.1,
+    });
+    harness.settle();
+    let trough = harness.runtime.glow_rects(MAIN_WINDOW)[1].expect("悬停底到了滚动条上");
+    // 列表挪像素：滚动条那一条不在挪的那块里，滑槽（悬停底）照原样，每一帧照样过两条不变量。
+    let mut blitted = 0;
+    harness.wheel(ON_RAIL.0, ON_RAIL.1, 2.0);
+    while harness.wants_frame() {
+        let damage = harness.frame();
+        blitted += usize::from(damage.bounds().height > harness.repainted().bounds().height);
+    }
+    assert!(blitted > 3, "滚的时候挪了像素：{blitted} 帧");
+    assert_eq!(harness.runtime.glow_rects(MAIN_WINDOW)[1], Some(trough));
+}
+
+#[test]
+fn scrolling_with_the_pointer_on_the_scrollbar_keeps_the_trough_still() {
+    let mut harness = feed();
+    harness.send(tondo::InputEvent::PointerMoved {
+        x: ON_RAIL.0,
+        y: ON_RAIL.1,
+    });
+    harness.settle();
+    let trough = harness.runtime.glow_rects(MAIN_WINDOW)[1];
+    let top = thumb(&harness).y;
+    // 滚的每一帧照样过两条不变量：内容挪了像素，滚动条那一条（滑槽）没跟着挪花。
+    harness.wheel(ON_RAIL.0, ON_RAIL.1, 3.0);
+    harness.settle();
+    assert!(thumb(&harness).y > top, "滑块跟着往下走了");
+    assert_eq!(
+        harness.runtime.glow_rects(MAIN_WINDOW)[1],
+        trough,
+        "滑槽不动"
+    );
+}
+
+#[test]
+fn holding_the_thumb_darkens_it_until_it_is_let_go() {
+    let mut harness = feed();
+    harness.send(tondo::InputEvent::PointerMoved {
+        x: ON_RAIL.0,
+        y: 20.0,
+    });
+    harness.settle();
+    let middle = |harness: &Harness<Feed>| {
+        let thumb = thumb(harness);
+        harness.pixel(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2)
+    };
+    let hovered = middle(&harness);
+    harness.send(tondo::InputEvent::PointerPressed {
+        x: ON_RAIL.0,
+        y: 20.0,
+        button: tondo::PointerButton::Primary,
+    });
+    harness.settle();
+    let held = middle(&harness);
+    // 往字的颜色靠：浅色主题里更深，深色主题里更亮，都是和底更分得开。
+    let text = harness.runtime.common.shared.theme.palette.text;
+    let ink = [text.r, text.g, text.b].map(|value| (value * 255.0).round());
+    let distance = |pixel: [u8; 4]| -> f32 {
+        pixel[..3]
+            .iter()
+            .zip(ink)
+            .map(|(channel, ink)| (f32::from(*channel) - ink).abs())
+            .sum()
+    };
+    assert!(
+        distance(held) < distance(hovered) - 30.0,
+        "按住时再往字的颜色靠一档：{hovered:?} → {held:?}"
+    );
+    harness.send(tondo::InputEvent::PointerReleased {
+        x: ON_RAIL.0,
+        y: 20.0,
+        button: tondo::PointerButton::Primary,
+    });
+    harness.settle();
+    assert_eq!(middle(&harness), hovered);
+}

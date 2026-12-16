@@ -7,8 +7,8 @@ use std::path::Path;
 use bennu_theme::icons::IconSymbol;
 use file_search::{IndexPhase, SearchServicePhase};
 use tondo_ui::{
-    button, column, container, icon, paragraph, progress_ring, row, text, Align, Corner, Edges,
-    Element, TextSize, Tone,
+    button, column, container, icon, paragraph, progress_ring, reveal, row, text, unfold, Align,
+    Corner, Edges, Element, TextSize, Tone,
 };
 
 use super::app::SettingsApp;
@@ -172,7 +172,7 @@ impl StatusCard {
             .into()
     }
 
-    /// 普通重启一直在；强制重启要先点一次确认，只在服务没响应、普通重启失败时露出来。
+    /// 普通重启一直在；强制重启只在服务没响应、普通重启失败时露出来，点了先问一声（确认框）。
     fn buttons(&self) -> Element<SettingsApp> {
         let mut restart = button(tr!("Restart Index Service"));
         if self.idle {
@@ -191,12 +191,6 @@ impl StatusCard {
                     false => force.into(),
                 });
             }
-            ForceRestartOffer::Confirming => buttons.push(
-                button(tr!("Click Again to Force Restart"))
-                    .danger()
-                    .on_press(press)
-                    .into(),
-            ),
         }
         row(buttons).gap(8.0).into()
     }
@@ -272,51 +266,50 @@ impl Issue {
         .on_press(move |app: &mut SettingsApp| {
             app.send(Message::SearchServiceIncidentDetailsToggled(kind));
         });
-        let mut parts: Vec<Element<SettingsApp>> = vec![
-            text(self.title.clone()).into(),
+        // 技术详情点开时竖着展开，「复制」从「收起」后面出来。
+        let detail = self.detail.as_ref().map(|detail| {
+            container(
+                paragraph(detail.clone())
+                    .size(TextSize::Caption)
+                    .width(tondo_ui::fill()),
+            )
+            .padding(Edges::all(10.0))
+            .background(Tone::High)
+            .corner(Corner::Row)
+            .width(tondo_ui::fill())
+            .into()
+        });
+        let copy = self.detail.as_ref().map(|_| {
+            button(tr!("Copy technical details"))
+                .plain()
+                .on_press(move |app: &mut SettingsApp| {
+                    app.send(Message::SearchServiceIncidentDetailsCopyRequested(kind));
+                })
+                .into()
+        });
+        column![
+            text(self.title.clone()),
             paragraph(self.recommendation.clone())
                 .size(TextSize::Caption)
                 .tone(Tone::Muted)
-                .width(tondo_ui::fill())
-                .into(),
-            text(self.metadata.clone())
-                .size(TextSize::Caption)
-                .tone(Tone::Muted)
-                .into(),
-        ];
-        let mut actions: Vec<Element<SettingsApp>> = vec![toggle.into()];
-        if let Some(detail) = &self.detail {
-            parts.push(
-                container(
-                    paragraph(detail.clone())
-                        .size(TextSize::Caption)
-                        .width(tondo_ui::fill()),
-                )
-                .padding(Edges::all(10.0))
-                .background(Tone::High)
-                .corner(Corner::Row)
-                .width(tondo_ui::fill())
-                .into(),
-            );
-            actions.push(
-                button(tr!("Copy technical details"))
-                    .plain()
-                    .on_press(move |app: &mut SettingsApp| {
-                        app.send(Message::SearchServiceIncidentDetailsCopyRequested(kind));
-                    })
-                    .into(),
-            );
-        }
-        parts.push(row(actions).gap(8.0).into());
-        column(parts)
-            .gap(4.0)
-            .padding(Edges {
-                top: 8.0,
-                bottom: 8.0,
-                ..Edges::ZERO
-            })
-            .width(tondo_ui::fill())
-            .into()
+                .width(tondo_ui::fill()),
+            column![
+                text(self.metadata.clone())
+                    .size(TextSize::Caption)
+                    .tone(Tone::Muted),
+                unfold(detail).gap(4.0),
+            ]
+            .width(tondo_ui::fill()),
+            row![toggle, reveal(copy).gap(8.0)],
+        ]
+        .gap(4.0)
+        .padding(Edges {
+            top: 8.0,
+            bottom: 8.0,
+            ..Edges::ZERO
+        })
+        .width(tondo_ui::fill())
+        .into()
     }
 }
 
@@ -390,7 +383,6 @@ fn index_status_line(service: &SearchServiceState, home: &Path) -> IndexStatusLi
 enum ForceRestartOffer {
     Hidden,
     Offered,
-    Confirming,
 }
 
 fn force_restart_offer(service: &SearchServiceState) -> ForceRestartOffer {
@@ -399,8 +391,8 @@ fn force_restart_offer(service: &SearchServiceState) -> ForceRestartOffer {
         SearchEndpointState::Rechecking { .. } | SearchEndpointState::Unavailable { .. }
     );
     match service.recovery {
-        SearchServiceRecoveryState::ConfirmingForceRestart => ForceRestartOffer::Confirming,
-        SearchServiceRecoveryState::Failed { .. }
+        SearchServiceRecoveryState::ConfirmingForceRestart
+        | SearchServiceRecoveryState::Failed { .. }
         | SearchServiceRecoveryState::Running(SearchServiceRecoveryAction::ForceRestart) => {
             ForceRestartOffer::Offered
         }
@@ -409,13 +401,12 @@ fn force_restart_offer(service: &SearchServiceState) -> ForceRestartOffer {
     }
 }
 
-/// 卡片底下的一句话：确认强制重启时说后果，重启做完说结果；平时不占地方。
+/// 卡片底下的一句话：重启做完说结果；平时不占地方。
 fn recovery_note(state: &SearchServiceRecoveryState) -> Option<Note> {
     match state {
-        SearchServiceRecoveryState::Idle | SearchServiceRecoveryState::Running(_) => None,
-        SearchServiceRecoveryState::ConfirmingForceRestart => Some(Note::Hint(tr!(
-            "Current indexing work will stop. Index data and settings will be kept."
-        ))),
+        SearchServiceRecoveryState::Idle
+        | SearchServiceRecoveryState::Running(_)
+        | SearchServiceRecoveryState::ConfirmingForceRestart => None,
         SearchServiceRecoveryState::Succeeded(SearchServiceRecoveryAction::Restart) => {
             Some(Note::Hint(tr!("Index service restarted successfully.")))
         }

@@ -7,17 +7,18 @@ use std::path::{Path, PathBuf};
 use bennu_theme::icons::IconSymbol;
 use file_core::ArchiveExtractionPlacement;
 use tondo_ui::{
-    button, checkbox, column, container, icon_button, paragraph, row, tooltip, wrap, Align, Edges,
-    Element, Tone,
+    button, checkbox, column, container, icon, icon_button, paragraph, reorder, row, tooltip, wrap,
+    Align, Edges, Element, Tone,
 };
 
 use super::actions::{editor, file_name};
 use super::app::{InputField, SettingsApp};
 use super::page::{
-    described_group, entry, group, inset, label_row, link, notice, page, setting, trailing_setting,
-    wide_setting, Choices, Note,
+    dependent, described_group, entry, group, inset, label_row, link, notice, page, setting,
+    trailing_setting, unfolding, wide_setting, Choices, Note, ROW_INSET,
 };
 use super::shortcuts::KeyRow;
+use super::snapshot::Page;
 use crate::actions::editor::{
     ActionEditor, DraftEdit, EditTarget, EditorStatus, NoticeChoice, StepDraft, StepKind,
     StepOption, TypeCategory,
@@ -51,12 +52,10 @@ pub(crate) struct EditorPage {
     bar: SaveBar,
 }
 
-/// 一步：种类，能不能上移下移，整步的错；这种步骤的值。
+/// 一步：种类，整步的错；这种步骤的值。
 #[derive(Clone, Debug, PartialEq)]
 struct StepCard {
     kind: Choices<StepKind>,
-    earlier: bool,
-    later: bool,
     mistake: Option<String>,
     value: Option<StepValue>,
 }
@@ -261,9 +260,28 @@ impl EditorPage {
             .map(|mistake| notice(Note::Error(mistake)))
             .into_iter()
             .collect();
-        for (index, step) in self.steps.iter().enumerate() {
-            rows.push(step.view(app, index));
-        }
+        // 按住一步拖着换顺序：先在自己手里挪好，松手的那一帧就是新顺序，不等主窗口交回来。
+        let steps = self
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| step.view(app, index))
+            .collect();
+        rows.push(
+            reorder(steps)
+                .gap(5.0)
+                .divided(ROW_INSET)
+                .on_move(|app: &mut SettingsApp, from, to| {
+                    app.adjust(|page| {
+                        if let Page::ActionEditor(page) = page {
+                            let moved = page.steps.remove(from);
+                            page.steps.insert(to, moved);
+                        }
+                    });
+                    app.send(edit(DraftEdit::StepMoved { from, to }));
+                })
+                .into(),
+        );
         rows.push(link(
             tr!("Add a Step"),
             None,
@@ -277,40 +295,49 @@ impl EditorPage {
         )
     }
 
+    /// 选了自己写通知，下面展开标题、正文两行。
     fn notice_group(&self, app: &SettingsApp) -> Element<SettingsApp> {
-        let mut rows = vec![setting(
+        let custom = self
+            .custom_notice
+            .as_ref()
+            .map(|[(title, title_note), (body, body_note)]| {
+                let title_input = app
+                    .input(
+                        InputField::NoticeTitle,
+                        title,
+                        "{action}".to_owned(),
+                        |text| edit(DraftEdit::NoticeTitle(text)),
+                        None,
+                    )
+                    .invalid(matches!(title_note, Note::Error(_)));
+                let body_input = app
+                    .input(
+                        InputField::NoticeBody,
+                        body,
+                        "{count} → {dir}".to_owned(),
+                        |text| edit(DraftEdit::NoticeBody(text)),
+                        None,
+                    )
+                    .invalid(matches!(body_note, Note::Error(_)));
+                column![
+                    dependent(setting(tr!("Title"), Some(title_note.clone()), title_input)),
+                    dependent(setting(
+                        tr!("Body Text"),
+                        Some(body_note.clone()),
+                        body_input,
+                    )),
+                ]
+                .gap(2.0)
+                .width(tondo_ui::fill())
+                .into()
+            });
+        let choice = setting(
             tr!("When It Finishes"),
             Some(Note::Hint(self.notice_explanation.clone())),
             self.notice
                 .dropdown(|choice| edit(DraftEdit::Notice(choice))),
-        )];
-        if let Some([(title, title_note), (body, body_note)]) = &self.custom_notice {
-            let title_input = app
-                .input(
-                    InputField::NoticeTitle,
-                    title,
-                    "{action}".to_owned(),
-                    |text| edit(DraftEdit::NoticeTitle(text)),
-                    None,
-                )
-                .invalid(matches!(title_note, Note::Error(_)));
-            let body_input = app
-                .input(
-                    InputField::NoticeBody,
-                    body,
-                    "{count} → {dir}".to_owned(),
-                    |text| edit(DraftEdit::NoticeBody(text)),
-                    None,
-                )
-                .invalid(matches!(body_note, Note::Error(_)));
-            rows.push(setting(tr!("Title"), Some(title_note.clone()), title_input));
-            rows.push(setting(
-                tr!("Body Text"),
-                Some(body_note.clone()),
-                body_input,
-            ));
-        }
-        group(Some(tr!("Notification")), rows)
+        );
+        group(Some(tr!("Notification")), vec![unfolding(choice, custom)])
     }
 }
 
@@ -355,11 +382,8 @@ fn file_group(app: &SettingsApp, path: &Path, unsaved: bool) -> Element<Settings
 
 impl StepCard {
     fn of(editor: &ActionEditor, index: usize, step: &StepDraft, focused: Option<&Path>) -> Self {
-        let count = editor.draft.steps.len();
         Self {
             kind: Choices::new(StepKind::ALL, |kind| kind.label(), &step.kind()),
-            earlier: index > 0,
-            later: index + 1 < count,
             // 输入框自己的错写在框下面；这里只写「移到回收站要在最后」这种整步的错。
             mistake: step
                 .text_field_mistake()
@@ -370,40 +394,23 @@ impl StepCard {
         }
     }
 
-    /// 第一行是「第几步」、种类和上移、下移、删除；下面是这种步骤的值。
+    /// 第一行是「第几步」、种类、删除和拖的把手；下面是这种步骤的值。整步按住（不在控件上）就能拖。
     fn view(&self, app: &SettingsApp, index: usize) -> Element<SettingsApp> {
-        let mover = |symbol, hint: String, enabled: bool, change: DraftEdit| {
-            let mut button = icon_button(app.symbol(symbol));
-            if enabled {
-                button =
-                    button.on_press(move |app: &mut SettingsApp| app.send(edit(change.clone())));
-            }
-            Element::from(tooltip(button, hint))
-        };
+        let remove =
+            icon_button(app.symbol(IconSymbol::Trash)).on_press(move |app: &mut SettingsApp| {
+                app.send(edit(DraftEdit::StepRemoved(index)));
+            });
+        // 把手放最右边：放左边的话「第几步」要往右让，和下面这一步的值对不齐。
         let controls = row![
             container(
                 self.kind
                     .dropdown(move |kind| edit(DraftEdit::StepKind(index, kind)))
             )
             .width(200.0),
-            mover(
-                IconSymbol::ArrowUp,
-                tr!("Move Up"),
-                self.earlier,
-                DraftEdit::StepMovedUp(index)
-            ),
-            mover(
-                IconSymbol::ArrowDown,
-                tr!("Move Down"),
-                self.later,
-                DraftEdit::StepMovedDown(index)
-            ),
-            mover(
-                IconSymbol::Trash,
-                tr!("Remove This Step"),
-                true,
-                DraftEdit::StepRemoved(index)
-            ),
+            tooltip(remove, tr!("Remove This Step")),
+            icon(app.symbol(IconSymbol::GripVertical))
+                .size(14.0)
+                .tone(Tone::Faint),
         ]
         .gap(4.0)
         .align(Align::Center);

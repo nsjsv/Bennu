@@ -525,7 +525,7 @@ fn color_schemes_span_the_rows_evenly_at_any_width() {
             window.settle();
             let cards = window
                 .runtime
-                .bounds_of::<tondo_ui::Item<SettingsApp>>(MAIN_WINDOW);
+                .bounds_of::<tondo_ui::OptionCard<SettingsApp>>(MAIN_WINDOW);
             let line: Vec<_> = cards.iter().filter(|card| card.y == cards[0].y).collect();
             let rule = window.runtime.bounds_of::<tondo_ui::Rule>(MAIN_WINDOW)[0];
             let (first, last) = (line[0], line[line.len() - 1]);
@@ -577,4 +577,123 @@ fn paint_until_still(runtime: &mut tondo_ui::Runtime<SettingsApp>, canvas: &mut 
             return;
         }
     }
+}
+
+#[test]
+fn dragging_a_step_moves_it_at_once_and_tells_the_main_window() {
+    let mut browser = browser_on(SettingsCategory::Actions);
+    let mut editor = ActionEditor::from_template(
+        ActionTemplate::ALL[0],
+        browser.action_library.types(),
+        RunValues::starting_now(),
+    );
+    editor.draft.steps = vec![
+        crate::actions::editor::StepDraft::CopyPaths,
+        crate::actions::editor::StepDraft::Trash(crate::actions::TrashScope::Selected),
+    ];
+    browser.settings_subpage = Some(SettingsSubpage::ActionEditor(Box::new(editor)));
+    let mut window = Opened::of(&browser);
+    let first = window.words("Step 1");
+    let second = window.words("Step 2");
+    window.press(first);
+    window.send(InputEvent::PointerMoved {
+        x: first.0,
+        y: (first.1 + second.1) / 2.0,
+    });
+    let target = (first.0, second.1 + 30.0);
+    window.send(InputEvent::PointerMoved {
+        x: target.0,
+        y: target.1,
+    });
+    window.release(target);
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::Action(crate::app::actions::ActionMessage::Editor(
+                crate::app::actions::EditorMessage::Edit(
+                    crate::actions::editor::DraftEdit::StepMoved { from: 0, to: 1 }
+                )
+            ))]
+        ),
+        "{sent:?}"
+    );
+    // 不等主窗口交回新快照，删除那一步已经在上面（「第几步」按位置，种类跟着那一步走）。
+    let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+    let mut kinds: Vec<(f64, String)> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == Role::ComboBox)
+        .filter_map(|(_, node)| Some((node.bounds()?.y0, node.value()?.to_owned())))
+        .collect();
+    kinds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let kinds: Vec<&str> = kinds.iter().map(|(_, kind)| kind.as_str()).collect();
+    let trash = kinds.iter().position(|kind| *kind == "Move to Trash");
+    let copy = kinds.iter().position(|kind| *kind == "Copy Path");
+    assert!(trash < copy && trash.is_some(), "{kinds:?}");
+}
+
+#[test]
+fn an_extension_tag_removes_itself() {
+    let mut browser = browser_on(SettingsCategory::Preview);
+    let documents = crate::config::PreviewFileSizeKind::ALL
+        .iter()
+        .position(|kind| *kind == crate::config::PreviewFileSizeKind::Document)
+        .expect("有文档这一类");
+    browser.preview_extension_expanded[documents] = true;
+    let mut window = Opened::of(&browser);
+    let remove = window.words("Remove pdf");
+    window.click(remove);
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::PreviewExtensionRemoved(index, extension)] if *index == documents && extension == "pdf"
+        ),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_reset_asks_first_and_the_dialog_answers_confirm_or_cancel() {
+    let mut browser = browser_on(SettingsCategory::Preview);
+    let documents = crate::config::PreviewFileSizeKind::ALL
+        .iter()
+        .position(|kind| *kind == crate::config::PreviewFileSizeKind::Document)
+        .expect("有文档这一类");
+    browser.preview_extension_expanded[documents] = true;
+    let mut window = Opened::of(&browser);
+    let reset = window.words("Reset");
+    window.click(reset);
+    let asked = crate::model::SettingsReset::PreviewExtensions(documents);
+    assert!(
+        matches!(window.sent().as_slice(), [Message::SettingsResetRequested(reset)] if *reset == asked)
+    );
+    // 主窗口记下了，确认框开着：Esc 取消，确认按钮确认。
+    browser.settings_reset = Some(asked);
+    let mut window = Opened::of(&browser);
+    window.words("Restore Defaults?");
+    window.key(Key::Escape, None, Modifiers::default());
+    assert!(matches!(
+        window.sent().as_slice(),
+        [Message::SettingsResetCanceled]
+    ));
+    let mut window = Opened::of(&browser);
+    let confirm = window.words("Restore defaults");
+    window.click(confirm);
+    assert!(matches!(
+        window.sent().as_slice(),
+        [Message::SettingsResetConfirmed]
+    ));
+    // 强制重启也问一声，取消发它自己的取消。
+    browser.settings_reset = None;
+    browser.selected_settings_category = SettingsCategory::Index;
+    browser.search_service.recovery =
+        crate::model::SearchServiceRecoveryState::ConfirmingForceRestart;
+    let mut window = Opened::of(&browser);
+    window.key(Key::Escape, None, Modifiers::default());
+    assert!(matches!(
+        window.sent().as_slice(),
+        [Message::SearchServiceForceRestartCanceled]
+    ));
 }

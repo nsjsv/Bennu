@@ -63,6 +63,15 @@ impl SettingsCategory {
     }
 }
 
+/// 设置里等着确认的恢复默认：确认框开着时记着是哪一个，确认、取消都不用再带上它。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsReset {
+    /// 预览里某一类的后缀（按 `PreviewFileSizeKind::ALL` 第几类）。
+    PreviewExtensions(usize),
+    /// 某一个右键菜单的顺序和显示哪些。
+    ContextMenu(crate::model::ContextMenuSettingsPage),
+}
+
 /// 设置详情区的二级页面；一级仍是 SettingsCategory 分类页。二级页自己的状态放在这里，
 /// “在哪一页”和“那一页的状态”只有一个主人。
 #[derive(Debug, Clone)]

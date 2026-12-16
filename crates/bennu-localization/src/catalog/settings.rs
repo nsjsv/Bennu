@@ -297,4 +297,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Copy Troubleshooting Info", "复制诊断信息"),
     ("Version, system and how the window is drawn, for bug reports. No file names or paths.", "版本、系统和画面的渲染方式，报问题时贴上。不含文件名和路径。"),
     ("Copied. Paste it into your bug report.", "已复制，贴到问题反馈里就行。"),
+    // 确认框
+    ("Restore Defaults?", "恢复默认？"),
+    ("%1 goes back to the default list. Extensions you added are removed.", "「%1」恢复成默认列表，你添加的后缀会删掉。"),
+    ("%1 goes back to its default order, and hidden items show again.", "「%1」恢复默认的顺序，藏起来的项重新显示。"),
 ];

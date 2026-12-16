@@ -51,17 +51,6 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    /// 重置需要行内确认：先记录待确认的类型，确认后才真正恢复默认。
-    pub(super) fn request_preview_extension_reset(&mut self, kind_index: usize) -> Task<Message> {
-        self.preview_extension_reset_confirmation = Some(kind_index);
-        Task::none()
-    }
-
-    pub(super) fn confirm_preview_extension_reset(&mut self, kind_index: usize) -> Task<Message> {
-        self.preview_extension_reset_confirmation = None;
-        self.reset_preview_extension_list(kind_index)
-    }
-
     pub(super) fn remove_preview_extension(
         &mut self,
         kind_index: usize,
@@ -97,6 +86,7 @@ impl FileBrowser {
 mod tests {
     use super::*;
     use crate::config;
+    use crate::model::SettingsReset;
 
     fn kind_index(kind: config::PreviewFileSizeKind) -> usize {
         config::PreviewFileSizeKind::ALL
@@ -181,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_runs_only_after_second_press() {
+    fn a_reset_waits_for_the_confirmation_and_cancelling_keeps_the_list() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
         let text_index = kind_index(config::PreviewFileSizeKind::Text);
         let kind = config::PreviewFileSizeKind::Text;
@@ -190,30 +180,26 @@ mod tests {
             .preview_extension_rules
             .list_mut(kind)
             .push("custom".to_owned());
+        let customized = |browser: &FileBrowser| {
+            browser
+                .user_config
+                .preview_extension_rules
+                .list(kind)
+                .iter()
+                .any(|candidate| candidate == "custom")
+        };
+        let reset = SettingsReset::PreviewExtensions(text_index);
 
-        let _ = browser.request_preview_extension_reset(text_index);
-        assert_eq!(
-            browser.preview_extension_reset_confirmation,
-            Some(text_index)
-        );
-        // 未确认前配置不变。
-        assert!(browser
-            .user_config
-            .preview_extension_rules
-            .list(kind)
-            .iter()
-            .any(|candidate| candidate == "custom"));
+        let _ = browser.update(Message::SettingsResetRequested(reset));
+        assert_eq!(browser.settings_reset, Some(reset), "确认框开着");
+        assert!(customized(&browser), "确认之前不动");
+        let _ = browser.update(Message::SettingsResetCanceled);
+        assert_eq!(browser.settings_reset, None);
+        assert!(customized(&browser), "取消了不动");
 
-        assert!(browser
-            .user_config
-            .preview_extension_rules
-            .list(kind)
-            .iter()
-            .any(|candidate| candidate == "custom"));
-
-        let _ = browser.request_preview_extension_reset(text_index);
-        let _ = browser.confirm_preview_extension_reset(text_index);
-        assert_eq!(browser.preview_extension_reset_confirmation, None);
+        let _ = browser.update(Message::SettingsResetRequested(reset));
+        let _ = browser.update(Message::SettingsResetConfirmed);
+        assert_eq!(browser.settings_reset, None);
         assert_eq!(
             browser.user_config.preview_extension_rules.list(kind),
             &config::PreviewExtensionRules::default_list(kind)

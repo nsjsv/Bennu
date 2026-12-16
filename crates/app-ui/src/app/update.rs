@@ -768,6 +768,10 @@ impl FileBrowser {
             Message::SearchPathConfigurationRetryPressed => self.retry_search_path_configuration(),
             Message::SearchServiceRestartRequested => self.restart_search_service(),
             Message::SearchServiceForceRestartPressed => self.press_force_restart_search_service(),
+            Message::SearchServiceForceRestartCanceled => {
+                self.search_service.cancel_force_restart_confirmation();
+                Task::none()
+            }
             Message::SearchServiceRecoveryFinished(action, outcome) => {
                 self.accept_search_service_recovery(action, outcome)
             }
@@ -863,11 +867,14 @@ impl FileBrowser {
             Message::ContextMenuSettingsItemMoved { page, from, to } => {
                 self.move_context_menu_settings_item(page, from, to)
             }
-            Message::ContextMenuSettingsResetRequested(page) => {
-                self.request_context_menu_settings_reset(page)
+            Message::SettingsResetRequested(reset) => {
+                self.settings_reset = Some(reset);
+                Task::none()
             }
-            Message::ContextMenuSettingsResetConfirmed(page) => {
-                self.confirm_context_menu_settings_reset(page)
+            Message::SettingsResetConfirmed => self.confirm_settings_reset(),
+            Message::SettingsResetCanceled => {
+                self.settings_reset = None;
+                Task::none()
             }
             Message::WindowControlVisibilityToggled(kind) => {
                 self.toggle_window_control_visibility(kind)
@@ -914,20 +921,10 @@ impl FileBrowser {
             Message::PreviewExtensionExpandToggled(kind_index) => {
                 self.preview_extension_expanded[kind_index] =
                     !self.preview_extension_expanded[kind_index];
-                // 确认区只存在于展开态，切换折叠状态时一并撤销。
-                if self.preview_extension_reset_confirmation == Some(kind_index) {
-                    self.preview_extension_reset_confirmation = None;
-                }
                 Task::none()
             }
             Message::PreviewExtensionRemoved(kind_index, extension) => {
                 self.remove_preview_extension(kind_index, &extension)
-            }
-            Message::PreviewExtensionResetRequested(kind_index) => {
-                self.request_preview_extension_reset(kind_index)
-            }
-            Message::PreviewExtensionResetConfirmed(kind_index) => {
-                self.confirm_preview_extension_reset(kind_index)
             }
             Message::LanguageSettingSelected(language_setting) => {
                 self.select_language_setting(language_setting)

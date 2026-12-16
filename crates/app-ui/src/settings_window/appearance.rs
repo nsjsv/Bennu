@@ -5,8 +5,8 @@ use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
 use tondo_ui::{
-    button, column, container, icon, item, masonry, reorder_bar, row, switch, text, Align, BarEnd,
-    BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
+    button, column, container, icon, masonry, option_card, reorder_bar, row, switch, text, Align,
+    BarEnd, BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::app::SettingsApp;
@@ -304,6 +304,7 @@ impl AppearancePage {
 }
 
 /// 一套配色：缩略图和名字，点了换上。
+/// 一张配色：缩略图、名字（选着的名字亮一档，右上角有勾）。
 fn scheme_card(app: &SettingsApp, scheme: &SchemeCard) -> Element<SettingsApp> {
     let mut name = vec![text(scheme.name.clone())
         .size(TextSize::Caption)
@@ -321,30 +322,20 @@ fn scheme_card(app: &SettingsApp, scheme: &SchemeCard) -> Element<SettingsApp> {
         );
     }
     let preset = scheme.preset;
-    // 选中的那一套垫一块亮一档的灰，和分类栏的选中一样。
-    let card = tondo_ui::container(
-        column![
-            app.thumbnail(&scheme.thumbnail, THUMBNAIL),
-            column(name).gap(2.0).align(Align::Center)
-        ]
-        .gap(8.0)
-        .align(Align::Center),
-    )
-    .padding(CARD_PADDING)
-    .align_x(Align::Center)
-    .corner(Corner::Panel);
-    let card = match scheme.selected {
-        true => card.background(Tone::High),
-        false => card,
-    };
-    item(card)
+    let content = column![
+        app.thumbnail(&scheme.thumbnail, THUMBNAIL),
+        column(name).gap(2.0).align(Align::Center)
+    ]
+    .gap(8.0)
+    .align(Align::Center);
+    option_card(content, scheme.selected)
+        .padding(CARD_PADDING)
         .on_press(move |app: &mut SettingsApp| {
             app.send(Message::ColorSchemePresetSelected(preset));
         })
         .into()
 }
 
-/// 预览上的一个窗口按钮，样子和主窗口的一样：淡底的小圆、线条图标。按种类给 key，换了顺序跟着它滑。
 fn window_control(kind: WindowControlKind) -> Element<SettingsApp> {
     let symbol = match kind {
         WindowControlKind::Minimize => Icon::Minimize,

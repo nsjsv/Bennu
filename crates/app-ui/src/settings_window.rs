@@ -10,6 +10,7 @@ mod action_editor;
 mod actions;
 mod app;
 mod appearance;
+mod confirm;
 mod context_menus;
 mod display;
 mod general;

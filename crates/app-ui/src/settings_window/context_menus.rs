@@ -1,10 +1,10 @@
 //! 「右键菜单」：挑一个菜单，照它弹出来的样子列出各项；拖着换顺序，眼睛开关显示不显示，组（文件条目
-//! 菜单里收着几项的那种）点开看它的成员。最下面恢复默认（点两次）。
+//! 菜单里收着几项的那种）点开看它的成员，像子菜单那样从旁边出来。最下面恢复默认（先问一声）。
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, checkbox, column, container, icon, icon_button, reorder, row, text, Align, Corner,
-    Edges, Element, Tone,
+    button, checkbox, column, container, icon, icon_button, reorder, reveal, row, text, Align,
+    Corner, Edges, Element, Tone,
 };
 
 use super::app::SettingsApp;
@@ -12,13 +12,14 @@ use super::page::{group, inset, page, setting, Choices};
 use super::snapshot::Page;
 use crate::app::FileBrowser;
 use crate::model::{
-    ContextMenuSettingsPage, ContextMenuSettingsRow, FileAreaMenuItem, Message,
+    ContextMenuSettingsPage, ContextMenuSettingsRow, FileAreaMenuItem, Message, SettingsReset,
     CONTEXT_MENU_SETTINGS_PAGES,
 };
 
-/// 菜单多宽、一项多高（逻辑像素）。
+/// 菜单多宽、一项多高、菜单底下的影子多软（逻辑像素，影子和弹出的菜单一样）。
 const MENU_WIDTH: f32 = 300.0;
 const ITEM_HEIGHT: f32 = 38.0;
+const MENU_SHADOW: f32 = 12.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContextMenusPage {
@@ -27,7 +28,6 @@ pub(crate) struct ContextMenusPage {
     rows: Vec<MenuRow>,
     /// 点开的组和它的成员。
     expanded: Option<(FileAreaMenuItem, Vec<MenuRow>)>,
-    confirming_reset: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +69,6 @@ impl ContextMenusPage {
             menus: Choices::new(CONTEXT_MENU_SETTINGS_PAGES, |menu| menu.label(), &menu),
             rows,
             expanded,
-            confirming_reset: browser.context_menu_reset_confirmation == Some(menu),
         }
     }
 
@@ -100,28 +99,27 @@ impl ContextMenusPage {
                 to,
             });
         });
-        let mut panels: Vec<Element<SettingsApp>> = vec![panel(list.into())];
-        if let Some((_, members)) = &self.expanded {
-            panels.push(panel(
-                column(
-                    members
-                        .iter()
-                        .map(|each| self.item(app, each, false))
-                        .collect(),
-                )
-                .into(),
-            ));
-        }
-        let reset = match self.confirming_reset {
-            true => button(tr!("Click Again to Reset")).danger().on_press(
-                move |app: &mut SettingsApp| {
-                    app.send(Message::ContextMenuSettingsResetConfirmed(menu));
-                },
-            ),
-            false => button(tr!("Restore defaults")).on_press(move |app: &mut SettingsApp| {
-                app.send(Message::ContextMenuSettingsResetRequested(menu));
-            }),
-        };
+        // 成员那块像子菜单：从旁边滑出来，第一项和点开的那一行对齐；收起时照原样滑回去。
+        let members = self.expanded.as_ref().map(|(anchor, members)| {
+            let row = self
+                .rows
+                .iter()
+                .position(|each| each.row.group_anchor == Some(*anchor))
+                .unwrap_or_default();
+            let items = members.iter().map(|each| self.item(app, each, false));
+            container(panel(column(items.collect()).into()))
+                .padding(Edges {
+                    top: row as f32 * ITEM_HEIGHT,
+                    ..Edges::ZERO
+                })
+                .into()
+        });
+        let panels = row![panel(list.into()), reveal(members).gap(8.0)].align(Align::Start);
+        let reset = button(tr!("Restore defaults")).on_press(move |app: &mut SettingsApp| {
+            app.send(Message::SettingsResetRequested(SettingsReset::ContextMenu(
+                menu,
+            )));
+        });
         page(vec![
             group(
                 None,
@@ -132,7 +130,7 @@ impl ContextMenusPage {
                         .dropdown(Message::ContextMenuSettingsPageSelected),
                 )],
             ),
-            inset(column![row(panels).gap(8.0).align(Align::Start), reset].gap(16.0)),
+            inset(column![panels, reset].gap(16.0)),
         ])
     }
 
@@ -163,11 +161,12 @@ impl ContextMenusPage {
                 .width(tondo_ui::fill())
                 .into(),
         );
-        if let Some(anchor) = entry.group_anchor {
-            let open = self
-                .expanded
+        let open = entry.group_anchor.is_some_and(|anchor| {
+            self.expanded
                 .as_ref()
-                .is_some_and(|(expanded, _)| *expanded == anchor);
+                .is_some_and(|(expanded, _)| *expanded == anchor)
+        });
+        if let Some(anchor) = entry.group_anchor {
             parts.push(
                 icon_button(app.symbol(IconSymbol::ChevronRight))
                     .on_press(move |app: &mut SettingsApp| {
@@ -190,26 +189,30 @@ impl ContextMenusPage {
             });
         }
         parts.push(eye.into());
-        row(parts)
-            .gap(10.0)
-            .align(Align::Center)
-            .padding(Edges {
-                left: 10.0,
-                right: 2.0,
-                ..Edges::ZERO
-            })
-            .height(ITEM_HEIGHT)
-            .width(tondo_ui::fill())
-            .into()
+        let line = row(parts).gap(10.0).align(Align::Center);
+        // 点开了成员的组亮着，和真菜单里开着子菜单的那一行一样。
+        let line = match open {
+            true => container(line).background(Tone::High).corner(Corner::Inner),
+            false => container(line),
+        };
+        line.padding(Edges {
+            left: 10.0,
+            right: 2.0,
+            ..Edges::ZERO
+        })
+        .align_y(Align::Center)
+        .height(ITEM_HEIGHT)
+        .width(tondo_ui::fill())
+        .into()
     }
 }
 
-/// 弹出菜单那样的一块。
+/// 弹出菜单那样的一块：浮层的底色和一圈软影子，不描边（「面扁平，不勾边」）。
 fn panel(content: Element<SettingsApp>) -> Element<SettingsApp> {
     container(content)
         .padding(Edges::all(6.0))
         .background(Tone::Popover)
-        .border(Tone::Outline, 1.0)
+        .shadow(MENU_SHADOW)
         .corner(Corner::Popover)
         .width(MENU_WIDTH)
         .into()

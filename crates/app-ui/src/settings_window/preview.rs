@@ -1,15 +1,15 @@
 //! 「预览」：哪些后缀按什么预览、预览多大的文件、文件夹预览展开几层、远程位置要不要缩略图。
 
 use tondo_ui::{
-    button, column, container, icon, item, row, space, switch, text, wrap, Align, Corner, Edges,
-    Element, Icon, TextSize, Tone,
+    button, column, container, row, space, switch, tag, text, wrap, Align, Edges, Element, Icon,
+    TextSize, Tone,
 };
 
 use super::app::{InputField, SettingsApp};
-use super::page::{entry, group, inset, link, notice, page, setting, Note};
+use super::page::{group, inset, link, notice, page, setting, unfolding, Note};
 use crate::app::FileBrowser;
 use crate::config::{PreviewFileSizeKind, PreviewSizeLimitKind};
-use crate::model::Message;
+use crate::model::{Message, SettingsReset};
 
 /// 收着时每类露出几个后缀，余下的只说个数。
 const COLLAPSED_EXTENSIONS: usize = 4;
@@ -30,8 +30,6 @@ struct ExtensionKind {
     expanded: bool,
     input: String,
     error: Option<String>,
-    /// 点过一次「恢复默认」，等第二次确认。
-    confirming_reset: bool,
 }
 
 /// 改了要回车才生效的一个数（大小上限、展开几层）。
@@ -55,7 +53,6 @@ impl PreviewPage {
                 expanded: browser.preview_extension_expanded[index],
                 input: browser.preview_extension_inputs[index].clone(),
                 error: browser.preview_extension_input_errors[index].clone(),
-                confirming_reset: browser.preview_extension_reset_confirmation == Some(index),
             })
             .collect();
         let limits = PreviewSizeLimitKind::ALL
@@ -99,16 +96,15 @@ impl PreviewPage {
     }
 
     pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
-        let mut types = Vec::new();
-        for (index, kind) in self.kinds.iter().enumerate() {
-            types.push(match kind.expanded {
-                true => entry(vec![
-                    kind_row(index, kind),
-                    extension_editor(app, index, kind),
-                ]),
-                false => kind_row(index, kind),
-            });
-        }
+        let types = self
+            .kinds
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| {
+                let editor = kind.expanded.then(|| extension_editor(app, index, kind));
+                unfolding(kind_row(index, kind), editor)
+            })
+            .collect();
         let mut limits: Vec<Element<SettingsApp>> = self
             .limits
             .iter()
@@ -155,7 +151,7 @@ impl PreviewPage {
     }
 }
 
-fn kind_title(kind: PreviewFileSizeKind) -> String {
+pub(super) fn kind_title(kind: PreviewFileSizeKind) -> String {
     match kind {
         PreviewFileSizeKind::Text => tr!("Extra Text Extensions"),
         PreviewFileSizeKind::Image => tr!("Extra Image Extensions"),
@@ -192,7 +188,7 @@ fn kind_row(index: usize, kind: &ExtensionKind) -> Element<SettingsApp> {
     )
 }
 
-/// 展开的那一类：添加的框、恢复默认（点两次），下面每个后缀一枚能删的小块。
+/// 展开的那一类：添加的框、恢复默认（先问一声），下面每个后缀一枚能删的小块。
 fn extension_editor(app: &SettingsApp, index: usize, kind: &ExtensionKind) -> Element<SettingsApp> {
     let input = container(app.input(
         InputField::PreviewExtension(index),
@@ -205,19 +201,12 @@ fn extension_editor(app: &SettingsApp, index: usize, kind: &ExtensionKind) -> El
     let add = button(tr!("Add")).on_press(move |app: &mut SettingsApp| {
         app.send(Message::PreviewExtensionInputCommitted(index));
     });
-    let reset =
-        match kind.confirming_reset {
-            true => button(tr!("Click Again to Reset")).danger().on_press(
-                move |app: &mut SettingsApp| {
-                    app.send(Message::PreviewExtensionResetConfirmed(index));
-                },
-            ),
-            false => button(tr!("Reset"))
-                .plain()
-                .on_press(move |app: &mut SettingsApp| {
-                    app.send(Message::PreviewExtensionResetRequested(index));
-                }),
-        };
+    let reset = button(tr!("Reset"))
+        .plain()
+        .on_press(move |app: &mut SettingsApp| {
+            let reset = SettingsReset::PreviewExtensions(index);
+            app.send(Message::SettingsResetRequested(reset));
+        });
     let mut parts: Vec<Element<SettingsApp>> = vec![inset(
         row![input, add, space(tondo_ui::fill(), 0), reset]
             .gap(8.0)
@@ -227,14 +216,22 @@ fn extension_editor(app: &SettingsApp, index: usize, kind: &ExtensionKind) -> El
     parts.extend(kind.error.clone().map(|error| notice(Note::Error(error))));
     if !kind.extensions.is_empty() {
         parts.push(inset(
+            // 按后缀认：删掉一个，后面的从原来的地方滑过来。
             wrap(
                 kind.extensions
                     .iter()
-                    .map(|extension| extension_chip(index, extension))
+                    .map(|extension| {
+                        let removed = extension.clone();
+                        Element::from(tag(extension.as_str()).on_remove(
+                            move |app: &mut SettingsApp| {
+                                app.send(Message::PreviewExtensionRemoved(index, removed.clone()));
+                            },
+                        ))
+                        .key(extension)
+                    })
                     .collect(),
             )
-            .gap(6.0)
-            .line_gap(6.0),
+            .gap(6.0),
         ));
     }
     container(column(parts).gap(10.0).width(tondo_ui::fill()))
@@ -245,32 +242,6 @@ fn extension_editor(app: &SettingsApp, index: usize, kind: &ExtensionKind) -> El
         })
         .width(tondo_ui::fill())
         .into()
-}
-
-/// 一个后缀：字和后面一个 ×，点 × 删掉。
-fn extension_chip(index: usize, extension: &str) -> Element<SettingsApp> {
-    let removed = extension.to_owned();
-    container(
-        row![
-            text(extension.to_owned()).size(TextSize::Caption),
-            item(icon(Icon::Close).size(12.0).tone(Tone::Muted)).on_press(
-                move |app: &mut SettingsApp| {
-                    app.send(Message::PreviewExtensionRemoved(index, removed.clone()));
-                }
-            ),
-        ]
-        .gap(4.0)
-        .align(Align::Center),
-    )
-    .padding(Edges {
-        left: 10.0,
-        right: 6.0,
-        top: 4.0,
-        bottom: 4.0,
-    })
-    .background(Tone::High)
-    .corner(Corner::Inner)
-    .into()
 }
 
 /// 改了回车才生效的一个数；后面可以跟个单位。

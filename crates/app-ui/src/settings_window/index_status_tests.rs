@@ -132,8 +132,13 @@ fn force_restart_is_offered_only_when_the_service_does_not_respond() {
     };
     assert_eq!(force_restart_offer(&service), ForceRestartOffer::Offered);
 
+    // 点了先问一声（确认框），按钮照旧在，不变字。
     assert!(service.press_force_restart().is_none());
-    assert_eq!(force_restart_offer(&service), ForceRestartOffer::Confirming);
+    assert_eq!(
+        service.recovery,
+        SearchServiceRecoveryState::ConfirmingForceRestart
+    );
+    assert_eq!(force_restart_offer(&service), ForceRestartOffer::Offered);
 }
 
 #[test]

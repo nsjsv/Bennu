@@ -4,17 +4,21 @@
 use bennu_theme::icons::IconSymbol;
 use tondo::{Key, KeyInput};
 use tondo_ui::{
-    button, container, icon_button, key_capture, row, space, text, tooltip, Align, Corner, Edges,
-    Element, Tone,
+    button, container, icon_button, key_capture, reveal, row, space, tooltip, Align, Edges, Element,
 };
 
 use super::app::SettingsApp;
-use super::page::{described_group, entry, group, page, setting, trailing_setting, Choices, Note};
+use super::page::{
+    described_group, group, page, setting, trailing_setting, unfolding, Choices, Note,
+};
 use crate::app::FileBrowser;
 use crate::model::Message;
 use crate::shortcuts::{
     CaptureRejection, CaptureSlot, KeyPress, LetterMode, ShortcutAction, ShortcutTarget,
 };
+
+/// 键和键、键和后面的按钮隔多远（逻辑像素）。
+const KEY_GAP: f32 = 4.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ShortcutsPage {
@@ -133,42 +137,35 @@ impl KeyRow {
         }
     }
 
-    /// 名字在左，键在右，后面是「加一个键」，改过的再加「恢复默认」；正在录时下面多一行说怎么录。
+    /// 名字在左，键在右，后面是「加一个键」，改过的再加「恢复默认」；正在录时下面展开一行说怎么录。
+    ///
+    /// 键按位置给 key：点一个键，那个键就地变成录键的样子；「加一个键」是最后一个位置上从后面弹出来的录键块，
+    /// 录好了它就是新的那个键（同一块变回按钮），取消了收回去。
     pub(super) fn view(&self, app: &SettingsApp) -> Element<SettingsApp> {
         let capturing = self.capture.as_ref().map(|(slot, _)| *slot);
+        // 第一个键前面不空；后面的各自带着前面的间距，弹出、收回时一起撑开、收起。
+        let gap = |index: usize| if index == 0 { 0.0 } else { KEY_GAP };
         let mut controls: Vec<Element<SettingsApp>> = Vec::new();
         for (index, label) in self.keys.iter().enumerate() {
             let slot = CaptureSlot::Replace(index);
-            controls.push(match capturing == Some(slot) {
-                true => recorder(),
-                false => {
-                    let target = self.target.clone();
-                    button(label.clone())
-                        .on_press(move |app: &mut SettingsApp| {
-                            app.send(Message::ShortcutCaptureStarted(target.clone(), slot));
-                        })
-                        .into()
-                }
-            });
+            let key = self.key(label, slot, capturing == Some(slot));
+            controls.push(Element::from(reveal(Some(key)).gap(gap(index))).key(index));
         }
-        if capturing == Some(CaptureSlot::Add) {
-            controls.push(recorder());
-        }
+        let adding =
+            (capturing == Some(CaptureSlot::Add)).then(|| self.key("", CaptureSlot::Add, true));
+        controls.push(Element::from(reveal(adding).gap(gap(self.keys.len()))).key(self.keys.len()));
         let target = self.target.clone();
-        controls.push(
-            tooltip(
-                icon_button(app.symbol(IconSymbol::Plus)).on_press(move |app: &mut SettingsApp| {
-                    app.send(Message::ShortcutCaptureStarted(
-                        target.clone(),
-                        CaptureSlot::Add,
-                    ));
-                }),
-                tr!("Add a Key"),
-            )
-            .into(),
-        );
+        controls.push(spaced(tooltip(
+            icon_button(app.symbol(IconSymbol::Plus)).on_press(move |app: &mut SettingsApp| {
+                app.send(Message::ShortcutCaptureStarted(
+                    target.clone(),
+                    CaptureSlot::Add,
+                ));
+            }),
+            tr!("Add a Key"),
+        )));
         // 没改过的行留出同宽的空位，各行的按钮才上下对齐。
-        controls.push(match self.customized {
+        controls.push(spaced(match self.customized {
             true => {
                 let target = self.target.clone();
                 tooltip(
@@ -181,62 +178,67 @@ impl KeyRow {
                 )
                 .into()
             }
-            false => space(36, 36).into(),
-        });
-        let mut rows = vec![trailing_setting(
-            self.label.clone(),
-            None,
-            row(controls).gap(4.0).align(Align::Center),
-        )];
-        if let Some((slot, note)) = &self.capture {
-            let mut buttons: Vec<Element<SettingsApp>> = vec![button(tr!("Cancel"))
-                .plain()
-                .on_press(|app: &mut SettingsApp| app.send(Message::ShortcutCaptureCanceled))
-                .into()];
-            if matches!(slot, CaptureSlot::Replace(_)) {
-                buttons.push(
-                    button(tr!("Remove This Key"))
-                        .plain()
-                        .on_press(|app: &mut SettingsApp| {
-                            app.send(Message::ShortcutCapturedKeyRemoved);
-                        })
-                        .into(),
-                );
-            }
-            rows.push(
-                container(trailing_setting(
-                    tr!("Press the new keys for %1", self.label),
-                    Some(note.clone()),
-                    row(buttons).gap(4.0),
-                ))
-                .padding(Edges {
-                    left: 16.0,
-                    ..Edges::ZERO
-                })
-                .width(tondo_ui::fill())
-                .into(),
+            false => Element::from(space(36, 36)),
+        }));
+        let keys = trailing_setting(self.label.clone(), None, row(controls).align(Align::Center));
+        unfolding(
+            keys,
+            self.capture
+                .as_ref()
+                .map(|capture| self.capture_row(capture)),
+        )
+    }
+
+    /// 一个键：点了录这个位置，录着时收按的键。
+    fn key(&self, label: &str, slot: CaptureSlot, recording: bool) -> Element<SettingsApp> {
+        let target = self.target.clone();
+        key_capture(label, recording)
+            .placeholder(tr!("Press keys..."))
+            .on_press(move |app: &mut SettingsApp| {
+                app.send(Message::ShortcutCaptureStarted(target.clone(), slot));
+            })
+            .on_key(record)
+            .into()
+    }
+
+    /// 录着时下面那一行：怎么录（或者按的键为什么不行），取消、删掉这个键。
+    fn capture_row(&self, (slot, note): &(CaptureSlot, Note)) -> Element<SettingsApp> {
+        let mut buttons: Vec<Element<SettingsApp>> = vec![button(tr!("Cancel"))
+            .plain()
+            .on_press(|app: &mut SettingsApp| app.send(Message::ShortcutCaptureCanceled))
+            .into()];
+        if matches!(slot, CaptureSlot::Replace(_)) {
+            buttons.push(
+                button(tr!("Remove This Key"))
+                    .plain()
+                    .on_press(|app: &mut SettingsApp| {
+                        app.send(Message::ShortcutCapturedKeyRemoved);
+                    })
+                    .into(),
             );
         }
-        entry(rows)
+        container(trailing_setting(
+            tr!("Press the new keys for %1", self.label),
+            Some(note.clone()),
+            row(buttons).gap(4.0),
+        ))
+        .padding(Edges {
+            left: 16.0,
+            ..Edges::ZERO
+        })
+        .width(tondo_ui::fill())
+        .into()
     }
 }
 
-/// 正在录的那个位置：拿着键盘，按的键交给主窗口去认。
-fn recorder() -> Element<SettingsApp> {
-    key_capture(
-        container(text(tr!("Press keys...")).tone(Tone::Accent))
-            .padding(Edges {
-                left: 14.0,
-                right: 14.0,
-                ..Edges::ZERO
-            })
-            .align_y(Align::Center)
-            .border(Tone::Accent, 1.5)
-            .corner(Corner::Control)
-            .height(36.0),
-    )
-    .on_key(record)
-    .into()
+/// 键后面的按钮和前面隔开一点。
+fn spaced(control: impl Into<Element<SettingsApp>>) -> Element<SettingsApp> {
+    container(control.into())
+        .padding(Edges {
+            left: KEY_GAP,
+            ..Edges::ZERO
+        })
+        .into()
 }
 
 /// 单按的修饰键是组合键的开头，不算；Esc 是固定键，按它就是取消。

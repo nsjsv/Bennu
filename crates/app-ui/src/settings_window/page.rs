@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use tondo::FontWeight;
 use tondo_ui::{
-    column, container, icon, item, row, rule, segmented, select, space, text, Align, Edges,
+    column, container, icon, item, row, rule, segmented, select, space, text, unfold, Align, Edges,
     Element, Icon, TextSize, Tone,
 };
 
@@ -15,7 +15,7 @@ use crate::model::Message;
 /// 组间距、最矮的行高（逻辑像素）。
 const GROUP_GAP: f32 = 30.0;
 /// 行里的字离行边多远：能点的行悬停时的底比字宽出这么多，其余的行也照这样缩进，字才对齐。
-const ROW_INSET: f32 = 12.0;
+pub(super) const ROW_INSET: f32 = 12.0;
 const ROW_HEIGHT: f32 = 44.0;
 /// 右边控件那一栏多宽：下拉框、输入框占满它，左边都对齐；开关、分段这些贴着右边。
 const CONTROL_WIDTH: f32 = 260.0;
@@ -109,6 +109,23 @@ pub(super) fn inset(content: impl Into<Item>) -> Item {
 /// 行的上下留白和左右缩进。
 fn row_edges(vertical: f32) -> Edges {
     Edges::symmetric(vertical, ROW_INSET)
+}
+
+/// 一项和挂在它下面、时有时无的几行（展开的编辑区、录键时多出的一行、选了「自定义」才有的输入框）：下面那几行
+/// 竖着展开、收起，下面整页跟着让。和 [`entry`] 一样算一项，线画在项和项之间。
+pub(super) fn unfolding(row: Item, below: Option<Item>) -> Item {
+    column![row, unfold(below).gap(2.0)]
+        .width(tondo_ui::fill())
+        .into()
+}
+
+/// 挂在一项下面、看着也是一项的一行（自定义启动目录、PIN）：上面带着组里那条线，跟着一起展开、收起，线不会
+/// 两条挨着。
+pub(super) fn dependent(row: Item) -> Item {
+    column![inset(rule()), row]
+        .gap(2.0)
+        .width(tondo_ui::fill())
+        .into()
 }
 
 /// 组标题下面一段说明这一组是什么的灰字。

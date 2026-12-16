@@ -9,6 +9,7 @@ use super::action_editor::EditorPage;
 use super::actions::ActionsPage;
 use super::app::SettingsApp;
 use super::appearance::AppearancePage;
+use super::confirm::Confirmation;
 use super::context_menus::ContextMenusPage;
 use super::display::DisplayPage;
 use super::general::GeneralPage;
@@ -32,6 +33,8 @@ pub(crate) struct SettingsSnapshot {
     /// 开着二级页（日志、编辑一个动作）时它的名字：顶上一条换成返回和它。
     pub(super) subpage: Option<String>,
     pub(super) page: Page,
+    /// 开着的确认框问的是什么。
+    pub(super) confirming: Option<Confirmation>,
 }
 
 /// 正在看的那一页。
@@ -62,6 +65,7 @@ impl SettingsSnapshot {
             category: SettingsCategory::About,
             subpage: None,
             page: Page::About(AboutPage::default()),
+            confirming: None,
         }
     }
 
@@ -95,6 +99,7 @@ impl SettingsSnapshot {
             category,
             subpage,
             page,
+            confirming: Confirmation::of(browser),
         }
     }
 }
@@ -140,10 +145,5 @@ impl Page {
             Page::ContextMenus(page) => page.symbols().collect(),
             _ => Vec::new(),
         }
-    }
-
-    /// 在问要不要关索引。
-    pub(super) fn confirming_index_off(&self) -> bool {
-        matches!(self, Page::Index(page) if page.confirming_off)
     }
 }

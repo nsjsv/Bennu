@@ -363,6 +363,7 @@ impl FileBrowser {
 
     pub(super) fn close_settings_window(&mut self) -> Task<Message> {
         self.shortcut_capture = None;
+        self.settings_reset = None;
         self.search_service.cancel_force_restart_confirmation();
         self.search_service.cancel_turn_off();
         self.invalidate_startup_directory_validation();

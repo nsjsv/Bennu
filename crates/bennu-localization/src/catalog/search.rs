@@ -148,7 +148,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Restart Index Service", "重启索引服务"),
     ("Force Restart", "强制重启"),
     ("Use only when the managed service is unresponsive.", "仅在服务无响应时使用。"),
-    ("Click Again to Force Restart", "再次点击以强制重启"),
+    ("Force Restart Index Service?", "强制重启索引服务？"),
     ("Current indexing work will stop. Index data and settings will be kept.", "当前索引工作会中断，但索引数据和设置不会被删除。"),
     ("Restarting index service...", "正在重启索引服务..."),
     ("Force restarting index service...", "正在强制重启索引服务..."),

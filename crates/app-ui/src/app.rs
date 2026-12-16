@@ -431,7 +431,6 @@ pub(crate) struct FileBrowser {
     pub(crate) preview_extension_inputs: [String; 7],
     pub(crate) preview_extension_input_errors: [Option<String>; 7],
     pub(crate) preview_extension_expanded: [bool; 7],
-    pub(crate) preview_extension_reset_confirmation: Option<usize>,
     pub(crate) preview_directory_expand_levels_input: String,
     pub(crate) preview_directory_expand_levels_error: Option<String>,
     pub(crate) startup_custom_directory_input: String,
@@ -460,7 +459,8 @@ pub(crate) struct FileBrowser {
     pub(crate) terminal_panel: crate::terminal_panel::TerminalPanelState,
     pub(crate) selected_settings_category: SettingsCategory,
     pub(crate) context_menu_settings_page: ContextMenuSettingsPage,
-    pub(crate) context_menu_reset_confirmation: Option<ContextMenuSettingsPage>,
+    /// 设置里等着确认的恢复默认（确认框开着）。
+    pub(crate) settings_reset: Option<crate::model::SettingsReset>,
     /// 设置页文件条目预览中悬停展开的组锚点;None = 无展开。
     pub(crate) context_menu_preview_expansion: Option<FileAreaMenuItem>,
     pub(crate) settings_subpage: Option<SettingsSubpage>,
@@ -887,7 +887,6 @@ impl FileBrowser {
             preview_extension_inputs: [const { String::new() }; 7],
             preview_extension_input_errors: [const { None }; 7],
             preview_extension_expanded: [false; 7],
-            preview_extension_reset_confirmation: None,
             preview_directory_expand_levels_input: user_config
                 .preview_directory_expand_levels
                 .to_string(),
@@ -915,7 +914,7 @@ impl FileBrowser {
             terminal_panel: crate::terminal_panel::TerminalPanelState::new(),
             selected_settings_category: SettingsCategory::General,
             context_menu_settings_page: ContextMenuSettingsPage::FileEntry,
-            context_menu_reset_confirmation: None,
+            settings_reset: None,
             context_menu_preview_expansion: None,
             settings_subpage: None,
             search_service,

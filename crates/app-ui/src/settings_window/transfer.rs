@@ -5,7 +5,8 @@ use tondo_ui::{icon_button, switch, Element};
 
 use super::app::{InputField, SettingsApp};
 use super::page::{
-    described_group, group, label_row, notice, page, setting, wide_setting, Choices, Note,
+    dependent, described_group, group, label_row, notice, page, setting, unfolding, wide_setting,
+    Choices, Note,
 };
 use crate::app::transfer::{receiver_failure_message, TransferMessage};
 use crate::app::FileBrowser;
@@ -127,14 +128,8 @@ impl TransferPage {
             self.accept
                 .dropdown(|mode| transfer(TransferMessage::AcceptModeSelected(mode))),
         ));
-        rows.push(setting(
-            tr!("Require PIN to receive"),
-            None,
-            switch(String::new(), self.pin.is_some()).on_toggle(|app: &mut SettingsApp, _| {
-                app.send(transfer(TransferMessage::ReceivePinToggled));
-            }),
-        ));
-        if let Some((saved, draft, invalid)) = &self.pin {
+        // 打开了要 PIN，下面展开一行填它。
+        let pin = self.pin.as_ref().map(|(saved, draft, invalid)| {
             let note = match invalid {
                 true => Note::Error(tr!("The PIN cannot be empty.")),
                 false => Note::Hint(tr!(
@@ -151,12 +146,22 @@ impl TransferPage {
                     Some(submit.clone()),
                 )
                 .invalid(*invalid);
-            rows.push(setting(
+            dependent(setting(
                 tr!("PIN"),
                 Some(note),
                 app.entry(input, saved != draft, submit, Vec::new()),
-            ));
-        }
+            ))
+        });
+        rows.push(unfolding(
+            setting(
+                tr!("Require PIN to receive"),
+                None,
+                switch(String::new(), self.pin.is_some()).on_toggle(|app: &mut SettingsApp, _| {
+                    app.send(transfer(TransferMessage::ReceivePinToggled));
+                }),
+            ),
+            pin,
+        ));
         rows.push(self.port_row(app));
         rows.push(self.directory_row(app));
         let (saved, draft) = &self.alias;

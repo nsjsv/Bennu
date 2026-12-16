@@ -4,7 +4,7 @@ use desktop_linux::TerminalChoice;
 use tondo_ui::switch;
 
 use super::app::{InputField, SettingsApp};
-use super::page::{group, page, setting, Choices, Note};
+use super::page::{dependent, group, page, setting, unfolding, Choices, Note};
 use crate::app::FileBrowser;
 use crate::config::{
     LaunchWindowPolicy, RenderingGpuPreference, StartupLocationPolicy, UiLanguageSetting,
@@ -68,21 +68,9 @@ impl GeneralPage {
     }
 
     pub(super) fn view(&self, app: &SettingsApp) -> tondo_ui::Element<SettingsApp> {
-        let mut startup = vec![
-            setting(
-                tr!("Language"),
-                None,
-                self.language.dropdown(Message::LanguageSettingSelected),
-            ),
-            setting(
-                tr!("Startup location"),
-                None,
-                self.startup
-                    .dropdown(Message::StartupLocationPolicySelected),
-            ),
-        ];
-        if let Some((draft, error)) = &self.custom_directory {
-            startup.push(setting(
+        // 选了「自定义文件夹」，下面展开一行填它。
+        let custom_directory = self.custom_directory.as_ref().map(|(draft, error)| {
+            dependent(setting(
                 tr!("Custom Startup Directory"),
                 error.clone().map(Note::Error),
                 app.input(
@@ -92,13 +80,29 @@ impl GeneralPage {
                     Message::StartupCustomDirectoryInputChanged,
                     Some(Message::StartupCustomDirectoryCommitted),
                 ),
-            ));
-        }
-        startup.push(setting(
-            tr!("Launch behavior"),
-            None,
-            self.launch.dropdown(Message::LaunchWindowPolicySelected),
-        ));
+            ))
+        });
+        let startup = vec![
+            setting(
+                tr!("Language"),
+                None,
+                self.language.dropdown(Message::LanguageSettingSelected),
+            ),
+            unfolding(
+                setting(
+                    tr!("Startup location"),
+                    None,
+                    self.startup
+                        .dropdown(Message::StartupLocationPolicySelected),
+                ),
+                custom_directory,
+            ),
+            setting(
+                tr!("Launch behavior"),
+                None,
+                self.launch.dropdown(Message::LaunchWindowPolicySelected),
+            ),
+        ];
         let discrete = self.gpu == RenderingGpuPreference::HighPerformanceGpu;
         let other_gpu = match self.gpu {
             RenderingGpuPreference::DisplayGpu => RenderingGpuPreference::HighPerformanceGpu,

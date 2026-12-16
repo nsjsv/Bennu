@@ -6,9 +6,9 @@ use bennu_theme::icons::IconSymbol;
 use tokio::sync::mpsc;
 use tondo::{Backdrop, Key, KeyInput, Parent, WindowState};
 use tondo_ui::{
-    container, drag_window, icon_button, nav, row, scroll, space, split_button, text,
-    window_button, Activation, Align, App, Edges, Element, Handle, Icon, TextSize, Theme, Tone,
-    Window, WindowButton, WindowId, MAIN_WINDOW,
+    container, drag_window, icon_button, nav, pages, row, scroll, space, split_button, text,
+    window_button, Activation, Align, App, Edges, Element, Handle, Icon, Labels, TextSize, Theme,
+    Tone, Window, WindowButton, WindowId, MAIN_WINDOW,
 };
 
 use super::page::{field_line, FIELD_GAP};
@@ -32,9 +32,7 @@ const CLOSE_INSET: f32 = 12.0;
 pub(super) const SHEET_INSET: f32 = 36.0;
 
 /// 各页都可能用到的线条图标，一开始解析好；右键菜单那页的菜单项图标换上快照时再补。
-const SYMBOLS: [IconSymbol; 16] = [
-    IconSymbol::ArrowUp,
-    IconSymbol::ArrowDown,
+const SYMBOLS: [IconSymbol; 14] = [
     IconSymbol::ArrowLeft,
     IconSymbol::ArrowRight,
     IconSymbol::ArrowUpRight,
@@ -314,7 +312,7 @@ impl SettingsApp {
     }
 
     /// 内容那张纸：顶上一条是分类名（二级页是返回和它的名字）、关闭按钮（「窗口控制」里放右边时），拖它
-    /// 挪窗口；下面是这一页。
+    /// 挪窗口；下面是这一页。进、出二级页时名字和这一页一起滑（[`pages`]），切分类直接换。
     fn sheet(&self, body: Element<Self>) -> Element<Self> {
         let title = |words: String| text(words).size(TextSize::Headline);
         let heading: Element<Self> = match &self.snapshot.subpage {
@@ -339,20 +337,32 @@ impl SettingsApp {
             WindowControlSide::Right => (Some(window_button(WindowButton::Close)), CLOSE_INSET),
             WindowControlSide::Left => (None, SHEET_INSET),
         };
-        let mut bar = vec![heading, space(tondo_ui::fill(), 0).into()];
+        // 名字连同它的留白一起滑，和这一页用同一个 key：一起换、一起滑。垫着纸的底色：滑进来的盖住要走的，两个
+        // 名字不叠在一起。
+        let depth = usize::from(self.snapshot.subpage.is_some());
+        let page_key = std::mem::discriminant(&self.snapshot.page);
+        let heading = container(heading)
+            .padding(Edges {
+                left,
+                ..Edges::ZERO
+            })
+            .background(Tone::Card)
+            .align_y(Align::Center)
+            .width(tondo_ui::fill())
+            .height(HEADER_HEIGHT);
+        let mut bar = vec![pages(depth, Element::from(heading).key(page_key)).into()];
         bar.extend(close.map(Element::from));
         let header = drag_window(
             tondo_ui::row(bar)
                 .align(Align::Center)
                 .padding(Edges {
-                    left,
                     right,
                     ..Edges::ZERO
                 })
                 .width(tondo_ui::fill())
                 .height(HEADER_HEIGHT),
         );
-        container(tondo_ui::column![header, body])
+        container(tondo_ui::column![header, pages(depth, body)])
             .background(Tone::Card)
             .width(tondo_ui::fill())
             .height(tondo_ui::fill())
@@ -415,10 +425,21 @@ impl App for SettingsApp {
             .view(self)
             .key(std::mem::discriminant(&self.snapshot.page));
         tondo_ui::column![
-            super::index::turn_off_dialog(self.snapshot.page.confirming_index_off()),
+            super::confirm::confirm_dialog(self.snapshot.confirming.as_ref()),
             row![self.rail(), self.sheet(body)],
         ]
         .into()
+    }
+
+    /// 框架自己画、读屏念的字（输入框的右键菜单、后缀小块上的 ×）跟着界面语言。
+    fn labels(&self) -> Labels {
+        Labels {
+            cut: tr!("Cut"),
+            copy: tr!("Copy"),
+            paste: tr!("Paste"),
+            select_all: tr!("Select All"),
+            remove: tr!("Remove"),
+        }
     }
 
     /// 跟着主窗口的「界面字号」放大：字、图标、间距一起大。

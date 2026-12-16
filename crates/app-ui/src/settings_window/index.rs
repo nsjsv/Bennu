@@ -6,10 +6,7 @@ use std::path::PathBuf;
 use bennu_theme::icons::IconSymbol;
 use file_search::config::MAX_EXTRACT_BYTES;
 use file_search::{SearchPathConfigurationPhase, SearchRootAvailability};
-use tondo_ui::{
-    button, column, dialog, icon_button, paragraph, row, space, switch, text, Element, TextSize,
-    Tone,
-};
+use tondo_ui::{button, icon_button, switch, Element};
 
 use super::app::{InputField, SettingsApp};
 use super::index_status::{issues, Issue, StatusCard};
@@ -24,8 +21,6 @@ use crate::model::{IndexPower, Message, SearchPathEntryKind};
 pub(crate) struct IndexPage {
     on: bool,
     switch_note: Option<Note>,
-    /// 在问要不要关索引。
-    pub(super) confirming_off: bool,
     /// 开着时才有下面这些。
     details: Option<Details>,
 }
@@ -111,7 +106,6 @@ impl IndexPage {
         Self {
             on,
             switch_note,
-            confirming_off: service.power == IndexPower::ConfirmingTurnOff,
             details,
         }
     }
@@ -166,34 +160,6 @@ impl IndexPage {
         groups.push(group(Some(tr!("Content indexing")), vec![contents]));
         page(groups)
     }
-}
-
-/// 关之前说清楚少了什么，免得关了以后当成出错来报。一直在描述里，开关由 `open` 管（关的时候还要缩回去）。
-pub(super) fn turn_off_dialog(open: bool) -> Element<SettingsApp> {
-    let cancel = |app: &mut SettingsApp| app.send(Message::SearchIndexTurnOffCanceled);
-    let confirm = |app: &mut SettingsApp| app.send(Message::SearchIndexTurnOffConfirmed);
-    let content = column![
-        text(tr!("Turn Off Indexing?"))
-            .size(TextSize::Title),
-        paragraph(tr!(
-            "The background index service stops and won't start again, and the index built so far is deleted.\n\nWhile indexing is off:\n• Search only looks in the current folder and its subfolders\n• The Super Box, smart folders and “All indexed locations” find nothing\n• The sidebar no longer lists tags, and opening a tag finds no files\n\nTurning it back on builds the index from scratch."
-        ))
-        .tone(Tone::Muted)
-        .width(tondo_ui::fill()),
-        space(0, 4),
-        row![
-            space(tondo_ui::fill(), 0),
-            button(tr!("Cancel")).plain().on_press(cancel),
-            button(tr!("Turn Off Indexing")).danger().on_press(confirm),
-        ]
-        .gap(8.0),
-    ]
-    .gap(10.0);
-    dialog(open, content)
-        .width(460.0)
-        .on_dismiss(cancel)
-        .on_confirm(confirm)
-        .into()
 }
 
 impl Locations {

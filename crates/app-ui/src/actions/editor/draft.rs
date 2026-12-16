@@ -425,8 +425,11 @@ pub(crate) enum DraftEdit {
     StepKind(usize, StepKind),
     StepOption(usize, StepOption),
     StepText(usize, String),
-    StepMovedUp(usize),
-    StepMovedDown(usize),
+    /// 第 `from` 步拖到了第 `to` 个位置（`to` 是挪好以后的序号）。
+    StepMoved {
+        from: usize,
+        to: usize,
+    },
     StepRemoved(usize),
     StepAdded,
     Notice(NoticeChoice),
@@ -503,14 +506,10 @@ impl ActionDraft {
                     step.set_text(text);
                 }
             }
-            DraftEdit::StepMovedUp(index) => {
-                if index > 0 && index < self.steps.len() {
-                    self.steps.swap(index - 1, index);
-                }
-            }
-            DraftEdit::StepMovedDown(index) => {
-                if index + 1 < self.steps.len() {
-                    self.steps.swap(index, index + 1);
+            DraftEdit::StepMoved { from, to } => {
+                if from < self.steps.len() && to < self.steps.len() {
+                    let step = self.steps.remove(from);
+                    self.steps.insert(to, step);
                 }
             }
             DraftEdit::StepRemoved(index) => {

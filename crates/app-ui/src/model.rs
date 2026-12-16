@@ -163,7 +163,7 @@ pub(crate) use bennu_preview::image_preview_viewport::{
 // 宿主经 Message::Preview 单一包裹变体路由。
 pub(crate) use bennu_preview::preview_message::PreviewMessage;
 mod settings;
-pub(crate) use settings::{SettingsCategory, SettingsSubpage};
+pub(crate) use settings::{SettingsCategory, SettingsReset, SettingsSubpage};
 mod context_menu_items;
 mod context_menu_layout;
 #[cfg(test)]
@@ -651,6 +651,8 @@ pub(crate) enum Message {
     SearchPathConfigurationRetryPressed,
     SearchServiceRestartRequested,
     SearchServiceForceRestartPressed,
+    /// 强制重启的确认框里点了取消、按了 Esc。
+    SearchServiceForceRestartCanceled,
     SearchServiceRecoveryFinished(
         SearchServiceRecoveryAction,
         Result<SearchServiceStatus, SearchServiceDiagnostic>,
@@ -701,8 +703,11 @@ pub(crate) enum Message {
         from: usize,
         to: usize,
     },
-    ContextMenuSettingsResetRequested(ContextMenuSettingsPage),
-    ContextMenuSettingsResetConfirmed(ContextMenuSettingsPage),
+    /// 设置里点了恢复默认：先开确认框。
+    SettingsResetRequested(SettingsReset),
+    /// 确认框里确认、取消（确认的是开着的那一个）。
+    SettingsResetConfirmed,
+    SettingsResetCanceled,
     ThemeModeSelected(ThemeMode),
     ColorSchemePresetSelected(ColorSchemePreset),
     WindowControlVisibilityToggled(WindowControlKind),
@@ -737,8 +742,6 @@ pub(crate) enum Message {
     PreviewExtensionInputCommitted(usize),
     PreviewExtensionExpandToggled(usize),
     PreviewExtensionRemoved(usize, String),
-    PreviewExtensionResetRequested(usize),
-    PreviewExtensionResetConfirmed(usize),
     LanguageSettingSelected(UiLanguageSetting),
     StartupLocationPolicySelected(crate::config::StartupLocationPolicy),
     LaunchWindowPolicySelected(crate::config::LaunchWindowPolicy),

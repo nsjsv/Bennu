@@ -674,12 +674,16 @@ impl<S: 'static> Widget<S> for MasonryWidget {
         let width = constraints.max.width;
         let columns =
             (((width + gap) / (min + gap)).floor() as usize).clamp(1, self.props.max_columns);
-        let column_width = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
+        // 每列的两边各自取整：列宽差不到一个像素，最右一列正好贴着右边。整列宽一起往下取整的话，
+        // 余下的几个像素全堆在右边，左右空得不一样。
+        let edge = |index: usize| ((width + gap) * index as f32 / columns as f32).round();
         let mut bottoms = vec![0.0_f32; columns];
         for child in cx.children() {
             let column = (0..columns)
                 .min_by(|a, b| bottoms[*a].total_cmp(&bottoms[*b]))
                 .unwrap_or(0);
+            let left = edge(column);
+            let column_width = edge(column + 1) - gap.round() - left;
             let size = cx.measure(
                 child,
                 Constraints {
@@ -687,7 +691,7 @@ impl<S: 'static> Widget<S> for MasonryWidget {
                     max: Extent::new(column_width, f32::INFINITY),
                 },
             );
-            cx.place(child, column as f32 * (column_width + gap), bottoms[column]);
+            cx.place(child, left, bottoms[column]);
             bottoms[column] += size.height + gap;
         }
         let height = bottoms.iter().copied().fold(0.0, f32::max) - gap;

@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use thiserror::Error;
 use tokio::sync::mpsc::{self, Receiver, Sender};
@@ -67,7 +67,7 @@ impl LocalWorkspaceRequest {
         classify_workspace(paths, WorkspaceClassification::Folders)
     }
 
-    fn from_items(paths: Vec<PathBuf>) -> Result<Self, LocalRequestError> {
+    pub fn from_items(paths: Vec<PathBuf>) -> Result<Self, LocalRequestError> {
         validate_path_batch_shape(&paths)?;
         classify_workspace(paths, WorkspaceClassification::Items)
     }
@@ -192,6 +192,7 @@ pub struct DesktopActivationRuntime {
     connection: zbus::blocking::Connection,
     event_receiver: Mutex<Option<Receiver<DesktopActivationEvent>>>,
     standard_service_status: StandardFileManagerServiceStatus,
+    launch_window_policy: Arc<RwLock<DesktopLaunchWindowPolicy>>,
 }
 
 impl DesktopActivationRuntime {
@@ -200,8 +201,12 @@ impl DesktopActivationRuntime {
         policy: DesktopLaunchWindowPolicy,
     ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
         let (event_sender, event_receiver) = mpsc::channel(ACTIVATION_CHANNEL_CAPACITY);
-        match build_primary_connection(event_sender) {
-            Ok(connection) => Ok(Self::primary(connection, event_receiver)),
+        match build_primary_connection(event_sender, policy) {
+            Ok((connection, launch_window_policy)) => Ok(Self::primary(
+                connection,
+                event_receiver,
+                launch_window_policy,
+            )),
             Err(zbus::Error::NameTaken) => {
                 resolve_name_taken_claim(paths, policy, forward_paths_to_primary)
             }
@@ -215,8 +220,12 @@ impl DesktopActivationRuntime {
         request: PrimaryRequest,
     ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
         let (event_sender, event_receiver) = mpsc::channel(ACTIVATION_CHANNEL_CAPACITY);
-        match build_primary_connection(event_sender) {
-            Ok(connection) => Ok(Self::primary(connection, event_receiver)),
+        match build_primary_connection(event_sender, DesktopLaunchWindowPolicy::OpenNewWindow) {
+            Ok((connection, launch_window_policy)) => Ok(Self::primary(
+                connection,
+                event_receiver,
+                launch_window_policy,
+            )),
             Err(zbus::Error::NameTaken) => {
                 call_primary(request.method(), &(String::new(),))?;
                 Ok(FileManagerActivationClaim::Forwarded)
@@ -238,12 +247,14 @@ impl DesktopActivationRuntime {
     fn primary(
         connection: zbus::blocking::Connection,
         event_receiver: Receiver<DesktopActivationEvent>,
+        launch_window_policy: Arc<RwLock<DesktopLaunchWindowPolicy>>,
     ) -> FileManagerActivationClaim {
         let standard_service_status = claim_file_manager1_name(&connection);
         FileManagerActivationClaim::Primary(Arc::new(Self {
             connection,
             event_receiver: Mutex::new(Some(event_receiver)),
             standard_service_status,
+            launch_window_policy,
         }))
     }
 
@@ -271,6 +282,13 @@ impl DesktopActivationRuntime {
             .lock()
             .expect("desktop activation receiver lock")
             .take()
+    }
+
+    pub fn set_launch_window_policy(&self, policy: DesktopLaunchWindowPolicy) {
+        *self
+            .launch_window_policy
+            .write()
+            .expect("desktop launch window policy lock") = policy;
     }
 
     /// 收完一批文件后告诉总线上的人（「从手机接收」开着的文件选择窗口会选中它们）。没人听也照发。
@@ -509,12 +527,19 @@ fn ensure_directory_readable(path: &Path) -> Result<(), LocalRequestError> {
 
 fn build_primary_connection(
     event_sender: Sender<DesktopActivationEvent>,
-) -> zbus::Result<zbus::blocking::Connection> {
+    launch_window_policy: DesktopLaunchWindowPolicy,
+) -> zbus::Result<(
+    zbus::blocking::Connection,
+    Arc<RwLock<DesktopLaunchWindowPolicy>>,
+)> {
+    let launch_window_policy = Arc::new(RwLock::new(launch_window_policy));
     let connection = zbus::blocking::connection::Builder::session()?
         .serve_at(
             FILE_MANAGER1_OBJECT_PATH,
             FileManager1Interface {
                 event_sender: event_sender.clone(),
+                launch_window_policy: Arc::clone(&launch_window_policy),
+                new_window_launcher: Arc::new(spawn_new_window_process),
             },
         )?
         .serve_at(
@@ -526,7 +551,7 @@ fn build_primary_connection(
         FILE_MANAGER_ACTIVATION_BUS_NAME,
         RequestNameFlags::DoNotQueue.into(),
     )?;
-    Ok(connection)
+    Ok((connection, launch_window_policy))
 }
 
 fn claim_file_manager1_name(
@@ -579,38 +604,111 @@ fn resolve_name_taken_claim(
     forward: impl FnOnce(&[PathBuf]) -> Result<(), FileManagerActivationError>,
 ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
     match policy {
-        DesktopLaunchWindowPolicy::OpenNewWindow => Ok(FileManagerActivationClaim::Detached),
         DesktopLaunchWindowPolicy::MergeIntoExisting => {
             forward(paths)?;
             Ok(FileManagerActivationClaim::Forwarded)
         }
+        DesktopLaunchWindowPolicy::OpenNewWindow => Ok(FileManagerActivationClaim::Detached),
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewWindowLaunchKind {
+    OpenPaths,
+    SelectItems,
+}
+
+type NewWindowLauncher = Arc<
+    dyn Fn(&[PathBuf], NewWindowLaunchKind, &DesktopStartupId) -> zbus::fdo::Result<()>
+        + Send
+        + Sync,
+>;
+
+fn spawn_new_window_process(
+    paths: &[PathBuf],
+    launch_kind: NewWindowLaunchKind,
+    startup_id: &DesktopStartupId,
+) -> zbus::fdo::Result<()> {
+    let executable = std::env::current_exe().map_err(|error| {
+        zbus::fdo::Error::Failed(format!("could not locate current executable: {error}"))
+    })?;
+    let mut arguments = Vec::with_capacity(paths.len() + 4);
+    arguments.push(executable.as_os_str());
+    arguments.push(OsStr::new("--new-window"));
+    match launch_kind {
+        NewWindowLaunchKind::OpenPaths => {}
+        NewWindowLaunchKind::SelectItems => arguments.push(OsStr::new("--select")),
+    }
+    arguments.push(OsStr::new("--"));
+    arguments.extend(paths.iter().map(|path| path.as_os_str()));
+
+    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+    launcher.set_stdin_file_path(Some("/dev/null"));
+    launcher.set_stdout_file_path(Some("/dev/null"));
+    launcher.set_stderr_file_path(Some("/dev/null"));
+    launcher.unsetenv("DESKTOP_STARTUP_ID");
+    launcher.unsetenv("XDG_ACTIVATION_TOKEN");
+    if !startup_id.as_str().is_empty() {
+        launcher.setenv("DESKTOP_STARTUP_ID", startup_id.as_str(), true);
+        launcher.setenv("XDG_ACTIVATION_TOKEN", startup_id.as_str(), true);
+    }
+    launcher
+        .spawn(&arguments)
+        .map(drop)
+        .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+}
+
+#[derive(Clone)]
 struct FileManager1Interface {
     event_sender: Sender<DesktopActivationEvent>,
+    launch_window_policy: Arc<RwLock<DesktopLaunchWindowPolicy>>,
+    new_window_launcher: NewWindowLauncher,
+}
+
+impl FileManager1Interface {
+    fn route_workspace(
+        &self,
+        paths: Vec<PathBuf>,
+        startup_id: DesktopStartupId,
+        launch_kind: NewWindowLaunchKind,
+        classify: impl FnOnce(Vec<PathBuf>) -> Result<LocalWorkspaceRequest, LocalRequestError>,
+    ) -> zbus::fdo::Result<()> {
+        let workspace = classify(paths.clone()).map_err(fdo_request_error)?;
+        let policy = *self
+            .launch_window_policy
+            .read()
+            .expect("desktop launch window policy lock");
+        match policy {
+            DesktopLaunchWindowPolicy::MergeIntoExisting => try_send_event(
+                &self.event_sender,
+                DesktopActivationEvent::MergeWorkspace(workspace, startup_id),
+            ),
+            DesktopLaunchWindowPolicy::OpenNewWindow => {
+                (self.new_window_launcher)(&paths, launch_kind, &startup_id)
+            }
+        }
+    }
 }
 
 #[zbus::interface(name = "org.freedesktop.FileManager1")]
 impl FileManager1Interface {
     fn show_items(&self, uris: Vec<String>, startup_id: String) -> zbus::fdo::Result<()> {
         let startup_id = DesktopStartupId::parse(startup_id).map_err(fdo_request_error)?;
-        let workspace = LocalWorkspaceRequest::from_items(local_paths_from_uris(&uris)?)
-            .map_err(fdo_request_error)?;
-        try_send_event(
-            &self.event_sender,
-            DesktopActivationEvent::MergeWorkspace(workspace, startup_id),
+        self.route_workspace(
+            local_paths_from_uris(&uris)?,
+            startup_id,
+            NewWindowLaunchKind::SelectItems,
+            LocalWorkspaceRequest::from_items,
         )
     }
 
     fn show_folders(&self, uris: Vec<String>, startup_id: String) -> zbus::fdo::Result<()> {
         let startup_id = DesktopStartupId::parse(startup_id).map_err(fdo_request_error)?;
-        let workspace = LocalWorkspaceRequest::from_folders(local_paths_from_uris(&uris)?)
-            .map_err(fdo_request_error)?;
-        try_send_event(
-            &self.event_sender,
-            DesktopActivationEvent::MergeWorkspace(workspace, startup_id),
+        self.route_workspace(
+            local_paths_from_uris(&uris)?,
+            startup_id,
+            NewWindowLaunchKind::OpenPaths,
+            LocalWorkspaceRequest::from_folders,
         )
     }
 

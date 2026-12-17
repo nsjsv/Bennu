@@ -719,6 +719,10 @@ impl FileBrowser {
         startup_rendering_environment: StartupRenderingEnvironment,
     ) -> (Self, Task<Message>) {
         startup_trace::mark_once("file_browser_new_started");
+        // 认领主实例时用的可能是命令行的 `--new-window`；之后别的程序叫 `FileManager1` 时按设置走。
+        if let Some(activation) = &file_manager_activation {
+            activation.set_launch_window_policy(user_config.launch_window_policy.desktop());
+        }
         let window_icon_appearance = Self::startup_appearance(&user_config);
         let placeholder_dir = PathBuf::from("/");
         let options = ScanOptions::default();

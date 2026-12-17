@@ -94,7 +94,7 @@ impl FileBrowser {
         {
             self.apply_media_preferences_to_preview();
         }
-        self.refresh_preview_engine_config();
+        self.refresh_setting_snapshots();
         if before.preview_size_limits != after.preview_size_limits {
             self.preview_size_limit_inputs =
                 config::preview_size_limit_inputs(&after.preview_size_limits);

@@ -186,19 +186,11 @@ fn main() -> std::process::ExitCode {
     startup_trace::mark("desktop_activation_claim_started");
     let launch_window_policy =
         launch_window_override.unwrap_or_else(config::stored_launch_window_policy);
-    let desktop_launch_window_policy = match launch_window_policy {
-        config::LaunchWindowPolicy::MergeIntoExisting => {
-            desktop_linux::DesktopLaunchWindowPolicy::MergeIntoExisting
-        }
-        config::LaunchWindowPolicy::OpenNewWindow => {
-            desktop_linux::DesktopLaunchWindowPolicy::OpenNewWindow
-        }
-    };
     let activation_claim = match primary_request {
         Some(request) => desktop_linux::DesktopActivationRuntime::claim_or_request_primary(request),
         None => desktop_linux::DesktopActivationRuntime::claim_or_forward(
             &activation_paths,
-            desktop_launch_window_policy,
+            launch_window_policy.desktop(),
         ),
     };
     let activation_claim_outcome = match &activation_claim {

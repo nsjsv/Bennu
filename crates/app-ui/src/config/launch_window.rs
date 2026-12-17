@@ -19,6 +19,14 @@ impl LaunchWindowPolicy {
         }
     }
 
+    /// 同一个设置交给系统集成那层：主实例收到 `FileManager1` 的「显示所在位置」时按它开不开新窗口。
+    pub(crate) fn desktop(self) -> desktop_linux::DesktopLaunchWindowPolicy {
+        match self {
+            Self::MergeIntoExisting => desktop_linux::DesktopLaunchWindowPolicy::MergeIntoExisting,
+            Self::OpenNewWindow => desktop_linux::DesktopLaunchWindowPolicy::OpenNewWindow,
+        }
+    }
+
     pub(crate) fn config_value(self) -> &'static str {
         match self {
             Self::MergeIntoExisting => LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING,

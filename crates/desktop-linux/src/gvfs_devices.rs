@@ -77,7 +77,7 @@ fn load_gvfs_storage_devices_on_context(
     monitor: &gio::VolumeMonitor,
 ) -> Result<Vec<StorageDevice>, GvfsDeviceError> {
     let mounts = monitor.mounts();
-    let mut devices = monitor
+    monitor
         .volumes()
         .into_iter()
         .filter_map(|volume| {
@@ -91,14 +91,7 @@ fn load_gvfs_storage_devices_on_context(
                 gvfs_mount_for_volume(&volume, &mounts),
             ))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    devices.sort_by(|left, right| {
-        left.label
-            .to_lowercase()
-            .cmp(&right.label.to_lowercase())
-            .then_with(|| left.id.cmp(&right.id))
-    });
-    Ok(devices)
+        .collect()
 }
 
 async fn mount_gvfs_storage_device_on_context(

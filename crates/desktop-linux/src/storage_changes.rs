@@ -22,6 +22,7 @@ const VOLUME_MONITOR_SIGNALS: [&str; 9] = [
     "drive-disconnected",
     "drive-changed",
 ];
+const MOUNT_TABLE_SIGNALS: [&str; 2] = ["mounts-changed", "mountpoints-changed"];
 
 /// 设备与挂载（含网络位置）有变化时发一个 `()`，一阵变化只发一次。
 ///
@@ -42,11 +43,16 @@ fn gio_volume_changes() -> BoxStream<'static, ()> {
     let connected = run_on_gio_thread(move |monitor| async move {
         // GIO 对象只能在 bennu-gio 线程上用：信号在这里连，也要在这里断，
         // 所以挂一个本地任务等到流被丢弃（发送端关闭）再断开。
-        let handlers = connect_volume_monitor(&monitor, &sender);
+        let table = gio_unix::MountMonitor::get();
+        let volume_signals = connect_changes(&monitor, &VOLUME_MONITOR_SIGNALS, &sender);
+        let table_signals = connect_changes(&table, &MOUNT_TABLE_SIGNALS, &sender);
         MainContext::ref_thread_default().spawn_local(async move {
             sender.closed().await;
-            for handler in handlers {
-                monitor.disconnect(handler);
+            for signal in volume_signals {
+                monitor.disconnect(signal);
+            }
+            for signal in table_signals {
+                table.disconnect(signal);
             }
         });
     });
@@ -61,11 +67,12 @@ fn gio_volume_changes() -> BoxStream<'static, ()> {
         .boxed()
 }
 
-fn connect_volume_monitor(
-    monitor: &gio::VolumeMonitor,
+fn connect_changes(
+    monitor: &impl ObjectExt,
+    signals: &[&str],
     sender: &UnboundedSender<()>,
 ) -> Vec<SignalHandlerId> {
-    VOLUME_MONITOR_SIGNALS
+    signals
         .iter()
         .map(|signal| {
             let sender = sender.clone();
@@ -97,4 +104,27 @@ async fn udisks_signal_stream() -> zbus::Result<MessageStream> {
         .path_namespace("/org/freedesktop/UDisks2")?
         .build();
     MessageStream::for_match_rule(rule, &connection, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mount_table_and_fstab_changes_reach_the_storage_stream_without_a_volume() {
+        MainContext::new()
+            .with_thread_default(|| {
+                let table = gio_unix::MountMonitor::get();
+                let (sender, mut receiver) = mpsc::unbounded_channel();
+                let signals = connect_changes(&table, &MOUNT_TABLE_SIGNALS, &sender);
+                for signal in ["mounts-changed", "mountpoints-changed"] {
+                    table.emit_by_name::<()>(signal, &[]);
+                    receiver.try_recv().unwrap();
+                }
+                for signal in signals {
+                    table.disconnect(signal);
+                }
+            })
+            .unwrap();
+    }
 }

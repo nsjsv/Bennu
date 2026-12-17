@@ -273,7 +273,6 @@ impl Client {
     /// 平台自己生出的输入（粘贴、放下的内容读完了）交给窗口 `window`。
     pub(super) fn deliver(&mut self, window: WindowId, event: InputEvent) {
         self.dispatch_input(window, event);
-        self.after_event();
     }
 
     /// 拖进来的东西停在窗口 `window` 上的 `(x, y)`（表面上的逻辑坐标）：问应用能不能放，告诉对方。
@@ -306,7 +305,6 @@ impl Client {
             (DndAction::empty(), DndAction::empty())
         };
         offer.set_actions(actions, preferred);
-        self.after_event();
     }
 
     fn current_drag(&self) -> Option<DragOffer> {

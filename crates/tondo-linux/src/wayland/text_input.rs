@@ -104,7 +104,6 @@ impl Dispatch<ZwpTextInputV3, ()> for Client {
                 if let Some(window) = state.text_input.entered.take() {
                     state.dispatch_input(window, InputEvent::Ime(ImeInput::Preedit(None)));
                 }
-                state.after_event();
             }
             Event::PreeditString {
                 text,
@@ -140,7 +139,6 @@ impl Dispatch<ZwpTextInputV3, ()> for Client {
                     state.dispatch_input(window, InputEvent::Ime(ImeInput::Commit(text)));
                 }
                 state.dispatch_input(window, InputEvent::Ime(ImeInput::Preedit(pending.preedit)));
-                state.after_event();
             }
             _ => {}
         }

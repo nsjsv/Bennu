@@ -13,13 +13,15 @@ use xkbcommon::xkb as xkbc;
 
 use super::client::Client;
 use crate::cursor::cursor_icon;
-use crate::keys::key_input;
+use crate::keys::{key_input, LatinKeys};
 
 /// 布局和按着的修饰键：xkbcommon 从服务器读，换了键盘、换了布局重读。
 pub(crate) struct Keyboard {
     context: xkbc::Context,
     device: i32,
     state: xkbc::State,
+    /// 各键在拉丁字母布局里的字（快捷键用），跟着布局表重建。
+    latin: LatinKeys,
 }
 
 impl Keyboard {
@@ -37,7 +39,7 @@ impl Keyboard {
         );
         let context = xkbc::Context::new(xkbc::CONTEXT_NO_FLAGS);
         let device = xkbc::x11::get_core_keyboard_device_id(conn);
-        let state = load_state(&context, conn, device);
+        let (state, latin) = load_state(&context, conn, device);
         // 换了键盘、布局、按着的修饰键都要知道。
         let events = xkb::EventType::NEW_KEYBOARD_NOTIFY
             | xkb::EventType::MAP_NOTIFY
@@ -54,6 +56,7 @@ impl Keyboard {
             context,
             device,
             state,
+            latin,
         })
     }
 
@@ -71,10 +74,15 @@ impl Keyboard {
     }
 }
 
-fn load_state(context: &xkbc::Context, conn: &XCBConnection, device: i32) -> xkbc::State {
+fn load_state(
+    context: &xkbc::Context,
+    conn: &XCBConnection,
+    device: i32,
+) -> (xkbc::State, LatinKeys) {
     let keymap =
         xkbc::x11::keymap_new_from_device(context, conn, device, xkbc::KEYMAP_COMPILE_NO_FLAGS);
-    xkbc::x11::state_new_from_device(&keymap, conn, device)
+    let state = xkbc::x11::state_new_from_device(&keymap, conn, device);
+    (state, LatinKeys::new(&keymap))
 }
 
 /// 主题里的指针，按形状要过的留着（就几种形状）。
@@ -144,10 +152,12 @@ impl Client {
     /// 按下一个键（输入法没要的）：按现在的布局翻成键符和字。
     pub(crate) fn key_down(&mut self, window: WindowId, keycode: u8) {
         let code = xkbc::Keycode::from(keycode);
-        let state = &self.keyboard.state;
-        let keysym = state.key_get_one_sym(code);
-        let utf8 = state.key_get_utf8(code);
-        let input = key_input(keysym, Some(utf8), self.modifiers);
+        let keyboard = &self.keyboard;
+        let keysym = keyboard.state.key_get_one_sym(code);
+        let utf8 = keyboard.state.key_get_utf8(code);
+        let input = key_input(keysym, Some(utf8), self.modifiers, || {
+            keyboard.latin.get(code)
+        });
         self.dispatch_input(window, InputEvent::Key(input));
     }
 
@@ -178,7 +188,8 @@ impl Client {
     pub(crate) fn keymap_changed(&mut self) {
         let keyboard = &mut self.keyboard;
         keyboard.device = xkbc::x11::get_core_keyboard_device_id(&*self.conn);
-        keyboard.state = load_state(&keyboard.context, &self.conn, keyboard.device);
+        (keyboard.state, keyboard.latin) =
+            load_state(&keyboard.context, &self.conn, keyboard.device);
     }
 
     /// 窗口（不是弹出面）拿到、丢了键盘焦点。抓住键盘、放开引起的不算（开菜单时抓）。

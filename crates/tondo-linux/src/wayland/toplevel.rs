@@ -54,6 +54,8 @@ pub(crate) struct Toplevel {
     pub(crate) wakeup: Option<(Instant, RegistrationToken)>,
     /// 定时器到点了、弹出面刚配置好：下一次有机会就画一帧，不管应用说要不要。
     pub(crate) woken: bool,
+    /// 尺寸、缩放或外框变了，还没按新的画：合成器在等新尺寸的画面，这次醒来最后就画，不等帧回调。
+    pub(crate) resized: bool,
     previous_frame: Duration,
     /// 指针在内容里（不在外框上）：离开内容时要告诉应用一次。
     pub(crate) pointer_in_content: bool,
@@ -108,6 +110,7 @@ impl Toplevel {
             retry: None,
             wakeup: None,
             woken: false,
+            resized: false,
             previous_frame: Duration::ZERO,
             pointer_in_content: false,
             content_grab: false,
@@ -194,7 +197,8 @@ impl Toplevel {
 }
 
 impl Client {
-    /// 尺寸、缩放或外框变了。不等帧回调马上画：合成器在等新尺寸的画面。
+    /// 尺寸、缩放或外框变了。画留到这次醒来最后（[`Client::after_event`]）、不等帧回调：合成器常把缩放和
+    /// 新尺寸放在同一批里发，在这里就画会先按旧尺寸整窗白画一帧。
     ///
     /// 表面 = 内容 + 四周的外框。分数缩放下缓冲区按「表面逻辑尺寸 × 缩放」取整，外框按自己的
     /// 逻辑宽度取整，剩下的给内容：三者凑得严丝合缝，合成器不必再缩放一次（会发虚）。
@@ -212,11 +216,9 @@ impl Client {
         top.scaling.apply_to(top.window.wl_surface(), surface);
         top.window
             .set_window_geometry(margin, margin, width, height);
-        let (id, factor, configured) = (top.id, top.scaling.factor(), top.configured);
+        top.resized = true;
+        let (id, factor) = (top.id, top.scaling.factor());
         self.app.configure(id, content, factor);
-        if configured {
-            self.draw(index);
-        }
     }
 
     /// 应用要合成器对窗口 `index` 做的。拖窗口、弹窗口菜单要最近一次按下的序号。
@@ -266,6 +268,7 @@ impl Client {
         self.sync_rendering(index);
         let top = &mut self.windows[index];
         top.woken = false;
+        top.resized = false;
         let started = Instant::now();
         let mut damage = Damage::default();
         let frame = FrameContext {
@@ -409,8 +412,8 @@ impl Client {
                 if let Some(index) = client.index_of(window) {
                     client.windows[index].retry = None;
                 }
-                // 等着的这段时间里交了画面、挂了帧回调的，等它回来再画，不在两次刷新之间多画一帧。
-                client.after_event();
+                // 画不画由这次醒来最后的 after_event 看：等着的这段时间里交了画面、挂了帧回调的，等它回来
+                // 再画，不在两次刷新之间多画一帧。
                 TimeoutAction::Drop
             },
         );

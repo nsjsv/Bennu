@@ -341,7 +341,6 @@ impl PopupHandler for Client {
         );
         // 新的一块要整面画：不等应用说要不要帧。
         self.windows[index].woken = true;
-        self.after_event();
     }
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &XdgPopup) {
@@ -356,7 +355,6 @@ impl PopupHandler for Client {
         }
         popups.close_from(position);
         self.dispatch_input(window, InputEvent::PopupClosed(id));
-        self.after_event();
     }
 }
 

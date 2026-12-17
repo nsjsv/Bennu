@@ -1,6 +1,6 @@
 use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::seat::keyboard::{
-    KeyEvent, KeyboardHandler, Keysym, Modifiers as XkbModifiers,
+    KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers,
 };
 use smithay_client_toolkit::seat::pointer::{
     AxisScroll, PointerData, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, BTN_LEFT,
@@ -13,10 +13,11 @@ use wayland_client::protocol::wl_pointer::{AxisSource, WlPointer};
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle};
+use xkbcommon::xkb;
 
 use super::window::Client;
 use crate::decoration::Zone;
-use crate::keys::key_input;
+use crate::keys::{key_input, LatinKeys};
 
 impl SeatHandler for Client {
     fn seat_state(&mut self) -> &mut SeatState {
@@ -108,7 +109,6 @@ impl KeyboardHandler for Client {
             self.windows[index].access.update_window_focus_state(true);
             self.dispatch_input(window, InputEvent::KeyboardFocus(true));
         }
-        self.after_event();
     }
 
     fn leave(
@@ -130,7 +130,6 @@ impl KeyboardHandler for Client {
             self.set_modifiers(window, Modifiers::default());
             self.dispatch_input(window, InputEvent::KeyboardFocus(false));
         }
-        self.after_event();
     }
 
     fn press_key(
@@ -176,7 +175,49 @@ impl KeyboardHandler for Client {
                 logo: modifiers.logo,
             },
         );
-        self.after_event();
+    }
+
+    /// 布局表换了（连上键盘时也来一次）：留下文本，要查拉丁字母时再编（[`WaylandLatinKeys`]）。
+    fn update_keymap(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        keymap: Keymap<'_>,
+    ) {
+        self.latin_keys = WaylandLatinKeys::Text(keymap.as_string());
+    }
+}
+
+/// 各键在拉丁字母布局里的字（[`LatinKeys`]）。键盘库手里那份布局表不能跨线程共享、拿不出来，只能照文本另编
+/// 一份，要 0.7 ms 上下；多数人一直用拉丁字母布局、从来用不上，所以留着文本，第一次要查时才编，编完文本就丢。
+pub(crate) enum WaylandLatinKeys {
+    Text(String),
+    Table(LatinKeys),
+}
+
+impl WaylandLatinKeys {
+    fn get(&mut self, code: xkb::Keycode) -> Option<Keysym> {
+        if let Self::Text(text) = self {
+            let context = xkb::Context::new(
+                xkb::CONTEXT_NO_DEFAULT_INCLUDES | xkb::CONTEXT_NO_ENVIRONMENT_NAMES,
+            );
+            let keymap = xkb::Keymap::new_from_string(
+                &context,
+                std::mem::take(text),
+                xkb::KEYMAP_FORMAT_TEXT_V1,
+                xkb::KEYMAP_COMPILE_NO_FLAGS,
+            );
+            *self = Self::Table(
+                keymap
+                    .map(|keymap| LatinKeys::new(&keymap))
+                    .unwrap_or_default(),
+            );
+        }
+        match self {
+            Self::Table(table) => table.get(code),
+            Self::Text(_) => None,
+        }
     }
 }
 
@@ -193,11 +234,12 @@ impl Client {
         let Some(window) = self.keyboard_window else {
             return;
         };
-        self.dispatch_input(
-            window,
-            InputEvent::Key(key_input(event.keysym, event.utf8, self.modifiers)),
-        );
-        self.after_event();
+        let latin_keys = &mut self.latin_keys;
+        let input = key_input(event.keysym, event.utf8, self.modifiers, || {
+            // 键盘协议给的是 evdev 的键码，键盘库的键码比它大 8。
+            latin_keys.get(xkb::Keycode::new(event.raw_code + 8))
+        });
+        self.dispatch_input(window, InputEvent::Key(input));
     }
 
     /// 窗口 `index` 的面上的一个指针事件（弹出面上的另算）：外框上的拖着改大小，内容里的交给应用。
@@ -303,7 +345,6 @@ impl PointerHandler for Client {
                 self.dispatch_input(window, input);
             }
         }
-        self.after_event();
     }
 }
 
@@ -365,5 +406,32 @@ fn button_from_code(code: u32) -> PointerButton {
         BTN_RIGHT => PointerButton::Secondary,
         BTN_MIDDLE => PointerButton::Middle,
         _ => PointerButton::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WaylandLatinKeys;
+    use xkbcommon::xkb::{self, Keycode, Keysym};
+
+    /// 合成器发来的是布局表的文本：第一次查时照它编，查得到别的布局里的拉丁字母。
+    #[test]
+    fn latin_keys_compile_from_the_compositor_keymap_text_on_first_lookup() {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let keymap = xkb::Keymap::new_from_names(
+            &context,
+            "",
+            "",
+            "ru,us",
+            "",
+            None,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .expect("系统里有 xkeyboard-config");
+        let mut latin = WaylandLatinKeys::Text(keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1));
+        let key_c = Keycode::new(54);
+        assert_eq!(latin.get(key_c), Some(Keysym::c));
+        assert!(matches!(latin, WaylandLatinKeys::Table(_)));
+        assert_eq!(latin.get(key_c), Some(Keysym::c));
     }
 }

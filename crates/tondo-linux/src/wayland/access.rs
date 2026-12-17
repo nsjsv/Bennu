@@ -25,7 +25,6 @@ impl Client {
             AccessEvent::Action(window, request) => {
                 if self.index_of(window).is_some() {
                     self.app.accessibility_action(window, request);
-                    self.after_event();
                 }
             }
         }

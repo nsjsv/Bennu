@@ -27,10 +27,18 @@ use wayland_client::ConnectError;
 /// 跑应用，直到它窗口一个都不报、也没有托盘图标了（或者要退出）。Wayland 会话里走 Wayland（经 XWayland 的
 /// X11 窗口没有分数缩放，字发虚），不然走 X11。
 pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
-    match std::env::var_os("WAYLAND_DISPLAY") {
-        Some(_) => wayland::run(app, app_id),
-        None => x11::run(app, app_id),
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        match wayland::connect() {
+            Ok(session) => return wayland::run(session, app, app_id),
+            // 留下的 WAYLAND_DISPLAY 已经失效（换了会话、经 ssh、换了用户）、合成器太老缺开窗口的接口：
+            // 应用还没碰，有 X 就改走 X11，总比打不开强。
+            Err(error) if std::env::var_os("DISPLAY").is_some() => {
+                eprintln!("Wayland 用不了，改走 X11：{error}");
+            }
+            Err(error) => return Err(error),
+        }
     }
+    x11::run(app, app_id)
 }
 
 #[derive(Debug, thiserror::Error)]

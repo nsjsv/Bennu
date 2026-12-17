@@ -134,7 +134,6 @@ impl Client {
     fn launch_token(&mut self, id: u64, token: Option<String>) {
         if self.launches.answer(id) {
             self.app.launch_token(id, token);
-            self.after_event();
         }
     }
 }

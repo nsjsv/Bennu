@@ -1,6 +1,6 @@
 //! 和合成器的连接，应用的窗口们。全局的（座位、剪贴板、输入法、事件循环）在 [`Client`] 里，每个窗口一个
-//! [`Toplevel`]。应用报哪些窗口就开哪些（[`Application::windows`]）：每处理完合成器的一件事、一个定时、
-//! 一次叫醒，都照应用现在报的建、收窗口，再看各窗口要不要画。
+//! [`Toplevel`]。应用报哪些窗口就开哪些（[`Application::windows`]）：事件循环每醒来一次，把这次的事（合成器的
+//! 一批事件、定时、叫醒）处理完，照应用现在报的建、收窗口，再看各窗口要不要画。
 
 use std::sync::Arc;
 
@@ -23,12 +23,12 @@ use smithay_client_toolkit::{
     delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 use tondo::{Application, InputEvent, Modifiers, Rect, WindowId, WindowRequests};
-use wayland_client::globals::registry_queue_init;
+use wayland_client::globals::{registry_queue_init, GlobalList};
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, QueueHandle};
+use wayland_client::{Connection, EventQueue, QueueHandle};
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
 use wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1;
@@ -37,6 +37,7 @@ use wayland_protocols::xdg::foreign::zv2::client::zxdg_importer_v2::ZxdgImporter
 use super::activation::{bind_activation, startup_token};
 use super::awake::bind_idle_inhibit;
 use super::icon::{bind_icons, Icons};
+use super::input::WaylandLatinKeys;
 use super::parent::{bind_dialogs, bind_importer};
 use super::regions::bind_effects;
 use super::scale::ScaleManagers;
@@ -47,14 +48,49 @@ use crate::access::AccessEvent;
 use crate::bus::Bus;
 use crate::cursor::cursor_icon;
 use crate::gpu::Gpu;
+use crate::keys::LatinKeys;
 use crate::launch::Launches;
 use crate::tray::TrayService;
 use crate::RunError;
 
-/// 跑应用，直到它窗口一个都不报、也没有托盘图标了（或者要退出）。空闲时阻塞在 Wayland 连接上，不定时醒。
-pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
+/// 连上了、开窗口必需的接口都有的合成器。还没碰应用：到这一步之前出的错，调用方可以换 X11 再试。
+pub(crate) struct Session {
+    connection: Connection,
+    globals: GlobalList,
+    event_queue: EventQueue<Client>,
+    compositor: CompositorState,
+    xdg_shell: XdgShell,
+    shm: Shm,
+}
+
+pub(crate) fn connect() -> Result<Session, RunError> {
     let connection = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<Client>(&connection)?;
+    let queue = event_queue.handle();
+    Ok(Session {
+        compositor: CompositorState::bind(&globals, &queue)?,
+        xdg_shell: XdgShell::bind(&globals, &queue)?,
+        shm: Shm::bind(&globals, &queue)?,
+        connection,
+        globals,
+        event_queue,
+    })
+}
+
+/// 跑应用，直到它窗口一个都不报、也没有托盘图标了（或者要退出）。空闲时阻塞在 Wayland 连接上，不定时醒。
+pub(crate) fn run(
+    session: Session,
+    app: Box<dyn Application>,
+    app_id: &str,
+) -> Result<(), RunError> {
+    let Session {
+        connection,
+        globals,
+        event_queue,
+        compositor,
+        xdg_shell,
+        shm,
+    } = session;
     let queue = event_queue.handle();
     let mut event_loop = EventLoop::<Client>::try_new()?;
     WaylandSource::new(connection.clone(), event_queue)
@@ -73,7 +109,6 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
 
     let bus = crate::bus::start(&event_loop.handle(), |client: &mut Client, message| {
         message.deliver(&mut *client.app);
-        client.after_event();
     })?;
     let mut client = Client {
         bus,
@@ -81,9 +116,9 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &queue),
         outputs: OutputState::new(&globals, &queue),
-        compositor: CompositorState::bind(&globals, &queue)?,
-        xdg_shell: XdgShell::bind(&globals, &queue)?,
-        shm: Shm::bind(&globals, &queue)?,
+        compositor,
+        xdg_shell,
+        shm,
         scales: ScaleManagers::bind(&globals, &queue),
         effects: bind_effects(&globals, &queue),
         importer: bind_importer(&globals, &queue),
@@ -102,6 +137,7 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
         keyboard: None,
         keyboard_window: None,
         modifiers: Modifiers::default(),
+        latin_keys: WaylandLatinKeys::Table(LatinKeys::default()),
         last_press: None,
         text_input: TextInput::bind(&globals, &queue),
         transfers: Transfers::bind(&globals, &queue),
@@ -119,13 +155,13 @@ pub fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunError> {
         .handle()
         .insert_source(woken, |(), &mut (), client| {
             client.app.woken();
-            client.after_event();
         })
         .map_err(|error| error.error)?;
     client.app.set_waker(Arc::new(move || ping.ping()));
     client.sync_windows();
     while !client.exit {
         event_loop.dispatch(None, &mut client)?;
+        client.after_event();
     }
     client.failure.map_or(Ok(()), Err)
 }
@@ -170,6 +206,8 @@ pub(crate) struct Client {
     /// 键盘焦点在哪个窗口（或它的弹出面）上：按键交给它。
     pub(crate) keyboard_window: Option<WindowId>,
     pub(crate) modifiers: Modifiers,
+    /// 各键在拉丁字母布局里的字（快捷键用），跟着键盘的布局表重建。
+    pub(crate) latin_keys: WaylandLatinKeys,
     /// 最近一次按下的座位和序号：让窗口管理器拖窗口、改大小时要用。
     pub(crate) last_press: Option<(WlSeat, u32)>,
     pub(crate) text_input: TextInput,
@@ -259,7 +297,7 @@ impl Client {
     }
 
     /// 把一个输入交给窗口 `window`，执行它要窗口做的事，再把它要的交回去（拖放时要看能不能放）。
-    /// 已经收掉的窗口（合成器、定时、管道里还排着给它的事）不交。一批输入都交完后再调用
+    /// 已经收掉的窗口（合成器、定时、管道里还排着给它的事）不交。画留给这次醒来最后的
     /// [`Self::after_event`]。
     pub(crate) fn dispatch_input(&mut self, window: WindowId, event: InputEvent) -> WindowRequests {
         let mut requests = WindowRequests::default();
@@ -280,8 +318,9 @@ impl Client {
         requests
     }
 
-    /// 合成器的一件事、一个定时、一次叫醒处理完：照应用报的建、收窗口，输入法、指针形状跟上，
-    /// 各窗口要画的画、定时跟上（应用状态是共用的，一个窗口里的输入可能让别的窗口也要画）。
+    /// 事件循环醒来一次、这次的事（合成器的一批事件、定时、叫醒）都处理完：照应用报的建、收窗口，输入法、
+    /// 指针形状跟上，各窗口要画的画、定时跟上（应用状态是共用的，一个窗口里的输入可能让别的窗口也要画）。
+    /// 不在每件事后面做：合成器常把缩放和新尺寸放在同一批里发，逐件做会先按旧尺寸整窗多画一帧。
     pub(crate) fn after_event(&mut self) {
         self.sync_windows();
         crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
@@ -303,10 +342,12 @@ impl Client {
         self.sync_accessibility();
     }
 
-    /// 配置好了、没在等帧回调，应用要画（或者定时到了、弹出面刚配置好，不管应用说要不要）。
+    /// 配置好了，尺寸变了（不等帧回调），或者没在等帧回调、应用要画（或者定时到了、弹出面刚配置好，不管
+    /// 应用说要不要）。
     fn wants_redraw(&self, index: usize) -> bool {
         let top = &self.windows[index];
-        top.configured && !top.frame_pending && (top.woken || self.app.wants_frame(top.id))
+        let ready = !top.frame_pending && (top.woken || self.app.wants_frame(top.id));
+        top.configured && (top.resized || ready)
     }
 
     /// 让事件循环在窗口 `index` 要求的时刻醒来；时刻变了就换掉原来的定时器。
@@ -330,7 +371,6 @@ impl Client {
                         client.windows[index].wakeup = None;
                         client.windows[index].woken = true;
                     }
-                    client.after_event();
                     TimeoutAction::Drop
                 });
         if let Ok(token) = inserted {
@@ -391,7 +431,6 @@ impl CompositorHandler for Client {
         if let Some((index, None)) = self.locate(surface) {
             self.windows[index].scaling.set_integer(factor);
             self.resized(index);
-            self.after_event();
         }
     }
 
@@ -408,7 +447,6 @@ impl CompositorHandler for Client {
         if let Some((index, _)) = self.locate(surface) {
             self.windows[index].frame_pending = false;
         }
-        self.after_event();
     }
 
     fn surface_enter(
@@ -441,7 +479,6 @@ impl WindowHandler for Client {
             return;
         };
         self.dispatch_input(id, InputEvent::CloseRequested);
-        self.after_event();
     }
 
     fn configure(
@@ -460,7 +497,6 @@ impl WindowHandler for Client {
             self.dispatch_input(id, InputEvent::WindowState(state));
         }
         self.resized(index);
-        self.after_event();
     }
 }
 

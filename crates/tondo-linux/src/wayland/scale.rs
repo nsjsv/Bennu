@@ -198,13 +198,11 @@ impl Dispatch<WpFractionalScaleV1, ScaleOf> for Client {
                 };
                 if client.windows[index].scaling.set_preferred(scale) {
                     client.resized(index);
-                    client.after_event();
                 }
             }
             ScaleOf::Popup(window, id) => {
                 let scale = f64::from(scale) / FRACTIONAL_DENOMINATOR;
                 client.dispatch_input(window, InputEvent::PopupScaled { id, scale });
-                client.after_event();
             }
         }
     }

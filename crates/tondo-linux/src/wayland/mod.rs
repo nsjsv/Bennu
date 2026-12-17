@@ -17,4 +17,4 @@ mod toplevel;
 mod transfer;
 mod window;
 
-pub(crate) use window::run;
+pub(crate) use window::{connect, run};

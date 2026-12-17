@@ -10,9 +10,10 @@ use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
 use smithay_client_toolkit::reexports::calloop::ping::make_ping;
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle};
+use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle, RegistrationToken};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, RepeatInfo};
 use smithay_client_toolkit::seat::pointer::{CursorIcon, ThemedPointer};
 use smithay_client_toolkit::seat::SeatState;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
@@ -37,7 +38,7 @@ use wayland_protocols::xdg::foreign::zv2::client::zxdg_importer_v2::ZxdgImporter
 use super::activation::{bind_activation, startup_token};
 use super::awake::bind_idle_inhibit;
 use super::icon::{bind_icons, Icons};
-use super::input::WaylandLatinKeys;
+use super::input::WaylandKeymap;
 use super::parent::{bind_dialogs, bind_importer};
 use super::regions::bind_effects;
 use super::scale::ScaleManagers;
@@ -48,7 +49,6 @@ use crate::access::AccessEvent;
 use crate::bus::Bus;
 use crate::cursor::cursor_icon;
 use crate::gpu::Gpu;
-use crate::keys::LatinKeys;
 use crate::launch::Launches;
 use crate::tray::TrayService;
 use crate::RunError;
@@ -137,7 +137,9 @@ pub(crate) fn run(
         keyboard: None,
         keyboard_window: None,
         modifiers: Modifiers::default(),
-        latin_keys: WaylandLatinKeys::Table(LatinKeys::default()),
+        keymap: WaylandKeymap::default(),
+        repeat_info: RepeatInfo::Disable,
+        repeating: None,
         last_press: None,
         text_input: TextInput::bind(&globals, &queue),
         transfers: Transfers::bind(&globals, &queue),
@@ -206,8 +208,11 @@ pub(crate) struct Client {
     /// 键盘焦点在哪个窗口（或它的弹出面）上：按键交给它。
     pub(crate) keyboard_window: Option<WindowId>,
     pub(crate) modifiers: Modifiers,
-    /// 各键在拉丁字母布局里的字（快捷键用），跟着键盘的布局表重建。
-    pub(crate) latin_keys: WaylandLatinKeys,
+    /// 键盘的布局表里要查的（快捷键换拉丁字母、按住重不重复）。
+    pub(crate) keymap: WaylandKeymap,
+    pub(crate) repeat_info: RepeatInfo,
+    /// 按住、正在重复的键和它的定时器。
+    pub(crate) repeating: Option<(KeyEvent, RegistrationToken)>,
     /// 最近一次按下的座位和序号：让窗口管理器拖窗口、改大小时要用。
     pub(crate) last_press: Option<(WlSeat, u32)>,
     pub(crate) text_input: TextInput,

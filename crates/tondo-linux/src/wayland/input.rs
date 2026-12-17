@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use smithay_client_toolkit::compositor::SurfaceData;
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::seat::keyboard::{
-    KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers,
+    KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers, RepeatInfo,
 };
 use smithay_client_toolkit::seat::pointer::{
     AxisScroll, PointerData, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, BTN_LEFT,
@@ -40,16 +43,7 @@ impl SeatHandler for Client {
             self.transfers.add_seat(&seat, queue);
         }
         if capability == Capability::Keyboard && self.keyboard.is_none() {
-            let keyboard = self.seats.get_keyboard_with_repeat(
-                queue,
-                &seat,
-                None,
-                self.loop_handle.clone(),
-                Box::new(|client: &mut Client, _: &WlKeyboard, event: KeyEvent| {
-                    client.key_pressed(event);
-                }),
-            );
-            self.keyboard = keyboard.ok();
+            self.keyboard = self.seats.get_keyboard(queue, &seat, None).ok();
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             let cursor_surface = self.compositor.create_surface(queue);
@@ -72,6 +66,7 @@ impl SeatHandler for Client {
         capability: Capability,
     ) {
         if capability == Capability::Keyboard {
+            self.stop_repeat();
             if let Some(keyboard) = self.keyboard.take() {
                 keyboard.release();
             }
@@ -119,6 +114,7 @@ impl KeyboardHandler for Client {
         surface: &WlSurface,
         _: u32,
     ) {
+        self.stop_repeat();
         let Some((index, popup)) = self.locate(surface) else {
             return;
         };
@@ -141,6 +137,7 @@ impl KeyboardHandler for Client {
         event: KeyEvent,
     ) {
         self.transfers.serial = serial;
+        self.start_repeat(&event);
         self.key_pressed(event);
     }
 
@@ -150,8 +147,23 @@ impl KeyboardHandler for Client {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
-        _: KeyEvent,
+        event: KeyEvent,
     ) {
+        let held = self.repeating.as_ref().map(|(held, _)| held.raw_code);
+        if held == Some(event.raw_code) {
+            self.stop_repeat();
+        }
+    }
+
+    /// 按住多久开始重复、一秒几下（连上键盘时来一次）。
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat_info = info;
     }
 
     fn update_modifiers(
@@ -177,7 +189,7 @@ impl KeyboardHandler for Client {
         );
     }
 
-    /// 布局表换了（连上键盘时也来一次）：留下文本，要查拉丁字母时再编（[`WaylandLatinKeys`]）。
+    /// 布局表换了（连上键盘时也来一次）：留下文本，要查时再编（[`WaylandKeymap`]）。
     fn update_keymap(
         &mut self,
         _: &Connection,
@@ -185,39 +197,54 @@ impl KeyboardHandler for Client {
         _: &WlKeyboard,
         keymap: Keymap<'_>,
     ) {
-        self.latin_keys = WaylandLatinKeys::Text(keymap.as_string());
+        self.keymap.text = Some(keymap.as_string());
     }
 }
 
-/// 各键在拉丁字母布局里的字（[`LatinKeys`]）。键盘库手里那份布局表不能跨线程共享、拿不出来，只能照文本另编
-/// 一份，要 0.7 ms 上下；多数人一直用拉丁字母布局、从来用不上，所以留着文本，第一次要查时才编，编完文本就丢。
-pub(crate) enum WaylandLatinKeys {
-    Text(String),
-    Table(LatinKeys),
+/// 布局表里自己要查的：各键在拉丁字母布局里的字（[`LatinKeys`]），哪些键按住不重复（修饰键这类）。键盘库手里那份
+/// 布局表不能跨线程共享、拿不出来，只能照文本另编一份，要 0.7 ms 上下；连上键盘时（开窗口那一下）不编，留着文本，
+/// 第一次按键时才编，编完文本就丢。
+#[derive(Default)]
+pub(crate) struct WaylandKeymap {
+    /// 合成器新给的、还没编的布局表。
+    text: Option<String>,
+    latin: LatinKeys,
+    /// 按住不重复的键。
+    still: Box<[xkb::Keycode]>,
 }
 
-impl WaylandLatinKeys {
-    fn get(&mut self, code: xkb::Keycode) -> Option<Keysym> {
-        if let Self::Text(text) = self {
+impl WaylandKeymap {
+    fn compiled(&mut self) -> &Self {
+        if let Some(text) = self.text.take() {
             let context = xkb::Context::new(
                 xkb::CONTEXT_NO_DEFAULT_INCLUDES | xkb::CONTEXT_NO_ENVIRONMENT_NAMES,
             );
             let keymap = xkb::Keymap::new_from_string(
                 &context,
-                std::mem::take(text),
+                text,
                 xkb::KEYMAP_FORMAT_TEXT_V1,
                 xkb::KEYMAP_COMPILE_NO_FLAGS,
             );
-            *self = Self::Table(
-                keymap
-                    .map(|keymap| LatinKeys::new(&keymap))
-                    .unwrap_or_default(),
-            );
+            *self = keymap
+                .map(|keymap| Self {
+                    text: None,
+                    latin: LatinKeys::new(&keymap),
+                    still: (keymap.min_keycode().raw()..=keymap.max_keycode().raw())
+                        .map(xkb::Keycode::new)
+                        .filter(|code| !keymap.key_repeats(*code))
+                        .collect(),
+                })
+                .unwrap_or_default();
         }
-        match self {
-            Self::Table(table) => table.get(code),
-            Self::Text(_) => None,
-        }
+        self
+    }
+
+    fn latin(&mut self, code: xkb::Keycode) -> Option<Keysym> {
+        self.compiled().latin.get(code)
+    }
+
+    fn repeats(&mut self, code: xkb::Keycode) -> bool {
+        !self.compiled().still.contains(&code)
     }
 }
 
@@ -230,16 +257,48 @@ impl Client {
         }
     }
 
-    pub(crate) fn key_pressed(&mut self, event: KeyEvent) {
+    fn key_pressed(&mut self, event: KeyEvent) {
         let Some(window) = self.keyboard_window else {
             return;
         };
-        let latin_keys = &mut self.latin_keys;
+        let (keymap, code) = (&mut self.keymap, keycode(&event));
         let input = key_input(event.keysym, event.utf8, self.modifiers, || {
-            // 键盘协议给的是 evdev 的键码，键盘库的键码比它大 8。
-            latin_keys.get(xkb::Keycode::new(event.raw_code + 8))
+            keymap.latin(code)
         });
         self.dispatch_input(window, InputEvent::Key(input));
+    }
+
+    /// 按住不放的键自己重复，定时器只经参数拿 `Client`。不用键盘库的重复：它把事件循环的句柄存进键盘对象和定时器，
+    /// 事件循环又拿着它们，收不掉；界面线程退出后 Wayland 连接还开着，合成器等不到关窗口，窗口留在屏幕上不动。
+    /// 修饰键这类不重复的按下去不打断正在重复的键（按住退格再按 Ctrl，接着删）。
+    fn start_repeat(&mut self, event: &KeyEvent) {
+        let RepeatInfo::Repeat { rate, delay } = self.repeat_info else {
+            return;
+        };
+        if !self.keymap.repeats(keycode(event)) {
+            return;
+        }
+        self.stop_repeat();
+        let gap = Duration::from_micros(1_000_000 / u64::from(rate.get()));
+        let timer = Timer::from_duration(Duration::from_millis(delay.into()));
+        let token = self
+            .loop_handle
+            .insert_source(timer, move |_, _, client| client.repeat_key(gap));
+        self.repeating = token.ok().map(|token| (event.clone(), token));
+    }
+
+    fn repeat_key(&mut self, gap: Duration) -> TimeoutAction {
+        let Some((event, _)) = &self.repeating else {
+            return TimeoutAction::Drop;
+        };
+        self.key_pressed(event.clone());
+        TimeoutAction::ToDuration(gap)
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some((_, token)) = self.repeating.take() {
+            self.loop_handle.remove(token);
+        }
     }
 
     /// 窗口 `index` 的面上的一个指针事件（弹出面上的另算）：外框上的拖着改大小，内容里的交给应用。
@@ -400,6 +459,11 @@ fn scroll_delta(along: AxisScroll, source: Option<AxisSource>, factor: f64) -> O
     (along.discrete != 0).then_some(ScrollDelta::Steps(f64::from(along.discrete)))
 }
 
+/// 键盘协议给的是 evdev 的键码，键盘库的键码比它大 8。
+fn keycode(event: &KeyEvent) -> xkb::Keycode {
+    xkb::Keycode::new(event.raw_code + 8)
+}
+
 fn button_from_code(code: u32) -> PointerButton {
     match code {
         BTN_LEFT => PointerButton::Primary,
@@ -411,27 +475,46 @@ fn button_from_code(code: u32) -> PointerButton {
 
 #[cfg(test)]
 mod tests {
-    use super::WaylandLatinKeys;
+    use super::WaylandKeymap;
     use xkbcommon::xkb::{self, Keycode, Keysym};
 
-    /// 合成器发来的是布局表的文本：第一次查时照它编，查得到别的布局里的拉丁字母。
-    #[test]
-    fn latin_keys_compile_from_the_compositor_keymap_text_on_first_lookup() {
+    /// 合成器发来的布局表文本。
+    fn compositor_keymap(layouts: &str) -> WaylandKeymap {
         let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
         let keymap = xkb::Keymap::new_from_names(
             &context,
             "",
             "",
-            "ru,us",
+            layouts,
             "",
             None,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
         .expect("系统里有 xkeyboard-config");
-        let mut latin = WaylandLatinKeys::Text(keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1));
+        WaylandKeymap {
+            text: Some(keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)),
+            ..WaylandKeymap::default()
+        }
+    }
+
+    /// 第一次查时照文本编，查得到别的布局里的拉丁字母。
+    #[test]
+    fn latin_keys_compile_from_the_compositor_keymap_text_on_first_lookup() {
+        let mut keymap = compositor_keymap("ru,us");
         let key_c = Keycode::new(54);
-        assert_eq!(latin.get(key_c), Some(Keysym::c));
-        assert!(matches!(latin, WaylandLatinKeys::Table(_)));
-        assert_eq!(latin.get(key_c), Some(Keysym::c));
+        assert_eq!(keymap.latin(key_c), Some(Keysym::c));
+        assert!(keymap.text.is_none());
+        assert_eq!(keymap.latin(key_c), Some(Keysym::c));
+    }
+
+    /// 按住重不重复照布局表：字母、退格重复，修饰键不重复。
+    #[test]
+    fn held_keys_repeat_as_the_keymap_says() {
+        let mut keymap = compositor_keymap("us");
+        let (key_c, backspace, shift, ctrl) = (54, 22, 50, 37);
+        assert!(keymap.repeats(Keycode::new(key_c)));
+        assert!(keymap.repeats(Keycode::new(backspace)));
+        assert!(!keymap.repeats(Keycode::new(shift)));
+        assert!(!keymap.repeats(Keycode::new(ctrl)));
     }
 }

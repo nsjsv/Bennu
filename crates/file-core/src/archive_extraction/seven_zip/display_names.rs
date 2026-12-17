@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::archive_listing::{decode_member_names, SevenZipListedEntry};
-use crate::ops::{move_without_replacing, NoReplaceRenameError};
+use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::{entry_name_candidates, EntryNameKind, FileError};
 
 pub(super) fn rename_to_display_names(
@@ -24,9 +24,10 @@ pub(super) fn rename_to_display_names(
         return Ok(());
     }
     let display_paths = decode_member_names(stored_paths.clone());
+    let mut filesystem = SystemEntryFilesystem;
     for (stored_prefix, display_name) in renamed_components(stored_paths, &display_paths) {
         let from = destination.join(OsStr::from_bytes(&stored_prefix));
-        rename_without_replacing(&from, &display_name)?;
+        rename_without_replacing(&mut filesystem, &from, &display_name)?;
     }
     Ok(())
 }
@@ -63,7 +64,11 @@ fn renamed_components<'a>(
 
 /// 显示名已被占用（解进了已有内容的文件夹）时按「名字 2」顺延，不覆盖任何东西。
 /// 7z 没写出来的条目（被它当成不安全路径跳过）没有可改的，跳过。
-fn rename_without_replacing(from: &Path, display_name: &str) -> Result<(), FileError> {
+fn rename_without_replacing(
+    filesystem: &mut SystemEntryFilesystem,
+    from: &Path,
+    display_name: &str,
+) -> Result<(), FileError> {
     let kind = match std::fs::symlink_metadata(from) {
         Ok(metadata) => EntryNameKind::of_metadata(&metadata),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -76,7 +81,7 @@ fn rename_without_replacing(from: &Path, display_name: &str) -> Result<(), FileE
     };
     for candidate in entry_name_candidates(OsStr::new(display_name), kind) {
         let to = from.with_file_name(candidate);
-        match move_without_replacing(from, &to) {
+        match move_without_replacing(filesystem, from, &to) {
             Ok(()) => return Ok(()),
             Err(NoReplaceRenameError::TargetExists) => continue,
             Err(error) => {
@@ -126,7 +131,8 @@ mod tests {
         std::fs::write(&raw, b"new").expect("write raw");
         std::fs::write(directory.path().join("报.txt"), b"old").expect("write existing");
 
-        rename_without_replacing(&raw, "报.txt").expect("rename");
+        let mut filesystem = SystemEntryFilesystem;
+        rename_without_replacing(&mut filesystem, &raw, "报.txt").expect("rename");
 
         assert_eq!(
             std::fs::read(directory.path().join("报.txt")).unwrap(),
@@ -138,6 +144,7 @@ mod tests {
         );
         assert!(!raw.exists());
         // 没解出来的条目不报错。
-        rename_without_replacing(&raw, "报.txt").expect("missing entry is skipped");
+        rename_without_replacing(&mut filesystem, &raw, "报.txt")
+            .expect("missing entry is skipped");
     }
 }

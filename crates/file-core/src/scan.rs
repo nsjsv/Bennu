@@ -535,10 +535,6 @@ pub enum FileError {
     },
     #[error("{path:?} already exists")]
     EntryNameTaken { path: PathBuf },
-    /// 文件系统不支持 `RENAME_NOREPLACE`。不退回普通改名：那样会在检查与改名之间
-    /// 覆盖别人刚放下的同名条目。
-    #[error("the filesystem cannot rename {from:?} to {to:?} without risking an overwrite")]
-    SafeRenameUnsupported { from: PathBuf, to: PathBuf },
     #[error("operation cancelled")]
     Cancelled,
     #[error("application is stopping")]

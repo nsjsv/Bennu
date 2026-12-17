@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use super::entry_creation::{create_at_first_available_name, preferred_directory_and_name};
 use super::entry_moves::{
-    move_without_replacing, EntryTreeFilesystem, LeftoverEntry, SystemEntryFilesystem,
-    UnrestoredEntry,
+    move_without_replacing, no_replace_rename_error, EntryTreeFilesystem, LeftoverEntry,
+    SystemEntryFilesystem, UnrestoredEntry,
 };
 use crate::entry_naming::{validate_entry_name, EntryNameKind, InvalidEntryName};
 use crate::FileError;
@@ -218,7 +218,7 @@ impl AppliedChanges {
                 unrestored.push(UnrestoredEntry {
                     original: entry_move.from.clone(),
                     current: entry_move.to.clone(),
-                    error,
+                    error: no_replace_rename_error(error, &entry_move.to, &entry_move.from),
                 });
             }
         }
@@ -260,7 +260,8 @@ async fn apply_moves(
 ) -> Result<(), FileError> {
     for (offset, entry_move) in moves.iter().enumerate() {
         pacer.before_step().await?;
-        move_without_replacing(filesystem, &entry_move.from, &entry_move.to)?;
+        move_without_replacing(filesystem, &entry_move.from, &entry_move.to)
+            .map_err(|error| no_replace_rename_error(error, &entry_move.from, &entry_move.to))?;
         changes.moved.push(entry_move.clone());
         pacer
             .step_finished(completed_before + offset + 1, total)

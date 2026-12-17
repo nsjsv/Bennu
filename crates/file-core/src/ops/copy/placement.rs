@@ -13,10 +13,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-use crate::ops::rename_noreplace::{move_without_replacing, NoReplaceRenameError};
 use crate::ops::transfer_strategy::{
     copy_regular_file_payload, RegularFilePayloadCopy, TransferStrategyEngine,
 };
+use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
 use crate::{EntryNameKind, FileError};
 
@@ -609,9 +609,11 @@ pub(super) async fn rename_without_replacing(
     to: &Path,
 ) -> Result<(), NoReplaceRenameError> {
     let (from, to) = (from.to_path_buf(), to.to_path_buf());
-    tokio::task::spawn_blocking(move || move_without_replacing(&from, &to))
-        .await
-        .unwrap_or_else(|error| Err(NoReplaceRenameError::Failed(io::Error::other(error))))
+    tokio::task::spawn_blocking(move || {
+        move_without_replacing(&mut SystemEntryFilesystem, &from, &to)
+    })
+    .await
+    .unwrap_or_else(|error| Err(NoReplaceRenameError::Failed(io::Error::other(error))))
 }
 
 /// 「.名字.part」：没写完的文件在目标里的样子。点开头平时看不见（进度由界面的占位行显示）；

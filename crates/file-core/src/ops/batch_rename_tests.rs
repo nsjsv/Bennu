@@ -124,14 +124,29 @@ fn illegal_target_names_are_rejected_before_any_rename() {
 }
 
 #[test]
-fn unsupported_no_replace_fails_without_renaming_anything() {
+fn unsupported_no_replace_renames_every_item() {
     let (mut directory, items) = two_item_directory();
     directory.unsupported = true;
 
-    let error = run_batch_rename(&mut directory, items).unwrap_err();
+    run_batch_rename(&mut directory, items).unwrap();
 
-    assert!(matches!(error, FileError::SafeRenameUnsupported { .. }));
+    assert_eq!(directory.names(), ["x", "y"]);
+}
+
+#[test]
+fn unsupported_no_replace_swaps_names_without_replacing_anything() {
+    let mut directory = FakeDirectory::new(&[("a", 1), ("b", 2)]);
+    directory.unsupported = true;
+
+    run_batch_rename(
+        &mut directory,
+        vec![fake_item("a", "b"), fake_item("b", "a")],
+    )
+    .unwrap();
+
     assert_eq!(directory.names(), ["a", "b"]);
+    assert_eq!(directory.object_at("a"), Some(2));
+    assert_eq!(directory.object_at("b"), Some(1));
 }
 
 #[test]

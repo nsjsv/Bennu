@@ -17,6 +17,7 @@ pub(super) struct FakeDirectory {
     entries: Vec<(OsString, ObjectIdentity)>,
     case_insensitive: bool,
     pub(super) unsupported: bool,
+    pub(super) hard_link_errno: Option<i32>,
     pub(super) fail_when: InjectedRenameFailure,
 }
 
@@ -29,6 +30,7 @@ impl FakeDirectory {
                 .collect(),
             case_insensitive: false,
             unsupported: false,
+            hard_link_errno: None,
             fail_when: Box::new(|_, _| false),
         }
     }
@@ -99,6 +101,49 @@ impl EntryFilesystem for FakeDirectory {
         self.position(path)
             .map(|index| self.entries[index].1)
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let Some(source) = self.position(from) else {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        };
+        if let Some(target) = self.position(to) {
+            if target != source {
+                self.entries.remove(target);
+            }
+        }
+        let source = self.position(from).unwrap();
+        self.entries[source].0 = to.file_name().unwrap().to_os_string();
+        Ok(())
+    }
+
+    fn source_is_directory(&mut self, _path: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn target_exists(&mut self, path: &Path) -> io::Result<bool> {
+        Ok(self.position(path).is_some())
+    }
+
+    fn hard_link(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        if let Some(errno) = self.hard_link_errno {
+            return Err(io::Error::from_raw_os_error(errno));
+        }
+        let source = self.object_identity(from)?;
+        if self.position(to).is_some() {
+            return Err(io::Error::from_raw_os_error(libc::EEXIST));
+        }
+        self.entries
+            .push((to.file_name().unwrap().to_os_string(), source));
+        Ok(())
+    }
+
+    fn remove_file(&mut self, path: &Path) -> io::Result<()> {
+        let Some(source) = self.position(path) else {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        };
+        self.entries.remove(source);
+        Ok(())
     }
 }
 

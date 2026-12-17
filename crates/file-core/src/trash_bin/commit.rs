@@ -19,7 +19,7 @@ use super::mountinfo::{mounts_candidate_for_trash_probing, parse_mountinfo, MOUN
 use super::operations::trash_info_name;
 use super::trash_info::{create_trash_info, remove_unused_trash_info};
 use crate::mount_table::MountTableEntry;
-use crate::ops::{move_without_replacing, NoReplaceRenameError};
+use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::{FileError, ScanWarning};
 
 /// 放入回收站并返回确切的条目，照 GLib `g_local_file_trash`：选好位置，先独占
@@ -231,6 +231,7 @@ fn move_into_location(
             .strip_prefix(&location.top_directory)
             .expect("the source lies under the mount top that holds its Trash"),
     };
+    let mut filesystem = SystemEntryFilesystem;
     for sequence in 1_u64.. {
         let item_name = candidate_item_name(name, sequence);
         let info_path = location.info.path.join(trash_info_name(&item_name));
@@ -247,7 +248,7 @@ fn move_into_location(
         let trash_path = location.files.path.join(&item_name);
         // 名字已由 `.trashinfo` 独占（规范里名字归属以它为准），这里只防 `files/` 里的孤儿，
         // 同 GLib/KDE。
-        if let Err(error) = move_without_replacing(path, &trash_path) {
+        if let Err(error) = move_without_replacing(&mut filesystem, path, &trash_path) {
             remove_unused_trash_info(&info_path);
             match error {
                 // `files/` 里有没有 info 的孤儿：不碰它，换下一个名字。

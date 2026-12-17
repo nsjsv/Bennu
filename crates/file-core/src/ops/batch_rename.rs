@@ -4,8 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::entry_moves::{
-    move_without_replacing, park_at_temporary_name, EntryFilesystem, SystemEntryFilesystem,
-    UnrestoredEntry,
+    move_without_replacing, no_replace_rename_error, park_at_temporary_name, EntryFilesystem,
+    SystemEntryFilesystem, UnrestoredEntry,
 };
 use crate::entry_naming::validate_entry_name;
 use crate::FileError;
@@ -61,7 +61,7 @@ fn run_batch_rename(
 }
 
 /// 先把所有源挪到临时名,再从临时名落到目标名:互换、环形改名的目标在第二阶段
-/// 都已空出。两个阶段都只用 no-replace 改名,执行期间别处新建的同名条目不会被覆盖。
+/// 都已空出。两个阶段和回滚都走同一条不覆盖的落名路径。
 fn execute_batch_rename(
     filesystem: &mut impl EntryFilesystem,
     items: &[BatchRenameItem],
@@ -86,7 +86,8 @@ fn execute_batch_rename(
     }
 
     for (landed, step) in steps.iter().enumerate() {
-        if let Err(cause) = move_without_replacing(filesystem, &step.temporary, &step.target) {
+        if let Err(error) = move_without_replacing(filesystem, &step.temporary, &step.target) {
+            let cause = no_replace_rename_error(error, &step.temporary, &step.target);
             let unrestored = roll_back_landed(filesystem, &steps[..landed], &steps[landed..]);
             return Err(batch_rename_failure(cause, unrestored));
         }
@@ -234,7 +235,9 @@ fn restore_parked(
     parked
         .into_iter()
         .filter_map(|(temporary, original)| {
-            let error = move_without_replacing(filesystem, &temporary, &original).err()?;
+            let error = move_without_replacing(filesystem, &temporary, &original)
+                .err()
+                .map(|error| no_replace_rename_error(error, &temporary, &original))?;
             Some(UnrestoredEntry {
                 original,
                 current: temporary,

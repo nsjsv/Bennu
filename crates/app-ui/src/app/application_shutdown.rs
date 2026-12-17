@@ -92,15 +92,20 @@ impl FileBrowser {
         self.pending_browser_session_save = false;
         // 拖放线程借着主窗口的面和连接：先等它退完，再关主窗口。
         self.wayland_dnd = None;
-        // 设置窗口不是 iced 的窗口，不用等：丢掉它，它自己的界面线程关窗口、退出。拖过的大小和关窗口一起
-        // 记下来。
-        let remember_settings_size = self.drop_settings_window();
-        let mut close_commands = vec![remember_settings_size];
+        // 用 Tondo 画的窗口不是 iced 的窗口，不用等：各走自己的收尾（取消二维码会话、停掉还在读的属性……），
+        // 界面线程跟着关窗口、退出。设置窗口拖过的大小和关窗口一起记下来。
+        let open_side_windows = crate::tondo_windows::WindowsSnapshot::of(self)
+            .map_or_else(Vec::new, |snapshot| snapshot.open_windows());
+        let mut close_commands: Vec<_> = open_side_windows
+            .into_iter()
+            .map(|window| self.close_side_window(window))
+            .collect();
+        self.tondo_windows = None;
         let mut pending_window_ids = HashSet::new();
-        // 每种辅助窗口都走自己的关闭收尾（如传输窗口取消二维码会话），不只丢掉 id。
-        for (kind, window) in self.open_auxiliary_windows() {
+        // 预览窗口走自己的关闭收尾（内容还给面板……），不只丢掉 id。
+        if let Some(window) = self.preview_engine.preview_window {
             pending_window_ids.insert(window);
-            close_commands.push(self.close_auxiliary_window_of(kind));
+            close_commands.push(self.close_preview_window());
         }
         if !matches!(window_fact, ShutdownWindowFact::AlreadyClosed(window) if window == self.main_window)
         {

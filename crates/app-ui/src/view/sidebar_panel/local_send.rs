@@ -8,13 +8,13 @@ use super::{
     sidebar_label, sidebar_row_button_style, SIDEBAR_LABEL_SPACING, SIDEBAR_ROW_HEIGHT,
     SIDEBAR_ROW_PADDING_X,
 };
+use crate::app::transfer::device_icon;
 use crate::app::transfer::TransferMessage;
 use crate::app::FileBrowser;
 use crate::config::FavoriteTransferDevice;
 use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
 use crate::model::{FileDropTarget, Message};
-use crate::view::local_send_tiles::device_icon;
 use crate::view::{IconTone, MENU_ICON_SIZE};
 use bennu_theme::icons::IconSymbol;
 

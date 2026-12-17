@@ -9,7 +9,6 @@ pub(crate) mod archive_member_password;
 #[cfg(test)]
 mod archive_member_password_tests;
 pub(crate) mod archive_password;
-mod auxiliary_window;
 mod batch_rename;
 pub(crate) mod checksum;
 mod column_resize;
@@ -153,7 +152,6 @@ mod window_control_settings;
 mod windows;
 mod x11_dnd;
 
-use auxiliary_window::AuxiliaryWindow;
 pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
 pub(crate) use super_box::{super_box_input_id, SuperBoxMessage};
@@ -232,7 +230,7 @@ use crate::sidebar_devices::SidebarDeviceState;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
-use crate::view::{view_browser, view_properties_window, window_shell};
+use crate::view::{view_browser, window_shell};
 use ::file_operations::FileOperationQueue;
 use bennu_preview::preview_window_chrome::preview_pin_button;
 use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
@@ -345,32 +343,26 @@ pub(crate) struct FileBrowser {
     pub(crate) clipboard_batch: Option<ClipboardBatch>,
     pub(crate) transfer_conflict: Option<TransferConflictState>,
     pub(crate) destructive_action_confirmation: Option<DestructiveActionConfirmation>,
-    /// 设置窗口（Tondo 画，自己一个界面线程）；丢掉就关。
-    settings_window: Option<crate::settings_window::SettingsWindow>,
-    /// 设置窗口开过几次：每次一份新的消息通道，订阅按它认。
-    settings_window_generation: u64,
-    properties_window: Option<window::Id>,
+    /// 设置窗口开着时它开在哪、多大（窗口本身在 `tondo_windows` 上）。
+    pub(crate) settings_window: Option<crate::tondo_windows::SettingsWindow>,
+    /// 用 Tondo 画的窗口（设置……）的界面线程：开着这样的窗口才有，一个都不开了就丢掉、线程退出。
+    tondo_windows: Option<crate::tondo_windows::TondoWindows>,
+    /// 界面线程起过几次：每次一份新的消息通道，订阅按它认。
+    tondo_windows_generation: u64,
     pub(crate) properties: Option<FilePropertiesState>,
     properties_load_generation: u64,
-    /// 发送到手机辅助窗口（bennu-transfer）。
-    pub(crate) transfer_window: Option<window::Id>,
     /// LocalSend 收发任务（进任务面板）；设备行显示每台设备最新的那次发送。
     pub(crate) transfer_tasks: transfer::TransferTasks,
     /// 两个传输窗口各自勾选的设备；关哪个窗口清哪份。
     pub(crate) checked_devices: transfer::CheckedDevices,
-    /// LocalSend 窗口（bennu-localsend）与它的待发列表、"按 IP 添加"表单；关窗即清空。
-    pub(crate) local_send_window: Option<window::Id>,
-    pub(crate) local_send_staged: Vec<transfer::StagedItem>,
-    pub(crate) favorite_address_form: Option<transfer::FavoriteAddressForm>,
+    /// 开着的 LocalSend 窗口里的待发列表、文字、"按 IP 添加"表单；没开是 None。
+    pub(crate) local_send: Option<transfer::LocalSendWindow>,
     /// LocalSend 窗口停在"设备"还是"记录"标签（关窗不重置：下次打开还在原来那页）。
     pub(crate) local_send_page: transfer::LocalSendPage,
     /// LocalSend 传输记录（新的在前，启动时从状态库读入）。
     pub(crate) transfer_history: transfer::TransferHistory,
     /// 通过链接接收（本机卡片里的二维码）。
     pub(crate) link_receiving: transfer::LinkReceiving,
-    /// 待发卡片停在"文件"还是"文字"标签，与要发的文字。
-    pub(crate) local_send_tab: transfer::StagedTab,
-    pub(crate) local_send_text: iced::widget::text_editor::Content,
     /// 设置页收藏设备改名的输入（证书指纹 → 正在输入的名字），回车提交后清掉。
     pub(crate) favorite_alias_inputs: HashMap<String, String>,
     /// 常驻 LocalSend 服务运行时；None = 未启动或启动失败。
@@ -623,7 +615,6 @@ impl FileBrowser {
         self.preview_engine.preview_window_bottom_controls.advance();
         self.advance_terminal_panel_height_animation();
         self.advance_terminal_tab_shift_animations();
-        self.advance_device_refresh_spin();
         // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠、图标展开），
         // 逐帧把视口收进新内容。
         Task::batch([
@@ -827,21 +818,16 @@ impl FileBrowser {
             transfer_conflict: None,
             destructive_action_confirmation: None,
             settings_window: None,
-            settings_window_generation: 0,
-            properties_window: None,
+            tondo_windows: None,
+            tondo_windows_generation: 0,
             properties: None,
             properties_load_generation: 0,
-            transfer_window: None,
             transfer_tasks: transfer::TransferTasks::default(),
             checked_devices: transfer::CheckedDevices::default(),
-            local_send_window: None,
-            local_send_staged: Vec::new(),
-            favorite_address_form: None,
+            local_send: None,
             local_send_page: transfer::LocalSendPage::Devices,
             transfer_history: transfer::TransferHistory::default(),
             link_receiving: transfer::LinkReceiving::default(),
-            local_send_tab: transfer::StagedTab::Files,
-            local_send_text: iced::widget::text_editor::Content::new(),
             favorite_alias_inputs: HashMap::new(),
             transfer_runtime: None,
             transfer_receiver_role: transfer::ReceiverRole::Unclaimed,
@@ -1040,9 +1026,9 @@ impl FileBrowser {
 
         let mut subscriptions = vec![event::listen_with(global_event_message)];
         subscriptions.extend(
-            self.settings_window
+            self.tondo_windows
                 .as_ref()
-                .map(|window| window.subscription()),
+                .map(|windows| windows.subscription()),
         );
         // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
         if let Some(runtime) = &self.transfer_runtime {
@@ -1184,7 +1170,6 @@ impl FileBrowser {
             || self.icon_grid_expansion_animation_is_active()
             || self.sidebar_bookmark_motion_is_active()
             || self.terminal_panel.is_animating()
-            || self.device_refresh_is_spinning()
             || self.toolbar_editing_animation_is_active()
         {
             subscriptions.push(
@@ -1280,26 +1265,9 @@ impl FileBrowser {
     }
 
     fn window_content(&self, window: window::Id) -> Element<'_, Message> {
-        match self.auxiliary_window(window) {
-            Some(AuxiliaryWindow::Properties) => self.window_frame(window, |shell| {
-                view_properties_window(
-                    self.properties.as_ref(),
-                    self.user_config.file_icon_style,
-                    shell,
-                )
-            }),
-            Some(AuxiliaryWindow::Transfer) => self.single_window_view(
-                window,
-                HeaderBar::new().title(tr!("Send to Phone")),
-                crate::view::view_transfer_window(self),
-            ),
-            Some(AuxiliaryWindow::LocalSend) => self.single_window_view(
-                window,
-                crate::view::local_send_header(self),
-                crate::view::view_local_send_window(self),
-            ),
-            Some(AuxiliaryWindow::Preview) => self.view_preview_window(window),
-            None => self.view_main_or_closing_window(window),
+        match self.is_preview_window(window) {
+            true => self.view_preview_window(window),
+            false => self.view_main_or_closing_window(window),
         }
     }
 

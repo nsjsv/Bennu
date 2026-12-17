@@ -8,7 +8,6 @@ mod admin_folder;
 mod network_address;
 mod network_neighborhood;
 mod space_shortage;
-mod auxiliary_window_layout;
 mod batch_rename;
 mod checksum;
 mod convert;
@@ -19,25 +18,18 @@ mod incoming_message_panel;
 mod incoming_transfer_panel;
 mod input_look;
 pub(crate) mod keyboard_status;
-mod link_receive;
-mod local_send_address_form;
-mod local_send_devices;
-mod local_send_send_status;
-mod local_send_tiles;
-mod local_send_window;
 mod network_connections;
 mod option_controls;
 mod pane_blank_area;
 mod pane_waiting;
 mod preview_panel;
-mod properties_window;
 mod restart_notice;
 mod info_panel;
 mod info_panel_text;
 mod folder_tree_panel;
 mod quick_actions_panel;
 mod task_log_panel;
-mod property_text;
+pub(crate) mod property_text;
 mod right_dock;
 mod search_filter_bar;
 mod search_panel;
@@ -54,10 +46,7 @@ mod toolbar;
 mod toolbar_icon_chooser;
 mod toolbar_palette;
 mod transfer_conflict;
-mod transfer_history;
-pub(crate) mod transfer_qr;
 pub(crate) mod transfer_task_row;
-pub(crate) mod transfer_window;
 mod trash_warning;
 mod window_chrome;
 
@@ -69,15 +58,11 @@ pub(crate) use window_chrome::{main_toolbar_height, window_shell};
 
 pub(crate) use address_bar::address_input_id;
 pub(crate) use info_panel_text::{info_panel_text, InfoPanelText};
-pub(crate) use local_send_tiles::device_icon;
-pub(crate) use local_send_window::{local_send_header, view_local_send_window};
 pub(crate) use pane_blank_area::pane_blank_area;
 pub(crate) use pane_waiting::pane_waiting;
 pub(crate) use preview_panel::{view_docked_preview, view_preview_window};
-pub(crate) use properties_window::view_properties_window;
 pub(crate) use search_panel::{search_box_width, search_input_id};
 pub(crate) use super_box::super_box_output_columns;
-pub(crate) use transfer_window::view_transfer_window;
 
 use std::path::Path;
 
@@ -89,8 +74,8 @@ use crate::app::panes::BrowserPaneView;
 use crate::app::smooth_scroll::smooth_scroll_id;
 use crate::app::FileBrowser;
 use crate::appearance::{
-    app_content_style, column_resize_divider_style, context_menu_style,
-    faded_drag_preview_label_style, faded_drag_preview_pill_style, tab_split_overlay_style,
+    column_resize_divider_style, context_menu_style, faded_drag_preview_label_style,
+    faded_drag_preview_pill_style, tab_split_overlay_style,
 };
 use crate::file_drag_hit_test_bounds::FileDragHitTestMarker;
 use crate::file_drag_hit_test_marker::track_file_drag_hit_test_marker;
@@ -217,15 +202,6 @@ pub(crate) fn batch_rename_preview_name_input_id(path: &Path) -> iced::widget::I
 
 pub(crate) fn column_browser_scroll_id(pane_id: BrowserPaneId) -> iced::widget::Id {
     smooth_scroll_id(&ScrollbarRegion::ColumnBrowser(pane_id))
-}
-
-pub(super) fn auxiliary_window_message(message: String) -> Element<'static, Message> {
-    container(readable_text(message))
-        .padding(18)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(app_content_style)
-        .into()
 }
 
 /// 悬浮面板安全区:顶部让出工具栏,底部让出底部抽屉(底部条和展开的终端)。面板限尺寸与

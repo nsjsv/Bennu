@@ -146,7 +146,10 @@ impl FileBrowser {
         };
         match FilePropertiesTargetSet::new(targets) {
             Ok(targets) => properties.targets = targets,
-            Err(_) => return self.close_properties_window(),
+            Err(_) => {
+                self.close_properties_window();
+                return Task::none();
+            }
         }
         let timer_running = properties.unsettled_changes.is_some();
         properties.unsettled_changes = Some(
@@ -200,7 +203,8 @@ impl FileBrowser {
             .as_ref()
             .is_some_and(|properties| properties.targets == targets)
         {
-            return self.ensure_properties_window();
+            self.ensure_properties_window();
+            return Task::none();
         }
         self.context_menu = None;
         self.open_with = None;
@@ -218,9 +222,9 @@ impl FileBrowser {
             cancellation.clone(),
         ));
 
+        self.ensure_properties_window();
         Task::batch([
             self.commit_rename_if_active(),
-            self.ensure_properties_window(),
             file_properties_command(request, cancellation, FilePropertiesReread::All, None),
         ])
     }

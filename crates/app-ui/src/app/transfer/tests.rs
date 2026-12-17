@@ -13,7 +13,6 @@ use super::{
 use crate::app::transfer_service::service_config;
 use crate::config::{FavoriteTransferDevice, TransferAcceptMode};
 use crate::model::sanitized_application_log_detail;
-use crate::view::transfer_qr::qr_image_handle;
 
 pub(crate) fn sample_device(fingerprint: &str) -> DeviceInfo {
     DeviceInfo {
@@ -197,24 +196,6 @@ fn receiver_failure_text_names_the_port_in_both_languages() {
 }
 
 #[test]
-fn qr_image_handle_matches_declared_dimensions() {
-    let handle = qr_image_handle("http://192.168.1.5:49152/abcdef");
-    let iced::widget::image::Handle::Rgba {
-        width,
-        height,
-        pixels,
-        ..
-    } = handle
-    else {
-        panic!("qr handle must be rgba");
-    };
-    assert_eq!(width, height);
-    assert_eq!((width * height * 4) as usize, pixels.len());
-    // 静区四角必为白色（透明度 255）。
-    assert_eq!(&pixels[0..4], &[255, 255, 255, 255]);
-}
-
-#[test]
 fn qr_items_classify_directories_and_files() {
     let mut dir = std::env::temp_dir();
     dir.push(format!("bennu-transfer-test-{}", std::process::id()));
@@ -276,7 +257,7 @@ fn capture_direct_send_failure_logs(action: impl FnOnce()) -> Vec<(String, Strin
     collected
 }
 
-fn qr_session() -> TransferSessionState {
+pub(crate) fn qr_session() -> TransferSessionState {
     TransferSessionState {
         phase: TransferSessionPhase::Preparing,
         connected: false,
@@ -526,11 +507,9 @@ fn shutdown_closes_the_transfer_window_and_cancels_its_qr_session() {
     let session = qr_session();
     let cancel = session.cancel.clone();
     browser.transfer_session = Some(session);
-    browser.transfer_window = Some(iced::window::Id::unique());
 
     drop(browser.close_auxiliary_window(browser.main_window));
 
-    assert_eq!(browser.transfer_window, None);
     assert!(browser.transfer_session.is_none());
     assert!(
         cancel.is_cancelled(),
@@ -651,10 +630,9 @@ fn a_send_with_failed_files_shows_them_on_demand_and_logs_them_once() {
 fn each_window_keeps_its_own_checked_devices_until_it_closes() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     // 按住 Ctrl 点设备是勾上 / 取消，只记在点的那个窗口里。
-    browser.keyboard_modifiers = iced::keyboard::Modifiers::CTRL;
-    let ctrl_click = |owner, fingerprint: &str| TransferMessage::DevicePressed {
+    let ctrl_click = |owner, fingerprint: &str| TransferMessage::DeviceToggled {
         owner,
-        device: sample_device(fingerprint),
+        fingerprint: fingerprint.to_owned(),
     };
     send_settings(
         &mut browser,
@@ -687,8 +665,8 @@ fn each_window_keeps_its_own_checked_devices_until_it_closes() {
         ["laptop"]
     );
 
-    browser.local_send_window = Some(iced::window::Id::unique());
-    drop(browser.close_local_send_window());
+    browser.local_send = Some(crate::app::transfer::LocalSendWindow::default());
+    browser.close_local_send_window();
     assert!(checked(&browser, DeviceListOwner::LocalSendWindow).is_empty());
     assert_eq!(
         checked(&browser, DeviceListOwner::TransferWindow),

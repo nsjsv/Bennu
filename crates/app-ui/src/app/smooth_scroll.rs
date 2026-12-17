@@ -96,7 +96,6 @@ pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> iced::widget::Id {
             pane_id.key(),
             path_hash(directory)
         )),
-        ScrollbarRegion::Properties => iced::widget::Id::new("properties"),
         ScrollbarRegion::OpenWithApplications => iced::widget::Id::new("open-with-applications"),
         ScrollbarRegion::ToolbarPalette => iced::widget::Id::new("toolbar-palette"),
         ScrollbarRegion::OperationQueue => iced::widget::Id::new("operation-queue"),

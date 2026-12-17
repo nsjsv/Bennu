@@ -601,6 +601,26 @@ pub fn qr_image(url: &str) -> QrImage {
     QrImage { edge, rgba }
 }
 
+/// 链接的二维码（扫码下载、通过链接接收共用）的 SVG：白底黑模块加 4 模块静区，一个模块一个单位，画多大都
+/// 不糊（按像素放大的图在分数缩放下模块宽窄不一）。
+pub fn qr_svg(url: &str) -> String {
+    const QUIET_ZONE: usize = 4;
+    let code = qr_matrix(url);
+    let size = code.size;
+    let edge = size + QUIET_ZONE * 2;
+    let mut modules = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if code[y][x].value() {
+                modules.push_str(&format!("M{} {}h1v1h-1z", x + QUIET_ZONE, y + QUIET_ZONE));
+            }
+        }
+    }
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {edge} {edge}" shape-rendering="crispEdges"><rect width="{edge}" height="{edge}" fill="#fff"/><path d="{modules}" fill="#000"/></svg>"##
+    )
+}
+
 /// 没设名字时本机在 LocalSend 里叫什么：主机名，取不到时叫 Bennu。
 pub fn default_device_alias() -> String {
     let mut buffer = [0u8; 256];
@@ -633,6 +653,8 @@ mod tests {
         let image = qr_image("http://192.168.1.5:49152/abcdef");
         assert_eq!(image.edge, (code.size as u32 + 8) * 4);
         assert_eq!(image.rgba.len(), (image.edge * image.edge * 4) as usize);
+        let svg = qr_svg("http://192.168.1.5:49152/abcdef");
+        assert!(svg.contains(&format!("viewBox=\"0 0 {0} {0}\"", code.size + 8)));
     }
 
     // 普通 #[test] 没有 tokio 运行时：若身份检查晚于 spawn 任务，这里会直接 panic。

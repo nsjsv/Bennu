@@ -31,7 +31,7 @@ pub(crate) struct LinkReceive {
     stop: CancellationToken,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LinkReceivePhase {
     Starting,
     Ready(QrLinks),

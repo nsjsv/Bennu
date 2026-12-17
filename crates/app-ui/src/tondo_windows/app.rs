@@ -1,0 +1,394 @@
+//! 界面线程上的 Tondo 应用：状态是主窗口交来的快照，操作造主窗口的 [`Message`] 送回去。开着哪些窗口照快照报，
+//! 窗口管理器要关、按 Esc 都只告诉主窗口，等它交来的快照里没有了才关。
+
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::mpsc;
+use tondo::{Backdrop, Key, KeyInput, Parent, WindowState};
+use tondo_ui::{
+    drag_window, row, space, split_button, window_button, Activation, Align, App, Edges, Element,
+    Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
+};
+
+use super::page::{field_line, FIELD_GAP};
+use super::pictures::Pictures;
+use super::{Link, WindowsSnapshot};
+use crate::model::{Message, SearchPathEntryKind};
+use crate::shortcuts::KeyPress;
+
+/// 一个 Tondo 窗口。窗口号就是它在这里的序号。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SideWindow {
+    Settings,
+    Properties,
+    LocalSend,
+    SendToPhone,
+}
+
+impl SideWindow {
+    const ALL: [Self; 4] = [
+        Self::Settings,
+        Self::Properties,
+        Self::LocalSend,
+        Self::SendToPhone,
+    ];
+
+    pub(crate) fn id(self) -> WindowId {
+        self as WindowId
+    }
+
+    fn of(id: WindowId) -> Option<Self> {
+        Self::ALL.into_iter().find(|window| window.id() == id)
+    }
+}
+
+pub(crate) struct WindowsApp {
+    pub(super) snapshot: WindowsSnapshot,
+    messages: mpsc::UnboundedSender<Message>,
+    link: Arc<Mutex<Link>>,
+    /// 主窗口导出的句柄：都挂在它下面，合成器把这些窗口当对话框浮在主窗口上，不和它并排平铺。
+    parent: Option<Parent>,
+    /// 主窗口丢掉了界面线程：所有窗口都关，线程退出。
+    closing: bool,
+    /// 主窗口那边又要打开已经开着的窗口时，把它提到前面。
+    activations: Vec<(SideWindow, Activation)>,
+    /// 窗口管理器给设置窗口的状态：平铺、最大化、全屏时大小是布局定的，不算用户拖的。
+    settings_state: WindowState,
+    pub(super) pictures: Pictures,
+    /// 正在打字的那个输入框和它里面的字：以这里为准，主窗口那边的快照还没跟上时接着打字不会拿旧的值拼。
+    typing: Option<(InputField, String)>,
+}
+
+/// 各窗口里的输入框。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum InputField {
+    StartupDirectory,
+    PreviewExtension(usize),
+    PreviewSizeLimit(usize),
+    PreviewExpandLevels,
+    SearchPath(SearchPathEntryKind),
+    TransferPin,
+    TransferPort,
+    ReceiveDirectory,
+    DeviceAlias,
+    /// 收藏的设备（按指纹认）的名字。
+    FavoriteAlias(String),
+    ActionName,
+    ActionOtherTypes,
+    NoticeTitle,
+    NoticeBody,
+    /// 动作第几步的文件夹、命令。
+    StepText(usize),
+    /// 发给这台设备（按指纹认）要输的 PIN。
+    DevicePin(String),
+    /// LocalSend 窗口里要发的文字。
+    SendText,
+    /// 「按 IP 添加」的名字、IP、端口。
+    AddressName,
+    AddressIp,
+    AddressPort,
+}
+
+impl WindowsApp {
+    pub(super) fn new(
+        snapshot: WindowsSnapshot,
+        messages: mpsc::UnboundedSender<Message>,
+        link: Arc<Mutex<Link>>,
+        parent: Option<Parent>,
+    ) -> Self {
+        let mut pictures = Pictures::default();
+        pictures.learn(&snapshot);
+        Self {
+            snapshot,
+            messages,
+            link,
+            parent,
+            closing: false,
+            activations: Vec::new(),
+            settings_state: WindowState::default(),
+            pictures,
+            typing: None,
+        }
+    }
+
+    pub(super) fn show(&mut self, snapshot: WindowsSnapshot) {
+        self.pictures.learn(&snapshot);
+        self.snapshot = snapshot;
+    }
+
+    pub(super) fn raise(&mut self, window: SideWindow) {
+        self.activations.retain(|(each, _)| *each != window);
+        self.activations.push((window, Activation::new(None)));
+    }
+
+    pub(super) fn close_all(&mut self) {
+        self.closing = true;
+    }
+
+    /// 交给主窗口处理；主窗口已经没了（程序在退出）就算了。
+    pub(super) fn send(&self, message: Message) {
+        let _ = self.messages.send(message);
+    }
+
+    /// 一个输入框：正在打字时显示自己的草稿，不然显示主窗口那边的 `value`。改了发 `changed`，回车发
+    /// `submit`。
+    pub(super) fn input(
+        &self,
+        field: InputField,
+        value: &str,
+        placeholder: String,
+        changed: impl Fn(String) -> Message + 'static,
+        submit: Option<Message>,
+    ) -> TextInput<Self> {
+        let input = self.typed(tondo_ui::text_input, field, value, placeholder, changed);
+        match submit {
+            Some(submit) => input.on_submit(move |app: &mut WindowsApp| app.send(submit.clone())),
+            None => input,
+        }
+    }
+
+    /// 多行的输入框（要发的文字）：和 [`Self::input`] 一样以草稿为准，回车是换行。
+    pub(super) fn area(
+        &self,
+        field: InputField,
+        value: &str,
+        placeholder: String,
+        changed: impl Fn(String) -> Message + 'static,
+    ) -> TextInput<Self> {
+        self.typed(tondo_ui::text_area, field, value, placeholder, changed)
+    }
+
+    fn typed(
+        &self,
+        make: fn(String) -> TextInput<Self>,
+        field: InputField,
+        value: &str,
+        placeholder: String,
+        changed: impl Fn(String) -> Message + 'static,
+    ) -> TextInput<Self> {
+        let typing = self
+            .typing
+            .as_ref()
+            .filter(|(typing, _)| *typing == field)
+            .map(|(_, text)| text.as_str());
+        let shown = typing.unwrap_or(value).to_owned();
+        let focused_field = field.clone();
+        make(shown.clone())
+            .placeholder(placeholder)
+            .focused(typing.is_some())
+            .on_focus(move |app: &mut WindowsApp, focused| {
+                app.typing = focused.then(|| (focused_field.clone(), shown.clone()));
+            })
+            .on_change(move |app: &mut WindowsApp, text| {
+                app.typing = Some((field.clone(), text.clone()));
+                app.send(changed(text));
+            })
+            .width(tondo_ui::fill())
+    }
+
+    /// 改了要回车才生效的框（端口、设备名）：改过没交时后面多一个「确定」，点它和回车一样；它像果冻一样从框的
+    /// 尾巴上扯下来，交了被框吞回去。`trailing` 是跟在后面的按钮（选目录、删掉）。
+    pub(super) fn entry(
+        &self,
+        field: TextInput<Self>,
+        dirty: bool,
+        submit: Message,
+        trailing: Vec<Element<Self>>,
+    ) -> Element<Self> {
+        let confirm = split_button(tr!("OK"), dirty)
+            .on_press(move |app: &mut WindowsApp| app.send(submit.clone()))
+            .gap(FIELD_GAP);
+        // 确定按钮带着自己前面的间距一起扯出来、吞回去：框边跟着让，不先跳一下。
+        let field = row(vec![field.into(), confirm.into()])
+            .align(Align::Center)
+            .width(tondo_ui::fill());
+        field_line(field.into(), trailing)
+    }
+
+    /// 一个窗口：挂在主窗口下面，提到前面过的带上最近那一次。
+    fn window(
+        &self,
+        which: SideWindow,
+        title: String,
+        size: (u32, u32),
+        min_size: (u32, u32),
+    ) -> Window {
+        let mut window = Window::new(which.id(), title);
+        window.size = size;
+        window.min_size = min_size;
+        window.parent = self.parent.clone();
+        window.activation = self
+            .activations
+            .iter()
+            .find(|(each, _)| *each == which)
+            .map(|(_, activation)| activation.clone());
+        window
+    }
+}
+
+/// 窗口顶上那一条（标题、关闭按钮，拖它挪窗口）多高、关闭按钮离窗口边多远（左右一样）。
+pub(super) const HEADER_HEIGHT: f32 = 56.0;
+pub(super) const CLOSE_INSET: f32 = 12.0;
+
+pub(super) fn close_button() -> Element<WindowsApp> {
+    window_button(WindowButton::Close).into()
+}
+
+/// 窗口顶上一条：左边 `heading`，右边 `trailing` 几个按钮，离左右窗口边各 `left`、`right`；拖它挪窗口。
+pub(super) fn header_row(
+    heading: Element<WindowsApp>,
+    trailing: Vec<Element<WindowsApp>>,
+    left: f32,
+    right: f32,
+) -> Element<WindowsApp> {
+    let mut bar = vec![heading, space(tondo_ui::fill(), 0).into()];
+    bar.extend(trailing);
+    drag_window(
+        tondo_ui::row(bar)
+            .align(Align::Center)
+            .gap(4.0)
+            .padding(Edges {
+                left,
+                right,
+                ..Edges::ZERO
+            })
+            .width(tondo_ui::fill())
+            .height(HEADER_HEIGHT),
+    )
+    .into()
+}
+
+impl App for WindowsApp {
+    fn windows(&self) -> Vec<Window> {
+        if self.closing {
+            return Vec::new();
+        }
+        let snapshot = &self.snapshot;
+        let mut windows = Vec::new();
+        if let Some(settings) = &snapshot.settings {
+            let mut window = self.window(
+                SideWindow::Settings,
+                tr!("Settings - Bennu"),
+                settings.size,
+                super::settings::MIN_SIZE,
+            );
+            window.backdrop = Backdrop::Blurred;
+            windows.push(window);
+        }
+        if snapshot.properties.is_some() {
+            windows.push(self.window(
+                SideWindow::Properties,
+                tr!("Properties - Bennu"),
+                super::properties::DEFAULT_SIZE,
+                super::properties::MIN_SIZE,
+            ));
+        }
+        if snapshot.local_send.is_some() {
+            windows.push(self.window(
+                SideWindow::LocalSend,
+                tr!("LocalSend - Bennu"),
+                super::local_send::DEFAULT_SIZE,
+                super::local_send::MIN_SIZE,
+            ));
+        }
+        if snapshot.send_to_phone.is_some() {
+            windows.push(self.window(
+                SideWindow::SendToPhone,
+                tr!("Send to Phone - Bennu"),
+                super::send_to_phone::DEFAULT_SIZE,
+                super::send_to_phone::MIN_SIZE,
+            ));
+        }
+        windows
+    }
+
+    fn view(&self, window: WindowId) -> Element<Self> {
+        let snapshot = &self.snapshot;
+        let shown = match SideWindow::of(window) {
+            Some(SideWindow::Settings) => snapshot.settings.as_ref().map(|each| each.view(self)),
+            Some(SideWindow::Properties) => {
+                snapshot.properties.as_ref().map(|each| each.view(self))
+            }
+            Some(SideWindow::LocalSend) => snapshot.local_send.as_ref().map(|each| each.view(self)),
+            Some(SideWindow::SendToPhone) => {
+                snapshot.send_to_phone.as_ref().map(|each| each.view(self))
+            }
+            None => None,
+        };
+        // 主窗口刚交来的快照里已经没有这个窗口：平台马上收掉它。
+        shown.unwrap_or_else(|| space(0, 0).into())
+    }
+
+    /// 框架自己画、读屏念的字（输入框的右键菜单、后缀小块上的 ×）跟着界面语言。
+    fn labels(&self) -> Labels {
+        Labels {
+            cut: tr!("Cut"),
+            copy: tr!("Copy"),
+            paste: tr!("Paste"),
+            select_all: tr!("Select All"),
+            remove: tr!("Remove"),
+        }
+    }
+
+    /// 跟着主窗口的「界面字号」放大：字、图标、间距一起大。
+    fn zoom(&self) -> f32 {
+        self.snapshot.zoom
+    }
+
+    fn window_state(&mut self, window: WindowId, state: WindowState) {
+        if SideWindow::of(window) == Some(SideWindow::Settings) {
+            self.settings_state = state;
+        }
+    }
+
+    /// 用户拖的设置窗口大小告诉主窗口，关的时候记下来；平铺、最大化、全屏时是布局定的，不算。
+    fn resized(&mut self, window: WindowId, size: (u32, u32)) {
+        let state = self.settings_state;
+        if SideWindow::of(window) == Some(SideWindow::Settings)
+            && !(state.tiled || state.maximized || state.fullscreen)
+        {
+            self.send(Message::SettingsWindowResized(size));
+        }
+    }
+
+    fn theme(&self) -> Theme {
+        if self.snapshot.dark {
+            Theme::dark()
+        } else {
+            Theme::light()
+        }
+    }
+
+    /// 窗口管理器的关闭、窗口里的关闭按钮：告诉主窗口收尾，等它交来的快照里没有这个窗口了再关。
+    fn close(&mut self, window: WindowId) -> bool {
+        if let Some(window) = SideWindow::of(window) {
+            self.send(Message::SideWindowClosed(window));
+        }
+        true
+    }
+
+    /// 控件没用掉的键交给主窗口，按用户设的快捷键办（Esc 先收确认、二级页再关窗口，属性窗口里的刷新键）。
+    /// 只有 Esc 算用掉：别的键（Tab 换焦点）框架照常处理。
+    fn shortcut(&mut self, window: WindowId, key: &KeyInput) -> bool {
+        let (Some(window), Some(press)) = (SideWindow::of(window), KeyPress::from_tondo(key))
+        else {
+            return false;
+        };
+        self.send(Message::SideWindowKey(window, press));
+        key.key == Key::Escape
+    }
+
+    fn started(&mut self, handle: Handle<Self>) {
+        let link = Arc::clone(&self.link);
+        let mut link = link
+            .lock()
+            .expect("锁里只放句柄、快照和一个标记，拿着锁时不会出错");
+        if let Some(snapshot) = link.pending.take() {
+            self.show(snapshot);
+        }
+        if link.closing {
+            self.closing = true;
+        }
+        link.handle = Some(handle);
+    }
+}

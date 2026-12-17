@@ -1,69 +1,27 @@
-//! 分组卡片：弹窗（属性、转换、传输）里的设置分组。
+//! 分组卡片：主窗口弹窗（转换、校验、网络连接）里的设置分组。
 //!
 //! 卡片统一负责行的内边距、分隔线和悬停底色；行只能由 [`rows`] 里的骨架做出来
 //! （[`SettingsRow`] 的字段是私有的）。以前卡片收任意 Element、各页自己加内边距，
 //! 漏加的行左边就对不齐、分隔线贴字——现在裸 row/column 放不进卡片。
 
-mod beside_or_below;
 mod rows;
 
-pub(super) use rows::{
-    action_row, control_row, counting_value_row, custom_row, expander_rows, label_row, meter_row,
-    notice_row, value_row, wide_control_row,
-};
+pub(super) use rows::{control_row, custom_row, expander_rows};
 
-use iced::widget::{button, column, container, Column, Space};
+use iced::widget::{button, container, Column, Space};
 use iced::{Background, Border, Color, Element, Length, Theme};
 
 use crate::appearance::{base_text_color, muted_text_color, subtle_border_color};
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::metrics::{CARD_INSET, CARD_RADIUS, ROW_PADDING_X, ROW_RADIUS};
-use bennu_theme::typography::{BOLD, CAPTION_SIZE};
+use bennu_theme::typography::CAPTION_SIZE;
 use bennu_theme::ui_colors;
 
 use super::option_controls::hover_background_color;
 
-/// 组与组之间的距离（紧凑密度定稿值，见 ui-style-preferences）。
-pub(super) const SETTINGS_GROUP_SPACING: f32 = 16.0;
-const GROUP_HEADER_SPACING: f32 = 6.0;
-
 /// 卡片里的一行。只能由骨架函数构造。
 pub(super) struct SettingsRow<'a>(Element<'a, Message>);
-
-/// 行的附注：标题下面一行小字。提示是灰字，错误是红字；同一时刻只显示一条。
-pub(super) enum RowNote {
-    Hint(String),
-    Error(String),
-}
-
-pub(super) fn settings_group<'a>(
-    header: String,
-    description: Option<String>,
-    rows: Vec<SettingsRow<'a>>,
-) -> Element<'a, Message> {
-    // 组标题比行标题小一号、灰色：和卡片里的行分开层次。只靠粗体不够，中文字体常常没有粗体字重。
-    let mut heading =
-        column![readable_text(header)
-            .size(CAPTION_SIZE)
-            .font(BOLD)
-            .style(|theme: &Theme| iced::widget::text::Style {
-                color: Some(muted_text_color(theme)),
-            })]
-        .spacing(2);
-    if let Some(description) = description {
-        heading = heading.push(muted_setting_text(description));
-    }
-    column![
-        container(heading)
-            .padding([0.0, CARD_INSET + ROW_PADDING_X])
-            .width(Length::Fill),
-        settings_card(rows),
-    ]
-    .spacing(GROUP_HEADER_SPACING)
-    .width(Length::Fill)
-    .into()
-}
 
 pub(super) fn settings_card<'a>(rows: Vec<SettingsRow<'a>>) -> Element<'a, Message> {
     let row_count = rows.len();

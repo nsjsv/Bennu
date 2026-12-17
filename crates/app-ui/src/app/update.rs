@@ -5,7 +5,7 @@ use crate::model::{Message, NavigationMode};
 use file_operations::TransferAccess;
 use iced::Task;
 impl FileBrowser {
-    pub(super) fn update(&mut self, message: Message) -> Task<Message> {
+    pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         if !self.application_shutdown_phase.is_running() {
             return match message {
                 Message::FileOperationFinished(task_id, completion) => {
@@ -57,7 +57,7 @@ impl FileBrowser {
         let root_groups_command = self.compute_stale_root_groups();
         let window_icon_command = self.sync_window_icons();
         let tab_strip_command = self.reveal_active_tabs();
-        self.sync_settings_window();
+        self.sync_tondo_windows();
         Task::batch([
             command,
             right_preview_panel_command,
@@ -839,8 +839,8 @@ impl FileBrowser {
                 Task::none()
             }
             Message::SettingsCategorySelected(category) => self.select_settings_category(category),
-            Message::SettingsWindowClosed => self.close_settings_window(),
-            Message::SettingsWindowEscape => self.settings_escape_pressed(),
+            Message::SideWindowClosed(window) => self.close_side_window(window),
+            Message::SideWindowKey(window, press) => self.side_window_key(window, press),
             Message::SettingsSubpageOpened(subpage) => self.select_settings_subpage(subpage),
             Message::SettingsSubpageClosed => self.close_settings_subpage(),
             Message::AboutRepositoryLinkPressed => {

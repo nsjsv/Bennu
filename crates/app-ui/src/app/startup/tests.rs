@@ -420,7 +420,6 @@ fn previous_session_restores_browser_tabs_and_panes_only() {
     assert!(browser.preview_engine.preview.is_none());
     assert!(browser.properties.is_none());
     assert!(browser.preview_engine.preview_window.is_none());
-    assert!(browser.properties_window.is_none());
     assert!(browser.settings_window.is_none());
 }
 

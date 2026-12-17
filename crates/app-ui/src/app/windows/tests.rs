@@ -196,7 +196,6 @@ async fn shutdown_actions(
 #[test]
 fn every_application_window_disables_native_decorations() {
     let main = main_window_settings(None);
-    let properties = properties_window_settings(None);
     let preview = preview_window_settings(
         PreviewWindowProfile::Regular,
         default_preview_size(PreviewWindowProfile::Regular),
@@ -204,9 +203,7 @@ fn every_application_window_disables_native_decorations() {
     );
 
     assert!(!main.decorations);
-    assert!(!properties.decorations);
     assert!(!preview.decorations);
-    assert!(properties.exit_on_close_request);
     assert!(preview.exit_on_close_request);
 }
 
@@ -220,24 +217,7 @@ fn main_window_routes_close_request_through_shutdown() {
 }
 
 #[test]
-fn transfer_window_routes_close_request_through_state_machine() {
-    let transfer = transfer_window_settings(None);
-
-    assert!(!transfer.decorations);
-    // 关窗要同时收尾二维码服务：close request 必须进状态机，不交给 winit。
-    assert!(!transfer.exit_on_close_request);
-    assert_eq!(transfer.platform_specific.application_id, "bennu-transfer");
-}
-
-#[test]
 fn every_window_adds_its_header_bar_on_top_of_the_content_size() {
-    let properties = properties_window_settings(None);
-    assert!(!properties.decorations);
-    assert_close(
-        properties.size.height,
-        DEFAULT_PROPERTIES_HEIGHT + HEADER_BAR_HEIGHT,
-    );
-
     // 预览窗的 PreviewSize 只指内容区：按图片比例算出的尺寸不被常驻顶栏挤歪。
     let content_size = default_preview_size(PreviewWindowProfile::Regular);
     let preview = preview_window_settings(
@@ -624,22 +604,18 @@ fn image_preview_content_area_matches_the_image_size() {
 #[test]
 fn maximized_observation_is_isolated_and_removed_when_window_closes() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let properties_window = window::Id::unique();
-    browser.properties_window = Some(properties_window);
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
 
-    drop(
-        browser.accept_window_maximized_observation(properties_window, WindowFrameState::Maximized),
-    );
-    assert!(browser.maximized_windows.contains(&properties_window));
+    drop(browser.accept_window_maximized_observation(preview_window, WindowFrameState::Maximized));
+    assert!(browser.maximized_windows.contains(&preview_window));
     assert!(!browser.maximized_windows.contains(&browser.main_window));
 
-    drop(browser.close_properties_window());
-    assert!(!browser.maximized_windows.contains(&properties_window));
+    drop(browser.close_preview_window());
+    assert!(!browser.maximized_windows.contains(&preview_window));
 
-    drop(
-        browser.accept_window_maximized_observation(properties_window, WindowFrameState::Maximized),
-    );
-    assert!(!browser.maximized_windows.contains(&properties_window));
+    drop(browser.accept_window_maximized_observation(preview_window, WindowFrameState::Maximized));
+    assert!(!browser.maximized_windows.contains(&preview_window));
 }
 
 #[tokio::test]
@@ -726,12 +702,8 @@ async fn maximized_window_does_not_start_edge_resize() {
 #[tokio::test]
 async fn idle_shutdown_closes_every_window_and_exits_after_one_outcome() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let properties_window = window::Id::unique();
     let preview_window = window::Id::unique();
-    let transfer_window = window::Id::unique();
-    browser.properties_window = Some(properties_window);
     browser.preview_engine.preview_window = Some(preview_window);
-    browser.transfer_window = Some(transfer_window);
 
     let shutdown = shutdown_actions(&mut browser, |browser| {
         browser.close_auxiliary_window(browser.main_window)
@@ -746,21 +718,14 @@ async fn idle_shutdown_closes_every_window_and_exits_after_one_outcome() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(
         closed,
-        std::collections::HashSet::from([
-            browser.main_window,
-            properties_window,
-            preview_window,
-            transfer_window,
-        ])
+        std::collections::HashSet::from([browser.main_window, preview_window])
     );
     assert!(!shutdown.contains(&ShutdownAction::PersistenceFinished));
     assert!(!shutdown.contains(&ShutdownAction::Exit));
-    for window in [properties_window, preview_window, transfer_window] {
-        assert!(shutdown_actions(&mut browser, |browser| browser
-            .update(Message::ApplicationWindowClosed(window)))
-        .await
-        .is_empty());
-    }
+    assert!(shutdown_actions(&mut browser, |browser| browser
+        .update(Message::ApplicationWindowClosed(preview_window)))
+    .await
+    .is_empty());
     let persisted = shutdown_actions(&mut browser, |browser| {
         browser.update(Message::ApplicationWindowClosed(browser.main_window))
     })
@@ -1097,12 +1062,12 @@ async fn only_tab_key_rechecks_search_input_focus() {
 #[test]
 fn closing_focused_auxiliary_window_clears_system_focus() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let properties_window = window::Id::unique();
-    browser.properties_window = Some(properties_window);
-    browser.focused_window = properties_window;
-    browser.system_focused_window = Some(properties_window);
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
+    browser.focused_window = preview_window;
+    browser.system_focused_window = Some(preview_window);
 
-    drop(browser.close_properties_window());
+    drop(browser.close_preview_window());
 
     assert_eq!(browser.system_focused_window, None);
     assert_eq!(browser.focused_window, browser.main_window);
@@ -1363,7 +1328,7 @@ fn selecting_settings_category_clears_open_subpage() {
 #[test]
 fn logs_load_when_their_subpage_opens_not_when_about_opens() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.settings_window = Some(SettingsWindow::detached());
+    browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
 
     drop(browser.select_settings_category(SettingsCategory::About));
     assert!(!browser.application_logs.is_loading());
@@ -1375,7 +1340,7 @@ fn logs_load_when_their_subpage_opens_not_when_about_opens() {
 #[test]
 fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.settings_window = Some(SettingsWindow::detached());
+    browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
     browser.selected_settings_category = SettingsCategory::About;
     drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
@@ -1389,15 +1354,21 @@ fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
 #[test]
 fn escape_returns_from_settings_subpage_before_closing_settings_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.settings_window = Some(SettingsWindow::detached());
+    browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
     browser.selected_settings_category = SettingsCategory::About;
     drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
-    drop(browser.update(Message::SettingsWindowEscape));
+    let escape = || {
+        Message::SideWindowKey(
+            crate::tondo_windows::SideWindow::Settings,
+            crate::shortcuts::KeyPress::named(crate::shortcuts::NamedKey::Escape),
+        )
+    };
+    drop(browser.update(escape()));
     assert!(browser.settings_subpage.is_none());
     assert!(browser.settings_window.is_some());
 
-    drop(browser.update(Message::SettingsWindowEscape));
+    drop(browser.update(escape()));
     assert!(browser.settings_window.is_none());
 }
 

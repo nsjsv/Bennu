@@ -14,7 +14,7 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::CAPTION_SIZE;
 
 use super::dialog::{self, Dialog};
-use super::local_send_tiles::centered_muted_text;
+use super::network_neighborhood::centered_muted_text;
 use super::trash_warning::notice_bar_style;
 use super::{themed_icon, IconTone, MENU_ICON_SIZE};
 

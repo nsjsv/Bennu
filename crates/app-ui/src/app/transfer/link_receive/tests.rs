@@ -27,7 +27,7 @@ fn phase(browser: &FileBrowser) -> Option<&LinkReceivePhase> {
 
 fn chosen(browser: &FileBrowser) -> Option<usize> {
     match phase(browser) {
-        Some(LinkReceivePhase::Ready(links)) => links.chosen.as_ref().map(|(index, _)| *index),
+        Some(LinkReceivePhase::Ready(links)) => links.chosen,
         other => panic!("not showing addresses: {other:?}"),
     }
 }
@@ -93,7 +93,7 @@ fn stopping_or_closing_the_window_takes_the_link_down() {
         .unwrap()
         .stop
         .clone();
-    drop(browser.close_local_send_window());
+    browser.close_local_send_window();
 
     assert!(phase(&browser).is_none());
     assert!(stop.is_cancelled());

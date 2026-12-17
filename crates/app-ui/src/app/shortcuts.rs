@@ -125,11 +125,6 @@ impl FileBrowser {
         {
             return self.close_preview_window_from_its_keyboard();
         }
-        // 文件区的键在辅助窗口里不起作用；属性窗口里的刷新键刷新的是属性。
-        if action == ShortcutAction::Refresh && self.properties_window == Some(self.focused_window)
-        {
-            return self.refresh_file_properties();
-        }
         self.route_file_content_key(
             FileContentKey::Action(action),
             routing_context(&press, action.declared_context()),
@@ -150,9 +145,7 @@ impl FileBrowser {
         }
         match status {
             event::Status::Ignored => self.handle_escape_shortcut(),
-            event::Status::Captured if self.auxiliary_window(self.focused_window).is_some() => {
-                Task::none()
-            }
+            event::Status::Captured if self.is_preview_window(self.focused_window) => Task::none(),
             event::Status::Captured => self
                 .dismiss_search_layers()
                 .or_else(|| {
@@ -294,7 +287,6 @@ impl FileBrowser {
     pub(super) fn file_browser_content_shortcuts_enabled(&self) -> bool {
         !self.main_window_dialog_is_open()
             && self.context_menu.is_none()
-            && self.properties_window != Some(self.focused_window)
             && self.preview_engine.preview_window != Some(self.focused_window)
             && self.renaming.is_none()
             && !self.operation_queue.is_panel_open()
@@ -650,15 +642,15 @@ mod tests {
     #[test]
     fn escape_taken_by_a_text_field_leaves_auxiliary_windows_open() {
         let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let properties_window = iced::window::Id::unique();
-        browser.properties_window = Some(properties_window);
-        browser.focused_window = properties_window;
+        let preview_window = iced::window::Id::unique();
+        browser.preview_engine.preview_window = Some(preview_window);
+        browser.focused_window = preview_window;
 
         escape(&mut browser, event::Status::Captured);
-        assert_eq!(browser.properties_window, Some(properties_window));
+        assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
 
         escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.properties_window, None);
+        assert_eq!(browser.preview_engine.preview_window, None);
     }
 
     /// 文字控件吃掉的 Esc 只是离开控件，不能顺带动文件区；没人吃的 Esc 才清选择。
@@ -679,41 +671,6 @@ mod tests {
 
         escape(&mut browser, event::Status::Ignored);
         assert_eq!(browser.tab().selected, None);
-    }
-
-    /// 真实的多行文字控件（本地发送窗口里的 `text_area`）聚焦时按 Esc：第一下只离开控件、
-    /// 窗口不关，第二下才关。多行控件原先不捕获 Esc，第一下就把窗口关了。
-    #[test]
-    fn escape_in_a_focused_text_area_leaves_the_auxiliary_window_open_once() {
-        use super::super::focused_control_keys_tests::press_key_in_focused_control;
-        use bennu_theme::controls::text_area;
-
-        let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let local_send_window = iced::window::Id::unique();
-        browser.local_send_window = Some(local_send_window);
-        browser.focused_window = local_send_window;
-        let escape_key = keyboard::Key::Named(key::Named::Escape);
-
-        let content = iced::widget::text_editor::Content::<()>::new();
-        let area = text_area(&content).on_action(|_| Message::LetterInputDeadlinePassed);
-        let (status, _) = press_key_in_focused_control(
-            area.into(),
-            escape_key.clone(),
-            keyboard::Modifiers::default(),
-            None,
-        );
-        assert_eq!(status, event::Status::Captured);
-        drop(browser.handle_keyboard_key_pressed(
-            escape_key.clone(),
-            escape_key.clone(),
-            keyboard::Modifiers::default(),
-            status,
-        ));
-        assert_eq!(browser.local_send_window, Some(local_send_window));
-
-        // 控件已经失焦，第二下没人捕获，窗口关闭。
-        escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.local_send_window, None);
     }
 
     /// 主窗口里的对话框（高级新建文件夹）：聚焦的多行输入区吃掉 Esc，对话框照旧一下就关。

@@ -67,7 +67,6 @@ mod runtime_logging;
 mod search_result_text;
 mod selection_marquee;
 mod selection_summary;
-mod settings_window;
 mod shortcuts;
 mod sidebar_devices;
 mod startup_probe_cache;
@@ -78,6 +77,7 @@ mod system_clipboard;
 mod tags;
 mod terminal_detach;
 mod terminal_panel;
+mod tondo_windows;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、
 // commands/preview.rs 的命令适配层经由本路径消费）。

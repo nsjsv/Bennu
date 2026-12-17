@@ -4,6 +4,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("%1 wants to send %2 item(s)", "%1 想要发送 %2 个文件"),
     ("Incoming files", "收到文件"),
     ("Add to favorites", "加入收藏"),
+    ("Remove from favorites", "取消收藏"),
     ("Accept", "接受"),
     ("Decline", "拒绝"),
     ("Files received", "文件接收完成"),

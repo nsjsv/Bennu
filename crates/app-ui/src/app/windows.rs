@@ -2,12 +2,13 @@ use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
 use iced::{event, mouse, window, Rectangle, Size, Task};
 
-use super::auxiliary_window::AuxiliaryWindow;
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message, SettingsCategory, SettingsSubpage};
-use crate::settings_window::{SettingsSnapshot, SettingsWindow, SETTINGS_WINDOW_KEY};
+use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, ShortcutTarget};
+use crate::tondo_windows::{
+    SettingsWindow, SideWindow, TondoWindows, WindowsSnapshot, SETTINGS_WINDOW_KEY,
+};
 use crate::view::{address_input_id, rename_input_id};
-use bennu_preview::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 use bennu_state::{StoredWindowSize, WindowSizeStore};
 
 // 预览窗口机械（设置/尺寸档位常量/开关适配状态机/初始 chrome 计时）
@@ -27,19 +28,9 @@ pub(crate) use bennu_preview::engine::{
     video_preview_size_from_frame,
 };
 
-const DEFAULT_PROPERTIES_WIDTH: f32 = 480.0;
-const DEFAULT_PROPERTIES_HEIGHT: f32 = 620.0;
-const MIN_PROPERTIES_WIDTH: f32 = 420.0;
-const MIN_PROPERTIES_HEIGHT: f32 = 400.0;
-const DEFAULT_TRANSFER_WIDTH: f32 = 420.0;
-const DEFAULT_TRANSFER_HEIGHT: f32 = 560.0;
-const MIN_TRANSFER_WIDTH: f32 = 360.0;
-const MIN_TRANSFER_HEIGHT: f32 = 420.0;
 pub(super) const MAIN_WINDOW_INITIAL_WIDTH: f32 = 1180.0;
 pub(super) const MAIN_WINDOW_INITIAL_HEIGHT: f32 = 680.0;
 const MAIN_WINDOW_APP_ID: &str = "bennu";
-const PROPERTIES_WINDOW_APP_ID: &str = "bennu-properties";
-const TRANSFER_WINDOW_APP_ID: &str = "bennu-transfer";
 /// 预览窗口的宿主身份：app id 与窗口图标是 app-ui 进程属性，开窗
 /// Settings 由引擎按此身份构造；图标随界面深浅换（`sync_window_icons`）。
 pub(crate) fn preview_window_identity(icon: Option<window::Icon>) -> PreviewWindowIdentity {
@@ -58,45 +49,6 @@ pub(super) fn main_window_settings(icon: Option<window::Icon>) -> window::Settin
         ..window::Settings::default()
     };
     settings.platform_specific.application_id = MAIN_WINDOW_APP_ID.to_owned();
-    settings.icon = icon;
-    settings
-}
-
-fn properties_window_settings(icon: Option<window::Icon>) -> window::Settings {
-    let mut settings = window::Settings {
-        size: Size::new(
-            DEFAULT_PROPERTIES_WIDTH,
-            DEFAULT_PROPERTIES_HEIGHT + HEADER_BAR_HEIGHT,
-        ),
-        min_size: Some(Size::new(
-            MIN_PROPERTIES_WIDTH,
-            MIN_PROPERTIES_HEIGHT + HEADER_BAR_HEIGHT,
-        )),
-        decorations: false,
-        exit_on_close_request: true,
-        ..window::Settings::default()
-    };
-    settings.platform_specific.application_id = PROPERTIES_WINDOW_APP_ID.to_owned();
-    settings.icon = icon;
-    settings
-}
-
-fn transfer_window_settings(icon: Option<window::Icon>) -> window::Settings {
-    let mut settings = window::Settings {
-        size: Size::new(
-            DEFAULT_TRANSFER_WIDTH,
-            DEFAULT_TRANSFER_HEIGHT + HEADER_BAR_HEIGHT,
-        ),
-        min_size: Some(Size::new(
-            MIN_TRANSFER_WIDTH,
-            MIN_TRANSFER_HEIGHT + HEADER_BAR_HEIGHT,
-        )),
-        decorations: false,
-        // 关闭请求交给状态机：关窗同时要收尾二维码服务，不能让 winit 直接关。
-        exit_on_close_request: false,
-        ..window::Settings::default()
-    };
-    settings.platform_specific.application_id = TRANSFER_WINDOW_APP_ID.to_owned();
     settings.icon = icon;
     settings
 }
@@ -188,13 +140,12 @@ impl FileBrowser {
     }
 
     pub(crate) fn window_title(&self, window: window::Id) -> String {
-        match self.auxiliary_window(window) {
-            Some(AuxiliaryWindow::Properties) => tr!("Properties - Bennu"),
-            Some(AuxiliaryWindow::Preview) => tr!("Preview - Bennu"),
-            Some(AuxiliaryWindow::Transfer) => tr!("Send to Phone - Bennu"),
-            Some(AuxiliaryWindow::LocalSend) => tr!("LocalSend - Bennu"),
-            None if self.active_search().is_some() => tr!("Search - Bennu"),
-            None => "Bennu".to_owned(),
+        if self.is_preview_window(window) {
+            tr!("Preview - Bennu")
+        } else if self.active_search().is_some() {
+            tr!("Search - Bennu")
+        } else {
+            "Bennu".to_owned()
         }
     }
 
@@ -287,19 +238,15 @@ impl FileBrowser {
             return Task::none();
         };
         self.preview_engine.window_identity.icon = Some(icon.clone());
-        let windows = std::iter::once(self.main_window).chain(
-            self.open_auxiliary_windows()
-                .into_iter()
-                .map(|(_, window)| window),
-        );
+        let windows = std::iter::once(self.main_window).chain(self.preview_engine.preview_window);
         Task::batch(windows.map(|window| window::set_icon(window, icon.clone())))
     }
 
     /// 开着就提到前面；没开先量主窗口所在的屏幕多大、读出记住的大小（在后台读库），都有了再开
     /// （[`Self::open_settings_window`]）。
     pub(super) fn ensure_settings_window(&mut self) -> Task<Message> {
-        if let Some(window) = &self.settings_window {
-            window.raise();
+        if self.settings_window.is_some() {
+            self.raise_tondo_window(SideWindow::Settings);
             return Task::none();
         }
         let store = self.state_database.clone().map(WindowSizeStore::from);
@@ -317,24 +264,18 @@ impl FileBrowser {
         screen: Option<iced::Size>,
         remembered: &[StoredWindowSize],
     ) -> Task<Message> {
-        if self.settings_window.is_some() {
-            return Task::none();
+        if self.settings_window.is_none() {
+            self.settings_window = Some(SettingsWindow::open(
+                self.interface_scale(),
+                screen.map(|size| (size.width, size.height)),
+                remembered,
+            ));
         }
-        self.settings_window_generation += 1;
-        // 设置窗口在自己的 Wayland 连接上，主窗口导出一个句柄给它导入、当父窗口。
-        let parent =
-            iced_winit::wayland::export_toplevel(self.main_window).map(tondo::Parent::Wayland);
-        self.settings_window = Some(SettingsWindow::open(
-            SettingsSnapshot::of(self),
-            self.settings_window_generation,
-            parent,
-            screen.map(|size| (size.width, size.height)),
-            remembered,
-        ));
         Task::none()
     }
 
-    /// 丢掉设置窗口（它的界面线程跟着关窗口、退出）；用户拖过大小就记下来，下次在这块屏幕上照它开。
+    /// 关掉设置窗口（下一次 [`Self::sync_tondo_windows`] 时它从界面线程上收掉）；用户拖过大小就记下来，下次在
+    /// 这块屏幕上照它开。
     pub(super) fn drop_settings_window(&mut self) -> Task<Message> {
         let remember = self
             .settings_window
@@ -350,14 +291,33 @@ impl FileBrowser {
         }
     }
 
-    /// 设置窗口开着时把它要显示的交过去（`update` 出口调；一样就不交）。
-    pub(super) fn sync_settings_window(&mut self) {
-        if self.settings_window.is_none() {
-            return;
+    /// 已经开着的 Tondo 窗口又要打开：提到前面。
+    pub(super) fn raise_tondo_window(&self, window: SideWindow) {
+        if let Some(windows) = &self.tondo_windows {
+            windows.raise(window);
         }
-        let snapshot = SettingsSnapshot::of(self);
-        if let Some(window) = &mut self.settings_window {
-            window.show(snapshot);
+    }
+
+    /// `update` 出口：开着的 Tondo 窗口要显示的交过去（一样就不交）。一个都没开就丢掉界面线程；刚要开第一个
+    /// 时起一个，挂在主窗口下面。
+    pub(super) fn sync_tondo_windows(&mut self) {
+        let Some(snapshot) = WindowsSnapshot::of(self) else {
+            self.tondo_windows = None;
+            return;
+        };
+        match &mut self.tondo_windows {
+            Some(windows) => windows.show(snapshot),
+            None => {
+                self.tondo_windows_generation += 1;
+                // 界面线程在自己的 Wayland 连接上，主窗口导出一个句柄给它导入、当父窗口。
+                let parent = iced_winit::wayland::export_toplevel(self.main_window)
+                    .map(tondo::Parent::Wayland);
+                self.tondo_windows = Some(TondoWindows::start(
+                    snapshot,
+                    self.tondo_windows_generation,
+                    parent,
+                ));
+            }
         }
     }
 
@@ -370,28 +330,42 @@ impl FileBrowser {
         self.drop_settings_window()
     }
 
-    pub(super) fn ensure_properties_window(&mut self) -> Task<Message> {
-        if let Some(window) = self.properties_window {
-            self.focused_window = window;
-            return window::gain_focus(window);
-        }
-
-        let (window, command) = open_child_window(
-            self.main_window,
-            properties_window_settings(self.window_icon()),
-        );
-        self.properties_window = Some(window);
-        self.focused_window = window;
-        command.discard()
+    /// 属性窗口开着就提到前面；没开的话属性状态一有，下一次 [`Self::sync_tondo_windows`] 就开出来。
+    pub(super) fn ensure_properties_window(&mut self) {
+        self.raise_tondo_window(SideWindow::Properties);
     }
 
-    pub(super) fn close_properties_window(&mut self) -> Task<Message> {
+    /// 关属性窗口：停掉还在读的，状态一清窗口就收掉。
+    pub(super) fn close_properties_window(&mut self) {
         self.clear_file_properties_state();
-        let Some(window) = self.properties_window.take() else {
-            return Task::none();
-        };
-        self.clear_closed_window_focus(window);
-        window::close(window)
+    }
+
+    /// 用 Tondo 画的窗口被关掉：各自的收尾。
+    pub(super) fn close_side_window(&mut self, window: SideWindow) -> Task<Message> {
+        match window {
+            SideWindow::Settings => return self.close_settings_window(),
+            SideWindow::Properties => self.close_properties_window(),
+            SideWindow::LocalSend => self.close_local_send_window(),
+            SideWindow::SendToPhone => self.close_send_to_phone_window(),
+        }
+        Task::none()
+    }
+
+    /// Tondo 窗口里控件没用掉的键：Esc 退一层（设置先收确认、二级页）或关窗口；属性窗口里的刷新键重读属性。
+    /// 别的键这些窗口里不用。
+    pub(super) fn side_window_key(&mut self, window: SideWindow, press: KeyPress) -> Task<Message> {
+        if fixed_key(&press) == Some(FixedKey::Escape) {
+            return match window {
+                SideWindow::Settings => self.settings_escape_pressed(),
+                _ => self.close_side_window(window),
+            };
+        }
+        let refresh = self.keymap().target_for(KeyArea::FileBrowser, &press)
+            == Some(ShortcutTarget::Builtin(ShortcutAction::Refresh));
+        match window {
+            SideWindow::Properties if refresh => self.refresh_file_properties(),
+            _ => Task::none(),
+        }
     }
 
     /// 打开传输、LocalSend 窗口前清理主窗口同层输入状态（与 Properties 打开先例一致）。
@@ -410,36 +384,15 @@ impl FileBrowser {
         self.commit_rename_if_active()
     }
 
-    pub(super) fn ensure_transfer_window(&mut self) -> Task<Message> {
-        if let Some(window) = self.transfer_window {
-            self.focused_window = window;
-            return window::gain_focus(window);
-        }
-
-        let (window, command) = open_child_window(
-            self.main_window,
-            transfer_window_settings(self.window_icon()),
-        );
-        self.transfer_window = Some(window);
-        self.focused_window = window;
-        command.discard()
-    }
-
-    /// 关闭传输窗口：二维码服务随会话取消令牌收尾，状态整体清空。
+    /// 关「发送到手机」窗口：二维码服务随会话取消令牌收尾，状态整体清空，窗口跟着收掉。
     ///
-    /// 失焦不关闭（传输期间窗口必须稳定），仅 close request / Escape /
-    /// 业务完成后的手动关闭走这里。
-    pub(super) fn close_transfer_window(&mut self) -> Task<Message> {
+    /// 失焦不关闭（传输期间窗口必须稳定），仅窗口管理器的关闭、Esc、业务完成后的手动关闭走这里。
+    pub(super) fn close_send_to_phone_window(&mut self) {
         if let Some(session) = self.transfer_session.take() {
             session.cancel.cancel();
         }
         self.checked_devices
             .clear(super::transfer::DeviceListOwner::TransferWindow);
-        let Some(window) = self.transfer_window.take() else {
-            return Task::none();
-        };
-        self.clear_closed_window_focus(window);
-        window::close(window)
     }
 
     /// 预览窗里按预览键关预览,与事件是否被控件捕获无关;除非文本预览搜索条的输入框
@@ -524,14 +477,8 @@ impl FileBrowser {
     }
 
     pub(super) fn handle_focused_window_escape_pressed(&mut self) -> Task<Message> {
-        match self.auxiliary_window(self.focused_window) {
-            Some(
-                kind @ (AuxiliaryWindow::Properties
-                | AuxiliaryWindow::Preview
-                | AuxiliaryWindow::Transfer
-                | AuxiliaryWindow::LocalSend),
-            ) => return self.close_auxiliary_window_of(kind),
-            None => {}
+        if self.is_preview_window(self.focused_window) {
+            return self.close_preview_window();
         }
         if self.address_editing.is_some() {
             return self.cancel_address_editing();
@@ -803,10 +750,15 @@ impl FileBrowser {
             return self.begin_application_shutdown();
         }
 
-        match self.auxiliary_window(window_id) {
-            Some(kind) => self.close_auxiliary_window_of(kind),
-            None => Task::none(),
+        if self.is_preview_window(window_id) {
+            return self.close_preview_window();
         }
+        Task::none()
+    }
+
+    /// 除了主窗口，iced 画的只剩预览窗口（别的窗口用 Tondo 画，见 `tondo_windows`）。
+    pub(crate) fn is_preview_window(&self, window: window::Id) -> bool {
+        self.preview_engine.preview_window == Some(window)
     }
 
     /// 主窗口按此刻的界面缩放排出来的大小（窗口根部 `report_window_layout_size` 记下的）：栏宽、

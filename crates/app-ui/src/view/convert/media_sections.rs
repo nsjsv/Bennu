@@ -19,7 +19,7 @@ use bennu_theme::controls::{dropdown, segmented_choice_row, text_field, Segmente
 
 use super::super::dialog;
 use super::super::settings_group::{
-    control_row, expander_rows, muted_setting_text, settings_card, RowNote, SettingsRow,
+    control_row, expander_rows, muted_setting_text, settings_card, SettingsRow,
 };
 
 const FORMAT_PICK_WIDTH: f32 = 240.0;
@@ -295,9 +295,7 @@ fn photo_metadata_row(selected: PhotoMetadata) -> SettingsRow<'static> {
     .collect();
     control_row(
         tr!("Photo info"),
-        Some(RowNote::Hint(tr!(
-            "Date taken, camera, location and color profile"
-        ))),
+        Some(tr!("Date taken, camera, location and color profile")),
         segmented_choice_row(choices),
     )
 }

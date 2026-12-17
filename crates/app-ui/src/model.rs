@@ -243,7 +243,6 @@ pub(crate) enum ScrollbarRegion {
         pane_id: BrowserPaneId,
         directory: PathBuf,
     },
-    Properties,
     OpenWithApplications,
     ToolbarPalette,
     OperationQueue,
@@ -673,8 +672,10 @@ pub(crate) enum Message {
     ObservedDirectoryChanges(file_core::DirectoryEntryChanges),
     SettingsOpened,
     SettingsCategorySelected(SettingsCategory),
-    /// 设置窗口（Tondo）被关掉了：窗口管理器的关闭、它自己的关闭按钮。
-    SettingsWindowClosed,
+    /// 用 Tondo 画的窗口被关掉了：窗口管理器的关闭、它自己的关闭按钮。
+    SideWindowClosed(crate::tondo_windows::SideWindow),
+    /// 用 Tondo 画的窗口里控件没用掉的键（Esc、快捷键）。
+    SideWindowKey(crate::tondo_windows::SideWindow, crate::shortcuts::KeyPress),
     /// 要开设置窗口时量到的：主窗口所在屏幕多大（主窗口的逻辑像素，已含界面字号的放大；量不到是 `None`），
     /// 设置窗口在各块屏幕上记住的大小。
     SettingsWindowPlaced {
@@ -684,8 +685,6 @@ pub(crate) enum Message {
     /// 用户拖了设置窗口的大小（放大前的逻辑像素）：关的时候记下来。
     SettingsWindowResized((u32, u32)),
     SettingsWindowSizeSaved(Result<(), String>),
-    /// 设置窗口里按了 Esc。
-    SettingsWindowEscape,
     SettingsSubpageOpened(SettingsSubpage),
     SettingsSubpageClosed,
     AboutRepositoryLinkPressed,

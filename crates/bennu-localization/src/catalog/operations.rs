@@ -93,7 +93,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("A file or folder with this name already exists.", "已存在同名的文件或文件夹。"),
     ("Enter a name.", "请输入名称。"),
     ("Names cannot contain \"/\".", "名称不能包含“/”。"),
-    ("This file system cannot rename without risking an overwrite, so nothing was changed.", "该文件系统无法在不覆盖的前提下重命名，未做任何修改。"),
     // 复制、移动冲突
     ("No pending conflicts", "没有待处理的冲突"),
     ("Apply this action to all files and folders", "将此操作应用到所有文件和文件夹"),

@@ -142,6 +142,11 @@ impl FileBrowser {
             if let Some(task) = self.escape_toolbar_editing() {
                 return task;
             }
+            // Esc 是放弃改名，和点别处时提交不同：原来这里也走提交，改名一直被拒时（NFS 上，
+            // issue #30）提交、被拒、框重开，Esc 永远出不来。
+            if self.renaming.is_some() {
+                return self.cancel_rename();
+            }
         }
         match status {
             event::Status::Ignored => self.handle_escape_shortcut(),
@@ -699,6 +704,27 @@ mod tests {
             status,
         ));
         assert!(browser.advanced_new_folder.is_none());
+    }
+
+    /// Esc 放弃改名、不提交，文字控件吃没吃掉都一样。
+    #[test]
+    fn escape_abandons_a_rename_instead_of_committing_it() {
+        let path = PathBuf::from("/workspace/report.txt");
+        for status in [event::Status::Captured, event::Status::Ignored] {
+            let mut browser = FileBrowser::new(config::default_user_config()).0;
+            browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+            browser.tab_mut().entries = vec![test_entry(&path)].into();
+            drop(browser.begin_rename(path.clone()));
+            drop(browser.apply_rename_input_change("notes.txt".to_owned()));
+
+            escape(&mut browser, status);
+
+            assert!(browser.renaming.is_none(), "{status:?}");
+            assert!(
+                browser.operation_queue.tasks().is_empty(),
+                "{status:?}：不入队改名"
+            );
+        }
     }
 
     #[test]

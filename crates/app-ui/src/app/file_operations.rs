@@ -562,6 +562,13 @@ impl FileBrowser {
         }
     }
 
+    /// Esc 放弃改名：名字不改、不入队。点别处才是提交（`dismiss_overlay_layer` 收尾时）。
+    pub(super) fn cancel_rename(&mut self) -> Task<Message> {
+        self.renaming = None;
+        self.rename_rejection = None;
+        Task::none()
+    }
+
     pub(super) fn begin_rename(&mut self, path: PathBuf) -> Task<Message> {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();

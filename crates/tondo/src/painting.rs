@@ -204,9 +204,50 @@ impl Painter<'_> {
                     area,
                     opacity,
                     steps,
+                    rounded: None,
                 },
             );
         }
+    }
+
+    /// `paint` 画的东西只露出 `rect` 带 `radius` 圆角的里面（带底色的圆角容器上再画一遍悬停底）。只有碰到四个角的
+    /// 才先画进一层透明的底、再按角的覆盖率混上来（和带圆角的图片一样）；碰不到的直接画，按矩形裁就是按圆角裁。
+    pub fn rounded(&mut self, rect: Rect, radius: f32, paint: impl FnOnce(&mut Painter)) {
+        let clip = self.clip.intersect(rect);
+        if clip.is_empty() {
+            return;
+        }
+        let mut steps = Vec::new();
+        paint(&mut Painter {
+            steps: &mut steps,
+            clip,
+            caches: self.caches,
+        });
+        let shape = RoundedShape::new(rect, radius, 0.0);
+        let mask = self.caches.corners.mask_for(&shape);
+        let size = mask.size;
+        let corners = [
+            Rect::new(rect.x, rect.y, size, size),
+            Rect::new(rect.right() - size, rect.y, size, size),
+            Rect::new(rect.x, rect.bottom() - size, size, size),
+            Rect::new(rect.right() - size, rect.bottom() - size, size, size),
+        ];
+        let area = steps
+            .iter()
+            .fold(Rect::default(), |area, step| area.union(step.reach));
+        if !corners.iter().any(|corner| corner.intersects(area)) {
+            self.steps.append(&mut steps);
+            return;
+        }
+        self.record(
+            area,
+            Command::Group {
+                area,
+                opacity: 1.0,
+                steps,
+                rounded: Some((shape, mask)),
+            },
+        );
     }
 
     /// 记下一步；碰不到裁剪框的（`reach` 是它会画到的范围）不记。
@@ -362,7 +403,25 @@ impl Painter<'_> {
         color: Color,
         render: impl FnOnce(&mut Painter, Rect),
     ) {
-        if frame.is_empty() || !frame.intersects(self.clip) {
+        self.draw_cached_turned(key, frame, 0.0, color, render);
+    }
+
+    /// 同 [`Self::draw_cached`]，图案绕 `frame` 的中心顺时针转 `turn`（弧度）再盖：存的还是没转的那张，
+    /// 盖的时候才转，一直在转的图标不用每个角度存一张、重画一遍。
+    pub fn draw_cached_turned(
+        &mut self,
+        key: u64,
+        frame: Rect,
+        turn: f32,
+        color: Color,
+        render: impl FnOnce(&mut Painter, Rect),
+    ) {
+        let reach = if turn == 0.0 {
+            frame
+        } else {
+            frame.turned(turn)
+        };
+        if frame.is_empty() || !reach.intersects(self.clip) {
             return;
         }
         if self.caches.masks.len() >= MAX_MASKS && !self.caches.masks.contains_key(&key) {
@@ -386,12 +445,13 @@ impl Painter<'_> {
             }
         };
         self.record(
-            frame,
+            reach,
             Command::Mask {
                 frame,
                 key,
                 mask,
                 color,
+                turn,
             },
         );
     }

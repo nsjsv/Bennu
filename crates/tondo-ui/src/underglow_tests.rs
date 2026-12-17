@@ -7,8 +7,8 @@ use tondo::{Axis, InputEvent, Rect, ScrollDelta};
 
 use super::harness::Harness;
 use crate::{
-    column, container, fill, item, nav, row, scroll, select, switch, text, App, Element, Icon,
-    Item, Select, WindowId, MAIN_WINDOW,
+    column, container, fill, item, nav, row, scroll, select, switch, text, App, Corner, Element,
+    Icon, Item, Select, Tone, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 640;
@@ -488,4 +488,39 @@ fn it_waits_while_the_pointer_crosses_blank_space() {
     harness.point_at(None, f64::from(field.right() + 40), center(field).1);
     let back = frames_until_still(&mut harness);
     assert_eq!(back.last(), Some(&[Some(side_item(0)), None]), "{back:?}");
+}
+
+/// 一行里有个圆头像（自己有底色的圆）。
+struct Badge;
+
+impl App for Badge {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let avatar = container(text(""))
+            .background(Tone::High)
+            .corner(Corner::Round)
+            .width(60.0)
+            .height(60.0);
+        item(container(avatar).padding(20.0).width(fill()))
+            .on_press(|_: &mut Badge| {})
+            .into()
+    }
+}
+
+/// 悬停底在圆头像上只画在圆里面：圆外面、头像那一块的角上和头像旁边一样深，不多盖一层变成方的。
+#[test]
+fn the_glow_over_a_round_badge_stays_inside_the_circle() {
+    let mut harness = Harness::new(Badge, 200, 100);
+    harness.settle();
+    let plain = (harness.pixel(22, 22), harness.pixel(10, 50));
+    harness.point_at(None, 50.0, 50.0);
+    harness.settle();
+    let (corner, beside, middle) = (
+        harness.pixel(22, 22),
+        harness.pixel(10, 50),
+        harness.pixel(50, 50),
+    );
+    assert_ne!(beside, plain.1, "悬停底出来了");
+    assert_eq!(corner, beside, "圆外面的角上和旁边一样：只盖了一层");
+    assert_ne!(middle, corner, "圆里面是头像的底色");
+    assert_eq!(plain.0, plain.1, "没悬停时角上也是窗口的底");
 }

@@ -109,12 +109,17 @@ impl Pen<'_, '_> {
 
 /// 在 `frame` 里画一个图标（按短边缩放）。同一种图标、同样大小只算一次线条，之后只换颜色。
 pub(crate) fn draw_icon(painter: &mut Painter, icon: &Icon, frame: Rect, color: Color) {
+    draw_turned_icon(painter, icon, frame, 0.0, color);
+}
+
+/// 同 [`draw_icon`]，绕 `frame` 的中心顺时针转 `turn`（弧度）。
+fn draw_turned_icon(painter: &mut Painter, icon: &Icon, frame: Rect, turn: f32, color: Color) {
     let size = (frame.width, frame.height);
     let key = match icon {
         Icon::Svg(svg) => crate::element::hash_key(&(svg.identity(), size)),
         drawn => crate::element::hash_key(&(std::mem::discriminant(drawn), size)),
     };
-    painter.draw_cached(key, frame, color, |scratch, local| match icon {
+    painter.draw_cached_turned(key, frame, turn, color, |scratch, local| match icon {
         Icon::Svg(svg) => {
             let image = svg.render(local.width as u32, local.height as u32);
             scratch.draw_image(&image, (local.x, local.y), local, 0.0);
@@ -365,14 +370,26 @@ pub struct IconButton<S: 'static> {
     icon: Icon,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
     destructive: bool,
+    /// 切换按钮开着（正在从手机接收这类开了就一直在做的）：垫一块强调色的淡底。
+    toggled: bool,
+    /// 按下去的那件事还在做（刷新这一轮还没完）：图标一直转，点不了。
+    busy: bool,
+    /// 图标转到第几圈的哪儿（0..1）：忙完了接着转到正位才停，不一下跳回去。
+    turned: f64,
     on_press: Option<Press<S>>,
     pressable: Pressable,
 }
+
+/// 忙着时图标转一圈多久（秒）。
+const SPIN: f64 = 1.0;
 
 pub fn icon_button<S: 'static>(icon: Icon) -> IconButton<S> {
     IconButton {
         icon,
         destructive: false,
+        toggled: false,
+        busy: false,
+        turned: 0.0,
         on_press: None,
         pressable: Pressable::new(),
     }
@@ -394,17 +411,46 @@ impl<S: 'static> IconButton<S> {
         self.destructive = true;
         self
     }
+
+    /// 当切换按钮用：`on` 时垫一块强调色的淡底，读屏软件念「按下」。
+    pub fn toggled(mut self, on: bool) -> Self {
+        self.toggled = on;
+        self
+    }
+
+    /// 按了以后的事还在做：图标照常的颜色一直转，点不了，读屏软件念「忙」。不再给它 `on_press`。
+    pub fn busy(mut self) -> Self {
+        self.busy = true;
+        self.on_press = None;
+        self
+    }
 }
 
 impl<S: 'static> Widget<S> for IconButton<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: IconButton<S> = newer(newer_widget);
         let enabled = |button: &IconButton<S>| button.on_press.is_some();
-        let looks =
-            |button: &IconButton<S>| (button.icon.clone(), button.destructive, enabled(button));
-        let change = Change::paint_if(&looks(self), &looks(&incoming));
+        let looks = |button: &IconButton<S>| {
+            (
+                button.icon.clone(),
+                button.destructive,
+                button.toggled,
+                enabled(button),
+                button.busy,
+            )
+        };
+        let mut change = Change::paint_if(&looks(self), &looks(&incoming));
+        // 开没开读屏软件也要知道；忙不忙还要转起来或者转到正位。
+        if self.toggled != incoming.toggled {
+            change |= Change::ACCESS;
+        }
+        if self.busy != incoming.busy {
+            change |= Change::ACCESS | Change::ANIMATE;
+        }
         self.icon = incoming.icon;
         self.destructive = incoming.destructive;
+        self.toggled = incoming.toggled;
+        self.busy = incoming.busy;
         self.on_press = incoming.on_press;
         change
     }
@@ -431,12 +477,15 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         let hover_layer = if cx.glow_covers_hover() { 0.0 } else { hover };
         let press = self.pressable.press_amount();
         let radius = cx.px(cx.theme.radius.control);
+        let scale = self.pressable.scale(bounds, cx.scale);
+        if self.toggled {
+            painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), palette.accent_soft);
+        }
         let layer = match self.destructive {
             true => palette.danger_soft.with_alpha(hover_layer.max(press)),
             false => palette.state_layer(0.08 * hover_layer + 0.08 * press),
         };
         if layer.a > 0.0 {
-            let scale = self.pressable.scale(bounds, cx.scale);
             painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), layer);
         }
         let side = cx.px(20.0).round() as i32;
@@ -446,12 +495,14 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             side,
             side,
         );
-        let color = match (self.on_press.is_some(), self.destructive) {
+        let color = match (self.on_press.is_some() || self.busy, self.destructive) {
             (false, _) => palette.faint,
             (true, true) => palette.text.mix(palette.danger, hover),
+            (true, false) if self.toggled => palette.on_accent_soft,
             (true, false) => palette.text,
         };
-        draw_icon(painter, &self.icon, frame, color);
+        let turn = (self.turned * std::f64::consts::TAU) as f32;
+        draw_turned_icon(painter, &self.icon, frame, turn, color);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -495,7 +546,20 @@ impl<S: 'static> Widget<S> for IconButton<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        self.pressable.animate(seconds)
+        let mut animation = self.pressable.animate(seconds);
+        if self.busy || self.turned > 0.0 {
+            let turned = self.turned + seconds / SPIN;
+            // 忙着就一圈圈接着转；忙完了转满这一圈停在正位。
+            self.turned = match self.busy {
+                true => turned.fract(),
+                false if turned >= 1.0 => 0.0,
+                false => turned,
+            };
+            animation.change |= Change::PAINT;
+            animation.running = true;
+            animation.ambient |= self.busy;
+        }
+        animation
     }
 
     /// 标题栏的窗口按钮不拿焦点：Tab 不在它们上面停，关窗口有快捷键。
@@ -506,9 +570,13 @@ impl<S: 'static> Widget<S> for IconButton<S> {
     /// 图标没有字：名字由外面包着的悬停提示给（[`Widget::accessible_name`]）。
     fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
         let mut node = accesskit::Node::new(accesskit::Role::Button);
-        match self.on_press {
-            Some(_) => node.add_action(accesskit::Action::Click),
-            None => node.set_disabled(),
+        match (&self.on_press, self.busy) {
+            (_, true) => node.set_busy(),
+            (Some(_), false) => node.add_action(accesskit::Action::Click),
+            (None, false) => node.set_disabled(),
+        }
+        if self.toggled {
+            node.set_toggled(accesskit::Toggled::True);
         }
         Some(node)
     }

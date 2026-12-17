@@ -649,6 +649,10 @@ mod dialog_tests;
 mod ring_tests;
 
 #[cfg(test)]
+#[path = "busy_tests.rs"]
+mod busy_tests;
+
+#[cfg(test)]
 #[path = "group_tests.rs"]
 mod group_tests;
 
@@ -671,6 +675,10 @@ mod windows_tests;
 #[cfg(test)]
 #[path = "access_tests.rs"]
 mod access_tests;
+
+#[cfg(test)]
+#[path = "item_tests.rs"]
+mod item_tests;
 
 #[cfg(test)]
 #[path = "motion_tests.rs"]

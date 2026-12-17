@@ -46,12 +46,14 @@ pub enum Primitive<'a> {
         color: Color,
     },
     /// 按 `frame` 那么大的 8 位覆盖率（一行接一行）盖一块 `color`：图标、灰度字形。`key` 在同样的
-    /// 覆盖率上一样、不同的上不同，拿来做缓存的键。
+    /// 覆盖率上一样、不同的上不同，拿来做缓存的键。`turn` 不是 0 时绕 `frame` 的中心顺时针转这么多
+    /// （弧度），按双线性取，盖到 [`Rect::turned`] 那么大。
     Mask {
         frame: Rect,
         coverage: &'a [u8],
         key: MaskKey,
         color: Color,
+        turn: f32,
     },
     /// 非预乘的 RGBA 位图（彩色表情字形），`frame` 那么大。
     Rgba {
@@ -97,11 +99,13 @@ pub enum Primitive<'a> {
         angles: (f32, f32),
         color: Color,
     },
-    /// 一组：`steps` 先画进一块透明的底，再整块按 `opacity` 混上来，只画在 `area` 里。
+    /// 一组：`steps` 先画进一块透明的底，再整块按 `opacity` 混上来，只画在 `area` 里；有 `rounded` 时只露出它里面，
+    /// 角上按覆盖率淡掉（和带圆角的图片一样）。
     Group {
         area: Rect,
         opacity: f32,
         steps: &'a [Step],
+        rounded: Option<Shape>,
     },
     /// 把 `rect` 上圆角的 `shape` 底下已经画好的按 `plan` 模糊，盖上 `tint`（预乘过的，字节按画布的顺序 B、G、R、A）：
     /// 要读已经画好的像素，前面的都画完才做，后面的等它做完。只改这一步的裁剪框里的，取样也只取裁剪框里的。组里的
@@ -183,11 +187,13 @@ impl Step {
                 key,
                 mask,
                 color,
+                turn,
             } => Primitive::Mask {
                 frame: *frame,
                 coverage: mask,
                 key: MaskKey::Icon(*key),
                 color: *color,
+                turn: *turn,
             },
             Command::Glyph {
                 origin,
@@ -208,6 +214,7 @@ impl Step {
                         coverage: &image.data,
                         key,
                         color: *color,
+                        turn: 0.0,
                     },
                     SwashContent::Color => Primitive::Rgba {
                         frame,
@@ -276,10 +283,12 @@ impl Step {
                 area,
                 opacity,
                 steps,
+                rounded,
             } => Primitive::Group {
                 area: *area,
                 opacity: *opacity,
                 steps,
+                rounded: rounded.as_ref().map(|(shape, _)| shape.view()),
             },
             Command::Blur {
                 rect,

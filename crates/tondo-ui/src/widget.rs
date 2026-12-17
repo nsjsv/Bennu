@@ -734,10 +734,13 @@ impl PaintCx<'_> {
         self.px(self.theme.radius.of(corner)).min(half)
     }
 
-    /// 带底色的控件画完自己的底接着调：窗口那一块悬停底画在这上面、内容底下。
-    pub fn paint_glow(&self, painter: &mut Painter) {
+    /// 带底色的控件画完自己的底（圆角是 `corner`）接着调：窗口那一块悬停底画在这上面、内容底下，只画在底里面。
+    /// 圆角外面露出来的是后面的底，后面那层已经画过悬停底，再画一遍角上就深一块（圆头像变成方的）。
+    pub fn paint_glow(&self, painter: &mut Painter, corner: Corner) {
         if let Underglow::Window(Some(look)) = self.underglow {
-            look.paint(painter, self.bounds, self.theme, 1.0);
+            painter.rounded(self.bounds, self.corner(corner), |painter| {
+                look.paint(painter, self.bounds, self.theme, 1.0);
+            });
         }
     }
 }

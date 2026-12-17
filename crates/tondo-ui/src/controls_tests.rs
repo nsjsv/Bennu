@@ -39,7 +39,7 @@ impl App for Prefs {
             ]
             .gap(16.0),
             chip("工作", self.work)
-                .hue(255.0)
+                .dot(crate::Dot::Hue(255.0))
                 .on_toggle(|app: &mut Prefs, on| app.work = on),
             segmented(["列表", "图标", "分栏"], self.view)
                 .on_select(|app: &mut Prefs, index| app.view = index),

@@ -160,8 +160,9 @@ impl Renderer {
                     coverage,
                     key,
                     color,
+                    turn,
                 }) => {
-                    if let Some(sprite) = SpriteInstance::mask(at, clip, color) {
+                    if let Some(sprite) = SpriteInstance::mask(at, turn, clip, color) {
                         self.place(frame, Sheet::Masks, key, at, coverage, sprite);
                     }
                 }
@@ -234,7 +235,7 @@ impl Renderer {
                     let instance = ShapeInstance::arc(center, radius, width, angles, clip, color);
                     frame.shape(Pass::Blend, instance);
                 }
-                Some(Primitive::Group { .. }) => {
+                Some(Primitive::Group { rounded, .. }) => {
                     let Some((area, alpha, _)) = shown(step, bound) else {
                         continue;
                     };
@@ -249,7 +250,7 @@ impl Renderer {
                         layer = Some((place.round, drawn));
                     }
                     let (_, drawn) = layer.expect("上面画好了这一批");
-                    let sprite = SpriteInstance::layer(area, place.at, alpha);
+                    let sprite = SpriteInstance::layer(area, place.at, alpha, rounded);
                     frame.sprite(Pass::Layer(drawn), sprite);
                 }
                 Some(Primitive::Blur {

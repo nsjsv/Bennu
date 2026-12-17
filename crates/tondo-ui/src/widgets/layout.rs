@@ -436,7 +436,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
         }
         if let Some(tone) = self.props.background {
             painter.fill_rounded_rect(cx.bounds, radius, cx.theme.palette.tone(tone));
-            cx.paint_glow(painter);
+            cx.paint_glow(painter, self.props.corner);
         }
         if let Some((tone, width)) = self.props.border {
             painter.stroke_rounded_rect(

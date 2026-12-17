@@ -15,7 +15,7 @@ use super::press::Clicks;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::{Element, Key};
 use crate::selection::Selection;
-use crate::theme::Tone;
+use crate::theme::{Corner, Tone};
 use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -645,7 +645,7 @@ impl<S: 'static> Widget<S> for List<S> {
             .background
             .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
         painter.clear(cx.bounds, color);
-        cx.paint_glow(painter);
+        cx.paint_glow(painter, Corner::Square);
     }
 
     fn overflow(&self) -> Overflow {

@@ -81,7 +81,7 @@ pub use widget::{
     Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::button::{button, Button, ButtonStyle};
-pub use widgets::choice::{checkbox, chip, radio, switch, Choice};
+pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::flow::{wrap, Flow};

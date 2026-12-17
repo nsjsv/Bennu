@@ -56,6 +56,22 @@ impl Rect {
         !self.intersect(other).is_empty()
     }
 
+    /// 绕中心顺时针转 `turn`（弧度）以后盖到的整像素框，四周再多一像素：转过的蒙版按双线性取，最外一圈
+    /// 会渗出去一点。
+    pub fn turned(&self, turn: f32) -> Rect {
+        let (sin, cos) = turn.sin_cos();
+        let (width, height) = (self.width as f32, self.height as f32);
+        let half_width = (cos.abs() * width + sin.abs() * height) / 2.0;
+        let half_height = (sin.abs() * width + cos.abs() * height) / 2.0;
+        let center = (self.x as f32 + width / 2.0, self.y as f32 + height / 2.0);
+        Rect::from_edges(
+            (center.0 - half_width).floor() as i32 - 1,
+            (center.1 - half_height).floor() as i32 - 1,
+            (center.0 + half_width).ceil() as i32 + 1,
+            (center.1 + half_height).ceil() as i32 + 1,
+        )
+    }
+
     /// 能同时盖住两个矩形的最小矩形；空矩形不参与。
     pub fn union(&self, other: Rect) -> Rect {
         if self.is_empty() {

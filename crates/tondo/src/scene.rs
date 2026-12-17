@@ -70,12 +70,14 @@ pub(crate) enum Command {
         color: Color,
         masks: Option<Box<RingMasks>>,
     },
-    /// 按 `frame` 那么大的覆盖率蒙版盖一块颜色（存起来的图标，`key` 是存它的键）。
+    /// 按 `frame` 那么大的覆盖率蒙版盖一块颜色（存起来的图标，`key` 是存它的键），绕 `frame` 的中心顺时针
+    /// 转 `turn`（弧度，0 是不转）。
     Mask {
         frame: Rect,
         key: u64,
         mask: Arc<[u8]>,
         color: Color,
+        turn: f32,
     },
     /// 一个字形，`origin` 是它在基线上的起点：灰度的按 `color` 盖，彩色的（表情）照原色画。
     Glyph {
@@ -120,11 +122,13 @@ pub(crate) enum Command {
         corner: f32,
         frost: crate::blur::Frost,
     },
-    /// 整块按 `opacity` 淡下去的一组（[`crate::Painter::faded`]），只画在 `area` 里。
+    /// 整块按 `opacity` 淡下去的一组（[`crate::Painter::faded`]），只画在 `area` 里；有 `rounded` 时只露出那个圆角
+    /// 矩形里面，角上按它的覆盖率表淡掉（[`crate::Painter::rounded`]）。
     Group {
         area: Rect,
         opacity: f32,
         steps: Vec<Step>,
+        rounded: Option<(RoundedShape, Arc<CornerMask>)>,
     },
 }
 
@@ -179,8 +183,19 @@ impl Step {
                 None => raster.stroke_shape(outer, inner, *color),
             },
             Command::Mask {
-                frame, mask, color, ..
-            } => raster.draw_mask(*frame, mask, *color),
+                frame,
+                mask,
+                color,
+                turn,
+                ..
+            } if *turn == 0.0 => raster.draw_mask(*frame, mask, *color),
+            Command::Mask {
+                frame,
+                mask,
+                color,
+                turn,
+                ..
+            } => raster.draw_turned_mask(*frame, mask, *turn, *color),
             Command::Glyph {
                 origin,
                 glyph,
@@ -229,7 +244,8 @@ impl Step {
                 area,
                 opacity,
                 steps,
-            } => raster.draw_group(*area, *opacity, steps),
+                rounded,
+            } => raster.draw_group(*area, *opacity, steps, rounded.as_ref()),
             // 最外面一层的模糊在分界处单独做，到不了这里；淡入淡出的组里的模糊读不到组外面画好的东西，
             // 不画（只在淡的那一会儿看不出毛玻璃）。
             Command::Blur { .. } => {}

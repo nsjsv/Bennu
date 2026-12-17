@@ -5,7 +5,7 @@ use tondo::{Axis, Painter, Rect};
 use super::glass::glass;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
-use crate::theme::Tone;
+use crate::theme::{Corner, Tone};
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Status, Widget,
@@ -151,7 +151,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             bounds.right(),
             bounds.bottom(),
         );
-        cx.paint_glow(&mut painter.clipped(below));
+        cx.paint_glow(&mut painter.clipped(below), Corner::Square);
     }
 
     fn overflow(&self) -> Overflow {

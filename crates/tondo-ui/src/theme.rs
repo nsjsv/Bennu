@@ -103,6 +103,11 @@ impl Palette {
         self.tag.hue(hue)
     }
 
+    /// 和标签色一样亮的灰（没有颜色的标签）。
+    pub fn tag_gray(&self) -> Color {
+        Color::oklch(self.tag.lightness, 0.0, 0.0)
+    }
+
     /// 某个色相的小块的底色和图案色。
     pub fn tinted(&self, hue: f32) -> (Color, Color) {
         (self.tint_back.hue(hue), self.tint_fore.hue(hue))

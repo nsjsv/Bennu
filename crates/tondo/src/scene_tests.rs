@@ -72,6 +72,14 @@ fn scene(painter: &mut Painter, text: &mut TextSystem, image: &Image) {
             );
         },
     );
+    // 转着的图标，跨在小块的分界上。
+    painter.draw_cached_turned(
+        10,
+        Rect::new(480, 120, 48, 48),
+        0.6,
+        Color::hex(0x8338ec),
+        |inner, _| inner.fill_rect(Rect::new(4, 22, 40, 4), Color::hex(0xffffff)),
+    );
     painter.draw_image(image, (90, 300), Rect::new(90, 300, 90, 64), 12.0);
     let line = text.line("一行字 Tondo 分条画 0123", 30.0, FontWeight::Semibold);
     line.draw(painter, text, 60, 120, Color::hex(0x111111));
@@ -186,6 +194,74 @@ fn a_faded_group_blends_as_one_layer() {
     for (got, wanted) in grouped.pixels().iter().zip(direct.pixels()) {
         assert!(got.abs_diff(*wanted) <= 1, "{got} 对 {wanted}");
     }
+}
+
+/// 只露出圆角矩形里面的一笔（圆角容器上再画一遍悬停底）：和直接画那个圆角矩形一样，四个角外面不多盖一层。
+/// 碰不到角的一笔直接画，也一样。
+#[test]
+fn a_fill_inside_a_rounded_rect_covers_exactly_that_rounded_rect() {
+    let area = Rect::new(0, 0, 80, 60);
+    let pill = Rect::new(10, 10, 60, 40);
+    let layer = Color::rgba(0.1, 0.1, 0.1, 0.3);
+    let paint = |painter: &mut Painter| painter.fill_rect(area, Color::hex(0xf0f0f0));
+    let mut inside = Canvas::new(80, 60);
+    {
+        let mut painter = inside.painter(area);
+        paint(&mut painter);
+        painter.rounded(pill, 20.0, |inner| inner.fill_rect(area, layer));
+        painter.rounded(pill, 20.0, |inner| {
+            inner.fill_rect(Rect::new(36, 26, 8, 8), Color::hex(0x2040c0));
+        });
+    }
+    let mut direct = Canvas::new(80, 60);
+    {
+        let mut painter = direct.painter(area);
+        paint(&mut painter);
+        painter.fill_rounded_rect(pill, 20.0, layer);
+        painter.fill_rect(Rect::new(36, 26, 8, 8), Color::hex(0x2040c0));
+    }
+    for (got, wanted) in inside.pixels().iter().zip(direct.pixels()) {
+        assert!(got.abs_diff(*wanted) <= 1, "{got} 对 {wanted}");
+    }
+}
+
+/// 转了四分之一圈的蒙版：每个像素正好落到转四分之一圈该去的地方（取的点正好在格子中心上），框外不动。
+#[test]
+fn a_quarter_turned_mask_moves_each_pixel_a_quarter_turn() {
+    let area = Rect::new(0, 0, 40, 40);
+    let frame = Rect::new(8, 8, 24, 24);
+    let paint = |canvas: &mut Canvas, turn: f32| {
+        let mut painter = canvas.painter(area);
+        painter.fill_rect(area, Color::hex(0xf0f0f0));
+        // 不对称的一笔：转没转、往哪边转都看得出来。
+        painter.draw_cached_turned(3, frame, turn, Color::hex(0x2040c0), |inner, _| {
+            let stroke = [(4.0, 4.0), (4.0, 20.0), (14.0, 20.0)];
+            inner.draw_polyline(&stroke, 3.0, Color::hex(0xffffff));
+        });
+    };
+    let mut upright = Canvas::new(40, 40);
+    paint(&mut upright, 0.0);
+    let mut turned = Canvas::new(40, 40);
+    paint(&mut turned, std::f32::consts::FRAC_PI_2);
+    let pixel = |canvas: &Canvas, x: i32, y: i32| {
+        let at = (y * 40 + x) as usize * 4;
+        canvas.pixels()[at..at + 4].to_vec()
+    };
+    for y in 0..40 {
+        for x in 0..40 {
+            // 顺时针转四分之一圈：框里第 (u, v) 格去了 (宽 - 1 - v, u)。
+            let (a, b) = (x - frame.x, y - frame.y);
+            let from = match frame.contains(f64::from(x), f64::from(y)) {
+                true => (frame.x + b, frame.y + frame.width - 1 - a),
+                false => (x, y),
+            };
+            let (got, wanted) = (pixel(&turned, x, y), pixel(&upright, from.0, from.1));
+            for (got, wanted) in got.iter().zip(&wanted) {
+                assert!(got.abs_diff(*wanted) <= 1, "({x}, {y})：{got} 对 {wanted}");
+            }
+        }
+    }
+    assert_ne!(turned.pixels(), upright.pixels(), "真转了");
 }
 
 /// 一帧里不挨着的几块（有的在同样几行上、左右挨着）用一个 [`Canvas::painting`] 一起画，和一块块分开画

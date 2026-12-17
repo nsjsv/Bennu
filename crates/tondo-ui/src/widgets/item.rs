@@ -25,6 +25,7 @@ pub struct Item<S: 'static> {
     content: Option<Element<S>>,
     content_frame: Frame,
     on_press: Option<Action<S>>,
+    on_ctrl_press: Option<Action<S>>,
     payload: Option<Payload<S>>,
     /// 按下的位置：挪远了就拖出去。
     pressed_at: Option<(f64, f64)>,
@@ -38,6 +39,7 @@ pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
         content: Some(content.into()),
         content_frame: Frame::default(),
         on_press: None,
+        on_ctrl_press: None,
         payload: None,
         pressed_at: None,
         pressable: Pressable::new(),
@@ -47,6 +49,12 @@ pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
 impl<S: 'static> Item<S> {
     pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_press = Some(Rc::new(action));
+        self
+    }
+
+    /// 按着 Ctrl 点（多选里加上、去掉这一项）：这时不做 `on_press` 的事。
+    pub fn on_ctrl_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_ctrl_press = Some(Rc::new(action));
         self
     }
 
@@ -62,6 +70,7 @@ impl<S: 'static> Widget<S> for Item<S> {
         let incoming: Item<S> = newer(newer_widget);
         self.content = incoming.content;
         self.on_press = incoming.on_press;
+        self.on_ctrl_press = incoming.on_ctrl_press;
         self.payload = incoming.payload;
         Change::NONE
     }
@@ -116,6 +125,11 @@ impl<S: 'static> Widget<S> for Item<S> {
                 y,
                 button: PointerButton::Primary,
             } => {
+                let ctrl_action = self.on_ctrl_press.clone().filter(|_| cx.modifiers().ctrl);
+                if let Some(ctrl_action) = ctrl_action {
+                    cx.update(|app| ctrl_action(app));
+                    return Status::Handled;
+                }
                 cx.update(|app| action(app));
                 if self.payload.is_some() {
                     self.pressed_at = Some((x, y));

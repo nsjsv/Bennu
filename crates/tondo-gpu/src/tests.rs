@@ -309,6 +309,67 @@ fn faded_groups_and_backdrop_blur_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
+/// 只露出圆角矩形里面的组（圆角容器上再画一遍悬停底）：圆的、胶囊、小圆角，组里有半透明的底和字。
+#[test]
+fn rounded_groups_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let mut text = TextSystem::new();
+    let line = text.line("悬停 Hover", 14.0, FontWeight::Regular);
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0xf4f4f2));
+            let layer = Color::rgba(0.1, 0.1, 0.1, 0.07);
+            for (rect, radius) in [
+                (Rect::new(20, 20, 77, 77), 38.5),
+                (Rect::new(120, 30, 160, 40), 20.0),
+                (Rect::new(40, 120, 240, 60), 12.0),
+            ] {
+                painter.fill_rect(Rect::new(0, 0, 320, 200), layer);
+                painter.fill_rounded_rect(rect, radius, Color::hex(0xdddddd));
+                painter.rounded(rect, radius, |inside| {
+                    inside.fill_rounded_rect(Rect::new(0, 0, 320, 200), 10.0, layer);
+                    line.draw(
+                        inside,
+                        &mut text,
+                        rect.x + 6,
+                        rect.y + 4,
+                        Color::hex(0x202020),
+                    );
+                });
+            }
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
+/// 转着的图标（刷新的箭头一直转）：几个角度、贴着裁剪框的，都和 CPU 路一样。
+#[test]
+fn turned_masks_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0xf4f4f2));
+            for (index, turn) in [0.3_f32, 1.0, 2.2, 3.9, 5.5].into_iter().enumerate() {
+                let frame = Rect::new(20 + index as i32 * 56, 40, 40, 40);
+                painter.draw_cached_turned(11, frame, turn, Color::hex(0x2040c0), |icon, _| {
+                    let white = Color::hex(0xffffff);
+                    icon.stroke_arc((20.0, 20.0), 14.0, 3.0, (0.4, 4.6), white);
+                    icon.draw_polyline(&[(30.0, 6.0), (34.0, 14.0), (26.0, 16.0)], 3.0, white);
+                });
+            }
+            // 存好的那张，只露出一条。
+            let mut clipped = painter.clipped(Rect::new(0, 120, 320, 30));
+            let frame = Rect::new(60, 110, 40, 40);
+            clipped.draw_cached_turned(11, frame, 0.8, Color::hex(0x202020), |_, _| {});
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
 /// 交画面时画的窗口外框（内容外面的阴影、圆角外切掉露出阴影、边框）和 CPU 路合成的一样；没有外框时原样
 /// （面比画布小时从画布上对应的那块拷）。
 #[test]

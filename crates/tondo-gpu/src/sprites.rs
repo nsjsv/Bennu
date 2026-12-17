@@ -22,12 +22,21 @@ const COLOR_GLYPH: u32 = 1;
 const IMAGE: u32 = 2;
 const ROUNDED_IMAGE: u32 = 3;
 const LAYER: u32 = 4;
+const ROUNDED_LAYER: u32 = 5;
+const TURNED_MASK: u32 = 6;
 
 impl SpriteInstance {
-    /// 贴在 `frame` 的单色蒙版，按 `color` 盖，只画在 `clip` 里；碰不到的没有。在图集里的位置随后
-    /// [`Self::at`] 给。
-    pub(crate) fn mask(frame: Rect, clip: Rect, color: Color) -> Option<Self> {
-        Self::new(frame.intersect(clip), frame, color, MASK, None)
+    /// 贴在 `frame` 的单色蒙版，绕 `frame` 的中心顺时针转 `turn`（弧度），按 `color` 盖，只画在 `clip` 里；
+    /// 碰不到的没有。在图集里的位置随后 [`Self::at`] 给。
+    pub(crate) fn mask(frame: Rect, turn: f32, clip: Rect, color: Color) -> Option<Self> {
+        if turn == 0.0 {
+            return Self::new(frame.intersect(clip), frame, color, MASK, None);
+        }
+        let (sin, cos) = turn.sin_cos();
+        let bounds = frame.turned(turn).intersect(clip);
+        let mut sprite = Self::new(bounds, frame, color, TURNED_MASK, None)?;
+        sprite.edges = [frame.width as f32, frame.height as f32, cos, sin];
+        Some(sprite)
     }
 
     pub(crate) fn color_glyph(frame: Rect, clip: Rect) -> Option<Self> {
@@ -47,10 +56,15 @@ impl SpriteInstance {
         self
     }
 
-    /// 组露出来的那块 `area`（已经和裁剪框交过），它在层上从 `at` 开始，按 `opacity` 贴回去。
-    pub(crate) fn layer(area: Rect, at: (i32, i32), opacity: f32) -> Self {
+    /// 组露出来的那块 `area`（已经和裁剪框交过），它在层上从 `at` 开始，按 `opacity` 贴回去；有 `rounded` 时只露出
+    /// 那个圆角矩形里面。
+    pub(crate) fn layer(area: Rect, at: (i32, i32), opacity: f32, rounded: Option<Shape>) -> Self {
         let color = Color::rgba(0.0, 0.0, 0.0, opacity);
-        Self::new(area, area, color, LAYER, None)
+        let kind = match rounded {
+            Some(_) => ROUNDED_LAYER,
+            None => LAYER,
+        };
+        Self::new(area, area, color, kind, rounded)
             .expect("露出来的组不会是空的")
             .at(at)
     }

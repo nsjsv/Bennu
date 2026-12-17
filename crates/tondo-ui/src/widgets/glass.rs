@@ -4,7 +4,7 @@
 use tondo::{blur_reach, Frost, Painter, Rect};
 
 use crate::element::Element;
-use crate::theme::Tone;
+use crate::theme::{Corner, Tone};
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
 
@@ -51,7 +51,7 @@ impl<S: 'static> Widget<S> for Glass {
         let frost = Frost::new(cx.px(SIGMA)).tint(color.with_alpha(color.a * TINT));
         painter.blur_behind(cx.bounds, 0.0, frost);
         // 顶栏里的按钮被悬停底包着时画在玻璃上面；滚到底下的内容的悬停底不进这里（`Widget::scroll_view`）。
-        cx.paint_glow(painter);
+        cx.paint_glow(painter, Corner::Square);
     }
 
     fn backdrop(&self, bounds: Rect, scale: f32) -> Option<(Rect, Rect)> {

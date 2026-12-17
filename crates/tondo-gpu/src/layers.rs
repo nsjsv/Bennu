@@ -108,6 +108,7 @@ pub(crate) fn shown(step: &Step, bound: Rect) -> Option<(Rect, f32, &[Step])> {
         area,
         opacity,
         steps,
+        ..
     }) = step.primitive()
     else {
         return None;

@@ -2,6 +2,7 @@
 //! 自己的裁剪框的交。各种形状的逐像素算法都在这里（和别的模块里的 `impl Raster`）。
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use crate::corner::{CornerMask, RoundedShape};
 use crate::scene::{RingMasks, Step};
@@ -53,11 +54,20 @@ impl<'a> Raster<'a> {
     /// 只有画到的地方叠在一起的几步要先画进一块透明的底、再整块混上来；和谁都不叠的一步直接画，混之前
     /// 按浓度淡下去（[`Self::fade`]），一个像素都不差。整组一块底的话，底多大就要清多大、混多大：列表里
     /// 一行的字和图标稀稀拉拉，大半是空的（8K 下一行一百多万像素），列表↔网格时几十行一起淡出。
-    pub(crate) fn draw_group(&mut self, area: Rect, opacity: f32, steps: &[Step]) {
+    pub(crate) fn draw_group(
+        &mut self,
+        area: Rect,
+        opacity: f32,
+        steps: &[Step],
+        rounded: Option<&(RoundedShape, Arc<CornerMask>)>,
+    ) {
         let shown = area.intersect(self.clip);
         let alpha = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         if shown.is_empty() || alpha == 0 {
             return;
+        }
+        if let Some((shape, mask)) = rounded {
+            return self.draw_rounded(shown, alpha, steps, shape.pixel_bounds(), mask);
         }
         let bounds: Vec<Rect> = steps
             .iter()
@@ -76,14 +86,67 @@ impl<'a> Raster<'a> {
                     let reach = piece.iter().fold(Rect::default(), |reach, (_, index)| {
                         reach.union(bounds[*index])
                     });
-                    self.layer(reach, alpha, piece.iter().map(|(_, index)| &steps[*index]));
+                    let piece = piece.iter().map(|(_, index)| &steps[*index]);
+                    self.layer(reach, alpha, piece, None);
                 }
             }
         }
     }
 
-    /// `steps` 先画进 `area` 那么大一块透明的底，再整块按 `alpha`（0..=255）混上来。
-    fn layer<'s>(&mut self, area: Rect, alpha: u32, steps: impl Iterator<Item = &'s Step>) {
+    /// 只露出圆角矩形（占 `frame`，角的覆盖率表 `mask`）里面的一组：四个角那几块先画进一层、按覆盖率混上来；
+    /// 别处不淡时直接画（画进透明的底再原样混上来和直接画一样），淡的话也先画进一层。一层只有角那么大：悬停底
+    /// 碰到卡片的角时整行那么宽，8K 下几十万像素。切法和查覆盖率一样（[`corner_cover`]）：小圆的角挨着时不重。
+    fn draw_rounded(
+        &mut self,
+        shown: Rect,
+        alpha: u32,
+        steps: &[Step],
+        frame: Rect,
+        mask: &CornerMask,
+    ) {
+        let size = mask.size;
+        let columns = {
+            let left = (frame.x + size).min(frame.right());
+            let right = (frame.right() - size).max(left);
+            [(frame.x, left), (left, right), (right, frame.right())]
+        };
+        let rows = {
+            let top = (frame.y + size).min(frame.bottom());
+            let bottom = (frame.bottom() - size).max(top);
+            [(frame.y, top), (top, bottom), (bottom, frame.bottom())]
+        };
+        for (row, (top, bottom)) in rows.into_iter().enumerate() {
+            for (column, (left, right)) in columns.into_iter().enumerate() {
+                let piece = Rect::from_edges(left, top, right, bottom).intersect(shown);
+                if piece.is_empty() {
+                    continue;
+                }
+                let corner = row != 1 && column != 1;
+                if corner {
+                    self.layer(piece, alpha, steps.iter(), Some((frame, mask)));
+                } else if alpha == 255 {
+                    let whole = self.rows;
+                    self.rows = whole.intersect(piece);
+                    for step in steps {
+                        step.paint(self);
+                    }
+                    self.rows = whole;
+                } else {
+                    self.layer(piece, alpha, steps.iter(), None);
+                }
+            }
+        }
+    }
+
+    /// `steps` 先画进 `area` 那么大一块透明的底，再整块按 `alpha`（0..=255）混上来；有 `corners` 时（圆角矩形
+    /// 占的那块和它角的覆盖率表）角上的像素再按覆盖率淡掉。
+    fn layer<'s>(
+        &mut self,
+        area: Rect,
+        alpha: u32,
+        steps: impl Iterator<Item = &'s Step>,
+        corners: Option<(Rect, &CornerMask)>,
+    ) {
         // 组里套组的拿到的是空的，自己另分配。
         let mut buffer = GROUP_BUFFER.take();
         buffer.clear();
@@ -95,13 +158,17 @@ impl<'a> Raster<'a> {
         let row_bytes = area.width as usize * 4;
         for (row, y) in buffer.chunks_exact(row_bytes).zip(area.y..area.bottom()) {
             let span = self.span_mut(y, area.x, area.right());
-            for (target, source) in span
+            for ((target, source), x) in span
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
                 .zip(row.as_chunks::<4>().0)
+                .zip(area.x..)
             {
                 let source = u32::from_le_bytes(*source);
+                let alpha = corners.map_or(alpha, |(frame, mask)| {
+                    (alpha * corner_cover(frame, mask, x, y) + 127) / 255
+                });
                 if source != 0 {
                     blend(target, scale_channels(source, alpha).to_le_bytes());
                 }
@@ -399,6 +466,39 @@ impl<'a> Raster<'a> {
         }
     }
 
+    /// `target` 那么大的蒙版绕它的中心顺时针转 `turn`（弧度）再按 `color` 盖：每个像素的中心转回到蒙版上，
+    /// 取周围四格按远近混（双线性），蒙版外面算没盖。显卡上一模一样地算（`sprites.wgsl` 的转着的蒙版）。
+    pub(crate) fn draw_turned_mask(&mut self, target: Rect, mask: &[u8], turn: f32, color: Color) {
+        let area = target.turned(turn).intersect(self.clip);
+        let solid = color.premultiplied(1.0);
+        let (sin, cos) = turn.sin_cos();
+        let (width, height) = (target.width, target.height);
+        let half = (width as f32 / 2.0, height as f32 / 2.0);
+        let center = (target.x as f32 + half.0, target.y as f32 + half.1);
+        let texel = |x: i32, y: i32| match (0..width).contains(&x) && (0..height).contains(&y) {
+            true => f32::from(mask[(y * width + x) as usize]),
+            false => 0.0,
+        };
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let (dx, dy) = (x as f32 + 0.5 - center.0, y as f32 + 0.5 - center.1);
+                let across = cos * dx + sin * dy + half.0 - 0.5;
+                let down = cos * dy - sin * dx + half.1 - 0.5;
+                let (left, top) = (across.floor(), down.floor());
+                let (across, down) = (across - left, down - top);
+                let (left, top) = (left as i32, top as i32);
+                let row = |y: i32| texel(left, y) + (texel(left + 1, y) - texel(left, y)) * across;
+                let (upper, lower) = (row(top), row(top + 1));
+                let coverage = (upper + (lower - upper) * down).round() as u32;
+                if coverage == 0 {
+                    continue;
+                }
+                let scale = |channel: u8| div255(u32::from(channel) * coverage) as u8;
+                self.blend_pixel(x, y, solid.map(scale));
+            }
+        }
+    }
+
     /// 非预乘的 RGBA 位图（彩色表情字形），`target` 那么大：预乘、换成画布的字节顺序再混。
     pub(crate) fn draw_rgba(&mut self, target: Rect, rgba: &[u8]) {
         let area = target.intersect(self.clip);
@@ -440,6 +540,26 @@ impl<'a> Raster<'a> {
             }
         }
     }
+}
+
+/// 圆角矩形（占 `frame`，角的覆盖率表 `mask`）在像素 (`x`, `y`) 上盖了多少（0..=255）：四个角查表（左上角那张
+/// 翻过来用），别处是满的。分法和带圆角的图片一样（[`Raster::draw_image`]）。
+fn corner_cover(frame: Rect, mask: &CornerMask, x: i32, y: i32) -> u32 {
+    let size = mask.size;
+    let middle = (frame.y + size).min(frame.bottom())..(frame.bottom() - size).max(frame.y + size);
+    let row = match y {
+        _ if middle.contains(&y) => return 255,
+        _ if y < middle.start => y - frame.y,
+        _ => frame.bottom() - 1 - y,
+    };
+    let column = if x < frame.x + size {
+        x - frame.x
+    } else if x >= frame.right() - size {
+        frame.right() - 1 - x
+    } else {
+        return 255;
+    };
+    u32::from(mask.coverage[(row * size + column) as usize])
 }
 
 fn blend(destination: &mut [u8], source: [u8; 4]) {

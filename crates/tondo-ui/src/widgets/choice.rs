@@ -30,10 +30,19 @@ enum Kind {
     Switch,
     Checkbox,
     Radio,
-    /// 标签，`hue` 是前面小圆点的色相，没有就不画点。
+    /// 标签，`dot` 是前面小圆点的颜色，没有就不画点。
     Chip {
-        hue: Option<f32>,
+        dot: Option<Dot>,
     },
+}
+
+/// 标签前面小圆点的颜色。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dot {
+    /// 这个色相（OKLCH 的角度）的标签色。
+    Hue(f32),
+    /// 和标签色一样亮的灰。
+    Gray,
 }
 
 impl Kind {
@@ -101,7 +110,7 @@ pub fn radio<S: 'static>(label: impl Into<String>, selected: bool) -> Choice<S> 
 
 /// 标签：圆角块，选中时换成强调色的实底。
 pub fn chip<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
-    choice(label, on, Kind::Chip { hue: None })
+    choice(label, on, Kind::Chip { dot: None })
 }
 
 impl<S: 'static> Choice<S> {
@@ -124,10 +133,10 @@ impl<S: 'static> Choice<S> {
         self.on_toggle(move |app, _| action(app))
     }
 
-    /// 标签前面小圆点的色相（OKLCH 的角度）。
-    pub fn hue(mut self, hue: f32) -> Self {
+    /// 标签前面小圆点的颜色。
+    pub fn dot(mut self, dot: Dot) -> Self {
         if let Kind::Chip { .. } = self.kind {
-            self.kind = Kind::Chip { hue: Some(hue) };
+            self.kind = Kind::Chip { dot: Some(dot) };
         }
         self
     }
@@ -324,7 +333,7 @@ impl<S: 'static> Choice<S> {
         }
     }
 
-    fn paint_chip(&self, painter: &mut Painter, cx: &mut PaintCx<'_>, hue: Option<f32>) {
+    fn paint_chip(&self, painter: &mut Painter, cx: &mut PaintCx<'_>, dot: Option<Dot>) {
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
         let radius = cx.px(cx.theme.radius.inner);
         let scale = self.pressable.scale(bounds, cx.scale);
@@ -346,12 +355,16 @@ impl<S: 'static> Choice<S> {
             painter.fill_rounded_rect_scaled(bounds, radius, scale, ink.with_alpha(layer));
         }
         let mut x = bounds.x + cx.px(14.0).round() as i32;
-        if let Some(hue) = hue {
-            let dot = (
+        if let Some(dot) = dot {
+            let color = match dot {
+                Dot::Hue(hue) => palette.tag(hue),
+                Dot::Gray => palette.tag_gray(),
+            };
+            let center = (
                 bounds.x as f32 + cx.px(16.0).round(),
                 bounds.y as f32 + bounds.height as f32 / 2.0,
             );
-            painter.fill_circle(dot, cx.px(4.0).round(), palette.tag(hue));
+            painter.fill_circle(center, cx.px(4.0).round(), color);
             x = bounds.x + cx.px(28.0).round() as i32;
         }
         if let Some((_, line)) = &self.shaped {
@@ -419,8 +432,8 @@ impl<S: 'static> Widget<S> for Choice<S> {
         let (extra, height) = match self.kind {
             Kind::Switch => (16.0 + 44.0, 40.0),
             Kind::Checkbox | Kind::Radio => (32.0, 34.0),
-            Kind::Chip { hue: Some(_) } => (42.0, 32.0),
-            Kind::Chip { hue: None } => (28.0, 32.0),
+            Kind::Chip { dot: Some(_) } => (42.0, 32.0),
+            Kind::Chip { dot: None } => (28.0, 32.0),
         };
         let content = Extent::new(label + cx.px(extra), cx.px(height));
         constraints.fit(self.frame, content, cx.scale())
@@ -467,7 +480,7 @@ impl<S: 'static> Widget<S> for Choice<S> {
             Kind::Switch => self.paint_switch(painter, cx),
             Kind::Checkbox => self.paint_checkbox(painter, cx),
             Kind::Radio => self.paint_radio(painter, cx),
-            Kind::Chip { hue } => self.paint_chip(painter, cx, hue),
+            Kind::Chip { dot } => self.paint_chip(painter, cx, dot),
         });
     }
 

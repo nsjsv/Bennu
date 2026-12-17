@@ -35,7 +35,7 @@ pub(super) async fn inspect_archive_with_seven_zip(
         });
     };
     // -spd：文件名按字面匹配，不当通配符。
-    let mut command = Command::new(locate_seven_zip()?);
+    let mut command = tool_confinement::file_operation_command(locate_seven_zip()?);
     command
         .arg("t")
         .arg("-y")
@@ -152,7 +152,7 @@ pub(super) fn seven_zip_extract_command(
     request: &ArchiveExtractionRequest,
     target: &ExtractionTarget,
 ) -> Command {
-    let mut command = Command::new(program);
+    let mut command = tool_confinement::file_operation_command(program);
     command.arg("x").arg("-y").arg("-bsp1").arg("-bso0");
     if let ExtractionTarget::BesideArchive { .. } = target {
         // 解进已有的文件夹时，遇到同名文件给解出来的那个改名（`a_1.jpg`），原有的不动。

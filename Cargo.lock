@@ -643,6 +643,7 @@ version = "0.6.2-rc.6"
 dependencies = [
  "landlock",
  "libc",
+ "rustix 1.1.4",
  "tempfile",
  "tool-confinement",
 ]

@@ -50,7 +50,7 @@ fn seven_zip_archive_command(
     request: &ArchiveCreationRequest,
     sources: &ArchiveSources,
 ) -> Command {
-    let mut command = Command::new(program);
+    let mut command = tool_confinement::file_operation_command(program);
     command
         .current_dir(&sources.base_directory)
         .arg("a")

@@ -3,7 +3,6 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
 use super::super::FileOperationControls;
 use super::command_plan::{
@@ -593,7 +592,7 @@ async fn run_ffmpeg(
     error_path: &Path,
     controls: &FileOperationControls,
 ) -> Result<(), FileError> {
-    let mut child = Command::new(ffmpeg_command)
+    let mut child = tool_confinement::file_operation_command(ffmpeg_command)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

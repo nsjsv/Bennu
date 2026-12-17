@@ -148,7 +148,7 @@ pub(super) async fn probe_encoder_names(
 /// ffprobe 读取媒体总时长;视频/音频体积模式依赖它做码率估算。
 pub async fn media_duration(path: &Path) -> Option<Duration> {
     let ffprobe_command = locate_media_tool(&FFPROBE_TOOL_CANDIDATES).await?;
-    let output = Command::new(ffprobe_command)
+    let output = tool_confinement::file_operation_command(ffprobe_command)
         .arg("-v")
         .arg("error")
         .arg("-show_entries")
@@ -176,7 +176,7 @@ pub async fn media_duration(path: &Path) -> Option<Duration> {
 
 pub(super) async fn has_audio_stream(path: &Path) -> Option<bool> {
     let ffprobe_command = locate_media_tool(&FFPROBE_TOOL_CANDIDATES).await?;
-    let output = Command::new(ffprobe_command)
+    let output = tool_confinement::file_operation_command(ffprobe_command)
         .args([
             "-v",
             "error",

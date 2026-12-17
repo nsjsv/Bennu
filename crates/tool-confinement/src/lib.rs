@@ -4,12 +4,13 @@
 //! `posix_spawn`，几百 MB 的主程序每起一次工具都要复制页表。为什么、怎么改见
 //! `.trellis/spec/guides/decoder-sandbox-guide.md`。
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 /// 启动器命令行里的开关（`bennu-confine` 按同样的名字解析）。
 pub mod flags {
+    pub const FILE_OPERATION: &str = "file-operation";
     pub const READ: &str = "--read";
     pub const WRITE: &str = "--write";
     pub const GPU: &str = "--gpu";
@@ -70,44 +71,50 @@ impl ToolAccess {
         self
     }
 
-    fn launcher_arguments(&self, tool: &Path) -> Vec<OsString> {
+    fn launcher_arguments(&self) -> Vec<&OsStr> {
         let mut arguments = Vec::new();
         for (flag, paths) in [(flags::READ, &self.reads), (flags::WRITE, &self.writes)] {
             for path in paths {
-                arguments.push(OsString::from(flag));
-                arguments.push(path.clone().into_os_string());
+                arguments.push(OsStr::new(flag));
+                arguments.push(path.as_os_str());
             }
         }
         if self.gpu {
-            arguments.push(flags::GPU.into());
+            arguments.push(OsStr::new(flags::GPU));
         }
         if self.unix_sockets {
-            arguments.push(flags::UNIX_SOCKETS.into());
+            arguments.push(OsStr::new(flags::UNIX_SOCKETS));
         }
         if self.private_dirs {
-            arguments.push(flags::PRIVATE_DIRS.into());
+            arguments.push(OsStr::new(flags::PRIVATE_DIRS));
         }
-        arguments.push(flags::END.into());
-        arguments.push(tool.as_os_str().to_owned());
+        arguments.push(OsStr::new(flags::END));
         arguments
     }
 }
 
 /// 经启动器起 `program` 的命令；调用方接着加工具自己的参数、环境、管道，`spawn` 和原来一样。工具没装时
-/// 返回的命令照样以 `NotFound` 起不来（界面据此提示安装）。
+/// 用空程序名让 `spawn` 报 `NotFound`（界面据此提示安装），不能按原名再试一次：刚装上的工具会绕过启动器。
 pub fn command(program: impl AsRef<OsStr>, access: &ToolAccess) -> tokio::process::Command {
     tokio::process::Command::from(std_command(program, access))
 }
 
 /// 同 [`command`]，给同步代码用。
 pub fn std_command(program: impl AsRef<OsStr>, access: &ToolAccess) -> std::process::Command {
-    let program = program.as_ref();
-    let Some(tool) = located_tool(program) else {
-        return std::process::Command::new(program);
-    };
     warn_once_without_file_restriction();
+    launch(program.as_ref(), &access.launcher_arguments())
+}
+
+pub fn file_operation_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    launch(program.as_ref(), &[OsStr::new(flags::FILE_OPERATION)]).into()
+}
+
+fn launch(program: &OsStr, launcher_arguments: &[&OsStr]) -> std::process::Command {
+    let Some(tool) = located_tool(program) else {
+        return std::process::Command::new("");
+    };
     let mut command = std::process::Command::new(launcher());
-    command.args(access.launcher_arguments(&tool));
+    command.args(launcher_arguments).arg(tool);
     command
 }
 

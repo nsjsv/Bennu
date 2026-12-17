@@ -53,6 +53,28 @@ fn the_tool_gets_its_arguments_and_output_passes_through() {
 }
 
 #[test]
+fn only_file_tools_have_zero_core_limits() {
+    use rustix::process::{getrlimit, Resource};
+    use tool_confinement::{file_operation_command, std_command, ToolAccess};
+
+    let before = getrlimit(Resource::Core);
+    for mut command in [
+        std_command("cat", &ToolAccess::system_only()),
+        file_operation_command("cat").into_std(),
+    ] {
+        let output = command.arg("/proc/self/limits").output().unwrap();
+        assert_allowed(&output);
+        let reported = String::from_utf8(output.stdout).unwrap();
+        let core = reported
+            .lines()
+            .find_map(|line| line.strip_prefix("Max core file size"))
+            .unwrap();
+        assert!(core.split_whitespace().eq(["0", "0", "bytes"]), "{core}");
+    }
+    assert_eq!(getrlimit(Resource::Core), before);
+}
+
+#[test]
 fn a_tool_that_cannot_start_exits_127() {
     let output = Command::new(LAUNCHER)
         .args(["--", "/nonexistent/tool"])

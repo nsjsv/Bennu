@@ -59,7 +59,7 @@ impl TarCompressor {
                 .locate()
                 .ok_or(FileError::ToolMissing(ExternalTool::Zstd))?,
         };
-        let mut command = Command::new(program);
+        let mut command = tool_confinement::file_operation_command(program);
         command.arg("-c");
         let level = match (self, level) {
             (Self::Gzip, ArchiveCompressionLevel::Store | ArchiveCompressionLevel::Fast) => "-1",

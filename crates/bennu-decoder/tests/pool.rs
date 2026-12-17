@@ -56,6 +56,33 @@ fn done<T>(outcome: BuiltinOutcome<T>) -> T {
     }
 }
 
+#[tokio::test]
+async fn a_running_decoder_has_zero_core_limits() {
+    use rustix::process::{getrlimit, Resource};
+
+    let _serial = SERIAL.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = gradient_png(directory.path(), "small.png", 4, 4);
+    let source = SourceFile::open(&path).unwrap();
+    let parent_limit = getrlimit(Resource::Core);
+    let before = decoder_children();
+    let pool = pool();
+    pool.probe_image(&source, RasterSource::Picture)
+        .await
+        .unwrap();
+    let pid = decoder_children()
+        .into_iter()
+        .find(|pid| !before.contains(pid))
+        .unwrap();
+    let limits = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();
+    let core = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max core file size"))
+        .unwrap();
+    assert!(core.split_whitespace().eq(["0", "0", "bytes"]), "{core}");
+    assert_eq!(getrlimit(Resource::Core), parent_limit);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn decodes_through_the_sandboxed_process() {
     let _serial = SERIAL.lock().await;

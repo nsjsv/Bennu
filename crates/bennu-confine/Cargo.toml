@@ -19,6 +19,7 @@ test = false
 [dependencies]
 landlock = "0.4.8"
 libc = "0.2"
+rustix = { workspace = true, features = ["process"] }
 tool-confinement = { path = "../tool-confinement" }
 
 [dev-dependencies]

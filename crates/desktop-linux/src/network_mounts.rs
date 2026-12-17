@@ -417,7 +417,7 @@ fn already_mounted_is_success(error: glib::Error) -> Result<(), glib::Error> {
     }
 }
 
-/// GVfs 后端没装或没运行时，GIO 对网络 URI 报 `NotSupported` / `NotMountableFile`；
+/// 显式挂载网络位置时，`NotMounted` 指 GVfs 找不到对应后端，不是查询时的“尚未挂载”。
 /// `FailedHandled` 表示提问被放弃，原因由 `unanswered` 给出。
 fn classify_mount_error(
     uri: &str,
@@ -427,13 +427,15 @@ fn classify_mount_error(
 ) -> NetworkMountError {
     let uri = uri.to_owned();
     match source.kind::<gio::IOErrorEnum>() {
-        Some(gio::IOErrorEnum::NotSupported | gio::IOErrorEnum::NotMountableFile) => {
-            NetworkMountError::BackendUnavailable {
-                uri,
-                backend,
-                source,
-            }
-        }
+        Some(
+            gio::IOErrorEnum::NotMounted
+            | gio::IOErrorEnum::NotSupported
+            | gio::IOErrorEnum::NotMountableFile,
+        ) => NetworkMountError::BackendUnavailable {
+            uri,
+            backend,
+            source,
+        },
         Some(gio::IOErrorEnum::PermissionDenied) => {
             NetworkMountError::AuthenticationFailed { uri, source }
         }

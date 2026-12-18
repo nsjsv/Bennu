@@ -428,6 +428,8 @@ pub(crate) enum Message {
     FilesDropped(FileDropTarget, Vec<String>, tondo::DragOrigin),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
     PaneFocused(BrowserPaneId),
+    /// 拖着文件在窗格里的这个文件夹上停了半秒（Tondo 画的窗口）：打开它接着往里拖。
+    DragRestedOnFolder(BrowserPaneId, PathBuf),
     ListHeaderRightClicked(BrowserPaneId),
     ListColumnVisibilityToggled(ListColumnKind),
     FileGroupingModeSelected(FileGroupingMode),

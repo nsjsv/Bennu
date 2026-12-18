@@ -273,6 +273,9 @@ impl FileBrowser {
                 self.activate_pane(pane_id);
                 Task::none()
             }
+            Message::DragRestedOnFolder(pane_id, directory) => {
+                self.open_rested_folder(pane_id, directory)
+            }
             Message::SidebarWidthDragged(width) => {
                 self.drag_sidebar_width(width);
                 Task::none()

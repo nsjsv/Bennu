@@ -179,14 +179,16 @@ fn opening(entry: &DirectoryEntry) -> Message {
     }
 }
 
-/// 文件能放进列表里的文件夹：拖着停在 `folder_of` 说是文件夹的那一项上它亮起来，放下就放进那个文件夹；停在别的
-/// 项上照旧放进列表列的那个文件夹。自己拖着的放不进它们自己、它们里面、它们原来就在的那个文件夹。
+/// 文件能放进窗格 `pane` 列表里的文件夹：拖着停在 `folder_of` 说是文件夹的那一项上它亮起来，放下就放进那个
+/// 文件夹，停半秒打开它接着往里拖；停在别的项上照旧放进列表列的那个文件夹。自己拖着的放不进它们自己、它们里面、
+/// 它们原来就在的那个文件夹。
 pub(super) fn drops_into_folders(
     list: List<MainShell>,
+    pane: BrowserPaneId,
     folder_of: impl Fn(&MainShell, usize) -> Option<PathBuf> + 'static,
 ) -> List<MainShell> {
     let folder_of = Rc::new(folder_of);
-    let dropped_into = Rc::clone(&folder_of);
+    let (dropped_into, rested_on) = (Rc::clone(&folder_of), Rc::clone(&folder_of));
     list.drop_into(
         move |shell: &MainShell, item, origin| {
             folder_of(shell, item).is_some_and(|folder| folder_takes(shell, &folder, origin))
@@ -197,6 +199,10 @@ pub(super) fn drops_into_folders(
             shell.dispatch(Message::FilesDropped(target, uris, origin));
         },
     )
+    .on_drag_rest(move |shell: &mut MainShell, item| {
+        let folder = rested_on(shell, item).expect("停住的是接了的那一项");
+        shell.dispatch(Message::DragRestedOnFolder(pane, folder));
+    })
 }
 
 /// 拖着的文件放不放得进 `folder`：别的程序拖来的都放得进；自己拖着的放不进它们自己、它们里面、它们原来就在的
@@ -348,7 +354,7 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let list = match rows_take_files(location) {
         true => {
             let folders = Rc::clone(&items);
-            drops_into_folders(list, move |shell: &MainShell, item| {
+            drops_into_folders(list, pane, move |shell: &MainShell, item| {
                 let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
                 folder(folders.item_entry(view, item))
             })
@@ -540,7 +546,9 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     })
     .drag(dragged(entries));
     match rows_take_files(&browser.pane_tab(pane).location) {
-        true => drops_into_folders(grid, move |_: &MainShell, index| folder(&folders[index])),
+        true => drops_into_folders(grid, pane, move |_: &MainShell, index| {
+            folder(&folders[index])
+        }),
         false => grid,
     }
 }

@@ -1,5 +1,5 @@
 //! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去。文件拖到标签上放进
-//! 它看着的文件夹（回收站标签是扔掉）。
+//! 它看着的文件夹（回收站标签是扔掉），停半秒换过去。
 
 use tondo_ui::{
     container, drop_area, fill, icon, icon_button, item, row, text, tooltip, Align, Corner, Edges,
@@ -81,6 +81,10 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
                     shell.dispatch(Message::FilesDropped(target.clone(), uris, origin));
                 })
                 .lit(Corner::Control)
+                // 拖着停半秒换到这个标签，接着往它看着的文件夹里拖。
+                .on_rest(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::TabChosen(pane_id, tab_id));
+                })
                 .into()
             }
             None => tab,

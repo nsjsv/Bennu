@@ -135,7 +135,9 @@ fn column(
     .background(Tone::Card);
     // 分栏只看真实文件夹，栏里的文件夹都接放进来的文件。
     let folders = entries.clone();
-    let list = drops_into_folders(list, move |_: &MainShell, index| folder(&folders[index]));
+    let list = drops_into_folders(list, pane, move |_: &MainShell, index| {
+        folder(&folders[index])
+    });
     dropped_into(
         context_menu(list, menu::file_menu),
         FileDropTarget::Directory(directory.to_path_buf()),

@@ -99,3 +99,41 @@ fn an_own_drag_never_lands_in_itself_inside_itself_or_where_it_already_is() {
     assert!(!fits("/w/a/inner"), "它里面");
     assert!(!fits("/w"), "原来就在的");
 }
+
+/// 拖着在文件夹上停住：列表里走进去，分栏里在右边开出它那一栏（接着往里拖）。
+#[tokio::test]
+async fn resting_on_a_folder_goes_in_and_columns_open_it_beside() {
+    let root = tempfile::tempdir().expect("临时目录");
+    let root = root.path().canonicalize().expect("临时目录的真实路径");
+    let inner = root.join("inner");
+    std::fs::create_dir(&inner).expect("建文件夹");
+    for mode in [
+        crate::model::BrowserViewMode::List,
+        crate::model::BrowserViewMode::Columns,
+    ] {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        let opened = browser.navigate_to(root.clone(), crate::model::NavigationMode::RecordHistory);
+        drive(&mut browser, opened).await;
+        browser.tab_mut().choose_view_mode(mode);
+
+        let rested = browser.update(Message::DragRestedOnFolder(
+            crate::model::BrowserPaneId::PRIMARY,
+            inner.clone(),
+        ));
+        drive(&mut browser, rested).await;
+
+        let tab = browser.tab();
+        match mode {
+            crate::model::BrowserViewMode::Columns => {
+                assert_eq!(tab.current_directory(), Some(root.as_path()));
+                assert_eq!(
+                    tab.deepest_open_column_directory.as_deref(),
+                    Some(inner.as_path())
+                );
+            }
+            crate::model::BrowserViewMode::List | crate::model::BrowserViewMode::Icons => {
+                assert_eq!(tab.current_directory(), Some(inner.as_path()));
+            }
+        }
+    }
+}

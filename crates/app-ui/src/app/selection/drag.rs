@@ -7,10 +7,11 @@ use super::super::wayland_dnd::WaylandFileDragRequest;
 use super::super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use super::clipboard::split_archive_member_sources;
 use crate::model::{
-    BrowserLocation, BrowserPaneId, FileDragDropIntent, FileDragGestureId, FileDragNativeDndState,
-    FileDragPhase, FileDragSources, FileDragState, FileDragStationaryAction, FileDropTarget,
-    InternalFileDragSnapshot, LandingFolder, Message, PendingOperation, SelectionMarqueeSource,
-    TabDropDestination, TransferConflictMode, TransferSources,
+    BrowserLocation, BrowserPaneId, BrowserViewMode, FileDragDropIntent, FileDragGestureId,
+    FileDragNativeDndState, FileDragPhase, FileDragSources, FileDragState,
+    FileDragStationaryAction, FileDropTarget, InternalFileDragSnapshot, LandingFolder, Message,
+    PendingOperation, SelectionMarqueeSource, TabDropDestination, TransferConflictMode,
+    TransferSources,
 };
 use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
 
@@ -418,6 +419,23 @@ impl FileBrowser {
                 .loose_paths()
                 .any(|path| path.parent() == Some(directory));
         !inside && !holds_children
+    }
+
+    /// Tondo 画的窗口：拖着文件在 `pane_id` 里的文件夹 `directory` 上停了半秒，打开它接着往里拖，和 iced 版的
+    /// spring 一样：分栏里在右边开出一栏，别的走进去。
+    pub(crate) fn open_rested_folder(
+        &mut self,
+        pane_id: BrowserPaneId,
+        directory: PathBuf,
+    ) -> Task<Message> {
+        self.activate_pane(pane_id);
+        match self.tab().view_mode() {
+            BrowserViewMode::Columns => {
+                self.set_deepest_open_column_directory(Some(directory.clone()));
+                self.open_column_for_directory(directory)
+            }
+            BrowserViewMode::List | BrowserViewMode::Icons => self.activate_path(directory),
+        }
     }
 
     /// 拖动中（每次悬停都问）：拖起来时已经知道源都在不在本地。

@@ -4,8 +4,8 @@ use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    button, drag_window, fill, icon, icon_button, item, row, space, text, text_input, tooltip,
-    window_button, Align, Edges, Element, Stack, TextSize, Tone, WindowButton,
+    button, drag_window, fill, icon, icon_button, item, row, space, suggestions, text, text_input,
+    tooltip, window_button, Align, Edges, Element, Stack, TextSize, Tone, WindowButton,
 };
 
 use super::MainShell;
@@ -134,7 +134,8 @@ fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
     .into()
 }
 
-/// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。
+/// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。打的时候下面列出能补全的
+/// 路径：上下键挑、Tab 补上，点一条直接去。
 fn address(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let pane = browser.active_pane_id();
@@ -143,7 +144,7 @@ fn address(shell: &MainShell) -> Element<MainShell> {
         .expect("活动窗格一直在")
         .address_editing;
     if let Some(session) = editing {
-        return text_input(session.draft.as_str())
+        let field = text_input(session.draft.as_str())
             .focused(true)
             .on_change(move |shell: &mut MainShell, draft| {
                 shell.dispatch(Message::AddressDraftChanged(pane, draft));
@@ -157,7 +158,19 @@ fn address(shell: &MainShell) -> Element<MainShell> {
                     shell.dispatch(Message::AddressInputFocusChecked(pane, false));
                 }
             })
-            .width(fill())
+            .width(fill());
+        let rows = session
+            .suggestions
+            .iter()
+            .map(|path| path.to_string_lossy());
+        // 点的是画出来的那份；建议在这之间换了的话状态机认不出它，不去。
+        let shown = session.suggestions.clone();
+        return suggestions(field, rows)
+            .chosen(session.suggestion_selection)
+            .on_pick(move |shell: &mut MainShell, row| {
+                let path = shown[row].clone();
+                shell.dispatch(Message::AddressSuggestionSelected(pane, path));
+            })
             .into();
     }
     let directory = match &browser.tab().location {

@@ -300,7 +300,7 @@ impl FileBrowser {
         ])
     }
 
-    pub(super) fn address_suggestion_keyboard_is_active(&self) -> bool {
+    pub(crate) fn address_suggestion_keyboard_is_active(&self) -> bool {
         self.address_editing.as_ref().is_some_and(|editing| {
             editing.pane_id == self.active_pane_id() && !editing.session.suggestions.is_empty()
         })

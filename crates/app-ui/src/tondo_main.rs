@@ -256,13 +256,14 @@ impl App for MainShell {
         true
     }
 
-    /// 控件没用掉的键按快捷键表办。Tab 不算用掉：框架拿它换焦点。
+    /// 控件没用掉的键按快捷键表办。Tab 不算用掉，框架拿它换焦点；只有地址栏下面列着补全时它是补上一条。
     fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
         let Some(pressed) = keys::key_pressed(key) else {
             return false;
         };
+        let completes = self.browser.address_suggestion_keyboard_is_active();
         self.dispatch(pressed);
-        key.key != tondo::Key::Tab
+        key.key != tondo::Key::Tab || completes
     }
 
     /// 状态机按按着的修饰键办：拖放时按着 Ctrl 复制、Alt 建链接，菜单里按着 Alt、Shift 多几项。

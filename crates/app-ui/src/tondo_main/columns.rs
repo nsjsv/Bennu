@@ -28,17 +28,16 @@ const NAME_GAP: f32 = 8.0;
 const CHEVRON: f32 = 14.0;
 const INSET: f32 = 6.0;
 
-pub(super) fn columns(shell: &MainShell) -> Element<MainShell> {
+pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
-    let pane = browser
-        .pane_view(browser.active_pane_id())
-        .expect("活动窗格一直在");
+    let pane = browser.pane_view(pane_id).expect("画的窗格都是现在有的");
     let directories = column_directories_for_pane(pane);
     let shown = browser.user_config().visible_column_count.max(1);
     let first = directories.len().saturating_sub(shown);
-    // 键盘归选中的那一项所在的栏；什么都没选时归第一栏。
+    // 键盘归活动窗格里选中的那一项所在的栏；什么都没选时归第一栏。
+    let active = pane_id == browser.active_pane_id();
     let focused = browser
-        .tab()
+        .pane_tab(pane_id)
         .selected
         .as_deref()
         .and_then(Path::parent)
@@ -54,7 +53,7 @@ pub(super) fn columns(shell: &MainShell) -> Element<MainShell> {
             pane.id,
             directory,
             opened,
-            focused == directory,
+            active && focused == directory,
         ));
     }
     // 栏还没开满时右边空着，每栏照样宽。
@@ -79,24 +78,24 @@ fn column(
 ) -> Element<MainShell> {
     let browser = &shell.browser;
     let Some(entries) = browser
-        .column_listing(directory)
+        .column_listing(pane, directory)
         .filter(|entries| !entries.is_empty())
     else {
         return dropped_into(
-            column_message(browser, directory),
+            column_message(browser, pane, directory),
             FileDropTarget::Directory(directory.to_path_buf()),
         );
     };
     let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
     let row_height = geometry.entry_scroll_height;
-    let selection = column_selection(browser, entries, opened);
+    let selection = column_selection(browser, pane, entries, opened);
     let (rows, keys, positions) = (entries.clone(), entries.clone(), entries.clone());
     let at = directory.to_path_buf();
     let shown_at = directory.to_path_buf();
     let list = list(
         entries.len(),
         row_height,
-        move |shell: &MainShell, index| column_row(shell, &rows, index),
+        move |shell: &MainShell, index| column_row(shell, pane, &rows, index),
     )
     .order(
         move |index| keys[index].path().to_path_buf(),
@@ -139,10 +138,11 @@ fn column(
 /// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘焦点）。
 fn column_selection(
     browser: &FileBrowser,
+    pane: BrowserPaneId,
     entries: &DirectoryEntrySnapshot,
     opened: Option<&Path>,
 ) -> Selection {
-    let tab = browser.tab();
+    let tab = browser.pane_tab(pane);
     let position = |path: Option<&Path>| path.and_then(|path| entries.position(path));
     let ranges = tab.selected_paths.ranges_in(entries);
     if ranges.is_empty() {
@@ -159,13 +159,14 @@ fn column_selection(
 /// 一行：图标、名字，文件夹后面一个小箭头。
 fn column_row(
     shell: &MainShell,
+    pane: BrowserPaneId,
     entries: &DirectoryEntrySnapshot,
     index: usize,
 ) -> Element<MainShell> {
     let entry = &entries[index];
     let selected = shell
         .browser
-        .tab()
+        .pane_tab(pane)
         .selected_paths
         .contains_entry(entries, index);
     let tone = match selected {
@@ -193,8 +194,12 @@ fn column_row(
 }
 
 /// 没有条目的栏：进不去、空的；还在读时什么都不写。
-fn column_message(browser: &FileBrowser, directory: &Path) -> Element<MainShell> {
-    let tab = browser.tab();
+fn column_message(
+    browser: &FileBrowser,
+    pane: BrowserPaneId,
+    directory: &Path,
+) -> Element<MainShell> {
+    let tab = browser.pane_tab(pane);
     let status = tab
         .expanded_directories
         .get(directory)

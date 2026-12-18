@@ -14,8 +14,8 @@ use crate::task::Task;
 
 impl FileBrowser {
     /// 现在的窗格选中了它条目里的哪些，按列表认的样子给。
-    pub(crate) fn list_selection(&self) -> ListSelection {
-        let tab = self.tab();
+    pub(crate) fn list_selection(&self, pane_id: BrowserPaneId) -> ListSelection {
+        let tab = self.pane_tab(pane_id);
         let position = |path: Option<&PathBuf>| path.and_then(|path| tab.entries.position(path));
         ListSelection {
             ranges: tab.selected_paths.ranges_in(&tab.entries),
@@ -73,7 +73,7 @@ impl FileBrowser {
         self.activate_pane(pane_id);
         let rename = self.commit_rename_if_active();
         let entries = self
-            .column_listing(&directory)
+            .column_listing(pane_id, &directory)
             .expect("交回选中的那一栏是照现在的状态画的")
             .clone();
         let only = match chosen.ranges.as_slice() {
@@ -102,8 +102,12 @@ impl FileBrowser {
     }
 
     /// 分栏里 `directory` 那一栏列的条目：第一栏是这个标签的条目，后面的是展开了的文件夹。
-    pub(crate) fn column_listing(&self, directory: &Path) -> Option<&DirectoryEntrySnapshot> {
-        let tab = self.tab();
+    pub(crate) fn column_listing(
+        &self,
+        pane_id: BrowserPaneId,
+        directory: &Path,
+    ) -> Option<&DirectoryEntrySnapshot> {
+        let tab = self.pane_tab(pane_id);
         match tab.current_directory() == Some(directory) {
             true => Some(&tab.entries),
             false => tab
@@ -162,7 +166,7 @@ mod tests {
 
         drop(browser.update(Message::ListSelectionChosen(BrowserPaneId::PRIMARY, chosen)));
 
-        let read = browser.list_selection();
+        let read = browser.list_selection(BrowserPaneId::PRIMARY);
         let mut ranges = read.ranges;
         ranges.sort_unstable_by_key(|range| range.start);
         let merged = ranges

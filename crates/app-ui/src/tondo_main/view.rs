@@ -3,13 +3,14 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, row, space, toast, Align, Corner, Edges, Element, Tone,
+    column, container, drag_window, fill, row, share, space, toast, Align, Corner, Edges, Element,
+    Tone,
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
 use super::{bottom_bar, dialogs, files, sidebar, tabs, MainShell};
 use crate::formatting::format_middle_ellipsized_text;
-use crate::model::Message;
+use crate::model::{BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
 const FLOATING_MARGIN: f32 = 8.0;
@@ -115,10 +116,63 @@ fn sheet(
     start: Vec<Element<MainShell>>,
     end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
-    let mut parts = vec![toolbar::toolbar(shell, start, end)];
-    parts.extend(tabs::tab_strip(shell));
+    let mut parts = vec![toolbar::toolbar(shell, start, end), panes(shell)];
+    parts.extend(bottom_bar::bottom_bar(shell));
+    tondo_ui::column(parts).width(fill()).height(fill()).into()
+}
+
+/// 一个窗格，或者分屏时左右（上下）两个，中间一道线，按状态机记的比例分。
+fn panes(shell: &MainShell) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let BrowserPaneLayout::Split {
+        axis,
+        first,
+        second,
+        ..
+    } = browser.pane_layout
+    else {
+        return pane(shell, browser.active_pane_id());
+    };
+    let (first_portion, second_portion) = browser
+        .pane_layout
+        .effective_split_portions(browser.split_axis_extent(axis));
+    let (first_share, second_share) = (
+        share(f32::from(first_portion)),
+        share(f32::from(second_portion)),
+    );
+    match axis {
+        SplitAxis::Horizontal => row![
+            container(pane(shell, first))
+                .width(first_share)
+                .height(fill()),
+            container(space(1, fill())).background(Tone::Outline),
+            container(pane(shell, second))
+                .width(second_share)
+                .height(fill()),
+        ]
+        .width(fill())
+        .height(fill())
+        .into(),
+        SplitAxis::Vertical => column![
+            container(pane(shell, first))
+                .width(fill())
+                .height(first_share),
+            container(space(fill(), 1)).background(Tone::Outline),
+            container(pane(shell, second))
+                .width(fill())
+                .height(second_share),
+        ]
+        .width(fill())
+        .height(fill())
+        .into(),
+    }
+}
+
+/// 一个窗格：它的标签条（有两个以上标签时），下面是它的文件区。
+fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
+    let mut parts: Vec<Element<MainShell>> = tabs::tab_strip(shell, pane).into_iter().collect();
     parts.push(
-        container(files::files(shell))
+        container(files::files(shell, pane))
             .padding(Edges {
                 left: CONTENT_INSET,
                 right: CONTENT_INSET,
@@ -128,7 +182,6 @@ fn sheet(
             .height(fill())
             .into(),
     );
-    parts.extend(bottom_bar::bottom_bar(shell));
     tondo_ui::column(parts).width(fill()).height(fill()).into()
 }
 

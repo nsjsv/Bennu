@@ -28,17 +28,17 @@ const ROW_HEIGHT: f32 = 34.0;
 const ROW_ICON: f32 = 20.0;
 const NAME_GAP: f32 = 10.0;
 
-pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
+/// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。
+pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
-    let tab = browser.tab();
-    let pane = browser.active_pane_id();
+    let tab = browser.pane_tab(pane);
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
-        BrowserViewMode::Columns => return super::columns::columns(shell),
-        BrowserViewMode::Icons => icon_grid(browser),
-        BrowserViewMode::List => detail_list(browser),
+        BrowserViewMode::Columns => return super::columns::columns(shell, pane),
+        BrowserViewMode::Icons => icon_grid(browser, pane),
+        BrowserViewMode::List => detail_list(browser, pane),
     };
-    let chosen = browser.list_selection();
+    let chosen = browser.list_selection(pane);
     let entries = tab.entries.clone();
     let positions = entries.clone();
     let list = list
@@ -55,16 +55,19 @@ pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
             };
             shell.dispatch(Message::ListSelectionChosen(pane, chosen));
         })
-        .on_activate(|shell: &mut MainShell, index| {
-            let entry = &shell.browser.tab().entries[index];
-            let path = entry.path().to_path_buf();
-            let message = match entry.followed_kind() {
-                FileKind::Directory => Message::NavigateTo(path),
-                _ => Message::OpenPath(path),
-            };
-            shell.dispatch(message);
+        .on_activate({
+            let entries = tab.entries.clone();
+            move |shell: &mut MainShell, index| {
+                let entry = &entries[index];
+                let path = entry.path().to_path_buf();
+                let message = match entry.followed_kind() {
+                    FileKind::Directory => Message::NavigateTo(path),
+                    _ => Message::OpenPath(path),
+                };
+                shell.dispatch(message);
+            }
         })
-        .focused(files_take_keys(shell))
+        .focused(pane == browser.active_pane_id() && files_take_keys(shell))
         .drag(dragged(tab.entries.clone()))
         .background(Tone::Card);
     // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
@@ -135,9 +138,9 @@ fn rows_shown(browser: &FileBrowser, pane: BrowserPaneId) -> impl Fn(&mut MainSh
     }
 }
 
-fn detail_list(browser: &FileBrowser) -> List<MainShell> {
+fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let preferences = &browser.user_config().list_view_preferences;
-    let location = &browser.tab().location;
+    let location = &browser.pane_tab(pane).location;
     let visible: Vec<&ListColumnConfig> = preferences
         .visible_columns()
         .filter(|column| column.kind.applies_at(location))
@@ -157,19 +160,18 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
     let scale = browser.user_config().list_view_density.scale();
     let row_height = (ROW_HEIGHT * scale).round();
     let icon_side = (ROW_ICON * scale).round();
-    let pane = browser.active_pane_id();
     let cells = Rc::clone(&kinds);
     let list = details(
-        browser.tab().entries.len(),
+        browser.pane_tab(pane).entries.len(),
         row_height,
         columns,
         move |shell: &MainShell, index, column| {
             let browser = &shell.browser;
-            let entry = &browser.tab().entries[index];
+            let entry = &browser.pane_tab(pane).entries[index];
             let selected = browser
-                .tab()
+                .pane_tab(pane)
                 .selected_paths
-                .contains_entry(&browser.tab().entries, index);
+                .contains_entry(&browser.pane_tab(pane).entries, index);
             let tone = match selected {
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,
@@ -210,21 +212,21 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
     }
 }
 
-fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
+fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let icon_edge = browser.user_config().icons_icon_edge();
     let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
     let edge = icon_edge as f32;
     let icon_side = (edge * 0.6).round();
     grid(
-        browser.tab().entries.len(),
+        browser.pane_tab(pane).entries.len(),
         (edge + 28.0, icon_side + 64.0),
         move |shell: &MainShell, index| {
             let browser = &shell.browser;
-            let entry = &browser.tab().entries[index];
+            let entry = &browser.pane_tab(pane).entries[index];
             let tone = match browser
-                .tab()
+                .pane_tab(pane)
                 .selected_paths
-                .contains_entry(&browser.tab().entries, index)
+                .contains_entry(&browser.pane_tab(pane).entries, index)
             {
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,

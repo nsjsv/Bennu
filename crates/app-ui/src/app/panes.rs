@@ -146,6 +146,13 @@ impl FileBrowser {
         self.pane().tab()
     }
 
+    /// 窗格 `pane_id` 现在的标签（分屏时不一定是活动窗格的）。
+    pub(crate) fn pane_tab(&self, pane_id: BrowserPaneId) -> &BrowserTab {
+        self.pane_by_id(pane_id)
+            .expect("画的、交回来的窗格都是现在有的")
+            .tab()
+    }
+
     pub(crate) fn tab_mut(&mut self) -> &mut BrowserTab {
         self.pane_mut().tab_mut()
     }

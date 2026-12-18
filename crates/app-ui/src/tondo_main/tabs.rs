@@ -8,17 +8,15 @@ use tondo_ui::{
 use bennu_theme::icons::IconSymbol;
 
 use super::MainShell;
-use crate::model::Message;
+use crate::model::{BrowserPaneId, Message};
 use crate::view::tab_title;
 
 const TAB_HEIGHT: f32 = 34.0;
 const TAB_ICON: f32 = 16.0;
 
-pub(super) fn tab_strip(shell: &MainShell) -> Option<Element<MainShell>> {
+pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Element<MainShell>> {
     let browser = &shell.browser;
-    let pane = browser
-        .pane_view(browser.active_pane_id())
-        .expect("活动窗格一直在");
+    let pane = browser.pane_view(pane_id).expect("画的窗格都是现在有的");
     if pane.tabs.len() <= 1 {
         return None;
     }

@@ -106,3 +106,55 @@ fn a_folder_row_takes_the_drop_and_other_rows_leave_it_to_the_folder_shown() {
         ]
     );
 }
+
+#[derive(Default)]
+struct Places {
+    dropped: Vec<&'static str>,
+}
+
+impl App for Places {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        crate::nav("主目录")
+            .section(
+                "",
+                [
+                    ("主目录", crate::Icon::Home, "主目录"),
+                    ("设备", crate::Icon::Home, "设备"),
+                ],
+            )
+            .drop_into(
+                |_: &Places, place, _| *place == "主目录",
+                |app: &mut Places, place, _, _| app.dropped.push(place),
+            )
+            .into()
+    }
+}
+
+/// 侧栏的一项放得进文件时接住拖着停在上面的文件，放下交给它；放不进的（还没挂上的设备）不接。
+#[test]
+fn a_sidebar_place_takes_files_only_where_the_app_says_they_fit() {
+    let mut harness = Harness::new(Places::default(), WIDTH, HEIGHT);
+    harness.settle();
+    // 第一项在 4 到 44，第二项在 46 到 86（逻辑像素，缩放 1）。
+    let over = |harness: &mut Harness<Places>, y: f64| {
+        harness
+            .request(InputEvent::DragEntered {
+                x: 60.0,
+                y,
+                offered: FILES,
+                origin: DragOrigin::OtherApp,
+            })
+            .accept_drop
+    };
+    assert_eq!(over(&mut harness, 66.0), None, "设备不接");
+    harness.send(InputEvent::DragLeft);
+    assert_eq!(over(&mut harness, 24.0), Some(FILES));
+    harness.send(InputEvent::Dropped {
+        x: 60.0,
+        y: 24.0,
+        transfer: Transfer::Files(vec!["file:///a".into()]),
+        origin: DragOrigin::OtherApp,
+    });
+    harness.settle();
+    assert_eq!(harness.runtime.app().dropped, ["主目录"]);
+}

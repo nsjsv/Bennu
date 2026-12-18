@@ -1,16 +1,21 @@
 //! 导航列表（侧栏）：分组的小标题和带图标的项，选中块在项之间滑过去。小标题、每一项、选中块都是
 //! 子控件：动的时候只重画动了的那几块。悬停底是窗口的（[`crate::glow`]）：侧栏那一块在项之间滑，停在
-//! 指针最后经过的那一项上。
+//! 指针最后经过的那一项上。拖着文件停在能放进去的一项上，那一项自己淡入放得进的样子。
 
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{FontWeight, Key, Painter, PointerButton, PopupSide, Rect, TextLine};
+use tondo::{
+    DragOrigin, FontWeight, Key, Painter, PointerButton, PopupSide, Rect, Spring, SpringParams,
+    TextLine, Transfer, TransferKinds,
+};
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::JellySpan;
+use super::list::glow::paint_drop_target;
 use super::menu::menu_panel;
 use super::menu_item::MenuItem;
+use super::press::quantize;
 use super::text::text;
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
@@ -41,12 +46,24 @@ struct Section<T> {
 type SelectAction<S, T> = Rc<dyn Fn(&mut S, T)>;
 type MenuItems<S, T> = Rc<dyn Fn(&S, &T) -> Vec<MenuItem<S>>>;
 type ChooseAction<S> = Rc<dyn Fn(&mut S)>;
+type Takes<S, T> = Rc<dyn Fn(&S, &T, DragOrigin) -> bool>;
+type DropAction<S, T> = Rc<dyn Fn(&mut S, &T, Vec<String>, DragOrigin)>;
+type ItemTakes<S> = Rc<dyn Fn(&S, DragOrigin) -> bool>;
+type ItemDropAction<S> = Rc<dyn Fn(&mut S, Vec<String>, DragOrigin)>;
+
+const FILES: TransferKinds = TransferKinds {
+    text: false,
+    files: true,
+    image: false,
+};
 
 pub struct Nav<S: 'static, T: 'static> {
     sections: Vec<Section<T>>,
     selected: T,
     action: Option<SelectAction<S, T>>,
     menu: Option<MenuItems<S, T>>,
+    /// 文件能放进哪几项（[`Nav::drop_into`]）。
+    drops: Option<(Takes<S, T>, DropAction<S, T>)>,
     /// 开着右键菜单：对着哪一项、按在哪（逻辑像素，相对自己左上角）。
     menu_open: Option<(T, (f32, f32))>,
     /// 第几次打开：在别的项上再按右键是新的一块菜单。
@@ -71,6 +88,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         selected,
         action: None,
         menu: None,
+        drops: None,
         menu_open: None,
         menus_opened: 0,
         frame: Frame {
@@ -111,6 +129,17 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     /// 在一项上按右键弹出的菜单（推出设备、从收藏里拿掉）：`items` 在打开时才调，给的是对着的那一项。
     pub fn menu(mut self, items: impl Fn(&S, &T) -> Vec<MenuItem<S>> + 'static) -> Self {
         self.menu = Some(Rc::new(items));
+        self
+    }
+
+    /// 文件能放进哪几项（文件夹、回收站）：拖着文件停在 `takes` 说放得进的那一项上它亮起来，放下了交给 `on_drop`
+    /// （那一项、`file://` 地址、谁拖来的）。
+    pub fn drop_into(
+        mut self,
+        takes: impl Fn(&S, &T, DragOrigin) -> bool + 'static,
+        on_drop: impl Fn(&mut S, &T, Vec<String>, DragOrigin) + 'static,
+    ) -> Self {
+        self.drops = Some((Rc::new(takes), Rc::new(on_drop)));
         self
     }
 
@@ -190,6 +219,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.selected = incoming.selected;
         self.action = incoming.action;
         self.menu = incoming.menu;
+        self.drops = incoming.drops;
         self.frame = incoming.frame;
         if let (true, Some(top)) = (moved, self.selected_top()) {
             let top = f64::from(top / ROW_HEIGHT);
@@ -220,6 +250,18 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                     let value = value.clone();
                     Rc::new(move |app: &mut S| action(app, value.clone())) as ChooseAction<S>
                 }),
+                drop: self.drops.clone().map(|(takes, on_drop)| ItemDrop {
+                    takes: {
+                        let value = value.clone();
+                        Rc::new(move |app: &S, origin| takes(app, &value, origin))
+                    },
+                    on_drop: {
+                        let value = value.clone();
+                        Rc::new(move |app: &mut S, uris, origin| on_drop(app, &value, uris, origin))
+                    },
+                }),
+                dropping: Spring::new(0.0, SpringParams::FADE),
+                drop_shown: 0,
                 shaped: None,
             })
         }));
@@ -366,7 +408,32 @@ struct NavItem<S: 'static> {
     /// 方向键选到了这一项：接过焦点。
     takes_focus: bool,
     choose: Option<ChooseAction<S>>,
+    drop: Option<ItemDrop<S>>,
+    /// 拖着文件停在这一项上、放得进去：放得进的样子淡入淡出；画出来的浓淡（按 4096 取整）。
+    dropping: Spring,
+    drop_shown: i32,
     shaped: Option<(f32, TextLine)>,
+}
+
+/// 这一项接不接放进来的文件、放下了做什么。
+struct ItemDrop<S> {
+    takes: ItemTakes<S>,
+    on_drop: ItemDropAction<S>,
+}
+
+impl<S: 'static> NavItem<S> {
+    /// 拖着的文件停在上面放不放得进来。
+    fn takes(&self, cx: &EventCx<'_, S>, origin: DragOrigin) -> bool {
+        self.drop
+            .as_ref()
+            .is_some_and(|drop| (drop.takes)(cx.app(), origin))
+    }
+
+    /// 放得进的样子淡入（`true`）、淡出。
+    fn light(&mut self, lit: bool, cx: &mut EventCx<'_, S>) {
+        self.dropping.set_target(f64::from(u8::from(lit)));
+        cx.invalidate(Change::ANIMATE);
+    }
 }
 
 impl<S: 'static> Widget<S> for NavItem<S> {
@@ -396,6 +463,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         self.icon = incoming.icon;
         self.selected = incoming.selected;
         self.choose = incoming.choose;
+        self.drop = incoming.drop;
         change
     }
 
@@ -426,7 +494,24 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         constraints.min
     }
 
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.dropping.step(seconds);
+        let shown = quantize(self.dropping.value());
+        let change = Change::paint_if(&self.drop_shown, &shown);
+        self.drop_shown = shown;
+        Animation {
+            change,
+            running: !self.dropping.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        if self.drop_shown > 0 {
+            let alpha = self.dropping.value() as f32;
+            let radius = cx.px(cx.theme.radius.control);
+            paint_drop_target(painter, cx, cx.bounds, radius, alpha);
+        }
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
         let icon = cx.px(ICON).round() as i32;
         let frame = Rect::new(
@@ -472,6 +557,28 @@ impl<S: 'static> Widget<S> for NavItem<S> {
                 if let (Some(choose), false) = (self.choose.clone(), self.selected) {
                     cx.update(|app| choose(app));
                 }
+                Status::Handled
+            }
+            Event::DragOver {
+                offered, origin, ..
+            } if offered.files && self.takes(cx, origin) => {
+                cx.accept_drop(FILES);
+                self.light(true, cx);
+                Status::Handled
+            }
+            Event::DragLeft => {
+                self.light(false, cx);
+                Status::Ignored
+            }
+            Event::Drop {
+                transfer: Transfer::Files(ref uris),
+                origin,
+                ..
+            } if self.takes(cx, origin) => {
+                self.light(false, cx);
+                let on_drop = Rc::clone(&self.drop.as_ref().expect("放得进才接").on_drop);
+                let uris = uris.clone();
+                cx.update(move |app| on_drop(app, uris, origin));
                 Status::Handled
             }
             _ => Status::Ignored,

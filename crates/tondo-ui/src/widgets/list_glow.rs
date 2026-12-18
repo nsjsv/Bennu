@@ -747,13 +747,26 @@ impl<S: 'static> Widget<S> for Glow {
                 painter.fill_rounded_rect(rect, radius, palette.state_layer(HOVER_LAYER * alpha))
             }
             Shade::Selected => painter.fill_rounded_rect(rect, radius, soft),
-            Shade::Drop => {
-                painter.fill_rounded_rect(rect, radius, soft);
-                let edge = palette.accent.with_alpha(palette.accent.a * alpha);
-                painter.stroke_rounded_rect(rect, radius, cx.px(DROP_EDGE), edge);
-            }
+            Shade::Drop => paint_drop_target(painter, cx, rect, radius, alpha),
         }
     }
 }
 
 crate::into_element!(Glow);
+
+/// 拖着文件停在能放进去的地方（列表里的文件夹、侧栏的一项）：强调色的淡底围一圈强调色的边，浓淡是 `alpha`。
+pub(crate) fn paint_drop_target(
+    painter: &mut Painter,
+    cx: &PaintCx<'_>,
+    rect: Rect,
+    radius: f32,
+    alpha: f32,
+) {
+    let palette = &cx.theme.palette;
+    let soft = palette
+        .accent_soft
+        .with_alpha(palette.accent_soft.a * alpha);
+    painter.fill_rounded_rect(rect, radius, soft);
+    let edge = palette.accent.with_alpha(palette.accent.a * alpha);
+    painter.stroke_rounded_rect(rect, radius, cx.px(DROP_EDGE), edge);
+}

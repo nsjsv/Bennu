@@ -235,8 +235,9 @@ impl<A: App> Pane<A> {
                 break;
             }
         }
-        if let Some((_, _, Some(previous))) =
-            self.dragging_in.filter(|(_, _, previous)| *previous != taker)
+        if let Some((_, _, Some(previous))) = self
+            .dragging_in
+            .filter(|(_, _, previous)| *previous != taker)
         {
             if self.tree.contains(previous) {
                 self.send(common, previous, &Event::DragLeft, now);

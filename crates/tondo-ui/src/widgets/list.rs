@@ -25,12 +25,12 @@ use crate::widget::{
 };
 use cell::{Fit, Mark};
 use columns::natural_width;
+use drops::DropInto;
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use keys::FocusAction;
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
-use drops::DropInto;
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, DragPayload, Gesture, SelectAction};
@@ -39,6 +39,8 @@ use select::{ActivateAction, DragPayload, Gesture, SelectAction};
 pub(crate) mod cell;
 #[path = "list_columns.rs"]
 mod columns;
+#[path = "list_drop.rs"]
+mod drops;
 #[path = "list_glow.rs"]
 pub(crate) mod glow;
 #[path = "list_header.rs"]
@@ -53,8 +55,6 @@ mod marquee;
 mod motion;
 #[path = "list_move.rs"]
 mod moves;
-#[path = "list_drop.rs"]
-mod drops;
 #[path = "list_nodes.rs"]
 mod nodes;
 #[path = "list_outline.rs"]

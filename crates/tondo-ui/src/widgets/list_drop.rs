@@ -14,9 +14,12 @@ const FILES: TransferKinds = TransferKinds {
     image: false,
 };
 
+type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> bool>;
+type DropAction<S> = Rc<dyn Fn(&mut S, usize, Vec<String>, DragOrigin)>;
+
 pub(super) struct DropInto<S> {
-    takes: Box<dyn Fn(&S, usize, DragOrigin) -> bool>,
-    on_drop: Rc<dyn Fn(&mut S, usize, Vec<String>, DragOrigin)>,
+    takes: Takes<S>,
+    on_drop: DropAction<S>,
 }
 
 impl<S: 'static> List<S> {

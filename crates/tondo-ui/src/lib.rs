@@ -131,7 +131,7 @@ pub use widgets::window::{drag_window, window_button, DragWindow, WindowButton};
 
 use std::time::Instant;
 
-use tondo::KeyInput;
+use tondo::{KeyInput, Modifiers};
 
 /// 一个应用。
 pub trait App: Sized + 'static {
@@ -176,6 +176,12 @@ pub trait App: Sized + 'static {
     /// 窗口 `window` 里没有控件用掉的按键（快捷键、列表里上下选）。返回用掉没有；用掉了框架重新
     /// 生成描述，没用掉的 Tab 换焦点。
     fn shortcut(&mut self, _window: WindowId, _key: &KeyInput) -> bool {
+        false
+    }
+
+    /// 按着的修饰键（Ctrl、Shift、Alt）变了，在窗口 `window` 上：状态里要看的（拖放时按着 Ctrl 是复制、
+    /// 按着 Alt 菜单里多几项）记下来。返回真框架重新生成描述。
+    fn modifiers(&mut self, _window: WindowId, _modifiers: Modifiers) -> bool {
         false
     }
 

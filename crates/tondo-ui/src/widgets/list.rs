@@ -27,6 +27,7 @@ use cell::{Fit, Mark};
 use columns::natural_width;
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
+use keys::FocusAction;
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
 use moves::{MoveAction, Moving};
@@ -124,9 +125,10 @@ pub struct List<S: 'static> {
     glows: Glows,
     /// 指针在哪（物理像素，相对列表左上角）：内容在不动的指针底下滚过去时，悬停那块跟着换条目。
     pointer: Option<(f64, f64)>,
-    /// 描述里说该不该有键盘焦点；现在有没有。
+    /// 描述里说该不该有键盘焦点；现在有没有；焦点来了、走了告诉谁（[`List::on_focus`]）。
     wants_focus: Option<bool>,
     has_focus: bool,
+    on_focus: Option<FocusAction<S>>,
     /// 上次排版的格宽（物理像素）。
     cell_pixels: f64,
 }
@@ -206,6 +208,7 @@ fn collection<S: 'static>(
         glows: Glows::new(),
         pointer: None,
         wants_focus: None,
+        on_focus: None,
         has_focus: false,
         cell_pixels: 0.0,
     }
@@ -369,31 +372,6 @@ impl<S: 'static> List<S> {
             .contains(&index)
             .then(|| cx.tree.children(cx.node)[1 + index - self.items.start])
     }
-
-    /// 指针下面是第几个条目：落在格子里排了东西的那块才算，格子之间的空白、滚到列头底下的、只给人看的
-    /// 那几项都不算（点上去和点空白一样）。
-    fn hit(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<usize> {
-        if y < f64::from(cx.bounds().y + self.pinned) {
-            return None;
-        }
-        let mut choosable = self.items.clone().filter(|&index| !self.is_inert(index));
-        choosable.find(|&index| {
-            let cell = self.cell_node(cx, index).expect("生成了的条目");
-            let content = cx.tree.children(cell)[0];
-            cx.tree.bounds(content).contains(x, y)
-        })
-    }
-
-    /// 窗口里的点在内容里的哪儿（物理像素，原点是第一个条目的左上角）：按现在滚到的地方算，
-    /// 自动滚时排版还没跟上也对。
-    fn to_content(&self, cx: &EventCx<'_, S>, (x, y): (f64, f64)) -> (f64, f64) {
-        let bounds = cx.bounds();
-        let across = self.table().map_or(0, |table| table.across.pixel_offset());
-        (
-            x - f64::from(bounds.x) + across as f64,
-            y - f64::from(bounds.y + self.pinned) + self.scroller.pixel_offset() as f64,
-        )
-    }
 }
 
 impl<S: 'static> Widget<S> for List<S> {
@@ -453,6 +431,7 @@ impl<S: 'static> Widget<S> for List<S> {
             _ => {}
         }
         self.wants_focus = incoming.wants_focus;
+        self.on_focus = incoming.on_focus;
         self.outline = incoming.outline;
         self.groups = incoming.groups;
         self.inert = incoming.inert;
@@ -766,7 +745,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 self.pointer = None;
                 self.hover_over(None);
             }
-            Event::Focused(focused) => self.has_focus = focused,
+            Event::Focused(focused) => self.focus_changed(focused, cx),
             _ => {}
         }
         let step = ROWS_PER_STEP * f64::from(self.row_height);

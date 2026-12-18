@@ -186,4 +186,29 @@ impl<S: 'static> List<S> {
         let on_select = self.on_select.clone().expect("能选的列表才走到这里");
         cx.update(|app| on_select(app, next));
     }
+
+    /// 指针下面是第几个条目：落在格子里排了东西的那块才算，格子之间的空白、滚到列头底下的、只给人看的
+    /// 那几项都不算（点上去和点空白一样）。
+    pub(super) fn hit(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<usize> {
+        if y < f64::from(cx.bounds().y + self.pinned) {
+            return None;
+        }
+        let mut choosable = self.items.clone().filter(|&index| !self.is_inert(index));
+        choosable.find(|&index| {
+            let cell = self.cell_node(cx, index).expect("生成了的条目");
+            let content = cx.tree.children(cell)[0];
+            cx.tree.bounds(content).contains(x, y)
+        })
+    }
+
+    /// 窗口里的点在内容里的哪儿（物理像素，原点是第一个条目的左上角）：按现在滚到的地方算，
+    /// 自动滚时排版还没跟上也对。
+    pub(super) fn to_content(&self, cx: &EventCx<'_, S>, (x, y): (f64, f64)) -> (f64, f64) {
+        let bounds = cx.bounds();
+        let across = self.table().map_or(0, |table| table.across.pixel_offset());
+        (
+            x - f64::from(bounds.x) + across as f64,
+            y - f64::from(bounds.y + self.pinned) + self.scroller.pixel_offset() as f64,
+        )
+    }
 }

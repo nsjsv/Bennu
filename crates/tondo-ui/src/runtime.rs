@@ -725,6 +725,10 @@ mod strip_tests;
 mod inert_tests;
 
 #[cfg(test)]
+#[path = "list_focus_tests.rs"]
+mod list_focus_tests;
+
+#[cfg(test)]
 #[path = "reorder_bar_tests.rs"]
 mod reorder_bar_tests;
 

@@ -15,6 +15,9 @@ impl<A: App> Pane<A> {
         // 修饰键是座位上的，不管这个窗口还在不在都记下。
         if let InputEvent::Modifiers(modifiers) = event {
             common.modifiers = modifiers;
+            if common.app.modifiers(self.id, modifiers) {
+                common.view_stale = true;
+            }
             // 拿着焦点的控件看得到按着哪几个（录键时实时显示「Ctrl+Shift+…」）。
             if let (true, Some(id)) = (self.listed, self.focused) {
                 self.send(common, id, &Event::Modifiers(modifiers), now);

@@ -3,13 +3,31 @@
 //! 左右展开、收起（[`super::outline`]）；列表的左右、字母键不管，留给应用（上一级、打字跳转、vim
 //! 字母层）。
 
+use std::rc::Rc;
+
 use tondo::{Key, KeyInput};
 
 use super::List;
 use crate::selection::Selection;
 use crate::widget::{EventCx, Status};
 
+pub(super) type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
+
 impl<S: 'static> List<S> {
+    /// 焦点不按描述来了、走了时做什么（点进了另一个窗格里的列表、Tab 走了进来）：应用照着改
+    /// [`Self::focused`]，两边对得上。
+    pub fn on_focus(mut self, action: impl Fn(&mut S, bool) + 'static) -> Self {
+        self.on_focus = Some(Rc::new(action));
+        self
+    }
+
+    pub(super) fn focus_changed(&mut self, focused: bool, cx: &mut EventCx<'_, S>) {
+        self.has_focus = focused;
+        if let (Some(action), true) = (self.on_focus.clone(), self.wants_focus != Some(focused)) {
+            cx.update(|app| action(app, focused));
+        }
+    }
+
     pub(super) fn key_pressed(&mut self, input: &KeyInput, cx: &mut EventCx<'_, S>) -> Status {
         let modifiers = input.modifiers;
         let control_letter = modifiers.ctrl.then_some(input.text.as_deref()).flatten();

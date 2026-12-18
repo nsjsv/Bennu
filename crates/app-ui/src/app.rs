@@ -107,7 +107,7 @@ mod shortcuts;
 mod sidebar_bookmarks;
 mod sidebar_devices;
 mod sidebar_resize;
-mod slow_ui_trace;
+pub(crate) mod slow_ui_trace;
 pub(crate) use iced_requests::into_iced as ui_request_into_iced;
 mod smart_extract;
 mod smart_folders;

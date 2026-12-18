@@ -1,6 +1,6 @@
 //! 慢操作报警：设了 `FILE_MANAGER_SLOW_UI_TRACE` 时，处理一条消息、重建一次界面占用界面线程超过一帧
 //! （4 毫秒）就往 stderr 记一行：耗时和消息的开头。所有操作都经过这两个入口，开着它把各种操作做一遍，
-//! 哪个卡住了界面一看便知，不用一处处猜。没设时每条消息只多一次判断。
+//! 哪个卡住了界面一看便知，不用一处处猜。没设时每条消息只多一次判断。iced、Tondo 两个外壳都经这两个入口。
 
 use std::fmt;
 use std::sync::LazyLock;
@@ -10,32 +10,43 @@ use iced::{window, Element};
 
 use super::FileBrowser;
 use crate::model::Message;
+use crate::task::Task;
 
 const TRACE_ENV: &str = "FILE_MANAGER_SLOW_UI_TRACE";
 const FRAME_BUDGET: Duration = Duration::from_millis(4);
 
 static ENABLED: LazyLock<bool> = LazyLock::new(|| std::env::var_os(TRACE_ENV).is_some());
 
-pub(super) fn update(browser: &mut FileBrowser, message: Message) -> iced::Task<Message> {
+/// 处理一条消息（两个外壳都经这里）。
+pub(crate) fn update(browser: &mut FileBrowser, message: Message) -> Task<Message> {
     if !*ENABLED {
-        return browser.update(message).into_iced();
+        return browser.update(message);
     }
     let mut label = MessageHead(String::new());
     let _ = fmt::Write::write_fmt(&mut label, format_args!("{message:?}"));
     let started = Instant::now();
     let task = browser.update(message);
     report("update", started.elapsed(), &label.0);
-    task.into_iced()
+    task
 }
 
-pub(super) fn view(browser: &FileBrowser, window: window::Id) -> Element<'_, Message> {
+/// 重建一次界面（两个外壳都经这里）。
+pub(crate) fn view<T>(build: impl FnOnce() -> T) -> T {
     if !*ENABLED {
-        return browser.view(window);
+        return build();
     }
     let started = Instant::now();
-    let element = browser.view(window);
+    let built = build();
     report("view", started.elapsed(), "");
-    element
+    built
+}
+
+pub(super) fn iced_update(browser: &mut FileBrowser, message: Message) -> iced::Task<Message> {
+    update(browser, message).into_iced()
+}
+
+pub(super) fn iced_view(browser: &FileBrowser, window: window::Id) -> Element<'_, Message> {
+    view(|| browser.view(window))
 }
 
 fn report(kind: &str, took: Duration, label: &str) {

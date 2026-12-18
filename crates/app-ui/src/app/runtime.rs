@@ -65,8 +65,8 @@ pub(crate) fn run(
             );
             (browser, task.into_iced())
         },
-        super::slow_ui_trace::update,
-        super::slow_ui_trace::view,
+        super::slow_ui_trace::iced_update,
+        super::slow_ui_trace::iced_view,
     )
     .subscription(|browser| browser.subscription().into_iced())
     .theme(FileBrowser::theme)

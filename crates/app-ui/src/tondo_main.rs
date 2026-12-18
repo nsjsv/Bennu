@@ -24,7 +24,7 @@ use tondo::KeyInput;
 use tondo_ui::{App, Element, Handle, Labels, Theme, Window, WindowId, WindowState, MAIN_WINDOW};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::app::FileBrowser;
+use crate::app::{slow_ui_trace, FileBrowser};
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::Message;
 use crate::startup_rendering::StartupRenderingEnvironment;
@@ -89,7 +89,7 @@ pub(crate) struct MainShell {
 impl MainShell {
     /// 控件、后台交回来的消息都从这里进状态机。
     pub(crate) fn dispatch(&mut self, message: Message) {
-        let task = self.browser.update(message);
+        let task = slow_ui_trace::update(&mut self.browser, message);
         self.spawn(task);
         self.listen();
     }
@@ -190,7 +190,7 @@ impl App for MainShell {
     }
 
     fn view(&self, _window: WindowId) -> Element<Self> {
-        view::main_window(self)
+        slow_ui_trace::view(|| view::main_window(self))
     }
 
     fn theme(&self) -> Theme {

@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::{secrets, MainShell};
+use super::{new_folders, secrets, MainShell};
 use crate::app::asks::{self, Answer, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
@@ -94,8 +94,9 @@ fn asking<'a>(
             tr!("Batch Rename"),
             Message::BatchRename(BatchRenameMessage::Cancel),
         ),
-        Modal::AdvancedNewFolder(_) => not_moved_yet(
-            tr!("Advanced New Folder"),
+        Modal::AdvancedNewFolder(state) => (
+            new_folders::new_folders(shell, state),
+            new_folders::WIDTH,
             Message::AdvancedNewFolder(AdvancedNewFolderMessage::Cancel),
         ),
         Modal::NetworkConnectionEditor(editor) => (

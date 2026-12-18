@@ -296,6 +296,8 @@ pub(crate) enum AdvancedNewFolderMessage {
     ModeSelected(AdvancedNewFolderMode),
     /// text_editor 的编辑动作:先落到 editor_content,再同步纯文本 draft。
     DraftEdited(text_editor::Action),
+    /// 名字列表整段换成这些（Tondo 画的框交回的是全文）。
+    DraftChanged(String),
     PrefixChanged(String),
     StartNumberChanged(String),
     CountChanged(String),

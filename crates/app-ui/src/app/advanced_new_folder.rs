@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
+use iced::widget::text_editor;
 
 use super::FileBrowser;
 use crate::model::{
@@ -38,6 +39,13 @@ impl FileBrowser {
                 self.update_advanced_new_folder(|state| {
                     state.editor_content.perform(action);
                     state.draft = state.editor_content.text();
+                });
+                Task::none()
+            }
+            AdvancedNewFolderMessage::DraftChanged(draft) => {
+                self.update_advanced_new_folder(|state| {
+                    state.editor_content = text_editor::Content::with_text(&draft);
+                    state.draft = draft;
                 });
                 Task::none()
             }
@@ -229,6 +237,29 @@ mod tests {
 
         assert!(browser.advanced_new_folder.is_some());
         assert!(browser.operation_queue.tasks().is_empty());
+    }
+
+    /// 名字列表整段换掉（Tondo 的框交回全文）：草稿和 iced 的编辑内容一起换，两边说的是同一份。
+    #[test]
+    fn replacing_the_name_list_keeps_the_editor_and_the_draft_in_step() {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
+
+        drop(
+            browser.handle_advanced_new_folder_message(AdvancedNewFolderMessage::DraftChanged(
+                "照片\n影像".to_owned(),
+            )),
+        );
+
+        let state = browser.advanced_new_folder.as_ref().expect("dialog opened");
+        assert_eq!(state.draft, "照片\n影像");
+        assert_eq!(state.editor_content.text(), state.draft);
+        let planned: Vec<String> = state
+            .plan_detailed()
+            .into_iter()
+            .map(|folder| folder.path)
+            .collect();
+        assert_eq!(planned, ["照片", "影像"]);
     }
 
     fn menu_open(browser: &FileBrowser) -> bool {

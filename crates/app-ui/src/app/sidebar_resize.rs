@@ -49,6 +49,18 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
+    /// Tondo 画的窗口：拖着侧栏边时，跟着变宽窄，先不存。
+    pub(super) fn drag_sidebar_width(&mut self, width: f32) {
+        self.sidebar_width_when_shown = self.sidebar_width_for_window(width);
+    }
+
+    /// Tondo 画的窗口：拖完松开，存下来。
+    pub(super) fn choose_sidebar_width(&mut self, width: f32) -> Task<Message> {
+        self.drag_sidebar_width(width);
+        self.user_config.sidebar_width = self.sidebar_width_when_shown;
+        self.persist_user_preferences_command()
+    }
+
     pub(crate) fn sidebar_visible(&self) -> bool {
         self.user_config.sidebar_visible
     }
@@ -116,5 +128,21 @@ mod tests {
 
         drop(browser.toggle_sidebar());
         assert_eq!(browser.sidebar_layout_width(), 220.0);
+    }
+
+    /// 拖着侧栏的边只是跟着变宽，松开才记进设置（拖的半路不写盘）。
+    #[test]
+    fn dragging_the_sidebar_edge_keeps_the_width_only_when_released() {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        browser.main_window_width = 1200.0;
+        let saved = browser.user_config.sidebar_width;
+
+        drop(browser.update(Message::SidebarWidthDragged(300.0)));
+        assert_eq!(browser.sidebar_layout_width(), 300.0);
+        assert_eq!(browser.user_config.sidebar_width, saved);
+
+        drop(browser.update(Message::SidebarWidthChosen(280.0)));
+        assert_eq!(browser.sidebar_layout_width(), 280.0);
+        assert_eq!(browser.user_config.sidebar_width, 280.0);
     }
 }

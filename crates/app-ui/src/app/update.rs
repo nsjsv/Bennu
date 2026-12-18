@@ -264,6 +264,11 @@ impl FileBrowser {
                 self.choose_list_selection(pane_id, chosen)
             }
             Message::FilesDropped(target, uris) => self.accept_files_dropped(target, uris),
+            Message::SidebarWidthDragged(width) => {
+                self.drag_sidebar_width(width);
+                Task::none()
+            }
+            Message::SidebarWidthChosen(width) => self.choose_sidebar_width(width),
             Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
                 self.choose_column_selection(pane_id, directory, chosen)
             }

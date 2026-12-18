@@ -3,12 +3,13 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, row, share, space, toast, Align, Corner, Edges, Element,
-    Tone,
+    column, container, drag_window, fill, row, share, space, split, toast, Align, Axis, Corner,
+    Edges, Element, Tone,
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
 use super::{bottom_bar, dialogs, files, sidebar, tabs, MainShell};
+use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
 
@@ -47,35 +48,46 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         window_controls(shell, WindowControlSide::Right),
     );
     let width = browser.sidebar_layout_width();
-    match browser.user_config().sidebar_style {
-        SidebarStyle::Embedded => row![
-            container(rail(shell)).width(width).height(fill()),
-            container(sheet)
-                .background(Tone::Card)
-                .width(fill())
-                .height(fill()),
-        ]
-        .into(),
-        SidebarStyle::Floating => {
-            let card = container(rail(shell))
-                .background(Tone::Raised)
-                .corner(Corner::Panel)
-                .border(Tone::Outline, 1.0)
-                .width(width)
-                .height(fill());
-            container(row![
-                container(card)
-                    .padding(FLOATING_MARGIN)
-                    .width(width + FLOATING_MARGIN)
+    // 悬浮的侧栏四周空着：拖的缝在空白外面，报给状态机的是卡片本身多宽。
+    let (rail, margin, background) = match browser.user_config().sidebar_style {
+        SidebarStyle::Embedded => (rail(shell), 0.0, Tone::Window),
+        SidebarStyle::Floating => (
+            container(
+                container(rail(shell))
+                    .background(Tone::Raised)
+                    .corner(Corner::Panel)
+                    .border(Tone::Outline, 1.0)
+                    .width(fill())
                     .height(fill()),
-                sheet,
-            ])
-            .background(Tone::Card)
+            )
+            .padding(FLOATING_MARGIN)
             .width(fill())
             .height(fill())
-            .into()
-        }
-    }
+            .into(),
+            FLOATING_MARGIN * 2.0,
+            Tone::Card,
+        ),
+    };
+    let sheet = container(sheet)
+        .background(Tone::Card)
+        .width(fill())
+        .height(fill());
+    container(
+        split(Axis::Horizontal, rail, sheet)
+            .at(width + margin)
+            .min(MIN_SIDEBAR_WIDTH + margin, MIN_COLUMN_WIDTH)
+            .max(MAX_SIDEBAR_WIDTH + margin)
+            .on_resize(move |shell: &mut MainShell, at| {
+                shell.dispatch(Message::SidebarWidthDragged(at - margin));
+            })
+            .on_resized(move |shell: &mut MainShell, at| {
+                shell.dispatch(Message::SidebarWidthChosen(at - margin));
+            }),
+    )
+    .background(background)
+    .width(fill())
+    .height(fill())
+    .into()
 }
 
 /// 侧栏：顶上一条和工具栏一样高（左边的窗口按钮、设置），下面是位置。

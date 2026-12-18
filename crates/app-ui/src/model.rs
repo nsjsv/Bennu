@@ -471,6 +471,10 @@ pub(crate) enum Message {
     SmartFolderRightClicked(String),
     SmartFolderRemoved(String),
     SidebarResizeStarted,
+    /// 拖着侧栏的边（Tondo 画的窗口）：侧栏要多宽，先不存。
+    SidebarWidthDragged(f32),
+    /// 拖完松开：侧栏最后多宽，存下来。
+    SidebarWidthChosen(f32),
     RightDock(crate::app::right_dock::RightDockMessage),
     Toolbar(crate::app::toolbar::ToolbarMessage),
     /// 任务面板里点了「撤销」「撤回到这里」：按顺序撤这么多条。

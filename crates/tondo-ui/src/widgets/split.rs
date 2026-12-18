@@ -41,6 +41,7 @@ pub struct Split<S: 'static> {
     axis: Axis,
     limits: Limits,
     on_resize: Option<ResizeAction<S>>,
+    on_resized: Option<ResizeAction<S>>,
     /// 新描述带来的两块，交给树以后就空了。
     panes: Option<(Element<S>, Element<S>)>,
     /// 上次排版前一块排出来多大、总共多长（逻辑像素）：给缝，拖的时候从这里加减。重新描述时没变
@@ -65,6 +66,7 @@ pub fn split<S: 'static>(
             end_min: 0.0,
         },
         on_resize: None,
+        on_resized: None,
         panes: Some((start.into(), end.into())),
         placed: (0.0, 0.0),
     }
@@ -102,11 +104,18 @@ impl<S: 'static> Split<S> {
         self
     }
 
+    /// 拖完松开时做什么：前一块最后多大。要存下来的（写设置）在这里存，拖的半路不存。
+    pub fn on_resized(mut self, action: impl Fn(&mut S, f32) + 'static) -> Self {
+        self.on_resized = Some(Rc::new(action));
+        self
+    }
+
     fn grip(&self) -> Element<S> {
         Element::new(Grip {
             axis: self.axis,
             limits: self.limits,
             on_resize: self.on_resize.clone(),
+            on_resized: self.on_resized.clone(),
             placed: self.placed,
             grab: None,
             hover: Spring::new(0.0, SpringParams::FADE),
@@ -131,6 +140,7 @@ impl<S: 'static> Widget<S> for Split<S> {
         self.axis = incoming.axis;
         self.limits = incoming.limits;
         self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
         self.panes = incoming.panes;
         change
     }
@@ -181,6 +191,7 @@ struct Grip<S: 'static> {
     axis: Axis,
     limits: Limits,
     on_resize: Option<ResizeAction<S>>,
+    on_resized: Option<ResizeAction<S>>,
     /// 前一块现在排出来多大、两块加缝总共多长（逻辑像素）。
     placed: (f32, f32),
     /// 按下时指针沿着分的方向的位置、前一块多大。
@@ -204,6 +215,7 @@ impl<S: 'static> Widget<S> for Grip<S> {
         self.axis = incoming.axis;
         self.limits = incoming.limits;
         self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
         self.placed = incoming.placed;
         Change::NONE
     }
@@ -283,6 +295,10 @@ impl<S: 'static> Widget<S> for Grip<S> {
                 self.grab = None;
                 let inside = cx.bounds().contains(x, y);
                 self.hover.set_target(f64::from(u8::from(inside)));
+                if let Some(resized) = self.on_resized.clone() {
+                    let size = self.placed.0;
+                    cx.update(|app| resized(app, size));
+                }
                 Status::Handled
             }
             _ => Status::Ignored,

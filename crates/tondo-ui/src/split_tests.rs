@@ -13,6 +13,8 @@ struct Panes {
     axis: Axis,
     at: f32,
     reports: Vec<f32>,
+    /// 松开时报的（存设置的那一次）。
+    kept: Vec<f32>,
 }
 
 fn pane(tone: Tone) -> Element<Panes> {
@@ -34,6 +36,7 @@ impl App for Panes {
                 app.at = at;
                 app.reports.push(at);
             })
+            .on_resized(|app: &mut Panes, at| app.kept.push(at))
             .into()
     }
 }
@@ -44,6 +47,7 @@ fn panes(axis: Axis, width: u32) -> Harness<Panes> {
             axis,
             at: 200.0,
             reports: Vec::new(),
+            kept: Vec::new(),
         },
         width,
         HEIGHT,
@@ -111,4 +115,26 @@ fn a_vertical_split_stacks_the_panes_with_an_up_down_cursor() {
         harness.runtime.pointer_shape(MAIN_WINDOW),
         PointerShape::RowResize
     );
+}
+
+/// 拖的半路每动一下都报，松开时只报一次最后多大：要写设置的在松开时写。
+#[test]
+fn releasing_the_gap_reports_the_final_size_once() {
+    let mut harness = panes(Axis::Horizontal, 500);
+    harness.send(InputEvent::PointerMoved { x: 206.0, y: 100.0 });
+    harness.send(InputEvent::PointerPressed {
+        x: 206.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    drag_to(&mut harness, 226.0);
+    drag_to(&mut harness, 236.0);
+    assert!(harness.runtime.app().kept.is_empty(), "拖着时不报");
+    harness.send(InputEvent::PointerReleased {
+        x: 236.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    assert_eq!(harness.runtime.app().kept, vec![230.0]);
 }

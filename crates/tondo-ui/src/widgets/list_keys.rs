@@ -14,6 +14,13 @@ use crate::widget::{EventCx, Status};
 pub(super) type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
 
 impl<S: 'static> List<S> {
+    /// 该不该有键盘焦点：文件视图是页面的主体，搜索框没占着时焦点就在它上面，方向键、翻页都归它
+    /// （它知道自己多高，一页翻多少行它自己算）。
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.wants_focus = Some(focused);
+        self
+    }
+
     /// 焦点不按描述来了、走了时做什么（点进了另一个窗格里的列表、Tab 走了进来）：应用照着改
     /// [`Self::focused`]，两边对得上。
     pub fn on_focus(mut self, action: impl Fn(&mut S, bool) + 'static) -> Self {

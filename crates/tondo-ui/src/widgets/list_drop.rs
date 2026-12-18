@@ -1,7 +1,9 @@
 //! 文件能放进某几项的列表（文件夹那几行、那几格）：拖着文件停在能放进去的一项上，悬停那块换成强调色的样子
-//! 滑过去；放下了交给应用。停在别的项、空白、列头上不接，交给外面（放进列表列的那个文件夹）。
+//! 滑过去；放下了交给应用。停在别的项、空白、列头上不接，交给外面（放进列表列的那个文件夹）。在一项上停半秒
+//! 那一项打开（[`List::on_drag_rest`]），接着往里拖。
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use tondo::{DragOrigin, Transfer, TransferKinds};
 
@@ -14,8 +16,19 @@ const FILES: TransferKinds = TransferKinds {
     image: false,
 };
 
+/// 拖着文件在能放进去的一项上停多久打开它。
+const REST: Duration = Duration::from_millis(500);
+
 type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> bool>;
 type DropAction<S> = Rc<dyn Fn(&mut S, usize, Vec<String>, DragOrigin)>;
+pub(super) type RestAction<S> = Rc<dyn Fn(&mut S, usize)>;
+
+/// 拖着停在能放进去的哪一项上、从什么时候；停够了打开过一次就不再开。
+pub(super) struct Resting {
+    item: usize,
+    since: Instant,
+    opened: bool,
+}
 
 pub(super) struct DropInto<S> {
     takes: Takes<S>,
@@ -37,12 +50,22 @@ impl<S: 'static> List<S> {
         self
     }
 
+    /// 拖着文件在能放进去的一项上停了半秒做什么（文件夹打开，接着往里拖）。
+    pub fn on_drag_rest(mut self, action: impl Fn(&mut S, usize) + 'static) -> Self {
+        self.drop_rest = Some(Rc::new(action));
+        self
+    }
+
     /// 拖进来的事件：停在能放进去的一项上接住，放下交给应用。没给 [`Self::drop_into`] 的列表不接。
     pub(super) fn drop_event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         let Some(drop_into) = self.drop_into.clone() else {
             return Status::Ignored;
         };
         match event {
+            Event::Wake => {
+                self.open_rested(cx);
+                Status::Ignored
+            }
             &Event::DragOver {
                 x,
                 y,
@@ -50,6 +73,7 @@ impl<S: 'static> List<S> {
                 origin,
             } if offered.files => {
                 let target = self.drop_target(&drop_into, cx, (x, y), origin);
+                self.rest_on(target, cx);
                 self.drop_over(target);
                 cx.invalidate(Change::ANIMATE);
                 match target {
@@ -61,6 +85,7 @@ impl<S: 'static> List<S> {
                 }
             }
             Event::DragLeft => {
+                self.rest_on(None, cx);
                 self.drop_over(None);
                 cx.invalidate(Change::ANIMATE);
                 Status::Ignored
@@ -72,6 +97,7 @@ impl<S: 'static> List<S> {
                 origin,
             } => match self.drop_target(&drop_into, cx, (x, y), origin) {
                 Some(item) => {
+                    self.rest_on(None, cx);
                     self.drop_over(None);
                     cx.invalidate(Change::ANIMATE);
                     let (on_drop, uris) = (Rc::clone(&drop_into.on_drop), uris.clone());
@@ -82,6 +108,34 @@ impl<S: 'static> List<S> {
             },
             _ => Status::Ignored,
         }
+    }
+
+    /// 拖着停在了 `item` 上（`None` 是没停在能放的上面）：换了一项从头计时，半秒后醒来看还在不在。
+    fn rest_on(&mut self, item: Option<usize>, cx: &mut EventCx<'_, S>) {
+        if self.drop_rest.is_none() || self.resting.as_ref().map(|resting| resting.item) == item {
+            return;
+        }
+        self.resting = item.map(|item| Resting {
+            item,
+            since: cx.now(),
+            opened: false,
+        });
+        if item.is_some() {
+            cx.wake_after(REST);
+        }
+    }
+
+    /// 在同一项上停够了：打开它，这一趟不再开。
+    fn open_rested(&mut self, cx: &mut EventCx<'_, S>) {
+        let (Some(resting), Some(action)) = (&mut self.resting, self.drop_rest.clone()) else {
+            return;
+        };
+        if resting.opened || cx.now().saturating_duration_since(resting.since) < REST {
+            return;
+        }
+        resting.opened = true;
+        let item = resting.item;
+        cx.update(|app| action(app, item));
     }
 
     /// 窗口里 `(x, y)` 下面能放进去的那一项：整格都算，列头底下、只给人看的不算。

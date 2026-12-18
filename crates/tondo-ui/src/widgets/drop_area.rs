@@ -2,6 +2,7 @@
 //! 拖出来的交给应用。里面的控件自己要的（输入框收文字）先给它们。
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use tondo::{DragOrigin, Painter, Spring, SpringParams, Transfer, TransferKinds};
 
@@ -21,6 +22,10 @@ const FILES: TransferKinds = TransferKinds {
 };
 
 type DropAction<S> = Rc<dyn Fn(&mut S, Vec<String>, DragOrigin)>;
+type RestAction<S> = Rc<dyn Fn(&mut S)>;
+
+/// 拖着文件在上面停多久算停住了（[`DropArea::on_rest`]）。
+const REST: Duration = Duration::from_millis(500);
 
 pub struct DropArea<S: 'static> {
     content: Option<Element<S>>,
@@ -31,6 +36,9 @@ pub struct DropArea<S: 'static> {
     /// 亮着的浓淡淡入淡出；画出来的（按 4096 取整）。
     shown: Spring,
     painted: i32,
+    /// 拖着停住了做什么；从什么时候停在上面、停够了做过没有。
+    on_rest: Option<RestAction<S>>,
+    resting: Option<(Instant, bool)>,
 }
 
 /// 文件放在 `content` 上时调 `on_drop`，给的是 `file://` 地址（对方给的原样，应用自己解析）和谁拖来的：
@@ -46,6 +54,8 @@ pub fn drop_area<S: 'static>(
         lit: None,
         shown: Spring::new(0.0, SpringParams::FADE),
         painted: 0,
+        on_rest: None,
+        resting: None,
     }
 }
 
@@ -55,6 +65,24 @@ impl<S: 'static> DropArea<S> {
     pub fn lit(mut self, corner: Corner) -> Self {
         self.lit = Some(corner);
         self
+    }
+
+    /// 拖着文件在上面停了半秒做什么（换到这个标签，接着往里拖）。
+    pub fn on_rest(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_rest = Some(Rc::new(action));
+        self
+    }
+
+    /// 拖着的文件来了（`true`，开始计时）、走了。
+    fn hold(&mut self, over: bool, cx: &mut EventCx<'_, S>) {
+        match (over, self.resting.is_some(), &self.on_rest) {
+            (true, false, Some(_)) => {
+                self.resting = Some((cx.now(), false));
+                cx.wake_after(REST);
+            }
+            (false, _, _) => self.resting = None,
+            (true, true, _) | (true, false, None) => {}
+        }
     }
 
     fn light(&mut self, lit: bool, cx: &mut EventCx<'_, S>) {
@@ -75,6 +103,7 @@ impl<S: 'static> Widget<S> for DropArea<S> {
         self.content = incoming.content;
         self.on_drop = incoming.on_drop;
         self.lit = incoming.lit;
+        self.on_rest = incoming.on_rest;
         Change::NONE
     }
 
@@ -119,10 +148,23 @@ impl<S: 'static> Widget<S> for DropArea<S> {
             Event::DragOver { offered, .. } if offered.files => {
                 cx.accept_drop(FILES);
                 self.light(true, cx);
+                self.hold(true, cx);
                 Status::Handled
             }
             Event::DragLeft => {
                 self.light(false, cx);
+                self.hold(false, cx);
+                Status::Ignored
+            }
+            Event::Wake => {
+                if let (Some((since, done @ false)), Some(action)) =
+                    (&mut self.resting, self.on_rest.clone())
+                {
+                    if cx.now().saturating_duration_since(*since) >= REST {
+                        *done = true;
+                        cx.update(|app| action(app));
+                    }
+                }
                 Status::Ignored
             }
             Event::Drop {
@@ -132,6 +174,7 @@ impl<S: 'static> Widget<S> for DropArea<S> {
             } => {
                 let (on_drop, uris, origin) = (Rc::clone(&self.on_drop), uris.clone(), *origin);
                 self.light(false, cx);
+                self.hold(false, cx);
                 cx.update(move |app| on_drop(app, uris, origin));
                 Status::Handled
             }

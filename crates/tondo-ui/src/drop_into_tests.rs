@@ -18,6 +18,8 @@ const DRAGGED: usize = 2;
 struct Folder {
     /// 放进了哪一项（`None` 是放进列表列的这个文件夹）、谁拖来的。
     dropped: Vec<(Option<usize>, DragOrigin)>,
+    /// 拖着停久了打开了哪几项。
+    opened: Vec<usize>,
 }
 
 impl App for Folder {
@@ -30,7 +32,8 @@ impl App for Folder {
                 FOLDERS.contains(&item) && !(origin == DragOrigin::ThisApp && item == DRAGGED)
             },
             |app: &mut Folder, item, _, origin| app.dropped.push((Some(item), origin)),
-        );
+        )
+        .on_drag_rest(|app: &mut Folder, item| app.opened.push(item));
         drop_area(rows, |app: &mut Folder, _, origin| {
             app.dropped.push((None, origin));
         })
@@ -157,4 +160,38 @@ fn a_sidebar_place_takes_files_only_where_the_app_says_they_fit() {
     });
     harness.settle();
     assert_eq!(harness.runtime.app().dropped, ["主目录"]);
+}
+
+/// 拖着在文件夹那一行上停半秒它打开一次（接着停着不再开）；从它上面挪开再回来重新计时。
+#[test]
+fn files_resting_on_a_folder_row_open_it_once() {
+    let mut harness = Harness::new(Folder::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness.send(InputEvent::DragEntered {
+        x: 40.0,
+        y: middle(0),
+        offered: FILES,
+        origin: DragOrigin::OtherApp,
+    });
+    harness.frame();
+    assert!(harness.runtime.app().opened.is_empty(), "刚停上去不开");
+    harness.wait_for_wakeup();
+    assert_eq!(harness.runtime.app().opened, [0]);
+    harness.send(InputEvent::DragMoved {
+        x: 41.0,
+        y: middle(0),
+    });
+    harness.settle();
+    assert_eq!(harness.runtime.app().opened, [0], "接着停着不再开");
+    harness.send(InputEvent::DragMoved {
+        x: 40.0,
+        y: middle(1),
+    });
+    harness.send(InputEvent::DragMoved {
+        x: 40.0,
+        y: middle(0),
+    });
+    harness.frame();
+    harness.wait_for_wakeup();
+    assert_eq!(harness.runtime.app().opened, [0, 0], "挪开再回来重新计时");
 }

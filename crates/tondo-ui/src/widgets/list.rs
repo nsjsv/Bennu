@@ -25,7 +25,7 @@ use crate::widget::{
 };
 use cell::{Fit, Mark};
 use columns::natural_width;
-use drops::DropInto;
+use drops::{DropInto, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use keys::FocusAction;
@@ -120,8 +120,10 @@ pub struct List<S: 'static> {
     gesture: Option<Gesture>,
     /// 能拖着换顺序的列表（[`moves`]）：挪完做什么、按住的那一行。
     on_move: Option<MoveAction<S>>,
-    /// 文件能放进哪几项（[`drops`]）。
+    /// 文件能放进哪几项（[`drops`]）；拖着停久了打开那一项做什么；拖着停在哪一项上。
     drop_into: Option<Rc<DropInto<S>>>,
+    drop_rest: Option<RestAction<S>>,
+    resting: Option<Resting>,
     moving: Option<Moving>,
     /// 拉着的框（物理像素，在内容里的位置，见 [`List::to_content`]）。
     band: Option<Rect>,
@@ -208,6 +210,8 @@ fn collection<S: 'static>(
         gesture: None,
         on_move: None,
         drop_into: None,
+        drop_rest: None,
+        resting: None,
         moving: None,
         band: None,
         clicks: Clicks::default(),
@@ -244,13 +248,6 @@ impl<S: 'static> List<S> {
     /// 不给就是不能选，点击照常交给行里的内容。
     pub fn on_select(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
         self.on_select = Some(Rc::new(action));
-        self
-    }
-
-    /// 该不该有键盘焦点：文件视图是页面的主体，搜索框没占着时焦点就在它上面，方向键、翻页都归它
-    /// （它知道自己多高，一页翻多少行它自己算）。
-    pub fn focused(mut self, focused: bool) -> Self {
-        self.wants_focus = Some(focused);
         self
     }
 
@@ -453,6 +450,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.payload = incoming.payload;
         self.on_move = incoming.on_move;
         self.drop_into = incoming.drop_into;
+        self.drop_rest = incoming.drop_rest;
         change
     }
 

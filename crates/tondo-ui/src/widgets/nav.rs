@@ -5,18 +5,20 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{FontWeight, Key, Painter, PointerButton, Rect, TextLine};
+use tondo::{FontWeight, Key, Painter, PointerButton, PopupSide, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::JellySpan;
+use super::menu::menu_panel;
+use super::menu_item::MenuItem;
 use super::text::text;
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
 use crate::theme::{TextSize, Theme, Tone};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
-    Status, Widget,
+    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
+    Pressed, Status, Widget,
 };
 
 /// 尺寸（逻辑像素）。
@@ -37,12 +39,18 @@ struct Section<T> {
 }
 
 type SelectAction<S, T> = Rc<dyn Fn(&mut S, T)>;
+type MenuItems<S, T> = Rc<dyn Fn(&S, &T) -> Vec<MenuItem<S>>>;
 type ChooseAction<S> = Rc<dyn Fn(&mut S)>;
 
 pub struct Nav<S: 'static, T: 'static> {
     sections: Vec<Section<T>>,
     selected: T,
     action: Option<SelectAction<S, T>>,
+    menu: Option<MenuItems<S, T>>,
+    /// 开着右键菜单：对着哪一项、按在哪（逻辑像素，相对自己左上角）。
+    menu_open: Option<(T, (f32, f32))>,
+    /// 第几次打开：在别的项上再按右键是新的一块菜单。
+    menus_opened: u32,
     frame: Frame,
     /// 选中块的上下边（按行高算，离导航顶几行）：走的时候拉长，到了晃一下。
     pill: JellySpan,
@@ -62,6 +70,9 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         sections: Vec::new(),
         selected,
         action: None,
+        menu: None,
+        menu_open: None,
+        menus_opened: 0,
         frame: Frame {
             width: Length::Fixed(212.0),
             height: Length::Hug,
@@ -97,9 +108,35 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self
     }
 
+    /// 在一项上按右键弹出的菜单（推出设备、从收藏里拿掉）：`items` 在打开时才调，给的是对着的那一项。
+    pub fn menu(mut self, items: impl Fn(&S, &T) -> Vec<MenuItem<S>> + 'static) -> Self {
+        self.menu = Some(Rc::new(items));
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
+    }
+
+    /// 开着的右键菜单。
+    fn menu_panel(&self, app: &S) -> Option<Element<S>> {
+        let (value, (x, y)) = self.menu_open.as_ref()?;
+        let items = (self.menu.as_ref()?)(app, value);
+        let anchor = Anchor {
+            area: Some((*x, *y, 0.0, 0.0)),
+            side: PopupSide::Below,
+        };
+        Some(menu_panel(items, anchor, false).key(self.menus_opened))
+    }
+
+    /// 逻辑像素的高度 `y` 上是哪一项。
+    fn entry_at(&self, y: f32) -> Option<&T> {
+        let (_, rows, _) = self.tops();
+        rows.iter()
+            .zip(self.entries())
+            .find(|(top, _)| (**top..**top + ROW_HEIGHT).contains(&y))
+            .map(|(_, (_, _, value))| value)
     }
 
     fn entries(&self) -> impl Iterator<Item = &(String, Icon, T)> {
@@ -152,6 +189,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.sections = incoming.sections;
         self.selected = incoming.selected;
         self.action = incoming.action;
+        self.menu = incoming.menu;
         self.frame = incoming.frame;
         if let (true, Some(top)) = (moved, self.selected_top()) {
             let top = f64::from(top / ROW_HEIGHT);
@@ -226,11 +264,39 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         };
         cx.measure(pill, pill_size);
         cx.place(pill, 0.0, top as f32);
+        let panel = self.menu_panel(cx.app());
+        cx.set_float(panel);
         own
     }
 
     /// 选中的那项拿着焦点时：上下键选上一项、下一项，Home、End 选头尾。到头了不动，也不往上交（不滚页面）。
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        match *event {
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Secondary,
+            } if self.menu.is_some() => {
+                let (bounds, scale) = (cx.bounds(), cx.scale());
+                let at = (
+                    (x - f64::from(bounds.x)) as f32 / scale,
+                    (y - f64::from(bounds.y)) as f32 / scale,
+                );
+                let Some(value) = self.entry_at(at.1).cloned() else {
+                    return Status::Ignored;
+                };
+                self.menus_opened += 1;
+                self.menu_open = Some((value, at));
+                cx.invalidate(Change::LAYOUT);
+                return Status::Handled;
+            }
+            Event::Dismiss => {
+                self.menu_open = None;
+                cx.invalidate(Change::LAYOUT);
+                return Status::Handled;
+            }
+            _ => {}
+        }
         let (Event::Key(input), Some(action)) = (event, self.action.clone()) else {
             return Status::Ignored;
         };

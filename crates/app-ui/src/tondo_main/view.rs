@@ -3,13 +3,14 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, row, space, text, Align, Corner, Edges, Element,
+    column, container, drag_window, fill, row, space, text, toast, Align, Corner, Edges, Element,
     TextSize, Tone,
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
 use super::{dialogs, files, sidebar, tabs, MainShell};
-use crate::formatting::item_count_label;
+use crate::formatting::{format_middle_ellipsized_text, item_count_label};
+use crate::model::Message;
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
 const FLOATING_MARGIN: f32 = 8.0;
@@ -18,10 +19,12 @@ const RAIL_INSET: f32 = 10.0;
 const CONTENT_INSET: f32 = 8.0;
 const STATUS_HEIGHT: f32 = 30.0;
 const STATUS_INSET: f32 = 20.0;
+/// 出错提示最多这么多字，长了从中间省略。
+const ERROR_MAX_CHARS: usize = 96;
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
-    // 对话框不占地方，盖在上面。
-    column![dialogs::dialogs(shell), body(shell)].into()
+    // 对话框、出错的提示不占地方，盖在上面。
+    column![dialogs::dialogs(shell), error_notice(shell), body(shell)].into()
 }
 
 fn body(shell: &MainShell) -> Element<MainShell> {
@@ -153,5 +156,20 @@ fn status(shell: &MainShell) -> Element<MainShell> {
         })
         .width(fill())
         .height(STATUS_HEIGHT)
+        .into()
+}
+
+/// 出错时窗口底下浮出来的一句：状态机定多久收起（指针停在上面不收），点「关闭」马上收。收起时还要往下落一会儿，
+/// 落的时候照样写着原来那句。
+fn error_notice(shell: &MainShell) -> Element<MainShell> {
+    let mut last = shell.last_error.borrow_mut();
+    let Some((error, generation)) = shell.browser.current_error_notification() else {
+        return toast(last.clone(), false).into();
+    };
+    *last = format_middle_ellipsized_text(error, ERROR_MAX_CHARS);
+    toast(last.clone(), true)
+        .action(tr!("Close"), move |shell: &mut MainShell| {
+            shell.dispatch(Message::GlobalErrorNotificationDismissed(generation));
+        })
         .into()
 }

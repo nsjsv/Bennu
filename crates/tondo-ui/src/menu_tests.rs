@@ -563,3 +563,50 @@ fn a_menu_pops_out_of_its_corner_and_lands_at_full_size() {
         "落定 {landed}"
     );
 }
+
+/// 侧栏一项上按右键：弹出对着那一项的菜单（推出这个设备），点了对它做，菜单收起。
+#[test]
+fn a_right_click_on_a_nav_entry_opens_the_menu_for_that_entry() {
+    #[derive(Default)]
+    struct Places {
+        ejected: Vec<u8>,
+    }
+    impl App for Places {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            crate::nav(0u8)
+                .section(
+                    "",
+                    [
+                        ("主目录", crate::Icon::Home, 0u8),
+                        ("U 盘", crate::Icon::Usb, 1u8),
+                    ],
+                )
+                .menu(|_: &Places, which: &u8| {
+                    let which = *which;
+                    vec![menu_item("推出").on_press(move |app: &mut Places| app.ejected.push(which))]
+                })
+                .into()
+        }
+    }
+    let mut harness = Harness::new(Places::default(), WIDTH, HEIGHT);
+    harness.settle();
+    // 第二项：顶上空 4，一行 40、行间 2。
+    let (x, y) = (60.0, 4.0 + 42.0 + 20.0);
+    harness.point_at(None, x, y);
+    harness.send(InputEvent::PointerPressed {
+        x,
+        y,
+        button: PointerButton::Secondary,
+    });
+    harness.settle();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
+    let [menu] = popups.as_slice() else {
+        panic!("开着一块菜单：{popups:?}");
+    };
+    let (x, y) = row_center(menu, 34.0 * 0.5);
+    harness.point_at(Some(menu.id), x, y);
+    harness.click(x, y);
+    harness.settle();
+    assert_eq!(harness.runtime.app().ejected, vec![1]);
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+}

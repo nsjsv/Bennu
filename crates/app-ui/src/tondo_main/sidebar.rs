@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::StorageDeviceId;
-use tondo_ui::{fill, nav, Element};
+use tondo_ui::{fill, menu_item, nav, Element, MenuItem};
 
 use super::MainShell;
 use crate::app::FileBrowser;
@@ -70,8 +70,63 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
             };
             shell.dispatch(message);
         })
+        .menu(|shell: &MainShell, place| menu(shell, place))
         .width(fill())
         .into()
+}
+
+/// 在一项上按右键：收藏的能拿掉，设备能挂载、卸载、推出（照设置里摆的）。别的没有菜单。
+fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
+    let browser = &shell.browser;
+    let menus = &browser.user_config().context_menus;
+    let item = |label: String, symbol: IconSymbol, message: Message| {
+        menu_item(label)
+            .icon(shell.pictures.symbol(symbol))
+            .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+    };
+    match place {
+        Some(Place::Folder(path))
+            if browser
+                .sidebar_locations
+                .iter()
+                .any(|location| location.path == *path && location.kind.is_user_favorite()) =>
+        {
+            menus
+                .sidebar_bookmark_items()
+                .into_iter()
+                .map(|entry| {
+                    item(
+                        entry.label(),
+                        IconSymbol::Trash,
+                        Message::SidebarBookmarkDeleteRequested(path.clone()),
+                    )
+                })
+                .collect()
+        }
+        Some(Place::Device(id)) => {
+            // 按下右键和菜单画出来之间设备可能刚被拔掉。
+            let Some(device) = browser
+                .sidebar_devices
+                .devices
+                .iter()
+                .find(|device| device.id == *id)
+            else {
+                return Vec::new();
+            };
+            menus
+                .sidebar_device_items(device.available_actions())
+                .into_iter()
+                .map(|action| {
+                    item(
+                        action.label(device),
+                        IconSymbol::HardDrive,
+                        Message::SidebarDeviceActionSelected(id.clone(), action),
+                    )
+                })
+                .collect()
+        }
+        Some(Place::Folder(_) | Place::Trash) | None => Vec::new(),
+    }
 }
 
 /// 现在在哪：侧栏里没有这一处（别的文件夹、搜索结果、网络位置）时哪一项都不亮。

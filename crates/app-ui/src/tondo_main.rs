@@ -65,6 +65,7 @@ pub(crate) fn run(
         search_focused: false,
         rename_focus: None,
         thumbnails: RefCell::default(),
+        last_error: RefCell::default(),
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -87,6 +88,8 @@ pub(crate) struct MainShell {
     rename_focus: Option<(PathBuf, Option<Range<usize>>)>,
     /// 解好的缩略图：画界面时（只借用）发现缺了才去解，所以在 `RefCell` 里。
     thumbnails: RefCell<thumbnails::Thumbnails>,
+    /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
+    last_error: RefCell<String>,
 }
 
 impl MainShell {

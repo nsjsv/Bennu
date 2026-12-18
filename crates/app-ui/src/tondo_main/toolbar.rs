@@ -4,8 +4,9 @@ use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    button, drag_window, fill, icon, icon_button, item, row, space, suggestions, text, text_input,
-    tooltip, window_button, Align, Edges, Element, Stack, TextSize, Tone, WindowButton,
+    button, drag_window, fill, icon, icon_button, item, picture_button, row, space, suggestions,
+    text, text_input, tooltip, window_button, Align, Edges, Element, Stack, TextSize, Tone,
+    WindowButton,
 };
 
 use super::MainShell;
@@ -115,12 +116,14 @@ fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
 
 /// 能按的一项：开着的画成按下去的样子，这一刻做不了的不接按。
 fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
-    let symbol = match press.icon {
-        ToolbarGlyph::Symbol(symbol) => symbol,
-        // 用户换上的图片等 Tondo 画图片的那一块接上；先用动作的图标。
-        ToolbarGlyph::Picture(_) => ACTION_ICON,
+    let symbol = |symbol| icon_button(shell.pictures.symbol(symbol));
+    let mut pressed = match press.icon {
+        ToolbarGlyph::Symbol(glyph) => symbol(glyph),
+        // 用户换上的图片：解好以前先画动作的图标。
+        ToolbarGlyph::Picture(handle) => shell
+            .picture(&handle)
+            .map_or_else(|| symbol(ACTION_ICON), picture_button),
     };
-    let mut pressed = icon_button(shell.pictures.symbol(symbol));
     match press.state {
         ToolbarButtonState::Ready => {}
         ToolbarButtonState::Lit => pressed = pressed.toggled(true),

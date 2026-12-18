@@ -34,10 +34,15 @@ pub(super) struct Thumbnails {
 impl MainShell {
     /// 做好了的这张缩略图；还没解好时先没有，解好了界面会重画。
     pub(super) fn thumbnail(&self, ready: &ThumbnailHandleEntry) -> Option<tondo::Image> {
+        self.picture(&ready.handle)
+    }
+
+    /// 缩略图缓存里的一张图（做好了的缩略图、工具栏按钮换上的图片）：第一次要画时在后台解，解好以前先没有。
+    pub(super) fn picture(&self, handle: &Handle) -> Option<tondo::Image> {
         let mut thumbnails = self.thumbnails.borrow_mut();
         thumbnails.clock += 1;
         let clock = thumbnails.clock;
-        let id = ready.handle.id();
+        let id = handle.id();
         match thumbnails.pictures.get_mut(&id) {
             Some(Picture::Ready { image, drawn, .. }) => {
                 *drawn = clock;
@@ -46,7 +51,7 @@ impl MainShell {
             Some(Picture::Decoding | Picture::Unreadable) => return None,
             None => {}
         }
-        let Handle::Path(_, path) = &ready.handle else {
+        let Handle::Path(_, path) = handle else {
             unreachable!("缩略图都是缓存目录里的文件")
         };
         thumbnails.pictures.insert(id, Picture::Decoding);

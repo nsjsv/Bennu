@@ -33,19 +33,22 @@ pub(super) fn key_pressed(input: &KeyInput) -> Option<Message> {
         tondo::Key::Paste => Key::Named(Named::Paste),
         tondo::Key::Modifier => return None,
     };
-    let held = input.modifiers;
+    Some(Message::KeyboardKeyPressed {
+        modified_key: key.clone(),
+        key,
+        modifiers: modifiers(input.modifiers),
+        // 交过来的都是控件没用掉的键。
+        status: Status::Ignored,
+    })
+}
+
+pub(super) fn modifiers(held: tondo::Modifiers) -> Modifiers {
     let mut modifiers = Modifiers::empty();
     modifiers.set(Modifiers::SHIFT, held.shift);
     modifiers.set(Modifiers::CTRL, held.ctrl);
     modifiers.set(Modifiers::ALT, held.alt);
     modifiers.set(Modifiers::LOGO, held.logo);
-    Some(Message::KeyboardKeyPressed {
-        modified_key: key.clone(),
-        key,
-        modifiers,
-        // 交过来的都是控件没用掉的键。
-        status: Status::Ignored,
-    })
+    modifiers
 }
 
 fn function_key(number: u8) -> Option<Named> {

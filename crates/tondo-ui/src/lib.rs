@@ -74,8 +74,8 @@ pub use selection::Selection;
 pub use theme::{Corner, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
 pub use tondo::accesskit;
 pub use tondo::{
-    Activation, ClipboardWrite, Parent, PointerShape, PopupSide, Rendering, SystemSettings, Tray,
-    TrayEvent, TrayItem, Window, WindowId, WindowState, MAIN_WINDOW,
+    Activation, ClipboardWrite, DragOrigin, Parent, PointerShape, PopupSide, Rendering,
+    SystemSettings, Tray, TrayEvent, TrayItem, Window, WindowId, WindowState, MAIN_WINDOW,
 };
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};

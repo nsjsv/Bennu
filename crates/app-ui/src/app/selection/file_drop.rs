@@ -123,20 +123,35 @@ impl FileBrowser {
         self.consume_ready_file_drop()
     }
 
-    /// Tondo 画的窗口：文件放到了 `target` 上。地址是别的程序给的，在这里解析；拖的是不是自己窗口里的
-    /// 文件这时分不出来，和别的程序拖来的一样问移动还是复制。
+    /// Tondo 画的窗口：文件放到了 `target` 上，地址在这里解析。别的程序拖来的问移动还是复制；自己窗口里拖出来的
+    /// 和 iced 里拖的一样，按修饰键移动、复制、建链接。拖总是从按下的那个列表开始，按下就拿了焦点、它的窗格成了
+    /// 活动的（`PaneFocused`），所以文件是从现在这个标签里拖出来的。
     pub(in crate::app) fn accept_files_dropped(
         &mut self,
         target: FileDropTarget,
         uris: Vec<String>,
+        origin: tondo::DragOrigin,
     ) -> Task<Message> {
-        match desktop_linux::parse_file_uri_list(&uris.join("\n")) {
-            Ok(paths) => self.dispatch_file_drop(FileDropOrigin::External, Some(target), paths),
+        let paths = match desktop_linux::parse_file_uri_list(&uris.join("\n")) {
+            Ok(paths) => paths,
             Err(error) => {
                 self.show_global_error(error.to_string());
-                Task::none()
+                return Task::none();
             }
-        }
+        };
+        let origin = match origin {
+            tondo::DragOrigin::OtherApp => FileDropOrigin::External,
+            tondo::DragOrigin::ThisApp => FileDropOrigin::Internal(InternalFileDragSnapshot {
+                source_session_id: None,
+                sources: paths.clone(),
+                access: match self.tab().location.administrator_directory() {
+                    Some(_) => FileAccess::Administrator,
+                    None => FileAccess::Own,
+                },
+                bookmark_source: self.new_favorite_from_drag(&paths),
+            }),
+        };
+        self.dispatch_file_drop(origin, Some(target), paths)
     }
 
     pub(super) fn accept_external_file_drop_payload(

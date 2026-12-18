@@ -13,7 +13,9 @@ use tondo_ui::{
     Tone,
 };
 
-use super::files::{chosen, dragged, dropped_into, entry_icon, files_take_keys, name};
+use super::files::{
+    chosen, dragged, dropped_into, entry_icon, files_take_keys, name, pane_focused,
+};
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
@@ -127,6 +129,7 @@ fn column(
         ));
     })
     .focused(focused && files_take_keys(shell))
+    .on_focus(pane_focused(pane))
     .drag(dragged(entries.clone()))
     .background(Tone::Card);
     dropped_into(

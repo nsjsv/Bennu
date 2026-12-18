@@ -495,7 +495,7 @@ fn the_slider_is_ringed_by_the_window_hover_and_its_halo_waits_for_a_press() {
 fn files_dropped_on_a_drop_area_reach_the_app() {
     #[derive(Default)]
     struct Folder {
-        dropped: Vec<String>,
+        dropped: Vec<(String, tondo::DragOrigin)>,
     }
     impl App for Folder {
         fn view(&self, _window: WindowId) -> Element<Self> {
@@ -503,7 +503,10 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
                 crate::text("文件区")
                     .width(crate::fill())
                     .height(crate::fill()),
-                |app: &mut Folder, uris| app.dropped.extend(uris),
+                |app: &mut Folder, uris: Vec<String>, origin| {
+                    app.dropped
+                        .extend(uris.into_iter().map(|uri| (uri, origin)));
+                },
             )
             .into()
         }
@@ -531,9 +534,14 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
         x: 50.0,
         y: 50.0,
         transfer: tondo::Transfer::Files(vec!["file:///a".into()]),
+        origin: tondo::DragOrigin::ThisApp,
     });
     harness.settle();
-    assert_eq!(harness.runtime.app().dropped, vec!["file:///a".to_owned()]);
+    assert_eq!(
+        harness.runtime.app().dropped,
+        vec![("file:///a".to_owned(), tondo::DragOrigin::ThisApp)],
+        "自己拖出来的照样说是自己的"
+    );
 }
 
 /// 密码框：每个字一个点，打的字照样交给应用；全选了也复制不出去、不进主选区；读屏软件也只拿到点。

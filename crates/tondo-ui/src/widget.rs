@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::{
-    accesskit, Axis, Color, ImeInput, KeyInput, Modifiers, Painter, PointerButton, PointerShape,
-    Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
+    accesskit, Axis, Color, DragOrigin, ImeInput, KeyInput, Modifiers, Painter, PointerButton,
+    PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
 };
 
 pub use crate::event_cx::EventCx;
@@ -231,11 +231,12 @@ pub enum Event {
     },
     /// 拖着的东西离开了（之前接过它的控件收到）。
     DragLeft,
-    /// 放下了。
+    /// 放下了；`origin` 说是不是本程序自己拖出来的。
     Drop {
         x: f64,
         y: f64,
         transfer: Transfer,
+        origin: DragOrigin,
     },
     /// 读屏软件要「按一下」。
     Activate(Pressed),

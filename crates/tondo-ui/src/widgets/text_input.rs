@@ -671,7 +671,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 cx.accept_drop(TAKES);
                 Status::Handled
             }
-            Event::Drop { x, y, transfer } => {
+            Event::Drop { x, y, transfer, .. } => {
                 if let Some(byte) = self.hit(cx.bounds(), *x, *y) {
                     self.select_shown(byte, byte);
                 }

@@ -19,8 +19,8 @@ use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, ReadPi
 use smithay_client_toolkit::delegate_data_device;
 use smithay_client_toolkit::reexports::calloop::PostAction;
 use tondo::{
-    ClipboardWrite, Damage, Drag, DragImage, InputEvent, Transfer, TransferKinds, WindowId,
-    WindowRequests,
+    ClipboardWrite, Damage, Drag, DragImage, DragOrigin, InputEvent, Transfer, TransferKinds,
+    WindowId, WindowRequests,
 };
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
@@ -385,6 +385,11 @@ impl DataDeviceHandler for Client {
         let factor = top.scaling.factor();
         let margin = f64::from(top.margin);
         let (x, y) = (offer.x * factor - margin, offer.y * factor - margin);
+        // 一个程序同时只拖得了一样东西：自己拖出去的还没完时放下来的，就是它。
+        let origin = match self.transfers.dragging_out {
+            Some(_) => DragOrigin::ThisApp,
+            None => DragOrigin::OtherApp,
+        };
         match offer.receive(mime.clone()) {
             Ok(pipe) => {
                 self.read_pipe(pipe, window, move |bytes| {
@@ -395,6 +400,7 @@ impl DataDeviceHandler for Client {
                         x,
                         y,
                         transfer: decode(bytes, &mime),
+                        origin,
                     }
                 });
             }

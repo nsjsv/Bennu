@@ -69,6 +69,7 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
     };
     let list = list
         .focused(pane == browser.active_pane_id() && files_take_keys(shell))
+        .on_focus(pane_focused(pane))
         .background(Tone::Card);
     // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
     let place = (
@@ -183,8 +184,8 @@ pub(super) fn dropped_into(
     content: impl Into<Element<MainShell>>,
     target: FileDropTarget,
 ) -> Element<MainShell> {
-    drop_area(content, move |shell: &mut MainShell, uris| {
-        shell.dispatch(Message::FilesDropped(target.clone(), uris));
+    drop_area(content, move |shell: &mut MainShell, uris, origin| {
+        shell.dispatch(Message::FilesDropped(target.clone(), uris, origin));
     })
     .into()
 }
@@ -482,6 +483,15 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         shell.dispatch(opening(&opened[index]));
     })
     .drag(dragged(entries))
+}
+
+/// 点进、Tab 进窗格里的文件列表时，这个窗格成了活动的：按下已经选中的那一项（选中没变）也算。
+pub(super) fn pane_focused(pane: BrowserPaneId) -> impl Fn(&mut MainShell, bool) {
+    move |shell: &mut MainShell, focused| {
+        if focused {
+            shell.dispatch(Message::PaneFocused(pane));
+        }
+    }
 }
 
 /// 文字框（搜索、改名、编辑地址）开着时键盘归它，不然归文件列表。

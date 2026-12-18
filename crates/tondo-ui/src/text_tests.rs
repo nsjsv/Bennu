@@ -427,6 +427,7 @@ fn text_dragged_in_drops_where_the_pointer_is() {
         x,
         y,
         transfer: Transfer::Text("c".into()),
+        origin: tondo::DragOrigin::OtherApp,
     });
     harness.settle();
     assert_eq!(harness.runtime.app().title, "abc", "放在最右边：接在后面");

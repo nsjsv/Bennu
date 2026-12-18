@@ -1,8 +1,12 @@
-//! Tondo 画的窗口交来的放下：地址在这里解析，放进文件夹问移动还是复制；解析不了的不动文件、说出来。
+//! Tondo 画的窗口交来的放下：地址在这里解析。别的程序拖来的放进文件夹问移动还是复制，自己窗口里拖的按修饰键
+//! 直接移动、复制；解析不了的不动文件、说出来。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use tondo::DragOrigin;
 
 use super::*;
+use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::{FileDropTarget, Message};
 
@@ -13,6 +17,7 @@ fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
     drop(browser.update(Message::FilesDropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
         vec!["file:///home/me/a%20b.txt".to_owned()],
+        DragOrigin::OtherApp,
     )));
 
     let prompt = browser.file_drop_prompt.as_ref().expect("问移动还是复制");
@@ -27,9 +32,40 @@ fn a_drop_that_is_not_local_files_moves_nothing() {
     drop(browser.update(Message::FilesDropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
         vec!["https://example.com/a.txt".to_owned()],
+        DragOrigin::OtherApp,
     )));
 
     assert!(browser.file_drop_prompt.is_none());
     assert!(browser.operation_queue.tasks().is_empty());
     assert!(browser.current_error_notification().is_some());
+}
+
+#[tokio::test]
+async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl() {
+    let root = tempfile::tempdir().expect("临时目录");
+    let root = root.path().canonicalize().expect("临时目录的真实路径");
+    let inbox = root.join("inbox");
+    std::fs::write(root.join("a.txt"), "a").expect("写源文件");
+    std::fs::create_dir(&inbox).expect("建目标文件夹");
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let dropped = |file: PathBuf, into: &Path| {
+        let uris = desktop_linux::serialize_file_uri_list(&[file]);
+        Message::FilesDropped(
+            FileDropTarget::Directory(into.to_path_buf()),
+            uris.lines().map(str::to_owned).collect(),
+            DragOrigin::ThisApp,
+        )
+    };
+
+    let moved = browser.update(dropped(root.join("a.txt"), &inbox));
+    assert!(browser.file_drop_prompt.is_none(), "自己拖的不问");
+    drive(&mut browser, moved).await;
+    assert!(!root.join("a.txt").exists() && inbox.join("a.txt").exists());
+
+    drop(browser.update(Message::KeyboardModifiersChanged(
+        iced::keyboard::Modifiers::CTRL,
+    )));
+    let copied = browser.update(dropped(inbox.join("a.txt"), &root));
+    drive(&mut browser, copied).await;
+    assert!(root.join("a.txt").exists() && inbox.join("a.txt").exists());
 }

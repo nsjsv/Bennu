@@ -27,11 +27,11 @@ mod text_edit;
 
 pub use accesskit;
 pub use app::{
-    Activation, Application, Backdrop, CaretBlink, ClipboardWrite, Drag, DragImage, FrameContext,
-    ImeInput, InputEvent, Key, KeyInput, Modifiers, Parent, PointerButton, PointerShape, Popup,
-    PopupSide, Rendering, ScrollDelta, Size, SystemSettings, Transfer, TransferKinds, Tray,
-    TrayEvent, TrayItem, Waker, Window, WindowAction, WindowId, WindowRequests, WindowState,
-    MAIN_WINDOW,
+    Activation, Application, Backdrop, CaretBlink, ClipboardWrite, Drag, DragImage, DragOrigin,
+    FrameContext, ImeInput, InputEvent, Key, KeyInput, Modifiers, Parent, PointerButton,
+    PointerShape, Popup, PopupSide, Rendering, ScrollDelta, Size, SystemSettings, Transfer,
+    TransferKinds, Tray, TrayEvent, TrayItem, Waker, Window, WindowAction, WindowId,
+    WindowRequests, WindowState, MAIN_WINDOW,
 };
 pub use blur::{blur_reach, BlurPlan, Frost};
 pub use canvas::Canvas;

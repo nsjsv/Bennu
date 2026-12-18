@@ -265,6 +265,12 @@ impl App for MainShell {
         key.key != tondo::Key::Tab
     }
 
+    /// 状态机按按着的修饰键办：拖放时按着 Ctrl 复制、Alt 建链接，菜单里按着 Alt、Shift 多几项。
+    fn modifiers(&mut self, _window: WindowId, held: tondo::Modifiers) -> bool {
+        self.dispatch(Message::KeyboardModifiersChanged(keys::modifiers(held)));
+        true
+    }
+
     fn started(&mut self, handle: Handle<Self>) {
         self.handle = Some(handle);
         if let Some(boot) = self.boot.take() {

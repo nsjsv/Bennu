@@ -2,7 +2,7 @@
 //! 按剪贴板那样读数据（[`super::clipboard`]），读完回「完事」。拖出去：占住 `XdndSelection`、抓住指针，指针
 //! 挪动时找它底下认 XDND 的窗口给它发消息，松开时发放下；跟着指针的图不接输入，找窗口时穿过它。
 
-use tondo::{Drag, DragImage, InputEvent, Transfer, TransferKinds, WindowId};
+use tondo::{Drag, DragImage, DragOrigin, InputEvent, Transfer, TransferKinds, WindowId};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -113,7 +113,17 @@ impl Client {
             let at = self.dnd.incoming.as_ref().map(|incoming| incoming.at);
             match (self.dnd.wanted(), at) {
                 (wanted, Some(at)) if wanted != TransferKinds::default() => {
-                    let purpose = Purpose::Drop { window, at, source };
+                    // 一个程序同时只拖得了一样东西：自己拖出去的还没完时放下来的，就是它。
+                    let origin = match self.dnd.outgoing {
+                        Some(_) => DragOrigin::ThisApp,
+                        None => DragOrigin::OtherApp,
+                    };
+                    let purpose = Purpose::Drop {
+                        window,
+                        at,
+                        source,
+                        origin,
+                    };
                     self.start_read(atoms.XdndSelection, atoms.XdndSelection, purpose);
                 }
                 _ => {

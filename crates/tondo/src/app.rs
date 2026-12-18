@@ -116,6 +116,13 @@ pub struct TransferKinds {
     pub image: bool,
 }
 
+/// 放下的东西是谁拖来的：本程序自己拖出去、又放回自己窗口里的（同一个程序里挪），还是别的程序。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragOrigin {
+    ThisApp,
+    OtherApp,
+}
+
 /// 坐标都是窗口内的物理像素。
 #[derive(Clone, Debug, PartialEq)]
 pub enum InputEvent {
@@ -170,6 +177,7 @@ pub enum InputEvent {
         x: f64,
         y: f64,
         transfer: Transfer,
+        origin: DragOrigin,
     },
     /// 指针到了哪个面上：`None` 是窗口，`Some` 是这个编号的弹出面（[`Popup::id`]）。之后的指针
     /// 坐标都按这个面算。

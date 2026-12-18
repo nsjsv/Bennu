@@ -1,9 +1,9 @@
 //! 能把文件拖进来的一块（文件管理器的文件区）：别的程序、别的窗口拖着文件停在上面时接住，放下了把文件的地址
-//! 交给应用。里面的控件自己要的（输入框收文字）先给它们。
+//! 和是不是自己拖出来的交给应用。里面的控件自己要的（输入框收文字）先给它们。
 
 use std::rc::Rc;
 
-use tondo::{Transfer, TransferKinds};
+use tondo::{DragOrigin, Transfer, TransferKinds};
 
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
@@ -15,7 +15,7 @@ const FILES: TransferKinds = TransferKinds {
     image: false,
 };
 
-type DropAction<S> = Rc<dyn Fn(&mut S, Vec<String>)>;
+type DropAction<S> = Rc<dyn Fn(&mut S, Vec<String>, DragOrigin)>;
 
 pub struct DropArea<S: 'static> {
     content: Option<Element<S>>,
@@ -23,10 +23,11 @@ pub struct DropArea<S: 'static> {
     on_drop: DropAction<S>,
 }
 
-/// 文件放在 `content` 上时调 `on_drop`，给的是 `file://` 地址（对方给的原样，应用自己解析）。
+/// 文件放在 `content` 上时调 `on_drop`，给的是 `file://` 地址（对方给的原样，应用自己解析）和谁拖来的：
+/// 自己拖出来的在自己里面挪（文件管理器直接移动），别的程序拖来的（先问移动还是复制）。
 pub fn drop_area<S: 'static>(
     content: impl Into<Element<S>>,
-    on_drop: impl Fn(&mut S, Vec<String>) + 'static,
+    on_drop: impl Fn(&mut S, Vec<String>, DragOrigin) + 'static,
 ) -> DropArea<S> {
     DropArea {
         content: Some(content.into()),
@@ -72,10 +73,11 @@ impl<S: 'static> Widget<S> for DropArea<S> {
             }
             Event::Drop {
                 transfer: Transfer::Files(uris),
+                origin,
                 ..
             } => {
-                let (on_drop, uris) = (Rc::clone(&self.on_drop), uris.clone());
-                cx.update(move |app| on_drop(app, uris));
+                let (on_drop, uris, origin) = (Rc::clone(&self.on_drop), uris.clone(), *origin);
+                cx.update(move |app| on_drop(app, uris, origin));
                 Status::Handled
             }
             _ => Status::Ignored,

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use tondo::{ClipboardWrite, InputEvent, Transfer, TransferKinds, WindowId};
+use tondo::{ClipboardWrite, DragOrigin, InputEvent, Transfer, TransferKinds, WindowId};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xproto::{
@@ -51,6 +51,7 @@ pub(crate) enum Purpose {
         window: WindowId,
         at: (f64, f64),
         source: XWindow,
+        origin: DragOrigin,
     },
 }
 
@@ -325,10 +326,21 @@ impl Client {
                     self.dispatch_input(window, InputEvent::Pasted(transfer));
                 }
             }
-            Purpose::Drop { window, at, source } => {
+            Purpose::Drop {
+                window,
+                at,
+                source,
+                origin,
+            } => {
                 if let Some(transfer) = transfer {
                     let (x, y) = at;
-                    self.dispatch_input(window, InputEvent::Dropped { x, y, transfer });
+                    let dropped = InputEvent::Dropped {
+                        x,
+                        y,
+                        transfer,
+                        origin,
+                    };
+                    self.dispatch_input(window, dropped);
                 }
                 self.drop_finished(window, source);
             }

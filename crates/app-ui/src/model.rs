@@ -424,8 +424,10 @@ pub(crate) enum Message {
     ListColumnsResizeChosen(Vec<(ListColumnKind, f32)>),
     /// 分栏里一栏的列表认完的选中（Tondo 画的分栏）：哪一栏（它列的是哪个文件夹），选了它里面的哪些。
     ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
-    /// 文件放到了这里（Tondo 画的窗口）：别的程序、别的窗口拖进来的 `file://` 地址，原样。
-    FilesDropped(FileDropTarget, Vec<String>),
+    /// 文件放到了这里（Tondo 画的窗口）：拖进来的 `file://` 地址原样，和是不是自己窗口里拖出来的。
+    FilesDropped(FileDropTarget, Vec<String>, tondo::DragOrigin),
+    /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
+    PaneFocused(BrowserPaneId),
     ListHeaderRightClicked(BrowserPaneId),
     ListColumnVisibilityToggled(ListColumnKind),
     FileGroupingModeSelected(FileGroupingMode),

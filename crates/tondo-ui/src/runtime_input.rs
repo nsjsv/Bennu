@@ -180,10 +180,21 @@ impl<A: App> Pane<A> {
                     }
                 }
             }
-            InputEvent::Dropped { x, y, transfer } => {
+            InputEvent::Dropped {
+                x,
+                y,
+                transfer,
+                origin,
+            } => {
                 self.dragging_in = None;
                 let path = self.tree.hit(Surface::Window, x, y);
-                self.bubble(common, &path, &Event::Drop { x, y, transfer }, now);
+                let dropped = Event::Drop {
+                    x,
+                    y,
+                    transfer,
+                    origin,
+                };
+                self.bubble(common, &path, &dropped, now);
             }
             // 没了、收起中的弹出面也照样记着：指针在它上面时什么都点不到，不能当成在窗口上。
             InputEvent::PointerSurface(popup) => {

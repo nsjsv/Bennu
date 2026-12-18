@@ -266,7 +266,13 @@ impl FileBrowser {
             Message::GridSelectionChosen(pane_id, chosen) => {
                 self.choose_grid_selection(pane_id, chosen)
             }
-            Message::FilesDropped(target, uris) => self.accept_files_dropped(target, uris),
+            Message::FilesDropped(target, uris, origin) => {
+                self.accept_files_dropped(target, uris, origin)
+            }
+            Message::PaneFocused(pane_id) => {
+                self.activate_pane(pane_id);
+                Task::none()
+            }
             Message::SidebarWidthDragged(width) => {
                 self.drag_sidebar_width(width);
                 Task::none()

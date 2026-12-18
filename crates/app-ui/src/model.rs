@@ -415,6 +415,10 @@ pub(crate) enum Message {
     ListSelectionChosen(BrowserPaneId, ListSelection),
     /// 点了列头（Tondo 画的列表）：按这一列排，已经按它排着就换方向。
     ListSortColumnChosen(BrowserPaneId, ListColumnKind),
+    /// 拖着列头之间的缝（Tondo 画的列表）：各列要多宽，先不存。
+    ListColumnsResized(Vec<(ListColumnKind, f32)>),
+    /// 拖完松开：各列最后多宽，存下来。
+    ListColumnsResizeChosen(Vec<(ListColumnKind, f32)>),
     /// 分栏里一栏的列表认完的选中（Tondo 画的分栏）：哪一栏（它列的是哪个文件夹），选了它里面的哪些。
     ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
     /// 文件放到了这里（Tondo 画的窗口）：别的程序、别的窗口拖进来的 `file://` 地址，原样。

@@ -269,6 +269,11 @@ impl FileBrowser {
                 Task::none()
             }
             Message::SidebarWidthChosen(width) => self.choose_sidebar_width(width),
+            Message::ListColumnsResized(widths) => {
+                self.resize_list_columns(widths);
+                Task::none()
+            }
+            Message::ListColumnsResizeChosen(widths) => self.choose_list_column_widths(widths),
             Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
                 self.choose_column_selection(pane_id, directory, chosen)
             }

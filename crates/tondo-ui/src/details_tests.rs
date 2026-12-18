@@ -24,6 +24,8 @@ struct Sheet {
     grow: bool,
     sort: (usize, SortOrder),
     selection: Selection,
+    /// 松开时报的各列宽（存设置的那一次）。
+    kept: Vec<Vec<f32>>,
 }
 
 impl App for Sheet {
@@ -57,6 +59,7 @@ impl App for Sheet {
             app.widths = widths.to_vec();
             app.grow = false;
         })
+        .on_resized(|app: &mut Sheet, widths| app.kept.push(widths.to_vec()))
         .selection(self.selection.clone())
         .on_select(|app: &mut Sheet, selection| app.selection = selection)
         .into()
@@ -71,6 +74,7 @@ fn sheet(widths: [f32; 3]) -> Harness<Sheet> {
             grow: true,
             sort: (0, SortOrder::Ascending),
             selection: Selection::default(),
+            kept: Vec::new(),
         },
         WIDTH,
         HEIGHT,
@@ -227,6 +231,11 @@ fn dragging_a_divider_moves_that_edge_with_the_pointer_and_stops_at_the_minimum(
         harness.runtime.app().widths,
         [206.0, 48.0, 120.0],
         "最窄 48"
+    );
+    assert_eq!(
+        harness.runtime.app().kept,
+        vec![vec![206.0, 48.0, 120.0]],
+        "松开时报一次最后的宽"
     );
 }
 

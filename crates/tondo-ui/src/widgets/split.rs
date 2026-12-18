@@ -194,8 +194,8 @@ struct Grip<S: 'static> {
     on_resized: Option<ResizeAction<S>>,
     /// 前一块现在排出来多大、两块加缝总共多长（逻辑像素）。
     placed: (f32, f32),
-    /// 按下时指针沿着分的方向的位置、前一块多大。
-    grab: Option<(f64, f32)>,
+    /// 按下时指针沿着分的方向的位置、前一块多大，最后报的多大。
+    grab: Option<(f64, f32, f32)>,
     hover: Spring,
     painted: u8,
 }
@@ -275,32 +275,38 @@ impl<S: 'static> Widget<S> for Grip<S> {
                 y,
                 button: PointerButton::Primary,
             } => {
-                self.grab = Some((self.along(x, y), self.placed.0));
+                self.grab = Some((self.along(x, y), self.placed.0, self.placed.0));
                 self.hover.set_target(1.0);
                 cx.capture_pointer();
                 Status::Handled
             }
-            Event::PointerMoved { x, y } => match self.grab {
-                Some((from, at)) => {
-                    let moved = ((self.along(x, y) - from) / f64::from(cx.scale())) as f32;
-                    let wanted = self.limits.clamp(at + moved, self.placed.1);
-                    if wanted != self.placed.0 {
-                        cx.update(|app| action(app, wanted));
+            Event::PointerMoved { x, y } => {
+                let along = self.along(x, y);
+                match &mut self.grab {
+                    Some((from, at, reported)) => {
+                        let moved = ((along - *from) / f64::from(cx.scale())) as f32;
+                        let wanted = self.limits.clamp(*at + moved, self.placed.1);
+                        if wanted != *reported {
+                            *reported = wanted;
+                            cx.update(|app| action(app, wanted));
+                        }
+                        Status::Handled
+                    }
+                    None => Status::Ignored,
+                }
+            }
+            Event::PointerReleased { x, y, .. } => match self.grab.take() {
+                Some((_, _, reported)) => {
+                    let inside = cx.bounds().contains(x, y);
+                    self.hover.set_target(f64::from(u8::from(inside)));
+                    // 最后报的那次（排版可能还没跟上）。
+                    if let Some(resized) = self.on_resized.clone() {
+                        cx.update(|app| resized(app, reported));
                     }
                     Status::Handled
                 }
                 None => Status::Ignored,
             },
-            Event::PointerReleased { x, y, .. } if self.grab.is_some() => {
-                self.grab = None;
-                let inside = cx.bounds().contains(x, y);
-                self.hover.set_target(f64::from(u8::from(inside)));
-                if let Some(resized) = self.on_resized.clone() {
-                    let size = self.placed.0;
-                    cx.update(|app| resized(app, size));
-                }
-                Status::Handled
-            }
             _ => Status::Ignored,
         }
     }

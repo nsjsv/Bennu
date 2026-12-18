@@ -274,6 +274,12 @@ impl<S: 'static> List<S> {
         self
     }
 
+    /// 拖完松开时做什么：各列最后多宽。要写设置的在这里写，拖的半路不写。
+    pub fn on_resized(mut self, action: impl Fn(&mut S, &[f32]) + 'static) -> Self {
+        self.details_mut().on_resized = Some(Rc::new(action));
+        self
+    }
+
     fn details_mut(&mut self) -> &mut Table<S> {
         match &mut self.rows {
             Rows::Table(table) => table,

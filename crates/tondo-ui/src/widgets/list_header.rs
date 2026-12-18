@@ -41,6 +41,7 @@ pub(super) struct Table<S: 'static> {
     pub(super) sort: Option<(usize, SortOrder)>,
     pub(super) on_sort: Option<SortAction<S>>,
     pub(super) on_resize: Option<ResizeAction<S>>,
+    pub(super) on_resized: Option<ResizeAction<S>>,
     pub(super) across: Scroller,
 }
 
@@ -52,6 +53,7 @@ impl<S: 'static> Table<S> {
             sort: None,
             on_sort: None,
             on_resize: None,
+            on_resized: None,
             across: Scroller::new(Axis::Horizontal),
         }
     }
@@ -64,6 +66,7 @@ impl<S: 'static> Table<S> {
         self.sort = incoming.sort;
         self.on_sort = incoming.on_sort;
         self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
         change
     }
 
@@ -73,6 +76,7 @@ impl<S: 'static> Table<S> {
             sort: self.sort,
             on_sort: self.on_sort.clone(),
             on_resize: self.on_resize.clone(),
+            on_resized: self.on_resized.clone(),
             background,
             shown: Rc::from([]),
         })
@@ -85,6 +89,7 @@ struct Header<S: 'static> {
     sort: Option<(usize, SortOrder)>,
     on_sort: Option<SortAction<S>>,
     on_resize: Option<ResizeAction<S>>,
+    on_resized: Option<ResizeAction<S>>,
     background: Option<Tone>,
     /// 上次排版各列排出来多宽（逻辑像素）：给各条缝，拖的时候按它报。重新描述时列没变就不重排，
     /// 得留着。
@@ -100,6 +105,7 @@ impl<S: 'static> Widget<S> for Header<S> {
         self.sort = incoming.sort;
         self.on_sort = incoming.on_sort;
         self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
         self.background = incoming.background;
         change
     }
@@ -112,8 +118,10 @@ impl<S: 'static> Widget<S> for Header<S> {
             title(index, column, sorted, self.on_sort.clone())
         });
         let dividers = self.on_resize.iter().flat_map(|action| {
-            (0..self.columns.len())
-                .map(|column| divider(column, self.shown.clone(), action.clone()))
+            (0..self.columns.len()).map(|column| {
+                let resized = self.on_resized.clone();
+                divider(column, self.shown.clone(), action.clone(), resized)
+            })
         });
         Children::New(titles.chain(dividers).collect())
     }
@@ -135,8 +143,13 @@ impl<S: 'static> Widget<S> for Header<S> {
             cx.place(titles[index], x, 0.0);
             x += width;
             if let (Some(node), Some(action)) = (dividers.get(index), &self.on_resize) {
-                let node =
-                    cx.update_child(*node, divider(index, self.shown.clone(), action.clone()));
+                let fresh = divider(
+                    index,
+                    self.shown.clone(),
+                    action.clone(),
+                    self.on_resized.clone(),
+                );
+                let node = cx.update_child(*node, fresh);
                 cx.measure(node, Constraints::tight(divider_width, size.height));
                 // 跨在交界上；最后一列的缩回表头里：伸出去的一半点不到（指针先得落在表头上）。
                 let left = (x - (divider_width / 2.0).round()).min(size.width - divider_width);
@@ -383,17 +396,24 @@ struct Divider<S: 'static> {
     /// 各列现在排出来多宽（逻辑像素），表头排版时给。
     widths: Rc<[f32]>,
     on_resize: ResizeAction<S>,
+    on_resized: Option<ResizeAction<S>>,
     /// 按下时指针的横坐标、各列的宽，上次报的这一列的宽：没变就不报，应用不用白白重新描述一遍。
     grab: Option<(f64, Rc<[f32]>, f32)>,
     hover: Spring,
     painted: u8,
 }
 
-fn divider<S: 'static>(column: usize, widths: Rc<[f32]>, on_resize: ResizeAction<S>) -> Element<S> {
+fn divider<S: 'static>(
+    column: usize,
+    widths: Rc<[f32]>,
+    on_resize: ResizeAction<S>,
+    on_resized: Option<ResizeAction<S>>,
+) -> Element<S> {
     Element::new(Divider {
         column,
         widths,
         on_resize,
+        on_resized,
         grab: None,
         hover: Spring::new(0.0, SpringParams::FADE),
         painted: 0,
@@ -406,6 +426,7 @@ impl<S: 'static> Widget<S> for Divider<S> {
         self.column = incoming.column;
         self.widths = incoming.widths;
         self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
         Change::NONE
     }
 
@@ -468,12 +489,20 @@ impl<S: 'static> Widget<S> for Divider<S> {
                 }
                 None => Status::Ignored,
             },
-            Event::PointerReleased { x, y, .. } if self.grab.is_some() => {
-                self.grab = None;
-                let inside = cx.bounds().contains(x, y);
-                self.hover.set_target(f64::from(u8::from(inside)));
-                Status::Handled
-            }
+            Event::PointerReleased { x, y, .. } => match self.grab.take() {
+                Some((_, widths, reported)) => {
+                    let inside = cx.bounds().contains(x, y);
+                    self.hover.set_target(f64::from(u8::from(inside)));
+                    // 最后报的那次（排版可能还没跟上）。
+                    if let Some(resized) = self.on_resized.clone() {
+                        let mut last = widths.to_vec();
+                        last[self.column] = reported;
+                        cx.update(|app| resized(app, &last));
+                    }
+                    Status::Handled
+                }
+                None => Status::Ignored,
+            },
             _ => Status::Ignored,
         }
     }

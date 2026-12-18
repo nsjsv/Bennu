@@ -128,8 +128,10 @@ fn releasing_the_gap_reports_the_final_size_once() {
         button: PointerButton::Primary,
     });
     drag_to(&mut harness, 226.0);
-    drag_to(&mut harness, 236.0);
+    drag_to(&mut harness, 226.0);
     assert!(harness.runtime.app().kept.is_empty(), "拖着时不报");
+    // 最后一下挪了紧接着松开，排版还没跟上：报的还是指针最后那儿。
+    harness.send(InputEvent::PointerMoved { x: 236.0, y: 100.0 });
     harness.send(InputEvent::PointerReleased {
         x: 236.0,
         y: 100.0,

@@ -8,7 +8,7 @@ use iced::Point;
 use super::FileBrowser;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};
 use crate::model::{
-    BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ListSelection, Message,
+    BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ListColumnKind, ListSelection, Message,
 };
 use crate::task::Task;
 
@@ -60,6 +60,24 @@ impl FileBrowser {
         let entries = self.tab().entries.clone();
         self.replace_selection(&entries, chosen);
         rename
+    }
+
+    /// 拖着列头之间的缝：各列跟着变宽窄，先不存。
+    pub(super) fn resize_list_columns(&mut self, widths: Vec<(ListColumnKind, f32)>) {
+        for (kind, width) in widths {
+            self.user_config
+                .list_view_preferences
+                .set_column_width(kind, width);
+        }
+    }
+
+    /// 拖完松开：存下来。
+    pub(super) fn choose_list_column_widths(
+        &mut self,
+        widths: Vec<(ListColumnKind, f32)>,
+    ) -> Task<Message> {
+        self.resize_list_columns(widths);
+        self.persist_user_preferences_command()
     }
 
     /// 分栏里 `directory` 那一栏的列表认完的选中。只选了一个时照点一下办：是文件夹就在右边开一栏，
@@ -272,5 +290,26 @@ mod tests {
         choose(&mut browser, vec![1..3], Some(2));
         assert_eq!(browser.tab().deepest_open_column_directory, None);
         assert_eq!(browser.tab().selected_paths.len(), 2);
+    }
+
+    /// 拖着列头的缝只是跟着变宽，松开才记进设置。
+    #[test]
+    fn dragging_a_column_edge_keeps_the_widths_only_when_released() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        let dragged = vec![(crate::model::ListColumnKind::Size, 140.0)];
+        drop(browser.update(Message::ListColumnsResized(dragged.clone())));
+        let width = |browser: &FileBrowser| {
+            browser
+                .user_config()
+                .list_view_preferences
+                .visible_columns()
+                .find(|column| column.kind == crate::model::ListColumnKind::Size)
+                .map(|column| column.width)
+        };
+        assert_eq!(width(&browser), Some(140.0));
+        assert!(!browser.user_preferences_save_in_flight, "拖着时不写盘");
+
+        drop(browser.update(Message::ListColumnsResizeChosen(dragged)));
+        assert!(browser.user_preferences_save_in_flight, "松开时写");
     }
 }

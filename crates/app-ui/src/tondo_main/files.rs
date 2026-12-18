@@ -264,8 +264,20 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             }
         },
     )
-    .on_sort(move |shell: &mut MainShell, column| {
-        shell.dispatch(Message::ListSortColumnChosen(pane, kinds[column]));
+    .on_sort({
+        let kinds = Rc::clone(&kinds);
+        move |shell: &mut MainShell, column| {
+            shell.dispatch(Message::ListSortColumnChosen(pane, kinds[column]));
+        }
+    })
+    .on_resize({
+        let kinds = Rc::clone(&kinds);
+        move |shell: &mut MainShell, widths| {
+            shell.dispatch(Message::ListColumnsResized(with_kinds(&kinds, widths)));
+        }
+    })
+    .on_resized(move |shell: &mut MainShell, widths| {
+        shell.dispatch(Message::ListColumnsResizeChosen(with_kinds(&kinds, widths)));
     })
     .on_shown(rows_shown(browser, pane));
     let sort = preferences.sort();
@@ -280,6 +292,11 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         Some(column) => list.sorted(column, order),
         None => list,
     }
+}
+
+/// 列表报的各列宽配上是哪一列。
+fn with_kinds(kinds: &[ListColumnKind], widths: &[f32]) -> Vec<(ListColumnKind, f32)> {
+    kinds.iter().copied().zip(widths.iter().copied()).collect()
 }
 
 fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {

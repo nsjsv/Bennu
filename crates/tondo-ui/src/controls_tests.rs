@@ -435,6 +435,27 @@ fn escape_cancels_while_clicking_elsewhere_only_leaves() {
     assert!(!app.focused && app.canceled && !app.submitted);
 }
 
+/// 改名框拿到焦点时选中名字不带扩展名的那段：打字换掉它，扩展名留着。
+#[test]
+fn a_range_chosen_for_focus_is_selected_when_focus_arrives() {
+    struct Stem(String);
+    impl App for Stem {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            column![crate::text_input(self.0.as_str())
+                .select_on_focus(0..6)
+                .on_change(|app: &mut Stem, text| app.0 = text)]
+            .padding(16)
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Stem("report.txt".into()), WIDTH, 120);
+    harness.settle();
+    harness.click(100.0, 36.0);
+    harness.send(typed("n"));
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, "n.txt");
+}
+
 /// 滑块悬停时整条被窗口的悬停底包着，圆钮自己不亮光晕（2026-12-14 用户：「拖动条没有鼠标悬浮高亮。是有的，
 /// 但是不是我要的」）；按住拖的时候光晕照样亮。
 #[test]

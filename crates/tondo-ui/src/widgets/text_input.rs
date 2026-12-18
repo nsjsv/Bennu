@@ -2,6 +2,7 @@
 //! 双击选词、三击全选或选一行，接着拖按词、按行扩，选好的进主选区）、中键粘贴主选区、撤销重做、按词挪删；
 //! 显示的永远是应用里的值。光标、选中、横着滚、长高怎么动见 `text_input_motion.rs`。
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
@@ -62,6 +63,8 @@ pub struct TextInput<S: 'static> {
     on_change: Option<ChangeAction<S>>,
     on_submit: Option<SubmitAction<S>>,
     on_cancel: Option<SubmitAction<S>>,
+    /// 拿到焦点时选中哪一段（字节）。
+    select_on_focus: Option<Range<usize>>,
     /// 描述里说该不该有焦点；`None` 是不管，由点击、Tab 定。
     wants_focus: Option<bool>,
     on_focus: Option<FocusAction<S>>,
@@ -152,6 +155,7 @@ fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
         on_change: None,
         on_submit: None,
         on_cancel: None,
+        select_on_focus: None,
         wants_focus: None,
         on_focus: None,
         has_focus: false,
@@ -212,6 +216,12 @@ impl<S: 'static> TextInput<S> {
     /// 按 Esc 做什么（放弃改名）：先做它，焦点再走。和点到别处走了焦点分得开。
     pub fn on_cancel(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_cancel = Some(Rc::new(action));
+        self
+    }
+
+    /// 拿到焦点时选中 `range`（字节）：改名时选中不带扩展名的那段，打字直接换掉它。
+    pub fn select_on_focus(mut self, range: Range<usize>) -> Self {
+        self.select_on_focus = Some(range);
         self
     }
 
@@ -341,6 +351,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         self.on_change = incoming.on_change;
         self.on_submit = incoming.on_submit;
         self.on_cancel = incoming.on_cancel;
+        self.select_on_focus = incoming.select_on_focus;
         self.frame = incoming.frame;
         change
     }
@@ -679,6 +690,9 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             }
             Event::Focused(focused) => {
                 self.has_focus = *focused;
+                if let (true, Some(range)) = (*focused, self.select_on_focus.clone()) {
+                    self.edit.select(range);
+                }
                 self.motion.set_focus(*focused, cx.caret_blink());
                 // 选中的底色只在有焦点时画。
                 cx.invalidate(Change::PAINT);

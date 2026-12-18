@@ -12,19 +12,22 @@ mod toolbar;
 mod view;
 
 use std::collections::HashMap;
+use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use futures::StreamExt;
 use tondo::KeyInput;
 use tondo_ui::{App, Element, Handle, Labels, Theme, Window, WindowId, WindowState, MAIN_WINDOW};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::FileBrowser;
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::Message;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::{TextField, TextFocus, UiRequest};
+use crate::ui_request::{TextField, TextFocus, TextSelection, UiRequest};
 use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
@@ -55,6 +58,7 @@ pub(crate) fn run(
         pictures: Pictures::default(),
         window_state: WindowState::default(),
         search_focused: false,
+        rename_focus: None,
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -72,6 +76,9 @@ pub(crate) struct MainShell {
     window_state: WindowState,
     /// 搜索框拿着键盘焦点：这时文件列表不要焦点（快捷键、Ctrl+F 把焦点给搜索框）。
     search_focused: bool,
+    /// 状态机要改名框拿焦点了（开始改名时说），拿到时选中哪一段（字节）。记着是哪个文件的：换了一个改名，
+    /// 等状态机再说一次才给焦点，不拿上一个的选法。
+    rename_focus: Option<(PathBuf, Option<Range<usize>>)>,
 }
 
 impl MainShell {
@@ -138,6 +145,26 @@ impl MainShell {
                 field: TextField::Search,
                 ..
             } => self.search_focused = true,
+            UiRequest::Focus {
+                field: TextField::Rename,
+                selection,
+            } => {
+                let name = &self.browser.rename_input;
+                let range = match selection {
+                    TextSelection::Keep => None,
+                    TextSelection::All => Some(0..name.len()),
+                    TextSelection::Range { start, end } => {
+                        // 状态机按字素数说，输入框按字节选。
+                        let bytes: Vec<usize> = name
+                            .grapheme_indices(true)
+                            .map(|(at, _)| at)
+                            .chain([name.len()])
+                            .collect();
+                        Some(bytes[start]..bytes[end])
+                    }
+                };
+                self.rename_focus = self.browser.renaming.clone().map(|path| (path, range));
+            }
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }

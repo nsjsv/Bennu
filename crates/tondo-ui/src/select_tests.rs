@@ -449,3 +449,53 @@ fn neighbouring_selected_rows_join_into_one_block_and_a_moved_focus_gets_a_ring(
     assert_ne!(at(&harness, ROW * 5.0 + 1.0), plain, "焦点那一行有边");
     assert_eq!(at(&harness, ROW * 5.5), plain, "边里面不填");
 }
+
+/// 看得见的条目换了就告诉应用（应用只为这几行读缩略图）：开头报一次，滚了再报，没动不报。
+#[test]
+fn the_list_tells_the_app_which_rows_it_shows() {
+    #[derive(Default)]
+    struct Shown {
+        reports: Vec<std::ops::Range<usize>>,
+    }
+    impl App for Shown {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            list(10_000, ROW as f32, |_: &Shown, index| {
+                text(format!("文件 {index}")).into()
+            })
+            .on_shown(|app: &mut Shown, rows| app.reports.push(rows))
+            .into()
+        }
+    }
+    // 报给应用在排完以后的那次醒来里（平台按 `next_wakeup` 叫醒画一帧）。
+    let wake = |harness: &mut Harness<Shown>| {
+        harness.settle();
+        harness.frames(1);
+        harness.settle();
+    };
+    let mut harness = Harness::new(Shown::default(), WIDTH, HEIGHT);
+    wake(&mut harness);
+    let first = harness.runtime.app().reports.clone();
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].start, 0);
+    assert!(first[0].end * ROW as usize >= HEIGHT as usize, "{first:?}");
+    harness.frames(3);
+    assert_eq!(harness.runtime.app().reports.len(), 1, "没动不报");
+
+    harness.send(InputEvent::Scroll {
+        x: 100.0,
+        y: 100.0,
+        axis: tondo::Axis::Vertical,
+        delta: tondo::ScrollDelta::Steps(10.0),
+    });
+    wake(&mut harness);
+    let last = harness
+        .runtime
+        .app()
+        .reports
+        .last()
+        .cloned()
+        .expect("滚了要报");
+    // 一格滚三行。
+    assert_eq!(last.start, 30, "{last:?}");
+    assert_eq!(last.len(), first[0].len());
+}

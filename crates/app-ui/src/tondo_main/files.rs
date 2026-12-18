@@ -1,9 +1,11 @@
 //! 文件区：详细列表或图标网格，看的是现在这个标签的条目。选中、排序都交给状态机，下次描述照它画。
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bennu_preview::entry_icons::file_entry_icon;
+use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo_ui::{
     column, context_menu, details, fill, grid, row, space, text, text_input, Align, Column,
@@ -13,7 +15,10 @@ use tondo_ui::{
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
 use crate::list_cell_text::column_text;
-use crate::model::{BrowserViewMode, ListColumnConfig, ListColumnKind, ListSelection, Message};
+use crate::list_view::{ListGeometry, LIST_HEADER_HEIGHT};
+use crate::model::{
+    BrowserPaneId, BrowserViewMode, ListColumnConfig, ListColumnKind, ListSelection, Message,
+};
 
 /// 行高、图标边长在默认密度下多大（逻辑像素），别的密度按比例。
 const ROW_HEIGHT: f32 = 34.0;
@@ -66,6 +71,27 @@ pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
     Element::from(context_menu(list, menu::file_menu)).key(place)
 }
 
+/// 看得见的行交给状态机：缩略图、文件信息、搜索结果往下读都按它。状态机还是照 iced 列表的几何从滚动位置
+/// 算看得见哪几行，这里把行号换成那套几何下的位置交进去（阶段 4 改成直接收行号）。
+fn rows_shown(browser: &FileBrowser, pane: BrowserPaneId) -> impl Fn(&mut MainShell, Range<usize>) {
+    let row_height = ListGeometry::for_level(browser.user_config().list_view_density).row_height;
+    move |shell: &mut MainShell, rows: Range<usize>| {
+        let viewport = iced::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: rows.len() as f32 * row_height,
+        };
+        let offset_y = LIST_HEADER_HEIGHT + rows.start as f32 * row_height;
+        shell.dispatch(Message::ListScrolled(
+            pane,
+            offset_y,
+            viewport,
+            ScrollMotion::Resting,
+        ));
+    }
+}
+
 fn detail_list(browser: &FileBrowser) -> List<MainShell> {
     let preferences = &browser.user_config().list_view_preferences;
     let location = &browser.tab().location;
@@ -109,7 +135,7 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
                 ListColumnKind::Name => row![
                     entry_icon(shell, index, icon_side),
                     space(NAME_GAP, 0),
-                    name(browser, entry, tone),
+                    name(shell, entry, tone),
                 ]
                 .align(Align::Center)
                 .into(),
@@ -125,7 +151,8 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
     )
     .on_sort(move |shell: &mut MainShell, column| {
         shell.dispatch(Message::ListSortColumnChosen(pane, kinds[column]));
-    });
+    })
+    .on_shown(rows_shown(browser, pane));
     let sort = preferences.sort();
     let order = match sort.direction {
         SortDirection::Ascending => SortOrder::Ascending,
@@ -159,7 +186,7 @@ fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
             };
             column![
                 entry_icon(shell, index, icon_side),
-                name(browser, entry, tone),
+                name(shell, entry, tone),
             ]
             .gap(8.0)
             .padding(10)
@@ -177,12 +204,21 @@ fn files_take_keys(shell: &MainShell) -> bool {
 }
 
 /// 条目的名字；正在改名的那个是改名框。
-fn name(browser: &FileBrowser, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
+fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
+    let browser = &shell.browser;
     if browser.renaming.as_deref() != Some(entry.path()) {
         return text(entry.name().to_string_lossy()).tone(tone).into();
     }
-    text_input(browser.rename_input.as_str())
-        .focused(true)
+    let mut input = text_input(browser.rename_input.as_str());
+    let focus = shell
+        .rename_focus
+        .as_ref()
+        .filter(|(path, _)| path == entry.path());
+    if let Some((_, Some(range))) = focus {
+        input = input.select_on_focus(range.clone());
+    }
+    input
+        .focused(focus.is_some())
         .invalid(browser.rename_hint().is_some())
         .on_change(|shell: &mut MainShell, name| shell.dispatch(Message::RenameInputChanged(name)))
         .on_submit(|shell: &mut MainShell| shell.dispatch(Message::RenameSelected))

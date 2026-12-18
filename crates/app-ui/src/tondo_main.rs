@@ -8,9 +8,11 @@ mod keys;
 mod menu;
 mod pictures;
 mod sidebar;
+mod thumbnails;
 mod toolbar;
 mod view;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -59,6 +61,7 @@ pub(crate) fn run(
         window_state: WindowState::default(),
         search_focused: false,
         rename_focus: None,
+        thumbnails: RefCell::default(),
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -79,6 +82,8 @@ pub(crate) struct MainShell {
     /// 状态机要改名框拿焦点了（开始改名时说），拿到时选中哪一段（字节）。记着是哪个文件的：换了一个改名，
     /// 等状态机再说一次才给焦点，不拿上一个的选法。
     rename_focus: Option<(PathBuf, Option<Range<usize>>)>,
+    /// 解好的缩略图：画界面时（只借用）发现缺了才去解，所以在 `RefCell` 里。
+    thumbnails: RefCell<thumbnails::Thumbnails>,
 }
 
 impl MainShell {

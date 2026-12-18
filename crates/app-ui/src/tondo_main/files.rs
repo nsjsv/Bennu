@@ -8,7 +8,7 @@ use bennu_preview::entry_icons::file_entry_icon;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo_ui::{
-    column, context_menu, details, fill, grid, row, space, text, text_input, Align, Column,
+    column, context_menu, details, fill, grid, row, space, text, text_input, Align, Column, Corner,
     Element, List, Selection, SortOrder, TextSize, Tone,
 };
 
@@ -19,6 +19,7 @@ use crate::list_view::{ListGeometry, LIST_HEADER_HEIGHT};
 use crate::model::{
     BrowserPaneId, BrowserViewMode, ListColumnConfig, ListColumnKind, ListSelection, Message,
 };
+use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 
 /// 行高、图标边长在默认密度下多大（逻辑像素），别的密度按比例。
 const ROW_HEIGHT: f32 = 34.0;
@@ -133,7 +134,7 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
             };
             match cells[column] {
                 ListColumnKind::Name => row![
-                    entry_icon(shell, index, icon_side),
+                    entry_icon(shell, index, icon_side, LIST_THUMBNAIL_EDGE),
                     space(NAME_GAP, 0),
                     name(shell, entry, tone),
                 ]
@@ -168,7 +169,9 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
 }
 
 fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
-    let edge = browser.user_config().icons_icon_edge() as f32;
+    let icon_edge = browser.user_config().icons_icon_edge();
+    let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
+    let edge = icon_edge as f32;
     let icon_side = (edge * 0.6).round();
     grid(
         browser.tab().entries.len(),
@@ -185,7 +188,7 @@ fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
                 false => Tone::Text,
             };
             column![
-                entry_icon(shell, index, icon_side),
+                entry_icon(shell, index, icon_side, thumbnail_edge),
                 name(shell, entry, tone),
             ]
             .gap(8.0)
@@ -227,11 +230,21 @@ fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainSh
         .into()
 }
 
-fn entry_icon(shell: &MainShell, index: usize, side: f32) -> Element<MainShell> {
+/// 条目的缩略图（做好了的话），不然是类型图标。`edge` 是向状态机要的缩略图多大。
+fn entry_icon(shell: &MainShell, index: usize, side: f32, edge: u32) -> Element<MainShell> {
     let browser = &shell.browser;
-    let icon = file_entry_icon(
-        browser.user_config().file_icon_style,
-        &browser.tab().entries[index],
-    );
+    let entry = &browser.tab().entries[index];
+    let thumbnail = browser
+        .thumbnail_cache
+        .ready_for_entry(entry, edge)
+        .and_then(|ready| shell.thumbnail(ready));
+    if let Some(thumbnail) = thumbnail {
+        return tondo_ui::image(thumbnail)
+            .corner(Corner::Control)
+            .width(side)
+            .height(side)
+            .into();
+    }
+    let icon = file_entry_icon(browser.user_config().file_icon_style, entry);
     shell.pictures.entry_icon(icon, browser.is_dark(), side)
 }

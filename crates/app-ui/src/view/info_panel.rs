@@ -83,7 +83,7 @@ fn info_row(row: &InfoValueRow) -> Element<'_, Message> {
                 })
         )
         .width(Length::Fixed(LABEL_WIDTH)),
-        selectable_text(&row.value, move |action| {
+        selectable_text(row.selectable(), move |action| {
             Message::InfoPanel(InfoPanelMessage::ValueAction {
                 row_key: key,
                 action,

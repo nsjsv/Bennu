@@ -60,3 +60,43 @@ fn pressing_the_selected_row_of_the_other_list_moves_the_focus_there() {
     assert_eq!(app.selections[0].cursor(), Some(3), "方向键归它");
     assert_eq!(app.selections[1].cursor(), Some(0), "另一个不动");
 }
+
+/// 指针在列表里换到另一项上时报一声，同一项上挪不报，离开列表报没有。
+#[test]
+fn the_list_tells_which_item_the_pointer_moved_onto() {
+    struct Pointed {
+        /// 应用要不要听（停靠栏开着跟悬停）：后来才要的也听得到。
+        listens: bool,
+        reports: Vec<Option<usize>>,
+    }
+    impl App for Pointed {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let list = list(5, ROW as f32, |_: &Pointed, index| {
+                text(format!("第 {index} 项")).into()
+            });
+            match self.listens {
+                true => list
+                    .on_hover(|app: &mut Pointed, item| app.reports.push(item))
+                    .into(),
+                false => list.into(),
+            }
+        }
+    }
+    let mut harness = Harness::new(
+        Pointed {
+            listens: false,
+            reports: Vec::new(),
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    harness.change(|app| app.listens = true);
+    harness.settle();
+    for y in [ROW * 1.5, ROW * 1.6, ROW * 3.5] {
+        harness.send(InputEvent::PointerMoved { x: 50.0, y });
+    }
+    harness.send(InputEvent::PointerLeft);
+    harness.settle();
+    assert_eq!(harness.runtime.app().reports, [Some(1), Some(3), None]);
+}

@@ -28,6 +28,7 @@ use columns::natural_width;
 use drops::{DropInto, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
+use hover::HoverAction;
 use keys::FocusAction;
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
@@ -45,6 +46,8 @@ mod drops;
 pub(crate) mod glow;
 #[path = "list_header.rs"]
 mod header;
+#[path = "list_hover.rs"]
+mod hover;
 #[path = "list_keys.rs"]
 mod keys;
 #[path = "list_lines.rs"]
@@ -132,8 +135,11 @@ pub struct List<S: 'static> {
     clicks: Clicks,
     /// 选中、悬停的底色（会动的果冻块，[`glow`]）。
     glows: Glows,
-    /// 指针在哪（物理像素，相对列表左上角）：内容在不动的指针底下滚过去时，悬停那块跟着换条目。
+    /// 指针在哪（物理像素，相对列表左上角）：内容在不动的指针底下滚过去时，悬停那块跟着换条目。上次报给
+    /// [`List::on_hover`] 的是哪一项。
     pointer: Option<(f64, f64)>,
+    pointed: Option<usize>,
+    on_hover: Option<HoverAction<S>>,
     /// 描述里说该不该有键盘焦点；现在有没有；焦点来了、走了告诉谁（[`List::on_focus`]）。
     wants_focus: Option<bool>,
     has_focus: bool,
@@ -221,6 +227,8 @@ fn collection<S: 'static>(
         clicks: Clicks::default(),
         glows: Glows::new(),
         pointer: None,
+        pointed: None,
+        on_hover: None,
         wants_focus: None,
         on_focus: None,
         has_focus: false,
@@ -451,6 +459,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_select = incoming.on_select;
         self.on_activate = incoming.on_activate;
         self.on_shown = incoming.on_shown;
+        self.on_hover = incoming.on_hover;
         self.payload = incoming.payload;
         self.on_move = incoming.on_move;
         self.drop_into = incoming.drop_into;
@@ -739,23 +748,9 @@ impl<S: 'static> Widget<S> for List<S> {
                 cx.update(|app| shown(app, items));
             }
         }
-        // 悬停那块跟着指针：先记下指针，不拦着别的处理。
-        match *event {
-            Event::PointerMoved { x, y } => {
-                let bounds = cx.bounds();
-                self.pointer = Some((x - f64::from(bounds.x), y - f64::from(bounds.y)));
-                let under = (y >= f64::from(bounds.y + self.pinned))
-                    .then(|| self.item_under(self.to_content(cx, (x, y))))
-                    .flatten();
-                self.hover_over(under);
-                cx.invalidate(Change::ANIMATE);
-            }
-            Event::Hovered(false) => {
-                self.pointer = None;
-                self.hover_over(None);
-            }
-            Event::Focused(focused) => self.focus_changed(focused, cx),
-            _ => {}
+        self.track_pointer(event, cx);
+        if let Event::Focused(focused) = *event {
+            self.focus_changed(focused, cx);
         }
         let step = ROWS_PER_STEP * f64::from(self.row_height);
         if self.scroller.event(event, cx, step) == Status::Handled {

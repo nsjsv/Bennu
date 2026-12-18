@@ -3,9 +3,12 @@
 //! 从 transfer.rs 拆出的服务接线职责：状态机只消费这里的产物，
 //! 不直接接触协议装配细节。
 
-use iced::futures::SinkExt;
-use local_send::{AcceptPolicy, DeviceListWatch, ReceiverConfig, ServiceConfig, ServiceEvent};
-use tokio::sync::broadcast;
+use std::sync::Arc;
+
+use local_send::{
+    AcceptPolicy, DeviceListWatch, ReceiverConfig, ServiceConfig, ServiceEvents, ServiceEventsError,
+};
+use parking_lot::Mutex;
 use tracing::warn;
 
 use super::transfer::{service_favorites, ReceiverRole, TransferMessage};
@@ -15,10 +18,23 @@ use crate::model::Message;
 /// 设备身份文件（证书 + 私钥，权限 600），放在应用数据目录下。
 const LOCAL_SEND_IDENTITY_FILE_NAME: &str = "localsend-identity.pem";
 
+/// 服务这一代的事件只有一个接收端：每次重算订阅都带着它，真开流的那一次取走。
+pub(super) struct LocalSendEvents(Arc<Mutex<Option<ServiceEvents>>>);
+
+impl LocalSendEvents {
+    pub(super) fn new(events: ServiceEvents) -> Self {
+        Self(Arc::new(Mutex::new(Some(events))))
+    }
+
+    pub(super) fn share(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
 /// 常驻服务事件订阅键：仅以 generation 参与去重，种子接收端不参与比较。
 pub(crate) struct LocalSendEventKey {
     generation: u64,
-    seed: broadcast::Receiver<ServiceEvent>,
+    seed: LocalSendEvents,
 }
 
 impl PartialEq for LocalSendEventKey {
@@ -35,9 +51,9 @@ impl std::hash::Hash for LocalSendEventKey {
     }
 }
 
-pub(crate) fn local_send_event_subscription(
+pub(super) fn local_send_event_subscription(
     generation: u64,
-    seed: broadcast::Receiver<ServiceEvent>,
+    seed: LocalSendEvents,
 ) -> crate::subscription::Subscription<Message> {
     crate::subscription::Subscription::run_with(
         LocalSendEventKey { generation, seed },
@@ -48,21 +64,19 @@ pub(crate) fn local_send_event_subscription(
 fn local_send_event_stream(
     key: &LocalSendEventKey,
 ) -> impl iced::futures::Stream<Item = Message> + 'static {
-    let mut events = key.seed.resubscribe();
-    iced::stream::channel(128, async move |mut output| loop {
-        match events.recv().await {
-            Ok(event) => {
-                let _ = output
-                    .send(Message::Transfer(TransferMessage::ServiceEvent(event)))
-                    .await;
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                let _ = output
-                    .send(Message::Transfer(TransferMessage::DevicesRefreshRequested))
-                    .await;
-            }
-            Err(broadcast::error::RecvError::Closed) => return,
-        }
+    let events = key
+        .seed
+        .0
+        .lock()
+        .take()
+        .expect("每代常驻服务只建一次订阅流");
+    iced::futures::stream::unfold(events, |mut events| async move {
+        let message = match events.recv().await {
+            Ok(event) => TransferMessage::ServiceEvent(event),
+            Err(ServiceEventsError::DevicesLagged(_)) => TransferMessage::DevicesRefreshRequested,
+            Err(ServiceEventsError::Closed) => return None,
+        };
+        Some((Message::Transfer(message), events))
     })
 }
 

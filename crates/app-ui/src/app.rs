@@ -1063,7 +1063,7 @@ impl FileBrowser {
         if let Some(runtime) = &self.transfer_runtime {
             subscriptions.push(transfer_service::local_send_event_subscription(
                 runtime.generation,
-                runtime.events.resubscribe(),
+                runtime.events.share(),
             ));
             if self.waits_for_receiver_lock() {
                 subscriptions.push(transfer::receiver_lock_subscription());

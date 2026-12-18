@@ -13,9 +13,10 @@ use crate::device::{DeviceInfo, FileMetadata, PrepareUploadRequest, PrepareUploa
 use crate::discovery::DeviceTable;
 use crate::identity::DeviceIdentity;
 use crate::receive::{port_already_released, spawn_server, PortReleased, ReceiveState};
-use crate::{AcceptPolicy, Favorite, ReceiverConfig, ServiceEvent};
+use crate::{AcceptPolicy, Favorite, ReceiverConfig, ServiceEvent, ServiceEvents};
 
 mod cancel;
+mod events;
 mod find_device;
 mod link;
 mod mtls;
@@ -23,6 +24,8 @@ mod pin;
 mod qr;
 mod send;
 mod text;
+
+use events::wait_for;
 
 pub(crate) const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -81,7 +84,9 @@ pub(crate) struct ReceiveServer {
     pub(crate) base: String,
     pub(crate) port: u16,
     pub(crate) state: Arc<ReceiveState>,
-    pub(crate) events: broadcast::Receiver<ServiceEvent>,
+    pub(crate) events: ServiceEvents,
+    discovery: broadcast::Sender<ServiceEvent>,
+    deliveries: tokio::sync::mpsc::Sender<ServiceEvent>,
     /// 置位即优雅关停；drop 同样会关停，测试期间必须持有。
     pub(crate) shutdown: watch::Sender<bool>,
     pub(crate) released: PortReleased,
@@ -159,7 +164,7 @@ pub(crate) fn start_receiver_with(
     let identity_dir = tempfile::tempdir().unwrap();
     let identity =
         DeviceIdentity::load_or_create(&identity_dir.path().join("identity.pem")).unwrap();
-    let (events_tx, events) = broadcast::channel(128);
+    let (discovery, events_tx, events) = ServiceEvents::channel();
     let (favorites, favorites_rx) = watch::channel(Vec::new());
     let state = Arc::new(ReceiveState::new(
         crate::own_device_info(alias.to_owned(), None, port, &identity),
@@ -168,7 +173,8 @@ pub(crate) fn start_receiver_with(
         Arc::new(Mutex::new(DeviceTable::new(
             identity.fingerprint().to_owned(),
         ))),
-        events_tx,
+        discovery.clone(),
+        events_tx.clone(),
         confirm_timeout,
     ));
     let (shutdown, shutdown_rx) = watch::channel(false);
@@ -184,6 +190,8 @@ pub(crate) fn start_receiver_with(
         port,
         state,
         events,
+        discovery,
+        deliveries: events_tx,
         shutdown,
         released,
         fingerprint: identity.fingerprint().to_owned(),
@@ -278,7 +286,10 @@ async fn next_event<T: Clone>(events: &mut broadcast::Receiver<T>) -> T {
 }
 
 /// 等到匹配的事件；中间事件（如 prepare 的 RequestAccepted）直接跳过。
-async fn wait_for<E: Clone>(events: &mut broadcast::Receiver<E>, want: fn(&E) -> bool) -> E {
+async fn wait_for_broadcast<E: Clone>(
+    events: &mut broadcast::Receiver<E>,
+    want: fn(&E) -> bool,
+) -> E {
     loop {
         let event = next_event(events).await;
         if want(&event) {
@@ -341,10 +352,7 @@ async fn a_request_from_a_non_favorite_waits_for_confirmation() {
         files_map(vec![("0", meta("0", "a.txt", 5))]),
     ));
 
-    let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::IncomingRequest { .. })
-    })
-    .await;
+    let event = server.delivery_after_discovery_lag().await;
     let ServiceEvent::IncomingRequest {
         device,
         session_id,
@@ -359,9 +367,13 @@ async fn a_request_from_a_non_favorite_waits_for_confirmation() {
     assert_eq!(device.address, Some("127.0.0.1".parse().unwrap()));
     assert_eq!(files.len(), 1);
 
-    assert!(server.state.resolve_pending(&session_id, true).await);
+    assert!(server.state.resolve_pending(&session_id, true));
     let response = task.await.unwrap();
     assert_eq!(response.status(), 201);
+    assert!(matches!(
+        server.delivery_after_discovery_lag().await,
+        ServiceEvent::RequestAccepted { session_id: accepted, .. } if accepted == session_id
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -397,7 +409,7 @@ async fn untrusted_prepare_upload_rejects_and_stale_resolve_fails() {
     let ServiceEvent::IncomingRequest { session_id, .. } = event else {
         unreachable!()
     };
-    assert!(server.state.resolve_pending(&session_id, false).await);
+    assert!(server.state.resolve_pending(&session_id, false));
     assert_eq!(task.await.unwrap().status(), 403);
     let event = wait_for(&mut server.events, |e| {
         matches!(e, ServiceEvent::RequestRejected { .. })
@@ -411,7 +423,7 @@ async fn untrusted_prepare_upload_rejects_and_stale_resolve_fails() {
     };
     assert_eq!(rejected, session_id);
     // 决策已消费：重复回写必须返回 false，UI 据此感知决策落空。
-    assert!(!server.state.resolve_pending(&session_id, true).await);
+    assert!(!server.state.resolve_pending(&session_id, true));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -419,10 +431,14 @@ async fn untrusted_prepare_upload_times_out_with_403() {
     let mut server = spawn_receive(false, Duration::from_millis(200)).await;
     let response = prepare(&server, files_map(vec![("0", meta("0", "a.txt", 5))])).await;
     assert_eq!(response.status(), 403);
-    wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::RequestRejected { .. })
-    })
-    .await;
+    let ServiceEvent::IncomingRequest { session_id, .. } = server.events.try_recv().unwrap() else {
+        panic!("应先发出确认请求");
+    };
+    assert!(matches!(
+        server.events.try_recv().unwrap(),
+        ServiceEvent::RequestRejected { session_id: rejected } if rejected == session_id
+    ));
+    assert!(!server.state.resolve_pending(&session_id, true));
 }
 
 /// 走完整 prepare → upload 流程，返回 (server, session, tokens)。

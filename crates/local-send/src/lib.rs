@@ -39,14 +39,13 @@ pub use device::{Announce, DeviceInfo, FileMetadata, PrepareUploadRequest, Prepa
 pub use error::LocalSendError;
 pub use link::{LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveHandle, LinkReceiveServer};
 pub use qr::{QrDownloadHandle, QrItem, QrSource};
-pub use receive::{ReceiveReport, ReceivedFile, ReceivedOutcome};
+pub use receive::{ReceiveReport, ReceivedFile, ReceivedOutcome, TextLease};
 pub use send::prepare::{prepare_files, FileFailure, PrepareProgress, PreparedFiles};
 pub use send::{FileOutcome, FileReport, SendProgress, SendReport};
 
 use identity::DeviceIdentity;
 use send::DirectSender;
 
-/// 常驻服务事件流（broadcast 容量有界；积压时 UI 收到 `Lagged` 应整体刷新）。
 const EVENT_CAPACITY: usize = 128;
 
 /// LocalSend 协议默认端口：发现（UDP 组播）与接收（TCP）共用。
@@ -206,10 +205,68 @@ pub enum ServiceEvent {
         session_id: String,
         report: ReceiveReport,
     },
-    /// 收到一段文字消息（已回 204，不建会话、不走接收确认）；发送方按证书认。
-    MessageReceived { device: DeviceInfo, text: String },
+    /// 收到一段文字消息（入队后回 204，不建会话、不走接收确认）；发送方按证书认。
+    MessageReceived {
+        device: DeviceInfo,
+        text: String,
+        lease: TextLease,
+    },
     /// 接收端没开起来或已停止：每个服务只报一次，不重试；发现与直推不受影响。
     ReceiverFailed(ReceiverFailure),
+}
+
+/// 常驻服务交给界面的事件。设备变化走广播，积压了丢掉也能整体刷新回来（[`ServiceEventsError::DevicesLagged`]）；
+/// 文字、确认请求、接收的结果只来一次，走有界队列，入了队才算收下。
+pub struct ServiceEvents {
+    devices: broadcast::Receiver<ServiceEvent>,
+    received: mpsc::Receiver<ServiceEvent>,
+    devices_open: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceEventsError {
+    DevicesLagged(u64),
+    Closed,
+}
+
+impl ServiceEvents {
+    fn channel() -> (
+        broadcast::Sender<ServiceEvent>,
+        mpsc::Sender<ServiceEvent>,
+        Self,
+    ) {
+        let (discovery, devices) = broadcast::channel(EVENT_CAPACITY);
+        let (receiver, received) = mpsc::channel(EVENT_CAPACITY);
+        (
+            discovery,
+            receiver,
+            Self {
+                devices,
+                received,
+                devices_open: true,
+            },
+        )
+    }
+
+    pub async fn recv(&mut self) -> Result<ServiceEvent, ServiceEventsError> {
+        use broadcast::error::RecvError;
+
+        loop {
+            if self.devices_open {
+                tokio::select! {
+                    Some(event) = self.received.recv() => return Ok(event),
+                    event = self.devices.recv() => match event {
+                        Ok(event) => return Ok(event),
+                        Err(RecvError::Lagged(count)) => return Err(ServiceEventsError::DevicesLagged(count)),
+                        Err(RecvError::Closed) => self.devices_open = false,
+                    },
+                    else => return Err(ServiceEventsError::Closed),
+                }
+            } else {
+                return self.received.recv().await.ok_or(ServiceEventsError::Closed);
+            }
+        }
+    }
 }
 
 /// 常驻服务句柄：直推、确认回写、手动刷新与重启。drop 即关停（关停通道随之关闭，
@@ -232,8 +289,6 @@ enum ServiceCommand {
     RefreshDevices(oneshot::Sender<()>),
     /// 本机取消一次接收。
     CancelReceive { session_id: String },
-    /// 界面上收到的文字都关掉了。
-    ReceivedTextsClosed,
 }
 
 impl ServiceHandle {
@@ -318,11 +373,6 @@ impl ServiceHandle {
         });
     }
 
-    /// 界面上收到的文字都关掉了：别的设备发来的文字又能收了（弹着的时候只收收藏设备的）。
-    pub fn received_texts_closed(&self) {
-        let _ = self.commands.send(ServiceCommand::ReceivedTextsClosed);
-    }
-
     /// 手动刷新设备列表：清空现有条目，立即扫整个子网。future 结束即这一轮找完（服务停了
     /// 也结束）；只在有人看设备列表（`device_list_watch`）时找。
     pub fn refresh_devices(&self) -> impl Future<Output = ()> + Send + 'static {
@@ -350,7 +400,7 @@ impl ServiceHandle {
     pub fn restart(
         self,
         config: ServiceConfig,
-    ) -> Result<(ServiceHandle, broadcast::Receiver<ServiceEvent>), LocalSendError> {
+    ) -> Result<(ServiceHandle, ServiceEvents), LocalSendError> {
         let _ = self.shutdown_tx.send(true);
         LocalSendService::start_after(config, self.receiver_released)
     }
@@ -366,16 +416,14 @@ impl LocalSendService {
     /// 任何端口、没有启动任何任务。接收端口绑定失败不返回 Err：发一次
     /// `ReceiverFailed` 事件后不重试（避免与已运行的 LocalSend 实例冲突风暴），
     /// 发现与直推照常。必须在 tokio 运行时上下文中调用。
-    pub fn start(
-        config: ServiceConfig,
-    ) -> Result<(ServiceHandle, broadcast::Receiver<ServiceEvent>), LocalSendError> {
+    pub fn start(config: ServiceConfig) -> Result<(ServiceHandle, ServiceEvents), LocalSendError> {
         Self::start_after(config, receive::port_already_released())
     }
 
     fn start_after(
         config: ServiceConfig,
         previous_released: receive::PortReleased,
-    ) -> Result<(ServiceHandle, broadcast::Receiver<ServiceEvent>), LocalSendError> {
+    ) -> Result<(ServiceHandle, ServiceEvents), LocalSendError> {
         let identity = DeviceIdentity::load_or_create(&config.identity_path)?;
         let own_device = own_device_info(config.alias, config.device_type, config.port, &identity);
         // 先于任何任务：身份证书当不了 TLS 证书时不碰网络就失败。
@@ -387,7 +435,7 @@ impl LocalSendService {
         // 发现用的客户端不钉指纹：还不知道对方是谁，身份从回应的握手证书读。
         let client = outbound.client(None)?;
 
-        let (events, events_rx) = broadcast::channel(EVENT_CAPACITY);
+        let (events, receive_events, events_rx) = ServiceEvents::channel();
         let devices = Arc::new(Mutex::new(discovery::DeviceTable::new(
             own_device.fingerprint.clone(),
         )));
@@ -403,6 +451,7 @@ impl LocalSendService {
                     favorites_rx.clone(),
                     Arc::clone(&devices),
                     events.clone(),
+                    receive_events,
                     receive::CONFIRM_TIMEOUT,
                 ));
                 let released = receive::spawn_server(
@@ -456,17 +505,12 @@ impl LocalSendService {
                         Some(ServiceCommand::ResolveSession { session_id, accept }) => {
                             // 没有接收端就没有挂起的会话，确认回写无处可去。
                             if let Some(state) = &receive_state {
-                                state.resolve_pending(&session_id, accept).await;
+                                state.resolve_pending(&session_id, accept);
                             }
                         }
                         Some(ServiceCommand::CancelReceive { session_id }) => {
                             if let Some(state) = &receive_state {
                                 state.sessions.end_session(&session_id).await;
-                            }
-                        }
-                        Some(ServiceCommand::ReceivedTextsClosed) => {
-                            if let Some(state) = &receive_state {
-                                state.received_texts_closed();
                             }
                         }
                         Some(ServiceCommand::RefreshDevices(done)) => {

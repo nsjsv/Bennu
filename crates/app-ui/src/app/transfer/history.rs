@@ -344,6 +344,7 @@ impl FileBrowser {
                 self.show_message(IncomingMessage {
                     title,
                     text,
+                    lease: None,
                     copied: false,
                 })
             }

@@ -12,11 +12,11 @@ use axum::body::Body;
 use axum::http::StatusCode;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
-use super::destination;
 use super::report::{ReceiveReport, ReceivedFile, ReceivedOutcome};
+use super::{deliver_terminal, destination};
 use crate::device::{FileMetadata, PrepareUploadResponse};
 use crate::{LinkEvent, ServiceEvent};
 
@@ -55,41 +55,42 @@ struct Session {
     folders: HashMap<String, PathBuf>,
     /// 会话被结束（对方取消或本机取消）时触发：正在写的上传立刻停下。
     ended: CancellationToken,
-    finished_emitted: bool,
 }
 
 /// 会话的进度与结果发到哪：两个入口各有自己的事件通道。
 pub(crate) enum SessionEvents {
-    Service(broadcast::Sender<ServiceEvent>),
+    Service(mpsc::Sender<ServiceEvent>),
     Link(broadcast::Sender<LinkEvent>),
 }
 
 impl SessionEvents {
     fn progress(&self, session_id: &str, file_id: &str, received: u64) {
-        let (session_id, file_id) = (session_id.to_owned(), file_id.to_owned());
         match self {
             Self::Service(events) => {
-                let _ = events.send(ServiceEvent::ReceiveProgress {
-                    session_id,
-                    file_id,
-                    received,
-                });
+                if let Ok(permit) = events.try_reserve() {
+                    permit.send(ServiceEvent::ReceiveProgress {
+                        session_id: session_id.to_owned(),
+                        file_id: file_id.to_owned(),
+                        received,
+                    });
+                }
             }
             Self::Link(events) => {
                 let _ = events.send(LinkEvent::Progress {
-                    session_id,
-                    file_id,
+                    session_id: session_id.to_owned(),
+                    file_id: file_id.to_owned(),
                     received,
                 });
             }
         }
     }
 
-    fn finished(&self, session_id: &str, report: ReceiveReport) {
+    async fn finished(&self, session_id: &str, report: ReceiveReport) {
         let session_id = session_id.to_owned();
         match self {
             Self::Service(events) => {
-                let _ = events.send(ServiceEvent::ReceiveFinished { session_id, report });
+                deliver_terminal(events, ServiceEvent::ReceiveFinished { session_id, report })
+                    .await;
             }
             Self::Link(events) => {
                 let _ = events.send(LinkEvent::Finished { session_id, report });
@@ -161,7 +162,6 @@ impl ReceiveSessions {
                 files: slots,
                 folders: HashMap::new(),
                 ended: CancellationToken::new(),
-                finished_emitted: false,
             },
         );
         PrepareUploadResponse {
@@ -282,10 +282,6 @@ impl ReceiveSessions {
             return false;
         };
         session.ended.cancel();
-        // 已经在收尾（`finish_if_complete` 正在报结果）：不重复报。
-        if session.finished_emitted {
-            return true;
-        }
         let mut files = Vec::with_capacity(session.files.len());
         for slot in session.files.values() {
             let file = ReceivedFile::from_slot(slot);
@@ -296,7 +292,9 @@ impl ReceiveSessions {
             }
             files.push(file);
         }
-        self.events.finished(session_id, ReceiveReport { files });
+        self.events
+            .finished(session_id, ReceiveReport { files })
+            .await;
         true
     }
 
@@ -449,9 +447,9 @@ impl ReceiveSessions {
             };
             slot.outcome = SlotOutcome::Done;
             slot.received = received;
+            self.events
+                .progress(&query.session_id, &query.file_id, received);
         }
-        self.events
-            .progress(&query.session_id, &query.file_id, received);
         self.finish_if_complete(&query.session_id).await;
         Ok(())
     }
@@ -493,30 +491,28 @@ impl ReceiveSessions {
 
     /// 会话所有文件槽到达终态后：报结果并移除会话（只报一次）。
     async fn finish_if_complete(&self, session_id: &str) {
-        let report = {
+        let session = {
             let mut sessions = self.sessions.lock().await;
-            let Some(session) = sessions.get_mut(session_id) else {
+            let Some(session) = sessions.get(session_id) else {
                 return;
             };
-            if session.finished_emitted
-                || !session
-                    .files
-                    .values()
-                    .all(|slot| slot.outcome != SlotOutcome::Pending)
+            if session
+                .files
+                .values()
+                .any(|slot| slot.outcome == SlotOutcome::Pending)
             {
                 return;
             }
-            session.finished_emitted = true;
-            ReceiveReport {
-                files: session
-                    .files
-                    .values()
-                    .map(ReceivedFile::from_slot)
-                    .collect(),
-            }
+            sessions.remove(session_id).expect("持锁期间会话仍在表中")
         };
-        self.sessions.lock().await.remove(session_id);
-        self.events.finished(session_id, report);
+        let report = ReceiveReport {
+            files: session
+                .files
+                .values()
+                .map(ReceivedFile::from_slot)
+                .collect(),
+        };
+        self.events.finished(session_id, report).await;
     }
 }
 

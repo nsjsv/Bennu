@@ -1,10 +1,10 @@
 //! 文字弹窗：收到的文字，以及从传输记录里再打开的（收到的或发出的）。排队，主窗口
 //! 一次弹一条（官方的接收页也是一次一条）。
 //!
-//! 服务收到就回了 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
+//! 服务入队后回 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
 
 use crate::task::Task;
-use local_send::DeviceInfo;
+use local_send::{DeviceInfo, TextLease};
 
 use super::super::FileBrowser;
 use super::history::{Direction, HistoryItem, HistoryResult, NewRecord};
@@ -19,6 +19,7 @@ const NOTIFICATION_PREVIEW_CHARS: usize = 100;
 pub(crate) struct IncomingMessage {
     pub(crate) title: MessageTitle,
     pub(crate) text: String,
+    pub(super) lease: Option<TextLease>,
     /// 复制过：按钮变"已复制"。
     pub(crate) copied: bool,
 }
@@ -46,6 +47,7 @@ impl FileBrowser {
         &mut self,
         device: DeviceInfo,
         text: String,
+        lease: TextLease,
     ) -> Task<Message> {
         let alias = self.transfer_device_name(&device);
         let history = self.record_history(vec![NewRecord {
@@ -67,6 +69,7 @@ impl FileBrowser {
         let modal = self.show_message(IncomingMessage {
             title: MessageTitle::Received(alias),
             text,
+            lease: Some(lease),
             copied: false,
         });
         Task::batch([modal, notification, history])
@@ -99,15 +102,8 @@ impl FileBrowser {
         )
     }
 
-    /// 关掉这条（关闭按钮、Esc、点外面），下一条接着显示。都关完了告诉服务：弹着的时候
-    /// 它只收收藏设备发来的文字。
     pub(in crate::app) fn close_incoming_message(&mut self) {
         self.incoming_messages.pop_front();
-        if self.incoming_messages.is_empty() {
-            if let Some(runtime) = &self.transfer_runtime {
-                runtime.handle.received_texts_closed();
-            }
-        }
     }
 }
 

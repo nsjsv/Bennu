@@ -11,12 +11,8 @@ async fn one_file_session(
     download_dir: PathBuf,
     file_name: &str,
     size: u64,
-) -> (
-    ReceiveSessions,
-    UploadQuery,
-    broadcast::Receiver<ServiceEvent>,
-) {
-    let (events, events_rx) = broadcast::channel(16);
+) -> (ReceiveSessions, UploadQuery, mpsc::Receiver<ServiceEvent>) {
+    let (events, events_rx) = mpsc::channel(16);
     let sessions = ReceiveSessions::new(download_dir, SessionEvents::Service(events));
     let files = HashMap::from([(
         FILE.to_owned(),
@@ -36,6 +32,31 @@ async fn one_file_session(
         token: response.files[FILE].clone(),
     };
     (sessions, query, events_rx)
+}
+
+#[tokio::test]
+async fn a_full_queue_keeps_the_end_of_the_session_even_if_the_request_goes_away() {
+    let directory = tempfile::tempdir().unwrap();
+    let (sessions, _, mut events) =
+        one_file_session(directory.path().to_path_buf(), "note.txt", 50).await;
+    let capacity = events.max_capacity() as u64;
+    for received in 1..=capacity + 1 {
+        sessions.events.progress(SESSION, FILE, received);
+    }
+    {
+        let mut ending = std::pin::pin!(sessions.end_session(SESSION));
+        assert!(futures_util::poll!(&mut ending).is_pending());
+    }
+    for expected in 1..=capacity {
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            ServiceEvent::ReceiveProgress { received, .. } if received == expected
+        ));
+    }
+    assert!(matches!(
+        tokio::time::timeout(crate::integration::TEST_TIMEOUT, events.recv()).await.unwrap(),
+        Some(ServiceEvent::ReceiveFinished { session_id, .. }) if session_id == SESSION
+    ));
 }
 
 /// /dev/full 能打开，写入时报 ENOSPC：等同于写到一半磁盘满了。

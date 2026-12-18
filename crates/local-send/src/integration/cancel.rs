@@ -59,7 +59,7 @@ async fn send_progress_reports_each_file_start_and_the_whole_batch() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canceling_while_the_device_decides_withdraws_the_request() {
-    let server = start_receiver_with(
+    let mut server = start_receiver_with(
         "TestPC",
         free_port().await,
         crate::receive::port_already_released(),
@@ -67,7 +67,6 @@ async fn canceling_while_the_device_decides_withdraws_the_request() {
         AcceptPolicy::AskEveryone,
         None,
     );
-    let mut events = server.events.resubscribe();
     wait_until_serving(&server.sender.client, server.port, "TestPC").await;
     let source = tempfile::tempdir().unwrap();
     let files = prepared(two_files(&source)).await;
@@ -82,10 +81,8 @@ async fn canceling_while_the_device_decides_withdraws_the_request() {
                 .await
         })
     };
-    let ServiceEvent::IncomingRequest { session_id, .. } = wait_for(&mut events, |event| {
-        matches!(event, ServiceEvent::IncomingRequest { .. })
-    })
-    .await
+    let ServiceEvent::IncomingRequest { session_id, .. } =
+        server.delivery_after_discovery_lag().await
     else {
         unreachable!()
     };
@@ -99,18 +96,17 @@ async fn canceling_while_the_device_decides_withdraws_the_request() {
     // 接收端不用等 30 秒：确认弹窗马上收起。
     let ServiceEvent::RequestRejected {
         session_id: withdrawn,
-    } = tokio::time::timeout(Duration::from_secs(5), async {
-        wait_for(&mut events, |event| {
-            matches!(event, ServiceEvent::RequestRejected { .. })
-        })
-        .await
-    })
+    } = tokio::time::timeout(
+        Duration::from_secs(5),
+        server.delivery_after_discovery_lag(),
+    )
     .await
     .expect("the withdrawn request should be dropped at once")
     else {
         unreachable!()
     };
     assert_eq!(withdrawn, session_id);
+    assert!(!server.state.resolve_pending(&session_id, true));
 }
 
 /// 假接收端：upload 读到请求体后一直不回（卡在传输中）；记 cancel 次数。

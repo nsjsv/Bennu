@@ -19,7 +19,7 @@ use local_send::{
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use super::transfer_service::service_config;
+use super::transfer_service::{service_config, LocalSendEvents};
 use super::FileBrowser;
 use crate::config::TransferAcceptMode;
 use crate::model::Message;
@@ -105,7 +105,7 @@ pub(crate) enum TransferMessage {
     IncomingMessageClosed,
     // ---- 常驻服务事件流（R6） ----
     ServiceEvent(ServiceEvent),
-    /// 事件流积压丢弃（broadcast Lagged）：整体刷新设备表。
+    /// 设备广播积压丢弃：整体刷新设备表。
     DevicesRefreshRequested,
     /// 设备列表手动刷新按钮：清空快照，服务立刻找一轮整的。
     RefreshDevicesRequested,
@@ -164,8 +164,7 @@ pub(crate) enum TransferMessage {
 /// 常驻 LocalSend 服务运行时状态。
 pub(crate) struct LocalSendRuntime {
     pub(crate) handle: local_send::ServiceHandle,
-    /// 事件订阅重挂时的 resubscribe 种子（订阅侧派生独立接收端）。
-    pub(crate) events: broadcast::Receiver<ServiceEvent>,
+    pub(super) events: LocalSendEvents,
     /// 订阅身份代：服务重启后强制重挂事件流，旧流随旧服务关闭而终结。
     pub(crate) generation: u64,
     /// 发现的设备快照（fingerprint 去重，UI 列表直接渲染）。
@@ -232,7 +231,7 @@ impl FileBrowser {
             Ok((handle, events)) => {
                 self.transfer_runtime = Some(LocalSendRuntime {
                     handle,
-                    events,
+                    events: LocalSendEvents::new(events),
                     generation,
                     devices: Vec::new(),
                     receiver_failure: None,
@@ -611,8 +610,12 @@ impl FileBrowser {
             ServiceEvent::ReceiveFinished { session_id, report } => {
                 return self.finish_receive(&session_id, &report);
             }
-            ServiceEvent::MessageReceived { device, text } => {
-                return self.accept_incoming_message(device, text);
+            ServiceEvent::MessageReceived {
+                device,
+                text,
+                lease,
+            } => {
+                return self.accept_incoming_message(device, text, lease);
             }
             ServiceEvent::ReceiverFailed(failure) => {
                 // 弹一次；设置页从运行时读原因常驻显示。

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{client, wait_for};
+use super::{client, wait_for_broadcast as wait_for};
 use crate::{QrDownloadServer, QrEvent, QrItem, QrSource};
 
 fn token_of(url: &str) -> String {

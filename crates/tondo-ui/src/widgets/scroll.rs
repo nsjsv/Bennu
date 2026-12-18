@@ -12,7 +12,7 @@ use crate::widget::{
 };
 
 /// 滚轮一格滚多远（逻辑像素）。
-const WHEEL_STEP: f64 = 60.0;
+pub(super) const WHEEL_STEP: f64 = 60.0;
 
 pub struct Scroll<S: 'static> {
     /// 新描述带来的内容、顶栏，交给树以后就空了。

@@ -1,22 +1,24 @@
 //! 停靠栏里的信息面板：选中一项是名字和一列「标签 值」，多选是个数和大小，没选是当前文件夹；字都是状态机算好的
-//! 那一份（`InfoPanelState::rows`）。名字、值能拖着选、复制。右键在栏的菜单后面多一段「显示哪些信息」。
+//! 那一份（`InfoPanelState::rows`）。值能拖着选、复制。右键在栏的菜单后面多一段「显示哪些信息」。
 
 use tondo::FontWeight;
 use tondo_ui::{
-    container, context_menu, fill, paragraph, rich_paragraph, row, scroll, separator, span, text,
-    Element, MenuItem, TextSize, Tone,
+    container, context_menu, fill, paragraph, row, scroll, separator, text, Element, MenuItem,
+    TextSize, Tone,
 };
 
 use super::dock::dock_menu;
 use super::MainShell;
 use crate::app::info_panel::InfoPanelMessage;
 use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
+use crate::formatting::format_middle_ellipsized_text;
 use crate::info_panel::InfoField;
 use crate::model::Message;
 use crate::view::info_field_label;
 
-/// 标签那一列多宽；值在右边，长了折行。
+/// 标签那一列多宽；值在右边，长了折行。名字太长时从中间省略到这么多字。
 const LABEL_WIDTH: f32 = 84.0;
+const TITLE_MAX_CHARS: usize = 64;
 const ROW_GAP: f32 = 8.0;
 
 pub(super) fn info(shell: &MainShell) -> Element<MainShell> {
@@ -26,7 +28,8 @@ pub(super) fn info(shell: &MainShell) -> Element<MainShell> {
             .tone(Tone::Muted)
             .into(),
         Some(name) => {
-            let mut lines = vec![rich_paragraph([span(name).weight(FontWeight::Semibold)]).into()];
+            let title = format_middle_ellipsized_text(name, TITLE_MAX_CHARS);
+            let mut lines = vec![text(title).weight(FontWeight::Semibold).into()];
             // 按行的编号认：前面多出、少掉一行时，没变的值里选着的字还选着。
             lines.extend(rows.values().iter().map(|value| {
                 Element::from(

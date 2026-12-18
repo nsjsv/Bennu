@@ -317,8 +317,11 @@ impl<S: 'static> Widget<S> for IconView {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let side = cx.px(self.size).round() as i32;
+        // 给的地方比边长小（行比图标矮）时缩小放进去：画在范围外面的那截会被裁掉。
         let bounds = cx.bounds;
+        let side = (cx.px(self.size).round() as i32)
+            .min(bounds.width)
+            .min(bounds.height);
         let frame = Rect::new(
             bounds.x + (bounds.width - side) / 2,
             bounds.y + (bounds.height - side) / 2,

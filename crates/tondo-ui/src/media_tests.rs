@@ -147,3 +147,36 @@ fn an_svg_is_drawn_at_the_size_it_is_shown() {
     harness.settle();
     assert_eq!(harness.pixel(30, 30), [0, 255, 0, 255]);
 }
+
+/// 给的地方比图标小（行比图标矮）：图标缩小放进去，不画出自己的范围被裁掉一截。
+struct Squeezed {
+    icon: Svg,
+}
+
+impl App for Squeezed {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let squeezed = crate::icon(crate::Icon::Svg(self.icon.clone())).size(20.0);
+        column![crate::row(vec![squeezed.into()]).height(14)]
+            .padding(10)
+            .into()
+    }
+}
+
+#[test]
+#[allow(clippy::disallowed_methods, reason = "测试自己写的 SVG")]
+fn an_icon_given_less_room_shrinks_instead_of_being_cut() {
+    let icon = Svg::parse(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>"##)
+        .expect("合法的 SVG");
+    let mut harness = Harness::new(Squeezed { icon }, 100, 100);
+    harness.settle();
+    let background = harness.pixel(5, 5);
+    // 行在 (10, 10)，14 高；图标的范围 20 宽、14 高，画成 14 见方放在中间（13 到 27）。
+    assert_eq!(
+        harness.pixel(11, 17),
+        background,
+        "左边没有画出 20 见方的那一截"
+    );
+    for (x, y) in [(20, 11), (20, 22), (14, 17), (26, 17)] {
+        assert_ne!(harness.pixel(x, y), background, "({x}, {y}) 在缩小的图标里");
+    }
+}

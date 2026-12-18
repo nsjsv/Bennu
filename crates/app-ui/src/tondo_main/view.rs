@@ -3,10 +3,11 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, row, share, space, split, toast, Align, Axis, Corner,
-    Edges, Element, Tone,
+    column, container, drag_window, fill, layers, row, share, space, split, toast, Align, Axis,
+    Corner, Edges, Element, Tone,
 };
 
+use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
 use super::{bottom_bar, dialogs, dock, files, sidebar, tabs, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
@@ -108,18 +109,53 @@ fn rail(shell: &MainShell) -> Element<MainShell> {
                 .width(fill())
                 .height(HEADER_HEIGHT),
         ),
-        container(sidebar::sidebar(shell))
-            .padding(Edges {
-                left: RAIL_INSET,
-                right: RAIL_INSET,
-                ..Edges::ZERO
-            })
-            .width(fill())
-            .height(fill()),
+        with_task_indicator(
+            shell,
+            container(sidebar::sidebar(shell))
+                .padding(Edges {
+                    left: RAIL_INSET,
+                    right: RAIL_INSET,
+                    ..Edges::ZERO
+                })
+                .width(fill())
+                .height(fill())
+                .into(),
+            Align::End,
+        ),
     ]
     .width(fill())
     .height(fill())
     .into()
+}
+
+/// 有任务时在 `area` 的下面一角压一个任务圆钮：侧栏的右下角（`Align::End`），侧栏藏起来时文件区的左下角
+/// （`Align::Start`）。圆钮只占它自己那一块，别处照样点得到底下的。没有任务时也包着这一层：圆钮出来、收起时
+/// `area` 还在树上原来的地方，列表的滚动位置、焦点不重建。
+fn with_task_indicator(
+    shell: &MainShell,
+    area: Element<MainShell>,
+    side: Align,
+) -> Element<MainShell> {
+    let margin = match side {
+        Align::End => Edges {
+            right: INDICATOR_MARGIN,
+            bottom: INDICATOR_MARGIN,
+            ..Edges::ZERO
+        },
+        Align::Start | Align::Center => Edges {
+            left: INDICATOR_MARGIN,
+            bottom: INDICATOR_MARGIN,
+            ..Edges::ZERO
+        },
+    };
+    let indicator = task_indicator(shell).map(|indicator| container(indicator).padding(margin));
+    let parts = std::iter::once(area).chain(indicator.map(Element::from));
+    layers(parts.collect())
+        .align(side)
+        .align_y(Align::End)
+        .width(fill())
+        .height(fill())
+        .into()
 }
 
 /// 内容区：工具栏、文件、状态行。
@@ -128,9 +164,13 @@ fn sheet(
     start: Vec<Element<MainShell>>,
     end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
+    let files = match shell.browser.sidebar_visible() {
+        true => panes(shell),
+        false => with_task_indicator(shell, panes(shell), Align::Start),
+    };
     let mut parts = vec![
         toolbar::toolbar(shell, start, end),
-        dock::with_dock(shell, panes(shell)),
+        dock::with_dock(shell, files),
     ];
     parts.extend(bottom_bar::bottom_bar(shell));
     tondo_ui::column(parts).width(fill()).height(fill()).into()

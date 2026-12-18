@@ -63,8 +63,8 @@ fn heading(label: String) -> Element<MainShell> {
         .into()
 }
 
-/// 任务一张卡片一个，最新的在上面；一个都没有时说一声。
-fn task_list(shell: &MainShell) -> Element<MainShell> {
+/// 任务一张卡片一个，最新的在上面；一个都没有时说一声。弹出的任务列表也用它。
+pub(super) fn task_list(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let rows = panel_rows(&browser.operation_queue, &browser.transfer_tasks);
     if rows.is_empty() {

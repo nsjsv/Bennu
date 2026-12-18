@@ -24,6 +24,7 @@ mod secrets;
 mod sidebar;
 mod tabs;
 mod tag_editor;
+mod task_indicator;
 mod thumbnails;
 mod toolbar;
 mod transfer_dialogs;

@@ -208,6 +208,10 @@ impl FileBrowser {
                 }
                 Task::none()
             }
+            Message::FileOperationListDismissed => {
+                self.operation_queue.close_panel();
+                Task::none()
+            }
             Message::FileOperationPauseToggled(task_id) => {
                 self.operation_queue.toggle_pause(task_id);
                 Task::none()

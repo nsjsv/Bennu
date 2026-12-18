@@ -283,10 +283,14 @@ fn searching(browser: &crate::app::FileBrowser) -> &SearchWorkspaceState {
     browser.active_search().expect("筛选条只在看搜索结果时画")
 }
 
+/// 菜单里选了一档：开着的要打字的小面板收起（菜单挂在它的按钮上，按菜单不算按在面板外面）。
 fn pick(label: String, checked: bool, message: Message) -> MenuItem<MainShell> {
     menu_item(label)
         .checked(checked)
-        .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+        .on_press(move |shell: &mut MainShell| {
+            close_panel(shell);
+            shell.dispatch(message.clone());
+        })
 }
 
 /// 在哪儿找。「上次位置」后面写是哪个文件夹。

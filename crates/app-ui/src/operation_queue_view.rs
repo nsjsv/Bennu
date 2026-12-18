@@ -354,7 +354,7 @@ fn task_control_button(label: String, message: Message) -> Element<'static, Mess
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum QueueIndicatorRing {
+pub(crate) enum QueueIndicatorRing {
     Hidden,
     Determinate {
         fraction: f32,
@@ -367,13 +367,13 @@ enum QueueIndicatorRing {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum QueueIndicatorTone {
+pub(crate) enum QueueIndicatorTone {
     Active,
     Paused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum QueueIndicatorBadge {
+pub(crate) enum QueueIndicatorBadge {
     Hidden,
     Count(usize),
     Error,
@@ -381,7 +381,7 @@ enum QueueIndicatorBadge {
     Paused,
 }
 
-fn queue_indicator_ring(
+pub(crate) fn queue_indicator_ring(
     queue: &FileOperationQueue,
     transfers: &TransferTasks,
     animation_frame: u8,
@@ -415,7 +415,7 @@ fn queue_indicator_ring(
     }
 }
 
-fn queue_indicator_badge(
+pub(crate) fn queue_indicator_badge(
     queue: &FileOperationQueue,
     transfers: &TransferTasks,
 ) -> QueueIndicatorBadge {

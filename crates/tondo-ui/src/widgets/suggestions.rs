@@ -83,16 +83,12 @@ impl<S: 'static> Suggestions<S> {
 impl<S: 'static> Widget<S> for Suggestions<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Suggestions<S> = newer(newer_widget);
-        // 建议挂在排版时：换了就重排。
-        let change = Change::layout_if(
-            &(&self.rows, self.chosen),
-            &(&incoming.rows, incoming.chosen),
-        );
         self.field = incoming.field;
         self.rows = incoming.rows;
         self.chosen = incoming.chosen;
         self.on_pick = incoming.on_pick;
-        change
+        // 输入框、那一列都是子控件，各自看换了什么；自己不画。
+        Change::NONE
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
@@ -113,7 +109,6 @@ impl<S: 'static> Widget<S> for Suggestions<S> {
         let field = cx.children()[0];
         let size = cx.measure(field, constraints);
         cx.place(field, 0.0, 0.0);
-        cx.set_float(self.list());
         size
     }
 }
@@ -245,9 +240,10 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
             cx.animate();
         }
         let height = cx.px(2.0 * PADDING + self.rows.len() as f32 * ROW_HEIGHT);
+        // 和输入框一样宽（框架给的下限）。
         let own = constraints.fit(
             Frame::default(),
-            Extent::new(constraints.max.width, height.round()),
+            Extent::new(constraints.min.width, height.round()),
             cx.scale(),
         );
         self.width = own.width.round() as i32;

@@ -40,6 +40,7 @@ mod widgets {
     pub mod pages;
     pub mod picture;
     pub mod pointer;
+    pub mod popover;
     mod press;
     pub mod reorder;
     pub mod reorder_bar;
@@ -115,6 +116,7 @@ pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};
 /// 滚动区右边留给滚动条的那一条多宽（逻辑像素）：里面的东西要和外面的左右对称时扣掉它。
 pub const SCROLL_GUTTER: f32 = widgets::scroller::GUTTER;
+pub use widgets::popover::{popover, Popover};
 pub use widgets::segmented::{segmented, Segmented};
 pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};

@@ -219,7 +219,8 @@ pub enum Event {
     PressedElsewhere,
     /// [`EventCx::wake_after`] 或 [`Animation::wake`] 定的时间到了。
     Wake,
-    /// 自己开着的菜单该收起来了：在菜单外面按了指针，或者按了 Esc。
+    /// 自己开着的菜单该收起来了：在菜单外面按了指针，或者按了 Esc。窗口里挂着的下拉（[`Layer::Dropdown`]）外面
+    /// 按了指针也是。
     Dismiss,
     /// 自己要的剪贴板里的东西到了（[`EventCx::paste`]）。
     Pasted(Transfer),
@@ -265,8 +266,8 @@ pub enum Layer {
     Tip,
     /// 窗口底部居中的通知。
     Notice,
-    /// 贴着父控件下面、和它一样宽的一块，在窗口里盖住下面的东西（输入框的补全，[`crate::suggestions`]）：
-    /// 接指针，键盘留在输入框里。
+    /// 贴着父控件下面、至少和它一样宽的一块，在窗口里盖住下面的东西（输入框的补全 [`crate::suggestions`]、
+    /// 按钮下面弹出的小面板 [`crate::popover`]）：接指针，在它外面按了父控件收到 [`Event::Dismiss`]。
     Dropdown,
     /// 盖住整个窗口的对话框。`modal`（开着）时点、按键都只到它里面，Tab 只在里面转，背后的快捷键
     /// 不响；关的时候还在缩回去，指针已经穿过它落到背后。

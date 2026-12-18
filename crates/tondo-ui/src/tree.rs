@@ -401,7 +401,7 @@ impl<S: 'static> Tree<S> {
             widget.layout(&mut cx, constraints)
         };
         self.put_widget(id, widget);
-        // 浮层不占地方，父控件不排它们；它们在窗口里多大都行，菜单至少和挂着它的控件一样宽，补全和它一样宽。
+        // 浮层不占地方，父控件不排它们；它们在窗口里多大都行，菜单、窗口里的下拉至少和挂着它的控件一样宽。
         for index in 0..self.node(id).children.len() {
             let child = self.node(id).children[index];
             let Some(layer) = self.layer(child) else {
@@ -422,20 +422,16 @@ impl<S: 'static> Tree<S> {
                 area: None,
                 side: tondo::PopupSide::Below,
             };
-            let min_width = if layer == Layer::Menu(below_whole) {
-                (size.width * scale / owner_scale).min(window.width)
-            } else {
-                0.0
+            let min_width = match layer {
+                Layer::Menu(anchor) if anchor == below_whole => {
+                    (size.width * scale / owner_scale).min(window.width)
+                }
+                Layer::Dropdown => size.width.min(window.width),
+                Layer::Menu(_) | Layer::Tip | Layer::Notice | Layer::Dialog { .. } => 0.0,
             };
-            let float = match layer {
-                Layer::Dropdown => Constraints {
-                    min: Extent::new(size.width, 0.0),
-                    max: Extent::new(size.width, window.height),
-                },
-                _ => Constraints {
-                    min: Extent::new(min_width, 0.0),
-                    max: window,
-                },
+            let float = Constraints {
+                min: Extent::new(min_width, 0.0),
+                max: window,
             };
             shared.scale = scale;
             self.layout_node(child, float, shared, app);

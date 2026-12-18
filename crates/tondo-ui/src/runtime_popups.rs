@@ -21,6 +21,24 @@ impl<A: App> Pane<A> {
         true
     }
 
+    /// 在窗口里挂着的下拉（[`crate::widget::Layer::Dropdown`]）外面按了指针（`path` 是按到的那一串）：交给挂着它
+    /// 的控件收起。
+    pub(super) fn dismiss_dropdowns_outside(
+        &mut self,
+        common: &mut Common<A>,
+        path: &[NodeId],
+        now: Instant,
+    ) {
+        let dropdowns = self
+            .tree
+            .collect(|widget| widget.layer() == Some(crate::widget::Layer::Dropdown));
+        for dropdown in dropdowns {
+            if let (false, Some(owner)) = (path.contains(&dropdown), self.tree.parent(dropdown)) {
+                self.send(common, owner, &Event::Dismiss, now);
+            }
+        }
+    }
+
     /// 收起所有菜单：交给开着最外层菜单的控件，子菜单跟着没了。返回有没有开着的菜单。
     pub(super) fn close_menus(&mut self, common: &mut Common<A>, now: Instant) -> bool {
         let roots = self.tree.root_menus();

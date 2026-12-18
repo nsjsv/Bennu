@@ -4,17 +4,22 @@
 use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
 use tondo_ui::{
-    button, checkbox, column, dialog, fill, row, space, text, Align, Element, TextSize, Tone,
+    button, checkbox, column, dialog, fill, item, row, space, text, Align, Element, TextSize, Tone,
 };
 
+use super::transfer_dialogs::{incoming_message, incoming_transfer};
 use super::MainShell;
+use crate::app::asks::{self, Answer, AnswerLook, Ask, AskBody};
+use crate::app::transfer::TransferMessage;
+use crate::app::Modal;
 use crate::model::{
-    DestructiveActionConfirmation, Message, TransferConflictChoice, TransferConflictMetadata,
-    TransferConflictState,
+    AdvancedNewFolderMessage, BatchRenameMessage, Message, TransferConflictChoice,
+    TransferConflictMetadata, TransferConflictState,
 };
+use crate::network_connections::NetworkConnectionMessage;
 use crate::view::{
     conflict_modified_label, conflict_section_title, conflict_size_label, conflict_title,
-    destructive_action_wording, ConflictFileSectionKind,
+    network_connection_editor_title, ConflictFileSectionKind,
 };
 
 const WIDTH: f32 = 440.0;
@@ -22,24 +27,7 @@ const CONFLICT_WIDTH: f32 = 560.0;
 const CONFLICT_ICON: f32 = 48.0;
 
 pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
-    let browser = &shell.browser;
-    let asking = if let Some(confirmation) = &browser.destructive_action_confirmation {
-        Some((
-            destructive(confirmation),
-            WIDTH,
-            Message::DestructiveActionCanceled,
-        ))
-    } else if let Some(conflict) = &browser.transfer_conflict {
-        transfer_conflict(shell, conflict).map(|content| {
-            (
-                content,
-                CONFLICT_WIDTH,
-                Message::TransferConflictCancelRequested,
-            )
-        })
-    } else {
-        None
-    };
+    let asking = shell.browser.modal().and_then(|modal| asking(shell, modal));
     let Some((content, width, dismiss)) = asking else {
         return dialog(None).into();
     };
@@ -50,30 +38,139 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 删了回不来的确认。回车不算确认：默认的是取消，确认要点那个红按钮。
-fn destructive(confirmation: &DestructiveActionConfirmation) -> Element<MainShell> {
-    let (title, body, confirm) = destructive_action_wording(confirmation);
-    column![
-        text(title).size(TextSize::Title),
-        text(body).tone(Tone::Muted),
+/// 框里是什么、多宽、Esc 发什么。冲突都答完了的那一下没有要问的。
+fn asking<'a>(
+    shell: &'a MainShell,
+    modal: Modal<'a>,
+) -> Option<(Element<MainShell>, f32, Message)> {
+    Some(match modal {
+        Modal::Destructive(confirmation) => ask(asks::destructive(confirmation)),
+        Modal::ManyOpenings(openings) => ask(asks::many_openings(openings)),
+        Modal::AdminOpen(prompt) => ask(asks::admin_open(prompt)),
+        Modal::FileDrop(prompt) => ask(asks::file_drop(prompt)),
+        Modal::SpaceShortage(prompt) => ask(asks::space_shortage(prompt)),
+        Modal::TransferConflict(state) => (
+            transfer_conflict(shell, state)?,
+            CONFLICT_WIDTH,
+            Message::TransferConflictCancelRequested,
+        ),
+        Modal::IncomingTransfer(incoming) => (
+            incoming_transfer(shell, incoming),
+            WIDTH,
+            Message::Transfer(TransferMessage::IncomingConfirmed { accept: false }),
+        ),
+        Modal::IncomingMessage(message, queued) => (
+            incoming_message(message, queued),
+            WIDTH,
+            Message::Transfer(TransferMessage::IncomingMessageClosed),
+        ),
+        // 这几个的框还没搬过来：先能看见在问什么、能不做；接着一个个搬。
+        Modal::ArchiveExtraction(_) => {
+            not_moved_yet(tr!("Extract Archive"), Message::DismissFloating)
+        }
+        Modal::ArchiveMemberPassword(_) | Modal::EncryptedUnlock(_) => {
+            not_moved_yet(tr!("Password"), Message::DismissFloating)
+        }
+        Modal::NetworkAddress(open) => {
+            not_moved_yet(tr!("Connect to %1", open.label()), Message::DismissFloating)
+        }
+        Modal::TagEditor(_) => not_moved_yet(tr!("Tags"), Message::DismissFloating),
+        Modal::BatchRename(_) => not_moved_yet(
+            tr!("Batch Rename"),
+            Message::BatchRename(BatchRenameMessage::Cancel),
+        ),
+        Modal::AdvancedNewFolder(_) => not_moved_yet(
+            tr!("Advanced New Folder"),
+            Message::AdvancedNewFolder(AdvancedNewFolderMessage::Cancel),
+        ),
+        Modal::NetworkConnectionEditor(editor) => not_moved_yet(
+            network_connection_editor_title(editor.mode),
+            Message::NetworkConnection(NetworkConnectionMessage::EditorCanceled),
+        ),
+    })
+}
+
+/// 只问一句、几个按钮的框。删掉回不来的那种回车不按红按钮。
+fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
+    let mut heading = vec![Element::from(text(ask.title).size(TextSize::Title))];
+    if let Some(subtitle) = ask.subtitle {
+        heading.push(
+            text(subtitle)
+                .size(TextSize::Caption)
+                .tone(Tone::Muted)
+                .into(),
+        );
+    }
+    let body: Element<MainShell> = match ask.body {
+        AskBody::Text(body) => text(body).tone(Tone::Muted).into(),
+        AskBody::Hints(lines) => tondo_ui::column(
+            lines
+                .into_iter()
+                .map(|line| text(line).tone(Tone::Muted).into())
+                .collect(),
+        )
+        .gap(6.0)
+        .into(),
+        AskBody::Choices(choices) => tondo_ui::column(
+            choices
+                .into_iter()
+                .map(|(label, description, message)| {
+                    item(
+                        column![
+                            text(label),
+                            text(description).size(TextSize::Caption).tone(Tone::Muted),
+                        ]
+                        .gap(2.0)
+                        .padding(8),
+                    )
+                    .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+                    .into()
+                })
+                .collect(),
+        )
+        .gap(4.0)
+        .into(),
+    };
+    let buttons = ask
+        .answers
+        .into_iter()
+        .map(|answer| {
+            let pressed = button(answer.label);
+            let pressed = match answer.look {
+                AnswerLook::Plain => pressed.plain(),
+                AnswerLook::Suggested => pressed.primary(),
+                AnswerLook::Destructive => pressed.danger(),
+            };
+            let message = answer.message;
+            pressed
+                .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+                .into()
+        })
+        .collect();
+    let content = column![
+        tondo_ui::column(heading).gap(4.0),
+        body,
         space(0, 4),
-        actions(vec![
-            button(tr!("Cancel"))
-                .plain()
-                .on_press(|shell: &mut MainShell| {
-                    shell.dispatch(Message::DestructiveActionCanceled);
-                })
-                .into(),
-            button(confirm)
-                .danger()
-                .on_press(|shell: &mut MainShell| {
-                    shell.dispatch(Message::DestructiveActionConfirmed);
-                })
-                .into(),
-        ]),
+        actions(buttons),
     ]
     .gap(10.0)
-    .into()
+    .into();
+    (content, WIDTH, ask.dismiss)
+}
+
+/// 还没搬到 Tondo 的框：写着在问什么，只能不做。
+fn not_moved_yet(title: String, dismiss: Message) -> (Element<MainShell>, f32, Message) {
+    ask(Ask {
+        title,
+        subtitle: None,
+        body: AskBody::Hints(Vec::new()),
+        answers: vec![Answer {
+            label: tr!("Cancel"),
+            look: AnswerLook::Plain,
+            message: dismiss.clone(),
+        }],
+        dismiss,
+    })
 }
 
 /// 复制、移动时同名的：留哪个，还有几个，后面的照这样办不办。
@@ -184,7 +281,7 @@ fn side(
 }
 
 /// 对话框底下一排按钮，靠右。
-fn actions(buttons: Vec<Element<MainShell>>) -> Element<MainShell> {
+pub(super) fn actions(buttons: Vec<Element<MainShell>>) -> Element<MainShell> {
     let mut all = vec![Element::from(space(fill(), 0))];
     all.extend(buttons);
     row(all).gap(8.0).into()

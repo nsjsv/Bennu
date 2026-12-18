@@ -8,7 +8,8 @@ use iced::widget::{column, container, Column, Row, Space};
 use iced::{Alignment, Background, Border, Element, Length, Shadow, Theme, Vector};
 
 use crate::appearance::muted_text_color;
-use crate::formatting::format_middle_ellipsized_text;
+
+pub(super) use crate::app::asks::{into_subtitle, path_name};
 use crate::model::Message;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::styles::elevation_shadow_color;
@@ -20,7 +21,6 @@ const DIALOG_RADIUS: f32 = 14.0;
 const SECTION_SPACING: f32 = 16.0;
 const FIELD_SPACING: f32 = 14.0;
 pub(super) const DIALOG_WIDTH: f32 = 460.0;
-const SUBTITLE_NAME_MAX_CHARS: usize = 32;
 
 pub(super) struct Dialog<'a> {
     title: String,
@@ -144,22 +144,6 @@ pub(super) fn error<'a>(text: String) -> Element<'a, Message> {
             color: Some(ui_colors(theme).error),
         })
         .into()
-}
-
-/// 标题下面那行“X，放到 Y”：完整路径太长，名字就够认出来。
-pub(super) fn into_subtitle(subject: &str, directory: &std::path::Path) -> String {
-    tr!(
-        "%1, into %2",
-        format_middle_ellipsized_text(subject, SUBTITLE_NAME_MAX_CHARS),
-        format_middle_ellipsized_text(&path_name(directory), SUBTITLE_NAME_MAX_CHARS)
-    )
-}
-
-/// 路径最后一段；根目录这类没有名字的用整个路径。
-pub(super) fn path_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 fn muted_caption<'a>(text: String) -> Element<'a, Message> {

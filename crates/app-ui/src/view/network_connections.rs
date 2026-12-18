@@ -110,7 +110,7 @@ fn editor_auto_connect_button(is_on: bool) -> Button<'static, Message> {
         .style(card_row_button_style())
 }
 
-fn editor_title(mode: NetworkConnectionEditorMode) -> String {
+pub(crate) fn editor_title(mode: NetworkConnectionEditorMode) -> String {
     match mode {
         NetworkConnectionEditorMode::Add => tr!("Add Network Connection"),
         NetworkConnectionEditorMode::Edit => tr!("Edit Network Connection"),

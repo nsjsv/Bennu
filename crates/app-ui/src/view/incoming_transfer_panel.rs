@@ -88,7 +88,7 @@ pub(super) fn incoming_transfer_confirmation_panel(
 }
 
 /// 彩色图标按名字挑；单色时和原来一样，只分文件夹和文件。
-fn incoming_entry_icon(icons: FileIconStyle, kind: FileKind, name: &str) -> EntryIcon {
+pub(crate) fn incoming_entry_icon(icons: FileIconStyle, kind: FileKind, name: &str) -> EntryIcon {
     match icons {
         FileIconStyle::Colored => named_entry_icon(icons, kind, OsStr::new(name)),
         FileIconStyle::Monochrome => EntryIcon::Monochrome(match kind {

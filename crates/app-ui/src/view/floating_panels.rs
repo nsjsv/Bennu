@@ -1,19 +1,14 @@
 use iced::widget::{button, column, container, mouse_area, row, Button, Column, Row};
 use iced::{Alignment, Element, Length};
 
-use desktop_linux::{DefaultOpenings, FileClipboardOperation};
-
-use crate::app::toolbar::ToolbarMessage;
 use crate::appearance::{
     context_menu_item_button_style, context_menu_style, error_notification_style,
 };
 use crate::formatting::format_middle_ellipsized_text;
-use crate::formatting::item_count_label;
 use crate::model::{
-    ContextMenuPreferences, ContextMenuState, DestructiveActionConfirmation, DockMenuPanelSection,
-    FileDropPrompt, FilePropertiesMessage, ListColumnConfig, ListColumnKind, ListViewPreferences,
-    Message, RightDockMenuState, SidebarBookmarkContextMenuState, TrashContextMenuState,
-    TrashMenuItem,
+    ContextMenuPreferences, ContextMenuState, DockMenuPanelSection, FilePropertiesMessage,
+    ListColumnConfig, ListColumnKind, ListViewPreferences, Message, RightDockMenuState,
+    SidebarBookmarkContextMenuState, TrashContextMenuState, TrashMenuItem,
 };
 use crate::sidebar_devices::SidebarDeviceContextMenuState;
 use bennu_preview::panel_text::readable_text;
@@ -27,6 +22,7 @@ use super::file_context_menu::{
 use super::network_connections::network_connection_context_menu_panel;
 use super::option_controls::action_choice_row;
 use super::{themed_icon, IconTone, MENU_ICON_SIZE};
+use crate::app::asks::{AnswerLook, Ask, AskBody};
 use bennu_theme::controls::icon_button_style;
 use bennu_theme::controls::{destructive_button, normal_button, suggested_button};
 
@@ -62,70 +58,6 @@ pub(super) fn error_notification_panel(error: &str, generation: u64) -> Element<
     .on_press(Message::GlobalErrorNotificationDismissed(generation))
     .interaction(iced::mouse::Interaction::Pointer)
     .into()
-}
-
-pub(super) fn destructive_action_confirmation_panel(
-    confirmation: &DestructiveActionConfirmation,
-) -> Element<'_, Message> {
-    let (title, body, confirm_label) = destructive_action_wording(confirmation);
-
-    // 删了就回不来：确认按钮用红色，不用强调色。
-    Dialog::new(title, readable_text(body).width(Length::Fill))
-        .actions(vec![
-            normal_button(readable_text(tr!("Cancel")))
-                .on_press(Message::DestructiveActionCanceled)
-                .into(),
-            destructive_button(readable_text(confirm_label))
-                .on_press(Message::DestructiveActionConfirmed)
-                .into(),
-        ])
-        .into()
-}
-
-/// 拖到「打开」上的文件会开出很多窗口。
-pub(super) fn many_openings_panel(openings: &DefaultOpenings) -> Element<'_, Message> {
-    Dialog::new(
-        tr!("Open All Files?"),
-        readable_text(tr!(
-            "This will open %1 separate windows.",
-            openings.windows()
-        ))
-        .width(Length::Fill),
-    )
-    .actions(vec![
-        normal_button(readable_text(tr!("Cancel")))
-            .on_press(Message::Toolbar(ToolbarMessage::ManyOpeningsCanceled))
-            .into(),
-        suggested_button(readable_text(tr!("Open All")))
-            .on_press(Message::Toolbar(ToolbarMessage::ManyOpeningsConfirmed))
-            .into(),
-    ])
-    .into()
-}
-
-pub(super) fn file_drop_operation_panel(prompt: &FileDropPrompt) -> Element<'_, Message> {
-    let operation_choices = column![
-        action_choice_row(
-            tr!("Move"),
-            tr!("Move files into the current folder."),
-            Message::FileDropOperationSelected(FileClipboardOperation::Move),
-        ),
-        action_choice_row(
-            tr!("Copy"),
-            tr!("Copy files into the current folder."),
-            Message::FileDropOperationSelected(FileClipboardOperation::Copy),
-        ),
-    ]
-    .spacing(8);
-    Dialog::new(tr!("Drop Files"), operation_choices)
-        .subtitle(dialog::into_subtitle(
-            &item_count_label(prompt.paths.len()),
-            &prompt.paste_directory,
-        ))
-        .actions(vec![normal_button(readable_text(tr!("Cancel")))
-            .on_press(Message::FileDropCancelled)
-            .into()])
-        .into()
 }
 
 fn action_label(icon: IconSymbol, label: String, size: f32) -> Row<'static, Message> {
@@ -554,47 +486,37 @@ fn menu_label(icon: IconSymbol, label: String) -> Row<'static, Message> {
     action_label(icon, label, MENU_ICON_SIZE).width(Length::Fill)
 }
 
-/// 删掉回不来的确认：标题、正文、确认按钮上的字。两个外壳都用它。
-pub(crate) fn destructive_action_wording(
-    confirmation: &DestructiveActionConfirmation,
-) -> (String, String, String) {
-    match confirmation {
-        DestructiveActionConfirmation::DeleteTrashEntries { entries } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 from Trash permanently? This cannot be undone.",
-                item_count_label(entries.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeletePermanently { paths } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 permanently? This cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeleteAsAdministrator { paths } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeleteUntrashable { paths } => (
-            tr!("Can't Move to Trash"),
-            tr!(
-                "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::EmptyTrash => (
-            tr!("Empty Trash?"),
-            tr!("Delete all items in Trash permanently? This cannot be undone."),
-            tr!("Empty Trash"),
-        ),
+/// 只问一句、几个按钮的框（[`Ask`]）。
+pub(super) fn ask_panel(ask: Ask) -> Element<'static, Message> {
+    let body: Element<'static, Message> = match ask.body {
+        AskBody::Text(text) => readable_text(text).width(Length::Fill).into(),
+        AskBody::Hints(lines) => {
+            dialog::fields(lines.into_iter().map(dialog::hint).collect()).into()
+        }
+        AskBody::Choices(choices) => {
+            Column::with_children(choices.into_iter().map(|(label, description, message)| {
+                action_choice_row(label, description, message)
+            }))
+            .spacing(8)
+            .into()
+        }
+    };
+    let actions = ask
+        .answers
+        .into_iter()
+        .map(|answer| {
+            let label = readable_text(answer.label);
+            let button = match answer.look {
+                AnswerLook::Plain => normal_button(label),
+                AnswerLook::Suggested => suggested_button(label),
+                AnswerLook::Destructive => destructive_button(label),
+            };
+            button.on_press(answer.message).into()
+        })
+        .collect();
+    let mut dialog = Dialog::new(ask.title, body).actions(actions);
+    if let Some(subtitle) = ask.subtitle {
+        dialog = dialog.subtitle(subtitle);
     }
+    dialog.into()
 }

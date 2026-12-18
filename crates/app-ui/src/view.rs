@@ -7,7 +7,6 @@ mod encrypted_unlock;
 mod admin_folder;
 mod network_address;
 mod network_neighborhood;
-mod space_shortage;
 mod batch_rename;
 mod checksum;
 mod convert;
@@ -19,6 +18,7 @@ mod incoming_transfer_panel;
 mod input_look;
 pub(crate) mod keyboard_status;
 mod network_connections;
+pub(crate) use network_connections::editor_title as network_connection_editor_title;
 mod option_controls;
 mod pane_blank_area;
 mod pane_waiting;
@@ -72,7 +72,7 @@ use iced::{Alignment, Element, Length, Point, Theme};
 
 use crate::app::panes::BrowserPaneView;
 use crate::app::smooth_scroll::smooth_scroll_id;
-use crate::app::FileBrowser;
+use crate::app::{asks, FileBrowser, Modal};
 use crate::appearance::{
     column_resize_divider_style, context_menu_style, faded_drag_preview_label_style,
     faded_drag_preview_pill_style, tab_split_overlay_style,
@@ -112,19 +112,15 @@ use archive_extraction::archive_extraction_panel;
 use archive_member_password::archive_member_password_panel;
 use encrypted_unlock::encrypted_unlock_panel;
 use network_address::network_address_panel;
-use space_shortage::space_shortage_panel;
 use batch_rename::batch_rename_panel;
 use bennu_preview::window_shell::{single_window, split_window, HeaderBar, SplitPane};
 pub(super) use bennu_theme::icons::{icon_tone_style, themed_icon, IconTone};
 use bennu_theme::typography::{BODY_SIZE, CAPTION_SIZE};
 use checksum::checksum_panel;
 use convert::convert_panel;
-pub(crate) use floating_panels::destructive_action_wording;
-use floating_panels::{
-    context_menu_panel, destructive_action_confirmation_panel, error_notification_panel,
-    file_drop_operation_panel, many_openings_panel,
-};
+use floating_panels::{ask_panel, context_menu_panel, error_notification_panel};
 use incoming_message_panel::incoming_message_panel;
+pub(crate) use incoming_transfer_panel::incoming_entry_icon;
 use incoming_transfer_panel::incoming_transfer_confirmation_panel;
 use open_with::open_with_panel;
 use restart_notice::restart_notice_panel;
@@ -266,125 +262,10 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
 
     let mut floating = Vec::new();
     let mut floating_input = BrowserFloatingInput::Plain;
-    if let Some(confirmation) = &browser.destructive_action_confirmation {
+    if let Some(modal) = browser.modal() {
         floating_input = BrowserFloatingInput::Modal;
         floating.push(FloatingContent {
-            element: destructive_action_confirmation_panel(confirmation),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(incoming) = &browser.incoming_transfer {
-        // 接收确认是阻塞 Modal：优先于一切非 Modal 浮层，不与菜单/建议共存。
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: incoming_transfer_confirmation_panel(
-                incoming,
-                browser.user_config().file_icon_style,
-            ),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(message) = browser.incoming_messages.front() {
-        // 收到的文字排在接收确认之后：确认有 30 秒时限，先处理。
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: incoming_message_panel(message, browser.incoming_messages.len() - 1),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(openings) = &browser.many_openings {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: many_openings_panel(openings),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(prompt) = &browser.admin_open_prompt {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: admin_folder::admin_open_prompt_panel(prompt),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(file_drop_prompt) = &browser.file_drop_prompt {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: file_drop_operation_panel(file_drop_prompt),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(conflict) = &browser.transfer_conflict {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: transfer_conflict_panel(
-                conflict,
-                &browser.thumbnail_cache,
-                browser.user_config().file_icon_style,
-            ),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(archive_extraction) = &browser.archive_extraction {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: archive_extraction_panel(archive_extraction),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(member_password) = &browser.archive_member_password {
-        // 与整包解压弹窗同一层级的模态:二者互斥,入口处已清理对方。
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: archive_member_password_panel(member_password),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(open) = &browser.network_address {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: network_address_panel(open),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(prompt) = browser.space_shortage.front() {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: space_shortage_panel(prompt),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(unlock) = &browser.encrypted_unlock {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: encrypted_unlock_panel(unlock),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(batch_rename) = &browser.batch_rename {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: batch_rename_panel(batch_rename),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(editor) = &browser.tag_editor {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: tag_editor::tag_editor_panel(editor),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(advanced_new_folder) = &browser.advanced_new_folder {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: advanced_new_folder_panel(advanced_new_folder),
-            placement: FloatingPlacement::Center,
-            captures_pointer: true,
-        });
-    } else if let Some(editor) = &browser.network_connection_editor {
-        floating_input = BrowserFloatingInput::Modal;
-        floating.push(FloatingContent {
-            element: network_connection_editor_panel(editor),
+            element: modal_panel(browser, modal),
             placement: FloatingPlacement::Center,
             captures_pointer: true,
         });
@@ -1081,6 +962,34 @@ fn pane_drag_preview_panel(browser: &FileBrowser) -> Option<Element<'_, Message>
             .style(context_menu_style)
             .into(),
     )
+}
+
+/// 要先答的那个框（[`FileBrowser::modal`] 定是哪个）。
+fn modal_panel<'a>(browser: &'a FileBrowser, modal: Modal<'a>) -> Element<'a, Message> {
+    match modal {
+        Modal::Destructive(confirmation) => ask_panel(asks::destructive(confirmation)),
+        Modal::IncomingTransfer(incoming) => {
+            incoming_transfer_confirmation_panel(incoming, browser.user_config().file_icon_style)
+        }
+        Modal::IncomingMessage(message, queued) => incoming_message_panel(message, queued),
+        Modal::ManyOpenings(openings) => ask_panel(asks::many_openings(openings)),
+        Modal::AdminOpen(prompt) => ask_panel(asks::admin_open(prompt)),
+        Modal::FileDrop(prompt) => ask_panel(asks::file_drop(prompt)),
+        Modal::TransferConflict(conflict) => transfer_conflict_panel(
+            conflict,
+            &browser.thumbnail_cache,
+            browser.user_config().file_icon_style,
+        ),
+        Modal::ArchiveExtraction(extraction) => archive_extraction_panel(extraction),
+        Modal::ArchiveMemberPassword(password) => archive_member_password_panel(password),
+        Modal::NetworkAddress(open) => network_address_panel(open),
+        Modal::SpaceShortage(prompt) => ask_panel(asks::space_shortage(prompt)),
+        Modal::EncryptedUnlock(unlock) => encrypted_unlock_panel(unlock),
+        Modal::BatchRename(batch_rename) => batch_rename_panel(batch_rename),
+        Modal::TagEditor(editor) => tag_editor::tag_editor_panel(editor),
+        Modal::AdvancedNewFolder(state) => advanced_new_folder_panel(state),
+        Modal::NetworkConnectionEditor(editor) => network_connection_editor_panel(editor),
+    }
 }
 
 /// 标签标题。图标一律用正文色：标签条和拖动中的标签都不再垫强调色底。

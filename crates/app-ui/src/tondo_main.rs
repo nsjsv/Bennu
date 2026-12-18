@@ -12,6 +12,7 @@ mod sidebar;
 mod tabs;
 mod thumbnails;
 mod toolbar;
+mod transfer_dialogs;
 mod view;
 
 use std::cell::RefCell;

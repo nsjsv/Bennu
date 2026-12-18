@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::subscription::Subscription;
 use desktop_linux::{DesktopActivationRuntime, X11DndController, X11DndEvent, X11DndWindowHandle};
 use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
 use iced::futures::SinkExt;
-use iced::Subscription;
 
 use super::FileBrowser;
 use crate::command_line::ApplicationLaunchRequest;
@@ -56,7 +56,7 @@ pub(crate) fn run(
         super::slow_ui_trace::update,
         super::slow_ui_trace::view,
     )
-    .subscription(FileBrowser::subscription)
+    .subscription(|browser| browser.subscription().into_iced())
     .theme(FileBrowser::theme)
     .scale_factor(|browser, _window| browser.interface_scale())
     .title(FileBrowser::title)

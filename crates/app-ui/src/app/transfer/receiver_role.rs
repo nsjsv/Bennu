@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::subscription::Subscription;
 use crate::task::Task;
 use iced::futures::SinkExt;
-use iced::Subscription;
 
 use super::super::FileBrowser;
 use super::TransferMessage;

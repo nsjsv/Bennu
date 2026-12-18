@@ -6,8 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::subscription::Subscription;
 use desktop_linux::{NetworkNeighbor, NetworkNeighborhood, NetworkTarget};
-use iced::Subscription;
 
 use super::runtime::network_neighborhood_subscription;
 use super::FileBrowser;

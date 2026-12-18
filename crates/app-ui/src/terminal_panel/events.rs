@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::subscription::Subscription;
 use crate::task::Task;
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::term::ClipboardType;
@@ -92,8 +93,8 @@ fn keep_last_wakeup_per_session(batch: &mut Vec<(SessionId, SessionEvent)>) {
 
 impl FileBrowser {
     /// 所有终端会话的事件：一个常驻订阅（见 [`SessionEvents`]）。
-    pub(crate) fn terminal_events_subscription(&self) -> iced::Subscription<Message> {
-        iced::Subscription::run_with(
+    pub(crate) fn terminal_events_subscription(&self) -> Subscription<Message> {
+        Subscription::run_with(
             self.terminal_panel.events.receiver.clone(),
             EventsReceiver::stream,
         )

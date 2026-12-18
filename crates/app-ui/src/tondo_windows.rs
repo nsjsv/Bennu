@@ -23,7 +23,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use iced::futures::SinkExt;
-use iced::Subscription;
+use crate::subscription::Subscription;
 use tokio::sync::mpsc;
 use tondo_ui::Handle;
 

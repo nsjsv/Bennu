@@ -74,6 +74,7 @@ mod startup_rendering;
 mod startup_trace;
 mod super_box;
 mod system_clipboard;
+mod subscription;
 mod tags;
 mod task;
 mod ui_request;

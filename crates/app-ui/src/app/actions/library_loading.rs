@@ -8,9 +8,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::subscription::Subscription;
 use file_core::{watch_directory, DirectoryWatcher, ResolvedEntryChange};
 use iced::futures::{FutureExt, SinkExt};
-use iced::Subscription;
 
 use super::ActionMessage;
 use crate::actions::{ActionLibrary, ActionSources};

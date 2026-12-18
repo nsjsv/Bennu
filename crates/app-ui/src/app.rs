@@ -171,7 +171,8 @@ use file_core::ScanOptions;
 use iced::event;
 use iced::keyboard;
 use iced::window;
-use iced::{time, Element, Point, Subscription, Theme};
+use iced::{Element, Point, Theme};
+use crate::subscription::Subscription;
 use crate::task::Task;
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
@@ -1024,14 +1025,14 @@ impl FileBrowser {
                 // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
                 // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
                 // 激活订阅要留着：接收端只能取一次，扔了就再也收不到后台时的再次启动。
-                let mut subscriptions = vec![event::listen_with(global_event_message)];
+                let mut subscriptions = vec![Subscription::iced(event::listen_with(global_event_message))];
                 subscriptions.extend(self.desktop_activation_subscription());
                 return Subscription::batch(subscriptions);
             }
             return Subscription::none();
         }
 
-        let mut subscriptions = vec![event::listen_with(global_event_message)];
+        let mut subscriptions = vec![Subscription::iced(event::listen_with(global_event_message))];
         subscriptions.extend(
             self.tondo_windows
                 .as_ref()
@@ -1055,7 +1056,7 @@ impl FileBrowser {
         }
         if let Some((generation, remaining)) = self.global_error_notification_countdown() {
             subscriptions.push(
-                time::every(remaining)
+                Subscription::every(remaining)
                     .with(generation)
                     .map(|(generation, _)| Message::GlobalErrorNotificationElapsed(generation)),
             );
@@ -1086,7 +1087,7 @@ impl FileBrowser {
             && !self.search_service.is_off()
         {
             subscriptions.push(
-                time::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)
+                Subscription::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)
                     .map(|_| Message::SearchServiceStatusRefreshRequested),
             );
         }
@@ -1098,7 +1099,7 @@ impl FileBrowser {
             )
         {
             subscriptions.push(
-                time::every(APPLICATION_LOG_REFRESH_INTERVAL)
+                Subscription::every(APPLICATION_LOG_REFRESH_INTERVAL)
                     .map(|_| Message::ApplicationLogsRefreshRequested),
             );
         }
@@ -1143,7 +1144,7 @@ impl FileBrowser {
             || remote_preview_progress_is_indeterminate
         {
             subscriptions.push(
-                time::every(OPERATION_PROGRESS_ANIMATION_INTERVAL)
+                Subscription::every(OPERATION_PROGRESS_ANIMATION_INTERVAL)
                     .map(|_| Message::OperationProgressAnimationTick),
             );
         }
@@ -1151,7 +1152,7 @@ impl FileBrowser {
         // spring 候选存在期间:tick 驱动进度环重绘,到点触发自动打开。
         if self.file_drag_spring_hover.is_some() {
             subscriptions.push(
-                time::every(
+                Subscription::every(
                     crate::app::selection::spring_open::FILE_DRAG_SPRING_OPEN_TICK_INTERVAL,
                 )
                 .map(|_| Message::FileDragSpringOpenTick),
@@ -1160,7 +1161,7 @@ impl FileBrowser {
 
         if self.preview_engine.preview_tree_animation_is_active() {
             subscriptions.push(
-                time::every(PREVIEW_TREE_ANIMATION_INTERVAL)
+                Subscription::every(PREVIEW_TREE_ANIMATION_INTERVAL)
                     .map(|_| Message::Preview(PreviewMessage::PreviewTreeAnimationTick)),
             );
         }
@@ -1180,43 +1181,45 @@ impl FileBrowser {
             || self.toolbar_editing_animation_is_active()
         {
             subscriptions.push(
-                time::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)
+                Subscription::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)
                     .map(|_| Message::WindowChromeAnimationTick),
             );
         }
 
         if self.preview_engine.audio_preview_is_active() {
-            subscriptions.push(audio_preview_tick_subscription().map(Message::Preview));
+            subscriptions.push(Subscription::iced(audio_preview_tick_subscription().map(Message::Preview)));
         }
 
         // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
-        subscriptions.push(
+        subscriptions.push(Subscription::iced(
             self.preview_engine
                 .text_file_watch_subscription()
                 .map(Message::Preview),
-        );
+        ));
         // 文件夹预览：监视根和展开的文件夹、测量在跑时的读数节拍；不是文件夹时是空订阅。
-        subscriptions.push(
+        subscriptions.push(Subscription::iced(
             self.preview_engine
                 .folder_preview_subscription()
                 .map(Message::Preview),
-        );
+        ));
 
         if self.preview_engine.video_preview_is_active() {
-            subscriptions.push(video_preview_tick_subscription().map(Message::Preview));
+            subscriptions.push(Subscription::iced(video_preview_tick_subscription().map(Message::Preview)));
         }
 
         if let Some((path, generation, position)) =
             self.preview_engine.active_animated_image_preview_stream()
         {
-            subscriptions.push(
+            subscriptions.push(Subscription::iced(
                 animated_image_preview_subscription(path, generation, position)
                     .map(Message::Preview),
-            );
+            ));
         }
 
         if let Some(segment) = self.preview_engine.active_video_preview_stream() {
-            subscriptions.push(video_preview_subscription(segment).map(Message::Preview));
+            subscriptions.push(Subscription::iced(
+                video_preview_subscription(segment).map(Message::Preview),
+            ));
         }
 
         Subscription::batch(subscriptions)

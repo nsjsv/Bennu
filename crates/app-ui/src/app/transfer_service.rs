@@ -38,8 +38,8 @@ impl std::hash::Hash for LocalSendEventKey {
 pub(crate) fn local_send_event_subscription(
     generation: u64,
     seed: broadcast::Receiver<ServiceEvent>,
-) -> iced::Subscription<Message> {
-    iced::Subscription::run_with(
+) -> crate::subscription::Subscription<Message> {
+    crate::subscription::Subscription::run_with(
         LocalSendEventKey { generation, seed },
         local_send_event_stream,
     )
@@ -90,8 +90,8 @@ impl std::hash::Hash for DeviceListWatchKey {
 pub(crate) fn device_list_watch_subscription(
     generation: u64,
     watch: DeviceListWatch,
-) -> iced::Subscription<Message> {
-    iced::Subscription::run_with(
+) -> crate::subscription::Subscription<Message> {
+    crate::subscription::Subscription::run_with(
         DeviceListWatchKey { generation, watch },
         device_list_watch_stream,
     )

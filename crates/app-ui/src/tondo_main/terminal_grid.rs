@@ -79,6 +79,8 @@ pub(super) struct TerminalGrid {
     ctrl_link: Option<(TerminalLink, ScreenSpan)>,
     /// 指针在哪（窗口里的物理像素），Ctrl 按下、松开时按它认链接。
     pointer: Option<(f64, f64)>,
+    /// 输入法还没上屏的拼写：画在光标那一格上，带下划线。
+    preedit: Option<String>,
 }
 
 /// 标签 `session` 的网格：`focused` 是状态机说键盘归终端，`search` 是这个标签开着的回看搜索。
@@ -109,6 +111,7 @@ pub(super) fn terminal_grid(
         wheel_lines: 0.0,
         ctrl_link: None,
         pointer: None,
+        preedit: None,
     })
 }
 
@@ -383,6 +386,35 @@ impl TerminalGrid {
     }
 }
 
+impl TerminalGrid {
+    /// 输入法的拼写：从光标那一格起，垫一块和字一样宽的底（盖住底下的字），字下面一道线。
+    fn paint_preedit(&self, painter: &mut Painter, cx: &mut PaintCx<'_>, spelled: &str) {
+        let bounds = cx.bounds;
+        let Some(cursor) = self.text_cursor(bounds) else {
+            return;
+        };
+        let style = FontStyle {
+            weight: FontWeight::Regular,
+            italic: false,
+            monospace: true,
+        };
+        let line = cx.text.rich_line(&[(spelled, style)], self.font);
+        let palette = &cx.theme.palette;
+        let width = line.width().ceil() as i32;
+        painter.fill_rect(
+            Rect::new(cursor.x, cursor.y, width, cursor.height),
+            palette.popover,
+        );
+        let top = cursor.y as f32 + (cursor.height as f32 - line.height()) / 2.0;
+        line.draw(painter, cx.text, cursor.x, top.round() as i32, palette.text);
+        let stroke = cx.px(STROKE_WIDTH).round().max(1.0) as i32;
+        painter.fill_rect(
+            Rect::new(cursor.x, cursor.y + cursor.height - stroke, width, stroke),
+            palette.text,
+        );
+    }
+}
+
 fn color(color: iced::Color) -> Color {
     Color::rgba(color.r, color.g, color.b, color.a)
 }
@@ -510,6 +542,10 @@ impl Widget<MainShell> for TerminalGrid {
             kept.insert(key, line);
         }
         *shaped = kept;
+        drop(shaped);
+        if let Some(spelled) = &self.preedit {
+            self.paint_preedit(painter, cx, spelled);
+        }
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, MainShell>) -> Status {
@@ -569,6 +605,17 @@ impl Widget<MainShell> for TerminalGrid {
             Event::Ime(ImeInput::Commit(text)) => {
                 if let Some(session) = self.session(cx) {
                     session.type_input(text.as_bytes());
+                }
+                Status::Handled
+            }
+            Event::Ime(ImeInput::Preedit(preedit)) => {
+                let spelled = preedit
+                    .as_ref()
+                    .map(|preedit| preedit.text.clone())
+                    .filter(|text| !text.is_empty());
+                if spelled != self.preedit {
+                    self.preedit = spelled;
+                    cx.invalidate(Change::PAINT);
                 }
                 Status::Handled
             }

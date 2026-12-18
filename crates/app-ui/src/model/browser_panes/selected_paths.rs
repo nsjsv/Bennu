@@ -226,7 +226,7 @@ impl SelectedPaths {
     }
 
     /// `entries` 里选中的那几段（没排、没并）：同一份快照上一个字一个字地扫，整段选的不逐项看；
-    /// 别的快照里选的、按路径记的按路径找回来。
+    /// 别的快照里选的、按路径记的按路径找回来。别的目录的列表里不会有 `entries` 里的路径，不找。
     pub(crate) fn ranges_in(&self, entries: &DirectoryEntrySnapshot) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
         for listing in &self.listings {
@@ -241,7 +241,7 @@ impl SelectedPaths {
                         word &= u64::MAX.checked_shl(start + run).unwrap_or(0);
                     }
                 }
-            } else {
+            } else if listing.entries.may_share_paths_with(entries) {
                 ranges.extend(
                     listing
                         .selected_indices()
@@ -343,20 +343,23 @@ impl SelectedPaths {
         indices: impl IntoIterator<Item = usize>,
     ) {
         let listing = self.listing_for(entries);
-        // 按路径记的已经挪进这份位图；只有别的快照里也有同一路径时（搜索结果里又展开了它的
-        // 目录）才要防重复，全选这类只有一份快照的不必逐项按路径问。
-        let other_listings = self.listings.len() > 1;
+        // 按路径记的已经挪进这份位图；只有别的快照里可能也有同一路径时（搜索结果里又展开了它的
+        // 目录、同一个目录换过快照）才要防重复。别的目录的列表（原地展开的子目录）不会有，不必逐项
+        // 按路径问：10 万项全选连着展开的子目录也只是置位。
+        let overlapping: Vec<usize> = (0..self.listings.len())
+            .filter(|&other| {
+                other != listing && self.listings[other].entries.may_share_paths_with(entries)
+            })
+            .collect();
         let mut changed = Vec::new();
         for index in indices {
-            if other_listings {
-                let held_elsewhere = entries.get(index).is_some_and(|entry| {
-                    self.listings.iter().enumerate().any(|(other, held)| {
-                        other != listing && held.position_of(entry.path()).is_some()
-                    })
-                });
-                if held_elsewhere {
-                    continue;
-                }
+            let held_elsewhere = entries.get(index).is_some_and(|entry| {
+                overlapping
+                    .iter()
+                    .any(|&other| self.listings[other].position_of(entry.path()).is_some())
+            });
+            if held_elsewhere {
+                continue;
             }
             if self.listings[listing].set(index, true) {
                 changed.push(index as u32);

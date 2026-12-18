@@ -284,6 +284,14 @@ impl DirectoryEntrySnapshot {
         })
     }
 
+    /// 和 `other` 会不会有同一路径的条目：两份都是目录的列表时，只有同一个目录的才会。
+    pub(crate) fn may_share_paths_with(&self, other: &Self) -> bool {
+        match (&self.directory, &other.directory) {
+            (Some(mine), Some(theirs)) => mine == theirs,
+            (Some(_), None) | (None, Some(_)) | (None, None) => true,
+        }
+    }
+
     /// 与 `other` 是不是同一份条目（没有复制过）。
     #[cfg(test)]
     pub(crate) fn shares_entries_with(&self, other: &Self) -> bool {

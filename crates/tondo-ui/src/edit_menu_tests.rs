@@ -318,3 +318,63 @@ fn dragging_the_scroll_bar_keeps_the_focus_in_the_input() {
     }));
     assert_eq!(harness.runtime.app().value, "z");
 }
+
+/// 应用自己要读剪贴板（终端菜单里的「粘贴」）：按下的那一下交给平台去读，读到的交给应用，不交给拿着焦点的
+/// 输入框。
+#[test]
+fn an_app_reads_the_clipboard_for_itself() {
+    #[derive(Default)]
+    struct Terminal {
+        wants: bool,
+        typed: String,
+        pasted: Vec<Option<String>>,
+    }
+    impl App for Terminal {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            column![
+                crate::button("粘贴").on_press(|app: &mut Terminal| app.wants = true),
+                text_input(self.typed.as_str())
+                    .focused(true)
+                    .on_change(|app: &mut Terminal, typed| app.typed = typed),
+            ]
+            .into()
+        }
+
+        fn clipboard_read(&mut self, _window: WindowId) -> Option<crate::ClipboardRead> {
+            std::mem::take(&mut self.wants).then_some(crate::ClipboardRead::Clipboard)
+        }
+
+        fn pasted(&mut self, _window: WindowId, text: Option<String>) {
+            self.pasted.push(text);
+        }
+    }
+    let mut harness = Harness::new(Terminal::default(), 300, 200);
+    harness.settle();
+    let button = harness
+        .runtime
+        .bounds_of::<crate::Button<Terminal>>(MAIN_WINDOW)[0];
+    let (x, y) = (
+        f64::from(button.x + button.width / 2),
+        f64::from(button.y + button.height / 2),
+    );
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.send(InputEvent::PointerPressed {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    let requests = harness.request(InputEvent::PointerReleased {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    assert!(
+        requests.paste.is_some_and(|kinds| kinds.text),
+        "交给平台去读"
+    );
+    harness.send(InputEvent::Pasted(Transfer::Text("ls -l".to_owned())));
+    harness.settle();
+    let app = harness.runtime.app();
+    assert_eq!(app.pasted, vec![Some("ls -l".to_owned())]);
+    assert!(app.typed.is_empty(), "拿着焦点的输入框没收到");
+}

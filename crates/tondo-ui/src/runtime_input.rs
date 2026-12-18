@@ -3,14 +3,28 @@
 
 use std::time::Instant;
 
-use tondo::{Axis, InputEvent, Key, ScrollDelta};
+use tondo::{Axis, InputEvent, Key, ScrollDelta, Transfer, TransferKinds};
 
 use super::{Common, IncomingDrag, Pane};
 use crate::tree::{NodeId, Surface};
 use crate::widget::{Event, Status};
-use crate::App;
+use crate::{App, ClipboardRead};
 
 impl<A: App> Pane<A> {
+    /// 应用要读剪贴板里的字：和控件要读一样交给平台，读到了交给应用（[`App::pasted`]）。
+    pub(super) fn read_for_app(&mut self, read: ClipboardRead) {
+        let text = Some(TransferKinds {
+            text: true,
+            files: false,
+            image: false,
+        });
+        match read {
+            ClipboardRead::Clipboard => self.requests.paste = text,
+            ClipboardRead::Primary => self.requests.paste_primary = text,
+        }
+        self.app_reads = true;
+    }
+
     pub(super) fn input(&mut self, common: &mut Common<A>, event: InputEvent, now: Instant) {
         // 修饰键是座位上的，不管这个窗口还在不在都记下。
         if let InputEvent::Modifiers(modifiers) = event {
@@ -154,6 +168,15 @@ impl<A: App> Pane<A> {
                 }
             }
             InputEvent::CloseRequested => self.close(common),
+            InputEvent::Pasted(transfer) if self.app_reads => {
+                self.app_reads = false;
+                let text = match transfer {
+                    Transfer::Text(text) => Some(text),
+                    Transfer::Files(_) | Transfer::Image { .. } => None,
+                };
+                common.app.pasted(self.id, text);
+                common.view_stale = true;
+            }
             InputEvent::Pasted(transfer) => {
                 let target = self
                     .paste_target

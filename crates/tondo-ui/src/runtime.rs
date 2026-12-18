@@ -112,6 +112,8 @@ struct Pane<A: App> {
     window_state: WindowState,
     /// 要过剪贴板的控件：读到了交给它。
     paste_target: Option<NodeId>,
+    /// 应用自己要读剪贴板（[`App::clipboard_read`]）还没读到：读到了交给应用，不交给控件。
+    app_reads: bool,
     /// 这一下按下有控件说不动焦点（[`crate::EventCx::keep_focus`]）。
     press_keeps_focus: bool,
     /// 拖进窗口里来的东西（[`IncomingDrag`]）。
@@ -470,6 +472,9 @@ impl<A: App> Application for Runtime<A> {
         }
         let (common, pane) = self.enter(window);
         pane.input(common, event, now);
+        if let Some(read) = common.app.clipboard_read(window) {
+            pane.read_for_app(read);
+        }
         *requests = std::mem::take(&mut pane.requests);
     }
 

@@ -40,6 +40,7 @@ impl<A: App> Pane<A> {
             frames: Frames::default(),
             window_state: WindowState::default(),
             paste_target: None,
+            app_reads: false,
             press_keeps_focus: false,
             dragging_in: None,
             timers: Vec::new(),

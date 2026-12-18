@@ -135,6 +135,15 @@ pub use widgets::tooltip::{tooltip, Tooltip};
 pub use widgets::unfold::{unfold, Unfold};
 pub use widgets::window::{drag_window, window_button, DragWindow, WindowButton};
 
+/// 应用要读的是哪个剪贴板（[`App::clipboard_read`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardRead {
+    /// Ctrl+C、Ctrl+V 那一个。
+    Clipboard,
+    /// 主选区：选中的字，中键粘贴的那一个。
+    Primary,
+}
+
 use std::time::Instant;
 
 use tondo::{KeyInput, Modifiers};
@@ -235,6 +244,15 @@ pub trait App: Sized + 'static {
     fn clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         Vec::new()
     }
+
+    /// 应用自己要读剪贴板里的字（终端右键菜单里的「粘贴」）：窗口 `window` 要读哪一个，框架每处理完一件事问一次，
+    /// 读到了交给 [`App::pasted`]。控件处理输入时要读的（输入框里的 Ctrl+V）不经这里。
+    fn clipboard_read(&mut self, _window: WindowId) -> Option<ClipboardRead> {
+        None
+    }
+
+    /// 应用要读的剪贴板（[`App::clipboard_read`]）读到了；里面不是字时是 `None`。框架接着重新描述。
+    fn pasted(&mut self, _window: WindowId, _text: Option<String>) {}
 
     /// 编号 `id` 的令牌到了（要不到是 `None`，照样开）：放进新程序的环境变量 `XDG_ACTIVATION_TOKEN` 和
     /// `DESKTOP_STARTUP_ID`，它的窗口凭它拿到焦点。框架接着重新描述。

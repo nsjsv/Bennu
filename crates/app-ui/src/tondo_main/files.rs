@@ -610,9 +610,22 @@ pub(super) fn files_take_keys(shell: &MainShell) -> bool {
 
 /// 条目的名字；正在改名的那个是改名框。
 pub(super) fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
+    sized_name(shell, entry, tone, TextSize::Body)
+}
+
+/// 同 [`name`]，名字按 `size` 那一档的字号（分栏的字跟着密度）。改名框照常大小。
+pub(super) fn sized_name(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    tone: Tone,
+    size: TextSize,
+) -> Element<MainShell> {
     let browser = &shell.browser;
     if browser.renaming.as_deref() != Some(entry.path()) {
-        return text(entry.name().to_string_lossy()).tone(tone).into();
+        return text(entry.name().to_string_lossy())
+            .size(size)
+            .tone(tone)
+            .into();
     }
     let mut input = text_input(browser.rename_input.as_str());
     let focus = shell

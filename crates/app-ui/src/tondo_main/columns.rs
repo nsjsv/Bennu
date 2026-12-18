@@ -9,13 +9,13 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::FileKind;
 use tondo_ui::{
-    container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
-    Selection, Tone,
+    container, context_menu, fill, icon, list, row, space, strip, text, Align, App, Edges, Element,
+    Selection, TextSize, TextSizes, Tone,
 };
 
 use super::files::{
     chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
-    follows_hover, name, pane_focused,
+    follows_hover, pane_focused, sized_name,
 };
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
@@ -91,6 +91,7 @@ fn column(
         );
     };
     let density = browser.user_config().columns_view_density.scale();
+    let size = density_text(&shell.theme().text, density);
     let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
     let row_height = geometry.entry_scroll_height;
     let selection = column_selection(browser, pane, entries, opened);
@@ -100,7 +101,7 @@ fn column(
     let list = list(
         entries.len(),
         row_height,
-        move |shell: &MainShell, index| column_row(shell, pane, &rows, index, density),
+        move |shell: &MainShell, index| column_row(shell, pane, &rows, index, (density, size)),
     )
     .order(
         move |index| keys[index].path().to_path_buf(),
@@ -170,13 +171,14 @@ fn column_selection(
     )
 }
 
-/// 一行：图标、名字，文件夹后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数）。
+/// 一行：图标、名字，文件夹后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数），名字按
+/// 跟着密度挑的那一档字号。
 fn column_row(
     shell: &MainShell,
     pane: BrowserPaneId,
     entries: &DirectoryEntrySnapshot,
     index: usize,
-    density: f32,
+    (density, size): (f32, TextSize),
 ) -> Element<MainShell> {
     let entry = &entries[index];
     let selected = shell
@@ -196,7 +198,9 @@ fn column_row(
             COLUMN_THUMBNAIL_EDGE,
         ),
         space(NAME_GAP, 0).into(),
-        container(name(shell, entry, tone)).width(fill()).into(),
+        container(sized_name(shell, entry, tone, size))
+            .width(fill())
+            .into(),
     ];
     if entry.followed_kind() == FileKind::Directory {
         parts.push(
@@ -246,4 +250,36 @@ fn column_message(
         .width(fill())
         .height(fill())
         .into()
+}
+
+/// 名字的字号跟着密度：照 iced 版（正文 × 密度）要多大，取离它最近的一档。字号是几档的：最挤的密度下一格 16 高，
+/// 小字刚好放得下。
+fn density_text(sizes: &TextSizes, density: f32) -> TextSize {
+    let wanted = sizes.body * density;
+    [
+        (TextSize::Caption, sizes.caption),
+        (TextSize::Body, sizes.body),
+        (TextSize::Heading, sizes.heading),
+        (TextSize::Title, sizes.title),
+        (TextSize::Headline, sizes.headline),
+        (TextSize::Display, sizes.display),
+    ]
+    .into_iter()
+    .min_by(|(_, one), (_, other)| (one - wanted).abs().total_cmp(&(other - wanted).abs()))
+    .map(|(size, _)| size)
+    .expect("几档字号不是空的")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_names_grow_and_shrink_with_the_density() {
+        let sizes = TextSizes::default();
+        assert_eq!(density_text(&sizes, 64.0 / 96.0), TextSize::Caption);
+        assert_eq!(density_text(&sizes, 1.0), TextSize::Body);
+        assert_eq!(density_text(&sizes, 128.0 / 96.0), TextSize::Title);
+        assert_eq!(density_text(&sizes, 2.0), TextSize::Display);
+    }
 }

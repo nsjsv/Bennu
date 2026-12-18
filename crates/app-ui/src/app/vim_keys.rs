@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
+use crate::task::Task;
 use file_core::type_ahead::MatchDirection;
-use iced::Task;
 
 use super::selection::letter_input_deadline;
 use super::FileBrowser;

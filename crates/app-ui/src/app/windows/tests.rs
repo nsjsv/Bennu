@@ -1,6 +1,6 @@
+use crate::task::Task;
 use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use iced::futures::StreamExt;
-use iced::Task;
 use iced_runtime::Action;
 use std::collections::HashMap;
 use std::fs;
@@ -57,7 +57,7 @@ enum ObservedWindowAction {
 }
 
 async fn observed_window_actions(task: Task<Message>) -> Vec<ObservedWindowAction> {
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+    let Some(mut stream) = crate::task::into_iced_stream(task) else {
         return Vec::new();
     };
     let mut actions = Vec::new();
@@ -111,7 +111,7 @@ async fn deliver_window_presented(
     browser: &mut FileBrowser,
     task: Task<Message>,
 ) -> Vec<ObservedWindowAction> {
-    let mut stream = iced_runtime::task::into_stream(task).expect("window task stream");
+    let mut stream = crate::task::into_iced_stream(task).expect("window task stream");
     let mut actions = Vec::new();
     while let Some(action) = stream.next().await {
         match action {
@@ -135,7 +135,7 @@ async fn deliver_window_presented(
 }
 
 async fn widget_action_count(task: Task<Message>) -> usize {
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+    let Some(mut stream) = crate::task::into_iced_stream(task) else {
         return 0;
     };
     let mut count = 0;
@@ -174,7 +174,7 @@ async fn shutdown_actions(
     start: impl FnOnce(&mut FileBrowser) -> Task<Message>,
 ) -> Vec<ShutdownAction> {
     let mut actions = Vec::new();
-    let Some(mut stream) = iced_runtime::task::into_stream(start(browser)) else {
+    let Some(mut stream) = crate::task::into_iced_stream(start(browser)) else {
         return actions;
     };
     while let Some(action) = stream.next().await {
@@ -532,10 +532,12 @@ async fn image_dimension_update_reuses_existing_preview_window() {
     let preview_window = window::Id::unique();
     browser.preview_engine.preview_window = Some(preview_window);
 
-    let task = browser
-        .preview_engine
-        .open_image_preview_window_for_dimensions(1600, 900)
-        .map(Message::Preview);
+    let task = crate::task::Task::iced(
+        browser
+            .preview_engine
+            .open_image_preview_window_for_dimensions(1600, 900)
+            .map(Message::Preview),
+    );
     let actions = deliver_window_presented(&mut browser, task).await;
 
     assert_eq!(browser.preview_engine.preview_window, Some(preview_window));

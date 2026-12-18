@@ -2,10 +2,11 @@
 //! 引擎记「要不要全屏」（`PreviewEngine::video_fullscreen`），主窗口归这里：update 出口收敛一次，
 //! 把主窗口模式跟过去。
 
+use crate::task::Task;
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
 use bennu_preview::preview::PreviewSize;
 use iced::keyboard::{self, key};
-use iced::{window, Element, Task};
+use iced::{window, Element};
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -29,7 +30,7 @@ impl FileBrowser {
         } else {
             window::Mode::Windowed
         };
-        window::set_mode(self.main_window, mode)
+        crate::task::Task::iced(window::set_mode(self.main_window, mode))
     }
 
     /// 视频全屏时的按键：Esc 退出全屏（不关窗口）；视频铺满主窗口时其余键只归视频的按键壳，
@@ -40,11 +41,11 @@ impl FileBrowser {
     ) -> Option<Task<Message>> {
         let fullscreen = self.preview_engine.video_fullscreen?;
         if matches!(pressed, keyboard::Key::Named(key::Named::Escape)) {
-            return Some(
+            return Some(crate::task::Task::iced(
                 self.preview_engine
                     .leave_video_fullscreen()
                     .map(Message::Preview),
-            );
+            ));
         }
         (fullscreen == VideoFullscreen::MainWindow).then(Task::none)
     }

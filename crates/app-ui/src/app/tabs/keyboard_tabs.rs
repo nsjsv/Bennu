@@ -1,6 +1,6 @@
 //! 标签页的键盘命令：新建、切换、按序号切换、左移右移。都只在活动窗格里走，跳过正在关闭的标签页。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use crate::model::{BrowserLocation, Message};

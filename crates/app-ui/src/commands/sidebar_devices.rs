@@ -1,6 +1,6 @@
+use crate::task::Task;
 use bennu_sidebar::{perform_sidebar_device_action, unlock_sidebar_device, UnlockAttempt};
 use desktop_linux::{load_storage_devices, StorageDeviceSnapshot};
-use iced::Task;
 
 use crate::app::encrypted_unlock::EncryptedUnlockMessage;
 use crate::model::Message;

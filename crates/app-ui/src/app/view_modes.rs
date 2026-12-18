@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::app::smooth_scroll::smooth_scroll_id;
@@ -301,13 +301,13 @@ impl FileBrowser {
                     if let Some(pane) = self.pane_by_id_mut(pane_id) {
                         pane.list_viewport = Some(viewport);
                     }
-                    commands.push(iced::widget::operation::scroll_to(
+                    commands.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
                         smooth_scroll_id(&ScrollbarRegion::PaneList(pane_id)),
                         iced::widget::scrollable::AbsoluteOffset {
                             x: None,
                             y: Some(viewport.offset_y),
                         },
-                    ));
+                    )));
                 }
                 Reclamp::Column {
                     pane_id,
@@ -317,13 +317,13 @@ impl FileBrowser {
                     if let Some(pane) = self.pane_by_id_mut(pane_id) {
                         pane.column_viewports.insert(directory.clone(), viewport);
                     }
-                    commands.push(iced::widget::operation::scroll_to(
+                    commands.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
                         smooth_scroll_id(&ScrollbarRegion::Column { pane_id, directory }),
                         iced::widget::scrollable::AbsoluteOffset {
                             x: None,
                             y: Some(viewport.offset_y),
                         },
-                    ));
+                    )));
                 }
                 Reclamp::Icons {
                     pane_id,
@@ -332,13 +332,13 @@ impl FileBrowser {
                 } => {
                     self.icon_grid_viewports
                         .insert(pane_id, super::PaneIconGridViewport { location, viewport });
-                    commands.push(iced::widget::operation::scroll_to(
+                    commands.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
                         smooth_scroll_id(&ScrollbarRegion::PaneIcons(pane_id)),
                         iced::widget::scrollable::AbsoluteOffset {
                             x: None,
                             y: Some(viewport.offset_y),
                         },
-                    ));
+                    )));
                 }
             }
         }
@@ -403,13 +403,13 @@ impl FileBrowser {
                 )
             }
         };
-        Some(iced::widget::operation::scroll_to(
+        Some(crate::task::Task::iced(iced::widget::operation::scroll_to(
             smooth_scroll_id(&region),
             iced::widget::scrollable::AbsoluteOffset {
                 x: None,
                 y: Some(target_y.max(0.0)),
             },
-        ))
+        )))
     }
 
     pub(super) fn retain_direct_entry_selection(&mut self) {

@@ -1,8 +1,8 @@
 //! 列表整表重排在后台做：按文件信息（大小、时间）、按文件夹显示的大小重排，10 万项一次几十毫秒，
 //! 界面线程上不能做。排好的快照连索引一起建好，另给出新位置对应的旧位置（选中按它平移）。
 
+use crate::task::Task;
 use file_core::sort_is_ready;
-use iced::Task;
 
 use crate::app::listing_order::ListingOrder;
 use crate::model::{DirectoryEntrySnapshot, ListingResortRequest, Message, ResortReason};

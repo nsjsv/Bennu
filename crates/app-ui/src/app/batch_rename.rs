@@ -1,4 +1,4 @@
-use iced::Task;
+use crate::task::Task;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -96,8 +96,8 @@ impl FileBrowser {
         let input_id = batch_rename_preview_name_input_id(&source);
         Task::batch([
             update,
-            iced::widget::operation::focus(input_id.clone()),
-            iced::widget::operation::select_all(input_id),
+            crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
+            crate::task::Task::iced(iced::widget::operation::select_all(input_id)),
         ])
     }
 

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::publish_desktop_notification_command;
@@ -195,12 +195,12 @@ pub(in crate::app) fn bounded_notification_failure_reason(error: &str) -> String
 mod tests {
     use std::path::PathBuf;
 
+    use crate::task::into_iced_stream as into_stream;
     use file_core::{
         ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, BatchRenameItem,
         TrashRestoreEntry,
     };
     use iced::window;
-    use iced_runtime::task::into_stream;
 
     use super::*;
     use crate::config;

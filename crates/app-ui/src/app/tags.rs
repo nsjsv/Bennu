@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use bennu_sidebar::{tag_tree_rows, TagTreeRow};
 use file_core::{AttributeAccessError, Tag, TagChangeReport, TagColor, TagEdit, TagName};
 use file_search::TagFilter;
-use iced::Task;
+use crate::task::Task;
 
 pub(crate) use file_search::find_query::tag_name_error_text;
 
@@ -634,9 +634,9 @@ impl FileBrowser {
                 targets,
                 tags,
             }),
-            iced::widget::operation::focus(tag_editor_input_id()),
+            crate::task::Task::iced(iced::widget::operation::focus(tag_editor_input_id())),
             // 从属性窗口打开时对话框在主窗口里，把主窗口叫到前面。
-            iced::window::gain_focus(self.main_window),
+            crate::task::Task::iced(iced::window::gain_focus(self.main_window)),
         ])
     }
 

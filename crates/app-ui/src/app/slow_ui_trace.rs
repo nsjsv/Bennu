@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use iced::{window, Element, Task};
+use iced::{window, Element};
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -16,16 +16,16 @@ const FRAME_BUDGET: Duration = Duration::from_millis(4);
 
 static ENABLED: LazyLock<bool> = LazyLock::new(|| std::env::var_os(TRACE_ENV).is_some());
 
-pub(super) fn update(browser: &mut FileBrowser, message: Message) -> Task<Message> {
+pub(super) fn update(browser: &mut FileBrowser, message: Message) -> iced::Task<Message> {
     if !*ENABLED {
-        return browser.update(message);
+        return browser.update(message).into_iced();
     }
     let mut label = MessageHead(String::new());
     let _ = fmt::Write::write_fmt(&mut label, format_args!("{message:?}"));
     let started = Instant::now();
     let task = browser.update(message);
     report("update", started.elapsed(), &label.0);
-    task
+    task.into_iced()
 }
 
 pub(super) fn view(browser: &FileBrowser, window: window::Id) -> Element<'_, Message> {

@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use crate::task::Task;
 use desktop_linux::{DesktopActivationEvent, LocalWorkspaceRequest};
-use iced::{window, Task};
+use iced::window;
 
 use super::startup::StartupLocation;
 use super::FileBrowser;
@@ -138,7 +139,7 @@ impl FileBrowser {
 
     fn focus_main_window(&mut self) -> Task<Message> {
         self.focused_window = self.main_window;
-        window::gain_focus(self.main_window)
+        crate::task::Task::iced(window::gain_focus(self.main_window))
     }
 
     fn prepare_desktop_workspace_merge(&mut self) -> Task<Message> {

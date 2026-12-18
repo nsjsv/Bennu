@@ -23,19 +23,19 @@ impl FileBrowser {
     }
 
     /// 右键「智能解压到当前文件夹」。
-    pub(super) fn smart_extract_selected(&mut self) -> iced::Task<Message> {
+    pub(super) fn smart_extract_selected(&mut self) -> crate::task::Task<Message> {
         self.extract_selected_archives(ArchiveExtractionPlacement::Smart)
     }
 
     /// 右键「解压到 <包名>/」。
-    pub(super) fn extract_selected_to_archive_folder(&mut self) -> iced::Task<Message> {
+    pub(super) fn extract_selected_to_archive_folder(&mut self) -> crate::task::Task<Message> {
         self.extract_selected_archives(ArchiveExtractionPlacement::ArchiveFolder)
     }
 
     fn extract_selected_archives(
         &mut self,
         placement: ArchiveExtractionPlacement,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let jobs = self
             .selected_archives_to_work_on()
             .into_iter()
@@ -47,12 +47,12 @@ impl FileBrowser {
     }
 
     /// 右键「解压到…」：先让用户选文件夹，选好了每个包都按智能解压的规矩放进去。
-    pub(super) fn choose_folder_to_extract_into(&mut self) -> iced::Task<Message> {
+    pub(super) fn choose_folder_to_extract_into(&mut self) -> crate::task::Task<Message> {
         let archives = self.selected_archives_to_work_on();
         if archives.is_empty() {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
-        iced::Task::perform(
+        crate::task::Task::perform(
             crate::commands::choose_directory(tr!("Extract to")),
             move |outcome| Message::ExtractionFolderChosen(archives.clone(), outcome),
         )
@@ -62,13 +62,13 @@ impl FileBrowser {
         &mut self,
         archives: Vec<PathBuf>,
         outcome: Result<Option<PathBuf>, String>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let folder = match outcome {
             Ok(Some(folder)) => folder,
-            Ok(None) => return iced::Task::none(),
+            Ok(None) => return crate::task::Task::none(),
             Err(error) => {
                 self.show_global_error(error);
-                return iced::Task::none();
+                return crate::task::Task::none();
             }
         };
         let jobs = archives
@@ -86,7 +86,7 @@ impl FileBrowser {
     }
 
     /// 右键「检查归档」：每个选中的压缩包完整读一遍，看有没有损坏。
-    pub(super) fn check_selected_archives(&mut self) -> iced::Task<Message> {
+    pub(super) fn check_selected_archives(&mut self) -> crate::task::Task<Message> {
         let jobs = self
             .selected_archives_to_work_on()
             .into_iter()
@@ -106,15 +106,15 @@ impl FileBrowser {
     pub(super) fn extract_archive_from_middle_click(
         &mut self,
         archive: PathBuf,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         self.context_menu = None;
         if !self.current_location_accepts_extraction() {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         // 视图入口按 kind 路由，扩展名判定在状态边界兜底：非压缩包
         // 路径没有解压语义，静默吞掉而不是带着错误请求走完后续流。
         if !file_core::is_supported_archive_path(&archive) {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         let job = ArchiveExtractionRequest::new(archive, ArchiveExtractionPlacement::Smart)
             .map(ArchiveJob::Extract);
@@ -133,9 +133,9 @@ impl FileBrowser {
     fn start_archive_jobs(
         &mut self,
         jobs: Vec<Result<ArchiveJob, FileError>>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         if jobs.is_empty() {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         self.clear_state_for_archive_extraction();
         let tasks = jobs
@@ -144,11 +144,11 @@ impl FileBrowser {
                 Ok(job) => self.start_archive_job(job),
                 Err(error) => {
                     self.show_global_error(error.to_string());
-                    iced::Task::none()
+                    crate::task::Task::none()
                 }
             })
             .collect::<Vec<_>>();
-        iced::Task::batch(tasks)
+        crate::task::Task::batch(tasks)
     }
 }
 

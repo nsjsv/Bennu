@@ -3,7 +3,8 @@ use std::collections::{BTreeSet, HashSet};
 use bennu_state::{
     PreferencesChange, StateDatabase, StoredApplicationShutdown, StoredBrowserSessionShutdown,
 };
-use iced::{window, Task};
+use iced::window;
+use crate::task::Task;
 
 use super::file_operations::queue_finish_from_completion;
 use super::FileBrowser;
@@ -110,7 +111,7 @@ impl FileBrowser {
         if !matches!(window_fact, ShutdownWindowFact::AlreadyClosed(window) if window == self.main_window)
         {
             pending_window_ids.insert(self.main_window);
-            close_commands.push(window::close(self.main_window));
+            close_commands.push(crate::task::Task::iced(window::close(self.main_window)));
         }
         startup_trace::mark("window_close_dispatched");
         startup_trace::mark("shutdown_operation_quiescence_requested");
@@ -305,7 +306,7 @@ impl FileBrowser {
         }
         self.application_shutdown_phase = ApplicationShutdownPhase::ExitRequested;
         startup_trace::mark("iced_exit_requested");
-        iced::exit()
+        crate::task::Task::iced(iced::exit())
     }
 
     fn start_application_shutdown_persistence(&mut self) -> Task<Message> {

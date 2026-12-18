@@ -1,4 +1,4 @@
-use iced::Task;
+use crate::task::Task;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -585,8 +585,8 @@ impl FileBrowser {
         self.renaming = Some(path);
         let input_id = rename_input_id();
         Task::batch([
-            iced::widget::operation::focus(input_id.clone()),
-            iced::widget::operation::select_range(input_id, 0, stem),
+            crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
+            crate::task::Task::iced(iced::widget::operation::select_range(input_id, 0, stem)),
         ])
     }
 
@@ -673,8 +673,8 @@ fn rename_stem_graphemes(name: &str, kind: EntryNameKind) -> usize {
 fn focus_rename_input_command() -> Task<Message> {
     let input_id = rename_input_id();
     Task::batch([
-        iced::widget::operation::focus(input_id.clone()),
-        iced::widget::operation::select_all(input_id),
+        crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
+        crate::task::Task::iced(iced::widget::operation::select_all(input_id)),
     ])
 }
 

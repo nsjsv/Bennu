@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use desktop_linux::{
     DropAcceptance, WaylandDataDevice, WaylandDndEvent, WaylandFileDragIcon,
     WaylandFileDragSessionId, WaylandWindowDnd, WaylandWindowHandle,
 };
 use iced::widget::image;
-use iced::Task;
 
 use super::FileBrowser;
 use crate::appearance::subtle_border_color;

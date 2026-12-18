@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::entry_name_with_suffix;
-use iced::Task;
 
 use super::super::FileBrowser;
 use crate::model::{BrowserLocation, Message};

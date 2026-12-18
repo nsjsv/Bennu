@@ -31,7 +31,7 @@ fn file_operation_without_a_trash_tab_discards_the_cached_snapshot() {
 /// 那次可能早于这个变化：不打断它，读完照常用上，再读一次。
 #[test]
 fn a_change_while_the_trash_is_being_read_is_read_again_after() {
-    let changes: [(&str, fn(&mut FileBrowser) -> iced::Task<Message>); 5] = [
+    let changes: [(&str, fn(&mut FileBrowser) -> crate::task::Task<Message>); 5] = [
         ("visible panes", FileBrowser::reload_visible_panes),
         ("current", FileBrowser::reload_current),
         ("file drop", FileBrowser::reload_current_for_file_drop),

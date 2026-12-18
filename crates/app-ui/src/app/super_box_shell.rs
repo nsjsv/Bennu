@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_state::{CommandOutputStore, StoredCommandOutput, StoredCommandResult, StoredExit};
-use iced::Task;
 
 use super::super_box::SuperBoxMessage;
 use super::FileBrowser;

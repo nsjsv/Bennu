@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::app::global_error::GlobalErrorSource;
 use crate::app::smooth_scroll::smooth_scroll_id;
@@ -43,31 +43,31 @@ impl FileBrowser {
             ),
             DocumentPreviewMessage::Zoomed(zoom) => {
                 let scroll_region_id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-                self.preview_engine
+                crate::task::Task::iced(self.preview_engine
                     .zoom_document_preview(zoom, scroll_region_id)
-                    .map(Message::Preview)
+                    .map(Message::Preview))
             }
             DocumentPreviewMessage::PageTurned(turn) => {
                 let scroll_region_id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-                self.preview_engine
+                crate::task::Task::iced(self.preview_engine
                     .turn_document_page(turn, scroll_region_id)
-                    .map(Message::Preview)
+                    .map(Message::Preview))
             }
-            DocumentPreviewMessage::PageNumberEdited(draft) => self
+            DocumentPreviewMessage::PageNumberEdited(draft) => crate::task::Task::iced(self
                 .preview_engine
                 .edit_document_page_number(draft)
-                .map(Message::Preview),
+                .map(Message::Preview)),
             DocumentPreviewMessage::PageNumberSubmitted => {
                 let scroll_region_id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-                self.preview_engine
+                crate::task::Task::iced(self.preview_engine
                     .submit_document_page_number(scroll_region_id)
-                    .map(Message::Preview)
+                    .map(Message::Preview))
             }
             DocumentPreviewMessage::Text(message) => {
                 let scroll_region_id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-                self.preview_engine
+                crate::task::Task::iced(self.preview_engine
                     .handle_document_text(message, scroll_region_id)
-                    .map(Message::Preview)
+                    .map(Message::Preview))
             }
         }
     }
@@ -79,7 +79,7 @@ impl FileBrowser {
             .start_document_preview(path, max_file_bytes);
         self.retract_global_error(GlobalErrorSource::Preview);
         let session_save = self.request_browser_session_save();
-        Task::batch([command.map(Message::Preview), session_save])
+        Task::batch([crate::task::Task::iced(command.map(Message::Preview)), session_save])
     }
 
     pub(in crate::app) fn accept_document_preview_prepared(
@@ -90,18 +90,18 @@ impl FileBrowser {
         // 的 &mut preview_engine 字段借用重叠，先绑定局部值隔开两者。
         let layout_size = self.preview_surface_viewport();
         let scroll_region_id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-        self.preview_engine
+        crate::task::Task::iced(self.preview_engine
             .accept_document_preview_prepared(outcome, layout_size, scroll_region_id)
-            .map(Message::Preview)
+            .map(Message::Preview))
     }
 
     pub(in crate::app) fn accept_document_page_rendered(
         &mut self,
         outcome: DocumentPageRenderOutcome,
     ) -> Task<Message> {
-        self.preview_engine
+        crate::task::Task::iced(self.preview_engine
             .accept_document_page_rendered(outcome)
-            .map(Message::Preview)
+            .map(Message::Preview))
     }
 
     pub(in crate::app) fn handle_document_preview_scrolled(
@@ -119,16 +119,16 @@ impl FileBrowser {
             viewport_height,
             content_height,
         ) {
-            Some(command) => command.map(Message::Preview),
+            Some(command) => crate::task::Task::iced(command.map(Message::Preview)),
             None => Task::none(),
         }
     }
 
     pub(in crate::app) fn resize_document_preview(&mut self) -> Task<Message> {
         let scroll_region_id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-        self.preview_engine
+        crate::task::Task::iced(self.preview_engine
             .resize_document_preview(scroll_region_id)
-            .map(Message::Preview)
+            .map(Message::Preview))
     }
 }
 

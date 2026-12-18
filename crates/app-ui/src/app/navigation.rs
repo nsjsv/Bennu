@@ -1,5 +1,5 @@
 use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry};
-use iced::Task;
+use crate::task::Task;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 

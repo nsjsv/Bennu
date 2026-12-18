@@ -66,11 +66,11 @@ fn f3_splits_the_current_folder_and_merges_back_without_losing_tabs() {
 
 /// 跑完按键返回的任务，取出冲突检查带回来的传输（目标路径和是移动还是复制）。
 async fn checked_transfers(
-    task: iced::Task<crate::model::Message>,
+    task: crate::task::Task<crate::model::Message>,
 ) -> Option<(crate::model::TransferConflictMode, Vec<PathBuf>)> {
     use iced::futures::StreamExt;
 
-    let mut stream = iced_runtime::task::into_stream(task)?;
+    let mut stream = crate::task::into_iced_stream(task)?;
     while let Some(action) = stream.next().await {
         if let iced_runtime::Action::Output(crate::model::Message::TransferConflictsChecked {
             mode,

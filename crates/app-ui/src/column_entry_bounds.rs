@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use iced::{Element, Task};
+use crate::task::Task;
+use iced::Element;
 
 use crate::file_drag_hit_test_bounds::{
     file_drag_hit_test_bounds_command, FileDragHitTestBoundsRequest, FileDragHitTestMarker,

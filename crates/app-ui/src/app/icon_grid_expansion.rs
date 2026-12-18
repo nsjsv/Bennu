@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryDiscoveryBatch, DirectoryEntry};
-use iced::Task;
+use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::panes::BrowserPaneView;

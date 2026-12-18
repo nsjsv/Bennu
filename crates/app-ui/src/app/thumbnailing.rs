@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::DirectoryEntry;
-use iced::Task;
+use crate::task::Task;
 use thumbnails::ThumbnailRequest;
 
 use super::{FileBrowser, PaneIconGridViewport};

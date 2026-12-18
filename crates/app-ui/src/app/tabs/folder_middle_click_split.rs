@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::app::FileBrowser;
 use crate::model::{BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, Message, SplitAxis};

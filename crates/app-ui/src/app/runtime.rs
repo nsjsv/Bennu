@@ -45,12 +45,13 @@ pub(crate) fn run(
     crate::system_clipboard::use_wayland_data_device();
     iced::daemon(
         move || {
-            FileBrowser::boot(
+            let (browser, task) = FileBrowser::boot(
                 application_launch_request.clone(),
                 file_manager_activation.clone(),
                 initial_desktop_activation.clone(),
                 startup_rendering_environment.clone(),
-            )
+            );
+            (browser, task.into_iced())
         },
         super::slow_ui_trace::update,
         super::slow_ui_trace::view,

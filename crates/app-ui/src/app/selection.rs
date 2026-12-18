@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use file_core::{
     archive_opens_as_folder, is_supported_archive_path, DirectoryEntry, EntryNameKind, FileKind,
 };
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 

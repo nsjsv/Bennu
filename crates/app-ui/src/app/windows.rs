@@ -1,6 +1,7 @@
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
-use iced::{event, mouse, window, Rectangle, Size, Task};
+use iced::{event, mouse, window, Rectangle, Size};
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message, SettingsCategory, SettingsSubpage};
@@ -106,26 +107,26 @@ impl Operation<Message> for TextInputFocusCheck {
 }
 
 fn rename_input_focus_check_command() -> Task<Message> {
-    advanced_widget::operate(TextInputFocusCheck::new(
+    crate::task::Task::iced(advanced_widget::operate(TextInputFocusCheck::new(
         rename_input_id(),
         TextInputFocusCheckResult::Rename,
-    ))
+    )))
 }
 
 fn address_input_focus_check_command(pane_id: crate::model::BrowserPaneId) -> Task<Message> {
-    advanced_widget::operate(TextInputFocusCheck::new(
+    crate::task::Task::iced(advanced_widget::operate(TextInputFocusCheck::new(
         address_input_id(pane_id),
         TextInputFocusCheckResult::Address(pane_id),
-    ))
+    )))
 }
 
 fn search_input_focus_check_command(
     request: crate::model::SearchInputFocusCheckRequest,
 ) -> Task<Message> {
-    advanced_widget::operate(TextInputFocusCheck::new(
+    crate::task::Task::iced(advanced_widget::operate(TextInputFocusCheck::new(
         crate::view::search_input_id(),
         TextInputFocusCheckResult::Search(request),
-    ))
+    )))
 }
 
 impl FileBrowser {
@@ -239,7 +240,7 @@ impl FileBrowser {
         };
         self.preview_engine.window_identity.icon = Some(icon.clone());
         let windows = std::iter::once(self.main_window).chain(self.preview_engine.preview_window);
-        Task::batch(windows.map(|window| window::set_icon(window, icon.clone())))
+        Task::batch(windows.map(|window| crate::task::Task::iced(window::set_icon(window, icon.clone()))))
     }
 
     /// 开着就提到前面；没开先量主窗口所在的屏幕多大、读出记住的大小（在后台读库），都有了再开
@@ -250,7 +251,7 @@ impl FileBrowser {
             return Task::none();
         }
         let store = self.state_database.clone().map(WindowSizeStore::from);
-        window::monitor_size(self.main_window).then(move |screen| {
+        crate::task::Task::iced(window::monitor_size(self.main_window)).then(move |screen| {
             Task::perform(
                 crate::commands::read_window_sizes(store.clone(), SETTINGS_WINDOW_KEY),
                 move |remembered| Message::SettingsWindowPlaced { screen, remembered },
@@ -398,9 +399,9 @@ impl FileBrowser {
     /// 预览窗里按预览键关预览,与事件是否被控件捕获无关;除非文本预览搜索条的输入框
     /// 在打字:先查真实焦点再决定。
     pub(super) fn close_preview_window_from_its_keyboard(&mut self) -> Task<Message> {
-        bennu_preview::text_find_bar::unless_find_input_focused(
+        crate::task::Task::iced(bennu_preview::text_find_bar::unless_find_input_focused(
             Message::PreviewWindowCloseKeyConfirmed,
-        )
+        ))
     }
 
     /// 焦点查完回来时预览窗可能已经不在前台了。
@@ -423,7 +424,7 @@ impl FileBrowser {
         if let Some(window) = closed_window {
             self.clear_closed_window_focus(window);
         }
-        command.map(Message::Preview)
+        crate::task::Task::iced(command.map(Message::Preview))
     }
 
     pub(super) fn clear_closed_window_focus(&mut self, window: window::Id) {
@@ -811,7 +812,7 @@ impl FileBrowser {
                         pending_height = pending_size.height,
                         "preview resize still pending"
                     );
-                    return window::resize(window, preview_window_size_for_content(pending_size));
+                    return crate::task::Task::iced(window::resize(window, preview_window_size_for_content(pending_size)));
                 }
             } else {
                 preview_engine.preview_size = resized_size;

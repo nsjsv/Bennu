@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use super::RangeSource;

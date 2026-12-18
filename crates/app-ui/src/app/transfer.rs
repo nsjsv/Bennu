@@ -247,11 +247,11 @@ impl FileBrowser {
     }
 
     /// 右键「发送到手机」入口：以选中集合开启二维码下载会话并打开窗口。
-    pub(super) fn begin_qr_transfer_session(&mut self) -> iced::Task<Message> {
+    pub(super) fn begin_qr_transfer_session(&mut self) -> crate::task::Task<Message> {
         let paths = self.selected_paths_for_operation();
         if paths.is_empty() {
             // 无操作路径：静默返回（error-handling 规范）。
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         // 一次新的独立请求先终结旧会话（与 Preview 同语义）；窗口开着就提到前面。
         if let Some(previous) = self.transfer_session.take() {
@@ -270,7 +270,7 @@ impl FileBrowser {
             paths: paths.clone(),
         });
         let items = qr_items_from_paths(paths);
-        iced::Task::batch([
+        crate::task::Task::batch([
             self.prepare_auxiliary_window_open(),
             qr_transfer_session_command(items, cancel),
         ])
@@ -279,14 +279,14 @@ impl FileBrowser {
     pub(super) fn handle_transfer_message(
         &mut self,
         message: TransferMessage,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         match message {
             TransferMessage::SendToPhoneRequested => self.begin_qr_transfer_session(),
             TransferMessage::QrSessionStarted { urls } => {
                 if let Some(session) = &mut self.transfer_session {
                     session.phase = TransferSessionPhase::Ready(QrLinks::new(urls));
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::QrAddressSelected(index) => {
                 if let Some(TransferSessionPhase::Ready(links)) = self
@@ -296,7 +296,7 @@ impl FileBrowser {
                 {
                     links.choose(index);
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::QrAddressListRequested => {
                 if let Some(TransferSessionPhase::Ready(links)) = self
@@ -306,26 +306,26 @@ impl FileBrowser {
                 {
                     links.show_addresses();
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::QrSessionFailed(error) => {
                 if let Some(session) = &mut self.transfer_session {
                     session.phase = TransferSessionPhase::Failed(error);
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::QrEvent(event) => {
                 self.accept_qr_event(event);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DevicePressed { owner, device } => self.press_device(owner, device),
             TransferMessage::DeviceToggled { owner, fingerprint } => {
                 self.checked_devices.toggle(owner, fingerprint);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DirectSendProgress { task, progress } => {
                 self.accept_direct_send_progress(task, progress);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DirectSendFinished {
                 task,
@@ -334,23 +334,23 @@ impl FileBrowser {
             } => self.accept_direct_send_finished(task, &alias, outcome),
             TransferMessage::BatchProgress { batch, progress } => {
                 self.accept_batch_progress(batch, progress);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::BatchPrepared { batch, files } => {
                 self.accept_batch_prepared(batch, files)
             }
             TransferMessage::DirectSendDetailsToggled(fingerprint) => {
                 self.toggle_direct_send_details(&fingerprint);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::SendToCheckedPressed(owner) => self.send_to_checked_devices(owner),
             TransferMessage::CheckedCleared(owner) => {
                 self.checked_devices.clear(owner);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DirectSendPinChanged { fingerprint, value } => {
                 self.edit_direct_send_pin(&fingerprint, value);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DirectSendPinSubmitted(fingerprint) => {
                 self.submit_direct_send_pin(&fingerprint)
@@ -361,11 +361,11 @@ impl FileBrowser {
             TransferMessage::TaskCancelRequested(task) => self.cancel_transfer_task(task),
             TransferMessage::LocalSendPageSelected(page) => {
                 self.local_send_page = page;
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::HistoryLoaded(outcome) => {
                 self.accept_history_loaded(outcome);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::HistorySaved(error) => {
                 if let Some(error) = error {
@@ -376,20 +376,20 @@ impl FileBrowser {
                         "could not save the LocalSend transfer history"
                     );
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::HistoryClearPressed => self.clear_transfer_history(),
             TransferMessage::HistoryRecordOpened(id) => self.open_history_record(&id),
             TransferMessage::TaskClearRequested(task) => {
                 self.transfer_tasks.clear(task);
                 self.close_task_panel_once_empty();
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::IncomingAddToFavoritesToggled(add) => {
                 if let Some(incoming) = &mut self.incoming_transfer {
                     incoming.add_to_favorites = add;
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::IncomingConfirmed { accept } => self.confirm_incoming_transfer(accept),
             TransferMessage::IncomingMessageCopied => self.copy_incoming_message(),
@@ -398,39 +398,39 @@ impl FileBrowser {
                 if let Some(error) = error {
                     self.show_global_error(error);
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::IncomingMessageClosed => {
                 self.close_incoming_message();
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::ServiceEvent(event) => self.accept_local_send_service_event(event),
             TransferMessage::DevicesRefreshRequested => {
                 if let Some(runtime) = self.transfer_runtime.as_mut() {
                     runtime.devices.clear();
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::RefreshDevicesRequested => self.refresh_devices(),
             TransferMessage::ReceiverLockAcquired(lock) => self.accept_receiver_lock(lock),
             TransferMessage::ReceiverPortReleased => {
                 self.start_or_restart_local_send_service();
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DevicesRefreshed(generation) => {
                 self.accept_devices_refreshed(generation);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DeviceChecked {
                 generation,
                 fingerprint,
             } => {
                 self.accept_device_checked(generation, &fingerprint);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DownloadDirInputChanged(value) => {
                 self.edit_transfer_download_dir(value);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DownloadDirCommitted => self.commit_transfer_download_dir(),
             TransferMessage::DownloadDirChooserPressed => settings::download_dir_chooser_command(),
@@ -439,20 +439,20 @@ impl FileBrowser {
             }
             TransferMessage::DeviceAliasInputChanged(value) => {
                 self.transfer_device_alias_input = value;
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::DeviceAliasCommitted => self.commit_transfer_device_alias(),
             TransferMessage::ReceiveEnabledToggled => self.toggle_transfer_receive(),
             TransferMessage::PortInputChanged(value) => {
                 self.edit_transfer_port(value);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::PortCommitted => self.commit_transfer_port(),
             TransferMessage::AcceptModeSelected(mode) => self.select_transfer_accept_mode(mode),
             TransferMessage::ReceivePinToggled => self.toggle_receive_pin(),
             TransferMessage::ReceivePinInputChanged(value) => {
                 self.edit_receive_pin(value);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::ReceivePinCommitted => self.commit_receive_pin(),
             TransferMessage::LocalSendWindowRequested => self.open_local_send_window(),
@@ -460,39 +460,39 @@ impl FileBrowser {
             TransferMessage::LocalSendPathsChosen(Ok(paths)) => self.stage_local_send_paths(paths),
             TransferMessage::LocalSendPathsChosen(Err(error)) => {
                 self.show_global_error(error);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::StagedSizeMeasured { path, size } => {
                 self.accept_staged_size(&path, size);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::StagedItemRemoved(path) => {
                 self.remove_staged_item(&path);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::StagedItemsCleared => {
                 if let Some(window) = &mut self.local_send {
                     window.staged.clear();
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::StagedTabSelected(tab) => {
                 if let Some(window) = &mut self.local_send {
                     window.tab = tab;
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::StagedTextChanged(text) => {
                 if let Some(window) = &mut self.local_send {
                     window.text = text;
                 }
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::FavoritePressed(device) => self.favor_device(&device, None),
             TransferMessage::UnfavoritePressed(fingerprint) => self.unfavor_device(&fingerprint),
             TransferMessage::FavoriteAliasInputChanged { fingerprint, value } => {
                 self.edit_favorite_alias(fingerprint, value);
-                iced::Task::none()
+                crate::task::Task::none()
             }
             TransferMessage::FavoriteAliasCommitted(fingerprint) => {
                 self.commit_favorite_alias(&fingerprint)
@@ -532,14 +532,14 @@ impl FileBrowser {
     }
 
     /// 接收确认回写：要加入收藏时先换掉服务的收藏快照，再放行这次请求。
-    fn confirm_incoming_transfer(&mut self, accept: bool) -> iced::Task<Message> {
+    fn confirm_incoming_transfer(&mut self, accept: bool) -> crate::task::Task<Message> {
         let Some(incoming) = self.incoming_transfer.take() else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         let persist = if accept && incoming.add_to_favorites {
             self.favor_device(&incoming.device, None)
         } else {
-            iced::Task::none()
+            crate::task::Task::none()
         };
         let Some(runtime) = self.transfer_runtime.as_ref() else {
             return persist;
@@ -553,17 +553,17 @@ impl FileBrowser {
     }
 
     /// Escape/外部点击对 Modal 的清理语义：按拒绝收敛（dismiss_floating 调用）。
-    pub(super) fn reject_pending_incoming_transfer(&mut self) -> iced::Task<Message> {
+    pub(super) fn reject_pending_incoming_transfer(&mut self) -> crate::task::Task<Message> {
         let Some(incoming) = self.incoming_transfer.take() else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         if let Some(runtime) = self.transfer_runtime.as_ref() {
             runtime.handle.reject_session(&incoming.session_id);
         }
-        iced::Task::none()
+        crate::task::Task::none()
     }
 
-    fn accept_local_send_service_event(&mut self, event: ServiceEvent) -> iced::Task<Message> {
+    fn accept_local_send_service_event(&mut self, event: ServiceEvent) -> crate::task::Task<Message> {
         match event {
             ServiceEvent::DeviceSeen(device) => {
                 let favorite_refresh = self.refresh_favorite_from(&device);
@@ -622,12 +622,12 @@ impl FileBrowser {
                 }
             }
         }
-        iced::Task::none()
+        crate::task::Task::none()
     }
 
     /// 传输弹窗（接收确认、收到的文字）要盖在主窗口上：先清掉主窗口同层的输入状态
     /// （菜单、拖拽、框选、地址栏编辑），进行中的重命名照常提交。
-    fn prepare_transfer_modal(&mut self) -> iced::Task<Message> {
+    fn prepare_transfer_modal(&mut self) -> crate::task::Task<Message> {
         self.context_menu = None;
         self.open_with = None;
         self.operation_queue.close_panel();
@@ -645,7 +645,7 @@ impl FileBrowser {
         device: DeviceInfo,
         session_id: String,
         files: Vec<FileMetadata>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let rename_command = self.prepare_transfer_modal();
         self.incoming_transfer = Some(IncomingTransferConfirmation {
             device,
@@ -661,10 +661,10 @@ impl FileBrowser {
         &mut self,
         saved_paths: Vec<PathBuf>,
         failed: Vec<(String, String)>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         // 前台不通知；空会话（无成功也无失败）同样静默。
         if self.system_focused_window.is_some() || (saved_paths.is_empty() && failed.is_empty()) {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         let summary = tr!("Files received");
         let body = if failed.is_empty() {
@@ -706,8 +706,8 @@ fn qr_items_from_paths(paths: Vec<PathBuf>) -> Vec<QrItem> {
 fn qr_transfer_session_command(
     items: Vec<QrItem>,
     cancel: CancellationToken,
-) -> iced::Task<Message> {
-    iced::Task::stream(
+) -> crate::task::Task<Message> {
+    crate::task::Task::stream(
         iced::stream::channel(32, async move |mut output| {
             let server = tokio::select! {
                 _ = cancel.cancelled() => return,

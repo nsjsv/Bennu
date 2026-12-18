@@ -1,16 +1,19 @@
 use std::any::Any;
 
+use crate::task::Task;
 use bennu_theme::controls::FocusedTextControl;
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Focusable, Operation, Outcome, TextInput};
-use iced::{Rectangle, Task};
+use iced::Rectangle;
 
 use crate::model::Message;
 use crate::shortcuts::{FileContentKey, ShortcutAction};
 use crate::view::rename_input_id;
 
 pub(super) fn route_ignored_file_content_key(content_key: FileContentKey) -> Task<Message> {
-    advanced_widget::operate(FocusedTextInputShortcutRoute::new(content_key))
+    crate::task::Task::iced(advanced_widget::operate(
+        FocusedTextInputShortcutRoute::new(content_key),
+    ))
 }
 
 struct FocusedWidget {

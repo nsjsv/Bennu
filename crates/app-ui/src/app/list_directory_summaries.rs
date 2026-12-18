@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
-use iced::Task;
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;

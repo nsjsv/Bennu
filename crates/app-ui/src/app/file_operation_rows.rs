@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use file_operations::{FileOperationStatus, Landing};
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, FileOperationMenuState, Message, NavigationMode};

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use file_core::ResolvedEntryChange;
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;

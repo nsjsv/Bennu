@@ -1,7 +1,7 @@
 //! 接收任务：接受了的一次接收进任务面板，按文件累计进度，可以在这台电脑上取消。
 //! 还有面板与设备行共用的取消、清除入口。
 
-use iced::Task;
+use crate::task::Task;
 use local_send::{FileMetadata, ReceiveReport};
 
 use super::super::FileBrowser;

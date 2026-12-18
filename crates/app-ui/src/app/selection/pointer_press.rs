@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::app::{DOUBLE_CLICK_DISTANCE, DOUBLE_CLICK_THRESHOLD};

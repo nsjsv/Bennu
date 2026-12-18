@@ -5,7 +5,7 @@
 //! 后台流里把开着的接收收完才关，期间的事件照常进任务面板。
 
 use iced::futures::SinkExt;
-use iced::Task;
+use crate::task::Task;
 use local_send::{CancellationToken, LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveServer};
 use tokio::sync::broadcast;
 

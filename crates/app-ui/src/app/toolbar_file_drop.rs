@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use desktop_linux::{ApplicationLaunch, DefaultOpenings};
-use iced::Task;
+use crate::task::Task;
 
 use super::actions::ActionSubject;
 use super::global_error::GlobalErrorSource;

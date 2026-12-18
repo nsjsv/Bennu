@@ -8,8 +8,8 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
 
+use crate::task::Task;
 use file_core::{ArchiveCheckRequest, ArchiveExtractionRequest, ArchivePassword};
-use iced::Task;
 
 use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use bennu_preview::info_overlay::InfoRow;
 use iced::widget::text_editor;
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::info_panel_rows::InfoPanelRows;

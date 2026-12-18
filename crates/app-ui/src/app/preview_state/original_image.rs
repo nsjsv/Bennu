@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use file_core::DirectoryEntry;
-use iced::Task;
+use crate::task::Task;
 use thumbnails::ThumbnailRequest;
 use tokio_util::sync::CancellationToken;
 
@@ -59,9 +59,9 @@ impl FileBrowser {
         generation: u64,
         outcome: Result<OriginalImagePreview, String>,
     ) -> Task<Message> {
-        self.preview_engine
+        crate::task::Task::iced(self.preview_engine
             .accept_original_image_preview(path, generation, outcome)
-            .map(Message::Preview)
+            .map(Message::Preview))
     }
 
     pub(in crate::app) fn retry_image_preview(&mut self, path: PathBuf) -> Task<Message> {
@@ -262,10 +262,10 @@ impl FileBrowser {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                return self
+                return crate::task::Task::iced(self
                     .preview_engine
                     .start_animated_image_preview(path)
-                    .map(Message::Preview);
+                    .map(Message::Preview));
             }
             Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
             Ok(_) => {
@@ -280,10 +280,10 @@ impl FileBrowser {
                 );
             }
             Err(ImageProbeError::FfmpegMissing) => {
-                return self
+                return crate::task::Task::iced(self
                     .preview_engine
                     .show_image_tool_required(path)
-                    .map(Message::Preview);
+                    .map(Message::Preview));
             }
             Err(ImageProbeError::Failed(error)) => {
                 tracing::warn!(
@@ -317,10 +317,11 @@ impl FileBrowser {
                 .expect("image preview generation must own cancellation"),
         };
         // 在图片窗口里换图不改窗口大小（用户调过的留着）。
-        let window_command = self
-            .preview_engine
-            .fit_image_preview_window(Some((width, height)))
-            .map(Message::Preview);
+        let window_command = crate::task::Task::iced(
+            self.preview_engine
+                .fit_image_preview_window(Some((width, height)))
+                .map(Message::Preview),
+        );
         let Some(entry) = self.entry_for_path(&path).cloned() else {
             return Task::batch([window_command, original.load_command()]);
         };

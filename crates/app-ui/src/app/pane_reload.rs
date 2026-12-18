@@ -2,7 +2,7 @@
 //! 文件操作做完。磁盘监视报来的变化不是用户操作，直接用 `reload_pane`（见 `reload_observed_directory`）。
 //! 文件夹项数要不要重数各入口自己定：按操作精确失效的调用方先失效再调。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;

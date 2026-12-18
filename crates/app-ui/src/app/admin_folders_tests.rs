@@ -431,7 +431,7 @@ async fn checked_transfers(
     TransferAccess,
     Vec<file_operations::QueuedTransfer>,
 ) {
-    let mut stream = iced_runtime::task::into_stream(task).expect("a conflict check");
+    let mut stream = crate::task::into_iced_stream(task).expect("a conflict check");
     while let Some(action) = stream.next().await {
         if let Action::Output(Message::TransferConflictsChecked {
             mode,

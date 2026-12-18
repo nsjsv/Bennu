@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::super::FileBrowser;

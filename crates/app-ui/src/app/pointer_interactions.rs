@@ -1,5 +1,6 @@
 use super::FileBrowser;
-use iced::{mouse, window, Point, Task};
+use crate::task::Task;
+use iced::{mouse, window, Point};
 
 use crate::model::Message;
 
@@ -101,15 +102,18 @@ impl FileBrowser {
             self.cursor_position.set(Some(position));
             let preview_engine = &mut self.preview_engine;
             preview_engine.update_sqlite_tables_resize_drag(position);
-            return preview_engine
-                .preview_pointer_moved(position.y)
-                .map(Message::Preview);
+            return crate::task::Task::iced(
+                preview_engine
+                    .preview_pointer_moved(position.y)
+                    .map(Message::Preview),
+            );
         }
         if window == self.main_window && self.main_window_video_fullscreen {
-            return self
-                .preview_engine
-                .preview_pointer_moved(position.y)
-                .map(Message::Preview);
+            return crate::task::Task::iced(
+                self.preview_engine
+                    .preview_pointer_moved(position.y)
+                    .map(Message::Preview),
+            );
         }
         if window != self.main_window {
             return Task::none();

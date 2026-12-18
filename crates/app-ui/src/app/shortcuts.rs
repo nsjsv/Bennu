@@ -1,5 +1,6 @@
+use crate::task::Task;
+use iced::event;
 use iced::keyboard::{self, key};
-use iced::{event, Task};
 
 use super::tabs::TabDirection;
 use super::text_input_shortcuts;

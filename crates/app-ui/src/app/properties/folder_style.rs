@@ -3,7 +3,6 @@
 
 use bennu_localization::tr;
 use file_core::{FolderStyleChangeReport, FolderStyleEdit};
-use iced::Task;
 
 use super::{current_file_properties_request, file_properties_request_matches};
 use crate::app::FileBrowser;
@@ -11,6 +10,7 @@ use crate::model::{
     FilePropertiesKindDetails, FilePropertiesLoadState, FilePropertiesMessage,
     FilePropertiesPresentation, FilePropertiesRequest, Message,
 };
+use crate::task::Task;
 
 impl FileBrowser {
     pub(super) fn edit_properties_folder_style(&mut self, edit: FolderStyleEdit) -> Task<Message> {

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use crate::task::Task;
 use desktop_linux::{X11DndController, X11DndEvent, X11DndWindowHandle};
-use iced::{window, Task};
+use iced::window;
 
 use super::FileBrowser;
 use crate::model::{Message, X11DndMessage};
@@ -64,12 +65,14 @@ impl FileBrowser {
                 );
                 self.x11_dnd = Some(X11DndRuntime::new(handle, scale_factor));
                 let main_window = self.main_window;
-                return window::scale_factor(main_window).map(move |current_scale_factor| {
-                    Message::X11Dnd(X11DndMessage::ScaleFactorChanged {
-                        window: main_window,
-                        scale_factor: current_scale_factor,
-                    })
-                });
+                return crate::task::Task::iced(window::scale_factor(main_window).map(
+                    move |current_scale_factor| {
+                        Message::X11Dnd(X11DndMessage::ScaleFactorChanged {
+                            window: main_window,
+                            scale_factor: current_scale_factor,
+                        })
+                    },
+                ));
             }
             Ok(None) => {
                 tracing::debug!("X11 drag-and-drop unavailable for this window backend");

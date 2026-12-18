@@ -64,7 +64,7 @@ impl FileBrowser {
             .and_then(|runtime| runtime.receiver_failure.as_ref())
     }
 
-    pub(super) fn toggle_transfer_receive(&mut self) -> iced::Task<Message> {
+    pub(super) fn toggle_transfer_receive(&mut self) -> crate::task::Task<Message> {
         self.user_config.transfer_receive_enabled = !self.user_config.transfer_receive_enabled;
         self.start_or_restart_local_send_service();
         self.persist_user_preferences_command()
@@ -77,7 +77,7 @@ impl FileBrowser {
     }
 
     /// 不合法的输入只提示、不改配置也不重启，原端口照常用。
-    pub(super) fn commit_transfer_port(&mut self) -> iced::Task<Message> {
+    pub(super) fn commit_transfer_port(&mut self) -> crate::task::Task<Message> {
         let Some(port) = self
             .transfer_port_input
             .trim()
@@ -86,12 +86,12 @@ impl FileBrowser {
             .and_then(transfer_port_from)
         else {
             self.transfer_port_invalid = true;
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         self.transfer_port_invalid = false;
         self.transfer_port_input = port.to_string();
         if port == self.user_config.transfer_port {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         self.user_config.transfer_port = port;
         self.start_or_restart_local_send_service();
@@ -102,9 +102,9 @@ impl FileBrowser {
     pub(super) fn select_transfer_accept_mode(
         &mut self,
         mode: TransferAcceptMode,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         if mode == self.user_config.transfer_accept_mode {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         self.user_config.transfer_accept_mode = mode;
         self.start_or_restart_local_send_service();
@@ -112,14 +112,14 @@ impl FileBrowser {
     }
 
     /// 打开只是露出输入框，保存了 PIN 才生效；关掉 = 不要 PIN，并忘掉它（同官方）。
-    pub(super) fn toggle_receive_pin(&mut self) -> iced::Task<Message> {
+    pub(super) fn toggle_receive_pin(&mut self) -> crate::task::Task<Message> {
         self.transfer_pin_invalid = false;
         if self.transfer_pin_input.take().is_none() {
             self.transfer_pin_input = Some(String::new());
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         if self.user_config.transfer_receive_pin.take().is_none() {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         self.start_or_restart_local_send_service();
         self.persist_user_preferences_command()
@@ -133,17 +133,17 @@ impl FileBrowser {
     }
 
     /// 空的只提示、不生效；改了 PIN 重启接收（同官方），输错被拦的 IP 随之放开。
-    pub(super) fn commit_receive_pin(&mut self) -> iced::Task<Message> {
+    pub(super) fn commit_receive_pin(&mut self) -> crate::task::Task<Message> {
         let Some(input) = &mut self.transfer_pin_input else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         let Some(pin) = transfer_receive_pin_from(input) else {
             self.transfer_pin_invalid = true;
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         *input = pin.clone();
         if self.user_config.transfer_receive_pin.as_ref() == Some(&pin) {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         self.user_config.transfer_receive_pin = Some(pin);
         self.start_or_restart_local_send_service();
@@ -165,7 +165,7 @@ impl FileBrowser {
     }
 
     /// 清空 = 回到默认目录；必须是绝对路径。目录不存在没关系：接收服务启动时会创建。
-    pub(super) fn commit_transfer_download_dir(&mut self) -> iced::Task<Message> {
+    pub(super) fn commit_transfer_download_dir(&mut self) -> crate::task::Task<Message> {
         let trimmed = self.transfer_download_dir_input.trim();
         let configured = if trimmed.is_empty() {
             None
@@ -173,7 +173,7 @@ impl FileBrowser {
             let dir = PathBuf::from(trimmed);
             if !dir.is_absolute() {
                 self.transfer_download_dir_invalid = true;
-                return iced::Task::none();
+                return crate::task::Task::none();
             }
             Some(dir)
         };
@@ -183,18 +183,18 @@ impl FileBrowser {
     pub(super) fn accept_transfer_download_dir(
         &mut self,
         outcome: Result<Option<PathBuf>, String>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         match outcome {
             Ok(Some(dir)) => self.set_transfer_download_dir(Some(dir)),
-            Ok(None) => iced::Task::none(),
+            Ok(None) => crate::task::Task::none(),
             Err(error) => {
                 self.show_global_error(error);
-                iced::Task::none()
+                crate::task::Task::none()
             }
         }
     }
 
-    pub(super) fn commit_transfer_device_alias(&mut self) -> iced::Task<Message> {
+    pub(super) fn commit_transfer_device_alias(&mut self) -> crate::task::Task<Message> {
         let trimmed = self.transfer_device_alias_input.trim().to_owned();
         // 清空输入 = 回退 hostname 默认。
         let configured = (!trimmed.is_empty()).then_some(trimmed);
@@ -203,20 +203,20 @@ impl FileBrowser {
         // 输入框显示生效的名字：清空保存后显示回 hostname，输入行不再显示“没保存”。
         self.transfer_device_alias_input = self.effective_transfer_device_alias();
         if !changed {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         self.start_or_restart_local_send_service();
         self.persist_user_preferences_command()
     }
 
     /// 输入框和选择器共用的落地：输入框显示规范化后的值；目录没变不重启服务。
-    fn set_transfer_download_dir(&mut self, dir: Option<PathBuf>) -> iced::Task<Message> {
+    fn set_transfer_download_dir(&mut self, dir: Option<PathBuf>) -> crate::task::Task<Message> {
         self.transfer_download_dir_invalid = false;
         let changed = dir != self.user_config.transfer_download_dir;
         self.user_config.transfer_download_dir = dir;
         self.transfer_download_dir_input = self.configured_transfer_download_dir();
         if !changed {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         // 接收目录在服务启动时确定：改目录必须重启常驻服务。
         self.start_or_restart_local_send_service();
@@ -241,8 +241,8 @@ pub(crate) fn receiver_failure_message(failure: &ReceiverFailure) -> String {
 }
 
 /// 设置页接收目录选择。
-pub(super) fn download_dir_chooser_command() -> iced::Task<Message> {
-    iced::Task::perform(
+pub(super) fn download_dir_chooser_command() -> crate::task::Task<Message> {
+    crate::task::Task::perform(
         crate::commands::choose_directory(tr!("Choose receive directory")),
         |outcome| Message::Transfer(TransferMessage::DownloadDirChosen(outcome)),
     )

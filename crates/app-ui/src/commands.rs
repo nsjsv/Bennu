@@ -14,7 +14,7 @@ use file_core::{
     create_file_with_contents_at_available_name, scan_trash_with_cancellation, ScanOptions,
     TransferConflictCheck, TransferConflictItem, TransferConflictStrategy, TrashScan,
 };
-use iced::Task;
+use crate::task::Task;
 
 use tokio_util::sync::CancellationToken;
 

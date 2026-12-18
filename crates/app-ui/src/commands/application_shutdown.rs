@@ -1,5 +1,5 @@
+use crate::task::Task;
 use bennu_state::{StateDatabase, StoredApplicationShutdown};
-use iced::Task;
 
 use crate::model::Message;
 

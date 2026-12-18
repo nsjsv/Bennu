@@ -7,11 +7,12 @@
 use std::collections::{HashMap, HashSet};
 
 use desktop_linux::{NetworkNeighbor, NetworkNeighborhood, NetworkTarget};
-use iced::{Subscription, Task};
+use iced::Subscription;
 
 use super::runtime::network_neighborhood_subscription;
 use super::FileBrowser;
 use crate::model::{BrowserLocation, Message, NavigationMode};
+use crate::task::Task;
 
 #[derive(Debug, Clone)]
 pub(crate) enum NetworkNeighborhoodMessage {

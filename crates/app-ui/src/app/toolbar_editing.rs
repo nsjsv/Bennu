@@ -3,7 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use iced::{window, Point, Task};
+use iced::{window, Point};
+use crate::task::Task;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::Message;
@@ -191,7 +192,7 @@ impl FileBrowser {
             icon_choice: None,
             revision: 0,
         });
-        Task::batch([cancel_address_editing, window::gain_focus(self.main_window)])
+        Task::batch([cancel_address_editing, crate::task::Task::iced(window::gain_focus(self.main_window))])
     }
 
     pub(super) fn finish_toolbar_editing(&mut self) -> Task<Message> {

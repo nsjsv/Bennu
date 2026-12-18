@@ -1,7 +1,7 @@
+use crate::task::Task;
 use file_core::{
     resolve_directory_metadata, DirectoryEntry, DirectoryMetadataRequest, DirectoryMetadataResolver,
 };
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{

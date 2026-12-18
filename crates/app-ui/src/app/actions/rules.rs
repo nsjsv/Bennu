@@ -17,7 +17,8 @@ use file_search::filter_semantics::EntryFacts;
 use file_search::text_matching::{normalize_search_text, SearchTerms};
 use file_search::SearchFileKind;
 use iced::futures::SinkExt;
-use iced::{Subscription, Task};
+use iced::Subscription;
+use crate::task::Task;
 
 use super::run::RunPlan;
 use super::ActionMessage;

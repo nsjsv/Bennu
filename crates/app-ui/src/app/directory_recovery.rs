@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;

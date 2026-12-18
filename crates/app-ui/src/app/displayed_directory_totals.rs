@@ -2,7 +2,7 @@
 //! 文件信息补齐，写进条目本身（大小列、按大小排序、选中统计、缩略图都直接用上），再由条目求和。
 //! 「当前目录」与地址栏同源：多栏取最深打开的那一栏。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::app::panes::BrowserPaneView;

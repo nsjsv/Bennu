@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use file_core::{DiscoveredDirectoryEntry, ResolvedEntryChange};
-use iced::Task;
+use crate::task::Task;
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
 use iced::widget::image::Handle;
-use iced::Task;
+use crate::task::Task;
 
 use super::toolbar::ToolbarMessage;
 use super::FileBrowser;

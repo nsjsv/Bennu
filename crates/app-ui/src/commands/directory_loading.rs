@@ -1,9 +1,9 @@
+use crate::task::Task;
 use file_core::{
     discover_directory_with_progress, DirectoryDiscovery, DirectoryDiscoveryBatch, FileError,
     ScanOptions,
 };
 use iced::futures::SinkExt;
-use iced::Task;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;

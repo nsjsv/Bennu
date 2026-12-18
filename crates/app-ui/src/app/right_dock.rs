@@ -1,7 +1,8 @@
 //! 右侧停靠区在主窗口里：开关、拖宽、格间分隔线、拖面板换位置、右键菜单、写盘，以及格子的
 //! 几何（预览视口、拖放落点、分隔线都按它算）。布局本身的规则在 [`crate::right_dock`]。
 
-use iced::{Point, Rectangle, Size, Task};
+use iced::{Point, Rectangle, Size};
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, DockMenuPanelSection, Message, RightDockMenuState};

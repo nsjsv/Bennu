@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use file_core::{archive_opens_as_folder, FileKind};
-use iced::Task;
 
 use super::super::{
     global_error::GlobalErrorSource, right_preview_panel::PreviewLoadSurface, FileBrowser,
@@ -265,10 +265,11 @@ impl FileBrowser {
         if kind != FileKind::File {
             if self.is_seen_as_administrator(&path) {
                 // 文件夹预览按路径列内容，以管理员身份看着的读不了。
-                return self
-                    .preview_engine
-                    .show_file_facts(path, kind)
-                    .map(Message::Preview);
+                return crate::task::Task::iced(
+                    self.preview_engine
+                        .show_file_facts(path, kind)
+                        .map(Message::Preview),
+                );
             }
             // 目录由 load_preview 展开成文件夹预览，Symlink/Other 是文件卡片。
             let window_command =
@@ -278,24 +279,27 @@ impl FileBrowser {
             self.retract_global_error(GlobalErrorSource::Preview);
             return Task::batch([
                 window_command,
-                self.preview_engine
-                    .load_preview(
-                        path,
-                        kind,
-                        self.user_config.preview_extension_rules.clone(),
-                        self.options.clone(),
-                    )
-                    .map(Message::Preview),
+                crate::task::Task::iced(
+                    self.preview_engine
+                        .load_preview(
+                            path,
+                            kind,
+                            self.user_config.preview_extension_rules.clone(),
+                            self.options.clone(),
+                        )
+                        .map(Message::Preview),
+                ),
                 self.request_browser_session_save(),
             ]);
         }
         let Some(classification) =
             classify_preview_path(&path, &self.user_config.preview_extension_rules)
         else {
-            return self
-                .preview_engine
-                .show_file_facts(path, kind)
-                .map(Message::Preview);
+            return crate::task::Task::iced(
+                self.preview_engine
+                    .show_file_facts(path, kind)
+                    .map(Message::Preview),
+            );
         };
         if self.is_seen_as_administrator(&path) {
             // 只读副本拷好后从这里再进一次，大小关量的是副本。
@@ -307,9 +311,11 @@ impl FileBrowser {
         if limit == 0 {
             return self.continue_admitted_preview(path, classification);
         }
-        self.preview_engine
-            .check_size_before_preview(path, classification, limit)
-            .map(Message::Preview)
+        crate::task::Task::iced(
+            self.preview_engine
+                .check_size_before_preview(path, classification, limit)
+                .map(Message::Preview),
+        )
     }
 
     /// 过了大小关：空格窗口里远程挂载上要整个拿到本地才能解的文件先下载（下载完从会话边界
@@ -341,9 +347,14 @@ impl FileBrowser {
                 self.retract_global_error(GlobalErrorSource::Preview);
                 let generation = self.preview_engine.next_original_image_preview_generation();
                 Task::batch([
-                    self.preview_engine
-                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Image)
-                        .map(Message::Preview),
+                    crate::task::Task::iced(
+                        self.preview_engine
+                            .preview_window_deadline_command(
+                                path.clone(),
+                                PreviewWindowProfile::Image,
+                            )
+                            .map(Message::Preview),
+                    ),
                     image_preview_dimensions_command(path, generation),
                     self.request_browser_session_save(),
                 ])
@@ -351,17 +362,21 @@ impl FileBrowser {
             PreviewPathKind::Video => {
                 self.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
                 self.retract_global_error(GlobalErrorSource::Preview);
-                Task::batch([
-                    self.preview_engine
-                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
-                    self.preview_engine.load_preview(
-                        path,
-                        FileKind::File,
-                        self.user_config.preview_extension_rules.clone(),
-                        self.options.clone(),
-                    ),
-                ])
-                .map(Message::Preview)
+                crate::task::Task::iced(
+                    iced::Task::batch([
+                        self.preview_engine.preview_window_deadline_command(
+                            path.clone(),
+                            PreviewWindowProfile::Video,
+                        ),
+                        self.preview_engine.load_preview(
+                            path,
+                            FileKind::File,
+                            self.user_config.preview_extension_rules.clone(),
+                            self.options.clone(),
+                        ),
+                    ])
+                    .map(Message::Preview),
+                )
             }
             PreviewPathKind::Audio => {
                 let window_command =
@@ -371,14 +386,16 @@ impl FileBrowser {
                 self.retract_global_error(GlobalErrorSource::Preview);
                 Task::batch([
                     window_command,
-                    self.preview_engine
-                        .load_preview(
-                            path,
-                            FileKind::File,
-                            self.user_config.preview_extension_rules.clone(),
-                            self.options.clone(),
-                        )
-                        .map(Message::Preview),
+                    crate::task::Task::iced(
+                        self.preview_engine
+                            .load_preview(
+                                path,
+                                FileKind::File,
+                                self.user_config.preview_extension_rules.clone(),
+                                self.options.clone(),
+                            )
+                            .map(Message::Preview),
+                    ),
                     self.request_browser_session_save(),
                 ])
             }
@@ -393,14 +410,16 @@ impl FileBrowser {
                 self.retract_global_error(GlobalErrorSource::Preview);
                 Task::batch([
                     window_command,
-                    self.preview_engine
-                        .load_preview(
-                            path,
-                            FileKind::File,
-                            self.user_config.preview_extension_rules.clone(),
-                            self.options.clone(),
-                        )
-                        .map(Message::Preview),
+                    crate::task::Task::iced(
+                        self.preview_engine
+                            .load_preview(
+                                path,
+                                FileKind::File,
+                                self.user_config.preview_extension_rules.clone(),
+                                self.options.clone(),
+                            )
+                            .map(Message::Preview),
+                    ),
                     self.request_browser_session_save(),
                 ])
             }

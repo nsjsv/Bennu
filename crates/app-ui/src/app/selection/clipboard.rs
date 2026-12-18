@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use desktop_linux::{
     write_desktop_clipboard_text, write_file_clipboard, ClipboardImage, DesktopClipboardContent,
     FileClipboardError, FileClipboardOperation, FileClipboardSelection,
 };
 use file_core::{entry_name_with_suffix, TransferConflictStrategy};
-use iced::Task;
 
 use crate::app::global_error::GlobalErrorSource;
 use crate::app::paths::{self, PasteTargetMode};

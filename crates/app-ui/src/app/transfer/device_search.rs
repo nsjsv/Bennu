@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use iced::Task;
+use crate::task::Task;
 use local_send::DeviceInfo;
 
 use super::super::FileBrowser;

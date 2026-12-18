@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{available_conversion_encoders, ConversionEncoderAvailability, FileKind};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::{

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use crate::model::{

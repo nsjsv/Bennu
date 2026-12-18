@@ -11,7 +11,7 @@ use file_core::{
     is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
     FileKind, LinkTarget, ScanOptions,
 };
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{

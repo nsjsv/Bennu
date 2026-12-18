@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use file_search::{SearchPathPreferences, SearchRuntimeIdentity, SearchServiceStatus};
-use iced::Task;
+use crate::task::Task;
 
 use super::search_service_endpoint::{inspect_search_endpoint, SearchEndpointProbeFailure};
 pub(super) use super::search_service_systemd::{

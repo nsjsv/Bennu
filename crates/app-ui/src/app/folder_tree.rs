@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use iced::widget::scrollable::AbsoluteOffset;
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};
@@ -117,10 +117,10 @@ impl FileBrowser {
             .take_reveal()
             .and_then(|row| tree.scroll_target_for_row(row))
             .map(|y| {
-                iced::widget::operation::scroll_to(
+                crate::task::Task::iced(iced::widget::operation::scroll_to(
                     folder_tree_scroll_id(),
                     AbsoluteOffset { x: 0.0, y },
-                )
+                ))
             });
         Task::batch(requests.into_iter().map(list_folders).chain(scroll))
     }

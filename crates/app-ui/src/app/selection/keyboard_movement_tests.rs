@@ -13,7 +13,7 @@ fn default_column_geometry() -> crate::three_column_view::ColumnGeometry {
 }
 
 async fn widget_action_count(task: Task<Message>) -> usize {
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+    let Some(mut stream) = crate::task::into_iced_stream(task) else {
         return 0;
     };
     let mut count = 0;

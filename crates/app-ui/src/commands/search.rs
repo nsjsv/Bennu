@@ -1,9 +1,9 @@
+use crate::task::Task;
 use file_search::{
     default_socket_path, search_directory_fallback, search_via_socket_with_cancellation,
     SearchError, SearchExcludeRules, SearchProviderFailure, SearchQuery,
 };
 use iced::futures::SinkExt;
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{

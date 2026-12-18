@@ -1,8 +1,8 @@
 use std::num::NonZeroU32;
 use std::path::Path;
 
+use crate::task::Task;
 use file_search::{SearchRuntimeIdentity, SearchServiceStatus};
-use iced::Task;
 
 use super::search_service::{
     read_validated_search_service_with, SearchUnitAction, SearchUnitController, SearchUnitSnapshot,

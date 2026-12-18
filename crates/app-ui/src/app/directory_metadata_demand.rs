@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use file_core::{DirectoryEntry, DirectoryMetadataRequirement, DirectoryMetadataResolution};
-use iced::Task;
+use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;

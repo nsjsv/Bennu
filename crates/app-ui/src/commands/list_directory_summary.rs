@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::directory_summary::{count_directory_children, measure_directories, MeasureFailure};

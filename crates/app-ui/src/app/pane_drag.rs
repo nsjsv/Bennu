@@ -1,4 +1,5 @@
-use iced::{event, Point, Task};
+use crate::task::Task;
+use iced::{event, Point};
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::app::panes::SplitOverlayBounds;

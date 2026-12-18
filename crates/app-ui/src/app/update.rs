@@ -2,8 +2,8 @@ use super::entry_hover_recalc::ScrolledView;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
+use crate::task::Task;
 use file_operations::TransferAccess;
-use iced::Task;
 impl FileBrowser {
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         if !self.application_shutdown_phase.is_running() {
@@ -62,7 +62,7 @@ impl FileBrowser {
             command,
             right_preview_panel_command,
             fullscreen_command,
-            preview_surface_command,
+            crate::task::Task::iced(preview_surface_command),
             entry_tags_command,
             folder_styles_command,
             git_status_command,
@@ -222,7 +222,7 @@ impl FileBrowser {
                     .iter()
                     .find(|task| task.id == task_id)
                     .map(crate::operation_queue_display::file_operation_copy_text)
-                    .map(iced::clipboard::write)
+                    .map(|text| crate::task::Task::iced(iced::clipboard::write(text)))
                     .unwrap_or_else(Task::none)
             }
             Message::FileOperationMenuRequested(task_id) => {

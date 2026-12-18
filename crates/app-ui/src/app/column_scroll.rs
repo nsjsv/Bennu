@@ -1,9 +1,10 @@
 use std::path::Path;
 
+use crate::task::Task;
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Operation, Scrollable as ScrollableOperation};
 use iced::widget::scrollable;
-use iced::{Rectangle, Task, Vector};
+use iced::{Rectangle, Vector};
 
 use super::FileBrowser;
 use crate::model::{BrowserPaneId, ColumnBrowserViewport, Message, ScrollbarRegion};
@@ -85,13 +86,13 @@ impl FileBrowser {
         if viewport.offset_x <= f32::EPSILON || !viewport.offset_x.is_finite() {
             return Task::none();
         }
-        iced::widget::operation::scroll_to(
+        crate::task::Task::iced(iced::widget::operation::scroll_to(
             column_browser_scroll_id(pane_id),
             scrollable::AbsoluteOffset {
                 x: viewport.offset_x,
                 y: 0.0,
             },
-        )
+        ))
     }
 
     fn column_browser_viewport_for_pane(
@@ -125,11 +126,11 @@ impl FileBrowser {
         let column_left_x = (0..column_index)
             .map(|index| self.column_width(pane_id, index) + COLUMN_RESIZE_DIVIDER_WIDTH)
             .sum::<f32>();
-        advanced_widget::operate(ColumnBrowserRevealColumn {
+        crate::task::Task::iced(advanced_widget::operate(ColumnBrowserRevealColumn {
             target: column_browser_scroll_id(pane_id).into(),
             column_left_x,
             column_right_x: column_left_x + self.column_width(pane_id, column_index),
-        })
+        }))
     }
 }
 

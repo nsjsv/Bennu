@@ -135,7 +135,7 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
 async fn a_new_text_size_rereads_the_preview_window_size() {
     async fn asks_size_of(window: iced::window::Id, task: Task<crate::model::Message>) -> bool {
         use iced::futures::StreamExt;
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        let Some(mut stream) = crate::task::into_iced_stream(task) else {
             return false;
         };
         while let Some(action) = stream.next().await {

@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use desktop_linux::{DroppedPayload, FileAccess, FileClipboardOperation};
-use iced::{Point, Task};
+use iced::Point;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use super::drag::{resolve_file_drag_target, safe_file_drop_target};

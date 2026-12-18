@@ -7,8 +7,9 @@ use alacritty_terminal::index::{Column, Direction, Point};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::Term;
 
+use crate::task::Task;
 use iced::widget::{container, row, text};
-use iced::{Alignment, Element, Length, Task};
+use iced::{Alignment, Element, Length};
 
 use super::session::EventProxy;
 use super::TerminalPanelMessage;
@@ -108,7 +109,7 @@ impl FileBrowser {
         if self.terminal_panel.search.as_ref().map(|(owner, _)| *owner) != Some(session) {
             self.terminal_panel.search = Some((session, TerminalSearch::default()));
         }
-        iced::widget::operation::focus(search_input_id())
+        crate::task::Task::iced(iced::widget::operation::focus(search_input_id()))
     }
 
     pub(super) fn change_terminal_search(&mut self, query: String) {

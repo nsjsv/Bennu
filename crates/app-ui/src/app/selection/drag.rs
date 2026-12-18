@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::paths::{self, PasteTargetMode};
 use super::super::wayland_dnd::WaylandFileDragRequest;

@@ -76,7 +76,7 @@ async fn prepared_document_resets_stable_scrollable_before_page_commands() {
     };
 
     let task = browser.accept_document_preview_prepared(DocumentPrepareOutcome::Ready(prepared));
-    let mut stream = iced_runtime::task::into_stream(task).expect("prepared document task");
+    let mut stream = crate::task::into_iced_stream(task).expect("prepared document task");
     let action = stream
         .next()
         .await

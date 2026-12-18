@@ -60,7 +60,7 @@ impl FileBrowser {
         &mut self,
         owner: DeviceListOwner,
         device: DeviceInfo,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         if !self.has_outgoing(owner) {
             return self.check_device(device);
         }
@@ -117,13 +117,13 @@ impl FileBrowser {
         &mut self,
         fingerprint: &str,
         paths: Vec<std::path::PathBuf>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let Some(device) = self
             .send_targets()
             .into_iter()
             .find(|device| device.fingerprint == fingerprint)
         else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         self.begin_direct_sends(vec![device], Outgoing::Files(paths))
     }
@@ -132,7 +132,7 @@ impl FileBrowser {
     pub(super) fn send_to_checked_devices(
         &mut self,
         owner: DeviceListOwner,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let devices = self.checked_targets(owner);
         let outgoing = self.outgoing_of(owner);
         self.begin_direct_sends(devices, outgoing)

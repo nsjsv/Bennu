@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
+use crate::task::Task;
 use desktop_linux::{StorageDeviceId, StorageDeviceSnapshot};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::{sidebar_device_action_command, sidebar_devices_command};

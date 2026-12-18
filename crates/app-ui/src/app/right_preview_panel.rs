@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use crate::task::Task;
 use file_core::FileKind;
-use iced::{Element, Task};
+use iced::Element;
 
 use super::FileBrowser;
 use crate::model::{Message, PreviewSize, PreviewWindowProfile};
@@ -110,7 +111,7 @@ impl FileBrowser {
         let handed_over = self.preview_engine.hand_session_to_window()?;
         let on_network_mount = self.path_is_remote_mount(&path);
         Some(Task::batch([
-            handed_over.map(Message::Preview),
+            crate::task::Task::iced(handed_over.map(Message::Preview)),
             self.preview_content_presented(on_network_mount),
         ]))
     }
@@ -183,9 +184,11 @@ impl FileBrowser {
         &mut self,
         profile: PreviewWindowProfile,
     ) -> Task<Message> {
-        self.preview_engine
-            .preview_window_presentation_command(profile)
-            .map(Message::Preview)
+        crate::task::Task::iced(
+            self.preview_engine
+                .preview_window_presentation_command(profile)
+                .map(Message::Preview),
+        )
     }
 
     /// 当前预览表面的媒体区视口尺寸:独立窗口会话沿用窗口尺寸,

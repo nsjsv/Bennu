@@ -1,9 +1,10 @@
 use std::any::Any;
 use std::path::PathBuf;
 
+use crate::task::Task;
 use iced::advanced::widget;
 use iced::advanced::widget::operation::Outcome;
-use iced::{Rectangle, Task, Vector};
+use iced::{Rectangle, Vector};
 
 use crate::model::{
     BreadcrumbDropTargetBounds, BrowserPaneId, ColumnEntryBounds, DirectoryFileDragTargetBounds,
@@ -70,7 +71,9 @@ pub(crate) enum FileDragHitTestBoundsRequest {
 pub(crate) fn file_drag_hit_test_bounds_command(
     request: FileDragHitTestBoundsRequest,
 ) -> Task<Message> {
-    widget::operate(FileDragHitTestBoundsOperation::new(request))
+    crate::task::Task::iced(widget::operate(FileDragHitTestBoundsOperation::new(
+        request,
+    )))
 }
 
 #[derive(Debug, Clone)]

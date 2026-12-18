@@ -1,6 +1,6 @@
+use crate::task::Task;
 use desktop_linux::TerminalChoice;
 use file_core::{inspect_archive, ArchivePassword, FileError};
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::archive_extraction::{

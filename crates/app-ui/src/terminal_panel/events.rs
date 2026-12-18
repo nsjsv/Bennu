@@ -6,9 +6,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::task::Task;
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::term::ClipboardType;
-use iced::Task;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::session::{SessionEvent, SessionEventSender, SessionId};
@@ -193,10 +193,10 @@ impl FileBrowser {
                 terminal.write_input(format(size).as_bytes());
             }
             Event::ClipboardStore(ClipboardType::Clipboard, text) => {
-                return iced::clipboard::write(text);
+                return crate::task::Task::iced(iced::clipboard::write(text));
             }
             Event::ClipboardStore(ClipboardType::Selection, text) => {
-                return iced::clipboard::write_primary(text);
+                return crate::task::Task::iced(iced::clipboard::write_primary(text));
             }
             _ => {}
         }

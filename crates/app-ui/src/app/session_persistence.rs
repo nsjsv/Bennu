@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
+use crate::task::Task;
 use bennu_state::BrowserSessionStore;
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::save_browser_session_command;

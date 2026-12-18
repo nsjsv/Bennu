@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use file_core::type_ahead;
-use iced::Task;
+use crate::task::Task;
 
 use super::super::{FileBrowser, PendingKeyboardColumnFocus};
 use super::RangeSource;
@@ -177,9 +177,9 @@ impl FileBrowser {
         }
         let draft = self.update_address_draft(pane_id, first.to_string());
         Task::batch([
-            begin.chain(iced::widget::operation::move_cursor_to_end(
+            begin.chain(crate::task::Task::iced(iced::widget::operation::move_cursor_to_end(
                 crate::view::address_input_id(pane_id),
-            )),
+            ))),
             draft,
         ])
     }
@@ -454,13 +454,13 @@ impl FileBrowser {
         if scroll_delta.abs() <= f32::EPSILON {
             return Task::none();
         }
-        iced::widget::operation::scroll_by(
+        crate::task::Task::iced(iced::widget::operation::scroll_by(
             crate::app::smooth_scroll::smooth_scroll_id(&region),
             iced::widget::scrollable::AbsoluteOffset {
                 x: 0.0,
                 y: scroll_delta,
             },
-        )
+        ))
     }
 
     fn keyboard_selection_scroll(&self, path: &Path) -> Option<(ScrollbarRegion, f32)> {

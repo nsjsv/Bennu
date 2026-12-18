@@ -2,7 +2,7 @@
 //! 侧栏里点开就是这样一次搜索（范围是全部索引，同 `f:`）；右键移除。在框的文件模式里按 Ctrl+S
 //! 存下。存的是字：人看得懂，筛选的读法以后变了也照样能打开。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message, SmartFolderContextMenuState};

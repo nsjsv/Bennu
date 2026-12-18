@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
+use crate::task::Task;
 use bennu_state::UserSettingsStore;
-use iced::{Point, Task};
+use iced::Point;
 
 use crate::app::FileBrowser;
 use crate::commands::save_column_width_overrides_command;

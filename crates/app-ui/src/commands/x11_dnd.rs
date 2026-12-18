@@ -1,18 +1,19 @@
+use crate::task::Task;
 use desktop_linux::X11DndWindowHandle;
+use iced::window;
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use iced::{window, Task};
 
 use crate::model::{Message, X11DndMessage};
 
 pub(crate) fn x11_dnd_window_handle_command(window_id: window::Id) -> Task<Message> {
-    window::scale_factor(window_id).then(move |scale_factor| {
+    crate::task::Task::iced(window::scale_factor(window_id).then(move |scale_factor| {
         window::run(window_id, x11_dnd_window_handle).map(move |handle| {
             Message::X11Dnd(X11DndMessage::WindowHandleLoaded {
                 handle,
                 scale_factor,
             })
         })
-    })
+    }))
 }
 
 fn x11_dnd_window_handle(

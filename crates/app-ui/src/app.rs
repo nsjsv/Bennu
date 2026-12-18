@@ -169,7 +169,8 @@ use file_core::ScanOptions;
 use iced::event;
 use iced::keyboard;
 use iced::window;
-use iced::{time, Element, Point, Subscription, Task, Theme};
+use iced::{time, Element, Point, Subscription, Theme};
+use crate::task::Task;
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
@@ -670,9 +671,9 @@ impl FileBrowser {
         activation: Option<DesktopActivationEvent>,
     ) -> (window::Id, Task<Message>) {
         let (main_window, open) = window::open(main_window_settings(icon));
-        let open = open.then(move |window_id| {
+        let open = crate::task::Task::iced(open).then(move |window_id| {
             Task::batch([
-                measure_preview_display_command().map(Message::Preview),
+                crate::task::Task::iced(measure_preview_display_command().map(Message::Preview)),
                 wayland_dnd_window_handle_command(window_id),
                 x11_dnd_window_handle_command(window_id),
                 activation

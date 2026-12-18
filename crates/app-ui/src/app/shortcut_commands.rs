@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use file_core::FileKind;
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::open_new_window_command;
@@ -31,8 +31,8 @@ impl FileBrowser {
             self.summoned_search_box = true;
         }
         let input = crate::view::search_input_id();
-        iced::widget::operation::focus(input.clone())
-            .chain(iced::widget::operation::select_all(input))
+        crate::task::Task::iced(iced::widget::operation::focus(input.clone()))
+            .chain(crate::task::Task::iced(iced::widget::operation::select_all(input)))
             .chain(
                 self.request_search_input_focus_check(
                     SearchInputFocusCheckOrigin::KeyboardTraversal,

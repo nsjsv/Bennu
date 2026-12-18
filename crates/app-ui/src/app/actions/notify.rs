@@ -1,7 +1,7 @@
 //! 动作结束时的通知：每个动作三选一（默认 / 自己写 / 不通知）。动作里各步自己的
 //! "X 完成"通知一律不发，由任务结束收口拦下。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::run::{FinishedRun, RunStop};
 use crate::actions::{ActionNotice, NoticeValues};

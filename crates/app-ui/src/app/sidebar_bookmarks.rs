@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use file_core::FileKind;
-use iced::{Point, Rectangle, Task};
+use iced::{Point, Rectangle};
+use crate::task::Task;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::animation::elapsed_fraction as sidebar_bookmark_animation_progress;

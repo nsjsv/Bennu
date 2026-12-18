@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
+use crate::task::Task;
 use file_core::{archive_opens_as_folder, FileKind};
-use iced::Task;
 
 use super::super::right_preview_panel::PreviewLoadSurface;
 use super::FileBrowser;

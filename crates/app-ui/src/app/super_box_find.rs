@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
+use crate::task::Task;
 use file_search::{
     SearchFileKind, SearchHit, SearchMatchMode, SearchOrder, SearchQuery, SearchScope,
 };
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::super_box::SuperBoxMessage;

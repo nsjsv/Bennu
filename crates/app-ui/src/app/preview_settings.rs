@@ -1,4 +1,4 @@
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::config;

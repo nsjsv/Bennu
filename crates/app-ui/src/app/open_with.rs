@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
+use crate::task::Task;
 use desktop_linux::{Application, ApplicationLaunch, CommandHost, TypeApplications};
-use iced::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
@@ -171,7 +171,7 @@ impl FileBrowser {
         self.prepare_open_with_floating_state();
         Task::batch([
             open_with_listing_command(request, paths),
-            iced::widget::operation::focus(open_with_query_input_id()),
+            crate::task::Task::iced(iced::widget::operation::focus(open_with_query_input_id())),
         ])
     }
 

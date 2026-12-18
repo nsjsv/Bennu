@@ -1,5 +1,6 @@
+use crate::task::Task;
 use iced::widget::scrollable;
-use iced::{Point, Rectangle, Size, Task};
+use iced::{Point, Rectangle, Size};
 
 use super::smooth_scroll::smooth_scroll_id;
 use super::FileBrowser;
@@ -40,10 +41,10 @@ impl FileBrowser {
         // 滚动平移内容即落点快照软失效:滚动与后台重测同帧批量下发,
         // 新快照到达后高亮按当前指针位置重算,松手 freeze 始终有快照可用。
         Task::batch([
-            iced::widget::operation::scroll_by(
+            crate::task::Task::iced(iced::widget::operation::scroll_by(
                 smooth_scroll_id(&edge_scroll.region),
                 edge_scroll.offset,
-            ),
+            )),
             self.remeasure_file_drop_layout_after_scroll(),
         ])
     }

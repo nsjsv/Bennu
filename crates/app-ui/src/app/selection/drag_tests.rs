@@ -358,7 +358,7 @@ async fn ctrl_drag_inside_same_directory_queues_an_in_place_duplicate() {
 
     let task = browser.move_dragged_files(vec![source.clone()], directory.path().to_path_buf());
 
-    let mut stream = iced_runtime::task::into_stream(task).expect("conflict check task");
+    let mut stream = crate::task::into_iced_stream(task).expect("conflict check task");
     let mut checked_transfers = None;
     while let Some(action) = stream.next().await {
         if let iced_runtime::Action::Output(crate::model::Message::TransferConflictsChecked {

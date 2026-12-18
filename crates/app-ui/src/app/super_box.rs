@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{IndexedSearchOutcome, Message, NavigationMode, SettingsCategory};
@@ -162,7 +162,7 @@ impl FileBrowser {
     /// 从外面要框（`bennu --box`）：已经开着就留着，不像快捷键那样关掉它。
     pub(super) fn open_super_box(&mut self) -> Task<Message> {
         if self.super_box.is_some() {
-            return iced::widget::operation::focus(super_box_input_id());
+            return crate::task::Task::iced(iced::widget::operation::focus(super_box_input_id()));
         }
         self.toggle_super_box()
     }
@@ -185,7 +185,7 @@ impl FileBrowser {
         self.super_box = Some(opened);
         Task::batch([
             commit_rename,
-            iced::widget::operation::focus(super_box_input_id()),
+            crate::task::Task::iced(iced::widget::operation::focus(super_box_input_id())),
         ])
     }
 
@@ -404,7 +404,7 @@ impl FileBrowser {
         }
         Task::batch([
             lookup,
-            iced::widget::operation::move_cursor_to_end(super_box_input_id()),
+            crate::task::Task::iced(iced::widget::operation::move_cursor_to_end(super_box_input_id())),
         ])
     }
 
@@ -474,7 +474,7 @@ impl FileBrowser {
             // 算出来的复制走；式子不进历史。
             BoxRow::Answer(answer) => {
                 self.super_box = None;
-                iced::clipboard::write(answer)
+                crate::task::Task::iced(iced::clipboard::write(answer))
             }
             BoxRow::Rename(renamed) => {
                 self.super_box = None;

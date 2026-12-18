@@ -1,5 +1,5 @@
+use crate::task::Task;
 use file_core::DirectoryDiscoveryBatch;
-use iced::Task;
 
 use super::entry_changes::apply_to_expanded_directory;
 use super::listing_order::ListingOrder;

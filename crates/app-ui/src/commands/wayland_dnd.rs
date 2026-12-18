@@ -1,11 +1,14 @@
+use crate::task::Task;
 use desktop_linux::WaylandWindowHandle;
+use iced::window;
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use iced::{window, Task};
 
 use crate::model::Message;
 
 pub(crate) fn wayland_dnd_window_handle_command(window_id: window::Id) -> Task<Message> {
-    window::run(window_id, wayland_dnd_window_handle).map(Message::WaylandWindowHandleLoaded)
+    crate::task::Task::iced(
+        window::run(window_id, wayland_dnd_window_handle).map(Message::WaylandWindowHandleLoaded),
+    )
 }
 
 fn wayland_dnd_window_handle(

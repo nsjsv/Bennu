@@ -8,7 +8,7 @@ use std::sync::Arc;
 use file_search::{
     SearchMatchMode, SearchOrder, SearchQuery, SearchScope, SearchTextScope, MAX_QUERY_RESULTS,
 };
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::actions::RunPlan;

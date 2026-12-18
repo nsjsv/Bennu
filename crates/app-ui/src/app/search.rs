@@ -6,7 +6,7 @@ use file_search::{
     SearchError, SearchExcludeRules, SearchHit, SearchMatchMode, SearchQuery, SearchScope,
     SearchTextScope,
 };
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;
@@ -687,7 +687,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.search_service
             .incident_technical_detail(kind)
-            .map(iced::clipboard::write)
+            .map(|text| crate::task::Task::iced(iced::clipboard::write(text)))
             .unwrap_or_else(Task::none)
     }
 

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
+use crate::task::Task;
 use file_core::{TrashEntry, TrashScan};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::load_trash_command;

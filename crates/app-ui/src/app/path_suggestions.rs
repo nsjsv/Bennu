@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::path_suggestions_command;
@@ -295,7 +295,9 @@ impl FileBrowser {
         let request = session.replace_draft(draft, &address_bar_directory);
         Task::batch([
             path_suggestions_command(request),
-            iced::widget::operation::move_cursor_to_end(address_input_id(active_pane_id)),
+            crate::task::Task::iced(iced::widget::operation::move_cursor_to_end(
+                address_input_id(active_pane_id),
+            )),
         ])
     }
 
@@ -355,13 +357,13 @@ impl FileBrowser {
         &mut self,
         pane_id: BrowserPaneId,
     ) -> Task<Message> {
-        iced::widget::operation::scroll_to(
+        crate::task::Task::iced(iced::widget::operation::scroll_to(
             smooth_scroll_id(&ScrollbarRegion::AddressBar(pane_id)),
             iced::widget::scrollable::AbsoluteOffset {
                 x: f32::MAX,
                 y: 0.0,
             },
-        )
+        ))
         .chain(self.request_breadcrumb_drop_target_bounds_measurement())
     }
 }
@@ -369,8 +371,8 @@ impl FileBrowser {
 fn focus_address_input(pane_id: BrowserPaneId) -> Task<Message> {
     let input_id = address_input_id(pane_id);
     Task::batch([
-        iced::widget::operation::focus(input_id.clone()),
-        iced::widget::operation::select_all(input_id),
+        crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
+        crate::task::Task::iced(iced::widget::operation::select_all(input_id)),
     ])
 }
 

@@ -6,12 +6,13 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::task::Task;
 use file_core::{
     algorithms_matching_digest, compute_file_checksums, find_checksum_entry, is_plausible_digest,
     parse_checksum_file, ChecksumAlgorithm, ChecksumFileContent, FileChecksums, FileKind,
 };
 use iced::futures::SinkExt;
-use iced::{stream, Task};
+use iced::stream;
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;

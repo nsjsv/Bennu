@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super_box::SuperBoxMessage;
 use crate::model::Message;

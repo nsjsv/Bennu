@@ -1,5 +1,5 @@
+use crate::task::Task;
 use bennu_state::{PreferencesChange, UserSettingsStore};
-use iced::Task;
 
 use crate::config;
 use crate::model::Message;

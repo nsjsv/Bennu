@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::model::{
     BrowserLocation, BrowserSessionSnapshot, ClassifiedStartupSession, Message,

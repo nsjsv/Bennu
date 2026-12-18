@@ -1,4 +1,5 @@
-use iced::{Point, Task};
+use crate::task::Task;
+use iced::Point;
 
 use crate::model::{BrowserPaneLayout, Message, SplitAxis};
 

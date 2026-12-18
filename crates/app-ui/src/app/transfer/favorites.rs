@@ -9,7 +9,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 use local_send::{DeviceInfo, FindDeviceError};
 
 use super::super::FileBrowser;

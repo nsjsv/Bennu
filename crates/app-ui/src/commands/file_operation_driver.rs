@@ -9,8 +9,8 @@ use file_operations::{
 /// 驱动者是 `Task::stream`:一次性托付给执行器跑到流结束,不进订阅 hash 名册,
 /// 不会被 subscription() 重评估静默回收。它要么发出 `FileOperationFinished`,要么整个进程
 /// 没了(release 是 panic = "abort"),所以不需要另外检测它死没死。
-pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> iced::Task<Message> {
-    iced::Task::stream(iced::stream::channel(
+pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> crate::task::Task<Message> {
+    crate::task::Task::stream(iced::stream::channel(
         FILE_OPERATION_EVENT_CAPACITY,
         async move |mut output| {
             let task_id = task.id;
@@ -83,7 +83,7 @@ mod tests {
         let task_id = running.id;
 
         let mut stream =
-            iced_runtime::task::into_stream(file_operation_driver_task(running)).unwrap();
+            crate::task::into_iced_stream(file_operation_driver_task(running)).unwrap();
         let mut messages = Vec::new();
         while let Some(action) = stream.next().await {
             if let iced_runtime::Action::Output(message) = action {

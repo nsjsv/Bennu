@@ -1,8 +1,8 @@
 //! 测试用：像正式版一样把任务跑完——任务产生的消息交回 `update`，直到没有新的事可做。
 //! 队列驱动者真的执行文件操作。
 
+use crate::task::Task;
 use iced::futures::StreamExt;
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -10,7 +10,7 @@ use crate::model::Message;
 pub(crate) async fn drive(browser: &mut FileBrowser, task: Task<Message>) {
     let mut pending = vec![task];
     while let Some(task) = pending.pop() {
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        let Some(mut stream) = crate::task::into_iced_stream(task) else {
             continue;
         };
         while let Some(action) =

@@ -7,7 +7,7 @@ use file_core::mime::MimeDatabase;
 use file_core::{FileKind, MediaByName};
 use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::SinkExt;
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::directory_summary::{measure_directories, metadata_disk_size, MeasureFailure};

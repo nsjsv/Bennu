@@ -1,10 +1,11 @@
 //! 预览窗里的预览键关窗口，与事件有没有被窗内控件捕获无关。内容路由在辅助窗口里被启用门挡掉，
 //! 没被捕获的 Space 若交给它，会被静默丢弃（2026-11-19 键位重写后的回归）。
 
+use crate::task::Task;
 use iced::event::Status;
 use iced::futures::StreamExt;
 use iced::keyboard::{key::Named, Key, Modifiers};
-use iced::{window, Task};
+use iced::window;
 use iced_runtime::Action;
 
 use super::FileBrowser;
@@ -33,7 +34,7 @@ fn press_space(browser: &mut FileBrowser, status: Status) -> Task<Message> {
 /// 把“搜索条输入框没在打字”的检查跑一遍并取回它确认后发出的消息；任务没做检查时返回 None。
 /// 预览窗里此时没有搜索条，检查必然通过。
 async fn find_input_check_outcome(task: Task<Message>) -> Option<Message> {
-    let mut stream = iced_runtime::task::into_stream(task)?;
+    let mut stream = crate::task::into_iced_stream(task)?;
     let Some(Action::Widget(check)) = stream.next().await else {
         return None;
     };

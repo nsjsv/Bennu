@@ -1,4 +1,5 @@
-use iced::{Point, Task};
+use crate::task::Task;
+use iced::Point;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::{

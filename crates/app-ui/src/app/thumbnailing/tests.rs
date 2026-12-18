@@ -784,7 +784,7 @@ async fn each_thumbnail_comes_back_as_its_own_message() {
         })
         .collect();
 
-    let stream = iced_runtime::task::into_stream(crate::commands::thumbnail_commands(
+    let stream = crate::task::into_iced_stream(crate::commands::thumbnail_commands(
         cache.path().to_path_buf(),
         works,
     ))

@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::task::Task;
 use file_core::DirectoryEntry;
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::Message;

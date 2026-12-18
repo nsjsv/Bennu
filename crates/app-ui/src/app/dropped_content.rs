@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
+use crate::task::Task;
 use desktop_linux::{web_link_desktop_entry, DroppedContent};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::create_clipboard_file_command;

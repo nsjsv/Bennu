@@ -4,7 +4,7 @@
 use bennu_theme::smooth_scroll::is_gesture_end;
 use iced::mouse::ScrollDelta;
 use iced::widget::scrollable::AbsoluteOffset;
-use iced::Task;
+use crate::task::Task;
 
 use super::super::smooth_scroll::smooth_scroll_id;
 use super::super::FileBrowser;
@@ -87,13 +87,13 @@ impl FileBrowser {
                 continue;
             };
             if let Some(offset_x) = scroll.offset_revealing(index) {
-                reveals.push(iced::widget::operation::scroll_to(
+                reveals.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
                     smooth_scroll_id(&ScrollbarRegion::TabStrip(pane.id)),
                     AbsoluteOffset {
                         x: Some(offset_x),
                         y: None,
                     },
-                ));
+                )));
             }
         }
         Task::batch(reveals)

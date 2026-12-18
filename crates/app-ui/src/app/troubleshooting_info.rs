@@ -3,7 +3,8 @@
 //! 只放版本和环境，不放路径、文件名、用户名。标签固定用英文：给开发者看，各语言用户贴出来的格式一样。
 //! 渲染器问的是渲染器本身（显卡初始化失败会悄悄退回软件渲染，启动探针的结果看不出来）。
 
-use iced::{Task, window};
+use iced::window;
+use crate::task::Task;
 use iced_runtime::system;
 
 use super::FileBrowser;
@@ -130,7 +131,7 @@ impl FileBrowser {
     /// 先问主窗口的缩放，再问渲染器，两样都到了再拼文字。
     pub(super) fn copy_troubleshooting_info(&self) -> Task<Message> {
         let app = self.troubleshooting_app_summary();
-        window::scale_factor(self.main_window).then(move |window_scale| {
+        crate::task::Task::iced(window::scale_factor(self.main_window).then(move |window_scale| {
             let app = app.clone();
             system::information().map(move |renderer| {
                 Message::TroubleshootingInfoGathered(troubleshooting_text(
@@ -140,12 +141,12 @@ impl FileBrowser {
                     &SystemSummary::read(),
                 ))
             })
-        })
+        }))
     }
 
     pub(super) fn finish_troubleshooting_info_copy(&mut self, text: String) -> Task<Message> {
         self.troubleshooting_info_copied = true;
-        iced::clipboard::write(text)
+        crate::task::Task::iced(iced::clipboard::write(text))
     }
 
     fn troubleshooting_app_summary(&self) -> AppSummary {

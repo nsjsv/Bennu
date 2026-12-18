@@ -1,8 +1,9 @@
+use crate::task::Task;
 use desktop_linux::{
     WaylandDndDropOrigin, WaylandDndDropPosition, WaylandDndFileDrop, WaylandFileDragSessionId,
     WaylandFileDragSourceEvent, WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
-use iced::{Point, Task};
+use iced::Point;
 
 use crate::app::FileBrowser;
 use crate::file_drag_hit_test_bounds::{

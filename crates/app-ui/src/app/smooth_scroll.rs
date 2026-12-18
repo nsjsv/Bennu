@@ -3,7 +3,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use bennu_theme::smooth_scroll::{SmoothScroll, SmoothScrollAxis};
-use iced::{mouse, Task};
+use iced::mouse;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::config::ViewDensityLevel;

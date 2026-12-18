@@ -4,8 +4,8 @@
 //! `ListScrolled`/`IconGridScrolled` 同款的状态写入成对出现。定位数据
 //! 与渲染同源:列表取合并行流、网格取根面板 flow,不重算分组。
 
+use crate::task::Task;
 use iced::widget::scrollable;
-use iced::Task;
 
 use super::smooth_scroll::smooth_scroll_id;
 use super::FileBrowser;
@@ -74,13 +74,13 @@ impl FileBrowser {
                 );
                 let region = ScrollbarRegion::PaneList(pane_id);
                 Task::batch([
-                    iced::widget::operation::scroll_to(
+                    crate::task::Task::iced(iced::widget::operation::scroll_to(
                         smooth_scroll_id(&region),
                         scrollable::AbsoluteOffset {
                             x: None,
                             y: Some(target),
                         },
-                    ),
+                    )),
                     self.handle_list_scrolled(pane_id, target, viewport_height),
                 ])
             }
@@ -106,13 +106,13 @@ impl FileBrowser {
                 );
                 let region = ScrollbarRegion::PaneIcons(pane_id);
                 Task::batch([
-                    iced::widget::operation::scroll_to(
+                    crate::task::Task::iced(iced::widget::operation::scroll_to(
                         smooth_scroll_id(&region),
                         scrollable::AbsoluteOffset {
                             x: None,
                             y: Some(target),
                         },
-                    ),
+                    )),
                     self.handle_icon_grid_scrolled(
                         pane_id,
                         target,

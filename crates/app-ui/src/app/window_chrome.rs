@@ -1,4 +1,5 @@
-use iced::{window, Task};
+use iced::window;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{Message, WindowFrameState};
@@ -22,22 +23,23 @@ impl FileBrowser {
     }
 
     pub(super) fn minimize_window(&self, window: window::Id) -> Task<Message> {
-        window::minimize(window, true)
+        crate::task::Task::iced(window::minimize(window, true))
     }
 
     pub(super) fn toggle_window_maximized(&self, window: window::Id) -> Task<Message> {
-        window::toggle_maximize(window).chain(self.observe_window_maximized(window))
+        crate::task::Task::iced(window::toggle_maximize(window))
+            .chain(self.observe_window_maximized(window))
     }
 
     pub(super) fn observe_window_maximized(&self, window: window::Id) -> Task<Message> {
-        window::is_maximized(window).map(move |is_maximized| {
+        crate::task::Task::iced(window::is_maximized(window).map(move |is_maximized| {
             let frame_state = if is_maximized {
                 WindowFrameState::Maximized
             } else {
                 WindowFrameState::Restored
             };
             Message::WindowMaximizedObserved(window, frame_state)
-        })
+        }))
     }
 
     pub(super) fn accept_window_maximized_observation(
@@ -60,7 +62,7 @@ impl FileBrowser {
     }
 
     pub(super) fn start_window_drag(&self, window: window::Id) -> Task<Message> {
-        window::drag(window)
+        crate::task::Task::iced(window::drag(window))
     }
 
     pub(super) fn start_window_resize(
@@ -69,7 +71,7 @@ impl FileBrowser {
         direction: window::Direction,
     ) -> Task<Message> {
         match self.window_frame_state(window) {
-            WindowFrameState::Restored => window::drag_resize(window, direction),
+            WindowFrameState::Restored => crate::task::Task::iced(window::drag_resize(window, direction)),
             WindowFrameState::Maximized => Task::none(),
         }
     }

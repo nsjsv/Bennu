@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;

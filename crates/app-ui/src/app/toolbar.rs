@@ -1,7 +1,8 @@
 //! 上下两条工具栏：按钮按下、「»」打开，以及画栏要问的状态（按钮能不能点、亮不亮，顶部此刻
 //! 排一行还是两行）。
 
-use iced::{Point, Rectangle, Task};
+use iced::{Point, Rectangle};
+use crate::task::Task;
 
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::segmented_buttons::SEGMENT_WIDTH;

@@ -2,7 +2,7 @@
 //! 交给任务的主人：撤销重放的交给重放（它可能接着放下一项），动作里的交给那次运行
 //! （它可能接着做下一步），其余的是用户直接做的，记成普通历史。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::Message;

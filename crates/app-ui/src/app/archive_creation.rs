@@ -3,11 +3,11 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{
     validate_entry_name, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveFormat,
     ArchivePassword, ExternalTool, FileKind, InvalidEntryName,
 };
-use iced::Task;
 
 use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;
@@ -340,7 +340,9 @@ impl FileBrowser {
             }
             ArchiveCreationMessage::CopySevenZipInstallCommand => {
                 match ExternalTool::SevenZip.install_command() {
-                    Some(command) => iced::clipboard::write(command.to_owned()),
+                    Some(command) => {
+                        crate::task::Task::iced(iced::clipboard::write(command.to_owned()))
+                    }
                     None => Task::none(),
                 }
             }

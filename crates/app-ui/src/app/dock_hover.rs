@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::Message;

@@ -1,5 +1,5 @@
+use crate::task::Task;
 use bennu_state::{PreferencesChange, UserSettingsStore};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::{save_app_config_command, save_user_preferences_command};

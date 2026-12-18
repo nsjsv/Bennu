@@ -3,7 +3,7 @@
 //!
 //! 服务收到就回了 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
 
-use iced::Task;
+use crate::task::Task;
 use local_send::DeviceInfo;
 
 use super::super::FileBrowser;
@@ -76,7 +76,7 @@ impl FileBrowser {
             return Task::none();
         };
         message.copied = true;
-        iced::clipboard::write(message.text.clone())
+        crate::task::Task::iced(iced::clipboard::write(message.text.clone()))
     }
 
     pub(super) fn open_incoming_message_link(&mut self) -> Task<Message> {

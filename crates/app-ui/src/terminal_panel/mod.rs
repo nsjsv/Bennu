@@ -23,7 +23,8 @@ pub(crate) mod view;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use iced::{Point, Task};
+use iced::Point;
+use crate::task::Task;
 
 use crate::app::FileBrowser;
 use crate::model::Message;
@@ -411,8 +412,8 @@ impl FileBrowser {
             TerminalPanelMessage::GridPressed => self.give_keyboard_to_terminal(),
             TerminalPanelMessage::PasteRequested => {
                 self.context_menu = None;
-                return iced::clipboard::read()
-                    .map(|text| Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text)));
+                return crate::task::Task::iced(iced::clipboard::read()
+                    .map(|text| Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text))));
             }
             TerminalPanelMessage::MenuRequested => {
                 let has_selection = self
@@ -433,7 +434,7 @@ impl FileBrowser {
                     .active_tab()
                     .and_then(|tab| tab.session.emulator.select_all())
                 {
-                    return iced::clipboard::write_primary(text);
+                    return crate::task::Task::iced(iced::clipboard::write_primary(text));
                 }
             }
             TerminalPanelMessage::ClearRequested => {
@@ -472,7 +473,7 @@ impl FileBrowser {
                 self.context_menu = None;
                 if let Some(active_tab) = self.terminal_panel.active_tab() {
                     if let Some(text) = active_tab.session.emulator.selection_string() {
-                        return iced::clipboard::write::<Message>(text);
+                        return crate::task::Task::iced(iced::clipboard::write::<Message>(text));
                     }
                 }
             }
@@ -512,9 +513,9 @@ impl FileBrowser {
                     ));
                 }
                 iced::keyboard::Key::Character("v") => {
-                    return Some(iced::clipboard::read().map(|text| {
+                    return Some(crate::task::Task::iced(iced::clipboard::read().map(|text| {
                         Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text))
-                    }));
+                    })));
                 }
                 _ => {}
             }

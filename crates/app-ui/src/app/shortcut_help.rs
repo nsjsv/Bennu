@@ -1,7 +1,7 @@
 //! F1 快捷键一览的开关。
 
+use crate::task::Task;
 use iced::keyboard;
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::Message;

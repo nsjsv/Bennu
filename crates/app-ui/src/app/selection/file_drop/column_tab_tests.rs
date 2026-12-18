@@ -130,7 +130,7 @@ fn column_tab_drop_rejects_destination_changed_after_target_was_frozen() {
         vec![source],
     );
 
-    assert!(iced_runtime::task::into_stream(task).is_none());
+    assert!(crate::task::into_iced_stream(task).is_none());
     assert!(browser.file_drop_prompt.is_none());
     assert!(browser.operation_queue.tasks().is_empty());
 }

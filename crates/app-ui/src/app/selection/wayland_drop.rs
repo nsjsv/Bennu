@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::task::Task;
 use desktop_linux::{
     FileClipboardOperation, FileClipboardSelection, WaylandDndDropOrigin, WaylandDndDropPosition,
     WaylandDndFileDrop, WaylandFileDragIcon, WaylandFileDragSourceEvent,
@@ -9,7 +10,7 @@ use desktop_linux::{
 };
 use file_core::{DirectoryEntry, DirectoryScan, EntryMetadata, FileKind};
 use iced::futures::StreamExt;
-use iced::{Point, Rectangle, Size, Task};
+use iced::{Point, Rectangle, Size};
 use iced_runtime::Action;
 
 use super::super::FileBrowser;
@@ -217,7 +218,7 @@ fn install_internal_source(
 }
 
 async fn transfer_request(task: Task<Message>) -> (TransferConflictMode, Vec<QueuedTransfer>) {
-    let mut stream = iced_runtime::task::into_stream(task).expect("transfer task");
+    let mut stream = crate::task::into_iced_stream(task).expect("transfer task");
     while let Some(action) = stream.next().await {
         if let Action::Output(Message::TransferConflictsChecked {
             mode, transfers, ..
@@ -1114,7 +1115,7 @@ async fn content_dropped_from_a_browser_is_saved_as_new_files_without_asking() {
         browser.file_drop_prompt.is_none(),
         "content never asks copy or move"
     );
-    let mut stream = iced_runtime::task::into_stream(saved).expect("a save");
+    let mut stream = crate::task::into_iced_stream(saved).expect("a save");
     while let Some(action) = stream.next().await {
         if let Action::Output(Message::ClipboardFileCreated(created)) = action {
             let created = created.expect("saved");

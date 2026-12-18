@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use file_operations::FileOperationOutcome;
-use iced::Task;
+use crate::task::Task;
 
 use super::steps::{prepare_step, FollowUp, PreparedStep, StepContext, StepPlan};
 use super::ActionMessage;

@@ -12,7 +12,7 @@ mod steps;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::Task;
+use crate::task::Task;
 
 pub(crate) use editor::EditorMessage;
 pub(crate) use library_loading::action_library_subscription;

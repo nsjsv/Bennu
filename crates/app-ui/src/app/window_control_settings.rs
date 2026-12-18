@@ -1,4 +1,4 @@
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{Message, WindowControlKind, WindowControlSide};
@@ -79,7 +79,7 @@ mod sidebar_style_tests {
 
 #[cfg(test)]
 mod tests {
-    use iced_runtime::task::into_stream;
+    use crate::task::into_iced_stream as into_stream;
 
     use super::*;
     use crate::config;

@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use iced::{Point, Rectangle, Task};
+use crate::task::Task;
+use iced::{Point, Rectangle};
 
 use super::FileBrowser;
 use crate::app::POINTER_DRAG_ACTIVATION_DISTANCE;

@@ -1,6 +1,6 @@
 //! 关闭标签页（键盘：关掉窗格或窗口的最后一个）与恢复刚关掉的标签页。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use crate::model::{

@@ -8,7 +8,7 @@ use alacritty_terminal::index::{Column, Direction, Point};
 use alacritty_terminal::term::search::{RegexIter, RegexSearch};
 use alacritty_terminal::term::Term;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::emulator::grid_point;
 use super::session::EventProxy;

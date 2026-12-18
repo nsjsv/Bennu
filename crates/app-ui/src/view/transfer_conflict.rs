@@ -98,7 +98,7 @@ pub(super) fn transfer_conflict_panel<'a>(
     dialog.into()
 }
 
-fn conflict_title(conflict: &TransferConflictItem) -> String {
+pub(crate) fn conflict_title(conflict: &TransferConflictItem) -> String {
     let file_name = conflict
         .target
         .file_name()
@@ -120,7 +120,7 @@ fn conflict_title(conflict: &TransferConflictItem) -> String {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum ConflictFileSectionKind {
+pub(crate) enum ConflictFileSectionKind {
     Existing,
     Incoming,
 }
@@ -153,7 +153,7 @@ fn conflict_file_section<'a>(
     .into()
 }
 
-fn conflict_section_title(
+pub(crate) fn conflict_section_title(
     section_kind: ConflictFileSectionKind,
     metadata: &TransferConflictMetadata,
     path: &Path,
@@ -177,7 +177,7 @@ fn conflict_section_title(
     }
 }
 
-fn conflict_size_label(metadata: &TransferConflictMetadata) -> String {
+pub(crate) fn conflict_size_label(metadata: &TransferConflictMetadata) -> String {
     if metadata.is_directory {
         tr!("Size: folder")
     } else {
@@ -189,7 +189,7 @@ fn conflict_size_label(metadata: &TransferConflictMetadata) -> String {
     }
 }
 
-fn conflict_modified_label(modified: Option<SystemTime>) -> String {
+pub(crate) fn conflict_modified_label(modified: Option<SystemTime>) -> String {
     modified
         .map(|time| tr!("Modified: %1", format_system_time(time)))
         .unwrap_or_else(|| tr!("Modified: unknown"))

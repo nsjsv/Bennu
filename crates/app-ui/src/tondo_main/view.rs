@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
-use super::{files, sidebar, tabs, MainShell};
+use super::{dialogs, files, sidebar, tabs, MainShell};
 use crate::formatting::item_count_label;
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
@@ -20,6 +20,11 @@ const STATUS_HEIGHT: f32 = 30.0;
 const STATUS_INSET: f32 = 20.0;
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
+    // 对话框不占地方，盖在上面。
+    column![dialogs::dialogs(shell), body(shell)].into()
+}
+
+fn body(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     if !browser.sidebar_visible() {
         let mut start = window_controls(shell, WindowControlSide::Left);

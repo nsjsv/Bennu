@@ -119,6 +119,7 @@ pub(super) use bennu_theme::icons::{icon_tone_style, themed_icon, IconTone};
 use bennu_theme::typography::{BODY_SIZE, CAPTION_SIZE};
 use checksum::checksum_panel;
 use convert::convert_panel;
+pub(crate) use floating_panels::destructive_action_wording;
 use floating_panels::{
     context_menu_panel, destructive_action_confirmation_panel, error_notification_panel,
     file_drop_operation_panel, many_openings_panel,
@@ -133,6 +134,10 @@ use sidebar_panel::{sidebar_body, sidebar_settings_button};
 use tab_bar::tab_bar;
 use toolbar::main_toolbar;
 use transfer_conflict::transfer_conflict_panel;
+pub(crate) use transfer_conflict::{
+    conflict_modified_label, conflict_section_title, conflict_size_label, conflict_title,
+    ConflictFileSectionKind,
+};
 
 const TAB_ICON_SIZE: f32 = 14.0;
 const TAB_CLOSE_ICON_SIZE: f32 = 12.0;

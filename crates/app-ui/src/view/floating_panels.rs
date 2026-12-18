@@ -67,45 +67,7 @@ pub(super) fn error_notification_panel(error: &str, generation: u64) -> Element<
 pub(super) fn destructive_action_confirmation_panel(
     confirmation: &DestructiveActionConfirmation,
 ) -> Element<'_, Message> {
-    let (title, body, confirm_label) = match confirmation {
-        DestructiveActionConfirmation::DeleteTrashEntries { entries } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 from Trash permanently? This cannot be undone.",
-                item_count_label(entries.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeletePermanently { paths } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 permanently? This cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeleteAsAdministrator { paths } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeleteUntrashable { paths } => (
-            tr!("Can't Move to Trash"),
-            tr!(
-                "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::EmptyTrash => (
-            tr!("Empty Trash?"),
-            tr!("Delete all items in Trash permanently? This cannot be undone."),
-            tr!("Empty Trash"),
-        ),
-    };
+    let (title, body, confirm_label) = destructive_action_wording(confirmation);
 
     // 删了就回不来：确认按钮用红色，不用强调色。
     Dialog::new(title, readable_text(body).width(Length::Fill))
@@ -590,4 +552,49 @@ fn menu_button(icon: IconSymbol, label: String, message: Message) -> Button<'sta
 
 fn menu_label(icon: IconSymbol, label: String) -> Row<'static, Message> {
     action_label(icon, label, MENU_ICON_SIZE).width(Length::Fill)
+}
+
+/// 删掉回不来的确认：标题、正文、确认按钮上的字。两个外壳都用它。
+pub(crate) fn destructive_action_wording(
+    confirmation: &DestructiveActionConfirmation,
+) -> (String, String, String) {
+    match confirmation {
+        DestructiveActionConfirmation::DeleteTrashEntries { entries } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 from Trash permanently? This cannot be undone.",
+                item_count_label(entries.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::DeletePermanently { paths } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 permanently? This cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::DeleteAsAdministrator { paths } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::DeleteUntrashable { paths } => (
+            tr!("Can't Move to Trash"),
+            tr!(
+                "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::EmptyTrash => (
+            tr!("Empty Trash?"),
+            tr!("Delete all items in Trash permanently? This cannot be undone."),
+            tr!("Empty Trash"),
+        ),
+    }
 }

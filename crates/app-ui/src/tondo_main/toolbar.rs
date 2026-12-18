@@ -5,7 +5,7 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     button, drag_window, fill, icon, icon_button, item, row, space, text, text_input, tooltip,
-    window_button, Align, Edges, Element, Stack, Tone, WindowButton,
+    window_button, Align, Edges, Element, Stack, TextSize, Tone, WindowButton,
 };
 
 use super::MainShell;
@@ -13,6 +13,7 @@ use crate::app::toolbar::{ToolbarButtonState, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::{BrowserLocation, Message};
 use crate::toolbar::{RowItems, ToolbarItem};
+use crate::view::keyboard_status::keyboard_status;
 
 pub(super) const HEADER_HEIGHT: f32 = 52.0;
 const SECOND_ROW_HEIGHT: f32 = 40.0;
@@ -97,9 +98,15 @@ fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
         ToolbarItem::Separator => space(8, 0).into(),
         ToolbarItem::FlexibleSpace => space(fill(), 0).into(),
         ToolbarItem::SelectionSummary => super::bottom_bar::selection_summary(shell),
-        // 键盘状态（字母层）等那一块搬过来再接。
-        ToolbarItem::KeyboardStatus
-        | ToolbarItem::Button(_)
+        // 平时没有要说的，不占地方。
+        ToolbarItem::KeyboardStatus => match keyboard_status(browser) {
+            Some(status) => text(status)
+                .size(TextSize::Caption)
+                .tone(Tone::Muted)
+                .into(),
+            None => space(0, 0).into(),
+        },
+        ToolbarItem::Button(_)
         | ToolbarItem::TerminalDrawer
         | ToolbarItem::LocalSend
         | ToolbarItem::LocalSendDevice(_) => space(0, 0).into(),

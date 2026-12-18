@@ -12,9 +12,22 @@ pub(crate) fn keyboard_status_label(
     browser: &FileBrowser,
     size: f32,
 ) -> Option<Element<'static, Message>> {
+    let status = keyboard_status(browser)?;
+    Some(
+        text(status)
+            .size(size)
+            .style(|theme: &Theme| text::Style {
+                color: Some(muted_text_color(theme)),
+            })
+            .into(),
+    )
+}
+
+/// 现在要说的键盘状态；没有要说的是 `None`。两个外壳的栏上写同一句。
+pub(crate) fn keyboard_status(browser: &FileBrowser) -> Option<String> {
     let typed = browser.type_ahead.typed();
     let now = std::time::Instant::now();
-    let status = if let Some(hint) = &browser.action_hint {
+    Some(if let Some(hint) = &browser.action_hint {
         hint.text.clone()
     } else if browser.vim.is_jumping(now) {
         format!("/{typed}")
@@ -26,13 +39,5 @@ pub(crate) fn keyboard_status_label(
         tr!("-- Select --")
     } else {
         return None;
-    };
-    Some(
-        text(status)
-            .size(size)
-            .style(|theme: &Theme| text::Style {
-                color: Some(muted_text_color(theme)),
-            })
-            .into(),
-    )
+    })
 }

@@ -25,6 +25,8 @@ mod sidebar;
 mod tabs;
 mod tag_editor;
 mod task_indicator;
+mod terminal;
+mod terminal_grid;
 mod thumbnails;
 mod toolbar;
 mod transfer_dialogs;
@@ -271,14 +273,16 @@ impl App for MainShell {
         true
     }
 
-    /// 控件没用掉的键按快捷键表办。Tab 不算用掉，框架拿它换焦点；只有地址栏下面列着补全时它是补上一条。
+    /// 控件没用掉的键按快捷键表办。Tab 不算用掉，框架拿它换焦点；只有地址栏下面列着补全时它是补上一条，终端拿着
+    /// 键盘时它打进终端（shell 的补全）。
     fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
         let Some(pressed) = keys::key_pressed(key) else {
             return false;
         };
-        let completes = self.browser.address_suggestion_keyboard_is_active();
+        let takes_tab = self.browser.address_suggestion_keyboard_is_active()
+            || self.browser.terminal_has_keyboard();
         self.dispatch(pressed);
-        key.key != tondo::Key::Tab || completes
+        key.key != tondo::Key::Tab || takes_tab
     }
 
     /// 状态机按按着的修饰键办：拖放时按着 Ctrl 复制、Alt 建链接，菜单里按着 Alt、Shift 多几项。

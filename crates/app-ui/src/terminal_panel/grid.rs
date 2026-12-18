@@ -22,7 +22,7 @@ use iced::{
     alignment, Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, Theme,
 };
 
-mod paint;
+pub(crate) mod paint;
 
 use paint::{paint, GridMarks, GridPaint, Highlight, StrokeKind};
 

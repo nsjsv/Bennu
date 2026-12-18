@@ -571,7 +571,10 @@ pub(super) fn pane_focused(pane: BrowserPaneId) -> impl Fn(&mut MainShell, bool)
 /// 文字框（搜索、改名、编辑地址）开着时键盘归它，不然归文件列表。
 pub(super) fn files_take_keys(shell: &MainShell) -> bool {
     let browser = &shell.browser;
-    !shell.search_focused && browser.renaming.is_none() && browser.address_editing.is_none()
+    !shell.search_focused
+        && browser.renaming.is_none()
+        && browser.address_editing.is_none()
+        && !browser.terminal_has_keyboard()
 }
 
 /// 条目的名字；正在改名的那个是改名框。

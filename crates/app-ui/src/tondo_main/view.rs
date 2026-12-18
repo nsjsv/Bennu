@@ -9,7 +9,7 @@ use tondo_ui::{
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
-use super::{bottom_bar, dialogs, dock, files, sidebar, tabs, MainShell};
+use super::{bottom_bar, dialogs, dock, files, sidebar, tabs, terminal, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
@@ -158,7 +158,7 @@ fn with_task_indicator(
         .into()
 }
 
-/// 内容区：工具栏、文件、状态行。
+/// 内容区：工具栏、文件、状态行，展开着的终端在最下面。
 fn sheet(
     shell: &MainShell,
     start: Vec<Element<MainShell>>,
@@ -173,7 +173,8 @@ fn sheet(
         dock::with_dock(shell, files),
     ];
     parts.extend(bottom_bar::bottom_bar(shell));
-    tondo_ui::column(parts).width(fill()).height(fill()).into()
+    let content = tondo_ui::column(parts).width(fill()).height(fill()).into();
+    terminal::with_terminal(shell, content)
 }
 
 /// 一个窗格，或者分屏时左右（上下）两个，中间一道线，按状态机记的比例分。

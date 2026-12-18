@@ -8,34 +8,41 @@ use crate::model::Message;
 
 /// 单按修饰键、认不出的键不交（状态机也不认）。
 pub(super) fn key_pressed(input: &KeyInput) -> Option<Message> {
-    let key = match input.key {
+    let named = |named: Named| -> Option<Key> { Some(Key::Named(named)) };
+    let modified_key = match input.key {
         tondo::Key::Other => match input.text.as_deref()? {
-            " " => Key::Named(Named::Space),
-            text => Key::Character(text.into()),
+            " " => named(Named::Space),
+            text => Some(Key::Character(text.into())),
         },
-        tondo::Key::Up => Key::Named(Named::ArrowUp),
-        tondo::Key::Down => Key::Named(Named::ArrowDown),
-        tondo::Key::Left => Key::Named(Named::ArrowLeft),
-        tondo::Key::Right => Key::Named(Named::ArrowRight),
-        tondo::Key::Home => Key::Named(Named::Home),
-        tondo::Key::End => Key::Named(Named::End),
-        tondo::Key::PageUp => Key::Named(Named::PageUp),
-        tondo::Key::PageDown => Key::Named(Named::PageDown),
-        tondo::Key::Backspace => Key::Named(Named::Backspace),
-        tondo::Key::Delete => Key::Named(Named::Delete),
-        tondo::Key::Enter => Key::Named(Named::Enter),
-        tondo::Key::Escape => Key::Named(Named::Escape),
-        tondo::Key::Tab => Key::Named(Named::Tab),
-        tondo::Key::Function(number) => Key::Named(function_key(number)?),
-        tondo::Key::Menu => Key::Named(Named::ContextMenu),
-        tondo::Key::Copy => Key::Named(Named::Copy),
-        tondo::Key::Cut => Key::Named(Named::Cut),
-        tondo::Key::Paste => Key::Named(Named::Paste),
-        tondo::Key::Modifier => return None,
+        tondo::Key::Up => named(Named::ArrowUp),
+        tondo::Key::Down => named(Named::ArrowDown),
+        tondo::Key::Left => named(Named::ArrowLeft),
+        tondo::Key::Right => named(Named::ArrowRight),
+        tondo::Key::Home => named(Named::Home),
+        tondo::Key::End => named(Named::End),
+        tondo::Key::PageUp => named(Named::PageUp),
+        tondo::Key::PageDown => named(Named::PageDown),
+        tondo::Key::Backspace => named(Named::Backspace),
+        tondo::Key::Delete => named(Named::Delete),
+        tondo::Key::Enter => named(Named::Enter),
+        tondo::Key::Escape => named(Named::Escape),
+        tondo::Key::Tab => named(Named::Tab),
+        tondo::Key::Function(number) => named(function_key(number)?),
+        tondo::Key::Menu => named(Named::ContextMenu),
+        tondo::Key::Copy => named(Named::Copy),
+        tondo::Key::Cut => named(Named::Cut),
+        tondo::Key::Paste => named(Named::Paste),
+        tondo::Key::Modifier => None,
+    }?;
+    // 和 iced 一样：`key` 是不带 Shift 的那个字（终端里的 Ctrl+Shift+C 要认成 c，不然当成 Ctrl+C 打进去），
+    // 打出来的是 `modified_key`。
+    let key = match (&modified_key, input.modifiers.shift) {
+        (Key::Character(text), true) => Key::Character(text.to_lowercase().into()),
+        (Key::Character(_), false) | (Key::Named(_) | Key::Unidentified, _) => modified_key.clone(),
     };
     Some(Message::KeyboardKeyPressed {
-        modified_key: key.clone(),
         key,
+        modified_key,
         modifiers: modifiers(input.modifiers),
         // 交过来的都是控件没用掉的键。
         status: Status::Ignored,
@@ -67,4 +74,31 @@ fn function_key(number: u8) -> Option<Named> {
         12 => Named::F12,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 终端里 Ctrl+Shift+C 是复制：状态机按不带 Shift 的字认它，打进去的才是带 Shift 的字。
+    #[test]
+    fn a_shifted_letter_is_the_plain_letter_typing_the_capital() {
+        let input = KeyInput {
+            key: tondo::Key::Other,
+            text: Some("C".to_owned()),
+            modifiers: tondo::Modifiers {
+                ctrl: true,
+                shift: true,
+                ..tondo::Modifiers::default()
+            },
+        };
+        let Some(Message::KeyboardKeyPressed {
+            key, modified_key, ..
+        }) = key_pressed(&input)
+        else {
+            panic!("字母键交给状态机");
+        };
+        assert_eq!(key, Key::Character("c".into()));
+        assert_eq!(modified_key, Key::Character("C".into()));
+    }
 }

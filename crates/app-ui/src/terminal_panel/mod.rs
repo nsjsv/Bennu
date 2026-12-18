@@ -10,11 +10,11 @@ pub(crate) mod emulator;
 mod dropped_paths;
 mod events;
 pub(crate) mod follow;
-mod grid;
+pub(crate) mod grid;
 mod hidden;
 pub(crate) mod input;
 pub(crate) mod links;
-mod palette;
+pub(crate) mod palette;
 pub(crate) mod search;
 pub(crate) mod session;
 pub(crate) mod tabs;
@@ -64,6 +64,10 @@ pub(crate) enum TerminalPanelMessage {
     SessionEvents(Vec<(SessionId, SessionEvent)>),
     /// 点了终端网格：键盘归终端（开着的搜索条随之关掉）。选区、鼠标上报、滚动由网格控件自己做。
     GridPressed,
+    /// Tondo 画的终端：键盘焦点被别的控件拿走了（点了文件区、地址栏），键不再归终端。
+    GridBlurred,
+    /// Tondo 画的终端：上沿拖着改高，交来的是要多高。
+    HeightDragged(f32),
     CopySelectionRequested,
     PasteRequested,
     PasteReceived(Option<String>),
@@ -355,10 +359,14 @@ impl FileBrowser {
         let Some(drag) = self.terminal_panel.resize_drag else {
             return;
         };
-        let dragged = drag.height_start + (drag.cursor_start_y - position.y);
+        self.set_terminal_panel_height(drag.height_start + (drag.cursor_start_y - position.y));
+    }
+
+    /// 拖着上沿改高：夹在最矮、窗口的几成之间，马上到，终端跟着换行数。
+    fn set_terminal_panel_height(&mut self, height: f32) {
         let clamped = self
             .terminal_panel
-            .clamp_height_for_window(dragged, self.main_window_height);
+            .clamp_height_for_window(height, self.main_window_height);
         self.terminal_panel.expanded_height = clamped;
         self.terminal_panel.height = clamped;
         self.terminal_panel.height_animation = None;
@@ -411,6 +419,17 @@ impl FileBrowser {
                 );
             }
             TerminalPanelMessage::GridPressed => self.give_keyboard_to_terminal(),
+            TerminalPanelMessage::GridBlurred => {
+                self.terminal_panel.focused = false;
+                if let Some(active_tab) = self.terminal_panel.active_tab_mut() {
+                    active_tab.session.emulator.clear_selection();
+                }
+            }
+            TerminalPanelMessage::HeightDragged(height) => {
+                if self.terminal_panel.expanded {
+                    self.set_terminal_panel_height(height);
+                }
+            }
             TerminalPanelMessage::PasteRequested => {
                 self.context_menu = None;
                 return Task::read_clipboard(

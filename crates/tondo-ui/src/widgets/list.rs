@@ -5,7 +5,7 @@
 use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tondo::{accesskit, Painter, Rect, Transfer};
 
@@ -120,10 +120,12 @@ pub struct List<S: 'static> {
     gesture: Option<Gesture>,
     /// 能拖着换顺序的列表（[`moves`]）：挪完做什么、按住的那一行。
     on_move: Option<MoveAction<S>>,
-    /// 文件能放进哪几项（[`drops`]）；拖着停久了打开那一项做什么；拖着停在哪一项上。
+    /// 文件能放进哪几项（[`drops`]）；拖着停久了打开那一项做什么；停在哪一项上；上次问时停在哪；在边上上次自己滚的时刻。
     drop_into: Option<Rc<DropInto<S>>>,
     drop_rest: Option<RestAction<S>>,
     resting: Option<Resting>,
+    drag_point: Option<(f64, f64)>,
+    drag_scrolled_at: Option<Instant>,
     moving: Option<Moving>,
     /// 拉着的框（物理像素，在内容里的位置，见 [`List::to_content`]）。
     band: Option<Rect>,
@@ -212,6 +214,8 @@ fn collection<S: 'static>(
         drop_into: None,
         drop_rest: None,
         resting: None,
+        drag_point: None,
+        drag_scrolled_at: None,
         moving: None,
         band: None,
         clicks: Clicks::default(),

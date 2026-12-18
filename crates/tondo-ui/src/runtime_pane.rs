@@ -7,7 +7,7 @@ use tondo::{
     accesskit, Damage, PaintTarget, PointerShape, Rect, Size, Window, WindowRequests, WindowState,
 };
 
-use super::{Common, Frames, Pane, FIRST_FRAME_SECONDS};
+use super::{Common, Frames, IncomingDrag, Pane, FIRST_FRAME_SECONDS};
 use crate::tree::{NodeId, Surface, Tree};
 use crate::units::Constraints;
 use crate::widget::{access_target, Event, EventCx, Outcome, Pressed, Status};
@@ -128,6 +128,7 @@ impl<A: App> Pane<A> {
             node: id,
             scale: self.tree.surface_scale(self.tree.surface(id)),
             modifiers: common.modifiers,
+            drag_at: self.dragging_in.map(|drag| drag.at),
             double_click: common.double_click,
             caret_blink: common.caret_blink,
             window_state: self.window_state,
@@ -213,7 +214,7 @@ impl<A: App> Pane<A> {
     }
 
     /// 拖着的东西停在 `(x, y)`：沿着指针下面那一串往上问谁能放；换了接着的控件，原来那个收到
-    /// 离开。
+    /// 离开。能不能放每次重新问：排完版重问时说的（平台那时没在等回话）不能留到下一次挪动。
     pub(super) fn drag_over(
         &mut self,
         common: &mut Common<A>,
@@ -221,6 +222,7 @@ impl<A: App> Pane<A> {
         (offered, origin): (tondo::TransferKinds, tondo::DragOrigin),
         now: Instant,
     ) {
+        self.requests.accept_drop = None;
         let path = self.tree.hit(Surface::Window, x, y);
         let event = Event::DragOver {
             x,
@@ -235,15 +237,21 @@ impl<A: App> Pane<A> {
                 break;
             }
         }
-        if let Some((_, _, Some(previous))) = self
+        if let Some(previous) = self
             .dragging_in
-            .filter(|(_, _, previous)| *previous != taker)
+            .and_then(|drag| drag.taker)
+            .filter(|previous| Some(*previous) != taker)
         {
             if self.tree.contains(previous) {
                 self.send(common, previous, &Event::DragLeft, now);
             }
         }
-        self.dragging_in = Some((offered, origin, taker));
+        self.dragging_in = Some(IncomingDrag {
+            offered,
+            origin,
+            at: (x, y),
+            taker,
+        });
     }
 
     /// 到点的定时交给各自的控件。
@@ -322,6 +330,11 @@ impl<A: App> Pane<A> {
                     self.update_hover(common, path, now);
                     self.glow.content_moved();
                 }
+            }
+            // 拖进来的东西也一样：停着不动、底下的内容挪了（拖到边上自己滚、停久了打开的文件夹），按停着的地方
+            // 重新问谁接，亮的那块跟着换。
+            if let Some(drag) = self.dragging_in {
+                self.drag_over(common, drag.at, (drag.offered, drag.origin), now);
             }
         }
         self.reveal_shown_focus();

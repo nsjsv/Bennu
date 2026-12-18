@@ -52,7 +52,7 @@ fn middle(row: usize) -> f64 {
 }
 
 /// 悬停那块（总在最后）：拖着停在能放进去的那一项上时就是它。
-fn hover(harness: &Harness<Folder>) -> Rect {
+fn hover<A: App>(harness: &Harness<A>) -> Rect {
     *harness
         .runtime
         .bounds_of::<Glow>(MAIN_WINDOW)
@@ -194,4 +194,76 @@ fn files_resting_on_a_folder_row_open_it_once() {
     harness.frame();
     harness.wait_for_wakeup();
     assert_eq!(harness.runtime.app().opened, [0, 0], "挪开再回来重新计时");
+}
+
+/// 第几项往后才是文件夹：拖着停在底边上时起初一个也看不见。
+const FAR_FOLDERS: usize = 20;
+const LONG: usize = 30;
+
+/// 很长的列表，外面接着列表列的这个文件夹。
+#[derive(Default)]
+struct Long {
+    dropped: Vec<Option<usize>>,
+}
+
+impl App for Long {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let rows = list(LONG, ROW as f32, |_: &Long, index| {
+            text(format!("第 {index} 项")).into()
+        })
+        .drop_into(
+            |_: &Long, item, _| item >= FAR_FOLDERS,
+            |app: &mut Long, item, _, _| app.dropped.push(Some(item)),
+        );
+        drop_area(rows, |app: &mut Long, _, _| app.dropped.push(None)).into()
+    }
+}
+
+/// 拖着停在列表底边上它自己滚，底下是文件、交给外面接的时候也滚，滚到头停；滚上来的文件夹接着亮、放得进。
+/// 离开了边、拖出窗口就停。
+#[test]
+fn files_held_at_the_bottom_edge_scroll_the_list_to_folders_below() {
+    let mut harness = Harness::new(Long::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let bottom = f64::from(HEIGHT) - 4.0;
+    let held = |harness: &mut Harness<Long>| {
+        harness.send(InputEvent::DragEntered {
+            x: 40.0,
+            y: bottom,
+            offered: FILES,
+            origin: DragOrigin::OtherApp,
+        });
+    };
+    let dropped = |harness: &mut Harness<Long>| {
+        harness.send(InputEvent::Dropped {
+            x: 40.0,
+            y: bottom,
+            transfer: Transfer::Files(vec!["file:///a".into()]),
+            origin: DragOrigin::OtherApp,
+        });
+        harness.settle();
+    };
+    held(&mut harness);
+    harness.frames(5);
+    harness.send(InputEvent::DragMoved {
+        x: 40.0,
+        y: middle(3),
+    });
+    harness.settle();
+    harness.send(InputEvent::DragMoved { x: 40.0, y: bottom });
+    harness.frames(5);
+    harness.send(InputEvent::DragLeft);
+    harness.settle();
+    // 两回都只滚了几帧：底下还是文件，交给外面。
+    held(&mut harness);
+    dropped(&mut harness);
+    held(&mut harness);
+    harness.settle();
+    let lit = hover(&harness);
+    assert!(
+        lit.y < bottom as i32 && lit.bottom() > bottom as i32,
+        "滚到头了，指针底下最后那个文件夹亮着：{lit:?}"
+    );
+    dropped(&mut harness);
+    assert_eq!(harness.runtime.app().dropped, [None, Some(LONG - 1)]);
 }

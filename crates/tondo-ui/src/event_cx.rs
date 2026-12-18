@@ -18,6 +18,7 @@ pub struct EventCx<'a, S: 'static> {
     pub(crate) node: NodeId,
     pub(crate) scale: f32,
     pub(crate) modifiers: Modifiers,
+    pub(crate) drag_at: Option<(f64, f64)>,
     pub(crate) double_click: Duration,
     pub(crate) caret_blink: CaretBlink,
     pub(crate) window_state: WindowState,
@@ -62,6 +63,12 @@ impl<S: 'static> EventCx<'_, S> {
     /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers
+    }
+
+    /// 拖进窗口里来的东西现在停在哪（窗口坐标，物理像素）；没有拖着东西进来、已经放下或拖走了是 `None`。
+    /// 拖着停在边上自己滚的控件醒来时按它看还滚不滚。
+    pub fn drag_at(&self) -> Option<(f64, f64)> {
+        self.drag_at
     }
 
     /// 看应用状态（不改）：拖出去时取要拖的东西。

@@ -252,6 +252,15 @@ impl Scroller {
         self.offset.jump_to(next);
     }
 
+    /// 往 `toward` 那边（往下是正的）还有没露出来的内容：滚到头了，停在边上拖着的文件不再每帧醒来滚。
+    pub(crate) fn has_room(&self, toward: f64) -> bool {
+        let offset = self.offset.value();
+        match toward < 0.0 {
+            true => offset > 0.0,
+            false => offset < self.max_offset(),
+        }
+    }
+
     /// 换显示方式时让某一项留在原来的高度：偏移直接设到 `offset`（逻辑像素），排版时夹进内容范围。
     pub(crate) fn hold(&mut self, offset: f64) {
         self.inertia = None;

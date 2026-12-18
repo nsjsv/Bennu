@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use tondo::{Axis, InputEvent, Key, ScrollDelta};
 
-use super::{Common, Pane};
+use super::{Common, IncomingDrag, Pane};
 use crate::tree::{NodeId, Surface};
 use crate::widget::{Event, Status};
 use crate::App;
@@ -170,12 +170,15 @@ impl<A: App> Pane<A> {
                 origin,
             } => self.drag_over(common, (x, y), (offered, origin), now),
             InputEvent::DragMoved { x, y } => {
-                if let Some((offered, origin, _)) = self.dragging_in {
-                    self.drag_over(common, (x, y), (offered, origin), now);
+                if let Some(drag) = self.dragging_in {
+                    self.drag_over(common, (x, y), (drag.offered, drag.origin), now);
                 }
             }
             InputEvent::DragLeft => {
-                if let Some((_, _, Some(taker))) = self.dragging_in.take() {
+                if let Some(IncomingDrag {
+                    taker: Some(taker), ..
+                }) = self.dragging_in.take()
+                {
                     if self.tree.contains(taker) {
                         self.send(common, taker, &Event::DragLeft, now);
                     }

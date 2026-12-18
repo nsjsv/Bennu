@@ -1,6 +1,6 @@
 //! 文件能放进某几项的列表（文件夹那几行、那几格）：拖着文件停在能放进去的一项上，悬停那块换成强调色的样子
 //! 滑过去；放下了交给应用。停在别的项、空白、列头上不接，交给外面（放进列表列的那个文件夹）。在一项上停半秒
-//! 那一项打开（[`List::on_drag_rest`]），接着往里拖。
+//! 那一项打开（[`List::on_drag_rest`]），接着往里拖；拖到上下边上自己滚，够得着滚在外面的文件夹。
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -64,6 +64,8 @@ impl<S: 'static> List<S> {
         match event {
             Event::Wake => {
                 self.open_rested(cx);
+                self.scroll_at_edge(cx);
+                self.wake_for_drag(cx);
                 Status::Ignored
             }
             &Event::DragOver {
@@ -72,9 +74,17 @@ impl<S: 'static> List<S> {
                 offered,
                 origin,
             } if offered.files => {
+                if self.drag_scrolled_at.is_none() && self.drag_scroll_speed(cx, y) != 0.0 {
+                    self.drag_scrolled_at = Some(cx.now());
+                }
                 let target = self.drop_target(&drop_into, cx, (x, y), origin);
                 self.rest_on(target, cx);
-                self.drop_over(target);
+                self.wake_for_drag(cx);
+                // 停在原地又问了一遍，是内容在底下挪了（排完版框架重问）：亮的那块直接到位，滑过去会一路落在后面。
+                match self.drag_point.replace((x, y)) == Some((x, y)) {
+                    true => self.drop_lands_on(target),
+                    false => self.drop_over(target),
+                }
                 cx.invalidate(Change::ANIMATE);
                 match target {
                     Some(_) => {
@@ -85,9 +95,7 @@ impl<S: 'static> List<S> {
                 }
             }
             Event::DragLeft => {
-                self.rest_on(None, cx);
-                self.drop_over(None);
-                cx.invalidate(Change::ANIMATE);
+                self.leave_drag(cx);
                 Status::Ignored
             }
             &Event::Drop {
@@ -95,23 +103,32 @@ impl<S: 'static> List<S> {
                 y,
                 transfer: Transfer::Files(ref uris),
                 origin,
-            } => match self.drop_target(&drop_into, cx, (x, y), origin) {
-                Some(item) => {
-                    self.rest_on(None, cx);
-                    self.drop_over(None);
-                    cx.invalidate(Change::ANIMATE);
-                    let (on_drop, uris) = (Rc::clone(&drop_into.on_drop), uris.clone());
-                    cx.update(move |app| on_drop(app, item, uris, origin));
-                    Status::Handled
+            } => {
+                let target = self.drop_target(&drop_into, cx, (x, y), origin);
+                self.leave_drag(cx);
+                match target {
+                    Some(item) => {
+                        let (on_drop, uris) = (Rc::clone(&drop_into.on_drop), uris.clone());
+                        cx.update(move |app| on_drop(app, item, uris, origin));
+                        Status::Handled
+                    }
+                    None => Status::Ignored,
                 }
-                None => Status::Ignored,
-            },
+            }
             _ => Status::Ignored,
         }
     }
 
-    /// 拖着停在了 `item` 上（`None` 是没停在能放的上面）：换了一项从头计时，半秒后醒来看还在不在。
-    fn rest_on(&mut self, item: Option<usize>, cx: &mut EventCx<'_, S>) {
+    /// 拖着的文件不归这个列表接了（挪到了别处、拖出窗口、放下了）：亮着的那块淡出，不再计时。还在边上滚着的
+    /// 不在这里停：拖着的可能还在列表上（停在了文件那一行），醒来时看它还在不在。
+    fn leave_drag(&mut self, cx: &mut EventCx<'_, S>) {
+        self.rest_on(None, cx);
+        self.drop_over(None);
+        cx.invalidate(Change::ANIMATE);
+    }
+
+    /// 拖着停在了 `item` 上（`None` 是没停在能放的上面）：换了一项从头计时。
+    fn rest_on(&mut self, item: Option<usize>, cx: &EventCx<'_, S>) {
         if self.drop_rest.is_none() || self.resting.as_ref().map(|resting| resting.item) == item {
             return;
         }
@@ -120,8 +137,20 @@ impl<S: 'static> List<S> {
             since: cx.now(),
             opened: false,
         });
-        if item.is_some() {
-            cx.wake_after(REST);
+    }
+
+    /// 定下次醒来：在边上滚着每帧醒（顺便看停够了没有），不然停着的那一项满半秒时醒。每个控件只有一个定时，
+    /// 两件事得在一处合着定，分开定后定的会把先定的冲掉。
+    fn wake_for_drag(&self, cx: &mut EventCx<'_, S>) {
+        if self.drag_scrolled_at.is_some() {
+            cx.wake_after(Duration::ZERO);
+        } else if let Some(Resting {
+            since,
+            opened: false,
+            ..
+        }) = self.resting
+        {
+            cx.wake_after(since + REST - cx.now());
         }
     }
 
@@ -136,6 +165,37 @@ impl<S: 'static> List<S> {
         resting.opened = true;
         let item = resting.item;
         cx.update(|app| action(app, item));
+    }
+
+    /// 在边上自己滚的一帧：拖着的还停在这个列表的边上，就按离上一帧过去的时间滚一段（排完版框架按停着的地方
+    /// 重新问底下谁接，亮的那一项跟着换）；拖走了、放下了、离开了边就停。
+    fn scroll_at_edge(&mut self, cx: &mut EventCx<'_, S>) {
+        let Some(last) = self.drag_scrolled_at else {
+            return;
+        };
+        let bounds = cx.bounds();
+        let speed = cx
+            .drag_at()
+            .filter(|&(x, y)| bounds.contains(x, y))
+            .map_or(0.0, |(_, y)| self.drag_scroll_speed(cx, y));
+        if speed == 0.0 {
+            self.drag_scrolled_at = None;
+            return;
+        }
+        let now = cx.now();
+        self.scroller
+            .shift(speed * now.saturating_duration_since(last).as_secs_f64());
+        self.drag_scrolled_at = Some(now);
+        cx.invalidate(Change::LAYOUT);
+    }
+
+    /// 拖着停在 `y` 时每秒滚多少逻辑像素：停在边上、那边还有没露出来的才滚。
+    fn drag_scroll_speed(&self, cx: &EventCx<'_, S>, y: f64) -> f64 {
+        let speed = self.scroll_speed(cx, y);
+        match self.scroller.has_room(speed) {
+            true => speed,
+            false => 0.0,
+        }
     }
 
     /// 窗口里 `(x, y)` 下面能放进去的那一项：整格都算，列头底下、只给人看的不算。

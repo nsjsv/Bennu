@@ -550,6 +550,15 @@ impl<S: 'static> List<S> {
         self.glide_hover(item, Shade::Drop);
     }
 
+    /// 拖着的文件停着不动、内容在底下挪了（拖到边上自己滚、打开了文件夹），能放进去的换成了第 `item` 个：那块
+    /// 直接到那里，和 [`Self::hover_lands_on`] 一个道理。
+    pub(super) fn drop_lands_on(&mut self, item: Option<usize>) {
+        if item.is_some() {
+            self.glows.hover_shade = Shade::Drop;
+        }
+        self.hover_lands_on(item);
+    }
+
     /// 悬停那块去第 `item` 个条目，画成 `shade`；走开时原样淡出。
     fn glide_hover(&mut self, item: Option<usize>, shade: Shade) {
         if item.is_some() {

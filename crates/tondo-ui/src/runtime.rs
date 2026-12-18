@@ -64,6 +64,15 @@ struct Common<A: App> {
     system_reduced_motion: bool,
 }
 
+/// 拖进窗口里来的东西：有哪几种、谁拖的、停在哪（窗口坐标，物理像素），现在接着它的控件。
+#[derive(Clone, Copy)]
+struct IncomingDrag {
+    offered: tondo::TransferKinds,
+    origin: tondo::DragOrigin,
+    at: (f64, f64),
+    taker: Option<NodeId>,
+}
+
 /// 一个窗口：控件树和只属于它的悬停、按住、焦点、弹出面、定时、画帧统计。
 struct Pane<A: App> {
     id: WindowId,
@@ -105,8 +114,8 @@ struct Pane<A: App> {
     paste_target: Option<NodeId>,
     /// 这一下按下有控件说不动焦点（[`crate::EventCx::keep_focus`]）。
     press_keeps_focus: bool,
-    /// 拖进来的东西里有哪几种、谁拖的，现在接着它的控件。
-    dragging_in: Option<(tondo::TransferKinds, tondo::DragOrigin, Option<NodeId>)>,
+    /// 拖进窗口里来的东西（[`IncomingDrag`]）。
+    dragging_in: Option<IncomingDrag>,
     /// 控件定的时间，每个控件一个（[`crate::EventCx::wake_after`]）。
     timers: Vec<(NodeId, Instant)>,
     /// 控件对窗口的请求，交给平台前先攒着。

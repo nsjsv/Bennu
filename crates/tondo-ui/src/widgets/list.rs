@@ -29,6 +29,7 @@ use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
+use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, DragPayload, Gesture, SelectAction};
 
@@ -48,6 +49,8 @@ mod lines;
 mod marquee;
 #[path = "list_motion.rs"]
 mod motion;
+#[path = "list_move.rs"]
+mod moves;
 #[path = "list_nodes.rs"]
 mod nodes;
 #[path = "list_outline.rs"]
@@ -109,6 +112,9 @@ pub struct List<S: 'static> {
     payload: Option<DragPayload<S>>,
     /// 按下以后、松开之前这一下在干什么。
     gesture: Option<Gesture>,
+    /// 能拖着换顺序的列表（[`moves`]）：挪完做什么、按住的那一行。
+    on_move: Option<MoveAction<S>>,
+    moving: Option<Moving>,
     /// 拉着的框（物理像素，在内容里的位置，见 [`List::to_content`]）。
     band: Option<Rect>,
     clicks: Clicks,
@@ -190,6 +196,8 @@ fn collection<S: 'static>(
         shown: 0..0,
         payload: None,
         gesture: None,
+        on_move: None,
+        moving: None,
         band: None,
         clicks: Clicks::default(),
         glows: Glows::new(),
@@ -452,6 +460,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_activate = incoming.on_activate;
         self.on_shown = incoming.on_shown;
         self.payload = incoming.payload;
+        self.on_move = incoming.on_move;
         change
     }
 
@@ -668,6 +677,7 @@ impl<S: 'static> Widget<S> for List<S> {
             .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
         painter.clear(cx.bounds, color);
         cx.paint_glow(painter, Corner::Square);
+        self.paint_gap(painter, cx);
     }
 
     fn overflow(&self) -> Overflow {
@@ -762,7 +772,10 @@ impl<S: 'static> Widget<S> for List<S> {
                 return Status::Handled;
             }
         }
-        self.select_event(event, cx)
+        match self.on_move {
+            Some(_) => self.move_event(event, cx),
+            None => self.select_event(event, cx),
+        }
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

@@ -12,7 +12,7 @@ use crate::selection::Selection;
 use crate::widget::{Event, EventCx, Status};
 
 /// 按下以后挪出这么远（逻辑像素）才算开始拖，手抖一下不算。
-const DRAG_THRESHOLD: f64 = 6.0;
+pub(super) const DRAG_THRESHOLD: f64 = 6.0;
 
 pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
 pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;

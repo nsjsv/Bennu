@@ -110,7 +110,7 @@ impl<S: 'static> List<S> {
     }
 
     /// 指针在 `y` 时每秒滚多少逻辑像素：往上是负的，不在边上是零。上边是列头下面。
-    fn scroll_speed(&self, cx: &EventCx<'_, S>, y: f64) -> f64 {
+    pub(super) fn scroll_speed(&self, cx: &EventCx<'_, S>, y: f64) -> f64 {
         let bounds = cx.bounds();
         let scale = f64::from(cx.scale());
         let zone = SCROLL_ZONE * scale;

@@ -14,8 +14,8 @@ use tondo_ui::{
 };
 
 use super::files::{
-    chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder, name,
-    pane_focused,
+    chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
+    follows_hover, name, pane_focused,
 };
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
@@ -134,6 +134,10 @@ fn column(
     .on_focus(pane_focused(pane))
     .drag(dragged(entries.clone()))
     .background(Tone::Card);
+    let pointed = entries.clone();
+    let list = follows_hover(list, browser, pane, move |_: &MainShell, index| {
+        Some(pointed[index].path().to_path_buf())
+    });
     // 分栏只看真实文件夹，栏里的文件夹都接放进来的文件。
     let folders = entries.clone();
     let list = drops_into_folders(list, pane, move |_: &MainShell, index| {

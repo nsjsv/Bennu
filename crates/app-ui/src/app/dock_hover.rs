@@ -139,8 +139,8 @@ impl FileBrowser {
         timer_task(HOVER_SETTLE_DELAY, DockHoverMessage::Settled { generation })
     }
 
-    /// 跟不跟悬停是整个停靠区一处决定的，两个面板不各自判断。
-    fn dock_follows_hover(&self) -> bool {
+    /// 跟不跟悬停是整个停靠区一处决定的，两个面板不各自判断。Tondo 画的列表只在跟着时报指针停在哪。
+    pub(crate) fn dock_follows_hover(&self) -> bool {
         let layout = self.right_dock.layout();
         self.user_config.dock_shows_hovered_item
             && (layout.shows(DockPanel::Info) || layout.shows(DockPanel::Preview))

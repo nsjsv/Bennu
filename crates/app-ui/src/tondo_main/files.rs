@@ -206,6 +206,29 @@ pub(super) fn drops_into_folders(
     })
 }
 
+/// 停靠栏跟着指针停着的那一项时（设置里开着、信息或预览显示着）列表报指针停在哪一项上，交给状态机；不跟时不报，
+/// 指针挪动不用经过状态机。`path_of` 是第几项的路径（只给人看的项没有）。
+pub(super) fn follows_hover(
+    list: List<MainShell>,
+    browser: &FileBrowser,
+    pane: BrowserPaneId,
+    path_of: impl Fn(&MainShell, usize) -> Option<PathBuf> + 'static,
+) -> List<MainShell> {
+    if !browser.dock_follows_hover() {
+        return list;
+    }
+    list.on_hover(move |shell: &mut MainShell, item| {
+        match item.and_then(|item| path_of(shell, item)) {
+            Some(path) => shell.dispatch(Message::EntryHovered(pane, path)),
+            None => {
+                if let Some(left) = shell.browser.hovered_entry.clone() {
+                    shell.dispatch(Message::EntryHoverCleared(pane, left));
+                }
+            }
+        }
+    })
+}
+
 /// 拖着的文件放不放得进 `folder`：别的程序拖来的都放得进；自己拖着的放不进它们自己、它们里面、它们原来就在的
 /// 那个文件夹。
 pub(super) fn folder_takes(shell: &MainShell, folder: &Path, origin: DragOrigin) -> bool {
@@ -352,6 +375,11 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             }
         });
     let list = list.inert(items.inert_items());
+    let pointed = Rc::clone(&items);
+    let list = follows_hover(list, browser, pane, move |shell: &MainShell, item| {
+        let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
+        pointed.pointed_path(view, item).map(Path::to_path_buf)
+    });
     let list = match rows_take_files(location) {
         true => {
             let folders = Rc::clone(&items);
@@ -550,7 +578,10 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     .on_activate(move |shell: &mut MainShell, index| {
         shell.dispatch(opening(&opened[index]));
     })
-    .drag(dragged(entries));
+    .drag(dragged(entries.clone()));
+    let grid = follows_hover(grid, browser, pane, move |_: &MainShell, index| {
+        Some(entries[index].path().to_path_buf())
+    });
     match rows_take_files(&browser.pane_tab(pane).location) {
         true => drops_into_folders(grid, pane, move |_: &MainShell, index| {
             folder(&folders[index])

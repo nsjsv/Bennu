@@ -271,6 +271,16 @@ impl ListRowLayout {
         self.item_entry(pane, item).path()
     }
 
+    /// 第 `item` 项是条目时它的路径；只给人看的项（状态行、传入中的占位）没有：指针停在哪一项上按它认。
+    pub(crate) fn pointed_path<'p>(
+        &self,
+        pane: BrowserPaneView<'p>,
+        item: usize,
+    ) -> Option<&'p Path> {
+        self.entry_at(pane, self.item_row(item))
+            .map(|(_, entry)| entry.path())
+    }
+
     /// 这几项在 iced 列表的几何里从哪儿起、多高（不算表头）：状态机还按它算看得见哪几行。
     pub(crate) fn items_span(&self, items: Range<usize>) -> (f32, f32) {
         let top = self.top(self.item_row(items.start));

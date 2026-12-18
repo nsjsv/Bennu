@@ -9,8 +9,8 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::FileKind;
 use tondo_ui::{
-    container, context_menu, fill, icon, list, row, space, strip, text, Align, Element, Selection,
-    Tone,
+    container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
+    Selection, Tone,
 };
 
 use super::files::{
@@ -195,9 +195,14 @@ fn column_row(
                 .into(),
         );
     }
+    // 上下不留边，图标在格子里竖着居中：一格按密度是 26 高（默认），上下再各留 6 就放不下 20 的图标。
     row(parts)
         .align(Align::Center)
-        .padding(INSET)
+        .padding(Edges {
+            left: INSET,
+            right: INSET,
+            ..Edges::ZERO
+        })
         .width(fill())
         .into()
 }

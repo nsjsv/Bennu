@@ -52,6 +52,7 @@ mod widgets {
     pub mod slider;
     pub mod split;
     pub mod split_button;
+    pub mod strip;
     pub mod tag;
     pub mod text;
     pub mod text_block;
@@ -118,6 +119,7 @@ pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
 pub use widgets::split_button::{split_button, SplitButton};
+pub use widgets::strip::{strip, Strip};
 pub use widgets::tag::{tag, Tag};
 pub use widgets::text::{rich_text, span, text, Span, Text};
 pub use widgets::text_block::{paragraph, TextBlock};

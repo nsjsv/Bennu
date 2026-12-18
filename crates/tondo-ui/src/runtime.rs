@@ -717,6 +717,10 @@ mod reorder_tests;
 mod move_tests;
 
 #[cfg(test)]
+#[path = "strip_tests.rs"]
+mod strip_tests;
+
+#[cfg(test)]
 #[path = "reorder_bar_tests.rs"]
 mod reorder_bar_tests;
 

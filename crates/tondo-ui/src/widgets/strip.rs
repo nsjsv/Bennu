@@ -1,0 +1,336 @@
+//! 一排横着放的栏（分栏视图）：没拖过宽的栏把看得见的宽均分成一页几栏，拖过的按占一页的几成；栏比一页多时
+//! 横着滚（触控板横着滑、按着 Shift 转滚轮、拖下面的滚动条）。应用说要看得见哪几栏，换了就滑过去，滚得最少。
+//! 栏中间一道细线，拖它改左边那一栏的宽。横着滚时各栏整块重画：框架只会上下挪像素，横着滚又不常有。
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use tondo::{Painter, PointerButton, PointerShape, Rect};
+
+use super::layout::RULE_ALPHA;
+use super::scroll::WHEEL_STEP;
+use super::scroller::{Scroller, GUTTER};
+use crate::element::Element;
+use crate::units::{fill, Axis, Constraints, Extent, Frame};
+use crate::widget::{
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Status, Widget,
+};
+
+/// 栏中间那道线多宽、能拖着的那一条多宽（逻辑像素，跨在线上）。
+const LINE: f32 = 1.0;
+const GRIP: f32 = 8.0;
+
+type ResizeAction<S> = Rc<dyn Fn(&mut S, usize, f32)>;
+
+#[derive(Clone, Debug, PartialEq)]
+struct StripProps {
+    /// 各栏占一页的几成。一页是看得见的宽减去一页里那几道线。
+    shares: Vec<f32>,
+    /// 一页几栏（至少一栏）：一页里有几道线；栏没放满一页时最后一栏右边也有线，能拖。
+    page: usize,
+    /// 要看得见的那几栏。
+    reveal: Range<usize>,
+}
+
+pub struct Strip<S: 'static> {
+    props: StripProps,
+    /// 新描述带来的各栏，交给树以后就空了。
+    columns: Option<Vec<Element<S>>>,
+    on_resize: Option<ResizeAction<S>>,
+    on_resized: Option<ResizeAction<S>>,
+    across: Scroller,
+    /// 上次排版各栏在内容里从哪儿起、多宽，一页多宽（物理像素）。
+    spans: Vec<(f32, f32)>,
+    page_px: f32,
+    /// 已经滚过去看的那几栏；还没排过版是 `None`（第一次直接跳过去，不滑）。
+    revealed: Option<Range<usize>>,
+    /// 上次排版横着滚了多少、各栏多高（物理像素）：线是自己画的，跟着挪，和栏一样高（不伸进滚动条那一条）。
+    offset: f32,
+    height: f32,
+}
+
+/// `columns` 排成一排，一页 `page` 栏、各栏占一页的几成是 `shares`（和栏一样多）。默认占满给它的地方，
+/// 看得见第一栏；`.reveal(…)` 换要看得见的。
+pub fn strip<S: 'static>(columns: Vec<Element<S>>, page: usize, shares: Vec<f32>) -> Strip<S> {
+    Strip {
+        props: StripProps {
+            shares,
+            page,
+            reveal: 0..1,
+        },
+        columns: Some(columns),
+        on_resize: None,
+        on_resized: None,
+        across: Scroller::new(Axis::Horizontal),
+        spans: Vec::new(),
+        page_px: 0.0,
+        revealed: None,
+        offset: 0.0,
+        height: 0.0,
+    }
+}
+
+impl<S: 'static> Strip<S> {
+    /// 要整个看得见的那几栏：换了就滑到它们露出来，滚得最少；一页放不下时先顾前面那栏。
+    pub fn reveal(mut self, columns: Range<usize>) -> Self {
+        self.props.reveal = columns;
+        self
+    }
+
+    /// 拖线时做什么：第几栏要占一页的几成，拖着每动一下报一次。
+    pub fn on_resize(mut self, action: impl Fn(&mut S, usize, f32) + 'static) -> Self {
+        self.on_resize = Some(Rc::new(action));
+        self
+    }
+
+    /// 拖完松开时做什么：那一栏最后占一页的几成。要存下来的在这里存，拖的半路不存。
+    pub fn on_resized(mut self, action: impl Fn(&mut S, usize, f32) + 'static) -> Self {
+        self.on_resized = Some(Rc::new(action));
+        self
+    }
+
+    /// 第 `column` 栏右边那道线上能拖的那一条。
+    fn grip(&self, column: usize, scale: f32) -> Element<S> {
+        Element::new(Grip {
+            column,
+            width: self.spans.get(column).map_or(0.0, |span| span.1 / scale),
+            page: self.page_px / scale,
+            on_resize: self.on_resize.clone(),
+            on_resized: self.on_resized.clone(),
+            grab: None,
+        })
+    }
+
+    /// 哪几栏右边有线：栏中间都有；没放满一页时最后一栏右边也有。
+    fn lines(&self) -> usize {
+        let count = self.props.shares.len();
+        match count < self.props.page {
+            true => count,
+            false => count - 1,
+        }
+    }
+
+    /// 横着滚动了：线是自己画的，要重画。
+    fn scrolled(&self, before: i64) -> Change {
+        match self.across.pixel_offset() == before {
+            true => Change::NONE,
+            false => Change::PAINT,
+        }
+    }
+}
+
+impl<S: 'static> Widget<S> for Strip<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Strip<S> = newer(newer_widget);
+        // 栏宽、栏数变了，线也换了地方：自己重画。
+        let change = match self.props == incoming.props {
+            true => Change::NONE,
+            false => Change::LAYOUT | Change::PAINT,
+        };
+        self.props = incoming.props;
+        self.columns = incoming.columns;
+        self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
+        change
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let mut children = self.columns.take().expect("每份新描述都带着各栏");
+        let scale = self.across.scale();
+        children.extend((0..self.lines()).map(|column| self.grip(column, scale)));
+        children.push(self.across.thumb_element());
+        Children::New(children)
+    }
+
+    fn frame(&self) -> Frame {
+        Frame {
+            width: fill(),
+            height: fill(),
+        }
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let scale = cx.scale();
+        let own = constraints.max;
+        let line = (LINE * scale).round();
+        let count = self.props.shares.len();
+        self.page_px = own.width - (self.props.page - 1) as f32 * line;
+        // 各栏的左右边按累计的几成取整：均分的一页加起来正好一页，不会多出一个像素来滚。
+        self.spans.clear();
+        let mut share = 0.0;
+        for (index, own_share) in self.props.shares.iter().enumerate() {
+            let left = (share * self.page_px).round() + index as f32 * line;
+            share += own_share;
+            let right = (share * self.page_px).round() + index as f32 * line;
+            self.spans.push((left, right - left));
+        }
+        let lines = self.lines();
+        // 到最后一栏右边为止：没放满一页时放得下，用不着算它右边那道线。
+        let content = self.spans.last().map_or(0.0, |(left, width)| left + width);
+        let viewport = f64::from(own.width / scale);
+        self.across
+            .arrange(f64::from(content / scale), viewport, scale);
+        if self.revealed.as_ref() != Some(&self.props.reveal) {
+            let reveal = &self.props.reveal;
+            let left = self.spans[reveal.start].0;
+            let (last_left, last_width) = self.spans[reveal.end - 1];
+            let right = (last_left + last_width).min(left + own.width);
+            match self.revealed {
+                Some(_) => {
+                    self.across
+                        .reveal(f64::from(left / scale), f64::from(right / scale));
+                    cx.animate();
+                }
+                None => self
+                    .across
+                    .hold(f64::from(((right - own.width).max(0.0)) / scale)),
+            }
+            self.revealed = Some(reveal.clone());
+        }
+        let offset = self
+            .across
+            .arrange(f64::from(content / scale), viewport, scale) as f32;
+        self.offset = offset;
+        let gutter = match content > own.width {
+            true => (GUTTER * scale).round(),
+            false => 0.0,
+        };
+        let height = own.height - gutter;
+        self.height = height;
+        let children = cx.children();
+        for (child, (left, width)) in children.iter().zip(&self.spans) {
+            cx.measure(*child, Constraints::tight(*width, height));
+            cx.place(*child, left - offset, 0.0);
+        }
+        let grip = (GRIP * scale).round();
+        for column in 0..lines {
+            let (left, width) = self.spans[column];
+            let node = cx.update_child(children[count + column], self.grip(column, scale));
+            cx.measure(node, Constraints::tight(grip, height));
+            cx.place(
+                node,
+                (left + width + line / 2.0 - grip / 2.0 - offset).round(),
+                0.0,
+            );
+        }
+        let rail = Rect::from_edges(
+            0,
+            height as i32,
+            own.width.round() as i32,
+            own.height.round() as i32,
+        );
+        self.across.place_thumb(cx, children[count + lines], rail);
+        own
+    }
+
+    /// 栏中间的线（和 [`crate::rule`] 一样淡）。
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let bounds = cx.bounds;
+        let thickness = cx.px(LINE).round() as i32;
+        let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA);
+        for (left, width) in &self.spans[..self.lines()] {
+            let x = bounds.x + (left + width - self.offset).round() as i32;
+            painter.fill_rect(Rect::new(x, bounds.y, thickness, self.height as i32), color);
+        }
+    }
+
+    fn overflow(&self) -> Overflow {
+        Overflow::Clip
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let before = self.across.pixel_offset();
+        let status = self.across.event(event, cx, WHEEL_STEP);
+        cx.invalidate(self.scrolled(before));
+        status
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let before = self.across.pixel_offset();
+        let mut animation = self.across.animate(seconds);
+        animation.change |= self.scrolled(before);
+        animation
+    }
+}
+
+crate::into_element!(generic Strip);
+
+/// 线上能拖的那一条：指针换成拖的样子，拖着报这一栏要占一页的几成。
+struct Grip<S: 'static> {
+    column: usize,
+    /// 这一栏现在多宽、一页多宽（逻辑像素）。
+    width: f32,
+    page: f32,
+    on_resize: Option<ResizeAction<S>>,
+    on_resized: Option<ResizeAction<S>>,
+    /// 按下时指针的横坐标、这一栏多宽，最后报的几成。
+    grab: Option<(f64, f32, f32)>,
+}
+
+impl<S: 'static> Widget<S> for Grip<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Grip<S> = newer(newer_widget);
+        self.column = incoming.column;
+        self.width = incoming.width;
+        self.page = incoming.page;
+        self.on_resize = incoming.on_resize;
+        self.on_resized = incoming.on_resized;
+        Change::NONE
+    }
+
+    fn paints(&self) -> bool {
+        false
+    }
+
+    fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        constraints.max
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        let Some(action) = self.on_resize.clone() else {
+            return Status::Ignored;
+        };
+        match (event, &mut self.grab) {
+            (
+                &Event::PointerPressed {
+                    x,
+                    button: PointerButton::Primary,
+                    ..
+                },
+                _,
+            ) => {
+                self.grab = Some((x, self.width, self.width / self.page));
+                cx.capture_pointer();
+                Status::Handled
+            }
+            (&Event::PointerMoved { x, .. }, Some((from, width, reported))) => {
+                let moved = ((x - *from) / f64::from(cx.scale())) as f32;
+                let share = (*width + moved) / self.page;
+                if share != *reported {
+                    *reported = share;
+                    let column = self.column;
+                    cx.update(|app| action(app, column, share));
+                }
+                Status::Handled
+            }
+            (Event::PointerReleased { .. }, Some((_, _, reported))) => {
+                let (column, share) = (self.column, *reported);
+                self.grab = None;
+                if let Some(resized) = self.on_resized.clone() {
+                    cx.update(|app| resized(app, column, share));
+                }
+                Status::Handled
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        match self.on_resize {
+            Some(_) => PointerShape::ColumnResize,
+            None => PointerShape::Default,
+        }
+    }
+}
+
+crate::into_element!(generic Grip);

@@ -744,6 +744,10 @@ mod list_focus_tests;
 mod drop_into_tests;
 
 #[cfg(test)]
+#[path = "suggestions_tests.rs"]
+mod suggestions_tests;
+
+#[cfg(test)]
 #[path = "reorder_bar_tests.rs"]
 mod reorder_bar_tests;
 

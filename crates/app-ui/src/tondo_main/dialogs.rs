@@ -8,8 +8,8 @@ use tondo_ui::{
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::{new_folders, secrets, MainShell};
-use crate::app::asks::{self, Answer, AnswerLook, Ask, AskBody};
+use super::{batch_rename, new_folders, secrets, MainShell};
+use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
 use crate::model::{
@@ -64,7 +64,6 @@ fn asking<'a>(
             WIDTH,
             Message::Transfer(TransferMessage::IncomingMessageClosed),
         ),
-        // 这几个的框还没搬过来：先能看见在问什么、能不做；接着一个个搬。
         Modal::ArchiveExtraction(state) => (
             secrets::archive_extraction(state),
             WIDTH,
@@ -90,8 +89,9 @@ fn asking<'a>(
             WIDTH,
             Message::DismissFloating,
         ),
-        Modal::BatchRename(_) => not_moved_yet(
-            tr!("Batch Rename"),
+        Modal::BatchRename(state) => (
+            batch_rename::batch_rename(shell, state),
+            batch_rename::WIDTH,
             Message::BatchRename(BatchRenameMessage::Cancel),
         ),
         Modal::AdvancedNewFolder(state) => (
@@ -173,21 +173,6 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
     .gap(10.0)
     .into();
     (content, WIDTH, ask.dismiss)
-}
-
-/// 还没搬到 Tondo 的框：写着在问什么，只能不做。
-fn not_moved_yet(title: String, dismiss: Message) -> (Element<MainShell>, f32, Message) {
-    ask(Ask {
-        title,
-        subtitle: None,
-        body: AskBody::Hints(Vec::new()),
-        answers: vec![Answer {
-            label: tr!("Cancel"),
-            look: AnswerLook::Plain,
-            message: dismiss.clone(),
-        }],
-        dismiss,
-    })
 }
 
 /// 复制、移动时同名的：留哪个，还有几个，后面的照这样办不办。

@@ -31,6 +31,7 @@ mod animation;
 mod app;
 mod app_icon;
 mod appearance;
+mod batch_rename_labels;
 mod breadcrumb_drop_target_bounds;
 mod column_entry_bounds;
 mod command_line;

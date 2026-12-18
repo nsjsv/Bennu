@@ -619,6 +619,38 @@ fn batch_rename_preview_drag_reorders_selection_order() {
 }
 
 #[test]
+fn moving_a_preview_row_keeps_the_order_shown_and_moves_only_that_row() {
+    let mut state = state_for_names(&["b.txt", "a.txt", "d.txt", "c.txt"]);
+    state.sort.mode = BatchRenameSortMode::NameDescending;
+    state.rebuild_preview();
+    assert_eq!(
+        preview_original_names(&state),
+        vec!["d.txt", "c.txt", "b.txt", "a.txt"]
+    );
+
+    state.apply_update(BatchRenameMessage::PreviewReordered(3, 1));
+    state.rebuild_preview();
+
+    assert_eq!(state.sort.mode, BatchRenameSortMode::SelectionOrder);
+    assert_eq!(
+        preview_original_names(&state),
+        vec!["d.txt", "a.txt", "c.txt", "b.txt"]
+    );
+}
+
+#[test]
+fn a_dragged_rule_lands_where_it_was_dropped() {
+    let mut state = state_for_names(&["a.txt", "b.txt"]);
+    let insert = add_rule(&mut state, BatchRenameRuleKind::Insert);
+    let case = add_rule(&mut state, BatchRenameRuleKind::Case);
+
+    state.apply_update(BatchRenameMessage::RuleReordered(1, 0));
+
+    let order: Vec<u64> = state.rules.iter().map(|rule| rule.id).collect();
+    assert_eq!(order, vec![case, insert]);
+}
+
+#[test]
 fn batch_rename_preview_name_edit_overrides_single_target() {
     let mut state = state_for_names(&["alpha.txt", "beta.txt"]);
     let replace = add_rule(&mut state, BatchRenameRuleKind::Replace);

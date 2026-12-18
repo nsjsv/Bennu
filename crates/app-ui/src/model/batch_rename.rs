@@ -7,7 +7,7 @@ use std::time::SystemTime;
 mod preview;
 mod rule_options;
 mod transforms;
-use preview::build_batch_rename_preview;
+use preview::{build_batch_rename_preview, sorted_batch_rename_items};
 
 #[cfg(test)]
 mod name_validation_tests;
@@ -22,6 +22,8 @@ pub(crate) enum BatchRenameMessage {
     RuleSelected(u64),
     RuleEnabledToggled(u64),
     RuleMoved(u64, i32),
+    /// 拖着换顺序：第几条规则挪到了第几个。
+    RuleReordered(usize, usize),
     RuleRemoved(u64),
     SortModeSelected(BatchRenameSortMode),
     TemplateChanged(u64, String),
@@ -68,6 +70,8 @@ pub(crate) enum BatchRenameMessage {
     PreviewDragStarted(PathBuf),
     PreviewDragEntered(PathBuf),
     PreviewDragFinished,
+    /// 预览里拖着换顺序：看到的第几行挪到了第几行。
+    PreviewReordered(usize, usize),
     Apply,
     Cancel,
 }
@@ -427,9 +431,11 @@ impl Default for BatchRenameTemplateRule {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BatchRenamePreview {
     pub(crate) rows: Vec<BatchRenamePreviewRow>,
+    /// 没有一行有问题、至少一行要改：排好预览时算一次，画框时不用每次把几万行再看一遍。
+    applicable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -473,7 +479,7 @@ impl BatchRenameState {
             editing_target_name_input: String::new(),
             dragging_preview_source: None,
             existing_paths,
-            preview: BatchRenamePreview { rows: Vec::new() },
+            preview: BatchRenamePreview::default(),
         };
         state.rebuild_preview();
         Some(state)
@@ -499,6 +505,10 @@ impl BatchRenameState {
                 }
             }
             BatchRenameMessage::RuleMoved(id, delta) => self.move_rule(id, delta),
+            BatchRenameMessage::RuleReordered(from, to) => {
+                let rule = self.rules.remove(from);
+                self.rules.insert(to, rule);
+            }
             BatchRenameMessage::RuleRemoved(id) => self.remove_rule(id),
             BatchRenameMessage::SortModeSelected(mode) => self.sort.mode = mode,
             BatchRenameMessage::TemplateChanged(id, value) => {
@@ -708,6 +718,7 @@ impl BatchRenameState {
                 self.reorder_dragging_preview_source(target)
             }
             BatchRenameMessage::PreviewDragFinished => self.finish_preview_drag(),
+            BatchRenameMessage::PreviewReordered(from, to) => self.reorder_preview(from, to),
             BatchRenameMessage::OpenSelected
             | BatchRenameMessage::Apply
             | BatchRenameMessage::Cancel => {}
@@ -785,21 +796,7 @@ impl BatchRenameState {
     }
 
     pub(crate) fn can_apply(&self) -> bool {
-        let has_problem = self.preview.rows.iter().any(|row| {
-            matches!(
-                row.status,
-                BatchRenamePreviewStatus::InvalidName(_)
-                    | BatchRenamePreviewStatus::DuplicateTarget
-                    | BatchRenamePreviewStatus::ExistingTarget
-                    | BatchRenamePreviewStatus::RuleError
-            )
-        });
-        let has_change = self
-            .preview
-            .rows
-            .iter()
-            .any(|row| row.status == BatchRenamePreviewStatus::Ready);
-        !has_problem && has_change
+        self.preview.applicable
     }
 
     pub(crate) fn plan(&self) -> Option<Vec<BatchRenameItem>> {
@@ -849,6 +846,18 @@ impl BatchRenameState {
         self.manual_target_name_overrides
             .get(source)
             .map(String::as_str)
+    }
+
+    /// 预览按看到的顺序挪一行：条目先排成看到的样子再挪，之后照这个顺序（选择顺序）编号。
+    fn reorder_preview(&mut self, from: usize, to: usize) {
+        let mut shown: Vec<BatchRenameSource> = sorted_batch_rename_items(&self.items, &self.sort)
+            .into_iter()
+            .cloned()
+            .collect();
+        let row = shown.remove(from);
+        shown.insert(to, row);
+        self.items = shown;
+        self.sort.mode = BatchRenameSortMode::SelectionOrder;
     }
 
     fn reorder_dragging_preview_source(&mut self, target: PathBuf) {

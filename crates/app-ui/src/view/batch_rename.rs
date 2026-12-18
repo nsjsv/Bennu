@@ -10,6 +10,7 @@ use crate::appearance::{
     enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, muted_text_color,
     path_suggestion_item_style, subtle_border_color,
 };
+use crate::batch_rename_labels::{diff_name_display, rule_summary, PREVIEW_NAME_MAX_CHARS};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{
     BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameMessage, BatchRenamePreviewRow,
@@ -34,7 +35,6 @@ const BATCH_RENAME_PANEL_WIDTH: f32 = 720.0;
 // 面板 Fill 高度在该上限与窗口之间取小者,保证小窗口收缩、大窗口外观不变。
 const BATCH_RENAME_PANEL_MAX_HEIGHT: f32 = 700.0;
 const BATCH_RENAME_PREVIEW_HEIGHT: f32 = 240.0;
-const BATCH_RENAME_PATH_MAX_CHARS: usize = 38;
 const BATCH_RENAME_RULES_AREA_HEIGHT: f32 = 170.0;
 
 pub(super) fn batch_rename_panel(state: &BatchRenameState) -> Element<'_, Message> {
@@ -195,37 +195,6 @@ fn rule_chip_row(
     };
 
     chip
-}
-
-fn rule_summary(rule: &BatchRenameRule) -> String {
-    let label = rule.params.kind().label();
-    match &rule.params {
-        BatchRenameRuleParams::Template(params) => format!("{label}: {}", params.template),
-        BatchRenameRuleParams::Replace(params) => {
-            format!("{label}: {} → {}", params.find, params.replacement)
-        }
-        BatchRenameRuleParams::Insert(params) => format!("{label}: {}", params.text),
-        BatchRenameRuleParams::Slice(_) => label,
-        BatchRenameRuleParams::Remove(params) => format!("{label}: {}", params.text),
-        BatchRenameRuleParams::Case(params) => format!("{label}: {}", params.label()),
-        BatchRenameRuleParams::Sequence(params) => {
-            let padding = params.padding_input.trim().parse::<usize>().unwrap_or(2);
-            format!("{label}: {}{:0padding$}+", params.prefix, 1)
-        }
-        BatchRenameRuleParams::Random(params) => format!("{label}: {}", params.mode.label()),
-        BatchRenameRuleParams::Extension(params) => {
-            format!("{label}: {}", params.mode.label())
-        }
-        BatchRenameRuleParams::Regex(params) => format!("{label}: {}", params.pattern),
-        BatchRenameRuleParams::List(params) => {
-            let lines = params
-                .names
-                .lines()
-                .count()
-                .max(if params.names.trim().is_empty() { 0 } else { 1 });
-            format!("{label}: {lines}")
-        }
-    }
 }
 
 fn selected_rule_editor(state: &BatchRenameState) -> Element<'_, Message> {
@@ -726,8 +695,7 @@ fn preview_row<'a>(
     is_editing: bool,
     editing_input: &'a str,
 ) -> Element<'a, Message> {
-    let source =
-        format_middle_ellipsized_text(&row_state.original_name, BATCH_RENAME_PATH_MAX_CHARS);
+    let source = format_middle_ellipsized_text(&row_state.original_name, PREVIEW_NAME_MAX_CHARS);
     let status = row_state.status.label();
     let index_cell: Element<'a, Message> = readable_text(index.to_string())
         .size(CAPTION_SIZE)
@@ -816,7 +784,7 @@ fn diff_highlighted_target(row_state: &BatchRenamePreviewRow) -> Element<'_, Mes
     let segments = diff_name_display(
         &row_state.original_name,
         &row_state.target_name,
-        BATCH_RENAME_PATH_MAX_CHARS,
+        PREVIEW_NAME_MAX_CHARS,
     );
     let mut cells = Row::new().spacing(0);
     for (segment, changed) in segments {
@@ -833,86 +801,6 @@ fn diff_highlighted_target(row_state: &BatchRenamePreviewRow) -> Element<'_, Mes
     }
 
     container(cells).clip(true).width(Length::Fill).into()
-}
-
-fn diff_name_display(original: &str, target: &str, max_chars: usize) -> Vec<(String, bool)> {
-    if original == target {
-        return vec![(target.to_owned(), false)];
-    }
-
-    let original_chars: Vec<char> = original.chars().collect();
-    let target_chars: Vec<char> = target.chars().collect();
-    let prefix = original_chars
-        .iter()
-        .zip(target_chars.iter())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let max_suffix = (original_chars.len() - prefix).min(target_chars.len() - prefix);
-    let mut suffix = 0;
-    while suffix < max_suffix
-        && original_chars[original_chars.len() - 1 - suffix]
-            == target_chars[target_chars.len() - 1 - suffix]
-    {
-        suffix += 1;
-    }
-    let middle = target_chars.len() - prefix - suffix;
-
-    let span = |start: usize, end: usize, changed: bool| {
-        (target_chars[start..end].iter().collect::<String>(), changed)
-    };
-    let mut segments = Vec::new();
-    if total_chars(prefix, middle, suffix) <= max_chars {
-        if prefix > 0 {
-            segments.push(span(0, prefix, false));
-        }
-        if middle > 0 {
-            segments.push(span(prefix, prefix + middle, true));
-        }
-        if suffix > 0 {
-            segments.push(span(prefix + middle, target_chars.len(), false));
-        }
-        return segments;
-    }
-
-    // 超长名：收缩未变更的前后缀，尽量保住变更段可见
-    let head = prefix.min(max_chars / 3);
-    let tail = suffix.min(max_chars / 3);
-    let mid_budget = max_chars.saturating_sub(head + tail).saturating_sub(2);
-    if mid_budget == 0 {
-        return vec![(target_chars.iter().collect::<String>(), false)];
-    }
-
-    if head > 0 {
-        segments.push(span(0, head, false));
-        if prefix > head {
-            segments.push(("…".to_owned(), false));
-        }
-    }
-    if middle > 0 {
-        if middle > mid_budget {
-            let mid_head = mid_budget / 2;
-            let mid_tail = mid_budget - mid_head;
-            segments.push(span(prefix, prefix + mid_head, true));
-            if mid_tail > 0 {
-                segments.push(("…".to_owned(), true));
-                segments.push(span(prefix + middle - mid_tail, prefix + middle, true));
-            }
-        } else {
-            segments.push(span(prefix, prefix + middle, true));
-        }
-    }
-    if tail > 0 {
-        if suffix > tail {
-            segments.push(("…".to_owned(), false));
-        }
-        segments.push(span(target_chars.len() - tail, target_chars.len(), false));
-    }
-
-    segments
-}
-
-fn total_chars(prefix: usize, middle: usize, suffix: usize) -> usize {
-    prefix + middle + suffix
 }
 
 fn changed_segment_color(theme: &Theme) -> Color {
@@ -1061,50 +949,5 @@ fn disabled_chip_container_style(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(muted_text_color(theme)),
         ..container::Style::default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::diff_name_display;
-
-    #[test]
-    fn identical_names_render_single_unchanged_segment() {
-        let segments = diff_name_display("photo.jpg", "photo.jpg", 38);
-        assert_eq!(segments, vec![("photo.jpg".to_owned(), false)]);
-    }
-
-    #[test]
-    fn changed_middle_is_highlighted() {
-        let segments = diff_name_display("photo_old.jpg", "photo_new.jpg", 38);
-        assert_eq!(
-            segments,
-            vec![
-                ("photo_".to_owned(), false),
-                ("new".to_owned(), true),
-                (".jpg".to_owned(), false),
-            ]
-        );
-    }
-
-    #[test]
-    fn appended_suffix_is_highlighted() {
-        let segments = diff_name_display("file.txt", "file_backup.txt", 38);
-        assert_eq!(
-            segments,
-            vec![
-                ("file".to_owned(), false),
-                ("_backup".to_owned(), true),
-                (".txt".to_owned(), false)
-            ]
-        );
-    }
-
-    #[test]
-    fn long_names_keep_highlight_within_budget() {
-        let segments = diff_name_display("aaaaaaaaaa_old_end", "aaaaaaaaaa_NEW_end", 12);
-        let rendered: String = segments.iter().map(|(text, _)| text.as_str()).collect();
-        assert!(rendered.chars().count() <= 12 + 3);
-        assert!(segments.iter().any(|(_, changed)| *changed));
     }
 }

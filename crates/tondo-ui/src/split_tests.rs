@@ -184,3 +184,30 @@ fn an_end_held_split_keeps_the_end_size_and_grows_it_when_dragged_toward_the_sta
     harness.settle();
     assert_eq!(harness.bounds_at(10.0, 10.0).width, 338, "后一块还是 250");
 }
+
+/// 收着的面板：后一块是 0、拖不动。边上那一条不挡着前一块：点得到前一块贴着边的地方。
+#[test]
+fn a_split_that_cannot_be_dragged_leaves_its_edge_to_the_start() {
+    struct Folded {
+        clicks: usize,
+    }
+    impl App for Folded {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let start = crate::button("文件")
+                .on_press(|app: &mut Folded| app.clicks += 1)
+                .width(fill());
+            split(
+                Axis::Horizontal,
+                container(start).height(fill()),
+                space(0, 0),
+            )
+            .end_at(0.0)
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Folded { clicks: 0 }, 300, HEIGHT);
+    harness.settle();
+    harness.click(298.0, 10.0);
+    harness.settle();
+    assert_eq!(harness.runtime.app().clicks, 1);
+}

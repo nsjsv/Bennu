@@ -241,9 +241,13 @@ impl<S: 'static> Widget<S> for Split<S> {
         cx.measure(children[1], Constraints::tight(end_size.0, end_size.1));
         let end_at = self.oriented(at + gap, 0.0);
         cx.place(children[1], end_at.0, end_at.1);
-        let grip = grip_thickness(gap, scale);
+        // 拖不动的缝（收着的面板：后一块是 0、不给 `on_resize`）不占地方：不然贴着边的那一条挡着底下的点击。
+        let (grip, grip_cross) = match self.on_resize {
+            Some(_) => (grip_thickness(gap, scale), cross),
+            None => (0.0, 0.0),
+        };
         let grip_at = (at + gap / 2.0 - grip / 2.0).round();
-        let grip_size = self.oriented(grip, cross);
+        let grip_size = self.oriented(grip, grip_cross);
         self.placed = (held / scale, total / scale);
         let node = cx.update_child(children[2], self.grip());
         cx.measure(node, Constraints::tight(grip_size.0, grip_size.1));

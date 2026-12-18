@@ -152,6 +152,7 @@ impl<A: App> Runtime<A> {
                     window: theme.palette.window,
                     pictures: Default::default(),
                     underglow: crate::widget::Underglow::Absent,
+                    incoming_drag: None,
                 },
                 view_stale: true,
                 modifiers: Modifiers::default(),
@@ -228,7 +229,7 @@ impl<A: App> Runtime<A> {
             .expect("平台只拿报过、还没收的窗口来调")
     }
 
-    /// 要动窗口 `window`：共用的缩放、窗口底色换成它的。
+    /// 要动窗口 `window`：共用的缩放、窗口底色、拖进来的东西换成它的。
     fn enter(&mut self, window: WindowId) -> (&mut Common<A>, &mut Pane<A>) {
         let pane = self
             .panes
@@ -237,6 +238,7 @@ impl<A: App> Runtime<A> {
             .expect("平台只拿报过、还没收的窗口来调");
         self.common.shared.scale = pane.scale * self.common.zoom;
         self.common.shared.window = pane.window_color;
+        self.common.shared.incoming_drag = pane.dragging_in.map(|drag| drag.origin);
         (&mut self.common, pane)
     }
 

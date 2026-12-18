@@ -267,3 +267,119 @@ fn files_held_at_the_bottom_edge_scroll_the_list_to_folders_below() {
     dropped(&mut harness);
     assert_eq!(harness.runtime.app().dropped, [None, Some(LONG - 1)]);
 }
+
+/// 侧栏，收藏那组能插：自己拖出来的东西插进缝里，别的程序拖来的只能放进项里。
+#[derive(Default)]
+struct Favorites {
+    favorites: Vec<&'static str>,
+    dropped: Vec<&'static str>,
+    inserted: Vec<usize>,
+}
+
+impl App for Favorites {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let favorites = self
+            .favorites
+            .iter()
+            .map(|name| (*name, crate::Icon::Home, *name));
+        crate::nav("主目录")
+            .section("", [("主目录", crate::Icon::Home, "主目录")])
+            .section("收藏", favorites)
+            .inserts(
+                |_: &Favorites, origin| origin == DragOrigin::ThisApp,
+                |app: &mut Favorites, index, _, _| app.inserted.push(index),
+            )
+            .drop_into(
+                |_: &Favorites, _, _| true,
+                |app: &mut Favorites, place, _, _| app.dropped.push(place),
+            )
+            .into()
+    }
+}
+
+fn dropped_at<A: App>(harness: &mut Harness<A>, y: f64, origin: DragOrigin) {
+    harness.send(InputEvent::DragEntered {
+        x: 60.0,
+        y,
+        offered: FILES,
+        origin,
+    });
+    harness.settle();
+    harness.send(InputEvent::Dropped {
+        x: 60.0,
+        y,
+        transfer: Transfer::Files(vec!["file:///a".into()]),
+        origin,
+    });
+    harness.settle();
+}
+
+/// 收藏那组：项的上下边、小标题、组下面的空白是缝，自己拖来的放下插在那里，缝里亮一道线；项的中间照旧放进
+/// 那一项。别的程序拖来的没有缝，整项都是放进它。
+#[test]
+fn own_drags_insert_into_the_gaps_of_the_favorites() {
+    let favorites = Favorites {
+        favorites: vec!["甲", "乙"],
+        ..Favorites::default()
+    };
+    let mut harness = Harness::new(favorites, WIDTH, HEIGHT);
+    harness.settle();
+    // 主目录 4 到 44；收藏的小标题 56 到 86；甲 86 到 126，乙 128 到 168，组下面空到 180（逻辑像素，缩放 1）。
+    let before = harness.pixel(100, 127);
+    harness.send(InputEvent::DragEntered {
+        x: 60.0,
+        y: 122.0,
+        offered: FILES,
+        origin: DragOrigin::ThisApp,
+    });
+    harness.settle();
+    assert_ne!(harness.pixel(100, 127), before, "甲和乙中间亮一道线");
+    harness.send(InputEvent::DragLeft);
+    harness.settle();
+    assert_eq!(harness.pixel(100, 127), before, "拖走了线收起");
+    for y in [122.0, 105.0, 70.0, 175.0] {
+        dropped_at(&mut harness, y, DragOrigin::ThisApp);
+    }
+    dropped_at(&mut harness, 122.0, DragOrigin::OtherApp);
+    let app = harness.runtime.app();
+    assert_eq!(app.inserted, [1, 0, 2]);
+    assert_eq!(app.dropped, ["甲", "甲"]);
+}
+
+/// 收藏空着时平时不画；拖着能插的东西进了窗口才露出小标题，放在上面插成第一个，拖走了又收起。
+#[test]
+fn an_empty_favorites_group_shows_up_only_while_something_it_takes_is_dragged_in() {
+    let mut harness = Harness::new(Favorites::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let caption = |harness: &Harness<Favorites>| {
+        harness
+            .runtime
+            .bounds_of::<crate::widgets::text::Text>(MAIN_WINDOW)[1]
+    };
+    assert!(caption(&harness).is_empty(), "平时不画收藏的小标题");
+    harness.send(InputEvent::DragEntered {
+        x: 60.0,
+        y: 20.0,
+        offered: FILES,
+        origin: DragOrigin::OtherApp,
+    });
+    harness.settle();
+    assert!(caption(&harness).is_empty(), "别的程序拖来的插不进收藏");
+    harness.send(InputEvent::DragLeft);
+    harness.send(InputEvent::DragEntered {
+        x: 60.0,
+        y: 20.0,
+        offered: FILES,
+        origin: DragOrigin::ThisApp,
+    });
+    harness.settle();
+    assert!(
+        !caption(&harness).is_empty(),
+        "自己拖着的进来了，露出小标题"
+    );
+    harness.send(InputEvent::DragLeft);
+    harness.settle();
+    assert!(caption(&harness).is_empty(), "拖走了又收起");
+    dropped_at(&mut harness, 70.0, DragOrigin::ThisApp);
+    assert_eq!(harness.runtime.app().inserted, [0]);
+}

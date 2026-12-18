@@ -1,6 +1,7 @@
 //! 导航列表（侧栏）：分组的小标题和带图标的项，选中块在项之间滑过去。小标题、每一项、选中块都是
 //! 子控件：动的时候只重画动了的那几块。悬停底是窗口的（[`crate::glow`]）：侧栏那一块在项之间滑，停在
-//! 指针最后经过的那一项上。拖着文件停在能放进去的一项上，那一项自己淡入放得进的样子。
+//! 指针最后经过的那一项上。拖着文件停在能放进去的一项上，那一项自己淡入放得进的样子；能插的那组（收藏）里
+//! 停在两项中间的缝上，缝里亮一道线，放下插成新的一项。
 
 use std::rc::Rc;
 
@@ -37,6 +38,10 @@ const QUIET_GAP: f32 = 12.0;
 const INSET: f32 = 16.0;
 const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 12.0;
+/// 能插的那组里一项的上下这么宽算在缝里：放下是插一项，不是放进它。
+const INSERT_EDGE: f32 = 8.0;
+/// 缝里那道线多粗。
+const LINE: f32 = 2.0;
 
 struct Section<T> {
     caption: String,
@@ -50,6 +55,14 @@ type Takes<S, T> = Rc<dyn Fn(&S, &T, DragOrigin) -> bool>;
 type DropAction<S, T> = Rc<dyn Fn(&mut S, &T, Vec<String>, DragOrigin)>;
 type ItemTakes<S> = Rc<dyn Fn(&S, DragOrigin) -> bool>;
 type ItemDropAction<S> = Rc<dyn Fn(&mut S, Vec<String>, DragOrigin)>;
+type InsertAction<S> = Rc<dyn Fn(&mut S, usize, Vec<String>, DragOrigin)>;
+
+/// 拖来的东西插进第 `section` 组的缝里（[`Nav::inserts`]）：插不插得进、插进第几个以后做什么。
+struct Inserts<S> {
+    section: usize,
+    takes: ItemTakes<S>,
+    on_insert: InsertAction<S>,
+}
 
 const FILES: TransferKinds = TransferKinds {
     text: false,
@@ -64,6 +77,11 @@ pub struct Nav<S: 'static, T: 'static> {
     menu: Option<MenuItems<S, T>>,
     /// 文件能放进哪几项（[`Nav::drop_into`]）。
     drops: Option<(Takes<S, T>, DropAction<S, T>)>,
+    inserts: Option<Inserts<S>>,
+    /// 上次排版时拖着能插的东西进了窗口：能插的那组空着也露出小标题当落点。
+    revealed: bool,
+    /// 拖着停在能插的那组的哪道缝上：第几项的上边，项数是最后一项的下边。
+    gap: Option<usize>,
     /// 开着右键菜单：对着哪一项、按在哪（逻辑像素，相对自己左上角）。
     menu_open: Option<(T, (f32, f32))>,
     /// 第几次打开：在别的项上再按右键是新的一块菜单。
@@ -89,6 +107,9 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         action: None,
         menu: None,
         drops: None,
+        inserts: None,
+        revealed: false,
+        gap: None,
         menu_open: None,
         menus_opened: 0,
         frame: Frame {
@@ -143,6 +164,26 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self
     }
 
+    /// 刚加的这一组的缝里放得进拖来的东西，插成新的一项（文件夹拖进收藏）：拖着 `takes` 说要的东西时，项的上下边、
+    /// 小标题、组下面的空白算缝，停在上面亮一道线，放下了交给 `on_insert`（插在第几个、`file://` 地址、谁拖来的）；
+    /// 项的中间照旧是放进那一项。这组空着时平时不画，拖着要的东西进了窗口才露出小标题。
+    pub fn inserts(
+        mut self,
+        takes: impl Fn(&S, DragOrigin) -> bool + 'static,
+        on_insert: impl Fn(&mut S, usize, Vec<String>, DragOrigin) + 'static,
+    ) -> Self {
+        self.inserts = Some(Inserts {
+            section: self
+                .sections
+                .len()
+                .checked_sub(1)
+                .expect("先加组，再说它能插"),
+            takes: Rc::new(takes),
+            on_insert: Rc::new(on_insert),
+        });
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
@@ -172,12 +213,82 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self.sections.iter().flat_map(|section| &section.entries)
     }
 
-    /// 每个小标题和每项的顶边（逻辑像素），以及总高。
+    /// 能插的那组空着、没有拖着能插的东西进来：整组不画。
+    fn hidden(&self, section: usize) -> bool {
+        !self.revealed
+            && self.sections[section].entries.is_empty()
+            && self
+                .inserts
+                .as_ref()
+                .is_some_and(|inserts| inserts.section == section)
+    }
+
+    /// 第 `section` 组的项在所有项里是第几到第几个。
+    fn rows_of(&self, section: usize) -> std::ops::Range<usize> {
+        let first = self.sections[..section]
+            .iter()
+            .map(|section| section.entries.len())
+            .sum();
+        first..first + self.sections[section].entries.len()
+    }
+
+    /// 拖着 `origin` 拖来的东西停在 `y`（窗口坐标）时落在能插的那组的哪道缝上：项的上下边、小标题、组下面的空白
+    /// 是缝，项的中间不是（放进那一项）；不在那组里、那组不要它是 `None`。
+    fn gap_at(&self, cx: &EventCx<'_, S>, y: f64, origin: DragOrigin) -> Option<usize> {
+        let inserts = self
+            .inserts
+            .as_ref()
+            .filter(|inserts| (inserts.takes)(cx.app(), origin))?;
+        let y = (y - f64::from(cx.bounds().y)) as f32 / cx.scale();
+        let (captions, rows, height) = self.tops();
+        let end = captions.get(inserts.section + 1).copied().unwrap_or(height);
+        if !(captions[inserts.section]..end).contains(&y) {
+            return None;
+        }
+        let rows = &rows[self.rows_of(inserts.section)];
+        for (index, top) in rows.iter().enumerate() {
+            if y < top + INSERT_EDGE {
+                return Some(index);
+            }
+            if y < top + ROW_HEIGHT - INSERT_EDGE {
+                return None;
+            }
+        }
+        Some(rows.len())
+    }
+
+    /// 缝 `gap` 那道线的中线（逻辑像素，离导航顶）：两项中间、最后一项下面；组空着时在小标题下面。
+    fn gap_line(&self, gap: usize) -> f32 {
+        let section = self.inserts.as_ref().expect("停在缝上才画线").section;
+        let (captions, rows, _) = self.tops();
+        let rows = &rows[self.rows_of(section)];
+        match rows.get(gap) {
+            Some(top) => top - ROW_GAP / 2.0,
+            None => rows
+                .last()
+                .map_or(captions[section] + CAPTION_HEIGHT, |top| {
+                    top + ROW_HEIGHT + ROW_GAP / 2.0
+                }),
+        }
+    }
+
+    /// 停在了缝 `gap` 上（`None` 是不在缝上）：线挪过去、收起。
+    fn show_gap(&mut self, gap: Option<usize>, cx: &mut EventCx<'_, S>) {
+        if self.gap != gap {
+            self.gap = gap;
+            cx.invalidate(Change::PAINT);
+        }
+    }
+
+    /// 每个小标题和每项的顶边（逻辑像素），以及总高。不画的组小标题在那里，不占地方。
     fn tops(&self) -> (Vec<f32>, Vec<f32>, f32) {
         let (mut captions, mut rows) = (Vec::new(), Vec::new());
         let mut y = TOP;
         for (index, section) in self.sections.iter().enumerate() {
             captions.push(y);
+            if self.hidden(index) {
+                continue;
+            }
             y += match (section.caption.is_empty(), index) {
                 (false, _) => CAPTION_HEIGHT,
                 (true, 0) => 0.0,
@@ -220,6 +331,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.action = incoming.action;
         self.menu = incoming.menu;
         self.drops = incoming.drops;
+        self.inserts = incoming.inserts;
         self.frame = incoming.frame;
         if let (true, Some(top)) = (moved, self.selected_top()) {
             let top = f64::from(top / ROW_HEIGHT);
@@ -240,7 +352,12 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             )
         }));
         let keys_moved = std::mem::take(&mut self.keys_moved);
-        children.extend(self.entries().map(|(label, icon, value)| {
+        let in_sections = self
+            .sections
+            .iter()
+            .enumerate()
+            .flat_map(|(index, section)| section.entries.iter().map(move |entry| (index, entry)));
+        children.extend(in_sections.map(|(section, (label, icon, value))| {
             Element::new(NavItem {
                 label: label.clone(),
                 icon: icon.clone(),
@@ -260,6 +377,11 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                         Rc::new(move |app: &mut S, uris, origin| on_drop(app, &value, uris, origin))
                     },
                 }),
+                edges: self
+                    .inserts
+                    .as_ref()
+                    .filter(|inserts| inserts.section == section)
+                    .map(|inserts| Rc::clone(&inserts.takes)),
                 dropping: Spring::new(0.0, SpringParams::FADE),
                 drop_shown: 0,
                 shaped: None,
@@ -275,12 +397,21 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
         self.scale = scale;
+        self.revealed = match (cx.incoming_drag(), &self.inserts) {
+            (Some(origin), Some(inserts)) => (inserts.takes)(cx.app(), origin),
+            _ => false,
+        };
         let (caption_tops, row_tops, height) = self.tops();
         let own = constraints.fit(self.frame, Extent::new(cx.px(212.0), height * scale), scale);
         let children = cx.children();
         let (pill, rest) = (children[0], &children[1..]);
         let (captions, items) = rest.split_at(self.sections.len());
-        for (caption, top) in captions.iter().zip(&caption_tops) {
+        for (index, (caption, top)) in captions.iter().zip(&caption_tops).enumerate() {
+            if self.hidden(index) {
+                cx.measure(*caption, Constraints::tight(0.0, 0.0));
+                cx.place(*caption, 0.0, 0.0);
+                continue;
+            }
             let size = cx.measure(*caption, Constraints::new(own.width, cx.px(CAPTION_HEIGHT)));
             let y = top * scale + (cx.px(CAPTION_HEIGHT) - size.height) / 2.0;
             cx.place(*caption, cx.px(INSET), y.round());
@@ -337,6 +468,38 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                 cx.invalidate(Change::LAYOUT);
                 return Status::Handled;
             }
+            // 项没接的（小标题、缝、空白、放不进的项）到这里：停在能插的那组的缝上就接。
+            Event::DragOver {
+                y, offered, origin, ..
+            } if offered.files => {
+                let gap = self.gap_at(cx, y, origin);
+                self.show_gap(gap, cx);
+                if gap.is_none() {
+                    return Status::Ignored;
+                }
+                cx.accept_drop(FILES);
+                return Status::Handled;
+            }
+            Event::DragLeft => {
+                self.show_gap(None, cx);
+                return Status::Ignored;
+            }
+            Event::Drop {
+                y,
+                transfer: Transfer::Files(ref uris),
+                origin,
+                ..
+            } => {
+                let gap = self.gap_at(cx, y, origin);
+                self.show_gap(None, cx);
+                let Some(gap) = gap else {
+                    return Status::Ignored;
+                };
+                let on_insert = Rc::clone(&self.inserts.as_ref().expect("有缝才插").on_insert);
+                let uris = uris.clone();
+                cx.update(move |app| on_insert(app, gap, uris, origin));
+                return Status::Handled;
+            }
             _ => {}
         }
         let (Event::Key(input), Some(action)) = (event, self.action.clone()) else {
@@ -359,6 +522,23 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             cx.update(|app| action(app, value));
         }
         Status::Handled
+    }
+
+    /// 拖着停在缝上：那里一道强调色的线，两头和项里的图标、右边留的一样宽。
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let Some(gap) = self.gap else {
+            return;
+        };
+        let thickness = cx.px(LINE).round();
+        let y = cx.bounds.y as f32 + cx.px(self.gap_line(gap)) - thickness / 2.0;
+        let inset = cx.px(INSET).round() as i32;
+        let line = Rect::new(
+            cx.bounds.x + inset,
+            y.round() as i32,
+            cx.bounds.width - 2 * inset,
+            thickness as i32,
+        );
+        painter.fill_rounded_rect(line, thickness / 2.0, cx.theme.palette.accent);
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
@@ -409,6 +589,8 @@ struct NavItem<S: 'static> {
     takes_focus: bool,
     choose: Option<ChooseAction<S>>,
     drop: Option<ItemDrop<S>>,
+    /// 在能插的那组里：拖着这个说要的东西时，上下边是缝（交给导航插一项），不是放进这一项。
+    edges: Option<ItemTakes<S>>,
     /// 拖着文件停在这一项上、放得进去：放得进的样子淡入淡出；画出来的浓淡（按 4096 取整）。
     dropping: Spring,
     drop_shown: i32,
@@ -427,6 +609,18 @@ impl<S: 'static> NavItem<S> {
         self.drop
             .as_ref()
             .is_some_and(|drop| (drop.takes)(cx.app(), origin))
+    }
+
+    /// 拖着的停在 `y`（窗口坐标）是在上下边的缝里，交给导航插一项。
+    fn on_edge(&self, cx: &EventCx<'_, S>, y: f64, origin: DragOrigin) -> bool {
+        let bounds = cx.bounds();
+        let edge = f64::from(INSERT_EDGE * cx.scale());
+        let in_band = y < f64::from(bounds.y) + edge || y >= f64::from(bounds.bottom()) - edge;
+        in_band
+            && self
+                .edges
+                .as_ref()
+                .is_some_and(|takes| takes(cx.app(), origin))
     }
 
     /// 放得进的样子淡入（`true`）、淡出。
@@ -464,6 +658,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         self.selected = incoming.selected;
         self.choose = incoming.choose;
         self.drop = incoming.drop;
+        self.edges = incoming.edges;
         change
     }
 
@@ -560,8 +755,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
                 Status::Handled
             }
             Event::DragOver {
-                offered, origin, ..
-            } if offered.files && self.takes(cx, origin) => {
+                y, offered, origin, ..
+            } if offered.files && self.takes(cx, origin) && !self.on_edge(cx, y, origin) => {
                 cx.accept_drop(FILES);
                 self.light(true, cx);
                 Status::Handled
@@ -571,10 +766,11 @@ impl<S: 'static> Widget<S> for NavItem<S> {
                 Status::Ignored
             }
             Event::Drop {
+                y,
                 transfer: Transfer::Files(ref uris),
                 origin,
                 ..
-            } if self.takes(cx, origin) => {
+            } if self.takes(cx, origin) && !self.on_edge(cx, y, origin) => {
                 self.light(false, cx);
                 let on_drop = Rc::clone(&self.drop.as_ref().expect("放得进才接").on_drop);
                 let uris = uris.clone();

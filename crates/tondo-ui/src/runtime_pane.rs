@@ -246,12 +246,21 @@ impl<A: App> Pane<A> {
                 self.send(common, previous, &Event::DragLeft, now);
             }
         }
-        self.dragging_in = Some(IncomingDrag {
+        self.set_dragging_in(Some(IncomingDrag {
             offered,
             origin,
             at: (x, y),
             taker,
-        });
+        }));
+    }
+
+    /// 拖进来的东西换了：进来、走了的时候整窗重排，排版时看有没有拖着东西进来的
+    /// （[`crate::widget::LayoutCx::incoming_drag`]）跟着变样子。
+    pub(super) fn set_dragging_in(&mut self, drag: Option<IncomingDrag>) {
+        if self.dragging_in.is_some() != drag.is_some() {
+            self.tree.invalidate_layout();
+        }
+        self.dragging_in = drag;
     }
 
     /// 到点的定时交给各自的控件。

@@ -542,6 +542,8 @@ pub struct Shared {
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
     /// 正在画的地方归不归窗口那一块悬停底管，它这一帧什么样。
     pub(crate) underglow: Underglow,
+    /// 拖进这个窗口来的东西是谁拖的（[`LayoutCx::incoming_drag`]）。
+    pub(crate) incoming_drag: Option<tondo::DragOrigin>,
 }
 
 /// 画的时候窗口那一块悬停底（[`crate::glow`]）在不在。
@@ -591,6 +593,12 @@ impl<S: 'static> LayoutCx<'_, S> {
     /// 逻辑像素换成物理像素。
     pub fn px(&self, logical: f32) -> f32 {
         logical * self.shared.scale
+    }
+
+    /// 拖进窗口里来的东西是谁拖的；没有拖着东西进来是 `None`。拖着东西进来、走了框架都整窗重排一遍：要跟着
+    /// 变样子的（侧栏空着的那组露出小标题当落点）排版时看它。
+    pub fn incoming_drag(&self) -> Option<tondo::DragOrigin> {
+        self.shared.incoming_drag
     }
 
     /// 字号（逻辑像素）换成排字用的物理像素：再乘上系统的字体缩放。

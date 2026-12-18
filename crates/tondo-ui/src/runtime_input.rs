@@ -175,9 +175,11 @@ impl<A: App> Pane<A> {
                 }
             }
             InputEvent::DragLeft => {
+                let left = self.dragging_in;
+                self.set_dragging_in(None);
                 if let Some(IncomingDrag {
                     taker: Some(taker), ..
-                }) = self.dragging_in.take()
+                }) = left
                 {
                     if self.tree.contains(taker) {
                         self.send(common, taker, &Event::DragLeft, now);
@@ -190,7 +192,7 @@ impl<A: App> Pane<A> {
                 transfer,
                 origin,
             } => {
-                self.dragging_in = None;
+                self.set_dragging_in(None);
                 let path = self.tree.hit(Surface::Window, x, y);
                 let dropped = Event::Drop {
                     x,

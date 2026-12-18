@@ -2,7 +2,7 @@
 
 use tondo::{DisplayedText, Key, KeyInput, Transfer};
 
-use super::{Lines, TextInput, TAKES};
+use super::{Lines, Shown, TextInput, TAKES};
 use crate::widget::{Change, EventCx};
 use crate::widgets::edit_menu::EditCommand;
 
@@ -11,7 +11,10 @@ impl<S: 'static> TextInput<S> {
     /// 剪切、复制、粘贴（读到了交回来，见 [`Event::Pasted`]）、全选：快捷键和右键菜单都走这里。
     pub(super) fn edit_command(&mut self, command: EditCommand, cx: &mut EventCx<'_, S>) {
         match command {
-            EditCommand::Cut | EditCommand::Copy if self.edit.selection().is_some() => {
+            // 密码不往外交。
+            EditCommand::Cut | EditCommand::Copy
+                if self.edit.selection().is_some() && self.shown == Shown::Plain =>
+            {
                 cx.copy(Transfer::Text(self.edit.selected_text().to_owned()));
                 if command == EditCommand::Cut {
                     self.edit.insert("");
@@ -22,14 +25,14 @@ impl<S: 'static> TextInput<S> {
             EditCommand::Paste => cx.paste(TAKES),
             EditCommand::SelectAll => {
                 self.edit.select_all();
-                cx.select_primary(self.edit.selected_text());
+                self.offer_primary(cx);
                 self.edited(cx);
             }
         }
     }
 
     pub(super) fn edited(&mut self, cx: &mut EventCx<'_, S>) {
-        let shown = self.edit.displayed();
+        let shown = self.shown_text();
         // 字变了当场重排（字号、折行宽照上次排版的，换了的话排版时再排）：排好的字一直和框里的对得上，到下一帧
         // 之前输入法问光标在哪、指针按在哪个字上都答得上。原来留到排版，这之间答「没有光标」，平台当没有输入框、
         // 把输入法关了又开，输入法关的时候替按住的键补一个松开：长按删除只删一个字。还没排过的等排版。
@@ -103,4 +106,67 @@ impl<S: 'static> TextInput<S> {
         }
         true
     }
+
+    /// 画出来的样子：密码框每个字一个点，光标、选中、拼写的位置换成点里的。
+    pub(super) fn shown_text(&self) -> DisplayedText {
+        let shown = self.edit.displayed();
+        if self.shown == Shown::Plain {
+            return shown;
+        }
+        let at = |byte: usize| shown.text[..byte].chars().count() * MASK.len_utf8();
+        DisplayedText {
+            text: MASK.to_string().repeat(shown.text.chars().count()),
+            cursor: at(shown.cursor),
+            preedit: shown
+                .preedit
+                .as_ref()
+                .map(|range| at(range.start)..at(range.end)),
+            selection: shown
+                .selection
+                .as_ref()
+                .map(|range| at(range.start)..at(range.end)),
+        }
+    }
+
+    /// 字里第 `byte` 个字节在画出来的样子里是第几个字节。
+    pub(super) fn to_shown(&self, byte: usize) -> usize {
+        match self.shown {
+            Shown::Plain => byte,
+            Shown::Masked => self.edit.text()[..byte].chars().count() * MASK.len_utf8(),
+        }
+    }
+
+    /// 选中画出来的样子里 `anchor`..`cursor` 那一段（按在点上、拖过的）：换成字里的位置再选。
+    pub(super) fn select_shown(&mut self, anchor: usize, cursor: usize) {
+        let to_text = |byte: usize| match self.shown {
+            Shown::Plain => byte,
+            Shown::Masked => {
+                let text = self.edit.text();
+                text.char_indices()
+                    .nth(byte / MASK.len_utf8())
+                    .map_or(text.len(), |(at, _)| at)
+            }
+        };
+        let (anchor, cursor) = (to_text(anchor), to_text(cursor));
+        self.edit.select_between(anchor, cursor);
+    }
+
+    /// 选好的字进主选区；密码不进。
+    pub(super) fn offer_primary(&self, cx: &mut EventCx<'_, S>) {
+        if self.shown == Shown::Plain {
+            cx.select_primary(self.edit.selected_text());
+        }
+    }
+
+    /// 单行里三击全选；密码框双击就全选（点画成一样的，没有词可选）。
+    pub(super) fn selects_all(&self, clicks: u8) -> bool {
+        match (self.lines, self.shown) {
+            (Lines::Single, Shown::Plain) => clicks >= 3,
+            (Lines::Single, Shown::Masked) => clicks >= 2,
+            (Lines::Multi { .. }, _) => false,
+        }
+    }
 }
+
+/// 密码框里每个字画成的点。
+const MASK: char = '•';

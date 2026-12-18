@@ -535,3 +535,45 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
     harness.settle();
     assert_eq!(harness.runtime.app().dropped, vec!["file:///a".to_owned()]);
 }
+
+/// 密码框：每个字一个点，打的字照样交给应用；全选了也复制不出去、不进主选区；读屏软件也只拿到点。
+#[test]
+fn a_password_input_shows_dots_and_keeps_the_secret_in() {
+    #[derive(Default)]
+    struct Secret(String);
+    impl App for Secret {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            column![crate::password_input(self.0.as_str())
+                .on_change(|app: &mut Secret, text| app.0 = text)]
+            .padding(16)
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Secret::default(), WIDTH, 120);
+    harness.settle();
+    harness.click(100.0, 36.0);
+    for each in ["p", "ä", "ß"] {
+        harness.send(typed(each));
+    }
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, "päß");
+    let ctrl = |text: &str| {
+        InputEvent::Key(tondo::KeyInput {
+            key: tondo::Key::Other,
+            text: Some(text.into()),
+            modifiers: tondo::Modifiers {
+                ctrl: true,
+                ..tondo::Modifiers::default()
+            },
+        })
+    };
+    let selected = harness.request(ctrl("a"));
+    let copied = harness.request(ctrl("c"));
+    assert!(selected.primary.is_none() && copied.copy.is_none());
+    // 删掉中间那个：点和字一一对上。
+    harness.send(key(tondo::Key::End));
+    harness.send(key(tondo::Key::Left));
+    harness.send(key(tondo::Key::Backspace));
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, "pß");
+}

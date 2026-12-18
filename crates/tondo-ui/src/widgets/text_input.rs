@@ -53,6 +53,13 @@ enum Lines {
     Multi { rows: u32 },
 }
 
+/// 字照原样画，还是每个字画成一个点（密码）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Plain,
+    Masked,
+}
+
 pub struct TextInput<S: 'static> {
     value: String,
     placeholder: String,
@@ -60,6 +67,7 @@ pub struct TextInput<S: 'static> {
     /// 字前面的图标（搜索框的放大镜）。
     icon: Option<Icon>,
     lines: Lines,
+    shown: Shown,
     on_change: Option<ChangeAction<S>>,
     on_submit: Option<SubmitAction<S>>,
     on_cancel: Option<SubmitAction<S>>,
@@ -134,15 +142,21 @@ impl Shaped {
 
 /// 单行输入框。`value` 是应用里的值，改了通过 `on_change` 交回应用。
 pub fn text_input<S: 'static>(value: impl Into<String>) -> TextInput<S> {
-    field(value.into(), Lines::Single)
+    field(value.into(), Lines::Single, Shown::Plain)
+}
+
+/// 密码框：单行，每个字画成一个点；选中的不能复制、剪切，也不进主选区（别处中键粘不出密码）；双击就全选（密码里
+/// 没有词）。
+pub fn password_input<S: 'static>(value: impl Into<String>) -> TextInput<S> {
+    field(value.into(), Lines::Single, Shown::Masked)
 }
 
 /// 多行输入框：按宽度折行，至少三行高，内容多了跟着长高（要限高就放进 `scroll`）。
 pub fn text_area<S: 'static>(value: impl Into<String>) -> TextInput<S> {
-    field(value.into(), Lines::Multi { rows: 3 })
+    field(value.into(), Lines::Multi { rows: 3 }, Shown::Plain)
 }
 
-fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
+fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> {
     let mut edit = TextEdit::default();
     edit.set_text(value.clone());
     TextInput {
@@ -152,6 +166,7 @@ fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
         invalid: false,
         icon: None,
         lines,
+        shown,
         on_change: None,
         on_submit: None,
         on_cancel: None,
@@ -307,11 +322,13 @@ impl<S: 'static> TextInput<S> {
 
 impl<S: 'static> Widget<S> for TextInput<S> {
     fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
-        let mut node = Node::new(match self.lines {
-            Lines::Single => Role::TextInput,
-            Lines::Multi { .. } => Role::MultilineTextInput,
+        let mut node = Node::new(match (self.lines, self.shown) {
+            (Lines::Single, Shown::Masked) => Role::PasswordInput,
+            (Lines::Single, Shown::Plain) => Role::TextInput,
+            (Lines::Multi { .. }, _) => Role::MultilineTextInput,
         });
-        node.set_value(self.value.as_str());
+        // 读屏软件那边密码也只给点。
+        node.set_value(self.shown_text().text);
         if !self.placeholder.is_empty() {
             node.set_placeholder(self.placeholder.as_str());
         }
@@ -348,6 +365,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         self.invalid = incoming.invalid;
         self.icon = incoming.icon;
         self.lines = incoming.lines;
+        self.shown = incoming.shown;
         self.on_change = incoming.on_change;
         self.on_submit = incoming.on_submit;
         self.on_cancel = incoming.on_cancel;
@@ -383,7 +401,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             Lines::Single => None,
             Lines::Multi { .. } => Some(room),
         };
-        let shown = self.edit.displayed();
+        let shown = self.shown_text();
         let stale = self.shaped.as_ref().is_none_or(|shaped| {
             (shaped.size, shaped.wrap) != (size, wrap)
                 || shaped.text.text() != shown.text
@@ -413,7 +431,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         // 单行变宽变窄时字不用重排，只是露得出的一截变了：照新的宽度重定往左挪多少。
         if let Some(shaped) = self.shaped.as_mut().filter(|shaped| shaped.room != room) {
             shaped.room = room;
-            self.retarget(self.edit.displayed());
+            self.retarget(self.shown_text());
         }
         let extent = constraints.fit(self.frame, Extent::new(width, self.motion.height()), scale);
         self.height = extent.height;
@@ -556,21 +574,23 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 if let (Some(byte), None) = (self.hit(cx.bounds(), *x, *y), self.edit.preedit()) {
                     let shaped = self.shaped.as_ref().expect("能点到就排过");
                     let clicks = self.clicks.press(cx, *x, *y);
-                    // 按着 Shift 单击：从选中的那头（没选中是光标）扩到这里。单行里三击是全选。
-                    self.stretch = match (cx.modifiers().shift, clicks, self.lines) {
-                        (true, 1, _) => Stretch::press(1, self.edit.anchor(), &shaped.text),
-                        (_, 3.., Lines::Single) => Stretch::press(1, 0, &shaped.text),
+                    let anchor = self.to_shown(self.edit.anchor());
+                    let all = self.selects_all(clicks);
+                    // 按着 Shift 单击：从选中的那头（没选中是光标）扩到这里。单行里三击（密码框双击）是全选。
+                    self.stretch = match (cx.modifiers().shift, clicks, all) {
+                        (true, 1, _) => Stretch::press(1, anchor, &shaped.text),
+                        (_, _, true) => Stretch::press(1, 0, &shaped.text),
                         _ => Stretch::press(clicks, byte, &shaped.text),
                     };
-                    let (anchor, cursor) = match (clicks, self.lines) {
+                    let (anchor, cursor) = match (clicks, all) {
                         (1, _) => self.stretch.to(byte, &shaped.text),
-                        (3.., Lines::Single) => (0, self.edit.text().len()),
+                        (_, true) => (0, shaped.text.text().len()),
                         _ => {
                             let range = self.stretch.origin();
                             (range.start, range.end)
                         }
                     };
-                    self.edit.select_between(anchor, cursor);
+                    self.select_shown(anchor, cursor);
                     self.dragging = true;
                     self.column = None;
                     cx.capture_pointer();
@@ -581,14 +601,14 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             Event::PointerMoved { x, y } if self.dragging => {
                 if let (Some(byte), Some(shaped)) = (self.hit(cx.bounds(), *x, *y), &self.shaped) {
                     let (anchor, cursor) = self.stretch.to(byte, &shaped.text);
-                    self.edit.select_between(anchor, cursor);
+                    self.select_shown(anchor, cursor);
                     self.edited(cx);
                 }
                 Status::Handled
             }
             Event::PointerReleased { .. } if self.dragging => {
                 self.dragging = false;
-                cx.select_primary(self.edit.selected_text());
+                self.offer_primary(cx);
                 Status::Handled
             }
             // 中键粘贴主选区：先把光标放到点的地方（正在拼字时不挪）。
@@ -599,7 +619,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             } => {
                 cx.request_focus();
                 if let (Some(byte), None) = (self.hit(cx.bounds(), *x, *y), self.edit.preedit()) {
-                    self.edit.place_cursor(byte);
+                    self.select_shown(byte, byte);
                     self.column = None;
                     self.edited(cx);
                 }
@@ -653,7 +673,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             }
             Event::Drop { x, y, transfer } => {
                 if let Some(byte) = self.hit(cx.bounds(), *x, *y) {
-                    self.edit.place_cursor(byte);
+                    self.select_shown(byte, byte);
                 }
                 self.insert_transfer(transfer);
                 cx.request_focus();
@@ -670,7 +690,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 }
                 // Shift 加方向键选的，每按一下选好一次。
                 if input.modifiers.shift {
-                    cx.select_primary(self.edit.selected_text());
+                    self.offer_primary(cx);
                 }
                 self.edited(cx);
                 Status::Handled

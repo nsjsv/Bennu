@@ -121,7 +121,7 @@ pub use widgets::split_button::{split_button, SplitButton};
 pub use widgets::tag::{tag, Tag};
 pub use widgets::text::{rich_text, span, text, Span, Text};
 pub use widgets::text_block::{paragraph, TextBlock};
-pub use widgets::text_input::{text_area, text_input, TextInput};
+pub use widgets::text_input::{password_input, text_area, text_input, TextInput};
 pub use widgets::toast::{toast, Toast};
 pub use widgets::tooltip::{tooltip, Tooltip};
 pub use widgets::unfold::{unfold, Unfold};

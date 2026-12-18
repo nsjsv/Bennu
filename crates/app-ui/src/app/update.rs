@@ -269,6 +269,13 @@ impl FileBrowser {
                 Task::none()
             }
             Message::SidebarWidthChosen(width) => self.choose_sidebar_width(width),
+            Message::ColumnShareDragged(column_index, share) => {
+                self.drag_column_share(column_index, share);
+                Task::none()
+            }
+            Message::ColumnShareChosen(column_index, share) => {
+                self.choose_column_share(column_index, share)
+            }
             Message::ListColumnsResized(widths) => {
                 self.resize_list_columns(widths);
                 Task::none()

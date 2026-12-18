@@ -796,6 +796,10 @@ pub(crate) enum Message {
     /// 大图滚动位置:语义同 ListScrolled,网格无表头,flow 顶点即内容偏移。
     IconGridScrolled(BrowserPaneId, f32, iced::Rectangle, ScrollMotion),
     ColumnResizeStarted(BrowserPaneId, usize),
+    /// 拖着分栏里第几栏右边的线（Tondo 画的窗口）：它要占一页的几成，先不存。
+    ColumnShareDragged(usize, f32),
+    /// 拖完松开：那一栏最后占一页的几成，存下来。
+    ColumnShareChosen(usize, f32),
     OpenDirectoryFromMiddleClick(BrowserPaneId, PathBuf),
     /// 中键点击压缩包条目：直接按右键「智能解压」规则解压，替代旧的开
     /// 新标签页浏览——压缩包对中键而言是待解压的文件而不是可下钻目录。

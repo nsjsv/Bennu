@@ -42,17 +42,44 @@ impl FileBrowser {
             return;
         };
 
-        let resized_width =
-            config::normalize_column_width(drag.width_start + position.x - drag.cursor_start_x);
+        self.set_column_width(
+            drag.column_index,
+            drag.width_start + position.x - drag.cursor_start_x,
+        );
+    }
+
+    /// 第 `column_index` 栏拖成 `width`（参考宽度下）；等宽模式下各栏一起变。
+    fn set_column_width(&mut self, column_index: usize, width: f32) {
+        let width = config::normalize_column_width(width);
         if self.user_config.column_width_adjust_mode == ColumnWidthAdjustMode::Uniform {
-            for column_index in 0..self.adjustable_column_count() {
-                self.column_width_overrides
-                    .insert(column_index, resized_width);
+            for index in 0..self.adjustable_column_count() {
+                self.column_width_overrides.insert(index, width);
             }
             return;
         }
-        self.column_width_overrides
-            .insert(drag.column_index, resized_width);
+        self.column_width_overrides.insert(column_index, width);
+    }
+
+    /// Tondo 画的分栏：第 `column_index` 栏占一页的几成。拖过的按拖时占参考宽的几成，没拖过的一页均分。
+    pub(crate) fn column_page_share(&self, column_index: usize) -> f32 {
+        match self.column_width_overrides.get(&column_index) {
+            Some(width) => width / self.column_width_reference_content_width,
+            None => 1.0 / self.user_config.visible_column_count as f32,
+        }
+    }
+
+    /// Tondo 画的分栏：拖着第 `column_index` 栏右边的线，它要占一页的几成，先不存。
+    pub(super) fn drag_column_share(&mut self, column_index: usize, share: f32) {
+        self.set_column_width(
+            column_index,
+            share * self.column_width_reference_content_width,
+        );
+    }
+
+    /// 拖完松开：存下来。
+    pub(super) fn choose_column_share(&mut self, column_index: usize, share: f32) -> Task<Message> {
+        self.drag_column_share(column_index, share);
+        self.persist_column_width_overrides_command()
     }
 
     pub(super) fn finish_column_resize_drag(&mut self) -> bool {
@@ -345,6 +372,23 @@ mod tests {
                 browser.column_width(browser.active_pane_id(), column_index),
                 browser.column_width(browser.active_pane_id(), 0),
             );
+        }
+    }
+
+    #[test]
+    fn a_dragged_column_share_comes_back_as_its_share_and_uniform_mode_moves_every_column() {
+        let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
+        let even = 1.0 / browser.user_config.visible_column_count as f32;
+        assert_close(browser.column_page_share(1), even);
+
+        browser.drag_column_share(1, 0.5);
+        assert_close(browser.column_page_share(1), 0.5);
+        assert_close(browser.column_page_share(0), even);
+
+        browser.user_config.column_width_adjust_mode = ColumnWidthAdjustMode::Uniform;
+        browser.drag_column_share(0, 0.4);
+        for column_index in 0..browser.user_config.visible_column_count {
+            assert_close(browser.column_page_share(column_index), 0.4);
         }
     }
 

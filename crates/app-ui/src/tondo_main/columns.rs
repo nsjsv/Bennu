@@ -1,6 +1,6 @@
-//! 分栏视图：左边是现在这个文件夹，每点开一个文件夹右边多一栏。放得下几栏照设置里「显示几栏」，再多时
-//! 只看最右边那几栏（路径在地址栏里）。每栏是一个列表：点、Ctrl 点、Shift 点、框选、上下键由它认，认完交给
-//! 状态机；左右键、回车照快捷键表。
+//! 分栏视图：左边是现在这个文件夹，每点开一个文件夹右边多一栏。一页几栏照设置里「显示几栏」，再多时横着滚，
+//! 键盘在的那一栏和它右边开着的那一栏滑到看得见。每栏是一个列表：点、Ctrl 点、Shift 点、框选、上下键由它认，
+//! 认完交给状态机；左右键、回车照快捷键表。栏中间的线拖着改宽。
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,8 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::FileKind;
 use tondo_ui::{
-    container, context_menu, fill, icon, list, row, space, text, Align, Element, Selection, Tone,
+    container, context_menu, fill, icon, list, row, space, strip, text, Align, Element, Selection,
+    Tone,
 };
 
 use super::files::{dragged, dropped_into, entry_icon, files_take_keys, name};
@@ -32,8 +33,6 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
     let browser = &shell.browser;
     let pane = browser.pane_view(pane_id).expect("画的窗格都是现在有的");
     let directories = column_directories_for_pane(pane);
-    let shown = browser.user_config().visible_column_count.max(1);
-    let first = directories.len().saturating_sub(shown);
     // 键盘归活动窗格里选中的那一项所在的栏；什么都没选时归第一栏。
     let active = pane_id == browser.active_pane_id();
     let focused = browser
@@ -41,31 +40,34 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
         .selected
         .as_deref()
         .and_then(Path::parent)
-        .unwrap_or(&directories[0]);
-    let mut parts: Vec<Element<MainShell>> = Vec::new();
-    for (index, directory) in directories.iter().enumerate().skip(first) {
-        if !parts.is_empty() {
-            parts.push(divider());
-        }
-        let opened = directories.get(index + 1).map(PathBuf::as_path);
-        parts.push(column(
-            shell,
-            pane.id,
-            directory,
-            opened,
-            active && focused == directory,
-        ));
-    }
-    // 栏还没开满时右边空着，每栏照样宽。
-    for _ in directories.len() - first..shown {
-        parts.push(divider());
-        parts.push(space(fill(), fill()).into());
-    }
-    row(parts).width(fill()).height(fill()).into()
-}
-
-fn divider() -> Element<MainShell> {
-    container(space(1, fill())).background(Tone::Outline).into()
+        .and_then(|parent| directories.iter().position(|directory| directory == parent))
+        .unwrap_or(0);
+    let parts = directories
+        .iter()
+        .enumerate()
+        .map(|(index, directory)| {
+            let opened = directories.get(index + 1).map(PathBuf::as_path);
+            column(
+                shell,
+                pane.id,
+                directory,
+                opened,
+                active && focused == index,
+            )
+        })
+        .collect();
+    let shares = (0..directories.len())
+        .map(|index| browser.column_page_share(index))
+        .collect();
+    strip(parts, browser.user_config().visible_column_count, shares)
+        .reveal(focused..directories.len())
+        .on_resize(|shell: &mut MainShell, column, share| {
+            shell.dispatch(Message::ColumnShareDragged(column, share));
+        })
+        .on_resized(|shell: &mut MainShell, column, share| {
+            shell.dispatch(Message::ColumnShareChosen(column, share));
+        })
+        .into()
 }
 
 /// `directory` 那一栏；`opened` 是它右边那一栏开着的文件夹（在这一栏里亮着）。

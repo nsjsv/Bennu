@@ -100,6 +100,13 @@ pub enum Transfer {
     },
 }
 
+/// 应用自己要放的：剪贴板（Ctrl+V 粘贴的），或者主选区（中键粘贴的）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClipboardWrite {
+    Clipboard(Transfer),
+    Primary(String),
+}
+
 /// 剪贴板、拖放里的东西有哪几种：拖进来的有哪几种（放下以前只知道种类，不知道内容），粘贴、接住
 /// 拖进来的东西时要哪几种（对方给了好几种时，在要的里面按文件、图片、文字的先后挑一种）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -644,6 +651,12 @@ pub trait Application {
     /// 管理器要一个激活令牌（带着最近一次输入，凭它认出是用户要开的），到了交给 [`Application::launch_token`]。
     /// 交了以后应用不再报这个编号。
     fn launches(&self) -> Vec<u64> {
+        Vec::new()
+    }
+
+    /// 应用自己要放进剪贴板的（不是哪个控件在处理输入时要的：复制路径、复制收到的文字，后台的活做完时才
+    /// 定下来）。平台每处理完一件事取一次，取走的应用就不再报。
+    fn clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         Vec::new()
     }
 

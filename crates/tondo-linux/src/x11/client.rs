@@ -342,6 +342,7 @@ impl Client {
         self.sync_windows();
         crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
         self.sync_launches();
+        self.sync_clipboard_writes();
         self.sync_text_input();
         self.refresh_pointer_shape();
         let now = Instant::now();

@@ -23,8 +23,10 @@ use std::sync::Arc;
 
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use futures::StreamExt;
-use tondo::KeyInput;
-use tondo_ui::{App, Element, Handle, Labels, Theme, Window, WindowId, WindowState, MAIN_WINDOW};
+use tondo::{KeyInput, Transfer};
+use tondo_ui::{
+    App, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId, WindowState, MAIN_WINDOW,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{slow_ui_trace, FileBrowser};
@@ -32,7 +34,7 @@ use crate::command_line::ApplicationLaunchRequest;
 use crate::model::Message;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::{TextField, TextFocus, TextSelection, UiRequest};
+use crate::ui_request::{ClipboardTarget, TextField, TextFocus, TextSelection, UiRequest};
 use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
@@ -66,6 +68,7 @@ pub(crate) fn run(
         rename_focus: None,
         thumbnails: RefCell::default(),
         last_error: RefCell::default(),
+        clipboard_writes: Vec::new(),
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -90,6 +93,8 @@ pub(crate) struct MainShell {
     thumbnails: RefCell<thumbnails::Thumbnails>,
     /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
     last_error: RefCell<String>,
+    /// 状态机要放进剪贴板的，框架下次来取。
+    clipboard_writes: Vec<ClipboardWrite>,
 }
 
 impl MainShell {
@@ -176,11 +181,16 @@ impl MainShell {
                 };
                 self.rename_focus = self.browser.renaming.clone().map(|path| (path, range));
             }
+            UiRequest::WriteClipboard { target, text } => {
+                self.clipboard_writes.push(match target {
+                    ClipboardTarget::Standard => ClipboardWrite::Clipboard(Transfer::Text(text)),
+                    ClipboardTarget::Primary => ClipboardWrite::Primary(text),
+                });
+            }
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }
             | UiRequest::ScrollBy { .. }
-            | UiRequest::WriteClipboard { .. }
             | UiRequest::ReadClipboard { .. } => {}
         }
     }
@@ -218,6 +228,10 @@ impl App for MainShell {
             select_all: tr!("Select All"),
             remove: tr!("Remove"),
         }
+    }
+
+    fn clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
+        std::mem::take(&mut self.clipboard_writes)
     }
 
     fn window_state(&mut self, _window: WindowId, state: WindowState) {

@@ -414,6 +414,10 @@ impl<A: App> Application for Runtime<A> {
         self.common.app.launches()
     }
 
+    fn clipboard_writes(&mut self) -> Vec<tondo::ClipboardWrite> {
+        self.common.app.clipboard_writes()
+    }
+
     fn launch_token(&mut self, id: u64, token: Option<String>) {
         self.common.app.launch_token(id, token);
         self.common.view_stale = true;

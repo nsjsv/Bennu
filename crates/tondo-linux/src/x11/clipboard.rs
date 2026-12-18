@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use tondo::{InputEvent, Transfer, TransferKinds, WindowId};
+use tondo::{ClipboardWrite, InputEvent, Transfer, TransferKinds, WindowId};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xproto::{
@@ -138,6 +138,16 @@ impl Clipboard {
 }
 
 impl Client {
+    /// 应用自己要放进剪贴板、主选区的。
+    pub(crate) fn sync_clipboard_writes(&mut self) {
+        for write in self.app.clipboard_writes() {
+            match write {
+                ClipboardWrite::Clipboard(transfer) => self.copy(transfer),
+                ClipboardWrite::Primary(text) => self.select_primary(text),
+            }
+        }
+    }
+
     /// 放进剪贴板：占住 `CLIPBOARD`。
     pub(crate) fn copy(&mut self, transfer: Transfer) {
         self.clipboard.copied = Some(transfer);

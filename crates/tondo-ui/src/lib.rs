@@ -71,8 +71,8 @@ pub use selection::Selection;
 pub use theme::{Corner, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
 pub use tondo::accesskit;
 pub use tondo::{
-    Activation, Parent, PointerShape, PopupSide, Rendering, SystemSettings, Tray, TrayEvent,
-    TrayItem, Window, WindowId, WindowState, MAIN_WINDOW,
+    Activation, ClipboardWrite, Parent, PointerShape, PopupSide, Rendering, SystemSettings, Tray,
+    TrayEvent, TrayItem, Window, WindowId, WindowState, MAIN_WINDOW,
 };
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
@@ -204,6 +204,12 @@ pub trait App: Sized + 'static {
     /// 要开的别的程序（「打开方式」、用默认程序打开），各一个编号：开程序就是把它记进状态，这里报着。框架向
     /// 窗口管理器要激活令牌，到了交给 [`App::launch_token`]，应用这时才真的开、不再报它。
     fn launches(&self) -> Vec<u64> {
+        Vec::new()
+    }
+
+    /// 应用自己要放进剪贴板的（复制路径、复制收到的文字）：框架每处理完一件事取一次，取走的就不再报。
+    /// 控件处理输入时要复制的（输入框里的 Ctrl+C）不经这里。
+    fn clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         Vec::new()
     }
 

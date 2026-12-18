@@ -19,7 +19,8 @@ use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, ReadPi
 use smithay_client_toolkit::delegate_data_device;
 use smithay_client_toolkit::reexports::calloop::PostAction;
 use tondo::{
-    Damage, Drag, DragImage, InputEvent, Transfer, TransferKinds, WindowId, WindowRequests,
+    ClipboardWrite, Damage, Drag, DragImage, InputEvent, Transfer, TransferKinds, WindowId,
+    WindowRequests,
 };
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
@@ -113,6 +114,16 @@ impl Client {
         }
         if let Some(drag) = requests.drag.take() {
             self.drag_out(window, drag);
+        }
+    }
+
+    /// 应用自己要放进剪贴板、主选区的。
+    pub(crate) fn sync_clipboard_writes(&mut self) {
+        for write in self.app.clipboard_writes() {
+            match write {
+                ClipboardWrite::Clipboard(transfer) => self.copy(transfer),
+                ClipboardWrite::Primary(text) => self.select_primary(text),
+            }
         }
     }
 

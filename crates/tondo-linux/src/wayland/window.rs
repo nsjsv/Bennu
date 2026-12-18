@@ -330,6 +330,7 @@ impl Client {
         self.sync_windows();
         crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
         self.sync_launches();
+        self.sync_clipboard_writes();
         self.sync_text_input();
         self.refresh_pointer_shape();
         // 一个窗口画的时候可能重新描述了所有窗口：已经看过的窗口也许又要画了，从头再看（每个窗口这一次

@@ -5,14 +5,14 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     button, drag_window, fill, icon, icon_button, item, row, space, text, text_input, tooltip,
-    window_button, Align, Edges, Element, Tone, WindowButton,
+    window_button, Align, Edges, Element, Stack, Tone, WindowButton,
 };
 
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::{BrowserLocation, Message};
-use crate::toolbar::ToolbarItem;
+use crate::toolbar::{RowItems, ToolbarItem};
 
 pub(super) const HEADER_HEIGHT: f32 = 52.0;
 const SECOND_ROW_HEIGHT: f32 = 40.0;
@@ -26,20 +26,11 @@ pub(super) fn toolbar(
     start: Vec<Element<MainShell>>,
     end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
-    let browser = &shell.browser;
-    let top = browser.top_toolbar();
-    let mut rows = top.rows.iter().map(|row_items| {
-        let items: Vec<Element<MainShell>> = top
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(position, (_, item))| {
-                row_items.holds(*position) && browser.toolbar_item_present(item)
-            })
-            .map(|(_, (_, item))| item_element(shell, item))
-            .collect();
-        row(items).gap(4.0).align(Align::Center).width(fill())
-    });
+    let top = shell.browser.top_toolbar();
+    let mut rows = top
+        .rows
+        .iter()
+        .map(|row_items| strip(shell, &top.slots, row_items));
     let mut first = start;
     first.push(
         rows.next()
@@ -59,6 +50,24 @@ pub(super) fn toolbar(
         ..Edges::ZERO
     }))
     .into()
+}
+
+/// 一条栏里的一行：这一行里、这一刻有的那几项（顶部、底部一样）。
+pub(super) fn strip(
+    shell: &MainShell,
+    slots: &[(Option<usize>, ToolbarItem)],
+    row_items: &RowItems,
+) -> Stack<MainShell> {
+    let browser = &shell.browser;
+    let items = slots
+        .iter()
+        .enumerate()
+        .filter(|(position, (_, item))| {
+            row_items.holds(*position) && browser.toolbar_item_present(item)
+        })
+        .map(|(_, (_, item))| item_element(shell, item))
+        .collect();
+    row(items).gap(4.0).align(Align::Center).width(fill())
 }
 
 fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
@@ -87,9 +96,9 @@ fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
         }
         ToolbarItem::Separator => space(8, 0).into(),
         ToolbarItem::FlexibleSpace => space(fill(), 0).into(),
-        // 选中统计在底下状态栏；键盘状态等这一块搬过来再接。
-        ToolbarItem::SelectionSummary
-        | ToolbarItem::KeyboardStatus
+        ToolbarItem::SelectionSummary => super::bottom_bar::selection_summary(shell),
+        // 键盘状态（字母层）等那一块搬过来再接。
+        ToolbarItem::KeyboardStatus
         | ToolbarItem::Button(_)
         | ToolbarItem::TerminalDrawer
         | ToolbarItem::LocalSend

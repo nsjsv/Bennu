@@ -3,13 +3,12 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, row, space, text, toast, Align, Corner, Edges, Element,
-    TextSize, Tone,
+    column, container, drag_window, fill, row, space, toast, Align, Corner, Edges, Element, Tone,
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
-use super::{dialogs, files, sidebar, tabs, MainShell};
-use crate::formatting::{format_middle_ellipsized_text, item_count_label};
+use super::{bottom_bar, dialogs, files, sidebar, tabs, MainShell};
+use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
@@ -17,8 +16,6 @@ const FLOATING_MARGIN: f32 = 8.0;
 /// 侧栏里的项离侧栏两边多远：选中那块不贴着边。
 const RAIL_INSET: f32 = 10.0;
 const CONTENT_INSET: f32 = 8.0;
-const STATUS_HEIGHT: f32 = 30.0;
-const STATUS_INSET: f32 = 20.0;
 /// 出错提示最多这么多字，长了从中间省略。
 const ERROR_MAX_CHARS: usize = 96;
 
@@ -131,32 +128,8 @@ fn sheet(
             .height(fill())
             .into(),
     );
-    parts.push(status(shell));
+    parts.extend(bottom_bar::bottom_bar(shell));
     tondo_ui::column(parts).width(fill()).height(fill()).into()
-}
-
-/// 底下一行小字：有几项，选中了几个。
-fn status(shell: &MainShell) -> Element<MainShell> {
-    let tab = shell.browser.tab();
-    let selected = tab.selected_paths.len();
-    let summary = match selected {
-        0 => item_count_label(tab.entries.len()),
-        _ => format!(
-            "{} · {}",
-            item_count_label(tab.entries.len()),
-            tr!("%1 selected", selected)
-        ),
-    };
-    row![text(summary).size(TextSize::Caption).tone(Tone::Muted)]
-        .align(Align::Center)
-        .padding(Edges {
-            left: STATUS_INSET,
-            right: STATUS_INSET,
-            ..Edges::ZERO
-        })
-        .width(fill())
-        .height(STATUS_HEIGHT)
-        .into()
 }
 
 /// 出错时窗口底下浮出来的一句：状态机定多久收起（指针停在上面不收），点「关闭」马上收。收起时还要往下落一会儿，

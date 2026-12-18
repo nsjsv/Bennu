@@ -636,7 +636,7 @@ impl Window {
 /// 只拿它报过、还没收的编号来调。
 pub trait Application {
     /// 现在该开着哪些窗口。平台建新的、收不报的、改了的标题跟着改；一个都不报、也没有托盘图标
-    /// （[`Application::tray`]）了平台退出。
+    /// （[`Application::tray`]）、也不在后台做事（[`Application::background_work`]）了平台退出。
     fn windows(&mut self) -> Vec<Window>;
 
     /// 窗口尺寸或缩放变了。之后的第一帧要整帧重画。
@@ -655,6 +655,11 @@ pub trait Application {
 
     /// 托盘那边点了图标、点了菜单里的一项。
     fn tray_event(&mut self, _event: TrayEvent) {}
+
+    /// 窗口都关了还在后台做事（关窗口时没做完的复制、移动）：这时不退出，做完了平台再看一眼就退。
+    fn background_work(&self) -> bool {
+        false
+    }
 
     /// 要开的别的程序（「打开方式」、用默认程序打开），各一个编号：平台每处理完一件事看一眼，新的编号向窗口
     /// 管理器要一个激活令牌（带着最近一次输入，凭它认出是用户要开的），到了交给 [`Application::launch_token`]。

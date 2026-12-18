@@ -416,6 +416,10 @@ impl<A: App> Application for Runtime<A> {
         self.common.app.tray()
     }
 
+    fn background_work(&self) -> bool {
+        self.common.app.background_work()
+    }
+
     fn tray_event(&mut self, event: TrayEvent) {
         self.common.app.tray_event(event);
         self.common.view_stale = true;

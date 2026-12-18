@@ -248,8 +248,8 @@ impl Client {
     /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底、父窗口跟着改；窗口一个都不报、也没有托盘图标了就退出。
     pub(crate) fn sync_windows(&mut self) {
         let wanted = self.app.windows();
-        // 只剩托盘图标的（在后台跑着的）不退出。
-        if wanted.is_empty() && self.app.tray().is_none() {
+        // 只剩托盘图标的、窗口关了还在做完事的不退出。
+        if wanted.is_empty() && self.app.tray().is_none() && !self.app.background_work() {
             self.exit = true;
         }
         let mut index = 0;

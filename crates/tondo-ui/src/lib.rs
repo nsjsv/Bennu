@@ -212,6 +212,11 @@ pub trait App: Sized + 'static {
         None
     }
 
+    /// 窗口都关了还在后台做事（关窗口时没做完的复制、移动）：一个窗口都不报时程序也先不退，做完了再退。
+    fn background_work(&self) -> bool {
+        false
+    }
+
     /// 托盘那边点了图标、点了菜单里的一项；框架接着重新描述。
     fn tray_event(&mut self, _event: TrayEvent) {}
 

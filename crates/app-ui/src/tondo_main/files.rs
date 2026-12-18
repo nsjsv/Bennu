@@ -17,6 +17,7 @@ use tondo_ui::{
 };
 
 use super::search_bar::search_bar;
+use super::search_rows;
 use super::{menu, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
@@ -286,7 +287,7 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         })
         .collect();
     let scale = browser.user_config().list_view_density.scale();
-    let row_height = (ROW_HEIGHT * scale).round();
+    let row_height = (search_rows::row_height(location, ROW_HEIGHT) * scale).round();
     let icon_side = (ROW_ICON * scale).round();
     let items = browser.list_items(pane);
     let view = browser.pane_view(pane).expect("画的窗格都是现在有的");
@@ -424,7 +425,12 @@ fn entry_cell(
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,
             };
-            row![icon, space(NAME_GAP, 0), name(shell, entry, tone)]
+            let search = browser
+                .pane_view(pane)
+                .and_then(|view| view.location.search());
+            let detail = search.and_then(|search| search.detail(entry.path()));
+            let name = search_rows::name_lines(shell, detail, entry, tone, selected);
+            row![icon, space(NAME_GAP, 0), name]
                 .align(Align::Center)
                 .into()
         }

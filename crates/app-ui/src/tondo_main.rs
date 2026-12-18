@@ -14,6 +14,7 @@ mod network;
 mod new_folders;
 mod pictures;
 mod search_bar;
+mod search_rows;
 mod secrets;
 mod sidebar;
 mod tabs;

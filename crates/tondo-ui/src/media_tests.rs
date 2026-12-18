@@ -180,3 +180,50 @@ fn an_icon_given_less_room_shrinks_instead_of_being_cut() {
         assert_ne!(harness.pixel(x, y), background, "({x}, {y}) 在缩小的图标里");
     }
 }
+
+/// 工具栏按钮换上的图片：原样画（不按状态上色），缩成图标那么大；按不了时淡一些。
+struct Pictured {
+    picture: Image,
+    pressable: bool,
+}
+
+impl App for Pictured {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let button = crate::picture_button(self.picture.clone());
+        let button = match self.pressable {
+            true => button.on_press(|_: &mut Pictured| {}),
+            false => button,
+        };
+        column![button].padding(10).into()
+    }
+}
+
+#[test]
+fn a_picture_button_shows_its_picture_as_it_is_and_fades_it_when_it_cannot_be_pressed() {
+    let red = (0..8 * 8).flat_map(|_| [255, 0, 0, 255]).collect();
+    let picture = Image::from_rgba(8, 8, red).expect("尺寸对");
+    let mut harness = Harness::new(
+        Pictured {
+            picture,
+            pressable: true,
+        },
+        100,
+        100,
+    );
+    harness.settle();
+    let button = harness
+        .runtime
+        .bounds_of::<crate::IconButton<Pictured>>(MAIN_WINDOW)[0];
+    let middle = (button.x + button.width / 2, button.y + button.height / 2);
+    assert_eq!(
+        harness.pixel(middle.0, middle.1),
+        [255, 0, 0, 255],
+        "原样的红"
+    );
+    let beside = harness.pixel(middle.0 - 12, middle.1);
+    assert_ne!(beside, [255, 0, 0, 255], "缩成 20 见方，不铺满按钮");
+    harness.change(|app| app.pressable = false);
+    harness.settle();
+    let [red, green, ..] = harness.pixel(middle.0, middle.1);
+    assert!(red < 255 && red > green, "按不了时淡一些：{red}, {green}");
+}

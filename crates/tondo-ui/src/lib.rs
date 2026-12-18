@@ -90,7 +90,7 @@ pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::flow::{wrap, Flow};
-pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView};
+pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};
 pub use widgets::layout::{

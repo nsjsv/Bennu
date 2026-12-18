@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, Painter, PointerButton, Rect, Svg};
+use tondo::{accesskit, Color, Image, Painter, PointerButton, Rect, Svg};
 
 use super::press::{Pressable, PRESS_REACH};
 use crate::glow::Spot;
@@ -334,6 +334,13 @@ impl<S: 'static> Widget<S> for IconView {
 
 crate::into_element!(IconView);
 
+/// `picture` 按比例缩进 `side` 见方：长边是 `side`。
+fn contained(picture: &Image, side: u32) -> Image {
+    let longest = picture.width().max(picture.height());
+    let fit = |edge: u32| (u64::from(edge) * u64::from(side)).div_ceil(u64::from(longest)) as u32;
+    picture.scaled(fit(picture.width()), fit(picture.height()))
+}
+
 /// 点了以后做的事。
 pub(crate) enum Press<S> {
     /// 改应用状态。
@@ -370,7 +377,9 @@ impl<S> Press<S> {
 
 /// 只有图标的方形按钮：平时没有底，悬停时垫上悬停底（窗口那一块，浮层里自己画），按下时浮出一层淡底。
 pub struct IconButton<S: 'static> {
-    icon: Icon,
+    face: Face,
+    /// 图片缩成按钮上画的大小（排版时缩，换了图片、缩放才重缩）。
+    shown_picture: Option<Image>,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
     destructive: bool,
     /// 切换按钮开着（正在从手机接收这类开了就一直在做的）：垫一块强调色的淡底。
@@ -385,10 +394,33 @@ pub struct IconButton<S: 'static> {
 
 /// 忙着时图标转一圈多久（秒）。
 const SPIN: f64 = 1.0;
+/// 按钮上的图标、图片多大（逻辑像素）。
+const FACE: f32 = 20.0;
+/// 按不了时用户换上的图片淡成多少（线条图标换成淡的颜色，图片不能上色）。
+const PICTURE_UNAVAILABLE: f32 = 0.45;
+
+/// 按钮上画的。
+#[derive(Clone, PartialEq)]
+enum Face {
+    /// 线条图标：按状态上色。
+    Icon(Icon),
+    /// 用户换上的图片（工具栏按钮换的图标）：原样画，不上色，按不了时淡一些。
+    Picture(Image),
+}
 
 pub fn icon_button<S: 'static>(icon: Icon) -> IconButton<S> {
+    button_with(Face::Icon(icon))
+}
+
+/// 画着一张图片的 [`icon_button`]：用户给按钮换上的图片，原样画在图标的位置，按不了时淡一些。
+pub fn picture_button<S: 'static>(picture: Image) -> IconButton<S> {
+    button_with(Face::Picture(picture))
+}
+
+fn button_with<S: 'static>(face: Face) -> IconButton<S> {
     IconButton {
-        icon,
+        face,
+        shown_picture: None,
         destructive: false,
         toggled: false,
         busy: false,
@@ -435,7 +467,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         let enabled = |button: &IconButton<S>| button.on_press.is_some();
         let looks = |button: &IconButton<S>| {
             (
-                button.icon.clone(),
+                button.face.clone(),
                 button.destructive,
                 button.toggled,
                 enabled(button),
@@ -450,7 +482,11 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         if self.busy != incoming.busy {
             change |= Change::ACCESS | Change::ANIMATE;
         }
-        self.icon = incoming.icon;
+        if self.face != incoming.face {
+            self.shown_picture = None;
+            change |= Change::LAYOUT;
+        }
+        self.face = incoming.face;
         self.destructive = incoming.destructive;
         self.toggled = incoming.toggled;
         self.busy = incoming.busy;
@@ -463,6 +499,13 @@ impl<S: 'static> Widget<S> for IconButton<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        if let Face::Picture(picture) = &self.face {
+            let side = cx.px(FACE).round() as u32;
+            let fits = |shown: &Image| shown.width().max(shown.height()) == side;
+            if !self.shown_picture.as_ref().is_some_and(fits) {
+                self.shown_picture = Some(contained(picture, side));
+            }
+        }
         let side = cx.theme().control_height * cx.scale();
         constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
     }
@@ -491,21 +534,40 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         if layer.a > 0.0 {
             painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), layer);
         }
-        let side = cx.px(20.0).round() as i32;
+        let available = self.on_press.is_some() || self.busy;
+        let icon = match (&self.face, &self.shown_picture) {
+            (Face::Icon(icon), _) => icon,
+            (Face::Picture(_), Some(picture)) => {
+                let (width, height) = (picture.width() as i32, picture.height() as i32);
+                let at = Rect::new(
+                    bounds.x + (bounds.width - width) / 2,
+                    bounds.y + (bounds.height - height) / 2,
+                    width,
+                    height,
+                );
+                let opacity = if available { 1.0 } else { PICTURE_UNAVAILABLE };
+                painter.faded(at, opacity, |faded| {
+                    faded.draw_image(picture, (at.x, at.y), at, 0.0);
+                });
+                return;
+            }
+            (Face::Picture(_), None) => unreachable!("排版时缩好了图片"),
+        };
+        let side = cx.px(FACE).round() as i32;
         let frame = Rect::new(
             bounds.x + (bounds.width - side) / 2,
             bounds.y + (bounds.height - side) / 2,
             side,
             side,
         );
-        let color = match (self.on_press.is_some() || self.busy, self.destructive) {
+        let color = match (available, self.destructive) {
             (false, _) => palette.faint,
             (true, true) => palette.text.mix(palette.danger, hover),
             (true, false) if self.toggled => palette.on_accent_soft,
             (true, false) => palette.text,
         };
         let turn = (self.turned * std::f64::consts::TAU) as f32;
-        draw_turned_icon(painter, &self.icon, frame, turn, color);
+        draw_turned_icon(painter, icon, frame, turn, color);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

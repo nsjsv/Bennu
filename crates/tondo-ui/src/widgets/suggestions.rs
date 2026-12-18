@@ -1,5 +1,5 @@
 //! 输入框下面贴着的一列建议（地址栏的路径补全）：和输入框一样宽，盖在下面的东西上（在窗口里，不另开一块面），
-//! 键盘一直在输入框里。应用说哪条是选着的（上下键挑的，垫着强调色的淡底）；指针下的那条垫着和菜单一样的
+//! 键盘一直在输入框里。太长的从中间省略，两头都看得到。应用说哪条是选着的（上下键挑的，垫着强调色的淡底）；指针下的那条垫着和菜单一样的
 //! 高亮，点一条交给应用。
 
 use std::rc::Rc;
@@ -327,7 +327,7 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
                 false => palette.text,
             };
             let y = row.y + ((row.height as f32 - line.height()) / 2.0).round() as i32;
-            line.draw_fitted(
+            line.draw_middle_fitted(
                 painter,
                 cx.text,
                 row.x + inset,

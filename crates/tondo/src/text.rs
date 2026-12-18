@@ -234,6 +234,49 @@ impl TextLine {
         self.draw_spans(painter, text, (x, top), max_width, &[color]);
     }
 
+    /// 宽度超过 `max_width` 时去掉中间一段换成省略号，两头留着（路径：开头和最后那一层都要看得到）。
+    pub fn draw_middle_fitted(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        x: i32,
+        top: i32,
+        max_width: i32,
+        color: Color,
+    ) {
+        if self.width <= max_width as f32 {
+            draw_runs(
+                &self.buffer,
+                painter,
+                text,
+                (x, top),
+                &[color],
+                f32::INFINITY,
+            );
+            return;
+        }
+        let ellipsis = text.ellipsis(self.size, self.weight);
+        let side = (max_width as f32 - ellipsis.width) / 2.0;
+        let head = draw_runs(&self.buffer, painter, text, (x, top), &[color], side);
+        ellipsis.draw(painter, text, x + head.round() as i32, top, color);
+        // 尾巴右边和 `max_width` 对齐：整行往左挪，只画挪进来的那一截。
+        let shift = (max_width as f32 - self.width).round() as i32;
+        let clip = painter.clip();
+        for run in self.buffer.layout_runs() {
+            let line = LineBox::of(&run);
+            if !line.meets(clip, top) {
+                continue;
+            }
+            for glyph in run
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.x >= self.width - side)
+            {
+                record_glyph(painter, text, glyph, line, (x + shift, top), color);
+            }
+        }
+    }
+
     /// 分段排的字（[`TextSystem::rich_line`]）各段用自己的颜色画，`colors` 按段的先后给；宽度超过
     /// `max_width` 时截断，省略号用截断处那一段的颜色。只有一段的就是 [`Self::draw_fitted`]。
     pub fn draw_spans(

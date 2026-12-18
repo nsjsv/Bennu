@@ -183,3 +183,51 @@ fn without_the_interface_font_the_first_installed_face_is_used() {
         .sum::<usize>();
     assert_eq!(glyphs, 3);
 }
+
+/// 放不下的一行从中间省略：开头照原样，结尾照原样靠右放，中间是省略号，不画出给的宽度。
+#[test]
+fn a_line_too_long_keeps_both_ends_and_drops_the_middle() {
+    let mut text = TextSystem::new();
+    let line = text.line(
+        "/home/me/projects/alpha/beta/gamma/final-folder",
+        20.0,
+        FontWeight::Regular,
+    );
+    let max_width = 160;
+    assert!(line.width() > max_width as f32 * 1.5);
+    let color = Color::hex(0x336699);
+    let clip = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+    let mut fitted = Canvas::new(WIDTH, HEIGHT);
+    line.draw_middle_fitted(&mut fitted.painter(clip), &mut text, 0, 0, max_width, color);
+    let mut whole = Canvas::new(WIDTH, HEIGHT);
+    line.draw_fitted(&mut whole.painter(clip), &mut text, 0, 0, i32::MAX, color);
+    let shift = (max_width as f32 - line.width()).round() as i32;
+    let mut shifted = Canvas::new(WIDTH, HEIGHT);
+    line.draw_fitted(
+        &mut shifted.painter(clip),
+        &mut text,
+        shift,
+        0,
+        i32::MAX,
+        color,
+    );
+    let columns = |canvas: &Canvas, from: i32, to: i32| -> Vec<[u8; 4]> {
+        (from..to)
+            .flat_map(|x| (0..HEIGHT).map(move |y| (x, y)))
+            .map(|(x, y)| canvas.rgba_at(x as u32, y))
+            .collect()
+    };
+    assert!(
+        columns(&fitted, 0, 24) == columns(&whole, 0, 24),
+        "开头照原样"
+    );
+    assert!(
+        columns(&fitted, max_width - 24, max_width) == columns(&shifted, max_width - 24, max_width),
+        "结尾照原样靠右"
+    );
+    assert_eq!(
+        ink(&fitted, max_width, WIDTH as i32, 3),
+        0,
+        "不画出给的宽度"
+    );
+}

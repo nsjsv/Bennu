@@ -51,6 +51,23 @@ impl Color {
         Self::rgba(r, g, b, 1.0)
     }
 
+    /// 反过来：这个颜色（不看透明度）在 OKLCH 里的明度、彩度、色相（角度，0..360）。拿别人给的颜色（配色方案）
+    /// 按自己的明度分档时用。
+    pub fn to_oklch(self) -> (f32, f32, f32) {
+        let [r, g, b] = [self.r, self.g, self.b].map(srgb_to_linear);
+        let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        let lightness = 0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s;
+        let a = 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s;
+        let b = 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s;
+        (
+            lightness,
+            a.hypot(b),
+            b.atan2(a).to_degrees().rem_euclid(360.0),
+        )
+    }
+
     pub const fn with_alpha(self, a: f32) -> Self {
         Self::rgba(self.r, self.g, self.b, a)
     }
@@ -97,6 +114,14 @@ fn oklab_to_linear_srgb(lightness: f32, chroma: f32, hue: f32) -> [f32; 3] {
     ]
 }
 
+fn srgb_to_linear(channel: f32) -> f32 {
+    if channel <= 0.040_45 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 fn linear_to_srgb(channel: f32) -> f32 {
     let channel = channel.clamp(0.0, 1.0);
     if channel <= 0.003_130_8 {
@@ -109,6 +134,19 @@ fn linear_to_srgb(channel: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::Color;
+
+    /// 按 OKLCH 取的颜色再量回去，明度、彩度、色相都对得上（配色方案的颜色靠它分档）。
+    #[test]
+    fn oklch_reads_back_what_it_made() {
+        for (lightness, chroma, hue) in
+            [(0.25, 0.03, 280.0), (0.72, 0.12, 30.0), (0.95, 0.01, 140.0)]
+        {
+            let (l, c, h) = Color::oklch(lightness, chroma, hue).to_oklch();
+            assert!((l - lightness).abs() < 2e-3, "{l} {lightness}");
+            assert!((c - chroma).abs() < 2e-3, "{c} {chroma}");
+            assert!((h - hue).abs() < 1.0, "{h} {hue}");
+        }
+    }
 
     #[test]
     fn oklch_greys_and_white_land_on_the_right_srgb_values() {

@@ -81,6 +81,7 @@ mod task;
 mod terminal_detach;
 mod terminal_panel;
 mod tondo_main;
+mod tondo_theme;
 mod tondo_windows;
 mod ui_request;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持

@@ -73,6 +73,10 @@ fn local_send_shots() {
         let shoot = |browser: &FileBrowser, window: SideWindow, name: &str| {
             let mut snapshot = WindowsSnapshot::of(browser).expect("窗口开着");
             snapshot.dark = dark;
+            snapshot.theme = match dark {
+                true => tondo_ui::Theme::dark(),
+                false => tondo_ui::Theme::light(),
+            };
             let opened = Opened::of(snapshot, window, (460, 900));
             save(&opened.canvas, &dir.join(format!("{name}-{shade}.png")));
         };

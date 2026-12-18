@@ -212,10 +212,7 @@ impl App for MainShell {
     }
 
     fn theme(&self) -> Theme {
-        match self.browser.is_dark() {
-            true => Theme::dark(),
-            false => Theme::light(),
-        }
+        crate::tondo_theme::of(&self.browser)
     }
 
     fn zoom(&self) -> f32 {

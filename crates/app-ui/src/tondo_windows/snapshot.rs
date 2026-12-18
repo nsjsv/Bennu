@@ -13,6 +13,8 @@ use crate::model::{WindowControlKind, WindowControlSide};
 pub(crate) struct WindowsSnapshot {
     /// 深色：跟着 Bennu 的深浅设置（跟随系统时跟系统）。
     pub(super) dark: bool,
+    /// 用户选的配色铺开成的 Tondo 配色（[`crate::tondo_theme`]），和主窗口一样。
+    pub(super) theme: tondo_ui::Theme,
     /// 跟着「界面字号」整体放大几倍，和主窗口一样。
     pub(super) zoom: f32,
     /// 关闭按钮放哪边：各窗口顶上的关闭跟着「窗口控制」放。
@@ -42,6 +44,7 @@ impl WindowsSnapshot {
         }
         Some(Self {
             dark: browser.is_dark(),
+            theme: crate::tondo_theme::of(browser),
             zoom: browser.interface_scale(),
             close_side: browser
                 .user_config()

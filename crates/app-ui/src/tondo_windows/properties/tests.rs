@@ -113,6 +113,10 @@ fn properties_shots() {
             browser.properties = Some(properties.clone());
             let mut snapshot = WindowsSnapshot::of(&browser).expect("窗口开着");
             snapshot.dark = dark;
+            snapshot.theme = match dark {
+                true => tondo_ui::Theme::dark(),
+                false => tondo_ui::Theme::light(),
+            };
             let window = Opened::of(snapshot, SideWindow::Properties, (480, 1400));
             let shade = if dark { "dark" } else { "light" };
             save(

@@ -352,11 +352,7 @@ impl App for WindowsApp {
     }
 
     fn theme(&self) -> Theme {
-        if self.snapshot.dark {
-            Theme::dark()
-        } else {
-            Theme::light()
-        }
+        self.snapshot.theme
     }
 
     /// 窗口管理器的关闭、窗口里的关闭按钮：告诉主窗口收尾，等它交来的快照里没有这个窗口了再关。

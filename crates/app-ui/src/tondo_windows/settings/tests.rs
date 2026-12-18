@@ -89,6 +89,10 @@ fn settings_shots() {
         for dark in [true, false] {
             let mut snapshot = snapshot_of(&browser);
             snapshot.dark = dark;
+            snapshot.theme = match dark {
+                true => tondo_ui::Theme::dark(),
+                false => tondo_ui::Theme::light(),
+            };
             let window = open_at(snapshot, (WIDTH, height));
             let shade = if dark { "dark" } else { "light" };
             save(

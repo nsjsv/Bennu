@@ -660,6 +660,10 @@ mod outline_tests;
 mod split_tests;
 
 #[cfg(test)]
+#[path = "dock_tests.rs"]
+mod dock_tests;
+
+#[cfg(test)]
 #[path = "dialog_tests.rs"]
 mod dialog_tests;
 

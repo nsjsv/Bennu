@@ -19,14 +19,14 @@ use crate::widget::{
 /// 字离左边多远、和 × 那一头隔多远、× 那一头多宽、离右边多远、整块多高（逻辑像素）。
 const LEADING: f32 = 12.0;
 const SPACING: f32 = 2.0;
-const MARK_WIDTH: f32 = 24.0;
+pub(super) const MARK_WIDTH: f32 = 24.0;
 const TRAILING: f32 = 2.0;
 const HEIGHT: f32 = 26.0;
 /// × 多大、悬停时垫的小圆多大（逻辑像素）。
 const MARK: f32 = 12.0;
 const MARK_HALO: f32 = 20.0;
 
-type Action<S> = Rc<dyn Fn(&mut S)>;
+pub(super) type Action<S> = Rc<dyn Fn(&mut S)>;
 
 /// 还没交给树的能删的小块。
 pub struct Tag<S: 'static> {
@@ -54,14 +54,7 @@ impl<S: 'static> From<Tag<S>> for Element<S> {
     fn from(tag: Tag<S>) -> Self {
         let children = tag
             .on_remove
-            .map(|action| {
-                Element::new(Mark {
-                    label: tag.label.clone(),
-                    name: String::new(),
-                    action,
-                    pressable: Pressable::new(),
-                })
-            })
+            .map(|action| mark(tag.label.clone(), action))
             .into_iter()
             .collect();
         Element::with_children(
@@ -125,6 +118,16 @@ impl<S: 'static> Widget<S> for TagBody {
             line.draw(painter, cx.text, x, y, palette.text);
         }
     }
+}
+
+/// 拿掉 `label` 的 ×（小块后面、停靠栏的面板头上）：给它的地方整个能点。
+pub(super) fn mark<S: 'static>(label: String, action: Action<S>) -> Element<S> {
+    Element::new(Mark {
+        label,
+        name: String::new(),
+        action,
+        pressable: Pressable::new(),
+    })
 }
 
 /// 后面的 ×：整个那一头能点，悬停、键盘焦点时外面垫一个小圆。

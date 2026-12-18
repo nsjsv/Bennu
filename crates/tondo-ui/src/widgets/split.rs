@@ -1,5 +1,6 @@
-//! 分成两块、中间一条能拖的缝（侧栏和内容、内容和信息面板、上面和下面的终端）。前一块多大由应用
-//! 管：拖的时候每动一下报一次，应用存下来、下次描述带回来；两边各有最小的大小，前一块还能有最大的。
+//! 分成两块、中间一条能拖的缝（侧栏和内容、内容和右边的面板栏、上面和下面的终端）。一块多大由应用管（默认
+//! 前一块，右边的面板栏是后一块），另一块拿剩下的：拖的时候每动一下报一次，应用存下来、下次描述带回来；两边
+//! 各有最小的大小，应用管的那块还能有最大的。
 
 use std::rc::Rc;
 
@@ -16,25 +17,80 @@ const GRIP: f32 = 8.0;
 /// 指针在缝上时画出来的那条线占缝长的几成。
 const GRIP_LINE: f32 = 0.08;
 
-type ResizeAction<S> = Rc<dyn Fn(&mut S, f32)>;
+pub(super) type ResizeAction<S> = Rc<dyn Fn(&mut S, f32)>;
+
+/// 哪一块的大小由应用管。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    Start,
+    End,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Limits {
-    /// 前一块多大（逻辑像素，沿着分的方向）。
+    /// 应用管的那一块多大（逻辑像素，沿着分的方向）。
     at: f32,
+    held: Held,
     gap: f32,
-    /// 前一块最小、最大，后一块最小。
+    /// 前一块、后一块最小，应用管的那一块最大。
     start_min: f32,
-    start_max: f32,
     end_min: f32,
+    max: f32,
 }
 
 impl Limits {
-    /// 总共 `total` 那么长（逻辑像素）时，前一块能有多大：放不下两边的最小时先保前一块。
+    /// 总共 `total` 那么长（逻辑像素）时，应用管的那一块能有多大：放不下两边的最小时先保它。
     fn clamp(&self, wanted: f32, total: f32) -> f32 {
-        let most = (total - self.gap - self.end_min).min(self.start_max);
-        wanted.min(most).max(self.start_min)
+        let (own_min, other_min) = match self.held {
+            Held::Start => (self.start_min, self.end_min),
+            Held::End => (self.end_min, self.start_min),
+        };
+        let most = (total - self.gap - other_min).min(self.max);
+        wanted.min(most).max(own_min)
     }
+
+    /// 指针沿着分的方向挪了 `moved`，应用管的那一块跟着变多少：后一块是往前拖变大。
+    fn grown(&self, moved: f32) -> f32 {
+        match self.held {
+            Held::Start => moved,
+            Held::End => -moved,
+        }
+    }
+}
+
+/// 缝的那一条（一两像素的线也有 [`GRIP`] 宽，居中跨在两块中间）多宽（物理像素）。
+pub(super) fn grip_thickness(gap: f32, scale: f32) -> f32 {
+    gap.max((GRIP * scale).round())
+}
+
+/// 两块（上面一格、下面一格）中间能拖的缝，交给自己排两块的控件（右边的面板栏）：`before`、`after` 是两块现在
+/// 多大、最小多大，`gap` 是中间隔多远（逻辑像素）。拖着报前一块要多大；`on_resize` 是 `None` 时拖不动（两块都
+/// 只剩最小）。
+pub(super) fn grip<S: 'static>(
+    axis: Axis,
+    (before, before_min): (f32, f32),
+    (after, after_min): (f32, f32),
+    gap: f32,
+    on_resize: Option<ResizeAction<S>>,
+    on_resized: Option<ResizeAction<S>>,
+) -> Element<S> {
+    Element::new(Grip {
+        axis,
+        limits: Limits {
+            at: before,
+            held: Held::Start,
+            gap,
+            start_min: before_min,
+            end_min: after_min,
+            max: f32::INFINITY,
+        },
+        on_resize,
+        on_resized,
+        placed: (before, before + gap + after),
+        grab: None,
+        hover: Spring::new(0.0, SpringParams::FADE),
+        painted: 0,
+    })
 }
 
 pub struct Split<S: 'static> {
@@ -44,13 +100,13 @@ pub struct Split<S: 'static> {
     on_resized: Option<ResizeAction<S>>,
     /// 新描述带来的两块，交给树以后就空了。
     panes: Option<(Element<S>, Element<S>)>,
-    /// 上次排版前一块排出来多大、总共多长（逻辑像素）：给缝，拖的时候从这里加减。重新描述时没变
+    /// 上次排版应用管的那一块排出来多大、总共多长（逻辑像素）：给缝，拖的时候从这里加减。重新描述时没变
     /// 就不重排，得留着。
     placed: (f32, f32),
 }
 
 /// 沿着 `axis` 分成两块（`Horizontal` 是左右，`Vertical` 是上下），中间隔一条缝。默认占满给它的地方，
-/// 前一块 200 宽、两边最小 0，用 `.at(…)`、`.min(…)` 改。
+/// 前一块 200 宽、两边最小 0，用 `.at(…)`（或 `.end_at(…)`）、`.min(…)` 改。
 pub fn split<S: 'static>(
     axis: Axis,
     start: impl Into<Element<S>>,
@@ -60,10 +116,11 @@ pub fn split<S: 'static>(
         axis,
         limits: Limits {
             at: 200.0,
+            held: Held::Start,
             gap: 0.0,
             start_min: 0.0,
-            start_max: f32::INFINITY,
             end_min: 0.0,
+            max: f32::INFINITY,
         },
         on_resize: None,
         on_resized: None,
@@ -76,6 +133,15 @@ impl<S: 'static> Split<S> {
     /// 前一块多大（逻辑像素）。
     pub fn at(mut self, logical: f32) -> Self {
         self.limits.at = logical;
+        self.limits.held = Held::Start;
+        self
+    }
+
+    /// 后一块多大（逻辑像素）：右边的面板栏定宽，窗口变宽变窄是前一块跟着变。这时 `.max(…)` 管的、拖缝报的
+    /// 都是后一块。
+    pub fn end_at(mut self, logical: f32) -> Self {
+        self.limits.at = logical;
+        self.limits.held = Held::End;
         self
     }
 
@@ -92,19 +158,19 @@ impl<S: 'static> Split<S> {
         self
     }
 
-    /// 前一块最大多大（逻辑像素）：侧栏拉得再宽也没用。
-    pub fn max(mut self, start: f32) -> Self {
-        self.limits.start_max = start;
+    /// 应用管的那一块最大多大（逻辑像素）：侧栏拉得再宽也没用。
+    pub fn max(mut self, logical: f32) -> Self {
+        self.limits.max = logical;
         self
     }
 
-    /// 拖缝时做什么：前一块要多大（逻辑像素，已经夹在最小、最大里），拖着每动一下报一次。
+    /// 拖缝时做什么：应用管的那一块要多大（逻辑像素，已经夹在最小、最大里），拖着每动一下报一次。
     pub fn on_resize(mut self, action: impl Fn(&mut S, f32) + 'static) -> Self {
         self.on_resize = Some(Rc::new(action));
         self
     }
 
-    /// 拖完松开时做什么：前一块最后多大。要存下来的（写设置）在这里存，拖的半路不存。
+    /// 拖完松开时做什么：应用管的那一块最后多大。要存下来的（写设置）在这里存，拖的半路不存。
     pub fn on_resized(mut self, action: impl Fn(&mut S, f32) + 'static) -> Self {
         self.on_resized = Some(Rc::new(action));
         self
@@ -161,8 +227,12 @@ impl<S: 'static> Widget<S> for Split<S> {
         let scale = cx.scale();
         let own = constraints.inside(self.frame(), scale).max;
         let (total, cross) = self.oriented(own.width, own.height);
-        let at = (self.limits.clamp(self.limits.at, total / scale) * scale).round();
+        let held = (self.limits.clamp(self.limits.at, total / scale) * scale).round();
         let gap = (self.limits.gap * scale).round();
+        let at = match self.limits.held {
+            Held::Start => held,
+            Held::End => (total - gap - held).max(0.0),
+        };
         let rest = (total - at - gap).max(0.0);
         let children = cx.children();
         let (start_size, end_size) = (self.oriented(at, cross), self.oriented(rest, cross));
@@ -171,11 +241,10 @@ impl<S: 'static> Widget<S> for Split<S> {
         cx.measure(children[1], Constraints::tight(end_size.0, end_size.1));
         let end_at = self.oriented(at + gap, 0.0);
         cx.place(children[1], end_at.0, end_at.1);
-        // 缝至少 GRIP 宽，居中跨在两块中间。
-        let grip = gap.max((GRIP * scale).round());
+        let grip = grip_thickness(gap, scale);
         let grip_at = (at + gap / 2.0 - grip / 2.0).round();
         let grip_size = self.oriented(grip, cross);
-        self.placed = (at / scale, total / scale);
+        self.placed = (held / scale, total / scale);
         let node = cx.update_child(children[2], self.grip());
         cx.measure(node, Constraints::tight(grip_size.0, grip_size.1));
         let grip_at = self.oriented(grip_at, 0.0);
@@ -192,9 +261,9 @@ struct Grip<S: 'static> {
     limits: Limits,
     on_resize: Option<ResizeAction<S>>,
     on_resized: Option<ResizeAction<S>>,
-    /// 前一块现在排出来多大、两块加缝总共多长（逻辑像素）。
+    /// 应用管的那一块现在排出来多大、两块加缝总共多长（逻辑像素）。
     placed: (f32, f32),
-    /// 按下时指针沿着分的方向的位置、前一块多大，最后报的多大。
+    /// 按下时指针沿着分的方向的位置、应用管的那一块多大，最后报的多大。
     grab: Option<(f64, f32, f32)>,
     hover: Spring,
     painted: u8,
@@ -285,7 +354,9 @@ impl<S: 'static> Widget<S> for Grip<S> {
                 match &mut self.grab {
                     Some((from, at, reported)) => {
                         let moved = ((along - *from) / f64::from(cx.scale())) as f32;
-                        let wanted = self.limits.clamp(*at + moved, self.placed.1);
+                        let wanted = self
+                            .limits
+                            .clamp(*at + self.limits.grown(moved), self.placed.1);
                         if wanted != *reported {
                             *reported = wanted;
                             cx.update(|app| action(app, wanted));

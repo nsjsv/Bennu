@@ -12,6 +12,8 @@ const GAP: f64 = 12.0;
 struct Panes {
     axis: Axis,
     at: f32,
+    /// 应用管的是后一块（右边的面板栏）。
+    held_end: bool,
     reports: Vec<f32>,
     /// 松开时报的（存设置的那一次）。
     kept: Vec<f32>,
@@ -27,8 +29,12 @@ fn pane(tone: Tone) -> Element<Panes> {
 
 impl App for Panes {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        split(self.axis, pane(Tone::Card), pane(Tone::Raised))
-            .at(self.at)
+        let split = split(self.axis, pane(Tone::Card), pane(Tone::Raised));
+        let split = match self.held_end {
+            true => split.end_at(self.at),
+            false => split.at(self.at),
+        };
+        split
             .gap(GAP as f32)
             .min(100.0, 120.0)
             .max(250.0)
@@ -46,6 +52,7 @@ fn panes(axis: Axis, width: u32) -> Harness<Panes> {
         Panes {
             axis,
             at: 200.0,
+            held_end: false,
             reports: Vec::new(),
             kept: Vec::new(),
         },
@@ -139,4 +146,41 @@ fn releasing_the_gap_reports_the_final_size_once() {
     });
     harness.settle();
     assert_eq!(harness.runtime.app().kept, vec![230.0]);
+}
+
+/// 右边的面板栏：窗口变宽是前一块跟着变，往前拖缝是后一块变宽，最大管的也是它。
+#[test]
+fn an_end_held_split_keeps_the_end_size_and_grows_it_when_dragged_toward_the_start() {
+    let mut harness = panes(Axis::Horizontal, 500);
+    harness.change(|app| app.held_end = true);
+    harness.settle();
+    // 后一块 200、缝 12：前一块 288，缝在 288..300。
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 288);
+    assert_eq!(harness.bounds_at(450.0, 10.0).x, 300);
+    harness.send(InputEvent::PointerMoved { x: 294.0, y: 100.0 });
+    harness.send(InputEvent::PointerPressed {
+        x: 294.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    drag_to(&mut harness, 264.0);
+    drag_to(&mut harness, 10.0);
+    harness.send(InputEvent::PointerReleased {
+        x: 10.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    assert_eq!(harness.runtime.app().reports, [230.0, 250.0], "最大 250");
+    harness.runtime.configure(
+        MAIN_WINDOW,
+        tondo::Size {
+            width: 600,
+            height: HEIGHT,
+        },
+        1.0,
+    );
+    harness.resize(600, HEIGHT);
+    harness.settle();
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 338, "后一块还是 250");
 }

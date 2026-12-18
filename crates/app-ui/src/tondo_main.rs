@@ -42,7 +42,8 @@ use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use futures::StreamExt;
 use tondo::{KeyInput, Transfer};
 use tondo_ui::{
-    App, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId, WindowState, MAIN_WINDOW,
+    App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId,
+    WindowState, MAIN_WINDOW,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -87,6 +88,8 @@ pub(crate) fn run(
         thumbnails: RefCell::default(),
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
+        clipboard_read: None,
+        paste_reply: None,
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -115,7 +118,12 @@ pub(crate) struct MainShell {
     last_error: RefCell<String>,
     /// 状态机要放进剪贴板的，框架下次来取。
     clipboard_writes: Vec<ClipboardWrite>,
+    /// 要读剪贴板里的字（终端的粘贴）：框架下次来问时交出去，读到了交给 `paste_reply`。
+    clipboard_read: Option<ClipboardRead>,
+    paste_reply: Option<PasteReply>,
 }
+
+type PasteReply = Box<dyn FnOnce(&mut MainShell, Option<String>)>;
 
 impl MainShell {
     /// 控件、后台交回来的消息都从这里进状态机。
@@ -123,6 +131,16 @@ impl MainShell {
         let task = slow_ui_trace::update(&mut self.browser, message);
         self.spawn(task);
         self.listen();
+    }
+
+    /// 读剪贴板里的字，读到了交给 `reply`。同时只读一回：后要的顶掉先要的。
+    pub(crate) fn read_clipboard(
+        &mut self,
+        read: ClipboardRead,
+        reply: impl FnOnce(&mut MainShell, Option<String>) + 'static,
+    ) {
+        self.clipboard_read = Some(read);
+        self.paste_reply = Some(Box::new(reply));
     }
 
     fn spawn(&self, task: Task<Message>) {
@@ -207,11 +225,20 @@ impl MainShell {
                     ClipboardTarget::Primary => ClipboardWrite::Primary(text),
                 });
             }
+            // 问的那件活已经被丢掉时没人收，不用管。
+            UiRequest::ReadClipboard { target, reply } => {
+                let read = match target {
+                    ClipboardTarget::Standard => ClipboardRead::Clipboard,
+                    ClipboardTarget::Primary => ClipboardRead::Primary,
+                };
+                self.read_clipboard(read, move |_, text| {
+                    let _ = reply.send(text);
+                });
+            }
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }
-            | UiRequest::ScrollBy { .. }
-            | UiRequest::ReadClipboard { .. } => {}
+            | UiRequest::ScrollBy { .. } => {}
         }
     }
 }
@@ -254,6 +281,16 @@ impl App for MainShell {
 
     fn clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         std::mem::take(&mut self.clipboard_writes)
+    }
+
+    fn clipboard_read(&mut self, _window: WindowId) -> Option<ClipboardRead> {
+        self.clipboard_read.take()
+    }
+
+    fn pasted(&mut self, _window: WindowId, text: Option<String>) {
+        if let Some(reply) = self.paste_reply.take() {
+            reply(self, text);
+        }
     }
 
     /// 状态机按窗口多大排分栏宽、侧栏最宽多少、一屏多少行。

@@ -5,7 +5,8 @@
 
 use tondo_ui::{
     container, context_menu, fill, icon, icon_button, item, layers, menu_item, row, space, split,
-    text, text_input, tooltip, Align, Axis, Corner, Edges, Element, MenuItem, TextSize, Tone,
+    text, text_input, tooltip, Align, Axis, ClipboardRead, Corner, Edges, Element, MenuItem,
+    TextSize, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -211,8 +212,7 @@ fn add_button(shell: &MainShell) -> Element<MainShell> {
     .into()
 }
 
-/// 程序没要鼠标时右键网格：复制（有选区时）、全选、清屏、新标签。粘贴是 Ctrl+Shift+V、中键：菜单交给应用，
-/// Tondo 的应用自己还读不了剪贴板。
+/// 程序没要鼠标时右键网格：复制（有选区时）、粘贴、全选、清屏、新标签。
 fn terminal_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     let selected = shell
         .browser
@@ -230,8 +230,16 @@ fn terminal_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
             .icon(shell.pictures.symbol(symbol))
             .on_press(move |shell: &mut MainShell| dispatch(shell, message.clone()))
     };
+    let paste = menu_item(tr!("Paste"))
+        .icon(shell.pictures.symbol(IconSymbol::Copy))
+        .on_press(|shell: &mut MainShell| {
+            shell.read_clipboard(ClipboardRead::Clipboard, |shell, text| {
+                dispatch(shell, TerminalPanelMessage::PasteReceived(text));
+            });
+        });
     vec![
         copy,
+        paste,
         action(
             tr!("Select All"),
             IconSymbol::List,

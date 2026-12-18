@@ -90,6 +90,7 @@ fn column(
             FileDropTarget::Directory(directory.to_path_buf()),
         );
     };
+    let density = browser.user_config().columns_view_density.scale();
     let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
     let row_height = geometry.entry_scroll_height;
     let selection = column_selection(browser, pane, entries, opened);
@@ -99,7 +100,7 @@ fn column(
     let list = list(
         entries.len(),
         row_height,
-        move |shell: &MainShell, index| column_row(shell, pane, &rows, index),
+        move |shell: &MainShell, index| column_row(shell, pane, &rows, index, density),
     )
     .order(
         move |index| keys[index].path().to_path_buf(),
@@ -165,12 +166,13 @@ fn column_selection(
     )
 }
 
-/// 一行：图标、名字，文件夹后面一个小箭头。
+/// 一行：图标、名字，文件夹后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数）。
 fn column_row(
     shell: &MainShell,
     pane: BrowserPaneId,
     entries: &DirectoryEntrySnapshot,
     index: usize,
+    density: f32,
 ) -> Element<MainShell> {
     let entry = &entries[index];
     let selected = shell
@@ -183,14 +185,19 @@ fn column_row(
         false => Tone::Text,
     };
     let mut parts = vec![
-        entry_icon(shell, entry, ICON, COLUMN_THUMBNAIL_EDGE),
+        entry_icon(
+            shell,
+            entry,
+            (ICON * density).round(),
+            COLUMN_THUMBNAIL_EDGE,
+        ),
         space(NAME_GAP, 0).into(),
         container(name(shell, entry, tone)).width(fill()).into(),
     ];
     if entry.followed_kind() == FileKind::Directory {
         parts.push(
             icon(shell.pictures.symbol(IconSymbol::ChevronRight))
-                .size(CHEVRON)
+                .size((CHEVRON * density).round())
                 .tone(Tone::Faint)
                 .into(),
         );

@@ -9,7 +9,7 @@ use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
-use tondo::Transfer;
+use tondo::{DragOrigin, Transfer};
 use tondo_ui::{
     button, column, container, context_menu, details, drop_area, fill, grid, layers, progress_ring,
     row, space, text, text_input, Align, Column, Corner, Element, List, Selection, SortOrder,
@@ -179,6 +179,45 @@ fn opening(entry: &DirectoryEntry) -> Message {
     }
 }
 
+/// 文件能放进列表里的文件夹：拖着停在 `folder_of` 说是文件夹的那一项上它亮起来，放下就放进那个文件夹；停在别的
+/// 项上照旧放进列表列的那个文件夹。自己拖着的放不进它们自己、它们里面、它们原来就在的那个文件夹。
+pub(super) fn drops_into_folders(
+    list: List<MainShell>,
+    folder_of: impl Fn(&MainShell, usize) -> Option<PathBuf> + 'static,
+) -> List<MainShell> {
+    let folder_of = Rc::new(folder_of);
+    let dropped_into = Rc::clone(&folder_of);
+    list.drop_into(
+        move |shell: &MainShell, item, origin| {
+            folder_of(shell, item).is_some_and(|folder| match origin {
+                DragOrigin::ThisApp => shell.browser.own_drag_fits_into(&folder),
+                DragOrigin::OtherApp => true,
+            })
+        },
+        move |shell: &mut MainShell, item, uris, origin| {
+            let folder = dropped_into(shell, item).expect("放下的是接了的那一项");
+            let target = FileDropTarget::Directory(folder);
+            shell.dispatch(Message::FilesDropped(target, uris, origin));
+        },
+    )
+}
+
+/// 条目是文件夹（链到文件夹的也算）时是它的路径。
+pub(super) fn folder(entry: &DirectoryEntry) -> Option<PathBuf> {
+    (entry.followed_kind() == FileKind::Directory).then(|| entry.path().to_path_buf())
+}
+
+/// 列表里的文件夹接不接放进来的文件：真实文件夹、搜索结果里列着的接；回收站里的是扔掉的东西，以管理员身份看着
+/// 的放不进来（文件区本身也不接）。
+fn rows_take_files(location: &BrowserLocation) -> bool {
+    match location {
+        BrowserLocation::Directory(_) | BrowserLocation::Search(_) => true,
+        BrowserLocation::Trash | BrowserLocation::Network(_) | BrowserLocation::Administrator(_) => {
+            false
+        }
+    }
+}
+
 /// 文件放到 `content` 上就是放进 `target`。
 pub(super) fn dropped_into(
     content: impl Into<Element<MainShell>>,
@@ -300,6 +339,16 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             }
         });
     let list = list.inert(items.inert_items());
+    let list = match rows_take_files(location) {
+        true => {
+            let folders = Rc::clone(&items);
+            drops_into_folders(list, move |shell: &MainShell, item| {
+                let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
+                folder(folders.item_entry(view, item))
+            })
+        }
+        false => list,
+    };
     let groups = items.item_groups(&tr!("Folders"));
     let list = match groups.is_empty() {
         true => list,
@@ -446,7 +495,8 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let icon_side = (edge * 0.6).round();
     let entries = browser.pane_tab(pane).entries.clone();
     let (keys, positions, opened) = (entries.clone(), entries.clone(), entries.clone());
-    grid(
+    let folders = entries.clone();
+    let grid = grid(
         entries.len(),
         (edge + 28.0, icon_side + 64.0),
         move |shell: &MainShell, index| {
@@ -482,7 +532,11 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     .on_activate(move |shell: &mut MainShell, index| {
         shell.dispatch(opening(&opened[index]));
     })
-    .drag(dragged(entries))
+    .drag(dragged(entries));
+    match rows_take_files(&browser.pane_tab(pane).location) {
+        true => drops_into_folders(grid, move |_: &MainShell, index| folder(&folders[index])),
+        false => grid,
+    }
 }
 
 /// 点进、Tab 进窗格里的文件列表时，这个窗格成了活动的：按下已经选中的那一项（选中没变）也算。

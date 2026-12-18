@@ -69,3 +69,33 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     drive(&mut browser, copied).await;
     assert!(root.join("a.txt").exists() && inbox.join("a.txt").exists());
 }
+
+/// 自己拖着的（选中的 a 文件夹和 f.txt）放不进 a 自己、a 里面、它们原来就在的 /w；别的文件夹放得进。
+#[test]
+fn an_own_drag_never_lands_in_itself_inside_itself_or_where_it_already_is() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let entry = |name: &str, kind| {
+        file_core::DirectoryEntry::new(
+            PathBuf::from("/w").join(name),
+            kind,
+            file_core::EntryMetadata::default(),
+            false,
+        )
+    };
+    let entries: crate::model::DirectoryEntrySnapshot = vec![
+        entry("a", file_core::FileKind::Directory),
+        entry("b", file_core::FileKind::Directory),
+        entry("f.txt", file_core::FileKind::File),
+    ]
+    .into();
+    let entries = entries.in_directory(Path::new("/w"));
+    let tab = browser.tab_mut();
+    tab.entries = entries.clone();
+    tab.selected_paths.select_indices(&entries, [0, 2]);
+
+    let fits = |path: &str| browser.own_drag_fits_into(Path::new(path));
+    assert!(fits("/w/b"));
+    assert!(!fits("/w/a"), "它自己");
+    assert!(!fits("/w/a/inner"), "它里面");
+    assert!(!fits("/w"), "原来就在的");
+}

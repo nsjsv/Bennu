@@ -400,6 +400,25 @@ impl FileBrowser {
         )
     }
 
+    /// Tondo 画的窗口里自己拖着的（现在这个标签选中的那些，见 `accept_files_dropped`）放不放得进 `directory`：
+    /// 放进它们自己、它们里面、它们原来就在的那个文件夹都是白挪（`paths::move_is_no_op`）。拖着停在每一行上都问，
+    /// 所以按 `directory` 往上查选中、按每份列表列的是哪个文件夹查，不逐个看选中的。
+    pub(crate) fn own_drag_fits_into(&self, directory: &Path) -> bool {
+        let selected = &self.tab().selected_paths;
+        let inside = directory
+            .ancestors()
+            .any(|ancestor| selected.contains(ancestor));
+        let holds_children = selected.listing_indices().any(|(entries, mut indices)| {
+            match entries.directory() {
+                Some(listed) => listed == directory && indices.next().is_some(),
+                None => indices.any(|index| entries[index].path().parent() == Some(directory)),
+            }
+        }) || selected
+            .loose_paths()
+            .any(|path| path.parent() == Some(directory));
+        !inside && !holds_children
+    }
+
     /// 拖动中（每次悬停都问）：拖起来时已经知道源都在不在本地。
     pub(crate) fn dragged_drop_intent(
         &self,

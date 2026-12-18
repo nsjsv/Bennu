@@ -46,11 +46,17 @@ impl ApplicationShutdownPhase {
 }
 
 impl FileBrowser {
-    /// 收尾做完了，该退出了。
-    pub(crate) fn exit_requested(&self) -> bool {
+    /// 主窗口开着：用户关了它（收尾开始了）就不再开着，没做完的任务在后台接着做；后台时又有人要窗口（再次启动）
+    /// 会回到开着（`reopen_main_window`）。
+    pub(crate) fn main_window_open(&self) -> bool {
+        self.application_shutdown_phase.is_running()
+    }
+
+    /// 窗口关了，还在后台做完任务、存设置：还不能退出。
+    pub(crate) fn working_in_background(&self) -> bool {
         matches!(
             self.application_shutdown_phase,
-            ApplicationShutdownPhase::ExitRequested
+            ApplicationShutdownPhase::ClosingWindows | ApplicationShutdownPhase::Draining(_)
         )
     }
 

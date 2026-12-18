@@ -205,12 +205,17 @@ impl MainShell {
 }
 
 impl App for MainShell {
-    /// 状态机收完尾（存好设置、会话）才不报窗口，程序随之退出。
+    /// 关了窗口马上收起；还有没做完的复制、移动就在后台做完、存好设置再退出（[`App::background_work`]）。这期间
+    /// 又有人要窗口（再次启动）状态机回到开着，窗口重新出来。
     fn windows(&self) -> Vec<Window> {
-        match self.browser.exit_requested() {
-            true => Vec::new(),
-            false => vec![Window::new(MAIN_WINDOW, "Bennu")],
+        match self.browser.main_window_open() {
+            true => vec![Window::new(MAIN_WINDOW, "Bennu")],
+            false => Vec::new(),
         }
+    }
+
+    fn background_work(&self) -> bool {
+        self.browser.working_in_background()
     }
 
     fn view(&self, _window: WindowId) -> Element<Self> {

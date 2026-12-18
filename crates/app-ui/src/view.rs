@@ -18,7 +18,6 @@ mod incoming_transfer_panel;
 mod input_look;
 pub(crate) mod keyboard_status;
 mod network_connections;
-pub(crate) use network_connections::editor_title as network_connection_editor_title;
 mod option_controls;
 mod pane_blank_area;
 mod pane_waiting;
@@ -130,6 +129,10 @@ use sidebar_panel::{sidebar_body, sidebar_settings_button};
 use tab_bar::tab_bar;
 use toolbar::main_toolbar;
 use transfer_conflict::transfer_conflict_panel;
+pub(crate) use network_connections::{
+    editor_primary_action_label as network_connection_editor_action,
+    editor_title as network_connection_editor_title,
+};
 pub(crate) use transfer_conflict::{
     conflict_modified_label, conflict_section_title, conflict_size_label, conflict_title,
     ConflictFileSectionKind,

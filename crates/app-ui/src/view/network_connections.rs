@@ -118,7 +118,7 @@ pub(crate) fn editor_title(mode: NetworkConnectionEditorMode) -> String {
     }
 }
 
-fn editor_primary_action_label(editor: &NetworkConnectionEditorState) -> String {
+pub(crate) fn editor_primary_action_label(editor: &NetworkConnectionEditorState) -> String {
     match editor.mode {
         NetworkConnectionEditorMode::Connect => tr!("Connect"),
         NetworkConnectionEditorMode::Add | NetworkConnectionEditorMode::Edit

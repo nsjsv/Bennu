@@ -19,7 +19,7 @@ use crate::model::{
 use crate::network_connections::NetworkConnectionMessage;
 use crate::view::{
     conflict_modified_label, conflict_section_title, conflict_size_label, conflict_title,
-    network_connection_editor_title, ConflictFileSectionKind,
+    ConflictFileSectionKind,
 };
 
 const WIDTH: f32 = 440.0;
@@ -98,8 +98,9 @@ fn asking<'a>(
             tr!("Advanced New Folder"),
             Message::AdvancedNewFolder(AdvancedNewFolderMessage::Cancel),
         ),
-        Modal::NetworkConnectionEditor(editor) => not_moved_yet(
-            network_connection_editor_title(editor.mode),
+        Modal::NetworkConnectionEditor(editor) => (
+            secrets::network_connection_editor(editor),
+            WIDTH,
             Message::NetworkConnection(NetworkConnectionMessage::EditorCanceled),
         ),
     })

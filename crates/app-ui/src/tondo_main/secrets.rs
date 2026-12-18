@@ -2,7 +2,8 @@
 
 use bennu_sidebar::{EncryptedUnlock, Passphrase};
 use tondo_ui::{
-    button, checkbox, column, password_input, space, text, text_input, Element, TextSize, Tone,
+    button, checkbox, column, password_input, segmented, space, switch, text, text_input, Element,
+    TextSize, Tone,
 };
 
 use super::dialogs::actions;
@@ -19,7 +20,16 @@ use crate::app::encrypted_unlock::EncryptedUnlockMessage;
 use crate::app::network_address::{
     LoginForm, NetworkAddressMessage, NetworkAddressOpen, NetworkAddressStep,
 };
+use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;
+use crate::network_connections::{
+    NetworkConnectionEditorMode, NetworkConnectionEditorState, NetworkConnectionMessage,
+};
+use crate::view::{network_connection_editor_action, network_connection_editor_title};
+use desktop_linux::NetworkProtocol;
+
+/// 出错的那句最多这么多字。
+const ERROR_MAX_CHARS: usize = 96;
 
 pub(super) fn encrypted_unlock(unlock: &EncryptedUnlock) -> Element<MainShell> {
     let send = |message| Message::EncryptedUnlock(message);
@@ -252,6 +262,99 @@ fn login(title: String, form: &LoginForm) -> Element<MainShell> {
     }
     buttons.push(connect.into());
     framed(title, None, body, buttons)
+}
+
+/// 加、改一个网络位置（侧栏里的），或者连一个（只填登录）。
+pub(super) fn network_connection_editor(
+    editor: &NetworkConnectionEditorState,
+) -> Element<MainShell> {
+    let send = |message| Message::NetworkConnection(message);
+    let save = |shell: &mut MainShell| {
+        shell.dispatch(Message::NetworkConnection(
+            NetworkConnectionMessage::EditorSaved,
+        ));
+    };
+    let editable = editor.mode != NetworkConnectionEditorMode::Connect;
+    let mut label = text_input(editor.label.as_str());
+    let mut uri = text_input(editor.uri.as_str())
+        .placeholder("smb://server/share")
+        .on_submit(save);
+    if editable {
+        label = label.on_change(move |shell: &mut MainShell, value| {
+            shell.dispatch(send(NetworkConnectionMessage::EditorLabelChanged(value)));
+        });
+        uri = uri.on_change(move |shell: &mut MainShell, value| {
+            shell.dispatch(send(NetworkConnectionMessage::EditorUriChanged(value)));
+        });
+    }
+    let mut body = Vec::new();
+    if editable {
+        let protocols = NetworkProtocol::ALL;
+        let selected = protocols
+            .iter()
+            .position(|protocol| *protocol == editor.protocol)
+            .expect("编辑框里的协议是 ALL 里的一个");
+        body.push(field(
+            tr!("Protocol"),
+            segmented(protocols.iter().map(|protocol| protocol.label()), selected)
+                .on_select(move |shell: &mut MainShell, index| {
+                    let protocol = NetworkProtocol::ALL[index];
+                    shell.dispatch(send(NetworkConnectionMessage::EditorProtocolSelected(
+                        protocol,
+                    )));
+                })
+                .into(),
+        ));
+    }
+    body.push(field(tr!("Name"), label.into()));
+    body.push(field(tr!("Address"), uri.into()));
+    body.push(field(
+        tr!("Username"),
+        text_input(editor.username.as_str())
+            .on_change(move |shell: &mut MainShell, value| {
+                shell.dispatch(send(NetworkConnectionMessage::EditorUsernameChanged(value)));
+            })
+            .on_submit(save)
+            .into(),
+    ));
+    body.push(field(
+        tr!("Password"),
+        password_input(editor.password.as_str())
+            .on_change(move |shell: &mut MainShell, value| {
+                shell.dispatch(send(NetworkConnectionMessage::EditorPasswordChanged(value)));
+            })
+            .on_submit(save)
+            .into(),
+    ));
+    if editable {
+        body.push(
+            switch(tr!("Connect on startup"), editor.auto_connect)
+                .on_toggle(move |shell: &mut MainShell, on| {
+                    shell.dispatch(send(NetworkConnectionMessage::EditorAutoConnectToggled(on)));
+                })
+                .into(),
+        );
+    }
+    body.extend(
+        editor
+            .error
+            .as_ref()
+            .map(|problem| error(format_middle_ellipsized_text(problem, ERROR_MAX_CHARS))),
+    );
+    let cancel = button(tr!("Cancel"))
+        .plain()
+        .on_press(move |shell: &mut MainShell| {
+            shell.dispatch(send(NetworkConnectionMessage::EditorCanceled));
+        });
+    let confirm = button(network_connection_editor_action(editor))
+        .primary()
+        .on_press(save);
+    framed(
+        network_connection_editor_title(editor.mode),
+        None,
+        body,
+        vec![cancel.into(), confirm.into()],
+    )
 }
 
 fn network(message: NetworkAddressMessage) -> Message {

@@ -12,6 +12,7 @@ use std::time::Instant;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Side;
 use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
 use tondo::{
@@ -30,6 +31,7 @@ use crate::terminal_panel::grid::paint::{paint, GridMarks, GridPaint, Highlight,
 use crate::terminal_panel::input::{mouse_report, wheel_as_arrows, MouseAction, ReportedButton};
 use crate::terminal_panel::links::{link_at, ScreenSpan, TerminalLink};
 use crate::terminal_panel::palette::Palette;
+use crate::terminal_panel::search::TerminalSearch;
 use crate::terminal_panel::session::{SessionId, TerminalSession};
 use crate::terminal_panel::view::{cell_width, CELL_HEIGHT, FONT_SIZE};
 use crate::terminal_panel::TerminalPanelMessage;
@@ -54,6 +56,9 @@ pub(super) struct TerminalGrid {
     /// 状态机说键盘归终端。
     wants_focus: bool,
     has_focus: bool,
+    /// 开着回看搜索时的匹配、正指着的那一个。
+    matches: Vec<Match>,
+    current: Option<Match>,
     painted: GridPaint,
     /// 一格多宽多高、字号（物理像素），排版时按缩放定。
     cell: (f32, f32),
@@ -76,10 +81,11 @@ pub(super) struct TerminalGrid {
     pointer: Option<(f64, f64)>,
 }
 
-/// 标签 `session` 的网格：`focused` 是状态机说键盘归终端。
+/// 标签 `session` 的网格：`focused` 是状态机说键盘归终端，`search` 是这个标签开着的回看搜索。
 pub(super) fn terminal_grid(
     session: &TerminalSession,
     focused: bool,
+    search: Option<&TerminalSearch>,
     theme: &iced::Theme,
 ) -> Element<MainShell> {
     Element::new(TerminalGrid {
@@ -89,6 +95,8 @@ pub(super) fn terminal_grid(
         highlight: Highlight::for_theme(theme),
         wants_focus: focused,
         has_focus: false,
+        matches: search.map_or_else(Vec::new, |search| search.matches().to_vec()),
+        current: search.and_then(TerminalSearch::current).cloned(),
         painted: GridPaint::default(),
         cell: (0.0, 0.0),
         font: 0.0,
@@ -117,7 +125,8 @@ impl TerminalGrid {
     fn repaint(&mut self) -> Change {
         let marks = GridMarks {
             link: self.ctrl_link.as_ref().map(|(_, span)| *span),
-            ..GridMarks::default()
+            matches: &self.matches,
+            current_match: self.current.as_ref(),
         };
         let painted = {
             let term = self.term.lock();
@@ -397,6 +406,8 @@ impl Widget<MainShell> for TerminalGrid {
         self.palette = incoming.palette;
         self.highlight = incoming.highlight;
         self.wants_focus = incoming.wants_focus;
+        self.matches = incoming.matches;
+        self.current = incoming.current;
         change | self.repaint()
     }
 

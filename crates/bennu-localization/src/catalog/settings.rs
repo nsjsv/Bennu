@@ -262,6 +262,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("New Terminal Tab", "新建终端标签页"),
     ("Find in Terminal Output", "在终端输出里查找"),
     ("Find in output", "在输出里查找"),
+    ("Previous Match", "上一个匹配"),
+    ("Next Match", "下一个匹配"),
     ("%1 of %2", "第 %1 个，共 %2 个"),
     ("No matches", "没有找到"),
     ("Close Terminal Tab", "关闭终端标签页"),

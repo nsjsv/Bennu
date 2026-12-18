@@ -605,7 +605,8 @@ pub(super) fn files_take_keys(shell: &MainShell) -> bool {
     !shell.search_focused
         && browser.renaming.is_none()
         && browser.address_editing.is_none()
-        && !browser.terminal_has_keyboard()
+        // 终端拿着键盘，或者开着它的回看搜索（键在搜索框里）：都不是文件区的。
+        && !browser.terminal_panel.is_focused()
 }
 
 /// 条目的名字；正在改名的那个是改名框。

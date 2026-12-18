@@ -5,7 +5,7 @@
 
 use tondo_ui::{
     container, context_menu, fill, icon, icon_button, item, layers, menu_item, row, space, split,
-    text, tooltip, Align, Axis, Corner, Edges, Element, MenuItem, Tone,
+    text, text_input, tooltip, Align, Axis, Corner, Edges, Element, MenuItem, TextSize, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -14,6 +14,7 @@ use super::files::dropped_into;
 use super::terminal_grid::terminal_grid;
 use super::MainShell;
 use crate::model::{FileDropTarget, Message};
+use crate::terminal_panel::search::{SearchStep, TerminalSearch};
 use crate::terminal_panel::tabs::TerminalTab;
 use crate::terminal_panel::view::terminal_panel_height;
 use crate::terminal_panel::{TerminalPanelMessage, PANEL_HORIZONTAL_PADDING};
@@ -24,6 +25,8 @@ const MIN_ABOVE: f32 = 160.0;
 const TAB_STRIP_HEIGHT: f32 = 34.0;
 const TAB_GAP: f32 = 4.0;
 const UNREAD_DOT: f32 = 6.0;
+/// 回看搜索的输入框多宽（逻辑像素）。
+const SEARCH_FIELD_WIDTH: f32 = 220.0;
 
 /// `content`（工具栏、文件区、底栏）下面挂着终端。收着时也包着这一层（终端那一块是 0、拖不动）：开关终端时
 /// 文件区还在树上原来的地方，列表的滚动位置、焦点不重建。
@@ -53,7 +56,13 @@ fn drawer<'a>(shell: &'a MainShell, tab: &'a TerminalTab) -> Element<MainShell> 
     let browser = &shell.browser;
     let session = &tab.session;
     let theme = browser.theme(browser.main_window_id());
-    let grid = terminal_grid(session, browser.terminal_has_keyboard(), &theme);
+    let search = browser
+        .terminal_panel
+        .search
+        .as_ref()
+        .filter(|(owner, _)| *owner == session.id)
+        .map(|(_, search)| search);
+    let grid = terminal_grid(session, browser.terminal_has_keyboard(), search, &theme);
     let grid = dropped_into(grid, FileDropTarget::Terminal(session.id));
     let grid = container(context_menu(grid, terminal_menu))
         .padding(Edges {
@@ -68,6 +77,13 @@ fn drawer<'a>(shell: &'a MainShell, tab: &'a TerminalTab) -> Element<MainShell> 
     let strip = browser.terminal_panel.tab_strip_visible();
     if !strip {
         canvas.push(container(add_button(shell)).padding(4.0).into());
+    }
+    if let Some(search) = search {
+        canvas.push(
+            container(search_bar(shell, search))
+                .padding(Edges::symmetric(6.0, 12.0))
+                .into(),
+        );
     }
     let canvas = layers(canvas)
         .align(Align::End)
@@ -232,4 +248,60 @@ fn terminal_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
             TerminalPanelMessage::TabAddRequested,
         ),
     ]
+}
+
+/// 回看搜索（Ctrl+Shift+F）：输入框（回车往上找、Shift+回车往下、Esc 收起）、第几个、上一个、下一个、关。
+fn search_bar<'a>(shell: &'a MainShell, search: &'a TerminalSearch) -> Element<MainShell> {
+    let count = match search.position() {
+        Some((current, total)) => tr!("%1 of %2", current, total),
+        None if search.query().is_empty() => String::new(),
+        None => tr!("No matches"),
+    };
+    let step = |symbol: IconSymbol, label: String, message: TerminalPanelMessage| {
+        Element::from(tooltip(
+            icon_button(shell.pictures.symbol(symbol))
+                .on_press(move |shell: &mut MainShell| dispatch(shell, message.clone())),
+            label,
+        ))
+    };
+    container(
+        row![
+            text_input(search.query())
+                .placeholder(tr!("Find in output"))
+                .focused(true)
+                .on_change(|shell: &mut MainShell, query| {
+                    dispatch(shell, TerminalPanelMessage::SearchChanged(query));
+                })
+                .on_submit(|shell: &mut MainShell| {
+                    dispatch(shell, TerminalPanelMessage::SearchSubmitted);
+                })
+                .on_cancel(|shell: &mut MainShell| {
+                    dispatch(shell, TerminalPanelMessage::SearchClosed);
+                })
+                .width(SEARCH_FIELD_WIDTH),
+            text(count).size(TextSize::Caption).tone(Tone::Muted),
+            step(
+                IconSymbol::ArrowUp,
+                tr!("Previous Match"),
+                TerminalPanelMessage::SearchStepped(SearchStep::Older),
+            ),
+            step(
+                IconSymbol::ArrowDown,
+                tr!("Next Match"),
+                TerminalPanelMessage::SearchStepped(SearchStep::Newer),
+            ),
+            step(
+                IconSymbol::Close,
+                tr!("Close"),
+                TerminalPanelMessage::SearchClosed,
+            ),
+        ]
+        .gap(6.0)
+        .align(Align::Center),
+    )
+    .padding(6.0)
+    .background(Tone::Popover)
+    .corner(Corner::Popover)
+    .shadow(8.0)
+    .into()
 }

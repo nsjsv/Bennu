@@ -5,16 +5,20 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bennu_preview::entry_icons::file_entry_icon;
+use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::Transfer;
 use tondo_ui::{
-    column, context_menu, details, drop_area, fill, grid, row, space, text, text_input, Align,
-    Column, Corner, Element, List, Selection, SortOrder, TextSize, Tone,
+    button, column, container, context_menu, details, drop_area, fill, grid, row, space, text,
+    text_input, Align, Column, Corner, Element, List, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::{menu, MainShell};
+use crate::app::admin_folders::AdminFolderMessage;
+use crate::app::asks::read_failure_lines;
 use crate::app::FileBrowser;
+use crate::formatting::empty_location;
 use crate::list_cell_text::column_text;
 use crate::list_view::{ListGeometry, LIST_HEADER_HEIGHT};
 use crate::model::{
@@ -32,6 +36,22 @@ const NAME_GAP: f32 = 10.0;
 pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
     let tab = browser.pane_tab(pane);
+    if let Some(failure) = &tab.read_failure {
+        return notice(read_failure_lines(&failure.reason));
+    }
+    // 空的（读完了才算）：说一句为什么空着，搜索还在搜时说在搜。文件照样能放进来。
+    if tab.entries.is_empty() && !tab.directory_collection_phase.is_discovering() {
+        let note = notice(vec![empty_location(&tab.location).into_text()]);
+        return match &tab.location {
+            BrowserLocation::Directory(directory) => {
+                dropped_into(note, FileDropTarget::Directory(directory.clone()))
+            }
+            BrowserLocation::Trash
+            | BrowserLocation::Search(_)
+            | BrowserLocation::Network(_)
+            | BrowserLocation::Administrator(_) => note,
+        };
+    }
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
         BrowserViewMode::Columns => return super::columns::columns(shell, pane),
@@ -89,7 +109,57 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         Some(target) => dropped_into(area, target),
         None => area,
     };
-    area.key(place)
+    let area = area.key(place);
+    match &tab.location {
+        BrowserLocation::Administrator(directory) => {
+            column![administrator_notice(shell, directory), area].into()
+        }
+        BrowserLocation::Directory(_)
+        | BrowserLocation::Trash
+        | BrowserLocation::Search(_)
+        | BrowserLocation::Network(_) => area,
+    }
+}
+
+/// 以管理员身份看着时顶上一条：这里的改动直接作用到系统；可以换回普通身份。
+fn administrator_notice(shell: &MainShell, directory: &Path) -> Element<MainShell> {
+    let directory = directory.to_path_buf();
+    container(
+        row![
+            tondo_ui::icon(shell.pictures.symbol(IconSymbol::Lock)).tone(Tone::Danger),
+            text(tr!(
+                "Browsing as administrator. Changes here affect the system."
+            ))
+            .width(fill()),
+            button(tr!("Open Normally"))
+                .plain()
+                .on_press(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::AdminFolder(AdminFolderMessage::Left(
+                        directory.clone(),
+                    )));
+                }),
+        ]
+        .gap(8.0)
+        .align(Align::Center)
+        .padding(10),
+    )
+    .background(Tone::DangerSoft)
+    .corner(Corner::Control)
+    .width(fill())
+    .into()
+}
+
+/// 文件区正中几行灰字（为什么空着、为什么进不去）。
+fn notice(lines: Vec<String>) -> Element<MainShell> {
+    let lines = lines
+        .into_iter()
+        .map(|line| text(line).tone(Tone::Muted).into())
+        .collect();
+    container(column(lines).gap(12.0).align(Align::Center))
+        .center()
+        .width(fill())
+        .height(fill())
+        .into()
 }
 
 /// 按住选中的拖出去时拖走的：选中的那些文件的地址（`entries` 是这个列表照着画的那份）。

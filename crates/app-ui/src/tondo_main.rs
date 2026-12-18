@@ -9,6 +9,7 @@ mod dialogs;
 mod files;
 mod keys;
 mod menu;
+mod network;
 mod pictures;
 mod search_bar;
 mod sidebar;

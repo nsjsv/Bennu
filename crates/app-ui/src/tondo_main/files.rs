@@ -37,6 +37,9 @@ const NAME_GAP: f32 = 10.0;
 pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
     let tab = browser.pane_tab(pane);
+    if let BrowserLocation::Network(place) = &tab.location {
+        return super::network::neighborhood(shell, place);
+    }
     if let Some(failure) = &tab.read_failure {
         return notice(read_failure_lines(&failure.reason));
     }

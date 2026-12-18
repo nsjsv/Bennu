@@ -189,7 +189,9 @@ impl FileBrowser {
                     FileBrowserShortcutOwnership::FocusedTextInputProbe,
                 ),
                 event::Status::Ignored,
-            ) => text_input_shortcuts::route_ignored_file_content_key(content_key),
+            ) => Task::read_text_focus(move |focus| {
+                text_input_shortcuts::route_by_text_focus(content_key, focus)
+            }),
         }
     }
 

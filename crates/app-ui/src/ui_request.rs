@@ -32,6 +32,16 @@ pub(crate) enum UiRequest {
         target: ClipboardTarget,
         reply: oneshot::Sender<Option<String>>,
     },
+    /// 哪个文字控件拿着键盘焦点：文件区的键（删除、全选、撤销）先让给它。
+    ReadTextFocus(oneshot::Sender<TextFocus>),
+}
+
+pub(crate) enum TextFocus {
+    /// 没有文字控件拿着焦点，键归文件区。
+    NoText,
+    /// 改名框：撤销、重做是改名框自己的。
+    Rename,
+    Text,
 }
 
 /// 主窗口里会滚的一块。

@@ -260,6 +260,13 @@ impl FileBrowser {
             Message::ListDirectoryToggled(pane_id, path) => {
                 self.toggle_list_directory(pane_id, path)
             }
+            Message::ListSelectionChosen(pane_id, chosen) => {
+                self.choose_list_selection(pane_id, chosen)
+            }
+            Message::ListSortColumnChosen(pane_id, column) => {
+                self.activate_pane(pane_id);
+                self.select_list_sort_column(pane_id, column)
+            }
             Message::FlatEntryClicked(pane_id, path) => {
                 self.activate_pane(pane_id);
                 if self.pane_drag.is_some() || self.ctrl_shift_pane_drag_shortcut_is_pressed() {

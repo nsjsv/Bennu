@@ -30,6 +30,15 @@ impl Selection {
         Self::span(index, index)
     }
 
+    /// 应用按自己存的样子交回来：选中的几段（不用排好，挨着的会并起来）、连选起点、键盘焦点。
+    pub fn new(ranges: Vec<Range<usize>>, anchor: Option<usize>, cursor: Option<usize>) -> Self {
+        Self {
+            ranges: normalized(ranges),
+            anchor,
+            cursor,
+        }
+    }
+
     /// `count` 个全选；连选、键盘焦点留在原来的地方。
     pub fn all(&self, count: usize) -> Self {
         Self {

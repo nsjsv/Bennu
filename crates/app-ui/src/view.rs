@@ -51,7 +51,7 @@ mod trash_warning;
 mod window_chrome;
 
 pub(crate) use bottom_bar::{bottom_drawer, bottom_drawer_height};
-pub(crate) use sidebar_panel::{SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_SPACING};
+pub(crate) use sidebar_panel::{location_icon_symbol, SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_SPACING};
 #[cfg(test)]
 pub(crate) use toolbar::layout_tests as toolbar_layout_tests;
 pub(crate) use window_chrome::{main_toolbar_height, window_shell};

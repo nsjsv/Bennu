@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
-use std::ops::Bound;
+use std::ops::{Bound, Range};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -223,6 +223,40 @@ impl SelectedPaths {
                 .get(index)
                 .is_some_and(|entry| self.contains(entry.path())),
         }
+    }
+
+    /// `entries` 里选中的那几段（没排、没并）：同一份快照上一个字一个字地扫，整段选的不逐项看；
+    /// 别的快照里选的、按路径记的按路径找回来。
+    pub(crate) fn ranges_in(&self, entries: &DirectoryEntrySnapshot) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        for listing in &self.listings {
+            if listing.entries.revision() == entries.revision() {
+                for (word_index, word) in listing.bits.iter().enumerate() {
+                    let mut word = *word;
+                    while word != 0 {
+                        let start = word.trailing_zeros();
+                        let run = (word >> start).trailing_ones();
+                        let first = word_index * 64 + start as usize;
+                        ranges.push(first..first + run as usize);
+                        word &= u64::MAX.checked_shl(start + run).unwrap_or(0);
+                    }
+                }
+            } else {
+                ranges.extend(
+                    listing
+                        .selected_indices()
+                        .filter_map(|index| entries.position(listing.entries[index].path()))
+                        .map(|index| index..index + 1),
+                );
+            }
+        }
+        ranges.extend(
+            self.loose
+                .iter()
+                .filter_map(|path| entries.position(path))
+                .map(|index| index..index + 1),
+        );
+        ranges
     }
 
     pub(crate) fn items(&self) -> impl Iterator<Item = SelectedItem<'_>> + '_ {

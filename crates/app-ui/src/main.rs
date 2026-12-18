@@ -53,6 +53,7 @@ mod icon_grid_layout;
 mod icon_grid_view;
 mod info_panel;
 mod input_blocking_space;
+mod list_cell_text;
 mod list_view;
 mod model;
 mod network_connections;
@@ -72,16 +73,16 @@ mod sidebar_devices;
 mod startup_probe_cache;
 mod startup_rendering;
 mod startup_trace;
+mod subscription;
 mod super_box;
 mod system_clipboard;
-mod subscription;
 mod tags;
 mod task;
-mod ui_request;
 mod terminal_detach;
 mod terminal_panel;
 mod tondo_main;
 mod tondo_windows;
+mod ui_request;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、
 // commands/preview.rs 的命令适配层经由本路径消费）。

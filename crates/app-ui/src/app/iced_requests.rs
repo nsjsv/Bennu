@@ -45,6 +45,16 @@ pub(crate) fn into_iced<T: Send + 'static>(request: UiRequest) -> iced::Task<T> 
                 iced::Task::none()
             })
         }
+        UiRequest::ReadTextFocus(reply) => {
+            let mut reply = Some(reply);
+            super::text_input_shortcuts::read_text_focus().then(move |focus| {
+                // 问的那件活已经被丢掉时没人收，不用管。
+                if let Some(reply) = reply.take() {
+                    let _ = reply.send(focus);
+                }
+                iced::Task::none()
+            })
+        }
     }
 }
 

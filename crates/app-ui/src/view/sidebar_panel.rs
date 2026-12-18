@@ -34,7 +34,7 @@ mod local_send;
 mod smart_folders;
 mod tags;
 
-fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
+pub(crate) fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
     match location.kind {
         SidebarLocationKind::Home => IconSymbol::House,
         SidebarLocationKind::Desktop => IconSymbol::Monitor,

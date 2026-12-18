@@ -30,6 +30,7 @@ use tondo_ui::Handle;
 use crate::model::Message;
 pub(crate) use app::SideWindow;
 use app::WindowsApp;
+pub(crate) use pictures::{parse_file_icon, parse_symbol};
 pub(crate) use settings::{SettingsWindow, SETTINGS_WINDOW_KEY};
 pub(crate) use snapshot::WindowsSnapshot;
 

@@ -46,6 +46,14 @@ impl ApplicationShutdownPhase {
 }
 
 impl FileBrowser {
+    /// 收尾做完了，该退出了。
+    pub(crate) fn exit_requested(&self) -> bool {
+        matches!(
+            self.application_shutdown_phase,
+            ApplicationShutdownPhase::ExitRequested
+        )
+    }
+
     pub(super) fn begin_application_shutdown(&mut self) -> Task<Message> {
         self.start_application_shutdown(ShutdownWindowFact::CloseRequired)
     }

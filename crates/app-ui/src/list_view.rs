@@ -1,4 +1,4 @@
-use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, SortDirection};
+use file_core::{DirectoryEntry, EntryMetadata, SortDirection};
 use iced::widget::{container, mouse_area, row, scrollable, Column, Space, Stack};
 use iced::{Alignment, Element, Length};
 
@@ -16,10 +16,11 @@ use crate::file_entry_view::{
     entry_text_input_style, entry_thumbnail_or_icon, FileEntryIconDensity, FileEntryIconTone,
     FileEntryVisualState,
 };
-use crate::formatting::{empty_location, format_system_time, EmptyLocation};
+use crate::formatting::{empty_location, EmptyLocation};
+use crate::list_cell_text::column_text;
 use crate::model::{
-    BrowserPaneId, DirectoryLoadingPlaceholderEntry, FilePropertiesPermissions, ListColumnConfig,
-    ListColumnKind, Message, ScrollbarRegion,
+    BrowserPaneId, DirectoryLoadingPlaceholderEntry, ListColumnConfig, ListColumnKind, Message,
+    ScrollbarRegion,
 };
 use crate::view::{pane_blank_area, pane_waiting, rename_field, rename_input_id};
 use bennu_preview::panel_text::readable_text;
@@ -669,20 +670,7 @@ fn list_entry_cell<'a>(
             list_name_cell(browser, pane, geometry, entry, transfer, depth, icon_tone)
         }
         ListColumnKind::Location => search_rows::location_cell(entry, &browser.home_dir, geometry),
-        ListColumnKind::Modified => text_cell(modified_text(metadata), geometry),
-        ListColumnKind::Size => {
-            text_cell(browser.list_directory_size_text(entry, metadata), geometry)
-        }
-        ListColumnKind::Kind => {
-            text_cell(bennu_preview::formatting::entry_kind_label(entry), geometry)
-        }
-        ListColumnKind::Owner => text_cell(owner_text(metadata), geometry),
-        ListColumnKind::Group => text_cell(group_text(metadata), geometry),
-        ListColumnKind::Permissions => text_cell(permissions_text(metadata), geometry),
-        ListColumnKind::Accessed => text_cell(accessed_text(metadata), geometry),
-        ListColumnKind::Created => text_cell(created_text(metadata), geometry),
-        ListColumnKind::Changed => text_cell(changed_text(metadata), geometry),
-        ListColumnKind::Tags => text_cell(tags_text(entry), geometry),
+        kind => text_cell(column_text(browser, entry, metadata, kind), geometry),
     }
 }
 
@@ -696,21 +684,11 @@ fn list_placeholder_entry_cell<'a>(
     match column.kind {
         ListColumnKind::Name => list_placeholder_name_cell(browser, geometry, entry, depth),
         ListColumnKind::Location => search_rows::location_cell(entry, &browser.home_dir, geometry),
-        ListColumnKind::Modified => text_cell(modified_text(&entry.metadata()), geometry),
-        ListColumnKind::Size => text_cell(
-            browser.list_directory_size_text(entry, &entry.metadata()),
+        ListColumnKind::Tags => text_cell(String::new(), geometry),
+        kind => text_cell(
+            column_text(browser, entry, &entry.metadata(), kind),
             geometry,
         ),
-        ListColumnKind::Kind => {
-            text_cell(bennu_preview::formatting::entry_kind_label(entry), geometry)
-        }
-        ListColumnKind::Owner => text_cell(owner_text(&entry.metadata()), geometry),
-        ListColumnKind::Group => text_cell(group_text(&entry.metadata()), geometry),
-        ListColumnKind::Permissions => text_cell(permissions_text(&entry.metadata()), geometry),
-        ListColumnKind::Accessed => text_cell(accessed_text(&entry.metadata()), geometry),
-        ListColumnKind::Created => text_cell(created_text(&entry.metadata()), geometry),
-        ListColumnKind::Changed => text_cell(changed_text(&entry.metadata()), geometry),
-        ListColumnKind::Tags => text_cell(String::new(), geometry),
     }
 }
 
@@ -846,90 +824,9 @@ fn list_directory_toggle<'a>(
     .interaction(iced::mouse::Interaction::Pointer)
     .into()
 }
-/// 还没读到时先空着，读到了就有。
-fn tags_text(entry: &DirectoryEntry) -> String {
-    entry
-        .tags()
-        .map_or_else(String::new, crate::tags::tag_names_text)
-}
-
 /// 一行字，放不下从末尾省略（开头的日期、数字留着），停一会儿看全文。
 fn text_cell(text: String, geometry: &ListGeometry) -> Element<'static, Message> {
     measured_end_ellipsized_text_with_hint(text.clone(), geometry.text_size, full_name_bubble(text))
-}
-
-fn modified_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.modified)
-}
-
-fn owner_text(metadata: &EntryMetadata) -> String {
-    if metadata.identity_names_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    metadata
-        .owner_name
-        .clone()
-        .unwrap_or_else(|| "-".to_owned())
-}
-
-fn group_text(metadata: &EntryMetadata) -> String {
-    if metadata.identity_names_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    metadata
-        .group_name
-        .clone()
-        .unwrap_or_else(|| "-".to_owned())
-}
-
-/// [`permissions_text`] 写出来最宽的样子，给权限列量下限。
-const WIDEST_PERMISSIONS: &str = "rwxrwxrwx (0000)";
-
-fn permissions_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    metadata
-        .permissions_mode
-        .map(FilePropertiesPermissions::from_mode)
-        .map(|permissions| {
-            format!(
-                "{} ({})",
-                permissions.symbolic_string(),
-                permissions.octal_string()
-            )
-        })
-        .unwrap_or_else(|| "-".to_owned())
-}
-
-fn accessed_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.accessed)
-}
-
-fn created_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.created)
-}
-
-fn changed_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.changed)
-}
-
-fn timestamp_text(value: Option<std::time::SystemTime>) -> String {
-    value
-        .map(format_system_time)
-        .unwrap_or_else(|| "-".to_owned())
 }
 
 #[cfg(test)]
@@ -941,7 +838,6 @@ mod tests {
     use super::*;
     use crate::config::{ICON_GRID_SIZE_STEP, MAX_ICON_GRID_SIZE, MIN_ICON_GRID_SIZE};
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-    use std::path::PathBuf;
 
     #[test]
     fn list_header_spacing_balances_vertical_whitespace() {
@@ -955,37 +851,6 @@ mod tests {
             }
         );
         assert_eq!(LIST_HEADER_PADDING[0], 4);
-    }
-
-    fn test_entry(metadata: EntryMetadata) -> DirectoryEntry {
-        DirectoryEntry::new(
-            PathBuf::from("/workspace/report.txt"),
-            FileKind::File,
-            metadata,
-            false,
-        )
-    }
-
-    #[test]
-    fn new_metadata_columns_render_placeholder_when_metadata_is_missing() {
-        let entry = test_entry(EntryMetadata::default());
-
-        assert_eq!(owner_text(&entry.metadata()), "-");
-        assert_eq!(group_text(&entry.metadata()), "-");
-        assert_eq!(permissions_text(&entry.metadata()), "-");
-        assert_eq!(accessed_text(&entry.metadata()), "-");
-        assert_eq!(created_text(&entry.metadata()), "-");
-        assert_eq!(changed_text(&entry.metadata()), "-");
-    }
-
-    #[test]
-    fn permissions_column_formats_symbolic_and_octal_mode() {
-        let entry = test_entry(EntryMetadata {
-            permissions_mode: Some(0o755),
-            ..EntryMetadata::default()
-        });
-
-        assert_eq!(permissions_text(&entry.metadata()), "rwxr-xr-x (0755)");
     }
 
     #[test]

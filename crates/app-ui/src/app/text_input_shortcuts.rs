@@ -1,6 +1,8 @@
+//! 文件区的键（删除、全选、撤销）先让给拿着焦点的文字控件：状态机问窗口谁拿着焦点（[`TextFocus`]），
+//! 照答复定这一下归谁。iced 外壳靠走一遍控件树回答（[`read_text_focus`]）。
+
 use std::any::Any;
 
-use crate::task::Task;
 use bennu_theme::controls::FocusedTextControl;
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Focusable, Operation, Outcome, TextInput};
@@ -8,12 +10,29 @@ use iced::Rectangle;
 
 use crate::model::Message;
 use crate::shortcuts::{FileContentKey, ShortcutAction};
+use crate::ui_request::TextFocus;
 use crate::view::rename_input_id;
 
-pub(super) fn route_ignored_file_content_key(content_key: FileContentKey) -> Task<Message> {
-    crate::task::Task::iced(advanced_widget::operate(
-        FocusedTextInputShortcutRoute::new(content_key),
-    ))
+/// 文件区的这个键交回什么：没有文字控件拿着焦点就归文件区；改名框里的撤销、重做是改名框自己的。
+pub(super) fn route_by_text_focus(
+    content_key: FileContentKey,
+    focus: TextFocus,
+) -> Option<Message> {
+    match (focus, &content_key) {
+        (TextFocus::NoText, _) => Some(Message::FileContentKeyRouted(content_key)),
+        (TextFocus::Rename, FileContentKey::Action(ShortcutAction::Undo)) => {
+            Some(Message::RenameInputUndoRequested)
+        }
+        (TextFocus::Rename, FileContentKey::Action(ShortcutAction::Redo)) => {
+            Some(Message::RenameInputRedoRequested)
+        }
+        (TextFocus::Rename | TextFocus::Text, _) => None,
+    }
+}
+
+/// iced 外壳：走一遍控件树看谁拿着焦点。
+pub(super) fn read_text_focus() -> iced::Task<TextFocus> {
+    advanced_widget::operate(TextFocusProbe::default())
 }
 
 struct FocusedWidget {
@@ -21,24 +40,15 @@ struct FocusedWidget {
     id: Option<advanced_widget::Id>,
 }
 
-struct FocusedTextInputShortcutRoute {
-    content_key: FileContentKey,
+#[derive(Default)]
+struct TextFocusProbe {
     focused_widgets: Vec<FocusedWidget>,
     text_input_state_addresses: Vec<usize>,
     /// 多行文字控件（`TextEditor`）不报告“是文字输入”，靠 `bennu_theme::controls` 补报的标记认。
     text_control_focused: bool,
 }
 
-impl FocusedTextInputShortcutRoute {
-    fn new(content_key: FileContentKey) -> Self {
-        Self {
-            content_key,
-            focused_widgets: Vec::new(),
-            text_input_state_addresses: Vec::new(),
-            text_control_focused: false,
-        }
-    }
-
+impl TextFocusProbe {
     fn focused_text_input(&self) -> Option<&FocusedWidget> {
         self.focused_widgets.iter().find(|focused_widget| {
             self.text_input_state_addresses
@@ -47,8 +57,8 @@ impl FocusedTextInputShortcutRoute {
     }
 }
 
-impl Operation<Message> for FocusedTextInputShortcutRoute {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Message>)) {
+impl Operation<TextFocus> for TextFocusProbe {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<TextFocus>)) {
         operate(self);
     }
 
@@ -85,29 +95,14 @@ impl Operation<Message> for FocusedTextInputShortcutRoute {
         self.text_control_focused |= state.is::<FocusedTextControl>();
     }
 
-    fn finish(&self) -> Outcome<Message> {
-        let Some(focused_text_input) = self.focused_text_input() else {
-            return if self.text_control_focused {
-                Outcome::None
-            } else {
-                Outcome::Some(Message::FileContentKeyRouted(self.content_key.clone()))
-            };
-        };
+    fn finish(&self) -> Outcome<TextFocus> {
         let rename_id: advanced_widget::Id = rename_input_id().into();
-
-        if focused_text_input.id.as_ref() == Some(&rename_id) {
-            return match self.content_key {
-                FileContentKey::Action(ShortcutAction::Undo) => {
-                    Outcome::Some(Message::RenameInputUndoRequested)
-                }
-                FileContentKey::Action(ShortcutAction::Redo) => {
-                    Outcome::Some(Message::RenameInputRedoRequested)
-                }
-                _ => Outcome::None,
-            };
-        }
-
-        Outcome::None
+        Outcome::Some(match self.focused_text_input() {
+            Some(focused) if focused.id.as_ref() == Some(&rename_id) => TextFocus::Rename,
+            Some(_) => TextFocus::Text,
+            None if self.text_control_focused => TextFocus::Text,
+            None => TextFocus::NoText,
+        })
     }
 }
 
@@ -157,72 +152,83 @@ mod tests {
 
     #[test]
     fn focused_text_input_consumes_file_shortcut_when_text_input_is_visited_first() {
-        let mut operation =
-            FocusedTextInputShortcutRoute::new(FileContentKey::Action(ShortcutAction::SelectAll));
+        let mut operation = TextFocusProbe::default();
         let input_id: advanced_widget::Id = iced::widget::Id::new("focused-input").into();
         let mut input_probe = TextInputFocusProbe { focused: true };
 
         operation.text_input(Some(&input_id), Rectangle::default(), &mut input_probe);
         operation.focusable(Some(&input_id), Rectangle::default(), &mut input_probe);
 
-        assert!(matches!(operation.finish(), Outcome::None));
+        assert!(matches!(operation.finish(), Outcome::Some(TextFocus::Text)));
     }
 
     #[test]
     fn focused_text_input_consumes_file_shortcut_when_focusable_is_visited_first() {
-        let mut operation =
-            FocusedTextInputShortcutRoute::new(FileContentKey::Action(ShortcutAction::SelectAll));
+        let mut operation = TextFocusProbe::default();
         let input_id: advanced_widget::Id = iced::widget::Id::new("focused-input").into();
         let mut input_probe = TextInputFocusProbe { focused: true };
 
         operation.focusable(Some(&input_id), Rectangle::default(), &mut input_probe);
         operation.text_input(Some(&input_id), Rectangle::default(), &mut input_probe);
 
-        assert!(matches!(operation.finish(), Outcome::None));
+        assert!(matches!(operation.finish(), Outcome::Some(TextFocus::Text)));
     }
 
     #[test]
     fn focused_text_input_without_id_still_consumes_file_shortcut() {
-        let mut operation =
-            FocusedTextInputShortcutRoute::new(FileContentKey::Action(ShortcutAction::Undo));
+        let mut operation = TextFocusProbe::default();
         let mut input_probe = TextInputFocusProbe { focused: true };
 
         operation.text_input(None, Rectangle::default(), &mut input_probe);
         operation.focusable(None, Rectangle::default(), &mut input_probe);
 
-        assert!(matches!(operation.finish(), Outcome::None));
+        assert!(matches!(operation.finish(), Outcome::Some(TextFocus::Text)));
     }
 
     #[test]
-    fn focused_rename_input_routes_undo_and_redo_to_text_history() {
+    fn a_focused_rename_field_is_told_apart_from_other_text() {
         let rename_id: advanced_widget::Id = rename_input_id().into();
         let mut input_probe = TextInputFocusProbe { focused: true };
-        let mut undo_operation =
-            FocusedTextInputShortcutRoute::new(FileContentKey::Action(ShortcutAction::Undo));
-        let mut redo_operation =
-            FocusedTextInputShortcutRoute::new(FileContentKey::Action(ShortcutAction::Redo));
+        let mut operation = TextFocusProbe::default();
 
-        undo_operation.text_input(Some(&rename_id), Rectangle::default(), &mut input_probe);
-        undo_operation.focusable(Some(&rename_id), Rectangle::default(), &mut input_probe);
-        redo_operation.text_input(Some(&rename_id), Rectangle::default(), &mut input_probe);
-        redo_operation.focusable(Some(&rename_id), Rectangle::default(), &mut input_probe);
+        operation.text_input(Some(&rename_id), Rectangle::default(), &mut input_probe);
+        operation.focusable(Some(&rename_id), Rectangle::default(), &mut input_probe);
 
         assert!(matches!(
-            undo_operation.finish(),
-            Outcome::Some(Message::RenameInputUndoRequested)
-        ));
-        assert!(matches!(
-            redo_operation.finish(),
-            Outcome::Some(Message::RenameInputRedoRequested)
+            operation.finish(),
+            Outcome::Some(TextFocus::Rename)
         ));
     }
 
-    /// 聚焦只读文字：真实控件被 `FocusedTextInputShortcutRoute` 走一遍，看它认不认。
+    /// 文件区的键：没有文字控件拿着焦点才归文件区；改名框只留下撤销、重做给自己。
+    #[test]
+    fn file_keys_go_to_the_files_only_when_no_text_has_focus() {
+        let undo = || FileContentKey::Action(ShortcutAction::Undo);
+        let select_all = || FileContentKey::Action(ShortcutAction::SelectAll);
+        assert!(matches!(
+            route_by_text_focus(undo(), TextFocus::NoText),
+            Some(Message::FileContentKeyRouted(FileContentKey::Action(
+                ShortcutAction::Undo
+            )))
+        ));
+        assert!(matches!(
+            route_by_text_focus(undo(), TextFocus::Rename),
+            Some(Message::RenameInputUndoRequested)
+        ));
+        assert!(matches!(
+            route_by_text_focus(
+                FileContentKey::Action(ShortcutAction::Redo),
+                TextFocus::Rename
+            ),
+            Some(Message::RenameInputRedoRequested)
+        ));
+        assert!(route_by_text_focus(select_all(), TextFocus::Rename).is_none());
+        assert!(route_by_text_focus(undo(), TextFocus::Text).is_none());
+    }
+
+    /// 聚焦只读文字：真实控件被 `TextFocusProbe` 走一遍，看它认不认。
     /// 空渲染器没有显卡也能量出控件，聚焦靠 operation 代替点击。
-    fn route_through_selectable_text(
-        focused: bool,
-        content_key: FileContentKey,
-    ) -> Outcome<Message> {
+    fn focus_with_selectable_text(focused: bool) -> Outcome<TextFocus> {
         use bennu_theme::controls::{selectable_text, SelectableTextContent};
         use iced::advanced::widget::operation::{black_box, Focusable};
         use iced::advanced::widget::Tree;
@@ -255,44 +261,32 @@ mod tests {
                 .as_widget_mut()
                 .operate(&mut tree, layout, &(), &mut FocusEverything);
         }
-        let mut operation = FocusedTextInputShortcutRoute::new(content_key);
+        let mut operation = TextFocusProbe::default();
         element.as_widget_mut().operate(
             &mut tree,
             layout,
             &(),
-            &mut black_box::<Message, ()>(&mut operation),
+            &mut black_box::<TextFocus, ()>(&mut operation),
         );
         operation.finish()
     }
 
     /// Ctrl+Z 这类编辑器不认、不会捕获的键：多行文字控件聚焦时也得留在文字里，不能落到文件撤销上。
     #[test]
-    fn focused_selectable_text_consumes_file_shortcut() {
-        for content_key in [
-            FileContentKey::Action(ShortcutAction::Undo),
-            FileContentKey::Action(ShortcutAction::SelectAll),
-        ] {
-            assert!(matches!(
-                route_through_selectable_text(true, content_key),
-                Outcome::None
-            ));
-        }
-    }
-
-    #[test]
-    fn unfocused_selectable_text_routes_original_file_shortcut() {
+    fn focused_selectable_text_counts_as_text_focus() {
         assert!(matches!(
-            route_through_selectable_text(false, FileContentKey::Action(ShortcutAction::Undo)),
-            Outcome::Some(Message::FileContentKeyRouted(FileContentKey::Action(
-                ShortcutAction::Undo
-            )))
+            focus_with_selectable_text(true),
+            Outcome::Some(TextFocus::Text)
+        ));
+        assert!(matches!(
+            focus_with_selectable_text(false),
+            Outcome::Some(TextFocus::NoText)
         ));
     }
 
     #[test]
-    fn missing_focused_text_input_routes_original_file_shortcut() {
-        let mut operation =
-            FocusedTextInputShortcutRoute::new(FileContentKey::Action(ShortcutAction::Undo));
+    fn an_unfocused_text_input_leaves_keys_to_the_files() {
+        let mut operation = TextFocusProbe::default();
         let input_id: advanced_widget::Id = iced::widget::Id::new("unfocused-input").into();
         let mut input_probe = TextInputFocusProbe::default();
 
@@ -301,9 +295,7 @@ mod tests {
 
         assert!(matches!(
             operation.finish(),
-            Outcome::Some(Message::FileContentKeyRouted(FileContentKey::Action(
-                ShortcutAction::Undo
-            )))
+            Outcome::Some(TextFocus::NoText)
         ));
     }
 }

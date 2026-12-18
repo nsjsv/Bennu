@@ -9,10 +9,11 @@ use bennu_theme::list_columns::{ColumnSizing, ListColumnSizing, ListColumns};
 use iced::widget::Space;
 use iced::{Element, Length};
 
-use super::{ListGeometry, LIST_COLUMN_GAP_WIDTH, LIST_HEADER_PADDING, WIDEST_PERMISSIONS};
+use super::{ListGeometry, LIST_COLUMN_GAP_WIDTH, LIST_HEADER_PADDING};
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
 use crate::formatting::item_count_label;
+use crate::list_cell_text::WIDEST_PERMISSIONS;
 use crate::model::{ListColumnConfig, ListColumnKind, Message};
 
 pub(crate) struct VisibleListColumns {

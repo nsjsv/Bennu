@@ -877,7 +877,7 @@ impl FileBrowser {
             .map(|(_, path)| path.to_path_buf())
     }
 
-    fn focus_path(&mut self, path: PathBuf) {
+    pub(super) fn focus_path(&mut self, path: PathBuf) {
         self.pending_keyboard_column_focus = None;
         self.update_rename_input(&path);
         self.tab_mut().selected = Some(path);

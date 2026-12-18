@@ -43,6 +43,7 @@ pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
 pub(crate) mod git_status;
 mod global_error;
+mod iced_requests;
 mod icon_grid_expansion;
 #[cfg(test)]
 mod icon_grid_file_operation_tests;
@@ -50,6 +51,7 @@ mod icon_grid_file_operation_tests;
 mod icon_grid_invariant_tests;
 pub(crate) mod info_panel;
 pub(crate) mod info_panel_rows;
+mod list_choices;
 mod list_directory_summaries;
 #[cfg(test)]
 mod list_row_cache_tests;
@@ -106,7 +108,6 @@ mod sidebar_bookmarks;
 mod sidebar_devices;
 mod sidebar_resize;
 mod slow_ui_trace;
-mod iced_requests;
 pub(crate) use iced_requests::into_iced as ui_request_into_iced;
 mod smart_extract;
 mod smart_folders;
@@ -163,6 +164,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::subscription::Subscription;
+use crate::task::Task;
 use desktop_linux::{
     DesktopActivationEvent, DesktopActivationRuntime, NetworkConnectionId, StorageDeviceId,
     TerminalChoice,
@@ -172,8 +175,6 @@ use iced::event;
 use iced::keyboard;
 use iced::window;
 use iced::{Element, Point, Theme};
-use crate::subscription::Subscription;
-use crate::task::Task;
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
@@ -1046,7 +1047,8 @@ impl FileBrowser {
                 // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
                 // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
                 // 激活订阅要留着：接收端只能取一次，扔了就再也收不到后台时的再次启动。
-                let mut subscriptions = vec![Subscription::iced(event::listen_with(global_event_message))];
+                let mut subscriptions =
+                    vec![Subscription::iced(event::listen_with(global_event_message))];
                 subscriptions.extend(self.desktop_activation_subscription());
                 return Subscription::batch(subscriptions);
             }
@@ -1208,7 +1210,9 @@ impl FileBrowser {
         }
 
         if self.preview_engine.audio_preview_is_active() {
-            subscriptions.push(Subscription::iced(audio_preview_tick_subscription().map(Message::Preview)));
+            subscriptions.push(Subscription::iced(
+                audio_preview_tick_subscription().map(Message::Preview),
+            ));
         }
 
         // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
@@ -1225,7 +1229,9 @@ impl FileBrowser {
         ));
 
         if self.preview_engine.video_preview_is_active() {
-            subscriptions.push(Subscription::iced(video_preview_tick_subscription().map(Message::Preview)));
+            subscriptions.push(Subscription::iced(
+                video_preview_tick_subscription().map(Message::Preview),
+            ));
         }
 
         if let Some((path, generation, position)) =

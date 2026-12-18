@@ -11,7 +11,7 @@ use futures::channel::oneshot;
 use futures::future::{self, FutureExt};
 use futures::stream::{self, BoxStream, Stream, StreamExt};
 
-use crate::ui_request::{ClipboardTarget, UiRequest};
+use crate::ui_request::{ClipboardTarget, TextFocus, UiRequest};
 
 /// 活里的一步：交回一条消息，或者要外壳做一件事。
 pub(crate) enum Action<T> {
@@ -91,6 +91,14 @@ impl<T: Send + 'static> Task<T> {
         let (reply, answer) = oneshot::channel();
         Self::ui(UiRequest::ReadClipboard { target, reply })
             .chain(Self::future(async move { f(answer.await.ok().flatten()) }))
+    }
+
+    /// 问窗口哪个文字控件拿着焦点，`f` 照它定交回什么（`None` 什么都不交）。窗口没答（外壳在退出）就
+    /// 什么都不交：那时按的键也没人要了。
+    pub(crate) fn read_text_focus(f: impl FnOnce(TextFocus) -> Option<T> + Send + 'static) -> Self {
+        let (reply, answer) = oneshot::channel();
+        Self::ui(UiRequest::ReadTextFocus(reply))
+            .chain(Task::future(async move { answer.await.ok().and_then(f) }).and_then(Task::done))
     }
 
     pub(crate) fn batch(tasks: impl IntoIterator<Item = Self>) -> Self {

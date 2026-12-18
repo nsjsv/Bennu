@@ -3,6 +3,11 @@
 //! （[`Subscription`]）每次处理完消息对一遍，同一条接着跑，没了的停掉、新的开起来。见
 //! `.trellis/tasks/12-17-tondo-main-window/design.md`。
 
+mod files;
+mod keys;
+mod pictures;
+mod sidebar;
+mod toolbar;
 mod view;
 
 use std::collections::HashMap;
@@ -10,14 +15,16 @@ use std::sync::Arc;
 
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use futures::StreamExt;
-use tondo_ui::{App, Element, Handle, Window, WindowId, MAIN_WINDOW};
+use tondo::KeyInput;
+use tondo_ui::{App, Element, Handle, Labels, Theme, Window, WindowId, WindowState, MAIN_WINDOW};
 
 use crate::app::FileBrowser;
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::Message;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::UiRequest;
+use crate::ui_request::{TextFocus, UiRequest};
+use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
 
@@ -44,6 +51,8 @@ pub(crate) fn run(
         handle: None,
         boot: Some(boot),
         listening: HashMap::new(),
+        pictures: Pictures::default(),
+        window_state: WindowState::default(),
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -56,6 +65,9 @@ pub(crate) struct MainShell {
     boot: Option<Task<Message>>,
     /// 正在听的：编号是 [`crate::subscription::Subscription`] 认的那个。
     listening: HashMap<u64, tokio::task::AbortHandle>,
+    pictures: Pictures,
+    /// 窗口管理器说的：最大化没有、能做什么（自己画的窗口按钮照它）。
+    window_state: WindowState,
 }
 
 impl MainShell {
@@ -113,6 +125,11 @@ impl MainShell {
     /// 要窗口做的事。搬到用到它的那一块（输入框、滚动区）时一个个接上。
     fn perform(&mut self, request: UiRequest) {
         match request {
+            // 交到状态机的键都是控件没用掉的（[`App::shortcut`]），拿着焦点的文字控件不要它。问的那件活
+            // 已经被丢掉时没人收，不用管。
+            UiRequest::ReadTextFocus(reply) => {
+                let _ = reply.send(TextFocus::NoText);
+            }
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }
@@ -124,12 +141,57 @@ impl MainShell {
 }
 
 impl App for MainShell {
+    /// 状态机收完尾（存好设置、会话）才不报窗口，程序随之退出。
     fn windows(&self) -> Vec<Window> {
-        vec![Window::new(MAIN_WINDOW, "Bennu")]
+        match self.browser.exit_requested() {
+            true => Vec::new(),
+            false => vec![Window::new(MAIN_WINDOW, "Bennu")],
+        }
     }
 
     fn view(&self, _window: WindowId) -> Element<Self> {
         view::main_window(self)
+    }
+
+    fn theme(&self) -> Theme {
+        match self.browser.is_dark() {
+            true => Theme::dark(),
+            false => Theme::light(),
+        }
+    }
+
+    fn zoom(&self) -> f32 {
+        self.browser.interface_scale()
+    }
+
+    fn labels(&self) -> Labels {
+        Labels {
+            cut: tr!("Cut"),
+            copy: tr!("Copy"),
+            paste: tr!("Paste"),
+            select_all: tr!("Select All"),
+            remove: tr!("Remove"),
+        }
+    }
+
+    fn window_state(&mut self, _window: WindowId, state: WindowState) {
+        self.window_state = state;
+    }
+
+    /// 关窗口就是退出：窗口已经关了，状态机照「主窗口没了」收尾，收完 [`App::windows`] 不再报它。
+    fn close(&mut self, _window: WindowId) -> bool {
+        let main_window = self.browser.main_window_id();
+        self.dispatch(Message::ApplicationWindowClosed(main_window));
+        true
+    }
+
+    /// 控件没用掉的键按快捷键表办。Tab 不算用掉：框架拿它换焦点。
+    fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
+        let Some(pressed) = keys::key_pressed(key) else {
+            return false;
+        };
+        self.dispatch(pressed);
+        key.key != tondo::Key::Tab
     }
 
     fn started(&mut self, handle: Handle<Self>) {

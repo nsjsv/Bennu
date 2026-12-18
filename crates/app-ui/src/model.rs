@@ -77,8 +77,8 @@ mod trash;
 pub(crate) use trash::{TrashRefreshCompletionDecision, TrashRefreshRequest, TrashRefreshState};
 mod selection;
 pub(crate) use selection::{
-    ColumnEntryBounds, SelectionMarquee, SelectionMarqueePhase, SelectionMarqueeScrollAnchor,
-    SelectionMarqueeSource,
+    ColumnEntryBounds, ListSelection, SelectionMarquee, SelectionMarqueePhase,
+    SelectionMarqueeScrollAnchor, SelectionMarqueeSource,
 };
 mod icon_grid_expansion;
 #[cfg(test)]
@@ -411,6 +411,10 @@ pub(crate) enum Message {
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
     ListDirectoryToggled(BrowserPaneId, PathBuf),
     FlatEntryClicked(BrowserPaneId, PathBuf),
+    /// 列表自己认完点、Ctrl 点、Shift 点、框选、方向键以后选中的那些（Tondo 画的列表）。
+    ListSelectionChosen(BrowserPaneId, ListSelection),
+    /// 点了列头（Tondo 画的列表）：按这一列排，已经按它排着就换方向。
+    ListSortColumnChosen(BrowserPaneId, ListColumnKind),
     ListHeaderRightClicked(BrowserPaneId),
     ListColumnVisibilityToggled(ListColumnKind),
     FileGroupingModeSelected(FileGroupingMode),

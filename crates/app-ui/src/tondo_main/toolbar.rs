@@ -1,0 +1,196 @@
+//! 内容区顶上的工具栏：用户排的那几项（按钮、地址栏、搜索框……），右边窗口按钮；拖空白处挪窗口。
+
+use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegmentKind};
+use bennu_theme::icons::IconSymbol;
+use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
+use tondo_ui::{
+    button, drag_window, fill, icon, icon_button, row, space, text, text_input, tooltip,
+    window_button, Align, Edges, Element, Tone, WindowButton,
+};
+
+use super::MainShell;
+use crate::app::toolbar::{ToolbarButtonState, ToolbarPress, ACTION_ICON};
+use crate::app::toolbar_icons::ToolbarGlyph;
+use crate::model::{BrowserLocation, Message};
+use crate::toolbar::ToolbarItem;
+
+pub(super) const HEADER_HEIGHT: f32 = 52.0;
+const SECOND_ROW_HEIGHT: f32 = 40.0;
+const SEARCH_WIDTH: f32 = 220.0;
+const INSET: f32 = 12.0;
+
+/// `start`、`end` 是排在用户那几项前后的（窗口按钮、设置），侧栏藏起来时它们挪到这里。
+pub(super) fn toolbar(
+    shell: &MainShell,
+    start: Vec<Element<MainShell>>,
+    end: Vec<Element<MainShell>>,
+) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let top = browser.top_toolbar();
+    let mut rows = top.rows.iter().map(|row_items| {
+        let items: Vec<Element<MainShell>> = top
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(position, (_, item))| {
+                row_items.holds(*position) && browser.toolbar_item_present(item)
+            })
+            .map(|(_, (_, item))| item_element(shell, item))
+            .collect();
+        row(items).gap(4.0).align(Align::Center).width(fill())
+    });
+    let mut first = start;
+    first.push(
+        rows.next()
+            .map_or_else(|| space(fill(), 0).into(), Element::from),
+    );
+    first.extend(end);
+    let mut bars = vec![Element::from(
+        row(first)
+            .gap(8.0)
+            .align(Align::Center)
+            .height(HEADER_HEIGHT),
+    )];
+    bars.extend(rows.map(|each| Element::from(each.height(SECOND_ROW_HEIGHT))));
+    drag_window(tondo_ui::column(bars).padding(Edges {
+        left: INSET,
+        right: INSET,
+        ..Edges::ZERO
+    }))
+    .into()
+}
+
+fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
+    let browser = &shell.browser;
+    if let Some(press) = browser.toolbar_press(item) {
+        return pressable(shell, press);
+    }
+    match item {
+        ToolbarItem::AddressBar => address(shell),
+        ToolbarItem::SearchBox => {
+            let value = browser
+                .active_search()
+                .map(|search| search.input.as_str())
+                .unwrap_or_default();
+            text_input(value)
+                .icon(shell.pictures.symbol(IconSymbol::Search))
+                .placeholder(tr!("Search"))
+                .on_change(|shell: &mut MainShell, value| {
+                    shell.dispatch(Message::SearchInputChanged(value));
+                })
+                .on_submit(|shell: &mut MainShell| shell.dispatch(Message::SearchSubmitted))
+                .width(SEARCH_WIDTH)
+                .into()
+        }
+        ToolbarItem::Separator => space(8, 0).into(),
+        ToolbarItem::FlexibleSpace => space(fill(), 0).into(),
+        // 选中统计在底下状态栏；键盘状态等这一块搬过来再接。
+        ToolbarItem::SelectionSummary
+        | ToolbarItem::KeyboardStatus
+        | ToolbarItem::Button(_)
+        | ToolbarItem::TerminalDrawer
+        | ToolbarItem::LocalSend
+        | ToolbarItem::LocalSendDevice(_) => space(0, 0).into(),
+    }
+}
+
+/// 能按的一项：开着的画成按下去的样子，这一刻做不了的不接按。
+fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
+    let symbol = match press.icon {
+        ToolbarGlyph::Symbol(symbol) => symbol,
+        // 用户换上的图片等 Tondo 画图片的那一块接上；先用动作的图标。
+        ToolbarGlyph::Picture(_) => ACTION_ICON,
+    };
+    let mut pressed = icon_button(shell.pictures.symbol(symbol));
+    match press.state {
+        ToolbarButtonState::Ready => {}
+        ToolbarButtonState::Lit => pressed = pressed.toggled(true),
+        ToolbarButtonState::Unavailable => return tooltip(pressed, press.name).into(),
+    }
+    let message = press.message;
+    tooltip(
+        pressed.on_press(move |shell: &mut MainShell| shell.dispatch(message.clone())),
+        press.name,
+    )
+    .into()
+}
+
+/// 地址栏：一段段的路径，点哪段去哪。
+fn address(shell: &MainShell) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let pane = browser.active_pane_id();
+    let directory = match &browser.tab().location {
+        BrowserLocation::Directory(directory) => directory,
+        BrowserLocation::Trash => return text(tr!("Trash")).into(),
+        BrowserLocation::Search(_)
+        | BrowserLocation::Network(_)
+        | BrowserLocation::Administrator(_) => return space(fill(), 0).into(),
+    };
+    let chevron = || {
+        icon(shell.pictures.symbol(IconSymbol::ChevronRight))
+            .size(14.0)
+            .tone(Tone::Faint)
+    };
+    let mut segments: Vec<Element<MainShell>> = Vec::new();
+    for segment in breadcrumb_segments(directory, &browser.home_dir) {
+        if !segments.is_empty() {
+            segments.push(chevron().into());
+        }
+        let label = match &segment.kind {
+            BreadcrumbSegmentKind::Home => tr!("Home"),
+            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => segment.display_text(),
+        };
+        let target = segment.target.clone();
+        segments.push(
+            button(label)
+                .plain()
+                .on_press(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::BreadcrumbSegmentPressed(pane, target.clone()));
+                })
+                .into(),
+        );
+    }
+    row(segments)
+        .gap(2.0)
+        .align(Align::Center)
+        .width(fill())
+        .into()
+}
+
+/// 用户放在 `side` 这边的窗口按钮（设置里能挪、能藏），窗口管理器做不了的不放。
+pub(super) fn window_controls(
+    shell: &MainShell,
+    side: WindowControlSide,
+) -> Vec<Element<MainShell>> {
+    let state = shell.window_state;
+    shell
+        .browser
+        .user_config()
+        .window_controls
+        .placements_on(side)
+        .filter(|placement| placement.visibility().is_visible())
+        .filter_map(|placement| {
+            let kind = placement.kind();
+            let button = match kind {
+                WindowControlKind::Minimize if state.can_minimize => WindowButton::Minimize,
+                WindowControlKind::MaximizeRestore if state.can_maximize && state.maximized => {
+                    WindowButton::Restore
+                }
+                WindowControlKind::MaximizeRestore if state.can_maximize => WindowButton::Maximize,
+                WindowControlKind::Close => WindowButton::Close,
+                WindowControlKind::Minimize | WindowControlKind::MaximizeRestore => return None,
+            };
+            Some(tooltip(window_button(button), kind.label()).into())
+        })
+        .collect()
+}
+
+/// 打开设置窗口。
+pub(super) fn settings_button(shell: &MainShell) -> Element<MainShell> {
+    tooltip(
+        icon_button(shell.pictures.symbol(IconSymbol::Settings))
+            .on_press(|shell: &mut MainShell| shell.dispatch(Message::SettingsOpened)),
+        tr!("Settings"),
+    )
+    .into()
+}

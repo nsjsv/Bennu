@@ -75,13 +75,12 @@ impl Pictures {
         }
     }
 
-    #[allow(clippy::disallowed_methods, reason = "程序自带的文件图标 SVG")]
     fn learn_file_icons(&mut self, wanted: impl IntoIterator<Item = FileIcon>) {
         for each in wanted {
             if self.file_icons.iter().any(|(icon, _)| *icon == each) {
                 continue;
             }
-            if let Ok(svg) = tondo::Svg::parse(each.svg_bytes()) {
+            if let Some(svg) = parse_file_icon(each) {
                 self.file_icons.push((each, svg));
             }
         }
@@ -170,6 +169,12 @@ impl WindowsApp {
 
 /// 程序自带的线条图标。
 #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-fn parse_symbol(symbol: IconSymbol) -> Icon {
+pub(crate) fn parse_symbol(symbol: IconSymbol) -> Icon {
     tondo::Svg::parse(symbol.bytes()).map_or(Icon::Settings, Icon::Svg)
+}
+
+/// 程序自带的彩色文件图标；解析不了（不该有）的那个空着不画，不拦着别的。
+#[allow(clippy::disallowed_methods, reason = "程序自带的文件图标 SVG")]
+pub(crate) fn parse_file_icon(icon: FileIcon) -> Option<tondo::Svg> {
+    tondo::Svg::parse(icon.svg_bytes()).ok()
 }

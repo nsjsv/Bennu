@@ -1,14 +1,15 @@
-//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去。
+//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去。文件拖到标签上放进
+//! 它看着的文件夹（回收站标签是扔掉）。
 
 use tondo_ui::{
-    container, fill, icon, icon_button, item, row, text, tooltip, Align, Corner, Edges, Element,
-    Tone,
+    container, drop_area, fill, icon, icon_button, item, row, text, tooltip, Align, Corner, Edges,
+    Element, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
 
 use super::MainShell;
-use crate::model::{BrowserPaneId, Message};
+use crate::model::{BrowserPaneId, FileDropTarget, Message, TabFileDropTarget};
 use crate::view::tab_title;
 
 const TAB_HEIGHT: f32 = 34.0;
@@ -21,9 +22,9 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         return None;
     }
     let pane_id = pane.id;
-    let tabs = pane.tabs.iter().map(|tab| {
-        let (symbol, title) = tab_title(&tab.location);
-        let tab_id = tab.id;
+    let tabs = pane.tabs.iter().map(|tab_state| {
+        let (symbol, title) = tab_title(&tab_state.location);
+        let tab_id = tab_state.id;
         let active = tab_id == pane.active_tab_id;
         let tone = match active {
             true => Tone::Text,
@@ -65,9 +66,24 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
             shell.dispatch(Message::TabChosen(pane_id, tab_id));
         });
         let tab = container(tab).corner(Corner::Control);
-        match active {
+        let tab: Element<MainShell> = match active {
             true => tab.background(Tone::Raised).into(),
             false => tab.into(),
+        };
+        match tab_state.file_drop_destination() {
+            Some(destination) => {
+                let target = FileDropTarget::Tab(TabFileDropTarget {
+                    pane_id,
+                    tab_id,
+                    destination,
+                });
+                drop_area(tab, move |shell: &mut MainShell, uris, origin| {
+                    shell.dispatch(Message::FilesDropped(target.clone(), uris, origin));
+                })
+                .lit(Corner::Control)
+                .into()
+            }
+            None => tab,
         }
     });
     Some(

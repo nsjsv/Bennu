@@ -408,14 +408,15 @@ impl FileBrowser {
         let inside = directory
             .ancestors()
             .any(|ancestor| selected.contains(ancestor));
-        let holds_children = selected.listing_indices().any(|(entries, mut indices)| {
-            match entries.directory() {
+        let holds_children = selected
+            .listing_indices()
+            .any(|(entries, mut indices)| match entries.directory() {
                 Some(listed) => listed == directory && indices.next().is_some(),
                 None => indices.any(|index| entries[index].path().parent() == Some(directory)),
-            }
-        }) || selected
-            .loose_paths()
-            .any(|path| path.parent() == Some(directory));
+            })
+            || selected
+                .loose_paths()
+                .any(|path| path.parent() == Some(directory));
         !inside && !holds_children
     }
 

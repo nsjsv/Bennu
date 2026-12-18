@@ -14,7 +14,7 @@ use tondo_ui::{
 };
 
 use super::files::{
-    chosen, dragged, drops_into_folders, dropped_into, entry_icon, files_take_keys, folder, name,
+    chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder, name,
     pane_focused,
 };
 use super::{menu, MainShell};

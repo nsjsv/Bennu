@@ -189,10 +189,7 @@ pub(super) fn drops_into_folders(
     let dropped_into = Rc::clone(&folder_of);
     list.drop_into(
         move |shell: &MainShell, item, origin| {
-            folder_of(shell, item).is_some_and(|folder| match origin {
-                DragOrigin::ThisApp => shell.browser.own_drag_fits_into(&folder),
-                DragOrigin::OtherApp => true,
-            })
+            folder_of(shell, item).is_some_and(|folder| folder_takes(shell, &folder, origin))
         },
         move |shell: &mut MainShell, item, uris, origin| {
             let folder = dropped_into(shell, item).expect("放下的是接了的那一项");
@@ -200,6 +197,15 @@ pub(super) fn drops_into_folders(
             shell.dispatch(Message::FilesDropped(target, uris, origin));
         },
     )
+}
+
+/// 拖着的文件放不放得进 `folder`：别的程序拖来的都放得进；自己拖着的放不进它们自己、它们里面、它们原来就在的
+/// 那个文件夹。
+pub(super) fn folder_takes(shell: &MainShell, folder: &Path, origin: DragOrigin) -> bool {
+    match origin {
+        DragOrigin::ThisApp => shell.browser.own_drag_fits_into(folder),
+        DragOrigin::OtherApp => true,
+    }
 }
 
 /// 条目是文件夹（链到文件夹的也算）时是它的路径。
@@ -212,9 +218,9 @@ pub(super) fn folder(entry: &DirectoryEntry) -> Option<PathBuf> {
 fn rows_take_files(location: &BrowserLocation) -> bool {
     match location {
         BrowserLocation::Directory(_) | BrowserLocation::Search(_) => true,
-        BrowserLocation::Trash | BrowserLocation::Network(_) | BrowserLocation::Administrator(_) => {
-            false
-        }
+        BrowserLocation::Trash
+        | BrowserLocation::Network(_)
+        | BrowserLocation::Administrator(_) => false,
     }
 }
 

@@ -7,9 +7,10 @@ use bennu_theme::icons::IconSymbol;
 use desktop_linux::StorageDeviceId;
 use tondo_ui::{fill, menu_item, nav, Element, MenuItem};
 
+use super::files::folder_takes;
 use super::MainShell;
 use crate::app::FileBrowser;
-use crate::model::{BrowserLocation, Message};
+use crate::model::{BrowserLocation, FileDropTarget, Message};
 use crate::view::location_icon_symbol;
 
 #[derive(Clone, PartialEq)]
@@ -17,6 +18,27 @@ enum Place {
     Folder(PathBuf),
     Trash,
     Device(StorageDeviceId),
+}
+
+/// 文件放到侧栏的一项上落在哪。
+enum Landing {
+    Folder(PathBuf),
+    Trash,
+}
+
+/// 放到 `place` 上的文件落在哪：文件夹、回收站；挂着的设备是它挂在的地方，没挂上的放不进。
+fn landing(browser: &FileBrowser, place: &Place) -> Option<Landing> {
+    match place {
+        Place::Folder(path) => Some(Landing::Folder(path.clone())),
+        Place::Trash => Some(Landing::Trash),
+        Place::Device(id) => browser
+            .sidebar_devices
+            .devices
+            .iter()
+            .find(|device| device.id == *id)
+            .and_then(|device| device.mount_points.first())
+            .map(|mount| Landing::Folder(mount.clone())),
+    }
 }
 
 pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
@@ -71,6 +93,23 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
             shell.dispatch(message);
         })
         .menu(|shell: &MainShell, place| menu(shell, place))
+        .drop_into(
+            |shell: &MainShell, place, origin| {
+                let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
+                landing(&shell.browser, place).is_some_and(|landing| match landing {
+                    Landing::Folder(folder) => folder_takes(shell, &folder, origin),
+                    Landing::Trash => true,
+                })
+            },
+            |shell: &mut MainShell, place, uris, origin| {
+                let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
+                let target = match landing(&shell.browser, place).expect("放得进才接") {
+                    Landing::Folder(folder) => FileDropTarget::Directory(folder),
+                    Landing::Trash => FileDropTarget::Trash,
+                };
+                shell.dispatch(Message::FilesDropped(target, uris, origin));
+            },
+        )
         .width(fill())
         .into()
 }

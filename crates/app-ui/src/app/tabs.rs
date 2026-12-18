@@ -673,6 +673,20 @@ mod drag_session_save_tests {
         browser
     }
 
+    /// 换标签（点 Tondo 标签条上的一个）只是换过去，不开始拖：没有松开指针的消息来收尾。
+    #[test]
+    fn choosing_a_tab_switches_to_it_without_starting_a_drag() {
+        let mut browser = save_enabled_browser(vec![
+            BrowserTab::directory(0, PathBuf::from("/workspace/left")),
+            BrowserTab::directory(1, PathBuf::from("/workspace/right")),
+        ]);
+
+        drop(browser.update(Message::TabChosen(BrowserPaneId::PRIMARY, 1)));
+
+        assert_eq!(browser.pane().active_tab_id, 1);
+        assert!(browser.tab_drag.is_none());
+    }
+
     #[test]
     fn finishing_split_tab_drag_requests_session_save() {
         let mut browser = save_enabled_browser(vec![BrowserTab::directory(

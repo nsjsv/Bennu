@@ -1,0 +1,87 @@
+//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去。
+
+use tondo_ui::{
+    container, fill, icon, icon_button, item, row, text, tooltip, Align, Corner, Edges, Element,
+    Tone,
+};
+
+use bennu_theme::icons::IconSymbol;
+
+use super::MainShell;
+use crate::model::Message;
+use crate::view::tab_title;
+
+const TAB_HEIGHT: f32 = 34.0;
+const TAB_ICON: f32 = 16.0;
+
+pub(super) fn tab_strip(shell: &MainShell) -> Option<Element<MainShell>> {
+    let browser = &shell.browser;
+    let pane = browser
+        .pane_view(browser.active_pane_id())
+        .expect("活动窗格一直在");
+    if pane.tabs.len() <= 1 {
+        return None;
+    }
+    let pane_id = pane.id;
+    let tabs = pane.tabs.iter().map(|tab| {
+        let (symbol, title) = tab_title(&tab.location);
+        let tab_id = tab.id;
+        let active = tab_id == pane.active_tab_id;
+        let tone = match active {
+            true => Tone::Text,
+            false => Tone::Muted,
+        };
+        let mut label = vec![
+            Element::from(
+                icon(shell.pictures.symbol(symbol))
+                    .size(TAB_ICON)
+                    .tone(tone),
+            ),
+            text(title).tone(tone).into(),
+        ];
+        if active {
+            label.push(
+                tooltip(
+                    icon_button(shell.pictures.symbol(IconSymbol::Close)).on_press(
+                        move |shell: &mut MainShell| {
+                            shell.dispatch(Message::TabCloseRequested(pane_id, tab_id));
+                        },
+                    ),
+                    tr!("Close Tab"),
+                )
+                .into(),
+            );
+        }
+        let tab = item(
+            row(label)
+                .gap(8.0)
+                .align(Align::Center)
+                .padding(Edges {
+                    left: 10.0,
+                    right: 4.0,
+                    ..Edges::ZERO
+                })
+                .height(TAB_HEIGHT),
+        )
+        .on_press(move |shell: &mut MainShell| {
+            shell.dispatch(Message::TabChosen(pane_id, tab_id));
+        });
+        let tab = container(tab).corner(Corner::Control);
+        match active {
+            true => tab.background(Tone::Raised).into(),
+            false => tab.into(),
+        }
+    });
+    Some(
+        row(tabs.collect())
+            .gap(4.0)
+            .align(Align::Center)
+            .padding(Edges {
+                left: 12.0,
+                right: 12.0,
+                ..Edges::ZERO
+            })
+            .width(fill())
+            .into(),
+    )
+}

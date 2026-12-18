@@ -794,6 +794,8 @@ pub(crate) enum Message {
     OpenTrashInNewTab(BrowserPaneId),
     TabPressed(BrowserPaneId, usize),
     TabCloseRequested(BrowserPaneId, usize),
+    /// 点了一个标签（Tondo 的标签条：拖着排序由它自己认，这里只是换到它）。
+    TabChosen(BrowserPaneId, usize),
     /// 指针进了标签：拖着标签时换位置，平时记下悬停（没选中的标签悬停才出 ×）。
     TabPointerEntered(BrowserPaneId, usize),
     TabPointerLeft(BrowserPaneId, usize),

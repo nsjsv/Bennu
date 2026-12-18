@@ -1066,6 +1066,10 @@ impl FileBrowser {
                 self.start_tab_drag(pane_id, tab_id);
                 Task::batch([rename_command, self.select_tab(tab_id)])
             }
+            Message::TabChosen(pane_id, tab_id) => {
+                self.activate_pane(pane_id);
+                Task::batch([self.commit_rename_if_active(), self.select_tab(tab_id)])
+            }
             Message::TabCloseRequested(pane_id, tab_id) => {
                 self.activate_pane(pane_id);
                 self.close_tab(tab_id)

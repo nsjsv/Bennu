@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
-use super::{files, sidebar, MainShell};
+use super::{files, sidebar, tabs, MainShell};
 use crate::formatting::item_count_label;
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
@@ -110,8 +110,9 @@ fn sheet(
     start: Vec<Element<MainShell>>,
     end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
-    column![
-        toolbar::toolbar(shell, start, end),
+    let mut parts = vec![toolbar::toolbar(shell, start, end)];
+    parts.extend(tabs::tab_strip(shell));
+    parts.push(
         container(files::files(shell))
             .padding(Edges {
                 left: CONTENT_INSET,
@@ -119,12 +120,11 @@ fn sheet(
                 ..Edges::ZERO
             })
             .width(fill())
-            .height(fill()),
-        status(shell),
-    ]
-    .width(fill())
-    .height(fill())
-    .into()
+            .height(fill())
+            .into(),
+    );
+    parts.push(status(shell));
+    tondo_ui::column(parts).width(fill()).height(fill()).into()
 }
 
 /// 底下一行小字：有几项，选中了几个。

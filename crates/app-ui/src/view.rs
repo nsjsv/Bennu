@@ -537,7 +537,7 @@ pub(crate) fn view_browser(browser: &FileBrowser) -> Element<'_, Message> {
 
     if let Some(directory) = browser.terminal_tab_drag_preview() {
         floating.push(FloatingContent {
-            element: container(directory_title_content(directory))
+            element: container(title_row(IconSymbol::Folder, tab_title_text(directory)))
                 .padding([7, 10])
                 .width(Length::Fixed(TAB_DRAG_PREVIEW_WIDTH))
                 .style(context_menu_style)
@@ -1080,17 +1080,21 @@ fn pane_drag_preview_panel(browser: &FileBrowser) -> Option<Element<'_, Message>
 
 /// 标签标题。图标一律用正文色：标签条和拖动中的标签都不再垫强调色底。
 fn tab_title_content<'a>(location: &BrowserLocation) -> Row<'a, Message> {
+    let (symbol, title) = tab_title(location);
+    title_row(symbol, title)
+}
+
+/// 标签上的图标和名字：两个外壳的标签条、拖着的标签都用它。
+pub(crate) fn tab_title(location: &BrowserLocation) -> (IconSymbol, String) {
     match location {
-        BrowserLocation::Directory(directory) => directory_title_content(directory),
-        BrowserLocation::Trash => title_row(IconSymbol::Trash, tr!("Trash")),
-        BrowserLocation::Search(search) => title_row(IconSymbol::Search, search_tab_title(search)),
-        BrowserLocation::Network(place) => title_row(
+        BrowserLocation::Directory(directory) => (IconSymbol::Folder, tab_title_text(directory)),
+        BrowserLocation::Trash => (IconSymbol::Trash, tr!("Trash")),
+        BrowserLocation::Search(search) => (IconSymbol::Search, search_tab_title(search)),
+        BrowserLocation::Network(place) => (
             IconSymbol::Network,
             crate::app::network_neighborhood::neighborhood_label(place),
         ),
-        BrowserLocation::Administrator(directory) => {
-            title_row(IconSymbol::Lock, tab_title_text(directory))
-        }
+        BrowserLocation::Administrator(directory) => (IconSymbol::Lock, tab_title_text(directory)),
     }
 }
 
@@ -1101,10 +1105,6 @@ fn search_tab_title(search: &crate::model::SearchWorkspaceState) -> String {
     } else {
         tr!("Search “%1”", terms)
     }
-}
-
-fn directory_title_content<'a>(directory: &Path) -> Row<'a, Message> {
-    title_row(IconSymbol::Folder, tab_title_text(directory))
 }
 
 /// 标题一行，按标签实际的宽度从中间省略，被省略时鼠标停一会儿显示全文。

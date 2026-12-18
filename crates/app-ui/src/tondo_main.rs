@@ -8,6 +8,7 @@ mod keys;
 mod menu;
 mod pictures;
 mod sidebar;
+mod tabs;
 mod thumbnails;
 mod toolbar;
 mod view;

@@ -529,7 +529,7 @@ impl FileBrowser {
         }
     }
 
-    fn update_open_column_directory_for_entry(&mut self, path: &Path) {
+    pub(super) fn update_open_column_directory_for_entry(&mut self, path: &Path) {
         let next_directory = match self.followed_entry_kind(path) {
             Some(FileKind::Directory) => Some(path.to_path_buf()),
             _ => path.parent().map(Path::to_path_buf),

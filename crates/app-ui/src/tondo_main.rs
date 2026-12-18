@@ -4,6 +4,7 @@
 //! `.trellis/tasks/12-17-tondo-main-window/design.md`。
 
 mod bottom_bar;
+mod columns;
 mod dialogs;
 mod files;
 mod keys;

@@ -1,0 +1,211 @@
+//! 分栏视图：左边是现在这个文件夹，每点开一个文件夹右边多一栏。放得下几栏照设置里「显示几栏」，再多时
+//! 只看最右边那几栏（路径在地址栏里）。每栏是一个列表：点、Ctrl 点、Shift 点、框选、上下键由它认，认完交给
+//! 状态机；左右键、回车照快捷键表。
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use bennu_theme::icons::IconSymbol;
+use bennu_theme::scroll_report::ScrollMotion;
+use file_core::FileKind;
+use tondo_ui::{
+    container, context_menu, fill, icon, list, row, space, text, Align, Element, Selection, Tone,
+};
+
+use super::files::{entry_icon, files_take_keys, name};
+use super::{menu, MainShell};
+use crate::app::FileBrowser;
+use crate::formatting::empty_location;
+use crate::model::{
+    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, ListSelection, Message,
+};
+use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
+use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
+
+const ICON: f32 = 20.0;
+const NAME_GAP: f32 = 8.0;
+const CHEVRON: f32 = 14.0;
+const INSET: f32 = 6.0;
+
+pub(super) fn columns(shell: &MainShell) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let pane = browser
+        .pane_view(browser.active_pane_id())
+        .expect("活动窗格一直在");
+    let directories = column_directories_for_pane(pane);
+    let shown = browser.user_config().visible_column_count.max(1);
+    let first = directories.len().saturating_sub(shown);
+    // 键盘归选中的那一项所在的栏；什么都没选时归第一栏。
+    let focused = browser
+        .tab()
+        .selected
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or(&directories[0]);
+    let mut parts: Vec<Element<MainShell>> = Vec::new();
+    for (index, directory) in directories.iter().enumerate().skip(first) {
+        if !parts.is_empty() {
+            parts.push(divider());
+        }
+        let opened = directories.get(index + 1).map(PathBuf::as_path);
+        parts.push(column(
+            shell,
+            pane.id,
+            directory,
+            opened,
+            focused == directory,
+        ));
+    }
+    // 栏还没开满时右边空着，每栏照样宽。
+    for _ in directories.len() - first..shown {
+        parts.push(divider());
+        parts.push(space(fill(), fill()).into());
+    }
+    row(parts).width(fill()).height(fill()).into()
+}
+
+fn divider() -> Element<MainShell> {
+    container(space(1, fill())).background(Tone::Outline).into()
+}
+
+/// `directory` 那一栏；`opened` 是它右边那一栏开着的文件夹（在这一栏里亮着）。
+fn column(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    directory: &Path,
+    opened: Option<&Path>,
+    focused: bool,
+) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let Some(entries) = browser
+        .column_listing(directory)
+        .filter(|entries| !entries.is_empty())
+    else {
+        return column_message(browser, directory);
+    };
+    let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
+    let row_height = geometry.entry_scroll_height;
+    let selection = column_selection(browser, entries, opened);
+    let (rows, keys, positions) = (entries.clone(), entries.clone(), entries.clone());
+    let at = directory.to_path_buf();
+    let shown_at = directory.to_path_buf();
+    let list = list(
+        entries.len(),
+        row_height,
+        move |shell: &MainShell, index| column_row(shell, &rows, index),
+    )
+    .order(
+        move |index| keys[index].path().to_path_buf(),
+        move |path: &PathBuf| positions.position(path),
+    )
+    .selection(selection)
+    .on_select(move |shell: &mut MainShell, selection: Selection| {
+        let chosen = ListSelection {
+            ranges: selection.ranges().to_vec(),
+            anchor: selection.anchor(),
+            cursor: selection.cursor(),
+        };
+        shell.dispatch(Message::ColumnSelectionChosen(pane, at.clone(), chosen));
+    })
+    .on_activate({
+        let entries = entries.clone();
+        move |shell: &mut MainShell, index| {
+            shell.dispatch(Message::OpenPath(entries[index].path().to_path_buf()));
+        }
+    })
+    // 状态机按滚动位置算看得见哪几行，读缩略图、补文件信息都按它。
+    .on_shown(move |shell: &mut MainShell, shown: Range<usize>| {
+        shell.dispatch(Message::ColumnScrolled(
+            pane,
+            shown_at.clone(),
+            shown.start as f32 * row_height,
+            shown.len() as f32 * row_height,
+            ScrollMotion::Resting,
+        ));
+    })
+    .focused(focused && files_take_keys(shell))
+    .background(Tone::Card);
+    context_menu(list, menu::file_menu).into()
+}
+
+/// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘焦点）。
+fn column_selection(
+    browser: &FileBrowser,
+    entries: &DirectoryEntrySnapshot,
+    opened: Option<&Path>,
+) -> Selection {
+    let tab = browser.tab();
+    let position = |path: Option<&Path>| path.and_then(|path| entries.position(path));
+    let ranges = tab.selected_paths.ranges_in(entries);
+    if ranges.is_empty() {
+        let opened = position(opened).map(|index| index..index + 1);
+        return Selection::new(opened.into_iter().collect(), None, None);
+    }
+    Selection::new(
+        ranges,
+        position(tab.selection_anchor.as_deref()),
+        position(tab.selected.as_deref()),
+    )
+}
+
+/// 一行：图标、名字，文件夹后面一个小箭头。
+fn column_row(
+    shell: &MainShell,
+    entries: &DirectoryEntrySnapshot,
+    index: usize,
+) -> Element<MainShell> {
+    let entry = &entries[index];
+    let selected = shell
+        .browser
+        .tab()
+        .selected_paths
+        .contains_entry(entries, index);
+    let tone = match selected {
+        true => Tone::OnAccentSoft,
+        false => Tone::Text,
+    };
+    let mut parts = vec![
+        entry_icon(shell, entry, ICON, COLUMN_THUMBNAIL_EDGE),
+        space(NAME_GAP, 0).into(),
+        container(name(shell, entry, tone)).width(fill()).into(),
+    ];
+    if entry.followed_kind() == FileKind::Directory {
+        parts.push(
+            icon(shell.pictures.symbol(IconSymbol::ChevronRight))
+                .size(CHEVRON)
+                .tone(Tone::Faint)
+                .into(),
+        );
+    }
+    row(parts)
+        .align(Align::Center)
+        .padding(INSET)
+        .width(fill())
+        .into()
+}
+
+/// 没有条目的栏：进不去、空的；还在读时什么都不写。
+fn column_message(browser: &FileBrowser, directory: &Path) -> Element<MainShell> {
+    let tab = browser.tab();
+    let status = tab
+        .expanded_directories
+        .get(directory)
+        .map(|expanded| &expanded.status);
+    let message = match status {
+        Some(ExpandedDirectoryStatus::AccessDenied) => tr!("No permission to view this folder"),
+        Some(ExpandedDirectoryStatus::Loading) => String::new(),
+        Some(
+            ExpandedDirectoryStatus::Loaded
+            | ExpandedDirectoryStatus::Refreshing
+            | ExpandedDirectoryStatus::Error,
+        ) => empty_location(&tab.location).into_text(),
+        // 第一栏：这个标签的文件夹。读完了才说空。
+        None if tab.directory_collection_phase.is_discovering() => String::new(),
+        None => empty_location(&tab.location).into_text(),
+    };
+    container(text(message).tone(Tone::Muted))
+        .padding(16)
+        .width(fill())
+        .height(fill())
+        .into()
+}

@@ -31,9 +31,10 @@ pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
     let tab = browser.tab();
     let pane = browser.active_pane_id();
     let list = match tab.view_mode() {
+        // 只有真实文件夹才分栏看（`view_mode` 定的）。
+        BrowserViewMode::Columns => return super::columns::columns(shell),
         BrowserViewMode::Icons => icon_grid(browser),
-        // 分栏视图搬过来之前先按列表看。
-        BrowserViewMode::List | BrowserViewMode::Columns => detail_list(browser),
+        BrowserViewMode::List => detail_list(browser),
     };
     let chosen = browser.list_selection();
     let entries = tab.entries.clone();
@@ -134,7 +135,7 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
             };
             match cells[column] {
                 ListColumnKind::Name => row![
-                    entry_icon(shell, index, icon_side, LIST_THUMBNAIL_EDGE),
+                    entry_icon(shell, entry, icon_side, LIST_THUMBNAIL_EDGE),
                     space(NAME_GAP, 0),
                     name(shell, entry, tone),
                 ]
@@ -188,7 +189,7 @@ fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
                 false => Tone::Text,
             };
             column![
-                entry_icon(shell, index, icon_side, thumbnail_edge),
+                entry_icon(shell, entry, icon_side, thumbnail_edge),
                 name(shell, entry, tone),
             ]
             .gap(8.0)
@@ -201,13 +202,13 @@ fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
 }
 
 /// 文字框（搜索、改名、编辑地址）开着时键盘归它，不然归文件列表。
-fn files_take_keys(shell: &MainShell) -> bool {
+pub(super) fn files_take_keys(shell: &MainShell) -> bool {
     let browser = &shell.browser;
     !shell.search_focused && browser.renaming.is_none() && browser.address_editing.is_none()
 }
 
 /// 条目的名字；正在改名的那个是改名框。
-fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
+pub(super) fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
     let browser = &shell.browser;
     if browser.renaming.as_deref() != Some(entry.path()) {
         return text(entry.name().to_string_lossy()).tone(tone).into();
@@ -231,9 +232,13 @@ fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainSh
 }
 
 /// 条目的缩略图（做好了的话），不然是类型图标。`edge` 是向状态机要的缩略图多大。
-fn entry_icon(shell: &MainShell, index: usize, side: f32, edge: u32) -> Element<MainShell> {
+pub(super) fn entry_icon(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    side: f32,
+    edge: u32,
+) -> Element<MainShell> {
     let browser = &shell.browser;
-    let entry = &browser.tab().entries[index];
     let thumbnail = browser
         .thumbnail_cache
         .ready_for_entry(entry, edge)

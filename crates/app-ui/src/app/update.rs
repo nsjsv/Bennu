@@ -263,6 +263,9 @@ impl FileBrowser {
             Message::ListSelectionChosen(pane_id, chosen) => {
                 self.choose_list_selection(pane_id, chosen)
             }
+            Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
+                self.choose_column_selection(pane_id, directory, chosen)
+            }
             Message::ListSortColumnChosen(pane_id, column) => {
                 self.activate_pane(pane_id);
                 self.select_list_sort_column(pane_id, column)

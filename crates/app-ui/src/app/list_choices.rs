@@ -7,7 +7,9 @@ use iced::Point;
 
 use super::FileBrowser;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};
-use crate::model::{BrowserLocation, BrowserPaneId, ListSelection, Message};
+use crate::model::{
+    BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ListSelection, Message,
+};
 use crate::task::Task;
 
 impl FileBrowser {
@@ -55,19 +57,75 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.activate_pane(pane_id);
         let rename = self.commit_rename_if_active();
+        let entries = self.tab().entries.clone();
+        self.replace_selection(&entries, chosen);
+        rename
+    }
+
+    /// 分栏里 `directory` 那一栏的列表认完的选中。只选了一个时照点一下办：是文件夹就在右边开一栏，
+    /// 是文件就收起它右边的栏；选了好几个时收起右边的栏。
+    pub(super) fn choose_column_selection(
+        &mut self,
+        pane_id: BrowserPaneId,
+        directory: PathBuf,
+        chosen: ListSelection,
+    ) -> Task<Message> {
+        self.activate_pane(pane_id);
+        let rename = self.commit_rename_if_active();
+        let entries = self
+            .column_listing(&directory)
+            .expect("交回选中的那一栏是照现在的状态画的")
+            .clone();
+        let only = match chosen.ranges.as_slice() {
+            [range] if range.len() == 1 => Some(entries[range.start].path().to_path_buf()),
+            _ => None,
+        };
+        self.focus_column_from_pointer_click(directory.clone());
+        self.replace_selection(&entries, chosen);
+        let opened = match only {
+            Some(path) => {
+                self.update_open_column_directory_for_entry(&path);
+                self.open_column_for_directory(path)
+            }
+            None => {
+                self.set_deepest_open_column_directory(Some(directory));
+                Task::none()
+            }
+        };
+        Task::batch([
+            rename,
+            opened,
+            self.schedule_selected_metadata_for_all_panes(),
+            self.schedule_thumbnail_refresh(),
+            self.request_browser_session_save(),
+        ])
+    }
+
+    /// 分栏里 `directory` 那一栏列的条目：第一栏是这个标签的条目，后面的是展开了的文件夹。
+    pub(crate) fn column_listing(&self, directory: &Path) -> Option<&DirectoryEntrySnapshot> {
+        let tab = self.tab();
+        match tab.current_directory() == Some(directory) {
+            true => Some(&tab.entries),
+            false => tab
+                .expanded_directories
+                .get(directory)
+                .map(|expanded| &expanded.entries),
+        }
+    }
+
+    /// 选中换成 `entries` 里的这几段。
+    fn replace_selection(&mut self, entries: &DirectoryEntrySnapshot, chosen: ListSelection) {
         self.cancel_expansion_follow_plans();
-        let tab = self.tab_mut();
-        let entries = tab.entries.clone();
         let path = |index: usize| entries[index].path().to_path_buf();
+        let tab = self.tab_mut();
         tab.selected_paths.clear();
         tab.selected_paths
-            .select_indices(&entries, chosen.ranges.into_iter().flatten());
+            .select_indices(entries, chosen.ranges.into_iter().flatten());
         tab.selection_anchor = chosen.anchor.map(path);
         match chosen.cursor.map(path) {
             Some(cursor) => self.focus_path(cursor),
             None => self.tab_mut().selected = None,
         }
-        rename
     }
 }
 
@@ -168,5 +226,47 @@ mod tests {
         assert!(renames(&browser)
             .iter()
             .all(|path| !path.starts_with("/workspace/item-")));
+    }
+
+    /// 分栏里只选一个文件夹：右边开出它那一栏；选了好几个：右边的栏收起来。
+    #[test]
+    fn choosing_one_folder_in_a_column_opens_it_and_several_close_the_rest() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+        browser.tab_mut().entries = [
+            ("a", FileKind::Directory),
+            ("b", FileKind::File),
+            ("c", FileKind::File),
+        ]
+        .into_iter()
+        .map(|(name, kind)| {
+            DirectoryEntry::new(
+                PathBuf::from("/workspace").join(name),
+                kind,
+                EntryMetadata::default(),
+                false,
+            )
+        })
+        .collect();
+        let choose = |browser: &mut FileBrowser, ranges: Vec<Range<usize>>, cursor| {
+            let chosen = ListSelection {
+                ranges,
+                anchor: cursor,
+                cursor,
+            };
+            let message =
+                Message::ColumnSelectionChosen(BrowserPaneId::PRIMARY, "/workspace".into(), chosen);
+            drop(browser.update(message));
+        };
+
+        choose(&mut browser, vec![0..1], Some(0));
+        assert_eq!(
+            browser.tab().deepest_open_column_directory.as_deref(),
+            Some(std::path::Path::new("/workspace/a"))
+        );
+
+        choose(&mut browser, vec![1..3], Some(2));
+        assert_eq!(browser.tab().deepest_open_column_directory, None);
+        assert_eq!(browser.tab().selected_paths.len(), 2);
     }
 }

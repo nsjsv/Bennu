@@ -415,6 +415,8 @@ pub(crate) enum Message {
     ListSelectionChosen(BrowserPaneId, ListSelection),
     /// 点了列头（Tondo 画的列表）：按这一列排，已经按它排着就换方向。
     ListSortColumnChosen(BrowserPaneId, ListColumnKind),
+    /// 分栏里一栏的列表认完的选中（Tondo 画的分栏）：哪一栏（它列的是哪个文件夹），选了它里面的哪些。
+    ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
     ListHeaderRightClicked(BrowserPaneId),
     ListColumnVisibilityToggled(ListColumnKind),
     FileGroupingModeSelected(FileGroupingMode),

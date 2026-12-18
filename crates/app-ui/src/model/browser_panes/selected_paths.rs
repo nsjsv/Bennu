@@ -211,7 +211,8 @@ impl SelectedPaths {
                 .any(|listing| listing.position_of(path).is_some())
     }
 
-    /// `entries` 里第 `index` 项选没选：同一份快照上直接看位，否则按路径问。
+    /// `entries` 里第 `index` 项选没选：同一份快照上直接看位，否则按路径问。别的目录的列表里不会有
+    /// `entries` 里的路径，不找。
     pub(crate) fn contains_entry(&self, entries: &DirectoryEntrySnapshot, index: usize) -> bool {
         match self
             .listings
@@ -219,9 +220,13 @@ impl SelectedPaths {
             .find(|listing| listing.entries.revision() == entries.revision())
         {
             Some(listing) if listing.has(index) => true,
-            _ => entries
-                .get(index)
-                .is_some_and(|entry| self.contains(entry.path())),
+            _ => entries.get(index).is_some_and(|entry| {
+                self.loose.contains(entry.path())
+                    || self.listings.iter().any(|listing| {
+                        listing.entries.may_share_paths_with(entries)
+                            && listing.position_of(entry.path()).is_some()
+                    })
+            }),
         }
     }
 

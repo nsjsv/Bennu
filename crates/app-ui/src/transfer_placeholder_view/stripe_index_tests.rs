@@ -15,7 +15,7 @@ use crate::model::BrowserLocation;
 use crate::model::{BrowserPaneId, ExpandedDirectory, ExpandedDirectoryStatus, FileGroupingMode};
 use crate::transfer_placeholders::TransferPlaceholder;
 
-fn file_entry(path: &str) -> DirectoryEntry {
+pub(super) fn file_entry(path: &str) -> DirectoryEntry {
     DirectoryEntry::new(
         PathBuf::from(path),
         FileKind::File,
@@ -24,7 +24,7 @@ fn file_entry(path: &str) -> DirectoryEntry {
     )
 }
 
-fn directory_entry(path: &str) -> DirectoryEntry {
+pub(super) fn directory_entry(path: &str) -> DirectoryEntry {
     DirectoryEntry::new(
         PathBuf::from(path),
         FileKind::Directory,
@@ -33,7 +33,7 @@ fn directory_entry(path: &str) -> DirectoryEntry {
     )
 }
 
-fn file_placeholder(name: &str) -> TransferPlaceholder {
+pub(super) fn file_placeholder(name: &str) -> TransferPlaceholder {
     TransferPlaceholder {
         name: name.to_owned(),
         target: std::path::Path::new("/workspace").join(name),
@@ -44,7 +44,7 @@ fn file_placeholder(name: &str) -> TransferPlaceholder {
     }
 }
 
-fn browser_with_entries(
+pub(super) fn browser_with_entries(
     entries: Vec<DirectoryEntry>,
     grouping: FileGroupingMode,
 ) -> crate::app::FileBrowser {
@@ -62,7 +62,10 @@ fn browser_with_entries(
     browser
 }
 
-fn expanded(entries: Vec<DirectoryEntry>, status: ExpandedDirectoryStatus) -> ExpandedDirectory {
+pub(super) fn expanded(
+    entries: Vec<DirectoryEntry>,
+    status: ExpandedDirectoryStatus,
+) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
         listing_source: None,

@@ -13,13 +13,12 @@ use tondo_ui::{
     Tone,
 };
 
-use super::files::{dragged, dropped_into, entry_icon, files_take_keys, name};
+use super::files::{chosen, dragged, dropped_into, entry_icon, files_take_keys, name};
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::model::{
-    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, FileDropTarget, ListSelection,
-    Message,
+    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, FileDropTarget, Message,
 };
 use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
 use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
@@ -105,12 +104,11 @@ fn column(
     )
     .selection(selection)
     .on_select(move |shell: &mut MainShell, selection: Selection| {
-        let chosen = ListSelection {
-            ranges: selection.ranges().to_vec(),
-            anchor: selection.anchor(),
-            cursor: selection.cursor(),
-        };
-        shell.dispatch(Message::ColumnSelectionChosen(pane, at.clone(), chosen));
+        shell.dispatch(Message::ColumnSelectionChosen(
+            pane,
+            at.clone(),
+            chosen(&selection),
+        ));
     })
     .on_activate({
         let entries = entries.clone();

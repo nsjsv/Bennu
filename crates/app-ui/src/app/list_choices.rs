@@ -1,20 +1,44 @@
 //! Tondo 画的列表自己认手势（点、Ctrl 点、Shift 点、框选、方向键），认完把选中的结果交过来；这里照结果
 //! 改状态机里的选中。iced 版按指针事件自己认（`selection.rs`），主窗口搬完后那条路删掉。
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use iced::Point;
 
 use super::FileBrowser;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};
+use crate::list_view::ListGeometry;
 use crate::model::{
     BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ListColumnKind, ListSelection, Message,
 };
 use crate::task::Task;
+use crate::transfer_placeholder_view::{list_row_layout, ListRowLayout};
 
 impl FileBrowser {
-    /// 现在的窗格选中了它条目里的哪些，按列表认的样子给。
+    /// 详细列表的一项一项（组头不算，展开的文件夹、传入中的占位都算）：和 iced 版排的是同一份行流。
+    pub(crate) fn list_items(&self, pane_id: BrowserPaneId) -> Rc<ListRowLayout> {
+        let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
+        let geometry = ListGeometry::for_level(self.user_config.list_view_density);
+        list_row_layout(self, pane, geometry.row_height)
+    }
+
+    /// 详细列表选中了哪几项，按列表认的样子给。
     pub(crate) fn list_selection(&self, pane_id: BrowserPaneId) -> ListSelection {
+        let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
+        let items = self.list_items(pane_id);
+        let tab = self.pane_tab(pane_id);
+        let item = |path: Option<&PathBuf>| path.and_then(|path| items.item_of_path(pane, path));
+        ListSelection {
+            ranges: items.selected_items(pane, &tab.selected_paths).to_vec(),
+            anchor: item(tab.selection_anchor.as_ref()),
+            cursor: item(tab.selected.as_ref()),
+        }
+    }
+
+    /// 图标网格选中了它条目里的哪些（网格不分组、不展开，一格一个条目）。
+    pub(crate) fn grid_selection(&self, pane_id: BrowserPaneId) -> ListSelection {
         let tab = self.pane_tab(pane_id);
         let position = |path: Option<&PathBuf>| path.and_then(|path| tab.entries.position(path));
         ListSelection {
@@ -49,7 +73,7 @@ impl FileBrowser {
         )
     }
 
-    /// 下标是这个窗格现在的条目里的：框架处理输入前先按最新的状态重新描述，列表看到的就是现在的条目。
+    /// 项是这个窗格现在的行流里的：框架处理输入前先按最新的状态重新描述，列表看到的就是现在的行流。
     pub(super) fn choose_list_selection(
         &mut self,
         pane_id: BrowserPaneId,
@@ -57,8 +81,27 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.activate_pane(pane_id);
         let rename = self.commit_rename_if_active();
+        let pane = self
+            .pane_view(pane_id)
+            .expect("交回选中的窗格是照现在的状态画的");
+        let items = self.list_items(pane_id);
+        let path = |item: Option<usize>| item.map(|item| items.item_path(pane, item).to_path_buf());
+        let (anchor, cursor) = (path(chosen.anchor), path(chosen.cursor));
+        let entries = items.chosen_entries(pane, &chosen.ranges);
+        self.replace_selection(entries, anchor, cursor);
+        rename
+    }
+
+    /// 图标网格认完的选中：下标是这个窗格现在的条目里的。
+    pub(super) fn choose_grid_selection(
+        &mut self,
+        pane_id: BrowserPaneId,
+        chosen: ListSelection,
+    ) -> Task<Message> {
+        self.activate_pane(pane_id);
+        let rename = self.commit_rename_if_active();
         let entries = self.tab().entries.clone();
-        self.replace_selection(&entries, chosen);
+        self.replace_selection_in(&entries, chosen);
         rename
     }
 
@@ -99,7 +142,7 @@ impl FileBrowser {
             _ => None,
         };
         self.focus_column_from_pointer_click(directory.clone());
-        self.replace_selection(&entries, chosen);
+        self.replace_selection_in(&entries, chosen);
         let opened = match only {
             Some(path) => {
                 self.update_open_column_directory_for_entry(&path);
@@ -136,15 +179,28 @@ impl FileBrowser {
     }
 
     /// 选中换成 `entries` 里的这几段。
-    fn replace_selection(&mut self, entries: &DirectoryEntrySnapshot, chosen: ListSelection) {
-        self.cancel_expansion_follow_plans();
+    fn replace_selection_in(&mut self, entries: &DirectoryEntrySnapshot, chosen: ListSelection) {
         let path = |index: usize| entries[index].path().to_path_buf();
+        let (anchor, cursor) = (chosen.anchor.map(path), chosen.cursor.map(path));
+        self.replace_selection(vec![(entries.clone(), chosen.ranges)], anchor, cursor);
+    }
+
+    /// 选中换成这几份快照里的这几段，连选从 `anchor` 起，焦点在 `cursor`。
+    fn replace_selection(
+        &mut self,
+        chosen: Vec<(DirectoryEntrySnapshot, Vec<Range<usize>>)>,
+        anchor: Option<PathBuf>,
+        cursor: Option<PathBuf>,
+    ) {
+        self.cancel_expansion_follow_plans();
         let tab = self.tab_mut();
         tab.selected_paths.clear();
-        tab.selected_paths
-            .select_indices(entries, chosen.ranges.into_iter().flatten());
-        tab.selection_anchor = chosen.anchor.map(path);
-        match chosen.cursor.map(path) {
+        for (entries, ranges) in &chosen {
+            tab.selected_paths
+                .select_indices(entries, ranges.iter().cloned().flatten());
+        }
+        tab.selection_anchor = anchor;
+        match cursor {
             Some(cursor) => self.focus_path(cursor),
             None => self.tab_mut().selected = None,
         }
@@ -185,18 +241,7 @@ mod tests {
         drop(browser.update(Message::ListSelectionChosen(BrowserPaneId::PRIMARY, chosen)));
 
         let read = browser.list_selection(BrowserPaneId::PRIMARY);
-        let mut ranges = read.ranges;
-        ranges.sort_unstable_by_key(|range| range.start);
-        let merged = ranges
-            .iter()
-            .fold(Vec::new(), |mut merged: Vec<Range<usize>>, range| {
-                match merged.last_mut() {
-                    Some(last) if last.end == range.start => last.end = range.end,
-                    _ => merged.push(range.clone()),
-                }
-                merged
-            });
-        assert_eq!(merged, vec![5..70, 200..260, 280..281]);
+        assert_eq!(read.ranges, vec![5..70, 200..260, 280..281]);
         assert_eq!((read.anchor, read.cursor), (Some(5), Some(280)));
         assert_eq!(browser.tab().selected_paths.len(), 65 + 60 + 1);
         assert_eq!(

@@ -5,6 +5,7 @@
 //! 时只有一段，重排（切视图、读完目录、目录里有变化）和条目数无关。占位、展开状态、组头、行高不同的
 //! 行（搜索结果的摘要）单独成段。行号、纵坐标、条目到行都在段上二分，再在段内算出来。
 
+use std::cell::{OnceCell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -19,6 +20,10 @@ use crate::transfer_placeholders::TransferPlaceholder;
 use crate::visible_entries::{ListEntryHeights, VisibleEntry, VisibleEntryStatusRow};
 use bennu_theme::list_rows::SelectionRunPosition;
 use bennu_theme::virtual_range::VirtualRange;
+
+#[path = "list_row_items.rs"]
+mod items;
+pub(crate) use items::ItemKeys;
 
 /// 列表的一行：真实条目行、展开状态行、传输占位行与组头行交错。
 ///
@@ -133,6 +138,8 @@ struct ListRowSegment {
 #[derive(Debug)]
 struct ListGroupHeader {
     row: usize,
+    /// 这一组从第几项起（Tondo 的列表里组头不算一项）。
+    first_item: usize,
     title: String,
     count: usize,
 }
@@ -153,6 +160,10 @@ pub(crate) struct ListRowLayout {
     decorations: Vec<(usize, TransferPlaceholder)>,
     headers: Vec<ListGroupHeader>,
     rail: Vec<FileGroupRailEntry>,
+    /// 上次换成项的选中（选中的版本号、哪几项）：[`Self::selected_items`]。
+    selected_items: RefCell<Option<(u64, Rc<[Range<usize>]>)>>,
+    /// [`Self::inert_items`]，第一次要时算。
+    inert_items: OnceCell<Rc<[usize]>>,
 }
 
 impl ListRowLayout {
@@ -169,6 +180,8 @@ impl ListRowLayout {
             decorations: Vec::new(),
             headers: Vec::new(),
             rail: Vec::new(),
+            selected_items: RefCell::new(None),
+            inert_items: OnceCell::new(),
         }
     }
 
@@ -331,7 +344,12 @@ impl ListRowLayout {
             index_label,
             top_offset: self.content_height(),
         });
-        self.headers.push(ListGroupHeader { row, title, count });
+        self.headers.push(ListGroupHeader {
+            row,
+            first_item: row - self.headers.len(),
+            title,
+            count,
+        });
         let header = (self.headers.len() - 1) as u32;
         self.push_piece(PieceRows::Single {
             slot: ListRowSlot::GroupHeader { header },
@@ -487,6 +505,12 @@ impl ListRowLayout {
 
     /// 第 `row` 行是条目行时：（所在段, 段里第几个条目）。
     fn entry_slot(&self, row: usize) -> Option<(&ListRowSegment, usize)> {
+        let (segment, index) = self.entry_slot_number(row)?;
+        Some((&self.segments[segment], index))
+    }
+
+    /// 第 `row` 行是条目行时：（第几段, 段里第几个条目）。
+    fn entry_slot_number(&self, row: usize) -> Option<(usize, usize)> {
         let piece = self.piece_of(row)?;
         let PieceRows::Entries {
             segment,
@@ -496,13 +520,12 @@ impl ListRowLayout {
         else {
             return None;
         };
-        let segment = &self.segments[segment as usize];
         let position = first_index as usize + row - piece.first_row as usize;
-        let index = match &segment.order {
+        let index = match &self.segments[segment as usize].order {
             Some((order, _)) => *order.get(position)? as usize,
             None => position,
         };
-        Some((segment, index))
+        Some((segment as usize, index))
     }
 
     fn entry_at<'p>(
@@ -644,7 +667,17 @@ impl ListRowLayout {
         segment: &ListRowSegment,
         path: &Path,
     ) -> Option<usize> {
-        let index = self.segment_entries(pane, segment)?.position(path)?;
+        self.row_in_listing(segment, self.segment_entries(pane, segment)?, path)
+    }
+
+    /// `path` 在这一段（条目是 `entries`）里的行。
+    fn row_in_listing(
+        &self,
+        segment: &ListRowSegment,
+        entries: &DirectoryEntrySnapshot,
+        path: &Path,
+    ) -> Option<usize> {
+        let index = entries.position(path)?;
         let index = match &segment.order {
             Some((_, positions)) => *positions.get(index)?,
             None => index as u32,

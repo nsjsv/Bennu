@@ -41,6 +41,7 @@ pub(crate) mod root_grouping;
 
 #[path = "transfer_placeholder_view/list_row_layout.rs"]
 mod list_row_layout;
+pub(crate) use list_row_layout::ItemKeys;
 pub(crate) use list_row_layout::ListRowLayout;
 pub(crate) use list_row_layout::ListTransferRow;
 #[path = "transfer_placeholder_view/list_rows.rs"]

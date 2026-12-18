@@ -411,8 +411,11 @@ pub(crate) enum Message {
     IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
     ListDirectoryToggled(BrowserPaneId, PathBuf),
     FlatEntryClicked(BrowserPaneId, PathBuf),
-    /// 列表自己认完点、Ctrl 点、Shift 点、框选、方向键以后选中的那些（Tondo 画的列表）。
+    /// 详细列表自己认完点、Ctrl 点、Shift 点、框选、方向键以后选中的那几项（Tondo 画的列表，项见
+    /// `FileBrowser::list_items`）。
     ListSelectionChosen(BrowserPaneId, ListSelection),
+    /// 图标网格认完的选中：一格一个条目，下标是窗格条目里的。
+    GridSelectionChosen(BrowserPaneId, ListSelection),
     /// 点了列头（Tondo 画的列表）：按这一列排，已经按它排着就换方向。
     ListSortColumnChosen(BrowserPaneId, ListColumnKind),
     /// 拖着列头之间的缝（Tondo 画的列表）：各列要多宽，先不存。

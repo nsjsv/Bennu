@@ -166,6 +166,7 @@ pub enum InputEvent {
         x: f64,
         y: f64,
         offered: TransferKinds,
+        origin: DragOrigin,
     },
     DragMoved {
         x: f64,

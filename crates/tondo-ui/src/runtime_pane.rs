@@ -218,11 +218,16 @@ impl<A: App> Pane<A> {
         &mut self,
         common: &mut Common<A>,
         (x, y): (f64, f64),
-        offered: tondo::TransferKinds,
+        (offered, origin): (tondo::TransferKinds, tondo::DragOrigin),
         now: Instant,
     ) {
         let path = self.tree.hit(Surface::Window, x, y);
-        let event = Event::DragOver { x, y, offered };
+        let event = Event::DragOver {
+            x,
+            y,
+            offered,
+            origin,
+        };
         let mut taker = None;
         for id in path.iter().rev() {
             if self.send(common, *id, &event, now) == Status::Handled {
@@ -230,14 +235,14 @@ impl<A: App> Pane<A> {
                 break;
             }
         }
-        if let Some((_, Some(previous))) =
-            self.dragging_in.filter(|(_, previous)| *previous != taker)
+        if let Some((_, _, Some(previous))) =
+            self.dragging_in.filter(|(_, _, previous)| *previous != taker)
         {
             if self.tree.contains(previous) {
                 self.send(common, previous, &Event::DragLeft, now);
             }
         }
-        self.dragging_in = Some((offered, taker));
+        self.dragging_in = Some((offered, origin, taker));
     }
 
     /// 到点的定时交给各自的控件。

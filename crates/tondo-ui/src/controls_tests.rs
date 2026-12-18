@@ -524,6 +524,7 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
                 x: 50.0,
                 y: 50.0,
                 offered: offered(files),
+                origin: tondo::DragOrigin::OtherApp,
             })
             .accept_drop
             .is_some_and(|kinds| kinds.files)

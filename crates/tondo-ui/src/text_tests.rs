@@ -414,6 +414,7 @@ fn text_dragged_in_drops_where_the_pointer_is() {
         x: f64::from(block.x + 10),
         y: f64::from(block.y + 8),
         offered,
+        origin: tondo::DragOrigin::OtherApp,
     });
     assert!(over_block.accept_drop.is_none(), "段落不收拖进来的字");
     let input = harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW)[0];

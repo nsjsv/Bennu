@@ -223,11 +223,12 @@ pub enum Event {
     Dismiss,
     /// 自己要的剪贴板里的东西到了（[`EventCx::paste`]）。
     Pasted(Transfer),
-    /// 别的程序拖着东西停在这里：能放就 [`EventCx::accept_drop`] 并用掉这个事件。
+    /// 拖着东西停在这里（`origin` 说是不是本程序自己拖出来的）：能放就 [`EventCx::accept_drop`] 并用掉这个事件。
     DragOver {
         x: f64,
         y: f64,
         offered: TransferKinds,
+        origin: DragOrigin,
     },
     /// 拖着的东西离开了（之前接过它的控件收到）。
     DragLeft,

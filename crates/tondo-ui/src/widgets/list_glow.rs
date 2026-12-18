@@ -23,8 +23,20 @@ use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Change, Children, LayoutCx, PaintCx, Widget};
 use crate::widgets::jelly::{JellySpan, BOUNCE};
 
-/// 选中、悬停的底色画多浓（悬停按主题的状态层）。
+/// 选中、悬停的底色画多浓（悬停按主题的状态层）；能放进去的那一项的边多粗（逻辑像素）。
 const HOVER_LAYER: f32 = 0.07;
+const DROP_EDGE: f32 = 1.5;
+
+/// 一块底色画成什么样。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shade {
+    /// 选中：强调色的淡底。
+    Selected,
+    /// 指针停着：主题的状态层。
+    Hover,
+    /// 拖着文件停在能放进去的那一项上：强调色的淡底围一圈强调色的边。
+    Drop,
+}
 /// Ctrl 点加上的那块从原来那块里分出来：舌头伸出原来那块多远、多粗（行或列，整格是 1）；飞的那
 /// 一滴多长、多粗；到了撑开时最多鼓到几倍粗；原来那块被拽的那一头甩出去多快（行或列每秒）。
 const REACH: f64 = 0.85;
@@ -184,15 +196,16 @@ pub(super) struct Glows {
     /// 淡出中的选中块（选中里去掉了）：淡完就丢。
     leaving: Vec<Block>,
     hover: Block,
-    /// 指针在哪个条目上。
+    /// 指针在哪个条目上；那一块画成悬停的样子还是能放进去的样子。
     hovered: Option<usize>,
+    hover_shade: Shade,
     next_key: u64,
     /// 选中变了还没对上；Ctrl 点加上一个时，从哪个条目那块分出来。
     changed: Option<Option<usize>>,
     /// 原来的选中是整整一段、现在一个都不选了：换选中时块从它那里滑过来（它滚出去了也知道从哪边来）。
     moved_from: Option<Range<usize>>,
     /// 上次排版摆的样子：动画走到新的样子才重排。
-    placed: Vec<(u64, Rect, u8, bool)>,
+    placed: Vec<(u64, Rect, u8, Shade)>,
     /// 各块的位置是按多宽一列、多高一行记的（物理像素）。
     unit: Option<(f64, f64)>,
 }
@@ -212,6 +225,7 @@ impl Glows {
                 riding: false,
             },
             hovered: None,
+            hover_shade: Shade::Hover,
             next_key: 1,
             changed: None,
             moved_from: None,
@@ -257,17 +271,17 @@ impl Glows {
     }
 
     /// 现在各块的样子：（key、内容里的范围、浓淡、是不是悬停那块）。
-    fn looks(&self, unit: (f64, f64)) -> Vec<(u64, Rect, u8, bool)> {
+    fn looks(&self, unit: (f64, f64)) -> Vec<(u64, Rect, u8, Shade)> {
         self.blocks
             .iter()
             .chain(&self.leaving)
             .map(|block| {
                 let (rect, alpha) = block.look(unit);
-                (block.key, rect, alpha, false)
+                (block.key, rect, alpha, Shade::Selected)
             })
             .chain(std::iter::once({
                 let (rect, alpha) = self.hover.look(unit);
-                (self.hover.key, rect, alpha, true)
+                (self.hover.key, rect, alpha, self.hover_shade)
             }))
             .collect()
     }
@@ -527,6 +541,20 @@ impl<S: 'static> List<S> {
 
     /// 指针挪到第 `item` 个条目上（`None` 是不在条目上）：悬停那块滑过去；从外面进来的就在那里淡入。
     pub(super) fn hover_over(&mut self, item: Option<usize>) {
+        self.glide_hover(item, Shade::Hover);
+    }
+
+    /// 拖着的文件停在能放进去的第 `item` 个条目上（`None` 是没停在能放的上面）：悬停那块换成能放进去的样子
+    /// 滑过去。
+    pub(super) fn drop_over(&mut self, item: Option<usize>) {
+        self.glide_hover(item, Shade::Drop);
+    }
+
+    /// 悬停那块去第 `item` 个条目，画成 `shade`；走开时原样淡出。
+    fn glide_hover(&mut self, item: Option<usize>, shade: Shade) {
+        if item.is_some() {
+            self.glows.hover_shade = shade;
+        }
         let Some(((top, bottom), (left, right))) = self.rehover(item) else {
             return;
         };
@@ -639,8 +667,8 @@ impl<S: 'static> List<S> {
 
 /// 托底：零大小、放在内容的原点上（随内容滚），各块底色是它的子控件。
 pub(super) struct Backdrop {
-    /// 各块：key、相对内容原点的范围（物理像素）、浓淡、是不是悬停那块。
-    glows: Vec<(u64, Rect, u8, bool)>,
+    /// 各块：key、相对内容原点的范围（物理像素）、浓淡、画成什么样。
+    glows: Vec<(u64, Rect, u8, Shade)>,
 }
 
 impl<S: 'static> Widget<S> for Backdrop {
@@ -655,10 +683,10 @@ impl<S: 'static> Widget<S> for Backdrop {
         Children::New(
             self.glows
                 .iter()
-                .map(|(key, _, alpha, hover)| {
+                .map(|(key, _, alpha, shade)| {
                     let mut element = Element::new(Glow {
                         alpha: *alpha,
-                        hover: *hover,
+                        shade: *shade,
                     });
                     element.key = Some(hash_key(&("glow", key)));
                     element
@@ -681,11 +709,11 @@ impl<S: 'static> Widget<S> for Backdrop {
 
 crate::into_element!(Backdrop);
 
-/// 一块底色：选中是强调色的淡底，悬停是主题的状态层；上下各缩进一个像素，挨着的两块中间有缝。
+/// 一块底色（[`Shade`]）；上下各缩进一个像素，挨着的两块中间有缝。
 #[derive(PartialEq)]
 pub(crate) struct Glow {
     alpha: u8,
-    hover: bool,
+    shade: Shade,
 }
 
 impl<S: 'static> Widget<S> for Glow {
@@ -710,13 +738,21 @@ impl<S: 'static> Widget<S> for Glow {
         rect.y += inset;
         rect.height -= 2 * inset;
         let alpha = f32::from(self.alpha) / 255.0;
-        let color = match self.hover {
-            true => palette.state_layer(HOVER_LAYER * alpha),
-            false => palette
-                .accent_soft
-                .with_alpha(palette.accent_soft.a * alpha),
-        };
-        painter.fill_rounded_rect(rect, cx.px(cx.theme.radius.row), color);
+        let radius = cx.px(cx.theme.radius.row);
+        let soft = palette
+            .accent_soft
+            .with_alpha(palette.accent_soft.a * alpha);
+        match self.shade {
+            Shade::Hover => {
+                painter.fill_rounded_rect(rect, radius, palette.state_layer(HOVER_LAYER * alpha))
+            }
+            Shade::Selected => painter.fill_rounded_rect(rect, radius, soft),
+            Shade::Drop => {
+                painter.fill_rounded_rect(rect, radius, soft);
+                let edge = palette.accent.with_alpha(palette.accent.a * alpha);
+                painter.stroke_rounded_rect(rect, radius, cx.px(DROP_EDGE), edge);
+            }
+        }
     }
 }
 

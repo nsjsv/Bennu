@@ -163,18 +163,19 @@ impl<A: App> Pane<A> {
                     self.send(common, id, &Event::Pasted(transfer), now);
                 }
             }
-            InputEvent::DragEntered { x, y, offered } => {
-                self.drag_over(common, (x, y), offered, now)
-            }
+            InputEvent::DragEntered {
+                x,
+                y,
+                offered,
+                origin,
+            } => self.drag_over(common, (x, y), (offered, origin), now),
             InputEvent::DragMoved { x, y } => {
-                let offered = self
-                    .dragging_in
-                    .map(|(offered, _)| offered)
-                    .unwrap_or_default();
-                self.drag_over(common, (x, y), offered, now);
+                if let Some((offered, origin, _)) = self.dragging_in {
+                    self.drag_over(common, (x, y), (offered, origin), now);
+                }
             }
             InputEvent::DragLeft => {
-                if let Some((_, Some(taker))) = self.dragging_in.take() {
+                if let Some((_, _, Some(taker))) = self.dragging_in.take() {
                     if self.tree.contains(taker) {
                         self.send(common, taker, &Event::DragLeft, now);
                     }

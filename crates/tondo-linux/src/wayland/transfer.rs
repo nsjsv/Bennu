@@ -75,6 +75,14 @@ pub(crate) struct Transfers {
 }
 
 impl Transfers {
+    /// 拖进来的是谁拖的：一个程序同时只拖得了一样东西，自己拖出去的还没完时进来的就是它。
+    fn origin(&self) -> DragOrigin {
+        match self.dragging_out {
+            Some(_) => DragOrigin::ThisApp,
+            None => DragOrigin::OtherApp,
+        }
+    }
+
     pub(crate) fn bind(globals: &GlobalList, queue: &QueueHandle<Client>) -> Self {
         Self {
             manager: DataDeviceManagerState::bind(globals, queue).ok(),
@@ -342,10 +350,12 @@ impl DataDeviceHandler for Client {
         let window = self.windows[index].id;
         self.transfers.drop_window = Some(window);
         let kinds = offer.with_mime_types(offered);
+        let origin = self.transfers.origin();
         self.drag_over(window, &offer, |x, y| InputEvent::DragEntered {
             x,
             y,
             offered: kinds,
+            origin,
         });
     }
 
@@ -385,11 +395,7 @@ impl DataDeviceHandler for Client {
         let factor = top.scaling.factor();
         let margin = f64::from(top.margin);
         let (x, y) = (offer.x * factor - margin, offer.y * factor - margin);
-        // 一个程序同时只拖得了一样东西：自己拖出去的还没完时放下来的，就是它。
-        let origin = match self.transfers.dragging_out {
-            Some(_) => DragOrigin::ThisApp,
-            None => DragOrigin::OtherApp,
-        };
+        let origin = self.transfers.origin();
         match offer.receive(mime.clone()) {
             Ok(pipe) => {
                 self.read_pipe(pipe, window, move |bytes| {

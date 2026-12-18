@@ -50,6 +50,14 @@ struct DragIcon {
 }
 
 impl Dnd {
+    /// 拖进来的是谁拖的：一个程序同时只拖得了一样东西，自己拖出去的还没完时进来的就是它。
+    fn origin(&self) -> DragOrigin {
+        match self.outgoing {
+            Some(_) => DragOrigin::ThisApp,
+            None => DragOrigin::OtherApp,
+        }
+    }
+
     /// 拖进来的东西应用要哪几种（放下时按它挑格式）。
     pub(crate) fn wanted(&self) -> TransferKinds {
         self.incoming
@@ -113,16 +121,11 @@ impl Client {
             let at = self.dnd.incoming.as_ref().map(|incoming| incoming.at);
             match (self.dnd.wanted(), at) {
                 (wanted, Some(at)) if wanted != TransferKinds::default() => {
-                    // 一个程序同时只拖得了一样东西：自己拖出去的还没完时放下来的，就是它。
-                    let origin = match self.dnd.outgoing {
-                        Some(_) => DragOrigin::ThisApp,
-                        None => DragOrigin::OtherApp,
-                    };
                     let purpose = Purpose::Drop {
                         window,
                         at,
                         source,
-                        origin,
+                        origin: self.dnd.origin(),
                     };
                     self.start_read(atoms.XdndSelection, atoms.XdndSelection, purpose);
                 }
@@ -154,6 +157,7 @@ impl Client {
             f64::from(point.dst_x) - margin,
             f64::from(point.dst_y) - margin,
         );
+        let origin = self.dnd.origin();
         let Some(incoming) = &mut self.dnd.incoming else {
             return;
         };
@@ -164,6 +168,7 @@ impl Client {
                 x,
                 y,
                 offered: incoming.offered,
+                origin,
             },
             false => InputEvent::DragMoved { x, y },
         };

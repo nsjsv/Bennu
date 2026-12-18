@@ -105,8 +105,8 @@ struct Pane<A: App> {
     paste_target: Option<NodeId>,
     /// 这一下按下有控件说不动焦点（[`crate::EventCx::keep_focus`]）。
     press_keeps_focus: bool,
-    /// 拖进来的东西里有哪几种，现在接着它的控件。
-    dragging_in: Option<(tondo::TransferKinds, Option<NodeId>)>,
+    /// 拖进来的东西里有哪几种、谁拖的，现在接着它的控件。
+    dragging_in: Option<(tondo::TransferKinds, tondo::DragOrigin, Option<NodeId>)>,
     /// 控件定的时间，每个控件一个（[`crate::EventCx::wake_after`]）。
     timers: Vec<(NodeId, Instant)>,
     /// 控件对窗口的请求，交给平台前先攒着。
@@ -727,6 +727,10 @@ mod inert_tests;
 #[cfg(test)]
 #[path = "list_focus_tests.rs"]
 mod list_focus_tests;
+
+#[cfg(test)]
+#[path = "drop_into_tests.rs"]
+mod drop_into_tests;
 
 #[cfg(test)]
 #[path = "reorder_bar_tests.rs"]

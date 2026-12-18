@@ -30,6 +30,7 @@ use header::{Table, HEADER_HEIGHT};
 use keys::FocusAction;
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
+use drops::DropInto;
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, DragPayload, Gesture, SelectAction};
@@ -52,6 +53,8 @@ mod marquee;
 mod motion;
 #[path = "list_move.rs"]
 mod moves;
+#[path = "list_drop.rs"]
+mod drops;
 #[path = "list_nodes.rs"]
 mod nodes;
 #[path = "list_outline.rs"]
@@ -117,6 +120,8 @@ pub struct List<S: 'static> {
     gesture: Option<Gesture>,
     /// 能拖着换顺序的列表（[`moves`]）：挪完做什么、按住的那一行。
     on_move: Option<MoveAction<S>>,
+    /// 文件能放进哪几项（[`drops`]）。
+    drop_into: Option<Rc<DropInto<S>>>,
     moving: Option<Moving>,
     /// 拉着的框（物理像素，在内容里的位置，见 [`List::to_content`]）。
     band: Option<Rect>,
@@ -202,6 +207,7 @@ fn collection<S: 'static>(
         payload: None,
         gesture: None,
         on_move: None,
+        drop_into: None,
         moving: None,
         band: None,
         clicks: Clicks::default(),
@@ -446,6 +452,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_shown = incoming.on_shown;
         self.payload = incoming.payload;
         self.on_move = incoming.on_move;
+        self.drop_into = incoming.drop_into;
         change
     }
 
@@ -756,6 +763,9 @@ impl<S: 'static> Widget<S> for List<S> {
             if table.across.event(event, cx, step) == Status::Handled {
                 return Status::Handled;
             }
+        }
+        if self.drop_event(event, cx) == Status::Handled {
+            return Status::Handled;
         }
         match self.on_move {
             Some(_) => self.move_event(event, cx),

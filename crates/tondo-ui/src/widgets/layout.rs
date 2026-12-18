@@ -14,8 +14,9 @@ struct StackProps {
     axis: Option<Axis>,
     gap: f32,
     padding: Edges,
-    /// 横排、竖排里是交叉方向的对齐；叠放里两个方向都按它。
+    /// 横排、竖排里是交叉方向的对齐；叠放里是横着的，竖着的按 `align_y`。
     align: Align,
+    align_y: Align,
     frame: Frame,
 }
 
@@ -48,6 +49,7 @@ impl<S: 'static> Stack<S> {
                 gap: 0.0,
                 padding: Edges::ZERO,
                 align: Align::Start,
+                align_y: Align::Start,
                 frame: Frame::default(),
             },
             children,
@@ -65,8 +67,16 @@ impl<S: 'static> Stack<S> {
         self
     }
 
+    /// 横排、竖排里交叉方向的对齐；叠放里两个方向都按它。
     pub fn align(mut self, align: Align) -> Self {
         self.props.align = align;
+        self.props.align_y = align;
+        self
+    }
+
+    /// 叠放里竖着另外对齐（左下角的一个圆钮：横着靠左、竖着靠下）。
+    pub fn align_y(mut self, align: Align) -> Self {
+        self.props.align_y = align;
         self
     }
 
@@ -223,7 +233,7 @@ fn overlay<S: 'static>(
     );
     for (child, size) in children.iter().zip(&sizes) {
         let x = padding.left + props.align.offset(room_width, size.width);
-        let y = padding.top + props.align.offset(room_height, size.height);
+        let y = padding.top + props.align_y.offset(room_height, size.height);
         cx.place(*child, x, y);
     }
     own
@@ -266,6 +276,8 @@ struct ContainerProps {
     align_x: Align,
     align_y: Align,
     frame: Frame,
+    /// 最高多高（逻辑像素）。
+    max_height: Option<f32>,
 }
 
 /// 包一个子控件：留白、底色、圆角、边框、对齐。
@@ -285,6 +297,7 @@ pub fn container<S: 'static>(child: impl Into<Element<S>>) -> Container<S> {
             align_x: Align::Start,
             align_y: Align::Start,
             frame: Frame::default(),
+            max_height: None,
         },
         child: Some(child.into()),
     }
@@ -342,6 +355,12 @@ impl<S: 'static> Container<S> {
         self.props.frame.height = height.into();
         self
     }
+
+    /// 按内容高，但最高这么高（逻辑像素）：内容多了里面的滚动区滚（弹出的任务列表，任务再多也不比窗口高）。
+    pub fn max_height(mut self, logical: f32) -> Self {
+        self.props.max_height = Some(logical);
+        self
+    }
 }
 
 impl<S: 'static> From<Container<S>> for Element<S> {
@@ -372,12 +391,19 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: ContainerWidget = newer(newer_widget);
         let props = &self.props;
-        let sizing = (props.padding, props.align_x, props.align_y, props.frame);
+        let sizing = (
+            props.padding,
+            props.align_x,
+            props.align_y,
+            props.frame,
+            props.max_height,
+        );
         let incoming_sizing = (
             incoming.props.padding,
             incoming.props.align_x,
             incoming.props.align_y,
             incoming.props.frame,
+            incoming.props.max_height,
         );
         let looks = (props.background, props.corner, props.border, props.shadow);
         let incoming_looks = (
@@ -398,6 +424,11 @@ impl<S: 'static> Widget<S> for ContainerWidget {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
+        let mut constraints = constraints;
+        if let Some(most) = self.props.max_height {
+            constraints.max.height = constraints.max.height.min((most * scale).round());
+            constraints.min.height = constraints.min.height.min(constraints.max.height);
+        }
         let padding = scaled(self.props.padding, scale);
         let inner = constraints
             .inside(self.props.frame, scale)

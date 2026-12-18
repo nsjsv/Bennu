@@ -21,8 +21,9 @@ impl<A: App> Pane<A> {
         true
     }
 
-    /// 在窗口里挂着的下拉（[`crate::widget::Layer::Dropdown`]）外面按了指针（`path` 是按到的那一串）：交给挂着它
-    /// 的控件收起。
+    /// 在窗口里挂着的下拉（[`crate::widget::Layer::Dropdown`]）和挂着它的控件外面按了指针（`path` 是按到的那一串）：
+    /// 交给挂着它的控件收起。按在挂着它的控件上（弹出列表的圆钮、打着字的输入框）不算外面：那里自己定开关，
+    /// 不然按圆钮收起时先被收起、松开时圆钮又把它打开。
     pub(super) fn dismiss_dropdowns_outside(
         &mut self,
         common: &mut Common<A>,
@@ -33,7 +34,7 @@ impl<A: App> Pane<A> {
             .tree
             .collect(|widget| widget.layer() == Some(crate::widget::Layer::Dropdown));
         for dropdown in dropdowns {
-            if let (false, Some(owner)) = (path.contains(&dropdown), self.tree.parent(dropdown)) {
+            if let Some(owner) = self.tree.parent(dropdown).filter(|owner| !path.contains(owner)) {
                 self.send(common, owner, &Event::Dismiss, now);
             }
         }

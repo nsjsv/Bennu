@@ -127,7 +127,7 @@ impl App for Sizes {
         });
         column![
             crate::popover(
-                button("大小").on_press(|app: &mut Sizes| app.open = true),
+                button("大小").on_press(|app: &mut Sizes| app.open = !app.open),
                 panel
             )
             .on_dismiss(|app: &mut Sizes| app.open = false),
@@ -185,4 +185,19 @@ fn a_popover_takes_typing_moves_between_its_fields_and_goes_away_when_pressed_ou
         (f64::from(WIDTH) - 20.0, f64::from(HEIGHT) - 20.0),
     );
     assert!(!harness.runtime.app().open, "在外面按了收起");
+}
+
+/// 按钮开关它下面的面板（松开时才算按）：开着时再按一下就收起，不会按下时先被收起、松开时又打开。
+#[test]
+fn pressing_the_anchor_of_an_open_popover_lets_the_anchor_close_it() {
+    let mut harness = Harness::new(Sizes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let anchor = harness
+        .runtime
+        .bounds_of::<crate::Button<Sizes>>(MAIN_WINDOW)[0];
+    let at = (f64::from(anchor.x + 10), f64::from(anchor.y + anchor.height / 2));
+    press(&mut harness, at);
+    assert!(harness.runtime.app().open);
+    press(&mut harness, at);
+    assert!(!harness.runtime.app().open, "再按一下收起");
 }

@@ -664,6 +664,10 @@ mod split_tests;
 mod dock_tests;
 
 #[cfg(test)]
+#[path = "stack_tests.rs"]
+mod stack_tests;
+
+#[cfg(test)]
 #[path = "dialog_tests.rs"]
 mod dialog_tests;
 

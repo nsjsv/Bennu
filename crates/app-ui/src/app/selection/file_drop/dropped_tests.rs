@@ -137,3 +137,50 @@ async fn resting_on_a_folder_goes_in_and_columns_open_it_beside() {
         }
     }
 }
+
+/// 自己拖着一个还没收藏的文件夹放在收藏的缝里：插成那个位置上的新收藏。拖着的是文件、拖了两个、已经收藏了的
+/// 都插不进。
+#[test]
+fn an_own_drag_of_one_new_folder_becomes_a_favorite_where_it_is_dropped() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let entry = |name: &str, kind| {
+        file_core::DirectoryEntry::new(
+            PathBuf::from("/w").join(name),
+            kind,
+            file_core::EntryMetadata::default(),
+            false,
+        )
+    };
+    let entries: crate::model::DirectoryEntrySnapshot = vec![
+        entry("a", file_core::FileKind::Directory),
+        entry("b", file_core::FileKind::Directory),
+        entry("f.txt", file_core::FileKind::File),
+    ]
+    .into();
+    let entries = entries.in_directory(Path::new("/w"));
+    browser.tab_mut().entries = entries.clone();
+    let makes_favorite = |browser: &mut FileBrowser, chosen: &[usize]| {
+        let selected = &mut browser.tab_mut().selected_paths;
+        selected.clear();
+        selected.select_indices(&entries, chosen.iter().copied());
+        browser.own_drag_makes_favorite()
+    };
+    assert!(!makes_favorite(&mut browser, &[2]), "文件");
+    assert!(!makes_favorite(&mut browser, &[0, 1]), "两个");
+    assert!(makes_favorite(&mut browser, &[0]));
+
+    let uris = desktop_linux::serialize_file_uri_list(&[PathBuf::from("/w/a")]);
+    drop(browser.update(Message::FilesDropped(
+        FileDropTarget::SidebarBookmarkSlot(crate::model::SidebarBookmarkDropSlot::Insert {
+            index: 0,
+        }),
+        uris.lines().map(str::to_owned).collect(),
+        DragOrigin::ThisApp,
+    )));
+
+    assert_eq!(
+        browser.sidebar_favorite_locations()[0].path,
+        PathBuf::from("/w/a")
+    );
+    assert!(!makes_favorite(&mut browser, &[0]), "已经收藏了");
+}

@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::StorageDeviceId;
-use tondo_ui::{fill, menu_item, nav, Element, MenuItem};
+use tondo_ui::{fill, menu_item, nav, DragOrigin, Element, MenuItem};
 
 use super::files::folder_takes;
 use super::MainShell;
 use crate::app::FileBrowser;
-use crate::model::{BrowserLocation, FileDropTarget, Message};
+use crate::model::{BrowserLocation, FileDropTarget, Message, SidebarBookmarkDropSlot};
 use crate::view::location_icon_symbol;
 
 #[derive(Clone, PartialEq)]
@@ -58,14 +58,20 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
             })
     };
     let trash = (tr!("Trash"), symbol(IconSymbol::Trash), Some(Place::Trash));
-    let mut sidebar = nav(here(browser)).section("", folders(false).chain(iter::once(trash)));
-    if browser
-        .sidebar_locations
-        .iter()
-        .any(|location| location.kind.is_user_favorite())
-    {
-        sidebar = sidebar.section(tr!("Favorites"), folders(true));
-    }
+    // 收藏空着时侧栏不画它，自己拖着一个还没收藏的文件夹进了窗口才露出来，好有地方放。
+    let mut sidebar = nav(here(browser))
+        .section("", folders(false).chain(iter::once(trash)))
+        .section(tr!("Favorites"), folders(true))
+        .inserts(
+            |shell: &MainShell, origin| {
+                origin == DragOrigin::ThisApp && shell.browser.own_drag_makes_favorite()
+            },
+            |shell: &mut MainShell, index, uris, origin| {
+                let slot = SidebarBookmarkDropSlot::Insert { index };
+                let target = FileDropTarget::SidebarBookmarkSlot(slot);
+                shell.dispatch(Message::FilesDropped(target, uris, origin));
+            },
+        );
     let devices = &browser.sidebar_devices.devices;
     if !devices.is_empty() {
         sidebar = sidebar.section(

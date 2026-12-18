@@ -13,8 +13,10 @@ use crate::appearance::list_panel_style;
 use crate::model::search::{same_tag_filter, SearchFilterPresetState};
 use crate::model::{
     Message, SearchDateField, SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset,
-    SearchFilterMenu, SearchFilterPick, SearchResultCompletion, SearchSizePreset,
-    SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
+    SearchFilterMenu, SearchFilterPick, SearchSizePreset, SearchWorkspaceState,
+};
+use crate::search_filter_labels::{
+    result_count_label, search_notices, tags_label, text_scope_label, time_label, types_label,
 };
 use crate::tags::TagColorLook;
 use bennu_preview::panel_text::readable_text;
@@ -34,8 +36,6 @@ const CHEVRON_SIZE: f32 = 10.0;
 const NARROW_MENU_WIDTH: f32 = 200.0;
 const WIDE_MENU_WIDTH: f32 = 260.0;
 const MENU_ITEM_CHECK_SIZE: f32 = 14.0;
-/// 类型名在按钮上最多写两个，再多写数量。
-const NAMED_TYPE_LIMIT: usize = 2;
 
 pub(super) fn search_filter_bar<'a>(
     browser: &'a FileBrowser,
@@ -105,49 +105,6 @@ pub(super) fn search_filter_bar<'a>(
         .width(Length::Fill)
         .style(list_panel_style)
         .into()
-}
-
-/// 已加载的结果数，还有下一页时带「+」。没有结果时不显示，列表的空提示会说明原因。
-fn result_count_label(search: &SearchWorkspaceState, loaded_results: usize) -> Option<String> {
-    if loaded_results == 0 {
-        return None;
-    }
-    Some(
-        if search.window.completion == Some(SearchResultCompletion::MoreAvailable) {
-            tr!("%1+ results", loaded_results)
-        } else if loaded_results == 1 {
-            tr!("1 result")
-        } else {
-            tr!("%1 results", loaded_results)
-        },
-    )
-}
-
-/// 结果之外要说的话：退化、正则限制、翻页失败、部分结果、截断。空结果的原因在列表里说。
-fn search_notices(search: &SearchWorkspaceState, loaded_results: usize) -> Vec<String> {
-    let mut notices = Vec::new();
-    if search.content_search_is_degraded() {
-        notices.push(tr!(
-            "Content indexing is unavailable; matching file names only."
-        ));
-    }
-    if search.filters.match_mode == SearchMatchMode::Regex {
-        notices.push(tr!("Regex mode matches file names only."));
-    }
-    if loaded_results > 0 {
-        if let Some(failure) = &search.window.failure {
-            notices.push(failure.clone());
-        }
-    }
-    if !search.window.is_loading {
-        if search.window.truncated {
-            notices.push(tr!(
-                "Result limit reached (%1); the oldest results were dropped. Narrow the search to see more.",
-                SEARCH_RESULT_TOTAL_LIMIT
-            ));
-        }
-    }
-    notices
 }
 
 fn scope_filter<'a>(
@@ -229,32 +186,6 @@ fn types_filter<'a>(
     )
 }
 
-/// 没选写「所有类型」；选一两种写名字（自定义后缀算一种，写「自定义」）；更多写数量。
-fn types_label(filters: &SearchFilterPresetState, type_order: &[SearchEntryTypePreset]) -> String {
-    let mut names = type_order
-        .iter()
-        .filter(|entry_type| filters.entry_type_is_selected(**entry_type))
-        .map(|entry_type| entry_type.label())
-        .collect::<Vec<_>>();
-    // 在设置里藏起来的类型仍可能选着（藏之前选的），也要算上。
-    names.extend(
-        filters
-            .selected_entry_types
-            .iter()
-            .filter(|entry_type| !type_order.contains(entry_type))
-            .map(|entry_type| entry_type.label()),
-    );
-    if filters.custom_extensions_are_active() {
-        names.push(tr!("Custom"));
-    }
-    match names.len() {
-        0 => tr!("All types"),
-        1 => names.remove(0),
-        count if count <= NAMED_TYPE_LIMIT => tr!("%1, %2", names[0].clone(), names[1].clone()),
-        count => tr!("%1 types", count),
-    }
-}
-
 /// 「标签」：已知标签多选，选上的都要有。一个已知标签都没有、也没有在筛的时候不出现。
 /// 同名不同色是两个标签，名字后面写上颜色；`标签:工作` 只写了名字，写「任何颜色」。
 fn tags_filter<'a>(
@@ -296,11 +227,7 @@ fn tags_filter<'a>(
             .collect::<Vec<_>>();
         menu_panel(items, NARROW_MENU_WIDTH)
     });
-    let label = match required.as_slice() {
-        [] => tr!("Tags"),
-        [only] => only.name.clone(),
-        several => tr!("%1 tags", several.len()),
-    };
+    let label = tags_label(required);
     Some(anchored_dropdown(
         filter_button(
             Some(IconSymbol::Tag),
@@ -322,10 +249,7 @@ fn text_scope_filter<'a>(
     if filters.match_mode == SearchMatchMode::Regex {
         return filter_button_face(None, tr!("Name only"), false).into();
     }
-    let label = |scope| match scope {
-        SearchTextScope::NameAndContent => tr!("Name & content"),
-        SearchTextScope::NameOnly => tr!("Name only"),
-    };
+    let label = text_scope_label;
     let items = [SearchTextScope::NameAndContent, SearchTextScope::NameOnly]
         .into_iter()
         .map(|scope| {
@@ -387,19 +311,6 @@ fn time_filter<'a>(
         ),
         panel,
     )
-}
-
-/// 「任意时间」或「修改于近 7 天」。
-fn time_label(filters: &SearchFilterPresetState) -> String {
-    if filters.date_preset == SearchDatePreset::Any {
-        return filters.date_preset.label();
-    }
-    let preset = filters.date_preset.label();
-    match filters.date_field {
-        SearchDateField::Modified => tr!("Modified · %1", preset),
-        SearchDateField::Created => tr!("Created · %1", preset),
-        SearchDateField::Accessed => tr!("Accessed · %1", preset),
-    }
 }
 
 fn size_filter<'a>(

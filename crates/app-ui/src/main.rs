@@ -65,6 +65,7 @@ mod progress_ring;
 mod right_dock;
 mod root_groups;
 mod runtime_logging;
+mod search_filter_labels;
 mod search_result_text;
 mod selection_marquee;
 mod selection_summary;

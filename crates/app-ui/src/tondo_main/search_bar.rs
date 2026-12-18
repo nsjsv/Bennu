@@ -1,0 +1,335 @@
+//! 搜索结果上方的筛选条：一排小按钮（范围、类型、找名字还是连内容、时间、大小、标签、正则），每个写着现在的值，
+//! 改过的亮着；点开是菜单。后面是结果数、提示、关闭。按钮上的字和 iced 版同一份（`search_filter_labels`）。
+//! 自定义后缀、自定义大小这些要打字的还没有：菜单里放不了输入框。
+
+use bennu_theme::icons::IconSymbol;
+use file_search::{SearchMatchMode, SearchTextScope};
+use tondo_ui::{
+    button, container, fill, icon, icon_button, menu_button, menu_item, row, separator, text,
+    tooltip, wrap, Align, Corner, Edges, Element, MenuItem, TextSize, Tone,
+};
+
+use super::MainShell;
+use crate::model::{
+    Message, SearchDateField, SearchDatePreset, SearchFilterPick, SearchSizePreset,
+    SearchWorkspaceState,
+};
+use crate::search_filter_labels::{
+    result_count_label, search_notices, tags_label, text_scope_label, time_label, types_label,
+};
+use crate::tags::TagColorLook;
+
+const FILTER_ICON: f32 = 14.0;
+
+pub(super) fn search_bar(
+    shell: &MainShell,
+    search: &SearchWorkspaceState,
+    results: usize,
+) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let filters = &search.filters;
+    let type_order = browser
+        .user_config()
+        .context_menus
+        .search_entry_type_items();
+    let regex = filters.match_mode == SearchMatchMode::Regex;
+    let mut parts = vec![
+        filter(
+            shell,
+            Some(IconSymbol::Search),
+            search.root.selected_scope().label(),
+            false,
+            scope_menu,
+        ),
+        filter(
+            shell,
+            Some(IconSymbol::File),
+            types_label(filters, &type_order),
+            !filters.selected_entry_types.is_empty() || filters.custom_extensions_are_active(),
+            types_menu,
+        ),
+    ];
+    // 正则只在名字上找：固定写「仅文件名」，不能改。
+    parts.push(match regex {
+        true => face(
+            shell,
+            None,
+            text_scope_label(SearchTextScope::NameOnly),
+            false,
+        ),
+        false => filter(
+            shell,
+            None,
+            text_scope_label(filters.text_scope),
+            filters.text_scope != SearchTextScope::NameAndContent,
+            text_scope_menu,
+        ),
+    });
+    parts.push(filter(
+        shell,
+        Some(IconSymbol::History),
+        time_label(filters),
+        filters.date_preset != SearchDatePreset::Any,
+        time_menu,
+    ));
+    parts.push(filter(
+        shell,
+        Some(IconSymbol::HardDrive),
+        filters.size_preset.label(),
+        filters.size_preset != SearchSizePreset::Any,
+        size_menu,
+    ));
+    // 一个已知标签都没有、也没在筛的时候不出现。
+    if !browser.known_tags.is_empty() || !filters.required_tags.is_empty() {
+        parts.push(filter(
+            shell,
+            Some(IconSymbol::Tag),
+            tags_label(&filters.required_tags),
+            !filters.required_tags.is_empty(),
+            tags_menu,
+        ));
+    }
+    parts.push(
+        tooltip(
+            icon_button(shell.pictures.symbol(IconSymbol::Regex))
+                .toggled(regex)
+                .on_press(|shell: &mut MainShell| shell.dispatch(Message::SearchRegexToggled)),
+            tr!("Regex"),
+        )
+        .into(),
+    );
+    if !filters.is_default() {
+        parts.push(
+            button(tr!("Reset filters"))
+                .plain()
+                .on_press(|shell: &mut MainShell| shell.dispatch(Message::SearchFiltersReset))
+                .into(),
+        );
+    }
+    if let Some(count) = result_count_label(search, results) {
+        parts.push(text(count).size(TextSize::Caption).tone(Tone::Muted).into());
+    }
+    let notices = search_notices(search, results);
+    if !notices.is_empty() {
+        parts.push(
+            tooltip(
+                icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
+                    .size(FILTER_ICON)
+                    .tone(Tone::Danger),
+                notices.join("\n"),
+            )
+            .into(),
+        );
+    }
+    let close = tooltip(
+        icon_button(shell.pictures.symbol(IconSymbol::Close))
+            .on_press(|shell: &mut MainShell| shell.dispatch(Message::SearchWorkspaceClosed)),
+        tr!("Close search"),
+    );
+    row![container(wrap(parts).gap(6.0)).width(fill()), close,]
+        .gap(10.0)
+        .align(Align::Start)
+        .padding(Edges {
+            top: 6.0,
+            bottom: 6.0,
+            left: 4.0,
+            right: 4.0,
+        })
+        .width(fill())
+        .into()
+}
+
+/// 带当前值的筛选按钮，点开是 `items` 给的菜单。
+fn filter(
+    shell: &MainShell,
+    symbol: Option<IconSymbol>,
+    label: String,
+    active: bool,
+    items: fn(&MainShell) -> Vec<MenuItem<MainShell>>,
+) -> Element<MainShell> {
+    menu_button(face(shell, symbol, label, active), items).into()
+}
+
+/// 按钮的样子：图标、当前值、往下的小箭头；改过的垫一层淡的强调色。
+fn face(
+    shell: &MainShell,
+    symbol: Option<IconSymbol>,
+    label: String,
+    active: bool,
+) -> Element<MainShell> {
+    let tone = match active {
+        true => Tone::OnAccentSoft,
+        false => Tone::Text,
+    };
+    let mut parts: Vec<Element<MainShell>> = Vec::new();
+    if let Some(symbol) = symbol {
+        parts.push(
+            icon(shell.pictures.symbol(symbol))
+                .size(FILTER_ICON)
+                .tone(tone)
+                .into(),
+        );
+    }
+    parts.push(text(label).size(TextSize::Caption).tone(tone).into());
+    parts.push(
+        icon(tondo_ui::Icon::ChevronDown)
+            .size(FILTER_ICON - 2.0)
+            .tone(Tone::Muted)
+            .into(),
+    );
+    let face = container(row(parts).gap(5.0).align(Align::Center).padding(Edges {
+        top: 5.0,
+        bottom: 5.0,
+        left: 9.0,
+        right: 9.0,
+    }))
+    .corner(Corner::Control);
+    match active {
+        true => face.background(Tone::AccentSoft).into(),
+        false => face.border(Tone::Outline, 1.0).into(),
+    }
+}
+
+/// 筛选条只在看搜索结果时画，菜单开着时也是。
+fn searching(browser: &crate::app::FileBrowser) -> &SearchWorkspaceState {
+    browser.active_search().expect("筛选条只在看搜索结果时画")
+}
+
+fn pick(label: String, checked: bool, message: Message) -> MenuItem<MainShell> {
+    menu_item(label)
+        .checked(checked)
+        .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+}
+
+/// 在哪儿找。「上次位置」后面写是哪个文件夹。
+fn scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let search = searching(&shell.browser);
+    let selected = search.root.selected_scope();
+    let last = search.root.last_location_directory();
+    search
+        .root
+        .available_scopes()
+        .into_iter()
+        .map(|scope| {
+            let label = match (
+                scope == crate::model::SearchDirectoryScope::LastLocation,
+                last,
+            ) {
+                (true, Some(directory)) => format!("{} · {}", scope.label(), directory.display()),
+                _ => scope.label(),
+            };
+            pick(
+                label,
+                scope == selected,
+                Message::SearchFilterPicked(SearchFilterPick::Scope(scope)),
+            )
+        })
+        .collect()
+}
+
+fn types_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let browser = &shell.browser;
+    let search = searching(browser);
+    browser
+        .user_config()
+        .context_menus
+        .search_entry_type_items()
+        .into_iter()
+        .map(|entry_type| {
+            pick(
+                entry_type.label(),
+                search.filters.entry_type_is_selected(entry_type),
+                Message::SearchEntryTypeToggled(entry_type),
+            )
+        })
+        .collect()
+}
+
+fn text_scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let search = searching(&shell.browser);
+    [SearchTextScope::NameAndContent, SearchTextScope::NameOnly]
+        .into_iter()
+        .map(|scope| {
+            pick(
+                text_scope_label(scope),
+                scope == search.filters.text_scope,
+                Message::SearchFilterPicked(SearchFilterPick::TextScope(scope)),
+            )
+        })
+        .collect()
+}
+
+/// 先选按哪个时间（修改、创建、访问），再选多近。
+fn time_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let search = searching(&shell.browser);
+    let filters = &search.filters;
+    let mut items: Vec<MenuItem<MainShell>> = SearchDateField::ALL
+        .into_iter()
+        .map(|field| {
+            pick(
+                field.label(),
+                field == filters.date_field,
+                Message::SearchDateFieldSelected(field),
+            )
+        })
+        .collect();
+    items.push(separator());
+    items.extend(SearchDatePreset::ALL.into_iter().map(|preset| {
+        pick(
+            preset.label(),
+            preset == filters.date_preset,
+            Message::SearchFilterPicked(SearchFilterPick::DatePreset(preset)),
+        )
+    }));
+    items
+}
+
+fn size_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let search = searching(&shell.browser);
+    SearchSizePreset::ALL
+        .into_iter()
+        .map(|preset| {
+            pick(
+                preset.label(),
+                preset == search.filters.size_preset,
+                Message::SearchFilterPicked(SearchFilterPick::Size(preset)),
+            )
+        })
+        .collect()
+}
+
+/// 已知标签多选，选上的都要有；同名不同色是两个标签，后面写颜色。
+fn tags_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let browser = &shell.browser;
+    let search = searching(browser);
+    let filters = &search.filters;
+    let mut choices: Vec<file_search::TagFilter> = browser
+        .known_tags
+        .iter()
+        .map(|tag| file_search::TagFilter {
+            name: tag.name.as_str().to_owned(),
+            color: Some(tag.color),
+        })
+        .collect();
+    for tag in &filters.required_tags {
+        if !choices
+            .iter()
+            .any(|choice| crate::model::search::same_tag_filter(choice, tag))
+        {
+            choices.push(tag.clone());
+        }
+    }
+    choices
+        .into_iter()
+        .map(|tag| {
+            let color = tag
+                .color
+                .map_or_else(|| tr!("Any color"), TagColorLook::label);
+            pick(
+                format!("{} · {}", tag.name, color),
+                filters.requires_tag(&tag),
+                Message::SearchTagToggled(tag),
+            )
+        })
+        .collect()
+}

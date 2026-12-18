@@ -10,6 +10,7 @@ mod files;
 mod keys;
 mod menu;
 mod pictures;
+mod search_bar;
 mod sidebar;
 mod tabs;
 mod thumbnails;

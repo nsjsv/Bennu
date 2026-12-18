@@ -14,6 +14,7 @@ use tondo_ui::{
     text_input, Align, Column, Corner, Element, List, Selection, SortOrder, TextSize, Tone,
 };
 
+use super::search_bar::search_bar;
 use super::{menu, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
@@ -114,10 +115,12 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         BrowserLocation::Administrator(directory) => {
             column![administrator_notice(shell, directory), area].into()
         }
-        BrowserLocation::Directory(_)
-        | BrowserLocation::Trash
-        | BrowserLocation::Search(_)
-        | BrowserLocation::Network(_) => area,
+        BrowserLocation::Search(search) => {
+            column![search_bar(shell, search, tab.entries.len()), area].into()
+        }
+        BrowserLocation::Directory(_) | BrowserLocation::Trash | BrowserLocation::Network(_) => {
+            area
+        }
     }
 }
 

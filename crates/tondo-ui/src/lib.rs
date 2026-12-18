@@ -32,6 +32,7 @@ mod widgets {
     pub mod lazy;
     pub mod list;
     pub mod menu;
+    pub mod menu_button;
     pub mod menu_item;
     pub mod morph;
     pub mod nav;
@@ -95,6 +96,7 @@ pub use widgets::layout::{
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
+pub use widgets::menu_button::{menu_button, MenuButton};
 pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, Nav};

@@ -610,3 +610,44 @@ fn a_right_click_on_a_nav_entry_opens_the_menu_for_that_entry() {
     assert_eq!(harness.runtime.app().ejected, vec![1]);
     assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
 }
+
+/// 点菜单按钮在它下面弹出菜单（至少和按钮一样宽），点一项做事、收起。
+#[test]
+fn a_menu_button_drops_its_menu_below_and_an_item_closes_it() {
+    #[derive(Default)]
+    struct Filters {
+        picked: Option<&'static str>,
+    }
+    impl App for Filters {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            crate::column![crate::menu_button(
+                text("范围").width(120.0).height(30.0),
+                |_: &Filters| {
+                    vec![
+                        menu_item("这里").on_press(|app: &mut Filters| app.picked = Some("这里")),
+                        menu_item("所有位置")
+                            .on_press(|app: &mut Filters| app.picked = Some("所有位置")),
+                    ]
+                },
+            )]
+            .padding(10)
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Filters::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness.click(40.0, 25.0);
+    harness.settle();
+    let popups = harness.runtime.popups(MAIN_WINDOW);
+    let [menu] = popups.as_slice() else {
+        panic!("开着一块菜单：{popups:?}");
+    };
+    assert_eq!(menu.side, PopupSide::Below);
+    assert!(menu.body.width >= 120, "{menu:?}");
+    let (x, y) = row_center(menu, 34.0 * 1.5);
+    harness.point_at(Some(menu.id), x, y);
+    harness.click(x, y);
+    harness.settle();
+    assert_eq!(harness.runtime.app().picked, Some("所有位置"));
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+}

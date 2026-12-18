@@ -61,6 +61,7 @@ pub struct TextInput<S: 'static> {
     lines: Lines,
     on_change: Option<ChangeAction<S>>,
     on_submit: Option<SubmitAction<S>>,
+    on_cancel: Option<SubmitAction<S>>,
     /// 描述里说该不该有焦点；`None` 是不管，由点击、Tab 定。
     wants_focus: Option<bool>,
     on_focus: Option<FocusAction<S>>,
@@ -150,6 +151,7 @@ fn field<S: 'static>(value: String, lines: Lines) -> TextInput<S> {
         lines,
         on_change: None,
         on_submit: None,
+        on_cancel: None,
         wants_focus: None,
         on_focus: None,
         has_focus: false,
@@ -204,6 +206,12 @@ impl<S: 'static> TextInput<S> {
     /// 单行输入框按回车做什么。
     pub fn on_submit(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_submit = Some(Rc::new(action));
+        self
+    }
+
+    /// 按 Esc 做什么（放弃改名）：先做它，焦点再走。和点到别处走了焦点分得开。
+    pub fn on_cancel(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_cancel = Some(Rc::new(action));
         self
     }
 
@@ -332,6 +340,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         self.lines = incoming.lines;
         self.on_change = incoming.on_change;
         self.on_submit = incoming.on_submit;
+        self.on_cancel = incoming.on_cancel;
         self.frame = incoming.frame;
         change
     }
@@ -587,6 +596,9 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 Status::Handled
             }
             Event::Key(input) if input.key == Key::Escape => {
+                if let Some(cancel) = self.on_cancel.clone() {
+                    cx.update(|app| cancel(app));
+                }
                 cx.release_focus();
                 Status::Handled
             }

@@ -830,6 +830,8 @@ pub(crate) enum Message {
     RenameInputChanged(String),
     RenameInputUndoRequested,
     RenameInputRedoRequested,
+    /// 改名框里按了 Esc（Tondo 的输入框自己收着 Esc，交回这一条）：放弃，不提交。
+    RenameCanceled,
     BeginRename(PathBuf),
     OpenTerminalHere(PathBuf),
     RenameSelected,

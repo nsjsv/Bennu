@@ -1131,6 +1131,7 @@ impl FileBrowser {
             Message::RenameInputChanged(value) => self.apply_rename_input_change(value),
             Message::RenameInputUndoRequested => self.undo_rename_input_change(),
             Message::RenameInputRedoRequested => self.redo_rename_input_change(),
+            Message::RenameCanceled => self.cancel_rename(),
             Message::BeginRename(path) => self.begin_rename(path),
             Message::OpenTerminalHere(directory) => self.open_terminal_here(directory),
             Message::RenameSelected => self.commit_rename(),

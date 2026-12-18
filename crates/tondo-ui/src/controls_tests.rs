@@ -331,6 +331,8 @@ fn progress_glides_to_new_values_and_stops() {
 struct Rename {
     name: String,
     submitted: bool,
+    canceled: bool,
+    focused: bool,
 }
 
 impl App for Rename {
@@ -344,7 +346,9 @@ impl App for Rename {
                     app.name = text;
                 }
             })
-            .on_submit(|app: &mut Rename| app.submitted = true)]
+            .on_submit(|app: &mut Rename| app.submitted = true)
+            .on_cancel(|app: &mut Rename| app.canceled = true)
+            .on_focus(|app: &mut Rename, focused| app.focused = focused)]
         .padding(16)
         .into()
     }
@@ -410,6 +414,25 @@ fn typing_and_the_input_method_edit_the_app_value() {
     harness.send(typed("x"));
     harness.settle();
     assert_eq!(harness.runtime.app().name, "x/abc文");
+}
+
+/// 按 Esc 是放弃（改名放弃、不提交），点到别处只是走了焦点：应用分得开这两件事。
+#[test]
+fn escape_cancels_while_clicking_elsewhere_only_leaves() {
+    let mut harness = Harness::new(Rename::default(), WIDTH, 120);
+    harness.settle();
+    harness.click(100.0, 36.0);
+    harness.settle();
+    assert!(harness.runtime.app().focused);
+    harness.click(100.0, 100.0);
+    harness.settle();
+    let app = harness.runtime.app();
+    assert!(!app.focused && !app.canceled, "点到别处不算放弃");
+    harness.click(100.0, 36.0);
+    harness.send(key(tondo::Key::Escape));
+    harness.settle();
+    let app = harness.runtime.app();
+    assert!(!app.focused && app.canceled && !app.submitted);
 }
 
 /// 滑块悬停时整条被窗口的悬停底包着，圆钮自己不亮光晕（2026-12-14 用户：「拖动条没有鼠标悬浮高亮。是有的，

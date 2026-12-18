@@ -5,6 +5,7 @@
 
 mod files;
 mod keys;
+mod menu;
 mod pictures;
 mod sidebar;
 mod toolbar;
@@ -23,7 +24,7 @@ use crate::command_line::ApplicationLaunchRequest;
 use crate::model::Message;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::{TextFocus, UiRequest};
+use crate::ui_request::{TextField, TextFocus, UiRequest};
 use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
@@ -53,6 +54,7 @@ pub(crate) fn run(
         listening: HashMap::new(),
         pictures: Pictures::default(),
         window_state: WindowState::default(),
+        search_focused: false,
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -68,6 +70,8 @@ pub(crate) struct MainShell {
     pictures: Pictures,
     /// 窗口管理器说的：最大化没有、能做什么（自己画的窗口按钮照它）。
     window_state: WindowState,
+    /// 搜索框拿着键盘焦点：这时文件列表不要焦点（快捷键、Ctrl+F 把焦点给搜索框）。
+    search_focused: bool,
 }
 
 impl MainShell {
@@ -130,6 +134,10 @@ impl MainShell {
             UiRequest::ReadTextFocus(reply) => {
                 let _ = reply.send(TextFocus::NoText);
             }
+            UiRequest::Focus {
+                field: TextField::Search,
+                ..
+            } => self.search_focused = true,
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }

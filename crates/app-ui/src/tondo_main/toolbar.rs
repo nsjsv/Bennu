@@ -4,7 +4,7 @@ use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    button, drag_window, fill, icon, icon_button, row, space, text, text_input, tooltip,
+    button, drag_window, fill, icon, icon_button, item, row, space, text, text_input, tooltip,
     window_button, Align, Edges, Element, Tone, WindowButton,
 };
 
@@ -18,6 +18,7 @@ pub(super) const HEADER_HEIGHT: f32 = 52.0;
 const SECOND_ROW_HEIGHT: f32 = 40.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const INSET: f32 = 12.0;
+const ADDRESS_HEIGHT: f32 = 32.0;
 
 /// `start`、`end` 是排在用户那几项前后的（窗口按钮、设置），侧栏藏起来时它们挪到这里。
 pub(super) fn toolbar(
@@ -75,6 +76,8 @@ fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
             text_input(value)
                 .icon(shell.pictures.symbol(IconSymbol::Search))
                 .placeholder(tr!("Search"))
+                .focused(shell.search_focused)
+                .on_focus(|shell: &mut MainShell, focused| shell.search_focused = focused)
                 .on_change(|shell: &mut MainShell, value| {
                     shell.dispatch(Message::SearchInputChanged(value));
                 })
@@ -115,10 +118,32 @@ fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
     .into()
 }
 
-/// 地址栏：一段段的路径，点哪段去哪。
+/// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。
 fn address(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let pane = browser.active_pane_id();
+    let editing = browser
+        .pane_view(pane)
+        .expect("活动窗格一直在")
+        .address_editing;
+    if let Some(session) = editing {
+        return text_input(session.draft.as_str())
+            .focused(true)
+            .on_change(move |shell: &mut MainShell, draft| {
+                shell.dispatch(Message::AddressDraftChanged(pane, draft));
+            })
+            .on_submit(move |shell: &mut MainShell| {
+                shell.dispatch(Message::AddressEditingSubmitted(pane));
+            })
+            // Esc、点到别处都是不改了。
+            .on_focus(move |shell: &mut MainShell, focused| {
+                if !focused {
+                    shell.dispatch(Message::AddressInputFocusChecked(pane, false));
+                }
+            })
+            .width(fill())
+            .into();
+    }
     let directory = match &browser.tab().location {
         BrowserLocation::Directory(directory) => directory,
         BrowserLocation::Trash => return text(tr!("Trash")).into(),
@@ -150,6 +175,13 @@ fn address(shell: &MainShell) -> Element<MainShell> {
                 .into(),
         );
     }
+    segments.push(
+        item(space(fill(), ADDRESS_HEIGHT))
+            .on_press(move |shell: &mut MainShell| {
+                shell.dispatch(Message::AddressEditingRequested(pane));
+            })
+            .into(),
+    );
     row(segments)
         .gap(2.0)
         .align(Align::Center)

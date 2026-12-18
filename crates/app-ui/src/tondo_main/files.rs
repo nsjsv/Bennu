@@ -1,15 +1,16 @@
 //! 文件区：详细列表或图标网格，看的是现在这个标签的条目。选中、排序都交给状态机，下次描述照它画。
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bennu_preview::entry_icons::file_entry_icon;
-use file_core::{FileKind, SortDirection};
+use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo_ui::{
-    column, details, grid, row, space, text, Align, Column, Element, List, Selection, SortOrder,
-    TextSize, Tone,
+    column, context_menu, details, fill, grid, row, space, text, text_input, Align, Column,
+    Element, List, Selection, SortOrder, TextSize, Tone,
 };
 
-use super::MainShell;
+use super::{menu, MainShell};
 use crate::app::FileBrowser;
 use crate::list_cell_text::column_text;
 use crate::model::{BrowserViewMode, ListColumnConfig, ListColumnKind, ListSelection, Message};
@@ -31,31 +32,38 @@ pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
     let chosen = browser.list_selection();
     let entries = tab.entries.clone();
     let positions = entries.clone();
-    list.order(
-        move |index| entries[index].path().to_path_buf(),
-        move |path: &std::path::PathBuf| positions.position(path),
-    )
-    .selection(Selection::new(chosen.ranges, chosen.anchor, chosen.cursor))
-    .on_select(move |shell: &mut MainShell, selection: Selection| {
-        let chosen = ListSelection {
-            ranges: selection.ranges().to_vec(),
-            anchor: selection.anchor(),
-            cursor: selection.cursor(),
-        };
-        shell.dispatch(Message::ListSelectionChosen(pane, chosen));
-    })
-    .on_activate(|shell: &mut MainShell, index| {
-        let entry = &shell.browser.tab().entries[index];
-        let path = entry.path().to_path_buf();
-        let message = match entry.followed_kind() {
-            FileKind::Directory => Message::NavigateTo(path),
-            _ => Message::OpenPath(path),
-        };
-        shell.dispatch(message);
-    })
-    .focused(true)
-    .background(Tone::Card)
-    .into()
+    let list = list
+        .order(
+            move |index| entries[index].path().to_path_buf(),
+            move |path: &PathBuf| positions.position(path),
+        )
+        .selection(Selection::new(chosen.ranges, chosen.anchor, chosen.cursor))
+        .on_select(move |shell: &mut MainShell, selection: Selection| {
+            let chosen = ListSelection {
+                ranges: selection.ranges().to_vec(),
+                anchor: selection.anchor(),
+                cursor: selection.cursor(),
+            };
+            shell.dispatch(Message::ListSelectionChosen(pane, chosen));
+        })
+        .on_activate(|shell: &mut MainShell, index| {
+            let entry = &shell.browser.tab().entries[index];
+            let path = entry.path().to_path_buf();
+            let message = match entry.followed_kind() {
+                FileKind::Directory => Message::NavigateTo(path),
+                _ => Message::OpenPath(path),
+            };
+            shell.dispatch(message);
+        })
+        .focused(files_take_keys(shell))
+        .background(Tone::Card);
+    // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
+    let place = (
+        tab.id,
+        std::mem::discriminant(&tab.location),
+        tab.location.directory().map(Path::to_path_buf),
+    );
+    Element::from(context_menu(list, menu::file_menu)).key(place)
 }
 
 fn detail_list(browser: &FileBrowser) -> List<MainShell> {
@@ -101,7 +109,7 @@ fn detail_list(browser: &FileBrowser) -> List<MainShell> {
                 ListColumnKind::Name => row![
                     entry_icon(shell, index, icon_side),
                     space(NAME_GAP, 0),
-                    text(entry.name().to_string_lossy()).tone(tone),
+                    name(browser, entry, tone),
                 ]
                 .align(Align::Center)
                 .into(),
@@ -151,7 +159,7 @@ fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
             };
             column![
                 entry_icon(shell, index, icon_side),
-                text(entry.name().to_string_lossy()).tone(tone),
+                name(browser, entry, tone),
             ]
             .gap(8.0)
             .padding(10)
@@ -160,6 +168,27 @@ fn icon_grid(browser: &FileBrowser) -> List<MainShell> {
             .into()
         },
     )
+}
+
+/// 文字框（搜索、改名、编辑地址）开着时键盘归它，不然归文件列表。
+fn files_take_keys(shell: &MainShell) -> bool {
+    let browser = &shell.browser;
+    !shell.search_focused && browser.renaming.is_none() && browser.address_editing.is_none()
+}
+
+/// 条目的名字；正在改名的那个是改名框。
+fn name(browser: &FileBrowser, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
+    if browser.renaming.as_deref() != Some(entry.path()) {
+        return text(entry.name().to_string_lossy()).tone(tone).into();
+    }
+    text_input(browser.rename_input.as_str())
+        .focused(true)
+        .invalid(browser.rename_hint().is_some())
+        .on_change(|shell: &mut MainShell, name| shell.dispatch(Message::RenameInputChanged(name)))
+        .on_submit(|shell: &mut MainShell| shell.dispatch(Message::RenameSelected))
+        .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::RenameCanceled))
+        .width(fill())
+        .into()
 }
 
 fn entry_icon(shell: &MainShell, index: usize, side: f32) -> Element<MainShell> {

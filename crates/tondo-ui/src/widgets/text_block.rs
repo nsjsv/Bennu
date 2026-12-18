@@ -150,7 +150,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         }
         let (_, _, paragraph) = self.shaped.as_ref().expect("刚排好");
         let natural = match self.frame.width {
-            Length::Hug => paragraph.width().ceil(),
+            Length::Hug | Length::Shrink => paragraph.width().ceil(),
             _ => width,
         };
         let height = paragraph.height().ceil();

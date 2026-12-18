@@ -4,7 +4,9 @@
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{button, column, dialog, row, text, text_input, App, Element, WindowId};
+use crate::{
+    button, column, dialog, row, scroll, text, text_input, App, Element, Length, WindowId,
+};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 360;
@@ -288,4 +290,52 @@ fn press_in_asking(harness: &mut Harness<Asking>, key: Key) {
         text: None,
         modifiers: Modifiers::default(),
     }));
+}
+
+/// 标题、一列能滚的行、底下一个按钮。
+struct Long {
+    lines: usize,
+}
+
+impl App for Long {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let lines = (0..self.lines)
+            .map(|line| text(format!("第 {line} 行")).into())
+            .collect();
+        let content = column![
+            text("标题"),
+            scroll(crate::column(lines)).height(Length::Shrink),
+            button("好"),
+        ]
+        .gap(8.0);
+        column![dialog(Some(content.into()))].into()
+    }
+}
+
+#[test]
+fn a_dialog_taller_than_the_window_shrinks_only_its_scroll_area() {
+    let mut harness = Harness::new(Long { lines: 3 }, 400, 600);
+    harness.settle();
+    let scroll = harness
+        .runtime
+        .bounds_of::<crate::Scroll<Long>>(crate::MAIN_WINDOW)[0];
+    let texts = harness.runtime.bounds_of::<crate::Text>(crate::MAIN_WINDOW);
+    let last = texts[3];
+    assert_eq!(
+        scroll.y + scroll.height,
+        last.y + last.height,
+        "放得下时滚动区和里面的行一样高，框不撑满窗口"
+    );
+    harness.change(|app| app.lines = 200);
+    harness.settle();
+    let scroll = harness
+        .runtime
+        .bounds_of::<crate::Scroll<Long>>(crate::MAIN_WINDOW)[0];
+    let button = harness
+        .runtime
+        .bounds_of::<crate::Button<Long>>(crate::MAIN_WINDOW)[0];
+    assert!(
+        button.y + button.height <= 600 && button.y > scroll.y + scroll.height,
+        "放不下时按钮还在窗口里、在滚动区下面：{scroll:?} {button:?}"
+    );
 }

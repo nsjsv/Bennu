@@ -10,6 +10,9 @@ pub enum Length {
     Fixed(f32),
     /// 占满剩下的空间，带比例：`Fill(2.0)` 分到 `Fill(1.0)` 的两倍。
     Fill(f32),
+    /// 按内容，排不下时先让：一排里在按内容、固定的后面量，只拿它们剩下的。对话框里的滚动区用它：框按内容
+    /// 高，窗口矮时只有它变矮，底下的按钮还在框里。
+    Shrink,
 }
 
 impl From<f32> for Length {
@@ -185,7 +188,7 @@ impl Align {
 /// 一个方向的长度要求、内容的大小和可用空间定出这个方向的尺寸（物理像素）。
 fn resolve(length: Length, content: f32, available: f32, scale: f32) -> f32 {
     match length {
-        Length::Hug => content.min(available),
+        Length::Hug | Length::Shrink => content.min(available),
         Length::Fixed(logical) => logical * scale,
         Length::Fill(_) => {
             if available.is_finite() {

@@ -4,6 +4,7 @@ use tondo::Painter;
 
 use crate::element::Element;
 use crate::theme::{Corner, Tone};
+use crate::tree::NodeId;
 use crate::units::{Align, Axis, Constraints, Edges, Extent, Frame, Length};
 use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
 
@@ -115,7 +116,8 @@ impl<S: 'static> Widget<S> for StackWidget {
     }
 }
 
-/// 沿一个方向排：先量按内容、固定的，剩下的空间按比例分给占满的，交叉方向按对齐摆。
+/// 沿一个方向排：先量按内容、固定的，再按先后量让出来的（[`Length::Shrink`]），剩下的空间按比例分给占满的，
+/// 交叉方向按对齐摆。
 fn linear<S: 'static>(
     cx: &mut LayoutCx<'_, S>,
     props: &StackProps,
@@ -134,16 +136,23 @@ fn linear<S: 'static>(
     let mut sizes = vec![Extent::ZERO; children.len()];
     let mut used = 0.0;
     let mut weights = 0.0;
-    for (index, child) in children.iter().enumerate() {
-        let frame = cx.frame_of(*child);
-        if let Length::Fill(weight) = main_length(axis, frame) {
-            weights += weight;
-            continue;
-        }
+    let mut measure_in_turn = |cx: &mut LayoutCx<'_, S>, index: usize, child: NodeId| {
         let remaining = (room_main - gaps - used).max(0.0);
-        let size = cx.measure(*child, constraints_along(axis, remaining, room_cross));
+        let size = cx.measure(child, constraints_along(axis, remaining, room_cross));
         used += along(axis, size.width, size.height).0;
         sizes[index] = size;
+    };
+    for (index, child) in children.iter().enumerate() {
+        match main_length(axis, cx.frame_of(*child)) {
+            Length::Fill(weight) => weights += weight,
+            Length::Shrink => {}
+            Length::Hug | Length::Fixed(_) => measure_in_turn(cx, index, *child),
+        }
+    }
+    for (index, child) in children.iter().enumerate() {
+        if main_length(axis, cx.frame_of(*child)) == Length::Shrink {
+            measure_in_turn(cx, index, *child);
+        }
     }
     let free = (room_main - gaps - used).max(0.0);
     for (index, child) in children.iter().enumerate() {

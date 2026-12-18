@@ -14,6 +14,7 @@ mod pictures;
 mod search_bar;
 mod sidebar;
 mod tabs;
+mod tag_editor;
 mod thumbnails;
 mod toolbar;
 mod transfer_dialogs;

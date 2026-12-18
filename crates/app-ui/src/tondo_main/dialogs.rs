@@ -74,7 +74,11 @@ fn asking<'a>(
         Modal::NetworkAddress(open) => {
             not_moved_yet(tr!("Connect to %1", open.label()), Message::DismissFloating)
         }
-        Modal::TagEditor(_) => not_moved_yet(tr!("Tags"), Message::DismissFloating),
+        Modal::TagEditor(editor) => (
+            super::tag_editor::tag_editor(shell, editor),
+            WIDTH,
+            Message::DismissFloating,
+        ),
         Modal::BatchRename(_) => not_moved_yet(
             tr!("Batch Rename"),
             Message::BatchRename(BatchRenameMessage::Cancel),

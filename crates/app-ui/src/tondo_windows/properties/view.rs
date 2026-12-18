@@ -5,7 +5,7 @@ use bennu_theme::icons::IconSymbol;
 use file_core::{FolderEmblem, FolderStyleEdit, TagColor};
 use tondo_ui::{
     button, chip, column, icon_button, progress, progress_ring, row, select, text, tooltip, wrap,
-    Align, Dot, Element, TextSize, Tone,
+    Align, Element, TextSize, Tone,
 };
 
 use super::{Group, Heading, PropertiesSnapshot, Row};
@@ -14,6 +14,7 @@ use crate::model::{
     FilePropertiesMessage, FilePropertiesPermissionAccess, FilePropertiesPermissionClass,
     FilePropertiesPermissions, Message, WindowControlSide,
 };
+use crate::tondo_theme::tag_dot;
 use crate::tondo_windows::app::{close_button, header_row, WindowsApp, CLOSE_INSET};
 use crate::tondo_windows::page::{
     group, label_row, notice, setting, sheet, trailing_setting, wide_setting, Item, Note,
@@ -285,19 +286,6 @@ fn color_chip(label: String, color: Option<TagColor>, chosen: bool, editable: bo
         });
     }
     each.into()
-}
-
-/// 标签色的点：色相和主窗口里标签的颜色一样。
-fn tag_dot(color: TagColor) -> Dot {
-    match color {
-        TagColor::Red => Dot::Hue(22.0),
-        TagColor::Orange => Dot::Hue(45.0),
-        TagColor::Yellow => Dot::Hue(82.0),
-        TagColor::Green => Dot::Hue(155.0),
-        TagColor::Blue => Dot::Hue(250.0),
-        TagColor::Purple => Dot::Hue(305.0),
-        TagColor::Gray => Dot::Gray,
-    }
 }
 
 /// 小图标：一个下拉框，第一项是不要。几个文件夹一起改时没有「当前」，显示第一项。

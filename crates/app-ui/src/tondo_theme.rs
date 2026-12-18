@@ -5,7 +5,8 @@
 
 use bennu_theme::{AppearanceMode, ColorSchemePreset, UiColorRoles};
 use tondo::Color;
-use tondo_ui::{Palette, Theme};
+use file_core::TagColor;
+use tondo_ui::{Dot, Palette, Theme};
 
 use crate::app::FileBrowser;
 
@@ -72,6 +73,19 @@ fn tinted(base: &Palette, roles: &UiColorRoles, dark: bool) -> Palette {
         inverse: text,
         on_inverse: background,
         ..*base
+    }
+}
+
+/// 标签色的点：色相和 iced 版标签的颜色一样。
+pub(crate) fn tag_dot(color: TagColor) -> Dot {
+    match color {
+        TagColor::Red => Dot::Hue(22.0),
+        TagColor::Orange => Dot::Hue(45.0),
+        TagColor::Yellow => Dot::Hue(82.0),
+        TagColor::Green => Dot::Hue(155.0),
+        TagColor::Blue => Dot::Hue(250.0),
+        TagColor::Purple => Dot::Hue(305.0),
+        TagColor::Gray => Dot::Gray,
     }
 }
 

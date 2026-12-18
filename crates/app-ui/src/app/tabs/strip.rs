@@ -3,12 +3,11 @@
 
 use bennu_theme::smooth_scroll::is_gesture_end;
 use iced::mouse::ScrollDelta;
-use iced::widget::scrollable::AbsoluteOffset;
 use crate::task::Task;
 
-use super::super::smooth_scroll::smooth_scroll_id;
 use super::super::FileBrowser;
 use crate::model::{BrowserPaneId, Message, ScrollbarRegion, TabStripScroll};
+use crate::ui_request::{ScrollArea, UiRequest};
 
 /// 一个窗格标签条的滚动：报上来的位置，和上次按哪份排法把哪个标签露出来。
 #[derive(Debug, Clone, Copy, Default)]
@@ -87,13 +86,11 @@ impl FileBrowser {
                 continue;
             };
             if let Some(offset_x) = scroll.offset_revealing(index) {
-                reveals.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
-                    smooth_scroll_id(&ScrollbarRegion::TabStrip(pane.id)),
-                    AbsoluteOffset {
-                        x: Some(offset_x),
-                        y: None,
-                    },
-                )));
+                reveals.push(Task::ui(UiRequest::ScrollTo {
+                    area: ScrollArea::Smooth(ScrollbarRegion::TabStrip(pane.id)),
+                    x: Some(offset_x),
+                    y: None,
+                }));
             }
         }
         Task::batch(reveals)

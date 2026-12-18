@@ -9,6 +9,7 @@ use iced::{Rectangle, Vector};
 use super::FileBrowser;
 use crate::model::{BrowserPaneId, ColumnBrowserViewport, Message, ScrollbarRegion};
 use crate::three_column_view::{column_directories, COLUMN_RESIZE_DIVIDER_WIDTH};
+use crate::ui_request::{ScrollArea, UiRequest};
 use crate::view::column_browser_scroll_id;
 
 /// 让一栏整个露出来，滚得最少：在左边外面就贴左边，在右边外面就贴右边，已经看得见就不动。
@@ -86,13 +87,11 @@ impl FileBrowser {
         if viewport.offset_x <= f32::EPSILON || !viewport.offset_x.is_finite() {
             return Task::none();
         }
-        crate::task::Task::iced(iced::widget::operation::scroll_to(
-            column_browser_scroll_id(pane_id),
-            scrollable::AbsoluteOffset {
-                x: viewport.offset_x,
-                y: 0.0,
-            },
-        ))
+        Task::ui(UiRequest::ScrollTo {
+            area: ScrollArea::Columns(pane_id),
+            x: Some(viewport.offset_x),
+            y: Some(0.0),
+        })
     }
 
     fn column_browser_viewport_for_pane(

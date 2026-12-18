@@ -5,13 +5,12 @@
 //! 与渲染同源:列表取合并行流、网格取根面板 flow,不重算分组。
 
 use crate::task::Task;
-use iced::widget::scrollable;
 
-use super::smooth_scroll::smooth_scroll_id;
 use super::FileBrowser;
 use crate::model::{
     file_group_scroll_target_offset, BrowserPaneId, BrowserViewMode, Message, ScrollbarRegion,
 };
+use crate::ui_request::{ScrollArea, UiRequest};
 
 impl FileBrowser {
     /// 光标进入分组索引栏:栏是事件屏障,栏上无条目可指,条目 hover
@@ -74,13 +73,11 @@ impl FileBrowser {
                 );
                 let region = ScrollbarRegion::PaneList(pane_id);
                 Task::batch([
-                    crate::task::Task::iced(iced::widget::operation::scroll_to(
-                        smooth_scroll_id(&region),
-                        scrollable::AbsoluteOffset {
-                            x: None,
-                            y: Some(target),
-                        },
-                    )),
+                    Task::ui(UiRequest::ScrollTo {
+                        area: ScrollArea::Smooth(region),
+                        x: None,
+                        y: Some(target),
+                    }),
                     self.handle_list_scrolled(pane_id, target, viewport_height),
                 ])
             }
@@ -106,13 +103,11 @@ impl FileBrowser {
                 );
                 let region = ScrollbarRegion::PaneIcons(pane_id);
                 Task::batch([
-                    crate::task::Task::iced(iced::widget::operation::scroll_to(
-                        smooth_scroll_id(&region),
-                        scrollable::AbsoluteOffset {
-                            x: None,
-                            y: Some(target),
-                        },
-                    )),
+                    Task::ui(UiRequest::ScrollTo {
+                        area: ScrollArea::Smooth(region),
+                        x: None,
+                        y: Some(target),
+                    }),
                     self.handle_icon_grid_scrolled(
                         pane_id,
                         target,

@@ -17,7 +17,7 @@ use crate::model::{
     IconGridExpansionMigration, Message, NavigationMode,
 };
 use crate::operation_history::TaskEnd;
-use crate::view::rename_input_id;
+use crate::ui_request::{TextField, TextSelection, UiRequest};
 use file_operations::{FileOperationFinish, QueuedFileOperation};
 
 /// 完成后自动进入重命名的入口跟随执行结果的真实路径:执行器按唯一名
@@ -583,11 +583,10 @@ impl FileBrowser {
             .map_or(EntryNameKind::File, EntryNameKind::from);
         let stem = rename_stem_graphemes(&self.rename_input, kind);
         self.renaming = Some(path);
-        let input_id = rename_input_id();
-        Task::batch([
-            crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
-            crate::task::Task::iced(iced::widget::operation::select_range(input_id, 0, stem)),
-        ])
+        Task::ui(UiRequest::Focus {
+            field: TextField::Rename,
+            selection: TextSelection::Range { start: 0, end: stem },
+        })
     }
 
     pub(super) fn begin_rename_selected(&mut self) -> Task<Message> {
@@ -671,11 +670,7 @@ fn rename_stem_graphemes(name: &str, kind: EntryNameKind) -> usize {
 }
 
 fn focus_rename_input_command() -> Task<Message> {
-    let input_id = rename_input_id();
-    Task::batch([
-        crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
-        crate::task::Task::iced(iced::widget::operation::select_all(input_id)),
-    ])
+    Task::ui(UiRequest::Focus { field: TextField::Rename, selection: TextSelection::All })
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use crate::task::Task;
 use super::FileBrowser;
 use crate::commands::open_new_window_command;
 use crate::model::{Message, NavigationMode, SearchInputFocusCheckOrigin};
+use crate::ui_request::{TextField, TextSelection, UiRequest};
 
 impl FileBrowser {
     pub(super) fn navigate_home(&mut self) -> Task<Message> {
@@ -30,9 +31,7 @@ impl FileBrowser {
         {
             self.summoned_search_box = true;
         }
-        let input = crate::view::search_input_id();
-        crate::task::Task::iced(iced::widget::operation::focus(input.clone()))
-            .chain(crate::task::Task::iced(iced::widget::operation::select_all(input)))
+        Task::ui(UiRequest::Focus { field: TextField::Search, selection: TextSelection::All })
             .chain(
                 self.request_search_input_focus_check(
                     SearchInputFocusCheckOrigin::KeyboardTraversal,

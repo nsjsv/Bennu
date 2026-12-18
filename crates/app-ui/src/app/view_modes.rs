@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 
 use super::FileBrowser;
-use crate::app::smooth_scroll::smooth_scroll_id;
 use crate::commands::load_expanded_directory_command;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
@@ -13,6 +12,7 @@ use crate::model::{
     ListExpansionFollowSessionId, Message, ScrollbarRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
+use crate::ui_request::{ScrollArea, UiRequest};
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 const LIST_DIRECTORY_ANIMATION_STEP: f32 = 0.18;
@@ -301,13 +301,11 @@ impl FileBrowser {
                     if let Some(pane) = self.pane_by_id_mut(pane_id) {
                         pane.list_viewport = Some(viewport);
                     }
-                    commands.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
-                        smooth_scroll_id(&ScrollbarRegion::PaneList(pane_id)),
-                        iced::widget::scrollable::AbsoluteOffset {
-                            x: None,
-                            y: Some(viewport.offset_y),
-                        },
-                    )));
+                    commands.push(Task::ui(UiRequest::ScrollTo {
+                        area: ScrollArea::Smooth(ScrollbarRegion::PaneList(pane_id)),
+                        x: None,
+                        y: Some(viewport.offset_y),
+                    }));
                 }
                 Reclamp::Column {
                     pane_id,
@@ -317,13 +315,11 @@ impl FileBrowser {
                     if let Some(pane) = self.pane_by_id_mut(pane_id) {
                         pane.column_viewports.insert(directory.clone(), viewport);
                     }
-                    commands.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
-                        smooth_scroll_id(&ScrollbarRegion::Column { pane_id, directory }),
-                        iced::widget::scrollable::AbsoluteOffset {
-                            x: None,
-                            y: Some(viewport.offset_y),
-                        },
-                    )));
+                    commands.push(Task::ui(UiRequest::ScrollTo {
+                        area: ScrollArea::Smooth(ScrollbarRegion::Column { pane_id, directory }),
+                        x: None,
+                        y: Some(viewport.offset_y),
+                    }));
                 }
                 Reclamp::Icons {
                     pane_id,
@@ -332,13 +328,11 @@ impl FileBrowser {
                 } => {
                     self.icon_grid_viewports
                         .insert(pane_id, super::PaneIconGridViewport { location, viewport });
-                    commands.push(crate::task::Task::iced(iced::widget::operation::scroll_to(
-                        smooth_scroll_id(&ScrollbarRegion::PaneIcons(pane_id)),
-                        iced::widget::scrollable::AbsoluteOffset {
-                            x: None,
-                            y: Some(viewport.offset_y),
-                        },
-                    )));
+                    commands.push(Task::ui(UiRequest::ScrollTo {
+                        area: ScrollArea::Smooth(ScrollbarRegion::PaneIcons(pane_id)),
+                        x: None,
+                        y: Some(viewport.offset_y),
+                    }));
                 }
             }
         }
@@ -403,13 +397,11 @@ impl FileBrowser {
                 )
             }
         };
-        Some(crate::task::Task::iced(iced::widget::operation::scroll_to(
-            smooth_scroll_id(&region),
-            iced::widget::scrollable::AbsoluteOffset {
-                x: None,
-                y: Some(target_y.max(0.0)),
-            },
-        )))
+        Some(Task::ui(UiRequest::ScrollTo {
+            area: ScrollArea::Smooth(region),
+            x: None,
+            y: Some(target_y.max(0.0)),
+        }))
     }
 
     pub(super) fn retain_direct_entry_selection(&mut self) {

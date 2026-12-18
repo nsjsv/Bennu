@@ -11,6 +11,7 @@ use crate::commands::{
 };
 use crate::model::Message;
 use crate::open_with::{OpenWithRequestId, OpenWithState, OpenWithTypes};
+use crate::ui_request::{TextField, TextSelection, UiRequest};
 
 #[derive(Debug, Clone)]
 pub(crate) enum OpenWithMessage {
@@ -171,7 +172,10 @@ impl FileBrowser {
         self.prepare_open_with_floating_state();
         Task::batch([
             open_with_listing_command(request, paths),
-            crate::task::Task::iced(iced::widget::operation::focus(open_with_query_input_id())),
+            Task::ui(UiRequest::Focus {
+                field: TextField::OpenWithQuery,
+                selection: TextSelection::Keep,
+            }),
         ])
     }
 

@@ -3,6 +3,7 @@ use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
 use crate::task::Task;
+use crate::ui_request::ClipboardTarget;
 use file_operations::TransferAccess;
 impl FileBrowser {
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
@@ -222,7 +223,7 @@ impl FileBrowser {
                     .iter()
                     .find(|task| task.id == task_id)
                     .map(crate::operation_queue_display::file_operation_copy_text)
-                    .map(|text| crate::task::Task::iced(iced::clipboard::write(text)))
+                    .map(|text| Task::write_clipboard(ClipboardTarget::Standard, text))
                     .unwrap_or_else(Task::none)
             }
             Message::FileOperationMenuRequested(task_id) => {

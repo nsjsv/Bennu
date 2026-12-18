@@ -16,6 +16,7 @@ use super::tabs::TabProgram;
 use super::{palette, view, TerminalPanelMessage};
 use crate::app::FileBrowser;
 use crate::model::Message;
+use crate::ui_request::ClipboardTarget;
 
 /// 屏幕变化通知之间至少隔这么久：界面最多每秒重建约 120 次。
 const SCREEN_UPDATE_INTERVAL: Duration = Duration::from_millis(8);
@@ -193,10 +194,10 @@ impl FileBrowser {
                 terminal.write_input(format(size).as_bytes());
             }
             Event::ClipboardStore(ClipboardType::Clipboard, text) => {
-                return crate::task::Task::iced(iced::clipboard::write(text));
+                return Task::write_clipboard(ClipboardTarget::Standard, text);
             }
             Event::ClipboardStore(ClipboardType::Selection, text) => {
-                return crate::task::Task::iced(iced::clipboard::write_primary(text));
+                return Task::write_clipboard(ClipboardTarget::Primary, text);
             }
             _ => {}
         }

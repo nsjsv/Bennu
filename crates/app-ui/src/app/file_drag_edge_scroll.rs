@@ -2,9 +2,9 @@ use crate::task::Task;
 use iced::widget::scrollable;
 use iced::{Point, Rectangle, Size};
 
-use super::smooth_scroll::smooth_scroll_id;
 use super::FileBrowser;
 use crate::model::{BrowserPaneLayout, BrowserViewMode, Message, ScrollbarRegion};
+use crate::ui_request::{ScrollArea, UiRequest};
 
 // 60Hz 帧循环驱动,光标静止压在边缘也能持续滚动;越贴近边缘越快。
 const EDGE_SCROLL_ZONE: f32 = 44.0;
@@ -41,10 +41,11 @@ impl FileBrowser {
         // 滚动平移内容即落点快照软失效:滚动与后台重测同帧批量下发,
         // 新快照到达后高亮按当前指针位置重算,松手 freeze 始终有快照可用。
         Task::batch([
-            crate::task::Task::iced(iced::widget::operation::scroll_by(
-                smooth_scroll_id(&edge_scroll.region),
-                edge_scroll.offset,
-            )),
+            Task::ui(UiRequest::ScrollBy {
+                area: ScrollArea::Smooth(edge_scroll.region),
+                x: edge_scroll.offset.x,
+                y: edge_scroll.offset.y,
+            }),
             self.remeasure_file_drop_layout_after_scroll(),
         ])
     }

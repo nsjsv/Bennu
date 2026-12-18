@@ -7,12 +7,16 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+use futures::channel::oneshot;
 use futures::future::{self, FutureExt};
 use futures::stream::{self, BoxStream, Stream, StreamExt};
+
+use crate::ui_request::{ClipboardTarget, UiRequest};
 
 /// 活里的一步：交回一条消息，或者要外壳做一件事。
 pub(crate) enum Action<T> {
     Output(T),
+    Ui(UiRequest),
     /// 还是 iced 说法的事（聚焦、滚动、窗口、剪贴板），和 iced 画的预览交回来的活；阶段 1 后面几步换成自己的说法。
     Iced(iced_runtime::Action<Infallible>),
 }
@@ -67,6 +71,28 @@ impl<T: Send + 'static> Task<T> {
         }
     }
 
+    /// 要窗口做一件事（聚焦、滚动、剪贴板……）。
+    pub(crate) fn ui(request: UiRequest) -> Self {
+        Self {
+            stream: Some(stream::once(future::ready(Action::Ui(request))).boxed()),
+            units: 1,
+        }
+    }
+
+    pub(crate) fn write_clipboard(target: ClipboardTarget, text: String) -> Self {
+        Self::ui(UiRequest::WriteClipboard { target, text })
+    }
+
+    /// 读剪贴板（或主选区），读到的字交给 `f`。
+    pub(crate) fn read_clipboard(
+        target: ClipboardTarget,
+        f: impl FnOnce(Option<String>) -> T + Send + 'static,
+    ) -> Self {
+        let (reply, answer) = oneshot::channel();
+        Self::ui(UiRequest::ReadClipboard { target, reply })
+            .chain(Self::future(async move { f(answer.await.ok().flatten()) }))
+    }
+
     pub(crate) fn batch(tasks: impl IntoIterator<Item = Self>) -> Self {
         let mut all = stream::SelectAll::new();
         let mut units = 0;
@@ -99,7 +125,12 @@ impl<T: Send + 'static> Task<T> {
                         Action::Output(output) => {
                             f(output).stream.unwrap_or_else(|| stream::empty().boxed())
                         }
-                        Action::Iced(action) => stream::once(future::ready(Action::Iced(action))).boxed(),
+                        Action::Ui(request) => {
+                            stream::once(future::ready(Action::Ui(request))).boxed()
+                        }
+                        Action::Iced(action) => {
+                            stream::once(future::ready(Action::Iced(action))).boxed()
+                        }
                     })
                     .boxed()
             }),
@@ -122,6 +153,7 @@ impl<T: Send + 'static> Task<T> {
         self.then(|_| Task::none())
     }
 
+    #[cfg(test)]
     pub(crate) fn units(&self) -> usize {
         self.units
     }
@@ -130,14 +162,8 @@ impl<T: Send + 'static> Task<T> {
     pub(crate) fn iced(task: iced::Task<T>) -> Self {
         let units = task.units();
         Self {
-            stream: iced_runtime::task::into_stream(task).map(|stream| {
-                stream
-                    .map(|action| match without_output(action) {
-                        Ok(output) => Action::Output(output),
-                        Err(action) => Action::Iced(action),
-                    })
-                    .boxed()
-            }),
+            stream: iced_runtime::task::into_stream(task)
+                .map(|stream| stream.map(from_iced).boxed()),
             units,
         }
     }
@@ -149,6 +175,7 @@ impl<T: Send + 'static> Task<T> {
         };
         iced::Task::stream(stream).then(|action| match action {
             Action::Output(output) => iced::Task::done(output),
+            Action::Ui(request) => crate::app::ui_request_into_iced(request),
             Action::Iced(action) => iced_runtime::task::effect(action),
         })
     }
@@ -172,22 +199,21 @@ pub(crate) fn into_iced_stream<T: Send + 'static>(
     iced_runtime::task::into_stream(task.into_iced())
 }
 
-/// iced 的一步：交回的消息，或者别的操作（换成不带消息类型的，好放进 [`Action::Iced`]）。iced 自己的这个转换不公开。
-fn without_output<T>(
-    action: iced_runtime::Action<T>,
-) -> Result<T, iced_runtime::Action<Infallible>> {
+/// iced 的一步换成自己的：交回的消息照旧，别的操作换成不带消息类型的，放进 [`Action::Iced`]（iced 自己的这个
+/// 转换不公开）。
+fn from_iced<T>(action: iced_runtime::Action<T>) -> Action<T> {
     use iced_runtime::Action as Iced;
-    match action {
-        Iced::Output(output) => Ok(output),
-        Iced::LoadFont { bytes, channel } => Err(Iced::LoadFont { bytes, channel }),
-        Iced::Widget(operation) => Err(Iced::Widget(operation)),
-        Iced::Clipboard(action) => Err(Iced::Clipboard(action)),
-        Iced::Window(action) => Err(Iced::Window(action)),
-        Iced::System(action) => Err(Iced::System(action)),
-        Iced::Image(action) => Err(Iced::Image(action)),
-        Iced::Reload => Err(Iced::Reload),
-        Iced::Exit => Err(Iced::Exit),
-    }
+    Action::Iced(match action {
+        Iced::Output(output) => return Action::Output(output),
+        Iced::LoadFont { bytes, channel } => Iced::LoadFont { bytes, channel },
+        Iced::Widget(operation) => Iced::Widget(operation),
+        Iced::Clipboard(action) => Iced::Clipboard(action),
+        Iced::Window(action) => Iced::Window(action),
+        Iced::System(action) => Iced::System(action),
+        Iced::Image(action) => Iced::Image(action),
+        Iced::Reload => Iced::Reload,
+        Iced::Exit => Iced::Exit,
+    })
 }
 
 /// 头一次被查时说还没好并要求再查一次，第二次就好了。

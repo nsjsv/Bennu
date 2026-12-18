@@ -3,13 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::widget::scrollable::AbsoluteOffset;
 use crate::task::Task;
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};
 use crate::model::{DockMenuPanelSection, FileDropLayoutState, FileDropTarget, Message};
 use crate::right_dock::DockPanel;
+use crate::ui_request::{ScrollArea, UiRequest};
 
 #[derive(Debug, Clone)]
 pub(crate) enum FolderTreeMessage {
@@ -117,10 +117,11 @@ impl FileBrowser {
             .take_reveal()
             .and_then(|row| tree.scroll_target_for_row(row))
             .map(|y| {
-                crate::task::Task::iced(iced::widget::operation::scroll_to(
-                    folder_tree_scroll_id(),
-                    AbsoluteOffset { x: 0.0, y },
-                ))
+                Task::ui(UiRequest::ScrollTo {
+                    area: ScrollArea::FolderTree,
+                    x: Some(0.0),
+                    y: Some(y),
+                })
             });
         Task::batch(requests.into_iter().map(list_folders).chain(scroll))
     }

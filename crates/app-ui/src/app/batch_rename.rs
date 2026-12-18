@@ -7,7 +7,7 @@ use crate::model::{
     same_parent, BatchRenameMessage, BatchRenameSource, BatchRenameSourceNameError,
     BatchRenameState, BrowserLocation, Message,
 };
-use crate::view::batch_rename_preview_name_input_id;
+use crate::ui_request::{TextField, TextSelection, UiRequest};
 use file_operations::QueuedFileOperation;
 
 impl FileBrowser {
@@ -93,11 +93,12 @@ impl FileBrowser {
             return update;
         }
 
-        let input_id = batch_rename_preview_name_input_id(&source);
         Task::batch([
             update,
-            crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
-            crate::task::Task::iced(iced::widget::operation::select_all(input_id)),
+            Task::ui(UiRequest::Focus {
+                field: TextField::BatchRenameName(source),
+                selection: TextSelection::All,
+            }),
         ])
     }
 

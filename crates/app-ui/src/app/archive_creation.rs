@@ -13,6 +13,7 @@ use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;
 use crate::commands::check_archive_target_command;
 use crate::model::Message;
+use crate::ui_request::ClipboardTarget;
 use file_operations::QueuedFileOperation;
 
 pub(crate) const ARCHIVE_FORMATS: [ArchiveFormat; 5] = [
@@ -341,7 +342,7 @@ impl FileBrowser {
             ArchiveCreationMessage::CopySevenZipInstallCommand => {
                 match ExternalTool::SevenZip.install_command() {
                     Some(command) => {
-                        crate::task::Task::iced(iced::clipboard::write(command.to_owned()))
+                        Task::write_clipboard(ClipboardTarget::Standard, command.to_owned())
                     }
                     None => Task::none(),
                 }

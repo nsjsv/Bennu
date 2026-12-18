@@ -12,6 +12,7 @@ use crate::icon_grid_layout::IconGridJump;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{BrowserViewMode, ExpandedDirectoryStatus, Message, ScrollbarRegion};
 use crate::shortcuts::{MoveExtent, MoveStep, SelectionMove};
+use crate::ui_request::{ScrollArea, TextField, UiRequest};
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 /// 列表和多栏里沿一条直线序列移动：往前 / 往后几项，或到头到尾。
@@ -177,8 +178,8 @@ impl FileBrowser {
         }
         let draft = self.update_address_draft(pane_id, first.to_string());
         Task::batch([
-            begin.chain(crate::task::Task::iced(iced::widget::operation::move_cursor_to_end(
-                crate::view::address_input_id(pane_id),
+            begin.chain(Task::ui(UiRequest::MoveCursorToEnd(
+                TextField::Address(pane_id),
             ))),
             draft,
         ])
@@ -454,13 +455,11 @@ impl FileBrowser {
         if scroll_delta.abs() <= f32::EPSILON {
             return Task::none();
         }
-        crate::task::Task::iced(iced::widget::operation::scroll_by(
-            crate::app::smooth_scroll::smooth_scroll_id(&region),
-            iced::widget::scrollable::AbsoluteOffset {
-                x: 0.0,
-                y: scroll_delta,
-            },
-        ))
+        Task::ui(UiRequest::ScrollBy {
+            area: ScrollArea::Smooth(region),
+            x: 0.0,
+            y: scroll_delta,
+        })
     }
 
     fn keyboard_selection_scroll(&self, path: &Path) -> Option<(ScrollbarRegion, f32)> {

@@ -1,0 +1,76 @@
+//! 状态机要窗口做的事（[`crate::task::Task`] 里的一步）：按「哪个输入框、哪块滚动区」说，不带界面库的控件
+//! 编号，外壳各自去做。iced 外壳的做法在 `app::iced_requests`。
+
+use std::path::PathBuf;
+
+use futures::channel::oneshot;
+
+use crate::model::{BrowserPaneId, ScrollbarRegion};
+
+pub(crate) enum UiRequest {
+    /// 把键盘焦点给这个输入框，里面的字照 `selection` 选上。
+    Focus {
+        field: TextField,
+        selection: TextSelection,
+    },
+    /// 光标挪到末尾，焦点不动（补全、打字跳进地址栏以后接着打）。
+    MoveCursorToEnd(TextField),
+    /// 滚到这里（逻辑像素）；`None` 的那个方向不动。
+    ScrollTo {
+        area: ScrollArea,
+        x: Option<f32>,
+        y: Option<f32>,
+    },
+    /// 从现在的位置再滚这么多（逻辑像素）。
+    ScrollBy { area: ScrollArea, x: f32, y: f32 },
+    WriteClipboard {
+        target: ClipboardTarget,
+        text: String,
+    },
+    /// 读出来的字（没有字是 `None`）交给 `reply`。
+    ReadClipboard {
+        target: ClipboardTarget,
+        reply: oneshot::Sender<Option<String>>,
+    },
+}
+
+/// 主窗口里会滚的一块。
+pub(crate) enum ScrollArea {
+    /// 带平滑滚动条的那些（列表、网格、各栏、标签条、地址栏……）。
+    Smooth(ScrollbarRegion),
+    /// 分栏视图横着滚的那一条。
+    Columns(BrowserPaneId),
+    FolderTree,
+}
+
+/// 主窗口里能拿键盘焦点的输入框。
+pub(crate) enum TextField {
+    Search,
+    SuperBox,
+    Rename,
+    Address(BrowserPaneId),
+    TagEditor,
+    /// 批量改名的预览里，改这一项新名字的那个框。
+    BatchRenameName(PathBuf),
+    OpenWithQuery,
+    TerminalSearch,
+}
+
+/// 给焦点时里面的字怎么选。
+pub(crate) enum TextSelection {
+    /// 不动（光标在哪就在哪）。
+    Keep,
+    All,
+    /// 第 `start` 到第 `end` 个字（按字素数，不是字节）：改名时只选不带扩展名的那段。
+    Range {
+        start: usize,
+        end: usize,
+    },
+}
+
+/// 剪贴板，或者选中即复制、中键粘贴的那个主选区。
+#[derive(Clone, Copy)]
+pub(crate) enum ClipboardTarget {
+    Standard,
+    Primary,
+}

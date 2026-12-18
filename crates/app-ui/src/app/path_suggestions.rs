@@ -7,10 +7,9 @@ use crate::commands::path_suggestions_command;
 use crate::model::{
     AddressEditingSession, AddressEditingSessionId, AddressSuggestionRequest, BrowserPaneId,
     BrowserViewMode, Message, NavigationMode, PaneAddressBarTransition, PaneAddressEditingSession,
-    PathSuggestionDirection,
+    PathSuggestionDirection, ScrollbarRegion,
 };
-use crate::view::address_input_id;
-use crate::{app::smooth_scroll::smooth_scroll_id, model::ScrollbarRegion};
+use crate::ui_request::{ScrollArea, TextField, TextSelection, UiRequest};
 use bennu_theme::address_bar::{
     completed_path_text, typed_path, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,
 };
@@ -295,9 +294,9 @@ impl FileBrowser {
         let request = session.replace_draft(draft, &address_bar_directory);
         Task::batch([
             path_suggestions_command(request),
-            crate::task::Task::iced(iced::widget::operation::move_cursor_to_end(
-                address_input_id(active_pane_id),
-            )),
+            Task::ui(UiRequest::MoveCursorToEnd(TextField::Address(
+                active_pane_id,
+            ))),
         ])
     }
 
@@ -357,23 +356,20 @@ impl FileBrowser {
         &mut self,
         pane_id: BrowserPaneId,
     ) -> Task<Message> {
-        crate::task::Task::iced(iced::widget::operation::scroll_to(
-            smooth_scroll_id(&ScrollbarRegion::AddressBar(pane_id)),
-            iced::widget::scrollable::AbsoluteOffset {
-                x: f32::MAX,
-                y: 0.0,
-            },
-        ))
+        Task::ui(UiRequest::ScrollTo {
+            area: ScrollArea::Smooth(ScrollbarRegion::AddressBar(pane_id)),
+            x: Some(f32::MAX),
+            y: Some(0.0),
+        })
         .chain(self.request_breadcrumb_drop_target_bounds_measurement())
     }
 }
 
 fn focus_address_input(pane_id: BrowserPaneId) -> Task<Message> {
-    let input_id = address_input_id(pane_id);
-    Task::batch([
-        crate::task::Task::iced(iced::widget::operation::focus(input_id.clone())),
-        crate::task::Task::iced(iced::widget::operation::select_all(input_id)),
-    ])
+    Task::ui(UiRequest::Focus {
+        field: TextField::Address(pane_id),
+        selection: TextSelection::All,
+    })
 }
 
 fn normalize_address_suggestion_selection(session: &mut AddressEditingSession) {

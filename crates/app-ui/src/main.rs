@@ -76,6 +76,7 @@ mod super_box;
 mod system_clipboard;
 mod tags;
 mod task;
+mod ui_request;
 mod terminal_detach;
 mod terminal_panel;
 mod tondo_windows;

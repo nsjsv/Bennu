@@ -9,6 +9,7 @@ use iced_runtime::system;
 
 use super::FileBrowser;
 use crate::model::Message;
+use crate::ui_request::ClipboardTarget;
 
 const UNKNOWN: &str = "unknown";
 
@@ -146,7 +147,7 @@ impl FileBrowser {
 
     pub(super) fn finish_troubleshooting_info_copy(&mut self, text: String) -> Task<Message> {
         self.troubleshooting_info_copied = true;
-        crate::task::Task::iced(iced::clipboard::write(text))
+        Task::write_clipboard(ClipboardTarget::Standard, text)
     }
 
     fn troubleshooting_app_summary(&self) -> AppSummary {

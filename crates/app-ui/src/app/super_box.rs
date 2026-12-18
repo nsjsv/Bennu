@@ -14,6 +14,7 @@ use crate::super_box::{
     PipeSource, SendTarget, SuperBox,
 };
 use crate::terminal_panel::session::SessionId;
+use crate::ui_request::{ClipboardTarget, TextField, TextSelection, UiRequest};
 use file_operations::QueuedFileOperation;
 
 #[derive(Debug, Clone)]
@@ -162,7 +163,7 @@ impl FileBrowser {
     /// 从外面要框（`bennu --box`）：已经开着就留着，不像快捷键那样关掉它。
     pub(super) fn open_super_box(&mut self) -> Task<Message> {
         if self.super_box.is_some() {
-            return crate::task::Task::iced(iced::widget::operation::focus(super_box_input_id()));
+            return Task::ui(UiRequest::Focus { field: TextField::SuperBox, selection: TextSelection::Keep });
         }
         self.toggle_super_box()
     }
@@ -185,7 +186,7 @@ impl FileBrowser {
         self.super_box = Some(opened);
         Task::batch([
             commit_rename,
-            crate::task::Task::iced(iced::widget::operation::focus(super_box_input_id())),
+            Task::ui(UiRequest::Focus { field: TextField::SuperBox, selection: TextSelection::Keep }),
         ])
     }
 
@@ -404,7 +405,7 @@ impl FileBrowser {
         }
         Task::batch([
             lookup,
-            crate::task::Task::iced(iced::widget::operation::move_cursor_to_end(super_box_input_id())),
+            Task::ui(UiRequest::MoveCursorToEnd(TextField::SuperBox)),
         ])
     }
 
@@ -474,7 +475,7 @@ impl FileBrowser {
             // 算出来的复制走；式子不进历史。
             BoxRow::Answer(answer) => {
                 self.super_box = None;
-                crate::task::Task::iced(iced::clipboard::write(answer))
+                Task::write_clipboard(ClipboardTarget::Standard, answer)
             }
             BoxRow::Rename(renamed) => {
                 self.super_box = None;

@@ -24,6 +24,7 @@ use crate::model::{
     SearchServiceDiagnostic, SearchServiceDiagnosticKind, SearchServiceRecoveryAction,
     SearchServiceStatusRequest, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
 };
+use crate::ui_request::ClipboardTarget;
 
 const SEARCH_INPUT_STABILIZATION_DELAY: Duration = Duration::from_millis(120);
 
@@ -687,7 +688,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.search_service
             .incident_technical_detail(kind)
-            .map(|text| crate::task::Task::iced(iced::clipboard::write(text)))
+            .map(|text| Task::write_clipboard(ClipboardTarget::Standard, text))
             .unwrap_or_else(Task::none)
     }
 

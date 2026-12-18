@@ -10,6 +10,7 @@ use super::super::FileBrowser;
 use super::history::{Direction, HistoryItem, HistoryResult, NewRecord};
 use super::TransferMessage;
 use crate::model::Message;
+use crate::ui_request::ClipboardTarget;
 
 /// 通知里放多少字：够认出是哪段，不把长文整段塞进通知。
 const NOTIFICATION_PREVIEW_CHARS: usize = 100;
@@ -76,7 +77,7 @@ impl FileBrowser {
             return Task::none();
         };
         message.copied = true;
-        crate::task::Task::iced(iced::clipboard::write(message.text.clone()))
+        Task::write_clipboard(ClipboardTarget::Standard, message.text.clone())
     }
 
     pub(super) fn open_incoming_message_link(&mut self) -> Task<Message> {

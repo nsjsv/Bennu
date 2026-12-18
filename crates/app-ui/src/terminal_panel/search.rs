@@ -15,6 +15,7 @@ use super::session::EventProxy;
 use super::TerminalPanelMessage;
 use crate::app::FileBrowser;
 use crate::model::Message;
+use crate::ui_request::{TextField, TextSelection, UiRequest};
 use bennu_theme::controls::{icon_button, on_escape, text_field};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::typography::CAPTION_SIZE;
@@ -109,7 +110,10 @@ impl FileBrowser {
         if self.terminal_panel.search.as_ref().map(|(owner, _)| *owner) != Some(session) {
             self.terminal_panel.search = Some((session, TerminalSearch::default()));
         }
-        crate::task::Task::iced(iced::widget::operation::focus(search_input_id()))
+        Task::ui(UiRequest::Focus {
+            field: TextField::TerminalSearch,
+            selection: TextSelection::Keep,
+        })
     }
 
     pub(super) fn change_terminal_search(&mut self, query: String) {

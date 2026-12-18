@@ -72,8 +72,9 @@ impl<S: 'static> List<S> {
                 return Status::Handled;
             }
             (Key::Right, Fold::Open) => (at + 1 < self.count
-                && shape(cx.app(), at + 1).depth > branch.depth)
-                .then_some(at + 1),
+                && shape(cx.app(), at + 1).depth > branch.depth
+                && !self.is_inert(at + 1))
+            .then_some(at + 1),
             // 往上找第一个浅一层的：压平的树里父项总在子项上面。
             (Key::Left, _) => (0..at)
                 .rev()

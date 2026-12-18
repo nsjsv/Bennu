@@ -101,6 +101,29 @@ impl Selection {
         }
     }
 
+    /// 去掉 `items`（从小到大）里的那几项。连选起点、焦点不动：它们只落在能选的项上。
+    pub(crate) fn without(&self, items: &[usize]) -> Self {
+        let mut ranges = Vec::with_capacity(self.ranges.len());
+        for range in self.ranges.iter() {
+            let first = items.partition_point(|item| *item < range.start);
+            let mut start = range.start;
+            for &item in items[first..].iter().take_while(|item| **item < range.end) {
+                if start < item {
+                    ranges.push(start..item);
+                }
+                start = item + 1;
+            }
+            if start < range.end {
+                ranges.push(start..range.end);
+            }
+        }
+        Self {
+            ranges: ranges.into(),
+            anchor: self.anchor,
+            cursor: self.cursor,
+        }
+    }
+
     /// 原来选中的加上 `more` 选中的；连选起点、焦点用 `more` 的，它没有（框选）就留着原来的。
     pub(crate) fn union(&self, more: &Selection) -> Self {
         Self {

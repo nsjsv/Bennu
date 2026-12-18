@@ -55,9 +55,24 @@ impl<S: 'static> List<S> {
         Status::Handled
     }
 
-    /// 从 `cursor` 按 `key` 走到第几个；这个键不挪焦点（或者没条目）是 `None`。还没有焦点时
-    /// 方向键落在第一个。上下、翻页按行走（[`super::lines`]：分组时跨组还在同一列）。
+    /// 从 `cursor` 按 `key` 走到第几个；这个键不挪焦点（或者没有能选的）是 `None`。落到只给人看的项上
+    /// 就接着往同一个方向走，那边没有了往回找（回到原处就是不动）。
     fn step(&self, key: Key, cursor: Option<usize>) -> Option<usize> {
+        let target = self.heading(key, cursor)?;
+        let forward = match cursor {
+            Some(at) => target >= at,
+            None => key != Key::End,
+        };
+        let choosable = |forward: bool| match forward {
+            true => (target..self.count).find(|&index| !self.is_inert(index)),
+            false => (0..=target).rev().find(|&index| !self.is_inert(index)),
+        };
+        choosable(forward).or_else(|| choosable(!forward))
+    }
+
+    /// 从 `cursor` 按 `key` 对着第几个（不管能不能选）。还没有焦点时方向键落在第一个。上下、翻页按行走
+    /// （[`super::lines`]：分组时跨组还在同一列）。
+    fn heading(&self, key: Key, cursor: Option<usize>) -> Option<usize> {
         let last = self.count.checked_sub(1)?;
         let grid = self.cell_width.is_some();
         let Some(at) = cursor else {

@@ -82,6 +82,8 @@ pub struct List<S: 'static> {
     cell_width: Option<f32>,
     /// 分组（应用给的组名、每组几个）；空的是不分组。
     groups: Rc<[(String, usize)]>,
+    /// 只给人看、不能选的几项（[`List::inert`]），从小到大。
+    inert: Rc<[usize]>,
     /// 上次排版的各行排在哪（列数、分组定了以后）：条目在第几行、第几列、多高按它算。
     lines: Lines,
     rows: Rows<S>,
@@ -174,6 +176,7 @@ fn collection<S: 'static>(
         row_height,
         cell_width,
         groups: Rc::from([]),
+        inert: Rc::from([]),
         lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0),
         rows,
         outline: None,
@@ -367,12 +370,14 @@ impl<S: 'static> List<S> {
             .then(|| cx.tree.children(cx.node)[1 + index - self.items.start])
     }
 
-    /// 指针下面是第几个条目：落在格子里排了东西的那块才算，格子之间的空白、滚到列头底下的不算。
+    /// 指针下面是第几个条目：落在格子里排了东西的那块才算，格子之间的空白、滚到列头底下的、只给人看的
+    /// 那几项都不算（点上去和点空白一样）。
     fn hit(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<usize> {
         if y < f64::from(cx.bounds().y + self.pinned) {
             return None;
         }
-        self.items.clone().find(|&index| {
+        let mut choosable = self.items.clone().filter(|&index| !self.is_inert(index));
+        choosable.find(|&index| {
             let cell = self.cell_node(cx, index).expect("生成了的条目");
             let content = cx.tree.children(cell)[0];
             cx.tree.bounds(content).contains(x, y)
@@ -450,6 +455,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.wants_focus = incoming.wants_focus;
         self.outline = incoming.outline;
         self.groups = incoming.groups;
+        self.inert = incoming.inert;
         self.count = incoming.count;
         self.row_height = incoming.row_height;
         self.cell_width = incoming.cell_width;

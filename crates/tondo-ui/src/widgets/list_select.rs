@@ -34,6 +34,17 @@ pub(super) enum Gesture {
 }
 
 impl<S: 'static> List<S> {
+    /// 这几项（从小到大）只给人看，不是能挑的东西（空文件夹下面那句「没有项目」、还在传进来的文件）：
+    /// 不能选，方向键跳过，点上去和点空白一样，拉框、全选都不带上。
+    pub fn inert(mut self, items: impl Into<Rc<[usize]>>) -> Self {
+        self.inert = items.into();
+        self
+    }
+
+    pub(super) fn is_inert(&self, index: usize) -> bool {
+        self.inert.binary_search(&index).is_ok()
+    }
+
     /// 选择相关的指针事件；不能选的列表（没给 `on_select`）都不管。
     pub(super) fn select_event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         if self.on_select.is_none() {
@@ -165,8 +176,10 @@ impl<S: 'static> List<S> {
         cx.start_drag_showing(cell, transfer);
     }
 
-    /// 交给应用新的选中；和现在的一样就不打扰它。列表自己不改，等应用在下一份描述里带回来。
+    /// 交给应用新的选中（去掉只给人看的那几项）；和现在的一样就不打扰它。列表自己不改，等应用在下一份
+    /// 描述里带回来。
     pub(super) fn select(&self, cx: &mut EventCx<'_, S>, next: Selection) {
+        let next = next.without(&self.inert);
         if next == self.selection {
             return;
         }

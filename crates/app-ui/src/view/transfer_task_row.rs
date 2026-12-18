@@ -11,7 +11,7 @@ use crate::app::transfer::{
 use crate::appearance::{error_notification_style, path_suggestion_item_style};
 use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::Message;
-use crate::operation_queue_view::task_icon_button;
+use crate::operation_queue_view::{task_controls_row, TaskControl};
 use bennu_preview::operation_progress::active_indeterminate_track_handle;
 use bennu_preview::panel_text::readable_text;
 use bennu_theme::controls::progress_bar;
@@ -23,19 +23,47 @@ const FAILURE_MAX_CHARS: usize = 80;
 /// 失败的文件最多列几行：多了只说还有几个。
 const FAILURES_SHOWN: usize = 5;
 
+/// 一行里的字：标题、进度条下面那一行（状态和进度）、没成的文件。
+pub(crate) struct TransferLines {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) failures: Vec<String>,
+}
+
+pub(crate) fn transfer_lines(task: &TransferTask, fraction: Option<f32>) -> TransferLines {
+    let (title, status, detail, failures) = match &task.kind {
+        TransferKind::Send(send) => send_lines(send, fraction),
+        TransferKind::Receive(receive) => receive_lines(receive),
+    };
+    // 和文件任务一样，状态和进度在进度条下面同一行。
+    let detail = match detail {
+        Some(detail) => format!("{status} · {detail}"),
+        None => status,
+    };
+    TransferLines {
+        title,
+        detail,
+        failures,
+    }
+}
+
 pub(crate) fn transfer_task_row<'a>(
     tasks: &TransferTasks,
     task: &'a TransferTask,
     animation_frame: u8,
 ) -> Element<'a, Message> {
     let fraction = tasks.fraction(task);
-    let (title, status, detail, failures) = match &task.kind {
-        TransferKind::Send(send) => send_lines(send, fraction),
-        TransferKind::Receive(receive) => receive_lines(receive),
-    };
-    let header = row![readable_text(title).width(Length::Fill), controls(task)]
-        .spacing(4)
-        .align_y(Alignment::Center);
+    let TransferLines {
+        title,
+        detail,
+        failures,
+    } = transfer_lines(task, fraction);
+    let header = row![
+        readable_text(title).width(Length::Fill),
+        task_controls_row(transfer_controls(task))
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
     let mut body = column![header].spacing(4).width(Length::Fill);
     if !task.is_terminal() {
         let progress: Element<'_, Message> = match fraction {
@@ -49,11 +77,6 @@ pub(crate) fn transfer_task_row<'a>(
         };
         body = body.push(progress);
     }
-    // 和文件任务一样，状态和进度在进度条下面同一行。
-    let detail = match detail {
-        Some(detail) => format!("{status} · {detail}"),
-        None => status,
-    };
     body = body.push(readable_text(detail).size(CAPTION_SIZE).width(Length::Fill));
     for failure in failures {
         body = body.push(
@@ -230,8 +253,9 @@ fn failure_lines<'a>(failures: impl ExactSizeIterator<Item = (&'a str, &'a str)>
     lines
 }
 
-fn controls(task: &TransferTask) -> Element<'static, Message> {
-    let mut controls = row![].spacing(2).align_y(Alignment::Center);
+/// 取消（在收发时）、清除（结束后）。
+pub(crate) fn transfer_controls(task: &TransferTask) -> Vec<TaskControl> {
+    let mut controls = Vec::new();
     let can_cancel = match &task.kind {
         TransferKind::Send(send) => matches!(
             send.phase,
@@ -240,18 +264,18 @@ fn controls(task: &TransferTask) -> Element<'static, Message> {
         TransferKind::Receive(receive) => receive.phase == ReceivePhase::Receiving,
     };
     if can_cancel {
-        controls = controls.push(task_icon_button(
-            IconSymbol::Close,
-            tr!("Cancel"),
-            Message::Transfer(TransferMessage::TaskCancelRequested(task.id)),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::Close,
+            label: tr!("Cancel"),
+            message: Message::Transfer(TransferMessage::TaskCancelRequested(task.id)),
+        });
     }
     if task.is_terminal() {
-        controls = controls.push(task_icon_button(
-            IconSymbol::Close,
-            tr!("Clear"),
-            Message::Transfer(TransferMessage::TaskClearRequested(task.id)),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::Close,
+            label: tr!("Clear"),
+            message: Message::Transfer(TransferMessage::TaskClearRequested(task.id)),
+        });
     }
-    controls.into()
+    controls
 }

@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
-use super::{bottom_bar, dialogs, files, sidebar, tabs, MainShell};
+use super::{bottom_bar, dialogs, dock, files, sidebar, tabs, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
@@ -128,7 +128,10 @@ fn sheet(
     start: Vec<Element<MainShell>>,
     end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
-    let mut parts = vec![toolbar::toolbar(shell, start, end), panes(shell)];
+    let mut parts = vec![
+        toolbar::toolbar(shell, start, end),
+        dock::with_dock(shell, panes(shell)),
+    ];
     parts.extend(bottom_bar::bottom_bar(shell));
     tondo_ui::column(parts).width(fill()).height(fill()).into()
 }

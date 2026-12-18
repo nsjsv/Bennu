@@ -38,6 +38,16 @@ pub(crate) enum RightDockMessage {
     PanelToggled(DockPanel),
     LockToggled,
     MenuRequested,
+    /// Tondo 画的栏自己认手势，交来的是结果：左缘拖着改宽（只改内存）、松开时的宽（存下来）。
+    WidthDragged(f32),
+    WidthChosen(f32),
+    /// 第几格下面的缝拖着：上面那格在两格剩下的高里占几成；松开时的那次存下来。
+    SplitDragged(usize, f32),
+    SplitChosen(usize, f32),
+    /// 点了一个面板的标签。
+    PanelChosen(DockPanel),
+    /// 一个面板拖到了别处。
+    PanelMoved(DockPanel, DropTarget),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -134,6 +144,24 @@ impl FileBrowser {
             }
             RightDockMessage::MenuRequested => {
                 self.context_menu = Some(self.right_dock_context_menu(None));
+            }
+            RightDockMessage::WidthDragged(width) => self.right_dock.set_width(width),
+            RightDockMessage::WidthChosen(width) => {
+                self.right_dock.set_width(width);
+                return self.right_dock_changed();
+            }
+            RightDockMessage::SplitDragged(upper, share) => self.right_dock.set_split(upper, share),
+            RightDockMessage::SplitChosen(upper, share) => {
+                self.right_dock.set_split(upper, share);
+                return self.right_dock_changed();
+            }
+            RightDockMessage::PanelChosen(panel) => {
+                self.right_dock.select(panel);
+                return self.right_dock_changed();
+            }
+            RightDockMessage::PanelMoved(panel, target) => {
+                self.right_dock.move_panel(panel, target);
+                return self.right_dock_changed();
             }
         }
         // 拖动开始时别的指针手势让路，跟侧栏拖宽一样。

@@ -557,3 +557,34 @@ fn the_menu_from_anywhere_in_the_dock_carries_the_hover_setting() {
     drop(browser.handle_folder_tree_message(FolderTreeMessage::MenuRequested));
     assert!(menu_shows_hovered_item(&browser));
 }
+
+/// Tondo 画的栏自己认手势，交来的是结果：拖着（宽、缝）只改内存，松开、点标签、放下面板才存。
+#[test]
+fn gestures_finished_on_the_drawn_dock_are_saved_and_drags_are_not() {
+    let mut browser = browser_with_dock();
+    browser.right_dock.toggle_locked();
+    let saved = browser.user_config.right_dock.clone();
+    drop(browser.handle_right_dock_message(RightDockMessage::WidthDragged(400.0)));
+    drop(browser.handle_right_dock_message(RightDockMessage::SplitDragged(0, 0.2)));
+    assert_eq!(browser.right_dock.layout().width(), 400.0);
+    assert_eq!(browser.right_dock.layout().groups()[0].portion(), 200);
+    assert_eq!(browser.user_config.right_dock, saved, "拖着不存");
+
+    drop(browser.handle_right_dock_message(RightDockMessage::SplitChosen(0, 0.2)));
+    assert_eq!(browser.user_config.right_dock, *browser.right_dock.layout());
+
+    drop(browser.handle_right_dock_message(RightDockMessage::PanelMoved(
+        DockPanel::Info,
+        DropTarget::Join(0),
+    )));
+    assert_eq!(
+        arrangement(&browser),
+        vec![vec![DockPanel::Preview, DockPanel::Info]]
+    );
+    drop(browser.handle_right_dock_message(RightDockMessage::PanelChosen(
+        DockPanel::Preview,
+    )));
+    let layout = browser.right_dock.layout();
+    assert_eq!(layout.groups()[0].active_panel(), DockPanel::Preview);
+    assert_eq!(browser.user_config.right_dock, *layout);
+}

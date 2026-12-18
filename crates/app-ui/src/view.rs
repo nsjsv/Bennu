@@ -56,10 +56,12 @@ pub(crate) use toolbar::layout_tests as toolbar_layout_tests;
 pub(crate) use window_chrome::{main_toolbar_height, window_shell};
 
 pub(crate) use address_bar::address_input_id;
+pub(crate) use info_panel::info_field_label;
 pub(crate) use info_panel_text::{info_panel_text, InfoPanelText};
 pub(crate) use pane_blank_area::pane_blank_area;
 pub(crate) use pane_waiting::pane_waiting;
 pub(crate) use preview_panel::{view_docked_preview, view_preview_window};
+pub(crate) use right_dock::dock_panel_label;
 pub(crate) use search_panel::{search_box_width, search_input_id};
 pub(crate) use super_box::super_box_output_columns;
 

@@ -74,7 +74,7 @@ pub(crate) fn operation_queue_indicator<'a>(
 }
 
 /// 面板里的一行：文件任务，或 LocalSend 收发（两边各记各的，按开始时间混排）。
-enum PanelRow<'a> {
+pub(crate) enum PanelRow<'a> {
     File(&'a FileOperationTask),
     Transfer(&'a TransferTask),
 }
@@ -172,7 +172,7 @@ fn operation_queue_display_tasks(
 }
 
 /// 最新的在上面；同一时刻开始的保持各自原来的先后。
-fn panel_rows<'a>(
+pub(crate) fn panel_rows<'a>(
     queue: &'a FileOperationQueue,
     transfers: &'a TransferTasks,
 ) -> Vec<PanelRow<'a>> {
@@ -193,7 +193,7 @@ fn operation_task_row<'a>(
 ) -> Element<'a, Message> {
     let header = row![
         readable_text(task_summary(&task.operation, action_label)).width(Length::Fill),
-        operation_task_controls(task),
+        task_controls_row(file_task_controls(task)),
     ]
     .spacing(4)
     .align_y(Alignment::Center);
@@ -269,49 +269,69 @@ fn empty_queue_row() -> Element<'static, Message> {
         .into()
 }
 
-/// 暂停 / 继续、取消（在做时），重试（失败了、能只做剩下的），清除（结束后）：小图标，悬停说是什么。
-fn operation_task_controls(task: &FileOperationTask) -> Element<'static, Message> {
+/// 任务一行右边的一个小图标按钮：图标、悬停说的、按了发的。
+pub(crate) struct TaskControl {
+    pub(crate) icon: IconSymbol,
+    pub(crate) label: String,
+    pub(crate) message: Message,
+}
+
+/// 暂停 / 继续、取消（在做时），重试（失败了、能只做剩下的），清除（结束后）。
+pub(crate) fn file_task_controls(task: &FileOperationTask) -> Vec<TaskControl> {
     let active = matches!(
         task.status,
         FileOperationStatus::Running | FileOperationStatus::Paused
     );
-    let mut controls = row![].spacing(2).align_y(Alignment::Center);
+    let mut controls = Vec::new();
     if active && task.operation.supports_pause() {
         let (icon, label) = match task.status {
             FileOperationStatus::Paused => (IconSymbol::Play, tr!("Resume")),
             _ => (IconSymbol::Pause, tr!("Pause")),
         };
-        controls = controls.push(task_icon_button(
+        controls.push(TaskControl {
             icon,
             label,
-            Message::FileOperationPauseToggled(task.id),
-        ));
+            message: Message::FileOperationPauseToggled(task.id),
+        });
     }
     if active {
-        controls = controls.push(task_icon_button(
-            IconSymbol::Close,
-            tr!("Cancel"),
-            Message::FileOperationCancelRequested(task.id),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::Close,
+            label: tr!("Cancel"),
+            message: Message::FileOperationCancelRequested(task.id),
+        });
     }
     if task.retry.is_some() {
-        controls = controls.push(task_icon_button(
-            IconSymbol::RotateCcw,
-            tr!("Retry"),
-            Message::FileOperationRetryRequested(task.id),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::RotateCcw,
+            label: tr!("Retry"),
+            message: Message::FileOperationRetryRequested(task.id),
+        });
     }
     if task.status.is_terminal() {
-        controls = controls.push(task_icon_button(
-            IconSymbol::Close,
-            tr!("Clear"),
-            Message::FileOperationClearRequested(task.id),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::Close,
+            label: tr!("Clear"),
+            message: Message::FileOperationClearRequested(task.id),
+        });
     }
-    controls.into()
+    controls
 }
 
-pub(crate) fn task_icon_button(
+/// 小图标，悬停说是什么。
+pub(crate) fn task_controls_row(controls: Vec<TaskControl>) -> Element<'static, Message> {
+    let mut row = row![].spacing(2).align_y(Alignment::Center);
+    for control in controls {
+        row = row.push(task_icon_button(
+            control.icon,
+            control.label,
+            control.message,
+        ));
+    }
+    row.into()
+}
+
+fn task_icon_button(
     icon: IconSymbol,
     label: String,
     message: Message,

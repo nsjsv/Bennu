@@ -1,0 +1,64 @@
+//! 停靠栏里的信息面板：选中一项是名字和一列「标签 值」，多选是个数和大小，没选是当前文件夹；字都是状态机算好的
+//! 那一份（`InfoPanelState::rows`）。名字、值能拖着选、复制。右键在栏的菜单后面多一段「显示哪些信息」。
+
+use tondo::FontWeight;
+use tondo_ui::{
+    container, context_menu, fill, paragraph, rich_paragraph, row, scroll, separator, span, text,
+    Element, MenuItem, TextSize, Tone,
+};
+
+use super::dock::dock_menu;
+use super::MainShell;
+use crate::app::info_panel::InfoPanelMessage;
+use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
+use crate::info_panel::InfoField;
+use crate::model::Message;
+use crate::view::info_field_label;
+
+/// 标签那一列多宽；值在右边，长了折行。
+const LABEL_WIDTH: f32 = 84.0;
+const ROW_GAP: f32 = 8.0;
+
+pub(super) fn info(shell: &MainShell) -> Element<MainShell> {
+    let rows = shell.browser.info_panel.rows();
+    let body: Element<MainShell> = match rows.title() {
+        None => text(tr!("Select an item to see its details"))
+            .tone(Tone::Muted)
+            .into(),
+        Some(name) => {
+            let mut lines = vec![rich_paragraph([span(name).weight(FontWeight::Semibold)]).into()];
+            // 按行的编号认：前面多出、少掉一行时，没变的值里选着的字还选着。
+            lines.extend(rows.values().iter().map(|value| {
+                Element::from(
+                    row![
+                        text(value.label.clone())
+                            .size(TextSize::Caption)
+                            .tone(Tone::Muted)
+                            .width(LABEL_WIDTH),
+                        paragraph(value.value.clone()).width(fill()),
+                    ]
+                    .gap(ROW_GAP)
+                    .width(fill()),
+                )
+                .key(value.key)
+            }));
+            tondo_ui::column(lines).gap(6.0).width(fill()).into()
+        }
+    };
+    let content = container(body).padding(PANEL_CONTENT_PADDING).width(fill());
+    context_menu(scroll(content), info_menu).into()
+}
+
+fn info_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let info = &shell.browser.user_config().info_panel;
+    let mut items = dock_menu(shell);
+    items.push(separator());
+    items.extend(InfoField::ALL.into_iter().map(|field: InfoField| {
+        tondo_ui::menu_item(info_field_label(field))
+            .checked(info.shows(field))
+            .on_press(move |shell: &mut MainShell| {
+                shell.dispatch(Message::InfoPanel(InfoPanelMessage::FieldToggled(field)));
+            })
+    }));
+    items
+}

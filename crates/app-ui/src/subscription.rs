@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use futures::stream::{self, BoxStream, Stream, StreamExt};
 
+/// 开一条流（同一条要重开时再调一次）。
+pub(crate) type StreamStarter<T> = Arc<dyn Fn() -> BoxStream<'static, T> + Send + Sync>;
+
 pub(crate) struct Subscription<T> {
     recipes: Vec<Recipe<T>>,
 }
@@ -17,7 +20,7 @@ enum Recipe<T> {
     /// 一条流：`identity` 一样就是同一条，外壳不重开。
     Stream {
         identity: u64,
-        start: Arc<dyn Fn() -> BoxStream<'static, T> + Send + Sync>,
+        start: StreamStarter<T>,
     },
     /// 还是 iced 说法的（键盘、鼠标、窗口事件，iced 画的预览要听的）；阶段 1 后面几步换掉。
     Iced(iced::Subscription<T>),
@@ -114,6 +117,17 @@ impl<T: Send + 'static> Subscription<T> {
         }
     }
 
+    /// 外壳自己跑：每条流和认它的编号。还是 iced 说法的那些不在里面（只有 iced 外壳跑得了）。
+    pub(crate) fn into_streams(self) -> Vec<(u64, StreamStarter<T>)> {
+        self.recipes
+            .into_iter()
+            .filter_map(|recipe| match recipe {
+                Recipe::Stream { identity, start } => Some((identity, start)),
+                Recipe::Iced(_) => None,
+            })
+            .collect()
+    }
+
     pub(crate) fn iced(subscription: iced::Subscription<T>) -> Self {
         Self {
             recipes: vec![Recipe::Iced(subscription)],
@@ -153,7 +167,7 @@ fn mixed(identity: u64, extra: impl Hash) -> u64 {
 
 struct IcedRecipe<T> {
     identity: u64,
-    start: Arc<dyn Fn() -> BoxStream<'static, T> + Send + Sync>,
+    start: StreamStarter<T>,
 }
 
 impl<T: 'static> iced::advanced::subscription::Recipe for IcedRecipe<T> {

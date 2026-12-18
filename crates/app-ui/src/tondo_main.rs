@@ -1,0 +1,142 @@
+//! 用 Tondo 跑主窗口（阶段 2，开发开关 `BENNU_TONDO_MAIN` 后面；iced 版照常是默认）。状态机（`FileBrowser`）
+//! 就在 Tondo 的界面线程上：它交回的活（[`Task`]）放进 tokio 跑，一步步交回来按顺序处理；它要听的
+//! （[`Subscription`]）每次处理完消息对一遍，同一条接着跑，没了的停掉、新的开起来。见
+//! `.trellis/tasks/12-17-tondo-main-window/design.md`。
+
+mod view;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
+use futures::StreamExt;
+use tondo_ui::{App, Element, Handle, Window, WindowId, MAIN_WINDOW};
+
+use crate::app::FileBrowser;
+use crate::command_line::ApplicationLaunchRequest;
+use crate::model::Message;
+use crate::startup_rendering::StartupRenderingEnvironment;
+use crate::task::{Action, Task};
+use crate::ui_request::UiRequest;
+
+const APP_ID: &str = "bennu";
+
+pub(crate) fn run(
+    application_launch_request: ApplicationLaunchRequest,
+    file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
+    initial_desktop_activation: Option<DesktopActivationEvent>,
+    startup_rendering_environment: StartupRenderingEnvironment,
+) -> Result<(), tondo_linux::RunError> {
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("bennu-tasks")
+        .build()
+        .expect("建 tokio 运行时只在系统资源耗尽时失败，那样也开不了窗口");
+    let (browser, boot) = FileBrowser::boot_for_tondo(
+        application_launch_request,
+        file_manager_activation,
+        initial_desktop_activation,
+        startup_rendering_environment,
+    );
+    let shell = MainShell {
+        browser,
+        executor,
+        handle: None,
+        boot: Some(boot),
+        listening: HashMap::new(),
+    };
+    tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
+}
+
+pub(crate) struct MainShell {
+    pub(crate) browser: FileBrowser,
+    executor: tokio::runtime::Runtime,
+    handle: Option<Handle<MainShell>>,
+    /// 启动时的活：界面线程开始跑、有了句柄才能交回结果，那时再放出去。
+    boot: Option<Task<Message>>,
+    /// 正在听的：编号是 [`crate::subscription::Subscription`] 认的那个。
+    listening: HashMap<u64, tokio::task::AbortHandle>,
+}
+
+impl MainShell {
+    /// 控件、后台交回来的消息都从这里进状态机。
+    pub(crate) fn dispatch(&mut self, message: Message) {
+        let task = self.browser.update(message);
+        self.spawn(task);
+        self.listen();
+    }
+
+    fn spawn(&self, task: Task<Message>) {
+        let (Some(stream), Some(handle)) = (task.into_stream(), self.handle.clone()) else {
+            return;
+        };
+        self.executor.spawn(async move {
+            let mut stream = stream;
+            while let Some(action) = stream.next().await {
+                match action {
+                    Action::Output(message) => handle.update(move |shell| shell.dispatch(message)),
+                    Action::Ui(request) => handle.update(move |shell| shell.perform(request)),
+                    // 还是 iced 说法的（窗口、预览）在 Tondo 外壳里没有对应：搬到那一块时换掉。
+                    Action::Iced(_) => {}
+                }
+            }
+        });
+    }
+
+    /// 对一遍要听的：同一条接着跑，没了的停掉，新的开起来。
+    fn listen(&mut self) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let wanted = self.browser.subscription().into_streams();
+        let mut still = HashMap::with_capacity(wanted.len());
+        for (identity, start) in wanted {
+            let running = self.listening.remove(&identity).unwrap_or_else(|| {
+                let handle = handle.clone();
+                let mut stream = start();
+                self.executor
+                    .spawn(async move {
+                        while let Some(message) = stream.next().await {
+                            handle.update(move |shell| shell.dispatch(message));
+                        }
+                    })
+                    .abort_handle()
+            });
+            still.insert(identity, running);
+        }
+        for (_, stale) in self.listening.drain() {
+            stale.abort();
+        }
+        self.listening = still;
+    }
+
+    /// 要窗口做的事。搬到用到它的那一块（输入框、滚动区）时一个个接上。
+    fn perform(&mut self, request: UiRequest) {
+        match request {
+            UiRequest::Focus { .. }
+            | UiRequest::MoveCursorToEnd(_)
+            | UiRequest::ScrollTo { .. }
+            | UiRequest::ScrollBy { .. }
+            | UiRequest::WriteClipboard { .. }
+            | UiRequest::ReadClipboard { .. } => {}
+        }
+    }
+}
+
+impl App for MainShell {
+    fn windows(&self) -> Vec<Window> {
+        vec![Window::new(MAIN_WINDOW, "Bennu")]
+    }
+
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        view::main_window(self)
+    }
+
+    fn started(&mut self, handle: Handle<Self>) {
+        self.handle = Some(handle);
+        if let Some(boot) = self.boot.take() {
+            self.spawn(boot);
+        }
+        self.listen();
+    }
+}

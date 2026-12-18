@@ -666,6 +666,27 @@ impl FileBrowser {
         (browser, Task::batch([open_main_window, initial_tasks]))
     }
 
+    /// Tondo 外壳用：主窗口由 Tondo 开，这里只给它一个编号（状态机里按编号认主窗口）。跟着来的激活直接交上。
+    pub(crate) fn boot_for_tondo(
+        application_launch_request: ApplicationLaunchRequest,
+        file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
+        initial_desktop_activation: Option<DesktopActivationEvent>,
+        startup_rendering_environment: StartupRenderingEnvironment,
+    ) -> (Self, Task<Message>) {
+        let (browser, initial_tasks) = Self::new_with_main_window(
+            config::ui_thread_startup_config(),
+            window::Id::unique(),
+            application_launch_request,
+            file_manager_activation,
+            startup_rendering_environment,
+        );
+        let activation = initial_desktop_activation
+            .map(Message::DesktopActivationReceived)
+            .map(Task::done)
+            .unwrap_or_else(Task::none);
+        (browser, Task::batch([initial_tasks, activation]))
+    }
+
     /// 开主窗口（启动时、后台做任务时又被叫出来）。跟着来的激活（`--box`、打开属性）等窗口建好
     /// 再处理：弹出的框要给输入框焦点，窗口还没有时找不到它。屏幕也等窗口建好再量（量的是最近
     /// 打开的窗口所在的屏幕）。
@@ -1019,7 +1040,7 @@ impl FileBrowser {
             .then(|| desktop_activation_subscription(Arc::clone(runtime)))
     }
 
-    fn subscription(&self) -> Subscription<Message> {
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
         if !self.application_shutdown_phase.is_running() {
             if self.application_shutdown_phase.is_draining() {
                 // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间

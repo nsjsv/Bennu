@@ -80,6 +80,7 @@ mod task;
 mod ui_request;
 mod terminal_detach;
 mod terminal_panel;
+mod tondo_main;
 mod tondo_windows;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、

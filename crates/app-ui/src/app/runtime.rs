@@ -26,6 +26,18 @@ pub(crate) fn run(
     initial_desktop_activation: Option<desktop_linux::DesktopActivationEvent>,
     startup_rendering_environment: StartupRenderingEnvironment,
 ) -> iced::Result {
+    // 开发开关：主窗口用 Tondo 画（阶段 2，没搬完的部分还不能用）。
+    if std::env::var_os("BENNU_TONDO_MAIN").is_some() {
+        if let Err(error) = crate::tondo_main::run(
+            application_launch_request,
+            file_manager_activation,
+            initial_desktop_activation,
+            startup_rendering_environment,
+        ) {
+            tracing::error!(%error, "Tondo main window failed");
+        }
+        return Ok(());
+    }
     startup_trace::mark("iced_run_entered");
     // 字体要在第一次排版前定下，等不到完整的设置加载；读不了就跟随系统，出错由那次加载提示。
     let preferences = crate::config::read_user_preferences_without_repair(

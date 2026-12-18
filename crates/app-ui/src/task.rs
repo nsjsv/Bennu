@@ -149,6 +149,11 @@ impl<T: Send + 'static> Task<T> {
         Self { stream, units }
     }
 
+    /// 外壳自己跑：一步步交出来，按顺序做。
+    pub(crate) fn into_stream(self) -> Option<BoxStream<'static, Action<T>>> {
+        self.stream
+    }
+
     pub(crate) fn discard<O: Send + 'static>(self) -> Task<O> {
         self.then(|_| Task::none())
     }

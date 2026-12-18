@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::MainShell;
+use super::{secrets, MainShell};
 use crate::app::asks::{self, Answer, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
@@ -65,15 +65,26 @@ fn asking<'a>(
             Message::Transfer(TransferMessage::IncomingMessageClosed),
         ),
         // 这几个的框还没搬过来：先能看见在问什么、能不做；接着一个个搬。
-        Modal::ArchiveExtraction(_) => {
-            not_moved_yet(tr!("Extract Archive"), Message::DismissFloating)
-        }
-        Modal::ArchiveMemberPassword(_) | Modal::EncryptedUnlock(_) => {
-            not_moved_yet(tr!("Password"), Message::DismissFloating)
-        }
-        Modal::NetworkAddress(open) => {
-            not_moved_yet(tr!("Connect to %1", open.label()), Message::DismissFloating)
-        }
+        Modal::ArchiveExtraction(state) => (
+            secrets::archive_extraction(state),
+            WIDTH,
+            Message::DismissFloating,
+        ),
+        Modal::ArchiveMemberPassword(state) => (
+            secrets::archive_member_password(state),
+            WIDTH,
+            Message::DismissFloating,
+        ),
+        Modal::EncryptedUnlock(unlock) => (
+            secrets::encrypted_unlock(unlock),
+            WIDTH,
+            Message::DismissFloating,
+        ),
+        Modal::NetworkAddress(open) => (
+            secrets::network_address(open),
+            WIDTH,
+            Message::DismissFloating,
+        ),
         Modal::TagEditor(editor) => (
             super::tag_editor::tag_editor(shell, editor),
             WIDTH,

@@ -12,6 +12,7 @@ mod menu;
 mod network;
 mod pictures;
 mod search_bar;
+mod secrets;
 mod sidebar;
 mod tabs;
 mod tag_editor;

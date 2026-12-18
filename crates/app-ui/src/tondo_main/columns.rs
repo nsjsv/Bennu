@@ -12,12 +12,13 @@ use tondo_ui::{
     container, context_menu, fill, icon, list, row, space, text, Align, Element, Selection, Tone,
 };
 
-use super::files::{entry_icon, files_take_keys, name};
+use super::files::{dragged, dropped_into, entry_icon, files_take_keys, name};
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::model::{
-    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, ListSelection, Message,
+    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, FileDropTarget, ListSelection,
+    Message,
 };
 use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
 use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
@@ -81,7 +82,10 @@ fn column(
         .column_listing(directory)
         .filter(|entries| !entries.is_empty())
     else {
-        return column_message(browser, directory);
+        return dropped_into(
+            column_message(browser, directory),
+            FileDropTarget::Directory(directory.to_path_buf()),
+        );
     };
     let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
     let row_height = geometry.entry_scroll_height;
@@ -124,8 +128,12 @@ fn column(
         ));
     })
     .focused(focused && files_take_keys(shell))
+    .drag(dragged(entries.clone()))
     .background(Tone::Card);
-    context_menu(list, menu::file_menu).into()
+    dropped_into(
+        context_menu(list, menu::file_menu),
+        FileDropTarget::Directory(directory.to_path_buf()),
+    )
 }
 
 /// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘焦点）。

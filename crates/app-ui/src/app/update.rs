@@ -263,6 +263,7 @@ impl FileBrowser {
             Message::ListSelectionChosen(pane_id, chosen) => {
                 self.choose_list_selection(pane_id, chosen)
             }
+            Message::FilesDropped(target, uris) => self.accept_files_dropped(target, uris),
             Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
                 self.choose_column_selection(pane_id, directory, chosen)
             }

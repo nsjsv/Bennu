@@ -20,7 +20,8 @@ mod widgets {
     pub mod choice;
     pub mod context_menu;
     pub mod dialog;
-    mod edit_menu;
+    pub mod drop_area;
+    pub(crate) mod edit_menu;
     pub mod flow;
     mod glass;
     pub mod icon;
@@ -84,6 +85,7 @@ pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::dialog::{dialog, Dialog};
+pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::flow::{wrap, Flow};
 pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};

@@ -4,6 +4,8 @@ mod x11;
 #[cfg(test)]
 mod column_tab_tests;
 #[cfg(test)]
+mod dropped_tests;
+#[cfg(test)]
 mod local_send_tests;
 #[cfg(test)]
 mod toolbar_button_tests;
@@ -119,6 +121,22 @@ impl FileBrowser {
         self.freeze_file_drop_target_from_ready_layout();
         self.clear_file_drop_visuals();
         self.consume_ready_file_drop()
+    }
+
+    /// Tondo 画的窗口：文件放到了 `target` 上。地址是别的程序给的，在这里解析；拖的是不是自己窗口里的
+    /// 文件这时分不出来，和别的程序拖来的一样问移动还是复制。
+    pub(in crate::app) fn accept_files_dropped(
+        &mut self,
+        target: FileDropTarget,
+        uris: Vec<String>,
+    ) -> Task<Message> {
+        match desktop_linux::parse_file_uri_list(&uris.join("\n")) {
+            Ok(paths) => self.dispatch_file_drop(FileDropOrigin::External, Some(target), paths),
+            Err(error) => {
+                self.show_global_error(error.to_string());
+                Task::none()
+            }
+        }
     }
 
     pub(super) fn accept_external_file_drop_payload(

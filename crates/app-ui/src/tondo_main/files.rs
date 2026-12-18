@@ -7,9 +7,10 @@ use std::rc::Rc;
 use bennu_preview::entry_icons::file_entry_icon;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
+use tondo::Transfer;
 use tondo_ui::{
-    column, context_menu, details, fill, grid, row, space, text, text_input, Align, Column, Corner,
-    Element, List, Selection, SortOrder, TextSize, Tone,
+    column, context_menu, details, drop_area, fill, grid, row, space, text, text_input, Align,
+    Column, Corner, Element, List, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::{menu, MainShell};
@@ -17,7 +18,8 @@ use crate::app::FileBrowser;
 use crate::list_cell_text::column_text;
 use crate::list_view::{ListGeometry, LIST_HEADER_HEIGHT};
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, ListColumnConfig, ListColumnKind, ListSelection, Message,
+    BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, FileDropTarget,
+    ListColumnConfig, ListColumnKind, ListSelection, Message,
 };
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 
@@ -63,6 +65,7 @@ pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
             shell.dispatch(message);
         })
         .focused(files_take_keys(shell))
+        .drag(dragged(tab.entries.clone()))
         .background(Tone::Card);
     // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
     let place = (
@@ -70,7 +73,45 @@ pub(super) fn files(shell: &MainShell) -> Element<MainShell> {
         std::mem::discriminant(&tab.location),
         tab.location.directory().map(Path::to_path_buf),
     );
-    Element::from(context_menu(list, menu::file_menu)).key(place)
+    let area: Element<MainShell> = context_menu(list, menu::file_menu).into();
+    // 文件能放进这里：真实的文件夹，或者回收站（扔进去）。搜索结果、网络位置不是放东西的地方。
+    let target = match &tab.location {
+        BrowserLocation::Directory(directory) => Some(FileDropTarget::Directory(directory.clone())),
+        BrowserLocation::Trash => Some(FileDropTarget::Trash),
+        BrowserLocation::Search(_)
+        | BrowserLocation::Network(_)
+        | BrowserLocation::Administrator(_) => None,
+    };
+    let area = match target {
+        Some(target) => dropped_into(area, target),
+        None => area,
+    };
+    area.key(place)
+}
+
+/// 按住选中的拖出去时拖走的：选中的那些文件的地址（`entries` 是这个列表照着画的那份）。
+pub(super) fn dragged(
+    entries: DirectoryEntrySnapshot,
+) -> impl Fn(&MainShell, &Selection) -> Transfer + 'static {
+    move |_: &MainShell, selection: &Selection| {
+        let paths: Vec<PathBuf> = selection
+            .iter()
+            .map(|index| entries[index].path().to_path_buf())
+            .collect();
+        let uris = desktop_linux::serialize_file_uri_list(&paths);
+        Transfer::Files(uris.lines().map(str::to_owned).collect())
+    }
+}
+
+/// 文件放到 `content` 上就是放进 `target`。
+pub(super) fn dropped_into(
+    content: impl Into<Element<MainShell>>,
+    target: FileDropTarget,
+) -> Element<MainShell> {
+    drop_area(content, move |shell: &mut MainShell, uris| {
+        shell.dispatch(Message::FilesDropped(target.clone(), uris));
+    })
+    .into()
 }
 
 /// 看得见的行交给状态机：缩略图、文件信息、搜索结果往下读都按它。状态机还是照 iced 列表的几何从滚动位置

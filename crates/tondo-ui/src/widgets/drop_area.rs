@@ -1,0 +1,86 @@
+//! 能把文件拖进来的一块（文件管理器的文件区）：别的程序、别的窗口拖着文件停在上面时接住，放下了把文件的地址
+//! 交给应用。里面的控件自己要的（输入框收文字）先给它们。
+
+use std::rc::Rc;
+
+use tondo::{Transfer, TransferKinds};
+
+use crate::element::Element;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{newer, Change, Children, Event, EventCx, LayoutCx, Status, Widget};
+
+const FILES: TransferKinds = TransferKinds {
+    text: false,
+    files: true,
+    image: false,
+};
+
+type DropAction<S> = Rc<dyn Fn(&mut S, Vec<String>)>;
+
+pub struct DropArea<S: 'static> {
+    content: Option<Element<S>>,
+    content_frame: Frame,
+    on_drop: DropAction<S>,
+}
+
+/// 文件放在 `content` 上时调 `on_drop`，给的是 `file://` 地址（对方给的原样，应用自己解析）。
+pub fn drop_area<S: 'static>(
+    content: impl Into<Element<S>>,
+    on_drop: impl Fn(&mut S, Vec<String>) + 'static,
+) -> DropArea<S> {
+    DropArea {
+        content: Some(content.into()),
+        content_frame: Frame::default(),
+        on_drop: Rc::new(on_drop),
+    }
+}
+
+impl<S: 'static> Widget<S> for DropArea<S> {
+    fn paints(&self) -> bool {
+        false
+    }
+
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: DropArea<S> = newer(newer_widget);
+        self.content = incoming.content;
+        self.on_drop = incoming.on_drop;
+        Change::NONE
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let content = self.content.take().expect("每份新描述都带着内容");
+        self.content_frame = content.widget.frame();
+        Children::New(vec![content])
+    }
+
+    fn frame(&self) -> Frame {
+        self.content_frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let content = cx.children()[0];
+        let size = cx.measure(content, constraints);
+        cx.place(content, 0.0, 0.0);
+        size
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        match event {
+            Event::DragOver { offered, .. } if offered.files => {
+                cx.accept_drop(FILES);
+                Status::Handled
+            }
+            Event::Drop {
+                transfer: Transfer::Files(uris),
+                ..
+            } => {
+                let (on_drop, uris) = (Rc::clone(&self.on_drop), uris.clone());
+                cx.update(move |app| on_drop(app, uris));
+                Status::Handled
+            }
+            _ => Status::Ignored,
+        }
+    }
+}
+
+crate::into_element!(generic DropArea);

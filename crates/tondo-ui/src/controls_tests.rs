@@ -489,3 +489,49 @@ fn the_slider_is_ringed_by_the_window_hover_and_its_halo_waits_for_a_press() {
     harness.settle();
     assert_ne!(harness.pixel(halo.0, halo.1), plain, "按住时亮");
 }
+
+/// 文件拖到放得下的那一块上：接住（平台告诉对方能放），放下了地址交给应用；文字拖过来不接。
+#[test]
+fn files_dropped_on_a_drop_area_reach_the_app() {
+    #[derive(Default)]
+    struct Folder {
+        dropped: Vec<String>,
+    }
+    impl App for Folder {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            crate::drop_area(
+                crate::text("文件区")
+                    .width(crate::fill())
+                    .height(crate::fill()),
+                |app: &mut Folder, uris| app.dropped.extend(uris),
+            )
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Folder::default(), WIDTH, 120);
+    harness.settle();
+    let offered = |files: bool| tondo::TransferKinds {
+        text: !files,
+        files,
+        image: false,
+    };
+    let accepted = |harness: &mut Harness<Folder>, files: bool| {
+        harness
+            .request(InputEvent::DragEntered {
+                x: 50.0,
+                y: 50.0,
+                offered: offered(files),
+            })
+            .accept_drop
+            .is_some_and(|kinds| kinds.files)
+    };
+    assert!(!accepted(&mut harness, false), "文字不接");
+    assert!(accepted(&mut harness, true));
+    harness.send(InputEvent::Dropped {
+        x: 50.0,
+        y: 50.0,
+        transfer: tondo::Transfer::Files(vec!["file:///a".into()]),
+    });
+    harness.settle();
+    assert_eq!(harness.runtime.app().dropped, vec!["file:///a".to_owned()]);
+}

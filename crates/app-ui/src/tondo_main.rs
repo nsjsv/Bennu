@@ -236,6 +236,12 @@ impl App for MainShell {
         std::mem::take(&mut self.clipboard_writes)
     }
 
+    /// 状态机按窗口多大排分栏宽、侧栏最宽多少、一屏多少行。
+    fn resized(&mut self, _window: WindowId, (width, height): (u32, u32)) {
+        let size = iced::Size::new(width as f32, height as f32);
+        self.dispatch(Message::MainWindowLaidOut(size));
+    }
+
     fn window_state(&mut self, _window: WindowId, state: WindowState) {
         self.window_state = state;
     }

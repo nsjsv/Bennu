@@ -1000,3 +1000,46 @@ fn in_the_window_the_waveform_is_the_progress_bar_and_a_click_seeks_there() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn in_the_window_an_image_sits_on_black_with_a_zoom_bar_and_i_toggles_its_info() {
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(red_raster(64, 36, false));
+    engine.preview_shown_path = Some(PathBuf::from("/data/shown"));
+    engine.preview_size = PreviewSize {
+        width: 748.0,
+        height: 400.0,
+    };
+    let mut panel = Panel::sized(engine, None, 748);
+    assert_eq!(
+        panel.canvas.rgba_at(2, 200),
+        [0, 0, 0, 255],
+        "图片四周是黑的"
+    );
+    // 指针一动浮出缩放条；没在 1:1 时那个钮写着 1:1。
+    panel.runtime.input(
+        MAIN_WINDOW,
+        InputEvent::PointerMoved { x: 374.0, y: 200.0 },
+        &mut WindowRequests::default(),
+    );
+    panel.frames(30);
+    let actual = panel.find("1:1").expect("缩放条浮出来了");
+    panel.click(actual);
+    panel.click((374.0, 200.0));
+    panel.key(Key::Other, Some("i"), Modifiers::default());
+    let sent = &panel.runtime.app().sent;
+    assert!(
+        sent.iter().any(|message| matches!(
+            message,
+            PreviewMessage::PreviewImageViewport(
+                PreviewLoadSurface::StandaloneWindow,
+                crate::image_preview_viewport::PreviewImageViewportMessage::FitOrActualToggled
+            )
+        )),
+        "{sent:?}"
+    );
+    assert!(
+        matches!(sent.last(), Some(PreviewMessage::ImageInfoToggled)),
+        "窗口里 I 开关信息层：{sent:?}"
+    );
+}

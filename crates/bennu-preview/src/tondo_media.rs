@@ -767,7 +767,7 @@ fn window_controls<H: PreviewHost>(
 }
 
 /// 盖在画面左上角的信息层：标签一列、内容一列，行多时在框里滚。
-fn info_card<H: PreviewHost>(rows: Vec<crate::info_overlay::InfoRow>) -> Element<H> {
+pub(crate) fn info_card<H: PreviewHost>(rows: Vec<crate::info_overlay::InfoRow>) -> Element<H> {
     let lines: Vec<Element<H>> = rows
         .into_iter()
         .map(|info| {
@@ -780,11 +780,16 @@ fn info_card<H: PreviewHost>(rows: Vec<crate::info_overlay::InfoRow>) -> Element
         })
         .collect();
     container(
-        container(tondo_ui::scroll(column(lines).gap(4.0)))
-            .padding(INFO_PADDING)
-            .background(Tone::Popover)
-            .corner(Corner::Popover)
-            .max_width(INFO_MAX_WIDTH),
+        // 按内容高，放不下才滚；底色和卡片一样（滚动区挪像素时清成它自己的底色）。
+        container(
+            tondo_ui::scroll(column(lines).gap(4.0))
+                .height(Length::Hug)
+                .background(Tone::Popover),
+        )
+        .padding(INFO_PADDING)
+        .background(Tone::Popover)
+        .corner(Corner::Popover)
+        .max_width(INFO_MAX_WIDTH),
     )
     .padding(INFO_MARGIN)
     .align_x(Align::Start)

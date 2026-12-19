@@ -18,9 +18,9 @@ use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
-    button, column, container, delayed, fill, fitted, gestures, icon, image, layers, paragraph,
-    progress_ring, scroll, shortcuts, space, text, zoom_image, Align, Edges, Element, KeyAction,
-    TextSize, Tone, Wheel,
+    button, column, container, delayed, fill, fitted, gestures, hover_overlay, icon, icon_button,
+    image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, text, tooltip,
+    zoom_image, Align, Corner, Edges, Element, KeyAction, TextSize, Tone, Wheel,
 };
 
 use crate::animated_image_preview::AnimatedImagePreview;
@@ -32,7 +32,9 @@ use crate::entry_icons::{path_entry_icon, EntryIcon};
 use crate::font_preview::FontPreview;
 use crate::font_preview_panel::{style_facts, technical_facts};
 use crate::formatting::format_file_size;
+use crate::image_info_text::image_info_rows;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
+use crate::preview::image_preview_size;
 use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
@@ -41,7 +43,7 @@ use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, Text
 use crate::text_view::TextViewSettings;
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
-use crate::tondo_media::{audio_dock, audio_window, video_dock, video_window};
+use crate::tondo_media::{audio_dock, audio_window, info_card, video_dock, video_window};
 use crate::tondo_sqlite::sqlite_dock;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::archive_tree;
@@ -79,6 +81,12 @@ const FONT_PADDING: f32 = 16.0;
 /// 内容到了从底色淡入：和「加载中」同一种淡法，只是不等。
 const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
 /// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次（和 iced 版一样）。
+/// 预览窗口里图片下面那条缩放条：外面留多少、里面留多少、百分比那格多宽（和 iced 版一样）。
+const ZOOM_BAR_MARGIN: f32 = 16.0;
+const ZOOM_BAR_PADDING: f32 = 6.0;
+const ZOOM_PERCENT_WIDTH: f32 = 52.0;
+/// 百分比和 100% 差这么多以内算 1:1（缩放倍率是浮点连乘出来的）。
+const ACTUAL_SIZE_TOLERANCE_PERCENT: f32 = 0.5;
 const IMAGE_KEY: (&str, std::path::PathBuf) = ("image", std::path::PathBuf::new());
 
 /// 正在显示的是哪个文件：压缩包、字体、SQLite 这些内容自己不带路径，宿主打开预览前把路径写进
@@ -122,9 +130,13 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
             ("downloading", download.source_path.clone()),
             centered(waiting(tr!("Loading preview..."))),
         ),
-        PreviewState::Ready(PreviewContent::Image(content)) => {
-            (IMAGE_KEY, image_media(host, surface, content))
-        }
+        PreviewState::Ready(PreviewContent::Image(content)) => (
+            IMAGE_KEY,
+            match surface {
+                PreviewLoadSurface::RightDockedPanel => image_media(host, surface, content),
+                PreviewLoadSurface::StandaloneWindow => image_window(host, content),
+            },
+        ),
         PreviewState::Ready(content @ PreviewContent::Text { path, .. }) => {
             (("text", path.clone()), text_body(host, path, content))
         }
@@ -310,8 +322,92 @@ fn image_media<H: PreviewHost>(
         .into()
 }
 
-/// 点过图片以后按的键：+/-/0/1 缩放、整张、1:1，←/→ 上一张、下一张；带 Ctrl、Alt、Super 的不管。和 iced 版的
-/// `docked_image_keys` 一样，侧边没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
+/// 预览窗口里的图：黑底（照 Apple 的照片、预览），I 打开的信息层在左上角；指针一动底部浮出缩放条（缩小、百分比、
+/// 放大、1:1 和整张来回切、信息），停一会儿淡掉。和 iced 版一样，缩略图（原图还没读好）没有缩放条。
+fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Element<H> {
+    let engine = host.preview_engine();
+    let view = engine.image_view(PreviewLoadSurface::StandaloneWindow);
+    let media = container(image_media(
+        host,
+        PreviewLoadSurface::StandaloneWindow,
+        content,
+    ))
+    .background(Tone::Backstage)
+    .width(fill())
+    .height(fill());
+    let mut stack: Vec<Element<H>> = vec![media.into()];
+    if let Some(info) = view.info {
+        stack.push(info_card(image_info_rows(content, info)));
+    }
+    let shown = layers(stack).width(fill()).height(fill());
+    let percent = match content {
+        ImagePreviewContent::Thumbnail { .. } => return shown.into(),
+        ImagePreviewContent::OriginalRaster { .. } | ImagePreviewContent::OriginalSvg { .. } => {
+            let (width, height) = content.dimensions();
+            let (fit_width, fit_height) = image_preview_size(engine.preview_size, width, height);
+            view.viewport.zoom_percent(
+                width,
+                iced::Size::new(fit_width, fit_height),
+                view.display_scale,
+            )
+        }
+    };
+    let bar = container(
+        container(zoom_bar(host, percent, view.info.is_some()))
+            .padding(ZOOM_BAR_PADDING)
+            .background(Tone::Popover)
+            .corner(Corner::Popover),
+    )
+    .padding(ZOOM_BAR_MARGIN)
+    .align_x(Align::Center)
+    .width(fill());
+    hover_overlay(shown, bar).into()
+}
+
+/// 缩小、百分比、放大，1:1 和整张来回切（在 1:1 时回到整张），信息层开关。
+fn zoom_bar<H: PreviewHost>(host: &H, percent: f32, info_shown: bool) -> Element<H> {
+    let viewport = |message: PreviewImageViewportMessage| {
+        move |host: &mut H| {
+            host.dispatch_preview(PreviewMessage::PreviewImageViewport(
+                PreviewLoadSurface::StandaloneWindow,
+                message,
+            ))
+        }
+    };
+    let at_actual_size = (percent - 100.0).abs() <= ACTUAL_SIZE_TOLERANCE_PERCENT;
+    let toggle: Element<H> = if at_actual_size {
+        icon_button(host.symbol(IconSymbol::Maximize))
+            .on_press(viewport(PreviewImageViewportMessage::FitOrActualToggled))
+            .into()
+    } else {
+        button("1:1")
+            .on_press(viewport(PreviewImageViewportMessage::FitOrActualToggled))
+            .into()
+    };
+    row![
+        icon_button(host.symbol(IconSymbol::ZoomOut))
+            .on_press(viewport(PreviewImageViewportMessage::ZoomedOut)),
+        container(text(format!("{percent:.0}%")).tone(Tone::Muted))
+            .width(ZOOM_PERCENT_WIDTH)
+            .align_x(Align::Center),
+        icon_button(host.symbol(IconSymbol::ZoomIn))
+            .on_press(viewport(PreviewImageViewportMessage::ZoomedIn)),
+        space(4.0, 0.0),
+        toggle,
+        tooltip(
+            icon_button(host.symbol(IconSymbol::Info))
+                .toggled(info_shown)
+                .on_press(|host: &mut H| host.dispatch_preview(PreviewMessage::ImageInfoToggled)),
+            tr!("Info"),
+        ),
+    ]
+    .gap(2.0)
+    .align(Align::Center)
+    .into()
+}
+
+/// 点过图片以后按的键：+/-/0/1 缩放、整张、1:1，←/→ 上一张、下一张，窗口里 I 开关信息层；带 Ctrl、Alt、Super 的
+/// 不管。和 iced 版的 `docked_image_keys` 一样，侧边没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
 fn image_key(surface: PreviewLoadSurface, input: &KeyInput) -> Option<PreviewMessage> {
     let modifiers = input.modifiers;
     if modifiers.ctrl || modifiers.alt || modifiers.logo {
@@ -320,6 +416,9 @@ fn image_key(surface: PreviewLoadSurface, input: &KeyInput) -> Option<PreviewMes
     let viewport = match (input.key, input.text.as_deref()) {
         (Key::Left, _) => return Some(PreviewMessage::ImageStepRequested(ImageStep::Previous)),
         (Key::Right, _) => return Some(PreviewMessage::ImageStepRequested(ImageStep::Next)),
+        (_, Some("i" | "I")) if surface == PreviewLoadSurface::StandaloneWindow => {
+            return Some(PreviewMessage::ImageInfoToggled)
+        }
         (_, Some("+" | "=")) => PreviewImageViewportMessage::ZoomedIn,
         (_, Some("-")) => PreviewImageViewportMessage::ZoomedOut,
         (_, Some("0")) => PreviewImageViewportMessage::FitRequested,

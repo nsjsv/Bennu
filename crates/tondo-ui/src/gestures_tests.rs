@@ -98,3 +98,34 @@ fn only_a_draggable_area_shows_the_grab_hand() {
         PointerShape::Grab
     );
 }
+
+/// 按窗口报位置的一块，离窗口左上角 10。
+#[derive(Default)]
+struct InWindow {
+    seen: Vec<String>,
+}
+
+impl App for InWindow {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let area = gestures(space(40.0, 40.0))
+            .in_window()
+            .on_press(|app: &mut InWindow, x, y| app.seen.push(format!("press {x} {y}")))
+            .on_drag(|app: &mut InWindow, x, y| app.seen.push(format!("drag {x} {y}")));
+        column![area].padding(10).into()
+    }
+}
+
+#[test]
+fn gestures_in_window_come_in_window_logical_pixels() {
+    let mut harness = Harness::new(InWindow::default(), 120, 100);
+    harness.settle();
+    harness.send(InputEvent::PointerMoved { x: 30.0, y: 20.0 });
+    harness.send(InputEvent::PointerPressed {
+        x: 30.0,
+        y: 20.0,
+        button: PointerButton::Primary,
+    });
+    // 拖出这一块，照样按窗口报。
+    harness.send(InputEvent::PointerMoved { x: 90.0, y: 80.0 });
+    assert_eq!(harness.runtime.app().seen, ["press 30 20", "drag 90 80"]);
+}

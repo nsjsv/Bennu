@@ -1,5 +1,6 @@
 //! 接一块地方上的指针手势交给应用：按下、按着拖、松开、滚轮、双击、离开、按下以后按的键，还有这块多大（放大看图时要知道
-//! 整张图放进来是多大、能拖多远）。位置都是相对这块左上角的逻辑像素。里面的控件先收到事件，没用掉的才到这里。
+//! 整张图放进来是多大、能拖多远）。位置都是相对这块左上角的逻辑像素（`.in_window()` 时按窗口左上角）。里面的控件
+//! 先收到事件，没用掉的才到这里。
 //!
 //! 指针在上面是能抓着拖的样子，按着时是抓着的样子。
 
@@ -37,6 +38,8 @@ pub struct Gestures<S: 'static> {
     on_wheel: Option<Scrolled<S>>,
     /// 只接按着 Ctrl 转的滚轮。
     wheel_needs_ctrl: bool,
+    /// 位置报窗口里的，不报相对这块的。
+    in_window: bool,
     on_double_click: Option<At<S>>,
     on_leave: Option<Plain<S>>,
     on_size: Option<At<S>>,
@@ -58,6 +61,7 @@ pub fn gestures<S: 'static>(content: impl Into<Element<S>>) -> Gestures<S> {
         on_release: None,
         on_wheel: None,
         wheel_needs_ctrl: false,
+        in_window: false,
         on_double_click: None,
         on_leave: None,
         on_size: None,
@@ -99,6 +103,13 @@ impl<S: 'static> Gestures<S> {
         self
     }
 
+    /// 报的位置都按窗口左上角算（逻辑像素），不按这块：按下以后拖到窗口别处，应用按窗口里的位置认落在哪（标签
+    /// 拖出去分屏）。
+    pub fn in_window(mut self) -> Self {
+        self.in_window = true;
+        self
+    }
+
     /// 连着点了两下，第二下按在哪（第一下照常报按下）。
     pub fn on_double_click(mut self, action: impl Fn(&mut S, f32, f32) + 'static) -> Self {
         self.on_double_click = Some(Rc::new(action));
@@ -124,8 +135,11 @@ impl<S: 'static> Gestures<S> {
     }
 
     fn local<T>(&self, cx: &EventCx<'_, T>, x: f64, y: f64) -> (f32, f32) {
-        let bounds = cx.bounds();
         let scale = f64::from(cx.scale());
+        if self.in_window {
+            return ((x / scale) as f32, (y / scale) as f32);
+        }
+        let bounds = cx.bounds();
         (
             ((x - f64::from(bounds.x)) / scale) as f32,
             ((y - f64::from(bounds.y)) / scale) as f32,
@@ -151,6 +165,7 @@ impl<S: 'static> Widget<S> for Gestures<S> {
         self.on_release = incoming.on_release;
         self.on_wheel = incoming.on_wheel;
         self.wheel_needs_ctrl = incoming.wheel_needs_ctrl;
+        self.in_window = incoming.in_window;
         self.on_double_click = incoming.on_double_click;
         self.on_leave = incoming.on_leave;
         self.on_size = incoming.on_size;

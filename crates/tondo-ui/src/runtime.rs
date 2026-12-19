@@ -658,6 +658,14 @@ mod checkerboard_tests;
 mod fitted_tests;
 
 #[cfg(test)]
+#[path = "zoom_image_tests.rs"]
+mod zoom_image_tests;
+
+#[cfg(test)]
+#[path = "gestures_tests.rs"]
+mod gestures_tests;
+
+#[cfg(test)]
 #[path = "split_button_tests.rs"]
 mod split_button_tests;
 

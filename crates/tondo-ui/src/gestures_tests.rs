@@ -1,0 +1,69 @@
+//! 手势（[`crate::gestures`]）：按下、拖、松开、双击、滚轮按相对这块的逻辑像素报，这块多大也报。
+
+use tondo::{InputEvent, PointerButton};
+
+use super::harness::Harness;
+use crate::{column, gestures, space, App, Element, Wheel, WindowId};
+
+#[derive(Default)]
+struct Board {
+    seen: Vec<String>,
+}
+
+impl App for Board {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let area = gestures(space(80.0, 60.0))
+            .on_press(|app: &mut Board, x, y| app.seen.push(format!("press {x} {y}")))
+            .on_drag(|app: &mut Board, x, y| app.seen.push(format!("drag {x} {y}")))
+            .on_release(|app: &mut Board| app.seen.push("release".to_owned()))
+            .on_double_click(|app: &mut Board, x, y| app.seen.push(format!("double {x} {y}")))
+            .on_wheel(|app: &mut Board, wheel, x, y| {
+                let Wheel::Steps(steps) = wheel else {
+                    panic!("滚轮给的是格数");
+                };
+                app.seen.push(format!("wheel {steps} {x} {y}"));
+            })
+            .on_size(|app: &mut Board, width, height| {
+                app.seen.push(format!("size {width} {height}"));
+            });
+        column![area].padding(10).into()
+    }
+}
+
+#[test]
+fn gestures_come_in_local_logical_pixels() {
+    let mut harness = Harness::new(Board::default(), 120, 100);
+    harness.settle();
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(harness.runtime.app().seen, ["size 80 60"]);
+    harness.send(InputEvent::PointerMoved { x: 30.0, y: 20.0 });
+    harness.send(InputEvent::PointerPressed {
+        x: 30.0,
+        y: 20.0,
+        button: PointerButton::Primary,
+    });
+    harness.send(InputEvent::PointerMoved { x: 45.0, y: 25.0 });
+    harness.send(InputEvent::PointerReleased {
+        x: 45.0,
+        y: 25.0,
+        button: PointerButton::Primary,
+    });
+    harness.click(45.0, 25.0);
+    harness.click(45.0, 25.0);
+    harness.wheel(50.0, 40.0, 1.0);
+    assert_eq!(
+        harness.runtime.app().seen[1..],
+        [
+            "press 20 10",
+            "drag 35 15",
+            "release",
+            "press 35 15",
+            "release",
+            "press 35 15",
+            "double 35 15",
+            "release",
+            "wheel -1 40 30",
+        ]
+    );
+}

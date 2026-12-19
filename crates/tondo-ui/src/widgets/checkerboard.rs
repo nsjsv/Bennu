@@ -52,31 +52,35 @@ impl<S: 'static> Widget<S> for Checkerboard {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let bounds = cx.bounds;
-        let shown = bounds.intersect(painter.clip());
-        if shown.is_empty() {
-            return;
-        }
-        painter.fill_rect(shown, LIGHT);
-        let square = (SQUARE * cx.scale).round().max(1.0) as i32;
-        let first_column = (shown.x - bounds.x) / square;
-        let first_row = (shown.y - bounds.y) / square;
-        let last_column = (shown.right() - bounds.x + square - 1) / square;
-        let last_row = (shown.bottom() - bounds.y + square - 1) / square;
-        for row in first_row..last_row {
-            // 每行从深的那格起，一格隔一格。
-            let mut column = first_column + (first_column + row) % 2;
-            while column < last_column {
-                let cell = Rect::new(
-                    bounds.x + column * square,
-                    bounds.y + row * square,
-                    square,
-                    square,
-                )
-                .intersect(shown);
-                painter.fill_rect(cell, DARK);
-                column += 2;
-            }
+        paint_squares(painter, cx.bounds, cx.bounds, cx.scale);
+    }
+}
+
+/// 在 `area` 里画棋盘格，格子从 `board` 的左上角数起（放大的图片上，格子跟着图片走）。只画露出来的格子。
+pub(crate) fn paint_squares(painter: &mut Painter, board: Rect, area: Rect, scale: f32) {
+    let shown = area.intersect(board).intersect(painter.clip());
+    if shown.is_empty() {
+        return;
+    }
+    painter.fill_rect(shown, LIGHT);
+    let square = (SQUARE * scale).round().max(1.0) as i32;
+    let first_column = (shown.x - board.x) / square;
+    let first_row = (shown.y - board.y) / square;
+    let last_column = (shown.right() - board.x + square - 1) / square;
+    let last_row = (shown.bottom() - board.y + square - 1) / square;
+    for row in first_row..last_row {
+        // 每行从深的那格起，一格隔一格。
+        let mut column = first_column + (first_column + row) % 2;
+        while column < last_column {
+            let cell = Rect::new(
+                board.x + column * square,
+                board.y + row * square,
+                square,
+                square,
+            )
+            .intersect(shown);
+            painter.fill_rect(cell, DARK);
+            column += 2;
         }
     }
 }

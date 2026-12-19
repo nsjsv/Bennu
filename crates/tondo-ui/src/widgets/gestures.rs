@@ -1,0 +1,253 @@
+//! 接一块地方上的指针手势交给应用：按下、按着拖、松开、滚轮、双击、离开，还有这块多大（放大看图时要知道
+//! 整张图放进来是多大、能拖多远）。位置都是相对这块左上角的逻辑像素。里面的控件先收到事件，没用掉的才到这里。
+//!
+//! 指针在上面是能抓着拖的样子，按着时是抓着的样子。
+
+use std::rc::Rc;
+
+use tondo::{PointerButton, PointerShape, ScrollDelta};
+
+use super::press::Clicks;
+use crate::element::Element;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{newer, Animation, Change, Children, Event, EventCx, LayoutCx, Status, Widget};
+
+/// 滚了多少：往上（往前推滚轮、两指往上）是正的。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wheel {
+    /// 滚轮转了几格，高精度滚轮有小数。
+    Steps(f32),
+    /// 触控板上手指拖了多远（逻辑像素）。
+    Distance(f32),
+}
+
+type At<S> = Rc<dyn Fn(&mut S, f32, f32)>;
+type Plain<S> = Rc<dyn Fn(&mut S)>;
+type Scrolled<S> = Rc<dyn Fn(&mut S, Wheel, f32, f32)>;
+
+pub struct Gestures<S: 'static> {
+    content: Option<Element<S>>,
+    content_frame: Frame,
+    on_press: Option<At<S>>,
+    on_drag: Option<At<S>>,
+    on_release: Option<Plain<S>>,
+    on_wheel: Option<Scrolled<S>>,
+    on_double_click: Option<At<S>>,
+    on_leave: Option<Plain<S>>,
+    on_size: Option<At<S>>,
+    pressed: bool,
+    clicks: Clicks,
+    /// 排出来多大（逻辑像素），和已经告诉应用的那个。
+    size: (f32, f32),
+    told: Option<(f32, f32)>,
+}
+
+/// 接 `content` 上的手势。
+pub fn gestures<S: 'static>(content: impl Into<Element<S>>) -> Gestures<S> {
+    Gestures {
+        content: Some(content.into()),
+        content_frame: Frame::default(),
+        on_press: None,
+        on_drag: None,
+        on_release: None,
+        on_wheel: None,
+        on_double_click: None,
+        on_leave: None,
+        on_size: None,
+        pressed: false,
+        clicks: Clicks::default(),
+        size: (0.0, 0.0),
+        told: None,
+    }
+}
+
+impl<S: 'static> Gestures<S> {
+    /// 按下主键，按在哪。
+    pub fn on_press(mut self, action: impl Fn(&mut S, f32, f32) + 'static) -> Self {
+        self.on_press = Some(Rc::new(action));
+        self
+    }
+
+    /// 按着拖到了哪（出了这块也接着报）。
+    pub fn on_drag(mut self, action: impl Fn(&mut S, f32, f32) + 'static) -> Self {
+        self.on_drag = Some(Rc::new(action));
+        self
+    }
+
+    pub fn on_release(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_release = Some(Rc::new(action));
+        self
+    }
+
+    /// 滚了多少，指针在哪。
+    pub fn on_wheel(mut self, action: impl Fn(&mut S, Wheel, f32, f32) + 'static) -> Self {
+        self.on_wheel = Some(Rc::new(action));
+        self
+    }
+
+    /// 连着点了两下，第二下按在哪（第一下照常报按下）。
+    pub fn on_double_click(mut self, action: impl Fn(&mut S, f32, f32) + 'static) -> Self {
+        self.on_double_click = Some(Rc::new(action));
+        self
+    }
+
+    /// 指针出去了（按着拖时不算）。
+    pub fn on_leave(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_leave = Some(Rc::new(action));
+        self
+    }
+
+    /// 这块多大（逻辑像素）：第一次排好、以后变了时报。
+    pub fn on_size(mut self, action: impl Fn(&mut S, f32, f32) + 'static) -> Self {
+        self.on_size = Some(Rc::new(action));
+        self
+    }
+
+    fn local<T>(&self, cx: &EventCx<'_, T>, x: f64, y: f64) -> (f32, f32) {
+        let bounds = cx.bounds();
+        let scale = f64::from(cx.scale());
+        (
+            ((x - f64::from(bounds.x)) / scale) as f32,
+            ((y - f64::from(bounds.y)) / scale) as f32,
+        )
+    }
+
+    fn untold(&self) -> bool {
+        self.on_size.is_some() && self.told != Some(self.size)
+    }
+}
+
+impl<S: 'static> Widget<S> for Gestures<S> {
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Gestures<S> = newer(newer_widget);
+        self.content = incoming.content;
+        self.on_press = incoming.on_press;
+        self.on_drag = incoming.on_drag;
+        self.on_release = incoming.on_release;
+        self.on_wheel = incoming.on_wheel;
+        self.on_double_click = incoming.on_double_click;
+        self.on_leave = incoming.on_leave;
+        self.on_size = incoming.on_size;
+        Change::NONE
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        match self.content.take() {
+            Some(content) => {
+                self.content_frame = content.widget.frame();
+                Children::New(vec![content])
+            }
+            None => Children::Keep,
+        }
+    }
+
+    fn frame(&self) -> Frame {
+        self.content_frame
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let Some(&content) = cx.children().first() else {
+            return constraints.min;
+        };
+        let extent = cx.measure(content, constraints);
+        cx.place(content, 0.0, 0.0);
+        let scale = cx.scale();
+        self.size = (extent.width / scale, extent.height / scale);
+        if self.untold() {
+            // 排版时改不了应用：下一步动画时要一个叫醒，在事件里告诉它。
+            cx.animate();
+        }
+        extent
+    }
+
+    fn animate(&mut self, _seconds: f64) -> Animation {
+        Animation {
+            wake: self.untold().then_some(std::time::Duration::ZERO),
+            ..Animation::IDLE
+        }
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        match *event {
+            Event::Wake => {
+                if let (true, Some(action)) = (self.untold(), self.on_size.clone()) {
+                    let (width, height) = self.size;
+                    self.told = Some(self.size);
+                    cx.update(|app| action(app, width, height));
+                }
+                Status::Ignored
+            }
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                let (local_x, local_y) = self.local(cx, x, y);
+                let clicks = self.clicks.press(cx, x, y);
+                self.pressed = true;
+                cx.capture_pointer();
+                if let Some(action) = self.on_press.clone() {
+                    cx.update(|app| action(app, local_x, local_y));
+                }
+                if let (2, Some(action)) = (clicks, self.on_double_click.clone()) {
+                    cx.update(|app| action(app, local_x, local_y));
+                }
+                Status::Handled
+            }
+            Event::PointerMoved { x, y } if self.pressed => {
+                let (local_x, local_y) = self.local(cx, x, y);
+                if let Some(action) = self.on_drag.clone() {
+                    cx.update(|app| action(app, local_x, local_y));
+                }
+                Status::Handled
+            }
+            Event::PointerReleased {
+                button: PointerButton::Primary,
+                ..
+            } if self.pressed => {
+                self.pressed = false;
+                if let Some(action) = self.on_release.clone() {
+                    cx.update(|app| action(app));
+                }
+                Status::Handled
+            }
+            Event::Scroll { x, y, delta, .. } => {
+                let Some(action) = self.on_wheel.clone() else {
+                    return Status::Ignored;
+                };
+                let wheel = match delta {
+                    ScrollDelta::Steps(steps) => Wheel::Steps(-steps as f32),
+                    ScrollDelta::Pixels(pixels) => {
+                        Wheel::Distance((-pixels / f64::from(cx.scale())) as f32)
+                    }
+                    ScrollDelta::Released => return Status::Handled,
+                };
+                let (local_x, local_y) = self.local(cx, x, y);
+                cx.update(|app| action(app, wheel, local_x, local_y));
+                Status::Handled
+            }
+            Event::Hovered(false) if !self.pressed => {
+                if let Some(action) = self.on_leave.clone() {
+                    cx.update(|app| action(app));
+                }
+                Status::Ignored
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        if self.pressed {
+            PointerShape::Grabbing
+        } else {
+            PointerShape::Grab
+        }
+    }
+}
+
+crate::into_element!(generic Gestures);

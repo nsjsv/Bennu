@@ -31,6 +31,7 @@ mod widgets {
     pub(crate) mod edit_menu;
     pub mod fitted;
     pub mod flow;
+    pub mod gestures;
     mod glass;
     pub mod icon;
     pub mod item;
@@ -75,6 +76,7 @@ mod widgets {
     mod type_ahead;
     pub mod unfold;
     pub mod window;
+    pub mod zoom_image;
 }
 
 pub use element::{Element, Key};
@@ -107,6 +109,7 @@ pub use widgets::dock::{dock, Dock, DockDrop};
 pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};
+pub use widgets::gestures::{gestures, Gestures, Wheel};
 pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};
@@ -149,6 +152,7 @@ pub use widgets::toast::{toast, Toast};
 pub use widgets::tooltip::{tooltip, Tooltip};
 pub use widgets::unfold::{unfold, Unfold};
 pub use widgets::window::{drag_window, window_button, DragWindow, WindowButton};
+pub use widgets::zoom_image::{zoom_image, ZoomImage};
 
 /// 应用要读的是哪个剪贴板（[`App::clipboard_read`]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -143,42 +143,11 @@ fn linear<S: 'static>(
     let room_cross = (max_cross - pad_cross).max(0.0);
     let children = cx.children();
     let gaps = props.gap * scale * children.len().saturating_sub(1) as f32;
-    let mut sizes = vec![Extent::ZERO; children.len()];
-    let mut used = 0.0;
-    let mut weights = 0.0;
-    let mut measure_in_turn = |cx: &mut LayoutCx<'_, S>, index: usize, child: NodeId| {
-        let remaining = (room_main - gaps - used).max(0.0);
-        let size = cx.measure(child, constraints_along(axis, remaining, room_cross));
-        used += along(axis, size.width, size.height).0;
-        sizes[index] = size;
-    };
-    for (index, child) in children.iter().enumerate() {
-        match main_length(axis, cx.frame_of(*child)) {
-            Length::Fill(weight) => weights += weight,
-            Length::Shrink => {}
-            Length::Hug | Length::Fixed(_) => measure_in_turn(cx, index, *child),
-        }
-    }
-    for (index, child) in children.iter().enumerate() {
-        if main_length(axis, cx.frame_of(*child)) == Length::Shrink {
-            measure_in_turn(cx, index, *child);
-        }
-    }
-    let free = (room_main - gaps - used).max(0.0);
-    for (index, child) in children.iter().enumerate() {
-        let frame = cx.frame_of(*child);
-        let Length::Fill(weight) = main_length(axis, frame) else {
-            continue;
-        };
-        let share = if free.is_finite() {
-            free * weight / weights
-        } else {
-            f32::INFINITY
-        };
-        let size = cx.measure(*child, constraints_along(axis, share, room_cross));
-        used += along(axis, size.width, size.height).0;
-        sizes[index] = size;
-    }
+    let sizes = measure_line(cx, &children, axis, room_main - gaps, room_cross);
+    let used: f32 = sizes
+        .iter()
+        .map(|size| along(axis, size.width, size.height).0)
+        .sum();
     let content_cross = sizes
         .iter()
         .map(|size| along(axis, size.width, size.height).1)
@@ -201,6 +170,52 @@ fn linear<S: 'static>(
         cursor += main + props.gap * scale;
     }
     own
+}
+
+/// 量排成一行（一列）的 `children`，`room_main` 是沿着排的方向能用多少（已经扣掉间隔）：先量按内容、固定的，
+/// 再按先后量让出来的（[`Length::Shrink`]），剩下的按比例分给占满的。
+pub(super) fn measure_line<S: 'static>(
+    cx: &mut LayoutCx<'_, S>,
+    children: &[NodeId],
+    axis: Axis,
+    room_main: f32,
+    room_cross: f32,
+) -> Vec<Extent> {
+    let mut sizes = vec![Extent::ZERO; children.len()];
+    let mut used = 0.0;
+    let mut weights = 0.0;
+    let mut measure_in_turn = |cx: &mut LayoutCx<'_, S>, index: usize, child: NodeId| {
+        let remaining = (room_main - used).max(0.0);
+        let size = cx.measure(child, constraints_along(axis, remaining, room_cross));
+        used += along(axis, size.width, size.height).0;
+        sizes[index] = size;
+    };
+    for (index, child) in children.iter().enumerate() {
+        match main_length(axis, cx.frame_of(*child)) {
+            Length::Fill(weight) => weights += weight,
+            Length::Shrink => {}
+            Length::Hug | Length::Fixed(_) => measure_in_turn(cx, index, *child),
+        }
+    }
+    for (index, child) in children.iter().enumerate() {
+        if main_length(axis, cx.frame_of(*child)) == Length::Shrink {
+            measure_in_turn(cx, index, *child);
+        }
+    }
+    let free = (room_main - used).max(0.0);
+    for (index, child) in children.iter().enumerate() {
+        let frame = cx.frame_of(*child);
+        let Length::Fill(weight) = main_length(axis, frame) else {
+            continue;
+        };
+        let share = if free.is_finite() {
+            free * weight / weights
+        } else {
+            f32::INFINITY
+        };
+        sizes[index] = cx.measure(*child, constraints_along(axis, share, room_cross));
+    }
+    sizes
 }
 
 /// 叠在一起：每个子控件都在整块里量，按对齐摆。

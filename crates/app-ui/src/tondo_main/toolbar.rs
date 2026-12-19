@@ -1,12 +1,15 @@
 //! 内容区顶上的工具栏：用户排的那几项（按钮、地址栏、搜索框……），右边窗口按钮；拖空白处挪窗口。
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    container, drag_window, fill, icon, icon_button, item, picture_button, row, space, suggestions,
-    text, text_input, tooltip, window_button, Align, Corner, Edges, Element, Length, Stack,
-    TextSize, Tone, WindowButton,
+    container, drag_window, fill, gestures, icon, icon_button, item, picture_button, row,
+    scroll_across, space, squeeze, suggestions, text, text_input, tooltip, window_button, Align,
+    Corner, Edges, Element, Stack, TextSize, Tone, WindowButton,
 };
 
 use super::files::dropped_into;
@@ -22,6 +25,8 @@ const SECOND_ROW_HEIGHT: f32 = 40.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const INSET: f32 = 12.0;
 const ADDRESS_HEIGHT: f32 = 32.0;
+/// 路径栏有名字的段最窄缩到多宽（逻辑像素，连左右的空），和 iced 版一样。
+const CRUMB_FLOOR: f32 = 58.0;
 
 /// `start`、`end` 是排在用户那几项前后的（窗口按钮、设置），侧栏藏起来时它们挪到这里。
 pub(super) fn toolbar(
@@ -189,9 +194,10 @@ fn address(shell: &MainShell) -> Element<MainShell> {
             .size(14.0)
             .tone(Tone::Faint)
     };
-    // 放不下时前面几段先让、名字从中间省掉，最后一段（现在在的那个文件夹）照全名；主目录照 iced 版画成小房子。
-    // 文件拖到哪段上就放进哪个文件夹。
-    let crumb = |segment: BreadcrumbSegment, last: bool| -> Element<MainShell> {
+    // 和 iced 版一样：放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 `CRUMB_FLOOR`；缩到底还放不下
+    // 就横着滚（滚轮上下转也是），换了文件夹滑到最右，露出现在在的那一段。主目录画成小房子，不缩。文件拖到哪段上就
+    // 放进哪个文件夹；点段和段之外的空白处改成输入框。
+    let crumb = |segment: BreadcrumbSegment| -> Element<MainShell> {
         let label: Element<MainShell> = match &segment.kind {
             BreadcrumbSegmentKind::Home => icon(shell.pictures.symbol(IconSymbol::House))
                 .size(16.0)
@@ -203,10 +209,6 @@ fn address(shell: &MainShell) -> Element<MainShell> {
         let label = container(label)
             .padding(Edges::symmetric(6.0, 8.0))
             .corner(Corner::Control);
-        let label = match last {
-            true => label,
-            false => label.width(Length::Shrink),
-        };
         let (target, opened) = (segment.target.clone(), segment.target.clone());
         let pressed = item(label)
             .on_press(move |shell: &mut MainShell| {
@@ -218,42 +220,30 @@ fn address(shell: &MainShell) -> Element<MainShell> {
             });
         dropped_into(pressed, FileDropTarget::Directory(segment.target))
     };
-    let mut crumbs = breadcrumb_segments(directory, &browser.home_dir);
-    let last = crumbs.pop();
-    let mut earlier: Vec<Element<MainShell>> = Vec::new();
-    for segment in crumbs {
-        if !earlier.is_empty() {
-            earlier.push(chevron().into());
+    let mut parts: Vec<Element<MainShell>> = Vec::new();
+    let mut floors = Vec::new();
+    for segment in breadcrumb_segments(directory, &browser.home_dir) {
+        if !parts.is_empty() {
+            parts.push(chevron().into());
+            floors.push(None);
         }
-        earlier.push(crumb(segment, false));
+        floors.push(match segment.kind {
+            BreadcrumbSegmentKind::Home => None,
+            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => Some(CRUMB_FLOOR),
+        });
+        parts.push(crumb(segment));
     }
-    let mut segments: Vec<Element<MainShell>> = Vec::new();
-    if !earlier.is_empty() {
-        segments.push(
-            row(earlier)
-                .gap(2.0)
-                .align(Align::Center)
-                .width(Length::Shrink)
-                .into(),
-        );
-    }
-    if let Some(segment) = last {
-        if !segments.is_empty() {
-            segments.push(chevron().into());
-        }
-        segments.push(crumb(segment, true));
-    }
-    segments.push(
-        item(space(fill(), ADDRESS_HEIGHT))
-            .on_press(move |shell: &mut MainShell| {
-                shell.dispatch(Message::AddressEditingRequested(pane));
-            })
-            .into(),
-    );
-    row(segments)
-        .gap(2.0)
-        .align(Align::Center)
+    let mut key = DefaultHasher::new();
+    directory.hash(&mut key);
+    let crumbs = scroll_across(squeeze(parts, floors).gap(2.0)).end_on(key.finish());
+    let crumbs = container(crumbs)
         .width(fill())
+        .height(ADDRESS_HEIGHT)
+        .align_y(Align::Center);
+    gestures(crumbs)
+        .on_press(move |shell: &mut MainShell, _, _| {
+            shell.dispatch(Message::AddressEditingRequested(pane));
+        })
         .into()
 }
 

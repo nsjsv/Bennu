@@ -708,18 +708,18 @@ mod tests {
         start_drag_on(&mut browser, &file);
 
         // 悬浮面包屑的 workspace 段落:候选来源为面包屑,无进度环。
-        browser.handle_breadcrumb_drop_target_hovered(workspace.clone());
+        drop(browser.handle_breadcrumb_drop_target_hovered(workspace.clone()));
         let candidate = browser.file_drag_spring_hover.as_ref().unwrap();
         assert_eq!(candidate.directory, workspace);
         assert_eq!(candidate.source, FileDragSpringSource::Breadcrumb);
         assert_eq!(browser.file_drag_spring_open_progress(&workspace), None);
 
         // 悬停离开该段落:候选清除。
-        browser.handle_breadcrumb_drop_target_hover_cleared(workspace.clone());
+        drop(browser.handle_breadcrumb_drop_target_hover_cleared(workspace.clone()));
         assert!(browser.file_drag_spring_hover.is_none());
 
         // 重新悬浮,到点导航回 workspace(历史入栈)。
-        browser.handle_breadcrumb_drop_target_hovered(workspace.clone());
+        drop(browser.handle_breadcrumb_drop_target_hovered(workspace.clone()));
         browser.file_drag_spring_hover.as_mut().unwrap().since =
             Instant::now() - FILE_DRAG_SPRING_OPEN_DELAY - Duration::from_millis(1);
         drop(browser.handle_file_drag_spring_open_tick());
@@ -736,7 +736,7 @@ mod tests {
         start_drag_on(&mut browser, &file);
 
         // 悬停 current_dir 段落:导航是空操作,不触发。
-        browser.handle_breadcrumb_drop_target_hovered(workspace.clone());
+        drop(browser.handle_breadcrumb_drop_target_hovered(workspace.clone()));
         assert!(browser.file_drag_spring_hover.is_none());
     }
 
@@ -778,7 +778,7 @@ mod tests {
 
         // 悬停面包屑 workspace 段落(dir_a 的父级),到点导航:快照作废、
         // 回到活链(往上走,原来那串栏照旧开着),拖拽存活。
-        browser.handle_breadcrumb_drop_target_hovered(workspace.clone());
+        drop(browser.handle_breadcrumb_drop_target_hovered(workspace.clone()));
         assert_eq!(
             browser
                 .file_drag_spring_hover

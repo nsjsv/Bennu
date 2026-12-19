@@ -362,7 +362,7 @@ mod tests {
         browser.user_config.column_width_adjust_mode = ColumnWidthAdjustMode::Uniform;
         browser.main_window_width = 1_200.0;
 
-        browser.start_column_resize_drag(0);
+        drop(browser.start_column_resize_drag(0));
         browser.update_column_resize_drag(Point::new(340.0, 0.0));
 
         let visible_column_count = browser.user_config.visible_column_count;
@@ -398,7 +398,7 @@ mod tests {
         browser.main_window_width = 1_200.0;
         browser.apply_column_width_overrides(HashMap::from([(0usize, 400.0)]), None);
 
-        browser.select_column_width_adjust_mode(ColumnWidthAdjustMode::Uniform);
+        drop(browser.select_column_width_adjust_mode(ColumnWidthAdjustMode::Uniform));
 
         let visible_column_count = browser.user_config.visible_column_count;
         assert_eq!(browser.column_width_overrides.len(), visible_column_count);

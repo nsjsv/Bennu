@@ -146,4 +146,5 @@ pub mod tondo_panel;
 mod row_position;
 mod tondo_find_bar;
 mod tondo_text_viewer;
+mod tondo_tree;
 pub mod zoom_tiles;

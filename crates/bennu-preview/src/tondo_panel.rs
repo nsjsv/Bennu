@@ -36,6 +36,7 @@ use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, Text
 use crate::text_view::TextViewSettings;
 use crate::tondo_find_bar::find_bar;
 use crate::tondo_text_viewer::text_viewer;
+use crate::tondo_tree::archive_tree;
 use crate::zoom_tiles::ZoomDetail;
 
 /// 预览嵌在哪个应用里：它的状态从这里读，用户的动作从这里交回。
@@ -98,6 +99,15 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         PreviewState::Ready(content @ PreviewContent::Text { path, .. }) => {
             (("text", path.clone()), text_body(host, path, content))
         }
+        PreviewState::Ready(PreviewContent::Archive {
+            entries, summary, ..
+        }) => (
+            (
+                "archive",
+                engine.preview_shown_path.clone().unwrap_or_default(),
+            ),
+            archive_tree(entries, summary),
+        ),
         PreviewState::Ready(PreviewContent::FileFacts(facts)) => (
             ("facts", facts.path.clone()),
             centered(file_facts(host, facts)),

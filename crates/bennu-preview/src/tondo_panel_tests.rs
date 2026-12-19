@@ -18,7 +18,10 @@ use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
-use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
+use crate::preview::{
+    ArchiveSummary, FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState,
+    PreviewTreeEntry,
+};
 use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::text_document::{
     opened_from_bytes, FindEvent, SearchDirection, TextJump, TextPreviewDocument, TextViewerEvent,
@@ -175,6 +178,16 @@ impl Panel {
             .find(|(_, node)| node.label() == Some(words) || node.value() == Some(words))
             .and_then(|(_, node)| node.bounds())
             .map(|rect| ((rect.x0 + rect.x1) / 2.0, (rect.y0 + rect.y1) / 2.0))
+    }
+
+    /// 读屏软件那边写着 `words` 的那一块的左边和竖着的中线。
+    fn left_of(&mut self, words: &str) -> Option<(f64, f64)> {
+        let tree = self.runtime.accessibility_tree(MAIN_WINDOW);
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(words))
+            .and_then(|(_, node)| node.bounds())
+            .map(|rect| (rect.x0, (rect.y0 + rect.y1) / 2.0))
     }
 
     fn click(&mut self, (x, y): (f64, f64)) {
@@ -385,4 +398,74 @@ fn a_csv_file_is_shown_as_a_table() {
         panel.find("Only the first").is_none(),
         "读全了不说只显示前几行"
     );
+}
+
+fn archive_entry(
+    id: usize,
+    name: &str,
+    kind: FileKind,
+    depth: usize,
+    parent: Option<usize>,
+) -> PreviewTreeEntry {
+    PreviewTreeEntry {
+        id,
+        name: name.to_owned(),
+        kind,
+        depth,
+        parent,
+        is_expanded: true,
+        toggle_rotation_progress: 1.0,
+        len: Some(2048),
+        modified: None,
+    }
+}
+
+fn archive(docs_open: bool) -> PreviewState {
+    let mut docs = archive_entry(0, "docs", FileKind::Directory, 0, None);
+    docs.is_expanded = docs_open;
+    PreviewState::Ready(PreviewContent::Archive {
+        entries: vec![
+            docs,
+            archive_entry(1, "readme.md", FileKind::File, 1, Some(0)),
+            archive_entry(2, "photo.png", FileKind::File, 0, None),
+        ],
+        summary: ArchiveSummary {
+            files: 2,
+            folders: 1,
+            unpacked_bytes: 4096,
+            archive_bytes: 1024,
+        },
+        viewport: Default::default(),
+    })
+}
+
+#[test]
+fn an_archive_shows_its_tree_and_the_arrow_folds_a_folder() {
+    let mut panel = Panel::showing(archive(true));
+    for name in ["docs", "readme.md", "photo.png"] {
+        assert!(panel.find(name).is_some(), "列出了 {name}");
+    }
+    assert!(
+        panel
+            .find("2 files · 1 folders · 4.0 KiB unpacked · packed to 25%")
+            .is_some(),
+        "底下一行总计"
+    );
+    let (docs_left, docs_y) = panel.left_of("docs").expect("docs");
+    let (readme_left, readme_y) = panel.left_of("readme.md").expect("readme");
+    assert!(
+        readme_y > docs_y && readme_left > docs_left,
+        "子项在下面、往里缩一层"
+    );
+    // 箭头在图标前面：名字左边让过间隔、图标，再往左半个箭头。
+    panel.click((docs_left - 6.0 - 16.0 - 9.0, docs_y));
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [PreviewMessage::PreviewTreeDirectoryToggled(0)]
+    ));
+
+    let mut panel = Panel::showing(archive(false));
+    assert!(panel.find("docs").is_some());
+    assert!(panel.find("readme.md").is_none(), "收着的文件夹不列里面的");
+    assert!(panel.find("photo.png").is_some());
 }

@@ -270,6 +270,24 @@ impl FileBrowser {
         self.move_tab_within_pane(dragged_index, entered_index)
     }
 
+    /// Tondo 的标签条拖完松手：`pane_id` 里的标签 `moved` 放到标签 `onto` 原来的位置。按 id 认不按下标：松手时画的
+    /// 那一排和现在的可能差一个刚关掉的。认不出了（刚关掉的）就不挪。
+    pub(super) fn move_tab_onto(
+        &mut self,
+        pane_id: BrowserPaneId,
+        moved: usize,
+        onto: usize,
+    ) -> Task<Message> {
+        self.activate_pane(pane_id);
+        let tabs = &self.pane().tabs;
+        let from = tabs.iter().position(|tab| tab.id == moved);
+        let to = tabs.iter().position(|tab| tab.id == onto);
+        match (from, to) {
+            (Some(from), Some(to)) if from != to => self.move_tab_within_pane(from, to),
+            (Some(_), Some(_)) | (None, _) | (_, None) => Task::none(),
+        }
+    }
+
     /// 把活动窗格第 `from` 个标签页挪到第 `to` 个，中间的标签页带动画让位。拖动重排和
     /// 键盘左移右移共用。
     fn move_tab_within_pane(&mut self, from: usize, to: usize) -> Task<Message> {
@@ -733,6 +751,22 @@ mod drag_session_save_tests {
             BrowserPaneLayout::Single { .. }
         ));
         assert!(!browser.pending_browser_session_save);
+    }
+
+    /// Tondo 的标签条拖完：按 id 挪到另一个的位置，存进会话。
+    #[test]
+    fn a_tab_moved_onto_another_takes_its_place() {
+        let mut browser = save_enabled_browser(vec![
+            BrowserTab::directory(0, PathBuf::from("/workspace/a")),
+            BrowserTab::directory(1, PathBuf::from("/workspace/b")),
+            BrowserTab::directory(2, PathBuf::from("/workspace/c")),
+        ]);
+
+        drop(browser.update(Message::TabMoved(BrowserPaneId::PRIMARY, 0, 2)));
+
+        let order: Vec<usize> = browser.pane().tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(order, [1, 2, 0]);
+        assert!(browser.pending_browser_session_save);
     }
 
     #[test]

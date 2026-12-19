@@ -1,9 +1,11 @@
-//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去，中键关掉。文件拖到标签上放进
-//! 它看着的文件夹（回收站标签是扔掉），停半秒换过去。
+//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
+//! 顺序（`reorder_row`，松手报给状态机挪）。文件拖到标签上放进它看着的文件夹（回收站标签是扔掉），停半秒换过去。
+
+use std::rc::Rc;
 
 use tondo_ui::{
-    container, drop_area, fill, icon, icon_button, item, row, text, tooltip, Align, Corner, Edges,
-    Element, Tone,
+    container, drop_area, fill, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner,
+    Edges, Element, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -51,29 +53,21 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
                 .into(),
             );
         }
-        let tab = item(
-            row(label)
-                .gap(8.0)
-                .align(Align::Center)
-                .padding(Edges {
-                    left: 10.0,
-                    right: 4.0,
-                    ..Edges::ZERO
-                })
-                .height(TAB_HEIGHT),
-        )
-        .on_press(move |shell: &mut MainShell| {
-            shell.dispatch(Message::TabChosen(pane_id, tab_id));
-        })
-        .on_middle_press(move |shell: &mut MainShell| {
-            shell.dispatch(Message::TabCloseRequested(pane_id, tab_id));
-        });
+        let tab = row(label)
+            .gap(8.0)
+            .align(Align::Center)
+            .padding(Edges {
+                left: 10.0,
+                right: 4.0,
+                ..Edges::ZERO
+            })
+            .height(TAB_HEIGHT);
         let tab = container(tab).corner(Corner::Control);
         let tab: Element<MainShell> = match active {
             true => tab.background(Tone::Raised).into(),
             false => tab.into(),
         };
-        match tab_state.file_drop_destination() {
+        let tab: Element<MainShell> = match tab_state.file_drop_destination() {
             Some(destination) => {
                 let target = FileDropTarget::Tab(TabFileDropTarget {
                     pane_id,
@@ -91,12 +85,26 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
                 .into()
             }
             None => tab,
-        }
+        };
+        tab.key(tab_id)
     });
+    // 松手时按画这一回的顺序认是哪两个：状态机按 id 挪，这期间关掉了的不挪。
+    let ids: Rc<[usize]> = pane.tabs.iter().map(|tab| tab.id).collect();
+    let (chosen, closed, moved) = (Rc::clone(&ids), Rc::clone(&ids), ids);
+    let tabs = reorder_row(tabs.collect())
+        .gap(4.0)
+        // 按下就换过去，拖着排由标签条自己认，状态机不留着拖动。
+        .on_select(move |shell: &mut MainShell, index| {
+            shell.dispatch(Message::TabChosen(pane_id, chosen[index]));
+        })
+        .on_middle_press(move |shell: &mut MainShell, index| {
+            shell.dispatch(Message::TabCloseRequested(pane_id, closed[index]));
+        })
+        .on_move(move |shell: &mut MainShell, from, to| {
+            shell.dispatch(Message::TabMoved(pane_id, moved[from], moved[to]));
+        });
     Some(
-        row(tabs.collect())
-            .gap(4.0)
-            .align(Align::Center)
+        container(tabs)
             .padding(Edges {
                 left: 12.0,
                 right: 12.0,

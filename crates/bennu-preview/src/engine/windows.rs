@@ -499,9 +499,19 @@ impl PreviewEngine {
         }
     }
 
-    /// 失焦自动关闭的判定：预览窗口失焦且未被钉住时按 Space 语义关闭。
+    /// 宿主收到窗口拿到焦点时告诉引擎。
+    pub fn note_window_focused(&mut self, window: Id) {
+        if self.preview_window == Some(window) {
+            self.preview_window_focused = Some(window);
+        }
+    }
+
+    /// 失焦自动关闭的判定：预览窗口拿到过焦点、现在失焦且未被钉住时按 Space 语义关闭。X11 上新开的窗口
+    /// 在拿到焦点之前会先收到一次失焦，那一次不算，不然预览窗一开就关。
     pub fn should_close_unfocused_window(&self, window: Id) -> bool {
-        self.preview_window == Some(window) && !self.preview_window_pinned
+        self.preview_window == Some(window)
+            && self.preview_window_focused == Some(window)
+            && !self.preview_window_pinned
     }
 
     /// 加载管线中的窗口呈现步骤：独立窗口会话照常确保/聚焦窗口，

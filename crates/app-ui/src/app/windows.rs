@@ -440,6 +440,7 @@ impl FileBrowser {
     pub(super) fn handle_window_focused(&mut self, window: window::Id) -> Task<Message> {
         self.focused_window = window;
         self.system_focused_window = Some(window);
+        self.preview_engine.note_window_focused(window);
         if window == self.main_window {
             self.note_git_focus_returned();
             self.request_search_input_focus_check(

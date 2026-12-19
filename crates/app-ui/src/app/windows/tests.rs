@@ -1298,11 +1298,15 @@ fn pinned_preview_survives_preview_window_unfocus() {
 #[test]
 fn unpinned_preview_closes_when_preview_window_unfocuses() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(window::Id::unique());
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
 
-    drop(browser.update(Message::WindowUnfocused(
-        browser.preview_engine.preview_window.unwrap(),
-    )));
+    // X11 上新开的窗口拿到焦点之前先收到一次失焦：那一次不关。
+    drop(browser.update(Message::WindowUnfocused(preview_window)));
+    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
+
+    drop(browser.update(Message::WindowFocused(preview_window)));
+    drop(browser.update(Message::WindowUnfocused(preview_window)));
 
     assert!(browser.preview_engine.preview_window.is_none());
 }

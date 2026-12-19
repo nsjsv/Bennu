@@ -295,11 +295,17 @@ fn unfocused_close_honors_pinned_exception() {
     let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
 
+    // X11 上新开的窗口拿到焦点之前先收到一次失焦：那一次不关。
+    let _ = host.handle_window_unfocused(preview_window);
+    assert_eq!(host.engine.preview_window, Some(preview_window));
+
+    host.engine.note_window_focused(preview_window);
     let _ = host.handle_window_unfocused(preview_window);
     assert!(host.engine.preview_window.is_none());
 
     let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
+    host.engine.note_window_focused(preview_window);
     host.engine.preview_window_pinned = true;
     let _ = host.handle_window_unfocused(preview_window);
     assert_eq!(host.engine.preview_window, Some(preview_window));

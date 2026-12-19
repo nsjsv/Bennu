@@ -95,6 +95,8 @@ pub struct PreviewEngine {
     pub pending_preview_resize: Option<PreviewSize>,
     pub preview_window_profile: PreviewWindowProfile,
     pub preview_window_pinned: bool,
+    /// 预览窗口拿到过焦点（见 [`Self::note_window_focused`]）。
+    preview_window_focused: Option<iced::window::Id>,
     pub preview_shown_path: Option<std::path::PathBuf>,
     pub preview_window_bottom_controls: PreviewBottomControlsState,
     pub preview_window_pointer_y: Option<f32>,
@@ -193,6 +195,7 @@ impl PreviewEngine {
             pending_preview_resize: None,
             preview_window_profile: PreviewWindowProfile::Regular,
             preview_window_pinned: false,
+            preview_window_focused: None,
             preview_shown_path: None,
             preview_window_bottom_controls: PreviewBottomControlsState::default(),
             preview_window_pointer_y: None,

@@ -249,6 +249,7 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
         Message::WindowFocused(window) => {
             // 预览窗 Esc 分层/失焦关闭（步骤 3）读这份焦点簿记。
             daemon.preview.focused_window = Some(window);
+            daemon.preview.engine.note_window_focused(window);
             Task::none()
         }
         Message::WindowUnfocused(window) => {

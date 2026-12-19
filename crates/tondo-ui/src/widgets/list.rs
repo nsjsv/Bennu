@@ -12,6 +12,7 @@ use tondo::{accesskit, Painter, Rect, Transfer};
 pub use columns::{Column, SortOrder};
 pub use outline::{Branch, Fold};
 
+use super::menu_item::MenuItem;
 use super::press::Clicks;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::{Element, Key};
@@ -293,6 +294,12 @@ impl<S: 'static> List<S> {
     /// 点列头时做什么（按那一列排，再点换方向）：应用排好，下次描述用 `.sorted` 带回来。
     pub fn on_sort(mut self, action: impl Fn(&mut S, usize) + 'static) -> Self {
         self.details_mut().on_sort = Some(Rc::new(action));
+        self
+    }
+
+    /// 在列头上按右键弹出的菜单（哪几列显示）：`items` 在打开时才调。列头上的右键不再落到列表外面包着的菜单上。
+    pub fn header_menu(mut self, items: impl Fn(&S) -> Vec<MenuItem<S>> + 'static) -> Self {
+        self.details_mut().menu = Some(Rc::new(items));
         self
     }
 

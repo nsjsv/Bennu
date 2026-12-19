@@ -275,3 +275,59 @@ fn columns_wider_than_the_list_scroll_sideways_with_the_header() {
     harness.settle();
     assert_eq!(selected(&harness), [49]);
 }
+
+/// 列头上按右键开列头自己的菜单（哪几列显示），不落到列表外面包着的菜单上；行上按右键照旧是外面那个。
+#[test]
+fn a_right_click_on_the_header_opens_the_header_menu_not_the_rows_one() {
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct Menus {
+        /// 最后开的是哪个菜单。
+        opened: Cell<Option<&'static str>>,
+    }
+    impl App for Menus {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let columns = vec![Column::new("名称", 200.0), Column::new("大小", 100.0)];
+            let list = details(5, ROW as f32, columns, |_: &Menus, row, column| {
+                text(format!("{row}·{column}")).into()
+            })
+            .header_menu(|app: &Menus| {
+                app.opened.set(Some("列头"));
+                vec![crate::menu_item("大小")]
+            });
+            crate::context_menu(list, |app: &Menus| {
+                app.opened.set(Some("文件"));
+                vec![crate::menu_item("打开")]
+            })
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Menus::default(), WIDTH, HEIGHT);
+    harness.settle();
+    // 包着菜单的列头照样钉在上面画出来，不被当成跟着滚的内容裁掉。
+    let background = harness.pixel(WIDTH as i32 - 30, 2);
+    let titled =
+        (0..120).any(|x| (4..HEADER as i32 - 4).any(|y| harness.pixel(x, y) != background));
+    assert!(titled, "列头的标题画出来了");
+    let right_click = |harness: &mut Harness<Menus>, y: f64| {
+        harness.point_at(None, 50.0, y);
+        for pressed in [true, false] {
+            let button = PointerButton::Secondary;
+            harness.send(match pressed {
+                true => InputEvent::PointerPressed { x: 50.0, y, button },
+                false => InputEvent::PointerReleased { x: 50.0, y, button },
+            });
+        }
+        harness.settle();
+        harness.runtime.app().opened.take()
+    };
+    assert_eq!(right_click(&mut harness, HEADER / 2.0), Some("列头"));
+    harness.send(InputEvent::Key(tondo::KeyInput {
+        key: tondo::Key::Escape,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
+    assert_eq!(right_click(&mut harness, HEADER + ROW * 1.5), Some("文件"));
+}

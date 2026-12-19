@@ -12,13 +12,16 @@ use crate::units::{Align, Constraints, Extent};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
+use crate::widgets::context_menu::context_menu;
 use crate::widgets::jelly::BOUNCE;
+use crate::widgets::menu_item::MenuItem;
 use crate::widgets::scroller::Scroller;
 use crate::widgets::text::text;
 
 pub(super) type CellBuilder<S> = Rc<dyn Fn(&S, usize, usize) -> Element<S>>;
 pub(super) type SortAction<S> = Rc<dyn Fn(&mut S, usize)>;
 pub(super) type ResizeAction<S> = Rc<dyn Fn(&mut S, &[f32])>;
+pub(super) type MenuItems<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 
 /// 表头多高（逻辑像素）。标题用说明那一档的字：比行里的字小一号，不抢内容。
 pub(crate) const HEADER_HEIGHT: f32 = 32.0;
@@ -42,6 +45,8 @@ pub(super) struct Table<S: 'static> {
     pub(super) on_sort: Option<SortAction<S>>,
     pub(super) on_resize: Option<ResizeAction<S>>,
     pub(super) on_resized: Option<ResizeAction<S>>,
+    /// 在表头上按右键弹出的菜单（哪几列显示）；没有时右键表头什么都不做。
+    pub(super) menu: Option<MenuItems<S>>,
     pub(super) across: Scroller,
 }
 
@@ -54,6 +59,7 @@ impl<S: 'static> Table<S> {
             on_sort: None,
             on_resize: None,
             on_resized: None,
+            menu: None,
             across: Scroller::new(Axis::Horizontal),
         }
     }
@@ -67,11 +73,12 @@ impl<S: 'static> Table<S> {
         self.on_sort = incoming.on_sort;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
+        self.menu = incoming.menu;
         change
     }
 
     pub(super) fn header(&self, background: Option<Tone>) -> Element<S> {
-        Element::new(Header {
+        let header = Element::new(Header {
             columns: self.columns.clone(),
             sort: self.sort,
             on_sort: self.on_sort.clone(),
@@ -79,7 +86,12 @@ impl<S: 'static> Table<S> {
             on_resized: self.on_resized.clone(),
             background,
             shown: Rc::from([]),
-        })
+            menu_opens: self.menu.is_some(),
+        });
+        match self.menu.clone() {
+            Some(items) => context_menu(header, move |app: &S| items(app)).into(),
+            None => header,
+        }
     }
 }
 
@@ -94,6 +106,8 @@ struct Header<S: 'static> {
     /// 上次排版各列排出来多宽（逻辑像素）：给各条缝，拖的时候按它报。重新描述时列没变就不重排，
     /// 得留着。
     shown: Rc<[f32]>,
+    /// 外面包着表头的菜单：右键留给它开。
+    menu_opens: bool,
 }
 
 impl<S: 'static> Widget<S> for Header<S> {
@@ -107,6 +121,7 @@ impl<S: 'static> Widget<S> for Header<S> {
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         self.background = incoming.background;
+        self.menu_opens = incoming.menu_opens;
         change
     }
 
@@ -173,6 +188,10 @@ impl<S: 'static> Widget<S> for Header<S> {
     /// 按在表头上的都到此为止：不落到底下的行上，也不弹出文件的右键菜单。
     fn event(&mut self, event: &Event, _cx: &mut EventCx<'_, S>) -> Status {
         match event {
+            Event::PointerPressed {
+                button: PointerButton::Secondary,
+                ..
+            } if self.menu_opens => Status::Ignored,
             Event::PointerPressed { .. } | Event::PointerReleased { .. } => Status::Handled,
             _ => Status::Ignored,
         }

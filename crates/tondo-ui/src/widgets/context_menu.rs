@@ -16,6 +16,8 @@ type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 pub struct ContextMenu<S: 'static> {
     content: Option<Element<S>>,
     content_frame: Frame,
+    /// 包着的是钉在滚动区上的（列头）：滚动区按直接的子控件认谁不跟着滚、不裁掉，包着它的这一层也得钉住。
+    content_pinned: bool,
     items: Items<S>,
     /// 开着：按下的位置（逻辑像素，相对自己左上角）。
     open_at: Option<(f32, f32)>,
@@ -31,6 +33,7 @@ pub fn context_menu<S: 'static>(
     ContextMenu {
         content: Some(content.into()),
         content_frame: Frame::default(),
+        content_pinned: false,
         items: Rc::new(items),
         open_at: None,
         opened: 0,
@@ -59,6 +62,7 @@ impl<S: 'static> Widget<S> for ContextMenu<S> {
     fn children(&mut self, app: &S) -> Children<S> {
         let content = self.content.take().expect("每份新描述都带着内容");
         self.content_frame = content.widget.frame();
+        self.content_pinned = content.widget.pinned();
         Children::New(
             [Some(content), self.panel(app)]
                 .into_iter()
@@ -69,6 +73,10 @@ impl<S: 'static> Widget<S> for ContextMenu<S> {
 
     fn frame(&self) -> Frame {
         self.content_frame
+    }
+
+    fn pinned(&self) -> bool {
+        self.content_pinned
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

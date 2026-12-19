@@ -3,8 +3,8 @@
 //! 线上左右拖改宽。右键（面板里没有自己菜单的地方）开关各面板、锁定。
 
 use tondo_ui::{
-    container, context_menu, dock, fill, menu_item, row, space, split, Axis, DockDrop, Element,
-    MenuItem, Tone,
+    container, context_menu, dock, fill, menu_item, row, space, split, text, Axis, DockDrop,
+    Element, MenuItem, Tone,
 };
 
 use super::{dock_actions, dock_folders, dock_info, dock_tasks, MainShell};
@@ -105,12 +105,24 @@ fn panel(shell: &MainShell, panel: DockPanel) -> Element<MainShell> {
         DockPanel::FolderTree => dock_folders::folders(shell),
         DockPanel::QuickActions => dock_actions::actions(shell),
         DockPanel::TaskLog => dock_tasks::tasks(shell),
-        DockPanel::Preview => container(bennu_preview::tondo_panel::docked_preview(shell))
+        DockPanel::Preview => container(docked_preview(shell))
             .padding(PANEL_CONTENT_PADDING)
             .width(fill())
             .height(fill())
             .into(),
     }
+}
+
+/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时和 iced 版一样写一句「选一项来预览」。
+fn docked_preview(shell: &MainShell) -> Element<MainShell> {
+    if !shell.browser.right_preview_panel_shows_preview() {
+        return container(text(tr!("Select an item to preview")).tone(Tone::Muted))
+            .center()
+            .width(fill())
+            .height(fill())
+            .into();
+    }
+    bennu_preview::tondo_panel::docked_preview(shell)
 }
 
 /// 栏的右键菜单：每个面板一行（勾着的是在栏里，点了开关），再是锁定、显示指针停着的项目。面板里多出来的那一段

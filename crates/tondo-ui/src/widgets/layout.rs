@@ -276,8 +276,9 @@ struct ContainerProps {
     align_x: Align,
     align_y: Align,
     frame: Frame,
-    /// 最高多高（逻辑像素）。
+    /// 最高多高、最宽多宽（逻辑像素）。
     max_height: Option<f32>,
+    max_width: Option<f32>,
 }
 
 /// 包一个子控件：留白、底色、圆角、边框、对齐。
@@ -298,6 +299,7 @@ pub fn container<S: 'static>(child: impl Into<Element<S>>) -> Container<S> {
             align_y: Align::Start,
             frame: Frame::default(),
             max_height: None,
+            max_width: None,
         },
         child: Some(child.into()),
     }
@@ -361,6 +363,12 @@ impl<S: 'static> Container<S> {
         self.props.max_height = Some(logical);
         self
     }
+
+    /// 占满（或按内容宽），但最宽这么宽（逻辑像素）：大窗口里的播放条、信息层不横贯整个窗口。
+    pub fn max_width(mut self, logical: f32) -> Self {
+        self.props.max_width = Some(logical);
+        self
+    }
 }
 
 impl<S: 'static> From<Container<S>> for Element<S> {
@@ -397,6 +405,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
             props.align_y,
             props.frame,
             props.max_height,
+            props.max_width,
         );
         let incoming_sizing = (
             incoming.props.padding,
@@ -404,6 +413,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
             incoming.props.align_y,
             incoming.props.frame,
             incoming.props.max_height,
+            incoming.props.max_width,
         );
         let looks = (props.background, props.corner, props.border, props.shadow);
         let incoming_looks = (
@@ -428,6 +438,10 @@ impl<S: 'static> Widget<S> for ContainerWidget {
         if let Some(most) = self.props.max_height {
             constraints.max.height = constraints.max.height.min((most * scale).round());
             constraints.min.height = constraints.min.height.min(constraints.max.height);
+        }
+        if let Some(most) = self.props.max_width {
+            constraints.max.width = constraints.max.width.min((most * scale).round());
+            constraints.min.width = constraints.min.width.min(constraints.max.width);
         }
         let padding = scaled(self.props.padding, scale);
         let inner = constraints

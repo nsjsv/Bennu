@@ -63,3 +63,28 @@ fn a_capped_container_hugs_short_content_and_stops_at_its_cap() {
         "五行 150 高，封在 100"
     );
 }
+
+/// 占满的一条最宽 200：窗口再宽也只有 200，在给它的地方按对齐放。
+struct Capped;
+
+impl App for Capped {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        container(
+            container(space(fill(), 20.0))
+                .background(Tone::Card)
+                .width(fill())
+                .max_width(200.0),
+        )
+        .align_x(Align::Center)
+        .width(fill())
+        .into()
+    }
+}
+
+#[test]
+fn a_capped_width_stops_a_filling_container_and_aligns_it() {
+    let mut harness = Harness::new(Capped, 600, 100);
+    harness.settle();
+    let bar = harness.bounds_at(300.0, 10.0);
+    assert_eq!((bar.x, bar.width), (200, 200), "最宽 200，在正中");
+}

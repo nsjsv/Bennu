@@ -101,7 +101,7 @@ fn the_list_tells_which_item_the_pointer_moved_onto() {
     assert_eq!(harness.runtime.app().reports, [Some(1), Some(3), None]);
 }
 
-/// 中键按在标签、侧栏的一项、列表的一项上（在新标签里开、关掉标签）：各自报按在哪，不算点了它。
+/// 中键按在标签、地址栏的一段、侧栏的一项、列表的一项上（在新标签里开、关掉标签）：各自报按在哪，不算点了它。
 #[test]
 fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
     #[derive(Default)]
@@ -115,6 +115,10 @@ fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
                 crate::item(text("标签"))
                     .on_press(|app: &mut Middle| app.chosen += 1)
                     .on_middle_press(|app: &mut Middle| app.pressed.push("标签".into())),
+                crate::button("文档")
+                    .plain()
+                    .on_press(|app: &mut Middle| app.chosen += 1)
+                    .on_middle_press(|app: &mut Middle| app.pressed.push("文档".into())),
                 crate::nav("主目录")
                     .section(
                         "",
@@ -145,6 +149,9 @@ fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
     let tab = harness
         .runtime
         .bounds_of::<crate::Item<Middle>>(MAIN_WINDOW)[0];
+    let segment = harness
+        .runtime
+        .bounds_of::<crate::Button<Middle>>(MAIN_WINDOW)[0];
     let places = harness
         .runtime
         .bounds_of::<crate::Nav<Middle, &'static str>>(MAIN_WINDOW)[0];
@@ -157,7 +164,7 @@ fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
         f64::from(places.y) + 4.0 + 40.0 + 2.0 + 20.0,
     );
     let second_row = (f64::from(rows.x + 20), f64::from(rows.y) + ROW * 1.5);
-    for (x, y) in [center(tab), second_place, second_row] {
+    for (x, y) in [center(tab), center(segment), second_place, second_row] {
         harness.send(InputEvent::PointerMoved { x, y });
         harness.send(InputEvent::PointerPressed {
             x,
@@ -172,6 +179,6 @@ fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
     }
     harness.settle();
     let app = harness.runtime.app();
-    assert_eq!(app.pressed, ["标签", "下载", "第 1 项"]);
+    assert_eq!(app.pressed, ["标签", "文档", "下载", "第 1 项"]);
     assert_eq!(app.chosen, 0, "中键不算点");
 }

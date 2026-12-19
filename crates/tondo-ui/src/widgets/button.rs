@@ -32,6 +32,7 @@ pub struct Button<S: 'static> {
     label: String,
     style: ButtonStyle,
     on_press: Option<Action<S>>,
+    on_middle_press: Option<Action<S>>,
     frame: Frame,
     shaped: Option<(f32, TextLine)>,
     pressable: Pressable,
@@ -42,6 +43,7 @@ pub fn button<S: 'static>(label: impl Into<String>) -> Button<S> {
         label: label.into(),
         style: ButtonStyle::default(),
         on_press: None,
+        on_middle_press: None,
         frame: Frame::default(),
         shaped: None,
         pressable: Pressable::new(),
@@ -52,6 +54,12 @@ impl<S: 'static> Button<S> {
     /// 点了做什么：一个改应用状态的方法或闭包。不给就是不能点。
     pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_press = Some(Rc::new(action));
+        self
+    }
+
+    /// 中键按下（地址栏的一段在新标签里开）：不缩、不算点了它。
+    pub fn on_middle_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_middle_press = Some(Rc::new(action));
         self
     }
 
@@ -92,6 +100,7 @@ impl<S: 'static> Widget<S> for Button<S> {
         self.label = incoming.label;
         self.style = incoming.style;
         self.on_press = incoming.on_press;
+        self.on_middle_press = incoming.on_middle_press;
         self.frame = incoming.frame;
         change
     }
@@ -177,6 +186,17 @@ impl<S: 'static> Widget<S> for Button<S> {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if let (
+            Event::PointerPressed {
+                button: PointerButton::Middle,
+                ..
+            },
+            Some(middle),
+        ) = (event, self.on_middle_press.clone())
+        {
+            cx.update(|app| middle(app));
+            return Status::Handled;
+        }
         let Some(action) = self.on_press.clone() else {
             return Status::Ignored;
         };

@@ -288,7 +288,7 @@ impl TextLine {
         let head = draw_runs(&self.buffer, painter, text, (x, top), &[color], side);
         ellipsis.draw(painter, text, x + head.round() as i32, top, color);
         // 尾巴右边和 `max_width` 对齐：整行往左挪，只画挪进来的那一截。
-        let shift = (max_width as f32 - self.width).round() as i32;
+        let shift = (max_width as f32 - self.width).floor() as i32;
         let clip = painter.clip();
         for run in self.buffer.layout_runs() {
             let line = LineBox::of(&run);

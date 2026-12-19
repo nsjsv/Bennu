@@ -204,7 +204,7 @@ fn a_line_too_long_keeps_both_ends_and_drops_the_middle() {
     line.draw_middle_fitted(&mut fitted.painter(clip), &mut text, 0, 0, max_width, color);
     let mut whole = Canvas::new(WIDTH, HEIGHT);
     line.draw_fitted(&mut whole.painter(clip), &mut text, 0, 0, i32::MAX, color);
-    let shift = (max_width as f32 - line.width()).round() as i32;
+    let shift = (max_width as f32 - line.width()).floor() as i32;
     let mut shifted = Canvas::new(WIDTH, HEIGHT);
     line.draw_fitted(
         &mut shifted.painter(clip),

@@ -168,7 +168,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::subscription::Subscription;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use desktop_linux::{
     DesktopActivationEvent, DesktopActivationRuntime, NetworkConnectionId, StorageDeviceId,
     TerminalChoice,

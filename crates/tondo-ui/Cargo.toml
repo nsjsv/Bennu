@@ -9,6 +9,8 @@ description = "Tondo 的控件层：保留的控件树、布局、事件、自�
 
 [dependencies]
 tondo = { path = "../tondo" }
+# 应用交回的活（`task`）是一串 future：只用它的流和组合子，不带运行时。
+futures = "0.3"
 # Markdown 解析（`markdown` 模块），版本和原来 Bennu 预览里的一样。
 pulldown-cmark = "0.13.4"
 # 语法高亮（`highlight` 模块）：syntect 解析器 + two-face 的语法包（含 TOML、TypeScript、Dockerfile

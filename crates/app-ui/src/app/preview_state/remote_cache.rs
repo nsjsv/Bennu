@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use file_core::FileKind;
 
 use crate::app::global_error::GlobalErrorSource;

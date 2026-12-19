@@ -4,7 +4,7 @@
 //! 渲染器问的是渲染器本身（显卡初始化失败会悄悄退回软件渲染，启动探针的结果看不出来）。
 
 use iced::window;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced_runtime::system;
 
 use super::FileBrowser;

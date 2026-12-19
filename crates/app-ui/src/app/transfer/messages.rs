@@ -3,7 +3,7 @@
 //!
 //! 服务入队后回 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use local_send::{DeviceInfo, TextLease};
 
 use super::super::FileBrowser;

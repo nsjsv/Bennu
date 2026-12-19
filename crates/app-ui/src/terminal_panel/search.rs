@@ -7,7 +7,7 @@ use alacritty_terminal::index::{Column, Direction, Point};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::Term;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length};
 

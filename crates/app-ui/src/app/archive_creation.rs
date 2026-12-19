@@ -3,7 +3,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use file_core::{
     validate_entry_name, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveFormat,
     ArchivePassword, ExternalTool, FileKind, InvalidEntryName,

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use file_core::FileKind;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::commands::open_new_window_command;

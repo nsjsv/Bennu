@@ -2,7 +2,7 @@
 //! 引擎记「要不要全屏」（`PreviewEngine::video_fullscreen`），主窗口归这里：update 出口收敛一次，
 //! 把主窗口模式跟过去。
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
 use bennu_preview::preview::PreviewSize;
 use iced::keyboard::{self, key};

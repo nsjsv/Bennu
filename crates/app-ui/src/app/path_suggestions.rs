@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::commands::path_suggestions_command;

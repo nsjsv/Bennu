@@ -13,6 +13,7 @@ mod labels;
 pub mod markdown;
 mod runtime;
 mod selection;
+pub mod task;
 mod theme;
 mod tree;
 mod units;
@@ -80,6 +81,7 @@ pub use labels::Labels;
 pub use markdown::markdown;
 pub use runtime::{FrameStats, Runtime};
 pub use selection::Selection;
+pub use task::Task;
 pub use theme::{Corner, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
 pub use tondo::accesskit;
 pub use tondo::{

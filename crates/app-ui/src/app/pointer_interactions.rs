@@ -1,5 +1,5 @@
 use super::FileBrowser;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced::{mouse, window, Point};
 
 use crate::model::Message;

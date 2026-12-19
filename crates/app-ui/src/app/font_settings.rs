@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bennu_theme::font_families::{installed_fonts, InstalledFonts};
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::Message;

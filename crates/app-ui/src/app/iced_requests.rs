@@ -21,6 +21,7 @@ pub(crate) fn into_iced<T: Send + 'static>(request: UiRequest) -> iced::Task<T> 
             operation::focus(id).chain(select)
         }
         UiRequest::MoveCursorToEnd(field) => operation::move_cursor_to_end(field_id(&field)),
+        UiRequest::Iced(effect) => iced_runtime::task::effect(effect),
         UiRequest::ScrollTo { area, x, y } => {
             operation::scroll_to(area_id(&area), AbsoluteOffset { x, y })
         }

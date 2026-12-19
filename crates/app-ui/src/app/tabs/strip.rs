@@ -3,7 +3,7 @@
 
 use bennu_theme::smooth_scroll::is_gesture_end;
 use iced::mouse::ScrollDelta;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::super::FileBrowser;
 use crate::model::{BrowserPaneId, Message, ScrollbarRegion, TabStripScroll};

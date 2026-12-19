@@ -11,7 +11,7 @@ use bennu_preview::engine::SizeCheck;
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;

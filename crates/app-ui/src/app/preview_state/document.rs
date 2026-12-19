@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use crate::app::global_error::GlobalErrorSource;
 use crate::app::smooth_scroll::smooth_scroll_id;

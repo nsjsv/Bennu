@@ -1,4 +1,4 @@
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

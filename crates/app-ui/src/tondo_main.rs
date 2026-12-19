@@ -152,9 +152,7 @@ impl MainShell {
             while let Some(action) = stream.next().await {
                 match action {
                     Action::Output(message) => handle.update(move |shell| shell.dispatch(message)),
-                    Action::Ui(request) => handle.update(move |shell| shell.perform(request)),
-                    // 还是 iced 说法的（窗口、预览）在 Tondo 外壳里没有对应：搬到那一块时换掉。
-                    Action::Iced(_) => {}
+                    Action::Request(request) => handle.update(move |shell| shell.perform(request)),
                 }
             }
         });
@@ -239,6 +237,8 @@ impl MainShell {
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }
             | UiRequest::ScrollBy { .. } => {}
+            // 还是 iced 说法的（窗口、预览）在 Tondo 外壳里没有对应：搬到那一块时换掉。
+            UiRequest::Iced(_) => {}
         }
     }
 }

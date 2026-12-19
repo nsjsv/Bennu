@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};

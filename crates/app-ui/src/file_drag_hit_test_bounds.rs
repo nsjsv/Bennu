@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::path::PathBuf;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced::advanced::widget;
 use iced::advanced::widget::operation::Outcome;
 use iced::{Rectangle, Vector};

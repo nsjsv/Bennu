@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use file_core::FileKind;
 use iced::Element;
 

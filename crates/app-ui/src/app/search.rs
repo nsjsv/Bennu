@@ -6,7 +6,7 @@ use file_search::{
     SearchError, SearchExcludeRules, SearchHit, SearchMatchMode, SearchQuery, SearchScope,
     SearchTextScope,
 };
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;

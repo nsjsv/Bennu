@@ -1,4 +1,4 @@
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use desktop_linux::WaylandWindowHandle;
 use iced::window;
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};

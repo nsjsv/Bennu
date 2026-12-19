@@ -2,7 +2,7 @@
 //! （engine/image_viewport.rs）；薄转发注入发消息那个面的视口尺寸
 //! （预览窗口/右侧面板两种表面的几何归宿主）。
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use bennu_preview::engine::PreviewLoadSurface;
 
 use super::FileBrowser;

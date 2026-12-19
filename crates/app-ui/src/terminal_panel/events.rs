@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::subscription::Subscription;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::term::ClipboardType;
 use tokio::sync::mpsc::UnboundedReceiver;

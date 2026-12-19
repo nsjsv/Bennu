@@ -1,4 +1,4 @@
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced::event;
 use iced::keyboard::{self, key};
 

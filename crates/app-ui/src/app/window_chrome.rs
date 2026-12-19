@@ -1,5 +1,5 @@
 use iced::window;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{Message, WindowFrameState};

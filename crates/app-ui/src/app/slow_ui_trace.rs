@@ -10,7 +10,7 @@ use iced::{window, Element};
 
 use super::FileBrowser;
 use crate::model::Message;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 const TRACE_ENV: &str = "FILE_MANAGER_SLOW_UI_TRACE";
 const FRAME_BUDGET: Duration = Duration::from_millis(4);

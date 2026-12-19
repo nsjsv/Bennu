@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use iced::Point;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use crate::app::FileBrowser;
 use crate::model::Message;

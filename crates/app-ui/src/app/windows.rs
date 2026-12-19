@@ -1,7 +1,7 @@
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
 use iced::{event, mouse, window, Rectangle, Size};
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message, SettingsCategory, SettingsSubpage};

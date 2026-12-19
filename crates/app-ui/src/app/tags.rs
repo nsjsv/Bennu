@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use bennu_sidebar::{tag_tree_rows, TagTreeRow};
 use file_core::{AttributeAccessError, Tag, TagChangeReport, TagColor, TagEdit, TagName};
 use file_search::TagFilter;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 pub(crate) use file_search::find_query::tag_name_error_text;
 

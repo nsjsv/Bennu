@@ -13,6 +13,7 @@ use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{FilePropertiesMessage, Message, X11DndMessage};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::startup_trace;
+use crate::task::UiTask;
 use bennu_theme::{read_matugen_colors_file, AppearanceMode};
 
 const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Operation, Scrollable as ScrollableOperation};
 use iced::widget::scrollable;

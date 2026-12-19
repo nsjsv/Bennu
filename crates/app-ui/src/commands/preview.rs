@@ -3,7 +3,7 @@
 //! 宿主消息，维持既有函数名与签名、调用点零改动（状态机组迁移后由
 //! PreviewEngine 直接消费 crate 命令，本层随之收拢）。
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 

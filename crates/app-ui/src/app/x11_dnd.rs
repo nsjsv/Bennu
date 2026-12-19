@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use desktop_linux::{X11DndController, X11DndEvent, X11DndWindowHandle};
 use iced::window;
 

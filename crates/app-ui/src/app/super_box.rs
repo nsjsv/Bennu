@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{IndexedSearchOutcome, Message, NavigationMode, SettingsCategory};

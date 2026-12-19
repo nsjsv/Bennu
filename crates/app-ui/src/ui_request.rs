@@ -34,6 +34,9 @@ pub(crate) enum UiRequest {
     },
     /// 哪个文字控件拿着键盘焦点：文件区的键（删除、全选、撤销）先让给它。
     ReadTextFocus(oneshot::Sender<TextFocus>),
+    /// 还是 iced 说法的事（窗口操作，iced 画的预览交回来的活）：只有 iced 外壳做得了，Tondo 外壳不做；iced 删掉时
+    /// 跟着删。
+    Iced(iced_runtime::Action<std::convert::Infallible>),
 }
 
 pub(crate) enum TextFocus {

@@ -4,7 +4,7 @@
 //! `ListScrolled`/`IconGridScrolled` 同款的状态写入成对出现。定位数据
 //! 与渲染同源:列表取合并行流、网格取根面板 flow,不重算分组。
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{

@@ -1,4 +1,4 @@
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use iced::futures::StreamExt;
 use iced_runtime::Action;

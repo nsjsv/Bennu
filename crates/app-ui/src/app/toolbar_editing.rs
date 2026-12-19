@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use iced::{window, Point};
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::Message;

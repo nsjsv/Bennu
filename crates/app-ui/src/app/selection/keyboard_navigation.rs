@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use file_core::{archive_opens_as_folder, FileKind};
 

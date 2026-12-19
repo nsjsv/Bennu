@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use file_core::DirectoryEntry;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use thumbnails::ThumbnailRequest;
 use tokio_util::sync::CancellationToken;
 

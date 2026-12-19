@@ -2,7 +2,7 @@ use super::entry_hover_recalc::ScrolledView;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use crate::ui_request::ClipboardTarget;
 use file_operations::TransferAccess;
 impl FileBrowser {

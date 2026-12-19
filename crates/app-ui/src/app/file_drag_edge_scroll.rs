@@ -1,4 +1,4 @@
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use iced::widget::scrollable;
 use iced::{Point, Rectangle, Size};
 

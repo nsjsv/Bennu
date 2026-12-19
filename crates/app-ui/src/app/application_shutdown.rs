@@ -4,7 +4,7 @@ use bennu_state::{
     PreferencesChange, StateDatabase, StoredApplicationShutdown, StoredBrowserSessionShutdown,
 };
 use iced::window;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::file_operations::queue_finish_from_completion;
 use super::FileBrowser;

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use file_core::type_ahead;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 
 use super::super::{FileBrowser, PendingKeyboardColumnFocus};
 use super::RangeSource;

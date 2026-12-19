@@ -12,7 +12,7 @@ use bennu_state::{
     StoredTransferResult, TransferHistoryStore,
 };
 use iced::window;
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use local_send::{FileOutcome, ReceiveReport, ReceivedOutcome, SendReport};
 
 use super::super::FileBrowser;

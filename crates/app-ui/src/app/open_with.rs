@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::task::Task;
+use crate::task::{Task, UiTask};
 use desktop_linux::{Application, ApplicationLaunch, CommandHost, TypeApplications};
 
 use super::global_error::GlobalErrorSource;

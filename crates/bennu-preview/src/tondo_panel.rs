@@ -28,6 +28,8 @@ use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize
 use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
+use crate::text_view::TextViewSettings;
+use crate::tondo_text_viewer::text_viewer;
 use crate::zoom_tiles::ZoomDetail;
 
 /// 预览嵌在哪个应用里：它的状态从这里读，用户的动作从这里交回。
@@ -43,6 +45,8 @@ pub trait PreviewHost: Sized + 'static {
     fn picture(&self, handle: &ImageHandle) -> Option<tondo_ui::Image>;
     /// 预览这一格排出来多大（逻辑像素）：缩放、拖动按它算整张放进来多大、能拖多远。
     fn preview_panel_sized(&mut self, size: PreviewSize);
+    /// 文本的字号、换行（主程序的设置）。
+    fn text_view(&self) -> TextViewSettings;
 }
 
 const ICON_EDGE: f32 = 64.0;
@@ -84,6 +88,9 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         ),
         PreviewState::Ready(PreviewContent::Image(content)) => {
             (IMAGE_KEY, image_media(host, content))
+        }
+        PreviewState::Ready(content @ PreviewContent::Text { path, .. }) => {
+            (("text", path.clone()), text_body(host, path, content))
         }
         PreviewState::Ready(PreviewContent::FileFacts(facts)) => (
             ("facts", facts.path.clone()),
@@ -244,6 +251,22 @@ fn image_key(input: &KeyInput) -> Option<PreviewMessage> {
         PreviewLoadSurface::RightDockedPanel,
         viewport,
     ))
+}
+
+/// 文本：原文用 Tondo 的查看器；Markdown 渲染、CSV 表格还没搬，先画图标和名字。文档还没开好时说一声。
+fn text_body<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) -> Element<H> {
+    let document = host
+        .preview_engine()
+        .text_preview_document
+        .as_ref()
+        .filter(|document| document.path() == path);
+    match document {
+        None => centered(caption(tr!("Text preview is not ready"))),
+        Some(document) if document.shows_rendered_markdown() || document.shows_table() => {
+            centered(named(host, path, content))
+        }
+        Some(_) => text_viewer(path.to_path_buf(), host.text_view()).into(),
+    }
 }
 
 /// 在等、说不准多久：转圈加一行灰字。

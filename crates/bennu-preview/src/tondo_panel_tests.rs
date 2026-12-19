@@ -56,6 +56,10 @@ impl PreviewHost for Host {
     fn preview_panel_sized(&mut self, size: PreviewSize) {
         self.sized = Some(size);
     }
+
+    fn text_view(&self) -> crate::text_view::TextViewSettings {
+        crate::text_view::TextViewSettings::default()
+    }
 }
 
 impl App for Host {

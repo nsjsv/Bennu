@@ -273,6 +273,10 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
         self.preview_picture(handle)
     }
 
+    fn text_view(&self) -> bennu_preview::text_view::TextViewSettings {
+        self.browser.user_config().text_preview_view
+    }
+
     fn preview_panel_sized(&mut self, size: bennu_preview::preview::PreviewSize) {
         self.dispatch(crate::model::Message::RightDock(
             crate::app::right_dock::RightDockMessage::PreviewMeasured(size),

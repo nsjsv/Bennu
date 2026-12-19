@@ -77,6 +77,8 @@ bennu-subprocess = { path = "../bennu-subprocess" }
 bennu-localization = { path = "../bennu-localization" }
 # Markdown 的解析、语法高亮的分词在 Tondo 的控件层里（预览搬到 Tondo 之前，iced 的画法也用它们）。
 tondo-ui = { path = "../tondo-ui" }
+# Tondo 画的文本查看器是预览自己写的控件，排字、画图要 Tondo 的底层。
+tondo = { path = "../tondo" }
 # 交回的活是 Tondo 的 `Task`；还是 iced 说法的那几步（窗口、控件操作）先原样带着，用 iced_runtime 拆开装进去
 # （`task` 模块），iced 删掉时一起删。futures：组合这些活的流。
 iced_runtime = "0.14"
@@ -97,8 +99,6 @@ regex = "1.12.3"
 tracing.workspace = true
 
 [dev-dependencies]
-# 仅测试用：不连显示服务器跑 Tondo 画的面板（`tondo_panel` 的测试）。
-tondo = { path = "../tondo" }
 # 仅测试用：校验视频着色器（wgpu 本来就依赖同一版本的 naga 解析 WGSL）。
 naga = { version = "27.0.3", features = ["wgsl-in"] }
 # 仅测试用：捕获日志事件，断言清理失败被记录。

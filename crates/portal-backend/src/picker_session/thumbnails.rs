@@ -335,12 +335,12 @@ impl PickerSession {
         let mut visible = Vec::new();
         if self.view_mode() == PickerViewMode::Columns {
             for lane in 0..self.columns_chain().len() {
-                let Some(viewport) =
-                    self.scrollbar_viewport_for(&SessionScrollRegion::ColumnsLane(lane))
-                else {
-                    continue;
+                let viewport = self.scrollbar_viewport_for(&SessionScrollRegion::ColumnsLane(lane));
+                let window = match viewport {
+                    Some(viewport) => self.columns_visible_window(lane, &viewport),
+                    None => self.shown.lane(lane, self.column_entry_count(lane)),
                 };
-                let Some((first, last)) = self.columns_visible_window(lane, &viewport) else {
+                let Some((first, last)) = window else {
                     continue;
                 };
                 let entries: Vec<DirectoryEntry> =
@@ -357,10 +357,14 @@ impl PickerSession {
             self.attribute_reads.want(visible);
             return;
         }
-        let Some(viewport) = self.scrollbar_viewport_for(&SessionScrollRegion::List) else {
-            return;
+        let window = match self.scrollbar_viewport_for(&SessionScrollRegion::List) {
+            Some(viewport) => self.visible_thumbnail_window(&viewport),
+            None => self
+                .shown
+                .list(self.rows.len())
+                .map(|(first, last)| (first, last, self.thumbnail_edge_for_view())),
         };
-        let Some((first, last, edge)) = self.visible_thumbnail_window(&viewport) else {
+        let Some((first, last, edge)) = window else {
             return;
         };
         let rows: &[PickerRow] = &self.rows;

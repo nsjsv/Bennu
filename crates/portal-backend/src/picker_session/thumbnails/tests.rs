@@ -421,3 +421,36 @@ fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrade
     session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
     assert_eq!(session.thumbnails.ready[&source].0, 192);
 }
+
+/// Tondo 版不报滚动位置，列表说生成了哪几项：只给这几项排缩略图。
+#[test]
+fn rows_the_list_says_it_shows_get_thumbnails_without_a_scroll_position() {
+    let names: Vec<String> = (0..40).map(|index| format!("img{index:02}.png")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut session = image_session(&names);
+    assert!(
+        session.drain_pending_thumbnail_requests().is_empty(),
+        "还没说生成了哪几项"
+    );
+    session.update(SessionMessage::EntriesShown {
+        lane: None,
+        shown: 30..45,
+    });
+    let due: Vec<String> = session
+        .drain_pending_thumbnail_requests()
+        .iter()
+        .map(|due| {
+            due.request()
+                .source
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        due,
+        ["img30.png", "img31.png", "img32.png", "img33.png"],
+        "并发上限内，从第 30 项起"
+    );
+}

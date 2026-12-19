@@ -287,3 +287,47 @@ fn links_are_entered_and_picked_as_what_they_point_to() {
         );
     }
 }
+
+/// 列表自己认完交来的选中：只能选一个时只留刚点的那一项，文件夹在只选文件时不算选中，保存窗点了文件拿它的名字。
+#[test]
+fn a_selection_chosen_by_the_list_keeps_only_what_this_picker_can_select() {
+    let names = [
+        ("dir", FileKind::Directory),
+        ("a.txt", FileKind::File),
+        ("b.txt", FileKind::File),
+    ];
+    let (mut many, _receiver) = session(PickerKind::OpenFile {
+        multiple: true,
+        directory: false,
+    });
+    seeded_listing(&mut many, &names);
+    let paths: Vec<_> = (0..3).map(|row| many.row_path(row)).collect();
+    many.update(SessionMessage::EntriesChosen {
+        paths: paths.clone(),
+        cursor: Some(paths[2].clone()),
+    });
+    assert_eq!(many.selection(), &[1, 2]);
+
+    let (mut one, _receiver) = session(PickerKind::OpenFile {
+        multiple: false,
+        directory: false,
+    });
+    seeded_listing(&mut one, &names);
+    let paths: Vec<_> = (0..3).map(|row| one.row_path(row)).collect();
+    one.update(SessionMessage::EntriesChosen {
+        paths: paths.clone(),
+        cursor: Some(paths[1].clone()),
+    });
+    assert_eq!(one.selection(), &[1]);
+
+    let (mut save, _receiver) = session(PickerKind::SaveFile {
+        default_name: Some("new.txt".into()),
+    });
+    seeded_listing(&mut save, &names);
+    let paths: Vec<_> = (0..3).map(|row| save.row_path(row)).collect();
+    save.update(SessionMessage::EntriesChosen {
+        paths: vec![paths[2].clone()],
+        cursor: Some(paths[2].clone()),
+    });
+    assert_eq!(save.name_input(), "b.txt");
+}

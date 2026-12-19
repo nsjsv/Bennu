@@ -83,8 +83,7 @@ impl PickerSession {
         self.columns.chain()
     }
 
-    /// 焦点栏序号（测试观察口；运行时焦点消费都在会话方法内）。
-    #[cfg(test)]
+    /// 焦点栏序号（Tondo 版窗口用它决定光标落在哪一栏、横向滚到哪里）。
     pub(crate) fn columns_focused(&self) -> usize {
         self.columns.focused()
     }
@@ -161,6 +160,33 @@ impl PickerSession {
         }
     }
 
+    /// 一栏的列表认完的选中：焦点移到这一栏，选中照列表的规则；只选了刚点的一项、它是文件夹时在右边打开它（多选时
+    /// 不开，和 Ctrl、Shift 点一样），别的截掉右边。
+    pub(crate) fn columns_entries_chosen(
+        &mut self,
+        lane: usize,
+        paths: Vec<PathBuf>,
+        cursor: Option<PathBuf>,
+    ) -> SessionEffect {
+        let single = match (paths.as_slice(), cursor.as_deref()) {
+            ([only], Some(cursor)) if only == cursor => Some(only.clone()),
+            _ => None,
+        };
+        self.focus_lane(lane);
+        self.choose_entries(paths, cursor);
+        let opens = single.filter(|path| {
+            self.column_entries_iter(lane)
+                .any(|entry| entry.path() == path && entry.followed_kind() == FileKind::Directory)
+        });
+        match opens {
+            Some(directory) => self.columns_open_child(lane, directory),
+            None => {
+                self.columns.truncate_after(lane);
+                SessionEffect::None
+            }
+        }
+    }
+
     /// 栏内双击 / 回车：文件夹打开子栏（不重置栏链），文件与列表同语义。
     pub(crate) fn columns_entry_double_clicked(
         &mut self,
@@ -198,6 +224,7 @@ impl PickerSession {
         let old_lane_count = self.columns.chain().len();
         self.columns.open_lane(lane, directory.clone());
         self.invalidate_lane_viewports(lane + 1, old_lane_count.max(lane + 1));
+        self.shown.forget_lanes_after(lane);
         self.refresh_rows();
         match self.expansions.get(&directory) {
             // 扫描已在途或已有内容：只收口横向滚动。

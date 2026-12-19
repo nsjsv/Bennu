@@ -579,3 +579,27 @@ fn lane_click_clears_other_lanes_selection() {
     session.update(session.column_click(0, 1, false, false));
     assert!(session.selected_paths().is_empty());
 }
+
+/// 一栏的列表认完交来的选中：只选了一个文件夹时在右边打开它；选了几个时不开、截掉右边。
+#[test]
+fn a_lane_selection_chosen_by_the_list_opens_a_single_folder_only() {
+    let (mut session, _rx) = open_file_session(true);
+    let (adir, bdir, _) = seeded_root(&mut session);
+    let root = session.current_directory().unwrap().to_path_buf();
+
+    let effect = session.update(SessionMessage::ColumnEntriesChosen {
+        lane: 0,
+        paths: vec![adir.clone()],
+        cursor: Some(adir.clone()),
+    });
+    assert!(matches!(effect, SessionEffect::ColumnScanAndReveal(path) if path == adir));
+    assert_eq!(chain(&session), vec![root.clone(), adir.clone()]);
+
+    session.update(SessionMessage::ColumnEntriesChosen {
+        lane: 0,
+        paths: vec![adir, bdir.clone()],
+        cursor: Some(bdir),
+    });
+    assert_eq!(chain(&session), vec![root]);
+    assert_eq!(session.columns_focused(), 0);
+}

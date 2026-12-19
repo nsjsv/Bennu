@@ -483,6 +483,13 @@ impl PickerSession {
     pub(crate) fn sidebar_hover_changed(&mut self, entry: Option<SidebarEntryId>) {
         self.sidebar.hovered = entry;
     }
+
+    /// 鼠标离开这一行：只在它还算着悬停时清掉（离开旧行的消息可能晚于进入新行的到）。
+    pub(super) fn sidebar_hover_left(&mut self, entry: SidebarEntryId) {
+        if self.sidebar.hovered.as_ref() == Some(&entry) {
+            self.sidebar.hovered = None;
+        }
+    }
 }
 
 fn unlocked_without_filesystem_text(device: &SidebarDeviceEntry) -> String {

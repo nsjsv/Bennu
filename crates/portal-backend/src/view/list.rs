@@ -42,8 +42,8 @@ use iced::widget::text::Wrapping;
 use iced::widget::{button, container, mouse_area, rich_text, row, scrollable, Column, Space};
 use iced::{Alignment, Color, Element, Length, Theme};
 
-use crate::picker_session::marquee::AreaPoint;
 use crate::iced_scroll::{scroll_id, scrollbar_report};
+use crate::picker_session::marquee::AreaPoint;
 use crate::picker_session::{
     ListColumn, PickerRow, PickerSession, SelectionGesture, SessionMessage, SessionScrollRegion,
 };

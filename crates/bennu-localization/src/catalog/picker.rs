@@ -79,4 +79,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "Could not save the pasted image: %1",
         "没能存下粘贴的图片：%1",
     ),
+    // 侧栏标签树的一行：展开、收起它的下层（右键菜单）。
+    ("Expand", "展开"),
+    ("Collapse", "收起"),
 ];

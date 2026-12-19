@@ -1,0 +1,216 @@
+//! 分栏视图：左边是现在这个文件夹，每点开一个文件夹右边多一栏，一页三栏，再多时横着滚，焦点栏和它右边开着的那一栏
+//! 滑到看得见。每栏是一个列表：点、Ctrl 点、Shift 点、框选、上下键由它认，认完交给会话（`ColumnEntriesChosen`）；
+//! 左右键、回车照门户的键盘路由。
+
+use std::path::PathBuf;
+
+use bennu_theme::icons::IconSymbol;
+use file_core::entry::FileKind;
+use iced::window;
+use tondo_ui::{
+    container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
+    Selection, Tone,
+};
+
+use super::files::entry_icon;
+use super::PortalShell;
+use crate::picker_session::VISIBLE_LANE_COUNT;
+use crate::picker_session::{PickerSession, SessionMessage};
+
+const ROW_HEIGHT: f32 = 28.0;
+const ICON: f32 = 20.0;
+const NAME_GAP: f32 = 8.0;
+const CHEVRON: f32 = 14.0;
+const INSET: f32 = 6.0;
+
+pub(super) fn columns(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
+    let chain = session.columns_chain();
+    let lanes = (0..chain.len())
+        .map(|lane| lane_view(portal, session, lane))
+        .collect();
+    let shares = vec![1.0 / VISIBLE_LANE_COUNT as f32; chain.len()];
+    strip(lanes, VISIBLE_LANE_COUNT, shares)
+        .reveal(session.columns_focused()..chain.len())
+        .into()
+}
+
+/// 第 `lane` 栏的条目（照会话现在的那一份）。
+fn lane_entries(session: &PickerSession, lane: usize) -> Vec<PathBuf> {
+    session
+        .column_entries_iter(lane)
+        .map(|entry| entry.path().to_path_buf())
+        .collect()
+}
+
+/// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘光标）。
+fn lane_selection(session: &PickerSession, lane: usize) -> Selection {
+    let entries = lane_entries(session, lane);
+    let position = |path: &std::path::Path| entries.iter().position(|each| each == path);
+    let highlighted: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| session.columns_entry_highlighted(lane, path))
+        .map(|(index, _)| index)
+        .collect();
+    if highlighted.is_empty() {
+        let opened = session
+            .columns_chain()
+            .get(lane + 1)
+            .and_then(|opened| position(opened))
+            .map(|index| index..index + 1);
+        return Selection::new(opened.into_iter().collect(), None, None);
+    }
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for index in highlighted {
+        match ranges.last_mut() {
+            Some(last) if last.end == index => last.end = index + 1,
+            _ => ranges.push(index..index + 1),
+        }
+    }
+    let cursor = (lane == session.columns_focused())
+        .then(|| session.cursor_path().and_then(position))
+        .flatten();
+    Selection::new(ranges, cursor, cursor)
+}
+
+fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Element<PortalShell> {
+    let count = session.column_entry_count(lane);
+    if count == 0 {
+        // 读完了才说空；还在读时什么都不写。
+        let message = match session.column_listed(lane) {
+            true => crate::view::empty_message(session),
+            false => String::new(),
+        };
+        return container(text(message).tone(Tone::Muted))
+            .padding(16)
+            .width(fill())
+            .height(fill())
+            .into();
+    }
+    let lane_list = list(count, ROW_HEIGHT, move |shell: &PortalShell, index| {
+        lane_row(shell, portal, lane, index)
+    })
+    .selection(lane_selection(session, lane))
+    // 几栏并排，上下键只归焦点栏；点进另一栏时焦点跟着选中过去（`ColumnEntriesChosen` 换焦点栏）。
+    .focused(lane == session.columns_focused())
+    .on_focus(move |shell: &mut PortalShell, focused| {
+        if focused {
+            lane_focused(shell, portal, lane);
+        }
+    })
+    .on_select(move |shell: &mut PortalShell, selection: Selection| {
+        let Some(session) = shell.daemon.windows.get(&portal) else {
+            return;
+        };
+        let entries = lane_entries(session, lane);
+        let paths = selection
+            .iter()
+            .filter_map(|index| entries.get(index).cloned())
+            .collect();
+        let cursor = selection
+            .cursor()
+            .and_then(|index| entries.get(index).cloned());
+        shell.session_message(
+            portal,
+            SessionMessage::ColumnEntriesChosen {
+                lane,
+                paths,
+                cursor,
+            },
+        );
+    })
+    .on_activate(move |shell: &mut PortalShell, index| {
+        let Some(path) = shell
+            .daemon
+            .windows
+            .get(&portal)
+            .and_then(|session| lane_entries(session, lane).get(index).cloned())
+        else {
+            return;
+        };
+        shell.session_message(
+            portal,
+            SessionMessage::ColumnEntryDoubleClicked { lane, path },
+        );
+    })
+    .on_shown(move |shell: &mut PortalShell, shown| {
+        shell.session_message(
+            portal,
+            SessionMessage::EntriesShown {
+                lane: Some(lane),
+                shown,
+            },
+        );
+    })
+    .background(Tone::Card);
+    // 按这一栏的文件夹认：换了文件夹是另一个列表，生成的几项、滚到哪里都从头来。
+    let lane_list = context_menu(lane_list, super::editing::file_menu(portal));
+    Element::from(lane_list).key(&session.columns_chain()[lane])
+}
+
+/// 点进了另一栏、选中却没变（点的是它右边开着的那个文件夹）：照点了那个文件夹办，焦点移过来、选中它。
+fn lane_focused(shell: &mut PortalShell, portal: window::Id, lane: usize) {
+    let Some(session) = shell.daemon.windows.get(&portal) else {
+        return;
+    };
+    if session.columns_focused() == lane {
+        return;
+    }
+    let opened = session.columns_chain().get(lane + 1).cloned();
+    shell.session_message(
+        portal,
+        SessionMessage::ColumnEntriesChosen {
+            lane,
+            paths: opened.iter().cloned().collect(),
+            cursor: opened,
+        },
+    );
+}
+
+/// 一行：图标、名字，文件夹后面一个小箭头。选不了的字淡下去。
+fn lane_row(
+    shell: &PortalShell,
+    portal: window::Id,
+    lane: usize,
+    index: usize,
+) -> Element<PortalShell> {
+    let Some(entry) = shell.daemon.windows.get(&portal).and_then(|session| {
+        session
+            .column_entries_iter(lane)
+            .nth(index)
+            .map(|entry| (session, entry))
+    }) else {
+        return space(0, 0).into();
+    };
+    let (session, entry) = entry;
+    let tone = match session.entry_dimmed(entry) {
+        true => Tone::Faint,
+        false => Tone::Text,
+    };
+    let mut parts = vec![
+        entry_icon(shell, session, entry, ICON),
+        space(NAME_GAP, 0).into(),
+        container(super::editing::entry_name(
+            shell, portal, session, entry, tone,
+        ))
+        .width(fill())
+        .into(),
+    ];
+    if entry.followed_kind() == FileKind::Directory {
+        parts.push(
+            icon(shell.pictures.symbol(IconSymbol::ChevronRight))
+                .size(CHEVRON)
+                .tone(Tone::Faint)
+                .into(),
+        );
+    }
+    row(parts)
+        .align(Align::Center)
+        .padding(Edges {
+            left: INSET,
+            right: INSET,
+            ..Edges::ZERO
+        })
+        .width(fill())
+        .into()
+}

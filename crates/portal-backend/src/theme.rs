@@ -34,6 +34,8 @@ pub(crate) struct StoredAppearance {
 /// 藏哪个）、可点控件的指针形状和文件图标（彩色还是单色），和主程序的窗口一样。
 pub(crate) struct PickerLook {
     pub(crate) theme: Theme,
+    /// 选的哪套配色：Tondo 外壳照它把配色铺成 Tondo 的明暗层次。
+    pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) control_pointer: ControlPointer,
@@ -51,6 +53,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
     match appearance {
         Some(appearance) => PickerLook {
             theme,
+            color_scheme: appearance.color_scheme,
             sidebar_style: appearance.sidebar_style,
             window_controls: appearance.window_controls,
             control_pointer: appearance.control_pointer,
@@ -58,6 +61,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
         },
         None => PickerLook {
             theme,
+            color_scheme: ColorSchemePreset::Default,
             sidebar_style: SidebarStyle::default(),
             window_controls: WindowControlsConfig::default(),
             control_pointer: ControlPointer::default(),

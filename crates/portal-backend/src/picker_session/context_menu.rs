@@ -111,9 +111,40 @@ impl PickerSession {
 
     /// 菜单里有哪些项（按段排好）。
     pub(crate) fn context_menu_items(&self) -> Vec<MenuItem> {
-        let Some(menu) = &self.context_menu else {
-            return Vec::new();
-        };
+        match &self.context_menu {
+            Some(menu) => self.menu_items(&menu.target),
+            None => Vec::new(),
+        }
+    }
+
+    /// Tondo 版：列表右键时先认好选中，菜单照选中的出（选中的条目；没选中但光标落在选不了的那一项上，
+    /// 对着它；都没有就是空白处）。
+    pub(crate) fn selection_menu_items(&self) -> Vec<MenuItem> {
+        self.menu_items(&self.selection_menu_target())
+    }
+
+    fn selection_menu_target(&self) -> MenuTarget {
+        let selected = self.selected_paths();
+        if !selected.is_empty() {
+            return MenuTarget::Entries(selected);
+        }
+        match self.cursor_path() {
+            Some(cursor) => MenuTarget::Entries(vec![cursor.to_path_buf()]),
+            None => MenuTarget::Blank,
+        }
+    }
+
+    /// Tondo 版的菜单点了一项：对着此刻的选中做（菜单开着时选中不会变）。改名框不按位置放，画在那一行里。
+    pub(super) fn selection_action_chosen(&mut self, action: MenuAction) -> SessionEffect {
+        self.rename_draft = None;
+        self.context_menu = Some(ContextMenu {
+            at: AreaPoint { x: 0.0, y: 0.0 },
+            target: self.selection_menu_target(),
+        });
+        self.context_action_chosen(action)
+    }
+
+    fn menu_items(&self, target: &MenuTarget) -> Vec<MenuItem> {
         let item = |action, label, icon, section| MenuItem {
             action,
             label,
@@ -123,7 +154,7 @@ impl PickerSession {
         };
         let in_trash = *self.location() == PickerLocation::Trash;
         let mut items = Vec::new();
-        match &menu.target {
+        match target {
             MenuTarget::Entries(paths) => {
                 if self.location().search().is_some() && paths.len() == 1 {
                     items.push(item(

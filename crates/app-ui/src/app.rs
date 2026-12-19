@@ -1216,26 +1216,26 @@ impl FileBrowser {
         }
 
         if self.preview_engine.audio_preview_is_active() {
-            subscriptions.push(Subscription::iced(
+            subscriptions.push(Subscription::tondo(
                 audio_preview_tick_subscription().map(Message::Preview),
             ));
         }
 
         // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
-        subscriptions.push(Subscription::iced(
+        subscriptions.push(Subscription::tondo(
             self.preview_engine
                 .text_file_watch_subscription()
                 .map(Message::Preview),
         ));
         // 文件夹预览：监视根和展开的文件夹、测量在跑时的读数节拍；不是文件夹时是空订阅。
-        subscriptions.push(Subscription::iced(
+        subscriptions.push(Subscription::tondo(
             self.preview_engine
                 .folder_preview_subscription()
                 .map(Message::Preview),
         ));
 
         if self.preview_engine.video_preview_is_active() {
-            subscriptions.push(Subscription::iced(
+            subscriptions.push(Subscription::tondo(
                 video_preview_tick_subscription().map(Message::Preview),
             ));
         }
@@ -1243,14 +1243,14 @@ impl FileBrowser {
         if let Some((path, generation, position)) =
             self.preview_engine.active_animated_image_preview_stream()
         {
-            subscriptions.push(Subscription::iced(
+            subscriptions.push(Subscription::tondo(
                 animated_image_preview_subscription(path, generation, position)
                     .map(Message::Preview),
             ));
         }
 
         if let Some(segment) = self.preview_engine.active_video_preview_stream() {
-            subscriptions.push(Subscription::iced(
+            subscriptions.push(Subscription::tondo(
                 video_preview_subscription(segment).map(Message::Preview),
             ));
         }

@@ -10,6 +10,7 @@ use std::task::{Context, Poll};
 
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
+use bennu_preview::subscription::into_iced;
 use bennu_preview::video_preview::video_preview_subscription;
 use bennu_theme::animation::FRAME_INTERVAL_60HZ;
 use tokio::sync::mpsc;
@@ -94,21 +95,21 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
     // 视频帧流（当前播放路径 + 代数 + 起播位置）。挂载判定在
     // active_media_streams（纯查询，单测锚点）。
     // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
-    subscriptions.push(
+    subscriptions.push(into_iced(
         daemon
             .preview
             .engine
             .text_file_watch_subscription()
             .map(Message::Preview),
-    );
+    ));
     // 文件夹预览：监视根和展开的文件夹、测量在跑时的读数节拍。
-    subscriptions.push(
+    subscriptions.push(into_iced(
         daemon
             .preview
             .engine
             .folder_preview_subscription()
             .map(Message::Preview),
-    );
+    ));
     // 各选择窗看着的文件夹：有变化就重读（订阅身份 = 窗口 + 文件夹，不再看的自然撤掉）。
     for (window, session) in &daemon.windows {
         for directory in session.watched_directories() {
@@ -123,18 +124,24 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
     }
     let media = active_media_streams(&daemon.preview.engine);
     if media.audio_tick {
-        subscriptions.push(audio_preview_tick_subscription().map(Message::Preview));
+        subscriptions.push(into_iced(
+            audio_preview_tick_subscription().map(Message::Preview),
+        ));
     }
     if media.video_tick {
-        subscriptions.push(video_preview_tick_subscription().map(Message::Preview));
+        subscriptions.push(into_iced(
+            video_preview_tick_subscription().map(Message::Preview),
+        ));
     }
     if let Some((path, generation, position)) = media.animated_image {
-        subscriptions.push(
+        subscriptions.push(into_iced(
             animated_image_preview_subscription(path, generation, position).map(Message::Preview),
-        );
+        ));
     }
     if let Some(segment) = media.video {
-        subscriptions.push(video_preview_subscription(segment).map(Message::Preview));
+        subscriptions.push(into_iced(
+            video_preview_subscription(segment).map(Message::Preview),
+        ));
     }
     Subscription::batch(subscriptions)
 }

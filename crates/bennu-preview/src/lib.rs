@@ -140,6 +140,7 @@ pub mod commands;
 // PreviewEngine 状态机聚合体（预览字段自 app-ui FileBrowser 下沉的
 // 组合宿主），Message::Preview 路由的引擎侧入口。
 pub mod engine;
+pub mod subscription;
 pub mod task;
 pub mod tondo_panel;
 // Tondo 的文本查看器和它用的纵向位置（和界面框架无关）。

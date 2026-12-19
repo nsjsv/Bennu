@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::task::Task;
 use iced::futures::{SinkExt, Stream};
 use iced::widget::scrollable;
-use iced::Subscription;
+use tondo_ui::Subscription;
 
 use crate::folder_preview::FolderPreviewMessage;
 use crate::preview::{PreviewContent, PreviewState, TreeViewport};
@@ -73,7 +73,7 @@ impl super::PreviewEngine {
             .collect::<Vec<_>>();
         if folder.is_measuring() {
             subscriptions.push(
-                iced::time::every(MEASUREMENT_TICK)
+                crate::subscription::every(MEASUREMENT_TICK)
                     .map(|_| PreviewMessage::FolderPreview(FolderPreviewMessage::MeasurementTick)),
             );
         }

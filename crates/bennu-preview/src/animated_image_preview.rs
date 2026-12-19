@@ -5,9 +5,9 @@ use bennu_localization::tr;
 use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::{SinkExt, Stream};
 use iced::widget::image as iced_image;
-use iced::Subscription;
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
+use tondo_ui::Subscription;
 
 use crate::preview_message::PreviewMessage;
 

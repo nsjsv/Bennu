@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::task::Task;
-use iced::Subscription;
+use tondo_ui::Subscription;
 
 use crate::preview::VideoMenu;
 use crate::preview_config::PlaybackSpeed;
@@ -132,11 +132,13 @@ fn step_position(
 const MEDIA_PLAYBACK_TICK_INTERVAL: Duration = Duration::from_millis(250);
 
 pub fn audio_preview_tick_subscription() -> Subscription<PreviewMessage> {
-    iced::time::every(MEDIA_PLAYBACK_TICK_INTERVAL).map(|_| PreviewMessage::AudioPreviewTick)
+    crate::subscription::every(MEDIA_PLAYBACK_TICK_INTERVAL)
+        .map(|_| PreviewMessage::AudioPreviewTick)
 }
 
 pub fn video_preview_tick_subscription() -> Subscription<PreviewMessage> {
-    iced::time::every(MEDIA_PLAYBACK_TICK_INTERVAL).map(|_| PreviewMessage::VideoPreviewTick)
+    crate::subscription::every(MEDIA_PLAYBACK_TICK_INTERVAL)
+        .map(|_| PreviewMessage::VideoPreviewTick)
 }
 
 #[cfg(test)]

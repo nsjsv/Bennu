@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::{SinkExt, Stream};
-use iced::Subscription;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time;
+use tondo_ui::Subscription;
 
 use crate::preview::VideoPreviewFrame;
 use crate::preview_config::PlaybackSpeed;

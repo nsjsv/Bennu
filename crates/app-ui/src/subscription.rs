@@ -128,6 +128,17 @@ impl<T: Send + 'static> Subscription<T> {
             .collect()
     }
 
+    /// Tondo 说法的（预览要听的）：每条流原样带上。
+    pub(crate) fn tondo(subscription: tondo_ui::Subscription<T>) -> Self {
+        Self {
+            recipes: subscription
+                .into_streams()
+                .into_iter()
+                .map(|(identity, start)| Recipe::Stream { identity, start })
+                .collect(),
+        }
+    }
+
     pub(crate) fn iced(subscription: iced::Subscription<T>) -> Self {
         Self {
             recipes: vec![Recipe::Iced(subscription)],

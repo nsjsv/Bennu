@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use iced::futures::{SinkExt, Stream};
-use iced::Subscription;
 use notify::{RecursiveMode, Watcher};
+use tondo_ui::Subscription;
 
 use crate::preview_message::PreviewMessage;
 

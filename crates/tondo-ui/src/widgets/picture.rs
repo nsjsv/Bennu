@@ -17,6 +17,8 @@ pub enum Fit {
     Contain,
     /// 铺满，多出来的两边裁掉（缩略图）。
     Cover,
+    /// 拉满：横竖各缩各的，不管比例（声谱图这种横着是时间、竖着是频率的图）。
+    Stretch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,15 +152,20 @@ impl<S: 'static> Widget<S> for Picture {
         let (natural_width, natural_height) = self.source.natural();
         let natural = Extent::new(cx.px(natural_width), cx.px(natural_height));
         let own = constraints.fit(self.frame, natural, cx.scale());
-        // 按比例放进（或铺满）自己的大小。
-        let ratio = match self.fit {
-            Fit::Contain => (own.width / natural.width).min(own.height / natural.height),
-            Fit::Cover => (own.width / natural.width).max(own.height / natural.height),
+        // 按比例放进（或铺满）自己的大小；拉满的横竖各缩各的。
+        let finite = |ratio: f32| if ratio.is_finite() { ratio } else { 0.0 };
+        let (across, down) = (
+            finite(own.width / natural.width),
+            finite(own.height / natural.height),
+        );
+        let (ratio_x, ratio_y) = match self.fit {
+            Fit::Contain => (across.min(down), across.min(down)),
+            Fit::Cover => (across.max(down), across.max(down)),
+            Fit::Stretch => (across, down),
         };
-        let ratio = if ratio.is_finite() { ratio } else { 0.0 };
         let (width, height) = (
-            (natural.width * ratio).round() as u32,
-            (natural.height * ratio).round() as u32,
+            (natural.width * ratio_x).round() as u32,
+            (natural.height * ratio_y).round() as u32,
         );
         let offset = (
             ((own.width - width as f32) / 2.0).round() as i32,

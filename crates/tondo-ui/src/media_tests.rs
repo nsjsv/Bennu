@@ -227,3 +227,23 @@ fn a_picture_button_shows_its_picture_as_it_is_and_fades_it_when_it_cannot_be_pr
     let [red, green, ..] = harness.pixel(middle.0, middle.1);
     assert!(red < 255 && red > green, "按不了时淡一些：{red}, {green}");
 }
+
+/// 一张 4×2 的红图拉满 200×40：横竖各缩各的，铺满整块，不留边。
+struct Stretched;
+
+impl App for Stretched {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let red = Image::from_rgba(4, 2, [255, 0, 0, 255].repeat(8)).expect("尺寸对");
+        // 套一层：窗口给根控件的是整个窗口。
+        column![image(red).fit(Fit::Stretch).width(200).height(40)].into()
+    }
+}
+
+#[test]
+fn a_stretched_picture_fills_its_box_in_both_directions() {
+    let mut harness = Harness::new(Stretched, 300, 100);
+    harness.settle();
+    let red = |x, y| harness.pixel(x, y)[0] > 200 && harness.pixel(x, y)[1] < 50;
+    assert!(red(1, 1) && red(198, 38), "四角都铺到");
+    assert!(!red(202, 20) && !red(100, 42), "外面不画");
+}

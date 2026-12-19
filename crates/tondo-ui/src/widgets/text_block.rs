@@ -42,6 +42,8 @@ pub struct TextBlock {
     edges: SelectionEdges,
     /// 两头上一帧画在哪：变了才重画。
     painted: [i32; 2],
+    /// 能不能选：点了要做别的事的字（歌词点一句从那里放）不能选，按下、拖动、右键都交给外面。
+    selectable: bool,
 }
 
 /// 一段能选的多行字。默认横向占满，按宽度折行；`.width(Length::Hug)` 按内容宽（属性页里一行的值），太长
@@ -67,6 +69,7 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         menu: EditMenu::default(),
         edges: SelectionEdges::default(),
         painted: [i32::MIN; 2],
+        selectable: true,
     }
 }
 
@@ -99,6 +102,12 @@ impl TextBlock {
     /// 每行居中（[`Align::Center`]）还是靠左。靠右的段落还没人要，当靠左。
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    /// 不能选（默认能）：指针的事都交给外面那层，光标也不是 I 形。
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = selectable;
         self
     }
 
@@ -188,6 +197,11 @@ impl<S: 'static> Widget<S> for TextBlock {
         self.tone = incoming.tone;
         self.frame = incoming.frame;
         self.align = incoming.align;
+        if !incoming.selectable {
+            self.selection = None;
+            self.edges.aim(None, 0.0);
+        }
+        self.selectable = incoming.selectable;
         change
     }
 
@@ -292,6 +306,9 @@ impl<S: 'static> Widget<S> for TextBlock {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if !self.selectable {
+            return Status::Ignored;
+        }
         if self.menu.open_on(event, cx) {
             cx.request_focus();
             return Status::Handled;
@@ -389,7 +406,11 @@ impl<S: 'static> Widget<S> for TextBlock {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        PointerShape::Text
+        if self.selectable {
+            PointerShape::Text
+        } else {
+            PointerShape::Default
+        }
     }
 }
 

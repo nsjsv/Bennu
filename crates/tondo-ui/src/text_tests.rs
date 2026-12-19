@@ -718,3 +718,30 @@ fn a_middle_elided_name_keeps_its_ending_in_view() {
         }
     }
 }
+
+/// 点了要做别的事的一段字（歌词一句）：不能选，按下交给外面那层。
+#[derive(Default)]
+struct Lyric {
+    pressed: usize,
+}
+
+impl App for Lyric {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![crate::gestures(paragraph(TEXT).selectable(false))
+            .on_press(|lyric: &mut Lyric, _, _| lyric.pressed += 1)]
+        .into()
+    }
+}
+
+#[test]
+fn a_paragraph_that_cannot_be_selected_passes_a_press_to_its_parent() {
+    let mut harness = Harness::new(Lyric::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness.click(20.0, 8.0);
+    assert_eq!(harness.runtime.app().pressed, 1, "按下交给外面");
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        tondo::PointerShape::Default,
+        "光标不是 I 形"
+    );
+}

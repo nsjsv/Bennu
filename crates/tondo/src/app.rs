@@ -579,6 +579,13 @@ impl Resize {
     }
 }
 
+/// 窗口所在的那块屏幕：多少物理像素、缩放多少倍（逻辑大小是两者相除）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub pixels: (u32, u32),
+    pub scale: f64,
+}
+
 /// 父窗口。父窗口没开着、在别的显示协议上（Wayland 会话里给了 X 窗口号）时当独立窗口。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Parent {
@@ -709,6 +716,10 @@ pub trait Application {
     /// 激活的放进 platform-data 的 `activation-token`、`desktop-startup-id`），新程序的窗口凭它拿到焦点、提到
     /// 前面。要不到（合成器不支持）是 `None`，照样开。
     fn launch_token(&mut self, _id: u64, _token: Option<String>) {}
+
+    /// 窗口 `window` 在哪块屏幕上：刚放上去、挪到别的屏幕、屏幕换了分辨率或缩放时告诉一次。按屏幕定大小的
+    /// （预览按屏幕开多大、原图按屏幕解多大）用它。平台不知道时不调。
+    fn screen(&mut self, _window: WindowId, _screen: Screen) {}
 
     /// 系统设置读到了、变了（深浅、强调色、少动画、字体缩放、双击间隔）。读不到（没有设置门户）就不调，
     /// 一直是 [`SystemSettings::default`]。

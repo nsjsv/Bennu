@@ -282,6 +282,7 @@ impl Client {
             }
             for xid in &created {
                 self.map_window(*xid)?;
+                self.tell_screen(*xid);
             }
             if let Some((xid, id)) = &startup {
                 self.finish_startup(*xid, id);

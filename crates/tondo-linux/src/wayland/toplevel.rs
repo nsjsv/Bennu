@@ -10,9 +10,10 @@ use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::CreatePoolError;
 use tondo::{
-    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, Resize, Size, WindowAction,
-    WindowId, WindowState,
+    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, Resize, Screen, Size,
+    WindowAction, WindowId, WindowState,
 };
+use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
@@ -67,6 +68,9 @@ pub(crate) struct Toplevel {
     pub(crate) activated: Option<Activation>,
     /// 做过（或者开窗时就照着开）的最近一次「改成这么大」。
     resized_to: Option<Resize>,
+    /// 最近一次进到的屏幕，和告诉过应用的那块屏幕的样子。
+    pub(crate) entered: Option<WlOutput>,
+    screen_told: Option<Screen>,
     /// 设上的图标。
     pub(crate) icon_set: Option<tondo::Image>,
     /// 拿着的「别黑屏」：要在表面之前收。
@@ -122,6 +126,8 @@ impl Toplevel {
             state: None,
             activated: None,
             resized_to: initial_resize,
+            entered: None,
+            screen_told: None,
             icon_set: None,
             awake: None,
             frame_edge: None,
@@ -225,6 +231,45 @@ impl Client {
         top.resized = true;
         let (id, factor) = (top.id, top.scaling.factor());
         self.app.configure(id, content, factor);
+        // 缩放变了，屏幕按物理像素算的样子也变了。
+        self.tell_screen(index);
+    }
+
+    /// 窗口 `index` 所在的屏幕（最近一次进到的那块）变了样子的话告诉应用：物理像素按合成器的逻辑大小乘窗口
+    /// 的缩放（转了九十度的屏幕逻辑大小已经是转过的），没有逻辑大小时用当前的显示模式。合成器还没说窗口在哪块
+    /// 屏幕上、那块屏幕的信息还没到时不说。
+    pub(crate) fn tell_screen(&mut self, index: usize) {
+        let top = &self.windows[index];
+        let Some(info) = top
+            .entered
+            .as_ref()
+            .and_then(|output| self.outputs.info(output))
+        else {
+            return;
+        };
+        let factor = top.scaling.factor();
+        let scaled = |value: i32| (f64::from(value) * factor).round() as u32;
+        let pixels = match info.logical_size {
+            Some((width, height)) => Some((scaled(width), scaled(height))),
+            None => info
+                .modes
+                .iter()
+                .find(|mode| mode.current)
+                .map(|mode| (mode.dimensions.0 as u32, mode.dimensions.1 as u32)),
+        };
+        let Some(pixels) = pixels else {
+            return;
+        };
+        let screen = Screen {
+            pixels,
+            scale: factor,
+        };
+        if self.windows[index].screen_told == Some(screen) {
+            return;
+        }
+        self.windows[index].screen_told = Some(screen);
+        let id = self.windows[index].id;
+        self.app.screen(id, screen);
     }
 
     /// 窗口 `index` 要的这一次「改成这么大」（[`tondo::Window::resize`]）还没做的话做掉：悬浮的窗口大小由程序定，

@@ -239,6 +239,23 @@ impl Client {
         Ok(xid)
     }
 
+    /// 新窗口在哪块屏幕上：X 这边按整个屏幕（根窗口）算，多块显示器拼成的大屏也当一块（要分清得问 RandR，还没做）。
+    pub(crate) fn tell_screen(&mut self, xid: XWindow) {
+        let Some((index, None)) = self.locate(xid) else {
+            return;
+        };
+        let root = &self.conn.setup().roots[self.screen];
+        let screen = tondo::Screen {
+            pixels: (
+                u32::from(root.width_in_pixels),
+                u32::from(root.height_in_pixels),
+            ),
+            scale: self.scale,
+        };
+        let id = self.windows[index].id;
+        self.app.screen(id, screen);
+    }
+
     pub(crate) fn map_window(&self, xid: XWindow) -> Result<(), ReplyOrIdError> {
         self.conn.map_window(xid)?;
         Ok(())

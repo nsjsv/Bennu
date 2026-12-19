@@ -175,7 +175,7 @@ pub(crate) struct Client {
     tray: Option<TrayService>,
     registry: RegistryState,
     pub(crate) seats: SeatState,
-    outputs: OutputState,
+    pub(crate) outputs: OutputState,
     pub(crate) shm: Shm,
     pub(crate) compositor: CompositorState,
     pub(crate) xdg_shell: XdgShell,
@@ -456,13 +456,18 @@ impl CompositorHandler for Client {
         }
     }
 
+    /// 窗口进到一块屏幕上（跨两块时算最后进的那块）。
     fn surface_enter(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlSurface,
-        _: &WlOutput,
+        surface: &WlSurface,
+        output: &WlOutput,
     ) {
+        if let Some((index, None)) = self.locate(surface) {
+            self.windows[index].entered = Some(output.clone());
+            self.tell_screen(index);
+        }
     }
 
     fn surface_leave(
@@ -514,7 +519,14 @@ impl OutputHandler for Client {
 
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
 
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
+    /// 屏幕换了分辨率、缩放：在这块屏幕上的窗口告诉应用。
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
+        for index in 0..self.windows.len() {
+            if self.windows[index].entered.as_ref() == Some(&output) {
+                self.tell_screen(index);
+            }
+        }
+    }
 
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
 }

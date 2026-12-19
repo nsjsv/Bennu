@@ -450,6 +450,11 @@ impl<A: App> Application for Runtime<A> {
         }
     }
 
+    fn screen(&mut self, window: WindowId, screen: tondo::Screen) {
+        self.common.app.screen(window, screen);
+        self.common.view_stale = true;
+    }
+
     fn configure(&mut self, window: WindowId, size: Size, scale: f64) {
         let (common, pane) = self.enter(window);
         let changed = (size, scale as f32) != (pane.size, pane.scale);

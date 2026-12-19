@@ -9,6 +9,7 @@ use file_core::FileKind;
 use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, PointerButton, Size, WindowRequests,
 };
+use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
 
 use super::{docked_preview, PreviewHost};
@@ -17,7 +18,7 @@ use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
-use crate::preview_message::PreviewMessage;
+use crate::preview_message::{ImageStep, PreviewMessage};
 
 struct Host {
     engine: PreviewEngine,
@@ -258,5 +259,33 @@ fn an_image_reports_its_room_and_zooms_on_the_wheel() {
             PreviewLoadSurface::RightDockedPanel,
             PreviewImageViewportMessage::Zoomed(iced::mouse::ScrollDelta::Lines { y, .. }, at),
         )] if y == 1.0 && at == iced::Point::new(100.0, 200.0)
+    ));
+}
+
+#[test]
+fn after_a_click_plus_zooms_in_and_the_arrows_step_through_images() {
+    let mut panel = Panel::with_picture(red_raster(400, 100, false), Some(red()));
+    panel.click((160.0, 200.0));
+    let clicked = panel.runtime.app().sent.len();
+    for (key, text) in [(Key::Other, Some("+")), (Key::Right, None)] {
+        panel.runtime.input(
+            MAIN_WINDOW,
+            InputEvent::Key(KeyInput {
+                key,
+                text: text.map(str::to_owned),
+                modifiers: Default::default(),
+            }),
+            &mut WindowRequests::default(),
+        );
+    }
+    assert!(matches!(
+        panel.runtime.app().sent[clicked..],
+        [
+            PreviewMessage::PreviewImageViewport(
+                PreviewLoadSurface::RightDockedPanel,
+                PreviewImageViewportMessage::ZoomedIn,
+            ),
+            PreviewMessage::ImageStepRequested(ImageStep::Next),
+        ]
     ));
 }

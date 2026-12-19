@@ -13,9 +13,10 @@ use bennu_theme::icons::IconSymbol;
 use file_core::FileKind;
 use iced::mouse::ScrollDelta;
 use iced::widget::image::Handle as ImageHandle;
+use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{
     button, column, container, delayed, fill, gestures, icon, paragraph, progress_ring, space,
-    text, zoom_image, Align, Element, TextSize, Tone, Wheel,
+    text, zoom_image, Align, Element, KeyAction, TextSize, Tone, Wheel,
 };
 
 use crate::audio_track_text::fact_line;
@@ -24,9 +25,10 @@ use crate::entry_icons::{path_entry_icon, EntryIcon};
 use crate::formatting::format_file_size;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
-use crate::preview_message::PreviewMessage;
+use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
+use crate::zoom_tiles::ZoomDetail;
 
 /// 预览嵌在哪个应用里：它的状态从这里读，用户的动作从这里交回。
 pub trait PreviewHost: Sized + 'static {
@@ -158,7 +160,25 @@ fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Eleme
         }
     };
     let (width, height) = content.dimensions();
-    let media = zoom_image(picture, width as f32, height as f32)
+    let mut media = zoom_image(picture, width as f32, height as f32);
+    // 放大后盖在上面的细节（超大图读进来的块、SVG 看得见那块的渲染）：只有拿着会话的那个面有。
+    let detail = host
+        .preview_engine()
+        .image_view(PreviewLoadSurface::RightDockedPanel)
+        .zoom_detail;
+    let pieces = match (detail, content) {
+        (ZoomDetail::Tiles(tiles), _) => tiles.pieces(),
+        (ZoomDetail::Svg(detail), ImagePreviewContent::OriginalSvg { info, .. }) => {
+            vec![(detail.handle(), detail.area((info.width, info.height)))]
+        }
+        _ => Vec::new(),
+    };
+    for (handle, area) in pieces {
+        if let Some(piece) = host.picture(handle) {
+            media = media.piece(piece, area);
+        }
+    }
+    let media = media
         .zoom(viewport.scale, viewport.offset.x, viewport.offset.y)
         .instant(viewport.panning)
         .pixels_beyond(original)
@@ -197,7 +217,33 @@ fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Eleme
         .on_size(|host: &mut H, width, height| {
             host.preview_panel_sized(PreviewSize { width, height })
         })
+        .on_key(|input| {
+            let message = image_key(input)?;
+            Some(Box::new(move |host: &mut H| host.dispatch_preview(message)) as KeyAction<H>)
+        })
         .into()
+}
+
+/// 点过图片以后按的键：+/-/0/1 缩放、整张、1:1，←/→ 上一张、下一张；带 Ctrl、Alt、Super 的不管。和 iced 版的
+/// `docked_image_keys` 一样，侧边没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
+fn image_key(input: &KeyInput) -> Option<PreviewMessage> {
+    let modifiers = input.modifiers;
+    if modifiers.ctrl || modifiers.alt || modifiers.logo {
+        return None;
+    }
+    let viewport = match (input.key, input.text.as_deref()) {
+        (Key::Left, _) => return Some(PreviewMessage::ImageStepRequested(ImageStep::Previous)),
+        (Key::Right, _) => return Some(PreviewMessage::ImageStepRequested(ImageStep::Next)),
+        (_, Some("+" | "=")) => PreviewImageViewportMessage::ZoomedIn,
+        (_, Some("-")) => PreviewImageViewportMessage::ZoomedOut,
+        (_, Some("0")) => PreviewImageViewportMessage::FitRequested,
+        (_, Some("1")) => PreviewImageViewportMessage::ActualSizeRequested,
+        _ => return None,
+    };
+    Some(PreviewMessage::PreviewImageViewport(
+        PreviewLoadSurface::RightDockedPanel,
+        viewport,
+    ))
 }
 
 /// 在等、说不准多久：转圈加一行灰字。

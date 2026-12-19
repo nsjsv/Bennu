@@ -1,6 +1,6 @@
 //! 预览里的图（原图、垫着的上一张、SVG 的整张渲染）画进 Tondo：状态机给的是 iced 的图片（解码进程交回的像素），
-//! 第一次要画时在后台换成 Tondo 的（预乘、换字节顺序），换好交回界面线程。只留最近要画的几张：预览一次只看一张，
-//! 加上换图时垫着的上一张；原图按屏幕大小解，一张就是几十 MB，不能像缩略图那样攒着。
+//! 第一次要画时在后台换成 Tondo 的（预乘、换字节顺序），换好交回界面线程。只留最近要画的那些：预览一次只看一张，
+//! 加上换图时垫着的上一张、放大后读进来的块；原图按屏幕大小解，一张就是几十 MB，不能像缩略图那样攒着。
 //!
 //! 预览的模型里存 iced 的图是过渡：iced 删掉时模型直接存 Tondo 的图，这一层跟着删。
 
@@ -10,12 +10,24 @@ use iced::advanced::image::{Handle, Id};
 
 use super::MainShell;
 
-/// 最多留几张：正在看的、垫着的上一张、各自的占位小图。
+/// 至少留几张：正在看的、垫着的上一张、各自的占位小图。
 const KEPT: usize = 4;
+/// 超过这几张以后，一共留多少字节：放大后看得见的块（2000×1200 的窗口 1:1 约 54 块 × 256 KB）都留得下。
+const KEPT_BYTES: usize = 192 << 20;
 
 enum Picture {
-    Converting,
+    /// 在换，换好多少字节。
+    Converting(usize),
     Ready(tondo::Image),
+}
+
+impl Picture {
+    fn bytes(&self) -> usize {
+        match self {
+            Picture::Converting(bytes) => *bytes,
+            Picture::Ready(image) => image.premultiplied_pixels().len(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -44,15 +56,16 @@ impl MainShell {
             let entry = pictures.remove(at);
             let image = match &entry.1 {
                 Picture::Ready(image) => Some(image.clone()),
-                Picture::Converting => None,
+                Picture::Converting(_) => None,
             };
             pictures.push(entry);
             return image;
         }
-        if pictures.len() >= KEPT {
-            pictures.remove(0);
+        pictures.push((*id, Picture::Converting(pixels.len())));
+        let mut kept: usize = pictures.iter().map(|(_, picture)| picture.bytes()).sum();
+        while pictures.len() > KEPT && kept > KEPT_BYTES {
+            kept -= pictures.remove(0).1.bytes();
         }
-        pictures.push((*id, Picture::Converting));
         let (id, width, height, pixels) = (*id, *width, *height, pixels.clone());
         let handle = self.handle.clone().expect("画界面时框架已经开始跑了");
         self.executor.spawn_blocking(move || {

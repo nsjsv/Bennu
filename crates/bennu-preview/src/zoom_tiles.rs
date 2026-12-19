@@ -123,6 +123,45 @@ impl ZoomTiles {
     }
 }
 
+impl ZoomTiles {
+    /// 读进来的块，按行、列排好，各占整张图的哪一部分（左、上、右、下，0 到 1）：Tondo 的面板把它们盖在放大的
+    /// 图上。
+    pub(crate) fn pieces(&self) -> Vec<(&image::Handle, [f32; 4])> {
+        let mut keys: Vec<&TileKey> = self.loaded.keys().collect();
+        keys.sort_by_key(|key| (key.level, key.row, key.column));
+        keys.into_iter()
+            .map(|key| {
+                let (width, height) = self.levels.dimensions[key.level];
+                let part = |pixel: u32, total: u32| pixel.min(total) as f32 / total.max(1) as f32;
+                let area = [
+                    part(key.column * TILE_SIZE, width),
+                    part(key.row * TILE_SIZE, height),
+                    part((key.column + 1) * TILE_SIZE, width),
+                    part((key.row + 1) * TILE_SIZE, height),
+                ];
+                (&self.loaded[key], area)
+            })
+            .collect()
+    }
+}
+
+impl SvgDetail {
+    /// 渲染的这块占整张 SVG（`svg_size` 是它自己的宽高）的哪一部分（左、上、右、下，0 到 1）。
+    pub(crate) fn area(&self, (width, height): (f32, f32)) -> [f32; 4] {
+        let region = self.region;
+        [
+            region.x / width,
+            region.y / height,
+            (region.x + region.width) / width,
+            (region.y + region.height) / height,
+        ]
+    }
+
+    pub(crate) fn handle(&self) -> &image::Handle {
+        &self.handle
+    }
+}
+
 /// 两级（原尺寸、每边一半）转正后的大小。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TileLevels {

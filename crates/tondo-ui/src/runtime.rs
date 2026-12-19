@@ -627,6 +627,10 @@ mod overlay_tests;
 mod media_tests;
 
 #[cfg(test)]
+#[path = "video_tests.rs"]
+mod video_tests;
+
+#[cfg(test)]
 #[path = "text_tests.rs"]
 mod text_tests;
 

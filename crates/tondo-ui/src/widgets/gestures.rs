@@ -267,11 +267,12 @@ impl<S: 'static> Widget<S> for Gestures<S> {
         self.on_key.is_some()
     }
 
+    /// 能拖的才是手形；只接点按、滚轮、按键的（视频画面、整块媒体）是普通箭头。
     fn pointer_shape(&self) -> PointerShape {
-        if self.pressed {
-            PointerShape::Grabbing
-        } else {
-            PointerShape::Grab
+        match (self.on_drag.is_some(), self.pressed) {
+            (false, _) => PointerShape::Default,
+            (true, true) => PointerShape::Grabbing,
+            (true, false) => PointerShape::Grab,
         }
     }
 }

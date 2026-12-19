@@ -67,3 +67,34 @@ fn gestures_come_in_local_logical_pixels() {
         ]
     );
 }
+
+/// 只接点按的一块和能拖的一块并排。
+struct Shapes;
+
+impl App for Shapes {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        crate::row![
+            gestures(space(40.0, 40.0)).on_press(|_: &mut Shapes, _, _| {}),
+            gestures(space(40.0, 40.0)).on_drag(|_: &mut Shapes, _, _| {}),
+        ]
+        .into()
+    }
+}
+
+#[test]
+fn only_a_draggable_area_shows_the_grab_hand() {
+    use tondo::{Application, PointerShape};
+    let mut harness = Harness::new(Shapes, 100, 50);
+    harness.settle();
+    harness.send(InputEvent::PointerMoved { x: 20.0, y: 20.0 });
+    assert_eq!(
+        harness.runtime.pointer_shape(crate::MAIN_WINDOW),
+        PointerShape::Default,
+        "只能点的是箭头"
+    );
+    harness.send(InputEvent::PointerMoved { x: 60.0, y: 20.0 });
+    assert_eq!(
+        harness.runtime.pointer_shape(crate::MAIN_WINDOW),
+        PointerShape::Grab
+    );
+}

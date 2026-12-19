@@ -78,6 +78,7 @@ mod widgets {
     pub mod tooltip;
     mod type_ahead;
     pub mod unfold;
+    pub mod video;
     pub mod window;
     pub mod zoom_image;
 }
@@ -135,7 +136,7 @@ pub use widgets::option_card::{option_card, OptionCard};
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 
-pub use tondo::{Image, Svg};
+pub use tondo::{Image, Svg, VideoFrame};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
 pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
@@ -162,6 +163,7 @@ pub use widgets::text_input::{password_input, text_area, text_input, TextInput};
 pub use widgets::toast::{toast, Toast};
 pub use widgets::tooltip::{tooltip, Tooltip};
 pub use widgets::unfold::{unfold, Unfold};
+pub use widgets::video::{video, Video};
 pub use widgets::window::{drag_window, window_button, DragWindow, WindowButton};
 pub use widgets::zoom_image::{zoom_image, ZoomImage};
 

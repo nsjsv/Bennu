@@ -61,7 +61,9 @@ use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{Message, SearchWorkspaceSessionId};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::{ClipboardTarget, TextField, TextFocus, TextSelection, UiRequest};
+use crate::ui_request::{
+    ClipboardTarget, TextField, TextFocus, TextSelection, UiRequest, WindowRequest,
+};
 use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
@@ -273,6 +275,21 @@ impl MainShell {
                         scale_factor: screen.scale as f32,
                     }));
                 }
+            }
+            // 开设置这些边上的窗口前量屏幕（照屏幕大小定窗口多大）：平台还没说过时答量不到，照默认大小开。
+            UiRequest::Window {
+                request: WindowRequest::ReadMonitorSize(reply),
+                ..
+            } => {
+                let size = self.screen.map(|screen| {
+                    let scale = screen.scale as f32;
+                    (
+                        screen.pixels.0 as f32 / scale,
+                        screen.pixels.1 as f32 / scale,
+                    )
+                });
+                // 等的那件活已经被丢掉时没人收。
+                let _ = reply.send(size);
             }
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)

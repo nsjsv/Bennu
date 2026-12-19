@@ -59,7 +59,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{slow_ui_trace, FileBrowser};
 use crate::command_line::ApplicationLaunchRequest;
-use crate::model::{Message, SearchWorkspaceSessionId};
+use crate::model::{BrowserViewMode, Message, ScrollbarRegion, SearchWorkspaceSessionId};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
 use crate::ui_request::{
@@ -480,6 +480,26 @@ impl App for MainShell {
             || self.browser.super_box.is_some();
         self.dispatch(pressed);
         key.key != tondo::Key::Tab || takes_tab
+    }
+
+    /// 主窗口里按着 Ctrl 转滚轮、没有控件用掉（预览里的文档自己放大缩小）：活动窗格现在这种视图换一档疏密，和
+    /// Ctrl+= / Ctrl+- 是同一组档位。iced 版只在文件区上才换；这里不知道指针在哪一块，侧栏上转也换。
+    fn ctrl_wheel(&mut self, window: WindowId, _at: (f64, f64), steps: f64) -> bool {
+        if window != MAIN_WINDOW {
+            return false;
+        }
+        let pane = self.browser.active_pane_id();
+        let region = match self.browser.tab().view_mode() {
+            BrowserViewMode::List => ScrollbarRegion::PaneList(pane),
+            BrowserViewMode::Icons => ScrollbarRegion::PaneIcons(pane),
+            BrowserViewMode::Columns => ScrollbarRegion::ColumnBrowser(pane),
+        };
+        let delta = iced::mouse::ScrollDelta::Lines {
+            x: 0.0,
+            y: steps as f32,
+        };
+        self.dispatch(Message::ViewDensityWheel(region, delta));
+        true
     }
 
     /// 状态机按按着的修饰键办：拖放时按着 Ctrl 复制、Alt 建链接，菜单里按着 Alt、Shift 多几项。

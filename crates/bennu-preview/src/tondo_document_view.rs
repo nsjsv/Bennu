@@ -24,6 +24,7 @@ use crate::document_preview::{
     DocumentPageTurn, DocumentPageView, DocumentPreviewMessage, DocumentTextLayer,
     DocumentTextMessage, DocumentZoom, PageMarkKind, PageRect, PagedDocumentPreview,
 };
+use crate::engine::PreviewLoadSurface;
 use crate::preview::{PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::text_document::SearchDirection;
@@ -39,15 +40,18 @@ const MULTI_CLICK_DISTANCE: f64 = 6.0;
 const SAME_OFFSET: f32 = 0.5;
 
 /// 停靠栏、预览窗口里的分页文档：占满给的地方。文档在宿主的预览状态里。
-pub(crate) fn document_view<H: PreviewHost>() -> DocumentView<H> {
+pub(crate) fn document_view<H: PreviewHost>(surface: PreviewLoadSurface) -> DocumentView<H> {
     DocumentView {
         state: State::default(),
+        surface,
         host: PhantomData,
     }
 }
 
 pub(crate) struct DocumentView<H> {
     state: State,
+    /// 在停靠栏还是预览窗口里：排出来多大按它交给宿主。
+    surface: PreviewLoadSurface,
     host: PhantomData<fn(&H)>,
 }
 
@@ -318,11 +322,12 @@ impl<H: PreviewHost> DocumentView<H> {
             return;
         }
         let outgoing = std::mem::take(&mut self.state.outbox);
+        let surface = self.surface;
         cx.update(move |host| {
             for item in outgoing {
                 match item {
                     Outgoing::Message(message) => host.dispatch_preview(*message),
-                    Outgoing::Sized(size) => host.preview_panel_sized(size),
+                    Outgoing::Sized(size) => host.preview_panel_sized(surface, size),
                 }
             }
         });
@@ -331,7 +336,8 @@ impl<H: PreviewHost> DocumentView<H> {
 
 impl<H: PreviewHost> Widget<H> for DocumentView<H> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<H>>) -> Change {
-        let _: DocumentView<H> = newer(newer_widget);
+        let incoming: DocumentView<H> = newer(newer_widget);
+        self.surface = incoming.surface;
         // 文档在应用里：每次重新描述都可能来了页图、换了标记、跳了，排一次版对一对。
         Change::LAYOUT | Change::PAINT
     }

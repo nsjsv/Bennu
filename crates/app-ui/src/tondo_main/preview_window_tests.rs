@@ -1,0 +1,131 @@
+//! 预览窗口照状态机报给 Tondo：开着才报、多大、全屏；要改大小时换一次「改成这么大」；窗口那边的事换成状态机的消息。
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use bennu_preview::engine::video_fullscreen::VideoFullscreen;
+use bennu_preview::preview::{PreviewSize, PreviewWindowProfile};
+use tondo::Parent;
+use tondo_ui::WindowState;
+
+use super::{window, PreviewWindowShell, PREVIEW_WINDOW};
+use crate::app::FileBrowser;
+use crate::tondo_main::{preview_pictures, thumbnails, MainShell, Pictures};
+
+fn shell() -> MainShell {
+    let (browser, _) = FileBrowser::new(crate::config::default_user_config());
+    MainShell {
+        browser,
+        executor: tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("测试里建得了运行时"),
+        handle: None,
+        boot: None,
+        listening: HashMap::new(),
+        pictures: Pictures::default(),
+        window_state: WindowState::default(),
+        search_focused: false,
+        rename_focus: None,
+        filter_panel: None,
+        thumbnails: RefCell::<thumbnails::Thumbnails>::default(),
+        preview_pictures: preview_pictures::PreviewPictures::default(),
+        preview_window: PreviewWindowShell::default(),
+        last_error: RefCell::default(),
+        clipboard_writes: Vec::new(),
+        clipboard_read: None,
+        paste_reply: None,
+    }
+}
+
+/// 状态机说预览窗口开着，内容区 600×400。
+fn opened(shell: &mut MainShell) -> iced::window::Id {
+    let id = iced::window::Id::unique();
+    let engine = &mut shell.browser.preview_engine;
+    engine.preview_window = Some(id);
+    engine.preview_window_profile = PreviewWindowProfile::Regular;
+    engine.preview_size = PreviewSize {
+        width: 600.0,
+        height: 400.0,
+    };
+    id
+}
+
+#[test]
+fn the_preview_window_is_reported_while_open_with_its_header_under_the_main_window() {
+    let mut shell = shell();
+    assert!(window(&shell).is_none(), "没开就不报");
+    opened(&mut shell);
+    let reported = window(&shell).expect("开着");
+    assert_eq!(reported.id, PREVIEW_WINDOW);
+    assert_eq!(reported.size, (600, 448), "内容区加上顶栏");
+    assert_eq!(reported.min_size, (420, 308));
+    assert_eq!(reported.parent, Some(Parent::Window(tondo_ui::MAIN_WINDOW)));
+    assert!(!reported.fullscreen);
+    shell.browser.preview_engine.video_fullscreen = Some(VideoFullscreen::PreviewWindow);
+    assert!(window(&shell).expect("开着").fullscreen, "视频全屏");
+}
+
+#[test]
+fn each_new_size_the_engine_asks_for_is_one_resize() {
+    let mut shell = shell();
+    opened(&mut shell);
+    let wanted = PreviewSize {
+        width: 800.0,
+        height: 450.0,
+    };
+    shell.browser.preview_engine.pending_preview_resize = Some(wanted);
+    shell.preview_window.follow(&shell.browser.preview_engine);
+    let first = window(&shell).expect("开着").resize.expect("要改大小");
+    assert_eq!(first.size(), (800, 498));
+    shell.preview_window.follow(&shell.browser.preview_engine);
+    assert_eq!(
+        window(&shell).expect("开着").resize,
+        Some(first.clone()),
+        "还是同一次"
+    );
+    // 窗口改好了（状态机不再等），之后又要同样大：是新的一次。
+    shell.browser.preview_engine.pending_preview_resize = None;
+    shell.preview_window.follow(&shell.browser.preview_engine);
+    shell.browser.preview_engine.pending_preview_resize = Some(wanted);
+    shell.preview_window.follow(&shell.browser.preview_engine);
+    let again = window(&shell).expect("开着").resize.expect("要改大小");
+    assert_eq!(again.size(), first.size());
+    assert_ne!(again, first);
+}
+
+#[test]
+fn the_window_size_becomes_the_content_size_and_losing_focus_closes_an_unpinned_window() {
+    let mut shell = shell();
+    opened(&mut shell);
+    shell.browser.preview_engine.pending_preview_resize = Some(PreviewSize {
+        width: 800.0,
+        height: 450.0,
+    });
+    // 窗口管理器给了别的大小：照它，不再等。
+    shell.preview_window_resized((700, 548));
+    let engine = &shell.browser.preview_engine;
+    assert_eq!(engine.pending_preview_resize, None);
+    assert_eq!(
+        engine.preview_size,
+        PreviewSize {
+            width: 700.0,
+            height: 500.0,
+        }
+    );
+
+    // 刚开、窗口管理器没给焦点：不算失焦。
+    let inactive = WindowState {
+        active: false,
+        ..WindowState::default()
+    };
+    shell.preview_window_state(inactive);
+    assert!(shell.browser.preview_engine.preview_window.is_some());
+    shell.preview_window_state(WindowState::default());
+    assert!(shell.browser.preview_engine.preview_window.is_some());
+    shell.preview_window_state(inactive);
+    assert!(
+        shell.browser.preview_engine.preview_window.is_none(),
+        "没固定，失焦就关"
+    );
+    assert!(window(&shell).is_none());
+}

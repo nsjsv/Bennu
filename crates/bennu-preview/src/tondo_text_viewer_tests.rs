@@ -52,7 +52,7 @@ impl PreviewHost for Host {
         None
     }
 
-    fn preview_panel_sized(&mut self, _size: PreviewSize) {}
+    fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, _size: PreviewSize) {}
 
     fn text_view(&self) -> TextViewSettings {
         TextViewSettings::default()

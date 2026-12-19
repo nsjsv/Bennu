@@ -226,7 +226,15 @@ pub(super) fn window_controls(
     shell: &MainShell,
     side: WindowControlSide,
 ) -> Vec<Element<MainShell>> {
-    let state = shell.window_state;
+    window_controls_for(shell, side, shell.window_state)
+}
+
+/// 某个窗口的窗口按钮：照这个窗口最新的状态（主窗口、预览窗口各有一份）。
+pub(super) fn window_controls_for(
+    shell: &MainShell,
+    side: WindowControlSide,
+    state: tondo_ui::WindowState,
+) -> Vec<Element<MainShell>> {
     shell
         .browser
         .user_config()

@@ -19,6 +19,7 @@ mod network;
 mod new_folders;
 mod pictures;
 mod preview_pictures;
+mod preview_window;
 mod search_bar;
 mod search_rows;
 mod secrets;
@@ -88,6 +89,7 @@ pub(crate) fn run(
         filter_panel: None,
         thumbnails: RefCell::default(),
         preview_pictures: preview_pictures::PreviewPictures::default(),
+        preview_window: preview_window::PreviewWindowShell::default(),
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
         clipboard_read: None,
@@ -118,6 +120,8 @@ pub(crate) struct MainShell {
     thumbnails: RefCell<thumbnails::Thumbnails>,
     /// 预览里正在看的图换成的 Tondo 的图。
     preview_pictures: preview_pictures::PreviewPictures,
+    /// 空格开的预览窗口：要它改成多大、窗口管理器给的状态。
+    preview_window: preview_window::PreviewWindowShell,
     /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
     last_error: RefCell<String>,
     /// 状态机要放进剪贴板的，框架下次来取。
@@ -133,6 +137,7 @@ impl MainShell {
     /// 控件、后台交回来的消息都从这里进状态机。
     pub(crate) fn dispatch(&mut self, message: Message) {
         let task = slow_ui_trace::update(&mut self.browser, message);
+        self.preview_window.follow(&self.browser.preview_engine);
         self.spawn(task);
         self.listen();
     }
@@ -281,10 +286,20 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
         self.browser.is_dark()
     }
 
-    fn preview_panel_sized(&mut self, size: bennu_preview::preview::PreviewSize) {
-        self.dispatch(crate::model::Message::RightDock(
-            crate::app::right_dock::RightDockMessage::PreviewMeasured(size),
-        ));
+    /// 停靠栏那一格量出来的交给停靠栏；预览窗口的内容多大按窗口大小算（[`App::resized`]），不用这里的。
+    fn preview_panel_sized(
+        &mut self,
+        surface: bennu_preview::engine::PreviewLoadSurface,
+        size: bennu_preview::preview::PreviewSize,
+    ) {
+        match surface {
+            bennu_preview::engine::PreviewLoadSurface::RightDockedPanel => {
+                self.dispatch(crate::model::Message::RightDock(
+                    crate::app::right_dock::RightDockMessage::PreviewMeasured(size),
+                ))
+            }
+            bennu_preview::engine::PreviewLoadSurface::StandaloneWindow => {}
+        }
     }
 }
 
@@ -293,7 +308,9 @@ impl App for MainShell {
     /// 又有人要窗口（再次启动）状态机回到开着，窗口重新出来。
     fn windows(&self) -> Vec<Window> {
         match self.browser.main_window_open() {
-            true => vec![Window::new(MAIN_WINDOW, "Bennu")],
+            true => std::iter::once(Window::new(MAIN_WINDOW, "Bennu"))
+                .chain(preview_window::window(self))
+                .collect(),
             false => Vec::new(),
         }
     }
@@ -302,8 +319,11 @@ impl App for MainShell {
         self.browser.working_in_background()
     }
 
-    fn view(&self, _window: WindowId) -> Element<Self> {
-        slow_ui_trace::view(|| view::main_window(self))
+    fn view(&self, window: WindowId) -> Element<Self> {
+        match window {
+            preview_window::PREVIEW_WINDOW => preview_window::view(self),
+            _ => slow_ui_trace::view(|| view::main_window(self)),
+        }
     }
 
     fn theme(&self) -> Theme {
@@ -339,17 +359,35 @@ impl App for MainShell {
     }
 
     /// 状态机按窗口多大排分栏宽、侧栏最宽多少、一屏多少行。
-    fn resized(&mut self, _window: WindowId, (width, height): (u32, u32)) {
+    fn resized(&mut self, window: WindowId, (width, height): (u32, u32)) {
+        if window == preview_window::PREVIEW_WINDOW {
+            return self.preview_window_resized((width, height));
+        }
         let size = iced::Size::new(width as f32, height as f32);
         self.dispatch(Message::MainWindowLaidOut(size));
     }
 
-    fn window_state(&mut self, _window: WindowId, state: WindowState) {
+    /// 窗口有了、没了焦点告诉状态机：它按「现在用着哪个窗口」分键（空格、Esc 在预览窗口里是关它）。
+    fn window_state(&mut self, window: WindowId, state: WindowState) {
+        if window == preview_window::PREVIEW_WINDOW {
+            return self.preview_window_state(state);
+        }
+        let was_active = self.window_state.active;
         self.window_state = state;
+        let main_window = self.browser.main_window_id();
+        match (was_active, state.active) {
+            (false, true) => self.dispatch(Message::WindowFocused(main_window)),
+            (true, false) => self.dispatch(Message::WindowUnfocused(main_window)),
+            _ => {}
+        }
     }
 
     /// 关窗口就是退出：窗口已经关了，状态机照「主窗口没了」收尾，收完 [`App::windows`] 不再报它。
-    fn close(&mut self, _window: WindowId) -> bool {
+    fn close(&mut self, window: WindowId) -> bool {
+        if window == preview_window::PREVIEW_WINDOW {
+            self.preview_window_closed();
+            return true;
+        }
         let main_window = self.browser.main_window_id();
         self.dispatch(Message::ApplicationWindowClosed(main_window));
         true

@@ -98,7 +98,7 @@ impl PreviewHost for Host {
         Some(tondo_ui::Image::from_rgba(1, 1, RED.to_vec()).expect("一个像素四个字节"))
     }
 
-    fn preview_panel_sized(&mut self, size: PreviewSize) {
+    fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, size: PreviewSize) {
         self.sized = Some(size);
     }
 
@@ -109,7 +109,7 @@ impl PreviewHost for Host {
 
 impl App for Host {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        document_view().into()
+        document_view(PreviewLoadSurface::RightDockedPanel).into()
     }
 }
 

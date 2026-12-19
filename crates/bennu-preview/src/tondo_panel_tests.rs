@@ -61,7 +61,7 @@ impl PreviewHost for Host {
         self.picture.clone()
     }
 
-    fn preview_panel_sized(&mut self, size: PreviewSize) {
+    fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, size: PreviewSize) {
         self.sized = Some(size);
     }
 

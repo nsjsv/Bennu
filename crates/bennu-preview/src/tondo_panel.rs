@@ -58,8 +58,8 @@ pub trait PreviewHost: Sized + 'static {
     /// 预览里的一张图（解码进程交回的像素、缩略图缓存里的文件）换成 Tondo 的。还没换好时没有，换好了
     /// 宿主重画。
     fn picture(&self, handle: &ImageHandle) -> Option<tondo_ui::Image>;
-    /// 预览这一格排出来多大（逻辑像素）：缩放、拖动按它算整张放进来多大、能拖多远。
-    fn preview_panel_sized(&mut self, size: PreviewSize);
+    /// 停靠栏那一格、预览窗口的内容排出来多大（逻辑像素）：缩放、拖动按它算整张放进来多大、能拖多远。
+    fn preview_panel_sized(&mut self, surface: PreviewLoadSurface, size: PreviewSize);
     /// 文本的字号、换行（主程序的设置）。
     fn text_view(&self) -> TextViewSettings;
     /// 界面是不是深色的：字体样张有深浅两张，挑和底色配的那张。
@@ -92,6 +92,15 @@ fn shown_path(engine: &PreviewEngine) -> std::path::PathBuf {
 
 /// 停靠栏里的预览。
 pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
+    preview_content(host, PreviewLoadSurface::RightDockedPanel)
+}
+
+/// 预览窗口顶栏下面那块：和停靠栏同一套画法，图片的缩放、拖动按窗口那一份算。
+pub fn window_preview<H: PreviewHost>(host: &H) -> Element<H> {
+    preview_content(host, PreviewLoadSurface::StandaloneWindow)
+}
+
+fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Element<H> {
     let engine = host.preview_engine();
     let Some(preview) = engine.preview.as_ref() else {
         return space(fill(), fill()).into();
@@ -99,11 +108,8 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
     // 每换一个文件、每换一种画法是一份新的内容：按这两样认，换了就重新淡入。
     let (key, body): (_, Element<H>) = match preview {
         // 连着看图时上一张垫着，新图到了才换（不闪「加载中」）。
-        PreviewState::Loading(_) => match engine
-            .image_view(PreviewLoadSurface::RightDockedPanel)
-            .loading_backdrop
-        {
-            Some(backdrop) => (IMAGE_KEY, image_media(host, backdrop)),
+        PreviewState::Loading(_) => match engine.image_view(surface).loading_backdrop {
+            Some(backdrop) => (IMAGE_KEY, image_media(host, surface, backdrop)),
             None => {
                 return delayed(
                     centered(waiting(tr!("Loading preview..."))),
@@ -117,7 +123,7 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
             centered(waiting(tr!("Loading preview..."))),
         ),
         PreviewState::Ready(PreviewContent::Image(content)) => {
-            (IMAGE_KEY, image_media(host, content))
+            (IMAGE_KEY, image_media(host, surface, content))
         }
         PreviewState::Ready(content @ PreviewContent::Text { path, .. }) => {
             (("text", path.clone()), text_body(host, path, content))
@@ -134,7 +140,7 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         ),
         PreviewState::Ready(PreviewContent::PagedDocument(document)) => (
             ("document", shown_path(engine)),
-            paged_document(host, document),
+            paged_document(host, surface, document),
         ),
         PreviewState::Ready(PreviewContent::Audio {
             path,
@@ -207,11 +213,12 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
 /// 一张图：整张放进面板正中（小图也放大，和 iced 版一样），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
 /// 垫棋盘格。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张
 /// 半透明叠在一起边缘会变深。
-fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Element<H> {
-    let viewport = host
-        .preview_engine()
-        .image_viewports
-        .of(PreviewLoadSurface::RightDockedPanel);
+fn image_media<H: PreviewHost>(
+    host: &H,
+    surface: PreviewLoadSurface,
+    content: &ImagePreviewContent,
+) -> Element<H> {
+    let viewport = host.preview_engine().image_viewports.of(surface);
     let (picture, checkered, original) = match content {
         ImagePreviewContent::Thumbnail { handle, .. } => (host.picture(handle), false, None),
         ImagePreviewContent::OriginalRaster {
@@ -233,10 +240,7 @@ fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Eleme
     let (width, height) = content.dimensions();
     let mut media = zoom_image(picture, width as f32, height as f32);
     // 放大后盖在上面的细节（超大图读进来的块、SVG 看得见那块的渲染）：只有拿着会话的那个面有。
-    let detail = host
-        .preview_engine()
-        .image_view(PreviewLoadSurface::RightDockedPanel)
-        .zoom_detail;
+    let detail = host.preview_engine().image_view(surface).zoom_detail;
     let pieces = match (detail, content) {
         (ZoomDetail::Tiles(tiles), _) => tiles.pieces(),
         (ZoomDetail::Svg(detail), ImagePreviewContent::OriginalSvg { info, .. }) => {
@@ -254,12 +258,9 @@ fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Eleme
         .instant(viewport.panning)
         .pixels_beyond(original)
         .checkered(checkered);
-    let send = |message: PreviewImageViewportMessage| {
+    let send = move |message: PreviewImageViewportMessage| {
         move |host: &mut H| {
-            host.dispatch_preview(PreviewMessage::PreviewImageViewport(
-                PreviewLoadSurface::RightDockedPanel,
-                message,
-            ))
+            host.dispatch_preview(PreviewMessage::PreviewImageViewport(surface, message))
         }
     };
     let at = |x: f32, y: f32| iced::Point::new(x, y);
@@ -285,11 +286,11 @@ fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Eleme
             };
             send(PreviewImageViewportMessage::Zoomed(delta, at(x, y)))(host)
         })
-        .on_size(|host: &mut H, width, height| {
-            host.preview_panel_sized(PreviewSize { width, height })
+        .on_size(move |host: &mut H, width, height| {
+            host.preview_panel_sized(surface, PreviewSize { width, height })
         })
-        .on_key(|input| {
-            let message = image_key(input)?;
+        .on_key(move |input| {
+            let message = image_key(surface, input)?;
             Some(Box::new(move |host: &mut H| host.dispatch_preview(message)) as KeyAction<H>)
         })
         .into()
@@ -297,7 +298,7 @@ fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Eleme
 
 /// 点过图片以后按的键：+/-/0/1 缩放、整张、1:1，←/→ 上一张、下一张；带 Ctrl、Alt、Super 的不管。和 iced 版的
 /// `docked_image_keys` 一样，侧边没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
-fn image_key(input: &KeyInput) -> Option<PreviewMessage> {
+fn image_key(surface: PreviewLoadSurface, input: &KeyInput) -> Option<PreviewMessage> {
     let modifiers = input.modifiers;
     if modifiers.ctrl || modifiers.alt || modifiers.logo {
         return None;
@@ -311,10 +312,7 @@ fn image_key(input: &KeyInput) -> Option<PreviewMessage> {
         (_, Some("1")) => PreviewImageViewportMessage::ActualSizeRequested,
         _ => return None,
     };
-    Some(PreviewMessage::PreviewImageViewport(
-        PreviewLoadSurface::RightDockedPanel,
-        viewport,
-    ))
+    Some(PreviewMessage::PreviewImageViewport(surface, viewport))
 }
 
 /// 文本：原文用 Tondo 的查看器；Markdown 渲染、CSV 表格还没搬，先画图标和名字。文档还没开好时说一声。
@@ -413,9 +411,13 @@ fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
 }
 
 /// 分页文档：搜索开着时搜索条在上面，下面是能滚的页。停靠栏里和 iced 版一样没有缩放、页码浮条（键盘照旧）。
-fn paged_document<H: PreviewHost>(host: &H, document: &PagedDocumentPreview) -> Element<H> {
+fn paged_document<H: PreviewHost>(
+    host: &H,
+    surface: PreviewLoadSurface,
+    document: &PagedDocumentPreview,
+) -> Element<H> {
     let mut parts: Vec<Element<H>> = document_find_bar(host, document).into_iter().collect();
-    parts.push(document_view().into());
+    parts.push(document_view(surface).into());
     column(parts).into()
 }
 

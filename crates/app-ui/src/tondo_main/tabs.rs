@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use tondo_ui::{
-    container, drop_area, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip, Align,
-    Corner, Edges, Element, Tone,
+    container, drop_area, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip,
+    Align, Corner, Edges, Element, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -124,7 +124,11 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
 
 /// 按住 Ctrl+Shift 时一个标签接自己的按下：标签条不拿它排顺序。按下、拖着报窗口里的指针，状态机按位置认要分到哪一边、
 /// 画那一半的落点；松手分屏（没落在窗格区就不分）。按着时松开了 Ctrl+Shift 也接着拖完。
-fn split_drag(tab: Element<MainShell>, pane_id: BrowserPaneId, tab_id: usize) -> Element<MainShell> {
+fn split_drag(
+    tab: Element<MainShell>,
+    pane_id: BrowserPaneId,
+    tab_id: usize,
+) -> Element<MainShell> {
     gestures(tab)
         .in_window()
         .on_press(move |shell: &mut MainShell, x, y| {

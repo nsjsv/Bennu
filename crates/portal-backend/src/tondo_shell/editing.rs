@@ -3,11 +3,12 @@
 
 use bennu_localization::tr;
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::search_marks::{led, marked, snippet_spans};
 use file_core::DirectoryEntry;
 use iced::window;
 use tondo_ui::{
-    button, column, icon_button, menu_item, popover, row, separator, text, text_input, tooltip,
-    Align, Element, MenuItem, Tone,
+    button, column, icon_button, menu_item, popover, rich_text, row, separator, text, text_input,
+    tooltip, Align, Element, MenuItem, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -56,9 +57,7 @@ pub(super) fn entry_name(
         .rename_draft()
         .filter(|draft| draft.path == entry.path())
     else {
-        return text(entry.name().to_string_lossy().into_owned())
-            .tone(tone)
-            .into();
+        return name_lines(session, entry, tone);
     };
     let request_path = session.request_path().to_owned();
     let focus = shell.field_focus(&request_path, PortalField::Rename, &draft.name);
@@ -84,6 +83,24 @@ pub(super) fn entry_name(
         Some(problem) => tooltip(input, problem.clone()).into(),
         None => input.into(),
     }
+}
+
+/// 不在改名时的名字：放不下时中间省略（扩展名留着，和 iced 版一样）；是搜索结果时搜到的字加粗，搜到正文的下面多一行
+/// 灰的摘要（`bennu_tondo::search_marks`，主窗口同一套）。
+fn name_lines(session: &PickerSession, entry: &DirectoryEntry, tone: Tone) -> Element<PortalShell> {
+    let label = entry.name().to_string_lossy().into_owned();
+    let Some(found) = session.search_match(entry.path()) else {
+        return text(label).tone(tone).elide_middle().into();
+    };
+    let title = rich_text(marked(&label, &found.name_highlights)).tone(tone);
+    let Some(snippet) = &found.snippet else {
+        return title.into();
+    };
+    let (shown, highlights) = led(snippet, &found.snippet_highlights);
+    let snippet = rich_text(snippet_spans(&shown, &highlights, Tone::Muted))
+        .size(TextSize::Caption)
+        .tone(Tone::Muted);
+    column![title, snippet].gap(2.0).into()
 }
 
 /// 新建文件夹按钮，起名框从它下面弹出：名字框（回车建）和「创建」，名字用不了时下面一行写原因；点框外收起。

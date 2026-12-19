@@ -3,6 +3,7 @@
 
 pub mod pictures;
 pub mod preview_pictures;
+pub mod search_marks;
 pub mod theme;
 pub mod thumbnails;
 

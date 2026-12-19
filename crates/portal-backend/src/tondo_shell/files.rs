@@ -23,6 +23,8 @@ use crate::picker_session::{
 };
 
 const ROW_HEIGHT: f32 = 34.0;
+/// 搜到正文的搜索结果一行多高：名字一行、摘要一行（和主窗口一样）。
+const TWO_LINE_HEIGHT: f32 = 52.0;
 /// 读得这么久还没读完才说在读（和预览的「加载中」一样）。
 const WAITING_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 const ROW_ICON: f32 = 20.0;
@@ -152,9 +154,13 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
             }
         })
         .collect();
+    let row_height = match session.shows_search_snippets() {
+        true => TWO_LINE_HEIGHT,
+        false => ROW_HEIGHT,
+    };
     let list = details(
         session.rows().len(),
-        ROW_HEIGHT,
+        row_height,
         shown_columns,
         move |shell: &PortalShell, index, column| {
             let Some(session) = session_of(shell, portal) else {

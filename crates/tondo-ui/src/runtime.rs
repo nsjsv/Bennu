@@ -646,6 +646,10 @@ mod text_motion_tests;
 mod reveal_tests;
 
 #[cfg(test)]
+#[path = "delayed_tests.rs"]
+mod delayed_tests;
+
+#[cfg(test)]
 #[path = "split_button_tests.rs"]
 mod split_button_tests;
 

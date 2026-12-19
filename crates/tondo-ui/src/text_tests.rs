@@ -616,3 +616,44 @@ fn a_paragraph_selection_spreads_from_the_press_and_its_ends_slide() {
     );
     harness.settle();
 }
+
+/// 居中的一段：每行在段落的宽度里居中，折行以后的短行也居中；还能照常拖着选。
+struct Centered;
+
+impl App for Centered {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![paragraph("Hi\nA much longer second line").align(crate::Align::Center)]
+            .padding(12)
+            .into()
+    }
+}
+
+/// 第 `row` 行像素里和底色不一样的最左、最右一列。
+fn ink_columns(harness: &Harness<Centered>, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
+    let background = harness.pixel(1, 1);
+    let mut ink = None::<(i32, i32)>;
+    for y in rows {
+        for x in 0..WIDTH as i32 {
+            if harness.pixel(x, y) != background {
+                ink = Some(ink.map_or((x, x), |(left, right)| (left.min(x), right.max(x))));
+            }
+        }
+    }
+    ink
+}
+
+#[test]
+fn a_centered_paragraph_centers_each_line_in_its_width() {
+    let mut harness = Harness::new(Centered, WIDTH, HEIGHT);
+    harness.settle();
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
+    let line = block.height / 2;
+    let middle = block.x + block.width / 2;
+    let (left, right) = ink_columns(&harness, block.y..block.y + line).expect("第一行有字");
+    assert!(
+        ((left + right) / 2 - middle).abs() <= 2,
+        "短的一行在中间：{left}..{right}，中线 {middle}"
+    );
+    let (left, right) = ink_columns(&harness, block.y + line..block.bottom()).expect("第二行有字");
+    assert!(((left + right) / 2 - middle).abs() <= 2, "长的一行也在中间");
+}

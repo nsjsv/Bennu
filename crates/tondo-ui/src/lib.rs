@@ -23,6 +23,7 @@ mod widgets {
     pub(crate) mod caret_breath;
     pub mod choice;
     pub mod context_menu;
+    pub mod delayed;
     pub mod dialog;
     pub mod dock;
     pub mod drop_area;
@@ -97,6 +98,7 @@ pub use widget::{
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
+pub use widgets::delayed::{delayed, Delayed};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::dock::{dock, Dock, DockDrop};
 pub use widgets::drop_area::{drop_area, DropArea};

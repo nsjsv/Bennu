@@ -53,6 +53,20 @@ pub struct Caret {
     pub height: f32,
 }
 
+impl Paragraph {
+    /// 每行在 `width` 宽里居中（空着的提示、出错的说明照苹果的做法居中）。不重新折行：`width` 不能比排的时候窄。
+    pub fn center_lines(&mut self, system: &mut TextSystem, width: f32) {
+        let fonts = system.fonts();
+        for line in &mut self.buffer.lines {
+            line.set_align(Some(cosmic_text::Align::Center));
+        }
+        // 比最宽那行多一点点：浮点误差不让最宽那行折下来。
+        self.buffer
+            .set_size(fonts, Some(width.max(self.width) + 0.01), None);
+        self.buffer.shape_until_scroll(fonts, false);
+    }
+}
+
 impl TextSystem {
     /// 排好一段字（`size` 是物理像素下的字号）。给了 `width` 就按它折行，不给就只在换行符处
     /// 换行（单行输入框）。

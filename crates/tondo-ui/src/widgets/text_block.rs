@@ -12,7 +12,7 @@ use super::press::{Clicks, Stretch};
 use super::selection_edges::SelectionEdges;
 use super::text::{join_spans, paint_backgrounds, paint_strikes, span_ranges, Span, SpanStyle};
 use crate::theme::{TextSize, Tone};
-use crate::units::{fill, Constraints, Extent, Frame, Length};
+use crate::units::{fill, Align, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
@@ -24,6 +24,8 @@ pub struct TextBlock {
     size: TextSize,
     tone: Tone,
     frame: Frame,
+    /// 每行怎么摆：靠左，或者在自己的宽度里居中。
+    align: Align,
     /// 排好的字，和排它时的物理字号、折行宽度。
     shaped: Option<(f32, f32, Paragraph)>,
     /// 选中那一段的两头：拖的起点和现在的位置。
@@ -54,6 +56,7 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
             width: fill(),
             height: Length::Hug,
         },
+        align: Align::Start,
         shaped: None,
         selection: None,
         clicks: Clicks::default(),
@@ -90,6 +93,12 @@ impl TextBlock {
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
+        self
+    }
+
+    /// 每行居中（[`Align::Center`]）还是靠左。靠右的段落还没人要，当靠左。
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
         self
     }
 
@@ -167,6 +176,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         }
         if self.content != incoming.content
             || self.size != incoming.size
+            || self.align != incoming.align
             || cuts(&self.spans) != cuts(&incoming.spans)
         {
             self.shaped = None;
@@ -177,6 +187,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         self.size = incoming.size;
         self.tone = incoming.tone;
         self.frame = incoming.frame;
+        self.align = incoming.align;
         change
     }
 
@@ -215,6 +226,14 @@ impl<S: 'static> Widget<S> for TextBlock {
                     cx.text().rich_paragraph(&parts, size, Some(width))
                 }
             };
+            let mut paragraph = paragraph;
+            if self.align == Align::Center {
+                let within = match self.frame.width {
+                    Length::Hug | Length::Shrink => paragraph.width().ceil(),
+                    _ => width,
+                };
+                paragraph.center_lines(cx.text(), within);
+            }
             self.shaped = Some((size, width, paragraph));
             // 换了排法：选中的两头直接到新地方，不从旧排法里飞过来。
             self.aim_edges(0);

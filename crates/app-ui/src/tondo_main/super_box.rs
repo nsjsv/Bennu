@@ -2,8 +2,8 @@
 //! 命令模式再往下是输出。行、选中、建议都由状态机算好，这里只画；字和按了发的消息和 iced 版一样。
 //!
 //! 键：上下键、回车、Tab、Ctrl+F、Ctrl+S、Ctrl+回车输入框不用，往上交给状态机（[`MainShell::shortcut`]，Tab 在
-//! 框开着时也交）；Esc 输入框自己接，收起框。和 iced 版不一样的：建议不是淡淡地接在打的字后面，是框右边一截灰字；
-//! → 和 End 输入框自己用掉了（挪光标），收下建议按 Ctrl+F。
+//! 框开着时也交）；Esc 输入框自己接，收起框；光标已经在最后时按 → 或 End 收下建议，和 iced 版一样（输入框报上来，
+//! 见 `on_past_end`），Ctrl+F 也行。和 iced 版不一样的：建议不是淡淡地接在打的字后面，是框右边一截灰字。
 
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
@@ -122,6 +122,16 @@ fn field(super_box: &SuperBox) -> Element<MainShell> {
             shell.dispatch(send(SuperBoxMessage::InputChanged(text)));
         })
         .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating))
+        // 光标在最后按 → 或 End：和 iced 版一样收下接在后面的建议。状态机认的是这个键，照它按下时那样交过去。
+        .on_past_end(|shell: &mut MainShell| {
+            let right = iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowRight);
+            shell.dispatch(Message::KeyboardKeyPressed {
+                key: right.clone(),
+                modified_key: right,
+                modifiers: iced::keyboard::Modifiers::empty(),
+                status: iced::event::Status::Ignored,
+            });
+        })
         .width(fill());
     let mut parts = Vec::new();
     if super_box.shows_tag(mode) {

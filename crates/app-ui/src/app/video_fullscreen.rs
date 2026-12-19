@@ -33,6 +33,11 @@ impl FileBrowser {
         crate::task::Task::iced(window::set_mode(self.main_window, mode))
     }
 
+    /// 主窗口这会儿只铺着停靠栏的视频（Tondo 外壳按它切全屏、换视图）。
+    pub(crate) fn main_window_shows_video_fullscreen(&self) -> bool {
+        self.main_window_video_fullscreen
+    }
+
     /// 视频全屏时的按键：Esc 退出全屏（不关窗口）；视频铺满主窗口时其余键只归视频的按键壳，
     /// 不进文件管理器快捷键（看不见文件列表，Space、方向键不该去动它）。
     pub(super) fn video_fullscreen_key(

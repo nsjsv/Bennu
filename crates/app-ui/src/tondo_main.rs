@@ -331,7 +331,8 @@ impl App for MainShell {
     fn windows(&self) -> Vec<Window> {
         match self.browser.main_window_open() {
             true => {
-                let mut main = Window::new(MAIN_WINDOW, "Bennu");
+                let mut main = Window::new(MAIN_WINDOW, "Bennu")
+                    .fullscreen(self.browser.main_window_shows_video_fullscreen());
                 // 预览窗口开着时视频在那边放，由它拿着。
                 if self.browser.preview_engine.preview_window.is_none()
                     && preview_window::video_playing(self)

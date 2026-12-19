@@ -23,6 +23,10 @@ const CONTENT_INSET: f32 = 8.0;
 const ERROR_MAX_CHARS: usize = 96;
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
+    // 停靠栏的视频铺满主窗口：只有视频，按预览窗口那套画（浮动条、四周黑、停住藏光标）。
+    if shell.browser.main_window_shows_video_fullscreen() {
+        return bennu_preview::tondo_panel::window_preview(shell);
+    }
     // 对话框、出错的提示不占地方，盖在上面。
     column![dialogs::dialogs(shell), error_notice(shell), body(shell)].into()
 }

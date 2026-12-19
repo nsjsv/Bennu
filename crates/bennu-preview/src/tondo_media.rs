@@ -20,7 +20,7 @@ use crate::audio_preview_panel::{
     audio_end_action_label, audio_is_starting_or_playing, file_summary, status_line,
 };
 use crate::audio_track_text::{fact_line, track_subtitle, track_title};
-use crate::engine::video_fullscreen::{VideoFullscreen, FULLSCREEN_IDLE};
+use crate::engine::video_fullscreen::FULLSCREEN_IDLE;
 use crate::media_controls::end_action_icon;
 use crate::preview::{
     AudioPreviewDetails, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus,
@@ -279,8 +279,9 @@ pub(crate) fn video_window<H: PreviewHost>(
     .padding(BAR_MARGIN)
     .align_x(Align::Center)
     .width(fill());
-    // 全屏时停 2 秒就连光标一起藏（和 iced 版一样），窗口里照平常停一会儿收条。
-    let fullscreen = engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow);
+    // 全屏时（预览窗口全屏，或停靠栏的视频铺满主窗口）停 2 秒就连光标一起藏（和 iced 版一样），窗口里照平常
+    // 停一会儿收条。
+    let fullscreen = engine.video_fullscreen.is_some();
     let overlay = hover_overlay(layers(stack).width(fill()).height(fill()), bar)
         .keep(keep)
         .hide_pointer(fullscreen);

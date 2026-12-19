@@ -595,20 +595,27 @@ fn with_kinds(kinds: &[ListColumnKind], widths: &[f32]) -> Vec<(ListColumnKind, 
     kinds.iter().copied().zip(widths.iter().copied()).collect()
 }
 
-/// 图标网格一格一个条目（不分组、不展开），下标是窗格条目里的。
+/// 图标网格一格一个根层条目（不展开）；分组时格子按组排，和条目的顺序不一样，格子、条目的下标按
+/// [`GridItems`](crate::app::grid_items::GridItems) 换。
 fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let icon_edge = browser.user_config().icons_icon_edge();
     let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
     let edge = icon_edge as f32;
     let icon_side = (edge * 0.6).round();
     let entries = browser.pane_tab(pane).entries.clone();
-    let (keys, positions, opened) = (entries.clone(), entries.clone(), entries.clone());
-    let folders = entries.clone();
+    let items = browser.grid_items(pane);
+    let (built, keys, positions) = (Rc::clone(&items), Rc::clone(&items), Rc::clone(&items));
+    let (opened, pressed, pointed) = (Rc::clone(&items), Rc::clone(&items), Rc::clone(&items));
+    let (dragged_items, folders) = (Rc::clone(&items), Rc::clone(&items));
+    let (key_entries, position_entries) = (entries.clone(), entries.clone());
+    let (opened_entries, pointed_entries, folder_entries) =
+        (entries.clone(), entries.clone(), entries.clone());
     let grid = grid(
         entries.len(),
         (edge + 28.0, icon_side + 64.0),
-        move |shell: &MainShell, index| {
+        move |shell: &MainShell, item| {
             let browser = &shell.browser;
+            let index = built.entry(item);
             let entry = &browser.pane_tab(pane).entries[index];
             let tone = match browser
                 .pane_tab(pane)
@@ -630,27 +637,42 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         },
     )
     .order(
-        move |index| keys[index].path().to_path_buf(),
-        move |path: &PathBuf| positions.position(path),
+        move |item| key_entries[keys.entry(item)].path().to_path_buf(),
+        move |path: &PathBuf| {
+            position_entries
+                .position(path)
+                .map(|entry| positions.item(entry))
+        },
     )
-    .selection(selection_shown(browser.grid_selection(pane)))
+    .selection(selection_shown(browser.grid_selection_in(pane, &items)))
     .on_select(move |shell: &mut MainShell, selection: Selection| {
         shell.dispatch(Message::GridSelectionChosen(pane, chosen(&selection)));
     })
-    .on_activate(move |shell: &mut MainShell, index| {
-        shell.dispatch(opening(&opened[index]));
+    .on_activate(move |shell: &mut MainShell, item| {
+        shell.dispatch(opening(&opened_entries[opened.entry(item)]));
     })
-    .drag(dragged(entries.clone()));
-    let location = &browser.pane_tab(pane).location;
-    let grid = opens_on_middle_press(grid, location, pane, move |shell: &MainShell, index| {
-        &shell.browser.pane_tab(pane).entries[index]
+    .drag(move |_: &MainShell, selection: &Selection| {
+        carried(
+            selection
+                .iter()
+                .map(|item| entries[dragged_items.entry(item)].path()),
+        )
     });
-    let grid = follows_hover(grid, browser, pane, move |_: &MainShell, index| {
-        Some(entries[index].path().to_path_buf())
+    let groups = items.groups(&tr!("Folders"));
+    let grid = match groups.is_empty() {
+        true => grid,
+        false => grid.groups(groups).group_rail(items.rail().to_vec()),
+    };
+    let location = &browser.pane_tab(pane).location;
+    let grid = opens_on_middle_press(grid, location, pane, move |shell: &MainShell, item| {
+        &shell.browser.pane_tab(pane).entries[pressed.entry(item)]
+    });
+    let grid = follows_hover(grid, browser, pane, move |_: &MainShell, item| {
+        Some(pointed_entries[pointed.entry(item)].path().to_path_buf())
     });
     match rows_take_files(location) {
-        true => drops_into_folders(grid, pane, move |_: &MainShell, index| {
-            folder(&folders[index])
+        true => drops_into_folders(grid, pane, move |_: &MainShell, item| {
+            folder(&folder_entries[folders.entry(item)])
         }),
         false => grid,
     }

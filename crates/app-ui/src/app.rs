@@ -44,6 +44,7 @@ pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
 pub(crate) mod git_status;
 mod global_error;
+mod grid_items;
 mod iced_requests;
 mod icon_grid_expansion;
 #[cfg(test)]

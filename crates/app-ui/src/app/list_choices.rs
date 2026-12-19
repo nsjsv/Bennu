@@ -37,17 +37,6 @@ impl FileBrowser {
         }
     }
 
-    /// 图标网格选中了它条目里的哪些（网格不分组、不展开，一格一个条目）。
-    pub(crate) fn grid_selection(&self, pane_id: BrowserPaneId) -> ListSelection {
-        let tab = self.pane_tab(pane_id);
-        let position = |path: Option<&PathBuf>| path.and_then(|path| tab.entries.position(path));
-        ListSelection {
-            ranges: tab.selected_paths.ranges_in(&tab.entries),
-            anchor: position(tab.selection_anchor.as_ref()),
-            cursor: position(tab.selected.as_ref()),
-        }
-    }
-
     /// 在列表上按右键时的菜单。列表已经先把点到的选上了（点在空白处是清空），选中的就是菜单对着的。
     pub(crate) fn list_menu_rows(&self) -> Vec<MenuRow> {
         let tab = self.tab();
@@ -92,7 +81,7 @@ impl FileBrowser {
         rename
     }
 
-    /// 图标网格认完的选中：下标是这个窗格现在的条目里的。
+    /// 图标网格认完的选中：下标是这个窗格现在的格子里的（分组时和条目的顺序不一样）。
     pub(super) fn choose_grid_selection(
         &mut self,
         pane_id: BrowserPaneId,
@@ -100,6 +89,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.activate_pane(pane_id);
         let rename = self.commit_rename_if_active();
+        let chosen = self.grid_choice_in_entries(pane_id, chosen);
         let entries = self.tab().entries.clone();
         self.replace_selection_in(&entries, chosen);
         rename

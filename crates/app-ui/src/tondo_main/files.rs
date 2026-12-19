@@ -657,12 +657,13 @@ pub(super) fn pane_focused(pane: BrowserPaneId) -> impl Fn(&mut MainShell, bool)
     }
 }
 
-/// 文字框（搜索、改名、编辑地址）开着时键盘归它，不然归文件列表。
+/// 文字框（搜索、改名、编辑地址、超级输入框）开着时键盘归它，不然归文件列表。
 pub(super) fn files_take_keys(shell: &MainShell) -> bool {
     let browser = &shell.browser;
     !shell.search_focused
         && browser.renaming.is_none()
         && browser.address_editing.is_none()
+        && browser.super_box.is_none()
         // 终端拿着键盘，或者开着它的回看搜索（键在搜索框里）：都不是文件区的。
         && !browser.terminal_panel.is_focused()
 }

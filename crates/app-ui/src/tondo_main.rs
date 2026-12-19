@@ -30,6 +30,7 @@ mod search_rows;
 mod secrets;
 mod shortcut_help;
 mod sidebar;
+mod super_box;
 mod tabs;
 mod tag_editor;
 mod task_indicator;
@@ -473,8 +474,10 @@ impl App for MainShell {
         let Some(pressed) = keys::key_pressed(key) else {
             return false;
         };
+        // 超级输入框开着时 Tab 是补全、换模式，不是挪焦点。
         let takes_tab = self.browser.address_suggestion_keyboard_is_active()
-            || self.browser.terminal_has_keyboard();
+            || self.browser.terminal_has_keyboard()
+            || self.browser.super_box.is_some();
         self.dispatch(pressed);
         key.key != tondo::Key::Tab || takes_tab
     }

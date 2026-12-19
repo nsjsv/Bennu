@@ -10,7 +10,7 @@ use tondo_ui::{
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
 use super::trash_notice::trash_notice;
-use super::{bottom_bar, dialogs, dock, files, sidebar, tabs, terminal, MainShell};
+use super::{bottom_bar, dialogs, dock, files, sidebar, super_box, tabs, terminal, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{BrowserLocation, BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
@@ -173,8 +173,10 @@ fn sheet(
         true => panes(shell),
         false => with_task_indicator(shell, panes(shell), Align::Start),
     };
+    // 超级输入框从工具栏下面弹出来，那一条不占高。
     let mut parts = vec![
         toolbar::toolbar(shell, start, end),
+        super_box::super_box(shell),
         dock::with_dock(shell, files),
     ];
     parts.extend(bottom_bar::bottom_bar(shell));

@@ -18,6 +18,8 @@ struct Prefs {
     work: bool,
     view: usize,
     size: f64,
+    /// 松开滑块几次了。
+    released: usize,
     copied: f64,
 }
 
@@ -43,7 +45,9 @@ impl App for Prefs {
                 .on_toggle(|app: &mut Prefs, on| app.work = on),
             segmented(["列表", "图标", "分栏"], self.view)
                 .on_select(|app: &mut Prefs, index| app.view = index),
-            slider(32.0..=256.0, self.size).on_change(|app: &mut Prefs, value| app.size = value),
+            slider(32.0..=256.0, self.size)
+                .on_change(|app: &mut Prefs, value| app.size = value)
+                .on_release(|app: &mut Prefs| app.released += 1),
             progress(self.copied),
         ]
         .gap(8.0)
@@ -312,9 +316,11 @@ fn dragging_the_slider_reports_values_along_the_way() {
     press_drag_release(&mut harness, (40.0, y), (f64::from(WIDTH), y));
     harness.settle();
     assert_eq!(harness.runtime.app().size, 256.0);
+    assert_eq!(harness.runtime.app().released, 1, "松手报一次");
     press_drag_release(&mut harness, (f64::from(WIDTH) - 30.0, y), (0.0, y));
     harness.settle();
     assert_eq!(harness.runtime.app().size, 32.0);
+    assert_eq!(harness.runtime.app().released, 2);
 }
 
 #[test]

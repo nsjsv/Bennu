@@ -28,11 +28,14 @@ const KEY_STEP: f64 = 1.0 / 20.0;
 const PAGE_STEP: f64 = 1.0 / 5.0;
 
 type ChangeAction<S> = Rc<dyn Fn(&mut S, f64)>;
+type ReleaseAction<S> = Rc<dyn Fn(&mut S)>;
 
 pub struct Slider<S: 'static> {
     range: RangeInclusive<f64>,
     value: f64,
     action: Option<ChangeAction<S>>,
+    /// 松手（拖完、点完）时做什么：拖动时一路预览，松手才定下来（视频跳到那里）。
+    release: Option<ReleaseAction<S>>,
     frame: Frame,
     pressable: Pressable,
     /// 圆钮左右两头在轨道上的位置，0..=1：滑过去、拖着走时拉长，停下晃一下。
@@ -48,6 +51,7 @@ pub fn slider<S: 'static>(range: RangeInclusive<f64>, value: f64) -> Slider<S> {
         range,
         value,
         action: None,
+        release: None,
         frame: Frame {
             width: fill(),
             height: Length::Hug,
@@ -73,6 +77,12 @@ impl<S: 'static> Slider<S> {
     /// 值变了做什么（拖动时一路调）。
     pub fn on_change(mut self, action: impl Fn(&mut S, f64) + 'static) -> Self {
         self.action = Some(Rc::new(action));
+        self
+    }
+
+    /// 松手时做什么（拖完、点完；键盘一下就是一次）。和 [`Self::on_change`] 一起用：拖着时一路报值，松手时定下。
+    pub fn on_release(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.release = Some(Rc::new(action));
         self
     }
 
@@ -128,6 +138,7 @@ impl<S: 'static> Widget<S> for Slider<S> {
         self.range = incoming.range;
         self.value = incoming.value;
         self.action = incoming.action;
+        self.release = incoming.release;
         self.frame = incoming.frame;
         change
     }
@@ -239,6 +250,9 @@ impl<S: 'static> Widget<S> for Slider<S> {
             } if self.dragging => {
                 self.dragging = false;
                 self.pressable.release();
+                if let Some(release) = self.release.clone() {
+                    cx.update(move |app| release(app));
+                }
                 Status::Handled
             }
             Event::Hovered(inside) => {
@@ -265,6 +279,9 @@ impl<S: 'static> Widget<S> for Slider<S> {
                     .clamp(0.0, 1.0);
                     self.position.move_to(position, position);
                     report(self, cx, position);
+                    if let Some(release) = self.release.clone() {
+                        cx.update(move |app| release(app));
+                    }
                     Status::Handled
                 }
                 _ => Status::Ignored,

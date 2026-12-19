@@ -88,11 +88,11 @@ mod tests {
     fn preview_scroll_ids_are_namespaced_away_from_picker_ids() {
         // portal spec 红线：iced operate 遍历所有窗口的控件树，预览
         // id 不得与选择窗（请求路径命名空间）或文本查看器固定 id 相撞。
-        let picker_list = crate::picker_session::scrollbar::scroll_id(
+        let picker_list = crate::iced_scroll::scroll_id(
             "/req/a",
             crate::picker_session::SessionScrollRegion::List,
         );
-        let picker_breadcrumb = crate::picker_session::scrollbar::scroll_id(
+        let picker_breadcrumb = crate::iced_scroll::scroll_id(
             "/req/a",
             crate::picker_session::SessionScrollRegion::Breadcrumb,
         );

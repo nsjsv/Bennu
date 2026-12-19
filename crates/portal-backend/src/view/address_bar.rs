@@ -26,7 +26,7 @@ use iced::widget::{
 };
 use iced::{alignment, mouse, Alignment, Element, Length};
 
-use crate::picker_session::scrollbar::scroll_id;
+use crate::iced_scroll::scroll_id;
 use crate::picker_session::{
     PickerLocation, PickerSession, PickerViewMode, SearchSpec, SessionMessage, SessionScrollRegion,
 };

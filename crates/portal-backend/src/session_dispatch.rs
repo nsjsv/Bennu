@@ -6,13 +6,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::paste::{existing_items, ClipboardOffer};
 use crate::picker_session::phone_receive::{PhoneReceiveMessage, PhoneReceiveUpdate};
+use crate::picker_session::scrollbar::ScrollRequest;
 
 use crate::picker_session::{
     self, PickerLocation, SelectionGesture, SessionEffect, SessionMessage, SessionScrollRegion,
 };
 use crate::tasks::{
     breadcrumb_scroll_to_end_task, columns_rail_scroll_to_end_task, load_path_suggestions_task,
-    root_listing_task, route_session_tasks, scan_location_task, scrollbar_layout_probe_task,
+    root_listing_task, scan_location_task, scrollbar_layout_probe_task,
     stabilize_address_input_task,
 };
 use crate::thumbnail_dispatch::spawn_thumbnail_tasks;
@@ -66,11 +67,13 @@ pub(crate) fn apply_session_message(
     // 滚动/滚动条消息由会话滚动子模块处理并批量产出 Task（视口回传
     // 内嵌的会话事件也在子模块内递归路由），不经会话效果路径。
     if session_message.is_scroll_message() {
-        let tasks = session.handle_scroll_message(session_message);
+        let requests = session.handle_scroll_message(session_message);
+        let tasks =
+            crate::iced_scroll::scroll_request_tasks(window_id, session.request_path(), requests);
         // 滚动路径不经 SessionEffect：缩略图请求同样在这里 drain 发起
         //（滚动正是视口更新 → 新行进入可见区间的触发源）。
         let thumbnail_tasks = spawn_thumbnail_tasks(window_id, session);
-        return Task::batch(route_session_tasks(window_id, tasks).chain(thumbnail_tasks));
+        return Task::batch(tasks.into_iter().chain(thumbnail_tasks));
     }
     // 手势由这里按修饰键合成：视图只报裸点击。
     let gesture = if daemon.keyboard_modifiers.shift() {
@@ -213,22 +216,21 @@ pub(crate) fn apply_session_message(
             scrollbar_layout_probe_task(window_id, session),
         ]),
         // 多栏键盘揭示：该栏 scroll_to + 布局探针（同步视口缓存）。
-        SessionEffect::ScrollColumnLaneTo { lane, offset_y } => Task::batch([
-            iced::widget::operation::scroll_to(
-                picker_session::scrollbar::scroll_id(
-                    session.request_path(),
-                    SessionScrollRegion::ColumnsLane(lane),
-                ),
-                iced::widget::scrollable::AbsoluteOffset {
-                    x: 0.0,
-                    y: offset_y,
-                },
-            ),
-            Task::batch(route_session_tasks(
+        SessionEffect::ScrollColumnLaneTo { lane, offset_y } => {
+            let region = SessionScrollRegion::ColumnsLane(lane);
+            Task::batch(crate::iced_scroll::scroll_request_tasks(
                 window_id,
-                [session.scrollbar_layout_probe_task(SessionScrollRegion::ColumnsLane(lane))],
-            )),
-        ]),
+                session.request_path(),
+                [
+                    ScrollRequest::ScrollTo {
+                        region,
+                        x: 0.0,
+                        y: offset_y,
+                    },
+                    ScrollRequest::MeasureLayout(region),
+                ],
+            ))
+        }
         SessionEffect::StabilizeAddressInput { request } => {
             stabilize_address_input_task(window_id, request)
         }
@@ -254,22 +256,21 @@ pub(crate) fn apply_session_message(
         // 键盘导航滚动跟随：scroll_to 可穿透惯性滚动的包装直达内层
         // scrollable（Id 按请求路径命名空间不会串窗）；只对 List 发布局
         // 探针，回信纠偏视口缓存。
-        SessionEffect::ScrollListTo { offset_y } => Task::batch([
-            iced::widget::operation::scroll_to(
-                picker_session::scrollbar::scroll_id(
-                    session.request_path(),
-                    SessionScrollRegion::List,
-                ),
-                iced::widget::scrollable::AbsoluteOffset {
-                    x: 0.0,
-                    y: offset_y,
-                },
-            ),
-            Task::batch(route_session_tasks(
+        SessionEffect::ScrollListTo { offset_y } => {
+            let region = SessionScrollRegion::List;
+            Task::batch(crate::iced_scroll::scroll_request_tasks(
                 window_id,
-                [session.scrollbar_layout_probe_task(SessionScrollRegion::List)],
-            )),
-        ]),
+                session.request_path(),
+                [
+                    ScrollRequest::ScrollTo {
+                        region,
+                        x: 0.0,
+                        y: offset_y,
+                    },
+                    ScrollRequest::MeasureLayout(region),
+                ],
+            ))
+        }
         SessionEffect::Confirmed(paths) => {
             tracing::info!("选择完成：{} 个条目", paths.len());
             native_window::close_window(daemon, window_id)

@@ -33,7 +33,7 @@ use iced::{Element, Length, Padding, Radians, Rotation, Theme};
 use std::path::Path;
 
 use crate::picker_session::phone_receive::PhoneReceiveMessage;
-use crate::picker_session::scrollbar::scroll_id;
+use crate::iced_scroll::scroll_id;
 use crate::picker_session::sidebar_searches::tag_row_filter;
 use crate::picker_session::{
     PickerSession, SearchSpec, SessionMessage, SessionScrollRegion, SidebarEntryId,

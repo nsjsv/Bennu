@@ -11,24 +11,15 @@ use bennu_theme::address_bar::{
 use super::Message;
 use crate::picker_session::{PickerSession, SessionMessage, SessionScrollRegion};
 
-/// 会话产出的 Task 按所属窗口路由成全局消息。
-pub(crate) fn route_session_tasks(
-    window_id: window::Id,
-    tasks: impl IntoIterator<Item = Task<SessionMessage>>,
-) -> impl Iterator<Item = Task<Message>> {
-    tasks
-        .into_iter()
-        .map(move |task| task.map(move |message| Message::Session(window_id, message)))
-}
-
 /// 布局探针 Task：核实各滚动区域的溢出并按窗口路由回信。
 pub(crate) fn scrollbar_layout_probe_task(
     window_id: window::Id,
     session: &PickerSession,
 ) -> Task<Message> {
-    Task::batch(route_session_tasks(
+    Task::batch(crate::iced_scroll::scroll_request_tasks(
         window_id,
-        session.scrollbar_layout_probe_tasks(),
+        session.request_path(),
+        session.scrollbar_layout_requests(),
     ))
 }
 
@@ -124,7 +115,7 @@ pub(crate) fn columns_rail_scroll_to_end_task(session: &PickerSession) -> Task<M
 
 fn scroll_region_to_end(session: &PickerSession, region: SessionScrollRegion) -> Task<Message> {
     iced::widget::operation::scroll_to(
-        crate::picker_session::scrollbar::scroll_id(session.request_path(), region),
+        crate::iced_scroll::scroll_id(session.request_path(), region),
         iced::widget::scrollable::AbsoluteOffset {
             x: f32::MAX,
             y: 0.0,

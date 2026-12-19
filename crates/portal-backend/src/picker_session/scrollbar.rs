@@ -2,16 +2,11 @@
 //! 滚动控件里自己推进（`bennu_theme::smooth_scroll`），不经过会话。滚动条本身由
 //! `bennu_theme::scrollbar` 按当帧布局常驻绘制，会话不再持有任何显隐状态。
 //!
-//! 多窗口约束：iced 0.14 的 widget 操作（operate/scroll_by）作用于进程
-//! 内所有窗口的控件树，widget Id 必须带会话命名空间（请求路径），
-//! 才能保证只命中本窗口的滚动容器。
+//! 会话不碰界面框架：要窗口做的滚动的事（量布局、滚到某处）交成 [`ScrollRequest`]，iced 外壳翻成控件操作
+//! （`crate::iced_scroll`）；门户搬到 Tondo 以后由 Tondo 外壳照做（2026-12-19，`.trellis/tasks/12-19-tondo-portal`）。
 
-use bennu_theme::scroll_report::{ScrollMotion, ScrollPosition};
-use bennu_theme::scrollbar::scrollbar_layout_probe;
+use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::smooth_scroll::SmoothScrollAxis;
-use iced::advanced::widget as advanced_widget;
-use iced::widget::scrollable;
-use iced::{Size, Task, Vector};
 
 use super::{PickerSession, PickerViewMode, SessionMessage};
 
@@ -43,32 +38,24 @@ pub(crate) fn scroll_axis(region: SessionScrollRegion) -> SmoothScrollAxis {
     }
 }
 
-/// 滚动容器的 widget Id：widget 操作跨全部窗口执行，请求路径做命名
-/// 空间后操作只会命中创建它的那个窗口。
-pub(crate) fn scroll_id(request_path: &str, region: SessionScrollRegion) -> iced::widget::Id {
-    match region {
-        SessionScrollRegion::List => {
-            iced::widget::Id::from(format!("portal-file-list#{request_path}"))
-        }
-        SessionScrollRegion::Breadcrumb => {
-            iced::widget::Id::from(format!("portal-breadcrumb#{request_path}"))
-        }
-        SessionScrollRegion::Sidebar => {
-            iced::widget::Id::from(format!("portal-sidebar#{request_path}"))
-        }
-        SessionScrollRegion::ColumnsRail => {
-            iced::widget::Id::from(format!("portal-columns-rail#{request_path}"))
-        }
-        SessionScrollRegion::ColumnsLane(lane) => {
-            iced::widget::Id::from(format!("portal-column-{lane}#{request_path}"))
-        }
-    }
+/// 会话要窗口做的滚动的事。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ScrollRequest {
+    /// 量这一块现在的布局（内容骤变以后），回信 `ScrollbarLayoutVerified`。
+    MeasureLayout(SessionScrollRegion),
+    /// 滚到这里（逻辑像素；超出的由滚动区夹住）。
+    ScrollTo {
+        region: SessionScrollRegion,
+        x: f32,
+        y: f32,
+    },
 }
+
 // ScrollbarViewport 需经本模块再导出给 mod.rs 的消息定义。
 pub(crate) use bennu_theme::scrollbar::ScrollbarViewport;
 
 impl SessionMessage {
-    /// 滚动/滚动条类消息由滚动子模块处理并产出 Task，不经
+    /// 滚动/滚动条类消息由滚动子模块处理并产出滚动请求，不经
     /// `PickerSession::update` 的会话效果路径；main 层据此拦截路由。
     pub(crate) fn is_scroll_message(&self) -> bool {
         matches!(
@@ -77,50 +64,6 @@ impl SessionMessage {
                 | SessionMessage::ScrollbarViewportChanged { .. }
                 | SessionMessage::ScrollReported { .. }
         )
-    }
-}
-
-/// `Scrollable::on_scroll` 回调：快照视口并发 `ScrollbarViewportChanged`。
-/// 只接在很少滚动的多栏栏容器（横向）上。
-pub(crate) fn scrollbar_on_scroll(
-    region: SessionScrollRegion,
-) -> impl Fn(scrollable::Viewport) -> SessionMessage {
-    move |viewport| {
-        let absolute_offset = viewport.absolute_offset();
-        SessionMessage::ScrollbarViewportChanged {
-            region,
-            viewport: scrollbar_viewport(
-                Vector::new(absolute_offset.x, absolute_offset.y),
-                viewport.bounds().size(),
-                viewport.content_bounds().size(),
-            ),
-        }
-    }
-}
-
-/// `report_scroll` 回调：列表、大图和各栏只在需要时（越过缩略图余量、有输入、停下）报告位置。
-pub(crate) fn scrollbar_report(
-    region: SessionScrollRegion,
-) -> impl Fn(ScrollPosition, ScrollMotion) -> SessionMessage {
-    move |position, motion| SessionMessage::ScrollReported {
-        region,
-        viewport: scrollbar_viewport(
-            position.offset,
-            position.bounds.size(),
-            position.content_bounds.size(),
-        ),
-        motion,
-    }
-}
-
-fn scrollbar_viewport(offset: Vector, viewport: Size, content: Size) -> ScrollbarViewport {
-    ScrollbarViewport {
-        offset_x: offset.x,
-        offset_y: offset.y,
-        viewport_width: viewport.width,
-        viewport_height: viewport.height,
-        content_width: content.width,
-        content_height: content.height,
     }
 }
 
@@ -153,10 +96,7 @@ impl PickerSession {
 
     /// 滚动类消息入口（main 层以 `is_scroll_message` 把关后路由）：
     /// 处理探针回信与视口回传。
-    pub(crate) fn handle_scroll_message(
-        &mut self,
-        message: SessionMessage,
-    ) -> Vec<Task<SessionMessage>> {
+    pub(crate) fn handle_scroll_message(&mut self, message: SessionMessage) -> Vec<ScrollRequest> {
         match message {
             SessionMessage::ScrollbarLayoutVerified { region, viewport } => {
                 self.handle_scrollbar_layout_verified(region, viewport)
@@ -192,7 +132,7 @@ impl PickerSession {
     /// 内容骤变后（导航/展开/扫描回填/过滤切换）把当帧布局写回视口缓存：
     /// 位置报告要等下一次重画，栏容器的 on_scroll 在内容塞得下时不发，缓存靠探针立刻对上。多栏视图下
     /// 追加栏容器与各栏（逐栏视口缓存驱动键盘揭示与缩略图可见区间）。
-    pub(crate) fn scrollbar_layout_probe_tasks(&self) -> Vec<Task<SessionMessage>> {
+    pub(crate) fn scrollbar_layout_requests(&self) -> Vec<ScrollRequest> {
         let mut regions = vec![SessionScrollRegion::List];
         if self.view_mode() == PickerViewMode::Columns {
             regions.push(SessionScrollRegion::ColumnsRail);
@@ -200,19 +140,8 @@ impl PickerSession {
         }
         regions
             .into_iter()
-            .map(|region| self.scrollbar_layout_probe_task(region))
+            .map(ScrollRequest::MeasureLayout)
             .collect()
-    }
-
-    pub(crate) fn scrollbar_layout_probe_task(
-        &self,
-        region: SessionScrollRegion,
-    ) -> Task<SessionMessage> {
-        let request_path = self.request_path.clone();
-        advanced_widget::operate(scrollbar_layout_probe(
-            scroll_id(&request_path, region),
-            move |viewport| SessionMessage::ScrollbarLayoutVerified { region, viewport },
-        ))
     }
 
     /// 探针回信：把当帧布局写回缓存（自愈过期数据）。
@@ -220,20 +149,18 @@ impl PickerSession {
         &mut self,
         region: SessionScrollRegion,
         viewport: ScrollbarViewport,
-    ) -> Vec<Task<SessionMessage>> {
+    ) -> Vec<ScrollRequest> {
         self.scroll_viewports.insert(region, viewport);
         let mut tasks = Vec::new();
         if region == SessionScrollRegion::List {
             self.schedule_visible_thumbnails();
             // 视图切换的主选中项揭示等到这里：缓存刚被新几何覆写。
             if let Some(offset_y) = self.complete_view_switch_reveal() {
-                tasks.push(iced::widget::operation::scroll_to(
-                    scroll_id(&self.request_path, region),
-                    scrollable::AbsoluteOffset {
-                        x: 0.0,
-                        y: offset_y,
-                    },
-                ));
+                tasks.push(ScrollRequest::ScrollTo {
+                    region,
+                    x: 0.0,
+                    y: offset_y,
+                });
             }
         } else if matches!(region, SessionScrollRegion::ColumnsLane(_)) {
             // 栏视口缓存就位：各栏可见区间重算。
@@ -242,15 +169,15 @@ impl PickerSession {
         tasks
     }
 
-    /// 帧时钟推进：展开动画；产出的 Task 由 main 层按窗口路由后批量执行。
-    pub(crate) fn advance_frame(&mut self) -> Vec<Task<SessionMessage>> {
+    /// 帧时钟推进：展开动画；要的滚动的事由 main 层按窗口照做。
+    pub(crate) fn advance_frame(&mut self) -> Vec<ScrollRequest> {
         // 地址栏渐变过渡不产出 Task，只需在帧尾清理已播完的退出过渡。
         self.advance_address_bar_transition();
         let expansion_frame = self.advance_animations();
         let mut tasks = Vec::new();
         // 收起播完触发结构性收缩后，行数/内容高度骤变：立刻自愈视口缓存。
         if expansion_frame.collapse_finished {
-            tasks.extend(self.scrollbar_layout_probe_tasks());
+            tasks.extend(self.scrollbar_layout_requests());
         }
         tasks
     }
@@ -338,15 +265,5 @@ mod tests {
             session.scrollbar_viewport_for(&SessionScrollRegion::List),
             Some(overflowing_viewport())
         );
-    }
-
-    #[test]
-    fn scroll_ids_are_namespaced_per_session_and_region() {
-        let first = scroll_id("/req/a", SessionScrollRegion::List);
-        let second = scroll_id("/req/b", SessionScrollRegion::List);
-        let breadcrumb = scroll_id("/req/a", SessionScrollRegion::Breadcrumb);
-
-        assert_ne!(first, second);
-        assert_ne!(first, breadcrumb);
     }
 }

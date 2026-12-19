@@ -22,7 +22,7 @@ use iced::widget::{container, mouse_area, scrollable, Column, Row, Space, Stack}
 use iced::{alignment, Alignment, Element, Length, Theme};
 
 use crate::picker_session::marquee::AreaPoint;
-use crate::picker_session::scrollbar::{scroll_id, scrollbar_report};
+use crate::iced_scroll::{scroll_id, scrollbar_report};
 use crate::picker_session::{
     PickerSession, SelectionGesture, SessionMessage, SessionScrollRegion, ICON_GRID_EDGE,
 };

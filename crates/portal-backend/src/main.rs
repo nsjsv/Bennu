@@ -8,6 +8,7 @@ mod conversion_task;
 mod dbus_file_chooser;
 mod filter;
 mod keyboard_route;
+mod iced_scroll;
 mod location;
 mod message;
 mod native_window;
@@ -45,7 +46,7 @@ use picker_windows::{close_picker_window, open_picker_window};
 use session_dispatch::{
     apply_session_message, check_address_input_focus, handle_address_input_focus_checked,
 };
-use tasks::{route_session_tasks, scrollbar_layout_probe_task};
+use tasks::scrollbar_layout_probe_task;
 use tokio::sync::mpsc;
 
 const PORTAL_BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.bennu";
@@ -257,7 +258,12 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             // 淡出/预览树/惯性滚动）一并推进。
             let mut frame_tasks = Vec::new();
             for (window_id, session) in daemon.windows.iter_mut() {
-                frame_tasks.extend(route_session_tasks(*window_id, session.advance_frame()));
+                let requests = session.advance_frame();
+                frame_tasks.extend(crate::iced_scroll::scroll_request_tasks(
+                    *window_id,
+                    session.request_path(),
+                    requests,
+                ));
             }
             frame_tasks.push(daemon.preview.advance_frame());
             Task::batch(frame_tasks)

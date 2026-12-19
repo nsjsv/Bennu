@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sandboxed_decoding::protocol::{DecodeBound, ImageFacts};
-use sandboxed_decoding::DecoderPool;
+use crate::task::Task;
 use file_core::{CopyProgress, FileKind, ScanOptions};
 use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::SinkExt;
-use crate::task::Task;
+use sandboxed_decoding::protocol::{DecodeBound, ImageFacts};
+use sandboxed_decoding::DecoderPool;
 use tokio_util::sync::CancellationToken;
 
 use crate::animated_image_preview::load_animated_image_preview;

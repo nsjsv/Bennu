@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use iced::widget::image;
 use tokio::io::AsyncReadExt;
-use tool_confinement::ToolAccess;
 use tokio_util::sync::CancellationToken;
+use tool_confinement::ToolAccess;
 
 /// 只看轮廓，8 kHz 单声道足够，也让一小时的文件很快解完。
 const WAVEFORM_SAMPLE_RATE: u32 = 8_000;

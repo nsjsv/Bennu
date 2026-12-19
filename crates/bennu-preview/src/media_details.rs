@@ -27,13 +27,15 @@ pub async fn media_detail_rows(path: PathBuf, media: MediaByName) -> Result<Vec<
         )),
         MediaByName::Image(ImageKind::Raster(kind)) => {
             let pool = DecoderPool::shared();
-            let dimensions = pool
-                .picture_dimensions(&path, kind)
-                .await
-                .map_err(|error| match error {
-                    DecodeError::FfmpegMissing => tool_required_explanation(ExternalTool::Ffmpeg),
-                    error => error.to_string(),
-                })?;
+            let dimensions =
+                pool.picture_dimensions(&path, kind)
+                    .await
+                    .map_err(|error| match error {
+                        DecodeError::FfmpegMissing => {
+                            tool_required_explanation(ExternalTool::Ffmpeg)
+                        }
+                        error => error.to_string(),
+                    })?;
             // 读不到的项留空：信息不全不算错。
             let facts = pool.picture_facts(&path, kind).await.unwrap_or_default();
             Ok(image_detail_rows(Some(dimensions), &facts))

@@ -43,6 +43,7 @@ impl PickerSession {
         // 在途/排队请求作废：迟到回信按 key 找不到在途记录即丢弃；就绪
         // 表保留（返回原目录即时显示）。
         self.thumbnails.clear_pending();
+        self.shown.clear();
         // 编辑中导航（双击目录/侧键/↑←→）必须走 cancel 而不是裸清空
         // 会话：裸清空会让进行中的过渡停在 target=1.0 永不被回收，
         // 面包屑层 opacity=0 地址栏永久空白，且该态下 Esc 会直接关窗。

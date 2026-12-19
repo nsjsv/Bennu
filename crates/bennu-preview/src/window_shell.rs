@@ -12,7 +12,6 @@ mod window_corners;
 
 use iced::widget::{column, container, mouse_area, row, Row, Space, Stack};
 use iced::{window, Background, Border, Element, Length, Padding, Theme};
-use crate::task::Task;
 
 use bennu_theme::metrics::CARD_RADIUS;
 use bennu_theme::window_controls::{
@@ -21,9 +20,9 @@ use bennu_theme::window_controls::{
 use bennu_theme::{typography::BOLD, ui_colors};
 
 use crate::panel_text::readable_text;
-use window_corners::window_corners;
 use crate::preview_window_chrome::{window_control_group, WINDOW_CONTROL_SPACING};
 use bennu_theme::window_chrome_styles::WINDOW_CONTROL_SIZE;
+use window_corners::window_corners;
 
 /// 顶栏高度：32 高的控件上下各留 8。
 pub const HEADER_BAR_HEIGHT: f32 = 48.0;
@@ -147,17 +146,6 @@ impl HeaderEdges {
             Self::Trailing => (false, true),
         }
     }
-}
-
-/// 开一个挂在 `owner` 下面的窗口（设置、属性、预览……）：合成器把它当对话框，悬浮、摆在主人窗口
-/// 旁边、保持在它上面，用户不用自己配窗口规则。
-pub fn open_child_window(
-    owner: window::Id,
-    settings: window::Settings,
-) -> (window::Id, Task<window::Id>) {
-    let (window, open) = window::open(settings);
-    iced_winit::wayland::set_parent(window, owner);
-    (window, crate::task::iced(open))
 }
 
 /// 窗口内容里剩下的空白当拖窗口的把手（侧栏列表下面）：和顶栏空白处一样，按下拖、快速第二下

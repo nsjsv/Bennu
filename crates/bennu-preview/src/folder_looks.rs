@@ -15,9 +15,9 @@ use crate::tag_looks::TagColorLook;
 pub type IconToneStyle = fn(&Theme, svg::Status) -> svg::Style;
 
 /// 小图标占文件夹图标的比例：再大就压住文件夹的轮廓，再小在列表那档（18 像素）里认不出来。
-const EMBLEM_SCALE: f32 = 0.5;
+pub const EMBLEM_SCALE: f32 = 0.5;
 /// 小图标往下挪这么多（按图标边长算）：文件夹的身子在下半截，放正中会压住上面的耳朵。
-const EMBLEM_DROP: f32 = 0.12;
+pub const EMBLEM_DROP: f32 = 0.12;
 
 pub fn emblem_symbol(emblem: FolderEmblem) -> IconSymbol {
     match emblem {
@@ -171,13 +171,14 @@ fn layered_folder_icon<Message: 'static>(
         .into()
 }
 
-fn folder_motive(emblem: Option<FolderEmblem>, parts: FolderParts) -> Option<FolderMotive> {
+/// 设了小图标的用它的图案，没设的留着文件夹本来的（下载的箭头、src 的尖括号）；iced 和 Tondo 的窗口都按它画。
+pub fn folder_motive(emblem: Option<FolderEmblem>, parts: FolderParts) -> Option<FolderMotive> {
     emblem.map(emblem_motive).or(parts.motive)
 }
 
 /// 单色图案的颜色：设了颜色的用它调浅；没设的用文件夹本来图案的颜色（主题配好的那一档），本来没有
 /// 图案或是标志的，用文件夹本来的颜色调浅。
-fn motive_color(chosen: Option<Color>, parts: FolderParts) -> Color {
+pub fn motive_color(chosen: Option<Color>, parts: FolderParts) -> Color {
     chosen.map_or_else(
         || {
             parts
@@ -210,13 +211,19 @@ mod tests {
         // 只改颜色：箭头留着，跟着新颜色调浅。
         let red = Color::from_rgb8(0xe5, 0x39, 0x35);
         assert_eq!(folder_motive(None, download), Some(FolderMotive::DOWNLOAD));
-        assert_eq!(motive_color(Some(red), download), lighten(red, MOTIVE_LIGHTEN));
+        assert_eq!(
+            motive_color(Some(red), download),
+            lighten(red, MOTIVE_LIGHTEN)
+        );
         // 只改小图标：换图案，颜色还是下载文件夹那一档。
         assert_eq!(
             folder_motive(Some(FolderEmblem::Music), download),
             Some(FolderMotive::AUDIO)
         );
-        assert_eq!(motive_color(None, download), FolderMotive::DOWNLOAD.color().unwrap());
+        assert_eq!(
+            motive_color(None, download),
+            FolderMotive::DOWNLOAD.color().unwrap()
+        );
     }
 
     #[test]
@@ -227,7 +234,10 @@ mod tests {
             folder_motive(Some(FolderEmblem::Favorite), plain),
             Some(FolderMotive::STAR)
         );
-        assert_eq!(motive_color(None, plain), lighten(plain.color, MOTIVE_LIGHTEN));
+        assert_eq!(
+            motive_color(None, plain),
+            lighten(plain.color, MOTIVE_LIGHTEN)
+        );
     }
 
     #[test]

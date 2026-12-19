@@ -40,6 +40,7 @@ pub(crate) mod scan;
 pub(crate) mod scrollbar;
 mod search;
 mod selection;
+mod shown;
 mod sidebar;
 pub(crate) mod sidebar_searches;
 pub(crate) mod thumbnails;
@@ -47,7 +48,7 @@ mod view_mode;
 mod visible_windows;
 
 /// 多栏栏几何常量再导出：view 层与 columns 子模块同源。
-pub(crate) use columns::{COLUMNS_SCALE, MIN_LANE_WIDTH};
+pub(crate) use columns::{COLUMNS_SCALE, MIN_LANE_WIDTH, VISIBLE_LANE_COUNT};
 
 /// 行几何唯一真值再导出：view 层行高/间距与各子模块同源（模块本身
 /// 保持私有，只放行这两个常量）。
@@ -149,6 +150,7 @@ pub(crate) struct PickerSession {
     thumbnails: thumbnails::SessionThumbnailState,
     /// 看得见的条目要读的扩展属性（标签、文件夹样式），见子模块。
     attribute_reads: entry_attributes::EntryAttributeReads,
+    shown: shown::ShownRanges,
     /// 用户选的视图（列表/大图/多栏），跨窗口记忆的也是它；实际显示方式见
     /// `view_mode()`。
     chosen_view_mode: PickerViewMode,
@@ -235,6 +237,7 @@ impl PickerSession {
             sidebar: PickerSidebarState::with_width(display.sidebar_width),
             thumbnails: thumbnails::SessionThumbnailState::new(::thumbnails::thumbnail_cache_dir()),
             attribute_reads: entry_attributes::EntryAttributeReads::default(),
+            shown: shown::ShownRanges::default(),
             chosen_view_mode: display.view_mode,
             list_sort: display.list_sort,
             show_hidden: display.show_hidden,
@@ -388,6 +391,10 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::EntryDoubleClicked { path } => self.activate_entry(&path),
+            SessionMessage::EntriesChosen { paths, cursor } => {
+                self.choose_entries(paths, cursor);
+                SessionEffect::None
+            }
             SessionMessage::MarqueePressed {
                 region,
                 at,
@@ -413,6 +420,7 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::ContextActionChosen(action) => self.context_action_chosen(action),
+            SessionMessage::SelectionActionChosen(action) => self.selection_action_chosen(action),
             SessionMessage::RenameNameChanged(name) => {
                 self.rename_name_changed(name);
                 SessionEffect::None
@@ -526,6 +534,11 @@ impl PickerSession {
                 path,
                 gesture,
             } => self.columns_entry_clicked(lane, &path, gesture),
+            SessionMessage::ColumnEntriesChosen {
+                lane,
+                paths,
+                cursor,
+            } => self.columns_entries_chosen(lane, paths, cursor),
             SessionMessage::ColumnEntryDoubleClicked { lane, path } => {
                 self.columns_entry_double_clicked(lane, &path)
             }
@@ -600,9 +613,11 @@ impl PickerSession {
                 self.sidebar_connection_mount_finished(id, mount_path)
             }
             SessionMessage::SidebarHoverLeft { entry } => {
-                if self.sidebar.hovered.as_ref() == Some(&entry) {
-                    self.sidebar.hovered = None;
-                }
+                self.sidebar_hover_left(entry);
+                SessionEffect::None
+            }
+            SessionMessage::EntriesShown { lane, shown } => {
+                self.entries_shown(lane, shown);
                 SessionEffect::None
             }
             SessionMessage::SidebarHoverChanged { entry } => {

@@ -5,7 +5,9 @@ use std::sync::Arc;
 use file_core::{ImageKind, RasterSource};
 use iced::widget::image as iced_image;
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize, SvgInfo, SvgView};
-use sandboxed_decoding::{DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession};
+use sandboxed_decoding::{
+    DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession,
+};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
@@ -207,7 +209,10 @@ async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalIma
     let failed = |error: DecodeError| format!("could not render original SVG {path:?}: {error}");
     let source = SourceFile::open(path)
         .map_err(|error| format!("could not read original image {path:?}: {error}"))?;
-    let mut session = DecoderPool::shared().open_svg(&source).await.map_err(failed)?;
+    let mut session = DecoderPool::shared()
+        .open_svg(&source)
+        .await
+        .map_err(failed)?;
     let info = session.info();
     let (max_width, max_height) = (
         bound.max_width().min(SVG_BASE_MAX_EDGE),
@@ -238,7 +243,10 @@ fn original_image_preview_cancelled(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "测试只解自己造的、自己产出的文件"
+)]
 mod tests {
     use std::io::Cursor;
 

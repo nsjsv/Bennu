@@ -3,16 +3,16 @@
 
 use std::any::Any;
 
+use crate::task::Task;
 use iced::advanced::text::Renderer as TextRenderer;
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{renderer, widget};
 use iced::{keyboard, Font, Rectangle};
-use crate::task::Task;
 
 use super::selection::{columns_in_row, row_range_quads};
 use super::{PreviewParagraph, TextPreviewViewerState, VisibleRow};
-use crate::rendered_keys::RenderedKeysState;
 use crate::media_keys::MediaKeysState;
+use crate::rendered_keys::RenderedKeysState;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextRow};
 
 /// 选中的文字不超过这么多字节、又在一行之内时，Ctrl+F 拿它当搜索词。
@@ -145,7 +145,12 @@ fn selection_seed(
 /// 键盘壳。独立预览窗口打开时、关掉搜索条或跳行之后用。按类型找到它们，不需要宿主给的
 /// 部件 id：其余可聚焦的控件都失焦，预览内容在自己报告的 `custom` 里被聚焦。
 pub fn focus_preview_keyboard<T: Send + 'static>() -> Task<T> {
-    crate::task::iced(iced::advanced::widget::operate(FocusPreviewKeyboard))
+    Task::request(crate::task::PreviewRequest::FocusContentKeyboard)
+}
+
+/// iced 宿主怎么做 [`focus_preview_keyboard`]。
+pub(crate) fn iced_focus_preview_keyboard<T: Send + 'static>() -> iced::Task<T> {
+    iced::advanced::widget::operate(FocusPreviewKeyboard)
 }
 
 struct FocusPreviewKeyboard;

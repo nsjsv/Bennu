@@ -5,10 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
+use crate::task::{
+    preview_window, PreviewRequest, PreviewWindowRequest, PreviewWindowSettings, Task,
+};
+use crate::window_shell::HEADER_BAR_HEIGHT;
 use iced::window::{self, Id};
 use iced::Size;
-use crate::task::Task;
 
 use super::PreviewEngine;
 use crate::commands::preview::measure_preview_display_command;
@@ -311,24 +313,30 @@ impl PreviewEngine {
         let (window, place) = match self.preview_window {
             Some(window) => {
                 let min_size = preview_min_size(profile);
-                let resize = crate::task::iced(window::set_min_size(
+                let resize = preview_window(
                     window,
-                    Some(preview_window_size_for_content(PreviewSize {
+                    PreviewWindowRequest::SetMinContentSize(PreviewSize {
                         width: min_size.width,
                         height: min_size.height,
-                    })),
-                ))
-                .chain(crate::task::iced(window::resize(
+                    }),
+                )
+                .chain(preview_window(
                     window,
-                    preview_window_size_for_content(self.preview_size),
-                )));
-                (window, Task::batch([resize, crate::task::iced(window::gain_focus(window))]))
+                    PreviewWindowRequest::ResizeContent(self.preview_size),
+                ));
+                (
+                    window,
+                    Task::batch([
+                        resize,
+                        preview_window(window, PreviewWindowRequest::GainFocus),
+                    ]),
+                )
             }
             None => {
                 self.preview_window_pointer_y = None;
                 let (window, command) = self.open_preview_window(profile, self.preview_size);
                 self.preview_window = Some(window);
-                (window, command.discard())
+                (window, command)
             }
         };
         // 新开窗口时上面先清了指针位置：底部控件按新窗口重算，不沿用旧窗口的指针。
@@ -369,7 +377,7 @@ impl PreviewEngine {
         }
         self.preview_size = fitted;
         self.pending_preview_resize = Some(fitted);
-        crate::task::iced(window::resize(window, preview_window_size_for_content(fitted)))
+        preview_window(window, PreviewWindowRequest::ResizeContent(fitted))
     }
 
     pub(super) fn preview_window_has_bottom_media_controls(&self) -> bool {
@@ -481,22 +489,32 @@ impl PreviewEngine {
         let Some(window) = self.preview_window.take() else {
             return (None, Task::none());
         };
-        (Some(window), crate::task::iced(window::close(window)))
+        (
+            Some(window),
+            preview_window(window, PreviewWindowRequest::Close),
+        )
     }
 
     /// 新开预览窗口，挂在主人窗口下面。全屏着「播下一个」时新窗口直接以全屏打开（开好再切会和
     /// 开窗赛跑）。
-    fn open_preview_window(&self, profile: PreviewWindowProfile, size: PreviewSize) -> (Id, Task<Id>) {
-        let mut settings = preview_window_settings(profile, size, &self.window_identity);
-        settings.fullscreen =
-            self.video_fullscreen == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow);
-        match self.owner_window {
-            Some(owner) => open_child_window(owner, settings),
-            None => {
-                let (window, open) = window::open(settings);
-                (window, crate::task::iced(open))
-            }
-        }
+    fn open_preview_window(
+        &self,
+        profile: PreviewWindowProfile,
+        size: PreviewSize,
+    ) -> (Id, Task<PreviewMessage>) {
+        let window = Id::unique();
+        let open = Task::request(PreviewRequest::OpenWindow {
+            window,
+            owner: self.owner_window,
+            settings: PreviewWindowSettings {
+                profile,
+                size,
+                fullscreen: self.video_fullscreen
+                    == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow),
+                identity: self.window_identity.clone(),
+            },
+        });
+        (window, open)
     }
 
     /// 宿主收到窗口拿到焦点时告诉引擎。
@@ -599,6 +617,45 @@ mod tests {
         assert!(matches!(
             message,
             iced_runtime::Action::Output(PreviewMessage::PreviewWindowInitialControlsElapsed(7))
+        ));
+    }
+
+    /// 这件活里马上就要宿主做的事（等着计时、等着回话的不算）。
+    fn requests_now(task: Task<PreviewMessage>) -> Vec<PreviewRequest> {
+        use futures::FutureExt;
+        let Some(mut stream) = task.into_stream() else {
+            return Vec::new();
+        };
+        let mut requests = Vec::new();
+        while let Some(Some(action)) = stream.next().now_or_never() {
+            if let crate::task::Action::Request(request) = action {
+                requests.push(request);
+            }
+        }
+        requests
+    }
+
+    /// 开窗、关窗都是交给宿主的请求，说的是引擎记着的那个窗口。
+    #[test]
+    fn the_host_opens_and_closes_the_window_the_engine_remembers() {
+        use super::super::test_support::test_engine;
+        use super::super::PreviewLoadSurface;
+
+        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+        let (window, open) = engine.ensure_preview_window(PreviewWindowProfile::Video);
+        assert_eq!(engine.preview_window, Some(window));
+        let opened = requests_now(open).into_iter().any(|request| {
+            matches!(request, PreviewRequest::OpenWindow { window: opened, settings, .. }
+                if opened == window && settings.profile == PreviewWindowProfile::Video)
+        });
+        assert!(opened, "要宿主开这个窗口");
+
+        let (closed, close) = engine.dismiss_preview_window();
+        assert_eq!(closed, Some(window));
+        assert!(matches!(
+            requests_now(close).as_slice(),
+            [PreviewRequest::Window { window: asked, request: PreviewWindowRequest::Close }]
+                if *asked == window
         ));
     }
 

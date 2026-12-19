@@ -78,7 +78,7 @@ impl PickerSession {
     }
 
     /// 有没有哪条结果带正文摘要（那些行高一行）。
-    pub(super) fn shows_search_snippets(&self) -> bool {
+    pub(crate) fn shows_search_snippets(&self) -> bool {
         self.search
             .matches
             .values()

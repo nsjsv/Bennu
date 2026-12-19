@@ -1,17 +1,21 @@
 //! 窗口里用到的图：线条图标、彩色文件图标。画到时才解析，之后一直留着：种类是程序自带的那些，有上限。
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
 use bennu_preview::entry_icons::EntryIcon;
-use bennu_theme::file_icons::FileIcon;
+use bennu_theme::file_icons::{FileIcon, FolderMotive};
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{space, Element, Icon};
 
 #[derive(Default)]
 pub struct Pictures {
     symbols: RefCell<Vec<(IconSymbol, Icon)>>,
-    file_icons: RefCell<HashMap<FileIcon, Option<tondo::Svg>>>,
+    pub(crate) file_icons: RefCell<HashMap<FileIcon, Option<tondo::Svg>>>,
+    /// 文件夹上的小图案（[`crate::entry_looks`]）。
+    pub(crate) motives: RefCell<HashMap<FolderMotive, Option<tondo::Svg>>>,
+    /// 标签圆点的圆。
+    pub(crate) dot: OnceCell<Option<tondo::Svg>>,
 }
 
 impl Pictures {

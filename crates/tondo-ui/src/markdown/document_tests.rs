@@ -282,7 +282,7 @@ fn an_edit_far_from_the_end_leaves_the_rest_alone() {
     let mut source = "# A\n\none\n\ntwo\n\nthree\n\nfour\n".to_owned();
     let mut document = Document::parse(&source);
     let at = source.find("two").expect("有") + 3;
-    source.insert_str(at, "!");
+    source.insert(at, '!');
     let splice = document.edit(&source, at..at, 1);
     assert!(splice.removed.len() <= 3 && splice.added <= 3, "{splice:?}");
     assert_eq!(document, Document::parse(&source));

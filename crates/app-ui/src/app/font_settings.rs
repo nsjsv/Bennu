@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bennu_theme::font_families::{installed_fonts, InstalledFonts};
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -79,8 +79,8 @@ impl FileBrowser {
         let Some(window) = self.preview_engine.preview_window else {
             return Task::none();
         };
-        crate::task::Task::iced(iced::window::size(window)
-            .map(move |size| Message::AuxiliaryWindowResized(window, size.width, size.height)))
+        crate::task::ask_window(window, crate::ui_request::WindowRequest::ReadSize)
+            .map(move |(width, height)| Message::AuxiliaryWindowResized(window, width, height))
     }
 }
 

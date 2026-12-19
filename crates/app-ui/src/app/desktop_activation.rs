@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use crate::task::{Task, UiTask};
 use desktop_linux::{DesktopActivationEvent, LocalWorkspaceRequest};
-use iced::window;
 
 use super::startup::StartupLocation;
 use super::FileBrowser;
@@ -139,7 +138,10 @@ impl FileBrowser {
 
     fn focus_main_window(&mut self) -> Task<Message> {
         self.focused_window = self.main_window;
-        crate::task::Task::iced(window::gain_focus(self.main_window))
+        Task::window(
+            self.main_window,
+            crate::ui_request::WindowRequest::GainFocus,
+        )
     }
 
     fn prepare_desktop_workspace_merge(&mut self) -> Task<Message> {

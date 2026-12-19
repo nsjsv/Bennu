@@ -3,8 +3,11 @@
 
 use std::path::PathBuf;
 
+use bennu_theme::AppearanceMode;
+use desktop_linux::{WaylandWindowHandle, X11DndWindowHandle};
 use futures::channel::oneshot;
 
+use crate::file_drag_hit_test_bounds::MeasuredDragTargets;
 use crate::model::{BrowserPaneId, ScrollbarRegion};
 
 pub(crate) enum UiRequest {
@@ -38,9 +41,72 @@ pub(crate) enum UiRequest {
     ReadPreviewFindFocus(oneshot::Sender<bool>),
     /// 量预览窗口所在的屏幕（预览按屏幕定窗口多大、原图解多大）：量不了就丢掉回话。
     MeasureDisplay(oneshot::Sender<Option<bennu_preview::preview::DisplayMetrics>>),
-    /// 还是 iced 说法的事（窗口操作，iced 画的预览交回来的活）：只有 iced 外壳做得了，Tondo 外壳不做；iced 删掉时
-    /// 跟着删。
-    Iced(iced_runtime::Action<std::convert::Infallible>),
+    /// 这个输入框有没有键盘焦点。
+    ReadFieldFocus {
+        field: TextField,
+        reply: oneshot::Sender<bool>,
+    },
+    /// 分栏横着滚得最少，让 `left` 到 `right`（内容里的横坐标，逻辑像素）整段露出来：已经看得见就不动。
+    RevealColumns {
+        pane: BrowserPaneId,
+        left: f32,
+        right: f32,
+    },
+    /// 量拖放、框选、键盘右键菜单要的落点在窗口里的位置。
+    MeasureDragTargets(oneshot::Sender<MeasuredDragTargets>),
+    /// 渲染器自己报的后端和显卡（诊断信息用）。
+    ReadRendererInfo(oneshot::Sender<RendererInfo>),
+    /// 开主窗口（启动时、关了以后又叫出来），图标按这个深浅；开好了回话。
+    OpenMainWindow {
+        window: iced::window::Id,
+        look: AppearanceMode,
+        opened: oneshot::Sender<()>,
+    },
+    /// 要一个窗口（主窗口、预览窗口）做的事。窗口还按 iced 的编号认：消息里的窗口也是它，阶段 4 一起换。
+    Window {
+        window: iced::window::Id,
+        request: WindowRequest,
+    },
+    /// 收尾都做完了，程序退出。
+    Exit,
+    /// 预览要宿主做、主窗口没有自己说法的事（预览窗口、预览里的滚动和焦点）。
+    Preview(bennu_preview::task::PreviewRequest),
+}
+
+pub(crate) enum WindowRequest {
+    Minimize,
+    ToggleMaximized,
+    ReadMaximized(oneshot::Sender<bool>),
+    /// 按住拖窗口。
+    Drag,
+    /// 按住从这条边、这个角拖大小。
+    DragResize(iced::window::Direction),
+    /// 全屏，或者回到普通窗口。
+    SetFullscreen(bool),
+    GainFocus,
+    Close,
+    /// 改成这么大（逻辑像素）。
+    Resize {
+        width: f32,
+        height: f32,
+    },
+    /// 现在多大（逻辑像素）。
+    ReadSize(oneshot::Sender<(f32, f32)>),
+    ReadScaleFactor(oneshot::Sender<f32>),
+    /// 窗口所在的屏幕多大（逻辑像素）；量不到是 `None`。
+    ReadMonitorSize(oneshot::Sender<Option<(f32, f32)>>),
+    /// 换成这种深浅的程序图标。
+    SetIcon(AppearanceMode),
+    /// 拖放线程借的 Wayland 窗口；不在 Wayland 上是 `None`。
+    ReadWaylandDndHandle(oneshot::Sender<Result<Option<WaylandWindowHandle>, String>>),
+    /// 拖放线程借的 X11 窗口；不在 X11 上是 `None`。
+    ReadX11DndHandle(oneshot::Sender<Result<Option<X11DndWindowHandle>, String>>),
+}
+
+/// 画面是谁画的：渲染器报的原话，没报的是空字符串。
+pub(crate) struct RendererInfo {
+    pub(crate) backend: String,
+    pub(crate) adapter: String,
 }
 
 pub(crate) enum TextFocus {
@@ -106,7 +172,12 @@ impl From<bennu_preview::task::PreviewRequest> for UiRequest {
             },
             PreviewRequest::MeasureDisplay(reply) => Self::MeasureDisplay(reply),
             PreviewRequest::ReadFindInputFocus(reply) => Self::ReadPreviewFindFocus(reply),
-            PreviewRequest::Iced(effect) => Self::Iced(effect),
+            request @ (PreviewRequest::OpenWindow { .. }
+            | PreviewRequest::Window { .. }
+            | PreviewRequest::ScrollTo { .. }
+            | PreviewRequest::FocusFindInput
+            | PreviewRequest::RevealMarkdownBlock(_)
+            | PreviewRequest::FocusContentKeyboard) => Self::Preview(request),
         }
     }
 }

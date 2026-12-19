@@ -23,10 +23,10 @@ use crate::picker_session::{
 use crate::{Message, PickerDaemon};
 use bennu_preview::window_shell::{split_window, HeaderBar, SplitPane};
 use bennu_theme::controls::check_box;
-use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::controls::dropdown;
 use bennu_theme::controls::{normal_button, suggested_button};
 use bennu_theme::controls::{text_field, TextField};
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::CAPTION_SIZE;
 use iced::window;
 
@@ -213,7 +213,7 @@ fn listing_content(
 }
 
 /// 一项都没有时的说明（主程序同一句）。
-fn empty_message(session: &PickerSession) -> String {
+pub(crate) fn empty_message(session: &PickerSession) -> String {
     match session.location() {
         crate::picker_session::PickerLocation::Trash => tr!("Trash is empty"),
         crate::picker_session::PickerLocation::Directory(_) => tr!("No items"),

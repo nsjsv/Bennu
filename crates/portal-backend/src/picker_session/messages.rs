@@ -25,6 +25,11 @@ pub(crate) enum SessionMessage {
     EntryDoubleClicked {
         path: PathBuf,
     },
+    /// 列表自己认完的选中（点、Ctrl 点、Shift 点、框选都在控件里算好了）：选中这些，`cursor` 是刚点的那一项。
+    EntriesChosen {
+        paths: Vec<PathBuf>,
+        cursor: Option<PathBuf>,
+    },
     /// 滚动区空白处按下（框选的起点；手势由 main 按修饰键合成）。
     MarqueePressed {
         region: SessionScrollRegion,
@@ -47,6 +52,8 @@ pub(crate) enum SessionMessage {
     },
     ContextMenuDismissed,
     ContextActionChosen(super::context_menu::MenuAction),
+    /// Tondo 版的右键菜单点了一项：对着此刻的选中做（`selection_menu_items`）。
+    SelectionActionChosen(super::context_menu::MenuAction),
     /// 改名小框：改字、提交、取消，和改的结果。
     RenameNameChanged(String),
     RenameSubmitted,
@@ -224,6 +231,11 @@ pub(crate) enum SessionMessage {
         viewport: ScrollbarViewport,
         motion: ScrollMotion,
     },
+    /// Tondo 版的列表、大图（`lane` 为 `None`）或第几栏这会儿生成了哪几项：照它排缩略图、读扩展属性。
+    EntriesShown {
+        lane: Option<usize>,
+        shown: std::ops::Range<usize>,
+    },
     /// 这些条目的扩展属性读完了（读到了标签、文件夹样式或封面才发）。
     EntryAttributesRead {
         paths: Vec<PathBuf>,
@@ -294,6 +306,12 @@ pub(crate) enum SessionMessage {
         lane: usize,
         path: PathBuf,
         gesture: SelectionGesture,
+    },
+    /// 一栏的列表自己认完的选中（同 `EntriesChosen`）：只选了刚点的那一个文件夹时在右边打开它。
+    ColumnEntriesChosen {
+        lane: usize,
+        paths: Vec<PathBuf>,
+        cursor: Option<PathBuf>,
     },
     /// 多栏条目双击/Enter 激活。
     ColumnEntryDoubleClicked {

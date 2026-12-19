@@ -74,8 +74,8 @@ pub mod markdown_preview;
 pub mod delimited_table;
 // Markdown 渲染内容：打开时后台解析一次，文档里留着。
 // 渲染模式的键盘（搜索、缩放快捷键）。
-mod rendered_keys;
 mod media_keys;
+mod rendered_keys;
 // 文档（PDF/Office 分页）预览面板，滚动接线经 scroll_wiring 由宿主注入。
 mod document_page_marks;
 pub mod document_preview_panel;

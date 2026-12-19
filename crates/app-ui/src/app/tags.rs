@@ -637,7 +637,10 @@ impl FileBrowser {
             }),
             Task::ui(UiRequest::Focus { field: TextField::TagEditor, selection: TextSelection::Keep }),
             // 从属性窗口打开时对话框在主窗口里，把主窗口叫到前面。
-            crate::task::Task::iced(iced::window::gain_focus(self.main_window)),
+            Task::window(
+                self.main_window,
+                crate::ui_request::WindowRequest::GainFocus,
+            ),
         ])
     }
 

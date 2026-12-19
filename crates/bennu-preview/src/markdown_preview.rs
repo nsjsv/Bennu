@@ -467,12 +467,17 @@ fn marked_spans<'a>(
 
 /// 把第 `block` 块滚进视口：已经看得见就不动，否则放到视口约三分之一高处。
 pub(crate) fn reveal_markdown_block<T: Send + 'static>(block: usize) -> Task<T> {
-    crate::task::iced(advanced_widget::operate(RevealBlock {
+    Task::request(crate::task::PreviewRequest::RevealMarkdownBlock(block))
+}
+
+/// iced 宿主怎么做 [`reveal_markdown_block`]：找到这一块和包着它的滚动区，量好再滚。
+pub(crate) fn iced_reveal_markdown_block<T: Send + 'static>(block: usize) -> iced::Task<T> {
+    advanced_widget::operate(RevealBlock {
         target: markdown_block_id(block),
         depth: 0,
         scrollables: Vec::new(),
         found: None,
-    }))
+    })
 }
 
 #[derive(Clone)]

@@ -1385,7 +1385,7 @@ fn window_icons_follow_the_appearance_of_the_interface() {
     use bennu_theme::{AppearanceMode, ThemeMode};
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
-    assert!(browser.window_icon().is_some());
+    assert!(crate::app_icon::window_icon(browser.window_icon_appearance).is_some());
 
     drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Dark);

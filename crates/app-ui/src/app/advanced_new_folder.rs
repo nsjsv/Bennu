@@ -36,17 +36,17 @@ impl FileBrowser {
                 Task::none()
             }
             AdvancedNewFolderMessage::DraftEdited(action) => {
-                self.update_advanced_new_folder(|state| {
-                    state.editor_content.perform(action);
-                    state.draft = state.editor_content.text();
-                });
+                if let Some(state) = &mut self.advanced_new_folder {
+                    self.new_folder_names_editor.perform(action);
+                    state.draft = self.new_folder_names_editor.text();
+                }
                 Task::none()
             }
             AdvancedNewFolderMessage::DraftChanged(draft) => {
-                self.update_advanced_new_folder(|state| {
-                    state.editor_content = text_editor::Content::with_text(&draft);
+                if let Some(state) = &mut self.advanced_new_folder {
+                    self.new_folder_names_editor = text_editor::Content::with_text(&draft);
                     state.draft = draft;
-                });
+                }
                 Task::none()
             }
             AdvancedNewFolderMessage::PrefixChanged(prefix) => {
@@ -138,6 +138,8 @@ impl FileBrowser {
             taken_names,
             gather_sources,
         ));
+        // 新开的框从空的名字列表开始，和 `AdvancedNewFolderState::new` 的草稿一样。
+        self.new_folder_names_editor = text_editor::Content::new();
         Task::none()
     }
 
@@ -253,7 +255,7 @@ mod tests {
 
         let state = browser.advanced_new_folder.as_ref().expect("dialog opened");
         assert_eq!(state.draft, "照片\n影像");
-        assert_eq!(state.editor_content.text(), state.draft);
+        assert_eq!(browser.new_folder_names_editor.text(), state.draft);
         let planned: Vec<String> = state
             .plan_detailed()
             .into_iter()

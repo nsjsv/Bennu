@@ -280,11 +280,15 @@ impl PickerSession {
         let last = ((last_row + 1) * columns)
             .saturating_sub(1)
             .min(self.rows.len() - 1);
-        let edge = match self.view_mode() {
+        Some((first, last, self.thumbnail_edge_for_view()))
+    }
+
+    /// 这个视图里的缩略图要多大：大图一档，列表和多栏的行内小图一档。
+    pub(crate) fn thumbnail_edge_for_view(&self) -> u32 {
+        match self.view_mode() {
             PickerViewMode::Icons => icon_grid_geometry::thumbnail_edge(ICON_GRID_EDGE),
             PickerViewMode::List | PickerViewMode::Columns => LIST_THUMBNAIL_EDGE,
-        };
-        Some((first, last, edge))
+        }
     }
 
     fn icon_grid_viewport_width(&self) -> f32 {

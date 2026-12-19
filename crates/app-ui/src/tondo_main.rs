@@ -278,8 +278,16 @@ impl MainShell {
             | UiRequest::MoveCursorToEnd(_)
             | UiRequest::ScrollTo { .. }
             | UiRequest::ScrollBy { .. } => {}
-            // 还是 iced 说法的（窗口、预览）在 Tondo 外壳里没有对应：搬到那一块时换掉。
-            UiRequest::Iced(_) => {}
+            // 窗口、量控件位置、预览这些在 Tondo 外壳里还没有对应，不做：要回话的丢掉回话，等的那边什么都不交。
+            // 搬到那一块时接上。
+            UiRequest::ReadFieldFocus { .. }
+            | UiRequest::RevealColumns { .. }
+            | UiRequest::MeasureDragTargets(_)
+            | UiRequest::ReadRendererInfo(_)
+            | UiRequest::OpenMainWindow { .. }
+            | UiRequest::Window { .. }
+            | UiRequest::Exit
+            | UiRequest::Preview(_) => {}
         }
     }
 }

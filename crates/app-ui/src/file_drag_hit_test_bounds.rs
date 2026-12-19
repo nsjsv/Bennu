@@ -1,7 +1,8 @@
 use std::any::Any;
 use std::path::PathBuf;
 
-use crate::task::{Task, UiTask};
+use crate::task::Task;
+use crate::ui_request::UiRequest;
 use iced::advanced::widget;
 use iced::advanced::widget::operation::Outcome;
 use iced::{Rectangle, Vector};
@@ -71,9 +72,28 @@ pub(crate) enum FileDragHitTestBoundsRequest {
 pub(crate) fn file_drag_hit_test_bounds_command(
     request: FileDragHitTestBoundsRequest,
 ) -> Task<Message> {
-    crate::task::Task::iced(widget::operate(FileDragHitTestBoundsOperation::new(
-        request,
-    )))
+    crate::task::ask(UiRequest::MeasureDragTargets).map(move |measured| match &request {
+        FileDragHitTestBoundsRequest::SelectionMarquee => Message::ColumnEntryBoundsMeasured(
+            measured.bounds.entries,
+            measured.scrollable_viewports,
+        ),
+        FileDragHitTestBoundsRequest::KeyboardContextMenu => {
+            Message::KeyboardContextMenuAnchorMeasured(measured.bounds.entries)
+        }
+        FileDragHitTestBoundsRequest::Breadcrumbs(generation) => {
+            Message::BreadcrumbDropTargetBoundsMeasured(*generation, measured.bounds.breadcrumbs)
+        }
+        FileDragHitTestBoundsRequest::FileDropLayout(layout) => {
+            Message::FileDropLayoutMeasured(*layout, measured.bounds)
+        }
+    })
+}
+
+/// 量到的落点（[`UiRequest::MeasureDragTargets`]）。
+pub(crate) struct MeasuredDragTargets {
+    pub(crate) bounds: FileDragHitTestBounds,
+    /// 量的时候遇到的滚动区可视范围（窗口坐标）：框选时分清「出了列表的可视区」和「出了窗口」。
+    pub(crate) scrollable_viewports: Vec<Rectangle>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,8 +139,9 @@ impl HitTestCoordinateContext {
     }
 }
 
-struct FileDragHitTestBoundsOperation {
-    request: FileDragHitTestBoundsRequest,
+/// [`UiRequest::MeasureDragTargets`] 的 iced 做法：走一遍控件树，记下各种落点控件在窗口里的位置。
+#[derive(Default)]
+pub(crate) struct FileDragHitTestBoundsOperation {
     coordinates: HitTestCoordinateContext,
     pending_scrollable_coordinates: Option<HitTestCoordinateContext>,
     tabs: Vec<TabFileDropTargetBounds>,
@@ -141,27 +162,6 @@ struct FileDragHitTestBoundsOperation {
 }
 
 impl FileDragHitTestBoundsOperation {
-    fn new(request: FileDragHitTestBoundsRequest) -> Self {
-        Self {
-            request,
-            coordinates: HitTestCoordinateContext::default(),
-            pending_scrollable_coordinates: None,
-            tabs: Vec::new(),
-            entries: Vec::new(),
-            breadcrumb_viewports: Vec::new(),
-            breadcrumb_directories: Vec::new(),
-            directory_targets: Vec::new(),
-            blocked_directories: Vec::new(),
-            administrator_directories: Vec::new(),
-            sidebar_directories: Vec::new(),
-            sidebar_favorites: None,
-            fixed_targets: Vec::new(),
-            folder_tree_directories: Vec::new(),
-            terminals: Vec::new(),
-            scrollable_viewports: Vec::new(),
-        }
-    }
-
     fn breadcrumb_targets(&self) -> Vec<BreadcrumbDropTargetBounds> {
         self.breadcrumb_directories
             .iter()
@@ -200,8 +200,11 @@ impl FileDragHitTestBoundsOperation {
     }
 }
 
-impl widget::Operation<Message> for FileDragHitTestBoundsOperation {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation<Message>)) {
+impl widget::Operation<MeasuredDragTargets> for FileDragHitTestBoundsOperation {
+    fn traverse(
+        &mut self,
+        operate: &mut dyn FnMut(&mut dyn widget::Operation<MeasuredDragTargets>),
+    ) {
         let previous_coordinates = self.coordinates;
         if let Some(coordinates) = self.pending_scrollable_coordinates.take() {
             self.coordinates = coordinates;
@@ -309,23 +312,11 @@ impl widget::Operation<Message> for FileDragHitTestBoundsOperation {
         }
     }
 
-    fn finish(&self) -> Outcome<Message> {
-        let message = match self.request {
-            FileDragHitTestBoundsRequest::SelectionMarquee => Message::ColumnEntryBoundsMeasured(
-                self.entries.clone(),
-                self.scrollable_viewports.clone(),
-            ),
-            FileDragHitTestBoundsRequest::KeyboardContextMenu => {
-                Message::KeyboardContextMenuAnchorMeasured(self.entries.clone())
-            }
-            FileDragHitTestBoundsRequest::Breadcrumbs(generation) => {
-                Message::BreadcrumbDropTargetBoundsMeasured(generation, self.breadcrumb_targets())
-            }
-            FileDragHitTestBoundsRequest::FileDropLayout(request) => {
-                Message::FileDropLayoutMeasured(request, self.measured_bounds())
-            }
-        };
-        Outcome::Some(message)
+    fn finish(&self) -> Outcome<MeasuredDragTargets> {
+        Outcome::Some(MeasuredDragTargets {
+            bounds: self.measured_bounds(),
+            scrollable_viewports: self.scrollable_viewports.clone(),
+        })
     }
 }
 

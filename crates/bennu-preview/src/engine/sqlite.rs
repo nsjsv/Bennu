@@ -4,13 +4,13 @@
 
 use std::path::PathBuf;
 
-use iced::Point;
 use crate::task::Task;
+use iced::Point;
 
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::sqlite_preview::{
-    SqliteRows, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteTableData,
+    SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteRows, SqliteTableData,
 };
 
 /// SQLite 预览的交互状态：随预览会话在 `start_sqlite_preview` 重建。

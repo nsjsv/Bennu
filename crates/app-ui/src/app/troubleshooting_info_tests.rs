@@ -1,17 +1,9 @@
 use super::*;
 
-fn renderer(backend: &str, adapter: &str) -> system::Information {
-    system::Information {
-        system_name: None,
-        system_kernel: None,
-        system_version: None,
-        system_short_version: None,
-        cpu_brand: String::new(),
-        cpu_cores: None,
-        memory_total: 0,
-        memory_used: None,
-        graphics_backend: backend.to_owned(),
-        graphics_adapter: adapter.to_owned(),
+fn renderer(backend: &str, adapter: &str) -> RendererInfo {
+    RendererInfo {
+        backend: backend.to_owned(),
+        adapter: adapter.to_owned(),
     }
 }
 

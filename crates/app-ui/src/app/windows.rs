@@ -1,7 +1,7 @@
 use iced::advanced::widget as advanced_widget;
 use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
 use iced::{event, mouse, window, Rectangle, Size};
-use crate::task::{Task, UiTask};
+use crate::task::{ask, ask_window, Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message, SettingsCategory, SettingsSubpage};
@@ -9,7 +9,7 @@ use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, S
 use crate::tondo_windows::{
     SettingsWindow, SideWindow, TondoWindows, WindowsSnapshot, SETTINGS_WINDOW_KEY,
 };
-use crate::view::{address_input_id, rename_input_id};
+use crate::ui_request::{TextField, UiRequest, WindowRequest};
 use bennu_state::{StoredWindowSize, WindowSizeStore};
 
 // 预览窗口机械（设置/尺寸档位常量/开关适配状态机/初始 chrome 计时）
@@ -54,30 +54,23 @@ pub(super) fn main_window_settings(icon: Option<window::Icon>) -> window::Settin
     settings
 }
 
-enum TextInputFocusCheckResult {
-    Address(crate::model::BrowserPaneId),
-    Rename,
-    Search(crate::model::SearchInputFocusCheckRequest),
-}
-
-struct TextInputFocusCheck {
+/// 一个输入框有没有键盘焦点（[`UiRequest::ReadFieldFocus`] 的 iced 做法）。
+pub(super) struct TextInputFocusCheck {
     target: advanced_widget::Id,
     is_focused: bool,
-    result: TextInputFocusCheckResult,
 }
 
 impl TextInputFocusCheck {
-    fn new(target: iced::widget::Id, result: TextInputFocusCheckResult) -> Self {
+    pub(super) fn new(target: iced::widget::Id) -> Self {
         Self {
             target: target.into(),
             is_focused: false,
-            result,
         }
     }
 }
 
-impl Operation<Message> for TextInputFocusCheck {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Message>)) {
+impl Operation<bool> for TextInputFocusCheck {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<bool>)) {
         operate(self);
     }
 
@@ -92,41 +85,29 @@ impl Operation<Message> for TextInputFocusCheck {
         }
     }
 
-    fn finish(&self) -> Outcome<Message> {
-        let message = match self.result {
-            TextInputFocusCheckResult::Address(pane_id) => {
-                Message::AddressInputFocusChecked(pane_id, self.is_focused)
-            }
-            TextInputFocusCheckResult::Rename => Message::RenameInputFocusChecked(self.is_focused),
-            TextInputFocusCheckResult::Search(request) => {
-                Message::SearchInputFocusChecked(request, self.is_focused.into())
-            }
-        };
-        Outcome::Some(message)
+    fn finish(&self) -> Outcome<bool> {
+        Outcome::Some(self.is_focused)
     }
 }
 
+fn read_field_focus(field: TextField) -> Task<bool> {
+    ask(|reply| UiRequest::ReadFieldFocus { field, reply })
+}
+
 fn rename_input_focus_check_command() -> Task<Message> {
-    crate::task::Task::iced(advanced_widget::operate(TextInputFocusCheck::new(
-        rename_input_id(),
-        TextInputFocusCheckResult::Rename,
-    )))
+    read_field_focus(TextField::Rename).map(Message::RenameInputFocusChecked)
 }
 
 fn address_input_focus_check_command(pane_id: crate::model::BrowserPaneId) -> Task<Message> {
-    crate::task::Task::iced(advanced_widget::operate(TextInputFocusCheck::new(
-        address_input_id(pane_id),
-        TextInputFocusCheckResult::Address(pane_id),
-    )))
+    read_field_focus(TextField::Address(pane_id))
+        .map(move |focused| Message::AddressInputFocusChecked(pane_id, focused))
 }
 
 fn search_input_focus_check_command(
     request: crate::model::SearchInputFocusCheckRequest,
 ) -> Task<Message> {
-    crate::task::Task::iced(advanced_widget::operate(TextInputFocusCheck::new(
-        crate::view::search_input_id(),
-        TextInputFocusCheckResult::Search(request),
-    )))
+    read_field_focus(TextField::Search)
+        .map(move |focused| Message::SearchInputFocusChecked(request, focused.into()))
 }
 
 impl FileBrowser {
@@ -220,11 +201,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 现在开窗用的图标。
-    pub(super) fn window_icon(&self) -> Option<window::Icon> {
-        crate::app_icon::window_icon(self.window_icon_appearance)
-    }
-
     /// 窗口图标跟着界面的深浅走（系统深浅、设置里改的都算）：update 出口比一次，变了才给每个窗口换，
     /// 预览引擎以后开的窗口也换。
     pub(super) fn sync_window_icons(&mut self) -> Task<Message> {
@@ -238,9 +214,9 @@ impl FileBrowser {
         let Some(icon) = crate::app_icon::window_icon(appearance) else {
             return Task::none();
         };
-        self.preview_engine.window_identity.icon = Some(icon.clone());
+        self.preview_engine.window_identity.icon = Some(icon);
         let windows = std::iter::once(self.main_window).chain(self.preview_engine.preview_window);
-        Task::batch(windows.map(|window| crate::task::Task::iced(window::set_icon(window, icon.clone()))))
+        Task::batch(windows.map(|window| Task::window(window, WindowRequest::SetIcon(appearance))))
     }
 
     /// 开着就提到前面；没开先量主窗口所在的屏幕多大、读出记住的大小（在后台读库），都有了再开
@@ -251,7 +227,7 @@ impl FileBrowser {
             return Task::none();
         }
         let store = self.state_database.clone().map(WindowSizeStore::from);
-        crate::task::Task::iced(window::monitor_size(self.main_window)).then(move |screen| {
+        ask_window(self.main_window, WindowRequest::ReadMonitorSize).then(move |screen| {
             Task::perform(
                 crate::commands::read_window_sizes(store.clone(), SETTINGS_WINDOW_KEY),
                 move |remembered| Message::SettingsWindowPlaced { screen, remembered },
@@ -262,13 +238,13 @@ impl FileBrowser {
     /// 屏幕量好了，开设置窗口：这块屏幕上记过大小就照它开。量的时候又点了一次的，第二次回来时已经开着了。
     pub(super) fn open_settings_window(
         &mut self,
-        screen: Option<iced::Size>,
+        screen: Option<(f32, f32)>,
         remembered: &[StoredWindowSize],
     ) -> Task<Message> {
         if self.settings_window.is_none() {
             self.settings_window = Some(SettingsWindow::open(
                 self.interface_scale(),
-                screen.map(|size| (size.width, size.height)),
+                screen,
                 remembered,
             ));
         }
@@ -813,7 +789,14 @@ impl FileBrowser {
                         pending_height = pending_size.height,
                         "preview resize still pending"
                     );
-                    return crate::task::Task::iced(window::resize(window, preview_window_size_for_content(pending_size)));
+                    let size = preview_window_size_for_content(pending_size);
+                    return Task::window(
+                        window,
+                        WindowRequest::Resize {
+                            width: size.width,
+                            height: size.height,
+                        },
+                    );
                 }
             } else {
                 preview_engine.preview_size = resized_size;

@@ -280,6 +280,8 @@ pub struct IconView {
     /// 边长（逻辑像素）。
     size: f32,
     tone: Tone,
+    /// 不跟主题的颜色（文件夹设的颜色、标签色）：设了就不用 `tone`。
+    color: Option<Color>,
 }
 
 pub fn icon(icon: Icon) -> IconView {
@@ -287,6 +289,7 @@ pub fn icon(icon: Icon) -> IconView {
         icon,
         size: 20.0,
         tone: Tone::Text,
+        color: None,
     }
 }
 
@@ -298,6 +301,12 @@ impl IconView {
 
     pub fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    /// 画成这个颜色，不跟主题（用户给文件夹设的颜色、标签色）。能跟主题的用 [`Self::tone`]。
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
         self
     }
 }
@@ -328,7 +337,10 @@ impl<S: 'static> Widget<S> for IconView {
             side,
             side,
         );
-        draw_icon(painter, &self.icon, frame, cx.theme.palette.tone(self.tone));
+        let color = self
+            .color
+            .unwrap_or_else(|| cx.theme.palette.tone(self.tone));
+        draw_icon(painter, &self.icon, frame, color);
     }
 }
 

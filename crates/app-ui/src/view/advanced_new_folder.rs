@@ -29,7 +29,10 @@ const PANEL_WIDTH: f32 = 480.0;
 const NAME_EDITOR_HEIGHT: f32 = 140.0;
 const PREVIEW_HEIGHT: f32 = 160.0;
 
-pub(super) fn advanced_new_folder_panel(state: &AdvancedNewFolderState) -> Element<'_, Message> {
+pub(super) fn advanced_new_folder_panel<'a>(
+    state: &'a AdvancedNewFolderState,
+    names_editor: &'a iced::widget::text_editor::Content,
+) -> Element<'a, Message> {
     let planned = state.plan_detailed();
 
     let mode_row = segmented_choice_row(vec![
@@ -52,7 +55,7 @@ pub(super) fn advanced_new_folder_panel(state: &AdvancedNewFolderState) -> Eleme
     ]);
 
     let editor: Element<'_, Message> = match state.mode {
-        AdvancedNewFolderMode::NameList => text_area(&state.editor_content)
+        AdvancedNewFolderMode::NameList => text_area(names_editor)
             .on_action(|action| {
                 Message::AdvancedNewFolder(AdvancedNewFolderMessage::DraftEdited(action))
             })

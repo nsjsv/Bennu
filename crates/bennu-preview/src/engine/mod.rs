@@ -338,7 +338,10 @@ impl PreviewEngine {
             PreviewMessage::AudioLyricsBrowsed(lines) => self.browse_audio_lyrics(lines),
             PreviewMessage::AudioLyricsLineSelected(index) => self.seek_to_lyric_line(index),
             PreviewMessage::CopyToolInstallCommand(tool) => match tool.install_command() {
-                Some(command) => crate::task::iced(iced::clipboard::write(command.to_owned())),
+                Some(command) => crate::task::write_clipboard(
+                    crate::text_document::ClipboardTarget::Standard,
+                    command.to_owned(),
+                ),
                 None => Task::none(),
             },
             PreviewMessage::VideoPreviewPlaybackToggled => self.toggle_video_preview_playback(),
@@ -418,7 +421,7 @@ mod size_check;
 mod sqlite;
 mod svg_detail;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod text;
 mod text_find;
 mod tree;

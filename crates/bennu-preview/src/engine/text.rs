@@ -142,10 +142,7 @@ impl super::PreviewEngine {
             TextReadReplyKind::Selection {
                 target,
                 outcome: Ok(text),
-            } if !text.is_empty() => match target {
-                ClipboardTarget::Standard => crate::task::iced(iced::clipboard::write(text)),
-                ClipboardTarget::Primary => crate::task::iced(iced::clipboard::write_primary(text)),
-            },
+            } if !text.is_empty() => crate::task::write_clipboard(target, text),
             TextReadReplyKind::Selection { .. } => Task::none(),
             TextReadReplyKind::Reopened(outcome) => self.accept_reopened_text(outcome),
         }

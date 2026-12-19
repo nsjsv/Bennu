@@ -141,4 +141,5 @@ pub mod commands;
 // 组合宿主），Message::Preview 路由的引擎侧入口。
 pub mod engine;
 pub mod task;
+pub mod tondo_panel;
 pub mod zoom_tiles;

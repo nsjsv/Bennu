@@ -716,6 +716,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tokio-util",
+ "tondo",
  "tondo-ui",
  "tool-confinement",
  "tracing",

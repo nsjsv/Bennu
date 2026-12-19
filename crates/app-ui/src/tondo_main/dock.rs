@@ -10,6 +10,7 @@ use tondo_ui::{
 use super::{dock_actions, dock_folders, dock_info, dock_tasks, MainShell};
 use crate::app::dock_hover::DockHoverMessage;
 use crate::app::right_dock::RightDockMessage;
+use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
 use crate::config::{MAX_RIGHT_DOCK_WIDTH, MIN_COLUMN_WIDTH, MIN_RIGHT_DOCK_WIDTH};
 use crate::model::Message;
 use crate::right_dock::{DockPanel, DropTarget};
@@ -97,14 +98,18 @@ fn target(drop: DockDrop) -> DropTarget {
     }
 }
 
-/// 一格里显示着的面板。预览还是 iced 画的，搬过来以前这一格空着。
+/// 一格里显示着的面板。
 fn panel(shell: &MainShell, panel: DockPanel) -> Element<MainShell> {
     match panel {
         DockPanel::Info => dock_info::info(shell),
         DockPanel::FolderTree => dock_folders::folders(shell),
         DockPanel::QuickActions => dock_actions::actions(shell),
         DockPanel::TaskLog => dock_tasks::tasks(shell),
-        DockPanel::Preview => space(fill(), fill()).into(),
+        DockPanel::Preview => container(bennu_preview::tondo_panel::docked_preview(shell))
+            .padding(PANEL_CONTENT_PADDING)
+            .width(fill())
+            .height(fill())
+            .into(),
     }
 }
 

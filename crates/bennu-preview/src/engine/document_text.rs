@@ -74,7 +74,10 @@ impl super::PreviewEngine {
             }
             DocumentTextMessage::CopyRequested => {
                 return document.selected_text().map_or_else(Task::none, |text| {
-                    crate::task::iced(iced::clipboard::write(text))
+                    crate::task::write_clipboard(
+                        crate::text_document::ClipboardTarget::Standard,
+                        text,
+                    )
                 });
             }
         };

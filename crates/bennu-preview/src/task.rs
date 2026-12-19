@@ -9,6 +9,11 @@ pub type Task<T> = tondo_ui::Task<T, PreviewRequest>;
 pub type Action<T> = tondo_ui::task::Action<T, PreviewRequest>;
 
 pub enum PreviewRequest {
+    /// 复制选中的字、安装命令：放进剪贴板（或选中即复制的主选区）。
+    WriteClipboard {
+        target: crate::text_document::ClipboardTarget,
+        text: String,
+    },
     /// 还是 iced 说法的事（开关预览窗口、控件操作）：只有 iced 宿主做得了；1b 以后换成自己的说法，iced 删掉时跟着删。
     Iced(iced_runtime::Action<Infallible>),
 }
@@ -39,6 +44,14 @@ pub fn from_iced<T: Send + 'static, R: Send + 'static>(
     }))
 }
 
+/// 放进剪贴板。
+pub fn write_clipboard<T: Send + 'static>(
+    target: crate::text_document::ClipboardTarget,
+    text: String,
+) -> Task<T> {
+    Task::request(PreviewRequest::WriteClipboard { target, text })
+}
+
 /// 预览自己的 iced 说法的活。
 pub fn iced<T: Send + 'static>(task: iced::Task<T>) -> Task<T> {
     from_iced(task, PreviewRequest::Iced)
@@ -52,5 +65,9 @@ pub fn into_iced<T: Send + 'static>(task: Task<T>) -> iced::Task<T> {
     iced::Task::stream(stream).then(|action| match action {
         Action::Output(output) => iced::Task::done(output),
         Action::Request(PreviewRequest::Iced(effect)) => iced_runtime::task::effect(effect),
+        Action::Request(PreviewRequest::WriteClipboard { target, text }) => match target {
+            crate::text_document::ClipboardTarget::Standard => iced::clipboard::write(text),
+            crate::text_document::ClipboardTarget::Primary => iced::clipboard::write_primary(text),
+        },
     })
 }

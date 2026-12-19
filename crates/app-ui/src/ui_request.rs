@@ -90,8 +90,17 @@ pub(crate) enum ClipboardTarget {
 
 impl From<bennu_preview::task::PreviewRequest> for UiRequest {
     fn from(request: bennu_preview::task::PreviewRequest) -> Self {
+        use bennu_preview::task::PreviewRequest;
+        use bennu_preview::text_document::ClipboardTarget as PreviewClipboard;
         match request {
-            bennu_preview::task::PreviewRequest::Iced(effect) => Self::Iced(effect),
+            PreviewRequest::WriteClipboard { target, text } => Self::WriteClipboard {
+                target: match target {
+                    PreviewClipboard::Standard => ClipboardTarget::Standard,
+                    PreviewClipboard::Primary => ClipboardTarget::Primary,
+                },
+                text,
+            },
+            PreviewRequest::Iced(effect) => Self::Iced(effect),
         }
     }
 }

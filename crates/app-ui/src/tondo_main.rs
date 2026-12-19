@@ -243,6 +243,29 @@ impl MainShell {
     }
 }
 
+/// 停靠栏里的预览（`bennu_preview::tondo_panel`）读的、交回的。
+impl bennu_preview::tondo_panel::PreviewHost for MainShell {
+    fn preview_engine(&self) -> &bennu_preview::engine::PreviewEngine {
+        &self.browser.preview_engine
+    }
+
+    fn dispatch_preview(&mut self, message: bennu_preview::preview_message::PreviewMessage) {
+        self.dispatch(Message::Preview(message));
+    }
+
+    fn file_icon_style(&self) -> bennu_theme::file_icons::FileIconStyle {
+        self.browser.user_config().file_icon_style
+    }
+
+    fn entry_icon(&self, icon: bennu_preview::entry_icons::EntryIcon, side: f32) -> Element<Self> {
+        self.pictures.entry_icon(icon, self.browser.is_dark(), side)
+    }
+
+    fn symbol(&self, symbol: bennu_theme::icons::IconSymbol) -> tondo_ui::Icon {
+        self.pictures.symbol(symbol)
+    }
+}
+
 impl App for MainShell {
     /// 关了窗口马上收起；还有没做完的复制、移动就在后台做完、存好设置再退出（[`App::background_work`]）。这期间
     /// 又有人要窗口（再次启动）状态机回到开着，窗口重新出来。

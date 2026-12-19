@@ -80,8 +80,15 @@ impl<S: 'static> Widget<S> for Delayed<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        // 新建的控件框架推一步：从这时起计时。
-        let wake = (!self.timing).then_some(self.delay);
+        // 新建的控件框架推一步：从这时起计时。不用等的这一步就开始淡入，不空一帧等叫醒。
+        let wake = match (self.timing, self.delay.is_zero()) {
+            (false, true) => {
+                self.shown.set_target(1.0);
+                None
+            }
+            (false, false) => Some(self.delay),
+            (true, _) => None,
+        };
         self.timing = true;
         self.shown.step(seconds);
         Animation {

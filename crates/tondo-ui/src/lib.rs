@@ -21,6 +21,7 @@ mod widget;
 mod widgets {
     pub mod button;
     pub(crate) mod caret_breath;
+    pub mod checkerboard;
     pub mod choice;
     pub mod context_menu;
     pub mod delayed;
@@ -28,6 +29,7 @@ mod widgets {
     pub mod dock;
     pub mod drop_area;
     pub(crate) mod edit_menu;
+    pub mod fitted;
     pub mod flow;
     mod glass;
     pub mod icon;
@@ -96,12 +98,14 @@ pub use widget::{
     Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::button::{button, Button, ButtonStyle};
+pub use widgets::checkerboard::{checkerboard, Checkerboard};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::delayed::{delayed, Delayed};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::dock::{dock, Dock, DockDrop};
 pub use widgets::drop_area::{drop_area, DropArea};
+pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};
 pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};

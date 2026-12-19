@@ -5,7 +5,7 @@ fn close(actual: f32, expected: f32, tolerance: f32) -> bool {
 }
 
 fn sdr(matrix: YuvMatrix) -> ColorParams {
-    ColorParams::new(
+    color_params(
         VideoColor {
             matrix,
             transfer: VideoTransfer::Sdr,
@@ -38,7 +38,7 @@ fn bt601_uses_its_own_coefficients() {
 
 #[test]
 fn ten_bit_samples_in_sixteen_bit_containers_match_eight_bit_codes() {
-    let params = ColorParams::new(
+    let params = color_params(
         VideoColor {
             matrix: YuvMatrix::Bt709,
             transfer: VideoTransfer::Sdr,
@@ -82,7 +82,7 @@ fn highlight_compression_keeps_shadows_and_caps_the_peak() {
 
 #[test]
 fn hdr_white_lands_on_display_white_without_clipping_midtones() {
-    let pq = ColorParams::new(
+    let pq = color_params(
         VideoColor {
             matrix: YuvMatrix::Bt2020,
             transfer: VideoTransfer::Pq,

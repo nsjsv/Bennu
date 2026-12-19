@@ -19,7 +19,7 @@ use crate::video_preview::VideoColor;
 
 mod color;
 
-use color::ColorParams;
+use color::color_params;
 pub(crate) use color::SampleDepth;
 
 /// 缩小显示时每轴最多取几点：右侧面板放 1080p 也够用（约 5 倍缩小）。
@@ -29,19 +29,18 @@ const IDLE_TRIMS_BEFORE_RELEASE: u32 = 120;
 
 static NEXT_PICTURE_ID: AtomicU64 = AtomicU64::new(1);
 
-/// 一帧画面：ffmpeg nv12 / p010le 的原样字节，亮度层在前、色度交错层在后。宽高是偶数。
+/// 一帧画面：ffmpeg nv12 / p010le 的原样字节，亮度层在前、色度交错层在后。宽高是偶数。字节放在 Tondo 的
+/// [`tondo::VideoFrame`] 里：Tondo 的界面直接画它（显卡上换颜色），iced 这一路也从它读两层。
 pub struct VideoPicture {
     id: u64,
-    width: u32,
-    height: u32,
-    depth: SampleDepth,
+    frame: tondo::VideoFrame,
     color: VideoColor,
-    bytes: Vec<u8>,
     /// 软件渲染时才用的 RGBA 图，第一次画时转。
     software: OnceLock<image::Handle>,
 }
 
 impl VideoPicture {
+    /// `width`、`height` 是偶数，`bytes` 正好是一帧（[`picture_bytes`]）：出帧的设置（`FramePlan`）保证这两样。
     pub(crate) fn new(
         width: u32,
         height: u32,
@@ -49,37 +48,45 @@ impl VideoPicture {
         color: VideoColor,
         bytes: Vec<u8>,
     ) -> Self {
-        debug_assert_eq!(bytes.len(), picture_bytes(width, height, depth));
+        let frame = tondo::VideoFrame::new(width, height, depth, color_params(color, depth), bytes)
+            .expect("出帧的设置保证偶数宽高、一帧正好这么多字节");
         Self {
             id: NEXT_PICTURE_ID.fetch_add(1, Ordering::Relaxed),
-            width,
-            height,
-            depth,
+            frame,
             color,
-            bytes,
             software: OnceLock::new(),
         }
     }
 
     pub fn width(&self) -> u32 {
-        self.width
+        self.frame.width()
     }
 
     pub fn height(&self) -> u32 {
-        self.height
+        self.frame.height()
+    }
+
+    fn depth(&self) -> SampleDepth {
+        self.frame.depth()
+    }
+
+    /// Tondo 画这一帧用的。
+    pub fn frame(&self) -> &tondo::VideoFrame {
+        &self.frame
     }
 
     #[cfg(test)]
     pub(crate) fn same_pixels(&self, other: &VideoPicture) -> bool {
-        self.bytes == other.bytes
+        self.frame.luma_bytes() == other.frame.luma_bytes()
+            && self.frame.chroma_bytes() == other.frame.chroma_bytes()
     }
 
     fn luma_bytes(&self) -> &[u8] {
-        &self.bytes[..self.width as usize * self.height as usize * self.depth.bytes()]
+        self.frame.luma_bytes()
     }
 
     fn chroma_bytes(&self) -> &[u8] {
-        &self.bytes[self.width as usize * self.height as usize * self.depth.bytes()..]
+        self.frame.chroma_bytes()
     }
 
     fn software_image(&self) -> &image::Handle {
@@ -88,7 +95,7 @@ impl VideoPicture {
 
     /// 在 CPU 上按同一套公式换成 RGBA：颜色（含 HDR 压缩）和显卡画出来的一样。
     pub(crate) fn rgba_image(&self) -> image::Handle {
-        image::Handle::from_rgba(self.width, self.height, software_rgba(self))
+        image::Handle::from_rgba(self.width(), self.height(), self.frame.rgba_bytes())
     }
 }
 
@@ -97,9 +104,9 @@ impl fmt::Debug for VideoPicture {
         formatter
             .debug_struct("VideoPicture")
             .field("id", &self.id)
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .field("depth", &self.depth)
+            .field("width", &self.width())
+            .field("height", &self.height())
+            .field("depth", &self.depth())
             .finish()
     }
 }
@@ -145,11 +152,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for VideoSurface {
         let bounds = layout.bounds();
         let picture = &self.picture;
         let scale =
-            (bounds.width / picture.width as f32).min(bounds.height / picture.height as f32);
+            (bounds.width / picture.width() as f32).min(bounds.height / picture.height() as f32);
         if !(scale.is_finite() && scale > 0.0) {
             return;
         }
-        let size = Size::new(picture.width as f32 * scale, picture.height as f32 * scale);
+        let size = Size::new(
+            picture.width() as f32 * scale,
+            picture.height() as f32 * scale,
+        );
         let fitted = Rectangle::new(
             bounds.center() - iced::Vector::new(size.width / 2.0, size.height / 2.0),
             size,
@@ -169,37 +179,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for VideoSurface {
             ),
         }
     }
-}
-
-/// 软件渲染兜底：逐像素按 `ColorParams::display_rgb` 转；色度一块 2×2 共用（不插值）。
-fn software_rgba(picture: &VideoPicture) -> Vec<u8> {
-    let params = ColorParams::new(picture.color, picture.depth);
-    let width = picture.width as usize;
-    let height = picture.height as usize;
-    let sample = |bytes: &[u8], index: usize| -> f32 {
-        match picture.depth {
-            SampleDepth::Eight => f32::from(bytes[index]),
-            SampleDepth::Sixteen => {
-                f32::from(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]))
-            }
-        }
-    };
-    let luma = picture.luma_bytes();
-    let chroma = picture.chroma_bytes();
-    let mut rgba = Vec::with_capacity(width * height * 4);
-    for row in 0..height {
-        for column in 0..width {
-            let chroma_index = (row / 2) * width + (column / 2) * 2;
-            let rgb = params.display_rgb(
-                sample(luma, row * width + column),
-                sample(chroma, chroma_index),
-                sample(chroma, chroma_index + 1),
-            );
-            rgba.extend(rgb.map(|channel| (channel * 255.0).round() as u8));
-            rgba.push(u8::MAX);
-        }
-    }
-    rgba
 }
 
 #[derive(Debug)]
@@ -359,7 +338,7 @@ impl VideoPipeline {
                     .position(|slot| {
                         !slot.used_since_trim
                             && (slot.width, slot.height, slot.depth)
-                                == (picture.width, picture.height, picture.depth)
+                                == (picture.width(), picture.height(), picture.depth())
                     })
                     .unwrap_or_else(|| {
                         self.slots.push(self.new_slot(device, picture));
@@ -391,7 +370,7 @@ impl VideoPipeline {
     }
 
     fn new_slot(&self, device: &wgpu::Device, picture: &VideoPicture) -> TextureSlot {
-        let (luma_format, chroma_format) = match picture.depth {
+        let (luma_format, chroma_format) = match picture.depth() {
             SampleDepth::Eight => (wgpu::TextureFormat::R8Uint, wgpu::TextureFormat::Rg8Uint),
             SampleDepth::Sixteen => (wgpu::TextureFormat::R16Uint, wgpu::TextureFormat::Rg16Uint),
         };
@@ -413,14 +392,14 @@ impl VideoPipeline {
         };
         let luma = texture(
             "bennu_preview.video.luma",
-            picture.width,
-            picture.height,
+            picture.width(),
+            picture.height(),
             luma_format,
         );
         let chroma = texture(
             "bennu_preview.video.chroma",
-            picture.width / 2,
-            picture.height / 2,
+            picture.width() / 2,
+            picture.height() / 2,
             chroma_format,
         );
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
@@ -453,9 +432,9 @@ impl VideoPipeline {
         });
         TextureSlot {
             picture_id: 0,
-            width: picture.width,
-            height: picture.height,
-            depth: picture.depth,
+            width: picture.width(),
+            height: picture.height(),
+            depth: picture.depth(),
             luma,
             chroma,
             uniforms,
@@ -467,7 +446,7 @@ impl VideoPipeline {
 }
 
 fn upload(queue: &wgpu::Queue, slot: &TextureSlot, picture: &VideoPicture) {
-    let row_bytes = picture.width * picture.depth.bytes() as u32;
+    let row_bytes = picture.width() * picture.depth().bytes() as u32;
     let write = |texture: &wgpu::Texture, bytes: &[u8], width, height| {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -493,23 +472,23 @@ fn upload(queue: &wgpu::Queue, slot: &TextureSlot, picture: &VideoPicture) {
     write(
         &slot.luma,
         picture.luma_bytes(),
-        picture.width,
-        picture.height,
+        picture.width(),
+        picture.height(),
     );
     write(
         &slot.chroma,
         picture.chroma_bytes(),
-        picture.width / 2,
-        picture.height / 2,
+        picture.width() / 2,
+        picture.height() / 2,
     );
 }
 
 /// 按 `video.wgsl` 的 `Params` 排好的字节。`output` 是画面在屏幕上的物理像素大小。
 fn uniform_bytes(picture: &VideoPicture, output: Size, target_is_srgb: bool) -> Vec<u8> {
-    let color = ColorParams::new(picture.color, picture.depth);
+    let color = color_params(picture.color, picture.depth());
     let footprint = [
-        picture.width as f32 / output.width.max(1.0),
-        picture.height as f32 / output.height.max(1.0),
+        picture.width() as f32 / output.width.max(1.0),
+        picture.height() as f32 / output.height.max(1.0),
     ];
     let taps = footprint.map(|ratio| ratio.ceil().clamp(1.0, MAX_TAPS_PER_AXIS));
     let mut modes = color.modes;
@@ -520,8 +499,8 @@ fn uniform_bytes(picture: &VideoPicture, output: Size, target_is_srgb: bool) -> 
         color.rows[2],
         modes,
         [
-            picture.width as f32,
-            picture.height as f32,
+            picture.width() as f32,
+            picture.height() as f32,
             taps[0],
             taps[1],
         ],

@@ -1,0 +1,210 @@
+//! 条目身上用户给的样子：文件夹设的颜色、小图标（和 iced 版 `bennu_preview::folder_looks` 同一条规则），文件名旁的
+//! 标签圆点（`bennu_preview::tag_looks` 同一套颜色）。主窗口和文件选择门户都用。
+
+use bennu_preview::entry_icons::EntryIcon;
+use bennu_preview::folder_looks::{
+    emblem_symbol, folder_motive, motive_color, EMBLEM_DROP, EMBLEM_SCALE,
+};
+use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
+use bennu_theme::file_icons::{FileIcon, FolderMotive};
+use bennu_theme::icons::IconSymbol;
+use file_core::{DirectoryEntry, FolderStyle, TagColor};
+use tondo::Color;
+use tondo_ui::{
+    container, icon, layers, row, space, text, Align, Edges, Element, Icon, TextSize, Tone,
+};
+
+use crate::pictures::{parse_file_icon, Pictures};
+
+/// 标签圆点多大、隔多远（和 iced 版一样）。
+const TAG_DOT: f32 = 8.0;
+const TAG_DOT_GAP: f32 = 3.0;
+/// 圆点：一个白的圆，画的时候整个染成标签色。
+const DOT_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#fff"/></svg>"##;
+
+/// 标签色在深浅背景上的样子。
+pub fn tag_color(color: TagColor, dark: bool) -> Color {
+    let rgb = tag_rgb(color, dark);
+    Color::rgba(
+        f32::from((rgb >> 16) as u8) / 255.0,
+        f32::from((rgb >> 8) as u8) / 255.0,
+        f32::from(rgb as u8) / 255.0,
+        1.0,
+    )
+}
+
+fn tondo_color(color: iced_core::Color) -> Color {
+    Color::rgba(color.r, color.g, color.b, color.a)
+}
+
+fn iced_color(color: Color) -> iced_core::Color {
+    iced_core::Color::from_rgba(color.r, color.g, color.b, color.a)
+}
+
+impl Pictures {
+    /// 条目的图标，文件夹设了样式（颜色、小图标）就按样式画：彩色图标按层重画，单色的是线条文件夹上叠小图标；
+    /// 没设的照常（[`Pictures::entry_icon`]）。
+    pub fn styled_entry_icon<A: 'static>(
+        &self,
+        icon: EntryIcon,
+        style: Option<&FolderStyle>,
+        dark: bool,
+        size: f32,
+    ) -> Element<A> {
+        let Some(style) = style.filter(|style| !style.is_default()) else {
+            return self.entry_icon(icon, dark, size);
+        };
+        match icon {
+            EntryIcon::Colored(folder) => self.layered_folder(folder, style, dark, size),
+            EntryIcon::Monochrome(_) => self.line_folder(style, dark, size),
+        }
+    }
+
+    /// 彩色文件夹：颜色和小图案各改各的。设了颜色就把文件夹染成它，没设的保持本来的颜色；设了小图标就换上它的
+    /// 图案，没设的留着本来的（下载的箭头、src 的尖括号）。
+    fn layered_folder<A: 'static>(
+        &self,
+        folder: FileIcon,
+        style: &FolderStyle,
+        dark: bool,
+        size: f32,
+    ) -> Element<A> {
+        let parts = folder
+            .folder_parts()
+            .expect("只有文件夹有样式（file-core 只给文件夹读样式）");
+        let chosen = style.color.map(|color| tag_color(color, dark));
+        let Some(shape) = self.file_svg(parts.shape) else {
+            return space(size, size).into();
+        };
+        let shape = icon(Icon::Svg(shape))
+            .size(size)
+            .color(chosen.unwrap_or_else(|| tondo_color(parts.color)));
+        let Some(motive) = folder_motive(style.emblem, parts) else {
+            return shape.into();
+        };
+        let Some(svg) = self.motive_svg(motive) else {
+            return shape.into();
+        };
+        let motive: Element<A> = match motive.color() {
+            // 标志（python、gitlab……）原样画。
+            None => tondo_ui::svg(svg).width(size).height(size).into(),
+            Some(_) => icon(Icon::Svg(svg))
+                .size(size)
+                .color(tondo_color(motive_color(chosen.map(iced_color), parts)))
+                .into(),
+        };
+        layers(vec![shape.into(), motive]).into()
+    }
+
+    /// 单色（线条）文件夹：设了颜色的染成它，小图标缩小了放在文件夹身子上。
+    fn line_folder<A: 'static>(&self, style: &FolderStyle, dark: bool, size: f32) -> Element<A> {
+        let mut folder = icon(self.symbol(IconSymbol::Folder)).size(size);
+        if let Some(color) = style.color {
+            folder = folder.color(tag_color(color, dark));
+        }
+        let Some(emblem) = style.emblem else {
+            return folder.into();
+        };
+        let emblem = icon(self.symbol(emblem_symbol(emblem))).size((size * EMBLEM_SCALE).round());
+        let emblem = container(emblem)
+            .center()
+            .width(size)
+            .height(size)
+            .padding(Edges {
+                top: size * EMBLEM_DROP,
+                ..Edges::ZERO
+            });
+        layers(vec![folder.into(), emblem.into()]).into()
+    }
+
+    /// 文件名旁的标签圆点；没有标签（或还没读到）时没有。多了少画一个、换成「+N」。
+    pub fn tag_dots<A: 'static>(&self, entry: &DirectoryEntry, dark: bool) -> Option<Element<A>> {
+        let tags = entry.tags().filter(|tags| !tags.is_empty())?;
+        let (shown, more) = shown_tag_dots(tags.len());
+        let dot = self.dot_svg()?;
+        let mut parts: Vec<Element<A>> = tags
+            .iter()
+            .take(shown)
+            .map(|tag| {
+                icon(Icon::Svg(dot.clone()))
+                    .size(TAG_DOT)
+                    .color(tag_color(tag.color, dark))
+                    .into()
+            })
+            .collect();
+        if let Some(more) = more {
+            parts.push(
+                text(format!("+{more}"))
+                    .size(TextSize::Caption)
+                    .tone(Tone::Muted)
+                    .into(),
+            );
+        }
+        Some(row(parts).gap(TAG_DOT_GAP).align(Align::Center).into())
+    }
+
+    fn file_svg(&self, icon: FileIcon) -> Option<tondo::Svg> {
+        self.file_icons
+            .borrow_mut()
+            .entry(icon)
+            .or_insert_with(|| parse_file_icon(icon))
+            .clone()
+    }
+
+    fn motive_svg(&self, motive: FolderMotive) -> Option<tondo::Svg> {
+        self.motives
+            .borrow_mut()
+            .entry(motive)
+            .or_insert_with(|| parse_bundled(motive.svg_bytes(), "folder motive"))
+            .clone()
+    }
+
+    fn dot_svg(&self) -> Option<tondo::Svg> {
+        self.dot
+            .get_or_init(|| parse_bundled(DOT_SVG.as_bytes(), "tag dot"))
+            .clone()
+    }
+}
+
+/// 程序自带的 SVG；解析不了（不该有）的记下来，空着不画，不拦着别的。
+#[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
+fn parse_bundled(bytes: &[u8], what: &str) -> Option<tondo::Svg> {
+    match tondo::Svg::parse(bytes) {
+        Ok(svg) => Some(svg),
+        Err(error) => {
+            tracing::error!(what, %error, "a bundled picture could not be parsed");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_pictures_parse() {
+        let pictures = Pictures::default();
+        assert!(pictures.dot_svg().is_some());
+        for motive in [
+            FolderMotive::STAR,
+            FolderMotive::DOWNLOAD,
+            FolderMotive::SRC,
+        ] {
+            assert!(pictures.motive_svg(motive).is_some(), "{motive:?}");
+        }
+    }
+
+    #[test]
+    fn tag_colors_follow_the_iced_table() {
+        let red = tag_color(TagColor::Red, false);
+        assert_eq!(
+            (
+                (red.r * 255.0).round() as u8,
+                (red.g * 255.0).round() as u8,
+                (red.b * 255.0).round() as u8
+            ),
+            (0xE5, 0x48, 0x4D)
+        );
+    }
+}

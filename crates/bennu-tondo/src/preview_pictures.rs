@@ -75,7 +75,11 @@ impl PreviewPictures {
             return lookup;
         }
         self.pictures.push((*id, Picture::Converting(pixels.len())));
-        let mut kept: usize = self.pictures.iter().map(|(_, picture)| picture.bytes()).sum();
+        let mut kept: usize = self
+            .pictures
+            .iter()
+            .map(|(_, picture)| picture.bytes())
+            .sum();
         while self.pictures.len() > KEPT && kept > KEPT_BYTES {
             kept -= self.pictures.remove(0).1.bytes();
         }
@@ -126,7 +130,10 @@ mod tests {
             assert!(matches!(pictures.lookup(handle), PreviewLookup::NotYet));
             pictures.converted(id, convert(width, height, &pixels));
         }
-        assert!(matches!(pictures.lookup(&handles[4]), PreviewLookup::Ready(_)));
+        assert!(matches!(
+            pictures.lookup(&handles[4]),
+            PreviewLookup::Ready(_)
+        ));
         assert!(
             matches!(pictures.lookup(&handles[0]), PreviewLookup::Convert { .. }),
             "最早的那张被扔了"

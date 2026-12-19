@@ -196,6 +196,7 @@ fn lane_row(
         .width(fill())
         .into(),
     ];
+    parts.extend(shell.pictures.tag_dots(entry, shell.dark()));
     if entry.followed_kind() == FileKind::Directory {
         parts.push(
             icon(shell.pictures.symbol(IconSymbol::ChevronRight))

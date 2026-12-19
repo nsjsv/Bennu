@@ -164,6 +164,11 @@ impl PortalShell {
         self.listen();
     }
 
+    /// 界面是深色的：彩色文件图标、标签色按它挑深浅。
+    fn dark(&self) -> bool {
+        bennu_theme::ui_colors(&self.daemon.look.theme).mode == bennu_theme::AppearanceMode::Dark
+    }
+
     /// 发给窗口 `window` 的会话。
     fn session_message(
         &mut self,

@@ -242,13 +242,14 @@ fn cell(
     let metadata = entry.metadata();
     let known = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
     match column {
-        ListColumn::Name => row![
-            entry_icon(shell, session, entry, ROW_ICON),
-            super::editing::entry_name(shell, portal, session, entry, tone),
-        ]
-        .gap(10.0)
-        .align(Align::Center)
-        .into(),
+        ListColumn::Name => {
+            let mut parts = vec![
+                entry_icon(shell, session, entry, ROW_ICON),
+                super::editing::entry_name(shell, portal, session, entry, tone),
+            ];
+            parts.extend(shell.pictures.tag_dots(entry, shell.dark()));
+            row(parts).gap(10.0).align(Align::Center).into()
+        }
         ListColumn::Location => {
             let folder = entry.path().parent().unwrap_or(entry.path());
             let shown = match folder.strip_prefix(session.home_dir()) {
@@ -292,7 +293,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 false => Tone::Text,
             };
             column![
-                entry_icon(shell, session, entry, GRID_ICON),
+                grid_icon(shell, session, entry),
                 text(entry.name().to_string_lossy().into_owned())
                     .size(TextSize::Caption)
                     .tone(tone),
@@ -308,6 +309,24 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
     .on_select(chosen(portal))
     .on_activate(activated(portal))
     .on_shown(shown(portal))
+}
+
+/// 大图的图标；标签圆点叠在右上角（名字是居中的，旁边放不下，和 iced 版一样）。
+fn grid_icon(
+    shell: &PortalShell,
+    session: &PickerSession,
+    entry: &DirectoryEntry,
+) -> Element<PortalShell> {
+    let icon = entry_icon(shell, session, entry, GRID_ICON);
+    let Some(dots) = shell.pictures.tag_dots(entry, shell.dark()) else {
+        return icon;
+    };
+    let dots = container(dots)
+        .align_x(Align::End)
+        .align_y(Align::Start)
+        .width(GRID_ICON)
+        .height(GRID_ICON);
+    tondo_ui::layers(vec![icon, dots.into()]).into()
 }
 
 /// 列表或大图生成了哪几项：会话照它排缩略图、读扩展属性。
@@ -341,8 +360,10 @@ pub(super) fn entry_icon(
             .into();
     }
     let look = &shell.daemon.look;
-    let dark = bennu_theme::ui_colors(&look.theme).mode == bennu_theme::AppearanceMode::Dark;
-    shell
-        .pictures
-        .entry_icon(file_entry_icon(look.file_icon_style, entry), dark, side)
+    shell.pictures.styled_entry_icon(
+        file_entry_icon(look.file_icon_style, entry),
+        entry.folder_style(),
+        shell.dark(),
+        side,
+    )
 }

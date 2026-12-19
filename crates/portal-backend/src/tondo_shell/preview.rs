@@ -243,7 +243,7 @@ impl PreviewHost for PortalShell {
     }
 
     fn dark_theme(&self) -> bool {
-        bennu_theme::ui_colors(&self.daemon.look.theme).mode == bennu_theme::AppearanceMode::Dark
+        self.dark()
     }
 
     /// 门户只有预览窗口，内容多大按窗口大小算（[`PortalShell::preview_window_resized`]），不用这里的。

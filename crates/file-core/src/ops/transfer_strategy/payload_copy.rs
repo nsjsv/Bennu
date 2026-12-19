@@ -318,6 +318,7 @@ async fn try_kernel_range(
                         bytes_total,
                     });
                 }
+                yield_between_chunks().await;
             }
             Err(error) if first_chunk && is_unsupported_device_error(error) => {
                 return Err(StrategyFailure::UnsupportedDevice {
@@ -331,6 +332,14 @@ async fn try_kernel_range(
         strategy: PayloadCopyStrategy::KernelRange,
         bytes: bytes_done,
     })
+}
+
+/// 内核搬运是同步系统调用，循环里别的地方都不等（运行中的 `wait_until_running` 立刻返回），不让一下的话
+/// 整个文件拷完之前一直占着这条工作线程。刚发的进度唤醒的汇总任务排在这条线程上、别的线程拿不走，要等这个
+/// 文件拷完才轮到：慢盘上任务进度停好几秒再一下跳一大截（#5，2026-12-13 的录屏：U 盘或机械盘上每秒 20 多
+/// MiB，进度停在 208 MiB 六秒，目录体积一直在涨）。
+async fn yield_between_chunks() {
+    tokio::task::yield_now().await;
 }
 
 /// 跨文件系统时的内核搬运：源按显式偏移读，目标从它自己的读写位置（新建的空文件，从 0 开始）往后写；
@@ -370,6 +379,7 @@ async fn try_kernel_send(
                         bytes_total,
                     });
                 }
+                yield_between_chunks().await;
             }
             Err(error) if first_chunk && is_unsupported_device_error(error) => {
                 return Err(StrategyFailure::UnsupportedDevice {

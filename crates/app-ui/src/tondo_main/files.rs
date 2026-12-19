@@ -418,9 +418,17 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         false => list,
     };
     let groups = items.item_groups(&tr!("Folders"));
+    // 索引栏按组头列，最前面那段没有组头的文件夹不在栏上：栏上第一格是它后面那组。
+    let skipped = groups.len().saturating_sub(items.rail_entries().len());
+    let rail: Vec<(usize, String)> = items
+        .rail_entries()
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (skipped + index, entry.index_label.clone()))
+        .collect();
     let list = match groups.is_empty() {
         true => list,
-        false => list.groups(groups),
+        false => list.groups(groups).group_rail(rail),
     };
     let list = match location.expands_entries_in_place() {
         true => {

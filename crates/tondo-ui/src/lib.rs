@@ -56,6 +56,7 @@ mod widgets {
     pub(crate) mod press;
     pub mod reorder;
     pub mod reorder_bar;
+    pub mod reorder_row;
     pub mod reveal;
     pub mod ring;
     pub mod scroll;
@@ -144,6 +145,7 @@ pub use tondo::{Image, Svg, VideoFrame};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
 pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
+pub use widgets::reorder_row::{reorder_row, ReorderRow, ReorderRowElement};
 pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};

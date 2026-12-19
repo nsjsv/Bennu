@@ -791,6 +791,10 @@ mod edit_menu_tests;
 mod reorder_tests;
 
 #[cfg(test)]
+#[path = "reorder_row_tests.rs"]
+mod reorder_row_tests;
+
+#[cfg(test)]
 #[path = "move_tests.rs"]
 mod move_tests;
 

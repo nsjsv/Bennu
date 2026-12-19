@@ -1,0 +1,165 @@
+//! 能拖着换顺序的一排（标签条）：按下就选上、拖开才算、报从第几挪到第几、中键单独报、里面的关闭按钮照常点、
+//! 占满的平分剩下的宽。每一帧照样核对两条不变量（见 [`super::harness`]）。
+
+use tondo::{InputEvent, PointerButton};
+
+use super::harness::Harness;
+use crate::{container, fill, icon_button, reorder_row, row, text, App, Element, Icon, WindowId};
+
+/// 每个多宽、间隔（逻辑像素，测试窗口缩放是 1）；占满时四个平分 `WIDTH`。
+const TAB: f64 = 60.0;
+const GAP: f64 = 4.0;
+const WIDTH: u32 = 400;
+const Y: f64 = 15.0;
+
+#[derive(Default)]
+struct Tabs {
+    names: Vec<&'static str>,
+    /// 占满宽（终端的标签）还是按内容宽（每个 `TAB`）。
+    filled: bool,
+    selected: Vec<usize>,
+    closed: Vec<usize>,
+    moves: Vec<(usize, usize)>,
+}
+
+impl App for Tabs {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let tabs = self
+            .names
+            .iter()
+            .map(|name| {
+                let close = icon_button(Icon::Close).on_press(|app: &mut Tabs| app.closed.push(99));
+                let label = row![container(text(*name)).width(fill()), close].height(30.0);
+                let tab = match self.filled {
+                    true => container(label).width(fill()),
+                    false => container(label).width(TAB as f32),
+                };
+                Element::from(tab).key(*name)
+            })
+            .collect();
+        reorder_row(tabs)
+            .gap(GAP as f32)
+            .on_select(|app: &mut Tabs, index| app.selected.push(index))
+            .on_middle_press(|app: &mut Tabs, index| app.closed.push(index))
+            .on_move(|app: &mut Tabs, from, to| {
+                let name = app.names.remove(from);
+                app.names.insert(to, name);
+                app.moves.push((from, to));
+            })
+            .into()
+    }
+}
+
+fn tabs(names: &[&'static str], filled: bool) -> Harness<Tabs> {
+    let mut harness = Harness::new(
+        Tabs {
+            names: names.to_vec(),
+            filled,
+            ..Tabs::default()
+        },
+        WIDTH,
+        100,
+    );
+    harness.settle();
+    harness
+}
+
+/// 按内容宽时第 `index` 个左半边的横坐标（排好时；右半边是关闭按钮）。
+fn left_half(index: usize) -> f64 {
+    index as f64 * (TAB + GAP) + 10.0
+}
+
+fn press(harness: &mut Harness<Tabs>, x: f64, button: PointerButton) {
+    harness.send(InputEvent::PointerMoved { x, y: Y });
+    harness.send(InputEvent::PointerPressed { x, y: Y, button });
+}
+
+fn drag(harness: &mut Harness<Tabs>, x: f64) {
+    harness.send(InputEvent::PointerMoved { x, y: Y });
+    harness.settle();
+}
+
+fn release(harness: &mut Harness<Tabs>, x: f64, button: PointerButton) {
+    harness.send(InputEvent::PointerReleased { x, y: Y, button });
+    harness.settle();
+}
+
+#[test]
+fn pressing_a_tab_chooses_it_and_dragging_it_past_others_moves_it() {
+    let mut harness = tabs(&["一", "二", "三", "四"], false);
+    press(&mut harness, left_half(0), PointerButton::Primary);
+    assert_eq!(
+        harness.runtime.app().selected,
+        vec![0],
+        "按下就选上，不等松开"
+    );
+    // 拖过二、三：左边到了第三个的位置再往右一点。
+    drag(&mut harness, left_half(2) + 4.0);
+    assert!(harness.runtime.app().moves.is_empty(), "拖着时不报");
+    let lifted = harness.bounds_at(left_half(2) + 4.0, Y);
+    assert_eq!(lifted.x, (left_half(2) + 4.0 - 10.0) as i32, "跟着指针");
+    release(&mut harness, left_half(2) + 4.0, PointerButton::Primary);
+    assert_eq!(harness.runtime.app().moves, vec![(0, 2)]);
+    assert_eq!(harness.runtime.app().names, vec!["二", "三", "一", "四"]);
+    for index in 0..4 {
+        assert_eq!(
+            harness.bounds_at(left_half(index), Y).x,
+            (index as f64 * (TAB + GAP)) as i32,
+            "第 {index} 个落回排好的位置"
+        );
+    }
+}
+
+#[test]
+fn a_press_that_does_not_move_only_chooses() {
+    let mut harness = tabs(&["一", "二", "三"], false);
+    press(&mut harness, left_half(1), PointerButton::Primary);
+    drag(&mut harness, left_half(1) + 2.0);
+    release(&mut harness, left_half(1) + 2.0, PointerButton::Primary);
+    assert_eq!(harness.runtime.app().selected, vec![1]);
+    assert!(harness.runtime.app().moves.is_empty());
+    // 拖到头：出不了这一排，照样排到最后。
+    press(&mut harness, left_half(0), PointerButton::Primary);
+    drag(&mut harness, f64::from(WIDTH));
+    release(&mut harness, f64::from(WIDTH), PointerButton::Primary);
+    assert_eq!(harness.runtime.app().moves, vec![(0, 2)]);
+}
+
+#[test]
+fn a_middle_press_reports_the_tab_without_choosing_it() {
+    let mut harness = tabs(&["一", "二", "三"], false);
+    press(&mut harness, left_half(2), PointerButton::Middle);
+    release(&mut harness, left_half(2), PointerButton::Middle);
+    let app = harness.runtime.app();
+    assert_eq!(app.closed, vec![2]);
+    assert!(app.selected.is_empty(), "中键不算选上");
+}
+
+#[test]
+fn the_close_button_takes_its_own_press() {
+    let mut harness = tabs(&["一", "二"], false);
+    // 关闭按钮贴着第二个的右边。
+    let close = TAB + GAP + TAB - 12.0;
+    press(&mut harness, close, PointerButton::Primary);
+    drag(&mut harness, close + 30.0);
+    release(&mut harness, close + 30.0, PointerButton::Primary);
+    let app = harness.runtime.app();
+    assert!(app.selected.is_empty(), "按在关闭按钮上不算选上");
+    assert!(app.moves.is_empty(), "从关闭按钮上拖不起来");
+}
+
+#[test]
+fn filled_tabs_share_the_width_and_still_move() {
+    let mut harness = tabs(&["一", "二", "三", "四"], true);
+    let each = (f64::from(WIDTH) - 3.0 * GAP) / 4.0;
+    let left = |index: usize| index as f64 * (each + GAP);
+    for index in 0..4 {
+        let bounds = harness.bounds_at(left(index) + 10.0, Y);
+        assert_eq!(bounds.x, left(index) as i32, "第 {index} 个从这里起");
+    }
+    press(&mut harness, left(3) + 10.0, PointerButton::Primary);
+    drag(&mut harness, 5.0);
+    release(&mut harness, 5.0, PointerButton::Primary);
+    assert_eq!(harness.runtime.app().moves, vec![(3, 0)]);
+    assert_eq!(harness.runtime.app().names, vec!["四", "一", "二", "三"]);
+}

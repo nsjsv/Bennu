@@ -520,9 +520,11 @@ fn entry_cell(
                 .and_then(|view| view.location.search());
             let detail = search.and_then(|search| search.detail(entry.path()));
             let name = search_rows::name_lines(shell, detail, entry, tone, selected);
-            row![icon, space(NAME_GAP, 0), name]
-                .align(Align::Center)
-                .into()
+            let mut parts = vec![icon, space(NAME_GAP, 0).into(), name];
+            if let Some(dots) = tag_dots(shell, entry) {
+                parts.extend([space(NAME_GAP, 0).into(), dots]);
+            }
+            row(parts).align(Align::Center).into()
         }
         kind => text(column_text(browser, entry, &entry.metadata(), kind))
             .size(TextSize::Caption)
@@ -626,7 +628,7 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
                 false => Tone::Text,
             };
             column![
-                entry_icon(shell, entry, icon_side, thumbnail_edge),
+                grid_icon(shell, entry, icon_side, thumbnail_edge),
                 name(shell, entry, tone),
             ]
             .gap(8.0)
@@ -737,7 +739,8 @@ pub(super) fn sized_name(
         .into()
 }
 
-/// 条目的缩略图（做好了的话），不然是类型图标。`edge` 是向状态机要的缩略图多大。
+/// 条目的缩略图（做好了的话），不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角
+/// 叠小箭头角标。和 iced 版、文件选择窗口是同一套（`bennu_tondo::entry_looks`）。`edge` 是向状态机要的缩略图多大。
 pub(super) fn entry_icon(
     shell: &MainShell,
     entry: &DirectoryEntry,
@@ -749,13 +752,42 @@ pub(super) fn entry_icon(
         .thumbnail_cache
         .ready_for_entry(entry, edge)
         .and_then(|ready| shell.thumbnail(ready));
-    if let Some(thumbnail) = thumbnail {
-        return tondo_ui::image(thumbnail)
+    let picture = match thumbnail {
+        Some(thumbnail) => tondo_ui::image(thumbnail)
             .corner(Corner::Control)
             .width(side)
             .height(side)
-            .into();
-    }
-    let icon = file_entry_icon(browser.user_config().file_icon_style, entry);
-    shell.pictures.entry_icon(icon, browser.is_dark(), side)
+            .into(),
+        None => shell.pictures.styled_entry_icon(
+            file_entry_icon(browser.user_config().file_icon_style, entry),
+            entry.folder_style(),
+            browser.is_dark(),
+            side,
+        ),
+    };
+    shell.pictures.with_link_badge(picture, entry, side)
+}
+
+/// 大图的图标：标签圆点叠在图标右上角（大图的名字下面没地方放）。
+fn grid_icon(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    side: f32,
+    edge: u32,
+) -> Element<MainShell> {
+    let icon = entry_icon(shell, entry, side, edge);
+    let Some(dots) = tag_dots(shell, entry) else {
+        return icon;
+    };
+    let dots = container(dots)
+        .align_x(Align::End)
+        .align_y(Align::Start)
+        .width(side)
+        .height(side);
+    tondo_ui::layers(vec![icon, dots.into()]).into()
+}
+
+/// 文件名旁的标签圆点，没有标签时没有。
+pub(super) fn tag_dots(shell: &MainShell, entry: &DirectoryEntry) -> Option<Element<MainShell>> {
+    shell.pictures.tag_dots(entry, shell.browser.is_dark())
 }

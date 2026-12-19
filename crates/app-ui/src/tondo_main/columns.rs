@@ -15,7 +15,7 @@ use tondo_ui::{
 
 use super::files::{
     chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
-    follows_hover, opens_on_middle_press, pane_focused, sized_name,
+    follows_hover, opens_on_middle_press, pane_focused, sized_name, tag_dots,
 };
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
@@ -211,6 +211,7 @@ fn column_row(
             .width(fill())
             .into(),
     ];
+    parts.extend(tag_dots(shell, entry));
     if entry.followed_kind() == FileKind::Directory {
         parts.push(
             icon(shell.pictures.symbol(IconSymbol::ChevronRight))

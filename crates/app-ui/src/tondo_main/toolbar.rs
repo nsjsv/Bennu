@@ -3,6 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
@@ -231,7 +232,23 @@ fn address(shell: &MainShell) -> Element<MainShell> {
                 .size(16.0)
                 .into(),
             BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
-                text(segment.display_text()).elide_middle().into()
+                let name = text(segment.display_text()).elide_middle();
+                // 和 iced 版一样：设了样式的文件夹前面带一个小的线条文件夹（颜色、小图标）。
+                match browser.folder_styles.get(&segment.target) {
+                    Some(style) => row![
+                        shell.pictures.styled_entry_icon(
+                            EntryIcon::Monochrome(IconSymbol::Folder),
+                            Some(style),
+                            browser.is_dark(),
+                            16.0,
+                        ),
+                        name
+                    ]
+                    .gap(4.0)
+                    .align(Align::Center)
+                    .into(),
+                    None => name.into(),
+                }
             }
         };
         let label = container(label)

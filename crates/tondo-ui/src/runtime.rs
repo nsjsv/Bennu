@@ -636,6 +636,10 @@ mod media_tests;
 mod video_tests;
 
 #[cfg(test)]
+#[path = "hover_overlay_tests.rs"]
+mod hover_overlay_tests;
+
+#[cfg(test)]
 #[path = "text_tests.rs"]
 mod text_tests;
 

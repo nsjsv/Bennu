@@ -34,6 +34,7 @@ mod widgets {
     pub mod fitted;
     pub mod flow;
     pub mod gestures;
+    pub mod hover_overlay;
     mod glass;
     pub mod icon;
     pub mod item;
@@ -122,6 +123,7 @@ pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};
 pub use widgets::gestures::{gestures, Gestures, KeyAction, Wheel};
+pub use widgets::hover_overlay::{hover_overlay, HoverOverlay, HOVER_OVERLAY_IDLE};
 pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};

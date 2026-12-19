@@ -1,4 +1,4 @@
-//! 用 Tondo 跑文件选择门户（开发开关 `BENNU_TONDO_PORTAL=1` 后面；iced 版照常是默认）。门户的状态（[`PickerDaemon`]）
+//! 用 Tondo 跑文件选择门户（默认；iced 版删掉之前 `BENNU_ICED=1` 还用 iced）。门户的状态（[`PickerDaemon`]）
 //! 就在 Tondo 的界面线程上：它交回的活（[`Task`]）放进 tokio 跑，一步步交回来按顺序处理；它要听的
 //! （[`crate::subscriptions::subscription`]）每次处理完消息对一遍，同一条接着跑，没了的停掉、新的开起来。窗口跟着
 //! 状态走：有一个选择会话就报一个窗口，没有窗口时照样常驻（D-Bus 随时会来新请求）。见

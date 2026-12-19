@@ -398,8 +398,8 @@ fn main() {
     bennu_theme::font_families::adopt_font_families(&fonts.interface_font, &fonts.monospace_font);
     bennu_preview::svg_fonts::share_interface_fonts();
     let interface_scale = fonts.interface_scale();
-    // 开发开关：用 Tondo 画选择窗（见 `tondo_shell`）。
-    if std::env::var_os("BENNU_TONDO_PORTAL").is_some_and(|value| value == "1") {
+    // 选择窗口默认用 Tondo 画（见 `tondo_shell`）；iced 版删掉之前留着退路：`BENNU_ICED=1` 还用 iced。
+    if std::env::var_os("BENNU_ICED").is_none_or(|value| value != "1") {
         if let Err(error) = tondo_shell::run(interface_scale) {
             tracing::error!("选择窗口运行失败: {error}");
             std::process::exit(1);

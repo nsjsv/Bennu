@@ -1,4 +1,4 @@
-//! 用 Tondo 跑主窗口（阶段 2，开发开关 `BENNU_TONDO_MAIN` 后面；iced 版照常是默认）。状态机（`FileBrowser`）
+//! 用 Tondo 跑主窗口（默认；iced 版删掉之前 `BENNU_ICED=1` 还用 iced）。状态机（`FileBrowser`）
 //! 就在 Tondo 的界面线程上：它交回的活（[`Task`]）放进 tokio 跑，一步步交回来按顺序处理；它要听的
 //! （[`Subscription`]）每次处理完消息对一遍，同一条接着跑，没了的停掉、新的开起来。见
 //! `.trellis/tasks/12-17-tondo-main-window/design.md`。

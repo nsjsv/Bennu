@@ -48,7 +48,7 @@ iced = { version = "0.14", default-features = false, features = [
 iced_winit = { version = "0.14", default-features = false }
 # 交回给外壳的活（`src/task.rs`）：Tondo 的 Task，iced 外壳一步步翻成 iced 的活。
 tondo-ui = { path = "../tondo-ui" }
-# 开发开关 `BENNU_TONDO_PORTAL=1` 后面的 Tondo 外壳（见 `.trellis/tasks/12-19-tondo-portal/`）。
+# 选择窗口的 Tondo 外壳（默认；见 `.trellis/tasks/12-19-tondo-portal/`）。
 tondo = { path = "../tondo" }
 tondo-linux = { path = "../tondo-linux" }
 bennu-tondo = { path = "../bennu-tondo" }

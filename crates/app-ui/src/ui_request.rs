@@ -172,7 +172,12 @@ impl From<bennu_preview::task::PreviewRequest> for UiRequest {
             },
             PreviewRequest::MeasureDisplay(reply) => Self::MeasureDisplay(reply),
             PreviewRequest::ReadFindInputFocus(reply) => Self::ReadPreviewFindFocus(reply),
-            request @ PreviewRequest::Iced(_) => Self::Preview(request),
+            request @ (PreviewRequest::OpenWindow { .. }
+            | PreviewRequest::Window { .. }
+            | PreviewRequest::ScrollTo { .. }
+            | PreviewRequest::FocusFindInput
+            | PreviewRequest::RevealMarkdownBlock(_)
+            | PreviewRequest::FocusContentKeyboard) => Self::Preview(request),
         }
     }
 }

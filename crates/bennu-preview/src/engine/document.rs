@@ -7,7 +7,6 @@
 use std::path::PathBuf;
 
 use crate::task::Task;
-use iced::widget::scrollable;
 use iced::widget::Id as WidgetId;
 use tokio_util::sync::CancellationToken;
 
@@ -102,10 +101,7 @@ impl super::PreviewEngine {
                 self.preview = Some(PreviewState::Ready(PreviewContent::PagedDocument(
                     Box::new(document),
                 )));
-                let reset_scroll = crate::task::iced(iced::widget::operation::scroll_to(
-                    scroll_region_id,
-                    scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
-                ));
+                let reset_scroll = crate::task::scroll_to(scroll_region_id, 0.0, 0.0);
                 // 独立窗口一打开键盘就归文档（缩放、翻页键）；面板点一下才归它。
                 let focus =
                     if self.preview_load_surface == super::PreviewLoadSurface::StandaloneWindow {
@@ -183,10 +179,7 @@ impl super::PreviewEngine {
                 return Task::none();
             }
         };
-        let scroll = crate::task::iced(iced::widget::operation::scroll_to(
-            scroll_region_id,
-            scrollable::AbsoluteOffset { x: 0.0, y: offset },
-        ));
+        let scroll = crate::task::scroll_to(scroll_region_id, 0.0, offset);
         Task::batch([scroll, self.schedule_document_page_renders()])
     }
 
@@ -212,13 +205,11 @@ impl super::PreviewEngine {
                 return Task::none();
             }
         };
-        let scroll = crate::task::iced(iced::widget::operation::scroll_to(
+        let scroll = crate::task::scroll_to(
             scroll_region_id,
-            scrollable::AbsoluteOffset {
-                x: document.centered_horizontal_offset(),
-                y: offset,
-            },
-        ));
+            document.centered_horizontal_offset(),
+            offset,
+        );
         Task::batch([scroll, self.schedule_document_page_renders()])
     }
 
@@ -265,13 +256,7 @@ impl super::PreviewEngine {
             return Task::none();
         };
         let offset = document.scroll_to_page(page);
-        let scroll = crate::task::iced(iced::widget::operation::scroll_to(
-            scroll_region_id,
-            scrollable::AbsoluteOffset {
-                x: document.horizontal_offset(),
-                y: offset,
-            },
-        ));
+        let scroll = crate::task::scroll_to(scroll_region_id, document.horizontal_offset(), offset);
         Task::batch([scroll, self.schedule_document_page_renders()])
     }
 

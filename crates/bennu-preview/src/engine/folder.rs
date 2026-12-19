@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use crate::task::Task;
 use iced::futures::{SinkExt, Stream};
-use iced::widget::scrollable;
 use tondo_ui::Subscription;
 
 use crate::folder_preview::FolderPreviewMessage;
@@ -127,8 +126,5 @@ fn reveal_row(
     } else {
         return Task::none();
     };
-    crate::task::iced(iced::widget::operation::scroll_to(
-        scroll_region_id,
-        scrollable::AbsoluteOffset { x: 0.0, y: offset },
-    ))
+    crate::task::scroll_to(scroll_region_id, 0.0, offset)
 }

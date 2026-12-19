@@ -12,7 +12,6 @@ mod window_corners;
 
 use iced::widget::{column, container, mouse_area, row, Row, Space, Stack};
 use iced::{window, Background, Border, Element, Length, Padding, Theme};
-use crate::task::Task;
 
 use bennu_theme::metrics::CARD_RADIUS;
 use bennu_theme::window_controls::{
@@ -147,17 +146,6 @@ impl HeaderEdges {
             Self::Trailing => (false, true),
         }
     }
-}
-
-/// 开一个挂在 `owner` 下面的窗口（设置、属性、预览……）：合成器把它当对话框，悬浮、摆在主人窗口
-/// 旁边、保持在它上面，用户不用自己配窗口规则。
-pub fn open_child_window(
-    owner: window::Id,
-    settings: window::Settings,
-) -> (window::Id, Task<window::Id>) {
-    let (window, open) = window::open(settings);
-    iced_winit::wayland::set_parent(window, owner);
-    (window, crate::task::iced(open))
 }
 
 /// 窗口内容里剩下的空白当拖窗口的把手（侧栏列表下面）：和顶栏空白处一样，按下拖、快速第二下

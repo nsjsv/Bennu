@@ -807,6 +807,10 @@ mod ctrl_wheel_tests;
 mod past_end_tests;
 
 #[cfg(test)]
+#[path = "scroll_across_tests.rs"]
+mod scroll_across_tests;
+
+#[cfg(test)]
 #[path = "move_tests.rs"]
 mod move_tests;
 

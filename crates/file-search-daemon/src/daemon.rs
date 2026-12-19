@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
-use crate::database::{SearchDatabase, SearchRootMount};
+use crate::database::{SearchDatabase, SearchPathTransition, SearchRootMount};
 use crate::error::{SearchError, SearchResult};
 use crate::logging::bounded_search_log_detail;
 use crate::managed_search_index::ManagedSearchIndex;
@@ -400,15 +400,16 @@ impl DaemonState {
             let unavailable_roots = transition.unavailable_roots;
             let effective_config =
                 index_config_for_policy(&self.base_config, &policy, unavailable_roots.clone());
-            self.writer.apply_path_configuration_transition(
-                next.clone(),
-                policy.clone(),
-                mounts.clone(),
-                unavailable_roots.clone(),
-                transition.invalidated_roots,
-                transition.removed_roots,
-                policy_change.affected_scopes.clone(),
-            )?;
+            self.writer
+                .apply_path_configuration_transition(SearchPathTransition {
+                    effective: next.clone(),
+                    policy: policy.clone(),
+                    mounts: mounts.clone(),
+                    unavailable_roots: unavailable_roots.clone(),
+                    invalidated_roots: transition.invalidated_roots,
+                    removed_roots: transition.removed_roots,
+                    affected_scopes: policy_change.affected_scopes.clone(),
+                })?;
 
             let mut path_configuration = self
                 .path_configuration
@@ -486,15 +487,16 @@ impl DaemonState {
         let next_effective_config =
             index_config_for_policy(&self.base_config, &policy, current_unavailable.clone());
         self.replace_maintenance(|| {
-            self.writer.apply_path_configuration_transition(
-                effective,
-                policy.clone(),
-                mounts.clone(),
-                current_unavailable.clone(),
-                transition.invalidated_roots,
-                transition.removed_roots,
-                Vec::new(),
-            )?;
+            self.writer
+                .apply_path_configuration_transition(SearchPathTransition {
+                    effective,
+                    policy: policy.clone(),
+                    mounts: mounts.clone(),
+                    unavailable_roots: current_unavailable.clone(),
+                    invalidated_roots: transition.invalidated_roots,
+                    removed_roots: transition.removed_roots,
+                    affected_scopes: Vec::new(),
+                })?;
             let mut path_configuration = self
                 .path_configuration
                 .lock()
@@ -615,13 +617,7 @@ impl DaemonState {
                 .expect("search path configuration mutex poisoned");
             (
                 path_configuration.effective_config.clone(),
-                path_configuration
-                    .root_identities
-                    .iter()
-                    .map(|(root, identity)| {
-                        (root.clone(), identity.device, identity.inode)
-                    })
-                    .collect(),
+                path_configuration.root_identities.clone(),
                 path_configuration.pending_frontiers.clone(),
             )
         };

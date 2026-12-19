@@ -411,7 +411,9 @@ async fn restoring_an_unchanged_root_does_not_recrawl_its_subtree() {
     fs::rename(content.path(), &saved).unwrap();
     fs::create_dir(content.path()).unwrap();
     let mut unavailable_config = config_for(content.path());
-    unavailable_config.unavailable_roots.push(content.path().to_path_buf());
+    unavailable_config
+        .unavailable_roots
+        .push(content.path().to_path_buf());
     let unavailable = SearchIndexer::new(Arc::clone(&writer), unavailable_config)
         .rebuild()
         .await

@@ -538,12 +538,16 @@ fn an_empty_root_replacement_hides_but_keeps_the_previous_index() {
     core.state
         .reconcile_root_availability(RootChange::RootEntries)
         .unwrap();
-    wait_for_status(&core, "the replacement root is temporarily unavailable", |status| {
-        matches!(
-            status.path_configuration.roots[0].availability,
-            SearchRootAvailability::Unavailable { .. }
-        )
-    });
+    wait_for_status(
+        &core,
+        "the replacement root is temporarily unavailable",
+        |status| {
+            matches!(
+                status.path_configuration.roots[0].availability,
+                SearchRootAvailability::Unavailable { .. }
+            )
+        },
+    );
     wait_for_global_hit_count(&database_path, "first-archive-note", 0);
     assert_eq!(
         stored_path_count(&database_path, &root.join("first-archive-note.txt")),

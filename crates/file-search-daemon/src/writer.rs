@@ -9,14 +9,13 @@ use crate::background_priority::enter_background_priority;
 use crate::database::{
     validate_classification_batch, DirectorySnapshot, FileClassification, IndexedFile,
     KnownDirectChild, KnownDirectory, KnownFileEntry, ObservedFile, ObservedFileMetadata,
-    ScanFileMutation, SearchDatabase, SearchRootMount, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
+    ScanFileMutation, SearchDatabase, SearchPathTransition, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
 };
 use tokio::sync::watch;
 
 use crate::error::{SearchError, SearchResult};
 use crate::extractor::ExtractionStatus;
 use crate::logging::bounded_search_log_detail;
-use crate::{SearchPathPolicy, VersionedSearchPathPreferences};
 
 pub(crate) const MAX_WRITER_FILE_PAYLOAD_BYTES: usize = 2_500_000;
 const MAX_WRITER_SCOPE_PATH_BYTES: usize = 8_192;
@@ -84,13 +83,7 @@ enum WriteCommand {
         reply: Sender<SearchResult<()>>,
     },
     ApplyPathConfigurationTransition {
-        effective: VersionedSearchPathPreferences,
-        policy: SearchPathPolicy,
-        mounts: Vec<SearchRootMount>,
-        unavailable_roots: Vec<PathBuf>,
-        invalidated_roots: Vec<PathBuf>,
-        removed_roots: Vec<PathBuf>,
-        affected_scopes: Vec<PathBuf>,
+        transition: Box<SearchPathTransition>,
         reply: Sender<SearchResult<()>>,
     },
     TakeDueContentRefreshes {
@@ -332,24 +325,12 @@ impl IndexWriter {
 
     pub(crate) fn apply_path_configuration_transition(
         &self,
-        effective: VersionedSearchPathPreferences,
-        policy: SearchPathPolicy,
-        mounts: Vec<SearchRootMount>,
-        unavailable_roots: Vec<PathBuf>,
-        invalidated_roots: Vec<PathBuf>,
-        removed_roots: Vec<PathBuf>,
-        affected_scopes: Vec<PathBuf>,
+        transition: SearchPathTransition,
     ) -> SearchResult<()> {
         let (reply, outcome) = mpsc::channel();
         self.sender
             .send(WriteCommand::ApplyPathConfigurationTransition {
-                effective,
-                policy,
-                mounts,
-                unavailable_roots,
-                invalidated_roots,
-                removed_roots,
-                affected_scopes,
+                transition: Box::new(transition),
                 reply,
             })
             .map_err(|_| writer_gone())?;
@@ -529,29 +510,12 @@ fn writer_loop(
                 });
                 let _ = reply.send(outcome);
             }
-            WriteCommand::ApplyPathConfigurationTransition {
-                effective,
-                policy,
-                mounts,
-                unavailable_roots,
-                invalidated_roots,
-                removed_roots,
-                affected_scopes,
-                reply,
-            } => {
+            WriteCommand::ApplyPathConfigurationTransition { transition, reply } => {
                 // 配置迁移自带事务，不能嵌进批里，所以先把批提交掉。
                 let outcome = logged_write(
-                    batch.commit(&database).and_then(|()| {
-                        database.apply_search_path_transition(
-                            &effective,
-                            &policy,
-                            &mounts,
-                            &unavailable_roots,
-                            &invalidated_roots,
-                            &removed_roots,
-                            &affected_scopes,
-                        )
-                    }),
+                    batch
+                        .commit(&database)
+                        .and_then(|()| database.apply_search_path_transition(&transition)),
                     cancelled,
                 );
                 // 移出索引范围的条目连同它们的标签一起没了。

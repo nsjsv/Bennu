@@ -20,6 +20,19 @@ pub(crate) struct SearchRootMount {
     pub(crate) device: Option<u64>,
 }
 
+/// 搜索位置的一次变化：写进库的新配置和挂载记录，加上这次各个根怎么样了。三种根处置不同：
+/// 暂时读不了的只记下、索引照留；换了盘或目录的旧行藏起来等重爬；真没了的清掉它自己的索引。
+#[derive(Debug, Clone)]
+pub(crate) struct SearchPathTransition {
+    pub(crate) effective: VersionedSearchPathPreferences,
+    pub(crate) policy: SearchPathPolicy,
+    pub(crate) mounts: Vec<SearchRootMount>,
+    pub(crate) unavailable_roots: Vec<PathBuf>,
+    pub(crate) invalidated_roots: Vec<PathBuf>,
+    pub(crate) removed_roots: Vec<PathBuf>,
+    pub(crate) affected_scopes: Vec<PathBuf>,
+}
+
 impl SearchRootMount {
     /// `observed` 和这条记录是同一个挂载：挂载点相同，本次运行里看到过的设备号也没变。
     pub(crate) fn same_mount(&self, observed: &Self) -> bool {
@@ -98,14 +111,17 @@ impl SearchDatabase {
 
     pub(crate) fn apply_search_path_transition(
         &self,
-        effective: &VersionedSearchPathPreferences,
-        policy: &SearchPathPolicy,
-        mounts: &[SearchRootMount],
-        unavailable_roots: &[PathBuf],
-        invalidated_roots: &[PathBuf],
-        removed_roots: &[PathBuf],
-        affected_scopes: &[PathBuf],
+        transition: &SearchPathTransition,
     ) -> SearchResult<()> {
+        let SearchPathTransition {
+            effective,
+            policy,
+            mounts,
+            unavailable_roots,
+            invalidated_roots,
+            removed_roots,
+            affected_scopes,
+        } = transition;
         // 还没有生效配置的库是正文开着时建的。
         let previous_content_indexing = self
             .read_search_path_configuration()?
@@ -229,7 +245,11 @@ fn replace_search_root_states(
             range.exact_path,
             range.descendant_lower,
             range.descendant_upper,
-            i64::from(unavailable_roots.iter().any(|unavailable| unavailable == root)),
+            i64::from(
+                unavailable_roots
+                    .iter()
+                    .any(|unavailable| unavailable == root)
+            ),
         ])?;
     }
     Ok(())
@@ -573,22 +593,22 @@ mod tests {
             let policy =
                 SearchPathPolicy::new(PathBuf::from("/home"), preferences.clone()).unwrap();
             database
-                .apply_search_path_transition(
-                    &VersionedSearchPathPreferences {
+                .apply_search_path_transition(&SearchPathTransition {
+                    effective: VersionedSearchPathPreferences {
                         revision,
                         preferences,
                     },
-                    &policy,
-                    &[SearchRootMount {
+                    policy: policy.clone(),
+                    mounts: vec![SearchRootMount {
                         root_path: PathBuf::from("/home"),
                         mount_point: PathBuf::from("/"),
                         device: None,
                     }],
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                )
+                    unavailable_roots: Vec::new(),
+                    invalidated_roots: Vec::new(),
+                    removed_roots: Vec::new(),
+                    affected_scopes: Vec::new(),
+                })
                 .unwrap();
         };
         let untouched = content_stages(&database);
@@ -658,22 +678,22 @@ mod tests {
         let policy = SearchPathPolicy::new(PathBuf::from("/home"), preferences.clone()).unwrap();
         let started = Instant::now();
         database
-            .apply_search_path_transition(
-                &VersionedSearchPathPreferences {
+            .apply_search_path_transition(&SearchPathTransition {
+                effective: VersionedSearchPathPreferences {
                     revision: 1,
                     preferences,
                 },
-                &policy,
-                &[SearchRootMount {
+                policy: policy.clone(),
+                mounts: vec![SearchRootMount {
                     root_path: PathBuf::from("/home"),
                     mount_point: PathBuf::from("/"),
                     device: None,
                 }],
-                &[],
-                &[],
-                &[],
-                &[PathBuf::from("/home/private")],
-            )
+                unavailable_roots: Vec::new(),
+                invalidated_roots: Vec::new(),
+                removed_roots: Vec::new(),
+                affected_scopes: vec![PathBuf::from("/home/private")],
+            })
             .unwrap();
         let elapsed = started.elapsed();
         assert!(
@@ -778,19 +798,19 @@ mod tests {
             preferences: new_preferences,
         };
         database
-            .apply_search_path_transition(
-                &effective,
-                &policy,
-                &[SearchRootMount {
+            .apply_search_path_transition(&SearchPathTransition {
+                effective: effective.clone(),
+                policy: policy.clone(),
+                mounts: vec![SearchRootMount {
                     root_path: PathBuf::from("/home"),
                     mount_point: PathBuf::from("/"),
                     device: None,
                 }],
-                &[],
-                &[],
-                &[],
-                &[PathBuf::from("/home/private")],
-            )
+                unavailable_roots: Vec::new(),
+                invalidated_roots: Vec::new(),
+                removed_roots: Vec::new(),
+                affected_scopes: vec![PathBuf::from("/home/private")],
+            })
             .unwrap();
 
         assert!(database
@@ -857,19 +877,22 @@ mod tests {
             },
         ];
         assert!(database
-            .apply_search_path_transition(
-                &VersionedSearchPathPreferences {
+            .apply_search_path_transition(&SearchPathTransition {
+                effective: VersionedSearchPathPreferences {
                     revision: 2,
                     preferences: SearchPathPreferences::default(),
                 },
-                &SearchPathPolicy::new(PathBuf::from("/home"), SearchPathPreferences::default())
-                    .unwrap(),
-                &duplicate_mounts,
-                &[],
-                &[],
-                &[],
-                &[],
-            )
+                policy: SearchPathPolicy::new(
+                    PathBuf::from("/home"),
+                    SearchPathPreferences::default()
+                )
+                .unwrap(),
+                mounts: duplicate_mounts.clone(),
+                unavailable_roots: Vec::new(),
+                invalidated_roots: Vec::new(),
+                removed_roots: Vec::new(),
+                affected_scopes: Vec::new(),
+            })
             .is_err());
         assert_eq!(
             database

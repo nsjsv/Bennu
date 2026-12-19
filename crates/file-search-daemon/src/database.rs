@@ -42,7 +42,7 @@ pub(crate) use known_entry::{
     KnownFileEntry,
 };
 pub use known_entry::{FileSignature, KnownEntryState};
-pub(crate) use path_configuration::SearchRootMount;
+pub(crate) use path_configuration::{SearchPathTransition, SearchRootMount};
 pub(crate) use scan::{
     validate_classification_batch, FileClassification, ObservedFile,
     MAX_CLASSIFICATION_BATCH_BYTES, MAX_CLASSIFICATION_BATCH_ENTRIES, MAX_KNOWN_ENTRY_PAGE_ENTRIES,

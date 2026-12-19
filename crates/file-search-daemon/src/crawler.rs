@@ -113,7 +113,30 @@ pub struct SearchIndexer {
     writer: Arc<IndexWriter>,
     config: SearchIndexConfig,
     rules: SearchExcludeRules,
-    root_identities: Vec<(PathBuf, u64, u64)>,
+    root_identities: Vec<(PathBuf, RootIdentity)>,
+}
+
+/// 一个搜索根这次运行里是哪个目录（设备号 + inode）。只在本次运行内比较：跨开机设备号会变，不写进库。
+/// 挂载点卸掉后露出来的底层目录是另一个身份，靠它认出「根暂时换了」，不把底下的空目录当成根被清空。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RootIdentity {
+    pub(crate) device: u64,
+    pub(crate) inode: u64,
+}
+
+impl RootIdentity {
+    pub(crate) fn of(metadata: &std::fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
+
+    /// 根现在的身份；根不是不跟链接的目录、或者读不了元数据时没有。
+    pub(crate) fn of_directory(root: &Path) -> Option<Self> {
+        let metadata = std::fs::symlink_metadata(root).ok()?;
+        metadata.is_dir().then(|| Self::of(&metadata))
+    }
 }
 
 impl SearchIndexer {
@@ -123,12 +146,7 @@ impl SearchIndexer {
     pub fn new(writer: Arc<IndexWriter>, config: SearchIndexConfig) -> Self {
         let root_identities = config
             .available_roots()
-            .filter_map(|root| {
-                let metadata = std::fs::symlink_metadata(root).ok()?;
-                metadata
-                    .is_dir()
-                    .then_some((root.clone(), metadata.dev(), metadata.ino()))
-            })
+            .filter_map(|root| Some((root.clone(), RootIdentity::of_directory(root)?)))
             .collect();
         Self::new_with_root_identities(writer, config, root_identities)
     }
@@ -136,7 +154,7 @@ impl SearchIndexer {
     pub(crate) fn new_with_root_identities(
         writer: Arc<IndexWriter>,
         config: SearchIndexConfig,
-        root_identities: Vec<(PathBuf, u64, u64)>,
+        root_identities: Vec<(PathBuf, RootIdentity)>,
     ) -> Self {
         let rules = SearchExcludeRules::from_index_config(&config)
             .expect("search index configuration must be validated before indexing");

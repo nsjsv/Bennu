@@ -32,7 +32,8 @@ mod scan_start;
 
 use scan_start::ScanStart;
 
-pub(super) const QUERY_VISIBLE_PREDICATE: &str = "f.tombstoned = 0 AND f.observation_state = 'observable'
+pub(super) const QUERY_VISIBLE_PREDICATE: &str =
+    "f.tombstoned = 0 AND f.observation_state = 'observable'
     AND NOT EXISTS (
         SELECT 1
         FROM search_path_root_states unavailable_root

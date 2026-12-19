@@ -1,8 +1,8 @@
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use crate::database::{SearchDatabase, SearchRootMount};
+use crate::crawler::RootIdentity;
+use crate::database::{SearchDatabase, SearchPathTransition, SearchRootMount};
 use crate::error::{SearchError, SearchResult};
 use crate::model::{SearchPathConfigurationPhase, SearchRootAvailability, SearchRootStatus};
 use crate::search_path_store::SearchPathStore;
@@ -53,24 +53,11 @@ impl PathConfigurationRuntime {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RootIdentity {
-    pub(super) device: u64,
-    pub(super) inode: u64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootObservation {
-    Available {
-        identity: RootIdentity,
-        empty: bool,
-    },
-    Missing {
-        message: String,
-    },
-    Inaccessible {
-        message: String,
-    },
+    Available { identity: RootIdentity, empty: bool },
+    Missing { message: String },
+    Inaccessible { message: String },
 }
 
 #[derive(Debug, Default)]
@@ -105,18 +92,7 @@ pub(super) fn initialize_path_configuration(
                 root_identities: base_config
                     .roots
                     .iter()
-                    .filter_map(|root| {
-                        let metadata = fs::symlink_metadata(root).ok()?;
-                        metadata
-                            .is_dir()
-                            .then_some((
-                                root.clone(),
-                                RootIdentity {
-                                    device: metadata.dev(),
-                                    inode: metadata.ino(),
-                                },
-                            ))
-                    })
+                    .filter_map(|root| Some((root.clone(), RootIdentity::of_directory(root)?)))
                     .collect(),
                 pending_frontiers: Vec::new(),
                 root_statuses: Vec::new(),
@@ -188,12 +164,8 @@ pub(super) fn initialize_path_configuration(
     .map_err(SearchError::InvalidConfiguration)?;
     let policy_change = previous_policy.change_to(&policy);
     let observed_mounts = observe_root_mounts(policy.roots())?;
-    let transition = root_availability_transition(
-        policy.roots(),
-        &previous_mounts,
-        &observed_mounts,
-        &[],
-    );
+    let transition =
+        root_availability_transition(policy.roots(), &previous_mounts, &observed_mounts, &[]);
     let mounts = retained_root_mounts(policy.roots(), &previous_mounts, &observed_mounts);
     // 设备号不存库，只比存下的部分，否则每次启动都要重写一遍挂载记录。
     let recorded = |mounts: &[SearchRootMount]| {
@@ -202,28 +174,32 @@ pub(super) fn initialize_path_configuration(
             .map(|mount| (mount.root_path.clone(), mount.mount_point.clone()))
             .collect::<Vec<_>>()
     };
-    if existing.as_ref() != Some(&desired)
+    let changed = existing.as_ref() != Some(&desired)
         || recorded(&previous_mounts) != recorded(&mounts)
         || !transition.unavailable_roots.is_empty()
         || !transition.invalidated_roots.is_empty()
-        || !transition.removed_roots.is_empty()
-    {
-        database.apply_search_path_transition(
-            &desired,
-            &policy,
-            &mounts,
-            &transition.unavailable_roots,
-            &transition.invalidated_roots,
-            &transition.removed_roots,
-            &policy_change.affected_scopes,
-        )?;
+        || !transition.removed_roots.is_empty();
+    let record = SearchPathTransition {
+        effective: desired,
+        policy,
+        mounts,
+        unavailable_roots: transition.unavailable_roots,
+        invalidated_roots: transition.invalidated_roots,
+        removed_roots: transition.removed_roots,
+        affected_scopes: policy_change.affected_scopes,
+    };
+    if changed {
+        database.apply_search_path_transition(&record)?;
     } else {
-        database.replace_search_root_states(
-            policy.roots(),
-            &transition.unavailable_roots,
-        )?;
+        database.replace_search_root_states(record.policy.roots(), &record.unavailable_roots)?;
     }
-    let unavailable = transition.unavailable_roots;
+    let SearchPathTransition {
+        effective: desired,
+        policy,
+        mounts,
+        unavailable_roots: unavailable,
+        ..
+    } = record;
     let mut runtime = PathConfigurationRuntime {
         desired: desired.clone(),
         effective: desired,
@@ -259,12 +235,8 @@ fn failed_path_configuration_runtime(
     } else {
         retained_root_mounts(policy.roots(), &previous_mounts, &observed_mounts)
     };
-    let transition = root_availability_transition(
-        policy.roots(),
-        &previous_mounts,
-        &observed_mounts,
-        &[],
-    );
+    let transition =
+        root_availability_transition(policy.roots(), &previous_mounts, &observed_mounts, &[]);
     let unavailable = transition.unavailable_roots;
     database.replace_search_root_states(policy.roots(), &unavailable)?;
     let mut runtime = PathConfigurationRuntime {
@@ -311,17 +283,11 @@ fn observe_root(root: &Path) -> RootObservation {
     };
     match entries.next() {
         None => RootObservation::Available {
-            identity: RootIdentity {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            },
+            identity: RootIdentity::of(&metadata),
             empty: true,
         },
         Some(Ok(_)) => RootObservation::Available {
-            identity: RootIdentity {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            },
+            identity: RootIdentity::of(&metadata),
             empty: false,
         },
         Some(Err(error)) => RootObservation::Inaccessible {
@@ -360,11 +326,7 @@ fn mount_is_shallower(
     previous_mounts
         .iter()
         .find(|mount| mount.root_path == root)
-        .zip(
-            observed_mounts
-                .iter()
-                .find(|mount| mount.root_path == root),
-        )
+        .zip(observed_mounts.iter().find(|mount| mount.root_path == root))
         .is_some_and(|(previous, observed)| {
             observed.mount_point.components().count() < previous.mount_point.components().count()
         })
@@ -378,11 +340,7 @@ fn mount_changed(
     previous_mounts
         .iter()
         .find(|mount| mount.root_path == root)
-        .zip(
-            observed_mounts
-                .iter()
-                .find(|mount| mount.root_path == root),
-        )
+        .zip(observed_mounts.iter().find(|mount| mount.root_path == root))
         .is_some_and(|(previous, observed)| !previous.same_mount(observed))
 }
 
@@ -420,9 +378,7 @@ pub(super) fn root_availability_transition(
                 }
                 transition.root_identities.push((root.clone(), identity));
             }
-            RootObservation::Missing { .. }
-                if root_mount_is_shallower || root_mount_changed =>
-            {
+            RootObservation::Missing { .. } if root_mount_is_shallower || root_mount_changed => {
                 transition.unavailable_roots.push(root.clone());
                 if let Some(previous_identity) = previous_identity {
                     transition
@@ -506,18 +462,20 @@ pub(super) fn root_statuses_from_mount_observation_with_identities(
     roots
         .iter()
         .map(|root| {
-            let availability = match observe_root(root) {
-                RootObservation::Missing { message } | RootObservation::Inaccessible { message } => {
-                    SearchRootAvailability::Unavailable { message }
-                }
-                RootObservation::Available { identity, empty } => {
-                    let expected = expected_mounts
-                        .iter()
-                        .find(|mount| mount.root_path == *root);
-                    let observed = observed_mounts
-                        .iter()
-                        .find(|mount| mount.root_path == *root);
-                    match expected.zip(observed) {
+            let availability =
+                match observe_root(root) {
+                    RootObservation::Missing { message }
+                    | RootObservation::Inaccessible { message } => {
+                        SearchRootAvailability::Unavailable { message }
+                    }
+                    RootObservation::Available { identity, empty } => {
+                        let expected = expected_mounts
+                            .iter()
+                            .find(|mount| mount.root_path == *root);
+                        let observed = observed_mounts
+                            .iter()
+                            .find(|mount| mount.root_path == *root);
+                        match expected.zip(observed) {
                         Some((expected, observed)) if !expected.same_mount(observed) => {
                             SearchRootAvailability::MountChanged {
                                 message:
@@ -537,8 +495,8 @@ pub(super) fn root_statuses_from_mount_observation_with_identities(
                             message: "storage identity has not been confirmed".to_owned(),
                         },
                     }
-                }
-            };
+                    }
+                };
             SearchRootStatus {
                 path: root.clone(),
                 availability,
@@ -608,7 +566,10 @@ mod tests {
         fs::create_dir(&root).unwrap();
         fs::write(root.join("kept.txt"), "kept").unwrap();
         let identity = match observe_root(&root) {
-            RootObservation::Available { identity, empty: false } => identity,
+            RootObservation::Available {
+                identity,
+                empty: false,
+            } => identity,
             observation => panic!("unexpected root observation: {observation:?}"),
         };
         let roots = [root.clone()];
@@ -616,12 +577,8 @@ mod tests {
 
         fs::rename(&root, &saved).unwrap();
         fs::create_dir(&root).unwrap();
-        let unavailable = root_availability_transition(
-            &roots,
-            &mounts,
-            &mounts,
-            &[(root.clone(), identity)],
-        );
+        let unavailable =
+            root_availability_transition(&roots, &mounts, &mounts, &[(root.clone(), identity)]);
         assert_eq!(unavailable.unavailable_roots, roots);
         assert!(unavailable.invalidated_roots.is_empty());
         assert!(unavailable.removed_roots.is_empty());
@@ -629,12 +586,8 @@ mod tests {
 
         fs::remove_dir(&root).unwrap();
         fs::rename(&saved, &root).unwrap();
-        let restored = root_availability_transition(
-            &roots,
-            &mounts,
-            &mounts,
-            &[(root.clone(), identity)],
-        );
+        let restored =
+            root_availability_transition(&roots, &mounts, &mounts, &[(root.clone(), identity)]);
         assert!(restored.unavailable_roots.is_empty());
         assert!(restored.invalidated_roots.is_empty());
         assert!(restored.removed_roots.is_empty());

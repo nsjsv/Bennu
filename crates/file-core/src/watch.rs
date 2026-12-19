@@ -640,4 +640,87 @@ mod tests {
             ["work"]
         );
     }
+
+    /// 等到监听器报来 `name` 这个新条目，3 秒内没有就算没收到。
+    async fn hears_added(watcher: &mut DirectoryWatcher, name: &str) -> Option<PathBuf> {
+        let wait = async {
+            while let Some(batch) = watcher.recv().await {
+                for change in batch.changes {
+                    if let ResolvedEntryChange::Added(entry) = change {
+                        if entry.path().file_name() == Some(name.as_ref()) {
+                            return Some(entry.path().to_path_buf());
+                        }
+                    }
+                }
+            }
+            None
+        };
+        tokio::time::timeout(Duration::from_secs(3), wait)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// 同一个文件夹用真实路径和符号链接各开一份：两边都刷新，各按自己打开的路径报（B-032）。
+    #[tokio::test]
+    async fn a_folder_opened_through_two_paths_refreshes_both() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut through_real = watch_directory(&real, Duration::from_millis(20)).unwrap();
+        let mut through_link = watch_directory(&link, Duration::from_millis(20)).unwrap();
+
+        std::fs::write(real.join("one"), b"1").unwrap();
+
+        assert_eq!(
+            hears_added(&mut through_real, "one").await,
+            Some(real.join("one"))
+        );
+        assert_eq!(
+            hears_added(&mut through_link, "one").await,
+            Some(link.join("one"))
+        );
+    }
+
+    /// 关掉经符号链接开的那份，经真实路径开的那份照样刷新（B-032）。
+    #[tokio::test]
+    async fn closing_one_path_of_a_folder_keeps_the_other_refreshing() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut through_real = watch_directory(&real, Duration::from_millis(20)).unwrap();
+        drop(watch_directory(&link, Duration::from_millis(20)).unwrap());
+
+        std::fs::write(real.join("two"), b"2").unwrap();
+
+        assert_eq!(
+            hears_added(&mut through_real, "two").await,
+            Some(real.join("two"))
+        );
+    }
+
+    /// 文件夹删了又建回来，旧的那份还开着时再打开它：新打开的这份能刷新（B-032）。
+    #[tokio::test]
+    async fn a_recreated_folder_refreshes_while_its_old_listing_is_still_open() {
+        let base = tempfile::tempdir().unwrap();
+        let directory = base.path().join("out");
+        std::fs::create_dir(&directory).unwrap();
+        let _old = watch_directory(&directory, Duration::from_millis(20)).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+        std::fs::create_dir(&directory).unwrap();
+        // 旧的那份要先听到目录删了；用户删完再打开，中间总有这么一会儿。
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut reopened = watch_directory(&directory, Duration::from_millis(20)).unwrap();
+
+        std::fs::write(directory.join("three"), b"3").unwrap();
+
+        assert_eq!(
+            hears_added(&mut reopened, "three").await,
+            Some(directory.join("three"))
+        );
+    }
 }

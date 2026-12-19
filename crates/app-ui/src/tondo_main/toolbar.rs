@@ -1,18 +1,19 @@
 //! 内容区顶上的工具栏：用户排的那几项（按钮、地址栏、搜索框……），右边窗口按钮；拖空白处挪窗口。
 
-use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegmentKind};
+use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    button, drag_window, fill, icon, icon_button, item, picture_button, row, space, suggestions,
-    text, text_input, tooltip, window_button, Align, Edges, Element, Stack, TextSize, Tone,
-    WindowButton,
+    container, drag_window, fill, icon, icon_button, item, picture_button, row, space, suggestions,
+    text, text_input, tooltip, window_button, Align, Corner, Edges, Element, Length, Stack,
+    TextSize, Tone, WindowButton,
 };
 
+use super::files::dropped_into;
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
-use crate::model::{BrowserLocation, Message};
+use crate::model::{BrowserLocation, FileDropTarget, Message};
 use crate::toolbar::{RowItems, ToolbarItem};
 use crate::view::keyboard_status::keyboard_status;
 
@@ -188,28 +189,59 @@ fn address(shell: &MainShell) -> Element<MainShell> {
             .size(14.0)
             .tone(Tone::Faint)
     };
+    // 放不下时前面几段先让、名字从中间省掉，最后一段（现在在的那个文件夹）照全名；主目录照 iced 版画成小房子。
+    // 文件拖到哪段上就放进哪个文件夹。
+    let crumb = |segment: BreadcrumbSegment, last: bool| -> Element<MainShell> {
+        let label: Element<MainShell> = match &segment.kind {
+            BreadcrumbSegmentKind::Home => icon(shell.pictures.symbol(IconSymbol::House))
+                .size(16.0)
+                .into(),
+            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
+                text(segment.display_text()).elide_middle().into()
+            }
+        };
+        let label = container(label)
+            .padding(Edges::symmetric(6.0, 8.0))
+            .corner(Corner::Control);
+        let label = match last {
+            true => label,
+            false => label.width(Length::Shrink),
+        };
+        let (target, opened) = (segment.target.clone(), segment.target.clone());
+        let pressed = item(label)
+            .on_press(move |shell: &mut MainShell| {
+                shell.dispatch(Message::BreadcrumbSegmentPressed(pane, target.clone()));
+            })
+            // 中键和条目上的文件夹一样：在新标签里开（按着 Ctrl、Shift 是分屏）。
+            .on_middle_press(move |shell: &mut MainShell| {
+                shell.dispatch(Message::OpenDirectoryFromMiddleClick(pane, opened.clone()));
+            });
+        dropped_into(pressed, FileDropTarget::Directory(segment.target))
+    };
+    let mut crumbs = breadcrumb_segments(directory, &browser.home_dir);
+    let last = crumbs.pop();
+    let mut earlier: Vec<Element<MainShell>> = Vec::new();
+    for segment in crumbs {
+        if !earlier.is_empty() {
+            earlier.push(chevron().into());
+        }
+        earlier.push(crumb(segment, false));
+    }
     let mut segments: Vec<Element<MainShell>> = Vec::new();
-    for segment in breadcrumb_segments(directory, &browser.home_dir) {
+    if !earlier.is_empty() {
+        segments.push(
+            row(earlier)
+                .gap(2.0)
+                .align(Align::Center)
+                .width(Length::Shrink)
+                .into(),
+        );
+    }
+    if let Some(segment) = last {
         if !segments.is_empty() {
             segments.push(chevron().into());
         }
-        let label = match &segment.kind {
-            BreadcrumbSegmentKind::Home => tr!("Home"),
-            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => segment.display_text(),
-        };
-        let (target, opened) = (segment.target.clone(), segment.target.clone());
-        segments.push(
-            button(label)
-                .plain()
-                .on_press(move |shell: &mut MainShell| {
-                    shell.dispatch(Message::BreadcrumbSegmentPressed(pane, target.clone()));
-                })
-                // 中键和条目上的文件夹一样：在新标签里开（按着 Ctrl、Shift 是分屏）。
-                .on_middle_press(move |shell: &mut MainShell| {
-                    shell.dispatch(Message::OpenDirectoryFromMiddleClick(pane, opened.clone()));
-                })
-                .into(),
-        );
+        segments.push(crumb(segment, true));
     }
     segments.push(
         item(space(fill(), ADDRESS_HEIGHT))

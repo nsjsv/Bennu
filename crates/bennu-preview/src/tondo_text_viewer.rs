@@ -22,8 +22,8 @@ use tondo::{
 use tondo_ui::glide::{Glide, WHEEL_STEP};
 use tondo_ui::highlight::{TextToken, TokenKind};
 use tondo_ui::{
-    newer, scroll_bar, Animation, Change, Children, Constraints, Element, Event, EventCx, Extent,
-    LayoutCx, PaintCx, Status, Widget,
+    newer, scroll_bar, Animation, Change, Children, Constraints, EditCommand, EditMenu, Editing,
+    Element, Event, EventCx, Extent, LayoutCx, PaintCx, Status, Widget,
 };
 
 use crate::panel_text::wide_script_runs;
@@ -120,6 +120,8 @@ struct State {
     thumb_waiting: Option<f32>,
     /// 滚动条这个子控件已经建了。
     bar_made: bool,
+    /// 右键菜单：复制、全选（只用鼠标的人靠它复制）。
+    menu: EditMenu,
 }
 
 /// 事件里要窗口、框架做的事：看文档的时候借着应用，借完了再做。
@@ -597,14 +599,7 @@ fn key(
             return Status::Handled;
         }
         (_, Some("a")) if modifiers.ctrl => {
-            // 全选是从文件头到文件尾两个位置，不把整篇读进来。
-            state.anchor = Some(TextPosition { row: 0, column: 0 });
-            state.cursor = Some(TextPosition {
-                row: document.len(),
-                column: 0,
-            });
-            publish_primary(state, Some(document), effects);
-            effects.change |= Change::PAINT;
+            select_all(state, document, effects);
             return Status::Handled;
         }
         (Key::Home, _) => Some(TextViewerEvent::JumpRequested(TextJump::Start)),
@@ -631,6 +626,17 @@ fn key(
         }
         None => Status::Ignored,
     }
+}
+
+/// 全选是从文件头到文件尾两个位置，不把整篇读进来。
+fn select_all(state: &mut State, document: &TextPreviewDocument, effects: &mut Effects) {
+    state.anchor = Some(TextPosition { row: 0, column: 0 });
+    state.cursor = Some(TextPosition {
+        row: document.len(),
+        column: 0,
+    });
+    publish_primary(state, Some(document), effects);
+    effects.change |= Change::PAINT;
 }
 
 /// 打开搜索时预先填上的：选区在一段之内、不太长时选的那几个字。
@@ -803,6 +809,9 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         }
         self.queue_report(document);
         self.place_bar(cx, document, own);
+        self.state.menu.sync_labels(cx);
+        let has_selection = self.state.selected().is_some();
+        cx.set_float(self.state.menu.panel(Editing::ReadOnly, has_selection));
         if !self.state.outbox.is_empty() {
             // 排版时改不了应用：要一个叫醒，在事件里交。
             cx.animate();
@@ -942,6 +951,46 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                 ((y - f64::from(bounds.y)) / scale) as f32 - top,
             )
         };
+        if let Some(command) = EditCommand::of(event) {
+            match command {
+                EditCommand::Copy => {
+                    write_selection(state, document, &mut effects, ClipboardTarget::Standard)
+                }
+                EditCommand::SelectAll => {
+                    if let Some(document) = document {
+                        select_all(state, document, &mut effects);
+                    }
+                }
+                EditCommand::Cut | EditCommand::Paste => {}
+            }
+            return self.finish(cx, effects, Status::Handled);
+        }
+        if let Event::PointerPressed {
+            x,
+            y,
+            button: PointerButton::Secondary,
+        } = *event
+        {
+            // 点在选区外：光标移到点的地方（选区清掉），菜单里的「复制」跟着变灰。
+            let (text_x, text_y) = local(x, y);
+            if let Some(at) = state.hit(text_x + state.scroll_x, text_y) {
+                let inside = state
+                    .selected()
+                    .is_some_and(|(from, to)| from <= at && at <= to);
+                if !inside {
+                    state.cursor = Some(at);
+                    state.anchor = None;
+                }
+            }
+            effects.focus = true;
+            effects.change |= Change::PAINT;
+        }
+        let state = &mut self.state;
+        if state.menu.open_on(event, cx) || state.menu.close_on(event, cx) {
+            return self.finish(cx, effects, Status::Handled);
+        }
+        let document = self.document(cx.app());
+        let state = &mut self.state;
         let status = match *event {
             Event::Scroll { axis, delta, .. } if modifiers.ctrl => {
                 let upward = matches!(

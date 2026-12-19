@@ -357,3 +357,16 @@ fn dragging_the_scroll_bar_to_the_bottom_shows_the_end() {
     let last = *viewer.reports().last().expect("报了");
     assert!(last.at_bottom, "到底了：{last:?}");
 }
+
+#[test]
+fn a_right_click_opens_the_copy_menu() {
+    let mut viewer = Viewer::showing(lines(10));
+    let (y, _) = first_line(&viewer);
+    viewer.send(InputEvent::PointerMoved { x: 100.0, y });
+    viewer.send(InputEvent::PointerPressed {
+        x: 100.0,
+        y,
+        button: PointerButton::Secondary,
+    });
+    assert_eq!(viewer.runtime.popups(MAIN_WINDOW).len(), 1, "弹出了菜单");
+}

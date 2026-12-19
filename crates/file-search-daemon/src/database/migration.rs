@@ -124,6 +124,9 @@ impl SearchDatabase {
         if current < 20 {
             self.reread_tagged_rows(20)?;
         }
+        if current < 21 {
+            self.add_search_path_root_states()?;
+        }
         Ok(())
     }
 
@@ -165,6 +168,14 @@ impl SearchDatabase {
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute_batch("UPDATE files SET tags = NULL, tag_keys = '' WHERE tags <> '';")?;
         transaction.pragma_update(None, "user_version", version)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn add_search_path_root_states(&self) -> SearchResult<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute_batch(super::schema::PATH_CONFIGURATION_SCHEMA)?;
+        transaction.pragma_update(None, "user_version", 21)?;
         transaction.commit()?;
         Ok(())
     }

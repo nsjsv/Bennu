@@ -393,6 +393,53 @@ async fn unchanged_files_are_skipped_on_second_pass() {
 }
 
 #[tokio::test]
+async fn restoring_an_unchanged_root_does_not_recrawl_its_subtree() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let nested = content.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("kept.txt"), "kept needle").unwrap();
+
+    let writer = writer_in(&db_dir);
+    let first = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()))
+        .rebuild()
+        .await
+        .unwrap();
+    assert_eq!(first.reindexed, 1);
+
+    let saved = content.path().with_file_name("saved-root");
+    fs::rename(content.path(), &saved).unwrap();
+    fs::create_dir(content.path()).unwrap();
+    let mut unavailable_config = config_for(content.path());
+    unavailable_config.unavailable_roots.push(content.path().to_path_buf());
+    let unavailable = SearchIndexer::new(Arc::clone(&writer), unavailable_config)
+        .rebuild()
+        .await
+        .unwrap();
+    assert_eq!(unavailable.scanned, 0);
+    assert_eq!(unavailable.database_mutations, 0);
+
+    fs::remove_dir(content.path()).unwrap();
+    fs::rename(&saved, content.path()).unwrap();
+    let restored = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()))
+        .rebuild()
+        .await
+        .unwrap();
+    assert!(restored.directories_enumerated <= 1);
+    assert_eq!(restored.reindexed, 0);
+    assert_eq!(restored.content_reads, 0);
+
+    expire_content_cooldowns(&db_dir);
+    fs::write(nested.join("kept.txt"), "changed needle").unwrap();
+    let changed = SearchIndexer::new(writer, config_for(content.path()))
+        .rebuild()
+        .await
+        .unwrap();
+    assert_eq!(changed.reindexed, 1);
+    assert_eq!(changed.content_reads, 1);
+}
+
+#[tokio::test]
 async fn warm_start_enumerates_only_the_parent_of_an_offline_new_file() {
     let content = tempdir().unwrap();
     let db_dir = tempdir().unwrap();

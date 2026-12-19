@@ -54,6 +54,12 @@ pub(super) const PATH_CONFIGURATION_SCHEMA: &str =
     CREATE TABLE IF NOT EXISTS search_root_mounts (
         root_path BLOB PRIMARY KEY,
         mount_point BLOB NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS search_path_root_states (
+        root_path BLOB PRIMARY KEY,
+        descendant_lower BLOB NOT NULL,
+        descendant_upper BLOB NOT NULL,
+        unavailable INTEGER NOT NULL CHECK (unavailable IN (0, 1))
     ) WITHOUT ROWID;";
 
 /// 名称与内容都由 `text_matching` 规范化、切好词、以空格连接后写入；分词器配置成只在
@@ -224,7 +230,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
            AND name IN (
                'files', 'file_stage_state', 'directory_snapshots',
                'search_data_migrations', 'file_search_fts', 'file_search_snippets',
-               'visible_file_count'
+               'visible_file_count', 'search_path_root_states'
            )",
         [],
         |row| row.get::<_, i64>(0),
@@ -249,6 +255,12 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
     let search_root_mount_columns = connection.query_row(
         "SELECT COALESCE(group_concat(name, ','), '')
          FROM (SELECT name FROM pragma_table_info('search_root_mounts') ORDER BY cid)",
+        [],
+        |row| row.get::<_, String>(0),
+    )?;
+    let search_path_root_state_columns = connection.query_row(
+        "SELECT COALESCE(group_concat(name, ','), '')
+         FROM (SELECT name FROM pragma_table_info('search_path_root_states') ORDER BY cid)",
         [],
         |row| row.get::<_, String>(0),
     )?;
@@ -310,10 +322,12 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         || fts_columns != "name,content"
         || snippet_columns != "file_rowid,preview"
         || !normalized_snippet_schema.contains("check(length(preview)<=1024)")
-        || required_table_count != 7
+        || required_table_count != 8
         || visible_file_count_trigger_count != 3
         || path_configuration_columns != "singleton,revision,preferences"
         || search_root_mount_columns != "root_path,mount_point"
+        || search_path_root_state_columns
+            != "root_path,descendant_lower,descendant_upper,unavailable"
         || required_index_count != 8
         || stage_columns
             != "path,metadata_stage_state,content_stage_state,content_digest,content_cooldown_until_ms"

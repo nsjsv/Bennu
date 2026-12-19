@@ -37,8 +37,8 @@ use self::lifecycle::DaemonLifecycleSnapshot;
 use self::lifecycle::IndexCompleteness;
 use self::maintenance::{spawn_active_maintenance, stop_active_maintenance, ActiveMaintenance};
 use self::path_configuration::{
-    changed_mount_roots, index_config_for_policy, initialize_path_configuration, invalidated_roots,
-    retained_root_mounts, unavailable_roots_for_mounts, PathConfigurationRuntime,
+    index_config_for_policy, initialize_path_configuration, retained_root_mounts,
+    root_availability_transition, PathConfigurationRuntime,
 };
 use self::root_monitor::{RootAvailabilityMonitor, RootChange};
 use self::root_mount::observe_root_mounts;
@@ -328,7 +328,7 @@ impl DaemonState {
         let policy = SearchPathPolicy::new(home_directory.clone(), preferences)
             .map_err(SearchError::InvalidConfiguration)?;
         let normalized_preferences = policy.preferences().clone();
-        let (next, previous_mounts, previous_policy) = {
+        let (next, previous_mounts, previous_identities, previous_policy) = {
             let path_configuration = self
                 .path_configuration
                 .lock()
@@ -362,6 +362,7 @@ impl DaemonState {
             (
                 next,
                 path_configuration.mounts.clone(),
+                path_configuration.root_identities.clone(),
                 path_configuration.policy.clone(),
             )
         };
@@ -389,18 +390,23 @@ impl DaemonState {
             .unwrap_or_else(|| policy.change_to(&policy));
         self.replace_maintenance(|| {
             let observed_mounts = observe_root_mounts(policy.roots())?;
-            let invalidated_roots =
-                invalidated_roots(policy.roots(), &previous_mounts, &observed_mounts);
+            let transition = root_availability_transition(
+                policy.roots(),
+                &previous_mounts,
+                &observed_mounts,
+                &previous_identities,
+            );
             let mounts = retained_root_mounts(policy.roots(), &previous_mounts, &observed_mounts);
-            let unavailable_roots =
-                unavailable_roots_for_mounts(policy.roots(), &mounts, &observed_mounts);
+            let unavailable_roots = transition.unavailable_roots;
             let effective_config =
                 index_config_for_policy(&self.base_config, &policy, unavailable_roots.clone());
             self.writer.apply_path_configuration_transition(
                 next.clone(),
                 policy.clone(),
                 mounts.clone(),
-                invalidated_roots,
+                unavailable_roots.clone(),
+                transition.invalidated_roots,
+                transition.removed_roots,
                 policy_change.affected_scopes.clone(),
             )?;
 
@@ -413,6 +419,7 @@ impl DaemonState {
             path_configuration.effective_config = effective_config;
             path_configuration.mounts = mounts;
             path_configuration.unavailable_roots = unavailable_roots;
+            path_configuration.root_identities = transition.root_identities;
             path_configuration.pending_frontiers = policy_change.newly_included_frontiers.clone();
             path_configuration.refresh_root_statuses(&Ok(observed_mounts));
             self.publish_path_configuration(&path_configuration);
@@ -430,7 +437,7 @@ impl DaemonState {
         if self.stopped() {
             return Ok(());
         }
-        let (policy, effective, previous_mounts, previous_unavailable) = {
+        let (policy, effective, previous_mounts, previous_identities, previous_unavailable) = {
             let path_configuration = self
                 .path_configuration
                 .lock()
@@ -442,6 +449,7 @@ impl DaemonState {
                 policy,
                 path_configuration.effective.clone(),
                 path_configuration.mounts.clone(),
+                path_configuration.root_identities.clone(),
                 path_configuration.unavailable_roots.clone(),
             )
         };
@@ -455,17 +463,19 @@ impl DaemonState {
             }
         };
         let mounts = retained_root_mounts(policy.roots(), &previous_mounts, &observed_mounts);
-        let current_unavailable =
-            unavailable_roots_for_mounts(policy.roots(), &mounts, &observed_mounts);
-        let mount_changes = changed_mount_roots(policy.roots(), &previous_mounts, &observed_mounts);
-        let newly_unavailable = current_unavailable
-            .iter()
-            .filter(|root| !previous_unavailable.contains(root))
-            .cloned()
-            .collect::<Vec<_>>();
+        let transition = root_availability_transition(
+            policy.roots(),
+            &previous_mounts,
+            &observed_mounts,
+            &previous_identities,
+        );
+        let current_unavailable = transition.unavailable_roots.clone();
         let availability_changed = current_unavailable != previous_unavailable;
         let observation = Ok(observed_mounts);
-        if mount_changes.is_empty() && !availability_changed {
+        if transition.invalidated_roots.is_empty()
+            && transition.removed_roots.is_empty()
+            && !availability_changed
+        {
             self.refresh_root_statuses(&observation);
             if change == RootChange::MountTable {
                 self.retry_failed_roots_now();
@@ -473,12 +483,6 @@ impl DaemonState {
             return Ok(());
         }
 
-        let mut invalidated = mount_changes;
-        for root in newly_unavailable {
-            if !invalidated.contains(&root) {
-                invalidated.push(root);
-            }
-        }
         let next_effective_config =
             index_config_for_policy(&self.base_config, &policy, current_unavailable.clone());
         self.replace_maintenance(|| {
@@ -486,7 +490,9 @@ impl DaemonState {
                 effective,
                 policy.clone(),
                 mounts.clone(),
-                invalidated,
+                current_unavailable.clone(),
+                transition.invalidated_roots,
+                transition.removed_roots,
                 Vec::new(),
             )?;
             let mut path_configuration = self
@@ -495,6 +501,7 @@ impl DaemonState {
                 .expect("search path configuration mutex poisoned");
             path_configuration.mounts = mounts;
             path_configuration.unavailable_roots = current_unavailable;
+            path_configuration.root_identities = transition.root_identities;
             path_configuration.effective_config = next_effective_config;
             // 挂载变化不是应用搜索位置：只发布各位置的新状态，"正在应用/失败/就绪"不动。
             // 状态要在重启维护之前发布，否则新位置的结果可能比"可用"先出现。
@@ -601,19 +608,27 @@ impl DaemonState {
     /// 唯一启动维护的地方。配置和新纳入的前沿目录都从路径配置里取，调用方没有参数可传错；
     /// 启动成功与失败后的状态也只在这里更新。
     fn start_maintenance(&self) -> SearchResult<()> {
-        let (config, newly_included_frontiers) = {
+        let (config, root_identities, newly_included_frontiers) = {
             let path_configuration = self
                 .path_configuration
                 .lock()
                 .expect("search path configuration mutex poisoned");
             (
                 path_configuration.effective_config.clone(),
+                path_configuration
+                    .root_identities
+                    .iter()
+                    .map(|(root, identity)| {
+                        (root.clone(), identity.device, identity.inode)
+                    })
+                    .collect(),
                 path_configuration.pending_frontiers.clone(),
             )
         };
         match spawn_active_maintenance(
             Arc::clone(&self.writer),
             config,
+            root_identities,
             newly_included_frontiers,
             self.database_path.clone(),
             Arc::clone(&self.lifecycle_snapshot),

@@ -113,7 +113,7 @@ pub struct SearchIndexer {
     writer: Arc<IndexWriter>,
     config: SearchIndexConfig,
     rules: SearchExcludeRules,
-    root_devices: Vec<(PathBuf, u64)>,
+    root_identities: Vec<(PathBuf, u64, u64)>,
 }
 
 impl SearchIndexer {
@@ -121,22 +121,30 @@ impl SearchIndexer {
     /// single database writer. The crawler never opens its own writable
     /// connection, so it cannot race the writer for the lock.
     pub fn new(writer: Arc<IndexWriter>, config: SearchIndexConfig) -> Self {
-        let rules = SearchExcludeRules::from_index_config(&config)
-            .expect("search index configuration must be validated before indexing");
-        let root_devices = config
+        let root_identities = config
             .available_roots()
             .filter_map(|root| {
-                std::fs::symlink_metadata(root)
-                    .ok()
-                    .filter(|metadata| metadata.is_dir())
-                    .map(|metadata| (root.clone(), metadata.dev()))
+                let metadata = std::fs::symlink_metadata(root).ok()?;
+                metadata
+                    .is_dir()
+                    .then_some((root.clone(), metadata.dev(), metadata.ino()))
             })
             .collect();
+        Self::new_with_root_identities(writer, config, root_identities)
+    }
+
+    pub(crate) fn new_with_root_identities(
+        writer: Arc<IndexWriter>,
+        config: SearchIndexConfig,
+        root_identities: Vec<(PathBuf, u64, u64)>,
+    ) -> Self {
+        let rules = SearchExcludeRules::from_index_config(&config)
+            .expect("search index configuration must be validated before indexing");
         Self {
             writer,
             config,
             rules,
-            root_devices,
+            root_identities,
         }
     }
 

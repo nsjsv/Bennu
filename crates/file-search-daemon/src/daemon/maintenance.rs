@@ -45,6 +45,7 @@ impl ActiveMaintenance {
 pub(super) fn spawn_active_maintenance(
     writer: Arc<IndexWriter>,
     config: SearchIndexConfig,
+    root_identities: Vec<(PathBuf, u64, u64)>,
     newly_included_frontiers: Vec<PathBuf>,
     database_path: PathBuf,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
@@ -60,6 +61,7 @@ pub(super) fn spawn_active_maintenance(
     let worker_join = spawn_daemon_worker(
         writer,
         config.clone(),
+        root_identities,
         Arc::clone(&lifecycle_snapshot),
         Arc::clone(&work_queue),
         ingress_channel.snapshot_restore_request(),
@@ -103,6 +105,7 @@ pub(super) fn stop_active_maintenance(maintenance: ActiveMaintenance) -> SearchR
 fn spawn_daemon_worker(
     writer: Arc<IndexWriter>,
     config: SearchIndexConfig,
+    root_identities: Vec<(PathBuf, u64, u64)>,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
     work_queue: Arc<DaemonWorkQueue>,
     snapshot_restore: SnapshotRestoreRequest,
@@ -129,6 +132,7 @@ fn spawn_daemon_worker(
                     &runtime,
                     Arc::clone(&writer),
                     &config,
+                    &root_identities,
                     Arc::clone(&lifecycle_snapshot),
                     &snapshot_restore,
                     work_request,
@@ -156,6 +160,7 @@ fn run_index_maintenance(
     runtime: &tokio::runtime::Runtime,
     writer: Arc<IndexWriter>,
     config: &SearchIndexConfig,
+    root_identities: &[(PathBuf, u64, u64)],
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
     snapshot_restore: &SnapshotRestoreRequest,
     work_request: DaemonWorkRequest,
@@ -175,7 +180,11 @@ fn run_index_maintenance(
         .begin_work(Instant::now());
 
     let maintenance_outcome = runtime.block_on(async {
-        let indexer = SearchIndexer::new(Arc::clone(&writer), config.clone());
+        let indexer = SearchIndexer::new_with_root_identities(
+            Arc::clone(&writer),
+            config.clone(),
+            root_identities.to_vec(),
+        );
         let progress_snapshot = Arc::clone(&lifecycle_snapshot);
         let on_progress = move |progress| {
             progress_snapshot

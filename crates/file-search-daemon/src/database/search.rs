@@ -32,7 +32,30 @@ mod scan_start;
 
 use scan_start::ScanStart;
 
-const QUERY_VISIBLE_PREDICATE: &str = "f.tombstoned = 0 AND f.observation_state = 'observable'";
+pub(super) const QUERY_VISIBLE_PREDICATE: &str = "f.tombstoned = 0 AND f.observation_state = 'observable'
+    AND NOT EXISTS (
+        SELECT 1
+        FROM search_path_root_states unavailable_root
+        WHERE unavailable_root.unavailable = 1
+          AND (
+              f.path = unavailable_root.root_path
+              OR (f.path >= unavailable_root.descendant_lower
+                  AND f.path < unavailable_root.descendant_upper)
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM search_path_root_states available_nested_root
+              WHERE available_nested_root.unavailable = 0
+                AND available_nested_root.root_path <> unavailable_root.root_path
+                AND available_nested_root.root_path >= unavailable_root.descendant_lower
+                AND available_nested_root.root_path < unavailable_root.descendant_upper
+                AND (
+                    f.path = available_nested_root.root_path
+                    OR (f.path >= available_nested_root.descendant_lower
+                        AND f.path < available_nested_root.descendant_upper)
+                )
+          )
+    )";
 /// 命中行的列，顺序固定，后面紧跟预览列；`hit_from_row` 按这个顺序读。
 const HIT_COLUMNS: &str = "f.path, f.display_name, f.kind, f.size, f.modified_ms, f.accessed_ms,
     f.created_ms, f.search_name, f.tags";

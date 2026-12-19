@@ -87,7 +87,9 @@ enum WriteCommand {
         effective: VersionedSearchPathPreferences,
         policy: SearchPathPolicy,
         mounts: Vec<SearchRootMount>,
+        unavailable_roots: Vec<PathBuf>,
         invalidated_roots: Vec<PathBuf>,
+        removed_roots: Vec<PathBuf>,
         affected_scopes: Vec<PathBuf>,
         reply: Sender<SearchResult<()>>,
     },
@@ -333,7 +335,9 @@ impl IndexWriter {
         effective: VersionedSearchPathPreferences,
         policy: SearchPathPolicy,
         mounts: Vec<SearchRootMount>,
+        unavailable_roots: Vec<PathBuf>,
         invalidated_roots: Vec<PathBuf>,
+        removed_roots: Vec<PathBuf>,
         affected_scopes: Vec<PathBuf>,
     ) -> SearchResult<()> {
         let (reply, outcome) = mpsc::channel();
@@ -342,7 +346,9 @@ impl IndexWriter {
                 effective,
                 policy,
                 mounts,
+                unavailable_roots,
                 invalidated_roots,
+                removed_roots,
                 affected_scopes,
                 reply,
             })
@@ -527,7 +533,9 @@ fn writer_loop(
                 effective,
                 policy,
                 mounts,
+                unavailable_roots,
                 invalidated_roots,
+                removed_roots,
                 affected_scopes,
                 reply,
             } => {
@@ -538,7 +546,9 @@ fn writer_loop(
                             &effective,
                             &policy,
                             &mounts,
+                            &unavailable_roots,
                             &invalidated_roots,
+                            &removed_roots,
                             &affected_scopes,
                         )
                     }),

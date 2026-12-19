@@ -568,3 +568,58 @@ fn an_animated_image_fits_the_panel_at_its_aspect_ratio_and_waits_for_pixels() {
     let middle = top + (bottom + 1 - top) / 2;
     assert!(middle.abs_diff(HEIGHT / 2) <= 1, "竖着在中间");
 }
+
+fn song() -> PreviewState {
+    PreviewState::Ready(PreviewContent::Audio {
+        path: PathBuf::from("/music/morning.flac"),
+        details: Box::new(crate::preview::AudioPreviewDetails {
+            len: 1024,
+            probe: crate::audio_preview::AudioProbe {
+                duration: Some(Duration::from_secs(185)),
+                duration_is_estimate: false,
+                tags: crate::audio_preview::AudioTags {
+                    title: Some("Morning".to_owned()),
+                    artist: Some("Ada".to_owned()),
+                    album: None,
+                },
+                stream: Default::default(),
+                embedded_cover_stream: None,
+                embedded_lyrics: None,
+            },
+        }),
+        cover: None,
+        lyrics: None,
+    })
+}
+
+#[test]
+fn a_song_shows_its_name_and_the_play_button_and_keys_reach_the_player() {
+    let mut panel = Panel::showing(song());
+    assert!(panel.find("Morning").is_some(), "歌名");
+    assert!(panel.find("Ada").is_some(), "歌手");
+    assert!(panel.find("3:05").is_some(), "时长");
+    // 按钮按读屏的说法找不着名字（图标按钮），按位置：最下面一行正中是播放键。
+    let tree = panel.runtime.accessibility_tree(MAIN_WINDOW);
+    let play = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == tondo::accesskit::Role::Button)
+        .filter_map(|(_, node)| node.bounds())
+        .min_by(|a, b| {
+            let middle = |rect: &tondo::accesskit::Rect| ((rect.x0 + rect.x1) / 2.0 - 160.0).abs();
+            middle(a).total_cmp(&middle(b))
+        })
+        .expect("有按钮");
+    panel.click(((play.x0 + play.x1) / 2.0, (play.y0 + play.y1) / 2.0));
+    // 点一下面板（歌名那里）拿到键盘：→ 快进。
+    let title = panel.find("Morning").expect("歌名");
+    panel.click(title);
+    panel.key(Key::Right, None, Modifiers::default());
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [
+            PreviewMessage::AudioPreviewPlaybackToggled,
+            PreviewMessage::MediaKey(crate::preview_message::MediaKeyCommand::SeekForward(_)),
+        ]
+    ));
+}

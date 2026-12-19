@@ -241,7 +241,7 @@ fn muted_text(theme: &iced::Theme) -> iced::widget::text::Style {
     }
 }
 
-fn file_summary(stream: &AudioStreamFacts, len: u64) -> String {
+pub(crate) fn file_summary(stream: &AudioStreamFacts, len: u64) -> String {
     let mut facts = stream_facts(stream);
     facts.push(format_file_size(len));
     fact_line(facts)
@@ -249,7 +249,7 @@ fn file_summary(stream: &AudioStreamFacts, len: u64) -> String {
 
 /// 播放/暂停看按钮就知道；只有出错时多说一句。打开声音输出那一下（通常一两百毫秒）不写：
 /// 多出一行再消失，整块会跳一下。
-fn status_line(playback: &AudioPreviewPlayback) -> Option<String> {
+pub(crate) fn status_line(playback: &AudioPreviewPlayback) -> Option<String> {
     match playback.status {
         AudioPreviewPlaybackStatus::Error => Some(
             playback

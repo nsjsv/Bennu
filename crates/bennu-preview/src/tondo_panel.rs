@@ -41,6 +41,7 @@ use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, Text
 use crate::text_view::TextViewSettings;
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
+use crate::tondo_media::audio_dock;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::archive_tree;
 use crate::zoom_tiles::ZoomDetail;
@@ -130,6 +131,15 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
                 engine.preview_shown_path.clone().unwrap_or_default(),
             ),
             paged_document(host, document),
+        ),
+        PreviewState::Ready(PreviewContent::Audio {
+            path,
+            details,
+            cover,
+            ..
+        }) => (
+            ("audio", path.clone()),
+            audio_dock(host, path, details, cover.as_ref()),
         ),
         PreviewState::Ready(PreviewContent::Font(font)) => (
             (

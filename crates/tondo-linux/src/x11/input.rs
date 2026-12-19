@@ -1,6 +1,7 @@
 //! 键盘（xkbcommon 按服务器上的布局翻，修饰键跟着 XKB 的状态）、指针（滚轮是 4～7 号键）、焦点、指针形状。
 
 use tondo::{Axis, InputEvent, Modifiers, PointerButton, PointerShape, ScrollDelta, WindowId};
+use x11rb::connection::Connection as _;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xkb::{self, ConnectionExt as _, StateNotifyEvent};
 use x11rb::protocol::xproto::{
@@ -89,6 +90,8 @@ fn load_state(
 pub(crate) struct Cursors {
     handle: x11rb::cursor::Handle,
     loaded: Vec<(PointerShape, Cursor)>,
+    /// 做全透明光标（[`PointerShape::Hidden`]）时借来建 1×1 位图的窗口。
+    root: x11rb::protocol::xproto::Window,
 }
 
 impl Cursors {
@@ -100,6 +103,7 @@ impl Cursors {
         Ok(Self {
             handle: x11rb::cursor::Handle::new(conn, screen, resources)?.reply()?,
             loaded: Vec::new(),
+            root: conn.setup().roots[screen].root,
         })
     }
 
@@ -115,16 +119,40 @@ impl Cursors {
         if let Some((_, cursor)) = self.loaded.iter().find(|(loaded, _)| *loaded == shape) {
             return Some(*cursor);
         }
-        let icon = cursor_icon(shape);
-        let mut names = std::iter::once(icon.name()).chain(icon.alt_names().iter().copied());
-        let cursor = names.find_map(|name| {
-            self.handle
-                .load_cursor(conn, name)
-                .ok()
-                .filter(|id| *id != 0)
-        })?;
+        let cursor = match cursor_icon(shape) {
+            Some(icon) => {
+                let mut names =
+                    std::iter::once(icon.name()).chain(icon.alt_names().iter().copied());
+                names.find_map(|name| {
+                    self.handle
+                        .load_cursor(conn, name)
+                        .ok()
+                        .filter(|id| *id != 0)
+                })?
+            }
+            None => self.blank(conn)?,
+        };
         self.loaded.push((shape, cursor));
         Some(cursor)
+    }
+
+    /// 全透明的光标：1×1 的位图，掩码全空。建不出来（连接断了、没有 ID 了）时说一声，留着原来的光标。
+    fn blank(&self, conn: &XCBConnection) -> Option<Cursor> {
+        let made = (|| -> Result<Cursor, ReplyOrIdError> {
+            let pixmap = conn.generate_id()?;
+            conn.create_pixmap(1, pixmap, self.root, 1, 1)?;
+            let cursor = conn.generate_id()?;
+            conn.create_cursor(cursor, pixmap, pixmap, 0, 0, 0, 0, 0, 0, 0, 0)?;
+            conn.free_pixmap(pixmap)?;
+            Ok(cursor)
+        })();
+        match made {
+            Ok(cursor) => Some(cursor),
+            Err(error) => {
+                eprintln!("建不出藏起来用的空光标：{error}");
+                None
+            }
+        }
     }
 }
 

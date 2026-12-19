@@ -280,6 +280,8 @@ pub enum PointerShape {
     ResizeNorthWestSouthEast,
     ZoomIn,
     ZoomOut,
+    /// 不显示光标：全屏看视频时鼠标停住不动，连控件一起藏起来。
+    Hidden,
 }
 
 /// 窗口底下是什么样：不透明，还是透出后面的桌面（再请合成器把后面模糊掉）。

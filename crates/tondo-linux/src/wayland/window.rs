@@ -14,7 +14,7 @@ use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle, Re
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, RepeatInfo};
-use smithay_client_toolkit::seat::pointer::{CursorIcon, ThemedPointer};
+use smithay_client_toolkit::seat::pointer::ThemedPointer;
 use smithay_client_toolkit::seat::SeatState;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shell::xdg::XdgShell;
@@ -23,7 +23,7 @@ use smithay_client_toolkit::{
     delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry,
     delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
-use tondo::{Application, InputEvent, Modifiers, Rect, WindowId, WindowRequests};
+use tondo::{Application, InputEvent, Modifiers, PointerShape, Rect, WindowId, WindowRequests};
 use wayland_client::globals::{registry_queue_init, GlobalList};
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
@@ -201,7 +201,7 @@ pub(crate) struct Client {
     pub(crate) windows: Vec<Toplevel>,
     pub(crate) pointer: Option<ThemedPointer>,
     /// 已经让合成器显示的指针形状；`None` 表示要重新设。
-    pub(crate) shown_cursor: Option<CursorIcon>,
+    pub(crate) shown_cursor: Option<PointerShape>,
     /// 指针在哪个窗口（或它的弹出面）上。
     pub(crate) pointer_window: Option<WindowId>,
     pub(crate) keyboard: Option<WlKeyboard>,
@@ -414,15 +414,20 @@ impl Client {
         else {
             return;
         };
-        let icon = match top.frame_edge {
-            Some(edge) => cursor_icon(edge.pointer_shape()),
-            None => cursor_icon(self.app.pointer_shape(top.id)),
+        let shape = match top.frame_edge {
+            Some(edge) => edge.pointer_shape(),
+            None => self.app.pointer_shape(top.id),
         };
-        if self.shown_cursor == Some(icon) {
+        if self.shown_cursor == Some(shape) {
             return;
         }
-        if pointer.set_cursor(&self.connection, icon).is_ok() {
-            self.shown_cursor = Some(icon);
+        let shown = match cursor_icon(shape) {
+            Some(icon) => pointer.set_cursor(&self.connection, icon),
+            None => pointer.hide_cursor(),
+        };
+        // 设不上（主题里没有这个名字、合成器拒了）就留着原来的光标，下次指针动时再试；不算错。
+        if shown.is_ok() {
+            self.shown_cursor = Some(shape);
         }
     }
 }

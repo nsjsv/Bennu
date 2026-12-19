@@ -1,11 +1,13 @@
 //! 指针形状换成光标的名字（CSS 的那套）：Wayland 交给合成器（cursor-shape-v1），没有时和 X11 一样按名字在光标
-//! 主题里找，老主题只有老名字（`left_ptr`、`hand2`），在 [`CursorIcon::alt_names`] 里。
+//! 主题里找，老主题只有老名字（`left_ptr`、`hand2`），在 [`CursorIcon::alt_names`] 里。[`PointerShape::Hidden`] 没有
+//! 名字：不显示光标，两边各自处理（Wayland 交一个空的光标面，X11 用一个全透明的光标）。
 
 pub(crate) use smithay_client_toolkit::seat::pointer::CursorIcon;
 use tondo::PointerShape;
 
-pub(crate) fn cursor_icon(shape: PointerShape) -> CursorIcon {
-    match shape {
+/// 光标的名字；[`PointerShape::Hidden`] 是 `None`（不显示）。
+pub(crate) fn cursor_icon(shape: PointerShape) -> Option<CursorIcon> {
+    let icon = match shape {
         PointerShape::Default => CursorIcon::Default,
         PointerShape::Pointer => CursorIcon::Pointer,
         PointerShape::Text => CursorIcon::Text,
@@ -40,7 +42,9 @@ pub(crate) fn cursor_icon(shape: PointerShape) -> CursorIcon {
         PointerShape::ResizeNorthWestSouthEast => CursorIcon::NwseResize,
         PointerShape::ZoomIn => CursorIcon::ZoomIn,
         PointerShape::ZoomOut => CursorIcon::ZoomOut,
-    }
+        PointerShape::Hidden => return None,
+    };
+    Some(icon)
 }
 
 #[cfg(test)]
@@ -87,7 +91,10 @@ mod tests {
             ZoomIn,
             ZoomOut,
         ];
-        let icons: Vec<_> = shapes.iter().map(|shape| cursor_icon(*shape)).collect();
+        let icons: Vec<_> = shapes
+            .iter()
+            .map(|shape| cursor_icon(*shape).expect("看得见的形状都有名字"))
+            .collect();
         for (index, icon) in icons.iter().enumerate() {
             assert!(
                 !icons[..index].contains(icon),
@@ -97,7 +104,9 @@ mod tests {
         }
         // 只认老名字的光标主题（X11 上常见）也找得到最常用的几个。
         for shape in [Default, Pointer, Text, Wait, Grab, ColumnResize] {
-            assert!(!cursor_icon(shape).alt_names().is_empty(), "{shape:?}");
+            let icon = cursor_icon(shape).expect("看得见的形状都有名字");
+            assert!(!icon.alt_names().is_empty(), "{shape:?}");
         }
+        assert_eq!(cursor_icon(Hidden), None, "藏起来的没有名字");
     }
 }

@@ -583,7 +583,7 @@ pub struct LayoutCx<'a, S: 'static> {
     pub(crate) app: &'a S,
 }
 
-impl<S: 'static> LayoutCx<'_, S> {
+impl<'a, S: 'static> LayoutCx<'a, S> {
     pub fn scale(&self) -> f32 {
         self.shared.scale
     }
@@ -596,7 +596,9 @@ impl<S: 'static> LayoutCx<'_, S> {
         &mut self.shared.text
     }
 
-    pub fn app(&self) -> &S {
+    /// 应用的状态。借的是排这一遍的整个过程：拿着它照样能排字（[`LayoutCx::text`]），按应用里的数据排版的控件
+    /// （按需读的大文档）不用先拷一份。
+    pub fn app(&self) -> &'a S {
         self.app
     }
 

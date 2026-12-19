@@ -6,6 +6,7 @@
 
 mod element;
 mod event_cx;
+pub mod glide;
 mod glow;
 mod handle;
 pub mod highlight;

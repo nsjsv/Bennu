@@ -6,6 +6,7 @@
 mod archive_creation;
 mod batch_rename;
 mod bottom_bar;
+mod checksum;
 mod columns;
 mod dialogs;
 mod dock;

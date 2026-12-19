@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::{archive_creation, batch_rename, new_folders, open_with, secrets, MainShell};
+use super::{archive_creation, batch_rename, checksum, new_folders, open_with, secrets, MainShell};
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
@@ -121,6 +121,13 @@ fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
         return Some((
             archive_creation::archive_creation(state),
             archive_creation::WIDTH,
+            Message::DismissFloating,
+        ));
+    }
+    if let Some(state) = &browser.checksum {
+        return Some((
+            checksum::checksum(shell, state),
+            checksum::WIDTH,
             Message::DismissFloating,
         ));
     }

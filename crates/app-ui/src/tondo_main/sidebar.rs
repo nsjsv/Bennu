@@ -1,5 +1,5 @@
-//! 侧栏：常用位置、回收站、LocalSend 和收藏的设备，收藏，智能文件夹，网络，设备。选中的那一项就是现在在哪；
-//! 中键在新标签里开。和 iced 版比还没有「标签」那一组（要树、颜色点、展开收起，导航画不了）。
+//! 侧栏：常用位置、回收站、LocalSend 和收藏的设备，收藏，智能文件夹，标签（[`tags`]），网络，设备。选中的那一项就是
+//! 现在在哪；中键在新标签里开。
 
 use std::iter;
 use std::path::PathBuf;
@@ -17,6 +17,9 @@ use crate::model::{BrowserLocation, FileDropTarget, Message, SidebarBookmarkDrop
 use crate::network_connections::NetworkConnectionMessage;
 use crate::view::location_icon_symbol;
 use bennu_sidebar::SidebarNetworkConnectionAction;
+
+#[path = "sidebar_tags.rs"]
+mod tags;
 
 #[derive(Clone, PartialEq)]
 enum Place {
@@ -131,6 +134,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
             }),
         );
     }
+    sidebar = tags::tags(shell, sidebar);
     sidebar = network(shell, sidebar);
     sidebar = devices(shell, sidebar);
     sidebar

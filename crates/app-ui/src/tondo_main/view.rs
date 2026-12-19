@@ -3,8 +3,8 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, gestures, layers, row, share, space, split, toast, Align,
-    Axis, Corner, Edges, Element, Tone, Wheel,
+    column, container, drag_window, fill, gestures, layers, row, scroll, share, space, split, toast,
+    Align, Axis, Corner, Edges, Element, Tone, Wheel,
 };
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
@@ -119,7 +119,8 @@ fn rail(shell: &MainShell) -> Element<MainShell> {
         ),
         with_task_indicator(
             shell,
-            container(sidebar::sidebar(shell))
+            // 和 iced 版一样，侧栏放不下（标签多、设备多）时上下滚。
+            container(scroll(sidebar::sidebar(shell)))
                 .padding(Edges {
                     left: RAIL_INSET,
                     right: RAIL_INSET,

@@ -13,7 +13,7 @@ use tondo::{
 use tondo_ui::keyboard::{Key, KeyInput, Modifiers};
 use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
 
-use super::{docked_preview, PreviewHost};
+use super::{docked_preview, window_preview, PreviewHost};
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
@@ -72,7 +72,10 @@ impl PreviewHost for Host {
 
 impl App for Host {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        docked_preview(self)
+        match self.engine.preview_load_surface {
+            PreviewLoadSurface::RightDockedPanel => docked_preview(self),
+            PreviewLoadSurface::StandaloneWindow => window_preview(self),
+        }
     }
 }
 
@@ -839,4 +842,20 @@ fn a_wide_window_keeps_the_waiting_hint_in_its_middle() {
     panel.frames(90);
     let (x, _) = panel.find("Loading preview...").expect("等久了露出来");
     assert!((x - 374.0).abs() <= 1.0, "在正中：{x}");
+}
+
+#[test]
+fn in_the_window_a_video_fits_the_room_and_a_rounded_bar_floats_over_it_while_paused() {
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(clip(Some(red_picture())));
+    let mut panel = Panel::sized(engine, None, 748);
+    let (left, _) = panel.left_of("0:00 / 1:35").expect("没在放，条一直在");
+    // 条最宽 720 居中，外面留 12、里面留 10：时间不贴窗边。
+    assert!(left >= 22.0, "条不贴窗边：{left}");
+
+    panel.click((374.0, 60.0));
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [PreviewMessage::VideoPreviewSurfacePressed]
+    ));
 }

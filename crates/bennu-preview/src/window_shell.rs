@@ -10,7 +10,6 @@ mod hold_drag;
 mod title_drag;
 mod window_corners;
 
-use crate::task::Task;
 use iced::widget::{column, container, mouse_area, row, Row, Space, Stack};
 use iced::{window, Background, Border, Element, Length, Padding, Theme};
 

@@ -388,6 +388,10 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::EntryDoubleClicked { path } => self.activate_entry(&path),
+            SessionMessage::EntriesChosen { paths, cursor } => {
+                self.choose_entries(paths, cursor);
+                SessionEffect::None
+            }
             SessionMessage::MarqueePressed {
                 region,
                 at,

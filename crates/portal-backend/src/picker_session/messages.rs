@@ -25,6 +25,11 @@ pub(crate) enum SessionMessage {
     EntryDoubleClicked {
         path: PathBuf,
     },
+    /// 列表自己认完的选中（点、Ctrl 点、Shift 点、框选都在控件里算好了）：选中这些，`cursor` 是刚点的那一项。
+    EntriesChosen {
+        paths: Vec<PathBuf>,
+        cursor: Option<PathBuf>,
+    },
     /// 滚动区空白处按下（框选的起点；手势由 main 按修饰键合成）。
     MarqueePressed {
         region: SessionScrollRegion,

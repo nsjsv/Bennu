@@ -158,6 +158,43 @@ impl PickerSession {
         }
     }
 
+    /// 列表自己认完的选中：和点一样，只留选得了的；只能选一个时只留刚点的那一项；保存窗里点的是文件就拿它的名字。
+    pub(super) fn choose_entries(&mut self, paths: Vec<PathBuf>, cursor: Option<PathBuf>) {
+        let scope = self.scope_entries();
+        let selectable: HashSet<PathBuf> = scope
+            .iter()
+            .filter(|entry| self.entry_selectable(entry))
+            .map(|entry| entry.path().to_path_buf())
+            .collect();
+        let pointed = cursor
+            .as_deref()
+            .and_then(|cursor| scope.iter().find(|entry| entry.path() == cursor))
+            .map(|entry| (*entry).clone());
+        if let Some(entry) = &pointed {
+            self.keyboard_nav.place_cursor(entry.path());
+            if matches!(self.kind, PickerKind::SaveFile { .. })
+                && entry.followed_kind() == FileKind::File
+            {
+                self.name_input = entry.name().to_string_lossy().into_owned();
+                self.overwrite_targets.clear();
+            }
+        }
+        let chosen: HashSet<PathBuf> = match self.selects_many() {
+            true => paths
+                .into_iter()
+                .filter(|path| selectable.contains(path))
+                .collect(),
+            false => cursor
+                .into_iter()
+                .filter(|path| selectable.contains(path))
+                .collect(),
+        };
+        let anchor = pointed
+            .map(|entry| entry.path().to_path_buf())
+            .filter(|path| chosen.contains(path));
+        self.selection.set(chosen, anchor);
+    }
+
     /// 行集或焦点栏变了以后：选中、光标只留作用域里还在的。
     pub(super) fn retain_scope_state(&mut self) {
         let present: HashSet<PathBuf> = self
@@ -178,6 +215,16 @@ impl PickerSession {
     /// 高亮 = 选中集 ∪ 键盘光标。光标在不可选的行上时靠它保持可见。
     pub(crate) fn entry_highlighted(&self, path: &Path) -> bool {
         self.selection.contains(path) || self.keyboard_nav.cursor() == Some(path)
+    }
+
+    /// 选中了它（不算键盘光标）。
+    pub(crate) fn entry_selected(&self, path: &Path) -> bool {
+        self.selection.contains(path)
+    }
+
+    /// 键盘光标在哪一项上。
+    pub(crate) fn cursor_path(&self) -> Option<&Path> {
+        self.keyboard_nav.cursor()
     }
 
     pub(crate) fn entry_hovered(&self, path: &Path) -> bool {

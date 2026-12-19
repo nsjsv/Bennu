@@ -213,7 +213,7 @@ fn listing_content(
 }
 
 /// 一项都没有时的说明（主程序同一句）。
-fn empty_message(session: &PickerSession) -> String {
+pub(crate) fn empty_message(session: &PickerSession) -> String {
     match session.location() {
         crate::picker_session::PickerLocation::Trash => tr!("Trash is empty"),
         crate::picker_session::PickerLocation::Directory(_) => tr!("No items"),

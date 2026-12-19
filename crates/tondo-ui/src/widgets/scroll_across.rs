@@ -1,4 +1,5 @@
-//! 横着放不下就横着滚的一条（路径栏）：里面的东西排成看得见的宽，至少 `min_width` 宽；比看得见的宽时横着滚。
+//! 横着放不下就横着滚的一条（路径栏）：里面的东西照看得见的宽排，排出来比它宽（比如 [`crate::squeeze`] 缩到底）
+//! 时横着滚。
 //! 这一条只能横着滚，滚轮上下转也是横着滚；触控板横着滑、按着 Shift 转滚轮照常。不画滚动条：路径下面多一根线
 //! 只是噪音。`.end_on(key)` 的 `key` 换了就滑到最右（路径换了，露出现在在的那一段）；第一次排版直接在最右。
 
@@ -13,19 +14,16 @@ use crate::widget::{
 pub struct ScrollAcross<S: 'static> {
     /// 新描述带来的内容，交给树以后就空了。
     content: Option<Element<S>>,
-    /// 内容至少排多宽（逻辑像素）。
-    min_width: f32,
     /// 换了就滑到最右；`shown` 是已经滑过去的那个，还没排过版是 `None`。
     end_key: u64,
     shown: Option<u64>,
     across: Scroller,
 }
 
-/// `content` 排成看得见的宽，放不下（比 `.min_width(…)` 窄）时横着滚。
+/// `content` 照看得见的宽排，排出来更宽时横着滚。
 pub fn scroll_across<S: 'static>(content: impl Into<Element<S>>) -> ScrollAcross<S> {
     ScrollAcross {
         content: Some(content.into()),
-        min_width: 0.0,
         end_key: 0,
         shown: None,
         across: Scroller::new(Axis::Horizontal),
@@ -33,12 +31,6 @@ pub fn scroll_across<S: 'static>(content: impl Into<Element<S>>) -> ScrollAcross
 }
 
 impl<S: 'static> ScrollAcross<S> {
-    /// 内容至少排多宽（逻辑像素）：看得见的比它窄时横着滚。
-    pub fn min_width(mut self, width: f32) -> Self {
-        self.min_width = width;
-        self
-    }
-
     /// `key` 换了就滑到最右。
     pub fn end_on(mut self, key: u64) -> Self {
         self.end_key = key;
@@ -54,10 +46,8 @@ impl<S: 'static> Widget<S> for ScrollAcross<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: ScrollAcross<S> = newer(newer_widget);
-        let change = Change::layout_if(&self.min_width, &incoming.min_width)
-            | Change::layout_if(&self.end_key, &incoming.end_key);
+        let change = Change::layout_if(&self.end_key, &incoming.end_key);
         self.content = incoming.content;
-        self.min_width = incoming.min_width;
         self.end_key = incoming.end_key;
         change
     }
@@ -76,15 +66,9 @@ impl<S: 'static> Widget<S> for ScrollAcross<S> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
         let own = constraints.max;
-        let width = own.width.max((self.min_width * scale).round());
         let content = cx.children()[0];
-        let extent = cx.measure(
-            content,
-            Constraints {
-                min: Extent::new(width, 0.0),
-                max: Extent::new(width, own.height),
-            },
-        );
+        let extent = cx.measure(content, Constraints::new(own.width, own.height));
+        let width = extent.width.max(own.width);
         let (content_width, viewport) = (f64::from(width / scale), f64::from(own.width / scale));
         self.across.arrange(content_width, viewport, scale);
         if self.shown != Some(self.end_key) {

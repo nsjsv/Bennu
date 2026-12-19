@@ -70,6 +70,7 @@ mod widgets {
     pub mod slider;
     pub mod split;
     pub mod split_button;
+    pub mod squeeze;
     pub mod strip;
     pub mod suggestions;
     pub mod table;
@@ -161,6 +162,7 @@ pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
 pub use widgets::split_button::{split_button, SplitButton};
+pub use widgets::squeeze::{squeeze, Squeeze};
 pub use widgets::strip::{strip, Strip};
 pub use widgets::suggestions::{suggestions, Suggestions};
 pub use widgets::table::{table, Table};

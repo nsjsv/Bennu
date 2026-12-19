@@ -33,7 +33,14 @@ fn right_edge(harness: &Harness<Path>) -> i32 {
 
 #[test]
 fn starts_at_the_end_scrolls_with_the_wheel_and_goes_back_on_a_new_key() {
-    let mut harness = Harness::new(Path { key: 0, floor: None }, 300, 40);
+    let mut harness = Harness::new(
+        Path {
+            key: 0,
+            floor: None,
+        },
+        300,
+        40,
+    );
     harness.settle();
     // 一共 500 宽、看得见 300：在最右，最后一段的右边贴着窗口右边。
     assert_eq!(right_edge(&harness), 300);
@@ -50,7 +57,14 @@ fn starts_at_the_end_scrolls_with_the_wheel_and_goes_back_on_a_new_key() {
 
 #[test]
 fn fits_without_scrolling() {
-    let mut harness = Harness::new(Path { key: 0, floor: None }, 600, 40);
+    let mut harness = Harness::new(
+        Path {
+            key: 0,
+            floor: None,
+        },
+        600,
+        40,
+    );
     harness.settle();
     assert_eq!(harness.bounds_at(1.0, 10.0).x, 0);
     harness.wheel(150.0, 10.0, 1.0);

@@ -3,8 +3,8 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, layers, row, share, space, split, toast, Align, Axis,
-    Corner, Edges, Element, Tone,
+    column, container, drag_window, fill, gestures, layers, row, share, space, split, toast, Align,
+    Axis, Corner, Edges, Element, Tone, Wheel,
 };
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
@@ -13,7 +13,10 @@ use super::trash_notice::trash_notice;
 use super::{bottom_bar, dialogs, dock, files, sidebar, super_box, tabs, terminal, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
-use crate::model::{BrowserLocation, BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
+use crate::model::{
+    BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserViewMode, Message, ScrollbarRegion,
+    SplitAxis,
+};
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
 const FLOATING_MARGIN: f32 = 8.0;
@@ -247,15 +250,34 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
                 .into()
         }));
     }
+    let files = container(files::files(shell, pane))
+        .padding(Edges {
+            left: CONTENT_INSET,
+            right: CONTENT_INSET,
+            ..Edges::ZERO
+        })
+        .width(fill())
+        .height(fill());
+    // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；和 iced 版一样只在文件区上，
+    // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
+    let region = match shell.browser.pane_tab(pane).view_mode() {
+        BrowserViewMode::List => ScrollbarRegion::PaneList(pane),
+        BrowserViewMode::Icons => ScrollbarRegion::PaneIcons(pane),
+        BrowserViewMode::Columns => ScrollbarRegion::ColumnBrowser(pane),
+    };
     parts.push(
-        container(files::files(shell, pane))
-            .padding(Edges {
-                left: CONTENT_INSET,
-                right: CONTENT_INSET,
-                ..Edges::ZERO
+        gestures(files)
+            .on_wheel(move |shell: &mut MainShell, wheel, _, _| {
+                let delta = match wheel {
+                    Wheel::Steps(steps) => iced::mouse::ScrollDelta::Lines { x: 0.0, y: steps },
+                    Wheel::Distance(distance) => iced::mouse::ScrollDelta::Pixels {
+                        x: 0.0,
+                        y: distance,
+                    },
+                };
+                shell.dispatch(Message::ViewDensityWheel(region.clone(), delta));
             })
-            .width(fill())
-            .height(fill())
+            .wheel_needs_ctrl()
             .into(),
     );
     tondo_ui::column(parts).width(fill()).height(fill()).into()

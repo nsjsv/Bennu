@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
 use tondo::{
-    Activation, Backdrop, Damage, FrameContext, InputEvent, Parent, PointerShape, Size, WindowId,
-    WindowState,
+    Activation, Backdrop, Damage, FrameContext, InputEvent, Parent, PointerShape, Resize, Size,
+    WindowId, WindowState,
 };
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
@@ -75,6 +75,8 @@ pub(crate) struct X11Window {
     pub(crate) state: Option<WindowState>,
     /// 做过的最近一次「提到前面」。
     pub(crate) activated: Option<Activation>,
+    /// 做过（或者开窗时就照着开）的最近一次「改成这么大」。
+    pub(crate) resized_to: Option<Resize>,
     /// 拿着的「别黑屏」（经 D-Bus），收掉就撤销。
     pub(crate) awake: Option<crate::inhibit::BusInhibit>,
     /// 自己画的外框。
@@ -115,7 +117,9 @@ impl Client {
         let mut frame = self.new_frame(spec.fullscreen);
         let conn = &*self.conn;
         let xid = conn.generate_id()?;
-        let (width, height) = self.physical(spec.size);
+        // 带着「改成这么大」开的窗口按它开，这一次就算做过了。
+        let (width, height) = self.physical(spec.resize.as_ref().map_or(spec.size, Resize::size));
+        let initial_resize = spec.resize.clone();
         let outer = |content: u32| content + 2 * frame.margin as u32;
         frame.outer = (outer(width), outer(height));
         conn.create_window(
@@ -226,6 +230,7 @@ impl Client {
             blocked_by: None,
             state: None,
             activated: None,
+            resized_to: initial_resize,
             awake: None,
             frame,
         });

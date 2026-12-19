@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tondo::{InputEvent, WindowAction, WindowState};
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, PropMode, Window as XWindow,
+    Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask,
+    PropMode, Window as XWindow,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -246,6 +247,34 @@ impl Client {
                 }
             });
         }
+    }
+
+    /// 窗口 `index` 要的这一次「改成这么大」（[`tondo::Window::resize`]）还没做的话请窗口管理器改：外框那一圈
+    /// 加在外面，改好了照常从 `ConfigureNotify` 知道。最大化、全屏时窗口管理器定大小，只记下做过了。
+    pub(crate) fn sync_resize(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
+        let top = &mut self.windows[index];
+        let wanted = top.spec.resize.clone();
+        if wanted.is_none() || top.resized_to == wanted {
+            return Ok(());
+        }
+        top.resized_to = wanted.clone();
+        let floating = top
+            .state
+            .is_none_or(|state| !(state.maximized || state.fullscreen));
+        let Some(resize) = wanted.filter(|_| floating) else {
+            return Ok(());
+        };
+        let (width, height) = resize.size();
+        let (min_width, min_height) = top.spec.min_size;
+        let (xid, margin) = (top.xid, top.frame.margin as u32);
+        let (width, height) = self.physical((width.max(min_width), height.max(min_height)));
+        self.conn.configure_window(
+            xid,
+            &ConfigureWindowAux::new()
+                .width(width + 2 * margin)
+                .height(height + 2 * margin),
+        )?;
+        Ok(())
     }
 
     /// 窗口 `index` 要的这一次「提到前面」（[`tondo::Window::activation`]）还没做的话做掉：带着启动通知编号

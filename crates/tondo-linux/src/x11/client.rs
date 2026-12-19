@@ -289,7 +289,10 @@ impl Client {
             for index in 0..self.windows.len() {
                 self.sync_keep_awake(index);
             }
-            (0..self.windows.len()).try_for_each(|index| self.sync_activation(index))
+            (0..self.windows.len()).try_for_each(|index| {
+                self.sync_resize(index)?;
+                self.sync_activation(index)
+            })
         })();
         if let Err(error) = shown {
             self.fail(error.into());

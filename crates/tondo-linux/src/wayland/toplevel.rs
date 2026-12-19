@@ -10,8 +10,8 @@ use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::CreatePoolError;
 use tondo::{
-    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, Size, WindowAction, WindowId,
-    WindowState,
+    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, Resize, Size, WindowAction,
+    WindowId, WindowState,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
@@ -65,6 +65,8 @@ pub(crate) struct Toplevel {
     state: Option<WindowState>,
     /// 做过的最近一次「提到前面」。
     pub(crate) activated: Option<Activation>,
+    /// 做过（或者开窗时就照着开）的最近一次「改成这么大」。
+    resized_to: Option<Resize>,
     /// 设上的图标。
     pub(crate) icon_set: Option<tondo::Image>,
     /// 拿着的「别黑屏」：要在表面之前收。
@@ -80,7 +82,10 @@ impl Toplevel {
     pub(crate) fn create(client: &Client, spec: tondo::Window) -> Result<Self, CreatePoolError> {
         let queue = &client.queue;
         let surface = client.compositor.create_surface(queue);
-        let scaling = Scaling::new(&client.scales, queue, &surface, spec.id, spec.size);
+        // 带着「改成这么大」开的窗口按它开，这一次就算做过了。
+        let size = spec.resize.as_ref().map_or(spec.size, Resize::size);
+        let initial_resize = spec.resize.clone();
+        let scaling = Scaling::new(&client.scales, queue, &surface, spec.id, size);
         let regions = SurfaceRegions::new(client.effects.as_ref(), queue, &surface);
         let window =
             client
@@ -116,6 +121,7 @@ impl Toplevel {
             content_grab: false,
             state: None,
             activated: None,
+            resized_to: initial_resize,
             icon_set: None,
             awake: None,
             frame_edge: None,
@@ -219,6 +225,32 @@ impl Client {
         top.resized = true;
         let (id, factor) = (top.id, top.scaling.factor());
         self.app.configure(id, content, factor);
+    }
+
+    /// 窗口 `index` 要的这一次「改成这么大」（[`tondo::Window::resize`]）还没做的话做掉：悬浮的窗口大小由程序定，
+    /// 换好表面的大小、重新排一遍，下一次提交合成器就照新大小摆。最大化、全屏、平铺时合成器定大小，只记下做过了。
+    /// 还没配置好的窗口等配置好了再做（第一次配置会按合成器的意思改大小）。
+    pub(crate) fn sync_resize(&mut self, index: usize) {
+        let top = &mut self.windows[index];
+        let wanted = top.spec.resize.clone();
+        if !top.configured || wanted.is_none() || top.resized_to == wanted {
+            return;
+        }
+        top.resized_to = wanted.clone();
+        let floating = top
+            .state
+            .is_none_or(|state| !(state.maximized || state.fullscreen || state.tiled));
+        let Some(resize) = wanted.filter(|_| floating) else {
+            return;
+        };
+        let (width, height) = resize.size();
+        let (min_width, min_height) = top.spec.min_size;
+        let size = (width.max(min_width), height.max(min_height));
+        if size == top.scaling.logical_size() {
+            return;
+        }
+        top.scaling.set_logical_size(size);
+        self.resized(index);
     }
 
     /// 应用要合成器对窗口 `index` 做的。拖窗口、弹窗口菜单要最近一次按下的序号。

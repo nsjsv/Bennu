@@ -522,6 +522,9 @@ pub struct Window {
     /// 最近一次要把窗口提到前面（再开一次程序时）：换成新的一次平台就提一次。程序自己启动时的令牌平台
     /// 自己用在第一个窗口上，不用放这里。
     pub activation: Option<Activation>,
+    /// 最近一次要把开着的窗口改成多大（[`Self::size`] 只管一开始）：换成新的一次平台就改一次。窗口最大化、全屏、
+    /// 平铺时窗口管理器定大小，这一次不改；比最小尺寸小的按最小尺寸。刚建的窗口带着它就按它开。
+    pub resize: Option<Resize>,
     /// 开着不让屏幕变黑、不待机（看视频时），说明为什么：系统可能把它列出来给人看（「正在播放视频」）。Wayland 上
     /// 只在窗口看得见时管用。
     pub keep_awake: Option<String>,
@@ -554,6 +557,28 @@ impl Activation {
     }
 }
 
+/// 一次「把窗口改成这么大」（逻辑像素，不含外框）：预览窗口换了内容按内容定的大小。每要改一次就建一个新的：
+/// 平台认得出是新的一次，同一个只改一次（用户拖过窗口以后再要同样的大小也改得回来）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resize {
+    serial: u64,
+    size: (u32, u32),
+}
+
+impl Resize {
+    pub fn new(width: u32, height: u32) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
+            size: (width, height),
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+}
+
 /// 父窗口。父窗口没开着、在别的显示协议上（Wayland 会话里给了 X 窗口号）时当独立窗口。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Parent {
@@ -578,9 +603,15 @@ impl Window {
             modal: false,
             fullscreen: false,
             activation: None,
+            resize: None,
             keep_awake: None,
             icon: None,
         }
+    }
+
+    pub fn resize(mut self, resize: Resize) -> Self {
+        self.resize = Some(resize);
+        self
     }
 
     pub fn keep_awake(mut self, reason: impl Into<String>) -> Self {

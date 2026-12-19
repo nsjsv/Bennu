@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 
 use tondo::{Color, FontWeight};
 
+use crate::highlight::TokenKind;
+
 /// 灰带的那一点点色相（OKLCH 角度）：略偏冷的灰。
 const ACCENT_HUE: f32 = 265.0;
 const DANGER_HUE: f32 = 25.0;
@@ -34,6 +36,8 @@ pub enum Tone {
     Popover,
     Inverse,
     OnInverse,
+    /// 代码里一种记号的颜色（[`Palette::syntax`]）；Markdown 的链接也用 [`TokenKind::Link`] 的。
+    Syntax(TokenKind),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,6 +79,8 @@ pub struct Palette {
     /// 带色相的小块（文件类型图标）的底和图案：各色相一样亮。
     pub tint_back: Tint,
     pub tint_fore: Tint,
+    /// 代码高亮的记号：各种记号一样亮、一样浓，只换色相（[`Palette::syntax`]）。
+    pub code: Tint,
 }
 
 /// 只定亮度和彩度的颜色，色相用的时候给。
@@ -113,6 +119,22 @@ impl Palette {
         (self.tint_back.hue(hue), self.tint_fore.hue(hue))
     }
 
+    /// 代码里一种记号的颜色。注释退到和次要的字一样的灰；别的按种类取色相，同一种颜色只给意思相近的几种
+    /// （数字、转义、属性都是「字面的值」）。
+    pub fn syntax(&self, kind: TokenKind) -> Color {
+        let hue = match kind {
+            TokenKind::Comment => return self.muted,
+            TokenKind::Keyword => 310.0,
+            TokenKind::String | TokenKind::Inserted => 145.0,
+            TokenKind::Number | TokenKind::Escape | TokenKind::Attribute => 60.0,
+            TokenKind::Constant | TokenKind::Heading => 240.0,
+            TokenKind::Type => 195.0,
+            TokenKind::Function | TokenKind::Link => 275.0,
+            TokenKind::Tag | TokenKind::Invalid | TokenKind::Deleted => 25.0,
+        };
+        self.code.hue(hue)
+    }
+
     pub fn tone(&self, tone: Tone) -> Color {
         match tone {
             Tone::Window => self.window,
@@ -133,6 +155,7 @@ impl Palette {
             Tone::Popover => self.popover,
             Tone::Inverse => self.inverse,
             Tone::OnInverse => self.on_inverse,
+            Tone::Syntax(kind) => self.syntax(kind),
         }
     }
 
@@ -171,6 +194,7 @@ impl Palette {
             tag: self.tag.mix(other.tag, t),
             tint_back: self.tint_back.mix(other.tint_back, t),
             tint_fore: self.tint_fore.mix(other.tint_fore, t),
+            code: self.code.mix(other.code, t),
         }
     }
 }
@@ -422,6 +446,10 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
         lightness: 0.78,
         chroma: 0.065,
     },
+    code: Tint {
+        lightness: 0.80,
+        chroma: 0.10,
+    },
 });
 
 static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
@@ -461,6 +489,10 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
         lightness: 0.55,
         chroma: 0.075,
     },
+    code: Tint {
+        lightness: 0.50,
+        chroma: 0.13,
+    },
 });
 
 /// 两种不透明颜色的对比度：相对亮度大的加 0.05 比小的加 0.05（无障碍标准的算法）。
@@ -480,6 +512,38 @@ pub(crate) fn contrast(one: Color, other: Color) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 代码高亮的每种记号在深浅两套代码块的底（`raised`）上都看得清，种类不同的颜色分得开。
+    #[test]
+    fn every_syntax_color_reads_on_code_backgrounds() {
+        let kinds = [
+            TokenKind::Comment,
+            TokenKind::String,
+            TokenKind::Escape,
+            TokenKind::Number,
+            TokenKind::Constant,
+            TokenKind::Keyword,
+            TokenKind::Type,
+            TokenKind::Function,
+            TokenKind::Tag,
+            TokenKind::Attribute,
+            TokenKind::Heading,
+            TokenKind::Link,
+            TokenKind::Invalid,
+            TokenKind::Inserted,
+            TokenKind::Deleted,
+        ];
+        for (name, palette) in [("深色", *DARK), ("浅色", *LIGHT)] {
+            for kind in kinds {
+                let read = contrast(palette.syntax(kind), palette.raised);
+                assert!(read >= 4.5, "{name}：{kind:?} 对比度 {read:.2}");
+            }
+            assert_ne!(
+                palette.syntax(TokenKind::Keyword),
+                palette.syntax(TokenKind::String)
+            );
+        }
+    }
 
     /// 选中的字在深浅两套、哪种底上都看得出选中了（原来垫的强调色淡底和输入框的底对比度只有 1.07），字照样看得清。
     #[test]

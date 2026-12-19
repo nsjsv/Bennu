@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::search_scan::{SearchDirection, SearchMatcher};
-use crate::markdown_render::RenderedMarkdown;
+use tondo_ui::markdown::Document;
 
 /// 渲染内容里的一处匹配：第几个单元、单元文字里的字节范围。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub(crate) struct RenderedSearch {
 
 impl RenderedSearch {
     /// 全部匹配按出现顺序排好；有匹配时当前是第一个。
-    pub(crate) fn new(markdown: &RenderedMarkdown, matcher: &SearchMatcher) -> Self {
+    pub(crate) fn new(markdown: &Document, matcher: &SearchMatcher) -> Self {
         let matches: Vec<RenderedMatch> = markdown
             .units()
             .flat_map(|unit| {

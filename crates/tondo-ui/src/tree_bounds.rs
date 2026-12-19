@@ -48,9 +48,9 @@ pub struct Repaint {
 }
 
 impl<S: 'static> Tree<S> {
-    /// 键盘把焦点挪到了 `id` 上：它连同四周 `margin`（物理像素）这一块，由近到远交给祖先，滚的控件滚到看得见。
-    pub(crate) fn reveal(&mut self, id: NodeId, margin: f32) {
-        let area = self.bounds(id).inset(-(margin.round() as i32));
+    /// `id` 里 `area` 这一块（物理像素，窗口坐标）要露出来（键盘把焦点挪到了它上面、光标挪到了外面）：由近到远交给
+    /// 祖先，滚的控件滚到看得见。
+    pub(crate) fn reveal(&mut self, id: NodeId, area: Rect) {
         let mut child = id;
         while let Some(ancestor) = self.parent(child) {
             // 钉住不滚的（顶栏、表头、滚动条）一直看得见：它所在的滚动区不为它滚。
@@ -60,6 +60,22 @@ impl<S: 'static> Tree<S> {
                 let change = widget.reveal(area, bounds);
                 self.put_widget(ancestor, widget);
                 self.apply(ancestor, change);
+            }
+            child = ancestor;
+        }
+    }
+
+    /// `id` 外面最近的滚动区滚 `distance` 逻辑像素（[`crate::EventCx::scroll_by`]）。
+    pub(crate) fn scroll_by(&mut self, id: NodeId, distance: f64) {
+        let mut child = id;
+        while let Some(ancestor) = self.parent(child) {
+            let mut widget = self.take_widget(ancestor);
+            let change = widget.scroll_by(distance);
+            self.put_widget(ancestor, widget);
+            if let Some(change) = change {
+                self.apply(ancestor, change);
+                self.start_animating(ancestor);
+                return;
             }
             child = ancestor;
         }

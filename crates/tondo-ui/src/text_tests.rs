@@ -574,3 +574,45 @@ fn a_span_changes_its_own_color_only_and_only_repaints_the_line() {
     let first = *changed.iter().min().expect("后一段换了颜色");
     assert!(first > 20, "前一段「Hello」没变，变的从第 {first} 列起");
 }
+
+/// 能选的段落里双击选词：选中底色从按下的地方往两边展开，几帧以后两头停在词的两头；再三击选一行，两头从词滑到行。
+#[test]
+fn a_paragraph_selection_spreads_from_the_press_and_its_ends_slide() {
+    let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
+    let (left, top) = (f64::from(block.x), f64::from(block.y) + 8.0);
+    let edges = |harness: &Harness<Notes>| {
+        let tree = harness.tree();
+        let id = tree.collect(|widget| widget.as_any().is::<TextBlock>())[0];
+        tree.widget(id)
+            .as_any()
+            .downcast_ref::<TextBlock>()
+            .expect("段落")
+            .selection_edges()
+    };
+    press(&mut harness, left + 60.0, top);
+    press(&mut harness, left + 60.0, top);
+    harness.frames(1);
+    let [(start, start_target), (end, end_target)] = edges(&harness).expect("选上了");
+    let pressed = 60.0 - 0.5;
+    assert!(
+        start > start_target && end < end_target,
+        "还在展开：{start}→{start_target}，{end}→{end_target}"
+    );
+    assert!(
+        start <= pressed + 1.0 && end >= pressed - 1.0,
+        "从按下的地方出发"
+    );
+    harness.settle();
+    let [(start, start_target), (end, end_target)] = edges(&harness).expect("选上了");
+    assert_eq!((start, end), (start_target, end_target), "停在词的两头");
+    press(&mut harness, left + 60.0, top);
+    harness.frames(1);
+    let [(start, start_target), _] = edges(&harness).expect("选上了");
+    assert!(
+        start > start_target,
+        "开头那道边往行首滑：{start}→{start_target}"
+    );
+    harness.settle();
+}

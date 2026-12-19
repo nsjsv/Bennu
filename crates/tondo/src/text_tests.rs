@@ -34,7 +34,10 @@ fn ink(canvas: &Canvas, from: i32, to: i32, channel: usize) -> u32 {
 fn each_span_is_painted_in_its_own_color_where_it_sits() {
     let mut text = TextSystem::new();
     let line = text.rich_line(
-        &[("MMMM", FontWeight::Regular), ("MMMM", FontWeight::Bold)],
+        &[
+            ("MMMM", FontWeight::Regular.into()),
+            ("MMMM", FontWeight::Bold.into()),
+        ],
         24.0,
     );
     let mut canvas = Canvas::new(WIDTH, HEIGHT);
@@ -69,7 +72,7 @@ fn a_single_span_draws_exactly_like_a_plain_line() {
     let mut text = TextSystem::new();
     let content = "季度报告 report_2026.pdf";
     let plain = text.line(content, 20.0, FontWeight::Medium);
-    let rich = text.rich_line(&[(content, FontWeight::Medium)], 20.0);
+    let rich = text.rich_line(&[(content, FontWeight::Medium.into())], 20.0);
     assert_eq!(plain.width(), rich.width());
     let color = Color::hex(0x336699);
     // 放得下和要截断的都一样。

@@ -1,16 +1,19 @@
-//! 一行字，也可以分几段各自的颜色、粗细（搜索结果里标出匹配的字）。
+//! 一行字，也可以分几段各自的颜色、字体（搜索结果里标出匹配的字）。分段的写法（[`Span`]）多行的一段字
+//! （[`crate::TextBlock`]）也用。
+
+use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Color, FontWeight, Painter, TextLine};
+use tondo::{Color, FontStyle, FontWeight, Painter, Rect, TextLine};
 
-use crate::theme::{TextSize, Tone};
+use crate::theme::{Corner, TextSize, Tone};
 use crate::units::{Align, Constraints, Extent, Frame, Length};
 use crate::widget::{newer, AccessCx, Change, LayoutCx, PaintCx, Widget};
 
 #[derive(Clone, Debug, PartialEq)]
 struct TextProps {
     content: String,
-    /// 分段（[`rich_text`]）：各段到第几个字节、什么颜色粗细；空的是整行一样（不多一次分配）。
+    /// 分段（[`rich_text`]）：各段到第几个字节、什么样子；空的是整行一样（不多一次分配）。
     spans: Vec<SpanStyle>,
     size: TextSize,
     /// 不设是这一档默认的粗细（[`TextSize::weight`]）。
@@ -22,38 +25,159 @@ struct TextProps {
     frame: Frame,
 }
 
-/// 一段的颜色、粗细，没设的用整行的。
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct SpanStyle {
-    end: usize,
-    tone: Option<Tone>,
-    weight: Option<FontWeight>,
+/// 一段的样子，没设的用整行（整段）的。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SpanStyle {
+    /// 到第几个字节。
+    pub(crate) end: usize,
+    pub(crate) tone: Option<Tone>,
+    pub(crate) weight: Option<FontWeight>,
+    pub(crate) italic: bool,
+    pub(crate) monospace: bool,
+    pub(crate) strike: bool,
+    /// 字底下垫的一块（行内代码）。
+    pub(crate) background: Option<Tone>,
 }
 
-/// [`rich_text`] 里的一段。
+impl SpanStyle {
+    /// 排字用的字体，没设粗细的用 `weight`。
+    pub(crate) fn font(&self, weight: FontWeight) -> FontStyle {
+        FontStyle {
+            weight: self.weight.unwrap_or(weight),
+            italic: self.italic,
+            monospace: self.monospace,
+        }
+    }
+
+    /// 换了要重新排字的那部分：只换了颜色、底、删除线的不用重排。
+    pub(crate) fn shaping(&self) -> (usize, Option<FontWeight>, bool, bool) {
+        (self.end, self.weight, self.italic, self.monospace)
+    }
+}
+
+/// [`rich_text`]、[`crate::rich_paragraph`] 里的一段。
 pub struct Span {
     text: String,
-    tone: Option<Tone>,
-    weight: Option<FontWeight>,
+    style: SpanStyle,
 }
 
 pub fn span(text: impl Into<String>) -> Span {
     Span {
         text: text.into(),
-        tone: None,
-        weight: None,
+        style: SpanStyle::default(),
     }
 }
 
 impl Span {
     pub fn tone(mut self, tone: Tone) -> Self {
-        self.tone = Some(tone);
+        self.style.tone = Some(tone);
         self
     }
 
     pub fn weight(mut self, weight: FontWeight) -> Self {
-        self.weight = Some(weight);
+        self.style.weight = Some(weight);
         self
+    }
+
+    pub fn italic(mut self) -> Self {
+        self.style.italic = true;
+        self
+    }
+
+    /// 等宽字体（代码）。
+    pub fn monospace(mut self) -> Self {
+        self.style.monospace = true;
+        self
+    }
+
+    /// 中间一道删除线。
+    pub fn strike(mut self) -> Self {
+        self.style.strike = true;
+        self
+    }
+
+    /// 字底下垫一块（行内代码、标出的匹配）。
+    pub fn background(mut self, tone: Tone) -> Self {
+        self.style.background = Some(tone);
+        self
+    }
+}
+
+/// 几段连成整段字，各段的样子记下到第几个字节。空的段不占位置也画不出东西，跳过（标出开头、结尾的
+/// 匹配时两头会有空段）。
+pub(crate) fn join_spans(spans: impl IntoIterator<Item = Span>) -> (String, Vec<SpanStyle>) {
+    let mut content = String::new();
+    let mut styles = Vec::new();
+    for span in spans.into_iter().filter(|span| !span.text.is_empty()) {
+        content.push_str(&span.text);
+        styles.push(SpanStyle {
+            end: content.len(),
+            ..span.style
+        });
+    }
+    (content, styles)
+}
+
+/// 各段在整段字里的字节范围。
+pub(crate) fn span_ranges(spans: &[SpanStyle]) -> impl Iterator<Item = (Range<usize>, &SpanStyle)> {
+    let mut start = 0;
+    spans.iter().map(move |span| {
+        let range = start..span.end;
+        start = span.end;
+        (range, span)
+    })
+}
+
+/// 各段垫的底（行内代码），画字之前画，按 `alpha` 淡（编辑器里块换样子时淡入）。`placed` 给出一段字在每一排上占的
+/// 地方（窗口坐标，一排一块，和行一样高）。
+pub(crate) fn paint_backgrounds(
+    painter: &mut Painter,
+    cx: &PaintCx<'_>,
+    spans: &[SpanStyle],
+    alpha: f32,
+    placed: impl Fn(Range<usize>) -> Vec<Rect>,
+) {
+    for (range, span) in span_ranges(spans) {
+        let Some(tone) = span.background else {
+            continue;
+        };
+        for rect in placed(range) {
+            // 只垫字身那一截（行距不算），左右各多出一点，字不贴着底的边。
+            let inset = (rect.height as f32 * 0.1).round() as i32;
+            let pad = cx.px(2.0).round() as i32;
+            let back = Rect::new(
+                rect.x - pad,
+                rect.y + inset,
+                rect.width + 2 * pad,
+                rect.height - 2 * inset,
+            );
+            let radius = cx
+                .px(cx.theme.radius.of(Corner::Checkbox))
+                .min(back.height as f32 / 2.0);
+            let color = cx.theme.palette.tone(tone);
+            painter.fill_rounded_rect(back, radius, color.with_alpha(color.a * alpha));
+        }
+    }
+}
+
+/// 各段的删除线，画字之后画，和字一个颜色（`colors` 按段给）。`placed` 同 [`paint_backgrounds`]。
+pub(crate) fn paint_strikes(
+    painter: &mut Painter,
+    cx: &PaintCx<'_>,
+    spans: &[SpanStyle],
+    colors: &[Color],
+    placed: impl Fn(Range<usize>) -> Vec<Rect>,
+) {
+    let thickness = cx.px(1.0).round().max(1.0) as i32;
+    for ((range, span), color) in span_ranges(spans).zip(colors) {
+        if !span.strike {
+            continue;
+        }
+        for rect in placed(range) {
+            // 行高是字号的 1.35 倍，字身在中间：小写字母的半腰在行高的 58% 左右。
+            let y = rect.y + (rect.height as f32 * 0.58).round() as i32 - thickness / 2;
+            painter.fill_rect(Rect::new(rect.x, y, rect.width, thickness), *color);
+        }
     }
 }
 
@@ -80,20 +204,10 @@ pub fn text(content: impl Into<String>) -> Text {
     }
 }
 
-/// 一行里几段各自的颜色、粗细（搜索结果里标出匹配的字）。字号、整行的颜色、粗细照 [`text`] 那样设，
+/// 一行里几段各自的颜色、字体（搜索结果里标出匹配的字）。字号、整行的颜色、粗细照 [`text`] 那样设，
 /// 段里没设的用整行的。放不下时末尾省略，省略号用截断处那一段的颜色。
 pub fn rich_text(spans: impl IntoIterator<Item = Span>) -> Text {
-    let mut content = String::new();
-    let mut styles = Vec::new();
-    // 空的段不占位置也画不出东西：标出开头、结尾的匹配时两头会有空段。
-    for span in spans.into_iter().filter(|span| !span.text.is_empty()) {
-        content.push_str(&span.text);
-        styles.push(SpanStyle {
-            end: content.len(),
-            tone: span.tone,
-            weight: span.weight,
-        });
-    }
+    let (content, styles) = join_spans(spans);
     let mut line = text(content);
     line.props.spans = styles;
     line
@@ -158,7 +272,7 @@ impl<S: 'static> Widget<S> for Text {
             props
                 .spans
                 .iter()
-                .map(|span| (span.end, span.weight))
+                .map(SpanStyle::shaping)
                 .collect::<Vec<_>>()
         };
         let reshape = old.content != new.content
@@ -191,15 +305,8 @@ impl<S: 'static> Widget<S> for Text {
             let line = if props.spans.is_empty() {
                 cx.text().line(&props.content, size, props.weight())
             } else {
-                let mut start = 0;
-                let parts: Vec<(&str, FontWeight)> = props
-                    .spans
-                    .iter()
-                    .map(|span| {
-                        let part = &props.content[start..span.end];
-                        start = span.end;
-                        (part, span.weight.unwrap_or(props.weight()))
-                    })
+                let parts: Vec<(&str, FontStyle)> = span_ranges(&props.spans)
+                    .map(|(range, span)| (&props.content[range], span.font(props.weight())))
                     .collect();
                 cx.text().rich_line(&parts, size)
             };
@@ -238,7 +345,21 @@ impl<S: 'static> Widget<S> for Text {
             .iter()
             .map(|span| color(span.tone.unwrap_or(self.props.tone)))
             .collect();
+        let spans = &self.props.spans;
+        // 一行里一段占的地方：截断的部分不画到边外。
+        let placed = |range: Range<usize>| {
+            let (left, right) = (line.x_at(range.start), line.x_at(range.end));
+            let right = right.min(bounds.width as f32);
+            vec![Rect::from_edges(
+                x + left.round() as i32,
+                y,
+                x + right.round() as i32,
+                y + line.height().round() as i32,
+            )]
+        };
+        paint_backgrounds(painter, cx, spans, 1.0, placed);
         line.draw_spans(painter, cx.text, (x, y), bounds.width, &colors);
+        paint_strikes(painter, cx, spans, &colors, placed);
     }
 }
 

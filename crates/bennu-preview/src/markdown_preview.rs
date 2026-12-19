@@ -1,4 +1,4 @@
-//! Markdown 渲染模式的画法：借用文档里解析好的内容（`markdown_render`），按字号缩放排版，
+//! Markdown 渲染模式的画法：借用文档里解析好的内容（[`tondo_ui::markdown::Document`]），按字号缩放排版，
 //! 行内格式、代码块高亮、真表格、搜索匹配的底色都用富文本段画。每块包一层带 id 的容器，
 //! 搜索跳到某一块时按 id 找到它滚过去。
 
@@ -11,22 +11,21 @@ use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar};
 use iced::widget::text::Span;
 use iced::widget::{container, rich_text, row, rule, scrollable, span, table, Column, Space};
 use iced::{Alignment, Color, Element, Font, Length, Padding, Pixels, Rectangle, Task, Vector};
-use pulldown_cmark::{Alignment as ColumnAlignment, HeadingLevel};
 
 use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::styles::{enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction};
 use bennu_theme::ui_colors;
 
-use crate::markdown_render::{
-    CodeLine, InlineStyle, ListMarker, MarkdownBlock, MarkdownUnit, RenderedMarkdown, TextBlockKind,
-};
 use crate::panel_text::{readable_text, wide_script_runs};
 use crate::scroll_wiring::ScrollRegionWiring;
 use crate::text_document::RenderedMatch;
-use crate::text_highlight::{HighlightPalette, TokenKind};
+use crate::text_highlight::HighlightPalette;
 use crate::text_view::TextViewSettings;
 use bennu_localization::tr;
+use tondo_ui::highlight::TokenKind;
+use tondo_ui::markdown::{Block, CodeLine, Document, InlineStyle, ListMarker, TextKind, Unit};
+use tondo_ui::Align;
 
 const BODY_TEXT_SIZE: f32 = 14.0;
 const CODE_TEXT_SIZE: f32 = 13.0;
@@ -77,7 +76,7 @@ pub(crate) fn markdown_block_id(block: usize) -> advanced_widget::Id {
 }
 
 pub fn markdown_preview_body<'a, Message>(
-    rendered: &'a RenderedMarkdown,
+    rendered: &'a Document,
     view: TextViewSettings,
     palette: HighlightPalette,
     marks: MarkdownMarks<'a>,
@@ -118,43 +117,43 @@ where
     })
 }
 
-fn block_view<'a, Message: 'a>(block: &'a MarkdownBlock, look: Look<'a>) -> Element<'a, Message> {
+fn block_view<'a, Message: 'a>(block: &'a Block, look: Look<'a>) -> Element<'a, Message> {
     match block {
-        MarkdownBlock::Text {
+        Block::Text {
             kind,
             marker,
             content,
         } => text_block(*kind, *marker, content, look),
-        MarkdownBlock::Code {
+        Block::Code {
             language,
             content,
             lines,
         } => code_block(language.as_deref(), content, lines, look),
-        MarkdownBlock::Table {
+        Block::Table {
             alignments,
             header,
             rows,
         } => table_block(alignments, header, rows, look),
-        MarkdownBlock::Rule => rule::horizontal(1).into(),
+        Block::Rule => rule::horizontal(1).into(),
     }
 }
 
 fn text_block<'a, Message: 'a>(
-    kind: TextBlockKind,
+    kind: TextKind,
     marker: Option<ListMarker>,
-    content: &'a MarkdownUnit,
+    content: &'a Unit,
     look: Look<'a>,
 ) -> Element<'a, Message> {
     let (size, bold) = match kind {
-        TextBlockKind::Heading(level) => (heading_size(level), true),
+        TextKind::Heading(level) => (heading_size(level), true),
         _ => (BODY_TEXT_SIZE, false),
     };
     let body = rich_text(unit_spans(content, bold, look))
         .size(look.size(size))
         .width(Length::Fill);
     match kind {
-        TextBlockKind::Paragraph | TextBlockKind::Heading(_) => body.into(),
-        TextBlockKind::ListItem { depth } => row![
+        TextKind::Paragraph | TextKind::Heading(_) => body.into(),
+        TextKind::ListItem { depth } => row![
             Space::new().width(Length::Fixed(depth as f32 * LIST_INDENT * look.zoom)),
             list_marker(marker.unwrap_or(ListMarker::Bullet), look),
             body,
@@ -162,7 +161,7 @@ fn text_block<'a, Message: 'a>(
         .spacing(6)
         .align_y(Alignment::Start)
         .into(),
-        TextBlockKind::Quote { depth } => row![
+        TextKind::Quote { depth } => row![
             Space::new().width(Length::Fixed(
                 depth.saturating_sub(1) as f32 * LIST_INDENT * look.zoom
             )),
@@ -233,20 +232,20 @@ fn list_marker<'a, Message: 'a>(marker: ListMarker, look: Look<'a>) -> Element<'
         .into()
 }
 
-fn heading_size(level: HeadingLevel) -> f32 {
+fn heading_size(level: u8) -> f32 {
     match level {
-        HeadingLevel::H1 => 28.0,
-        HeadingLevel::H2 => 24.0,
-        HeadingLevel::H3 => 20.0,
-        HeadingLevel::H4 => 18.0,
-        HeadingLevel::H5 => 16.0,
-        HeadingLevel::H6 => 14.0,
+        1 => 28.0,
+        2 => 24.0,
+        3 => 20.0,
+        4 => 18.0,
+        5 => 16.0,
+        _ => 14.0,
     }
 }
 
 fn code_block<'a, Message: 'a>(
     language: Option<&'a str>,
-    content: &'a MarkdownUnit,
+    content: &'a Unit,
     lines: &'a [CodeLine],
     look: Look<'a>,
 ) -> Element<'a, Message> {
@@ -318,16 +317,16 @@ fn code_block<'a, Message: 'a>(
 
 /// 真表格：列按标注对齐，表头加粗、有底色，单元格之间有分隔线；太宽时横向滚动。
 fn table_block<'a, Message: 'a>(
-    alignments: &'a [ColumnAlignment],
-    header: &'a [MarkdownUnit],
-    rows: &'a [Vec<MarkdownUnit>],
+    alignments: &'a [Align],
+    header: &'a [Unit],
+    rows: &'a [Vec<Unit>],
     look: Look<'a>,
 ) -> Element<'a, Message> {
     let columns = alignments.iter().enumerate().map(|(column, alignment)| {
         let align = match alignment {
-            ColumnAlignment::Center => iced::alignment::Horizontal::Center,
-            ColumnAlignment::Right => iced::alignment::Horizontal::Right,
-            ColumnAlignment::Left | ColumnAlignment::None => iced::alignment::Horizontal::Left,
+            Align::Center => iced::alignment::Horizontal::Center,
+            Align::End => iced::alignment::Horizontal::Right,
+            Align::Start => iced::alignment::Horizontal::Left,
         };
         let head: Element<'a, Message> = match header.get(column) {
             Some(cell) => rich_text(unit_spans(cell, true, look))
@@ -335,17 +334,14 @@ fn table_block<'a, Message: 'a>(
                 .into(),
             None => Space::new().into(),
         };
-        table::column(
-            head,
-            move |row: &'a Vec<MarkdownUnit>| -> Element<'a, Message> {
-                match row.get(column) {
-                    Some(cell) => rich_text(unit_spans(cell, false, look))
-                        .size(look.size(BODY_TEXT_SIZE))
-                        .into(),
-                    None => Space::new().into(),
-                }
-            },
-        )
+        table::column(head, move |row: &'a Vec<Unit>| -> Element<'a, Message> {
+            match row.get(column) {
+                Some(cell) => rich_text(unit_spans(cell, false, look))
+                    .size(look.size(BODY_TEXT_SIZE))
+                    .into(),
+                None => Space::new().into(),
+            }
+        })
         .align_x(align)
     });
     let grid = table::table(columns, rows.iter())
@@ -375,7 +371,7 @@ struct SpanLook {
 }
 
 /// 一个单元的行内格式 → 段。
-fn unit_spans<'a>(unit: &'a MarkdownUnit, bold: bool, look: Look<'a>) -> Vec<Span<'a, (), Font>> {
+fn unit_spans<'a>(unit: &'a Unit, bold: bool, look: Look<'a>) -> Vec<Span<'a, (), Font>> {
     let palette = look.palette;
     let looks = unit
         .inline

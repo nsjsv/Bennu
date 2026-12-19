@@ -207,3 +207,55 @@ fn ctrl_moves_and_deletes_whole_words() {
     ctrl(&mut edit, Key::Other, Some("z"), false);
     assert_eq!(edit.text(), "open the , 打开文件");
 }
+
+/// 一连串打字、删、选中换掉、撤销、重做、输入法删字以后，取走的「改了哪一截」照着改原来的字，正好得到现在的字。
+#[test]
+fn the_reported_change_turns_the_old_text_into_the_new_one() {
+    let mut edit = TextEdit::default();
+    edit.set_text("first line\nsecond 行\nthird");
+    edit.take_change();
+    let mut seen = edit.text().to_owned();
+    let mut check = |edit: &mut TextEdit, what: &str| {
+        if let Some(change) = edit.take_change() {
+            let new = &edit.text()[change.start..change.start + change.inserted];
+            seen.replace_range(change.replaced(), new);
+        }
+        assert_eq!(seen, edit.text(), "{what}");
+    };
+    edit.place_cursor(5);
+    type_text(&mut edit, "abc");
+    check(&mut edit, "打字");
+    press(&mut edit, Key::Backspace);
+    press(&mut edit, Key::Backspace);
+    type_text(&mut edit, "中");
+    check(&mut edit, "退格后再打");
+    edit.select(12..18);
+    type_text(&mut edit, "x");
+    press(&mut edit, Key::Delete);
+    check(&mut edit, "选中换掉、Delete");
+    ctrl(&mut edit, Key::Other, Some("z"), false);
+    ctrl(&mut edit, Key::Other, Some("z"), false);
+    check(&mut edit, "撤销两步");
+    ctrl(&mut edit, Key::Other, Some("y"), false);
+    check(&mut edit, "重做");
+    edit.place_cursor(3);
+    edit.delete_surrounding(2, 1);
+    edit.insert("粘贴\n的");
+    check(&mut edit, "输入法删字、粘贴");
+    assert_eq!(edit.take_change(), None, "取走了就没有");
+}
+
+/// 连着按 Delete 往后删并成一步，撤销一下全回来。
+#[test]
+fn forward_deletes_merge_into_one_step() {
+    let mut edit = TextEdit::default();
+    edit.set_text("abcdef");
+    edit.place_cursor(1);
+    for _ in 0..3 {
+        press(&mut edit, Key::Delete);
+    }
+    assert_eq!(edit.text(), "aef");
+    ctrl(&mut edit, Key::Other, Some("z"), false);
+    assert_eq!(edit.text(), "abcdef");
+    assert_eq!(edit.cursor(), 1);
+}

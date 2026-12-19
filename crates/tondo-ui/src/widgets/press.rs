@@ -184,13 +184,29 @@ enum Unit {
     Line,
 }
 
+/// 按词、按行扩选时问的：第几个字节所在的词、所在的行（一段字；编辑器里是原文位置）。
+pub(crate) trait Units {
+    fn word_at(&self, byte: usize) -> std::ops::Range<usize>;
+    fn line_at(&self, byte: usize) -> std::ops::Range<usize>;
+}
+
+impl Units for tondo::Paragraph {
+    fn word_at(&self, byte: usize) -> std::ops::Range<usize> {
+        tondo::Paragraph::word_at(self, byte)
+    }
+
+    fn line_at(&self, byte: usize) -> std::ops::Range<usize> {
+        tondo::Paragraph::line_at(self, byte)
+    }
+}
+
 impl Stretch {
     /// 连着点了 `clicks` 下（[`Clicks::press`]），按在 `byte`：先选中的那一段。
-    pub(crate) fn press(clicks: u8, byte: usize, paragraph: &tondo::Paragraph) -> Self {
+    pub(crate) fn press(clicks: u8, byte: usize, units: &impl Units) -> Self {
         let (unit, origin) = match clicks {
             1 => (Unit::Grapheme, byte..byte),
-            2 => (Unit::Word, paragraph.word_at(byte)),
-            _ => (Unit::Line, paragraph.line_at(byte)),
+            2 => (Unit::Word, units.word_at(byte)),
+            _ => (Unit::Line, units.line_at(byte)),
         };
         Self { origin, unit }
     }
@@ -201,11 +217,11 @@ impl Stretch {
     }
 
     /// 拖到 `byte`：选中的两头（不动的那头，光标那头）。
-    pub(crate) fn to(&self, byte: usize, paragraph: &tondo::Paragraph) -> (usize, usize) {
+    pub(crate) fn to(&self, byte: usize, units: &impl Units) -> (usize, usize) {
         let reached = match self.unit {
             Unit::Grapheme => byte..byte,
-            Unit::Word => paragraph.word_at(byte),
-            Unit::Line => paragraph.line_at(byte),
+            Unit::Word => units.word_at(byte),
+            Unit::Line => units.line_at(byte),
         };
         if reached.start < self.origin.start {
             (self.origin.end, reached.start)

@@ -3,11 +3,11 @@
 
 use std::ops::Range;
 
-use cosmic_text::{Buffer, Cursor, LayoutGlyph, LayoutRun, Metrics, Wrap};
+use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Cursor, LayoutGlyph, LayoutRun, Metrics, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{
-    draw_runs, record_glyph, shaping_for, FontWeight, LineBox, TextSystem, LINE_HEIGHT,
+    draw_runs, record_glyph, shaping_for, FontStyle, FontWeight, LineBox, TextSystem, LINE_HEIGHT,
 };
 use crate::{Color, Painter, Rect};
 
@@ -63,36 +63,146 @@ impl TextSystem {
         weight: FontWeight,
         width: Option<f32>,
     ) -> Paragraph {
+        self.rich_paragraph(&[(text, weight.into())], size, width)
+    }
+
+    /// 排好一段分几截的字：各截自己的字体，画的时候各截自己的颜色（[`Paragraph::draw_spans`]，按截的先后给）。
+    /// 位置都按连起来的整段字算。
+    pub fn rich_paragraph(
+        &mut self,
+        spans: &[(&str, FontStyle)],
+        size: f32,
+        width: Option<f32>,
+    ) -> Paragraph {
         let metrics = Metrics::new(size, (size * LINE_HEIGHT).ceil());
-        let fonts = self.fonts();
-        let mut buffer = Buffer::new(fonts, metrics);
-        buffer.set_wrap(fonts, Wrap::WordOrGlyph);
-        buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
-        buffer.set_text(
-            fonts,
-            text,
-            &TextSystem::attrs(weight),
-            shaping_for(text),
-            None,
-        );
-        buffer.shape_until_scroll(fonts, false);
+        let text: String = spans.iter().map(|(text, _)| *text).collect();
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let mut end = 0;
+        let mut pieces: Vec<Piece> = spans
+            .iter()
+            .enumerate()
+            .map(|(index, (part, style))| {
+                end += part.len();
+                (end, TextSystem::attrs(*style).metadata(index))
+            })
+            .collect();
+        let mut buffer = self.shape(&text, &pieces, metrics, width);
+        // 汉字、假名这些没有斜体字形，回退时排版库只找同样是斜体的字体，找不到就成了方框：这几个字改用正体的
+        // 字形、画的时候斜过来，和常见桌面的做法一样。
+        let missing = missing_in_italic(&buffer, &starts, spans);
+        if !missing.is_empty() {
+            pieces = slanted_upright(&pieces, &missing, spans);
+            buffer = self.shape(&text, &pieces, metrics, width);
+        }
         let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
         for run in buffer.layout_runs() {
             widest = widest.max(run.line_w);
             bottom = bottom.max(run.line_top + run.line_height);
         }
-        let starts = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-            .collect();
         Paragraph {
             buffer,
-            text: text.to_owned(),
+            text,
             starts,
             width: widest,
             height: bottom.max(metrics.line_height),
             line_height: metrics.line_height,
         }
     }
+
+    fn shape(
+        &mut self,
+        text: &str,
+        pieces: &[Piece],
+        metrics: Metrics,
+        width: Option<f32>,
+    ) -> Buffer {
+        let fonts = self.fonts();
+        let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_wrap(fonts, Wrap::WordOrGlyph);
+        buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
+        match pieces {
+            // 只有一截（输入框、一般的说明）的不建分截的表：打字时每次都排。
+            [(_, attrs)] => buffer.set_text(fonts, text, attrs, shaping_for(text), None),
+            _ => {
+                let mut start = 0;
+                let spans = pieces.iter().map(|(end, attrs)| {
+                    let part = &text[start..*end];
+                    start = *end;
+                    (part, attrs.clone())
+                });
+                let defaults = TextSystem::attrs(FontStyle::default());
+                buffer.set_rich_text(fonts, spans, &defaults, shaping_for(text), None);
+            }
+        }
+        buffer.shape_until_scroll(fonts, false);
+        buffer
+    }
+}
+
+/// 排一段字时的一截：到整段字的第几个字节、用什么字体（截的下标记在 metadata 里，画的时候按它取颜色）。
+type Piece = (usize, Attrs<'static>);
+
+/// 斜体的截里字体没有的字（字形编号是 0）在整段字里的字节范围，挨着的并成一段。
+fn missing_in_italic(
+    buffer: &Buffer,
+    starts: &[usize],
+    spans: &[(&str, FontStyle)],
+) -> Vec<Range<usize>> {
+    if !spans.iter().any(|(_, style)| style.italic) {
+        return Vec::new();
+    }
+    let mut missing: Vec<Range<usize>> = Vec::new();
+    for run in buffer.layout_runs() {
+        let line = starts[run.line_i];
+        for glyph in run.glyphs {
+            if glyph.glyph_id != 0 || !spans[glyph.metadata].1.italic {
+                continue;
+            }
+            let range = line + glyph.start..line + glyph.end;
+            match missing.last_mut() {
+                Some(last) if last.end == range.start => last.end = range.end,
+                _ => missing.push(range),
+            }
+        }
+    }
+    missing
+}
+
+/// `pieces` 在 `missing` 那几段切开，那几段换成正体的字形、画的时候斜过来（还记着原来那一截的下标）。
+fn slanted_upright(
+    pieces: &[Piece],
+    missing: &[Range<usize>],
+    spans: &[(&str, FontStyle)],
+) -> Vec<Piece> {
+    let mut cut = Vec::with_capacity(pieces.len() + 2 * missing.len());
+    let mut start = 0;
+    for (end, attrs) in pieces {
+        let style = spans[attrs.metadata].1;
+        let upright = TextSystem::attrs(FontStyle {
+            italic: false,
+            ..style
+        })
+        .metadata(attrs.metadata)
+        .cache_key_flags(CacheKeyFlags::FAKE_ITALIC);
+        let mut at = start;
+        for range in missing
+            .iter()
+            .filter(|range| range.start < *end && range.end > start)
+        {
+            if range.start > at {
+                cut.push((range.start, attrs.clone()));
+            }
+            at = range.end.min(*end);
+            cut.push((at, upright.clone()));
+        }
+        if *end > at {
+            cut.push((*end, attrs.clone()));
+        }
+        start = *end;
+    }
+    cut
 }
 
 impl Paragraph {
@@ -131,17 +241,28 @@ impl Paragraph {
         origin: (i32, i32),
         color: Color,
     ) {
-        draw_runs(&self.buffer, painter, text, origin, &[color], f32::INFINITY);
+        self.draw_spans(painter, text, origin, &[color]);
     }
 
-    /// 和 [`Self::draw`] 一样画，`moving` 里那几个字节开头的字按 `look` 挪一挪、淡一淡（打字时新字淡入、
+    /// 分截排的字（[`TextSystem::rich_paragraph`]）各截用自己的颜色画，`colors` 按截的先后给。
+    pub fn draw_spans(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        origin: (i32, i32),
+        colors: &[Color],
+    ) {
+        draw_runs(&self.buffer, painter, text, origin, colors, f32::INFINITY);
+    }
+
+    /// 和 [`Self::draw_spans`] 一样画，`moving` 里那几个字节开头的字按 `look` 挪一挪、淡一淡（打字时新字淡入、
     /// 后面的字滑过去）。只问这几个字：长段落里别的行照样按可见范围跳过。
     pub fn draw_with(
         &self,
         painter: &mut Painter,
         text: &mut TextSystem,
         origin: (i32, i32),
-        color: Color,
+        colors: &[Color],
         moving: Range<usize>,
         mut look: impl FnMut(usize) -> GlyphLook,
     ) {
@@ -167,6 +288,7 @@ impl Paragraph {
                 };
                 if alpha > 0.0 {
                     let at = (origin.0 + offset.0, origin.1 + offset.1);
+                    let color = colors[glyph.metadata.min(colors.len() - 1)];
                     record_glyph(
                         painter,
                         text,
@@ -328,15 +450,16 @@ impl Glyphs {
             .map(|(byte, glyph, line)| place(*byte, glyph, *line))
     }
 
-    /// 照存下来时的位置画，原来段落的左上角在 `origin`。
+    /// 照存下来时的位置画，原来段落的左上角在 `origin`；分截排的字各截用自己的颜色（`colors` 按截的先后给）。
     pub fn draw(
         &self,
         painter: &mut Painter,
         text: &mut TextSystem,
         origin: (i32, i32),
-        color: Color,
+        colors: &[Color],
     ) {
         for (_, glyph, line) in &self.glyphs {
+            let color = colors[glyph.metadata.min(colors.len() - 1)];
             record_glyph(painter, text, glyph, *line, origin, color);
         }
     }

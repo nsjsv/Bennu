@@ -26,6 +26,7 @@ pub struct Item<S: 'static> {
     content_frame: Frame,
     on_press: Option<Action<S>>,
     on_ctrl_press: Option<Action<S>>,
+    on_middle_press: Option<Action<S>>,
     payload: Option<Payload<S>>,
     /// 按下的位置：挪远了就拖出去。
     pressed_at: Option<(f64, f64)>,
@@ -40,6 +41,7 @@ pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
         content_frame: Frame::default(),
         on_press: None,
         on_ctrl_press: None,
+        on_middle_press: None,
         payload: None,
         pressed_at: None,
         pressable: Pressable::new(),
@@ -58,6 +60,12 @@ impl<S: 'static> Item<S> {
         self
     }
 
+    /// 中键按下（在新标签里开、关掉这个标签）。
+    pub fn on_middle_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_middle_press = Some(Rc::new(action));
+        self
+    }
+
     /// 能拖出去：按住挪开时拖 `payload` 给的东西（文件、文字）。
     pub fn drag(mut self, payload: impl Fn(&S) -> Transfer + 'static) -> Self {
         self.payload = Some(Rc::new(payload));
@@ -71,6 +79,7 @@ impl<S: 'static> Widget<S> for Item<S> {
         self.content = incoming.content;
         self.on_press = incoming.on_press;
         self.on_ctrl_press = incoming.on_ctrl_press;
+        self.on_middle_press = incoming.on_middle_press;
         self.payload = incoming.payload;
         Change::NONE
     }
@@ -116,6 +125,17 @@ impl<S: 'static> Widget<S> for Item<S> {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if let (
+            Event::PointerPressed {
+                button: PointerButton::Middle,
+                ..
+            },
+            Some(middle),
+        ) = (event, self.on_middle_press.clone())
+        {
+            cx.update(|app| middle(app));
+            return Status::Handled;
+        }
         let Some(action) = self.on_press.clone() else {
             return Status::Ignored;
         };

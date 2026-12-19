@@ -73,7 +73,6 @@ pub mod markdown_preview;
 // CSV/TSV 的表格形态：打开时后台切一次开头一段，文档里留着。
 pub mod delimited_table;
 // Markdown 渲染内容：打开时后台解析一次，文档里留着。
-pub mod markdown_render;
 // 渲染模式的键盘（搜索、缩放快捷键）。
 mod rendered_keys;
 mod media_keys;

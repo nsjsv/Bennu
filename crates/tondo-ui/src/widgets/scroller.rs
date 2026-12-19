@@ -19,6 +19,30 @@ use crate::theme::{Palette, Theme};
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
+/// 离上下边这么近（逻辑像素）就开始自动滚（拉框、拖着选字）：窗口占满屏时指针出不去，得在里面留一条。
+const SCROLL_ZONE: f64 = 32.0;
+/// 自动滚的速度：每伸进去（或伸出去）1 逻辑像素，每秒滚这么多逻辑像素。
+const SCROLL_SPEED: f64 = 20.0;
+/// 最快每秒滚多少逻辑像素：拉出去很远也看得清滚过了什么。
+const MAX_SCROLL_SPEED: f64 = 4000.0;
+
+/// 拉框、拖着选字时指针在 `y`（物理像素），看得见的那一截从 `edges.0` 到 `edges.1`：每秒自动滚多少逻辑像素，往上是负
+/// 的，不在边上是零。
+pub(crate) fn edge_speed(edges: (i32, i32), y: f64, scale: f32) -> f64 {
+    let scale = f64::from(scale);
+    let zone = SCROLL_ZONE * scale;
+    let above = f64::from(edges.0) + zone - y;
+    let below = y - (f64::from(edges.1) - zone);
+    let depth = if above > 0.0 {
+        -above
+    } else if below > 0.0 {
+        below
+    } else {
+        0.0
+    };
+    (depth / scale * SCROLL_SPEED).clamp(-MAX_SCROLL_SPEED, MAX_SCROLL_SPEED)
+}
+
 /// 留给滚动条的一条有多宽（逻辑像素，竖着滚的在右边，横着滚的在下边）。内容不伸进去，滑块不盖字。
 pub(crate) const GUTTER: f32 = 14.0;
 /// 滑槽上下各缩进多少，滑块不贴着滚动区的边。

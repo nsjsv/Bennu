@@ -4,7 +4,7 @@
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{list, row, text, App, Element, Selection, WindowId};
+use crate::{list, row, text, App, Element, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 200;
@@ -99,4 +99,79 @@ fn the_list_tells_which_item_the_pointer_moved_onto() {
     harness.send(InputEvent::PointerLeft);
     harness.settle();
     assert_eq!(harness.runtime.app().reports, [Some(1), Some(3), None]);
+}
+
+/// 中键按在标签、侧栏的一项、列表的一项上（在新标签里开、关掉标签）：各自报按在哪，不算点了它。
+#[test]
+fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
+    #[derive(Default)]
+    struct Middle {
+        pressed: Vec<String>,
+        chosen: usize,
+    }
+    impl App for Middle {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            crate::column![
+                crate::item(text("标签"))
+                    .on_press(|app: &mut Middle| app.chosen += 1)
+                    .on_middle_press(|app: &mut Middle| app.pressed.push("标签".into())),
+                crate::nav("主目录")
+                    .section(
+                        "",
+                        [
+                            ("主目录", crate::Icon::Home, "主目录"),
+                            ("下载", crate::Icon::Home, "下载")
+                        ]
+                    )
+                    .on_select(|app: &mut Middle, _| app.chosen += 1)
+                    .on_middle_press(|app: &mut Middle, place: &str| app
+                        .pressed
+                        .push(place.into())),
+                list(3, ROW as f32, |_: &Middle, index| text(format!(
+                    "第 {index} 项"
+                ))
+                .into())
+                .on_middle_press(|app: &mut Middle, index| app
+                    .pressed
+                    .push(format!("第 {index} 项")))
+                .height(ROW as f32 * 3.0),
+            ]
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Middle::default(), WIDTH, 400);
+    harness.settle();
+    let center = |rect: tondo::Rect| (f64::from(rect.x + 20), f64::from(rect.y + rect.height / 2));
+    let tab = harness
+        .runtime
+        .bounds_of::<crate::Item<Middle>>(MAIN_WINDOW)[0];
+    let places = harness
+        .runtime
+        .bounds_of::<crate::Nav<Middle, &'static str>>(MAIN_WINDOW)[0];
+    let rows = harness
+        .runtime
+        .bounds_of::<crate::List<Middle>>(MAIN_WINDOW)[0];
+    // 侧栏第二项（下载）、列表第二行。
+    let second_place = (
+        f64::from(places.x + 20),
+        f64::from(places.y) + 4.0 + 40.0 + 2.0 + 20.0,
+    );
+    let second_row = (f64::from(rows.x + 20), f64::from(rows.y) + ROW * 1.5);
+    for (x, y) in [center(tab), second_place, second_row] {
+        harness.send(InputEvent::PointerMoved { x, y });
+        harness.send(InputEvent::PointerPressed {
+            x,
+            y,
+            button: tondo::PointerButton::Middle,
+        });
+        harness.send(InputEvent::PointerReleased {
+            x,
+            y,
+            button: tondo::PointerButton::Middle,
+        });
+    }
+    harness.settle();
+    let app = harness.runtime.app();
+    assert_eq!(app.pressed, ["标签", "下载", "第 1 项"]);
+    assert_eq!(app.chosen, 0, "中键不算点");
 }

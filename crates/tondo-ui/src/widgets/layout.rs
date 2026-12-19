@@ -529,7 +529,7 @@ impl<S: 'static> Widget<S> for Space {
 crate::into_element!(Space);
 
 /// 分隔线的浓淡：和菜单里的分隔线一样淡，只把两样东西分开，不抢字的眼。
-pub(super) const RULE_ALPHA: f32 = 0.5;
+pub(crate) const RULE_ALPHA: f32 = 0.5;
 
 /// 一条横的细线，占满给的宽。厚度取整到屏幕像素（放大 1.25 倍的屏上也是整一个像素）：按逻辑像素
 /// 算会落在两个像素之间，画出来是一条糊的灰带。

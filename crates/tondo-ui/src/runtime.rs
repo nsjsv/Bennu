@@ -102,6 +102,8 @@ struct Pane<A: App> {
     driver: focus::Driver,
     /// 焦点显出来、挪了，等排完版滚到看得见。
     reveal_pending: bool,
+    /// 要露出光标的控件，等排完版滚到看得见。
+    caret_to_reveal: Option<NodeId>,
     /// 对话框开着时把焦点挪进去之前它在哪：关了还回去。
     focus_before_dialog: Option<Option<NodeId>>,
     /// 悬停提示在不在挨个看。
@@ -627,6 +629,13 @@ mod media_tests;
 #[cfg(test)]
 #[path = "text_tests.rs"]
 mod text_tests;
+
+#[cfg(test)]
+#[path = "markdown_editor_tests.rs"]
+mod markdown_editor_tests;
+#[cfg(test)]
+#[path = "markdown_view_tests.rs"]
+mod markdown_view_tests;
 
 #[cfg(test)]
 #[path = "text_motion_tests.rs"]

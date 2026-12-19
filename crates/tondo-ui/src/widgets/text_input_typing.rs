@@ -215,7 +215,7 @@ impl Typing {
             (Some((first, _)), Some((last, _))) => *first..*last + 1,
             _ => 0..0,
         };
-        text.draw_with(painter, system, origin, color, moving, |byte| {
+        text.draw_with(painter, system, origin, &[color], moving, |byte| {
             let Start { offset, alpha } = self.drawn(byte);
             GlyphLook {
                 offset: (offset.0.round() as i32, offset.1.round() as i32),
@@ -226,7 +226,7 @@ impl Typing {
             let faded = color.with_alpha(color.a * f32::from(*alpha) / 255.0);
             ghost
                 .glyphs
-                .draw(painter, system, (origin.0, origin.1 + fall), faded);
+                .draw(painter, system, (origin.0, origin.1 + fall), &[faded]);
         }
     }
 

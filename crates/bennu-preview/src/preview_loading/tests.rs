@@ -281,7 +281,7 @@ async fn load_preview_renders_markdown_text_preview() {
     assert_eq!(opened.format(), TextPreviewFormat::Markdown);
     assert_eq!(
         opened.markdown.as_deref(),
-        Some(&crate::markdown_render::RenderedMarkdown::parse(
+        Some(&tondo_ui::markdown::Document::parse(
             "# Title\n\nHello **world**.\n"
         ))
     );

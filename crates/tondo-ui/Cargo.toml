@@ -9,3 +9,10 @@ description = "Tondo 的控件层：保留的控件树、布局、事件、自�
 
 [dependencies]
 tondo = { path = "../tondo" }
+# Markdown 解析（`markdown` 模块），版本和原来 Bennu 预览里的一样。
+pulldown-cmark = "0.13.4"
+# 语法高亮（`highlight` 模块）：syntect 解析器 + two-face 的语法包（含 TOML、TypeScript、Dockerfile
+# 等 syntect 默认包没有的语言）。正则用 oniguruma：纯 Rust 的 fancy-regex 解析 10 MB
+# 源文件要 19 秒，跳到大文件中间要等很久才上色。
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-onig"] }
+two-face = { version = "0.5.2", default-features = false, features = ["syntect-onig"] }

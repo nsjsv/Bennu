@@ -350,7 +350,7 @@ async fn measure_large_text_files() {
 fn token_kinds(
     document: &TextPreviewDocument,
     row_text: &str,
-) -> Vec<crate::text_highlight::TokenKind> {
+) -> Vec<tondo_ui::highlight::TokenKind> {
     let row = document
         .rows()
         .iter()
@@ -365,7 +365,7 @@ fn token_kinds(
 #[tokio::test]
 async fn code_is_highlighted_consistently_after_a_jump_into_a_block_comment() {
     use crate::text_document::HighlightStatus;
-    use crate::text_highlight::TokenKind;
+    use tondo_ui::highlight::TokenKind;
 
     let dir = tempdir().expect("dir");
     let path = dir.path().join("main.c");
@@ -417,7 +417,7 @@ async fn plain_text_and_huge_files_are_not_highlighted() {
 
     let huge = dir.path().join("huge.rs");
     let line = "fn f() { let x = 1; }\n";
-    let count = (crate::text_highlight::HIGHLIGHT_LIMIT_BYTES as usize / line.len()) + 10;
+    let count = (tondo_ui::highlight::HIGHLIGHT_LIMIT_BYTES as usize / line.len()) + 10;
     std::fs::write(&huge, line.repeat(count)).expect("write");
     let mut engine = test_engine();
     open(&mut engine, &huge).await;
@@ -440,7 +440,7 @@ async fn measure_highlighting() {
     let dir = tempdir().expect("dir");
     let path = dir.path().join("big.rs");
     let unit = "/// 文档注释\npub fn compute(value: u64) -> Result<u64, String> {\n    let doubled = value * 2; // 注释\n    if doubled > 100 { return Err(\"too big\".to_owned()); }\n    Ok(doubled)\n}\n";
-    let count = (crate::text_highlight::HIGHLIGHT_LIMIT_BYTES as usize - 4096) / unit.len();
+    let count = (tondo_ui::highlight::HIGHLIGHT_LIMIT_BYTES as usize - 4096) / unit.len();
     std::fs::write(&path, unit.repeat(count)).expect("write");
     let rss_before = resident_memory_kib();
 

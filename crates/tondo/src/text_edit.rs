@@ -1,4 +1,6 @@
-use unicode_segmentation::UnicodeSegmentation;
+use std::ops::Range;
+
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::{ImeInput, Key, KeyInput};
 
@@ -11,8 +13,10 @@ pub struct Preedit {
     pub cursor: Option<(usize, usize)>,
 }
 
-/// 输入框（单行、多行）里的文字、光标和选中的一段。光标按字素（用户眼里的一个字）移动和删除，
+/// 输入框（单行、多行）、编辑器里的文字、光标和选中的一段。光标按字素（用户眼里的一个字）移动和删除，
 /// 不会把一个带声调的字母、一个表情拆成两半；按住 Ctrl 按词挪、按词删。能撤销、重做。
+///
+/// 每次按键只看光标附近、只记改了的那一截：几兆的文章里打字和几个字的输入框一样快。
 #[derive(Clone, Debug, Default)]
 pub struct TextEdit {
     text: String,
@@ -22,26 +26,88 @@ pub struct TextEdit {
     anchor: Option<usize>,
     preedit: Option<Preedit>,
     history: History,
+    /// 上次取走以后字改了哪一截（几次改动并成一截），见 [`TextEdit::take_change`]。
+    change: Option<TextChange>,
 }
 
-/// 撤销、重做：每一步记下改之前的样子。连着打的一个词、连着按的删除并成一步（打一句话撤销时一个词一个词退，
-/// 不是一个字一个字退）。
+/// 字改了哪一截：原来从 `start` 起 `removed` 个字节换成了 `inserted` 个字节。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextChange {
+    pub start: usize,
+    pub removed: usize,
+    pub inserted: usize,
+}
+
+impl TextChange {
+    /// 原来的那一段。
+    pub fn replaced(&self) -> Range<usize> {
+        self.start..self.start + self.removed
+    }
+
+    /// 先改了 `self`、接着又改了 `next`（按改完 `self` 以后的位置说的）：并成对原来的字的一次改动。
+    fn then(self, next: TextChange) -> TextChange {
+        let shown_end = self.start + self.inserted;
+        // 改完 `self` 以后的位置换回原来的位置：落在 `self` 新放进去的那截里的算到那截的两头。
+        let back = |at: usize, toward_end: bool| match at {
+            at if at < self.start => at,
+            at if at >= shown_end => at - self.inserted + self.removed,
+            _ if toward_end => self.start + self.removed,
+            _ => self.start,
+        };
+        let start = self.start.min(back(next.start, false));
+        let end = (self.start + self.removed).max(back(next.start + next.removed, true));
+        let growth =
+            (self.inserted + next.inserted) as isize - (self.removed + next.removed) as isize;
+        TextChange {
+            start,
+            removed: end - start,
+            inserted: ((end - start) as isize + growth) as usize,
+        }
+    }
+}
+
+/// 撤销、重做：每一步记下改了哪一截、原来是什么。连着打的一个词、连着按的删除并成一步（打一句话撤销时一个词一个词
+/// 退，不是一个字一个字退）。
 #[derive(Clone, Debug, Default)]
 struct History {
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     /// 上一次改的是哪一种、改完光标在哪：接着同一种、光标没挪过才并进上一步。
     last: Option<(Edit, usize)>,
 }
 
-/// 记得的步数：再多的最早的丢掉（多行的框每步记一份全文）。
+/// 记得的步数：再多的最早的丢掉。
 const HISTORY_STEPS: usize = 100;
 
+/// 一步改动：原来从 `at` 起的 `removed` 换成了 `inserted`，前后光标、选中的另一头在哪。
 #[derive(Clone, Debug)]
-struct Snapshot {
-    text: String,
-    cursor: usize,
-    anchor: Option<usize>,
+struct Step {
+    at: usize,
+    removed: String,
+    inserted: String,
+    before: (usize, Option<usize>),
+    after: (usize, Option<usize>),
+}
+
+impl Step {
+    /// 接着上一步打字、删字的一步并进来：打的字接在后面，退格删的在前面，Delete 删的在后面。并不上的（不挨着）
+    /// 返回假。
+    fn absorb(&mut self, next: &Step) -> bool {
+        let typed_on = next.removed.is_empty() && next.at == self.at + self.inserted.len();
+        let erasing = next.inserted.is_empty() && self.inserted.is_empty();
+        if typed_on {
+            self.inserted.push_str(&next.inserted);
+        } else if erasing && next.at + next.removed.len() == self.at {
+            self.at = next.at;
+            self.removed.insert_str(0, &next.removed);
+        } else if erasing && next.at == self.at {
+            self.removed.push_str(&next.removed);
+        } else {
+            return false;
+        }
+        self.after = next.after;
+        true
+    }
 }
 
 /// 一次改动是哪一种：打字、删字连着的能并成一步，别的（粘贴、剪切、输入法上屏）各自一步。
@@ -90,7 +156,13 @@ impl TextEdit {
     /// 整个换掉（应用改了输入框里的值）：光标放到末尾，正在拼的、选中的、撤销的历史都丢掉（撤销回去的是应用
     /// 不认的样子）。
     pub fn set_text(&mut self, text: impl Into<String>) {
+        let removed = self.text.len();
         self.text = text.into();
+        self.note(TextChange {
+            start: 0,
+            removed,
+            inserted: self.text.len(),
+        });
         self.cursor = self.text.len();
         self.anchor = None;
         self.preedit = None;
@@ -132,18 +204,21 @@ impl TextEdit {
         self.select(0..self.text.len());
     }
 
-    /// 落到不晚于 `byte` 的字素边界上。
+    /// 落到不晚于 `byte` 的字素边界上（只看附近的几个字）。
     fn snap(&self, byte: usize) -> usize {
-        let byte = byte.min(self.text.len());
-        if byte == self.text.len() {
-            return byte;
+        let mut byte = byte.min(self.text.len());
+        while !self.text.is_char_boundary(byte) {
+            byte -= 1;
         }
-        self.text
-            .grapheme_indices(true)
-            .map(|(index, _)| index)
-            .take_while(|index| *index <= byte)
-            .last()
-            .unwrap_or(0)
+        let mut cursor = GraphemeCursor::new(byte, self.text.len(), true);
+        match cursor.is_boundary(&self.text, 0) {
+            Ok(true) => byte,
+            _ => cursor
+                .prev_boundary(&self.text, 0)
+                .ok()
+                .flatten()
+                .unwrap_or(0),
+        }
     }
 
     /// 编辑键和打出的字。按住 Shift 挪光标是选；按住 Ctrl 左右按词挪、退格和 Delete 按词删；Ctrl+A 全选，
@@ -197,7 +272,7 @@ impl TextEdit {
             }
             _ => match input.text.as_deref().filter(|_| !modifiers.alt) {
                 Some(typed) => {
-                    self.change(Edit::Typing, |edit| edit.replace_selection(typed));
+                    self.type_over_selection(typed);
                     return true;
                 }
                 None => return false,
@@ -212,72 +287,106 @@ impl TextEdit {
     }
 
     /// 删掉选中的一段；没选中就删 `around` 给的那一段（光标前、后一个字或一个词）。
-    fn erase(&mut self, around: impl FnOnce(&Self) -> Option<std::ops::Range<usize>>) -> bool {
+    fn erase(&mut self, around: impl FnOnce(&Self) -> Option<Range<usize>>) -> bool {
         if let Some(range) = self.selection().or_else(|| around(self)) {
-            self.change(Edit::Deleting, |edit| {
-                edit.text.replace_range(range.clone(), "");
-                edit.cursor = range.start;
-                edit.anchor = None;
-            });
+            self.splice(Edit::Deleting, range, "");
         }
         self.anchor = None;
         true
     }
 
-    /// 改一下文字，先给撤销记下改之前的样子：和上一步同一种、光标还在上一步改完的地方就并进上一步。打字时
-    /// 打了空格、换行另起一步：撤销一个词一个词退。
-    fn change(&mut self, kind: Edit, apply: impl FnOnce(&mut Self)) {
+    /// 把 `range` 换成 `inserted`，光标放到新放进去的那截后面，不选中；给撤销记下这一步：和上一步同一种、光标还在
+    /// 上一步改完的地方就并进上一步。打字时打了空格、换行另起一步：撤销一个词一个词退。
+    fn splice(&mut self, kind: Edit, range: Range<usize>, inserted: &str) {
+        if range.is_empty() && inserted.is_empty() {
+            return;
+        }
         let word_break =
             kind == Edit::Typing && self.text[..self.cursor].ends_with(char::is_whitespace);
         let continues =
             kind != Edit::Other && !word_break && self.history.last == Some((kind, self.cursor));
-        // 并进上一步的不用另记一份全文：连着打字时每个字不多拷一遍。
-        let before = (!continues).then(|| self.snapshot());
-        apply(self);
-        if let Some(before) = before {
-            if before.text == self.text {
-                return;
-            }
-            self.history.undo.push(before);
+        let before = (self.cursor, self.anchor);
+        let removed = self.text[range.clone()].to_owned();
+        self.text.replace_range(range.clone(), inserted);
+        self.cursor = range.start + inserted.len();
+        self.anchor = None;
+        let after = (self.cursor, None);
+        let step = Step {
+            at: range.start,
+            removed,
+            inserted: inserted.to_owned(),
+            before,
+            after,
+        };
+        let merged = continues
+            && self
+                .history
+                .undo
+                .last_mut()
+                .is_some_and(|last| last.absorb(&step));
+        if !merged {
+            self.history.undo.push(step);
             if self.history.undo.len() > HISTORY_STEPS {
                 self.history.undo.remove(0);
             }
         }
         self.history.redo.clear();
         self.history.last = Some((kind, self.cursor));
+        self.note(TextChange {
+            start: range.start,
+            removed: range.len(),
+            inserted: inserted.len(),
+        });
+    }
+
+    /// 记下字改了哪一截，和还没取走的并成一截。
+    fn note(&mut self, change: TextChange) {
+        self.change = Some(match self.change.take() {
+            Some(earlier) => earlier.then(change),
+            None => change,
+        });
+    }
+
+    /// 上次取走以后字改了哪一截（打字、删、粘贴、撤销、输入法上屏都算）；没改过是 `None`。编辑器按它只重新解析、
+    /// 重新排改到的那一小段。
+    pub fn take_change(&mut self) -> Option<TextChange> {
+        self.change.take()
     }
 
     /// 撤销上一步。返回用掉没有（没得撤的也算用掉：Ctrl+Z 不往外交）。
     fn undo(&mut self) -> bool {
-        if let Some(snapshot) = self.history.undo.pop() {
-            let current = self.snapshot();
-            self.history.redo.push(current);
-            self.restore(snapshot);
+        if let Some(step) = self.history.undo.pop() {
+            let range = step.at..step.at + step.inserted.len();
+            self.text.replace_range(range.clone(), &step.removed);
+            self.note(TextChange {
+                start: step.at,
+                removed: range.len(),
+                inserted: step.removed.len(),
+            });
+            (self.cursor, self.anchor) = step.before;
+            self.history.redo.push(step);
+            self.after_history();
         }
         true
     }
 
     fn redo(&mut self) -> bool {
-        if let Some(snapshot) = self.history.redo.pop() {
-            let current = self.snapshot();
-            self.history.undo.push(current);
-            self.restore(snapshot);
+        if let Some(step) = self.history.redo.pop() {
+            let range = step.at..step.at + step.removed.len();
+            self.text.replace_range(range.clone(), &step.inserted);
+            self.note(TextChange {
+                start: step.at,
+                removed: range.len(),
+                inserted: step.inserted.len(),
+            });
+            (self.cursor, self.anchor) = step.after;
+            self.history.undo.push(step);
+            self.after_history();
         }
         true
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            text: self.text.clone(),
-            cursor: self.cursor,
-            anchor: self.anchor,
-        }
-    }
-
-    fn restore(&mut self, snapshot: Snapshot) {
-        self.text = snapshot.text;
-        self.cursor = snapshot.cursor;
-        self.anchor = snapshot.anchor;
+    fn after_history(&mut self) {
         self.preedit = None;
         self.history.last = None;
     }
@@ -293,24 +402,26 @@ impl TextEdit {
 
     /// 在光标处插入（选中了一段就换掉它）：粘贴、拖进来、剪切（插入空的）、换行，各自一步撤销。
     pub fn insert(&mut self, inserted: &str) {
-        self.change(Edit::Other, |edit| edit.replace_selection(inserted));
+        let range = self.selection().unwrap_or(self.cursor..self.cursor);
+        self.splice(Edit::Other, range, inserted);
     }
 
-    fn replace_selection(&mut self, inserted: &str) {
-        if let Some(range) = self.selection() {
-            self.text.replace_range(range.clone(), "");
-            self.cursor = range.start;
-        }
-        self.anchor = None;
-        self.text.insert_str(self.cursor, inserted);
-        self.cursor += inserted.len();
+    /// 把 `range` 换成 `inserted`，自成一步撤销，光标落在新放进去的那截后面（编辑器的回车接列表、加粗这些）。
+    pub fn replace(&mut self, range: Range<usize>, inserted: &str) {
+        let range = self.snap(range.start)..self.snap(range.end);
+        self.splice(Edit::Other, range, inserted);
+    }
+
+    fn type_over_selection(&mut self, typed: &str) {
+        let range = self.selection().unwrap_or(self.cursor..self.cursor);
+        self.splice(Edit::Typing, range, typed);
     }
 
     /// 开始拼字时选中的那段先删掉：拼出来的字换掉它。
     pub fn set_preedit(&mut self, preedit: Option<Preedit>) {
         let preedit = preedit.filter(|preedit| !preedit.text.is_empty());
-        if preedit.is_some() && self.selection().is_some() {
-            self.change(Edit::Other, |edit| edit.replace_selection(""));
+        if let Some(range) = self.selection().filter(|_| preedit.is_some()) {
+            self.splice(Edit::Other, range, "");
         }
         self.preedit = preedit;
     }
@@ -326,11 +437,7 @@ impl TextEdit {
         while !self.text.is_char_boundary(end) {
             end += 1;
         }
-        self.change(Edit::Other, |edit| {
-            edit.text.replace_range(start..end, "");
-            edit.cursor = start;
-            edit.anchor = None;
-        });
+        self.splice(Edit::Other, start..end, "");
     }
 
     pub fn displayed(&self) -> DisplayedText {
@@ -360,36 +467,66 @@ impl TextEdit {
     }
 
     fn previous_boundary(&self) -> Option<usize> {
-        self.text[..self.cursor]
-            .grapheme_indices(true)
-            .next_back()
-            .map(|(index, _)| index)
+        GraphemeCursor::new(self.cursor, self.text.len(), true)
+            .prev_boundary(&self.text, 0)
+            .ok()
+            .flatten()
     }
 
     fn next_boundary(&self) -> Option<usize> {
-        self.text[self.cursor..]
-            .graphemes(true)
-            .next()
-            .map(|grapheme| self.cursor + grapheme.len())
+        GraphemeCursor::new(self.cursor, self.text.len(), true)
+            .next_boundary(&self.text, 0)
+            .ok()
+            .flatten()
     }
 
     /// 光标前面那个词的开头（跳过中间的空格、标点）；前面没有词是 0。词按 Unicode 的分词规则：汉字一个字一个词。
+    /// 词不跨行：从光标所在的那一行往前一行行找，不从全文开头数起。
     fn previous_word_start(&self) -> usize {
-        self.text
-            .unicode_word_indices()
-            .map(|(start, _)| start)
-            .take_while(|start| *start < self.cursor)
-            .last()
-            .unwrap_or(0)
+        let mut start = self.cursor;
+        loop {
+            // 上一行的行首：光标正在行首时跳过前面那个换行符。
+            let upto = match self.text[..start].ends_with('\n') {
+                true => start - 1,
+                false => start,
+            };
+            start = self.text[..upto]
+                .rfind('\n')
+                .map_or(0, |newline| newline + 1);
+            let found = self.text[start..self.cursor]
+                .unicode_word_indices()
+                .map(|(at, _)| start + at)
+                .next_back();
+            match (found, start) {
+                (Some(found), _) => return found,
+                (None, 0) => return 0,
+                (None, _) => {}
+            }
+        }
     }
 
-    /// 光标后面那个词的末尾；后面没有词是全文末尾。
+    /// 光标后面那个词的末尾；后面没有词是全文末尾。一行行往后找。
     fn next_word_end(&self) -> usize {
-        self.text
-            .unicode_word_indices()
-            .map(|(start, word)| start + word.len())
-            .find(|end| *end > self.cursor)
-            .unwrap_or(self.text.len())
+        let mut end = self.cursor;
+        loop {
+            // 下一行的行尾：光标正在换行符上时跳过它。
+            let from = match self.text[end..].starts_with('\n') {
+                true => end + 1,
+                false => end,
+            };
+            end = self.text[from..]
+                .find('\n')
+                .map_or(self.text.len(), |newline| from + newline);
+            let found = self.text[self.cursor..end]
+                .unicode_word_indices()
+                .map(|(at, word)| self.cursor + at + word.len())
+                .next();
+            match (found, end == self.text.len()) {
+                (Some(found), _) => return found,
+                (None, true) => return self.text.len(),
+                (None, false) => {}
+            }
+        }
     }
 }
 

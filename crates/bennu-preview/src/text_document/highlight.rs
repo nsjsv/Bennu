@@ -15,7 +15,7 @@ use iced::futures::Future;
 
 use super::rows::{read_full, ByteSource, TextRow};
 use super::TextDecoding;
-use crate::text_highlight::{
+use tondo_ui::highlight::{
     detect_language, HighlightCheckpoint, HighlightLanguage, LineHighlighter, TextToken,
     CHECKPOINT_LINES, HIGHLIGHT_LIMIT_BYTES,
 };

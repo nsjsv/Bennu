@@ -28,7 +28,7 @@ use columns::natural_width;
 use drops::{DropInto, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
-use hover::HoverAction;
+use hover::{HoverAction, MiddleAction};
 use keys::FocusAction;
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
@@ -140,6 +140,7 @@ pub struct List<S: 'static> {
     pointer: Option<(f64, f64)>,
     pointed: Option<usize>,
     on_hover: Option<HoverAction<S>>,
+    on_middle_press: Option<MiddleAction<S>>,
     /// 描述里说该不该有键盘焦点；现在有没有；焦点来了、走了告诉谁（[`List::on_focus`]）。
     wants_focus: Option<bool>,
     has_focus: bool,
@@ -229,6 +230,7 @@ fn collection<S: 'static>(
         pointer: None,
         pointed: None,
         on_hover: None,
+        on_middle_press: None,
         wants_focus: None,
         on_focus: None,
         has_focus: false,
@@ -460,6 +462,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_activate = incoming.on_activate;
         self.on_shown = incoming.on_shown;
         self.on_hover = incoming.on_hover;
+        self.on_middle_press = incoming.on_middle_press;
         self.payload = incoming.payload;
         self.on_move = incoming.on_move;
         self.drop_into = incoming.drop_into;
@@ -748,9 +751,8 @@ impl<S: 'static> Widget<S> for List<S> {
                 cx.update(|app| shown(app, items));
             }
         }
-        self.track_pointer(event, cx);
-        if let Event::Focused(focused) = *event {
-            self.focus_changed(focused, cx);
+        if self.first_look(event, cx) == Status::Handled {
+            return Status::Handled;
         }
         let step = ROWS_PER_STEP * f64::from(self.row_height);
         if self.scroller.event(event, cx, step) == Status::Handled {

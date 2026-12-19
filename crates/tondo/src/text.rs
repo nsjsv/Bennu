@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Weight};
+use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, Weight};
 
 use crate::glyph::Glyph;
 use crate::scene::Command;
@@ -22,8 +22,9 @@ pub(crate) fn shaping_for(text: &str) -> Shaping {
 /// 行高是字号的这么多倍。
 pub(crate) const LINE_HEIGHT: f32 = 1.35;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontWeight {
+    #[default]
     Regular,
     Medium,
     Semibold,
@@ -37,6 +38,23 @@ impl FontWeight {
             FontWeight::Medium => Weight::MEDIUM,
             FontWeight::Semibold => Weight::SEMIBOLD,
             FontWeight::Bold => Weight::BOLD,
+        }
+    }
+}
+
+/// 一段字里一截的字体（[`TextSystem::rich_paragraph`]）：粗细、斜体、等宽。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FontStyle {
+    pub weight: FontWeight,
+    pub italic: bool,
+    pub monospace: bool,
+}
+
+impl From<FontWeight> for FontStyle {
+    fn from(weight: FontWeight) -> Self {
+        FontStyle {
+            weight,
+            ..FontStyle::default()
         }
     }
 }
@@ -80,10 +98,20 @@ impl TextSystem {
             .clone()
     }
 
-    pub(crate) fn attrs(weight: FontWeight) -> Attrs<'static> {
+    pub(crate) fn attrs(style: impl Into<FontStyle>) -> Attrs<'static> {
+        let style = style.into();
+        let family = match style.monospace {
+            true => Family::Monospace,
+            false => Family::SansSerif,
+        };
+        let slant = match style.italic {
+            true => Style::Italic,
+            false => Style::Normal,
+        };
         Attrs::new()
-            .family(Family::SansSerif)
-            .weight(weight.to_cosmic())
+            .family(family)
+            .weight(style.weight.to_cosmic())
+            .style(slant)
     }
 
     /// 排好一行字。`size` 是物理像素下的字号：按真实像素排、按真实像素光栅化，缩放时才不发虚。
@@ -109,13 +137,13 @@ impl TextSystem {
         }
     }
 
-    /// 排好一行分几段的字（搜索结果里标出匹配的那几个字）：各段自己的粗细，画的时候各段自己的
+    /// 排好一行分几段的字（搜索结果里标出匹配的那几个字）：各段自己的字体，画的时候各段自己的
     /// 颜色（[`TextLine::draw_spans`]，按段的先后给）。
-    pub fn rich_line(&mut self, spans: &[(&str, FontWeight)], size: f32) -> TextLine {
+    pub fn rich_line(&mut self, spans: &[(&str, FontStyle)], size: f32) -> TextLine {
         let metrics = Metrics::new(size, (size * LINE_HEIGHT).ceil());
         let weight = spans
             .first()
-            .map_or(FontWeight::Regular, |(_, weight)| *weight);
+            .map_or(FontWeight::Regular, |(_, style)| style.weight);
         // 和 [`shaping_for`] 一样：全是 ASCII 的用简单的排法。
         let shaping = if spans.iter().all(|(text, _)| text.is_ascii()) {
             Shaping::Basic
@@ -127,7 +155,7 @@ impl TextSystem {
         let attrs = spans
             .iter()
             .enumerate()
-            .map(|(index, (text, weight))| (*text, Self::attrs(*weight).metadata(index)));
+            .map(|(index, (text, style))| (*text, Self::attrs(*style).metadata(index)));
         buffer.set_rich_text(fonts, attrs, &Self::attrs(weight), shaping, None);
         buffer.shape_until_scroll(fonts, false);
         let width = buffer

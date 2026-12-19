@@ -128,7 +128,23 @@ impl<A: App> Pane<A> {
             return;
         }
         if let Some(id) = self.shown_focus() {
-            self.tree.reveal(id, REVEAL_MARGIN * self.scale);
+            let margin = (REVEAL_MARGIN * self.scale).round() as i32;
+            self.tree.reveal(id, self.tree.bounds(id).inset(-margin));
+        }
+    }
+
+    /// 排完版以后：控件要露出光标（[`crate::EventCx::reveal_caret`]）的，把光标连同四周一点滚到看得见。
+    pub(super) fn reveal_caret(&mut self) {
+        let Some(id) = self
+            .caret_to_reveal
+            .take()
+            .filter(|id| self.tree.contains(*id))
+        else {
+            return;
+        };
+        if let Some(caret) = self.tree.widget(id).text_cursor(self.tree.bounds(id)) {
+            let margin = (REVEAL_MARGIN * self.scale).round() as i32;
+            self.tree.reveal(id, caret.inset(-margin));
         }
     }
 

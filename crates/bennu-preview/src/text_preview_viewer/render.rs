@@ -13,9 +13,10 @@ use super::{
     TEXT_PREVIEW_GUTTER_SPACING, TEXT_PREVIEW_VIEWER_PADDING,
 };
 use crate::panel_text::wide_script_runs;
-use crate::text_highlight::{HighlightPalette, TextToken};
+use crate::text_highlight::HighlightPalette;
 use crate::text_preview::TextPreviewDocument;
 use crate::text_view::{TextViewSettings, TEXT_VIEW_LINE_HEIGHT};
+use tondo_ui::highlight::TextToken;
 
 /// 选区高亮：段落坐标减去横向滚动，裁在文字区内。
 pub(super) fn draw_selection_ranges(

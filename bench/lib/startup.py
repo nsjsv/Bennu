@@ -53,7 +53,7 @@ with open(out, "w") as sink:
         cpu_ms -= samples[0][1]  # 常驻服务（bennu-searchd）在这轮之前用的不算
         rows = proctree.table()
         own, helpers = proctree.owned(extra, rows)
-        pss = sum(proctree.memory_kb(pid)["Pss"] for pid in own | helpers) / 1024
+        pss = sum(proctree.memory_kb(pid)["Pss"] for pid in proctree.distinct_address_spaces(own | helpers)) / 1024
         app.terminate()
         try:
             app.wait(5)

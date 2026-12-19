@@ -35,6 +35,7 @@ impl<A: App> Pane<A> {
             focus_shown: false,
             driver: super::focus::Driver::Pointer,
             reveal_pending: false,
+            caret_to_reveal: None,
             focus_before_dialog: None,
             tips: Tips::default(),
             frames: Frames::default(),
@@ -125,6 +126,7 @@ impl<A: App> Pane<A> {
         let mut cx = EventCx {
             app: &mut common.app,
             text: &mut common.shared.text,
+            theme: &common.shared.theme,
             tree: &self.tree,
             node: id,
             scale: self.tree.surface_scale(self.tree.surface(id)),
@@ -150,6 +152,12 @@ impl<A: App> Pane<A> {
             self.captured = Some(id);
         }
         self.press_keeps_focus |= outcome.keep_focus;
+        if outcome.reveal_caret {
+            self.caret_to_reveal = Some(id);
+        }
+        if let Some(distance) = outcome.scroll_by {
+            self.tree.scroll_by(id, distance);
+        }
         self.settle_focus(common, now);
         if let Some(at) = outcome.wake {
             self.timers.retain(|(timer, _)| *timer != id);
@@ -182,10 +190,13 @@ impl<A: App> Pane<A> {
                 tondo::Transfer::Files(files) => files.len(),
                 _ => 1,
             };
-            drag.image = self.pointer.and_then(|pointer| {
-                self.tree
-                    .drag_image(look, pointer, count, &mut common.shared)
-            });
+            // 控件自己画了跟着指针的图（编辑器里拖出去的那几个字）就用它。
+            if drag.image.is_none() {
+                drag.image = self.pointer.and_then(|pointer| {
+                    self.tree
+                        .drag_image(look, pointer, count, &mut common.shared)
+                });
+            }
         }
         let requests = &mut self.requests;
         requests.window = outcome.window.window.or(requests.window);
@@ -348,6 +359,7 @@ impl<A: App> Pane<A> {
             }
         }
         self.reveal_shown_focus();
+        self.reveal_caret();
         self.place_glow(common);
         // 还没交给平台画过的弹出面：攒着的变化没用，第一次总是整面画。
         let fresh: Vec<NodeId> = self
@@ -404,6 +416,7 @@ impl<A: App> Pane<A> {
             || self.tree.is_animating()
             || self.glow.is_running()
             || self.reveal_pending
+            || self.caret_to_reveal.is_some()
     }
 
     pub(super) fn text_cursor(&self) -> Option<Rect> {

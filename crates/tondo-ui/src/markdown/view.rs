@@ -1,0 +1,364 @@
+//! 只读的 Markdown（[`super::markdown`]）：整篇排在一张纸上（[`Sheet`]），能跨块拖着选、双击选词、三击选一块、
+//! Ctrl+A、复制，选好的进主选区；右键有复制、全选。点了才拿焦点，不在 Tab 的路上（和能选的段落一样）。
+
+use std::sync::Arc;
+
+use tondo::accesskit::{Node, Role};
+use tondo::{Key, Painter, PointerButton, PointerShape, Transfer};
+
+use super::document::Document;
+use super::sheet::{Form, Shaper, Sheet, Spot, Still};
+use crate::units::{fill, Constraints, Extent, Frame, Length};
+use crate::widget::{
+    access_rect, newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
+    Status, Widget,
+};
+use crate::widgets::edit_menu::{EditCommand, EditMenu, Editing};
+use crate::widgets::press::Clicks;
+use crate::widgets::selection_edges::SelectionEdges;
+
+pub(super) struct MarkdownView {
+    document: Arc<Document>,
+    /// 排好的整篇和排它时的排法：变了重排。
+    sheet: Option<(Form, Sheet)>,
+    /// 选中的两头：不动的那头、光标那头。
+    selection: Option<(Spot, Spot)>,
+    clicks: Clicks,
+    stretch: Stretch,
+    dragging: bool,
+    has_focus: bool,
+    /// 最近一次按在哪：刚选上时底色从这里往两边展开。
+    pressed: Spot,
+    menu: EditMenu,
+    /// 选中底色两头的动作，和两头上一帧画在哪（变了才重画）。
+    edges: SelectionEdges,
+    painted: [i32; 2],
+}
+
+impl MarkdownView {
+    pub(super) fn new(document: Arc<Document>) -> Self {
+        Self {
+            document,
+            sheet: None,
+            selection: None,
+            clicks: Clicks::default(),
+            stretch: Stretch::default(),
+            dragging: false,
+            has_focus: false,
+            pressed: Spot::default(),
+            menu: EditMenu::default(),
+            edges: SelectionEdges::default(),
+            painted: [i32::MIN; 2],
+        }
+    }
+
+    /// 选中变了：两头滑到新地方；刚选上从 `from` 那里往两边展开。没焦点时不显示选中。
+    fn aim_edges(&mut self, from: Spot) {
+        let Some((_, sheet)) = &self.sheet else {
+            return;
+        };
+        let ends = self
+            .selected()
+            .filter(|_| self.has_focus)
+            .map(|(start, end)| [start, end].map(|spot| sheet.caret(spot).0.round()));
+        self.edges.aim(ends, sheet.caret(from).0.round());
+    }
+
+    /// 选中的那一段，前头在前（空的不算）。
+    fn selected(&self) -> Option<(Spot, Spot)> {
+        let (anchor, focus) = self.selection?;
+        (anchor != focus).then(|| (anchor.min(focus), anchor.max(focus)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn selection_edges(&self) -> Option<[(f32, f32); 2]> {
+        self.edges.probe()
+    }
+
+    pub(super) fn selected_text(&self) -> String {
+        match (self.selected(), &self.sheet) {
+            (Some((from, to)), Some((_, sheet))) => sheet.copy(from, to),
+            _ => String::new(),
+        }
+    }
+
+    fn copy<S>(&self, cx: &mut EventCx<'_, S>) {
+        if self.selected().is_some() {
+            cx.copy(Transfer::Text(self.selected_text()));
+        }
+    }
+
+    fn select_all<S>(&mut self, cx: &mut EventCx<'_, S>) {
+        let Some((_, sheet)) = &self.sheet else {
+            return;
+        };
+        // 从光标那头（没选过是按下的地方）往两边展开。
+        let from = self.selection.map_or(self.pressed, |(_, focus)| focus);
+        self.selection = Some((Spot::default(), sheet.end()));
+        self.aim_edges(from);
+        cx.select_primary(&self.selected_text());
+        cx.invalidate(Change::ANIMATE);
+    }
+
+    /// 指针在 `(x, y)`（窗口坐标）时离它最近的位置。
+    fn hit<S>(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<Spot> {
+        let (_, sheet) = self.sheet.as_ref()?;
+        let bounds = cx.bounds();
+        Some(sheet.hit(x as f32 - bounds.x as f32, y as f32 - bounds.y as f32))
+    }
+}
+
+impl<S: 'static> Widget<S> for MarkdownView {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: MarkdownView = newer(newer_widget);
+        if Arc::ptr_eq(&self.document, &incoming.document) {
+            return Change::NONE;
+        }
+        self.document = incoming.document;
+        self.sheet = None;
+        self.selection = None;
+        self.edges.aim(None, 0.0);
+        Change::LAYOUT | Change::PAINT
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let menu = self
+            .menu
+            .panel(Editing::ReadOnly, self.selected().is_some());
+        Children::New(menu.into_iter().collect())
+    }
+
+    fn frame(&self) -> Frame {
+        Frame {
+            width: fill(),
+            height: Length::Hug,
+        }
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        self.menu.sync_labels(cx);
+        let width = constraints.max.width;
+        let form = Form::of(cx, width);
+        if self.sheet.as_ref().is_none_or(|(was, _)| *was != form) {
+            // 换了排法：选中的位置还按块、字节记着，照样对。
+            let sheet = Sheet::lay(&mut Shaper::new(cx.text(), form), &self.document);
+            self.sheet = Some((form, sheet));
+            // 换了排法：选中的两头直接到新地方，不从旧排法里飞过来。
+            self.aim_edges(self.pressed);
+            self.edges.land();
+            self.painted = self.edges.places();
+        }
+        let height = self.sheet.as_ref().map_or(0.0, |(_, sheet)| sheet.height());
+        cx.set_float(
+            self.menu
+                .panel(Editing::ReadOnly, self.selected().is_some()),
+        );
+        constraints.fit(
+            Widget::<S>::frame(self),
+            Extent::new(width, height.ceil()),
+            cx.scale(),
+        )
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let Some((_, sheet)) = &self.sheet else {
+            return;
+        };
+        let rows = match self.selected().filter(|_| self.has_focus) {
+            Some((from, to)) => self.edges.rows(&sheet.rows(from, to, &Still)),
+            None => Vec::new(),
+        };
+        let bounds = cx.bounds;
+        sheet.paint(
+            painter,
+            cx,
+            (bounds.x, bounds.y),
+            bounds.width,
+            &rows,
+            &Still,
+        );
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if self.menu.open_on(event, cx) {
+            cx.request_focus();
+            return Status::Handled;
+        }
+        if self.menu.close_on(event, cx) {
+            return Status::Handled;
+        }
+        match EditCommand::of(event) {
+            Some(EditCommand::Copy) => self.copy(cx),
+            Some(EditCommand::SelectAll) => self.select_all(cx),
+            _ => {}
+        }
+        match event {
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                cx.request_focus();
+                let (Some(spot), Some((_, sheet))) = (self.hit(cx, *x, *y), &self.sheet) else {
+                    return Status::Handled;
+                };
+                let clicks = self.clicks.press(cx, *x, *y);
+                // 按着 Shift 单击：从原来选中的那头扩到这里。
+                let anchor = self.selection.map(|(anchor, _)| anchor);
+                self.stretch = match (cx.modifiers().shift, anchor, clicks) {
+                    (true, Some(anchor), 1) => Stretch::press(1, anchor, sheet),
+                    _ => Stretch::press(clicks, spot, sheet),
+                };
+                self.selection = Some(match clicks {
+                    1 => self.stretch.to(spot, sheet),
+                    _ => self.stretch.origin,
+                });
+                self.pressed = spot;
+                self.aim_edges(spot);
+                self.dragging = true;
+                cx.capture_pointer();
+                cx.invalidate(Change::ANIMATE);
+                Status::Handled
+            }
+            Event::PointerMoved { x, y } if self.dragging => {
+                if let (Some(spot), Some((_, sheet))) = (self.hit(cx, *x, *y), &self.sheet) {
+                    self.selection = Some(self.stretch.to(spot, sheet));
+                    self.aim_edges(self.pressed);
+                    cx.invalidate(Change::ANIMATE);
+                }
+                Status::Handled
+            }
+            Event::PointerReleased { .. } if self.dragging => {
+                self.dragging = false;
+                cx.select_primary(&self.selected_text());
+                Status::Handled
+            }
+            Event::Key(input) if input.modifiers.ctrl && input.text.as_deref() == Some("a") => {
+                self.select_all(cx);
+                Status::Handled
+            }
+            Event::Key(input) if crate::widgets::text_input::clipboard_key(input) == Some('c') => {
+                self.copy(cx);
+                Status::Handled
+            }
+            Event::Command(_) => Status::Handled,
+            Event::Key(input) if input.key == Key::Escape => {
+                cx.release_focus();
+                Status::Handled
+            }
+            Event::PressedElsewhere => {
+                cx.release_focus();
+                Status::Handled
+            }
+            Event::Focused(focused) => {
+                self.has_focus = *focused;
+                self.aim_edges(self.pressed);
+                cx.invalidate(Change::PAINT | Change::ANIMATE);
+                Status::Ignored
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let running = self.edges.step(seconds);
+        let places = self.edges.places();
+        let change = Change::paint_if(&self.painted, &places);
+        self.painted = places;
+        Animation {
+            change,
+            running,
+            ..Animation::IDLE
+        }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        PointerShape::Text
+    }
+
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        Some(Node::new(Role::Document))
+    }
+
+    /// 每块一个节点：标题带级别。
+    fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
+        let Some((_, sheet)) = &self.sheet else {
+            return Vec::new();
+        };
+        let bounds = cx.bounds();
+        sheet
+            .parts(self.document.blocks().iter().map(Some))
+            .into_iter()
+            .map(|(role, text, rect, level)| {
+                let mut node = Node::new(role);
+                node.set_label(text);
+                if let Some(level) = level {
+                    node.set_level(level);
+                }
+                node.set_bounds(access_rect(rect.translate(bounds.x, bounds.y)));
+                node
+            })
+            .collect()
+    }
+}
+
+crate::into_element!(MarkdownView);
+
+/// 按下以后拖着选：单击一个字一个字地扩，双击按词、三击按块扩，按下时选的那个词、那一块一直选着。
+#[derive(Clone, Copy, Debug, Default)]
+struct Stretch {
+    origin: (Spot, Spot),
+    grain: Grain,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Grain {
+    #[default]
+    Grapheme,
+    Word,
+    Block,
+}
+
+impl Stretch {
+    fn press(clicks: u8, spot: Spot, sheet: &Sheet) -> Self {
+        let grain = match clicks {
+            1 => Grain::Grapheme,
+            2 => Grain::Word,
+            _ => Grain::Block,
+        };
+        Self {
+            origin: grain.around(spot, sheet),
+            grain,
+        }
+    }
+
+    /// 拖到 `spot`：选中的两头（不动的那头，光标那头）。
+    fn to(&self, spot: Spot, sheet: &Sheet) -> (Spot, Spot) {
+        let reached = self.grain.around(spot, sheet);
+        if reached.0 < self.origin.0 {
+            (self.origin.1, reached.0)
+        } else {
+            (self.origin.0, reached.1.max(self.origin.1))
+        }
+    }
+}
+
+impl Grain {
+    fn around(self, spot: Spot, sheet: &Sheet) -> (Spot, Spot) {
+        let range = match self {
+            Grain::Grapheme => spot.at..spot.at,
+            Grain::Word => sheet.word_at(spot),
+            Grain::Block => sheet.line_at(spot),
+        };
+        (
+            Spot {
+                block: spot.block,
+                at: range.start,
+            },
+            Spot {
+                block: spot.block,
+                at: range.end,
+            },
+        )
+    }
+}

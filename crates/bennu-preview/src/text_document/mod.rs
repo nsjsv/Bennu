@@ -49,8 +49,8 @@ pub(crate) use search_scan::{
 use index::LineIndex;
 
 use crate::delimited_table::DelimitedTable;
-use crate::markdown_render::RenderedMarkdown;
 use crate::text_preview::{RenderedPreviewMode, TextPreviewFormat};
+use tondo_ui::markdown::Document;
 
 /// 往前/往后补一次读多少。
 pub(crate) const EXTEND_BUDGET: RowBudget = RowBudget {
@@ -158,7 +158,7 @@ pub(crate) enum TextReadReplyKind {
         target: ClipboardTarget,
         outcome: Result<String, String>,
     },
-    HighlightLanguage(Option<crate::text_highlight::HighlightLanguage>),
+    HighlightLanguage(Option<tondo_ui::highlight::HighlightLanguage>),
     HighlightRows(HighlightedRows),
     SearchCounted {
         generation: u64,
@@ -256,7 +256,7 @@ pub struct TextPreviewDocument {
     decoding: TextDecoding,
     encoding_chosen: bool,
     stamp: FileStamp,
-    markdown: Option<Arc<RenderedMarkdown>>,
+    markdown: Option<Arc<Document>>,
     table: Option<Arc<DelimitedTable>>,
     rendered_preview_mode: RenderedPreviewMode,
     rows: VecDeque<TextRow>,
@@ -465,7 +465,7 @@ impl TextPreviewDocument {
         }
     }
 
-    pub fn markdown(&self) -> Option<&RenderedMarkdown> {
+    pub fn markdown(&self) -> Option<&Document> {
         self.markdown.as_deref()
     }
 
@@ -710,13 +710,13 @@ impl TextPreviewDocument {
     }
 
     /// 这一行（整行）的高亮记号；还没解析到或不高亮时 None。
-    pub fn row_tokens(&self, row_start: u64) -> Option<&Arc<[crate::text_highlight::TextToken]>> {
+    pub fn row_tokens(&self, row_start: u64) -> Option<&Arc<[tondo_ui::highlight::TextToken]>> {
         self.highlight.tokens(row_start)
     }
 
     pub(crate) fn accept_highlight_language(
         &mut self,
-        language: Option<crate::text_highlight::HighlightLanguage>,
+        language: Option<tondo_ui::highlight::HighlightLanguage>,
     ) -> Vec<TextRead> {
         self.highlight.accept_language(language);
         self.revision += 1;

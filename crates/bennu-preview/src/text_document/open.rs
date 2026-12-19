@@ -13,8 +13,8 @@ use super::rows::{
 use super::TextDecoding;
 use super::{RowsRequest, EXTEND_BUDGET};
 use crate::delimited_table::{DelimitedTable, TABLE_HEAD_BYTES};
-use crate::markdown_render::RenderedMarkdown;
 use crate::text_preview::TextPreviewFormat;
+use tondo_ui::markdown::Document;
 
 /// Markdown 渲染模式要整篇读进内存再排版，超过这个大小只显示原文（第五轮决定）。
 pub const MARKDOWN_RENDER_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
@@ -90,7 +90,7 @@ pub struct TextOpened {
     pub(crate) encoding_chosen: bool,
     pub(crate) stamp: FileStamp,
     pub(crate) batch: RowBatch,
-    pub(crate) markdown: Option<Arc<RenderedMarkdown>>,
+    pub(crate) markdown: Option<Arc<Document>>,
     pub(crate) table: Option<Arc<DelimitedTable>>,
     pub(crate) format: TextPreviewFormat,
 }
@@ -137,7 +137,7 @@ pub(crate) fn open_text(
         .then(|| read_whole_text(&reader))
         .transpose()?
         // 渲染要的解析（含代码块高亮）在这里、后台线程里做一次，画的时候只借用。
-        .map(|text| Arc::new(RenderedMarkdown::parse(&text)));
+        .map(|text| Arc::new(Document::parse(&text)));
     let table = (format == TextPreviewFormat::Delimited)
         .then(|| read_text_head(&reader, TABLE_HEAD_BYTES))
         .transpose()?

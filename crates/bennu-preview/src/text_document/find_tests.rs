@@ -231,9 +231,9 @@ fn goto_input_keeps_only_digits() {
 
 fn markdown_document(markdown: &str) -> TextPreviewDocument {
     let mut document = document_from_bytes(markdown.as_bytes().to_vec(), TextJump::Start);
-    document.markdown = Some(std::sync::Arc::new(
-        crate::markdown_render::RenderedMarkdown::parse(markdown),
-    ));
+    document.markdown = Some(std::sync::Arc::new(tondo_ui::markdown::Document::parse(
+        markdown,
+    )));
     document.format = crate::text_preview::TextPreviewFormat::Markdown;
     document.rendered_preview_mode = crate::text_preview::RenderedPreviewMode::Rendered;
     document

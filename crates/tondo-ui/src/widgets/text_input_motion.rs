@@ -10,6 +10,8 @@ use tondo::{CaretBlink, Color, Painter, Paragraph, Rect, Spring, SpringParams, T
 use super::typing::Typing;
 use super::{Lines, Shaped};
 use crate::widget::{Animation, Change};
+use crate::widgets::caret_breath::Breath;
+use crate::widgets::selection_edges::SelectionEdges;
 
 pub(super) struct Motion {
     hover: Spring,
@@ -18,8 +20,8 @@ pub(super) struct Motion {
     placeholder: Spring,
     /// 光标的横坐标、顶边。
     caret: [Spring; 2],
-    /// 选中的开头、结尾那两道边的横坐标（头一行、末一行上）。
-    selection: Option<[Spring; 2]>,
+    /// 选中的开头、结尾那两道边（头一行、末一行上）。
+    selection: SelectionEdges,
     /// 单行的字往左挪了多少。
     scroll: Spring,
     /// 整个框多高。
@@ -73,7 +75,7 @@ impl Motion {
             invalid: Spring::new(0.0, SpringParams::FADE),
             placeholder: Spring::new(f64::from(u8::from(empty)), SpringParams::FADE),
             caret: [place(), place()],
-            selection: None,
+            selection: SelectionEdges::default(),
             scroll: Spring::new(0.0, SpringParams::MOTION),
             height: Spring::new(0.0, SpringParams::MOTION),
             breath: Breath::new(),
@@ -163,17 +165,11 @@ impl Motion {
         let caret = shaped.text.caret(shaped.cursor);
         let (x, top) = (caret.x.round(), caret.top.round());
         // 刚选上：两头都从光标正画着的地方出发，往外展开。
-        let from = self.caret[0].value();
-        let previous = self.selection.take();
-        self.selection = shaped.selection.as_ref().map(|range| {
-            let mut ends = previous.unwrap_or_else(|| {
-                [from, from].map(|from| Spring::new(from, SpringParams::MOTION))
-            });
-            for (spring, byte) in ends.iter_mut().zip([range.start, range.end]) {
-                spring.set_target(f64::from(shaped.text.caret(byte).x.round()));
-            }
-            ends
-        });
+        let ends = shaped
+            .selection
+            .as_ref()
+            .map(|range| [range.start, range.end].map(|byte| shaped.text.caret(byte).x.round()));
+        self.selection.aim(ends, self.caret[0].value() as f32);
         self.caret[0].set_target(f64::from(x));
         self.caret[1].set_target(f64::from(top));
         let scroll = match lines {
@@ -200,8 +196,8 @@ impl Motion {
         self.placeholder
             .set_target(f64::from(u8::from(shaped.empty)));
         if !(focused && same_geometry) {
-            let ends = self.selection.iter_mut().flatten();
-            land(self.caret.iter_mut().chain(ends).chain([&mut self.scroll]));
+            land(self.caret.iter_mut().chain([&mut self.scroll]));
+            self.selection.land();
         }
         if !same_geometry {
             land([&mut self.height, &mut self.placeholder]);
@@ -272,16 +268,13 @@ impl Motion {
         ]
         .into_iter()
         .chain(&mut self.caret)
-        .chain(self.selection.iter_mut().flatten())
+        .chain(self.selection.springs())
     }
 
     fn look(&self) -> Look {
         let fade = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let eighths = |spring: &Spring| (spring.value() * 8.0).round() as i32;
-        let [start, end] = match &self.selection {
-            Some([start, end]) => [eighths(start), eighths(end)],
-            None => [i32::MIN; 2],
-        };
+        let [start, end] = self.selection.places();
         Look {
             fades: [
                 fade(self.hover.value()),
@@ -332,6 +325,7 @@ impl Motion {
         f32::from(self.painted.fades[index]) / 255.0
     }
 
+    #[cfg(test)]
     fn place(&self, index: usize) -> f32 {
         self.painted.places[index] as f32 / 8.0
     }
@@ -361,133 +355,16 @@ impl Motion {
         self.painted.height as f32
     }
 
-    /// 选中底色每一行的左、上、右、下（字的坐标）：头一行开头那道边、末一行结尾那道边换成正滑到的地方。
-    /// 哪道是开头、结尾按离目标近的认，从右往左排的字也对。
+    /// 选中底色每一行的左、上、右、下（字的坐标），两头换成正滑到的地方（[`SelectionEdges::rows`]）。
     pub(super) fn selection_rows(&self, spans: &[Rect]) -> Vec<[f32; 4]> {
-        let mut rows: Vec<[f32; 4]> = spans
-            .iter()
-            .map(|span| {
-                [
-                    span.x as f32,
-                    span.y as f32,
-                    span.right() as f32,
-                    span.bottom() as f32,
-                ]
-            })
-            .collect();
-        if let Some([start, end]) = &self.selection {
-            if let Some(first) = rows.first_mut() {
-                slide(first, start.target() as f32, self.place(2));
-            }
-            if let Some(last) = rows.last_mut() {
-                slide(last, end.target() as f32, self.place(3));
-            }
-        }
-        for row in &mut rows {
-            if row[0] > row[2] {
-                row.swap(0, 2);
-            }
-        }
-        rows
+        self.selection.rows(spans)
     }
-}
-
-/// 一行底色上离 `target` 近的那道边换成正滑到的地方 `at`。
-fn slide(row: &mut [f32; 4], target: f32, at: f32) {
-    let side = match (row[0] - target).abs() <= (row[2] - target).abs() {
-        true => 0,
-        false => 2,
-    };
-    row[side] = at;
 }
 
 /// 直接落到目标上，不滑。
 fn land<'a>(springs: impl IntoIterator<Item = &'a mut Spring>) {
     for spring in springs {
         spring.jump_to(spring.target());
-    }
-}
-
-/// 光标呼吸（2026-12-15 用户选的，不硬闪）：打字、挪了以后先亮着停一整轮（看得清停在哪），再在亮和半亮之间慢慢
-/// 来回，不完全灭掉；呼吸够系统定的时间还没动静就停在亮着（省电）。呼吸靠定时一小步一小步走，不每帧都推：慢慢
-/// 变的亮度一秒三十步看不出一格一格，高刷屏上也不跟着多画几倍。
-struct Breath {
-    timing: CaretBlink,
-    phase: Phase,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Phase {
-    /// 刚动过，亮着停。
-    Holding,
-    /// 呼吸了多久（秒）。
-    Breathing(f64),
-    /// 不呼吸了，亮着。
-    Resting,
-}
-
-/// 呼吸到最暗时多亮。
-const DIMMEST: f64 = 0.4;
-/// 呼吸一步多久。
-const BREATH_STEP: Duration = Duration::from_nanos(1_000_000_000 / 30);
-
-impl Breath {
-    fn new() -> Self {
-        Self {
-            timing: CaretBlink::default(),
-            phase: Phase::Resting,
-        }
-    }
-
-    fn restart(&mut self, timing: CaretBlink) -> Option<Duration> {
-        self.timing = timing;
-        self.phase = match timing.enabled {
-            true => Phase::Holding,
-            false => Phase::Resting,
-        };
-        timing.enabled.then_some(timing.cycle)
-    }
-
-    fn stop(&mut self) {
-        self.phase = Phase::Resting;
-    }
-
-    /// 定时到了：停完了开始呼吸，呼吸着走一步；返回过多久再来。停了以后来的是停之前定的，不管。
-    fn wake(&mut self) -> Option<Duration> {
-        let step = self.step();
-        let elapsed = match self.phase {
-            Phase::Holding => 0.0,
-            Phase::Breathing(elapsed) => elapsed + step.as_secs_f64(),
-            Phase::Resting => return None,
-        };
-        // 停的那一轮也算在系统定的时间里；呼吸整轮，停下时正好亮着。
-        let cycle = self.timing.cycle.as_secs_f64();
-        let cycles = ((self.timing.timeout.as_secs_f64() / cycle).round() - 1.0).max(0.0);
-        self.phase = match elapsed >= cycles * cycle {
-            true => Phase::Resting,
-            false => Phase::Breathing(elapsed),
-        };
-        matches!(self.phase, Phase::Breathing(_)).then_some(step)
-    }
-
-    /// 呼吸一步多久：少动画时不渐变，半轮换一次亮、半亮。
-    fn step(&self) -> Duration {
-        match tondo::reduced_motion() {
-            true => self.timing.cycle / 2,
-            false => BREATH_STEP,
-        }
-    }
-
-    fn alpha(&self) -> f32 {
-        let Phase::Breathing(elapsed) = self.phase else {
-            return 1.0;
-        };
-        let cycle = self.timing.cycle.as_secs_f64();
-        let brightness = match tondo::reduced_motion() {
-            true => f64::from(u8::from((elapsed / cycle).fract() < 0.5)),
-            false => (1.0 + (elapsed / cycle * std::f64::consts::TAU).cos()) / 2.0,
-        };
-        (DIMMEST + (1.0 - DIMMEST) * brightness) as f32
     }
 }
 
@@ -519,8 +396,8 @@ impl Motion {
             ],
             selection: self
                 .selection
-                .as_ref()
-                .map(|[start, end]| [(self.place(2), target(start)), (self.place(3), target(end))]),
+                .targets()
+                .map(|[start, end]| [(self.place(2), start), (self.place(3), end)]),
             scroll: (self.scroll(), self.scroll_target()),
             height: (self.height(), target(&self.height)),
             caret_alpha: self.caret_alpha(),

@@ -5,18 +5,22 @@
 use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Key, Painter, Paragraph, PointerButton, PointerShape};
+use tondo::{Color, FontStyle, Key, Painter, Paragraph, PointerButton, PointerShape};
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::press::{Clicks, Stretch};
+use super::selection_edges::SelectionEdges;
+use super::text::{join_spans, paint_backgrounds, paint_strikes, span_ranges, Span, SpanStyle};
 use crate::theme::{TextSize, Tone};
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, AccessCx, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 
 pub struct TextBlock {
     content: String,
+    /// 分截（[`rich_paragraph`]）：各截到第几个字节、什么样子；空的是整段一样。
+    spans: Vec<SpanStyle>,
     size: TextSize,
     tone: Tone,
     frame: Frame,
@@ -29,7 +33,13 @@ pub struct TextBlock {
     stretch: Stretch,
     dragging: bool,
     has_focus: bool,
+    /// 最近一次按下在第几个字节：刚选上时底色从这里往两边展开。
+    pressed: usize,
     menu: EditMenu,
+    /// 选中底色两头的动作。
+    edges: SelectionEdges,
+    /// 两头上一帧画在哪：变了才重画。
+    painted: [i32; 2],
 }
 
 /// 一段能选的多行字。默认横向占满，按宽度折行；`.width(Length::Hug)` 按内容宽（属性页里一行的值），太长
@@ -37,6 +47,7 @@ pub struct TextBlock {
 pub fn paragraph(content: impl Into<String>) -> TextBlock {
     TextBlock {
         content: content.into(),
+        spans: Vec::new(),
         size: TextSize::Body,
         tone: Tone::Text,
         frame: Frame {
@@ -49,7 +60,20 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         stretch: Stretch::default(),
         dragging: false,
         has_focus: false,
+        pressed: 0,
         menu: EditMenu::default(),
+        edges: SelectionEdges::default(),
+        painted: [i32::MIN; 2],
+    }
+}
+
+/// 一段分几截各自颜色、字体、删除线、垫底的字（Markdown 的行内格式、代码高亮）。字号、整段的颜色照
+/// [`paragraph`] 那样设，截里没设的用整段的。选、复制按不带格式的字。
+pub fn rich_paragraph(spans: impl IntoIterator<Item = Span>) -> TextBlock {
+    let (content, spans) = join_spans(spans);
+    TextBlock {
+        spans,
+        ..paragraph(content)
     }
 }
 
@@ -67,6 +91,18 @@ impl TextBlock {
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
+    }
+
+    /// 整段字（不带格式）。
+    #[cfg(test)]
+    pub(crate) fn content(&self) -> &str {
+        &self.content
+    }
+
+    /// 选中底色两头现在在哪、要到哪（测试看）。
+    #[cfg(test)]
+    pub(crate) fn selection_edges(&self) -> Option<[(f32, f32); 2]> {
+        self.edges.probe()
     }
 
     /// 选中的那一段（空的不算）。
@@ -87,9 +123,24 @@ impl TextBlock {
     }
 
     fn select_all<S>(&mut self, cx: &mut EventCx<'_, S>) {
+        // 从光标那头（没选过是开头）往两边展开。
+        let from = self.selection.map_or(0, |(_, focus)| focus);
         self.selection = Some((0, self.content.len()));
+        self.aim_edges(from);
         cx.select_primary(&self.content);
-        cx.invalidate(Change::PAINT);
+        cx.invalidate(Change::ANIMATE);
+    }
+
+    /// 选中变了：两头滑到新地方；刚选上从 `from`（字节）那里往两边展开。没焦点时不显示选中。
+    fn aim_edges(&mut self, from: usize) {
+        let Some((_, _, paragraph)) = &self.shaped else {
+            return;
+        };
+        let ends = self
+            .selected()
+            .filter(|_| self.has_focus)
+            .map(|range| [range.start, range.end].map(|byte| paragraph.caret(byte).x.round()));
+        self.edges.aim(ends, paragraph.caret(from).x.round());
     }
 
     fn hit(&self, bounds: tondo::Rect, x: f64, y: f64) -> Option<usize> {
@@ -107,13 +158,22 @@ impl<S: 'static> Widget<S> for TextBlock {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: TextBlock = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame)
-            | Change::paint_if(&self.tone, &incoming.tone);
+            | Change::paint_if(&self.tone, &incoming.tone)
+            | Change::paint_if(&self.spans, &incoming.spans);
+        let cuts = |spans: &[SpanStyle]| spans.iter().map(SpanStyle::shaping).collect::<Vec<_>>();
         if self.content != incoming.content || self.size != incoming.size {
-            self.shaped = None;
             self.selection = None;
+            self.edges.aim(None, 0.0);
+        }
+        if self.content != incoming.content
+            || self.size != incoming.size
+            || cuts(&self.spans) != cuts(&incoming.spans)
+        {
+            self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
         self.content = incoming.content;
+        self.spans = incoming.spans;
         self.size = incoming.size;
         self.tone = incoming.tone;
         self.frame = incoming.frame;
@@ -143,10 +203,23 @@ impl<S: 'static> Widget<S> for TextBlock {
             .as_ref()
             .is_none_or(|(shaped_at, wrap, _)| *shaped_at != size || *wrap != width);
         if stale {
-            let paragraph =
-                cx.text()
-                    .paragraph(&self.content, size, self.size.weight(), Some(width));
+            let weight = self.size.weight();
+            let paragraph = match self.spans.is_empty() {
+                true => cx
+                    .text()
+                    .paragraph(&self.content, size, weight, Some(width)),
+                false => {
+                    let parts: Vec<(&str, FontStyle)> = span_ranges(&self.spans)
+                        .map(|(range, span)| (&self.content[range], span.font(weight)))
+                        .collect();
+                    cx.text().rich_paragraph(&parts, size, Some(width))
+                }
+            };
             self.shaped = Some((size, width, paragraph));
+            // 换了排法：选中的两头直接到新地方，不从旧排法里飞过来。
+            self.aim_edges(0);
+            self.edges.land();
+            self.painted = self.edges.places();
         }
         let (_, _, paragraph) = self.shaped.as_ref().expect("刚排好");
         let natural = match self.frame.width {
@@ -166,17 +239,37 @@ impl<S: 'static> Widget<S> for TextBlock {
             return;
         };
         let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let placed = |range: Range<usize>| {
+            paragraph
+                .spans(range)
+                .into_iter()
+                .map(|rect| rect.translate(bounds.x, bounds.y))
+                .collect()
+        };
+        paint_backgrounds(painter, cx, &self.spans, 1.0, placed);
         if let Some(range) = self.selected().filter(|_| self.has_focus) {
-            for span in paragraph.spans(range) {
-                painter.fill_rect(span.translate(bounds.x, bounds.y), palette.selection);
+            let spans = paragraph.spans(range);
+            let (x, y) = (bounds.x as f32, bounds.y as f32);
+            for [left, top, right, bottom] in self.edges.rows(&spans) {
+                painter.fill_rounded_edges(
+                    [x + left, y + top, x + right, y + bottom],
+                    0.0,
+                    palette.selection,
+                );
             }
         }
-        paragraph.draw(
-            painter,
-            cx.text,
-            (bounds.x, bounds.y),
-            palette.tone(self.tone),
-        );
+        let origin = (bounds.x, bounds.y);
+        if self.spans.is_empty() {
+            paragraph.draw(painter, cx.text, origin, palette.tone(self.tone));
+            return;
+        }
+        let colors: Vec<Color> = self
+            .spans
+            .iter()
+            .map(|span| palette.tone(span.tone.unwrap_or(self.tone)))
+            .collect();
+        paragraph.draw_spans(painter, cx.text, origin, &colors);
+        paint_strikes(painter, cx, &self.spans, &colors, placed);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -215,9 +308,11 @@ impl<S: 'static> Widget<S> for TextBlock {
                     1 => self.stretch.to(byte, paragraph),
                     _ => (range.start, range.end),
                 });
+                self.pressed = byte;
+                self.aim_edges(byte);
                 self.dragging = true;
                 cx.capture_pointer();
-                cx.invalidate(Change::PAINT);
+                cx.invalidate(Change::ANIMATE);
                 Status::Handled
             }
             Event::PointerMoved { x, y } if self.dragging => {
@@ -225,7 +320,8 @@ impl<S: 'static> Widget<S> for TextBlock {
                     (self.hit(cx.bounds(), *x, *y), &self.shaped)
                 {
                     self.selection = Some(self.stretch.to(byte, paragraph));
-                    cx.invalidate(Change::PAINT);
+                    self.aim_edges(self.pressed);
+                    cx.invalidate(Change::ANIMATE);
                 }
                 Status::Handled
             }
@@ -253,10 +349,23 @@ impl<S: 'static> Widget<S> for TextBlock {
             }
             Event::Focused(focused) => {
                 self.has_focus = *focused;
-                cx.invalidate(Change::PAINT);
+                self.aim_edges(self.pressed);
+                cx.invalidate(Change::PAINT | Change::ANIMATE);
                 Status::Ignored
             }
             _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let running = self.edges.step(seconds);
+        let places = self.edges.places();
+        let change = Change::paint_if(&self.painted, &places);
+        self.painted = places;
+        Animation {
+            change,
+            running,
+            ..Animation::IDLE
         }
     }
 

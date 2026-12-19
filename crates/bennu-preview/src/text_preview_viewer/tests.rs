@@ -786,7 +786,7 @@ fn the_focus_operation_gives_the_viewer_the_keyboard() {
 
 #[test]
 fn highlight_tokens_split_font_runs_and_carry_colours() {
-    use crate::text_highlight::{TextToken, TokenKind};
+    use tondo_ui::highlight::{TextToken, TokenKind};
     let spans = render::styled_spans_for_tests(
         "let 名字 = 1;",
         &[

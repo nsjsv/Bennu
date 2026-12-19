@@ -3,10 +3,11 @@
 use std::time::{Duration, Instant};
 
 use tondo::{
-    CaretBlink, Drag, Modifiers, Rect, TextSystem, Transfer, TransferKinds, WindowAction,
-    WindowRequests, WindowState,
+    CaretBlink, Drag, DragImage, Modifiers, Rect, TextSystem, Transfer, TransferKinds,
+    WindowAction, WindowRequests, WindowState,
 };
 
+use crate::theme::Theme;
 use crate::tree::{NodeId, Tree};
 use crate::widget::Change;
 
@@ -14,6 +15,7 @@ use crate::widget::Change;
 pub struct EventCx<'a, S: 'static> {
     pub(crate) app: &'a mut S,
     pub(crate) text: &'a mut TextSystem,
+    pub(crate) theme: &'a Theme,
     pub(crate) tree: &'a Tree<S>,
     pub(crate) node: NodeId,
     pub(crate) scale: f32,
@@ -47,6 +49,10 @@ pub(crate) struct Outcome {
     pub(crate) tip: Option<bool>,
     /// 这一下按不动键盘焦点（[`EventCx::keep_focus`]）。
     pub(crate) keep_focus: bool,
+    /// 排完版以后把光标滚到看得见（[`EventCx::reveal_caret`]）。
+    pub(crate) reveal_caret: bool,
+    /// 外面最近的滚动区滚多少（[`EventCx::scroll_by`]）。
+    pub(crate) scroll_by: Option<f64>,
 }
 
 impl<S: 'static> EventCx<'_, S> {
@@ -145,6 +151,14 @@ impl<S: 'static> EventCx<'_, S> {
         });
     }
 
+    /// 同 [`Self::start_drag`]，跟着指针的图用自己画的 `image`（编辑器里拖出去的那几个字）。
+    pub(crate) fn start_drag_image(&mut self, transfer: Transfer, image: DragImage) {
+        self.outcome.window.drag = Some(Drag {
+            transfer,
+            image: Some(image),
+        });
+    }
+
     /// 同 [`Self::start_drag`]，跟着指针的图照 `look`（自己的子孙：列表里按住的那一格）做。
     pub(crate) fn start_drag_showing(&mut self, look: NodeId, transfer: Transfer) {
         self.start_drag(transfer);
@@ -215,6 +229,38 @@ impl<S: 'static> EventCx<'_, S> {
 
     pub fn bounds(&self) -> Rect {
         self.tree.bounds(self.node)
+    }
+
+    /// 现在的主题（控件自己画拖出去的图时取颜色）。
+    pub(crate) fn theme(&self) -> &Theme {
+        self.theme
+    }
+
+    /// 窗口多大（物理像素）：拖到窗口外面就交给拖放。
+    pub(crate) fn window(&self) -> Rect {
+        self.tree.window_rect()
+    }
+
+    /// 自己在窗口里露出来的那一块：范围被滚动区这些祖先裁剩下的（物理像素）。编辑器翻页按它翻多远。
+    pub fn visible(&self) -> Rect {
+        let mut area = self.bounds();
+        let mut node = self.node;
+        while let Some(parent) = self.tree.parent(node) {
+            area = area.intersect(self.tree.bounds(parent));
+            node = parent;
+        }
+        area
+    }
+
+    /// 外面最近的滚动区往下滚 `distance` 逻辑像素（往上是负的）：拖着选字到了边上自动滚。
+    pub fn scroll_by(&mut self, distance: f64) {
+        self.outcome.scroll_by = Some(distance);
+    }
+
+    /// 排完版以后把光标（[`crate::Widget::text_cursor`]）滚到看得见：打字、挪光标挪到了滚动区外面。排完版才知道
+    /// 光标在哪（刚打的字可能折到了下一行），所以留到那时。
+    pub fn reveal_caret(&mut self) {
+        self.outcome.reveal_caret = true;
     }
 
     /// 自己开着的弹出菜单在自己所在的面上占的那块（合成器摆好以后才知道，放不下时它会翻到另一边）：

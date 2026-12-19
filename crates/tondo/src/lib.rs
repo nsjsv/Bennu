@@ -46,5 +46,5 @@ pub use primitive::{rasterize_glyphs, MaskKey, Primitive, Shape};
 pub use scene::Step;
 pub use shadow::shadow_bounds;
 pub use spring::{reduced_motion, set_reduced_motion, Inertia, Spring, SpringParams};
-pub use text::{FontWeight, TextLine, TextSystem};
-pub use text_edit::{DisplayedText, Preedit, TextEdit};
+pub use text::{FontStyle, FontWeight, TextLine, TextSystem};
+pub use text_edit::{DisplayedText, Preedit, TextChange, TextEdit};

@@ -185,6 +185,11 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         self.scroller.event(event, cx, WHEEL_STEP)
     }
 
+    fn scroll_by(&mut self, distance: f64) -> Option<Change> {
+        self.scroller.shift(distance);
+        Some(Change::ANIMATE)
+    }
+
     fn reveal(&mut self, area: Rect, bounds: Rect) -> Change {
         let scale = f64::from(self.scroller.scale());
         let offset = self.scroller.pixel_offset() as f64;

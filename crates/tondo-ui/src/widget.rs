@@ -424,6 +424,12 @@ pub trait Widget<S: 'static>: AsAny {
         Change::NONE
     }
 
+    /// 子孙拖着选到了边上（[`EventCx::scroll_by`]）：滚的控件往下滚 `distance` 逻辑像素（往上是负的），交回要怎么
+    /// 更新；不会滚的是 `None`，接着问再外面一层。
+    fn scroll_by(&mut self, _distance: f64) -> Option<Change> {
+        None
+    }
+
     /// 描述里说一出现就该有键盘焦点（`.focused(true)`）：新建这个控件时框架替它要。已经在树上的
     /// 换描述时自己在 [`Widget::merge`] 里给 [`Change::FOCUS`]。
     fn wants_focus(&self) -> bool {

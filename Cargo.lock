@@ -703,7 +703,6 @@ dependencies = [
  "memchr",
  "naga",
  "notify",
- "pulldown-cmark",
  "regex",
  "rodio",
  "roxmltree",
@@ -711,16 +710,15 @@ dependencies = [
  "sandboxed-decoding",
  "serde",
  "serde_json",
- "syntect",
  "tempfile",
  "thumbnails",
  "tiny-skia",
  "tokio",
  "tokio-util",
+ "tondo-ui",
  "tool-confinement",
  "tracing",
  "tracing-subscriber",
- "two-face",
  "unicode-segmentation",
  "url",
 ]
@@ -6318,7 +6316,10 @@ dependencies = [
 name = "tondo-ui"
 version = "0.6.2-rc.6"
 dependencies = [
+ "pulldown-cmark",
+ "syntect",
  "tondo",
+ "two-face",
 ]
 
 [[package]]

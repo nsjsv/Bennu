@@ -14,13 +14,7 @@ use crate::selection::Selection;
 use crate::tree::NodeId;
 use crate::units::Constraints;
 use crate::widget::{Change, EventCx, LayoutCx};
-
-/// 离列表上下边这么近（逻辑像素）就开始自动滚：窗口占满屏时指针出不去，得在里面留一条。
-const SCROLL_ZONE: f64 = 32.0;
-/// 自动滚的速度：每伸进去（或伸出去）1 逻辑像素，每秒滚这么多逻辑像素。
-const SCROLL_SPEED: f64 = 20.0;
-/// 最快每秒滚多少逻辑像素：拉出去很远也看得清滚过了什么。
-const MAX_SCROLL_SPEED: f64 = 4000.0;
+use crate::widgets::scroller::edge_speed;
 
 pub(super) struct Marquee {
     /// 按下的地方在内容里的位置（物理像素，[`List::to_content`]）。
@@ -112,18 +106,7 @@ impl<S: 'static> List<S> {
     /// 指针在 `y` 时每秒滚多少逻辑像素：往上是负的，不在边上是零。上边是列头下面。
     pub(super) fn scroll_speed(&self, cx: &EventCx<'_, S>, y: f64) -> f64 {
         let bounds = cx.bounds();
-        let scale = f64::from(cx.scale());
-        let zone = SCROLL_ZONE * scale;
-        let above = f64::from(bounds.y + self.pinned) + zone - y;
-        let below = y - (f64::from(bounds.bottom()) - zone);
-        let depth = if above > 0.0 {
-            -above
-        } else if below > 0.0 {
-            below
-        } else {
-            0.0
-        };
-        (depth / scale * SCROLL_SPEED).clamp(-MAX_SCROLL_SPEED, MAX_SCROLL_SPEED)
+        edge_speed((bounds.y + self.pinned, bounds.bottom()), y, cx.scale())
     }
 
     /// 按框现在盖住的重算选中，交给应用；框本身在下次排版时摆。

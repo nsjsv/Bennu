@@ -20,6 +20,7 @@ use crate::audio_preview_panel::{
     audio_end_action_label, audio_is_starting_or_playing, file_summary, status_line,
 };
 use crate::audio_track_text::{fact_line, track_subtitle, track_title};
+use crate::engine::video_fullscreen::{VideoFullscreen, FULLSCREEN_IDLE};
 use crate::media_controls::end_action_icon;
 use crate::preview::{
     AudioPreviewDetails, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus,
@@ -253,6 +254,11 @@ pub(crate) fn video_window<H: PreviewHost>(
             host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
         })
         .on_key(media_key_action);
+    // 画面四周是黑的（照 QuickTime），窗口比画面宽、高时不露出一圈灰。
+    let screen = container(screen)
+        .background(Tone::Backstage)
+        .width(fill())
+        .height(fill());
     let mut stack: Vec<Element<H>> = vec![screen.into()];
     if playback.is_some_and(|playback| playback.info_visible) {
         stack.push(info_card(video_info_rows(details)));
@@ -273,9 +279,16 @@ pub(crate) fn video_window<H: PreviewHost>(
     .padding(BAR_MARGIN)
     .align_x(Align::Center)
     .width(fill());
-    hover_overlay(layers(stack).width(fill()).height(fill()), bar)
+    // 全屏时停 2 秒就连光标一起藏（和 iced 版一样），窗口里照平常停一会儿收条。
+    let fullscreen = engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow);
+    let overlay = hover_overlay(layers(stack).width(fill()).height(fill()), bar)
         .keep(keep)
-        .into()
+        .hide_pointer(fullscreen);
+    if fullscreen {
+        overlay.idle(FULLSCREEN_IDLE).into()
+    } else {
+        overlay.into()
+    }
 }
 
 /// 窗口里的播放条：上面一行「播放 时间 … 播完怎么办 倍速 信息 字幕 音轨」，下面进度条和音量。

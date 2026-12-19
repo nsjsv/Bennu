@@ -330,9 +330,18 @@ impl App for MainShell {
     /// 又有人要窗口（再次启动）状态机回到开着，窗口重新出来。
     fn windows(&self) -> Vec<Window> {
         match self.browser.main_window_open() {
-            true => std::iter::once(Window::new(MAIN_WINDOW, "Bennu"))
-                .chain(preview_window::window(self))
-                .collect(),
+            true => {
+                let mut main = Window::new(MAIN_WINDOW, "Bennu");
+                // 预览窗口开着时视频在那边放，由它拿着。
+                if self.browser.preview_engine.preview_window.is_none()
+                    && preview_window::video_playing(self)
+                {
+                    main = main.keep_awake(tr!("Playing video"));
+                }
+                std::iter::once(main)
+                    .chain(preview_window::window(self))
+                    .collect()
+            }
             false => Vec::new(),
         }
     }

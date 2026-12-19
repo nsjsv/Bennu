@@ -8,7 +8,7 @@
 use bennu_localization::tr;
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
 use bennu_preview::engine::{preview_min_size, preview_window_size_for_content};
-use bennu_preview::preview::PreviewSize;
+use bennu_preview::preview::{PreviewSize, VideoPreviewPlaybackStatus};
 use bennu_preview::preview_message::PreviewMessage;
 use bennu_preview::tondo_panel::{window_preview, PreviewHost};
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
@@ -77,7 +77,20 @@ pub(super) fn window(shell: &MainShell) -> Option<Window> {
         .parent(Parent::Window(MAIN_WINDOW))
         .fullscreen(engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow));
     window.resize = shell.preview_window.resize.clone();
+    if video_playing(shell) {
+        window = window.keep_awake(tr!("Playing video"));
+    }
     Some(window)
+}
+
+/// 预览里有视频在放：放视频的那个窗口开着不让屏幕变黑（预览窗口开着就是它，否则是主窗口的停靠栏）。
+pub(super) fn video_playing(shell: &MainShell) -> bool {
+    shell
+        .browser
+        .preview_engine
+        .video_preview
+        .as_ref()
+        .is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing)
 }
 
 /// 顶栏上、任务栏里的名字：正在看的文件名，没有时是「预览」。

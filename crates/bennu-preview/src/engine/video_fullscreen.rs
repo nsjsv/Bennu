@@ -15,7 +15,7 @@ use crate::preview_message::PreviewMessage;
 use crate::text_preview_viewer::focus_preview_keyboard;
 
 /// 全屏时鼠标不动多久藏控件和鼠标。
-const FULLSCREEN_IDLE: Duration = Duration::from_secs(2);
+pub const FULLSCREEN_IDLE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoFullscreen {

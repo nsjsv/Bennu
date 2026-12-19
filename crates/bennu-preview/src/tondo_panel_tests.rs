@@ -859,3 +859,39 @@ fn in_the_window_a_video_fits_the_room_and_a_rounded_bar_floats_over_it_while_pa
         [PreviewMessage::VideoPreviewSurfacePressed]
     ));
 }
+
+#[test]
+fn in_fullscreen_a_playing_video_hides_the_bar_and_the_pointer_after_the_pointer_rests() {
+    use tondo::{Application, PointerShape};
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(clip(Some(red_picture())));
+    let mut playback = crate::preview::VideoPreviewPlayback::ready(
+        PathBuf::from("/videos/harbor.mp4"),
+        Some(Duration::from_secs(95)),
+        false,
+    );
+    playback.status = crate::preview::VideoPreviewPlaybackStatus::Playing;
+    engine.video_preview = Some(playback);
+    engine.video_fullscreen = Some(crate::engine::video_fullscreen::VideoFullscreen::PreviewWindow);
+    let mut panel = Panel::sized(engine, None, 748);
+    let shape = |panel: &Panel| panel.runtime.pointer_shape(MAIN_WINDOW);
+
+    panel.runtime.input(
+        MAIN_WINDOW,
+        InputEvent::PointerMoved { x: 374.0, y: 100.0 },
+        &mut WindowRequests::default(),
+    );
+    panel.frames(30);
+    assert!(panel.find("0:00 / 1:35").is_some(), "一动条就出来");
+    assert_eq!(shape(&panel), PointerShape::Default);
+
+    // 放着、指针停住：过了全屏那 2 秒条和光标一起藏（[`Panel::settle`] 照要的叫醒推时间）。
+    panel.settle();
+    assert_eq!(shape(&panel), PointerShape::Hidden, "停够了光标藏起来");
+    // 四周是黑的：窗口比 16:9 宽，左右露出来的那一条。
+    assert_eq!(
+        panel.canvas.rgba_at(2, 200),
+        [0, 0, 0, 255],
+        "画面左右是纯黑"
+    );
+}

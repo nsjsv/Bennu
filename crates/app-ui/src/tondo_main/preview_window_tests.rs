@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
-use bennu_preview::preview::{PreviewSize, PreviewWindowProfile};
+use bennu_preview::preview::{
+    PreviewSize, PreviewWindowProfile, VideoPreviewPlayback, VideoPreviewPlaybackStatus,
+};
 use tondo::Parent;
 use tondo_ui::WindowState;
 
@@ -155,4 +157,31 @@ fn the_preview_measures_the_screen_the_platform_reported() {
         .expect("有屏幕");
     assert_eq!(display.pixels, iced::Size::new(2560, 1440));
     assert_eq!(display.scale_factor, 1.5);
+}
+
+#[test]
+fn the_window_showing_a_playing_video_keeps_the_screen_awake() {
+    use tondo_ui::App;
+    let mut shell = shell();
+    let mut playback = VideoPreviewPlayback::ready("/videos/clip.mp4".into(), None, false);
+    playback.status = VideoPreviewPlaybackStatus::Playing;
+    shell.browser.preview_engine.video_preview = Some(playback);
+    let awake = |shell: &MainShell| -> Vec<bool> {
+        shell
+            .windows()
+            .iter()
+            .map(|window| window.keep_awake.is_some())
+            .collect()
+    };
+    assert_eq!(awake(&shell), [true], "在停靠栏放：主窗口拿着");
+    opened(&mut shell);
+    assert_eq!(awake(&shell), [false, true], "预览窗口开着：它拿着");
+    shell
+        .browser
+        .preview_engine
+        .video_preview
+        .as_mut()
+        .expect("刚放进去")
+        .status = VideoPreviewPlaybackStatus::Paused;
+    assert_eq!(awake(&shell), [false, false], "暂停了谁都不拿");
 }

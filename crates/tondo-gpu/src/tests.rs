@@ -523,3 +523,44 @@ fn images_coming_and_going_match_the_cpu() {
     });
     assert_close(&cpu, &gpu, 2);
 }
+
+/// 一样颜色的 nv12 帧：BT.709 有限范围。
+fn flat_video(width: u32, height: u32, (y, cb, cr): (u8, u8, u8)) -> tondo::VideoFrame {
+    use tondo::video::{ColorParams, SampleDepth};
+    let (kr, kb) = (0.2126_f32, 0.0722_f32);
+    let kg = 1.0 - kr - kb;
+    let color = ColorParams {
+        rows: [
+            [1.0, 0.0, 2.0 * (1.0 - kr), 0.0],
+            [
+                1.0,
+                -2.0 * kb * (1.0 - kb) / kg,
+                -2.0 * kr * (1.0 - kr) / kg,
+                0.0,
+            ],
+            [1.0, 2.0 * (1.0 - kb), 0.0, 0.0],
+        ],
+        modes: [1.0, 0.0, 0.0, 0.0],
+    };
+    let mut bytes = vec![y; (width * height) as usize];
+    for _ in 0..(width * height / 4) {
+        bytes.extend([cb, cr]);
+    }
+    tondo::VideoFrame::new(width, height, SampleDepth::Eight, color, bytes).expect("偶数边")
+}
+
+#[test]
+fn a_video_frame_is_converted_and_scaled_like_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    // 偏橙的一块：三个通道都不在两头，颜色换算错了看得出来。
+    let video = flat_video(64, 32, (150, 90, 170));
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x1e2226));
+            painter.draw_video(&video, Rect::new(20, 20, 200, 160));
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}

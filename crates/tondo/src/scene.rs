@@ -92,6 +92,11 @@ pub(crate) enum Command {
         frame: Rect,
         rounded: Option<(RoundedShape, Arc<CornerMask>)>,
     },
+    /// 一帧视频，缩到 `rect`（物理像素）那么大画。
+    Video {
+        video: crate::video::VideoFrame,
+        rect: Rect,
+    },
     Shadow {
         field: Box<ShadowField>,
         color: Color,
@@ -220,6 +225,10 @@ impl Step {
             } => {
                 let corners = rounded.as_ref().map(|(_, corners)| &**corners);
                 raster.draw_image(image, *origin, *frame, corners);
+            }
+            Command::Video { video, rect } => {
+                let image = video.scaled(rect.width as u32, rect.height as u32);
+                raster.draw_image(&image, (rect.x, rect.y), *rect, None);
             }
             Command::Shadow { field, levels, .. } => raster.draw_shadow(field, levels),
             Command::Polyline {

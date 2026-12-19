@@ -69,6 +69,11 @@ pub enum Primitive<'a> {
         frame: Rect,
         rounded: Option<Shape>,
     },
+    /// 一帧视频，缩到 `rect` 那么大画（显卡那一路在着色器里换颜色、缩放）。
+    Video {
+        video: &'a crate::video::VideoFrame,
+        rect: Rect,
+    },
     /// 圆角矩形 `shape`（角半径 `corner`）做标准差 `sigma` 的高斯模糊以后的样子，按 `color` 的浓淡画；
     /// `caster`（投影子的那个形状）整个盖住的像素不画，它自己随后画在上面。
     Shadow {
@@ -236,6 +241,7 @@ impl Step {
                 frame: *frame,
                 rounded: rounded.as_ref().map(|(shape, _)| shape.view()),
             },
+            Command::Video { video, rect } => Primitive::Video { video, rect: *rect },
             Command::Shadow { field, color, .. } => {
                 let (shape, corner, sigma, caster) = field.params();
                 Primitive::Shadow {

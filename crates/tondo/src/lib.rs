@@ -24,6 +24,7 @@ mod spring;
 mod strokes;
 mod text;
 mod text_edit;
+pub mod video;
 
 pub use accesskit;
 pub use app::{
@@ -48,3 +49,4 @@ pub use shadow::shadow_bounds;
 pub use spring::{reduced_motion, set_reduced_motion, Inertia, Spring, SpringParams};
 pub use text::{FontStyle, FontWeight, TextLine, TextSystem};
 pub use text_edit::{DisplayedText, Preedit, TextChange, TextEdit};
+pub use video::VideoFrame;

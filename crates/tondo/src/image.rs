@@ -341,6 +341,37 @@ impl Painter<'_> {
     }
 }
 
+impl Painter<'_> {
+    /// 一帧视频等比放进 `area`（物理像素）正中，不放大到超过 `area`；外面露出来的不画（底色是调用的人的事）。
+    pub fn draw_video(&mut self, video: &crate::video::VideoFrame, area: Rect) {
+        let scale = (area.width as f32 / video.width() as f32)
+            .min(area.height as f32 / video.height() as f32);
+        let (width, height) = (
+            (video.width() as f32 * scale).round() as i32,
+            (video.height() as f32 * scale).round() as i32,
+        );
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let rect = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + (area.height - height) / 2,
+            width,
+            height,
+        );
+        if !rect.intersects(self.clip()) {
+            return;
+        }
+        self.record(
+            rect,
+            Command::Video {
+                video: video.clone(),
+                rect,
+            },
+        );
+    }
+}
+
 impl Raster<'_> {
     /// 见 [`Painter::draw_image`]；`corners` 是 `frame` 的圆角的覆盖率表，没有圆角时没有。
     pub(crate) fn draw_image(

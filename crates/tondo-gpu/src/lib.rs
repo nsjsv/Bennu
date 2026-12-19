@@ -12,6 +12,7 @@ mod present;
 mod render;
 mod shapes;
 mod sprites;
+mod videos;
 
 pub use canvas::GpuCanvas;
 pub use context::{GpuContext, GpuError};

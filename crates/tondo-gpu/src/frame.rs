@@ -26,6 +26,8 @@ pub(crate) enum Pass {
     Image(Home),
     /// 贴回第几个组画好的层（[`Frame::layers`] 里的绑定组）。
     Layer(usize),
+    /// 贴这一帧转好的视频画面（按帧的身份认）。
+    Video(usize),
 }
 
 pub(crate) struct Batch {
@@ -44,6 +46,8 @@ pub(crate) struct Draw {
 pub(crate) enum Work {
     Draw(Draw),
     Blur(Box<BlurWork>),
+    /// 把一帧视频转进它的输出纹理：要贴它的那一批之前做。
+    Video(crate::videos::VideoWork),
 }
 
 #[derive(Default)]

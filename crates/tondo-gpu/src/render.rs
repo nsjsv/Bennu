@@ -13,6 +13,7 @@ use crate::layers::{place_groups, shown, Layers, Placed};
 use crate::present::PresentPipelines;
 use crate::shapes::{ShapeInstance, ShapePipelines};
 use crate::sprites::{SpriteInstance, SpritePipeline};
+use crate::videos::{VideoPipeline, Videos};
 
 /// 刚开始时图集的边长：单色的一张 1 MB，够一屏的字和图标；彩色字形少见，先给小的，不够再翻倍。
 const SIDES: [u32; 2] = [1024, 256];
@@ -63,6 +64,8 @@ pub(crate) struct Renderer {
     buffers: Buffers,
     atlases: [Atlas; 2],
     images: Images,
+    video: VideoPipeline,
+    videos: Videos,
     layers: Layers,
     presents: PresentPipelines,
 }
@@ -87,6 +90,8 @@ impl Renderer {
             sprites,
             atlases,
             images: Images::default(),
+            video: VideoPipeline::new(device, crate::canvas::FORMAT),
+            videos: Videos::default(),
             layers: Layers::default(),
             presents: PresentPipelines::default(),
         }
@@ -108,6 +113,7 @@ impl Renderer {
     /// 按先后把 `steps` 画到画布上，每一步只画在它自己的裁剪框里。
     pub(crate) fn render(&mut self, steps: &[Step], canvas: &CanvasTextures) {
         self.images.sweep();
+        self.videos.sweep();
         self.layers.reset();
         tondo::rasterize_glyphs(steps);
         let size = canvas.texture.size();
@@ -191,6 +197,39 @@ impl Renderer {
                         self.images.upload(&self.device, &self.queue, layout, image)
                     {
                         frame.sprite(Pass::Image(home), sprite.at(at));
+                    }
+                }
+                Some(Primitive::Video { video, rect }) => {
+                    let size = (rect.width as u32, rect.height as u32);
+                    let Some(sprite) =
+                        SpriteInstance::image((rect.x, rect.y), size, rect, None, clip)
+                    else {
+                        continue;
+                    };
+                    let shaders = (&self.video, &self.sprites.texture);
+                    match self
+                        .videos
+                        .prepare(&self.device, &self.queue, shaders, video, size)
+                    {
+                        Ok(work) => {
+                            if let Some(work) = work {
+                                // 转换是另一遍渲染：正在画的这一段先停下，转完接着画。
+                                frame.end();
+                                frame.work.push(Work::Video(work));
+                                frame.begin(target.view().clone(), target.viewport());
+                            }
+                            frame.sprite(Pass::Video(video.identity()), sprite.at((0, 0)));
+                        }
+                        // 帧大过显卡允许的纹理（弱显卡上的 8K）：在 CPU 上转好、缩到要画的大小，当图片传。
+                        Err(_) => {
+                            let image = video.scaled(size.0, size.1);
+                            let layout = &self.sprites.texture;
+                            let (home, at) = self
+                                .images
+                                .upload(&self.device, &self.queue, layout, &image)
+                                .expect("缩到了要画的大小，放得进纹理");
+                            frame.sprite(Pass::Image(home), sprite.at(at));
+                        }
                     }
                 }
                 Some(Primitive::Shadow {
@@ -360,7 +399,7 @@ impl Renderer {
             .iter()
             .filter_map(|work| match work {
                 Work::Draw(draw) => Some(draw.viewport),
-                Work::Blur(_) => None,
+                Work::Blur(_) | Work::Video(_) => None,
             })
             .collect();
         let buffers = &mut self.buffers;
@@ -372,6 +411,10 @@ impl Renderer {
                 Work::Draw(draw) => draw,
                 Work::Blur(blur) => {
                     self.blur.encode(blur, &mut encoder, &buffers.blurs);
+                    continue;
+                }
+                Work::Video(work) => {
+                    self.videos.encode(&self.video, work, &mut encoder);
                     continue;
                 }
             };
@@ -411,6 +454,11 @@ impl Renderer {
                     Pass::Layer(index) => (
                         &self.sprites.pipeline,
                         &frame.layers[index],
+                        &buffers.sprites,
+                    ),
+                    Pass::Video(identity) => (
+                        &self.sprites.pipeline,
+                        self.videos.group(identity),
                         &buffers.sprites,
                     ),
                 };

@@ -29,6 +29,7 @@ use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::text_view::TextViewSettings;
+use crate::tondo_find_bar::find_bar;
 use crate::tondo_text_viewer::text_viewer;
 use crate::zoom_tiles::ZoomDetail;
 
@@ -265,7 +266,17 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) ->
         Some(document) if document.shows_rendered_markdown() || document.shows_table() => {
             centered(named(host, path, content))
         }
-        Some(_) => text_viewer(path.to_path_buf(), host.text_view()).into(),
+        Some(document) => {
+            // 搜索条、跳行条在文字上方；读不下去时下面一行说明。
+            let bar = find_bar(host, document);
+            let viewer = text_viewer(path.to_path_buf(), host.text_view()).find_open(bar.is_some());
+            let mut parts: Vec<Element<H>> = bar.into_iter().collect();
+            parts.push(viewer.into());
+            if let Some(error) = document.read_error() {
+                parts.push(caption(tr!("Could not load more text preview: %1", error)));
+            }
+            column(parts).into()
+        }
     }
 }
 

@@ -144,5 +144,6 @@ pub mod task;
 pub mod tondo_panel;
 // Tondo 的文本查看器和它用的纵向位置（和界面框架无关）。
 mod row_position;
+mod tondo_find_bar;
 mod tondo_text_viewer;
 pub mod zoom_tiles;

@@ -31,7 +31,7 @@ use crate::text_document::{
     ClipboardTarget, FindEvent, JumpPlace, SearchDirection, TextJump, TextPosition,
     TextPreviewDocument, TextViewerEvent, TextViewport, ViewerJump,
 };
-use crate::text_preview_viewer::{selection_text, word_range};
+use crate::text_preview_viewer::{columns_in_row, selection_text, word_range};
 use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_panel::PreviewHost;
 
@@ -58,6 +58,7 @@ pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings)
     TextViewer {
         path,
         view,
+        find_open: false,
         state: State::default(),
         _host: PhantomData,
     }
@@ -66,6 +67,8 @@ pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings)
 pub(crate) struct TextViewer<H> {
     path: PathBuf,
     view: TextViewSettings,
+    /// 上面的查找条开着：关掉的那一下把键盘拿回来。
+    find_open: bool,
     state: State,
     _host: PhantomData<fn(&H)>,
 }
@@ -134,6 +137,9 @@ struct ShapedRow {
     colored: bool,
     paragraph: Paragraph,
     kinds: Vec<Option<TokenKind>>,
+    /// 搜索匹配的底色（物理像素，相对这一行左上角），是不是当前那处；按文档的版本记，搜索变了才重算。
+    marks: Vec<(Rect, bool)>,
+    marks_revision: Option<u64>,
     y: f32,
 }
 
@@ -189,6 +195,12 @@ impl State {
 }
 
 impl<H: PreviewHost> TextViewer<H> {
+    /// 上面的查找条开着没有：关掉时键盘回到正文。
+    pub(crate) fn find_open(mut self, open: bool) -> Self {
+        self.find_open = open;
+        self
+    }
+
     fn document<'a>(&self, host: &'a H) -> Option<&'a TextPreviewDocument> {
         host.preview_engine()
             .text_preview_document
@@ -352,11 +364,17 @@ impl<H: PreviewHost> TextViewer<H> {
                         colored: tokens.is_some(),
                         paragraph,
                         kinds: pieces.into_iter().map(|(_, _, kind)| kind).collect(),
+                        marks: Vec::new(),
+                        marks_revision: None,
                         y,
                     }
                 }
             };
             shaped.y = y;
+            if shaped.marks_revision != Some(document.revision()) {
+                shaped.marks = match_marks(document, row, &shaped.paragraph);
+                shaped.marks_revision = Some(document.revision());
+            }
             y += state.position.row_height(row.start);
             if y > 0.0 {
                 state.rows.push(shaped);
@@ -585,6 +603,50 @@ fn seed(state: &State, document: &TextPreviewDocument) -> Option<String> {
     (high - low <= SEED_MAX_BYTES && low < high).then(|| text[low..high].to_owned())
 }
 
+/// 这一行里各处匹配的底色。匹配按起点排好，一处匹配最多跨两段，所以只要再看起点在这一行之前的最后一处。
+fn match_marks(
+    document: &TextPreviewDocument,
+    row: &crate::text_document::TextRow,
+    paragraph: &Paragraph,
+) -> Vec<(Rect, bool)> {
+    let matches = document.search_matches();
+    if matches.is_empty() {
+        return Vec::new();
+    }
+    let current = document.current_match();
+    let first = matches
+        .partition_point(|found| found.start.row < row.start)
+        .saturating_sub(1);
+    let mut marks = Vec::new();
+    for found in &matches[first..] {
+        if found.start.row > row.start {
+            break;
+        }
+        let Some((from, to)) = columns_in_row(row, found.start, found.end) else {
+            continue;
+        };
+        let is_current = current == Some(*found);
+        marks.extend(
+            paragraph
+                .spans(from..to)
+                .into_iter()
+                .map(|rect| (rect, is_current)),
+        );
+    }
+    marks
+}
+
+/// 匹配的底色：浅黄，当前那处橙，和 iced 版一样；深色底上淡一点。
+fn match_color(palette: &tondo_ui::Palette, current: bool) -> Color {
+    let dark = palette.window.r + palette.window.g + palette.window.b < 1.5;
+    match (current, dark) {
+        (false, false) => Color::rgba(250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0, 0.38),
+        (false, true) => Color::rgba(250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0, 0.24),
+        (true, false) => Color::rgba(249.0 / 255.0, 115.0 / 255.0, 22.0 / 255.0, 0.55),
+        (true, true) => Color::rgba(251.0 / 255.0, 146.0 / 255.0, 60.0 / 255.0, 0.55),
+    }
+}
+
 fn mono() -> FontStyle {
     FontStyle {
         weight: FontWeight::Regular,
@@ -633,13 +695,26 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<H>>) -> Change {
         let incoming: TextViewer<H> = newer(newer_widget);
         let changed = self.path != incoming.path || self.view != incoming.view;
+        let find_closed = self.find_open && !incoming.find_open;
         self.path = incoming.path;
         self.view = incoming.view;
+        self.find_open = incoming.find_open;
         // 文档的内容在应用里：每次重新描述都可能换了窗口、来了记号、跳了，排一次版对一对。
+        let mut change = Change::LAYOUT;
         if changed {
-            Change::LAYOUT | Change::PAINT
-        } else {
-            Change::LAYOUT
+            change |= Change::PAINT;
+        }
+        if find_closed {
+            change |= Change::FOCUS;
+        }
+        change
+    }
+
+    /// 占满给的地方（和查找条一起竖着排时占剩下的）。
+    fn frame(&self) -> tondo_ui::Frame {
+        tondo_ui::Frame {
+            width: tondo_ui::fill(),
+            height: tondo_ui::fill(),
         }
     }
 
@@ -704,6 +779,15 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         }
         {
             let mut clipped = painter.clipped(text_area);
+            for row in &state.rows {
+                let origin = (text_area.x - px(state.scroll_x), text_area.y + px(row.y));
+                for (rect, current) in &row.marks {
+                    clipped.fill_rect(
+                        rect.translate(origin.0, origin.1),
+                        match_color(palette, *current),
+                    );
+                }
+            }
             if let Some((from, to)) = state.selected() {
                 for row in &state.rows {
                     let length = row.paragraph.text().len();

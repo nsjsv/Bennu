@@ -24,7 +24,7 @@ mod render;
 mod scrollbar;
 mod selection;
 // 选区拼字、双击选词和界面框架无关：Tondo 的查看器也用。
-pub(crate) use selection::{selection_text, word_range};
+pub(crate) use selection::{columns_in_row, selection_text, word_range};
 mod style;
 
 use crate::text_document::{

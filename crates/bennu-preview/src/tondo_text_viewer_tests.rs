@@ -61,7 +61,17 @@ impl PreviewHost for Host {
 
 impl App for Host {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        text_viewer(PathBuf::from(PATH), TextViewSettings::default()).into()
+        let document = self
+            .engine
+            .text_preview_document
+            .as_ref()
+            .expect("开着文档");
+        let bar = crate::tondo_find_bar::find_bar(self, document);
+        let viewer =
+            text_viewer(PathBuf::from(PATH), TextViewSettings::default()).find_open(bar.is_some());
+        let mut parts: Vec<Element<Self>> = bar.into_iter().collect();
+        parts.push(viewer.into());
+        tondo_ui::column(parts).into()
     }
 }
 
@@ -85,8 +95,12 @@ struct Viewer {
 
 impl Viewer {
     fn showing(bytes: Vec<u8>) -> Self {
+        Self::with(document_from_bytes(bytes, TextJump::Start))
+    }
+
+    fn with(document: crate::text_document::TextPreviewDocument) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
-        engine.text_preview_document = Some(document_from_bytes(bytes, TextJump::Start));
+        engine.text_preview_document = Some(document);
         let mut runtime = Runtime::new(Host {
             engine,
             sent: Vec::new(),
@@ -284,4 +298,47 @@ fn ctrl_a_selects_from_the_start_to_the_end_of_the_file() {
     let selected = viewer.ctrl("a").primary.expect("全选写主选区");
     // 和 iced 版拼出来的一样：最后的换行后面没有行，不带。
     assert_eq!(selected, "line 0\nline 1\nline 2");
+}
+
+#[test]
+fn matches_are_marked_and_esc_in_the_bar_closes_it() {
+    // 偏黄的像素：红、绿都比蓝高出一截（深浅主题的底上都是）。
+    let yellow = |viewer: &Viewer| {
+        let mut count = 0;
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                let [r, g, b, _] = viewer.canvas.rgba_at(x, y);
+                let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+                if r - b > 30 && g - b > 15 {
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    let plain = yellow(&Viewer::showing(lines(30)));
+    let mut document = document_from_bytes(lines(30), TextJump::Start);
+    let reads = document.open_search(None);
+    crate::text_document::test_support::settle(&mut document, reads);
+    let reads = document.set_search_text("line 1".to_owned());
+    crate::text_document::test_support::settle(&mut document, reads);
+    let mut viewer = Viewer::with(document);
+    // 「line 1」「line 10」……都标了浅黄的底。
+    assert!(
+        yellow(&viewer) > plain + 50,
+        "标出了匹配：{} 对 {plain}",
+        yellow(&viewer)
+    );
+    // 条里的输入框一打开就拿着焦点：Esc 关条。
+    viewer.send(InputEvent::Key(KeyInput {
+        key: tondo::Key::Escape,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+    assert!(viewer.runtime.app().sent.iter().any(|message| matches!(
+        message,
+        PreviewMessage::TextViewer(TextViewerEvent::Find(
+            crate::text_document::FindEvent::Close
+        ))
+    )));
 }

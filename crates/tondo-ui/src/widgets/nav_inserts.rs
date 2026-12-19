@@ -14,7 +14,12 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
             .as_ref()
             .filter(|inserts| (inserts.takes)(cx.app(), origin))?;
         let y = (y - f64::from(cx.bounds().y)) as f32 / cx.scale();
-        let (captions, rows, height) = self.tops();
+        let super::Tops {
+            captions,
+            rows,
+            height,
+            ..
+        } = self.tops();
         let end = captions.get(inserts.section + 1).copied().unwrap_or(height);
         if !(captions[inserts.section]..end).contains(&y) {
             return None;
@@ -34,7 +39,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     /// 缝 `gap` 那道线的中线（逻辑像素，离导航顶）：两项中间、最后一项下面；组空着时在小标题下面。
     pub(super) fn gap_line(&self, gap: usize) -> f32 {
         let section = self.inserts.as_ref().expect("停在缝上才画线").section;
-        let (captions, rows, _) = self.tops();
+        let super::Tops { captions, rows, .. } = self.tops();
         let rows = &rows[self.rows_of(section)];
         match rows.get(gap) {
             Some(top) => top - ROW_GAP / 2.0,

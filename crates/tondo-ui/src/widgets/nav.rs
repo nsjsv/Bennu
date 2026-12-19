@@ -27,6 +27,8 @@ use crate::widget::{
     Pressed, Status, Widget,
 };
 
+#[path = "nav_extras.rs"]
+mod extras;
 #[path = "nav_inserts.rs"]
 mod inserts;
 
@@ -49,6 +51,16 @@ const LINE: f32 = 2.0;
 struct Section<T> {
     caption: String,
     entries: Vec<(String, Icon, T)>,
+    /// 项下面几行灰字（还没有、读不出来）：不能选，键在项之间走时跳过。
+    notes: Vec<String>,
+}
+
+/// 每个小标题、每项、每行灰字的顶边（逻辑像素），以及总高。
+struct Tops {
+    captions: Vec<f32>,
+    rows: Vec<f32>,
+    notes: Vec<f32>,
+    height: f32,
 }
 
 type SelectAction<S, T> = Rc<dyn Fn(&mut S, T)>;
@@ -82,6 +94,9 @@ pub struct Nav<S: 'static, T: 'static> {
     /// 文件能放进哪几项（[`Nav::drop_into`]）。
     drops: Option<(Takes<S, T>, DropAction<S, T>)>,
     inserts: Option<Inserts<S>>,
+    /// 放在第几组小标题右边的控件（[`Nav::section_action`]）；交给树以后只留组号。
+    actions: Vec<(usize, Element<S>)>,
+    action_sections: Vec<usize>,
     /// 上次排版时拖着能插的东西进了窗口：能插的那组空着也露出小标题当落点。
     revealed: bool,
     /// 拖着停在能插的那组的哪道缝上：第几项的上边，项数是最后一项的下边。
@@ -113,6 +128,8 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         menu: None,
         drops: None,
         inserts: None,
+        actions: Vec::new(),
+        action_sections: Vec::new(),
         revealed: false,
         gap: None,
         menu_open: None,
@@ -143,6 +160,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self.sections.push(Section {
             caption: caption.into(),
             entries,
+            notes: Vec::new(),
         });
         self
     }
@@ -213,7 +231,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
 
     /// 逻辑像素的高度 `y` 上是哪一项。
     fn entry_at(&self, y: f32) -> Option<&T> {
-        let (_, rows, _) = self.tops();
+        let rows = self.tops().rows;
         rows.iter()
             .zip(self.entries())
             .find(|(top, _)| (**top..**top + ROW_HEIGHT).contains(&y))
@@ -243,9 +261,9 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         first..first + self.sections[section].entries.len()
     }
 
-    /// 每个小标题和每项的顶边（逻辑像素），以及总高。不画的组小标题在那里，不占地方。
-    fn tops(&self) -> (Vec<f32>, Vec<f32>, f32) {
-        let (mut captions, mut rows) = (Vec::new(), Vec::new());
+    /// 每个小标题、每项、每行灰字的顶边（逻辑像素），以及总高。不画的组小标题在那里，不占地方。
+    fn tops(&self) -> Tops {
+        let (mut captions, mut rows, mut notes) = (Vec::new(), Vec::new(), Vec::new());
         let mut y = TOP;
         for (index, section) in self.sections.iter().enumerate() {
             captions.push(y);
@@ -261,9 +279,18 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
                 rows.push(y);
                 y += ROW_HEIGHT + ROW_GAP;
             }
+            for _ in &section.notes {
+                notes.push(y);
+                y += ROW_HEIGHT + ROW_GAP;
+            }
             y += GROUP_GAP;
         }
-        (captions, rows, y)
+        Tops {
+            captions,
+            rows,
+            notes,
+            height: y,
+        }
     }
 
     /// 选中块现在的上下边（物理像素），按上次排版的缩放。
@@ -277,7 +304,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         let index = self
             .entries()
             .position(|(_, _, value)| *value == self.selected)?;
-        Some(self.tops().1[index])
+        Some(self.tops().rows[index])
     }
 }
 
@@ -296,6 +323,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.menu = incoming.menu;
         self.drops = incoming.drops;
         self.inserts = incoming.inserts;
+        self.actions = incoming.actions;
         self.frame = incoming.frame;
         if let (true, Some(top)) = (moved, self.selected_top()) {
             let top = f64::from(top / ROW_HEIGHT);
@@ -351,6 +379,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                 shaped: None,
             })
         }));
+        children.extend(self.extra_children());
         Children::New(children)
     }
 
@@ -365,12 +394,18 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             (Some(origin), Some(inserts)) => (inserts.takes)(cx.app(), origin),
             _ => false,
         };
-        let (caption_tops, row_tops, height) = self.tops();
-        let own = constraints.fit(self.frame, Extent::new(cx.px(212.0), height * scale), scale);
+        let tops = self.tops();
+        let (caption_tops, row_tops) = (&tops.captions, &tops.rows);
+        let own = constraints.fit(
+            self.frame,
+            Extent::new(cx.px(212.0), tops.height * scale),
+            scale,
+        );
         let children = cx.children();
         let (pill, rest) = (children[0], &children[1..]);
-        let (captions, items) = rest.split_at(self.sections.len());
-        for (index, (caption, top)) in captions.iter().zip(&caption_tops).enumerate() {
+        let (captions, rest) = rest.split_at(self.sections.len());
+        let (items, extras) = rest.split_at(row_tops.len());
+        for (index, (caption, top)) in captions.iter().zip(caption_tops).enumerate() {
             if self.hidden(index) {
                 cx.measure(*caption, Constraints::tight(0.0, 0.0));
                 cx.place(*caption, 0.0, 0.0);
@@ -381,10 +416,11 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             cx.place(*caption, cx.px(INSET), y.round());
         }
         let row = Constraints::tight(own.width, cx.px(ROW_HEIGHT).round());
-        for (item, top) in items.iter().zip(&row_tops) {
+        for (item, top) in items.iter().zip(row_tops) {
             cx.measure(*item, row);
             cx.place(*item, 0.0, (top * scale).round());
         }
+        self.place_extras(cx, extras, &tops, own.width);
         if !self.pill_placed {
             if let Some(top) = self.selected_top() {
                 let top = f64::from(top / ROW_HEIGHT);

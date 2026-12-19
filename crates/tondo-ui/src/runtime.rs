@@ -795,6 +795,10 @@ mod reorder_tests;
 mod reorder_row_tests;
 
 #[cfg(test)]
+#[path = "nav_extras_tests.rs"]
+mod nav_extras_tests;
+
+#[cfg(test)]
 #[path = "move_tests.rs"]
 mod move_tests;
 

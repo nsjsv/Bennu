@@ -85,8 +85,6 @@ impl OpenDatabase {
         ] {
             writer.execute_batch(schema)?;
         }
-        // 后来加的表：旧库只读时建不了，照样打开（记不住窗口大小而已，读时当没有）。
-        unless_unwritable(writer.execute_batch(crate::window_sizes::SCHEMA_SQL))?;
         unless_unwritable(drop_retired_task_tables(&writer))?;
         unless_unwritable(convert_to_incremental_vacuum(&writer))?;
         remove_retired_lock_files(&path);

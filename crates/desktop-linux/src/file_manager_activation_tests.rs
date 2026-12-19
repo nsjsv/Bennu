@@ -1,10 +1,22 @@
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixListener;
+use std::sync::{Arc, Mutex, RwLock};
 
 use tempfile::TempDir;
 
 use super::*;
+
+fn file_manager_interface(
+    event_sender: Sender<DesktopActivationEvent>,
+    policy: DesktopLaunchWindowPolicy,
+) -> FileManager1Interface {
+    FileManager1Interface {
+        event_sender,
+        launch_window_policy: Arc::new(RwLock::new(policy)),
+        new_window_launcher: Arc::new(|_, _, _| Ok(())),
+    }
+}
 
 #[test]
 fn file_uri_preserves_non_utf8_path_bytes() {
@@ -67,12 +79,193 @@ fn item_directories_are_revealed_in_their_parent() {
 }
 
 #[test]
+fn open_new_window_show_requests_launch_all_paths_with_startup_id() {
+    let root = TempDir::new().expect("create root");
+    let first = root.path().join("first.txt");
+    let second_parent = root.path().join("second-parent");
+    let second = second_parent.join("second.txt");
+    let folder = root.path().join("folder");
+    let second_folder = root.path().join("second-folder");
+    fs::write(&first, b"first").expect("write first");
+    fs::create_dir(&second_parent).expect("create second parent");
+    fs::write(&second, b"second").expect("write second");
+    fs::create_dir(&folder).expect("create folder");
+    fs::create_dir(&second_folder).expect("create second folder");
+
+    let (event_sender, mut event_receiver) = mpsc::channel(2);
+    let launched = Arc::new(Mutex::new(Vec::<(
+        Vec<PathBuf>,
+        NewWindowLaunchKind,
+        DesktopStartupId,
+    )>::new()));
+    let launched_calls = Arc::clone(&launched);
+    let interface = FileManager1Interface {
+        event_sender,
+        launch_window_policy: Arc::new(RwLock::new(DesktopLaunchWindowPolicy::OpenNewWindow)),
+        new_window_launcher: Arc::new(move |paths, launch_kind, startup_id| {
+            launched_calls.lock().expect("launch call lock").push((
+                paths.to_vec(),
+                launch_kind,
+                startup_id.clone(),
+            ));
+            Ok(())
+        }),
+    };
+
+    interface
+        .show_items(
+            vec![
+                Url::from_file_path(&first).unwrap().to_string(),
+                Url::from_file_path(&second).unwrap().to_string(),
+            ],
+            "items-startup".to_owned(),
+        )
+        .expect("launch item window");
+    interface
+        .show_folders(
+            vec![
+                Url::from_directory_path(&folder).unwrap().to_string(),
+                Url::from_directory_path(&second_folder)
+                    .unwrap()
+                    .to_string(),
+            ],
+            "folders-startup".to_owned(),
+        )
+        .expect("launch folder window");
+
+    assert_eq!(
+        *launched.lock().expect("read launch calls"),
+        vec![
+            (
+                vec![first, second],
+                NewWindowLaunchKind::SelectItems,
+                DesktopStartupId("items-startup".to_owned()),
+            ),
+            (
+                vec![folder, second_folder],
+                NewWindowLaunchKind::OpenPaths,
+                DesktopStartupId("folders-startup".to_owned()),
+            ),
+        ]
+    );
+    assert!(event_receiver.try_recv().is_err());
+}
+
+#[test]
+fn merge_policy_show_items_sends_the_workspace_event() {
+    let root = TempDir::new().expect("create root");
+    let item = root.path().join("item.txt");
+    fs::write(&item, b"item").expect("write item");
+    let (event_sender, mut event_receiver) = mpsc::channel(2);
+    let launched = Arc::new(Mutex::new(0usize));
+    let launch_count = Arc::clone(&launched);
+    let interface = FileManager1Interface {
+        event_sender,
+        launch_window_policy: Arc::new(RwLock::new(DesktopLaunchWindowPolicy::MergeIntoExisting)),
+        new_window_launcher: Arc::new(move |_, _, _| {
+            *launch_count.lock().expect("launch count lock") += 1;
+            Ok(())
+        }),
+    };
+
+    interface
+        .show_items(
+            vec![Url::from_file_path(&item).unwrap().to_string()],
+            "merge-startup".to_owned(),
+        )
+        .expect("merge item request");
+
+    let DesktopActivationEvent::MergeWorkspace(workspace, startup_id) =
+        event_receiver.try_recv().expect("workspace event")
+    else {
+        panic!("expected workspace event");
+    };
+    assert_eq!(workspace.tabs()[0].selected_paths(), &[item]);
+    assert_eq!(startup_id, DesktopStartupId("merge-startup".to_owned()));
+    assert_eq!(*launched.lock().expect("read launch count"), 0);
+}
+
+#[test]
+fn changing_policy_routes_the_next_show_items_call() {
+    let root = TempDir::new().expect("create root");
+    let item = root.path().join("item.txt");
+    fs::write(&item, b"item").expect("write item");
+    let (event_sender, mut event_receiver) = mpsc::channel(2);
+    let launched = Arc::new(Mutex::new(0usize));
+    let launch_count = Arc::clone(&launched);
+    let interface = FileManager1Interface {
+        event_sender,
+        launch_window_policy: Arc::new(RwLock::new(DesktopLaunchWindowPolicy::OpenNewWindow)),
+        new_window_launcher: Arc::new(move |_, _, _| {
+            *launch_count.lock().expect("launch count lock") += 1;
+            Ok(())
+        }),
+    };
+    let item_uri = Url::from_file_path(&item).unwrap().to_string();
+
+    interface
+        .show_items(vec![item_uri.clone()], String::new())
+        .expect("launch with initial policy");
+    *interface
+        .launch_window_policy
+        .write()
+        .expect("desktop launch window policy lock") = DesktopLaunchWindowPolicy::MergeIntoExisting;
+    interface
+        .show_items(vec![item_uri], String::new())
+        .expect("merge with updated policy");
+
+    assert_eq!(*launched.lock().expect("read launch count"), 1);
+    assert!(matches!(
+        event_receiver.try_recv().expect("updated policy event"),
+        DesktopActivationEvent::MergeWorkspace(_, _)
+    ));
+}
+
+#[test]
+fn show_item_properties_stays_on_the_primary_instance() {
+    let root = TempDir::new().expect("create root");
+    let item = root.path().join("item.txt");
+    fs::write(&item, b"item").expect("write item");
+    let (event_sender, mut event_receiver) = mpsc::channel(2);
+    let launched = Arc::new(Mutex::new(0usize));
+    let launch_count = Arc::clone(&launched);
+    let interface = FileManager1Interface {
+        event_sender,
+        launch_window_policy: Arc::new(RwLock::new(DesktopLaunchWindowPolicy::OpenNewWindow)),
+        new_window_launcher: Arc::new(move |_, _, _| {
+            *launch_count.lock().expect("launch count lock") += 1;
+            Ok(())
+        }),
+    };
+
+    interface
+        .show_item_properties(
+            vec![Url::from_file_path(&item).unwrap().to_string()],
+            "properties-startup".to_owned(),
+        )
+        .expect("open properties");
+
+    let DesktopActivationEvent::OpenProperties(targets, startup_id) =
+        event_receiver.try_recv().expect("properties event")
+    else {
+        panic!("expected properties event");
+    };
+    assert_eq!(targets.paths(), &[item]);
+    assert_eq!(
+        startup_id,
+        DesktopStartupId("properties-startup".to_owned())
+    );
+    assert_eq!(*launched.lock().expect("read launch count"), 0);
+}
+
+#[test]
 fn mixed_valid_and_invalid_batches_emit_no_event() {
     let root = TempDir::new().expect("create root");
     let valid = root.path().join("valid.txt");
     fs::write(&valid, b"valid").expect("write valid");
     let (event_sender, mut event_receiver) = mpsc::channel(2);
-    let interface = FileManager1Interface { event_sender };
+    let interface =
+        file_manager_interface(event_sender, DesktopLaunchWindowPolicy::MergeIntoExisting);
 
     let outcome = interface.show_items(
         vec![
@@ -95,9 +288,10 @@ fn invalid_limits_missing_paths_and_special_objects_emit_no_event() {
     let _socket = UnixListener::bind(&socket_path).expect("create Unix socket");
     let missing = root.path().join("missing");
     let (event_sender, mut event_receiver) = mpsc::channel(2);
-    let standard = FileManager1Interface {
-        event_sender: event_sender.clone(),
-    };
+    let standard = file_manager_interface(
+        event_sender.clone(),
+        DesktopLaunchWindowPolicy::MergeIntoExisting,
+    );
     let branded = BrandedActivationInterface { event_sender };
 
     assert!(standard.show_items(Vec::new(), String::new()).is_err());

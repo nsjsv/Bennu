@@ -245,6 +245,7 @@ async fn probing_an_encrypted_device_trusts_its_certificate_not_its_claim() {
             identity.fingerprint().to_owned(),
         ))),
         broadcast::channel(16).0,
+        mpsc::channel(16).0,
         Duration::from_secs(10),
     ));
     let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -294,6 +295,7 @@ async fn this_computer_registering_with_itself_is_not_listed() {
             identity.fingerprint().to_owned(),
         ))),
         events,
+        mpsc::channel(16).0,
         Duration::from_secs(10),
     ));
     let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);

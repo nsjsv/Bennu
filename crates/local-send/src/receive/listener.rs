@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use super::{router, ReceiveState};
+use super::{deliver_terminal, router, ReceiveState};
 use crate::identity::fingerprint_of;
 use crate::{ReceiverFailure, ServiceEvent};
 
@@ -141,7 +141,7 @@ pub(crate) fn spawn_server(
                     ?failure,
                     "tcp bind failed"
                 );
-                let _ = events.send(ServiceEvent::ReceiverFailed(failure));
+                deliver_terminal(&events, ServiceEvent::ReceiverFailed(failure)).await;
                 return;
             }
         };
@@ -165,10 +165,11 @@ pub(crate) fn spawn_server(
         // serve 只在监听套接字出错时返回 Err；之后再也收不到文件，必须让界面知道。
         if let Err(error) = serve.await {
             tracing::error!(event = "localsend_tcp_serve_failed", %error, port, "tcp receive service stopped");
-            let _ = events.send(ServiceEvent::ReceiverFailed(ReceiverFailure::Stopped {
+            let failure = ReceiverFailure::Stopped {
                 port,
                 reason: error.to_string(),
-            }));
+            };
+            deliver_terminal(&events, ServiceEvent::ReceiverFailed(failure)).await;
         }
     });
     released_rx

@@ -4,18 +4,27 @@
 //! `posix_spawn`，几百 MB 的主程序每起一次工具都要复制页表。为什么、怎么改见
 //! `.trellis/spec/guides/decoder-sandbox-guide.md`。
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 /// 启动器命令行里的开关（`bennu-confine` 按同样的名字解析）。
 pub mod flags {
+    pub const FILE_OPERATION: &str = "file-operation";
     pub const READ: &str = "--read";
     pub const WRITE: &str = "--write";
     pub const GPU: &str = "--gpu";
     pub const UNIX_SOCKETS: &str = "--unix-sockets";
     pub const PRIVATE_DIRS: &str = "--private-dirs";
     pub const END: &str = "--";
+}
+
+/// 启动器自己退出时的退出码（工具自己的退出码原样传出来）。
+pub mod exit {
+    /// 要私有 /tmp 的工具（`with_private_dirs`）在不让建用户命名空间的系统上不起。退到真正的 /tmp 里起的话，
+    /// LibreOffice 要删掉它自己的单实例管道才算转成，landlock 的删除权只能按目录给，等于让读了不可信文档的
+    /// LibreOffice 能删、换用户自己放在 /tmp 下的文件和 socket（B-034，用户 2026-12-19 定不起）。
+    pub const PRIVATE_DIRS_REFUSED: i32 = 125;
 }
 
 /// 这一次工具能碰什么（系统目录、字体总是读得到）。
@@ -63,51 +72,57 @@ impl ToolAccess {
     }
 
     /// 给它自己的空 /tmp 和运行目录（真正的看不到：别的程序的临时文件，会话里 gpg-agent、ssh-agent、D-Bus 的
-    /// socket）：写死往 /tmp 里建东西、又要 unix socket 的工具（LibreOffice 的单实例管道）。系统不让建用户命名空间时，
-    /// 退一步只许它在真正的 /tmp 里建 socket、删东西，读、建别的不行。
+    /// socket）：写死往 /tmp 里建东西、又要 unix socket 的工具（LibreOffice 的单实例管道）。系统不让建用户命名空间时
+    /// 不起它，退出码 `exit::PRIVATE_DIRS_REFUSED`。
     pub fn with_private_dirs(mut self) -> Self {
         self.private_dirs = true;
         self
     }
 
-    fn launcher_arguments(&self, tool: &Path) -> Vec<OsString> {
+    fn launcher_arguments(&self) -> Vec<&OsStr> {
         let mut arguments = Vec::new();
         for (flag, paths) in [(flags::READ, &self.reads), (flags::WRITE, &self.writes)] {
             for path in paths {
-                arguments.push(OsString::from(flag));
-                arguments.push(path.clone().into_os_string());
+                arguments.push(OsStr::new(flag));
+                arguments.push(path.as_os_str());
             }
         }
         if self.gpu {
-            arguments.push(flags::GPU.into());
+            arguments.push(OsStr::new(flags::GPU));
         }
         if self.unix_sockets {
-            arguments.push(flags::UNIX_SOCKETS.into());
+            arguments.push(OsStr::new(flags::UNIX_SOCKETS));
         }
         if self.private_dirs {
-            arguments.push(flags::PRIVATE_DIRS.into());
+            arguments.push(OsStr::new(flags::PRIVATE_DIRS));
         }
-        arguments.push(flags::END.into());
-        arguments.push(tool.as_os_str().to_owned());
+        arguments.push(OsStr::new(flags::END));
         arguments
     }
 }
 
 /// 经启动器起 `program` 的命令；调用方接着加工具自己的参数、环境、管道，`spawn` 和原来一样。工具没装时
-/// 返回的命令照样以 `NotFound` 起不来（界面据此提示安装）。
+/// 用空程序名让 `spawn` 报 `NotFound`（界面据此提示安装），不能按原名再试一次：刚装上的工具会绕过启动器。
 pub fn command(program: impl AsRef<OsStr>, access: &ToolAccess) -> tokio::process::Command {
     tokio::process::Command::from(std_command(program, access))
 }
 
 /// 同 [`command`]，给同步代码用。
 pub fn std_command(program: impl AsRef<OsStr>, access: &ToolAccess) -> std::process::Command {
-    let program = program.as_ref();
-    let Some(tool) = located_tool(program) else {
-        return std::process::Command::new(program);
-    };
     warn_once_without_file_restriction();
+    launch(program.as_ref(), &access.launcher_arguments())
+}
+
+pub fn file_operation_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    launch(program.as_ref(), &[OsStr::new(flags::FILE_OPERATION)]).into()
+}
+
+fn launch(program: &OsStr, launcher_arguments: &[&OsStr]) -> std::process::Command {
+    let Some(tool) = located_tool(program) else {
+        return std::process::Command::new("");
+    };
     let mut command = std::process::Command::new(launcher());
-    command.args(access.launcher_arguments(&tool));
+    command.args(launcher_arguments).arg(tool);
     command
 }
 

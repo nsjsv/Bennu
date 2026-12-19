@@ -9,7 +9,7 @@ use crate::formatting::{format_file_size, format_system_time};
 use crate::model::{FilePropertiesKindDetails, FilePropertiesPermissions, FilePropertiesSnapshot};
 
 /// 普通文件「PNG 图像（image/png）」；类型库没有类型名的只写类型；其余是种类名。
-pub(crate) fn type_text(details: &FilePropertiesKindDetails) -> String {
+pub(super) fn type_text(details: &FilePropertiesKindDetails) -> String {
     match details {
         FilePropertiesKindDetails::File(file) => match &file.description {
             Some(description) => tr!("%1 (%2)", description, file.mime_type),
@@ -21,7 +21,7 @@ pub(crate) fn type_text(details: &FilePropertiesKindDetails) -> String {
 
 /// 文件系统不记创建时间（老式 ext4、网络和共享目录）时不显示这一行，不写「不可用」：
 /// 这是文件系统的事，不是这个文件出了问题。状态改变时间（ctime）放最后。
-pub(crate) fn time_rows(snapshot: &FilePropertiesSnapshot) -> Vec<(String, String)> {
+pub(super) fn time_rows(snapshot: &FilePropertiesSnapshot) -> Vec<(String, String)> {
     let created = snapshot
         .created
         .map(|created| (tr!("Created"), format_system_time(created)));
@@ -38,20 +38,20 @@ pub(crate) fn time_rows(snapshot: &FilePropertiesSnapshot) -> Vec<(String, Strin
         .collect()
 }
 
-pub(crate) fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-pub(crate) fn display_optional_time(time: Option<SystemTime>) -> String {
+pub(super) fn display_optional_time(time: Option<SystemTime>) -> String {
     time.map(format_system_time)
         .unwrap_or_else(|| tr!("Unavailable"))
 }
 
-pub(crate) fn display_size(bytes: u64) -> String {
+pub(super) fn display_size(bytes: u64) -> String {
     tr!("%1 (%2 bytes)", format_file_size(bytes), bytes)
 }
 
-pub(crate) fn display_permissions(permissions: FilePropertiesPermissions) -> String {
+pub(super) fn display_permissions(permissions: FilePropertiesPermissions) -> String {
     format!(
         "{} ({})",
         permissions.symbolic_string(),

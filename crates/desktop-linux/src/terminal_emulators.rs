@@ -8,18 +8,21 @@ use std::fmt;
 use std::path::Path;
 use std::process::Stdio;
 
+use gio::glib;
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 use tokio::process::Command;
 
 use crate::applications::{application_name, command_argument};
 use crate::command_line::split_command_line;
+use crate::desktop_file::kconfig_unescape;
 use crate::gio_runtime::{run_on_gio_thread, GioRuntimeError};
 
 const TERMINAL_CATEGORY: &str = "TerminalEmulator";
 /// 系统设的默认终端记在这个类型的默认程序上。
 const DEFAULT_TERMINAL_SCHEME: &str = "x-scheme-handler/terminal";
 const XDG_TERMINAL_EXEC: &str = "xdg-terminal-exec";
+const X_TERMINAL_EMULATOR: &str = "x-terminal-emulator";
 const AUTOMATIC_CONFIG_VALUE: &str = "auto";
 /// 偏好库里存的默认值一直是这样写的（存储格式冻结，改不了）。
 const STORED_DEFAULT_AUTOMATIC_VALUE: &str = "automatic";
@@ -55,7 +58,7 @@ const UNDECLARED_EXEC_ARGUMENTS: [(&str, &str); 11] = [
 /// 设置里选的外部终端。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalChoice {
-    /// 系统设的默认终端 → `xdg-terminal-exec` → 找到的第一个。
+    /// 优先用系统设置，没有设置时才按当前桌面挑。
     Automatic,
     /// 某个终端的 desktop ID，例如 `com.system76.CosmicTerm.desktop`。
     DesktopEntry(String),
@@ -138,18 +141,7 @@ pub(crate) async fn terminal_launcher(
 /// 同 `terminal_launcher`，给已经在 GIO 线程上的调用方。
 pub(crate) fn terminal_launcher_now(choice: &TerminalChoice) -> Option<TerminalLauncher> {
     match choice {
-        TerminalChoice::Automatic => {
-            let default = gio::AppInfo::default_for_type(DEFAULT_TERMINAL_SCHEME, false)
-                .and_then(|app| app.id());
-            automatic_launcher(
-                standalone_terminals()
-                    .into_iter()
-                    .map(|(_, terminal)| terminal)
-                    .collect(),
-                default.as_deref(),
-                program_exists(XDG_TERMINAL_EXEC),
-            )
-        }
+        TerminalChoice::Automatic => automatic_launcher(),
         TerminalChoice::DesktopEntry(desktop_id) => DesktopAppInfo::new(desktop_id)
             .and_then(|app| standalone_terminal_launcher(desktop_id, &app))
             .or_else(|| {
@@ -199,29 +191,139 @@ fn app_name(desktop_id: &str) -> &str {
     stem.rsplit_once('.').map_or(stem, |(_, name)| name)
 }
 
-fn automatic_launcher(
-    terminals: Vec<ScannedTerminal>,
-    default_desktop_id: Option<&str>,
-    xdg_terminal_exec_installed: bool,
-) -> Option<TerminalLauncher> {
-    let default = default_desktop_id.and_then(|desktop_id| {
-        terminals
-            .iter()
-            .position(|terminal| terminal.desktop_id == desktop_id)
-    });
-    if default.is_none() && xdg_terminal_exec_installed {
-        // 它按桌面和用户的 xdg-terminals.list 自己挑，运行的命令直接跟在后面。
-        return Some(TerminalLauncher {
-            program: XDG_TERMINAL_EXEC.to_owned(),
-            program_arguments: Vec::new(),
-            exec_argument: None,
-            directory_argument: None,
-        });
+fn automatic_launcher() -> Option<TerminalLauncher> {
+    let current = env::var_os("XDG_CURRENT_DESKTOP")
+        .map(|names| names.to_string_lossy().to_ascii_uppercase());
+    let desktops = current.iter().flat_map(|names| names.split(':'));
+    gio::AppInfo::default_for_type(DEFAULT_TERMINAL_SCHEME, false)
+        .and_then(|app| app.id())
+        .as_deref()
+        .and_then(shown_launcher)
+        .or_else(|| {
+            desktops.clone().find_map(|desktop| match desktop {
+                "KDE" => terminal_from_kdeglobals(),
+                "GNOME" => terminal_from_settings(),
+                _ => None,
+            })
+        })
+        .or_else(|| terminal_from_command(X_TERMINAL_EMULATOR))
+        .or_else(|| terminal_from_command(XDG_TERMINAL_EXEC))
+        .or_else(|| {
+            desktops
+                .flat_map(desktop_terminals)
+                .find_map(|id| shown_launcher(id))
+        })
+        .or_else(|| {
+            let (_, terminal) = standalone_terminals().into_iter().next()?;
+            Some(terminal.launcher)
+        })
+}
+
+fn desktop_terminals(desktop: &str) -> &'static [&'static str] {
+    match desktop {
+        "GNOME" | "GNOME-CLASSIC" | "GNOME-FLASHBACK" => &[
+            "org.gnome.Console.desktop",
+            "org.gnome.Ptyxis.desktop",
+            "org.gnome.Terminal.desktop",
+        ],
+        "KDE" => &["org.kde.konsole.desktop"],
+        "XFCE" => &["xfce4-terminal.desktop"],
+        "MATE" => &["mate-terminal.desktop"],
+        "LXDE" => &["lxterminal.desktop"],
+        "LXQT" => &["qterminal.desktop"],
+        "COSMIC" => &["com.system76.CosmicTerm.desktop"],
+        "PANTHEON" => &["io.elementary.terminal.desktop"],
+        "DDE" => &["deepin-terminal.desktop"],
+        "UNITY" => &["org.gnome.Terminal.desktop"],
+        _ => &[],
     }
-    terminals
+}
+
+fn shown_launcher(desktop_id: &str) -> Option<TerminalLauncher> {
+    let app = DesktopAppInfo::new(desktop_id)?;
+    if !app.should_show() {
+        return None;
+    }
+    standalone_terminal_launcher(desktop_id, &app)
+}
+
+fn terminal_from_settings() -> Option<TerminalLauncher> {
+    let schema = gio::SettingsSchemaSource::default()?
+        .lookup("org.gnome.desktop.default-applications.terminal", true)?;
+    if !schema.has_key("exec") {
+        return None;
+    }
+    let settings = gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, None);
+    terminal_from_command(settings.user_value("exec")?.str()?)
+}
+
+/// 只读当前组的两个键：别的组名可含 `][`，不能把整份文件当成 desktop 文件。
+/// 这层偏好不可读或已失效时，继续找下一层的可用默认值。
+fn terminal_from_kdeglobals() -> Option<TerminalLauncher> {
+    std::iter::once(glib::user_config_dir())
+        .chain(glib::system_config_dirs())
+        .find_map(|directory| {
+            let Ok(text) = std::fs::read_to_string(directory.join("kdeglobals")) else {
+                return None;
+            };
+            let mut lines = text.lines().map(str::trim);
+            lines.find(|line| *line == "[General]")?;
+            let value = |key| {
+                lines
+                    .clone()
+                    .take_while(|line| !line.starts_with('['))
+                    .filter_map(|line| line.split_once('='))
+                    .find(|(name, _)| name.trim_end() == key)
+                    .map(|(_, raw)| kconfig_unescape(raw.trim()))
+                    .filter(|value| !value.is_empty() && !value.contains('\0'))
+            };
+            value("TerminalService")
+                .and_then(|mut id| {
+                    if !id.ends_with(".desktop") {
+                        id.push_str(".desktop");
+                    }
+                    shown_launcher(&id)
+                })
+                .or_else(|| terminal_from_command(&value("TerminalApplication")?))
+        })
+}
+
+fn terminal_from_command(command: &str) -> Option<TerminalLauncher> {
+    let (program, arguments) = terminal_exec(command)?;
+    match Path::new(&program).file_name()?.to_str()? {
+        XDG_TERMINAL_EXEC if arguments.is_empty() => {
+            glib::find_program_in_path(&program)?;
+            Some(TerminalLauncher {
+                program,
+                program_arguments: arguments,
+                exec_argument: None,
+                directory_argument: None,
+            })
+        }
+        X_TERMINAL_EMULATOR if arguments.is_empty() => {
+            glib::find_program_in_path(&program)?;
+            Some(TerminalLauncher {
+                program,
+                program_arguments: arguments,
+                exec_argument: Some(DEFAULT_EXEC_ARGUMENT.to_owned()),
+                directory_argument: None,
+            })
+        }
+        _ => registered_command(&program, arguments),
+    }
+}
+
+/// 配置只能认出已登记的终端。多个入口共用一个程序时用参数区分。
+fn registered_command(program: &str, arguments: Vec<String>) -> Option<TerminalLauncher> {
+    let executable = glib::find_program_in_path(program)?;
+    standalone_terminals()
         .into_iter()
-        .nth(default.unwrap_or(0))
-        .map(|terminal| terminal.launcher)
+        .map(|(_, terminal)| terminal.launcher)
+        .find(|launcher| {
+            (launcher.program == program
+                || glib::find_program_in_path(&launcher.program).as_ref() == Some(&executable))
+                && launcher.program_arguments == arguments
+        })
 }
 
 struct ScannedTerminal {
@@ -264,11 +366,7 @@ fn standalone_terminal_launcher(
     if !is_standalone_terminal {
         return None;
     }
-    let mut exec = split_command_line(&app.string("Exec")?)
-        .ok()?
-        .into_iter()
-        .filter_map(without_field_codes);
-    let program = exec.next()?;
+    let (program, program_arguments) = terminal_exec(&app.string("Exec")?)?;
     let exec_argument = first_declared(app, &EXEC_ARGUMENT_KEYS)
         .or_else(|| {
             UNDECLARED_EXEC_ARGUMENTS
@@ -279,11 +377,20 @@ fn standalone_terminal_launcher(
         .unwrap_or_else(|| DEFAULT_EXEC_ARGUMENT.to_owned());
     Some(TerminalLauncher {
         program,
-        program_arguments: exec.collect(),
+        program_arguments,
         exec_argument: (!exec_argument.is_empty()).then_some(exec_argument),
         directory_argument: first_declared(app, &DIRECTORY_ARGUMENT_KEYS)
             .filter(|argument| !argument.is_empty()),
     })
+}
+
+/// 命令切不开就不是能用的入口，仍可选别的终端。
+fn terminal_exec(command: &str) -> Option<(String, Vec<String>)> {
+    let Ok(arguments) = split_command_line(command) else {
+        return None;
+    };
+    let mut exec = arguments.into_iter().filter_map(without_field_codes);
+    Some((exec.next()?, exec.collect()))
 }
 
 fn first_declared(app: &DesktopAppInfo, keys: &[&str]) -> Option<String> {
@@ -307,12 +414,6 @@ fn without_field_codes(argument: String) -> Option<String> {
         }
     }
     (!cleaned.is_empty()).then_some(cleaned)
-}
-
-fn program_exists(program: &str) -> bool {
-    env::var_os("PATH").is_some_and(|search_path| {
-        env::split_paths(&search_path).any(|directory| directory.join(program).is_file())
-    })
 }
 
 /// 一个能起的终端：它自己的命令行，运行命令前要加的参数，指定工作目录的参数。

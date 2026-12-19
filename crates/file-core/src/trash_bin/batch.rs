@@ -10,7 +10,7 @@ use super::operations::{
     prepare_restore_target, remove_trash_info, remove_trash_payload,
     verify_entry_identity_with_locations, verify_trash_info_identity, RestoreTarget,
 };
-use crate::ops::rename_noreplace;
+use crate::ops::{move_without_replacing, SystemEntryFilesystem};
 use crate::{FileError, TransferConflictStrategy};
 
 /// 一个批次内已通过全套目录验证的 Trash location,以 trash_root 身份为缓存键。
@@ -96,11 +96,12 @@ impl TrashVerificationBatch {
         }
         match restore_target {
             RestoreTarget::MoveNoReplace(_) => {
-                rename_noreplace(&entry.trash_path, &target).map_err(|error| FileError::Move {
-                    from: entry.trash_path.clone(),
-                    to: target.clone(),
-                    source: error.into_io_error(),
-                })?;
+                move_without_replacing(&mut SystemEntryFilesystem, &entry.trash_path, &target)
+                    .map_err(|error| FileError::Move {
+                        from: entry.trash_path.clone(),
+                        to: target.clone(),
+                        source: error.into_io_error(),
+                    })?;
             }
             RestoreTarget::MergeDirectory(_) => {
                 tokio::fs::rename(&entry.trash_path, &target)

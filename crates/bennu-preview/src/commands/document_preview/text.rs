@@ -76,8 +76,11 @@ async fn extract_document_text(
         Ok(Some(output)) => output,
         Ok(None) => return None,
         Err(DocumentToolError::NotFound) => return Some(Err(poppler_missing())),
-        Err(DocumentToolError::Failed(detail)) => {
-            return Some(Err(tr!("Could not read the document's text: %1", detail)))
+        Err(other) => {
+            return Some(Err(tr!(
+                "Could not read the document's text: %1",
+                other.into_message()
+            )))
         }
     };
     let page_sizes = request.page_sizes;

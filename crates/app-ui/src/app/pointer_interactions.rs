@@ -35,6 +35,7 @@ impl FileBrowser {
         Task::batch([
             tab_drag_finished,
             pane_drag_finished,
+            self.finish_context_menu_settings_drag(),
             self.finish_sidebar_bookmark_drag(),
             self.finish_sidebar_resize_drag_command(),
             self.finish_right_dock_drag(),
@@ -110,6 +111,9 @@ impl FileBrowser {
                 .preview_engine
                 .preview_pointer_moved(position.y)
                 .map(Message::Preview);
+        }
+        if self.settings_window == Some(window) {
+            return self.update_context_menu_settings_drag(position);
         }
         if window != self.main_window {
             return Task::none();

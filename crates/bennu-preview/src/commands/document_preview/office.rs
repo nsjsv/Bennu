@@ -21,6 +21,11 @@ const OFFICE_CONVERSION_CONCURRENCY: usize = 1;
 const OFFICE_CONVERSION_TIMEOUT: Duration = Duration::from_secs(30);
 const OFFICE_CONVERSION_OUTPUT_LIMIT: usize = 64 * 1024;
 
+/// Debian、Ubuntu 的 LibreOffice 把装给所有人的扩展缓存放在这里（`/usr/lib/libreoffice/share/uno_packages/cache`
+/// 链过来，包里自带 `uno_packages` 子目录）。读不到时 LibreOffice 抛 `DeploymentException` 崩掉，一份也转不出来
+/// （2026-12-19 在 Ubuntu 24.04 的 LibreOffice 24.2 上查出）；别的发行版没有这个目录，启动器跳过。
+const SHARED_EXTENSION_CACHE: &str = "/var/spool/libreoffice";
+
 static OFFICE_CONVERSION_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
@@ -106,6 +111,7 @@ async fn convert_office_document_in_workspace(
     // 读源文档，写私有工作区（配置、输出、临时目录都在里面）；单实例管道要本机 unix socket，而且写死建在
     // /tmp（不认 TMPDIR）：给它自己的 /tmp 和运行目录（会话里的 socket 也就连不上）。
     let access = ToolAccess::reading(&request.key.source_path)
+        .and_reading(SHARED_EXTENSION_CACHE)
         .and_writing(workspace.root_path())
         .with_unix_sockets()
         .with_private_dirs();
@@ -138,6 +144,11 @@ async fn convert_office_document_in_workspace(
         }
         outcome => outcome,
     };
+    if matches!(output, Err(DocumentToolError::PrivateDirsRefused)) {
+        return Err(tr!(
+            "Office preview is off on this system: it does not allow the user namespaces that keep LibreOffice away from your files."
+        ));
+    }
     let Some(_output) = output.map_err(|error| {
         tr!(
             "Could not convert Office document: %1",

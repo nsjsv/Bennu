@@ -44,12 +44,13 @@ fn view_density_target_covers_only_browsing_content_regions() {
         view_density_target(&ScrollbarRegion::ColumnBrowser(pane_id)),
         Some(ViewDensityTarget::Columns)
     );
-    // 侧栏、地址栏、预览不参与密度缩放。
+    // 侧栏、地址栏、预览和设置不参与密度缩放。
     assert_eq!(view_density_target(&ScrollbarRegion::Sidebar), None);
     assert_eq!(
         view_density_target(&ScrollbarRegion::AddressBar(pane_id)),
         None
     );
+    assert_eq!(view_density_target(&ScrollbarRegion::Settings), None);
     assert_eq!(view_density_target(&ScrollbarRegion::TextPreview), None);
 }
 

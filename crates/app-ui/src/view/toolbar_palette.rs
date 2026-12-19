@@ -114,7 +114,7 @@ fn palette_sections(browser: &FileBrowser) -> Vec<PaletteSection> {
                 PaletteEntry {
                     icon: browser.toolbar_glyph(
                         &item,
-                        crate::app::transfer::device_icon(favorite.device_type.as_deref()),
+                        super::local_send_tiles::device_icon(favorite.device_type.as_deref()),
                     ),
                     item,
                     label: favorite.alias.clone(),

@@ -163,20 +163,21 @@ pub(crate) use bennu_preview::image_preview_viewport::{
 // 宿主经 Message::Preview 单一包裹变体路由。
 pub(crate) use bennu_preview::preview_message::PreviewMessage;
 mod settings;
-pub(crate) use settings::{SettingsCategory, SettingsReset, SettingsSubpage};
+pub(crate) use settings::{SettingsCategory, SettingsSubpage};
 mod context_menu_items;
 mod context_menu_layout;
 #[cfg(test)]
 mod context_menu_layout_tests;
 pub(crate) use bennu_theme::window_controls::{
-    WindowControlKind, WindowControlPlacement, WindowControlSide, WindowControlVisibility,
-    WindowControlsConfig, WindowFrameState,
+    WindowControlKind, WindowControlMoveDirection, WindowControlPlacement, WindowControlSide,
+    WindowControlVisibility, WindowControlsConfig, WindowFrameState,
 };
 pub(crate) use context_menu_items::{FileAreaMenuItem, TrashMenuItem};
 pub(crate) use context_menu_layout::{
-    ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsPage,
-    ContextMenuSettingsRow, FileEntryMenuEntry, SelectionMenuAvailability,
-    CONTEXT_MENU_SETTINGS_PAGES,
+    ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsDragState,
+    ContextMenuSettingsPage, ContextMenuSettingsPageStep, ContextMenuSettingsRow,
+    FileEntryMenuEntry, SelectionMenuAvailability, CONTEXT_MENU_SETTINGS_PAGES,
+    CONTEXT_MENU_SETTINGS_ROW_PITCH,
 };
 mod application_logs;
 pub(crate) use application_logs::{
@@ -243,6 +244,8 @@ pub(crate) enum ScrollbarRegion {
         pane_id: BrowserPaneId,
         directory: PathBuf,
     },
+    Settings,
+    Properties,
     OpenWithApplications,
     ToolbarPalette,
     OperationQueue,
@@ -509,8 +512,6 @@ pub(crate) enum Message {
     SuperBoxFoundInColumnsSelected(crate::super_box::FoundInColumns),
     ShortcutCaptureStarted(crate::shortcuts::ShortcutTarget, CaptureSlot),
     ShortcutCaptureCanceled,
-    /// 设置窗口录到的键；`None` 是不能绑的键。
-    ShortcutKeyRecorded(Option<crate::shortcuts::KeyPress>),
     ShortcutCapturedKeyRemoved,
     ShortcutBindingReset(crate::shortcuts::ShortcutTarget),
     DragSelectionFinished,
@@ -650,8 +651,6 @@ pub(crate) enum Message {
     SearchPathConfigurationRetryPressed,
     SearchServiceRestartRequested,
     SearchServiceForceRestartPressed,
-    /// 强制重启的确认框里点了取消、按了 Esc。
-    SearchServiceForceRestartCanceled,
     SearchServiceRecoveryFinished(
         SearchServiceRecoveryAction,
         Result<SearchServiceStatus, SearchServiceDiagnostic>,
@@ -672,50 +671,28 @@ pub(crate) enum Message {
     ObservedDirectoryChanges(file_core::DirectoryEntryChanges),
     SettingsOpened,
     SettingsCategorySelected(SettingsCategory),
-    /// 用 Tondo 画的窗口被关掉了：窗口管理器的关闭、它自己的关闭按钮。
-    SideWindowClosed(crate::tondo_windows::SideWindow),
-    /// 用 Tondo 画的窗口里控件没用掉的键（Esc、快捷键）。
-    SideWindowKey(crate::tondo_windows::SideWindow, crate::shortcuts::KeyPress),
-    /// 要开设置窗口时量到的：主窗口所在屏幕多大（主窗口的逻辑像素，已含界面字号的放大；量不到是 `None`），
-    /// 设置窗口在各块屏幕上记住的大小。
-    SettingsWindowPlaced {
-        screen: Option<iced::Size>,
-        remembered: Vec<bennu_state::StoredWindowSize>,
-    },
-    /// 用户拖了设置窗口的大小（放大前的逻辑像素）：关的时候记下来。
-    SettingsWindowResized((u32, u32)),
-    SettingsWindowSizeSaved(Result<(), String>),
     SettingsSubpageOpened(SettingsSubpage),
     SettingsSubpageClosed,
     AboutRepositoryLinkPressed,
     TroubleshootingInfoCopyRequested,
     TroubleshootingInfoGathered(String),
     AboutRepositoryLinkOpened(Result<(), String>),
-    ContextMenuSettingsPageSelected(ContextMenuSettingsPage),
+    ContextMenuSettingsPageShifted(ContextMenuSettingsPageStep),
     ContextMenuSettingsItemToggled {
         page: ContextMenuSettingsPage,
         index: usize,
     },
-    /// 设置里把第 `from` 行拖到了第 `to` 个位置。
-    ContextMenuSettingsItemMoved {
+    ContextMenuSettingsDragStarted {
         page: ContextMenuSettingsPage,
-        from: usize,
-        to: usize,
+        index: usize,
     },
-    /// 设置里点了恢复默认：先开确认框。
-    SettingsResetRequested(SettingsReset),
-    /// 确认框里确认、取消（确认的是开着的那一个）。
-    SettingsResetConfirmed,
-    SettingsResetCanceled,
+    ContextMenuSettingsResetRequested(ContextMenuSettingsPage),
+    ContextMenuSettingsResetConfirmed(ContextMenuSettingsPage),
     ThemeModeSelected(ThemeMode),
     ColorSchemePresetSelected(ColorSchemePreset),
     WindowControlVisibilityToggled(WindowControlKind),
-    /// 设置里的标题栏预览上拖完一个按钮：放到 `side`，排在 `before` 前面（`None` 排在这一边最后）。
-    WindowControlPlaced {
-        kind: WindowControlKind,
-        side: WindowControlSide,
-        before: Option<WindowControlKind>,
-    },
+    WindowControlSideSelected(WindowControlKind, WindowControlSide),
+    WindowControlMoveRequested(WindowControlKind, WindowControlMoveDirection),
     WindowControlsReset,
     SidebarStyleSelected(bennu_theme::window_controls::SidebarStyle),
     FileIconStyleSelected(bennu_theme::file_icons::FileIconStyle),
@@ -741,6 +718,8 @@ pub(crate) enum Message {
     PreviewExtensionInputCommitted(usize),
     PreviewExtensionExpandToggled(usize),
     PreviewExtensionRemoved(usize, String),
+    PreviewExtensionResetRequested(usize),
+    PreviewExtensionResetConfirmed(usize),
     LanguageSettingSelected(UiLanguageSetting),
     StartupLocationPolicySelected(crate::config::StartupLocationPolicy),
     LaunchWindowPolicySelected(crate::config::LaunchWindowPolicy),

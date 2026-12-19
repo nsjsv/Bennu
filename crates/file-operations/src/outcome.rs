@@ -159,7 +159,6 @@ pub enum FileOperationCompletion {
 pub enum RenameRejection {
     NameTaken,
     InvalidName(InvalidEntryName),
-    SafeRenameUnsupported,
 }
 
 impl RenameRejection {
@@ -167,7 +166,6 @@ impl RenameRejection {
         match error {
             FileError::EntryNameTaken { .. } => Some(Self::NameTaken),
             FileError::InvalidEntryName { reason, .. } => Some(Self::InvalidName(*reason)),
-            FileError::SafeRenameUnsupported { .. } => Some(Self::SafeRenameUnsupported),
             _ => None,
         }
     }
@@ -185,10 +183,6 @@ impl RenameRejection {
             Self::InvalidName(InvalidEntryName::ContainsNul) => {
                 tr_in!(language, "Names cannot contain NUL characters.")
             }
-            Self::SafeRenameUnsupported => tr_in!(
-                language,
-                "This file system cannot rename without risking an overwrite, so nothing was changed."
-            ),
         }
     }
 }

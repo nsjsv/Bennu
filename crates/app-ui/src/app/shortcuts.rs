@@ -31,6 +31,10 @@ impl FileBrowser {
         modifiers: keyboard::Modifiers,
         status: event::Status,
     ) -> Task<Message> {
+        if self.shortcut_capture.is_some() {
+            return self.capture_shortcut_key(&key, modifiers);
+        }
+
         if let Some(task) = self.video_fullscreen_key(&key) {
             return task;
         }
@@ -125,6 +129,11 @@ impl FileBrowser {
         {
             return self.close_preview_window_from_its_keyboard();
         }
+        // 文件区的键在辅助窗口里不起作用；属性窗口里的刷新键刷新的是属性。
+        if action == ShortcutAction::Refresh && self.properties_window == Some(self.focused_window)
+        {
+            return self.refresh_file_properties();
+        }
         self.route_file_content_key(
             FileContentKey::Action(action),
             routing_context(&press, action.declared_context()),
@@ -142,10 +151,17 @@ impl FileBrowser {
             if let Some(task) = self.escape_toolbar_editing() {
                 return task;
             }
+            // Esc 是放弃改名，和点别处时提交不同：原来这里也走提交，改名一直被拒时（NFS 上，
+            // issue #30）提交、被拒、框重开，Esc 永远出不来。
+            if self.renaming.is_some() {
+                return self.cancel_rename();
+            }
         }
         match status {
             event::Status::Ignored => self.handle_escape_shortcut(),
-            event::Status::Captured if self.is_preview_window(self.focused_window) => Task::none(),
+            event::Status::Captured if self.auxiliary_window(self.focused_window).is_some() => {
+                Task::none()
+            }
             event::Status::Captured => self
                 .dismiss_search_layers()
                 .or_else(|| {
@@ -287,15 +303,20 @@ impl FileBrowser {
     pub(super) fn file_browser_content_shortcuts_enabled(&self) -> bool {
         !self.main_window_dialog_is_open()
             && self.context_menu.is_none()
+            && self.settings_window != Some(self.focused_window)
+            && self.properties_window != Some(self.focused_window)
             && self.preview_engine.preview_window != Some(self.focused_window)
             && self.renaming.is_none()
+            && self.shortcut_capture.is_none()
             && !self.operation_queue.is_panel_open()
     }
 
-    /// 键盘正被某个输入会话占用(地址栏编辑、各类模态面板);
+    /// 键盘正被某个输入会话占用(地址栏编辑、快捷键捕获、各类模态面板);
     /// 终端面板据此让出键盘。
     pub(crate) fn keyboard_input_session_is_active(&self) -> bool {
-        self.address_editing.is_some() || !self.file_browser_content_shortcuts_enabled()
+        self.address_editing.is_some()
+            || self.shortcut_capture.is_some()
+            || !self.file_browser_content_shortcuts_enabled()
     }
 
     /// 按工具栏按钮、双击空白处：内置命令照它的快捷键执行，动作照动作的快捷键执行。
@@ -458,12 +479,28 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 设置窗口录到的键（`None` 是不能绑的键）。单按的修饰键、取消用的 Esc 那边已经挑掉了。
-    pub(super) fn record_shortcut_key(&mut self, press: Option<KeyPress>) -> Task<Message> {
+    /// 录键：单独按下的修饰键是组合键的开头，不算；Esc 是固定键，按它就是取消。
+    fn capture_shortcut_key(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Task<Message> {
         let Some(capture) = self.shortcut_capture.clone() else {
             return Task::none();
         };
-        let captured = press
+        match key.as_ref() {
+            keyboard::Key::Named(key::Named::Escape) => return self.cancel_shortcut_capture(),
+            keyboard::Key::Named(
+                key::Named::Control
+                | key::Named::Shift
+                | key::Named::Alt
+                | key::Named::AltGraph
+                | key::Named::Super
+                | key::Named::Meta,
+            ) => return Task::none(),
+            _ => {}
+        }
+        let captured = KeyPress::from_iced(key, modifiers)
             .ok_or(CaptureRejection::Unsupported)
             .and_then(|press| {
                 self.keymap()
@@ -642,15 +679,15 @@ mod tests {
     #[test]
     fn escape_taken_by_a_text_field_leaves_auxiliary_windows_open() {
         let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let preview_window = iced::window::Id::unique();
-        browser.preview_engine.preview_window = Some(preview_window);
-        browser.focused_window = preview_window;
+        let settings_window = iced::window::Id::unique();
+        browser.settings_window = Some(settings_window);
+        browser.focused_window = settings_window;
 
         escape(&mut browser, event::Status::Captured);
-        assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
+        assert_eq!(browser.settings_window, Some(settings_window));
 
         escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.preview_engine.preview_window, None);
+        assert_eq!(browser.settings_window, None);
     }
 
     /// 文字控件吃掉的 Esc 只是离开控件，不能顺带动文件区；没人吃的 Esc 才清选择。
@@ -671,6 +708,41 @@ mod tests {
 
         escape(&mut browser, event::Status::Ignored);
         assert_eq!(browser.tab().selected, None);
+    }
+
+    /// 真实的多行文字控件（本地发送窗口里的 `text_area`）聚焦时按 Esc：第一下只离开控件、
+    /// 窗口不关，第二下才关。多行控件原先不捕获 Esc，第一下就把窗口关了。
+    #[test]
+    fn escape_in_a_focused_text_area_leaves_the_auxiliary_window_open_once() {
+        use super::super::focused_control_keys_tests::press_key_in_focused_control;
+        use bennu_theme::controls::text_area;
+
+        let mut browser = FileBrowser::new(config::default_user_config()).0;
+        let local_send_window = iced::window::Id::unique();
+        browser.local_send_window = Some(local_send_window);
+        browser.focused_window = local_send_window;
+        let escape_key = keyboard::Key::Named(key::Named::Escape);
+
+        let content = iced::widget::text_editor::Content::<()>::new();
+        let area = text_area(&content).on_action(|_| Message::LetterInputDeadlinePassed);
+        let (status, _) = press_key_in_focused_control(
+            area.into(),
+            escape_key.clone(),
+            keyboard::Modifiers::default(),
+            None,
+        );
+        assert_eq!(status, event::Status::Captured);
+        drop(browser.handle_keyboard_key_pressed(
+            escape_key.clone(),
+            escape_key.clone(),
+            keyboard::Modifiers::default(),
+            status,
+        ));
+        assert_eq!(browser.local_send_window, Some(local_send_window));
+
+        // 控件已经失焦，第二下没人捕获，窗口关闭。
+        escape(&mut browser, event::Status::Ignored);
+        assert_eq!(browser.local_send_window, None);
     }
 
     /// 主窗口里的对话框（高级新建文件夹）：聚焦的多行输入区吃掉 Esc，对话框照旧一下就关。
@@ -699,6 +771,27 @@ mod tests {
             status,
         ));
         assert!(browser.advanced_new_folder.is_none());
+    }
+
+    /// Esc 放弃改名、不提交，文字控件吃没吃掉都一样。
+    #[test]
+    fn escape_abandons_a_rename_instead_of_committing_it() {
+        let path = PathBuf::from("/workspace/report.txt");
+        for status in [event::Status::Captured, event::Status::Ignored] {
+            let mut browser = FileBrowser::new(config::default_user_config()).0;
+            browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+            browser.tab_mut().entries = vec![test_entry(&path)].into();
+            drop(browser.begin_rename(path.clone()));
+            drop(browser.apply_rename_input_change("notes.txt".to_owned()));
+
+            escape(&mut browser, status);
+
+            assert!(browser.renaming.is_none(), "{status:?}");
+            assert!(
+                browser.operation_queue.tasks().is_empty(),
+                "{status:?}：不入队改名"
+            );
+        }
     }
 
     #[test]

@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +19,9 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use tokio::sync::{broadcast, oneshot, watch, Mutex};
+use parking_lot::Mutex as SyncMutex;
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
+use tokio::time::{timeout_at, Instant};
 
 use crate::device::{DeviceInfo, FileMetadata, PrepareUploadRequest, PrepareUploadResponse};
 use crate::{AcceptPolicy, Favorite, ReceiverConfig, ServiceEvent};
@@ -38,6 +39,30 @@ pub(crate) use tls::server_config;
 
 /// 未信任设备 prepare-upload 挂起等待用户确认的超时（design：30s 后 403）。
 pub(crate) const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 一条收到的文字还在排队或还弹着：事件、界面的队列各拿一份，界面关掉这条就丢掉它的那份。没有别人
+/// 拿着时陌生设备的文字才收（`ReceiveState::claim_text`）；按份数算，关一条不会把后面排着的也算成关了。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextLease(Arc<()>);
+
+/// 只来一次的终态（监听失败）：队列满时另起一个任务等空位，发起它的请求被丢掉也照样送到。
+async fn deliver_terminal(events: &mpsc::Sender<ServiceEvent>, event: ServiceEvent) {
+    use mpsc::error::TrySendError;
+
+    let event = match events.try_send(event) {
+        Ok(()) | Err(TrySendError::Closed(_)) => return,
+        Err(TrySendError::Full(event)) => event,
+    };
+    let events = events.clone();
+    tokio::spawn(async move {
+        if let Ok(permit) = events.reserve().await {
+            permit.send(event);
+        }
+    })
+    .await
+    .expect("终态交付任务不由请求取消");
+}
+
 /// receive 服务共享状态。
 pub(crate) struct ReceiveState {
     own_device: DeviceInfo,
@@ -48,13 +73,13 @@ pub(crate) struct ReceiveState {
     /// 收藏设备算信任；app-ui 改收藏时立刻换掉快照。
     favorites: watch::Receiver<Vec<Favorite>>,
     /// 不是收藏的设备的挂起确认：session_id → 决策回写端。
-    pending: Mutex<HashMap<String, oneshot::Sender<bool>>>,
-    /// 界面上有收到的文字还没关（[`ReceiveState::takes_text_from`]）。
-    text_on_screen: AtomicBool,
+    pending: SyncMutex<HashMap<String, oneshot::Sender<bool>>>,
+    text_lease: SyncMutex<TextLease>,
     /// 放行之后的会话：发送方按握手证书指纹认。
     pub(crate) sessions: ReceiveSessions,
     devices: Arc<Mutex<crate::discovery::DeviceTable>>,
-    events: broadcast::Sender<ServiceEvent>,
+    discovery: broadcast::Sender<ServiceEvent>,
+    events: mpsc::Sender<ServiceEvent>,
     confirm_timeout: Duration,
 }
 
@@ -64,7 +89,8 @@ impl ReceiveState {
         receiver: ReceiverConfig,
         favorites: watch::Receiver<Vec<Favorite>>,
         devices: Arc<Mutex<crate::discovery::DeviceTable>>,
-        events: broadcast::Sender<ServiceEvent>,
+        discovery: broadcast::Sender<ServiceEvent>,
+        events: mpsc::Sender<ServiceEvent>,
         confirm_timeout: Duration,
     ) -> Self {
         ReceiveState {
@@ -73,26 +99,25 @@ impl ReceiveState {
             pin: receiver.pin,
             pin_failures: Mutex::new(HashMap::new()),
             favorites,
-            pending: Mutex::new(HashMap::new()),
-            text_on_screen: AtomicBool::new(false),
+            pending: SyncMutex::default(),
+            text_lease: SyncMutex::default(),
             sessions: ReceiveSessions::new(
                 receiver.download_dir,
                 SessionEvents::Service(events.clone()),
             ),
             devices,
+            discovery,
             events,
             confirm_timeout,
         }
     }
 
     /// UI 确认回写：accept=true 放行挂起的 prepare-upload；返回 false 表示会话已不存在。
-    pub(crate) async fn resolve_pending(&self, session_id: &str, accept: bool) -> bool {
-        let sender = self.pending.lock().await.remove(session_id);
-        let Some(sender) = sender else {
-            // 会话不存在（已超时/已完成），让 UI 感知决策落空。
-            return false;
-        };
-        sender.send(accept).is_ok()
+    pub(crate) fn resolve_pending(&self, session_id: &str, accept: bool) -> bool {
+        self.pending
+            .lock()
+            .remove(session_id)
+            .is_some_and(|sender| sender.send(accept).is_ok())
     }
 
     /// 不用确认就收：按接收确认档位。
@@ -112,22 +137,11 @@ impl ReceiveState {
             .any(|favorite| favorite.fingerprint == fingerprint)
     }
 
-    /// 这段文字收不收。收到的文字还弹着没关时，别的设备再发的不收（同官方：一次只弹一个，
-    /// 别的回 409），局域网里谁都能不经确认发文字，不拦会被刷到内存爆掉；收藏设备的照旧收，
-    /// 排在后面弹。收下的同时记下「有一条弹着」。
-    fn takes_text_from(&self, fingerprint: &str) -> bool {
-        if self.is_favorite(fingerprint) {
-            self.text_on_screen.store(true, Ordering::Release);
-            return true;
-        }
-        self.text_on_screen
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-
-    /// 界面上收到的文字都关掉了。
-    pub(crate) fn received_texts_closed(&self) {
-        self.text_on_screen.store(false, Ordering::Release);
+    /// 陌生设备的文字只在没有别的文字排着、弹着时收：局域网里谁都能不经确认发文字，不拦会被刷到内存
+    /// 爆掉；收藏设备的照收，排在后面弹。拿着锁数份数再领一份，两个同时来的不会都当自己是第一个。
+    fn claim_text(&self, fingerprint: &str) -> Option<TextLease> {
+        let lease = self.text_lease.lock();
+        (Arc::strong_count(&lease.0) == 1 || self.is_favorite(fingerprint)).then(|| lease.clone())
     }
 
     /// 照官方 `pin.rs`：要 PIN 时每个 prepare-upload 都查（收藏也一样）。没带或不对
@@ -196,7 +210,7 @@ async fn register(
             tokio::time::Instant::now(),
         );
         if let Some(device) = changed {
-            let _ = state.events.send(ServiceEvent::DeviceSeen(device));
+            let _ = state.discovery.send(ServiceEvent::DeviceSeen(device));
         }
     }
     (StatusCode::OK, Json(state.own_device.clone()))
@@ -204,14 +218,14 @@ async fn register(
 
 /// 这个请求是不是一段文字消息（官方 `ReceiveSessionState.message` 的规则）：只有一个
 /// 文件、类型是 `text/*`（旧版直接写 `text`）、带 preview。
-fn text_message(files: &HashMap<String, FileMetadata>) -> Option<String> {
-    let mut files = files.values();
+fn text_message(files: &mut HashMap<String, FileMetadata>) -> Option<String> {
+    let mut files = files.values_mut();
     let (Some(file), None) = (files.next(), files.next()) else {
         return None;
     };
     let file_type = file.file_type.as_deref()?;
     let is_text = file_type == "text" || file_type.starts_with("text/");
-    is_text.then(|| file.preview.clone()).flatten()
+    is_text.then(|| file.preview.take()).flatten()
 }
 
 /// 生成接收端会话 id / 上传令牌（随机 16 字节 hex，见 lib::random_id）。
@@ -244,113 +258,99 @@ async fn prepare_upload(
 
     // 文字消息：内容就在请求里，回 204（不要文件内容）。不走接收确认：弹出来的就是
     // 内容本身，没什么要先决定的（同官方，Quick Save 也不管文字）。
-    if let Some(text) = text_message(&request.files) {
-        if !state.takes_text_from(&request.info.fingerprint) {
+    if let Some(text) = text_message(&mut request.files) {
+        let Some(lease) = state.claim_text(&request.info.fingerprint) else {
             return (StatusCode::CONFLICT, Json(None));
-        }
-        let _ = state.events.send(ServiceEvent::MessageReceived {
+        };
+        let message = ServiceEvent::MessageReceived {
             device: request.info,
             text,
-        });
-        return (StatusCode::NO_CONTENT, Json(None));
+            lease,
+        };
+        return match state.events.send(message).await {
+            Ok(()) => (StatusCode::NO_CONTENT, Json(None)),
+            Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(None)),
+        };
     }
 
     let session_id = random_id();
-    if state.accepts_without_asking(&request.info.fingerprint) {
-        let response = accept_session(&state, &session_id, &request.info, &request.files).await;
-        return (StatusCode::CREATED, Json(Some(response)));
-    }
-
-    // 要确认：挂起等 UI 确认，超时回 403（协议语义：403 = 拒绝）。
-    let (tx, rx) = oneshot::channel();
-    state.pending.lock().await.insert(session_id.clone(), tx);
-    // 对方在等确认时撤回（断开连接）：这个处理函数会被直接丢掉，靠守卫收起确认。
-    let withdrawn = WithdrawnGuard {
-        state: Arc::clone(&state),
-        session_id: Some(session_id.clone()),
+    let accepted = match request_acceptance(&state, &session_id, &request).await {
+        Ok(permit) => permit,
+        Err(status) => return (status, Json(None)),
     };
-    let _ = state.events.send(ServiceEvent::IncomingRequest {
-        device: request.info.clone(),
-        session_id: session_id.clone(),
-        files: request.files.values().cloned().collect(),
-    });
-    let accepted = tokio::time::timeout(state.confirm_timeout, rx).await;
-    withdrawn.disarm();
-    match accepted {
-        Ok(Ok(true)) => {
-            let response = accept_session(&state, &session_id, &request.info, &request.files).await;
-            (StatusCode::CREATED, Json(Some(response)))
-        }
-        Ok(Ok(false)) | Ok(Err(_)) => {
-            // Err(_) = UI 端 drop 了回写端（服务关闭），按拒绝处理。
-            let _ = state
-                .events
-                .send(ServiceEvent::RequestRejected { session_id });
-            (
-                StatusCode::FORBIDDEN,
-                Json(Option::<PrepareUploadResponse>::None),
-            )
-        }
-        Err(_) => {
-            state.pending.lock().await.remove(&session_id);
-            let _ = state
-                .events
-                .send(ServiceEvent::RequestRejected { session_id });
-            (
-                StatusCode::FORBIDDEN,
-                Json(Option::<PrepareUploadResponse>::None),
-            )
-        }
-    }
-}
-
-/// 等确认时对方撤回请求（连接断开，处理函数被丢掉）：去掉挂起的确认、发
-/// `RequestRejected`，界面据此收起确认弹窗，不用等 30 秒超时。
-struct WithdrawnGuard {
-    state: Arc<ReceiveState>,
-    /// None = 已经等到了结果，没撤回。
-    session_id: Option<String>,
-}
-
-impl WithdrawnGuard {
-    fn disarm(mut self) {
-        self.session_id = None;
-    }
-}
-
-impl Drop for WithdrawnGuard {
-    fn drop(&mut self) {
-        let Some(session_id) = self.session_id.take() else {
-            return;
-        };
-        let state = Arc::clone(&self.state);
-        tokio::spawn(async move {
-            if state.pending.lock().await.remove(&session_id).is_some() {
-                let _ = state
-                    .events
-                    .send(ServiceEvent::RequestRejected { session_id });
-            }
-        });
-    }
-}
-
-/// 开会话并告诉界面谁发来了什么：自动收下的会话界面没见过确认弹窗，也要能显示进度。
-async fn accept_session(
-    state: &Arc<ReceiveState>,
-    session_id: &str,
-    sender: &DeviceInfo,
-    files: &HashMap<String, FileMetadata>,
-) -> PrepareUploadResponse {
     let response = state
         .sessions
-        .open(session_id, &sender.fingerprint, files)
+        .open(&session_id, &request.info.fingerprint, &request.files)
         .await;
-    let _ = state.events.send(ServiceEvent::RequestAccepted {
-        session_id: session_id.to_owned(),
-        device: sender.clone(),
-        files: files.values().cloned().collect(),
+    accepted.send(ServiceEvent::RequestAccepted {
+        session_id,
+        device: request.info,
+        files: request.files.into_values().collect(),
     });
-    response
+    (StatusCode::CREATED, Json(Some(response)))
+}
+
+struct PendingRequest<'a, 'id> {
+    state: &'a ReceiveState,
+    session_id: &'id str,
+    decision: Option<mpsc::Permit<'a, ServiceEvent>>,
+}
+
+impl Drop for PendingRequest<'_, '_> {
+    fn drop(&mut self) {
+        if let Some(permit) = self.decision.take() {
+            self.state.pending.lock().remove(self.session_id);
+            permit.send(ServiceEvent::RequestRejected {
+                session_id: self.session_id.to_owned(),
+            });
+        }
+    }
+}
+
+async fn request_acceptance<'a>(
+    state: &'a ReceiveState,
+    session_id: &str,
+    request: &PrepareUploadRequest,
+) -> Result<mpsc::Permit<'a, ServiceEvent>, StatusCode> {
+    if state.accepts_without_asking(&request.info.fingerprint) {
+        return state
+            .events
+            .reserve()
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    let deadline = Instant::now() + state.confirm_timeout;
+    let mut permits = timeout_at(deadline, state.events.reserve_many(2))
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let (answer, decision) = oneshot::channel();
+    state.pending.lock().insert(session_id.to_owned(), answer);
+    let mut pending = PendingRequest {
+        state,
+        session_id,
+        decision: permits.next(),
+    };
+    permits
+        .next()
+        .expect("已为请求和答复预留两个位置")
+        .send(ServiceEvent::IncomingRequest {
+            device: request.info.clone(),
+            session_id: session_id.to_owned(),
+            files: request.files.values().cloned().collect(),
+        });
+    let answer = tokio::select! {
+        answer = timeout_at(deadline, decision) => answer,
+        () = state.events.closed() => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    match answer {
+        Ok(Ok(true)) => Ok(pending
+            .decision
+            .take()
+            .expect("只有确认通过才取走答复的位置")),
+        Ok(Ok(false)) | Ok(Err(_)) | Err(_) => Err(StatusCode::FORBIDDEN),
+    }
 }
 
 async fn upload(

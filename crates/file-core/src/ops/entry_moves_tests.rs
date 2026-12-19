@@ -6,6 +6,38 @@ use super::*;
 use crate::entry_naming::InvalidEntryName;
 use crate::ops::fake_entry_filesystem::{fake_path, is_temporary_name, FakeDirectory};
 
+struct UnsupportedNoReplaceFilesystem;
+
+impl EntryFilesystem for UnsupportedNoReplaceFilesystem {
+    fn rename_noreplace(&mut self, _from: &Path, _to: &Path) -> Result<(), NoReplaceRenameError> {
+        Err(NoReplaceRenameError::Unsupported(io::Error::from(
+            io::ErrorKind::InvalidInput,
+        )))
+    }
+
+    fn object_identity(&mut self, path: &Path) -> io::Result<ObjectIdentity> {
+        SystemEntryFilesystem.object_identity(path)
+    }
+}
+
+struct SourceRemovalFails;
+
+impl EntryFilesystem for SourceRemovalFails {
+    fn rename_noreplace(&mut self, _from: &Path, _to: &Path) -> Result<(), NoReplaceRenameError> {
+        Err(NoReplaceRenameError::Unsupported(io::Error::from(
+            io::ErrorKind::InvalidInput,
+        )))
+    }
+
+    fn object_identity(&mut self, path: &Path) -> io::Result<ObjectIdentity> {
+        SystemEntryFilesystem.object_identity(path)
+    }
+
+    fn remove_file(&mut self, _path: &Path) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+}
+
 #[test]
 fn case_only_rename_on_a_case_insensitive_filesystem_goes_through_a_temporary_name() {
     let mut directory = FakeDirectory::new(&[("a.txt", 1)]).case_insensitive();
@@ -39,17 +71,115 @@ fn another_hard_link_name_is_reported_as_taken_and_the_entry_keeps_its_name() {
 }
 
 #[test]
-fn unsupported_no_replace_is_reported_instead_of_falling_back() {
+fn unsupported_no_replace_renames_a_file_without_replacing_the_target() {
     let mut directory = FakeDirectory::new(&[("a.txt", 1)]);
     directory.unsupported = true;
 
     let renamed = rename_entry_with(&mut directory, &fake_path("a.txt"), OsStr::new("b.txt"));
 
+    assert_eq!(renamed.unwrap(), fake_path("b.txt"));
+    assert_eq!(directory.names(), ["b.txt"]);
+}
+
+#[test]
+fn unsupported_no_replace_does_not_replace_an_existing_file() {
+    let mut directory = FakeDirectory::new(&[("a.txt", 1), ("b.txt", 2)]);
+    directory.unsupported = true;
+
+    let renamed = rename_entry_with(&mut directory, &fake_path("a.txt"), OsStr::new("b.txt"));
+
+    assert!(matches!(renamed, Err(FileError::EntryNameTaken { .. })));
+    assert_eq!(directory.names(), ["a.txt", "b.txt"]);
+    assert_eq!(directory.object_at("b.txt"), Some(2));
+}
+
+#[test]
+fn unsupported_no_replace_only_uses_free_names_when_hard_links_are_unavailable() {
+    for errno in [libc::EPERM, libc::EOPNOTSUPP, libc::ENOTSUP, libc::ENOSYS] {
+        let mut directory = FakeDirectory::new(&[("source", 1), ("taken", 2)]);
+        directory.unsupported = true;
+        directory.hard_link_errno = Some(errno);
+        let source = fake_path("source");
+
+        let conflict = rename_entry_with(&mut directory, &source, OsStr::new("taken"));
+        assert!(
+            matches!(conflict, Err(FileError::EntryNameTaken { .. })),
+            "{errno}"
+        );
+        assert_eq!(directory.object_at("taken"), Some(2));
+
+        rename_entry_with(&mut directory, &source, OsStr::new("free")).unwrap();
+        assert_eq!(directory.names(), ["free", "taken"]);
+        assert_eq!(directory.object_at("free"), Some(1));
+    }
+}
+
+#[test]
+fn unsupported_no_replace_propagates_link_errors_other_than_missing_support() {
+    for errno in [libc::EACCES, libc::EMLINK, libc::EIO] {
+        let mut directory = FakeDirectory::new(&[("source", 1)]);
+        directory.unsupported = true;
+        directory.hard_link_errno = Some(errno);
+
+        let moved = rename_entry_with(&mut directory, &fake_path("source"), OsStr::new("free"));
+        assert!(
+            matches!(moved, Err(FileError::Rename { source, .. }) if source.raw_os_error() == Some(errno))
+        );
+        assert_eq!(directory.names(), ["source"]);
+    }
+}
+
+#[test]
+fn unsupported_no_replace_renames_a_directory_without_replacing_the_target() {
+    let root = tempdir().unwrap();
+    let source = root.path().join("source");
+    let target = root.path().join("target");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("child.txt"), b"child").unwrap();
+    let mut filesystem = UnsupportedNoReplaceFilesystem;
+
+    let renamed = rename_entry_with(&mut filesystem, &source, OsStr::new("target"));
+
+    assert_eq!(renamed.unwrap(), target);
+    assert_eq!(fs::read(target.join("child.txt")).unwrap(), b"child");
+    assert!(!source.exists());
+}
+
+#[test]
+fn unsupported_no_replace_refuses_an_existing_directory() {
+    let root = tempdir().unwrap();
+    let source = root.path().join("source");
+    let target = root.path().join("target");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("source.txt"), b"source").unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("target.txt"), b"target").unwrap();
+    let mut filesystem = UnsupportedNoReplaceFilesystem;
+
+    let renamed = rename_entry_with(&mut filesystem, &source, OsStr::new("target"));
+
+    assert!(matches!(renamed, Err(FileError::EntryNameTaken { .. })));
+    assert_eq!(fs::read(source.join("source.txt")).unwrap(), b"source");
+    assert_eq!(fs::read(target.join("target.txt")).unwrap(), b"target");
+}
+
+#[test]
+fn unsupported_no_replace_keeps_both_names_when_source_removal_fails() {
+    let root = tempdir().unwrap();
+    let source = root.path().join("source");
+    let target = root.path().join("target");
+    fs::write(&source, b"source").unwrap();
+    let mut filesystem = SourceRemovalFails;
+
+    let moved = move_without_replacing(&mut filesystem, &source, &target);
+
     assert!(matches!(
-        renamed,
-        Err(FileError::SafeRenameUnsupported { .. })
+        moved,
+        Err(NoReplaceRenameError::Failed(error))
+            if error.kind() == io::ErrorKind::PermissionDenied
     ));
-    assert_eq!(directory.names(), ["a.txt"]);
+    assert_eq!(fs::read(&source).unwrap(), b"source");
+    assert_eq!(fs::read(&target).unwrap(), b"source");
 }
 
 #[test]

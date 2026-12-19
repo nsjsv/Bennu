@@ -20,10 +20,6 @@ members = [
     "crates/tool-confinement",
     "crates/thumbnails",
     "crates/local-send",
-    "crates/tondo",
-    "crates/tondo-gpu",
-    "crates/tondo-linux",
-    "crates/tondo-ui",
 ]
 resolver = "2"
 
@@ -83,14 +79,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Tondo 逐像素地画，不优化的话测试里一帧要上百毫秒（逐帧核对的测试要跑几分钟）；只给这两个
-# crate 开，依赖库照旧。
-[profile.dev.package.tondo]
-opt-level = 2
-
-[profile.dev.package.tondo-ui]
-opt-level = 2
-
 # 本地上手试功能用（`cargo build --profile fast -p app-ui`，产物在 target/fast）：依赖库全速优化、
 # 只在第一次编；自己的代码轻优化、增量编译、不做 LTO，改一处几十秒出包。测性能、发版用 release。
 # 从 dev 派生而不是 release：构建脚本对 release 一族套链接顺序表，每次链接多花半分多钟。
@@ -102,13 +90,6 @@ debug-assertions = false
 overflow-checks = false
 
 [profile.fast.package."*"]
-opt-level = 3
-
-# Tondo 逐像素地画（CPU 光栅化），轻优化下慢好几倍；用的人上手试时要看得出真实的快慢。
-[profile.fast.package.tondo]
-opt-level = 3
-
-[profile.fast.package.tondo-ui]
 opt-level = 3
 
 [profile.release]
@@ -139,6 +120,8 @@ panic = "abort"
 # 缩放），进度环在软件渲染下画不出来；方块阴影不加遮罩整块贴上去，重画一次深一层，改为只算、只画裁剪框
 # 里那块，方块的可见范围也连阴影一起算；图元的可见范围（`visible_bounds`，变化区域和要不要遮罩都按它）
 # 算上描边伸出的半个线宽、尖角、方头和抗锯齿那一像素。
+# 转着画的 SVG（刷新箭头）按变换画：上游拿变换的 sx、sy 当缩放、丢掉旋转，转着的图标缩小、挪向左上角，
+# 一路留下残影（issue #5 的 LocalSend 窗口）。测试 `a_rotated_icon_is_drawn_turned_where_it_is_laid_out`。用户 2026-12-19 定不提上游。
 #
 # 画面没变的帧不提交：iced 每条消息都让所有窗口重画，上游 wgpu 每次整窗渲染、提交，
 # tiny-skia 没变化也整窗提交。iced_wgpu 保留上一帧的层、表面记着显示的是哪一帧，
@@ -154,8 +137,7 @@ panic = "abort"
 # configure，有的合成器回它时就按有没有父窗口定悬浮、给多大，之后再设就按平铺的尺寸开了。只 vendor 了
 # src 和 build.rs，Cargo.toml 去掉了 example/test 目标。iced_winit 的 `wayland` 模块
 # （src/wayland.rs）记着 iced 窗口 id 和 wl_surface：子窗口建窗时把父窗口的 wl_surface 交给
-# winit；四角擦透明的那一帧 `set_opaque_region` 报「整窗减四角」；`export_toplevel` 经 xdg-foreign 导出
-# 窗口，给同一个进程里另开 Wayland 连接的 Tondo 设置窗口导入、当父窗口。iced_wgpu 的自定义图元可以
+# winit；四角擦透明的那一帧 `set_opaque_region` 报「整窗减四角」。iced_wgpu 的自定义图元可以
 # 实现 `Primitive::repeats` 跟上一帧比（擦角图元每帧都有，不比就永远不能跳过没变的帧），
 # `Renderer::has_transparent_surface` 告诉部件表面带不带 alpha（不带时擦掉的角是黑的）。
 #
@@ -179,11 +161,11 @@ panic = "abort"
 # 画 SVG 时又把每个字体文件解析一遍）。clippy.toml 禁了 `load_system_fonts`。测试在
 # bennu-theme 的 font_families_tests.rs、font_list_tests.rs。分段排的字里，一个纯 ASCII 的词中间换了
 # 字体（粗细、字族、斜体）时不走整词一种字体的快路（src/shape.rs 的 `is_simple_ascii`；上游整词按
-# 词头那段的字体排，搜索结果里「report」只把「port」加粗做不到），测试是 tondo 的
-# `each_span_is_painted_in_its_own_color_where_it_sits`。回退的最后一步（界面字体、各文字和常用的回退都没有的字
+# 词头那段的字体排，搜索结果里「report」只把「port」加粗做不到），测试是 bennu-theme 的
+# `each_span_of_an_ascii_word_is_shaped_with_its_own_font`。回退的最后一步（界面字体、各文字和常用的回退都没有的字
 # 挨个字体找）先查字体的字符表、只加载有缺的字的，找到的记在字体系统里（src/font/fallback/mod.rs、src/shape.rs、
 # src/font/system.rs；上游每款都整个加载再试着排，800 款字体的机器上一个数学字母 9–60 毫秒、常驻多 11 MB），头一款
-# （还不知道缺什么）照上游随便挑一款没禁掉的；测试是 tondo 的 `the_last_fallback_loads_only_faces_with_the_missing_char`、
+# （还不知道缺什么）照上游随便挑一款没禁掉的；测试是 bennu-theme 的 `the_last_fallback_loads_only_faces_with_the_missing_char`、
 # `without_the_interface_font_the_first_installed_face_is_used`。cosmic-text 的 PR 模板要声明不含 AI 生成的
 # 内容，不提上游。
 # 只 vendor 了 src，Cargo.toml 去掉了 vendor 里跑不了的 test/bench 目标。
@@ -197,7 +179,7 @@ panic = "abort"
 # 空格子时和 u32::MAX 比，空格子（u16::MAX）被当成命中，字形号 32640–32767 的字形在格子还空着时拿到
 # 「全是标志」的字形属性，当成附加符号、宽度清零（思源黑体 / Noto Sans CJK 里的「背」「胃」和后一个字
 # 叠在一起）。上游 harfbuzz/harfrust#289 修了，0.4.0 起有；cosmic-text 换到 harfrust 0.4 以上时删掉。
-# 测试是 tondo 的 `ideographs_never_lose_their_width`。只 vendor 了 src，Cargo.toml 去掉了 example 目标
+# 测试是 bennu-theme 的 `ideographs_never_lose_their_width`。只 vendor 了 src，Cargo.toml 去掉了 example 目标
 # 和 dev-dependencies。
 #
 # wayland-backend（0.3.17）一处补丁（src/sys/client_impl/mod.rs 的 `send_request`）：销毁请求用

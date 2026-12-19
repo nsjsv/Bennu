@@ -2,9 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bennu_state::{
-    BrowserSessionStore, StateDatabase, StoredWindowSize, UserSettingsStore, WindowSizeStore,
-};
+use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
 use desktop_linux::{
     installed_terminals, open_terminal_at_directory, open_url, read_desktop_clipboard,
     FileClipboardError, TerminalChoice, WaylandDataDevice,
@@ -160,45 +158,6 @@ pub(crate) fn save_column_width_overrides_command(
             reference_content_width,
         ),
         Message::ColumnWidthOverrideSaved,
-    )
-}
-
-/// 窗口 `window_key` 记住的大小，在后台读库。读不了（没有库、库坏了）当没记过：开窗口照默认大小，不报错。
-pub(crate) async fn read_window_sizes(
-    store: Option<WindowSizeStore>,
-    window_key: &'static str,
-) -> Vec<StoredWindowSize> {
-    let Some(store) = store else {
-        return Vec::new();
-    };
-    let read = tokio::task::spawn_blocking(move || store.read(window_key)).await;
-    match read {
-        Ok(Ok(remembered)) => remembered,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, window_key, "could not read remembered window sizes");
-            Vec::new()
-        }
-        Err(error) => {
-            tracing::warn!(%error, window_key, "could not read remembered window sizes");
-            Vec::new()
-        }
-    }
-}
-
-/// 记下窗口 `window_key` 在一块屏幕上的大小（后台写库）。
-pub(crate) fn save_window_size_command(
-    store: WindowSizeStore,
-    window_key: &'static str,
-    remembered: StoredWindowSize,
-) -> Task<Message> {
-    Task::perform(
-        async move {
-            tokio::task::spawn_blocking(move || store.write(window_key, remembered))
-                .await
-                .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())
-        },
-        Message::SettingsWindowSizeSaved,
     )
 }
 

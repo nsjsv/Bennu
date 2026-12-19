@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::{client, next_event, wait_for};
+use super::{client, next_event, wait_for_broadcast as wait_for};
 use crate::{
     LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveHandle, LinkReceiveServer,
     PrepareUploadResponse, ReceiveReport, ReceivedOutcome,

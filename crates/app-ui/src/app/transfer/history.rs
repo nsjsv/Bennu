@@ -23,8 +23,8 @@ pub(crate) const HISTORY_LIMIT: usize = 200;
 
 #[derive(Debug, Default)]
 pub(crate) struct TransferHistory {
-    /// 新的在前。共享着：开着记录页时每次 `update` 交给界面线程的只是一个引用。
-    pub(crate) records: std::sync::Arc<Vec<HistoryRecord>>,
+    /// 新的在前。
+    pub(crate) records: Vec<HistoryRecord>,
     /// 本次运行产生的记录编号：与时间、进程号一起保证记录号不重。
     next_sequence: u64,
     /// 状态库就绪之前产生的（旧的在前）：随启动读入一起先写进去。
@@ -221,9 +221,8 @@ impl TransferHistory {
                 }
             })
             .collect();
-        let kept = std::sync::Arc::make_mut(&mut self.records);
-        kept.splice(0..0, records.iter().cloned());
-        kept.truncate(HISTORY_LIMIT);
+        self.records.splice(0..0, records.iter().cloned());
+        self.records.truncate(HISTORY_LIMIT);
         records.into_iter().rev().collect()
     }
 
@@ -231,13 +230,12 @@ impl TransferHistory {
     fn merge_loaded(&mut self, loaded: Vec<HistoryRecord>) {
         for record in loaded {
             if !self.records.iter().any(|existing| existing.id == record.id) {
-                std::sync::Arc::make_mut(&mut self.records).push(record);
+                self.records.push(record);
             }
         }
         // 稳定排序：同一时刻的一批保持原来的先后。
-        let kept = std::sync::Arc::make_mut(&mut self.records);
-        kept.sort_by(|a, b| b.at.cmp(&a.at));
-        kept.truncate(HISTORY_LIMIT);
+        self.records.sort_by(|a, b| b.at.cmp(&a.at));
+        self.records.truncate(HISTORY_LIMIT);
     }
 }
 
@@ -308,7 +306,7 @@ impl FileBrowser {
     }
 
     pub(super) fn clear_transfer_history(&mut self) -> Task<Message> {
-        self.transfer_history.records = Default::default();
+        self.transfer_history.records.clear();
         let Some(store) = self.history_store() else {
             return Task::none();
         };
@@ -343,6 +341,7 @@ impl FileBrowser {
                 self.show_message(IncomingMessage {
                     title,
                     text,
+                    lease: None,
                     copied: false,
                 })
             }

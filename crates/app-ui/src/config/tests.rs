@@ -207,7 +207,7 @@ fn user_preferences_round_trip_through_sqlite() {
         .set_visibility(WindowControlKind::Minimize, WindowControlVisibility::Hidden);
     config
         .window_controls
-        .place(WindowControlKind::Close, WindowControlSide::Left, None);
+        .move_to_side(WindowControlKind::Close, WindowControlSide::Left);
     config.icons_view_density = ViewDensityLevel::from_index(6);
     config
         .list_view_preferences

@@ -6,9 +6,9 @@ fn access_becomes_launcher_flags_before_the_tool() {
         .and_reading("/videos/a.srt")
         .and_writing("/tmp/out")
         .with_gpu();
-    let arguments = access.launcher_arguments(Path::new("/usr/bin/ffmpeg"));
+    let command = std_command("/bin/sh", &access);
     assert_eq!(
-        arguments,
+        command.get_args().collect::<Vec<_>>(),
         [
             "--read",
             "/videos/a.mp4",
@@ -18,21 +18,19 @@ fn access_becomes_launcher_flags_before_the_tool() {
             "/tmp/out",
             "--gpu",
             "--",
-            "/usr/bin/ffmpeg",
+            "/bin/sh",
         ]
-        .map(OsString::from)
+        .map(OsStr::new)
     );
 }
 
-/// 工具没装：命令就是工具本身的名字，`spawn` 以 `NotFound` 失败，界面照旧提示安装。
 #[test]
 fn a_missing_tool_still_fails_to_start_as_not_found() {
-    let error = std_command(
-        "bennu-tool-that-is-not-installed",
-        &ToolAccess::system_only(),
-    )
-    .spawn()
-    .unwrap_err();
+    let directory = tempfile::tempdir().unwrap();
+    let tool = directory.path().join("missing");
+    let mut command = std_command(&tool, &ToolAccess::system_only());
+    std::os::unix::fs::symlink("/bin/true", &tool).unwrap();
+    let error = command.spawn().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 }
 

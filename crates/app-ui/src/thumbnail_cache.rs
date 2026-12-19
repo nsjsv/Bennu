@@ -712,14 +712,18 @@ mod tests {
         );
 
         cache.note_scroll_motion(scrolling.clone(), ScrollMotion::Moving);
-        let started = cache
-            .take_next_batch()
-            .into_iter()
-            .map(|work| work.request.source)
+        let batch = cache.take_next_batch();
+        let started = batch
+            .iter()
+            .map(|work| work.request.source.clone())
             .collect::<Vec<_>>();
         assert_eq!(started.len(), 2);
         assert!(started.contains(&elsewhere.source));
         assert!(started.contains(&preview.source));
+        // 双核机器上同时只解两张：先解完的腾出名额，停下的位置才轮得上。
+        for work in &batch {
+            cache.finish(&work.key());
+        }
 
         cache.note_scroll_motion(scrolling, ScrollMotion::Resting);
         let started = cache

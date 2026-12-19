@@ -46,18 +46,21 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    /// 预览域设置（展开层数/后缀规则/大小上限）的变都以持久化或采纳别的进程的改动收尾，
-    /// 这里是引擎配置快照的唯一刷新点，保证引擎读到落盘值。
-    pub(super) fn refresh_preview_engine_config(&mut self) {
+    /// 设置的变都以持久化或采纳别的进程的改动收尾，这里是别处拿着的设置快照的唯一刷新点：
+    /// 预览引擎（展开层数/后缀规则/大小上限）、`FileManager1` 开不开新窗口，保证它们读到落盘值。
+    pub(super) fn refresh_setting_snapshots(&mut self) {
         self.preview_engine.config = bennu_preview::engine::PreviewEngineConfig {
             directory_expand_levels: self.user_config.preview_directory_expand_levels,
             extension_rules: self.user_config.preview_extension_rules.clone(),
             size_limits: self.user_config.preview_size_limits,
         };
+        if let Some(activation) = &self.file_manager_activation {
+            activation.set_launch_window_policy(self.user_config.launch_window_policy.desktop());
+        }
     }
 
     pub(super) fn persist_user_preferences_command(&mut self) -> Task<Message> {
-        self.refresh_preview_engine_config();
+        self.refresh_setting_snapshots();
         if let config::SettingsPersistence::Blocked(recovery) = &self.user_preferences_persistence {
             // 原设置读不了或没能备份：写回会覆盖它，修改本次只在界面上生效。
             let message = recovery.message(self.active_language());

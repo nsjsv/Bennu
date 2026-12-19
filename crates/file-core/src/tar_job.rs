@@ -14,9 +14,9 @@ use crate::{FileError, FileOperationControls};
 
 const PUMP_BUFFER_SIZE: usize = 256 * 1024;
 
-/// 用户自己点的解压、压缩：要写到用户选的地方，不受限。
+/// 用户自己点的解压、压缩：要写到用户选的地方，不进预览沙盒。
 pub(crate) fn tar_command() -> Command {
-    with_tar_environment(Command::new("tar"))
+    with_tar_environment(tool_confinement::file_operation_command("tar"))
 }
 
 /// 预览（列目录、解出一个成员看）：tar 读的是不可信的包，经受限启动器起，只读得到这个包（它调起的

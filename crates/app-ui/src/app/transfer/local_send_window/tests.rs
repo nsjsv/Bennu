@@ -9,22 +9,12 @@ fn browser() -> FileBrowser {
     FileBrowser::new(crate::config::default_user_config()).0
 }
 
-fn staged(browser: &FileBrowser) -> &[StagedItem] {
-    browser
-        .local_send
-        .as_ref()
-        .map_or(&[], |window| window.staged.as_slice())
-}
-
 fn staged_paths(browser: &FileBrowser) -> Vec<PathBuf> {
-    staged(browser)
+    browser
+        .local_send_staged
         .iter()
         .map(|item| item.path.clone())
         .collect()
-}
-
-fn window(browser: &mut FileBrowser) -> &mut LocalSendWindow {
-    browser.local_send.as_mut().expect("LocalSend 窗口开着")
 }
 
 #[test]
@@ -42,10 +32,12 @@ fn staging_skips_archive_members_and_duplicates_then_opens_the_window() {
 
     // 压缩包文件本身是真文件，可以发；包里的成员不行。
     assert_eq!(staged_paths(&browser), vec![file, archive]);
-    assert!(staged(&browser)
+    assert!(browser
+        .local_send_staged
         .iter()
         .all(|item| item.size == StagedSize::Measuring));
     assert!(browser.global_error_notification.is_some());
+    assert!(browser.local_send_window.is_some());
 }
 
 #[test]
@@ -62,14 +54,15 @@ fn sizes_fill_in_by_path_and_results_for_removed_items_are_dropped() {
     browser.accept_staged_size(Path::new("/b"), measured.clone());
 
     assert_eq!(staged_paths(&browser), vec![PathBuf::from("/a")]);
-    assert_eq!(staged(&browser)[0].size, measured);
+    assert_eq!(browser.local_send_staged[0].size, measured);
 }
 
 #[test]
 fn removing_clearing_and_closing_stop_the_size_measurements() {
     let mut browser = browser();
     drop(browser.stage_local_send_paths(vec![PathBuf::from("/a"), PathBuf::from("/b")]));
-    let tokens: Vec<_> = staged(&browser)
+    let tokens: Vec<_> = browser
+        .local_send_staged
         .iter()
         .map(|item| item.measuring.clone())
         .collect();
@@ -78,15 +71,16 @@ fn removing_clearing_and_closing_stop_the_size_measurements() {
     assert!(tokens[0].is_cancelled());
     assert!(!tokens[1].is_cancelled());
 
-    drop(browser.handle_transfer_message(TransferMessage::StagedItemsCleared));
+    browser.clear_staged_items();
     assert!(tokens[1].is_cancelled());
-    assert!(staged(&browser).is_empty());
+    assert!(browser.local_send_staged.is_empty());
 
     drop(browser.stage_local_send_paths(vec![PathBuf::from("/c")]));
-    let token = staged(&browser)[0].measuring.clone();
-    browser.close_local_send_window();
+    let token = browser.local_send_staged[0].measuring.clone();
+    drop(browser.close_local_send_window());
     assert!(token.is_cancelled());
-    assert!(browser.local_send.is_none());
+    assert!(browser.local_send_staged.is_empty());
+    assert_eq!(browser.local_send_window, None);
 }
 
 #[test]
@@ -95,7 +89,7 @@ fn closing_the_window_keeps_sends_that_are_still_running() {
     drop(browser.stage_local_send_paths(vec![PathBuf::from("/a")]));
     crate::app::transfer::tests::start_sending(&mut browser, "phone-fp");
 
-    browser.close_local_send_window();
+    drop(browser.close_local_send_window());
 
     let phone = crate::app::transfer::tests::sample_device("phone-fp");
     assert_eq!(
@@ -154,21 +148,17 @@ fn the_tab_decides_what_the_window_sends() {
 
     drop(browser.handle_transfer_message(TransferMessage::StagedTabSelected(StagedTab::Text)));
     // 文字标签：只有空白时不能发，待发文件不算数。
-    window(&mut browser).text = "  \n ".to_owned();
+    browser.local_send_text = text_editor::Content::with_text("  \n ");
     assert!(!browser.local_send_has_outgoing());
-    drop(
-        browser.handle_transfer_message(TransferMessage::StagedTextChanged(
-            "今晚 8 点\nhttps://x.y".to_owned(),
-        )),
-    );
+    browser.local_send_text = text_editor::Content::with_text("今晚 8 点\nhttps://x.y");
     assert!(browser.local_send_has_outgoing());
     assert_eq!(
         browser.local_send_outgoing(),
         Outgoing::Text("今晚 8 点\nhttps://x.y".to_owned())
     );
 
-    drop(browser.handle_transfer_message(TransferMessage::StagedTextChanged(String::new())));
-    assert!(window(&mut browser).text.is_empty());
+    drop(browser.handle_transfer_message(TransferMessage::StagedTextCleared));
+    assert!(browser.local_send_text.text().trim().is_empty());
     drop(browser.handle_transfer_message(TransferMessage::StagedTabSelected(StagedTab::Files)));
     assert!(browser.local_send_has_outgoing());
 }
@@ -176,13 +166,12 @@ fn the_tab_decides_what_the_window_sends() {
 #[test]
 fn closing_the_window_forgets_the_text_and_returns_to_files() {
     let mut browser = browser();
-    drop(browser.open_local_send_window());
-    window(&mut browser).tab = StagedTab::Text;
-    window(&mut browser).text = "hi".to_owned();
+    browser.local_send_window = Some(iced::window::Id::unique());
+    browser.local_send_tab = StagedTab::Text;
+    browser.local_send_text = text_editor::Content::with_text("hi");
 
-    browser.close_local_send_window();
-    drop(browser.open_local_send_window());
+    drop(browser.close_local_send_window());
 
-    assert_eq!(window(&mut browser).tab, StagedTab::Files);
-    assert!(window(&mut browser).text.is_empty());
+    assert_eq!(browser.local_send_tab, StagedTab::Files);
+    assert!(browser.local_send_text.text().trim().is_empty());
 }

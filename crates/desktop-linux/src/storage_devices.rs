@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+mod fuse_mounts;
+
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::fmt;
@@ -25,6 +27,7 @@ const LOOP_INTERFACE: &str = "org.freedesktop.UDisks2.Loop";
 pub enum StorageDeviceId {
     UdisksObject(String),
     GvfsVolume(String),
+    FuseMount(String),
 }
 
 impl StorageDeviceId {
@@ -34,7 +37,7 @@ impl StorageDeviceId {
 
     pub fn as_str(&self) -> &str {
         match self {
-            Self::UdisksObject(value) | Self::GvfsVolume(value) => value,
+            Self::UdisksObject(value) | Self::GvfsVolume(value) | Self::FuseMount(value) => value,
         }
     }
 }
@@ -44,6 +47,7 @@ impl fmt::Display for StorageDeviceId {
         match self {
             Self::UdisksObject(value) => write!(formatter, "udisks:{value}"),
             Self::GvfsVolume(value) => write!(formatter, "gvfs:{value}"),
+            Self::FuseMount(value) => write!(formatter, "fuse:{value}"),
         }
     }
 }
@@ -142,6 +146,17 @@ pub enum StorageDeviceError {
     ObjectPath(#[from] udisks2::zbus::zvariant::Error),
     #[error("GVfs error: {0}")]
     Gvfs(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("umount {path:?}: {source}")]
+    UnmountIo {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("umount {path:?}: {status}: {stderr}")]
+    UnmountFailed {
+        path: PathBuf,
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
     #[error("storage device action is unavailable: {0}")]
     ActionUnavailable(&'static str),
     #[error("the encrypted volume is locked")]
@@ -161,39 +176,44 @@ impl From<Infallible> for StorageDeviceError {
 }
 
 pub async fn load_storage_devices() -> StorageDeviceSnapshot {
-    let (udisks_result, gvfs_result) = tokio::join!(
+    let (udisks_result, gvfs_result, mounts) = tokio::join!(
         load_udisks_storage_devices(),
         gvfs_devices::load_gvfs_storage_devices(),
+        fuse_mounts::load(),
     );
     merge_storage_device_results(
         udisks_result.map_err(|error| error.to_string()),
         gvfs_result.map_err(|error| error.to_string()),
+        mounts,
     )
 }
 
 fn merge_storage_device_results(
     udisks_result: Result<Vec<StorageDevice>, String>,
     gvfs_result: Result<Vec<StorageDevice>, String>,
+    mut mounts: Vec<fuse_mounts::FuseMount>,
 ) -> StorageDeviceSnapshot {
     let mut snapshot = StorageDeviceSnapshot::default();
-    match udisks_result {
-        Ok(devices) => snapshot.devices.extend(devices),
-        Err(error) => snapshot
-            .provider_failures
-            .push(StorageDeviceProviderFailure {
-                provider: StorageDeviceProvider::Udisks,
-                message: error,
-            }),
+    for (provider, devices) in [
+        (StorageDeviceProvider::Udisks, udisks_result),
+        (StorageDeviceProvider::Gvfs, gvfs_result),
+    ] {
+        match devices {
+            Ok(devices) => snapshot.devices.extend(devices),
+            Err(message) => snapshot
+                .provider_failures
+                .push(StorageDeviceProviderFailure { provider, message }),
+        }
     }
-    match gvfs_result {
-        Ok(devices) => snapshot.devices.extend(devices),
-        Err(error) => snapshot
-            .provider_failures
-            .push(StorageDeviceProviderFailure {
-                provider: StorageDeviceProvider::Gvfs,
-                message: error,
-            }),
-    }
+    let claimed: HashSet<_> = snapshot
+        .devices
+        .iter()
+        .flat_map(|device| device.mount_state.mount_points())
+        .collect();
+    mounts.retain(|mount| !claimed.contains(&mount.path));
+    snapshot
+        .devices
+        .extend(mounts.into_iter().map(StorageDevice::from));
     snapshot.devices.sort_by(|left, right| {
         left.label
             .to_lowercase()
@@ -236,17 +256,12 @@ async fn load_udisks_storage_devices() -> Result<Vec<StorageDevice>, StorageDevi
         }
     }
 
-    devices.sort_by(|left, right| {
-        left.label
-            .to_lowercase()
-            .cmp(&right.label.to_lowercase())
-            .then_with(|| left.id.cmp(&right.id))
-    });
     Ok(devices)
 }
 
 pub async fn mount_storage_device(id: StorageDeviceId) -> Result<PathBuf, StorageDeviceError> {
     match id {
+        StorageDeviceId::FuseMount(_) => Err(StorageDeviceError::ActionUnavailable("mount")),
         StorageDeviceId::GvfsVolume(identity) => gvfs_devices::mount_gvfs_storage_device(identity)
             .await
             .map_err(|error| StorageDeviceError::Gvfs(Box::new(error))),
@@ -292,6 +307,7 @@ pub async fn unlock_storage_device(
 
 pub async fn unmount_storage_device(id: StorageDeviceId) -> Result<(), StorageDeviceError> {
     match id {
+        StorageDeviceId::FuseMount(identity) => fuse_mounts::unmount(identity).await,
         StorageDeviceId::GvfsVolume(identity) => {
             gvfs_devices::unmount_gvfs_storage_device(identity)
                 .await
@@ -311,6 +327,7 @@ pub async fn eject_or_power_off_storage_device(
     id: StorageDeviceId,
 ) -> Result<(), StorageDeviceError> {
     match id {
+        StorageDeviceId::FuseMount(_) => Err(StorageDeviceError::ActionUnavailable("eject")),
         StorageDeviceId::GvfsVolume(identity) => gvfs_devices::remove_gvfs_storage_device(identity)
             .await
             .map_err(|error| StorageDeviceError::Gvfs(Box::new(error))),
@@ -667,7 +684,7 @@ mod tests {
             removal: Some(StorageDeviceRemoval::Eject),
         };
 
-        let snapshot = merge_storage_device_results(Ok(vec![local]), Ok(vec![portable]));
+        let snapshot = merge_storage_device_results(Ok(vec![local]), Ok(vec![portable]), vec![]);
 
         assert_eq!(snapshot.devices.len(), 2);
         assert!(snapshot.provider_failures.is_empty());
@@ -693,6 +710,7 @@ mod tests {
         let snapshot = merge_storage_device_results(
             Ok(vec![device]),
             Err("GVfs backend unavailable".to_owned()),
+            vec![],
         );
 
         assert_eq!(snapshot.devices.len(), 1);
@@ -708,6 +726,7 @@ mod tests {
         let snapshot = merge_storage_device_results(
             Err("UDisks unavailable".to_owned()),
             Err("GVfs unavailable".to_owned()),
+            vec![],
         );
 
         assert!(snapshot.devices.is_empty());

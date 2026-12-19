@@ -224,7 +224,7 @@ impl FileBrowser {
                 || (IconSymbol::Monitor, tr!("LocalSend")),
                 |favorite| {
                     (
-                        crate::app::transfer::device_icon(favorite.device_type.as_deref()),
+                        crate::view::device_icon(favorite.device_type.as_deref()),
                         favorite.alias.clone(),
                     )
                 },

@@ -5,8 +5,6 @@
 //!   在第一次提交之前发 `xdg_toplevel.set_parent`。合成器据此把子窗口当对话框——悬浮、摆在父窗口旁、
 //!   保持在它上面。
 //! - `wl_surface.set_opaque_region`：窗口四角擦成透明的帧，告诉合成器哪块仍不透明。
-//! - 导出窗口（xdg-foreign）：同一个进程里另开 Wayland 连接的界面（设置窗口）要挂在 iced 的窗口下面，
-//!   拿导出的句柄在它自己的连接上导入、设成父窗口。
 //!
 //! X11 上这些函数什么都不做（winit 的 X11 `parent_window` 是把窗口嵌进父窗口，不是 transient-for）。
 
@@ -21,19 +19,6 @@ pub fn set_parent(child: Id, parent: Id) {
     imp::set_parent(child, parent);
     #[cfg(not(all(target_os = "linux", feature = "wayland")))]
     let _ = (child, parent);
-}
-
-/// 把 `window` 导出给别的 Wayland 连接当父窗口用（xdg-foreign v2），返回句柄。同一个窗口只导出一次，
-/// 句柄一直有效到窗口关上。合成器不支持、不是 Wayland 窗口时没有。要等合成器回一趟句柄（一次往返），
-/// 只在开那个子窗口时调。
-pub fn export_toplevel(window: Id) -> Option<String> {
-    #[cfg(all(target_os = "linux", feature = "wayland"))]
-    return imp::export_toplevel(window);
-    #[cfg(not(all(target_os = "linux", feature = "wayland")))]
-    {
-        let _ = window;
-        None
-    }
 }
 
 /// 能不能用 [`mark_corners_transparent`]：Wayland 窗口，而且拿到了建不透明区域要用的全局对象。
@@ -100,10 +85,6 @@ mod imp {
     use wayland_client::{
         Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
     };
-    use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2::{
-        self, ZxdgExportedV2,
-    };
-    use wayland_protocols::xdg::foreign::zv2::client::zxdg_exporter_v2::ZxdgExporterV2;
     use winit::raw_window_handle::{
         HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
         WaylandWindowHandle,
@@ -118,36 +99,13 @@ mod imp {
         connection: Connection,
         /// 建 region 用，和 wl_compositor、wl_region 活得一样久；注册表的事件也进这个队列。
         queue: EventQueue<Globals>,
-        globals: Globals,
         compositor: Option<WlCompositor>,
-        exporter: Option<ZxdgExporterV2>,
         surfaces: FxHashMap<Id, WlSurface>,
-        /// 导出过的窗口：销毁它就撤销导出，所以和窗口活得一样久。
-        exported: FxHashMap<Id, ZxdgExportedV2>,
         /// 声明了、还没建窗的子窗口 → 父窗口；建窗时取走。
         parents: FxHashMap<Id, Id>,
     }
 
-    /// 这个队列上收到的：导出的窗口各自的句柄。
-    #[derive(Default)]
-    struct Globals {
-        handles: FxHashMap<ObjectId, String>,
-    }
-
-    impl Dispatch<ZxdgExportedV2, ()> for Globals {
-        fn event(
-            state: &mut Self,
-            exported: &ZxdgExportedV2,
-            event: zxdg_exported_v2::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            if let zxdg_exported_v2::Event::Handle { handle } = event {
-                let _ = state.handles.insert(exported.id(), handle);
-            }
-        }
-    }
+    struct Globals;
 
     impl Dispatch<WlRegistry, GlobalListContents> for Globals {
         fn event(
@@ -163,7 +121,6 @@ mod imp {
 
     delegate_noop!(Globals: ignore WlCompositor);
     delegate_noop!(Globals: ignore WlRegion);
-    delegate_noop!(Globals: ignore ZxdgExporterV2);
 
     impl WaylandWindows {
         fn connect(window: &winit::window::Window) -> Option<Self> {
@@ -188,18 +145,11 @@ mod imp {
                 .bind::<WlCompositor, _, _>(&queue.handle(), 1..=1, ())
                 .inspect_err(|error| log::warn!("bind wl_compositor: {error}"))
                 .ok();
-            // 只是绑上，用到导出时才发请求；合成器没有就不能给别的连接当父窗口。
-            let exporter = globals
-                .bind::<ZxdgExporterV2, _, _>(&queue.handle(), 1..=1, ())
-                .ok();
             Some(Self {
                 connection,
                 queue,
-                globals: Globals::default(),
                 compositor,
-                exporter,
                 surfaces: FxHashMap::default(),
-                exported: FxHashMap::default(),
                 parents: FxHashMap::default(),
             })
         }
@@ -282,7 +232,7 @@ mod imp {
             return;
         };
         // 注册表一直在往这个队列里发全局对象增减（接显示器等），没人派发会一直攒着。
-        let _ = windows.queue.dispatch_pending(&mut windows.globals);
+        let _ = windows.queue.dispatch_pending(&mut Globals);
         let (Some(compositor), Some(window)) =
             (&windows.compositor, windows.surfaces.get(&window))
         else {
@@ -296,27 +246,6 @@ mod imp {
         region.add(0, corner, width, (height - 2 * corner).max(0));
         window.set_opaque_region(Some(&region));
         region.destroy();
-    }
-
-    pub(super) fn export_toplevel(window: Id) -> Option<String> {
-        let mut windows = windows();
-        let windows = windows.as_mut()?;
-        if let Some(exported) = windows.exported.get(&window) {
-            return windows.globals.handles.get(&exported.id()).cloned();
-        }
-        let surface = windows.surfaces.get(&window)?;
-        let exported = windows.exporter.as_ref()?.export_toplevel(
-            surface,
-            &windows.queue.handle(),
-            (),
-        );
-        // 合成器收到请求马上回句柄。
-        if let Err(error) = windows.queue.roundtrip(&mut windows.globals) {
-            log::warn!("export wayland window {window:?}: {error}");
-        }
-        let handle = windows.globals.handles.get(&exported.id()).cloned();
-        let _ = windows.exported.insert(window, exported);
-        handle
     }
 
     pub(super) fn window_created(id: Id, window: &winit::window::Window) {
@@ -349,10 +278,6 @@ mod imp {
             return;
         };
         let _ = windows.surfaces.remove(&id);
-        if let Some(exported) = windows.exported.remove(&id) {
-            let _ = windows.globals.handles.remove(&exported.id());
-            exported.destroy();
-        }
         windows
             .parents
             .retain(|child, parent| *child != id && *parent != id);

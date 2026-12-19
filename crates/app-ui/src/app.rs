@@ -9,6 +9,7 @@ pub(crate) mod archive_member_password;
 #[cfg(test)]
 mod archive_member_password_tests;
 pub(crate) mod archive_password;
+mod auxiliary_window;
 mod batch_rename;
 pub(crate) mod checksum;
 mod column_resize;
@@ -152,6 +153,7 @@ mod window_control_settings;
 mod windows;
 mod x11_dnd;
 
+use auxiliary_window::AuxiliaryWindow;
 pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
 pub(crate) use super_box::{super_box_input_id, SuperBoxMessage};
@@ -213,14 +215,14 @@ use crate::model::ConvertState;
 use crate::model::{
     AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BreadcrumbDropTargetBounds,
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
-    ContextMenuSettingsPage, ContextMenuState, CreatedEntryAfter, DestructiveActionConfirmation,
-    DirectoryOrderPhase, FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt,
-    FileDropSessionState, FilePropertiesState, IconGridExpansionState, IconGridViewport,
-    ListColumnKind, Message, PaneAddressBarTransition, PaneAddressEditingSession,
-    PaneDragPointerPress, PaneDragState, PreviewState, PreviewWindowProfile, SearchServiceState,
-    SelectionMarquee, SettingsCategory, SettingsSubpage, SidebarBookmarkDragState,
-    SidebarBookmarkDropSlot, SidebarLocation, StartupDirectoryValidationRequest, TabDragState,
-    TransferConflictState, TrashRefreshState,
+    ContextMenuSettingsDragState, ContextMenuSettingsPage, ContextMenuState, CreatedEntryAfter,
+    DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDragSpringHover,
+    FileDragState, FileDropPrompt, FileDropSessionState, FilePropertiesState,
+    IconGridExpansionState, IconGridViewport, ListColumnKind, Message, PaneAddressBarTransition,
+    PaneAddressEditingSession, PaneDragPointerPress, PaneDragState, PreviewState,
+    PreviewWindowProfile, SearchServiceState, SelectionMarquee, SettingsCategory, SettingsSubpage,
+    SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarLocation,
+    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -230,7 +232,7 @@ use crate::sidebar_devices::SidebarDeviceState;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
-use crate::view::{view_browser, window_shell};
+use crate::view::{view_browser, view_properties_window, view_settings_window, window_shell};
 use ::file_operations::FileOperationQueue;
 use bennu_preview::preview_window_chrome::preview_pin_button;
 use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
@@ -343,26 +345,29 @@ pub(crate) struct FileBrowser {
     pub(crate) clipboard_batch: Option<ClipboardBatch>,
     pub(crate) transfer_conflict: Option<TransferConflictState>,
     pub(crate) destructive_action_confirmation: Option<DestructiveActionConfirmation>,
-    /// 设置窗口开着时它开在哪、多大（窗口本身在 `tondo_windows` 上）。
-    pub(crate) settings_window: Option<crate::tondo_windows::SettingsWindow>,
-    /// 用 Tondo 画的窗口（设置……）的界面线程：开着这样的窗口才有，一个都不开了就丢掉、线程退出。
-    tondo_windows: Option<crate::tondo_windows::TondoWindows>,
-    /// 界面线程起过几次：每次一份新的消息通道，订阅按它认。
-    tondo_windows_generation: u64,
+    settings_window: Option<window::Id>,
+    properties_window: Option<window::Id>,
     pub(crate) properties: Option<FilePropertiesState>,
     properties_load_generation: u64,
+    /// 发送到手机辅助窗口（bennu-transfer）。
+    pub(crate) transfer_window: Option<window::Id>,
     /// LocalSend 收发任务（进任务面板）；设备行显示每台设备最新的那次发送。
     pub(crate) transfer_tasks: transfer::TransferTasks,
     /// 两个传输窗口各自勾选的设备；关哪个窗口清哪份。
     pub(crate) checked_devices: transfer::CheckedDevices,
-    /// 开着的 LocalSend 窗口里的待发列表、文字、"按 IP 添加"表单；没开是 None。
-    pub(crate) local_send: Option<transfer::LocalSendWindow>,
+    /// LocalSend 窗口（bennu-localsend）与它的待发列表、"按 IP 添加"表单；关窗即清空。
+    pub(crate) local_send_window: Option<window::Id>,
+    pub(crate) local_send_staged: Vec<transfer::StagedItem>,
+    pub(crate) favorite_address_form: Option<transfer::FavoriteAddressForm>,
     /// LocalSend 窗口停在"设备"还是"记录"标签（关窗不重置：下次打开还在原来那页）。
     pub(crate) local_send_page: transfer::LocalSendPage,
     /// LocalSend 传输记录（新的在前，启动时从状态库读入）。
     pub(crate) transfer_history: transfer::TransferHistory,
     /// 通过链接接收（本机卡片里的二维码）。
     pub(crate) link_receiving: transfer::LinkReceiving,
+    /// 待发卡片停在"文件"还是"文字"标签，与要发的文字。
+    pub(crate) local_send_tab: transfer::StagedTab,
+    pub(crate) local_send_text: iced::widget::text_editor::Content,
     /// 设置页收藏设备改名的输入（证书指纹 → 正在输入的名字），回车提交后清掉。
     pub(crate) favorite_alias_inputs: HashMap<String, String>,
     /// 常驻 LocalSend 服务运行时；None = 未启动或启动失败。
@@ -423,6 +428,7 @@ pub(crate) struct FileBrowser {
     pub(crate) preview_extension_inputs: [String; 7],
     pub(crate) preview_extension_input_errors: [Option<String>; 7],
     pub(crate) preview_extension_expanded: [bool; 7],
+    pub(crate) preview_extension_reset_confirmation: Option<usize>,
     pub(crate) preview_directory_expand_levels_input: String,
     pub(crate) preview_directory_expand_levels_error: Option<String>,
     pub(crate) startup_custom_directory_input: String,
@@ -451,8 +457,8 @@ pub(crate) struct FileBrowser {
     pub(crate) terminal_panel: crate::terminal_panel::TerminalPanelState,
     pub(crate) selected_settings_category: SettingsCategory,
     pub(crate) context_menu_settings_page: ContextMenuSettingsPage,
-    /// 设置里等着确认的恢复默认（确认框开着）。
-    pub(crate) settings_reset: Option<crate::model::SettingsReset>,
+    pub(crate) context_menu_reset_confirmation: Option<ContextMenuSettingsPage>,
+    pub(crate) context_menu_settings_drag: Option<ContextMenuSettingsDragState>,
     /// 设置页文件条目预览中悬停展开的组锚点;None = 无展开。
     pub(crate) context_menu_preview_expansion: Option<FileAreaMenuItem>,
     pub(crate) settings_subpage: Option<SettingsSubpage>,
@@ -615,6 +621,7 @@ impl FileBrowser {
         self.preview_engine.preview_window_bottom_controls.advance();
         self.advance_terminal_panel_height_animation();
         self.advance_terminal_tab_shift_animations();
+        self.advance_device_refresh_spin();
         // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠、图标展开），
         // 逐帧把视口收进新内容。
         Task::batch([
@@ -719,6 +726,10 @@ impl FileBrowser {
         startup_rendering_environment: StartupRenderingEnvironment,
     ) -> (Self, Task<Message>) {
         startup_trace::mark_once("file_browser_new_started");
+        // 认领主实例时用的可能是命令行的 `--new-window`；之后别的程序叫 `FileManager1` 时按设置走。
+        if let Some(activation) = &file_manager_activation {
+            activation.set_launch_window_policy(user_config.launch_window_policy.desktop());
+        }
         let window_icon_appearance = Self::startup_appearance(&user_config);
         let placeholder_dir = PathBuf::from("/");
         let options = ScanOptions::default();
@@ -818,16 +829,20 @@ impl FileBrowser {
             transfer_conflict: None,
             destructive_action_confirmation: None,
             settings_window: None,
-            tondo_windows: None,
-            tondo_windows_generation: 0,
+            properties_window: None,
             properties: None,
             properties_load_generation: 0,
+            transfer_window: None,
             transfer_tasks: transfer::TransferTasks::default(),
             checked_devices: transfer::CheckedDevices::default(),
-            local_send: None,
+            local_send_window: None,
+            local_send_staged: Vec::new(),
+            favorite_address_form: None,
             local_send_page: transfer::LocalSendPage::Devices,
             transfer_history: transfer::TransferHistory::default(),
             link_receiving: transfer::LinkReceiving::default(),
+            local_send_tab: transfer::StagedTab::Files,
+            local_send_text: iced::widget::text_editor::Content::new(),
             favorite_alias_inputs: HashMap::new(),
             transfer_runtime: None,
             transfer_receiver_role: transfer::ReceiverRole::Unclaimed,
@@ -873,6 +888,7 @@ impl FileBrowser {
             preview_extension_inputs: [const { String::new() }; 7],
             preview_extension_input_errors: [const { None }; 7],
             preview_extension_expanded: [false; 7],
+            preview_extension_reset_confirmation: None,
             preview_directory_expand_levels_input: user_config
                 .preview_directory_expand_levels
                 .to_string(),
@@ -900,7 +916,8 @@ impl FileBrowser {
             terminal_panel: crate::terminal_panel::TerminalPanelState::new(),
             selected_settings_category: SettingsCategory::General,
             context_menu_settings_page: ContextMenuSettingsPage::FileEntry,
-            settings_reset: None,
+            context_menu_reset_confirmation: None,
+            context_menu_settings_drag: None,
             context_menu_preview_expansion: None,
             settings_subpage: None,
             search_service,
@@ -1025,16 +1042,11 @@ impl FileBrowser {
         }
 
         let mut subscriptions = vec![event::listen_with(global_event_message)];
-        subscriptions.extend(
-            self.tondo_windows
-                .as_ref()
-                .map(|windows| windows.subscription()),
-        );
         // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
         if let Some(runtime) = &self.transfer_runtime {
             subscriptions.push(transfer_service::local_send_event_subscription(
                 runtime.generation,
-                runtime.events.resubscribe(),
+                runtime.events.share(),
             ));
             if self.waits_for_receiver_lock() {
                 subscriptions.push(transfer::receiver_lock_subscription());
@@ -1170,6 +1182,7 @@ impl FileBrowser {
             || self.icon_grid_expansion_animation_is_active()
             || self.sidebar_bookmark_motion_is_active()
             || self.terminal_panel.is_animating()
+            || self.device_refresh_is_spinning()
             || self.toolbar_editing_animation_is_active()
         {
             subscriptions.push(
@@ -1220,11 +1233,6 @@ impl FileBrowser {
             .active(self.user_config.theme_mode, self.user_config.color_scheme)
     }
 
-    /// 现在是深色（跟随系统时按系统）：Tondo 画的窗口跟着它。
-    pub(crate) fn is_dark(&self) -> bool {
-        self.theme(self.main_window).extended_palette().is_dark
-    }
-
     fn window_frame<'a>(
         &'a self,
         window: window::Id,
@@ -1265,9 +1273,27 @@ impl FileBrowser {
     }
 
     fn window_content(&self, window: window::Id) -> Element<'_, Message> {
-        match self.is_preview_window(window) {
-            true => self.view_preview_window(window),
-            false => self.view_main_or_closing_window(window),
+        match self.auxiliary_window(window) {
+            Some(AuxiliaryWindow::Settings) => view_settings_window(self, window),
+            Some(AuxiliaryWindow::Properties) => self.window_frame(window, |shell| {
+                view_properties_window(
+                    self.properties.as_ref(),
+                    self.user_config.file_icon_style,
+                    shell,
+                )
+            }),
+            Some(AuxiliaryWindow::Transfer) => self.single_window_view(
+                window,
+                HeaderBar::new().title(tr!("Send to Phone")),
+                crate::view::view_transfer_window(self),
+            ),
+            Some(AuxiliaryWindow::LocalSend) => self.single_window_view(
+                window,
+                crate::view::local_send_header(self),
+                crate::view::view_local_send_window(self),
+            ),
+            Some(AuxiliaryWindow::Preview) => self.view_preview_window(window),
+            None => self.view_main_or_closing_window(window),
         }
     }
 

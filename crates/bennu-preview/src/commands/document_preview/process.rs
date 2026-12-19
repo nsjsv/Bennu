@@ -40,6 +40,8 @@ pub(super) struct DocumentToolOutput {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DocumentToolError {
     NotFound,
+    /// 要私有 /tmp 的工具，系统不让建用户命名空间，启动器没起它（`tool_confinement::exit`）。
+    PrivateDirsRefused,
     Failed(String),
 }
 
@@ -47,6 +49,9 @@ impl DocumentToolError {
     pub(super) fn into_message(self) -> String {
         match self {
             Self::NotFound => "document preview tool was not found".to_owned(),
+            Self::PrivateDirsRefused => {
+                "this system refuses the user namespaces the tool's sandbox needs".to_owned()
+            }
             Self::Failed(message) => message,
         }
     }
@@ -244,6 +249,9 @@ fn completed_document_tool_output(
         return Err(DocumentToolError::Failed(format!(
             "{label} stderr exceeded the safety limit"
         )));
+    }
+    if status.code() == Some(tool_confinement::exit::PRIVATE_DIRS_REFUSED) {
+        return Err(DocumentToolError::PrivateDirsRefused);
     }
     if !status.success() {
         let detail = external_diagnostic(&stderr.bytes)

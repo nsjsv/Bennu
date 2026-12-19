@@ -92,20 +92,12 @@ impl FileBrowser {
         self.pending_browser_session_save = false;
         // 拖放线程借着主窗口的面和连接：先等它退完，再关主窗口。
         self.wayland_dnd = None;
-        // 用 Tondo 画的窗口不是 iced 的窗口，不用等：各走自己的收尾（取消二维码会话、停掉还在读的属性……），
-        // 界面线程跟着关窗口、退出。设置窗口拖过的大小和关窗口一起记下来。
-        let open_side_windows = crate::tondo_windows::WindowsSnapshot::of(self)
-            .map_or_else(Vec::new, |snapshot| snapshot.open_windows());
-        let mut close_commands: Vec<_> = open_side_windows
-            .into_iter()
-            .map(|window| self.close_side_window(window))
-            .collect();
-        self.tondo_windows = None;
+        let mut close_commands = Vec::new();
         let mut pending_window_ids = HashSet::new();
-        // 预览窗口走自己的关闭收尾（内容还给面板……），不只丢掉 id。
-        if let Some(window) = self.preview_engine.preview_window {
+        // 每种辅助窗口都走自己的关闭收尾（如传输窗口取消二维码会话），不只丢掉 id。
+        for (kind, window) in self.open_auxiliary_windows() {
             pending_window_ids.insert(window);
-            close_commands.push(self.close_preview_window());
+            close_commands.push(self.close_auxiliary_window_of(kind));
         }
         if !matches!(window_fact, ShutdownWindowFact::AlreadyClosed(window) if window == self.main_window)
         {
@@ -133,13 +125,12 @@ impl FileBrowser {
         }
         if pending_windows_are_empty {
             startup_trace::mark("window_close_commands_completed");
-            // 没有要等着关的窗口：剩下的只有记设置窗口大小那一件，和关机提交一起发。
-            return Task::batch([
-                Task::batch(close_commands),
-                self.start_application_shutdown_persistence(),
-            ]);
+            return self.start_application_shutdown_persistence();
         }
-        let close_task = Task::batch(close_commands);
+        let close_task = match close_commands.len() {
+            1 => close_commands.pop().expect("one close command"),
+            _ => Task::batch(close_commands),
+        };
         close_task.chain(Task::done(Message::ApplicationWindowCloseCommandsFinished))
     }
 

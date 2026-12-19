@@ -27,7 +27,8 @@ pub use convert::{
     QualitySpec, ResizeSpec, TrimRange, VideoRotation, VideoSound, VideoTargetFormat,
 };
 mod rename_noreplace;
-pub(crate) use rename_noreplace::{move_without_replacing, rename_noreplace, NoReplaceRenameError};
+pub(crate) use entry_moves::{move_without_replacing, SystemEntryFilesystem};
+pub(crate) use rename_noreplace::NoReplaceRenameError;
 mod transfer_metadata;
 mod transfer_object;
 mod transfer_strategy;

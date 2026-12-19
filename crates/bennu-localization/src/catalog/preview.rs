@@ -200,6 +200,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Office preview source is not a regular file", "Office 预览源不是普通文件"),
     ("Could not create Office preview workspace: %1", "无法创建 Office 预览工作区：%1"),
     ("Office document converter is unavailable", "Office 文档转换器不可用"),
+    ("Office preview is off on this system: it does not allow the user namespaces that keep LibreOffice away from your files.", "这台系统上 Office 预览已关闭：系统不让建用户命名空间，没法把 LibreOffice 和你的文件隔开。"),
     ("Could not convert Office document: %1", "无法转换 Office 文档：%1"),
     ("LibreOffice did not produce a PDF", "LibreOffice 未生成 PDF"),
     ("LibreOffice produced more than one output", "LibreOffice 生成了多个输出文件"),

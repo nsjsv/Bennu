@@ -5,7 +5,7 @@ use crate::model::{Message, NavigationMode};
 use file_operations::TransferAccess;
 use iced::Task;
 impl FileBrowser {
-    pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
+    pub(super) fn update(&mut self, message: Message) -> Task<Message> {
         if !self.application_shutdown_phase.is_running() {
             return match message {
                 Message::FileOperationFinished(task_id, completion) => {
@@ -57,7 +57,6 @@ impl FileBrowser {
         let root_groups_command = self.compute_stale_root_groups();
         let window_icon_command = self.sync_window_icons();
         let tab_strip_command = self.reveal_active_tabs();
-        self.sync_tondo_windows();
         Task::batch([
             command,
             right_preview_panel_command,
@@ -565,7 +564,6 @@ impl FileBrowser {
                 self.start_shortcut_capture(action, slot)
             }
             Message::ShortcutCaptureCanceled => self.cancel_shortcut_capture(),
-            Message::ShortcutKeyRecorded(press) => self.record_shortcut_key(press),
             Message::ShortcutCapturedKeyRemoved => self.remove_captured_shortcut_key(),
             Message::ShortcutBindingReset(action) => self.reset_shortcut_keys(action),
             Message::WindowPointerReleased(status) => {
@@ -768,10 +766,6 @@ impl FileBrowser {
             Message::SearchPathConfigurationRetryPressed => self.retry_search_path_configuration(),
             Message::SearchServiceRestartRequested => self.restart_search_service(),
             Message::SearchServiceForceRestartPressed => self.press_force_restart_search_service(),
-            Message::SearchServiceForceRestartCanceled => {
-                self.search_service.cancel_force_restart_confirmation();
-                Task::none()
-            }
             Message::SearchServiceRecoveryFinished(action, outcome) => {
                 self.accept_search_service_recovery(action, outcome)
             }
@@ -823,24 +817,7 @@ impl FileBrowser {
             }
             Message::ObservedDirectoryChanges(change) => self.reload_observed_directory(change),
             Message::SettingsOpened => self.open_settings(),
-            Message::SettingsWindowPlaced { screen, remembered } => {
-                self.open_settings_window(screen, &remembered)
-            }
-            Message::SettingsWindowResized(size) => {
-                if let Some(window) = &mut self.settings_window {
-                    window.resized(size);
-                }
-                Task::none()
-            }
-            Message::SettingsWindowSizeSaved(result) => {
-                if let Err(error) = result {
-                    tracing::warn!(%error, "could not remember the settings window size");
-                }
-                Task::none()
-            }
             Message::SettingsCategorySelected(category) => self.select_settings_category(category),
-            Message::SideWindowClosed(window) => self.close_side_window(window),
-            Message::SideWindowKey(window, press) => self.side_window_key(window, press),
             Message::SettingsSubpageOpened(subpage) => self.select_settings_subpage(subpage),
             Message::SettingsSubpageClosed => self.close_settings_subpage(),
             Message::AboutRepositoryLinkPressed => {
@@ -858,29 +835,29 @@ impl FileBrowser {
                 self.show_global_error_from(GlobalErrorSource::Launch, error);
                 Task::none()
             }
-            Message::ContextMenuSettingsPageSelected(page) => {
-                self.select_context_menu_settings_page(page)
+            Message::ContextMenuSettingsPageShifted(step) => {
+                self.shift_context_menu_settings_page(step)
             }
             Message::ContextMenuSettingsItemToggled { page, index } => {
                 self.toggle_context_menu_settings_item(page, index)
             }
-            Message::ContextMenuSettingsItemMoved { page, from, to } => {
-                self.move_context_menu_settings_item(page, from, to)
+            Message::ContextMenuSettingsDragStarted { page, index } => {
+                self.start_context_menu_settings_drag(page, index)
             }
-            Message::SettingsResetRequested(reset) => {
-                self.settings_reset = Some(reset);
-                Task::none()
+            Message::ContextMenuSettingsResetRequested(page) => {
+                self.request_context_menu_settings_reset(page)
             }
-            Message::SettingsResetConfirmed => self.confirm_settings_reset(),
-            Message::SettingsResetCanceled => {
-                self.settings_reset = None;
-                Task::none()
+            Message::ContextMenuSettingsResetConfirmed(page) => {
+                self.confirm_context_menu_settings_reset(page)
             }
             Message::WindowControlVisibilityToggled(kind) => {
                 self.toggle_window_control_visibility(kind)
             }
-            Message::WindowControlPlaced { kind, side, before } => {
-                self.place_window_control(kind, side, before)
+            Message::WindowControlSideSelected(kind, side) => {
+                self.select_window_control_side(kind, side)
+            }
+            Message::WindowControlMoveRequested(kind, direction) => {
+                self.move_window_control_within_side(kind, direction)
             }
             Message::WindowControlsReset => self.reset_window_controls(),
             Message::SidebarStyleSelected(style) => self.select_sidebar_style(style),
@@ -921,10 +898,20 @@ impl FileBrowser {
             Message::PreviewExtensionExpandToggled(kind_index) => {
                 self.preview_extension_expanded[kind_index] =
                     !self.preview_extension_expanded[kind_index];
+                // 确认区只存在于展开态，切换折叠状态时一并撤销。
+                if self.preview_extension_reset_confirmation == Some(kind_index) {
+                    self.preview_extension_reset_confirmation = None;
+                }
                 Task::none()
             }
             Message::PreviewExtensionRemoved(kind_index, extension) => {
                 self.remove_preview_extension(kind_index, &extension)
+            }
+            Message::PreviewExtensionResetRequested(kind_index) => {
+                self.request_preview_extension_reset(kind_index)
+            }
+            Message::PreviewExtensionResetConfirmed(kind_index) => {
+                self.confirm_preview_extension_reset(kind_index)
             }
             Message::LanguageSettingSelected(language_setting) => {
                 self.select_language_setting(language_setting)

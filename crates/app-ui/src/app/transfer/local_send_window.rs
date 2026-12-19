@@ -2,42 +2,32 @@
 //!
 //! Bennu 的拖放只在主窗口上收（Wayland、X11 两套底层都是单窗口），所以文件经
 //! 侧栏"LocalSend"落点或窗口里的选择器进待发列表，再点设备发送；也可以切到"文字"
-//! 标签发一段文字。待发列表、文字、"按 IP 添加"表单都在 [`LocalSendWindow`] 里，随窗口：
-//! 关窗整个丢掉（还在测的大小跟着停），进行中的直推不受影响。
+//! 标签发一段文字。待发列表、文字、"按 IP 添加"表单与设备勾选随窗口：关窗即清空，
+//! 进行中的直推不受影响。
 
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use iced::widget::text_editor;
+use iced::{window, Size, Task};
 use tokio_util::sync::CancellationToken;
 
 use super::super::FileBrowser;
-use super::{FavoriteAddressForm, Outgoing, TransferMessage};
+use super::{Outgoing, TransferMessage};
 use crate::directory_summary::{measure_directories, MeasureFailure, RecursiveTotalSize};
 use crate::model::Message;
+use bennu_preview::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 
-/// 开着的 LocalSend 窗口里的东西：没开就没有。
-#[derive(Default)]
-pub(crate) struct LocalSendWindow {
-    pub(crate) staged: Vec<StagedItem>,
-    /// 待发卡片停在"文件"还是"文字"标签。
-    pub(crate) tab: StagedTab,
-    /// 要发的文字：发完还在，可以接着发给别人。
-    pub(crate) text: String,
-    /// 展开着的"按 IP 添加"表单。
-    pub(crate) address_form: Option<FavoriteAddressForm>,
-}
+const LOCAL_SEND_WINDOW_APP_ID: &str = "bennu-localsend";
+const DEFAULT_WIDTH: f32 = 440.0;
+const DEFAULT_HEIGHT: f32 = 560.0;
+const MIN_WIDTH: f32 = 360.0;
+const MIN_HEIGHT: f32 = 420.0;
 
-/// 待发列表里的一项：路径 + 大小（文件夹递归算，后台进行）。丢掉它（移出列表、关窗口）就停掉还在测的大小。
+/// 待发列表里的一项：路径 + 大小（文件夹递归算，后台进行）。
 pub(crate) struct StagedItem {
     pub(crate) path: PathBuf,
     pub(crate) size: StagedSize,
     measuring: CancellationToken,
-}
-
-impl Drop for StagedItem {
-    fn drop(&mut self) {
-        self.measuring.cancel();
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,42 +61,64 @@ pub(crate) enum ChooserTarget {
 }
 
 impl FileBrowser {
-    /// 侧栏入口：打开或提到前面。
+    /// 侧栏入口：打开或聚焦窗口。
     pub(super) fn open_local_send_window(&mut self) -> Task<Message> {
-        let command = self.prepare_auxiliary_window_open();
-        match self.local_send {
-            Some(_) => self.raise_tondo_window(crate::tondo_windows::SideWindow::LocalSend),
-            None => self.local_send = Some(LocalSendWindow::default()),
-        }
-        command
+        Task::batch([
+            self.prepare_auxiliary_window_open(),
+            self.ensure_local_send_window(),
+        ])
     }
 
-    pub(in crate::app) fn close_local_send_window(&mut self) {
+    fn ensure_local_send_window(&mut self) -> Task<Message> {
+        if let Some(window) = self.local_send_window {
+            self.focused_window = window;
+            return window::gain_focus(window);
+        }
+        let (window, command) = open_child_window(
+            self.main_window,
+            local_send_window_settings(self.window_icon()),
+        );
+        self.local_send_window = Some(window);
+        self.focused_window = window;
+        command.discard()
+    }
+
+    pub(in crate::app) fn close_local_send_window(&mut self) -> Task<Message> {
         self.stop_link_receive();
-        self.local_send = None;
+        for item in self.local_send_staged.drain(..) {
+            item.measuring.cancel();
+        }
+        self.local_send_tab = StagedTab::Files;
+        self.local_send_text = text_editor::Content::new();
+        // 还在连的结果回来时对不上表单，会被丢掉。
+        self.favorite_address_form = None;
         self.checked_devices
             .clear(super::DeviceListOwner::LocalSendWindow);
+        let Some(window) = self.local_send_window.take() else {
+            return Task::none();
+        };
+        self.clear_closed_window_focus(window);
+        window::close(window)
     }
 
     /// 进待发列表的唯一入口（侧栏落点、选择器）：已在列表里的不重复加；其余追加并后台测
     /// 大小，然后打开窗口。
     pub(in crate::app) fn stage_local_send_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
-        let paths = self.sendable_paths(paths);
-        let mut commands = vec![self.open_local_send_window()];
-        let window = self.local_send.get_or_insert_with(LocalSendWindow::default);
-        for path in paths {
-            if window.staged.iter().any(|item| item.path == path) {
+        let mut measurements = Vec::new();
+        for path in self.sendable_paths(paths) {
+            if self.local_send_staged.iter().any(|item| item.path == path) {
                 continue;
             }
             let measuring = CancellationToken::new();
-            commands.push(measure_staged_size(path.clone(), measuring.clone()));
-            window.staged.push(StagedItem {
+            measurements.push(measure_staged_size(path.clone(), measuring.clone()));
+            self.local_send_staged.push(StagedItem {
                 path,
                 size: StagedSize::Measuring,
                 measuring,
             });
         }
-        Task::batch(commands)
+        measurements.push(self.open_local_send_window());
+        Task::batch(measurements)
     }
 
     /// 拖进来的路径里能发的：压缩包里的虚拟路径发不了，跳过并提示一次。
@@ -127,9 +139,8 @@ impl FileBrowser {
     /// 结果量的也是这个路径，照样可用。
     pub(super) fn accept_staged_size(&mut self, path: &Path, size: StagedSize) {
         if let Some(item) = self
-            .local_send
+            .local_send_staged
             .iter_mut()
-            .flat_map(|window| window.staged.iter_mut())
             .find(|item| item.path == path)
         {
             item.size = size;
@@ -137,31 +148,59 @@ impl FileBrowser {
     }
 
     pub(super) fn remove_staged_item(&mut self, path: &Path) {
-        if let Some(window) = &mut self.local_send {
-            window.staged.retain(|item| item.path != path);
+        self.local_send_staged.retain(|item| {
+            let keep = item.path != path;
+            if !keep {
+                item.measuring.cancel();
+            }
+            keep
+        });
+    }
+
+    pub(super) fn clear_staged_items(&mut self) {
+        for item in self.local_send_staged.drain(..) {
+            item.measuring.cancel();
         }
     }
 
     /// 这个窗口发什么只在这里定：看待发卡片停在哪个标签。发完待发列表与文字都保留，
-    /// 可以接着发给别的设备。窗口没开时什么也不发。
+    /// 可以接着发给别的设备。
     pub(super) fn local_send_outgoing(&self) -> Outgoing {
-        match &self.local_send {
-            Some(window) if window.tab == StagedTab::Text => Outgoing::Text(window.text.clone()),
-            Some(window) => {
-                Outgoing::Files(window.staged.iter().map(|item| item.path.clone()).collect())
-            }
-            None => Outgoing::Files(Vec::new()),
+        match self.local_send_tab {
+            StagedTab::Files => Outgoing::Files(
+                self.local_send_staged
+                    .iter()
+                    .map(|item| item.path.clone())
+                    .collect(),
+            ),
+            StagedTab::Text => Outgoing::Text(self.local_send_text.text()),
         }
     }
 
     pub(super) fn local_send_has_outgoing(&self) -> bool {
-        self.local_send
-            .as_ref()
-            .is_some_and(|window| match window.tab {
-                StagedTab::Files => !window.staged.is_empty(),
-                StagedTab::Text => !window.text.trim().is_empty(),
-            })
+        match self.local_send_tab {
+            StagedTab::Files => !self.local_send_staged.is_empty(),
+            StagedTab::Text => !self.local_send_text.text().trim().is_empty(),
+        }
     }
+
+    pub(super) fn edit_staged_text(&mut self, action: text_editor::Action) {
+        self.local_send_text.perform(action);
+    }
+}
+
+fn local_send_window_settings(icon: Option<window::Icon>) -> window::Settings {
+    let mut settings = window::Settings {
+        size: Size::new(DEFAULT_WIDTH, DEFAULT_HEIGHT + HEADER_BAR_HEIGHT),
+        min_size: Some(Size::new(MIN_WIDTH, MIN_HEIGHT + HEADER_BAR_HEIGHT)),
+        decorations: false,
+        // 关闭请求交给状态机：关窗要清待发列表、停掉还在测的大小。
+        exit_on_close_request: false,
+        ..window::Settings::default()
+    };
+    settings.platform_specific.application_id = LOCAL_SEND_WINDOW_APP_ID.to_owned();
+    settings.icon = icon;
+    settings
 }
 
 /// 文件取元数据长度；文件夹与列表视图同一规则递归求和，读不全时标"≥"。

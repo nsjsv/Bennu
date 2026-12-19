@@ -38,10 +38,6 @@ rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "ter
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json.workspace = true
 thumbnails = { path = "../thumbnails" }
-# 设置、属性、LocalSend、发送到手机这些窗口用 Tondo 画（见 `tondo_windows`），主窗口还是 iced。
-tondo = { path = "../tondo" }
-tondo-linux = { path = "../tondo-linux" }
-tondo-ui = { path = "../tondo-ui" }
 tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

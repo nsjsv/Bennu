@@ -173,7 +173,7 @@ fn rows_are_stored_when_the_facts_arrive() {
 
     let browser = browser_showing_a_loaded_file();
     let location = row_keyed_by(&browser, &tr!("Location"));
-    assert_eq!(location.value.text(), "/workspace");
+    assert_eq!(location.value, "/workspace");
     assert!(browser.info_panel.rows().values().len() > 1);
 }
 
@@ -190,7 +190,7 @@ fn an_unrelated_update_keeps_the_rows_and_the_selection_in_them() {
     assert_eq!(keys(&browser), before);
     assert_eq!(
         row_keyed_by(&browser, &tr!("Location"))
-            .value
+            .selectable()
             .selection()
             .as_deref(),
         Some("/workspace")
@@ -224,11 +224,11 @@ fn new_facts_replace_only_the_rows_whose_text_changed() {
         }
     }
     assert!(row_keyed_by(&browser, &tr!("Size"))
-        .value
+        .selectable()
         .selection()
         .is_none());
     assert!(row_keyed_by(&browser, &tr!("Location"))
-        .value
+        .selectable()
         .selection()
         .is_some());
 }
@@ -272,9 +272,10 @@ fn an_edit_never_changes_what_a_value_says() {
         act_on(&mut browser, location, text_editor::Action::Edit(edit));
     }
 
-    let value = &row_keyed_by(&browser, &tr!("Location")).value;
-    assert_eq!(value.text(), "/workspace");
-    assert_eq!(value.selection().as_deref(), Some("/workspace"));
+    let row = row_keyed_by(&browser, &tr!("Location"));
+    assert_eq!(row.value, "/workspace");
+    assert_eq!(row.selectable().text(), "/workspace");
+    assert_eq!(row.selectable().selection().as_deref(), Some("/workspace"));
 }
 
 #[test]
@@ -297,7 +298,7 @@ fn an_action_for_a_row_that_was_replaced_is_dropped() {
         .rows()
         .values()
         .iter()
-        .all(|row| row.value.selection().is_none()));
+        .all(|row| row.selectable().selection().is_none()));
 }
 
 #[test]
@@ -329,12 +330,12 @@ fn a_changed_folder_count_replaces_only_its_row() {
     drop(browser.sync_info_panel());
     let before = keys(&browser);
     let items = row_keyed_by(&browser, &tr!("Items"));
-    assert_eq!(items.value.text(), "0");
+    assert_eq!(items.value, "0");
 
     browser.tab_mut().entries = vec![file_entry("/workspace/a.txt")].into();
     drop(browser.sync_info_panel());
 
-    assert_eq!(row_keyed_by(&browser, &tr!("Items")).value.text(), "1");
+    assert_eq!(row_keyed_by(&browser, &tr!("Items")).value, "1");
     for ((label, old_key), (_, new_key)) in before.iter().zip(keys(&browser).iter()) {
         assert_eq!(
             label == &tr!("Items"),

@@ -602,7 +602,7 @@ fn removed_targets_leave_and_the_window_closes_when_none_is_left() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     let targets = FilePropertiesTargetSet::new(vec![first.clone(), second.clone()]).unwrap();
     drop(browser.open_file_properties_targets(targets));
-    assert!(browser.properties.is_some());
+    assert!(browser.properties_window.is_some());
     let removed = |path: &PathBuf| file_core::ResolvedEntryChange::Removed { path: path.clone() };
 
     disk_changed(
@@ -621,6 +621,7 @@ fn removed_targets_leave_and_the_window_closes_when_none_is_left() {
         vec![removed(&second)],
     );
     assert!(browser.properties.is_none());
+    assert!(browser.properties_window.is_none());
 }
 
 /// 刷新全部重读、丢掉攒着的变化；权限还在写时刷新和攒着的重读都等它写完。
@@ -694,12 +695,17 @@ fn a_folder_measured_again_keeps_its_last_size_until_done() {
 fn the_refresh_key_in_the_properties_window_reads_them_again() {
     let path = PathBuf::from("/w/a.png");
     let mut browser = browser_with_loaded_properties(path.clone(), 1, image_snapshot(path));
-    let refresh = crate::shortcuts::KeyPress::named(crate::shortcuts::NamedKey::Function(5));
+    let window = iced::window::Id::unique();
+    browser.properties_window = Some(window);
+    browser.focused_window = window;
+    let refresh = iced::keyboard::Key::Named(iced::keyboard::key::Named::F5);
 
-    drop(browser.update(Message::SideWindowKey(
-        crate::tondo_windows::SideWindow::Properties,
+    drop(browser.handle_keyboard_key_pressed(
+        refresh.clone(),
         refresh,
-    )));
+        iced::keyboard::Modifiers::default(),
+        iced::event::Status::Ignored,
+    ));
 
     assert_ne!(browser.properties.as_ref().unwrap().load_generation, 1);
 }

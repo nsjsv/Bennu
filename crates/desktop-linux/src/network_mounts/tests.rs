@@ -52,6 +52,24 @@ fn normalizes_webdav_http_schemes_to_gvfs_mount_schemes() {
 }
 
 #[test]
+fn issue_smb_uri_preserves_port_path_and_username() {
+    let uri = "smb://192.168.0.75:4415/Users/lsf/Documents/WXWork/1688853099616558/Cache";
+    let with_user = "smb://lsf@192.168.0.75:4415/Users/lsf/Documents/WXWork/1688853099616558/Cache";
+    let credentials = NetworkMountCredentials::new(Some("lsf".to_owned()), "secret");
+
+    for suffix in ["", "/"] {
+        let share = connection(NetworkProtocol::Smb, &format!("{uri}{suffix}"));
+        assert_eq!(mount_uri_for_credentials(&share, None).unwrap(), uri);
+        assert_eq!(
+            mount_uri_for_credentials(&share, Some(&credentials)).unwrap(),
+            with_user
+        );
+        let saved = connection(NetworkProtocol::Smb, &format!("{with_user}{suffix}"));
+        assert_eq!(mount_uri_for_credentials(&saved, None).unwrap(), with_user);
+    }
+}
+
+#[test]
 fn new_with_username_saves_username_without_password() {
     let connection = NetworkConnection::new_with_username(
         NetworkConnectionId::new("docs"),
@@ -469,25 +487,27 @@ fn in_both_languages(code: gio::IOErrorEnum, english: &str, chinese: &str) -> [g
 #[test]
 fn missing_backends_are_classified_by_error_code_in_any_language() {
     let smb = connection(NetworkProtocol::Smb, "smb://server/photos").location();
-    for error in in_both_languages(
+    let classify = |error| classify_mount_error(&smb.uri, smb.protocol.backend_name(), error, None);
+    for code in [
         gio::IOErrorEnum::NotSupported,
-        "Operation not supported",
-        "不支持该操作",
-    )
-    .into_iter()
-    .chain(in_both_languages(
         gio::IOErrorEnum::NotMountableFile,
-        "Location is not mountable",
-        "位置不可挂载",
-    )) {
-        assert!(matches!(
-            classify_mount_error(&smb.uri, smb.protocol.backend_name(), error, None),
-            NetworkMountError::BackendUnavailable {
-                backend: "gvfs-smb",
-                ..
-            }
-        ));
+        gio::IOErrorEnum::NotMounted,
+    ] {
+        for error in in_both_languages(code, "Location is not mountable", "位置不可挂载") {
+            assert!(matches!(
+                classify(error),
+                NetworkMountError::BackendUnavailable {
+                    backend: "gvfs-smb",
+                    ..
+                }
+            ));
+        }
     }
+    let other = glib::Error::new(gio::IOErrorEnum::Failed, "Location is not mountable");
+    assert!(matches!(
+        classify(other),
+        NetworkMountError::MountFailed { .. }
+    ));
 }
 
 #[test]

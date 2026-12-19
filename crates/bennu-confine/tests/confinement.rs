@@ -53,6 +53,28 @@ fn the_tool_gets_its_arguments_and_output_passes_through() {
 }
 
 #[test]
+fn only_file_tools_have_zero_core_limits() {
+    use rustix::process::{getrlimit, Resource};
+    use tool_confinement::{file_operation_command, std_command, ToolAccess};
+
+    let before = getrlimit(Resource::Core);
+    for mut command in [
+        std_command("cat", &ToolAccess::system_only()),
+        file_operation_command("cat").into_std(),
+    ] {
+        let output = command.arg("/proc/self/limits").output().unwrap();
+        assert_allowed(&output);
+        let reported = String::from_utf8(output.stdout).unwrap();
+        let core = reported
+            .lines()
+            .find_map(|line| line.strip_prefix("Max core file size"))
+            .unwrap();
+        assert!(core.split_whitespace().eq(["0", "0", "bytes"]), "{core}");
+    }
+    assert_eq!(getrlimit(Resource::Core), before);
+}
+
+#[test]
 fn a_tool_that_cannot_start_exits_127() {
     let output = Command::new(LAUNCHER)
         .args(["--", "/nonexistent/tool"])
@@ -249,34 +271,29 @@ fn a_private_tmp_works_over_a_nosuid_nodev_noexec_tmp() {
     assert_denied(&under_locked_tmp(&["write", "/tmp/report.docx"]));
 }
 
-/// 系统不让建用户命名空间时退一步：工具在真正的 /tmp 里建得了、删得掉自己的管道（LibreOffice 删不掉就当转换失败），
-/// 建不了普通文件，读不到别人放在那里的东西。
+/// 系统不让建用户命名空间时不起要私有 /tmp 的工具：退到真正的 /tmp 里，LibreOffice 要能删东西才转得成，等于能删
+/// 用户自己放在 /tmp 下的文件（B-034，用户 2026-12-19 定不起）。
 #[test]
-fn without_user_namespaces_the_tool_can_make_and_remove_a_pipe_in_the_real_tmp_only() {
-    let outside = tempfile::tempdir().unwrap();
-    let secret = outside.path().join("secret");
-    std::fs::write(&secret, "secret").unwrap();
-    assert!(outside.path().starts_with("/tmp"));
+fn without_user_namespaces_a_tool_that_needs_a_private_tmp_is_not_started() {
     let pipe = format!("/tmp/bennu-pipe-test-{}", std::process::id());
-    let scratch = format!("/tmp/bennu-scratch-test-{}", std::process::id());
-    let refused = |probe: &[&str]| {
-        launched_refusing(libc::SYS_unshare)
-            .args(["--unix-sockets", "--private-dirs", "--", PROBE])
-            .args(probe)
-            .output()
-            .unwrap()
-    };
 
-    assert_allowed(&refused(&["pipe", &pipe]));
-    assert!(!Path::new(&pipe).exists(), "the pipe is removed again");
-    assert_denied(&refused(&["write", &scratch]));
-    assert_denied(&refused(&["read", secret.to_str().unwrap()]));
+    let output = launched_refusing(libc::SYS_unshare)
+        .args(["--unix-sockets", "--private-dirs", "--", PROBE, "pipe"])
+        .arg(&pipe)
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        output.status.code(),
+        Some(tool_confinement::exit::PRIVATE_DIRS_REFUSED)
+    );
+    assert!(!Path::new(&pipe).exists());
 }
 
-/// 有的系统让建用户命名空间、进去以后却不给权限（这里让改挂载传播时失败）。退一步起的工具必须还在启动器原来的
-/// 用户命名空间里：在建了一半的命名空间里，它连自己的用户号都认不出。
+/// 有的系统让建用户命名空间、进去以后却不给权限（这里让改挂载传播时失败）。启动器在 fork 出的子进程里先试，
+/// 当成不让建，自己没进建了一半的命名空间，也就不是安装出错（126）。
 #[test]
-fn a_namespace_refused_after_it_was_created_leaves_the_tool_where_the_launcher_started() {
+fn a_namespace_refused_after_it_was_created_counts_as_refused() {
     let own_namespace = std::fs::read_link("/proc/self/ns/user").unwrap();
     let output = launched_refusing(libc::SYS_mount)
         .args(["--unix-sockets", "--private-dirs", "--", PROBE])
@@ -284,7 +301,11 @@ fn a_namespace_refused_after_it_was_created_leaves_the_tool_where_the_launcher_s
         .arg(&own_namespace)
         .output()
         .unwrap();
-    assert_allowed(&output);
+
+    assert_eq!(
+        output.status.code(),
+        Some(tool_confinement::exit::PRIVATE_DIRS_REFUSED)
+    );
 }
 
 /// 启动器在一个让 `syscall` 回 EPERM 的 seccomp 下起：模拟不让建用户命名空间的系统。

@@ -115,7 +115,7 @@ fn renaming_keeps_every_comment_and_blank_line() {
 
 #[test]
 fn reordered_steps_take_their_comments_along() {
-    let written = edited(COMMENTED, vec![DraftEdit::StepMoved { from: 1, to: 0 }]);
+    let written = edited(COMMENTED, vec![DraftEdit::StepMovedUp(1)]);
     let move_comment = written.find("# 再放进一个文件夹").unwrap();
     let convert_comment = written.find("# 先转格式").unwrap();
     let notify = written.find("[notify]").unwrap();
@@ -168,7 +168,7 @@ fn steps_written_on_one_line_stay_on_one_line() {
     let written = edited(
         text,
         vec![
-            DraftEdit::StepMoved { from: 1, to: 0 },
+            DraftEdit::StepMovedUp(1),
             DraftEdit::StepAdded,
             DraftEdit::StepOption(2, StepOption::Format(ConvertFormat::named("mp3").unwrap())),
         ],

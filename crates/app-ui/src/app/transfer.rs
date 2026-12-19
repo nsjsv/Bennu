@@ -19,7 +19,7 @@ use local_send::{
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use super::transfer_service::service_config;
+use super::transfer_service::{service_config, LocalSendEvents};
 use super::FileBrowser;
 use crate::config::TransferAcceptMode;
 use crate::model::Message;
@@ -41,15 +41,11 @@ pub(crate) enum TransferMessage {
     QrSessionFailed(String),
     QrEvent(QrEvent),
     // ---- 发送：LocalSend 直推（R5） ----
-    /// 某个窗口里点了一台设备：把这个窗口要发的东西直接发给它（没东西可发时只检测它）。
+    /// 某个窗口里点了一台设备：按住 Ctrl 是在这个窗口里勾上 / 取消，否则把这个窗口要发的
+    /// 东西直接发给它。
     DevicePressed {
         owner: DeviceListOwner,
         device: DeviceInfo,
-    },
-    /// 某个窗口里按着 Ctrl 点了一台设备（证书指纹）：在这个窗口里勾上 / 取消。
-    DeviceToggled {
-        owner: DeviceListOwner,
-        fingerprint: String,
     },
     /// 某次发送（任务 id）的进度与结果。
     DirectSendProgress {
@@ -105,7 +101,7 @@ pub(crate) enum TransferMessage {
     IncomingMessageClosed,
     // ---- 常驻服务事件流（R6） ----
     ServiceEvent(ServiceEvent),
-    /// 事件流积压丢弃（broadcast Lagged）：整体刷新设备表。
+    /// 设备广播积压丢弃：整体刷新设备表。
     DevicesRefreshRequested,
     /// 设备列表手动刷新按钮：清空快照，服务立刻找一轮整的。
     RefreshDevicesRequested,
@@ -146,7 +142,8 @@ pub(crate) enum TransferMessage {
     StagedItemRemoved(PathBuf),
     StagedItemsCleared,
     StagedTabSelected(StagedTab),
-    StagedTextChanged(String),
+    StagedTextEdited(iced::widget::text_editor::Action),
+    StagedTextCleared,
     // ---- 收藏设备 ----
     /// 附近设备行的 ☆。
     FavoritePressed(DeviceInfo),
@@ -164,8 +161,7 @@ pub(crate) enum TransferMessage {
 /// 常驻 LocalSend 服务运行时状态。
 pub(crate) struct LocalSendRuntime {
     pub(crate) handle: local_send::ServiceHandle,
-    /// 事件订阅重挂时的 resubscribe 种子（订阅侧派生独立接收端）。
-    pub(crate) events: broadcast::Receiver<ServiceEvent>,
+    pub(super) events: LocalSendEvents,
     /// 订阅身份代：服务重启后强制重挂事件流，旧流随旧服务关闭而终结。
     pub(crate) generation: u64,
     /// 发现的设备快照（fingerprint 去重，UI 列表直接渲染）。
@@ -190,7 +186,7 @@ pub(crate) struct TransferSessionState {
     pub(crate) paths: Vec<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum TransferSessionPhase {
     Preparing,
     Ready(QrLinks),
@@ -232,7 +228,7 @@ impl FileBrowser {
             Ok((handle, events)) => {
                 self.transfer_runtime = Some(LocalSendRuntime {
                     handle,
-                    events,
+                    events: LocalSendEvents::new(events),
                     generation,
                     devices: Vec::new(),
                     receiver_failure: None,
@@ -253,10 +249,9 @@ impl FileBrowser {
             // 无操作路径：静默返回（error-handling 规范）。
             return iced::Task::none();
         }
-        // 一次新的独立请求先终结旧会话（与 Preview 同语义）；窗口开着就提到前面。
+        // 一次新的独立请求先终结旧会话（与 Preview 同语义）。
         if let Some(previous) = self.transfer_session.take() {
             previous.cancel.cancel();
-            self.raise_tondo_window(crate::tondo_windows::SideWindow::SendToPhone);
         }
         let cancel = CancellationToken::new();
         self.transfer_session = Some(TransferSessionState {
@@ -272,6 +267,7 @@ impl FileBrowser {
         let items = qr_items_from_paths(paths);
         iced::Task::batch([
             self.prepare_auxiliary_window_open(),
+            self.ensure_transfer_window(),
             qr_transfer_session_command(items, cancel),
         ])
     }
@@ -319,10 +315,6 @@ impl FileBrowser {
                 iced::Task::none()
             }
             TransferMessage::DevicePressed { owner, device } => self.press_device(owner, device),
-            TransferMessage::DeviceToggled { owner, fingerprint } => {
-                self.checked_devices.toggle(owner, fingerprint);
-                iced::Task::none()
-            }
             TransferMessage::DirectSendProgress { task, progress } => {
                 self.accept_direct_send_progress(task, progress);
                 iced::Task::none()
@@ -471,21 +463,19 @@ impl FileBrowser {
                 iced::Task::none()
             }
             TransferMessage::StagedItemsCleared => {
-                if let Some(window) = &mut self.local_send {
-                    window.staged.clear();
-                }
+                self.clear_staged_items();
                 iced::Task::none()
             }
             TransferMessage::StagedTabSelected(tab) => {
-                if let Some(window) = &mut self.local_send {
-                    window.tab = tab;
-                }
+                self.local_send_tab = tab;
                 iced::Task::none()
             }
-            TransferMessage::StagedTextChanged(text) => {
-                if let Some(window) = &mut self.local_send {
-                    window.text = text;
-                }
+            TransferMessage::StagedTextEdited(action) => {
+                self.edit_staged_text(action);
+                iced::Task::none()
+            }
+            TransferMessage::StagedTextCleared => {
+                self.local_send_text = iced::widget::text_editor::Content::new();
                 iced::Task::none()
             }
             TransferMessage::FavoritePressed(device) => self.favor_device(&device, None),
@@ -611,8 +601,12 @@ impl FileBrowser {
             ServiceEvent::ReceiveFinished { session_id, report } => {
                 return self.finish_receive(&session_id, &report);
             }
-            ServiceEvent::MessageReceived { device, text } => {
-                return self.accept_incoming_message(device, text);
+            ServiceEvent::MessageReceived {
+                device,
+                text,
+                lease,
+            } => {
+                return self.accept_incoming_message(device, text, lease);
             }
             ServiceEvent::ReceiverFailed(failure) => {
                 // 弹一次；设置页从运行时读原因常驻显示。
@@ -779,13 +773,13 @@ pub(crate) use direct_send::{
     DirectSendFailure, DirectSendOutcome, DirectSendPhase, DirectSendState, Outgoing,
 };
 pub(crate) use favorites::{
-    device_icon, service_favorites, AddressFormMessage, FavoriteAddressForm, FavoriteRow,
+    service_favorites, AddressFormMessage, FavoriteAddressForm, FavoriteRow,
 };
 pub(crate) use history::{Direction, HistoryItem, HistoryRecord, HistoryResult, TransferHistory};
 pub(crate) use incoming::{incoming_entries, IncomingEntry};
 pub(crate) use link_receive::{LinkReceiveMessage, LinkReceivePhase, LinkReceiving};
 pub(crate) use local_send_window::LocalSendPage;
-pub(crate) use local_send_window::{ChooserTarget, LocalSendWindow, StagedSize, StagedTab};
+pub(crate) use local_send_window::{ChooserTarget, StagedItem, StagedSize, StagedTab};
 pub(crate) use messages::{message_link, IncomingMessage, MessageTitle};
 pub(crate) use qr_links::QrLinks;
 pub(crate) use receiver_role::{receiver_lock_subscription, ReceiverLock, ReceiverRole};

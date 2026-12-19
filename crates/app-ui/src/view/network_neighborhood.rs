@@ -4,6 +4,7 @@ use desktop_linux::{NetworkNeighbor, NetworkNeighborhood, NetworkTarget};
 use iced::widget::{button, column, container, scrollable};
 use iced::{Alignment, Element, Length};
 
+use super::local_send_tiles::{centered_muted_text, tile_grid};
 use super::settings_group::card_row_button_style;
 use super::{themed_icon, IconTone};
 use crate::app::network_neighborhood::{NeighborhoodListing, NetworkNeighborhoodMessage};
@@ -99,27 +100,4 @@ fn centered(lines: Vec<Element<'_, Message>>) -> Element<'_, Message> {
     )
     .center(Length::Fill)
     .into()
-}
-
-/// 窗口多宽就一行排几个。
-fn tile_grid(tiles: Vec<Element<'_, Message>>) -> Element<'_, Message> {
-    iced::widget::Row::with_children(tiles)
-        .spacing(TILE_SPACING)
-        .wrap()
-        .vertical_spacing(TILE_SPACING)
-        .into()
-}
-
-const TILE_SPACING: f32 = 4.0;
-
-/// 居中的小号灰字：空状态、读不了的说明。
-pub(super) fn centered_muted_text(label: String) -> Element<'static, Message> {
-    bennu_preview::panel_text::readable_text(label)
-        .size(bennu_theme::typography::CAPTION_SIZE)
-        .width(iced::Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .style(|theme: &iced::Theme| iced::widget::text::Style {
-            color: Some(crate::appearance::muted_text_color(theme)),
-        })
-        .into()
 }

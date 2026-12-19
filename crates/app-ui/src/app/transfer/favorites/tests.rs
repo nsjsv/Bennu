@@ -168,9 +168,7 @@ fn renaming_sets_a_custom_name_and_clearing_it_follows_the_device_again() {
     assert_eq!(favorites(&browser)[0].alias, "Phone");
 }
 
-/// 表单只在 LocalSend 窗口里：先开窗口。
 fn open_form(browser: &mut FileBrowser, ip: &str, port: &str) {
-    browser.local_send.get_or_insert_with(Default::default);
     let form = |message| TransferMessage::AddressForm(message);
     send(browser, form(AddressFormMessage::Opened));
     send(browser, form(AddressFormMessage::IpChanged(ip.to_owned())));
@@ -180,19 +178,14 @@ fn open_form(browser: &mut FileBrowser, ip: &str, port: &str) {
     );
 }
 
-fn address_form(browser: &FileBrowser) -> Option<&FavoriteAddressForm> {
-    browser.local_send.as_ref()?.address_form.as_ref()
-}
-
 fn form_state(browser: &FileBrowser) -> &FavoriteAddressForm {
-    address_form(browser).unwrap()
+    browser.favorite_address_form.as_ref().unwrap()
 }
 
 #[test]
 fn the_address_form_starts_with_this_computer_port_and_rejects_bad_input() {
     let mut browser = browser();
     browser.user_config.transfer_port = 53400;
-    browser.local_send.get_or_insert_with(Default::default);
     send(
         &mut browser,
         TransferMessage::AddressForm(AddressFormMessage::Opened),
@@ -219,10 +212,7 @@ fn the_address_form_starts_with_this_computer_port_and_rejects_bad_input() {
 
 fn connecting_form(browser: &mut FileBrowser, name: &str, address: &str) -> SocketAddr {
     let address: SocketAddr = address.parse().unwrap();
-    browser
-        .local_send
-        .get_or_insert_with(Default::default)
-        .address_form = Some(FavoriteAddressForm {
+    browser.favorite_address_form = Some(FavoriteAddressForm {
         name: name.to_owned(),
         ip: address.ip().to_string(),
         port: address.port().to_string(),
@@ -274,7 +264,7 @@ fn the_address_form_ignores_results_it_is_not_waiting_for() {
         Ok(device("F1", "https", "192.168.1.20:53317")),
     );
     assert!(favorites(&browser).is_empty());
-    assert!(address_form(&browser).is_none());
+    assert!(browser.favorite_address_form.is_none());
 }
 
 #[test]
@@ -288,7 +278,7 @@ fn a_found_device_becomes_a_favorite_under_the_given_name() {
         Ok(device("F1", "https", "192.168.1.20:53317")),
     );
 
-    assert!(address_form(&browser).is_none());
+    assert!(browser.favorite_address_form.is_none());
     assert_eq!(
         favorites(&browser),
         [FavoriteTransferDevice {
@@ -373,12 +363,12 @@ fn accepting_with_add_to_favorites_keeps_the_sender_and_its_address() {
 #[test]
 fn closing_the_local_send_window_clears_the_address_form() {
     let mut browser = browser();
+    browser.local_send_window = Some(iced::window::Id::unique());
     connecting_form(&mut browser, "", "192.168.1.20:53317");
 
-    browser.close_local_send_window();
-    drop(browser.open_local_send_window());
+    drop(browser.close_local_send_window());
 
-    assert!(address_form(&browser).is_none());
+    assert!(browser.favorite_address_form.is_none());
 }
 
 #[test]
@@ -441,15 +431,10 @@ fn offline_favorites_with_an_address_count_as_checked_targets() {
         favorite("F2", "Old", None),
     ];
     let owner = super::super::DeviceListOwner::LocalSendWindow;
+    browser.keyboard_modifiers = iced::keyboard::Modifiers::CTRL;
     // 按住 Ctrl 点两台不在线的收藏：都勾上，但只有记着地址的那台连得到。
     for fingerprint in ["F1", "F2"] {
-        send(
-            &mut browser,
-            TransferMessage::DeviceToggled {
-                owner,
-                fingerprint: fingerprint.to_owned(),
-            },
-        );
+        drop(browser.press_device(owner, device(fingerprint, "https", "100.64.0.7:53317")));
     }
 
     let targets: Vec<_> = browser

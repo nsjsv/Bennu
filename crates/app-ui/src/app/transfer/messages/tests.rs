@@ -27,6 +27,7 @@ fn receive(browser: &mut FileBrowser, device: DeviceInfo, text: &str) -> Task<Me
         ServiceEvent::MessageReceived {
             device,
             text: text.to_owned(),
+            lease: TextLease::default(),
         },
     ))
 }
@@ -43,6 +44,10 @@ fn messages_queue_up_and_closing_one_shows_the_next() {
         .map(|message| message.text.as_str())
         .collect();
     assert_eq!(texts, ["first", "second"]);
+    assert!(browser
+        .incoming_messages
+        .iter()
+        .all(|message| message.lease.is_some()));
 
     drop(browser.handle_transfer_message(TransferMessage::IncomingMessageClosed));
     assert_eq!(browser.incoming_messages.front().unwrap().text, "second");

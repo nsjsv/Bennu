@@ -11,7 +11,7 @@ use crate::model::{
     BrowserTabSession, BrowserViewMode, ColumnBrowserViewport,
 };
 
-pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
+pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --select     Select the paths in their folders, folders too, instead of opening them\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
 pub(crate) const VERSION_TEXT: &str = concat!("bennu ", env!("CARGO_PKG_VERSION"), "\n");
 pub(crate) const RENDERER_PROBE_ARGUMENT: &str = "--renderer-probe";
 
@@ -190,6 +190,7 @@ pub(crate) fn parse_arguments(
     let mut activation_service = false;
     let mut renderer_probe = false;
     let mut new_window = false;
+    let mut select = false;
     let mut instance_commands = Vec::new();
     while let Some(argument) = parser
         .next()
@@ -201,6 +202,7 @@ pub(crate) fn parse_arguments(
             Long("activation-service") => activation_service = true,
             Long("renderer-probe") => renderer_probe = true,
             Long("new-window") => new_window = true,
+            Long("select") => select = true,
             Long("box") => instance_commands.push(InstanceCommand::OpenSuperBox),
             Long("show") => instance_commands.push(InstanceCommand::Show),
             Long("hide") => instance_commands.push(InstanceCommand::Hide),
@@ -224,12 +226,18 @@ pub(crate) fn parse_arguments(
             "--new-window only applies to opening a window".to_owned(),
         ));
     }
+    if select && path_arguments.is_empty() {
+        return Err(CommandLineError::Arguments(
+            "--select needs the paths to select".to_owned(),
+        ));
+    }
 
     if let Some(&command) = instance_commands.first() {
         if instance_commands.len() > 1
             || activation_service
             || renderer_probe
             || new_window
+            || select
             || !path_arguments.is_empty()
         {
             return Err(CommandLineError::Arguments(
@@ -260,9 +268,15 @@ pub(crate) fn parse_arguments(
     let request = if path_arguments.is_empty() {
         ApplicationLaunchRequest::ConfiguredStartup
     } else {
+        // `--select` 是 `FileManager1.ShowItems` 开新窗口时带的：文件夹也在上一级里选中，和交给开着的窗口时一样。
+        let classify = match select {
+            true => LocalWorkspaceRequest::from_items,
+            false => LocalWorkspaceRequest::from_cli_paths,
+        };
         ApplicationLaunchRequest::ExplicitWorkspace(classify_explicit_workspace(
             path_arguments,
             current_directory,
+            classify,
         )?)
     };
     Ok(if new_window {
@@ -275,6 +289,7 @@ pub(crate) fn parse_arguments(
 fn classify_explicit_workspace(
     path_arguments: Vec<OsString>,
     current_directory: &Path,
+    classify: fn(Vec<PathBuf>) -> Result<LocalWorkspaceRequest, LocalRequestError>,
 ) -> Result<ExplicitWorkspace, CommandLineError> {
     let mut activation_paths = Vec::with_capacity(path_arguments.len());
     for argument in path_arguments {
@@ -286,8 +301,8 @@ fn classify_explicit_workspace(
         };
         activation_paths.push(path);
     }
-    let workspace = LocalWorkspaceRequest::from_cli_paths(activation_paths.clone())
-        .map_err(command_line_error_from_local_request)?;
+    let workspace =
+        classify(activation_paths.clone()).map_err(command_line_error_from_local_request)?;
     Ok(ExplicitWorkspace {
         workspace,
         activation_paths,
@@ -360,6 +375,42 @@ mod tests {
                 OsString::from("--new-window"),
                 OsString::from("--activation-service")
             ],
+            root.path()
+        )
+        .is_err());
+    }
+
+    /// 别的程序要「显示所在位置」、又要开新窗口时：文件夹在上一级里选中，不是打开它。
+    #[test]
+    fn select_shows_folders_selected_in_their_parent() {
+        let root = TempDir::new().expect("create temp directory");
+        let folder = root.path().join("photos");
+        std::fs::create_dir(&folder).expect("create folder");
+
+        let action = parse(
+            [
+                OsString::from("--new-window"),
+                OsString::from("--select"),
+                OsString::from("--"),
+                folder.clone().into(),
+            ],
+            root.path(),
+        )
+        .expect("parse select");
+        let CommandLineAction::LaunchInNewWindow(ApplicationLaunchRequest::ExplicitWorkspace(
+            explicit,
+        )) = action
+        else {
+            panic!("expected a new window with paths");
+        };
+        let tabs = explicit.workspace.tabs();
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].directory(), root.path());
+        assert_eq!(tabs[0].selected_paths(), [folder]);
+
+        assert!(parse([OsString::from("--select")], root.path()).is_err());
+        assert!(parse(
+            [OsString::from("--box"), OsString::from("--select")],
             root.path()
         )
         .is_err());

@@ -150,6 +150,8 @@ impl Fixture {
     }
 
     /// 假程序：参数一行一个，然后 `--stdio--`，然后标准输入、输出、错误各指向哪。
+    /// 先读出指向再写记录：dash 给外部命令做 `>&3` 重定向时会先改自己的 fd 1，`readlink ... >&3` 读到的是
+    /// 记录文件。
     fn recorder(&self, program: &str) {
         let path = self.bin.join(program);
         let record = self.records.join(program);
@@ -157,7 +159,7 @@ impl Fixture {
             &path,
             format!(
                 "#!/bin/sh\nexec 3> '{0}.part'\nprintf '%s\\n' \"$@\" >&3\necho --stdio-- >&3\n\
-                 for fd in 0 1 2; do readlink /proc/$$/fd/$fd >&3; done\n\
+                 for fd in 0 1 2; do target=$(readlink /proc/$$/fd/$fd); echo \"$target\" >&3; done\n\
                  exec 3>&-\nmv '{0}.part' '{0}'\n",
                 record.display()
             ),

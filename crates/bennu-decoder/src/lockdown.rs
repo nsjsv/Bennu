@@ -74,6 +74,7 @@ fn close_inherited_files(keep_through: u32) -> Result<(), LockdownError> {
 
 fn limit_resources() -> Result<(), LockdownError> {
     for (resource, limit) in [
+        (Resource::Core, 0),
         (Resource::Data, DATA_LIMIT_BYTES),
         (Resource::Nofile, OPEN_FILES_LIMIT),
         (Resource::Fsize, WRITTEN_FILE_LIMIT_BYTES),

@@ -956,6 +956,16 @@ impl FileBrowser {
         }
     }
 
+    /// 从窗口外交进来的选中（命令行、`FileManager1` 的 ShowItems）：列表到了才知道它在哪一行，那时滚到
+    /// 看得见，和往上走时选中刚出来的子文件夹一样。
+    pub(super) fn reveal_selection_once_listed(&mut self) {
+        self.pending_selection_reveal = self
+            .tab()
+            .selected
+            .clone()
+            .map(|path| (self.active_pane_id(), path));
+    }
+
     /// 目录加载完成后补做视图切换聚焦：匹配挂起的选中项时纵向定位一次。
     pub(super) fn complete_pending_selection_reveal(
         &mut self,

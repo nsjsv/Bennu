@@ -1,7 +1,7 @@
 //! `bennu-confine [--read 路径]... [--write 路径]... [--gpu] [--unix-sockets] -- 工具 参数...`
 //!
-//! 先给自己加上限制，再变成工具；限制跨 exec 一直有效。顺序固定：多余的 fd 设成 exec 时关、landlock、
-//! seccomp、exec。为什么用单独的启动器而不是在主程序 fork 出的子进程里加，见 `tool_confinement` 的说明。
+//! 转储限额和多余 fd 的关闭跨 exec 生效。预览工具另加 landlock、seccomp；`file-operation 工具 参数...`
+//! 要写到用户选的地方，不进预览沙盒。为什么用单独的启动器见 `tool_confinement`。
 
 mod files;
 mod private_dirs;
@@ -11,6 +11,7 @@ use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 
+use rustix::process::{setrlimit, Resource, Rlimit};
 use tool_confinement::flags;
 
 /// 命令行要的东西。
@@ -69,10 +70,15 @@ fn path_after(
 }
 
 fn main() {
-    let invocation = match Invocation::parse(std::env::args_os().skip(1)) {
-        Ok(invocation) => invocation,
-        Err(error) => fail(2, &format!("{error} (bennu-confine is started by Bennu)")),
-    };
+    if let Err(error) = setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    ) {
+        fail(126, &format!("could not limit resources: {error}"));
+    }
     // 主程序里没设 CLOEXEC 的 fd（显卡驱动、Wayland 连接这类）不漏给工具：漏进去的 socket 能绕过断网。
     // SAFETY: 只改 fd 标志，不关任何 fd（std 的 exec 失败报告管道还要用）。
     let marked = unsafe {
@@ -92,8 +98,17 @@ fn main() {
             ),
         );
     }
-    // 自己的 /tmp、运行目录要在 landlock 之前进：规则按挂好以后看到的样子建。系统不让建用户命名空间时退一步：
-    // 真正的 /tmp 里只许建 socket、删东西（LibreOffice 建、删它的单实例管道），读、建别的不行。
+    let mut arguments = std::env::args_os().skip(1).peekable();
+    if arguments.next_if_eq(flags::FILE_OPERATION).is_some() {
+        let tool = arguments.next().unwrap_or_else(|| fail(2, "missing tool"));
+        exec_tool(tool, arguments);
+    }
+    let invocation = match Invocation::parse(arguments) {
+        Ok(invocation) => invocation,
+        Err(error) => fail(2, &format!("{error} (bennu-confine is started by Bennu)")),
+    };
+    // 自己的 /tmp、运行目录要在 landlock 之前进：规则按挂好以后看到的样子建。系统不让建用户命名空间时不起工具，
+    // 见 `tool_confinement::exit::PRIVATE_DIRS_REFUSED`。
     let tmp = if invocation.private_dirs {
         let readable: Vec<PathBuf> = invocation
             .reads
@@ -103,10 +118,10 @@ fn main() {
             .collect();
         match private_dirs::enter(&readable, &invocation.writes) {
             Ok(hidden) => files::TmpAccess::Private(hidden),
-            Err(private_dirs::PrivateDirsError::NamespacesRefused(error)) => {
-                eprintln!("bennu-confine: no private /tmp ({error}); in /tmp only sockets may be created and files removed");
-                files::TmpAccess::SocketsInRealTmp
-            }
+            Err(private_dirs::PrivateDirsError::NamespacesRefused(error)) => fail(
+                tool_confinement::exit::PRIVATE_DIRS_REFUSED,
+                &format!("this system refuses user namespaces, so the tool gets no private /tmp and is not started: {error}"),
+            ),
             Err(private_dirs::PrivateDirsError::Setup(error)) => {
                 fail(126, &format!("could not set up the private /tmp: {error}"))
             }
@@ -124,18 +139,17 @@ fn main() {
             &format!("could not install the system call filter: {error}"),
         );
     }
-    let error = std::process::Command::new(&invocation.tool)
-        .args(&invocation.arguments)
-        .exec();
+    exec_tool(invocation.tool, invocation.arguments);
+}
+
+fn exec_tool(tool: OsString, arguments: impl IntoIterator<Item = OsString>) -> ! {
+    let error = std::process::Command::new(&tool).args(arguments).exec();
     let code = if error.kind() == std::io::ErrorKind::NotFound {
         127
     } else {
         126
     };
-    fail(
-        code,
-        &format!("could not start {:?}: {error}", invocation.tool),
-    );
+    fail(code, &format!("could not start {tool:?}: {error}"));
 }
 
 fn fail(code: i32, message: &str) -> ! {

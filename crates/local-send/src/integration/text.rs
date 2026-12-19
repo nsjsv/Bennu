@@ -59,16 +59,37 @@ async fn a_message_is_shown_without_asking_even_when_everything_is_confirmed() {
     .await;
 
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let ServiceEvent::MessageReceived { device, text } = wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::MessageReceived { .. })
-    })
-    .await
+    let ServiceEvent::MessageReceived {
+        device,
+        text,
+        lease,
+    } = server.delivery_after_discovery_lag().await
     else {
         unreachable!()
     };
     assert_eq!(text, "你好 https://x.y");
     // 按证书认发送方，不信自报的 "sender-fp"。
     assert_eq!(device.fingerprint, server.sender.fingerprint);
+    drop(lease);
+    assert_eq!(
+        prepare(&server, vec![("0", message("next", "text/plain"))]).await,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn a_message_is_not_acknowledged_after_the_subscription_closes() {
+    let server = spawn(AcceptPolicy::AcceptEveryone, None).await;
+    drop(server.events);
+    for _ in 0..2 {
+        let response = super::prepare_with(
+            server.sender.client.clone(),
+            server.base.clone(),
+            files_map(vec![("0", message("hello", "text/plain"))]),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -140,10 +161,11 @@ async fn the_sender_delivers_a_message_and_handles_pins_like_files() {
         .await
         .unwrap();
 
-    let ServiceEvent::MessageReceived { device, text } = wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::MessageReceived { .. })
-    })
-    .await
+    let ServiceEvent::MessageReceived { device, text, .. } =
+        wait_for(&mut server.events, |event| {
+            matches!(event, ServiceEvent::MessageReceived { .. })
+        })
+        .await
     else {
         unreachable!()
     };
@@ -195,17 +217,21 @@ async fn a_receiver_that_wants_the_message_as_a_file_gets_its_content() {
 /// 界面把收到的文字都关掉以后，又谁的都收。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn while_a_received_text_is_on_screen_only_favorites_get_through() {
-    let server = spawn(AcceptPolicy::AcceptFavorites, None).await;
+    let mut server = spawn(AcceptPolicy::AcceptFavorites, None).await;
     let text = || vec![("0", message("hello", "text/plain"))];
 
     assert_eq!(prepare(&server, text()).await, StatusCode::NO_CONTENT);
+    let first = server.events.recv().await.unwrap();
     assert_eq!(prepare(&server, text()).await, StatusCode::CONFLICT);
 
     server.favor(&server.sender.fingerprint);
     assert_eq!(prepare(&server, text()).await, StatusCode::NO_CONTENT);
     server.favorites.send_replace(Vec::new());
+    drop(first);
     assert_eq!(prepare(&server, text()).await, StatusCode::CONFLICT);
 
-    server.state.received_texts_closed();
+    let second = server.events.recv().await.unwrap();
+    assert_eq!(prepare(&server, text()).await, StatusCode::CONFLICT);
+    drop(second);
     assert_eq!(prepare(&server, text()).await, StatusCode::NO_CONTENT);
 }

@@ -38,7 +38,8 @@ async fn a_copied_tree_leaves_no_part_files() {
     assert_eq!(std::fs::read(target.join("nested/b.txt")).unwrap(), b"b");
 }
 
-/// 写好的 `.part` 改名时正式名被别人占了：报冲突（说的是源和正式名），`.part` 和别人的都留着。
+/// 写好的 `.part` 改名时正式名被别人占了：报冲突（说的是源和正式名），别人的留着。`publish` 自己不删
+/// `.part`，放这一项的地方失败时才删。
 #[tokio::test]
 async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
     let directory = tempdir().unwrap();
@@ -161,46 +162,34 @@ fn errors_inside_a_staged_tree_name_the_final_place() {
     ));
 }
 
-/// 取消在写文件时到：写了一截的 `.part` 留着，正式名不出现。
+/// 取消、失败时这次自己建的 `.part` 删掉，不留着占盘（2026-12-19 用户定），正式名也不出现。取消在拷内容时
+/// 到还是拷完、改名之前到都一样：已经取消的操作里两处都会停。
 #[tokio::test]
-async fn a_canceled_copy_keeps_its_part_file() {
+async fn a_canceled_copy_removes_its_part_file() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("big.bin");
     std::fs::write(&source, vec![7; 4 << 20]).unwrap();
     let target = directory.path().join("copy.bin");
     let cancel = CancellationToken::new();
+    cancel.cancel();
     let source_object = inspect_transfer_source(&source).await.unwrap();
-    let (progress, mut events) = tokio::sync::mpsc::unbounded_channel();
-    // 第一条进度（开始写这个文件）到了就取消。
-    let canceler = {
-        let cancel = cancel.clone();
-        tokio::spawn(async move {
-            events.recv().await;
-            cancel.cancel();
-        })
-    };
-    let mut controls = FileOperationControls::running(cancel.clone());
-    // 先写好 `.part`（可能已经写完），再模拟取消在改名之前到来。
+    let mut controls = FileOperationControls::running(cancel);
+
     let written = write_part(
         &source,
         &target,
         &source_object,
         &mut Placement {
             controls: &mut controls,
-            progress: Some(&progress),
+            progress: None,
             strategy_engine: None,
             source_after: SourceAfterPlacement::Keep,
         },
     )
     .await;
-    canceler.await.unwrap();
-    let part = directory.path().join(".copy.bin.part");
-    match written {
-        Ok((written_part, _)) => assert_eq!(written_part, part),
-        Err(error) => assert!(matches!(error, FileError::Cancelled), "{error:?}"),
-    }
-    assert!(part.exists());
-    assert!(!target.exists());
+
+    assert!(matches!(written, Err(FileError::Cancelled)), "{written:?}");
+    assert_eq!(names(directory.path()), ["big.bin"]);
 }
 
 #[tokio::test]

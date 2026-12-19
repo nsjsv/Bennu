@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use super::{free_port, spawn_receive, wait_for};
+use super::{free_port, spawn_receive, wait_for_broadcast as wait_for};
 use crate::discovery::tests::{discovery, fake_peer};
 use crate::discovery::{find_device, Presence};
 use crate::{FindDeviceError, ServiceEvent};

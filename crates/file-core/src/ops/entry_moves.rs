@@ -1,5 +1,5 @@
 //! 条目不覆盖地改名或移动：多步操作失败时回滚到操作前，回不去的条目逐个报告。
-//! 落名只用 `RENAME_NOREPLACE`，"目标已被占用"由这一次原子操作判定，不先查再改。
+//! 所有落名都经过共享的不覆盖入口，文件系统能力差异只在这里处理。
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -36,6 +36,30 @@ pub struct LeftoverEntry {
 pub(crate) trait EntryFilesystem {
     fn rename_noreplace(&mut self, from: &Path, to: &Path) -> Result<(), NoReplaceRenameError>;
     fn object_identity(&mut self, path: &Path) -> io::Result<ObjectIdentity>;
+
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)
+    }
+
+    fn source_is_directory(&mut self, path: &Path) -> io::Result<bool> {
+        Ok(std::fs::symlink_metadata(path)?.is_dir())
+    }
+
+    fn target_exists(&mut self, path: &Path) -> io::Result<bool> {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn hard_link(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::hard_link(from, to)
+    }
+
+    fn remove_file(&mut self, path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -110,7 +134,7 @@ pub(crate) fn rename_entry_with(
         return Ok(path.to_path_buf());
     }
     let target = parent.join(new_name);
-    match filesystem.rename_noreplace(path, &target) {
+    match move_without_replacing(filesystem, path, &target) {
         Ok(()) => Ok(target),
         Err(NoReplaceRenameError::TargetExists) => {
             rename_onto_same_object(filesystem, path, parent, &target)
@@ -156,11 +180,11 @@ fn rename_onto_same_object(
     }
 
     let temporary = park_at_temporary_name(filesystem, path, parent)?;
-    let Err(error) = filesystem.rename_noreplace(&temporary, target) else {
+    let Err(error) = move_without_replacing(filesystem, &temporary, target) else {
         return Ok(target.to_path_buf());
     };
     let cause = no_replace_rename_error(error, &temporary, target);
-    match filesystem.rename_noreplace(&temporary, path) {
+    match move_without_replacing(filesystem, &temporary, path) {
         Ok(()) => Err(cause),
         Err(restore_error) => Err(FileError::EntryMovesIncomplete {
             cause: Box::new(cause),
@@ -174,7 +198,7 @@ fn rename_onto_same_object(
     }
 }
 
-/// 把条目挪到同目录下一个随机的隐藏临时名上。临时名由 no-replace 改名本身占位，
+/// 把条目挪到同目录下一个随机的隐藏临时名上。临时名由共享的不覆盖入口占位，
 /// 撞名就换一个，不先查再改。
 pub(super) fn park_at_temporary_name(
     filesystem: &mut impl EntryFilesystem,
@@ -183,7 +207,7 @@ pub(super) fn park_at_temporary_name(
 ) -> Result<PathBuf, FileError> {
     for _ in 0..TEMPORARY_NAME_ATTEMPTS {
         let temporary = parent.join(temporary_entry_name(path, parent)?);
-        match filesystem.rename_noreplace(path, &temporary) {
+        match move_without_replacing(filesystem, path, &temporary) {
             Ok(()) => return Ok(temporary),
             Err(NoReplaceRenameError::TargetExists) => {}
             Err(error) => return Err(no_replace_rename_error(error, path, &temporary)),
@@ -197,14 +221,78 @@ pub(super) fn park_at_temporary_name(
 
 pub(super) const TEMPORARY_NAME_PREFIX: &str = ".bennu-rename-";
 
-pub(super) fn move_without_replacing(
+/// 统一的不覆盖落名入口：先试原子 no-replace，底层不支持时按对象类型回退。
+pub(crate) fn move_without_replacing(
     filesystem: &mut impl EntryFilesystem,
     from: &Path,
     to: &Path,
-) -> Result<(), FileError> {
-    filesystem
-        .rename_noreplace(from, to)
-        .map_err(|error| no_replace_rename_error(error, from, to))
+) -> Result<(), NoReplaceRenameError> {
+    match filesystem.rename_noreplace(from, to) {
+        Err(NoReplaceRenameError::Unsupported(_)) => {
+            move_when_noreplace_unsupported(filesystem, from, to)
+        }
+        moved => moved,
+    }
+}
+
+fn move_when_noreplace_unsupported(
+    filesystem: &mut impl EntryFilesystem,
+    from: &Path,
+    to: &Path,
+) -> Result<(), NoReplaceRenameError> {
+    if filesystem
+        .source_is_directory(from)
+        .map_err(NoReplaceRenameError::Failed)?
+    {
+        return rename_if_absent(filesystem, from, to);
+    }
+
+    match filesystem.hard_link(from, to) {
+        Ok(()) => filesystem
+            .remove_file(from)
+            .map_err(NoReplaceRenameError::Failed),
+        Err(error) if link_fallback_is_necessary(&error) => rename_if_absent(filesystem, from, to),
+        Err(error) => Err(classify_link_failure(error)),
+    }
+}
+
+fn rename_if_absent(
+    filesystem: &mut impl EntryFilesystem,
+    from: &Path,
+    to: &Path,
+) -> Result<(), NoReplaceRenameError> {
+    if filesystem
+        .target_exists(to)
+        .map_err(NoReplaceRenameError::Failed)?
+    {
+        return Err(NoReplaceRenameError::TargetExists);
+    }
+    filesystem.rename(from, to).map_err(classify_rename_failure)
+}
+
+fn link_fallback_is_necessary(error: &io::Error) -> bool {
+    let Some(errno) = error.raw_os_error() else {
+        return false;
+    };
+    errno == libc::EPERM
+        || errno == libc::EOPNOTSUPP
+        || errno == libc::ENOTSUP
+        || errno == libc::ENOSYS
+}
+
+fn classify_rename_failure(error: io::Error) -> NoReplaceRenameError {
+    match error.raw_os_error() {
+        Some(libc::EXDEV) => NoReplaceRenameError::CrossDevice,
+        _ => NoReplaceRenameError::Failed(error),
+    }
+}
+
+fn classify_link_failure(error: io::Error) -> NoReplaceRenameError {
+    match error.raw_os_error() {
+        Some(libc::EEXIST) => NoReplaceRenameError::TargetExists,
+        Some(libc::EXDEV) => NoReplaceRenameError::CrossDevice,
+        _ => NoReplaceRenameError::Failed(error),
+    }
 }
 
 fn temporary_entry_name(path: &Path, parent: &Path) -> Result<OsString, FileError> {
@@ -221,8 +309,8 @@ fn temporary_entry_name(path: &Path, parent: &Path) -> Result<OsString, FileErro
     Ok(OsString::from(name))
 }
 
-/// `RENAME_NOREPLACE` 的结果统一映射：目标被占用与文件系统不支持是两种独立的
-/// 失败，界面据此决定是让用户换名字还是告诉用户这里不能安全改名。
+/// `RENAME_NOREPLACE` 失败统一映射为文件核心错误；此入口不再产生独立的
+/// "安全改名不支持"业务错误。
 pub(crate) fn no_replace_rename_error(
     error: NoReplaceRenameError,
     from: &Path,
@@ -231,10 +319,6 @@ pub(crate) fn no_replace_rename_error(
     match error {
         NoReplaceRenameError::TargetExists => FileError::EntryNameTaken {
             path: to.to_path_buf(),
-        },
-        NoReplaceRenameError::Unsupported(_) => FileError::SafeRenameUnsupported {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
         },
         other => FileError::Rename {
             from: from.to_path_buf(),

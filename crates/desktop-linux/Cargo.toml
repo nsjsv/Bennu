@@ -34,6 +34,7 @@ zbus.workspace = true
 test-support = []
 
 [dev-dependencies]
+gio-unix = { version = "=0.22.8", features = ["v2_82"] }
 tempfile.workspace = true
 # 仅测试用：进程内起一个 Wayland 服务端，看数据设备线程在连接上建了、发了、留下了什么。
 wayland-server = "0.31"

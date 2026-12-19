@@ -18,7 +18,7 @@ impl FileBrowser {
 
     fn application_window_is_open(&self, window: window::Id) -> bool {
         self.application_shutdown_phase.is_running()
-            && (window == self.main_window || self.is_preview_window(window))
+            && (window == self.main_window || self.auxiliary_window(window).is_some())
     }
 
     pub(super) fn minimize_window(&self, window: window::Id) -> Task<Message> {

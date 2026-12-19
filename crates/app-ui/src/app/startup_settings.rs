@@ -310,6 +310,7 @@ mod tests {
         let original_directory = PathBuf::from("/original");
         user_config.startup_custom_directory = original_directory.clone();
         let (mut browser, _) = FileBrowser::new(user_config);
+        browser.settings_window = Some(iced::window::Id::unique());
 
         drop(browser.update_startup_custom_directory_input("/requested".to_owned()));
         drop(browser.commit_startup_custom_directory_input());

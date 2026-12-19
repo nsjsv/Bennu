@@ -1,5 +1,6 @@
 use std::ffi::{OsStr, OsString};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 
 use gio::glib;
@@ -108,24 +109,128 @@ fn directory_command_sets_the_working_directory_and_the_declared_argument() {
 }
 
 #[test]
-fn automatic_choice_tries_the_system_default_then_xdg_terminal_exec_then_the_first_found() {
-    let pick = |default: Option<&str>, xdg_terminal_exec_installed: bool| {
-        let terminals = [("a.desktop", "sh first"), ("b.desktop", "sh chosen")]
-            .into_iter()
-            .map(|(desktop_id, exec)| ScannedTerminal {
-                desktop_id: desktop_id.to_owned(),
-                launcher: launcher_for(desktop_id, &terminal_entry(exec, "")),
-            })
-            .collect();
-        let launcher = automatic_launcher(terminals, default, xdg_terminal_exec_installed).unwrap();
-        launcher.exec_prefix()
+fn automatic_terminal_follows_system_preferences_before_desktop_defaults() {
+    const EXPECTED: &str = "BENNU_TEST_TERMINAL_PREFIX";
+    if let Ok(expected) = env::var(EXPECTED) {
+        let launcher = terminal_launcher_now(&TerminalChoice::Automatic);
+        assert_eq!(
+            launcher.map(|terminal| terminal.exec_prefix()),
+            (!expected.is_empty()).then_some(expected)
+        );
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let apps = home.join("applications");
+    fs::create_dir(&apps).unwrap();
+    let install = |id: &str, exec: &str| {
+        let entry = terminal_entry(exec, "");
+        fs::write(
+            apps.join(id),
+            format!("[Desktop Entry]\nType=Application\n{entry}"),
+        )
+        .unwrap();
+    };
+    let check = |desktop: &str, expected: &str| {
+        let child = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", home)
+            .env("XDG_DATA_HOME", home)
+            .env("XDG_CONFIG_HOME", home)
+            .env("XDG_DATA_DIRS", home.join("system"))
+            .env("XDG_CONFIG_DIRS", home.join("system"))
+            .env("XDG_CURRENT_DESKTOP", desktop)
+            .env("GSETTINGS_BACKEND", "keyfile")
+            .env("GSETTINGS_SCHEMA_DIR", home)
+            .env(EXPECTED, expected)
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{desktop}: {expected}: {child:?}");
     };
 
-    assert_eq!(pick(Some("b.desktop"), true), "sh chosen -e");
-    assert_eq!(pick(Some("gone.desktop"), true), XDG_TERMINAL_EXEC);
-    assert_eq!(pick(None, true), XDG_TERMINAL_EXEC);
-    assert_eq!(pick(Some("gone.desktop"), false), "sh first -e");
-    assert!(automatic_launcher(Vec::new(), None, false).is_none());
+    check("ubuntu:GNOME", "");
+    for program in [
+        "ghostty",
+        "gnome-terminal",
+        "konsole",
+        "kgx",
+        "xfce4-terminal",
+    ] {
+        symlink("/bin/true", home.join(program)).unwrap();
+    }
+    install("com.mitchellh.ghostty.desktop", "ghostty");
+    check("ubuntu:GNOME", "ghostty -e");
+    install("org.gnome.Terminal.desktop", "gnome-terminal");
+    install("org.kde.konsole.desktop", "konsole");
+    fs::write(home.join(XDG_TERMINAL_EXEC), "").unwrap();
+    check("ubuntu:GNOME", "gnome-terminal --");
+    check("KDE", "konsole -e");
+    install("org.gnome.Console.desktop", "kgx");
+    install("xfce4-terminal.desktop", "xfce4-terminal");
+    check("ubuntu:GNOME", "kgx -e");
+    check("Xfce", "xfce4-terminal -x");
+    symlink("/bin/true", home.join("x-terminal-emulator")).unwrap();
+    check("ubuntu:GNOME", "x-terminal-emulator -e");
+    fs::set_permissions(
+        home.join(XDG_TERMINAL_EXEC),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    check("ubuntu:GNOME", "x-terminal-emulator -e");
+    fs::remove_file(home.join("x-terminal-emulator")).unwrap();
+    check("ubuntu:GNOME", XDG_TERMINAL_EXEC);
+
+    let globals = home.join("kdeglobals");
+    fs::write(
+        &globals,
+        "[General]\nTerminalService=gone.desktop\nTerminalApplication=ghostty --other\n",
+    )
+    .unwrap();
+    check("KDE", XDG_TERMINAL_EXEC);
+    install("custom.desktop", "ghostty --new-window");
+    fs::write(
+        &globals,
+        "[General]\nTerminalApplication=ghostty --new-window\n",
+    )
+    .unwrap();
+    check("KDE", "ghostty --new-window -e");
+    check("ubuntu:GNOME", XDG_TERMINAL_EXEC);
+    fs::write(
+        globals,
+        "[Other][Group]\n[General]\nTerminalApplication=ghostty\nTerminalService=org.gnome.Terminal\n",
+    )
+    .unwrap();
+    check("KDE", "gnome-terminal --");
+    fs::write(
+        home.join("terminal.gschema.xml"),
+        r#"<schemalist><schema id="org.gnome.desktop.default-applications.terminal" path="/org/gnome/desktop/applications/terminal/">
+        <key name="exec" type="s"><default>'gnome-terminal'</default></key></schema></schemalist>"#,
+    )
+    .unwrap();
+    assert!(std::process::Command::new("glib-compile-schemas")
+        .arg("--strict")
+        .arg(home)
+        .status()
+        .unwrap()
+        .success());
+    check("ubuntu:GNOME", XDG_TERMINAL_EXEC);
+    let settings = home.join("glib-2.0/settings");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(
+        settings.join("keyfile"),
+        "[org/gnome/desktop/applications/terminal]\nexec='ghostty'\n",
+    )
+    .unwrap();
+    check("ubuntu:GNOME", "ghostty -e");
+    fs::write(
+        home.join("mimeapps.list"),
+        "[Default Applications]\nx-scheme-handler/terminal=org.kde.konsole.desktop\n",
+    )
+    .unwrap();
+    check("KDE", "konsole -e");
 }
 
 #[test]

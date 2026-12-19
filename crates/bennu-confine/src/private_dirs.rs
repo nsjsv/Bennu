@@ -15,7 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub(crate) enum PrivateDirsError {
-    /// 系统不让建用户命名空间（在试探的子进程里失败）：启动器自己什么都没动，调用方退一步。
+    /// 系统不让建用户命名空间（在试探的子进程里失败）：启动器自己什么都没动，不起工具。
     NamespacesRefused(io::Error),
     /// 启动器自己进命名空间以后出的错：身份、/tmp、运行目录可能已经换了一半，在这样的视图里不能起工具。
     Setup(io::Error),

@@ -144,22 +144,28 @@ int bennu_jpeg_start(struct bennu_jpeg *jpeg, unsigned min_width, unsigned min_h
     return BENNU_JPEG_OK;
 }
 
-/* 接着往下解，最多 `max_rows` 行写进 `rgba`（每行宽×4 字节，行紧挨着）。读完了 `*rows_read` 为 0。
- * 出错后这个对象不能再用，只能关掉。 */
-int bennu_jpeg_read_rows(struct bennu_jpeg *jpeg, unsigned char *rgba, unsigned max_rows,
-                         unsigned *rows_read, char *message, size_t message_len) {
-    struct jpeg_decompress_struct *decompress = &jpeg->decompress;
-    unsigned rows = 0;
+/* 行计数放在不调 setjmp 的函数里：libjpeg 出错 longjmp 回来时，调 setjmp 的函数里在 setjmp 之后改过的局部变量
+ * 值不确定（GCC 的 -Wclobbered 说的就是这个），这个函数的栈帧那时已经没了，没有这种变量。 */
+static __attribute__((noinline)) unsigned read_rows(struct jpeg_decompress_struct *decompress,
+                                                    unsigned char *rgba, unsigned max_rows) {
     size_t stride = (size_t)decompress->output_width * 4;
-    if (setjmp(jpeg->error.jump)) {
-        copy_message(message, message_len, jpeg->error.message);
-        return BENNU_JPEG_FAILED;
-    }
+    unsigned rows = 0;
     while (rows < max_rows && decompress->output_scanline < decompress->output_height) {
         JSAMPROW row = rgba + (size_t)rows * stride;
         rows += jpeg_read_scanlines(decompress, &row, 1);
     }
-    *rows_read = rows;
+    return rows;
+}
+
+/* 接着往下解，最多 `max_rows` 行写进 `rgba`（每行宽×4 字节，行紧挨着）。读完了 `*rows_read` 为 0。
+ * 出错后这个对象不能再用，只能关掉。 */
+int bennu_jpeg_read_rows(struct bennu_jpeg *jpeg, unsigned char *rgba, unsigned max_rows,
+                         unsigned *rows_read, char *message, size_t message_len) {
+    if (setjmp(jpeg->error.jump)) {
+        copy_message(message, message_len, jpeg->error.message);
+        return BENNU_JPEG_FAILED;
+    }
+    *rows_read = read_rows(&jpeg->decompress, rgba, max_rows);
     return BENNU_JPEG_OK;
 }
 

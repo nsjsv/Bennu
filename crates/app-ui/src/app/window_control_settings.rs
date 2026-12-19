@@ -1,7 +1,7 @@
 use iced::Task;
 
 use super::FileBrowser;
-use crate::model::{Message, WindowControlKind, WindowControlSide};
+use crate::model::{Message, WindowControlKind, WindowControlMoveDirection, WindowControlSide};
 
 impl FileBrowser {
     pub(super) fn toggle_window_control_visibility(
@@ -25,13 +25,30 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn place_window_control(
+    pub(super) fn select_window_control_side(
         &mut self,
         kind: WindowControlKind,
         side: WindowControlSide,
-        before: Option<WindowControlKind>,
     ) -> Task<Message> {
-        if self.user_config.window_controls.place(kind, side, before) {
+        if self.user_config.window_controls.move_to_side(kind, side) {
+            self.persist_user_preferences_command()
+        } else {
+            Task::none()
+        }
+    }
+
+    pub(super) fn move_window_control_within_side(
+        &mut self,
+        kind: WindowControlKind,
+        direction: WindowControlMoveDirection,
+    ) -> Task<Message> {
+        // The model refuses boundary moves, and the view hides those arrows,
+        // so a persisting click always follows a real reorder.
+        if self
+            .user_config
+            .window_controls
+            .move_within_side(kind, direction)
+        {
             self.persist_user_preferences_command()
         } else {
             Task::none()
@@ -111,18 +128,14 @@ mod tests {
                 .visibility(),
             WindowControlVisibility::Hidden
         );
-        assert!(into_stream(browser.place_window_control(
-            WindowControlKind::Close,
-            WindowControlSide::Left,
-            None
-        ))
+        assert!(into_stream(
+            browser.select_window_control_side(WindowControlKind::Close, WindowControlSide::Left)
+        )
         .is_some());
         drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
-        assert!(into_stream(browser.place_window_control(
-            WindowControlKind::Close,
-            WindowControlSide::Left,
-            None
-        ))
+        assert!(into_stream(
+            browser.select_window_control_side(WindowControlKind::Close, WindowControlSide::Left)
+        )
         .is_none());
     }
 
@@ -143,21 +156,20 @@ mod tests {
     }
 
     #[test]
-    fn placing_within_a_side_persists_only_real_moves() {
+    fn move_within_side_persists_only_real_moves() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-        // 拖回原处：模型说没挪，不存。
-        assert!(into_stream(browser.place_window_control(
+        // First row of its side: the up arrow is not rendered, and the model
+        // refusal must skip persistence too.
+        assert!(into_stream(browser.move_window_control_within_side(
             WindowControlKind::Minimize,
-            WindowControlSide::Right,
-            Some(WindowControlKind::MaximizeRestore)
+            WindowControlMoveDirection::Up
         ))
         .is_none());
 
-        assert!(into_stream(browser.place_window_control(
+        assert!(into_stream(browser.move_window_control_within_side(
             WindowControlKind::Minimize,
-            WindowControlSide::Right,
-            Some(WindowControlKind::Close)
+            WindowControlMoveDirection::Down
         ))
         .is_some());
         drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
@@ -167,6 +179,28 @@ mod tests {
                 WindowControlKind::MaximizeRestore,
                 WindowControlKind::Minimize,
                 WindowControlKind::Close,
+            ]
+        );
+
+        // Each further down move keeps persisting until the side tail, where
+        // the model refuses again.
+        assert!(into_stream(browser.move_window_control_within_side(
+            WindowControlKind::Minimize,
+            WindowControlMoveDirection::Down
+        ))
+        .is_some());
+        drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
+        assert!(into_stream(browser.move_window_control_within_side(
+            WindowControlKind::Minimize,
+            WindowControlMoveDirection::Down
+        ))
+        .is_none());
+        assert_eq!(
+            kinds_on(&browser, WindowControlSide::Right),
+            vec![
+                WindowControlKind::MaximizeRestore,
+                WindowControlKind::Close,
+                WindowControlKind::Minimize,
             ]
         );
     }
@@ -189,7 +223,7 @@ mod tests {
     #[test]
     fn reset_restores_confirmed_default() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.place_window_control(WindowControlKind::Close, WindowControlSide::Left, None));
+        drop(browser.select_window_control_side(WindowControlKind::Close, WindowControlSide::Left));
         drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
 
         assert!(into_stream(browser.reset_window_controls()).is_some());

@@ -1,0 +1,75 @@
+//! 二维码：矩阵 → iced RGBA 图像句柄（用 image widget，规避 canvas 全局光标陷阱，
+//! 见 iced-014-pitfalls），以及扫码下载与链接接收共用的"选地址 / 出码"视图。
+
+use iced::widget::{column, container, image};
+use iced::{Element, Length};
+
+use crate::app::transfer::{QrLinks, TransferMessage};
+use crate::model::Message;
+use bennu_preview::panel_text::readable_text;
+use bennu_theme::controls::normal_button;
+use bennu_theme::typography::CAPTION_SIZE;
+
+pub(crate) fn qr_image_handle(url: &str) -> iced::widget::image::Handle {
+    let image = local_send::qr_image(url);
+    iced::widget::image::Handle::from_rgba(image.edge, image.edge, image.rgba)
+}
+
+const QR_DISPLAY_SIZE: f32 = 220.0;
+
+/// 先选地址再出码：选了显示二维码、链接与"重新选择地址"；没选列出本机地址。
+pub(crate) fn qr_links_view(
+    links: &QrLinks,
+    caption: fn(&str) -> String,
+    choose: fn(usize) -> TransferMessage,
+    show_addresses: TransferMessage,
+) -> Element<'_, Message> {
+    let mut content = column![].spacing(10).width(Length::Fill);
+    match &links.chosen {
+        Some((index, qr)) => {
+            content = content.push(
+                container(
+                    image(qr.clone())
+                        .filter_method(image::FilterMethod::Nearest)
+                        .width(Length::Fixed(QR_DISPLAY_SIZE))
+                        .height(Length::Fixed(QR_DISPLAY_SIZE)),
+                )
+                .center_x(Length::Fill),
+            );
+            if let Some(url) = links.urls.get(*index) {
+                content = content.push(readable_text(caption(url)).size(CAPTION_SIZE));
+            }
+            content.push(
+                normal_button(readable_text(tr!("Choose another address")))
+                    .on_press(Message::Transfer(show_addresses)),
+            )
+        }
+        None => {
+            content = content.push(
+                container(readable_text(tr!("Choose an address your phone can reach")))
+                    .center_x(Length::Fill),
+            );
+            for (index, url) in links.urls.iter().enumerate() {
+                content = content.push(
+                    normal_button(
+                        readable_text(display_address(url).to_owned()).width(Length::Fill),
+                    )
+                    .on_press(Message::Transfer(choose(index)))
+                    .width(Length::Fill),
+                );
+            }
+            content
+        }
+    }
+    .into()
+}
+
+/// 地址列表只显示 host:port，不展示带随机码的完整链接。
+fn display_address(url: &str) -> &str {
+    url.strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+}

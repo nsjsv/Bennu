@@ -77,7 +77,6 @@ mod system_clipboard;
 mod tags;
 mod terminal_detach;
 mod terminal_panel;
-mod tondo_windows;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、
 // commands/preview.rs 的命令适配层经由本路径消费）。
@@ -186,19 +185,11 @@ fn main() -> std::process::ExitCode {
     startup_trace::mark("desktop_activation_claim_started");
     let launch_window_policy =
         launch_window_override.unwrap_or_else(config::stored_launch_window_policy);
-    let desktop_launch_window_policy = match launch_window_policy {
-        config::LaunchWindowPolicy::MergeIntoExisting => {
-            desktop_linux::DesktopLaunchWindowPolicy::MergeIntoExisting
-        }
-        config::LaunchWindowPolicy::OpenNewWindow => {
-            desktop_linux::DesktopLaunchWindowPolicy::OpenNewWindow
-        }
-    };
     let activation_claim = match primary_request {
         Some(request) => desktop_linux::DesktopActivationRuntime::claim_or_request_primary(request),
         None => desktop_linux::DesktopActivationRuntime::claim_or_forward(
             &activation_paths,
-            desktop_launch_window_policy,
+            launch_window_policy.desktop(),
         ),
     };
     let activation_claim_outcome = match &activation_claim {

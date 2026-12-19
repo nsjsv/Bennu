@@ -117,22 +117,17 @@ fn moving_and_removing_steps() {
     }
     draft.apply(DraftEdit::StepKind(0, StepKind::Compress), &types);
     draft.apply(DraftEdit::StepKind(2, StepKind::Extract), &types);
-    // 第一步拖到最后：后面的往前挪。
-    draft.apply(DraftEdit::StepMoved { from: 0, to: 2 }, &types);
+    draft.apply(DraftEdit::StepMovedDown(0), &types);
+    draft.apply(DraftEdit::StepMovedUp(2), &types);
     let kinds = |draft: &ActionDraft| draft.steps.iter().map(StepDraft::kind).collect::<Vec<_>>();
     assert_eq!(
         kinds(&draft),
         [StepKind::CopyPaths, StepKind::Extract, StepKind::Compress]
     );
-    draft.apply(DraftEdit::StepMoved { from: 1, to: 0 }, &types);
-    assert_eq!(
-        kinds(&draft),
-        [StepKind::Extract, StepKind::CopyPaths, StepKind::Compress]
-    );
-    // 下标不存在的（设置窗口那边慢了一拍）不动。
-    draft.apply(DraftEdit::StepMoved { from: 3, to: 0 }, &types);
-    draft.apply(DraftEdit::StepMoved { from: 0, to: 3 }, &types);
-    draft.apply(DraftEdit::StepRemoved(0), &types);
+    // 已经在两头的、下标不存在的（连点两下）都不动。
+    draft.apply(DraftEdit::StepMovedUp(0), &types);
+    draft.apply(DraftEdit::StepMovedDown(2), &types);
+    draft.apply(DraftEdit::StepRemoved(1), &types);
     draft.apply(DraftEdit::StepRemoved(5), &types);
     assert_eq!(kinds(&draft), [StepKind::CopyPaths, StepKind::Compress]);
 }
@@ -152,7 +147,7 @@ fn structure_mistakes_block_saving() {
     assert!(draft.step_mistake(0).is_some());
     assert!(!draft.is_complete());
 
-    draft.apply(DraftEdit::StepMoved { from: 0, to: 1 }, &types);
+    draft.apply(DraftEdit::StepMovedDown(0), &types);
     assert_eq!(draft.step_mistake(1), None);
     assert!(draft.is_complete());
 

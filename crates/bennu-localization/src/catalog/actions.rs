@@ -202,6 +202,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "MIME types separated by spaces, for example image/png or text/*",
         "MIME 类型，用空格分开，例如 image/png 或 text/*",
     ),
+    ("Move Down", "下移"),
+    ("Move Up", "上移"),
     (
         "Nothing pops up, not even on failure; see the task panel.",
         "什么都不弹，失败时也不弹，只在任务面板里看。",

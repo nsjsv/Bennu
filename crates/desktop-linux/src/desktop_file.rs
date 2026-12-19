@@ -67,7 +67,7 @@ impl DesktopFile {
 
 /// KConfig 的 `printableToString`，连它碰到无效转义时"停下、后面不截断"的结果也一样：
 /// 原地改写的缓冲区里，写到哪算哪，后面留着原来的字节。
-fn kconfig_unescape(raw: &str) -> String {
+pub(crate) fn kconfig_unescape(raw: &str) -> String {
     if !raw.contains('\\') {
         return raw.to_owned();
     }

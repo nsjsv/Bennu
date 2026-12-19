@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gio::glib;
-use gio::prelude::{FileExt, MountExt};
+use gio::prelude::{FileExt, MountExt, VfsExt};
 use thiserror::Error;
 
 use crate::encrypted_volumes::PassphraseRetention;
@@ -272,6 +272,8 @@ pub enum NetworkMountError {
     InvalidUri { uri: String, message: String },
     #[error(transparent)]
     Runtime(#[from] GioRuntimeError),
+    #[error("{uri:?} cannot be mounted: GVfs is not running for Bennu; install gvfs and start Bennu again")]
+    GvfsNotRunning { uri: String },
     #[error("{backend} backend is unavailable for {uri:?}: {source}")]
     BackendUnavailable {
         uri: String,
@@ -399,6 +401,11 @@ async fn mount_enclosing_volume(
     backend: &'static str,
     answers: MountAnswers,
 ) -> Result<(), NetworkMountError> {
+    if !gvfs_serves_this_process() {
+        return Err(NetworkMountError::GvfsNotRunning {
+            uri: uri.to_owned(),
+        });
+    }
     let unanswered = Rc::new(RefCell::new(None));
     let operation = mount_operation(answers, unanswered.clone());
     gio::File::for_uri(uri)
@@ -406,6 +413,13 @@ async fn mount_enclosing_volume(
         .await
         .or_else(already_mounted_is_success)
         .map_err(|error| classify_mount_error(uri, backend, error, unanswered.take()))
+}
+
+/// GIO 只在进程里第一次用到时选一次 VFS：那时会话总线连不上、或 GVfs 还没装（装了 gvfs-smb 才一起装上），
+/// 这个进程就一直用本地 VFS，网络地址全成了挂不上的空文件，报的错和「后端没装」分不开（issue #36：装了
+/// gvfs-smb 还说没装）。本地 VFS 认的地址和默认的一样多，就是没接上 GVfs。
+fn gvfs_serves_this_process() -> bool {
+    gio::Vfs::default().supported_uri_schemes() != gio::Vfs::local().supported_uri_schemes()
 }
 
 /// 位置已经挂载是幂等成功，直接取它的本地路径。
@@ -417,7 +431,7 @@ fn already_mounted_is_success(error: glib::Error) -> Result<(), glib::Error> {
     }
 }
 
-/// GVfs 后端没装或没运行时，GIO 对网络 URI 报 `NotSupported` / `NotMountableFile`；
+/// 显式挂载网络位置时，`NotMounted` 指 GVfs 找不到对应后端，不是查询时的“尚未挂载”。
 /// `FailedHandled` 表示提问被放弃，原因由 `unanswered` 给出。
 fn classify_mount_error(
     uri: &str,
@@ -427,13 +441,15 @@ fn classify_mount_error(
 ) -> NetworkMountError {
     let uri = uri.to_owned();
     match source.kind::<gio::IOErrorEnum>() {
-        Some(gio::IOErrorEnum::NotSupported | gio::IOErrorEnum::NotMountableFile) => {
-            NetworkMountError::BackendUnavailable {
-                uri,
-                backend,
-                source,
-            }
-        }
+        Some(
+            gio::IOErrorEnum::NotMounted
+            | gio::IOErrorEnum::NotSupported
+            | gio::IOErrorEnum::NotMountableFile,
+        ) => NetworkMountError::BackendUnavailable {
+            uri,
+            backend,
+            source,
+        },
         Some(gio::IOErrorEnum::PermissionDenied) => {
             NetworkMountError::AuthenticationFailed { uri, source }
         }

@@ -40,25 +40,48 @@ impl Pipeline {
         transform: Transform,
         clip_mask: Option<&tiny_skia::Mask>,
     ) {
+        // Bennu 补丁：`transform` 里有旋转（转着的刷新箭头）。上游把 `sx`、`sy` 当缩放，丢掉旋转：转到
+        // cos 为负时整个图标没了，别的角度按 cos 缩小、挪向窗口左上角，只重画变了的地方时一路的旧图标都
+        // 留在屏幕上（issue #5 LocalSend 窗口刷新时满屏箭头）。缩放取变换里每一列的长度，转着的按变换画；
+        // 不转的照旧落在整像素上，不重采样。
+        let scale_x = transform.sx.hypot(transform.ky);
+        let scale_y = transform.kx.hypot(transform.sy);
         if let Some(image) = self.cache.borrow_mut().draw(
             handle,
             color,
             Size::new(
-                (bounds.width * transform.sx) as u32,
-                (bounds.height * transform.sy) as u32,
+                (bounds.width * scale_x) as u32,
+                (bounds.height * scale_y) as u32,
             ),
         ) {
-            pixels.draw_pixmap(
-                (bounds.x * transform.sx) as i32,
-                (bounds.y * transform.sy) as i32,
-                image,
-                &tiny_skia::PixmapPaint {
-                    opacity,
-                    ..tiny_skia::PixmapPaint::default()
-                },
-                Transform::default(),
-                clip_mask,
-            );
+            let paint = tiny_skia::PixmapPaint {
+                opacity,
+                ..tiny_skia::PixmapPaint::default()
+            };
+            if transform.kx == 0.0 && transform.ky == 0.0 {
+                pixels.draw_pixmap(
+                    (bounds.x * transform.sx) as i32,
+                    (bounds.y * transform.sy) as i32,
+                    image,
+                    &paint,
+                    Transform::default(),
+                    clip_mask,
+                );
+            } else {
+                pixels.draw_pixmap(
+                    0,
+                    0,
+                    image,
+                    &tiny_skia::PixmapPaint {
+                        quality: tiny_skia::FilterQuality::Bilinear,
+                        ..paint
+                    },
+                    transform
+                        .pre_translate(bounds.x, bounds.y)
+                        .pre_scale(1.0 / scale_x, 1.0 / scale_y),
+                    clip_mask,
+                );
+            }
         }
     }
 
@@ -230,3 +253,7 @@ impl std::fmt::Debug for Cache {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "vector_tests.rs"]
+mod tests;

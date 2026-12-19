@@ -1,12 +1,9 @@
 //! 要密码的框：解锁加密盘、压缩包的密码、连网络位置（登录，或者服务器问的问题）。字、按了发的消息和 iced 版一样。
 
 use bennu_sidebar::{EncryptedUnlock, Passphrase};
-use tondo_ui::{
-    button, checkbox, column, password_input, segmented, space, switch, text, text_input, Element,
-    TextSize, Tone,
-};
+use tondo_ui::{button, checkbox, password_input, segmented, switch, text_input, Element};
 
-use super::dialogs::actions;
+use super::dialogs::{cancel, error, field, framed, hint};
 use super::MainShell;
 use crate::app::archive_extraction::{
     ArchiveExtractionMessage, ArchiveExtractionState, ArchiveJob,
@@ -359,50 +356,4 @@ pub(super) fn network_connection_editor(
 
 fn network(message: NetworkAddressMessage) -> Message {
     Message::NetworkAddress(message)
-}
-
-/// 标题（和下面一行小字）、内容、靠右的一排按钮。
-fn framed(
-    title: String,
-    subtitle: Option<String>,
-    body: Vec<Element<MainShell>>,
-    buttons: Vec<Element<MainShell>>,
-) -> Element<MainShell> {
-    let mut heading = vec![Element::from(text(title).size(TextSize::Title))];
-    heading.extend(subtitle.map(|subtitle| {
-        text(subtitle)
-            .size(TextSize::Caption)
-            .tone(Tone::Muted)
-            .into()
-    }));
-    column![
-        tondo_ui::column(heading).gap(4.0),
-        tondo_ui::column(body).gap(10.0),
-        space(0, 4),
-        actions(buttons),
-    ]
-    .gap(12.0)
-    .into()
-}
-
-/// 上面一行小字标签，下面是输入框。
-fn field(label: String, input: Element<MainShell>) -> Element<MainShell> {
-    column![text(label).size(TextSize::Caption).tone(Tone::Muted), input]
-        .gap(6.0)
-        .into()
-}
-
-fn hint(line: String) -> Element<MainShell> {
-    text(line).tone(Tone::Muted).into()
-}
-
-fn error(line: String) -> Element<MainShell> {
-    text(line).size(TextSize::Caption).tone(Tone::Danger).into()
-}
-
-fn cancel() -> Element<MainShell> {
-    button(tr!("Cancel"))
-        .plain()
-        .on_press(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating))
-        .into()
 }

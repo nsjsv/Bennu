@@ -31,6 +31,7 @@ impl<A: App> Pane<A> {
             painted_popups: Vec::new(),
             hovered: Vec::new(),
             captured: None,
+            carry: None,
             focused: None,
             focus_shown: false,
             driver: super::focus::Driver::Pointer,
@@ -90,6 +91,11 @@ impl<A: App> Pane<A> {
         self.captured = self
             .captured
             .filter(|id| tree.contains(*id) && !tree.is_inert(*id));
+        // 按住的没了，拖着的也就没了；接着的没了，下一次挪动重新找。
+        self.carry = self
+            .carry
+            .filter(|_| self.captured.is_some())
+            .map(|carry| carry.forget_removed(tree));
         self.focused = self.focused.filter(|id| tree.contains(*id));
         self.timers.retain(|(id, _)| tree.contains(*id));
     }
@@ -151,6 +157,9 @@ impl<A: App> Pane<A> {
         if outcome.capture {
             self.captured = Some(id);
         }
+        if outcome.carry {
+            self.carry.get_or_insert_default();
+        }
         self.press_keeps_focus |= outcome.keep_focus;
         if outcome.reveal_caret {
             self.caret_to_reveal = Some(id);
@@ -185,6 +194,7 @@ impl<A: App> Pane<A> {
         // 拖出去以后指针归拖放管，松开不会再交回来：按住的这一下就此结束。
         if let Some(drag) = &mut outcome.window.drag {
             self.captured = None;
+            self.carry = None;
             let look = outcome.drag_look.unwrap_or(id);
             let count = match &drag.transfer {
                 tondo::Transfer::Files(files) => files.len(),

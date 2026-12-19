@@ -95,6 +95,8 @@ struct Pane<A: App> {
     /// 指针下面从根到最深的那一串节点。
     hovered: Vec<NodeId>,
     captured: Option<NodeId>,
+    /// 按住的那个拖着东西过别的控件（[`crate::EventCx::carry`]）：现在接着它的是谁。
+    carry: Option<carry::Carry>,
     focused: Option<NodeId>,
     /// 焦点的样子显着（[`crate::widget::Event::ShowFocus`]）：用键盘挪的焦点，之后指针还没按下、没挪到别的控件上。
     focus_shown: bool,
@@ -579,6 +581,8 @@ fn window_color(backdrop: Backdrop, theme: &Theme) -> Color {
     }
 }
 
+#[path = "runtime_carry.rs"]
+mod carry;
 #[path = "runtime_focus.rs"]
 mod focus;
 #[path = "runtime_frames.rs"]
@@ -674,6 +678,9 @@ mod fitted_tests;
 #[path = "zoom_image_tests.rs"]
 mod zoom_image_tests;
 
+#[cfg(test)]
+#[path = "carry_tests.rs"]
+mod carry_tests;
 #[cfg(test)]
 #[path = "gestures_tests.rs"]
 mod gestures_tests;

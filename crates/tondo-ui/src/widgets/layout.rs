@@ -9,7 +9,7 @@ use crate::units::{Align, Axis, Constraints, Edges, Extent, Frame, Length};
 use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct StackProps {
+pub(super) struct StackProps {
     /// 横排、竖排；`None` 是叠放。
     axis: Option<Axis>,
     gap: f32,
@@ -91,6 +91,30 @@ impl<S: 'static> Stack<S> {
     }
 }
 
+impl<S: 'static> Stack<S> {
+    /// 摆法和子控件分开：照一排摆、另外还接事件的控件（[`crate::drop_row`]）拿去。
+    pub(super) fn into_parts(self) -> (StackProps, Vec<Element<S>>) {
+        (self.props, self.children)
+    }
+}
+
+impl StackProps {
+    pub(super) fn frame(&self) -> Frame {
+        self.frame
+    }
+
+    pub(super) fn arrange<S: 'static>(
+        &self,
+        cx: &mut LayoutCx<'_, S>,
+        constraints: Constraints,
+    ) -> Extent {
+        match self.axis {
+            Some(axis) => linear(cx, self, axis, constraints),
+            None => overlay(cx, self, constraints),
+        }
+    }
+}
+
 impl<S: 'static> From<Stack<S>> for Element<S> {
     fn from(stack: Stack<S>) -> Self {
         Element::with_children(StackWidget { props: stack.props }, stack.children)
@@ -119,10 +143,7 @@ impl<S: 'static> Widget<S> for StackWidget {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        match self.props.axis {
-            Some(axis) => linear(cx, &self.props, axis, constraints),
-            None => overlay(cx, &self.props, constraints),
-        }
+        self.props.arrange(cx, constraints)
     }
 }
 

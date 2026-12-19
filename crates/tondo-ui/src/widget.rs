@@ -233,6 +233,14 @@ pub enum Event {
     },
     /// 拖着的东西离开了（之前接过它的控件收到）。
     DragLeft,
+    /// 别处按住的控件拖着东西从这里过（[`EventCx::carry`]），指针在 `(x, y)`（窗口坐标，物理像素）：要接就用掉。
+    /// 指针还归按住的那个，松手也是它收到。
+    CarryOver {
+        x: f64,
+        y: f64,
+    },
+    /// 按住拖着的东西离开了、放下了（之前接过它的控件收到，放下时在按住的那个收到松开以后）。
+    CarryLeft,
     /// 放下了；`origin` 说是不是本程序自己拖出来的。
     Drop {
         x: f64,
@@ -395,6 +403,11 @@ pub trait Widget<S: 'static>: AsAny {
     /// 还没经过时停在选中的那一项上。样子按 [`Widget::hover_spot`]。
     fn glow_parking(&self) -> Parking {
         Parking::Elsewhere
+    }
+
+    /// 指针穿过它和它的子孙，点到、悬停、拖着经过的都是底下的（跟着指针走的那一项的影子）。
+    fn passes_pointer(&self) -> bool {
+        false
     }
 
     /// 是不是浮层，浮在哪一层。

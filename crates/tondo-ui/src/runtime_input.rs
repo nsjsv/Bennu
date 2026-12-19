@@ -55,6 +55,9 @@ impl<A: App> Pane<A> {
                 match self.captured {
                     Some(id) => {
                         self.send(common, id, &event, now);
+                        if let Some(carry) = self.carry {
+                            self.carry_over(common, carry, (x, y), now);
+                        }
                     }
                     None => {
                         let path = self.hit(x, y);
@@ -100,6 +103,10 @@ impl<A: App> Pane<A> {
                 match self.captured.take() {
                     Some(id) => {
                         self.send(common, id, &event, now);
+                        // 先松开再离开：按住的那个松手时还看得到放在了哪。
+                        if let Some(carry) = self.carry.take() {
+                            self.end_carry(common, carry, now);
+                        }
                         let path = self.hit(x, y);
                         self.update_hover(common, path, now);
                     }

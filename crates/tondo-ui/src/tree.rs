@@ -528,7 +528,7 @@ impl<S: 'static> Tree<S> {
 
     fn hit_node(&self, id: NodeId, x: f64, y: f64, path: &mut Vec<NodeId>) -> bool {
         let node = self.node(id);
-        if node.inert || !node.bounds.contains(x, y) {
+        if node.inert || !node.bounds.contains(x, y) || self.widget(id).passes_pointer() {
             return false;
         }
         path.push(id);

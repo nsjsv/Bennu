@@ -1,4 +1,4 @@
-//! 接一块地方上的指针手势交给应用：按下、按着拖、松开、滚轮、双击、离开、按下以后按的键，还有这块多大（放大看图时要知道
+//! 接一块地方上的指针手势交给应用：按下、按着拖、松开、右键、滚轮、双击、离开、按下以后按的键，还有这块多大（放大看图时要知道
 //! 整张图放进来是多大、能拖多远）。位置都是相对这块左上角的逻辑像素（`.in_window()` 时按窗口左上角）。里面的控件
 //! 先收到事件，没用掉的才到这里。
 //!
@@ -34,12 +34,15 @@ pub struct Gestures<S: 'static> {
     content_frame: Frame,
     on_press: Option<At<S>>,
     on_drag: Option<At<S>>,
+    on_secondary_press: Option<At<S>>,
     on_release: Option<Plain<S>>,
     on_wheel: Option<Scrolled<S>>,
     /// 只接按着 Ctrl 转的滚轮。
     wheel_needs_ctrl: bool,
     /// 位置报窗口里的，不报相对这块的。
     in_window: bool,
+    /// 按住拖着的是要放到别处的东西（[`EventCx::carry`]）。
+    carries: bool,
     on_double_click: Option<At<S>>,
     on_leave: Option<Plain<S>>,
     on_size: Option<At<S>>,
@@ -53,15 +56,20 @@ pub struct Gestures<S: 'static> {
 
 /// 接 `content` 上的手势。
 pub fn gestures<S: 'static>(content: impl Into<Element<S>>) -> Gestures<S> {
+    let content = content.into();
+    // 这就记下：外面再包一层的（不挡指针的那层）要照它占地方，等不到交出子控件。
+    let content_frame = content.widget.frame();
     Gestures {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Some(content),
+        content_frame,
         on_press: None,
         on_drag: None,
+        on_secondary_press: None,
         on_release: None,
         on_wheel: None,
         wheel_needs_ctrl: false,
         in_window: false,
+        carries: false,
         on_double_click: None,
         on_leave: None,
         on_size: None,
@@ -107,6 +115,18 @@ impl<S: 'static> Gestures<S> {
     /// 拖出去分屏）。
     pub fn in_window(mut self) -> Self {
         self.in_window = true;
+        self
+    }
+
+    /// 按着拖的是要放到别处的东西：指针经过的 [`crate::drop_row`] 报它落在哪（编辑工具栏时从面板拖起一项）。
+    pub fn carries(mut self) -> Self {
+        self.carries = true;
+        self
+    }
+
+    /// 按下右键，按在哪。
+    pub fn on_secondary_press(mut self, action: impl Fn(&mut S, f32, f32) + 'static) -> Self {
+        self.on_secondary_press = Some(Rc::new(action));
         self
     }
 
@@ -162,10 +182,12 @@ impl<S: 'static> Widget<S> for Gestures<S> {
         self.content = incoming.content;
         self.on_press = incoming.on_press;
         self.on_drag = incoming.on_drag;
+        self.on_secondary_press = incoming.on_secondary_press;
         self.on_release = incoming.on_release;
         self.on_wheel = incoming.on_wheel;
         self.wheel_needs_ctrl = incoming.wheel_needs_ctrl;
         self.in_window = incoming.in_window;
+        self.carries = incoming.carries;
         self.on_double_click = incoming.on_double_click;
         self.on_leave = incoming.on_leave;
         self.on_size = incoming.on_size;
@@ -228,6 +250,9 @@ impl<S: 'static> Widget<S> for Gestures<S> {
                 let clicks = self.clicks.press(cx, x, y);
                 self.pressed = true;
                 cx.capture_pointer();
+                if self.carries {
+                    cx.carry();
+                }
                 if self.on_key.is_some() {
                     cx.request_focus();
                 }
@@ -237,6 +262,18 @@ impl<S: 'static> Widget<S> for Gestures<S> {
                 if let (2, Some(action)) = (clicks, self.on_double_click.clone()) {
                     cx.update(|app| action(app, local_x, local_y));
                 }
+                Status::Handled
+            }
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Secondary,
+            } => {
+                let Some(action) = self.on_secondary_press.clone() else {
+                    return Status::Ignored;
+                };
+                let (local_x, local_y) = self.local(cx, x, y);
+                cx.update(|app| action(app, local_x, local_y));
                 Status::Handled
             }
             Event::PointerMoved { x, y } if self.pressed => {

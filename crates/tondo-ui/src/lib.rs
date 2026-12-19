@@ -23,6 +23,7 @@ mod widget;
 mod widgets {
     pub mod button;
     pub(crate) mod caret_breath;
+    pub mod carry;
     pub mod checkerboard;
     pub mod choice;
     pub mod context_menu;
@@ -116,6 +117,7 @@ pub use widget::{
     Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::button::{button, Button, ButtonStyle};
+pub use widgets::carry::{drop_row, see_through, DropRow};
 pub use widgets::checkerboard::{checkerboard, Checkerboard};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};

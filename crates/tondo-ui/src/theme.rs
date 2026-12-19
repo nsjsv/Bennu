@@ -38,6 +38,8 @@ pub enum Tone {
     OnInverse,
     /// 看片、看图时画面四周：深浅两套都是纯黑（照 Apple 的全屏视频和照片），不跟主题，画面边缘不被一圈灰抢走。
     Backstage,
+    /// 压在后面东西上的那一层暗（[`Palette::scrim`]）：对话框背后，编辑工具栏时文件区、侧栏上面。
+    Scrim,
     /// 代码里一种记号的颜色（[`Palette::syntax`]）；Markdown 的链接也用 [`TokenKind::Link`] 的。
     Syntax(TokenKind),
 }
@@ -158,6 +160,7 @@ impl Palette {
             Tone::Inverse => self.inverse,
             Tone::OnInverse => self.on_inverse,
             Tone::Backstage => Color::rgba(0.0, 0.0, 0.0, 1.0),
+            Tone::Scrim => self.scrim,
             Tone::Syntax(kind) => self.syntax(kind),
         }
     }

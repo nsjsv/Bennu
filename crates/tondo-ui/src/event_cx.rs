@@ -36,6 +36,7 @@ pub(crate) struct Outcome {
     pub(crate) app_changed: bool,
     pub(crate) change: Change,
     pub(crate) capture: bool,
+    pub(crate) carry: bool,
     pub(crate) wake: Option<Instant>,
     pub(crate) close_menus: bool,
     /// 要关这个窗口（[`EventCx::close_window`]）。
@@ -102,6 +103,12 @@ impl<S: 'static> EventCx<'_, S> {
     /// 按下以后一直到松开，指针事件都给我。
     pub fn capture_pointer(&mut self) {
         self.outcome.capture = true;
+    }
+
+    /// 按住拖着的是要放到别处的东西（编辑工具栏时从面板拖起一项）：一直到松开，指针经过的控件另外收到
+    /// [`crate::widget::Event::CarryOver`]，换了接的，原来那个收到离开。和 [`EventCx::capture_pointer`] 一起用。
+    pub fn carry(&mut self) {
+        self.outcome.carry = true;
     }
 
     pub fn request_focus(&mut self) {

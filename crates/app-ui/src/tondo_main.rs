@@ -3,6 +3,7 @@
 //! （[`Subscription`]）每次处理完消息对一遍，同一条接着跑，没了的停掉、新的开起来。见
 //! `.trellis/tasks/12-17-tondo-main-window/design.md`。
 
+mod archive_creation;
 mod batch_rename;
 mod bottom_bar;
 mod columns;

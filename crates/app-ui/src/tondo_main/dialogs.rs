@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::{batch_rename, new_folders, open_with, secrets, MainShell};
+use super::{archive_creation, batch_rename, new_folders, open_with, secrets, MainShell};
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
@@ -117,6 +117,13 @@ fn asking<'a>(
 /// 没有要先答的时，右键菜单、快捷键开的要填几项的框（打开方式），哪个先照 iced 版的先后；Esc、点外面都是不做了。
 fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
     let browser = &shell.browser;
+    if let Some(state) = &browser.archive_creation {
+        return Some((
+            archive_creation::archive_creation(state),
+            archive_creation::WIDTH,
+            Message::DismissFloating,
+        ));
+    }
     if let Some(state) = &browser.open_with {
         return Some((
             open_with::open_with(shell, state),

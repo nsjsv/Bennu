@@ -6,10 +6,11 @@ use crate::task::{Task, UiTask};
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
 use bennu_preview::preview::PreviewSize;
 use iced::keyboard::{self, key};
-use iced::{window, Element};
+use iced::Element;
 
 use super::FileBrowser;
 use crate::model::Message;
+use crate::ui_request::WindowRequest;
 
 impl FileBrowser {
     /// 内容已经不是视频了（换了选中、预览被清掉）就连引擎的状态一起退出全屏。
@@ -25,12 +26,7 @@ impl FileBrowser {
             return Task::none();
         }
         self.main_window_video_fullscreen = wanted;
-        let mode = if wanted {
-            window::Mode::Fullscreen
-        } else {
-            window::Mode::Windowed
-        };
-        crate::task::Task::iced(window::set_mode(self.main_window, mode))
+        Task::window(self.main_window, WindowRequest::SetFullscreen(wanted))
     }
 
     /// 主窗口这会儿只铺着停靠栏的视频（Tondo 外壳按它切全屏、换视图）。

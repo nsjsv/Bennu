@@ -208,8 +208,7 @@ use crate::app::sidebar_resize::SidebarResizeDrag;
 use crate::app::split_resize::SplitResizeDrag;
 use crate::app::tabs::{TabAnimationState, TabBarReveal};
 use crate::app::windows::{
-    default_preview_size, main_window_settings, MAIN_WINDOW_INITIAL_HEIGHT,
-    MAIN_WINDOW_INITIAL_WIDTH,
+    default_preview_size, MAIN_WINDOW_INITIAL_HEIGHT, MAIN_WINDOW_INITIAL_WIDTH,
 };
 use crate::command_line::ApplicationLaunchRequest;
 use crate::commands::{
@@ -659,7 +658,7 @@ impl FileBrowser {
     ) -> (Self, Task<Message>) {
         let user_config = config::ui_thread_startup_config();
         let (main_window, open_main_window) = Self::open_main_window(
-            crate::app_icon::window_icon(Self::startup_appearance(&user_config)),
+            Self::startup_appearance(&user_config),
             initial_desktop_activation,
         );
         let (browser, initial_tasks) = Self::new_with_main_window(
@@ -697,11 +696,17 @@ impl FileBrowser {
     /// 再处理：弹出的框要给输入框焦点，窗口还没有时找不到它。屏幕也等窗口建好再量（量的是最近
     /// 打开的窗口所在的屏幕）。
     fn open_main_window(
-        icon: Option<window::Icon>,
+        look: AppearanceMode,
         activation: Option<DesktopActivationEvent>,
     ) -> (window::Id, Task<Message>) {
-        let (main_window, open) = window::open(main_window_settings(icon));
-        let open = crate::task::Task::iced(open).then(move |window_id| {
+        let main_window = window::Id::unique();
+        let open = crate::task::ask(|opened| crate::ui_request::UiRequest::OpenMainWindow {
+            window: main_window,
+            look,
+            opened,
+        })
+        .then(move |()| {
+            let window_id = main_window;
             Task::batch([
                 crate::task::Task::preview(measure_preview_display_command().map(Message::Preview)),
                 wayland_dnd_window_handle_command(window_id),

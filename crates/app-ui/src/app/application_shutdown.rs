@@ -125,7 +125,10 @@ impl FileBrowser {
         if !matches!(window_fact, ShutdownWindowFact::AlreadyClosed(window) if window == self.main_window)
         {
             pending_window_ids.insert(self.main_window);
-            close_commands.push(crate::task::Task::iced(window::close(self.main_window)));
+            close_commands.push(Task::window(
+                self.main_window,
+                crate::ui_request::WindowRequest::Close,
+            ));
         }
         startup_trace::mark("window_close_dispatched");
         startup_trace::mark("shutdown_operation_quiescence_requested");
@@ -281,7 +284,7 @@ impl FileBrowser {
     fn reopen_main_window(&mut self, activation: DesktopActivationEvent) -> Task<Message> {
         self.application_shutdown_phase = ApplicationShutdownPhase::Running;
         let (main_window, open_main_window) =
-            Self::open_main_window(self.window_icon(), Some(activation));
+            Self::open_main_window(self.window_icon_appearance, Some(activation));
         self.main_window = main_window;
         self.focused_window = main_window;
         self.preview_engine.owner_window = Some(main_window);
@@ -320,7 +323,7 @@ impl FileBrowser {
         }
         self.application_shutdown_phase = ApplicationShutdownPhase::ExitRequested;
         startup_trace::mark("iced_exit_requested");
-        crate::task::Task::iced(iced::exit())
+        Task::ui(crate::ui_request::UiRequest::Exit)
     }
 
     fn start_application_shutdown_persistence(&mut self) -> Task<Message> {

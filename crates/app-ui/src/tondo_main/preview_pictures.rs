@@ -1,0 +1,79 @@
+//! 预览里的图（原图、垫着的上一张、SVG 的整张渲染）画进 Tondo：状态机给的是 iced 的图片（解码进程交回的像素），
+//! 第一次要画时在后台换成 Tondo 的（预乘、换字节顺序），换好交回界面线程。只留最近要画的几张：预览一次只看一张，
+//! 加上换图时垫着的上一张；原图按屏幕大小解，一张就是几十 MB，不能像缩略图那样攒着。
+//!
+//! 预览的模型里存 iced 的图是过渡：iced 删掉时模型直接存 Tondo 的图，这一层跟着删。
+
+use std::cell::RefCell;
+
+use iced::advanced::image::{Handle, Id};
+
+use super::MainShell;
+
+/// 最多留几张：正在看的、垫着的上一张、各自的占位小图。
+const KEPT: usize = 4;
+
+enum Picture {
+    Converting,
+    Ready(tondo::Image),
+}
+
+#[derive(Default)]
+pub(super) struct PreviewPictures {
+    /// 最近要画的在后面。
+    pictures: RefCell<Vec<(Id, Picture)>>,
+}
+
+impl MainShell {
+    /// 预览要画的这张图；还没换好时先没有，换好了界面会重画。缩略图缓存里的文件（预览先垫的缩略图）走缩略图那一份。
+    pub(super) fn preview_picture(&self, handle: &Handle) -> Option<tondo::Image> {
+        let (id, width, height, pixels) = match handle {
+            Handle::Rgba {
+                id,
+                width,
+                height,
+                pixels,
+            } => (id, width, height, pixels),
+            Handle::Path(..) => return self.picture(handle),
+            // 预览不给编码好的字节（解码都在解码进程里）。
+            Handle::Bytes(..) => return None,
+        };
+        let mut pictures = self.preview_pictures.pictures.borrow_mut();
+        if let Some(at) = pictures.iter().position(|(each, _)| each == id) {
+            // 挪到最后：刚要画过。
+            let entry = pictures.remove(at);
+            let image = match &entry.1 {
+                Picture::Ready(image) => Some(image.clone()),
+                Picture::Converting => None,
+            };
+            pictures.push(entry);
+            return image;
+        }
+        if pictures.len() >= KEPT {
+            pictures.remove(0);
+        }
+        pictures.push((*id, Picture::Converting));
+        let (id, width, height, pixels) = (*id, *width, *height, pixels.clone());
+        let handle = self.handle.clone().expect("画界面时框架已经开始跑了");
+        self.executor.spawn_blocking(move || {
+            let image = tondo::Image::from_rgba(width, height, pixels.to_vec())
+                .expect("iced 的图是按宽高给的像素");
+            handle.update(move |shell| shell.preview_pictures.converted(id, image));
+        });
+        None
+    }
+}
+
+impl PreviewPictures {
+    fn converted(&mut self, id: Id, image: tondo::Image) {
+        // 换好以前已经被挤掉了（翻得快）：不留。
+        if let Some((_, picture)) = self
+            .pictures
+            .get_mut()
+            .iter_mut()
+            .find(|(each, _)| *each == id)
+        {
+            *picture = Picture::Ready(image);
+        }
+    }
+}

@@ -15,12 +15,14 @@ use super::{docked_preview, PreviewHost};
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
-use crate::preview::{FileFacts, PreviewContent, PreviewState};
+use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 
 struct Host {
     engine: PreviewEngine,
     sent: Vec<PreviewMessage>,
+    /// 宿主换好的图：要哪张都给这张。
+    picture: Option<tondo_ui::Image>,
 }
 
 impl PreviewHost for Host {
@@ -43,6 +45,10 @@ impl PreviewHost for Host {
     fn symbol(&self, _symbol: IconSymbol) -> tondo_ui::Icon {
         tondo_ui::Icon::Close
     }
+
+    fn picture(&self, _handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
+        self.picture.clone()
+    }
 }
 
 impl App for Host {
@@ -62,11 +68,16 @@ struct Panel {
 
 impl Panel {
     fn showing(preview: PreviewState) -> Self {
+        Self::with_picture(preview, None)
+    }
+
+    fn with_picture(preview: PreviewState, picture: Option<tondo_ui::Image>) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         engine.preview = Some(preview);
         let mut runtime = Runtime::new(Host {
             engine,
             sent: Vec::new(),
+            picture,
         });
         runtime.configure(
             MAIN_WINDOW,
@@ -98,7 +109,11 @@ impl Panel {
             );
             self.now += Duration::from_micros(16_667);
             if !self.runtime.wants_frame(MAIN_WINDOW) {
-                return;
+                // 像平台那样等到要的时间再画（「加载中」等一会儿才出来）。
+                match self.runtime.next_wakeup(MAIN_WINDOW) {
+                    Some(at) => self.now = self.now.max(at),
+                    None => return,
+                }
             }
         }
         panic!("一直在要帧");
@@ -165,4 +180,46 @@ fn an_image_that_failed_offers_to_try_again() {
         panel.runtime.app().sent[..],
         [PreviewMessage::RetryImagePreview(ref retried)] if *retried == path
     ));
+}
+
+fn red_raster(width: u32, height: u32, has_alpha: bool) -> PreviewState {
+    let handle = iced::widget::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+    PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::OriginalRaster {
+        path: PathBuf::from("/data/wide.png"),
+        raster_handle: handle.clone(),
+        placeholder_handle: handle,
+        width,
+        height,
+        pixel_width: width,
+        has_alpha,
+    }))
+}
+
+/// 换好的图，4:1，和 [`red_raster`] 说的 400×100 一个比例。
+fn red() -> tondo_ui::Image {
+    tondo_ui::Image::from_rgba(4, 1, [255, 0, 0, 255].repeat(4)).expect("四个像素")
+}
+
+#[test]
+fn an_image_fills_the_panel_width_at_its_own_aspect_ratio() {
+    // 400×100 的图在 320 宽的面板里是 320×80，上下正中：160 到 240。
+    let panel = Panel::with_picture(red_raster(400, 100, false), Some(red()));
+    let [r, g, b, _] = panel.canvas.rgba_at(WIDTH / 2, HEIGHT / 2);
+    assert!(r > 200 && g < 50 && b < 50, "中间是图");
+    assert_eq!(
+        panel.canvas.rgba_at(WIDTH / 2, 150),
+        panel.canvas.rgba_at(WIDTH / 2, 20),
+        "图上面空着"
+    );
+    let [r, g, ..] = panel.canvas.rgba_at(2, HEIGHT / 2);
+    assert!(r > 200 && g < 50, "小图也放大到顶满宽");
+}
+
+#[test]
+fn a_transparent_image_waits_on_a_checkerboard_until_its_pixels_are_ready() {
+    // 宿主还没换好图：透明图先露出棋盘格，不空着。
+    let panel = Panel::with_picture(red_raster(100, 100, true), None);
+    let light = panel.canvas.rgba_at(WIDTH / 2 + 2, HEIGHT / 2 + 2);
+    let dark = panel.canvas.rgba_at(WIDTH / 2 + 10, HEIGHT / 2 + 2);
+    assert_ne!(light, dark, "深浅相间");
 }

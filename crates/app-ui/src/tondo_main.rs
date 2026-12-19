@@ -18,6 +18,7 @@ mod menu;
 mod network;
 mod new_folders;
 mod pictures;
+mod preview_pictures;
 mod search_bar;
 mod search_rows;
 mod secrets;
@@ -86,6 +87,7 @@ pub(crate) fn run(
         rename_focus: None,
         filter_panel: None,
         thumbnails: RefCell::default(),
+        preview_pictures: preview_pictures::PreviewPictures::default(),
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
         clipboard_read: None,
@@ -114,6 +116,8 @@ pub(crate) struct MainShell {
     filter_panel: Option<(SearchWorkspaceSessionId, search_bar::FilterPanel)>,
     /// 解好的缩略图：画界面时（只借用）发现缺了才去解，所以在 `RefCell` 里。
     thumbnails: RefCell<thumbnails::Thumbnails>,
+    /// 预览里正在看的图换成的 Tondo 的图。
+    preview_pictures: preview_pictures::PreviewPictures,
     /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
     last_error: RefCell<String>,
     /// 状态机要放进剪贴板的，框架下次来取。
@@ -263,6 +267,10 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
 
     fn symbol(&self, symbol: bennu_theme::icons::IconSymbol) -> tondo_ui::Icon {
         self.pictures.symbol(symbol)
+    }
+
+    fn picture(&self, handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
+        self.preview_picture(handle)
     }
 }
 

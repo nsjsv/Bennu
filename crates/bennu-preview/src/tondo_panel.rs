@@ -11,16 +11,17 @@ use bennu_localization::tr;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
 use file_core::FileKind;
+use iced::widget::image::Handle as ImageHandle;
 use tondo_ui::{
-    button, column, container, delayed, fill, icon, paragraph, progress_ring, space, text, Align,
-    Element, TextSize, Tone,
+    button, checkerboard, column, container, delayed, fill, fitted, icon, layers, paragraph,
+    progress_ring, space, text, Align, Element, TextSize, Tone,
 };
 
 use crate::audio_track_text::fact_line;
-use crate::engine::PreviewEngine;
+use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::{path_entry_icon, EntryIcon};
 use crate::formatting::format_file_size;
-use crate::preview::{FileFacts, PreviewContent, PreviewState};
+use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
@@ -33,6 +34,9 @@ pub trait PreviewHost: Sized + 'static {
     /// 文件类型的图标（宿主缓存着解析好的图）。
     fn entry_icon(&self, icon: EntryIcon, side: f32) -> Element<Self>;
     fn symbol(&self, symbol: IconSymbol) -> tondo_ui::Icon;
+    /// 预览里的一张图（解码进程交回的像素、缩略图缓存里的文件）换成 Tondo 的。还没换好时没有，换好了
+    /// 宿主重画。
+    fn picture(&self, handle: &ImageHandle) -> Option<tondo_ui::Image>;
 }
 
 const ICON_EDGE: f32 = 64.0;
@@ -43,6 +47,8 @@ const MAX_TEXT_WIDTH: f32 = 420.0;
 const GAP: f32 = 8.0;
 /// 内容到了从底色淡入：和「加载中」同一种淡法，只是不等。
 const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
+/// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次（和 iced 版一样）。
+const IMAGE_KEY: (&str, std::path::PathBuf) = ("image", std::path::PathBuf::new());
 
 /// 停靠栏里的预览。
 pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
@@ -52,17 +58,27 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
     };
     // 每换一个文件、每换一种画法是一份新的内容：按这两样认，换了就重新淡入。
     let (key, body): (_, Element<H>) = match preview {
-        PreviewState::Loading(_) => {
-            return delayed(
-                centered(waiting(tr!("Loading preview..."))),
-                LOADING_HINT_DELAY,
-            )
-            .into();
-        }
+        // 连着看图时上一张垫着，新图到了才换（不闪「加载中」）。
+        PreviewState::Loading(_) => match engine
+            .image_view(PreviewLoadSurface::RightDockedPanel)
+            .loading_backdrop
+        {
+            Some(backdrop) => (IMAGE_KEY, image_media(host, backdrop)),
+            None => {
+                return delayed(
+                    centered(waiting(tr!("Loading preview..."))),
+                    LOADING_HINT_DELAY,
+                )
+                .into();
+            }
+        },
         PreviewState::DownloadingRemoteFile(download) => (
             ("downloading", download.source_path.clone()),
             centered(waiting(tr!("Loading preview..."))),
         ),
+        PreviewState::Ready(PreviewContent::Image(content)) => {
+            (IMAGE_KEY, image_media(host, content))
+        }
         PreviewState::Ready(PreviewContent::FileFacts(facts)) => (
             ("facts", facts.path.clone()),
             centered(file_facts(host, facts)),
@@ -109,6 +125,37 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         }
     };
     Element::from(delayed(body, ARRIVE_AT_ONCE)).key(key)
+}
+
+/// 一张图等比放进面板正中，小图也放大（和 iced 版一样）。透明的垫棋盘格。原图还没换成 Tondo 的图时先画
+/// 占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张半透明叠在一起边缘会变深。
+fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Element<H> {
+    let shown = |handle: &ImageHandle| {
+        host.picture(handle)
+            .map(|image| Element::from(tondo_ui::image(image).width(fill()).height(fill())))
+    };
+    let board = || Element::from(checkerboard().width(fill()).height(fill()));
+    let mut parts = Vec::new();
+    match content {
+        ImagePreviewContent::Thumbnail { handle, .. } => parts.extend(shown(handle)),
+        ImagePreviewContent::OriginalRaster {
+            raster_handle,
+            placeholder_handle,
+            has_alpha,
+            ..
+        } => {
+            if *has_alpha {
+                parts.push(board());
+            }
+            parts.extend(shown(raster_handle).or_else(|| shown(placeholder_handle)));
+        }
+        ImagePreviewContent::OriginalSvg { base_handle, .. } => {
+            parts.push(board());
+            parts.extend(shown(base_handle));
+        }
+    }
+    let (width, height) = content.dimensions();
+    fitted(layers(parts), width as f32, height as f32).into()
 }
 
 /// 在等、说不准多久：转圈加一行灰字。

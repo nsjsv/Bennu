@@ -1,0 +1,57 @@
+//! 一簇标签色的小圆点：几种颜色往右错开一点交叠着（侧栏里同名不同色的标签合成一行）。和 [`crate::chip`] 里的点
+//! 一样大、一样的颜色；没有颜色时不占地方。
+
+use tondo::Painter;
+
+use super::choice::Dot;
+use crate::units::{Constraints, Extent, Frame};
+use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
+
+/// 点多大、后一个往右错开多少（逻辑像素）。
+const SIZE: f32 = 8.0;
+const STEP: f32 = 4.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dots {
+    dots: Vec<Dot>,
+}
+
+/// `dots` 依次往右错开交叠，后面的压在前面的上面。
+pub fn dots(dots: Vec<Dot>) -> Dots {
+    Dots { dots }
+}
+
+impl<S: 'static> Widget<S> for Dots {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Dots = newer(newer_widget);
+        let change = Change::layout_if(&self.dots.len(), &incoming.dots.len())
+            | Change::paint_if(&self.dots, &incoming.dots);
+        *self = incoming;
+        change
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let width = match self.dots.len() {
+            0 => 0.0,
+            count => cx.px(SIZE + STEP * (count - 1) as f32),
+        };
+        let content = Extent::new(width.round(), cx.px(SIZE).round());
+        constraints.fit(Frame::default(), content, cx.scale())
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
+        let radius = cx.px(SIZE / 2.0);
+        let y = bounds.y as f32 + bounds.height as f32 / 2.0;
+        for (index, dot) in self.dots.iter().enumerate() {
+            let color = match dot {
+                Dot::Hue(hue) => palette.tag(*hue),
+                Dot::Gray => palette.tag_gray(),
+            };
+            let x = bounds.x as f32 + radius + cx.px(STEP * index as f32);
+            painter.fill_circle((x, y), radius, color);
+        }
+    }
+}
+
+crate::into_element!(Dots);

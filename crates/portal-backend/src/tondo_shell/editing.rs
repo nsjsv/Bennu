@@ -1,0 +1,151 @@
+//! 改东西的几处：文件区的右键菜单、行里的改名框、新建文件夹按钮下面的起名框。规则都在会话里（和 iced 版同一份），
+//! 这里只画、把按了什么交回去。
+
+use bennu_localization::tr;
+use bennu_theme::icons::IconSymbol;
+use file_core::DirectoryEntry;
+use iced::window;
+use tondo_ui::{
+    button, column, icon_button, menu_item, popover, row, separator, text, text_input, tooltip,
+    Align, Element, MenuItem, Tone,
+};
+
+use super::PortalShell;
+use crate::picker_session::{PickerSession, SessionMessage};
+use crate::task::PortalField;
+
+const NEW_FOLDER_FIELD_WIDTH: f32 = 220.0;
+
+/// 文件区的右键菜单：列表右键时已经认好了选中，菜单对着选中的（`selection_menu_items`）。
+pub(super) fn file_menu(portal: window::Id) -> impl Fn(&PortalShell) -> Vec<MenuItem<PortalShell>> {
+    move |shell: &PortalShell| {
+        let Some(session) = shell.daemon.windows.get(&portal) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        let mut section = None;
+        for item in session.selection_menu_items() {
+            if section.is_some_and(|section| section != item.section) {
+                items.push(separator());
+            }
+            section = Some(item.section);
+            let action = item.action;
+            items.push(
+                menu_item(item.label)
+                    .icon(shell.pictures.symbol(item.icon))
+                    .checked(item.checked)
+                    .on_press(move |shell: &mut PortalShell| {
+                        shell
+                            .session_message(portal, SessionMessage::SelectionActionChosen(action));
+                    }),
+            );
+        }
+        items
+    }
+}
+
+/// 条目的名字；正在改名的那个是改名框（回车改、Esc 收起，改不成时框标红，指上去看原因）。
+pub(super) fn entry_name(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+    entry: &DirectoryEntry,
+    tone: Tone,
+) -> Element<PortalShell> {
+    let Some(draft) = session
+        .rename_draft()
+        .filter(|draft| draft.path == entry.path())
+    else {
+        return text(entry.name().to_string_lossy().into_owned())
+            .tone(tone)
+            .into();
+    };
+    let request_path = session.request_path().to_owned();
+    let focus = shell.field_focus(&request_path, PortalField::Rename, &draft.name);
+    let mut input = text_input(draft.name.as_str())
+        .invalid(draft.problem.is_some())
+        .on_focus(move |shell: &mut PortalShell, focused| {
+            shell.field_focused(&request_path, PortalField::Rename, focused);
+        })
+        .on_change(move |shell: &mut PortalShell, name| {
+            shell.session_message(portal, SessionMessage::RenameNameChanged(name));
+        })
+        .on_submit(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::RenameSubmitted);
+        })
+        .on_cancel(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::RenameCancelled);
+        })
+        .width(tondo_ui::fill());
+    if let Some(range) = focus.select {
+        input = input.focused(true).select_on_focus(range);
+    }
+    match &draft.problem {
+        Some(problem) => tooltip(input, problem.clone()).into(),
+        None => input.into(),
+    }
+}
+
+/// 新建文件夹按钮，起名框从它下面弹出：名字框（回车建）和「创建」，名字用不了时下面一行写原因；点框外收起。
+pub(super) fn new_folder_button(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+) -> Element<PortalShell> {
+    let mut button_part = icon_button(shell.pictures.symbol(IconSymbol::FolderPlus))
+        .toggled(session.new_folder_draft().is_some());
+    if session.can_create_folder() {
+        button_part = button_part.on_press(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::NewFolderStarted);
+        });
+    }
+    let panel = session
+        .new_folder_draft()
+        .map(|draft| new_folder_panel(shell, portal, session, draft));
+    popover(tooltip(button_part, tr!("New Folder")), panel)
+        .on_dismiss(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::NewFolderCancelled);
+        })
+        .into()
+}
+
+fn new_folder_panel(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+    draft: &crate::picker_session::new_folder::NewFolderDraft,
+) -> Element<PortalShell> {
+    let request_path = session.request_path().to_owned();
+    let focus = shell.field_focus(&request_path, PortalField::NewFolderName, &draft.name);
+    let mut field = text_input(draft.name.as_str())
+        .placeholder(tr!("New Folder"))
+        .invalid(draft.problem.is_some())
+        .on_focus(move |shell: &mut PortalShell, focused| {
+            shell.field_focused(&request_path, PortalField::NewFolderName, focused);
+        })
+        .on_change(move |shell: &mut PortalShell, name| {
+            shell.session_message(portal, SessionMessage::NewFolderNameChanged(name));
+        })
+        .on_submit(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::NewFolderSubmitted);
+        })
+        .on_cancel(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::NewFolderCancelled);
+        })
+        .width(NEW_FOLDER_FIELD_WIDTH);
+    if let Some(range) = focus.select {
+        field = field.focused(true).select_on_focus(range);
+    }
+    let mut create = button(tr!("Create")).primary();
+    if !draft.creating {
+        create = create.on_press(move |shell: &mut PortalShell| {
+            shell.session_message(portal, SessionMessage::NewFolderSubmitted);
+        });
+    }
+    let mut parts: Vec<Element<PortalShell>> =
+        vec![row![field, create].gap(8.0).align(Align::Center).into()];
+    if let Some(problem) = &draft.problem {
+        parts.push(text(problem.clone()).tone(Tone::Danger).into());
+    }
+    column(parts).gap(6.0).into()
+}

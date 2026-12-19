@@ -162,3 +162,56 @@ fn the_trash_only_offers_copying_paths() {
     });
     assert_eq!(actions(&session), [MenuAction::CopyPaths]);
 }
+
+/// Tondo 版：菜单照列表认好的选中出；选不了的那一项右键时对着光标；点了空白（列表说没有光标）是空白处的菜单。
+#[test]
+fn the_menu_follows_what_the_list_chose_before_it_opened() {
+    let (mut session, _receiver) = session(PickerKind::OpenFile {
+        multiple: false,
+        directory: false,
+    });
+    seeded_listing(
+        &mut session,
+        &[("docs", FileKind::Directory), ("a.txt", FileKind::File)],
+    );
+    let items = |session: &PickerSession| -> Vec<MenuAction> {
+        session
+            .selection_menu_items()
+            .iter()
+            .map(|item| item.action)
+            .collect()
+    };
+    let folder = session.row_path(0);
+    // 选文件的窗口里文件夹选不了：右键它时列表报光标在它上面，菜单还是对着它。
+    session.update(SessionMessage::EntriesChosen {
+        paths: vec![folder.clone()],
+        cursor: Some(folder.clone()),
+    });
+    assert!(session.selected_paths().is_empty());
+    assert_eq!(
+        items(&session),
+        [
+            MenuAction::CopyPaths,
+            MenuAction::Rename,
+            MenuAction::MoveToTrash
+        ]
+    );
+    let effect = session.update(SessionMessage::SelectionActionChosen(MenuAction::CopyPaths));
+    assert!(matches!(
+        &effect,
+        SessionEffect::CopyText(text) if *text == folder.display().to_string()
+    ));
+    session.update(SessionMessage::EntriesChosen {
+        paths: Vec::new(),
+        cursor: None,
+    });
+    assert_eq!(
+        items(&session),
+        [
+            MenuAction::ToggleHidden,
+            MenuAction::Refresh,
+            MenuAction::CopyPaths
+        ],
+        "选文件的窗口没有新建文件夹"
+    );
+}

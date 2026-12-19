@@ -52,6 +52,8 @@ pub(crate) enum SessionMessage {
     },
     ContextMenuDismissed,
     ContextActionChosen(super::context_menu::MenuAction),
+    /// Tondo 版的右键菜单点了一项：对着此刻的选中做（`selection_menu_items`）。
+    SelectionActionChosen(super::context_menu::MenuAction),
     /// 改名小框：改字、提交、取消，和改的结果。
     RenameNameChanged(String),
     RenameSubmitted,

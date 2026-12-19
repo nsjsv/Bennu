@@ -5,6 +5,7 @@
 //! `.trellis/tasks/12-19-tondo-portal/design.md` 第 2 步。
 
 mod columns;
+mod editing;
 mod files;
 mod footer;
 mod keys;

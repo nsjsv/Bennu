@@ -12,8 +12,8 @@ use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use iced::window;
 use tondo_ui::{
-    column, container, delayed, details, fill, grid, icon, row, text, Align, Branch, Column,
-    Corner, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
+    column, container, context_menu, delayed, details, fill, grid, icon, row, text, Align, Branch,
+    Column, Corner, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -61,7 +61,11 @@ pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<Port
             };
             // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。
             let place = session.target_directory().map(std::path::Path::to_path_buf);
-            Element::from(list.background(Tone::Card)).key(place)
+            let list = context_menu(
+                list.background(Tone::Card),
+                super::editing::file_menu(portal),
+            );
+            Element::from(list).key(place)
         }
     }
 }
@@ -157,7 +161,7 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
                 return tondo_ui::space(0, 0).into();
             };
             let row = &session.rows()[index];
-            cell(shell, session, &row.entry, columns[column])
+            cell(shell, portal, session, &row.entry, columns[column])
         },
     )
     .selection(shown_selection(session))
@@ -220,6 +224,7 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
 /// 一行的一格：名字那一格是图标和名字，别的格是这一列的值。选不了的（选文件夹时的文件）字淡下去。
 fn cell(
     shell: &PortalShell,
+    portal: window::Id,
     session: &PickerSession,
     entry: &DirectoryEntry,
     column: ListColumn,
@@ -233,7 +238,7 @@ fn cell(
     match column {
         ListColumn::Name => row![
             entry_icon(shell, session, entry, ROW_ICON),
-            text(entry.name().to_string_lossy().into_owned()).tone(tone),
+            super::editing::entry_name(shell, portal, session, entry, tone),
         ]
         .gap(10.0)
         .align(Align::Center)

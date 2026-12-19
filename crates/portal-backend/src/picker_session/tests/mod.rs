@@ -627,9 +627,6 @@ fn new_navigation_after_back_truncates_the_forward_branch() {
     session.update(session.entry_double_click(0));
     session.update(SessionMessage::NavigateBack);
     let forward = session.update(SessionMessage::NavigateForward);
-    session.update(session.entry_double_click(0));
-    session.update(SessionMessage::NavigateBack);
-    let forward = session.update(SessionMessage::NavigateForward);
     assert!(matches!(forward, SessionEffect::NavigateLocation(_)));
     session.update(SessionMessage::NavigateBack);
 

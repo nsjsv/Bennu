@@ -420,6 +420,7 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::ContextActionChosen(action) => self.context_action_chosen(action),
+            SessionMessage::SelectionActionChosen(action) => self.selection_action_chosen(action),
             SessionMessage::RenameNameChanged(name) => {
                 self.rename_name_changed(name);
                 SessionEffect::None

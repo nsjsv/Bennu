@@ -50,11 +50,7 @@ pub(super) fn toolbar(
         address(shell, portal, session),
     ];
     if session.offers_new_folder() {
-        let mut new_folder = icon_button(symbol(IconSymbol::FolderPlus));
-        if session.can_create_folder() {
-            new_folder = new_folder.on_press(send(SessionMessage::NewFolderStarted));
-        }
-        items.push(tooltip(new_folder, tr!("New Folder")).into());
+        items.push(super::editing::new_folder_button(shell, portal, session));
     }
     items.push(search(shell, portal, session));
     for (mode, glyph, name) in [

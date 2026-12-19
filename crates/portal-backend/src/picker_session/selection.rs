@@ -170,8 +170,12 @@ impl PickerSession {
             .as_deref()
             .and_then(|cursor| scope.iter().find(|entry| entry.path() == cursor))
             .map(|entry| (*entry).clone());
+        match &pointed {
+            Some(entry) => self.keyboard_nav.place_cursor(entry.path()),
+            // 列表说没有光标（点了空白、右键空白）：旧的光标不留着，不然右键空白会出那一项的菜单。
+            None => self.keyboard_nav.clear_cursor(),
+        }
         if let Some(entry) = &pointed {
-            self.keyboard_nav.place_cursor(entry.path());
             if matches!(self.kind, PickerKind::SaveFile { .. })
                 && entry.followed_kind() == FileKind::File
             {

@@ -8,7 +8,8 @@ use bennu_theme::icons::IconSymbol;
 use file_core::entry::FileKind;
 use iced::window;
 use tondo_ui::{
-    container, fill, icon, list, row, space, strip, text, Align, Edges, Element, Selection, Tone,
+    container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
+    Selection, Tone,
 };
 
 use super::files::entry_icon;
@@ -143,6 +144,7 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
     })
     .background(Tone::Card);
     // 按这一栏的文件夹认：换了文件夹是另一个列表，生成的几项、滚到哪里都从头来。
+    let lane_list = context_menu(lane_list, super::editing::file_menu(portal));
     Element::from(lane_list).key(&session.columns_chain()[lane])
 }
 
@@ -188,9 +190,11 @@ fn lane_row(
     let mut parts = vec![
         entry_icon(shell, session, entry, ICON),
         space(NAME_GAP, 0).into(),
-        container(text(entry.name().to_string_lossy().into_owned()).tone(tone))
-            .width(fill())
-            .into(),
+        container(super::editing::entry_name(
+            shell, portal, session, entry, tone,
+        ))
+        .width(fill())
+        .into(),
     ];
     if entry.followed_kind() == FileKind::Directory {
         parts.push(

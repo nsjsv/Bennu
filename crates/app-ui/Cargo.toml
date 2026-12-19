@@ -12,6 +12,7 @@ bennu-preview = { path = "../bennu-preview" }
 bennu-sidebar = { path = "../bennu-sidebar" }
 bennu-subprocess = { path = "../bennu-subprocess" }
 bennu-theme = { path = "../bennu-theme" }
+bennu-tondo = { path = "../bennu-tondo" }
 blake3.workspace = true
 chrono.workspace = true
 desktop-linux = { path = "../desktop-linux" }

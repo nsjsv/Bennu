@@ -5,6 +5,7 @@ members = [
     "crates/bennu-sidebar",
     "crates/bennu-subprocess",
     "crates/bennu-theme",
+    "crates/bennu-tondo",
     "crates/bennu-preview",
     "crates/bennu-confine",
     "crates/bennu-decoder",

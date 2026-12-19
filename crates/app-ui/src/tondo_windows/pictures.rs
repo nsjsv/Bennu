@@ -4,6 +4,7 @@
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::file_icons::FileIcon;
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::pictures::{parse_file_icon, parse_symbol};
 use tondo_ui::{space, Element, Icon};
 
 use super::app::WindowsApp;
@@ -165,16 +166,4 @@ impl WindowsApp {
             None => space(side, side).into(),
         }
     }
-}
-
-/// 程序自带的线条图标。
-#[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-pub(crate) fn parse_symbol(symbol: IconSymbol) -> Icon {
-    tondo::Svg::parse(symbol.bytes()).map_or(Icon::Settings, Icon::Svg)
-}
-
-/// 程序自带的彩色文件图标；解析不了（不该有）的那个空着不画，不拦着别的。
-#[allow(clippy::disallowed_methods, reason = "程序自带的文件图标 SVG")]
-pub(crate) fn parse_file_icon(icon: FileIcon) -> Option<tondo::Svg> {
-    tondo::Svg::parse(icon.svg_bytes()).ok()
 }

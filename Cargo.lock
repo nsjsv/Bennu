@@ -197,6 +197,7 @@ dependencies = [
  "bennu-state",
  "bennu-subprocess",
  "bennu-theme",
+ "bennu-tondo",
  "blake3",
  "chrono",
  "chrono-tz",
@@ -772,6 +773,19 @@ dependencies = [
  "tracing",
  "unicode-script",
  "url",
+]
+
+[[package]]
+name = "bennu-tondo"
+version = "0.6.2-rc.6"
+dependencies = [
+ "bennu-preview",
+ "bennu-theme",
+ "file-core",
+ "iced_core",
+ "tondo",
+ "tondo-ui",
+ "tracing",
 ]
 
 [[package]]

@@ -313,9 +313,42 @@ impl FileBrowser {
             return;
         }
         let dragged = drag.session_id;
-        if dragged == entered {
+        let ids: Vec<SessionId> = self
+            .terminal_panel
+            .tabs
+            .iter()
+            .map(|tab| tab.session.id)
+            .collect();
+        if !self.move_terminal_tab_onto(dragged, entered) {
             return;
         }
+        let dragged_index = ids
+            .iter()
+            .position(|id| *id == dragged)
+            .expect("挪成了就在");
+        let entered_index = ids
+            .iter()
+            .position(|id| *id == entered)
+            .expect("挪成了就在");
+        let shifted = shifted_ids_for_reorder(&ids, dragged_index, entered_index);
+
+        let shift_offset = if dragged_index < entered_index {
+            self.terminal_tab_slot_width()
+        } else {
+            -self.terminal_tab_slot_width()
+        };
+        for session_id in shifted {
+            self.start_terminal_tab_shift(session_id, shift_offset);
+        }
+    }
+
+    /// 把 `dragged` 挪到 `entered` 现在的位置上（先拿出来再插进去）。两个是同一个、有一个已经关掉了（拖着的时候
+    /// shell 退出了）时不挪，返回 `false`。
+    pub(crate) fn move_terminal_tab_onto(
+        &mut self,
+        dragged: SessionId,
+        entered: SessionId,
+    ) -> bool {
         let ids: Vec<SessionId> = self
             .terminal_panel
             .tabs
@@ -323,18 +356,8 @@ impl FileBrowser {
             .map(|tab| tab.session.id)
             .collect();
         let Some(new_ids) = reordered_session_ids(&ids, dragged, entered) else {
-            return;
+            return false;
         };
-        let dragged_index = ids
-            .iter()
-            .position(|id| *id == dragged)
-            .expect("checked above");
-        let entered_index = ids
-            .iter()
-            .position(|id| *id == entered)
-            .expect("entered id comes from the live tab list");
-        let shifted = shifted_ids_for_reorder(&ids, dragged_index, entered_index);
-
         // new_ids 是现有 id 的一个排列,按它重建 tabs;swap_remove 配合
         // 每次重新 position,避免维护删除后的索引偏移。
         let mut remaining = std::mem::take(&mut self.terminal_panel.tabs);
@@ -347,15 +370,7 @@ impl FileBrowser {
             reordered_tabs.push(remaining.swap_remove(position));
         }
         self.terminal_panel.tabs = reordered_tabs;
-
-        let shift_offset = if dragged_index < entered_index {
-            self.terminal_tab_slot_width()
-        } else {
-            -self.terminal_tab_slot_width()
-        };
-        for session_id in shifted {
-            self.start_terminal_tab_shift(session_id, shift_offset);
-        }
+        true
     }
 
     pub(crate) fn finish_terminal_tab_drag(&mut self) {
@@ -445,6 +460,51 @@ mod tests {
         // 向左拖:跨过 [entered, dragged) 区间
         assert_eq!(shifted_ids_for_reorder(&list, 3, 0), vec![1, 2, 3]);
         assert!(shifted_ids_for_reorder(&list, 2, 2).is_empty());
+    }
+
+    /// Tondo 画的标签条拖完松手：拖的那个落在另一个的位置上；拖着的时候有一个关掉了（shell 退出）就不挪。
+    #[tokio::test]
+    async fn a_dropped_tab_takes_the_place_of_the_one_it_landed_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        for id in [1, 2, 3] {
+            let session = super::super::session::spawn_terminal_session(
+                id,
+                &file_operations::CommandInvocation {
+                    program: "/bin/sh".into(),
+                    arguments: vec!["-c".into(), "sleep 5".into()],
+                    working_directory: folder.path().to_path_buf(),
+                },
+                super::super::emulator_dimensions(80, 24),
+                browser.terminal_panel.events.sender(),
+            )
+            .unwrap();
+            browser.terminal_panel.tabs.push(TerminalTab {
+                session,
+                directory: folder.path().to_path_buf(),
+                has_unread_output: false,
+                program: TabProgram::Command,
+            });
+        }
+        let order = |browser: &FileBrowser| -> Vec<SessionId> {
+            browser
+                .terminal_panel
+                .tabs
+                .iter()
+                .map(|tab| tab.session.id)
+                .collect()
+        };
+        let dropped = |browser: &mut FileBrowser, dragged, onto| {
+            drop(browser.update(crate::model::Message::TerminalPanel(
+                super::super::TerminalPanelMessage::TabDropped(dragged, onto),
+            )));
+        };
+        dropped(&mut browser, 1, 3);
+        assert_eq!(order(&browser), vec![2, 3, 1]);
+        dropped(&mut browser, 1, 2);
+        assert_eq!(order(&browser), vec![1, 2, 3]);
+        dropped(&mut browser, 9, 2);
+        assert_eq!(order(&browser), vec![1, 2, 3], "关掉了的不挪");
     }
 
     #[test]

@@ -60,6 +60,8 @@ pub(crate) enum TerminalPanelMessage {
     TabCloseRequested(SessionId),
     TabDragEntered(SessionId),
     TabDragFinished,
+    /// Tondo 画的标签条拖完松手：前一个标签落在了后一个现在的位置上。
+    TabDropped(SessionId, SessionId),
     /// 会话们攒下的一批事（同一会话的屏幕变化已合并）。
     SessionEvents(Vec<(SessionId, SessionEvent)>),
     /// 点了终端网格：键盘归终端（开着的搜索条随之关掉）。选区、鼠标上报、滚动由网格控件自己做。
@@ -410,6 +412,9 @@ impl FileBrowser {
             }
             TerminalPanelMessage::TabDragFinished => {
                 self.finish_terminal_tab_drag();
+            }
+            TerminalPanelMessage::TabDropped(dragged, onto) => {
+                self.move_terminal_tab_onto(dragged, onto);
             }
             TerminalPanelMessage::SessionEvents(events) => {
                 return Task::batch(

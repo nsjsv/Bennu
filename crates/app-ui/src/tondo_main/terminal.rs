@@ -1,11 +1,13 @@
 //! 窗口底下的终端：底栏下面一块，上沿能拖高；几个标签时上面一排标签（名字是 shell 在的文件夹，后台标签有新输出时
-//! 一个小圆点，× 关掉），只有一个时右上角一个「+」。里面是终端网格，断开了底下压一条说为什么。文件拖到网格上打
+//! 一个小圆点，×、中键关掉，按住拖着排），只有一个时右上角一个「+」。里面是终端网格，断开了底下压一条说为什么。文件拖到网格上打
 //! 进带引号的路径。右键（程序没要鼠标时）复制、全选、清屏、新标签。开关、拖高、标签都是状态机那一份，和 iced 版
 //! 一样。
 
+use std::rc::Rc;
+
 use tondo_ui::{
-    container, context_menu, fill, icon, icon_button, item, layers, menu_item, row, space, split,
-    text, text_input, tooltip, Align, Axis, ClipboardRead, Corner, Edges, Element, MenuItem,
+    container, context_menu, fill, icon, icon_button, layers, menu_item, reorder_row, row, space,
+    split, text, text_input, tooltip, Align, Axis, ClipboardRead, Corner, Edges, Element, MenuItem,
     TextSize, Tone,
 };
 
@@ -16,6 +18,7 @@ use super::terminal_grid::terminal_grid;
 use super::MainShell;
 use crate::model::{FileDropTarget, Message};
 use crate::terminal_panel::search::{SearchStep, TerminalSearch};
+use crate::terminal_panel::session::SessionId;
 use crate::terminal_panel::tabs::TerminalTab;
 use crate::terminal_panel::view::terminal_panel_height;
 use crate::terminal_panel::{TerminalPanelMessage, PANEL_HORIZONTAL_PADDING};
@@ -118,10 +121,11 @@ fn drawer<'a>(shell: &'a MainShell, tab: &'a TerminalTab) -> Element<MainShell> 
         .into()
 }
 
-/// 一排标签：当前的那个是凸起的一块；后台有新输出的名字后面一个小圆点；每个都能关；最右边「+」。
+/// 一排标签：当前的那个是凸起的一块；后台有新输出的名字后面一个小圆点；每个都能关（×、中键），按住横着拖换顺序；
+/// 最右边「+」。
 fn tab_strip(shell: &MainShell) -> Element<MainShell> {
     let panel = &shell.browser.terminal_panel;
-    let mut tabs: Vec<Element<MainShell>> = panel
+    let tabs: Vec<Element<MainShell>> = panel
         .tabs
         .iter()
         .map(|tab| {
@@ -163,27 +167,17 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
                 )
                 .into(),
             );
-            // 按下就换过去（不拖着排）：和 iced 版按下、松开一样，状态机不留着拖动。
-            let tab = item(
-                row(label)
-                    .gap(8.0)
-                    .align(Align::Center)
-                    .padding(Edges {
-                        left: 10.0,
-                        right: 2.0,
-                        ..Edges::ZERO
-                    })
-                    .width(fill())
-                    .height(TAB_STRIP_HEIGHT - 6.0),
-            )
-            .on_press(move |shell: &mut MainShell| {
-                dispatch(shell, TerminalPanelMessage::TabPressed(id));
-                dispatch(shell, TerminalPanelMessage::TabDragFinished);
-            })
-            .on_middle_press(move |shell: &mut MainShell| {
-                dispatch(shell, TerminalPanelMessage::TabCloseRequested(id));
-            });
-            let tab = container(tab).corner(Corner::Control).width(fill());
+            let label = row(label)
+                .gap(8.0)
+                .align(Align::Center)
+                .padding(Edges {
+                    left: 10.0,
+                    right: 2.0,
+                    ..Edges::ZERO
+                })
+                .width(fill())
+                .height(TAB_STRIP_HEIGHT - 6.0);
+            let tab = container(label).corner(Corner::Control).width(fill());
             let tab = match active {
                 true => tab.background(Tone::Raised),
                 false => tab,
@@ -191,8 +185,30 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
             Element::from(tab).key(id)
         })
         .collect();
-    tabs.push(add_button(shell));
-    row(tabs)
+    // 拖完松手时按画这一回的顺序认是哪两个：这期间关掉了的（shell 退出）状态机不挪。
+    let ids: Rc<[SessionId]> = panel.tabs.iter().map(|tab| tab.session.id).collect();
+    let (chosen, closed, moved) = (Rc::clone(&ids), Rc::clone(&ids), ids);
+    let tabs = reorder_row(tabs)
+        .gap(TAB_GAP)
+        // 按下就换过去：和 iced 版按下、松开一样，状态机不留着拖动，拖着排由标签条自己认。
+        .on_select(move |shell: &mut MainShell, index| {
+            dispatch(shell, TerminalPanelMessage::TabPressed(chosen[index]));
+            dispatch(shell, TerminalPanelMessage::TabDragFinished);
+        })
+        .on_middle_press(move |shell: &mut MainShell, index| {
+            dispatch(
+                shell,
+                TerminalPanelMessage::TabCloseRequested(closed[index]),
+            );
+        })
+        .on_move(move |shell: &mut MainShell, from, to| {
+            dispatch(
+                shell,
+                TerminalPanelMessage::TabDropped(moved[from], moved[to]),
+            );
+        })
+        .width(fill());
+    row![tabs, add_button(shell)]
         .gap(TAB_GAP)
         .align(Align::Center)
         .padding(Edges {

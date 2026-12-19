@@ -8,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::{batch_rename, new_folders, secrets, MainShell};
+use super::{batch_rename, new_folders, open_with, secrets, MainShell};
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
@@ -27,7 +27,14 @@ const CONFLICT_WIDTH: f32 = 560.0;
 const CONFLICT_ICON: f32 = 48.0;
 
 pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
-    let asking = shell.browser.modal().and_then(|modal| asking(shell, modal));
+    let browser = &shell.browser;
+    let asking = match browser.modal() {
+        Some(modal) => asking(shell, modal),
+        None => working(shell),
+    };
+    if browser.open_with.is_none() {
+        shell.application_icons.forget();
+    }
     let Some((content, width, dismiss)) = asking else {
         return dialog(None).into();
     };
@@ -105,6 +112,19 @@ fn asking<'a>(
             Message::NetworkConnection(NetworkConnectionMessage::EditorCanceled),
         ),
     })
+}
+
+/// 没有要先答的时，右键菜单、快捷键开的要填几项的框（打开方式），哪个先照 iced 版的先后；Esc、点外面都是不做了。
+fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
+    let browser = &shell.browser;
+    if let Some(state) = &browser.open_with {
+        return Some((
+            open_with::open_with(shell, state),
+            open_with::WIDTH,
+            Message::DismissFloating,
+        ));
+    }
+    None
 }
 
 /// 只问一句、几个按钮的框。删掉回不来的那种回车不按红按钮。

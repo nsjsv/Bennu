@@ -17,6 +17,7 @@ mod keys;
 mod menu;
 mod network;
 mod new_folders;
+mod open_with;
 mod pictures;
 mod preview_pictures;
 mod preview_window;
@@ -92,6 +93,7 @@ pub(crate) fn run(
         filter_panel: None,
         thumbnails: RefCell::default(),
         preview_pictures: preview_pictures::PreviewPictures::default(),
+        application_icons: open_with::ApplicationIcons::default(),
         preview_window: preview_window::PreviewWindowShell::default(),
         screen: None,
         last_error: RefCell::default(),
@@ -124,6 +126,8 @@ pub(crate) struct MainShell {
     thumbnails: RefCell<thumbnails::Thumbnails>,
     /// 预览里正在看的图换成的 Tondo 的图。
     preview_pictures: preview_pictures::PreviewPictures,
+    /// 打开方式里的程序图标换成的 Tondo 的图。
+    application_icons: open_with::ApplicationIcons,
     /// 空格开的预览窗口：要它改成多大、窗口管理器给的状态。
     preview_window: preview_window::PreviewWindowShell,
     /// 主窗口所在的屏幕（平台说过以后才有）：预览按它定窗口多大、原图解多大。

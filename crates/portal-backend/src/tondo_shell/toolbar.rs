@@ -2,13 +2,17 @@
 //! 窗口按钮；拖空白处挪窗口。
 
 use bennu_localization::tr;
-use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegmentKind};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use iced::window;
 use tondo_ui::{
-    button, drag_window, fill, icon, icon_button, item, row, space, suggestions, text, text_input,
-    tooltip, window_button, Align, Edges, Element, Tone, WindowButton, WindowState,
+    container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, space,
+    squeeze, suggestions, text, text_input, tooltip, window_button, Align, Corner, Edges, Element,
+    Tone, WindowButton, WindowState,
 };
 
 use super::PortalShell;
@@ -23,6 +27,8 @@ const SEARCH_WIDTH: f32 = 180.0;
 /// 搜着的时候搜索框宽一点，看得见打了什么。
 const SEARCHING_WIDTH: f32 = 240.0;
 const INSET: f32 = 12.0;
+/// 有名字的路径段最窄缩到多宽（和主窗口一样）。
+const CRUMB_FLOOR: f32 = 58.0;
 
 pub(super) fn toolbar(
     shell: &PortalShell,
@@ -157,35 +163,57 @@ fn address(
             .size(14.0)
             .tone(Tone::Faint)
     };
-    let mut segments: Vec<Element<PortalShell>> = Vec::new();
-    for segment in breadcrumb_segments(directory, session.home_dir()) {
-        if !segments.is_empty() {
-            segments.push(chevron().into());
-        }
-        let label = match &segment.kind {
-            BreadcrumbSegmentKind::Home => tr!("Home"),
-            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => segment.display_text(),
-        };
-        let target = segment.target.clone();
-        segments.push(
-            button(label)
-                .plain()
-                .on_press(move |shell: &mut PortalShell| {
-                    shell.session_message(
-                        portal,
-                        SessionMessage::BreadcrumbActivated {
-                            target: target.clone(),
-                        },
-                    );
-                })
+    // 和 iced 版一样：放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 `CRUMB_FLOOR`；缩到底还放不下
+    // 就横着滚（滚轮上下转也是），换了文件夹滑到最右，露出现在在的那一段。主目录画成小房子，不缩。点段和段之外的
+    // 空白处改成输入框。
+    let crumb = |segment: BreadcrumbSegment| -> Element<PortalShell> {
+        let label: Element<PortalShell> = match &segment.kind {
+            BreadcrumbSegmentKind::Home => icon(shell.pictures.symbol(IconSymbol::House))
+                .size(16.0)
                 .into(),
-        );
+            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
+                text(segment.display_text()).elide_middle().into()
+            }
+        };
+        let label = container(label)
+            .padding(Edges::symmetric(6.0, 8.0))
+            .corner(Corner::Control);
+        let target = segment.target;
+        item(label)
+            .on_press(move |shell: &mut PortalShell| {
+                shell.session_message(
+                    portal,
+                    SessionMessage::BreadcrumbActivated {
+                        target: target.clone(),
+                    },
+                );
+            })
+            .into()
+    };
+    let mut parts: Vec<Element<PortalShell>> = Vec::new();
+    let mut floors = Vec::new();
+    for segment in breadcrumb_segments(directory, session.home_dir()) {
+        if !parts.is_empty() {
+            parts.push(chevron().into());
+            floors.push(None);
+        }
+        floors.push(match segment.kind {
+            BreadcrumbSegmentKind::Home => None,
+            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => Some(CRUMB_FLOOR),
+        });
+        parts.push(crumb(segment));
     }
-    segments.push(item(space(fill(), ADDRESS_HEIGHT)).on_press(started).into());
-    row(segments)
-        .gap(2.0)
-        .align(Align::Center)
+    let mut key = DefaultHasher::new();
+    directory.hash(&mut key);
+    let crumbs = scroll_across(squeeze(parts, floors).gap(2.0)).end_on(key.finish());
+    let crumbs = container(crumbs)
         .width(fill())
+        .height(ADDRESS_HEIGHT)
+        .align_y(Align::Center);
+    gestures(crumbs)
+        .on_press(move |shell: &mut PortalShell, _, _| {
+            shell.session_message(portal, SessionMessage::AddressEditingStarted);
+        })
         .into()
 }
 

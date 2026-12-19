@@ -10,6 +10,9 @@ use tondo_ui::{
     Element, KeyAction, TextSize, Tone,
 };
 
+use crate::document_preview::{
+    DocumentPreviewMessage, DocumentTextLayer, DocumentTextMessage, PagedDocumentPreview,
+};
 use crate::preview_message::PreviewMessage;
 use crate::text_document::{
     FindBar, FindEvent, LineCountStatus, SearchDirection, TextPreviewDocument, TextViewerEvent,
@@ -133,4 +136,87 @@ fn close<H: PreviewHost>(host: &H) -> Element<H> {
     icon_button(host.symbol(IconSymbol::Close))
         .on_press(send::<H>(FindEvent::Close))
         .into()
+}
+
+fn document_text(message: DocumentTextMessage) -> PreviewMessage {
+    PreviewMessage::DocumentPreview(DocumentPreviewMessage::Text(message))
+}
+
+fn send_document<H: PreviewHost>(message: DocumentTextMessage) -> impl Fn(&mut H) + 'static {
+    move |host: &mut H| host.dispatch_preview(document_text(message.clone()))
+}
+
+/// 分页文档的搜索条（和文本的一样：输入、区分大小写、「3/17」、上一处、下一处、关闭）；没开时 None。文档还在读
+/// 文字层时数字那里说「正在读文档的文字」。
+pub(crate) fn document_find_bar<H: PreviewHost>(
+    host: &H,
+    document: &PagedDocumentPreview,
+) -> Option<Element<H>> {
+    let search = document.search()?;
+    let searching = !search.matches.is_empty();
+    let arrow = |symbol, direction| {
+        let button = icon_button(host.symbol(symbol));
+        match searching {
+            true => button.on_press(send_document::<H>(DocumentTextMessage::Stepped(direction))),
+            false => button,
+        }
+    };
+    let status = match document.text_layer() {
+        DocumentTextLayer::NotLoaded | DocumentTextLayer::Loading => {
+            tr!("Reading the document's text…")
+        }
+        DocumentTextLayer::Failed(error) => error.clone(),
+        DocumentTextLayer::Ready(_) => summary_label(document.search_summary()),
+    };
+    let length = search.query.len();
+    let content = row(vec![
+        text_input(search.query.clone())
+            .placeholder(tr!("Search"))
+            .autofocus()
+            .select_on_focus(0..length)
+            .on_cancel(send_document::<H>(DocumentTextMessage::SearchClosed))
+            .on_change(|host: &mut H, query| {
+                host.dispatch_preview(document_text(DocumentTextMessage::QueryChanged(query)))
+            })
+            .width(fill())
+            .into(),
+        tooltip(
+            chip("Aa", search.case_sensitive).on_toggle(|host: &mut H, _| {
+                host.dispatch_preview(document_text(DocumentTextMessage::CaseToggled))
+            }),
+            tr!("Match case"),
+        )
+        .into(),
+        text(status)
+            .size(TextSize::Caption)
+            .tone(Tone::Muted)
+            .into(),
+        arrow(IconSymbol::ArrowUp, SearchDirection::Backward).into(),
+        arrow(IconSymbol::ArrowDown, SearchDirection::Forward).into(),
+        icon_button(host.symbol(IconSymbol::Close))
+            .on_press(send_document::<H>(DocumentTextMessage::SearchClosed))
+            .into(),
+    ])
+    .gap(6.0)
+    .align(Align::Center);
+    let keys = move |input: &KeyInput| {
+        let text = input.text.as_deref().map(str::to_ascii_lowercase);
+        let backward = input.modifiers.shift;
+        let message = match (input.key, text.as_deref()) {
+            (Key::Enter | Key::Function(3), _) if backward => {
+                DocumentTextMessage::Stepped(SearchDirection::Backward)
+            }
+            (Key::Enter | Key::Function(3), _) => {
+                DocumentTextMessage::Stepped(SearchDirection::Forward)
+            }
+            // 文档没有跳行：Ctrl+G 也回到搜索框。
+            (_, Some("f" | "g")) if input.modifiers.ctrl => DocumentTextMessage::SearchOpened,
+            _ => return None,
+        };
+        Some(Box::new(send_document::<H>(message)) as KeyAction<H>)
+    };
+    let bar = container(content)
+        .padding(Edges::symmetric(4.0, 8.0))
+        .width(fill());
+    Some(shortcuts(bar, keys).into())
 }

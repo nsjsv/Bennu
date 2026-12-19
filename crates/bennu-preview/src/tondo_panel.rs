@@ -26,6 +26,7 @@ use tondo_ui::{
 use crate::animated_image_preview::AnimatedImagePreview;
 use crate::audio_track_text::fact_line;
 use crate::delimited_table::DelimitedTable;
+use crate::document_preview::PagedDocumentPreview;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::{path_entry_icon, EntryIcon};
 use crate::font_preview::FontPreview;
@@ -38,7 +39,8 @@ use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextViewerEvent};
 use crate::text_view::TextViewSettings;
-use crate::tondo_find_bar::find_bar;
+use crate::tondo_document_view::document_view;
+use crate::tondo_find_bar::{document_find_bar, find_bar};
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::archive_tree;
 use crate::zoom_tiles::ZoomDetail;
@@ -121,6 +123,13 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => (
             ("animated", preview.path().to_path_buf()),
             animated_frames(host, preview),
+        ),
+        PreviewState::Ready(PreviewContent::PagedDocument(document)) => (
+            (
+                "document",
+                engine.preview_shown_path.clone().unwrap_or_default(),
+            ),
+            paged_document(host, document),
         ),
         PreviewState::Ready(PreviewContent::Font(font)) => (
             (
@@ -383,6 +392,13 @@ fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
         container(column(parts).gap(GAP).align(Align::Start)).padding(Edges::symmetric(12.0, 16.0)),
     )
     .into()
+}
+
+/// 分页文档：搜索开着时搜索条在上面，下面是能滚的页。停靠栏里和 iced 版一样没有缩放、页码浮条（键盘照旧）。
+fn paged_document<H: PreviewHost>(host: &H, document: &PagedDocumentPreview) -> Element<H> {
+    let mut parts: Vec<Element<H>> = document_find_bar(host, document).into_iter().collect();
+    parts.push(document_view().into());
+    column(parts).into()
 }
 
 /// 动图：当前帧叠在上一帧上（新帧的像素还没换成 Tondo 的图时露着上一帧，换帧不闪），等比放进面板、正中。

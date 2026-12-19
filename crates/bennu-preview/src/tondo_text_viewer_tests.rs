@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
-use tondo::{Application, Canvas, Damage, FrameContext, InputEvent, Size, WindowRequests};
+use tondo::{
+    Application, Canvas, Damage, FrameContext, InputEvent, KeyInput, Modifiers, PointerButton,
+    Size, Transfer, WindowRequests,
+};
 use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
 
 use super::text_viewer;
@@ -127,6 +130,42 @@ impl Viewer {
         panic!("一直在要帧");
     }
 
+    /// 发一个输入，画到不动，交回窗口要做的事（复制、主选区）。
+    fn send(&mut self, event: InputEvent) -> WindowRequests {
+        let mut requests = WindowRequests::default();
+        self.runtime.input(MAIN_WINDOW, event, &mut requests);
+        self.settle();
+        requests
+    }
+
+    fn press(&mut self, x: f64, y: f64) -> WindowRequests {
+        self.send(InputEvent::PointerMoved { x, y });
+        self.send(InputEvent::PointerPressed {
+            x,
+            y,
+            button: PointerButton::Primary,
+        })
+    }
+
+    fn release(&mut self, x: f64, y: f64) -> WindowRequests {
+        self.send(InputEvent::PointerReleased {
+            x,
+            y,
+            button: PointerButton::Primary,
+        })
+    }
+
+    fn ctrl(&mut self, letter: &str) -> WindowRequests {
+        self.send(InputEvent::Key(KeyInput {
+            key: tondo::Key::Other,
+            text: Some(letter.to_owned()),
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+        }))
+    }
+
     fn reports(&self) -> Vec<TextViewport> {
         self.runtime
             .app()
@@ -184,4 +223,65 @@ fn an_empty_file_says_so() {
     let viewer = Viewer::showing(Vec::new());
     assert!(viewer.rows_inked() > 0, "写着空文件");
     assert!(viewer.reports().is_empty(), "没有行，不报");
+}
+
+/// 第一行字在哪一行像素上（按画出来的找），和一行多高。
+fn first_line(viewer: &Viewer) -> (f64, f64) {
+    let background = viewer.canvas.rgba_at(WIDTH - 2, HEIGHT - 2);
+    let inked: Vec<u32> = (0..HEIGHT)
+        .filter(|&y| (60..WIDTH - 10).any(|x| viewer.canvas.rgba_at(x, y) != background))
+        .collect();
+    let top = inked[0];
+    // 第一行的字底下有一段空白：空白结束的地方是第二行。只有一行时按字的高度算。
+    let height = match inked.windows(2).find(|pair| pair[1] > pair[0] + 1) {
+        Some(gap) => f64::from(gap[1] - top),
+        None => f64::from(inked.last().expect("有字") - top + 1),
+    };
+    (f64::from(top) + height / 2.0, height)
+}
+
+#[test]
+fn dragging_selects_and_ctrl_c_copies_what_was_selected() {
+    let mut viewer = Viewer::showing(lines(100));
+    let (y, height) = first_line(&viewer);
+    // 从第一行最左拖到第三行中间：选中「line 0\nline 1\nli」这样的一段。
+    viewer.press(40.0, y);
+    viewer.send(InputEvent::PointerMoved {
+        x: 80.0,
+        y: y + 1.0,
+    });
+    viewer.send(InputEvent::PointerMoved {
+        x: 75.0,
+        y: y + 2.0 * height,
+    });
+    let released = viewer.release(75.0, y + 2.0 * height);
+    let primary = released.primary.expect("松手写主选区");
+    assert!(primary.starts_with("line 0\nline 1\n"), "{primary:?}");
+    let copied = viewer.ctrl("c").copy.expect("Ctrl+C 复制");
+    assert_eq!(copied, Transfer::Text(primary));
+    let cursor = viewer.reports().last().and_then(|viewport| viewport.cursor);
+    assert!(cursor.is_some_and(|cursor| cursor.row > 0), "光标报给引擎");
+}
+
+#[test]
+fn a_double_click_selects_a_word() {
+    let mut viewer = Viewer::showing(b"hello world\n".to_vec());
+    let (y, _) = first_line(&viewer);
+    viewer.press(65.0, y);
+    viewer.release(65.0, y);
+    viewer.press(65.0, y);
+    viewer.release(65.0, y);
+    let copied = viewer.ctrl("c").copy.expect("复制选中的词");
+    assert_eq!(copied, Transfer::Text("hello".to_owned()));
+}
+
+#[test]
+fn ctrl_a_selects_from_the_start_to_the_end_of_the_file() {
+    let mut viewer = Viewer::showing(lines(3));
+    let (y, _) = first_line(&viewer);
+    viewer.press(100.0, y);
+    viewer.release(100.0, y);
+    let selected = viewer.ctrl("a").primary.expect("全选写主选区");
+    // 和 iced 版拼出来的一样：最后的换行后面没有行，不带。
+    assert_eq!(selected, "line 0\nline 1\nline 2");
 }

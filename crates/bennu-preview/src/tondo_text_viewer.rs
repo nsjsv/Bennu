@@ -4,14 +4,19 @@
 //! 位置见 [`RowPosition`]；滚轮、触控板的手感和滚动区一样（[`Glide`]）。代码按记号上色，颜色跟主题走；行号在左边，
 //! 只在原始行的第一段写，还没数到的先空着。全角文字（汉字、假名）用界面字体，其余等宽。
 //!
-//! 这一版先能看、能滚、能跳：选字、复制、查找条、右键菜单、拖滑块、键盘翻页后面接着搬（见
-//! `.trellis/tasks/12-14-tondo-preview-window/design.md`）。
+//! 点一下放光标、拖着选、双击选词、三击选一段、Shift 点着扩选；选好的写进主选区（中键粘贴），Ctrl+C 复制（选到窗口
+//! 外的交给引擎后台读）、Ctrl+A 全选（全选不把整篇读进来：选的是从文件头到文件尾两个位置）。键盘：上下滚一行、
+//! 翻页、Home/End 到头到尾，Ctrl+F 查找、Ctrl+G 跳行、F3 下一处，Ctrl+加减 0 改字号、Alt+Z 换行；Esc 先关查找条再
+//! 取消选区。查找条本身、右键菜单、拖滑块后面接着搬（见 `.trellis/tasks/12-14-tondo-preview-window/design.md`）。
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tondo::{Axis, Color, FontStyle, FontWeight, Painter, Paragraph, Rect, TextLine};
+use tondo::{
+    Axis, Color, FontStyle, FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, Rect,
+    TextLine, Transfer,
+};
 use tondo_ui::glide::{Glide, WHEEL_STEP};
 use tondo_ui::highlight::{TextToken, TokenKind};
 use tondo_ui::{
@@ -23,9 +28,11 @@ use crate::panel_text::wide_script_runs;
 use crate::preview_message::PreviewMessage;
 use crate::row_position::RowPosition;
 use crate::text_document::{
-    JumpPlace, TextPreviewDocument, TextViewerEvent, TextViewport, ViewerJump,
+    ClipboardTarget, FindEvent, JumpPlace, SearchDirection, TextJump, TextPosition,
+    TextPreviewDocument, TextViewerEvent, TextViewport, ViewerJump,
 };
-use crate::text_view::TextViewSettings;
+use crate::text_preview_viewer::{selection_text, word_range};
+use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_panel::PreviewHost;
 
 /// 四周留白、行号栏左右的留白、行号栏和正文之间的空（逻辑像素），和 iced 版一样。
@@ -34,6 +41,17 @@ const GUTTER_PADDING: f32 = 8.0;
 const GUTTER_GAP: f32 = 4.0;
 /// 行号栏至少能放几位：一位数的栏太窄。
 const MIN_DIGITS: usize = 2;
+/// 按下以后挪这么远（逻辑像素）才算拖：点一下手抖了不带出选区。
+const DRAG_THRESHOLD: f64 = 3.0;
+/// 两下之间离得比这近（逻辑像素）才算连着点。
+const MULTI_CLICK_DISTANCE: f64 = 6.0;
+/// 拖着选到了上下边外面：每出去 1 逻辑像素每秒滚这么多，最快这么多。
+const AUTOSCROLL_GAIN: f32 = 20.0;
+const AUTOSCROLL_MAX: f32 = 4000.0;
+/// 搜索框里预先填上的选中文字最多多长。
+const SEED_MAX_BYTES: usize = 200;
+/// 翻一页翻看得见的这么多：留一截上一屏的，读着接得上。
+const PAGE_SHARE: f32 = 0.9;
 
 /// 停靠栏、预览窗口里的文本：`path` 是看的哪个文件（文档换成别的文件时不画旧的）。
 pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings) -> TextViewer<H> {
@@ -79,6 +97,34 @@ struct State {
     /// 要交给引擎的事（排版时定下，下一个事件里交）。
     outbox: Vec<TextViewerEvent>,
     scale: f32,
+    /// 光标（选择的那一头）和选区的另一头；两头一样就是没选。
+    cursor: Option<TextPosition>,
+    anchor: Option<TextPosition>,
+    press: Option<Press>,
+    /// 上一下按在哪、什么时候、连着点了几下。
+    last_click: Option<(Instant, f64, f64, u8)>,
+    /// 拖着选到了边外：每秒自动滚多少（逻辑像素，往上是负的）。
+    autoscroll: f32,
+    /// 拖着选时指针在正文区里的位置（逻辑像素，已经夹进正文区）：自动滚的每一帧按它重新放光标。
+    drag_at: (f32, f32),
+}
+
+/// 事件里要窗口、框架做的事：看文档的时候借着应用，借完了再做。
+#[derive(Default)]
+struct Effects {
+    copy: Option<String>,
+    primary: Option<String>,
+    change: Change,
+    focus: bool,
+    capture: bool,
+}
+
+/// 按着主键：按在哪（窗口物理像素）、连着点了几下、挪够远开始拖了没有。
+#[derive(Clone, Copy)]
+struct Press {
+    at: (f64, f64),
+    clicks: u8,
+    dragging: bool,
 }
 
 /// 排好的一行：在文档里是哪段、排的时候有没有记号（记号后到要重排上色）、各截的颜色、离视口顶多远（逻辑像素）。
@@ -99,6 +145,40 @@ struct ShapedNumber {
 }
 
 impl State {
+    /// 正文区左上角在控件里的位置（逻辑像素）。
+    fn text_origin(&self) -> (f32, f32) {
+        (self.gutter_width + GUTTER_GAP + PADDING, PADDING)
+    }
+
+    /// 非空选区的两头，按先后排好。
+    fn selected(&self) -> Option<(TextPosition, TextPosition)> {
+        let (anchor, cursor) = self.anchor.zip(self.cursor)?;
+        (anchor != cursor).then(|| ordered(anchor, cursor))
+    }
+
+    /// 正文区里 `(x, y)`（逻辑像素，x 已经加上横着滚过的）落在哪个字前面。在最后一行下面算最后一行行尾。
+    fn hit(&self, x: f32, y: f32) -> Option<TextPosition> {
+        let mut last = None;
+        for row in &self.rows {
+            if y < row.y {
+                break;
+            }
+            let height = self.position.row_height(row.start);
+            if y < row.y + height {
+                let column = row.paragraph.hit(x * self.scale, (y - row.y) * self.scale);
+                return Some(TextPosition {
+                    row: row.start,
+                    column,
+                });
+            }
+            last = Some(TextPosition {
+                row: row.start,
+                column: row.paragraph.text().len(),
+            });
+        }
+        last
+    }
+
     fn max_scroll_x(&self, wrap: bool) -> f32 {
         if wrap {
             0.0
@@ -323,16 +403,17 @@ impl<H: PreviewHost> TextViewer<H> {
             first_row: rows[first.index].start,
             last_row: rows[last.index].start,
             at_bottom: state.position.at_bottom(document),
-            cursor: None,
+            cursor: state.cursor,
         };
         if state.reported == Some(viewport) {
             return;
         }
-        let scrolling = state.vertical.moving() || state.horizontal.moving();
+        let scrolling =
+            state.vertical.moving() || state.horizontal.moving() || state.autoscroll != 0.0;
         let due = !scrolling
-            || state
-                .reported
-                .is_none_or(|reported| reported.at_bottom != viewport.at_bottom)
+            || state.reported.is_none_or(|reported| {
+                reported.at_bottom != viewport.at_bottom || reported.cursor != viewport.cursor
+            })
             || document.wants_viewport(viewport);
         if due {
             state.reported = Some(viewport);
@@ -343,6 +424,167 @@ impl<H: PreviewHost> TextViewer<H> {
     }
 }
 
+impl<H: PreviewHost> TextViewer<H> {
+    /// 看完文档、做完要窗口和框架做的事，再把排版时定下要交给引擎的事交了。
+    fn finish(&mut self, cx: &mut EventCx<'_, H>, effects: Effects, status: Status) -> Status {
+        if let Some(text) = effects.copy {
+            cx.copy(Transfer::Text(text));
+        }
+        if let Some(text) = effects.primary {
+            cx.select_primary(&text);
+        }
+        if effects.focus {
+            cx.request_focus();
+        }
+        if effects.capture {
+            cx.capture_pointer();
+        }
+        if effects.change != Change::NONE {
+            cx.invalidate(effects.change);
+        }
+        if !self.state.outbox.is_empty() {
+            let events = std::mem::take(&mut self.state.outbox);
+            cx.update(move |host| {
+                for event in events {
+                    host.dispatch_preview(PreviewMessage::TextViewer(event));
+                }
+            });
+        }
+        status
+    }
+}
+
+/// 选好了：写主选区（中键粘贴）。选到窗口外的交给引擎后台读；太大的不写，也不提示。
+fn publish_primary(
+    state: &mut State,
+    document: Option<&TextPreviewDocument>,
+    effects: &mut Effects,
+) {
+    write_selection(state, document, effects, ClipboardTarget::Primary);
+}
+
+/// 把选中的写到剪贴板或主选区：全在窗口里的直接拼出来，有一头在窗口外的让引擎读。
+fn write_selection(
+    state: &mut State,
+    document: Option<&TextPreviewDocument>,
+    effects: &mut Effects,
+    target: ClipboardTarget,
+) {
+    let (Some((from, to)), Some(document)) = (state.selected(), document) else {
+        return;
+    };
+    if !TextPreviewDocument::copy_fits(from, to) {
+        return;
+    }
+    match selection_text(document, from, to) {
+        Some(text) if text.is_empty() => {}
+        Some(text) => match target {
+            ClipboardTarget::Standard => effects.copy = Some(text),
+            ClipboardTarget::Primary => effects.primary = Some(text),
+        },
+        None => state
+            .outbox
+            .push(TextViewerEvent::CopyRequested { from, to, target }),
+    }
+}
+
+/// 拿着键盘焦点时按的键。用不上的交给外面（宿主关窗口的 Esc、切换文件的方向键）。
+fn key(
+    state: &mut State,
+    document: &TextPreviewDocument,
+    input: &KeyInput,
+    effects: &mut Effects,
+) -> Status {
+    let modifiers = input.modifiers;
+    let text = input.text.as_deref().map(str::to_ascii_lowercase);
+    let find = |event| TextViewerEvent::Find(event);
+    let event = match (input.key, text.as_deref()) {
+        (Key::Escape, _) => {
+            if document.find_bar().is_some() {
+                Some(find(FindEvent::Close))
+            } else if state.selected().is_some() {
+                state.anchor = state.cursor;
+                effects.change |= Change::PAINT;
+                return Status::Handled;
+            } else {
+                return Status::Ignored;
+            }
+        }
+        (Key::Function(3), _) => Some(find(FindEvent::Step(if modifiers.shift {
+            SearchDirection::Backward
+        } else {
+            SearchDirection::Forward
+        }))),
+        (_, Some("f")) if modifiers.ctrl => Some(find(FindEvent::OpenSearch {
+            seed: seed(state, document),
+        })),
+        (_, Some("g")) if modifiers.ctrl => Some(find(FindEvent::OpenGoto)),
+        (_, Some("=" | "+")) if modifiers.ctrl => {
+            Some(TextViewerEvent::ChangeView(TextViewChange::ZoomIn))
+        }
+        (_, Some("-" | "_")) if modifiers.ctrl => {
+            Some(TextViewerEvent::ChangeView(TextViewChange::ZoomOut))
+        }
+        (_, Some("0")) if modifiers.ctrl => {
+            Some(TextViewerEvent::ChangeView(TextViewChange::ZoomReset))
+        }
+        (_, Some("z")) if modifiers.alt && !modifiers.ctrl => {
+            Some(TextViewerEvent::ChangeView(TextViewChange::ToggleWrap))
+        }
+        (_, Some("c")) if modifiers.ctrl => {
+            write_selection(state, Some(document), effects, ClipboardTarget::Standard);
+            return Status::Handled;
+        }
+        (_, Some("a")) if modifiers.ctrl => {
+            // 全选是从文件头到文件尾两个位置，不把整篇读进来。
+            state.anchor = Some(TextPosition { row: 0, column: 0 });
+            state.cursor = Some(TextPosition {
+                row: document.len(),
+                column: 0,
+            });
+            publish_primary(state, Some(document), effects);
+            effects.change |= Change::PAINT;
+            return Status::Handled;
+        }
+        (Key::Home, _) => Some(TextViewerEvent::JumpRequested(TextJump::Start)),
+        (Key::End, _) => Some(TextViewerEvent::JumpRequested(TextJump::End)),
+        (Key::Up | Key::Down | Key::PageUp | Key::PageDown, _) => {
+            let line = state.position.line_height;
+            let page = state.position.viewport_height * PAGE_SHARE;
+            let distance = match input.key {
+                Key::Up => -line,
+                Key::Down => line,
+                Key::PageUp => -page,
+                _ => page,
+            };
+            state.pending.0 += distance;
+            effects.change |= Change::LAYOUT | Change::PAINT;
+            return Status::Handled;
+        }
+        _ => None,
+    };
+    match event {
+        Some(event) => {
+            state.outbox.push(event);
+            Status::Handled
+        }
+        None => Status::Ignored,
+    }
+}
+
+/// 打开搜索时预先填上的：选区在一段之内、不太长时选的那几个字。
+fn seed(state: &State, document: &TextPreviewDocument) -> Option<String> {
+    let (from, to) = state.selected()?;
+    if from.row != to.row {
+        return None;
+    }
+    let index = document.row_index(from.row).ok()?;
+    let text = &document.rows()[index].text;
+    let low = text.floor_char_boundary(from.column);
+    let high = text.floor_char_boundary(to.column);
+    (high - low <= SEED_MAX_BYTES && low < high).then(|| text[low..high].to_owned())
+}
+
 fn mono() -> FontStyle {
     FontStyle {
         weight: FontWeight::Regular,
@@ -351,8 +593,13 @@ fn mono() -> FontStyle {
     }
 }
 
-/// 跳转：顶到视口顶上、贴住底，或（搜索、跳行）看得见就不动、看不见放到视口约三分之一高处。
+/// 跳转：顶到视口顶上、贴住底，或（搜索、跳行）看得见就不动、看不见放到视口约三分之一高处；带光标时光标移过去、
+/// 选区清掉。
 fn apply_jump(state: &mut State, document: &TextPreviewDocument, jump: ViewerJump) {
+    if let Some(cursor) = jump.cursor {
+        state.cursor = Some(cursor);
+        state.anchor = None;
+    }
     let position = &mut state.position;
     let stays = jump.place == JumpPlace::Reveal
         && position.visible(document).iter().any(|entry| {
@@ -372,6 +619,14 @@ fn apply_jump(state: &mut State, document: &TextPreviewDocument, jump: ViewerJum
     position.normalize(document);
     position.scroll_by(document, lift);
     state.vertical.stop();
+}
+
+fn ordered(a: TextPosition, b: TextPosition) -> (TextPosition, TextPosition) {
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
+    }
 }
 
 impl<H: PreviewHost> Widget<H> for TextViewer<H> {
@@ -411,6 +666,14 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         } else {
             self.state.empty = None;
             self.shape_rows(cx, document);
+            // 拖着选、自动滚着：滚过去以后光标跟着指针落到新露出来的那一行。
+            let state = &mut self.state;
+            if state.autoscroll != 0.0 && state.press.is_some_and(|press| press.dragging) {
+                let (x, y) = state.drag_at;
+                if let Some(at) = state.hit(x + state.scroll_x, y) {
+                    state.cursor = Some(at);
+                }
+            }
         }
         self.queue_report(document);
         if !self.state.outbox.is_empty() {
@@ -441,6 +704,25 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         }
         {
             let mut clipped = painter.clipped(text_area);
+            if let Some((from, to)) = state.selected() {
+                for row in &state.rows {
+                    let length = row.paragraph.text().len();
+                    let low = match from.row.cmp(&row.start) {
+                        std::cmp::Ordering::Less => 0,
+                        std::cmp::Ordering::Equal => from.column.min(length),
+                        std::cmp::Ordering::Greater => continue,
+                    };
+                    let high = match to.row.cmp(&row.start) {
+                        std::cmp::Ordering::Greater => length,
+                        std::cmp::Ordering::Equal => to.column.min(length),
+                        std::cmp::Ordering::Less => continue,
+                    };
+                    let origin = (text_area.x - px(state.scroll_x), text_area.y + px(row.y));
+                    for span in row.paragraph.spans(low..high) {
+                        clipped.fill_rect(span.translate(origin.0, origin.1), palette.selection);
+                    }
+                }
+            }
             for row in &state.rows {
                 let colors: Vec<Color> = row
                     .kinds
@@ -461,6 +743,16 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
             gutter.width,
             text_area.height,
         ));
+        // 光标所在的那一行，行号用正文色，其余淡一级。
+        let cursor_line = state.cursor.and_then(|cursor| {
+            let row = state.rows.iter().find(|row| row.start == cursor.row)?;
+            state
+                .numbers
+                .iter()
+                .filter(|number| number.start <= row.start)
+                .map(|number| number.start)
+                .max()
+        });
         for number in &state.numbers {
             let right = gutter.right() - px(GUTTER_PADDING);
             let x = right - number.line.width().round() as i32;
@@ -469,14 +761,19 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                 cx.text,
                 x,
                 text_area.y + px(number.y),
-                palette.muted,
+                if cursor_line == Some(number.start) {
+                    palette.text
+                } else {
+                    palette.muted
+                },
             );
         }
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let state = &mut self.state;
-        let down = state.vertical.step(seconds) as f32;
+        let autoscroll = state.autoscroll * seconds.min(0.05) as f32;
+        let down = state.vertical.step(seconds) as f32 + autoscroll;
         let right = state.horizontal.step(seconds) as f32;
         state.pending.0 += down;
         state.pending.1 += right;
@@ -487,36 +784,175 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
             } else {
                 Change::NONE
             },
-            running: state.vertical.moving() || state.horizontal.moving(),
+            running: state.vertical.moving()
+                || state.horizontal.moving()
+                || state.autoscroll != 0.0,
             wake: (!state.outbox.is_empty()).then_some(Duration::ZERO),
             ..Animation::IDLE
         }
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, H>) -> Status {
+        let (bounds, scale, now) = (cx.bounds(), f64::from(cx.scale()), cx.now());
+        let (modifiers, double_click) = (cx.modifiers(), cx.double_click());
+        let mut effects = Effects::default();
+        let document = self.document(cx.app());
         let state = &mut self.state;
+        // 窗口物理像素换成正文区里的逻辑像素（x 加上横着滚过的）。
+        let (left, top) = state.text_origin();
+        let local = |x: f64, y: f64| {
+            (
+                ((x - f64::from(bounds.x)) / scale) as f32 - left,
+                ((y - f64::from(bounds.y)) / scale) as f32 - top,
+            )
+        };
         let status = match *event {
+            Event::Scroll { axis, delta, .. } if modifiers.ctrl => {
+                let upward = matches!(
+                    delta,
+                    tondo::ScrollDelta::Steps(steps) | tondo::ScrollDelta::Pixels(steps)
+                        if steps < 0.0
+                );
+                if axis == Axis::Vertical && delta != tondo::ScrollDelta::Released {
+                    state.outbox.push(TextViewerEvent::ChangeView(if upward {
+                        TextViewChange::ZoomIn
+                    } else {
+                        TextViewChange::ZoomOut
+                    }));
+                }
+                Status::Handled
+            }
             Event::Scroll { axis, delta, .. } => {
                 let glide = match axis {
                     Axis::Vertical => &mut state.vertical,
                     Axis::Horizontal => &mut state.horizontal,
                 };
-                glide.wheel(delta, WHEEL_STEP, cx.scale(), cx.now());
-                cx.invalidate(Change::ANIMATE);
+                glide.wheel(delta, WHEEL_STEP, scale as f32, now);
+                effects.change |= Change::ANIMATE;
                 Status::Handled
             }
-            Event::Wake => Status::Ignored,
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                let (text_x, text_y) = local(x, y);
+                let chained = state.last_click.is_some_and(|(at, last_x, last_y, _)| {
+                    now.saturating_duration_since(at) <= double_click
+                        && (x - last_x).abs() <= MULTI_CLICK_DISTANCE * scale
+                        && (y - last_y).abs() <= MULTI_CLICK_DISTANCE * scale
+                });
+                let clicks = match state.last_click {
+                    Some((_, _, _, count)) if chained => count % 3 + 1,
+                    _ => 1,
+                };
+                state.last_click = Some((now, x, y, clicks));
+                let hit = state.hit(text_x + state.scroll_x, text_y);
+                let extend = modifiers.shift && clicks == 1 && state.cursor.is_some();
+                match (hit, document) {
+                    (Some(at), _) if extend => {
+                        if state.anchor.is_none() {
+                            state.anchor = state.cursor;
+                        }
+                        state.cursor = Some(at);
+                    }
+                    (Some(at), Some(document)) => {
+                        let text = document
+                            .row_index(at.row)
+                            .ok()
+                            .map_or("", |index| document.rows()[index].text.as_str());
+                        let (from, to) = match clicks {
+                            1 => (at.column, at.column),
+                            2 => word_range(text, at.column),
+                            // 三击选点中的那一段（超长行切开的段各自算一段）。
+                            _ => (0, text.len()),
+                        };
+                        state.anchor = Some(TextPosition {
+                            row: at.row,
+                            column: from,
+                        });
+                        state.cursor = Some(TextPosition {
+                            row: at.row,
+                            column: to,
+                        });
+                    }
+                    _ => {
+                        state.cursor = None;
+                        state.anchor = None;
+                    }
+                }
+                state.press = Some(Press {
+                    at: (x, y),
+                    clicks,
+                    dragging: false,
+                });
+                if clicks > 1 {
+                    publish_primary(state, document, &mut effects);
+                }
+                effects.focus = true;
+                effects.capture = true;
+                effects.change |= Change::PAINT | Change::LAYOUT;
+                Status::Handled
+            }
+            Event::PointerMoved { x, y } => {
+                let Some(mut press) = state.press.filter(|press| press.clicks == 1) else {
+                    return self.finish(cx, effects, Status::Ignored);
+                };
+                if !press.dragging {
+                    let (dx, dy) = ((x - press.at.0) / scale, (y - press.at.1) / scale);
+                    if dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD {
+                        return self.finish(cx, effects, Status::Handled);
+                    }
+                    press.dragging = true;
+                    state.press = Some(press);
+                    if state.anchor.is_none() {
+                        state.anchor = state.cursor;
+                    }
+                }
+                let (text_x, text_y) = local(x, y);
+                let height = state.position.viewport_height;
+                let below = text_y - (height - 1.0);
+                state.autoscroll = if text_y < 0.0 {
+                    (text_y * AUTOSCROLL_GAIN).max(-AUTOSCROLL_MAX)
+                } else if below > 0.0 {
+                    (below * AUTOSCROLL_GAIN).min(AUTOSCROLL_MAX)
+                } else {
+                    0.0
+                };
+                state.drag_at = (
+                    text_x.clamp(0.0, state.text_width),
+                    text_y.clamp(0.0, (height - 1.0).max(0.0)),
+                );
+                let (at_x, at_y) = state.drag_at;
+                if let Some(at) = state.hit(at_x + state.scroll_x, at_y) {
+                    state.cursor = Some(at);
+                }
+                // 重排一次：光标挪了要报给引擎（状态栏写着第几行）。
+                effects.change |= Change::PAINT | Change::LAYOUT | Change::ANIMATE;
+                Status::Handled
+            }
+            Event::PointerReleased {
+                button: PointerButton::Primary,
+                ..
+            } if state.press.is_some() => {
+                let dragged = state.press.take().is_some_and(|press| press.dragging);
+                state.autoscroll = 0.0;
+                if dragged {
+                    publish_primary(state, document, &mut effects);
+                }
+                Status::Handled
+            }
+            Event::Key(ref input) => match document {
+                Some(document) => key(state, document, input, &mut effects),
+                None => Status::Ignored,
+            },
             _ => Status::Ignored,
         };
-        if !state.outbox.is_empty() {
-            let events = std::mem::take(&mut state.outbox);
-            cx.update(move |host| {
-                for event in events {
-                    host.dispatch_preview(PreviewMessage::TextViewer(event));
-                }
-            });
-        }
-        status
+        self.finish(cx, effects, status)
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 
     fn pointer_shape(&self) -> tondo_ui::PointerShape {

@@ -170,3 +170,127 @@ fn the_vendored_text_shader_is_valid_wgsl() {
     .expect("shader validates");
     assert!(source.contains("fn blended_coverage("));
 }
+
+/// 一个纯 ASCII 的词中间换了粗细时，换了的那段用它自己的字体排（vendor cosmic-text 的补丁：原来整词按
+/// 词头那段的字体排，「report」只把「port」加粗做不到）。
+#[test]
+fn each_span_of_an_ascii_word_is_shaped_with_its_own_font() {
+    let mut font_system = FontSystem::new_with_locale_and_db(
+        "en-US".to_owned(),
+        database_with_faces(&[("Grid Sans", 400), ("Grid Sans", 700)]),
+    );
+    let regular = cosmic_text::Attrs::new().family(cosmic_text::Family::Name("Grid Sans"));
+    let bold = regular.clone().weight(cosmic_text::Weight::BOLD);
+    let mut buffer =
+        cosmic_text::Buffer::new(&mut font_system, cosmic_text::Metrics::new(13.0, 17.0));
+    buffer.set_rich_text(
+        &mut font_system,
+        [("re", regular.clone()), ("port", bold)],
+        &regular,
+        cosmic_text::Shaping::Advanced,
+        None,
+    );
+    buffer.shape_until_scroll(&mut font_system, false);
+    let weights: Vec<u16> = buffer
+        .layout_runs()
+        .flat_map(|run| run.glyphs.iter())
+        .map(|glyph| font_system.db().face(glyph.font_id).expect("face").weight.0)
+        .collect();
+    assert_eq!(weights, [400, 400, 700, 700, 700, 700]);
+}
+
+/// 汉字一个个往后排，不会两个叠在一起：排字库的缓存曾把一段字形号（思源黑体里的「背」「胃」）当成附加符号、
+/// 宽度清零。系统里没有这款字体时退到别的字体，照样该一个个往后排。
+#[test]
+fn ideographs_never_lose_their_width() {
+    let sample = "窗口透明（背后模糊）胃肯脊";
+    let mut fonts = iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("font system");
+    let font_system = fonts.raw();
+    let mut buffer = cosmic_text::Buffer::new(font_system, cosmic_text::Metrics::new(17.0, 22.0));
+    buffer.set_text(
+        font_system,
+        sample,
+        &cosmic_text::Attrs::new(),
+        cosmic_text::Shaping::Advanced,
+        None,
+    );
+    buffer.shape_until_scroll(font_system, false);
+    let glyphs: Vec<_> = buffer
+        .layout_runs()
+        .flat_map(|run| run.glyphs.iter())
+        .collect();
+    assert_eq!(glyphs.len(), sample.chars().count());
+    for pair in glyphs.windows(2) {
+        assert!(
+            pair[1].x > pair[0].x,
+            "「{}」和「{}」叠在一起",
+            &sample[pair[0].start..pair[0].end],
+            &sample[pair[1].start..pair[1].end]
+        );
+    }
+}
+
+/// 回退的最后一步（界面字体、各文字的回退、常用回退都没有的字挨个字体找）只加载有缺的字的字体，找到的记下来；
+/// 哪款都没有的字也不把字体都加载一遍（vendor cosmic-text 的补丁：原来每款都整个加载、留着）。
+#[test]
+fn the_last_fallback_loads_only_faces_with_the_missing_char() {
+    use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
+
+    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
+    const ICONS: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/Iced-Icons.ttf");
+    let mut db = fontdb::Database::new();
+    // 一堆没有这个字的字体排在前面，有它的排在最后。
+    for _ in 0..20 {
+        db.load_font_data(LATIN.to_vec());
+    }
+    db.load_font_data(ICONS.to_vec());
+    db.set_sans_serif_family("Fira Sans");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut faces_of = |text: &str| {
+        let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+        buffer.set_text(&mut fonts, text, &Attrs::new(), Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut fonts, false);
+        let ids: Vec<_> = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_id))
+            .collect();
+        let names: Vec<String> = ids
+            .iter()
+            .filter_map(|id| fonts.db().face(*id))
+            .map(|face| face.families[0].0.clone())
+            .collect();
+        (names, fonts.loaded_font_count())
+    };
+    let (names, loaded) = faces_of("a\u{e800}b");
+    assert_eq!(names, ["Fira Sans", "Iced-Icons", "Fira Sans"]);
+    assert_eq!(loaded, 2, "只加载了界面字体和有这个字的那款");
+    let (_, loaded) = faces_of("\u{e801}\u{f8ff}");
+    assert_eq!(
+        loaded, 2,
+        "记下的直接用；哪款都没有的字也不把别的字体加载进来"
+    );
+}
+
+/// 界面字体没装、各回退也没有时，头一款照样随便挑一款没禁掉的（不能因为还不知道缺什么就一款都不给）。
+#[test]
+fn without_the_interface_font_the_first_installed_face_is_used() {
+    use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
+
+    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
+    let mut db = fontdb::Database::new();
+    db.load_font_data(LATIN.to_vec());
+    db.set_sans_serif_family("Not Installed Sans");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+    buffer.set_text(&mut fonts, "abc", &Attrs::new(), Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+    let glyphs = buffer
+        .layout_runs()
+        .map(|run| run.glyphs.len())
+        .sum::<usize>();
+    assert_eq!(glyphs, 3);
+}

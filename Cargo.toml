@@ -179,11 +179,11 @@ panic = "abort"
 # 画 SVG 时又把每个字体文件解析一遍）。clippy.toml 禁了 `load_system_fonts`。测试在
 # bennu-theme 的 font_families_tests.rs、font_list_tests.rs。分段排的字里，一个纯 ASCII 的词中间换了
 # 字体（粗细、字族、斜体）时不走整词一种字体的快路（src/shape.rs 的 `is_simple_ascii`；上游整词按
-# 词头那段的字体排，搜索结果里「report」只把「port」加粗做不到），测试是 tondo 的
-# `each_span_is_painted_in_its_own_color_where_it_sits`。回退的最后一步（界面字体、各文字和常用的回退都没有的字
+# 词头那段的字体排，搜索结果里「report」只把「port」加粗做不到），测试是 bennu-theme 的
+# `each_span_of_an_ascii_word_is_shaped_with_its_own_font`。回退的最后一步（界面字体、各文字和常用的回退都没有的字
 # 挨个字体找）先查字体的字符表、只加载有缺的字的，找到的记在字体系统里（src/font/fallback/mod.rs、src/shape.rs、
 # src/font/system.rs；上游每款都整个加载再试着排，800 款字体的机器上一个数学字母 9–60 毫秒、常驻多 11 MB），头一款
-# （还不知道缺什么）照上游随便挑一款没禁掉的；测试是 tondo 的 `the_last_fallback_loads_only_faces_with_the_missing_char`、
+# （还不知道缺什么）照上游随便挑一款没禁掉的；测试是 bennu-theme 的 `the_last_fallback_loads_only_faces_with_the_missing_char`、
 # `without_the_interface_font_the_first_installed_face_is_used`。cosmic-text 的 PR 模板要声明不含 AI 生成的
 # 内容，不提上游。
 # 只 vendor 了 src，Cargo.toml 去掉了 vendor 里跑不了的 test/bench 目标。
@@ -197,7 +197,7 @@ panic = "abort"
 # 空格子时和 u32::MAX 比，空格子（u16::MAX）被当成命中，字形号 32640–32767 的字形在格子还空着时拿到
 # 「全是标志」的字形属性，当成附加符号、宽度清零（思源黑体 / Noto Sans CJK 里的「背」「胃」和后一个字
 # 叠在一起）。上游 harfbuzz/harfrust#289 修了，0.4.0 起有；cosmic-text 换到 harfrust 0.4 以上时删掉。
-# 测试是 tondo 的 `ideographs_never_lose_their_width`。只 vendor 了 src，Cargo.toml 去掉了 example 目标
+# 测试是 bennu-theme 的 `ideographs_never_lose_their_width`。只 vendor 了 src，Cargo.toml 去掉了 example 目标
 # 和 dev-dependencies。
 #
 # wayland-backend（0.3.17）一处补丁（src/sys/client_impl/mod.rs 的 `send_request`）：销毁请求用

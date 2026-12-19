@@ -9,6 +9,7 @@ mod editing;
 mod files;
 mod footer;
 mod keys;
+mod preview;
 mod sidebar;
 mod thumbnails;
 mod toolbar;
@@ -52,6 +53,9 @@ pub(crate) fn run(zoom: f32) -> Result<(), tondo_linux::RunError> {
         windows: PickerWindows::default(),
         pictures: Pictures::default(),
         thumbnails: std::cell::RefCell::default(),
+        preview_window: preview::PreviewWindowShell::default(),
+        preview_pictures: std::cell::RefCell::default(),
+        screens: HashMap::new(),
         focus: None,
         clipboard_writes: Vec::new(),
     };
@@ -69,6 +73,11 @@ pub(crate) struct PortalShell {
     pictures: Pictures,
     /// 解好了的缩略图像素（画界面时要，所以包一层能在只读时改的）。
     thumbnails: std::cell::RefCell<bennu_tondo::Thumbnails>,
+    preview_window: preview::PreviewWindowShell,
+    /// 预览里的图换成 Tondo 的（画界面时要）。
+    preview_pictures: std::cell::RefCell<bennu_tondo::PreviewPictures>,
+    /// 每个窗口在哪块屏幕上（平台说过的）：预览量屏幕时答开它的那个选择窗所在的。
+    screens: HashMap<WindowId, tondo::Screen>,
     /// 哪个输入框该有键盘焦点（门户要的，或者用户点进去的），拿到焦点时怎么选。
     focus: Option<Focus>,
     /// 门户要放进剪贴板的，框架下次来取。
@@ -149,6 +158,7 @@ impl PortalShell {
         let _runtime = self.executor.enter();
         let task = crate::update(&mut self.daemon, message);
         self.windows.follow(&self.daemon);
+        self.preview_window.follow(&self.daemon.preview.engine);
         self.spawn(task);
         self.listen();
     }
@@ -273,6 +283,9 @@ impl PortalShell {
         match action {
             // 窗口关了：门户照「窗口没了」收尾，收完 [`App::windows`] 不再报它。
             WindowAction::Close => self.dispatch(Message::WindowClosed(window)),
+            WindowAction::GainFocus if self.daemon.preview.is_preview_window(window) => {
+                self.preview_window.activation = Some(Activation::new(None));
+            }
             WindowAction::GainFocus => {
                 if let Some(id) = self.windows.ids.get(&window) {
                     self.windows.activations.insert(*id, Activation::new(None));
@@ -283,7 +296,8 @@ impl PortalShell {
             | WindowAction::DragResize(_)
             | WindowAction::Minimize
             | WindowAction::ToggleMaximize => {}
-            // 预览窗口按内容改大小：预览搬过来时接上。
+            // 预览窗口按内容改大小：Tondo 外壳照状态机要的大小改（`PreviewWindowShell::follow`），量出来多大就认多大，
+            // 门户不会再要第二次。
             WindowAction::Resize(_) => {}
         }
     }
@@ -301,8 +315,24 @@ impl PortalShell {
                     }
                 });
             }
-            // 预览窗口搬过来之前没有屏幕可量：丢掉回话，等的那边当没量到。
-            PreviewRequest::MeasureDisplay(_) => {}
+            // 答预览窗口所在的屏幕，还没开好时答开它的选择窗所在的；都不知道时丢掉回话，等的那边当没量到。
+            PreviewRequest::MeasureDisplay(reply) => {
+                let engine = &self.daemon.preview.engine;
+                let owner = engine
+                    .owner_window
+                    .and_then(|owner| self.windows.ids.get(&owner));
+                let screen = self
+                    .screens
+                    .get(&preview::PREVIEW_WINDOW)
+                    .or_else(|| owner.and_then(|owner| self.screens.get(owner)));
+                if let Some(screen) = screen {
+                    // 等的那件活已经被丢掉时没人收，不用管。
+                    let _ = reply.send(Some(bennu_preview::preview::DisplayMetrics {
+                        pixels: iced::Size::new(screen.pixels.0, screen.pixels.1),
+                        scale_factor: screen.scale as f32,
+                    }));
+                }
+            }
             // 交过来的键都是控件没用掉的，预览搜索条的输入框没在打字。
             PreviewRequest::ReadFindInputFocus(reply) => {
                 // 问的那件活已经被丢掉时没人收，不用管。
@@ -402,7 +432,8 @@ impl App for PortalShell {
                 Some(window)
             })
             .collect();
-        // 先开的在前：编号按开的先后给。
+        // 先开的在前：编号按开的先后给（预览窗口编号最大，在最后）。
+        windows.extend(preview::window(self));
         windows.sort_by_key(|window| window.id);
         windows
     }
@@ -413,6 +444,9 @@ impl App for PortalShell {
     }
 
     fn view(&self, window: WindowId) -> Element<Self> {
+        if window == preview::PREVIEW_WINDOW {
+            return preview::view(self);
+        }
         match self.windows.portal(window) {
             Some(portal) => view::picker_window(self, portal, window),
             None => tondo_ui::space(0, 0).into(),
@@ -444,6 +478,10 @@ impl App for PortalShell {
 
     /// 关窗口（窗口管理器的关闭、自己画的关闭按钮）：门户先放掉借着窗口的东西、回复「取消」，再关。
     fn close(&mut self, window: WindowId) -> bool {
+        if window == preview::PREVIEW_WINDOW {
+            self.preview_window_closed();
+            return true;
+        }
         if let Some(portal) = self.windows.portal(window) {
             self.dispatch(Message::WindowCloseRequested(portal));
         }
@@ -452,6 +490,9 @@ impl App for PortalShell {
 
     /// 门户按窗口多大排网格列数、记下次开窗多大。
     fn resized(&mut self, window: WindowId, (width, height): (u32, u32)) {
+        if window == preview::PREVIEW_WINDOW {
+            return self.preview_window_resized((width, height));
+        }
         if let Some(portal) = self.windows.portal(window) {
             self.dispatch(Message::WindowResized {
                 window: portal,
@@ -463,6 +504,9 @@ impl App for PortalShell {
 
     /// 窗口有了、没了焦点告诉门户（预览窗失焦自动关读这个）；最大化着没有，窗口按钮照它换。
     fn window_state(&mut self, window: WindowId, state: WindowState) {
+        if window == preview::PREVIEW_WINDOW {
+            return self.preview_window_state(state);
+        }
         let was_active = self.windows.state(window).active;
         self.windows.states.insert(window, state);
         let Some(portal) = self.windows.portal(window) else {
@@ -478,16 +522,17 @@ impl App for PortalShell {
 
     /// 控件没用掉的键按门户的键盘路由办。Tab 不算用掉，框架拿它换焦点。
     fn shortcut(&mut self, window: WindowId, key: &KeyInput) -> bool {
-        let Some(portal) = self.windows.portal(window) else {
+        // 预览窗口里的键也交给门户：空格、Esc 在那里是关预览。
+        let portal = match window == preview::PREVIEW_WINDOW {
+            true => self.daemon.preview.engine.preview_window,
+            false => self.windows.portal(window),
+        };
+        let Some(portal) = portal else {
             return false;
         };
         let Some((pressed, modifiers)) = keys::iced_key(key) else {
             return false;
         };
-        // 空格开预览：预览窗口搬过来（第 2c 步）之前门户会以为开了一个看不见的窗口，先不交。
-        if pressed == iced::keyboard::Key::Named(iced::keyboard::key::Named::Space) {
-            return false;
-        }
         self.dispatch(Message::KeyPressed {
             window: portal,
             key: pressed,
@@ -501,6 +546,11 @@ impl App for PortalShell {
     fn modifiers(&mut self, _window: WindowId, held: tondo::Modifiers) -> bool {
         self.dispatch(Message::ModifiersChanged(keys::iced_modifiers(held)));
         true
+    }
+
+    /// 窗口挪到别的屏幕、屏幕变了：记下来，预览量屏幕时用。
+    fn screen(&mut self, window: WindowId, screen: tondo::Screen) {
+        self.screens.insert(window, screen);
     }
 
     fn started(&mut self, handle: Handle<Self>) {

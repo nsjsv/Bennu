@@ -1,8 +1,11 @@
-//! Bennu 用 Tondo 画的窗口共用的零件：主窗口（app-ui）和文件选择门户（portal-backend）都用。
+//! Bennu 用 Tondo 画的窗口共用的零件（图标、配色、缩略图和预览图的像素）：主窗口（app-ui）和文件选择门户
+//! （portal-backend）都用。
 
 pub mod pictures;
+pub mod preview_pictures;
 pub mod theme;
 pub mod thumbnails;
 
 pub use pictures::Pictures;
+pub use preview_pictures::PreviewPictures;
 pub use thumbnails::Thumbnails;

@@ -7,25 +7,29 @@ use std::path::PathBuf;
 use bennu_localization::tr;
 use bennu_preview::entry_icons::file_entry_icon;
 use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
+use bennu_theme::icons::IconSymbol;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use iced::window;
 use tondo_ui::{
-    column, container, delayed, details, fill, grid, row, text, Align, Branch, Column, Element,
-    Fold, List, Selection, SortOrder, TextSize, Tone,
+    column, container, delayed, details, fill, grid, icon, row, text, Align, Branch, Column,
+    Corner, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::PortalShell;
 use crate::picker_session::{
     DirectoryListing, ListColumn, PickerLocation, PickerSession, PickerViewMode, SessionMessage,
+    ICON_GRID_EDGE,
 };
 
 const ROW_HEIGHT: f32 = 34.0;
 /// 读得这么久还没读完才说在读（和预览的「加载中」一样）。
 const WAITING_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 const ROW_ICON: f32 = 20.0;
-const GRID_ICON: f32 = 48.0;
-const GRID_CELL: (f32, f32) = (104.0, 112.0);
+/// 大图一格：照主窗口的算法（图标占格边的六成，左右各留 14，下面留出两行名字），格边是门户大图那一档。
+const GRID_EDGE: f32 = ICON_GRID_EDGE as f32;
+const GRID_ICON: f32 = (GRID_EDGE * 0.6).round();
+const GRID_CELL: (f32, f32) = (GRID_EDGE + 28.0, GRID_ICON + 64.0);
 
 pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
     let searching = matches!(session.location(), PickerLocation::Search(_));
@@ -52,8 +56,8 @@ pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<Port
         DirectoryListing::Ready(_) => {
             let list = match session.view_mode() {
                 PickerViewMode::Icons => icon_grid(portal, session),
-                // 分栏视图搬过来之前按列表画（第 2b 步）。
-                PickerViewMode::List | PickerViewMode::Columns => detail_list(portal, session),
+                PickerViewMode::List => detail_list(portal, session),
+                PickerViewMode::Columns => return super::columns::columns(portal, session),
             };
             // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。
             let place = session.target_directory().map(std::path::Path::to_path_buf);
@@ -159,6 +163,7 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
     .selection(shown_selection(session))
     .on_select(chosen(portal))
     .on_activate(activated(portal))
+    .on_shown(shown(portal))
     .on_sort(move |shell: &mut PortalShell, column| {
         shell.session_message(
             portal,
@@ -227,7 +232,7 @@ fn cell(
     let known = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
     match column {
         ListColumn::Name => row![
-            entry_icon(shell, entry, ROW_ICON),
+            entry_icon(shell, session, entry, ROW_ICON),
             text(entry.name().to_string_lossy().into_owned()).tone(tone),
         ]
         .gap(10.0)
@@ -276,7 +281,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 false => Tone::Text,
             };
             column![
-                entry_icon(shell, entry, GRID_ICON),
+                entry_icon(shell, session, entry, GRID_ICON),
                 text(entry.name().to_string_lossy().into_owned())
                     .size(TextSize::Caption)
                     .tone(tone),
@@ -291,10 +296,39 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
     .selection(shown_selection(session))
     .on_select(chosen(portal))
     .on_activate(activated(portal))
+    .on_shown(shown(portal))
 }
 
-/// 条目的图标：按设置里的文件图标风格；缩略图第 2b 步接上。
-fn entry_icon(shell: &PortalShell, entry: &DirectoryEntry, side: f32) -> Element<PortalShell> {
+/// 列表或大图生成了哪几项：会话照它排缩略图、读扩展属性。
+fn shown(portal: window::Id) -> impl Fn(&mut PortalShell, std::ops::Range<usize>) + 'static {
+    move |shell: &mut PortalShell, shown| {
+        shell.session_message(portal, SessionMessage::EntriesShown { lane: None, shown });
+    }
+}
+
+/// 条目的图标：做好了缩略图（图片、视频、设了封面的文件夹）就画缩略图，坏链接画警告，其余按设置里的文件图标风格。
+pub(super) fn entry_icon(
+    shell: &PortalShell,
+    session: &PickerSession,
+    entry: &DirectoryEntry,
+    side: f32,
+) -> Element<PortalShell> {
+    let thumbnail = session
+        .entry_thumbnail(entry)
+        .and_then(|cached| shell.thumbnail(&cached.image_handle()));
+    if let Some(thumbnail) = thumbnail {
+        return tondo_ui::image(thumbnail)
+            .corner(Corner::Control)
+            .width(side)
+            .height(side)
+            .into();
+    }
+    if entry.is_broken_symlink() {
+        return icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
+            .size(side)
+            .tone(Tone::Danger)
+            .into();
+    }
     let look = &shell.daemon.look;
     let dark = bennu_theme::ui_colors(&look.theme).mode == bennu_theme::AppearanceMode::Dark;
     shell

@@ -22,8 +22,8 @@ use file_core::entry::{DirectoryEntry, FileKind};
 use iced::widget::{container, mouse_area, row, scrollable, Space};
 use iced::{alignment, Element, Length, Theme};
 
-use crate::picker_session::marquee::AreaPoint;
 use crate::iced_scroll::{scroll_id, scrollbar_on_scroll, scrollbar_report};
+use crate::picker_session::marquee::AreaPoint;
 use crate::picker_session::{
     PickerSession, SelectionGesture, SessionMessage, SessionScrollRegion, COLUMNS_SCALE,
     MIN_LANE_WIDTH,

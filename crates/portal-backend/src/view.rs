@@ -23,10 +23,10 @@ use crate::picker_session::{
 use crate::{Message, PickerDaemon};
 use bennu_preview::window_shell::{split_window, HeaderBar, SplitPane};
 use bennu_theme::controls::check_box;
-use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::controls::dropdown;
 use bennu_theme::controls::{normal_button, suggested_button};
 use bennu_theme::controls::{text_field, TextField};
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::CAPTION_SIZE;
 use iced::window;
 

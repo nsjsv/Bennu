@@ -3,22 +3,21 @@
 //! 按请求路径命名空间（`SessionScrollRegion::Sidebar`）。
 
 use bennu_localization::tr;
+use bennu_preview::entry_icons::{favorite_icon, EntryIcon};
+use bennu_preview::folder_looks::entry_icon_with_style;
+use bennu_preview::tag_looks::tag_color_cluster;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
     tag_tree_rows, SidebarDeviceEntry, SidebarLocation, SidebarLocationKind,
     SidebarNetworkConnectionEntry, TagFold, TagTreeRow,
 };
-use bennu_preview::entry_icons::{favorite_icon, EntryIcon};
-use bennu_preview::folder_looks::entry_icon_with_style;
-use bennu_preview::tag_looks::tag_color_cluster;
 use bennu_theme::controls::icon_button_style;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::{icon_tone_style, themed_icon, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
 use bennu_theme::sidebar_rows::{
     ellipsized_with_full_text, sidebar_icon_label, sidebar_label, sidebar_section_label,
-    sidebar_status_label,
-    SIDEBAR_ICON_SIZE, SIDEBAR_LABEL_SPACING, SIDEBAR_LIST_PADDING_BOTTOM,
+    sidebar_status_label, SIDEBAR_ICON_SIZE, SIDEBAR_LABEL_SPACING, SIDEBAR_LIST_PADDING_BOTTOM,
     SIDEBAR_LIST_PADDING_TOP, SIDEBAR_LIST_PADDING_X, SIDEBAR_RESIZE_HANDLE_WIDTH,
     SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_PADDING_X, SIDEBAR_ROW_SPACING,
 };
@@ -32,8 +31,8 @@ use iced::widget::{button, container, mouse_area, row, scrollable, Column, Space
 use iced::{Element, Length, Padding, Radians, Rotation, Theme};
 use std::path::Path;
 
-use crate::picker_session::phone_receive::PhoneReceiveMessage;
 use crate::iced_scroll::scroll_id;
+use crate::picker_session::phone_receive::PhoneReceiveMessage;
 use crate::picker_session::sidebar_searches::tag_row_filter;
 use crate::picker_session::{
     PickerSession, SearchSpec, SessionMessage, SessionScrollRegion, SidebarEntryId,

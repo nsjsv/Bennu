@@ -229,6 +229,11 @@ pub(crate) enum SessionMessage {
         viewport: ScrollbarViewport,
         motion: ScrollMotion,
     },
+    /// Tondo 版的列表、大图（`lane` 为 `None`）或第几栏这会儿生成了哪几项：照它排缩略图、读扩展属性。
+    EntriesShown {
+        lane: Option<usize>,
+        shown: std::ops::Range<usize>,
+    },
     /// 这些条目的扩展属性读完了（读到了标签、文件夹样式或封面才发）。
     EntryAttributesRead {
         paths: Vec<PathBuf>,
@@ -299,6 +304,12 @@ pub(crate) enum SessionMessage {
         lane: usize,
         path: PathBuf,
         gesture: SelectionGesture,
+    },
+    /// 一栏的列表自己认完的选中（同 `EntriesChosen`）：只选了刚点的那一个文件夹时在右边打开它。
+    ColumnEntriesChosen {
+        lane: usize,
+        paths: Vec<PathBuf>,
+        cursor: Option<PathBuf>,
     },
     /// 多栏条目双击/Enter 激活。
     ColumnEntryDoubleClicked {

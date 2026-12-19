@@ -27,8 +27,8 @@ mod system_clipboard;
 mod task;
 mod tasks;
 mod theme;
-mod tondo_shell;
 mod thumbnail_dispatch;
+mod tondo_shell;
 mod view;
 mod window_frames;
 

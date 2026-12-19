@@ -783,6 +783,7 @@ dependencies = [
  "bennu-theme",
  "file-core",
  "iced_core",
+ "image",
  "tondo",
  "tondo-ui",
  "tracing",

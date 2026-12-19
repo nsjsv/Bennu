@@ -4,10 +4,12 @@
 //! 状态走：有一个选择会话就报一个窗口，没有窗口时照样常驻（D-Bus 随时会来新请求）。见
 //! `.trellis/tasks/12-19-tondo-portal/design.md` 第 2 步。
 
+mod columns;
 mod files;
 mod footer;
 mod keys;
 mod sidebar;
+mod thumbnails;
 mod toolbar;
 mod view;
 
@@ -48,6 +50,7 @@ pub(crate) fn run(zoom: f32) -> Result<(), tondo_linux::RunError> {
         listening: HashMap::new(),
         windows: PickerWindows::default(),
         pictures: Pictures::default(),
+        thumbnails: std::cell::RefCell::default(),
         focus: None,
         clipboard_writes: Vec::new(),
     };
@@ -63,6 +66,8 @@ pub(crate) struct PortalShell {
     listening: HashMap<u64, tokio::task::AbortHandle>,
     windows: PickerWindows,
     pictures: Pictures,
+    /// 解好了的缩略图像素（画界面时要，所以包一层能在只读时改的）。
+    thumbnails: std::cell::RefCell<bennu_tondo::Thumbnails>,
     /// 哪个输入框该有键盘焦点（门户要的，或者用户点进去的），拿到焦点时怎么选。
     focus: Option<Focus>,
     /// 门户要放进剪贴板的，框架下次来取。

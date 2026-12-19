@@ -2,5 +2,7 @@
 
 pub mod pictures;
 pub mod theme;
+pub mod thumbnails;
 
 pub use pictures::Pictures;
+pub use thumbnails::Thumbnails;

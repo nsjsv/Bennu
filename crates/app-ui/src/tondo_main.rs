@@ -8,6 +8,8 @@ mod batch_rename;
 mod bottom_bar;
 mod checksum;
 mod columns;
+mod convert;
+mod convert_video;
 mod dialogs;
 mod dock;
 mod dock_actions;

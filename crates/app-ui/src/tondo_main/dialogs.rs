@@ -4,11 +4,14 @@
 use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
 use tondo_ui::{
-    button, checkbox, column, dialog, fill, item, row, space, text, Align, Element, TextSize, Tone,
+    button, checkbox, column, dialog, fill, item, row, scroll, space, text, Align, Element, Length,
+    TextSize, Tone,
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
-use super::{archive_creation, batch_rename, checksum, new_folders, open_with, secrets, MainShell};
+use super::{
+    archive_creation, batch_rename, checksum, convert, new_folders, open_with, secrets, MainShell,
+};
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
@@ -121,6 +124,13 @@ fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
         return Some((
             archive_creation::archive_creation(state),
             archive_creation::WIDTH,
+            Message::DismissFloating,
+        ));
+    }
+    if let Some(state) = &browser.convert {
+        return Some((
+            convert::convert(shell, state),
+            convert::WIDTH,
             Message::DismissFloating,
         ));
     }
@@ -330,6 +340,30 @@ pub(super) fn framed(
     body: Vec<Element<MainShell>>,
     buttons: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
+    let body = tondo_ui::column(body).gap(10.0).into();
+    sheet(title, subtitle, body, buttons)
+}
+
+/// 和 [`framed`] 一样，内容长（几块卡片）的：窗口矮、放不下时中间滚，标题和按钮一直在框里。
+pub(super) fn framed_scrolling(
+    title: String,
+    subtitle: Option<String>,
+    body: Vec<Element<MainShell>>,
+    buttons: Vec<Element<MainShell>>,
+) -> Element<MainShell> {
+    let body = scroll(tondo_ui::column(body).gap(10.0).width(fill()))
+        .background(Tone::Popover)
+        .height(Length::Shrink)
+        .into();
+    sheet(title, subtitle, body, buttons)
+}
+
+fn sheet(
+    title: String,
+    subtitle: Option<String>,
+    body: Element<MainShell>,
+    buttons: Vec<Element<MainShell>>,
+) -> Element<MainShell> {
     let mut heading = vec![Element::from(text(title).size(TextSize::Title))];
     heading.extend(subtitle.map(|subtitle| {
         text(subtitle)
@@ -339,11 +373,12 @@ pub(super) fn framed(
     }));
     column![
         tondo_ui::column(heading).gap(4.0),
-        tondo_ui::column(body).gap(10.0),
+        body,
         space(0, 4),
         actions(buttons),
     ]
     .gap(12.0)
+    .height(Length::Shrink)
     .into()
 }
 

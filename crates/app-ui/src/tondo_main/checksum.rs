@@ -8,7 +8,7 @@ use tondo_ui::{
     Corner, Edges, Element, Tone,
 };
 
-use super::dialogs::{field, framed};
+use super::dialogs::{field, framed_scrolling};
 use super::MainShell;
 use crate::app::asks::path_name;
 use crate::app::checksum::{
@@ -33,7 +33,7 @@ pub(super) fn checksum(shell: &MainShell, state: &ChecksumState) -> Element<Main
     body.push(field(tr!("Verify"), verify(shell, state)));
     let close = button(tr!("Close"))
         .on_press(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating));
-    framed(
+    framed_scrolling(
         tr!("File Checksum"),
         Some(path_name(state.active_file())),
         body,

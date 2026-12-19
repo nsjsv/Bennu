@@ -197,12 +197,16 @@ fn address(shell: &MainShell) -> Element<MainShell> {
             BreadcrumbSegmentKind::Home => tr!("Home"),
             BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => segment.display_text(),
         };
-        let target = segment.target.clone();
+        let (target, opened) = (segment.target.clone(), segment.target.clone());
         segments.push(
             button(label)
                 .plain()
                 .on_press(move |shell: &mut MainShell| {
                     shell.dispatch(Message::BreadcrumbSegmentPressed(pane, target.clone()));
+                })
+                // 中键和条目上的文件夹一样：在新标签里开（按着 Ctrl、Shift 是分屏）。
+                .on_middle_press(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::OpenDirectoryFromMiddleClick(pane, opened.clone()));
                 })
                 .into(),
         );

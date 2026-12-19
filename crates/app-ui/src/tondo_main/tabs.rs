@@ -1,4 +1,4 @@
-//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去。文件拖到标签上放进
+//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的点了换过去，中键关掉。文件拖到标签上放进
 //! 它看着的文件夹（回收站标签是扔掉），停半秒换过去。
 
 use tondo_ui::{
@@ -64,6 +64,9 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         )
         .on_press(move |shell: &mut MainShell| {
             shell.dispatch(Message::TabChosen(pane_id, tab_id));
+        })
+        .on_middle_press(move |shell: &mut MainShell| {
+            shell.dispatch(Message::TabCloseRequested(pane_id, tab_id));
         });
         let tab = container(tab).corner(Corner::Control);
         let tab: Element<MainShell> = match active {

@@ -15,7 +15,7 @@ use tondo_ui::{
 
 use super::files::{
     chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
-    follows_hover, pane_focused, sized_name,
+    follows_hover, opens_on_middle_press, pane_focused, sized_name,
 };
 use super::{menu, MainShell};
 use crate::app::FileBrowser;
@@ -135,6 +135,15 @@ fn column(
     .on_focus(pane_focused(pane))
     .drag(dragged(entries.clone()))
     .background(Tone::Card);
+    let listed = directory.to_path_buf();
+    let location = &browser.pane_tab(pane).location;
+    let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, index| {
+        let entries = shell
+            .browser
+            .column_listing(pane, &listed)
+            .expect("按中键的那一栏是画着的");
+        &entries[index]
+    });
     let pointed = entries.clone();
     let list = follows_hover(list, browser, pane, move |_: &MainShell, index| {
         Some(pointed[index].path().to_path_buf())

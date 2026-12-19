@@ -1,5 +1,5 @@
 //! 停靠栏里的文件夹树：只列文件夹，跟着当前目录展开，当前目录那一行是选中的样子。点一行（上下键走到一行）当前
-//! 窗格去那里；小箭头、← → 展开收起；拖着文件停在一行上放进那个文件夹。右键在栏的菜单后面多一项「只限主目录」。
+//! 窗格去那里，中键在新标签里开；小箭头、← → 展开收起；拖着文件停在一行上放进那个文件夹。右键在栏的菜单后面多一项「只限主目录」。
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -56,7 +56,8 @@ pub(super) fn folders(shell: &MainShell) -> Element<MainShell> {
         .current_directory()
         .and_then(|current| rows.iter().position(|folder| folder.path == current));
     let selection = current.map(Selection::only).unwrap_or_default();
-    let (drawn, shapes, toggled, chosen, takes, dropped) = (
+    let (drawn, shapes, toggled, chosen, pressed, takes, dropped) = (
+        Rc::clone(&rows),
         Rc::clone(&rows),
         Rc::clone(&rows),
         Rc::clone(&rows),
@@ -64,6 +65,7 @@ pub(super) fn folders(shell: &MainShell) -> Element<MainShell> {
         Rc::clone(&rows),
         rows,
     );
+    let pane = browser.active_pane_id();
     let tree = list(
         drawn.len(),
         FOLDER_ROW_HEIGHT,
@@ -83,6 +85,12 @@ pub(super) fn folders(shell: &MainShell) -> Element<MainShell> {
         if let Some(index) = selection.cursor() {
             shell.dispatch(Message::NavigateTo(chosen[index].path.clone()));
         }
+    })
+    .on_middle_press(move |shell: &mut MainShell, index| {
+        shell.dispatch(Message::OpenDirectoryFromMiddleClick(
+            pane,
+            pressed[index].path.clone(),
+        ));
     })
     .drop_into(
         move |shell: &MainShell, index, origin: DragOrigin| {

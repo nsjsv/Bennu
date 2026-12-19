@@ -179,6 +179,9 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
             .on_press(move |shell: &mut MainShell| {
                 dispatch(shell, TerminalPanelMessage::TabPressed(id));
                 dispatch(shell, TerminalPanelMessage::TabDragFinished);
+            })
+            .on_middle_press(move |shell: &mut MainShell| {
+                dispatch(shell, TerminalPanelMessage::TabCloseRequested(id));
             });
             let tab = container(tab).corner(Corner::Control).width(fill());
             let tab = match active {

@@ -1,4 +1,4 @@
-//! 侧栏：常用位置和回收站，收藏，设备。选中的那一项就是现在在哪。
+//! 侧栏：常用位置和回收站，收藏，设备。选中的那一项就是现在在哪；中键在新标签里开。
 
 use std::iter;
 use std::path::PathBuf;
@@ -95,6 +95,15 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                 Place::Folder(path) => Message::NavigateTo(path),
                 Place::Trash => Message::TrashOpened,
                 Place::Device(id) => Message::SidebarDevicePressed(id),
+            };
+            shell.dispatch(message);
+        })
+        .on_middle_press(|shell: &mut MainShell, place| {
+            let pane = shell.browser.active_pane_id();
+            let message = match place.expect("侧栏里的每一项都是一个地方") {
+                Place::Folder(path) => Message::OpenDirectoryFromMiddleClick(pane, path),
+                Place::Trash => Message::OpenTrashInNewTab(pane),
+                Place::Device(id) => Message::SidebarDeviceMiddlePressed(pane, id),
             };
             shell.dispatch(message);
         })

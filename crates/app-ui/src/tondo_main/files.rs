@@ -26,8 +26,9 @@ use crate::formatting::empty_location;
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, FileDropTarget,
-    ListColumnConfig, ListColumnKind, ListSelection, Message,
+    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserViewMode,
+    DirectoryEntrySnapshot, FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection,
+    Message,
 };
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 use crate::transfer_placeholder_view::{ItemKeys, ListRowLayout, ListTransferRow};
@@ -178,6 +179,26 @@ fn opening(entry: &DirectoryEntry) -> Message {
         FileKind::Directory => Message::NavigateTo(path),
         FileKind::File | FileKind::Symlink | FileKind::Other => Message::OpenPath(path),
     }
+}
+
+/// 中键按在能当文件夹开的项上：文件夹（链到文件夹的也算）在新标签里开，按着 Ctrl、Shift 是分屏；能当文件夹开的
+/// 压缩包直接解开。文件不接。回收站里的是扔掉的东西，列表在那里不接中键（`location`）。`entry_of` 是第几项的条目。
+pub(super) fn opens_on_middle_press(
+    list: List<MainShell>,
+    location: &BrowserLocation,
+    pane: BrowserPaneId,
+    entry_of: impl Fn(&MainShell, usize) -> &DirectoryEntry + 'static,
+) -> List<MainShell> {
+    if !location.folder_entries_are_live() {
+        return list;
+    }
+    list.on_middle_press(move |shell: &mut MainShell, item| {
+        let entry = entry_of(shell, item);
+        if entry.expands_as_directory() {
+            let message = entry_middle_press_message(pane, entry);
+            shell.dispatch(message);
+        }
+    })
 }
 
 /// 文件能放进窗格 `pane` 列表里的文件夹：拖着停在 `folder_of` 说是文件夹的那一项上它亮起来，放下就放进那个
@@ -375,6 +396,11 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             }
         });
     let list = list.inert(items.inert_items());
+    let pressed = Rc::clone(&items);
+    let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {
+        let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
+        pressed.item_entry(view, item)
+    });
     let pointed = Rc::clone(&items);
     let list = follows_hover(list, browser, pane, move |shell: &MainShell, item| {
         let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
@@ -579,10 +605,14 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         shell.dispatch(opening(&opened[index]));
     })
     .drag(dragged(entries.clone()));
+    let location = &browser.pane_tab(pane).location;
+    let grid = opens_on_middle_press(grid, location, pane, move |shell: &MainShell, index| {
+        &shell.browser.pane_tab(pane).entries[index]
+    });
     let grid = follows_hover(grid, browser, pane, move |_: &MainShell, index| {
         Some(entries[index].path().to_path_buf())
     });
-    match rows_take_files(&browser.pane_tab(pane).location) {
+    match rows_take_files(location) {
         true => drops_into_folders(grid, pane, move |_: &MainShell, index| {
             folder(&folders[index])
         }),

@@ -32,19 +32,25 @@ fn press_space(browser: &mut FileBrowser, status: Status) -> Task<Message> {
 }
 
 /// 把“搜索条输入框没在打字”的检查跑一遍并取回它确认后发出的消息；任务没做检查时返回 None。
-/// 预览窗里此时没有搜索条，检查必然通过。
+/// 预览窗里此时没有搜索条，检查必然通过。同一次按键还顺带别的活（读文件夹样式），先后不定，跳过。
 async fn find_input_check_outcome(task: Task<Message>) -> Option<Message> {
     let mut stream = crate::task::into_iced_stream(task)?;
-    let Some(Action::Widget(check)) = stream.next().await else {
-        return None;
-    };
-    check.finish();
-    // 丢掉检查才会放掉消息通道的发送端，流才能在读完消息后结束。
-    drop(check);
-    match stream.next().await {
-        Some(Action::Output(message)) => Some(message),
-        _ => None,
+    let mut checked = false;
+    while let Some(action) = stream.next().await {
+        match action {
+            Action::Widget(check) => {
+                check.finish();
+                // 丢掉检查才会放掉回话的发送端，等它的那件活才接着走。
+                drop(check);
+                checked = true;
+            }
+            Action::Output(message @ Message::PreviewWindowCloseKeyConfirmed) if checked => {
+                return Some(message);
+            }
+            _ => {}
+        }
     }
+    None
 }
 
 #[tokio::test]

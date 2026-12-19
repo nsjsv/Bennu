@@ -71,6 +71,8 @@ pub struct TextInput<S: 'static> {
     on_change: Option<ChangeAction<S>>,
     on_submit: Option<SubmitAction<S>>,
     on_cancel: Option<SubmitAction<S>>,
+    /// 光标已经在最后、没选着字时按 → 或 End（收下接在后面的建议）。
+    on_past_end: Option<SubmitAction<S>>,
     /// 拿到焦点时选中哪一段（字节）。
     select_on_focus: Option<Range<usize>>,
     /// 描述里说该不该有焦点；`None` 是不管，由点击、Tab 定。
@@ -172,6 +174,7 @@ fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> 
         on_change: None,
         on_submit: None,
         on_cancel: None,
+        on_past_end: None,
         select_on_focus: None,
         wants_focus: None,
         autofocus: false,
@@ -234,6 +237,12 @@ impl<S: 'static> TextInput<S> {
     /// 按 Esc 做什么（放弃改名）：先做它，焦点再走。和点到别处走了焦点分得开。
     pub fn on_cancel(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_cancel = Some(Rc::new(action));
+        self
+    }
+
+    /// 光标已经在最后、没选着字时按 → 或 End 做什么（收下灰着接在后面的建议，像终端里那样）。不给时照常挪光标。
+    pub fn on_past_end(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_past_end = Some(Rc::new(action));
         self
     }
 
@@ -379,6 +388,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         self.on_change = incoming.on_change;
         self.on_submit = incoming.on_submit;
         self.on_cancel = incoming.on_cancel;
+        self.on_past_end = incoming.on_past_end;
         self.select_on_focus = incoming.select_on_focus;
         self.frame = incoming.frame;
         change
@@ -688,6 +698,11 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 self.insert_transfer(transfer);
                 cx.request_focus();
                 self.edited(cx);
+                Status::Handled
+            }
+            Event::Key(input) if self.past_end(input) => {
+                let action = self.on_past_end.clone().expect("有动作才算");
+                cx.update(|app| action(app));
                 Status::Handled
             }
             Event::Key(input) => {

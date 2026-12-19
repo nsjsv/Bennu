@@ -77,6 +77,16 @@ impl<S: 'static> TextInput<S> {
         self.edit.insert(&text);
     }
 
+    /// 这一下 → 或 End 是不是要交给 [`TextInput::on_past_end`]：给了它、光标已经在最后、没选着字、没在拼字。
+    pub(super) fn past_end(&self, input: &KeyInput) -> bool {
+        self.on_past_end.is_some()
+            && matches!(input.key, Key::Right | Key::End)
+            && !input.modifiers.shift
+            && self.edit.selection().is_none()
+            && self.edit.preedit().is_none()
+            && self.edit.cursor() == self.edit.text().len()
+    }
+
     /// 多行里的上下键、Home、End：按排出来的行挪（按着 Ctrl 的 Home、End 到全文的头尾，不归这里）。返回用掉没有。
     pub(super) fn move_by_line(&mut self, input: &KeyInput) -> bool {
         let (Lines::Multi { .. }, Some(shaped), false) =

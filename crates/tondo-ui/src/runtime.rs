@@ -803,6 +803,10 @@ mod nav_extras_tests;
 mod ctrl_wheel_tests;
 
 #[cfg(test)]
+#[path = "past_end_tests.rs"]
+mod past_end_tests;
+
+#[cfg(test)]
 #[path = "move_tests.rs"]
 mod move_tests;
 

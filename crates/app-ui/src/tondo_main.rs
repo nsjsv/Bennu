@@ -28,6 +28,7 @@ mod preview_window;
 mod search_bar;
 mod search_rows;
 mod secrets;
+mod shortcut_help;
 mod sidebar;
 mod tabs;
 mod tag_editor;
@@ -37,6 +38,7 @@ mod terminal_grid;
 mod thumbnails;
 mod toolbar;
 mod transfer_dialogs;
+mod trash_notice;
 mod view;
 
 use std::cell::RefCell;

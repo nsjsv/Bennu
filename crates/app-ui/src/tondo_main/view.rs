@@ -9,10 +9,11 @@ use tondo_ui::{
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
+use super::trash_notice::trash_notice;
 use super::{bottom_bar, dialogs, dock, files, sidebar, tabs, terminal, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
-use crate::model::{BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
+use crate::model::{BrowserLocation, BrowserPaneId, BrowserPaneLayout, Message, SplitAxis};
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
 const FLOATING_MARGIN: f32 = 8.0;
@@ -228,9 +229,22 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
     }
 }
 
-/// 一个窗格：它的标签条（有两个以上标签时），下面是它的文件区。
+/// 一个窗格：它的标签条（有两个以上标签时），在回收站里读出问题时一条提醒（空着也有），下面是它的文件区。
 fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let mut parts: Vec<Element<MainShell>> = tabs::tab_strip(shell, pane).into_iter().collect();
+    if shell.browser.pane_tab(pane).location == BrowserLocation::Trash {
+        parts.extend(trash_notice(shell).map(|notice| {
+            container(notice)
+                .padding(Edges {
+                    left: CONTENT_INSET,
+                    right: CONTENT_INSET,
+                    bottom: CONTENT_INSET,
+                    ..Edges::ZERO
+                })
+                .width(fill())
+                .into()
+        }));
+    }
     parts.push(
         container(files::files(shell, pane))
             .padding(Edges {

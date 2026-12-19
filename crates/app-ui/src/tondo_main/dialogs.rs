@@ -10,7 +10,8 @@ use tondo_ui::{
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
 use super::{
-    archive_creation, batch_rename, checksum, convert, new_folders, open_with, secrets, MainShell,
+    archive_creation, batch_rename, checksum, convert, new_folders, open_with, secrets,
+    shortcut_help, MainShell,
 };
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
@@ -33,6 +34,12 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let asking = match browser.modal() {
         Some(modal) => asking(shell, modal),
+        // F1 一览盖在开着的框上面（iced 版也是后放的那一层）；关掉回到原来那个。
+        None if browser.shortcut_help_open => Some((
+            shortcut_help::shortcut_help(shell),
+            shortcut_help::WIDTH,
+            Message::DismissFloating,
+        )),
         None => working(shell),
     };
     if browser.open_with.is_none() {
@@ -148,7 +155,30 @@ fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
             Message::DismissFloating,
         ));
     }
+    // 设置里改了要重启才生效的（显卡、字体）：iced 版是浮在文件区上面的一张卡片，不挡别的；这里照对话框问。
+    if browser.restart_notice_visible {
+        return Some((restart_notice(), WIDTH, Message::RestartNoticeDismissed));
+    }
     None
+}
+
+fn restart_notice() -> Element<MainShell> {
+    let message = |message: Message| move |shell: &mut MainShell| shell.dispatch(message.clone());
+    framed(
+        tr!("Restart Required"),
+        None,
+        vec![text(tr!("This change takes effect after restarting Bennu.")).into()],
+        vec![
+            button(tr!("OK"))
+                .plain()
+                .on_press(message(Message::RestartNoticeDismissed))
+                .into(),
+            button(tr!("Restart"))
+                .primary()
+                .on_press(message(Message::RestartRequested))
+                .into(),
+        ],
+    )
 }
 
 /// 只问一句、几个按钮的框。删掉回不来的那种回车不按红按钮。

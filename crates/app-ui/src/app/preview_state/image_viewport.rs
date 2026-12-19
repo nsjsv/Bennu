@@ -17,7 +17,7 @@ impl FileBrowser {
         // 先取几何快照再借用引擎：方法实参求值借用整个 &self，与接收者
         // 的 &mut preview_engine 字段借用重叠，先绑定局部值隔开两者。
         let panel_size = self.surface_viewport(surface);
-        crate::task::Task::iced(
+        crate::task::Task::preview(
             self.preview_engine
                 .update_preview_image_viewport(surface, message, panel_size)
                 .map(Message::Preview),

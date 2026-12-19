@@ -6,7 +6,8 @@ use std::any::Any;
 use iced::advanced::text::Renderer as TextRenderer;
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{renderer, widget};
-use iced::{keyboard, Font, Rectangle, Task};
+use iced::{keyboard, Font, Rectangle};
+use crate::task::Task;
 
 use super::selection::{columns_in_row, row_range_quads};
 use super::{PreviewParagraph, TextPreviewViewerState, VisibleRow};
@@ -144,7 +145,7 @@ fn selection_seed(
 /// 键盘壳。独立预览窗口打开时、关掉搜索条或跳行之后用。按类型找到它们，不需要宿主给的
 /// 部件 id：其余可聚焦的控件都失焦，预览内容在自己报告的 `custom` 里被聚焦。
 pub fn focus_preview_keyboard<T: Send + 'static>() -> Task<T> {
-    iced::advanced::widget::operate(FocusPreviewKeyboard)
+    crate::task::iced(iced::advanced::widget::operate(FocusPreviewKeyboard))
 }
 
 struct FocusPreviewKeyboard;

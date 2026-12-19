@@ -111,7 +111,7 @@ impl FileBrowser {
         let handed_over = self.preview_engine.hand_session_to_window()?;
         let on_network_mount = self.path_is_remote_mount(&path);
         Some(Task::batch([
-            crate::task::Task::iced(handed_over.map(Message::Preview)),
+            crate::task::Task::preview(handed_over.map(Message::Preview)),
             self.preview_content_presented(on_network_mount),
         ]))
     }
@@ -184,7 +184,7 @@ impl FileBrowser {
         &mut self,
         profile: PreviewWindowProfile,
     ) -> Task<Message> {
-        crate::task::Task::iced(
+        crate::task::Task::preview(
             self.preview_engine
                 .preview_window_presentation_command(profile)
                 .map(Message::Preview),

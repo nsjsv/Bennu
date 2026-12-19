@@ -1,7 +1,7 @@
 //! 文本预览的搜索条与跳行条：把条上的操作交给文档，打开条时键盘给输入框，关掉后还给
 //! 文本预览；Markdown 渲染模式里当前匹配换了，就把它所在的块滚进视口。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::text::text_read_tasks;
 use crate::markdown_preview::reveal_markdown_block;

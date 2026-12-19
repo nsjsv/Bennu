@@ -4,7 +4,8 @@
 
 use std::path::PathBuf;
 
-use iced::{Point, Task};
+use iced::Point;
+use crate::task::Task;
 
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;

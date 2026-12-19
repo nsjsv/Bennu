@@ -466,7 +466,7 @@ async fn finishing_follows_the_shared_end_action() {
 
 async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
     use iced::futures::StreamExt;
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+    let Some(mut stream) = iced_runtime::task::into_stream(crate::task::into_iced(task)) else {
         return Vec::new();
     };
     let mut outputs = Vec::new();

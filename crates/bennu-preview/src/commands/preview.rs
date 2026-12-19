@@ -7,7 +7,7 @@ use sandboxed_decoding::DecoderPool;
 use file_core::{CopyProgress, FileKind, ScanOptions};
 use iced::futures::channel::mpsc::Sender as IcedSender;
 use iced::futures::SinkExt;
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::animated_image_preview::load_animated_image_preview;
@@ -307,9 +307,9 @@ pub fn start_video_preview_audio_command(
 
 /// 量屏幕：最近打开的窗口（独立预览窗口还没开时就是主窗口）所在显示器。
 fn measure_display_command() -> Task<Option<DisplayMetrics>> {
-    iced::window::latest().then(|window| match window {
-        Some(window) => iced::window::monitor_size(window).then(move |logical| {
-            iced::window::scale_factor(window).map(move |scale_factor| {
+    crate::task::iced(iced::window::latest()).then(|window| match window {
+        Some(window) => crate::task::iced(iced::window::monitor_size(window)).then(move |logical| {
+            crate::task::iced(iced::window::scale_factor(window)).map(move |scale_factor| {
                 logical.map(|size| DisplayMetrics {
                     pixels: iced::Size::new(
                         (size.width * scale_factor).round() as u32,

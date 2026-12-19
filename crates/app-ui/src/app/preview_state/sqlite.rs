@@ -8,7 +8,7 @@ use crate::model::Message;
 
 impl FileBrowser {
     pub(in crate::app) fn start_sqlite_tables_resize_drag(&mut self) -> Task<Message> {
-        crate::task::Task::iced(
+        crate::task::Task::preview(
             self.preview_engine
                 .start_sqlite_tables_resize_drag(self.cursor_or_origin().x)
                 .map(Message::Preview),
@@ -16,7 +16,7 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn finish_sqlite_tables_resize_drag(&mut self) -> Task<Message> {
-        crate::task::Task::iced(
+        crate::task::Task::preview(
             self.preview_engine
                 .finish_sqlite_tables_resize_drag()
                 .map(Message::Preview),

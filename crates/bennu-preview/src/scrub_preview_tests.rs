@@ -101,7 +101,7 @@ fn hovering_asks_for_pictures_on_entry_and_moving_sends_nothing() {
 #[test]
 fn nothing_is_asked_once_pictures_are_coming() {
     let sheet = StoryboardSheet::for_duration(Duration::from_secs(100)).expect("sheet");
-    let (_, work) = iced::Task::<()>::none().abortable();
+    let (_, work) = crate::task::Task::<()>::none().abortable();
     let storyboard = VideoStoryboard::new(sheet, Size::new(160.0, 90.0), work);
     let mut probe = Probe::new(Some(storyboard.pictures().clone()));
     let y = probe.middle_y();

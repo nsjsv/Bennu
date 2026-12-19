@@ -5,8 +5,8 @@
 //! Message。窗口命令（window::open/resize/close）由引擎直接产出（iced
 //! Task 与宿主无关）。
 
+use crate::task::Task;
 use iced::window::Id;
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::document_preview::PendingDocumentPreview;
@@ -64,7 +64,7 @@ pub struct PreviewEngine {
     /// 图片信息层开着没有：换图片时保持（一张张看信息），关预览窗口时关掉。
     pub(crate) image_info_visible: bool,
     /// 正在跑的通用加载（`load_preview`）：换内容、关预览时丢掉它就中止。
-    preview_load: Option<iced::task::Handle>,
+    preview_load: Option<tondo_ui::task::AbortOnDrop>,
     pub(crate) image_info: Option<std::sync::Arc<crate::preview::ImageInfo>>,
     /// 加载下一张图时垫着的上一张，连同它垫给的是哪个路径（只在加载那张时显示）。
     pub(crate) loading_backdrop: Option<(std::path::PathBuf, crate::preview::ImagePreviewContent)>,
@@ -218,7 +218,7 @@ impl PreviewEngine {
     ) -> Task<PreviewMessage> {
         let (task, handle) =
             crate::commands::preview::preview_command(path, kind, rules, options).abortable();
-        self.preview_load = Some(handle.abort_on_drop());
+        self.preview_load = Some(handle);
         task
     }
 
@@ -234,7 +234,7 @@ impl PreviewEngine {
         self.clear_preview();
         self.preview = Some(PreviewState::Loading(path.clone()));
         let (task, handle) = crate::commands::preview::file_facts_command(path, kind).abortable();
-        self.preview_load = Some(handle.abort_on_drop());
+        self.preview_load = Some(handle);
         Task::batch([window_command, task])
     }
 
@@ -338,7 +338,7 @@ impl PreviewEngine {
             PreviewMessage::AudioLyricsBrowsed(lines) => self.browse_audio_lyrics(lines),
             PreviewMessage::AudioLyricsLineSelected(index) => self.seek_to_lyric_line(index),
             PreviewMessage::CopyToolInstallCommand(tool) => match tool.install_command() {
-                Some(command) => iced::clipboard::write(command.to_owned()),
+                Some(command) => crate::task::iced(iced::clipboard::write(command.to_owned())),
                 None => Task::none(),
             },
             PreviewMessage::VideoPreviewPlaybackToggled => self.toggle_video_preview_playback(),
@@ -517,7 +517,8 @@ mod tests {
         engine.preview_window = Some(window);
 
         let (_, task) = engine.ensure_preview_window(PreviewWindowProfile::Regular);
-        let mut stream = iced_runtime::task::into_stream(task).expect("presentation task stream");
+        let mut stream = iced_runtime::task::into_stream(crate::task::into_iced(task))
+            .expect("presentation task stream");
         let mut announced = false;
         while let Some(action) = stream.next().await {
             if matches!(
@@ -534,7 +535,7 @@ mod tests {
     }
 
     async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        let Some(mut stream) = iced_runtime::task::into_stream(crate::task::into_iced(task)) else {
             return Vec::new();
         };
         let mut outputs = Vec::new();

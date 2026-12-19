@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::commands::preview::remote_preview_cache_command;

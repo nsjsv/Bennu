@@ -4,9 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::task::Task;
 use encoding_rs::Encoding;
 use iced::futures::{future, stream, StreamExt};
-use iced::{Subscription, Task};
+use iced::Subscription;
 
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
@@ -142,8 +143,8 @@ impl super::PreviewEngine {
                 target,
                 outcome: Ok(text),
             } if !text.is_empty() => match target {
-                ClipboardTarget::Standard => iced::clipboard::write(text),
-                ClipboardTarget::Primary => iced::clipboard::write_primary(text),
+                ClipboardTarget::Standard => crate::task::iced(iced::clipboard::write(text)),
+                ClipboardTarget::Primary => crate::task::iced(iced::clipboard::write_primary(text)),
             },
             TextReadReplyKind::Selection { .. } => Task::none(),
             TextReadReplyKind::Reopened(outcome) => self.accept_reopened_text(outcome),

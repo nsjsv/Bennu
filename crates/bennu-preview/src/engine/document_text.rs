@@ -1,8 +1,9 @@
 //! 文档文字层的交互：搜索条（Ctrl+F）、拖选、Ctrl+C。文字第一次要用时才在后台抽；
 //! 要滚动（跳到匹配）的地方用宿主给的滚动部件 id。
 
+use crate::task::Task;
 use iced::widget::scrollable;
-use iced::{widget::Id as WidgetId, Task};
+use iced::widget::Id as WidgetId;
 
 use crate::commands::document_preview::extract_document_text_command;
 use crate::document_preview::DocumentTextMessage;
@@ -72,22 +73,22 @@ impl super::PreviewEngine {
                 return Task::none();
             }
             DocumentTextMessage::CopyRequested => {
-                return document
-                    .selected_text()
-                    .map_or_else(Task::none, iced::clipboard::write);
+                return document.selected_text().map_or_else(Task::none, |text| {
+                    crate::task::iced(iced::clipboard::write(text))
+                });
             }
         };
         let extract = text_request.map_or_else(Task::none, extract_document_text_command);
         let Some(offset) = document.scroll_to_current_match() else {
             return extract;
         };
-        let scroll = iced::widget::operation::scroll_to(
+        let scroll = crate::task::iced(iced::widget::operation::scroll_to(
             scroll_region_id,
             scrollable::AbsoluteOffset {
                 x: document.horizontal_offset(),
                 y: offset,
             },
-        );
+        ));
         Task::batch([extract, scroll, self.schedule_document_page_renders()])
     }
 }

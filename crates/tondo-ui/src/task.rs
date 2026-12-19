@@ -4,9 +4,10 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use futures::future::{self, FutureExt};
+use futures::future::{self, AbortHandle, FutureExt};
 use futures::stream::{self, BoxStream, Stream, StreamExt};
 
 /// 活里的一步：交回一条消息，或者要外壳做一件事。
@@ -156,8 +157,55 @@ impl<T: Send + 'static, R: Send + 'static> Task<T, R> {
         self.then(|_| Task::none())
     }
 
+    /// 能停下的活：交回的 [`AbortOnDrop`] 丢掉时它就停，后面的步骤不再交回（换了内容、关了预览时丢掉旧的加载）。
+    pub fn abortable(self) -> (Self, AbortOnDrop) {
+        let (handle, registration) = AbortHandle::new_pair();
+        let task = Self {
+            stream: self
+                .stream
+                .map(|stream| stream::Abortable::new(stream, registration).boxed()),
+            units: self.units,
+        };
+        (
+            task,
+            AbortOnDrop {
+                _stop: Arc::new(StopWhenDropped(handle)),
+            },
+        )
+    }
+
     pub fn units(&self) -> usize {
         self.units
+    }
+}
+
+impl<T: Send + 'static, R: Send + 'static> Default for Task<T, R> {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+impl<T, R> std::fmt::Debug for Task<T, R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Task")
+            .field("units", &self.units)
+            .finish()
+    }
+}
+
+/// 拿着它活就接着跑，所有拷贝都丢掉了就停（[`Task::abortable`]）。
+#[derive(Debug, Clone)]
+pub struct AbortOnDrop {
+    _stop: Arc<StopWhenDropped>,
+}
+
+#[derive(Debug)]
+struct StopWhenDropped(AbortHandle);
+
+impl Drop for StopWhenDropped {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

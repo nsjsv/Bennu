@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use iced::{Subscription, Task};
+use crate::task::Task;
+use iced::Subscription;
 
 use crate::preview::VideoMenu;
 use crate::preview_config::PlaybackSpeed;

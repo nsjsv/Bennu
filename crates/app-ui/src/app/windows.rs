@@ -399,7 +399,7 @@ impl FileBrowser {
     /// 预览窗里按预览键关预览,与事件是否被控件捕获无关;除非文本预览搜索条的输入框
     /// 在打字:先查真实焦点再决定。
     pub(super) fn close_preview_window_from_its_keyboard(&mut self) -> Task<Message> {
-        crate::task::Task::iced(bennu_preview::text_find_bar::unless_find_input_focused(
+        crate::task::Task::preview(bennu_preview::text_find_bar::unless_find_input_focused(
             Message::PreviewWindowCloseKeyConfirmed,
         ))
     }
@@ -424,7 +424,7 @@ impl FileBrowser {
         if let Some(window) = closed_window {
             self.clear_closed_window_focus(window);
         }
-        crate::task::Task::iced(command.map(Message::Preview))
+        crate::task::Task::preview(command.map(Message::Preview))
     }
 
     pub(super) fn clear_closed_window_focus(&mut self, window: window::Id) {

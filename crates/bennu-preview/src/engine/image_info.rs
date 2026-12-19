@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::commands::preview::image_info_command;
 use crate::preview::{ImageInfo, PreviewContent, PreviewState};

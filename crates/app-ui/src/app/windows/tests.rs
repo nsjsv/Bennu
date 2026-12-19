@@ -532,7 +532,7 @@ async fn image_dimension_update_reuses_existing_preview_window() {
     let preview_window = window::Id::unique();
     browser.preview_engine.preview_window = Some(preview_window);
 
-    let task = crate::task::Task::iced(
+    let task = crate::task::Task::preview(
         browser
             .preview_engine
             .open_image_preview_window_for_dimensions(1600, 900)

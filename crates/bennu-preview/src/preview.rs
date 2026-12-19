@@ -571,7 +571,7 @@ pub enum VideoSubtitle {
     /// 选了，正在后台准备（文字字幕要先抽成小文件）；换选择或预览结束时随句柄丢掉而取消。
     Preparing {
         choice: usize,
-        work: iced::task::Handle,
+        work: tondo_ui::task::AbortOnDrop,
     },
     Showing {
         choice: usize,

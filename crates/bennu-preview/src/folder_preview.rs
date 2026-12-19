@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::task::Task;
 use file_core::{
     DirectoryEntry, DirectoryUsage, FileKind, HiddenEntries, ScanOptions, UsageMeasurement,
     UsageProgress, UsageSnapshot,
 };
-use iced::Task;
 
 use crate::preview::TreeViewport;
 use crate::preview_loading::load_directory_preview_children;
@@ -119,7 +119,7 @@ pub struct FolderPreview {
     measuring: bool,
     waiting: VecDeque<PathBuf>,
     /// 正在读的；句柄丢掉即中止（切走预览时）。
-    reading: Vec<(PathBuf, iced::task::Handle)>,
+    reading: Vec<(PathBuf, tondo_ui::task::AbortOnDrop)>,
 }
 
 impl FolderPreview {
@@ -417,7 +417,7 @@ impl FolderPreview {
             let (task, handle) =
                 listing_command(self.generation, directory.clone(), self.options.clone())
                     .abortable();
-            self.reading.push((directory, handle.abort_on_drop()));
+            self.reading.push((directory, handle));
             tasks.push(task);
         }
         Task::batch(tasks)

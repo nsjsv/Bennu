@@ -63,7 +63,7 @@ impl FileBrowser {
             command,
             right_preview_panel_command,
             fullscreen_command,
-            crate::task::Task::iced(preview_surface_command),
+            crate::task::Task::preview(preview_surface_command),
             entry_tags_command,
             folder_styles_command,
             git_status_command,

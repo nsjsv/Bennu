@@ -6,8 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::{Size, Task};
+use iced::Size;
 
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;

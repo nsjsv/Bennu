@@ -701,7 +701,7 @@ impl FileBrowser {
         let (main_window, open) = window::open(main_window_settings(icon));
         let open = crate::task::Task::iced(open).then(move |window_id| {
             Task::batch([
-                crate::task::Task::iced(measure_preview_display_command().map(Message::Preview)),
+                crate::task::Task::preview(measure_preview_display_command().map(Message::Preview)),
                 wayland_dnd_window_handle_command(window_id),
                 x11_dnd_window_handle_command(window_id),
                 activation

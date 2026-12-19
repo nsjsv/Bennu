@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::model::Message;
 
 pub(crate) fn image_preview_dimensions_command(path: PathBuf, generation: u64) -> Task<Message> {
-    crate::task::Task::iced(
+    crate::task::Task::preview(
         bennu_preview::commands::preview::image_preview_dimensions_command(path, generation)
             .map(Message::Preview),
     )
@@ -24,7 +24,7 @@ pub(crate) fn original_image_preview_command(
     cancellation: CancellationToken,
     thumbnail: Option<bennu_preview::original_image_preview::PreviewThumbnailStore>,
 ) -> Task<Message> {
-    crate::task::Task::iced(
+    crate::task::Task::preview(
         bennu_preview::commands::preview::original_image_preview_command(
             path,
             generation,

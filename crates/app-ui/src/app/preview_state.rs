@@ -46,7 +46,7 @@ impl FileBrowser {
 
     pub(super) fn handle_preview_message(&mut self, message: PreviewMessage) -> Task<Message> {
         match self.preview_engine.handle(message) {
-            Ok(task) => crate::task::Task::iced(task.map(Message::Preview)),
+            Ok(task) => crate::task::Task::preview(task.map(Message::Preview)),
             Err(host_message) => self.handle_host_preview_message(*host_message),
         }
     }
@@ -59,7 +59,7 @@ impl FileBrowser {
             PreviewMessage::FileSizeMeasured(measured) => {
                 match self.preview_engine.accept_file_size(measured) {
                     None => Task::none(),
-                    Some(SizeCheck::TooLarge(task)) => crate::task::Task::iced(task.map(Message::Preview)),
+                    Some(SizeCheck::TooLarge(task)) => crate::task::Task::preview(task.map(Message::Preview)),
                     Some(SizeCheck::Fits {
                         path,
                         classification,
@@ -79,7 +79,7 @@ impl FileBrowser {
             PreviewMessage::OriginalImagePreviewLoaded(path, generation, outcome) => {
                 self.accept_original_image_preview(path, generation, outcome)
             }
-            PreviewMessage::ZoomTiles(message) => crate::task::Task::iced(self
+            PreviewMessage::ZoomTiles(message) => crate::task::Task::preview(self
                 .preview_engine
                 .update_zoom_tiles(message)
                 .map(Message::Preview)),
@@ -154,11 +154,11 @@ impl FileBrowser {
             acceptance,
             bennu_preview::engine::PreviewAcceptance::ContentReady
         ) {
-            return crate::task::Task::iced(command.map(Message::Preview));
+            return crate::task::Task::preview(command.map(Message::Preview));
         }
         self.retract_global_error(GlobalErrorSource::Preview);
         Task::batch([
-            crate::task::Task::iced(command.map(Message::Preview)),
+            crate::task::Task::preview(command.map(Message::Preview)),
             self.preview_content_presented(on_network_mount),
         ])
     }
@@ -174,10 +174,10 @@ impl FileBrowser {
         let waveform = if on_network_mount {
             Task::none()
         } else {
-            crate::task::Task::iced(self.preview_engine.request_audio_waveform())
+            crate::task::Task::preview(self.preview_engine.request_audio_waveform())
         };
         let focus = if focus_viewer {
-            crate::task::Task::iced(bennu_preview::text_preview_viewer::focus_preview_keyboard())
+            crate::task::Task::preview(bennu_preview::text_preview_viewer::focus_preview_keyboard())
         } else {
             Task::none()
         };

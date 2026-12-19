@@ -4,13 +4,14 @@
 
 use std::ops::Range;
 
+use crate::task::Task;
 use iced::advanced::widget::operation::{self, Operation, Outcome};
 use iced::advanced::widget::{self as advanced_widget};
 use iced::font::{Style as FontStyle, Weight};
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar};
 use iced::widget::text::Span;
 use iced::widget::{container, rich_text, row, rule, scrollable, span, table, Column, Space};
-use iced::{Alignment, Color, Element, Font, Length, Padding, Pixels, Rectangle, Task, Vector};
+use iced::{Alignment, Color, Element, Font, Length, Padding, Pixels, Rectangle, Vector};
 
 use bennu_theme::icons::{themed_icon, IconSymbol, IconTone};
 use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
@@ -466,12 +467,12 @@ fn marked_spans<'a>(
 
 /// 把第 `block` 块滚进视口：已经看得见就不动，否则放到视口约三分之一高处。
 pub(crate) fn reveal_markdown_block<T: Send + 'static>(block: usize) -> Task<T> {
-    advanced_widget::operate(RevealBlock {
+    crate::task::iced(advanced_widget::operate(RevealBlock {
         target: markdown_block_id(block),
         depth: 0,
         scrollables: Vec::new(),
         found: None,
-    })
+    }))
 }
 
 #[derive(Clone)]

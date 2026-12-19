@@ -94,7 +94,7 @@ pub(crate) fn open_picker_window(
         Task::batch([
             focus,
             native_window::native_window_task(window_id),
-            measure_preview_display_command().map(Message::Preview),
+            bennu_preview::task::into_iced(measure_preview_display_command()).map(Message::Preview),
         ])
     })];
     for effect in effects {

@@ -183,6 +183,7 @@ impl PreviewHost {
     /// 此路径。
     pub(crate) fn close_preview_session(&mut self) -> Task<PreviewMessage> {
         let (closed_window, command) = self.engine.close_preview_window();
+        let command = bennu_preview::task::into_iced(command);
         let request_window = self.engine.owner_window.take();
         let Some(closed) = closed_window else {
             return command;
@@ -219,31 +220,35 @@ impl PreviewHost {
         self.engine.image_viewports = ImageViewports::default();
         if kind != FileKind::File {
             // 目录由 load_preview 展开成文件夹预览，Symlink/Other 是文件卡片。
-            let window_command = self
-                .engine
-                .preview_window_presentation_command(PreviewWindowProfile::Regular);
+            let window_command = bennu_preview::task::into_iced(
+                self.engine
+                    .preview_window_presentation_command(PreviewWindowProfile::Regular),
+            );
             self.engine.clear_preview();
             self.engine.preview = Some(PreviewState::Loading(path.clone()));
             return Task::batch([
                 window_command,
-                self.engine.load_preview(
+                bennu_preview::task::into_iced(self.engine.load_preview(
                     path,
                     kind,
                     self.preferences.extension_rules.clone(),
                     ScanOptions::default(),
-                ),
+                )),
             ]);
         }
         let Some(classification) = classify_preview_path(&path, &self.preferences.extension_rules)
         else {
-            return self.engine.show_file_facts(path, kind);
+            return bennu_preview::task::into_iced(self.engine.show_file_facts(path, kind));
         };
         let limit = classification.size_limit(self.preferences.size_limits);
         if limit == 0 {
             return self.start_classified_preview(path, classification);
         }
-        self.engine
-            .check_size_before_preview(path, classification, limit)
+        bennu_preview::task::into_iced(self.engine.check_size_before_preview(
+            path,
+            classification,
+            limit,
+        ))
     }
 
     /// 分类分发（主软件 start_classified_preview 的对齐物）：窗口档位与
@@ -256,54 +261,75 @@ impl PreviewHost {
         let rules = self.preferences.extension_rules.clone();
         match classification {
             // 引擎内部完成 Regular 开窗 + Loading 态 + prepare 命令；上限只用来查 Office 转换产物。
-            PreviewPathKind::Document => self
-                .engine
-                .start_document_preview(path, self.preferences.size_limits.document_bytes),
+            PreviewPathKind::Document => bennu_preview::task::into_iced(
+                self.engine
+                    .start_document_preview(path, self.preferences.size_limits.document_bytes),
+            ),
             PreviewPathKind::Image => {
                 // 图片先完成尺寸探测（是不是动图也在这时看内容），窗口按内容尺寸在
                 // 探测回流时开启（accept_image_preview_dimensions），探测慢时到点先开。
                 self.engine.show_image_loading(path.clone());
                 let generation = self.engine.next_original_image_preview_generation();
                 Task::batch([
-                    self.engine
-                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Image),
-                    image_preview_dimensions_command(path, generation),
+                    bennu_preview::task::into_iced(self.engine.preview_window_deadline_command(
+                        path.clone(),
+                        PreviewWindowProfile::Image,
+                    )),
+                    bennu_preview::task::into_iced(image_preview_dimensions_command(
+                        path, generation,
+                    )),
                 ])
             }
             PreviewPathKind::Video => {
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 Task::batch([
-                    self.engine
-                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
-                    self.engine
-                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
+                    bennu_preview::task::into_iced(self.engine.preview_window_deadline_command(
+                        path.clone(),
+                        PreviewWindowProfile::Video,
+                    )),
+                    bennu_preview::task::into_iced(self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                    )),
                 ])
             }
             PreviewPathKind::Audio => {
-                let window_command = self
-                    .engine
-                    .preview_window_presentation_command(PreviewWindowProfile::Audio);
+                let window_command = bennu_preview::task::into_iced(
+                    self.engine
+                        .preview_window_presentation_command(PreviewWindowProfile::Audio),
+                );
                 self.engine.clear_preview();
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 Task::batch([
                     window_command,
-                    self.engine
-                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
+                    bennu_preview::task::into_iced(self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                    )),
                 ])
             }
             PreviewPathKind::Archive
             | PreviewPathKind::Sqlite
             | PreviewPathKind::Font
             | PreviewPathKind::Text => {
-                let window_command = self
-                    .engine
-                    .preview_window_presentation_command(PreviewWindowProfile::Regular);
+                let window_command = bennu_preview::task::into_iced(
+                    self.engine
+                        .preview_window_presentation_command(PreviewWindowProfile::Regular),
+                );
                 self.engine.clear_preview();
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 Task::batch([
                     window_command,
-                    self.engine
-                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
+                    bennu_preview::task::into_iced(self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                    )),
                 ])
             }
         }
@@ -432,8 +458,7 @@ impl PreviewHost {
             return Task::none();
         }
         self.engine.update_sqlite_tables_resize_drag(position);
-        self.engine
-            .preview_pointer_moved(position.y)
+        bennu_preview::task::into_iced(self.engine.preview_pointer_moved(position.y))
             .map(Message::Preview)
     }
 
@@ -454,8 +479,7 @@ impl PreviewHost {
     /// 预览窗内左键释放 / SQLite 列宽拖拽收尾。
     pub(crate) fn finish_window_drags(&mut self) -> Task<Message> {
         self.engine.image_viewports.window.panning = false;
-        self.engine
-            .finish_sqlite_tables_resize_drag()
+        bennu_preview::task::into_iced(self.engine.finish_sqlite_tables_resize_drag())
             .map(Message::Preview)
     }
 
@@ -471,8 +495,7 @@ impl PreviewHost {
     /// PreviewTreeAnimationTick 两条订阅的合并驱动）。
     pub(crate) fn advance_frame(&mut self) -> Task<Message> {
         self.engine.preview_window_bottom_controls.advance();
-        self.engine
-            .advance_preview_tree_animation()
+        bennu_preview::task::into_iced(self.engine.advance_preview_tree_animation())
             .map(Message::Preview)
     }
 }

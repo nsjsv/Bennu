@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::preview::{
     ImagePreviewContent, ImageView, PreviewContent, PreviewState, PreviewWindowProfile,

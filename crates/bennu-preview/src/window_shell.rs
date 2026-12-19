@@ -11,7 +11,8 @@ mod title_drag;
 mod window_corners;
 
 use iced::widget::{column, container, mouse_area, row, Row, Space, Stack};
-use iced::{window, Background, Border, Element, Length, Padding, Task, Theme};
+use iced::{window, Background, Border, Element, Length, Padding, Theme};
+use crate::task::Task;
 
 use bennu_theme::metrics::CARD_RADIUS;
 use bennu_theme::window_controls::{
@@ -156,7 +157,7 @@ pub fn open_child_window(
 ) -> (window::Id, Task<window::Id>) {
     let (window, open) = window::open(settings);
     iced_winit::wayland::set_parent(window, owner);
-    (window, open)
+    (window, crate::task::iced(open))
 }
 
 /// 窗口内容里剩下的空白当拖窗口的把手（侧栏列表下面）：和顶栏空白处一样，按下拖、快速第二下

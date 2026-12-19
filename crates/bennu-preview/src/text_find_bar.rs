@@ -4,6 +4,7 @@
 //! 输入框自己只认 Enter（不分 Shift），Esc 会被它吃掉只失焦。焦点在不在条里，由这一层
 //! 对自己的子树跑一次焦点操作得出，不另记状态。
 
+use crate::task::Task;
 use bennu_localization::tr;
 use bennu_theme::controls::{
     icon_button, text_field, toggle_button_style, tooltip, tooltip_bubble,
@@ -15,7 +16,7 @@ use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
 use iced::advanced::{layout, mouse, overlay, renderer, widget, Clipboard, Layout, Shell, Widget};
 use iced::keyboard::{self, key};
 use iced::widget::{button, container, row, text};
-use iced::{Alignment, Element, Event, Length, Padding, Rectangle, Size, Task, Vector};
+use iced::{Alignment, Element, Event, Length, Padding, Rectangle, Size, Vector};
 
 use crate::preview_message::PreviewMessage;
 use crate::text_document::{
@@ -33,8 +34,8 @@ pub(crate) fn find_input_id() -> widget::Id {
 /// 打开条后键盘给输入框，已有的文字全选（直接打字就替换）。
 pub(crate) fn focus_find_input<T: Send + 'static>() -> Task<T> {
     Task::batch([
-        iced::widget::operation::focus(find_input_id()),
-        iced::widget::operation::select_all(find_input_id()),
+        crate::task::iced(iced::widget::operation::focus(find_input_id())),
+        crate::task::iced(iced::widget::operation::select_all(find_input_id())),
     ])
 }
 
@@ -44,11 +45,11 @@ pub fn unless_find_input_focused<T>(message: T) -> Task<T>
 where
     T: Clone + Send + 'static,
 {
-    iced::advanced::widget::operate(FindInputFocusCheck {
+    crate::task::iced(iced::advanced::widget::operate(FindInputFocusCheck {
         target: find_input_id(),
         focused: false,
         message,
-    })
+    }))
 }
 
 struct FindInputFocusCheck<T> {

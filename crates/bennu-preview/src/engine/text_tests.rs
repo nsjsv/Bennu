@@ -42,7 +42,7 @@ async fn drive(engine: &mut PreviewEngine, task: Task<PreviewMessage>) {
     while let Some(task) = pending.pop() {
         rounds += 1;
         assert!(rounds < 10_000, "tasks never settled");
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        let Some(mut stream) = iced_runtime::task::into_stream(crate::task::into_iced(task)) else {
             continue;
         };
         while let Some(action) = stream.next().await {

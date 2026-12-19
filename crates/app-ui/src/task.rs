@@ -1,10 +1,7 @@
 //! 主窗口的状态机交回给外壳的活：Tondo 的 [`tondo_ui::Task`]，要窗口做的事是 [`UiRequest`]。外壳（现在是 iced，主窗口
 //! 搬到 Tondo 以后是 Tondo）各自把它跑起来。见 `.trellis/tasks/12-17-tondo-main-window/design.md` 阶段 1。
 
-use std::convert::Infallible;
-
 use futures::channel::oneshot;
-use futures::stream::StreamExt;
 
 use crate::ui_request::{ClipboardTarget, TextFocus, UiRequest};
 
@@ -26,6 +23,8 @@ pub(crate) trait UiTask<T>: Sized {
     fn read_text_focus(f: impl FnOnce(TextFocus) -> Option<T> + Send + 'static) -> Self;
     /// iced 说法的活（窗口操作，预览交回来的活）原样带上。
     fn iced(task: iced::Task<T>) -> Self;
+    /// 预览交回的活：预览要窗口做的事换成主窗口的说法。
+    fn preview(task: bennu_preview::task::Task<T>) -> Self;
     /// iced 外壳跑它：按顺序一步步翻成 iced 的活。
     fn into_iced(self) -> iced::Task<T>;
 }
@@ -55,13 +54,11 @@ impl<T: Send + 'static> UiTask<T> for Task<T> {
     }
 
     fn iced(task: iced::Task<T>) -> Self {
-        let Some(stream) = iced_runtime::task::into_stream(task) else {
-            return Task::none();
-        };
-        Task::from_actions(stream.map(|action| match IcedStep::from(action) {
-            IcedStep::Output(output) => Action::Output(output),
-            IcedStep::Effect(effect) => Action::Request(UiRequest::Iced(effect)),
-        }))
+        bennu_preview::task::from_iced(task, UiRequest::Iced)
+    }
+
+    fn preview(task: bennu_preview::task::Task<T>) -> Self {
+        task.map_request(UiRequest::from)
     }
 
     fn into_iced(self) -> iced::Task<T> {
@@ -81,27 +78,4 @@ pub(crate) fn into_iced_stream<T: Send + 'static>(
     task: Task<T>,
 ) -> Option<futures::stream::BoxStream<'static, iced_runtime::Action<T>>> {
     iced_runtime::task::into_stream(task.into_iced())
-}
-
-/// iced 交回的一步：消息照旧，别的操作换成不带消息类型的（iced 自己的这个转换不公开）。
-enum IcedStep<T> {
-    Output(T),
-    Effect(iced_runtime::Action<Infallible>),
-}
-
-impl<T> From<iced_runtime::Action<T>> for IcedStep<T> {
-    fn from(action: iced_runtime::Action<T>) -> Self {
-        use iced_runtime::Action as Iced;
-        Self::Effect(match action {
-            Iced::Output(output) => return Self::Output(output),
-            Iced::LoadFont { bytes, channel } => Iced::LoadFont { bytes, channel },
-            Iced::Widget(operation) => Iced::Widget(operation),
-            Iced::Clipboard(action) => Iced::Clipboard(action),
-            Iced::Window(action) => Iced::Window(action),
-            Iced::System(action) => Iced::System(action),
-            Iced::Image(action) => Iced::Image(action),
-            Iced::Reload => Iced::Reload,
-            Iced::Exit => Iced::Exit,
-        })
-    }
 }

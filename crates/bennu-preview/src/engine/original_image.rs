@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 use thumbnails::{ThumbnailKey, ThumbnailRequest};
 use tokio_util::sync::CancellationToken;
 

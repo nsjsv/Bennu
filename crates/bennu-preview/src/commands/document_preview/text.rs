@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::process::DocumentToolError;

@@ -87,3 +87,11 @@ pub(crate) enum ClipboardTarget {
     Standard,
     Primary,
 }
+
+impl From<bennu_preview::task::PreviewRequest> for UiRequest {
+    fn from(request: bennu_preview::task::PreviewRequest) -> Self {
+        match request {
+            bennu_preview::task::PreviewRequest::Iced(effect) => Self::Iced(effect),
+        }
+    }
+}

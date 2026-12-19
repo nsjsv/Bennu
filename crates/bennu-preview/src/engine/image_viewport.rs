@@ -7,7 +7,7 @@
 
 use sandboxed_decoding::protocol::DecodeBound;
 use iced::Size;
-use iced::Task;
+use crate::task::Task;
 
 use crate::commands::preview::original_image_preview_command;
 use crate::image_preview_viewport::{

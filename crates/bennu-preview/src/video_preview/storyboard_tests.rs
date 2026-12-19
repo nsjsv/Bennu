@@ -46,7 +46,7 @@ fn the_middle_comes_first_then_halves_and_every_cell_once() {
 
 #[test]
 fn a_missing_cell_borrows_the_nearest_finished_one() {
-    let (_, work) = iced::Task::<()>::none().abortable();
+    let (_, work) = crate::task::Task::<()>::none().abortable();
     let mut board = VideoStoryboard::new(sheet(16), Size::new(160.0, 90.0), work);
     assert!(board.pictures().picture_at(Duration::ZERO).is_none());
 

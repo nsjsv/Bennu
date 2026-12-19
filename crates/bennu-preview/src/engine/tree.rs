@@ -1,7 +1,7 @@
 //! 树形预览的公共部分：箭头转动动画（文件夹、压缩包都有）、压缩包的展开收起与滚动
 //! 位置。文件夹预览自己的状态机在 `engine/folder.rs`。
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::preview::{PreviewContent, PreviewState, PreviewTreeEntry, TreeViewport};
 use crate::preview_message::PreviewMessage;

@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::PreviewAcceptance;
 use super::PreviewLoadSurface;

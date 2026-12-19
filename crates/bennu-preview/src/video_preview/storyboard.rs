@@ -98,11 +98,15 @@ impl StoryboardPictures {
 pub struct VideoStoryboard {
     pictures: StoryboardPictures,
     /// 换文件、预览结束时随播放状态丢掉，后台任务跟着停（正在跑的 ffmpeg 被杀掉）。
-    _work: iced::task::Handle,
+    _work: tondo_ui::task::AbortOnDrop,
 }
 
 impl VideoStoryboard {
-    pub(crate) fn new(sheet: StoryboardSheet, cell_size: Size, work: iced::task::Handle) -> Self {
+    pub(crate) fn new(
+        sheet: StoryboardSheet,
+        cell_size: Size,
+        work: tondo_ui::task::AbortOnDrop,
+    ) -> Self {
         Self {
             pictures: StoryboardPictures {
                 sheet,

@@ -59,7 +59,7 @@ impl FileBrowser {
         generation: u64,
         outcome: Result<OriginalImagePreview, String>,
     ) -> Task<Message> {
-        crate::task::Task::iced(self.preview_engine
+        crate::task::Task::preview(self.preview_engine
             .accept_original_image_preview(path, generation, outcome)
             .map(Message::Preview))
     }
@@ -262,7 +262,7 @@ impl FileBrowser {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                return crate::task::Task::iced(self
+                return crate::task::Task::preview(self
                     .preview_engine
                     .start_animated_image_preview(path)
                     .map(Message::Preview));
@@ -280,7 +280,7 @@ impl FileBrowser {
                 );
             }
             Err(ImageProbeError::FfmpegMissing) => {
-                return crate::task::Task::iced(self
+                return crate::task::Task::preview(self
                     .preview_engine
                     .show_image_tool_required(path)
                     .map(Message::Preview));
@@ -317,7 +317,7 @@ impl FileBrowser {
                 .expect("image preview generation must own cancellation"),
         };
         // 在图片窗口里换图不改窗口大小（用户调过的留着）。
-        let window_command = crate::task::Task::iced(
+        let window_command = crate::task::Task::preview(
             self.preview_engine
                 .fit_image_preview_window(Some((width, height)))
                 .map(Message::Preview),

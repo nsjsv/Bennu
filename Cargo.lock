@@ -693,6 +693,7 @@ dependencies = [
  "display-renderer",
  "encoding_rs",
  "file-core",
+ "futures",
  "iced",
  "iced_renderer",
  "iced_runtime",
@@ -6316,6 +6317,7 @@ dependencies = [
 name = "tondo-ui"
 version = "0.6.2-rc.6"
 dependencies = [
+ "futures",
  "pulldown-cmark",
  "syntect",
  "tondo",

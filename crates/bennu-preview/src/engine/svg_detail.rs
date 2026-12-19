@@ -2,8 +2,8 @@
 //! 渲染看得见的那一块（外加一圈余量）盖在上面。平移出余量、缩放变了才重渲；同时只有一块在路上，回来时
 //! 视口又变了就按新的再要一次。内存只跟窗口大小有关，不像整张按放大后的尺寸光栅化那样能到几百 MB。
 
+use crate::task::Task;
 use iced::widget::image;
-use iced::Task;
 use sandboxed_decoding::protocol::{PixelSize, SvgInfo, SvgView};
 
 use crate::original_image_preview::SharedSvgSession;

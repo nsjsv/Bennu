@@ -29,6 +29,6 @@ impl FileBrowser {
         ) {
             self.retract_global_error(GlobalErrorSource::Preview);
         }
-        crate::task::Task::iced(command.map(Message::Preview))
+        crate::task::Task::preview(command.map(Message::Preview))
     }
 }

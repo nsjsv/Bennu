@@ -6,8 +6,8 @@
 
 use std::path::PathBuf;
 
+use crate::task::Task;
 use iced::widget::image;
-use iced::Task;
 
 use super::PreviewAcceptance;
 use crate::commands::preview::{

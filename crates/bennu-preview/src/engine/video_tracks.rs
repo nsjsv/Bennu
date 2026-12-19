@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::Task;
 
 use crate::preview::{
     VideoMenu, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
@@ -81,7 +81,7 @@ impl super::PreviewEngine {
                 .abortable();
                 playback.subtitle = VideoSubtitle::Preparing {
                     choice: index,
-                    work: work.abort_on_drop(),
+                    work: work,
                 };
                 task
             }

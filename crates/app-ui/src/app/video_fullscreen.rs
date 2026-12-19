@@ -41,7 +41,7 @@ impl FileBrowser {
     ) -> Option<Task<Message>> {
         let fullscreen = self.preview_engine.video_fullscreen?;
         if matches!(pressed, keyboard::Key::Named(key::Named::Escape)) {
-            return Some(crate::task::Task::iced(
+            return Some(crate::task::Task::preview(
                 self.preview_engine
                     .leave_video_fullscreen()
                     .map(Message::Preview),

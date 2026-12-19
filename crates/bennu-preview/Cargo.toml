@@ -77,6 +77,10 @@ bennu-subprocess = { path = "../bennu-subprocess" }
 bennu-localization = { path = "../bennu-localization" }
 # Markdown 的解析、语法高亮的分词在 Tondo 的控件层里（预览搬到 Tondo 之前，iced 的画法也用它们）。
 tondo-ui = { path = "../tondo-ui" }
+# 交回的活是 Tondo 的 `Task`；还是 iced 说法的那几步（窗口、控件操作）先原样带着，用 iced_runtime 拆开装进去
+# （`task` 模块），iced 删掉时一起删。futures：组合这些活的流。
+iced_runtime = "0.14"
+futures = "0.3"
 # CSV/TSV 表格预览：按 RFC 4180 切记录（引号、引号里的换行、转义的引号）。
 csv = "1.3"
 # 文本预览按识别出的编码逐块解码；memchr=按编码找换行。
@@ -95,9 +99,6 @@ tracing.workspace = true
 [dev-dependencies]
 # 仅测试用：校验视频着色器（wgpu 本来就依赖同一版本的 naga 解析 WGSL）。
 naga = { version = "27.0.3", features = ["wgsl-in"] }
-# 仅测试用：把 Task 还原成动作流断言窗口/输出动作（自 app-ui 迁入的
-# 初始 chrome 计时命令测试依赖）。
-iced_runtime = "0.14"
 # 仅测试用：捕获日志事件，断言清理失败被记录。
 tracing-subscriber.workspace = true
 # 仅测试用：用软件渲染器离屏画部件、看像素（两者本来就在依赖里）。

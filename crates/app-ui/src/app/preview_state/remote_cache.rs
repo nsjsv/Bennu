@@ -23,7 +23,7 @@ impl FileBrowser {
             .preview_engine
             .start_remote_preview_download(source_path);
         self.retract_global_error(GlobalErrorSource::Preview);
-        crate::task::Task::iced(command.map(Message::Preview))
+        crate::task::Task::preview(command.map(Message::Preview))
     }
 
     pub(in crate::app) fn accept_remote_preview_cache_message(
@@ -55,7 +55,7 @@ impl FileBrowser {
                 self.open_preview_for_resolved_path(cache_path, FileKind::File)
             }
             Some(RemotePreviewCacheCompletion::Failed(command)) => {
-                crate::task::Task::iced(command.map(Message::Preview))
+                crate::task::Task::preview(command.map(Message::Preview))
             }
         }
     }

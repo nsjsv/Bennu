@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::task::Task;
 use iced::widget::image;
-use iced::Task;
 
 use crate::audio_preview::AudioWaveform;
 use crate::commands::preview::{compute_audio_spectrogram_command, compute_audio_waveform_command};
@@ -216,7 +216,7 @@ mod tests {
             Some(AudioAnalysisState::NotRequested)
         ));
         let mut outputs = Vec::new();
-        if let Some(mut stream) = iced_runtime::task::into_stream(command) {
+        if let Some(mut stream) = iced_runtime::task::into_stream(crate::task::into_iced(command)) {
             while let Some(action) = stream.next().await {
                 if let iced_runtime::Action::Output(message) = action {
                     outputs.push(message);

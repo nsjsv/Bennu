@@ -5,8 +5,8 @@
 
 use std::path::PathBuf;
 
+use crate::task::Task;
 use iced::window::Id;
-use iced::Task;
 
 use super::PreviewLoadSurface;
 use crate::commands::preview::load_audio_lyrics_command;

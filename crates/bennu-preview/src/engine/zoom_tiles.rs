@@ -7,7 +7,7 @@ use std::sync::Arc;
 use sandboxed_decoding::protocol::PixelSize;
 use sandboxed_decoding::{DecoderPool, TiledImage};
 use iced::widget::image;
-use iced::Task;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::original_image_preview::ORIGINAL_IMAGE_DECODE_SEMAPHORE;

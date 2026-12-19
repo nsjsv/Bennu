@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 use iced::window::{self, Id};
-use iced::{Size, Task};
+use iced::Size;
+use crate::task::Task;
 
 use super::PreviewEngine;
 use crate::commands::preview::measure_preview_display_command;
@@ -310,18 +311,18 @@ impl PreviewEngine {
         let (window, place) = match self.preview_window {
             Some(window) => {
                 let min_size = preview_min_size(profile);
-                let resize = window::set_min_size(
+                let resize = crate::task::iced(window::set_min_size(
                     window,
                     Some(preview_window_size_for_content(PreviewSize {
                         width: min_size.width,
                         height: min_size.height,
                     })),
-                )
-                .chain(window::resize(
+                ))
+                .chain(crate::task::iced(window::resize(
                     window,
                     preview_window_size_for_content(self.preview_size),
-                ));
-                (window, Task::batch([resize, window::gain_focus(window)]))
+                )));
+                (window, Task::batch([resize, crate::task::iced(window::gain_focus(window))]))
             }
             None => {
                 self.preview_window_pointer_y = None;
@@ -368,7 +369,7 @@ impl PreviewEngine {
         }
         self.preview_size = fitted;
         self.pending_preview_resize = Some(fitted);
-        window::resize(window, preview_window_size_for_content(fitted))
+        crate::task::iced(window::resize(window, preview_window_size_for_content(fitted)))
     }
 
     pub(super) fn preview_window_has_bottom_media_controls(&self) -> bool {
@@ -480,7 +481,7 @@ impl PreviewEngine {
         let Some(window) = self.preview_window.take() else {
             return (None, Task::none());
         };
-        (Some(window), window::close(window))
+        (Some(window), crate::task::iced(window::close(window)))
     }
 
     /// 新开预览窗口，挂在主人窗口下面。全屏着「播下一个」时新窗口直接以全屏打开（开好再切会和
@@ -491,7 +492,10 @@ impl PreviewEngine {
             self.video_fullscreen == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow);
         match self.owner_window {
             Some(owner) => open_child_window(owner, settings),
-            None => window::open(settings),
+            None => {
+                let (window, open) = window::open(settings);
+                (window, crate::task::iced(open))
+            }
         }
     }
 
@@ -568,7 +572,7 @@ mod tests {
 
     #[tokio::test]
     async fn preview_window_initial_controls_command_waits_for_configured_duration() {
-        let mut task = iced_runtime::task::into_stream(preview_window_initial_controls_command(7))
+        let mut task = iced_runtime::task::into_stream(crate::task::into_iced(preview_window_initial_controls_command(7)))
             .expect("initial controls task stream");
         assert!(
             tokio::time::timeout(PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION / 2, task.next())

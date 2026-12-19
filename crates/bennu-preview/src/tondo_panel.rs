@@ -80,6 +80,15 @@ const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
 /// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次（和 iced 版一样）。
 const IMAGE_KEY: (&str, std::path::PathBuf) = ("image", std::path::PathBuf::new());
 
+/// 正在显示的是哪个文件：压缩包、字体、SQLite 这些内容自己不带路径，宿主打开预览前把路径写进
+/// `preview_shown_path`（主窗口在 `right_preview_panel` 里写）。停靠栏有内容时它一定在。
+fn shown_path(engine: &PreviewEngine) -> std::path::PathBuf {
+    engine
+        .preview_shown_path
+        .clone()
+        .expect("停靠栏有内容时，宿主已经记下显示的是哪个文件")
+}
+
 /// 停靠栏里的预览。
 pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
     let engine = host.preview_engine();
@@ -115,10 +124,7 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         PreviewState::Ready(PreviewContent::Archive {
             entries, summary, ..
         }) => (
-            (
-                "archive",
-                engine.preview_shown_path.clone().unwrap_or_default(),
-            ),
+            ("archive", shown_path(engine)),
             archive_tree(entries, summary),
         ),
         PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => (
@@ -126,10 +132,7 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
             animated_frames(host, preview),
         ),
         PreviewState::Ready(PreviewContent::PagedDocument(document)) => (
-            (
-                "document",
-                engine.preview_shown_path.clone().unwrap_or_default(),
-            ),
+            ("document", shown_path(engine)),
             paged_document(host, document),
         ),
         PreviewState::Ready(PreviewContent::Audio {
@@ -141,13 +144,9 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
             ("audio", path.clone()),
             audio_dock(host, path, details, cover.as_ref()),
         ),
-        PreviewState::Ready(PreviewContent::Font(font)) => (
-            (
-                "font",
-                engine.preview_shown_path.clone().unwrap_or_default(),
-            ),
-            font_specimen(host, font),
-        ),
+        PreviewState::Ready(PreviewContent::Font(font)) => {
+            (("font", shown_path(engine)), font_specimen(host, font))
+        }
         PreviewState::Ready(PreviewContent::FileFacts(facts)) => (
             ("facts", facts.path.clone()),
             centered(file_facts(host, facts)),
@@ -179,14 +178,11 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
             )
         }
         PreviewState::Error(error) => (
-            (
-                "error",
-                engine.preview_shown_path.clone().unwrap_or_default(),
-            ),
+            ("error", shown_path(engine)),
             centered(trouble(host, error.clone(), None)),
         ),
         PreviewState::Ready(content) => {
-            let path = engine.preview_shown_path.clone().unwrap_or_default();
+            let path = shown_path(engine);
             (
                 ("named", path.clone()),
                 centered(named(host, &path, content)),

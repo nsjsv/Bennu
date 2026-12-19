@@ -351,7 +351,14 @@ impl<H: PreviewHost> TextViewer<H> {
         let wrap_width = view.wrap.then_some(state.text_width * scale);
         let mut previous = std::mem::take(&mut state.rows);
         let rows = document.rows();
-        let mut index = state.position.anchor_index(document).unwrap_or(rows.len());
+        // 上面 sync 里 normalize 过：窗口里有行时顶上那一行一定是其中一行的起点。
+        let mut index = match rows.is_empty() {
+            true => 0,
+            false => state
+                .position
+                .anchor_index(document)
+                .expect("normalize 以后顶上那一行是窗口里一行的起点"),
+        };
         let mut y = -state.position.pixel;
         while index < rows.len() && y < state.position.viewport_height {
             let row = &rows[index];
@@ -645,6 +652,7 @@ fn seed(state: &State, document: &TextPreviewDocument) -> Option<String> {
     if from.row != to.row {
         return None;
     }
+    // 选区那一段可能已经滚出读进来的窗口了：那就不预先填。
     let index = document.row_index(from.row).ok()?;
     let text = &document.rows()[index].text;
     let low = text.floor_char_boundary(from.column);
@@ -1042,6 +1050,8 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                         state.cursor = Some(at);
                     }
                     (Some(at), Some(document)) => {
+                        // 点中的那一段是上次排版时窗口里的；这之间引擎可能换了窗口（还没重排），那一段不在了就
+                        // 当作空的一段，双击、三击只放光标。
                         let text = document
                             .row_index(at.row)
                             .ok()

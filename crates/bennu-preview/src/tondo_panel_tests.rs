@@ -121,6 +121,8 @@ impl Panel {
     fn with_picture(preview: PreviewState, picture: Option<tondo_ui::Image>) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         engine.preview = Some(preview);
+        // 像主窗口那样：打开预览前记下显示的是哪个文件。
+        engine.preview_shown_path = Some(PathBuf::from("/data/shown"));
         Self::with_engine(engine, picture)
     }
 

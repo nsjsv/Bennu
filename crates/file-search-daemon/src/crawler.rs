@@ -132,7 +132,9 @@ impl RootIdentity {
         }
     }
 
-    /// 根现在的身份；根不是不跟链接的目录、或者读不了元数据时没有。
+    /// 根现在的身份；根不是不跟链接的目录、或者读不了元数据时没有。读不了的原因在这里不要：调用方拿「没有身份」
+    /// 当「根暂时读不了」，已有的索引不动；根是缺了、没权限还是别的，由维护时的 `LocalFilesystemBoundary::observe`
+    /// 看根、记进根的状态里报给用户。
     pub(crate) fn of_directory(root: &Path) -> Option<Self> {
         let metadata = std::fs::symlink_metadata(root).ok()?;
         metadata.is_dir().then(|| Self::of(&metadata))

@@ -47,8 +47,9 @@ impl MainShell {
                 pixels,
             } => (id, width, height, pixels),
             Handle::Path(..) => return self.picture(handle),
-            // 预览不给编码好的字节（解码都在解码进程里）。
-            Handle::Bytes(..) => return None,
+            Handle::Bytes(..) => {
+                unreachable!("预览的图都是解码进程交回的像素或缩略图文件，主程序不解编码好的字节")
+            }
         };
         let mut pictures = self.preview_pictures.pictures.borrow_mut();
         if let Some(at) = pictures.iter().position(|(each, _)| each == id) {

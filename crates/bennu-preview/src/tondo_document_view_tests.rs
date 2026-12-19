@@ -95,7 +95,7 @@ impl PreviewHost for Host {
 
     /// 页图都换成这张红的（1×1，画的时候缩到页的大小）。
     fn picture(&self, _handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
-        tondo_ui::Image::from_rgba(1, 1, RED.to_vec()).ok()
+        Some(tondo_ui::Image::from_rgba(1, 1, RED.to_vec()).expect("一个像素四个字节"))
     }
 
     fn preview_panel_sized(&mut self, size: PreviewSize) {

@@ -16,7 +16,7 @@ pub(crate) struct RowPosition {
     pub(crate) pixel: f32,
     /// 量过的行高，按行起点记。
     heights: HashMap<u64, f32>,
-    /// 没换行时一行多高：没量过的行按它估。
+    /// 没换行时一行多高：没量过的行按它估。查看器每次排版先按字号量好它，再用这里别的方法。
     pub(crate) line_height: f32,
     /// 文字视口多高。
     pub(crate) viewport_height: f32,
@@ -35,7 +35,7 @@ impl RowPosition {
         self.heights
             .get(&start)
             .copied()
-            .unwrap_or(self.line_height.max(1.0))
+            .unwrap_or(self.line_height)
     }
 
     /// 量到一行的真实高度（换行后好几行高）：只增不减，微差当没变。
@@ -203,7 +203,7 @@ impl RowPosition {
         let total = if Self::whole_file(document) {
             window
         } else {
-            (document.estimated_total_rows() as f32 * self.line_height.max(1.0)).max(window)
+            (document.estimated_total_rows() as f32 * self.line_height).max(window)
         };
         if total <= 0.0 {
             1.0

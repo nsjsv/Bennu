@@ -666,6 +666,10 @@ mod zoom_image_tests;
 mod gestures_tests;
 
 #[cfg(test)]
+#[path = "shortcuts_tests.rs"]
+mod shortcuts_tests;
+
+#[cfg(test)]
 #[path = "split_button_tests.rs"]
 mod split_button_tests;
 

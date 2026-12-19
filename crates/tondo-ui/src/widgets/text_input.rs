@@ -75,6 +75,8 @@ pub struct TextInput<S: 'static> {
     select_on_focus: Option<Range<usize>>,
     /// 描述里说该不该有焦点；`None` 是不管，由点击、Tab 定。
     wants_focus: Option<bool>,
+    /// 一出现就拿焦点，之后不管（HTML 的 autofocus）。
+    autofocus: bool,
     on_focus: Option<FocusAction<S>>,
     has_focus: bool,
     frame: Frame,
@@ -172,6 +174,7 @@ fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> 
         on_cancel: None,
         select_on_focus: None,
         wants_focus: None,
+        autofocus: false,
         on_focus: None,
         has_focus: false,
         frame: Frame {
@@ -244,6 +247,13 @@ impl<S: 'static> TextInput<S> {
     /// 出来也交回应用，两边对得上。
     pub fn focused(mut self, focused: bool) -> Self {
         self.wants_focus = Some(focused);
+        self
+    }
+
+    /// 一出现就拿键盘焦点，之后焦点去了别处也不抢回来（打开的查找条：点进正文选字，焦点留在正文）。应用不用记
+    /// 焦点在不在这里；要记的用 [`Self::focused`]。
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
         self
     }
 
@@ -729,7 +739,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
     }
 
     fn wants_focus(&self) -> bool {
-        self.wants_focus == Some(true)
+        self.wants_focus == Some(true) || self.autofocus
     }
 
     fn focusable(&self) -> bool {

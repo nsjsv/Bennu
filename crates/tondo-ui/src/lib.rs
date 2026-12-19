@@ -59,6 +59,7 @@ mod widgets {
     pub mod scroll;
     pub(crate) mod scroller;
     pub mod segmented;
+    pub mod shortcuts;
     pub mod select;
     pub(crate) mod selection_edges;
     pub mod slider;
@@ -143,6 +144,7 @@ pub use widgets::scroll::{scroll, Scroll};
 pub const SCROLL_GUTTER: f32 = widgets::scroller::GUTTER;
 pub use widgets::popover::{popover, Popover};
 pub use widgets::segmented::{segmented, Segmented};
+pub use widgets::shortcuts::{shortcuts, Shortcuts};
 pub use widgets::select::{select, Select};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};

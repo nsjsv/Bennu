@@ -70,12 +70,15 @@ pub(crate) fn run(
         .thread_name("bennu-tasks")
         .build()
         .expect("建 tokio 运行时只在系统资源耗尽时失败，那样也开不了窗口");
+    // 状态机建起来时就可能起 tokio 的活。
+    let runtime = executor.enter();
     let (browser, boot) = FileBrowser::boot_for_tondo(
         application_launch_request,
         file_manager_activation,
         initial_desktop_activation,
         startup_rendering_environment,
     );
+    drop(runtime);
     let shell = MainShell {
         browser,
         executor,
@@ -90,6 +93,7 @@ pub(crate) fn run(
         thumbnails: RefCell::default(),
         preview_pictures: preview_pictures::PreviewPictures::default(),
         preview_window: preview_window::PreviewWindowShell::default(),
+        screen: None,
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
         clipboard_read: None,
@@ -122,6 +126,8 @@ pub(crate) struct MainShell {
     preview_pictures: preview_pictures::PreviewPictures,
     /// 空格开的预览窗口：要它改成多大、窗口管理器给的状态。
     preview_window: preview_window::PreviewWindowShell,
+    /// 主窗口所在的屏幕（平台说过以后才有）：预览按它定窗口多大、原图解多大。
+    screen: Option<tondo::Screen>,
     /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
     last_error: RefCell<String>,
     /// 状态机要放进剪贴板的，框架下次来取。
@@ -136,6 +142,8 @@ type PasteReply = Box<dyn FnOnce(&mut MainShell, Option<String>)>;
 impl MainShell {
     /// 控件、后台交回来的消息都从这里进状态机。
     pub(crate) fn dispatch(&mut self, message: Message) {
+        // 状态机处理消息时会直接起 tokio 的活（文本建索引、读文件这些 `spawn_blocking`），要在运行时里面。
+        let _runtime = self.executor.enter();
         let task = slow_ui_trace::update(&mut self.browser, message);
         self.preview_window.follow(&self.browser.preview_engine);
         self.spawn(task);
@@ -202,6 +210,10 @@ impl MainShell {
             UiRequest::ReadTextFocus(reply) => {
                 let _ = reply.send(TextFocus::NoText);
             }
+            // 同上：交过来的键（预览窗口里的空格）搜索条的输入框没用掉，它没在打字。
+            UiRequest::ReadPreviewFindFocus(reply) => {
+                let _ = reply.send(false);
+            }
             UiRequest::Focus {
                 field: TextField::Search,
                 ..
@@ -241,6 +253,16 @@ impl MainShell {
                 self.read_clipboard(read, move |_, text| {
                     let _ = reply.send(text);
                 });
+            }
+            // 主窗口所在的屏幕：平台还没说过时量不了，丢掉回话（等的那边当没量到）。
+            UiRequest::MeasureDisplay(reply) => {
+                if let Some(screen) = self.screen {
+                    // 等的那件活已经被丢掉时没人收。
+                    let _ = reply.send(Some(bennu_preview::preview::DisplayMetrics {
+                        pixels: iced::Size::new(screen.pixels.0, screen.pixels.1),
+                        scale_factor: screen.scale as f32,
+                    }));
+                }
             }
             UiRequest::Focus { .. }
             | UiRequest::MoveCursorToEnd(_)
@@ -368,6 +390,13 @@ impl App for MainShell {
     }
 
     /// 窗口有了、没了焦点告诉状态机：它按「现在用着哪个窗口」分键（空格、Esc 在预览窗口里是关它）。
+    /// 主窗口挪到别的屏幕、屏幕变了：记下来，预览下次量屏幕时用。
+    fn screen(&mut self, window: WindowId, screen: tondo::Screen) {
+        if window == MAIN_WINDOW {
+            self.screen = Some(screen);
+        }
+    }
+
     fn window_state(&mut self, window: WindowId, state: WindowState) {
         if window == preview_window::PREVIEW_WINDOW {
             return self.preview_window_state(state);

@@ -539,13 +539,17 @@ fn stacked<H: PreviewHost>(lines: Vec<Element<H>>) -> Element<H> {
     column(lines).gap(GAP).align(Align::Center).into()
 }
 
-/// 在给的地方正中，最宽 [`MAX_TEXT_WIDTH`]。
+/// 在给的地方正中，最宽 [`MAX_TEXT_WIDTH`]（比它窄的内容在这一栏里也正中）。
 fn centered<H: PreviewHost>(content: Element<H>) -> Element<H> {
-    container(container(content).width(MAX_TEXT_WIDTH))
-        .center()
-        .width(fill())
-        .height(fill())
-        .into()
+    container(
+        container(content)
+            .width(MAX_TEXT_WIDTH)
+            .align_x(Align::Center),
+    )
+    .center()
+    .width(fill())
+    .height(fill())
+    .into()
 }
 
 #[cfg(test)]

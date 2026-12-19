@@ -34,6 +34,10 @@ pub(crate) enum UiRequest {
     },
     /// 哪个文字控件拿着键盘焦点：文件区的键（删除、全选、撤销）先让给它。
     ReadTextFocus(oneshot::Sender<TextFocus>),
+    /// 文本预览搜索条里的输入框有没有键盘焦点：在里面打的空格不是关预览。
+    ReadPreviewFindFocus(oneshot::Sender<bool>),
+    /// 量预览窗口所在的屏幕（预览按屏幕定窗口多大、原图解多大）：量不了就丢掉回话。
+    MeasureDisplay(oneshot::Sender<Option<bennu_preview::preview::DisplayMetrics>>),
     /// 还是 iced 说法的事（窗口操作，iced 画的预览交回来的活）：只有 iced 外壳做得了，Tondo 外壳不做；iced 删掉时
     /// 跟着删。
     Iced(iced_runtime::Action<std::convert::Infallible>),
@@ -100,6 +104,8 @@ impl From<bennu_preview::task::PreviewRequest> for UiRequest {
                 },
                 text,
             },
+            PreviewRequest::MeasureDisplay(reply) => Self::MeasureDisplay(reply),
+            PreviewRequest::ReadFindInputFocus(reply) => Self::ReadPreviewFindFocus(reply),
             PreviewRequest::Iced(effect) => Self::Iced(effect),
         }
     }

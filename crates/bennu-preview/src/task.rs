@@ -14,6 +14,10 @@ pub enum PreviewRequest {
         target: crate::text_document::ClipboardTarget,
         text: String,
     },
+    /// 量预览窗口所在的屏幕：多少物理像素、缩放多少倍。宿主知道就回，量不了就把 `reply` 丢掉（等的那边当没量到）。
+    MeasureDisplay(futures::channel::oneshot::Sender<Option<crate::preview::DisplayMetrics>>),
+    /// 文本预览搜索条里的输入框有没有键盘焦点（在里面打空格不是关预览）。宿主答不上来就把 `reply` 丢掉。
+    ReadFindInputFocus(futures::channel::oneshot::Sender<bool>),
     /// 还是 iced 说法的事（开关预览窗口、控件操作）：只有 iced 宿主做得了；1b 以后换成自己的说法，iced 删掉时跟着删。
     Iced(iced_runtime::Action<Infallible>),
 }
@@ -69,5 +73,87 @@ pub fn into_iced<T: Send + 'static>(task: Task<T>) -> iced::Task<T> {
             crate::text_document::ClipboardTarget::Standard => iced::clipboard::write(text),
             crate::text_document::ClipboardTarget::Primary => iced::clipboard::write_primary(text),
         },
+        Action::Request(PreviewRequest::MeasureDisplay(reply)) => iced_measure_display(reply),
+        Action::Request(PreviewRequest::ReadFindInputFocus(reply)) => {
+            crate::text_find_bar::iced_find_input_focused(reply)
+        }
     })
+}
+
+/// 量屏幕：问宿主（[`PreviewRequest::MeasureDisplay`]）。宿主量不了（丢了回话）时是没量到，和 iced 那边找不到
+/// 窗口、量不到屏幕一样。
+pub fn measure_display() -> Task<Option<crate::preview::DisplayMetrics>> {
+    let (reply, answer) = futures::channel::oneshot::channel();
+    Task::request(PreviewRequest::MeasureDisplay(reply)).chain(Task::future(async move {
+        // 宿主量不了时丢了回话：当没量到。
+        answer.await.unwrap_or(None)
+    }))
+}
+
+/// iced 宿主量屏幕：最近的那个窗口所在的显示器，按 iced 的逻辑大小乘缩放。量完回话；等的那件活已经被丢掉时
+/// 没人收，不用管。
+pub fn iced_measure_display<T: Send + 'static>(
+    reply: futures::channel::oneshot::Sender<Option<crate::preview::DisplayMetrics>>,
+) -> iced::Task<T> {
+    let mut reply = Some(reply);
+    iced::window::latest()
+        .then(|window| match window {
+            Some(window) => iced::window::monitor_size(window).then(move |logical| {
+                iced::window::scale_factor(window).map(move |scale_factor| {
+                    logical.map(|size| crate::preview::DisplayMetrics {
+                        pixels: iced::Size::new(
+                            (size.width * scale_factor).round() as u32,
+                            (size.height * scale_factor).round() as u32,
+                        ),
+                        scale_factor,
+                    })
+                })
+            }),
+            None => iced::Task::done(None),
+        })
+        .then(move |display| {
+            if let Some(reply) = reply.take() {
+                // 等的那件活已经被丢掉时没人收。
+                let _ = reply.send(display);
+            }
+            iced::Task::none()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+
+    use super::{measure_display, Action, PreviewRequest};
+    use crate::preview::DisplayMetrics;
+
+    /// 宿主怎么回，量屏幕就得到什么；宿主丢了回话是没量到。
+    fn measured(answer: Option<DisplayMetrics>, drop_reply: bool) -> Vec<Option<DisplayMetrics>> {
+        let stream = measure_display().into_stream().expect("有活");
+        futures::executor::block_on(async move {
+            let mut stream = stream;
+            let mut outputs = Vec::new();
+            while let Some(action) = stream.next().await {
+                match action {
+                    Action::Request(PreviewRequest::MeasureDisplay(reply)) => match drop_reply {
+                        true => drop(reply),
+                        false => reply.send(answer).expect("还在等"),
+                    },
+                    Action::Request(_) => panic!("只量屏幕"),
+                    Action::Output(display) => outputs.push(display),
+                }
+            }
+            outputs
+        })
+    }
+
+    #[test]
+    fn the_display_is_what_the_host_measured() {
+        let screen = DisplayMetrics {
+            pixels: iced::Size::new(2560, 1440),
+            scale_factor: 1.5,
+        };
+        assert_eq!(measured(Some(screen), false), [Some(screen)]);
+        assert_eq!(measured(None, true), [None], "宿主量不了");
+    }
 }

@@ -40,26 +40,49 @@ pub(crate) fn focus_find_input<T: Send + 'static>() -> Task<T> {
 }
 
 /// 条里的输入框没有焦点时才发 `message`。宿主处理「被捕获的 Space 关预览」前用它确认
-/// 这一下不是在输入框里打字。
+/// 这一下不是在输入框里打字：问宿主（[`crate::task::PreviewRequest::ReadFindInputFocus`]）。宿主答不上来
+/// （丢了回话）时不发：宁可这一下不关，也不在打字时把预览关掉。
 pub fn unless_find_input_focused<T>(message: T) -> Task<T>
 where
     T: Clone + Send + 'static,
 {
-    crate::task::iced(iced::advanced::widget::operate(FindInputFocusCheck {
+    let (reply, answer) = futures::channel::oneshot::channel();
+    Task::request(crate::task::PreviewRequest::ReadFindInputFocus(reply))
+        .chain(Task::future(async move {
+            match answer.await {
+                Ok(false) => Some(message),
+                // 在输入框里打字，或者宿主答不上来：不发。
+                Ok(true) | Err(_) => None,
+            }
+        }))
+        .and_then(Task::done)
+}
+
+/// iced 宿主查条里的输入框有没有焦点：对窗口跑一次焦点操作，查完回话；等的那件活已经被丢掉时没人收。
+pub fn iced_find_input_focused<T: Send + 'static>(
+    reply: futures::channel::oneshot::Sender<bool>,
+) -> iced::Task<T> {
+    let mut reply = Some(reply);
+    iced::advanced::widget::operate(FindInputFocusCheck {
         target: find_input_id(),
         focused: false,
-        message,
-    }))
+    })
+    .then(move |focused| {
+        if let Some(reply) = reply.take() {
+            // 等的那件活已经被丢掉时没人收。
+            let _ = reply.send(focused);
+        }
+        iced::Task::none()
+    })
 }
 
-struct FindInputFocusCheck<T> {
+struct FindInputFocusCheck {
     target: widget::Id,
     focused: bool,
-    message: T,
 }
 
-impl<T: Clone + Send + 'static> Operation<T> for FindInputFocusCheck<T> {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+impl Operation<bool> for FindInputFocusCheck {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<bool>)) {
         operate(self);
     }
 
@@ -74,12 +97,8 @@ impl<T: Clone + Send + 'static> Operation<T> for FindInputFocusCheck<T> {
         }
     }
 
-    fn finish(&self) -> Outcome<T> {
-        if self.focused {
-            Outcome::None
-        } else {
-            Outcome::Some(self.message.clone())
-        }
+    fn finish(&self) -> Outcome<bool> {
+        Outcome::Some(self.focused)
     }
 }
 

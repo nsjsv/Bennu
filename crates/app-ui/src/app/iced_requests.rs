@@ -46,6 +46,10 @@ pub(crate) fn into_iced<T: Send + 'static>(request: UiRequest) -> iced::Task<T> 
                 iced::Task::none()
             })
         }
+        UiRequest::MeasureDisplay(reply) => bennu_preview::task::iced_measure_display(reply),
+        UiRequest::ReadPreviewFindFocus(reply) => {
+            bennu_preview::text_find_bar::iced_find_input_focused(reply)
+        }
         UiRequest::ReadTextFocus(reply) => {
             let mut reply = Some(reply);
             super::text_input_shortcuts::read_text_focus().then(move |focus| {

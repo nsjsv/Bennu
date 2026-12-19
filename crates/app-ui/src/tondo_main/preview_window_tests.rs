@@ -30,6 +30,7 @@ fn shell() -> MainShell {
         thumbnails: RefCell::<thumbnails::Thumbnails>::default(),
         preview_pictures: preview_pictures::PreviewPictures::default(),
         preview_window: PreviewWindowShell::default(),
+        screen: None,
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
         clipboard_read: None,
@@ -128,4 +129,30 @@ fn the_window_size_becomes_the_content_size_and_losing_focus_closes_an_unpinned_
         "没固定，失焦就关"
     );
     assert!(window(&shell).is_none());
+}
+
+#[test]
+fn the_preview_measures_the_screen_the_platform_reported() {
+    use tondo_ui::App;
+    let mut shell = shell();
+    let (reply, answer) = futures::channel::oneshot::channel();
+    shell.perform(crate::ui_request::UiRequest::MeasureDisplay(reply));
+    assert!(
+        futures::executor::block_on(answer).is_err(),
+        "平台还没说过：量不了"
+    );
+    shell.screen(
+        tondo_ui::MAIN_WINDOW,
+        tondo::Screen {
+            pixels: (2560, 1440),
+            scale: 1.5,
+        },
+    );
+    let (reply, answer) = futures::channel::oneshot::channel();
+    shell.perform(crate::ui_request::UiRequest::MeasureDisplay(reply));
+    let display = futures::executor::block_on(answer)
+        .expect("量到了")
+        .expect("有屏幕");
+    assert_eq!(display.pixels, iced::Size::new(2560, 1440));
+    assert_eq!(display.scale_factor, 1.5);
 }

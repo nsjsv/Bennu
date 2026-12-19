@@ -307,20 +307,7 @@ pub fn start_video_preview_audio_command(
 
 /// 量屏幕：最近打开的窗口（独立预览窗口还没开时就是主窗口）所在显示器。
 fn measure_display_command() -> Task<Option<DisplayMetrics>> {
-    crate::task::iced(iced::window::latest()).then(|window| match window {
-        Some(window) => crate::task::iced(iced::window::monitor_size(window)).then(move |logical| {
-            crate::task::iced(iced::window::scale_factor(window)).map(move |scale_factor| {
-                logical.map(|size| DisplayMetrics {
-                    pixels: iced::Size::new(
-                        (size.width * scale_factor).round() as u32,
-                        (size.height * scale_factor).round() as u32,
-                    ),
-                    scale_factor,
-                })
-            })
-        }),
-        None => Task::done(None),
-    })
+    crate::task::measure_display()
 }
 
 /// 只量屏幕、记下来（文档按物理像素渲染页面要缩放倍数，独立预览窗口按它收住尺寸）。宿主在自己的窗口

@@ -127,6 +127,18 @@ impl Panel {
     }
 
     fn with_engine(engine: PreviewEngine, picture: Option<tondo_ui::Image>) -> Self {
+        Self::sized(engine, picture, WIDTH)
+    }
+
+    /// 比停靠栏宽的地方（预览窗口那么宽）。
+    fn sized(engine: PreviewEngine, picture: Option<tondo_ui::Image>, width: u32) -> Self {
+        let mut panel = Self::unsettled(engine, picture, width);
+        panel.settle();
+        panel
+    }
+
+    /// 还没画：一直在动的（转圈）用 [`Self::frames`] 画几帧看，等不到不动。
+    fn unsettled(engine: PreviewEngine, picture: Option<tondo_ui::Image>, width: u32) -> Self {
         let mut runtime = Runtime::new(Host {
             engine,
             sent: Vec::new(),
@@ -136,18 +148,32 @@ impl Panel {
         runtime.configure(
             MAIN_WINDOW,
             Size {
-                width: WIDTH,
+                width,
                 height: HEIGHT,
             },
             1.0,
         );
-        let mut panel = Self {
+        Self {
             runtime,
-            canvas: Canvas::new(WIDTH, HEIGHT),
+            canvas: Canvas::new(width, HEIGHT),
             now: Instant::now(),
-        };
-        panel.settle();
-        panel
+        }
+    }
+
+    /// 一帧一帧画 `count` 帧，每帧过 1/60 秒。
+    fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.runtime.paint(
+                MAIN_WINDOW,
+                FrameContext {
+                    now: self.now,
+                    previous_frame: Duration::ZERO,
+                },
+                &mut self.canvas,
+                &mut Damage::default(),
+            );
+            self.now += Duration::from_micros(16_667);
+        }
     }
 
     fn settle(&mut self) {
@@ -221,7 +247,11 @@ fn a_file_without_a_preview_shows_its_name_type_and_size() {
         type_name: Some("Raw disk image".to_owned()),
         size: Some(2048),
     })));
-    assert!(panel.find("disk.img").is_some(), "写着名字");
+    let (name_x, _) = panel.find("disk.img").expect("写着名字");
+    assert!(
+        (name_x - f64::from(WIDTH) / 2.0).abs() <= 1.0,
+        "名字在正中：{name_x}"
+    );
     assert!(
         panel
             .find("Raw\u{a0}disk\u{a0}image\u{a0}· 2.0\u{a0}KiB")
@@ -784,4 +814,29 @@ fn a_video_fills_the_width_at_its_ratio_keeps_its_place_before_the_first_frame_a
             PreviewMessage::MediaKey(crate::preview_message::MediaKeyCommand::SeekForward(_)),
         ]
     ));
+}
+
+#[test]
+fn a_wide_window_keeps_centered_content_in_its_middle() {
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(PreviewState::Ready(PreviewContent::FileFacts(FileFacts {
+        path: PathBuf::from("/data/disk.img"),
+        kind: FileKind::File,
+        type_name: None,
+        size: None,
+    })));
+    let mut panel = Panel::sized(engine, None, 748);
+    let (x, _) = panel.find("disk.img").expect("写着名字");
+    assert!((x - 374.0).abs() <= 1.0, "在正中：{x}");
+}
+
+#[test]
+fn a_wide_window_keeps_the_waiting_hint_in_its_middle() {
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(PreviewState::Loading(PathBuf::from("/data/big.png")));
+    let mut panel = Panel::unsettled(engine, None, 748);
+    // 等过半秒才淡入。
+    panel.frames(90);
+    let (x, _) = panel.find("Loading preview...").expect("等久了露出来");
+    assert!((x - 374.0).abs() <= 1.0, "在正中：{x}");
 }

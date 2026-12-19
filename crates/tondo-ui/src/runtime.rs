@@ -670,6 +670,10 @@ mod gestures_tests;
 mod shortcuts_tests;
 
 #[cfg(test)]
+#[path = "scroll_bar_tests.rs"]
+mod scroll_bar_tests;
+
+#[cfg(test)]
 #[path = "split_button_tests.rs"]
 mod split_button_tests;
 

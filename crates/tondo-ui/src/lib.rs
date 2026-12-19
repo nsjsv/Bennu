@@ -57,6 +57,7 @@ mod widgets {
     pub mod reveal;
     pub mod ring;
     pub mod scroll;
+    pub mod scroll_bar;
     pub(crate) mod scroller;
     pub mod segmented;
     pub mod shortcuts;
@@ -140,6 +141,7 @@ pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, Reorder
 pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};
+pub use widgets::scroll_bar::{scroll_bar, ScrollBar};
 /// 滚动区右边留给滚动条的那一条多宽（逻辑像素）：里面的东西要和外面的左右对称时扣掉它。
 pub const SCROLL_GUTTER: f32 = widgets::scroller::GUTTER;
 pub use widgets::popover::{popover, Popover};

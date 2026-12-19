@@ -291,6 +291,21 @@ impl Scroller {
         self.offset.jump_to(offset.max(0.0));
     }
 
+    /// 滚到了哪：0 是顶，1 是底（内容放得下时是 0）。
+    pub(crate) fn fraction(&self) -> f64 {
+        let max = self.max_offset();
+        if max <= 0.0 {
+            0.0
+        } else {
+            (self.offset.value() / max).clamp(0.0, 1.0)
+        }
+    }
+
+    /// 正按着滑块在拖。
+    pub(crate) fn grabbing(&self) -> bool {
+        self.grab.is_some()
+    }
+
     /// 看得见的长度（逻辑像素，上次排版量的）：翻页翻这么多。
     pub(crate) fn viewport(&self) -> f64 {
         self.viewport

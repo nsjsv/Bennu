@@ -147,6 +147,7 @@ mod row_position;
 mod tondo_document_view;
 mod tondo_find_bar;
 mod tondo_media;
+mod tondo_sqlite;
 mod tondo_text_viewer;
 mod tondo_tree;
 pub mod zoom_tiles;

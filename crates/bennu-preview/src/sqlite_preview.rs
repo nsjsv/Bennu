@@ -34,6 +34,8 @@ pub enum SqlitePreviewMessage {
     SqlTextChanged(String),
     SqlSubmitted,
     SqlFinished(u64, Result<SqliteRows, String>),
+    /// Tondo 的分栏拖着报的表列表宽（逻辑像素）：分栏自己守着两边的最小宽。
+    TablesResized(f32),
 }
 
 pub async fn load_sqlite_preview(path: PathBuf) -> Result<SqliteDatabasePreview, String> {

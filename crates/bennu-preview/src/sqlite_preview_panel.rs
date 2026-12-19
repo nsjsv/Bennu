@@ -267,7 +267,7 @@ where
     )
 }
 
-fn cell_text(value: &SqliteCell) -> String {
+pub(crate) fn cell_text(value: &SqliteCell) -> String {
     match value {
         SqliteCell::Null => "NULL".to_owned(),
         SqliteCell::Integer(value) => value.to_string(),

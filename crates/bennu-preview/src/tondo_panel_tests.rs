@@ -625,3 +625,55 @@ fn a_song_shows_its_name_and_the_play_button_and_keys_reach_the_player() {
         ]
     ));
 }
+
+#[test]
+fn a_database_lists_its_tables_shows_the_first_one_and_a_click_picks_another() {
+    use crate::sqlite_preview::{
+        SqliteCell, SqliteDatabasePreview, SqliteTableData, SqliteTableSummary,
+    };
+    let database = SqliteDatabasePreview {
+        tables: vec![
+            SqliteTableSummary {
+                name: "songs".to_owned(),
+                row_count: 2,
+            },
+            SqliteTableSummary {
+                name: "artists".to_owned(),
+                row_count: 7,
+            },
+        ],
+    };
+    let path = PathBuf::from("/data/library.db");
+    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    drop(engine.start_sqlite_preview(path.clone(), &database));
+    let state = engine.sqlite_preview.as_mut().expect("刚建好");
+    state.table_data = Some(SqliteTableData {
+        table: "songs".to_owned(),
+        columns: vec!["title".to_owned(), "plays".to_owned()],
+        rows: vec![
+            vec![
+                SqliteCell::Text("Morning".to_owned()),
+                SqliteCell::Integer(12),
+            ],
+            vec![SqliteCell::Text("Night".to_owned()), SqliteCell::Null],
+        ],
+        truncated: false,
+    });
+    engine.preview = Some(PreviewState::Ready(PreviewContent::Sqlite(database)));
+    engine.preview_shown_path = Some(path);
+    let mut panel = Panel::with_engine(engine, None);
+    for words in ["songs", "artists", "7", "title", "Morning", "12", "NULL"] {
+        assert!(panel.find(words).is_some(), "有 {words}");
+    }
+    let (title_x, _) = panel.find("title").expect("列头");
+    let (songs_x, _) = panel.find("songs").expect("表名");
+    assert!(title_x > songs_x, "数据在表列表右边");
+    let artists = panel.find("artists").expect("第二个表");
+    panel.click(artists);
+    assert!(matches!(
+        &panel.runtime.app().sent[..],
+        [PreviewMessage::SqlitePreview(
+            crate::sqlite_preview::SqlitePreviewMessage::TableSelected(name)
+        )] if name == "artists"
+    ));
+}

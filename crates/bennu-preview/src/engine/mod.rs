@@ -438,6 +438,7 @@ pub use pointer::PointerInterest;
 pub use remote_cache::RemotePreviewCacheCompletion;
 pub use size_check::{FileSizeMeasured, SizeCheck};
 pub use sqlite::{SqlitePreviewState, SqliteTablesResizeDrag, SQLITE_DEFAULT_TABLES_WIDTH};
+pub(crate) use sqlite::{SQLITE_DATA_MIN_WIDTH, SQLITE_TABLES_MIN_WIDTH};
 pub use windows::{
     animated_image_preview_size_from_dimensions, clamp_preview_size_to_minimum,
     default_preview_size, image_preview_initial_fit_max_size, image_preview_size_from_dimensions,

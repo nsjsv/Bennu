@@ -30,8 +30,8 @@ pub struct SqlitePreviewState {
 
 /// 表列表默认宽度；拖动分隔条后随会话保持。
 pub const SQLITE_DEFAULT_TABLES_WIDTH: f32 = 240.0;
-const SQLITE_TABLES_MIN_WIDTH: f32 = 140.0;
-const SQLITE_DATA_MIN_WIDTH: f32 = 320.0;
+pub(crate) const SQLITE_TABLES_MIN_WIDTH: f32 = 140.0;
+pub(crate) const SQLITE_DATA_MIN_WIDTH: f32 = 320.0;
 
 /// 表列表宽度拖动：记录起点，移动时按指针位移调整宽度。
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +106,12 @@ impl super::PreviewEngine {
             SqlitePreviewMessage::TabSelected(tab) => {
                 if let Some(state) = self.active_sqlite_preview_mut() {
                     state.active_tab = tab;
+                }
+                Task::none()
+            }
+            SqlitePreviewMessage::TablesResized(width) => {
+                if let Some(state) = self.active_sqlite_preview_mut() {
+                    state.tables_width = width;
                 }
                 Task::none()
             }

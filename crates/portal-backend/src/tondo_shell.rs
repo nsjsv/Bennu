@@ -9,6 +9,7 @@ mod editing;
 mod files;
 mod footer;
 mod keys;
+mod phone_receive;
 mod preview;
 mod sidebar;
 mod thumbnails;

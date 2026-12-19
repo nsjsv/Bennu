@@ -30,9 +30,12 @@ pub(super) fn picker_window(
     let state = shell.windows.state(window);
     let sheet = container(column![
         toolbar(shell, portal, session, state),
-        container(files::files(portal, session))
-            .width(fill())
-            .height(fill()),
+        container(
+            super::phone_receive::panel(shell, portal, session)
+                .unwrap_or_else(|| files::files(portal, session))
+        )
+        .width(fill())
+        .height(fill()),
         footer::footer(shell, portal, session),
     ])
     .background(Tone::Card)

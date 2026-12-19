@@ -186,8 +186,8 @@ impl PortalShell {
         }
     }
 
-    /// 预览要画的这张图；还没换好时先没有，换好了界面会重画。
-    fn preview_picture(&self, handle: &Handle) -> Option<tondo::Image> {
+    /// 预览要画的这张图（也画从手机接收的二维码）；还没换好时先没有，换好了界面会重画。
+    pub(super) fn preview_picture(&self, handle: &Handle) -> Option<tondo::Image> {
         let lookup = self.preview_pictures.borrow_mut().lookup(handle);
         match lookup {
             PreviewLookup::Ready(image) => Some(image),

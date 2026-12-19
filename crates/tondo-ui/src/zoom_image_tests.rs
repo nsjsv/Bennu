@@ -74,3 +74,26 @@ fn zooming_glides_and_panning_follows_at_once() {
     harness.frame();
     assert_eq!(harness.pixel(10, 50), BLUE);
 }
+
+struct Detailed;
+
+impl App for Detailed {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let blue = Image::from_rgba(1, 1, vec![0, 0, 255, 255]).expect("一个像素");
+        // 整张是红蓝两半，左上那八分之一盖一块蓝的。
+        zoom_image(Some(halves()), 2.0, 1.0)
+            .piece(blue, [0.0, 0.0, 0.25, 0.5])
+            .pixelated(true)
+            .into()
+    }
+}
+
+#[test]
+fn a_piece_covers_its_part_of_the_picture() {
+    let mut harness = Harness::new(Detailed, 100, 100);
+    harness.settle();
+    // 图摆在 0..100 × 25..75：那块是 0..25 × 25..50。
+    assert_eq!(harness.pixel(10, 30), BLUE);
+    assert_eq!(harness.pixel(10, 60), RED, "那块以外照旧");
+    assert_eq!(harness.pixel(40, 30), RED);
+}

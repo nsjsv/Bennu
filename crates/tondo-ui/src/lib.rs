@@ -93,6 +93,11 @@ pub use tondo::{
     Activation, ClipboardWrite, DragOrigin, Parent, PointerShape, PopupSide, Rendering,
     SystemSettings, Tray, TrayEvent, TrayItem, Window, WindowId, WindowState, MAIN_WINDOW,
 };
+
+/// 键盘上按的键（接键的控件交给应用的，如 [`Gestures::on_key`]）。和描述里认控件的 [`Key`] 不是一回事。
+pub mod keyboard {
+    pub use tondo::{Key, KeyInput, Modifiers};
+}
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
@@ -109,7 +114,7 @@ pub use widgets::dock::{dock, Dock, DockDrop};
 pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};
-pub use widgets::gestures::{gestures, Gestures, Wheel};
+pub use widgets::gestures::{gestures, Gestures, KeyAction, Wheel};
 pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};

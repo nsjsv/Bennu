@@ -1,11 +1,11 @@
-//! 接一块地方上的指针手势交给应用：按下、按着拖、松开、滚轮、双击、离开，还有这块多大（放大看图时要知道
+//! 接一块地方上的指针手势交给应用：按下、按着拖、松开、滚轮、双击、离开、按下以后按的键，还有这块多大（放大看图时要知道
 //! 整张图放进来是多大、能拖多远）。位置都是相对这块左上角的逻辑像素。里面的控件先收到事件，没用掉的才到这里。
 //!
 //! 指针在上面是能抓着拖的样子，按着时是抓着的样子。
 
 use std::rc::Rc;
 
-use tondo::{PointerButton, PointerShape, ScrollDelta};
+use tondo::{KeyInput, PointerButton, PointerShape, ScrollDelta};
 
 use super::press::Clicks;
 use crate::element::Element;
@@ -24,6 +24,9 @@ pub enum Wheel {
 type At<S> = Rc<dyn Fn(&mut S, f32, f32)>;
 type Plain<S> = Rc<dyn Fn(&mut S)>;
 type Scrolled<S> = Rc<dyn Fn(&mut S, Wheel, f32, f32)>;
+/// 这个键要不要、要了做什么。
+pub type KeyAction<S> = Box<dyn FnOnce(&mut S)>;
+type Keys<S> = Rc<dyn Fn(&KeyInput) -> Option<KeyAction<S>>>;
 
 pub struct Gestures<S: 'static> {
     content: Option<Element<S>>,
@@ -35,6 +38,7 @@ pub struct Gestures<S: 'static> {
     on_double_click: Option<At<S>>,
     on_leave: Option<Plain<S>>,
     on_size: Option<At<S>>,
+    on_key: Option<Keys<S>>,
     pressed: bool,
     clicks: Clicks,
     /// 排出来多大（逻辑像素），和已经告诉应用的那个。
@@ -54,6 +58,7 @@ pub fn gestures<S: 'static>(content: impl Into<Element<S>>) -> Gestures<S> {
         on_double_click: None,
         on_leave: None,
         on_size: None,
+        on_key: None,
         pressed: false,
         clicks: Clicks::default(),
         size: (0.0, 0.0),
@@ -103,6 +108,12 @@ impl<S: 'static> Gestures<S> {
         self
     }
 
+    /// 按下以后拿键盘焦点，按的键先问它：要就交回要做的事，不要的接着往外交（放大看图时按 +、-、0、1）。
+    pub fn on_key(mut self, keys: impl Fn(&KeyInput) -> Option<KeyAction<S>> + 'static) -> Self {
+        self.on_key = Some(Rc::new(keys));
+        self
+    }
+
     fn local<T>(&self, cx: &EventCx<'_, T>, x: f64, y: f64) -> (f32, f32) {
         let bounds = cx.bounds();
         let scale = f64::from(cx.scale());
@@ -133,6 +144,7 @@ impl<S: 'static> Widget<S> for Gestures<S> {
         self.on_double_click = incoming.on_double_click;
         self.on_leave = incoming.on_leave;
         self.on_size = incoming.on_size;
+        self.on_key = incoming.on_key;
         Change::NONE
     }
 
@@ -191,6 +203,9 @@ impl<S: 'static> Widget<S> for Gestures<S> {
                 let clicks = self.clicks.press(cx, x, y);
                 self.pressed = true;
                 cx.capture_pointer();
+                if self.on_key.is_some() {
+                    cx.request_focus();
+                }
                 if let Some(action) = self.on_press.clone() {
                     cx.update(|app| action(app, local_x, local_y));
                 }
@@ -231,6 +246,13 @@ impl<S: 'static> Widget<S> for Gestures<S> {
                 cx.update(|app| action(app, wheel, local_x, local_y));
                 Status::Handled
             }
+            Event::Key(ref input) => {
+                let Some(action) = self.on_key.as_ref().and_then(|keys| keys(input)) else {
+                    return Status::Ignored;
+                };
+                cx.update(action);
+                Status::Handled
+            }
             Event::Hovered(false) if !self.pressed => {
                 if let Some(action) = self.on_leave.clone() {
                     cx.update(|app| action(app));
@@ -239,6 +261,10 @@ impl<S: 'static> Widget<S> for Gestures<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn focusable(&self) -> bool {
+        self.on_key.is_some()
     }
 
     fn pointer_shape(&self) -> PointerShape {

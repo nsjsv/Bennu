@@ -38,7 +38,7 @@ impl StripEditing {
     /// 指针横坐标 `x` 对应的插入位置：插在中线在它右边的第一项前面；都在左边就放最后。
     /// `slots` 是这条栏里露着的项（布局下标、中线横坐标），按从左到右的顺序。位置按不画被拖起
     /// 那一项之后的序列算，和 `ToolbarLayout::insert` 一致。
-    pub(super) fn drop_index(
+    pub(crate) fn drop_index(
         &self,
         slots: impl IntoIterator<Item = (usize, f32)>,
         x: f32,

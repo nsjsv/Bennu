@@ -9,6 +9,7 @@ use tondo_ui::{
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
+use super::toolbar_editing::{self, covered};
 use super::trash_notice::trash_notice;
 use super::{bottom_bar, dialogs, dock, files, sidebar, super_box, tabs, terminal, MainShell};
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
@@ -35,7 +36,12 @@ pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     let window = column![dialogs::dialogs(shell), error_notice(shell), body(shell)];
     // 落点那一层一直在（没有时是空的）：有没有它窗口的树都一样，拖着标签的那一块不被换掉，不丢正抓着的指针。
     let target = split_target(shell).unwrap_or_else(|| space(0, 0).into());
-    layers(vec![window.into(), target]).into()
+    layers(vec![
+        window.into(),
+        target,
+        toolbar_editing::drag_ghost(shell),
+    ])
+    .into()
 }
 
 /// 按住 Ctrl+Shift 拖着标签时，松手会分到的那一半：状态机按窗口里的位置算好，这里垫一块淡淡的强调色。
@@ -80,10 +86,10 @@ fn body(shell: &MainShell) -> Element<MainShell> {
     let width = browser.sidebar_layout_width();
     // 悬浮的侧栏四周空着：拖的缝在空白外面，报给状态机的是卡片本身多宽。
     let (rail, margin, background) = match browser.user_config().sidebar_style {
-        SidebarStyle::Embedded => (rail(shell), 0.0, Tone::Window),
+        SidebarStyle::Embedded => (covered(shell, rail(shell), false), 0.0, Tone::Window),
         SidebarStyle::Floating => (
             container(
-                container(rail(shell))
+                container(covered(shell, rail(shell), false))
                     .background(Tone::Raised)
                     .corner(Corner::Panel)
                     .border(Tone::Outline, 1.0)
@@ -202,7 +208,7 @@ fn sheet(
     let mut parts = vec![
         toolbar::toolbar(shell, start, end),
         super_box::super_box(shell),
-        dock::with_dock(shell, files),
+        covered(shell, dock::with_dock(shell, files), true),
     ];
     parts.extend(bottom_bar::bottom_bar(shell));
     let content = tondo_ui::column(parts).width(fill()).height(fill()).into();

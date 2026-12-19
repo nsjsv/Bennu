@@ -142,7 +142,8 @@ fn split_drag(
         .into()
 }
 
-fn pointer_at(shell: &mut MainShell, x: f32, y: f32) {
+/// 指针在窗口里的哪（逻辑像素）交给状态机：拖标签、拖工具栏的项都按它量。
+pub(super) fn pointer_at(shell: &mut MainShell, x: f32, y: f32) {
     let window = shell.browser.main_window_id();
     shell.dispatch(Message::CursorMoved {
         window,

@@ -143,6 +143,7 @@ pub(crate) mod toolbar;
 pub(crate) mod toolbar_editing;
 pub(crate) mod toolbar_file_drop;
 pub(crate) mod toolbar_icons;
+pub(crate) mod toolbar_palette;
 pub(crate) mod transfer;
 pub(crate) mod transfer_service;
 mod trash;

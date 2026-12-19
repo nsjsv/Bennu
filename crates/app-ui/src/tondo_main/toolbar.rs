@@ -7,17 +7,18 @@ use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, Breadcrum
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    container, drag_window, fill, gestures, icon, icon_button, item, picture_button, row,
-    scroll_across, space, squeeze, suggestions, text, text_input, tooltip, window_button, Align,
-    Corner, Edges, Element, Stack, TextSize, Tone, WindowButton,
+    container, context_menu, drag_window, fill, gestures, icon, icon_button, item, menu_item,
+    picture_button, row, scroll_across, space, squeeze, suggestions, text, text_input, tooltip,
+    window_button, Align, Corner, Edges, Element, TextSize, Tone, WindowButton,
 };
 
 use super::files::dropped_into;
+use super::toolbar_editing::editing_strip;
 use super::MainShell;
-use crate::app::toolbar::{ToolbarButtonState, ToolbarPress, ACTION_ICON};
+use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::{BrowserLocation, FileDropTarget, Message};
-use crate::toolbar::{RowItems, ToolbarItem};
+use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status::keyboard_status;
 
 pub(super) const HEADER_HEIGHT: f32 = 52.0;
@@ -38,12 +39,10 @@ pub(super) fn toolbar(
     let mut rows = top
         .rows
         .iter()
-        .map(|row_items| strip(shell, &top.slots, row_items));
+        .enumerate()
+        .map(|(at, row_items)| strip(shell, ToolbarBar::Top, at, &top.slots, row_items));
     let mut first = start;
-    first.push(
-        rows.next()
-            .map_or_else(|| space(fill(), 0).into(), Element::from),
-    );
+    first.push(rows.next().unwrap_or_else(|| space(fill(), 0).into()));
     first.extend(end);
     let mut bars = vec![Element::from(
         row(first)
@@ -51,22 +50,47 @@ pub(super) fn toolbar(
             .align(Align::Center)
             .height(HEADER_HEIGHT),
     )];
-    bars.extend(rows.map(|each| Element::from(each.height(SECOND_ROW_HEIGHT))));
-    drag_window(tondo_ui::column(bars).padding(Edges {
-        left: INSET,
-        right: INSET,
-        ..Edges::ZERO
-    }))
+    bars.extend(rows.map(|each| container(each).height(SECOND_ROW_HEIGHT).into()));
+    with_toolbar_menu(
+        shell,
+        drag_window(tondo_ui::column(bars).padding(Edges {
+            left: INSET,
+            right: INSET,
+            ..Edges::ZERO
+        }))
+        .into(),
+    )
+}
+
+/// 右键一条栏：只有「自定义工具栏…」，移除只在编辑时拖出栏外。编辑时右键是给栏上的项换图标，空白处没有菜单。
+pub(super) fn with_toolbar_menu(shell: &MainShell, bar: Element<MainShell>) -> Element<MainShell> {
+    if shell.browser.toolbar_editing.is_some() {
+        return bar;
+    }
+    context_menu(bar, |shell: &MainShell| {
+        vec![menu_item(tr!("Customize Toolbars…"))
+            .icon(shell.pictures.symbol(IconSymbol::Pencil))
+            .on_press(|shell: &mut MainShell| {
+                shell.dispatch(Message::Toolbar(ToolbarMessage::CustomizeRequested));
+            })]
+    })
     .into()
 }
 
-/// 一条栏里的一行：这一行里、这一刻有的那几项（顶部、底部一样）。
+/// 一条栏里的第 `at` 行：这一行里、这一刻有的那几项（顶部、底部一样）。摆工具栏时换成能拖着摆的那一行。
 pub(super) fn strip(
     shell: &MainShell,
+    bar: ToolbarBar,
+    at: usize,
     slots: &[(Option<usize>, ToolbarItem)],
     row_items: &RowItems,
-) -> Stack<MainShell> {
+) -> Element<MainShell> {
     let browser = &shell.browser;
+    if let Some(editing) = &browser.toolbar_editing {
+        // 一条栏最多两行，再加编辑时那条空行。
+        let strip = u8::try_from(at).expect("一条栏只有几行");
+        return editing_strip(shell, editing, bar, strip, slots, row_items);
+    }
     let items = slots
         .iter()
         .enumerate()
@@ -75,10 +99,14 @@ pub(super) fn strip(
         })
         .map(|(_, (_, item))| item_element(shell, item))
         .collect();
-    row(items).gap(4.0).align(Align::Center).width(fill())
+    row(items)
+        .gap(4.0)
+        .align(Align::Center)
+        .width(fill())
+        .into()
 }
 
-fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
+pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     let browser = &shell.browser;
     if let Some(press) = browser.toolbar_press(item) {
         return pressable(shell, press);

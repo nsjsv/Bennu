@@ -38,6 +38,7 @@ mod terminal;
 mod terminal_grid;
 mod thumbnails;
 mod toolbar;
+mod toolbar_editing;
 mod transfer_dialogs;
 mod trash_notice;
 mod view;

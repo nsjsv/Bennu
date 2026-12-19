@@ -5,7 +5,7 @@ use tondo_ui::{
     container, fill, icon, item, row, rule, text, tooltip, Align, Edges, Element, TextSize, Tone,
 };
 
-use super::toolbar::strip;
+use super::toolbar::{strip, with_toolbar_menu};
 use super::MainShell;
 use crate::formatting::format_file_size;
 use crate::model::Message;
@@ -31,19 +31,27 @@ pub(super) fn bottom_bar(shell: &MainShell) -> Option<Element<MainShell>> {
     }
     let strips = rows
         .iter()
-        .map(|row_items| strip(shell, &slots, row_items).height(ROW_HEIGHT).into())
+        .enumerate()
+        .map(|(at, row_items)| {
+            container(strip(shell, ToolbarBar::Bottom, at, &slots, row_items))
+                .height(ROW_HEIGHT)
+                .into()
+        })
         .collect();
     Some(
         tondo_ui::column(vec![
             rule().into(),
-            container(tondo_ui::column(strips))
-                .padding(Edges {
-                    left: INSET,
-                    right: INSET,
-                    ..Edges::ZERO
-                })
-                .width(fill())
-                .into(),
+            with_toolbar_menu(
+                shell,
+                container(tondo_ui::column(strips))
+                    .padding(Edges {
+                        left: INSET,
+                        right: INSET,
+                        ..Edges::ZERO
+                    })
+                    .width(fill())
+                    .into(),
+            ),
         ])
         .into(),
     )

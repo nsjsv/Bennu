@@ -677,3 +677,111 @@ fn a_database_lists_its_tables_shows_the_first_one_and_a_click_picks_another() {
         )] if name == "artists"
     ));
 }
+
+fn clip(frame: Option<Arc<crate::video_surface::VideoPicture>>) -> PreviewState {
+    use crate::video_preview::{
+        VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
+    };
+    let color = VideoColor {
+        matrix: YuvMatrix::Bt709,
+        transfer: VideoTransfer::Sdr,
+        primaries: VideoPrimaries::Bt709,
+    };
+    PreviewState::Ready(PreviewContent::Video {
+        path: PathBuf::from("/videos/harbor.mp4"),
+        details: Arc::new(crate::preview::VideoPreviewDetails {
+            len: 4096,
+            probe: VideoProbe {
+                duration: Some(Duration::from_secs(95)),
+                container: None,
+                bit_rate: None,
+                video: Some(VideoStreamFacts {
+                    ordinal: 0,
+                    codec: "h264".to_owned(),
+                    width: 1280,
+                    height: 720,
+                    sample_aspect: (1, 1),
+                    frame_rate: Some((30, 1)),
+                    rotation: 0,
+                    pixel_format: None,
+                    color,
+                    interlaced: false,
+                    bit_rate: None,
+                }),
+                audio_tracks: Vec::new(),
+                subtitle_tracks: Vec::new(),
+            },
+            subtitles: Vec::new(),
+        }),
+        frame,
+    })
+}
+
+/// 16:9 的一帧红（BT.709 有限范围的纯红），和探测到的显示比例一样（出帧计划保证）。
+fn red_picture() -> Arc<crate::video_surface::VideoPicture> {
+    use crate::video_preview::{VideoColor, VideoPrimaries, VideoTransfer, YuvMatrix};
+    let (width, height) = (32, 18);
+    let mut bytes = vec![63; width * height];
+    for _ in 0..(width * height / 4) {
+        bytes.extend([102, 240]);
+    }
+    Arc::new(crate::video_surface::VideoPicture::new(
+        width as u32,
+        height as u32,
+        crate::video_surface::SampleDepth::Eight,
+        VideoColor {
+            matrix: YuvMatrix::Bt709,
+            transfer: VideoTransfer::Sdr,
+            primaries: VideoPrimaries::Bt709,
+        },
+        bytes,
+    ))
+}
+
+/// 画成红色（差一两级也算）的那一块：左、右、上、下。
+fn reddish_area(panel: &Panel) -> Option<(u32, u32, u32, u32)> {
+    let reds: Vec<(u32, u32)> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, g, b, _] = panel.canvas.rgba_at(x, y);
+            r > 245 && g < 10 && b < 10
+        })
+        .collect();
+    let left = reds.iter().map(|p| p.0).min()?;
+    let right = reds.iter().map(|p| p.0).max()?;
+    let top = reds.iter().map(|p| p.1).min()?;
+    let bottom = reds.iter().map(|p| p.1).max()?;
+    Some((left, right, top, bottom))
+}
+
+#[test]
+fn a_video_fills_the_width_at_its_ratio_keeps_its_place_before_the_first_frame_and_a_click_reaches_the_engine(
+) {
+    let mut waiting = Panel::showing(clip(None));
+    assert_eq!(reddish_area(&waiting), None, "第一帧还没到");
+    let name_before = waiting.find("harbor.mp4").expect("文件名");
+
+    let mut panel = Panel::showing(clip(Some(red_picture())));
+    let (left, right, top, bottom) = reddish_area(&panel).expect("画了这一帧");
+    assert_eq!((left, right + 1), (0, WIDTH), "按宽铺满");
+    assert!(
+        (bottom + 1 - top).abs_diff(WIDTH * 9 / 16) <= 1,
+        "高按 16:9"
+    );
+    assert_eq!(
+        panel.find("harbor.mp4"),
+        Some(name_before),
+        "帧到了下面那块不跳"
+    );
+    assert!(panel.find("1:35").is_some(), "时长");
+
+    panel.click((f64::from(WIDTH / 2), f64::from(top + 20)));
+    panel.key(Key::Right, None, Modifiers::default());
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [
+            PreviewMessage::VideoPreviewSurfacePressed,
+            PreviewMessage::MediaKey(crate::preview_message::MediaKeyCommand::SeekForward(_)),
+        ]
+    ));
+}

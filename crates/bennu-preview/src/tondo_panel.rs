@@ -41,7 +41,7 @@ use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, Text
 use crate::text_view::TextViewSettings;
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
-use crate::tondo_media::audio_dock;
+use crate::tondo_media::{audio_dock, video_dock};
 use crate::tondo_sqlite::sqlite_dock;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::archive_tree;
@@ -144,6 +144,14 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
         }) => (
             ("audio", path.clone()),
             audio_dock(host, path, details, cover.as_ref()),
+        ),
+        PreviewState::Ready(PreviewContent::Video {
+            path,
+            details,
+            frame,
+        }) => (
+            ("video", path.clone()),
+            video_dock(host, path, details, frame.as_ref()),
         ),
         PreviewState::Ready(PreviewContent::Sqlite(database)) => {
             (("sqlite", shown_path(engine)), sqlite_dock(host, database))

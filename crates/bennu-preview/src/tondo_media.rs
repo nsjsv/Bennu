@@ -1,8 +1,9 @@
-//! Tondo 画的停靠栏音频（以后视频也用这里的播放条）：封面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
+//! Tondo 画的停靠栏音频、视频：封面或画面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
 //! 和 iced 版（`docked_media_panel`）看的是同一份状态：播到哪、在不在放在引擎里，倍速、音量、播完怎么办在媒体设置里。
 //! 下面那块先排，剩下的高再给封面按比例放（`Length::Shrink`），窄而矮的格子里也挤不掉播放键。
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bennu_localization::format_duration;
@@ -11,19 +12,22 @@ use iced::widget::image::Handle as ImageHandle;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{
     column, container, fill, fitted, gestures, icon, icon_button, image, menu_button, menu_item,
-    paragraph, row, slider, space, text, tooltip, Align, Element, KeyAction, Length, TextSize,
-    Tone,
+    paragraph, row, slider, space, text, tooltip, video, Align, Element, KeyAction, Length,
+    TextSize, Tone,
 };
 
 use crate::audio_preview_panel::{
     audio_end_action_label, audio_is_starting_or_playing, file_summary, status_line,
 };
-use crate::audio_track_text::{track_subtitle, track_title};
+use crate::audio_track_text::{fact_line, track_subtitle, track_title};
 use crate::media_controls::end_action_icon;
-use crate::preview::AudioPreviewDetails;
+use crate::preview::{AudioPreviewDetails, VideoPreviewDetails, VideoPreviewPlaybackStatus};
 use crate::preview_config::{MediaEndAction, PlaybackSpeed};
 use crate::preview_message::{MediaKeyCommand, PreviewMessage};
 use crate::tondo_panel::PreviewHost;
+use crate::video_preview_panel::video_end_action_label;
+use crate::video_surface::VideoPicture;
+use crate::video_track_text::video_summary_facts;
 
 /// 封面最大多大（逻辑像素），和 iced 版一样。
 const COVER_MAX_EDGE: f32 = 280.0;
@@ -38,6 +42,10 @@ const MEDIA_GAP: f32 = 16.0;
 const SHORT_SEEK: Duration = Duration::from_secs(5);
 const LONG_SEEK: Duration = Duration::from_secs(30);
 const VOLUME_STEP: f32 = 0.05;
+/// 小画面最多放大到两倍，再大就糊了（和 iced 版一样）。
+const MAX_VIDEO_UPSCALE: f32 = 2.0;
+/// 探测不到画面尺寸时按 16:9 占位。
+const FALLBACK_VIDEO_SIZE: (f32, f32) = (1280.0, 720.0);
 
 /// 停靠栏里的一首歌。
 pub(crate) fn audio_dock<H: PreviewHost>(
@@ -117,22 +125,106 @@ pub(crate) fn audio_dock<H: PreviewHost>(
     ]
     .gap(TRANSPORT_GAP)
     .width(fill());
-    let stack = column![artwork, below]
+    media_stack(artwork, below)
+}
+
+/// 停靠栏里的一段视频：画面按比例放（最多放大两倍），第一帧到之前按探测到的显示尺寸占位，帧到了不跳。
+/// 单击画面交给引擎判定（要等一会儿看是不是双击全屏）；没有音轨、字幕菜单和信息层，那些在空格窗口里。
+pub(crate) fn video_dock<H: PreviewHost>(
+    host: &H,
+    path: &Path,
+    details: &VideoPreviewDetails,
+    picture: Option<&Arc<VideoPicture>>,
+) -> Element<H> {
+    let engine = host.preview_engine();
+    let playback = engine
+        .video_preview
+        .as_ref()
+        .filter(|playback| playback.path.as_path() == path);
+    let settings = engine.media_settings;
+    let (width, height) = details
+        .probe
+        .video
+        .as_ref()
+        .map_or(FALLBACK_VIDEO_SIZE, |video| {
+            let (width, height) = video.display_size();
+            (width as f32, height as f32)
+        });
+    let content: Element<H> = match picture {
+        Some(picture) => video(picture.frame().clone())
+            .width(fill())
+            .height(fill())
+            .into(),
+        None => space(fill(), fill()).into(),
+    };
+    // 点画面也拿到键盘（外面那块够不着这一下）。
+    let frame = gestures(fitted(content, width, height))
+        .on_press(|host: &mut H, _, _| {
+            host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
+        })
+        .on_key(media_key_action);
+    let screen = container(frame)
+        .width(fill())
+        .height(Length::Shrink)
+        .max_height(height * MAX_VIDEO_UPSCALE);
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let info = column![
+        paragraph(name).size(TextSize::Title).align(Align::Center),
+        paragraph(fact_line(video_summary_facts(details)))
+            .tone(Tone::Muted)
+            .align(Align::Center),
+    ]
+    .gap(INFO_GAP)
+    .align(Align::Center)
+    .width(fill());
+    let controls = transport(
+        host,
+        Transport {
+            position: playback.map_or(Duration::ZERO, |playback| playback.position),
+            duration: playback
+                .and_then(|playback| playback.duration)
+                .or(details.probe.duration),
+            playing: playback
+                .is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing),
+            toggle: PreviewMessage::VideoPreviewPlaybackToggled,
+            seek: PreviewMessage::VideoPreviewSeekRequested,
+            seek_committed: PreviewMessage::VideoPreviewSeekCommitted,
+            end_action: settings.end_action,
+            end_action_label: video_end_action_label(settings.end_action),
+            speed: settings.speed,
+            volume: settings.volume,
+        },
+    );
+    let below = column![info, controls].gap(TRANSPORT_GAP).width(fill());
+    media_stack(screen, below)
+}
+
+/// 画面（封面）在上、下面那块在下，整块在格子里正中；点一下拿到键盘：回车播放暂停、左右快退快进、上下音量、
+/// [ ] 倍速、F 全屏（音频不管 F）。
+fn media_stack<H: PreviewHost>(
+    media: impl Into<Element<H>>,
+    below: impl Into<Element<H>>,
+) -> Element<H> {
+    let stack = column![media.into(), below.into()]
         .gap(MEDIA_GAP)
         .align(Align::Center)
         .width(fill());
-    // 点一下拿到键盘：回车播放暂停、左右快退快进、上下音量、[ ] 倍速。
     gestures(container(stack).center().width(fill()).height(fill()))
-        .on_key(|input| {
-            let command = media_key(input)?;
-            Some(Box::new(move |host: &mut H| {
-                host.dispatch_preview(PreviewMessage::MediaKey(command))
-            }) as KeyAction<H>)
-        })
+        .on_key(media_key_action)
         .into()
 }
 
-/// 停靠栏里的媒体键：和 iced 版一样，没有信息层（I）；音频没有全屏，F 交了也不管。
+fn media_key_action<H: PreviewHost>(input: &KeyInput) -> Option<KeyAction<H>> {
+    let command = media_key(input)?;
+    Some(Box::new(move |host: &mut H| {
+        host.dispatch_preview(PreviewMessage::MediaKey(command))
+    }))
+}
+
+/// 停靠栏里的媒体键：和 iced 版一样，没有信息层（I）；F 是视频全屏，音频没有全屏，交了引擎也不管。
 fn media_key(input: &KeyInput) -> Option<MediaKeyCommand> {
     let modifiers = input.modifiers;
     if modifiers.ctrl || modifiers.alt || modifiers.logo {

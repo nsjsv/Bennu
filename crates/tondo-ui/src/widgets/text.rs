@@ -22,6 +22,8 @@ struct TextProps {
     /// 在颜色角色上再乘的不透明度（选中行里淡一点的说明字）。
     opacity: f32,
     align: Align,
+    /// 放不下时省略中间（文件名：开头和扩展名都看得到），不是末尾。只对整行一样的字。
+    elide_middle: bool,
     frame: Frame,
 }
 
@@ -198,6 +200,7 @@ pub fn text(content: impl Into<String>) -> Text {
             tone: Tone::Text,
             opacity: 1.0,
             align: Align::Start,
+            elide_middle: false,
             frame: Frame::default(),
         },
         shaped: None,
@@ -253,6 +256,13 @@ impl Text {
 
     pub fn height(mut self, height: impl Into<Length>) -> Self {
         self.props.frame.height = height.into();
+        self
+    }
+
+    /// 放不下时去掉中间、两头留着，像访达里的文件名（「很长的名字…最后.png」）。分了段的字（[`rich_text`]）
+    /// 还是省略末尾。
+    pub fn elide_middle(mut self) -> Self {
+        self.props.elide_middle = true;
         self
     }
 }
@@ -336,7 +346,10 @@ impl<S: 'static> Widget<S> for Text {
         let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
         if self.props.spans.is_empty() {
             let color = color(self.props.tone);
-            line.draw_fitted(painter, cx.text, x, y, bounds.width, color);
+            match self.props.elide_middle {
+                true => line.draw_middle_fitted(painter, cx.text, x, y, bounds.width, color),
+                false => line.draw_fitted(painter, cx.text, x, y, bounds.width, color),
+            }
             return;
         }
         let colors: Vec<Color> = self

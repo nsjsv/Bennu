@@ -657,3 +657,64 @@ fn a_centered_paragraph_centers_each_line_in_its_width() {
     let (left, right) = ink_columns(&harness, block.y + line..block.bottom()).expect("第二行有字");
     assert!(((left + right) / 2 - middle).abs() <= 2, "长的一行也在中间");
 }
+
+/// 两个开头一样、结尾不一样的长名字放进窄格子：末尾省略的两行画出来一样（结尾都省掉了），中间省略的两行结尾
+/// 照样看得出不一样，也都不画出格子。
+struct Names {
+    middle: bool,
+}
+
+const NAME_WIDTH: f32 = 140.0;
+const LONG_HEAD: &str = "holiday-photos-from-the-long-summer-trip-";
+
+impl App for Names {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let name = |tail: &str| {
+            let line = crate::text(format!("{LONG_HEAD}{tail}"));
+            let line = match self.middle {
+                true => line.elide_middle(),
+                false => line,
+            };
+            crate::container(line).width(NAME_WIDTH)
+        };
+        column![name("first.png"), name("other.jpg")]
+            .gap(8.0)
+            .padding(12)
+            .into()
+    }
+}
+
+fn name_rows(harness: &Harness<Names>) -> Vec<Vec<[u8; 4]>> {
+    harness
+        .runtime
+        .bounds_of::<crate::Text>(MAIN_WINDOW)
+        .iter()
+        .map(|bounds| {
+            (bounds.y..bounds.bottom())
+                .flat_map(|y| (bounds.x..bounds.x + bounds.width).map(move |x| (x, y)))
+                .map(|(x, y)| harness.pixel(x, y))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_middle_elided_name_keeps_its_ending_in_view() {
+    let mut harness = Harness::new(Names { middle: false }, WIDTH, HEIGHT);
+    harness.settle();
+    let rows = name_rows(&harness);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], rows[1], "末尾省略：结尾不一样也看不出来");
+
+    let mut harness = Harness::new(Names { middle: true }, WIDTH, HEIGHT);
+    harness.settle();
+    let rows = name_rows(&harness);
+    assert_ne!(rows[0], rows[1], "中间省略：结尾看得见");
+    let background = harness.pixel(1, 1);
+    let right = 12 + NAME_WIDTH as i32;
+    for y in 0..HEIGHT as i32 {
+        for x in right + 1..WIDTH as i32 {
+            assert_eq!(harness.pixel(x, y), background, "({x}, {y}) 画出了格子");
+        }
+    }
+}

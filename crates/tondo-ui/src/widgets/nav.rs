@@ -705,11 +705,14 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         if let Some((_, line)) = &self.shaped {
             let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
             let x = frame.right() + cx.px(ICON_GAP).round() as i32;
-            line.draw(
+            // 放不下时末尾省略（Finder 的侧栏也这样），不让字被项的边切掉半个。
+            let room = bounds.right() - cx.px(INSET).round() as i32 - x;
+            line.draw_fitted(
                 painter,
                 cx.text,
                 x,
                 y,
+                room,
                 if self.selected {
                     palette.on_accent_soft
                 } else {

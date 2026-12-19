@@ -69,8 +69,6 @@ pub(crate) enum CreatedEntryAfter {
 pub(crate) struct AdvancedNewFolderState {
     pub(crate) directory: PathBuf,
     pub(crate) mode: AdvancedNewFolderMode,
-    /// NameList 模式:text_editor 的内容,每次编辑同步为纯文本。
-    pub(crate) editor_content: text_editor::Content,
     /// NameList 模式:每行一个名字,plan() 消费。
     pub(crate) draft: String,
     /// Numbered 模式:前缀(可为空)。
@@ -103,7 +101,6 @@ impl AdvancedNewFolderState {
         Self {
             directory,
             mode: AdvancedNewFolderMode::NameList,
-            editor_content: text_editor::Content::new(),
             draft: String::new(),
             prefix: String::new(),
             start_number: "1".to_owned(),
@@ -294,7 +291,8 @@ impl AdvancedNewFolderState {
 #[derive(Debug, Clone)]
 pub(crate) enum AdvancedNewFolderMessage {
     ModeSelected(AdvancedNewFolderMode),
-    /// text_editor 的编辑动作:先落到 editor_content,再同步纯文本 draft。
+    /// iced 画的名字列表框里的编辑动作：先落到 iced 的编辑内容（`FileBrowser::new_folder_names_editor`），再同步
+    /// 纯文本 draft。
     DraftEdited(text_editor::Action),
     /// 名字列表整段换成这些（Tondo 画的框交回的是全文）。
     DraftChanged(String),
@@ -329,7 +327,6 @@ mod tests {
         AdvancedNewFolderState {
             directory: PathBuf::from(directory),
             mode,
-            editor_content: iced::widget::text_editor::Content::new(),
             draft: String::new(),
             prefix: String::new(),
             start_number: "1".to_owned(),
@@ -360,14 +357,6 @@ mod tests {
     fn listed_names_drop_blank_lines_and_trim() {
         let mut advanced = state("/tmp", AdvancedNewFolderMode::NameList, &[]);
         advanced.draft = "照片\n\n  影像  \r\n".to_owned();
-        assert_eq!(planned_names(&advanced), vec!["照片", "影像"]);
-    }
-
-    #[test]
-    fn draft_edits_flow_into_plan_source() {
-        let mut advanced = state("/tmp", AdvancedNewFolderMode::NameList, &[]);
-        advanced.editor_content = text_editor::Content::with_text("照片\n影像");
-        advanced.draft = advanced.editor_content.text();
         assert_eq!(planned_names(&advanced), vec!["照片", "影像"]);
     }
 

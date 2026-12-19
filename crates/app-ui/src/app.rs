@@ -316,6 +316,9 @@ pub(crate) struct FileBrowser {
     pub(crate) network_neighborhoods: network_neighborhood::NetworkNeighborhoods,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
+    /// iced 画的名字列表框的编辑状态（光标、选区、撤销）：状态机里只认 `AdvancedNewFolderState::draft`，这一份只有
+    /// iced 外壳用，打开对话框、整段换名字时跟着换；iced 删掉时和 `DraftEdited` 一起删。
+    pub(crate) new_folder_names_editor: iced::widget::text_editor::Content,
     /// 编辑标签对话框。
     pub(crate) tag_editor: Option<tags::TagEditorState>,
     /// 搜索服务推来的已知标签（索引里出现过的），按名字排好；服务没运行时是空的。
@@ -832,6 +835,7 @@ impl FileBrowser {
             network_neighborhoods: Default::default(),
             batch_rename: None,
             advanced_new_folder: None,
+            new_folder_names_editor: iced::widget::text_editor::Content::new(),
             tag_editor: None,
             known_tags: Vec::new(),
             sidebar_tags: tags::SidebarTags::default(),

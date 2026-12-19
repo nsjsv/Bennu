@@ -10,7 +10,7 @@ use tondo_ui::{
 
 use super::toolbar::{toolbar, window_controls, HEADER_HEIGHT};
 use super::{files, footer, sidebar, PortalShell};
-use crate::picker_session::PickerSession;
+use crate::picker_session::{PickerSession, SessionMessage};
 
 /// 侧栏最窄、内容区最窄（逻辑像素），和 iced 版拖宽时夹的一样。
 const MIN_SIDEBAR: f32 = 140.0;
@@ -41,6 +41,7 @@ pub(super) fn picker_window(
     .background(Tone::Card)
     .width(fill())
     .height(fill());
+    let sheet = dropped_files(portal, sheet);
     let (rail, margin, background) = match shell.daemon.look.sidebar_style {
         SidebarStyle::Embedded => (rail(shell, portal, session, state), 0.0, Tone::Window),
         SidebarStyle::Floating => (
@@ -114,5 +115,33 @@ fn rail(
             .width(fill())
             .height(fill()),
     ]
+    .into()
+}
+
+/// 别的程序拖进来的文件放在窗口里：进到它所在的文件夹选中它（会话的 `ItemsDropped`，和 GTK 文件选择器一样）。
+/// 看是文件夹还是文件要读磁盘，放后台。
+fn dropped_files(
+    portal: window::Id,
+    content: impl Into<Element<PortalShell>>,
+) -> Element<PortalShell> {
+    tondo_ui::drop_area(content, move |shell: &mut PortalShell, uris, _origin| {
+        let paths = match desktop_linux::file_clipboard::parse_file_uri_list(&uris.join("\n")) {
+            Ok(paths) => paths,
+            Err(error) => {
+                tracing::warn!(%error, "拖进来的不是本机文件的地址，不收");
+                return;
+            }
+        };
+        let handle = shell.handle.clone().expect("拖放时框架已经开始跑了");
+        shell.executor.spawn_blocking(move || {
+            let items = crate::picker_session::paste::existing_items(paths);
+            if items.is_empty() {
+                return;
+            }
+            handle.update(move |shell| {
+                shell.session_message(portal, SessionMessage::ItemsDropped { items });
+            });
+        });
+    })
     .into()
 }

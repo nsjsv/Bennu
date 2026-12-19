@@ -342,3 +342,18 @@ fn matches_are_marked_and_esc_in_the_bar_closes_it() {
         ))
     )));
 }
+
+#[test]
+fn dragging_the_scroll_bar_to_the_bottom_shows_the_end() {
+    let mut viewer = Viewer::showing(lines(100));
+    // 滚动条贴着右边，滑块在最上面。
+    let x = f64::from(WIDTH) - 7.0;
+    viewer.press(x, 20.0);
+    viewer.send(InputEvent::PointerMoved {
+        x,
+        y: f64::from(HEIGHT) + 200.0,
+    });
+    viewer.release(x, f64::from(HEIGHT) + 200.0);
+    let last = *viewer.reports().last().expect("报了");
+    assert!(last.at_bottom, "到底了：{last:?}");
+}

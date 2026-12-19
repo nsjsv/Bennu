@@ -9,8 +9,10 @@
 //! 翻页、Home/End 到头到尾，Ctrl+F 查找、Ctrl+G 跳行、F3 下一处，Ctrl+加减 0 改字号、Alt+Z 换行；Esc 先关查找条再
 //! 取消选区。查找条本身、右键菜单、拖滑块后面接着搬（见 `.trellis/tasks/12-14-tondo-preview-window/design.md`）。
 
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tondo::{
@@ -20,8 +22,8 @@ use tondo::{
 use tondo_ui::glide::{Glide, WHEEL_STEP};
 use tondo_ui::highlight::{TextToken, TokenKind};
 use tondo_ui::{
-    newer, Animation, Change, Constraints, Element, Event, EventCx, Extent, LayoutCx, PaintCx,
-    Status, Widget,
+    newer, scroll_bar, Animation, Change, Children, Constraints, Element, Event, EventCx, Extent,
+    LayoutCx, PaintCx, Status, Widget,
 };
 
 use crate::panel_text::wide_script_runs;
@@ -52,6 +54,8 @@ const AUTOSCROLL_MAX: f32 = 4000.0;
 const SEED_MAX_BYTES: usize = 200;
 /// 翻一页翻看得见的这么多：留一截上一屏的，读着接得上。
 const PAGE_SHARE: f32 = 0.9;
+/// 右边留给滚动条的一条多宽（逻辑像素），和滚动区一样：字不伸进去，滑块不盖字。
+const BAR_WIDTH: f32 = 14.0;
 
 /// 停靠栏、预览窗口里的文本：`path` 是看的哪个文件（文档换成别的文件时不画旧的）。
 pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings) -> TextViewer<H> {
@@ -110,6 +114,12 @@ struct State {
     autoscroll: f32,
     /// 拖着选时指针在正文区里的位置（逻辑像素，已经夹进正文区）：自动滚的每一帧按它重新放光标。
     drag_at: (f32, f32),
+    /// 滚动条拖到了哪（滚动条交回来，排版时照着滚）。
+    thumb: Rc<Cell<Option<f32>>>,
+    /// 拖到了窗口外、等引擎读过来的这一阵，滑块先画在拖到的地方。
+    thumb_waiting: Option<f32>,
+    /// 滚动条这个子控件已经建了。
+    bar_made: bool,
 }
 
 /// 事件里要窗口、框架做的事：看文档的时候借着应用，借完了再做。
@@ -294,7 +304,8 @@ impl<H: PreviewHost> TextViewer<H> {
         }
         let logical = |physical: f32| physical / scale;
         state.text_width =
-            (logical(own.width) - state.gutter_width - GUTTER_GAP - PADDING * 2.0).max(0.0);
+            (logical(own.width) - state.gutter_width - GUTTER_GAP - PADDING * 2.0 - BAR_WIDTH)
+                .max(0.0);
         state.position.viewport_height = (logical(own.height) - PADDING * 2.0).max(0.0);
         if state.revision != Some(document.revision()) {
             state.revision = Some(document.revision());
@@ -303,7 +314,16 @@ impl<H: PreviewHost> TextViewer<H> {
         if let Some(jump) = document.jump() {
             if state.jump != Some(jump.revision) {
                 state.jump = Some(jump.revision);
+                state.thumb_waiting = None;
                 apply_jump(state, document, jump);
+            }
+        }
+        if let Some(fraction) = state.thumb.take() {
+            state.vertical.stop();
+            state.thumb_waiting = None;
+            if let Some(jump) = state.position.scroll_to_fraction(document, fraction) {
+                state.thumb_waiting = Some(fraction);
+                state.outbox.push(TextViewerEvent::JumpRequested(jump));
             }
         }
         state.position.normalize(document);
@@ -407,6 +427,29 @@ impl<H: PreviewHost> TextViewer<H> {
             entry.y = y;
             state.numbers.push(entry);
         }
+    }
+
+    /// 右边的滚动条：滑块按位置、看得见的占多少摆，拖到哪交回来（排版时照着滚）。
+    fn place_bar(&mut self, cx: &mut LayoutCx<'_, H>, document: &TextPreviewDocument, own: Extent) {
+        let Some(&bar) = cx.children().first() else {
+            return;
+        };
+        let state = &self.state;
+        let fraction = state
+            .thumb_waiting
+            .unwrap_or_else(|| state.position.fraction(document));
+        let share = if document.is_empty() {
+            1.0
+        } else {
+            state.position.share(document)
+        };
+        let dragged = state.thumb.clone();
+        let element = scroll_bar(f64::from(fraction), f64::from(share))
+            .on_drag(move |_host: &mut H, at| dragged.set(Some(at as f32)));
+        let bar = cx.update_child(bar, element.into());
+        let width = cx.px(BAR_WIDTH);
+        cx.measure(bar, Constraints::tight(width, own.height));
+        cx.place(bar, own.width - width, 0.0);
     }
 
     /// 看得见的范围变了就排一条报告。滚着的时候（滚轮、触控板滑行）只在引擎用得上时报：每条报告都是一条应用消息。
@@ -710,6 +753,14 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         change
     }
 
+    fn children(&mut self, _app: &H) -> Children<H> {
+        if self.state.bar_made {
+            return Children::Keep;
+        }
+        self.state.bar_made = true;
+        Children::New(vec![scroll_bar(0.0, 1.0).into()])
+    }
+
     /// 占满给的地方（和查找条一起竖着排时占剩下的）。
     fn frame(&self) -> tondo_ui::Frame {
         tondo_ui::Frame {
@@ -751,6 +802,7 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
             }
         }
         self.queue_report(document);
+        self.place_bar(cx, document, own);
         if !self.state.outbox.is_empty() {
             // 排版时改不了应用：要一个叫醒，在事件里交。
             cx.animate();

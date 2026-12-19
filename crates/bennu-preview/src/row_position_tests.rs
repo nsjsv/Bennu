@@ -66,3 +66,34 @@ fn an_anchor_inside_a_row_snaps_to_its_start() {
         (document.rows()[3].start, 0.0)
     );
 }
+
+#[test]
+fn the_scroll_bar_goes_by_bytes_when_only_part_of_the_file_is_read() {
+    let document = document_from_bytes(lines(200_000), TextJump::Start);
+    assert!(!document.at_end(), "只读进来开头一段");
+    let mut position = position();
+    assert_eq!(position.fraction(&document), 0.0);
+    assert!(position.share(&document) < 0.01, "滑块很短");
+    match position.scroll_to_fraction(&document, 0.5) {
+        Some(TextJump::Offset(offset)) => {
+            let half = document.len() / 2;
+            assert!(
+                offset.abs_diff(half) < document.len() / 100,
+                "跳到一半的字节：{offset}"
+            );
+        }
+        other => panic!("一半在窗口外，交给引擎读：{other:?}"),
+    }
+}
+
+#[test]
+fn the_scroll_bar_goes_by_pixels_when_the_whole_file_is_read() {
+    let document = document_from_bytes(lines(20), TextJump::Start);
+    let mut position = position();
+    // 400 高、视口 100：一半是 150。
+    assert_eq!(position.scroll_to_fraction(&document, 0.5), None);
+    assert_eq!(position.anchor, document.rows()[7].start);
+    assert_eq!(position.pixel, 10.0);
+    assert!((position.fraction(&document) - 0.5).abs() < 1e-6);
+    assert!((position.share(&document) - 0.25).abs() < 1e-6);
+}

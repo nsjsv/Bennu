@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::text_document::TextPreviewDocument;
+use crate::text_document::{TextJump, TextPreviewDocument};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RowPosition {
@@ -169,6 +169,121 @@ impl RowPosition {
         };
         let (last_index, last_pixel) = self.bottom(document);
         document.at_end() && (index, self.pixel + 0.5) >= (last_index, last_pixel)
+    }
+}
+
+/// 滚动条：整个文件都读进来了按像素算（和普通滚动区一样），否则按字节比例——顶上那个字节在「文件长 − 一屏的字节」
+/// 里占多少，到底正好是 1。拖到哪个比例就跳到哪个字节：不用知道一共多少行，也不受几亿像素时浮点精度的限制。
+impl RowPosition {
+    fn whole_file(document: &TextPreviewDocument) -> bool {
+        document.at_start() && document.at_end()
+    }
+
+    fn window_height(&self, document: &TextPreviewDocument) -> f32 {
+        document
+            .rows()
+            .iter()
+            .map(|row| self.row_height(row.start))
+            .sum()
+    }
+
+    /// 一屏的字节。
+    fn viewport_bytes(&self, document: &TextPreviewDocument) -> u64 {
+        let visible = self.visible(document);
+        let rows = document.rows();
+        match (visible.first(), visible.last()) {
+            (Some(first), Some(last)) => rows[last.index].end - rows[first.index].start,
+            _ => 0,
+        }
+    }
+
+    /// 看得见的占全部多少（滑块多长）。
+    pub(crate) fn share(&self, document: &TextPreviewDocument) -> f32 {
+        let window = self.window_height(document);
+        let total = if Self::whole_file(document) {
+            window
+        } else {
+            (document.estimated_total_rows() as f32 * self.line_height.max(1.0)).max(window)
+        };
+        if total <= 0.0 {
+            1.0
+        } else {
+            (self.viewport_height / total).clamp(0.0, 1.0)
+        }
+    }
+
+    /// 滚到了哪（0 到 1）。
+    pub(crate) fn fraction(&self, document: &TextPreviewDocument) -> f32 {
+        let Some(index) = self.anchor_index(document) else {
+            return 0.0;
+        };
+        if self.at_bottom(document) && !(document.at_start() && index == 0 && self.pixel == 0.0) {
+            return 1.0;
+        }
+        let rows = document.rows();
+        if Self::whole_file(document) {
+            let above: f32 = rows
+                .iter()
+                .take(index)
+                .map(|row| self.row_height(row.start))
+                .sum::<f32>()
+                + self.pixel;
+            let range = (self.window_height(document) - self.viewport_height).max(f32::EPSILON);
+            return (above / range).clamp(0.0, 1.0);
+        }
+        let row = &rows[index];
+        let within = f64::from((self.pixel / self.row_height(row.start)).clamp(0.0, 1.0));
+        let top =
+            (row.start - document.data_start()) as f64 + within * (row.end - row.start) as f64;
+        let range = (document.len() - document.data_start())
+            .saturating_sub(self.viewport_bytes(document))
+            .max(1);
+        (top / range as f64).clamp(0.0, 1.0) as f32
+    }
+
+    /// 拖滑块到 `fraction`：读进来的行里够得着就地滚过去（拖着时落点大多就在刚读进来的那些行里，不用每帧都让引擎
+    /// 重读）；够不着交回要引擎跳到哪。
+    pub(crate) fn scroll_to_fraction(
+        &mut self,
+        document: &TextPreviewDocument,
+        fraction: f32,
+    ) -> Option<TextJump> {
+        let rows = document.rows();
+        let first = rows.front()?;
+        if Self::whole_file(document) {
+            self.anchor = first.start;
+            self.pixel = 0.0;
+            let range = (self.window_height(document) - self.viewport_height).max(0.0);
+            self.scroll_by(document, fraction * range);
+            return None;
+        }
+        let jump = if fraction <= 0.0 {
+            TextJump::Start
+        } else if fraction >= 1.0 {
+            TextJump::End
+        } else {
+            let range = (document.len() - document.data_start())
+                .saturating_sub(self.viewport_bytes(document)) as f64;
+            TextJump::Offset(document.data_start() + (f64::from(fraction) * range) as u64)
+        };
+        let (anchor, lift) = match jump {
+            TextJump::Start if document.at_start() => (first.start, 0.0),
+            TextJump::End if document.at_end() => (self.anchor, f32::MAX / 4.0),
+            TextJump::Offset(offset) => match document.row_index_containing(offset) {
+                // 行里按字节比例落到对应的像素，拖着时位置是连着的。
+                Some(index) if offset < rows[index].end => {
+                    let row = &rows[index];
+                    let within = (offset - row.start) as f32 / (row.end - row.start).max(1) as f32;
+                    (row.start, within * self.row_height(row.start))
+                }
+                _ => return Some(jump),
+            },
+            _ => return Some(jump),
+        };
+        self.anchor = anchor;
+        self.pixel = 0.0;
+        self.scroll_by(document, lift);
+        None
     }
 }
 

@@ -214,6 +214,13 @@ impl FileBrowser {
         ])
     }
 
+    /// 按住 Ctrl+Shift 拖一个标签去分屏，还没松手：Tondo 的标签条这期间一直按窗口里的位置报指针。
+    pub(crate) fn splitting_tab(&self) -> bool {
+        self.tab_drag
+            .as_ref()
+            .is_some_and(|drag| drag.mode == TabDragMode::Split)
+    }
+
     pub(super) fn start_tab_drag(&mut self, pane_id: BrowserPaneId, tab_id: usize) {
         if pane_id != self.active_pane_id()
             || self.tab_is_closing(tab_id)

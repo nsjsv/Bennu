@@ -1,11 +1,12 @@
 //! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
-//! 顺序（`reorder_row`，松手报给状态机挪）。文件拖到标签上放进它看着的文件夹（回收站标签是扔掉），停半秒换过去。
+//! 顺序（`reorder_row`，松手报给状态机挪）；按住 Ctrl+Shift 拖出去是分屏（和 iced 版一样，见 [`split_drag`]）。文件
+//! 拖到标签上放进它看着的文件夹（回收站标签是扔掉），停半秒换过去。
 
 use std::rc::Rc;
 
 use tondo_ui::{
-    container, drop_area, fill, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner,
-    Edges, Element, Tone,
+    container, drop_area, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip, Align,
+    Corner, Edges, Element, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -24,6 +25,8 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         return None;
     }
     let pane_id = pane.id;
+    let modifiers = browser.keyboard_modifiers;
+    let splitting = (modifiers.control() && modifiers.shift()) || browser.splitting_tab();
     let tabs = pane.tabs.iter().map(|tab_state| {
         let (symbol, title) = tab_title(&tab_state.location);
         let tab_id = tab_state.id;
@@ -63,8 +66,12 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
             })
             .height(TAB_HEIGHT);
         let tab = container(tab).corner(Corner::Control);
-        let tab: Element<MainShell> = match active {
-            true => tab.background(Tone::Raised).into(),
+        let tab = match active {
+            true => tab.background(Tone::Raised),
+            false => tab,
+        };
+        let tab: Element<MainShell> = match splitting {
+            true => split_drag(tab.into(), pane_id, tab_id),
             false => tab.into(),
         };
         let tab: Element<MainShell> = match tab_state.file_drop_destination() {
@@ -113,4 +120,28 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
             .width(fill())
             .into(),
     )
+}
+
+/// 按住 Ctrl+Shift 时一个标签接自己的按下：标签条不拿它排顺序。按下、拖着报窗口里的指针，状态机按位置认要分到哪一边、
+/// 画那一半的落点；松手分屏（没落在窗格区就不分）。按着时松开了 Ctrl+Shift 也接着拖完。
+fn split_drag(tab: Element<MainShell>, pane_id: BrowserPaneId, tab_id: usize) -> Element<MainShell> {
+    gestures(tab)
+        .in_window()
+        .on_press(move |shell: &mut MainShell, x, y| {
+            pointer_at(shell, x, y);
+            shell.dispatch(Message::TabPressed(pane_id, tab_id));
+        })
+        .on_drag(pointer_at)
+        .on_release(|shell: &mut MainShell| {
+            shell.dispatch(Message::WindowPointerReleased(iced::event::Status::Ignored));
+        })
+        .into()
+}
+
+fn pointer_at(shell: &mut MainShell, x: f32, y: f32) {
+    let window = shell.browser.main_window_id();
+    shell.dispatch(Message::CursorMoved {
+        window,
+        position: iced::Point::new(x, y),
+    });
 }

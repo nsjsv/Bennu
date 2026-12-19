@@ -32,7 +32,28 @@ pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
         return bennu_preview::tondo_panel::window_preview(shell);
     }
     // 对话框、出错的提示不占地方，盖在上面。
-    column![dialogs::dialogs(shell), error_notice(shell), body(shell)].into()
+    let window = column![dialogs::dialogs(shell), error_notice(shell), body(shell)];
+    // 落点那一层一直在（没有时是空的）：有没有它窗口的树都一样，拖着标签的那一块不被换掉，不丢正抓着的指针。
+    let target = split_target(shell).unwrap_or_else(|| space(0, 0).into());
+    layers(vec![window.into(), target]).into()
+}
+
+/// 按住 Ctrl+Shift 拖着标签时，松手会分到的那一半：状态机按窗口里的位置算好，这里垫一块淡淡的强调色。
+fn split_target(shell: &MainShell) -> Option<Element<MainShell>> {
+    let bounds = shell.browser.tab_split_overlay_bounds()?;
+    let target = container(space(bounds.width, bounds.height))
+        .background(Tone::AccentSoft)
+        .border(Tone::Accent, 2.0)
+        .corner(Corner::Panel);
+    Some(
+        container(target)
+            .padding(Edges {
+                left: bounds.top_left.x,
+                top: bounds.top_left.y,
+                ..Edges::ZERO
+            })
+            .into(),
+    )
 }
 
 fn body(shell: &MainShell) -> Element<MainShell> {

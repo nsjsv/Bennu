@@ -11,9 +11,9 @@ use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::{DragOrigin, Transfer};
 use tondo_ui::{
-    button, column, container, context_menu, details, drop_area, fill, grid, layers, progress_ring,
-    row, space, text, text_input, Align, Column, Corner, Element, List, Selection, SortOrder,
-    TextSize, Tone,
+    button, column, container, context_menu, details, drop_area, fill, grid, layers, menu_item,
+    progress_ring, row, space, text, text_input, Align, Column, Corner, Element, List, MenuItem,
+    Selection, SortOrder, TextSize, Tone,
 };
 
 use super::search_bar::search_bar;
@@ -368,7 +368,8 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     .on_resized(move |shell: &mut MainShell, widths| {
         shell.dispatch(Message::ListColumnsResizeChosen(with_kinds(&kinds, widths)));
     })
-    .on_shown(items_shown(Rc::clone(&items), pane));
+    .on_shown(items_shown(Rc::clone(&items), pane))
+    .header_menu(move |shell: &MainShell| column_menu(shell, pane));
     let keys = Rc::new(ItemKeys::new(Rc::clone(&items), view));
     let positions = Rc::clone(&keys);
     let list = list
@@ -450,6 +451,33 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         Some(column) => list.sorted(column, order),
         None => list,
     }
+}
+
+/// 在列头上按右键：设置里摆在菜单里的各列，勾着的是显示着的，点了显示、藏起来；名称列一直在。
+fn column_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
+    let browser = &shell.browser;
+    let location = &browser.pane_tab(pane).location;
+    let columns = browser.user_config().list_view_preferences.columns();
+    browser
+        .user_config()
+        .context_menus
+        .list_column_items()
+        .into_iter()
+        .filter(|kind| kind.applies_at(location))
+        .map(|kind| {
+            let visible = columns
+                .iter()
+                .find(|column| column.kind == kind)
+                .is_some_and(|column| column.visible);
+            let item = menu_item(kind.label()).checked(visible);
+            match kind {
+                ListColumnKind::Name => item,
+                _ => item.on_press(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::ListColumnVisibilityToggled(kind));
+                }),
+            }
+        })
+        .collect()
 }
 
 /// 状态机给的选中换成列表认的样子。

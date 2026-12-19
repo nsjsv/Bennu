@@ -249,6 +249,36 @@ impl TextLine {
         );
     }
 
+    /// 按格子画（终端的一段 ASCII 字）：从第几个字节起的字形落在第几格，格宽 `cell`（物理像素），字形在格子里
+    /// 居中。格宽是终端自己定的，等宽字体的字宽比它宽一点窄一点时，一段字照样一个字一格，不会越画越偏。
+    pub fn draw_in_cells(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        (x, top): (f32, i32),
+        cell: f32,
+        color: Color,
+    ) {
+        let clip = painter.clip();
+        for run in self.buffer.layout_runs() {
+            let line = LineBox::of(&run);
+            if !line.meets(clip, top) {
+                continue;
+            }
+            for glyph in run.glyphs {
+                let left = x + glyph.start as f32 * cell + (cell - glyph.w) / 2.0 - glyph.x;
+                record_glyph(
+                    painter,
+                    text,
+                    glyph,
+                    line,
+                    (left.round() as i32, top),
+                    color,
+                );
+            }
+        }
+    }
+
     /// 宽度超过 `max_width` 时截断，末尾加省略号。
     pub fn draw_fitted(
         &self,

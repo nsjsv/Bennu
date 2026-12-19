@@ -234,3 +234,36 @@ fn a_line_too_long_keeps_both_ends_and_drops_the_middle() {
         "不画出给的宽度"
     );
 }
+
+/// 终端的一段字按格子画：格子比字宽、比字窄时，第 n 个字都画在第 n 格里，不跟着字宽越走越偏。
+#[test]
+fn text_drawn_in_cells_keeps_each_letter_in_its_own_cell() {
+    let mut text = TextSystem::new();
+    let style = crate::FontStyle {
+        monospace: true,
+        ..crate::FontStyle::default()
+    };
+    let line = text.rich_line(&[("IIIIIIIIIIIIIIIIIIII", style)], 16.0);
+    let advance = line.width() / 20.0;
+    for cell in [advance * 1.3, advance * 0.8] {
+        let mut canvas = Canvas::new(WIDTH, HEIGHT);
+        line.draw_in_cells(
+            &mut canvas.painter(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32)),
+            &mut text,
+            (0.0, 0),
+            cell,
+            Color::hex(0xff0000),
+        );
+        // 最后一格的中间有字，再往右一格没有。
+        let last = (19.0 * cell) as i32;
+        let after = (20.0 * cell).ceil() as i32 + 1;
+        assert!(
+            tints(&canvas, last, (20.0 * cell) as i32).0,
+            "第 20 个字在第 20 格里（格宽 {cell}）"
+        );
+        assert!(
+            !tints(&canvas, after, WIDTH as i32).0,
+            "第 20 格右边没有字（格宽 {cell}）"
+        );
+    }
+}

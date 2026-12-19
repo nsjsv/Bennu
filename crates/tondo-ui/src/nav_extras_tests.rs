@@ -1,8 +1,9 @@
-//! 侧栏一组里除了项的两样：小标题右边的控件能按、按了不换选中的项；项下面的灰字占一行、选不了，后面的组跟着往下让。
+//! 侧栏一组里除了项的几样：小标题右边的控件能按、按了不换选中的项；项下面的灰字占一行、选不了，后面的组跟着往下让；
+//! 应用自己画的行也占一行，点它是它自己的事，不换选中的项。
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use super::harness::Harness;
-use crate::{icon_button, nav, App, Element, Icon, WindowId};
+use crate::{icon_button, item, nav, text, App, Element, Icon, WindowId};
 
 const WIDTH: u32 = 240;
 /// 和导航里的尺寸一样（逻辑像素，测试窗口缩放是 1）：顶上留的、小标题、一行、行间、组间。
@@ -17,6 +18,9 @@ struct Side {
     place: u32,
     added: u32,
     noted: bool,
+    /// 第一组项下面有一行应用自己画的；点了几下。
+    drawn: bool,
+    pressed: u32,
 }
 
 impl App for Side {
@@ -26,6 +30,9 @@ impl App for Side {
             .section_action(icon_button(Icon::Plus).on_press(|app: &mut Side| app.added += 1));
         if self.noted {
             side = side.section_note("还没有保存的连接");
+        }
+        if self.drawn {
+            side = side.section_row(item(text("工作")).on_press(|app: &mut Side| app.pressed += 1));
         }
         side.section("设备", [("U 盘", Icon::Usb, 1)])
             .on_select(|app: &mut Side, place| app.place = place)
@@ -79,4 +86,25 @@ fn a_note_takes_a_row_that_cannot_be_chosen_and_pushes_the_next_group_down() {
     harness.click(40.0, second_item(false));
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1);
+}
+
+#[test]
+fn a_drawn_row_takes_a_row_presses_by_itself_and_pushes_the_next_group_down() {
+    let mut harness = Harness::new(
+        Side {
+            drawn: true,
+            ..Side::default()
+        },
+        WIDTH,
+        300,
+    );
+    harness.settle();
+    harness.click(40.0, TOP + CAPTION + ROW + ROW_GAP + ROW / 2.0);
+    harness.settle();
+    assert_eq!(harness.runtime.app().pressed, 1, "点到了自己画的那一行");
+    assert_eq!(harness.runtime.app().place, 0, "选中的项没换");
+    // 和一行灰字一样让出一行。
+    harness.click(40.0, second_item(true));
+    harness.settle();
+    assert_eq!(harness.runtime.app().place, 1, "第二组的项让到那一行下面");
 }

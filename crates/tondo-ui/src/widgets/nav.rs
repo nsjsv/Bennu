@@ -51,15 +51,15 @@ const LINE: f32 = 2.0;
 struct Section<T> {
     caption: String,
     entries: Vec<(String, Icon, T)>,
-    /// 项下面几行灰字（还没有、读不出来）：不能选，键在项之间走时跳过。
-    notes: Vec<String>,
+    /// 项下面的几行（灰字、应用自己画的行）：不能选，键在项之间走时跳过。
+    below: Vec<extras::Below>,
 }
 
-/// 每个小标题、每项、每行灰字的顶边（逻辑像素），以及总高。
+/// 每个小标题、每项、项下面每一行的顶边（逻辑像素），以及总高。
 struct Tops {
     captions: Vec<f32>,
     rows: Vec<f32>,
-    notes: Vec<f32>,
+    below: Vec<f32>,
     height: f32,
 }
 
@@ -97,6 +97,8 @@ pub struct Nav<S: 'static, T: 'static> {
     /// 放在第几组小标题右边的控件（[`Nav::section_action`]）；交给树以后只留组号。
     actions: Vec<(usize, Element<S>)>,
     action_sections: Vec<usize>,
+    /// 各组项下面那几行，按组排；交给树以后就空了。
+    below: Vec<Element<S>>,
     /// 上次排版时拖着能插的东西进了窗口：能插的那组空着也露出小标题当落点。
     revealed: bool,
     /// 拖着停在能插的那组的哪道缝上：第几项的上边，项数是最后一项的下边。
@@ -130,6 +132,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         inserts: None,
         actions: Vec::new(),
         action_sections: Vec::new(),
+        below: Vec::new(),
         revealed: false,
         gap: None,
         menu_open: None,
@@ -160,7 +163,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self.sections.push(Section {
             caption: caption.into(),
             entries,
-            notes: Vec::new(),
+            below: Vec::new(),
         });
         self
     }
@@ -261,38 +264,6 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         first..first + self.sections[section].entries.len()
     }
 
-    /// 每个小标题、每项、每行灰字的顶边（逻辑像素），以及总高。不画的组小标题在那里，不占地方。
-    fn tops(&self) -> Tops {
-        let (mut captions, mut rows, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-        let mut y = TOP;
-        for (index, section) in self.sections.iter().enumerate() {
-            captions.push(y);
-            if self.hidden(index) {
-                continue;
-            }
-            y += match (section.caption.is_empty(), index) {
-                (false, _) => CAPTION_HEIGHT,
-                (true, 0) => 0.0,
-                (true, _) => QUIET_GAP,
-            };
-            for _ in &section.entries {
-                rows.push(y);
-                y += ROW_HEIGHT + ROW_GAP;
-            }
-            for _ in &section.notes {
-                notes.push(y);
-                y += ROW_HEIGHT + ROW_GAP;
-            }
-            y += GROUP_GAP;
-        }
-        Tops {
-            captions,
-            rows,
-            notes,
-            height: y,
-        }
-    }
-
     /// 选中块现在的上下边（物理像素），按上次排版的缩放。
     fn pill_pixels(&self) -> (i32, i32) {
         let row = f64::from(ROW_HEIGHT * self.scale);
@@ -324,6 +295,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.drops = incoming.drops;
         self.inserts = incoming.inserts;
         self.actions = incoming.actions;
+        self.below = incoming.below;
         self.frame = incoming.frame;
         if let (true, Some(top)) = (moved, self.selected_top()) {
             let top = f64::from(top / ROW_HEIGHT);

@@ -420,8 +420,11 @@ mod tests {
     /// 经解码进程：时长、画布、第一帧都对，帧不在主程序里解。
     #[tokio::test]
     async fn a_real_animation_loads_through_the_decoder() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation/five-frames.webp");
-        let preview = load_animated_image_preview(path, 1).await.expect("animated preview");
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation/five-frames.webp");
+        let preview = load_animated_image_preview(path, 1)
+            .await
+            .expect("animated preview");
         assert_eq!((preview.width(), preview.height()), (64, 48));
         assert_eq!(preview.playback_duration(), Some(Duration::from_secs(1)));
         assert!(preview.is_playing());

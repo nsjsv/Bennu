@@ -8,11 +8,11 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use sandboxed_decoding::tile_layout::TILE_SIZE;
-use sandboxed_decoding::TiledImage;
 use iced::widget::image::{self, FilterMethod};
 use iced::{Element, Length, Point, Size, Vector};
 use sandboxed_decoding::protocol::SvgView;
+use sandboxed_decoding::tile_layout::TILE_SIZE;
+use sandboxed_decoding::TiledImage;
 
 use bennu_theme::translated_surface::translated_surface;
 

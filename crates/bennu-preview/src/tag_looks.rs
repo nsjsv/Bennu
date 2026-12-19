@@ -36,26 +36,30 @@ impl TagColorLook for TagColor {
         }
     }
 
-    /// 亮色背景上压暗一点、暗色背景上提亮一点，小圆点在两种背景上都分得清。
     fn color(self, theme: &Theme) -> Color {
-        let dark = theme.extended_palette().is_dark;
-        let rgb = match (self, dark) {
-            (Self::Red, false) => 0xE5484D,
-            (Self::Red, true) => 0xFF6369,
-            (Self::Orange, false) => 0xF76B15,
-            (Self::Orange, true) => 0xFF8B3E,
-            (Self::Yellow, false) => 0xD9A20B,
-            (Self::Yellow, true) => 0xFFD60A,
-            (Self::Green, false) => 0x30A46C,
-            (Self::Green, true) => 0x3DD68C,
-            (Self::Blue, false) => 0x0090FF,
-            (Self::Blue, true) => 0x70B8FF,
-            (Self::Purple, false) => 0x8E4EC6,
-            (Self::Purple, true) => 0xBF7AF0,
-            (Self::Gray, false) => 0x8B8D98,
-            (Self::Gray, true) => 0x9B9EA8,
-        };
+        let rgb = tag_rgb(self, theme.extended_palette().is_dark);
         Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    }
+}
+
+/// 标签色的 0xRRGGBB：亮色背景上压暗一点、暗色背景上提亮一点，小圆点在两种背景上都分得清。iced 和 Tondo 的窗口
+/// 都按它画。
+pub fn tag_rgb(color: TagColor, dark: bool) -> u32 {
+    match (color, dark) {
+        (TagColor::Red, false) => 0xE5484D,
+        (TagColor::Red, true) => 0xFF6369,
+        (TagColor::Orange, false) => 0xF76B15,
+        (TagColor::Orange, true) => 0xFF8B3E,
+        (TagColor::Yellow, false) => 0xD9A20B,
+        (TagColor::Yellow, true) => 0xFFD60A,
+        (TagColor::Green, false) => 0x30A46C,
+        (TagColor::Green, true) => 0x3DD68C,
+        (TagColor::Blue, false) => 0x0090FF,
+        (TagColor::Blue, true) => 0x70B8FF,
+        (TagColor::Purple, false) => 0x8E4EC6,
+        (TagColor::Purple, true) => 0xBF7AF0,
+        (TagColor::Gray, false) => 0x8B8D98,
+        (TagColor::Gray, true) => 0x9B9EA8,
     }
 }
 
@@ -100,6 +104,11 @@ fn more_tags_badge<Message: 'static>(more: usize) -> Element<'static, Message> {
         ..container::Style::default()
     })
     .into()
+}
+
+/// 一个条目的标签圆点画几个、后面「+几」：最多 [`MAX_TAG_DOTS`] 个，再多就少画一个换成「+N」。
+pub fn shown_tag_dots(count: usize) -> (usize, Option<usize>) {
+    dots_and_more(count)
 }
 
 /// 一个标签名的几种颜色交叠成一簇（侧栏同名不同色合成的一行）；没有颜色时是空的。

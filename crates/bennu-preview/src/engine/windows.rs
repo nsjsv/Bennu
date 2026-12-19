@@ -5,10 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use crate::window_shell::{open_child_window, HEADER_BAR_HEIGHT};
 use iced::window::{self, Id};
 use iced::Size;
-use crate::task::Task;
 
 use super::PreviewEngine;
 use crate::commands::preview::measure_preview_display_command;
@@ -322,7 +322,10 @@ impl PreviewEngine {
                     window,
                     preview_window_size_for_content(self.preview_size),
                 )));
-                (window, Task::batch([resize, crate::task::iced(window::gain_focus(window))]))
+                (
+                    window,
+                    Task::batch([resize, crate::task::iced(window::gain_focus(window))]),
+                )
             }
             None => {
                 self.preview_window_pointer_y = None;
@@ -369,7 +372,10 @@ impl PreviewEngine {
         }
         self.preview_size = fitted;
         self.pending_preview_resize = Some(fitted);
-        crate::task::iced(window::resize(window, preview_window_size_for_content(fitted)))
+        crate::task::iced(window::resize(
+            window,
+            preview_window_size_for_content(fitted),
+        ))
     }
 
     pub(super) fn preview_window_has_bottom_media_controls(&self) -> bool {
@@ -486,7 +492,11 @@ impl PreviewEngine {
 
     /// 新开预览窗口，挂在主人窗口下面。全屏着「播下一个」时新窗口直接以全屏打开（开好再切会和
     /// 开窗赛跑）。
-    fn open_preview_window(&self, profile: PreviewWindowProfile, size: PreviewSize) -> (Id, Task<Id>) {
+    fn open_preview_window(
+        &self,
+        profile: PreviewWindowProfile,
+        size: PreviewSize,
+    ) -> (Id, Task<Id>) {
         let mut settings = preview_window_settings(profile, size, &self.window_identity);
         settings.fullscreen =
             self.video_fullscreen == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow);
@@ -582,8 +592,10 @@ mod tests {
 
     #[tokio::test]
     async fn preview_window_initial_controls_command_waits_for_configured_duration() {
-        let mut task = iced_runtime::task::into_stream(crate::task::into_iced(preview_window_initial_controls_command(7)))
-            .expect("initial controls task stream");
+        let mut task = iced_runtime::task::into_stream(crate::task::into_iced(
+            preview_window_initial_controls_command(7),
+        ))
+        .expect("initial controls task stream");
         assert!(
             tokio::time::timeout(PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION / 2, task.next())
                 .await

@@ -187,9 +187,12 @@ mod tests {
             .expect("run ffmpeg");
         assert!(status.success());
 
-        let bytes = embedded_cover_bytes(&song, 1).await.expect("embedded cover");
+        let bytes = embedded_cover_bytes(&song, 1)
+            .await
+            .expect("embedded cover");
         let source = SourceFile::from_bytes(&bytes).expect("memfd");
-        let image::Handle::Rgba { width, height, .. } = cover_handle(&source).await.expect("decode")
+        let image::Handle::Rgba { width, height, .. } =
+            cover_handle(&source).await.expect("decode")
         else {
             panic!("rgba handle");
         };

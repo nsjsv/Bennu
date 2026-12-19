@@ -220,6 +220,11 @@ impl FolderMotive {
             .height(Length::Fixed(size))
     }
 
+    /// 图案的 SVG 原文（Tondo 窗口自己解析、上色）。
+    pub fn svg_bytes(self) -> &'static [u8] {
+        self.data().svg.as_bytes()
+    }
+
     fn data(self) -> &'static MotiveData {
         &generated::MOTIVES[usize::from(self.0)]
     }

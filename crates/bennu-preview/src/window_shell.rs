@@ -10,9 +10,9 @@ mod hold_drag;
 mod title_drag;
 mod window_corners;
 
+use crate::task::Task;
 use iced::widget::{column, container, mouse_area, row, Row, Space, Stack};
 use iced::{window, Background, Border, Element, Length, Padding, Theme};
-use crate::task::Task;
 
 use bennu_theme::metrics::CARD_RADIUS;
 use bennu_theme::window_controls::{
@@ -21,9 +21,9 @@ use bennu_theme::window_controls::{
 use bennu_theme::{typography::BOLD, ui_colors};
 
 use crate::panel_text::readable_text;
-use window_corners::window_corners;
 use crate::preview_window_chrome::{window_control_group, WINDOW_CONTROL_SPACING};
 use bennu_theme::window_chrome_styles::WINDOW_CONTROL_SIZE;
+use window_corners::window_corners;
 
 /// 顶栏高度：32 高的控件上下各留 8。
 pub const HEADER_BAR_HEIGHT: f32 = 48.0;

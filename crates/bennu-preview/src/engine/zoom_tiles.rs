@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::task::Task;
+use iced::widget::image;
 use sandboxed_decoding::protocol::PixelSize;
 use sandboxed_decoding::{DecoderPool, TiledImage};
-use iced::widget::image;
-use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::original_image_preview::ORIGINAL_IMAGE_DECODE_SEMAPHORE;

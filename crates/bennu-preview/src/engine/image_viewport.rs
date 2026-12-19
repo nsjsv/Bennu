@@ -5,9 +5,9 @@
 //! 块和 SVG 细节只跟一份视口几何。窗口开着时侧边自己放大，用屏幕大小那张——侧边那么窄，
 //! 放大好几倍也够清楚。
 
-use sandboxed_decoding::protocol::DecodeBound;
-use iced::Size;
 use crate::task::Task;
+use iced::Size;
+use sandboxed_decoding::protocol::DecodeBound;
 
 use crate::commands::preview::original_image_preview_command;
 use crate::image_preview_viewport::{

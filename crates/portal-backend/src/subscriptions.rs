@@ -1,12 +1,15 @@
-//! daemon 订阅构造：全局窗口/键盘/指针事件转发、D-Bus 桥流、帧时钟
-//! 与媒体播放订阅的挂载判定（gating 读引擎活跃态，对齐主软件 app.rs）。
+//! 门户要一直听着的：D-Bus 桥、系统深浅色、看着的文件夹、预览的播放节拍和帧流，用 Tondo 的
+//! [`tondo_ui::Subscription`] 描述，iced 外壳经 [`into_iced`] 换成 iced 的订阅，Tondo 外壳放进自己的 tokio 跑。
+//! 窗口、键盘、指针事件和帧时钟是 iced 的（[`iced_events`]）：Tondo 外壳从框架的回调里拿。挂载判定读引擎活跃态，
+//! 对齐主软件 app.rs。
 
 use std::time::Duration;
 
-use iced::futures::Stream;
-use iced::{keyboard, mouse, Subscription};
+use futures::stream::{self, BoxStream, Stream, StreamExt};
+use iced::{keyboard, mouse};
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use tondo_ui::Subscription;
 
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
@@ -19,10 +22,13 @@ use crate::dbus_file_chooser::BridgeEvent;
 use crate::picker_session::{PickerSession, SessionMessage};
 use crate::{Message, PickerDaemon};
 
-pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
+/// iced 外壳听的：门户的订阅加上 iced 的窗口、键盘、指针事件和帧时钟。
+pub(crate) fn iced_subscription(daemon: &PickerDaemon) -> iced::Subscription<Message> {
+    iced::Subscription::batch([into_iced(subscription(daemon)), iced_events(daemon)])
+}
+
+fn iced_events(daemon: &PickerDaemon) -> iced::Subscription<Message> {
     let mut subscriptions = vec![
-        Subscription::run(bridge_events),
-        Subscription::run(system_mode_changes),
         iced::window::close_requests().map(Message::WindowCloseRequested),
         iced::window::close_events().map(Message::WindowClosed),
         iced::event::listen_with(|event, status, window_id| match event {
@@ -90,26 +96,35 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
     if daemon.windows.values().any(PickerSession::is_animating) || daemon.preview.is_animating() {
         subscriptions.push(iced::time::every(FRAME_INTERVAL_60HZ).map(|_| Message::AnimationTick));
     }
+    iced::Subscription::batch(subscriptions)
+}
+
+/// 门户要一直听着的（框架无关）。
+pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
+    let mut subscriptions = vec![
+        Subscription::run(bridge_events),
+        Subscription::run(system_mode_changes),
+    ];
     // 媒体播放/帧流订阅（主软件 app.rs 的 gating 模式：读引擎活跃态，
     // 播放结束/会话切换自然摘除）：音频/视频进度 tick（250ms）与动图/
     // 视频帧流（当前播放路径 + 代数 + 起播位置）。挂载判定在
     // active_media_streams（纯查询，单测锚点）。
     // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
-    subscriptions.push(into_iced(
+    subscriptions.push(
         daemon
             .preview
             .engine
             .text_file_watch_subscription()
             .map(Message::Preview),
-    ));
+    );
     // 文件夹预览：监视根和展开的文件夹、测量在跑时的读数节拍。
-    subscriptions.push(into_iced(
+    subscriptions.push(
         daemon
             .preview
             .engine
             .folder_preview_subscription()
             .map(Message::Preview),
-    ));
+    );
     // 各选择窗看着的文件夹：有变化就重读（订阅身份 = 窗口 + 文件夹，不再看的自然撤掉）。
     for (window, session) in &daemon.windows {
         for directory in session.watched_directories() {
@@ -124,24 +139,18 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
     }
     let media = active_media_streams(&daemon.preview.engine);
     if media.audio_tick {
-        subscriptions.push(into_iced(
-            audio_preview_tick_subscription().map(Message::Preview),
-        ));
+        subscriptions.push(audio_preview_tick_subscription().map(Message::Preview));
     }
     if media.video_tick {
-        subscriptions.push(into_iced(
-            video_preview_tick_subscription().map(Message::Preview),
-        ));
+        subscriptions.push(video_preview_tick_subscription().map(Message::Preview));
     }
     if let Some((path, generation, position)) = media.animated_image {
-        subscriptions.push(into_iced(
+        subscriptions.push(
             animated_image_preview_subscription(path, generation, position).map(Message::Preview),
-        ));
+        );
     }
     if let Some(segment) = media.video {
-        subscriptions.push(into_iced(
-            video_preview_subscription(segment).map(Message::Preview),
-        ));
+        subscriptions.push(video_preview_subscription(segment).map(Message::Preview));
     }
     Subscription::batch(subscriptions)
 }
@@ -155,33 +164,35 @@ struct WatchedDirectory {
     directory: std::path::PathBuf,
 }
 
-fn directory_changes(watched: &WatchedDirectory) -> impl Stream<Item = Message> {
-    use iced::futures::SinkExt;
+fn directory_changes(watched: &WatchedDirectory) -> BoxStream<'static, Message> {
     let window = watched.window;
     let directory = watched.directory.clone();
-    iced::stream::channel(4, async move |mut output| {
-        // 监视不起来（文件夹没了）就不报：流结束会被重新拉起，反复重试。
-        if let Ok(mut watcher) = file_core::watch_directory(&directory, DIRECTORY_WATCH_DEBOUNCE) {
-            while watcher.recv().await.is_some() {
-                let changed = SessionMessage::DirectoryChanged {
-                    directory: directory.clone(),
-                };
-                if output
-                    .send(Message::Session(window, changed))
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
+    match file_core::watch_directory(&directory, DIRECTORY_WATCH_DEBOUNCE) {
+        Ok(watcher) => stream::unfold(watcher, move |mut watcher| {
+            let directory = directory.clone();
+            async move {
+                watcher.recv().await?;
+                let changed = SessionMessage::DirectoryChanged { directory };
+                Some((Message::Session(window, changed), watcher))
             }
+        })
+        // 监视停了不再报，也不重开：订阅身份没变就一直挂着，换了文件夹才是新的一条。
+        .chain(stream::pending())
+        .boxed(),
+        // 监视不起来（文件夹没了、监视数用完）：这个文件夹的变化看不到，记下来；文件夹还在列表里照常用。
+        Err(error) => {
+            tracing::warn!(
+                directory = %directory.display(),
+                %error,
+                "watching the folder for changes failed"
+            );
+            stream::pending().boxed()
         }
-        iced::futures::future::pending::<()>().await;
-    })
+    }
 }
 
 /// 系统深浅色（主程序 runtime.rs 同一来源）：先报当前值，之后每切换一次报一次。
 fn system_mode_changes() -> impl Stream<Item = Message> {
-    use iced::futures::StreamExt;
     desktop_linux::portal_prefers_dark_changes()
         .map(|prefers_dark| {
             Message::SystemModeChanged(if prefers_dark {
@@ -190,8 +201,8 @@ fn system_mode_changes() -> impl Stream<Item = Message> {
                 bennu_theme::AppearanceMode::Light
             })
         })
-        // 连不上 portal 时上面只出一项就结束；流结束会被 iced 重新拉起，反复连 portal。
-        .chain(iced::futures::stream::pending())
+        // 连不上 portal 时上面只出一项就结束，之后不再报。
+        .chain(stream::pending())
 }
 
 /// 媒体订阅挂载判定（纯查询，单测锚点）：四路订阅的活跃快照，
@@ -240,8 +251,13 @@ impl Stream for BridgeEvents {
             match &mut stream.source {
                 BridgeSource::NotTaken => match take_bridge_receiver() {
                     Some(receiver) => stream.source = BridgeSource::Live(receiver),
-                    // 引导顺序保证订阅开始前 receiver 已放入；兜底直接结束。
-                    None => stream.source = BridgeSource::Ended,
+                    // 引导时先放进去才开始听，只有第二次听才会没有：那是程序错了，选择窗口再也开不出来，记下来。
+                    None => {
+                        tracing::error!(
+                            "the D-Bus bridge was already taken: file chooser requests will not arrive"
+                        );
+                        stream.source = BridgeSource::Ended;
+                    }
                 },
                 BridgeSource::Live(receiver) => {
                     return receiver.poll_recv(context).map(|event| {
@@ -258,6 +274,6 @@ fn take_bridge_receiver() -> Option<mpsc::Receiver<BridgeEvent>> {
     crate::BRIDGE_SLOT
         .get_or_init(|| std::sync::Mutex::new(None))
         .lock()
-        .ok()
-        .and_then(|mut guard| guard.take())
+        .expect("桥的接收端只在引导时放进去、这里取走，拿着锁时不会出错")
+        .take()
 }

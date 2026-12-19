@@ -361,7 +361,9 @@ fn main() {
     let _state_database = bennu_state::StateDatabase::open(theme::state_database_path());
 
     let (bridge_sender, bridge_receiver) = mpsc::channel(16);
-    let _ = BRIDGE_SLOT.set(Mutex::new(Some(bridge_receiver)));
+    BRIDGE_SLOT
+        .set(Mutex::new(Some(bridge_receiver)))
+        .expect("引导只跑一次，桥只放这一回");
 
     // zbus 与其 tokio runtime 驻留独立线程：iced 的 daemon 必须在
     // main 线程同步驱动（其内部自建 executor），二者互不嵌套。
@@ -402,7 +404,7 @@ fn main() {
             default_text_size: bennu_theme::typography::BODY_SIZE.into(),
             ..iced::Settings::default()
         })
-        .subscription(subscriptions::subscription)
+        .subscription(subscriptions::iced_subscription)
         .theme(|daemon: &PickerDaemon, _| daemon.look.theme.clone())
         .scale_factor(move |_, _| interface_scale)
         .run();

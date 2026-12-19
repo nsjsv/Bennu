@@ -39,7 +39,7 @@ pub use color::Color;
 pub use damage::Damage;
 pub use frame::{Frame, FrameGeometry, FrameStyle};
 pub use geometry::{Axis, Rect};
-pub use image::{Image, ImageWatch, Svg, WrongPixelCount};
+pub use image::{Image, ImageWatch, Resample, Svg, WrongPixelCount};
 pub use painting::{PaintTarget, Painter, Painting, Rasterizer, Recorder};
 pub use paragraph::{Caret, GlyphLook, GlyphPlace, Glyphs, Paragraph};
 pub use primitive::{rasterize_glyphs, MaskKey, Primitive, Shape};

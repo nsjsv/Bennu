@@ -122,9 +122,46 @@ impl Image {
         if (width, height) == (self.width(), self.height()) {
             return self.clone();
         }
+        self.resampled(None, width, height, Resample::Smooth)
+    }
+
+    /// 只取 `region`（按原图像素算的 x、y、宽、高，可以带小数），缩放到 `width × height`：放大看图时
+    /// 只缩看得见的那块，放到几十倍也只算一屏的像素。`region` 超出原图的部分不算。
+    pub fn region_scaled(
+        &self,
+        region: [f64; 4],
+        width: u32,
+        height: u32,
+        resample: Resample,
+    ) -> Image {
+        let [x, y, region_width, region_height] = region;
+        let left = x.clamp(0.0, f64::from(self.width()));
+        let top = y.clamp(0.0, f64::from(self.height()));
+        let right = (x + region_width).clamp(left, f64::from(self.width()));
+        let bottom = (y + region_height).clamp(top, f64::from(self.height()));
+        self.resampled(
+            Some([left, top, right - left, bottom - top]),
+            width,
+            height,
+            resample,
+        )
+    }
+
+    fn resampled(
+        &self,
+        crop: Option<[f64; 4]>,
+        width: u32,
+        height: u32,
+        resample: Resample,
+    ) -> Image {
         let empty =
             || Self::premultiplied(width, height, vec![0; width as usize * height as usize * 4]);
         if width == 0 || height == 0 || self.width() == 0 || self.height() == 0 {
+            return empty();
+        }
+        if crop
+            .is_some_and(|[_, _, crop_width, crop_height]| crop_width <= 0.0 || crop_height <= 0.0)
+        {
             return empty();
         }
         let Ok(source) = ImageRef::new(
@@ -136,25 +173,33 @@ impl Image {
             return empty();
         };
         let mut target = ResizeTarget::new(width, height, PixelType::U8x4);
-        // 缩小按 Lanczos 取面积平均（不糊、不闪）；放大用 Catmull-Rom，一样清楚、滤波窗口小一半。
-        let filter = if width < self.width() {
-            FilterType::Lanczos3
-        } else {
-            FilterType::CatmullRom
+        let shrinking = match crop {
+            Some([_, _, crop_width, _]) => f64::from(width) < crop_width,
+            None => width < self.width(),
+        };
+        let algorithm = match resample {
+            // 缩小按 Lanczos 取面积平均（不糊、不闪）；放大用 Catmull-Rom，一样清楚、滤波窗口小一半。
+            Resample::Smooth if shrinking => ResizeAlg::Convolution(FilterType::Lanczos3),
+            Resample::Smooth => ResizeAlg::Convolution(FilterType::CatmullRom),
+            Resample::Quick => ResizeAlg::Convolution(FilterType::Bilinear),
+            Resample::Pixels => ResizeAlg::Nearest,
         };
         // 像素已经预乘过：不让它再乘、除一次透明度。
-        let options = ResizeOptions::new()
-            .resize_alg(ResizeAlg::Convolution(filter))
-            .use_alpha(false);
+        let mut options = ResizeOptions::new().resize_alg(algorithm).use_alpha(false);
+        if let Some([left, top, crop_width, crop_height]) = crop {
+            options = options.crop(left, top, crop_width, crop_height);
+        }
         match Resizer::new().resize(&source, &mut target, &options) {
             Ok(()) => {
                 let mut pixels = target.into_vec();
-                // 这两种滤波有负的瓣：透明边上颜色会冲过透明度（预乘的颜色不能比透明度大），混色时一个
-                // 通道就溢到下一个里去了。压回透明度以内。
-                for pixel in pixels.as_chunks_mut::<4>().0 {
-                    let alpha = pixel[3];
-                    for channel in &mut pixel[..3] {
-                        *channel = (*channel).min(alpha);
+                // Lanczos 和 Catmull-Rom 有负的瓣：透明边上颜色会冲过透明度（预乘的颜色不能比透明度大），
+                // 混色时一个通道就溢到下一个里去了。压回透明度以内。
+                if resample == Resample::Smooth {
+                    for pixel in pixels.as_chunks_mut::<4>().0 {
+                        let alpha = pixel[3];
+                        for channel in &mut pixel[..3] {
+                            *channel = (*channel).min(alpha);
+                        }
                     }
                 }
                 Self::premultiplied(width, height, pixels)
@@ -162,6 +207,18 @@ impl Image {
             Err(_) => empty(),
         }
     }
+}
+
+/// 缩放时怎么取像素。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Resample {
+    /// 最清楚：缩小取面积平均，放大用三次插值。停下来以后用这个。
+    #[default]
+    Smooth,
+    /// 双线性，快几倍：缩放、拖动动画的每一帧用这个，停下来再换成清楚的。
+    Quick,
+    /// 按像素块放大，不插值（看清一个个像素，放大到超过原图以后）。
+    Pixels,
 }
 
 impl PartialEq for Image {

@@ -1,6 +1,6 @@
 //! 图片：预乘、缩放不糊不闪、圆角外面透明、SVG 按尺寸画。
 
-use super::{Image, Svg, WrongPixelCount};
+use super::{Image, Resample, Svg, WrongPixelCount};
 use crate::{Canvas, Rect};
 
 #[test]
@@ -99,4 +99,35 @@ fn images_decoded_on_another_thread_can_be_handed_back_whole() {
     .expect("后台线程跑完")
     .expect("自己写的 SVG");
     assert_eq!(icon.size(), (4.0, 4.0));
+}
+
+#[test]
+fn a_region_is_scaled_alone_and_pixels_stay_blocks() {
+    // 左边四格红、右边四格蓝：只取右边离红的远的三格放大，出来是蓝的（边上照常参考旁边的像素，拼在一起不露缝）。
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let wide: Vec<u8> = [red; 4].into_iter().chain([blue; 4]).flatten().collect();
+    let image = Image::from_rgba(8, 1, wide).expect("尺寸对");
+    let right = image.region_scaled([5.0, 0.0, 3.0, 1.0], 6, 2, Resample::Smooth);
+    // 画布的字节顺序是 B、G、R、A。
+    assert!(right
+        .pixels
+        .data
+        .chunks(4)
+        .all(|pixel| pixel[0] > 240 && pixel[2] < 16));
+    // 按像素块放大：红蓝交界那两格各占一半，不插出紫色。
+    let blocks = image.region_scaled([3.0, 0.0, 2.0, 1.0], 4, 1, Resample::Pixels);
+    let row: Vec<&[u8]> = blocks.pixels.data.chunks(4).collect();
+    assert_eq!(
+        row,
+        [
+            &[0, 0, 255, 255][..],
+            &[0, 0, 255, 255],
+            &[255, 0, 0, 255],
+            &[255, 0, 0, 255]
+        ]
+    );
+    // 超出原图的那部分不算：只剩最右边那一格。
+    let clipped = image.region_scaled([7.0, 0.0, 5.0, 1.0], 1, 1, Resample::Pixels);
+    assert_eq!(&*clipped.pixels.data, &[255, 0, 0, 255]);
 }

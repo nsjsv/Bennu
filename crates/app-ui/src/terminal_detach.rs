@@ -16,8 +16,14 @@ pub(crate) fn detach_from_launching_terminal() -> io::Result<()> {
     if File::open("/dev/tty").is_err() {
         return Ok(());
     }
+    // `daemon` 里父进程可能在子进程 setsid 之前就退出：父进程是终端会话首进程时（`foot bennu`、
+    // `alacritty -e bennu`），内核给前台进程组发 SIGHUP，还没离开会话的子进程被杀，窗口不出来也不
+    // 报错（单核或忙的机器上几乎必中）。fork 前忽略 SIGHUP，离开会话后再换回来；忽略期间来的不会留着。
+    let hangup = unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
     // 保留启动目录；标准流不整体关掉，只换指向终端的那几个，用户重定向到文件/管道的照常写。
-    if unsafe { libc::daemon(1, 1) } == -1 {
+    let detached = unsafe { libc::daemon(1, 1) };
+    unsafe { libc::signal(libc::SIGHUP, hangup) };
+    if detached == -1 {
         return Err(io::Error::last_os_error());
     }
     if io::stdin().is_terminal() {

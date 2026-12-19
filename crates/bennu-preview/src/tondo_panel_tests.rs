@@ -895,3 +895,108 @@ fn in_fullscreen_a_playing_video_hides_the_bar_and_the_pointer_after_the_pointer
         "画面左右是纯黑"
     );
 }
+
+/// 十句带时间轴的歌词，每句 10 秒。
+fn song_with_lyrics() -> PreviewState {
+    let PreviewState::Ready(PreviewContent::Audio {
+        path,
+        details,
+        cover,
+        ..
+    }) = song()
+    else {
+        unreachable!("song() 是一首歌");
+    };
+    let lines = (0..10)
+        .map(|index| crate::audio_preview::LyricLine {
+            time: Duration::from_secs(index * 10),
+            text: format!("Line {index}"),
+        })
+        .collect();
+    PreviewState::Ready(PreviewContent::Audio {
+        path,
+        details,
+        cover,
+        lyrics: Some(Arc::new(crate::audio_preview::AudioLyrics::Synced(lines))),
+    })
+}
+
+#[test]
+fn in_the_window_a_song_shows_its_lyrics_beside_the_name_and_a_click_on_a_line_seeks_there() {
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(song_with_lyrics());
+    engine.preview_size = PreviewSize {
+        width: 748.0,
+        height: 400.0,
+    };
+    let mut panel = Panel::sized(engine, None, 748);
+    let (title_x, _) = panel.find("Morning").expect("歌名");
+    let (line_x, _) = panel.find("Line 0").expect("第一句");
+    assert!(line_x > title_x, "宽窗口里歌词在名字右边");
+
+    // 放到第五句：整列往上滑，第五句到了中间，第一句滑出去。
+    let (_, line_4_at_start) = panel.find("Line 4").expect("第五句");
+    let mut later = test_engine(PreviewLoadSurface::StandaloneWindow);
+    later.preview = Some(song_with_lyrics());
+    later.preview_size = PreviewSize {
+        width: 748.0,
+        height: 400.0,
+    };
+    let mut playback =
+        crate::preview::AudioPreviewPlayback::ready(PathBuf::from("/music/morning.flac"));
+    playback.position = Duration::from_secs(41);
+    later.audio_preview = Some(playback);
+    let mut playing = Panel::sized(later, None, 748);
+    let (_, line_4) = playing.find("Line 4").expect("第五句");
+    let (_, line_0) = playing.find("Line 0").expect("第一句还在树里");
+    assert!(
+        line_4 < line_4_at_start,
+        "整列往上滑了：{line_4_at_start} → {line_4}"
+    );
+    assert!(line_0 < 20.0, "第一句滑到上面去了：{line_0}");
+
+    let line = panel.find("Line 6").expect("第七句");
+    panel.click(line);
+    assert!(
+        matches!(
+            panel.runtime.app().sent[..],
+            [PreviewMessage::AudioLyricsLineSelected(6)]
+        ),
+        "{:?}",
+        panel.runtime.app().sent
+    );
+}
+
+#[test]
+fn in_the_window_the_waveform_is_the_progress_bar_and_a_click_seeks_there() {
+    let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
+    engine.preview = Some(song());
+    engine.preview_size = PreviewSize {
+        width: 748.0,
+        height: 400.0,
+    };
+    let mut analysis =
+        crate::preview::AudioAnalysis::new(PathBuf::from("/music/morning.flac"), 1024);
+    analysis.waveform =
+        crate::preview::AudioAnalysisState::Ready(Arc::new(crate::audio_preview::AudioWaveform {
+            levels: vec![0.5; 400],
+            duration: Duration::from_secs(185),
+        }));
+    engine.audio_analysis = Some(analysis);
+    let mut panel = Panel::sized(engine, None, 748);
+    assert!(panel.find("Waveform").is_some(), "上面一行能切换两种图");
+    // 进度图在「波形 / 声谱图」那行下面：点它的正中。
+    let (_, switch_y) = panel.find("Waveform").expect("切换");
+    panel.click((374.0, switch_y + 50.0));
+    let sent = &panel.runtime.app().sent;
+    assert!(
+        matches!(
+            sent[..],
+            [
+                PreviewMessage::AudioPreviewSeekRequested(seconds),
+                PreviewMessage::AudioPreviewSeekCommitted,
+            ] if (seconds - 92.5).abs() < 2.0
+        ),
+        "{sent:?}"
+    );
+}

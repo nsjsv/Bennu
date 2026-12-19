@@ -41,7 +41,7 @@ use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, Text
 use crate::text_view::TextViewSettings;
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
-use crate::tondo_media::{audio_dock, video_dock, video_window};
+use crate::tondo_media::{audio_dock, audio_window, video_dock, video_window};
 use crate::tondo_sqlite::sqlite_dock;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::archive_tree;
@@ -146,10 +146,17 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
             path,
             details,
             cover,
-            ..
+            lyrics,
         }) => (
             ("audio", path.clone()),
-            audio_dock(host, path, details, cover.as_ref()),
+            match surface {
+                PreviewLoadSurface::RightDockedPanel => {
+                    audio_dock(host, path, details, cover.as_ref())
+                }
+                PreviewLoadSurface::StandaloneWindow => {
+                    audio_window(host, path, details, cover.as_ref(), lyrics.as_deref())
+                }
+            },
         ),
         PreviewState::Ready(PreviewContent::Video {
             path,

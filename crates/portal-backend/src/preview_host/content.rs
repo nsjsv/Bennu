@@ -6,9 +6,9 @@
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
+use crate::task::{PortalTask, Task};
 use file_core::{DirectoryEntry, FileKind};
 use iced::window;
-use iced::Task;
 
 use bennu_preview::commands::preview::original_image_preview_command;
 use bennu_preview::document_preview::DocumentPreviewMessage;
@@ -64,7 +64,7 @@ pub(crate) fn handle_preview_message(
         other => {
             let host = &mut daemon.preview;
             let task = match host.engine.handle(other) {
-                Ok(task) => bennu_preview::task::into_iced(task),
+                Ok(task) => Task::preview(task),
                 Err(host_message) => host.route_engine_fallback(*host_message),
             };
             task.map(Message::Preview)
@@ -90,7 +90,7 @@ pub(crate) fn handle_window_resized(
     }
     let preview_size = daemon.preview.engine.preview_size;
     Task::batch([
-        bennu_preview::task::into_iced(
+        Task::preview(
             daemon
                 .preview
                 .engine
@@ -99,7 +99,7 @@ pub(crate) fn handle_window_resized(
         .map(Message::Preview),
         refresh_preview_thumbnail_after_resize(daemon),
         // 放大的图要的像素跟着窗口大小变：超大图补读露出来的块，其余按需解原图。
-        bennu_preview::task::into_iced(daemon.preview.engine.preview_surface_resized(preview_size))
+        Task::preview(daemon.preview.engine.preview_surface_resized(preview_size))
             .map(Message::Preview),
     ])
 }
@@ -191,10 +191,8 @@ impl PreviewHost {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                return bennu_preview::task::into_iced(
-                    host.engine.start_animated_image_preview(path),
-                )
-                .map(Message::Preview);
+                return Task::preview(host.engine.start_animated_image_preview(path))
+                    .map(Message::Preview);
             }
             Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
             Ok(_) => {
@@ -206,7 +204,7 @@ impl PreviewHost {
                     .map(Message::Preview)
             }
             Err(ImageProbeError::FfmpegMissing) => {
-                return bennu_preview::task::into_iced(host.engine.show_image_tool_required(path))
+                return Task::preview(host.engine.show_image_tool_required(path))
                     .map(Message::Preview)
             }
             Err(ImageProbeError::Failed(error)) => {
@@ -215,10 +213,9 @@ impl PreviewHost {
                     .map(Message::Preview)
             }
         };
-        let window_command = bennu_preview::task::into_iced(
-            host.engine.fit_image_preview_window(Some((width, height))),
-        )
-        .map(Message::Preview);
+        let window_command =
+            Task::preview(host.engine.fit_image_preview_window(Some((width, height))))
+                .map(Message::Preview);
         let cancellation = host
             .engine
             .original_image_preview_cancel
@@ -230,7 +227,7 @@ impl PreviewHost {
         let original_command =
             |placeholder: Option<iced::widget::image::Handle>,
              thumbnail: Option<PreviewThumbnailStore>| {
-                bennu_preview::task::into_iced(original_image_preview_command(
+                Task::preview(original_image_preview_command(
                     path.clone(),
                     generation,
                     bound,
@@ -317,7 +314,7 @@ impl PreviewHost {
             PreviewMessage::FileSizeMeasured(measured) => {
                 match self.engine.accept_file_size(measured) {
                     None => Task::none(),
-                    Some(SizeCheck::TooLarge(task)) => bennu_preview::task::into_iced(task),
+                    Some(SizeCheck::TooLarge(task)) => Task::preview(task),
                     Some(SizeCheck::Fits {
                         path,
                         classification,
@@ -330,22 +327,20 @@ impl PreviewHost {
                     outcome,
                     self.preferences.directory_expand_levels,
                 );
-                let task = bennu_preview::task::into_iced(task);
+                let task = Task::preview(task);
                 // 预览窗一打开键盘就归预览内容（文本的全选、复制、搜索，音视频的回车、方向键
                 // 都不用先点一下）。
                 // 本地音频一打开就算波形；网络位置上的要读完整个文件，等用户点「生成波形」。
                 let waveform = if self.preview_on_network {
                     Task::none()
                 } else {
-                    bennu_preview::task::into_iced(self.engine.request_audio_waveform())
+                    Task::preview(self.engine.request_audio_waveform())
                 };
                 let task = Task::batch([task, waveform]);
                 if self.engine.preview_takes_keyboard() {
                     return Task::batch([
                         task,
-                        bennu_preview::task::into_iced(
-                            bennu_preview::text_preview_viewer::focus_preview_keyboard(),
-                        ),
+                        Task::preview(bennu_preview::text_preview_viewer::focus_preview_keyboard()),
                     ]);
                 }
                 task
@@ -353,29 +348,23 @@ impl PreviewHost {
             PreviewMessage::ImagePreviewDimensionsLoaded(..) => {
                 unreachable!("尺寸探测回流在 handle_preview_message 入口拦截")
             }
-            PreviewMessage::OriginalImagePreviewLoaded(path, generation, outcome) => {
-                bennu_preview::task::into_iced(
-                    self.engine
-                        .accept_original_image_preview(path, generation, outcome),
-                )
-            }
+            PreviewMessage::OriginalImagePreviewLoaded(path, generation, outcome) => Task::preview(
+                self.engine
+                    .accept_original_image_preview(path, generation, outcome),
+            ),
             PreviewMessage::ZoomTiles(message) => {
-                bennu_preview::task::into_iced(self.engine.update_zoom_tiles(message))
+                Task::preview(self.engine.update_zoom_tiles(message))
             }
-            PreviewMessage::AnimatedImagePreviewLoaded(path, generation, outcome) => {
-                bennu_preview::task::into_iced(
-                    self.engine
-                        .accept_animated_image_preview_loaded(path, generation, outcome)
-                        .1,
-                )
-            }
+            PreviewMessage::AnimatedImagePreviewLoaded(path, generation, outcome) => Task::preview(
+                self.engine
+                    .accept_animated_image_preview_loaded(path, generation, outcome)
+                    .1,
+            ),
             // SQLite 表格列宽拖拽起点：横坐标来自宿主指针簿记（主软件
             // cursor_position.x 的预览对应物；引擎不持有宿主输入）。
             PreviewMessage::SqliteTablesResizeStarted => {
                 match self.preview_window_pointer.get().map(|point| point.x) {
-                    Some(x) => bennu_preview::task::into_iced(
-                        self.engine.start_sqlite_tables_resize_drag(x),
-                    ),
+                    Some(x) => Task::preview(self.engine.start_sqlite_tables_resize_drag(x)),
                     None => Task::none(),
                 }
             }
@@ -383,7 +372,7 @@ impl PreviewHost {
             // 图片缩放/平移/重置：面板事件直达引擎（主软件
             // update_preview_image_viewport 的转发）。
             PreviewMessage::PreviewImageViewport(surface, viewport_message) => {
-                bennu_preview::task::into_iced(self.engine.update_preview_image_viewport(
+                Task::preview(self.engine.update_preview_image_viewport(
                     surface,
                     viewport_message,
                     self.engine.preview_size,
@@ -438,14 +427,14 @@ impl PreviewHost {
                 // 独立窗口会话的排版视口 = 当前预览窗尺寸（主软件
                 // preview_surface_viewport 的 StandaloneWindow 分支）。
                 let layout_size = self.engine.preview_size;
-                bennu_preview::task::into_iced(self.engine.accept_document_preview_prepared(
+                Task::preview(self.engine.accept_document_preview_prepared(
                     outcome,
                     layout_size,
                     preview_scroll_id(PreviewScrollRegion::Document),
                 ))
             }
             DocumentPreviewMessage::PageRendered(outcome) => {
-                bennu_preview::task::into_iced(self.engine.accept_document_page_rendered(outcome))
+                Task::preview(self.engine.accept_document_page_rendered(outcome))
             }
             // 文档滚动偏移归档到渲染代（None = 过期/非法丢弃）。
             DocumentPreviewMessage::Scrolled {
@@ -461,26 +450,26 @@ impl PreviewHost {
                 viewport_height,
                 content_height,
             ) {
-                Some(command) => bennu_preview::task::into_iced(command),
+                Some(command) => Task::preview(command),
                 None => Task::none(),
             },
-            DocumentPreviewMessage::Zoomed(zoom) => bennu_preview::task::into_iced(
+            DocumentPreviewMessage::Zoomed(zoom) => Task::preview(
                 self.engine
                     .zoom_document_preview(zoom, preview_scroll_id(PreviewScrollRegion::Document)),
             ),
-            DocumentPreviewMessage::PageTurned(turn) => bennu_preview::task::into_iced(
+            DocumentPreviewMessage::PageTurned(turn) => Task::preview(
                 self.engine
                     .turn_document_page(turn, preview_scroll_id(PreviewScrollRegion::Document)),
             ),
             DocumentPreviewMessage::PageNumberEdited(draft) => {
-                bennu_preview::task::into_iced(self.engine.edit_document_page_number(draft))
+                Task::preview(self.engine.edit_document_page_number(draft))
             }
-            DocumentPreviewMessage::PageNumberSubmitted => bennu_preview::task::into_iced(
+            DocumentPreviewMessage::PageNumberSubmitted => Task::preview(
                 self.engine
                     .submit_document_page_number(preview_scroll_id(PreviewScrollRegion::Document)),
             ),
             DocumentPreviewMessage::Text(message) => {
-                bennu_preview::task::into_iced(self.engine.handle_document_text(
+                Task::preview(self.engine.handle_document_text(
                     message,
                     preview_scroll_id(PreviewScrollRegion::Document),
                 ))

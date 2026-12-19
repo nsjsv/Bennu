@@ -1,12 +1,13 @@
 //! 会话消息的分发：手势合成、会话 update、效果翻译成 Task（扫描、滚动、聚焦、转换……）。
 
 use desktop_linux::DesktopClipboardContent;
-use iced::{window, Task};
+use iced::window;
 use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::paste::{existing_items, ClipboardOffer};
 use crate::picker_session::phone_receive::{PhoneReceiveMessage, PhoneReceiveUpdate};
 use crate::picker_session::scrollbar::ScrollRequest;
+use crate::task::{PortalTask, Task};
 
 use crate::picker_session::{
     self, PickerLocation, SelectionGesture, SessionEffect, SessionMessage, SessionScrollRegion,
@@ -68,12 +69,11 @@ pub(crate) fn apply_session_message(
     // 内嵌的会话事件也在子模块内递归路由），不经会话效果路径。
     if session_message.is_scroll_message() {
         let requests = session.handle_scroll_message(session_message);
-        let tasks =
-            crate::iced_scroll::scroll_request_tasks(window_id, session.request_path(), requests);
+        let scrolls = crate::task::scroll(window_id, session.request_path(), requests);
         // 滚动路径不经 SessionEffect：缩略图请求同样在这里 drain 发起
         //（滚动正是视口更新 → 新行进入可见区间的触发源）。
         let thumbnail_tasks = spawn_thumbnail_tasks(window_id, session);
-        return Task::batch(tasks.into_iter().chain(thumbnail_tasks));
+        return Task::batch(std::iter::once(scrolls).chain(thumbnail_tasks));
     }
     // 手势由这里按修饰键合成：视图只报裸点击。
     let gesture = if daemon.keyboard_modifiers.shift() {
@@ -144,21 +144,23 @@ pub(crate) fn apply_session_message(
     let wants_address_focus = may_begin_address_editing && session.address_editing().is_some();
     let focus_task = if wants_address_focus {
         let input_id = view::address_input_id(session.request_path());
-        Task::batch([
+        Task::iced(iced::Task::batch([
             iced::widget::operation::focus(input_id.clone()),
             iced::widget::operation::select_all(input_id),
-        ])
+        ]))
     } else {
         Task::none()
     };
     let cursor_task = if begins_address_with_text && session.address_editing().is_some() {
         let input_id = view::address_input_id(session.request_path());
-        Task::batch([
+        Task::iced(iced::Task::batch([
             iced::widget::operation::focus(input_id.clone()),
             iced::widget::operation::move_cursor_to_end(input_id),
-        ])
+        ]))
     } else if wants_address_cursor_end {
-        iced::widget::operation::move_cursor_to_end(view::address_input_id(session.request_path()))
+        Task::iced(iced::widget::operation::move_cursor_to_end(
+            view::address_input_id(session.request_path()),
+        ))
     } else {
         Task::none()
     };
@@ -218,7 +220,7 @@ pub(crate) fn apply_session_message(
         // 多栏键盘揭示：该栏 scroll_to + 布局探针（同步视口缓存）。
         SessionEffect::ScrollColumnLaneTo { lane, offset_y } => {
             let region = SessionScrollRegion::ColumnsLane(lane);
-            Task::batch(crate::iced_scroll::scroll_request_tasks(
+            crate::task::scroll(
                 window_id,
                 session.request_path(),
                 [
@@ -229,7 +231,7 @@ pub(crate) fn apply_session_message(
                     },
                     ScrollRequest::MeasureLayout(region),
                 ],
-            ))
+            )
         }
         SessionEffect::StabilizeAddressInput { request } => {
             stabilize_address_input_task(window_id, request)
@@ -258,7 +260,7 @@ pub(crate) fn apply_session_message(
         // 探针，回信纠偏视口缓存。
         SessionEffect::ScrollListTo { offset_y } => {
             let region = SessionScrollRegion::List;
-            Task::batch(crate::iced_scroll::scroll_request_tasks(
+            crate::task::scroll(
                 window_id,
                 session.request_path(),
                 [
@@ -269,7 +271,7 @@ pub(crate) fn apply_session_message(
                     },
                     ScrollRequest::MeasureLayout(region),
                 ],
-            ))
+            )
         }
         SessionEffect::Confirmed(paths) => {
             tracing::info!("选择完成：{} 个条目", paths.len());
@@ -292,12 +294,12 @@ pub(crate) fn apply_session_message(
         ),
         SessionEffect::FocusSearchInput => {
             let input = view::search_input_id(session.request_path());
-            Task::batch([
+            Task::iced(iced::Task::batch([
                 iced::widget::operation::focus(input.clone()),
                 iced::widget::operation::select_all(input),
-            ])
+            ]))
         }
-        SessionEffect::CopyText(text) => iced::clipboard::write(text),
+        SessionEffect::CopyText(text) => Task::iced(iced::clipboard::write(text)),
         SessionEffect::FocusRenameInput => {
             let input = view::rename_input_id(session.request_path());
             let stem = session.rename_draft().map_or(0, |draft| {
@@ -311,10 +313,10 @@ pub(crate) fn apply_session_message(
                     .graphemes(true)
                     .count()
             });
-            Task::batch([
+            Task::iced(iced::Task::batch([
                 iced::widget::operation::focus(input.clone()),
                 iced::widget::operation::select_range(input, 0, stem),
-            ])
+            ]))
         }
         SessionEffect::RenameEntry { path, name } => Task::perform(
             async move {
@@ -356,10 +358,10 @@ pub(crate) fn apply_session_message(
         ),
         SessionEffect::FocusNewFolderName => {
             let input = view::new_folder_input_id(session.request_path());
-            Task::batch([
+            Task::iced(iced::Task::batch([
                 iced::widget::operation::focus(input.clone()),
                 iced::widget::operation::select_all(input),
-            ])
+            ]))
         }
         SessionEffect::CreateFolder(path) => Task::perform(
             picker_session::new_folder::create_folder(path),
@@ -407,9 +409,11 @@ pub(crate) fn check_address_input_focus(
     if session.address_editing().is_none() {
         return Task::none();
     }
-    iced::advanced::widget::operate(address_focus_probe::AddressInputFocusCheck::new(
-        window_id,
-        view::address_input_id(session.request_path()),
+    Task::iced(iced::advanced::widget::operate(
+        address_focus_probe::AddressInputFocusCheck::new(
+            window_id,
+            view::address_input_id(session.request_path()),
+        ),
     ))
 }
 

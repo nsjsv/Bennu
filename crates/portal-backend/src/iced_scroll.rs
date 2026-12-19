@@ -1,16 +1,15 @@
-//! 会话要的滚动的事（[`ScrollRequest`]）在 iced 外壳里怎么做：滚动区的控件编号、量布局的探针、滚到某处的操作，
+//! 会话要的滚动的事（`ScrollRequest`，经 `crate::task::PortalRequest`）在 iced 外壳里怎么做：滚动区的控件编号、量布局的探针、滚到某处的操作，
 //! 和视图里接在滚动区上的回调。iced 0.14 的控件操作作用于进程里所有窗口的控件树，编号要带会话的命名空间
 //! （请求路径），才只命中本窗口的滚动区。门户换成 Tondo 画以后跟着 iced 一起删。
 
 use bennu_theme::scroll_report::{ScrollMotion, ScrollPosition};
 use bennu_theme::scrollbar::{scrollbar_layout_probe, ScrollbarViewport};
+use futures::channel::oneshot;
 use iced::advanced::widget as advanced_widget;
 use iced::widget::scrollable;
-use iced::{window, Size, Task, Vector};
+use iced::{Size, Task, Vector};
 
-use crate::picker_session::scrollbar::ScrollRequest;
 use crate::picker_session::{SessionMessage, SessionScrollRegion};
-use crate::Message;
 
 /// 滚动区的控件编号：控件操作跨全部窗口执行，请求路径做命名空间后只会命中建它的那个窗口。
 pub(crate) fn scroll_id(request_path: &str, region: SessionScrollRegion) -> iced::widget::Id {
@@ -24,27 +23,37 @@ pub(crate) fn scroll_id(request_path: &str, region: SessionScrollRegion) -> iced
     iced::widget::Id::from(format!("{name}#{request_path}"))
 }
 
-/// 窗口 `window_id`（会话请求路径 `request_path`）要的滚动的事，翻成 iced 的控件操作，回信按窗口路由。
-pub(crate) fn scroll_request_tasks(
-    window_id: window::Id,
+/// 量会话（请求路径 `request_path`）里这一块现在的布局，交给 `reply`。这一块没画出来时探针什么都不交，回话跟着丢掉。
+pub(crate) fn measure_scroll<T: Send + 'static>(
     request_path: &str,
-    requests: impl IntoIterator<Item = ScrollRequest>,
-) -> Vec<Task<Message>> {
-    requests
-        .into_iter()
-        .map(|request| match request {
-            ScrollRequest::MeasureLayout(region) => advanced_widget::operate(
-                scrollbar_layout_probe(scroll_id(request_path, region), move |viewport| {
-                    SessionMessage::ScrollbarLayoutVerified { region, viewport }
-                }),
-            )
-            .map(move |message| Message::Session(window_id, message)),
-            ScrollRequest::ScrollTo { region, x, y } => iced::widget::operation::scroll_to(
-                scroll_id(request_path, region),
-                scrollable::AbsoluteOffset { x, y },
-            ),
-        })
-        .collect()
+    region: SessionScrollRegion,
+    reply: oneshot::Sender<ScrollbarViewport>,
+) -> Task<T> {
+    let mut reply = Some(reply);
+    advanced_widget::operate(scrollbar_layout_probe(
+        scroll_id(request_path, region),
+        std::convert::identity,
+    ))
+    .then(move |viewport| {
+        if let Some(reply) = reply.take() {
+            // 等的那件活已经被丢掉时没人收。
+            let _ = reply.send(viewport);
+        }
+        Task::none()
+    })
+}
+
+/// 会话里这一块滚到这里（逻辑像素）。
+pub(crate) fn scroll_to<T: Send + 'static>(
+    request_path: &str,
+    region: SessionScrollRegion,
+    x: f32,
+    y: f32,
+) -> Task<T> {
+    iced::widget::operation::scroll_to(
+        scroll_id(request_path, region),
+        scrollable::AbsoluteOffset { x, y },
+    )
 }
 
 /// `Scrollable::on_scroll` 回调：快照视口并发 `ScrollbarViewportChanged`。

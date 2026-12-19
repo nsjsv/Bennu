@@ -2,7 +2,8 @@
 //! 每个函数把一种会话请求翻译成 iced Task（扫描/防抖/建议读取/
 //! 程序化滚动），消息统一按窗口路由回 `Message::Session`。
 
-use iced::{window, Task};
+use crate::task::Task;
+use iced::window;
 
 use bennu_theme::address_bar::{
     load_path_suggestions, AddressSuggestionRequest, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,
@@ -16,11 +17,11 @@ pub(crate) fn scrollbar_layout_probe_task(
     window_id: window::Id,
     session: &PickerSession,
 ) -> Task<Message> {
-    Task::batch(crate::iced_scroll::scroll_request_tasks(
+    crate::task::scroll(
         window_id,
         session.request_path(),
         session.scrollbar_layout_requests(),
-    ))
+    )
 }
 
 /// 结果携带扫描的位置：会话据此路由回根列表或展开节点。被取消的（换了位置）不回信：
@@ -114,11 +115,10 @@ pub(crate) fn columns_rail_scroll_to_end_task(session: &PickerSession) -> Task<M
 }
 
 fn scroll_region_to_end(session: &PickerSession, region: SessionScrollRegion) -> Task<Message> {
-    iced::widget::operation::scroll_to(
-        crate::iced_scroll::scroll_id(session.request_path(), region),
-        iced::widget::scrollable::AbsoluteOffset {
-            x: f32::MAX,
-            y: 0.0,
-        },
-    )
+    Task::request(crate::task::PortalRequest::ScrollTo {
+        request_path: session.request_path().to_owned(),
+        region,
+        x: f32::MAX,
+        y: 0.0,
+    })
 }

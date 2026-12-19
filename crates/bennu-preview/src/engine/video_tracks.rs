@@ -81,7 +81,7 @@ impl super::PreviewEngine {
                 .abortable();
                 playback.subtitle = VideoSubtitle::Preparing {
                     choice: index,
-                    work: work,
+                    work,
                 };
                 task
             }

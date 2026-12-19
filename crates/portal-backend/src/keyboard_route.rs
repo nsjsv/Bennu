@@ -9,7 +9,9 @@
 //!
 //! 从 main.rs 拆出以守住其行数上限；路由判定独立成纯函数便于单测。
 
-use iced::{keyboard, window, Task};
+use iced::{keyboard, window};
+
+use crate::task::{PortalTask, Task};
 
 use bennu_theme::icon_grid_geometry::IconGridDirection;
 
@@ -31,11 +33,9 @@ pub(crate) fn handle_key(
         if let Some(source) = space_toggle_source(daemon, window_id, captured) {
             if daemon.preview.is_preview_window(window_id) {
                 // 预览窗里的 Space 可能是在文本预览的搜索条里打字：先查真实焦点。
-                return bennu_preview::task::into_iced(
-                    bennu_preview::text_find_bar::unless_find_input_focused(
-                        Message::PreviewSpacePressed { source },
-                    ),
-                );
+                return Task::preview(bennu_preview::text_find_bar::unless_find_input_focused(
+                    Message::PreviewSpacePressed { source },
+                ));
             }
             return dispatch_space_toggle(source);
         }

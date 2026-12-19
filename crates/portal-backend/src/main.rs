@@ -7,8 +7,8 @@ mod address_focus_probe;
 mod conversion_task;
 mod dbus_file_chooser;
 mod filter;
-mod keyboard_route;
 mod iced_scroll;
+mod keyboard_route;
 mod location;
 mod message;
 mod native_window;
@@ -24,6 +24,7 @@ mod sidebar_bridge;
 mod sidebar_settings;
 mod subscriptions;
 mod system_clipboard;
+mod task;
 mod tasks;
 mod theme;
 mod thumbnail_dispatch;
@@ -38,7 +39,9 @@ use std::sync::{Mutex, OnceLock};
 use bennu_preview::engine::PointerInterest;
 use bennu_theme::control_pointer::{control_pointer, LinkPointer};
 use bennu_theme::pointer_tracker::{track_pointer, PointerFollow, PointerPosition};
-use iced::{keyboard, window, Element, Task};
+use iced::{keyboard, window, Element};
+
+use crate::task::{PortalTask, Task};
 
 use dbus_file_chooser::{BridgeEvent, FileChooserInterface};
 use picker_session::{PickerSession, SessionMessage};
@@ -118,8 +121,13 @@ impl PickerDaemon {
     }
 }
 
-fn boot() -> (PickerDaemon, Task<Message>) {
-    (PickerDaemon::new(), Task::none())
+fn boot() -> (PickerDaemon, iced::Task<Message>) {
+    (PickerDaemon::new(), iced::Task::none())
+}
+
+/// iced 外壳：门户交回的活翻成 iced 的活再跑。
+fn iced_update(daemon: &mut PickerDaemon, message: Message) -> iced::Task<Message> {
+    update(daemon, message).into_iced()
 }
 
 fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
@@ -195,7 +203,7 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
         Message::WindowControl { window, kind } => {
             window_frames::handle_window_control(daemon, window, kind)
         }
-        Message::WindowDragRequested { window } => window::drag(window),
+        Message::WindowDragRequested { window } => Task::iced(window::drag(window)),
         Message::WindowResizeEdgePressed { window, direction } => {
             window_frames::handle_resize_edge_pressed(daemon, window, direction)
         }
@@ -259,7 +267,7 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             let mut frame_tasks = Vec::new();
             for (window_id, session) in daemon.windows.iter_mut() {
                 let requests = session.advance_frame();
-                frame_tasks.extend(crate::iced_scroll::scroll_request_tasks(
+                frame_tasks.push(crate::task::scroll(
                     *window_id,
                     session.request_path(),
                     requests,
@@ -385,7 +393,7 @@ fn main() {
     bennu_preview::svg_fonts::share_interface_fonts();
     let interface_scale = fonts.interface_scale();
     system_clipboard::use_wayland_data_device();
-    let result = iced::daemon(boot, update, view_picker)
+    let result = iced::daemon(boot, iced_update, view_picker)
         .title(daemon_title)
         .settings(iced::Settings {
             default_text_size: bennu_theme::typography::BODY_SIZE.into(),

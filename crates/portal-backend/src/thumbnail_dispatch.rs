@@ -4,7 +4,8 @@
 //! `apply_session_message` 收口处（滚动与 update 两条路径都覆盖），
 //! 而不是新增 SessionEffect 变体。
 
-use iced::{window, Task};
+use crate::task::Task;
+use iced::window;
 
 use crate::picker_session::thumbnails::{DueThumbnail, ThumbnailLoadFailed};
 use crate::picker_session::PickerSession;

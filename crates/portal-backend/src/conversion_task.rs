@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+use crate::task::Task;
 use bennu_localization::tr;
 use file_core::{
     convert_file_with_controls, copy_without_photo_location, image_long_edge, FileError,
     FileOperationControls, PhotoLocationCopy, ResizeSpec,
 };
 use iced::futures::SinkExt;
-use iced::{window, Task};
+use iced::window;
 use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::conversion::{

@@ -14,8 +14,10 @@ use desktop_linux::{
     WaylandWindowDnd, WaylandWindowHandle, X11DndController, X11DndEvent, X11DndWindowHandle,
 };
 use iced::futures::{Stream, StreamExt};
+use iced::window;
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use iced::{window, Task};
+
+use crate::task::{PortalTask, Task};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::picker_session::paste::existing_items;
@@ -58,8 +60,10 @@ impl NativeWindowState {
 
 /// 开窗以后拿原生窗口（窗口建好才拿得到）。
 pub(crate) fn native_window_task(window: window::Id) -> Task<Message> {
-    iced::window::run(window, native_window)
-        .map(move |native| Message::NativeWindowLoaded { window, native })
+    Task::iced(
+        iced::window::run(window, native_window)
+            .map(move |native| Message::NativeWindowLoaded { window, native }),
+    )
 }
 
 fn native_window(iced_window: &dyn iced::window::Window) -> Option<NativeWindow> {
@@ -194,7 +198,7 @@ pub(crate) fn remember_parent(
 /// 关一个选择窗：先放掉借着它的拖放线程（等它退完）和父子关系，再关窗口。
 pub(crate) fn close_window(daemon: &mut PickerDaemon, window: window::Id) -> Task<Message> {
     forget_native_window(daemon, window);
-    window::close(window)
+    Task::iced(window::close(window))
 }
 
 /// 窗口关了（或正要关）：拖放线程、父子关系一起放掉。

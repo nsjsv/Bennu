@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use bennu_state::{StoredPath, UserSettingsStore};
 use iced::futures::{SinkExt, StreamExt};
-use iced::{window, Task};
+use iced::window;
 use local_send::{LinkEvent, LinkReceiveConfig, LinkReceiveServer, ReceivedOutcome};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;

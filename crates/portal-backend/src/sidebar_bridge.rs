@@ -5,7 +5,8 @@
 //! 属运行时类型，spec 禁止进 picker_session）；宽度写入统一走会话的
 //! `set_sidebar_width`（共享 clamp）。
 
-use iced::{window, Task};
+use crate::task::Task;
+use iced::window;
 
 use crate::picker_session::{
     load_bennu_folders, load_devices, load_folder_styles, load_network_states, load_sidebar_places,

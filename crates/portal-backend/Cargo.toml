@@ -46,6 +46,10 @@ iced = { version = "0.14", default-features = false, features = [
 ] }
 # Wayland 上 iced 的文字剪贴板借自己的数据设备（vendor 补丁 `clipboard::use_system_clipboard`）。
 iced_winit = { version = "0.14", default-features = false }
+# 交回给外壳的活（`src/task.rs`）：Tondo 的 Task，iced 外壳一步步翻成 iced 的活。
+tondo-ui = { path = "../tondo-ui" }
+iced_runtime = "0.14"
+futures = "0.3"
 display-renderer = { path = "../display-renderer" }
 thumbnails = { path = "../thumbnails" }
 gio = "=0.22.8"

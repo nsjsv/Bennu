@@ -68,16 +68,23 @@ pub fn into_iced<T: Send + 'static>(task: Task<T>) -> iced::Task<T> {
     };
     iced::Task::stream(stream).then(|action| match action {
         Action::Output(output) => iced::Task::done(output),
-        Action::Request(PreviewRequest::Iced(effect)) => iced_runtime::task::effect(effect),
-        Action::Request(PreviewRequest::WriteClipboard { target, text }) => match target {
+        Action::Request(request) => request_into_iced(request),
+    })
+}
+
+/// iced 宿主怎么做预览要窗口做的一件事。
+pub fn request_into_iced<T: Send + 'static>(request: PreviewRequest) -> iced::Task<T> {
+    match request {
+        PreviewRequest::Iced(effect) => iced_runtime::task::effect(effect),
+        PreviewRequest::WriteClipboard { target, text } => match target {
             crate::text_document::ClipboardTarget::Standard => iced::clipboard::write(text),
             crate::text_document::ClipboardTarget::Primary => iced::clipboard::write_primary(text),
         },
-        Action::Request(PreviewRequest::MeasureDisplay(reply)) => iced_measure_display(reply),
-        Action::Request(PreviewRequest::ReadFindInputFocus(reply)) => {
+        PreviewRequest::MeasureDisplay(reply) => iced_measure_display(reply),
+        PreviewRequest::ReadFindInputFocus(reply) => {
             crate::text_find_bar::iced_find_input_focused(reply)
         }
-    })
+    }
 }
 
 /// 量屏幕：问宿主（[`PreviewRequest::MeasureDisplay`]）。宿主量不了（丢了回话）时是没量到，和 iced 那边找不到

@@ -4,7 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::{window, Size, Task};
+use iced::{window, Size};
+
+use crate::task::{PortalTask, Task};
 
 use bennu_theme::window_controls::{WindowControlKind, WindowFrameState};
 
@@ -58,7 +60,7 @@ pub(crate) fn handle_window_control(
     kind: WindowControlKind,
 ) -> Task<Message> {
     match kind {
-        WindowControlKind::Minimize => window::minimize(window, true),
+        WindowControlKind::Minimize => Task::iced(window::minimize(window, true)),
         WindowControlKind::MaximizeRestore => toggle_maximized(window),
         // 预览窗关闭要收尾预览会话、把焦点还给选择窗；选择窗关闭走 WindowClosed
         // （会话据此回复“取消”）。
@@ -75,7 +77,7 @@ pub(crate) fn handle_resize_edge_pressed(
     direction: window::Direction,
 ) -> Task<Message> {
     match daemon.frames.frame_state(window) {
-        WindowFrameState::Restored => window::drag_resize(window, direction),
+        WindowFrameState::Restored => Task::iced(window::drag_resize(window, direction)),
         WindowFrameState::Maximized => Task::none(),
     }
 }
@@ -92,9 +94,11 @@ pub(crate) fn accept_maximize_observed(
 }
 
 fn toggle_maximized(window: window::Id) -> Task<Message> {
-    window::toggle_maximize(window).chain(
-        window::is_maximized(window)
-            .map(move |maximized| Message::WindowMaximizeObserved { window, maximized }),
+    Task::iced(
+        window::toggle_maximize(window).chain(
+            window::is_maximized(window)
+                .map(move |maximized| Message::WindowMaximizeObserved { window, maximized }),
+        ),
     )
 }
 

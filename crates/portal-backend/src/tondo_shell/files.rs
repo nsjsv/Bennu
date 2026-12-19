@@ -347,11 +347,12 @@ pub(super) fn entry_icon(
         .entry_thumbnail(entry)
         .and_then(|cached| shell.thumbnail(&cached.image_handle()));
     if let Some(thumbnail) = thumbnail {
-        return tondo_ui::image(thumbnail)
+        let picture = tondo_ui::image(thumbnail)
             .corner(Corner::Control)
             .width(side)
             .height(side)
             .into();
+        return shell.pictures.with_link_badge(picture, entry, side);
     }
     if entry.is_broken_symlink() {
         return icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
@@ -360,10 +361,11 @@ pub(super) fn entry_icon(
             .into();
     }
     let look = &shell.daemon.look;
-    shell.pictures.styled_entry_icon(
+    let icon = shell.pictures.styled_entry_icon(
         file_entry_icon(look.file_icon_style, entry),
         entry.folder_style(),
         shell.dark(),
         side,
-    )
+    );
+    shell.pictures.with_link_badge(icon, entry, side)
 }

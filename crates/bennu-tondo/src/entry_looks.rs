@@ -1,17 +1,18 @@
 //! 条目身上用户给的样子：文件夹设的颜色、小图标（和 iced 版 `bennu_preview::folder_looks` 同一条规则），文件名旁的
 //! 标签圆点（`bennu_preview::tag_looks` 同一套颜色）。主窗口和文件选择门户都用。
 
-use bennu_preview::entry_icons::EntryIcon;
+use bennu_preview::entry_icons::{link_badge, EntryIcon};
 use bennu_preview::folder_looks::{
     emblem_symbol, folder_motive, motive_color, EMBLEM_DROP, EMBLEM_SCALE,
 };
 use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
+use bennu_theme::entry_badges::entry_badge_size;
 use bennu_theme::file_icons::{FileIcon, FolderMotive};
 use bennu_theme::icons::IconSymbol;
 use file_core::{DirectoryEntry, FolderStyle, TagColor};
 use tondo::Color;
 use tondo_ui::{
-    container, icon, layers, row, space, text, Align, Edges, Element, Icon, TextSize, Tone,
+    container, icon, layers, row, space, text, Align, Corner, Edges, Element, Icon, TextSize, Tone,
 };
 
 use crate::pictures::{parse_file_icon, Pictures};
@@ -19,6 +20,8 @@ use crate::pictures::{parse_file_icon, Pictures};
 /// 标签圆点多大、隔多远（和 iced 版一样）。
 const TAG_DOT: f32 = 8.0;
 const TAG_DOT_GAP: f32 = 3.0;
+/// 角标里的图标占角标多大（和 iced 版一样）。
+const BADGE_ICON_RATIO: f32 = 0.66;
 /// 圆点：一个白的圆，画的时候整个染成标签色。
 const DOT_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#fff"/></svg>"##;
 
@@ -115,6 +118,34 @@ impl Pictures {
                 ..Edges::ZERO
             });
         layers(vec![folder.into(), emblem.into()]).into()
+    }
+
+    /// 画的是链接指向的东西时，`side` 见方的图标右下角叠一个小箭头角标（亮底细边，压在缩略图、彩色图标上都看得清；
+    /// 和 iced 版 `entry_badges` 同样大小）。不是链接原样返回。
+    pub fn with_link_badge<A: 'static>(
+        &self,
+        content: Element<A>,
+        entry: &DirectoryEntry,
+        side: f32,
+    ) -> Element<A> {
+        if link_badge(entry).is_none() {
+            return content;
+        }
+        let badge = entry_badge_size(side);
+        let plate =
+            container(icon(self.symbol(IconSymbol::ArrowUpRight)).size(badge * BADGE_ICON_RATIO))
+                .center()
+                .width(badge)
+                .height(badge)
+                .background(Tone::Raised)
+                .border(Tone::Outline, 1.0)
+                .corner(Corner::Inner);
+        let corner = container(plate)
+            .align_x(Align::End)
+            .align_y(Align::End)
+            .width(side)
+            .height(side);
+        layers(vec![content, corner.into()]).into()
     }
 
     /// 文件名旁的标签圆点；没有标签（或还没读到）时没有。多了少画一个、换成「+N」。

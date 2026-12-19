@@ -469,3 +469,64 @@ fn an_archive_shows_its_tree_and_the_arrow_folds_a_folder() {
     assert!(panel.find("readme.md").is_none(), "收着的文件夹不列里面的");
     assert!(panel.find("photo.png").is_some());
 }
+
+fn font(family: &str) -> PreviewState {
+    let handle = iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
+    PreviewState::Ready(PreviewContent::Font(Box::new(
+        crate::font_preview::FontPreview {
+            facts: crate::font_preview::FontFacts {
+                family: family.to_owned(),
+                style: Some("Regular".to_owned()),
+                full_name: Some(format!("{family} Regular")),
+                version: Some("Version 1.0".to_owned()),
+                glyph_count: 812,
+                outlines: crate::font_preview::FontOutlines::TrueType,
+                variable: false,
+                monospaced: true,
+                faces: 1,
+            },
+            for_light_theme: handle.clone(),
+            for_dark_theme: handle,
+        },
+    )))
+}
+
+#[test]
+fn a_font_shows_its_name_facts_and_specimen_at_the_panel_width() {
+    let mut panel = Panel::with_picture(font("Fira Sans"), Some(red()));
+    assert!(panel.find("Fira Sans").is_some(), "族名");
+    assert!(
+        panel.find("Regular").is_some(),
+        "档名（全名是族名加档名，不重复）"
+    );
+    // 一项里不折行：项里的空格是不折行的空格。
+    let technical = crate::audio_track_text::fact_line(
+        [
+            "TrueType outlines",
+            "Monospaced",
+            "812 glyphs",
+            "Version 1.0",
+        ]
+        .map(str::to_owned),
+    );
+    assert!(panel.find(&technical).is_some(), "轮廓、等宽、字形数、版本");
+    // 样张 4:1，按面板宽（减去两边的边和滚动条让出的那条）缩下来。
+    let reds: Vec<(u32, u32)> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .filter(|&(x, y)| panel.canvas.rgba_at(x, y) == [255, 0, 0, 255])
+        .collect();
+    let left = reds.iter().map(|p| p.0).min().expect("画了样张");
+    let right = reds.iter().map(|p| p.0).max().unwrap();
+    let top = reds.iter().map(|p| p.1).min().unwrap();
+    let bottom = reds.iter().map(|p| p.1).max().unwrap();
+    let width = f64::from(right + 1 - left);
+    assert_eq!(left, 16, "左边留着边");
+    assert!(
+        right < WIDTH - 16 && width > f64::from(WIDTH) / 2.0,
+        "差不多占满宽：{left}..{right}"
+    );
+    assert!(
+        (f64::from(bottom + 1 - top) - width / 4.0).abs() <= 1.0,
+        "高按 4:1：{top}..{bottom}"
+    );
+}

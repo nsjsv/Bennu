@@ -277,6 +277,10 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
         self.browser.user_config().text_preview_view
     }
 
+    fn dark_theme(&self) -> bool {
+        self.browser.is_dark()
+    }
+
     fn preview_panel_sized(&mut self, size: bennu_preview::preview::PreviewSize) {
         self.dispatch(crate::model::Message::RightDock(
             crate::app::right_dock::RightDockMessage::PreviewMeasured(size),

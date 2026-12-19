@@ -18,14 +18,17 @@ use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
-    button, column, container, delayed, fill, gestures, icon, paragraph, progress_ring, scroll,
-    shortcuts, space, text, zoom_image, Align, Edges, Element, KeyAction, TextSize, Tone, Wheel,
+    button, column, container, delayed, fill, fitted, gestures, icon, image, paragraph,
+    progress_ring, scroll, shortcuts, space, text, zoom_image, Align, Edges, Element, KeyAction,
+    TextSize, Tone, Wheel,
 };
 
 use crate::audio_track_text::fact_line;
 use crate::delimited_table::DelimitedTable;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::{path_entry_icon, EntryIcon};
+use crate::font_preview::FontPreview;
+use crate::font_preview_panel::{style_facts, technical_facts};
 use crate::formatting::format_file_size;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
@@ -54,6 +57,10 @@ pub trait PreviewHost: Sized + 'static {
     fn preview_panel_sized(&mut self, size: PreviewSize);
     /// 文本的字号、换行（主程序的设置）。
     fn text_view(&self) -> TextViewSettings;
+    /// 界面是不是深色的：字体样张有深浅两张，挑和底色配的那张。
+    fn dark_theme(&self) -> bool {
+        false
+    }
 }
 
 const ICON_EDGE: f32 = 64.0;
@@ -62,6 +69,8 @@ const SPINNER_EDGE: f32 = 28.0;
 /// 说明折行的最大宽度：太宽的一行读起来累。
 const MAX_TEXT_WIDTH: f32 = 420.0;
 const GAP: f32 = 8.0;
+/// 字体样张四周留的边：和 iced 版一样。
+const FONT_PADDING: f32 = 16.0;
 /// 内容到了从底色淡入：和「加载中」同一种淡法，只是不等。
 const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
 /// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次（和 iced 版一样）。
@@ -107,6 +116,13 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
                 engine.preview_shown_path.clone().unwrap_or_default(),
             ),
             archive_tree(entries, summary),
+        ),
+        PreviewState::Ready(PreviewContent::Font(font)) => (
+            (
+                "font",
+                engine.preview_shown_path.clone().unwrap_or_default(),
+            ),
+            font_specimen(host, font),
         ),
         PreviewState::Ready(PreviewContent::FileFacts(facts)) => (
             ("facts", facts.path.clone()),
@@ -360,6 +376,34 @@ fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
     }
     scroll(
         container(column(parts).gap(GAP).align(Align::Start)).padding(Edges::symmetric(12.0, 16.0)),
+    )
+    .into()
+}
+
+/// 字体：族名、两行事实（档名和全名；轮廓、字形数、版本），下面是解码进程用这个字体排的样张，按面板宽缩小。
+/// 样张换成 Tondo 的图之前先空着。
+fn font_specimen<H: PreviewHost>(host: &H, font: &FontPreview) -> Element<H> {
+    let specimen = match host.dark_theme() {
+        true => &font.for_dark_theme,
+        false => &font.for_light_theme,
+    };
+    let mut parts: Vec<Element<H>> = vec![paragraph(font.facts.family.clone())
+        .size(TextSize::Title)
+        .into()];
+    for facts in [style_facts(&font.facts), technical_facts(&font.facts)] {
+        if !facts.is_empty() {
+            parts.push(paragraph(fact_line(facts)).tone(Tone::Muted).into());
+        }
+    }
+    if let Some(picture) = host.picture(specimen) {
+        let (width, height) = (picture.width() as f32, picture.height() as f32);
+        parts.push(fitted(image(picture), width, height).into());
+    }
+    scroll(
+        column(parts)
+            .gap(GAP)
+            .padding(Edges::all(FONT_PADDING))
+            .width(fill()),
     )
     .into()
 }

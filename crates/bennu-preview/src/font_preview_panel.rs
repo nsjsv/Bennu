@@ -63,7 +63,7 @@ fn muted(theme: &iced::Theme) -> text::Style {
 }
 
 /// 「Regular · Fira Sans Regular」：档的名字和全名（全名和族名加档名一样时只说一遍）。
-fn style_facts(facts: &FontFacts) -> Vec<String> {
+pub(crate) fn style_facts(facts: &FontFacts) -> Vec<String> {
     let mut parts: Vec<String> = facts.style.iter().cloned().collect();
     if let Some(full_name) = &facts.full_name {
         let is_family_and_style = parts
@@ -76,7 +76,7 @@ fn style_facts(facts: &FontFacts) -> Vec<String> {
     parts
 }
 
-fn technical_facts(facts: &FontFacts) -> Vec<String> {
+pub(crate) fn technical_facts(facts: &FontFacts) -> Vec<String> {
     let mut parts = Vec::new();
     match facts.outlines {
         FontOutlines::TrueType => parts.push(tr!("TrueType outlines")),

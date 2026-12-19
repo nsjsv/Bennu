@@ -18,13 +18,11 @@ use super::scroller::{Scroller, GUTTER};
 use crate::element::{Element, Key};
 use crate::selection::Selection;
 use crate::theme::{Corner, Tone};
-use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx,
     Pressed, Status, Widget,
 };
-use cell::{Fit, Mark};
 use columns::natural_width;
 use drops::{DropInto, RestAction, Resting};
 use glow::Glows;
@@ -63,6 +61,8 @@ mod moves;
 mod nodes;
 #[path = "list_outline.rs"]
 mod outline;
+#[path = "list_rail.rs"]
+mod rail;
 #[path = "list_select.rs"]
 mod select;
 
@@ -148,6 +148,8 @@ pub struct List<S: 'static> {
     on_focus: Option<FocusAction<S>>,
     /// 上次排版的格宽（物理像素）。
     cell_pixels: f64,
+    /// 分组的索引栏（[`rail`]）。
+    rail: rail::Rail,
 }
 
 /// `count` 行、每行 `row_height` 逻辑像素高的列表，第 `index` 行由 `row` 生成。只生成看得见的
@@ -236,6 +238,7 @@ fn collection<S: 'static>(
         on_focus: None,
         has_focus: false,
         cell_pixels: 0.0,
+        rail: rail::Rail::default(),
     }
 }
 
@@ -374,28 +377,6 @@ impl<S: 'static> List<S> {
         self.frame.height = height.into();
         self
     }
-
-    fn fit(&self) -> Fit {
-        match self.cell_width {
-            Some(_) => Fit::Center,
-            None => Fit::Fill,
-        }
-    }
-
-    /// 第 `index` 格选中相关的样子：底色由 [`glow`] 的各块画，格子只画焦点的细边。
-    fn mark(&self, index: usize) -> Mark {
-        let selection = &self.selection;
-        Mark {
-            focus_ring: selection.cursor() == Some(index) && !selection.contains(index),
-        }
-    }
-
-    /// 第 `index` 个条目的格子（生成了的话）。
-    fn cell_node(&self, cx: &EventCx<'_, S>, index: usize) -> Option<NodeId> {
-        self.items
-            .contains(&index)
-            .then(|| cx.tree.children(cx.node)[1 + index - self.items.start])
-    }
 }
 
 impl<S: 'static> Widget<S> for List<S> {
@@ -409,6 +390,7 @@ impl<S: 'static> Widget<S> for List<S> {
             &incoming.groups,
         );
         let mut change = Change::layout_if(&sizing, &incoming_sizing)
+            | Change::layout_if(&self.rail.labels, &incoming.rail.labels)
             | Change::paint_if(&self.background, &incoming.background);
         // 描述里换了显示方式：条目从原来的地方走过去（只是宽度变了不算，见 [`motion`]）。
         let style = (
@@ -458,6 +440,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_focus = incoming.on_focus;
         self.outline = incoming.outline;
         self.groups = incoming.groups;
+        self.rail.labels = incoming.rail.labels;
         self.inert = incoming.inert;
         self.count = incoming.count;
         self.row_height = incoming.row_height;
@@ -506,6 +489,9 @@ impl<S: 'static> Widget<S> for List<S> {
         children.push(self.scroller.thumb_element());
         if let Some(table) = self.table() {
             children.push(table.across.thumb_element());
+        }
+        if self.rail.shown() {
+            children.push(self.rail_element(None));
         }
         Children::New(children)
     }
@@ -681,6 +667,10 @@ impl<S: 'static> Widget<S> for List<S> {
                 self.scroller.place_thumb(cx, children[tail], vertical);
             }
         }
+        if self.rail.shown() {
+            let rail = *children.last().expect("有栏就有它的节点");
+            self.place_rail(cx, rail, offset, own, pinned, gutter as f32);
+        }
         own
     }
 
@@ -757,6 +747,9 @@ impl<S: 'static> Widget<S> for List<S> {
                 let items = self.items.clone();
                 cx.update(|app| shown(app, items));
             }
+        }
+        if self.rail_event(event, cx) == Status::Handled {
+            return Status::Handled;
         }
         if self.first_look(event, cx) == Status::Handled {
             return Status::Handled;

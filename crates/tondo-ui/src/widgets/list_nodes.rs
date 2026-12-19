@@ -5,14 +5,14 @@ use std::ops::Range;
 
 use tondo::FontWeight;
 
-use super::cell::{cell, Entry};
+use super::cell::{cell, Entry, Fit, Mark};
 use super::columns::detail_row;
 use super::motion::key_at;
 use super::{List, Rows};
 use crate::element::{hash_key, Element, Key};
 use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
-use crate::widget::{LayoutCx, Slot};
+use crate::widget::{EventCx, LayoutCx, Slot};
 use crate::widgets::text::{rich_text, span};
 
 /// 往外走的一个条目：键、它在哪个位置上（新顺序里）、它的节点。
@@ -47,12 +47,35 @@ impl<S: 'static> List<S> {
         element
     }
 
-    /// 条目和框后面钉着不跟着滚的子控件有几个：滑块；详细列表还有列头、横着的滑块。
+    fn fit(&self) -> Fit {
+        match self.cell_width {
+            Some(_) => Fit::Center,
+            None => Fit::Fill,
+        }
+    }
+
+    /// 第 `index` 格选中相关的样子：底色由 [`super::glow`] 的各块画，格子只画焦点的细边。
+    fn mark(&self, index: usize) -> Mark {
+        let selection = &self.selection;
+        Mark {
+            focus_ring: selection.cursor() == Some(index) && !selection.contains(index),
+        }
+    }
+
+    /// 第 `index` 个条目的格子（生成了的话）。
+    pub(super) fn cell_node(&self, cx: &EventCx<'_, S>, index: usize) -> Option<NodeId> {
+        self.items
+            .contains(&index)
+            .then(|| cx.tree.children(cx.node)[1 + index - self.items.start])
+    }
+
+    /// 条目和框后面钉着不跟着滚的子控件有几个：滑块；详细列表还有列头、横着的滑块；有分组索引栏时还有它。
     pub(super) fn tail(&self) -> usize {
-        match self.rows {
+        let pinned = match self.rows {
             Rows::Table(_) => 3,
             Rows::Items(_) => 1,
-        }
+        };
+        pinned + usize::from(self.rail.shown())
     }
 
     /// 第 `group` 组的组名：组名淡一点，后面跟着几个，更淡。

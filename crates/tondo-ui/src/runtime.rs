@@ -815,6 +815,10 @@ mod scroll_across_tests;
 mod dots_tests;
 
 #[cfg(test)]
+#[path = "list_rail_tests.rs"]
+mod list_rail_tests;
+
+#[cfg(test)]
 #[path = "move_tests.rs"]
 mod move_tests;
 

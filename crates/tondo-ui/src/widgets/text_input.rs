@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
 use tondo::{
-    DisplayedText, FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, PointerShape,
-    Rect, TextEdit, TextSystem, TransferKinds,
+    DisplayedText, FontWeight, Key, Painter, Paragraph, PointerButton, PointerShape, Rect,
+    TextEdit, TextSystem, TransferKinds,
 };
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
@@ -775,37 +775,11 @@ impl<S: 'static> Widget<S> for TextInput<S> {
     }
 }
 
-impl<S: 'static> TextInput<S> {
-    /// 光标最后停的那一道竖线（物理像素）：输入法的候选框贴着它，不跟着光标滑。
-    fn caret(&self, bounds: Rect) -> Option<Rect> {
-        let shaped = self.shaped.as_ref()?;
-        let (x, y) = self.text_origin(bounds, shaped, self.motion.scroll_target());
-        let caret = shaped.text.caret(shaped.cursor);
-        let size = self.caret_box(shaped);
-        Some(Rect::new(
-            x + caret.x.round() as i32,
-            y + caret.top.round() as i32,
-            size.width as i32,
-            size.height as i32,
-        ))
-    }
-}
-
 crate::into_element!(generic TextInput);
-
-/// Ctrl 加 C、X、V：复制、剪切、粘贴。
-pub(crate) fn clipboard_key(input: &KeyInput) -> Option<char> {
-    let typed = input.text.as_deref()?;
-    let letter = typed
-        .chars()
-        .next()
-        .filter(|_| typed.len() == 1)?
-        .to_ascii_lowercase();
-    (input.modifiers.ctrl && matches!(letter, 'c' | 'x' | 'v')).then_some(letter)
-}
 
 #[path = "text_input_edit.rs"]
 mod edit;
+pub(crate) use edit::clipboard_key;
 #[path = "text_input_motion.rs"]
 mod motion;
 #[path = "text_input_typing.rs"]

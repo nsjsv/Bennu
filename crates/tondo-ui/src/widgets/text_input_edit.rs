@@ -1,6 +1,6 @@
 //! 输入框里改了字以后的事：交给应用、重排；剪切复制粘贴全选；粘贴、拖进来的东西插进去；多行里按排出来的行挪。
 
-use tondo::{DisplayedText, Key, KeyInput, Transfer};
+use tondo::{DisplayedText, Key, KeyInput, Rect, Transfer};
 
 use super::{Lines, Shown, TextInput, TAKES};
 use crate::widget::{Change, EventCx};
@@ -180,3 +180,30 @@ impl<S: 'static> TextInput<S> {
 
 /// 密码框里每个字画成的点。
 const MASK: char = '•';
+
+impl<S: 'static> TextInput<S> {
+    /// 光标最后停的那一道竖线（物理像素）：输入法的候选框贴着它，不跟着光标滑。
+    pub(super) fn caret(&self, bounds: Rect) -> Option<Rect> {
+        let shaped = self.shaped.as_ref()?;
+        let (x, y) = self.text_origin(bounds, shaped, self.motion.scroll_target());
+        let caret = shaped.text.caret(shaped.cursor);
+        let size = self.caret_box(shaped);
+        Some(Rect::new(
+            x + caret.x.round() as i32,
+            y + caret.top.round() as i32,
+            size.width as i32,
+            size.height as i32,
+        ))
+    }
+}
+
+/// Ctrl 加 C、X、V：复制、剪切、粘贴。
+pub(crate) fn clipboard_key(input: &KeyInput) -> Option<char> {
+    let typed = input.text.as_deref()?;
+    let letter = typed
+        .chars()
+        .next()
+        .filter(|_| typed.len() == 1)?
+        .to_ascii_lowercase();
+    (input.modifiers.ctrl && matches!(letter, 'c' | 'x' | 'v')).then_some(letter)
+}

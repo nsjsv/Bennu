@@ -3,7 +3,7 @@
 //! 终端的规矩打进去（和 iced 版同一份）。
 //!
 //! 要画的按格子算好（`paint`，和 iced 版同一个纯函数）：描述换了、自己选了字、滚了时重算一次，算出来一样就
-//! 不重画。
+//! 不重画。字按状态机的格宽一个字一格放，不按 Tondo 字体的字宽。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -531,14 +531,15 @@ impl Widget<MainShell> for TerminalGrid {
                     .rich_line(&[(run.content.as_str(), style)], self.font)
             });
             let (x, y) = self.origin(bounds, run.line, run.column);
-            let top = y + (cell_height - line.height()) / 2.0;
-            line.draw(
-                painter,
-                cx.text,
-                x.round() as i32,
-                top.round() as i32,
-                color(run.color),
-            );
+            let top = (y + (cell_height - line.height()) / 2.0).round() as i32;
+            // 格宽是状态机按 iced 量的等宽字体定的（列数也按它算），Tondo 挑的等宽字体宽一点窄一点时，一段 ASCII
+            // 照字宽排会和格子越错越开：按格子一个字一格放。别的字一个一段，已经落在自己那一格上。
+            match run.ascii {
+                true => {
+                    line.draw_in_cells(painter, cx.text, (x, top), self.cell.0, color(run.color))
+                }
+                false => line.draw(painter, cx.text, x.round() as i32, top, color(run.color)),
+            }
             kept.insert(key, line);
         }
         *shaped = kept;

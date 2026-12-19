@@ -213,9 +213,14 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
             change = Change::LAYOUT;
         }
         let settled = self.shown.is_settled();
-        // 露着又不是应用要留的：过一会儿看看指针停够了没有（停在条上、又动了就再等）。
-        let wake = (settled && !self.timing && self.shown.value() > 0.5 && !self.keep)
-            .then_some(self.idle);
+        // 露着又不是应用要留的：过一会儿看看指针停够了没有（又动了就再等）。指针停在条上时不等：离开条回到画面上
+        // 一动又会来这里，出了这一块直接收；不然停在条上每过一会儿就白醒一次。
+        let wake = (settled
+            && !self.timing
+            && self.shown.value() > 0.5
+            && !self.keep
+            && !self.over_overlay.get())
+        .then_some(self.idle);
         self.timing |= wake.is_some();
         Animation {
             change,

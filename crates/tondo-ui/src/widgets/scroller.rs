@@ -361,7 +361,10 @@ impl Scroller {
         let bounds = cx.bounds();
         let gutter = self.gutter.translate(bounds.x, bounds.y);
         let status = match *event {
-            Event::Scroll { axis, delta, .. } if axis == self.axis && self.max_offset() > 0.0 => {
+            // 按着 Ctrl 转滚轮是放大缩小（文档、文件区的疏密），不滚。
+            Event::Scroll { axis, delta, .. }
+                if axis == self.axis && self.max_offset() > 0.0 && !cx.modifiers().ctrl =>
+            {
                 self.scroll(delta, step, cx.now());
                 Status::Handled
             }

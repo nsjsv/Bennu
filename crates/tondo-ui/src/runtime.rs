@@ -799,6 +799,10 @@ mod reorder_row_tests;
 mod nav_extras_tests;
 
 #[cfg(test)]
+#[path = "ctrl_wheel_tests.rs"]
+mod ctrl_wheel_tests;
+
+#[cfg(test)]
 #[path = "move_tests.rs"]
 mod move_tests;
 

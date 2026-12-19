@@ -19,6 +19,14 @@ pub mod flags {
     pub const END: &str = "--";
 }
 
+/// 启动器自己退出时的退出码（工具自己的退出码原样传出来）。
+pub mod exit {
+    /// 要私有 /tmp 的工具（`with_private_dirs`）在不让建用户命名空间的系统上不起。退到真正的 /tmp 里起的话，
+    /// LibreOffice 要删掉它自己的单实例管道才算转成，landlock 的删除权只能按目录给，等于让读了不可信文档的
+    /// LibreOffice 能删、换用户自己放在 /tmp 下的文件和 socket（B-034，用户 2026-12-19 定不起）。
+    pub const PRIVATE_DIRS_REFUSED: i32 = 125;
+}
+
 /// 这一次工具能碰什么（系统目录、字体总是读得到）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolAccess {
@@ -64,8 +72,8 @@ impl ToolAccess {
     }
 
     /// 给它自己的空 /tmp 和运行目录（真正的看不到：别的程序的临时文件，会话里 gpg-agent、ssh-agent、D-Bus 的
-    /// socket）：写死往 /tmp 里建东西、又要 unix socket 的工具（LibreOffice 的单实例管道）。系统不让建用户命名空间时，
-    /// 退一步只许它在真正的 /tmp 里建 socket、删东西，读、建别的不行。
+    /// socket）：写死往 /tmp 里建东西、又要 unix socket 的工具（LibreOffice 的单实例管道）。系统不让建用户命名空间时
+    /// 不起它，退出码 `exit::PRIVATE_DIRS_REFUSED`。
     pub fn with_private_dirs(mut self) -> Self {
         self.private_dirs = true;
         self

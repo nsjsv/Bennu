@@ -144,6 +144,11 @@ async fn convert_office_document_in_workspace(
         }
         outcome => outcome,
     };
+    if matches!(output, Err(DocumentToolError::PrivateDirsRefused)) {
+        return Err(tr!(
+            "Office preview is off on this system: it does not allow the user namespaces that keep LibreOffice away from your files."
+        ));
+    }
     let Some(_output) = output.map_err(|error| {
         tr!(
             "Could not convert Office document: %1",

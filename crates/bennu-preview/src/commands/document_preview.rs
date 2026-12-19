@@ -239,9 +239,10 @@ async fn render_document_page(request: DocumentPageRenderRequest) -> DocumentPag
         Err(DocumentToolError::NotFound) => {
             DocumentPageRenderOutcome::Failed(key, poppler_missing())
         }
-        Err(DocumentToolError::Failed(detail)) => {
-            DocumentPageRenderOutcome::Failed(key, tr!("Could not render PDF page: %1", detail))
-        }
+        Err(other) => DocumentPageRenderOutcome::Failed(
+            key,
+            tr!("Could not render PDF page: %1", other.into_message()),
+        ),
     }
 }
 
@@ -388,7 +389,7 @@ fn poppler_missing() -> String {
 fn pdf_inspection_error(error: DocumentToolError) -> String {
     match error {
         DocumentToolError::NotFound => poppler_missing(),
-        DocumentToolError::Failed(detail) => tr!("Could not inspect PDF: %1", detail),
+        other => tr!("Could not inspect PDF: %1", other.into_message()),
     }
 }
 

@@ -82,6 +82,10 @@ case "$name" in
         dd if=/dev/zero bs=70000 count=1 2>/dev/null | tr '\000' x
         exit 0
         ;;
+    private-dirs-refused.*)
+        # 启动器在不让建用户命名空间的系统上就这样退出。
+        exit 125
+        ;;
     conversion-failure.*)
         printf 'fixture conversion failure\001 detail\n' >&2
         exit 9

@@ -107,8 +107,8 @@ fn main() {
         Ok(invocation) => invocation,
         Err(error) => fail(2, &format!("{error} (bennu-confine is started by Bennu)")),
     };
-    // 自己的 /tmp、运行目录要在 landlock 之前进：规则按挂好以后看到的样子建。系统不让建用户命名空间时退一步：
-    // 真正的 /tmp 里只许建 socket、删东西（LibreOffice 建、删它的单实例管道），读、建别的不行。
+    // 自己的 /tmp、运行目录要在 landlock 之前进：规则按挂好以后看到的样子建。系统不让建用户命名空间时不起工具，
+    // 见 `tool_confinement::exit::PRIVATE_DIRS_REFUSED`。
     let tmp = if invocation.private_dirs {
         let readable: Vec<PathBuf> = invocation
             .reads
@@ -118,10 +118,10 @@ fn main() {
             .collect();
         match private_dirs::enter(&readable, &invocation.writes) {
             Ok(hidden) => files::TmpAccess::Private(hidden),
-            Err(private_dirs::PrivateDirsError::NamespacesRefused(error)) => {
-                eprintln!("bennu-confine: no private /tmp ({error}); in /tmp only sockets may be created and files removed");
-                files::TmpAccess::SocketsInRealTmp
-            }
+            Err(private_dirs::PrivateDirsError::NamespacesRefused(error)) => fail(
+                tool_confinement::exit::PRIVATE_DIRS_REFUSED,
+                &format!("this system refuses user namespaces, so the tool gets no private /tmp and is not started: {error}"),
+            ),
             Err(private_dirs::PrivateDirsError::Setup(error)) => {
                 fail(126, &format!("could not set up the private /tmp: {error}"))
             }

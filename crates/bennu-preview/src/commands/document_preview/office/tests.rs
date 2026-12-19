@@ -298,6 +298,30 @@ async fn nonzero_libreoffice_does_not_fall_back_to_soffice() {
     assert!(!error.contains("requires LibreOffice"));
 }
 
+/// 系统不让建用户命名空间时启动器不起 LibreOffice：说 Office 预览关了，不当成转换坏了，也不再试 soffice。
+#[tokio::test]
+async fn without_user_namespaces_office_preview_says_it_is_off() {
+    let directory = tempdir().unwrap();
+    let source = create_source(directory.path(), "private-dirs-refused.docx").await;
+    let request = office_request(source, 4096);
+    let workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
+
+    let error = convert_office_document_in_workspace(
+        &request,
+        DocumentPreviewFormat::Office(OfficeDocumentFormat::Docx),
+        &workspace,
+        &fake_office_programs(),
+        OfficeConversionLimits::default(),
+    )
+    .await
+    .expect_err("no private /tmp");
+
+    assert!(
+        error.contains("Office preview is off on this system"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn waiting_cancellation_never_spawns_a_child() {
     let directory = tempdir().unwrap();

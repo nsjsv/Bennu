@@ -18,11 +18,12 @@ use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
-    button, column, container, delayed, fill, fitted, gestures, icon, image, paragraph,
+    button, column, container, delayed, fill, fitted, gestures, icon, image, layers, paragraph,
     progress_ring, scroll, shortcuts, space, text, zoom_image, Align, Edges, Element, KeyAction,
     TextSize, Tone, Wheel,
 };
 
+use crate::animated_image_preview::AnimatedImagePreview;
 use crate::audio_track_text::fact_line;
 use crate::delimited_table::DelimitedTable;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
@@ -116,6 +117,10 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
                 engine.preview_shown_path.clone().unwrap_or_default(),
             ),
             archive_tree(entries, summary),
+        ),
+        PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => (
+            ("animated", preview.path().to_path_buf()),
+            animated_frames(host, preview),
         ),
         PreviewState::Ready(PreviewContent::Font(font)) => (
             (
@@ -376,6 +381,26 @@ fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
     }
     scroll(
         container(column(parts).gap(GAP).align(Align::Start)).padding(Edges::symmetric(12.0, 16.0)),
+    )
+    .into()
+}
+
+/// 动图：当前帧叠在上一帧上（新帧的像素还没换成 Tondo 的图时露着上一帧，换帧不闪），等比放进面板、正中。
+/// 帧由状态机按时间换。
+fn animated_frames<H: PreviewHost>(host: &H, preview: &AnimatedImagePreview) -> Element<H> {
+    let previous = preview
+        .previous_frame_handle()
+        .and_then(|handle| host.picture(handle));
+    let current = host.picture(preview.current_frame_handle());
+    let frames = previous
+        .into_iter()
+        .chain(current)
+        .map(|frame| image(frame).width(fill()).height(fill()).into())
+        .collect();
+    fitted(
+        layers(frames),
+        preview.width() as f32,
+        preview.height() as f32,
     )
     .into()
 }

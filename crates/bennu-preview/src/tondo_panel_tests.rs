@@ -511,14 +511,7 @@ fn a_font_shows_its_name_facts_and_specimen_at_the_panel_width() {
     );
     assert!(panel.find(&technical).is_some(), "轮廓、等宽、字形数、版本");
     // 样张 4:1，按面板宽（减去两边的边和滚动条让出的那条）缩下来。
-    let reds: Vec<(u32, u32)> = (0..HEIGHT)
-        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
-        .filter(|&(x, y)| panel.canvas.rgba_at(x, y) == [255, 0, 0, 255])
-        .collect();
-    let left = reds.iter().map(|p| p.0).min().expect("画了样张");
-    let right = reds.iter().map(|p| p.0).max().unwrap();
-    let top = reds.iter().map(|p| p.1).min().unwrap();
-    let bottom = reds.iter().map(|p| p.1).max().unwrap();
+    let (left, right, top, bottom) = red_area(&panel).expect("画了样张");
     let width = f64::from(right + 1 - left);
     assert_eq!(left, 16, "左边留着边");
     assert!(
@@ -529,4 +522,49 @@ fn a_font_shows_its_name_facts_and_specimen_at_the_panel_width() {
         (f64::from(bottom + 1 - top) - width / 4.0).abs() <= 1.0,
         "高按 4:1：{top}..{bottom}"
     );
+}
+
+/// 红色像素的范围：最左、最右、最上、最下（含）。
+fn red_area(panel: &Panel) -> Option<(u32, u32, u32, u32)> {
+    let reds: Vec<(u32, u32)> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .filter(|&(x, y)| panel.canvas.rgba_at(x, y) == [255, 0, 0, 255])
+        .collect();
+    let left = reds.iter().map(|p| p.0).min()?;
+    let right = reds.iter().map(|p| p.0).max()?;
+    let top = reds.iter().map(|p| p.1).min()?;
+    let bottom = reds.iter().map(|p| p.1).max()?;
+    Some((left, right, top, bottom))
+}
+
+fn animated(width: u32, height: u32) -> PreviewState {
+    use crate::animated_image_preview::{
+        AnimatedImageFrame, AnimatedImagePlayback, AnimatedImagePreview,
+    };
+    let path = PathBuf::from("/data/spinner.gif");
+    let frame = AnimatedImageFrame {
+        path: path.clone(),
+        generation: 1,
+        position: Duration::ZERO,
+        delay: Duration::from_millis(40),
+        handle: iced::widget::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]),
+        width,
+        height,
+    };
+    let preview = AnimatedImagePreview::new(path, frame, 1, None, AnimatedImagePlayback::Animated)
+        .expect("有大小");
+    PreviewState::Ready(PreviewContent::AnimatedImage(preview))
+}
+
+#[test]
+fn an_animated_image_fits_the_panel_at_its_aspect_ratio_and_waits_for_pixels() {
+    let waiting = Panel::showing(animated(400, 100));
+    assert_eq!(red_area(&waiting), None, "像素还没换好时不画");
+
+    let panel = Panel::with_picture(animated(400, 100), Some(red()));
+    let (left, right, top, bottom) = red_area(&panel).expect("画了这一帧");
+    assert_eq!((left, right + 1), (0, WIDTH), "按宽铺满");
+    assert_eq!(bottom + 1 - top, WIDTH / 4, "高按 4:1");
+    let middle = top + (bottom + 1 - top) / 2;
+    assert!(middle.abs_diff(HEIGHT / 2) <= 1, "竖着在中间");
 }

@@ -25,6 +25,7 @@ fn shell() -> MainShell {
         boot: None,
         listening: HashMap::new(),
         pictures: Pictures::default(),
+        application_icons: crate::tondo_main::open_with::ApplicationIcons::default(),
         window_state: WindowState::default(),
         search_focused: false,
         rename_focus: None,

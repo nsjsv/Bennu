@@ -11,6 +11,7 @@ use crate::preview::{
 };
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::VideoProbe;
+use iced::window;
 
 fn engine_with_video(surface: PreviewLoadSurface) -> PreviewEngine {
     let mut engine = PreviewEngine::new(

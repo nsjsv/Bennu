@@ -7,8 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::task::Task;
-use iced::window;
+use crate::task::{preview_window as preview_window_request, PreviewWindowRequest, Task};
 
 use super::PreviewLoadSurface;
 use crate::preview_message::PreviewMessage;
@@ -47,7 +46,10 @@ impl super::PreviewEngine {
                 };
                 self.video_fullscreen = Some(VideoFullscreen::PreviewWindow);
                 Task::batch([
-                    crate::task::iced(window::set_mode(preview_window, window::Mode::Fullscreen)),
+                    preview_window_request(
+                        preview_window,
+                        PreviewWindowRequest::SetFullscreen(true),
+                    ),
                     self.show_fullscreen_controls(),
                 ])
             }
@@ -69,7 +71,7 @@ impl super::PreviewEngine {
         self.video_fullscreen = Some(fullscreen);
         let window_mode = match (fullscreen, self.preview_window) {
             (VideoFullscreen::PreviewWindow, Some(preview_window)) => {
-                crate::task::iced(window::set_mode(preview_window, window::Mode::Fullscreen))
+                preview_window_request(preview_window, PreviewWindowRequest::SetFullscreen(true))
             }
             _ => Task::none(),
         };
@@ -90,7 +92,10 @@ impl super::PreviewEngine {
             VideoFullscreen::PreviewWindow => match self.preview_window {
                 Some(preview_window) => {
                     self.refresh_preview_window_bottom_controls();
-                    crate::task::iced(window::set_mode(preview_window, window::Mode::Windowed))
+                    preview_window_request(
+                        preview_window,
+                        PreviewWindowRequest::SetFullscreen(false),
+                    )
                 }
                 None => Task::none(),
             },

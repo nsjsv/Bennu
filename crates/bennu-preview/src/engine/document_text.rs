@@ -2,7 +2,6 @@
 //! 要滚动（跳到匹配）的地方用宿主给的滚动部件 id。
 
 use crate::task::Task;
-use iced::widget::scrollable;
 use iced::widget::Id as WidgetId;
 
 use crate::commands::document_preview::extract_document_text_command;
@@ -85,13 +84,7 @@ impl super::PreviewEngine {
         let Some(offset) = document.scroll_to_current_match() else {
             return extract;
         };
-        let scroll = crate::task::iced(iced::widget::operation::scroll_to(
-            scroll_region_id,
-            scrollable::AbsoluteOffset {
-                x: document.horizontal_offset(),
-                y: offset,
-            },
-        ));
+        let scroll = crate::task::scroll_to(scroll_region_id, document.horizontal_offset(), offset);
         Task::batch([extract, scroll, self.schedule_document_page_renders()])
     }
 }

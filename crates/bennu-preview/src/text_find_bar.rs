@@ -33,10 +33,7 @@ pub(crate) fn find_input_id() -> widget::Id {
 
 /// 打开条后键盘给输入框，已有的文字全选（直接打字就替换）。
 pub(crate) fn focus_find_input<T: Send + 'static>() -> Task<T> {
-    Task::batch([
-        crate::task::iced(iced::widget::operation::focus(find_input_id())),
-        crate::task::iced(iced::widget::operation::select_all(find_input_id())),
-    ])
+    Task::request(crate::task::PreviewRequest::FocusFindInput)
 }
 
 /// 条里的输入框没有焦点时才发 `message`。宿主处理「被捕获的 Space 关预览」前用它确认

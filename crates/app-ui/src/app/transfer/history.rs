@@ -11,7 +11,6 @@ use bennu_state::{
     StoredPath, StoredTransferDirection, StoredTransferItem, StoredTransferRecord,
     StoredTransferResult, TransferHistoryStore,
 };
-use iced::window;
 use crate::task::{Task, UiTask};
 use local_send::{FileOutcome, ReceiveReport, ReceivedOutcome, SendReport};
 
@@ -365,7 +364,13 @@ impl FileBrowser {
             HistoryItem::File { .. } => return Task::none(),
         };
         self.focused_window = self.main_window;
-        Task::batch([opened, crate::task::Task::iced(window::gain_focus(self.main_window))])
+        Task::batch([
+            opened,
+            Task::window(
+                self.main_window,
+                crate::ui_request::WindowRequest::GainFocus,
+            ),
+        ])
     }
 
     fn history_store(&self) -> Option<TransferHistoryStore> {

@@ -18,8 +18,49 @@ pub enum PreviewRequest {
     MeasureDisplay(futures::channel::oneshot::Sender<Option<crate::preview::DisplayMetrics>>),
     /// 文本预览搜索条里的输入框有没有键盘焦点（在里面打空格不是关预览）。宿主答不上来就把 `reply` 丢掉。
     ReadFindInputFocus(futures::channel::oneshot::Sender<bool>),
-    /// 还是 iced 说法的事（开关预览窗口、控件操作）：只有 iced 宿主做得了；1b 以后换成自己的说法，iced 删掉时跟着删。
-    Iced(iced_runtime::Action<Infallible>),
+    /// 开预览窗口：`window` 是它以后的编号，有 `owner` 时挂在它下面（合成器当对话框，摆在主人旁边、保持在它上面）。
+    OpenWindow {
+        window: iced::window::Id,
+        owner: Option<iced::window::Id>,
+        settings: PreviewWindowSettings,
+    },
+    /// 要开着的预览窗口做的事。窗口还按 iced 的编号认：宿主的消息里也是它。
+    Window {
+        window: iced::window::Id,
+        request: PreviewWindowRequest,
+    },
+    /// 这块滚动区滚到这里（逻辑像素）。滚动区按宿主交进来的 iced 控件编号认：主窗口、文件选择门户各自给，
+    /// 换成按区域说要两个宿主一起换。
+    ScrollTo {
+        region: iced::widget::Id,
+        x: f32,
+        y: f32,
+    },
+    /// 键盘给文本预览搜索条的输入框，里面的字全选（直接打字就替换）。
+    FocusFindInput,
+    /// 把 Markdown 的第几块滚进视口：已经看得见就不动，否则放到视口约三分之一高处。
+    RevealMarkdownBlock(usize),
+    /// 键盘交给预览内容（文本查看器、Markdown 和音视频的按键壳），别的输入框都失焦。
+    FocusContentKeyboard,
+}
+
+/// 开预览窗口用的：内容区多大、按哪一档定最小尺寸、一开就全屏不全屏，宿主的程序身份。
+pub struct PreviewWindowSettings {
+    pub profile: crate::preview::PreviewWindowProfile,
+    pub size: crate::preview::PreviewSize,
+    pub fullscreen: bool,
+    pub identity: crate::engine::PreviewWindowIdentity,
+}
+
+pub enum PreviewWindowRequest {
+    /// 内容区最小能缩到这么大。
+    SetMinContentSize(crate::preview::PreviewSize),
+    /// 内容区改成这么大。
+    ResizeContent(crate::preview::PreviewSize),
+    /// 全屏，或者回到普通窗口。
+    SetFullscreen(bool),
+    GainFocus,
+    Close,
 }
 
 /// iced 说法的活原样带上：iced 交回的消息照旧，别的每一步交给 `effect` 装成宿主的请求。不先让一次（
@@ -56,9 +97,17 @@ pub fn write_clipboard<T: Send + 'static>(
     Task::request(PreviewRequest::WriteClipboard { target, text })
 }
 
-/// 预览自己的 iced 说法的活。
-pub fn iced<T: Send + 'static>(task: iced::Task<T>) -> Task<T> {
-    from_iced(task, PreviewRequest::Iced)
+/// 要预览窗口做一件事。
+pub fn preview_window<T: Send + 'static>(
+    window: iced::window::Id,
+    request: PreviewWindowRequest,
+) -> Task<T> {
+    Task::request(PreviewRequest::Window { window, request })
+}
+
+/// 宿主给的这块滚动区滚到这里。
+pub fn scroll_to<T: Send + 'static>(region: iced::widget::Id, x: f32, y: f32) -> Task<T> {
+    Task::request(PreviewRequest::ScrollTo { region, x, y })
 }
 
 /// iced 宿主（文件选择门户）跑它：一步步翻回 iced 的活。
@@ -75,7 +124,6 @@ pub fn into_iced<T: Send + 'static>(task: Task<T>) -> iced::Task<T> {
 /// iced 宿主怎么做预览要窗口做的一件事。
 pub fn request_into_iced<T: Send + 'static>(request: PreviewRequest) -> iced::Task<T> {
     match request {
-        PreviewRequest::Iced(effect) => iced_runtime::task::effect(effect),
         PreviewRequest::WriteClipboard { target, text } => match target {
             crate::text_document::ClipboardTarget::Standard => iced::clipboard::write(text),
             crate::text_document::ClipboardTarget::Primary => iced::clipboard::write_primary(text),
@@ -84,6 +132,70 @@ pub fn request_into_iced<T: Send + 'static>(request: PreviewRequest) -> iced::Ta
         PreviewRequest::ReadFindInputFocus(reply) => {
             crate::text_find_bar::iced_find_input_focused(reply)
         }
+        PreviewRequest::OpenWindow {
+            window,
+            owner,
+            settings,
+        } => {
+            let mut iced_settings = crate::engine::preview_window_settings(
+                settings.profile,
+                settings.size,
+                &settings.identity,
+            );
+            iced_settings.fullscreen = settings.fullscreen;
+            if let Some(owner) = owner {
+                iced_winit::wayland::set_parent(window, owner);
+            }
+            iced_runtime::task::oneshot(|channel| {
+                iced_runtime::Action::Window(iced_runtime::window::Action::Open(
+                    window,
+                    iced_settings,
+                    channel,
+                ))
+            })
+            .discard()
+        }
+        PreviewRequest::Window { window, request } => window_into_iced(window, request),
+        PreviewRequest::ScrollTo { region, x, y } => iced::widget::operation::scroll_to(
+            region,
+            iced::widget::scrollable::AbsoluteOffset { x, y },
+        ),
+        PreviewRequest::FocusFindInput => iced::Task::batch([
+            iced::widget::operation::focus(crate::text_find_bar::find_input_id()),
+            iced::widget::operation::select_all(crate::text_find_bar::find_input_id()),
+        ]),
+        PreviewRequest::RevealMarkdownBlock(block) => {
+            crate::markdown_preview::iced_reveal_markdown_block(block)
+        }
+        PreviewRequest::FocusContentKeyboard => {
+            crate::text_preview_viewer::iced_focus_preview_keyboard()
+        }
+    }
+}
+
+fn window_into_iced<T: Send + 'static>(
+    id: iced::window::Id,
+    request: PreviewWindowRequest,
+) -> iced::Task<T> {
+    use crate::engine::preview_window_size_for_content;
+    use iced::window;
+    match request {
+        PreviewWindowRequest::SetMinContentSize(size) => {
+            window::set_min_size(id, Some(preview_window_size_for_content(size)))
+        }
+        PreviewWindowRequest::ResizeContent(size) => {
+            window::resize(id, preview_window_size_for_content(size))
+        }
+        PreviewWindowRequest::SetFullscreen(fullscreen) => window::set_mode(
+            id,
+            if fullscreen {
+                window::Mode::Fullscreen
+            } else {
+                window::Mode::Windowed
+            },
+        ),
+        PreviewWindowRequest::GainFocus => window::gain_focus(id),
+        PreviewWindowRequest::Close => window::close(id),
     }
 }
 

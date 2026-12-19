@@ -704,7 +704,7 @@ pub(crate) enum Message {
     /// 要开设置窗口时量到的：主窗口所在屏幕多大（主窗口的逻辑像素，已含界面字号的放大；量不到是 `None`），
     /// 设置窗口在各块屏幕上记住的大小。
     SettingsWindowPlaced {
-        screen: Option<iced::Size>,
+        screen: Option<(f32, f32)>,
         remembered: Vec<bennu_state::StoredWindowSize>,
     },
     /// 用户拖了设置窗口的大小（放大前的逻辑像素）：关的时候记下来。

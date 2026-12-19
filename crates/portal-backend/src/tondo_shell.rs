@@ -339,7 +339,13 @@ impl PortalShell {
                 // 问的那件活已经被丢掉时没人收，不用管。
                 let _ = reply.send(false);
             }
-            PreviewRequest::Iced(_) => {}
+            // 预览窗口跟着状态机开关、改大小（`PreviewWindowShell::follow`）；预览里的滚动、焦点还没接上。
+            PreviewRequest::OpenWindow { .. }
+            | PreviewRequest::Window { .. }
+            | PreviewRequest::ScrollTo { .. }
+            | PreviewRequest::FocusFindInput
+            | PreviewRequest::RevealMarkdownBlock(_)
+            | PreviewRequest::FocusContentKeyboard => {}
         }
     }
 

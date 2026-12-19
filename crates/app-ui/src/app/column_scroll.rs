@@ -10,18 +10,17 @@ use super::FileBrowser;
 use crate::model::{BrowserPaneId, ColumnBrowserViewport, Message, ScrollbarRegion};
 use crate::three_column_view::{column_directories, COLUMN_RESIZE_DIVIDER_WIDTH};
 use crate::ui_request::{ScrollArea, UiRequest};
-use crate::view::column_browser_scroll_id;
 
 /// 让一栏整个露出来，滚得最少：在左边外面就贴左边，在右边外面就贴右边，已经看得见就不动。
-/// 内容到最后一栏为止，所以怎么滚屏上都有栏。
-struct ColumnBrowserRevealColumn {
-    target: advanced_widget::Id,
-    column_left_x: f32,
-    column_right_x: f32,
+/// 内容到最后一栏为止，所以怎么滚屏上都有栏。[`UiRequest::RevealColumns`] 的 iced 做法。
+pub(super) struct ColumnBrowserRevealColumn {
+    pub(super) target: advanced_widget::Id,
+    pub(super) column_left_x: f32,
+    pub(super) column_right_x: f32,
 }
 
-impl Operation<Message> for ColumnBrowserRevealColumn {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Message>)) {
+impl<T> Operation<T> for ColumnBrowserRevealColumn {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
         operate(self);
     }
 
@@ -125,11 +124,11 @@ impl FileBrowser {
         let column_left_x = (0..column_index)
             .map(|index| self.column_width(pane_id, index) + COLUMN_RESIZE_DIVIDER_WIDTH)
             .sum::<f32>();
-        crate::task::Task::iced(advanced_widget::operate(ColumnBrowserRevealColumn {
-            target: column_browser_scroll_id(pane_id).into(),
-            column_left_x,
-            column_right_x: column_left_x + self.column_width(pane_id, column_index),
-        }))
+        Task::ui(UiRequest::RevealColumns {
+            pane: pane_id,
+            left: column_left_x,
+            right: column_left_x + self.column_width(pane_id, column_index),
+        })
     }
 }
 

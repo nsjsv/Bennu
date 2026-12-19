@@ -992,7 +992,9 @@ fn modal_panel<'a>(browser: &'a FileBrowser, modal: Modal<'a>) -> Element<'a, Me
         Modal::EncryptedUnlock(unlock) => encrypted_unlock_panel(unlock),
         Modal::BatchRename(batch_rename) => batch_rename_panel(batch_rename),
         Modal::TagEditor(editor) => tag_editor::tag_editor_panel(editor),
-        Modal::AdvancedNewFolder(state) => advanced_new_folder_panel(state),
+        Modal::AdvancedNewFolder(state) => {
+            advanced_new_folder_panel(state, &browser.new_folder_names_editor)
+        }
         Modal::NetworkConnectionEditor(editor) => network_connection_editor_panel(editor),
     }
 }

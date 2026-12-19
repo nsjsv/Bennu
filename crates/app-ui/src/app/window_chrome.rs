@@ -1,8 +1,9 @@
 use iced::window;
-use crate::task::{Task, UiTask};
+use crate::task::{ask_window, Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{Message, WindowFrameState};
+use crate::ui_request::WindowRequest;
 
 impl FileBrowser {
     pub(crate) fn main_window_id(&self) -> window::Id {
@@ -23,23 +24,23 @@ impl FileBrowser {
     }
 
     pub(super) fn minimize_window(&self, window: window::Id) -> Task<Message> {
-        crate::task::Task::iced(window::minimize(window, true))
+        Task::window(window, WindowRequest::Minimize)
     }
 
     pub(super) fn toggle_window_maximized(&self, window: window::Id) -> Task<Message> {
-        crate::task::Task::iced(window::toggle_maximize(window))
+        Task::window(window, WindowRequest::ToggleMaximized)
             .chain(self.observe_window_maximized(window))
     }
 
     pub(super) fn observe_window_maximized(&self, window: window::Id) -> Task<Message> {
-        crate::task::Task::iced(window::is_maximized(window).map(move |is_maximized| {
+        ask_window(window, WindowRequest::ReadMaximized).map(move |is_maximized| {
             let frame_state = if is_maximized {
                 WindowFrameState::Maximized
             } else {
                 WindowFrameState::Restored
             };
             Message::WindowMaximizedObserved(window, frame_state)
-        }))
+        })
     }
 
     pub(super) fn accept_window_maximized_observation(
@@ -62,7 +63,7 @@ impl FileBrowser {
     }
 
     pub(super) fn start_window_drag(&self, window: window::Id) -> Task<Message> {
-        crate::task::Task::iced(window::drag(window))
+        Task::window(window, WindowRequest::Drag)
     }
 
     pub(super) fn start_window_resize(
@@ -71,7 +72,9 @@ impl FileBrowser {
         direction: window::Direction,
     ) -> Task<Message> {
         match self.window_frame_state(window) {
-            WindowFrameState::Restored => crate::task::Task::iced(window::drag_resize(window, direction)),
+            WindowFrameState::Restored => {
+                Task::window(window, WindowRequest::DragResize(direction))
+            }
             WindowFrameState::Maximized => Task::none(),
         }
     }

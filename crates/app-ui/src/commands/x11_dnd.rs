@@ -1,22 +1,24 @@
-use crate::task::{Task, UiTask};
+use crate::task::{ask_window, Task};
 use desktop_linux::X11DndWindowHandle;
 use iced::window;
 use iced::window::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
 use crate::model::{Message, X11DndMessage};
+use crate::ui_request::WindowRequest;
 
 pub(crate) fn x11_dnd_window_handle_command(window_id: window::Id) -> Task<Message> {
-    crate::task::Task::iced(window::scale_factor(window_id).then(move |scale_factor| {
-        window::run(window_id, x11_dnd_window_handle).map(move |handle| {
+    ask_window(window_id, WindowRequest::ReadScaleFactor).then(move |scale_factor| {
+        ask_window(window_id, WindowRequest::ReadX11DndHandle).map(move |handle| {
             Message::X11Dnd(X11DndMessage::WindowHandleLoaded {
                 handle,
                 scale_factor,
             })
         })
-    }))
+    })
 }
 
-fn x11_dnd_window_handle(
+/// iced 外壳读这个窗口的句柄（[`WindowRequest::ReadX11DndHandle`]）。
+pub(crate) fn x11_dnd_window_handle(
     iced_window: &dyn window::Window,
 ) -> Result<Option<X11DndWindowHandle>, String> {
     let display_handle = iced_window

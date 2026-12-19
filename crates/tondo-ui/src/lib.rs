@@ -29,7 +29,7 @@ mod widgets {
     pub mod dialog;
     pub mod dock;
     pub mod drop_area;
-    pub(crate) mod edit_menu;
+    pub mod edit_menu;
     pub mod fitted;
     pub mod flow;
     pub mod gestures;
@@ -114,6 +114,7 @@ pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::delayed::{delayed, Delayed};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::dock::{dock, Dock, DockDrop};
+pub use widgets::edit_menu::{EditCommand, EditMenu, Editing};
 pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};

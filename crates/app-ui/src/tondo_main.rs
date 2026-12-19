@@ -272,6 +272,12 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
     fn picture(&self, handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
         self.preview_picture(handle)
     }
+
+    fn preview_panel_sized(&mut self, size: bennu_preview::preview::PreviewSize) {
+        self.dispatch(crate::model::Message::RightDock(
+            crate::app::right_dock::RightDockMessage::PreviewMeasured(size),
+        ));
+    }
 }
 
 impl App for MainShell {

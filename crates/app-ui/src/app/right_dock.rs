@@ -48,6 +48,8 @@ pub(crate) enum RightDockMessage {
     PanelChosen(DockPanel),
     /// 一个面板拖到了别处。
     PanelMoved(DockPanel, DropTarget),
+    /// 预览那一格排出来多大（Tondo 量的，准的）：看图缩放、拖动按它算。
+    PreviewMeasured(bennu_preview::preview::PreviewSize),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -162,6 +164,11 @@ impl FileBrowser {
             RightDockMessage::PanelMoved(panel, target) => {
                 self.right_dock.move_panel(panel, target);
                 return self.right_dock_changed();
+            }
+            // 量到了就记下；出口（`update` 的收尾）再让预览按新大小看要不要补像素。
+            RightDockMessage::PreviewMeasured(size) => {
+                self.measure_right_preview_panel(size);
+                return Task::none();
             }
         }
         // 拖动开始时别的指针手势让路，跟侧栏拖宽一样。

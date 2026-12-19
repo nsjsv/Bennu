@@ -134,9 +134,17 @@ impl FileBrowser {
         self.preview_engine.preview_window.is_some()
     }
 
-    /// 预览面板内容视口的估算尺寸:宽度精确(决定媒体适配与分页文档页宽),
+    /// Tondo 外壳量到了预览面板内容多大（看图缩放、拖动按它算能拖多远）。
+    pub(super) fn measure_right_preview_panel(&mut self, size: PreviewSize) {
+        self.measured_right_preview_panel = Some(size);
+    }
+
+    /// 预览面板内容视口的尺寸：Tondo 外壳量到了用量到的；否则估算，宽度精确(决定媒体适配与分页文档页宽),
     /// 高度允许 ±数 px 误差(只影响垂直居中留白与滚动高度估算)。
     pub(crate) fn right_preview_panel_viewport(&self) -> PreviewSize {
+        if let Some(measured) = self.measured_right_preview_panel {
+            return measured;
+        }
         let width = (self.right_dock_effective_width()
             - super::right_dock::RESIZE_HANDLE_WIDTH
             - PANEL_CONTENT_PADDING * 2.0)

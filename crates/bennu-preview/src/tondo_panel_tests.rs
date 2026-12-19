@@ -15,7 +15,8 @@ use super::{docked_preview, PreviewHost};
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
-use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewState};
+use crate::image_preview_viewport::PreviewImageViewportMessage;
+use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::PreviewMessage;
 
 struct Host {
@@ -23,6 +24,7 @@ struct Host {
     sent: Vec<PreviewMessage>,
     /// 宿主换好的图：要哪张都给这张。
     picture: Option<tondo_ui::Image>,
+    sized: Option<PreviewSize>,
 }
 
 impl PreviewHost for Host {
@@ -48,6 +50,10 @@ impl PreviewHost for Host {
 
     fn picture(&self, _handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
         self.picture.clone()
+    }
+
+    fn preview_panel_sized(&mut self, size: PreviewSize) {
+        self.sized = Some(size);
     }
 }
 
@@ -78,6 +84,7 @@ impl Panel {
             engine,
             sent: Vec::new(),
             picture,
+            sized: None,
         });
         runtime.configure(
             MAIN_WINDOW,
@@ -222,4 +229,34 @@ fn a_transparent_image_waits_on_a_checkerboard_until_its_pixels_are_ready() {
     let light = panel.canvas.rgba_at(WIDTH / 2 + 2, HEIGHT / 2 + 2);
     let dark = panel.canvas.rgba_at(WIDTH / 2 + 10, HEIGHT / 2 + 2);
     assert_ne!(light, dark, "深浅相间");
+}
+
+#[test]
+fn an_image_reports_its_room_and_zooms_on_the_wheel() {
+    let mut panel = Panel::with_picture(red_raster(400, 100, false), Some(red()));
+    assert_eq!(
+        panel.runtime.app().sized,
+        Some(PreviewSize {
+            width: WIDTH as f32,
+            height: HEIGHT as f32
+        }),
+        "量到的大小交给宿主：缩放、拖动按它算"
+    );
+    panel.runtime.input(
+        MAIN_WINDOW,
+        InputEvent::Scroll {
+            x: 100.0,
+            y: 200.0,
+            axis: tondo::Axis::Vertical,
+            delta: tondo::ScrollDelta::Steps(-1.0),
+        },
+        &mut WindowRequests::default(),
+    );
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [PreviewMessage::PreviewImageViewport(
+            PreviewLoadSurface::RightDockedPanel,
+            PreviewImageViewportMessage::Zoomed(iced::mouse::ScrollDelta::Lines { y, .. }, at),
+        )] if y == 1.0 && at == iced::Point::new(100.0, 200.0)
+    ));
 }

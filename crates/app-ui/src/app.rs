@@ -341,6 +341,8 @@ pub(crate) struct FileBrowser {
     /// 本窗口在用的右侧停靠区（`user_config.right_dock` 是存盘的那份）。
     pub(crate) right_dock: crate::right_dock::RightDock,
     right_dock_drag: Option<right_dock::RightDockDrag>,
+    /// Tondo 外壳排版时量到的预览面板内容多大（准的）。iced 外壳不报，照窗口宽和停靠区估。
+    measured_right_preview_panel: Option<bennu_preview::preview::PreviewSize>,
     pub(crate) info_panel: info_panel::InfoPanelState,
     dock_hover: dock_hover::DockHoverState,
     pub(crate) quick_actions: quick_actions_panel::QuickActionsPanel,
@@ -841,6 +843,7 @@ impl FileBrowser {
             sidebar_resize_drag: None,
             right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
             right_dock_drag: None,
+            measured_right_preview_panel: None,
             info_panel: info_panel::InfoPanelState::default(),
             dock_hover: dock_hover::DockHoverState::default(),
             quick_actions: quick_actions_panel::QuickActionsPanel::default(),

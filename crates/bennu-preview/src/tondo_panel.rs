@@ -11,17 +11,19 @@ use bennu_localization::tr;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
 use file_core::FileKind;
+use iced::mouse::ScrollDelta;
 use iced::widget::image::Handle as ImageHandle;
 use tondo_ui::{
-    button, checkerboard, column, container, delayed, fill, fitted, icon, layers, paragraph,
-    progress_ring, space, text, Align, Element, TextSize, Tone,
+    button, column, container, delayed, fill, gestures, icon, paragraph, progress_ring, space,
+    text, zoom_image, Align, Element, TextSize, Tone, Wheel,
 };
 
 use crate::audio_track_text::fact_line;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::{path_entry_icon, EntryIcon};
 use crate::formatting::format_file_size;
-use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewState};
+use crate::image_preview_viewport::PreviewImageViewportMessage;
+use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
@@ -37,6 +39,8 @@ pub trait PreviewHost: Sized + 'static {
     /// 预览里的一张图（解码进程交回的像素、缩略图缓存里的文件）换成 Tondo 的。还没换好时没有，换好了
     /// 宿主重画。
     fn picture(&self, handle: &ImageHandle) -> Option<tondo_ui::Image>;
+    /// 预览这一格排出来多大（逻辑像素）：缩放、拖动按它算整张放进来多大、能拖多远。
+    fn preview_panel_sized(&mut self, size: PreviewSize);
 }
 
 const ICON_EDGE: f32 = 64.0;
@@ -127,35 +131,73 @@ pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
     Element::from(delayed(body, ARRIVE_AT_ONCE)).key(key)
 }
 
-/// 一张图等比放进面板正中，小图也放大（和 iced 版一样）。透明的垫棋盘格。原图还没换成 Tondo 的图时先画
-/// 占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张半透明叠在一起边缘会变深。
+/// 一张图：整张放进面板正中（小图也放大，和 iced 版一样），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
+/// 垫棋盘格。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张
+/// 半透明叠在一起边缘会变深。
 fn image_media<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Element<H> {
-    let shown = |handle: &ImageHandle| {
-        host.picture(handle)
-            .map(|image| Element::from(tondo_ui::image(image).width(fill()).height(fill())))
-    };
-    let board = || Element::from(checkerboard().width(fill()).height(fill()));
-    let mut parts = Vec::new();
-    match content {
-        ImagePreviewContent::Thumbnail { handle, .. } => parts.extend(shown(handle)),
+    let viewport = host
+        .preview_engine()
+        .image_viewports
+        .of(PreviewLoadSurface::RightDockedPanel);
+    let (picture, checkered, original) = match content {
+        ImagePreviewContent::Thumbnail { handle, .. } => (host.picture(handle), false, None),
         ImagePreviewContent::OriginalRaster {
             raster_handle,
             placeholder_handle,
             has_alpha,
+            width,
             ..
-        } => {
-            if *has_alpha {
-                parts.push(board());
-            }
-            parts.extend(shown(raster_handle).or_else(|| shown(placeholder_handle)));
-        }
+        } => (
+            host.picture(raster_handle)
+                .or_else(|| host.picture(placeholder_handle)),
+            *has_alpha,
+            Some(*width),
+        ),
         ImagePreviewContent::OriginalSvg { base_handle, .. } => {
-            parts.push(board());
-            parts.extend(shown(base_handle));
+            (host.picture(base_handle), true, None)
         }
-    }
+    };
     let (width, height) = content.dimensions();
-    fitted(layers(parts), width as f32, height as f32).into()
+    let media = zoom_image(picture, width as f32, height as f32)
+        .zoom(viewport.scale, viewport.offset.x, viewport.offset.y)
+        .instant(viewport.panning)
+        .pixels_beyond(original)
+        .checkered(checkered);
+    let send = |message: PreviewImageViewportMessage| {
+        move |host: &mut H| {
+            host.dispatch_preview(PreviewMessage::PreviewImageViewport(
+                PreviewLoadSurface::RightDockedPanel,
+                message,
+            ))
+        }
+    };
+    let at = |x: f32, y: f32| iced::Point::new(x, y);
+    gestures(media)
+        .on_press(move |host: &mut H, x, y| {
+            send(PreviewImageViewportMessage::PanStarted(at(x, y)))(host)
+        })
+        .on_drag(move |host: &mut H, x, y| {
+            send(PreviewImageViewportMessage::PointerMoved(at(x, y)))(host)
+        })
+        .on_release(send(PreviewImageViewportMessage::PanEnded))
+        .on_leave(send(PreviewImageViewportMessage::PointerLeft))
+        .on_double_click(move |host: &mut H, x, y| {
+            send(PreviewImageViewportMessage::DoubleClicked(at(x, y)))(host)
+        })
+        .on_wheel(move |host: &mut H, wheel, x, y| {
+            let delta = match wheel {
+                Wheel::Steps(steps) => ScrollDelta::Lines { x: 0.0, y: steps },
+                Wheel::Distance(distance) => ScrollDelta::Pixels {
+                    x: 0.0,
+                    y: distance,
+                },
+            };
+            send(PreviewImageViewportMessage::Zoomed(delta, at(x, y)))(host)
+        })
+        .on_size(|host: &mut H, width, height| {
+            host.preview_panel_sized(PreviewSize { width, height })
+        })
+        .into()
 }
 
 /// 在等、说不准多久：转圈加一行灰字。

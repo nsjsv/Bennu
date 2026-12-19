@@ -47,8 +47,55 @@ pub async fn copy_regular_file_payload(
         controls,
         progress,
     } = copy;
-    let (mut source_file, mut target_file, target_device) =
-        open_payload_files(source, target).await?;
+    let (source_file, target_file, target_device) = open_payload_files(source, target).await?;
+    let copied = copy_into_created_target(
+        CreatedTarget {
+            source,
+            target,
+            source_file,
+            target_file,
+            source_device,
+            target_device,
+        },
+        bytes_total,
+        engine,
+        controls,
+        progress,
+    )
+    .await;
+    if copied.is_err() {
+        // 目标是上面刚新建的，没写完就失败、取消了是自己的半成品，删掉不占盘（2026-12-19 用户定）。删不掉时
+        // 报原来的错：用户要知道的是复制为什么没成，留下的那个显示隐藏文件时看得见。
+        let _ = tokio::fs::remove_file(target).await;
+    }
+    copied
+}
+
+/// 刚打开的源和刚新建的目标。
+struct CreatedTarget<'a> {
+    source: &'a Path,
+    target: &'a Path,
+    source_file: File,
+    target_file: File,
+    source_device: u64,
+    target_device: u64,
+}
+
+async fn copy_into_created_target(
+    created: CreatedTarget<'_>,
+    bytes_total: u64,
+    engine: &TransferStrategyEngine,
+    controls: &mut FileOperationControls,
+    progress: Option<&ProgressSender>,
+) -> Result<PayloadCopyOutcome, FileError> {
+    let CreatedTarget {
+        source,
+        target,
+        mut source_file,
+        mut target_file,
+        source_device,
+        target_device,
+    } = created;
     // tokio fs::File 默认单次派发上限 2 MiB,会对缓冲再切半;对齐后
     // 顺序大文件每个缓冲一次系统调用。
     source_file.set_max_buf_size(USER_LOOP_BUFFER_SIZE);

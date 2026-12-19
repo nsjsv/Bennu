@@ -1,8 +1,9 @@
 //! 把一项（普通文件、目录、符号链接）放到目标。
 //!
 //! 普通文件先写「.名字.part」，写完、元数据补好再改成正式名；目录直接建，再逐项放子项；
-//! 链接直接建。失败、取消、程序中途退出时已经写下的都留着：没写完的文件就是那个 `.part`，
-//! 显示隐藏文件时用户认得出，不替用户删任何东西。
+//! 链接直接建。失败、取消时删掉这次自己建的、没换成正式名的 `.part`（2026-12-19 用户定：盘满失败后
+//! 隐藏的 `.part` 占着剩下的空间、用户找不到）；别的已经放好的都留着，不替用户删。程序被杀时来不及删，
+//! 留下的 `.part` 显示隐藏文件时认得出。
 //! 复制与跨盘移动共用这一套：移动在每项放好、核对源没被改过之后删掉源。
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -123,7 +124,11 @@ async fn place_fresh(
     match &source_object.kind {
         TransferSourceKind::RegularFile => {
             let (part, lost) = write_part(from, &to, source_object, placement).await?;
-            let to = publish(from, &part, to, kind, conflict_strategy).await?;
+            let to = discarding_part_on_failure(
+                &part,
+                publish(from, &part, to, kind, conflict_strategy),
+            )
+            .await?;
             remove_placed_source(from, &to, source_object, placement.source_after).await?;
             Ok(single_entry(to, lost))
         }
@@ -180,9 +185,12 @@ async fn place_replacing(
             _ => copy_symbolic_link_to_target(from, &part, source_object, placement.controls).await,
         }
         .map_err(|error| reported_at_final_name(error, &part, &to))?;
-        fs::rename(&part, &to)
-            .await
-            .map_err(|source| copy_error(from, &to, source))?;
+        discarding_part_on_failure(&part, async {
+            fs::rename(&part, &to)
+                .await
+                .map_err(|source| copy_error(from, &to, source))
+        })
+        .await?;
         remove_placed_source(from, &to, source_object, placement.source_after).await?;
         return Ok(single_entry(to, lost));
     }
@@ -557,6 +565,7 @@ async fn write_part_at(
             &local_engine
         }
     };
+    // 没拷完时 `copy_regular_file_payload` 自己删掉它建的 `.part`；拷完以后的每一步失败在这里删。
     copy_regular_file_payload(RegularFilePayloadCopy {
         source: from,
         target: part,
@@ -567,6 +576,16 @@ async fn write_part_at(
         progress: placement.progress,
     })
     .await?;
+    discarding_part_on_failure(part, finish_part(from, part, source_object, placement)).await
+}
+
+/// 拷完的 `.part`：校验写好的类型、长度，再补元数据。
+async fn finish_part(
+    from: &Path,
+    part: &Path,
+    source_object: &TransferSourceObject,
+    placement: &mut Placement<'_>,
+) -> Result<BTreeSet<MetadataKind>, FileError> {
     placement.controls.wait_until_running().await?;
     // 校验写好的类型、长度，再补元数据：放在线程池的同一趟里，小文件少一次线程往返。
     let (source, part, source_object) = (
@@ -614,6 +633,19 @@ pub(super) async fn rename_without_replacing(
     })
     .await
     .unwrap_or_else(|error| Err(NoReplaceRenameError::Failed(io::Error::other(error))))
+}
+
+/// 这次自己建的 `.part` 没换成正式名就失败、取消了：删掉，不留着占盘。删不掉时报原来的错：用户要知道的是
+/// 复制为什么没成，留下的那个显示隐藏文件时看得见。
+async fn discarding_part_on_failure<T>(
+    part: &Path,
+    step: impl std::future::Future<Output = Result<T, FileError>>,
+) -> Result<T, FileError> {
+    let result = step.await;
+    if result.is_err() {
+        let _ = fs::remove_file(part).await;
+    }
+    result
 }
 
 /// 「.名字.part」：没写完的文件在目标里的样子。点开头平时看不见（进度由界面的占位行显示）；

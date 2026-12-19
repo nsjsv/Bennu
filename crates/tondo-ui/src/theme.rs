@@ -36,6 +36,8 @@ pub enum Tone {
     Popover,
     Inverse,
     OnInverse,
+    /// 看片、看图时画面四周：深浅两套都是纯黑（照 Apple 的全屏视频和照片），不跟主题，画面边缘不被一圈灰抢走。
+    Backstage,
     /// 代码里一种记号的颜色（[`Palette::syntax`]）；Markdown 的链接也用 [`TokenKind::Link`] 的。
     Syntax(TokenKind),
 }
@@ -155,6 +157,7 @@ impl Palette {
             Tone::Popover => self.popover,
             Tone::Inverse => self.inverse,
             Tone::OnInverse => self.on_inverse,
+            Tone::Backstage => Color::rgba(0.0, 0.0, 0.0, 1.0),
             Tone::Syntax(kind) => self.syntax(kind),
         }
     }

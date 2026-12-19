@@ -25,6 +25,8 @@ pub struct HoverOverlay<S: 'static> {
     /// 应用要它一直在（拖着进度条、菜单开着、暂停着）。
     keep: bool,
     idle: Duration,
+    /// 收起时连光标一起藏（全屏看视频）。
+    hide_pointer: bool,
     /// 0 → 1：浮出来几成。
     shown: Spring,
     /// 排、画都照它：一档浓淡（1/255）以内的变化不重排。
@@ -54,6 +56,7 @@ pub fn hover_overlay<S: 'static>(
         ),
         keep: false,
         idle: HOVER_OVERLAY_IDLE,
+        hide_pointer: false,
         shown: Spring::new(0.0, GLIDE),
         painted: 0,
         moved_at: None,
@@ -76,6 +79,12 @@ impl<S: 'static> HoverOverlay<S> {
     /// 指针停下多久收起（默认 [`HOVER_OVERLAY_IDLE`]）。
     pub fn idle(mut self, idle: Duration) -> Self {
         self.idle = idle;
+        self
+    }
+
+    /// 收起时指针在这块上也藏起来（全屏看视频：画面上什么都不挡）；一动就和条一起出来。
+    pub fn hide_pointer(mut self, hide: bool) -> Self {
+        self.hide_pointer = hide;
         self
     }
 
@@ -103,6 +112,7 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
         self.content = incoming.content;
         self.overlay = incoming.overlay;
         self.idle = incoming.idle;
+        self.hide_pointer = incoming.hide_pointer;
         // 条外面那层换成新的一份，和这里共用新的「指针在不在条上」，接着记着现在的。
         incoming.over_overlay.set(self.over_overlay.get());
         self.over_overlay = incoming.over_overlay;
@@ -184,6 +194,14 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
                 Status::Ignored
             }
             _ => Status::Ignored,
+        }
+    }
+
+    fn pointer_shape(&self) -> tondo::PointerShape {
+        if self.hide_pointer && self.painted == 0 {
+            tondo::PointerShape::Hidden
+        } else {
+            tondo::PointerShape::Default
         }
     }
 

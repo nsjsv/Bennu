@@ -11,6 +11,7 @@ use crate::{fill, hover_overlay, space, text, App, Element, WindowId, MAIN_WINDO
 
 struct Player {
     keep: bool,
+    fullscreen: bool,
 }
 
 impl App for Player {
@@ -20,6 +21,7 @@ impl App for Player {
             crate::container(text("Play")).height(40.0),
         )
         .keep(self.keep)
+        .hide_pointer(self.fullscreen)
         .into()
     }
 }
@@ -49,7 +51,14 @@ fn idle(harness: &mut Harness<Player>, duration: Duration) {
 
 #[test]
 fn the_bar_appears_on_a_move_anywhere_and_fades_after_the_pointer_rests() {
-    let mut harness = Harness::new(Player { keep: false }, 300, 200);
+    let mut harness = Harness::new(
+        Player {
+            keep: false,
+            fullscreen: false,
+        },
+        300,
+        200,
+    );
     harness.settle();
     assert_eq!(bar(&harness), 0.0, "没动时看不见");
     harness.send(InputEvent::PointerMoved { x: 150.0, y: 40.0 });
@@ -61,7 +70,14 @@ fn the_bar_appears_on_a_move_anywhere_and_fades_after_the_pointer_rests() {
 
 #[test]
 fn the_bar_stays_while_the_pointer_rests_on_it_or_the_app_keeps_it() {
-    let mut harness = Harness::new(Player { keep: false }, 300, 200);
+    let mut harness = Harness::new(
+        Player {
+            keep: false,
+            fullscreen: false,
+        },
+        300,
+        200,
+    );
     harness.settle();
     harness.send(InputEvent::PointerMoved { x: 150.0, y: 190.0 });
     harness.settle();
@@ -77,4 +93,38 @@ fn the_bar_stays_while_the_pointer_rests_on_it_or_the_app_keeps_it() {
     assert_eq!(bar(&harness), 1.0, "应用要留着");
     idle(&mut harness, Duration::from_secs(6));
     assert_eq!(bar(&harness), 1.0);
+}
+
+#[test]
+fn in_fullscreen_the_pointer_hides_with_the_bar_and_comes_back_on_a_move() {
+    use tondo::{Application, PointerShape};
+    let mut harness = Harness::new(
+        Player {
+            keep: false,
+            fullscreen: true,
+        },
+        300,
+        200,
+    );
+    harness.settle();
+    harness.send(InputEvent::PointerMoved { x: 150.0, y: 40.0 });
+    harness.settle();
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        PointerShape::Default,
+        "动着看得见"
+    );
+    idle(&mut harness, Duration::from_secs(4));
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        PointerShape::Hidden,
+        "条收起来光标也藏"
+    );
+    harness.send(InputEvent::PointerMoved { x: 151.0, y: 40.0 });
+    harness.settle();
+    assert_eq!(
+        harness.runtime.pointer_shape(MAIN_WINDOW),
+        PointerShape::Default,
+        "一动又出来"
+    );
 }

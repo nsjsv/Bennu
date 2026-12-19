@@ -3,10 +3,10 @@
 //! 生命周期模型）；每个 FileChooser 请求弹一个独立的选择窗口，窗口全部
 //! 关闭后继续驻留，换取后续唤出的热启动速度。
 
-mod address_focus_probe;
 mod conversion_task;
 mod dbus_file_chooser;
 mod filter;
+mod iced_requests;
 mod iced_scroll;
 mod keyboard_route;
 mod location;
@@ -203,7 +203,9 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
         Message::WindowControl { window, kind } => {
             window_frames::handle_window_control(daemon, window, kind)
         }
-        Message::WindowDragRequested { window } => Task::iced(window::drag(window)),
+        Message::WindowDragRequested { window } => {
+            crate::task::window(window, crate::task::WindowAction::Drag)
+        }
         Message::WindowResizeEdgePressed { window, direction } => {
             window_frames::handle_resize_edge_pressed(daemon, window, direction)
         }

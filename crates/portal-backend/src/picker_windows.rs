@@ -3,7 +3,7 @@
 use bennu_preview::commands::preview::measure_preview_display_command;
 use iced::window;
 
-use crate::task::{PortalTask, Task};
+use crate::task::{PortalField, PortalTask, Task, TextSelection, WindowAction};
 
 use crate::dbus_file_chooser::PickerInvocation;
 use crate::picker_session::conversion::{ImageSize, PhotoLocation};
@@ -59,6 +59,7 @@ pub(crate) fn open_picker_window(
     };
     let effects = session.begin();
     let name_focus = save_name_focus(&session);
+    let request_path = session.request_path().to_owned();
 
     let settings = window::Settings {
         size: memory.window_size().unwrap_or_else(view::window_size),
@@ -86,11 +87,15 @@ pub(crate) fn open_picker_window(
     // （量的是最近打开的窗口所在的屏幕），选择窗里第一次按空格就按屏幕开窗。
     native_window::remember_parent(daemon, window_id, parent);
     let mut startup_tasks = vec![Task::iced(open_task).then(move |_| {
-        let focus = match &name_focus {
-            Some((input_id, stem_end)) => Task::iced(iced::Task::batch([
-                iced::widget::operation::focus(input_id.clone()),
-                iced::widget::operation::select_range(input_id.clone(), 0, *stem_end),
-            ])),
+        let focus = match name_focus {
+            Some(stem_end) => crate::task::focus(
+                &request_path,
+                PortalField::SaveName,
+                TextSelection::Range {
+                    start: 0,
+                    end: stem_end,
+                },
+            ),
             None => Task::none(),
         };
         Task::batch([
@@ -114,22 +119,19 @@ pub(crate) fn open_picker_window(
             _ => {}
         }
     }
-    startup_tasks.push(Task::iced(window::gain_focus(window_id)));
+    startup_tasks.push(crate::task::window(window_id, WindowAction::GainFocus));
     startup_tasks.push(encoder_probe);
     Task::batch(startup_tasks)
 }
 
-/// 保存窗一打开就能打名字：要聚焦的名字框，和主名（`报告.pdf` 的 `报告`）有几个字——选中它，扩展名留着。
-pub(crate) fn save_name_focus(session: &PickerSession) -> Option<(iced::widget::Id, usize)> {
+/// 保存窗一打开就能打名字：聚焦名字框，选中主名（`报告.pdf` 的 `报告`），扩展名留着。这里是主名有几个字。
+pub(crate) fn save_name_focus(session: &PickerSession) -> Option<usize> {
     use unicode_segmentation::UnicodeSegmentation;
     if !matches!(session.kind(), picker_request::PickerKind::SaveFile { .. }) {
         return None;
     }
     let stem = file_core::entry_stem(session.name_input(), file_core::EntryNameKind::File);
-    Some((
-        view::save_name_input_id(session.request_path()),
-        stem.graphemes(true).count(),
-    ))
+    Some(stem.graphemes(true).count())
 }
 
 pub(crate) fn remember_portal_memory(session: &PickerSession, window_size: Option<iced::Size>) {

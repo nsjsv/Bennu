@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use crate::picker_session::paste::{existing_items, ClipboardOffer};
 use crate::picker_session::phone_receive::{PhoneReceiveMessage, PhoneReceiveUpdate};
 use crate::picker_session::scrollbar::ScrollRequest;
-use crate::task::{PortalTask, Task};
+use crate::task::{self, PortalField, PortalRequest, Task, TextSelection};
 
 use crate::picker_session::{
     self, PickerLocation, SelectionGesture, SessionEffect, SessionMessage, SessionScrollRegion,
@@ -19,8 +19,7 @@ use crate::tasks::{
 };
 use crate::thumbnail_dispatch::spawn_thumbnail_tasks;
 use crate::{
-    address_focus_probe, conversion_task, native_window, phone_receive_task, sidebar_bridge, view,
-    Message, PickerDaemon,
+    conversion_task, native_window, phone_receive_task, sidebar_bridge, Message, PickerDaemon,
 };
 
 /// 搜索框停笔多久才搜（与主程序同值）：连着打字时不每个字搜一次。
@@ -143,24 +142,20 @@ pub(crate) fn apply_session_message(
     // 点击面包屑当前段（post-state 有会话才真）。
     let wants_address_focus = may_begin_address_editing && session.address_editing().is_some();
     let focus_task = if wants_address_focus {
-        let input_id = view::address_input_id(session.request_path());
-        Task::iced(iced::Task::batch([
-            iced::widget::operation::focus(input_id.clone()),
-            iced::widget::operation::select_all(input_id),
-        ]))
+        task::focus(
+            session.request_path(),
+            PortalField::Address,
+            TextSelection::All,
+        )
     } else {
         Task::none()
     };
     let cursor_task = if begins_address_with_text && session.address_editing().is_some() {
-        let input_id = view::address_input_id(session.request_path());
-        Task::iced(iced::Task::batch([
-            iced::widget::operation::focus(input_id.clone()),
-            iced::widget::operation::move_cursor_to_end(input_id),
-        ]))
+        let request_path = session.request_path();
+        task::focus(request_path, PortalField::Address, TextSelection::Keep)
+            .chain(task::move_cursor_to_end(request_path, PortalField::Address))
     } else if wants_address_cursor_end {
-        Task::iced(iced::widget::operation::move_cursor_to_end(
-            view::address_input_id(session.request_path()),
-        ))
+        task::move_cursor_to_end(session.request_path(), PortalField::Address)
     } else {
         Task::none()
     };
@@ -292,16 +287,13 @@ pub(crate) fn apply_session_message(
                 )
             },
         ),
-        SessionEffect::FocusSearchInput => {
-            let input = view::search_input_id(session.request_path());
-            Task::iced(iced::Task::batch([
-                iced::widget::operation::focus(input.clone()),
-                iced::widget::operation::select_all(input),
-            ]))
-        }
-        SessionEffect::CopyText(text) => Task::iced(iced::clipboard::write(text)),
+        SessionEffect::FocusSearchInput => task::focus(
+            session.request_path(),
+            PortalField::Search,
+            TextSelection::All,
+        ),
+        SessionEffect::CopyText(text) => Task::request(PortalRequest::WriteClipboard(text)),
         SessionEffect::FocusRenameInput => {
-            let input = view::rename_input_id(session.request_path());
             let stem = session.rename_draft().map_or(0, |draft| {
                 use unicode_segmentation::UnicodeSegmentation;
                 let kind = if draft.path.is_dir() {
@@ -313,10 +305,14 @@ pub(crate) fn apply_session_message(
                     .graphemes(true)
                     .count()
             });
-            Task::iced(iced::Task::batch([
-                iced::widget::operation::focus(input.clone()),
-                iced::widget::operation::select_range(input, 0, stem),
-            ]))
+            task::focus(
+                session.request_path(),
+                PortalField::Rename,
+                TextSelection::Range {
+                    start: 0,
+                    end: stem,
+                },
+            )
         }
         SessionEffect::RenameEntry { path, name } => Task::perform(
             async move {
@@ -356,13 +352,11 @@ pub(crate) fn apply_session_message(
             },
             move |failure| Message::Session(window_id, SessionMessage::EntriesTrashed { failure }),
         ),
-        SessionEffect::FocusNewFolderName => {
-            let input = view::new_folder_input_id(session.request_path());
-            Task::iced(iced::Task::batch([
-                iced::widget::operation::focus(input.clone()),
-                iced::widget::operation::select_all(input),
-            ]))
-        }
+        SessionEffect::FocusNewFolderName => task::focus(
+            session.request_path(),
+            PortalField::NewFolderName,
+            TextSelection::All,
+        ),
         SessionEffect::CreateFolder(path) => Task::perform(
             picker_session::new_folder::create_folder(path),
             move |result| Message::Session(window_id, SessionMessage::NewFolderCreated { result }),
@@ -409,12 +403,7 @@ pub(crate) fn check_address_input_focus(
     if session.address_editing().is_none() {
         return Task::none();
     }
-    Task::iced(iced::advanced::widget::operate(
-        address_focus_probe::AddressInputFocusCheck::new(
-            window_id,
-            view::address_input_id(session.request_path()),
-        ),
-    ))
+    task::read_address_focus(window_id, session.request_path())
 }
 
 /// 探查回信：失焦且编辑会话仍在（未被同批的提交/取消消费，如点击

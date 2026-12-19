@@ -198,7 +198,7 @@ pub(crate) fn remember_parent(
 /// 关一个选择窗：先放掉借着它的拖放线程（等它退完）和父子关系，再关窗口。
 pub(crate) fn close_window(daemon: &mut PickerDaemon, window: window::Id) -> Task<Message> {
     forget_native_window(daemon, window);
-    Task::iced(window::close(window))
+    crate::task::window(window, crate::task::WindowAction::Close)
 }
 
 /// 窗口关了（或正要关）：拖放线程、父子关系一起放掉。

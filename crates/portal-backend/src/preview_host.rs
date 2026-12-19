@@ -193,7 +193,10 @@ impl PreviewHost {
         }
         // 关闭后焦点回请求窗（design：预览窗关闭后焦点回到选择窗）。
         match request_window {
-            Some(request) => command.chain(Task::iced(window::gain_focus(request))),
+            Some(request) => command.chain(crate::task::window(
+                request,
+                crate::task::WindowAction::GainFocus,
+            )),
             None => command,
         }
     }
@@ -433,10 +436,12 @@ impl PreviewHost {
                     pending_height = pending_size.height,
                     "preview resize still pending"
                 );
-                return Some(Task::iced(window::resize(
+                return Some(crate::task::window(
                     window,
-                    preview_window_size_for_content(pending_size),
-                )));
+                    crate::task::WindowAction::Resize(preview_window_size_for_content(
+                        pending_size,
+                    )),
+                ));
             }
         } else {
             self.engine.preview_size = resized_size;

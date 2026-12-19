@@ -122,15 +122,7 @@ impl<A: App> Pane<A> {
                     _ => axis,
                 };
                 let path = self.hit(x, y);
-                let status = self.bubble(common, &path, &Event::Scroll { x, y, axis, delta }, now);
-                // 按着 Ctrl 转滚轮、控件没用掉的交给应用（文件区改疏密）；滚动区按着 Ctrl 时不滚。
-                if let (Status::Ignored, true, Axis::Vertical, ScrollDelta::Steps(steps)) =
-                    (status, common.modifiers.ctrl, axis, delta)
-                {
-                    if common.app.ctrl_wheel(self.id, (x, y), -steps) {
-                        common.view_stale = true;
-                    }
-                }
+                self.bubble(common, &path, &Event::Scroll { x, y, axis, delta }, now);
             }
             InputEvent::Key(input)
                 if input.key == Key::Escape && self.close_top_menu(common, now) => {}

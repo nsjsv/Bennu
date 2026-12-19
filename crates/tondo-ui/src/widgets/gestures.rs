@@ -35,6 +35,8 @@ pub struct Gestures<S: 'static> {
     on_drag: Option<At<S>>,
     on_release: Option<Plain<S>>,
     on_wheel: Option<Scrolled<S>>,
+    /// 只接按着 Ctrl 转的滚轮。
+    wheel_needs_ctrl: bool,
     on_double_click: Option<At<S>>,
     on_leave: Option<Plain<S>>,
     on_size: Option<At<S>>,
@@ -55,6 +57,7 @@ pub fn gestures<S: 'static>(content: impl Into<Element<S>>) -> Gestures<S> {
         on_drag: None,
         on_release: None,
         on_wheel: None,
+        wheel_needs_ctrl: false,
         on_double_click: None,
         on_leave: None,
         on_size: None,
@@ -87,6 +90,12 @@ impl<S: 'static> Gestures<S> {
     /// 滚了多少，指针在哪。
     pub fn on_wheel(mut self, action: impl Fn(&mut S, Wheel, f32, f32) + 'static) -> Self {
         self.on_wheel = Some(Rc::new(action));
+        self
+    }
+
+    /// 滚轮只在按着 Ctrl 时接（放大缩小、换疏密），没按的照常往外交：里面的滚动区按着 Ctrl 不滚，交到这里。
+    pub fn wheel_needs_ctrl(mut self) -> Self {
+        self.wheel_needs_ctrl = true;
         self
     }
 
@@ -141,6 +150,7 @@ impl<S: 'static> Widget<S> for Gestures<S> {
         self.on_drag = incoming.on_drag;
         self.on_release = incoming.on_release;
         self.on_wheel = incoming.on_wheel;
+        self.wheel_needs_ctrl = incoming.wheel_needs_ctrl;
         self.on_double_click = incoming.on_double_click;
         self.on_leave = incoming.on_leave;
         self.on_size = incoming.on_size;
@@ -232,7 +242,8 @@ impl<S: 'static> Widget<S> for Gestures<S> {
                 Status::Handled
             }
             Event::Scroll { x, y, delta, .. } => {
-                let Some(action) = self.on_wheel.clone() else {
+                let wanted = !self.wheel_needs_ctrl || cx.modifiers().ctrl;
+                let Some(action) = self.on_wheel.clone().filter(|_| wanted) else {
                     return Status::Ignored;
                 };
                 let wheel = match delta {

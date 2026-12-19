@@ -1,17 +1,17 @@
-//! 按着 Ctrl 转滚轮：滚动区不滚，交给应用（文件区改疏密）；没按 Ctrl 照常滚，应用收不到。
+//! 按着 Ctrl 转滚轮：滚动区不滚，交到外面只接 Ctrl 滚轮的那一层（文件区改疏密）；没按 Ctrl 照常滚，那一层收不到。
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use tondo::{InputEvent, Modifiers};
 
 use super::harness::Harness;
-use crate::{column, container, scroll, text, App, Element, WindowId};
+use crate::{column, container, gestures, scroll, text, App, Element, Wheel, WindowId};
 
 const ROW: f32 = 40.0;
 
 #[derive(Default)]
 struct Rows {
-    /// 应用收到的 Ctrl+滚轮，每次转了几格（往上是正的）。
-    zooms: Vec<f64>,
+    /// 收到的 Ctrl+滚轮，每次转了几格（往上是正的）。
+    zooms: Vec<Wheel>,
 }
 
 impl App for Rows {
@@ -19,12 +19,10 @@ impl App for Rows {
         let rows = (0..40)
             .map(|index| container(text(format!("第 {index} 行"))).height(ROW).into())
             .collect();
-        scroll(column(rows)).into()
-    }
-
-    fn ctrl_wheel(&mut self, _window: WindowId, _at: (f64, f64), steps: f64) -> bool {
-        self.zooms.push(steps);
-        true
+        gestures(scroll(column(rows)))
+            .on_wheel(|app: &mut Rows, wheel, _, _| app.zooms.push(wheel))
+            .wheel_needs_ctrl()
+            .into()
     }
 }
 
@@ -49,7 +47,7 @@ fn ctrl_and_the_wheel_go_to_the_app_and_leave_the_scroll_alone() {
     // 往前推一格：框架报往下是正的，应用收到往上是正的。
     harness.wheel(100.0, 100.0, -1.0);
     harness.settle();
-    assert_eq!(harness.runtime.app().zooms, vec![1.0]);
+    assert_eq!(harness.runtime.app().zooms, vec![Wheel::Steps(1.0)]);
     assert_eq!(first_row_top(&harness), top, "按着 Ctrl 不滚");
 
     hold_ctrl(&mut harness, false);
@@ -57,8 +55,8 @@ fn ctrl_and_the_wheel_go_to_the_app_and_leave_the_scroll_alone() {
     harness.settle();
     assert_eq!(
         harness.runtime.app().zooms,
-        vec![1.0],
-        "没按 Ctrl 应用收不到"
+        vec![Wheel::Steps(1.0)],
+        "没按 Ctrl 收不到"
     );
     assert_ne!(first_row_top(&harness), top, "没按 Ctrl 照常滚");
 }

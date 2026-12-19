@@ -238,13 +238,6 @@ pub trait App: Sized + 'static {
         false
     }
 
-    /// 窗口 `window` 里按着 Ctrl 转了滚轮、没有控件用掉（文件区改疏密，和浏览器里 Ctrl+滚轮放大缩小一样）：
-    /// `steps` 是转了几格，往上（往前推）是正的；`(x, y)` 是指针的窗口坐标，和指针事件一样。返回用掉没有；用掉了
-    /// 框架重新生成描述。按着 Ctrl 时滚动区不滚，留给这里。
-    fn ctrl_wheel(&mut self, _window: WindowId, _at: (f64, f64), _steps: f64) -> bool {
-        false
-    }
-
     /// 应用自己有随时间变的状态（模拟的复制进度、计时）时返回真：这期间框架每帧先调
     /// [`App::tick`]，再重新生成描述。
     fn ticking(&self) -> bool {

@@ -100,3 +100,45 @@ fn squeezes_evenly_before_scrolling() {
     assert_eq!(harness.bounds_at(199.0, 10.0).width, 50);
     assert_eq!(harness.bounds_at(199.0, 10.0).right(), 200);
 }
+
+#[test]
+fn stays_at_the_end_when_the_width_changes() {
+    let mut harness = Harness::new(
+        Path {
+            key: 0,
+            floor: None,
+        },
+        300,
+        40,
+    );
+    harness.settle();
+    assert_eq!(right_edge(&harness), 300);
+    // 窗口拉窄：还贴着最右，不留在原来的偏移上。
+    harness.runtime.configure(
+        MAIN_WINDOW,
+        Size {
+            width: 250,
+            height: 40,
+        },
+        1.0,
+    );
+    harness.resize(250, 40);
+    harness.settle();
+    assert_eq!(harness.bounds_at(249.0, 10.0).right(), 250);
+
+    // 滚开了最右以后再拉宽：留在滚到的地方（不抢着滑回去）。
+    harness.wheel(100.0, 10.0, -1.0);
+    harness.settle();
+    let scrolled = harness.bounds_at(1.0, 10.0);
+    harness.runtime.configure(
+        MAIN_WINDOW,
+        Size {
+            width: 260,
+            height: 40,
+        },
+        1.0,
+    );
+    harness.resize(260, 40);
+    harness.settle();
+    assert_eq!(harness.bounds_at(1.0, 10.0), scrolled);
+}

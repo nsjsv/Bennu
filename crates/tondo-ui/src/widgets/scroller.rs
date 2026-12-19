@@ -285,6 +285,12 @@ impl Scroller {
         }
     }
 
+    /// 停在最后：要去的和现在的都在头上（不在往回滚，也不在往那边滑）。内容放得下时也算。
+    pub(crate) fn resting_at_end(&self) -> bool {
+        let end = self.max_offset() - 0.5;
+        self.offset.target() >= end && self.offset.value() >= end
+    }
+
     /// 换显示方式时让某一项留在原来的高度：偏移直接设到 `offset`（逻辑像素），排版时夹进内容范围。
     pub(crate) fn hold(&mut self, offset: f64) {
         self.inertia = None;

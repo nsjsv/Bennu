@@ -1,7 +1,8 @@
 //! 横着放不下就横着滚的一条（路径栏）：里面的东西照看得见的宽排，排出来比它宽（比如 [`crate::squeeze`] 缩到底）
 //! 时横着滚。
 //! 这一条只能横着滚，滚轮上下转也是横着滚；触控板横着滑、按着 Shift 转滚轮照常。不画滚动条：路径下面多一根线
-//! 只是噪音。`.end_on(key)` 的 `key` 换了就滑到最右（路径换了，露出现在在的那一段）；第一次排版直接在最右。
+//! 只是噪音。`.end_on(key)` 的 `key` 换了就滑到最右（路径换了，露出现在在的那一段）；第一次排版直接在最右。贴着
+//! 最右时宽度变了（窗口拉窄、拉宽）照样贴着最右，现在在的那一段不被挤出去。
 
 use super::scroll::WHEEL_STEP;
 use super::scroller::Scroller;
@@ -70,6 +71,8 @@ impl<S: 'static> Widget<S> for ScrollAcross<S> {
         let extent = cx.measure(content, Constraints::new(own.width, own.height));
         let width = extent.width.max(own.width);
         let (content_width, viewport) = (f64::from(width / scale), f64::from(own.width / scale));
+        // 按上次的宽量：停在最右没有。
+        let at_end = self.across.resting_at_end();
         self.across.arrange(content_width, viewport, scale);
         if self.shown != Some(self.end_key) {
             match self.shown {
@@ -80,6 +83,8 @@ impl<S: 'static> Widget<S> for ScrollAcross<S> {
                 None => self.across.hold(content_width),
             }
             self.shown = Some(self.end_key);
+        } else if at_end {
+            self.across.hold(content_width);
         }
         let offset = self.across.arrange(content_width, viewport, scale) as f32;
         cx.place(content, -offset, 0.0);

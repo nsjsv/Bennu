@@ -5,6 +5,7 @@
 //! 预览要宿主给的东西（图标的缓存、往状态机交消息）经 [`PreviewHost`] 拿：主窗口、以后的文件选择门户各自实现。
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bennu_localization::tr;
@@ -14,12 +15,15 @@ use file_core::FileKind;
 use iced::mouse::ScrollDelta;
 use iced::widget::image::Handle as ImageHandle;
 use tondo_ui::keyboard::{Key, KeyInput};
+use tondo_ui::markdown::Document as MarkdownDocument;
+use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
-    button, column, container, delayed, fill, gestures, icon, paragraph, progress_ring, space,
-    text, zoom_image, Align, Element, KeyAction, TextSize, Tone, Wheel,
+    button, column, container, delayed, fill, gestures, icon, paragraph, progress_ring, scroll,
+    shortcuts, space, text, zoom_image, Align, Edges, Element, KeyAction, TextSize, Tone, Wheel,
 };
 
 use crate::audio_track_text::fact_line;
+use crate::delimited_table::DelimitedTable;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::{path_entry_icon, EntryIcon};
 use crate::formatting::format_file_size;
@@ -28,6 +32,7 @@ use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize
 use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
+use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextViewerEvent};
 use crate::text_view::TextViewSettings;
 use crate::tondo_find_bar::find_bar;
 use crate::tondo_text_viewer::text_viewer;
@@ -263,9 +268,14 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) ->
         .filter(|document| document.path() == path);
     match document {
         None => centered(caption(tr!("Text preview is not ready"))),
-        Some(document) if document.shows_rendered_markdown() || document.shows_table() => {
-            centered(named(host, path, content))
-        }
+        Some(document) if document.shows_rendered_markdown() => match document.markdown_shared() {
+            Some(markdown) => rendered_markdown(host, document, markdown),
+            None => centered(named(host, path, content)),
+        },
+        Some(document) if document.shows_table() => match document.table() {
+            Some(table) => delimited_table(table),
+            None => centered(named(host, path, content)),
+        },
         Some(document) => {
             // 搜索条、跳行条在文字上方；读不下去时下面一行说明。
             let bar = find_bar(host, document);
@@ -278,6 +288,70 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) ->
             column(parts).into()
         }
     }
+}
+
+/// 渲染好的 Markdown：搜索条在上面，下面一篇可以滚、可以选字复制。和 iced 版一样，焦点在文章里时 Esc 关搜索条，
+/// F3 / Shift+F3、Ctrl+F 是查找。
+fn rendered_markdown<H: PreviewHost>(
+    host: &H,
+    document: &TextPreviewDocument,
+    markdown: Arc<MarkdownDocument>,
+) -> Element<H> {
+    let bar = find_bar(host, document);
+    let bar_open = bar.is_some();
+    let article: Element<H> = if markdown.blocks().is_empty() {
+        centered(caption(tr!("(empty file)")))
+    } else {
+        scroll(container(tondo_ui::markdown(markdown)).padding(Edges::symmetric(12.0, 16.0))).into()
+    };
+    let keys = move |input: &KeyInput| {
+        let shift = input.modifiers.shift;
+        let ctrl_f = input.modifiers.ctrl
+            && input
+                .text
+                .as_deref()
+                .is_some_and(|text| text.eq_ignore_ascii_case("f"));
+        let event = match input.key {
+            Key::Escape if bar_open => FindEvent::Close,
+            Key::Function(3) if shift => FindEvent::Step(SearchDirection::Backward),
+            Key::Function(3) => FindEvent::Step(SearchDirection::Forward),
+            _ if ctrl_f => FindEvent::OpenSearch { seed: None },
+            _ => return None,
+        };
+        let message = PreviewMessage::TextViewer(TextViewerEvent::Find(event));
+        Some(Box::new(move |host: &mut H| host.dispatch_preview(message)) as KeyAction<H>)
+    };
+    let mut parts: Vec<Element<H>> = bar.into_iter().collect();
+    parts.push(shortcuts(article, keys).into());
+    if let Some(error) = document.read_error() {
+        parts.push(caption(tr!("Could not load more text preview: %1", error)));
+    }
+    column(parts).into()
+}
+
+/// CSV、TSV 渲染成表：表头加粗，表自己横着滚，整块竖着滚；只读了前面一部分时下面一行说明。
+fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
+    let header = table
+        .columns
+        .iter()
+        .map(|name| text(name.clone()).weight(FontWeight::Semibold).into())
+        .collect();
+    let rows = table
+        .rows
+        .iter()
+        .map(|row| row.iter().map(|cell| text(cell.clone()).into()).collect())
+        .collect();
+    let mut parts: Vec<Element<H>> = vec![tondo_ui::table(header, rows).into()];
+    if table.truncated {
+        parts.push(caption(tr!(
+            "Only the first %1 rows are shown.",
+            table.rows.len()
+        )));
+    }
+    scroll(
+        container(column(parts).gap(GAP).align(Align::Start)).padding(Edges::symmetric(12.0, 16.0)),
+    )
+    .into()
 }
 
 /// 在等、说不准多久：转圈加一行灰字。

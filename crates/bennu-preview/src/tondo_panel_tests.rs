@@ -1,6 +1,7 @@
 //! Tondo 画的预览面板（[`super::docked_preview`]）：不连显示服务器，画到不再动，看读屏软件那边写着什么、点了交回什么。
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bennu_theme::file_icons::FileIconStyle;
@@ -9,7 +10,7 @@ use file_core::FileKind;
 use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, PointerButton, Size, WindowRequests,
 };
-use tondo_ui::keyboard::{Key, KeyInput};
+use tondo_ui::keyboard::{Key, KeyInput, Modifiers};
 use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
 
 use super::{docked_preview, PreviewHost};
@@ -19,6 +20,10 @@ use crate::entry_icons::EntryIcon;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::{ImageStep, PreviewMessage};
+use crate::text_document::{
+    opened_from_bytes, FindEvent, SearchDirection, TextJump, TextPreviewDocument, TextViewerEvent,
+};
+use crate::text_preview::TextPreviewFormat;
 
 struct Host {
     engine: PreviewEngine,
@@ -82,9 +87,41 @@ impl Panel {
         Self::with_picture(preview, None)
     }
 
+    /// 一个文本文件：预览说它打开了，引擎里也建好了它的文档。
+    fn reading(name: &str, bytes: &str, format: TextPreviewFormat) -> Self {
+        let path = PathBuf::from(format!("/data/{name}"));
+        let opened = opened_from_bytes(bytes.as_bytes().to_vec(), TextJump::Start, format);
+        let document = TextPreviewDocument::open(1, path.clone(), &opened).0;
+        let preview = PreviewState::Ready(PreviewContent::Text {
+            path,
+            opened: Arc::new(opened),
+        });
+        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        engine.preview = Some(preview);
+        engine.text_preview_document = Some(document);
+        Self::with_engine(engine, None)
+    }
+
+    fn key(&mut self, key: Key, text: Option<&str>, modifiers: Modifiers) {
+        self.runtime.input(
+            MAIN_WINDOW,
+            InputEvent::Key(KeyInput {
+                key,
+                text: text.map(str::to_owned),
+                modifiers,
+            }),
+            &mut WindowRequests::default(),
+        );
+        self.settle();
+    }
+
     fn with_picture(preview: PreviewState, picture: Option<tondo_ui::Image>) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         engine.preview = Some(preview);
+        Self::with_engine(engine, picture)
+    }
+
+    fn with_engine(engine: PreviewEngine, picture: Option<tondo_ui::Image>) -> Self {
         let mut runtime = Runtime::new(Host {
             engine,
             sent: Vec::new(),
@@ -292,4 +329,60 @@ fn after_a_click_plus_zooms_in_and_the_arrows_step_through_images() {
             PreviewMessage::ImageStepRequested(ImageStep::Next),
         ]
     ));
+}
+
+#[test]
+fn markdown_is_shown_rendered_and_its_keys_open_the_search() {
+    let mut panel = Panel::reading(
+        "README.md",
+        "# Bennu\n\nA file manager.\n",
+        TextPreviewFormat::Markdown,
+    );
+    assert!(panel.find("Bennu").is_some(), "标题渲染出来了");
+    let words = panel.find("A file manager.").expect("正文渲染出来了");
+    assert!(panel.find("# Bennu").is_none(), "不是原文");
+    // 点进文章拿到焦点，F3、Shift+F3、Ctrl+F 交成查找。
+    panel.click(words);
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    panel.key(Key::Function(3), None, Modifiers::default());
+    panel.key(Key::Function(3), None, shift);
+    panel.key(Key::Other, Some("f"), ctrl);
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [
+            PreviewMessage::TextViewer(TextViewerEvent::Find(FindEvent::Step(
+                SearchDirection::Forward
+            ))),
+            PreviewMessage::TextViewer(TextViewerEvent::Find(FindEvent::Step(
+                SearchDirection::Backward
+            ))),
+            PreviewMessage::TextViewer(TextViewerEvent::Find(FindEvent::OpenSearch { seed: None })),
+        ]
+    ));
+}
+
+#[test]
+fn a_csv_file_is_shown_as_a_table() {
+    let panel_rows = "name,size\nnotes.txt,12\nphoto.png,4096\n";
+    let mut panel = Panel::reading("files.csv", panel_rows, TextPreviewFormat::Delimited);
+    for cell in ["name", "size", "notes.txt", "4096"] {
+        assert!(panel.find(cell).is_some(), "表里有 {cell}");
+    }
+    let (name_x, name_y) = panel.find("name").expect("表头");
+    let (size_x, size_y) = panel.find("size").expect("表头");
+    assert_eq!(name_y, size_y, "表头在一行");
+    assert!(size_x > name_x, "一列一列往右排");
+    let (_, row_y) = panel.find("notes.txt").expect("第一行");
+    assert!(row_y > name_y, "数据在表头下面");
+    assert!(
+        panel.find("Only the first").is_none(),
+        "读全了不说只显示前几行"
+    );
 }

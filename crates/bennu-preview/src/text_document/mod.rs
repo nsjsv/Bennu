@@ -469,6 +469,11 @@ impl TextPreviewDocument {
         self.markdown.as_deref()
     }
 
+    /// 渲染好的 Markdown，共用一份（Tondo 的 Markdown 视图拿着它，不复制）。
+    pub fn markdown_shared(&self) -> Option<Arc<Document>> {
+        self.markdown.clone()
+    }
+
     pub fn table(&self) -> Option<&DelimitedTable> {
         self.table.as_deref()
     }
@@ -775,6 +780,22 @@ impl TextPreviewDocument {
 /// 测试用：把内存里的 UTF-8 字节当成文件打开，窗口读在 `jump` 处。
 #[cfg(test)]
 pub(crate) fn document_from_bytes(bytes: Vec<u8>, jump: TextJump) -> TextPreviewDocument {
+    let opened = opened_from_bytes(bytes, jump, TextPreviewFormat::Plain);
+    TextPreviewDocument::open(1, PathBuf::from("/tmp/text-preview-test.txt"), &opened).0
+}
+
+/// 测试用：内存里的 UTF-8 字节打开后的样子。Markdown、CSV 照真的那样解析出渲染形态。
+#[cfg(test)]
+pub(crate) fn opened_from_bytes(
+    bytes: Vec<u8>,
+    jump: TextJump,
+    format: TextPreviewFormat,
+) -> TextOpened {
+    let whole = String::from_utf8_lossy(&bytes).into_owned();
+    let markdown =
+        (format == TextPreviewFormat::Markdown).then(|| Arc::new(Document::parse(&whole)));
+    let table = (format == TextPreviewFormat::Delimited)
+        .then(|| Arc::new(DelimitedTable::parse(&whole, true)));
     let len = bytes.len() as u64;
     let source: Arc<dyn ByteSource> = Arc::new(bytes);
     let decoding = TextDecoding::new(encoding_rs::UTF_8, 0);
@@ -788,7 +809,7 @@ pub(crate) fn document_from_bytes(bytes: Vec<u8>, jump: TextJump) -> TextPreview
         lines_before: 0,
     });
     let batch = open::rows_around(&reader, jump, None, known).expect("rows");
-    let opened = TextOpened {
+    TextOpened {
         source,
         decoding,
         encoding_chosen: false,
@@ -799,11 +820,10 @@ pub(crate) fn document_from_bytes(bytes: Vec<u8>, jump: TextJump) -> TextPreview
             tail: Vec::new(),
         },
         batch,
-        markdown: None,
-        table: None,
-        format: TextPreviewFormat::Plain,
-    };
-    TextPreviewDocument::open(1, PathBuf::from("/tmp/text-preview-test.txt"), &opened).0
+        markdown,
+        table,
+        format,
+    }
 }
 
 fn decoding_lookahead() -> u64 {

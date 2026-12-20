@@ -1,0 +1,78 @@
+//! 条目上的标记：名字后面的 git 标记（文件一个字母、文件夹一个点），还没粘贴的剪切、复制在图标左下角的角标，剪切的、
+//! 被 `.gitignore` 忽略的整条画淡。和 iced 版（`git_marks`、`file_entry_view`）一样。
+
+use bennu_theme::entry_badges::EntryBadge;
+use file_core::git_status::GitTone;
+use file_core::{DirectoryEntry, TagColor};
+use tondo::FontWeight;
+use tondo_ui::{faded, text, Align, Element, TextSize};
+
+use super::MainShell;
+use crate::app::git_status::GitMark;
+use crate::model::FileEntryContentModifier;
+
+/// git 标记占的宽（逻辑像素）：一个字宽，字母宽窄不同时后面的标签圆点也对得齐。
+const GIT_MARK_WIDTH: f32 = 14.0;
+
+/// 轻重用标签的同一套颜色：冲突红、没暂存橙、没跟踪蓝、全暂存绿，深浅主题都看得清。
+fn tone_color(tone: GitTone) -> TagColor {
+    match tone {
+        GitTone::Conflict => TagColor::Red,
+        GitTone::Unstaged => TagColor::Orange,
+        GitTone::Untracked => TagColor::Blue,
+        GitTone::Staged => TagColor::Green,
+    }
+}
+
+/// 名字后面的 git 标记，和名字一样大、加粗。不在仓库里、没改动的没有。
+pub(super) fn git_mark(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    size: TextSize,
+) -> Option<Element<MainShell>> {
+    let (label, tone) = match shell.browser.git_mark(entry)? {
+        GitMark::Letter(letter, tone) => (letter, tone),
+        GitMark::Folder(tone) => ("•", tone),
+    };
+    let color = bennu_tondo::entry_looks::tag_color(tone_color(tone), shell.browser.is_dark());
+    Some(
+        text(label)
+            .size(size)
+            .weight(FontWeight::Bold)
+            .color(color)
+            .align(Align::Center)
+            .width(GIT_MARK_WIDTH)
+            .into(),
+    )
+}
+
+/// 图标叠上还没粘贴的剪切、复制的角标（左下角）。
+pub(super) fn with_pending_badge(
+    shell: &MainShell,
+    icon: Element<MainShell>,
+    entry: &DirectoryEntry,
+    side: f32,
+) -> Element<MainShell> {
+    let badge = match shell.browser.file_entry_content_modifier(entry.path()) {
+        FileEntryContentModifier::Cut => EntryBadge::Cut,
+        FileEntryContentModifier::Copied => EntryBadge::Copied,
+        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => return icon,
+    };
+    shell.pictures.with_badge(icon, badge, side)
+}
+
+/// 剪切了还没粘贴的、被 `.gitignore` 忽略的整条画淡（图标和名字一起）。
+pub(super) fn faded_entry(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    content: Element<MainShell>,
+) -> Element<MainShell> {
+    let opacity = shell
+        .browser
+        .file_entry_content_modifier(entry.path())
+        .opacity();
+    match opacity < 1.0 {
+        true => faded(content, opacity).into(),
+        false => content,
+    }
+}

@@ -648,6 +648,10 @@ mod hover_overlay_tests;
 mod text_tests;
 
 #[cfg(test)]
+#[path = "faded_tests.rs"]
+mod faded_tests;
+
+#[cfg(test)]
 #[path = "markdown_editor_tests.rs"]
 mod markdown_editor_tests;
 #[cfg(test)]

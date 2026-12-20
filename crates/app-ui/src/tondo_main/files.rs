@@ -18,7 +18,7 @@ use tondo_ui::{
 
 use super::search_bar::search_bar;
 use super::search_rows;
-use super::{menu, MainShell};
+use super::{entry_marks, menu, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
 use crate::app::FileBrowser;
@@ -507,6 +507,7 @@ fn entry_cell(
     match kind {
         ListColumnKind::Name => {
             let icon = entry_icon(shell, entry, icon_side, LIST_THUMBNAIL_EDGE);
+            let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
             let icon = match transfer {
                 Some(transfer) => with_progress(icon, transfer, icon_side),
                 None => icon,
@@ -521,10 +522,11 @@ fn entry_cell(
             let detail = search.and_then(|search| search.detail(entry.path()));
             let name = search_rows::name_lines(shell, detail, entry, tone, selected);
             let mut parts = vec![icon, space(NAME_GAP, 0).into(), name];
+            parts.extend(entry_marks::git_mark(shell, entry, TextSize::Body));
             if let Some(dots) = tag_dots(shell, entry) {
                 parts.extend([space(NAME_GAP, 0).into(), dots]);
             }
-            row(parts).align(Align::Center).into()
+            entry_marks::faded_entry(shell, entry, row(parts).align(Align::Center).into())
         }
         kind => text(column_text(browser, entry, &entry.metadata(), kind))
             .size(TextSize::Caption)
@@ -627,15 +629,16 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,
             };
-            column![
-                grid_icon(shell, entry, icon_side, thumbnail_edge),
-                name(shell, entry, tone),
-            ]
-            .gap(8.0)
-            .padding(10)
-            .align(Align::Center)
-            .width(edge + 16.0)
-            .into()
+            let label = match entry_marks::git_mark(shell, entry, TextSize::Body) {
+                Some(mark) => row(vec![name(shell, entry, tone), mark]).into(),
+                None => name(shell, entry, tone),
+            };
+            let cell = column![grid_icon(shell, entry, icon_side, thumbnail_edge), label]
+                .gap(8.0)
+                .padding(10)
+                .align(Align::Center)
+                .width(edge + 16.0);
+            entry_marks::faded_entry(shell, entry, cell.into())
         },
     )
     .order(
@@ -776,6 +779,7 @@ fn grid_icon(
     edge: u32,
 ) -> Element<MainShell> {
     let icon = entry_icon(shell, entry, side, edge);
+    let icon = entry_marks::with_pending_badge(shell, icon, entry, side);
     let Some(dots) = tag_dots(shell, entry) else {
         return icon;
     };

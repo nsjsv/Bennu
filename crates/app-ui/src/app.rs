@@ -39,6 +39,7 @@ mod file_operations;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
+mod entry_marks;
 pub(crate) mod git_status;
 mod global_error;
 mod grid_items;

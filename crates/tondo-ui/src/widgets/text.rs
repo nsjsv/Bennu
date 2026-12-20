@@ -19,6 +19,8 @@ struct TextProps {
     /// 不设是这一档默认的粗细（[`TextSize::weight`]）。
     weight: Option<FontWeight>,
     tone: Tone,
+    /// 不跟颜色角色的颜色（标签色这类应用自己的色板）：设了就不用 `tone`，段里设了颜色角色的照段的。
+    color: Option<Color>,
     /// 在颜色角色上再乘的不透明度（选中行里淡一点的说明字）。
     opacity: f32,
     align: Align,
@@ -198,6 +200,7 @@ pub fn text(content: impl Into<String>) -> Text {
             size: TextSize::Body,
             weight: None,
             tone: Tone::Text,
+            color: None,
             opacity: 1.0,
             align: Align::Start,
             elide_middle: false,
@@ -235,6 +238,13 @@ impl Text {
 
     pub fn tone(mut self, tone: Tone) -> Self {
         self.props.tone = tone;
+        self.props.color = None;
+        self
+    }
+
+    /// 用应用自己的颜色画（标签色这类不在颜色角色里的），代替 [`Self::tone`]。
+    pub fn color(mut self, color: Color) -> Self {
+        self.props.color = Some(color);
         self
     }
 
@@ -333,8 +343,13 @@ impl<S: 'static> Widget<S> for Text {
         };
         let bounds = cx.bounds;
         let opacity = self.props.opacity;
-        let color = |tone: Tone| {
-            let color = cx.theme.palette.tone(tone);
+        let own = self.props.color;
+        let color = |tone: Option<Tone>| {
+            let color = match (tone, own) {
+                (Some(tone), _) => cx.theme.palette.tone(tone),
+                (None, Some(own)) => own,
+                (None, None) => cx.theme.palette.tone(self.props.tone),
+            };
             color.with_alpha(color.a * opacity)
         };
         let x = bounds.x
@@ -345,7 +360,7 @@ impl<S: 'static> Widget<S> for Text {
                 .round() as i32;
         let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
         if self.props.spans.is_empty() {
-            let color = color(self.props.tone);
+            let color = color(None);
             match self.props.elide_middle {
                 true => line.draw_middle_fitted(painter, cx.text, x, y, bounds.width, color),
                 false => line.draw_fitted(painter, cx.text, x, y, bounds.width, color),
@@ -356,7 +371,7 @@ impl<S: 'static> Widget<S> for Text {
             .props
             .spans
             .iter()
-            .map(|span| color(span.tone.unwrap_or(self.props.tone)))
+            .map(|span| color(span.tone))
             .collect();
         let spans = &self.props.spans;
         // 一行里一段占的地方：截断的部分不画到边外。

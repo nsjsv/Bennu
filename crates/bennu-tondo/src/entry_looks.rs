@@ -6,7 +6,7 @@ use bennu_preview::folder_looks::{
     emblem_symbol, folder_motive, motive_color, EMBLEM_DROP, EMBLEM_SCALE,
 };
 use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
-use bennu_theme::entry_badges::entry_badge_size;
+use bennu_theme::entry_badges::{entry_badge_size, EntryBadge};
 use bennu_theme::file_icons::{FileIcon, FolderMotive};
 use bennu_theme::icons::IconSymbol;
 use file_core::{DirectoryEntry, FolderStyle, TagColor};
@@ -120,20 +120,34 @@ impl Pictures {
         entry: &DirectoryEntry,
         side: f32,
     ) -> Element<A> {
-        if link_badge(entry).is_none() {
-            return content;
+        match link_badge(entry) {
+            Some(badge) => self.with_badge(content, badge, side),
+            None => content,
         }
-        let badge = entry_badge_size(side);
-        let plate =
-            container(icon(self.symbol(IconSymbol::ArrowUpRight)).size(badge * BADGE_ICON_RATIO))
-                .center()
-                .width(badge)
-                .height(badge)
-                .background(Tone::Raised)
-                .border(Tone::Outline, 1.0)
-                .corner(Corner::Inner);
+    }
+
+    /// `side` 见方的图标上叠一个角标：链接在右下角，还没粘贴的剪切、复制在左下角（两个同时有也不互相挡）。
+    pub fn with_badge<A: 'static>(
+        &self,
+        content: Element<A>,
+        badge: EntryBadge,
+        side: f32,
+    ) -> Element<A> {
+        let (symbol, corner) = match badge {
+            EntryBadge::Link => (IconSymbol::ArrowUpRight, Align::End),
+            EntryBadge::Cut => (IconSymbol::Scissors, Align::Start),
+            EntryBadge::Copied => (IconSymbol::Copy, Align::Start),
+        };
+        let plate_side = entry_badge_size(side);
+        let plate = container(icon(self.symbol(symbol)).size(plate_side * BADGE_ICON_RATIO))
+            .center()
+            .width(plate_side)
+            .height(plate_side)
+            .background(Tone::Raised)
+            .border(Tone::Outline, 1.0)
+            .corner(Corner::Inner);
         let corner = container(plate)
-            .align_x(Align::End)
+            .align_x(corner)
             .align_y(Align::End)
             .width(side)
             .height(side);

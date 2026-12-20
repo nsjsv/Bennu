@@ -10,7 +10,8 @@ use crate::app::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, DestructiveActionConfirmation, LandingFolder, PendingOperation,
+    BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation, FileEntryContentModifier,
+    LandingFolder, PendingOperation,
 };
 use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -67,6 +68,94 @@ fn mount_network_connection(browser: &mut FileBrowser, mount_path: PathBuf) {
     browser
         .network_connections
         .accept_loaded(vec![(id, NetworkMountState::Mounted(mount_path))]);
+}
+
+#[test]
+fn cut_visual_modifier_requires_exact_move_source_membership() {
+    let source = PathBuf::from("/workspace/report.txt");
+    let move_operation =
+        ClipboardBatch::new(PendingOperation::Move(own_sources(vec![source.clone()])));
+
+    assert_eq!(
+        move_operation.content_modifier_for_path(&source),
+        FileEntryContentModifier::Cut
+    );
+    assert_eq!(
+        move_operation.content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
+        FileEntryContentModifier::None
+    );
+    assert_eq!(
+        move_operation.content_modifier_for_path(Path::new("/archive/report.txt")),
+        FileEntryContentModifier::None
+    );
+    let copy_operation =
+        ClipboardBatch::new(PendingOperation::Copy(own_sources(vec![source.clone()])));
+    assert_eq!(
+        copy_operation.content_modifier_for_path(&source),
+        FileEntryContentModifier::Copied
+    );
+    assert_eq!(
+        copy_operation.content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
+        FileEntryContentModifier::None
+    );
+}
+
+#[test]
+fn new_clipboard_operation_replaces_cut_visual_membership() {
+    let first = PathBuf::from("/workspace/first.txt");
+    let second = PathBuf::from("/workspace/second.txt");
+    let mut browser = browser_with_entries(&[first.clone(), second.clone()]);
+    browser
+        .tab_mut()
+        .selected_paths
+        .replace(HashSet::from([first.clone()]));
+    drop(browser.move_selected());
+    assert_eq!(
+        browser.file_entry_content_modifier(&first),
+        FileEntryContentModifier::Cut
+    );
+
+    browser.tab_mut().selected = Some(second.clone());
+    browser
+        .tab_mut()
+        .selected_paths
+        .replace(HashSet::from([second.clone()]));
+    drop(browser.move_selected());
+    assert_eq!(
+        browser.file_entry_content_modifier(&first),
+        FileEntryContentModifier::None
+    );
+    assert_eq!(
+        browser.file_entry_content_modifier(&second),
+        FileEntryContentModifier::Cut
+    );
+
+    drop(browser.copy_selected());
+    assert_eq!(
+        browser.file_entry_content_modifier(&second),
+        FileEntryContentModifier::Copied
+    );
+}
+
+#[test]
+fn move_paste_consumes_cut_visual_membership() {
+    let source = PathBuf::from("/workspace/report.txt");
+    let mut browser = browser_with_entries(std::slice::from_ref(&source));
+    drop(browser.move_selected());
+    assert_eq!(
+        browser.file_entry_content_modifier(&source),
+        FileEntryContentModifier::Cut
+    );
+
+    drop(browser.paste_operation(
+        LandingFolder::own(PathBuf::from("/destination")),
+        PendingOperation::Move(own_sources(vec![source.clone()])),
+    ));
+    assert!(browser.clipboard_batch.is_none());
+    assert_eq!(
+        browser.file_entry_content_modifier(&source),
+        FileEntryContentModifier::None
+    );
 }
 
 #[test]

@@ -101,6 +101,7 @@ pub(crate) use list_directory_summary::{
 mod clipboard_batch;
 pub(crate) use clipboard_batch::ClipboardBatch;
 mod file_entry_content_modifier;
+pub(crate) use file_entry_content_modifier::FileEntryContentModifier;
 mod advanced_new_folder;
 pub(crate) use advanced_new_folder::{
     AdvancedNewFolderMessage, AdvancedNewFolderMode, AdvancedNewFolderState, CreatedEntryAfter,

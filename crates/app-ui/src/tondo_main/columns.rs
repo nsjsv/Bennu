@@ -17,7 +17,7 @@ use super::files::{
     chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
     follows_hover, opens_on_middle_press, pane_focused, sized_name, tag_dots,
 };
-use super::{menu, MainShell};
+use super::{entry_marks, menu, MainShell};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::model::{
@@ -199,18 +199,16 @@ fn column_row(
         true => Tone::OnAccentSoft,
         false => Tone::Text,
     };
+    let side = (ICON * density).round();
+    let picture = entry_icon(shell, entry, side, COLUMN_THUMBNAIL_EDGE);
     let mut parts = vec![
-        entry_icon(
-            shell,
-            entry,
-            (ICON * density).round(),
-            COLUMN_THUMBNAIL_EDGE,
-        ),
+        entry_marks::with_pending_badge(shell, picture, entry, side),
         space(NAME_GAP, 0).into(),
         container(sized_name(shell, entry, tone, size))
             .width(fill())
             .into(),
     ];
+    parts.extend(entry_marks::git_mark(shell, entry, size));
     parts.extend(tag_dots(shell, entry));
     if entry.followed_kind() == FileKind::Directory {
         parts.push(
@@ -221,15 +219,15 @@ fn column_row(
         );
     }
     // 上下不留边，图标在格子里竖着居中：一格按密度是 26 高（默认），上下再各留 6 就放不下 20 的图标。
-    row(parts)
+    let line = row(parts)
         .align(Align::Center)
         .padding(Edges {
             left: INSET,
             right: INSET,
             ..Edges::ZERO
         })
-        .width(fill())
-        .into()
+        .width(fill());
+    entry_marks::faded_entry(shell, entry, line.into())
 }
 
 /// 没有条目的栏：进不去、空的；还在读时什么都不写。

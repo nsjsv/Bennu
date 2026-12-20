@@ -51,6 +51,17 @@ pub fn interface_font_database() -> Arc<fontdb::Database> {
     Arc::clone(&chosen().database)
 }
 
+/// 一份按界面字体排字的排版库（家族别名、回退都和界面一样）：要在界面之外量字的地方（PDF 里一个词的每个字多宽）用。
+/// 建一份要复制字体列表，按线程留着用，别每次建。
+pub fn interface_font_system() -> FontSystem {
+    let fonts = chosen();
+    FontSystem::new_with_locale_and_db_and_fallback(
+        fonts.locale.clone(),
+        fontdb::Database::clone(&fonts.database),
+        fonts.fallback,
+    )
+}
+
 /// 界面字体没有 `ch` 时依次试的家族，和界面排字同一个顺序（先按文字系统，再通用的）：SVG 里的字
 /// 缺字时也这样找，同一个字在 SVG 里和界面上长得一样。
 pub fn fallback_families(ch: char) -> Vec<&'static str> {

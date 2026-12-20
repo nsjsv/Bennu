@@ -36,14 +36,6 @@ pub fn tag_color(color: TagColor, dark: bool) -> Color {
     )
 }
 
-fn tondo_color(color: iced_core::Color) -> Color {
-    Color::rgba(color.r, color.g, color.b, color.a)
-}
-
-fn iced_color(color: Color) -> iced_core::Color {
-    iced_core::Color::from_rgba(color.r, color.g, color.b, color.a)
-}
-
 impl Pictures {
     /// 条目的图标，文件夹设了样式（颜色、小图标）就按样式画：彩色图标按层重画，单色的是线条文件夹上叠小图标；
     /// 没设的照常（[`Pictures::entry_icon`]）。
@@ -81,7 +73,7 @@ impl Pictures {
         };
         let shape = icon(Icon::Svg(shape))
             .size(size)
-            .color(chosen.unwrap_or_else(|| tondo_color(parts.color)));
+            .color(chosen.unwrap_or(parts.color));
         let Some(motive) = folder_motive(style.emblem, parts) else {
             return shape.into();
         };
@@ -93,7 +85,7 @@ impl Pictures {
             None => tondo_ui::svg(svg).width(size).height(size).into(),
             Some(_) => icon(Icon::Svg(svg))
                 .size(size)
-                .color(tondo_color(motive_color(chosen.map(iced_color), parts)))
+                .color(motive_color(chosen, parts))
                 .into(),
         };
         layers(vec![shape.into(), motive]).into()

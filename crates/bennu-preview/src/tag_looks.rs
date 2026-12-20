@@ -3,7 +3,8 @@
 
 use bennu_localization::tr;
 use file_core::TagColor;
-use iced::{Color, Theme};
+use bennu_theme::{AppearanceMode, UiColorRoles};
+use tondo::Color;
 
 /// 名字旁边最多这么多个圆点；再多就少画一个、换成「+N」，看得出还有（全部在信息面板、标签列里看）。
 const MAX_TAG_DOTS: usize = 3;
@@ -11,7 +12,7 @@ const MAX_TAG_DOTS: usize = 3;
 /// 颜色在界面上的样子：存储写法在 file-core，主题色和名字只有界面要。
 pub trait TagColorLook {
     fn label(self) -> String;
-    fn color(self, theme: &Theme) -> Color;
+    fn color(self, theme: &UiColorRoles) -> Color;
 }
 
 impl TagColorLook for TagColor {
@@ -27,9 +28,8 @@ impl TagColorLook for TagColor {
         }
     }
 
-    fn color(self, theme: &Theme) -> Color {
-        let rgb = tag_rgb(self, theme.extended_palette().is_dark);
-        Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    fn color(self, theme: &UiColorRoles) -> Color {
+        Color::hex(tag_rgb(self, theme.mode == AppearanceMode::Dark))
     }
 }
 

@@ -444,7 +444,7 @@ impl PreviewEngine {
         preview_window_initial_controls_command(self.preview_window_initial_controls_generation)
     }
 
-    pub fn cancel_preview_window_initial_controls_hide(&mut self) {
+    pub(crate) fn cancel_preview_window_initial_controls_hide(&mut self) {
         self.preview_window_initial_controls_generation = self
             .preview_window_initial_controls_generation
             .wrapping_add(1);

@@ -707,7 +707,7 @@ impl PreviewBottomControlsState {
         self.retarget_at(PreviewWindowChromeTarget::Visible, Instant::now());
     }
 
-    pub fn start_hide(&mut self) {
+    pub(crate) fn start_hide(&mut self) {
         self.retarget_at(PreviewWindowChromeTarget::Hidden, Instant::now());
     }
 

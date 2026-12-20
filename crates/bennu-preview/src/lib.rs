@@ -104,7 +104,6 @@ pub(crate) mod image_preview_panel;
 pub mod info_overlay;
 // 属性窗口的「详细信息」：按种类读一次，文案和信息层共用。
 pub mod media_details;
-mod pointer_area;
 // 音频预览面板（标题摘要/时间线控制/音量控制）。
 mod audio_lyrics_view;
 pub(crate) mod audio_preview_panel;

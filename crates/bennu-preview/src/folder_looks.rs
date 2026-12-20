@@ -5,7 +5,7 @@ use bennu_localization::tr;
 use bennu_theme::file_icons::{FolderMotive, FolderParts};
 use bennu_theme::icons::IconSymbol;
 use file_core::FolderEmblem;
-use iced::Color;
+use tondo::Color;
 
 /// 小图标占文件夹图标的比例：再大就压住文件夹的轮廓，再小在列表那档（18 像素）里认不出来。
 pub const EMBLEM_SCALE: f32 = 0.5;
@@ -107,7 +107,7 @@ mod tests {
             .folder_parts()
             .expect("folder-download is a folder");
         // 只改颜色：箭头留着，跟着新颜色调浅。
-        let red = Color::from_rgb8(0xe5, 0x39, 0x35);
+        let red = Color::hex(0xe53935);
         assert_eq!(folder_motive(None, download), Some(FolderMotive::DOWNLOAD));
         assert_eq!(
             motive_color(Some(red), download),

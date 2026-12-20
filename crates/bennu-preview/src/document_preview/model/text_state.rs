@@ -40,7 +40,7 @@ impl Default for TextState {
 
 /// 一页上要画的标记：匹配、当前匹配、选中。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PageMarkKind {
+pub(crate) enum PageMarkKind {
     Match,
     CurrentMatch,
     Selection,
@@ -48,7 +48,7 @@ pub enum PageMarkKind {
 
 impl PagedDocumentPreview {
     /// 还没抽过文字就去抽（只抽一次）；已经在抽或抽好了返回 None。
-    pub fn request_text(&mut self, cancellation: CancellationToken) -> Option<DocumentTextRequest> {
+    pub(crate) fn request_text(&mut self, cancellation: CancellationToken) -> Option<DocumentTextRequest> {
         if !matches!(self.text.layer, DocumentTextLayer::NotLoaded) {
             return None;
         }
@@ -66,7 +66,7 @@ impl PagedDocumentPreview {
     }
 
     /// 文字抽好了：搜索条开着就按当前词找一遍。返回是不是这份文档的结果。
-    pub fn accept_text(
+    pub(crate) fn accept_text(
         &mut self,
         key: &DocumentPreviewRequestKey,
         outcome: Result<Arc<DocumentText>, String>,
@@ -82,7 +82,7 @@ impl PagedDocumentPreview {
         true
     }
 
-    pub fn text_layer(&self) -> &DocumentTextLayer {
+    pub(crate) fn text_layer(&self) -> &DocumentTextLayer {
         &self.text.layer
     }
 
@@ -90,33 +90,33 @@ impl PagedDocumentPreview {
         self.text.search.as_ref()
     }
 
-    pub fn search_summary(&self) -> Option<SearchSummary> {
+    pub(crate) fn search_summary(&self) -> Option<SearchSummary> {
         self.text.search.as_ref()?.summary(&self.text.layer)
     }
 
-    pub fn open_search(&mut self) {
+    pub(crate) fn open_search(&mut self) {
         self.text.search.get_or_insert_with(DocumentSearch::default);
     }
 
-    pub fn close_search(&mut self) {
+    pub(crate) fn close_search(&mut self) {
         self.text.search = None;
     }
 
-    pub fn set_search_query(&mut self, query: String) {
+    pub(crate) fn set_search_query(&mut self, query: String) {
         if let Some(search) = self.text.search.as_mut() {
             search.query = query;
         }
         self.refresh_search();
     }
 
-    pub fn toggle_search_case(&mut self) {
+    pub(crate) fn toggle_search_case(&mut self) {
         if let Some(search) = self.text.search.as_mut() {
             search.case_sensitive = !search.case_sensitive;
         }
         self.refresh_search();
     }
 
-    pub fn step_search(&mut self, direction: SearchDirection) {
+    pub(crate) fn step_search(&mut self, direction: SearchDirection) {
         if let Some(search) = self.text.search.as_mut() {
             search.step(direction);
         }
@@ -132,7 +132,7 @@ impl PagedDocumentPreview {
     }
 
     /// 当前匹配滚到视口上部；没有匹配或当前匹配已经整个看得见时 None（不乱跳）。
-    pub fn scroll_to_current_match(&mut self) -> Option<f32> {
+    pub(crate) fn scroll_to_current_match(&mut self) -> Option<f32> {
         let found = self.text.search.as_ref()?.current_match()?;
         let DocumentTextLayer::Ready(text) = &self.text.layer else {
             return None;
@@ -152,7 +152,7 @@ impl PagedDocumentPreview {
         Some(self.scroll_to_offset(top - self.viewport_height * MATCH_VIEWPORT_POSITION))
     }
 
-    pub fn pointer_moved(&mut self, page: usize, x: f32, y: f32) {
+    pub(crate) fn pointer_moved(&mut self, page: usize, x: f32, y: f32) {
         self.text.pointer = Some((page, x, y));
         if !self.text.selecting {
             return;
@@ -189,12 +189,12 @@ impl PagedDocumentPreview {
     }
 
     /// 正按着拖选：视图这时才要逐次的指针移动。
-    pub fn is_selecting(&self) -> bool {
+    pub(crate) fn is_selecting(&self) -> bool {
         self.text.selecting
     }
 
     /// 选中的文字；只点了一下没拖（两端在同一处）就是没选。
-    pub fn selected_text(&self) -> Option<String> {
+    pub(crate) fn selected_text(&self) -> Option<String> {
         let DocumentTextLayer::Ready(text) = &self.text.layer else {
             return None;
         };
@@ -203,7 +203,7 @@ impl PagedDocumentPreview {
     }
 
     /// 某页要画的标记（页内比例）。
-    pub fn page_marks(&self, page: usize) -> Vec<(PageRect, PageMarkKind)> {
+    pub(crate) fn page_marks(&self, page: usize) -> Vec<(PageRect, PageMarkKind)> {
         let DocumentTextLayer::Ready(text) = &self.text.layer else {
             return Vec::new();
         };

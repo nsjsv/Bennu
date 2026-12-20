@@ -100,7 +100,7 @@ pub enum FolderRow<'a> {
 
 /// 键盘处理的结果：要不要打开某项、选中的是第几行（好滚进视口）。
 #[derive(Debug, Default)]
-pub struct FolderKeyOutcome {
+pub(crate) struct FolderKeyOutcome {
     pub task: Task<PreviewMessage>,
     pub open: Option<(PathBuf, FileKind)>,
     pub selected_row: Option<usize>,
@@ -173,7 +173,7 @@ impl FolderPreview {
     }
 
     /// 有测量在跑：宿主据此挂测量节拍。
-    pub fn is_measuring(&self) -> bool {
+    pub(crate) fn is_measuring(&self) -> bool {
         self.measuring
     }
 
@@ -273,12 +273,12 @@ impl FolderPreview {
     }
 
     /// 测量节拍：读各测量的数，算完的收起来。
-    pub fn poll_measurements(&mut self) {
+    pub(crate) fn poll_measurements(&mut self) {
         poll_nodes(&mut self.entries);
         self.refresh_usage();
     }
 
-    pub fn press_key(&mut self, key: FolderKey) -> FolderKeyOutcome {
+    pub(crate) fn press_key(&mut self, key: FolderKey) -> FolderKeyOutcome {
         let entries = self.visible_entry_paths();
         let current = self
             .selected
@@ -339,11 +339,11 @@ impl FolderPreview {
     }
 
     /// 箭头动画：每个文件夹往展开/收起转一步；还有在转的返回 true。
-    pub fn advance_rotation(&mut self, step: f32) -> bool {
+    pub(crate) fn advance_rotation(&mut self, step: f32) -> bool {
         advance_rotation(&mut self.entries, step)
     }
 
-    pub fn rotation_is_active(&self) -> bool {
+    pub(crate) fn rotation_is_active(&self) -> bool {
         rotation_is_active(&self.entries)
     }
 

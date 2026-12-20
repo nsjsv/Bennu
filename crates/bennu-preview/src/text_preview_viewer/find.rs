@@ -1,18 +1,14 @@
 //! 查看器里的搜索：匹配的底色（随段落缓存，搜索变了才重算）、搜索与跳行快捷键、关掉搜索条
 //! 后把键盘交回查看器的操作。
 
-use std::any::Any;
 
 use crate::task::Task;
 use iced::advanced::text::Renderer as TextRenderer;
-use iced::advanced::widget::operation::{Focusable, Operation};
-use iced::advanced::{renderer, widget};
+use iced::advanced::renderer;
 use iced::{keyboard, Font, Rectangle};
 
 use super::selection::{columns_in_row, row_range_quads};
 use super::{PreviewParagraph, TextPreviewViewerState, VisibleRow};
-use crate::media_keys::MediaKeysState;
-use crate::rendered_keys::RenderedKeysState;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextRow};
 
 /// 选中的文字不超过这么多字节、又在一行之内时，Ctrl+F 拿它当搜索词。
@@ -146,38 +142,6 @@ fn selection_seed(
 /// 部件 id：其余可聚焦的控件都失焦，预览内容在自己报告的 `custom` 里被聚焦。
 pub fn focus_preview_keyboard<T: Send + 'static>() -> Task<T> {
     Task::request(crate::task::PreviewRequest::FocusContentKeyboard)
-}
-
-/// iced 宿主怎么做 [`focus_preview_keyboard`]。
-pub(crate) fn iced_focus_preview_keyboard<T: Send + 'static>() -> iced::Task<T> {
-    iced::advanced::widget::operate(FocusPreviewKeyboard)
-}
-
-struct FocusPreviewKeyboard;
-
-impl<T> Operation<T> for FocusPreviewKeyboard {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
-        operate(self);
-    }
-
-    fn focusable(
-        &mut self,
-        _id: Option<&widget::Id>,
-        _bounds: Rectangle,
-        state: &mut dyn Focusable,
-    ) {
-        state.unfocus();
-    }
-
-    fn custom(&mut self, _id: Option<&widget::Id>, _bounds: Rectangle, state: &mut dyn Any) {
-        if let Some(viewer) = state.downcast_mut::<TextPreviewViewerState>() {
-            viewer.is_focused = true;
-        } else if let Some(keys) = state.downcast_mut::<RenderedKeysState>() {
-            keys.is_focused = true;
-        } else if let Some(keys) = state.downcast_mut::<MediaKeysState>() {
-            keys.is_focused = true;
-        }
-    }
 }
 
 #[cfg(test)]

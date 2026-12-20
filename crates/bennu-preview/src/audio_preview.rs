@@ -20,15 +20,12 @@ mod probe;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 
-pub use analysis::{
-    compute_audio_spectrogram, compute_audio_waveform, AudioWaveform, SPECTROGRAM_HEIGHT,
-    SPECTROGRAM_WIDTH,
-};
-pub use cover::load_audio_cover;
-pub use lyrics::{load_audio_lyrics, AudioLyrics, LyricLine};
+pub(crate) use analysis::{compute_audio_spectrogram, compute_audio_waveform, AudioWaveform};
+pub(crate) use cover::load_audio_cover;
+pub(crate) use lyrics::{load_audio_lyrics, AudioLyrics, LyricLine};
 use pcm_stream::{spawn_pcm_stream, FfmpegPcmSource, PcmFormat, PlaybackExchange};
 pub(crate) use probe::{positive_number, seconds_field};
-pub use probe::{AudioProbe, AudioProbeError, AudioStreamFacts, AudioTags};
+pub(crate) use probe::{AudioProbe, AudioProbeError, AudioStreamFacts, AudioTags};
 
 /// 一个文件一次预览会话的播放：声卡输出与播放器只开一次，播放、暂停、跳转、
 /// 播完重播都复用；随最后一个克隆释放（播放器停止 → 音源被丢 → ffmpeg 被杀）。
@@ -64,7 +61,7 @@ impl AudioPreviewRuntime {
     }
 
     /// 从 `position` 起换一条新的解码流；不等新流出数据，界面线程不被卡住。
-    pub fn seek_to(&self, position: Duration) -> Result<(), String> {
+    pub(crate) fn seek_to(&self, position: Duration) -> Result<(), String> {
         let handles = &self.handles;
         let stream = spawn_pcm_stream(
             &handles.path,
@@ -87,7 +84,7 @@ impl AudioPreviewRuntime {
     }
 
     /// 换到第 `track` 条音轨，从 `position` 接着放；声卡输出不重开。
-    pub fn switch_track(&self, track: usize, position: Duration) -> Result<(), String> {
+    pub(crate) fn switch_track(&self, track: usize, position: Duration) -> Result<(), String> {
         self.handles
             .track
             .store(track, std::sync::atomic::Ordering::Release);
@@ -103,7 +100,7 @@ impl AudioPreviewRuntime {
     }
 
     /// 只记下倍速，正在放的流不动：调用方接着 `seek_to` 换流（视频还要和画面一起从同一位置开）。
-    pub fn set_speed(&self, speed: PlaybackSpeed) {
+    pub(crate) fn set_speed(&self, speed: PlaybackSpeed) {
         *self
             .handles
             .speed
@@ -112,14 +109,14 @@ impl AudioPreviewRuntime {
     }
 
     /// 单曲循环：开着时读线程读完一遍直接从头接上，没有停顿。
-    pub fn set_repeat(&self, repeat: bool) {
+    pub(crate) fn set_repeat(&self, repeat: bool) {
         self.handles
             .exchange
             .repeat()
             .store(repeat, std::sync::atomic::Ordering::Release);
     }
 
-    pub fn set_volume(&self, volume: f32) {
+    pub(crate) fn set_volume(&self, volume: f32) {
         self.handles.player.set_volume(volume.clamp(0.0, 1.0));
     }
 
@@ -132,7 +129,7 @@ impl AudioPreviewRuntime {
     }
 
     /// 播放途中 ffmpeg 自己失败（文件后半段损坏、网络挂载断开等）时的说明，读一次就清掉。
-    pub fn take_failure(&self) -> Option<String> {
+    pub(crate) fn take_failure(&self) -> Option<String> {
         self.handles.exchange.failure().take()
     }
 }
@@ -143,21 +140,21 @@ impl fmt::Debug for AudioPreviewRuntime {
     }
 }
 
-pub async fn probe_audio_preview(path: PathBuf) -> Result<AudioProbe, AudioProbeError> {
+pub(crate) async fn probe_audio_preview(path: PathBuf) -> Result<AudioProbe, AudioProbeError> {
     tokio::task::spawn_blocking(move || probe::probe_audio_blocking(&path))
         .await
         .map_err(|error| AudioProbeError::Failed(format!("could not inspect audio: {error}")))?
 }
 
 /// ffprobe 只能估时长时的补救：读完整个文件拿准确值，拿不到就是 `None`。
-pub async fn measure_audio_preview_duration(path: PathBuf) -> Option<Duration> {
+pub(crate) async fn measure_audio_preview_duration(path: PathBuf) -> Option<Duration> {
     tokio::task::spawn_blocking(move || probe::measure_audio_duration_blocking(&path))
         .await
         .ok()
         .flatten()
 }
 
-pub async fn start_audio_preview_at(
+pub(crate) async fn start_audio_preview_at(
     path: PathBuf,
     track: usize,
     position: Duration,

@@ -6,9 +6,9 @@ use std::cmp::Reverse;
 use csv::ReaderBuilder;
 
 /// 表格只读文件开头这么多字节。
-pub const TABLE_HEAD_BYTES: u64 = 1024 * 1024;
+pub(crate) const TABLE_HEAD_BYTES: u64 = 1024 * 1024;
 /// 表头之外最多显示的行数：每个格子是一个部件，行数直接决定每帧的排版量。
-pub const TABLE_ROW_LIMIT: usize = 500;
+pub(crate) const TABLE_ROW_LIMIT: usize = 500;
 /// 猜分隔符时看开头多少条记录。
 const DELIMITER_SAMPLE_RECORDS: usize = 20;
 /// 文件名和类型库只告诉我们“是 CSV”，实际用哪个分隔符要看内容（欧洲的导出常用分号）。

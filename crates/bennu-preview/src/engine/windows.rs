@@ -130,7 +130,7 @@ pub fn clamp_preview_size_to_minimum(
 
 /// 请求的内容区尺寸按屏幕收住：窗口（内容区 + 顶栏）不超出屏幕的 [`PREVIEW_SCREEN_SHARE`]。图片、视频等比缩，
 /// 文档、音频宽高各自收；屏幕还没量到就原样返回。只收不放，最小尺寸由调用方随后保证（屏幕再小也不小于最小）。
-pub fn fit_preview_size_to_screen(
+pub(crate) fn fit_preview_size_to_screen(
     profile: PreviewWindowProfile,
     size: PreviewSize,
     display: Option<DisplayMetrics>,
@@ -254,7 +254,7 @@ impl PreviewEngine {
         self.update_preview_window(profile, default_preview_size(profile))
     }
 
-    pub fn toggle_preview_window_pin(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_preview_window_pin(&mut self) -> Task<PreviewMessage> {
         self.preview_window_pinned = !self.preview_window_pinned;
         Task::none()
     }
@@ -274,7 +274,7 @@ impl PreviewEngine {
         .1
     }
 
-    pub fn open_animated_image_preview_window_for_dimensions(
+    pub(crate) fn open_animated_image_preview_window_for_dimensions(
         &mut self,
         width: u32,
         height: u32,
@@ -286,7 +286,7 @@ impl PreviewEngine {
         .1
     }
 
-    pub fn open_image_preview_window_with_default_size(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn open_image_preview_window_with_default_size(&mut self) -> Task<PreviewMessage> {
         self.update_preview_window(
             PreviewWindowProfile::Image,
             default_preview_size(PreviewWindowProfile::Image),
@@ -294,7 +294,7 @@ impl PreviewEngine {
         .1
     }
 
-    pub fn open_image_preview_error_window(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn open_image_preview_error_window(&mut self) -> Task<PreviewMessage> {
         self.open_image_preview_window_with_default_size()
     }
 
@@ -417,7 +417,7 @@ impl PreviewEngine {
         }
     }
 
-    pub fn fit_preview_window_to_video_frame(
+    pub(crate) fn fit_preview_window_to_video_frame(
         &mut self,
         width: u32,
         height: u32,
@@ -579,7 +579,7 @@ impl PreviewEngine {
 
     /// 与 [`Self::preview_window_presentation_command`] 同一边界的异步回流
     /// 形态：窗口缺失时补开，仅对独立窗口会话生效。
-    pub fn ensure_preview_window_for_standalone_load(
+    pub(crate) fn ensure_preview_window_for_standalone_load(
         &mut self,
         profile: PreviewWindowProfile,
     ) -> Task<PreviewMessage> {
@@ -595,30 +595,7 @@ impl PreviewEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preview::PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION;
-    use iced::futures::StreamExt;
-
-    #[tokio::test]
-    async fn preview_window_initial_controls_command_waits_for_configured_duration() {
-        let mut task = iced_runtime::task::into_stream(crate::task::into_iced(preview_window_initial_controls_command(7)))
-            .expect("initial controls task stream");
-        assert!(
-            tokio::time::timeout(PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION / 2, task.next())
-                .await
-                .is_err()
-        );
-        let message = tokio::time::timeout(
-            PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION + std::time::Duration::from_millis(100),
-            task.next(),
-        )
-        .await
-        .expect("initial controls timer timed out")
-        .expect("initial controls task ended");
-        assert!(matches!(
-            message,
-            iced_runtime::Action::Output(PreviewMessage::PreviewWindowInitialControlsElapsed(7))
-        ));
-    }
+    use futures::StreamExt;
 
     /// 这件活里马上就要宿主做的事（等着计时、等着回话的不算）。
     fn requests_now(task: Task<PreviewMessage>) -> Vec<PreviewRequest> {

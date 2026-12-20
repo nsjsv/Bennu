@@ -8,17 +8,16 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use iced::widget::image::{self, FilterMethod};
-use iced::{Element, Length, Point, Size, Vector};
+use iced::widget::image::{self};
+use iced::{Point, Size};
 use sandboxed_decoding::protocol::SvgView;
 use sandboxed_decoding::tile_layout::TILE_SIZE;
 use sandboxed_decoding::TiledImage;
 
-use bennu_theme::translated_surface::translated_surface;
 
 /// 放大后要盖在上面的细节：超大像素图的块，或 SVG 看得见那部分按屏幕像素的渲染。
 #[derive(Debug, Clone, Copy, Default)]
-pub enum ZoomDetail<'a> {
+pub(crate) enum ZoomDetail<'a> {
     #[default]
     None,
     Tiles(&'a ZoomTiles),
@@ -293,73 +292,6 @@ impl TileView {
             ),
         })
     }
-}
-
-/// 读进来的、视口里看得见的块，摆在放大后的图上（大小是放大后的图）。块的边界按同一套取整，
-/// 相邻两块正好接上，不留缝。
-pub(crate) fn tile_layer<Message>(
-    tiles: &ZoomTiles,
-    view: &TileView,
-    filter: FilterMethod,
-) -> Option<Element<'static, Message>>
-where
-    Message: 'static + Clone,
-{
-    let range = view.range(&tiles.levels, 0)?;
-    let (level_width, level_height) = tiles.levels.dimensions[range.level];
-    let scaled = view.scaled();
-    let x_of =
-        |pixel: u32| (pixel.min(level_width) as f32 * scaled.width / level_width as f32).round();
-    let y_of =
-        |pixel: u32| (pixel.min(level_height) as f32 * scaled.height / level_height as f32).round();
-    let mut layer = iced::widget::Stack::new()
-        .width(Length::Fixed(scaled.width))
-        .height(Length::Fixed(scaled.height));
-    for key in range.keys() {
-        let Some(handle) = tiles.loaded.get(&key) else {
-            continue;
-        };
-        let (left, top) = (x_of(key.column * TILE_SIZE), y_of(key.row * TILE_SIZE));
-        let (right, bottom) = (
-            x_of((key.column + 1) * TILE_SIZE),
-            y_of((key.row + 1) * TILE_SIZE),
-        );
-        let tile = image::Image::new(handle.clone())
-            .width(Length::Fixed(right - left))
-            .height(Length::Fixed(bottom - top))
-            .content_fit(iced::ContentFit::Fill)
-            .filter_method(filter);
-        layer = layer.push(translated_surface(tile, Vector::new(left, top)));
-    }
-    Some(layer.into())
-}
-
-/// SVG 渲染好的那块摆到放大后的图上（`svg_size` 是 SVG 自己的宽高）。
-pub(crate) fn svg_detail_layer<Message>(
-    detail: &SvgDetail,
-    view: &TileView,
-    svg_size: (f32, f32),
-    filter: FilterMethod,
-) -> Element<'static, Message>
-where
-    Message: 'static + Clone,
-{
-    let scaled = view.scaled();
-    let per_unit_x = scaled.width / svg_size.0;
-    let per_unit_y = scaled.height / svg_size.1;
-    let region = detail.region;
-    let left = region.x * per_unit_x;
-    let top = region.y * per_unit_y;
-    let piece = image::Image::new(detail.handle.clone())
-        .width(Length::Fixed(region.width * per_unit_x))
-        .height(Length::Fixed(region.height * per_unit_y))
-        .content_fit(iced::ContentFit::Fill)
-        .filter_method(filter);
-    iced::widget::Stack::new()
-        .width(Length::Fixed(scaled.width))
-        .height(Length::Fixed(scaled.height))
-        .push(translated_surface(piece, Vector::new(left, top)))
-        .into()
 }
 
 #[cfg(test)]

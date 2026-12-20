@@ -14,7 +14,7 @@ use crate::preview_message::PreviewMessage;
 use crate::text_preview_viewer::focus_preview_keyboard;
 
 /// 全屏时鼠标不动多久藏控件和鼠标。
-pub const FULLSCREEN_IDLE: Duration = Duration::from_secs(2);
+pub(crate) const FULLSCREEN_IDLE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoFullscreen {
@@ -25,14 +25,14 @@ pub enum VideoFullscreen {
 
 /// 全屏时「鼠标多久没动」：每次移动只推后截止时间，同一时间最多一个计时任务在等。
 #[derive(Debug, Default)]
-pub struct FullscreenIdle {
+pub(crate) struct FullscreenIdle {
     deadline: Option<Instant>,
     timer_pending: bool,
 }
 
 impl super::PreviewEngine {
     /// F 键、双击画面。
-    pub fn toggle_video_fullscreen(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_video_fullscreen(&mut self) -> Task<PreviewMessage> {
         if self.video_fullscreen.is_some() {
             return self.leave_video_fullscreen();
         }
@@ -116,7 +116,7 @@ impl super::PreviewEngine {
     }
 
     /// 计时到了：鼠标这期间又动过就按新的截止时间再等，否则藏控件和鼠标。
-    pub fn video_fullscreen_idle_elapsed(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn video_fullscreen_idle_elapsed(&mut self) -> Task<PreviewMessage> {
         self.fullscreen_idle.timer_pending = false;
         if self.video_fullscreen.is_none() {
             return Task::none();

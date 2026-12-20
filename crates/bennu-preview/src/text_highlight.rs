@@ -36,14 +36,6 @@ impl HighlightPalette {
         }
     }
 
-    /// 行内代码的淡底。
-    pub fn inline_code_background(self) -> Color {
-        match self {
-            Self::Light => Color::from_rgba8(0, 0, 0, 0.06),
-            Self::Dark => Color::from_rgba8(255, 255, 255, 0.08),
-        }
-    }
-
     pub fn color(self, kind: TokenKind) -> Color {
         let hex = match (self, kind) {
             (Self::Light, TokenKind::Comment) => 0x6a737d,

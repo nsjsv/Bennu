@@ -121,7 +121,7 @@ pub struct TextPosition {
 
 /// 拖选：按下的地方和现在指着的地方，中间的字都选中；两端在同一处时什么都没选。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DocumentSelection {
+pub(crate) struct DocumentSelection {
     pub anchor: TextPosition,
     pub focus: TextPosition,
 }
@@ -153,7 +153,7 @@ impl DocumentSelection {
     }
 
     /// 这一页每个被选中的词，和词里选中的字（字素下标，左闭右开，不空）。
-    pub fn graphemes_on_page(
+    pub(crate) fn graphemes_on_page(
         &self,
         page: usize,
         text: &DocumentText,
@@ -216,7 +216,7 @@ impl DocumentSelection {
     }
 }
 
-pub fn grapheme_count(text: &str) -> usize {
+pub(crate) fn grapheme_count(text: &str) -> usize {
     text.graphemes(true).count()
 }
 
@@ -237,7 +237,7 @@ fn grapheme_slice(text: &str, range: Range<usize>) -> &str {
 }
 
 /// 指着的地方离哪个词最近（在词里就是那个词）。
-pub fn word_near(page: &PageText, x: f32, y: f32) -> Option<usize> {
+pub(crate) fn word_near(page: &PageText, x: f32, y: f32) -> Option<usize> {
     page.words
         .iter()
         .enumerate()
@@ -250,7 +250,7 @@ pub fn word_near(page: &PageText, x: f32, y: f32) -> Option<usize> {
 }
 
 /// 每页把词按顺序用空格连起来找；跨行、跨词的短语也能找到，命中的词整个高亮。
-pub fn find_matches(text: &DocumentText, query: &str, case_sensitive: bool) -> Vec<TextMatch> {
+pub(crate) fn find_matches(text: &DocumentText, query: &str, case_sensitive: bool) -> Vec<TextMatch> {
     let fold = |value: &str| {
         if case_sensitive {
             value.to_owned()
@@ -289,7 +289,7 @@ pub fn find_matches(text: &DocumentText, query: &str, case_sensitive: bool) -> V
 
 /// pdftotext `-bbox-layout` 的输出（XHTML）：`page` > … > `line` > `word`，词带四个坐标（点）。
 /// 坐标已按页面旋转换成显示方向，按显示出来的页宽页高（`page_sizes`，点）换成比例。
-pub fn parse_bbox_layout(xml: &str, page_sizes: &[(f64, f64)]) -> Result<DocumentText, String> {
+pub(crate) fn parse_bbox_layout(xml: &str, page_sizes: &[(f64, f64)]) -> Result<DocumentText, String> {
     // 输出开头带 XHTML 的 DOCTYPE；不去读外部 DTD，只允许它出现。
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,

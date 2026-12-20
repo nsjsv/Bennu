@@ -67,7 +67,7 @@ pub struct TextRow {
 }
 
 impl TextRow {
-    pub fn is_line_start(&self) -> bool {
+    pub(crate) fn is_line_start(&self) -> bool {
         self.start == self.line_start
     }
 

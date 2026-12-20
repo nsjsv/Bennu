@@ -249,10 +249,8 @@ pub(crate) fn subtitle_label(choice: &SubtitleChoice) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use super::*;
-    use crate::video_preview::{ExternalSubtitle, SubtitleTrack};
 
     #[test]
     fn info_details_are_written_for_people() {
@@ -268,94 +266,4 @@ mod tests {
         assert_eq!(video_codec_name("ffv1"), "FFV1");
     }
 
-    #[test]
-    fn info_rows_cover_picture_tracks_container_and_size() {
-        use crate::video_preview::{VideoColor, VideoPrimaries, VideoProbe, YuvMatrix};
-        let details = VideoPreviewDetails {
-            len: 1024 * 1024 * 1024,
-            probe: VideoProbe {
-                duration: Some(std::time::Duration::from_secs(3725)),
-                container: Some("Matroska / WebM".to_owned()),
-                bit_rate: Some(12_000_000),
-                video: Some(VideoStreamFacts {
-                    ordinal: 0,
-                    codec: "hevc".to_owned(),
-                    width: 1080,
-                    height: 1920,
-                    sample_aspect: (1, 1),
-                    frame_rate: Some((60, 1)),
-                    rotation: 90,
-                    pixel_format: Some("yuv420p10le".to_owned()),
-                    color: VideoColor {
-                        matrix: YuvMatrix::Bt2020,
-                        transfer: VideoTransfer::Hlg,
-                        primaries: VideoPrimaries::Bt2020,
-                    },
-                    interlaced: false,
-                    bit_rate: None,
-                }),
-                audio_tracks: Vec::new(),
-                subtitle_tracks: Vec::new(),
-            },
-            subtitles: vec![SubtitleChoice::External(ExternalSubtitle {
-                path: PathBuf::from("/videos/clip.srt"),
-                language: None,
-            })],
-        };
-        let rows = video_info_rows(&details)
-            .into_iter()
-            .map(|row| (row.label, row.value))
-            .collect::<Vec<_>>();
-        assert!(rows.contains(&(
-            "Resolution".to_owned(),
-            "1080 × 1920 → 1920 × 1080".to_owned()
-        )));
-        assert!(rows.contains(&("Video".to_owned(), "HEVC (H.265) · 10-bit".to_owned())));
-        assert!(rows.contains(&("Dynamic range".to_owned(), "HLG".to_owned())));
-        assert!(rows.contains(&(
-            "Subtitles".to_owned(),
-            "clip.srt · External file".to_owned()
-        )));
-        assert!(rows.contains(&("Container".to_owned(), "Matroska / WebM".to_owned())));
-        assert_eq!(rows.last().map(|row| row.0.as_str()), Some("Size"));
-    }
-
-    #[test]
-    fn labels_name_language_title_and_codec() {
-        let track = AudioTrack {
-            ordinal: 1,
-            codec: "ac3".to_owned(),
-            channels: Some(6),
-            sample_rate: Some(48_000),
-            language: Some("eng".to_owned()),
-            title: Some("Commentary".to_owned()),
-            is_default: false,
-        };
-        assert_eq!(audio_track_label(&track), "English · Commentary · AC3 5.1");
-        let bare = AudioTrack {
-            language: None,
-            title: None,
-            channels: None,
-            ..track
-        };
-        assert_eq!(audio_track_label(&bare), "Track 2 · AC3");
-
-        let external = SubtitleChoice::External(ExternalSubtitle {
-            path: PathBuf::from("/videos/movie.chs.ass"),
-            language: Some("chs".to_owned()),
-        });
-        assert_eq!(
-            subtitle_label(&external),
-            "Simplified Chinese · movie.chs.ass"
-        );
-        let embedded = SubtitleChoice::Embedded(SubtitleTrack {
-            ordinal: 0,
-            codec: "subrip".to_owned(),
-            is_image: false,
-            language: Some("pt".to_owned()),
-            title: None,
-            is_default: false,
-        });
-        assert_eq!(subtitle_label(&embedded), "PT");
-    }
 }

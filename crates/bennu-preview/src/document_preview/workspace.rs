@@ -23,7 +23,7 @@ impl DocumentPreviewWorkspace {
         }
     }
 
-    pub fn pdf_path(&self) -> &Path {
+    pub(crate) fn pdf_path(&self) -> &Path {
         &self.pdf_path
     }
 }
@@ -46,7 +46,7 @@ impl DirectoryIdentity {
 }
 
 #[derive(Debug)]
-pub struct OfficeDocumentPreviewWorkspace {
+pub(crate) struct OfficeDocumentPreviewWorkspace {
     root: TempDir,
     profile_url: Url,
     output: PathBuf,
@@ -112,11 +112,11 @@ impl OfficeDocumentPreviewWorkspace {
         self.root.path()
     }
 
-    pub fn profile_url(&self) -> &Url {
+    pub(crate) fn profile_url(&self) -> &Url {
         &self.profile_url
     }
 
-    pub fn output_dir(&self) -> &Path {
+    pub(crate) fn output_dir(&self) -> &Path {
         &self.output
     }
 
@@ -124,28 +124,28 @@ impl OfficeDocumentPreviewWorkspace {
         &self.home
     }
 
-    pub fn temporary_dir(&self) -> &Path {
+    pub(crate) fn temporary_dir(&self) -> &Path {
         &self.temporary
     }
 
-    pub fn xdg_config_dir(&self) -> &Path {
+    pub(crate) fn xdg_config_dir(&self) -> &Path {
         &self.xdg_config
     }
 
-    pub fn xdg_cache_dir(&self) -> &Path {
+    pub(crate) fn xdg_cache_dir(&self) -> &Path {
         &self.xdg_cache
     }
 
-    pub fn xdg_data_dir(&self) -> &Path {
+    pub(crate) fn xdg_data_dir(&self) -> &Path {
         &self.xdg_data
     }
 
-    pub async fn output_directory_identity_is_current(&self) -> io::Result<bool> {
+    pub(crate) async fn output_directory_identity_is_current(&self) -> io::Result<bool> {
         let metadata = tokio::fs::symlink_metadata(&self.output).await?;
         Ok(DirectoryIdentity::from_metadata(&metadata) == self.output_identity)
     }
 
-    pub async fn into_document_workspace(
+    pub(crate) async fn into_document_workspace(
         self,
         pdf_path: PathBuf,
     ) -> Result<DocumentPreviewWorkspace, String> {
@@ -167,7 +167,7 @@ impl OfficeDocumentPreviewWorkspace {
     }
 
     #[cfg(test)]
-    pub fn private_directories(&self) -> Vec<PathBuf> {
+    pub(crate) fn private_directories(&self) -> Vec<PathBuf> {
         vec![
             self.root.path().to_path_buf(),
             self.profile_url.to_file_path().unwrap(),

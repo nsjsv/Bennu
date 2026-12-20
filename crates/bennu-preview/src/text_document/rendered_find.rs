@@ -8,7 +8,7 @@ use tondo_ui::markdown::Document;
 
 /// 渲染内容里的一处匹配：第几个单元、单元文字里的字节范围。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenderedMatch {
+pub(crate) struct RenderedMatch {
     pub unit: usize,
     pub range: Range<usize>,
 }

@@ -65,7 +65,7 @@ pub async fn load_preview(
 
 /// 没有内容可预览时的卡片。种类由调用方给（列表里早就知道），大小和类型名各读一次；
 /// 读不到的留空，卡片至少有图标和名字，不报错。
-pub async fn load_file_facts(path: PathBuf, kind: FileKind) -> Result<PreviewContent, String> {
+pub(crate) async fn load_file_facts(path: PathBuf, kind: FileKind) -> Result<PreviewContent, String> {
     tokio::task::spawn_blocking(move || PreviewContent::FileFacts(read_file_facts(path, kind)))
         .await
         .map_err(|error| error.to_string())
@@ -115,7 +115,7 @@ pub enum PreviewPathKind {
 
 impl PreviewPathKind {
     /// 适用哪一类大小上限；文本按需读取、音频视频边读边放、压缩包只列目录，没有上限。
-    pub fn size_limit_kind(self) -> Option<PreviewSizeLimitKind> {
+    pub(crate) fn size_limit_kind(self) -> Option<PreviewSizeLimitKind> {
         match self {
             PreviewPathKind::Document => Some(PreviewSizeLimitKind::Document),
             PreviewPathKind::Sqlite => Some(PreviewSizeLimitKind::Sqlite),
@@ -232,7 +232,7 @@ async fn load_directory_preview(
     ))))
 }
 
-pub async fn load_directory_preview_children(
+pub(crate) async fn load_directory_preview_children(
     path: PathBuf,
     options: ScanOptions,
 ) -> Result<Vec<DirectoryEntry>, String> {

@@ -2,65 +2,9 @@
 //! 侧边面板共用。
 
 use bennu_localization::tr;
-use bennu_theme::scrollbar::{enhanced_scrollbar, ScrollbarAxis};
-use bennu_theme::styles::{
-    enhanced_scrollbar_style, enhanced_vertical_scrollbar_direction, muted_text_color,
-};
-use bennu_theme::typography::{BOLD, TITLE_SIZE};
-use iced::widget::{column, image, text};
-use iced::{ContentFit, Element, Length};
 
-use crate::audio_track_text::fact_line;
-use crate::font_preview::{FontFacts, FontOutlines, FontPreview};
-use crate::panel_text::readable_text;
-use crate::scroll_wiring::ScrollRegionWiring;
-use crate::text_highlight::HighlightPalette;
+use crate::font_preview::{FontFacts, FontOutlines};
 use crate::text_status_bar::group_digits;
-
-const PANEL_PADDING: f32 = 16.0;
-
-pub(crate) fn font_preview_panel<'a, Message>(
-    font: &'a FontPreview,
-    palette: HighlightPalette,
-    scroll: ScrollRegionWiring<'a, Message>,
-) -> Element<'a, Message>
-where
-    Message: 'static,
-{
-    let specimen = match palette {
-        HighlightPalette::Light => &font.for_light_theme,
-        HighlightPalette::Dark => &font.for_dark_theme,
-    };
-    let content = column![
-        readable_text(font.facts.family.clone())
-            .size(TITLE_SIZE)
-            .font(BOLD),
-        readable_text(fact_line(style_facts(&font.facts))).style(muted),
-        readable_text(fact_line(technical_facts(&font.facts))).style(muted),
-        image(specimen.clone())
-            .width(Length::Fill)
-            .content_fit(ContentFit::ScaleDown),
-    ]
-    .spacing(8)
-    .padding(PANEL_PADDING)
-    .width(Length::Fill);
-    scroll.scrollable(content.into(), |scroller| {
-        enhanced_scrollbar(
-            scroller
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .direction(enhanced_vertical_scrollbar_direction())
-                .style(enhanced_scrollbar_style),
-            ScrollbarAxis::Vertical,
-        )
-    })
-}
-
-fn muted(theme: &iced::Theme) -> text::Style {
-    text::Style {
-        color: Some(muted_text_color(theme)),
-    }
-}
 
 /// 「Regular · Fira Sans Regular」：档的名字和全名（全名和族名加档名一样时只说一遍）。
 pub(crate) fn style_facts(facts: &FontFacts) -> Vec<String> {

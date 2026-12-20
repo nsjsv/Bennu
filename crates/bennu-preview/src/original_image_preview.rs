@@ -33,7 +33,7 @@ pub struct ImageProbe {
 }
 
 /// 尺寸和是不是动图在解码进程里一次看完。名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
-pub async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeError> {
+pub(crate) async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeError> {
     let pool = DecoderPool::shared();
     let probe = match file_core::media_by_name(&path).image_kind() {
         Some(ImageKind::Vector) => {
@@ -96,7 +96,7 @@ pub struct PreviewThumbnailStore {
 
 /// `bound`：按屏幕大小解（放大到超过它时再用 `DecodeBound::FULL` 解一次原图）。解码在受限的解码
 /// 进程里；取消时那个进程直接杀掉，不再把没人要的图解完。
-pub async fn load_original_image_preview(
+pub(crate) async fn load_original_image_preview(
     path: PathBuf,
     bound: DecodeBound,
     cancellation: CancellationToken,

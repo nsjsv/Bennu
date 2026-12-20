@@ -18,7 +18,7 @@ const MAX_EMBEDDED_COVER_BYTES: u64 = 64 << 20;
 const FOLDER_COVER_STEMS: [&str; 5] = ["cover", "folder", "front", "album", "albumart"];
 const FOLDER_COVER_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
-pub async fn load_audio_cover(
+pub(crate) async fn load_audio_cover(
     path: PathBuf,
     embedded_stream: Option<usize>,
 ) -> Option<image::Handle> {

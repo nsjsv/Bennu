@@ -138,7 +138,7 @@ impl super::PreviewEngine {
     }
 
     /// 逻辑像素换物理像素的倍数；还没量到按 1。
-    pub fn display_scale(&self) -> f32 {
+    pub(crate) fn display_scale(&self) -> f32 {
         self.display.map_or(1.0, |display| display.scale_factor)
     }
 

@@ -22,20 +22,17 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-pub use decoding::TextDecoding;
+pub(crate) use decoding::TextDecoding;
 pub(crate) use find::TextFind;
 use find::WindowChange;
-pub use find::{FindBar, SearchSummary};
+pub(crate) use find::{FindBar, SearchSummary};
 use highlight::HighlightState;
-pub use highlight::HighlightStatus;
 pub(crate) use highlight::{highlight_worker, HighlightStart, HighlightedRows};
-pub use index::{IndexProgress, LineCountStatus};
-pub use open::{
-    FileChange, JumpPlace, RowBatch, TextJump, TextOpened, MARKDOWN_RENDER_LIMIT_BYTES,
-};
-pub use rendered_find::RenderedMatch;
-pub use rows::{TextPosition, TextRow};
-pub use search_scan::{SearchDirection, SearchQuery, TextMatch};
+pub(crate) use index::{IndexProgress, LineCountStatus};
+pub(crate) use open::{FileChange, JumpPlace, RowBatch, TextJump, TextOpened};
+pub(crate) use rows::{TextPosition, TextRow};
+pub use search_scan::SearchQuery;
+pub(crate) use search_scan::{SearchDirection, TextMatch};
 pub use watch::text_file_watch_subscription;
 
 pub(crate) use index::{count_lines, line_start_for_number, IndexCursor, LineSeek};
@@ -63,7 +60,7 @@ const PREFETCH_ROWS: usize = 200;
 const WINDOW_MAX_ROWS: usize = 4_000;
 const WINDOW_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// 复制超过这么多字节不执行（用户定的上限）。
-pub const COPY_LIMIT_BYTES: u64 = 15 * 1024 * 1024;
+pub(crate) const COPY_LIMIT_BYTES: u64 = 15 * 1024 * 1024;
 
 /// 查看器报告的可见范围（显示行起点）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -359,7 +356,7 @@ impl TextPreviewDocument {
         self.decoding.encoding()
     }
 
-    pub fn encoding_menu_open(&self) -> bool {
+    pub(crate) fn encoding_menu_open(&self) -> bool {
         self.encoding_menu_open
     }
 
@@ -367,7 +364,7 @@ impl TextPreviewDocument {
         self.encoding_menu_open = open;
     }
 
-    pub fn encoding_chosen(&self) -> bool {
+    pub(crate) fn encoding_chosen(&self) -> bool {
         self.encoding_chosen
     }
 
@@ -391,7 +388,7 @@ impl TextPreviewDocument {
         self.stamp.len <= self.decoding.data_start()
     }
 
-    pub fn data_start(&self) -> u64 {
+    pub(crate) fn data_start(&self) -> u64 {
         self.decoding.data_start()
     }
 
@@ -405,7 +402,7 @@ impl TextPreviewDocument {
     }
 
     /// 包含 `offset` 的窗口行下标。
-    pub fn row_index_containing(&self, offset: u64) -> Option<usize> {
+    pub(crate) fn row_index_containing(&self, offset: u64) -> Option<usize> {
         let index = match self.row_index(offset) {
             Ok(index) => index,
             Err(0) => return None,
@@ -414,7 +411,7 @@ impl TextPreviewDocument {
         (offset < self.rows[index].end || index + 1 == self.rows.len()).then_some(index)
     }
 
-    pub fn at_start(&self) -> bool {
+    pub(crate) fn at_start(&self) -> bool {
         self.at_start
     }
 
@@ -436,16 +433,16 @@ impl TextPreviewDocument {
         self.viewport
     }
 
-    pub fn read_error(&self) -> Option<&str> {
+    pub(crate) fn read_error(&self) -> Option<&str> {
         self.read_error.as_deref()
     }
 
-    pub fn line_count_status(&self) -> LineCountStatus {
+    pub(crate) fn line_count_status(&self) -> LineCountStatus {
         self.index.status(self.stamp.len)
     }
 
     /// 估算的总显示行数：统计完用总行数，否则按窗口里平均每行字节数推算。
-    pub fn estimated_total_rows(&self) -> u64 {
+    pub(crate) fn estimated_total_rows(&self) -> u64 {
         let span = self.stamp.len.saturating_sub(self.decoding.data_start());
         let window_bytes: u64 = self.rows.iter().map(|row| row.end - row.start).sum();
         let estimate = (span * self.rows.len() as u64)
@@ -458,7 +455,7 @@ impl TextPreviewDocument {
     }
 
     /// 行号栏要容纳的最大行号（总行数或估算值）。
-    pub fn largest_line_number(&self) -> u64 {
+    pub(crate) fn largest_line_number(&self) -> u64 {
         match self.line_count_status() {
             LineCountStatus::Done { total } => total.max(1),
             LineCountStatus::Counting { .. } => self.estimated_total_rows(),
@@ -470,7 +467,7 @@ impl TextPreviewDocument {
     }
 
     /// 渲染好的 Markdown，共用一份（Tondo 的 Markdown 视图拿着它，不复制）。
-    pub fn markdown_shared(&self) -> Option<Arc<Document>> {
+    pub(crate) fn markdown_shared(&self) -> Option<Arc<Document>> {
         self.markdown.clone()
     }
 
@@ -478,22 +475,17 @@ impl TextPreviewDocument {
         self.table.as_deref()
     }
 
-    pub fn rendered_preview_mode(&self) -> RenderedPreviewMode {
+    pub(crate) fn rendered_preview_mode(&self) -> RenderedPreviewMode {
         self.rendered_preview_mode
     }
 
     /// 这个文档有渲染形态可切（Markdown 全文或 CSV 表格都解析出来了）。
-    pub fn has_rendered_form(&self) -> bool {
+    pub(crate) fn has_rendered_form(&self) -> bool {
         self.markdown.is_some() || self.table.is_some()
     }
 
-    /// 正在显示渲染形态（不是原文查看器）：不按行排版，没有「当前行」。
-    pub fn shows_rendered_form(&self) -> bool {
-        self.rendered_preview_mode == RenderedPreviewMode::Rendered && self.has_rendered_form()
-    }
-
     /// 正在显示 CSV 表格。
-    pub fn shows_table(&self) -> bool {
+    pub(crate) fn shows_table(&self) -> bool {
         self.rendered_preview_mode == RenderedPreviewMode::Rendered && self.table.is_some()
     }
 
@@ -506,7 +498,7 @@ impl TextPreviewDocument {
     }
 
     /// 正在显示渲染后的 Markdown（不是原文查看器）。
-    pub fn shows_rendered_markdown(&self) -> bool {
+    pub(crate) fn shows_rendered_markdown(&self) -> bool {
         self.rendered_preview_mode == RenderedPreviewMode::Rendered && self.markdown.is_some()
     }
 
@@ -710,12 +702,8 @@ impl TextPreviewDocument {
         reads
     }
 
-    pub fn highlight_status(&self) -> &HighlightStatus {
-        self.highlight.status()
-    }
-
     /// 这一行（整行）的高亮记号；还没解析到或不高亮时 None。
-    pub fn row_tokens(&self, row_start: u64) -> Option<&Arc<[tondo_ui::highlight::TextToken]>> {
+    pub(crate) fn row_tokens(&self, row_start: u64) -> Option<&Arc<[tondo_ui::highlight::TextToken]>> {
         self.highlight.tokens(row_start)
     }
 
@@ -746,7 +734,7 @@ impl TextPreviewDocument {
     }
 
     /// 选区 `[from, to)` 能不能复制（不超过 15 MB）。
-    pub fn copy_fits(from: TextPosition, to: TextPosition) -> bool {
+    pub(crate) fn copy_fits(from: TextPosition, to: TextPosition) -> bool {
         to.row.saturating_sub(from.row) <= COPY_LIMIT_BYTES
     }
 

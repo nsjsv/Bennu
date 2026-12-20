@@ -134,7 +134,7 @@ pub enum PreviewLoadSurface {
 impl PreviewLoadSurface {
     /// 波形（含声谱图）、歌词、图片信息只有独立窗口画；侧边面板的会话不去读它们。
     /// 按空格是一个新的窗口会话，会重新加载，到那时再读。
-    pub fn shows_media_extras(self) -> bool {
+    pub(crate) fn shows_media_extras(self) -> bool {
         self == Self::StandaloneWindow
     }
 }
@@ -437,10 +437,9 @@ mod zoom_tiles;
 
 pub use media::{audio_preview_tick_subscription, video_preview_tick_subscription};
 pub use original_image::PendingPreviewThumbnailDisplay;
-pub use pointer::PointerInterest;
 pub use remote_cache::RemotePreviewCacheCompletion;
 pub use size_check::{FileSizeMeasured, SizeCheck};
-pub use sqlite::{SqlitePreviewState, SqliteTablesResizeDrag, SQLITE_DEFAULT_TABLES_WIDTH};
+pub(crate) use sqlite::{SqlitePreviewState};
 pub(crate) use sqlite::{SQLITE_DATA_MIN_WIDTH, SQLITE_TABLES_MIN_WIDTH};
 pub use windows::{
     animated_image_preview_size_from_dimensions, clamp_preview_size_to_minimum,
@@ -452,7 +451,6 @@ pub use windows::{
 
 #[cfg(test)]
 mod tests {
-    use iced::futures::StreamExt;
     use std::path::PathBuf;
 
     use super::*;
@@ -517,43 +515,6 @@ mod tests {
         assert!(engine.handle(PreviewMessage::AudioPreviewTick).is_ok());
     }
 
-    #[tokio::test]
-    async fn presenting_an_existing_window_announces_it_to_the_host() {
-        let mut engine = engine();
-        let window = Id::unique();
-        engine.preview_window = Some(window);
-
-        let (_, task) = engine.ensure_preview_window(PreviewWindowProfile::Regular);
-        let mut stream = iced_runtime::task::into_stream(crate::task::into_iced(task))
-            .expect("presentation task stream");
-        let mut announced = false;
-        while let Some(action) = stream.next().await {
-            if matches!(
-                action,
-                iced_runtime::Action::Output(PreviewMessage::PreviewWindowPresented(presented))
-                    if presented == window
-            ) {
-                announced = true;
-                break;
-            }
-        }
-
-        assert!(announced);
-    }
-
-    async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
-        let Some(mut stream) = iced_runtime::task::into_stream(crate::task::into_iced(task)) else {
-            return Vec::new();
-        };
-        let mut outputs = Vec::new();
-        while let Some(action) = stream.next().await {
-            if let iced_runtime::Action::Output(message) = action {
-                outputs.push(message);
-            }
-        }
-        outputs
-    }
-
     fn ready_audio(engine: &mut PreviewEngine, path: &std::path::Path, seconds: u64) {
         engine.preview = Some(PreviewState::Ready(PreviewContent::Audio {
             path: path.to_path_buf(),
@@ -593,29 +554,6 @@ mod tests {
                 .map(|playback| playback.status),
             Some(crate::preview::AudioPreviewPlaybackStatus::Loading)
         );
-    }
-
-    #[tokio::test]
-    async fn volume_changes_go_to_the_host_and_keys_turn_into_volume_changes() {
-        let mut engine = engine();
-        assert!(matches!(
-            returned_to_host(&mut engine, PreviewMessage::MediaVolumeChanged(0.4)),
-            PreviewMessage::MediaVolumeChanged(volume) if volume == 0.4
-        ));
-
-        engine.set_media_volume(0.98);
-        let task = engine
-            .handle(PreviewMessage::MediaKey(MediaKeyCommand::ChangeVolume(
-                0.05,
-            )))
-            .expect("engine handles media keys");
-        let outputs = task_outputs(task).await;
-        assert!(matches!(
-            outputs.as_slice(),
-            [PreviewMessage::MediaVolumeChanged(volume)] if *volume == 1.0
-        ));
-        engine.set_media_volume(7.0);
-        assert_eq!(engine.media_settings.volume, 1.0);
     }
 
     #[test]

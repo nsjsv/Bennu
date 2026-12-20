@@ -19,7 +19,7 @@ use super::{LineCountStatus, TextPreviewDocument, TextRead, ViewerJump};
 
 /// 文字上方的条：搜索或跳行，同一时间只有一个。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FindBar {
+pub(crate) enum FindBar {
     Search,
     GotoLine { input: String },
 }
@@ -113,7 +113,7 @@ impl TextFind {
 }
 
 impl TextPreviewDocument {
-    pub fn find_bar(&self) -> Option<&FindBar> {
+    pub(crate) fn find_bar(&self) -> Option<&FindBar> {
         self.find.bar.as_ref()
     }
 
@@ -134,7 +134,7 @@ impl TextPreviewDocument {
     }
 
     /// 渲染模式的匹配与当前匹配的下标。
-    pub fn rendered_search(&self) -> Option<(&[RenderedMatch], Option<usize>)> {
+    pub(crate) fn rendered_search(&self) -> Option<(&[RenderedMatch], Option<usize>)> {
         let rendered = self.find.rendered.as_ref()?;
         Some((rendered.matches(), rendered.current()))
     }
@@ -147,7 +147,7 @@ impl TextPreviewDocument {
     }
 
     /// 搜索条上的计数；没有在搜时 None。渲染模式一次就数完。
-    pub fn search_summary(&self) -> Option<SearchSummary> {
+    pub(crate) fn search_summary(&self) -> Option<SearchSummary> {
         if let Some(rendered) = &self.find.rendered {
             return Some(SearchSummary {
                 ordinal: rendered.current().map(|index| index as u64 + 1),
@@ -166,7 +166,7 @@ impl TextPreviewDocument {
         })
     }
 
-    pub fn goto_in_flight(&self) -> bool {
+    pub(crate) fn goto_in_flight(&self) -> bool {
         self.find.goto_in_flight.is_some()
     }
 

@@ -110,133 +110,14 @@ pub fn scroll_to<T: Send + 'static>(region: iced::widget::Id, x: f32, y: f32) ->
     Task::request(PreviewRequest::ScrollTo { region, x, y })
 }
 
-/// iced 宿主（文件选择门户）跑它：一步步翻回 iced 的活。
-pub fn into_iced<T: Send + 'static>(task: Task<T>) -> iced::Task<T> {
-    let Some(stream) = task.into_stream() else {
-        return iced::Task::none();
-    };
-    iced::Task::stream(stream).then(|action| match action {
-        Action::Output(output) => iced::Task::done(output),
-        Action::Request(request) => request_into_iced(request),
-    })
-}
-
-/// iced 宿主怎么做预览要窗口做的一件事。
-pub fn request_into_iced<T: Send + 'static>(request: PreviewRequest) -> iced::Task<T> {
-    match request {
-        PreviewRequest::WriteClipboard { target, text } => match target {
-            crate::text_document::ClipboardTarget::Standard => iced::clipboard::write(text),
-            crate::text_document::ClipboardTarget::Primary => iced::clipboard::write_primary(text),
-        },
-        PreviewRequest::MeasureDisplay(reply) => iced_measure_display(reply),
-        PreviewRequest::ReadFindInputFocus(reply) => {
-            crate::text_find_bar::iced_find_input_focused(reply)
-        }
-        PreviewRequest::OpenWindow {
-            window,
-            owner,
-            settings,
-        } => {
-            let mut iced_settings = crate::engine::preview_window_settings(
-                settings.profile,
-                settings.size,
-                &settings.identity,
-            );
-            iced_settings.fullscreen = settings.fullscreen;
-            if let Some(owner) = owner {
-                iced_winit::wayland::set_parent(window, owner);
-            }
-            iced_runtime::task::oneshot(|channel| {
-                iced_runtime::Action::Window(iced_runtime::window::Action::Open(
-                    window,
-                    iced_settings,
-                    channel,
-                ))
-            })
-            .discard()
-        }
-        PreviewRequest::Window { window, request } => window_into_iced(window, request),
-        PreviewRequest::ScrollTo { region, x, y } => iced::widget::operation::scroll_to(
-            region,
-            iced::widget::scrollable::AbsoluteOffset { x, y },
-        ),
-        PreviewRequest::FocusFindInput => iced::Task::batch([
-            iced::widget::operation::focus(crate::text_find_bar::find_input_id()),
-            iced::widget::operation::select_all(crate::text_find_bar::find_input_id()),
-        ]),
-        PreviewRequest::RevealMarkdownBlock(block) => {
-            crate::markdown_preview::iced_reveal_markdown_block(block)
-        }
-        PreviewRequest::FocusContentKeyboard => {
-            crate::text_preview_viewer::iced_focus_preview_keyboard()
-        }
-    }
-}
-
-fn window_into_iced<T: Send + 'static>(
-    id: iced::window::Id,
-    request: PreviewWindowRequest,
-) -> iced::Task<T> {
-    use crate::engine::preview_window_size_for_content;
-    use iced::window;
-    match request {
-        PreviewWindowRequest::SetMinContentSize(size) => {
-            window::set_min_size(id, Some(preview_window_size_for_content(size)))
-        }
-        PreviewWindowRequest::ResizeContent(size) => {
-            window::resize(id, preview_window_size_for_content(size))
-        }
-        PreviewWindowRequest::SetFullscreen(fullscreen) => window::set_mode(
-            id,
-            if fullscreen {
-                window::Mode::Fullscreen
-            } else {
-                window::Mode::Windowed
-            },
-        ),
-        PreviewWindowRequest::GainFocus => window::gain_focus(id),
-        PreviewWindowRequest::Close => window::close(id),
-    }
-}
-
 /// 量屏幕：问宿主（[`PreviewRequest::MeasureDisplay`]）。宿主量不了（丢了回话）时是没量到，和 iced 那边找不到
 /// 窗口、量不到屏幕一样。
-pub fn measure_display() -> Task<Option<crate::preview::DisplayMetrics>> {
+pub(crate) fn measure_display() -> Task<Option<crate::preview::DisplayMetrics>> {
     let (reply, answer) = futures::channel::oneshot::channel();
     Task::request(PreviewRequest::MeasureDisplay(reply)).chain(Task::future(async move {
         // 宿主量不了时丢了回话：当没量到。
         answer.await.unwrap_or(None)
     }))
-}
-
-/// iced 宿主量屏幕：最近的那个窗口所在的显示器，按 iced 的逻辑大小乘缩放。量完回话；等的那件活已经被丢掉时
-/// 没人收，不用管。
-pub fn iced_measure_display<T: Send + 'static>(
-    reply: futures::channel::oneshot::Sender<Option<crate::preview::DisplayMetrics>>,
-) -> iced::Task<T> {
-    let mut reply = Some(reply);
-    iced::window::latest()
-        .then(|window| match window {
-            Some(window) => iced::window::monitor_size(window).then(move |logical| {
-                iced::window::scale_factor(window).map(move |scale_factor| {
-                    logical.map(|size| crate::preview::DisplayMetrics {
-                        pixels: iced::Size::new(
-                            (size.width * scale_factor).round() as u32,
-                            (size.height * scale_factor).round() as u32,
-                        ),
-                        scale_factor,
-                    })
-                })
-            }),
-            None => iced::Task::done(None),
-        })
-        .then(move |display| {
-            if let Some(reply) = reply.take() {
-                // 等的那件活已经被丢掉时没人收。
-                let _ = reply.send(display);
-            }
-            iced::Task::none()
-        })
 }
 
 #[cfg(test)]

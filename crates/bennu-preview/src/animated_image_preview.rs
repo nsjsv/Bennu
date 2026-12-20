@@ -91,34 +91,27 @@ impl AnimatedImagePreview {
         self.height
     }
 
-    pub fn current_frame_handle(&self) -> &iced_image::Handle {
+    pub(crate) fn current_frame_handle(&self) -> &iced_image::Handle {
         &self.current_frame
     }
 
-    pub fn previous_frame_handle(&self) -> Option<&iced_image::Handle> {
+    pub(crate) fn previous_frame_handle(&self) -> Option<&iced_image::Handle> {
         self.previous_frame.as_ref()
     }
 
-    pub fn playback_position(&self) -> Duration {
-        self.position
-    }
-
-    pub fn stream_start_position(&self) -> Duration {
+    pub(crate) fn stream_start_position(&self) -> Duration {
         self.stream_start_position
     }
 
-    pub fn playback_duration(&self) -> Option<Duration> {
+    pub(crate) fn playback_duration(&self) -> Option<Duration> {
         self.duration
     }
 
-    pub fn is_playing(&self) -> bool {
+    pub(crate) fn is_playing(&self) -> bool {
         self.playback == AnimatedImagePlayback::Animated && !self.is_seeking && !self.is_finished
     }
-    pub fn is_seeking(&self) -> bool {
-        self.is_seeking
-    }
 
-    pub fn accept_frame(&mut self, frame: AnimatedImageFrame) {
+    pub(crate) fn accept_frame(&mut self, frame: AnimatedImageFrame) {
         self.previous_frame = Some(self.current_frame.clone());
         self.current_frame = frame.handle;
         self.position = frame.position;
@@ -127,7 +120,7 @@ impl AnimatedImagePreview {
         self.is_finished = false;
     }
 
-    pub fn seek_to_position(&mut self, position: Duration) {
+    pub(crate) fn seek_to_position(&mut self, position: Duration) {
         let position = self
             .duration
             .map(|duration| position.min(duration))
@@ -136,7 +129,7 @@ impl AnimatedImagePreview {
         self.is_seeking = true;
         self.is_finished = false;
     }
-    pub fn commit_seek(&mut self, generation: u64) {
+    pub(crate) fn commit_seek(&mut self, generation: u64) {
         self.generation = generation;
         self.stream_start_position = self.position;
         self.previous_frame = None;
@@ -153,7 +146,7 @@ impl AnimatedImagePreview {
 }
 
 /// 时长、画布在解码进程里扫块表得到，第一帧也在那里解；动图的帧都不在主程序里解。
-pub async fn load_animated_image_preview(
+pub(crate) async fn load_animated_image_preview(
     path: PathBuf,
     generation: u64,
 ) -> Result<AnimatedImagePreview, String> {
@@ -188,7 +181,7 @@ fn decode_error(error: DecodeError) -> String {
     format!("could not decode animated image preview: {error}")
 }
 
-pub fn animated_image_frame_deadline(
+pub(crate) fn animated_image_frame_deadline(
     started_at: time::Instant,
     cycle_start_position: Duration,
     frame: &AnimatedImageFrame,
@@ -350,41 +343,6 @@ mod tests {
             animated_image_frame_deadline(started_at, Duration::ZERO, &frame),
             started_at + Duration::from_millis(70)
         );
-    }
-
-    #[test]
-    fn animated_image_preview_accepts_streamed_frame_without_storing_history() {
-        let first_frame = AnimatedImageFrame {
-            path: PathBuf::from("/tmp/sample.gif"),
-            generation: 1,
-            position: Duration::ZERO,
-            delay: Duration::from_millis(20),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
-            width: 1,
-            height: 1,
-        };
-        let second_frame = AnimatedImageFrame {
-            path: PathBuf::from("/tmp/sample.gif"),
-            generation: 1,
-            position: Duration::from_millis(20),
-            delay: Duration::from_millis(20),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]),
-            width: 1,
-            height: 1,
-        };
-        let mut preview = AnimatedImagePreview::new(
-            PathBuf::from("/tmp/sample.gif"),
-            first_frame,
-            1,
-            Some(Duration::from_millis(40)),
-            AnimatedImagePlayback::Animated,
-        )
-        .expect("animated preview");
-
-        preview.accept_frame(second_frame);
-
-        assert_eq!(preview.playback_position(), Duration::from_millis(20));
-        assert!(preview.previous_frame_handle().is_some());
     }
 
     #[test]

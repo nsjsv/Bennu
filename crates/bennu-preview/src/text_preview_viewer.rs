@@ -33,7 +33,6 @@ use crate::text_document::{
 use crate::text_highlight::HighlightPalette;
 use crate::text_view::{TextViewChange, TextViewSettings};
 pub use find::focus_preview_keyboard;
-pub(crate) use find::iced_focus_preview_keyboard;
 use geometry::{
     anchor_index, anchor_row_top, is_at_bottom, normalize_anchor, note_measured_height, row_height,
     scroll_viewer_by, scroll_viewer_horizontally, visible_rows, window_span,

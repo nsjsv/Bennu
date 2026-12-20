@@ -18,7 +18,7 @@ use crate::preview_config::MediaEndAction;
 use crate::preview_message::PreviewMessage;
 
 impl super::PreviewEngine {
-    pub fn toggle_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
         let Some(path) = active_audio_preview_path(self.preview.as_ref()).map(Path::to_path_buf)
         else {
             return Task::none();
@@ -119,7 +119,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn accept_audio_preview_started(
+    pub(crate) fn accept_audio_preview_started(
         &mut self,
         path: PathBuf,
         playback_outcome: Result<AudioPreviewRuntime, String>,
@@ -261,7 +261,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn update_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn update_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
         let end_action = self.media_settings.end_action;
         let Some(playback) = self.audio_preview.as_mut() else {
             return Task::none();

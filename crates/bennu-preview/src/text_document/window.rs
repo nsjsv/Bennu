@@ -78,7 +78,7 @@ impl TextPreviewDocument {
     /// 查看器滚动途中要不要把这个可见范围告诉引擎：引擎还不知道这个窗口里的范围（刚跳转）、
     /// 离窗口没到文件头尾的一端不到预读行数（要补读）、或离引擎知道的范围已经半个预读量
     /// （窗口超限时按它挑丢哪一头，不能差太远）。停下来、光标或贴底变了另由查看器报告。
-    pub fn wants_viewport(&self, viewport: TextViewport) -> bool {
+    pub(crate) fn wants_viewport(&self, viewport: TextViewport) -> bool {
         let rows = self.rows.len();
         let index = |row| self.row_index_containing(row);
         let (Some(known), Some(first), Some(last)) = (

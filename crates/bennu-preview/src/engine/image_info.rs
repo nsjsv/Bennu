@@ -44,7 +44,7 @@ impl super::PreviewEngine {
     }
 
     /// 视图用：信息层开着并且读到的是显示的这张。
-    pub fn visible_image_info(&self) -> Option<&ImageInfo> {
+    pub(crate) fn visible_image_info(&self) -> Option<&ImageInfo> {
         let info = self.image_info.as_deref()?;
         (self.image_info_visible && self.shown_image_path() == Some(info.path.as_path()))
             .then_some(info)

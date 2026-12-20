@@ -26,30 +26,28 @@ mod subtitles;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 
-pub use clock::PlaybackClock;
-pub use frames::FramePlan;
+pub(crate) use clock::PlaybackClock;
+pub(crate) use frames::FramePlan;
 use frames::StillDecode;
 pub(crate) use frames::{SeekPrecision, FALLBACK_DISPLAY};
 pub(crate) use hwaccel::start_detection as start_hwaccel_detection;
-pub use probe::{
-    AudioTrack, SubtitleTrack, VideoColor, VideoPrimaries, VideoProbe, VideoProbeError,
-    VideoStreamFacts, VideoTransfer, YuvMatrix,
-};
+pub use probe::{VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix};
+pub(crate) use probe::{AudioTrack, SubtitleTrack, VideoProbeError};
 pub(crate) use storyboard::{
     storyboard_cell_size, storyboard_cells, StoryboardSheet, CELL_LONG_EDGE,
 };
-pub use storyboard::{StoryboardPictures, VideoStoryboard};
+pub(crate) use storyboard::VideoStoryboard;
 pub(crate) use subtitles::{
     default_subtitle, find_external_subtitles, prepare_subtitle, subtitle_choices,
 };
-pub use subtitles::{ExternalSubtitle, SubtitleBurn, SubtitleChoice};
+pub(crate) use subtitles::{SubtitleBurn, SubtitleChoice};
 
 /// ffmpeg 出错时只留 stderr 末尾这么多字节，防止管道写满把它卡死。
 const STDERR_TAIL_BYTES: usize = 16 * 1024;
 /// 等下一帧时最多睡这么久就再看一眼时钟：暂停、声音卡顿都能及时反应。
 const MAX_WAIT_SLICE: Duration = Duration::from_millis(50);
 
-pub async fn probe_video_preview(path: PathBuf) -> Result<VideoProbe, VideoProbeError> {
+pub(crate) async fn probe_video_preview(path: PathBuf) -> Result<VideoProbe, VideoProbeError> {
     tokio::task::spawn_blocking(move || probe::probe_video_blocking(&path))
         .await
         .map_err(|error| VideoProbeError::Failed(format!("could not inspect video: {error}")))?

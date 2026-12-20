@@ -2,17 +2,15 @@
 //! `file_core::folder_style`；颜色和标签同一套色块（`TagColorLook`）。主程序和选择窗共用。
 
 use bennu_localization::tr;
-use bennu_theme::file_icons::{FileIcon, FolderMotive, FolderParts};
+use bennu_theme::file_icons::{FolderMotive, FolderParts};
 use bennu_theme::icons::IconSymbol;
-use file_core::{FolderEmblem, FolderStyle};
-use iced::widget::{container, svg, Stack};
-use iced::{Color, Element, Length, Padding, Theme};
+use file_core::FolderEmblem;
+use iced::widget::svg;
+use iced::{Color, Theme};
 
-use crate::entry_icons::EntryIcon;
-use crate::tag_looks::TagColorLook;
 
 /// 图标着色：没上色的文件夹、小图标按所在行的色调画（选中行、普通行）。
-pub type IconToneStyle = fn(&Theme, svg::Status) -> svg::Style;
+pub(crate) type IconToneStyle = fn(&Theme, svg::Status) -> svg::Style;
 
 /// 小图标占文件夹图标的比例：再大就压住文件夹的轮廓，再小在列表那档（18 像素）里认不出来。
 pub const EMBLEM_SCALE: f32 = 0.5;
@@ -53,50 +51,11 @@ pub fn emblem_label(emblem: FolderEmblem) -> String {
     }
 }
 
-/// 设了颜色、小图标的线条文件夹：侧栏、地址栏里（和旁边的界面图标一样）和单色文件图标设置下用。
-/// 封面走缩略图，不在这里。选中时颜色照旧：选中的底色上也认得出是哪种颜色的文件夹。
-pub fn styled_folder_icon<Message: 'static>(
-    style: &FolderStyle,
-    tone: IconToneStyle,
-    size: f32,
-    opacity: f32,
-) -> Element<'static, Message> {
-    let folder = IconSymbol::Folder.view(size).opacity(opacity);
-    let folder: Element<'static, Message> = match style.color {
-        Some(color) => folder
-            .style(move |theme: &Theme, _status| svg::Style {
-                color: Some(color.color(theme)),
-            })
-            .into(),
-        None => folder.style(tone).into(),
-    };
-    let Some(emblem) = style.emblem else {
-        return folder;
-    };
-    let emblem = emblem_symbol(emblem)
-        .view((size * EMBLEM_SCALE).round())
-        .opacity(opacity)
-        .style(tone);
-    Stack::with_children([
-        folder,
-        container(emblem)
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-            .center_x(Length::Fixed(size))
-            .center_y(Length::Fixed(size))
-            .padding(Padding::default().top(size * EMBLEM_DROP))
-            .into(),
-    ])
-    .width(Length::Fixed(size))
-    .height(Length::Fixed(size))
-    .into()
-}
-
 /// 小图案往白色调这么多：主题里自带图案的文件夹（`folder-src` 绿底浅绿图案）就是这个比例。
 const MOTIVE_LIGHTEN: f32 = 0.7;
 
 /// 小图标换成的主题小图案，和主题里自带图案的文件夹一个画法（实心、文件夹颜色调浅）。
-pub fn emblem_motive(emblem: FolderEmblem) -> FolderMotive {
+pub(crate) fn emblem_motive(emblem: FolderEmblem) -> FolderMotive {
     match emblem {
         FolderEmblem::Music => FolderMotive::AUDIO,
         FolderEmblem::Videos => FolderMotive::VIDEO,
@@ -112,63 +71,6 @@ pub fn emblem_motive(emblem: FolderEmblem) -> FolderMotive {
         FolderEmblem::Bookmark => FolderMotive::BOOKMARK,
         FolderEmblem::Tag => FolderMotive::TAG,
     }
-}
-
-/// 文件列表、网格、三栏、侧栏收藏里的条目图标。文件夹设了样式（颜色、小图标）就按样式画：彩色
-/// 图标按层重画（`layered_folder_icon`），单色的是线条文件夹（`styled_folder_icon`）；没设的照常画。
-/// `tone` 只给单色图标用。
-pub fn entry_icon_with_style<Message: 'static>(
-    icon: EntryIcon,
-    style: Option<&FolderStyle>,
-    tone: IconToneStyle,
-    size: f32,
-    opacity: f32,
-) -> Element<'static, Message> {
-    match (icon, style) {
-        (icon, None) => icon.view(size, tone, opacity),
-        (EntryIcon::Colored(folder), Some(style)) => {
-            layered_folder_icon(folder, style, size, opacity)
-        }
-        (EntryIcon::Monochrome(_), Some(style)) => styled_folder_icon(style, tone, size, opacity),
-    }
-}
-
-/// 彩色文件夹按层重画，颜色和小图案各改各的：设了颜色就把文件夹染成它，没设的保持本来的颜色；
-/// 设了小图标就换上它的图案，没设的留着本来的（下载的箭头、src 的尖括号）。打开的文件夹画打开的
-/// 形状。选中时颜色照旧。
-fn layered_folder_icon<Message: 'static>(
-    folder: FileIcon,
-    style: &FolderStyle,
-    size: f32,
-    opacity: f32,
-) -> Element<'static, Message> {
-    let parts = folder
-        .folder_parts()
-        .expect("只有文件夹有样式（file-core 只给文件夹读样式）");
-    let chosen = style.color;
-    let shape: Element<'static, Message> = parts
-        .shape
-        .tinted_view(size)
-        .opacity(opacity)
-        .style(move |theme: &Theme, _status| svg::Style {
-            color: Some(chosen.map_or(parts.color, |color| color.color(theme))),
-        })
-        .into();
-    let Some(motive) = folder_motive(style.emblem, parts) else {
-        return shape;
-    };
-    let motive_view = motive.view(size).opacity(opacity);
-    let motive_view = match motive.color() {
-        // 标志（python、gitlab……）原样画。
-        None => motive_view,
-        Some(_) => motive_view.style(move |theme: &Theme, _status| svg::Style {
-            color: Some(motive_color(chosen.map(|color| color.color(theme)), parts)),
-        }),
-    };
-    Stack::with_children([shape, motive_view.into()])
-        .width(Length::Fixed(size))
-        .height(Length::Fixed(size))
-        .into()
 }
 
 /// 设了小图标的用它的图案，没设的留着文件夹本来的（下载的箭头、src 的尖括号）；iced 和 Tondo 的窗口都按它画。
@@ -201,6 +103,7 @@ fn lighten(color: Color, amount: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
+    use bennu_theme::file_icons::FileIcon;
     use super::*;
 
     #[test]

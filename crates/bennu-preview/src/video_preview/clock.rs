@@ -114,7 +114,7 @@ impl PlaybackClock {
     }
 
     /// 视频里走 `span` 这么长，墙钟上要多久（倍速放时更短）。
-    pub fn wall_duration(&self, span: Duration) -> Duration {
+    pub(crate) fn wall_duration(&self, span: Duration) -> Duration {
         span.div_f64(self.lock().speed.factor())
     }
 
@@ -159,7 +159,7 @@ impl PlaybackClock {
     }
 
     /// 声音起来了：之后以声卡为准。
-    pub fn follow_audio(&self, runtime: AudioPreviewRuntime) {
+    pub(crate) fn follow_audio(&self, runtime: AudioPreviewRuntime) {
         let mut state = self.lock();
         let reported = runtime.position();
         state.source = ClockSource::Audio {
@@ -170,7 +170,7 @@ impl PlaybackClock {
     }
 
     /// 声音起不来（或放到一半坏了）：从当前位置起按墙钟走，画面不跟着卡住。
-    pub fn follow_wall(&self) {
+    pub(crate) fn follow_wall(&self) {
         let position = self.position();
         let mut state = self.lock();
         state.rebase(position);
@@ -178,7 +178,7 @@ impl PlaybackClock {
     }
 
     /// 从当前位置起按 `speed` 走。只在开新的一段时调用：帧流按开段时的倍速定出帧率。
-    pub fn set_speed(&self, speed: PlaybackSpeed) {
+    pub(crate) fn set_speed(&self, speed: PlaybackSpeed) {
         let position = self.position();
         let mut state = self.lock();
         state.rebase(position);
@@ -186,7 +186,7 @@ impl PlaybackClock {
     }
 
     /// 在走就立刻返回，暂停时等到继续。
-    pub async fn wait_until_running(&self) {
+    pub(crate) async fn wait_until_running(&self) {
         loop {
             let notified = self.resumed.notified();
             tokio::pin!(notified);

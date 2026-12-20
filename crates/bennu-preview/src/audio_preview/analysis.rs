@@ -16,8 +16,8 @@ const WAVEFORM_SAMPLE_RATE: u32 = 8_000;
 /// 每 400 个采样一段：每秒 20 段，放大到整个窗口宽也不糊。
 const SAMPLES_PER_SLICE: usize = 400;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
-pub const SPECTROGRAM_WIDTH: u32 = 1024;
-pub const SPECTROGRAM_HEIGHT: u32 = 256;
+pub(crate) const SPECTROGRAM_WIDTH: u32 = 1024;
+pub(crate) const SPECTROGRAM_HEIGHT: u32 = 256;
 
 #[derive(Debug, PartialEq)]
 pub struct AudioWaveform {
@@ -27,7 +27,7 @@ pub struct AudioWaveform {
     pub duration: Duration,
 }
 
-pub async fn compute_audio_waveform(
+pub(crate) async fn compute_audio_waveform(
     path: PathBuf,
     cancel: CancellationToken,
 ) -> Result<Arc<AudioWaveform>, String> {
@@ -132,7 +132,7 @@ impl LoudnessCollector {
 
 /// 用 ffmpeg 的声谱图滤镜出一张图：不带它自己的刻度（面板自己标频率，跳转要整张图
 /// 对齐时长），配色是滤镜默认的 intensity。
-pub async fn compute_audio_spectrogram(
+pub(crate) async fn compute_audio_spectrogram(
     path: PathBuf,
     cancel: CancellationToken,
 ) -> Result<image::Handle, String> {

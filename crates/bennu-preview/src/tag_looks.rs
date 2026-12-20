@@ -6,16 +6,13 @@ use bennu_theme::styles::{button_surface_color, muted_text_color};
 use bennu_theme::typography::SMALL_SIZE;
 use file_core::{DirectoryEntry, TagColor};
 use iced::widget::text::LineHeight;
-use iced::widget::{container, text, Row, Space, Stack};
-use iced::{Alignment, Border, Color, Element, Length, Padding, Theme};
+use iced::widget::{container, text, Row, Space};
+use iced::{Alignment, Border, Color, Element, Length, Theme};
 
-pub const TAG_DOT_SIZE: f32 = 8.0;
+pub(crate) const TAG_DOT_SIZE: f32 = 8.0;
 const TAG_DOT_SPACING: f32 = 3.0;
 /// 名字旁边最多这么多个圆点；再多就少画一个、换成「+N」，看得出还有（全部在信息面板、标签列里看）。
 const MAX_TAG_DOTS: usize = 3;
-/// 一行里同名不同色的几个圆点交叠成一簇，每个往右错这么多：三个正好一个图标宽。
-const CLUSTER_STEP: f32 = 4.0;
-const MAX_CLUSTER_DOTS: usize = 3;
 
 /// 颜色在界面上的样子：存储写法在 file-core，主题色和名字只有界面要。
 pub trait TagColorLook {
@@ -109,22 +106,6 @@ fn more_tags_badge<Message: 'static>(more: usize) -> Element<'static, Message> {
 /// 一个条目的标签圆点画几个、后面「+几」：最多 [`MAX_TAG_DOTS`] 个，再多就少画一个换成「+N」。
 pub fn shown_tag_dots(count: usize) -> (usize, Option<usize>) {
     dots_and_more(count)
-}
-
-/// 一个标签名的几种颜色交叠成一簇（侧栏同名不同色合成的一行）；没有颜色时是空的。
-pub fn tag_color_cluster<Message: 'static>(colors: &[TagColor]) -> Element<'static, Message> {
-    Stack::with_children(
-        colors
-            .iter()
-            .take(MAX_CLUSTER_DOTS)
-            .enumerate()
-            .map(|(index, &color)| {
-                container(tag_dot(color))
-                    .padding(Padding::ZERO.left(index as f32 * CLUSTER_STEP))
-                    .into()
-            }),
-    )
-    .into()
 }
 
 pub fn tag_dot<Message: 'static>(color: TagColor) -> Element<'static, Message> {

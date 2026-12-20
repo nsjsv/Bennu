@@ -32,7 +32,7 @@ impl ImagePreviewViewport {
     }
 
     /// 一个图片像素对一个屏幕像素时的 scale（`display_scale`：逻辑像素换物理像素）。
-    pub fn actual_size_scale(source_width: u32, fit: Size, display_scale: f32) -> f32 {
+    pub(crate) fn actual_size_scale(source_width: u32, fit: Size, display_scale: f32) -> f32 {
         source_width as f32 / (fit.width.max(1.0) * display_scale.max(f32::EPSILON))
     }
 
@@ -46,7 +46,7 @@ impl ImagePreviewViewport {
     /// scale 缩到不大于 1 后图片四周已有空隙，锚点保持只会把图片推向
     /// 窗口边缘方向，因此一律归零 offset 围绕中心居中缩小。
     /// `actual` 是 1:1 的 scale（知道原图大小时）：缩放范围按它放宽，跨过它时停在 1:1。
-    pub fn apply_zoom(
+    pub(crate) fn apply_zoom(
         &mut self,
         multiplier: f32,
         anchor: Option<Point>,
@@ -78,7 +78,7 @@ impl ImagePreviewViewport {
         self.clamp_offset(panel, fit);
     }
 
-    pub fn apply_pointer_motion(&mut self, position: Point, panel: Size, fit: Size) {
+    pub(crate) fn apply_pointer_motion(&mut self, position: Point, panel: Size, fit: Size) {
         if self.panning {
             if let Some(previous) = self.pointer {
                 self.offset = Point::new(
@@ -151,7 +151,7 @@ fn scale_limits(actual: Option<f32>) -> (f32, f32) {
 }
 
 /// 滚轮增量 → 缩放倍率；行增量按每行 10%，像素增量按 40px 一行折算。
-pub fn image_preview_zoom_multiplier(delta: mouse::ScrollDelta) -> f32 {
+pub(crate) fn image_preview_zoom_multiplier(delta: mouse::ScrollDelta) -> f32 {
     let lines = match delta {
         mouse::ScrollDelta::Lines { y, .. } => y,
         mouse::ScrollDelta::Pixels { y, .. } => y / 40.0,
@@ -183,7 +183,7 @@ pub enum PreviewImageViewportMessage {
 }
 
 /// 按钮、按键缩放一档的倍率。
-pub const IMAGE_PREVIEW_ZOOM_STEP: f32 = 1.25;
+pub(crate) const IMAGE_PREVIEW_ZOOM_STEP: f32 = 1.25;
 const IMAGE_PREVIEW_MIN_SCALE: f32 = 0.2;
 const IMAGE_PREVIEW_MAX_SCALE: f32 = 8.0;
 const IMAGE_PREVIEW_MAX_ACTUAL_ZOOM: f32 = 16.0;
@@ -241,8 +241,10 @@ mod image_preview_viewport_tests {
     #[test]
     fn panning_at_fit_scale_stays_centered() {
         // fit 尺寸每轴都不大于面板，无余量可拖，必须保持居中。
-        let mut viewport = ImagePreviewViewport::default();
-        viewport.panning = true;
+        let mut viewport = ImagePreviewViewport {
+            panning: true,
+            ..ImagePreviewViewport::default()
+        };
 
         viewport.apply_pointer_motion(Point::new(30.0, 40.0), PANEL, FIT);
         viewport.apply_pointer_motion(Point::new(500.0, 500.0), PANEL, FIT);

@@ -9,7 +9,7 @@ fn malformed(detail: String) -> String {
 
 /// 只认页数：只限制复制、打印的加密 PDF 不要密码也能画、能抽字，照常预览；
 /// 要打开密码的那种 pdfinfo 自己就报错。
-pub fn parse_pdfinfo_page_count(output: &[u8]) -> Result<usize, String> {
+pub(crate) fn parse_pdfinfo_page_count(output: &[u8]) -> Result<usize, String> {
     let output = std::str::from_utf8(output)
         .map_err(|_| malformed("Poppler returned non-UTF-8 PDF metadata".to_owned()))?;
     let mut page_count = None;
@@ -41,7 +41,7 @@ pub fn parse_pdfinfo_page_count(output: &[u8]) -> Result<usize, String> {
     page_count.ok_or_else(|| malformed("Poppler omitted the PDF page count".to_owned()))
 }
 
-pub fn parse_pdfinfo_pages(
+pub(crate) fn parse_pdfinfo_pages(
     output: &[u8],
     expected_page_count: usize,
 ) -> Result<Vec<DocumentPageSize>, String> {

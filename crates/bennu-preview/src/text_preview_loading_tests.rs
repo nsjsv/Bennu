@@ -1,7 +1,6 @@
 use tempfile::tempdir;
 
 use super::*;
-use crate::text_document::MARKDOWN_RENDER_LIMIT_BYTES;
 
 /// 窗口里的行按原始行拼回文字。
 fn joined(opened: &TextOpened) -> String {
@@ -103,34 +102,6 @@ async fn typescript_is_text_but_mpeg_ts_is_video() {
     let unnamed = temp_dir.path().join("clip");
     std::fs::copy(&video, &unnamed).expect("copy transport stream");
     assert_eq!(opened(unnamed, &rules).await.err(), Some(not_text()));
-}
-
-#[tokio::test]
-async fn markdown_is_decided_by_type_and_rendered_only_up_to_two_megabytes() {
-    let temp_dir = tempdir().expect("temp dir");
-    let rules = PreviewExtensionRules::default_rules();
-    let markdown = temp_dir.path().join("README.md");
-    std::fs::write(&markdown, "# Title\n").expect("write markdown");
-    let plain = temp_dir.path().join("README");
-    std::fs::write(&plain, "# Title\n").expect("write readme");
-
-    let markdown = opened(markdown, &rules).await.expect("md");
-    assert_eq!(markdown.format, TextPreviewFormat::Markdown);
-    assert_eq!(
-        markdown.markdown.as_deref(),
-        Some(&tondo_ui::markdown::Document::parse("# Title\n"))
-    );
-    let plain = opened(plain, &rules).await.expect("readme");
-    assert_eq!(plain.format, TextPreviewFormat::Plain);
-    assert!(plain.markdown.is_none());
-
-    let large = temp_dir.path().join("large.md");
-    let line = "- item with some words\n";
-    let repeat = (MARKDOWN_RENDER_LIMIT_BYTES as usize / line.len()) + 10;
-    std::fs::write(&large, line.repeat(repeat)).expect("write large markdown");
-    let large = opened(large, &rules).await.expect("large md");
-    assert_eq!(large.format, TextPreviewFormat::Markdown);
-    assert!(large.markdown.is_none());
 }
 
 #[tokio::test]

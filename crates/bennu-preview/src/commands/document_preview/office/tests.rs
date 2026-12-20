@@ -8,7 +8,7 @@ use super::super::{
 };
 use super::*;
 use crate::document_preview::{
-    document_preview_format_for_path, DocumentPageRenderOutcome, DocumentPrepareOutcome,
+    DocumentPageRenderOutcome, DocumentPrepareOutcome,
     DocumentPreviewFormat, DocumentPreviewRequestKey, OfficeDocumentFormat, PagedDocumentPreview,
 };
 

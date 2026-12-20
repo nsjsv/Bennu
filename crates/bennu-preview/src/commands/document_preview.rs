@@ -35,7 +35,7 @@ mod page_ppm;
 mod process;
 mod text;
 
-pub use text::{extract_document_text_command, DocumentTextRequest};
+pub(crate) use text::{extract_document_text_command, DocumentTextRequest};
 
 #[derive(Debug, Clone)]
 struct PopplerPrograms {
@@ -77,13 +77,13 @@ pub async fn pdf_page_count(path: PathBuf, cancellation: CancellationToken) -> O
     parse_pdfinfo_page_count(&output.stdout.bytes).ok()
 }
 
-pub fn prepare_document_command(request: DocumentPrepareRequest) -> Task<PreviewMessage> {
+pub(crate) fn prepare_document_command(request: DocumentPrepareRequest) -> Task<PreviewMessage> {
     Task::perform(prepare_document(request), |outcome| {
         PreviewMessage::DocumentPreview(DocumentPreviewMessage::Prepared(outcome))
     })
 }
 
-pub fn render_document_page_command(request: DocumentPageRenderRequest) -> Task<PreviewMessage> {
+pub(crate) fn render_document_page_command(request: DocumentPageRenderRequest) -> Task<PreviewMessage> {
     Task::perform(render_document_page(request), |outcome| {
         PreviewMessage::DocumentPreview(DocumentPreviewMessage::PageRendered(outcome))
     })

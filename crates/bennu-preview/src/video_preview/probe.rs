@@ -115,7 +115,7 @@ pub struct VideoColor {
 }
 
 impl VideoColor {
-    pub fn is_hdr(self) -> bool {
+    pub(crate) fn is_hdr(self) -> bool {
         self.transfer != VideoTransfer::Sdr
     }
 }
@@ -125,13 +125,13 @@ const IMAGE_SUBTITLE_CODECS: [&str; 4] =
     ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
 
 #[derive(Debug)]
-pub enum VideoProbeError {
+pub(crate) enum VideoProbeError {
     /// 没装 ffmpeg（ffprobe 启动报 NotFound）。
     FfmpegMissing,
     Failed(String),
 }
 
-pub fn probe_video_blocking(path: &Path) -> Result<VideoProbe, VideoProbeError> {
+pub(crate) fn probe_video_blocking(path: &Path) -> Result<VideoProbe, VideoProbeError> {
     let output = tool_confinement::std_command("ffprobe", &ToolAccess::reading(path))
         .args(["-v", "error", "-print_format", "json"])
         .args(["-show_format", "-show_streams"])

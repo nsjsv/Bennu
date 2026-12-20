@@ -14,7 +14,7 @@ use bennu_theme::pointer_tracker::HeldMove;
 
 type OnPoint<'a, Message> = Box<dyn Fn(Point) -> Message + 'a>;
 
-pub struct PointerArea<'a, Message, Theme, Renderer> {
+pub(crate) struct PointerArea<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     on_press: Option<OnPoint<'a, Message>>,
     on_move: Option<OnPoint<'a, Message>>,
@@ -25,62 +25,8 @@ pub struct PointerArea<'a, Message, Theme, Renderer> {
     interaction: Option<mouse::Interaction>,
 }
 
-pub fn pointer_area<'a, Message, Theme, Renderer>(
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
-) -> PointerArea<'a, Message, Theme, Renderer> {
-    PointerArea {
-        content: content.into(),
-        on_press: None,
-        on_move: None,
-        on_release: None,
-        on_double_click: None,
-        on_scroll: None,
-        on_exit: None,
-        interaction: None,
-    }
-}
-
 impl<'a, Message, Theme, Renderer> PointerArea<'a, Message, Theme, Renderer> {
-    /// 左键按下，给出按在区里的位置（区的左上角为原点）。
-    pub fn on_press(mut self, on_press: impl Fn(Point) -> Message + 'a) -> Self {
-        self.on_press = Some(Box::new(on_press));
-        self
-    }
 
-    /// 指针在区里移动（或区被挪动）时的位置：只在正拖着时挂上。
-    pub fn on_move(mut self, on_move: impl Fn(Point) -> Message + 'a) -> Self {
-        self.on_move = Some(Box::new(on_move));
-        self
-    }
-
-    pub fn on_release(mut self, message: Message) -> Self {
-        self.on_release = Some(message);
-        self
-    }
-
-    pub fn on_double_click(mut self, on_double_click: impl Fn(Point) -> Message + 'a) -> Self {
-        self.on_double_click = Some(Box::new(on_double_click));
-        self
-    }
-
-    /// 滚轮，连同指针在区里的位置（缩放的锚点）。
-    pub fn on_scroll(
-        mut self,
-        on_scroll: impl Fn(mouse::ScrollDelta, Point) -> Message + 'a,
-    ) -> Self {
-        self.on_scroll = Some(Box::new(on_scroll));
-        self
-    }
-
-    pub fn on_exit(mut self, message: Message) -> Self {
-        self.on_exit = Some(message);
-        self
-    }
-
-    pub fn interaction(mut self, interaction: mouse::Interaction) -> Self {
-        self.interaction = Some(interaction);
-        self
-    }
 }
 
 #[derive(Default)]

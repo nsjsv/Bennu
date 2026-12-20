@@ -47,7 +47,7 @@ impl super::PreviewEngine {
 
     /// 选了一档或按了换档键：之后的音频、视频都按它放，这次运行内一直有效。视频有一段在解码就从
     /// 当前位置重开一段（出帧帧率跟着倍速变），没有就等下次开段；音频在放的从当前位置换流。
-    pub fn set_media_speed(&mut self, speed: PlaybackSpeed) -> Task<PreviewMessage> {
+    pub(crate) fn set_media_speed(&mut self, speed: PlaybackSpeed) -> Task<PreviewMessage> {
         if let Some(playback) = self.video_preview.as_mut() {
             playback.open_menu.take_if(|menu| *menu == VideoMenu::Speed);
         }

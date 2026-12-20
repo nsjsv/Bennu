@@ -34,7 +34,7 @@ impl super::PreviewEngine {
         task
     }
 
-    pub fn handle_text_viewer_event(&mut self, event: TextViewerEvent) -> Task<PreviewMessage> {
+    pub(crate) fn handle_text_viewer_event(&mut self, event: TextViewerEvent) -> Task<PreviewMessage> {
         let Some(document) = self.active_text_preview_document_mut() else {
             return Task::none();
         };
@@ -75,7 +75,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn accept_text_read(
+    pub(crate) fn accept_text_read(
         &mut self,
         document_id: u64,
         reply: TextReadReply,
@@ -149,7 +149,7 @@ impl super::PreviewEngine {
     }
 
     /// 文件监视说可能变了：后台比对文件戳。
-    pub fn handle_text_file_changed(&mut self, document_id: u64) -> Task<PreviewMessage> {
+    pub(crate) fn handle_text_file_changed(&mut self, document_id: u64) -> Task<PreviewMessage> {
         let Some(document) = self
             .active_text_preview_document_mut()
             .filter(|document| document.id() == document_id)
@@ -166,7 +166,7 @@ impl super::PreviewEngine {
     }
 
     /// 用户指定编码：按新编码重新打开，停在原来的位置。
-    pub fn select_text_preview_encoding(
+    pub(crate) fn select_text_preview_encoding(
         &mut self,
         encoding: &'static Encoding,
     ) -> Task<PreviewMessage> {
@@ -260,14 +260,14 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn active_text_preview_document_mut(&mut self) -> Option<&mut TextPreviewDocument> {
+    pub(crate) fn active_text_preview_document_mut(&mut self) -> Option<&mut TextPreviewDocument> {
         let path = active_text_preview_path(self.preview.as_ref())?.to_path_buf();
         self.text_preview_document
             .as_mut()
             .filter(|document| document.path() == path)
     }
 
-    pub fn active_text_preview_document(&self) -> Option<&TextPreviewDocument> {
+    pub(crate) fn active_text_preview_document(&self) -> Option<&TextPreviewDocument> {
         let path = active_text_preview_path(self.preview.as_ref())?;
         self.text_preview_document
             .as_ref()

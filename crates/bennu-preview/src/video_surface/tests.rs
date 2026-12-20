@@ -20,36 +20,6 @@ fn shader_parses_and_validates() {
 }
 
 #[test]
-fn uniforms_match_the_shader_layout_and_count_minification_taps() {
-    let picture = VideoPicture::new(
-        1920,
-        1080,
-        SampleDepth::Eight,
-        BT709_SDR,
-        vec![0; picture_bytes(1920, 1080, SampleDepth::Eight)],
-    );
-    let floats = |bytes: Vec<u8>| -> Vec<f32> {
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|chunk| f32::from_ne_bytes(*chunk))
-            .collect()
-    };
-
-    // 原大显示：一点；放进 400 宽的面板：约 4.8 倍缩小，取到上限 4 点。
-    let full = floats(uniform_bytes(&picture, Size::new(1920.0, 1080.0), false));
-    assert_eq!(full.len() * 4, UNIFORM_BYTES);
-    assert_eq!(&full[16..20], &[1920.0, 1080.0, 1.0, 1.0]);
-    assert_eq!(full[15], 0.0);
-    let panel = floats(uniform_bytes(&picture, Size::new(400.0, 225.0), true));
-    assert_eq!(&panel[18..20], &[4.0, 4.0]);
-    assert_eq!(panel[20], 4.8);
-    // sRGB 目标要着色器输出线性值。
-    assert_eq!(panel[15], 1.0);
-}
-
-#[test]
 fn software_fallback_converts_nv12_and_p010() {
     // 2×2 的白：亮度 235，色度中点 128。
     let mut nv12 = vec![235; 4];

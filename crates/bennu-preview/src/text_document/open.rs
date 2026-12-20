@@ -17,7 +17,7 @@ use crate::text_preview::TextPreviewFormat;
 use tondo_ui::markdown::Document;
 
 /// Markdown 渲染模式要整篇读进内存再排版，超过这个大小只显示原文（第五轮决定）。
-pub const MARKDOWN_RENDER_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MARKDOWN_RENDER_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
 /// 判断「末尾追加」时比对的原末尾字节数。
 const TAIL_BYTES: u64 = 64;
 /// 跳转与打开时，目标行之前、之后各读多少。
@@ -50,7 +50,7 @@ pub enum JumpPlace {
 
 /// 一次读取的结果：连续的显示行、是否到了文件头/尾、落点行。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RowBatch {
+pub(crate) struct RowBatch {
     pub(crate) rows: Vec<TextRow>,
     pub(crate) at_start: bool,
     pub(crate) at_end: bool,
@@ -69,7 +69,7 @@ pub(crate) struct FileStamp {
 
 /// 文件变化的结论。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FileChange {
+pub(crate) enum FileChange {
     Unchanged,
     /// 只在末尾追加了内容。
     Appended {

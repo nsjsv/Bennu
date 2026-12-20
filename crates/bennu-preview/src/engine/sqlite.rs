@@ -29,7 +29,7 @@ pub struct SqlitePreviewState {
 }
 
 /// 表列表默认宽度；拖动分隔条后随会话保持。
-pub const SQLITE_DEFAULT_TABLES_WIDTH: f32 = 240.0;
+pub(crate) const SQLITE_DEFAULT_TABLES_WIDTH: f32 = 240.0;
 pub(crate) const SQLITE_TABLES_MIN_WIDTH: f32 = 140.0;
 pub(crate) const SQLITE_DATA_MIN_WIDTH: f32 = 320.0;
 
@@ -65,7 +65,7 @@ fn sqlite_sql_command(path: PathBuf, sql: String, generation: u64) -> Task<Previ
 }
 
 impl super::PreviewEngine {
-    pub fn start_sqlite_preview(
+    pub(crate) fn start_sqlite_preview(
         &mut self,
         path: PathBuf,
         preview: &SqliteDatabasePreview,
@@ -98,7 +98,7 @@ impl super::PreviewEngine {
         command
     }
 
-    pub fn handle_sqlite_preview_message(
+    pub(crate) fn handle_sqlite_preview_message(
         &mut self,
         message: SqlitePreviewMessage,
     ) -> Task<PreviewMessage> {
@@ -189,7 +189,7 @@ impl super::PreviewEngine {
     }
 
     /// 只有当前预览确实是 SQLite 文件时才返回状态，防止过期消息写进其他预览。
-    pub fn active_sqlite_preview_mut(&mut self) -> Option<&mut SqlitePreviewState> {
+    pub(crate) fn active_sqlite_preview_mut(&mut self) -> Option<&mut SqlitePreviewState> {
         if matches!(
             self.preview,
             Some(PreviewState::Ready(PreviewContent::Sqlite(_)))
@@ -200,7 +200,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn clear_sqlite_preview(&mut self) {
+    pub(crate) fn clear_sqlite_preview(&mut self) {
         self.sqlite_preview = None;
     }
 

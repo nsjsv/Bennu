@@ -28,7 +28,7 @@ const ROWS_PER_REQUEST: usize = 1_500;
 
 /// 高亮的对外状态（状态栏据此注明「文件太大，未高亮」）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HighlightStatus {
+pub(crate) enum HighlightStatus {
     /// 还在加载语法包、认语言。
     Detecting,
     /// 认不出语言（纯文本）：不高亮。
@@ -88,10 +88,6 @@ impl HighlightState {
             requested: Vec::new(),
             tokens: HashMap::new(),
         }
-    }
-
-    pub(crate) fn status(&self) -> &HighlightStatus {
-        &self.status
     }
 
     pub(crate) fn tokens(&self, row_start: u64) -> Option<&Arc<[TextToken]>> {

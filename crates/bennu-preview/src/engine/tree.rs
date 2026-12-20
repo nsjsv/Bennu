@@ -11,7 +11,7 @@ const PREVIEW_TREE_TOGGLE_ROTATION_EPSILON: f32 = 0.001;
 
 impl super::PreviewEngine {
     /// 压缩包里的文件夹（内容一开始就全列出来了，只是收起/展开）。
-    pub fn toggle_archive_tree_directory(&mut self, entry_id: usize) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_archive_tree_directory(&mut self, entry_id: usize) -> Task<PreviewMessage> {
         if let Some(PreviewState::Ready(PreviewContent::Archive { entries, .. })) =
             &mut self.preview
         {
@@ -25,7 +25,7 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn scroll_preview_tree(&mut self, scrolled: TreeViewport) {
+    pub(crate) fn scroll_preview_tree(&mut self, scrolled: TreeViewport) {
         match &mut self.preview {
             Some(PreviewState::Ready(PreviewContent::Archive { viewport, .. })) => {
                 *viewport = scrolled;
@@ -47,7 +47,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn advance_preview_tree_animation(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn advance_preview_tree_animation(&mut self) -> Task<PreviewMessage> {
         match &mut self.preview {
             Some(PreviewState::Ready(PreviewContent::Archive { entries, .. })) => {
                 for entry in entries.iter_mut().filter(|entry| entry.is_directory()) {

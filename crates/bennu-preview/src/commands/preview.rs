@@ -31,7 +31,7 @@ use crate::video_preview::{load_video_still, FramePlan, SeekPrecision};
 const NETWORK_PREVIEW_CACHE_CHANNEL_SIZE: usize = 16;
 const NETWORK_PREVIEW_PROGRESS_UI_INTERVAL: Duration = file_core::PROGRESS_REPORT_INTERVAL;
 
-pub fn preview_command(
+pub(crate) fn preview_command(
     path: PathBuf,
     kind: FileKind,
     rules: PreviewExtensionRules,
@@ -44,7 +44,7 @@ pub fn preview_command(
     )
 }
 
-pub fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage> {
+pub(crate) fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage> {
     let preview_path = path.clone();
     Task::perform(load_file_facts(path, kind), move |preview_outcome| {
         PreviewMessage::PreviewLoaded(preview_path.clone(), preview_outcome)
@@ -53,7 +53,7 @@ pub fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage>
 
 /// 右侧面板信息区元数据:符号链接本身不展开(与属性窗口一致),
 /// 读失败(已删除/无权限)以 Err 回传,信息区降级为占位。
-pub fn remote_preview_cache_command(
+pub(crate) fn remote_preview_cache_command(
     source_path: PathBuf,
     generation: u64,
     cache_dir: PathBuf,
@@ -205,7 +205,7 @@ async fn send_remote_preview_progress(
         .await;
 }
 
-pub fn animated_image_preview_command(path: PathBuf, generation: u64) -> Task<PreviewMessage> {
+pub(crate) fn animated_image_preview_command(path: PathBuf, generation: u64) -> Task<PreviewMessage> {
     let image_path = path.clone();
     Task::perform(
         load_animated_image_preview(path, generation),
@@ -289,7 +289,7 @@ pub(crate) fn measure_audio_preview_duration_command(path: PathBuf) -> Task<Prev
     })
 }
 
-pub fn start_video_preview_audio_command(
+pub(crate) fn start_video_preview_audio_command(
     path: PathBuf,
     generation: u64,
     track: usize,

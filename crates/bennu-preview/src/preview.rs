@@ -45,7 +45,7 @@ impl RemotePreviewDownload {
         }
     }
 
-    pub fn accept_progress(&mut self, progress: &RemotePreviewCacheProgress) {
+    pub(crate) fn accept_progress(&mut self, progress: &RemotePreviewCacheProgress) {
         match self.bytes_total {
             Some(bytes_total) if bytes_total == progress.bytes_total => {
                 self.bytes_done = self.bytes_done.max(progress.bytes_done.min(bytes_total));
@@ -171,7 +171,7 @@ pub enum ImagePreviewContent {
 
 /// 视图画图片要的引擎状态：缩放视口、开着的信息层、加载下一张时垫着的上一张。
 #[derive(Debug, Clone, Copy)]
-pub struct ImageView<'a> {
+pub(crate) struct ImageView<'a> {
     pub viewport: &'a crate::image_preview_viewport::ImagePreviewViewport,
     /// 逻辑像素换物理像素的倍数（比例按原始像素算）。
     pub display_scale: f32,
@@ -191,7 +191,7 @@ pub struct ImageInfo {
 
 impl ImagePreviewContent {
     /// 显示的是哪个文件、按什么方式画（信息层、上一张/下一张用）。缩略图占位时还不算。
-    pub fn shown_source(&self) -> Option<(&Path, file_core::ImageKind)> {
+    pub(crate) fn shown_source(&self) -> Option<(&Path, file_core::ImageKind)> {
         match self {
             ImagePreviewContent::Thumbnail { .. } => None,
             ImagePreviewContent::OriginalRaster { path, .. } => Some((
@@ -254,7 +254,7 @@ pub struct DisplayMetrics {
 
 impl DisplayMetrics {
     /// 窗口尺寸按逻辑像素算。
-    pub fn logical_size(&self) -> iced::Size {
+    pub(crate) fn logical_size(&self) -> iced::Size {
         iced::Size::new(
             self.pixels.width as f32 / self.scale_factor,
             self.pixels.height as f32 / self.scale_factor,
@@ -270,7 +270,7 @@ pub fn image_preview_size(size: PreviewSize, width: u32, height: u32) -> (f32, f
     scaled_media_size(max_width, max_height, width, height)
 }
 
-pub fn scaled_media_size(max_width: f32, max_height: f32, width: u32, height: u32) -> (f32, f32) {
+pub(crate) fn scaled_media_size(max_width: f32, max_height: f32, width: u32, height: u32) -> (f32, f32) {
     if width == 0 || height == 0 {
         return (max_width, max_height);
     }
@@ -378,15 +378,15 @@ impl AudioAnalysisCache {
         self.find(path, len)?.waveform.clone()
     }
 
-    pub fn spectrogram(&self, path: &Path, len: u64) -> Option<image::Handle> {
+    pub(crate) fn spectrogram(&self, path: &Path, len: u64) -> Option<image::Handle> {
         self.find(path, len)?.spectrogram.clone()
     }
 
-    pub fn store_waveform(&mut self, path: &Path, len: u64, waveform: Arc<AudioWaveform>) {
+    pub(crate) fn store_waveform(&mut self, path: &Path, len: u64, waveform: Arc<AudioWaveform>) {
         self.entry(path, len).waveform = Some(waveform);
     }
 
-    pub fn store_spectrogram(&mut self, path: &Path, len: u64, spectrogram: image::Handle) {
+    pub(crate) fn store_spectrogram(&mut self, path: &Path, len: u64, spectrogram: image::Handle) {
         self.entry(path, len).spectrogram = Some(spectrogram);
     }
 
@@ -543,7 +543,7 @@ impl VideoPreviewPlayback {
         }
     }
 
-    pub fn audio_runtime(&self) -> Option<&AudioPreviewRuntime> {
+    pub(crate) fn audio_runtime(&self) -> Option<&AudioPreviewRuntime> {
         match &self.sound {
             VideoSound::Running(runtime) => Some(runtime),
             _ => None,
@@ -645,13 +645,13 @@ pub enum PreviewWindowProfile {
 
 impl PreviewWindowProfile {
     /// 窗口比例跟着画面走的档：缩窗口要等比，不然画面四周留出空边。
-    pub fn keeps_media_aspect(self) -> bool {
+    pub(crate) fn keeps_media_aspect(self) -> bool {
         matches!(self, Self::Image | Self::Video)
     }
 }
 const PREVIEW_WINDOW_CHROME_REVEAL_DURATION: Duration = Duration::from_millis(160);
-pub const PREVIEW_WINDOW_CHROME_HIDE_DURATION: Duration = Duration::from_millis(220);
-pub const PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION: Duration = Duration::from_millis(1500);
+pub(crate) const PREVIEW_WINDOW_CHROME_HIDE_DURATION: Duration = Duration::from_millis(220);
+pub(crate) const PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreviewWindowChromeTarget {
@@ -703,7 +703,7 @@ impl PreviewBottomControlsState {
     /// 就是底部控件那一块的高度：比它矮的话，指针停在上排按钮上控件就淡掉了。
     pub const REVEAL_HEIGHT: f32 = crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
 
-    pub fn start_reveal(&mut self) {
+    pub(crate) fn start_reveal(&mut self) {
         self.retarget_at(PreviewWindowChromeTarget::Visible, Instant::now());
     }
 
@@ -711,7 +711,7 @@ impl PreviewBottomControlsState {
         self.retarget_at(PreviewWindowChromeTarget::Hidden, Instant::now());
     }
 
-    pub fn update_for_bottom_cursor_y(&mut self, cursor_y: f32, window_height: f32) {
+    pub(crate) fn update_for_bottom_cursor_y(&mut self, cursor_y: f32, window_height: f32) {
         let reveal_start = (window_height - Self::REVEAL_HEIGHT).max(0.0);
         let target = if cursor_y >= reveal_start && cursor_y <= window_height {
             PreviewWindowChromeTarget::Visible
@@ -721,7 +721,7 @@ impl PreviewBottomControlsState {
         self.retarget_at(target, Instant::now());
     }
 
-    pub fn reset_hidden(&mut self) {
+    pub(crate) fn reset_hidden(&mut self) {
         *self = Self::default();
     }
 

@@ -5,10 +5,10 @@ use iced::widget::image;
 
 use super::model::{DocumentPageRenderPlan, DocumentPageSize, DocumentScaleAxis};
 
-pub const MAX_READY_DOCUMENT_PAGES: usize = 6;
-pub const MAX_READY_DOCUMENT_RGBA_BYTES: u64 = 64 * 1024 * 1024;
-pub const MAX_DOCUMENT_PAGE_EDGE: u32 = 4096;
-pub const MAX_DOCUMENT_PAGE_PIXELS: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_READY_DOCUMENT_PAGES: usize = 6;
+pub(crate) const MAX_READY_DOCUMENT_RGBA_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_DOCUMENT_PAGE_EDGE: u32 = 4096;
+pub(crate) const MAX_DOCUMENT_PAGE_PIXELS: u64 = 16 * 1024 * 1024;
 /// 放大和高分屏都要更宽的页：最宽到单页边长上限（再大由像素预算压回）。
 const RENDER_WIDTH_BUCKETS: [u32; 9] = [512, 768, 1024, 1280, 1600, 2048, 2560, 3200, 4096];
 

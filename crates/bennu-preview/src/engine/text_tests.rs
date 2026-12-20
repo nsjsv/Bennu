@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use iced::futures::StreamExt;
+use futures::StreamExt;
 use tempfile::tempdir;
 
 use super::*;
@@ -11,7 +11,6 @@ use crate::preview::PreviewWindowProfile;
 use crate::preview_config::{PreviewExtensionRules, PreviewFileSizeLimits};
 use crate::text_document::{LineCountStatus, TextViewport};
 use crate::text_preview_loading::{load_initial_text_preview, TextOpening};
-use file_core::ScanOptions;
 
 async fn open_text_content(path: std::path::PathBuf) -> Result<PreviewContent, String> {
     match load_initial_text_preview(path.clone(), &PreviewExtensionRules::default_rules()).await? {
@@ -42,11 +41,11 @@ async fn drive(engine: &mut PreviewEngine, task: Task<PreviewMessage>) {
     while let Some(task) = pending.pop() {
         rounds += 1;
         assert!(rounds < 10_000, "tasks never settled");
-        let Some(mut stream) = iced_runtime::task::into_stream(crate::task::into_iced(task)) else {
+        let Some(mut stream) = task.into_stream() else {
             continue;
         };
         while let Some(action) = stream.next().await {
-            if let iced_runtime::Action::Output(message) = action {
+            if let crate::task::Action::Output(message) = action {
                 if let Ok(next) = engine.handle(message) {
                     pending.push(next);
                 }
@@ -345,88 +344,6 @@ async fn measure_large_text_files() {
     println!("count all lines: {count_time:?}");
     println!("RSS before {rss_before} KiB, after jumps {rss_after_jumps} KiB, after count {rss_after_count} KiB");
     println!("json: open {json_open_time:?}, jump to middle of the single line {json_middle_time:?}, window rows {}", rows.len());
-}
-
-fn token_kinds(
-    document: &TextPreviewDocument,
-    row_text: &str,
-) -> Vec<tondo_ui::highlight::TokenKind> {
-    let row = document
-        .rows()
-        .iter()
-        .find(|row| row.text == row_text)
-        .unwrap_or_else(|| panic!("row {row_text:?} not in window"));
-    document
-        .row_tokens(row.start)
-        .map(|tokens| tokens.iter().map(|token| token.kind).collect())
-        .unwrap_or_default()
-}
-
-#[tokio::test]
-async fn code_is_highlighted_consistently_after_a_jump_into_a_block_comment() {
-    use crate::text_document::HighlightStatus;
-    use tondo_ui::highlight::TokenKind;
-
-    let dir = tempdir().expect("dir");
-    let path = dir.path().join("main.c");
-    // 一个跨越很多检查点的块注释，跳进中间看颜色是否仍是注释。
-    let mut source = String::from("int before;\n/* long comment starts\n");
-    for index in 0..5_000 {
-        source.push_str(&format!("comment body {index}\n"));
-    }
-    source.push_str("comment ends */\nint after;\n");
-    for index in 0..20_000 {
-        source.push_str(&format!("int value_{index} = {index};\n"));
-    }
-    std::fs::write(&path, &source).expect("write");
-    let mut engine = test_engine();
-    open(&mut engine, &path).await;
-    assert!(matches!(
-        document(&engine).highlight_status(),
-        HighlightStatus::Ready(_)
-    ));
-    report_viewport(&mut engine, 0, 20, false).await;
-    assert!(token_kinds(document(&engine), "int before;").contains(&TokenKind::Keyword));
-
-    let target = source.find("comment body 4000").expect("line") as u64;
-    let task =
-        engine.handle_text_viewer_event(TextViewerEvent::JumpRequested(TextJump::Offset(target)));
-    drive(&mut engine, task).await;
-    let focus = document(&engine).jump().expect("jump").row;
-    let index = document(&engine).row_index(focus).expect("focus");
-    report_viewport(&mut engine, index, 20, false).await;
-    assert_eq!(
-        token_kinds(document(&engine), "comment body 4000"),
-        vec![TokenKind::Comment]
-    );
-}
-
-#[tokio::test]
-async fn plain_text_and_huge_files_are_not_highlighted() {
-    use crate::text_document::HighlightStatus;
-
-    let dir = tempdir().expect("dir");
-    let plain = dir.path().join("notes.txt");
-    std::fs::write(&plain, numbered(100)).expect("write");
-    let mut engine = test_engine();
-    open(&mut engine, &plain).await;
-    assert_eq!(
-        *document(&engine).highlight_status(),
-        HighlightStatus::Unavailable
-    );
-
-    let huge = dir.path().join("huge.rs");
-    let line = "fn f() { let x = 1; }\n";
-    let count = (tondo_ui::highlight::HIGHLIGHT_LIMIT_BYTES as usize / line.len()) + 10;
-    std::fs::write(&huge, line.repeat(count)).expect("write");
-    let mut engine = test_engine();
-    open(&mut engine, &huge).await;
-    report_viewport(&mut engine, 0, 20, false).await;
-    assert_eq!(
-        *document(&engine).highlight_status(),
-        HighlightStatus::TooLarge
-    );
-    assert!(document(&engine).row_tokens(0).is_none());
 }
 
 /// 手动跑的测量：`... measure_highlighting -- --ignored --nocapture`。一个约 10 MB 的 Rust

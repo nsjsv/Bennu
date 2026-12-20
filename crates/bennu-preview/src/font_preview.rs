@@ -7,7 +7,7 @@ use bennu_localization::tr;
 use iced::widget::image;
 use sandboxed_decoding::{DecoderPool, SourceFile};
 
-pub use sandboxed_decoding::protocol::{FontFacts, FontOutlines};
+pub(crate) use sandboxed_decoding::protocol::{FontFacts, FontOutlines};
 
 /// 样张画多宽（像素）：够宽的窗口也不糊，侧边面板里再缩小显示。
 const SPECIMEN_WIDTH: u32 = 1200;
@@ -22,7 +22,7 @@ pub struct FontPreview {
     pub for_dark_theme: image::Handle,
 }
 
-pub async fn load_font_preview(path: PathBuf) -> Result<FontPreview, String> {
+pub(crate) async fn load_font_preview(path: PathBuf) -> Result<FontPreview, String> {
     let font = SourceFile::open(&path)
         .map_err(|error| tr!("Could not read this font: %1", error.to_string()))?;
     let specimen = DecoderPool::shared()

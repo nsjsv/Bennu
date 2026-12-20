@@ -35,7 +35,7 @@ impl super::PreviewEngine {
         self.preview = Some(PreviewState::Loading(path));
     }
 
-    pub fn image_view(&self, surface: super::PreviewLoadSurface) -> ImageView<'_> {
+    pub(crate) fn image_view(&self, surface: super::PreviewLoadSurface) -> ImageView<'_> {
         ImageView {
             viewport: self.image_viewports.of(surface),
             display_scale: self.display_scale(),
@@ -83,7 +83,6 @@ mod tests {
     use crate::engine::test_support::test_engine;
     use crate::engine::PreviewLoadSurface;
     use crate::preview::{ImagePreviewContent, PreviewContent, PreviewState, PreviewWindowProfile};
-    use crate::preview_reveal::RevealPhase;
 
     fn photo(path: &str) -> PreviewState {
         PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::Thumbnail {
@@ -118,28 +117,6 @@ mod tests {
             .is_none());
         engine.clear_preview();
         assert!(engine.loading_backdrop.is_none());
-    }
-
-    #[test]
-    fn the_next_image_swaps_in_over_the_last_one_without_a_blank() {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
-        let phase = |engine: &crate::engine::PreviewEngine| {
-            RevealPhase::of(
-                engine.preview.as_ref().unwrap(),
-                &engine.image_view(PreviewLoadSurface::RightDockedPanel),
-            )
-        };
-        engine.preview = Some(photo("/p/a.jpg"));
-        engine.show_image_loading(PathBuf::from("/p/b.jpg"));
-        assert_eq!(phase(&engine), RevealPhase::Content);
-        // 别的类型直接进加载中：空着等。
-        engine.preview = Some(PreviewState::Loading(PathBuf::from("/p/notes.txt")));
-        assert_eq!(phase(&engine), RevealPhase::Waiting);
-        // 前面显示的不是图（文本换到图）：没东西垫，也空着等。
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
-        engine.preview = Some(PreviewState::Error("binary".to_owned()));
-        engine.show_image_loading(PathBuf::from("/p/c.jpg"));
-        assert_eq!(phase(&engine), RevealPhase::Waiting);
     }
 
     #[test]

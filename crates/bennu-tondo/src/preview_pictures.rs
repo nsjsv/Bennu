@@ -5,8 +5,8 @@
 //!
 //! 预览的模型里存 iced 的图是过渡：iced 删掉时模型直接存 Tondo 的图，这一层跟着删。
 
-use bennu_ui_types::image::{Handle, Id};
 use bennu_ui_types::image::Bytes;
+use bennu_ui_types::image::{Handle, Id};
 
 /// 至少留几张：正在看的、垫着的上一张、各自的占位小图。
 const KEPT: usize = 4;

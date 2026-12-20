@@ -1,11 +1,10 @@
 use std::path::PathBuf;
 
+use bennu_ui_types::{Point, Rectangle, Size};
 use desktop_linux::{
     FileClipboardOperation, FileClipboardSelection, WaylandDndDropOrigin, WaylandDndDropPosition,
-    WaylandDndFileDrop,
-    WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
+    WaylandDndFileDrop, WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
-use bennu_ui_types::{Point, Rectangle, Size};
 
 use super::super::FileBrowser;
 use crate::config;

@@ -4,11 +4,12 @@ use std::path::PathBuf;
 use bennu_state::StateDatabase;
 use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
+use bennu_ui_types::keyboard;
+use bennu_ui_types::{event, mouse, window, Point};
 use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
-    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop,
-    WaylandFileDragSourceEvent, WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
-    WaylandWindowHandle,
+    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop, WaylandFileDragSourceEvent,
+    WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId, WaylandWindowHandle,
 };
 use file_core::{
     DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
@@ -18,8 +19,6 @@ use file_search::{
     SearchHit, SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
 };
-use bennu_ui_types::keyboard;
-use bennu_ui_types::{event, mouse, window, Point};
 
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::archive_extraction::ArchiveExtractionMessage;

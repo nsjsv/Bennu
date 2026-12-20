@@ -112,11 +112,9 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let main_window = browser.main_window;
 
-    drop(
-        browser.update(crate::model::Message::MainWindowLaidOut(bennu_ui_types::Size::new(
-            943.4, 1028.9,
-        ))),
-    );
+    drop(browser.update(crate::model::Message::MainWindowLaidOut(
+        bennu_ui_types::Size::new(943.4, 1028.9),
+    )));
     assert_eq!(browser.main_window_width, 943.4);
     assert_eq!(browser.main_window_height, 1028.9);
 

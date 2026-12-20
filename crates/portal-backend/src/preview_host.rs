@@ -11,9 +11,9 @@ use bennu_theme::pointer_tracker::PointerPosition;
 use std::path::PathBuf;
 
 use crate::task::{PortalTask, Task};
+use bennu_ui_types::window;
 use file_core::archive_path_identity;
 use file_core::{ArchivePathIdentity, FileKind, ScanOptions};
-use bennu_ui_types::window;
 
 use bennu_preview::commands::preview::image_preview_dimensions_command;
 use bennu_preview::engine::{

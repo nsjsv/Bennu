@@ -1,9 +1,9 @@
 use crate::task::Task;
+use bennu_ui_types::Point;
 use desktop_linux::{
     WaylandDndDropOrigin, WaylandDndDropPosition, WaylandDndFileDrop, WaylandFileDragSessionId,
     WaylandFileDragSourceEvent, WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
-use bennu_ui_types::Point;
 
 use crate::app::FileBrowser;
 use crate::file_drag_hit_test_bounds::{

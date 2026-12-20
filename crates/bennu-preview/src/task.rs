@@ -75,7 +75,11 @@ pub(crate) fn preview_window<T: Send + 'static>(
 }
 
 /// 宿主给的这块滚动区滚到这里。
-pub(crate) fn scroll_to<T: Send + 'static>(region: bennu_ui_types::widget::Id, x: f32, y: f32) -> Task<T> {
+pub(crate) fn scroll_to<T: Send + 'static>(
+    region: bennu_ui_types::widget::Id,
+    x: f32,
+    y: f32,
+) -> Task<T> {
     Task::request(PreviewRequest::ScrollTo { region, x, y })
 }
 

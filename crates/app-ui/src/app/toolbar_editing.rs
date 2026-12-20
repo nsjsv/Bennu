@@ -3,8 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use bennu_ui_types::Point;
 use crate::task::{Task, UiTask};
+use bennu_ui_types::Point;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::Message;

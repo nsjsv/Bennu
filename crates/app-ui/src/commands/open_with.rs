@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
+use bennu_ui_types::image::Handle;
 use desktop_linux::{ApplicationIcon, ApplicationLaunch, DefaultOpenings, TerminalChoice};
 use file_core::mime::MimeDatabase;
 use futures::stream::{self, StreamExt};
-use bennu_ui_types::image::Handle;
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 

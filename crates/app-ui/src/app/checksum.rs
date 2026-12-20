@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::task::Task;
+use bennu_ui_types::stream;
 use file_core::{
     algorithms_matching_digest, compute_file_checksums, find_checksum_entry, is_plausible_digest,
     parse_checksum_file, ChecksumAlgorithm, ChecksumFileContent, FileChecksums, FileKind,
 };
 use futures::SinkExt;
-use bennu_ui_types::stream;
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;

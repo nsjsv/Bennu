@@ -13,9 +13,9 @@ mod toolbar_button_tests;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use desktop_linux::{DroppedPayload, FileAccess, FileClipboardOperation};
-use bennu_ui_types::Point;
 use crate::task::Task;
+use bennu_ui_types::Point;
+use desktop_linux::{DroppedPayload, FileAccess, FileClipboardOperation};
 
 use super::super::FileBrowser;
 use super::drag::{resolve_file_drag_target, safe_file_drop_target};

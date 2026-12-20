@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
+use bennu_ui_types::image;
 use desktop_linux::{
     DropAcceptance, WaylandDataDevice, WaylandDndEvent, WaylandFileDragSessionId, WaylandWindowDnd,
     WaylandWindowHandle,
 };
-use bennu_ui_types::image;
 
 use super::FileBrowser;
 use crate::model::{BrowserLocation, Message};

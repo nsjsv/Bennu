@@ -458,7 +458,8 @@ async fn a_full_screen_program_moves_to_the_terminal_panel_and_keeps_running() {
     );
     drive(&mut browser, navigated).await;
     let y = bennu_ui_types::keyboard::Key::Character("y".into());
-    let keys = browser.terminal_panel_keyboard_input(&y, &y, bennu_ui_types::keyboard::Modifiers::empty());
+    let keys =
+        browser.terminal_panel_keyboard_input(&y, &y, bennu_ui_types::keyboard::Modifiers::empty());
     drive(&mut browser, keys.expect("the terminal takes the keys")).await;
     browser
         .terminal_panel

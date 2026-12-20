@@ -23,8 +23,8 @@ pub(crate) mod view;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bennu_ui_types::Point;
 use crate::task::{Task, UiTask};
+use bennu_ui_types::Point;
 
 use crate::app::FileBrowser;
 use crate::model::Message;

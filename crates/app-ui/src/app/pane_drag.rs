@@ -1,5 +1,5 @@
 use crate::task::Task;
-use bennu_ui_types::{Point};
+use bennu_ui_types::Point;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::{

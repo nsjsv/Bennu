@@ -7,9 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
+use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, EntryMetadata};
 use file_core::FileKind;
-use bennu_ui_types::window;
 
 use bennu_preview::preview::PreviewWindowProfile;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewState};

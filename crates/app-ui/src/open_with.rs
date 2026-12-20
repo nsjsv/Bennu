@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bennu_ui_types::image::Handle;
 use desktop_linux::{
     Application, ApplicationIcon, ApplicationLaunch, CommandHost, TypeApplications,
 };
-use bennu_ui_types::image::Handle;
 
 /// 一次对话框；结果按它对上号，关掉或换了对话框之后晚到的丢掉。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

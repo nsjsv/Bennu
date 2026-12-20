@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_localization::tr;
+use bennu_ui_types::image as iced_image;
 use futures::channel::mpsc::Sender as IcedSender;
 use futures::{SinkExt, Stream};
-use bennu_ui_types::image as iced_image;
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
 use tondo_ui::Subscription;

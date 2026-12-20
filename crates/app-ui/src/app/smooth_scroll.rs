@@ -2,8 +2,8 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use bennu_ui_types::mouse;
 use crate::task::Task;
+use bennu_ui_types::mouse;
 
 use super::FileBrowser;
 use crate::config::ViewDensityLevel;
@@ -79,11 +79,9 @@ pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> bennu_ui_types::widg
         ScrollbarRegion::ColumnBrowser(pane_id) => {
             bennu_ui_types::widget::Id::from(format!("column-browser-{}", pane_id.key()))
         }
-        ScrollbarRegion::Column { pane_id, directory } => bennu_ui_types::widget::Id::from(format!(
-            "column-scroll-{}-{}",
-            pane_id.key(),
-            path_hash(directory)
-        )),
+        ScrollbarRegion::Column { pane_id, directory } => bennu_ui_types::widget::Id::from(
+            format!("column-scroll-{}-{}", pane_id.key(), path_hash(directory)),
+        ),
         ScrollbarRegion::PreviewDocument => bennu_ui_types::widget::Id::new("preview-document"),
     }
 }

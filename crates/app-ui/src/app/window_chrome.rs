@@ -1,5 +1,5 @@
-use bennu_ui_types::window;
 use crate::task::{ask_window, Task};
+use bennu_ui_types::window;
 
 use super::FileBrowser;
 use crate::model::{Message, WindowFrameState};

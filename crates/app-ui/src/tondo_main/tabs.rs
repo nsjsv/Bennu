@@ -137,7 +137,9 @@ fn split_drag(
         })
         .on_drag(pointer_at)
         .on_release(|shell: &mut MainShell| {
-            shell.dispatch(Message::WindowPointerReleased(bennu_ui_types::event::Status::Ignored));
+            shell.dispatch(Message::WindowPointerReleased(
+                bennu_ui_types::event::Status::Ignored,
+            ));
         })
         .into()
 }

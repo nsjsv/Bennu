@@ -185,7 +185,14 @@ fn drag_icon_fade(position: bennu_ui_types::Vector) -> Option<f32> {
 fn entry_group_svg(
     canvas_width: u32,
     canvas_height: u32,
-    tiles: &[(bennu_ui_types::Vector, f32, f32, f32, f32, &FileDragIconEntry)],
+    tiles: &[(
+        bennu_ui_types::Vector,
+        f32,
+        f32,
+        f32,
+        f32,
+        &FileDragIconEntry,
+    )],
     palette: FileDragPillPalette,
 ) -> Result<String, String> {
     let content = hex_color(palette.content);

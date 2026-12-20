@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use bennu_ui_types::Point;
 use desktop_linux::{
     WaylandFileDragSessionId, WaylandFileDropTargetSessionId, X11FileDropTargetSessionId,
 };
-use bennu_ui_types::Point;
 
 use super::{BrowserPaneId, FileDropHitTestBounds, SidebarBookmarkDropSlot};
 

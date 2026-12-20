@@ -194,8 +194,10 @@ fn entries_inside_are_never_read_by_path_behind_the_users_back() {
     assert!(browser.is_seen_as_administrator(Path::new("/srv/locked/secret.txt")));
     assert!(!browser.is_seen_as_administrator(Path::new("/srv/other.txt")));
     assert!(!browser.tab().location.counts_folder_items());
-    let menu =
-        browser.entry_menu_state(PathBuf::from("/srv/locked/secret.txt"), bennu_ui_types::Point::ORIGIN);
+    let menu = browser.entry_menu_state(
+        PathBuf::from("/srv/locked/secret.txt"),
+        bennu_ui_types::Point::ORIGIN,
+    );
     assert_eq!(menu.place, FileMenuPlace::Administrator);
 }
 
@@ -339,9 +341,12 @@ fn merging_into_an_administrator_folder_is_left_to_the_transfer() {
 fn the_administrator_menus_offer_copy_cut_and_paste() {
     let mut browser = opened("/srv/locked");
     listed(&mut browser, Ok(entries_of("/srv/locked")));
-    let entry =
-        browser.entry_menu_state(PathBuf::from("/srv/locked/secret.txt"), bennu_ui_types::Point::ORIGIN);
-    let blank = browser.blank_menu_state(PathBuf::from("/srv/locked"), bennu_ui_types::Point::ORIGIN);
+    let entry = browser.entry_menu_state(
+        PathBuf::from("/srv/locked/secret.txt"),
+        bennu_ui_types::Point::ORIGIN,
+    );
+    let blank =
+        browser.blank_menu_state(PathBuf::from("/srv/locked"), bennu_ui_types::Point::ORIGIN);
     assert_eq!(entry.place, FileMenuPlace::Administrator);
     assert_eq!(blank.place, FileMenuPlace::Administrator);
 }

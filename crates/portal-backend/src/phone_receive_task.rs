@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::task::Task;
 use bennu_state::{StoredPath, UserSettingsStore};
-use futures::{SinkExt, StreamExt};
 use bennu_ui_types::window;
+use futures::{SinkExt, StreamExt};
 use local_send::{LinkEvent, LinkReceiveConfig, LinkReceiveServer, ReceivedOutcome};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;

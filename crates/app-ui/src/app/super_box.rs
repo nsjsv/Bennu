@@ -208,7 +208,9 @@ impl FileBrowser {
                     self.edit_super_box_input(|super_box, context| super_box.complete(context)),
                 );
             }
-            bennu_ui_types::keyboard::Key::Named(Named::ArrowRight | Named::End) if !modifiers.shift() => {
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowRight | Named::End)
+                if !modifiers.shift() =>
+            {
                 return Some(self.edit_super_box_input(|super_box, context| {
                     super_box.accept_suggestion(context)
                 }));

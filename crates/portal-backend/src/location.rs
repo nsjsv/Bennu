@@ -67,7 +67,8 @@ impl PortalMemory {
         let minimum = crate::window_size::window_min_size();
         let width = self.window_width? as f32;
         let height = self.window_height? as f32;
-        (width >= minimum.width && height >= minimum.height).then(|| bennu_ui_types::Size::new(width, height))
+        (width >= minimum.width && height >= minimum.height)
+            .then(|| bennu_ui_types::Size::new(width, height))
     }
 
     /// 上次关窗时的显示方式。
@@ -240,7 +241,10 @@ mod tests {
         let memory = PortalMemory::parse_for_test(
             "window_width = 1200\nwindow_height = 800\nsidebar_width = 240\n",
         );
-        assert_eq!(memory.window_size(), Some(bennu_ui_types::Size::new(1200.0, 800.0)));
+        assert_eq!(
+            memory.window_size(),
+            Some(bennu_ui_types::Size::new(1200.0, 800.0))
+        );
         assert_eq!(memory.display_choices().sidebar_width, Some(240.0));
         let text = toml::to_string_pretty(&memory).unwrap();
         assert_eq!(PortalMemory::parse_for_test(&text), memory);

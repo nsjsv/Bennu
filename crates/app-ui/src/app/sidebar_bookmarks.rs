@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use file_core::FileKind;
-use bennu_ui_types::{Point, Rectangle};
 use crate::task::Task;
+use bennu_ui_types::{Point, Rectangle};
+use file_core::FileKind;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::animation::elapsed_fraction as sidebar_bookmark_animation_progress;

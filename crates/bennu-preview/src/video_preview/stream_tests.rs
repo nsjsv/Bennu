@@ -13,7 +13,10 @@ async fn paused_stream_shows_one_frame_then_waits_and_resumes_without_restarting
     };
     let probe = probe_video_preview(path.clone()).await.expect("probe");
     let video = probe.video.expect("picture");
-    let plan = Arc::new(FramePlan::new(&video, bennu_ui_types::Size::new(1920, 1080)));
+    let plan = Arc::new(FramePlan::new(
+        &video,
+        bennu_ui_types::Size::new(1920, 1080),
+    ));
     let clock = PlaybackClock::new(false);
     let segment = VideoSegment {
         path,
@@ -72,7 +75,10 @@ async fn faster_playback_puts_out_fewer_frames_paced_by_the_faster_clock() {
     clock.set_speed(triple);
     let segment = VideoSegment {
         path,
-        plan: Arc::new(FramePlan::new(&video, bennu_ui_types::Size::new(1920, 1080))),
+        plan: Arc::new(FramePlan::new(
+            &video,
+            bennu_ui_types::Size::new(1920, 1080),
+        )),
         clock: Arc::clone(&clock),
         generation: 1,
         start: Duration::ZERO,

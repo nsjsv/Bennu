@@ -20,8 +20,8 @@ use std::collections::HashMap;
 
 use bennu_localization::tr;
 use bennu_tondo::Pictures;
-use futures::StreamExt;
 use bennu_ui_types::window;
+use futures::StreamExt;
 use tondo::{KeyInput, Transfer};
 use tondo_ui::{
     Activation, App, ClipboardWrite, Element, Handle, Labels, Parent, Theme, Window, WindowId,

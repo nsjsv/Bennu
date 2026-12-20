@@ -76,7 +76,12 @@ async fn a_name_pattern_picks_files_here_and_the_steps_run_and_undo_at_once() {
         Some(2),
         "* skips dot files"
     );
-    press(&mut browser, enter(), bennu_ui_types::keyboard::Modifiers::empty()).await;
+    press(
+        &mut browser,
+        enter(),
+        bennu_ui_types::keyboard::Modifiers::empty(),
+    )
+    .await;
 
     assert!(browser.super_box.is_none());
     assert_eq!(std::fs::read(root.join("备份/a.txt")).unwrap(), b"a.txt");
@@ -104,7 +109,12 @@ async fn an_action_by_name_runs_on_the_selection() {
     browser.select_path(root.join("a.txt"));
 
     type_in_box(&mut browser, "| 整理").await;
-    press(&mut browser, enter(), bennu_ui_types::keyboard::Modifiers::empty()).await;
+    press(
+        &mut browser,
+        enter(),
+        bennu_ui_types::keyboard::Modifiers::empty(),
+    )
+    .await;
 
     assert!(root.join("整理好/a.txt").exists());
     assert!(root.join("b.txt").exists(), "only the selection");

@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 bennu-localization = { path = "../bennu-localization" }
+# 界面字体库（选字体、量等宽字宽、给 SVG 找字）；和 Tondo 排版用的同一个版本。
+cosmic-text = "0.15"
 # 选字体（跟随系统、汉字回退到黑体）和界面框架共用一份。
 tondo = { path = "../tondo" }
 # 这里只声明主题/部件编译所需的 iced core、widget 和平台 feature；renderer

@@ -3,7 +3,8 @@
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::RenderableContent;
 use alacritty_terminal::vte::ansi::{Color as TermColor, CursorShape, NamedColor};
-use iced::{Color, Theme};
+use bennu_theme::UiColorRoles;
+use tondo::Color;
 
 use alacritty_terminal::term::search::Match;
 
@@ -82,15 +83,14 @@ pub(crate) struct Highlight {
 }
 
 impl Highlight {
-    pub(crate) fn for_theme(theme: &Theme) -> Self {
-        let palette = theme.extended_palette();
+    pub(crate) fn for_theme(theme: &UiColorRoles) -> Self {
         Self {
-            selection_background: palette.primary.weak.color,
-            selection_text: palette.primary.weak.text,
-            match_background: palette.warning.weak.color,
-            match_text: palette.warning.weak.text,
-            current_match_background: palette.warning.strong.color,
-            current_match_text: palette.warning.strong.text,
+            selection_background: theme.primary_container,
+            selection_text: theme.on_primary_container,
+            match_background: theme.tertiary_container,
+            match_text: theme.on_tertiary_container,
+            current_match_background: theme.tertiary,
+            current_match_text: theme.on_tertiary,
         }
     }
 }
@@ -362,6 +362,13 @@ impl PaintBuilder {
 
 #[cfg(test)]
 mod tests {
+    fn dark() -> bennu_theme::UiColorRoles {
+        bennu_theme::ApplicationTheme::new(bennu_theme::AppearanceMode::Dark).active(
+            bennu_theme::ThemeMode::Dark,
+            bennu_theme::ColorSchemePreset::Default,
+        )
+    }
+
     use alacritty_terminal::index::Side;
     use alacritty_terminal::selection::{Selection, SelectionType};
 
@@ -375,8 +382,8 @@ mod tests {
         let term = emulator.lock();
         paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
-            Highlight::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
+            Highlight::for_theme(&dark()),
             focused,
             GridMarks::default(),
         )
@@ -422,7 +429,7 @@ mod tests {
             .collect();
         // 蓝底两格一段；反色的两格用前景色当底，又是一段。
         assert_eq!(spans, vec![(0, 0, 2), (0, 3, 2)]);
-        let palette = Palette::for_theme(&Theme::Dark);
+        let palette = Palette::for_theme(&dark());
         assert_eq!(
             paint.backgrounds[1].color,
             palette.color(
@@ -441,10 +448,10 @@ mod tests {
             Selection::new(SelectionType::Simple, grid_point(&term, 0, 0), Side::Left);
         selection.update(grid_point(&term, 0, 5), Side::Right);
         term.selection = Some(selection);
-        let highlight = Highlight::for_theme(&Theme::Dark);
+        let highlight = Highlight::for_theme(&dark());
         let paint = paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
             highlight,
             false,
             GridMarks::default(),
@@ -505,10 +512,10 @@ mod tests {
         let first = grid_point(&term, 0, 0)..=grid_point(&term, 0, 1);
         let second = grid_point(&term, 0, 3)..=grid_point(&term, 0, 4);
         let matches = [first, second.clone()];
-        let highlight = Highlight::for_theme(&Theme::Dark);
+        let highlight = Highlight::for_theme(&dark());
         let paint = paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
             highlight,
             false,
             GridMarks {
@@ -538,8 +545,8 @@ mod tests {
         let term = emulator.lock();
         let paint = paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
-            Highlight::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
+            Highlight::for_theme(&dark()),
             false,
             GridMarks {
                 link: Some(ScreenSpan {

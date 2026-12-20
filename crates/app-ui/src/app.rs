@@ -157,7 +157,7 @@ mod x11_dnd;
 
 pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
-pub(crate) use super_box::{SuperBoxMessage};
+pub(crate) use super_box::SuperBoxMessage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -166,14 +166,11 @@ use std::time::Duration;
 
 use crate::subscription::Subscription;
 use crate::task::{Task, UiTask};
-use desktop_linux::{
-    DesktopActivationEvent, DesktopActivationRuntime,
-    TerminalChoice,
-};
+use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
 use file_core::ScanOptions;
 use iced::keyboard;
 use iced::window;
-use iced::{Point, Theme};
+use iced::Point;
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
@@ -217,9 +214,9 @@ use crate::model::{
     FileDropSessionState, FilePropertiesState, IconGridExpansionState, IconGridViewport,
     ListColumnKind, Message, PaneAddressBarTransition, PaneAddressEditingSession,
     PaneDragPointerPress, PaneDragState, PreviewState, PreviewWindowProfile, SearchServiceState,
-    SettingsCategory, SettingsSubpage, SidebarBookmarkDragState,
-    SidebarBookmarkDropSlot, SidebarLocation, StartupDirectoryValidationRequest, TabDragState,
-    TransferConflictState, TrashRefreshState,
+    SettingsCategory, SettingsSubpage, SidebarBookmarkDragState, SidebarBookmarkDropSlot,
+    SidebarLocation, StartupDirectoryValidationRequest, TabDragState, TransferConflictState,
+    TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -1185,14 +1182,13 @@ impl FileBrowser {
         Subscription::batch(subscriptions)
     }
 
-    pub(crate) fn theme(&self, _window: window::Id) -> Theme {
+    pub(crate) fn theme(&self, _window: window::Id) -> bennu_theme::UiColorRoles {
         self.application_theme
             .active(self.user_config.theme_mode, self.user_config.color_scheme)
     }
 
     /// 现在是深色（跟随系统时按系统）：Tondo 画的窗口跟着它。
     pub(crate) fn is_dark(&self) -> bool {
-        self.theme(self.main_window).extended_palette().is_dark
+        self.theme(self.main_window).mode == AppearanceMode::Dark
     }
-
 }

@@ -4,7 +4,10 @@
 //! 层次靠“把文字色按比例混进底色”得到，结果是实色，叠在哪个容器上都一样。混色在 OKLab 里做：在 sRGB 里混，深色主题的
 //! 层次会挤在一起、浅色主题又拉得太开；OKLab 里等比例混出来的台阶看起来一样大。
 
-use iced::Color;
+use tondo::Color;
+
+const BLACK: Color = Color::hex(0x000000);
+const WHITE: Color = Color::hex(0xffffff);
 
 use super::{AppearanceMode, UiColorRoles};
 
@@ -111,7 +114,7 @@ impl UiColorRoles {
         } = colors;
         // 所有面都按配色自己的文字色混出来，层次比例对每套配色一样。
         let layer = |amount| mix(background, scheme_text, amount);
-        let sidebar = mix(background, Color::BLACK, layers.recessed);
+        let sidebar = mix(background, BLACK, layers.recessed);
         let low = layer(layers.low);
         let card = layer(layers.card);
         let hover = layer(layers.hover);
@@ -195,23 +198,23 @@ fn readable_on(color: Color, toward: Color, surfaces: &[Color], min_contrast: f3
 /// 文字再往外推就只剩纯黑（浅色）或纯白（深色）。
 fn extreme_text(mode: AppearanceMode) -> Color {
     match mode {
-        AppearanceMode::Light => Color::BLACK,
-        AppearanceMode::Dark => Color::WHITE,
+        AppearanceMode::Light => BLACK,
+        AppearanceMode::Dark => WHITE,
     }
 }
 
 /// 放在实色（强调色按钮、开关圆点、状态色徽标）上的字：优先白色，饱和的强调色上白字
 /// 最干净；白色不到 3:1 时（浅黄、浅绿、默认配色深色下的白色强调）才用黑色。
 fn label_on(fill: Color) -> Color {
-    if contrast_ratio(Color::WHITE, fill) >= MIN_LABEL_CONTRAST {
-        Color::WHITE
+    if contrast_ratio(WHITE, fill) >= MIN_LABEL_CONTRAST {
+        WHITE
     } else {
-        Color::BLACK
+        BLACK
     }
 }
 
 pub(super) const fn rgb(value: u32) -> Color {
-    Color::from_rgb8((value >> 16) as u8, (value >> 8) as u8, value as u8)
+    Color::hex(value)
 }
 
 /// OKLab 里从 `from` 走向 `to` 的 `amount`（0..=1）。
@@ -281,10 +284,11 @@ impl Oklab {
         let l = (self.l + 0.396_337_78 * self.a + 0.215_803_76 * self.b).powi(3);
         let m = (self.l - 0.105_561_346 * self.a - 0.063_854_17 * self.b).powi(3);
         let s = (self.l - 0.089_484_18 * self.a - 1.291_485_5 * self.b).powi(3);
-        Color::from_rgb(
+        Color::rgba(
             from_linear(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
             from_linear(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
             from_linear(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+            1.0,
         )
     }
 }
@@ -313,8 +317,8 @@ mod tests {
 
     #[test]
     fn contrast_matches_the_wcag_reference_values() {
-        assert!((contrast_ratio(Color::WHITE, Color::BLACK) - 21.0).abs() < 0.01);
-        assert!((contrast_ratio(rgb(0x777777), Color::WHITE) - 4.48).abs() < 0.02);
+        assert!((contrast_ratio(WHITE, BLACK) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(rgb(0x777777), WHITE) - 4.48).abs() < 0.02);
     }
 
     #[test]

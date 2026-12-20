@@ -965,8 +965,8 @@ mod theme_selection_tests {
                     browser.user_config.theme_mode,
                     browser.user_config.color_scheme
                 )
-                .extended_palette()
-                .is_dark
+                .mode
+                == bennu_theme::AppearanceMode::Dark
         );
     }
 
@@ -980,33 +980,21 @@ mod theme_selection_tests {
         drop(browser.update(Message::ThemeModeSelected(ThemeMode::Dark)));
 
         assert_eq!(browser.user_config.theme_mode, ThemeMode::Dark);
-        assert!(
-            browser
-                .theme(browser.main_window)
-                .extended_palette()
-                .is_dark
-        );
+        assert!(browser.theme(browser.main_window).mode == bennu_theme::AppearanceMode::Dark);
     }
 
     #[test]
     fn a_system_mode_change_restyles_the_windows_right_away() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        assert!(
-            !browser
-                .theme(browser.main_window)
-                .extended_palette()
-                .is_dark
+        assert_eq!(
+            browser.theme(browser.main_window).mode,
+            bennu_theme::AppearanceMode::Light
         );
 
         drop(browser.update(Message::SystemModeChanged(
             bennu_theme::AppearanceMode::Dark,
         )));
 
-        assert!(
-            browser
-                .theme(browser.main_window)
-                .extended_palette()
-                .is_dark
-        );
+        assert!(browser.theme(browser.main_window).mode == bennu_theme::AppearanceMode::Dark);
     }
 }

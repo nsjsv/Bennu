@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# SVG 里的字按界面字体库挑文件（字体库的类型）；和 Tondo 排版用的同一个版本。
+cosmic-text = "0.15"
 # workspace 的 iced 定义 feature 只能追加不能削减，故此处单独声明需要的 feature。
 # 渲染器：视频画面部件在 wgpu 上画自定义图元、软件渲染（tiny-skia）时退回图片，
 # 两个渲染器都要认得（`iced_renderer::fallback::Renderer` 的两个分支），所以声明

@@ -35,9 +35,9 @@ pub fn of(roles: &UiColorRoles, preset: ColorSchemePreset) -> Theme {
 }
 
 fn tinted(base: &Palette, roles: &UiColorRoles, dark: bool) -> Palette {
-    let background = color(roles.background);
-    let text = color(roles.on_background);
-    let accent = color(roles.primary);
+    let background = roles.background;
+    let text = roles.on_background;
+    let accent = roles.primary;
     let (lightness, chroma, hue) = background.to_oklch();
     let card = base.card.to_oklch().0;
     // 这一层比内容区亮（暗）多少，照样推。
@@ -61,7 +61,7 @@ fn tinted(base: &Palette, roles: &UiColorRoles, dark: bool) -> Palette {
         muted: between(base.muted),
         faint: between(base.faint),
         accent,
-        on_accent: color(roles.on_primary),
+        on_accent: roles.on_primary,
         accent_soft: background.mix(accent, soft),
         on_accent_soft: text,
         selection: accent.with_alpha(0.30),
@@ -84,10 +84,6 @@ pub fn tag_dot(color: TagColor) -> Dot {
         TagColor::Purple => Dot::Hue(305.0),
         TagColor::Gray => Dot::Gray,
     }
-}
-
-fn color(color: iced_core::Color) -> Color {
-    Color::rgba(color.r, color.g, color.b, color.a)
 }
 
 #[cfg(test)]
@@ -113,7 +109,7 @@ mod tests {
             ] {
                 let roles = ApplicationTheme::new(AppearanceMode::Light).scheme_roles(mode, preset);
                 let palette = tinted(&base.palette, &roles, mode == ThemeMode::Dark);
-                let background = super::color(roles.background);
+                let background = roles.background;
                 assert_eq!(palette.card, background, "{preset:?} {mode:?}");
                 let step =
                     |of: tondo::Color, card: tondo::Color| of.to_oklch().0 - card.to_oklch().0;

@@ -166,7 +166,7 @@ impl PortalShell {
 
     /// 界面是深色的：彩色文件图标、标签色按它挑深浅。
     fn dark(&self) -> bool {
-        bennu_theme::ui_colors(&self.daemon.look.theme).mode == bennu_theme::AppearanceMode::Dark
+        self.daemon.look.theme.mode == bennu_theme::AppearanceMode::Dark
     }
 
     /// 发给窗口 `window` 的会话。
@@ -433,7 +433,7 @@ impl App for PortalShell {
     }
 
     fn theme(&self) -> Theme {
-        let roles = bennu_theme::ui_colors(&self.daemon.look.theme);
+        let roles = self.daemon.look.theme;
         bennu_tondo::theme::of(&roles, self.daemon.look.color_scheme)
     }
 

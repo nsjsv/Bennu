@@ -11,19 +11,6 @@ fn matugen() -> MatugenColors {
 }
 
 #[test]
-fn roles_survive_the_round_trip_through_the_iced_theme() {
-    let theme = ApplicationTheme::new(AppearanceMode::Light);
-    for (theme_mode, _) in MODES {
-        for preset in ColorSchemePreset::ALL {
-            assert_eq!(
-                ui_colors(&theme.active(theme_mode, preset)),
-                theme.scheme_roles(theme_mode, preset)
-            );
-        }
-    }
-}
-
-#[test]
 fn default_scheme_is_black_white_and_gray_without_any_tint() {
     let theme = ApplicationTheme::new(AppearanceMode::Light);
     let gray =
@@ -103,8 +90,8 @@ fn automatic_mode_follows_the_system_and_fixed_modes_ignore_it() {
         assert_eq!(
             theme
                 .active(ThemeMode::Automatic, ColorSchemePreset::Nord)
-                .extended_palette()
-                .is_dark,
+                .mode
+                == AppearanceMode::Dark,
             system_mode == AppearanceMode::Dark
         );
     }
@@ -117,4 +104,3 @@ fn theme_modes_keep_their_stable_config_values() {
         ["light", "dark", "automatic"]
     );
 }
-

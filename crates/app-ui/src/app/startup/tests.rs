@@ -702,10 +702,9 @@ fn loaded_user_config_applies_saved_theme_selection() {
                 browser.user_config.theme_mode,
                 browser.user_config.color_scheme
             )
-            .extended_palette()
-            .is_dark
+            .mode
+            == bennu_theme::AppearanceMode::Dark
     );
     assert_eq!(browser.user_config.theme_mode, ThemeMode::Dark);
     assert_eq!(browser.user_config.color_scheme, ColorSchemePreset::Nord);
 }
-

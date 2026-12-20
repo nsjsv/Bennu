@@ -2,19 +2,17 @@ use std::path::{Path, PathBuf};
 
 use crate::task::Task;
 use desktop_linux::{
-    DropAcceptance, WaylandDataDevice, WaylandDndEvent,
-    WaylandFileDragSessionId, WaylandWindowDnd, WaylandWindowHandle,
+    DropAcceptance, WaylandDataDevice, WaylandDndEvent, WaylandFileDragSessionId, WaylandWindowDnd,
+    WaylandWindowHandle,
 };
 use iced::widget::image;
 
 use super::FileBrowser;
-use crate::appearance::subtle_border_color;
 use crate::model::{BrowserLocation, Message};
 use crate::wayland_drag_icon::{
     file_drag_display_name, file_drag_group_summary_text, render_wayland_file_drag_icon,
     FileDragIconEntry, FileDragPillPalette,
 };
-use bennu_theme::ui_colors;
 
 /// 拖出位图中光标与单胶囊回退内容之间的缝隙。
 const DRAG_ICON_CURSOR_GAP: f32 = 6.0;
@@ -90,15 +88,14 @@ impl FileBrowser {
 
     /// 拖拽图标配色:与窗口内 drag_preview_panel 同源取自当前主题。
     fn file_drag_pill_palette(&self) -> FileDragPillPalette {
-        let theme = self
+        let colors = self
             .application_theme
             .active(self.user_config.theme_mode, self.user_config.color_scheme);
-        let colors = ui_colors(&theme);
         FileDragPillPalette {
             background: colors.surface_bright,
-            border: subtle_border_color(&theme),
+            border: colors.outline_variant,
             content: colors.on_surface,
-            dark: theme.extended_palette().is_dark,
+            dark: colors.mode == bennu_theme::AppearanceMode::Dark,
         }
     }
 
@@ -228,7 +225,7 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    
+
     use super::*;
 
     fn browser_with_wayland_runtime() -> FileBrowser {

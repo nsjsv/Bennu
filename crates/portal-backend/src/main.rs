@@ -270,7 +270,10 @@ pub(crate) fn test_daemon() -> PickerDaemon {
     PickerDaemon {
         windows: HashMap::new(),
         look: theme::PickerLook {
-            theme: iced::Theme::Light,
+            theme: bennu_theme::ApplicationTheme::new(bennu_theme::AppearanceMode::Light).active(
+                bennu_theme::ThemeMode::Light,
+                bennu_theme::ColorSchemePreset::Default,
+            ),
             color_scheme: bennu_theme::ColorSchemePreset::Default,
             sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
             window_controls: bennu_theme::window_controls::WindowControlsConfig::default(),

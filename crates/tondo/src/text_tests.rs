@@ -130,8 +130,8 @@ fn ideographs_never_lose_their_width() {
 fn the_last_fallback_loads_only_faces_with_the_missing_char() {
     use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
 
-    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
-    const ICONS: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/Iced-Icons.ttf");
+    const LATIN: &[u8] = include_bytes!("../test-data/fonts/FiraSans-Regular.ttf");
+    const ICONS: &[u8] = include_bytes!("../test-data/fonts/Iced-Icons.ttf");
     let mut db = fontdb::Database::new();
     // 一堆没有这个字的字体排在前面，有它的排在最后。
     for _ in 0..20 {
@@ -171,7 +171,7 @@ fn the_last_fallback_loads_only_faces_with_the_missing_char() {
 fn without_the_interface_font_the_first_installed_face_is_used() {
     use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
 
-    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
+    const LATIN: &[u8] = include_bytes!("../test-data/fonts/FiraSans-Regular.ttf");
     let mut db = fontdb::Database::new();
     db.load_font_data(LATIN.to_vec());
     db.set_sans_serif_family("Not Installed Sans");

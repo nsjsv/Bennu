@@ -16,7 +16,7 @@ use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
 use tondo::{
-    Color, FontStyle, FontWeight, ImeInput, Modifiers, Painter, PointerButton, PointerShape, Rect,
+    FontStyle, FontWeight, ImeInput, Modifiers, Painter, PointerButton, PointerShape, Rect,
     ScrollDelta, TextLine, Transfer, TransferKinds,
 };
 use tondo_ui::{
@@ -88,7 +88,7 @@ pub(super) fn terminal_grid(
     session: &TerminalSession,
     focused: bool,
     search: Option<&TerminalSearch>,
-    theme: &iced::Theme,
+    theme: &bennu_theme::UiColorRoles,
 ) -> Element<MainShell> {
     Element::new(TerminalGrid {
         session: session.id,
@@ -415,10 +415,6 @@ impl TerminalGrid {
     }
 }
 
-fn color(color: iced::Color) -> Color {
-    Color::rgba(color.r, color.g, color.b, color.a)
-}
-
 impl Widget<MainShell> for TerminalGrid {
     fn merge(&mut self, newer_widget: Box<dyn Widget<MainShell>>) -> Change {
         let incoming: TerminalGrid = newer(newer_widget);
@@ -466,7 +462,7 @@ impl Widget<MainShell> for TerminalGrid {
         let cell_height = self.cell.1;
         for span in &painted.backgrounds {
             let rect = self.cells(bounds, span.line, span.column, span.width, cell_height);
-            painter.fill_rect(rect, color(span.color));
+            painter.fill_rect(rect, span.color);
         }
         let stroke = cx.px(STROKE_WIDTH).round().max(1.0);
         for line in &painted.strokes {
@@ -480,7 +476,7 @@ impl Widget<MainShell> for TerminalGrid {
             for y in ys {
                 let mut rect = self.cells(bounds, line.line, line.column, line.width, stroke);
                 rect.y += y.round() as i32;
-                painter.fill_rect(rect, color(line.color));
+                painter.fill_rect(rect, line.color);
             }
         }
         if let Some(cursor) = painted.cursor {
@@ -492,7 +488,7 @@ impl Widget<MainShell> for TerminalGrid {
                 cursor.width,
                 cell_height,
             );
-            let cursor_color = color(cursor.color);
+            let cursor_color = cursor.color;
             match cursor.shape {
                 CursorShape::Underline => painter.fill_rect(
                     Rect::new(
@@ -535,10 +531,8 @@ impl Widget<MainShell> for TerminalGrid {
             // 格宽是状态机按 iced 量的等宽字体定的（列数也按它算），Tondo 挑的等宽字体宽一点窄一点时，一段 ASCII
             // 照字宽排会和格子越错越开：按格子一个字一格放。别的字一个一段，已经落在自己那一格上。
             match run.ascii {
-                true => {
-                    line.draw_in_cells(painter, cx.text, (x, top), self.cell.0, color(run.color))
-                }
-                false => line.draw(painter, cx.text, x.round() as i32, top, color(run.color)),
+                true => line.draw_in_cells(painter, cx.text, (x, top), self.cell.0, run.color),
+                false => line.draw(painter, cx.text, x.round() as i32, top, run.color),
             }
             kept.insert(key, line);
         }

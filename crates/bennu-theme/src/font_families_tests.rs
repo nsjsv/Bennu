@@ -1,5 +1,6 @@
 use super::*;
-use iced::advanced::graphics::text::cosmic_text;
+
+const FIRA_SANS_REGULAR: &[u8] = include_bytes!("../../tondo/test-data/fonts/FiraSans-Regular.ttf");
 use unicode_script::Script;
 
 /// 用 Fira Sans 的字形造出给定名字、字重的字体家族。
@@ -7,7 +8,7 @@ fn database_with_faces(faces: &[(&str, u16)]) -> fontdb::Database {
     let mut database = fontdb::Database::new();
     for &(family, weight) in faces {
         let ids = database.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(
-            iced::advanced::graphics::text::FIRA_SANS_REGULAR,
+            FIRA_SANS_REGULAR,
         )));
         for id in ids {
             let mut face = database.face(id).expect("loaded face").clone();
@@ -33,7 +34,7 @@ fn database_with_families(families: &[&str]) -> fontdb::Database {
 #[test]
 fn a_proportional_font_is_not_monospace() {
     let mut database = fontdb::Database::new();
-    database.load_font_data(iced::advanced::graphics::text::FIRA_SANS_REGULAR.to_vec());
+    database.load_font_data(FIRA_SANS_REGULAR.to_vec());
     let id = database.faces().next().expect("Fira Sans face").id;
     assert!(!has_monospace_latin(&database, id));
 }
@@ -204,10 +205,8 @@ fn each_span_of_an_ascii_word_is_shaped_with_its_own_font() {
 #[test]
 fn ideographs_never_lose_their_width() {
     let sample = "窗口透明（背后模糊）胃肯脊";
-    let mut fonts = iced::advanced::graphics::text::font_system()
-        .write()
-        .expect("font system");
-    let font_system = fonts.raw();
+    let mut fonts = FontSystem::new();
+    let font_system = &mut fonts;
     let mut buffer = cosmic_text::Buffer::new(font_system, cosmic_text::Metrics::new(17.0, 22.0));
     buffer.set_text(
         font_system,
@@ -238,8 +237,8 @@ fn ideographs_never_lose_their_width() {
 fn the_last_fallback_loads_only_faces_with_the_missing_char() {
     use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
 
-    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
-    const ICONS: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/Iced-Icons.ttf");
+    const LATIN: &[u8] = include_bytes!("../../tondo/test-data/fonts/FiraSans-Regular.ttf");
+    const ICONS: &[u8] = include_bytes!("../../tondo/test-data/fonts/Iced-Icons.ttf");
     let mut db = fontdb::Database::new();
     // 一堆没有这个字的字体排在前面，有它的排在最后。
     for _ in 0..20 {
@@ -279,7 +278,7 @@ fn the_last_fallback_loads_only_faces_with_the_missing_char() {
 fn without_the_interface_font_the_first_installed_face_is_used() {
     use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
 
-    const LATIN: &[u8] = include_bytes!("../../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf");
+    const LATIN: &[u8] = include_bytes!("../../tondo/test-data/fonts/FiraSans-Regular.ttf");
     let mut db = fontdb::Database::new();
     db.load_font_data(LATIN.to_vec());
     db.set_sans_serif_family("Not Installed Sans");

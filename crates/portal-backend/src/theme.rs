@@ -14,9 +14,8 @@ use bennu_theme::window_controls::{
 };
 use bennu_theme::{
     parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, MatugenColors,
-    ThemeMode,
+    ThemeMode, UiColorRoles,
 };
-use iced::Theme;
 use serde::{Deserialize, Serialize};
 
 /// 从主程序状态库读出的外观偏好（解析失败视为未设置）。
@@ -31,7 +30,7 @@ pub(crate) struct StoredAppearance {
 /// 选择窗、预览窗画出来的样子：一次读设置得到的配色、侧栏样式、窗口按钮（放哪边、
 /// 藏哪个）、可点控件的指针形状和文件图标（彩色还是单色），和主程序的窗口一样。
 pub(crate) struct PickerLook {
-    pub(crate) theme: Theme,
+    pub(crate) theme: UiColorRoles,
     /// 选的哪套配色：Tondo 外壳照它把配色铺成 Tondo 的明暗层次。
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
@@ -70,7 +69,7 @@ fn compose(
     system_mode: AppearanceMode,
     appearance: Option<&StoredAppearance>,
     matugen: Option<MatugenColors>,
-) -> Theme {
+) -> UiColorRoles {
     let mut theme = ApplicationTheme::new(system_mode);
     theme.replace_matugen(matugen);
     match appearance {
@@ -272,7 +271,6 @@ fn load_matugen_colors() -> Option<MatugenColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bennu_theme::ui_colors;
 
     /// 字体键与主程序设置文档同名；旧文档没有这两个键时跟随系统。
     #[test]
@@ -328,11 +326,10 @@ mod tests {
     #[test]
     fn missing_preferences_follow_the_system_mode() {
         let dark = compose(AppearanceMode::Dark, None, None);
-        assert!(dark.extended_palette().is_dark);
-        assert!(
-            !compose(AppearanceMode::Light, None, None)
-                .extended_palette()
-                .is_dark
+        assert_eq!(dark.mode, AppearanceMode::Dark);
+        assert_eq!(
+            compose(AppearanceMode::Light, None, None).mode,
+            AppearanceMode::Light
         );
     }
 
@@ -342,7 +339,7 @@ mod tests {
         let chooser = compose(AppearanceMode::Light, Some(&preferences), None);
         let main_window = ApplicationTheme::new(AppearanceMode::Light)
             .active(ThemeMode::Dark, ColorSchemePreset::Nord);
-        assert_eq!(ui_colors(&chooser), ui_colors(&main_window));
+        assert_eq!(chooser, main_window);
     }
 
     #[test]
@@ -350,15 +347,12 @@ mod tests {
         let generated = parse_matugen_colors(GENERATED).expect("fixture must be valid");
         let selected = stored(ThemeMode::Light, ColorSchemePreset::Matugen);
         let with_file = compose(AppearanceMode::Light, Some(&selected), Some(generated));
-        assert_eq!(
-            with_file.palette().background,
-            iced::Color::from_rgb8(0xfd, 0xf7, 0xff)
-        );
+        assert_eq!(with_file.background, tondo::Color::hex(0xfdf7ff));
 
         let default = stored(ThemeMode::Light, ColorSchemePreset::Default);
         assert_eq!(
-            ui_colors(&compose(AppearanceMode::Light, Some(&selected), None)),
-            ui_colors(&compose(AppearanceMode::Light, Some(&default), None))
+            compose(AppearanceMode::Light, Some(&selected), None),
+            compose(AppearanceMode::Light, Some(&default), None)
         );
     }
 

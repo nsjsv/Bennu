@@ -1,10 +1,10 @@
 //! vendor 的 cosmic-text 从 fontconfig 的缓存建系统字体列表（`fontconfig_faces`）：
 //! 建出来的必须和 fontdb 自己解析字体文件得到的一样，排版才认得出同样的字体。
 
-use iced::advanced::graphics::text::cosmic_text::fontconfig_faces::{
-    parse_font_list, FONT_LIST_FORMAT,
-};
-use iced::advanced::graphics::text::cosmic_text::fontdb;
+use cosmic_text::fontconfig_faces::{parse_font_list, FONT_LIST_FORMAT};
+use cosmic_text::fontdb;
+
+const FIRA_SANS_REGULAR: &[u8] = include_bytes!("../../tondo/test-data/fonts/FiraSans-Regular.ttf");
 
 /// 按 `FONT_LIST_FORMAT` 拼一条记录。
 fn record(fields: [&str; 8], families: &[(&str, &str)]) -> String {
@@ -177,7 +177,7 @@ fn only_faces_that_fontdb_would_load_are_listed() {
 fn fontconfig_describes_a_font_file_the_way_fontdb_parses_it() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let path = directory.path().join("FiraSans-Regular.ttf");
-    std::fs::write(&path, iced::advanced::graphics::text::FIRA_SANS_REGULAR).expect("write font");
+    std::fs::write(&path, FIRA_SANS_REGULAR).expect("write font");
     let scanned = std::process::Command::new("fc-scan")
         .arg("--format")
         .arg(FONT_LIST_FORMAT)

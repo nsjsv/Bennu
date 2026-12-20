@@ -55,9 +55,9 @@ pub(crate) struct FileDragIconEntry {
 /// 拖拽图标配色:取自当前主题,与窗口内 drag_preview_panel 同源。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FileDragPillPalette {
-    pub(crate) background: iced::Color,
-    pub(crate) border: iced::Color,
-    pub(crate) content: iced::Color,
+    pub(crate) background: tondo::Color,
+    pub(crate) border: tondo::Color,
+    pub(crate) content: tondo::Color,
     /// 深色主题：文件图标在浅色主题下有的要换浅色版（`FileIcon::for_dark_theme`）。
     pub(crate) dark: bool,
 }
@@ -346,7 +346,7 @@ fn measure_text_widths(texts: &[&str]) -> Result<Vec<f32>, String> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
-    let content = hex_color(iced::Color::BLACK);
+    let content = hex_color(tondo::Color::hex(0x000000));
     let mut rows = String::new();
     for (index, text) in texts.iter().enumerate() {
         rows.push_str(&format!(
@@ -388,7 +388,7 @@ fn font_database() -> Arc<fontdb::Database> {
     DATABASE
         .get_or_init(|| {
             let mut database =
-                fontdb::Database::clone(&iced::advanced::graphics::text::svg_font_database());
+                fontdb::Database::clone(&bennu_theme::font_families::interface_font_database());
             let preferred_families = [
                 "Noto Sans CJK SC",
                 "Noto Sans SC",
@@ -450,13 +450,12 @@ fn escape_xml_text(text: &str) -> String {
 mod tests {
     use super::*;
     use bennu_theme::file_icons::FileIcon;
-    use iced::color;
 
     fn palette() -> FileDragPillPalette {
         FileDragPillPalette {
-            background: color!(0xf8faf9),
-            border: color!(0xd9ddd9),
-            content: color!(0x1f2421),
+            background: tondo::Color::hex(0xf8faf9),
+            border: tondo::Color::hex(0xd9ddd9),
+            content: tondo::Color::hex(0x1f2421),
             dark: false,
         }
     }
@@ -476,7 +475,7 @@ mod tests {
     /// 旧测量实现的参照:每个文本独立渲染一张 512×24 画布,取整图
     /// 包围盒右边界。批量测量必须与它逐项一致,位图才会逐字节不变。
     fn reference_measure_text_width(text: &str) -> f32 {
-        let content = hex_color(iced::Color::BLACK);
+        let content = hex_color(tondo::Color::hex(0x000000));
         let svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"24\">\
 <text x=\"0\" y=\"16\" font-family=\"sans-serif\" font-size=\"12\" \

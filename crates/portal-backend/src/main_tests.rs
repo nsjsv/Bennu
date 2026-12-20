@@ -1,66 +1,6 @@
 use super::*;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
 
-/// 指针移动只在跟着指针走时才作为消息：选择窗按住左键期间每次都要，松开后只记录；
-/// 没有底部控制条的预览窗只记录。
-#[test]
-fn pointer_moves_become_messages_only_while_something_follows_them() {
-    let follows_every_move = |daemon: &PickerDaemon, window| {
-        matches!(pointer_follow(daemon, window), PointerFollow::Moves(_))
-    };
-    let mut daemon = test_daemon();
-    let picker = window::Id::unique();
-    assert!(matches!(
-        pointer_follow(&daemon, picker),
-        PointerFollow::Still
-    ));
-    drop(update(
-        &mut daemon,
-        Message::WindowLeftPressed { window: picker },
-    ));
-    assert!(follows_every_move(&daemon, picker));
-    drop(update(
-        &mut daemon,
-        Message::PreviewPointerReleased { window: picker },
-    ));
-    assert!(!follows_every_move(&daemon, picker));
-
-    let preview = window::Id::unique();
-    daemon.preview.engine.preview_window = Some(preview);
-    assert!(matches!(
-        pointer_follow(&daemon, preview),
-        PointerFollow::Still
-    ));
-}
-/// 拖放线程借着选择窗：关窗管理器的关闭请求和顶栏的关闭按钮都先放掉它（等线程退完），关窗命令
-/// 在 update 返回后才执行。
-#[test]
-fn closing_a_chooser_window_lets_go_of_its_drag_and_drop_first() {
-    let mut daemon = test_daemon();
-    let requested = window::Id::unique();
-    let clicked = window::Id::unique();
-    for window in [requested, clicked] {
-        daemon
-            .natives
-            .insert(window, native_window::NativeWindowState::without_thread());
-    }
-
-    drop(update(
-        &mut daemon,
-        Message::WindowCloseRequested(requested),
-    ));
-    drop(window_frames::handle_window_control(
-        &mut daemon,
-        clicked,
-        bennu_theme::window_controls::WindowControlKind::Close,
-    ));
-
-    assert!(daemon.natives.is_empty());
-}
-
-use crate::subscriptions::active_media_streams;
-use crate::view::session_window_title;
-
 fn session_with_title(title: Option<&str>) -> PickerSession {
     let (reply, _receiver) = tokio::sync::oneshot::channel();
     let base = tempfile::tempdir().unwrap();
@@ -84,17 +24,16 @@ fn session_with_title(title: Option<&str>) -> PickerSession {
 #[test]
 fn window_title_prefers_caller_title() {
     let session = session_with_title(Some("导出报告"));
-    assert_eq!(session_window_title(&session), "导出报告");
+    assert_eq!(session.window_title(), "导出报告");
 }
 
 #[test]
 fn window_title_falls_back_to_kind_default() {
     let session = session_with_title(None);
-    assert_eq!(
-        session_window_title(&session),
-        bennu_localization::tr!("Save As")
-    );
+    assert_eq!(session.window_title(), bennu_localization::tr!("Save As"));
 }
+
+use crate::subscriptions::active_media_streams;
 
 #[test]
 fn media_streams_gated_by_engine_activity() {

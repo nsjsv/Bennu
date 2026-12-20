@@ -64,7 +64,7 @@ impl PortalMemory {
 
     /// 上次的窗口大小；没记过、比最小尺寸还小（手改坏了）就用默认的。
     pub(crate) fn window_size(&self) -> Option<iced::Size> {
-        let minimum = crate::view::window_min_size();
+        let minimum = crate::window_size::window_min_size();
         let width = self.window_width? as f32;
         let height = self.window_height? as f32;
         (width >= minimum.width && height >= minimum.height).then(|| iced::Size::new(width, height))

@@ -78,7 +78,7 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
     if count == 0 {
         // 读完了才说空；还在读时什么都不写。
         let message = match session.column_listed(lane) {
-            true => crate::view::empty_message(session),
+            true => session.empty_message(),
             false => String::new(),
         };
         return container(text(message).tone(Tone::Muted))

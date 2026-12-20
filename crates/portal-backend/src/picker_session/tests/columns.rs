@@ -8,11 +8,8 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
-use crate::picker_session::columns::COLUMNS_SCALE;
 use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
-use crate::picker_session::scrollbar::ScrollbarViewport;
 use crate::picker_session::{PickerViewMode, SessionMessage};
-use bennu_theme::column_geometry::ColumnEntryGeometry;
 use file_core::entry::EntryMetadata;
 use tokio::sync::oneshot;
 
@@ -139,7 +136,7 @@ fn clicking_directory_appends_and_truncates_right_side() {
 
     // 点 adir → 栏链 [root, adir]，需要扫描。
     let effect = session.update(session.column_click(0, 0, false, false));
-    assert!(matches!(effect, SessionEffect::ColumnScanAndReveal(path) if path == adir));
+    assert!(matches!(effect, SessionEffect::ColumnScan(path) if path == adir));
     assert_eq!(chain(&session), vec![root.clone(), adir.clone()]);
     scan(
         &mut session,
@@ -508,33 +505,6 @@ fn columns_storage_value_round_trips() {
 }
 
 #[test]
-fn lane_visible_window_maps_offsets_with_lane_geometry() {
-    let (mut session, _rx) = open_file_session(false);
-    let files: Vec<String> = (0..100).map(|index| format!("img{index:03}.png")).collect();
-    let names: Vec<(&str, FileKind)> = files
-        .iter()
-        .map(|name| (name.as_str(), FileKind::File))
-        .collect();
-    let lane_root = session.current_directory().unwrap().to_path_buf();
-    scan(&mut session, &lane_root, &names);
-    let lane = 0;
-    let geometry = ColumnEntryGeometry::for_scale(COLUMNS_SCALE);
-    let stride = geometry.entry_scroll_height;
-    let viewport = ScrollbarViewport {
-        offset_x: 0.0,
-        offset_y: 40.0 * stride,
-        viewport_width: 300.0,
-        viewport_height: 10.0 * stride,
-        content_width: 300.0,
-        content_height: 100.0 * stride,
-    };
-    let (first, last) = session.columns_visible_window(lane, &viewport).unwrap();
-    // 视口盖住第 40-49 行（首行起点 = padding 顶 5px），±8 行余量。
-    assert_eq!(first, 31);
-    assert_eq!(last, 57);
-}
-
-#[test]
 fn emphasis_only_lives_in_focused_lane() {
     // 栏链上父层级行不亮强调色：高亮只归焦点栏，父层级的被点开
     // 目录行走 open_child 态（视觉层职责）。
@@ -592,7 +562,7 @@ fn a_lane_selection_chosen_by_the_list_opens_a_single_folder_only() {
         paths: vec![adir.clone()],
         cursor: Some(adir.clone()),
     });
-    assert!(matches!(effect, SessionEffect::ColumnScanAndReveal(path) if path == adir));
+    assert!(matches!(effect, SessionEffect::ColumnScan(path) if path == adir));
     assert_eq!(chain(&session), vec![root.clone(), adir.clone()]);
 
     session.update(SessionMessage::ColumnEntriesChosen {

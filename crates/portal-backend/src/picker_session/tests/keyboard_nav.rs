@@ -3,32 +3,13 @@
 
 use super::{seeded_listing, session};
 use crate::picker_request::PickerKind;
-use crate::picker_session::expansion::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT, LIST_ROW_STRIDE};
+
 use crate::picker_session::scan::DirectoryScanOutcome;
-use crate::picker_session::scrollbar::{ScrollbarViewport, SessionScrollRegion};
+
 use crate::picker_session::PickerSession;
 use crate::picker_session::SelectionGesture;
-use crate::picker_session::{DirectoryScanResult, SessionEffect, SessionMessage};
+use crate::picker_session::{DirectoryScanResult, SessionMessage};
 use file_core::entry::FileKind;
-
-/// 装入列表视口缓存：溢出与否不影响键盘逻辑，这里只关心几何。
-fn install_list_viewport(session: &mut PickerSession, viewport: ScrollbarViewport) {
-    session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-        region: SessionScrollRegion::List,
-        viewport,
-    });
-}
-
-fn list_viewport(offset_y: f32, viewport_height: f32, content_height: f32) -> ScrollbarViewport {
-    ScrollbarViewport {
-        offset_x: 0.0,
-        offset_y,
-        viewport_width: 600.0,
-        viewport_height,
-        content_width: 600.0,
-        content_height,
-    }
-}
 
 fn files(session: &mut PickerSession, count: usize) {
     let names: Vec<String> = (0..count).map(|index| format!("f{index:03}.txt")).collect();
@@ -244,62 +225,6 @@ fn home_and_end_jump_cursor_to_list_bounds() {
 }
 
 #[test]
-fn page_moves_use_viewport_row_count_and_fall_back_without_viewport() {
-    let (mut paged, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    files(&mut paged, 25);
-    // 视口高 300 = 10 行步长；内容 750。
-    install_list_viewport(
-        &mut paged,
-        list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 25.0),
-    );
-
-    paged.update(SessionMessage::ListCursorMoved {
-        delta: 1,
-        gesture: SelectionGesture::Replace,
-    }); // 首按落 0
-    paged.update(SessionMessage::ListPageMoved {
-        pages: 1,
-        gesture: SelectionGesture::Replace,
-    });
-    assert_eq!(paged.list_cursor(), Some(10));
-    paged.update(SessionMessage::ListPageMoved {
-        pages: 1,
-        gesture: SelectionGesture::Replace,
-    });
-    assert_eq!(paged.list_cursor(), Some(20));
-    // 底部饱和。
-    paged.update(SessionMessage::ListPageMoved {
-        pages: 1,
-        gesture: SelectionGesture::Replace,
-    });
-    assert_eq!(paged.list_cursor(), Some(24));
-    paged.update(SessionMessage::ListPageMoved {
-        pages: -1,
-        gesture: SelectionGesture::Replace,
-    });
-    assert_eq!(paged.list_cursor(), Some(14));
-
-    // 无视口缓存（首帧探针未回）：回落 10 行。
-    let (mut fresh, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    files(&mut fresh, 25);
-    fresh.update(SessionMessage::ListCursorMoved {
-        delta: 1,
-        gesture: SelectionGesture::Replace,
-    }); // 落 0
-    fresh.update(SessionMessage::ListPageMoved {
-        pages: 1,
-        gesture: SelectionGesture::Replace,
-    });
-    assert_eq!(fresh.list_cursor(), Some(10));
-}
-
-#[test]
 fn cursor_revalidates_after_row_set_shrinks() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: false,
@@ -468,89 +393,4 @@ fn enter_and_arrow_targets_depend_on_cursor_row_kind() {
     });
     assert!(dir_session.keyboard_enter_activation().is_none());
     assert_eq!(dir_session.cursor_directory_row(), Some(0));
-}
-
-#[test]
-fn cursor_below_viewport_scrolls_to_bottom_edge() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    files(&mut session, 30);
-    // 视口在第 0-9 行；内容 900。
-    install_list_viewport(
-        &mut session,
-        list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 30.0),
-    );
-
-    let effect = session.update(SessionMessage::ListCursorJumped {
-        to_end: true,
-        gesture: SelectionGesture::Replace,
-    });
-    // 第 29 行底缘 29×30+28=898，贴底 = 898-300 = 598。
-    let expected = 29.0 * LIST_ROW_STRIDE + LIST_ROW_HEIGHT - LIST_ROW_STRIDE * 10.0;
-    assert!(
-        matches!(effect, SessionEffect::ScrollListTo { offset_y } if (offset_y - expected).abs() < f32::EPSILON)
-    );
-    // 缓存同步：scroll_to 不回发 on_scroll，连续按键靠它判断可见性。
-    assert_eq!(
-        session
-            .scrollbar_viewport_for(&SessionScrollRegion::List)
-            .unwrap()
-            .offset_y,
-        expected
-    );
-}
-
-#[test]
-fn cursor_above_viewport_scrolls_to_top_edge() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    files(&mut session, 30);
-    install_list_viewport(
-        &mut session,
-        list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 30.0),
-    );
-    session.update(SessionMessage::ListCursorJumped {
-        to_end: true,
-        gesture: SelectionGesture::Replace,
-    });
-
-    // Home：第 0 行顶缘（表头下面）在当前偏移之上 → 贴到它（与主程序同，表头滚出去）。
-    let effect = session.update(SessionMessage::ListCursorJumped {
-        to_end: false,
-        gesture: SelectionGesture::Replace,
-    });
-    assert!(
-        matches!(effect, SessionEffect::ScrollListTo { offset_y } if offset_y == LIST_HEADER_HEIGHT)
-    );
-    assert_eq!(
-        session
-            .scrollbar_viewport_for(&SessionScrollRegion::List)
-            .unwrap()
-            .offset_y,
-        LIST_HEADER_HEIGHT
-    );
-}
-
-#[test]
-fn visible_cursor_does_not_scroll() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    files(&mut session, 30);
-    install_list_viewport(
-        &mut session,
-        list_viewport(0.0, LIST_ROW_STRIDE * 10.0, LIST_ROW_STRIDE * 30.0),
-    );
-
-    // 行矩形已在视口内：不产生滚动。
-    let effect = session.update(SessionMessage::ListCursorMoved {
-        delta: 1,
-        gesture: SelectionGesture::Replace,
-    });
-    assert!(matches!(effect, SessionEffect::None));
 }

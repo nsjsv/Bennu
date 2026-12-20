@@ -23,7 +23,6 @@ use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
 
 use crate::picker_session::thumbnails::ThumbnailLoadFailed;
 use crate::picker_session::SessionMessage;
-use crate::preview_scroll::{preview_scroll_id, PreviewScrollRegion};
 use crate::thumbnail_dispatch::spawn_thumbnail_tasks;
 use crate::{Message, PickerDaemon};
 
@@ -94,7 +93,7 @@ pub(crate) fn handle_window_resized(
             daemon
                 .preview
                 .engine
-                .resize_document_preview(preview_scroll_id(PreviewScrollRegion::Document)),
+                .resize_document_preview(document_scroll_id()),
         )
         .map(Message::Preview),
         refresh_preview_thumbnail_after_resize(daemon),
@@ -430,7 +429,7 @@ impl PreviewHost {
                 Task::preview(self.engine.accept_document_preview_prepared(
                     outcome,
                     layout_size,
-                    preview_scroll_id(PreviewScrollRegion::Document),
+                    document_scroll_id(),
                 ))
             }
             DocumentPreviewMessage::PageRendered(outcome) => {
@@ -455,25 +454,22 @@ impl PreviewHost {
             },
             DocumentPreviewMessage::Zoomed(zoom) => Task::preview(
                 self.engine
-                    .zoom_document_preview(zoom, preview_scroll_id(PreviewScrollRegion::Document)),
+                    .zoom_document_preview(zoom, document_scroll_id()),
             ),
-            DocumentPreviewMessage::PageTurned(turn) => Task::preview(
-                self.engine
-                    .turn_document_page(turn, preview_scroll_id(PreviewScrollRegion::Document)),
-            ),
+            DocumentPreviewMessage::PageTurned(turn) => {
+                Task::preview(self.engine.turn_document_page(turn, document_scroll_id()))
+            }
             DocumentPreviewMessage::PageNumberEdited(draft) => {
                 Task::preview(self.engine.edit_document_page_number(draft))
             }
             DocumentPreviewMessage::PageNumberSubmitted => Task::preview(
                 self.engine
-                    .submit_document_page_number(preview_scroll_id(PreviewScrollRegion::Document)),
+                    .submit_document_page_number(document_scroll_id()),
             ),
-            DocumentPreviewMessage::Text(message) => {
-                Task::preview(self.engine.handle_document_text(
-                    message,
-                    preview_scroll_id(PreviewScrollRegion::Document),
-                ))
-            }
+            DocumentPreviewMessage::Text(message) => Task::preview(
+                self.engine
+                    .handle_document_text(message, document_scroll_id()),
+            ),
         }
     }
 
@@ -538,4 +534,9 @@ impl PreviewHost {
         }
         Task::none()
     }
+}
+
+/// 预览窗分页文档滚动区的编号（引擎按它要滚动区滚到哪）。进程至多一个预览窗，固定的就唯一。
+fn document_scroll_id() -> iced::widget::Id {
+    iced::widget::Id::new("portal-preview-document")
 }

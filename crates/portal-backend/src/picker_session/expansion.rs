@@ -1,19 +1,9 @@
 //! 目录展开/收起动画（访达列表语义）：动画进度推进、行级联同步与
 //! 收起完成后的行重建。独立成文件控制 mod.rs 的行数。
 
-use std::path::PathBuf;
-
 use file_core::entry::DirectoryEntry;
 
 use super::{DirectoryListing, PickerSession};
-
-/// 列表几何与主程序默认档同一份（bennu-theme）：行一行接一行，没有行间距，步长就是行高；
-/// 表头在滚动内容的最上面，行从表头下面开始。
-pub(crate) use bennu_theme::list_rows::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT};
-pub(crate) const LIST_ROW_STRIDE: f32 = LIST_ROW_HEIGHT;
-
-/// 展开动画每帧步进：60Hz 下单程约 165ms，与主应用列表展开节奏一致。
-const EXPANSION_ANIMATION_STEP: f32 = 0.18;
 
 /// 扁平化后的可见行：根条目与已展开子级按深度排列。行模型与展开
 /// 动画字段（height/expand_progress）同属行几何语义，放本模块。
@@ -39,51 +29,6 @@ pub(crate) struct ExpansionState {
 }
 
 impl PickerSession {
-    /// 推进所有展开/收起动画一帧。帧时钟的挂载/摘除由 `is_animating`
-    /// 决定，与本返回值无关。
-    pub(crate) fn advance_animations(&mut self) -> ExpansionFrame {
-        let mut changed = false;
-        for state in self.expansions.values_mut() {
-            if state.is_collapsing {
-                let next = (state.animation_progress - EXPANSION_ANIMATION_STEP).max(0.0);
-                if next < state.animation_progress {
-                    state.animation_progress = next;
-                    changed = true;
-                }
-            } else if state.animation_progress < 1.0 {
-                let next = (state.animation_progress + EXPANSION_ANIMATION_STEP).min(1.0);
-                if next > state.animation_progress {
-                    state.animation_progress = next;
-                    changed = true;
-                }
-            }
-        }
-        // 收起播完的条目此刻才真正移除：行列表的结构性变化集中在这里。
-        let finished: Vec<PathBuf> = self
-            .expansions
-            .iter()
-            .filter(|(_, state)| state.is_collapsing && state.animation_progress <= f32::EPSILON)
-            .map(|(path, _)| path.clone())
-            .collect();
-        if finished.is_empty() {
-            if changed {
-                self.sync_row_animation();
-            }
-            return ExpansionFrame {
-                changed,
-                collapse_finished: false,
-            };
-        }
-        for path in &finished {
-            self.expansions.remove(path);
-        }
-        self.refresh_rows();
-        ExpansionFrame {
-            changed: true,
-            collapse_finished: true,
-        }
-    }
-
     /// 行动画字段同步：行序即 DFS 序，用深度栈维护祖先级联进度，
     /// 避免每帧重建行列表（refresh_rows 会克隆全部条目）。
     pub(crate) fn sync_row_animation(&mut self) {
@@ -104,14 +49,4 @@ impl PickerSession {
             }
         }
     }
-}
-
-/// 一帧展开动画的推进结果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ExpansionFrame {
-    /// 本帧有任何进度推进（动画仍需帧时钟）。
-    pub(crate) changed: bool,
-    /// 本帧有收起动画播完并触发行列表结构性收缩：内容高度骤变，
-    /// 调用方据此核实滚动条溢出，别让视口缓存陈旧到 auto-hide。
-    pub(crate) collapse_finished: bool,
 }

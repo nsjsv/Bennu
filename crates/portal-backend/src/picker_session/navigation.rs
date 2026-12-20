@@ -13,10 +13,7 @@ pub(crate) enum PendingLanding {
     Select(Vec<PathBuf>),
 }
 
-use super::{
-    DirectoryListing, PickerLocation, PickerSession, PickerViewMode, SessionEffect,
-    SessionScrollRegion,
-};
+use super::{DirectoryListing, PickerLocation, PickerSession, PickerViewMode, SessionEffect};
 
 impl PickerSession {
     /// 进入位置：派生状态（选中、锚点、悬停、展开、地址编辑）的统一
@@ -26,14 +23,7 @@ impl PickerSession {
         self.listing = DirectoryListing::Pending;
         self.expansions.clear();
         self.rows.clear();
-        // 列表内容整体更换：旧视口缓存对新目录是错误几何，不清会让
-        // ScanReady 按旧 offset 对新目录错误区间入队；清掉等探针回信
-        // （NavigateDirectory 附带布局探针）重填。
-        self.scroll_viewports.remove(&SessionScrollRegion::List);
         self.selection.clear();
-        self.hovered = None;
-        self.marquee = None;
-        self.context_menu = None;
         self.rename_draft = None;
         // 键盘光标与 type-ahead 缓冲随目录作废。
         self.keyboard_nav.reset();

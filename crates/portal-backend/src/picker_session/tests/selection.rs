@@ -37,67 +37,6 @@ fn scan_into(session: &mut crate::picker_session::PickerSession, directory: &Pat
 }
 
 #[test]
-fn selection_stays_on_the_clicked_file_while_a_folder_above_expands_and_collapses() {
-    let (mut session, mut receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    seeded_listing(
-        &mut session,
-        &[
-            ("dir", FileKind::Directory),
-            ("a.txt", FileKind::File),
-            ("b.txt", FileKind::File),
-        ],
-    );
-    let target = session.row_path(2);
-    session.update(session.entry_click(2, false, false));
-
-    // 展开上面的文件夹，子级扫描回来：行往下挪了三行，选中的还是 b.txt。
-    let directory = session.row_path(0);
-    session.update(session.expand_toggle(0));
-    scan_into(&mut session, &directory, &["x", "y", "z"]);
-    assert_eq!(session.rows().len(), 6);
-    assert_eq!(session.selected_paths(), vec![target.clone()]);
-
-    // 收起（动画播完才真正移除子行）。
-    session.update(session.expand_toggle(0));
-    while session.is_animating() {
-        session.advance_frame();
-    }
-    assert_eq!(session.rows().len(), 3);
-    session.update(SessionMessage::ConfirmPressed);
-    let PickerResolution::Confirmed(payload) = receiver.try_recv().unwrap() else {
-        panic!("应确认");
-    };
-    assert_eq!(payload.paths, vec![target]);
-}
-
-#[test]
-fn selected_children_of_a_collapsed_folder_are_no_longer_selected() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: true,
-        directory: false,
-    });
-    seeded_listing(&mut session, &[("dir", FileKind::Directory)]);
-    let directory = session.row_path(0);
-    session.update(session.expand_toggle(0));
-    scan_into(&mut session, &directory, &["inner.txt"]);
-    session.update(session.entry_click(1, false, false));
-    assert_eq!(session.selected_paths(), vec![directory.join("inner.txt")]);
-    session.update(session.expand_toggle(0));
-    while session.is_animating() {
-        session.advance_frame();
-    }
-    assert!(session.selected_paths().is_empty());
-    assert!(!session.can_confirm());
-    // 再展开：子级回来，但不会带着之前的选中回来。
-    session.update(session.expand_toggle(0));
-    scan_into(&mut session, &directory, &["inner.txt"]);
-    assert!(session.selected_paths().is_empty());
-}
-
-#[test]
 fn shift_arrows_extend_and_shrink_from_the_anchor() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: true,

@@ -9,7 +9,6 @@ use std::sync::Arc;
 use iced::{keyboard, window};
 
 use bennu_preview::preview_message::PreviewMessage;
-use bennu_theme::window_controls::WindowControlKind;
 
 use crate::dbus_file_chooser::BridgeEvent;
 use crate::picker_session::SessionMessage;
@@ -26,11 +25,6 @@ pub(crate) enum Message {
     /// 系统深浅色变了（启动时也来一次）：所有打开的选择窗立刻换色。
     SystemModeChanged(bennu_theme::AppearanceMode),
     Session(window::Id, SessionMessage),
-    /// 开窗后拿到了原生窗口（拿不到是 `None`：不认识的显示协议）。
-    NativeWindowLoaded {
-        window: window::Id,
-        native: Option<desktop_linux::foreign_parent::NativeWindow>,
-    },
     /// ffmpeg 编码器探测完了：发给每个选择窗（能转换的格式可能多了）。
     ConversionEncodersProbed(file_core::ConversionEncoderAvailability),
     /// 窗口管理器要关选择窗（关闭快捷键、任务栏）：先放掉借着窗口的东西再关，见 `native_window`。
@@ -53,38 +47,6 @@ pub(crate) enum Message {
     /// 预览子系统包裹变体：引擎直连变体在 PreviewEngine 内处理，
     /// 回退变体由 preview_host 路由（对齐 app-ui update 入口模式）。
     Preview(PreviewMessage),
-    /// 窗口按钮（最小化/最大化切换/关闭），选择窗与预览窗共用。
-    WindowControl {
-        window: window::Id,
-        kind: WindowControlKind,
-    },
-    /// 按下顶栏空白处 → 原生拖动。
-    WindowDragRequested {
-        window: window::Id,
-    },
-    /// 窗口边缘按下 → 原生 drag_resize。
-    WindowResizeEdgePressed {
-        window: window::Id,
-        direction: window::Direction,
-    },
-    /// 最大化观测回信（toggle 后 is_maximized 查询）。
-    WindowMaximizeObserved {
-        window: window::Id,
-        maximized: bool,
-    },
-    /// 指针事件（所有窗口转发，update 侧按预览窗过滤；主软件 events.rs
-    /// 同构）。高频消息，非预览窗直接 no-op。
-    PreviewPointerMoved {
-        window: window::Id,
-        position: iced::Point,
-    },
-    PreviewPointerLeft {
-        window: window::Id,
-    },
-    /// 预览窗内左键释放：拖拽收尾（chrome 拖动态/图片平移/SQLite 列宽）。
-    PreviewPointerReleased {
-        window: window::Id,
-    },
     /// 任一窗口尺寸变化：选择窗刷新 List 视口缓存（大图列数取自视口宽），
     /// 预览窗走 pending resize 匹配 + 文档重排。
     WindowResized {
@@ -92,20 +54,13 @@ pub(crate) enum Message {
         width: f32,
         height: f32,
     },
-    /// SQLite 表格列宽拖拽结束（面板闭包注入）。
-    PreviewSqliteDragFinished,
     /// 预览窗 Esc（keyboard_route 裁决后的延迟消息）：只关预览。
     PreviewCloseFocused,
     WindowFocused(window::Id),
     WindowUnfocused(window::Id),
-    /// 窗口内左键按下：地址栏编辑态下用来探查输入框是否失焦。
-    WindowLeftPressed {
-        window: window::Id,
-    },
     /// 焦点探查回信：地址输入框是否仍持焦点（失焦即取消编辑）。
     AddressInputFocusChecked {
         window: window::Id,
         is_focused: bool,
     },
-    AnimationTick,
 }

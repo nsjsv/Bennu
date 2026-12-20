@@ -122,7 +122,7 @@ impl PickerWindows {
             let memory = crate::location::load_portal_memory();
             let size = memory
                 .window_size()
-                .unwrap_or_else(crate::view::window_size);
+                .unwrap_or_else(crate::window_size::window_size);
             self.opened_size
                 .insert(id, (size.width as u32, size.height as u32));
             self.activations.insert(id, Activation::new(None));
@@ -223,10 +223,6 @@ impl PortalShell {
     /// 门户要窗口做的事。
     fn perform(&mut self, request: PortalRequest) {
         match request {
-            // Tondo 的滚动区自己量、自己画滚动条，用不着门户那套；回话丢掉，等的那边当没量到。
-            PortalRequest::MeasureScroll { .. } => {}
-            // 程序挪滚动位置（面包屑滚到尾、新开的栏露出来）搬到用到的那一块时接上。
-            PortalRequest::ScrollTo { .. } => {}
             PortalRequest::Focus {
                 request_path,
                 field,
@@ -255,33 +251,12 @@ impl PortalShell {
                     });
                 }
             },
-            PortalRequest::ReadAddressFocus {
-                request_path,
-                reply,
-            } => {
-                let focused = self.focus.as_ref().is_some_and(|focus| {
-                    focus.request_path == request_path && focus.field == PortalField::Address
-                });
-                // 问的那件活已经被丢掉时没人收，不用管。
-                let _ = reply.send(focused);
-            }
             PortalRequest::WriteClipboard(text) => {
                 self.clipboard_writes
                     .push(ClipboardWrite::Clipboard(Transfer::Text(text)));
             }
             PortalRequest::Window { window, action } => self.window_action(window, action),
-            PortalRequest::ReadMaximized { window, reply } => {
-                let maximized = self
-                    .windows
-                    .ids
-                    .get(&window)
-                    .is_some_and(|id| self.windows.state(*id).maximized);
-                // 问的那件活已经被丢掉时没人收，不用管。
-                let _ = reply.send(maximized);
-            }
             PortalRequest::Preview(request) => self.perform_preview(request),
-            // 开窗口、拿原生窗口：Tondo 外壳按会话自己开窗口（[`App::windows`]），父窗口交给平台挂。
-            PortalRequest::Iced(_) => {}
         }
     }
 
@@ -297,14 +272,6 @@ impl PortalShell {
                     self.windows.activations.insert(*id, Activation::new(None));
                 }
             }
-            // 拖窗口、拖边、最小化、最大化：Tondo 的顶栏和窗口按钮自己做，门户那几条消息这里不会有。
-            WindowAction::Drag
-            | WindowAction::DragResize(_)
-            | WindowAction::Minimize
-            | WindowAction::ToggleMaximize => {}
-            // 预览窗口按内容改大小：Tondo 外壳照状态机要的大小改（`PreviewWindowShell::follow`），量出来多大就认多大，
-            // 门户不会再要第二次。
-            WindowAction::Resize(_) => {}
         }
     }
 
@@ -425,11 +392,11 @@ impl App for PortalShell {
             .iter()
             .filter_map(|(portal, session)| {
                 let id = *self.windows.ids.get(portal)?;
-                let mut window = Window::new(id, crate::view::session_window_title(session));
+                let mut window = Window::new(id, session.window_title());
                 if let Some(size) = self.windows.opened_size.get(&id) {
                     window.size = *size;
                 }
-                let min = crate::view::window_min_size();
+                let min = crate::window_size::window_min_size();
                 window.min_size = (min.width as u32, min.height as u32);
                 if let Some(parent) = self.daemon.pending_parents.get(portal) {
                     window.parent = Some(match parent {

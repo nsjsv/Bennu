@@ -87,7 +87,7 @@ fn rail(
 ) -> Element<PortalShell> {
     let mut header = window_controls(shell, WindowControlSide::Left, state);
     header.push(
-        text(crate::view::session_window_title(session))
+        text(session.window_title())
             .size(TextSize::Body)
             .tone(Tone::Muted)
             .width(fill())

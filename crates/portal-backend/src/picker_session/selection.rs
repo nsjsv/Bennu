@@ -17,8 +17,6 @@ use crate::picker_session::PickerLocation;
 pub(crate) enum SelectionGesture {
     /// 只选它。
     Replace,
-    /// Ctrl：加上或去掉它。
-    Toggle,
     /// Shift：从锚点到它这一段。
     Extend,
 }
@@ -47,10 +45,6 @@ impl EntrySelection {
     pub(crate) fn clear(&mut self) {
         self.paths.clear();
         self.anchor = None;
-    }
-
-    pub(super) fn paths(&self) -> &HashSet<PathBuf> {
-        &self.paths
     }
 
     /// 整个换掉（框选）。
@@ -121,7 +115,7 @@ impl PickerSession {
                 .filter(|candidate| self.entry_selectable(candidate))
                 .map(|candidate| candidate.path().to_path_buf())
                 .collect(),
-            SelectionGesture::Replace | SelectionGesture::Toggle => Vec::new(),
+            SelectionGesture::Replace => Vec::new(),
         };
         self.keyboard_nav.place_cursor(path);
         if matches!(self.kind, PickerKind::SaveFile { .. })
@@ -136,12 +130,6 @@ impl PickerSession {
             return;
         }
         match (gesture, self.selects_many()) {
-            (SelectionGesture::Toggle, true) => {
-                if !self.selection.paths.remove(path) {
-                    self.selection.paths.insert(path.to_path_buf());
-                }
-                self.selection.anchor = Some(path.to_path_buf());
-            }
             (SelectionGesture::Extend, true) => {
                 let anchor = self.selection.anchor.clone();
                 let span = anchor.as_deref().and_then(|anchor| {
@@ -231,10 +219,6 @@ impl PickerSession {
         self.keyboard_nav.cursor()
     }
 
-    pub(crate) fn entry_hovered(&self, path: &Path) -> bool {
-        self.hovered.as_deref() == Some(path)
-    }
-
     /// 确认集：作用域里选中的条目，按显示顺序。
     pub(crate) fn selected_paths(&self) -> Vec<PathBuf> {
         self.scope_entries()
@@ -311,16 +295,5 @@ impl PickerSession {
             .collect();
         self.selection.anchor = selectable.first().cloned();
         self.selection.paths = selectable.into_iter().collect();
-    }
-
-    pub(super) fn set_hovered(&mut self, path: PathBuf) {
-        self.hovered = Some(path);
-    }
-
-    /// 离开一行：只在悬停的还是它时清掉（进入下一行可能先于离开上一行到达）。
-    pub(super) fn clear_hovered(&mut self, path: &Path) {
-        if self.hovered.as_deref() == Some(path) {
-            self.hovered = None;
-        }
     }
 }

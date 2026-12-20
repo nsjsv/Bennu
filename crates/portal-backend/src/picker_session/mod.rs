@@ -28,7 +28,6 @@ pub(crate) mod entry_attributes;
 mod expansion;
 mod keyboard_nav;
 mod list_sort;
-pub(crate) mod marquee;
 mod messages;
 mod navigation;
 pub(crate) mod new_folder;
@@ -37,27 +36,24 @@ pub(crate) mod phone_receive;
 mod picker_location;
 mod refresh;
 pub(crate) mod scan;
-pub(crate) mod scrollbar;
 mod search;
 mod selection;
 mod shown;
 mod sidebar;
 pub(crate) mod sidebar_searches;
+mod texts;
 pub(crate) mod thumbnails;
 mod view_mode;
-mod visible_windows;
 
 /// 多栏栏几何常量再导出：view 层与 columns 子模块同源。
-pub(crate) use columns::{COLUMNS_SCALE, MIN_LANE_WIDTH, VISIBLE_LANE_COUNT};
+pub(crate) use columns::VISIBLE_LANE_COUNT;
 
 /// 行几何唯一真值再导出：view 层行高/间距与各子模块同源（模块本身
 /// 保持私有，只放行这两个常量）。
 pub(crate) use scan::{scan_location, DirectoryListing, DirectoryScanResult};
-use scrollbar::ScrollbarViewport;
-pub(crate) use scrollbar::SessionScrollRegion;
 pub(crate) use sidebar::{
     load_bennu_folders, load_devices, load_folder_styles, load_network_states, load_sidebar_places,
-    load_tags, PickerSidebarState, SidebarEntryId, SidebarPart,
+    load_tags, PickerSidebarState, SidebarPart,
 };
 
 pub(crate) use address_editing::PathSuggestionDirection;
@@ -112,12 +108,7 @@ pub(crate) struct PickerSession {
     rows: Vec<PickerRow>,
     /// 选中集与锚点，按路径记（见 selection 子模块）。
     selection: EntrySelection,
-    /// 指针下的条目。
-    hovered: Option<PathBuf>,
-    /// 进行中的鼠标框选，见 marquee 子模块。
-    marquee: Option<marquee::Marquee>,
-    /// 开着的右键菜单、正在改名的条目，见 context_menu 子模块。
-    context_menu: Option<context_menu::ContextMenu>,
+    /// 正在改名的条目，见 context_menu 子模块。
     rename_draft: Option<context_menu::RenameDraft>,
     /// 键盘光标（路径）与 type-ahead 缓冲，见子模块。
     keyboard_nav: KeyboardNavState,
@@ -142,8 +133,6 @@ pub(crate) struct PickerSession {
     /// 位置访问历史（含回收站）；`history_position` 指向当前位置（侧键后退/前进）。
     history: Vec<PickerLocation>,
     history_position: usize,
-    /// 业务视口缓存：逻辑见子模块 scrollbar。
-    scroll_viewports: HashMap<SessionScrollRegion, ScrollbarViewport>,
     /// 侧边栏子状态（数据/宽度/拖宽/提示），见 sidebar 子模块。
     sidebar: PickerSidebarState,
     /// 行内缩略图调度状态（就绪 LRU/在途/排队/失败 backoff），见子模块。
@@ -166,9 +155,6 @@ pub(crate) struct PickerSession {
     new_folder: Option<new_folder::NewFolderDraft>,
     /// 多栏视图状态（栏链/焦点栏/逐栏光标选中），语义见 columns 子模块。
     columns: ColumnsState,
-    /// 视图切换后待揭示的主选中项：切换瞬间视口缓存仍是旧视图几何，
-    /// 推迟到 List 探针回信（新几何就位）再滚动；按路径记，行集已变则丢弃。
-    pending_view_switch_reveal: Option<PathBuf>,
     /// 进了一个文件夹、等列表载好要落到的条目（别处双击的文件、拖进来的文件），见 navigation 子模块。
     pending_landing: Option<navigation::PendingLanding>,
     /// 从手机接收到了哪一步；没在收是 None。
@@ -219,9 +205,6 @@ impl PickerSession {
             expansions: HashMap::new(),
             rows: Vec::new(),
             selection: EntrySelection::default(),
-            hovered: None,
-            marquee: None,
-            context_menu: None,
             rename_draft: None,
             keyboard_nav: KeyboardNavState::default(),
             name_input,
@@ -233,7 +216,6 @@ impl PickerSession {
             next_address_editing_session_id: 0,
             history: vec![PickerLocation::Directory(start_directory.clone())],
             history_position: 0,
-            scroll_viewports: HashMap::new(),
             sidebar: PickerSidebarState::with_width(display.sidebar_width),
             thumbnails: thumbnails::SessionThumbnailState::new(::thumbnails::thumbnail_cache_dir()),
             attribute_reads: entry_attributes::EntryAttributeReads::default(),
@@ -248,7 +230,6 @@ impl PickerSession {
             ),
             new_folder: None,
             search: search::SearchBox::default(),
-            pending_view_switch_reveal: None,
             pending_landing: None,
             phone_receive: None,
             reply: Some(reply),
@@ -378,7 +359,7 @@ impl PickerSession {
                 match landing {
                     Some(SessionEffect::None) | None => {
                         // 扫描回填改变列表/面包屑内容高度：核实滚动条溢出。
-                        SessionEffect::VerifyScrollbarLayout
+                        SessionEffect::None
                     }
                     Some(effect) => effect,
                 }
@@ -386,40 +367,11 @@ impl PickerSession {
             SessionMessage::PreviewEntryOpened { path, kind } => {
                 self.open_in_containing_folder(path, kind)
             }
-            SessionMessage::EntryClicked { path, gesture } => {
-                self.land_on_entry(&path, gesture);
-                SessionEffect::None
-            }
             SessionMessage::EntryDoubleClicked { path } => self.activate_entry(&path),
             SessionMessage::EntriesChosen { paths, cursor } => {
                 self.choose_entries(paths, cursor);
                 SessionEffect::None
             }
-            SessionMessage::MarqueePressed {
-                region,
-                at,
-                gesture,
-            } => {
-                self.marquee_pressed(region, at, gesture);
-                SessionEffect::None
-            }
-            SessionMessage::MarqueeDragged { region, at } => {
-                self.marquee_dragged(region, at);
-                SessionEffect::None
-            }
-            SessionMessage::EntryRightClicked { path, at } => {
-                self.entry_right_clicked(path, at);
-                SessionEffect::None
-            }
-            SessionMessage::BlankRightClicked { at } => {
-                self.blank_right_clicked(at);
-                SessionEffect::None
-            }
-            SessionMessage::ContextMenuDismissed => {
-                self.context_menu_dismissed();
-                SessionEffect::None
-            }
-            SessionMessage::ContextActionChosen(action) => self.context_action_chosen(action),
             SessionMessage::SelectionActionChosen(action) => self.selection_action_chosen(action),
             SessionMessage::RenameNameChanged(name) => {
                 self.rename_name_changed(name);
@@ -432,10 +384,6 @@ impl PickerSession {
             }
             SessionMessage::EntryRenamed { result } => self.entry_renamed(result),
             SessionMessage::EntriesTrashed { failure } => self.entries_trashed(failure),
-            SessionMessage::MarqueeReleased => {
-                self.marquee_released();
-                SessionEffect::None
-            }
             SessionMessage::EntryExpandToggled { path } => self.toggle_expansion(&path),
             SessionMessage::NavigateUp => self.navigate_up(),
             SessionMessage::NavigateBack => self.navigate_back(),
@@ -457,7 +405,7 @@ impl PickerSession {
                     self.refresh_rows();
                 }
                 // 过滤切换重建行集：滚动内容高度骤变，需核实滚动条溢出。
-                SessionEffect::VerifyScrollbarLayout
+                SessionEffect::None
             }
             SessionMessage::NameInputChanged(text) => {
                 self.name_input = text;
@@ -482,19 +430,10 @@ impl PickerSession {
             }
             SessionMessage::ConversionEncodersReady(encoders) => {
                 self.set_conversion_encoders(encoders);
-                SessionEffect::VerifyScrollbarLayout
+                SessionEffect::None
             }
             SessionMessage::OverwriteDeclined => {
                 self.overwrite_targets.clear();
-                SessionEffect::None
-            }
-            SessionMessage::FilterSelectionIgnored => SessionEffect::None,
-            SessionMessage::EntryHovered { path } => {
-                self.set_hovered(path);
-                SessionEffect::None
-            }
-            SessionMessage::EntryHoverLeft { path } => {
-                self.clear_hovered(&path);
                 SessionEffect::None
             }
             SessionMessage::SelectAllPressed => {
@@ -529,11 +468,6 @@ impl PickerSession {
             }
             SessionMessage::NewFolderCreated { result } => self.new_folder_created(result),
             SessionMessage::HiddenFilesToggled => self.hidden_files_toggled(),
-            SessionMessage::ColumnEntryClicked {
-                lane,
-                path,
-                gesture,
-            } => self.columns_entry_clicked(lane, &path, gesture),
             SessionMessage::ColumnEntriesChosen {
                 lane,
                 paths,
@@ -612,27 +546,10 @@ impl PickerSession {
             SessionMessage::SidebarConnectionMountFinished { id, mount_path } => {
                 self.sidebar_connection_mount_finished(id, mount_path)
             }
-            SessionMessage::SidebarHoverLeft { entry } => {
-                self.sidebar_hover_left(entry);
-                SessionEffect::None
-            }
             SessionMessage::EntriesShown { lane, shown } => {
                 self.entries_shown(lane, shown);
                 SessionEffect::None
             }
-            SessionMessage::SidebarHoverChanged { entry } => {
-                self.sidebar_hover_changed(entry);
-                SessionEffect::None
-            }
-            SessionMessage::SidebarResizeStarted => {
-                // main 层拦截处理（拖宽状态归指针事件层）。
-                SessionEffect::None
-            }
-            // 滚动类消息由 scrollbar 子模块处理并产出 Task，main 层在进入
-            // update 前已拦截路由；此臂仅为匹配穷尽兜底。
-            SessionMessage::ScrollbarLayoutVerified { .. }
-            | SessionMessage::ScrollbarViewportChanged { .. }
-            | SessionMessage::ScrollReported { .. } => SessionEffect::None,
         }
     }
 
@@ -797,18 +714,6 @@ impl PickerSession {
         );
         self.refresh_rows();
         SessionEffect::ScanDirectory(path)
-    }
-
-    /// 是否存在进行中的展开/收起动画（含等待扫描的展开节点：其进度
-    /// 仍在推进，箭头需要帧时钟驱动）或地址栏渐变过渡。
-    pub(crate) fn is_animating(&self) -> bool {
-        self.expansions
-            .values()
-            .any(|state| state.is_collapsing || state.animation_progress < 1.0)
-            || self
-                .address_bar_transition
-                .as_ref()
-                .is_some_and(|transition| !transition.is_complete())
     }
 }
 

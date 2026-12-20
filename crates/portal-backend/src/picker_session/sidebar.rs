@@ -26,19 +26,6 @@ use desktop_linux::{
 use super::{PickerLocation, PickerSession, SessionEffect};
 use crate::sidebar_settings::{read_sidebar_settings, PickerSidebarSettings};
 
-/// 侧边栏行悬停身份（驱动 hovered 行样式，对齐主程序悬停反馈）。
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SidebarEntryId {
-    Location(PathBuf),
-    Trash,
-    Device(desktop_linux::StorageDeviceId),
-    Connection(desktop_linux::NetworkConnectionId),
-    SmartFolder(String),
-    /// 标签树的一行（`TagTreeRow::key`）。
-    Tag(String),
-    PhoneReceive,
-}
-
 /// PickerSession 的侧边栏子状态。
 pub(crate) struct PickerSidebarState {
     pub(crate) locations: Vec<SidebarLocation>,
@@ -50,8 +37,6 @@ pub(crate) struct PickerSidebarState {
     /// 挂载进行中的设备（防重入：busy 期间同条目点击忽略）。
     mounting_devices: HashSet<StorageDeviceId>,
     pub(crate) width: f32,
-    /// 悬停行（None = 无悬停）。
-    pub(crate) hovered: Option<SidebarEntryId>,
     /// 最近一次失败提示（挂载失败等）；下次成功操作清除。
     pub(crate) notice: Option<String>,
     /// 解锁加密分区的表单（显示在确认栏上方）。
@@ -78,7 +63,6 @@ impl Default for PickerSidebarState {
             provider_failures: Vec::new(),
             mounting_devices: HashSet::new(),
             width: DEFAULT_SIDEBAR_WIDTH,
-            hovered: None,
             notice: None,
             unlock: None,
             folder_styles: HashMap::new(),
@@ -220,11 +204,6 @@ impl PickerSession {
         self.sidebar.width = normalize_sidebar_width(width);
     }
 
-    /// 设备挂载 busy 态（视图行内「处理中...」与防重入同一来源）。
-    pub(crate) fn sidebar_device_is_mounting(&self, id: &StorageDeviceId) -> bool {
-        self.sidebar.mounting_devices.contains(id)
-    }
-
     /// 挂载中的连接凭证：main 层翻译 `MountConnection` 时取完整连接
     /// 身份做密钥环查找与挂载（先查主程序已存凭证，查不到按无 app
     /// 凭证挂载——选择器没有凭据表单，失败只提示）。
@@ -265,7 +244,7 @@ impl PickerSession {
             SidebarPart::BennuFolders(folders) => sidebar.bennu_folders = folders,
         }
         // 侧栏内容高度变了：核实滚动条溢出。
-        SessionEffect::VerifyScrollbarLayout
+        SessionEffect::None
     }
 
     pub(crate) fn sidebar_location_pressed(&mut self, path: PathBuf) -> SessionEffect {
@@ -477,17 +456,6 @@ impl PickerSession {
                 self.sidebar.notice = Some(details);
                 SessionEffect::None
             }
-        }
-    }
-
-    pub(crate) fn sidebar_hover_changed(&mut self, entry: Option<SidebarEntryId>) {
-        self.sidebar.hovered = entry;
-    }
-
-    /// 鼠标离开这一行：只在它还算着悬停时清掉（离开旧行的消息可能晚于进入新行的到）。
-    pub(super) fn sidebar_hover_left(&mut self, entry: SidebarEntryId) {
-        if self.sidebar.hovered.as_ref() == Some(&entry) {
-            self.sidebar.hovered = None;
         }
     }
 }

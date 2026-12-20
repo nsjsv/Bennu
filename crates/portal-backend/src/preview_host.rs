@@ -14,13 +14,11 @@ use crate::task::{PortalTask, Task};
 use file_core::archive_path_identity;
 use file_core::{ArchivePathIdentity, FileKind, ScanOptions};
 use iced::window;
-use iced::Point;
 
 use bennu_preview::commands::preview::image_preview_dimensions_command;
 use bennu_preview::engine::{
-    default_preview_size, preview_content_size_from_window, preview_size_matches,
-    preview_window_size_for_content, PreviewEngine, PreviewEngineConfig, PreviewLoadSurface,
-    PreviewWindowIdentity,
+    default_preview_size, preview_content_size_from_window, preview_size_matches, PreviewEngine,
+    PreviewEngineConfig, PreviewLoadSurface, PreviewWindowIdentity,
 };
 use bennu_preview::image_preview_viewport::ImageViewports;
 use bennu_preview::preview::{PreviewState, PreviewWindowProfile};
@@ -398,7 +396,6 @@ impl PreviewHost {
         self.close_preview_session().map(Message::Preview)
     }
 
-    /// chrome 控制按钮：最小化 / 最大化切换（带最大化观测）/ 关闭。
     /// 预览窗失焦自动关闭的门禁（引擎判定：预览窗且未钉住）。
     pub(crate) fn handle_window_unfocused(&mut self, window: window::Id) -> Task<Message> {
         if self.engine.should_close_unfocused_window(window) {
@@ -408,7 +405,7 @@ impl PreviewHost {
     }
 
     /// 预览窗尺寸变化（主软件 handle_auxiliary_window_resized 的预览
-    /// 分支）：pending resize 匹配语义（未到目标重发 resize）+ 底部控件
+    /// 分支）：pending resize 匹配语义（未到目标先等着，Tondo 外壳照要的大小改）+ 底部控件
     /// 刷新 + 文档重排 + 缩略图档位刷新；档位刷新需会话缩略图体系，
     /// 以自由函数收 daemon（同 handle_space_pressed 模式）。
     pub(crate) fn handle_window_resized_engine(
@@ -436,66 +433,13 @@ impl PreviewHost {
                     pending_height = pending_size.height,
                     "preview resize still pending"
                 );
-                return Some(crate::task::window(
-                    window,
-                    crate::task::WindowAction::Resize(preview_window_size_for_content(
-                        pending_size,
-                    )),
-                ));
+                return None;
             }
         } else {
             self.engine.preview_size = resized_size;
         }
         self.engine.refresh_preview_window_bottom_controls();
         None
-    }
-
-    /// 预览窗指针移动：推进 SQLite 列宽拖拽，驱动底部播放控制条的淡入淡出。
-    pub(crate) fn handle_pointer_moved(
-        &mut self,
-        window: window::Id,
-        position: Point,
-    ) -> Task<Message> {
-        if !self.is_preview_window(window) {
-            return Task::none();
-        }
-        self.engine.update_sqlite_tables_resize_drag(position);
-        Task::preview(self.engine.preview_pointer_moved(position.y)).map(Message::Preview)
-    }
-
-    /// 指针离开预览窗：隐藏底部控制条；按着左键离开时就地结束图片平移
-    /// （窗口外收不到 release，主软件 CursorLeft 同款）。
-    pub(crate) fn handle_pointer_left(&mut self, window: window::Id) -> Task<Message> {
-        if !self.is_preview_window(window) {
-            return Task::none();
-        }
-        self.engine.cancel_preview_window_initial_controls_hide();
-        self.engine.preview_window_pointer_y = None;
-        self.preview_window_pointer.set(None);
-        self.engine.image_viewports.window.panning = false;
-        self.engine.preview_window_bottom_controls.start_hide();
-        Task::none()
-    }
-
-    /// 预览窗内左键释放 / SQLite 列宽拖拽收尾。
-    pub(crate) fn finish_window_drags(&mut self) -> Task<Message> {
-        self.engine.image_viewports.window.panning = false;
-        Task::preview(self.engine.finish_sqlite_tables_resize_drag()).map(Message::Preview)
-    }
-
-    /// 帧时钟是否需要挂载（chrome 淡入淡出 ∪ 底部控件 ∪ 预览树动画；与选择窗
-    /// is_animating 联合后驱动 AnimationTick）。
-    pub(crate) fn is_animating(&self) -> bool {
-        self.engine.preview_window_bottom_controls.is_animating()
-            || self.engine.preview_tree_animation_is_active()
-    }
-
-    /// 帧推进：chrome/底部控件透明度与预览树展开动画（app-ui
-    /// advance_window_animation_frame + WindowChromeAnimationTick/
-    /// PreviewTreeAnimationTick 两条订阅的合并驱动）。
-    pub(crate) fn advance_frame(&mut self) -> Task<Message> {
-        self.engine.preview_window_bottom_controls.advance();
-        Task::preview(self.engine.advance_preview_tree_animation()).map(Message::Preview)
     }
 }
 

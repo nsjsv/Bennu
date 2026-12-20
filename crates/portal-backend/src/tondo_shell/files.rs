@@ -53,7 +53,7 @@ pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<Port
             details.clone(),
         ]),
         DirectoryListing::Ready(_) if session.rows().is_empty() => {
-            notice(vec![crate::view::empty_message(session)])
+            notice(vec![session.empty_message()])
         }
         DirectoryListing::Ready(_) => {
             let list = match session.view_mode() {

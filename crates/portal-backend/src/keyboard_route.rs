@@ -211,12 +211,9 @@ fn escape_message(session: &PickerSession, captured: bool) -> Option<SessionMess
     if session.new_folder_draft().is_some() {
         return Some(SessionMessage::NewFolderCancelled);
     }
-    // 右键菜单、改名小框：Esc 只收起它们。
+    // 改名框：Esc 只收起它。
     if session.rename_draft().is_some() {
         return Some(SessionMessage::RenameCancelled);
-    }
-    if session.context_menu().is_some() {
-        return Some(SessionMessage::ContextMenuDismissed);
     }
     if session.address_editing().is_some() {
         return Some(SessionMessage::AddressEditingCancelled);

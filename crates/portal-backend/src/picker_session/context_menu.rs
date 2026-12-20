@@ -1,6 +1,6 @@
 //! 右键菜单（GTK、KDE 文件对话框都有）：条目上 = 复制路径、重命名、移到回收站（搜索结果还有打开所在
 //! 文件夹）；空白处 = 新建文件夹、显示隐藏文件、刷新、复制当前位置的路径。回收站里只能复制路径、刷新。
-//! 菜单开在指针处；重命名的小框开在同一个地方。
+//! 菜单对着选中的条目；重命名的框画在那一行里。
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,9 +10,8 @@ use bennu_preview::formatting::invalid_entry_name_label;
 use bennu_theme::icons::IconSymbol;
 use file_core::validate_entry_name;
 
-use super::marquee::AreaPoint;
 use super::navigation::PendingLanding;
-use super::{PickerLocation, PickerSession, PickerViewMode, SelectionGesture, SessionEffect};
+use super::{PickerLocation, PickerSession, SessionEffect};
 
 /// 菜单里的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,17 +41,9 @@ enum MenuTarget {
     Blank,
 }
 
-#[derive(Debug)]
-pub(crate) struct ContextMenu {
-    /// 指针在窗口里的位置：菜单的左上角。
-    pub(crate) at: AreaPoint,
-    target: MenuTarget,
-}
-
 /// 正在改名的条目。
 #[derive(Debug, Clone)]
 pub(crate) struct RenameDraft {
-    pub(crate) at: AreaPoint,
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     /// 改不成的原因（名字不合法、重名、没权限）；改名字时清掉。
@@ -62,59 +53,8 @@ pub(crate) struct RenameDraft {
 }
 
 impl PickerSession {
-    pub(crate) fn context_menu(&self) -> Option<&ContextMenu> {
-        self.context_menu.as_ref()
-    }
-
     pub(crate) fn rename_draft(&self) -> Option<&RenameDraft> {
         self.rename_draft.as_ref()
-    }
-
-    /// 右键一个条目：它没选中就先只选它（与文件管理器同），菜单对着选中的条目。
-    pub(super) fn entry_right_clicked(&mut self, path: PathBuf, at: AreaPoint) {
-        if self.view_mode() == PickerViewMode::Columns {
-            if let Some(lane) = self
-                .columns_chain()
-                .iter()
-                .position(|directory| Some(directory.as_path()) == path.parent())
-            {
-                self.focus_lane(lane);
-            }
-        }
-        if !self.selection.contains(&path) {
-            self.land_on_entry(&path, SelectionGesture::Replace);
-        }
-        let selected = self.selected_paths();
-        let target = if selected.contains(&path) {
-            selected
-        } else {
-            vec![path]
-        };
-        self.rename_draft = None;
-        self.context_menu = Some(ContextMenu {
-            at,
-            target: MenuTarget::Entries(target),
-        });
-    }
-
-    pub(super) fn blank_right_clicked(&mut self, at: AreaPoint) {
-        self.rename_draft = None;
-        self.context_menu = Some(ContextMenu {
-            at,
-            target: MenuTarget::Blank,
-        });
-    }
-
-    pub(super) fn context_menu_dismissed(&mut self) {
-        self.context_menu = None;
-    }
-
-    /// 菜单里有哪些项（按段排好）。
-    pub(crate) fn context_menu_items(&self) -> Vec<MenuItem> {
-        match &self.context_menu {
-            Some(menu) => self.menu_items(&menu.target),
-            None => Vec::new(),
-        }
     }
 
     /// Tondo 版：列表右键时先认好选中，菜单照选中的出（选中的条目；没选中但光标落在选不了的那一项上，
@@ -134,14 +74,14 @@ impl PickerSession {
         }
     }
 
-    /// Tondo 版的菜单点了一项：对着此刻的选中做（菜单开着时选中不会变）。改名框不按位置放，画在那一行里。
+    /// 菜单点了一项：对着此刻的选中做（菜单开着时选中不会变）。改名框画在那一行里。
     pub(super) fn selection_action_chosen(&mut self, action: MenuAction) -> SessionEffect {
         self.rename_draft = None;
-        self.context_menu = Some(ContextMenu {
-            at: AreaPoint { x: 0.0, y: 0.0 },
-            target: self.selection_menu_target(),
-        });
-        self.context_action_chosen(action)
+        let paths = match self.selection_menu_target() {
+            MenuTarget::Entries(paths) => paths,
+            MenuTarget::Blank => Vec::new(),
+        };
+        self.menu_action(action, paths)
     }
 
     fn menu_items(&self, target: &MenuTarget) -> Vec<MenuItem> {
@@ -224,14 +164,7 @@ impl PickerSession {
         items
     }
 
-    pub(super) fn context_action_chosen(&mut self, action: MenuAction) -> SessionEffect {
-        let Some(menu) = self.context_menu.take() else {
-            return SessionEffect::None;
-        };
-        let paths = match menu.target {
-            MenuTarget::Entries(paths) => paths,
-            MenuTarget::Blank => Vec::new(),
-        };
+    fn menu_action(&mut self, action: MenuAction, paths: Vec<PathBuf>) -> SessionEffect {
         match action {
             MenuAction::CopyPaths => {
                 // 空白处的菜单复制正在看的文件夹的路径。
@@ -257,7 +190,6 @@ impl PickerSession {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.rename_draft = Some(RenameDraft {
-                    at: menu.at,
                     path,
                     name,
                     problem: None,

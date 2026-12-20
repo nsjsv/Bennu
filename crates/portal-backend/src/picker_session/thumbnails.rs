@@ -5,29 +5,18 @@
 //! 回信——滚动类消息绕过 `SessionEffect` 路径，drain 机制对滚动路径与
 //! update 路径统一生效。本模块不 import iced 类型，可脱离窗口单测。
 
-use bennu_theme::scroll_report::ScrollMotion;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bennu_theme::column_geometry::ColumnEntryGeometry;
 use file_core::DirectoryEntry;
 // 本模块名与 crate 同名，mod.rs 侧的 `use thumbnails::…` 解析到本模块；
-// 这两类需要出现在 SessionMessage 定义里，经本模块再导出（与 scrollbar
-// 模块再导出 ScrollbarViewport 同一模式）。
+// 这两类需要出现在 SessionMessage 定义里，经本模块再导出。
 use thumbnails::ThumbnailKey;
 pub(crate) use thumbnails::{CachedThumbnail, ThumbnailRequest};
 
-use super::columns::COLUMNS_SCALE;
-use super::scrollbar::SessionScrollRegion;
 use super::view_mode::LIST_THUMBNAIL_EDGE;
 use super::{PickerRow, PickerSession, PickerViewMode};
-
-#[cfg(test)]
-use super::expansion::LIST_ROW_STRIDE;
-#[cfg(test)]
-use super::scrollbar::ScrollbarViewport;
 
 /// 行内缩略图生成档位已由 view_mode 子模块按视图模式给出（列表 128 /
 /// 大图 thumbnail_edge(96)）；本常量仅剩测试夹具使用。
@@ -40,9 +29,6 @@ const MAX_IN_FLIGHT: usize = 4;
 const READY_LIMIT: usize = 2048;
 /// 失败 backoff：损坏图回落图标后 60s 内不重试，防止重试风暴。
 const FAILURE_BACKOFF: Duration = Duration::from_secs(60);
-/// 可见区间前后各多取的行数：滚动惯性期间提前请求即将进入的行。
-/// 数值由 view_mode 子模块的可见窗口换算消费，保留常量单源在本模块。
-pub(super) const VISIBLE_MARGIN_ROWS: isize = 8;
 
 /// 回信失败标记。`ThumbnailError` 不实现 Clone，而 SessionMessage 必须
 /// 整体 Clone（iced widget 的 Element 转换要求 Message: Clone）；错误
@@ -103,16 +89,6 @@ impl SessionThumbnailState {
             queued_keys: HashSet::new(),
             failed_until: HashMap::new(),
             scrolling: false,
-        }
-    }
-
-    /// 在动：排着的行内请求全清掉、先不做（预览的留着）；停下：照常做（调用方随后按可见区间重排）。
-    pub(super) fn note_scroll_motion(&mut self, motion: ScrollMotion) {
-        self.scrolling = motion == ScrollMotion::Moving;
-        if self.scrolling {
-            for request in self.queued.drain(..) {
-                self.queued_keys.remove(&request.key());
-            }
         }
     }
 
@@ -310,37 +286,15 @@ impl SessionThumbnailState {
 }
 
 impl PickerSession {
-    /// 交给 `report_scroll` 的「不用知道」的范围：缩略图按上次报告的位置上下各多排了
-    /// `VISIBLE_MARGIN_ROWS` 行，挪出一半之前不用重排。还没有位置时每次变化都要知道。
-    pub(crate) fn scroll_quiet(&self, region: SessionScrollRegion) -> Range<f32> {
-        let Some(viewport) = self.scrollbar_viewport_for(&region) else {
-            return 0.0..0.0;
-        };
-        let stride = match region {
-            SessionScrollRegion::ColumnsLane(_) => {
-                ColumnEntryGeometry::for_scale(COLUMNS_SCALE).entry_scroll_height
-            }
-            _ => self.view_stride(),
-        };
-        let reach = VISIBLE_MARGIN_ROWS as f32 / 2.0 * stride;
-        viewport.offset_y - reach..viewport.offset_y + reach
-    }
-
-    /// 重算可见区间并入队缺失请求。无视口缓存（首帧探针未回）或
-    /// 视口退化时不发请求，等滚动条布局回信触发。可见区间与请求档
-    /// 位按视图模式计算：列表/大图用 List 视口；多栏逐栏用各自栏
-    /// 视口（行内小缩略图同列表档位）。
+    /// 按列表报的生成了哪几项（`EntriesShown`）入队缺失的缩略图；还没报时不发请求。请求档位按视图：
+    /// 大图一档，列表和多栏的行内小图一档。
     pub(crate) fn schedule_visible_thumbnails(&mut self) {
         // 看得见的条目也读扩展属性（标签、文件夹样式），同一个可见区间。
         let mut visible = Vec::new();
         if self.view_mode() == PickerViewMode::Columns {
             for lane in 0..self.columns_chain().len() {
-                let viewport = self.scrollbar_viewport_for(&SessionScrollRegion::ColumnsLane(lane));
-                let window = match viewport {
-                    Some(viewport) => self.columns_visible_window(lane, &viewport),
-                    None => self.shown.lane(lane, self.column_entry_count(lane)),
-                };
-                let Some((first, last)) = window else {
+                let Some((first, last)) = self.shown.lane(lane, self.column_entry_count(lane))
+                else {
                     continue;
                 };
                 let entries: Vec<DirectoryEntry> =
@@ -357,16 +311,10 @@ impl PickerSession {
             self.attribute_reads.want(visible);
             return;
         }
-        let window = match self.scrollbar_viewport_for(&SessionScrollRegion::List) {
-            Some(viewport) => self.visible_thumbnail_window(&viewport),
-            None => self
-                .shown
-                .list(self.rows.len())
-                .map(|(first, last)| (first, last, self.thumbnail_edge_for_view())),
-        };
-        let Some((first, last, edge)) = window else {
+        let Some((first, last)) = self.shown.list(self.rows.len()) else {
             return;
         };
+        let edge = self.thumbnail_edge_for_view();
         let rows: &[PickerRow] = &self.rows;
         self.thumbnails
             .enqueue_visible_entries(rows, first, last, edge, Instant::now());

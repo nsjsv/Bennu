@@ -6,21 +6,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::paste::{existing_items, ClipboardOffer};
 use crate::picker_session::phone_receive::{PhoneReceiveMessage, PhoneReceiveUpdate};
-use crate::picker_session::scrollbar::ScrollRequest;
 use crate::task::{self, PortalField, PortalRequest, Task, TextSelection};
 
-use crate::picker_session::{
-    self, PickerLocation, SelectionGesture, SessionEffect, SessionMessage, SessionScrollRegion,
-};
+use crate::picker_session::{self, PickerLocation, SessionEffect, SessionMessage};
 use crate::tasks::{
-    breadcrumb_scroll_to_end_task, columns_rail_scroll_to_end_task, load_path_suggestions_task,
-    root_listing_task, scan_location_task, scrollbar_layout_probe_task,
-    stabilize_address_input_task,
+    load_path_suggestions_task, root_listing_task, scan_location_task, stabilize_address_input_task,
 };
 use crate::thumbnail_dispatch::spawn_thumbnail_tasks;
-use crate::{
-    conversion_task, native_window, phone_receive_task, sidebar_bridge, Message, PickerDaemon,
-};
+use crate::{conversion_task, phone_receive_task, sidebar_bridge, Message, PickerDaemon};
 
 /// 搜索框停笔多久才搜（与主程序同值）：连着打字时不每个字搜一次。
 const SEARCH_INPUT_STABILIZATION_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
@@ -30,14 +23,6 @@ pub(crate) fn apply_session_message(
     window_id: window::Id,
     session_message: SessionMessage,
 ) -> Task<Message> {
-    // 侧栏拖宽按下：在取会话借用前拦截（需读 daemon 的指针簿记定
-    // 起点，iced::Point 不进会话层），不进会话 update。
-    if matches!(session_message, SessionMessage::SidebarResizeStarted)
-        && daemon.windows.contains_key(&window_id)
-    {
-        sidebar_bridge::start_sidebar_resize(daemon, window_id);
-        return Task::none();
-    }
     // 转换结束（成功、取消、失败）：停转换用的句柄不再需要。
     if matches!(session_message, SessionMessage::ConversionFinished { .. }) {
         daemon.conversion_cancels.remove(&window_id);
@@ -64,60 +49,6 @@ pub(crate) fn apply_session_message(
             .accept_session_thumbnail_outcome(request, outcome),
         _ => Task::none(),
     };
-    // 滚动/滚动条消息由会话滚动子模块处理并批量产出 Task（视口回传
-    // 内嵌的会话事件也在子模块内递归路由），不经会话效果路径。
-    if session_message.is_scroll_message() {
-        let requests = session.handle_scroll_message(session_message);
-        let scrolls = crate::task::scroll(window_id, session.request_path(), requests);
-        // 滚动路径不经 SessionEffect：缩略图请求同样在这里 drain 发起
-        //（滚动正是视口更新 → 新行进入可见区间的触发源）。
-        let thumbnail_tasks = spawn_thumbnail_tasks(window_id, session);
-        return Task::batch(std::iter::once(scrolls).chain(thumbnail_tasks));
-    }
-    // 手势由这里按修饰键合成：视图只报裸点击。
-    let gesture = if daemon.keyboard_modifiers.shift() {
-        SelectionGesture::Extend
-    } else if daemon.keyboard_modifiers.control() {
-        SelectionGesture::Toggle
-    } else {
-        SelectionGesture::Replace
-    };
-    let session_message = match session_message {
-        SessionMessage::EntryClicked { path, .. } => SessionMessage::EntryClicked { path, gesture },
-        // 右键菜单开在指针处（窗口坐标；会话不碰界面类型，换成它的点）。
-        SessionMessage::EntryRightClicked { path, .. } => SessionMessage::EntryRightClicked {
-            path,
-            at: pointer_point(&daemon.cursor_position),
-        },
-        SessionMessage::BlankRightClicked { .. } => SessionMessage::BlankRightClicked {
-            at: pointer_point(&daemon.cursor_position),
-        },
-        // 框选：Ctrl 加在原来的选中上，别的都是新选。
-        SessionMessage::MarqueePressed { region, at, .. } => SessionMessage::MarqueePressed {
-            region,
-            at,
-            gesture: if daemon.keyboard_modifiers.control() {
-                SelectionGesture::Toggle
-            } else {
-                SelectionGesture::Replace
-            },
-        },
-        SessionMessage::ColumnEntryClicked { lane, path, .. } => {
-            SessionMessage::ColumnEntryClicked {
-                lane,
-                path,
-                gesture,
-            }
-        }
-        other => other,
-    };
-    // 根目录扫描回填（初始打开或导航完成）：面包屑已按新目录布局，
-    // 此时滚尾才有效——初始深层目录的揭示只能靠这个钩子（窗口构建
-    // 时刻 UI 还不存在，open_picker_window 里挂 scroll_to 无效）。
-    let is_root_scan_ready = matches!(
-        &session_message,
-        SessionMessage::ScanReady(result) if result.location == *session.location()
-    );
     // 会话消息的判别式须在 update 消费前留存；聚焦与否按 update 之后的
     // 会话状态裁决（点面包屑当前段进编辑的判定在会话内完成，pre-state
     // 还没有会话，提前算会漏聚焦）。
@@ -159,34 +90,20 @@ pub(crate) fn apply_session_message(
     } else {
         Task::none()
     };
-    // 根目录扫描回填的滚尾。
-    let breadcrumb_reveal_task = if is_root_scan_ready {
-        breadcrumb_scroll_to_end_task(session)
-    } else {
-        Task::none()
-    };
     let task = match effect {
-        // 导航类扫描：除扫描与布局探针外，面包屑滚到最右以揭示当前
-        // 目录段。scroll_to 可穿透惯性滚动的包装（operate 逐字转发内层），
-        // Id 已按请求路径命名空间不会串窗。
-        SessionEffect::NavigateLocation(location) => Task::batch([
-            root_listing_task(&mut daemon.listing_cancels, window_id, location),
-            breadcrumb_scroll_to_end_task(session),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 展开行扫描：只扫描 + 核实滚动条溢出，不滚面包屑（展开与
-        // 当前目录段无关，强滚会打断用户正在看的面包屑位置）。
-        SessionEffect::ScanDirectory(directory) => Task::batch([
-            scan_location_task(
-                window_id,
-                PickerLocation::Directory(directory),
-                CancellationToken::new(),
-            ),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 重读（文件夹有变化、F5）：只扫描 + 核实滚动条，列表不清、面包屑不动。
+        // 导航：读新位置（面包屑滑到最右由路径栏自己做）。
+        SessionEffect::NavigateLocation(location) => {
+            root_listing_task(&mut daemon.listing_cancels, window_id, location)
+        }
+        // 展开一行：读那个文件夹。
+        SessionEffect::ScanDirectory(directory) => scan_location_task(
+            window_id,
+            PickerLocation::Directory(directory),
+            CancellationToken::new(),
+        ),
+        // 重读（文件夹有变化、F5）：列表不清、面包屑不动。
         SessionEffect::Rescan(locations) => {
-            let mut tasks = vec![scrollbar_layout_probe_task(window_id, session)];
+            let mut tasks = Vec::new();
             for location in locations {
                 tasks.push(if location == *session.location() {
                     root_listing_task(&mut daemon.listing_cancels, window_id, location)
@@ -196,45 +113,18 @@ pub(crate) fn apply_session_message(
             }
             Task::batch(tasks)
         }
-        // 多栏打开新栏需要扫描：扫描 + 横向滚到最右 + 探针（新栏视
-        // 口缓存驱动键盘揭示与缩略图）。
-        SessionEffect::ColumnScanAndReveal(directory) => Task::batch([
-            scan_location_task(
-                window_id,
-                PickerLocation::Directory(directory),
-                CancellationToken::new(),
-            ),
-            columns_rail_scroll_to_end_task(session),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 多栏栏链延伸但无需扫描（内容已有缓存）：只横向滚到最右。
-        SessionEffect::ScrollColumnsRailToEnd => Task::batch([
-            columns_rail_scroll_to_end_task(session),
-            scrollbar_layout_probe_task(window_id, session),
-        ]),
-        // 多栏键盘揭示：该栏 scroll_to + 布局探针（同步视口缓存）。
-        SessionEffect::ScrollColumnLaneTo { lane, offset_y } => {
-            let region = SessionScrollRegion::ColumnsLane(lane);
-            crate::task::scroll(
-                window_id,
-                session.request_path(),
-                [
-                    ScrollRequest::ScrollTo {
-                        region,
-                        x: 0.0,
-                        y: offset_y,
-                    },
-                    ScrollRequest::MeasureLayout(region),
-                ],
-            )
-        }
+        // 多栏打开新栏：读那个文件夹（栏条自己滑到最右）。
+        SessionEffect::ColumnScan(directory) => scan_location_task(
+            window_id,
+            PickerLocation::Directory(directory),
+            CancellationToken::new(),
+        ),
         SessionEffect::StabilizeAddressInput { request } => {
             stabilize_address_input_task(window_id, request)
         }
         SessionEffect::LoadPathSuggestions { request } => {
             load_path_suggestions_task(window_id, request)
         }
-        SessionEffect::VerifyScrollbarLayout => scrollbar_layout_probe_task(window_id, session),
         // 侧栏数据一次性加载（打开时读一次）。
         SessionEffect::LoadSidebarData => sidebar_bridge::sidebar_data_task(window_id),
         // 未挂载设备：挂载回信携带目标路径/错误。
@@ -250,29 +140,11 @@ pub(crate) fn apply_session_message(
         SessionEffect::MountConnection(id) => {
             sidebar_bridge::mount_connection_task(window_id, session, id)
         }
-        // 键盘导航滚动跟随：scroll_to 可穿透惯性滚动的包装直达内层
-        // scrollable（Id 按请求路径命名空间不会串窗）；只对 List 发布局
-        // 探针，回信纠偏视口缓存。
-        SessionEffect::ScrollListTo { offset_y } => {
-            let region = SessionScrollRegion::List;
-            crate::task::scroll(
-                window_id,
-                session.request_path(),
-                [
-                    ScrollRequest::ScrollTo {
-                        region,
-                        x: 0.0,
-                        y: offset_y,
-                    },
-                    ScrollRequest::MeasureLayout(region),
-                ],
-            )
-        }
         SessionEffect::Confirmed(paths) => {
             tracing::info!("选择完成：{} 个条目", paths.len());
-            native_window::close_window(daemon, window_id)
+            crate::picker_windows::close_window(daemon, window_id)
         }
-        SessionEffect::Dismissed => native_window::close_window(daemon, window_id),
+        SessionEffect::Dismissed => crate::picker_windows::close_window(daemon, window_id),
         SessionEffect::PrepareFiles(pending) => {
             let cancel = tokio_util::sync::CancellationToken::new();
             daemon.conversion_cancels.insert(window_id, cancel.clone());
@@ -322,15 +194,9 @@ pub(crate) fn apply_session_message(
             },
             move |result| Message::Session(window_id, SessionMessage::EntryRenamed { result }),
         ),
-        SessionEffect::ReadClipboard => {
-            let clipboard = daemon
-                .natives
-                .get(&window_id)
-                .and_then(native_window::NativeWindowState::clipboard);
-            Task::perform(read_clipboard_offer(clipboard), move |offer| {
-                Message::Session(window_id, SessionMessage::ClipboardRead(offer))
-            })
-        }
+        SessionEffect::ReadClipboard => Task::perform(read_clipboard_offer(None), move |offer| {
+            Message::Session(window_id, SessionMessage::ClipboardRead(offer))
+        }),
         SessionEffect::SavePastedImage { path, bytes } => Task::perform(
             async move {
                 file_core::create_file_with_contents_at_available_name(path, bytes.to_vec())
@@ -383,27 +249,9 @@ pub(crate) fn apply_session_message(
         task,
         focus_task,
         cursor_task,
-        breadcrumb_reveal_task,
         Task::batch(thumbnail_tasks),
         preview_thumbnail_task,
     ])
-}
-
-/// 左键按下后探查地址输入框焦点：仅窗口处于编辑态时发起（主软件
-/// handle_window_pointer_pressed 里 AddressInputFocusChecked 的机制照搬
-/// ——text_input 在点击落到自身 bounds 之外时会自行失焦，控件消息先于
-/// 本 subscription 消息入队，探查时焦点已就位，结果可信）。
-pub(crate) fn check_address_input_focus(
-    daemon: &PickerDaemon,
-    window_id: window::Id,
-) -> Task<Message> {
-    let Some(session) = daemon.windows.get(&window_id) else {
-        return Task::none();
-    };
-    if session.address_editing().is_none() {
-        return Task::none();
-    }
-    task::read_address_focus(window_id, session.request_path())
 }
 
 /// 探查回信：失焦且编辑会话仍在（未被同批的提交/取消消费，如点击
@@ -425,17 +273,6 @@ pub(crate) fn handle_address_input_focus_checked(
         apply_session_message(daemon, window_id, SessionMessage::AddressEditingCancelled)
     } else {
         Task::none()
-    }
-}
-
-/// 指针在窗口里的位置（右键菜单开在这里）；还没记到就放左上角。
-fn pointer_point(
-    pointer: &bennu_theme::pointer_tracker::PointerPosition,
-) -> picker_session::marquee::AreaPoint {
-    let position = pointer.get().unwrap_or(iced::Point::ORIGIN);
-    picker_session::marquee::AreaPoint {
-        x: position.x,
-        y: position.y,
     }
 }
 

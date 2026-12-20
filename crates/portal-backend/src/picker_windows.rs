@@ -1,18 +1,14 @@
 //! 选择窗的开与关：开窗时读记忆、建会话、发起首次扫描与聚焦；关窗时写回记忆、给调用方回信。
 
-use bennu_preview::commands::preview::measure_preview_display_command;
 use iced::window;
 
-use crate::task::{PortalField, PortalTask, Task, TextSelection, WindowAction};
+use crate::task::{Task, WindowAction};
 
 use crate::dbus_file_chooser::PickerInvocation;
 use crate::picker_session::conversion::{ImageSize, PhotoLocation};
 use crate::picker_session::{PickerSession, SessionEffect};
 use crate::tasks::root_listing_task;
-use crate::{
-    location, native_window, picker_request, sidebar_bridge, theme, view, EncoderProbe, Message,
-    PickerDaemon,
-};
+use crate::{location, picker_request, sidebar_bridge, theme, EncoderProbe, Message, PickerDaemon};
 
 pub(crate) fn open_picker_window(
     daemon: &mut PickerDaemon,
@@ -58,52 +54,13 @@ pub(crate) fn open_picker_window(
         EncoderProbe::NotStarted | EncoderProbe::Probing => Task::none(),
     };
     let effects = session.begin();
-    let name_focus = save_name_focus(&session);
-    let request_path = session.request_path().to_owned();
 
-    let settings = window::Settings {
-        size: memory.window_size().unwrap_or_else(view::window_size),
-        min_size: Some(view::window_min_size()),
-        resizable: true,
-        // 选择窗自己画顶栏（与主程序同一套嵌入式外壳）。
-        decorations: false,
-        // 关闭请求自己处理：拖放线程借着这个窗口，要先停下它才能关（见 native_window）。
-        exit_on_close_request: false,
-        ..window::Settings::default()
-    };
-    // 独立 app-id：用户能按它写窗口规则（调用方没给父窗口时选择窗不会自动悬浮），与 app-ui
-    // 的 bennu-* 窗口家族保持同一命名约定。
-    let mut settings = settings;
-    settings.platform_specific.application_id = "bennu-filechooser".to_owned();
-    let (window_id, open_task) = window::open(settings);
+    // 选择窗的编号只当唯一编号用：Tondo 外壳照会话开窗口（独立 app-id `bennu-filechooser`、自己画顶栏），
+    // 保存窗的名字框一打开就拿焦点、主名选上（见 `tondo_shell::footer`）。
+    let window_id = window::Id::unique();
     daemon.windows.insert(window_id, session);
-
-    // begin() 声明开窗所需效果（侧栏数据加载 + 初始导航），此处统一
-    // 翻译，与 apply_session_message 同一翻译责任；开窗路径不经会话
-    // update。扫描只翻任务本身——窗口 UI 尚未构建，面包屑滚尾挂了也
-    // 无效，初始深层目录的揭示由 ScanReady 回填时的滚尾钩子完成。
-    // 窗口打开时它的界面已经建好（iced_winit 先建界面再报告打开），聚焦接在打开之后才落得到。
-    // 原生窗口（拖文件进来、挂到调用方窗口下面）也要等窗口建好才拿得到。预览要的屏幕也等它建好再量
-    // （量的是最近打开的窗口所在的屏幕），选择窗里第一次按空格就按屏幕开窗。
-    native_window::remember_parent(daemon, window_id, parent);
-    let mut startup_tasks = vec![Task::iced(open_task).then(move |_| {
-        let focus = match name_focus {
-            Some(stem_end) => crate::task::focus(
-                &request_path,
-                PortalField::SaveName,
-                TextSelection::Range {
-                    start: 0,
-                    end: stem_end,
-                },
-            ),
-            None => Task::none(),
-        };
-        Task::batch([
-            focus,
-            native_window::native_window_task(window_id),
-            Task::preview(measure_preview_display_command()).map(Message::Preview),
-        ])
-    })];
+    remember_parent(daemon, window_id, parent);
+    let mut startup_tasks = Vec::new();
     for effect in effects {
         match effect {
             SessionEffect::NavigateLocation(location) => {
@@ -166,11 +123,28 @@ pub(crate) fn close_picker_window(daemon: &mut PickerDaemon, window_id: window::
         listing.cancel();
     }
     crate::session_dispatch::stop_phone_receive(daemon, window_id);
-    native_window::forget_native_window(daemon, window_id);
+    daemon.pending_parents.remove(&window_id);
     if let Some(session) = daemon.windows.remove(&window_id) {
         // 所有关窗路径（确认/取消/窗口管理器关闭）都汇到这里：记忆在
         // 此单点写回，点 X 关窗也记住视图模式。
         remember_portal_memory(&session, daemon.frames.restored_size(window_id));
         session.window_closed();
     }
+}
+
+/// 调用方给的父窗口记着，开窗时挂上去（Tondo 外壳交给平台挂）。
+pub(crate) fn remember_parent(
+    daemon: &mut PickerDaemon,
+    window: window::Id,
+    parent: Option<desktop_linux::foreign_parent::ForeignParent>,
+) {
+    if let Some(parent) = parent {
+        daemon.pending_parents.insert(window, parent);
+    }
+}
+
+/// 关一个选择窗：父窗口不再记着，再关窗口。
+pub(crate) fn close_window(daemon: &mut PickerDaemon, window: window::Id) -> Task<Message> {
+    daemon.pending_parents.remove(&window);
+    crate::task::window(window, WindowAction::Close)
 }

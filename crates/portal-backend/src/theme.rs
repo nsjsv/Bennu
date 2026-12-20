@@ -7,7 +7,6 @@
 use std::path::Path;
 
 use bennu_state::UserSettingsStore;
-use bennu_theme::control_pointer::ControlPointer;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{
     SidebarStyle, WindowControlKind, WindowControlPlacement, WindowControlSide,
@@ -26,7 +25,6 @@ pub(crate) struct StoredAppearance {
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
-    pub(crate) control_pointer: ControlPointer,
     pub(crate) file_icon_style: FileIconStyle,
 }
 
@@ -38,7 +36,6 @@ pub(crate) struct PickerLook {
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
-    pub(crate) control_pointer: ControlPointer,
     pub(crate) file_icon_style: FileIconStyle,
 }
 
@@ -56,7 +53,6 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             color_scheme: appearance.color_scheme,
             sidebar_style: appearance.sidebar_style,
             window_controls: appearance.window_controls,
-            control_pointer: appearance.control_pointer,
             file_icon_style: appearance.file_icon_style,
         },
         None => PickerLook {
@@ -64,7 +60,6 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             color_scheme: ColorSchemePreset::Default,
             sidebar_style: SidebarStyle::default(),
             window_controls: WindowControlsConfig::default(),
-            control_pointer: ControlPointer::default(),
             file_icon_style: FileIconStyle::default(),
         },
     }
@@ -195,9 +190,6 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
         // 侧栏样式读不懂不连累配色：主程序那边会提示并改回默认。
         sidebar_style: SidebarStyle::from_config_value(&stored.sidebar_style).unwrap_or_default(),
         window_controls: window_controls_from_stored(&stored.window_controls),
-        control_pointer: ControlPointer::from_hand_setting(
-            stored.hand_pointer_on_controls.unwrap_or_default(),
-        ),
         // 读不懂的和没设过的一样用默认（彩色）：主程序那边会提示并改回默认。
         file_icon_style: stored
             .file_icon_style
@@ -329,7 +321,6 @@ mod tests {
             color_scheme,
             sidebar_style: SidebarStyle::Embedded,
             window_controls: WindowControlsConfig::default(),
-            control_pointer: ControlPointer::default(),
             file_icon_style: FileIconStyle::default(),
         }
     }
@@ -508,44 +499,6 @@ mod tests {
         // 旧设置没有这个键：和主程序默认一样。
         write(r#"{"theme_mode":"dark","color_scheme":"nord"}"#);
         assert_eq!(read().window_controls, WindowControlsConfig::default());
-    }
-
-    #[test]
-    fn the_chooser_follows_the_hand_pointer_setting_and_defaults_to_the_arrow() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let database = directory.path().join("state.sqlite");
-        UserSettingsStore::new(&database).expect("create store");
-        let pointer_for = |payload: &str| {
-            rusqlite::Connection::open(&database)
-                .unwrap()
-                .execute(
-                    "INSERT OR REPLACE INTO user_preferences (preference_key, payload_json, updated_at_ms)
-                     VALUES (?1, ?2, 1)",
-                    [bennu_state::USER_PREFERENCES_KEY, payload],
-                )
-                .unwrap();
-            read_stored_appearance(&database)
-                .expect("stored appearance")
-                .control_pointer
-        };
-
-        assert_eq!(
-            pointer_for(r#"{"hand_pointer_on_controls":true}"#),
-            ControlPointer::Hand
-        );
-        assert_eq!(
-            pointer_for(r#"{"hand_pointer_on_controls":false}"#),
-            ControlPointer::Arrow
-        );
-        // 主程序没改过时写 null；旧数据干脆没有这个键。
-        assert_eq!(
-            pointer_for(r#"{"hand_pointer_on_controls":null}"#),
-            ControlPointer::Arrow
-        );
-        assert_eq!(
-            pointer_for(r#"{"theme_mode":"dark"}"#),
-            ControlPointer::Arrow
-        );
     }
 
     #[test]

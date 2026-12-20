@@ -2,14 +2,10 @@
 //! 分布在各子模块，本文件只定义消息形状。
 
 use bennu_theme::address_bar::AddressSuggestionRequest;
-use bennu_theme::scroll_report::ScrollMotion;
 
-use super::scrollbar::ScrollbarViewport;
-use super::sidebar::SidebarEntryId;
 use super::thumbnails::{CachedThumbnail, ThumbnailLoadFailed, ThumbnailRequest};
 use super::{
     DirectoryScanResult, ListColumn, PathSuggestionDirection, PickerViewMode, SelectionGesture,
-    SessionScrollRegion,
 };
 use std::path::PathBuf;
 
@@ -17,11 +13,6 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub(crate) enum SessionMessage {
     ScanReady(Box<DirectoryScanResult>),
-    /// 列表、大图里点了一个条目（视图报裸点击，手势由 main 按修饰键合成）。
-    EntryClicked {
-        path: PathBuf,
-        gesture: SelectionGesture,
-    },
     EntryDoubleClicked {
         path: PathBuf,
     },
@@ -30,28 +21,6 @@ pub(crate) enum SessionMessage {
         paths: Vec<PathBuf>,
         cursor: Option<PathBuf>,
     },
-    /// 滚动区空白处按下（框选的起点；手势由 main 按修饰键合成）。
-    MarqueePressed {
-        region: SessionScrollRegion,
-        at: super::marquee::AreaPoint,
-        gesture: SelectionGesture,
-    },
-    /// 按着拖动（指针拖出这块区域也报）。
-    MarqueeDragged {
-        region: SessionScrollRegion,
-        at: super::marquee::AreaPoint,
-    },
-    MarqueeReleased,
-    /// 右键一个条目 / 空白处（`at`：窗口里的位置，由 main 按指针位置填）。
-    EntryRightClicked {
-        path: PathBuf,
-        at: super::marquee::AreaPoint,
-    },
-    BlankRightClicked {
-        at: super::marquee::AreaPoint,
-    },
-    ContextMenuDismissed,
-    ContextActionChosen(super::context_menu::MenuAction),
     /// Tondo 版的右键菜单点了一项：对着此刻的选中做（`selection_menu_items`）。
     SelectionActionChosen(super::context_menu::MenuAction),
     /// 改名小框：改字、提交、取消，和改的结果。
@@ -118,16 +87,6 @@ pub(crate) enum SessionMessage {
     /// ffmpeg 编码器探测完了（进程里探测一次，发给每个窗口）。
     ConversionEncodersReady(file_core::ConversionEncoderAvailability),
     OverwriteDeclined,
-    /// 下拉选择值不在已知规则中（视图与状态不一致的兜底，正常不可达）。
-    FilterSelectionIgnored,
-    /// 指针进入一个条目（列表、大图、多栏共用）。
-    EntryHovered {
-        path: PathBuf,
-    },
-    /// 指针离开一个条目：只在悬停的还是它时清掉。
-    EntryHoverLeft {
-        path: PathBuf,
-    },
     /// Ctrl+A 全选可选中条目（仅 OpenFile 多选模式有意义）。
     SelectAllPressed,
     /// 键盘光标按条挪（↑↓，大图还有 ←→）；Shift 时手势是扩选。语义见 keyboard_nav 子模块。
@@ -214,23 +173,6 @@ pub(crate) enum SessionMessage {
         id: String,
         value: String,
     },
-    /// 布局探针回信：当帧滚动区布局（含溢出裁决依据）。
-    ScrollbarLayoutVerified {
-        region: SessionScrollRegion,
-        viewport: ScrollbarViewport,
-    },
-    /// 多栏栏容器（横向，很少滚动）的视口回传，走 on_scroll。
-    ScrollbarViewportChanged {
-        region: SessionScrollRegion,
-        viewport: ScrollbarViewport,
-    },
-    /// 列表/大图/各栏的位置报告（`report_scroll` 在需要时报告），带此刻在动还是停下：
-    /// 在动时先不做缩略图。
-    ScrollReported {
-        region: SessionScrollRegion,
-        viewport: ScrollbarViewport,
-        motion: ScrollMotion,
-    },
     /// Tondo 版的列表、大图（`lane` 为 `None`）或第几栏这会儿生成了哪几项：照它排缩略图、读扩展属性。
     EntriesShown {
         lane: Option<usize>,
@@ -289,23 +231,6 @@ pub(crate) enum SessionMessage {
     SidebarConnectionMountFinished {
         id: desktop_linux::NetworkConnectionId,
         mount_path: Result<std::path::PathBuf, String>,
-    },
-    /// 侧边栏行悬停变化；None = 离开所有行。
-    SidebarHoverChanged {
-        entry: Option<SidebarEntryId>,
-    },
-    /// 指针离开侧栏一行：只在悬停的还是它时清掉。
-    SidebarHoverLeft {
-        entry: SidebarEntryId,
-    },
-    /// 拖宽手柄按下：main 层拦截处理（拖宽的指针增量归 main 的指针
-    /// 簿记，iced::Point 不进会话层），本臂仅为穷尽兑底。
-    SidebarResizeStarted,
-    /// 多栏条目点击（视图报裸点击，手势由 main 按修饰键合成）。
-    ColumnEntryClicked {
-        lane: usize,
-        path: PathBuf,
-        gesture: SelectionGesture,
     },
     /// 一栏的列表自己认完的选中（同 `EntriesChosen`）：只选了刚点的那一个文件夹时在右边打开它。
     ColumnEntriesChosen {

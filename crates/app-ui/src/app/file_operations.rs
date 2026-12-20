@@ -53,24 +53,6 @@ impl RenameInputHistory {
         self.redo_values.clear();
     }
 
-    fn undo(&mut self, current_value: &mut String) {
-        let Some(previous_value) = self.undo_values.pop() else {
-            return;
-        };
-
-        self.redo_values
-            .push(std::mem::replace(current_value, previous_value));
-    }
-
-    fn redo(&mut self, current_value: &mut String) {
-        let Some(next_value) = self.redo_values.pop() else {
-            return;
-        };
-
-        self.undo_values
-            .push(std::mem::replace(current_value, next_value));
-    }
-
     fn reset(&mut self) {
         self.undo_values.clear();
         self.redo_values.clear();
@@ -614,18 +596,6 @@ impl FileBrowser {
     pub(super) fn apply_rename_input_change(&mut self, value: String) -> Task<Message> {
         self.rename_input_history
             .apply_input_change(&mut self.rename_input, value);
-        self.rename_rejection = None;
-        Task::none()
-    }
-
-    pub(super) fn undo_rename_input_change(&mut self) -> Task<Message> {
-        self.rename_input_history.undo(&mut self.rename_input);
-        self.rename_rejection = None;
-        Task::none()
-    }
-
-    pub(super) fn redo_rename_input_change(&mut self) -> Task<Message> {
-        self.rename_input_history.redo(&mut self.rename_input);
         self.rename_rejection = None;
         Task::none()
     }

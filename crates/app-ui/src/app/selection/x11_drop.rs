@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use desktop_linux::{
     X11DndDropPosition, X11DndEvent, X11DndFileDrop, X11DndWindowHandle, X11FileDropTargetEvent,
@@ -7,68 +6,13 @@ use desktop_linux::{
 };
 use iced::{Point, Rectangle, Size};
 
-use super::file_drop::tab_file_drop_hover_delay_elapsed;
 use super::FileBrowser;
 use crate::config;
 use crate::model::{
-    BrowserPaneId, DirectoryFileDragTargetBounds, FileDragHitTestBounds, FileDropLayoutState,
-    FileDropPrompt, FileDropSessionIdentity, TabDropDestination, TabFileDropTarget,
+    FileDragHitTestBounds, FileDropLayoutState, TabDropDestination, TabFileDropTarget,
     TabFileDropTargetBounds,
 };
 use file_operations::QueuedFileOperation;
-
-#[test]
-fn x11_multi_file_directory_drop_opens_one_existing_prompt() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let clipboard_directory = PathBuf::from("/workspace/clipboard-level");
-    browser.tab_mut().deepest_open_column_directory = Some(clipboard_directory.clone());
-    let id = X11FileDropTargetSessionId::unique();
-    let request = begin_session(&mut browser, id, position(1, 40, 40), 1.0, 1);
-    let destination = PathBuf::from("/workspace/destination");
-    drop(browser.accept_drop_layout(
-        request,
-        directory_bounds(
-            browser.active_pane_id(),
-            destination.clone(),
-            rectangle(0.0, 0.0, 100.0, 100.0),
-        ),
-    ));
-    assert_eq!(
-        browser.paste_target().map(|target| target.directory),
-        Some(clipboard_directory.clone())
-    );
-    drop(browser.accept_x11_target_event(
-        X11FileDropTargetEvent::Dropped {
-            target_session_id: id,
-            position: position(1, 40, 40),
-        },
-        1.0,
-        1,
-    ));
-    let paths = vec![
-        PathBuf::from("/outside/first.txt"),
-        PathBuf::from("/outside/second.txt"),
-    ];
-    drop(browser.accept_x11_file_drop(X11DndFileDrop {
-        target_session_id: id,
-        payload: x11_files(paths.clone()),
-    }));
-    drop(browser.accept_x11_file_drop(X11DndFileDrop {
-        target_session_id: id,
-        payload: x11_files(vec![PathBuf::from("/outside/late.txt")]),
-    }));
-
-    assert!(matches!(
-        &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths: actual, .. })
-            if paste_directory == &destination && actual == &paths
-    ));
-    assert_eq!(
-        browser.paste_target().map(|target| target.directory),
-        Some(clipboard_directory.clone())
-    );
-    assert!(browser.file_drop_session.is_none());
-}
 
 #[test]
 fn x11_multi_file_trash_tab_queues_one_explicit_path_batch() {
@@ -107,46 +51,6 @@ fn x11_multi_file_trash_tab_queues_one_explicit_path_batch() {
         browser.operation_queue.tasks().last().map(|task| &task.operation),
         Some(QueuedFileOperation::Trash { paths: actual }) if actual == &paths
     ));
-}
-
-#[test]
-fn scale_change_invalidates_old_position_layout_and_drop() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.accept_x11_dnd_handle(Ok(Some(X11DndWindowHandle::new(10, 0))), 1.0));
-    let id = X11FileDropTargetSessionId::unique();
-    let old_request = begin_session(&mut browser, id, position(1, 20, 20), 1.0, 1);
-    drop(browser.accept_x11_scale_factor(browser.main_window, 2.0));
-    let new_request = match browser
-        .file_drop_session
-        .as_ref()
-        .map(|session| &session.layout)
-    {
-        Some(FileDropLayoutState::Pending(request)) if *request != old_request => *request,
-        state => panic!("expected new pending layout after scale change, got {state:?}"),
-    };
-    drop(browser.accept_drop_layout(
-        old_request,
-        directory_bounds(
-            browser.active_pane_id(),
-            "/workspace/stale",
-            rectangle(0.0, 0.0, 100.0, 100.0),
-        ),
-    ));
-    assert!(matches!(
-        browser.file_drop_session.as_ref().map(|session| &session.layout),
-        Some(FileDropLayoutState::Pending(request)) if *request == new_request
-    ));
-
-    drop(browser.accept_x11_target_event(
-        X11FileDropTargetEvent::Dropped {
-            target_session_id: id,
-            position: position(1, 20, 20),
-        },
-        2.0,
-        2,
-    ));
-    assert!(browser.file_drop_session.is_none());
-    assert!(browser.file_drop_prompt.is_none());
 }
 
 #[test]
@@ -202,91 +106,6 @@ fn runtime_replacement_clears_old_session_and_equal_scale_keeps_generation() {
     assert!(browser.file_drop_session.is_none());
 }
 
-#[test]
-fn x11_tab_hover_uses_shared_boundary_and_continues_on_new_page() {
-    let started_at = Instant::now();
-    assert!(!tab_file_drop_hover_delay_elapsed(
-        started_at,
-        started_at + Duration::from_millis(499),
-    ));
-    assert!(tab_file_drop_hover_delay_elapsed(
-        started_at,
-        started_at + Duration::from_millis(500),
-    ));
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let target = add_inactive_directory_tab(&mut browser, "/workspace/hover");
-    let id = X11FileDropTargetSessionId::unique();
-    let request = begin_session(&mut browser, id, position(1, 50, 20), 1.0, 1);
-    drop(browser.accept_drop_layout(
-        request,
-        tab_bounds(target.clone(), rectangle(0.0, 0.0, 100.0, 40.0)),
-    ));
-    let mut hover = browser
-        .file_drop_session
-        .as_ref()
-        .and_then(|session| session.tab_hover.clone())
-        .expect("shared X11 tab hover token");
-    assert!(matches!(hover.identity, FileDropSessionIdentity::X11(value) if value == id));
-    hover.started_at = Instant::now() - Duration::from_millis(500);
-    browser
-        .file_drop_session
-        .as_mut()
-        .expect("X11 session")
-        .tab_hover = Some(hover.clone());
-    drop(browser.accept_tab_hover_elapsed(hover));
-    assert_eq!(browser.active_tab_id(), target.tab_id);
-
-    let switched_request = match browser
-        .file_drop_session
-        .as_ref()
-        .map(|session| &session.layout)
-    {
-        Some(FileDropLayoutState::Pending(request))
-            if request.pane_id == target.pane_id && request.tab_id == target.tab_id =>
-        {
-            *request
-        }
-        state => panic!("expected switched X11 layout request, got {state:?}"),
-    };
-    let nested_destination = PathBuf::from("/workspace/hover/nested");
-    drop(browser.accept_drop_layout(
-        switched_request,
-        directory_bounds(
-            target.pane_id,
-            nested_destination.clone(),
-            rectangle(0.0, 50.0, 100.0, 100.0),
-        ),
-    ));
-    drop(browser.accept_x11_target_event(
-        X11FileDropTargetEvent::Moved {
-            target_session_id: id,
-            position: position(1, 50, 80),
-        },
-        1.0,
-        1,
-    ));
-    drop(browser.accept_x11_target_event(
-        X11FileDropTargetEvent::Dropped {
-            target_session_id: id,
-            position: position(1, 50, 80),
-        },
-        1.0,
-        1,
-    ));
-    let source = PathBuf::from("/outside/after-switch.txt");
-    drop(browser.accept_x11_file_drop(X11DndFileDrop {
-        target_session_id: id,
-        payload: x11_files(vec![source.clone()]),
-    }));
-
-    assert!(matches!(
-        &browser.file_drop_prompt,
-        Some(FileDropPrompt { paste_directory, paths, .. })
-            if paste_directory == &nested_destination && paths == &vec![source]
-    ));
-}
-
 fn begin_session(
     browser: &mut FileBrowser,
     id: X11FileDropTargetSessionId,
@@ -313,22 +132,6 @@ fn begin_session(
     }
 }
 
-fn add_inactive_directory_tab(
-    browser: &mut FileBrowser,
-    directory: impl Into<PathBuf>,
-) -> TabFileDropTarget {
-    let original_tab_id = browser.active_tab_id();
-    let directory = directory.into();
-    drop(browser.open_directory_in_new_tab(directory.clone()));
-    let target_tab_id = browser.active_tab_id();
-    drop(browser.select_tab(original_tab_id));
-    TabFileDropTarget {
-        pane_id: browser.active_pane_id(),
-        tab_id: target_tab_id,
-        destination: TabDropDestination::Directory(directory),
-    }
-}
-
 fn add_inactive_trash_tab(browser: &mut FileBrowser) -> TabFileDropTarget {
     let original_tab_id = browser.active_tab_id();
     drop(browser.open_trash_in_new_tab());
@@ -338,21 +141,6 @@ fn add_inactive_trash_tab(browser: &mut FileBrowser) -> TabFileDropTarget {
         pane_id: browser.active_pane_id(),
         tab_id: target_tab_id,
         destination: TabDropDestination::Trash,
-    }
-}
-
-fn directory_bounds(
-    pane_id: BrowserPaneId,
-    directory: impl Into<PathBuf>,
-    bounds: Rectangle,
-) -> FileDragHitTestBounds {
-    FileDragHitTestBounds {
-        directory_targets: vec![DirectoryFileDragTargetBounds {
-            pane_id,
-            directory: directory.into(),
-            bounds,
-        }],
-        ..FileDragHitTestBounds::default()
     }
 }
 

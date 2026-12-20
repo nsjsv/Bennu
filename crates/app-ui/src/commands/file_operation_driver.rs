@@ -67,36 +67,9 @@ fn file_operation_event_message(event: FileOperationEvent) -> Message {
 
 #[cfg(test)]
 mod tests {
-    use iced::futures::StreamExt;
+    
 
-    use super::*;
-    use file_operations::{FileOperationCompletion, FileOperationQueue, QueuedFileOperation};
+    
+    
 
-    #[tokio::test]
-    async fn completion_is_the_last_message_after_every_event() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut queue = FileOperationQueue::new();
-        queue.enqueue(QueuedFileOperation::CreateDirectory {
-            parent: directory.path().to_path_buf(),
-        });
-        let running = queue.active_subscription().unwrap();
-        let task_id = running.id;
-
-        let mut stream =
-            crate::task::into_iced_stream(file_operation_driver_task(running)).unwrap();
-        let mut messages = Vec::new();
-        while let Some(action) = stream.next().await {
-            if let iced_runtime::Action::Output(message) = action {
-                messages.push(message);
-            }
-        }
-
-        assert!(matches!(
-            messages.as_slice(),
-            [
-                Message::FileOperationProgressed(progressed_id, _),
-                Message::FileOperationFinished(finished_id, FileOperationCompletion::Succeeded(_)),
-            ] if *progressed_id == task_id && *finished_id == task_id
-        ));
-    }
 }

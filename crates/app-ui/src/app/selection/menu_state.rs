@@ -17,7 +17,7 @@ impl FileBrowser {
     pub(in crate::app) fn entry_menu_state(
         &self,
         path: PathBuf,
-        position: iced::Point,
+        _position: iced::Point,
     ) -> FileContextMenuState {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
         let can_browse_archive =
@@ -35,7 +35,6 @@ impl FileBrowser {
                 can_browse_archive,
             },
             delete_action: self.file_delete_action_for_selection(),
-            position,
             expansion: FileContextMenuExpansion::None,
             // 分组方式入口只属于空白菜单,条目菜单一律不带。
             grouping_entry_visible: false,
@@ -53,7 +52,7 @@ impl FileBrowser {
     pub(in crate::app) fn blank_menu_state(
         &self,
         directory: PathBuf,
-        position: iced::Point,
+        _position: iced::Point,
     ) -> FileContextMenuState {
         FileContextMenuState {
             place: self.file_menu_place(),
@@ -61,7 +60,6 @@ impl FileBrowser {
             target_kind: FileMenuTargetKind::File,
             selection: SelectionMenuAvailability::default(),
             delete_action: FileDeleteAction::MoveToTrash,
-            position,
             expansion: FileContextMenuExpansion::None,
             // 按打开菜单那一刻的视图模式定死入口可见性,后续视图
             // 切换不会让已打开的菜单中途长出入口。

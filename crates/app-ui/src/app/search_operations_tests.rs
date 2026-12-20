@@ -12,8 +12,8 @@ use tempfile::tempdir;
 use super::FileBrowser;
 use crate::config;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, ClipboardBatch, ContextMenuState,
-    DestructiveActionConfirmation, FileAreaMenuItem, FileEntryMenuEntry, FileMenuPlace,
+    BrowserLocation, BrowserViewMode, ClipboardBatch,
+    DestructiveActionConfirmation,
     HistoryEntry, IndexedSearchOutcome, ListColumnKind, PendingOperation,
 };
 use crate::shortcuts::ShortcutAction;
@@ -224,36 +224,6 @@ fn escape_and_close_return_to_the_starting_folder() {
         fixture.browser.tab().current_directory(),
         Some(fixture.root.as_path())
     );
-}
-
-#[test]
-fn result_menu_opens_the_containing_folder_instead_of_pasting() {
-    let mut fixture = searched_folder();
-    drop(
-        fixture
-            .browser
-            .handle_entry_right_clicked(fixture.second.clone()),
-    );
-
-    let Some(ContextMenuState::FileArea(menu)) = &fixture.browser.context_menu else {
-        panic!("a result opens the file menu");
-    };
-    assert_eq!(menu.place, FileMenuPlace::SearchResults);
-    let items = fixture
-        .browser
-        .user_config
-        .context_menus
-        .file_entry_menu_entries(menu.place, menu.target_kind, menu.selection)
-        .into_iter()
-        .flat_map(|entry| match entry {
-            FileEntryMenuEntry::Item(item) => vec![item],
-            FileEntryMenuEntry::Group { anchor, members } => {
-                std::iter::once(anchor).chain(members).collect()
-            }
-        })
-        .collect::<Vec<_>>();
-    assert!(items.contains(&FileAreaMenuItem::OpenContainingFolder));
-    assert!(!items.contains(&FileAreaMenuItem::Paste));
 }
 
 #[test]

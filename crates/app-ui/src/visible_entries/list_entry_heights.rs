@@ -33,10 +33,6 @@ impl<'a> ListEntryHeights<'a> {
         self.row_height
     }
 
-    pub(crate) fn snippet_line_height(&self) -> f32 {
-        self.snippet_line_height
-    }
-
     /// 每个条目行都一样高（不在搜索结果里，没有摘要）：行流可以整段排，不必逐个问。
     pub(crate) fn uniform(&self) -> bool {
         self.search.is_none()

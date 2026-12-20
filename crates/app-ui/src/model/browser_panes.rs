@@ -31,7 +31,7 @@ pub(crate) use load_requests::{
 
 mod entry_snapshot;
 pub(crate) use entry_snapshot::{
-    next_content_revision, path_hash, DirectoryEntrySnapshot, EditRuns, EntryEdit,
+    next_content_revision, DirectoryEntrySnapshot, EditRuns, EntryEdit,
 };
 mod selected_paths;
 pub(crate) use selected_paths::{
@@ -210,19 +210,12 @@ pub(crate) struct IconGridViewport {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DirectoryLoadingPlaceholder {
-    pub(crate) before_height: f32,
     pub(crate) entries: Vec<DirectoryLoadingPlaceholderEntry>,
-    pub(crate) after_height: f32,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct DirectoryLoadingPlaceholderEntry {
     pub(crate) entry: DirectoryEntry,
-    pub(crate) depth: usize,
-    pub(crate) animation_progress: f32,
-    /// 正常列表里这一行的条纹序号（行流的条纹规则见 `ListTransferRow`）。
-    pub(crate) stripe_index: usize,
-    pub(crate) trailing_status_height: f32,
 }
 
 /// 窗格：一组标签，加上只属于窗格自己的加载与滚动状态。浏览状态（目录、
@@ -469,14 +462,6 @@ impl BrowserTab {
     /// 正在看的真实目录；回收站没有。
     pub(crate) fn current_directory(&self) -> Option<&Path> {
         self.location.directory()
-    }
-
-    /// 正在看的位置读不出来的原因。
-    pub(crate) fn read_failure_here(&self) -> Option<&ReadFailureReason> {
-        self.read_failure
-            .as_ref()
-            .filter(|failure| failure.location == self.location.key())
-            .map(|failure| &failure.reason)
     }
 
     pub(crate) fn fail_to_read_here(&mut self, reason: ReadFailureReason) {

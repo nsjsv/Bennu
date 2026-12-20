@@ -285,48 +285,6 @@ fn batch_rename_replace_insert_slice_and_case_follow_pipeline_order() {
 }
 
 #[test]
-fn batch_rename_pipeline_order_swap_changes_result() {
-    // 替换 "1"→"9" 与序号规则的先后顺序决定结果是否受影响
-    let mut replace_first = state_for_names(&["a.txt", "b.txt"]);
-    let replace = add_rule(&mut replace_first, BatchRenameRuleKind::Replace);
-    {
-        let params = replace_params_mut(&mut replace_first, replace);
-        params.find = "1".to_owned();
-        params.replacement = "9".to_owned();
-    }
-    let sequence = add_rule(&mut replace_first, BatchRenameRuleKind::Sequence);
-    sequence_params_mut(&mut replace_first, sequence).include_original_stem = false;
-    replace_first.rebuild_preview();
-    assert_eq!(preview_names(&replace_first), vec!["01.txt", "02.txt"]);
-
-    let mut sequence_first = state_for_names(&["a.txt", "b.txt"]);
-    let sequence = add_rule(&mut sequence_first, BatchRenameRuleKind::Sequence);
-    sequence_params_mut(&mut sequence_first, sequence).include_original_stem = false;
-    let replace = add_rule(&mut sequence_first, BatchRenameRuleKind::Replace);
-    {
-        let params = replace_params_mut(&mut sequence_first, replace);
-        params.find = "1".to_owned();
-        params.replacement = "9".to_owned();
-    }
-    sequence_first.rebuild_preview();
-    assert_eq!(preview_names(&sequence_first), vec!["09.txt", "02.txt"]);
-
-    // 在同一状态里用 RuleMoved 交换顺序，结果应与手工构建的相反管道一致
-    let mut swapped = state_for_names(&["a.txt", "b.txt"]);
-    let replace = add_rule(&mut swapped, BatchRenameRuleKind::Replace);
-    {
-        let params = replace_params_mut(&mut swapped, replace);
-        params.find = "1".to_owned();
-        params.replacement = "9".to_owned();
-    }
-    let sequence = add_rule(&mut swapped, BatchRenameRuleKind::Sequence);
-    sequence_params_mut(&mut swapped, sequence).include_original_stem = false;
-    swapped.apply_update(BatchRenameMessage::RuleMoved(replace, 1));
-    swapped.rebuild_preview();
-    assert_eq!(preview_names(&swapped), preview_names(&sequence_first));
-}
-
-#[test]
 fn batch_rename_disabled_rule_is_skipped_by_pipeline() {
     let mut state = state_for_names(&["draft-a.txt", "draft-b.txt"]);
     let replace = add_rule(&mut state, BatchRenameRuleKind::Replace);
@@ -587,35 +545,6 @@ fn batch_rename_random_sort_is_deterministic() {
 
     assert_eq!(preview_original_names(&state), first_order);
     assert_ne!(first_order, vec!["alpha.txt", "beta.txt", "gamma.txt"]);
-}
-
-#[test]
-fn batch_rename_preview_drag_reorders_selection_order() {
-    let mut state = state_for_names(&["b.txt", "a.txt", "c.txt"]);
-    state.sort.mode = BatchRenameSortMode::NameAscending;
-    state.rebuild_preview();
-
-    assert_eq!(
-        preview_original_names(&state),
-        vec!["a.txt", "b.txt", "c.txt"]
-    );
-
-    let source = PathBuf::from("/tmp/a.txt");
-    state.apply_update(BatchRenameMessage::PreviewDragStarted(source.clone()));
-    state.apply_update(BatchRenameMessage::PreviewDragEntered(PathBuf::from(
-        "/tmp/c.txt",
-    )));
-    state.rebuild_preview();
-
-    assert_eq!(state.sort.mode, BatchRenameSortMode::SelectionOrder);
-    assert_eq!(
-        preview_original_names(&state),
-        vec!["b.txt", "c.txt", "a.txt"]
-    );
-    assert_eq!(state.dragging_preview_source(), Some(source.as_path()));
-
-    state.apply_update(BatchRenameMessage::PreviewDragFinished);
-    assert_eq!(state.dragging_preview_source(), None);
 }
 
 #[test]
@@ -920,15 +849,3 @@ fn token_selection_appends_label_and_closes_menu() {
     assert!(!template_params_mut(&mut state, template).token_menu_open);
 }
 
-#[test]
-fn add_rule_menu_closes_after_selection() {
-    let mut state = state_for_names(&["a.txt", "b.txt"]);
-    state.apply_update(BatchRenameMessage::AddRuleMenuToggled);
-    assert!(state.add_rule_menu_open);
-
-    state.apply_update(BatchRenameMessage::AddRuleSelected(
-        BatchRenameRuleKind::Replace,
-    ));
-    assert!(!state.add_rule_menu_open);
-    assert_eq!(state.rules.len(), 1);
-}

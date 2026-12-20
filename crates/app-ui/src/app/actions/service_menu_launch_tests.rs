@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::actions::{ActionId, ActionLibrary};
 use crate::app::actions::ActionSubject;
-use crate::app::task_driving_tests::drive;
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn service_menu(action: &str, exec: &str) -> ServiceMenuAction {
     ServiceMenuAction::for_tests(action, action, exec)

@@ -14,14 +14,10 @@ use crate::model::{
     SidebarLocationKind, SplitAxis, StartupEnvironment, StartupSessionPlanRequest,
     StartupSessionSource,
 };
-use crate::network_connections::SavedNetworkConnection;
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use bennu_state::StateDatabase;
 use bennu_theme::{ColorSchemePreset, ThemeMode};
-use desktop_linux::{
-    LocalWorkspaceRequest, NetworkConnection, NetworkConnectionId, NetworkMountState,
-    NetworkProtocol,
-};
+use desktop_linux::LocalWorkspaceRequest;
 use tempfile::TempDir;
 
 fn startup_environment(
@@ -713,55 +709,3 @@ fn loaded_user_config_applies_saved_theme_selection() {
     assert_eq!(browser.user_config.color_scheme, ColorSchemePreset::Nord);
 }
 
-#[test]
-fn startup_marks_only_auto_connect_network_connections_connecting() {
-    let (mut browser, _) = FileBrowser::new(config::ui_thread_startup_config());
-    let auto_connection = NetworkConnection::new(
-        NetworkConnectionId::new("auto"),
-        "Auto",
-        NetworkProtocol::Smb,
-        "smb://server/auto",
-    )
-    .unwrap();
-    let manual_connection = NetworkConnection::new(
-        NetworkConnectionId::new("manual"),
-        "Manual",
-        NetworkProtocol::Smb,
-        "smb://server/manual",
-    )
-    .unwrap();
-    let auto_id = auto_connection.id.clone();
-    let manual_id = manual_connection.id.clone();
-    let mut user_config = config::default_user_config();
-    user_config.network_connections = vec![
-        SavedNetworkConnection::new(auto_connection, true),
-        SavedNetworkConnection::new(manual_connection, false),
-    ];
-
-    drop(browser.accept_startup_environment(startup_environment(
-        PathBuf::from("/home/user"),
-        user_config,
-        PathBuf::from("/tmp/state.sqlite"),
-    )));
-
-    assert_eq!(
-        browser.tab().current_directory().unwrap(),
-        PathBuf::from("/home/user")
-    );
-    assert!(browser.network_connections.is_pending(&auto_id));
-    assert!(!browser.network_connections.is_pending(&manual_id));
-    assert!(matches!(
-        browser
-            .network_connections
-            .entry(&auto_id)
-            .map(|entry| &entry.state),
-        Some(NetworkMountState::Connecting)
-    ));
-    assert!(matches!(
-        browser
-            .network_connections
-            .entry(&manual_id)
-            .map(|entry| &entry.state),
-        Some(NetworkMountState::Disconnected)
-    ));
-}

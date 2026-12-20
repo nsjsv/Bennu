@@ -10,10 +10,7 @@ use thumbnails::{CachedThumbnail, ThumbnailKey, ThumbnailRequest, ThumbnailSourc
 use crate::model::LocationKey;
 
 pub(crate) const LIST_THUMBNAIL_EDGE: u32 = 96;
-/// 列表缩略图显示槽（不是解码边长）；列表行高由它推出，改它就是改行高。
-pub(crate) use bennu_theme::list_rows::LIST_THUMBNAIL_SIZE;
 pub(crate) const COLUMN_THUMBNAIL_EDGE: u32 = 48;
-pub(crate) use bennu_theme::column_geometry::COLUMN_THUMBNAIL_SIZE;
 pub(crate) const TRANSFER_CONFLICT_THUMBNAIL_EDGE: u32 = 96;
 /// 规范最大一档；预览更大时先用它，再载原图。
 pub(crate) const PREVIEW_THUMBNAIL_MAX_EDGE: u32 = thumbnails::LARGEST_THUMBNAIL_EDGE;

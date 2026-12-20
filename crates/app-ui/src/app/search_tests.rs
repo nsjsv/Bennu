@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
-use iced::Point;
 
 use file_search::{
     MatchSource, SearchFileKind, SearchHit, SearchMatchMode, SearchResultBatch, SearchScope,
@@ -20,10 +19,8 @@ use crate::model::search::{SearchProvider, SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::BrowserLocation;
 use crate::model::{
     BrowserViewMode, DirectoryFallbackOutcome, HistoryEntry, IndexedSearchOutcome,
-    IndexedSearchRequest, LastSearchScope, Message, SearchDirectoryScope, SearchEntryTypePreset,
-    SearchFilterMenu, SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
-    SelectionMarquee, SelectionMarqueePhase, SelectionMarqueeScrollAnchor, SelectionMarqueeSource,
-};
+    IndexedSearchRequest, LastSearchScope, Message, SearchDirectoryScope, SearchEntryTypePreset, SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
+    };
 
 #[path = "search_tests/filter_menu_tests.rs"]
 mod filter_menu_tests;
@@ -199,86 +196,6 @@ fn opening_and_closing_without_a_query_does_not_record_last_scope() {
     assert!(browser.active_search().is_some());
     drop(browser.close_search_workspace());
     assert_eq!(browser.user_config.last_search_scope, None);
-}
-
-#[test]
-fn selecting_history_preserves_root_and_invalidates_stable_input_request() {
-    let mut browser = browser_for_search_tests(PathBuf::from("/workspace-a"));
-    drop(submit_search(&mut browser));
-    let frozen_root = browser.active_search().unwrap().root.path().to_path_buf();
-    let stale = browser
-        .active_search_mut()
-        .unwrap()
-        .replace_input("rep".to_owned());
-    browser
-        .user_config
-        .search_history
-        .record_submission("report");
-
-    drop(browser.select_search_history_keyword("report".to_owned()));
-
-    let workspace = browser.active_search().unwrap();
-    assert_eq!(workspace.root.path(), frozen_root);
-    assert_eq!(workspace.input, "report");
-    assert!(!workspace.accepts_input_stabilization(&stale));
-    assert_eq!(browser.user_config.search_history.entries(), ["report"]);
-}
-
-#[test]
-fn history_removal_and_clear_leave_the_active_search_unchanged() {
-    let mut browser = browser_for_search_tests(PathBuf::from("/workspace"));
-    stabilize_search_input(&mut browser, "active");
-    let generation = browser.active_search().unwrap().run.generation;
-    browser
-        .user_config
-        .search_history
-        .record_submission("report");
-    browser
-        .user_config
-        .search_history
-        .record_submission("images");
-
-    drop(browser.remove_search_history_keyword("report"));
-    assert_eq!(browser.user_config.search_history.entries(), ["images"]);
-    assert_eq!(browser.active_search().unwrap().run.generation, generation);
-    assert_eq!(browser.active_search().unwrap().input, "active");
-
-    drop(browser.clear_search_history());
-    assert!(browser.user_config.search_history.entries().is_empty());
-    assert_eq!(browser.active_search().unwrap().run.generation, generation);
-    assert_eq!(browser.active_search().unwrap().input, "active");
-}
-
-#[test]
-fn opening_search_workspace_clears_file_view_pointer_interactions() {
-    let mut browser = browser_for_search_tests(PathBuf::from("/workspace"));
-    let pane_id = browser.active_pane_id();
-    browser.selection_marquee = Some(SelectionMarquee {
-        gesture_origin: Point::new(10.0, 10.0),
-        start: Point::new(10.0, 10.0),
-        current: Point::new(40.0, 40.0),
-        source: SelectionMarqueeSource::PaneBlank,
-        phase: SelectionMarqueePhase::Selecting,
-        scroll_anchor: SelectionMarqueeScrollAnchor::List {
-            pane_id,
-            offset_y: 0.0,
-        },
-        base_selection: Default::default(),
-        preserve_existing: false,
-    });
-    browser.drag_selection_anchor = Some(
-        browser
-            .tab()
-            .current_directory()
-            .unwrap()
-            .join("anchor.txt"),
-    );
-
-    drop(submit_search(&mut browser));
-
-    assert!(browser.active_search().is_some());
-    assert!(browser.selection_marquee.is_none());
-    assert!(browser.drag_selection_anchor.is_none());
 }
 
 #[test]
@@ -651,54 +568,6 @@ fn fallback_completion_and_overflow_have_distinct_truthful_states() {
 }
 
 #[test]
-fn unavailable_frozen_root_cancels_the_run_without_switching_scope() {
-    let root = tempdir().unwrap().keep();
-    let mut browser = browser_for_search_tests(root.clone());
-    drop(submit_search(&mut browser));
-    let first_generation = browser.active_search().unwrap().run.generation;
-    std::fs::remove_dir(&root).unwrap();
-
-    let request = browser
-        .active_search_mut()
-        .unwrap()
-        .replace_input("later".to_owned());
-    drop(browser.accept_search_input_stabilization(request));
-
-    {
-        let workspace = browser.active_search().unwrap();
-        assert_eq!(workspace.root.path(), root);
-        assert!(workspace.run.generation > first_generation);
-        // 根目录校验已移入后台：查询此时处于待校验状态而非直接失败。
-        assert!(workspace.run.active_query.is_some());
-    }
-
-    // 以与消息处理器相同的入口注入“根不可用”的校验结果。
-    let request = pending_indexed_request(&browser);
-    let query = browser
-        .active_search()
-        .unwrap()
-        .run
-        .active_query
-        .clone()
-        .expect("active query");
-    drop(browser.accept_search_scope_root_validation(
-        request,
-        query,
-        tokio_util::sync::CancellationToken::new(),
-        false,
-    ));
-
-    let workspace = browser.active_search().unwrap();
-    assert!(workspace.run.active_query.is_none());
-    assert!(browser.tab().entries.is_empty());
-    assert!(workspace
-        .window
-        .failure
-        .as_deref()
-        .is_some_and(|message| message.starts_with("Search root is unavailable:")));
-}
-
-#[test]
 fn stale_generation_cannot_pollute_restarted_or_closed_workspace() {
     let mut browser = browser_for_search_tests(PathBuf::from("/workspace"));
     stabilize_search_input(&mut browser, "first");
@@ -764,29 +633,6 @@ fn immediate_search_actions_invalidate_pending_input_stabilization() {
     assert_eq!(
         browser.active_search().unwrap().run.generation,
         reset_generation
-    );
-}
-
-#[test]
-fn reopening_workspace_rejects_old_session_and_closes_the_filter_menu() {
-    let mut browser = browser_for_search_tests(PathBuf::from("/workspace"));
-    drop(submit_search(&mut browser));
-    let stale = browser
-        .active_search_mut()
-        .unwrap()
-        .replace_input("old session".to_owned());
-    drop(browser.open_search_filter_menu(SearchFilterMenu::Types));
-    assert_eq!(browser.search_filter_menu, Some(SearchFilterMenu::Types));
-
-    drop(browser.close_search_workspace());
-    assert!(browser.search_filter_menu.is_none());
-    drop(submit_search(&mut browser));
-    let reopened_generation = browser.active_search().unwrap().run.generation;
-    drop(browser.accept_search_input_stabilization(stale));
-
-    assert_eq!(
-        browser.active_search().unwrap().run.generation,
-        reopened_generation
     );
 }
 

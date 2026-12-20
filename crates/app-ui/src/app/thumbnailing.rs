@@ -5,11 +5,10 @@ use file_core::DirectoryEntry;
 use crate::task::Task;
 use thumbnails::ThumbnailRequest;
 
-use super::{FileBrowser, PaneIconGridViewport};
+use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
-    sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode,
-    IconGridViewport, LocationKey, Message, ScrollbarRegion,
+    sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode, LocationKey, Message,
 };
 use crate::thumbnail_cache::{
     request_for_transfer_conflict_path, ColumnViewport, ThumbnailLoadOutcome, ThumbnailLoadPolicy,
@@ -79,10 +78,6 @@ impl FileBrowser {
             ThumbnailPriority::Focused,
         );
         Task::batch([
-            self.sync_selection_marquee_scroll(
-                ScrollbarRegion::Column { pane_id, directory },
-                offset_y,
-            ),
             self.pump_thumbnail_queue(),
         ])
     }
@@ -102,37 +97,7 @@ impl FileBrowser {
         }
         self.schedule_visible_list_thumbnail_range_for_pane(pane_id, Some(viewport));
         Task::batch([
-            self.sync_selection_marquee_scroll(ScrollbarRegion::PaneList(pane_id), offset_y),
             self.schedule_visible_list_directory_summary_range_for_pane(pane_id, Some(viewport)),
-            self.pump_thumbnail_queue(),
-            self.load_more_search_results_near_end(pane_id),
-        ])
-    }
-
-    pub(super) fn handle_icon_grid_scrolled(
-        &mut self,
-        pane_id: BrowserPaneId,
-        offset_y: f32,
-        width: f32,
-        height: f32,
-    ) -> Task<Message> {
-        let Some(location) = self.pane_view(pane_id).map(|pane| pane.location.key()) else {
-            return Task::none();
-        };
-        self.icon_grid_viewports.insert(
-            pane_id,
-            PaneIconGridViewport {
-                location,
-                viewport: IconGridViewport {
-                    offset_y: offset_y.max(0.0),
-                    width: width.max(1.0),
-                    height: height.max(1.0),
-                },
-            },
-        );
-        self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
-        Task::batch([
-            self.sync_selection_marquee_scroll(ScrollbarRegion::PaneIcons(pane_id), offset_y),
             self.pump_thumbnail_queue(),
             self.load_more_search_results_near_end(pane_id),
         ])

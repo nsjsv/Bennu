@@ -64,9 +64,6 @@ fn group_text(metadata: &EntryMetadata) -> String {
         .unwrap_or_else(|| "-".to_owned())
 }
 
-/// [`permissions_text`] 写出来最宽的样子，给权限列量下限。
-pub(crate) const WIDEST_PERMISSIONS: &str = "rwxrwxrwx (0000)";
-
 fn permissions_text(metadata: &EntryMetadata) -> String {
     if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
         return "-".to_owned();

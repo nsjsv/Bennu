@@ -3,8 +3,8 @@ use crate::actions::type_filter::TypeFilter;
 use crate::actions::{
     ActionDefinition, ActionLibrary, ActionNotice, ActionStep, ActionWatch, PathTemplate,
 };
-use crate::app::task_driving_tests::drive;
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn rule(folder: &Path) -> ActionDefinition {
     ActionDefinition {

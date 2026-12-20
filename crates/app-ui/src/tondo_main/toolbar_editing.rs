@@ -56,11 +56,7 @@ pub(super) fn editing_strip(
         .map(|(_, index)| index);
     let lands_in = row_items.lands_in();
     let strip_editing = StripEditing {
-        dragging: drag.is_some(),
         lifted,
-        strip,
-        row: lands_in,
-        revision: editing.revision,
     };
     let position_without_lifted =
         |index: usize| index - usize::from(lifted.is_some_and(|lifted| lifted < index));

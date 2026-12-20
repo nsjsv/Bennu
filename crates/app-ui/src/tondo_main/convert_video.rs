@@ -174,3 +174,12 @@ fn trim_row(clip: &VideoClip) -> Row {
             .align(Align::Center),
     )
 }
+
+impl std::fmt::Display for crate::model::VideoTarget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Video(format) => format.fmt(formatter),
+            Self::Audio(format) => formatter.write_str(&tr!("%1 (sound only)", format)),
+        }
+    }
+}

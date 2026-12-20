@@ -29,59 +29,6 @@ fn search_workspace_for_tests(current_folder: &str, session_id: u64) -> SearchWo
 }
 
 #[test]
-fn workspace_root_is_frozen_while_empty_input_is_a_valid_state() {
-    let mut workspace = search_workspace_for_tests("/workspace-a", 1);
-
-    assert_eq!(workspace.root.path(), Path::new("/workspace-a"));
-    assert_eq!(
-        workspace.root.selected_scope(),
-        SearchDirectoryScope::CurrentFolder
-    );
-    assert_eq!(
-        workspace.root.available_scopes(),
-        [
-            SearchDirectoryScope::CurrentFolder,
-            SearchDirectoryScope::Home,
-            SearchDirectoryScope::AllIndexedLocations,
-        ]
-    );
-    assert!(workspace.root.select_scope(SearchDirectoryScope::Home));
-    assert_eq!(workspace.root.path(), Path::new("/home/test"));
-    assert!(workspace
-        .root
-        .select_scope(SearchDirectoryScope::AllIndexedLocations));
-    assert_eq!(workspace.root.query_scope(), SearchScope::Global);
-    assert_eq!(workspace.root.path(), Path::new("/home/test"));
-    workspace.clear_query();
-    assert_eq!(workspace.root.path(), Path::new("/home/test"));
-    assert!(workspace.input.is_empty());
-}
-
-#[test]
-fn home_root_normalizes_to_one_home_scope() {
-    let mut workspace = SearchWorkspaceState::new(
-        PathBuf::from("/home/test"),
-        PathBuf::from("/home/test"),
-        None,
-        SearchWorkspaceSessionId(1),
-    );
-
-    assert_eq!(workspace.root.path(), Path::new("/home/test"));
-    assert_eq!(workspace.root.selected_scope(), SearchDirectoryScope::Home);
-    assert_eq!(
-        workspace.root.available_scopes(),
-        [
-            SearchDirectoryScope::Home,
-            SearchDirectoryScope::AllIndexedLocations,
-        ]
-    );
-    assert!(!workspace
-        .root
-        .select_scope(SearchDirectoryScope::CurrentFolder));
-    assert_eq!(workspace.root.path(), Path::new("/home/test"));
-}
-
-#[test]
 fn last_search_scope_global_restores_all_indexed_locations() {
     let workspace = SearchRootSnapshot::new(
         PathBuf::from("/workspace"),
@@ -102,43 +49,6 @@ fn last_search_scope_global_restores_all_indexed_locations() {
             SearchDirectoryScope::Home,
             SearchDirectoryScope::AllIndexedLocations,
         ]
-    );
-}
-
-#[test]
-fn last_search_scope_directory_restores_last_location_scope() {
-    let workspace = SearchRootSnapshot::new(
-        PathBuf::from("/workspace"),
-        PathBuf::from("/home/test"),
-        Some(LastSearchScope::Directory(PathBuf::from("/downloads"))),
-    );
-
-    assert_eq!(
-        workspace.selected_scope(),
-        SearchDirectoryScope::LastLocation
-    );
-    assert_eq!(
-        workspace.query_scope(),
-        SearchScope::Directory(PathBuf::from("/downloads"))
-    );
-    assert_eq!(workspace.path(), Path::new("/downloads"));
-    assert_eq!(
-        workspace.last_location_directory(),
-        Some(Path::new("/downloads"))
-    );
-    // “上次位置”档插在当前文件夹之后；选中后仍还原同一条持久化事实。
-    assert_eq!(
-        workspace.available_scopes(),
-        [
-            SearchDirectoryScope::CurrentFolder,
-            SearchDirectoryScope::LastLocation,
-            SearchDirectoryScope::Home,
-            SearchDirectoryScope::AllIndexedLocations,
-        ]
-    );
-    assert_eq!(
-        workspace.last_search_scope(),
-        LastSearchScope::Directory(PathBuf::from("/downloads"))
     );
 }
 
@@ -319,26 +229,6 @@ fn custom_size_side_edit_invalidates_the_other_side_pending_request() {
     let latest = workspace.replace_custom_size("1MB".to_owned(), "2GB".to_owned());
     assert!(!workspace.accepts_custom_size_stabilization(&pending));
     assert!(workspace.accepts_custom_size_stabilization(&latest));
-}
-
-#[test]
-fn search_history_popup_visibility_uses_current_focus_and_pointer_facts() {
-    let history = SearchHistory::from_persisted(vec!["report".to_owned()]);
-    let empty_history = SearchHistory::default();
-    let mut interaction = SearchHistoryInteraction::default();
-    let first = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
-    interaction.accept_input_focus_check(first, SearchInputFocus::Focused);
-    assert!(interaction.popup_is_visible(&history));
-    assert!(!interaction.popup_is_visible(&empty_history));
-
-    let second =
-        interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
-    interaction.enter_popup();
-    interaction.accept_input_focus_check(second, SearchInputFocus::Unfocused);
-    assert!(interaction.popup_is_visible(&history));
-
-    interaction.exit_popup();
-    assert!(!interaction.popup_is_visible(&history));
 }
 
 #[test]

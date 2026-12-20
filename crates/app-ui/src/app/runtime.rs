@@ -8,12 +8,9 @@ use desktop_linux::{DesktopActivationRuntime, X11DndController, X11DndEvent, X11
 use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
 use iced::futures::SinkExt;
 
-use super::FileBrowser;
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{FilePropertiesMessage, Message, X11DndMessage};
 use crate::startup_rendering::StartupRenderingEnvironment;
-use crate::startup_trace;
-use crate::task::UiTask;
 use bennu_theme::{read_matugen_colors_file, AppearanceMode};
 
 const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -26,59 +23,13 @@ pub(crate) fn run(
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     initial_desktop_activation: Option<desktop_linux::DesktopActivationEvent>,
     startup_rendering_environment: StartupRenderingEnvironment,
-) -> iced::Result {
-    // 主窗口默认用 Tondo 画；iced 版删掉之前留着退路：`BENNU_ICED=1` 还用 iced。
-    if std::env::var_os("BENNU_ICED").is_none_or(|value| value != "1") {
-        if let Err(error) = crate::tondo_main::run(
-            application_launch_request,
-            file_manager_activation,
-            initial_desktop_activation,
-            startup_rendering_environment,
-        ) {
-            tracing::error!(%error, "Tondo main window failed");
-            std::process::exit(1);
-        }
-        return Ok(());
-    }
-    startup_trace::mark("iced_run_entered");
-    // 字体要在第一次排版前定下，等不到完整的设置加载；读不了就跟随系统，出错由那次加载提示。
-    let preferences = crate::config::read_user_preferences_without_repair(
-        &crate::config::default_state_database_path(),
+) -> Result<(), tondo_linux::RunError> {
+    crate::tondo_main::run(
+        application_launch_request,
+        file_manager_activation,
+        initial_desktop_activation,
+        startup_rendering_environment,
     )
-    .ok();
-    bennu_theme::font_families::adopt_font_families(
-        preferences
-            .as_ref()
-            .map_or("", |preferences| &preferences.interface_font),
-        preferences
-            .as_ref()
-            .map_or("", |preferences| &preferences.monospace_font),
-    );
-    bennu_preview::svg_fonts::share_interface_fonts();
-    startup_trace::mark("system_fonts_adopted");
-    crate::system_clipboard::use_wayland_data_device();
-    iced::daemon(
-        move || {
-            let (browser, task) = FileBrowser::boot(
-                application_launch_request.clone(),
-                file_manager_activation.clone(),
-                initial_desktop_activation.clone(),
-                startup_rendering_environment.clone(),
-            );
-            (browser, task.into_iced())
-        },
-        super::slow_ui_trace::iced_update,
-        super::slow_ui_trace::iced_view,
-    )
-    .subscription(|browser| browser.subscription().into_iced())
-    .theme(FileBrowser::theme)
-    .scale_factor(|browser, _window| browser.interface_scale())
-    .title(FileBrowser::title)
-    .settings(iced::Settings {
-        default_text_size: bennu_theme::typography::BODY_SIZE.into(),
-        ..iced::Settings::default()
-    })
-    .run()
 }
 
 pub(super) fn desktop_activation_subscription(

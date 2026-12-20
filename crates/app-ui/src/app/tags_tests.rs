@@ -1,9 +1,8 @@
 use std::path::Path;
 
 use super::*;
+use crate::model::BrowserLocation;
 use crate::app::task_driving_tests::drive;
-use crate::context_menu_rows::{file_context_menu_rows, MenuRow, RowMark};
-use crate::model::{BrowserLocation, FileContextMenuExpansion};
 
 fn tag(name: &str, color: TagColor) -> Tag {
     Tag {
@@ -171,78 +170,6 @@ async fn recoloring_a_row_changes_only_the_items_that_carry_it() {
 
     assert_eq!(tags_on(&first), [tag("工作", TagColor::Blue)]);
     assert_eq!(tags_on(&second), []);
-    drop(directory);
-}
-
-fn tag_members(browser: &FileBrowser) -> Vec<MenuRow> {
-    let Some(ContextMenuState::FileArea(menu)) = &browser.context_menu else {
-        panic!("the file menu is open");
-    };
-    let rows = file_context_menu_rows(
-        menu,
-        &browser.user_config.context_menus,
-        iced::keyboard::Modifiers::default(),
-        browser.user_config.file_grouping,
-    );
-    rows.into_iter()
-        .find(|row| row.expansion() == Some(FileContextMenuExpansion::Tags))
-        .expect("the menu has a Tags row")
-        .members()
-        .to_vec()
-}
-
-fn marks(members: &[MenuRow]) -> Vec<(String, RowMark)> {
-    members
-        .iter()
-        .filter(|row| row.dot.is_some())
-        .map(|row| (row.label.clone(), row.mark))
-        .collect()
-}
-
-/// 右键菜单里：部分有的标签是横杠，点一下两个都加上，写进文件自己的属性。菜单不关，勾马上跟着变、
-/// 行不挪位置，接着点别的标签也写进去；同一个再点一次就都去掉。
-#[tokio::test]
-async fn the_menu_marks_partial_tags_and_a_click_tags_every_selected_item() {
-    let (directory, first, second) = two_files();
-    let root = first.parent().unwrap().to_path_buf();
-    let mut browser = browser_listing(&root).await;
-    browser.known_tags = vec![gray("发票")];
-    browser.tab_mut().selected_paths.insert(first.clone());
-    browser.tab_mut().selected_paths.insert(second.clone());
-    let pane = browser.active_pane_id();
-
-    let opened = browser.update(Message::EntryRightClicked(pane, first.clone()));
-    drive(&mut browser, opened).await;
-
-    let members = tag_members(&browser);
-    assert_eq!(
-        marks(&members),
-        [
-            ("工作".to_owned(), RowMark::Mixed),
-            ("发票".to_owned(), RowMark::None)
-        ]
-    );
-    assert!(members.last().unwrap().label.contains("Edit Tags"));
-
-    let toggled = browser.update(members[0].press_message());
-    let invoice = browser.update(members[1].press_message());
-    drive(&mut browser, Task::batch([toggled, invoice])).await;
-
-    assert_eq!(
-        marks(&tag_members(&browser)),
-        [
-            ("工作".to_owned(), RowMark::Checked),
-            ("发票".to_owned(), RowMark::Checked)
-        ],
-        "the menu stays open and shows what was written"
-    );
-    assert_eq!(tags_on(&first), [gray("工作"), gray("发票")]);
-    assert_eq!(tags_on(&second), [gray("工作"), gray("发票")]);
-
-    let removed = browser.update(members[0].press_message());
-    drive(&mut browser, removed).await;
-    assert_eq!(tags_on(&first), [gray("发票")]);
-    assert_eq!(tags_on(&second), [gray("发票")]);
     drop(directory);
 }
 

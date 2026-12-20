@@ -2,10 +2,9 @@ use crate::task::Task;
 use iced::{event, Point};
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
-use crate::app::panes::SplitOverlayBounds;
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserPaneLayout, FileDragNativeDndState, FileDragPhase,
-    Message, PaneDragPointerPress, PaneDragState, PaneDropTarget, SelectionMarqueePhase,
+    BrowserPaneId, BrowserPaneLayout, FileDragNativeDndState, FileDragPhase,
+    Message, PaneDragState, PaneDropTarget,
     SplitRegion,
 };
 
@@ -74,7 +73,6 @@ impl FileBrowser {
 
         self.pane_drag_pointer_press = None;
         self.cancel_file_drag_interaction();
-        self.selection_marquee = None;
         self.drag_selection_anchor = None;
         self.sidebar_bookmark_drop_slot = None;
         self.pane_drag = Some(PaneDragState {
@@ -83,17 +81,6 @@ impl FileBrowser {
             target: None,
         });
         true
-    }
-
-    pub(super) fn record_pane_drag_pointer_press(&mut self) {
-        let source_pane_id = self.active_pane_id();
-        self.pane_drag_pointer_press =
-            self.pane_by_id(source_pane_id)
-                .is_some()
-                .then_some(PaneDragPointerPress {
-                    source_pane_id,
-                    origin: self.cursor_or_origin(),
-                });
     }
 
     pub(super) fn update_pane_drag(&mut self, position: Point) {
@@ -154,30 +141,6 @@ impl FileBrowser {
         }
     }
 
-    /// 拖动中的窗格当前标签所在的位置，供拖动预览显示标题。
-    pub(crate) fn pane_drag_preview(&self) -> Option<&BrowserLocation> {
-        let drag = self.pane_drag.as_ref()?;
-        if !drag.is_dragging() {
-            return None;
-        }
-
-        Some(&self.pane_by_id(drag.source_pane_id)?.tab().location)
-    }
-
-    pub(crate) fn pane_drag_overlay_bounds(&self) -> Option<SplitOverlayBounds> {
-        let drag = self.pane_drag.as_ref()?;
-        if !drag.is_dragging() {
-            return None;
-        }
-
-        match drag.target? {
-            PaneDropTarget::Split(region) => Some(self.split_region_overlay_bounds(region)),
-            PaneDropTarget::Merge(_) => {
-                Some(self.pane_drag_content_bounds().center_overlay_bounds())
-            }
-        }
-    }
-
     fn pane_drag_can_start(&self, status: event::Status) -> bool {
         let pointer_status_allows_start = match status {
             event::Status::Ignored => true,
@@ -189,7 +152,6 @@ impl FileBrowser {
             && self.pane_drag.is_none()
             && self.pane_drag_shared_state_allows_start()
             && self.file_drag.is_none()
-            && self.selection_marquee.is_none()
     }
 
     fn pane_drag_can_take_over_active_pointer_drag(&self) -> bool {
@@ -219,20 +181,6 @@ impl FileBrowser {
                     phase: file_drag.phase,
                 },
             );
-        }
-
-        if let Some(marquee) = &self.selection_marquee {
-            return Some(PaneDragPromotion {
-                source_pane_id: self.active_pane_id(),
-                phase: match marquee.phase {
-                    SelectionMarqueePhase::WaitingForMovement => {
-                        FileDragPhase::WaitingForMovement {
-                            origin: marquee.gesture_origin,
-                        }
-                    }
-                    SelectionMarqueePhase::Selecting => FileDragPhase::Dragging,
-                },
-            });
         }
 
         self.pane_drag_pointer_press.map(|press| PaneDragPromotion {
@@ -338,36 +286,6 @@ impl FileBrowser {
         }
     }
 
-    fn split_region_overlay_bounds(&self, region: SplitRegion) -> SplitOverlayBounds {
-        let sidebar_width = self.sidebar_layout_width();
-        let content_width = (self.main_window_width - sidebar_width).max(1.0);
-        let content_height = self.main_window_height.max(1.0);
-        let half_width = content_width / 2.0;
-        let half_height = content_height / 2.0;
-
-        match region {
-            SplitRegion::Left => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width, 0.0),
-                width: half_width,
-                height: content_height,
-            },
-            SplitRegion::Right => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width + half_width, 0.0),
-                width: half_width,
-                height: content_height,
-            },
-            SplitRegion::Top => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width, 0.0),
-                width: content_width,
-                height: half_height,
-            },
-            SplitRegion::Bottom => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width, half_height),
-                width: content_width,
-                height: half_height,
-            },
-        }
-    }
 }
 
 impl PaneDragContentBounds {
@@ -398,15 +316,6 @@ impl PaneDragContentBounds {
         PaneDropTarget::Split(closest_split_region(local_x, local_y))
     }
 
-    fn center_overlay_bounds(self) -> SplitOverlayBounds {
-        let inset_x = self.width * PANE_DROP_CENTER_FRACTION;
-        let inset_y = self.height * PANE_DROP_CENTER_FRACTION;
-        SplitOverlayBounds {
-            top_left: Point::new(self.top_left.x + inset_x, self.top_left.y + inset_y),
-            width: self.width - inset_x * 2.0,
-            height: self.height - inset_y * 2.0,
-        }
-    }
 }
 
 fn closest_split_region(local_x: f32, local_y: f32) -> SplitRegion {
@@ -443,16 +352,17 @@ fn other_split_pane_id(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    
+    
     use std::path::PathBuf;
 
-    use iced::{keyboard, Point};
+    use iced::Point;
 
     use super::*;
     use crate::config;
     use crate::model::{
-        BrowserPane, BrowserTab, DirectoryCollectionPhase, FileDragState, Message,
-        SelectionMarquee, SelectionMarqueeSource, SplitAxis,
+        BrowserPane, BrowserTab, DirectoryCollectionPhase,
+        SplitAxis,
     };
 
     fn split_browser_for_test() -> FileBrowser {
@@ -487,40 +397,6 @@ mod tests {
         browser
     }
 
-    fn ctrl_shift_modifiers() -> keyboard::Modifiers {
-        keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT
-    }
-
-    fn assert_overlay_bounds(
-        bounds: SplitOverlayBounds,
-        top_left_x: f32,
-        top_left_y: f32,
-        width: f32,
-        height: f32,
-    ) {
-        const EPSILON: f32 = 0.01;
-        assert!((bounds.top_left.x - top_left_x).abs() < EPSILON);
-        assert!((bounds.top_left.y - top_left_y).abs() < EPSILON);
-        assert!((bounds.width - width).abs() < EPSILON);
-        assert!((bounds.height - height).abs() < EPSILON);
-    }
-
-    #[test]
-    fn pane_drag_merge_overlay_covers_content_center_region() {
-        let mut browser = split_browser_for_test();
-        browser.pane_drag = Some(PaneDragState {
-            source_pane_id: BrowserPaneId::PRIMARY,
-            phase: FileDragPhase::Dragging,
-            target: Some(PaneDropTarget::Merge(BrowserPaneId(1))),
-        });
-
-        let bounds = browser
-            .pane_drag_overlay_bounds()
-            .expect("merge target has overlay bounds");
-
-        assert_overlay_bounds(bounds, 56.0, 28.0, 88.0, 44.0);
-    }
-
     #[test]
     fn pane_drag_content_center_targets_merge() {
         let mut browser = split_browser_for_test();
@@ -535,137 +411,6 @@ mod tests {
         assert_eq!(
             browser.pane_drag.as_ref().and_then(|drag| drag.target),
             Some(PaneDropTarget::Merge(BrowserPaneId(1)))
-        );
-    }
-
-    #[test]
-    fn pane_drag_split_overlay_keeps_result_region_bounds() {
-        let mut browser = split_browser_for_test();
-        browser.pane_drag = Some(PaneDragState {
-            source_pane_id: BrowserPaneId::PRIMARY,
-            phase: FileDragPhase::Dragging,
-            target: Some(PaneDropTarget::Split(SplitRegion::Right)),
-        });
-
-        let bounds = browser
-            .pane_drag_overlay_bounds()
-            .expect("split target has overlay bounds");
-
-        assert_overlay_bounds(bounds, 100.0, 0.0, 100.0, 100.0);
-    }
-
-    #[test]
-    fn ctrl_shift_during_file_drag_promotes_to_pane_drag() {
-        let mut browser = split_browser_for_test();
-        let source = PathBuf::from("/workspace/left/report.txt");
-        browser.cursor_position.set(Some(Point::new(190.0, 50.0)));
-        browser.file_drag = Some(FileDragState {
-            gesture_id: crate::model::FileDragGestureId(1),
-            source_pane_id: browser.active_pane_id(),
-            source_tab_id: browser.active_tab_id(),
-            sources: crate::model::FileDragSources::Fixed(
-                browser.dragged_paths_of(vec![source.clone()]),
-            ),
-            pressed_path: source,
-            bookmark_source: None,
-            stationary_action: crate::model::FileDragStationaryAction::SelectionOnly,
-            phase: FileDragPhase::Dragging,
-            native_dnd: FileDragNativeDndState::NotRequested,
-            column_directories_snapshot: Vec::new(),
-            press_origin: iced::Point::ORIGIN,
-            preview_entries: Vec::new(),
-            wayland_drag_icon: None,
-        });
-
-        drop(browser.update(Message::KeyboardModifiersChanged(ctrl_shift_modifiers())));
-
-        assert!(browser.file_drag.is_none());
-        let pane_drag = browser.pane_drag.as_ref().expect("pane drag starts");
-        assert_eq!(pane_drag.source_pane_id, BrowserPaneId::PRIMARY);
-        assert!(pane_drag.is_dragging());
-        assert_eq!(
-            pane_drag.target,
-            Some(PaneDropTarget::Split(SplitRegion::Right))
-        );
-    }
-
-    #[test]
-    fn ctrl_shift_during_marquee_drag_promotes_to_pane_drag() {
-        let mut browser = split_browser_for_test();
-        let anchor = PathBuf::from("/workspace/left/report.txt");
-        browser.cursor_position.set(Some(Point::new(190.0, 50.0)));
-        browser.drag_selection_anchor = Some(anchor);
-        browser.selection_marquee = Some(SelectionMarquee {
-            gesture_origin: Point::new(10.0, 10.0),
-            start: Point::new(10.0, 10.0),
-            current: browser.cursor_or_origin(),
-            source: SelectionMarqueeSource::PaneBlank,
-            phase: SelectionMarqueePhase::Selecting,
-            scroll_anchor: crate::model::SelectionMarqueeScrollAnchor::List {
-                pane_id: BrowserPaneId::PRIMARY,
-                offset_y: 0.0,
-            },
-            base_selection: Default::default(),
-            preserve_existing: false,
-        });
-
-        drop(browser.update(Message::KeyboardModifiersChanged(ctrl_shift_modifiers())));
-
-        assert!(browser.selection_marquee.is_none());
-        assert!(browser.drag_selection_anchor.is_none());
-        let pane_drag = browser.pane_drag.as_ref().expect("pane drag starts");
-        assert_eq!(pane_drag.source_pane_id, BrowserPaneId::PRIMARY);
-        assert!(pane_drag.is_dragging());
-        assert_eq!(
-            pane_drag.target,
-            Some(PaneDropTarget::Split(SplitRegion::Right))
-        );
-    }
-
-    #[test]
-    fn ctrl_shift_during_column_placeholder_press_promotes_to_pane_drag() {
-        let mut browser = split_browser_for_test();
-        let selected_path = PathBuf::from("/workspace/left/report.txt");
-        browser.tab_mut().selected = Some(selected_path.clone());
-        browser
-            .tab_mut()
-            .selected_paths
-            .replace(HashSet::from([selected_path.clone()]));
-        browser.tab_mut().selection_anchor = Some(selected_path);
-        browser.tab_mut().deepest_open_column_directory =
-            Some(PathBuf::from("/workspace/left/src"));
-        browser.cursor_position.set(Some(Point::new(10.0, 50.0)));
-
-        drop(browser.update(Message::BlankPressed(
-            BrowserPaneId::PRIMARY,
-            crate::model::BlankArea::ColumnPlaceholder,
-        )));
-        drop(browser.update(Message::CursorMoved {
-            window: browser.main_window,
-            position: Point::new(190.0, 50.0),
-        }));
-
-        assert!(browser.selection_marquee.is_none());
-        assert!(browser.pane_drag.is_none());
-
-        drop(browser.update(Message::KeyboardModifiersChanged(ctrl_shift_modifiers())));
-
-        assert!(browser.pane_drag_pointer_press.is_none());
-        assert!(browser.selection_marquee.is_none());
-        assert_eq!(
-            browser.tab().deepest_open_column_directory,
-            Some(PathBuf::from("/workspace/left/src"))
-        );
-        assert!(browser
-            .tab()
-            .selected_paths
-            .contains(&PathBuf::from("/workspace/left/report.txt")));
-        let pane_drag = browser.pane_drag.as_ref().expect("pane drag starts");
-        assert_eq!(pane_drag.source_pane_id, BrowserPaneId::PRIMARY);
-        assert!(pane_drag.is_dragging());
-        assert_eq!(
-            pane_drag.target,
-            Some(PaneDropTarget::Split(SplitRegion::Right))
         );
     }
 

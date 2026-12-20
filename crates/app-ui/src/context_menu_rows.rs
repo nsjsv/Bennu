@@ -21,7 +21,6 @@ use crate::model::{
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use bennu_theme::icons::IconSymbol;
-use file_core::TagColor;
 
 /// 菜单里的几段。段跟着每一项走，不按位置写死：用户在设置里调了顺序，
 /// 同一段的项挨在一起就合成一段，被拆开了就各自成段。
@@ -47,8 +46,6 @@ pub(crate) struct MenuRow {
     pub(crate) shortcut: Option<ShortcutTarget>,
     /// 右边的勾：单选项（分组方式）的当前项、选中的都有的标签；只有一部分有的标签是横杠。
     pub(crate) mark: RowMark,
-    /// 标签行在名字前画标签颜色的圆点（不画图标）。
-    pub(crate) dot: Option<TagColor>,
     pub(crate) kind: MenuRowKind,
 }
 
@@ -152,7 +149,6 @@ fn action_row(
         section: item_section(item),
         shortcut: shortcut.map(ShortcutTarget::Builtin),
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(message),
     }
 }
@@ -410,7 +406,6 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
         section: MenuSection::Properties,
         shortcut: None,
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(editor.clone()),
     };
     let mut members = match tags.shown() {
@@ -431,7 +426,6 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
                     TagPresence::Some => RowMark::Mixed,
                     TagPresence::None => RowMark::None,
                 },
-                dot: Some(tag.color),
                 kind: MenuRowKind::Action(Message::Tags(TagMessage::MenuTagToggled(tag.clone()))),
             })
             .collect(),
@@ -442,7 +436,6 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
         section: MenuSection::Properties,
         shortcut: Some(ShortcutTarget::Builtin(ShortcutAction::EditTags)),
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(editor),
     });
     MenuRow {
@@ -451,7 +444,6 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
         section: MenuSection::Properties,
         shortcut: None,
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press: Message::FileContextMenuExpansionChanged(expansion),
@@ -480,7 +472,6 @@ fn action_rows(menu: &FileContextMenuState) -> Vec<MenuRow> {
         section: MenuSection::NewAndShare,
         shortcut: Some(ShortcutTarget::Action(id.clone())),
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(Message::Action(ActionMessage::Invoked {
             action: id,
             subject: subject.clone(),
@@ -554,7 +545,6 @@ fn submenu_row(
         section: MenuSection::NewAndShare,
         shortcut: None,
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press: Message::FileContextMenuExpansionChanged(expansion),
@@ -672,7 +662,6 @@ fn group_row(
         section: item_section(anchor),
         shortcut,
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press,
@@ -735,7 +724,6 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         section: MenuSection::View,
         shortcut: None,
         mark: RowMark::checked_if(mode == current),
-        dot: None,
         kind: MenuRowKind::Action(Message::FileGroupingModeSelected(mode)),
     })
     .collect();
@@ -745,7 +733,6 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         section: MenuSection::View,
         shortcut: None,
         mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
             expansion,
             on_press: Message::FileContextMenuExpansionChanged(expansion),

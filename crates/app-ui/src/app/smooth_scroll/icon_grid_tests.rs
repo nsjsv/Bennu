@@ -23,37 +23,6 @@ fn view_density_wheel_direction_prefers_y_and_maps_to_step() {
 }
 
 #[test]
-fn view_density_target_covers_only_browsing_content_regions() {
-    let pane_id = BrowserPaneId::PRIMARY;
-    assert_eq!(
-        view_density_target(&ScrollbarRegion::PaneList(pane_id)),
-        Some(ViewDensityTarget::List)
-    );
-    assert_eq!(
-        view_density_target(&ScrollbarRegion::PaneIcons(pane_id)),
-        Some(ViewDensityTarget::Icons)
-    );
-    assert_eq!(
-        view_density_target(&ScrollbarRegion::Column {
-            pane_id,
-            directory: std::path::PathBuf::from("/tmp")
-        }),
-        Some(ViewDensityTarget::Columns)
-    );
-    assert_eq!(
-        view_density_target(&ScrollbarRegion::ColumnBrowser(pane_id)),
-        Some(ViewDensityTarget::Columns)
-    );
-    // 侧栏、地址栏、预览不参与密度缩放。
-    assert_eq!(view_density_target(&ScrollbarRegion::Sidebar), None);
-    assert_eq!(
-        view_density_target(&ScrollbarRegion::AddressBar(pane_id)),
-        None
-    );
-    assert_eq!(view_density_target(&ScrollbarRegion::TextPreview), None);
-}
-
-#[test]
 fn ctrl_wheel_on_icon_grid_changes_level() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     let region = ScrollbarRegion::PaneIcons(BrowserPaneId::PRIMARY);

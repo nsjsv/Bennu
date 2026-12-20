@@ -5,12 +5,12 @@ use crate::actions::type_filter::TypeFilter;
 use crate::actions::{
     ActionDefinition, ActionId, ActionLibrary, ActionNotice, ActionStep, PathTemplate,
 };
-use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::super_box::{BoxMode, Exit, RunEnd, RunState};
 use crate::terminal_panel::session::SessionId;
 use iced::futures::{Stream, StreamExt};
+use crate::app::task_driving_tests::drive;
 
 /// 窗口在前台：普通操作的完成通知不弹。
 fn browser_in(directory: &Path) -> FileBrowser {

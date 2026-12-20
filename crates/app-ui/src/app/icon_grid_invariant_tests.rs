@@ -313,41 +313,6 @@ fn refreshing_icon_subtree_keeps_entries_and_interaction_until_replaced() {
 }
 
 #[test]
-fn disclosure_rotation_follows_opening_and_closing_progress() {
-    let mut browser = browser_with_loaded_root();
-    let root = browser
-        .icon_grid_expansion
-        .as_mut()
-        .unwrap()
-        .directory_mut(Path::new("/workspace/root"))
-        .unwrap();
-    root.contents.animation_progress = 0.4;
-
-    assert_eq!(
-        browser.icon_grid_disclosure(
-            BrowserPaneId::PRIMARY,
-            Path::new("/workspace"),
-            Path::new("/workspace/root"),
-        ),
-        Some((36.0, true)),
-    );
-
-    browser
-        .icon_grid_expansion
-        .as_mut()
-        .unwrap()
-        .begin_directory_dismissal(Path::new("/workspace/root"));
-    assert_eq!(
-        browser.icon_grid_disclosure(
-            BrowserPaneId::PRIMARY,
-            Path::new("/workspace"),
-            Path::new("/workspace/root"),
-        ),
-        Some((36.0, false)),
-    );
-}
-
-#[test]
 fn completing_open_animation_schedules_newly_interactive_thumbnails() {
     let mut browser = browser_with_loaded_root();
     browser

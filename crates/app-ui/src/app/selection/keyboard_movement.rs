@@ -315,7 +315,6 @@ impl FileBrowser {
         let range_anchor = self.select_range(anchor, target.clone(), false);
         self.tab_mut().selection_anchor = Some(range_anchor);
         self.drag_selection_anchor = None;
-        self.selection_marquee = None;
         self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;
         Task::batch([
@@ -439,7 +438,6 @@ impl FileBrowser {
         self.select_path(path.clone());
         self.tab_mut().selection_anchor = Some(path.clone());
         self.drag_selection_anchor = None;
-        self.selection_marquee = None;
         self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;
         Task::batch([

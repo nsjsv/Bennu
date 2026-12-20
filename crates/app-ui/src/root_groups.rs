@@ -369,9 +369,6 @@ pub(crate) struct GroupedSection {
 }
 
 impl GroupedSection {
-    pub(crate) fn len(&self) -> usize {
-        self.members.len() + self.placeholders.len()
-    }
 }
 
 /// 标签根层列表的分组键，和正在后台算的那份依据。

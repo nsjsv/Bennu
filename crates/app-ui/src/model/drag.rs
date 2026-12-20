@@ -8,7 +8,7 @@ use super::{SplitRegion, TransferConflictMode};
 
 #[path = "drag/dragged_paths.rs"]
 mod dragged_paths;
-pub(crate) use dragged_paths::{DraggedPaths, FileDragSources};
+pub(crate) use dragged_paths::{FileDragSources};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TabDragMode {
@@ -71,8 +71,6 @@ pub(crate) struct FileDragPreviewEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileDragStationaryAction {
-    SelectionOnly,
-    ActivateColumnEntry,
 }
 
 /// 拖放意图:动作胶囊文案与落地传输共用的单一判定结果。创建链接没有
@@ -106,8 +104,6 @@ pub(crate) struct FileDragState {
     pub(crate) phase: FileDragPhase,
     pub(crate) native_dnd: FileDragNativeDndState,
     pub(crate) column_directories_snapshot: Vec<PathBuf>,
-    /// 按下瞬间的光标位置(窗口坐标),预览偏移以此为基准。
-    pub(crate) press_origin: Point,
     /// 提起时的条目偏移快照;空表示尚未由 bounds 测量填充。
     pub(crate) preview_entries: Vec<FileDragPreviewEntry>,
     /// bounds 快照回填时后台预渲染好的拖出位图;激活交接时 take 消费,
@@ -136,12 +132,6 @@ impl FileDragState {
         self.native_dnd == FileDragNativeDndState::NotRequested && self.is_dragging()
     }
 
-    /// iced 自绘预览只在"尚未请求原生拖放"时显示:原生会话一经请求,
-    /// 合成器位图就是全程唯一预览,自绘层退场以免与位图短暂叠影。
-    /// 原生请求失败的回退路径会复位 NotRequested,自绘预览随之恢复。
-    pub(crate) fn displays_iced_drag_preview(&self) -> bool {
-        self.is_dragging() && self.native_dnd == FileDragNativeDndState::NotRequested
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -284,26 +274,5 @@ pub(crate) enum FileDragPhase {
 /// 上一次没按 Ctrl/Shift 的左键按下：同一处、阈值内再按一下就是双击。
 #[derive(Debug, Clone)]
 pub(crate) struct LastPointerPress {
-    pub(crate) spot: PressSpot,
-    pub(crate) at: Instant,
 }
 
-/// 按在哪：条目按路径认；空白处没有东西可比，按位置认。
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PressSpot {
-    Entry(PathBuf),
-    Blank(Point),
-}
-
-/// 按下的是哪一块空白；几块空白单击的意思不一样（多栏的栏空白、补位栏各有各的单击）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BlankArea {
-    /// 列表、图标视图的空白，多栏里栏外的空白。
-    Pane,
-    /// 多栏里一个目录栏的空白。
-    Column(PathBuf),
-    /// 多栏右边补位、没有目录的空栏。
-    ColumnPlaceholder,
-    /// 图标视图里展开的子文件夹面板的空白。
-    IconGridPanel(PathBuf),
-}

@@ -115,9 +115,9 @@ pub(crate) use startup_paths::{
     startup_directory_validation_command, startup_session_plan_command,
 };
 mod wayland_dnd;
-pub(crate) use wayland_dnd::{wayland_dnd_window_handle, wayland_dnd_window_handle_command};
+pub(crate) use wayland_dnd::{wayland_dnd_window_handle_command};
 mod x11_dnd;
-pub(crate) use x11_dnd::{x11_dnd_window_handle, x11_dnd_window_handle_command};
+pub(crate) use x11_dnd::{x11_dnd_window_handle_command};
 
 pub(crate) fn startup_environment_command(
     startup_rendering_environment: StartupRenderingEnvironment,

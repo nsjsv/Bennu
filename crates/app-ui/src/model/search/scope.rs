@@ -72,18 +72,6 @@ impl SearchRootSnapshot {
         }
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        match self.selected_scope {
-            SearchDirectoryScope::CurrentFolder => &self.current_folder,
-            SearchDirectoryScope::Home | SearchDirectoryScope::AllIndexedLocations => &self.home,
-            // 不变量：selected_scope == LastLocation 当且仅当 last_location 是
-            // 一个不等于 current_folder/home 的目录记录。
-            SearchDirectoryScope::LastLocation => {
-                self.last_location_directory().unwrap_or(&self.home)
-            }
-        }
-    }
-
     pub(crate) fn query_scope(&self) -> SearchScope {
         match self.selected_scope {
             SearchDirectoryScope::CurrentFolder => {

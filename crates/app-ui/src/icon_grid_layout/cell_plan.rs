@@ -24,7 +24,7 @@ use crate::transfer_placeholders::{
 #[derive(Debug, Clone, Copy)]
 enum CellPieceKind {
     Entries { first_index: u32, count: u32 },
-    Placeholder(u32),
+    Placeholder,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +38,7 @@ impl CellPiece {
     fn len(&self) -> u32 {
         match self.kind {
             CellPieceKind::Entries { count, .. } => count,
-            CellPieceKind::Placeholder(_) => 1,
+            CellPieceKind::Placeholder => 1,
         }
     }
 }
@@ -58,17 +58,6 @@ pub(crate) struct IconGridCells {
     order: Option<(Rc<[u32]>, Rc<[u32]>)>,
     /// 占位格的位置（从小到大）。占位很少：数一截格子里有几个条目、第几个条目在哪格都不用逐格看。
     placeholder_cells: Vec<u32>,
-}
-
-/// 格子里画什么：条目或传输占位。
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum IconGridCellContent<'a> {
-    /// 条目在所属目录条目里的下标（展开锚点以它为键），和同名传输占位（图标上叠进度环）。
-    Entry {
-        entry_index: usize,
-        transfer: Option<&'a TransferPlaceholder>,
-    },
-    Placeholder(&'a TransferPlaceholder),
 }
 
 impl IconGridCells {
@@ -137,9 +126,7 @@ impl IconGridCells {
     pub(super) fn push_placeholder(&mut self, placeholder: TransferPlaceholder) {
         self.placeholders.push(placeholder);
         self.placeholder_cells.push(self.len() as u32);
-        self.push_piece(CellPieceKind::Placeholder(
-            (self.placeholders.len() - 1) as u32,
-        ));
+        self.push_piece(CellPieceKind::Placeholder);
     }
 
     fn push_piece(&mut self, kind: CellPieceKind) {
@@ -172,29 +159,6 @@ impl IconGridCells {
         (position < (piece.first_cell + piece.len()) as usize).then_some(piece)
     }
 
-    /// 第 `position` 个格子。
-    pub(crate) fn content(&self, position: usize) -> Option<IconGridCellContent<'_>> {
-        let piece = self.piece_of(position)?;
-        Some(match piece.kind {
-            CellPieceKind::Entries { first_index, .. } => {
-                let entry_index = self
-                    .index_at(first_index as usize + position - piece.first_cell as usize)?
-                    as u32;
-                IconGridCellContent::Entry {
-                    entry_index: entry_index as usize,
-                    transfer: self
-                        .decorations
-                        .binary_search_by_key(&entry_index, |(decorated, _)| *decorated)
-                        .ok()
-                        .map(|found| &self.decorations[found].1),
-                }
-            }
-            CellPieceKind::Placeholder(placeholder) => {
-                IconGridCellContent::Placeholder(&self.placeholders[placeholder as usize])
-            }
-        })
-    }
-
     /// 第 `position` 个格子的条目下标；占位格没有。
     pub(crate) fn entry_index(&self, position: usize) -> Option<usize> {
         let piece = self.piece_of(position)?;
@@ -202,7 +166,7 @@ impl IconGridCells {
             CellPieceKind::Entries { first_index, .. } => {
                 self.index_at(first_index as usize + position - piece.first_cell as usize)
             }
-            CellPieceKind::Placeholder(_) => None,
+            CellPieceKind::Placeholder => None,
         }
     }
 

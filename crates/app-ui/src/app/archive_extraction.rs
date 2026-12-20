@@ -265,7 +265,6 @@ impl FileBrowser {
         self.cancel_file_drag_interaction();
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
         let _ = self.cancel_address_editing();
         self.renaming = None;
         self.dismiss_global_error();

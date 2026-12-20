@@ -1,7 +1,6 @@
 //! 这次搜索的结果顺序。默认按相关度；点表头选的顺序只属于选它时的词、筛选和范围，三者
 //! 任一变了就是一次新搜索，顺序自然回到相关度——不必在每个改词、改筛选的入口各清一次。
 
-use file_core::SortDirection;
 use file_search::{SearchOrder, SearchSortDirection, SearchSortField};
 
 use super::{SearchDirectoryScope, SearchFilterPresetState, SearchWorkspaceState};
@@ -88,19 +87,6 @@ impl SearchWorkspaceState {
         true
     }
 
-    /// 表头上这一列的排序指示；按相关度排时哪列都没有。
-    pub(crate) fn column_sort_direction(&self, column: ListColumnKind) -> Option<SortDirection> {
-        let SearchOrder::Field {
-            field, direction, ..
-        } = self.order()
-        else {
-            return None;
-        };
-        (search_sort_field(column) == Some(field)).then_some(match direction {
-            SearchSortDirection::Ascending => SortDirection::Ascending,
-            SearchSortDirection::Descending => SortDirection::Descending,
-        })
-    }
 }
 
 /// 列表列对应的搜索服务排序字段；属主、权限这类索引里没有的列不能排。

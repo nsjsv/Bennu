@@ -2,7 +2,6 @@ use std::path::Path;
 
 use crate::task::{Task, UiTask};
 use file_core::FileKind;
-use iced::Element;
 
 use super::FileBrowser;
 use crate::model::{Message, PreviewSize, PreviewWindowProfile};
@@ -156,36 +155,6 @@ impl FileBrowser {
         PreviewSize { width, height }
     }
 
-    /// 面板内容：没有可画的内容时是空态，有就按侧边自己的版式画（和空格窗口看同一份内容）。
-    pub(crate) fn right_preview_panel_content(&self) -> Element<'_, Message> {
-        let preview_engine = &self.preview_engine;
-        let Some(preview) = preview_engine
-            .preview
-            .as_ref()
-            .filter(|_| self.right_preview_panel_shows_preview())
-        else {
-            return container_centered(bennu_preview::panel_text::readable_text(tr!(
-                "Select an item to preview"
-            )));
-        };
-        crate::view::view_docked_preview(
-            preview,
-            preview_engine.text_preview_document.as_ref(),
-            preview_engine.sqlite_preview.as_ref(),
-            self.right_preview_panel_viewport(),
-            preview_engine.image_view(PreviewLoadSurface::RightDockedPanel),
-            preview_engine.audio_preview.as_ref(),
-            preview_engine.video_preview.as_ref(),
-            preview_engine.media_settings,
-            self.user_config.file_icon_style,
-            self.operation_progress_animation_frame,
-            self.user_config.text_preview_view,
-            bennu_preview::text_highlight::HighlightPalette::for_theme(
-                &self.theme(self.main_window),
-            ),
-        )
-    }
-
     /// 加载管线中的窗口呈现步骤:独立窗口会话照常确保/聚焦窗口,
     /// 面板会话原样跳过,窗口保持关闭、不缩放、不抢焦点。
     pub(super) fn preview_window_presentation_command(
@@ -213,17 +182,6 @@ impl FileBrowser {
             PreviewLoadSurface::RightDockedPanel => self.right_preview_panel_viewport(),
         }
     }
-}
-
-fn container_centered<'a>(
-    content: iced::widget::Text<'a, iced::Theme, iced::Renderer>,
-) -> Element<'a, Message> {
-    iced::widget::container(content)
-        .width(iced::Length::Fill)
-        .height(iced::Length::Fill)
-        .center_x(iced::Length::Fill)
-        .center_y(iced::Length::Fill)
-        .into()
 }
 
 #[cfg(test)]

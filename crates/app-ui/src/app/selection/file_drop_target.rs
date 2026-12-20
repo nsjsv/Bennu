@@ -161,85 +161,7 @@ mod tests {
     use iced::{Rectangle, Size};
 
     use super::*;
-    use crate::model::{
-        BreadcrumbDropTargetBounds, TabDropDestination, TabFileDropTarget, TabFileDropTargetBounds,
-    };
-
-    #[test]
-    fn an_administrator_pane_is_one_target_for_its_folder() {
-        let pane = Rectangle::new(Point::new(400.0, 0.0), Size::new(400.0, 600.0));
-        let bounds = FileDropHitTestBounds {
-            administrator_directories: vec![(PathBuf::from("/srv/locked"), pane)],
-            directory_targets: vec![crate::model::DirectoryFileDragTargetBounds {
-                pane_id: crate::model::BrowserPaneId(0),
-                directory: PathBuf::from("/home/me"),
-                bounds: Rectangle::new(Point::new(0.0, 0.0), Size::new(400.0, 600.0)),
-            }],
-            ..FileDropHitTestBounds::default()
-        };
-
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(500.0, 300.0), None),
-            Some(FileDropTarget::AdministratorDirectory(PathBuf::from(
-                "/srv/locked"
-            )))
-        );
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(100.0, 300.0), None),
-            Some(FileDropTarget::Directory(PathBuf::from("/home/me")))
-        );
-    }
-
-    #[test]
-    fn tab_target_has_priority_over_page_content() {
-        let tab_target = TabFileDropTarget {
-            pane_id: crate::model::BrowserPaneId(0),
-            tab_id: 7,
-            destination: TabDropDestination::Directory(PathBuf::from("/target")),
-        };
-        let bounds = FileDropHitTestBounds {
-            tabs: vec![TabFileDropTargetBounds {
-                target: tab_target.clone(),
-                bounds: Rectangle::new(Point::new(10.0, 10.0), Size::new(100.0, 30.0)),
-            }],
-            directory_targets: vec![crate::model::DirectoryFileDragTargetBounds {
-                pane_id: crate::model::BrowserPaneId(0),
-                directory: PathBuf::from("/content"),
-                bounds: Rectangle::new(Point::new(0.0, 0.0), Size::new(200.0, 200.0)),
-            }],
-            ..FileDropHitTestBounds::default()
-        };
-
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(20.0, 20.0), None),
-            Some(FileDropTarget::Tab(tab_target))
-        );
-    }
-
-    #[test]
-    fn the_terminal_grid_is_a_drop_target_for_its_tab() {
-        let bounds = FileDropHitTestBounds {
-            terminals: vec![(
-                9,
-                Rectangle::new(Point::new(0.0, 500.0), Size::new(800.0, 200.0)),
-            )],
-            directory_targets: vec![crate::model::DirectoryFileDragTargetBounds {
-                pane_id: crate::model::BrowserPaneId(0),
-                directory: PathBuf::from("/content"),
-                bounds: Rectangle::new(Point::new(0.0, 0.0), Size::new(800.0, 500.0)),
-            }],
-            ..FileDropHitTestBounds::default()
-        };
-
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(100.0, 600.0), None),
-            Some(FileDropTarget::Terminal(9))
-        );
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(100.0, 100.0), None),
-            Some(FileDropTarget::Directory(PathBuf::from("/content")))
-        );
-    }
+    use crate::model::BreadcrumbDropTargetBounds;
 
     #[test]
     fn a_folder_tree_row_is_a_folder_drop_target_like_any_other() {
@@ -259,31 +181,6 @@ mod tests {
         assert_eq!(
             resolve_file_drop_target(&bounds, Point::new(20.0, 80.0), None),
             None
-        );
-    }
-
-    #[test]
-    fn sidebar_local_send_entry_resolves_to_local_send() {
-        let bounds = FileDropHitTestBounds {
-            fixed_targets: vec![(
-                FileDropTarget::LocalSend,
-                Rectangle::new(Point::new(0.0, 40.0), Size::new(180.0, 36.0)),
-            )],
-            directory_targets: vec![crate::model::DirectoryFileDragTargetBounds {
-                pane_id: crate::model::BrowserPaneId(0),
-                directory: PathBuf::from("/content"),
-                bounds: Rectangle::new(Point::new(0.0, 0.0), Size::new(400.0, 400.0)),
-            }],
-            ..FileDropHitTestBounds::default()
-        };
-
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(20.0, 50.0), None),
-            Some(FileDropTarget::LocalSend)
-        );
-        assert_eq!(
-            resolve_file_drop_target(&bounds, Point::new(20.0, 100.0), None),
-            Some(FileDropTarget::Directory(PathBuf::from("/content")))
         );
     }
 

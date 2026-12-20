@@ -690,10 +690,6 @@ fn report_changed_paths_command(paths: Vec<PathBuf>) -> Task<Message> {
     .discard()
 }
 
-pub(crate) fn tag_editor_input_id() -> iced::widget::Id {
-    iced::widget::Id::new("tag-editor-input")
-}
-
 fn read_selection_tags_command(
     targets: Vec<PathBuf>,
     message: impl FnOnce(Vec<PathBuf>, TargetTags) -> TagMessage + Send + 'static,

@@ -1,7 +1,6 @@
 //! 上下两条工具栏：按钮按下、「»」打开，以及画栏要问的状态（按钮能不能点、亮不亮，顶部此刻
 //! 排一行还是两行）。
 
-use iced::{Point, Rectangle};
 use crate::task::Task;
 
 use bennu_theme::icons::IconSymbol;
@@ -13,12 +12,11 @@ use super::toolbar_icons::ToolbarGlyph;
 use super::transfer::TransferMessage;
 use super::FileBrowser;
 use crate::model::{
-    BrowserLocation, BrowserPaneLayout, BrowserViewMode, ContextMenuState, Message,
-    ToolbarMenuState, ToolbarOverflowMenuState,
+    BrowserLocation, BrowserPaneLayout, BrowserViewMode, Message,
 };
 use crate::operation_history::HistoryDirection;
 use crate::right_dock::DockPanel;
-use crate::shortcuts::{KeyPress, ShortcutAction, ShortcutTarget};
+use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::terminal_panel::TerminalPanelMessage;
 use crate::toolbar::{user_rows, RowItems, ToolbarBar, ToolbarItem};
 
@@ -32,16 +30,6 @@ const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
 pub(crate) enum ToolbarMessage {
     /// 工具栏上的按钮、「»」菜单里的一行按下：和按它的快捷键一样。
     Pressed(ShortcutTarget),
-    /// 「»」按下。`items` 是这条栏里这次收起的项（布局里的下标），`anchor` 是「»」的位置。
-    OverflowOpened {
-        bar: ToolbarBar,
-        items: Vec<usize>,
-        anchor: Rectangle,
-    },
-    /// 右键一条栏。
-    ContextMenuRequested {
-        position: Point,
-    },
     /// 右键菜单「自定义工具栏…」、设置里的入口。
     CustomizeRequested,
     /// 设置里换上的图片读完了；读不了是 `None`。
@@ -83,7 +71,6 @@ pub(crate) struct ToolbarPress {
     pub(crate) icon: ToolbarGlyph,
     /// 悬停提示、「»」菜单里的名字。按钮上只画图标（用户 2026-12-07：名字太占地方）。
     pub(crate) name: String,
-    pub(crate) key: Option<KeyPress>,
     pub(crate) state: ToolbarButtonState,
     pub(crate) message: Message,
 }
@@ -100,19 +87,6 @@ impl FileBrowser {
             ToolbarMessage::Pressed(target) => {
                 self.context_menu = None;
                 self.invoke_shortcut_target(target)
-            }
-            ToolbarMessage::OverflowOpened { bar, items, anchor } => {
-                self.context_menu = Some(ContextMenuState::ToolbarOverflow(
-                    ToolbarOverflowMenuState { bar, items, anchor },
-                ));
-                Task::none()
-            }
-            ToolbarMessage::ContextMenuRequested { position } => {
-                if self.toolbar_editing.is_none() {
-                    self.context_menu =
-                        Some(ContextMenuState::Toolbar(ToolbarMenuState { position }));
-                }
-                Task::none()
             }
             ToolbarMessage::CustomizeRequested => self.begin_toolbar_editing(),
             ToolbarMessage::PictureRead { path, handle } => {
@@ -253,7 +227,6 @@ impl FileBrowser {
                     },
                 ),
                 name: self.shortcut_target_label(target),
-                key: self.keymap().keys(target.clone()).first().copied(),
                 state: self.toolbar_button_state(target),
                 message: Message::Toolbar(ToolbarMessage::Pressed(target.clone())),
             }),
@@ -261,7 +234,6 @@ impl FileBrowser {
             ToolbarItem::TerminalDrawer => Some(ToolbarPress {
                 icon: ToolbarGlyph::Symbol(IconSymbol::Terminal),
                 name: tr!("Show or Hide Terminal"),
-                key: None,
                 state: if self.terminal_panel.is_expanded() {
                     ToolbarButtonState::Lit
                 } else {
@@ -272,7 +244,6 @@ impl FileBrowser {
             ToolbarItem::LocalSend => Some(ToolbarPress {
                 icon: ToolbarGlyph::Symbol(IconSymbol::Send),
                 name: tr!("LocalSend"),
-                key: None,
                 state: ToolbarButtonState::Ready,
                 message: Message::Transfer(TransferMessage::LocalSendWindowRequested),
             }),
@@ -282,7 +253,6 @@ impl FileBrowser {
                 Some(ToolbarPress {
                     icon: self.toolbar_glyph(item, icon),
                     name,
-                    key: None,
                     state: ToolbarButtonState::Ready,
                     message: Message::Transfer(TransferMessage::LocalSendWindowRequested),
                 })

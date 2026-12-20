@@ -1,5 +1,5 @@
 use iced::window;
-use crate::task::{ask_window, Task, UiTask};
+use crate::task::{ask_window, Task};
 
 use super::FileBrowser;
 use crate::model::{Message, WindowFrameState};
@@ -10,26 +10,9 @@ impl FileBrowser {
         self.main_window
     }
 
-    pub(crate) fn window_frame_state(&self, window: window::Id) -> WindowFrameState {
-        if self.maximized_windows.contains(&window) {
-            WindowFrameState::Maximized
-        } else {
-            WindowFrameState::Restored
-        }
-    }
-
     fn application_window_is_open(&self, window: window::Id) -> bool {
         self.application_shutdown_phase.is_running()
             && (window == self.main_window || self.is_preview_window(window))
-    }
-
-    pub(super) fn minimize_window(&self, window: window::Id) -> Task<Message> {
-        Task::window(window, WindowRequest::Minimize)
-    }
-
-    pub(super) fn toggle_window_maximized(&self, window: window::Id) -> Task<Message> {
-        Task::window(window, WindowRequest::ToggleMaximized)
-            .chain(self.observe_window_maximized(window))
     }
 
     pub(super) fn observe_window_maximized(&self, window: window::Id) -> Task<Message> {
@@ -62,22 +45,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    pub(super) fn start_window_drag(&self, window: window::Id) -> Task<Message> {
-        Task::window(window, WindowRequest::Drag)
-    }
-
-    pub(super) fn start_window_resize(
-        &self,
-        window: window::Id,
-        direction: window::Direction,
-    ) -> Task<Message> {
-        match self.window_frame_state(window) {
-            WindowFrameState::Restored => {
-                Task::window(window, WindowRequest::DragResize(direction))
-            }
-            WindowFrameState::Maximized => Task::none(),
-        }
-    }
 }
 
 #[cfg(test)]

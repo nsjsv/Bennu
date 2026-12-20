@@ -143,12 +143,6 @@ impl UserConfig {
         self.icons_view_density.icon_grid_size()
     }
 
-    /// 窗口根部的指针政策只从这里读设置。
-    pub(crate) fn control_pointer(&self) -> bennu_theme::control_pointer::ControlPointer {
-        bennu_theme::control_pointer::ControlPointer::from_hand_setting(
-            self.hand_pointer_on_controls,
-        )
-    }
 }
 
 // 纯搬移：UiLanguage 枚举本体已下沉 bennu-localization（翻译表按它

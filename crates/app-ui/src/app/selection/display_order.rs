@@ -82,9 +82,6 @@ impl DisplayOrder<'_> {
         }
     }
 
-    pub(crate) fn contains(&self, path: &Path) -> bool {
-        self.key(path).is_some()
-    }
 }
 
 /// 多栏里 `path` 从根层往下每一级的下标：根层条目，或者展开着（不在收起）、条目完整的文件夹里的条目。

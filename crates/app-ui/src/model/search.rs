@@ -128,16 +128,8 @@ impl SearchHistoryInteraction {
         }
     }
 
-    pub(crate) fn enter_popup(&mut self) {
-        self.pointer_is_over_popup = true;
-    }
-
     pub(crate) fn pointer_is_over_popup(&self) -> bool {
         self.pointer_is_over_popup
-    }
-
-    pub(crate) fn exit_popup(&mut self) {
-        self.pointer_is_over_popup = false;
     }
 
     pub(crate) fn input_is_focused(&self) -> bool {

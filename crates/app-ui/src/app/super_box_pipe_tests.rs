@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::super::task_driving_tests::drive;
 use super::super::FileBrowser;
 use super::super::SuperBoxMessage;
 use crate::actions::type_filter::TypeFilter;
@@ -11,6 +10,7 @@ use crate::actions::{
 use crate::model::{BrowserLocation, Message, NavigationMode, SettingsSubpage};
 use crate::shortcuts::ShortcutAction;
 use crate::super_box::BoxRow;
+use super::super::task_driving_tests::drive;
 
 /// 列出这个文件夹（通配看列出来的条目），窗口在前台（普通完成通知不弹）。
 async fn browser_listing(directory: &Path) -> FileBrowser {

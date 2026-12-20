@@ -130,36 +130,3 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
     assert_eq!(browser.main_window_width, 943.4);
 }
 
-/// 预览窗口记的是布局大小：字号一换（这里选的或别的窗口改的）按新比例取回它的大小。
-#[tokio::test]
-async fn a_new_text_size_rereads_the_preview_window_size() {
-    async fn asks_size_of(window: iced::window::Id, task: Task<crate::model::Message>) -> bool {
-        use iced::futures::StreamExt;
-        let Some(mut stream) = crate::task::into_iced_stream(task) else {
-            return false;
-        };
-        while let Some(action) = stream.next().await {
-            if matches!(
-                action,
-                iced_runtime::Action::Window(iced_runtime::window::Action::GetSize(asked, _))
-                    if asked == window
-            ) {
-                return true;
-            }
-        }
-        false
-    }
-    let preview = iced::window::Id::unique();
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(preview);
-    assert!(asks_size_of(preview, browser.select_text_size(16)).await);
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(preview);
-    let mut saved_elsewhere = browser.user_config.user_preferences();
-    saved_elsewhere.interface_text_size = 14;
-    let adopted = browser.accept_stored_user_preferences(Ok(saved_elsewhere));
-    assert_eq!(browser.user_config.interface_text_size, 14);
-    assert!(asks_size_of(preview, adopted).await);
-}

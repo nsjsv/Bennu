@@ -103,7 +103,6 @@ impl FileBrowser {
         self.clear_list_header_hover_in_pane(pane_id);
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
-        self.selection_marquee = None;
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;

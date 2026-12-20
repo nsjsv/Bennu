@@ -1,13 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use iced::event;
 use iced::keyboard::{key, Key, Modifiers};
 
 use super::FileBrowser;
 use crate::config;
 use crate::model::{BrowserLocation, BrowserPaneLayout, BrowserViewMode};
-use crate::shortcuts::{FileContentKey, ShortcutAction};
 
 fn browser_in(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
@@ -62,82 +60,6 @@ fn f3_splits_the_current_folder_and_merges_back_without_losing_tabs() {
     assert_eq!(browser.panes.len(), 1);
     assert_eq!(tab_count(&browser), 3);
     assert_eq!(browser.pane().active_tab_id, left_tab);
-}
-
-/// 跑完按键返回的任务，取出冲突检查带回来的传输（目标路径和是移动还是复制）。
-async fn checked_transfers(
-    task: crate::task::Task<crate::model::Message>,
-) -> Option<(crate::model::TransferConflictMode, Vec<PathBuf>)> {
-    use iced::futures::StreamExt;
-
-    let mut stream = crate::task::into_iced_stream(task)?;
-    while let Some(action) = stream.next().await {
-        if let iced_runtime::Action::Output(crate::model::Message::TransferConflictsChecked {
-            mode,
-            transfers,
-            ..
-        }) = action
-        {
-            return Some((
-                mode,
-                transfers
-                    .into_iter()
-                    .map(|transfer| transfer.target)
-                    .collect(),
-            ));
-        }
-    }
-    None
-}
-
-#[tokio::test]
-async fn shift_f5_and_shift_f6_copy_and_move_into_the_other_side() {
-    let left = tempfile::tempdir().unwrap();
-    let right = tempfile::tempdir().unwrap();
-    let report = left.path().join("report.txt");
-    std::fs::write(&report, b"data").unwrap();
-    let mut browser = browser_in(left.path());
-    browser.tab_mut().entries = vec![DirectoryEntry::new(
-        report.clone(),
-        FileKind::File,
-        EntryMetadata::default(),
-        false,
-    )]
-    .into();
-    browser.select_path(report.clone());
-    let copy = FileContentKey::Action(ShortcutAction::CopyToOtherPane);
-    let move_key = FileContentKey::Action(ShortcutAction::MoveToOtherPane);
-
-    // 没分屏时不做事。
-    assert_eq!(
-        checked_transfers(browser.invoke_routed_file_content_key(copy.clone())).await,
-        None
-    );
-
-    drop(browser.open_directory_in_split(
-        right.path().to_path_buf(),
-        crate::model::SplitAxis::Horizontal,
-    ));
-    press(&mut browser, f(3), Modifiers::CTRL);
-    browser.select_path(report.clone());
-    // 之前剪切的东西不受“移动到另一侧”影响。
-    browser.clipboard_batch = Some(crate::model::ClipboardBatch::new(
-        crate::model::PendingOperation::Move(crate::model::TransferSources {
-            paths: vec![PathBuf::from("/elsewhere/cut.txt")],
-            access: desktop_linux::FileAccess::Own,
-        }),
-    ));
-
-    let expected = vec![right.path().join("report.txt")];
-    assert_eq!(
-        checked_transfers(browser.invoke_routed_file_content_key(copy.clone())).await,
-        Some((crate::model::TransferConflictMode::Copy, expected.clone()))
-    );
-    assert_eq!(
-        checked_transfers(browser.invoke_routed_file_content_key(move_key.clone())).await,
-        Some((crate::model::TransferConflictMode::Move, expected))
-    );
-    assert!(browser.clipboard_batch.is_some());
 }
 
 /// 显不显示隐藏文件、怎么排序是两侧共用的规则：在哪一侧改，两侧都按新规则重读。

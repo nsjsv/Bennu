@@ -71,11 +71,6 @@ impl IconGridExpandedDirectory {
         self.contents.is_collapsing = self.contents.animation_progress > f32::EPSILON;
     }
 
-    fn reopen(&mut self) {
-        self.contents.is_expanded = true;
-        self.contents.is_collapsing = false;
-        self.contents.animation_progress = self.contents.animation_progress.clamp(0.0, 1.0);
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,13 +89,6 @@ pub(crate) enum IconGridExpansionMigration {
 pub(crate) enum IconGridAnchorReconciliation {
     Retained,
     RootRemoved,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IconGridChildSwitch {
-    pub(crate) hidden_paths: Vec<PathBuf>,
-    pub(crate) closing_path: Option<PathBuf>,
-    pub(crate) ready_child: Option<IconGridExpansionAnchor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,31 +183,8 @@ impl IconGridExpansionState {
         self.directories.len()
     }
 
-    #[cfg(test)]
-    pub(crate) fn pending_root(&self) -> Option<&IconGridExpansionAnchor> {
-        self.pending_root.as_ref()
-    }
-
     pub(crate) fn take_pending_root(&mut self) -> Option<IconGridExpansionAnchor> {
         self.pending_root.take()
-    }
-
-    pub(crate) fn path_is_pending(&self, path: &Path) -> bool {
-        self.pending_root
-            .as_ref()
-            .is_some_and(|pending| pending.path == path)
-            || self
-                .pending_children
-                .values()
-                .any(|pending| pending.path == path)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pending_child(
-        &self,
-        parent_directory: &Path,
-    ) -> Option<&IconGridExpansionAnchor> {
-        self.pending_children.get(parent_directory)
     }
 
     pub(crate) fn insert_directory(
@@ -328,113 +293,12 @@ impl IconGridExpansionState {
         hidden_paths
     }
 
-    pub(crate) fn begin_directory_dismissal(&mut self, path: &Path) -> Vec<PathBuf> {
-        self.cancel_follow_plan();
-        if let Some(parent_directory) = self
-            .directories
-            .get(path)
-            .map(|directory| directory.parent_directory.clone())
-        {
-            self.pending_children.remove(&parent_directory);
-        }
-        self.begin_directory_close(path)
-    }
-
-    pub(crate) fn begin_child_switch(
-        &mut self,
-        next_child: IconGridExpansionAnchor,
-    ) -> IconGridChildSwitch {
-        self.cancel_follow_plan();
-        let parent_directory = next_child.parent_directory.clone();
-        if parent_directory == self.context.current_dir
-            || next_child.path.parent() != Some(parent_directory.as_path())
-            || self.directories.contains_key(&next_child.path)
-            || !self.directory_is_interactive(&parent_directory)
-        {
-            return IconGridChildSwitch {
-                hidden_paths: Vec::new(),
-                closing_path: None,
-                ready_child: None,
-            };
-        }
-
-        let closing_path = self
-            .directories
-            .iter()
-            .find(|(_, directory)| directory.parent_directory == parent_directory)
-            .map(|(path, _)| path.clone());
-        let Some(closing_path) = closing_path else {
-            return IconGridChildSwitch {
-                hidden_paths: Vec::new(),
-                closing_path: None,
-                ready_child: Some(next_child),
-            };
-        };
-
-        self.pending_children
-            .insert(parent_directory.clone(), next_child);
-        let hidden_paths = self.begin_directory_close(&closing_path);
-        let ready_child = if self.directories.contains_key(&closing_path) {
-            None
-        } else {
-            self.pending_children.remove(&parent_directory)
-        };
-        IconGridChildSwitch {
-            hidden_paths,
-            closing_path: Some(closing_path),
-            ready_child,
-        }
-    }
-
     pub(crate) fn begin_root_dismissal(&mut self) -> Vec<PathBuf> {
         self.cancel_follow_plan();
         self.pending_root = None;
         self.pending_children.clear();
         let root_path = self.root_path.clone();
         self.begin_directory_close(&root_path)
-    }
-
-    pub(crate) fn begin_root_replacement(
-        &mut self,
-        next_root: IconGridExpansionAnchor,
-    ) -> Vec<PathBuf> {
-        self.cancel_follow_plan();
-        self.pending_root = Some(next_root);
-        self.pending_children.clear();
-        let root_path = self.root_path.clone();
-        self.begin_directory_close(&root_path)
-    }
-
-    pub(crate) fn reopen_directory(&mut self, path: &Path) -> bool {
-        self.cancel_follow_plan();
-        let Some(parent_directory) = self.directories.get_mut(path).map(|directory| {
-            directory.reopen();
-            directory.parent_directory.clone()
-        }) else {
-            return false;
-        };
-        if path == self.root_path {
-            self.pending_root = None;
-        } else {
-            self.pending_children.remove(&parent_directory);
-        }
-        true
-    }
-
-    pub(crate) fn loading_subtree_paths(&self, root: &Path) -> Vec<PathBuf> {
-        let subtree_paths = self.subtree_paths(root);
-        let mut loading_paths = self
-            .directories
-            .iter()
-            .filter(|(path, directory)| {
-                subtree_paths.contains(path.as_path())
-                    && directory.contents.is_expanded
-                    && matches!(directory.contents.status, ExpandedDirectoryStatus::Loading)
-            })
-            .map(|(path, _)| path.clone())
-            .collect::<Vec<_>>();
-        loading_paths.sort();
-        loading_paths
     }
 
     pub(crate) fn root_is_closed(&self) -> bool {

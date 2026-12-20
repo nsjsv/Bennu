@@ -1,6 +1,4 @@
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use iced::futures::StreamExt;
-use iced_runtime::Action;
 
 use super::*;
 use crate::config;
@@ -10,19 +8,6 @@ use crate::thumbnail_cache::ColumnViewport;
 
 fn default_column_geometry() -> crate::three_column_view::ColumnGeometry {
     crate::three_column_view::ColumnGeometry::for_level(config::ViewDensityLevel::DEFAULT)
-}
-
-async fn widget_action_count(task: Task<Message>) -> usize {
-    let Some(mut stream) = crate::task::into_iced_stream(task) else {
-        return 0;
-    };
-    let mut count = 0;
-    while let Some(action) = stream.next().await {
-        if matches!(action, Action::Widget(_)) {
-            count += 1;
-        }
-    }
-    count
 }
 
 fn entry(index: usize) -> DirectoryEntry {
@@ -147,59 +132,6 @@ fn list_keyboard_reveal_counts_status_and_animation_rows() {
         bounds_for(&browser),
         Some((LIST_HEADER_HEIGHT + LIST_ROW_HEIGHT * 1.5, LIST_ROW_HEIGHT,))
     );
-}
-
-#[tokio::test]
-async fn list_keyboard_navigation_reveals_offscreen_selection() {
-    let mut browser = browser_for_vertical_keyboard_navigation(
-        BrowserViewMode::List,
-        LIST_HEADER_HEIGHT + LIST_ROW_HEIGHT,
-    );
-
-    let widget_actions =
-        widget_action_count(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)))
-            .await;
-
-    assert_eq!(
-        browser.tab().selected,
-        Some(browser.tab().entries[1].path().to_path_buf())
-    );
-    assert_eq!(widget_actions, 1);
-}
-
-#[tokio::test]
-async fn column_keyboard_navigation_reveals_offscreen_selection() {
-    let mut browser = browser_for_vertical_keyboard_navigation(
-        BrowserViewMode::Columns,
-        default_column_geometry().entries_top_padding + default_column_geometry().entry_height,
-    );
-
-    let widget_actions =
-        widget_action_count(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)))
-            .await;
-
-    assert_eq!(
-        browser.tab().selected,
-        Some(browser.tab().entries[1].path().to_path_buf())
-    );
-    assert_eq!(widget_actions, 1);
-}
-
-#[tokio::test]
-async fn visible_keyboard_selection_does_not_scroll() {
-    for view_mode in [BrowserViewMode::List, BrowserViewMode::Columns] {
-        let mut browser = browser_for_vertical_keyboard_navigation(view_mode, 500.0);
-
-        let widget_actions =
-            widget_action_count(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)))
-                .await;
-
-        assert_eq!(
-            browser.tab().selected,
-            Some(browser.tab().entries[1].path().to_path_buf())
-        );
-        assert_eq!(widget_actions, 0, "unexpected scroll in {view_mode:?}");
-    }
 }
 
 #[test]

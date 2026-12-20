@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use tondo::DragOrigin;
 
 use super::*;
-use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::{FileDropTarget, Message};
+use crate::app::task_driving_tests::drive;
 
 #[test]
 fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {

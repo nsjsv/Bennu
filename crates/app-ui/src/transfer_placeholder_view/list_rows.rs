@@ -181,11 +181,7 @@ impl<'a> ListRowSources<'a> {
         fingerprint: u64,
         placeholders: &PlaceholdersByDirectory<'_>,
     ) -> ListRowLayout {
-        let mut layout = ListRowLayout::new(
-            fingerprint,
-            self.heights.row_height(),
-            self.heights.snippet_line_height(),
-        );
+        let mut layout = ListRowLayout::new(fingerprint, self.heights.row_height());
         let root_placeholders = placeholders_in(placeholders, self.root_directory);
         let grouped = self.grouping.as_ref().and_then(|grouping| {
             let keys = self.root_groups.keys_for(self.root)?;
@@ -228,7 +224,6 @@ impl<'a> ListRowSources<'a> {
                 layout.push_group_header(
                     descriptor.title.clone(),
                     descriptor.index_label.clone(),
-                    section.len(),
                 );
             }
             let mut start = section.members.start;

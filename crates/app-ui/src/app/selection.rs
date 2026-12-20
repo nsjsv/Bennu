@@ -10,8 +10,7 @@ use super::FileBrowser;
 
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserViewMode, ContextMenuState, FileContextMenuExpansion,
-    FileContextMenuState, FileDeleteAction, FileDragSpringSource, FileDragStationaryAction,
-    FileDropTarget, Message, PressSpot,
+    FileContextMenuState, FileDeleteAction, FileDragSpringSource, Message,
 };
 
 #[cfg(test)]
@@ -36,9 +35,7 @@ mod file_drop_target;
 mod keyboard_movement;
 pub(in crate::app) use keyboard_movement::letter_input_deadline;
 mod keyboard_navigation;
-mod marquee;
 mod pointer_press;
-pub(in crate::app) use marquee::MarqueeApplied;
 mod menu_state;
 mod range_selection;
 pub(in crate::app) use range_selection::AppliedRange;
@@ -93,91 +90,6 @@ impl FileBrowser {
         self.focus_path(primary);
     }
 
-    pub(super) fn handle_column_entry_clicked(&mut self, path: PathBuf) -> Task<Message> {
-        let directory = self.entry_parent_directory(&path);
-        self.focus_column_from_pointer_click(directory);
-        let column_directories_snapshot = crate::three_column_view::column_directories(self);
-        self.handle_file_entry_clicked(
-            path,
-            FileDragStationaryAction::ActivateColumnEntry,
-            column_directories_snapshot,
-        )
-    }
-
-    pub(super) fn handle_flat_entry_clicked(&mut self, path: PathBuf) -> Task<Message> {
-        let expansion_command = self.prepare_icon_grid_entry_interaction(&path);
-        let column_directories_snapshot = Vec::new();
-        Task::batch([
-            expansion_command,
-            self.handle_file_entry_clicked(
-                path,
-                FileDragStationaryAction::SelectionOnly,
-                column_directories_snapshot,
-            ),
-        ])
-    }
-
-    fn handle_file_entry_clicked(
-        &mut self,
-        path: PathBuf,
-        stationary_action: FileDragStationaryAction,
-        column_directories_snapshot: Vec<PathBuf>,
-    ) -> Task<Message> {
-        self.cancel_expansion_follow_plans();
-        let was_selected = self.is_path_selected(&path);
-        let rename_command = self.commit_rename_if_active();
-
-        let is_double_click = self.press_completes_double_click(PressSpot::Entry(path.clone()));
-        let mut drag_start_command = Task::none();
-
-        if self.keyboard_modifiers.shift() {
-            let tab = self.tab();
-            let anchor = tab
-                .selection_anchor
-                .clone()
-                .or_else(|| tab.selected.clone())
-                .unwrap_or_else(|| path.clone());
-            let range_anchor =
-                self.select_range(anchor, path.clone(), self.keyboard_modifiers.control());
-            self.tab_mut().selection_anchor = Some(range_anchor.clone());
-            self.drag_selection_anchor = Some(range_anchor);
-        } else if self.keyboard_modifiers.control() {
-            self.toggle_path_selection(path.clone());
-            self.tab_mut().selection_anchor = Some(path.clone());
-            self.drag_selection_anchor = Some(path.clone());
-            self.cancel_file_drag_interaction();
-        } else {
-            if was_selected && self.tab().location == BrowserLocation::Trash {
-                self.select_path(path.clone());
-            } else if was_selected {
-                self.focus_path(path.clone());
-                self.tab_mut().selection_anchor = Some(path.clone());
-            } else {
-                self.select_path(path.clone());
-            }
-            self.drag_selection_anchor = None;
-            self.selection_marquee = None;
-            drag_start_command =
-                self.start_file_drag(path.clone(), stationary_action, column_directories_snapshot);
-        }
-
-        let action_command = if is_double_click {
-            self.drag_selection_anchor = None;
-            self.cancel_file_drag_interaction();
-            self.activate_path(path)
-        } else {
-            Task::none()
-        };
-        Task::batch([
-            rename_command,
-            action_command,
-            drag_start_command,
-            self.schedule_selected_metadata_for_all_panes(),
-            self.schedule_thumbnail_refresh(),
-            self.request_browser_session_save(),
-        ])
-    }
-
     pub(super) fn handle_entry_hovered(&mut self, path: PathBuf) -> Task<Message> {
         self.hovered_entry = Some(path.clone());
         self.set_cursor_paste_directory(self.entry_parent_directory(&path));
@@ -193,7 +105,7 @@ impl FileBrowser {
                 Some(target) => self.set_file_drag_target(target),
                 None => self.clear_file_drag_target(),
             }
-        } else if self.selection_marquee.is_none() {
+        } else {
             self.extend_drag_selection_to(path);
         }
         Task::batch([
@@ -208,68 +120,6 @@ impl FileBrowser {
             self.set_cursor_paste_directory(self.entry_parent_directory(&path));
             self.note_file_drag_spring_hover(None);
         }
-        Task::none()
-    }
-
-    pub(super) fn handle_drop_target_hovered(&mut self, directory: PathBuf) -> Task<Message> {
-        self.hovered_entry = None;
-        self.note_file_drag_spring_hover(None);
-        if self.file_drag.is_some() {
-            self.set_file_drag_target(directory);
-        } else {
-            self.set_cursor_paste_directory(directory);
-        }
-        Task::none()
-    }
-
-    /// 面包屑段落悬停:落点高亮/粘贴目录语义与空白区一致,但 spring
-    /// 候选来源标记为面包屑(悬停导航回该级;资格 gate 统一在 note)。
-    pub(super) fn handle_breadcrumb_drop_target_hovered(
-        &mut self,
-        directory: PathBuf,
-    ) -> Task<Message> {
-        self.hovered_entry = None;
-        if self.file_drag.is_some() {
-            self.set_file_drag_target(directory.clone());
-            self.note_file_drag_spring_hover(Some((
-                self.active_pane_id(),
-                directory.clone(),
-                FileDragSpringSource::Breadcrumb,
-            )));
-        } else {
-            self.set_cursor_paste_directory(directory);
-        }
-        Task::none()
-    }
-
-    /// 面包屑悬停离开:仅当当前候选正是该面包屑段落时清除,避免与相邻
-    /// 条目/段落的 enter 事件乱序时误杀新候选。
-    pub(super) fn handle_breadcrumb_drop_target_hover_cleared(
-        &mut self,
-        directory: PathBuf,
-    ) -> Task<Message> {
-        if self.file_drag.is_none() && self.cursor_paste_directory.as_ref() == Some(&directory) {
-            self.cursor_paste_directory = None;
-        }
-        self.clear_file_drag_target_if_matching(&directory);
-        let cleared_matches = self
-            .file_drag_spring_hover
-            .as_ref()
-            .is_some_and(|candidate| {
-                candidate.source == FileDragSpringSource::Breadcrumb
-                    && candidate.directory == directory
-            });
-        if cleared_matches {
-            self.note_file_drag_spring_hover(None);
-        }
-        Task::none()
-    }
-
-    pub(super) fn handle_drop_target_hover_cleared(&mut self, directory: PathBuf) -> Task<Message> {
-        if self.file_drag.is_none() && self.cursor_paste_directory.as_ref() == Some(&directory) {
-            self.cursor_paste_directory = None;
-        }
-        self.clear_file_drag_target_if_matching(&directory);
         Task::none()
     }
 
@@ -327,88 +177,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    pub(super) fn handle_file_drag_drop_target_hovered_in_pane(
-        &mut self,
-        pane_id: BrowserPaneId,
-        directory: PathBuf,
-    ) -> Task<Message> {
-        if self.file_drag.is_none() {
-            return Task::none();
-        }
-        if !self.pane_accepts_file_drag(pane_id) {
-            self.clear_file_drag_target();
-            return Task::none();
-        }
-
-        // 空白/面包屑落点悬停(非目录条目)与活动 pane 的空白语义一致:
-        // 清除 spring 候选,只保留落点高亮。
-        self.note_file_drag_spring_hover(None);
-        self.set_file_drag_target(directory);
-        Task::none()
-    }
-
-    pub(super) fn handle_file_drag_drop_target_hover_cleared_in_pane(
-        &mut self,
-        pane_id: BrowserPaneId,
-        directory: PathBuf,
-    ) -> Task<Message> {
-        if self.file_drag.is_some() && self.pane_accepts_file_drag(pane_id) {
-            self.clear_file_drag_target_if_matching(&directory);
-        }
-        Task::none()
-    }
-
-    pub(super) fn handle_sidebar_hovered(&mut self, path: PathBuf) -> Task<Message> {
-        self.hovered_sidebar = Some(path.clone());
-        self.cursor_paste_directory = None;
-        if self.file_drag.is_some() {
-            self.set_file_drop_target(Some(FileDropTarget::Directory(path.clone())));
-        }
-        Task::none()
-    }
-
-    pub(super) fn handle_sidebar_hover_cleared(&mut self, path: PathBuf) -> Task<Message> {
-        if self.hovered_sidebar.as_ref() == Some(&path) {
-            self.hovered_sidebar = None;
-        }
-        self.clear_file_drag_target_if_matching(&path);
-        Task::none()
-    }
-
-    pub(super) fn clear_cursor_paste_target(&mut self) -> Task<Message> {
-        self.cursor_paste_directory = None;
-        Task::none()
-    }
-
-    pub(super) fn handle_column_blank_clicked(&mut self, directory: PathBuf) -> Task<Message> {
-        self.focus_column_from_pointer_click(directory.clone());
-        let rename_command = self.commit_rename_if_active();
-        self.preview_engine.clear_preview();
-        self.context_menu = None;
-        self.drag_selection_anchor = None;
-        self.selection_marquee = None;
-        self.cancel_file_drag_interaction();
-        self.focus_column_blank_context_or_clear_selection(directory);
-
-        Task::batch([rename_command, self.request_browser_session_save()])
-    }
-
-    pub(super) fn handle_column_placeholder_pressed(&mut self) -> Task<Message> {
-        let rename_command = self.commit_rename_if_active();
-        self.preview_engine.clear_preview();
-        self.context_menu = None;
-        self.drag_selection_anchor = None;
-        self.selection_marquee = None;
-        self.cancel_file_drag_interaction();
-        self.record_pane_drag_pointer_press();
-
-        rename_command
-    }
-
-    pub(super) fn handle_entry_right_clicked(&mut self, path: PathBuf) -> Task<Message> {
-        self.open_entry_context_menu(path, self.cursor_or_origin())
-    }
-
     /// 条目菜单：右键点在条目上，或键盘对选中项打开（`position` 是菜单左上角）。
     pub(in crate::app) fn open_entry_context_menu(
         &mut self,
@@ -438,18 +206,6 @@ impl FileBrowser {
         ])
     }
 
-    pub(super) fn handle_column_blank_right_clicked(
-        &mut self,
-        directory: PathBuf,
-    ) -> Task<Message> {
-        self.record_pointer_clicked_column(directory.clone());
-        self.handle_blank_area_right_clicked(directory)
-    }
-
-    pub(super) fn handle_blank_area_right_clicked(&mut self, directory: PathBuf) -> Task<Message> {
-        self.open_blank_context_menu(directory, self.cursor_or_origin())
-    }
-
     /// 空白处菜单：右键点在空白处，或键盘在没有选中项时打开。
     pub(in crate::app) fn open_blank_context_menu(
         &mut self,
@@ -469,7 +225,6 @@ impl FileBrowser {
         let rename_command = self.commit_rename_if_active();
         self.preview_engine.clear_preview();
         self.drag_selection_anchor = None;
-        self.selection_marquee = None;
         let menu = self.blank_menu_state(directory, position);
         self.open_file_area_menu(menu);
         Task::batch([expansion_command, rename_command])
@@ -485,7 +240,7 @@ impl FileBrowser {
             self.user_config.file_grouping,
         );
         if !rows.is_empty() {
-            self.context_menu = Some(ContextMenuState::FileArea(menu));
+            self.context_menu = Some(ContextMenuState::FileArea(Box::new(menu)));
         }
     }
 
@@ -508,27 +263,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    fn focus_column_blank_context_or_clear_selection(&mut self, directory: PathBuf) {
-        if let Some(directory) = self.column_blank_context_directory(&directory) {
-            self.set_deepest_open_column_directory(Some(directory.clone()));
-            self.select_path(directory);
-        } else {
-            self.clear_column_blank_selection_context();
-        }
-    }
-
-    fn column_blank_context_directory(&self, directory: &Path) -> Option<PathBuf> {
-        // 压缩包包根在真实文件系统中是文件(entry_kind=File),必须走
-        // “视作目录”共享判定,否则点击包根栏空白会清空整个栏目链。
-        if self.tab().current_directory() == Some(directory)
-            || !self.entry_acts_as_directory(directory)
-        {
-            None
-        } else {
-            Some(directory.to_path_buf())
-        }
-    }
-
     pub(super) fn update_open_column_directory_for_entry(&mut self, path: &Path) {
         let next_directory = match self.followed_entry_kind(path) {
             Some(FileKind::Directory) => Some(path.to_path_buf()),
@@ -549,11 +283,6 @@ impl FileBrowser {
     pub(in crate::app) fn clear_file_selection(&mut self) {
         self.tab_mut().clear_selection();
         self.rename_input.clear();
-    }
-
-    fn clear_column_blank_selection_context(&mut self) {
-        self.tab_mut().deepest_open_column_directory = None;
-        self.clear_file_selection();
     }
 
     fn column_select_all_directory(&self) -> Option<PathBuf> {
@@ -722,23 +451,6 @@ impl FileBrowser {
         tab.selection_anchor = Some(path);
     }
 
-    fn toggle_path_selection(&mut self, path: PathBuf) {
-        if self.tab_mut().selected_paths.remove(&path) {
-            let remaining = self.last_visible_selected_path();
-            self.tab_mut().selected = remaining.clone();
-            if let Some(selected) = remaining {
-                self.focus_path(selected);
-            } else {
-                self.rename_input.clear();
-            }
-        } else {
-            self.tab_mut().selected_paths.insert(path.clone());
-            self.focus_path(path);
-        }
-        self.preview_engine.clear_preview();
-        self.context_menu = None;
-    }
-
     /// 选中且看得见的项，按显示顺序（操作、拖动按这个顺序）；没有时是焦点那一项。
     pub(super) fn selected_paths_for_operation(&self) -> Vec<PathBuf> {
         let tab = self.tab();
@@ -858,23 +570,6 @@ impl FileBrowser {
             .filter(|trash_entry| paths.contains(&trash_entry.trash_path))
             .map(|trash_entry| trash_entry.restore_entry())
             .collect()
-    }
-
-    /// 选中项里显示得最靠后的那个。
-    fn last_visible_selected_path(&self) -> Option<PathBuf> {
-        self.last_visible_path_among(self.tab().selected_paths.iter())
-    }
-
-    /// `paths` 里显示得最靠后的那个（看不见的不算）。
-    fn last_visible_path_among<'p>(
-        &self,
-        paths: impl Iterator<Item = &'p Path>,
-    ) -> Option<PathBuf> {
-        let order = self.display_order()?;
-        paths
-            .filter_map(|path| Some((order.key(path)?, path)))
-            .max_by(|left, right| left.0.cmp(&right.0))
-            .map(|(_, path)| path.to_path_buf())
     }
 
     pub(super) fn focus_path(&mut self, path: PathBuf) {

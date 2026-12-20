@@ -19,7 +19,7 @@ use crate::model::search::{SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryFallbackOutcome,
     IndexedSearchOutcome, IndexedSearchRequest, Message, NavigationMode, SearchDateField,
-    SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset, SearchFilterMenu,
+    SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset,
     SearchFilterPick, SearchInputStabilizationRequest, SearchInputStabilizationSubject,
     SearchServiceDiagnostic, SearchServiceDiagnosticKind, SearchServiceRecoveryAction,
     SearchServiceStatusRequest, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
@@ -140,66 +140,6 @@ impl FileBrowser {
         };
         self.search_history_interaction.dismiss_popup();
         Task::batch([entered, persist, self.restart_active_search()])
-    }
-
-    pub(super) fn select_search_history_keyword(&mut self, keyword: String) -> Task<Message> {
-        if !self.user_config.search_history.contains(&keyword) {
-            return Task::none();
-        }
-        let entered = match self.ensure_active_search() {
-            Ok(entered) => entered,
-            Err(message) => {
-                self.show_global_error(message);
-                return Task::none();
-            }
-        };
-        let Some(search) = self.active_search_mut() else {
-            return entered;
-        };
-        search.replace_input_immediately(keyword.clone());
-        self.search_history_interaction.reset();
-        let persist = if self.user_config.search_history.record_submission(&keyword) {
-            self.persist_user_preferences_command()
-        } else {
-            Task::none()
-        };
-        Task::batch([entered, persist, self.restart_active_search()])
-    }
-
-    pub(super) fn remove_search_history_keyword(&mut self, keyword: &str) -> Task<Message> {
-        if self.user_config.search_history.remove(keyword) {
-            if self.user_config.search_history.entries().is_empty() {
-                self.search_history_interaction.dismiss_popup();
-            }
-            self.persist_user_preferences_command()
-        } else {
-            Task::none()
-        }
-    }
-
-    pub(super) fn clear_search_history(&mut self) -> Task<Message> {
-        if self.user_config.search_history.clear() {
-            self.search_history_interaction.dismiss_popup();
-            self.persist_user_preferences_command()
-        } else {
-            Task::none()
-        }
-    }
-
-    pub(super) fn clear_search_keyword(&mut self) -> Task<Message> {
-        let Some(workspace) = self.active_search_mut() else {
-            return Task::none();
-        };
-        workspace.input.clear();
-        self.restart_active_search()
-    }
-
-    /// 筛选栏上的下拉一次只开一个；按钮在下拉开着时不发打开（点它算“点外面”，由下拉关掉）。
-    pub(super) fn open_search_filter_menu(&mut self, menu: SearchFilterMenu) -> Task<Message> {
-        if self.active_search().is_some() {
-            self.search_filter_menu = Some(menu);
-        }
-        Task::none()
     }
 
     pub(super) fn close_search_filter_menu(&mut self) -> Task<Message> {

@@ -25,8 +25,6 @@ pub(crate) trait UiTask<T>: Sized {
     fn window(window: iced::window::Id, request: WindowRequest) -> Self;
     /// 预览交回的活：预览要窗口做的事换成主窗口的说法。
     fn preview(task: bennu_preview::task::Task<T>) -> Self;
-    /// iced 外壳跑它：按顺序一步步翻成 iced 的活。
-    fn into_iced(self) -> iced::Task<T>;
 }
 
 impl<T: Send + 'static> UiTask<T> for Task<T> {
@@ -60,16 +58,6 @@ impl<T: Send + 'static> UiTask<T> for Task<T> {
     fn preview(task: bennu_preview::task::Task<T>) -> Self {
         task.map_request(UiRequest::from)
     }
-
-    fn into_iced(self) -> iced::Task<T> {
-        let Some(stream) = self.into_stream() else {
-            return iced::Task::none();
-        };
-        iced::Task::stream(stream).then(|action| match action {
-            Action::Output(output) => iced::Task::done(output),
-            Action::Request(request) => crate::app::ui_request_into_iced(request),
-        })
-    }
 }
 
 /// 问外壳一件事，交回它的回话。外壳答不上来（丢了回话：Tondo 外壳还没有的事、外壳在退出）就什么都不交，
@@ -91,14 +79,6 @@ pub(crate) fn ask_window<A: Send + 'static>(
         window,
         request: request(reply),
     })
-}
-
-/// 测试里一步步看这件活要做什么：先翻成 iced 的活再拆开，和 iced 外壳跑的一样。
-#[cfg(test)]
-pub(crate) fn into_iced_stream<T: Send + 'static>(
-    task: Task<T>,
-) -> Option<futures::stream::BoxStream<'static, iced_runtime::Action<T>>> {
-    iced_runtime::task::into_stream(task.into_iced())
 }
 
 #[cfg(test)]

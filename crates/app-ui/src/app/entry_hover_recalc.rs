@@ -17,7 +17,6 @@ use crate::model::BrowserPaneId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScrolledView {
     List,
-    IconGrid,
 }
 
 /// 内容落点下的条目,以及该视图此刻是否带分组索引栏。
@@ -79,16 +78,6 @@ impl FileBrowser {
                     entry: layout
                         .entry_path_at(pane, crate::list_view::LIST_HEADER_HEIGHT, point)
                         .map(Path::to_path_buf),
-                }
-            }
-            ScrolledView::IconGrid => {
-                let layout = self.icon_grid_layout_for_pane(pane);
-                // 网格无表头,flow 段顶点即内容偏移;命中几何与渲染瓦片同源。
-                ContentHit {
-                    rail_visible: crate::model::file_group_rail_visible(
-                        &layout.root().file_group_rail_entries(),
-                    ),
-                    entry: layout.entry_path_at_point(point).map(Path::to_path_buf),
                 }
             }
         })

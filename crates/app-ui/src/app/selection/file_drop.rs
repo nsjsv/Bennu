@@ -293,71 +293,6 @@ impl FileBrowser {
         }
     }
 
-    pub(in crate::app) fn accept_tab_file_drop_entered(
-        &mut self,
-        gesture_id: crate::model::FileDragGestureId,
-        target: TabFileDropTarget,
-    ) -> Task<Message> {
-        let identity = FileDropSessionIdentity::Iced(gesture_id);
-        let is_matching_iced_session = self.file_drop_session.as_ref().is_some_and(|session| {
-            session.identity == identity && session.phase == FileDropSessionPhase::Hovering
-        });
-        if !is_matching_iced_session {
-            return Task::none();
-        }
-        self.set_file_drop_tab_target(target)
-    }
-
-    pub(in crate::app) fn accept_tab_file_drop_exited(
-        &mut self,
-        gesture_id: crate::model::FileDragGestureId,
-        target: TabFileDropTarget,
-    ) -> Task<Message> {
-        let identity = FileDropSessionIdentity::Iced(gesture_id);
-        let matches = self.file_drop_session.as_ref().is_some_and(|session| {
-            session.identity == identity
-                && session.hovered_target.as_ref() == Some(&FileDropTarget::Tab(target))
-        });
-        if matches {
-            self.set_file_drop_target(None);
-        }
-        Task::none()
-    }
-
-    pub(in crate::app) fn accept_tab_file_drop_released(
-        &mut self,
-        gesture_id: crate::model::FileDragGestureId,
-        target: TabFileDropTarget,
-    ) -> Task<Message> {
-        let identity = FileDropSessionIdentity::Iced(gesture_id);
-        let session_matches = self.file_drop_session.as_ref().is_some_and(|session| {
-            session.identity == identity
-                && session.phase == FileDropSessionPhase::Hovering
-                && session.hovered_target.as_ref() == Some(&FileDropTarget::Tab(target.clone()))
-        });
-        let source_matches = self
-            .file_drag
-            .as_ref()
-            .is_some_and(|file_drag| file_drag.gesture_id == gesture_id);
-        if !session_matches || !source_matches {
-            return Task::none();
-        }
-        let file_drag = self.file_drag.take().expect("matching Iced file drag");
-        self.file_drop_session = None;
-        self.clear_internal_file_drop_visuals();
-        let sources = self.drag_source_paths(&file_drag.sources);
-        self.dispatch_file_drop(
-            FileDropOrigin::Internal(InternalFileDragSnapshot {
-                source_session_id: None,
-                sources: sources.clone(),
-                access: self.file_drag_source_access(&file_drag),
-                bookmark_source: file_drag.bookmark_source,
-            }),
-            Some(FileDropTarget::Tab(target)),
-            sources,
-        )
-    }
-
     pub(in crate::app) fn accept_tab_hover_elapsed(
         &mut self,
         hover: TabDropHover,
@@ -639,19 +574,6 @@ impl FileBrowser {
                 self.schedule_tab_file_drop_hover(target)
             }
             _ => Task::none(),
-        }
-    }
-
-    fn set_file_drop_tab_target(&mut self, target: TabFileDropTarget) -> Task<Message> {
-        self.hovered_entry = None;
-        self.hovered_sidebar = None;
-        self.note_file_drag_spring_hover(None);
-        let target_changed = self.set_file_drop_target(Some(FileDropTarget::Tab(target.clone())));
-        self.update_file_drop_visuals(Some(&FileDropTarget::Tab(target.clone())));
-        if target_changed {
-            self.schedule_tab_file_drop_hover(target)
-        } else {
-            Task::none()
         }
     }
 

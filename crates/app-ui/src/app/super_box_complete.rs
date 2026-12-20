@@ -106,6 +106,7 @@ fn programs(wanted: &dyn Fn(&str) -> bool) -> Vec<Candidate> {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::task_driving_tests::drive;
     use super::*;
 
     #[test]
@@ -135,7 +136,6 @@ mod tests {
     /// 打字时在后台列好，Tab 直接补；淡色建议也从同一份里来。
     #[tokio::test]
     async fn tab_in_the_box_completes_a_folder_and_a_command() {
-        use crate::app::task_driving_tests::drive;
         use crate::shortcuts::ShortcutAction;
         use iced::keyboard::{key::Named, Key, Modifiers};
 

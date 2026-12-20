@@ -35,13 +35,6 @@ impl FileBrowser {
                 self.update_advanced_new_folder(|state| state.mode = mode);
                 Task::none()
             }
-            AdvancedNewFolderMessage::DraftEdited(action) => {
-                if let Some(state) = &mut self.advanced_new_folder {
-                    self.new_folder_names_editor.perform(action);
-                    state.draft = self.new_folder_names_editor.text();
-                }
-                Task::none()
-            }
             AdvancedNewFolderMessage::DraftChanged(draft) => {
                 if let Some(state) = &mut self.advanced_new_folder {
                     self.new_folder_names_editor = text_editor::Content::with_text(&draft);
@@ -63,14 +56,6 @@ impl FileBrowser {
             }
             AdvancedNewFolderMessage::GatherToggled(gather) => {
                 self.update_advanced_new_folder(|state| state.gather = gather);
-                Task::none()
-            }
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(open) => {
-                self.update_advanced_new_folder(|state| state.after_menu_open = open);
-                Task::none()
-            }
-            AdvancedNewFolderMessage::SplitButtonHoverChanged(hover) => {
-                self.update_advanced_new_folder(|state| state.split_button_hover = hover);
                 Task::none()
             }
             AdvancedNewFolderMessage::NestedNamesProbed { prefix, listing } => {
@@ -202,7 +187,7 @@ async fn directory_names(path: &Path) -> std::io::Result<HashSet<String>> {
 mod tests {
     use super::*;
     use crate::config;
-    use crate::model::CreatedEntryAfter;
+    
 
     #[tokio::test]
     async fn a_missing_parent_is_empty_and_an_unreadable_one_is_reported() {
@@ -264,68 +249,4 @@ mod tests {
         assert_eq!(planned, ["照片", "影像"]);
     }
 
-    fn menu_open(browser: &FileBrowser) -> bool {
-        browser
-            .advanced_new_folder
-            .as_ref()
-            .is_some_and(|state| state.after_menu_open)
-    }
-
-    #[test]
-    fn hovering_the_split_button_does_not_open_the_menu() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
-
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::SplitButtonHoverChanged(true),
-        ));
-        assert!(!menu_open(&browser));
-
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(true),
-        ));
-        assert!(menu_open(&browser));
-        // 离开按钮不再定时收起，菜单留到点外面、选完或 Esc。
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::SplitButtonHoverChanged(false),
-        ));
-        assert!(menu_open(&browser));
-    }
-
-    #[test]
-    fn escape_closes_the_open_menu_before_the_dialog() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(true),
-        ));
-
-        drop(browser.dismiss_floating());
-        assert!(browser.advanced_new_folder.is_some());
-        assert!(!menu_open(&browser));
-
-        drop(browser.dismiss_floating());
-        assert!(browser.advanced_new_folder.is_none());
-    }
-
-    #[test]
-    fn choosing_an_after_action_closes_the_menu_even_if_the_dialog_stays() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
-        browser
-            .advanced_new_folder
-            .as_mut()
-            .expect("dialog opened")
-            .draft = "ok\n..".to_owned();
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(true),
-        ));
-
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::ConfirmedWithAfter(CreatedEntryAfter::Enter),
-        ));
-
-        assert!(browser.advanced_new_folder.is_some());
-        assert!(!menu_open(&browser));
-    }
 }

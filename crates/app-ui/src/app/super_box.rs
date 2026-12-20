@@ -21,7 +21,6 @@ use file_operations::QueuedFileOperation;
 pub(crate) enum SuperBoxMessage {
     InputChanged(String),
     RowPressed(usize),
-    RowHovered(usize),
     ListingLoaded {
         generation: u64,
         listing: Listing,
@@ -52,10 +51,6 @@ pub(crate) enum SuperBoxMessage {
     PastRunsLoaded(Result<Vec<crate::super_box::PastRun>, String>),
     /// 记命令结果没写进状态库时是原因。
     PastRunSaved(Option<String>),
-}
-
-pub(crate) fn super_box_input_id() -> iced::widget::Id {
-    iced::widget::Id::new("super-box-input")
 }
 
 impl FileBrowser {
@@ -98,12 +93,6 @@ impl FileBrowser {
                     super_box.select(index);
                 }
                 self.run_selected_super_box_row()
-            }
-            SuperBoxMessage::RowHovered(index) => {
-                if let Some(super_box) = &mut self.super_box {
-                    super_box.select(index);
-                }
-                Task::none()
             }
             SuperBoxMessage::ListingLoaded {
                 generation,

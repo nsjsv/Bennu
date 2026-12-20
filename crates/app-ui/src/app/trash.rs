@@ -11,20 +11,12 @@ use crate::model::{
 };
 
 impl FileBrowser {
-    pub(super) fn handle_trash_blank_area_right_clicked(&mut self) -> Task<Message> {
-        let rename_command = self.commit_rename_if_active();
-        self.preview_engine.clear_preview();
-        self.drag_selection_anchor = None;
-        self.selection_marquee = None;
-        self.open_trash_context_menu(None, self.cursor_or_origin());
-        rename_command
-    }
 
     /// 配置后没有可见项时不进入菜单状态，与界面的面板选择同一谓词。
     pub(super) fn open_trash_context_menu(
         &mut self,
         target: Option<PathBuf>,
-        position: iced::Point,
+        _position: iced::Point,
     ) {
         if self
             .user_config
@@ -35,19 +27,7 @@ impl FileBrowser {
             return;
         }
         self.context_menu = Some(ContextMenuState::Trash(TrashContextMenuState {
-            target,
-            position,
         }));
-    }
-
-    /// 侧栏回收站行不收拖放：拖着文件经过时清掉别处留下的落点。
-    pub(super) fn handle_sidebar_trash_hovered(&mut self) -> Task<Message> {
-        self.sidebar_trash_hovered = true;
-        self.cursor_paste_directory = None;
-        if self.file_drag.is_some() {
-            self.set_file_drop_target(None);
-        }
-        Task::none()
     }
 
     pub(super) fn accept_trash_refresh_completion(

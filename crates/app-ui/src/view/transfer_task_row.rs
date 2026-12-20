@@ -1,22 +1,15 @@
 //! 任务面板里 LocalSend 收发的一行：与文件任务同一种卡片，标题和小图标按钮（取消、清除）一行、
 //! 进度条、「状态 · 已传 / 总量 · 速度 · 第几个」，结束后列出没成的文件。
 
-use iced::widget::{column, container, row, Svg};
-use iced::{Alignment, Element, Length};
 
 use crate::app::transfer::{
     DirectSendFailure, DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind,
-    TransferMessage, TransferTask, TransferTasks,
+    TransferMessage, TransferTask,
 };
-use crate::appearance::{error_notification_style, path_suggestion_item_style};
 use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::Message;
-use crate::operation_queue_view::{task_controls_row, TaskControl};
-use bennu_preview::operation_progress::active_indeterminate_track_handle;
-use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::progress_bar;
+use crate::operation_queue_view::{TaskControl};
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::typography::CAPTION_SIZE;
 
 const TITLE_ITEM_MAX_CHARS: usize = 24;
 const FAILURE_MAX_CHARS: usize = 80;
@@ -44,52 +37,6 @@ pub(crate) fn transfer_lines(task: &TransferTask, fraction: Option<f32>) -> Tran
         title,
         detail,
         failures,
-    }
-}
-
-pub(crate) fn transfer_task_row<'a>(
-    tasks: &TransferTasks,
-    task: &'a TransferTask,
-    animation_frame: u8,
-) -> Element<'a, Message> {
-    let fraction = tasks.fraction(task);
-    let TransferLines {
-        title,
-        detail,
-        failures,
-    } = transfer_lines(task, fraction);
-    let header = row![
-        readable_text(title).width(Length::Fill),
-        task_controls_row(transfer_controls(task))
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
-    let mut body = column![header].spacing(4).width(Length::Fill);
-    if !task.is_terminal() {
-        let progress: Element<'_, Message> = match fraction {
-            Some(fraction) => progress_bar(0.0..=1.0, fraction)
-                .girth(Length::Fixed(3.0))
-                .into(),
-            None => Svg::new(active_indeterminate_track_handle(animation_frame))
-                .width(Length::Fill)
-                .height(Length::Fixed(4.0))
-                .into(),
-        };
-        body = body.push(progress);
-    }
-    body = body.push(readable_text(detail).size(CAPTION_SIZE).width(Length::Fill));
-    for failure in failures {
-        body = body.push(
-            readable_text(failure)
-                .size(CAPTION_SIZE)
-                .width(Length::Fill),
-        );
-    }
-    let item = container(body).padding([6, 8]).width(Length::Fill);
-    if task.is_failed() {
-        item.style(error_notification_style).into()
-    } else {
-        item.style(path_suggestion_item_style).into()
     }
 }
 

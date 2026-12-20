@@ -701,7 +701,7 @@ fill=\"{content}\">{escaped}</text></svg>",
         }
         let collapsed =
             render_wayland_file_drag_icon(&entries, Some("3 folders, 9 files"), palette()).unwrap();
-        let uncapped = render_wayland_file_drag_icon(&entries, None, palette()).unwrap();
+        let _uncapped = render_wayland_file_drag_icon(&entries, None, palette()).unwrap();
 
         // 有 summary 时画布收拢为一行且不超协议上限;无 summary 才按
         // 上限裁剪(保持旧行为兜底)。

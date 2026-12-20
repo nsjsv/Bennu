@@ -5,9 +5,9 @@ use super::*;
 use crate::actions::editor::{EditTarget, EditorStatus, StepKind};
 use crate::actions::{ActionLibrary, ActionSources};
 use crate::app::actions::RunPlan;
-use crate::app::task_driving_tests::drive;
 use crate::config::{self, UiLanguage};
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn sources(folder: &Path) -> ActionSources {
     ActionSources {

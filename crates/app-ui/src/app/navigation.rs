@@ -598,31 +598,16 @@ impl FileBrowser {
             .filter_map(|row| match layout.row(pane, row)? {
                 crate::transfer_placeholder_view::ListTransferRow::Entry {
                     visible,
-                    stripe_index,
                     ..
                 } => Some(DirectoryLoadingPlaceholderEntry {
                     entry: visible.entry.clone(),
-                    depth: visible.depth,
-                    animation_progress: visible.animation_progress,
-                    stripe_index,
-                    trailing_status_height: tab
-                        .expanded_directories
-                        .get(visible.entry.path())
-                        .map(|expanded| {
-                            crate::visible_entries::visible_entry_status_row_height(
-                                expanded, row_height,
-                            )
-                        })
-                        .unwrap_or(0.0),
                 }),
                 _ => None,
             })
             .collect();
 
         Some(DirectoryLoadingPlaceholder {
-            before_height: range.before_height,
             entries,
-            after_height: range.after_height,
         })
     }
 
@@ -647,7 +632,6 @@ impl FileBrowser {
         self.preview_engine.clear_preview();
         self.context_menu = None;
         self.renaming = None;
-        self.selection_marquee = None;
     }
 
     pub(super) fn clear_transient_interaction_state(&mut self) {
@@ -664,7 +648,6 @@ impl FileBrowser {
         self.preview_engine.clear_preview();
         self.context_menu = None;
         self.renaming = None;
-        self.selection_marquee = None;
     }
 }
 
@@ -716,12 +699,12 @@ mod ancestor_tests;
 #[cfg(test)]
 mod tests {
     use file_core::{
-        discover_directory_with_progress, DirectoryMetadataAvailability, EntryMetadata, FileKind,
+        discover_directory_with_progress, DirectoryMetadataAvailability,
         ScanOptions,
     };
 
     use super::*;
-    use crate::model::ExpandedDirectoryStatus;
+    
 
     #[tokio::test]
     async fn streamed_hints_are_replaced_by_the_authoritative_discovery() {
@@ -763,153 +746,4 @@ mod tests {
         assert!(browser.tab().listing_source.is_some());
     }
 
-    #[test]
-    fn list_navigation_keeps_only_the_virtual_placeholder_range() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        let current_directory = PathBuf::from("/workspace/large");
-        let destination = PathBuf::from("/workspace");
-        let tab = browser.tab_mut();
-        tab.location = BrowserLocation::Directory(current_directory.clone());
-        tab.choose_view_mode(BrowserViewMode::List);
-        tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
-        tab.entries = (0..5_000)
-            .map(|index| {
-                DirectoryEntry::new(
-                    current_directory.join(format!("entry-{index:04}-{}", "界".repeat(64))),
-                    FileKind::File,
-                    EntryMetadata::default(),
-                    false,
-                )
-            })
-            .collect::<Vec<_>>()
-            .into();
-
-        let viewport = crate::thumbnail_cache::ColumnViewport {
-            offset_y: crate::list_view::LIST_HEADER_HEIGHT
-                + 2_500.0 * crate::list_view::LIST_ROW_HEIGHT,
-            height: 10.0 * crate::list_view::LIST_ROW_HEIGHT,
-        };
-        browser.pane_mut().list_viewport = Some(viewport);
-        let previous_entries = browser.tab().entries.clone();
-        let expected_range = crate::transfer_placeholder_view::list_row_layout(
-            &browser,
-            browser.pane_view(browser.active_pane_id()).unwrap(),
-            crate::list_view::LIST_ROW_HEIGHT,
-        )
-        .range_for_viewport(
-            crate::list_view::LIST_HEADER_HEIGHT,
-            viewport.offset_y,
-            viewport.height,
-            crate::list_view::LIST_OVERSCAN_ROWS,
-        );
-
-        drop(browser.navigate_to(destination, NavigationMode::RecordHistory));
-
-        assert!(browser.tab().entries.is_empty());
-        assert_eq!(browser.tab().entries.capacity(), 0);
-        assert_eq!(previous_entries.len(), 5_000);
-        let placeholder = browser
-            .pane()
-            .directory_loading_placeholder
-            .as_ref()
-            .expect("list navigation must retain visible placeholder rows");
-        assert_eq!(
-            placeholder.entries.len(),
-            expected_range.end - expected_range.start
-        );
-        assert!(placeholder.entries.len() < previous_entries.len());
-        assert_eq!(placeholder.before_height, expected_range.before_height);
-        assert_eq!(placeholder.after_height, expected_range.after_height);
-        assert_eq!(
-            placeholder.entries.first().map(|entry| entry.stripe_index),
-            Some(expected_range.start)
-        );
-        assert_eq!(
-            placeholder.entries.last().map(|entry| entry.stripe_index),
-            Some(expected_range.end - 1)
-        );
-        assert_eq!(
-            placeholder.entries.first().map(|entry| entry.entry.path()),
-            Some(previous_entries[expected_range.start].path())
-        );
-        let placeholder_height = placeholder.before_height
-            + placeholder
-                .entries
-                .iter()
-                .map(|entry| {
-                    crate::list_view::LIST_ROW_HEIGHT * entry.animation_progress.clamp(0.0, 1.0)
-                        + entry.trailing_status_height
-                })
-                .sum::<f32>()
-            + placeholder.after_height;
-        assert_eq!(
-            placeholder_height,
-            previous_entries.len() as f32 * crate::list_view::LIST_ROW_HEIGHT
-        );
-    }
-
-    #[test]
-    fn loading_placeholder_rows_keep_the_stripes_of_the_list() {
-        // Pending 加载占位流照抄正常行流的条纹:展开状态行也占一个条纹序号,
-        // 状态行本身在占位流里只是条目后的 trailing 高度 spacer。
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        let abandoned = PathBuf::from("/workspace/leaving");
-        let project = DirectoryEntry::new(
-            abandoned.join("project"),
-            FileKind::Directory,
-            EntryMetadata::default(),
-            false,
-        );
-        let tab = browser.tab_mut();
-        tab.choose_view_mode(BrowserViewMode::List);
-        tab.location = BrowserLocation::Directory(abandoned.clone());
-        tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
-        tab.entries = vec![
-            project.clone(),
-            DirectoryEntry::new(
-                abandoned.join("f.txt"),
-                FileKind::File,
-                EntryMetadata::default(),
-                false,
-            ),
-        ]
-        .into();
-        tab.expanded_directories.insert(
-            project.path().to_path_buf(),
-            ExpandedDirectory {
-                entries: Default::default(),
-                listing_source: None,
-                status: ExpandedDirectoryStatus::Error,
-                is_expanded: true,
-                is_collapsing: false,
-                animation_progress: 1.0,
-                load_generation: 0,
-                load_context: None,
-                load_cancel: None,
-                directory_order_phase: DirectoryOrderPhase::Ready {
-                    field: file_core::SortField::Name,
-                    direction: file_core::SortDirection::Ascending,
-                },
-            },
-        );
-
-        drop(browser.navigate_to(PathBuf::from("/workspace"), NavigationMode::RecordHistory));
-
-        let placeholder = browser
-            .pane()
-            .directory_loading_placeholder
-            .as_ref()
-            .expect("list navigation must retain visible placeholder rows");
-        assert_eq!(placeholder.entries.len(), 2);
-        assert_eq!(
-            placeholder
-                .entries
-                .iter()
-                .map(|entry| entry.stripe_index)
-                .collect::<Vec<_>>(),
-            [0, 2],
-            "状态行占了 1 号条纹,f.txt 与正常列表一样是 2"
-        );
-        assert!(placeholder.entries[0].trailing_status_height > 0.0);
-    }
 }

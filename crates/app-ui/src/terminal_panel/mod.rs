@@ -54,11 +54,9 @@ pub(crate) const TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
 pub(crate) enum TerminalPanelMessage {
     /// 底部条上的终端抽屉开关：显示 / 收起，shell 留着。
     ToggleRequested,
-    PanelResizeDragStarted,
     TabAddRequested,
     TabPressed(SessionId),
     TabCloseRequested(SessionId),
-    TabDragEntered(SessionId),
     TabDragFinished,
     /// Tondo 画的标签条拖完松手：前一个标签落在了后一个现在的位置上。
     TabDropped(SessionId, SessionId),
@@ -71,10 +69,7 @@ pub(crate) enum TerminalPanelMessage {
     /// Tondo 画的终端：上沿拖着改高，交来的是要多高。
     HeightDragged(f32),
     CopySelectionRequested,
-    PasteRequested,
     PasteReceived(Option<String>),
-    /// 程序没要鼠标时右键网格：复制、粘贴、全选、清屏、新标签。
-    MenuRequested,
     SelectAllRequested,
     ClearRequested,
     /// Ctrl+点击了链接。
@@ -375,16 +370,6 @@ impl FileBrowser {
         self.sync_terminal_panel_size();
     }
 
-    pub(crate) fn start_terminal_panel_resize_drag(&mut self) {
-        if !self.terminal_panel.expanded {
-            return;
-        }
-        self.terminal_panel.resize_drag = Some(PanelResizeDrag {
-            cursor_start_y: self.cursor_or_origin().y,
-            height_start: self.terminal_panel.height,
-        });
-    }
-
     /// 全局左键释放:结束拖拽调高、选区拖动与标签拖拽。
     pub(crate) fn finish_terminal_panel_pointer_interaction(&mut self) {
         self.terminal_panel.resize_drag = None;
@@ -397,18 +382,12 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             TerminalPanelMessage::ToggleRequested => return self.toggle_terminal_panel(),
-            TerminalPanelMessage::PanelResizeDragStarted => {
-                self.start_terminal_panel_resize_drag();
-            }
             TerminalPanelMessage::TabAddRequested => return self.add_terminal_tab(),
             TerminalPanelMessage::TabPressed(session_id) => {
                 self.start_terminal_tab_drag(session_id);
             }
             TerminalPanelMessage::TabCloseRequested(session_id) => {
                 return self.close_terminal_tab(session_id);
-            }
-            TerminalPanelMessage::TabDragEntered(session_id) => {
-                self.reorder_terminal_tab_dragged(session_id);
             }
             TerminalPanelMessage::TabDragFinished => {
                 self.finish_terminal_tab_drag();
@@ -434,25 +413,6 @@ impl FileBrowser {
                 if self.terminal_panel.expanded {
                     self.set_terminal_panel_height(height);
                 }
-            }
-            TerminalPanelMessage::PasteRequested => {
-                self.context_menu = None;
-                return Task::read_clipboard(
-                    ClipboardTarget::Standard,
-                    |text| Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text)),
-                );
-            }
-            TerminalPanelMessage::MenuRequested => {
-                let has_selection = self
-                    .terminal_panel
-                    .active_tab()
-                    .is_some_and(|tab| tab.session.emulator.selection_string().is_some());
-                self.context_menu = Some(crate::model::ContextMenuState::Terminal(
-                    crate::model::TerminalMenuState {
-                        position: self.cursor_or_origin(),
-                        has_selection,
-                    },
-                ));
             }
             TerminalPanelMessage::SelectAllRequested => {
                 self.context_menu = None;

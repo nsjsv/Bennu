@@ -18,24 +18,6 @@ pub(super) struct ColumnResizeDrag {
 }
 
 impl FileBrowser {
-    pub(super) fn start_column_resize_drag(&mut self, column_index: usize) -> Task<Message> {
-        if self.renaming.is_some() {
-            return self.commit_rename_if_active();
-        }
-
-        let pane_id = self.active_pane_id();
-        self.rebaseline_column_width_overrides(self.column_browser_content_width(pane_id));
-        self.column_resize_drag = Some(ColumnResizeDrag {
-            column_index,
-            cursor_start_x: self.cursor_or_origin().x,
-            width_start: self.column_width(pane_id, column_index),
-        });
-        self.drag_selection_anchor = None;
-        self.selection_marquee = None;
-        self.preview_engine.clear_preview();
-        self.context_menu = None;
-        Task::none()
-    }
 
     pub(super) fn update_column_resize_drag(&mut self, position: Point) {
         let Some(drag) = self.column_resize_drag else {
@@ -357,25 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn uniform_drag_sets_every_visible_column_to_same_width() {
-        let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
-        browser.user_config.column_width_adjust_mode = ColumnWidthAdjustMode::Uniform;
-        browser.main_window_width = 1_200.0;
-
-        drop(browser.start_column_resize_drag(0));
-        browser.update_column_resize_drag(Point::new(340.0, 0.0));
-
-        let visible_column_count = browser.user_config.visible_column_count;
-        assert_eq!(browser.column_width_overrides.len(), visible_column_count);
-        for column_index in 1..visible_column_count {
-            assert_close(
-                browser.column_width(browser.active_pane_id(), column_index),
-                browser.column_width(browser.active_pane_id(), 0),
-            );
-        }
-    }
-
-    #[test]
     fn a_dragged_column_share_comes_back_as_its_share_and_uniform_mode_moves_every_column() {
         let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
         let even = 1.0 / browser.user_config.visible_column_count as f32;
@@ -434,30 +397,6 @@ mod tests {
             assert!(browser.pane_content_width_for(pane_id) < browser.split_content_width());
             assert_page_holds_visible_columns(&browser, pane_id);
         }
-    }
-
-    #[test]
-    fn choosing_the_column_count_divides_the_page_again() {
-        let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
-        browser.main_window_width = 1_200.0;
-        let pane_id = browser.active_pane_id();
-        let drag_column_wider = |browser: &mut FileBrowser| {
-            drop(browser.start_column_resize_drag(0));
-            browser.update_column_resize_drag(Point::new(300.0, 0.0));
-            browser.finish_column_resize_drag();
-            assert!(!browser.column_width_overrides.is_empty());
-        };
-
-        drag_column_wider(&mut browser);
-        drop(browser.select_visible_column_count(4));
-        assert!(browser.column_width_overrides.is_empty());
-        assert_page_holds_visible_columns(&browser, pane_id);
-
-        // 已经是 4 栏再选一次 4：同样重新均分。
-        drag_column_wider(&mut browser);
-        drop(browser.select_visible_column_count(4));
-        assert!(browser.column_width_overrides.is_empty());
-        assert_page_holds_visible_columns(&browser, pane_id);
     }
 
     #[test]

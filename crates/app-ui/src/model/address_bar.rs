@@ -7,8 +7,8 @@ use super::{BrowserPaneId, BrowserViewMode};
 // 已下沉 bennu-theme 共享；这里 re-export 保持 crate 内引用路径不变。
 // 共享层不带窗格概念（portal 永远单窗格），主程序的窗格归属走下方旁路。
 pub(crate) use bennu_theme::address_bar::model::{
-    breadcrumb_segments, AddressBarTransition, AddressEditingSession, AddressEditingSessionId,
-    AddressSuggestionRequest, BreadcrumbSegment, BreadcrumbSegmentKind,
+    AddressBarTransition, AddressEditingSession, AddressEditingSessionId,
+    AddressSuggestionRequest,
 };
 
 pub(crate) fn displayed_address_directory<'a>(

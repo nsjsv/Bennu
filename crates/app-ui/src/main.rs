@@ -42,18 +42,12 @@ mod directory_summary;
 mod directory_totals;
 mod duplicates;
 mod file_drag_hit_test_bounds;
-mod file_drag_hit_test_marker;
 mod file_entry_view;
-mod file_grouping_rail;
-mod floating_surface;
 mod folder_tree;
 mod formatting;
-mod git_marks;
 mod icon_grid_geometry;
 mod icon_grid_layout;
-mod icon_grid_view;
 mod info_panel;
-mod input_blocking_space;
 mod list_cell_text;
 mod list_view;
 mod model;
@@ -62,13 +56,11 @@ mod open_with;
 mod operation_history;
 mod operation_queue_display;
 mod operation_queue_view;
-mod progress_ring;
 mod right_dock;
 mod root_groups;
 mod runtime_logging;
 mod search_filter_labels;
 mod search_result_text;
-mod selection_marquee;
 mod selection_summary;
 mod shortcuts;
 mod sidebar_devices;
@@ -89,7 +81,6 @@ mod ui_request;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、
 // commands/preview.rs 的命令适配层经由本路径消费）。
-pub(crate) use bennu_preview::text_preview;
 mod three_column_view;
 mod thumbnail_cache;
 mod toolbar;
@@ -98,7 +89,6 @@ mod transfer_placeholders;
 mod view;
 mod visible_entries;
 mod wayland_drag_icon;
-mod window_layout_size;
 
 fn main() -> std::process::ExitCode {
     // 限制 glibc 的线程 arena 数量，避免预览关闭后的分配页长期滞留。

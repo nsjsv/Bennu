@@ -4,10 +4,8 @@
 //! 既有调用点的 `crate::icon_grid_geometry::…` 路径保持不变。
 
 pub use bennu_theme::icon_grid_geometry::{
-    column_count_for_width, grid_gap, icon_label_spacing, keyboard_target_index, label_height,
-    label_line_height, label_size, row_count_for_entries, row_height, thumbnail_edge,
-    tile_padding_horizontal, tile_padding_vertical, tile_visual_height, tile_width,
-    IconGridDirection, ICON_GRID_CONTENT_PADDING, ICON_GRID_LABEL_SIZE, ICON_GRID_OVERSCAN_ROWS,
+    column_count_for_width, grid_gap, keyboard_target_index, row_count_for_entries, row_height, thumbnail_edge, tile_visual_height, tile_width,
+    IconGridDirection, ICON_GRID_CONTENT_PADDING, ICON_GRID_OVERSCAN_ROWS,
 };
 #[cfg(test)]
 use bennu_theme::virtual_range::{
@@ -83,25 +81,6 @@ pub(crate) fn visible_vertical_window(
             ICON_GRID_CONTENT_PADDING + height_bound.max(0.0) + overscan,
         )
     }
-}
-
-/// 按 [`visible_vertical_window`] 排好的格子盖得住视口的偏移范围（交给 `report_scroll`）；视口还没量到、
-/// 从顶部兜底排时每次变化都要知道。
-pub(crate) fn covered_grid_offsets(
-    viewport: IconGridViewport,
-    icon_edge: u32,
-    total_height: f32,
-) -> std::ops::Range<f32> {
-    if viewport.width <= f32::EPSILON || viewport.height <= f32::EPSILON {
-        return 0.0..0.0;
-    }
-    let (top, bottom) = visible_vertical_window(viewport, icon_edge, viewport.height);
-    bennu_theme::virtual_range::covered_offsets(
-        viewport.offset_y,
-        ICON_GRID_OVERSCAN_ROWS as f32 * row_height(icon_edge),
-        top,
-        total_height - bottom,
-    )
 }
 
 #[cfg(test)]

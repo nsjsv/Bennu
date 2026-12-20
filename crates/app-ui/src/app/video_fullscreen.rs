@@ -4,9 +4,7 @@
 
 use crate::task::{Task, UiTask};
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
-use bennu_preview::preview::PreviewSize;
 use iced::keyboard::{self, key};
-use iced::Element;
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -51,16 +49,6 @@ impl FileBrowser {
         (fullscreen == VideoFullscreen::MainWindow).then(Task::none)
     }
 
-    /// 主窗口全屏时的视图：只有视频，铺满整个窗口。
-    pub(super) fn main_window_video_fullscreen_view(&self) -> Element<'_, Message> {
-        self.preview_window_content(
-            PreviewSize {
-                width: self.main_window_width,
-                height: self.main_window_height,
-            },
-            self.preview_engine.preview_window_bottom_controls.opacity(),
-        )
-    }
 }
 
 #[cfg(test)]

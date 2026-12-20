@@ -8,8 +8,8 @@ use crate::task::Task;
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::animation::elapsed_fraction as sidebar_bookmark_animation_progress;
 use crate::model::{
-    ContextMenuState, FileDragPhase, FileDropTarget, Message, NavigationMode,
-    SidebarBookmarkContextMenuState, SidebarBookmarkDragState, SidebarBookmarkDropSlot,
+    FileDragPhase, FileDropTarget, Message, NavigationMode,
+    SidebarBookmarkDragState, SidebarBookmarkDropSlot,
     SidebarLocation, SidebarLocationKind,
 };
 use bennu_sidebar::sidebar_favorite_configs;
@@ -44,16 +44,6 @@ impl SidebarBookmarkMotionState {
 }
 
 impl FileBrowser {
-    pub(crate) fn sidebar_bookmark_motion_offset(&self, path: &Path) -> f32 {
-        if let Some(offset_y) = self.dragged_sidebar_bookmark_offset(path) {
-            return offset_y;
-        }
-
-        self.sidebar_bookmark_motion
-            .get(path)
-            .map(|motion| motion.offset_y())
-            .unwrap_or(0.0)
-    }
 
     pub(super) fn sidebar_bookmark_motion_is_active(&self) -> bool {
         !self.sidebar_bookmark_motion.is_empty()
@@ -62,13 +52,6 @@ impl FileBrowser {
     pub(super) fn advance_sidebar_bookmark_motion(&mut self) -> Task<Message> {
         self.prune_sidebar_bookmark_motion();
         Task::none()
-    }
-
-    /// 正在拖一个能成为新收藏的文件夹：收藏区这时才接插入落点；收藏夹为空时也显示标题，好有地方放。
-    pub(crate) fn can_drop_sidebar_bookmark(&self) -> bool {
-        self.file_drag
-            .as_ref()
-            .is_some_and(|file_drag| file_drag.is_dragging() && file_drag.bookmark_source.is_some())
     }
 
     /// 拖动开始时定下：只拖了一个还没收藏的文件夹，这次拖动才能在收藏区插成新收藏。
@@ -94,31 +77,6 @@ impl FileBrowser {
     fn makes_new_favorite(&self, path: &Path) -> bool {
         self.followed_entry_kind(path) == Some(FileKind::Directory)
             && !self.sidebar_favorite_exists(path)
-    }
-
-    /// 应用内拖放（X11、原生拖放没起来）在侧栏上移动：和原生拖放一样，拿拖动开始时量好的
-    /// 布局和窗口坐标算落点。交给原生拖放以后落点归合成器的位置；原生拖放结束那一刻侧栏还会
-    /// 收到一次指针移动（2026-11-19 日志），不能拿它改写松手位置，所以只认还在自绘预览的拖动。
-    pub(super) fn follow_in_app_drag_over_sidebar(&mut self) -> Task<Message> {
-        if !self
-            .file_drag
-            .as_ref()
-            .is_some_and(|file_drag| file_drag.displays_iced_drag_preview())
-        {
-            return Task::none();
-        }
-        let position = self.cursor_position.get();
-        if let Some(session) = &mut self.file_drop_session {
-            session.position = position;
-        }
-        self.cursor_paste_directory = None;
-        self.refresh_hovered_target_from_ready_layout()
-    }
-
-    pub(super) fn clear_sidebar_bookmark_drop_slot(&mut self) -> Task<Message> {
-        self.sidebar_bookmark_drop_slot = None;
-        self.clear_sidebar_bookmark_drop_target();
-        Task::none()
     }
 
     /// 右键「加入收藏夹」：加到最后。
@@ -150,63 +108,6 @@ impl FileBrowser {
         }
         self.replace_sidebar_favorites(favorites);
         self.save_sidebar_favorites()
-    }
-
-    pub(super) fn start_sidebar_bookmark_drag(&mut self, path: PathBuf) -> Task<Message> {
-        let rename_command = self.commit_rename_if_active();
-        if !self.sidebar_favorite_exists(&path) {
-            return rename_command;
-        }
-        self.context_menu = None;
-        self.cancel_file_drag_interaction();
-        self.selection_marquee = None;
-        self.sidebar_bookmark_drop_slot = None;
-        self.sidebar_bookmark_motion.clear();
-        let favorites = self.sidebar_favorite_locations();
-        let source_index = favorites
-            .iter()
-            .position(|location| location.path == path)
-            .unwrap_or(0);
-        self.sidebar_bookmark_drag = Some(SidebarBookmarkDragState {
-            path,
-            origin: self.cursor_or_origin(),
-            source_index,
-            phase: FileDragPhase::WaitingForMovement {
-                origin: self.cursor_or_origin(),
-            },
-            order_changed: false,
-        });
-        rename_command
-    }
-
-    pub(super) fn handle_sidebar_bookmark_right_clicked(&mut self, path: PathBuf) -> Task<Message> {
-        let rename_command = self.commit_rename_if_active();
-        if !self.sidebar_favorite_exists(&path) {
-            return rename_command;
-        }
-
-        self.preview_engine.clear_preview();
-        self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.selection_marquee = None;
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
-        if self
-            .user_config
-            .context_menus
-            .sidebar_bookmark_items()
-            .is_empty()
-        {
-            return rename_command;
-        }
-        self.context_menu = Some(ContextMenuState::SidebarBookmark(
-            SidebarBookmarkContextMenuState {
-                path,
-                position: self.cursor_or_origin(),
-            },
-        ));
-        rename_command
     }
 
     pub(super) fn delete_sidebar_bookmark(&mut self, path: PathBuf) -> Task<Message> {
@@ -270,24 +171,6 @@ impl FileBrowser {
                 self.hovered_sidebar = Some(target.path.clone());
                 self.reorder_sidebar_bookmark(target.path.clone());
             }
-        }
-    }
-
-    pub(super) fn handle_sidebar_bookmark_entered(&mut self, path: PathBuf) -> Task<Message> {
-        if self.file_drag.is_some() {
-            return Task::none();
-        }
-
-        if self
-            .sidebar_bookmark_drag
-            .as_ref()
-            .is_some_and(SidebarBookmarkDragState::is_dragging)
-        {
-            self.hovered_sidebar = Some(path.clone());
-            self.reorder_sidebar_bookmark(path);
-            Task::none()
-        } else {
-            self.handle_sidebar_hovered(path)
         }
     }
 
@@ -384,14 +267,6 @@ impl FileBrowser {
         });
     }
 
-    fn dragged_sidebar_bookmark_offset(&self, path: &Path) -> Option<f32> {
-        let drag = self.sidebar_bookmark_drag.as_ref()?;
-        if drag.path != path || !drag.is_dragging() {
-            return None;
-        }
-        Some(self.dragged_sidebar_bookmark_offset_for(drag))
-    }
-
     fn dragged_sidebar_bookmark_offset_for(&self, drag: &SidebarBookmarkDragState) -> f32 {
         let cursor_offset = self.cursor_or_origin().y - drag.origin.y;
         let favorites = self.sidebar_favorite_locations();
@@ -431,18 +306,6 @@ impl FileBrowser {
         let favorites = self.sidebar_favorite_locations();
         self.user_config.sidebar_favorites = Some(sidebar_favorite_configs(&favorites));
         self.persist_user_preferences_command()
-    }
-
-    fn clear_sidebar_bookmark_drop_target(&mut self) {
-        let is_bookmark_target = self.file_drop_session.as_ref().is_some_and(|session| {
-            matches!(
-                session.hovered_target.as_ref(),
-                Some(FileDropTarget::SidebarBookmarkSlot(_))
-            )
-        });
-        if is_bookmark_target {
-            self.set_file_drop_target(None);
-        }
     }
 
     pub(super) fn sidebar_favorite_exists(&self, path: &Path) -> bool {

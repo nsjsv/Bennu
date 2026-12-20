@@ -59,11 +59,11 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::task_driving_tests::drive;
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
     use super::*;
-    use crate::app::task_driving_tests::drive;
     use crate::model::{BrowserLocation, NavigationMode};
     use crate::shortcuts::ShortcutAction;
 

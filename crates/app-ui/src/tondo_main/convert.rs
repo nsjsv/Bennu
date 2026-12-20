@@ -484,3 +484,14 @@ pub(super) fn channels_row(
     ];
     control_row(tr!("Channels"), None, choices(options, selected, message))
 }
+
+/// 与界面上其余大小写法一致（KiB/MiB/GiB），中英文都不翻。
+impl std::fmt::Display for crate::model::SizeUnit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::KiB => "KiB",
+            Self::MiB => "MiB",
+            Self::GiB => "GiB",
+        })
+    }
+}

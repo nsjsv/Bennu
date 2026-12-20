@@ -5,17 +5,13 @@ use desktop_linux::{
     MountedNetworkConnection, NetworkConnection, NetworkConnectionId, NetworkMountCredentials,
     NetworkMountState, NetworkProtocol,
 };
-use iced::Point;
 
 #[derive(Debug, Clone)]
 pub(crate) enum NetworkConnectionMessage {
     AddRequested,
     MountStatesLoaded(Result<desktop_linux::NetworkMounts, String>),
-    Hovered(NetworkConnectionId),
-    HoverCleared(NetworkConnectionId),
     Pressed(NetworkConnectionId),
     MiddlePressed(crate::model::BrowserPaneId, NetworkConnectionId),
-    RightClicked(NetworkConnectionId),
     ActionSelected(NetworkConnectionId, SidebarNetworkConnectionAction),
     StoredCredentialsLoaded(
         NetworkConnection,
@@ -31,8 +27,6 @@ pub(crate) enum NetworkConnectionMessage {
         Result<MountedNetworkConnection, String>,
     ),
     UnmountFinished(NetworkConnection, Result<(), String>),
-    /// 连着、但没保存的位置：右键菜单里断开、保存。
-    UnsavedRightClicked(desktop_linux::MountedNetworkLocation),
     UnsavedDisconnectRequested(desktop_linux::NetworkLocation),
     UnsavedDisconnected(Result<(), String>),
     UnsavedSaveRequested(desktop_linux::MountedNetworkLocation),
@@ -66,12 +60,6 @@ pub(crate) enum NetworkConnectionCredentialFallback {
 pub(crate) use bennu_sidebar::{
     SavedNetworkConnection, SidebarNetworkConnectionAction, SidebarNetworkConnectionEntry,
 };
-
-#[derive(Debug, Clone)]
-pub(crate) struct SidebarNetworkConnectionContextMenuState {
-    pub(crate) connection: SidebarNetworkConnectionEntry,
-    pub(crate) position: Point,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NetworkConnectionEditorMode {
@@ -244,10 +232,6 @@ impl NetworkConnectionState {
         self.entry(id)
             .map(|entry| entry.auto_connect)
             .unwrap_or(false)
-    }
-
-    pub(crate) fn is_pending(&self, id: &NetworkConnectionId) -> bool {
-        self.pending_actions.contains(id)
     }
 
     pub(crate) fn remembered_credentials(
@@ -476,25 +460,4 @@ mod tests {
         assert_eq!(id.as_str(), "nas-2");
     }
 
-    #[test]
-    fn remote_identity_edit_rejects_stale_mount_result() {
-        let old_connection = connection("nas", "smb://server/share");
-        let new_connection = connection("nas", "smb://server/other");
-        let mut state = NetworkConnectionState::from_connections(vec![old_connection.clone()]);
-        state.set_connecting(&old_connection.id);
-
-        state.upsert_saved(SavedNetworkConnection::new(new_connection.clone(), false));
-        let accepted_path = state.accept_mounted(MountedNetworkConnection {
-            connection: old_connection.clone(),
-            mount_path: PathBuf::from("/run/user/1000/gvfs/old"),
-        });
-
-        assert!(accepted_path.is_none());
-        assert!(!state.remote_identity_matches(&old_connection));
-        assert!(!state.is_pending(&new_connection.id));
-        assert!(matches!(
-            state.entry(&new_connection.id).map(|entry| &entry.state),
-            Some(NetworkMountState::Disconnected)
-        ));
-    }
 }

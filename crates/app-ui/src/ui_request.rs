@@ -1,5 +1,5 @@
 //! 状态机要窗口做的事（[`crate::task::Task`] 里的一步）：按「哪个输入框、哪块滚动区」说，不带界面库的控件
-//! 编号，外壳各自去做。iced 外壳的做法在 `app::iced_requests`。
+//! 编号，外壳各自去做。
 
 use std::path::PathBuf;
 
@@ -10,6 +10,9 @@ use futures::channel::oneshot;
 use crate::file_drag_hit_test_bounds::MeasuredDragTargets;
 use crate::model::{BrowserPaneId, ScrollbarRegion};
 
+// Tondo 外壳还没接上的请求（滚动、窗口、量位置、预览……）里的内容现在没人读，见 `tondo_main.rs`
+// 的 `perform`。状态机已经按这些请求在说话，接上一个才去掉一个，不要为了警告删字段。
+#[allow(dead_code)]
 pub(crate) enum UiRequest {
     /// 把键盘焦点给这个输入框，里面的字照 `selection` 选上。
     Focus {
@@ -73,14 +76,11 @@ pub(crate) enum UiRequest {
     Preview(bennu_preview::task::PreviewRequest),
 }
 
+// Tondo 外壳还没接上的请求（滚动、窗口、量位置、预览……）里的内容现在没人读，见 `tondo_main.rs`
+// 的 `perform`。状态机已经按这些请求在说话，接上一个才去掉一个，不要为了警告删字段。
+#[allow(dead_code)]
 pub(crate) enum WindowRequest {
-    Minimize,
-    ToggleMaximized,
     ReadMaximized(oneshot::Sender<bool>),
-    /// 按住拖窗口。
-    Drag,
-    /// 按住从这条边、这个角拖大小。
-    DragResize(iced::window::Direction),
     /// 全屏，或者回到普通窗口。
     SetFullscreen(bool),
     GainFocus,
@@ -112,11 +112,11 @@ pub(crate) struct RendererInfo {
 pub(crate) enum TextFocus {
     /// 没有文字控件拿着焦点，键归文件区。
     NoText,
-    /// 改名框：撤销、重做是改名框自己的。
-    Rename,
-    Text,
 }
 
+// Tondo 外壳还没接上的请求（滚动、窗口、量位置、预览……）里的内容现在没人读，见 `tondo_main.rs`
+// 的 `perform`。状态机已经按这些请求在说话，接上一个才去掉一个，不要为了警告删字段。
+#[allow(dead_code)]
 /// 主窗口里会滚的一块。
 pub(crate) enum ScrollArea {
     /// 带平滑滚动条的那些（列表、网格、各栏、标签条、地址栏……）。
@@ -126,6 +126,9 @@ pub(crate) enum ScrollArea {
     FolderTree,
 }
 
+// Tondo 外壳还没接上的请求（滚动、窗口、量位置、预览……）里的内容现在没人读，见 `tondo_main.rs`
+// 的 `perform`。状态机已经按这些请求在说话，接上一个才去掉一个，不要为了警告删字段。
+#[allow(dead_code)]
 /// 主窗口里能拿键盘焦点的输入框。
 pub(crate) enum TextField {
     Search,

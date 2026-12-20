@@ -1,10 +1,8 @@
-use iced::advanced::widget as advanced_widget;
-use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
-use iced::{event, mouse, window, Rectangle, Size};
+use iced::{event, mouse, window};
 use crate::task::{ask, ask_window, Task, UiTask};
 
 use super::FileBrowser;
-use crate::model::{ContextMenuState, Message, SettingsCategory, SettingsSubpage};
+use crate::model::{Message, SettingsCategory, SettingsSubpage};
 use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::{
     SettingsWindow, SideWindow, TondoWindows, WindowsSnapshot, SETTINGS_WINDOW_KEY,
@@ -31,62 +29,12 @@ pub(crate) use bennu_preview::engine::{
 
 pub(super) const MAIN_WINDOW_INITIAL_WIDTH: f32 = 1180.0;
 pub(super) const MAIN_WINDOW_INITIAL_HEIGHT: f32 = 680.0;
-const MAIN_WINDOW_APP_ID: &str = "bennu";
 /// 预览窗口的宿主身份：app id 与窗口图标是 app-ui 进程属性，开窗
 /// Settings 由引擎按此身份构造；图标随界面深浅换（`sync_window_icons`）。
 pub(crate) fn preview_window_identity(icon: Option<window::Icon>) -> PreviewWindowIdentity {
     PreviewWindowIdentity {
         app_id: "bennu-preview".to_owned(),
         icon,
-    }
-}
-
-pub(super) fn main_window_settings(icon: Option<window::Icon>) -> window::Settings {
-    let mut settings = window::Settings {
-        size: Size::new(MAIN_WINDOW_INITIAL_WIDTH, MAIN_WINDOW_INITIAL_HEIGHT),
-        decorations: false,
-        // 关闭请求交给退出流程：拖放线程借着这个窗口，要先停下它才能关，不能让 winit 直接关。
-        exit_on_close_request: false,
-        ..window::Settings::default()
-    };
-    settings.platform_specific.application_id = MAIN_WINDOW_APP_ID.to_owned();
-    settings.icon = icon;
-    settings
-}
-
-/// 一个输入框有没有键盘焦点（[`UiRequest::ReadFieldFocus`] 的 iced 做法）。
-pub(super) struct TextInputFocusCheck {
-    target: advanced_widget::Id,
-    is_focused: bool,
-}
-
-impl TextInputFocusCheck {
-    pub(super) fn new(target: iced::widget::Id) -> Self {
-        Self {
-            target: target.into(),
-            is_focused: false,
-        }
-    }
-}
-
-impl Operation<bool> for TextInputFocusCheck {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<bool>)) {
-        operate(self);
-    }
-
-    fn focusable(
-        &mut self,
-        id: Option<&advanced_widget::Id>,
-        _bounds: Rectangle,
-        state: &mut dyn Focusable,
-    ) {
-        if id == Some(&self.target) {
-            self.is_focused = state.is_focused();
-        }
-    }
-
-    fn finish(&self) -> Outcome<bool> {
-        Outcome::Some(self.is_focused)
     }
 }
 
@@ -121,16 +69,6 @@ impl FileBrowser {
         search_input_focus_check_command(request)
     }
 
-    pub(crate) fn window_title(&self, window: window::Id) -> String {
-        if self.is_preview_window(window) {
-            tr!("Preview - Bennu")
-        } else if self.active_search().is_some() {
-            tr!("Search - Bennu")
-        } else {
-            "Bennu".to_owned()
-        }
-    }
-
     pub(super) fn open_settings(&mut self) -> Task<Message> {
         self.context_menu = None;
         self.open_with = None;
@@ -141,7 +79,6 @@ impl FileBrowser {
         self.cancel_file_drag_interaction();
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
         let _ = self.cancel_address_editing();
         let refresh_visible_page = self.refresh_visible_settings_page();
         Task::batch([
@@ -356,7 +293,6 @@ impl FileBrowser {
         self.cancel_file_drag_interaction();
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
         let _ = self.cancel_address_editing();
         self.commit_rename_if_active()
     }
@@ -684,14 +620,12 @@ impl FileBrowser {
             || self.file_drop_session.is_some()
             || self.sidebar_bookmark_drag.is_some()
             || self.sidebar_bookmark_drop_slot.is_some()
-            || self.selection_marquee.is_some()
             || self.renaming.is_some();
         self.context_menu = None;
         self.operation_queue.close_panel();
         self.cancel_file_drag_interaction();
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
         let dismiss_command = Task::batch([
             self.cancel_address_editing(),
             self.commit_rename_if_active(),
@@ -744,15 +678,6 @@ impl FileBrowser {
     pub(super) fn accept_main_window_layout_size(&mut self, size: iced::Size) -> Task<Message> {
         let width = size.width.max(1.0);
         let height = size.height.max(1.0);
-        // 「»」菜单列的是打开那一刻收起的项，窗口一变大小就不对了。
-        if (width, height) != (self.main_window_width, self.main_window_height)
-            && matches!(
-                self.context_menu,
-                Some(ContextMenuState::ToolbarOverflow(_))
-            )
-        {
-            self.context_menu = None;
-        }
         self.main_window_width = width;
         self.main_window_height = height;
         Task::batch([

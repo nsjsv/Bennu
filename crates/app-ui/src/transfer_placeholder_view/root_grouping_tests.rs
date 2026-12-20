@@ -18,7 +18,6 @@ use crate::root_groups::RootGroupKeys;
 use crate::transfer_placeholders::{
     PlaceholderPlacement, TransferPlaceholder, TransferSortOptions,
 };
-use bennu_theme::list_rows::SelectionRunPosition;
 
 fn file_entry(path: &str, len: u64) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -77,13 +76,13 @@ fn browser_with_a_and_z() -> crate::app::FileBrowser {
 }
 
 fn layout() -> ListRowLayout {
-    let mut layout = ListRowLayout::new(0, 40.0, 0.0);
+    let mut layout = ListRowLayout::new(0, 40.0);
     layout.add_segment(None, 0, 1.0);
     layout
 }
 
 fn header(rows: &mut ListRowLayout, title: &str) {
-    rows.push_group_header(title.to_owned(), title.to_owned(), 1);
+    rows.push_group_header(title.to_owned(), title.to_owned());
 }
 
 #[test]
@@ -115,31 +114,6 @@ fn group_header_height_enters_virtual_content_and_reveal_math() {
     assert_eq!(
         rows.vertical_bounds(pane, Path::new("/d/z.txt"), 30.0),
         Some((30.0 + 32.0 + 40.0 + 32.0, 40.0))
-    );
-}
-
-#[test]
-fn selection_run_breaks_at_group_header_rows() {
-    let browser = browser_with_a_and_z();
-    let pane = browser.pane_view(BrowserPaneId::PRIMARY).unwrap();
-    let mut rows = layout();
-    rows.push_entry(0, 0, 0.0, None);
-    header(&mut rows, "A");
-    rows.push_entry(0, 1, 0.0, None);
-    let selected: crate::model::SelectedPaths = ["/d/a.txt", "/d/z.txt"]
-        .map(PathBuf::from)
-        .into_iter()
-        .collect();
-
-    // 组头行自身不是条目,不参与连排;两侧条目被它断开成独立单选连排。
-    assert_eq!(rows.selection_run_position(pane, 1, &selected), None);
-    assert_eq!(
-        rows.selection_run_position(pane, 0, &selected),
-        Some(SelectionRunPosition::Single)
-    );
-    assert_eq!(
-        rows.selection_run_position(pane, 2, &selected),
-        Some(SelectionRunPosition::Single)
     );
 }
 

@@ -515,14 +515,6 @@ impl SelectedPaths {
                 .sum::<usize>();
     }
 
-    /// 整体换成另一份选中（框选从开始时的选中加框住的项算出来）。
-    pub(crate) fn assign(&mut self, other: SelectedPaths) {
-        self.listings = other.listings;
-        self.loose = other.loose;
-        self.len = other.len;
-        self.open_new_ledger();
-    }
-
     pub(crate) fn retain(&mut self, keep: impl FnMut(&Path) -> bool) {
         self.retain_listed(|_| false, keep);
     }

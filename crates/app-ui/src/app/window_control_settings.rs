@@ -79,97 +79,10 @@ mod sidebar_style_tests {
 
 #[cfg(test)]
 mod tests {
-    use crate::task::into_iced_stream as into_stream;
 
     use super::*;
     use crate::config;
-    use crate::model::WindowControlVisibility;
-
-    fn kinds_on(browser: &FileBrowser, side: WindowControlSide) -> Vec<WindowControlKind> {
-        browser
-            .user_config()
-            .window_controls
-            .placements_on(side)
-            .map(|placement| placement.kind())
-            .collect()
-    }
-
-    #[test]
-    fn visibility_and_side_changes_persist_only_real_updates() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-        assert!(
-            into_stream(browser.toggle_window_control_visibility(WindowControlKind::Minimize))
-                .is_some()
-        );
-        drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
-        assert_eq!(
-            browser
-                .user_config()
-                .window_controls
-                .placement(WindowControlKind::Minimize)
-                .visibility(),
-            WindowControlVisibility::Hidden
-        );
-        assert!(into_stream(browser.place_window_control(
-            WindowControlKind::Close,
-            WindowControlSide::Left,
-            None
-        ))
-        .is_some());
-        drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
-        assert!(into_stream(browser.place_window_control(
-            WindowControlKind::Close,
-            WindowControlSide::Left,
-            None
-        ))
-        .is_none());
-    }
-
-    #[test]
-    fn close_visibility_toggle_is_rejected_without_persistence() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-        assert!(
-            into_stream(browser.toggle_window_control_visibility(WindowControlKind::Close))
-                .is_none()
-        );
-        assert!(browser
-            .user_config()
-            .window_controls
-            .placement(WindowControlKind::Close)
-            .visibility()
-            .is_visible());
-    }
-
-    #[test]
-    fn placing_within_a_side_persists_only_real_moves() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-        // 拖回原处：模型说没挪，不存。
-        assert!(into_stream(browser.place_window_control(
-            WindowControlKind::Minimize,
-            WindowControlSide::Right,
-            Some(WindowControlKind::MaximizeRestore)
-        ))
-        .is_none());
-
-        assert!(into_stream(browser.place_window_control(
-            WindowControlKind::Minimize,
-            WindowControlSide::Right,
-            Some(WindowControlKind::Close)
-        ))
-        .is_some());
-        drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
-        assert_eq!(
-            kinds_on(&browser, WindowControlSide::Right),
-            vec![
-                WindowControlKind::MaximizeRestore,
-                WindowControlKind::Minimize,
-                WindowControlKind::Close,
-            ]
-        );
-    }
+    
 
     #[test]
     fn settings_and_pointer_lifecycle_leave_window_controls_untouched() {
@@ -186,17 +99,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reset_restores_confirmed_default() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.place_window_control(WindowControlKind::Close, WindowControlSide::Left, None));
-        drop(browser.accept_user_preferences_saved(Ok(browser.user_config.user_preferences())));
-
-        assert!(into_stream(browser.reset_window_controls()).is_some());
-        assert_eq!(
-            browser.user_config().window_controls,
-            crate::model::WindowControlsConfig::default()
-        );
-        assert!(into_stream(browser.reset_window_controls()).is_none());
-    }
 }

@@ -12,24 +12,6 @@ pub(super) struct SidebarResizeDrag {
 }
 
 impl FileBrowser {
-    pub(super) fn start_sidebar_resize_drag(&mut self) -> Task<Message> {
-        if self.renaming.is_some() {
-            return self.commit_rename_if_active();
-        }
-
-        self.sidebar_resize_drag = Some(SidebarResizeDrag {
-            cursor_start_x: self.cursor_or_origin().x,
-            width_start: self.sidebar_width_when_shown,
-        });
-        self.drag_selection_anchor = None;
-        self.selection_marquee = None;
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        self.preview_engine.clear_preview();
-        self.context_menu = None;
-        Task::none()
-    }
 
     pub(super) fn update_sidebar_resize_drag(&mut self, position: Point) {
         let Some(drag) = self.sidebar_resize_drag else {

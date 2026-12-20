@@ -5,7 +5,7 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
-    tab_session_from_live, BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout,
+    tab_session_from_live, BrowserPane, BrowserPaneId, BrowserPaneLayout,
     BrowserTab, BrowserViewMode, FileDragPhase, Message, NavigationMode, SearchWorkspaceSessionId,
     SplitAxis, SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
 };
@@ -54,22 +54,6 @@ impl FileBrowser {
         self.remove_closed_tabs_after_animation();
         self.prune_tab_animations();
         Task::none()
-    }
-
-    /// 拖动中的标签所在的位置，供拖动预览显示标题。
-    pub(crate) fn tab_drag_preview(&self) -> Option<&BrowserLocation> {
-        let drag = self.tab_drag.as_ref()?;
-        if !drag.is_dragging() {
-            return None;
-        }
-
-        let tab = self
-            .pane_by_id(drag.source_pane_id)?
-            .tabs
-            .iter()
-            .find(|tab| tab.id == drag.tab_id)?;
-
-        Some(&tab.location)
     }
 
     pub(super) fn open_directory_in_new_tab(&mut self, directory: PathBuf) -> Task<Message> {
@@ -243,38 +227,6 @@ impl FileBrowser {
             mode,
             split_target: None,
         });
-    }
-
-    pub(super) fn reorder_dragged_tab(
-        &mut self,
-        entered_pane_id: BrowserPaneId,
-        entered_tab_id: usize,
-    ) -> Task<Message> {
-        let Some(drag) = self.tab_drag.as_ref() else {
-            return Task::none();
-        };
-        if drag.mode != TabDragMode::Reorder
-            || drag.source_pane_id != entered_pane_id
-            || !drag.is_dragging()
-        {
-            return Task::none();
-        }
-        let dragged_tab_id = drag.tab_id;
-        if dragged_tab_id == entered_tab_id
-            || self.tab_is_closing(dragged_tab_id)
-            || self.tab_is_closing(entered_tab_id)
-        {
-            return Task::none();
-        }
-
-        let tabs = &self.pane().tabs;
-        let Some(dragged_index) = tabs.iter().position(|tab| tab.id == dragged_tab_id) else {
-            return self.finish_tab_drag();
-        };
-        let Some(entered_index) = tabs.iter().position(|tab| tab.id == entered_tab_id) else {
-            return Task::none();
-        };
-        self.move_tab_within_pane(dragged_index, entered_index)
     }
 
     /// Tondo 的标签条拖完松手：`pane_id` 里的标签 `moved` 放到标签 `onto` 原来的位置。按 id 认不按下标：松手时画的
@@ -776,23 +728,4 @@ mod drag_session_save_tests {
         assert!(browser.pending_browser_session_save);
     }
 
-    #[test]
-    fn reordering_tab_requests_session_save() {
-        let mut browser = save_enabled_browser(vec![
-            BrowserTab::directory(0, PathBuf::from("/workspace/left")),
-            BrowserTab::directory(1, PathBuf::from("/workspace/right")),
-        ]);
-        browser.tab_drag = Some(TabDragState {
-            source_pane_id: BrowserPaneId::PRIMARY,
-            tab_id: 1,
-            phase: FileDragPhase::Dragging,
-            mode: TabDragMode::Reorder,
-            split_target: None,
-        });
-
-        drop(browser.reorder_dragged_tab(BrowserPaneId::PRIMARY, 0));
-
-        assert_eq!(browser.pane().tabs[0].id, 1);
-        assert!(browser.pending_browser_session_save);
-    }
 }

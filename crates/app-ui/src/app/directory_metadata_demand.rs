@@ -1411,28 +1411,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clicking_an_entry_demands_its_metadata() {
-        let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
-
-        drop(browser.handle_column_entry_clicked(target));
-
-        assert!(filesystem_demand_exists(&browser, index));
-    }
-
-    #[tokio::test]
     async fn keyboard_selection_demands_its_metadata() {
         let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
 
         drop(browser.select_path_from_keyboard(target));
-
-        assert!(filesystem_demand_exists(&browser, index));
-    }
-
-    #[tokio::test]
-    async fn right_click_selection_demands_its_metadata() {
-        let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
-
-        drop(browser.handle_entry_right_clicked(target));
 
         assert!(filesystem_demand_exists(&browser, index));
     }

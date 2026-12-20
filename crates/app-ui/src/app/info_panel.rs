@@ -5,14 +5,13 @@
 use std::path::{Path, PathBuf};
 
 use bennu_preview::info_overlay::InfoRow;
-use iced::widget::text_editor;
 use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::info_panel_rows::InfoPanelRows;
 use super::FileBrowser;
 use crate::info_panel::InfoField;
-use crate::model::{DockMenuPanelSection, FilePropertiesSnapshot, Message};
+use crate::model::{FilePropertiesSnapshot, Message};
 use crate::right_dock::DockPanel;
 use crate::selection_summary::PaneSelectionSummary;
 
@@ -32,12 +31,6 @@ pub(crate) enum InfoPanelMessage {
         pages: usize,
     },
     FieldToggled(InfoField),
-    /// 某一行的值被点选、拖选、按键。`row_key` 是 `InfoValueRow::key`，行已经换掉时这条消息被丢弃。
-    ValueAction {
-        row_key: u64,
-        action: text_editor::Action,
-    },
-    MenuRequested,
 }
 
 /// 面板在显示的东西。
@@ -143,14 +136,6 @@ impl FileBrowser {
                 self.context_menu = None;
                 self.user_config.info_panel.toggle(field);
                 return self.persist_user_preferences_command();
-            }
-            InfoPanelMessage::ValueAction { row_key, action } => {
-                self.info_panel.rows.perform(row_key, action);
-            }
-            InfoPanelMessage::MenuRequested => {
-                self.context_menu = Some(self.right_dock_context_menu(Some(
-                    DockMenuPanelSection::InfoFields(self.user_config.info_panel.clone()),
-                )));
             }
         }
         Task::none()

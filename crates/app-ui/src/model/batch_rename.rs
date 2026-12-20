@@ -17,17 +17,14 @@ mod tests;
 #[derive(Debug, Clone)]
 pub(crate) enum BatchRenameMessage {
     OpenSelected,
-    AddRuleMenuToggled,
     AddRuleSelected(BatchRenameRuleKind),
     RuleSelected(u64),
     RuleEnabledToggled(u64),
-    RuleMoved(u64, i32),
     /// 拖着换顺序：第几条规则挪到了第几个。
     RuleReordered(usize, usize),
     RuleRemoved(u64),
     SortModeSelected(BatchRenameSortMode),
     TemplateChanged(u64, String),
-    TemplateTokenMenuToggled(u64),
     TemplateTokenSelected(u64, BatchRenameTemplateToken),
     ExtensionModeSelected(u64, BatchRenameExtensionMode),
     ExtensionReplacementChanged(u64, String),
@@ -67,9 +64,6 @@ pub(crate) enum BatchRenameMessage {
     PreviewNameEditStarted(PathBuf),
     PreviewNameChanged(String),
     PreviewNameEditCommitted,
-    PreviewDragStarted(PathBuf),
-    PreviewDragEntered(PathBuf),
-    PreviewDragFinished,
     /// 预览里拖着换顺序：看到的第几行挪到了第几行。
     PreviewReordered(usize, usize),
     Apply,
@@ -491,9 +485,6 @@ impl BatchRenameState {
 
     pub(crate) fn apply_update(&mut self, message: BatchRenameMessage) {
         match message {
-            BatchRenameMessage::AddRuleMenuToggled => {
-                self.add_rule_menu_open = !self.add_rule_menu_open;
-            }
             BatchRenameMessage::AddRuleSelected(kind) => self.add_rule(kind),
             BatchRenameMessage::RuleSelected(id) => {
                 self.add_rule_menu_open = false;
@@ -504,7 +495,6 @@ impl BatchRenameState {
                     rule.enabled = !rule.enabled;
                 }
             }
-            BatchRenameMessage::RuleMoved(id, delta) => self.move_rule(id, delta),
             BatchRenameMessage::RuleReordered(from, to) => {
                 let rule = self.rules.remove(from);
                 self.rules.insert(to, rule);
@@ -514,11 +504,6 @@ impl BatchRenameState {
             BatchRenameMessage::TemplateChanged(id, value) => {
                 if let Some(BatchRenameRuleParams::Template(params)) = self.rule_params_mut(id) {
                     params.template = value;
-                }
-            }
-            BatchRenameMessage::TemplateTokenMenuToggled(id) => {
-                if let Some(BatchRenameRuleParams::Template(params)) = self.rule_params_mut(id) {
-                    params.token_menu_open = !params.token_menu_open;
                 }
             }
             BatchRenameMessage::TemplateTokenSelected(id, token) => {
@@ -713,11 +698,6 @@ impl BatchRenameState {
             }
             BatchRenameMessage::PreviewNameChanged(value) => self.update_preview_name_edit(value),
             BatchRenameMessage::PreviewNameEditCommitted => self.finish_preview_name_edit(),
-            BatchRenameMessage::PreviewDragStarted(source) => self.start_preview_drag(source),
-            BatchRenameMessage::PreviewDragEntered(target) => {
-                self.reorder_dragging_preview_source(target)
-            }
-            BatchRenameMessage::PreviewDragFinished => self.finish_preview_drag(),
             BatchRenameMessage::PreviewReordered(from, to) => self.reorder_preview(from, to),
             BatchRenameMessage::OpenSelected
             | BatchRenameMessage::Apply
@@ -744,19 +724,6 @@ impl BatchRenameState {
         }
     }
 
-    fn move_rule(&mut self, id: u64, delta: i32) {
-        let Some(index) = self.rules.iter().position(|rule| rule.id == id) else {
-            return;
-        };
-        let Some(target) = index.checked_add_signed(delta as isize) else {
-            return;
-        };
-        if target >= self.rules.len() {
-            return;
-        }
-        self.rules.swap(index, target);
-    }
-
     pub(crate) fn selected_rule(&self) -> Option<&BatchRenameRule> {
         self.rules
             .iter()
@@ -769,10 +736,6 @@ impl BatchRenameState {
 
     fn rule_params_mut(&mut self, id: u64) -> Option<&mut BatchRenameRuleParams> {
         self.rule_mut(id).map(|rule| &mut rule.params)
-    }
-
-    pub(crate) fn dragging_preview_source(&self) -> Option<&Path> {
-        self.dragging_preview_source.as_deref()
     }
 
     pub(crate) fn editing_target_name_source(&self) -> Option<&Path> {
@@ -810,12 +773,6 @@ impl BatchRenameState {
                 })
                 .collect()
         })
-    }
-
-    fn start_preview_drag(&mut self, source: PathBuf) {
-        if self.items.iter().any(|item| item.path == source) {
-            self.dragging_preview_source = Some(source);
-        }
     }
 
     fn start_preview_name_edit(&mut self, source: PathBuf) {
@@ -860,27 +817,6 @@ impl BatchRenameState {
         self.sort.mode = BatchRenameSortMode::SelectionOrder;
     }
 
-    fn reorder_dragging_preview_source(&mut self, target: PathBuf) {
-        let Some(source) = self.dragging_preview_source.as_ref() else {
-            return;
-        };
-        if *source == target {
-            return;
-        }
-
-        let Some(source_index) = self.items.iter().position(|item| item.path == *source) else {
-            self.dragging_preview_source = None;
-            return;
-        };
-        let Some(target_index) = self.items.iter().position(|item| item.path == target) else {
-            return;
-        };
-
-        let item = self.items.remove(source_index);
-        let insertion_index = target_index.min(self.items.len());
-        self.items.insert(insertion_index, item);
-        self.sort.mode = BatchRenameSortMode::SelectionOrder;
-    }
 }
 
 #[derive(Debug, Clone)]

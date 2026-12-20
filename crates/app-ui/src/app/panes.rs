@@ -1,27 +1,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use file_core::DirectoryEntry;
 use iced::Point;
 
-use super::tabs::{TabAnimationState, TabBarReveal};
+use super::tabs::TabBarReveal;
 use super::FileBrowser;
 use crate::model::{
     displayed_address_directory, AddressEditingSession, BrowserLocation, BrowserPane,
     BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, DirectoryCollectionPhase,
-    DirectoryEntrySnapshot, DirectoryLoadingPlaceholder, ExpandedDirectory, FileDragState,
-    IconGridViewport, ReadFailureReason, SelectedPaths, SplitAxis, SplitRegion,
+    DirectoryEntrySnapshot, ExpandedDirectory, FileDragState,
+    IconGridViewport, SelectedPaths, SplitAxis, SplitRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
-use file_operations::RenameRejection;
 
 const SPLIT_TARGET_MIN_CONTENT_WIDTH: f32 = 1.0;
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum DirectoryContentAvailability<'a> {
-    Pending,
-    Available(&'a [DirectoryEntry]),
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct BrowserPaneView<'a> {
@@ -29,11 +21,8 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) location: &'a BrowserLocation,
     pub(crate) entries: &'a DirectoryEntrySnapshot,
     pub(crate) listing_source: Option<&'a crate::model::ListingSource>,
-    pub(crate) directory_loading_placeholder: Option<&'a DirectoryLoadingPlaceholder>,
-    pub(crate) selected: Option<&'a PathBuf>,
     pub(crate) selected_paths: &'a SelectedPaths,
     pub(crate) deepest_open_column_directory: Option<&'a PathBuf>,
-    pub(crate) hovered_entry: Option<&'a Path>,
     pub(crate) expanded_directories: &'a HashMap<PathBuf, ExpandedDirectory>,
     pub(crate) column_viewports: &'a HashMap<PathBuf, ColumnViewport>,
     pub(crate) list_viewport: Option<ColumnViewport>,
@@ -46,32 +35,15 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) view_mode: BrowserViewMode,
     pub(crate) tabs: &'a [BrowserTab],
     pub(crate) active_tab_id: usize,
-    pub(crate) tab_animations: Option<&'a HashMap<usize, TabAnimationState>>,
     pub(crate) address_editing: Option<&'a AddressEditingSession>,
-    pub(crate) address_transition_fraction: f32,
-    pub(crate) address_exit_snapshot: Option<&'a str>,
     pub(crate) directory_collection_phase: DirectoryCollectionPhase,
-    /// 正在看的位置读不出来的原因：文件区只显示说明。
-    pub(crate) read_failure: Option<&'a ReadFailureReason>,
-    pub(crate) renaming: Option<&'a Path>,
-    pub(crate) rename_input: &'a str,
-    pub(crate) rename_hint: Option<RenameRejection>,
     pub(crate) file_drag: Option<&'a FileDragState>,
-    pub(crate) tab_bar_reveal_fraction: f32,
 }
 
 impl<'a> BrowserPaneView<'a> {
     /// 正在看的真实目录；回收站没有。
     pub(crate) fn current_directory(&self) -> Option<&'a Path> {
         self.location.directory()
-    }
-
-    pub(crate) fn current_directory_content(&self) -> DirectoryContentAvailability<'a> {
-        if self.directory_collection_phase.is_discovering() && self.entries.is_empty() {
-            DirectoryContentAvailability::Pending
-        } else {
-            DirectoryContentAvailability::Available(self.entries)
-        }
     }
 
     /// 地址栏面包屑与路径补全依据的目录；回收站不是目录，没有。
@@ -84,27 +56,6 @@ impl<'a> BrowserPaneView<'a> {
         ))
     }
 
-    pub(crate) fn is_path_selected(&self, path: &std::path::Path) -> bool {
-        self.selected_paths.contains(path)
-    }
-
-    pub(crate) fn tab_bar_should_occupy_layout(&self) -> bool {
-        self.tabs.len() > 1 || self.tab_bar_reveal_fraction > f32::EPSILON
-    }
-
-    pub(crate) fn tab_width_fraction(&self, tab_id: usize) -> f32 {
-        self.tab_animations
-            .and_then(|animations| animations.get(&tab_id))
-            .map(|animation| animation.width_fraction())
-            .unwrap_or(1.0)
-    }
-
-    pub(crate) fn tab_shift_offset(&self, tab_id: usize) -> f32 {
-        self.tab_animations
-            .and_then(|animations| animations.get(&tab_id))
-            .map(|animation| animation.shift_offset())
-            .unwrap_or(0.0)
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -216,7 +167,7 @@ impl FileBrowser {
         let pane = self.pane_by_id(pane_id)?;
         let tab = pane.tab();
         let is_active = pane_id == self.active_pane_id();
-        let (address_editing, address_transition_fraction, address_exit_snapshot) =
+        let (address_editing, _address_transition_fraction, _address_exit_snapshot) =
             self.address_bar_presentation(pane_id);
         // hover、重命名、文件拖拽和标签动画只属于活动窗格的交互，其它窗格静态呈现。
         Some(BrowserPaneView {
@@ -224,11 +175,8 @@ impl FileBrowser {
             location: &tab.location,
             entries: &tab.entries,
             listing_source: tab.listing_source.as_ref(),
-            directory_loading_placeholder: pane.directory_loading_placeholder.as_ref(),
-            selected: tab.selected.as_ref(),
             selected_paths: &tab.selected_paths,
             deepest_open_column_directory: tab.deepest_open_column_directory.as_ref(),
-            hovered_entry: self.hovered_entry.as_deref().filter(|_| is_active),
             expanded_directories: &tab.expanded_directories,
             column_viewports: &pane.column_viewports,
             list_viewport: pane.list_viewport,
@@ -241,23 +189,9 @@ impl FileBrowser {
             view_mode: tab.view_mode(),
             tabs: &pane.tabs,
             active_tab_id: pane.active_tab_id,
-            tab_animations: is_active.then_some(&self.tab_animations),
             address_editing,
-            address_transition_fraction,
-            address_exit_snapshot,
             directory_collection_phase: tab.directory_collection_phase,
-            read_failure: tab.read_failure_here(),
-            renaming: self.renaming.as_deref().filter(|_| is_active),
-            rename_input: if is_active { &self.rename_input } else { "" },
-            rename_hint: if is_active { self.rename_hint() } else { None },
             file_drag: self.file_drag.as_ref().filter(|_| is_active),
-            tab_bar_reveal_fraction: if is_active {
-                self.tab_bar_reveal_fraction()
-            } else if pane.tabs.len() > 1 {
-                1.0
-            } else {
-                0.0
-            },
         })
     }
 
@@ -428,7 +362,6 @@ impl FileBrowser {
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
         self.drag_selection_anchor = None;
-        self.selection_marquee = None;
         self.column_resize_drag = None;
         self.pending_keyboard_column_focus = None;
         self.last_pointer_press = None;
@@ -445,107 +378,9 @@ impl FileBrowser {
 #[cfg(test)]
 mod tests {
 
-    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+    
 
     use super::*;
-
-    #[test]
-    fn directory_content_distinguishes_pending_empty_and_streamed_entries() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        let pane_id = browser.active_pane_id();
-
-        browser.tab_mut().entries.make_mut().clear();
-        browser.tab_mut().directory_collection_phase =
-            crate::model::DirectoryCollectionPhase::Discovering;
-        assert!(matches!(
-            browser
-                .pane_view(pane_id)
-                .expect("active pane")
-                .current_directory_content(),
-            DirectoryContentAvailability::Pending
-        ));
-
-        browser.tab_mut().directory_collection_phase =
-            crate::model::DirectoryCollectionPhase::Ready;
-        let DirectoryContentAvailability::Available(entries) = browser
-            .pane_view(pane_id)
-            .expect("active pane")
-            .current_directory_content()
-        else {
-            panic!("loaded empty directory must be available");
-        };
-        assert!(entries.is_empty());
-
-        browser.tab_mut().directory_collection_phase =
-            crate::model::DirectoryCollectionPhase::Discovering;
-        browser
-            .tab_mut()
-            .entries
-            .make_mut()
-            .push(DirectoryEntry::new(
-                PathBuf::from("/streamed.txt"),
-                FileKind::File,
-                EntryMetadata::default(),
-                false,
-            ));
-        let DirectoryContentAvailability::Available(entries) = browser
-            .pane_view(pane_id)
-            .expect("active pane")
-            .current_directory_content()
-        else {
-            panic!("a streamed batch must become visible before completion");
-        };
-        assert_eq!(entries.len(), 1);
-    }
-
-    #[test]
-    fn browsing_state_has_one_owner_and_every_reader_sees_it_at_once() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        let second_pane_id = BrowserPaneId(1);
-        let mut second_tab = BrowserTab::directory(7, PathBuf::from("/second"));
-        second_tab.selected = Some(PathBuf::from("/second/b.txt"));
-        browser
-            .panes
-            .push(BrowserPane::new(second_pane_id, second_tab));
-        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/first"));
-        browser.tab_mut().entries = vec![DirectoryEntry::new(
-            PathBuf::from("/first/a.txt"),
-            FileKind::File,
-            EntryMetadata::default(),
-            false,
-        )]
-        .into();
-
-        // 没有任何同步调用：活动窗格的视图、访问器和窗格表读到的是同一份。
-        let active = browser.pane_view(browser.active_pane_id()).expect("active");
-        assert_eq!(
-            active.current_directory().unwrap(),
-            &PathBuf::from("/first")
-        );
-        assert_eq!(active.entries.len(), 1);
-        assert!(browser
-            .tab()
-            .entries
-            .shares_entries_with(&browser.panes[0].tabs[0].entries));
-
-        let inactive = browser.pane_view(second_pane_id).expect("inactive");
-        assert_eq!(
-            inactive.current_directory().unwrap(),
-            &PathBuf::from("/second")
-        );
-        assert_eq!(inactive.selected, Some(&PathBuf::from("/second/b.txt")));
-
-        // 切换窗格只换引用，两边状态原样保留。
-        browser.pane_layout = browser.pane_layout.with_active(second_pane_id);
-        assert_eq!(
-            browser.tab().current_directory().unwrap(),
-            PathBuf::from("/second")
-        );
-        assert_eq!(
-            browser.panes[0].tab().current_directory().unwrap(),
-            PathBuf::from("/first")
-        );
-    }
 
     #[test]
     fn open_preview_panel_narrows_the_pane_width_it_sits_beside() {

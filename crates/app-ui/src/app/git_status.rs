@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use file_core::git_status::{
-    find_git_work_tree, read_git_status, GitChange, GitEntryStatus, GitStatusError,
-    GitStatusSnapshot, GitTone, GitWorkTree,
+    find_git_work_tree, read_git_status, GitEntryStatus, GitStatusError,
+    GitStatusSnapshot, GitWorkTree,
 };
-use file_core::{DirectoryEntry, DirectoryEntryChanges, FileKind, ResolvedEntryChange};
+use file_core::{DirectoryEntryChanges, ResolvedEntryChange};
 use crate::subscription::Subscription;
 use crate::task::Task;
 
@@ -34,31 +34,6 @@ pub(crate) enum GitStatusMessage {
     },
     /// 仓库目录里有变化：暂存、提交、切分支。
     GitDirChanged(PathBuf),
-}
-
-/// 名字旁画什么。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GitMark {
-    /// 文件：字母说改了什么，轻重说暂存了没有。
-    Letter(&'static str, GitTone),
-    /// 文件夹里有改动（或整个文件夹没跟踪）：最重的那个。
-    Folder(GitTone),
-}
-
-/// 被忽略的不标字母（它画淡）。
-fn file_mark(status: GitEntryStatus) -> Option<GitMark> {
-    let letter = match status {
-        GitEntryStatus::Changed { change, .. } => match change {
-            GitChange::Added => "A",
-            GitChange::Modified => "M",
-            GitChange::Renamed => "R",
-            GitChange::Deleted => "D",
-        },
-        GitEntryStatus::Conflicted => "C",
-        GitEntryStatus::Untracked => "U",
-        GitEntryStatus::Ignored => return None,
-    };
-    Some(GitMark::Letter(letter, status.tone()?))
 }
 
 #[derive(Debug, Default)]
@@ -124,10 +99,6 @@ impl WorkTreeStatus {
 }
 
 impl GitStatusState {
-    fn work_tree_status(&self, directory: &Path) -> Option<&WorkTreeStatus> {
-        let work_tree = self.work_tree_of.get(directory)?.as_ref()?;
-        self.work_trees.get(&work_tree.root)
-    }
 
     /// 按显示着的目录重新分组：每个工作树取显示目录里各自最上面的那些，不再显示的工作树丢掉。
     /// `displayed` 排好序，上层目录在前。
@@ -302,30 +273,6 @@ impl FileBrowser {
             .collect()
     }
 
-    /// 名字旁的标记。条目所在的目录得是显示着的、在仓库里、读过了。
-    pub(crate) fn git_mark(&self, entry: &DirectoryEntry) -> Option<GitMark> {
-        let snapshot = self
-            .git_status
-            .work_tree_status(entry.path().parent()?)?
-            .snapshot()?;
-        let status = snapshot.entry_status(entry.path());
-        if entry.kind() == FileKind::Directory {
-            return match status {
-                Some(GitEntryStatus::Ignored) => None,
-                Some(status) => status.tone().map(GitMark::Folder),
-                None => snapshot.folder_tone(entry.path()).map(GitMark::Folder),
-            };
-        }
-        status.and_then(file_mark)
-    }
-
-    /// 被 `.gitignore` 忽略的条目画淡一些。
-    pub(crate) fn git_ignores(&self, path: &Path) -> bool {
-        path.parent()
-            .and_then(|directory| self.git_status.work_tree_status(directory))
-            .and_then(WorkTreeStatus::snapshot)
-            .is_some_and(|snapshot| snapshot.entry_status(path) == Some(GitEntryStatus::Ignored))
-    }
 }
 
 fn find_work_tree_task(directory: PathBuf) -> Task<Message> {

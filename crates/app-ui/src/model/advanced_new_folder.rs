@@ -7,7 +7,6 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use file_core::{entry_name_candidates, validate_entry_name, EntryNameKind, InvalidEntryName};
-use iced::widget::text_editor;
 
 /// 预览里一行的状态。后两种会让创建失败或无法判断会不会建错，确认因此禁用。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,8 +82,6 @@ pub(crate) struct AdvancedNewFolderState {
     pub(crate) gather_sources: Vec<PathBuf>,
     /// 创建按钮旁的下拉菜单是否展开(点箭头打开,点菜单外/选完/Esc 关闭)。
     pub(crate) after_menu_open: bool,
-    /// 鼠标悬停在分裂按钮上(整个按钮统一提亮)。
-    pub(crate) split_button_hover: bool,
     /// 打开弹窗时 directory 已有的条目名,plan() 用它错开磁盘重名。
     taken_names: HashSet<String>,
     /// 嵌套链父目录的内容快照(key = 相对前缀,如 "test" 或 "a/b"),
@@ -108,7 +105,6 @@ impl AdvancedNewFolderState {
             gather: !gather_sources.is_empty(),
             gather_sources,
             after_menu_open: false,
-            split_button_hover: false,
             taken_names: existing_names,
             taken_deep: HashMap::new(),
         }
@@ -291,19 +287,12 @@ impl AdvancedNewFolderState {
 #[derive(Debug, Clone)]
 pub(crate) enum AdvancedNewFolderMessage {
     ModeSelected(AdvancedNewFolderMode),
-    /// iced 画的名字列表框里的编辑动作：先落到 iced 的编辑内容（`FileBrowser::new_folder_names_editor`），再同步
-    /// 纯文本 draft。
-    DraftEdited(text_editor::Action),
     /// 名字列表整段换成这些（Tondo 画的框交回的是全文）。
     DraftChanged(String),
     PrefixChanged(String),
     StartNumberChanged(String),
     CountChanged(String),
     GatherToggled(bool),
-    /// 点箭头打开菜单;点菜单外关闭。
-    AfterMenuOpenChanged(bool),
-    /// 鼠标进入/离开分裂按钮:只管整体提亮。
-    SplitButtonHoverChanged(bool),
     /// 带收尾动作的确认(创建后进入 / 新标签进入)。
     ConfirmedWithAfter(CreatedEntryAfter),
     /// 嵌套链父目录的内容探测回执:预览据此提前标注叶子段磁盘重名或读不了。
@@ -334,7 +323,6 @@ mod tests {
             gather: false,
             gather_sources: Vec::new(),
             after_menu_open: false,
-            split_button_hover: false,
             taken_names: taken.iter().map(|name| name.to_string()).collect(),
             taken_deep: HashMap::new(),
         }

@@ -6,26 +6,9 @@ use file_operations::{FileOperationStatus, Landing};
 use crate::task::Task;
 
 use super::FileBrowser;
-use crate::model::{ContextMenuState, FileOperationMenuState, Message, NavigationMode};
+use crate::model::{Message, NavigationMode};
 
 impl FileBrowser {
-    pub(super) fn open_file_operation_menu(&mut self, task_id: u64) {
-        let Some(task) = self
-            .operation_queue
-            .tasks()
-            .iter()
-            .find(|task| task.id == task_id)
-        else {
-            return;
-        };
-        self.context_menu = Some(ContextMenuState::FileOperation(FileOperationMenuState {
-            position: self.cursor_or_origin(),
-            task_id,
-            opens_landing: task.status == FileOperationStatus::Completed
-                && task.landing != Landing::Nowhere,
-            retries: task.retry.is_some(),
-        }));
-    }
 
     /// 手动清掉行之后：清空了就把列表收起来。圆钮这时已经藏了，留着的「没有任务」够不着也
     /// 关不掉。重试不走这里：它清掉旧行马上放进新的，列表要开着。

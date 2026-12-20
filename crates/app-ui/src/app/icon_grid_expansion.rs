@@ -24,7 +24,7 @@ use crate::icon_grid_layout::IconGridLayout;
 use crate::model::{
     BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, DirectoryExpansionLoadContext,
     DirectoryLoadFailure, ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus,
-    IconGridAnchorReconciliation, IconGridChildSwitch, IconGridExpansionAnchor,
+    IconGridAnchorReconciliation, IconGridExpansionAnchor,
     IconGridExpansionContext, IconGridExpansionSessionId, IconGridExpansionState,
     IconGridRemovedPathReconciliation, Message,
 };
@@ -93,120 +93,6 @@ impl FileBrowser {
             self.user_config.icons_icon_edge(),
             expansion,
         )
-    }
-
-    pub(crate) fn icon_grid_disclosure(
-        &self,
-        pane_id: BrowserPaneId,
-        current_dir: &Path,
-        path: &Path,
-    ) -> Option<(f32, bool)> {
-        let state = self.icon_grid_expansion.as_ref().filter(|state| {
-            state.context().pane_id == pane_id && state.context().current_dir == current_dir
-        })?;
-        if state.path_is_pending(path) {
-            return Some((0.0, false));
-        }
-        let expanded = state.directory(path)?;
-        let is_open = expanded.contents.is_expanded && !expanded.contents.is_collapsing;
-        let rotation = expanded.contents.animation_progress.clamp(0.0, 1.0) * 90.0;
-        Some((rotation, is_open))
-    }
-
-    pub(super) fn toggle_icon_grid_directory(
-        &mut self,
-        pane_id: BrowserPaneId,
-        anchor: IconGridExpansionAnchor,
-    ) -> Task<Message> {
-        self.activate_pane(pane_id);
-        if !self.icon_grid_anchor_is_valid(pane_id, &anchor) {
-            return Task::none();
-        }
-        self.cancel_expansion_follow_plans();
-
-        let rename_command = self.commit_rename_if_active();
-        let expansion_command = self.toggle_valid_icon_grid_directory(anchor);
-        Task::batch([rename_command, expansion_command])
-    }
-
-    fn toggle_valid_icon_grid_directory(
-        &mut self,
-        anchor: IconGridExpansionAnchor,
-    ) -> Task<Message> {
-        if self
-            .icon_grid_expansion
-            .as_ref()
-            .is_some_and(|state| !self.icon_grid_state_matches_active_context(state))
-        {
-            self.clear_icon_grid_expansion();
-        }
-
-        if let Some(expanded) = self
-            .icon_grid_expansion
-            .as_ref()
-            .and_then(|state| state.directory(&anchor.path))
-        {
-            if expanded.contents.is_expanded && !expanded.contents.is_collapsing {
-                return self.close_icon_grid_directory(anchor.path);
-            }
-
-            let loading_paths = self
-                .icon_grid_expansion
-                .as_mut()
-                .map(|state| {
-                    state.reopen_directory(&anchor.path);
-                    state.loading_subtree_paths(&anchor.path)
-                })
-                .unwrap_or_default();
-            if loading_paths.is_empty() {
-                return self.schedule_thumbnail_refresh();
-            }
-            return Task::batch(
-                loading_paths
-                    .into_iter()
-                    .map(|path| self.reload_icon_grid_directory(path)),
-            );
-        }
-
-        if self.tab().current_directory() == Some(anchor.parent_directory.as_path()) {
-            if self.icon_grid_expansion.is_some() {
-                let (hidden_paths, closed_immediately, fallback) = {
-                    let state = self
-                        .icon_grid_expansion
-                        .as_mut()
-                        .expect("checked icon grid expansion");
-                    let fallback = state.root_path().to_path_buf();
-                    let hidden_paths = state.begin_root_replacement(anchor);
-                    (hidden_paths, state.root_is_closed(), fallback)
-                };
-                self.retain_selection_after_arrow_collapse(&hidden_paths, fallback);
-                return if closed_immediately {
-                    self.finish_closed_icon_grid_root()
-                } else {
-                    self.schedule_thumbnail_refresh()
-                };
-            }
-            return self.start_icon_grid_root(anchor);
-        }
-
-        let child_switch = self
-            .icon_grid_expansion
-            .as_mut()
-            .map(|state| state.begin_child_switch(anchor))
-            .unwrap_or(IconGridChildSwitch {
-                hidden_paths: Vec::new(),
-                closing_path: None,
-                ready_child: None,
-            });
-        let had_closing_child = child_switch.closing_path.is_some();
-        if let Some(fallback) = child_switch.closing_path {
-            self.retain_selection_after_arrow_collapse(&child_switch.hidden_paths, fallback);
-        }
-        match child_switch.ready_child {
-            Some(ready_child) => self.start_icon_grid_child(ready_child),
-            None if had_closing_child => self.schedule_thumbnail_refresh(),
-            None => Task::none(),
-        }
     }
 
     fn start_icon_grid_root(&mut self, anchor: IconGridExpansionAnchor) -> Task<Message> {
@@ -296,21 +182,6 @@ impl FileBrowser {
         )
     }
 
-    fn close_icon_grid_directory(&mut self, path: PathBuf) -> Task<Message> {
-        let (hidden_paths, root_closed, fallback) = {
-            let Some(state) = self.icon_grid_expansion.as_mut() else {
-                return Task::none();
-            };
-            let hidden_paths = state.begin_directory_dismissal(&path);
-            (hidden_paths, state.root_is_closed(), path)
-        };
-        self.retain_selection_after_arrow_collapse(&hidden_paths, fallback);
-        if root_closed {
-            return self.finish_closed_icon_grid_root();
-        }
-        self.schedule_thumbnail_refresh()
-    }
-
     pub(super) fn prepare_icon_grid_entry_interaction(&mut self, path: &Path) -> Task<Message> {
         if self.tab().view_mode() != BrowserViewMode::Icons {
             return Task::none();
@@ -352,7 +223,6 @@ impl FileBrowser {
             (root_path, state.root_is_closed())
         };
         self.select_path(root_path);
-        self.selection_marquee = None;
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         Some(if root_closed {
@@ -787,20 +657,6 @@ impl FileBrowser {
         self.next_icon_grid_expansion_session_id =
             self.next_icon_grid_expansion_session_id.wrapping_add(1);
         session_id
-    }
-
-    fn retain_selection_after_arrow_collapse(
-        &mut self,
-        hidden_paths: &[PathBuf],
-        fallback: PathBuf,
-    ) {
-        self.remove_hidden_icon_grid_selection(hidden_paths);
-        let tab = self.tab_mut();
-        if tab.selected_paths.is_empty() {
-            tab.selected_paths.insert(fallback.clone());
-            tab.selected = Some(fallback.clone());
-            tab.selection_anchor = Some(fallback);
-        }
     }
 
     fn retain_selection_before_outside_interaction(&mut self, hidden_paths: &[PathBuf]) {

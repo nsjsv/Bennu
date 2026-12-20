@@ -145,15 +145,6 @@ impl<T: Send + 'static> Subscription<T> {
         }
     }
 
-    /// iced 外壳跑它：每条流交给 iced 时按 `identity` 认。
-    pub(crate) fn into_iced(self) -> iced::Subscription<T> {
-        iced::Subscription::batch(self.recipes.into_iter().map(|recipe| match recipe {
-            Recipe::Stream { identity, start } => {
-                iced::advanced::subscription::from_recipe(IcedRecipe { identity, start })
-            }
-            Recipe::Iced(subscription) => subscription,
-        }))
-    }
 }
 
 impl Subscription<Instant> {
@@ -176,22 +167,3 @@ fn mixed(identity: u64, extra: impl Hash) -> u64 {
     hasher.finish()
 }
 
-struct IcedRecipe<T> {
-    identity: u64,
-    start: StreamStarter<T>,
-}
-
-impl<T: 'static> iced::advanced::subscription::Recipe for IcedRecipe<T> {
-    type Output = T;
-
-    fn hash(&self, state: &mut iced::advanced::subscription::Hasher) {
-        self.identity.hash(state);
-    }
-
-    fn stream(
-        self: Box<Self>,
-        _input: iced::advanced::subscription::EventStream,
-    ) -> iced::futures::stream::BoxStream<'static, T> {
-        (self.start)()
-    }
-}

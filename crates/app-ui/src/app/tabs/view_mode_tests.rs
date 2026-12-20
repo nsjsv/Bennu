@@ -10,7 +10,7 @@ use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode,
     DirectoryExpansionLoadContext, ExpandedDirectory, ExpandedDirectoryLoadRequest,
     ExpandedDirectoryStatus, IconGridExpansionAnchor, IconGridExpansionContext,
-    IconGridExpansionSessionId, IconGridExpansionState, ListColumnKind, SplitAxis,
+    IconGridExpansionSessionId, IconGridExpansionState, SplitAxis,
     StartupEnvironment,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
@@ -129,21 +129,6 @@ fn loaded_user_config_updates_startup_view_mode() {
     assert!(browser
         .pane_by_id(BrowserPaneId::PRIMARY)
         .is_some_and(|pane| pane.tab().view_mode() == BrowserViewMode::List));
-}
-
-#[test]
-fn selecting_view_mode_updates_persisted_default_view_mode() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.enter_list_header_column(BrowserPaneId::PRIMARY, ListColumnKind::Name));
-
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::List));
-
-    assert_eq!(browser.tab().view_mode(), BrowserViewMode::List);
-    assert_eq!(browser.user_config.browser_view_mode, BrowserViewMode::List);
-    assert_eq!(
-        browser.hovered_list_header_column(BrowserPaneId::PRIMARY),
-        None
-    );
 }
 
 #[test]
@@ -579,68 +564,6 @@ fn icons_to_list_reloads_its_own_single_chain_before_restoring_selection() {
     assert_eq!(browser.tab().selected, Some(target.clone()));
     assert_eq!(browser.tab().selected_paths, HashSet::from([target]));
     assert!(browser.list_expansion_follow.is_none());
-}
-
-#[test]
-fn user_right_click_selection_cancels_icons_to_list_follow_before_old_load_completes() {
-    let root = PathBuf::from("/workspace");
-    let project = root.join("project");
-    let src = project.join("src");
-    let target = src.join("main.rs");
-    let other = root.join("other.txt");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(root.clone());
-    browser.tab_mut().entries = vec![
-        test_entry(project.clone(), FileKind::Directory),
-        test_entry(other.clone(), FileKind::File),
-    ]
-    .into();
-    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
-    let mut expansion = IconGridExpansionState::new(
-        IconGridExpansionContext {
-            pane_id: BrowserPaneId::PRIMARY,
-            current_dir: root.clone(),
-            session_id: IconGridExpansionSessionId::new(42),
-        },
-        IconGridExpansionAnchor {
-            parent_directory: root,
-            path: project.clone(),
-            index: 0,
-        },
-        loaded_directory(vec![test_entry(src.clone(), FileKind::Directory)]),
-    );
-    assert!(expansion.insert_directory(
-        IconGridExpansionAnchor {
-            parent_directory: project.clone(),
-            path: src.clone(),
-            index: 0,
-        },
-        loaded_directory(vec![test_entry(target.clone(), FileKind::File)]),
-    ));
-    browser.icon_grid_expansion = Some(expansion);
-    browser.tab_mut().selected = Some(target.clone());
-    browser
-        .tab_mut()
-        .selected_paths
-        .replace(HashSet::from([target]));
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::List));
-    let request = list_request(&browser, &project);
-
-    drop(browser.handle_entry_right_clicked(other.clone()));
-    drop(browser.accept_complete_expanded_directory_fixture(
-        request,
-        Ok(DirectoryScan {
-            path: project.clone(),
-            entries: vec![test_entry(src.clone(), FileKind::Directory)],
-            skipped: Vec::new(),
-        }),
-    ));
-
-    assert_eq!(browser.tab().selected, None);
-    assert_eq!(browser.tab().selected_paths, HashSet::from([other]));
-    assert!(browser.list_expansion_follow.is_none());
-    assert!(!browser.tab().expanded_directories.contains_key(&project));
-    assert!(!browser.tab().expanded_directories.contains_key(&src));
 }
 
 #[test]

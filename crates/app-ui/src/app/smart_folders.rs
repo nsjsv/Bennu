@@ -5,7 +5,7 @@
 use crate::task::Task;
 
 use super::FileBrowser;
-use crate::model::{ContextMenuState, Message, SmartFolderContextMenuState};
+use crate::model::Message;
 
 impl FileBrowser {
     /// 存下这个 `f:` 写法；已经有了就不重复。
@@ -33,14 +33,6 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn open_smart_folder_menu(&mut self, query: String) -> Task<Message> {
-        self.context_menu = Some(ContextMenuState::SmartFolder(SmartFolderContextMenuState {
-            query,
-            position: self.cursor_or_origin(),
-        }));
-        Task::none()
-    }
-
     pub(super) fn remove_smart_folder(&mut self, query: &str) -> Task<Message> {
         self.context_menu = None;
         self.user_config
@@ -52,8 +44,8 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::app::task_driving_tests::drive;
+    use super::*;
     use crate::app::SuperBoxMessage;
     use crate::model::BrowserLocation;
     use crate::shortcuts::ShortcutAction;
@@ -90,27 +82,6 @@ mod tests {
         // 筛选写错的、只有筛选没有词的不存。
         ctrl_s_in_box(&mut browser, "f:类型:文档").await;
         assert_eq!(browser.user_config.smart_folders.len(), 1);
-    }
-
-    #[test]
-    fn a_smart_folder_opens_its_search_and_can_be_removed() {
-        let mut browser = browser();
-        browser.user_config.smart_folders = vec!["会议 类型:文档".to_owned()];
-        drop(browser.update(Message::SmartFolderOpened("会议 类型:文档".to_owned())));
-        let search = browser.active_search().expect("the search page is open");
-        assert_eq!(search.input, "会议");
-        assert_eq!(search.filters.selected_entry_types.len(), 1);
-
-        drop(browser.update(Message::SmartFolderRightClicked(
-            "会议 类型:文档".to_owned(),
-        )));
-        assert!(matches!(
-            browser.context_menu,
-            Some(ContextMenuState::SmartFolder(_))
-        ));
-        drop(browser.update(Message::SmartFolderRemoved("会议 类型:文档".to_owned())));
-        assert!(browser.user_config.smart_folders.is_empty());
-        assert!(browser.context_menu.is_none());
     }
 
     #[tokio::test]

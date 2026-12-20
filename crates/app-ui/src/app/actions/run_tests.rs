@@ -2,9 +2,9 @@ use std::path::Path;
 
 use super::*;
 use crate::actions::{ActionNotice, PathTemplate};
-use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn action(steps: Vec<ActionStep>) -> RunPlan {
     RunPlan {

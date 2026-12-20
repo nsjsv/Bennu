@@ -7,7 +7,7 @@ use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};
-use crate::model::{DockMenuPanelSection, FileDropLayoutState, FileDropTarget, Message};
+use crate::model::Message;
 use crate::right_dock::DockPanel;
 use crate::ui_request::{ScrollArea, UiRequest};
 
@@ -20,16 +20,7 @@ pub(crate) enum FolderTreeMessage {
         folders: Option<Vec<FolderNode>>,
     },
     ExpanderPressed(PathBuf),
-    Scrolled {
-        offset: f32,
-        height: f32,
-    },
-    MenuRequested,
     LimitToHomeToggled,
-}
-
-pub(crate) fn folder_tree_scroll_id() -> iced::widget::Id {
-    iced::widget::Id::new("folder-tree")
 }
 
 impl FileBrowser {
@@ -55,19 +46,6 @@ impl FileBrowser {
                 {
                     return list_folders(request);
                 }
-            }
-            FolderTreeMessage::Scrolled { offset, height } => {
-                if let Some(tree) = self.folder_tree.as_mut() {
-                    tree.scroll_offset = offset;
-                    tree.viewport_height = height;
-                }
-            }
-            FolderTreeMessage::MenuRequested => {
-                self.context_menu = Some(self.right_dock_context_menu(Some(
-                    DockMenuPanelSection::FolderTree {
-                        limit_to_home: self.user_config.folder_tree_limit_to_home,
-                    },
-                )));
             }
             FolderTreeMessage::LimitToHomeToggled => {
                 self.context_menu = None;
@@ -135,26 +113,6 @@ impl FileBrowser {
             .as_mut()
             .and_then(|tree| tree.accept_changes(changes))
             .map_or_else(Task::none, list_folders)
-    }
-
-    /// 拖文件时指针停在树里的哪个文件夹上（画落点高亮）：从拖放会话现算，不另存一份状态。
-    pub(crate) fn folder_tree_drop_target(&self) -> Option<&Path> {
-        let session = self.file_drop_session.as_ref()?;
-        let position = session.position?;
-        let FileDropLayoutState::Ready {
-            hit_test_bounds, ..
-        } = &session.layout
-        else {
-            return None;
-        };
-        let Some(FileDropTarget::Directory(target)) = &session.hovered_target else {
-            return None;
-        };
-        hit_test_bounds
-            .folder_tree_directories
-            .iter()
-            .find(|(directory, row)| directory == target && row.contains(position))
-            .map(|(directory, _)| directory.as_path())
     }
 
     /// 树要看着的文件夹（面板没显示时没有）。

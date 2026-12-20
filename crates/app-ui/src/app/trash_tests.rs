@@ -6,7 +6,7 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::{
     pane_session_from_live, BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout,
-    BrowserTab, BrowserViewMode, ContextMenuState, DirectoryCollectionPhase, Message,
+    BrowserTab, BrowserViewMode, DirectoryCollectionPhase, Message,
     NavigationMode, SplitAxis,
 };
 
@@ -376,28 +376,6 @@ fn switching_between_list_and_columns_in_the_trash_keeps_the_choice() {
 }
 
 #[test]
-fn right_clicking_in_the_trash_opens_the_trash_menu() {
-    let (mut browser, trashed) = browser_in_trash_with_entry();
-
-    drop(browser.handle_entry_right_clicked(trashed.clone()));
-    assert!(matches!(
-        &browser.context_menu,
-        Some(ContextMenuState::Trash(menu)) if menu.target.as_ref() == Some(&trashed)
-    ));
-
-    browser.context_menu = None;
-    drop(browser.update(Message::TrashBlankAreaRightClicked(BrowserPaneId::PRIMARY)));
-    assert!(matches!(
-        &browser.context_menu,
-        Some(ContextMenuState::Trash(menu)) if menu.target.is_none()
-    ));
-    assert_eq!(
-        browser.context_menu.as_ref().unwrap().paste_directory(),
-        None
-    );
-}
-
-#[test]
 fn the_trash_address_bar_cannot_be_edited() {
     let (mut browser, _) = browser_in_trash_with_entry();
 
@@ -406,14 +384,3 @@ fn the_trash_address_bar_cannot_be_edited() {
     assert!(browser.address_editing.is_none());
 }
 
-#[test]
-fn hovering_the_sidebar_trash_is_not_a_path_hover() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-    drop(browser.update(Message::SidebarTrashHovered));
-    assert!(browser.sidebar_trash_hovered);
-    assert!(browser.hovered_sidebar.is_none());
-
-    drop(browser.update(Message::SidebarTrashHoverCleared));
-    assert!(!browser.sidebar_trash_hovered);
-}

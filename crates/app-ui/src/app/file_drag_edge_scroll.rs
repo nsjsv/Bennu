@@ -171,7 +171,7 @@ fn edge_approach(position: f32, (min, max): (f32, f32)) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{FileDragPhase, FileDragState, FileDragStationaryAction};
+    
 
     #[test]
     fn edge_approach_scales_step_with_proximity() {
@@ -188,81 +188,4 @@ mod tests {
         assert_eq!(direction, 1.0);
     }
 
-    #[test]
-    fn edge_plan_points_up_near_top_in_list_view() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-        browser.file_drag = Some(FileDragState {
-            gesture_id: crate::model::FileDragGestureId(1),
-            source_pane_id: browser.active_pane_id(),
-            source_tab_id: browser.active_tab_id(),
-            sources: crate::model::FileDragSources::Fixed(
-                browser.dragged_paths_of(vec![std::path::PathBuf::from("/tmp/a.txt")]),
-            ),
-            pressed_path: std::path::PathBuf::from("/tmp/a.txt"),
-            bookmark_source: None,
-            stationary_action: FileDragStationaryAction::SelectionOnly,
-            phase: FileDragPhase::Dragging,
-            native_dnd: crate::model::FileDragNativeDndState::NotRequested,
-            column_directories_snapshot: Vec::new(),
-            press_origin: iced::Point::ORIGIN,
-            preview_entries: Vec::new(),
-            wayland_drag_icon: None,
-        });
-
-        browser.update_file_drag_edge_scroll(Point::new(
-            browser.sidebar_width_when_shown + 20.0,
-            browser.main_panes_area_top() + 5.0,
-        ));
-
-        let plan = browser
-            .file_drag_edge_scroll
-            .clone()
-            .expect("plan expected");
-        assert!(matches!(plan.region, ScrollbarRegion::PaneList(_)));
-        assert!(plan.offset.y < 0.0 && plan.offset.x == 0.0);
-
-        // 拖拽结束后不允许残留滚动计划。
-        browser.stop_file_drag_edge_scroll();
-        assert!(browser.file_drag_edge_scroll.is_none());
-    }
-
-    #[test]
-    fn edge_plan_survives_native_drag_session() {
-        // 原生拖放的 Moved 事件负责重算计划,原生会话本身不再阻断规划;
-        // 应用内拖拽与原生拖放共用同一套边缘自动滚。
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-        let session_id = desktop_linux::WaylandWindowDnd::without_worker()
-            .start_file_drag(
-                vec![std::path::PathBuf::from("/tmp/a.txt")],
-                desktop_linux::WaylandFileDragIcon::new(1, 1, vec![0, 0, 0, 255])
-                    .expect("test icon"),
-            )
-            .expect("source session");
-        browser.file_drag = Some(FileDragState {
-            gesture_id: crate::model::FileDragGestureId(1),
-            source_pane_id: browser.active_pane_id(),
-            source_tab_id: browser.active_tab_id(),
-            sources: crate::model::FileDragSources::Fixed(
-                browser.dragged_paths_of(vec![std::path::PathBuf::from("/tmp/a.txt")]),
-            ),
-            pressed_path: std::path::PathBuf::from("/tmp/a.txt"),
-            bookmark_source: None,
-            stationary_action: FileDragStationaryAction::SelectionOnly,
-            phase: FileDragPhase::Dragging,
-            native_dnd: crate::model::FileDragNativeDndState::Started(session_id),
-            column_directories_snapshot: Vec::new(),
-            press_origin: iced::Point::ORIGIN,
-            preview_entries: Vec::new(),
-            wayland_drag_icon: None,
-        });
-
-        browser.update_file_drag_edge_scroll(Point::new(
-            browser.sidebar_width_when_shown + 20.0,
-            browser.main_panes_area_top() + 5.0,
-        ));
-
-        assert!(browser.file_drag_edge_scroll.is_some());
-    }
 }

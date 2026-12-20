@@ -17,8 +17,7 @@ use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
 use crate::model::{DirectoryEntrySnapshot, FileGroupRailEntry};
 use crate::transfer_placeholders::TransferPlaceholder;
-use crate::visible_entries::{ListEntryHeights, VisibleEntry, VisibleEntryStatusRow};
-use bennu_theme::list_rows::SelectionRunPosition;
+use crate::visible_entries::{VisibleEntry, VisibleEntryStatusRow};
 use bennu_theme::virtual_range::VirtualRange;
 
 #[path = "list_row_items.rs"]
@@ -37,25 +36,16 @@ pub(crate) enum ListTransferRow<'a> {
         visible: VisibleEntry<'a>,
         /// 同名传输占位改为装饰挂在真实行上(图标叠加进度环),不再单独成行。
         transfer: Option<&'a TransferPlaceholder>,
-        stripe_index: usize,
-        /// 搜索结果里正文摘要那一行的高度；没有摘要为 0。
-        snippet_height: f32,
     },
     DirectoryStatusRow {
         status: VisibleEntryStatusRow,
         depth: usize,
-        height: f32,
-        stripe_index: usize,
     },
     Placeholder {
         placeholder: &'a TransferPlaceholder,
-        stripe_index: usize,
     },
     /// 根目录分组标题行:仅分组开启时插入文件段之前,标题是构造时本地化的成品文案。
     GroupHeader {
-        title: &'a str,
-        count: usize,
-        height: f32,
     },
 }
 
@@ -141,14 +131,12 @@ struct ListGroupHeader {
     /// 这一组从第几项起（Tondo 的列表里组头不算一项）。
     first_item: usize,
     title: String,
-    count: usize,
 }
 
 #[derive(Debug)]
 pub(crate) struct ListRowLayout {
     fingerprint: u64,
     row_height: f32,
-    snippet_line_height: f32,
     pieces: Vec<ListRowPiece>,
     segments: Vec<ListRowSegment>,
     /// 能选的条目行段（行段号, 它之前有几个能选的条目），从上到下：移动键、Shift 范围、打字跳转、
@@ -167,11 +155,10 @@ pub(crate) struct ListRowLayout {
 }
 
 impl ListRowLayout {
-    pub(super) fn new(fingerprint: u64, row_height: f32, snippet_line_height: f32) -> Self {
+    pub(super) fn new(fingerprint: u64, row_height: f32) -> Self {
         Self {
             fingerprint,
             row_height,
-            snippet_line_height,
             pieces: Vec::new(),
             segments: Vec::new(),
             selectable_pieces: Vec::new(),
@@ -338,7 +325,7 @@ impl ListRowLayout {
     }
 
     /// 组头行：索引栏条目（短标签 → 组头顶）同时记下，与渲染同一份高度。
-    pub(super) fn push_group_header(&mut self, title: String, index_label: String, count: usize) {
+    pub(super) fn push_group_header(&mut self, title: String, index_label: String) {
         let row = self.len();
         self.rail.push(FileGroupRailEntry {
             index_label,
@@ -348,7 +335,6 @@ impl ListRowLayout {
             row,
             first_item: row - self.headers.len(),
             title,
-            count,
         });
         let header = (self.headers.len() - 1) as u32;
         self.push_piece(PieceRows::Single {
@@ -429,17 +415,12 @@ impl ListRowLayout {
         &self.rail
     }
 
-    pub(crate) fn has_placeholder_rows(&self) -> bool {
-        !self.placeholder_rows.is_empty()
-    }
-
     /// 第 `row` 行，条目现从 `pane` 取。
     pub(crate) fn row<'r>(
         &'r self,
         pane: BrowserPaneView<'r>,
         row: usize,
     ) -> Option<ListTransferRow<'r>> {
-        let stripe_index = row - self.headers.partition_point(|header| header.row < row);
         let piece = self.piece_of(row)?;
         Some(match piece.rows {
             PieceRows::Entries { .. } => {
@@ -448,41 +429,27 @@ impl ListRowLayout {
                     visible: VisibleEntry {
                         entry,
                         depth: segment.depth,
-                        animation_progress: segment.animation_progress,
                     },
                     transfer: self
                         .decorations
                         .binary_search_by_key(&row, |(decorated, _)| *decorated)
                         .ok()
                         .map(|found| &self.decorations[found].1),
-                    stripe_index,
-                    snippet_height: ListEntryHeights::at(
-                        pane.location,
-                        self.row_height,
-                        self.snippet_line_height,
-                    )
-                    .snippet_height(entry),
                 }
             }
-            PieceRows::Single { slot, height } => match slot {
+            PieceRows::Single { slot, height: _ } => match slot {
                 ListRowSlot::Placeholder { placeholder } => ListTransferRow::Placeholder {
                     placeholder: &self.placeholder_rows[placeholder as usize],
-                    stripe_index,
                 },
                 ListRowSlot::DirectoryStatus { status, depth } => {
                     ListTransferRow::DirectoryStatusRow {
                         status,
                         depth: depth as usize,
-                        height,
-                        stripe_index,
                     }
                 }
                 ListRowSlot::GroupHeader { header } => {
-                    let header = &self.headers[header as usize];
+                    let _header = &self.headers[header as usize];
                     ListTransferRow::GroupHeader {
-                        title: &header.title,
-                        count: header.count,
-                        height: LIST_GROUP_HEADER_HEIGHT,
                     }
                 }
             },
@@ -552,7 +519,6 @@ impl ListRowLayout {
                 VisibleEntry {
                     entry,
                     depth: segment.depth,
-                    animation_progress: segment.animation_progress,
                 },
             ))
         })
@@ -769,23 +735,4 @@ impl ListRowLayout {
         self.entry_at(pane, row).map(|(_, entry)| entry.path())
     }
 
-    /// 选中连排位置:邻居行只在相邻真实条目同被选中时延续连排;占位与状态行天然断开。
-    pub(crate) fn selection_run_position(
-        &self,
-        pane: BrowserPaneView<'_>,
-        row: usize,
-        selected_paths: &crate::model::SelectedPaths,
-    ) -> Option<SelectionRunPosition> {
-        let selected = |row: usize| {
-            self.entry_at(pane, row)
-                .is_some_and(|(_, entry)| selected_paths.contains(entry.path()))
-        };
-        if !selected(row) {
-            return None;
-        }
-        Some(SelectionRunPosition::from_neighbors(
-            row.checked_sub(1).is_some_and(selected),
-            selected(row + 1),
-        ))
-    }
 }

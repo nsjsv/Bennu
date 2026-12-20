@@ -12,8 +12,6 @@ use super::cell_plan::{IconGridCellSpan, IconGridCells};
 /// 成品)+ 组内格子在根面板格子里的那一截(保持合并流原序,沿用现有排序)。
 #[derive(Debug, Clone)]
 pub(crate) struct IconGridRootFileGroup {
-    pub(crate) title: String,
-    pub(crate) index_label: String,
     pub(crate) span: IconGridCellSpan,
 }
 
@@ -51,9 +49,7 @@ pub(crate) fn grouped_root_cells(
         cells.push_entries(next..section.members.end);
         match &section.descriptor {
             None => directories = start..cells.len(),
-            Some(descriptor) => groups.push(IconGridRootFileGroup {
-                title: descriptor.title.clone(),
-                index_label: descriptor.index_label.clone(),
+            Some(_) => groups.push(IconGridRootFileGroup {
                 span: start..cells.len(),
             }),
         }

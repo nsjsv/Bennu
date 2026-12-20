@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
-use iced::Point;
 
 use crate::icon_grid_geometry::{
     column_count_for_width, keyboard_target_index, row_count_for_entries, row_height,
@@ -21,7 +20,7 @@ mod navigation;
 mod root_group_plan;
 
 pub(crate) use cell_plan::{icon_grid_cell_plan, IconGridCellCache, IconGridCellInputs};
-use cell_plan::{IconGridCellContent, IconGridCellPlan, IconGridCellSpan, IconGridCells};
+use cell_plan::{IconGridCellPlan, IconGridCellSpan, IconGridCells};
 use navigation::GridNavigation;
 use root_group_plan::{IconGridRootFileGroup, IconGridRowsPlan};
 
@@ -30,25 +29,6 @@ use root_group_plan::{IconGridRootFileGroup, IconGridRowsPlan};
 /// 展开中的目录时,band 内占位与列表/多栏同一事实源。
 pub(crate) type ExpandedTransferPlaceholderIndex =
     HashMap<PathBuf, (Vec<TransferPlaceholder>, TransferSortOptions)>;
-
-/// 网格单元:真实条目或传输占位(根面板与展开子面板均可合入)。
-/// 交互(键盘/命中/揭示)一律只认 Entry,占位纯展示。
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum IconGridCell<'a> {
-    Entry(IconGridEntryCell<'a>),
-    Placeholder(&'a TransferPlaceholder),
-}
-
-/// 条目格子与其在所属目录条目数组中的真实下标:分组会把根条目重排,
-/// 展开锚点必须以条目数组下标为键,因此下标在排格子时确定并随格子
-/// 走,渲染与布局直接消费,不再按格子顺序隐式计数。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct IconGridEntryCell<'a> {
-    pub(crate) entry: &'a DirectoryEntry,
-    pub(crate) entry_index: usize,
-    /// 同名传输占位的装饰(进度环),渲染时叠加在瓦片图标上。
-    pub(crate) transfer: Option<&'a TransferPlaceholder>,
-}
 
 pub(crate) const ICON_GRID_STATUS_HEIGHT: f32 = 48.0;
 
@@ -94,24 +74,6 @@ impl<'a> IconGridRowsLayout<'a> {
         self.span.len()
     }
 
-    /// 段内第 `index` 个格子。
-    pub(crate) fn cell(&self, index: usize) -> Option<IconGridCell<'_>> {
-        if index >= self.span.len() {
-            return None;
-        }
-        Some(match self.cells.content(self.span.start + index)? {
-            IconGridCellContent::Entry {
-                entry_index,
-                transfer,
-            } => IconGridCell::Entry(IconGridEntryCell {
-                entry: self.entries.get(entry_index)?,
-                entry_index,
-                transfer,
-            }),
-            IconGridCellContent::Placeholder(placeholder) => IconGridCell::Placeholder(placeholder),
-        })
-    }
-
     /// 段内第 `index` 个格子的条目;占位格没有。
     pub(crate) fn entry(&self, index: usize) -> Option<&'a DirectoryEntry> {
         if index >= self.span.len() {
@@ -119,25 +81,6 @@ impl<'a> IconGridRowsLayout<'a> {
         }
         self.entries
             .get(self.cells.entry_index(self.span.start + index)?)
-    }
-
-    pub(crate) fn visible_rows(
-        &self,
-        panel_top: f32,
-        clip_bottom: f32,
-        viewport: IconGridViewport,
-        icon_edge: u32,
-        height_bound: f32,
-    ) -> Option<IconGridVisibleRows> {
-        let (visible_top, visible_bottom) =
-            visible_vertical_window(viewport, icon_edge, height_bound);
-        self.visible_rows_in_window(
-            panel_top,
-            clip_bottom,
-            visible_top,
-            visible_bottom,
-            icon_edge,
-        )
     }
 
     fn visible_rows_in_window(
@@ -176,11 +119,8 @@ impl<'a> IconGridRowsLayout<'a> {
 
 #[derive(Debug)]
 pub(crate) struct IconGridBandLayout<'a> {
-    pub(crate) directory: &'a Path,
-    pub(crate) anchor_column: usize,
     pub(crate) top: f32,
     pub(crate) height: f32,
-    pub(crate) natural_height: f32,
     pub(crate) interactive: bool,
     pub(crate) panel: Box<IconGridPanelLayout<'a>>,
 }
@@ -190,10 +130,6 @@ pub(crate) struct IconGridBandLayout<'a> {
 /// 数量随标题一起展示;index_label 供索引栏与组头同源派生。
 #[derive(Debug)]
 pub(crate) struct IconGridGroupHeaderLayout {
-    pub(crate) title: String,
-    pub(crate) index_label: String,
-    pub(crate) count: usize,
-    pub(crate) top: f32,
     pub(crate) height: f32,
 }
 
@@ -205,13 +141,6 @@ pub(crate) enum IconGridFlowSegment<'a> {
 }
 
 impl IconGridFlowSegment<'_> {
-    pub(crate) fn top(&self) -> f32 {
-        match self {
-            Self::Rows(rows) => rows.top,
-            Self::Band(band) => band.top,
-            Self::GroupHeader(header) => header.top,
-        }
-    }
 
     pub(crate) fn height(&self) -> f32 {
         match self {
@@ -224,28 +153,11 @@ impl IconGridFlowSegment<'_> {
 
 #[derive(Debug)]
 pub(crate) struct IconGridPanelLayout<'a> {
-    pub(crate) status: IconGridPanelStatus,
     pub(crate) height: f32,
     pub(crate) flow: Vec<IconGridFlowSegment<'a>>,
 }
 
 impl IconGridPanelLayout<'_> {
-    /// 分组索引栏条目:组头条段的短标签与顶点偏移直接取自 flow 几何,
-    /// 与渲染/reveal 同一事实源,不重算分组也不重算高度。
-    pub(crate) fn file_group_rail_entries(&self) -> Vec<crate::model::FileGroupRailEntry> {
-        self.flow
-            .iter()
-            .filter_map(|segment| match segment {
-                IconGridFlowSegment::GroupHeader(header) => {
-                    Some(crate::model::FileGroupRailEntry {
-                        index_label: header.index_label.clone(),
-                        top_offset: header.top,
-                    })
-                }
-                _ => None,
-            })
-            .collect()
-    }
 }
 
 #[derive(Debug)]
@@ -366,10 +278,6 @@ impl<'a> IconGridLayout<'a> {
             height_bound,
             root,
         }
-    }
-
-    pub(crate) fn root(&self) -> &IconGridPanelLayout<'a> {
-        &self.root
     }
 
     pub(crate) fn total_height(&self) -> f32 {
@@ -529,20 +437,6 @@ impl<'a> IconGridLayout<'a> {
         )
     }
 
-    /// 光标落点(滚动内容坐标)→ 可交互条目路径:与键盘/reveal 的命中
-    /// 几何同源,滚动后的 hover 补偿由此与渲染瓦片落在同一格子上;
-    /// 组头/占位/空白落点返回 None。
-    pub(crate) fn entry_path_at_point(&self, point: Point) -> Option<&Path> {
-        interaction_geometry::find_interactive_entry_at_point(
-            &self.root,
-            0.0,
-            0.0,
-            self.icon_edge,
-            point,
-        )
-        .map(|entry| entry.path())
-    }
-
     fn navigation(&self) -> GridNavigation<'_, 'a> {
         GridNavigation::of(&self.root, self.icon_edge)
     }
@@ -572,7 +466,6 @@ impl<'a> PanelBuilder<'a, '_> {
         let column_count = column_count_for_width(self.width, icon_edge);
         if status != IconGridPanelStatus::Loaded || cells.is_empty() {
             return IconGridPanelLayout {
-                status,
                 height: ICON_GRID_CONTENT_PADDING * 2.0 + ICON_GRID_STATUS_HEIGHT,
                 flow: Vec::new(),
             };
@@ -643,11 +536,8 @@ impl<'a> PanelBuilder<'a, '_> {
                 let animation_progress = child.contents.animation_progress.clamp(0.0, 1.0);
                 let height = natural_height * animation_progress;
                 flow.push(IconGridFlowSegment::Band(IconGridBandLayout {
-                    directory: child_path,
-                    anchor_column: anchor_cell_index(child.anchor_index) % column_count,
                     top,
                     height,
-                    natural_height,
                     interactive: child.is_interactive(),
                     panel: Box::new(child_panel),
                 }));
@@ -667,10 +557,6 @@ impl<'a> PanelBuilder<'a, '_> {
         for group in groups {
             flow.push(IconGridFlowSegment::GroupHeader(
                 IconGridGroupHeaderLayout {
-                    title: group.title.clone(),
-                    index_label: group.index_label.clone(),
-                    count: group.span.len(),
-                    top,
                     height: ICON_GRID_GROUP_HEADER_HEIGHT,
                 },
             ));
@@ -682,7 +568,6 @@ impl<'a> PanelBuilder<'a, '_> {
         }
 
         IconGridPanelLayout {
-            status,
             height: top + ICON_GRID_CONTENT_PADDING,
             flow,
         }

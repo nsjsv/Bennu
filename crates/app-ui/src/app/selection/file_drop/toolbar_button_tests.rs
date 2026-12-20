@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::{FileDropOrigin, FileDropTarget, InternalFileDragSnapshot};
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
+use crate::app::task_driving_tests::drive;
 
 #[tokio::test]
 async fn files_dropped_on_a_toolbar_button_are_what_it_acts_on_wherever_they_come_from() {

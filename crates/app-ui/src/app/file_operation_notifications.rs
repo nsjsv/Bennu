@@ -195,16 +195,15 @@ pub(in crate::app) fn bounded_notification_failure_reason(error: &str) -> String
 mod tests {
     use std::path::PathBuf;
 
-    use crate::task::into_iced_stream as into_stream;
     use file_core::{
         ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, BatchRenameItem,
         TrashRestoreEntry,
     };
-    use iced::window;
+    
 
     use super::*;
     use crate::config;
-    use file_operations::FileOperationOutcome;
+    
     use file_operations::QueuedTransfer;
 
     fn copy_operation(paths: &[(&str, &str)]) -> QueuedFileOperation {
@@ -375,38 +374,6 @@ mod tests {
             NOTIFICATION_FAILURE_REASON_MAX_CHARS
         );
         assert!(bounded.ends_with('…'));
-    }
-
-    #[test]
-    fn notification_command_requires_application_to_be_unfocused_and_terminal_status() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        let operation = copy_operation(&[("/tmp/report.txt", "/var/tmp/report.txt")]);
-        let completion = FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory);
-
-        assert!(into_stream(browser.file_operation_notification_command(
-            &operation,
-            FileOperationTerminalStatus::Completed,
-            &completion,
-        ))
-        .is_some());
-
-        for focused_window in [browser.main_window, window::Id::unique()] {
-            browser.system_focused_window = Some(focused_window);
-            assert!(into_stream(browser.file_operation_notification_command(
-                &operation,
-                FileOperationTerminalStatus::Completed,
-                &completion,
-            ))
-            .is_none());
-        }
-
-        browser.system_focused_window = None;
-        assert!(into_stream(browser.file_operation_notification_command(
-            &operation,
-            FileOperationTerminalStatus::Canceled,
-            &completion,
-        ))
-        .is_none());
     }
 
     #[test]

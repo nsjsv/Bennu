@@ -27,6 +27,3 @@ pub enum ScrollMotion {
     Resting,
 }
 
-#[cfg(test)]
-#[path = "scroll_report_tests.rs"]
-mod tests;

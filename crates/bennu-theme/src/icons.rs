@@ -1,6 +1,3 @@
-use iced::widget::{svg, Svg};
-use iced::{Length, Theme};
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconSymbol {
@@ -144,12 +141,6 @@ pub enum IconSymbol {
 }
 
 impl IconSymbol {
-    #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-    pub fn view(self, size: f32) -> Svg<'static, Theme> {
-        Svg::new(svg::Handle::from_memory(self.bytes()))
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-    }
 
     pub fn bytes(self) -> &'static [u8] {
         match self {

@@ -16,7 +16,3 @@ pub(crate) const LIST_HEADER_PADDING: [u16; 2] = [4, 8];
 pub(crate) const LIST_HEADER_CELL_HEIGHT: f32 = 24.0;
 pub const LIST_HEADER_HEIGHT: f32 = LIST_HEADER_CELL_HEIGHT + LIST_HEADER_PADDING[0] as f32 * 2.0;
 
-#[cfg(test)]
-mod tests {
-
-}

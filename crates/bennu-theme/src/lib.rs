@@ -17,35 +17,24 @@ mod presets;
 mod scheme;
 
 pub mod address_bar;
-pub(crate) mod anchored_popup;
 pub mod animation;
 pub mod column_geometry;
-pub(crate) mod context_menu;
-pub(crate) mod control_pointer;
-pub mod controls;
 pub mod entry_badges;
 pub mod file_icons;
 pub mod font_families;
 pub mod icon_grid_geometry;
 pub mod icons;
-pub(crate) mod keyed_rows;
 pub mod list_rows;
-pub(crate) mod marquee_area;
 pub mod measured_text;
 pub mod metrics;
 pub mod pointer_motion;
 pub mod pointer_tracker;
-pub(crate) mod preview_styles;
 pub mod scroll_report;
-pub mod scrollbar;
 pub mod segmented_buttons;
 pub mod sidebar_rows;
-pub mod smooth_scroll;
 pub mod styles;
-pub(crate) mod translated_surface;
 pub mod typography;
 pub mod virtual_range;
-pub(crate) mod window_chrome_styles;
 pub mod window_controls;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

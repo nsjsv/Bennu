@@ -2,8 +2,6 @@
 //! 弹性面包屑布局 widget。主程序（多窗格）与 FileChooser portal
 //! （单窗格）消费同一份实现；窗格归属、拖放、滚动区域等前端关注点
 //! 留在各自的视图拼装层。
-
-pub mod elastic;
 pub mod model;
 mod typed_path;
 

@@ -59,8 +59,3 @@ impl HeldMove {
     }
 }
 
-#[cfg(test)]
-mod tests {
-
-
-}

@@ -163,15 +163,6 @@ impl FileIcon {
             .clone()
     }
 
-    /// 彩色图标部件：边长 `size` 的正方形，不随主题色染色。
-    pub fn view(self, size: f32) -> FileIconView {
-        FileIconView {
-            icon: self,
-            size,
-            opacity: 1.0,
-        }
-    }
-
     fn data(self) -> &'static IconData {
         &generated::ICONS[usize::from(self.0)]
     }
@@ -236,17 +227,13 @@ fn lookup(table: &[(&str, FileIcon)], key: &[u8]) -> Option<FileIcon> {
 /// 画彩色文件图标的部件。比 `Svg` 省事：尺寸固定，不量 SVG 的原始大小；不跟踪鼠标悬停
 /// （`Svg` 每次指针进出都要求重画）；按主题明暗挑浅色版在画的时候做，视图不用知道主题。
 #[derive(Debug, Clone, Copy)]
-pub struct FileIconView {
+pub(crate) struct FileIconView {
     icon: FileIcon,
     size: f32,
     opacity: f32,
 }
 
 impl FileIconView {
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
-        self
-    }
 }
 
 impl<Message, Renderer> Widget<Message, Theme, Renderer> for FileIconView

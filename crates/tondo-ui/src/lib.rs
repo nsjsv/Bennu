@@ -192,7 +192,7 @@ pub enum ClipboardRead {
 
 use std::time::Instant;
 
-use tondo::{KeyInput, Modifiers};
+use tondo::{KeyInput, Modifiers, PointerButton};
 
 /// 一个应用。
 pub trait App: Sized + 'static {
@@ -231,6 +231,12 @@ pub trait App: Sized + 'static {
     /// （[`EventCx::close_window`]）。有几个窗口的程序把它从状态里去掉（[`App::windows`] 不再报它）、
     /// 返回真；要拦着不关（还没存）也返回真。默认返回假：退出整个程序。
     fn close(&mut self, _window: WindowId) -> bool {
+        false
+    }
+
+    /// 在窗口 `window` 上按下了 `button`（不管哪个控件接了，菜单开着时那一下只收菜单、不算）：点窗口任何地方
+    /// 都要做的事（收起提示条、关掉跟着别处走的窗口）在这里做。返回真框架重新生成描述。
+    fn pressed(&mut self, _window: WindowId, _button: PointerButton) -> bool {
         false
     }
 

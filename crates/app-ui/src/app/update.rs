@@ -56,7 +56,7 @@ impl FileBrowser {
         let directory_totals_command = self.count_stale_directory_totals();
         // 分组键对不上了（换了分组方式、补到了文件信息、过了零点）就交给后台重算。
         let root_groups_command = self.compute_stale_root_groups();
-        let window_icon_command = self.sync_window_icons();
+        self.sync_window_icons();
         let tab_strip_command = self.reveal_active_tabs();
         self.sync_tondo_windows();
         Task::batch([
@@ -69,7 +69,6 @@ impl FileBrowser {
             git_status_command,
             directory_totals_command,
             root_groups_command,
-            window_icon_command,
             tab_strip_command,
         ])
     }
@@ -452,6 +451,7 @@ impl FileBrowser {
             }
             Message::WindowFocused(window) => self.handle_window_focused(window),
             Message::WindowUnfocused(window) => self.handle_window_unfocused(window),
+            Message::MainWindowPressed => self.handle_main_window_pressed(),
             Message::AddressEditingRequested(pane_id) => self.begin_address_editing(pane_id),
             Message::BreadcrumbSegmentPressed(pane_id, target) => {
                 self.activate_breadcrumb_target(pane_id, target)

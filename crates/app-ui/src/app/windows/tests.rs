@@ -644,3 +644,34 @@ fn window_icons_follow_the_appearance_of_the_interface() {
     drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
 }
+
+#[test]
+fn a_click_in_the_main_window_clears_the_global_error() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.show_global_error("failure");
+    drop(browser.update(Message::MainWindowPressed));
+    assert_eq!(browser.current_error(), None);
+}
+
+#[test]
+fn pinned_preview_survives_a_click_in_the_main_window() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
+    browser.preview_engine.preview_window_pinned = true;
+
+    drop(browser.update(Message::MainWindowPressed));
+
+    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
+    assert!(browser.preview_engine.preview_window_pinned);
+}
+
+#[test]
+fn unpinned_preview_closes_on_a_click_in_the_main_window() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.preview_engine.preview_window = Some(window::Id::unique());
+
+    drop(browser.update(Message::MainWindowPressed));
+
+    assert!(browser.preview_engine.preview_window.is_none());
+}

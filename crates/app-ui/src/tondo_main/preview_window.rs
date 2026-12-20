@@ -77,6 +77,7 @@ pub(super) fn window(shell: &MainShell) -> Option<Window> {
         .parent(Parent::Window(MAIN_WINDOW))
         .fullscreen(engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow));
     window.resize = shell.preview_window.resize.clone();
+    window.icon = shell.browser.window_icon();
     if video_playing(shell) {
         window = window.keep_awake(tr!("Playing video"));
     }

@@ -73,10 +73,22 @@ pub fn ask_fontconfig_ahead() {
         .spawn(move || ask_fontconfig(language));
 }
 
-/// 跟随系统的字体库（[`crate::TextSystem`] 用）。
+/// 应用选的界面字体、等宽字体（空串 = 跟随系统），见 [`choose_families`]。
+static CHOSEN_FAMILIES: OnceLock<(String, String)> = OnceLock::new();
+
+/// 应用让界面用这两款字体（用户在设置里选的；空串 = 跟随系统；选了但没装也跟随系统）。要在第一个
+/// [`crate::TextSystem`] 建出来之前调，之后再调不算数（返回 `false`）：字体库一个进程定一次，改了要重启。
+pub fn choose_families(interface: &str, monospace: &str) -> bool {
+    CHOSEN_FAMILIES
+        .set((interface.to_owned(), monospace.to_owned()))
+        .is_ok()
+}
+
+/// 界面的字体库（[`crate::TextSystem`] 用）：应用选了字体按选的（[`choose_families`]），没选跟随系统。
 pub(crate) fn system_font_system() -> FontSystem {
     ask_fontconfig_ahead();
-    adopt_system_fonts(FontSystem::new(), "", "").0
+    let (interface, monospace) = CHOSEN_FAMILIES.get_or_init(Default::default);
+    adopt_system_fonts(FontSystem::new(), interface, monospace).0
 }
 
 /// 宋体、明体、楷体、仿宋一类的家族；明说是黑体（带 Sans）的不算。

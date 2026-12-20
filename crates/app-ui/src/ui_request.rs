@@ -95,8 +95,6 @@ pub(crate) enum WindowRequest {
     ReadScaleFactor(oneshot::Sender<f32>),
     /// 窗口所在的屏幕多大（逻辑像素）；量不到是 `None`。
     ReadMonitorSize(oneshot::Sender<Option<(f32, f32)>>),
-    /// 换成这种深浅的程序图标。
-    SetIcon(AppearanceMode),
     /// 拖放线程借的 Wayland 窗口；不在 Wayland 上是 `None`。
     ReadWaylandDndHandle(oneshot::Sender<Result<Option<WaylandWindowHandle>, String>>),
     /// 拖放线程借的 X11 窗口；不在 X11 上是 `None`。

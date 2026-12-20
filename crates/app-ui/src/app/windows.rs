@@ -29,6 +29,13 @@ pub(crate) use bennu_preview::engine::{
 
 pub(super) const MAIN_WINDOW_INITIAL_WIDTH: f32 = 1180.0;
 pub(super) const MAIN_WINDOW_INITIAL_HEIGHT: f32 = 680.0;
+impl FileBrowser {
+    /// 窗口图标：跟着界面深浅（`sync_window_icons` 换 `window_icon_appearance`），所有窗口都给。
+    pub(crate) fn window_icon(&self) -> Option<tondo::Image> {
+        crate::app_icon::window_icon(self.window_icon_appearance)
+    }
+}
+
 /// 预览窗口的宿主身份：app id 是 app-ui 进程属性。
 pub(crate) fn preview_window_identity() -> PreviewWindowIdentity {
     PreviewWindowIdentity {
@@ -127,21 +134,12 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 窗口图标跟着界面的深浅走（系统深浅、设置里改的都算）：update 出口比一次，变了才给每个窗口换，
-    /// 预览引擎以后开的窗口也换。
-    pub(super) fn sync_window_icons(&mut self) -> Task<Message> {
-        let appearance = self
+    /// 窗口图标跟着界面的深浅走（系统深浅、设置里改的都算）：update 出口比一次。外壳每次报窗口时按它给图标
+    /// （[`Self::window_icon`]），图标变了平台自己换。
+    pub(super) fn sync_window_icons(&mut self) {
+        self.window_icon_appearance = self
             .application_theme
             .effective_mode(self.user_config.theme_mode);
-        if self.window_icon_appearance == appearance {
-            return Task::none();
-        }
-        self.window_icon_appearance = appearance;
-        if crate::app_icon::window_icon(appearance).is_none() {
-            return Task::none();
-        }
-        let windows = std::iter::once(self.main_window).chain(self.preview_engine.preview_window);
-        Task::batch(windows.map(|window| Task::window(window, WindowRequest::SetIcon(appearance))))
     }
 
     /// 开着就提到前面；没开先量主窗口所在的屏幕多大、读出记住的大小（在后台读库），都有了再开
@@ -387,6 +385,17 @@ impl FileBrowser {
         }
         self.dismiss_floating_layer()
             .unwrap_or_else(|| self.clear_selection_by_escape())
+    }
+
+    /// 主窗口上按下左键：错误提示条收起；预览窗口没固定的话关掉（预览跟着在主窗口里点的走）。
+    pub(super) fn handle_main_window_pressed(&mut self) -> Task<Message> {
+        self.dismiss_global_error();
+        if self.preview_engine.preview_window.is_some()
+            && !self.preview_engine.preview_window_pinned
+        {
+            return self.close_preview_window();
+        }
+        Task::none()
     }
 
     pub(super) fn dismiss_floating(&mut self) -> Task<Message> {

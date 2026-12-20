@@ -87,6 +87,9 @@ impl<A: App> Pane<A> {
                 self.press_keeps_focus = false;
                 self.bubble(common, &path, &Event::PointerPressed { x, y, button }, now);
                 self.dismiss_dropdowns_outside(common, &path, now);
+                if self.pointer_surface == Surface::Window && common.app.pressed(self.id, button) {
+                    common.view_stale = true;
+                }
                 // 菜单（弹出面）上按的不算别处：点输入框自己的右键菜单，焦点留在框里。
                 let elsewhere = focused.filter(|id| {
                     self.pointer_surface == Surface::Window

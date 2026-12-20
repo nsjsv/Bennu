@@ -24,12 +24,34 @@ pub(crate) fn run(
     initial_desktop_activation: Option<desktop_linux::DesktopActivationEvent>,
     startup_rendering_environment: StartupRenderingEnvironment,
 ) -> Result<(), tondo_linux::RunError> {
+    adopt_chosen_fonts();
     crate::tondo_main::run(
         application_launch_request,
         file_manager_activation,
         initial_desktop_activation,
         startup_rendering_environment,
     )
+}
+
+/// 字体要在第一次排版前定下，等不到完整的设置加载：只读设置里的两项字体。读不了就跟随系统，出错由那次完整
+/// 的加载提示。SVG 里的字（解码进程向主程序要字体）也按这份。
+fn adopt_chosen_fonts() {
+    let preferences = crate::config::read_user_preferences_without_repair(
+        &crate::config::default_state_database_path(),
+    );
+    let (interface, monospace) = match &preferences {
+        Ok(preferences) => (
+            preferences.interface_font.as_str(),
+            preferences.monospace_font.as_str(),
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "could not read the chosen fonts before startup; following the system");
+            ("", "")
+        }
+    };
+    bennu_theme::font_families::adopt_font_families(interface, monospace);
+    bennu_preview::svg_fonts::share_interface_fonts();
+    crate::startup_trace::mark("system_fonts_adopted");
 }
 
 pub(super) fn desktop_activation_subscription(

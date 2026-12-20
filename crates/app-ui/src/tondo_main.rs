@@ -370,6 +370,7 @@ impl App for MainShell {
             true => {
                 let mut main = Window::new(MAIN_WINDOW, "Bennu")
                     .fullscreen(self.browser.main_window_shows_video_fullscreen());
+                main.icon = self.browser.window_icon();
                 // 预览窗口开着时视频在那边放，由它拿着。
                 if self.browser.preview_engine.preview_window.is_none()
                     && preview_window::video_playing(self)
@@ -481,6 +482,15 @@ impl App for MainShell {
             || self.browser.super_box.is_some();
         self.dispatch(pressed);
         key.key != tondo::Key::Tab || takes_tab
+    }
+
+    /// 主窗口上任何地方按下左键（收起提示条、关掉没固定的预览窗口，见 `handle_main_window_pressed`）。
+    fn pressed(&mut self, window: WindowId, button: tondo::PointerButton) -> bool {
+        if window != MAIN_WINDOW || button != tondo::PointerButton::Primary {
+            return false;
+        }
+        self.dispatch(Message::MainWindowPressed);
+        true
     }
 
     /// 状态机按按着的修饰键办：拖放时按着 Ctrl 复制、Alt 建链接，菜单里按着 Alt、Shift 多几项。

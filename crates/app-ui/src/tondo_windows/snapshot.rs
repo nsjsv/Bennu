@@ -17,6 +17,8 @@ pub(crate) struct WindowsSnapshot {
     pub(super) theme: tondo_ui::Theme,
     /// 跟着「界面字号」整体放大几倍，和主窗口一样。
     pub(super) zoom: f32,
+    /// 窗口图标（没装的程序、X11 上用），跟着界面深浅换，和主窗口一样。
+    pub(super) icon: Option<tondo::Image>,
     /// 关闭按钮放哪边：各窗口顶上的关闭跟着「窗口控制」放。
     pub(super) close_side: WindowControlSide,
     pub(super) settings: Option<SettingsSnapshot>,
@@ -46,6 +48,7 @@ impl WindowsSnapshot {
             dark: browser.is_dark(),
             theme: crate::tondo_theme::of(browser),
             zoom: browser.interface_scale(),
+            icon: browser.window_icon(),
             close_side: browser
                 .user_config()
                 .window_controls

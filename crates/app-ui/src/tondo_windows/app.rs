@@ -217,6 +217,7 @@ impl WindowsApp {
         window.size = size;
         window.min_size = min_size;
         window.parent = self.parent.clone();
+        window.icon = self.snapshot.icon.clone();
         window.activation = self
             .activations
             .iter()

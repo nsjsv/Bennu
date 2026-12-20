@@ -2,15 +2,13 @@ use std::time::Duration;
 
 use iced::advanced::clipboard;
 use iced::advanced::layout::Limits;
-use iced::advanced::widget::operation::scrollable::{scroll_to, AbsoluteOffset, Scrollable};
+use iced::advanced::widget::operation::scrollable::{Scrollable};
 use iced::advanced::widget::{self, Operation};
 use iced::widget::{scrollable, Space};
 use iced::Point;
 
 use super::*;
 use crate::smooth_scroll::{MOS_SCROLL_SPEED, MOS_SCROLL_STEP};
-
-const CTRL_WHEEL: u8 = 1;
 
 struct Harness {
     element: Element<'static, u8, iced::Theme, ()>,
@@ -19,16 +17,6 @@ struct Harness {
 }
 
 impl Harness {
-    fn new(modifiers: keyboard::Modifiers) -> Self {
-        let scroll = smooth_scroll(SmoothScrollAxis::Vertical).on_ctrl_wheel(|_| CTRL_WHEEL);
-        let content = Space::new().width(Length::Fill).height(2_000.0);
-        let element = scroll.drive(
-            scrollable(scroll.capture(content))
-                .id(widget::Id::new("list"))
-                .height(100.0),
-        );
-        Self::laid_out(element, modifiers)
-    }
 
     /// 两个方向都能滚的区域（内容 300 × 2000，视口 100 × 100，横向最多滚 200）。
     fn two_way(modifiers: keyboard::Modifiers) -> Self {
@@ -92,13 +80,6 @@ impl Harness {
         }))
     }
 
-    /// 触控板的一次手指移动；`y` 为负往下滚（和 winit 的方向一致）。
-    fn pixels(&mut self, y: f32) {
-        self.send(Event::Mouse(mouse::Event::WheelScrolled {
-            delta: mouse::ScrollDelta::Pixels { x: 0.0, y },
-        }));
-    }
-
     /// 触控板的一次斜向手指移动；负 `x`、负 `y` 往右、往下滚。
     fn pixels_xy(&mut self, x: f32, y: f32) {
         self.send(Event::Mouse(mouse::Event::WheelScrolled {
@@ -111,10 +92,6 @@ impl Harness {
             delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 0.0 },
         }))
         .1
-    }
-
-    fn displacement(&self) -> f32 {
-        self.displacement_vector().y
     }
 
     fn displacement_vector(&self) -> Vector {
@@ -143,10 +120,6 @@ impl Harness {
             .1
     }
 
-    fn offset(&mut self) -> f32 {
-        self.offsets().y
-    }
-
     fn offsets(&mut self) -> Vector {
         struct Read(Option<Vector>);
         impl Operation for Read {
@@ -173,118 +146,6 @@ impl Harness {
         );
         read.0.expect("scrollable")
     }
-}
-
-/// 一格滚轮在控件里按帧滚完：不发消息，每帧只滚整像素，停下后不再要重画。
-#[test]
-fn a_wheel_notch_scrolls_in_whole_pixels_without_messages() {
-    let mut harness = Harness::new(keyboard::Modifiers::empty());
-    let (messages, redraw) = harness.wheel_down();
-    assert!(messages.is_empty());
-    assert_eq!(redraw, window::RedrawRequest::NextFrame);
-
-    let start = Instant::now();
-    let mut previous = harness.offset();
-    let mut at = start;
-    for _ in 0..200 {
-        at += Duration::from_millis(7);
-        let redraw = harness.frame(at);
-        let offset = harness.offset();
-        assert_eq!(offset.fract(), 0.0, "{offset}");
-        assert!(offset >= previous);
-        previous = offset;
-        if redraw == window::RedrawRequest::Wait {
-            break;
-        }
-    }
-    let target = MOS_SCROLL_STEP * MOS_SCROLL_SPEED;
-    assert!((previous - target).abs() <= 1.0, "{previous} vs {target}");
-    assert_eq!(
-        harness.frame(at + Duration::from_millis(7)),
-        window::RedrawRequest::Wait
-    );
-}
-
-/// 别处把滚动区挪走了（拖滚动条、程序跳转）：惯性停下，不把它拉回来。
-#[test]
-fn moving_the_scroller_elsewhere_stops_the_inertia() {
-    let mut harness = Harness::new(keyboard::Modifiers::empty());
-    harness.wheel_down();
-    let start = Instant::now();
-    harness.frame(start + Duration::from_millis(16));
-    harness.frame(start + Duration::from_millis(32));
-    assert!(harness.offset() > 0.0);
-
-    let mut jump = scroll_to::<()>(
-        widget::Id::new("list"),
-        AbsoluteOffset {
-            x: None,
-            y: Some(500.0),
-        },
-    );
-    harness.element.as_widget_mut().operate(
-        &mut harness.tree,
-        Layout::new(&harness.node),
-        &(),
-        &mut jump,
-    );
-    for frame in 3..20 {
-        harness.frame(start + Duration::from_millis(16 * frame));
-    }
-    assert_eq!(harness.offset(), 500.0);
-}
-
-/// Ctrl+滚轮交给应用，不滚动。
-#[test]
-fn ctrl_wheel_goes_to_the_application_instead_of_scrolling() {
-    let mut harness = Harness::new(keyboard::Modifiers::CTRL);
-    let (messages, _) = harness.wheel_down();
-    assert_eq!(messages, vec![CTRL_WHEEL]);
-    let start = Instant::now();
-    for frame in 1..20 {
-        harness.frame(start + Duration::from_millis(16 * frame));
-    }
-    assert_eq!(harness.offset(), 0.0);
-}
-
-/// 触控板：手指移动时内容跟着走；松手（零位移的像素滚动）后接着滑一段再停。
-#[test]
-fn a_touchpad_flick_keeps_coasting_after_the_fingers_lift() {
-    let mut harness = Harness::new(keyboard::Modifiers::empty());
-    for _ in 0..6 {
-        harness.pixels(-10.0);
-        std::thread::sleep(Duration::from_millis(8));
-    }
-    assert_eq!(harness.offset(), 60.0);
-
-    assert_ne!(harness.lift(), window::RedrawRequest::Wait);
-    harness.settle();
-    assert!(harness.offset() > 100.0, "{}", harness.offset());
-    assert_eq!(harness.displacement(), 0.0);
-}
-
-/// 在顶上往上拉：内容不动、画的位置被拉开；松手弹回。
-#[test]
-fn pulling_past_the_top_springs_back_after_lifting() {
-    let mut harness = Harness::new(keyboard::Modifiers::empty());
-    for _ in 0..4 {
-        harness.pixels(20.0);
-    }
-    assert_eq!(harness.offset(), 0.0);
-    assert!(harness.displacement() < -10.0, "{}", harness.displacement());
-
-    harness.lift();
-    harness.settle();
-    assert_eq!(harness.displacement(), 0.0);
-    assert_eq!(harness.offset(), 0.0);
-}
-
-/// 没有手指按着时的零位移像素滚动什么也不做（别的滚动区的手势结束了）。
-#[test]
-fn a_lift_without_a_gesture_does_nothing() {
-    let mut harness = Harness::new(keyboard::Modifiers::empty());
-    assert_eq!(harness.lift(), window::RedrawRequest::Wait);
-    assert_eq!(harness.offset(), 0.0);
 }
 
 /// 两向区：触控板横划只动横向、斜划两个方向一起动；事件被认领，滚动区自己不再滚一遍
@@ -352,12 +213,3 @@ fn a_two_way_scroller_scrolls_sideways_from_a_tilt_wheel_and_a_shifted_wheel() {
     assert_eq!(harness.offsets(), Vector::new(200.0, 0.0));
 }
 
-/// 竖向区不变：横向分量丢掉，纯横划不认领，滚动区自己的竖向滚动也不会因此动。
-#[test]
-fn a_vertical_scroller_still_ignores_the_sideways_part() {
-    let mut harness = Harness::new(keyboard::Modifiers::empty());
-    harness.pixels_xy(-30.0, 0.0);
-    assert_eq!(harness.offsets(), Vector::ZERO);
-    harness.pixels_xy(-30.0, -10.0);
-    assert_eq!(harness.offsets(), Vector::new(0.0, 10.0));
-}

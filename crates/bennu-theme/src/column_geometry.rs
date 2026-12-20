@@ -5,26 +5,22 @@
 
 use iced::Padding;
 
-/// 缩略图槽边长（基准档）。
-pub const COLUMN_THUMBNAIL_SIZE: f32 = 18.0;
-/// 类型图标边长（基准档），居中放在缩略图槽里。
-pub const COLUMN_ENTRY_ICON_SIZE: f32 = 16.0;
 /// 每栏视口上下各多排这么多行。
 pub const COLUMN_OVERSCAN_ROWS: usize = 16;
 /// 目录行尾 chevron 图标边长（基准档）。
-pub const COLUMN_CHEVRON_ICON_SIZE: f32 = 11.0;
+pub(crate) const COLUMN_CHEVRON_ICON_SIZE: f32 = 11.0;
 /// 行与行之间的间隙（基准档）。
-pub const COLUMN_CONTENT_SPACING: u32 = 2;
+pub(crate) const COLUMN_CONTENT_SPACING: u32 = 2;
 /// 栏内容外层 padding [纵向, 横向]。
 pub const COLUMN_PADDING: [u16; 2] = [5, 5];
 /// 条目文字字号（基准档）。
-pub const COLUMN_ENTRY_TEXT_SIZE: f32 = crate::typography::BODY_SIZE;
+pub(crate) const COLUMN_ENTRY_TEXT_SIZE: f32 = crate::typography::BODY_SIZE;
 /// 条目行高（基准档）。
-pub const COLUMN_ENTRY_HEIGHT: f32 = 24.0;
+pub(crate) const COLUMN_ENTRY_HEIGHT: f32 = 24.0;
 /// 条目内部图标与文字的 spacing（基准档）。
-pub const COLUMN_ENTRY_SPACING: u32 = 4;
+pub(crate) const COLUMN_ENTRY_SPACING: u32 = 4;
 /// 条目内边距 [纵向, 横向]（基准档）。
-pub const COLUMN_ENTRY_PADDING: [u16; 2] = [1, 4];
+pub(crate) const COLUMN_ENTRY_PADDING: [u16; 2] = [1, 4];
 
 /// 多栏条目几何按 scale 缩放；列宽、列间距和面板外层留白固定。
 /// `entry_scroll_height` 是一个行槽的高度（行高 + 槽底间隙），

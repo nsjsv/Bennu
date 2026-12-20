@@ -17,37 +17,35 @@ mod presets;
 mod scheme;
 
 pub mod address_bar;
-pub mod anchored_popup;
+pub(crate) mod anchored_popup;
 pub mod animation;
 pub mod column_geometry;
-pub mod context_menu;
-pub mod control_pointer;
+pub(crate) mod context_menu;
+pub(crate) mod control_pointer;
 pub mod controls;
 pub mod entry_badges;
 pub mod file_icons;
 pub mod font_families;
-pub mod horizontal_overflow;
 pub mod icon_grid_geometry;
 pub mod icons;
-pub mod keyed_rows;
-pub mod list_columns;
+pub(crate) mod keyed_rows;
 pub mod list_rows;
-pub mod marquee_area;
+pub(crate) mod marquee_area;
 pub mod measured_text;
 pub mod metrics;
 pub mod pointer_motion;
 pub mod pointer_tracker;
-pub mod preview_styles;
+pub(crate) mod preview_styles;
 pub mod scroll_report;
 pub mod scrollbar;
 pub mod segmented_buttons;
 pub mod sidebar_rows;
 pub mod smooth_scroll;
 pub mod styles;
-pub mod translated_surface;
+pub(crate) mod translated_surface;
 pub mod typography;
 pub mod virtual_range;
-pub mod window_chrome_styles;
+pub(crate) mod window_chrome_styles;
 pub mod window_controls;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +110,6 @@ impl ThemeMode {
 
 pub use catalog::ColorSchemePreset;
 pub use matugen::{parse_matugen_colors, read_matugen_colors_file, MatugenColors};
-pub use scheme::{contrast_ratio, SchemeColors};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiColorRoles {
@@ -300,7 +297,7 @@ pub fn ui_colors(theme: &Theme) -> UiColorRoles {
     UiColorRoles::from_theme(theme)
 }
 
-pub fn parse_hex_color(value: &str, field: &str) -> Result<Color, String> {
+pub(crate) fn parse_hex_color(value: &str, field: &str) -> Result<Color, String> {
     let bytes = value.as_bytes();
     if bytes.len() != 7 || bytes[0] != b'#' {
         return Err(format!("{field} must use #RRGGBB"));

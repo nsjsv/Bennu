@@ -28,21 +28,6 @@ use crate::metrics::{CONTROL_LINE_HEIGHT, CONTROL_PADDING_Y, CONTROL_RADIUS, FIE
 use crate::styles::{elevation_shadow_color, muted_text_color, subtle_border_color};
 use crate::ui_colors;
 
-pub fn text_field<'a, Message: Clone>(placeholder: &str, value: &str) -> TextField<'a, Message> {
-    TextField::new(placeholder, value)
-        .line_height(LineHeight::Absolute(Pixels(CONTROL_LINE_HEIGHT)))
-        .padding([CONTROL_PADDING_Y, FIELD_PADDING_X])
-}
-
-/// 嵌在文件条目里的输入框（原地重命名）：字号和内边距跟着条目几何走，
-/// 不套 [`text_field`] 的固定 32 高。
-pub fn inline_text_field<'a, Message: Clone>(
-    placeholder: &str,
-    value: &str,
-) -> TextField<'a, Message> {
-    TextField::new(placeholder, value)
-}
-
 pub fn text_area<'a, Message: Clone, Renderer: text::Renderer>(
     content: &'a text_editor::Content<Renderer>,
 ) -> TextArea<'a, Message, Renderer> {
@@ -61,14 +46,6 @@ pub struct TextField<'a, Message: Clone, Renderer: text::Renderer = iced::Render
 }
 
 impl<'a, Message: Clone, Renderer: text::Renderer> TextField<'a, Message, Renderer> {
-    pub(super) fn new(placeholder: &str, value: &str) -> Self {
-        Self {
-            input: TextInput::new(placeholder, value).style(text_field_style),
-            value: value.to_owned(),
-            is_secure: false,
-            is_editable: false,
-        }
-    }
 
     fn map_input(
         self,
@@ -86,38 +63,8 @@ impl<'a, Message: Clone, Renderer: text::Renderer> TextField<'a, Message, Render
         self.map_input(|input| input.id(id))
     }
 
-    pub fn secure(self, is_secure: bool) -> Self {
-        Self {
-            is_secure,
-            ..self.map_input(|input| input.secure(is_secure))
-        }
-    }
-
-    /// 和 `TextInput` 一样：不挂 `on_input` 的输入框是禁用的。
-    pub fn on_input(self, on_input: impl Fn(String) -> Message + 'a) -> Self {
-        Self {
-            is_editable: true,
-            ..self.map_input(|input| input.on_input(on_input))
-        }
-    }
-
-    pub fn on_input_maybe(self, on_input: Option<impl Fn(String) -> Message + 'a>) -> Self {
-        Self {
-            is_editable: on_input.is_some(),
-            ..self.map_input(|input| input.on_input_maybe(on_input))
-        }
-    }
-
     pub fn on_submit(self, message: Message) -> Self {
         self.map_input(|input| input.on_submit(message))
-    }
-
-    pub fn on_submit_maybe(self, message: Option<Message>) -> Self {
-        self.map_input(|input| input.on_submit_maybe(message))
-    }
-
-    pub fn on_paste(self, on_paste: impl Fn(String) -> Message + 'a) -> Self {
-        self.map_input(|input| input.on_paste(on_paste))
     }
 
     pub fn font(self, font: Renderer::Font) -> Self {
@@ -253,7 +200,7 @@ where
 /// 输入框和按钮必须一眼分得开：按钮是实心淡灰块，输入框是更淡的底 + 一圈细边框，
 /// 聚焦时边框换成强调色。只靠底色时，用户认不出放在卡片里的输入框
 /// （2026-11-10 用户验收反馈）。
-pub fn text_field_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
+pub(crate) fn text_field_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let colors = ui_colors(theme);
     let (background, border) = match status {
         text_input::Status::Active => (0.03, hairline_border(theme, 0.20)),
@@ -272,27 +219,6 @@ pub fn text_field_style(theme: &Theme, status: text_input::Status) -> text_input
         },
         selection: selection_color(theme),
     }
-}
-
-/// 主窗口底部条里的输入框：没有边框，底色比标准输入框浓一点，沉在底部条里；聚焦时照样
-/// 描强调色。顶部的输入框在栏上要像个输入框，底部条是状态栏，描了边就扎眼（用户
-/// 2026-12-07：放在底部的要和顶部不一样）。
-pub fn compact_text_field_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let mut style = text_field_style(theme, status);
-    let background = match status {
-        text_input::Status::Active => 0.06,
-        text_input::Status::Hovered => 0.09,
-        text_input::Status::Focused { .. } => 0.05,
-        text_input::Status::Disabled => 0.03,
-    };
-    style.background = Background::Color(foreground_tint(theme, background));
-    if !matches!(status, text_input::Status::Focused { .. }) {
-        style.border = Border {
-            width: 0.0,
-            ..style.border
-        };
-    }
-    style
 }
 
 /// 输入框和只读文字里选中那段的底色：强调色淡淡一层。
@@ -324,7 +250,7 @@ fn text_area_style(theme: &Theme, status: text_editor::Status) -> text_editor::S
     }
 }
 
-pub fn dropdown_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+pub(crate) fn dropdown_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
     let colors = ui_colors(theme);
     let alpha = match status {
         pick_list::Status::Active => 0.08,
@@ -343,7 +269,7 @@ pub fn dropdown_style(theme: &Theme, status: pick_list::Status) -> pick_list::St
     }
 }
 
-pub fn dropdown_menu_style(theme: &Theme) -> menu::Style {
+pub(crate) fn dropdown_menu_style(theme: &Theme) -> menu::Style {
     let colors = ui_colors(theme);
     menu::Style {
         background: Background::Color(colors.surface_container_high),

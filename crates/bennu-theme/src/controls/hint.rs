@@ -16,7 +16,7 @@ use iced::widget::{tooltip as iced_tooltip, Space, Tooltip};
 use iced::{keyboard, touch, Element, Event, Length, Rectangle, Size, Theme, Vector};
 
 /// 鼠标停这么久提示才出来：只是划过去不冒东西挡视线。0.5 秒是桌面上通行的等待时长。
-pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
 /// 全应用的悬浮提示只从这里来。
 pub fn tooltip<'a, Message, Renderer>(

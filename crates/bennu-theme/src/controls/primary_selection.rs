@@ -83,7 +83,7 @@ impl<Renderer: text::Renderer> SelectionSource for TextEditorSelection<'_, Rende
 ///
 /// iced 的 `TextEditor` 只报告“可聚焦”，不像 `TextInput` 那样再报告“是文字输入”，按键路由
 /// 单凭这个认不出多行文字控件在用键盘。所有文字控件都包着本部件，由它统一补报。
-pub struct FocusedTextControl;
+pub(crate) struct FocusedTextControl;
 
 pub(super) struct PrimarySelection<'a, Message, Theme, Renderer> {
     pub(super) inner: Element<'a, Message, Theme, Renderer>,

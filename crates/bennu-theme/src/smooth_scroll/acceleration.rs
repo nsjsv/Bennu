@@ -31,7 +31,7 @@ struct Notch {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct WheelAcceleration {
+pub(crate) struct WheelAcceleration {
     /// 新的在前。
     recent: Vec<Notch>,
     last: Option<(Instant, Direction)>,

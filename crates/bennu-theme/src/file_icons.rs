@@ -174,13 +174,6 @@ impl FileIcon {
         }
     }
 
-    /// 普通的 svg 部件，要整个染成一种颜色时用（上了色的文件夹）。
-    pub fn tinted_view(self, size: f32) -> Svg<'static, Theme> {
-        Svg::new(self.handle())
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-    }
-
     fn data(self) -> &'static IconData {
         &generated::ICONS[usize::from(self.0)]
     }

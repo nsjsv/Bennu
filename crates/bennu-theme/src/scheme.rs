@@ -10,7 +10,7 @@ use super::{AppearanceMode, UiColorRoles};
 
 /// 一套配色在一种深浅下的全部输入。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SchemeColors {
+pub(crate) struct SchemeColors {
     pub background: Color,
     pub text: Color,
     pub accent: Color,
@@ -227,7 +227,7 @@ pub(super) fn mix(from: Color, to: Color, amount: f32) -> Color {
 }
 
 /// WCAG 2 对比度（1..=21）。
-pub fn contrast_ratio(first: Color, second: Color) -> f32 {
+pub(crate) fn contrast_ratio(first: Color, second: Color) -> f32 {
     let (lighter, darker) = {
         let first = relative_luminance(first);
         let second = relative_luminance(second);

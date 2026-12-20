@@ -19,30 +19,12 @@ mod selectable_text;
 mod spinner;
 mod toggles;
 
-pub use buttons::{
-    destructive_button, destructive_button_style, icon_button, icon_button_style, normal_button,
-    normal_button_style, suggested_button, suggested_button_style, toggle_button_style,
-};
-pub use dropdown::Dropdown;
-pub use escape::on_escape;
-pub use feedback::{
-    full_name_bubble, progress_bar, progress_bar_style, slider, slider_style, tooltip_bubble,
-    tooltip_bubble_style,
-};
-pub use fields::{
-    compact_text_field_style, dropdown, dropdown_menu_style, dropdown_style, inline_text_field,
-    text_area, text_field, text_field_style, TextArea, TextField,
-};
-pub(crate) use hint::gated_tooltip;
-pub use hint::{tooltip, TOOLTIP_DELAY};
-pub use primary_selection::FocusedTextControl;
-pub use selectable_text::{selectable_text, SelectableTextContent};
+pub use buttons::icon_button;
+pub use feedback::slider;
+pub use fields::{dropdown, text_area, TextField};
+pub use hint::tooltip;
 pub use spinner::spinner;
-pub use toggles::{
-    check_box, segmented_choice, segmented_choice_row, switch, SegmentedChoice, SWITCH_HEIGHT,
-    SWITCH_WIDTH,
-};
-pub(crate) use toggles::{segment_style, segment_track_style, SEGMENT_INSET};
+pub use toggles::{segmented_choice_row, switch};
 
 use iced::{Color, Theme};
 
@@ -75,12 +57,3 @@ fn knob_color(theme: &Theme) -> Color {
     }
 }
 
-/// 强调色按钮的悬停/按下：向文字色混一点，深浅主题都能看出变化。
-fn mix(base: Color, toward: Color, amount: f32) -> Color {
-    Color {
-        r: base.r + (toward.r - base.r) * amount,
-        g: base.g + (toward.g - base.g) * amount,
-        b: base.b + (toward.b - base.b) * amount,
-        a: base.a,
-    }
-}

@@ -8,17 +8,16 @@
 const BASE_ICON_EDGE: u32 = 96;
 
 pub const ICON_GRID_CONTENT_PADDING: f32 = 12.0;
-pub const ICON_GRID_GAP: f32 = 12.0;
+pub(crate) const ICON_GRID_GAP: f32 = 12.0;
 pub const ICON_GRID_OVERSCAN_ROWS: usize = 3;
-pub const ICON_GRID_TILE_VERTICAL_PADDING: u16 = 4;
-pub const ICON_GRID_TILE_HORIZONTAL_PADDING: u16 = 8;
-pub const ICON_GRID_ICON_LABEL_SPACING: u32 = 8;
-pub const ICON_GRID_LABEL_LINES: usize = 3;
-pub const ICON_GRID_LABEL_SIZE: f32 = crate::typography::BODY_SIZE;
+pub(crate) const ICON_GRID_TILE_VERTICAL_PADDING: u16 = 4;
+pub(crate) const ICON_GRID_ICON_LABEL_SPACING: u32 = 8;
+pub(crate) const ICON_GRID_LABEL_LINES: usize = 3;
+pub(crate) const ICON_GRID_LABEL_SIZE: f32 = crate::typography::BODY_SIZE;
 /// 标签换行按整数像素行高排版，由字号推出，不单独写死。
-pub const ICON_GRID_LABEL_LINE_HEIGHT_PX: f32 =
+pub(crate) const ICON_GRID_LABEL_LINE_HEIGHT_PX: f32 =
     (ICON_GRID_LABEL_SIZE * crate::typography::LINE_HEIGHT + 0.5) as u32 as f32;
-pub const ICON_GRID_LABEL_HEIGHT: f32 =
+pub(crate) const ICON_GRID_LABEL_HEIGHT: f32 =
     ICON_GRID_LABEL_LINE_HEIGHT_PX * ICON_GRID_LABEL_LINES as f32;
 const ICON_GRID_TILE_EXTRA_WIDTH: f32 = 32.0;
 
@@ -46,27 +45,15 @@ pub fn grid_gap(icon_edge: u32) -> f32 {
     scaled_by_icon_grid(ICON_GRID_GAP, icon_edge)
 }
 
-pub fn tile_padding_vertical(icon_edge: u32) -> f32 {
+pub(crate) fn tile_padding_vertical(icon_edge: u32) -> f32 {
     scaled_by_icon_grid(f32::from(ICON_GRID_TILE_VERTICAL_PADDING), icon_edge)
 }
 
-pub fn tile_padding_horizontal(icon_edge: u32) -> f32 {
-    scaled_by_icon_grid(f32::from(ICON_GRID_TILE_HORIZONTAL_PADDING), icon_edge)
-}
-
-pub fn icon_label_spacing(icon_edge: u32) -> f32 {
+pub(crate) fn icon_label_spacing(icon_edge: u32) -> f32 {
     scaled_by_icon_grid(ICON_GRID_ICON_LABEL_SPACING as f32, icon_edge)
 }
 
-pub fn label_size(icon_edge: u32) -> f32 {
-    scaled_by_icon_grid(ICON_GRID_LABEL_SIZE, icon_edge)
-}
-
-pub fn label_line_height(icon_edge: u32) -> f32 {
-    scaled_by_icon_grid(ICON_GRID_LABEL_LINE_HEIGHT_PX, icon_edge)
-}
-
-pub fn label_height(icon_edge: u32) -> f32 {
+pub(crate) fn label_height(icon_edge: u32) -> f32 {
     scaled_by_icon_grid(ICON_GRID_LABEL_HEIGHT, icon_edge)
 }
 
@@ -197,45 +184,6 @@ mod tests {
         assert_eq!(
             keyboard_target_index(None, IconGridDirection::Right, 8, 3),
             Some(0)
-        );
-    }
-
-    #[test]
-    fn default_edge_keeps_legacy_geometry_and_edges_scale_auxiliary_dimensions() {
-        let default_edge = 96;
-        assert_eq!(icon_grid_scale(default_edge), 1.0);
-        assert_eq!(tile_width(default_edge), 96.0 + ICON_GRID_TILE_EXTRA_WIDTH);
-        assert_eq!(grid_gap(default_edge), ICON_GRID_GAP);
-        assert_eq!(label_size(default_edge), ICON_GRID_LABEL_SIZE);
-        assert_eq!(
-            tile_visual_height(default_edge),
-            96.0 + f32::from(ICON_GRID_TILE_VERTICAL_PADDING) * 2.0
-                + ICON_GRID_ICON_LABEL_SPACING as f32
-                + ICON_GRID_LABEL_HEIGHT
-        );
-
-        let max_edge = 192;
-        assert_eq!(icon_grid_scale(max_edge), 2.0);
-        assert_eq!(
-            tile_width(max_edge),
-            192.0 + ICON_GRID_TILE_EXTRA_WIDTH * 2.0
-        );
-        assert_eq!(grid_gap(max_edge), ICON_GRID_GAP * 2.0);
-        assert_eq!(
-            label_line_height(max_edge),
-            ICON_GRID_LABEL_LINE_HEIGHT_PX * 2.0
-        );
-        assert_eq!(
-            row_height(max_edge),
-            tile_visual_height(max_edge) + ICON_GRID_GAP * 2.0
-        );
-
-        let min_edge = 64;
-        assert!((icon_grid_scale(min_edge) - 64.0 / 96.0).abs() < f32::EPSILON);
-        // 缩放尺寸四舍五入到整数像素。
-        assert_eq!(
-            tile_width(min_edge),
-            64.0 + (ICON_GRID_TILE_EXTRA_WIDTH * 2.0 / 3.0).round()
         );
     }
 

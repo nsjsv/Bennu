@@ -10,12 +10,12 @@ mod inertia;
 mod scroller;
 mod touch;
 
-pub use driver::{smooth_scroll, SmoothScroll};
-pub use inertia::{InertiaStep, MosInertia};
+pub use driver::smooth_scroll;
+pub use inertia::MosInertia;
 pub use touch::{Orientation, ScrollTarget, TouchScroll};
 
-pub const MOS_SCROLL_STEP: f32 = 33.6;
-pub const MOS_SCROLL_SPEED: f32 = 2.70;
+pub(crate) const MOS_SCROLL_STEP: f32 = 33.6;
+pub(crate) const MOS_SCROLL_SPEED: f32 = 2.70;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SmoothScrollDelta {
@@ -24,11 +24,11 @@ pub struct SmoothScrollDelta {
 }
 
 impl SmoothScrollDelta {
-    pub fn is_resting(self) -> bool {
+    pub(crate) fn is_resting(self) -> bool {
         self.x.abs() <= f32::EPSILON && self.y.abs() <= f32::EPSILON
     }
 
-    pub fn magnitude(self) -> f32 {
+    pub(crate) fn magnitude(self) -> f32 {
         self.x.abs().max(self.y.abs())
     }
 }
@@ -36,26 +36,6 @@ impl SmoothScrollDelta {
 /// 触控板手势结束（手指离开）：约定是零位移的像素滚动，见 vendored iced_winit 的事件转换。
 pub fn is_gesture_end(delta: mouse::ScrollDelta) -> bool {
     matches!(delta, mouse::ScrollDelta::Pixels { x, y } if x == 0.0 && y == 0.0)
-}
-
-/// 滚轮往哪边拨：缩放、翻句这类一次走一档的按它走。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WheelDirection {
-    /// 往上（远离用户），y > 0。
-    Up,
-    Down,
-}
-
-/// 竖向拨动的方向；手势结束（[`is_gesture_end`]）没有方向，不是一次往下。
-pub fn wheel_direction(delta: mouse::ScrollDelta) -> Option<WheelDirection> {
-    let (mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. }) = delta;
-    if y > 0.0 {
-        Some(WheelDirection::Up)
-    } else if y < 0.0 {
-        Some(WheelDirection::Down)
-    } else {
-        None
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

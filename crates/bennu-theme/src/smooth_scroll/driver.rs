@@ -61,14 +61,6 @@ pub fn smooth_scroll<'a, Message>(axis: SmoothScrollAxis) -> SmoothScroll<'a, Me
 }
 
 impl<'a, Message: 'a> SmoothScroll<'a, Message> {
-    /// Ctrl+滚轮不滚动，交给应用（调密度档）。
-    pub fn on_ctrl_wheel(
-        mut self,
-        on_ctrl_wheel: impl Fn(mouse::ScrollDelta) -> Message + 'a,
-    ) -> Self {
-        self.on_ctrl_wheel = Some(Rc::new(on_ctrl_wheel));
-        self
-    }
 
     pub fn capture<Theme: 'a, Renderer: iced::advanced::Renderer + 'a>(
         &self,

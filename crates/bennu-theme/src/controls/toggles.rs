@@ -3,35 +3,25 @@
 #![allow(clippy::disallowed_methods)]
 
 use iced::widget::{
-    button, checkbox, container, row, text, tooltip as iced_tooltip, Checkbox, Row, Space,
+    button, container, row, text, tooltip as iced_tooltip, Row, Space,
 };
 use iced::{Alignment, Background, Border, Element, Length, Shadow, Theme, Vector};
 
 use super::feedback::tooltip_bubble;
 use super::hint::tooltip;
 use super::{foreground_tint, knob_color, raised_surface};
-use crate::metrics::{CHECKBOX_RADIUS, CONTROL_HEIGHT, CONTROL_RADIUS};
+use crate::metrics::{CONTROL_HEIGHT, CONTROL_RADIUS};
 use crate::styles::{elevation_shadow_color, muted_text_color};
 use crate::ui_colors;
-
-const CHECKBOX_SIZE: f32 = 16.0;
-const CHECKBOX_SPACING: f32 = 8.0;
 
 const SWITCH_THUMB: f32 = 16.0;
 const SWITCH_PADDING: f32 = 3.0;
 /// 轨道高度由圆点和内边距推出：单独写死会让圆点偏离中线（旧实现 22 ≠ 3+14+3）。
-pub const SWITCH_HEIGHT: f32 = SWITCH_THUMB + 2.0 * SWITCH_PADDING;
-pub const SWITCH_WIDTH: f32 = 2.0 * SWITCH_HEIGHT - 2.0 * SWITCH_PADDING;
+pub(crate) const SWITCH_HEIGHT: f32 = SWITCH_THUMB + 2.0 * SWITCH_PADDING;
+pub(crate) const SWITCH_WIDTH: f32 = 2.0 * SWITCH_HEIGHT - 2.0 * SWITCH_PADDING;
 
 /// 分段选择底槽与选中块之间的缝；工具栏分段按钮组共用。
 pub(crate) const SEGMENT_INSET: f32 = 3.0;
-
-pub fn check_box<'a, Message: 'a>(is_checked: bool) -> Checkbox<'a, Message> {
-    checkbox(is_checked)
-        .size(CHECKBOX_SIZE)
-        .spacing(CHECKBOX_SPACING)
-        .style(check_box_style)
-}
 
 /// 只画开关本身；点击由所在的整行负责（设置行整行就是按钮）。
 pub fn switch<'a, Message: 'a>(is_on: bool) -> Element<'a, Message> {
@@ -68,13 +58,6 @@ pub fn segmented_choice_row<'a, Message: Clone + 'a>(
     choices: Vec<SegmentedChoice<Message>>,
 ) -> Element<'a, Message> {
     segment_track(choices, Length::Fill, Length::FillPortion(1), 8.0)
-}
-
-/// 和 [`segmented_choice_row`] 同一外观，但按文字宽：放在设置行右边，不撑满一行。
-pub fn segmented_choice<'a, Message: Clone + 'a>(
-    choices: Vec<SegmentedChoice<Message>>,
-) -> Element<'a, Message> {
-    segment_track(choices, Length::Shrink, Length::Shrink, 12.0)
 }
 
 fn segment_track<'a, Message: Clone + 'a>(
@@ -126,38 +109,6 @@ fn segment<'a, Message: Clone + 'a>(
             iced_tooltip::Position::Bottom,
         ),
         None => segment.into(),
-    }
-}
-
-fn check_box_style(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
-    let colors = ui_colors(theme);
-    let (is_checked, hovered, disabled) = match status {
-        checkbox::Status::Active { is_checked } => (is_checked, false, false),
-        checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-        checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
-    };
-    let (background, border_color) = if is_checked {
-        let fill = if disabled {
-            foreground_tint(theme, 0.2)
-        } else {
-            colors.primary
-        };
-        (fill, fill)
-    } else {
-        (
-            foreground_tint(theme, if hovered { 0.10 } else { 0.06 }),
-            foreground_tint(theme, if hovered { 0.55 } else { 0.4 }),
-        )
-    };
-    checkbox::Style {
-        background: Background::Color(background),
-        icon_color: colors.on_primary,
-        border: Border {
-            color: border_color,
-            width: 1.5,
-            radius: CHECKBOX_RADIUS.into(),
-        },
-        text_color: disabled.then(|| muted_text_color(theme)),
     }
 }
 

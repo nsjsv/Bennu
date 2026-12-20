@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::animation::{ease_out_cubic, elapsed_fraction_at};
 
-pub const ADDRESS_BAR_TRANSITION_DURATION: Duration = Duration::from_millis(160);
+pub(crate) const ADDRESS_BAR_TRANSITION_DURATION: Duration = Duration::from_millis(160);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BreadcrumbSegmentKind {
@@ -105,72 +105,6 @@ fn append_relative_segments(
             kind,
             is_current: false,
         });
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct BreadcrumbWidthAllocation {
-    pub segment_widths: Vec<f32>,
-    pub content_width: f32,
-    pub overflows: bool,
-}
-
-pub fn allocate_breadcrumb_widths(
-    natural_widths: &[f32],
-    minimum_widths: &[f32],
-    separator_total_width: f32,
-    viewport_width: f32,
-) -> BreadcrumbWidthAllocation {
-    assert_eq!(natural_widths.len(), minimum_widths.len());
-
-    let viewport_width = viewport_width.max(0.0);
-    let separator_total_width = separator_total_width.max(0.0);
-    let natural_widths = natural_widths
-        .iter()
-        .map(|width| width.max(0.0))
-        .collect::<Vec<_>>();
-    let minimum_widths = minimum_widths
-        .iter()
-        .zip(&natural_widths)
-        .map(|(minimum, natural)| minimum.max(0.0).min(*natural))
-        .collect::<Vec<_>>();
-    let natural_content_width = separator_total_width + natural_widths.iter().sum::<f32>();
-
-    if natural_content_width <= viewport_width {
-        return BreadcrumbWidthAllocation {
-            segment_widths: natural_widths,
-            content_width: natural_content_width,
-            overflows: false,
-        };
-    }
-
-    let required_reduction = natural_content_width - viewport_width;
-    let compression_capacity = natural_widths
-        .iter()
-        .zip(&minimum_widths)
-        .map(|(natural, minimum)| natural - minimum)
-        .sum::<f32>();
-
-    if required_reduction >= compression_capacity {
-        let content_width = separator_total_width + minimum_widths.iter().sum::<f32>();
-        return BreadcrumbWidthAllocation {
-            segment_widths: minimum_widths,
-            content_width,
-            overflows: content_width > viewport_width,
-        };
-    }
-
-    let compression_fraction = required_reduction / compression_capacity;
-    let segment_widths = natural_widths
-        .iter()
-        .zip(&minimum_widths)
-        .map(|(natural, minimum)| natural - (natural - minimum) * compression_fraction)
-        .collect::<Vec<_>>();
-
-    BreadcrumbWidthAllocation {
-        segment_widths,
-        content_width: viewport_width,
-        overflows: false,
     }
 }
 
@@ -275,13 +209,13 @@ impl AddressBarTransition {
         self.fraction_at(Instant::now())
     }
 
-    pub fn fraction_at(&self, now: Instant) -> f32 {
+    pub(crate) fn fraction_at(&self, now: Instant) -> f32 {
         let progress = elapsed_fraction_at(self.started_at, now, self.duration);
         let eased_progress = ease_out_cubic(progress);
         self.start_fraction + (self.target_fraction - self.start_fraction) * eased_progress
     }
 
-    pub fn is_complete_at(&self, now: Instant) -> bool {
+    pub(crate) fn is_complete_at(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.started_at) >= self.duration
     }
 
@@ -359,42 +293,6 @@ mod tests {
             .as_bytes(),
             raw_name.as_os_str().as_bytes()
         );
-    }
-
-    #[test]
-    fn natural_widths_are_preserved_when_they_fit() {
-        let allocation = allocate_breadcrumb_widths(&[40.0, 80.0], &[32.0, 32.0], 12.0, 140.0);
-
-        assert_eq!(allocation.segment_widths, vec![40.0, 80.0]);
-        assert_eq!(allocation.content_width, 132.0);
-        assert!(!allocation.overflows);
-    }
-
-    #[test]
-    fn one_long_segment_uses_available_compression() {
-        let allocation = allocate_breadcrumb_widths(&[220.0], &[56.0], 0.0, 120.0);
-
-        assert_eq!(allocation.segment_widths, vec![120.0]);
-        assert_eq!(allocation.content_width, 120.0);
-        assert!(!allocation.overflows);
-    }
-
-    #[test]
-    fn compressible_space_is_shared_without_flattening_short_names() {
-        let allocation = allocate_breadcrumb_widths(&[60.0, 180.0], &[48.0, 48.0], 12.0, 180.0);
-
-        assert!(allocation.segment_widths[0] > 48.0);
-        assert!(allocation.segment_widths[1] > allocation.segment_widths[0]);
-        assert!((allocation.content_width - 180.0).abs() <= f32::EPSILON);
-    }
-
-    #[test]
-    fn minimum_widths_overflow_after_compression_is_exhausted() {
-        let allocation = allocate_breadcrumb_widths(&[100.0, 120.0], &[64.0, 64.0], 12.0, 100.0);
-
-        assert_eq!(allocation.segment_widths, vec![64.0, 64.0]);
-        assert_eq!(allocation.content_width, 140.0);
-        assert!(allocation.overflows);
     }
 
     #[test]

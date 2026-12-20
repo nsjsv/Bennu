@@ -331,7 +331,7 @@ impl TouchScroll {
     }
 
     /// 只在惯性滑动时为真：别处挪过滚动区（拖滚动条、程序跳转）时，驱动器据此停下它。
-    pub fn is_coasting(&self) -> bool {
+    pub(crate) fn is_coasting(&self) -> bool {
         matches!(self.x.motion, Motion::Coasting { .. })
             || matches!(self.y.motion, Motion::Coasting { .. })
     }
@@ -341,7 +341,7 @@ impl TouchScroll {
         self.is_held() || self.next_redraw().is_some()
     }
 
-    pub fn is_held(&self) -> bool {
+    pub(crate) fn is_held(&self) -> bool {
         matches!(self.x.motion, Motion::Held { .. }) || matches!(self.y.motion, Motion::Held { .. })
     }
 

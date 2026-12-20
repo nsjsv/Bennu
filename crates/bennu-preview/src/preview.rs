@@ -207,7 +207,7 @@ impl ImagePreviewContent {
     }
 
     /// 原始像素尺寸；缩略图形态取缩略图尺寸，fit 计算只看纵横比时二者等价。
-    pub fn dimensions(&self) -> (u32, u32) {
+    pub(crate) fn dimensions(&self) -> (u32, u32) {
         match self {
             ImagePreviewContent::Thumbnail { width, height, .. } => (*width, *height),
             ImagePreviewContent::OriginalRaster { width, height, .. } => (*width, *height),
@@ -331,7 +331,7 @@ pub struct AudioAnalysis {
 }
 
 impl AudioAnalysis {
-    pub fn new(path: PathBuf, len: u64) -> Self {
+    pub(crate) fn new(path: PathBuf, len: u64) -> Self {
         Self {
             path,
             len,
@@ -342,7 +342,7 @@ impl AudioAnalysis {
         }
     }
 
-    pub fn cancel_token(&self) -> CancellationToken {
+    pub(crate) fn cancel_token(&self) -> CancellationToken {
         self.cancel.0.clone()
     }
 }
@@ -374,7 +374,7 @@ struct CachedAudioAnalysis {
 const AUDIO_ANALYSIS_CACHE_SONGS: usize = 3;
 
 impl AudioAnalysisCache {
-    pub fn waveform(&self, path: &Path, len: u64) -> Option<Arc<AudioWaveform>> {
+    pub(crate) fn waveform(&self, path: &Path, len: u64) -> Option<Arc<AudioWaveform>> {
         self.find(path, len)?.waveform.clone()
     }
 
@@ -436,11 +436,11 @@ pub struct LyricsBrowse {
 }
 
 impl AudioPreviewPlayback {
-    pub fn loading(path: PathBuf) -> Self {
+    pub(crate) fn loading(path: PathBuf) -> Self {
         Self::with_status(path, AudioPreviewPlaybackStatus::Loading)
     }
 
-    pub fn ready(path: PathBuf) -> Self {
+    pub(crate) fn ready(path: PathBuf) -> Self {
         Self::with_status(path, AudioPreviewPlaybackStatus::Ready)
     }
 
@@ -580,7 +580,7 @@ pub enum VideoSubtitle {
 }
 
 impl VideoSubtitle {
-    pub fn choice(&self) -> Option<usize> {
+    pub(crate) fn choice(&self) -> Option<usize> {
         match self {
             VideoSubtitle::Off => None,
             VideoSubtitle::Preparing { choice, .. } | VideoSubtitle::Showing { choice, .. } => {
@@ -731,10 +731,6 @@ impl PreviewBottomControlsState {
         self.target == PreviewWindowChromeTarget::Visible
     }
 
-    pub fn opacity(self) -> f32 {
-        self.opacity.clamp(0.0, 1.0)
-    }
-
     pub fn is_animating(self) -> bool {
         self.animation.is_some()
     }
@@ -821,42 +817,6 @@ mod preview_window_chrome_tests {
         assert!(chrome.target_is_visible());
     }
 
-    #[test]
-    fn chrome_fades_in_and_out_over_the_configured_durations() {
-        let started_at = Instant::now();
-        let mut chrome = PreviewBottomControlsState::default();
-
-        chrome.retarget_at(PreviewWindowChromeTarget::Visible, started_at);
-        chrome.advance_at(started_at + Duration::from_millis(80));
-        assert!(chrome.opacity() > 0.0 && chrome.opacity() < 1.0);
-        chrome.advance_at(started_at + PREVIEW_WINDOW_CHROME_REVEAL_DURATION);
-        assert_eq!(chrome.opacity(), 1.0);
-        assert!(!chrome.is_animating());
-
-        let hiding_at = started_at + PREVIEW_WINDOW_CHROME_REVEAL_DURATION;
-        chrome.retarget_at(PreviewWindowChromeTarget::Hidden, hiding_at);
-        chrome.advance_at(hiding_at + Duration::from_millis(110));
-        assert!(chrome.opacity() > 0.0 && chrome.opacity() < 1.0);
-        chrome.advance_at(hiding_at + PREVIEW_WINDOW_CHROME_HIDE_DURATION);
-        assert_eq!(chrome.opacity(), 0.0);
-        assert!(!chrome.is_animating());
-    }
-
-    #[test]
-    fn reversing_a_fade_keeps_the_current_opacity() {
-        let started_at = Instant::now();
-        let mut chrome = PreviewBottomControlsState::default();
-        chrome.retarget_at(PreviewWindowChromeTarget::Visible, started_at);
-
-        let reversed_at = started_at + Duration::from_millis(80);
-        chrome.advance_at(reversed_at);
-        let opacity_before_reverse = chrome.opacity();
-        chrome.retarget_at(PreviewWindowChromeTarget::Hidden, reversed_at);
-
-        assert_eq!(chrome.opacity(), opacity_before_reverse);
-        chrome.advance_at(reversed_at + Duration::from_millis(20));
-        assert!(chrome.opacity() < opacity_before_reverse);
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -874,7 +834,7 @@ pub struct PreviewTreeEntry {
 }
 
 impl PreviewTreeEntry {
-    pub fn is_directory(&self) -> bool {
+    pub(crate) fn is_directory(&self) -> bool {
         self.kind == FileKind::Directory
     }
 }

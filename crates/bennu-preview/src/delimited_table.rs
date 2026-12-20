@@ -15,7 +15,7 @@ const DELIMITER_SAMPLE_RECORDS: usize = 20;
 const CANDIDATE_DELIMITERS: &[u8; 4] = b",;\t|";
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct DelimitedTable {
+pub(crate) struct DelimitedTable {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
     /// 文件比读到的多，或者行数到了上限。
@@ -24,7 +24,7 @@ pub struct DelimitedTable {
 
 impl DelimitedTable {
     /// `head` 是文件开头解码出的文字；`head_is_whole_file` 为假时它的最后一条记录可能被截断。
-    pub fn parse(head: &str, head_is_whole_file: bool) -> Self {
+    pub(crate) fn parse(head: &str, head_is_whole_file: bool) -> Self {
         let delimiter = sniff_delimiter(head);
         let mut records: Vec<Vec<String>> = reader(head, delimiter)
             .records()

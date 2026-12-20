@@ -13,9 +13,7 @@ use bennu_theme::entry_badges::EntryBadge;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use file_core::{type_family_by_name, DirectoryEntry, FileKind, TypeFamily};
-use iced::Element;
 
-use crate::folder_looks::IconToneStyle;
 
 /// 一个条目的图标：彩色图标自带颜色；单色图标跟着文字色、选中色染色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,18 +31,6 @@ impl EntryIcon {
         }
     }
 
-    /// `tone` 只给单色图标染色：彩色图标选中时也不变色（选中的底色是强调色调淡的，看得清）。
-    pub fn view<Message: 'static>(
-        self,
-        size: f32,
-        tone: IconToneStyle,
-        opacity: f32,
-    ) -> Element<'static, Message> {
-        match self {
-            Self::Colored(icon) => icon.view(size).opacity(opacity).into(),
-            Self::Monochrome(symbol) => symbol.view(size).style(tone).opacity(opacity).into(),
-        }
-    }
 }
 
 /// 列表里的条目：类别第一次问起时算好记在条目里，滚动时不再查类型库。链接画它指向的东西（按链接的

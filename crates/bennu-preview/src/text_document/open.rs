@@ -42,7 +42,7 @@ pub enum TextJump {
 /// 落点行在视口里的位置：顶到视口顶部；（文件末尾）贴住视口底部；（搜索、跳行）已经看得见
 /// 就不动，看不见就放到视口约三分之一高处。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JumpPlace {
+pub(crate) enum JumpPlace {
     Top,
     Bottom,
     Reveal,
@@ -103,12 +103,6 @@ impl std::fmt::Debug for TextOpened {
             .field("len", &self.stamp.len)
             .field("rows", &self.batch.rows.len())
             .finish_non_exhaustive()
-    }
-}
-
-impl TextOpened {
-    pub fn format(&self) -> TextPreviewFormat {
-        self.format
     }
 }
 

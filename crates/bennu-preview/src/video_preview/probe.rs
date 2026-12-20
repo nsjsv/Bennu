@@ -66,7 +66,7 @@ pub struct SubtitleTrack {
 
 impl VideoStreamFacts {
     /// 显示出来的宽高：转正、把非方形像素（DVD 等）拉成方形之后。
-    pub fn display_size(&self) -> (f64, f64) {
+    pub(crate) fn display_size(&self) -> (f64, f64) {
         let quarter_turn = self.rotation % 180 == 90;
         let (width, height, (aspect_x, aspect_y)) = if quarter_turn {
             (

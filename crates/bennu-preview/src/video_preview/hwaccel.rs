@@ -77,7 +77,7 @@ static STARTED: Once = Once::new();
 static DECODER: OnceLock<Option<HardwareDecoder>> = OnceLock::new();
 
 /// 开始在后台探测（只探一次），不阻塞调用方。
-pub(crate) fn start_detection() {
+pub fn start_detection() {
     STARTED.call_once(|| {
         // 起不了线程就不探，一直用 CPU 解。
         let _ = std::thread::Builder::new()

@@ -21,7 +21,7 @@ pub(crate) struct RemotePreviewCacheRequest {
 }
 
 impl RemotePreviewCacheRequest {
-    pub fn new(source_path: PathBuf, cache_dir: PathBuf, cancel: CancellationToken) -> Self {
+    pub(crate) fn new(source_path: PathBuf, cache_dir: PathBuf, cancel: CancellationToken) -> Self {
         Self {
             source_path,
             cache_dir,

@@ -45,16 +45,6 @@ pub trait ScrollTarget {
     fn extent(&self, orientation: Orientation) -> f32;
 }
 
-/// 一根轴上能滚到 `0..=max`（`max` 不大于 0 就是不能滚）时，滚 `delta` 滚过的和越过边缘的。
-pub(super) fn split_at_edges(offset: f32, max: f32, delta: f32) -> (f32, f32) {
-    if max <= 0.0 {
-        return (0.0, 0.0);
-    }
-    let target = offset + delta;
-    let reached = target.clamp(0.0, max);
-    (reached - offset, target - reached)
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 enum Motion {
     #[default]
@@ -328,12 +318,6 @@ impl TouchScroll {
             return Some(window::RedrawRequest::At(*last_input + RELEASE_AFTER));
         }
         None
-    }
-
-    /// 只在惯性滑动时为真：别处挪过滚动区（拖滚动条、程序跳转）时，驱动器据此停下它。
-    pub(crate) fn is_coasting(&self) -> bool {
-        matches!(self.x.motion, Motion::Coasting { .. })
-            || matches!(self.y.motion, Motion::Coasting { .. })
     }
 
     /// 手指按着，或者还在滑、在弹。

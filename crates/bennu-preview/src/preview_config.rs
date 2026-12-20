@@ -395,7 +395,7 @@ impl PlaybackSpeed {
             .unwrap_or(self)
     }
 
-    pub fn slower(self) -> PlaybackSpeed {
+    pub(crate) fn slower(self) -> PlaybackSpeed {
         Self::STEPS
             .into_iter()
             .rev()
@@ -412,7 +412,7 @@ impl PlaybackSpeed {
     }
 
     /// 「1×」「1.25×」：浮点的 Display 不带多余的零。
-    pub fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         format!("{}×", self.factor())
     }
 }

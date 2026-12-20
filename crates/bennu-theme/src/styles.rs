@@ -46,17 +46,6 @@ pub(crate) fn button_pressed_surface_color(theme: &Theme) -> Color {
     ui_colors(theme).surface_container_highest
 }
 
-/// 应用内容底：窗口级背景色 + 默认正文色。自 app-ui appearance.rs
-/// 下沉（预览面板 surface 消费）；app-ui re-export 维持调用路径。
-pub fn app_content_style(theme: &Theme) -> container::Style {
-    let colors = ui_colors(theme);
-    container::Style {
-        background: Some(Background::Color(colors.background)),
-        text_color: Some(colors.on_background),
-        ..container::Style::default()
-    }
-}
-
 /// 右键菜单、下拉、工具提示这类浮在内容上的小层：浅浅一层的底、细边、圆角，再加一层
 /// 淡阴影，压在什么背景上都看得出边。底色不用更亮的浮起层：深色下那层和悬停一样亮，
 /// 菜单行悬停会看不出来。

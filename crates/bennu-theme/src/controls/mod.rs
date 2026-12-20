@@ -22,9 +22,6 @@ mod toggles;
 pub use buttons::icon_button;
 pub use feedback::slider;
 pub use fields::{dropdown, text_area, TextField};
-pub use hint::tooltip;
-pub use spinner::spinner;
-pub use toggles::{segmented_choice_row, switch};
 
 use iced::{Color, Theme};
 
@@ -35,16 +32,6 @@ pub(crate) fn foreground_tint(theme: &Theme, alpha: f32) -> Color {
     Color {
         a: alpha,
         ..ui_colors(theme).on_surface
-    }
-}
-
-/// 比底槽更“抬起”的面（分段选择的选中块）：浅色主题用最白的面；深色主题里
-/// 越亮越靠前，所以叠一层更浓的前景色，而不是取某个固定的面色（可能比底槽还暗）。
-fn raised_surface(theme: &Theme) -> Color {
-    let colors = ui_colors(theme);
-    match colors.mode {
-        AppearanceMode::Light => colors.surface_container_lowest,
-        AppearanceMode::Dark => foreground_tint(theme, 0.16),
     }
 }
 

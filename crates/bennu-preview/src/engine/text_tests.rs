@@ -45,7 +45,7 @@ async fn drive(engine: &mut PreviewEngine, task: Task<PreviewMessage>) {
             continue;
         };
         while let Some(action) = stream.next().await {
-            if let crate::task::Action::Output(message) = action {
+            if let tondo_ui::task::Action::Output(message) = action {
                 if let Ok(next) = engine.handle(message) {
                     pending.push(next);
                 }

@@ -53,14 +53,14 @@ pub enum DocumentTextLayer {
 
 /// 一处匹配：某页从第几个词到第几个词（含）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextMatch {
+pub(crate) struct TextMatch {
     pub page: usize,
     pub first_word: usize,
     pub last_word: usize,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct DocumentSearch {
+pub(crate) struct DocumentSearch {
     pub query: String,
     pub case_sensitive: bool,
     pub matches: Vec<TextMatch>,
@@ -68,7 +68,7 @@ pub struct DocumentSearch {
 }
 
 impl DocumentSearch {
-    pub fn summary(&self, layer: &DocumentTextLayer) -> Option<SearchSummary> {
+    pub(crate) fn summary(&self, layer: &DocumentTextLayer) -> Option<SearchSummary> {
         if self.query.trim().is_empty() {
             return None;
         }
@@ -83,7 +83,7 @@ impl DocumentSearch {
     }
 
     /// 重新找全部匹配；当前那处挑 `from_page` 起的第一处。
-    pub fn refresh(&mut self, text: &DocumentText, from_page: usize) {
+    pub(crate) fn refresh(&mut self, text: &DocumentText, from_page: usize) {
         self.matches = find_matches(text, &self.query, self.case_sensitive);
         self.current = self
             .matches
@@ -93,7 +93,7 @@ impl DocumentSearch {
     }
 
     /// 下一处/上一处，到头绕回。
-    pub fn step(&mut self, direction: SearchDirection) {
+    pub(crate) fn step(&mut self, direction: SearchDirection) {
         let count = self.matches.len();
         if count == 0 {
             self.current = None;
@@ -106,7 +106,7 @@ impl DocumentSearch {
         });
     }
 
-    pub fn current_match(&self) -> Option<TextMatch> {
+    pub(crate) fn current_match(&self) -> Option<TextMatch> {
         self.matches.get(self.current?).copied()
     }
 }
@@ -128,7 +128,7 @@ pub(crate) struct DocumentSelection {
 
 impl DocumentSelection {
     /// 整个词：双击。
-    pub fn word(page: usize, word: usize, text: &DocumentText) -> Option<Self> {
+    pub(crate) fn word(page: usize, word: usize, text: &DocumentText) -> Option<Self> {
         let graphemes = grapheme_count(&text.pages.get(page)?.words.get(word)?.text);
         Some(Self {
             anchor: TextPosition {
@@ -190,7 +190,7 @@ impl DocumentSelection {
     }
 
     /// 复制出来的文字：词之间空格，行末换行，页之间空一行；词选了一半就只取那一半。
-    pub fn text(&self, text: &DocumentText) -> String {
+    pub(crate) fn text(&self, text: &DocumentText) -> String {
         let (start, end) = self.ordered();
         let mut copied = String::new();
         for page in start.page..=end.page {
@@ -289,7 +289,7 @@ pub(crate) fn find_matches(text: &DocumentText, query: &str, case_sensitive: boo
 
 /// pdftotext `-bbox-layout` 的输出（XHTML）：`page` > … > `line` > `word`，词带四个坐标（点）。
 /// 坐标已按页面旋转换成显示方向，按显示出来的页宽页高（`page_sizes`，点）换成比例。
-pub(crate) fn parse_bbox_layout(xml: &str, page_sizes: &[(f64, f64)]) -> Result<DocumentText, String> {
+pub fn parse_bbox_layout(xml: &str, page_sizes: &[(f64, f64)]) -> Result<DocumentText, String> {
     // 输出开头带 XHTML 的 DOCTYPE；不去读外部 DTD，只允许它出现。
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,

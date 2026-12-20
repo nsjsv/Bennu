@@ -55,7 +55,7 @@ impl Direction {
 
 impl WheelAcceleration {
     /// 这次拨动（`notches` 格）的距离该乘几倍。
-    pub fn multiplier(&mut self, delta: SmoothScrollDelta, notches: f32, now: Instant) -> f32 {
+    pub(crate) fn multiplier(&mut self, delta: SmoothScrollDelta, notches: f32, now: Instant) -> f32 {
         let direction = Direction::of(delta);
         let gap_ms = self
             .last

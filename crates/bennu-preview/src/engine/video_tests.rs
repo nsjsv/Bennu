@@ -409,7 +409,7 @@ async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
     };
     let mut outputs = Vec::new();
     while let Some(action) = stream.next().await {
-        if let crate::task::Action::Output(message) = action {
+        if let tondo_ui::task::Action::Output(message) = action {
             outputs.push(message);
         }
     }

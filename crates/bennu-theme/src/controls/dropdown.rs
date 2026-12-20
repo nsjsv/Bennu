@@ -33,11 +33,6 @@ where
         Self { pick_list }
     }
 
-    pub fn width(self, width: impl Into<Length>) -> Self {
-        Self {
-            pick_list: self.pick_list.width(width),
-        }
-    }
 }
 
 fn is_escape_press(event: &Event) -> bool {

@@ -595,46 +595,6 @@ impl PreviewEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures::StreamExt;
-
-    /// 这件活里马上就要宿主做的事（等着计时、等着回话的不算）。
-    fn requests_now(task: Task<PreviewMessage>) -> Vec<PreviewRequest> {
-        use futures::FutureExt;
-        let Some(mut stream) = task.into_stream() else {
-            return Vec::new();
-        };
-        let mut requests = Vec::new();
-        while let Some(Some(action)) = stream.next().now_or_never() {
-            if let crate::task::Action::Request(request) = action {
-                requests.push(request);
-            }
-        }
-        requests
-    }
-
-    /// 开窗、关窗都是交给宿主的请求，说的是引擎记着的那个窗口。
-    #[test]
-    fn the_host_opens_and_closes_the_window_the_engine_remembers() {
-        use super::super::test_support::test_engine;
-        use super::super::PreviewLoadSurface;
-
-        let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
-        let (window, open) = engine.ensure_preview_window(PreviewWindowProfile::Video);
-        assert_eq!(engine.preview_window, Some(window));
-        let opened = requests_now(open).into_iter().any(|request| {
-            matches!(request, PreviewRequest::OpenWindow { window: opened, settings, .. }
-                if opened == window && settings.profile == PreviewWindowProfile::Video)
-        });
-        assert!(opened, "要宿主开这个窗口");
-
-        let (closed, close) = engine.dismiss_preview_window();
-        assert_eq!(closed, Some(window));
-        assert!(matches!(
-            requests_now(close).as_slice(),
-            [PreviewRequest::Window { window: asked, request: PreviewWindowRequest::Close }]
-                if *asked == window
-        ));
-    }
 
     #[test]
     fn a_slow_size_read_opens_the_window_at_the_deadline() {

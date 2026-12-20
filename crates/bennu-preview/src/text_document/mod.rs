@@ -31,9 +31,8 @@ pub(crate) use highlight::{highlight_worker, HighlightStart, HighlightedRows};
 pub(crate) use index::{IndexProgress, LineCountStatus};
 pub(crate) use open::{FileChange, JumpPlace, RowBatch, TextJump, TextOpened};
 pub(crate) use rows::{TextPosition, TextRow};
-pub use search_scan::SearchQuery;
 pub(crate) use search_scan::{SearchDirection, TextMatch};
-pub use watch::text_file_watch_subscription;
+pub(crate) use watch::text_file_watch_subscription;
 
 pub(crate) use index::{count_lines, line_start_for_number, IndexCursor, LineSeek};
 pub(crate) use open::{check_file_change, open_text, read_rows, FileStamp};
@@ -76,7 +75,7 @@ pub struct TextViewport {
 /// 给查看器的跳转指令：revision 变了就把锚点放到 `row`；带 `cursor` 时光标移过去、选区
 /// 清掉（搜索、跳行）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ViewerJump {
+pub(crate) struct ViewerJump {
     pub revision: u64,
     pub row: u64,
     pub place: JumpPlace,
@@ -125,12 +124,6 @@ pub enum ClipboardTarget {
 }
 
 impl ClipboardTarget {
-    pub(crate) fn kind(self) -> iced::advanced::clipboard::Kind {
-        match self {
-            Self::Standard => iced::advanced::clipboard::Kind::Standard,
-            Self::Primary => iced::advanced::clipboard::Kind::Primary,
-        }
-    }
 }
 
 /// 后台读取的回复；内容只有引擎和文档看得懂。
@@ -340,19 +333,19 @@ impl TextPreviewDocument {
         (document, reads)
     }
 
-    pub fn id(&self) -> u64 {
+    pub(crate) fn id(&self) -> u64 {
         self.id
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    pub fn format(&self) -> TextPreviewFormat {
+    pub(crate) fn format(&self) -> TextPreviewFormat {
         self.format
     }
 
-    pub fn encoding(&self) -> &'static encoding_rs::Encoding {
+    pub(crate) fn encoding(&self) -> &'static encoding_rs::Encoding {
         self.decoding.encoding()
     }
 
@@ -380,11 +373,11 @@ impl TextPreviewDocument {
         &self.stamp
     }
 
-    pub fn len(&self) -> u64 {
+    pub(crate) fn len(&self) -> u64 {
         self.stamp.len
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.stamp.len <= self.decoding.data_start()
     }
 
@@ -392,12 +385,12 @@ impl TextPreviewDocument {
         self.decoding.data_start()
     }
 
-    pub fn rows(&self) -> &VecDeque<TextRow> {
+    pub(crate) fn rows(&self) -> &VecDeque<TextRow> {
         &self.rows
     }
 
     /// 起点为 `start` 的行在窗口里的下标；不在窗口里时是它该插入的位置。
-    pub fn row_index(&self, start: u64) -> Result<usize, usize> {
+    pub(crate) fn row_index(&self, start: u64) -> Result<usize, usize> {
         self.rows.binary_search_by_key(&start, |row| row.start)
     }
 
@@ -415,21 +408,21 @@ impl TextPreviewDocument {
         self.at_start
     }
 
-    pub fn at_end(&self) -> bool {
+    pub(crate) fn at_end(&self) -> bool {
         self.at_end
     }
 
     /// 窗口内容（行、行号）变过就加一，查看器据此刷新。
-    pub fn revision(&self) -> u64 {
+    pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
 
-    pub fn jump(&self) -> Option<ViewerJump> {
+    pub(crate) fn jump(&self) -> Option<ViewerJump> {
         self.jump
     }
 
     /// 查看器最近报告的可见范围（改编码、文件改写重新打开时据此保位置）。
-    pub fn viewport(&self) -> Option<TextViewport> {
+    pub(crate) fn viewport(&self) -> Option<TextViewport> {
         self.viewport
     }
 
@@ -462,7 +455,7 @@ impl TextPreviewDocument {
         }
     }
 
-    pub fn markdown(&self) -> Option<&Document> {
+    pub(crate) fn markdown(&self) -> Option<&Document> {
         self.markdown.as_deref()
     }
 
@@ -471,7 +464,7 @@ impl TextPreviewDocument {
         self.markdown.clone()
     }
 
-    pub fn table(&self) -> Option<&DelimitedTable> {
+    pub(crate) fn table(&self) -> Option<&DelimitedTable> {
         self.table.as_deref()
     }
 
@@ -758,11 +751,6 @@ impl TextPreviewDocument {
 
 #[cfg(test)]
 impl TextPreviewDocument {
-    /// 测试用：换一个文档 id（模拟打开了另一个文件）。
-    pub(crate) fn reidentified_for_tests(mut document: Self, id: u64) -> Self {
-        document.id = id;
-        document
-    }
 }
 
 /// 测试用：把内存里的 UTF-8 字节当成文件打开，窗口读在 `jump` 处。

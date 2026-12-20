@@ -9,14 +9,12 @@
 use std::borrow::Borrow;
 
 use iced::advanced::text::{self, highlighter::PlainText};
-use iced::advanced::widget;
-use iced::alignment;
 use iced::overlay::menu;
 use iced::widget::pick_list;
 use iced::widget::text::LineHeight;
 use iced::widget::text_editor::{self, TextEditor};
 use iced::widget::text_input::{self, TextInput};
-use iced::{Background, Border, Color, Element, Length, Padding, Pixels, Shadow, Theme, Vector};
+use iced::{Background, Border, Color, Element, Pixels, Shadow, Theme, Vector};
 
 use super::dropdown::Dropdown;
 use super::foreground_tint;
@@ -47,56 +45,6 @@ pub struct TextField<'a, Message: Clone, Renderer: text::Renderer = iced::Render
 
 impl<'a, Message: Clone, Renderer: text::Renderer> TextField<'a, Message, Renderer> {
 
-    fn map_input(
-        self,
-        change: impl FnOnce(
-            TextInput<'a, Message, Theme, Renderer>,
-        ) -> TextInput<'a, Message, Theme, Renderer>,
-    ) -> Self {
-        Self {
-            input: change(self.input),
-            ..self
-        }
-    }
-
-    pub fn id(self, id: impl Into<widget::Id>) -> Self {
-        self.map_input(|input| input.id(id))
-    }
-
-    pub fn on_submit(self, message: Message) -> Self {
-        self.map_input(|input| input.on_submit(message))
-    }
-
-    pub fn font(self, font: Renderer::Font) -> Self {
-        self.map_input(|input| input.font(font))
-    }
-
-    pub fn width(self, width: impl Into<Length>) -> Self {
-        self.map_input(|input| input.width(width))
-    }
-
-    pub fn padding<P: Into<Padding>>(self, padding: P) -> Self {
-        self.map_input(|input| input.padding(padding))
-    }
-
-    pub fn size(self, size: impl Into<Pixels>) -> Self {
-        self.map_input(|input| input.size(size))
-    }
-
-    pub fn line_height(self, line_height: impl Into<LineHeight>) -> Self {
-        self.map_input(|input| input.line_height(line_height))
-    }
-
-    pub fn align_x(self, alignment: impl Into<alignment::Horizontal>) -> Self {
-        self.map_input(|input| input.align_x(alignment))
-    }
-
-    pub fn style(
-        self,
-        style: impl Fn(&Theme, text_input::Status) -> text_input::Style + 'a,
-    ) -> Self {
-        self.map_input(|input| input.style(style))
-    }
 }
 
 impl<'a, Message, Renderer> From<TextField<'a, Message, Renderer>>
@@ -136,13 +84,6 @@ impl<'a, Message: Clone, Renderer: text::Renderer> TextArea<'a, Message, Rendere
         }
     }
 
-    pub fn placeholder(self, placeholder: impl text::IntoFragment<'a>) -> Self {
-        Self {
-            editor: self.editor.placeholder(placeholder),
-            ..self
-        }
-    }
-
     /// 和 `TextEditor` 一样：不挂 `on_action` 的输入区是禁用的。
     pub fn on_action(self, on_edit: impl Fn(text_editor::Action) -> Message + 'a) -> Self {
         Self {
@@ -152,12 +93,6 @@ impl<'a, Message: Clone, Renderer: text::Renderer> TextArea<'a, Message, Rendere
         }
     }
 
-    pub fn height(self, height: impl Into<Length>) -> Self {
-        Self {
-            editor: self.editor.height(height),
-            ..self
-        }
-    }
 }
 
 impl<'a, Message, Renderer> From<TextArea<'a, Message, Renderer>>

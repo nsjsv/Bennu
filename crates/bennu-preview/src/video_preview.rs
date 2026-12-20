@@ -29,18 +29,18 @@ pub(crate) mod test_fixtures;
 pub(crate) use clock::PlaybackClock;
 pub(crate) use frames::FramePlan;
 use frames::StillDecode;
-pub(crate) use frames::{SeekPrecision, FALLBACK_DISPLAY};
-pub(crate) use hwaccel::start_detection as start_hwaccel_detection;
+pub use frames::{SeekPrecision, FALLBACK_DISPLAY};
+pub use hwaccel::start_detection as start_hwaccel_detection;
 pub use probe::{VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix};
 pub(crate) use probe::{AudioTrack, SubtitleTrack, VideoProbeError};
 pub(crate) use storyboard::{
     storyboard_cell_size, storyboard_cells, StoryboardSheet, CELL_LONG_EDGE,
 };
 pub(crate) use storyboard::VideoStoryboard;
-pub(crate) use subtitles::{
+pub use subtitles::{
     default_subtitle, find_external_subtitles, prepare_subtitle, subtitle_choices,
 };
-pub(crate) use subtitles::{SubtitleBurn, SubtitleChoice};
+pub use subtitles::{SubtitleBurn, SubtitleChoice};
 
 /// ffmpeg 出错时只留 stderr 末尾这么多字节，防止管道写满把它卡死。
 const STDERR_TAIL_BYTES: usize = 16 * 1024;

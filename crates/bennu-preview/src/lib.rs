@@ -9,13 +9,13 @@ pub mod image_preview_viewport;
 // preview 模块；app-ui 的 model.rs re-export 维持 crate::model::* 路径。
 pub mod preview;
 // 缓动单源在 bennu-theme，preview 模块经 crate::animation:: 路径消费。
-pub mod animation;
+pub(crate) mod animation;
 // 字节进度分数随 RemotePreviewDownload 下沉；app-ui 侧 re-export 单源消费。
 pub(crate) mod operation_progress;
 // 纯搬移：rodio 音频预览运行时自 app-ui 下沉；app-ui 经 main.rs 的
 // re-export 维持 crate::audio_preview::* 调用路径不变。
-pub mod audio_preview;
-pub mod text_highlight;
+pub(crate) mod audio_preview;
+pub(crate) mod text_highlight;
 // 纯搬移：文本预览模型（分块/行索引/Markdown 模式）自 app-ui 下沉；
 // 纯 std 实现，无宿主耦合。
 pub mod text_find_bar;
@@ -138,7 +138,7 @@ pub mod commands;
 // PreviewEngine 状态机聚合体（预览字段自 app-ui FileBrowser 下沉的
 // 组合宿主），Message::Preview 路由的引擎侧入口。
 pub mod engine;
-pub mod subscription;
+pub(crate) mod subscription;
 pub mod task;
 pub mod tondo_panel;
 // Tondo 的文本查看器和它用的纵向位置（和界面框架无关）。

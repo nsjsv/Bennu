@@ -48,15 +48,15 @@ struct AudioPreviewHandles {
 }
 
 impl AudioPreviewRuntime {
-    pub fn play(&self) {
+    pub(crate) fn play(&self) {
         self.handles.player.play();
     }
 
-    pub fn pause(&self) {
+    pub(crate) fn pause(&self) {
         self.handles.player.pause();
     }
 
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.handles.player.stop();
     }
 
@@ -77,7 +77,7 @@ impl AudioPreviewRuntime {
         Ok(())
     }
 
-    pub fn track(&self) -> usize {
+    pub(crate) fn track(&self) -> usize {
         self.handles
             .track
             .load(std::sync::atomic::Ordering::Acquire)
@@ -91,7 +91,7 @@ impl AudioPreviewRuntime {
         self.seek_to(position)
     }
 
-    pub fn speed(&self) -> PlaybackSpeed {
+    pub(crate) fn speed(&self) -> PlaybackSpeed {
         *self
             .handles
             .speed
@@ -120,11 +120,11 @@ impl AudioPreviewRuntime {
         self.handles.player.set_volume(volume.clamp(0.0, 1.0));
     }
 
-    pub fn position(&self) -> Duration {
+    pub(crate) fn position(&self) -> Duration {
         self.handles.exchange.position()
     }
 
-    pub fn is_finished(&self) -> bool {
+    pub(crate) fn is_finished(&self) -> bool {
         self.handles.exchange.has_ended()
     }
 

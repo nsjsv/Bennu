@@ -18,7 +18,7 @@ pub(crate) const MAX_DOCUMENT_PAGES: usize = 10_000;
 /// 缩放相对「铺满宽度」：最小一半，最大四倍，按钮和按键一档 1.25 倍。
 pub(crate) const DOCUMENT_MIN_ZOOM: f32 = 0.5;
 pub(crate) const DOCUMENT_MAX_ZOOM: f32 = 4.0;
-pub(crate) const DOCUMENT_ZOOM_STEP: f32 = 1.25;
+pub const DOCUMENT_ZOOM_STEP: f32 = 1.25;
 const DOCUMENT_PAGE_SIDE_MARGIN: f32 = 12.0;
 const DOCUMENT_PAGE_GAP: f32 = 12.0;
 
@@ -48,7 +48,7 @@ pub struct DocumentViewportKey {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct DocumentPrepareRequest {
+pub struct DocumentPrepareRequest {
     pub key: DocumentPreviewRequestKey,
     /// Office 转换出来的 PDF 不能超过它（用户的文件本身在预览开始时已过了大小关）。
     pub max_file_bytes: u64,
@@ -108,7 +108,7 @@ pub enum DocumentPrepareOutcome {
 }
 
 impl DocumentPrepareOutcome {
-    pub fn key(&self) -> &DocumentPreviewRequestKey {
+    pub(crate) fn key(&self) -> &DocumentPreviewRequestKey {
         match self {
             Self::Ready(prepared) => &prepared.key,
             Self::Cancelled(key) | Self::Failed(key, _) => key,
@@ -117,13 +117,13 @@ impl DocumentPrepareOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DocumentScaleAxis {
+pub enum DocumentScaleAxis {
     Width(u32),
     Height(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DocumentPageRenderPlan {
+pub struct DocumentPageRenderPlan {
     pub width: u32,
     pub height: u32,
     pub estimated_rgba_bytes: u64,
@@ -131,7 +131,7 @@ pub(crate) struct DocumentPageRenderPlan {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct DocumentPageRenderRequest {
+pub struct DocumentPageRenderRequest {
     pub key: DocumentPageRequestKey,
     pub workspace: Arc<DocumentPreviewWorkspace>,
     pub plan: DocumentPageRenderPlan,
@@ -156,7 +156,7 @@ pub enum DocumentPageRenderOutcome {
 }
 
 impl DocumentPageRenderOutcome {
-    pub fn key(&self) -> &DocumentPageRequestKey {
+    pub(crate) fn key(&self) -> &DocumentPageRequestKey {
         match self {
             Self::Ready(result) => &result.key,
             Self::Cancelled(key) | Self::Failed(key, _) => key,
@@ -289,7 +289,7 @@ pub struct PagedDocumentPreview {
 }
 
 impl PagedDocumentPreview {
-    pub fn new(
+    pub(crate) fn new(
         prepared: PreparedDocumentPreview,
         document_cancellation: CancellationToken,
         preview_width: f32,
@@ -386,7 +386,7 @@ impl PagedDocumentPreview {
         }
     }
 
-    pub fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         self.document_cancellation.cancel();
         self.render_cancellation.cancel();
     }
@@ -413,14 +413,14 @@ impl PagedDocumentPreview {
         true
     }
 
-    pub fn resize(&mut self, preview_width: f32, preview_height: f32) -> Result<f32, String> {
+    pub(crate) fn resize(&mut self, preview_width: f32, preview_height: f32) -> Result<f32, String> {
         if self.preview_width == preview_width && self.preview_height == preview_height {
             return Ok(self.viewport_offset);
         }
         self.relayout(preview_width, preview_height, self.zoom)
     }
 
-    pub fn zoom(&self) -> f32 {
+    pub(crate) fn zoom(&self) -> f32 {
         self.zoom
     }
 
@@ -724,7 +724,7 @@ fn clamp_viewport_offset(offset: f32, viewport_height: f32, content_height: f32)
 mod paging;
 #[path = "model/text_state.rs"]
 mod text_state;
-pub(crate) use text_state::PageMarkKind;
+pub use text_state::PageMarkKind;
 
 #[cfg(test)]
 #[path = "model/tests.rs"]

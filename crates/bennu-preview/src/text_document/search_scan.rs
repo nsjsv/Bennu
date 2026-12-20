@@ -24,7 +24,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 /// 搜索词：字面量；默认不分大小写。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SearchQuery {
+pub(crate) struct SearchQuery {
     pub text: String,
     pub case_sensitive: bool,
 }
@@ -73,7 +73,7 @@ impl SearchMatcher {
 
 /// 一处匹配：所在原始行的行首与起止位置（终点可以在同一原始行的下一段）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextMatch {
+pub(crate) struct TextMatch {
     pub line_start: u64,
     pub start: TextPosition,
     pub end: TextPosition,

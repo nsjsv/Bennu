@@ -37,7 +37,7 @@ impl ImagePreviewViewport {
     }
 
     /// 显示出来的大小相对原图像素的百分比。
-    pub fn zoom_percent(&self, source_width: u32, fit: Size, display_scale: f32) -> f32 {
+    pub(crate) fn zoom_percent(&self, source_width: u32, fit: Size, display_scale: f32) -> f32 {
         self.scale / Self::actual_size_scale(source_width, fit, display_scale) * 100.0
     }
 
@@ -91,7 +91,7 @@ impl ImagePreviewViewport {
         self.pointer = Some(position);
     }
 
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
 
@@ -115,14 +115,14 @@ pub struct ImageViewports {
 }
 
 impl ImageViewports {
-    pub fn of(&self, surface: PreviewLoadSurface) -> &ImagePreviewViewport {
+    pub(crate) fn of(&self, surface: PreviewLoadSurface) -> &ImagePreviewViewport {
         match surface {
             PreviewLoadSurface::StandaloneWindow => &self.window,
             PreviewLoadSurface::RightDockedPanel => &self.panel,
         }
     }
 
-    pub fn of_mut(&mut self, surface: PreviewLoadSurface) -> &mut ImagePreviewViewport {
+    pub(crate) fn of_mut(&mut self, surface: PreviewLoadSurface) -> &mut ImagePreviewViewport {
         match surface {
             PreviewLoadSurface::StandaloneWindow => &mut self.window,
             PreviewLoadSurface::RightDockedPanel => &mut self.panel,

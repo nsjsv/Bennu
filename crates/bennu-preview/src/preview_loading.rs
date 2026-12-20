@@ -27,7 +27,7 @@ use crate::video_preview::{
     find_external_subtitles, probe_video_preview, subtitle_choices, VideoProbeError,
 };
 
-pub async fn load_preview(
+pub(crate) async fn load_preview(
     path: PathBuf,
     kind: FileKind,
     rules: &PreviewExtensionRules,

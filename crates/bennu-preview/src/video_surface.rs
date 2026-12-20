@@ -40,11 +40,11 @@ impl VideoPicture {
         }
     }
 
-    pub fn width(&self) -> u32 {
+    pub(crate) fn width(&self) -> u32 {
         self.frame.width()
     }
 
-    pub fn height(&self) -> u32 {
+    pub(crate) fn height(&self) -> u32 {
         self.frame.height()
     }
 
@@ -53,7 +53,7 @@ impl VideoPicture {
     }
 
     /// Tondo 画这一帧用的。
-    pub fn frame(&self) -> &tondo::VideoFrame {
+    pub(crate) fn frame(&self) -> &tondo::VideoFrame {
         &self.frame
     }
 

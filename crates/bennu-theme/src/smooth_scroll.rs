@@ -5,12 +5,10 @@
 use iced::mouse;
 
 mod acceleration;
-mod driver;
 mod inertia;
 mod scroller;
 mod touch;
 
-pub use driver::smooth_scroll;
 pub use inertia::MosInertia;
 pub use touch::{Orientation, ScrollTarget, TouchScroll};
 

@@ -2,15 +2,9 @@
 //! （`file_core::tags`），这里只管怎么画；主程序和选择窗共用。
 
 use bennu_localization::tr;
-use bennu_theme::styles::{button_surface_color, muted_text_color};
-use bennu_theme::typography::SMALL_SIZE;
-use file_core::{DirectoryEntry, TagColor};
-use iced::widget::text::LineHeight;
-use iced::widget::{container, text, Row, Space};
-use iced::{Alignment, Border, Color, Element, Length, Theme};
+use file_core::TagColor;
+use iced::{Color, Theme};
 
-pub(crate) const TAG_DOT_SIZE: f32 = 8.0;
-const TAG_DOT_SPACING: f32 = 3.0;
 /// 名字旁边最多这么多个圆点；再多就少画一个、换成「+N」，看得出还有（全部在信息面板、标签列里看）。
 const MAX_TAG_DOTS: usize = 3;
 
@@ -60,20 +54,6 @@ pub fn tag_rgb(color: TagColor, dark: bool) -> u32 {
     }
 }
 
-/// 条目的标签圆点；没有标签（或还没读到）时没有。
-pub fn tag_dots<Message: 'static>(entry: &DirectoryEntry) -> Option<Element<'static, Message>> {
-    let tags = entry.tags().filter(|tags| !tags.is_empty())?;
-    let (shown, more) = dots_and_more(tags.len());
-    let dots = tags.iter().take(shown).map(|tag| tag_dot(tag.color));
-    Some(
-        Row::with_children(dots)
-            .push(more.map(more_tags_badge))
-            .spacing(TAG_DOT_SPACING)
-            .align_y(Alignment::Center)
-            .into(),
-    )
-}
-
 /// 画几个圆点、后面「+几」。
 fn dots_and_more(count: usize) -> (usize, Option<usize>) {
     if count <= MAX_TAG_DOTS {
@@ -83,46 +63,9 @@ fn dots_and_more(count: usize) -> (usize, Option<usize>) {
     }
 }
 
-/// 「+N」带一个圆角底：图标视图里它压在缩略图上，没有底看不清；列表里同一个样子。
-fn more_tags_badge<Message: 'static>(more: usize) -> Element<'static, Message> {
-    container(
-        text(format!("+{more}"))
-            .size(SMALL_SIZE)
-            .line_height(LineHeight::Relative(1.0)),
-    )
-    .padding([1.0, 4.0])
-    .style(|theme: &Theme| container::Style {
-        background: Some(button_surface_color(theme).into()),
-        text_color: Some(muted_text_color(theme)),
-        border: Border {
-            radius: SMALL_SIZE.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    })
-    .into()
-}
-
 /// 一个条目的标签圆点画几个、后面「+几」：最多 [`MAX_TAG_DOTS`] 个，再多就少画一个换成「+N」。
 pub fn shown_tag_dots(count: usize) -> (usize, Option<usize>) {
     dots_and_more(count)
-}
-
-pub fn tag_dot<Message: 'static>(color: TagColor) -> Element<'static, Message> {
-    container(
-        Space::new()
-            .width(Length::Fixed(TAG_DOT_SIZE))
-            .height(Length::Fixed(TAG_DOT_SIZE)),
-    )
-    .style(move |theme: &Theme| container::Style {
-        background: Some(color.color(theme).into()),
-        border: Border {
-            radius: (TAG_DOT_SIZE / 2.0).into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    })
-    .into()
 }
 
 #[cfg(test)]

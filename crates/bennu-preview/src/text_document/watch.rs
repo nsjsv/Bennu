@@ -31,7 +31,7 @@ const NETWORK_FILESYSTEM_MAGICS: [i64; 10] = [
 ];
 
 /// 文档 `document` 的文件变化订阅；文档换了，订阅随键一起换掉。
-pub fn text_file_watch_subscription(document: u64, path: &Path) -> Subscription<PreviewMessage> {
+pub(crate) fn text_file_watch_subscription(document: u64, path: &Path) -> Subscription<PreviewMessage> {
     Subscription::run_with((document, path.to_path_buf()), watch_text_file)
 }
 

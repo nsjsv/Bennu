@@ -80,7 +80,7 @@ pub enum ZoomTilesMessage {
 
 /// 一张图的切块显示：存储、读进来的块、正在读的块。
 #[derive(Debug)]
-pub struct ZoomTiles {
+pub(crate) struct ZoomTiles {
     pub(crate) image: SharedTiledImage,
     levels: TileLevels,
     pub(crate) loaded: HashMap<TileKey, image::Handle>,

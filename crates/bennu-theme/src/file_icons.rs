@@ -16,7 +16,7 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::svg as core_svg;
 use iced::advanced::widget::{Tree, Widget};
-use iced::widget::{svg, Svg};
+use iced::widget::svg;
 use iced::{mouse, Color, Element, Length, Radians, Rectangle, Size, Theme};
 
 mod generated;
@@ -86,8 +86,6 @@ pub struct FileIcon(u16);
 /// 视图每次重建都调用的话，一屏几十行就是几十次。
 static HANDLES: [OnceLock<svg::Handle>; generated::ICON_COUNT] =
     [const { OnceLock::new() }; generated::ICON_COUNT];
-static MOTIVE_HANDLES: [OnceLock<svg::Handle>; generated::MOTIVE_COUNT] =
-    [const { OnceLock::new() }; generated::MOTIVE_COUNT];
 
 /// Linux 上文件名最长 255 字节；更长的名字（别的系统挂进来的）只看末尾，扩展名照样认得出。
 const MAX_NAME: usize = 255;
@@ -156,7 +154,7 @@ impl FileIcon {
         self.data().svg
     }
 
-    pub fn handle(self) -> svg::Handle {
+    pub(crate) fn handle(self) -> svg::Handle {
         HANDLES[usize::from(self.0)]
             .get_or_init(|| {
                 #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
@@ -198,19 +196,6 @@ impl FolderMotive {
     /// 单色图案本来的颜色：画的时候整个染成一种颜色。多色的（标志、渐变）是 `None`，原样画。
     pub fn color(self) -> Option<Color> {
         self.data().color.map(rgb)
-    }
-
-    /// 和文件夹图标一样大的 svg 部件，叠在文件夹上画（图案在格子里本来就放好了位置）。
-    pub fn view(self, size: f32) -> Svg<'static, Theme> {
-        let handle = MOTIVE_HANDLES[usize::from(self.0)]
-            .get_or_init(|| {
-                #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-                svg::Handle::from_memory(self.data().svg.as_bytes())
-            })
-            .clone();
-        Svg::new(handle)
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
     }
 
     /// 图案的 SVG 原文（Tondo 窗口自己解析、上色）。

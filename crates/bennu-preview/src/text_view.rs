@@ -2,8 +2,6 @@
 
 /// 100% 时的正文字号。
 pub(crate) const TEXT_VIEW_BASE_FONT_SIZE: f32 = 14.0;
-/// 行高系数：比界面正文宽松，长时间读日志、代码不累。
-pub(crate) const TEXT_VIEW_LINE_HEIGHT: f32 = 1.5;
 pub(crate) const TEXT_VIEW_MIN_ZOOM_PERCENT: u16 = 50;
 pub(crate) const TEXT_VIEW_MAX_ZOOM_PERCENT: u16 = 300;
 pub(crate) const TEXT_VIEW_ZOOM_STEP_PERCENT: u16 = 10;
@@ -47,10 +45,6 @@ impl TextViewSettings {
 
     pub(crate) fn font_size(self) -> f32 {
         TEXT_VIEW_BASE_FONT_SIZE * f32::from(self.zoom_percent) / 100.0
-    }
-
-    pub(crate) fn line_height(self) -> f32 {
-        self.font_size() * TEXT_VIEW_LINE_HEIGHT
     }
 
     pub fn apply(self, change: TextViewChange) -> Self {

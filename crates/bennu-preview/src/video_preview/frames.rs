@@ -25,11 +25,11 @@ const MAX_FRAME_RATE: u32 = 60;
 /// 拿不到帧率时按这个出帧。
 const FALLBACK_FRAME_RATE: (u32, u32) = (30, 1);
 /// 不知道屏幕多大时（窗口还没显示到屏幕上），按 4K 封顶。
-pub(crate) const FALLBACK_DISPLAY: Size<u32> = Size::new(3840, 2160);
+pub const FALLBACK_DISPLAY: Size<u32> = Size::new(3840, 2160);
 
 /// 拖进度条时只解最近的关键帧（快，可能差几秒）；松手、按键跳转要精确到帧。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SeekPrecision {
+pub enum SeekPrecision {
     Keyframe,
     Exact,
 }

@@ -4,21 +4,14 @@
 
 use std::ops::RangeInclusive;
 
-use iced::widget::{
-    container,
-    slider::{self, Slider},
-    text, Container,
-};
+use iced::widget::slider::{self, Slider};
 use iced::{Background, Border, Theme};
 
 use super::{foreground_tint, knob_color};
-use crate::styles::subtle_border_color;
-use crate::typography::CAPTION_SIZE;
 use crate::ui_colors;
 
 const SLIDER_RAIL_WIDTH: f32 = 4.0;
 const SLIDER_HANDLE_RADIUS: f32 = 8.0;
-const TOOLTIP_RADIUS: f32 = 6.0;
 
 pub fn slider<'a, T, Message>(
     range: RangeInclusive<T>,
@@ -32,12 +25,6 @@ where
     iced::widget::slider(range, value, on_change)
         .height(2.0 * SLIDER_HANDLE_RADIUS)
         .style(slider_style)
-}
-
-pub(crate) fn tooltip_bubble<'a, Message: 'a>(hint: String) -> Container<'a, Message> {
-    container(text(hint).size(CAPTION_SIZE))
-        .padding([5, 8])
-        .style(tooltip_bubble_style)
 }
 
 pub(crate) fn slider_style(theme: &Theme, status: slider::Status) -> slider::Style {
@@ -69,16 +56,3 @@ pub(crate) fn slider_style(theme: &Theme, status: slider::Status) -> slider::Sty
     }
 }
 
-pub(crate) fn tooltip_bubble_style(theme: &Theme) -> container::Style {
-    let colors = ui_colors(theme);
-    container::Style {
-        background: Some(Background::Color(colors.surface_container_highest)),
-        text_color: Some(colors.on_surface),
-        border: Border {
-            color: subtle_border_color(theme),
-            width: 1.0,
-            radius: TOOLTIP_RADIUS.into(),
-        },
-        ..container::Style::default()
-    }
-}

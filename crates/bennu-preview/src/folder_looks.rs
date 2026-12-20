@@ -5,12 +5,7 @@ use bennu_localization::tr;
 use bennu_theme::file_icons::{FolderMotive, FolderParts};
 use bennu_theme::icons::IconSymbol;
 use file_core::FolderEmblem;
-use iced::widget::svg;
-use iced::{Color, Theme};
-
-
-/// 图标着色：没上色的文件夹、小图标按所在行的色调画（选中行、普通行）。
-pub(crate) type IconToneStyle = fn(&Theme, svg::Status) -> svg::Style;
+use iced::Color;
 
 /// 小图标占文件夹图标的比例：再大就压住文件夹的轮廓，再小在列表那档（18 像素）里认不出来。
 pub const EMBLEM_SCALE: f32 = 0.5;

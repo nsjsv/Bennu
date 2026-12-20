@@ -2,9 +2,17 @@ use std::time::{Duration, Instant};
 
 use iced::{window, Vector};
 
-use super::{
-    split_at_edges, Orientation, ScrollTarget, TouchScroll, DECELERATION_PER_SECOND, RELEASE_AFTER,
-};
+use super::{Orientation, ScrollTarget, TouchScroll, DECELERATION_PER_SECOND, RELEASE_AFTER};
+
+/// 一根轴上能滚到 `0..=max`（`max` 不大于 0 就是不能滚）时，滚 `delta` 滚过的和越过边缘的。
+fn split_at_edges(offset: f32, max: f32, delta: f32) -> (f32, f32) {
+    if max <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let target = offset + delta;
+    let reached = target.clamp(0.0, max);
+    (reached - offset, target - reached)
+}
 
 /// 一个竖向滚动区：视口 500，内容能滚到 2000；横向不能滚。
 struct Scroller {

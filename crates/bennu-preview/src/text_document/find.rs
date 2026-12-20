@@ -26,7 +26,7 @@ pub(crate) enum FindBar {
 
 /// 搜索条上的计数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SearchSummary {
+pub(crate) struct SearchSummary {
     /// 当前匹配是第几个；没有当前匹配或还没数到它时为 None。
     pub ordinal: Option<u64>,
     /// 到目前为止数到的匹配数。
@@ -117,19 +117,19 @@ impl TextPreviewDocument {
         self.find.bar.as_ref()
     }
 
-    pub fn search_query(&self) -> &SearchQuery {
+    pub(crate) fn search_query(&self) -> &SearchQuery {
         &self.find.query
     }
 
     /// 窗口里的匹配，按位置排好。
-    pub fn search_matches(&self) -> &[TextMatch] {
+    pub(crate) fn search_matches(&self) -> &[TextMatch] {
         self.find
             .run
             .as_ref()
             .map_or(&[], |run| run.window_matches.as_slice())
     }
 
-    pub fn current_match(&self) -> Option<TextMatch> {
+    pub(crate) fn current_match(&self) -> Option<TextMatch> {
         self.find.run.as_ref().and_then(|run| run.current)
     }
 

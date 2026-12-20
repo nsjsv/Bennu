@@ -82,14 +82,14 @@ impl LegacyMultiByte {
 }
 
 impl TextDecoding {
-    pub fn new(encoding: &'static Encoding, data_start: u64) -> Self {
+    pub(crate) fn new(encoding: &'static Encoding, data_start: u64) -> Self {
         Self {
             encoding,
             data_start,
         }
     }
 
-    pub fn encoding(self) -> &'static Encoding {
+    pub(crate) fn encoding(self) -> &'static Encoding {
         self.encoding
     }
 

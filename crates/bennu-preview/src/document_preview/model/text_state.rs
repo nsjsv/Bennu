@@ -40,7 +40,7 @@ impl Default for TextState {
 
 /// 一页上要画的标记：匹配、当前匹配、选中。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PageMarkKind {
+pub enum PageMarkKind {
     Match,
     CurrentMatch,
     Selection,
@@ -86,7 +86,7 @@ impl PagedDocumentPreview {
         &self.text.layer
     }
 
-    pub fn search(&self) -> Option<&DocumentSearch> {
+    pub(crate) fn search(&self) -> Option<&DocumentSearch> {
         self.text.search.as_ref()
     }
 
@@ -164,7 +164,7 @@ impl PagedDocumentPreview {
 
     /// 按下：在离指着处最近的字边界放下起点，什么都还没选（按在空白处就是清掉选区）；拖着走才选。
     /// 文字还没抽好时什么也不选（按下会去抽）。
-    pub fn press(&mut self) {
+    pub(crate) fn press(&mut self) {
         self.text.selection = self
             .position_at_pointer()
             .map(|position| DocumentSelection {
@@ -175,7 +175,7 @@ impl PagedDocumentPreview {
     }
 
     /// 双击：选中指着的那个词。
-    pub fn double_click(&mut self) {
+    pub(crate) fn double_click(&mut self) {
         let DocumentTextLayer::Ready(text) = &self.text.layer else {
             return;
         };
@@ -184,7 +184,7 @@ impl PagedDocumentPreview {
         }
     }
 
-    pub fn release(&mut self) {
+    pub(crate) fn release(&mut self) {
         self.text.selecting = false;
     }
 

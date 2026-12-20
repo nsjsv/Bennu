@@ -13,7 +13,7 @@ pub enum WindowControlKind {
 }
 
 impl WindowControlKind {
-    pub const ALL: [Self; 3] = [Self::Minimize, Self::MaximizeRestore, Self::Close];
+    pub(crate) const ALL: [Self; 3] = [Self::Minimize, Self::MaximizeRestore, Self::Close];
 
     pub fn label(self) -> String {
         match self {
@@ -82,7 +82,7 @@ pub enum WindowControlSide {
 }
 
 impl WindowControlSide {
-    pub const ALL: [Self; 2] = [Self::Left, Self::Right];
+    pub(crate) const ALL: [Self; 2] = [Self::Left, Self::Right];
 
     pub fn config_value(self) -> &'static str {
         match self {

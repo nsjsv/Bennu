@@ -257,7 +257,7 @@ async fn load_preview_keeps_utf8_text_preview() {
         .map(|row| row.text.as_str())
         .collect();
     assert_eq!(rows, ["hello"]);
-    assert_eq!(opened.format(), TextPreviewFormat::Plain);
+    assert_eq!(opened.format, TextPreviewFormat::Plain);
 }
 
 #[tokio::test]
@@ -278,7 +278,7 @@ async fn load_preview_renders_markdown_text_preview() {
     let PreviewContent::Text { opened, .. } = preview_content else {
         panic!("expected text preview");
     };
-    assert_eq!(opened.format(), TextPreviewFormat::Markdown);
+    assert_eq!(opened.format, TextPreviewFormat::Markdown);
     assert_eq!(
         opened.markdown.as_deref(),
         Some(&tondo_ui::markdown::Document::parse(
@@ -312,7 +312,7 @@ async fn load_preview_cuts_csv_and_tsv_files_into_a_table() {
         let PreviewContent::Text { opened, .. } = preview_content else {
             panic!("expected text preview for {name}");
         };
-        assert_eq!(opened.format(), TextPreviewFormat::Delimited, "{name}");
+        assert_eq!(opened.format, TextPreviewFormat::Delimited, "{name}");
         let table = opened.table.as_deref().expect("parsed table");
         assert_eq!(table.columns, ["name", "city"], "{name}");
         assert_eq!(table.rows.len(), 2, "{name}");
@@ -337,7 +337,7 @@ async fn load_preview_leaves_other_text_files_without_a_table() {
     let PreviewContent::Text { opened, .. } = preview_content else {
         panic!("expected text preview");
     };
-    assert_eq!(opened.format(), TextPreviewFormat::Plain);
+    assert_eq!(opened.format, TextPreviewFormat::Plain);
     assert!(opened.table.is_none());
 }
 

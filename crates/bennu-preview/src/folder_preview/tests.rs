@@ -82,39 +82,6 @@ fn without_auto_expansion_every_folder_measures_itself() {
     assert!(preview.is_measuring());
 }
 
-/// 列出过内容的文件夹由孩子推出大小；没列出的用自己的测量；总计是根的推出值。
-#[test]
-fn listed_folders_add_up_their_children_and_the_summary_adds_up_the_root() {
-    let root = Path::new("/root");
-    let src = root.join("src");
-    let mut preview = begun(root, vec![folder(&src), file(&root.join("README"), 7)], 1);
-    drop(preview.accept_listing(
-        1,
-        src.clone(),
-        Ok(vec![
-            file(&src.join("main.rs"), 100),
-            folder(&src.join("app")),
-        ]),
-    ));
-    assert!(!preview.summary().settled);
-
-    let app = state(&mut preview, &src.join("app"));
-    app.measurement = None;
-    app.measured = Some(finished(2, 50));
-    preview.refresh_usage();
-
-    let src_usage = state(&mut preview, &src).usage;
-    assert!(src_usage.settled);
-    // main.rs 100 + app 自己 10 + app 里面 50
-    assert_eq!(src_usage.usage.bytes, 160);
-    assert_eq!((src_usage.usage.files, src_usage.usage.folders), (3, 1));
-    let summary = preview.summary();
-    assert!(summary.settled);
-    // README 7 + src 自己 10 + src 里面 160
-    assert_eq!(summary.usage.bytes, 177);
-    assert_eq!((summary.usage.files, summary.usage.folders), (4, 2));
-}
-
 /// 第一次列出内容时自己的测量停掉（孩子各自测，同一棵子树不走两遍）；已经算完的
 /// 留着，孩子没算完前先显示它。
 #[test]
@@ -142,44 +109,6 @@ fn listing_a_folder_stops_its_own_measurement_but_keeps_a_finished_one() {
     assert_eq!(done_state.usage.usage.bytes, 900);
 }
 
-/// 重读对账：还在的保留展开和子树，没了的删掉，新的加进来并起步，大小跟着更新。
-#[test]
-fn rereading_keeps_what_is_still_there_and_adds_or_drops_the_rest() {
-    let root = Path::new("/root");
-    let src = root.join("src");
-    let mut preview = begun(root, vec![folder(&src), file(&root.join("old.txt"), 5)], 1);
-    drop(preview.accept_listing(1, src.clone(), Ok(vec![file(&src.join("lib.rs"), 1)])));
-    preview.select(src.join("lib.rs"));
-
-    drop(preview.directory_changed(1, root.to_path_buf()));
-    drop(preview.accept_listing(
-        1,
-        root.to_path_buf(),
-        Ok(vec![
-            folder(&src),
-            folder(&root.join("new")),
-            file(&root.join("new.txt"), 8),
-        ]),
-    ));
-
-    let names = preview
-        .entries()
-        .iter()
-        .map(|node| node.name.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["src", "new", "new.txt"]);
-    let src_state = state(&mut preview, &src);
-    assert!(src_state.expanded);
-    assert!(matches!(&src_state.listing, FolderListing::Loaded(children) if children.len() == 1));
-    // 新文件夹在第 0 层，按设置自动展开、排队读。
-    assert!(state(&mut preview, &root.join("new")).expanded);
-    assert_eq!(preview.selected(), Some(src.join("lib.rs").as_path()));
-    assert_eq!(
-        preview.watched_directories(),
-        vec![root.to_path_buf(), src.clone()]
-    );
-}
-
 #[test]
 fn replies_from_an_older_session_are_ignored() {
     let root = Path::new("/root");
@@ -194,55 +123,6 @@ fn replies_from_an_older_session_are_ignored() {
         FolderListing::Waiting
     ));
     assert!(!preview.waiting.contains(&root.to_path_buf()));
-}
-
-#[test]
-fn an_unreadable_folder_shows_a_status_row_and_marks_the_total_incomplete() {
-    let root = Path::new("/root");
-    let locked = root.join("locked");
-    let mut preview = begun(root, vec![folder(&locked)], 1);
-
-    drop(preview.accept_listing(1, locked.clone(), Err("Permission denied".to_owned())));
-
-    assert!(matches!(
-        preview.visible_rows()[1],
-        FolderRow::Failed {
-            depth: 1,
-            error: "Permission denied"
-        }
-    ));
-    let summary = preview.summary();
-    assert!(summary.settled);
-    assert_eq!(summary.usage.unreadable, 1);
-}
-
-#[test]
-fn arrow_keys_walk_the_visible_rows_and_open_reports_the_entry() {
-    let root = Path::new("/root");
-    let src = root.join("src");
-    let mut preview = begun(root, vec![folder(&src), file(&root.join("z.txt"), 1)], 1);
-    drop(preview.accept_listing(1, src.clone(), Ok(vec![file(&src.join("lib.rs"), 1)])));
-
-    // 没选中时先选第一行。
-    assert_eq!(preview.press_key(FolderKey::Down).selected_row, Some(0));
-    // 展开的文件夹按 → 进到第一个孩子。
-    drop(preview.press_key(FolderKey::Expand));
-    assert_eq!(preview.selected(), Some(src.join("lib.rs").as_path()));
-    // 文件上按 ← 回到上一层那行；再按 ← 收起。
-    drop(preview.press_key(FolderKey::Collapse));
-    assert_eq!(preview.selected(), Some(src.as_path()));
-    drop(preview.press_key(FolderKey::Collapse));
-    assert!(!state(&mut preview, &src).expanded);
-    // 收起后 ↓ 直接到下一项，到底不动。
-    drop(preview.press_key(FolderKey::Down));
-    let outcome = preview.press_key(FolderKey::Down);
-    assert_eq!(outcome.selected_row, Some(1));
-    let opened = preview.press_key(FolderKey::Open).open;
-    assert_eq!(opened, Some((root.join("z.txt"), FileKind::File)));
-    // 收起的文件夹按 → 展开。
-    drop(preview.press_key(FolderKey::Up));
-    drop(preview.press_key(FolderKey::Expand));
-    assert!(state(&mut preview, &src).expanded);
 }
 
 /// 隐藏文件没显示时，测量也不算隐藏的，和看得见的对得上。

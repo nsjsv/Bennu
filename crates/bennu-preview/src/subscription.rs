@@ -8,7 +8,7 @@ use futures::stream::{self};
 use tondo_ui::Subscription;
 
 /// 每隔 `period` 交回一次当时的时刻。
-pub fn every(period: Duration) -> Subscription<Instant> {
+pub(crate) fn every(period: Duration) -> Subscription<Instant> {
     Subscription::run_with(period, |period| {
         let period = *period;
         stream::unfold(Instant::now() + period, move |next| async move {

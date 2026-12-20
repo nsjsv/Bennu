@@ -33,7 +33,7 @@ pub enum SubtitleChoice {
 }
 
 impl SubtitleChoice {
-    pub fn language(&self) -> Option<&str> {
+    pub(crate) fn language(&self) -> Option<&str> {
         match self {
             SubtitleChoice::External(subtitle) => subtitle.language.as_deref(),
             SubtitleChoice::Embedded(track) => track.language.as_deref(),
@@ -52,7 +52,7 @@ pub enum SubtitleBurn {
 
 /// 视频同目录里同名的字幕文件：`电影.srt`、`电影.zh.srt`、`电影.chs.ass`……
 /// 完全同名的排前面。读不了目录就当没有。
-pub(crate) async fn find_external_subtitles(video: PathBuf) -> Vec<ExternalSubtitle> {
+pub async fn find_external_subtitles(video: PathBuf) -> Vec<ExternalSubtitle> {
     tokio::task::spawn_blocking(move || external_subtitles_blocking(&video))
         .await
         .unwrap_or_default()
@@ -96,7 +96,7 @@ fn external_subtitles_blocking(video: &Path) -> Vec<ExternalSubtitle> {
 }
 
 /// 外挂在前，然后是视频里的字幕轨。
-pub(crate) fn subtitle_choices(
+pub fn subtitle_choices(
     external: Vec<ExternalSubtitle>,
     probe: &VideoProbe,
 ) -> Vec<SubtitleChoice> {
@@ -114,7 +114,7 @@ pub(crate) fn subtitle_choices(
 }
 
 /// 默认显示哪条：同名外挂（有和界面语言一致的先选它）> 标了「默认」的 > 和界面语言一致的 > 第一条。
-pub(crate) fn default_subtitle(choices: &[SubtitleChoice], ui: UiLanguage) -> Option<usize> {
+pub fn default_subtitle(choices: &[SubtitleChoice], ui: UiLanguage) -> Option<usize> {
     let externals = || {
         choices
             .iter()
@@ -163,7 +163,7 @@ fn language_matches(language: &str, ui: UiLanguage) -> bool {
 }
 
 /// 准备好要烧进去的字幕。文字字幕会读文件（视频里的要把整个视频读一遍），在后台跑。
-pub(crate) async fn prepare_subtitle(
+pub async fn prepare_subtitle(
     video: PathBuf,
     choice: SubtitleChoice,
 ) -> Result<SubtitleBurn, String> {

@@ -61,7 +61,7 @@ impl std::fmt::Debug for PlaybackClock {
 
 impl PlaybackClock {
     /// 暂停着、在 0 处。有音轨的视频等声音起来再走。
-    pub fn new(awaits_audio: bool) -> Arc<Self> {
+    pub(crate) fn new(awaits_audio: bool) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(ClockState {
                 origin: Duration::ZERO,
@@ -77,7 +77,7 @@ impl PlaybackClock {
         })
     }
 
-    pub fn position(&self) -> Duration {
+    pub(crate) fn position(&self) -> Duration {
         let mut state = self.lock();
         let running = state.running_since.is_some();
         let origin = state.origin;
@@ -118,18 +118,18 @@ impl PlaybackClock {
         span.div_f64(self.lock().speed.factor())
     }
 
-    pub fn is_running(&self) -> bool {
+    pub(crate) fn is_running(&self) -> bool {
         self.lock().running_since.is_some()
     }
 
-    pub fn pause(&self) {
+    pub(crate) fn pause(&self) {
         let position = self.position();
         let mut state = self.lock();
         state.origin = position;
         state.running_since = None;
     }
 
-    pub fn resume(&self) {
+    pub(crate) fn resume(&self) {
         {
             let mut state = self.lock();
             if state.running_since.is_some() {
@@ -144,7 +144,7 @@ impl PlaybackClock {
     }
 
     /// 跳到 `position`，走着的接着走。有声音时声卡那边由调用方让播放器换流。
-    pub fn seek(&self, position: Duration) {
+    pub(crate) fn seek(&self, position: Duration) {
         let mut state = self.lock();
         state.rebase(position);
         if let ClockSource::Audio {

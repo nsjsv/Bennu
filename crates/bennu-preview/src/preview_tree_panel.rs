@@ -3,9 +3,6 @@
 //! 再加修改时间；底下一行总计（像状态栏，列表滚到哪都在原处）。滚动接线（smooth-scroll 包装、scrollable id、视口回传）
 //! 经 ScrollRegionWiring 由宿主注入。
 
-/// 每行固定高：按行高算哪些行看得见，键盘选中后按它把行滚进视口。
-pub(crate) const TREE_ROW_HEIGHT: f32 = 28.0;
-
 #[cfg(test)]
 mod tests {
 

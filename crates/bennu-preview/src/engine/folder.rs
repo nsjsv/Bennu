@@ -9,9 +9,8 @@ use iced::futures::{SinkExt, Stream};
 use tondo_ui::Subscription;
 
 use crate::folder_preview::FolderPreviewMessage;
-use crate::preview::{PreviewContent, PreviewState, TreeViewport};
+use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
-use crate::preview_tree_panel::TREE_ROW_HEIGHT;
 
 /// 与主列表的目录监视同一个合并间隔。
 const FOLDER_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -31,17 +30,6 @@ impl super::PreviewEngine {
             FolderPreviewMessage::Selected(path) => {
                 folder.select(path);
                 Task::none()
-            }
-            FolderPreviewMessage::Key(key, scroll_region_id) => {
-                let outcome = folder.press_key(key);
-                let reveal = reveal_row(folder.viewport, outcome.selected_row, scroll_region_id);
-                let open = match outcome.open {
-                    Some((path, kind)) => {
-                        Task::done(PreviewMessage::FolderEntryOpened { path, kind })
-                    }
-                    None => Task::none(),
-                };
-                Task::batch([outcome.task, reveal, open])
             }
             FolderPreviewMessage::Listed {
                 generation,
@@ -108,23 +96,3 @@ fn watch_folder(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + us
     })
 }
 
-/// 键盘选中的行不在视口里时滚到刚好露出它。
-fn reveal_row(
-    viewport: TreeViewport,
-    row: Option<usize>,
-    scroll_region_id: iced::widget::Id,
-) -> Task<PreviewMessage> {
-    let Some(row) = row else {
-        return Task::none();
-    };
-    let top = row as f32 * TREE_ROW_HEIGHT;
-    let bottom = top + TREE_ROW_HEIGHT;
-    let offset = if top < viewport.offset {
-        top
-    } else if bottom > viewport.offset + viewport.height {
-        bottom - viewport.height
-    } else {
-        return Task::none();
-    };
-    crate::task::scroll_to(scroll_region_id, 0.0, offset)
-}

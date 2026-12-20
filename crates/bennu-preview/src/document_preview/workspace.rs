@@ -59,7 +59,7 @@ pub(crate) struct OfficeDocumentPreviewWorkspace {
 }
 
 impl OfficeDocumentPreviewWorkspace {
-    pub fn create() -> Result<Self, io::Error> {
+    pub(crate) fn create() -> Result<Self, io::Error> {
         let root = create_private_tempdir()?;
         let profile = root.path().join("profile");
         let output = root.path().join("output");
@@ -108,7 +108,7 @@ impl OfficeDocumentPreviewWorkspace {
     }
 
     /// 整个私有工作区：LibreOffice 只能写这里面。
-    pub fn root_path(&self) -> &Path {
+    pub(crate) fn root_path(&self) -> &Path {
         self.root.path()
     }
 
@@ -120,7 +120,7 @@ impl OfficeDocumentPreviewWorkspace {
         &self.output
     }
 
-    pub fn home_dir(&self) -> &Path {
+    pub(crate) fn home_dir(&self) -> &Path {
         &self.home
     }
 

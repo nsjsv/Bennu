@@ -19,6 +19,9 @@ pub(crate) struct WindowsSnapshot {
     pub(super) zoom: f32,
     /// 窗口图标（没装的程序、X11 上用），跟着界面深浅换，和主窗口一样。
     pub(super) icon: Option<tondo::Image>,
+    /// 主窗口导出的句柄：窗口都挂在它下面，合成器把它们当对话框浮在主窗口上，不和它并排平铺。主窗口还没导出
+    /// （合成器不支持导出）时没有，窗口是独立的顶层窗口。
+    pub(super) parent: Option<tondo::Parent>,
     /// 关闭按钮放哪边：各窗口顶上的关闭跟着「窗口控制」放。
     pub(super) close_side: WindowControlSide,
     pub(super) settings: Option<SettingsSnapshot>,
@@ -49,6 +52,7 @@ impl WindowsSnapshot {
             theme: crate::tondo_theme::of(browser),
             zoom: browser.interface_scale(),
             icon: browser.window_icon(),
+            parent: browser.main_window_export.clone(),
             close_side: browser
                 .user_config()
                 .window_controls

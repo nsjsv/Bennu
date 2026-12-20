@@ -330,6 +330,10 @@ pub trait App: Sized + 'static {
     /// 窗口管理器改了窗口 `window` 的状态（最大化、全屏、是不是现在用着的、能做什么）。自己画标题栏的
     /// 存下来，照它换「最大化 / 还原」、不显示做不了的按钮、没在用时画淡一点；框架接着重新描述。
     fn window_state(&mut self, _window: WindowId, _state: WindowState) {}
+
+    /// 要导出的窗口 `window`（[`tondo::Window::export`]）导出了：别的连接（另一个界面线程）拿 `parent`
+    /// 当父窗口。框架接着重新描述。
+    fn exported(&mut self, _window: WindowId, _parent: tondo::Parent) {}
 }
 
 /// 竖着排一组控件：`column![text("标题"), button("确定")]`。

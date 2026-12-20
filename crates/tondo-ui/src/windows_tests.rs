@@ -252,6 +252,32 @@ fn a_frame_another_window_paints_with_nothing_changed_is_not_a_burst() {
     assert_eq!(harness.runtime.app().reports, [MAIN_WINDOW, 1]);
 }
 
+/// 平台导出了窗口：应用拿到句柄（给另一个界面线程当父窗口），接着按它重新描述。
+#[test]
+fn an_exported_window_hands_its_parent_handle_to_the_app() {
+    struct Exporting(Option<tondo::Parent>);
+    impl App for Exporting {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let shown = match &self.0 {
+                Some(tondo::Parent::Wayland(handle)) => handle.clone(),
+                _ => "没导出".to_owned(),
+            };
+            text(shown).into()
+        }
+
+        fn exported(&mut self, window: WindowId, parent: tondo::Parent) {
+            assert_eq!(window, MAIN_WINDOW);
+            self.0 = Some(parent);
+        }
+    }
+    let mut harness = Harness::new(Exporting(None), WIDTH, HEIGHT);
+    harness.settle();
+    let handle = tondo::Parent::Wayland("句柄".to_owned());
+    drop(harness.request(InputEvent::Exported(handle.clone())));
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, Some(handle));
+}
+
 #[test]
 fn closing_the_only_window_of_a_single_window_app_quits() {
     struct Single;

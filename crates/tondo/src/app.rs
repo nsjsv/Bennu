@@ -158,6 +158,8 @@ pub enum InputEvent {
     /// 窗口管理器要关这个窗口（标题栏的叉、快捷键）：关不关由应用定，关了就不再在
     /// [`Application::windows`] 里报它。
     CloseRequested,
+    /// 要导出的窗口（[`Window::export`]）导出了：别的连接拿这个当父窗口。窗口开着时只来一次。
+    Exported(Parent),
     /// 应用要的剪贴板、主选区里的东西（[`WindowRequests::paste`]、[`WindowRequests::paste_primary`]）到了。
     Pasted(Transfer),
     /// 别的程序拖着东西进了窗口、在窗口里挪：应用在 [`WindowRequests::accept_drop`] 里说这里
@@ -533,6 +535,10 @@ pub struct Window {
     /// 窗口的图标（任务栏、切换窗口时）。装好的程序合成器按程序名（app id）从 .desktop 里找，用不着给；没装的
     /// 程序、X11 上给这个（不是正方形的居中放进正方形里）。
     pub icon: Option<Image>,
+    /// 把这个窗口导出给别的连接（同一个程序的另一个界面线程、别的程序）当父窗口：建好后平台发一次
+    /// [`InputEvent::Exported`]，带着别人用来挂在它下面的 [`Parent`]。Wayland 上是 xdg-foreign v2 的句柄，
+    /// 合成器不支持时不发；X11 上是窗口号。
+    pub export: bool,
 }
 
 /// 一次「把窗口提到前面、给它焦点」。每要提一次就建一个新的：平台认得出是新的一次，同一个只提一次。
@@ -615,7 +621,14 @@ impl Window {
             resize: None,
             keep_awake: None,
             icon: None,
+            export: false,
         }
+    }
+
+    /// 导出给别的连接当父窗口（[`Self::export`]）。
+    pub fn export(mut self) -> Self {
+        self.export = true;
+        self
     }
 
     pub fn resize(mut self, resize: Resize) -> Self {

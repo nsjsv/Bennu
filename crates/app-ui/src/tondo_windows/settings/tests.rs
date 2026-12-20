@@ -543,3 +543,23 @@ fn a_reset_asks_first_and_the_dialog_answers_confirm_or_cancel() {
         [Message::SearchServiceForceRestartCanceled]
     ));
 }
+
+/// 主窗口导出了句柄：设置窗口挂在它下面（合成器当对话框浮在主窗口上）；没导出时是独立的顶层窗口。
+#[test]
+fn the_settings_window_hangs_under_the_exported_main_window() {
+    let mut browser = browser_with_settings(crate::config::default_user_config());
+    let mut opened = open(&browser);
+    assert!(opened
+        .runtime
+        .windows()
+        .iter()
+        .all(|window| window.parent.is_none()));
+    let parent = tondo::Parent::Wayland("主窗口".to_owned());
+    browser.main_window_export = Some(parent.clone());
+    let mut opened = open(&browser);
+    let windows = opened.runtime.windows();
+    assert!(!windows.is_empty());
+    assert!(windows
+        .iter()
+        .all(|window| window.parent.as_ref() == Some(&parent)));
+}

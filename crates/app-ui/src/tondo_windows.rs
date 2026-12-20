@@ -22,8 +22,8 @@ mod test_window;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-use futures::SinkExt;
 use crate::subscription::Subscription;
+use futures::SinkExt;
 use tokio::sync::mpsc;
 use tondo_ui::Handle;
 
@@ -56,15 +56,11 @@ struct Link {
 }
 
 impl TondoWindows {
-    /// 起一个界面线程开 `snapshot` 里的窗口，都挂在 `parent`（主窗口导出的）下面。
-    pub(crate) fn start(
-        snapshot: WindowsSnapshot,
-        generation: u64,
-        parent: Option<tondo::Parent>,
-    ) -> Self {
+    /// 起一个界面线程开 `snapshot` 里的窗口，都挂在快照里的父窗口（主窗口导出的）下面。
+    pub(crate) fn start(snapshot: WindowsSnapshot, generation: u64) -> Self {
         let (sender, receiver) = mpsc::unbounded_channel();
         let link = Arc::new(Mutex::new(Link::default()));
-        let app = WindowsApp::new(snapshot.clone(), sender, Arc::clone(&link), parent);
+        let app = WindowsApp::new(snapshot.clone(), sender, Arc::clone(&link));
         let spawned = std::thread::Builder::new()
             .name("bennu-windows".to_owned())
             .spawn(move || {

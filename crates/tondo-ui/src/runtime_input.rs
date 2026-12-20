@@ -178,6 +178,10 @@ impl<A: App> Pane<A> {
                 }
             }
             InputEvent::CloseRequested => self.close(common),
+            InputEvent::Exported(parent) => {
+                common.app.exported(self.id, parent);
+                common.view_stale = true;
+            }
             InputEvent::Pasted(transfer) if self.app_reads => {
                 self.app_reads = false;
                 let text = match transfer {

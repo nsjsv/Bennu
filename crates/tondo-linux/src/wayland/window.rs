@@ -33,10 +33,12 @@ use wayland_client::{Connection, EventQueue, QueueHandle};
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
 use wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1;
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_exporter_v2::ZxdgExporterV2;
 use wayland_protocols::xdg::foreign::zv2::client::zxdg_importer_v2::ZxdgImporterV2;
 
 use super::activation::{bind_activation, startup_token};
 use super::awake::bind_idle_inhibit;
+use super::export::bind_exporter;
 use super::icon::{bind_icons, Icons};
 use super::input::WaylandKeymap;
 use super::parent::{bind_dialogs, bind_importer};
@@ -122,6 +124,7 @@ pub(crate) fn run(
         scales: ScaleManagers::bind(&globals, &queue),
         effects: bind_effects(&globals, &queue),
         importer: bind_importer(&globals, &queue),
+        exporter: bind_exporter(&globals, &queue),
         dialogs: bind_dialogs(&globals, &queue),
         activation: bind_activation(&globals, &queue),
         icons: bind_icons(&globals, &queue),
@@ -183,6 +186,8 @@ pub(crate) struct Client {
     pub(crate) effects: Option<ExtBackgroundEffectManagerV1>,
     /// 导入别的程序导出的窗口（挂到它下面）；合成器不支持时没有。
     pub(crate) importer: Option<ZxdgImporterV2>,
+    /// 把我们的窗口导出给别的连接当父窗口；合成器不支持时没有。
+    pub(crate) exporter: Option<ZxdgExporterV2>,
     /// 告诉合成器哪些窗口是模态对话框；合成器不支持时没有（父窗口的输入照样自己挡）。
     pub(crate) dialogs: Option<XdgWmDialogV1>,
     /// 把窗口提到前面；合成器不支持时没有。
@@ -294,6 +299,7 @@ impl Client {
             self.sync_activation(index);
             self.sync_resize(index);
             self.sync_keep_awake(index);
+            self.sync_export(index);
         }
         // 新窗口这时才第一次提交：合成器按这次提交时的样子（有没有父窗口）定它悬浮还是平铺、给多大，
         // 挂父窗口要在这之前。

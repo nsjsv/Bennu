@@ -368,8 +368,10 @@ impl App for MainShell {
     fn windows(&self) -> Vec<Window> {
         match self.browser.main_window_open() {
             true => {
+                // 导出给设置这些窗口（另一个界面线程、另一个连接）当父窗口。
                 let mut main = Window::new(MAIN_WINDOW, "Bennu")
-                    .fullscreen(self.browser.main_window_shows_video_fullscreen());
+                    .fullscreen(self.browser.main_window_shows_video_fullscreen())
+                    .export();
                 main.icon = self.browser.window_icon();
                 // 预览窗口开着时视频在那边放，由它拿着。
                 if self.browser.preview_engine.preview_window.is_none()
@@ -491,6 +493,14 @@ impl App for MainShell {
         }
         self.dispatch(Message::MainWindowPressed);
         true
+    }
+
+    /// 主窗口导出了：设置这些窗口挂在它下面，下次交快照时带过去（已经开着的跟着挂上）。
+    fn exported(&mut self, window: WindowId, parent: tondo::Parent) {
+        if window == MAIN_WINDOW {
+            self.browser.main_window_export = Some(parent);
+            self.browser.sync_tondo_windows();
+        }
     }
 
     /// 状态机按按着的修饰键办：拖放时按着 Ctrl 复制、Alt 建链接，菜单里按着 Alt、Shift 多几项。

@@ -14,7 +14,7 @@ use calloop::generic::Generic;
 use calloop::ping::make_ping;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
-use tondo::{Application, InputEvent, Modifiers, WindowId, WindowRequests};
+use tondo::{Application, InputEvent, Modifiers, Parent, WindowId, WindowRequests};
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shm::ConnectionExt as _;
@@ -297,6 +297,22 @@ impl Client {
         })();
         if let Err(error) = shown {
             self.fail(error.into());
+        }
+    }
+
+    /// 要导出、映射了的窗口：把窗口号告诉应用（一个窗口一次），别的连接拿它当父窗口。映射了（服务器说的）以后调。
+    pub(crate) fn tell_exported(&mut self) {
+        let exported: Vec<_> = self
+            .windows
+            .iter_mut()
+            .filter(|top| top.spec.export && top.mapped && !top.exported)
+            .map(|top| {
+                top.exported = true;
+                (top.id, top.xid)
+            })
+            .collect();
+        for (window, xid) in exported {
+            self.dispatch_input(window, InputEvent::Exported(Parent::X11(xid)));
         }
     }
 

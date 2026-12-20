@@ -18,6 +18,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use super::awake::KeepAwake;
+use super::export::ExportLink;
 use super::output::{Broken, Output, Presented};
 use super::parent::ParentLink;
 use super::popups::Popups;
@@ -79,6 +80,8 @@ pub(crate) struct Toplevel {
     pub(crate) frame_edge: Option<Edge>,
     /// 挂着的父窗口：导入的别的程序的窗口要在窗口之前销毁。
     pub(crate) parent: ParentLink,
+    /// 导出的句柄（要导出时）：也要在窗口之前销毁。
+    pub(crate) export: ExportLink,
     pub(crate) window: Window,
 }
 
@@ -132,6 +135,7 @@ impl Toplevel {
             awake: None,
             frame_edge: None,
             parent: ParentLink::default(),
+            export: ExportLink::default(),
             window,
         })
     }

@@ -1,5 +1,5 @@
-use bennu_ui_types::{window};
 use crate::task::{ask, ask_window, Task, UiTask};
+use bennu_ui_types::window;
 
 use super::FileBrowser;
 use crate::model::{Message, SettingsCategory, SettingsSubpage};
@@ -200,7 +200,7 @@ impl FileBrowser {
 
     /// `update` 出口：开着的 Tondo 窗口要显示的交过去（一样就不交）。一个都没开就丢掉界面线程；刚要开第一个
     /// 时起一个，挂在主窗口下面。
-    pub(super) fn sync_tondo_windows(&mut self) {
+    pub(crate) fn sync_tondo_windows(&mut self) {
         let Some(snapshot) = WindowsSnapshot::of(self) else {
             self.tondo_windows = None;
             return;
@@ -209,13 +209,10 @@ impl FileBrowser {
             Some(windows) => windows.show(snapshot),
             None => {
                 self.tondo_windows_generation += 1;
-                // 界面线程在自己的 Wayland 连接上，要主窗口导出一个句柄给它导入、当父窗口。Tondo 画的主窗口还
-                // 导不出句柄（tondo-linux 没有 xdg-foreign 的导出），先不给父窗口：设置这些窗口是独立的顶层窗口。
-                let parent = None;
+                // 界面线程在自己的连接上：父窗口是主窗口导出的句柄，在快照里（`main_window_export`）。
                 self.tondo_windows = Some(TondoWindows::start(
                     snapshot,
                     self.tondo_windows_generation,
-                    parent,
                 ));
             }
         }
@@ -605,7 +602,10 @@ impl FileBrowser {
 
     /// 主窗口按此刻的界面缩放排出来的大小（窗口根部 `report_window_layout_size` 记下的）：栏宽、
     /// 网格、分屏、命中都按它算。窗口的 Resized 事件不用来记大小，见那个模块的说明。
-    pub(super) fn accept_main_window_layout_size(&mut self, size: bennu_ui_types::Size) -> Task<Message> {
+    pub(super) fn accept_main_window_layout_size(
+        &mut self,
+        size: bennu_ui_types::Size,
+    ) -> Task<Message> {
         let width = size.width.max(1.0);
         let height = size.height.max(1.0);
         self.main_window_width = width;

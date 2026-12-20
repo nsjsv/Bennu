@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
-use tondo::{Backdrop, Key, KeyInput, Parent, WindowState};
+use tondo::{Backdrop, Key, KeyInput, WindowState};
 use tondo_ui::{
     drag_window, row, space, split_button, window_button, Activation, Align, App, Edges, Element,
     Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
@@ -46,8 +46,6 @@ pub(crate) struct WindowsApp {
     pub(super) snapshot: WindowsSnapshot,
     messages: mpsc::UnboundedSender<Message>,
     link: Arc<Mutex<Link>>,
-    /// 主窗口导出的句柄：都挂在它下面，合成器把这些窗口当对话框浮在主窗口上，不和它并排平铺。
-    parent: Option<Parent>,
     /// 主窗口丢掉了界面线程：所有窗口都关，线程退出。
     closing: bool,
     /// 主窗口那边又要打开已经开着的窗口时，把它提到前面。
@@ -94,7 +92,6 @@ impl WindowsApp {
         snapshot: WindowsSnapshot,
         messages: mpsc::UnboundedSender<Message>,
         link: Arc<Mutex<Link>>,
-        parent: Option<Parent>,
     ) -> Self {
         let mut pictures = Pictures::default();
         pictures.learn(&snapshot);
@@ -102,7 +99,6 @@ impl WindowsApp {
             snapshot,
             messages,
             link,
-            parent,
             closing: false,
             activations: Vec::new(),
             settings_state: WindowState::default(),
@@ -216,7 +212,7 @@ impl WindowsApp {
         let mut window = Window::new(which.id(), title);
         window.size = size;
         window.min_size = min_size;
-        window.parent = self.parent.clone();
+        window.parent = self.snapshot.parent.clone();
         window.icon = self.snapshot.icon.clone();
         window.activation = self
             .activations

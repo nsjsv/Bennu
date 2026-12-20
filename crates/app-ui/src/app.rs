@@ -336,6 +336,8 @@ pub(crate) struct FileBrowser {
     tondo_windows: Option<crate::tondo_windows::TondoWindows>,
     /// 界面线程起过几次：每次一份新的消息通道，订阅按它认。
     tondo_windows_generation: u64,
+    /// 主窗口导出给界面线程的句柄（Wayland 的 xdg-foreign、X11 的窗口号）：设置这些窗口挂在它下面。
+    pub(crate) main_window_export: Option<tondo::Parent>,
     pub(crate) properties: Option<FilePropertiesState>,
     properties_load_generation: u64,
     /// LocalSend 收发任务（进任务面板）；设备行显示每台设备最新的那次发送。
@@ -794,6 +796,7 @@ impl FileBrowser {
             settings_window: None,
             tondo_windows: None,
             tondo_windows_generation: 0,
+            main_window_export: None,
             properties: None,
             properties_load_generation: 0,
             transfer_tasks: transfer::TransferTasks::default(),

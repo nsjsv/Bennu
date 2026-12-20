@@ -81,6 +81,8 @@ pub(crate) struct X11Window {
     pub(crate) awake: Option<crate::inhibit::BusInhibit>,
     /// 自己画的外框。
     pub(crate) frame: WindowFrame,
+    /// 要导出（[`tondo::Window::export`]）的、已经把窗口号告诉应用了。
+    pub(crate) exported: bool,
 }
 
 impl X11Window {
@@ -227,6 +229,7 @@ impl Client {
             access_active: false,
             shown_cursor: None,
             transient_for: None,
+            exported: false,
             blocked_by: None,
             state: None,
             activated: None,
@@ -400,6 +403,7 @@ impl Client {
             top.mapped = true;
             top.woken = true;
             self.refresh_window_state(xid);
+            self.tell_exported();
         }
     }
 

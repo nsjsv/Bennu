@@ -29,12 +29,7 @@ impl Opened {
         (width, height): (u32, u32),
     ) -> Self {
         let (sender, messages) = mpsc::unbounded_channel();
-        let app = WindowsApp::new(
-            snapshot,
-            sender,
-            Arc::new(Mutex::new(Link::default())),
-            None,
-        );
+        let app = WindowsApp::new(snapshot, sender, Arc::new(Mutex::new(Link::default())));
         let mut runtime = tondo_ui::Runtime::new(app);
         let window = window.id();
         runtime.configure(window, Size { width, height }, 1.0);

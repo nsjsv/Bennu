@@ -427,9 +427,6 @@ pub(crate) enum Message {
         window: window::Id,
         position: Point,
     },
-    CursorLeft {
-        window: window::Id,
-    },
     KeyboardContextMenuAnchorMeasured(Vec<ColumnEntryBounds>),
     BreadcrumbDropTargetBoundsMeasured(u64, Vec<BreadcrumbDropTargetBounds>),
     FileDropLayoutMeasured(FileDropLayoutRequest, FileDragHitTestBounds),
@@ -493,11 +490,6 @@ pub(crate) enum Message {
     WindowMaximizedObserved(window::Id, WindowFrameState),
     WindowFocused(window::Id),
     WindowUnfocused(window::Id),
-    WindowPointerPressed {
-        window: window::Id,
-        button: mouse::Button,
-        status: event::Status,
-    },
     /// 任一窗口里松开左键：结束进行中的拖拽（被控件捕获时只结束标签拖拽）。
     WindowPointerReleased(event::Status),
     AddressEditingRequested(BrowserPaneId),
@@ -741,10 +733,7 @@ pub(crate) enum Message {
     /// 右键「查看归档内容」：安装包、电子书这类外壳双击交给默认程序，从这里进去看。
     BrowseArchive(PathBuf),
     TrashOpened,
-    Back,
-    Forward,
     AddressInputFocusChecked(BrowserPaneId, bool),
-    RenameInputFocusChecked(bool),
     /// 预览窗里的预览键不是在搜索条里打字：关预览。
     PreviewWindowCloseKeyConfirmed,
     RenameInputChanged(String),

@@ -238,7 +238,7 @@ fn dismissing_popup_rejects_late_focus_but_a_new_interaction_can_reopen_it() {
     let initial =
         interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
     interaction.accept_input_focus_check(initial, SearchInputFocus::Focused);
-    let stale = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::Pointer);
+    let stale = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
 
     interaction.dismiss_popup();
     interaction.accept_input_focus_check(stale, SearchInputFocus::Focused);
@@ -254,7 +254,7 @@ fn dismissing_popup_rejects_late_focus_but_a_new_interaction_can_reopen_it() {
 fn resetting_history_interaction_rejects_late_focus_results() {
     let history = SearchHistory::from_persisted(vec!["report".to_owned()]);
     let mut interaction = SearchHistoryInteraction::default();
-    let stale = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::Pointer);
+    let stale = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
 
     interaction.reset();
     interaction.accept_input_focus_check(stale, SearchInputFocus::Focused);

@@ -99,45 +99,6 @@ fn bottom_controls_visible(browser: &FileBrowser) -> bool {
 }
 
 #[test]
-fn preview_bottom_controls_follow_the_pointer_in_the_content_area_below_the_header() {
-    let (mut browser, preview_window) = browser_with_video_preview();
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, 64.0),
-    }));
-    assert!(!bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    assert!(bottom_controls_visible(&browser));
-
-    // 主窗口的指针不影响预览窗。
-    drop(browser.update(Message::CursorMoved {
-        window: browser.main_window,
-        position: iced::Point::new(8.0, 8.0),
-    }));
-    assert!(bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
-    }));
-    assert!(!bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    drop(browser.update(Message::CursorLeft {
-        window: preview_window,
-    }));
-    assert!(!bottom_controls_visible(&browser));
-}
-
-#[test]
 fn preview_bottom_controls_reset_when_preview_closes() {
     let (mut browser, preview_window) = browser_with_video_preview();
 
@@ -326,28 +287,6 @@ fn animated_image_bottom_controls_follow_video_visibility_rules() {
 }
 
 #[test]
-fn main_window_left_click_clears_global_error_for_captured_and_ignored_events() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let main_window = browser.main_window;
-
-    browser.show_global_error("captured failure");
-    drop(browser.update(Message::WindowPointerPressed {
-        window: main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Captured,
-    }));
-    assert_eq!(browser.current_error(), None);
-
-    browser.show_global_error("ignored failure");
-    drop(browser.update(Message::WindowPointerPressed {
-        window: main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Ignored,
-    }));
-    assert_eq!(browser.current_error(), None);
-}
-
-#[test]
 fn a_presented_message_for_a_window_that_is_already_gone_keeps_host_focus() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let focused_before = browser.focused_window;
@@ -506,37 +445,6 @@ fn video_preview_size_fits_large_portrait_frame_to_max_height() {
     assert!(size.width < max_size.width);
     assert_close(size.height, max_size.height);
     assert_close(size.height / size.width, 1280.0 / 720.0);
-}
-
-#[test]
-fn pinned_preview_survives_main_window_pointer_press() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let preview_window = window::Id::unique();
-    browser.preview_engine.preview_window = Some(preview_window);
-    browser.preview_engine.preview_window_pinned = true;
-
-    drop(browser.update(Message::WindowPointerPressed {
-        window: browser.main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Ignored,
-    }));
-
-    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
-    assert!(browser.preview_engine.preview_window_pinned);
-}
-
-#[test]
-fn unpinned_preview_closes_on_main_window_pointer_press() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(window::Id::unique());
-
-    drop(browser.update(Message::WindowPointerPressed {
-        window: browser.main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Ignored,
-    }));
-
-    assert!(browser.preview_engine.preview_window.is_none());
 }
 
 #[test]

@@ -271,22 +271,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 点击终端抽屉以外的区域时把键盘焦点还给文件区;
-    /// 否则面板一旦聚焦就永久吞掉文件列表快捷键。
-    pub(crate) fn release_terminal_panel_focus_if_outside(&mut self) {
-        if !self.terminal_panel.focused {
-            return;
-        }
-        // 底部条在终端上面：点它也算点了终端以外。
-        let terminal_top = self.main_window_height - view::terminal_panel_height(self);
-        if self.cursor_or_origin().y < terminal_top {
-            self.terminal_panel.focused = false;
-            if let Some(active_tab) = self.terminal_panel.active_tab_mut() {
-                active_tab.session.emulator.clear_selection();
-            }
-        }
-    }
-
     /// 用户在设置里选的 shell;未选(空)时跟随系统登录 shell。
     pub(crate) fn terminal_panel_shell(&self) -> String {
         if self.user_config().terminal_shell.is_empty() {

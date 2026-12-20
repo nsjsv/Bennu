@@ -1,5 +1,5 @@
 use crate::task::Task;
-use iced::{event, Point};
+use iced::{Point};
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::{
@@ -28,32 +28,6 @@ impl FileBrowser {
         self.keyboard_modifiers.control()
             && self.keyboard_modifiers.shift()
             && matches!(self.pane_layout, BrowserPaneLayout::Split { .. })
-    }
-
-    pub(super) fn start_ctrl_shift_pane_drag(&mut self, status: event::Status) -> bool {
-        if !self.ctrl_shift_pane_drag_shortcut_is_pressed() {
-            return false;
-        }
-        if !self.pane_drag_can_start(status) {
-            return false;
-        }
-
-        let Some(source_pane_id) = self.hovered_pane_id else {
-            return false;
-        };
-        if self.pane_by_id(source_pane_id).is_none() {
-            return false;
-        }
-
-        self.pane_drag_pointer_press = None;
-        self.pane_drag = Some(PaneDragState {
-            source_pane_id,
-            phase: FileDragPhase::WaitingForMovement {
-                origin: self.cursor_or_origin(),
-            },
-            target: None,
-        });
-        true
     }
 
     pub(super) fn promote_ctrl_shift_pane_drag_from_active_pointer_drag(&mut self) -> bool {
@@ -139,19 +113,6 @@ impl FileBrowser {
             }
             None => Task::none(),
         }
-    }
-
-    fn pane_drag_can_start(&self, status: event::Status) -> bool {
-        let pointer_status_allows_start = match status {
-            event::Status::Ignored => true,
-            event::Status::Captured => {
-                self.cursor_over_browser_content_pane.is_some() && self.renaming.is_none()
-            }
-        };
-        pointer_status_allows_start
-            && self.pane_drag.is_none()
-            && self.pane_drag_shared_state_allows_start()
-            && self.file_drag.is_none()
     }
 
     fn pane_drag_can_take_over_active_pointer_drag(&self) -> bool {

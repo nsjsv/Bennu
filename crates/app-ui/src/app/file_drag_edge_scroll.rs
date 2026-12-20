@@ -1,6 +1,5 @@
 use crate::task::{Task, UiTask};
-use iced::widget::scrollable;
-use iced::{Point, Rectangle, Size};
+use iced::{Point, Rectangle, Size, Vector};
 
 use super::FileBrowser;
 use crate::model::{BrowserPaneLayout, BrowserViewMode, Message, ScrollbarRegion};
@@ -16,7 +15,7 @@ const EDGE_SCROLL_MAX_STEP: f32 = 24.0;
 #[derive(Debug, Clone)]
 pub(crate) struct FileDragEdgeScroll {
     region: ScrollbarRegion,
-    offset: scrollable::AbsoluteOffset,
+    offset: Vector,
 }
 
 impl FileBrowser {
@@ -68,10 +67,7 @@ impl FileBrowser {
                 )?;
                 (
                     ScrollbarRegion::ColumnBrowser(pane_id),
-                    scrollable::AbsoluteOffset {
-                        x: direction * step,
-                        y: 0.0,
-                    },
+                    Vector::new(direction * step, 0.0),
                 )
             }
             BrowserViewMode::List | BrowserViewMode::Icons => {
@@ -85,10 +81,7 @@ impl FileBrowser {
                 };
                 (
                     region,
-                    scrollable::AbsoluteOffset {
-                        x: 0.0,
-                        y: direction * step,
-                    },
+                    Vector::new(0.0, direction * step),
                 )
             }
         };

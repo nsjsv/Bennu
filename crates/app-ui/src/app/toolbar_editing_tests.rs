@@ -259,18 +259,6 @@ fn toolbar_reset_stores_none() {
         .is_none());
 }
 
-#[test]
-fn a_click_on_an_empty_spot_does_not_end_toolbar_editing() {
-    let mut browser = editing_browser();
-    let window = browser.main_window;
-    drop(browser.update(Message::WindowPointerPressed {
-        window,
-        button: iced::mouse::Button::Left,
-        status: event::Status::Ignored,
-    }));
-    assert!(browser.toolbar_editing.is_some());
-}
-
 /// 编辑时只有一行的栏下面多一条空行；拖进去就有了第二行，空行跟着没了；第二行拖空了又只剩
 /// 一行，空行回来。
 #[test]

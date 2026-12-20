@@ -78,7 +78,6 @@ impl From<bool> for SearchInputFocus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchInputFocusCheckOrigin {
-    Pointer,
     KeyboardTraversal,
     MainWindowFocused,
 }
@@ -116,20 +115,8 @@ impl SearchHistoryInteraction {
     ) {
         if request.generation == self.focus_check_generation {
             self.input_is_focused = focus == SearchInputFocus::Focused;
-            if !matches!(
-                (request.origin, focus),
-                (
-                    SearchInputFocusCheckOrigin::Pointer,
-                    SearchInputFocus::Unfocused
-                )
-            ) {
-                self.popup_is_dismissed = false;
-            }
+            self.popup_is_dismissed = false;
         }
-    }
-
-    pub(crate) fn pointer_is_over_popup(&self) -> bool {
-        self.pointer_is_over_popup
     }
 
     pub(crate) fn input_is_focused(&self) -> bool {

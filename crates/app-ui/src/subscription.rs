@@ -22,8 +22,6 @@ enum Recipe<T> {
         identity: u64,
         start: StreamStarter<T>,
     },
-    /// 还是 iced 说法的（键盘、鼠标、窗口事件，iced 画的预览要听的）；阶段 1 后面几步换掉。
-    Iced(iced::Subscription<T>),
 }
 
 impl<T: Send + 'static> Subscription<T> {
@@ -85,7 +83,6 @@ impl<T: Send + 'static> Subscription<T> {
                             start: Arc::new(move || start().map(f.clone()).boxed()),
                         }
                     }
-                    Recipe::Iced(subscription) => Recipe::Iced(subscription.map(f.clone())),
                 })
                 .collect(),
         }
@@ -111,19 +108,17 @@ impl<T: Send + 'static> Subscription<T> {
                             }),
                         }
                     }
-                    Recipe::Iced(subscription) => Recipe::Iced(subscription.with(value.clone())),
                 })
                 .collect(),
         }
     }
 
-    /// 外壳自己跑：每条流和认它的编号。还是 iced 说法的那些不在里面（只有 iced 外壳跑得了）。
+    /// 外壳自己跑：每条流和认它的编号。
     pub(crate) fn into_streams(self) -> Vec<(u64, StreamStarter<T>)> {
         self.recipes
             .into_iter()
-            .filter_map(|recipe| match recipe {
-                Recipe::Stream { identity, start } => Some((identity, start)),
-                Recipe::Iced(_) => None,
+            .map(|recipe| match recipe {
+                Recipe::Stream { identity, start } => (identity, start),
             })
             .collect()
     }
@@ -136,12 +131,6 @@ impl<T: Send + 'static> Subscription<T> {
                 .into_iter()
                 .map(|(identity, start)| Recipe::Stream { identity, start })
                 .collect(),
-        }
-    }
-
-    pub(crate) fn iced(subscription: iced::Subscription<T>) -> Self {
-        Self {
-            recipes: vec![Recipe::Iced(subscription)],
         }
     }
 

@@ -681,30 +681,18 @@ mod tests {
         assert_eq!(browser.tab().selected, None);
     }
 
-    /// 主窗口里的对话框（高级新建文件夹）：聚焦的多行输入区吃掉 Esc，对话框照旧一下就关。
+    /// 主窗口里的对话框（高级新建文件夹）：聚焦的多行输入区吃掉 Esc（交过来是 `Captured`），对话框照旧一下就关。
     #[test]
     fn escape_in_a_focused_text_area_still_closes_a_main_window_dialog() {
-        use super::super::focused_control_keys_tests::press_key_in_focused_control;
-        use bennu_theme::controls::text_area;
-
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
         let escape_key = keyboard::Key::Named(key::Named::Escape);
 
-        let content = iced::widget::text_editor::Content::<()>::new();
-        let area = text_area(&content).on_action(|_| Message::LetterInputDeadlinePassed);
-        let (status, _) = press_key_in_focused_control(
-            area.into(),
-            escape_key.clone(),
-            keyboard::Modifiers::default(),
-            None,
-        );
-        assert_eq!(status, event::Status::Captured);
         drop(browser.handle_keyboard_key_pressed(
             escape_key.clone(),
             escape_key,
             keyboard::Modifiers::default(),
-            status,
+            event::Status::Captured,
         ));
         assert!(browser.advanced_new_folder.is_none());
     }

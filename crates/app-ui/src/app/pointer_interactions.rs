@@ -1,6 +1,6 @@
 use super::FileBrowser;
 use crate::task::{Task, UiTask};
-use iced::{mouse, window, Point};
+use iced::{window, Point};
 
 use crate::model::Message;
 
@@ -45,12 +45,6 @@ impl FileBrowser {
             self.schedule_thumbnail_refresh(),
             self.request_breadcrumb_drop_target_bounds_measurement(),
         ])
-    }
-
-    pub(super) fn hold_pointer(&mut self, window: window::Id, button: mouse::Button) {
-        if button == mouse::Button::Left {
-            self.pointer_held_window = Some(window);
-        }
     }
 
     pub(super) fn release_pointer(&mut self) {

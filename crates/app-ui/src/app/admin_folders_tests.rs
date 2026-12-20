@@ -160,7 +160,7 @@ fn folders_inside_stay_administrator_and_back_and_up_follow() {
         Some(&HistoryEntry::Administrator(PathBuf::from("/srv/locked")))
     );
 
-    drop(browser.update(Message::Back));
+    drop(browser.navigate_back());
     assert_eq!(
         browser.tab().location,
         BrowserLocation::Administrator(PathBuf::from("/srv/locked"))

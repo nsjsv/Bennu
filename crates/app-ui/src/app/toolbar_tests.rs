@@ -201,7 +201,7 @@ fn toolbar_summoned_search_box_comes_with_ctrl_f_and_leaves_when_it_loses_focus(
 
     let request = browser
         .search_history_interaction
-        .begin_input_focus_check(crate::model::SearchInputFocusCheckOrigin::Pointer);
+        .begin_input_focus_check(crate::model::SearchInputFocusCheckOrigin::KeyboardTraversal);
     drop(browser.update(Message::SearchInputFocusChecked(
         request,
         crate::model::SearchInputFocus::Unfocused,

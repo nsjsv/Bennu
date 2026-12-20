@@ -1,4 +1,4 @@
-use iced::{event, mouse, window};
+use iced::{window};
 use crate::task::{ask, ask_window, Task, UiTask};
 
 use super::FileBrowser;
@@ -40,15 +40,6 @@ pub(crate) fn preview_window_identity(icon: Option<window::Icon>) -> PreviewWind
 
 fn read_field_focus(field: TextField) -> Task<bool> {
     ask(|reply| UiRequest::ReadFieldFocus { field, reply })
-}
-
-fn rename_input_focus_check_command() -> Task<Message> {
-    read_field_focus(TextField::Rename).map(Message::RenameInputFocusChecked)
-}
-
-fn address_input_focus_check_command(pane_id: crate::model::BrowserPaneId) -> Task<Message> {
-    read_field_focus(TextField::Address(pane_id))
-        .map(move |focused| Message::AddressInputFocusChecked(pane_id, focused))
 }
 
 fn search_input_focus_check_command(
@@ -399,73 +390,6 @@ impl FileBrowser {
         }
         self.dismiss_floating_layer()
             .unwrap_or_else(|| self.clear_selection_by_escape())
-    }
-
-    pub(super) fn handle_window_pointer_pressed(
-        &mut self,
-        window: window::Id,
-        button: mouse::Button,
-        status: event::Status,
-    ) -> Task<Message> {
-        if window != self.main_window {
-            return Task::none();
-        }
-        if button == mouse::Button::Left {
-            self.dismiss_global_error();
-        }
-
-        if self.preview_engine.preview_window == Some(self.focused_window) {
-            return Task::none();
-        }
-
-        if button == mouse::Button::Left && self.start_ctrl_shift_pane_drag(status) {
-            return Task::none();
-        }
-
-        // 点击终端抽屉以外区域时释放其键盘焦点,文件区快捷键随之恢复。
-        self.release_terminal_panel_focus_if_outside();
-
-        let pointer_command = match (button, status) {
-            (
-                mouse::Button::Left | mouse::Button::Right | mouse::Button::Middle,
-                event::Status::Captured,
-            ) => {
-                let mut input_focus_checks = Vec::with_capacity(3);
-                if self.renaming.is_some() {
-                    input_focus_checks.push(rename_input_focus_check_command());
-                }
-                if let Some(editing) = &self.address_editing {
-                    input_focus_checks.push(address_input_focus_check_command(editing.pane_id));
-                }
-                if self.search_history_interaction.pointer_is_over_popup() {
-                    Task::batch(input_focus_checks)
-                } else {
-                    input_focus_checks.push(self.request_search_input_focus_check(
-                        crate::model::SearchInputFocusCheckOrigin::Pointer,
-                    ));
-                    Task::batch(input_focus_checks)
-                }
-            }
-            (mouse::Button::Left, event::Status::Ignored) => {
-                let focus_check = self.request_search_input_focus_check(
-                    crate::model::SearchInputFocusCheckOrigin::Pointer,
-                );
-                Task::batch([self.dismiss_floating(), focus_check])
-            }
-            (mouse::Button::Right | mouse::Button::Middle, event::Status::Ignored) => self
-                .request_search_input_focus_check(
-                    crate::model::SearchInputFocusCheckOrigin::Pointer,
-                ),
-            _ => Task::none(),
-        };
-
-        if self.preview_engine.preview_window.is_some()
-            && !self.preview_engine.preview_window_pinned
-        {
-            Task::batch([self.close_preview_window(), pointer_command])
-        } else {
-            pointer_command
-        }
     }
 
     pub(super) fn dismiss_floating(&mut self) -> Task<Message> {

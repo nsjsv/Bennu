@@ -31,14 +31,11 @@ pub(crate) mod encrypted_unlock;
 mod entry_attributes;
 mod entry_changes;
 mod entry_hover_recalc;
-mod events;
 mod file_drag_edge_scroll;
 mod file_grouping_rail_scroll;
 mod file_operation_notifications;
 mod file_operation_rows;
 mod file_operations;
-#[cfg(test)]
-mod focused_control_keys_tests;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
@@ -174,7 +171,6 @@ use desktop_linux::{
     TerminalChoice,
 };
 use file_core::ScanOptions;
-use iced::event;
 use iced::keyboard;
 use iced::window;
 use iced::{Point, Theme};
@@ -194,7 +190,6 @@ use crate::app::archive_creation::ArchiveCreationState;
 use crate::app::archive_extraction::ArchiveExtractionState;
 use crate::app::checksum::ChecksumState;
 use crate::app::column_resize::ColumnResizeDrag;
-use crate::app::events::global_event_message;
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
     matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
@@ -303,9 +298,6 @@ pub(crate) struct FileBrowser {
     pub(crate) network_neighborhoods: network_neighborhood::NetworkNeighborhoods,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
-    /// iced 画的名字列表框的编辑状态（光标、选区、撤销）：状态机里只认 `AdvancedNewFolderState::draft`，这一份只有
-    /// iced 外壳用，打开对话框、整段换名字时跟着换；iced 删掉时和 `DraftEdited` 一起删。
-    pub(crate) new_folder_names_editor: iced::widget::text_editor::Content,
     /// 编辑标签对话框。
     pub(crate) tag_editor: Option<tags::TagEditorState>,
     /// 搜索服务推来的已知标签（索引里出现过的），按名字排好；服务没运行时是空的。
@@ -484,10 +476,6 @@ pub(crate) struct FileBrowser {
     pub(crate) main_window_height: f32,
     /// 主窗口现在是不是在全屏放右侧面板的视频（宿主已切过去的状态，跟着引擎收敛）。
     main_window_video_fullscreen: bool,
-    /// 光标当前压着的浏览内容区(窗格内容不含 tab 条)。悬停不激活窗格,
-    /// 该记录只用于 Ctrl+Shift 分栏拖拽在被捕获控件上仍可判定起点。
-    cursor_over_browser_content_pane: Option<BrowserPaneId>,
-    hovered_pane_id: Option<BrowserPaneId>,
     hovered_list_header_column: Option<(BrowserPaneId, ListColumnKind)>,
     /// 各窗格标签条的滚动（窗格关了就去掉）。
     tab_strips: HashMap<BrowserPaneId, tabs::TabStripState>,
@@ -783,7 +771,6 @@ impl FileBrowser {
             network_neighborhoods: Default::default(),
             batch_rename: None,
             advanced_new_folder: None,
-            new_folder_names_editor: iced::widget::text_editor::Content::new(),
             tag_editor: None,
             known_tags: Vec::new(),
             sidebar_tags: tags::SidebarTags::default(),
@@ -915,8 +902,6 @@ impl FileBrowser {
             main_window_video_fullscreen: false,
             main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
             main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
-            cursor_over_browser_content_pane: None,
-            hovered_pane_id: None,
             hovered_list_header_column: None,
             tab_strips: HashMap::new(),
             hovered_grouping_rail_pane: None,
@@ -998,20 +983,17 @@ impl FileBrowser {
                 // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
                 // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
                 // 激活订阅要留着：接收端只能取一次，扔了就再也收不到后台时的再次启动。
-                let mut subscriptions =
-                    vec![Subscription::iced(event::listen_with(global_event_message))];
-                subscriptions.extend(self.desktop_activation_subscription());
-                return Subscription::batch(subscriptions);
+                return Subscription::batch(self.desktop_activation_subscription());
             }
             return Subscription::none();
         }
 
-        let mut subscriptions = vec![Subscription::iced(event::listen_with(global_event_message))];
-        subscriptions.extend(
-            self.tondo_windows
-                .as_ref()
-                .map(|windows| windows.subscription()),
-        );
+        let mut subscriptions: Vec<Subscription<Message>> = self
+            .tondo_windows
+            .as_ref()
+            .map(|windows| windows.subscription())
+            .into_iter()
+            .collect();
         // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
         if let Some(runtime) = &self.transfer_runtime {
             subscriptions.push(transfer_service::local_send_event_subscription(

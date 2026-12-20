@@ -149,9 +149,9 @@ fn a_connected_computer_shows_its_shares_and_back_returns_to_the_folder() {
         browser.tab().location,
         BrowserLocation::Network(nas.clone())
     );
-    drop(browser.update(Message::Back));
+    drop(browser.navigate_back());
     assert_eq!(browser.tab().location, before);
-    drop(browser.update(Message::Forward));
+    drop(browser.navigate_forward());
     assert_eq!(browser.tab().location, BrowserLocation::Network(nas));
 
     // 电脑的上一级是整个局域网。

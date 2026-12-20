@@ -333,24 +333,6 @@ impl FileBrowser {
             Message::CursorMoved { window, position } => {
                 self.update_pointer_motion(window, position)
             }
-            Message::CursorLeft { window } => {
-                if self.preview_engine.preview_window == Some(window) {
-                    let preview_engine = &mut self.preview_engine;
-                    preview_engine.cancel_preview_window_initial_controls_hide();
-                    preview_engine.preview_window_pointer_y = None;
-                    // 指针带着按下的左键离开预览窗口时，窗口外收不到
-                    // release，就地结束平移，避免回进窗口后误跳偏移。
-                    preview_engine.image_viewports.window.panning = false;
-                    preview_engine.preview_window_bottom_controls.start_hide();
-                    return Task::none();
-                }
-                if window == self.main_window {
-                    // 窗口内拖动期间收不到 release，必须在离开窗口时把
-                    // 拖放交给合成器，否则窗口外松手会挂起。
-                    return self.start_native_file_drag_for_cursor_left();
-                }
-                Task::none()
-            }
             Message::KeyboardContextMenuAnchorMeasured(bounds) => {
                 self.open_context_menu_at_measured_selection(&bounds)
             }
@@ -470,14 +452,6 @@ impl FileBrowser {
             }
             Message::WindowFocused(window) => self.handle_window_focused(window),
             Message::WindowUnfocused(window) => self.handle_window_unfocused(window),
-            Message::WindowPointerPressed {
-                window,
-                button,
-                status,
-            } => {
-                self.hold_pointer(window, button);
-                self.handle_window_pointer_pressed(window, button, status)
-            }
             Message::AddressEditingRequested(pane_id) => self.begin_address_editing(pane_id),
             Message::BreadcrumbSegmentPressed(pane_id, target) => {
                 self.activate_breadcrumb_target(pane_id, target)
@@ -881,10 +855,6 @@ impl FileBrowser {
                 self.commit_rename_if_active(),
                 self.open_trash_view(NavigationMode::RecordHistory),
             ]),
-            Message::Back => Task::batch([self.commit_rename_if_active(), self.navigate_back()]),
-            Message::Forward => {
-                Task::batch([self.commit_rename_if_active(), self.navigate_forward()])
-            }
             Message::AddressInputFocusChecked(pane_id, is_focused) => {
                 let checked_session_is_current = self
                     .address_editing
@@ -894,13 +864,6 @@ impl FileBrowser {
                     Task::none()
                 } else {
                     self.cancel_address_editing()
-                }
-            }
-            Message::RenameInputFocusChecked(is_focused) => {
-                if is_focused {
-                    Task::none()
-                } else {
-                    self.commit_rename_if_active()
                 }
             }
             Message::PreviewWindowCloseKeyConfirmed => self.close_focused_preview_window(),

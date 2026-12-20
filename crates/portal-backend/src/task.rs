@@ -1,7 +1,7 @@
 //! 门户的状态机交回给外壳的活：Tondo 的 [`tondo_ui::Task`]，要窗口做的事是 [`PortalRequest`]，Tondo 外壳（`tondo_shell`）
 //! 把它跑起来。见 `.trellis/tasks/12-19-tondo-portal/design.md` 第 1 步。
 
-use iced::window;
+use bennu_ui_types::window;
 
 pub(crate) type Task<T> = tondo_ui::Task<T, PortalRequest>;
 pub(crate) type Action<T> = tondo_ui::task::Action<T, PortalRequest>;

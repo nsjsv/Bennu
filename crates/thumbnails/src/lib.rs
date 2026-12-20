@@ -5,7 +5,7 @@ use std::process::Output;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use file_core::{media_by_name, ImageKind, MediaByName, RasterSource};
-use iced_core::image::Handle;
+use bennu_ui_types::image::Handle;
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize};
 use sandboxed_decoding::{DecodeError, DecoderPool, RgbaPixels, SourceFile, DECODER_PROCESS_BYTES};
 use thiserror::Error;

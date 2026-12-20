@@ -1,4 +1,4 @@
-use iced::window;
+use bennu_ui_types::window;
 use crate::task::{ask_window, Task};
 
 use super::FileBrowser;

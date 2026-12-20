@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use file_core::{ExternalTool, FileKind};
-use iced::widget::image;
+use bennu_ui_types::image;
 
 // 原 app-ui 内 `use super::SqliteDatabasePreview`（model.rs 门面）；下沉后
 // sqlite_preview 是本 crate 顶层模块，改为 crate 路径。
@@ -248,14 +248,14 @@ impl Default for TreeViewport {
 /// 预览所在屏幕：物理像素大小（图片、视频按它定解多大）和缩放倍数（逻辑像素换物理像素）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisplayMetrics {
-    pub pixels: iced::Size<u32>,
+    pub pixels: bennu_ui_types::Size<u32>,
     pub scale_factor: f32,
 }
 
 impl DisplayMetrics {
     /// 窗口尺寸按逻辑像素算。
-    pub(crate) fn logical_size(&self) -> iced::Size {
-        iced::Size::new(
+    pub(crate) fn logical_size(&self) -> bennu_ui_types::Size {
+        bennu_ui_types::Size::new(
             self.pixels.width as f32 / self.scale_factor,
             self.pixels.height as f32 / self.scale_factor,
         )

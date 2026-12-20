@@ -44,7 +44,7 @@ impl SessionEvents {
 
     /// 测试里没有订阅：直接拿这条流把事件交给浏览器。
     #[cfg(test)]
-    pub(crate) fn stream(&self) -> impl iced::futures::Stream<Item = Message> + 'static {
+    pub(crate) fn stream(&self) -> impl futures::Stream<Item = Message> + 'static {
         self.receiver.stream()
     }
 }
@@ -58,9 +58,9 @@ impl Hash for EventsReceiver {
 }
 
 impl EventsReceiver {
-    fn stream(&self) -> impl iced::futures::Stream<Item = Message> + 'static {
+    fn stream(&self) -> impl futures::Stream<Item = Message> + 'static {
         let receiver = self.0.lock().ok().and_then(|mut slot| slot.take());
-        iced::futures::stream::unfold((receiver, false), |(receiver, screen_changed)| async move {
+        futures::stream::unfold((receiver, false), |(receiver, screen_changed)| async move {
             let mut receiver = receiver?;
             if screen_changed {
                 tokio::time::sleep(SCREEN_UPDATE_INTERVAL).await;
@@ -243,7 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_exited_tab_closes_but_a_disconnected_one_stays_with_its_output() {
-        use iced::futures::StreamExt;
+        use futures::StreamExt;
 
         let folder = tempfile::tempdir().unwrap();
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());

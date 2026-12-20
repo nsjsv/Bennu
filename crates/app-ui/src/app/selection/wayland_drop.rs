@@ -5,7 +5,7 @@ use desktop_linux::{
     WaylandDndFileDrop,
     WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
 };
-use iced::{Point, Rectangle, Size};
+use bennu_ui_types::{Point, Rectangle, Size};
 
 use super::super::FileBrowser;
 use crate::config;

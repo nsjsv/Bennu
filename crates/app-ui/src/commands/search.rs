@@ -3,7 +3,7 @@ use file_search::{
     default_socket_path, search_directory_fallback, search_via_socket_with_cancellation,
     SearchError, SearchExcludeRules, SearchProviderFailure, SearchQuery,
 };
-use iced::futures::SinkExt;
+use futures::SinkExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{
@@ -55,7 +55,7 @@ pub(crate) fn directory_fallback_search_command(
     rules: SearchExcludeRules,
     cancellation: CancellationToken,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         DIRECTORY_FALLBACK_STREAM_CAPACITY,
         async move |mut output| {
             let (batch_sender, mut batch_receiver) =

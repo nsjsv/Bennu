@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, TransferConflictMetadata};
-use iced::widget::image;
+use bennu_ui_types::image;
 use thumbnails::{CachedThumbnail, ThumbnailKey, ThumbnailRequest, ThumbnailSourceMetadata};
 
 use crate::model::LocationKey;

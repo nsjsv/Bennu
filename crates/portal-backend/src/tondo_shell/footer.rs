@@ -2,7 +2,7 @@
 //! 保存的文件名（或选照片时的两个勾选）、过滤规则、取消和确认。
 
 use bennu_localization::tr;
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     button, checkbox, container, fill, progress_ring, row, select, space, text, text_input,
     tooltip, Align, Corner, Edges, Element, Tone,

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use file_core::{ImageKind, RasterSource};
-use iced::widget::image as iced_image;
+use bennu_ui_types::image as iced_image;
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize, SvgInfo, SvgView};
 use sandboxed_decoding::{
     DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession,

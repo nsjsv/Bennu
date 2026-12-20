@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use iced::keyboard;
+use bennu_ui_types::keyboard;
 
 use super::drag::{safe_file_drop_target};
 use crate::model::{

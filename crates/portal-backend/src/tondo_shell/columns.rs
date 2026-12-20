@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
 use file_core::entry::FileKind;
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
     Selection, Tone,

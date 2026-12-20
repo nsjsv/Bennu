@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::task::Task;
-use iced::Point;
+use bennu_ui_types::Point;
 
 use super::session::{SessionId, TerminalSession};
 use super::{FileBrowser, MIN_PANEL_HEIGHT, TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE};

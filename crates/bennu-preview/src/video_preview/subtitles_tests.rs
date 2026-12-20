@@ -156,7 +156,7 @@ async fn embedded_text_subtitles_are_extracted_once_and_burned_in() {
         interlaced: false,
         bit_rate: None,
     };
-    let plan = FramePlan::new(&facts, iced::Size::new(1920, 1080));
+    let plan = FramePlan::new(&facts, bennu_ui_types::Size::new(1920, 1080));
     let mut child = stream_command(&video, &plan, Duration::ZERO, None, Some(&burn))
         .spawn()
         .expect("spawn ffmpeg");

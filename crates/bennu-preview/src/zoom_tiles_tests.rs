@@ -1,4 +1,4 @@
-use iced::{Point, Size};
+use bennu_ui_types::{Point, Size};
 
 use super::{TileLevels, TileRange, TileView};
 

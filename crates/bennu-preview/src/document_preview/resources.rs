@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bennu_localization::tr;
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use super::model::{DocumentPageRenderPlan, DocumentPageSize, DocumentScaleAxis};
 

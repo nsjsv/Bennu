@@ -61,13 +61,13 @@ pub(crate) enum UiRequest {
     ReadRendererInfo(oneshot::Sender<RendererInfo>),
     /// 开主窗口（启动时、关了以后又叫出来），图标按这个深浅；开好了回话。
     OpenMainWindow {
-        window: iced::window::Id,
+        window: bennu_ui_types::window::Id,
         look: AppearanceMode,
         opened: oneshot::Sender<()>,
     },
     /// 要一个窗口（主窗口、预览窗口）做的事。窗口还按 iced 的编号认：消息里的窗口也是它，阶段 4 一起换。
     Window {
-        window: iced::window::Id,
+        window: bennu_ui_types::window::Id,
         request: WindowRequest,
     },
     /// 收尾都做完了，程序退出。

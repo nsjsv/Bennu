@@ -281,7 +281,7 @@ impl FileBrowser {
         Task::batch([copied_search, self.request_browser_session_save()])
     }
 
-    pub(super) fn update_tab_drag(&mut self, position: iced::Point) {
+    pub(super) fn update_tab_drag(&mut self, position: bennu_ui_types::Point) {
         let mut should_update_split_target = false;
         if let Some(drag) = &mut self.tab_drag {
             if let FileDragPhase::WaitingForMovement { origin } = drag.phase {

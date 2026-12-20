@@ -49,7 +49,7 @@ fn two_files() -> (tempfile::TempDir, PathBuf, PathBuf) {
 async fn browser_listing(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     let load = browser.navigate_to(
         directory.to_path_buf(),
         crate::model::NavigationMode::RecordHistory,
@@ -357,7 +357,7 @@ fn ctrl_clicking_a_sidebar_tag_adds_it_to_the_search_and_takes_it_out_again() {
         drop(browser.update(Message::Tags(TagMessage::SidebarTagOpened(any_color(name)))));
     };
 
-    browser.keyboard_modifiers = iced::keyboard::Modifiers::CTRL;
+    browser.keyboard_modifiers = bennu_ui_types::keyboard::Modifiers::CTRL;
     open(&mut browser, "工作");
     assert_eq!(
         required(&browser),
@@ -372,7 +372,7 @@ fn ctrl_clicking_a_sidebar_tag_adds_it_to_the_search_and_takes_it_out_again() {
     open(&mut browser, "工作");
     assert_eq!(required(&browser), Some(vec![any_color("发票")]));
 
-    browser.keyboard_modifiers = iced::keyboard::Modifiers::default();
+    browser.keyboard_modifiers = bennu_ui_types::keyboard::Modifiers::default();
     open(&mut browser, "旅行");
     assert_eq!(required(&browser), Some(vec![any_color("旅行")]));
 }
@@ -449,12 +449,12 @@ async fn tags_are_read_once_the_view_stops_scrolling() {
     let root = first.parent().unwrap().to_path_buf();
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(root.clone());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     let pane = browser.active_pane_id();
     let moving = browser.update(Message::ListScrolled(
         pane,
         0.0,
-        iced::Rectangle::with_size(iced::Size::new(800.0, 600.0)),
+        bennu_ui_types::Rectangle::with_size(bennu_ui_types::Size::new(800.0, 600.0)),
         bennu_theme::scroll_report::ScrollMotion::Moving,
     ));
     drive(&mut browser, moving).await;
@@ -473,7 +473,7 @@ async fn tags_are_read_once_the_view_stops_scrolling() {
     let resting = browser.update(Message::ListScrolled(
         pane,
         0.0,
-        iced::Rectangle::with_size(iced::Size::new(800.0, 600.0)),
+        bennu_ui_types::Rectangle::with_size(bennu_ui_types::Size::new(800.0, 600.0)),
         bennu_theme::scroll_report::ScrollMotion::Resting,
     ));
     drive(&mut browser, resting).await;

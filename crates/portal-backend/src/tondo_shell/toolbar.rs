@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, space,
     squeeze, suggestions, text, text_input, tooltip, window_button, Align, Corner, Edges, Element,

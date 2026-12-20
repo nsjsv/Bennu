@@ -1,5 +1,5 @@
 use desktop_linux::{X11DndEvent, X11DndWindowHandle};
-use iced::window;
+use bennu_ui_types::window;
 
 #[derive(Debug, Clone)]
 pub(crate) enum X11DndMessage {

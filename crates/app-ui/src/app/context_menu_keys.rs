@@ -2,8 +2,8 @@
 //! 打开后 ↑↓ 走行，→ / Enter 进子菜单，← 退出子菜单，Enter 执行；vim 模式下 j k h l 同方向键。
 //! 键盘执行的就是鼠标点那一行发的消息。
 
-use iced::keyboard::{self, key};
-use iced::Point;
+use bennu_ui_types::keyboard::{self, key};
+use bennu_ui_types::Point;
 use crate::task::Task;
 
 use super::FileBrowser;

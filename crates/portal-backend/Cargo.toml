@@ -10,6 +10,8 @@ name = "bennu-portal"
 path = "src/main.rs"
 
 [dependencies]
+# 状态机说话用的界面数据（坐标、按键、窗口号、图片……）。
+bennu-ui-types = { path = "../bennu-ui-types" }
 bennu-theme = { path = "../bennu-theme" }
 # 侧边栏数据单源（位置/收藏/GTK 书签/config 解析/设备与网络条目模型）
 # 与设备/网络挂载平台层：portal 侧边栏与主程序消费同一实现。
@@ -22,37 +24,15 @@ file-search = { path = "../file-search" }
 local-send = { path = "../local-send" }
 bennu-state = { path = "../bennu-state" }
 # 共享预览子系统（模型/状态机/面板单源）：portal 是第二个宿主，空格
-# 预览的守卫/窗口/回流全走本 crate；其 iced 声明不带渲染器 feature，
-# 与本 crate 自行声明的 wgpu+tiny-skia 并集不改变渲染链。
+# 预览的守卫/窗口/回流全走本 crate。
 bennu-preview = { path = "../bennu-preview" }
 bennu-localization = { path = "../bennu-localization" }
-# 渲染链：核显 → 独显 → 软件渲染（iced fallback 按 ICED_BACKEND 候选依次
-# 尝试）。wgpu 首选钉住驱动显示器的 GPU（通常为核显且必然已上电；纯 GPU
-# 初始化冷首窗实测 ~130ms，独显 NVIDIA 则 ~2.2s，必须避免），GPU 整体不可
-# 用时退 tiny-skia（~50ms，兼作滚动卡顿时的兑底选项）。不能沿用 workspace
-# 的 iced 定义：它无 wgpu/tiny-skia 的组合控制，feature 只能追加不能削减。
-iced = { version = "0.14", default-features = false, features = [
-    "tokio",
-    "advanced",
-    "advanced-shaping",
-    "canvas",
-    "svg",
-    "image-without-codecs",
-    "x11",
-    "wayland",
-    "fira-sans",
-    "tiny-skia",
-    "wgpu",
-] }
-# Wayland 上 iced 的文字剪贴板借自己的数据设备（vendor 补丁 `clipboard::use_system_clipboard`）。
-iced_winit = { version = "0.14", default-features = false }
-# 交回给外壳的活（`src/task.rs`）：Tondo 的 Task，iced 外壳一步步翻成 iced 的活。
+# 交回给外壳的活（`src/task.rs`）是 Tondo 的 Task。
 tondo-ui = { path = "../tondo-ui" }
 # 选择窗口的 Tondo 外壳（默认；见 `.trellis/tasks/12-19-tondo-portal/`）。
 tondo = { path = "../tondo" }
 tondo-linux = { path = "../tondo-linux" }
 bennu-tondo = { path = "../bennu-tondo" }
-iced_runtime = "0.14"
 futures = "0.3"
 display-renderer = { path = "../display-renderer" }
 thumbnails = { path = "../thumbnails" }

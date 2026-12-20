@@ -1,5 +1,5 @@
 use crate::task::Task;
-use iced::Point;
+use bennu_ui_types::Point;
 
 use crate::model::{Message, SplitAxis};
 

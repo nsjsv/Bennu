@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use crate::task::{PortalTask, Task};
 use file_core::archive_path_identity;
 use file_core::{ArchivePathIdentity, FileKind, ScanOptions};
-use iced::window;
+use bennu_ui_types::window;
 
 use bennu_preview::commands::preview::image_preview_dimensions_command;
 use bennu_preview::engine::{
@@ -76,8 +76,6 @@ impl PreviewHost {
             default_preview_size(PreviewWindowProfile::Regular),
             PreviewWindowIdentity {
                 app_id: PORTAL_PREVIEW_WINDOW_APP_ID.to_owned(),
-                // portal 不加载窗口图标（选择窗同例），拿不到就 None。
-                icon: None,
             },
         );
         let preview_window_pointer = PointerPosition::default();

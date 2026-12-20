@@ -15,7 +15,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use iced::futures::{SinkExt, StreamExt};
+use futures::{SinkExt, StreamExt};
 use local_send::{
     CancellationToken, DeviceInfo, FileFailure, LocalSendError, PrepareProgress, PreparedFiles,
     SendProgress, SendReport,
@@ -539,7 +539,7 @@ fn prepare_command(
     cancel: CancellationToken,
 ) -> crate::task::Task<Message> {
     crate::task::Task::stream(
-        iced::stream::channel(16, async move |mut output| {
+        bennu_ui_types::stream::channel(16, async move |mut output| {
             let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel(16);
             let prepare = local_send::prepare_files(paths, progress_tx, cancel);
             tokio::pin!(prepare);
@@ -573,7 +573,7 @@ fn direct_send_command(
     mut progress_rx: tokio::sync::mpsc::Receiver<SendProgress>,
 ) -> crate::task::Task<Message> {
     crate::task::Task::stream(
-        iced::stream::channel(16, async move |mut output| {
+        bennu_ui_types::stream::channel(16, async move |mut output| {
             // 进度通道满时服务内部丢进度，不会阻塞传输本身。
             let mut send_task = tokio::spawn(send);
             loop {

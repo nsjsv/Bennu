@@ -36,13 +36,13 @@ pub(crate) struct TypedLetter {
 
 impl TypedLetter {
     pub(crate) fn from_iced(
-        key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &bennu_ui_types::keyboard::Key,
+        modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Self> {
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
-        let iced::keyboard::Key::Character(value) = key.as_ref() else {
+        let bennu_ui_types::keyboard::Key::Character(value) = key.as_ref() else {
             return None;
         };
         let character = value

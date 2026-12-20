@@ -16,7 +16,7 @@ impl FileBrowser {
     pub(super) fn open_trash_context_menu(
         &mut self,
         target: Option<PathBuf>,
-        _position: iced::Point,
+        _position: bennu_ui_types::Point,
     ) {
         if self
             .user_config

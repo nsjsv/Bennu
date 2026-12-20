@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use iced::futures::{SinkExt, Stream};
+use futures::{SinkExt, Stream};
 use notify::{RecursiveMode, Watcher};
 use tondo_ui::Subscription;
 
@@ -37,7 +37,7 @@ pub(crate) fn text_file_watch_subscription(document: u64, path: &Path) -> Subscr
 
 fn watch_text_file(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + use<> {
     let (document, path) = key.clone();
-    iced::stream::channel(1, async move |mut output| {
+    bennu_ui_types::stream::channel(1, async move |mut output| {
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel::<()>();
         let watcher = (!is_network_filesystem(&path))
             .then(|| start_watcher(&path, sender))

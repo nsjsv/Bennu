@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use crate::app::FileBrowser;
 use bennu_preview::entry_icons::{file_entry_icon, file_kind_solid_symbol, EntryIcon};

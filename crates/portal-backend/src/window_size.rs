@@ -1,6 +1,6 @@
 //! 选择窗口一开多大、最小多大。
 
-use iced::Size;
+use bennu_ui_types::Size;
 
 /// 每请求窗口的初始尺寸。
 pub(crate) fn window_size() -> Size {

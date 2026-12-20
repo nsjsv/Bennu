@@ -137,7 +137,7 @@ fn split_drag(
         })
         .on_drag(pointer_at)
         .on_release(|shell: &mut MainShell| {
-            shell.dispatch(Message::WindowPointerReleased(iced::event::Status::Ignored));
+            shell.dispatch(Message::WindowPointerReleased(bennu_ui_types::event::Status::Ignored));
         })
         .into()
 }
@@ -147,6 +147,6 @@ pub(super) fn pointer_at(shell: &mut MainShell, x: f32, y: f32) {
     let window = shell.browser.main_window_id();
     shell.dispatch(Message::CursorMoved {
         window,
-        position: iced::Point::new(x, y),
+        position: bennu_ui_types::Point::new(x, y),
     });
 }

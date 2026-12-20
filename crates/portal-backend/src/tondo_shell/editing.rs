@@ -5,7 +5,7 @@ use bennu_localization::tr;
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::search_marks::{led, marked, snippet_spans};
 use file_core::DirectoryEntry;
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     button, column, icon_button, menu_item, popover, rich_text, row, separator, text, text_input,
     tooltip, Align, Element, MenuItem, TextSize, Tone,

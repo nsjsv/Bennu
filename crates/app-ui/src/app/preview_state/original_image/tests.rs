@@ -29,7 +29,7 @@ fn preview_thumbnail_refresh_skips_same_edge_window_resize() {
     browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::Thumbnail {
             path: image_entry.path().to_path_buf(),
-            handle: iced::widget::image::Handle::from_path("/tmp/vector-thumb.png"),
+            handle: bennu_ui_types::image::Handle::from_path("/tmp/vector-thumb.png"),
             width: 320,
             height: 240,
             max_edge: 640,
@@ -53,7 +53,7 @@ fn preview_thumbnail_refresh_keeps_current_image_visible() {
     browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::Thumbnail {
             path: image_entry.path().to_path_buf(),
-            handle: iced::widget::image::Handle::from_path("/tmp/vector-thumb.png"),
+            handle: bennu_ui_types::image::Handle::from_path("/tmp/vector-thumb.png"),
             width: 320,
             height: 240,
             max_edge: 512,
@@ -84,7 +84,7 @@ fn preview_thumbnail_refresh_skips_animated_image_preview() {
         generation: 1,
         position: std::time::Duration::ZERO,
         delay: std::time::Duration::from_millis(20),
-        handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+        handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
         width: 1,
         height: 1,
     };
@@ -426,8 +426,8 @@ fn expected_thumbnail_for_removed_entry_falls_back_to_original_result_window() {
         generation,
         Ok(
             bennu_preview::original_image_preview::OriginalImagePreview::Raster {
-                raster_handle: iced::widget::image::Handle::from_rgba(4, 3, vec![0; 48]),
-                placeholder_handle: iced::widget::image::Handle::from_rgba(
+                raster_handle: bennu_ui_types::image::Handle::from_rgba(4, 3, vec![0; 48]),
+                placeholder_handle: bennu_ui_types::image::Handle::from_rgba(
                     1,
                     1,
                     vec![0, 0, 0, 255],
@@ -464,7 +464,7 @@ fn late_smaller_preview_thumbnail_does_not_replace_larger_thumbnail() {
     browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::Thumbnail {
             path,
-            handle: iced::widget::image::Handle::from_path("/tmp/large-thumbnail.png"),
+            handle: bennu_ui_types::image::Handle::from_path("/tmp/large-thumbnail.png"),
             width: 1024,
             height: 768,
             max_edge: 1024,
@@ -492,8 +492,8 @@ fn late_thumbnail_result_does_not_replace_original_preview() {
     browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: path.clone(),
-            raster_handle: iced::widget::image::Handle::from_rgba(4, 3, vec![255; 48]),
-            placeholder_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            raster_handle: bennu_ui_types::image::Handle::from_rgba(4, 3, vec![255; 48]),
+            placeholder_handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 4,
             height: 3,
             pixel_width: 4,

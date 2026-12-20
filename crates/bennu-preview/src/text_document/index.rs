@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::futures::channel::mpsc;
-use iced::futures::Stream;
+use futures::channel::mpsc;
+use futures::Stream;
 use tokio_util::sync::CancellationToken;
 
 use super::rows::{read_full, ByteSource, LineCountAt, RowReader, RowStart};

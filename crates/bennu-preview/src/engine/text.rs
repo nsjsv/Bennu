@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::task::Task;
 use encoding_rs::Encoding;
-use iced::futures::{future, stream, StreamExt};
+use futures::{future, stream, StreamExt};
 use tondo_ui::Subscription;
 
 use crate::preview::{PreviewContent, PreviewState};

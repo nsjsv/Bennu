@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use iced::Point;
+use bennu_ui_types::Point;
 
 use super::tabs::TabBarReveal;
 use super::FileBrowser;

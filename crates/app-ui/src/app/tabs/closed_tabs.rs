@@ -92,8 +92,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-    use iced::event;
-    use iced::keyboard::{Key, Modifiers};
+    use bennu_ui_types::event;
+    use bennu_ui_types::keyboard::{Key, Modifiers};
 
     use super::super::super::FileBrowser;
     use crate::config;

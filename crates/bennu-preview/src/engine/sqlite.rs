@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use crate::task::Task;
-use iced::Point;
+use bennu_ui_types::Point;
 
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;

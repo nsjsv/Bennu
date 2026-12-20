@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::task::Task;
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;

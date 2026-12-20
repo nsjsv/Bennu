@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::{window, Size};
+use bennu_ui_types::{window, Size};
 
 use crate::PickerDaemon;
 

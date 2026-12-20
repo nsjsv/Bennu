@@ -63,7 +63,7 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     assert!(!root.join("a.txt").exists() && inbox.join("a.txt").exists());
 
     drop(browser.update(Message::KeyboardModifiersChanged(
-        iced::keyboard::Modifiers::CTRL,
+        bennu_ui_types::keyboard::Modifiers::CTRL,
     )));
     let copied = browser.update(dropped(inbox.join("a.txt"), &root));
     drive(&mut browser, copied).await;

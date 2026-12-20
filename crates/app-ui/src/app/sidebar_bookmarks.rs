@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use file_core::FileKind;
-use iced::{Point, Rectangle};
+use bennu_ui_types::{Point, Rectangle};
 use crate::task::Task;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};

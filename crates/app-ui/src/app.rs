@@ -168,9 +168,9 @@ use crate::subscription::Subscription;
 use crate::task::{Task, UiTask};
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
 use file_core::ScanOptions;
-use iced::keyboard;
-use iced::window;
-use iced::Point;
+use bennu_ui_types::keyboard;
+use bennu_ui_types::window;
+use bennu_ui_types::Point;
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
@@ -728,9 +728,7 @@ impl FileBrowser {
             preview_engine: bennu_preview::engine::PreviewEngine::new(
                 preview_engine_config,
                 default_preview_size(PreviewWindowProfile::Regular),
-                windows::preview_window_identity(crate::app_icon::window_icon(
-                    window_icon_appearance,
-                )),
+                windows::preview_window_identity(),
             ),
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),

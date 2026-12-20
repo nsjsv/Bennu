@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use iced::Rectangle;
+use bennu_ui_types::Rectangle;
 
 use super::BrowserPaneId;
 

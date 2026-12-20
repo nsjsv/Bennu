@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use iced::futures::StreamExt;
+use futures::StreamExt;
 
 use super::*;
 use crate::video_preview::test_fixtures::video_fixture;
@@ -13,7 +13,7 @@ async fn paused_stream_shows_one_frame_then_waits_and_resumes_without_restarting
     };
     let probe = probe_video_preview(path.clone()).await.expect("probe");
     let video = probe.video.expect("picture");
-    let plan = Arc::new(FramePlan::new(&video, iced::Size::new(1920, 1080)));
+    let plan = Arc::new(FramePlan::new(&video, bennu_ui_types::Size::new(1920, 1080)));
     let clock = PlaybackClock::new(false);
     let segment = VideoSegment {
         path,
@@ -24,7 +24,7 @@ async fn paused_stream_shows_one_frame_then_waits_and_resumes_without_restarting
         subtitle: None,
         speed: PlaybackSpeed::NORMAL,
     };
-    let (mut sender, mut frames) = iced::futures::channel::mpsc::channel(4);
+    let (mut sender, mut frames) = futures::channel::mpsc::channel(4);
     let stream = tokio::spawn(async move { stream_frames(&segment, &mut sender).await });
 
     // 暂停着也先送第一帧（跳转后停在那一帧要看得见）。
@@ -72,14 +72,14 @@ async fn faster_playback_puts_out_fewer_frames_paced_by_the_faster_clock() {
     clock.set_speed(triple);
     let segment = VideoSegment {
         path,
-        plan: Arc::new(FramePlan::new(&video, iced::Size::new(1920, 1080))),
+        plan: Arc::new(FramePlan::new(&video, bennu_ui_types::Size::new(1920, 1080))),
         clock: Arc::clone(&clock),
         generation: 1,
         start: Duration::ZERO,
         subtitle: None,
         speed: triple,
     };
-    let (mut sender, mut frames) = iced::futures::channel::mpsc::channel(4);
+    let (mut sender, mut frames) = futures::channel::mpsc::channel(4);
     let stream = tokio::spawn(async move { stream_frames(&segment, &mut sender).await });
     // 第一帧到了再走钟：ffmpeg 起来要时间，先走的话开头几帧已经晚了会被丢掉。
     tokio::time::timeout(Duration::from_secs(5), frames.next())
@@ -132,7 +132,7 @@ async fn a_stream_without_keyframes_still_shows_a_picture_while_dragging() {
     let probe = probe_video_preview(path.clone()).await.expect("probe");
     let plan = Arc::new(FramePlan::new(
         &probe.video.expect("picture"),
-        iced::Size::new(1920, 1080),
+        bennu_ui_types::Size::new(1920, 1080),
     ));
     let position = Duration::from_secs(3);
 

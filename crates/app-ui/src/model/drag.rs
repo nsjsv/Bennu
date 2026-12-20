@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use desktop_linux::{WaylandFileDragIcon, WaylandFileDragSessionId};
-use iced::{Point, Rectangle};
+use bennu_ui_types::{Point, Rectangle};
 
 use super::{SplitRegion, TransferConflictMode};
 
@@ -66,7 +66,7 @@ pub(crate) struct PaneDragPointerPress {
 #[derive(Debug, Clone)]
 pub(crate) struct FileDragPreviewEntry {
     pub(crate) path: PathBuf,
-    pub(crate) offset: iced::Vector,
+    pub(crate) offset: bennu_ui_types::Vector,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -273,7 +273,7 @@ impl MainShell {
                 if let Some(screen) = self.screen {
                     // 等的那件活已经被丢掉时没人收。
                     let _ = reply.send(Some(bennu_preview::preview::DisplayMetrics {
-                        pixels: iced::Size::new(screen.pixels.0, screen.pixels.1),
+                        pixels: bennu_ui_types::Size::new(screen.pixels.0, screen.pixels.1),
                         scale_factor: screen.scale as f32,
                     }));
                 }
@@ -333,7 +333,7 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
         self.pictures.symbol(symbol)
     }
 
-    fn picture(&self, handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
+    fn picture(&self, handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
         self.preview_picture(handle)
     }
 
@@ -432,7 +432,7 @@ impl App for MainShell {
         if window == preview_window::PREVIEW_WINDOW {
             return self.preview_window_resized((width, height));
         }
-        let size = iced::Size::new(width as f32, height as f32);
+        let size = bennu_ui_types::Size::new(width as f32, height as f32);
         self.dispatch(Message::MainWindowLaidOut(size));
     }
 

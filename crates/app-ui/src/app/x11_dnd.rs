@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::task::Task;
 use desktop_linux::{X11DndController, X11DndEvent, X11DndWindowHandle};
-use iced::window;
+use bennu_ui_types::window;
 
 use super::FileBrowser;
 use crate::model::{Message, X11DndMessage};

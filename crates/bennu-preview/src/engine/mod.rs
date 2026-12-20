@@ -6,7 +6,7 @@
 //! Task 与宿主无关）。
 
 use crate::task::Task;
-use iced::window::Id;
+use bennu_ui_types::window::Id;
 use tokio_util::sync::CancellationToken;
 
 use crate::document_preview::PendingDocumentPreview;
@@ -96,7 +96,7 @@ pub struct PreviewEngine {
     pub preview_window_profile: PreviewWindowProfile,
     pub preview_window_pinned: bool,
     /// 预览窗口拿到过焦点（见 [`Self::note_window_focused`]）。
-    preview_window_focused: Option<iced::window::Id>,
+    preview_window_focused: Option<bennu_ui_types::window::Id>,
     pub preview_shown_path: Option<std::path::PathBuf>,
     pub preview_window_bottom_controls: PreviewBottomControlsState,
     pub preview_window_pointer_y: Option<f32>,
@@ -445,7 +445,7 @@ pub use windows::{
     animated_image_preview_size_from_dimensions, clamp_preview_size_to_minimum,
     default_preview_size, image_preview_initial_fit_max_size, image_preview_size_from_dimensions,
     preview_content_size_from_window, preview_min_size, preview_size_matches,
-    preview_window_settings, preview_window_size_for_content, video_preview_initial_fit_max_size,
+    preview_window_size_for_content, video_preview_initial_fit_max_size,
     video_preview_size_from_frame, PreviewWindowIdentity,
 };
 
@@ -467,7 +467,6 @@ mod tests {
             default_preview_size(PreviewWindowProfile::Regular),
             PreviewWindowIdentity {
                 app_id: "bennu-preview-tests".to_owned(),
-                icon: None,
             },
         )
     }

@@ -334,7 +334,7 @@ mod tests {
         browser.preview_engine.preview_shown_path = Some(shown.clone());
         browser.preview_engine.preview = Some(PreviewState::Loading(shown.clone()));
         browser.preview_engine.preview_load_surface = PreviewLoadSurface::StandaloneWindow;
-        browser.preview_engine.preview_window = Some(iced::window::Id::unique());
+        browser.preview_engine.preview_window = Some(bennu_ui_types::window::Id::unique());
         browser.preview_engine.preview_window_pinned = true;
 
         browser.tab_mut().selected = Some(next.clone());
@@ -506,7 +506,7 @@ mod tests {
         browser.hovered_entry = Some(path.clone());
         browser.preview_engine.preview_shown_path = Some(path.clone());
         browser.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
-        browser.preview_engine.preview_window = Some(iced::window::Id::unique());
+        browser.preview_engine.preview_window = Some(bennu_ui_types::window::Id::unique());
 
         drop(browser.request_preview());
 

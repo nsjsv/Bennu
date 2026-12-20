@@ -15,19 +15,19 @@ pub enum PreviewRequest {
     ReadFindInputFocus(futures::channel::oneshot::Sender<bool>),
     /// 开预览窗口：`window` 是它以后的编号，有 `owner` 时挂在它下面（合成器当对话框，摆在主人旁边、保持在它上面）。
     OpenWindow {
-        window: iced::window::Id,
-        owner: Option<iced::window::Id>,
+        window: bennu_ui_types::window::Id,
+        owner: Option<bennu_ui_types::window::Id>,
         settings: PreviewWindowSettings,
     },
     /// 要开着的预览窗口做的事。窗口还按 iced 的编号认：宿主的消息里也是它。
     Window {
-        window: iced::window::Id,
+        window: bennu_ui_types::window::Id,
         request: PreviewWindowRequest,
     },
     /// 这块滚动区滚到这里（逻辑像素）。滚动区按宿主交进来的 iced 控件编号认：主窗口、文件选择门户各自给，
     /// 换成按区域说要两个宿主一起换。
     ScrollTo {
-        region: iced::widget::Id,
+        region: bennu_ui_types::widget::Id,
         x: f32,
         y: f32,
     },
@@ -68,14 +68,14 @@ pub(crate) fn write_clipboard<T: Send + 'static>(
 
 /// 要预览窗口做一件事。
 pub(crate) fn preview_window<T: Send + 'static>(
-    window: iced::window::Id,
+    window: bennu_ui_types::window::Id,
     request: PreviewWindowRequest,
 ) -> Task<T> {
     Task::request(PreviewRequest::Window { window, request })
 }
 
 /// 宿主给的这块滚动区滚到这里。
-pub(crate) fn scroll_to<T: Send + 'static>(region: iced::widget::Id, x: f32, y: f32) -> Task<T> {
+pub(crate) fn scroll_to<T: Send + 'static>(region: bennu_ui_types::widget::Id, x: f32, y: f32) -> Task<T> {
     Task::request(PreviewRequest::ScrollTo { region, x, y })
 }
 

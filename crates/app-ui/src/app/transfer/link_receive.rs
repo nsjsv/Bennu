@@ -4,7 +4,7 @@
 //! 一次只有一个当前链接。停止（按钮或关窗口）= 当前链接没了、不再接新的；那次服务在
 //! 后台流里把开着的接收收完才关，期间的事件照常进任务面板。
 
-use iced::futures::SinkExt;
+use futures::SinkExt;
 use crate::task::Task;
 use local_send::{CancellationToken, LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveServer};
 use tokio::sync::broadcast;
@@ -180,7 +180,7 @@ fn link_receive_command(
     config: LinkReceiveConfig,
     stop: CancellationToken,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(32, async move |mut output| {
+    Task::stream(bennu_ui_types::stream::channel(32, async move |mut output| {
         let started = tokio::select! {
             () = stop.cancelled() => return,
             started = LinkReceiveServer::start(config) => started,

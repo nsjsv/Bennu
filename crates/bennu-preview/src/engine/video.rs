@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::task::Task;
 use bennu_localization::tr;
-use iced::Size;
+use bennu_ui_types::Size;
 
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;

@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use iced::event;
-use iced::keyboard::{key, Key, Modifiers};
+use bennu_ui_types::event;
+use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
 use super::FileBrowser;
 use crate::config::{self, ViewDensityLevel};
@@ -102,7 +102,7 @@ fn tab_keys_open_cycle_jump_and_move_tabs() {
 #[test]
 fn application_keys_do_nothing_while_another_window_has_focus() {
     let mut browser = browser_in_workspace();
-    let preview = iced::window::Id::unique();
+    let preview = bennu_ui_types::window::Id::unique();
     browser.preview_engine.preview_window = Some(preview);
     browser.focused_window = preview;
 

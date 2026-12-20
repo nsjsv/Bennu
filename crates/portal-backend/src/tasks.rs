@@ -2,7 +2,7 @@
 //! 每个函数把一种会话请求翻译成 Task（扫描、防抖、建议读取），消息统一按窗口路由回 `Message::Session`。
 
 use crate::task::Task;
-use iced::window;
+use bennu_ui_types::window;
 
 use bennu_theme::address_bar::{
     load_path_suggestions, AddressSuggestionRequest, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,

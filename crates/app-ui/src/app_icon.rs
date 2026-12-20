@@ -6,8 +6,6 @@
 
 use std::sync::LazyLock;
 
-use iced::window;
-
 use bennu_theme::AppearanceMode;
 
 const DARK_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon-dark.png");
@@ -18,10 +16,10 @@ const DISPLAY_ICON_PNG: &[u8] =
     include_bytes!("../../../packaging/linux/icons/hicolor/512x512/apps/bennu.png");
 
 /// 界面是这种深浅时的窗口图标；解不出来就没有图标，不挡窗口创建。
-pub(crate) fn window_icon(appearance: AppearanceMode) -> Option<window::Icon> {
-    static DARK: LazyLock<Option<window::Icon>> =
+pub(crate) fn window_icon(appearance: AppearanceMode) -> Option<tondo::Image> {
+    static DARK: LazyLock<Option<tondo::Image>> =
         LazyLock::new(|| decode_window_icon(DARK_ICON_PNG));
-    static LIGHT: LazyLock<Option<window::Icon>> =
+    static LIGHT: LazyLock<Option<tondo::Image>> =
         LazyLock::new(|| decode_window_icon(LIGHT_ICON_PNG));
     match appearance {
         AppearanceMode::Dark => DARK.clone(),
@@ -46,10 +44,10 @@ pub(crate) fn display_icon_image() -> Option<tondo::Image> {
 }
 
 #[allow(clippy::disallowed_methods, reason = "程序自带的图标 PNG")]
-fn decode_window_icon(png: &[u8]) -> Option<window::Icon> {
+fn decode_window_icon(png: &[u8]) -> Option<tondo::Image> {
     let decoded = image::load_from_memory(png).ok()?.to_rgba8();
     let (width, height) = decoded.dimensions();
-    window::icon::from_rgba(decoded.into_raw(), width, height).ok()
+    tondo::Image::from_rgba(width, height, decoded.into_raw()).ok()
 }
 
 #[cfg(test)]

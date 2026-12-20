@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use iced::{keyboard, window};
+use bennu_ui_types::{keyboard, window};
 
 use bennu_preview::preview_message::PreviewMessage;
 

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use iced_core::image::{Handle, Id};
+use bennu_ui_types::image::{Handle, Id};
 
 /// 解好的缩略图最多占这么多内存（字节）。一张 128 见方的是 64 KiB，够一屏多的图标视图。
 const BUDGET: usize = 24 << 20;

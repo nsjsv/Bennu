@@ -1,4 +1,4 @@
-use iced::futures::StreamExt;
+use futures::StreamExt;
 
 use super::*;
 use crate::video_preview::probe_video_preview;

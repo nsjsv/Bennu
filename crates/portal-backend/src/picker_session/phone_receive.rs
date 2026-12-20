@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
-use iced::widget::image::Handle;
+use bennu_ui_types::image::Handle;
 
 use super::navigation::PendingLanding;
 use super::{PickerSession, SessionEffect};

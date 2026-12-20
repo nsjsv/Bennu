@@ -9,7 +9,7 @@ use bennu_sidebar::{tag_tree_rows, SidebarLocation, SidebarLocationKind, TagFold
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkConnectionId, StorageDeviceId};
 use file_search::TagFilter;
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{fill, menu_item, nav, Element, MenuItem};
 
 use super::PortalShell;

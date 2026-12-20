@@ -78,7 +78,7 @@ impl super::PreviewEngine {
 mod tests {
     use std::path::PathBuf;
 
-    use iced::widget::image;
+    use bennu_ui_types::image;
 
     use crate::engine::test_support::test_engine;
     use crate::engine::PreviewLoadSurface;
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn an_image_window_keeps_its_size_for_the_next_image() {
         let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
-        engine.preview_window = Some(iced::window::Id::unique());
+        engine.preview_window = Some(bennu_ui_types::window::Id::unique());
         engine.preview_window_profile = PreviewWindowProfile::Regular;
         assert!(engine.fit_image_preview_window(Some((400, 300))).units() > 0);
         assert_eq!(engine.preview_window_profile, PreviewWindowProfile::Image);

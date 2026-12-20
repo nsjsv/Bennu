@@ -3,7 +3,7 @@
 //! 视口又变了就按新的再要一次。内存只跟窗口大小有关，不像整张按放大后的尺寸光栅化那样能到几百 MB。
 
 use crate::task::Task;
-use iced::widget::image;
+use bennu_ui_types::image;
 use sandboxed_decoding::protocol::{PixelSize, SvgInfo, SvgView};
 
 use crate::original_image_preview::SharedSvgSession;
@@ -181,7 +181,7 @@ fn render_command(
 
 #[cfg(test)]
 mod tests {
-    use iced::{Point, Size};
+    use bennu_ui_types::{Point, Size};
 
     use super::*;
 

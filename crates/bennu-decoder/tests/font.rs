@@ -12,7 +12,7 @@ fn pool() -> DecoderPool {
 
 const FIRA_SANS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf"
+    "/../tondo/test-data/fonts/FiraSans-Regular.ttf"
 );
 
 #[tokio::test(flavor = "multi_thread")]

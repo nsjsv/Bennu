@@ -152,7 +152,10 @@ fn main() -> std::process::ExitCode {
         command_line::CommandLineAction::RendererProbe => {
             return match startup_rendering::run_renderer_probe_process() {
                 Ok(()) => std::process::ExitCode::SUCCESS,
-                Err(_) => std::process::ExitCode::FAILURE,
+                Err(error) => {
+                    eprintln!("bennu: renderer probe failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
             };
         }
         command_line::CommandLineAction::PrintHelp => {

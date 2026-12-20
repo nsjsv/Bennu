@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::pointer_motion::PointerMotion;
-use iced::Point;
+use bennu_ui_types::Point;
 
 /// 指针最后所在的位置（窗口坐标），由窗口根部的 [`track_pointer`] 静默写入。
 ///

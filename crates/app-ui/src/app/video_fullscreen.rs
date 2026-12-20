@@ -4,7 +4,7 @@
 
 use crate::task::{Task, UiTask};
 use bennu_preview::engine::video_fullscreen::VideoFullscreen;
-use iced::keyboard::{self, key};
+use bennu_ui_types::keyboard::{self, key};
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -56,7 +56,7 @@ mod tests {
     use std::path::PathBuf;
 
     use bennu_preview::preview::VideoPreviewPlayback;
-    use iced::keyboard::{self, key};
+    use bennu_ui_types::keyboard::{self, key};
 
     use super::*;
     use crate::config;

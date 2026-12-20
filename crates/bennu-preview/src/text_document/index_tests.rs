@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use encoding_rs::UTF_8;
-use iced::futures::StreamExt;
+use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
 
 use super::*;

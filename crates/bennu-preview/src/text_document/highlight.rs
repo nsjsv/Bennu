@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self as std_mpsc, TryRecvError};
 use std::sync::Arc;
 
-use iced::futures::channel::oneshot;
-use iced::futures::Future;
+use futures::channel::oneshot;
+use futures::Future;
 
 use super::rows::{read_full, ByteSource, TextRow};
 use super::TextDecoding;

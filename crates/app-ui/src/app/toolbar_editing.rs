@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use iced::Point;
+use bennu_ui_types::Point;
 use crate::task::{Task, UiTask};
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};

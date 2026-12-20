@@ -8,8 +8,8 @@ use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::futures::channel::mpsc;
-use iced::futures::Stream;
+use futures::channel::mpsc;
+use futures::Stream;
 use regex::{Regex, RegexBuilder};
 use tokio_util::sync::CancellationToken;
 

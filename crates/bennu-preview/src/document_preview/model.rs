@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bennu_localization::tr;
-use iced::widget::image;
+use bennu_ui_types::image;
 use tokio_util::sync::CancellationToken;
 
 use super::resources::{

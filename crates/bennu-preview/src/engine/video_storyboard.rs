@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::task::Task;
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use crate::preview_message::PreviewMessage;
 use crate::video_preview::{

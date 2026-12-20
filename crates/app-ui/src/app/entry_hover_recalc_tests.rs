@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use iced::{Point, Rectangle, Size};
+use bennu_ui_types::{Point, Rectangle, Size};
 
 use super::super::FileBrowser;
 use crate::config;

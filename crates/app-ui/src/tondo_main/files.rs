@@ -294,7 +294,7 @@ fn items_shown(
 ) -> impl Fn(&mut MainShell, Range<usize>) {
     move |shell: &mut MainShell, shown: Range<usize>| {
         let (top, height) = items.items_span(shown);
-        let viewport = iced::Rectangle {
+        let viewport = bennu_ui_types::Rectangle {
             x: 0.0,
             y: 0.0,
             width: 0.0,

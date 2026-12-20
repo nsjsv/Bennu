@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use iced::event;
-use iced::keyboard::{key, Key, Modifiers};
+use bennu_ui_types::event;
+use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
 use super::FileBrowser;
 use crate::config;

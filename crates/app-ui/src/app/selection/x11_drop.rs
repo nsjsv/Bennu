@@ -4,7 +4,7 @@ use desktop_linux::{
     X11DndDropPosition, X11DndEvent, X11DndFileDrop, X11DndWindowHandle, X11FileDropTargetEvent,
     X11FileDropTargetSessionId,
 };
-use iced::{Point, Rectangle, Size};
+use bennu_ui_types::{Point, Rectangle, Size};
 
 use super::FileBrowser;
 use crate::config;

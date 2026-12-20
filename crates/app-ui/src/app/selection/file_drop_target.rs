@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use iced::Point;
+use bennu_ui_types::Point;
 
 use super::super::sidebar_bookmarks::favorite_drop_target;
 use super::FileBrowser;
@@ -158,7 +158,7 @@ pub(super) fn resolve_file_drop_target(
 mod tests {
     use std::path::PathBuf;
 
-    use iced::{Rectangle, Size};
+    use bennu_ui_types::{Rectangle, Size};
 
     use super::*;
     use crate::model::BreadcrumbDropTargetBounds;

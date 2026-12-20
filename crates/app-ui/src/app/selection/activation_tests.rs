@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use file_core::{DirectoryEntry, DirectoryScan, EntryMetadata, FileKind};
-use iced::window;
+use bennu_ui_types::window;
 
 use crate::app::FileBrowser;
 use crate::config;

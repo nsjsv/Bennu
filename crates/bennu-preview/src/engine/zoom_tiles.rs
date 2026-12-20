@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::task::Task;
-use iced::widget::image;
+use bennu_ui_types::image;
 use sandboxed_decoding::protocol::PixelSize;
 use sandboxed_decoding::{DecoderPool, TiledImage};
 use tokio_util::sync::CancellationToken;

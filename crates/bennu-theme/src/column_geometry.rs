@@ -3,7 +3,7 @@
 //! 副本。缩放输入是原生 `scale: f32`（app-ui 的密度档位在各自侧换算），
 //! 依赖调用方私有类型的换算（图标密度、虚拟视口模型）留在各自 crate。
 
-use iced::Padding;
+use bennu_ui_types::Padding;
 
 /// 每栏视口上下各多排这么多行。
 pub const COLUMN_OVERSCAN_ROWS: usize = 16;

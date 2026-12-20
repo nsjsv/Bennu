@@ -8,7 +8,7 @@ fn frame(pixel: [u8; 4], size: Size<u32>) -> Vec<u8> {
 #[test]
 fn only_a_frame_of_the_background_color_counts() {
     let size = Size::new(4, 3);
-    let background = PROBE_BACKGROUND.into_rgba8();
+    let background = rgba8(PROBE_BACKGROUND);
     assert!(renders_background(&frame(background, size), size));
 
     let rounded = background.map(|channel| channel.saturating_add(PIXEL_TOLERANCE));

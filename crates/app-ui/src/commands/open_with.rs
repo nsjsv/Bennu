@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 use desktop_linux::{ApplicationIcon, ApplicationLaunch, DefaultOpenings, TerminalChoice};
 use file_core::mime::MimeDatabase;
-use iced::futures::stream::{self, StreamExt};
-use iced::widget::image::Handle;
+use futures::stream::{self, StreamExt};
+use bennu_ui_types::image::Handle;
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 

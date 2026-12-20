@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::task::Task;
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use crate::audio_preview::AudioWaveform;
 use crate::commands::preview::{compute_audio_spectrogram_command, compute_audio_waveform_command};

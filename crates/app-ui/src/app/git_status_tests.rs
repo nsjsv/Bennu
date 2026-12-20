@@ -19,7 +19,7 @@ fn git(repository: &Path, arguments: &[&str]) {
 async fn browser_showing(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     let load = browser.navigate_to(
         directory.to_path_buf(),
         crate::model::NavigationMode::RecordHistory,

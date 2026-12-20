@@ -94,7 +94,7 @@ impl PreviewHost for Host {
     }
 
     /// 页图都换成这张红的（1×1，画的时候缩到页的大小）。
-    fn picture(&self, _handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
+    fn picture(&self, _handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
         Some(tondo_ui::Image::from_rgba(1, 1, RED.to_vec()).expect("一个像素四个字节"))
     }
 
@@ -140,7 +140,7 @@ fn render_wanted(document: &mut PagedDocumentPreview) {
     for request in document.drain_render_requests(16) {
         let result = DocumentPageRenderResult {
             key: request.key.clone(),
-            handle: iced::widget::image::Handle::from_rgba(1, 1, RED.to_vec()),
+            handle: bennu_ui_types::image::Handle::from_rgba(1, 1, RED.to_vec()),
             width: request.plan.width,
             height: request.plan.height,
             rgba_bytes: 4,

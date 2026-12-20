@@ -9,7 +9,7 @@
 //!
 //! 从 main.rs 拆出以守住其行数上限；路由判定独立成纯函数便于单测。
 
-use iced::{keyboard, window};
+use bennu_ui_types::{keyboard, window};
 
 use crate::task::{PortalTask, Task};
 

@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_localization::tr;
-use iced::futures::channel::mpsc::Sender as IcedSender;
-use iced::futures::{SinkExt, Stream};
-use iced::widget::image as iced_image;
+use futures::channel::mpsc::Sender as IcedSender;
+use futures::{SinkExt, Stream};
+use bennu_ui_types::image as iced_image;
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
 use tondo_ui::Subscription;
@@ -263,7 +263,7 @@ fn animated_image_preview_stream(
     let path = stream.path.clone();
     let generation = stream.generation;
     let start_position = stream.start_position;
-    iced::stream::channel(2, async move |mut output| {
+    bennu_ui_types::stream::channel(2, async move |mut output| {
         let outcome =
             stream_animated_image_preview(path.clone(), generation, start_position, &mut output)
                 .await;
@@ -274,7 +274,7 @@ fn animated_image_preview_stream(
             }
         };
         let _ = output.send(message).await;
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 

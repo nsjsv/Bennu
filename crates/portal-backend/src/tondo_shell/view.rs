@@ -2,7 +2,7 @@
 //! 之间的缝拖宽侧栏；侧栏悬浮时是浮在内容区那一档上的圆角卡片，和主程序同。
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     column, container, drag_window, fill, row, space, split, text, Align, Axis, Corner, Edges,
     Element, TextSize, Tone, WindowId,

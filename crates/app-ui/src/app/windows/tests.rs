@@ -10,7 +10,6 @@ use crate::model::{
 use bennu_preview::animated_image_preview::{
     AnimatedImageFrame, AnimatedImagePlayback, AnimatedImagePreview,
 };
-use bennu_preview::engine::preview_window_settings;
 use bennu_preview::preview::PreviewBottomControlsState;
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 
@@ -41,17 +40,9 @@ fn assert_close(actual: f32, expected: f32) {
 fn every_window_adds_its_header_bar_on_top_of_the_content_size() {
     // 预览窗的 PreviewSize 只指内容区：按图片比例算出的尺寸不被常驻顶栏挤歪。
     let content_size = default_preview_size(PreviewWindowProfile::Regular);
-    let preview = preview_window_settings(
-        PreviewWindowProfile::Regular,
-        content_size,
-        &preview_window_identity(None),
-    );
-    assert!(!preview.decorations);
-    assert_close(preview.size.width, content_size.width);
-    assert_close(preview.size.height, content_size.height + HEADER_BAR_HEIGHT);
-    let min_content = preview_min_size(PreviewWindowProfile::Regular);
-    let min_window = preview.min_size.expect("preview window has a minimum size");
-    assert_close(min_window.height, min_content.height + HEADER_BAR_HEIGHT);
+    let preview = preview_window_size_for_content(content_size);
+    assert_close(preview.width, content_size.width);
+    assert_close(preview.height, content_size.height + HEADER_BAR_HEIGHT);
 }
 
 #[test]
@@ -104,7 +95,7 @@ fn preview_bottom_controls_reset_when_preview_closes() {
 
     drop(browser.update(Message::CursorMoved {
         window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
+        position: bennu_ui_types::Point::new(8.0, BOTTOM_CONTROLS_TOP),
     }));
     assert!(bottom_controls_visible(&browser));
 
@@ -118,7 +109,7 @@ fn preview_bottom_controls_retarget_after_client_height_changes() {
 
     drop(browser.update(Message::CursorMoved {
         window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
+        position: bennu_ui_types::Point::new(8.0, BOTTOM_CONTROLS_TOP),
     }));
     assert!(bottom_controls_visible(&browser));
 
@@ -155,7 +146,7 @@ fn initial_preview_bottom_controls_hide_only_without_pointer_interaction() {
         .preview_window_initial_controls_generation;
     drop(browser.update(Message::CursorMoved {
         window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
+        position: bennu_ui_types::Point::new(8.0, BOTTOM_CONTROLS_TOP),
     }));
     assert!(bottom_controls_visible(&browser));
     browser
@@ -173,7 +164,7 @@ fn initial_preview_bottom_controls_hide_only_without_pointer_interaction() {
 
     drop(browser.update(Message::CursorMoved {
         window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
+        position: bennu_ui_types::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
     }));
     assert!(!bottom_controls_visible(&browser));
 }
@@ -187,7 +178,7 @@ fn animated_preview_for_window(duration: Option<Duration>) -> AnimatedImagePrevi
             generation: 1,
             position: Duration::ZERO,
             delay: Duration::from_millis(20),
-            handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         },
@@ -243,7 +234,7 @@ fn animated_image_bottom_controls_follow_video_visibility_rules() {
         .preview_window_initial_controls_generation;
     drop(browser.update(Message::CursorMoved {
         window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
+        position: bennu_ui_types::Point::new(8.0, BOTTOM_CONTROLS_TOP),
     }));
     browser
         .preview_engine
@@ -265,7 +256,7 @@ fn animated_image_bottom_controls_follow_video_visibility_rules() {
         .target_is_visible());
     drop(browser.update(Message::CursorMoved {
         window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
+        position: bennu_ui_types::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
     }));
     assert!(!browser
         .preview_engine
@@ -648,7 +639,6 @@ fn window_icons_follow_the_appearance_of_the_interface() {
 
     drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Dark);
-    assert!(browser.preview_engine.window_identity.icon.is_some());
 
     browser.user_config.theme_mode = ThemeMode::Light;
     drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));

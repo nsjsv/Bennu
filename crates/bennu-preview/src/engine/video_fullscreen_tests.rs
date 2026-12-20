@@ -11,7 +11,7 @@ use crate::preview::{
 };
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::VideoProbe;
-use iced::window;
+use bennu_ui_types::window;
 
 fn engine_with_video(surface: PreviewLoadSurface) -> PreviewEngine {
     let mut engine = PreviewEngine::new(
@@ -23,7 +23,6 @@ fn engine_with_video(surface: PreviewLoadSurface) -> PreviewEngine {
         default_preview_size(PreviewWindowProfile::Regular),
         PreviewWindowIdentity {
             app_id: "bennu-preview-tests".to_owned(),
-            icon: None,
         },
     );
     engine.preview_load_surface = surface;

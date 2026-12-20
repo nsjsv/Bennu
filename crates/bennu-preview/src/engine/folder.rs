@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::task::Task;
-use iced::futures::{SinkExt, Stream};
+use futures::{SinkExt, Stream};
 use tondo_ui::Subscription;
 
 use crate::folder_preview::FolderPreviewMessage;
@@ -70,7 +70,7 @@ impl super::PreviewEngine {
 
 fn watch_folder(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + use<> {
     let (generation, directory) = key.clone();
-    iced::stream::channel(1, async move |mut output| {
+    bennu_ui_types::stream::channel(1, async move |mut output| {
         match file_core::watch_directory(&directory, FOLDER_WATCH_DEBOUNCE) {
             Ok(mut watcher) => {
                 while watcher.recv().await.is_some() {
@@ -92,7 +92,7 @@ fn watch_folder(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + us
                 "folder preview will not follow changes"
             ),
         }
-        iced::futures::future::pending::<()>().await;
+        futures::future::pending::<()>().await;
     })
 }
 

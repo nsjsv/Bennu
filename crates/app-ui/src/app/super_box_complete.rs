@@ -137,7 +137,7 @@ mod tests {
     #[tokio::test]
     async fn tab_in_the_box_completes_a_folder_and_a_command() {
         use crate::shortcuts::ShortcutAction;
-        use iced::keyboard::{key::Named, Key, Modifiers};
+        use bennu_ui_types::keyboard::{key::Named, Key, Modifiers};
 
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();

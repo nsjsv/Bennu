@@ -17,7 +17,7 @@ impl FileBrowser {
     pub(in crate::app) fn entry_menu_state(
         &self,
         path: PathBuf,
-        _position: iced::Point,
+        _position: bennu_ui_types::Point,
     ) -> FileContextMenuState {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
         let can_browse_archive =
@@ -52,7 +52,7 @@ impl FileBrowser {
     pub(in crate::app) fn blank_menu_state(
         &self,
         directory: PathBuf,
-        _position: iced::Point,
+        _position: bennu_ui_types::Point,
     ) -> FileContextMenuState {
         FileContextMenuState {
             place: self.file_menu_place(),

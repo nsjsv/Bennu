@@ -340,7 +340,7 @@ fn rendered_page(
     let rgba_bytes = page.rgba.len() as u64;
     Ok(DocumentPageRenderResult {
         key: request.key.clone(),
-        handle: iced::widget::image::Handle::from_rgba(page.width, page.height, page.rgba),
+        handle: bennu_ui_types::image::Handle::from_rgba(page.width, page.height, page.rgba),
         width: page.width,
         height: page.height,
         rgba_bytes,

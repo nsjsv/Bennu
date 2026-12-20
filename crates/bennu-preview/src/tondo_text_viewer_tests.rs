@@ -48,7 +48,7 @@ impl PreviewHost for Host {
         tondo_ui::Icon::Close
     }
 
-    fn picture(&self, _handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
+    fn picture(&self, _handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
         None
     }
 

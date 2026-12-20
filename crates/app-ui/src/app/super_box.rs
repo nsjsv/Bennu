@@ -187,42 +187,42 @@ impl FileBrowser {
     /// 靠“Ctrl 按着没有”去挡其中一条挡不住（虚拟机里 Ctrl+Enter 先跑了普通回车）。
     pub(super) fn super_box_key(
         &mut self,
-        key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &bennu_ui_types::keyboard::Key,
+        modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Task<Message>> {
-        use iced::keyboard::key::Named;
+        use bennu_ui_types::keyboard::key::Named;
         if self.dialog_above_super_box_is_open() {
             return None;
         }
         let super_box = self.super_box.as_mut()?;
         match key.as_ref() {
-            iced::keyboard::Key::Named(Named::ArrowDown) => super_box.select_next(),
-            iced::keyboard::Key::Named(Named::ArrowUp) => super_box.select_previous(),
-            iced::keyboard::Key::Named(Named::Tab) if modifiers.shift() => {
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowDown) => super_box.select_next(),
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowUp) => super_box.select_previous(),
+            bennu_ui_types::keyboard::Key::Named(Named::Tab) if modifiers.shift() => {
                 return Some(
                     self.update_super_box(|super_box, context| super_box.next_mode(context)),
                 );
             }
-            iced::keyboard::Key::Named(Named::Tab) => {
+            bennu_ui_types::keyboard::Key::Named(Named::Tab) => {
                 return Some(
                     self.edit_super_box_input(|super_box, context| super_box.complete(context)),
                 );
             }
-            iced::keyboard::Key::Named(Named::ArrowRight | Named::End) if !modifiers.shift() => {
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowRight | Named::End) if !modifiers.shift() => {
                 return Some(self.edit_super_box_input(|super_box, context| {
                     super_box.accept_suggestion(context)
                 }));
             }
-            iced::keyboard::Key::Character("s") if modifiers.control() => {
+            bennu_ui_types::keyboard::Key::Character("s") if modifiers.control() => {
                 return Some(self.save_from_super_box());
             }
-            iced::keyboard::Key::Character("f") if modifiers.control() => {
+            bennu_ui_types::keyboard::Key::Character("f") if modifiers.control() => {
                 return Some(self.edit_super_box_input(|super_box, context| {
                     super_box.accept_suggestion(context)
                 }));
             }
-            iced::keyboard::Key::Named(Named::Escape) => self.super_box = None,
-            iced::keyboard::Key::Named(Named::Enter) if modifiers.control() => {
+            bennu_ui_types::keyboard::Key::Named(Named::Escape) => self.super_box = None,
+            bennu_ui_types::keyboard::Key::Named(Named::Enter) if modifiers.control() => {
                 return Some(match super_box.mode() {
                     BoxMode::Files => self.continue_super_box_find_in_search_page(),
                     BoxMode::Shell => self.run_super_box_command_in_terminal(),
@@ -234,7 +234,7 @@ impl FileBrowser {
                     | BoxMode::Send => Task::none(),
                 });
             }
-            iced::keyboard::Key::Named(Named::Enter) => {
+            bennu_ui_types::keyboard::Key::Named(Named::Enter) => {
                 return Some(self.run_selected_super_box_row());
             }
             _ => {

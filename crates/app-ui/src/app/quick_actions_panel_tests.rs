@@ -54,7 +54,7 @@ fn panel_labels(browser: &mut FileBrowser) -> Vec<String> {
 }
 
 fn right_click_labels(browser: &mut FileBrowser, path: PathBuf) -> Vec<String> {
-    drop(browser.open_entry_context_menu(path, iced::Point::ORIGIN));
+    drop(browser.open_entry_context_menu(path, bennu_ui_types::Point::ORIGIN));
     let Some(ContextMenuState::FileArea(menu)) = &browser.context_menu else {
         panic!("the file menu is not open");
     };

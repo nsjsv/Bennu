@@ -64,8 +64,8 @@ mod tests {
         drive(browser, typed).await;
         let saved = browser
             .super_box_key(
-                &iced::keyboard::Key::Character("s".into()),
-                iced::keyboard::Modifiers::CTRL,
+                &bennu_ui_types::keyboard::Key::Character("s".into()),
+                bennu_ui_types::keyboard::Modifiers::CTRL,
             )
             .expect("the box takes the key");
         drop(saved);

@@ -3,7 +3,7 @@
 
 use bennu_localization::tr;
 use bennu_preview::formatting::format_file_size;
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     button, column, container, fill, image, paragraph, row, text, Align, Element, TextSize, Tone,
 };

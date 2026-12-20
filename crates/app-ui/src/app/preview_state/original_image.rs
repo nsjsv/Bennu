@@ -34,7 +34,7 @@ struct OriginalImagePreviewRequest {
     generation: u64,
     bound: sandboxed_decoding::protocol::DecodeBound,
     cancellation: CancellationToken,
-    placeholder_handle: Option<iced::widget::image::Handle>,
+    placeholder_handle: Option<bennu_ui_types::image::Handle>,
     /// 预览档位那一档缩略图由这次解码顺带存（缓存里没有时）。
     thumbnail: Option<PreviewThumbnailStore>,
 }

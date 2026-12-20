@@ -20,7 +20,7 @@ pub(crate) fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
     bound: sandboxed_decoding::protocol::DecodeBound,
-    placeholder_handle: Option<iced::widget::image::Handle>,
+    placeholder_handle: Option<bennu_ui_types::image::Handle>,
     cancellation: CancellationToken,
     thumbnail: Option<bennu_preview::original_image_preview::PreviewThumbnailStore>,
 ) -> Task<Message> {

@@ -79,7 +79,7 @@ const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 #[derive(Hash)]
 struct WatchedDirectory {
-    window: iced::window::Id,
+    window: bennu_ui_types::window::Id,
     directory: std::path::PathBuf,
 }
 

@@ -192,7 +192,7 @@ pub(crate) enum TextRead {
     /// 启动这个文档的高亮线程。
     Highlight(HighlightStart),
     /// 等高亮线程给这些行上色的回复（被更新的请求替换时取消）。
-    HighlightRows(iced::futures::channel::oneshot::Receiver<HighlightedRows>),
+    HighlightRows(futures::channel::oneshot::Receiver<HighlightedRows>),
     /// 从检查点 `start` 往后数匹配。
     SearchCount {
         generation: u64,

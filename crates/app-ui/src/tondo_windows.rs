@@ -22,7 +22,7 @@ mod test_window;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-use iced::futures::SinkExt;
+use futures::SinkExt;
 use crate::subscription::Subscription;
 use tokio::sync::mpsc;
 use tondo_ui::Handle;
@@ -153,13 +153,13 @@ impl Hash for Messages {
     }
 }
 
-fn messages_stream(messages: &Messages) -> impl iced::futures::Stream<Item = Message> + 'static {
+fn messages_stream(messages: &Messages) -> impl futures::Stream<Item = Message> + 'static {
     let receiver = messages
         .receiver
         .lock()
         .expect("锁里只放接收端，拿着锁时不会出错")
         .take();
-    iced::stream::channel(16, async move |mut output| {
+    bennu_ui_types::stream::channel(16, async move |mut output| {
         let Some(mut receiver) = receiver else {
             return;
         };

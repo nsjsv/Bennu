@@ -393,7 +393,7 @@ mod tests {
     fn archive_middle_press_activates_clicked_pane_before_guard() {
         let mut browser = browser();
         // Ctrl+中键先造出双栏布局，激活态落在新建的 SECOND pane。
-        browser.keyboard_modifiers = iced::keyboard::Modifiers::CTRL;
+        browser.keyboard_modifiers = bennu_ui_types::keyboard::Modifiers::CTRL;
         drop(browser.update(Message::OpenDirectoryFromMiddleClick(
             BrowserPaneId::PRIMARY,
             PathBuf::from("/workspace/project"),

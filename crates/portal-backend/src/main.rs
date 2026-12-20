@@ -32,7 +32,7 @@ pub(crate) use message::Message;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use iced::{keyboard, window};
+use bennu_ui_types::{keyboard, window};
 
 use crate::task::Task;
 
@@ -175,7 +175,7 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             Some(_) => {
                 daemon
                     .frames
-                    .observe_size(window, iced::Size::new(width, height));
+                    .observe_size(window, bennu_ui_types::Size::new(width, height));
                 Task::none()
             }
             None => preview_host::handle_window_resized(daemon, window, width, height),
@@ -250,7 +250,7 @@ fn main() {
                 // 连接对象与本线程同寿：pending 永不完成，保持 bus 名与
                 // 对象注册直到进程退出。
                 let _connection_guard = connection;
-                iced::futures::future::pending::<()>().await;
+                futures::future::pending::<()>().await;
             });
         })
         .expect("D-Bus 线程创建失败");

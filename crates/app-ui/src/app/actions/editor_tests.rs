@@ -21,7 +21,7 @@ fn sources(folder: &Path) -> ActionSources {
 /// 动作文件夹在临时目录里，设置窗口停在“动作”页。
 fn browser_with_actions(folder: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     browser.action_library = ActionLibrary::load(&sources(folder));
     drop(browser.select_settings_category(SettingsCategory::Actions));
     browser

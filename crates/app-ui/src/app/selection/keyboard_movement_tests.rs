@@ -512,10 +512,10 @@ fn escape_clears_what_was_typed_before_the_selection() {
 fn letters_captured_by_a_text_field_never_jump() {
     let mut browser = browser_with_names(BrowserViewMode::List, &["apple.txt", "notes.txt"]);
     drop(browser.handle_keyboard_key_pressed(
-        iced::keyboard::Key::Character("n".into()),
-        iced::keyboard::Key::Character("n".into()),
-        iced::keyboard::Modifiers::default(),
-        iced::event::Status::Captured,
+        bennu_ui_types::keyboard::Key::Character("n".into()),
+        bennu_ui_types::keyboard::Key::Character("n".into()),
+        bennu_ui_types::keyboard::Modifiers::default(),
+        bennu_ui_types::event::Status::Captured,
     ));
     assert!(browser.tab().selected.is_none());
     assert_eq!(browser.type_ahead.typed(), "");

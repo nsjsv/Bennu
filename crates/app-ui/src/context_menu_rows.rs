@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use iced::keyboard;
+use bennu_ui_types::keyboard;
 
 use crate::actions::service_menu::Priority;
 use crate::actions::{ActionId, ServiceMenuAction};

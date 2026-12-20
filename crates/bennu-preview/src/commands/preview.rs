@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::task::Task;
 use file_core::{CopyProgress, FileKind, ScanOptions};
-use iced::futures::channel::mpsc::Sender as IcedSender;
-use iced::futures::SinkExt;
+use futures::channel::mpsc::Sender as IcedSender;
+use futures::SinkExt;
 use sandboxed_decoding::protocol::{DecodeBound, ImageFacts};
 use sandboxed_decoding::DecoderPool;
 use tokio_util::sync::CancellationToken;
@@ -60,7 +60,7 @@ pub(crate) fn remote_preview_cache_command(
     cancel: CancellationToken,
 ) -> Task<PreviewMessage> {
     let request = RemotePreviewCacheRequest::new(source_path.clone(), cache_dir, cancel);
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         NETWORK_PREVIEW_CACHE_CHANNEL_SIZE,
         async move |mut output| {
             let outcome =
@@ -129,7 +129,7 @@ pub fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
     bound: DecodeBound,
-    placeholder_handle: Option<iced::widget::image::Handle>,
+    placeholder_handle: Option<bennu_ui_types::image::Handle>,
     cancellation: CancellationToken,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Task<PreviewMessage> {

@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::{Point, Rectangle};
+use bennu_ui_types::{Point, Rectangle};
 
 use super::FileBrowser;
 use crate::model::BrowserPaneId;

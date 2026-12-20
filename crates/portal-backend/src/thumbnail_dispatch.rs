@@ -5,7 +5,7 @@
 //! 而不是新增 SessionEffect 变体。
 
 use crate::task::Task;
-use iced::window;
+use bennu_ui_types::window;
 
 use crate::picker_session::thumbnails::{DueThumbnail, ThumbnailLoadFailed};
 use crate::picker_session::PickerSession;

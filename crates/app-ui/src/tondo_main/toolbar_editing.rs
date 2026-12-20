@@ -202,7 +202,7 @@ fn carried(
         })
         .on_drag(pointer_at)
         .on_release(|shell: &mut MainShell| {
-            shell.dispatch(Message::WindowPointerReleased(iced::event::Status::Ignored));
+            shell.dispatch(Message::WindowPointerReleased(bennu_ui_types::event::Status::Ignored));
         })
 }
 
@@ -322,12 +322,12 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
         })
         // 筛选框吃掉的 Esc 照样一层层退（和 iced 版一样）：状态机认的是这个键，照它按下时那样交过去。
         .on_cancel(|shell: &mut MainShell| {
-            let escape = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
+            let escape = bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Escape);
             shell.dispatch(Message::KeyboardKeyPressed {
                 key: escape.clone(),
                 modified_key: escape,
-                modifiers: iced::keyboard::Modifiers::empty(),
-                status: iced::event::Status::Captured,
+                modifiers: bennu_ui_types::keyboard::Modifiers::empty(),
+                status: bennu_ui_types::event::Status::Captured,
             });
         })
         .width(fill());

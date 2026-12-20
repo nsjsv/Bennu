@@ -4,7 +4,7 @@ use std::time::Instant;
 use desktop_linux::{
     WaylandFileDragSessionId, WaylandFileDropTargetSessionId, X11FileDropTargetSessionId,
 };
-use iced::Point;
+use bennu_ui_types::Point;
 
 use super::{BrowserPaneId, FileDropHitTestBounds, SidebarBookmarkDropSlot};
 
@@ -67,7 +67,7 @@ pub(crate) enum FileDropTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TabFileDropTargetBounds {
     pub(crate) target: TabFileDropTarget,
-    pub(crate) bounds: iced::Rectangle,
+    pub(crate) bounds: bennu_ui_types::Rectangle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

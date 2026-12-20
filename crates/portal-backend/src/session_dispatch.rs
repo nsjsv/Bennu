@@ -1,7 +1,7 @@
 //! 会话消息的分发：手势合成、会话 update、效果翻译成 Task（扫描、滚动、聚焦、转换……）。
 
 use desktop_linux::DesktopClipboardContent;
-use iced::window;
+use bennu_ui_types::window;
 use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::paste::{existing_items, ClipboardOffer};

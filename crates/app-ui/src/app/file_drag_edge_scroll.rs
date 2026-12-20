@@ -1,5 +1,5 @@
 use crate::task::{Task, UiTask};
-use iced::{Point, Rectangle, Size, Vector};
+use bennu_ui_types::{Point, Rectangle, Size, Vector};
 
 use super::FileBrowser;
 use crate::model::{BrowserPaneLayout, BrowserViewMode, Message, ScrollbarRegion};

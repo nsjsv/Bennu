@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use iced::Size;
+use bennu_ui_types::Size;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tool_confinement::ToolAccess;

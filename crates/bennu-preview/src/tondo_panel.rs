@@ -12,8 +12,8 @@ use bennu_localization::tr;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
 use file_core::FileKind;
-use iced::mouse::ScrollDelta;
-use iced::widget::image::Handle as ImageHandle;
+use bennu_ui_types::mouse::ScrollDelta;
+use bennu_ui_types::image::Handle as ImageHandle;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::prelude::FontWeight;
@@ -289,7 +289,7 @@ fn image_media<H: PreviewHost>(
             host.dispatch_preview(PreviewMessage::PreviewImageViewport(surface, message))
         }
     };
-    let at = |x: f32, y: f32| iced::Point::new(x, y);
+    let at = |x: f32, y: f32| bennu_ui_types::Point::new(x, y);
     gestures(media)
         .on_press(move |host: &mut H, x, y| {
             send(PreviewImageViewportMessage::PanStarted(at(x, y)))(host)
@@ -347,7 +347,7 @@ fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Elem
             let (fit_width, fit_height) = image_preview_size(engine.preview_size, width, height);
             view.viewport.zoom_percent(
                 width,
-                iced::Size::new(fit_width, fit_height),
+                bennu_ui_types::Size::new(fit_width, fit_height),
                 view.display_scale,
             )
         }

@@ -45,7 +45,7 @@ pub(crate) struct FileDragIconEntry {
     pub(crate) icon: DragEntryIcon,
     pub(crate) label: String,
     /// 相对按下点(提起瞬间的光标位置)的条目原点偏移。
-    pub(crate) offset: iced::Vector,
+    pub(crate) offset: bennu_ui_types::Vector,
     /// 缩略图 PNG 的磁盘路径;渲染时才读字节,收集输入的主线程不做
     /// IO(缩略图缓存句柄不是 Send,只能在这里取路径)。无路径的条目
     /// 回退到类型图标。
@@ -100,7 +100,7 @@ pub(crate) fn render_wayland_file_drag_icon(
     let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
     let measured_widths = measure_text_widths(&labels)?;
     for (entry, measured_width) in entries.iter().zip(&measured_widths) {
-        let position = entry.offset + iced::Vector::new(shift_x, shift_y);
+        let position = entry.offset + bennu_ui_types::Vector::new(shift_x, shift_y);
         let fade = drag_icon_fade(position);
         let Some(fade) = fade else {
             continue;
@@ -173,7 +173,7 @@ pub(crate) fn file_drag_group_summary_text(folder_count: usize, file_count: usiz
 }
 
 /// 离光标(画布原点)越远越淡:核心距离内全浓,超出淡出半径不显示。
-fn drag_icon_fade(position: iced::Vector) -> Option<f32> {
+fn drag_icon_fade(position: bennu_ui_types::Vector) -> Option<f32> {
     let distance = (position.x * position.x + position.y * position.y).sqrt();
     let fade = (DRAG_ICON_FADE_RADIUS - distance)
         / (DRAG_ICON_FADE_RADIUS - DRAG_ICON_FADE_SOLID_DISTANCE);
@@ -185,7 +185,7 @@ fn drag_icon_fade(position: iced::Vector) -> Option<f32> {
 fn entry_group_svg(
     canvas_width: u32,
     canvas_height: u32,
-    tiles: &[(iced::Vector, f32, f32, f32, f32, &FileDragIconEntry)],
+    tiles: &[(bennu_ui_types::Vector, f32, f32, f32, f32, &FileDragIconEntry)],
     palette: FileDragPillPalette,
 ) -> Result<String, String> {
     let content = hex_color(palette.content);
@@ -467,7 +467,7 @@ mod tests {
         FileDragIconEntry {
             icon,
             label: label.to_owned(),
-            offset: iced::Vector::new(x, y),
+            offset: bennu_ui_types::Vector::new(x, y),
             thumbnail_png_path: None,
         }
     }

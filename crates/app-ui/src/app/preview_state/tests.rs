@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use iced::widget::image;
+use bennu_ui_types::image;
 
-use iced::mouse;
-use iced::Point;
+use bennu_ui_types::mouse;
+use bennu_ui_types::Point;
 
 use crate::app::FileBrowser;
 use crate::config::ui_thread_startup_config;
@@ -107,7 +107,7 @@ fn original_result_replaces_thumbnail_placeholder() {
         path.clone(),
         thumbnail_handle,
     )));
-    let preview_window = iced::window::Id::unique();
+    let preview_window = bennu_ui_types::window::Id::unique();
     browser.preview_engine.preview_window = Some(preview_window);
     let generation = browser
         .preview_engine
@@ -534,7 +534,7 @@ fn zoom_and_reset_update_the_viewport_for_ready_image_previews() {
 fn the_side_panel_pans_within_its_own_size_while_the_window_holds_the_session() {
     let path = PathBuf::from("/workspace/photo.png");
     let mut browser = browser_with_image(&path);
-    browser.preview_engine.preview_window = Some(iced::window::Id::unique());
+    browser.preview_engine.preview_window = Some(bennu_ui_types::window::Id::unique());
     browser.preview_engine.preview_load_surface = PreviewLoadSurface::StandaloneWindow;
     browser.preview_engine.preview_size = bennu_preview::preview::PreviewSize {
         width: 1600.0,
@@ -607,7 +607,7 @@ fn every_message_the_engine_returns_has_a_host_handler() {
             PreviewImageViewportMessage::FitRequested,
         ),
         PreviewMessage::ImageStepRequested(bennu_preview::preview_message::ImageStep::Next),
-        PreviewMessage::PreviewWindowPresented(iced::window::Id::unique()),
+        PreviewMessage::PreviewWindowPresented(bennu_ui_types::window::Id::unique()),
     ] {
         drop(browser.update(Message::Preview(message)));
     }

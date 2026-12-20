@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use iced::keyboard::{key, Key, Modifiers};
-use iced::{event, Point};
+use bennu_ui_types::keyboard::{key, Key, Modifiers};
+use bennu_ui_types::{event, Point};
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;

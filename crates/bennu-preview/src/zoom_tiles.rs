@@ -8,8 +8,8 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use iced::widget::image::{self};
-use iced::{Point, Size};
+use bennu_ui_types::image::{self};
+use bennu_ui_types::{Point, Size};
 use sandboxed_decoding::protocol::SvgView;
 use sandboxed_decoding::tile_layout::TILE_SIZE;
 use sandboxed_decoding::TiledImage;

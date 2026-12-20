@@ -1,5 +1,5 @@
 use crate::task::{ask_window, Task};
-use iced::window;
+use bennu_ui_types::window;
 
 use crate::model::{Message, X11DndMessage};
 use crate::ui_request::WindowRequest;

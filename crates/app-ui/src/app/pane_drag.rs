@@ -1,5 +1,5 @@
 use crate::task::Task;
-use iced::{Point};
+use bennu_ui_types::{Point};
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::{
@@ -317,7 +317,7 @@ mod tests {
     
     use std::path::PathBuf;
 
-    use iced::Point;
+    use bennu_ui_types::Point;
 
     use super::*;
     use crate::config;

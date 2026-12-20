@@ -23,7 +23,7 @@ pub(crate) mod view;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use iced::Point;
+use bennu_ui_types::Point;
 use crate::task::{Task, UiTask};
 
 use crate::app::FileBrowser;
@@ -461,9 +461,9 @@ impl FileBrowser {
     /// 宿主保留键按 `key` 认,打进终端的是 `modified_key`(按出来的字:Shift+; 是 `:`)。
     pub(crate) fn terminal_panel_keyboard_input(
         &mut self,
-        key: &iced::keyboard::Key,
-        modified_key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &bennu_ui_types::keyboard::Key,
+        modified_key: &bennu_ui_types::keyboard::Key,
+        modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Task<Message>> {
         if !self.terminal_has_keyboard() {
             return None;
@@ -478,12 +478,12 @@ impl FileBrowser {
         }
         if modifiers.control() && modifiers.shift() {
             match key.as_ref() {
-                iced::keyboard::Key::Character("c") => {
+                bennu_ui_types::keyboard::Key::Character("c") => {
                     return Some(self.handle_terminal_panel_message(
                         TerminalPanelMessage::CopySelectionRequested,
                     ));
                 }
-                iced::keyboard::Key::Character("v") => {
+                bennu_ui_types::keyboard::Key::Character("v") => {
                     return Some(Task::read_clipboard(
                         ClipboardTarget::Standard,
                         |text| Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text)),
@@ -495,7 +495,7 @@ impl FileBrowser {
 
         let active_tab = self.terminal_panel.active_tab()?;
         // Shift+翻页、Shift+Home/End 滚回看（终端通行键位）；不带 Shift 的翻页给程序。
-        if modifiers == iced::keyboard::Modifiers::SHIFT {
+        if modifiers == bennu_ui_types::keyboard::Modifiers::SHIFT {
             if let Some(scroll) = input::scrollback_for_key(key) {
                 active_tab.session.emulator.scroll(scroll);
                 return Some(Task::none());

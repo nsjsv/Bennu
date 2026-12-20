@@ -25,7 +25,7 @@ pub(crate) enum OpenWithMessage {
     OthersLoaded(OpenWithRequestId, Result<Vec<Application>, String>),
     IconsLoaded(
         OpenWithRequestId,
-        Vec<(String, iced::widget::image::Handle)>,
+        Vec<(String, bennu_ui_types::image::Handle)>,
     ),
     QueryChanged(String),
     /// 输入框里按回车。

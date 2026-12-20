@@ -10,7 +10,7 @@ use bennu_preview::formatting::{entry_kind_label, format_file_size, format_syste
 use bennu_theme::icons::IconSymbol;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
-use iced::window;
+use bennu_ui_types::window;
 use tondo_ui::{
     column, container, context_menu, delayed, details, fill, grid, icon, row, text, Align, Branch,
     Column, Corner, Element, Fold, List, Selection, SortOrder, TextSize, Tone,

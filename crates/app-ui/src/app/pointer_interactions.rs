@@ -1,6 +1,6 @@
 use super::FileBrowser;
 use crate::task::{Task, UiTask};
-use iced::{window, Point};
+use bennu_ui_types::{window, Point};
 
 use crate::model::Message;
 

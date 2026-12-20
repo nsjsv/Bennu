@@ -104,7 +104,7 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard;
+    use bennu_ui_types::keyboard;
 
     use super::*;
     use crate::config;

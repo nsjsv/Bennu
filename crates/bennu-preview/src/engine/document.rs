@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use crate::task::Task;
-use iced::widget::Id as WidgetId;
+use bennu_ui_types::widget::Id as WidgetId;
 use tokio_util::sync::CancellationToken;
 
 use crate::commands::document_preview::{prepare_document_command, render_document_page_command};

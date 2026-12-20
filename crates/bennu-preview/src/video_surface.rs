@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use crate::video_preview::VideoColor;
 

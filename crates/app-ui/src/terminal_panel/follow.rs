@@ -264,7 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cd_in_the_focused_terminal_moves_the_file_area_once_the_prompt_shows() {
-        use iced::futures::StreamExt;
+        use futures::StreamExt;
 
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();

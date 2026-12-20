@@ -9,8 +9,8 @@ use crate::task::{
     preview_window, PreviewRequest, PreviewWindowRequest, PreviewWindowSettings, Task,
 };
 use crate::window_shell::HEADER_BAR_HEIGHT;
-use iced::window::{self, Id};
-use iced::Size;
+use bennu_ui_types::window::Id;
+use bennu_ui_types::Size;
 
 use super::PreviewEngine;
 use crate::commands::preview::measure_preview_display_command;
@@ -46,34 +46,10 @@ const PREVIEW_RESIZE_MATCH_TOLERANCE: f32 = 1.0;
 // 工作区中间：留一成给面板和四周边距，窗口边框才不会顶到屏幕边上被切掉。
 const PREVIEW_SCREEN_SHARE: f32 = 0.9;
 
-/// 预览窗口的宿主进程身份：开窗 Settings 需要 app id 与图标，二者是
-/// 宿主进程属性（app-ui 与 portal 各自不同），由宿主构造引擎时注入。
+/// 预览窗口的宿主进程身份：app id 是宿主进程属性（app-ui 与 portal 各自不同），由宿主构造引擎时注入。
 #[derive(Debug, Clone)]
 pub struct PreviewWindowIdentity {
     pub app_id: String,
-    pub icon: Option<window::Icon>,
-}
-
-pub fn preview_window_settings(
-    profile: PreviewWindowProfile,
-    size: PreviewSize,
-    identity: &PreviewWindowIdentity,
-) -> window::Settings {
-    let size = clamp_preview_size_to_minimum(profile, size);
-    let min_size = preview_min_size(profile);
-    let mut settings = window::Settings {
-        size: preview_window_size_for_content(size),
-        min_size: Some(preview_window_size_for_content(PreviewSize {
-            width: min_size.width,
-            height: min_size.height,
-        })),
-        decorations: false,
-        exit_on_close_request: true,
-        ..window::Settings::default()
-    };
-    settings.platform_specific.application_id = identity.app_id.clone();
-    settings.icon = identity.icon.clone();
-    settings
 }
 
 /// 预览窗口 = 常驻顶栏 + 下面的内容区；`PreviewSize` 只指内容区，按图片 / 视频比例
@@ -629,7 +605,7 @@ mod tests {
 
     // 1080p 屏开 125%：逻辑 1536×864，比文档窗口默认的 948 高还矮。
     const FULL_HD_AT_125: DisplayMetrics = DisplayMetrics {
-        pixels: iced::Size::new(1920, 1080),
+        pixels: bennu_ui_types::Size::new(1920, 1080),
         scale_factor: 1.25,
     };
 
@@ -651,7 +627,7 @@ mod tests {
 
         // 宣传片录制时的屏幕（2560×1440 开 150%，逻辑 960 高）：上下都留出边。
         let recording = DisplayMetrics {
-            pixels: iced::Size::new(2560, 1440),
+            pixels: bennu_ui_types::Size::new(2560, 1440),
             scale_factor: 1.5,
         };
         let fitted =
@@ -694,7 +670,7 @@ mod tests {
 
         let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
         engine.display = Some(DisplayMetrics {
-            pixels: iced::Size::new(400, 300),
+            pixels: bennu_ui_types::Size::new(400, 300),
             scale_factor: 1.0,
         });
         let _ = engine.ensure_preview_window(PreviewWindowProfile::Regular);

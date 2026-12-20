@@ -36,7 +36,7 @@ fn browser_with(
 ) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(
         ActionLibrary::from_definitions(definitions),
     )));
@@ -69,7 +69,7 @@ fn up_to_four_actions_sit_in_the_menu_and_more_go_into_a_submenu() {
         .map(|index| definition(&format!("a{index}"), TypeFilter::Anything))
         .collect();
     let mut browser = browser_with(directory.path(), few);
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), bennu_ui_types::Point::ORIGIN));
     assert_eq!(
         action_labels(&menu_rows(&browser)),
         ["a1", "a2", "a3", "a4"]
@@ -79,7 +79,7 @@ fn up_to_four_actions_sit_in_the_menu_and_more_go_into_a_submenu() {
         .map(|index| definition(&format!("a{index}"), TypeFilter::Anything))
         .collect();
     let mut browser = browser_with(directory.path(), many);
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), bennu_ui_types::Point::ORIGIN));
     let rows = menu_rows(&browser);
     assert!(action_labels(&rows).is_empty());
     let submenu = rows
@@ -102,7 +102,7 @@ fn only_actions_for_the_selected_types_are_offered() {
         ],
     );
     browser.select_path(notes.clone());
-    drop(browser.open_entry_context_menu(notes, iced::Point::ORIGIN));
+    drop(browser.open_entry_context_menu(notes, bennu_ui_types::Point::ORIGIN));
     assert_eq!(action_labels(&menu_rows(&browser)), ["for-anything"]);
 }
 
@@ -113,7 +113,7 @@ fn picking_an_action_in_the_menu_starts_it_on_the_folder() {
         directory.path(),
         vec![definition("copy-paths", TypeFilter::Anything)],
     );
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), bennu_ui_types::Point::ORIGIN));
     let row = menu_rows(&browser)
         .into_iter()
         .find(|row| row.label == "copy-paths")
@@ -272,7 +272,7 @@ fn service_menus_sit_with_the_actions_in_the_order_dolphin_uses() {
     ])
     .with_service_menus(menus);
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(library)));
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), bennu_ui_types::Point::ORIGIN));
 
     let owned = |items: &[&str]| {
         items
@@ -308,7 +308,7 @@ fn a_few_service_menus_sit_inline_and_their_rows_carry_their_shortcut() {
             None,
         )]);
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(library)));
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), bennu_ui_types::Point::ORIGIN));
 
     let rows = menu_rows(&browser);
     let row = rows.iter().find(|row| row.label == "one").expect("inline");

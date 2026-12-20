@@ -259,7 +259,7 @@ fn a_single_folder_counts_everything_inside_not_only_its_first_level() {
         targets: crate::model::FilePropertiesTargetSet::single(temp.path().to_path_buf()),
         generation: 1,
     };
-    let (mut output, _receiver) = iced::futures::channel::mpsc::channel(64);
+    let (mut output, _receiver) = futures::channel::mpsc::channel(64);
 
     let contents = block_on(load_directory_properties_contents(
         request,

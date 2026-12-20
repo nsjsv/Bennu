@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use iced::advanced::image::{Handle, Id};
+use bennu_ui_types::image::{Handle, Id};
 
 use super::MainShell;
 

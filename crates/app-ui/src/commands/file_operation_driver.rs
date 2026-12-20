@@ -1,4 +1,4 @@
-use iced::futures::SinkExt;
+use futures::SinkExt;
 
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::model::Message;
@@ -10,7 +10,7 @@ use file_operations::{
 /// 不会被 subscription() 重评估静默回收。它要么发出 `FileOperationFinished`,要么整个进程
 /// 没了(release 是 panic = "abort"),所以不需要另外检测它死没死。
 pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> crate::task::Task<Message> {
-    crate::task::Task::stream(iced::stream::channel(
+    crate::task::Task::stream(bennu_ui_types::stream::channel(
         FILE_OPERATION_EVENT_CAPACITY,
         async move |mut output| {
             let task_id = task.id;

@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::image;
+use bennu_ui_types::image;
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 use tool_confinement::ToolAccess;

@@ -2,7 +2,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use iced::mouse;
+use bennu_ui_types::mouse;
 use crate::task::Task;
 
 use super::FileBrowser;
@@ -62,29 +62,29 @@ impl FileBrowser {
     }
 }
 
-pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> iced::widget::Id {
+pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> bennu_ui_types::widget::Id {
     match region {
         ScrollbarRegion::AddressBar(pane_id) => {
-            iced::widget::Id::from(format!("address-bar-{}", pane_id.key()))
+            bennu_ui_types::widget::Id::from(format!("address-bar-{}", pane_id.key()))
         }
         ScrollbarRegion::TabStrip(pane_id) => {
-            iced::widget::Id::from(format!("tab-strip-{}", pane_id.key()))
+            bennu_ui_types::widget::Id::from(format!("tab-strip-{}", pane_id.key()))
         }
         ScrollbarRegion::PaneList(pane_id) => {
-            iced::widget::Id::from(format!("pane-list-{}", pane_id.key()))
+            bennu_ui_types::widget::Id::from(format!("pane-list-{}", pane_id.key()))
         }
         ScrollbarRegion::PaneIcons(pane_id) => {
-            iced::widget::Id::from(format!("pane-icons-{}", pane_id.key()))
+            bennu_ui_types::widget::Id::from(format!("pane-icons-{}", pane_id.key()))
         }
         ScrollbarRegion::ColumnBrowser(pane_id) => {
-            iced::widget::Id::from(format!("column-browser-{}", pane_id.key()))
+            bennu_ui_types::widget::Id::from(format!("column-browser-{}", pane_id.key()))
         }
-        ScrollbarRegion::Column { pane_id, directory } => iced::widget::Id::from(format!(
+        ScrollbarRegion::Column { pane_id, directory } => bennu_ui_types::widget::Id::from(format!(
             "column-scroll-{}-{}",
             pane_id.key(),
             path_hash(directory)
         )),
-        ScrollbarRegion::PreviewDocument => iced::widget::Id::new("preview-document"),
+        ScrollbarRegion::PreviewDocument => bennu_ui_types::widget::Id::new("preview-document"),
     }
 }
 

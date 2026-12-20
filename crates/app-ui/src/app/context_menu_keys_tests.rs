@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use iced::event;
-use iced::keyboard::{key, Key, Modifiers};
+use bennu_ui_types::event;
+use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
 use super::*;
 use crate::config;

@@ -193,7 +193,7 @@ fn stale_page_and_scroll_are_rejected_after_width_bucket_resize() {
         browser.accept_document_page_rendered(DocumentPageRenderOutcome::Ready(
             DocumentPageRenderResult {
                 key: old_page_key,
-                handle: iced::widget::image::Handle::from_bytes(vec![1]),
+                handle: bennu_ui_types::image::Handle::from_bytes(vec![1]),
                 width: 1,
                 height: 1,
                 rgba_bytes: 4,

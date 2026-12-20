@@ -6,40 +6,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# 状态机说话用的界面数据（坐标、按键、窗口号、图片……）。
+bennu-ui-types = { path = "../bennu-ui-types" }
 # SVG 里的字按界面字体库挑文件（字体库的类型）；和 Tondo 排版用的同一个版本。
 cosmic-text = "0.15"
-# workspace 的 iced 定义 feature 只能追加不能削减，故此处单独声明需要的 feature。
-# 渲染器：视频画面部件在 wgpu 上画自定义图元、软件渲染（tiny-skia）时退回图片，
-# 两个渲染器都要认得（`iced_renderer::fallback::Renderer` 的两个分支），所以声明
-# wgpu + tiny-skia——两个宿主（app-ui、portal-backend）本来就是这一组合，并集不变。
-# x11/wayland 必须开：iced 无条件依赖 iced_winit，Linux 上无平台 feature
-# 的 winit 直接编译失败；tokio 是 iced 强制的 executor 选择，两个宿主
-# 都用 tokio，feature 与宿主并集不会引入第二套运行时。
-iced = { version = "0.14", default-features = false, features = [
-    "x11",
-    "wayland",
-    "tokio",
-    "wgpu",
-    "tiny-skia",
-    # image-without-codecs/svg 是 widget 层 feature（iced::widget::image/svg 模块
-    # 与 Handle 类型），不是渲染器选择：迁移进来的预览模型持有 image::Handle /
-    # svg::Handle。不能开 iced 的 image feature：它强制 image/default，把
-    # rav1e（AV1 编码器）、OpenEXR 等无用编解码器拉进最终二进制；解码器由
-    # workspace 的 image 声明（avif-native=dav1d 等）统一供给。
-    "image-without-codecs",
-    "svg",
-] }
 # 预览运行时依赖（版本与 app-ui 原声明一致，随模块一并下沉）：
 # rodio=音频预览输出（解码交给 ffmpeg，只开播放功能，不带 symphonia 解码器、录音、
 # 抖动噪声）；tokio=spawn_blocking 音频/动图解码线程池。
 rodio = { version = "0.22.2", default-features = false, features = ["playback"] }
-# 视频画面部件要分辨当前是显卡还是软件渲染（fallback::Renderer 的两个分支）；
-# iced 不公开这个枚举，直接依赖它（iced 本来就依赖同一版本，二进制不增加）。
-iced_renderer = "0.14"
-# 辅助窗口开成子窗口、窗口圆角报不透明区域（Wayland `xdg_toplevel.set_parent`、
-# `wl_surface.set_opaque_region`）：iced 没有这些设置，用 vendor 的 iced_winit 补丁（根
-# Cargo.toml 的说明）；iced 本来就依赖它。
-iced_winit = "0.14"
 # 视频硬解只用合成器正在用的那块卡（找卡的规则和窗口渲染用的同一份），不碰断电的独显。
 display-renderer = { path = "../display-renderer" }
 chrono.workspace = true
@@ -77,13 +51,11 @@ libc = "0.2"
 bennu-subprocess = { path = "../bennu-subprocess" }
 # 面板文本辅助的翻译单源（translate_current）。
 bennu-localization = { path = "../bennu-localization" }
-# Markdown 的解析、语法高亮的分词在 Tondo 的控件层里（预览搬到 Tondo 之前，iced 的画法也用它们）。
+# Markdown 的解析、语法高亮的分词在 Tondo 的控件层里。
 tondo-ui = { path = "../tondo-ui" }
 # Tondo 画的文本查看器是预览自己写的控件，排字、画图要 Tondo 的底层。
 tondo = { path = "../tondo" }
-# 交回的活是 Tondo 的 `Task`；还是 iced 说法的那几步（窗口、控件操作）先原样带着，用 iced_runtime 拆开装进去
-# （`task` 模块），iced 删掉时一起删。futures：组合这些活的流。
-iced_runtime = "0.14"
+# 交回的活是 Tondo 的 `Task`；futures：组合这些活的流。
 futures = "0.3"
 # CSV/TSV 表格预览：按 RFC 4180 切记录（引号、引号里的换行、转义的引号）。
 csv = "1.3"
@@ -105,6 +77,4 @@ tracing.workspace = true
 naga = { version = "27.0.3", features = ["wgsl-in"] }
 # 仅测试用：捕获日志事件，断言清理失败被记录。
 tracing-subscriber.workspace = true
-# 仅测试用：用软件渲染器离屏画部件、看像素（两者本来就在依赖里）。
-iced_tiny_skia = "0.14"
 tiny-skia = "0.11"

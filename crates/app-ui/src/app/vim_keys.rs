@@ -67,7 +67,7 @@ mod tests {
     use std::path::PathBuf;
 
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-    use iced::keyboard::{key, Key, Modifiers};
+    use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
     use super::*;
     use crate::config;
@@ -159,7 +159,7 @@ mod tests {
             Key::Named(key::Named::Enter),
             Key::Named(key::Named::Enter),
             Modifiers::default(),
-            iced::event::Status::Ignored,
+            bennu_ui_types::event::Status::Ignored,
         ));
         assert!(!browser.vim.is_jumping(Instant::now()));
         assert_eq!(

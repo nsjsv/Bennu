@@ -38,7 +38,7 @@ async fn an_undone_persisted_move_can_be_redone() {
     std::fs::write(&source, b"hello").unwrap();
     std::fs::create_dir(&target_folder).unwrap();
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
 
     let move_task = browser.enqueue_file_operation(file_operations::QueuedFileOperation::Move {
         transfers: vec![file_operations::QueuedTransfer::new(

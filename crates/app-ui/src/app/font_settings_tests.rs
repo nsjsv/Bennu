@@ -113,7 +113,7 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
     let main_window = browser.main_window;
 
     drop(
-        browser.update(crate::model::Message::MainWindowLaidOut(iced::Size::new(
+        browser.update(crate::model::Message::MainWindowLaidOut(bennu_ui_types::Size::new(
             943.4, 1028.9,
         ))),
     );

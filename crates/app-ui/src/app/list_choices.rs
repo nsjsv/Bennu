@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use iced::Point;
+use bennu_ui_types::Point;
 
 use super::FileBrowser;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};

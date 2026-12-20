@@ -57,7 +57,7 @@ impl PreviewHost for Host {
         tondo_ui::Icon::Close
     }
 
-    fn picture(&self, _handle: &iced::widget::image::Handle) -> Option<tondo_ui::Image> {
+    fn picture(&self, _handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
         self.picture.clone()
     }
 
@@ -280,7 +280,7 @@ fn an_image_that_failed_offers_to_try_again() {
 }
 
 fn red_raster(width: u32, height: u32, has_alpha: bool) -> PreviewState {
-    let handle = iced::widget::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+    let handle = bennu_ui_types::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
     PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::OriginalRaster {
         path: PathBuf::from("/data/wide.png"),
         raster_handle: handle.clone(),
@@ -346,8 +346,8 @@ fn an_image_reports_its_room_and_zooms_on_the_wheel() {
         panel.runtime.app().sent[..],
         [PreviewMessage::PreviewImageViewport(
             PreviewLoadSurface::RightDockedPanel,
-            PreviewImageViewportMessage::Zoomed(iced::mouse::ScrollDelta::Lines { y, .. }, at),
-        )] if y == 1.0 && at == iced::Point::new(100.0, 200.0)
+            PreviewImageViewportMessage::Zoomed(bennu_ui_types::mouse::ScrollDelta::Lines { y, .. }, at),
+        )] if y == 1.0 && at == bennu_ui_types::Point::new(100.0, 200.0)
     ));
 }
 
@@ -506,7 +506,7 @@ fn an_archive_shows_its_tree_and_the_arrow_folds_a_folder() {
 }
 
 fn font(family: &str) -> PreviewState {
-    let handle = iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
+    let handle = bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
     PreviewState::Ready(PreviewContent::Font(Box::new(
         crate::font_preview::FontPreview {
             facts: crate::font_preview::FontFacts {
@@ -582,7 +582,7 @@ fn animated(width: u32, height: u32) -> PreviewState {
         generation: 1,
         position: Duration::ZERO,
         delay: Duration::from_millis(40),
-        handle: iced::widget::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]),
+        handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]),
         width,
         height,
     };

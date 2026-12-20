@@ -2,7 +2,7 @@
 //! 界面线程重画。像素的缓存和预算在 `bennu_tondo::Thumbnails`（主窗口同一套）。
 
 use bennu_tondo::thumbnails::{decode, Lookup};
-use iced::advanced::image::Handle;
+use bennu_ui_types::image::Handle;
 
 use super::PortalShell;
 

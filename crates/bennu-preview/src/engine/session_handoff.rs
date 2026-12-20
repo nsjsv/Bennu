@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use crate::task::Task;
-use iced::window::Id;
+use bennu_ui_types::window::Id;
 
 use super::PreviewLoadSurface;
 use crate::commands::preview::load_audio_lyrics_command;

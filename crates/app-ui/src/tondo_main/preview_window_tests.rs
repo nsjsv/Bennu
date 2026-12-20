@@ -42,8 +42,8 @@ fn shell() -> MainShell {
 }
 
 /// 状态机说预览窗口开着，内容区 600×400。
-fn opened(shell: &mut MainShell) -> iced::window::Id {
-    let id = iced::window::Id::unique();
+fn opened(shell: &mut MainShell) -> bennu_ui_types::window::Id {
+    let id = bennu_ui_types::window::Id::unique();
     let engine = &mut shell.browser.preview_engine;
     engine.preview_window = Some(id);
     engine.preview_window_profile = PreviewWindowProfile::Regular;
@@ -156,7 +156,7 @@ fn the_preview_measures_the_screen_the_platform_reported() {
     let display = futures::executor::block_on(answer)
         .expect("量到了")
         .expect("有屏幕");
-    assert_eq!(display.pixels, iced::Size::new(2560, 1440));
+    assert_eq!(display.pixels, bennu_ui_types::Size::new(2560, 1440));
     assert_eq!(display.scale_factor, 1.5);
 }
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use iced::advanced::image::{Handle, Id};
+use bennu_ui_types::image::{Handle, Id};
 
 use super::MainShell;
 use crate::thumbnail_cache::ThumbnailHandleEntry;

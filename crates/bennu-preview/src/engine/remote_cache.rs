@@ -120,7 +120,6 @@ mod tests {
             crate::engine::default_preview_size(crate::preview::PreviewWindowProfile::Regular),
             PreviewWindowIdentity {
                 app_id: "bennu-preview-tests".to_owned(),
-                icon: None,
             },
         )
     }

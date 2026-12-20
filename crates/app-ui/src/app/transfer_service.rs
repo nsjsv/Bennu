@@ -63,14 +63,14 @@ pub(super) fn local_send_event_subscription(
 
 fn local_send_event_stream(
     key: &LocalSendEventKey,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let events = key
         .seed
         .0
         .lock()
         .take()
         .expect("每代常驻服务只建一次订阅流");
-    iced::futures::stream::unfold(events, |mut events| async move {
+    futures::stream::unfold(events, |mut events| async move {
         let message = match events.recv().await {
             Ok(event) => TransferMessage::ServiceEvent(event),
             Err(ServiceEventsError::DevicesLagged(_)) => TransferMessage::DevicesRefreshRequested,
@@ -114,9 +114,9 @@ pub(crate) fn device_list_watch_subscription(
 /// 什么都不发，只在活着期间拿着凭据。
 fn device_list_watch_stream(
     key: &DeviceListWatchKey,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let lease = key.watch.lease();
-    iced::stream::channel(1, async move |_output| {
+    bennu_ui_types::stream::channel(1, async move |_output| {
         let _lease = lease;
         std::future::pending::<()>().await;
     })

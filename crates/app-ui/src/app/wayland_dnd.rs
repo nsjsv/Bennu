@@ -5,7 +5,7 @@ use desktop_linux::{
     DropAcceptance, WaylandDataDevice, WaylandDndEvent, WaylandFileDragSessionId, WaylandWindowDnd,
     WaylandWindowHandle,
 };
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use super::FileBrowser;
 use crate::model::{BrowserLocation, Message};
@@ -75,7 +75,7 @@ impl FileBrowser {
             Err(error) => return self.accept_wayland_dnd_runtime_failure(error.to_string()),
         }
         // 摘下窗口时数据设备丢掉它那头的发送端，这条任务随之结束。
-        let events = iced::futures::stream::unfold(received, |mut received| async move {
+        let events = futures::stream::unfold(received, |mut received| async move {
             received.recv().await.map(|event| (event, received))
         });
         Task::run(events, wayland_dnd_message)
@@ -132,7 +132,7 @@ impl FileBrowser {
                 vec![FileDragIconEntry {
                     icon: self.file_drag_icon(path),
                     label: file_drag_display_name(path),
-                    offset: iced::Vector::new(DRAG_ICON_CURSOR_GAP, DRAG_ICON_CURSOR_GAP),
+                    offset: bennu_ui_types::Vector::new(DRAG_ICON_CURSOR_GAP, DRAG_ICON_CURSOR_GAP),
                     thumbnail_png_path: self.drag_preview_thumbnail_path(path),
                 }]
             })

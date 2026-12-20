@@ -90,7 +90,7 @@ fn media_streams_active_while_video_preview_is_playing() {
     drop(engine.accept_preview(path.clone(), Ok(content), 1));
     drop(engine.handle(PreviewMessage::VideoPreviewDisplayMeasured(
         path.clone(),
-        Some(iced::Size::new(1920, 1080)),
+        Some(bennu_ui_types::Size::new(1920, 1080)),
     )));
 
     let media = active_media_streams(&daemon.preview.engine);

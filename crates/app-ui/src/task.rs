@@ -22,7 +22,7 @@ pub(crate) trait UiTask<T>: Sized {
     /// 什么都不交：那时按的键也没人要了。
     fn read_text_focus(f: impl FnOnce(TextFocus) -> Option<T> + Send + 'static) -> Self;
     /// 要一个窗口做的事（不用回话的）。
-    fn window(window: iced::window::Id, request: WindowRequest) -> Self;
+    fn window(window: bennu_ui_types::window::Id, request: WindowRequest) -> Self;
     /// 预览交回的活：预览要窗口做的事换成主窗口的说法。
     fn preview(task: bennu_preview::task::Task<T>) -> Self;
 }
@@ -51,7 +51,7 @@ impl<T: Send + 'static> UiTask<T> for Task<T> {
             .chain(Task::future(async move { answer.await.ok().and_then(f) }).and_then(Task::done))
     }
 
-    fn window(window: iced::window::Id, request: WindowRequest) -> Self {
+    fn window(window: bennu_ui_types::window::Id, request: WindowRequest) -> Self {
         Self::ui(UiRequest::Window { window, request })
     }
 
@@ -72,7 +72,7 @@ pub(crate) fn ask<A: Send + 'static>(
 
 /// 问一个窗口一件事（[`ask`]）。
 pub(crate) fn ask_window<A: Send + 'static>(
-    window: iced::window::Id,
+    window: bennu_ui_types::window::Id,
     request: impl FnOnce(oneshot::Sender<A>) -> WindowRequest,
 ) -> Task<A> {
     ask(|reply| UiRequest::Window {
@@ -90,7 +90,7 @@ mod tests {
 
     /// 外壳怎么回，问的就交回什么；外壳丢了回话（还没有这件事的外壳）就什么都不交。
     fn answered(scale: Option<f32>) -> Vec<f32> {
-        let window = iced::window::Id::unique();
+        let window = bennu_ui_types::window::Id::unique();
         let stream = ask_window(window, WindowRequest::ReadScaleFactor)
             .into_stream()
             .expect("有活");

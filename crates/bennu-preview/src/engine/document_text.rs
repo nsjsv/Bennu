@@ -2,7 +2,7 @@
 //! 要滚动（跳到匹配）的地方用宿主给的滚动部件 id。
 
 use crate::task::Task;
-use iced::widget::Id as WidgetId;
+use bennu_ui_types::widget::Id as WidgetId;
 
 use crate::commands::document_preview::extract_document_text_command;
 use crate::document_preview::DocumentTextMessage;

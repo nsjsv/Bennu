@@ -1,4 +1,4 @@
-use iced::{window};
+use bennu_ui_types::{window};
 use crate::task::{ask, ask_window, Task, UiTask};
 
 use super::FileBrowser;
@@ -29,12 +29,10 @@ pub(crate) use bennu_preview::engine::{
 
 pub(super) const MAIN_WINDOW_INITIAL_WIDTH: f32 = 1180.0;
 pub(super) const MAIN_WINDOW_INITIAL_HEIGHT: f32 = 680.0;
-/// 预览窗口的宿主身份：app id 与窗口图标是 app-ui 进程属性，开窗
-/// Settings 由引擎按此身份构造；图标随界面深浅换（`sync_window_icons`）。
-pub(crate) fn preview_window_identity(icon: Option<window::Icon>) -> PreviewWindowIdentity {
+/// 预览窗口的宿主身份：app id 是 app-ui 进程属性。
+pub(crate) fn preview_window_identity() -> PreviewWindowIdentity {
     PreviewWindowIdentity {
         app_id: "bennu-preview".to_owned(),
-        icon,
     }
 }
 
@@ -139,10 +137,9 @@ impl FileBrowser {
             return Task::none();
         }
         self.window_icon_appearance = appearance;
-        let Some(icon) = crate::app_icon::window_icon(appearance) else {
+        if crate::app_icon::window_icon(appearance).is_none() {
             return Task::none();
-        };
-        self.preview_engine.window_identity.icon = Some(icon);
+        }
         let windows = std::iter::once(self.main_window).chain(self.preview_engine.preview_window);
         Task::batch(windows.map(|window| Task::window(window, WindowRequest::SetIcon(appearance))))
     }
@@ -214,9 +211,9 @@ impl FileBrowser {
             Some(windows) => windows.show(snapshot),
             None => {
                 self.tondo_windows_generation += 1;
-                // 界面线程在自己的 Wayland 连接上，主窗口导出一个句柄给它导入、当父窗口。
-                let parent = iced_winit::wayland::export_toplevel(self.main_window)
-                    .map(tondo::Parent::Wayland);
+                // 界面线程在自己的 Wayland 连接上，要主窗口导出一个句柄给它导入、当父窗口。Tondo 画的主窗口还
+                // 导不出句柄（tondo-linux 没有 xdg-foreign 的导出），先不给父窗口：设置这些窗口是独立的顶层窗口。
+                let parent = None;
                 self.tondo_windows = Some(TondoWindows::start(
                     snapshot,
                     self.tondo_windows_generation,
@@ -599,7 +596,7 @@ impl FileBrowser {
 
     /// 主窗口按此刻的界面缩放排出来的大小（窗口根部 `report_window_layout_size` 记下的）：栏宽、
     /// 网格、分屏、命中都按它算。窗口的 Resized 事件不用来记大小，见那个模块的说明。
-    pub(super) fn accept_main_window_layout_size(&mut self, size: iced::Size) -> Task<Message> {
+    pub(super) fn accept_main_window_layout_size(&mut self, size: bennu_ui_types::Size) -> Task<Message> {
         let width = size.width.max(1.0);
         let height = size.height.max(1.0);
         self.main_window_width = width;

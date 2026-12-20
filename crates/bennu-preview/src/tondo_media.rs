@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bennu_localization::{format_duration, tr};
 use bennu_theme::icons::IconSymbol;
-use iced::widget::image::Handle as ImageHandle;
+use bennu_ui_types::image::Handle as ImageHandle;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{
     button, column, container, fill, fitted, gestures, hover_overlay, icon, icon_button, image,

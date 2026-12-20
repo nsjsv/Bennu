@@ -181,7 +181,7 @@ impl FileBrowser {
     pub(in crate::app) fn open_entry_context_menu(
         &mut self,
         path: PathBuf,
-        position: iced::Point,
+        position: bennu_ui_types::Point,
     ) -> Task<Message> {
         if self.tab().view_mode() == BrowserViewMode::Columns {
             self.record_pointer_clicked_column(self.entry_parent_directory(&path));
@@ -210,7 +210,7 @@ impl FileBrowser {
     pub(in crate::app) fn open_blank_context_menu(
         &mut self,
         directory: PathBuf,
-        position: iced::Point,
+        position: bennu_ui_types::Point,
     ) -> Task<Message> {
         let expansion_command = if self.tab().view_mode() == BrowserViewMode::Icons
             && self.tab().current_directory() == Some(directory.as_path())

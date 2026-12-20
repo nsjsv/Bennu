@@ -1,12 +1,12 @@
 //! 侧边栏的 main 层桥接：效果 → Task 翻译（数据加载/设备挂载/网络
 //! 挂载）与拖宽指针路由。独立成模块守住 main.rs 的行数预算。
 //!
-//! 拖宽状态放这一层而不是会话层：增量计算需要指针 X（iced::Point
+//! 拖宽状态放这一层而不是会话层：增量计算需要指针 X（bennu_ui_types::Point
 //! 属运行时类型，spec 禁止进 picker_session）；宽度写入统一走会话的
 //! `set_sidebar_width`（共享 clamp）。
 
 use crate::task::Task;
-use iced::window;
+use bennu_ui_types::window;
 
 use crate::picker_session::{
     load_bennu_folders, load_devices, load_folder_styles, load_network_states, load_sidebar_places,

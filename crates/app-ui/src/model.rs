@@ -18,8 +18,8 @@ use file_search::{
     SearchHit, SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
 };
-use iced::keyboard;
-use iced::{event, mouse, window, Point};
+use bennu_ui_types::keyboard;
+use bennu_ui_types::{event, mouse, window, Point};
 
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::archive_extraction::ArchiveExtractionMessage;
@@ -485,7 +485,7 @@ pub(crate) enum Message {
     AuxiliaryWindowCloseRequested(window::Id),
     AuxiliaryWindowResized(window::Id, f32, f32),
     /// 主窗口排出来的大小变了（按此刻的界面缩放）。
-    MainWindowLaidOut(iced::Size),
+    MainWindowLaidOut(bennu_ui_types::Size),
     X11Dnd(X11DndMessage),
     WindowMaximizedObserved(window::Id, WindowFrameState),
     WindowFocused(window::Id),
@@ -698,7 +698,7 @@ pub(crate) enum Message {
     /// 窗口坐标矩形——hover 滚动补偿用它把存量光标位置换算成行流内
     /// 落点,与渲染同源,不另推布局。
     /// 最后一项说此刻在动还是停下了:滚动中先不开始做缩略图。
-    ListScrolled(BrowserPaneId, f32, iced::Rectangle, ScrollMotion),
+    ListScrolled(BrowserPaneId, f32, bennu_ui_types::Rectangle, ScrollMotion),
     /// 拖着分栏里第几栏右边的线（Tondo 画的窗口）：它要占一页的几成，先不存。
     ColumnShareDragged(usize, f32),
     /// 拖完松开：那一栏最后占一页的几成，存下来。

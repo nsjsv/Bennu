@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use desktop_linux::{DroppedPayload, FileAccess, FileClipboardOperation};
-use iced::Point;
+use bennu_ui_types::Point;
 use crate::task::Task;
 
 use super::super::FileBrowser;

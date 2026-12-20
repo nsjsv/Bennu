@@ -15,7 +15,7 @@ use crate::model::{
 use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
 
 impl FileBrowser {
-    pub(crate) fn update_file_drag(&mut self, position: iced::Point) -> Task<Message> {
+    pub(crate) fn update_file_drag(&mut self, position: bennu_ui_types::Point) -> Task<Message> {
         let mut activated = false;
         let mut dragging = false;
         if let Some(file_drag) = &mut self.file_drag {
@@ -57,7 +57,7 @@ impl FileBrowser {
     /// 只服务恢复:激活时的原生请求失败(回退应用内拖拽)后,光标贴近
     /// 边缘时重试交接——越过边缘后合成器会结束隐式 grab,按压记录随之
     /// 失效,越界后才请求的拖放注定被拒。
-    fn cursor_in_window_handoff_band(&self, position: iced::Point) -> bool {
+    fn cursor_in_window_handoff_band(&self, position: bennu_ui_types::Point) -> bool {
         const EDGE_HANDOFF_BAND: f32 = 16.0;
         self.cursor_strictly_outside_main_window(position)
             || position.x < EDGE_HANDOFF_BAND
@@ -66,7 +66,7 @@ impl FileBrowser {
             || position.y > self.main_window_height - EDGE_HANDOFF_BAND
     }
 
-    fn cursor_strictly_outside_main_window(&self, position: iced::Point) -> bool {
+    fn cursor_strictly_outside_main_window(&self, position: bennu_ui_types::Point) -> bool {
         position.x < 0.0
             || position.y < 0.0
             || position.x > self.main_window_width

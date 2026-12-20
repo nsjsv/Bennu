@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::CommandHost;
-use iced::advanced::image::{Handle, Id};
+use bennu_ui_types::image::{Handle, Id};
 use tondo_ui::{
     button, checkbox, column, container, fill, icon, image, item, row, scroll, text, text_input,
     Align, Element, TextSize, Tone,

@@ -1,6 +1,6 @@
 use crate::task::Task;
 use desktop_linux::{X11DndDropPosition, X11DndFileDrop, X11FileDropTargetEvent};
-use iced::Point;
+use bennu_ui_types::Point;
 
 use crate::app::FileBrowser;
 use crate::model::{FileDropSessionIdentity, FileDropSessionPhase, Message};

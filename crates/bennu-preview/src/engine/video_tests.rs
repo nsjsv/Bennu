@@ -21,7 +21,6 @@ fn engine(surface: PreviewLoadSurface) -> PreviewEngine {
         default_preview_size(PreviewWindowProfile::Regular),
         PreviewWindowIdentity {
             app_id: "bennu-preview-tests".to_owned(),
-            icon: None,
         },
     );
     engine.preview_load_surface = surface;

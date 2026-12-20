@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# 状态机说话用的界面数据（坐标、按键、窗口号、图片……）。
+bennu-ui-types = { path = "../bennu-ui-types" }
 ashpd = { version = "0.10.3", default-features = false, features = ["async-std"] }
 bennu-localization = { path = "../bennu-localization" }
 bennu-preview = { path = "../bennu-preview" }
@@ -22,13 +24,8 @@ file-operations = { path = "../file-operations" }
 file-search = { path = "../file-search" }
 hashbrown = { version = "0.16", default-features = false, features = ["default-hasher"] }
 bennu-state = { path = "../bennu-state" }
-iced.workspace = true
-# 诊断信息问渲染器用 `system::information()`；iced 只在开 sysinfo 时转出它，本来就在依赖图里。
-iced_runtime = "0.14"
-# 主窗口交回外壳的活（`task`）用它的流和通道，不经 iced 的转出。
+# 主窗口交回外壳的活（`task`）用它的流和通道。
 futures = "0.3"
-# Wayland 上 iced 的文字剪贴板借自己的数据设备（vendor 补丁 `clipboard::use_system_clipboard`）。
-iced_winit = { version = "0.14", default-features = false }
 image.workspace = true
 libc = "0.2"
 lexopt.workspace = true
@@ -41,9 +38,11 @@ rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "ter
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json.workspace = true
 thumbnails = { path = "../thumbnails" }
-# 设置、属性、LocalSend、发送到手机这些窗口用 Tondo 画（见 `tondo_windows`），主窗口还是 iced。
+# 所有窗口都用 Tondo 画（主窗口见 `tondo_main`，设置、属性这些见 `tondo_windows`）。
 tondo = { path = "../tondo" }
 tondo-linux = { path = "../tondo-linux" }
+# 启动探针在显卡上画一帧、读回来核对（`startup_rendering::probe_process`）。
+tondo-gpu = { path = "../tondo-gpu" }
 tondo-ui = { path = "../tondo-ui" }
 tempfile.workspace = true
 tokio.workspace = true
@@ -66,5 +65,3 @@ file-operations = { path = "../file-operations", features = ["test-support"] }
 # 测试里直接写文件的标签属性；file-core 已经依赖它。
 xattr = "1.6.1"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
-# 仅测试用：离屏排工具栏控件（本来就在依赖里，iced 的软件渲染器）。
-iced_tiny_skia = "0.14"

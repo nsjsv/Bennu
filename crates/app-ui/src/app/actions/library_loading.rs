@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::subscription::Subscription;
 use file_core::{watch_directory, DirectoryWatcher, ResolvedEntryChange};
-use iced::futures::{FutureExt, SinkExt};
+use futures::{FutureExt, SinkExt};
 
 use super::ActionMessage;
 use crate::actions::{ActionLibrary, ActionSources};
@@ -27,9 +27,9 @@ pub(crate) fn action_library_subscription(language: UiLanguage) -> Subscription<
 
 fn action_library_stream(
     sources: &ActionSources,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let sources = sources.clone();
-    iced::stream::channel(1, async move |mut output| loop {
+    bennu_ui_types::stream::channel(1, async move |mut output| loop {
         let reading = sources.clone();
         let library = tokio::task::spawn_blocking(move || ActionLibrary::load(&reading))
             .await
@@ -42,7 +42,7 @@ fn action_library_stream(
             return;
         }
         if !wait_for_change(&sources.watched_paths()).await {
-            return iced::futures::future::pending().await;
+            return futures::future::pending().await;
         }
     })
 }
@@ -108,7 +108,7 @@ async fn wait_for_change(paths: &[PathBuf]) -> bool {
         .iter_mut()
         .map(|(watcher, interest)| next_relevant_change(watcher, interest).boxed())
         .collect::<Vec<_>>();
-    let (changed, _, _) = iced::futures::future::select_all(waits).await;
+    let (changed, _, _) = futures::future::select_all(waits).await;
     changed
 }
 

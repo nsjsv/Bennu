@@ -297,8 +297,8 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         gestures(files)
             .on_wheel(move |shell: &mut MainShell, wheel, _, _| {
                 let delta = match wheel {
-                    Wheel::Steps(steps) => iced::mouse::ScrollDelta::Lines { x: 0.0, y: steps },
-                    Wheel::Distance(distance) => iced::mouse::ScrollDelta::Pixels {
+                    Wheel::Steps(steps) => bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y: steps },
+                    Wheel::Distance(distance) => bennu_ui_types::mouse::ScrollDelta::Pixels {
                         x: 0.0,
                         y: distance,
                     },

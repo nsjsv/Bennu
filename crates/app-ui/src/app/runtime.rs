@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::subscription::Subscription;
 use desktop_linux::{DesktopActivationRuntime, X11DndController, X11DndEvent, X11DndWindowHandle};
 use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
-use iced::futures::SinkExt;
+use futures::SinkExt;
 
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{FilePropertiesMessage, Message, X11DndMessage};
@@ -62,9 +62,9 @@ impl std::hash::Hash for DesktopActivationSubscriptionState {
 
 fn desktop_activation_stream(
     state: &DesktopActivationSubscriptionState,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let runtime = Arc::clone(&state.runtime);
-    iced::stream::channel(16, async move |mut output| {
+    bennu_ui_types::stream::channel(16, async move |mut output| {
         let Some(mut receiver) = runtime.take_event_receiver() else {
             let _ = output
                 .send(Message::DesktopActivationRuntimeFailed(
@@ -111,9 +111,9 @@ struct PropertiesWatch(PathBuf);
 
 fn properties_watch_stream(
     PropertiesWatch(path): &PropertiesWatch,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let path = path.clone();
-    iced::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
+    bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
         // 连轮询都起不来说明目录读不到；属性照样能看，只是不跟着变。
         if let Ok(mut watcher) = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE) {
             while let Some(change) = watcher.recv().await {
@@ -123,7 +123,7 @@ fn properties_watch_stream(
                 }
             }
         }
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 
@@ -136,9 +136,9 @@ pub(super) fn git_dir_watch_subscription(
 
 fn git_dir_watch_stream(
     (root, git_dir): &(PathBuf, PathBuf),
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let (root, git_dir) = (root.clone(), git_dir.clone());
-    iced::stream::channel(1, async move |mut output| {
+    bennu_ui_types::stream::channel(1, async move |mut output| {
         // 看不了就只在目录变化、回到窗口时重读。
         if let Ok(mut watcher) = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE) {
             while watcher.recv().await.is_some() {
@@ -150,7 +150,7 @@ fn git_dir_watch_stream(
                 }
             }
         }
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 
@@ -164,9 +164,9 @@ pub(super) fn known_tags_subscription() -> Subscription<Message> {
 const KNOWN_TAGS_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
 const KNOWN_TAGS_RETRY_LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn known_tags_stream() -> impl iced::futures::Stream<Item = Message> + 'static {
+fn known_tags_stream() -> impl futures::Stream<Item = Message> + 'static {
     use crate::app::tags::TagMessage;
-    iced::stream::channel(1, async move |mut output| {
+    bennu_ui_types::stream::channel(1, async move |mut output| {
         let mut retry = KNOWN_TAGS_RETRY_FIRST;
         let mut reported_empty = false;
         loop {
@@ -203,16 +203,16 @@ pub(super) fn state_database_subscription(database_path: PathBuf) -> Subscriptio
 
 fn state_database_stream(
     database_path: &PathBuf,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let database_path = database_path.clone();
-    iced::stream::channel(1, async move |mut output| {
+    bennu_ui_types::stream::channel(1, async move |mut output| {
         if output.send(Message::StateDatabaseChanged).await.is_err() {
             return;
         }
         let (Some(directory), Some(database_name)) =
             (database_path.parent(), database_path.file_name())
         else {
-            return iced::futures::future::pending().await;
+            return futures::future::pending().await;
         };
         match watch_directory(directory, OPERATION_STORE_WATCH_DEBOUNCE) {
             Ok(mut watcher) => {
@@ -235,7 +235,7 @@ fn state_database_stream(
                 "settings changed by other Bennu processes are picked up at the next start"
             ),
         }
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 
@@ -272,12 +272,12 @@ pub(super) fn system_mode_subscription() -> Subscription<Message> {
     Subscription::run(system_mode_stream)
 }
 
-fn system_mode_stream() -> impl iced::futures::Stream<Item = Message> {
-    use iced::futures::StreamExt;
+fn system_mode_stream() -> impl futures::Stream<Item = Message> {
+    use futures::StreamExt;
     desktop_linux::portal_prefers_dark_changes()
         .map(|prefers_dark| Message::SystemModeChanged(system_mode(prefers_dark)))
         // 连不上 portal 时上面只出一项就结束；流结束会被 iced 重新拉起，反复连 portal。
-        .chain(iced::futures::stream::pending())
+        .chain(futures::stream::pending())
 }
 
 fn system_mode(prefers_dark: bool) -> AppearanceMode {
@@ -293,12 +293,12 @@ pub(super) fn storage_change_subscription() -> Subscription<Message> {
     Subscription::run(storage_change_stream)
 }
 
-fn storage_change_stream() -> impl iced::futures::Stream<Item = Message> {
-    use iced::futures::StreamExt;
+fn storage_change_stream() -> impl futures::Stream<Item = Message> {
+    use futures::StreamExt;
     desktop_linux::storage_changes()
         .map(|()| Message::StorageChanged)
         // 两路信号源都连不上时流会结束；结束会被 iced 重新拉起反复重连，所以挂住。
-        .chain(iced::futures::stream::pending())
+        .chain(futures::stream::pending())
 }
 
 /// 局域网里一处的电脑、共享：先列一次，之后每变一次再列。`generation` 换了就是重新列：
@@ -312,10 +312,10 @@ pub(super) fn network_neighborhood_subscription(
 
 fn network_neighborhood_stream(
     (place, generation): &(desktop_linux::NetworkNeighborhood, u64),
-) -> impl iced::futures::Stream<Item = Message> {
+) -> impl futures::Stream<Item = Message> {
     use crate::app::network_neighborhood::NetworkNeighborhoodMessage;
     use desktop_linux::NetworkMountError;
-    use iced::futures::StreamExt;
+    use futures::StreamExt;
     let (place, generation) = (place.clone(), *generation);
     desktop_linux::network_neighborhood_listings(place.clone())
         .map(move |listed| {
@@ -334,7 +334,7 @@ fn network_neighborhood_stream(
             ))
         })
         // 列不出来时流只有一项就结束；结束会被 iced 重新拉起反复重列，所以挂住。
-        .chain(iced::futures::stream::pending())
+        .chain(futures::stream::pending())
 }
 
 pub(super) fn x11_file_dnd_subscription(
@@ -352,13 +352,13 @@ pub(super) fn x11_file_dnd_subscription(
 
 fn directory_watch_stream(
     (path, passes_hidden): &(PathBuf, bool),
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let path = path.clone();
     let listing = ScanOptions {
         include_hidden: *passes_hidden,
         ..ScanOptions::default()
     };
-    iced::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
+    bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
         match watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE) {
             Ok(mut watcher) => {
                 while let Some(mut change) = watcher.recv().await {
@@ -387,17 +387,17 @@ fn directory_watch_stream(
             ),
         }
 
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 
-fn matugen_colors_stream(path: &PathBuf) -> impl iced::futures::Stream<Item = Message> + 'static {
+fn matugen_colors_stream(path: &PathBuf) -> impl futures::Stream<Item = Message> + 'static {
     let path = path.clone();
     let directory = path
         .parent()
         .expect("matugen theme path has a parent directory")
         .to_path_buf();
-    iced::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
+    bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
         if let Err(error) = tokio::fs::create_dir_all(&directory).await {
             let _ = output
                 .send(Message::MatugenColorsUpdated(Err(format!(
@@ -405,7 +405,7 @@ fn matugen_colors_stream(path: &PathBuf) -> impl iced::futures::Stream<Item = Me
                     directory.display()
                 ))))
                 .await;
-            iced::futures::future::pending().await
+            futures::future::pending().await
         }
 
         let watcher = watch_directory(directory, DIRECTORY_WATCH_DEBOUNCE);
@@ -428,7 +428,7 @@ fn matugen_colors_stream(path: &PathBuf) -> impl iced::futures::Stream<Item = Me
                         "could not watch matugen theme directory: {error}"
                     ))))
                     .await;
-                iced::futures::future::pending().await
+                futures::future::pending().await
             }
         };
 
@@ -444,7 +444,7 @@ fn matugen_colors_stream(path: &PathBuf) -> impl iced::futures::Stream<Item = Me
             }
         }
 
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 
@@ -471,9 +471,9 @@ impl std::hash::Hash for X11DndSubscriptionState {
 
 fn x11_file_dnd_stream(
     state: &X11DndSubscriptionState,
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let state = state.clone();
-    iced::stream::channel(16, async move |mut output| {
+    bennu_ui_types::stream::channel(16, async move |mut output| {
         let runtime_id = state.controller.id();
         let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
         // 句柄随流 drop，拖放线程退出。线程用自己的 X 连接，不借窗口库的，所以跟着订阅走就行；
@@ -515,14 +515,14 @@ fn x11_file_dnd_stream(
 mod tests {
     use super::*;
     use bennu_theme::MatugenColors;
-    use iced::futures::StreamExt;
+    use futures::StreamExt;
     use std::fs;
     use tokio::time::timeout;
 
     const GENERATED: &str = include_str!("../../../bennu-theme/test-data/matugen.toml");
 
     async fn next_matugen_update(
-        stream: &mut std::pin::Pin<Box<impl iced::futures::Stream<Item = Message>>>,
+        stream: &mut std::pin::Pin<Box<impl futures::Stream<Item = Message>>>,
     ) -> Result<Option<MatugenColors>, String> {
         match timeout(Duration::from_secs(3), stream.next())
             .await

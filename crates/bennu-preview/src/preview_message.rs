@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::image;
-use iced::window;
+use bennu_ui_types::image;
+use bennu_ui_types::window;
 
 use crate::animated_image_preview::{AnimatedImageFrame, AnimatedImagePreview};
 use crate::audio_preview::{AudioLyrics, AudioPreviewRuntime, AudioWaveform};
@@ -106,7 +106,7 @@ pub enum PreviewMessage {
     VideoPreviewPlaybackToggled,
     VideoPreviewAudioStarted(PathBuf, u64, Result<AudioPreviewRuntime, String>),
     /// 屏幕多大（物理像素）；量不到是 None。量好才定出帧大小、开始解码。
-    VideoPreviewDisplayMeasured(PathBuf, Option<iced::Size<u32>>),
+    VideoPreviewDisplayMeasured(PathBuf, Option<bennu_ui_types::Size<u32>>),
     VideoPreviewSeekRequested(f32),
     VideoPreviewSeekCommitted,
     /// 音频、视频共用的音量（0.0–1.0）；交给宿主记住后再由 `set_media_volume` 生效。
@@ -125,7 +125,7 @@ pub enum PreviewMessage {
     /// 指针第一次指到视频进度条上：开始做进度条缩略图（做过的不再做）。
     VideoStoryboardWanted,
     /// 进度条缩略图做好一格：哪个视频、第几格。
-    VideoStoryboardCellLoaded(PathBuf, u32, iced::widget::image::Handle),
+    VideoStoryboardCellLoaded(PathBuf, u32, bennu_ui_types::image::Handle),
     VideoPreviewMenuToggled(crate::preview::VideoMenu),
     /// 字幕菜单里选了第几条（`VideoPreviewDetails::subtitles`），None 是关掉。
     VideoPreviewSubtitleSelected(Option<usize>),

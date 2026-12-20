@@ -35,13 +35,13 @@ pub(crate) enum ToolbarMessage {
     /// 设置里换上的图片读完了；读不了是 `None`。
     PictureRead {
         path: std::path::PathBuf,
-        handle: Option<iced::widget::image::Handle>,
+        handle: Option<bennu_ui_types::image::Handle>,
     },
     /// 「选择图片…」选的图读完了：读得了才给这一项换上。
     ChosenPictureRead {
         item: ToolbarItem,
         path: std::path::PathBuf,
-        read: Result<iced::widget::image::Handle, String>,
+        read: Result<bennu_ui_types::image::Handle, String>,
     },
     /// 拖到按钮上的文件在后台查完了：查得到的路径和它是不是文件夹。
     DroppedFilesInspected {

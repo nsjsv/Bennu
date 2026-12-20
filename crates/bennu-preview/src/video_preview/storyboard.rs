@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::futures::stream::{self, Stream, StreamExt};
-use iced::widget::image;
-use iced::Size;
+use futures::stream::{self, Stream, StreamExt};
+use bennu_ui_types::image;
+use bennu_ui_types::Size;
 
 use super::{load_video_still, FramePlan, SeekPrecision};
 

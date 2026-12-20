@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use crate::task::{PortalTask, Task};
 use file_core::{DirectoryEntry, FileKind};
-use iced::window;
+use bennu_ui_types::window;
 
 use bennu_preview::commands::preview::original_image_preview_command;
 use bennu_preview::document_preview::DocumentPreviewMessage;
@@ -224,7 +224,7 @@ impl PreviewHost {
         let preview_edge =
             preview_thumbnail_edge_for_size(image_preview_size_from_dimensions(width, height));
         let original_command =
-            |placeholder: Option<iced::widget::image::Handle>,
+            |placeholder: Option<bennu_ui_types::image::Handle>,
              thumbnail: Option<PreviewThumbnailStore>| {
                 Task::preview(original_image_preview_command(
                     path.clone(),
@@ -537,6 +537,6 @@ impl PreviewHost {
 }
 
 /// 预览窗分页文档滚动区的编号（引擎按它要滚动区滚到哪）。进程至多一个预览窗，固定的就唯一。
-fn document_scroll_id() -> iced::widget::Id {
-    iced::widget::Id::new("portal-preview-document")
+fn document_scroll_id() -> bennu_ui_types::widget::Id {
+    bennu_ui_types::widget::Id::new("portal-preview-document")
 }

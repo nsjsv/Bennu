@@ -1,7 +1,7 @@
 //! 键交给状态机：状态机的键盘处理还收 iced 的键（阶段 4 换成 Tondo 的），这里照样构造一个交进去。
 
-use iced::event::Status;
-use iced::keyboard::{key::Named, Key, Modifiers};
+use bennu_ui_types::event::Status;
+use bennu_ui_types::keyboard::{key::Named, Key, Modifiers};
 use tondo::KeyInput;
 
 use crate::model::Message;

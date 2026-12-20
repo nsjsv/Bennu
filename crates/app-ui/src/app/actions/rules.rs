@@ -16,7 +16,7 @@ use file_core::FileKind;
 use file_search::filter_semantics::EntryFacts;
 use file_search::text_matching::{normalize_search_text, SearchTerms};
 use file_search::SearchFileKind;
-use iced::futures::SinkExt;
+use futures::SinkExt;
 use crate::subscription::Subscription;
 use crate::task::Task;
 
@@ -228,9 +228,9 @@ fn matches_query(query: &str, path: &Path, file: &SettledFile) -> bool {
 
 fn rule_watch_stream(
     (rule, folder): &(ActionId, PathBuf),
-) -> impl iced::futures::Stream<Item = Message> + 'static {
+) -> impl futures::Stream<Item = Message> + 'static {
     let (rule, folder) = (rule.clone(), folder.clone());
-    iced::stream::channel(8, async move |mut output| {
+    bennu_ui_types::stream::channel(8, async move |mut output| {
         match watch_directory(&folder, WATCH_DEBOUNCE) {
             Ok(mut watcher) => {
                 while let Some(changes) = watcher.recv().await {
@@ -252,7 +252,7 @@ fn rule_watch_stream(
                 "a rule's folder cannot be watched"
             ),
         }
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 

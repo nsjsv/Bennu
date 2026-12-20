@@ -12,7 +12,7 @@ use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::preview_pictures::{convert, PreviewLookup};
-use iced::advanced::image::Handle;
+use bennu_ui_types::image::Handle;
 use tondo::{Activation, Parent, Resize};
 use tondo_ui::{
     column, container, drag_window, fill, icon_button, layers, space, text, tooltip, Align, Edges,

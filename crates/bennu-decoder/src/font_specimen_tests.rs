@@ -2,12 +2,12 @@ use super::*;
 
 const FIRA_SANS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf"
+    "/../tondo/test-data/fonts/FiraSans-Regular.ttf"
 );
 /// 只有几个图标、没有拉丁字母的字体。
 const ICON_FONT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../vendor/iced_graphics/fonts/Iced-Icons.ttf"
+    "/../tondo/test-data/fonts/Iced-Icons.ttf"
 );
 
 fn specimen_of(path: &str, width: u32) -> Result<Specimen, FontError> {

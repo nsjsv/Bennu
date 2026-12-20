@@ -1,6 +1,6 @@
 use crate::task::{Task, UiTask};
-use iced::event;
-use iced::keyboard::{self, key};
+use bennu_ui_types::event;
+use bennu_ui_types::keyboard::{self, key};
 
 use super::tabs::TabDirection;
 use super::text_input_shortcuts;
@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn escape_taken_by_a_text_field_leaves_auxiliary_windows_open() {
         let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let preview_window = iced::window::Id::unique();
+        let preview_window = bennu_ui_types::window::Id::unique();
         browser.preview_engine.preview_window = Some(preview_window);
         browser.focused_window = preview_window;
 

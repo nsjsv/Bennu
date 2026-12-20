@@ -357,7 +357,7 @@ impl FileBrowser {
             } => {
                 let traverses_focus = matches!(
                     key.as_ref(),
-                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab)
+                    bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Tab)
                 ) && !modifiers.alt()
                     && !modifiers.control()
                     && !modifiers.command();
@@ -403,8 +403,8 @@ impl FileBrowser {
                 // 拖工具栏项时松手落在哪个控件上（面板的瓦片、栏上的按钮）都算放下。
                 let toolbar_drop = self.finish_toolbar_drag();
                 let finished = match status {
-                    iced::event::Status::Captured => self.finish_tab_drag_from_captured_release(),
-                    iced::event::Status::Ignored => self.finish_pointer_drag_interactions(),
+                    bennu_ui_types::event::Status::Captured => self.finish_tab_drag_from_captured_release(),
+                    bennu_ui_types::event::Status::Ignored => self.finish_pointer_drag_interactions(),
                 };
                 Task::batch([toolbar_drop, finished])
             }

@@ -1,6 +1,6 @@
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
-use iced::keyboard::{key, Key, Modifiers};
+use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
 /// 键盘事件转成的 PTY 输入。
 #[derive(Debug)]

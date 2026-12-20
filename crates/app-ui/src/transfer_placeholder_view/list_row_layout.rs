@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
-use iced::Point;
+use bennu_ui_types::Point;
 
 use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;

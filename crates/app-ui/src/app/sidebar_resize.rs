@@ -1,5 +1,5 @@
 use crate::task::Task;
-use iced::Point;
+use bennu_ui_types::Point;
 
 use super::FileBrowser;
 use crate::config;
@@ -77,8 +77,8 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard::{key, Key, Modifiers};
-    use iced::{event, Point};
+    use bennu_ui_types::keyboard::{key, Key, Modifiers};
+    use bennu_ui_types::{event, Point};
 
     use super::*;
     use crate::model::BrowserPaneId;

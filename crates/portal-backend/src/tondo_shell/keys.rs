@@ -1,7 +1,7 @@
 //! Tondo 交来的键换成门户键盘路由认的 iced 的键：路由（`keyboard_route`）还按 iced 的说法写，iced 删掉时换成
 //! 自己的键。
 
-use iced::keyboard::{self, key::Named};
+use bennu_ui_types::keyboard::{self, key::Named};
 use tondo::{Key, KeyInput, Modifiers};
 
 /// 门户的键盘路由要的键和修饰键。单按的修饰键、认不出的键不交。

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::futures::channel::mpsc::Sender as IcedSender;
-use iced::futures::{SinkExt, Stream};
+use futures::channel::mpsc::Sender as IcedSender;
+use futures::{SinkExt, Stream};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time;
 use tondo_ui::Subscription;
@@ -129,7 +129,7 @@ pub fn video_preview_subscription(segment: VideoSegment) -> Subscription<Preview
 
 fn video_stream(segment: &VideoSegment) -> impl Stream<Item = PreviewMessage> + 'static {
     let segment = segment.clone();
-    iced::stream::channel(2, async move |mut output| {
+    bennu_ui_types::stream::channel(2, async move |mut output| {
         let path = segment.path.clone();
         let generation = segment.generation;
         let message = match stream_frames(&segment, &mut output).await {
@@ -137,7 +137,7 @@ fn video_stream(segment: &VideoSegment) -> impl Stream<Item = PreviewMessage> + 
             Err(error) => PreviewMessage::VideoPreviewFailed(path, generation, error),
         };
         let _ = output.send(message).await;
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 

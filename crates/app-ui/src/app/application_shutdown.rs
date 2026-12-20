@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 use bennu_state::{
     PreferencesChange, StateDatabase, StoredApplicationShutdown, StoredBrowserSessionShutdown,
 };
-use iced::window;
+use bennu_ui_types::window;
 use crate::task::{Task, UiTask};
 
 use super::file_operations::queue_finish_from_completion;

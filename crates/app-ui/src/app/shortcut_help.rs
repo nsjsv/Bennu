@@ -1,7 +1,7 @@
 //! F1 快捷键一览的开关。
 
 use crate::task::Task;
-use iced::keyboard;
+use bennu_ui_types::keyboard;
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -35,8 +35,8 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use iced::event;
-    use iced::keyboard::{key, Key, Modifiers};
+    use bennu_ui_types::event;
+    use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
     use super::*;
     use crate::config;

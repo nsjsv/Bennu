@@ -1,4 +1,4 @@
-use iced::{mouse, Point, Size};
+use bennu_ui_types::{mouse, Point, Size};
 
 use crate::engine::PreviewLoadSurface;
 

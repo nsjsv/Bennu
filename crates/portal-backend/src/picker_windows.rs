@@ -1,6 +1,6 @@
 //! 选择窗的开与关：开窗时读记忆、建会话、发起首次扫描与聚焦；关窗时写回记忆、给调用方回信。
 
-use iced::window;
+use bennu_ui_types::window;
 
 use crate::task::{Task, WindowAction};
 
@@ -91,7 +91,7 @@ pub(crate) fn save_name_focus(session: &PickerSession) -> Option<usize> {
     Some(stem.graphemes(true).count())
 }
 
-pub(crate) fn remember_portal_memory(session: &PickerSession, window_size: Option<iced::Size>) {
+pub(crate) fn remember_portal_memory(session: &PickerSession, window_size: Option<bennu_ui_types::Size>) {
     // last_directory 与 view_mode 同一写入函数整体落盘，避免两个写者
     // 互相覆盖字段。回收站不是目录：不作为下次开窗的起始目录（真实路径
     // 记忆才有导航价值），保留旧记忆的目录，只更新视图模式。

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use bennu_localization::tr;
-use iced::widget::image;
+use bennu_ui_types::image;
 use sandboxed_decoding::{DecoderPool, SourceFile};
 
 pub(crate) use sandboxed_decoding::protocol::{FontFacts, FontOutlines};

@@ -16,7 +16,7 @@ use super::super::task_driving_tests::drive;
 async fn browser_listing(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     let load = browser.navigate_to(directory.to_path_buf(), NavigationMode::RecordHistory);
     drive(&mut browser, load).await;
     browser
@@ -34,8 +34,8 @@ async fn type_in_box(browser: &mut FileBrowser, text: &str) {
 
 async fn press(
     browser: &mut FileBrowser,
-    key: iced::keyboard::Key,
-    modifiers: iced::keyboard::Modifiers,
+    key: bennu_ui_types::keyboard::Key,
+    modifiers: bennu_ui_types::keyboard::Modifiers,
 ) {
     let pressed = browser
         .super_box_key(&key, modifiers)
@@ -43,8 +43,8 @@ async fn press(
     drive(browser, pressed).await;
 }
 
-fn enter() -> iced::keyboard::Key {
-    iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+fn enter() -> bennu_ui_types::keyboard::Key {
+    bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Enter)
 }
 
 fn tidy_action(folder: &str) -> Arc<ActionDefinition> {
@@ -76,7 +76,7 @@ async fn a_name_pattern_picks_files_here_and_the_steps_run_and_undo_at_once() {
         Some(2),
         "* skips dot files"
     );
-    press(&mut browser, enter(), iced::keyboard::Modifiers::empty()).await;
+    press(&mut browser, enter(), bennu_ui_types::keyboard::Modifiers::empty()).await;
 
     assert!(browser.super_box.is_none());
     assert_eq!(std::fs::read(root.join("备份/a.txt")).unwrap(), b"a.txt");
@@ -104,7 +104,7 @@ async fn an_action_by_name_runs_on_the_selection() {
     browser.select_path(root.join("a.txt"));
 
     type_in_box(&mut browser, "| 整理").await;
-    press(&mut browser, enter(), iced::keyboard::Modifiers::empty()).await;
+    press(&mut browser, enter(), bennu_ui_types::keyboard::Modifiers::empty()).await;
 
     assert!(root.join("整理好/a.txt").exists());
     assert!(root.join("b.txt").exists(), "only the selection");
@@ -122,8 +122,8 @@ async fn ctrl_s_drafts_an_action_with_the_steps_in_the_settings() {
     type_in_box(&mut browser, "*.txt | 压缩 zip | 整理").await;
     press(
         &mut browser,
-        iced::keyboard::Key::Character("s".into()),
-        iced::keyboard::Modifiers::CTRL,
+        bennu_ui_types::keyboard::Key::Character("s".into()),
+        bennu_ui_types::keyboard::Modifiers::CTRL,
     )
     .await;
 

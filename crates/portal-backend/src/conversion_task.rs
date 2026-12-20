@@ -12,8 +12,8 @@ use file_core::{
     convert_file_with_controls, copy_without_photo_location, image_long_edge, FileError,
     FileOperationControls, PhotoLocationCopy, ResizeSpec,
 };
-use iced::futures::SinkExt;
-use iced::window;
+use futures::SinkExt;
+use bennu_ui_types::window;
 use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::conversion::{
@@ -31,7 +31,7 @@ pub(crate) fn conversion_task(
     pending: Vec<PendingPreparation>,
     cancel: CancellationToken,
 ) -> Task<Message> {
-    let stream = iced::stream::channel(4, async move |mut output| {
+    let stream = bennu_ui_types::stream::channel(4, async move |mut output| {
         let report = |message| Message::Session(window, message);
         let outcome = convert_all(&conversion_cache_root(), pending, cancel, |finished| {
             // 进度丢一条无所谓，结果那条用 await 送到。

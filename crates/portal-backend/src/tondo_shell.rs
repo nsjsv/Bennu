@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use bennu_localization::tr;
 use bennu_tondo::Pictures;
 use futures::StreamExt;
-use iced::window;
+use bennu_ui_types::window;
 use tondo::{KeyInput, Transfer};
 use tondo_ui::{
     Activation, App, ClipboardWrite, Element, Handle, Labels, Parent, Theme, Window, WindowId,
@@ -301,7 +301,7 @@ impl PortalShell {
                 if let Some(screen) = screen {
                     // 等的那件活已经被丢掉时没人收，不用管。
                     let _ = reply.send(Some(bennu_preview::preview::DisplayMetrics {
-                        pixels: iced::Size::new(screen.pixels.0, screen.pixels.1),
+                        pixels: bennu_ui_types::Size::new(screen.pixels.0, screen.pixels.1),
                         scale_factor: screen.scale as f32,
                     }));
                 }

@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use crate::task::Task;
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use super::PreviewAcceptance;
 use crate::commands::preview::{

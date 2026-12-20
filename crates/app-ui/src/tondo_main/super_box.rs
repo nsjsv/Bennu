@@ -124,12 +124,12 @@ fn field(super_box: &SuperBox) -> Element<MainShell> {
         .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating))
         // 光标在最后按 → 或 End：和 iced 版一样收下接在后面的建议。状态机认的是这个键，照它按下时那样交过去。
         .on_past_end(|shell: &mut MainShell| {
-            let right = iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowRight);
+            let right = bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::ArrowRight);
             shell.dispatch(Message::KeyboardKeyPressed {
                 key: right.clone(),
                 modified_key: right,
-                modifiers: iced::keyboard::Modifiers::empty(),
-                status: iced::event::Status::Ignored,
+                modifiers: bennu_ui_types::keyboard::Modifiers::empty(),
+                status: bennu_ui_types::event::Status::Ignored,
             });
         })
         .width(fill());

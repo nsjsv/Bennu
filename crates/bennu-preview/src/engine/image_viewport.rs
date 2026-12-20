@@ -6,7 +6,7 @@
 //! 放大好几倍也够清楚。
 
 use crate::task::Task;
-use iced::Size;
+use bennu_ui_types::Size;
 use sandboxed_decoding::protocol::DecodeBound;
 
 use crate::commands::preview::original_image_preview_command;

@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iced::futures::{SinkExt, StreamExt};
+use futures::{SinkExt, StreamExt};
 use local_send::{
     DeviceInfo, FileMetadata, LocalSendError, LocalSendService, QrDownloadServer, QrEvent, QrItem,
     QrSource, ReceiverFailure, SendProgress, ServiceEvent,
@@ -710,7 +710,7 @@ fn qr_transfer_session_command(
     cancel: CancellationToken,
 ) -> crate::task::Task<Message> {
     crate::task::Task::stream(
-        iced::stream::channel(32, async move |mut output| {
+        bennu_ui_types::stream::channel(32, async move |mut output| {
             let server = tokio::select! {
                 _ = cancel.cancelled() => return,
                 server = QrDownloadServer::start(items) => server,

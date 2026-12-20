@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use iced::widget::image;
+use bennu_ui_types::image;
 
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
@@ -65,7 +65,7 @@ fn shown_pixel_width(engine: &PreviewEngine) -> u32 {
 fn actual_size_follows_the_display_scale_and_toggles_back_to_fit() {
     let mut engine = engine();
     drop(engine.accept_preview_display(Some(DisplayMetrics {
-        pixels: iced::Size::new(2560, 1600),
+        pixels: bennu_ui_types::Size::new(2560, 1600),
         scale_factor: 2.0,
     })));
     screen_sized_photo(&mut engine);
@@ -100,8 +100,8 @@ fn magnifying_past_the_decoded_pixels_asks_for_the_original_once() {
     let task = engine.update_preview_image_viewport(
         PANEL_SURFACE,
         PreviewImageViewportMessage::Zoomed(
-            iced::mouse::ScrollDelta::Lines { x: 0.0, y: 4.0 },
-            iced::Point::new(10.0, 10.0),
+            bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y: 4.0 },
+            bennu_ui_types::Point::new(10.0, 10.0),
         ),
         PANEL,
     );
@@ -191,25 +191,25 @@ fn the_window_and_the_panel_zoom_on_their_own() {
     screen_sized_photo(&mut engine);
     let wheel = |y| {
         PreviewImageViewportMessage::Zoomed(
-            iced::mouse::ScrollDelta::Lines { x: 0.0, y },
-            iced::Point::new(600.0, 400.0),
+            bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y },
+            bennu_ui_types::Point::new(600.0, 400.0),
         )
     };
 
     drop(engine.update_preview_image_viewport(WINDOW_SURFACE, wheel(4.0), PANEL));
     drop(engine.update_preview_image_viewport(
         WINDOW_SURFACE,
-        PreviewImageViewportMessage::PanStarted(iced::Point::new(600.0, 400.0)),
+        PreviewImageViewportMessage::PanStarted(bennu_ui_types::Point::new(600.0, 400.0)),
         PANEL,
     ));
     drop(engine.update_preview_image_viewport(
         WINDOW_SURFACE,
-        PreviewImageViewportMessage::PointerMoved(iced::Point::new(500.0, 350.0)),
+        PreviewImageViewportMessage::PointerMoved(bennu_ui_types::Point::new(500.0, 350.0)),
         PANEL,
     ));
     let window = engine.image_viewports.window;
     assert!(window.is_zoomed());
-    assert_ne!(window.offset, iced::Point::ORIGIN);
+    assert_ne!(window.offset, bennu_ui_types::Point::ORIGIN);
     assert_eq!(engine.image_viewports.panel, Default::default());
 
     drop(engine.update_preview_image_viewport(PANEL_SURFACE, wheel(2.0), PANEL));

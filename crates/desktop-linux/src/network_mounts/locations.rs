@@ -47,8 +47,11 @@ impl NetworkLocation {
     }
 
     /// 某个挂载的地址是不是这个位置的：SFTP、FTP、NFS 整台服务器挂成一个挂载，同一台机器、
-    /// 同一个用户就算；SMB、WebDAV 一个共享、一个网址一个挂载。
+    /// 同一个用户就算；SMB 一个共享一个挂载，共享里的子目录也属于它；WebDAV 一个网址一个挂载。
     pub(super) fn matches_mounted_uri(&self, mount_uri: &str) -> bool {
+        if self.protocol == NetworkProtocol::Smb {
+            return smb_locations_share_a_mount(&self.uri, mount_uri);
+        }
         if !self.protocol.mounts_whole_server() {
             return network_uris_match(&self.uri, mount_uri);
         }
@@ -74,6 +77,40 @@ impl NetworkLocation {
             }
         })
     }
+
+    /// 交给 GVfs 挂载的地址：SMB 只能一个共享一个挂载，子目录在挂上共享以后按原地址取路径。
+    pub(super) fn mount_uri(&self) -> String {
+        if self.protocol == NetworkProtocol::Smb {
+            if let Some(share_uri) = parse_network_uri(&self.uri)
+                .ok()
+                .and_then(|parts| parts.smb_share_uri())
+            {
+                return share_uri;
+            }
+        }
+        self.uri.clone()
+    }
+}
+
+/// SMB 按共享挂载：地址里的子目录（`smb://host:port/share/a/b`）和共享本身
+/// （`smb://host:port/share/`）是同一个挂载；主机（含端口）或共享名不同就不是。
+fn smb_locations_share_a_mount(location_uri: &str, mount_uri: &str) -> bool {
+    let (Ok(location), Ok(mount)) = (
+        parse_network_uri(location_uri),
+        parse_network_uri(mount_uri),
+    ) else {
+        return false;
+    };
+    let (Some(location_share), Some(mount_share)) = (
+        location.path_segments.first(),
+        mount.path_segments.first(),
+    ) else {
+        return false;
+    };
+    location.canonical_scheme() == "smb"
+        && mount.canonical_scheme() == "smb"
+        && location.host == mount.host
+        && location_share.eq_ignore_ascii_case(mount_share)
 }
 
 /// 挂载并返回本地路径。没有回答的提问（要登录、问问题）原样放进错误，界面问了用户再带着
@@ -83,7 +120,8 @@ pub async fn mount_network_location(
     answers: MountAnswers,
 ) -> Result<PathBuf, NetworkMountError> {
     run_on_gio_thread(move |_| async move {
-        mount_enclosing_volume(&location.uri, location.protocol.backend_name(), answers).await?;
+        let mount_uri = location.mount_uri();
+        mount_enclosing_volume(&mount_uri, location.protocol.backend_name(), answers).await?;
         location.local_path()
     })
     .await?

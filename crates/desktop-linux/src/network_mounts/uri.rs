@@ -42,6 +42,19 @@ impl NetworkUriParts {
         self.uri_with_authority(scheme, &self.host)
     }
 
+    /// SMB 的共享根：`smb://user@host:port/share`，去掉共享里的子目录。
+    pub(super) fn smb_share_uri(&self) -> Option<String> {
+        let share = self.path_segments.first()?;
+        let authority = match self.userinfo.as_deref() {
+            Some(userinfo) => format!("{userinfo}@{}", self.host),
+            None => self.host.clone(),
+        };
+        Some(format!(
+            "{}://{authority}/{share}",
+            self.canonical_scheme()
+        ))
+    }
+
     pub(super) fn username(&self) -> Option<String> {
         self.userinfo
             .as_deref()

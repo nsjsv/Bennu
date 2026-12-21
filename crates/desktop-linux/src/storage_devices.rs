@@ -394,6 +394,17 @@ async fn storage_device_from_row(
     // 解锁了就按里面的文件系统判（GVfs 对明文设备的判法）；锁着按加密分区自己。
     let shown_block = content_block.as_ref().unwrap_or(&block);
     let configuration = udisks_configuration(shown_block).await;
+    let drive = client.drive_for_block(&block).await.ok();
+    let is_removable = if let Some(drive) = drive.as_ref() {
+        drive.removable().await.unwrap_or(false)
+            || drive.media_removable().await.unwrap_or(false)
+            || matches!(
+                drive.connection_bus().await.as_deref(),
+                Ok("usb") | Ok("firewire")
+            )
+    } else {
+        false
+    };
     let facts = UdisksVisibilityFacts {
         hint_ignore: block.hint_ignore().await.unwrap_or(false)
             || shown_block.hint_ignore().await.unwrap_or(false),
@@ -408,22 +419,12 @@ async fn storage_device_from_row(
         } else {
             None
         },
+        is_removable,
     };
     if !udisks_device_is_visible(&facts, user) {
         return Ok(None);
     }
 
-    let drive = client.drive_for_block(&block).await.ok();
-    let is_removable = if let Some(drive) = drive.as_ref() {
-        drive.removable().await.unwrap_or(false)
-            || drive.media_removable().await.unwrap_or(false)
-            || matches!(
-                drive.connection_bus().await.as_deref(),
-                Ok("usb") | Ok("firewire")
-            )
-    } else {
-        false
-    };
     let device_path = match block
         .preferred_device()
         .await

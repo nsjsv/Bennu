@@ -12,6 +12,8 @@ pub(super) struct UdisksVisibilityFacts {
     /// 加密分区在 `/etc/crypttab` 里写了 `x-gvfs-show` / `x-gvfs-hide`。
     pub(super) crypttab_visibility: Option<bool>,
     pub(super) loop_setup_by_uid: Option<u32>,
+    /// 可移动介质（U 盘、移动硬盘等）：检测到就进侧栏，不受挂载位置限制。
+    pub(super) is_removable: bool,
 }
 
 /// One `/etc/fstab` row tracked by UDisks (`Block.Configuration`), with the
@@ -49,11 +51,11 @@ fn current_uid() -> Option<u32> {
     None
 }
 
-/// UDisks-side counterpart of GVfs' `should_include_volume()` (issue #1):
-/// mounted devices only surface when a mount point sits in a user-visible
-/// location, so snap loops under `/snap/...` and mounts under `/mnt`, `/srv`
-/// or a separate `/home` stay out of the sidebar unless their fstab row asks
-/// for them with `x-gvfs-show` (issue #29).
+/// 侧栏磁盘的可见性：本机检测到的数据磁盘和可移动介质（U 盘、移动硬盘）
+/// 默认都列出来，不再照搬 GVfs 只允许 `$HOME` / `/media` 的白名单，所以挂载在
+/// `/mnt/...`、`/srv/...` 的数据盘也会自动出现在侧栏。
+/// 仍会隐藏系统自身占用的挂载点、伪文件系统、点目录和 snap 的 loop 挂载；
+/// fstab / crypttab 的 `x-gvfs-show` / `x-gvfs-hide` 仍可显式覆盖。
 pub(super) fn udisks_device_is_visible(
     facts: &UdisksVisibilityFacts,
     user: &DesktopUserContext,
@@ -61,9 +63,7 @@ pub(super) fn udisks_device_is_visible(
     if facts.hint_ignore {
         return false;
     }
-    // Loop devices set up by another non-root user stay private to that user;
-    // root-set-up loops (snapd, udisks-mounted images) fall through to the
-    // mount point rules like every other device.
+    // Loop devices set up by another non-root user stay private to that user.
     if let Some(setup_uid) = facts.loop_setup_by_uid {
         if user
             .uid
@@ -71,6 +71,10 @@ pub(super) fn udisks_device_is_visible(
         {
             return false;
         }
+    }
+    // 根文件系统常有 /nix/store 之类的 bind mount；只要有一处挂在 /，整块系统盘都不进侧栏。
+    if facts.mount_points.iter().any(|path| path == Path::new("/")) {
+        return false;
     }
     if facts.mount_points.is_empty() {
         if let Some(visible) = facts.crypttab_visibility {
@@ -81,30 +85,81 @@ pub(super) fn udisks_device_is_visible(
         facts
             .fstab_entries
             .iter()
-            .all(|entry| fstab_entry_is_visible(entry, user))
+            .all(|entry| fstab_entry_is_visible(entry, facts, user))
     } else {
         // An fstab row's options only speak for the place it mounts the
         // volume at; a manual mount elsewhere is judged by its path alone.
         facts.mount_points.iter().any(|path| {
             match facts.fstab_entries.iter().find(|entry| entry.dir == *path) {
-                Some(entry) => fstab_entry_is_visible(entry, user),
-                None => mount_point_is_user_visible(path, user),
+                Some(entry) => fstab_entry_is_visible(entry, facts, user),
+                None => mount_point_is_visible(
+                    path,
+                    facts.is_removable,
+                    facts.loop_setup_by_uid.is_some(),
+                    user,
+                ),
             }
         })
     }
 }
 
-fn fstab_entry_is_visible(entry: &UdisksFstabEntry, user: &DesktopUserContext) -> bool {
+fn fstab_entry_is_visible(
+    entry: &UdisksFstabEntry,
+    facts: &UdisksVisibilityFacts,
+    user: &DesktopUserContext,
+) -> bool {
     match entry.visibility_override {
         Some(visible) => visible,
-        None => mount_point_is_user_visible(&entry.dir, user),
+        None => mount_point_is_visible(
+            &entry.dir,
+            facts.is_removable,
+            facts.loop_setup_by_uid.is_some(),
+            user,
+        ),
     }
 }
 
-/// GVfs `should_include()`: everything outside the user's own locations is
-/// hidden by default, with `$HOME`, `/media/<direct child>` and
-/// `/run/media/$USER/...` as the allowlist.
+fn mount_point_is_visible(
+    path: &Path,
+    is_removable: bool,
+    is_loop_device: bool,
+    user: &DesktopUserContext,
+) -> bool {
+    // 可移动介质只要检测到就显示，即使被手动挂到了系统目录下。
+    if is_removable {
+        return true;
+    }
+    // Loop devices (snap images, mounted ISO files) keep the narrower user
+    // location allowlist so snap revisions do not flood the sidebar.
+    if is_loop_device {
+        return mount_point_is_in_user_location(path, user);
+    }
+    mount_point_is_user_visible(path, user)
+}
+
+/// 普通数据磁盘：除系统自身占用的挂载点、伪文件系统、点目录和 snap 目录外
+/// 都显示。这样 `/mnt/<disk>`、`/srv/<disk>` 一类数据盘会自动进侧栏。
 pub(super) fn mount_point_is_user_visible(path: &Path, user: &DesktopUserContext) -> bool {
+    let bytes = path.as_os_str().as_bytes();
+    if mount_path_is_system_internal(bytes) {
+        return false;
+    }
+    if bytes.windows(2).any(|window| window == b"/.") {
+        return false;
+    }
+    if bytes.starts_with(b"/snap/") || bytes == b"/snap" {
+        return false;
+    }
+    let home = user.home_dir.as_os_str().as_bytes();
+    if !home.is_empty() && bytes == home {
+        return false;
+    }
+    true
+}
+
+/// Loop 设备仍按用户位置白名单判断：`$HOME` 下、`/media/<direct child>`、
+/// `/run/media/$USER/...` 可见，其它（如 `/snap/...`）隐藏。
+fn mount_point_is_in_user_location(path: &Path, user: &DesktopUserContext) -> bool {
     let path = path.as_os_str().as_bytes();
     if mount_path_is_system_internal(path) {
         return false;
@@ -143,7 +198,7 @@ fn mount_path_is_system_internal(path: &[u8]) -> bool {
     if SYSTEM_MOUNT_PATHS.binary_search(&path).is_ok() {
         return true;
     }
-    for prefix in [b"/dev/" as &[u8], b"/proc/", b"/sys/"] {
+    for prefix in [b"/dev/" as &[u8], b"/proc/", b"/sys/", b"/nix/"] {
         if path.starts_with(prefix) {
             return true;
         }
@@ -217,6 +272,7 @@ mod tests {
             fstab_entries: Vec::new(),
             crypttab_visibility: None,
             loop_setup_by_uid,
+            is_removable: false,
         }
     }
 
@@ -227,6 +283,14 @@ mod tests {
             fstab_entries,
             crypttab_visibility: None,
             loop_setup_by_uid: None,
+            is_removable: false,
+        }
+    }
+
+    fn removable_mounted(path: &str) -> UdisksVisibilityFacts {
+        UdisksVisibilityFacts {
+            is_removable: true,
+            ..mounted_facts(&[path], None)
         }
     }
 
@@ -266,21 +330,62 @@ mod tests {
     }
 
     #[test]
-    fn internal_mount_locations_are_hidden() {
-        for path in [
-            "/",
-            "/boot",
-            "/home",
-            "/var/log",
-            "/mnt/data",
-            "/srv/backup",
-        ] {
+    fn system_mount_locations_are_hidden() {
+        for path in ["/", "/boot", "/home", "/var/log", "/var"] {
             let facts = mounted_facts(&[path], None);
             assert!(
                 !udisks_device_is_visible(&facts, &user()),
                 "{path} must stay hidden"
             );
         }
+    }
+
+    #[test]
+    fn root_filesystem_with_bind_mounts_stays_hidden() {
+        let facts = mounted_facts(&["/", "/nix/store"], None);
+
+        assert!(!udisks_device_is_visible(&facts, &user()));
+
+        let bind_only = mounted_facts(&["/nix/store"], None);
+        assert!(!udisks_device_is_visible(&bind_only, &user()));
+    }
+
+    #[test]
+    fn data_disks_mounted_outside_home_stay_visible() {
+        for path in ["/mnt/data", "/mnt/_disk1", "/srv/backup", "/opt/data"] {
+            let facts = mounted_facts(&[path], None);
+            assert!(
+                udisks_device_is_visible(&facts, &user()),
+                "{path} must be listed"
+            );
+        }
+    }
+
+    #[test]
+    fn removable_drives_stay_visible_wherever_they_are_mounted() {
+        for path in [
+            "/run/media/yuanming/USB",
+            "/media/yuanming/USB",
+            "/mnt/usb",
+            "/mnt",
+        ] {
+            let facts = removable_mounted(path);
+            assert!(
+                udisks_device_is_visible(&facts, &user()),
+                "removable drive at {path} must be listed"
+            );
+        }
+    }
+
+    #[test]
+    fn removable_drive_honors_explicit_hide_override() {
+        let facts = UdisksVisibilityFacts {
+            is_removable: true,
+            fstab_entries: vec![fstab_entry("/mnt/usb", Some(false))],
+            ..mounted_facts(&["/mnt/usb"], None)
+        };
+
+        assert!(!udisks_device_is_visible(&facts, &user()));
     }
 
     #[test]
@@ -295,19 +400,17 @@ mod tests {
     }
 
     #[test]
-    fn media_locations_follow_gvfs_allowlist() {
+    fn media_locations_are_visible() {
         let visible = [
             "/media/usb0",
             "/media/yuanming/disk",
             "/run/media/yuanming/disk",
+            "/media/otheruser/disk",
         ];
         for path in visible {
             let facts = mounted_facts(&[path], None);
             assert!(udisks_device_is_visible(&facts, &user()), "{path}");
         }
-
-        let facts = mounted_facts(&["/media/otheruser/disk"], None);
-        assert!(!udisks_device_is_visible(&facts, &user()));
     }
 
     #[test]
@@ -361,12 +464,18 @@ mod tests {
 
     #[test]
     fn crypttab_options_do_not_override_where_the_volume_is_mounted() {
-        let facts = UdisksVisibilityFacts {
+        let hidden = UdisksVisibilityFacts {
             crypttab_visibility: Some(true),
+            fstab_entries: vec![fstab_entry("/srv/data", Some(false))],
+            ..mounted_facts(&["/srv/data"], None)
+        };
+        let shown = UdisksVisibilityFacts {
+            crypttab_visibility: Some(false),
             ..mounted_facts(&["/srv/data"], None)
         };
 
-        assert!(!udisks_device_is_visible(&facts, &user()));
+        assert!(!udisks_device_is_visible(&hidden, &user()));
+        assert!(udisks_device_is_visible(&shown, &user()));
     }
 
     #[test]
@@ -379,13 +488,13 @@ mod tests {
     #[test]
     fn unmounted_volume_with_system_fstab_entry_is_hidden() {
         let hidden = unmounted_facts(vec![fstab_entry("/boot", None)]);
-        let hidden_in_mnt = unmounted_facts(vec![fstab_entry("/mnt/backup-disk", None)]);
+        let shown_in_mnt = unmounted_facts(vec![fstab_entry("/mnt/backup-disk", None)]);
         let shown = unmounted_facts(vec![fstab_entry("/media/backup-disk", None)]);
         let forced_show = unmounted_facts(vec![fstab_entry("/var/backups", Some(true))]);
         let forced_hide = unmounted_facts(vec![fstab_entry("/media/usb0", Some(false))]);
 
         assert!(!udisks_device_is_visible(&hidden, &user()));
-        assert!(!udisks_device_is_visible(&hidden_in_mnt, &user()));
+        assert!(udisks_device_is_visible(&shown_in_mnt, &user()));
         assert!(udisks_device_is_visible(&shown, &user()));
         assert!(udisks_device_is_visible(&forced_show, &user()));
         assert!(!udisks_device_is_visible(&forced_hide, &user()));
@@ -395,7 +504,7 @@ mod tests {
     fn fstab_options_judge_a_place_the_same_mounted_or_not() {
         for (dir, visibility_override, expected) in [
             ("/mnt/06E4A61CE4A60DCD", Some(true), true),
-            ("/mnt/06E4A61CE4A60DCD", None, false),
+            ("/mnt/06E4A61CE4A60DCD", None, true),
             ("/media/usb0", Some(false), false),
             ("/media/usb0", None, true),
         ] {
@@ -421,7 +530,7 @@ mod tests {
     #[test]
     fn fstab_options_do_not_follow_a_volume_mounted_elsewhere() {
         let shown_in_fstab = UdisksVisibilityFacts {
-            fstab_entries: vec![fstab_entry("/mnt/data", Some(true))],
+            fstab_entries: vec![fstab_entry("/mnt/data", Some(false))],
             ..mounted_facts(&["/srv/data"], None)
         };
         let hidden_in_fstab = UdisksVisibilityFacts {
@@ -429,8 +538,17 @@ mod tests {
             ..mounted_facts(&["/run/media/yuanming/data"], None)
         };
 
-        assert!(!udisks_device_is_visible(&shown_in_fstab, &user()));
+        assert!(udisks_device_is_visible(&shown_in_fstab, &user()));
         assert!(udisks_device_is_visible(&hidden_in_fstab, &user()));
+
+        let hidden_at_its_fstab_place = UdisksVisibilityFacts {
+            fstab_entries: vec![fstab_entry("/mnt/data", Some(false))],
+            ..mounted_facts(&["/mnt/data"], None)
+        };
+        assert!(!udisks_device_is_visible(
+            &hidden_at_its_fstab_place,
+            &user()
+        ));
     }
 
     #[test]
